@@ -759,6 +759,8 @@ type GrenadeAlloc = extern "C" fn(*mut u8, *mut u8, &mut f32, Option<&mut Vec3>)
 #[cfg(feature = "cl_hw_serverdata")]
 type FramedModel = extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32;
 #[cfg(feature = "cl_hw_serverdata")]
+type MotionEmit = extern "C" fn(*mut u8, &ExplosionMotion);
+#[cfg(feature = "cl_hw_serverdata")]
 type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, i32, f32);
 
 // A missing model skips this layer; cancellation stops the effect.
@@ -1000,7 +1002,7 @@ extern "C" fn try_read_purify_impact(
     trail: extern "C" fn(&mut Vec3, &mut Vec3),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
     resolve: FramedModel,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+    emit: MotionEmit,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
@@ -1034,12 +1036,12 @@ fn flame_step(
 fn try_lit_impact(
     id: i32, pos: &Vec3, now: f64,
     resolve: FramedModel,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+    emit: MotionEmit,
 ) -> i32 {
     with_framed_model(id, resolve, |model, frames| {
         let mut sprite = ExplosionMotion { origin: *pos, ..Default::default() };
         lit_sprite(&mut sprite, now, frames as f64 * 0.05, 100);
-        emit(model, &sprite, 0);
+        emit(model, &sprite);
     })
 }
 
@@ -1049,7 +1051,7 @@ extern "C" fn try_read_explosion_line(
     point: extern "C" fn(&mut Vec3) -> i32, normalize: extern "C" fn(&mut Vec3) -> f32,
     now: f64, draw: extern "C" fn() -> i32, unit: f64,
     resolve: FramedModel,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    emit: MotionEmit,
 ) -> i32 {
     let mut start = [0.0; 3];
     let mut end = [0.0; 3];
@@ -1328,7 +1330,7 @@ fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
 extern "C" fn try_read_raven_smoke(
     dying: i32, now: f64, lifetime: f64, point: extern "C" fn(&mut Vec3) -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+    emit: MotionEmit,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut origin = [0.0; 3];
@@ -1343,24 +1345,24 @@ extern "C" fn try_read_raven_smoke(
         // Resolve red only after the first puff: cancellation keeps it.
         if !white.is_null() {
             puff.velocity = [0.0, 8.0, -10.0];
-            emit(white, &puff, 0);
+            emit(white, &puff);
         }
         let mut red = core::ptr::null_mut();
         let status = resolve(6, &mut red);
         if status != 0 { return status; }
         if !red.is_null() {
             puff.velocity = [0.0, 0.0, -10.0];
-            emit(red, &puff, 0);
+            emit(red, &puff);
         }
         if !white.is_null() {
             puff.velocity = [0.0, -8.0, -10.0];
-            emit(white, &puff, 0);
+            emit(white, &puff);
         }
     } else if !white.is_null() {
         puff.velocity[2] = 8.0;
         for offset in [0.0, 5.0, 10.0] {
             puff.origin[2] = origin[2] - offset;
-            emit(white, &puff, 0);
+            emit(white, &puff);
         }
     }
     sound(1, if dying != 0 { 8 } else { 9 }, &mut origin)
@@ -1464,7 +1466,7 @@ extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     mark: extern "C" fn(i32, &mut Vec3),
     resolve: FramedModel,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+    emit: MotionEmit, grenade: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
@@ -1473,16 +1475,17 @@ extern "C" fn try_point_impact(
         if status != 0 { return status; }
         return sound(0, 18, &mut pos);
     }
-    let (id, sample, grenade_size) = match kind {
-        33 => (1, None, 250),
-        47 => (0, Some(4), 0),
+    let (id, sample) = match kind {
+        33 => (1, None),
+        47 => (0, Some(4)),
         _ => unreachable!(),
     };
     // A missing sprite still allows sound. Cancellation stops the packet.
     let status = with_framed_model(id, resolve, |model, frames| {
         let mut sprite = ExplosionMotion::default();
         impact_sprite(&mut sprite, &pos, None, now, frames);
-        emit(model, &sprite, grenade_size);
+        if kind == 33 { grenade(model, &sprite, 250); }
+        else { emit(model, &sprite); }
     });
     if status != 0 { return status; }
     sample.map_or(0, |id| sound(0, id, &mut pos))
@@ -1523,7 +1526,7 @@ extern "C" fn try_read_hit_layers(
     particles: extern "C" fn(&mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
-    resolve_sprite: FramedModel, sprite: extern "C" fn(*mut u8, &ExplosionMotion),
+    resolve_sprite: FramedModel, sprite: MotionEmit,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
     bone: extern "C" fn(&mut Vec3, BoneParticles),
 ) -> i32 {
@@ -1848,7 +1851,7 @@ extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     mark: extern "C" fn(i32, &mut Vec3), draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32, resolve_sprite: FramedModel,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+    emit: MotionEmit,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     alloc: BurstAlloc, sprite: BurstEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
@@ -2002,7 +2005,7 @@ extern "C" fn try_read_flames(
     light: extern "C" fn(&Vec3), draw: extern "C" fn() -> i32,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
     now: f64, resolve: FramedModel,
-    empty: extern "C" fn(&mut Vec3) -> i32, emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    empty: extern "C" fn(&mut Vec3) -> i32, emit: MotionEmit,
 ) -> i32 {
     let mut origin = [0.0; 3];
     if point(&mut origin) == 0 { return 0; }
@@ -2058,7 +2061,7 @@ extern "C" fn try_read_flame_impact(
     now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     resolve: FramedModel,
     draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    emit: MotionEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];

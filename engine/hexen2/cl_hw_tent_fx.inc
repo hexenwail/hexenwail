@@ -482,7 +482,7 @@ extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(voi
 		int (*short_read)(void), int (*read_ok)(void), double now,
 		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t),
 		int (*sound)(int, vec3_t), int (*resolve)(int, qmodel_t **, int *),
-		void (*emit)(qmodel_t *, const void *, int));
+		void (*emit)(qmodel_t *, const void *));
 
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
  * from svc_serverdata until the model list loads -- a window a temp entity
@@ -721,7 +721,7 @@ _Static_assert (HWM_WHTSMK1 == 5 && HWM_REDSMK1 == 6 && HWS_RAVENDIE == 8 && HWS
 		"cl_tent.rs raven smoke and sounds");
 extern int HWCL_TryReadRavenSmoke (int dying, double now, double lifetime, int (*point)(vec3_t),
 		int (*resolve)(int, qmodel_t **),
-		void (*emit)(qmodel_t *, const void *, int), int (*sound)(int, int, vec3_t));
+		void (*emit)(qmodel_t *, const void *), int (*sound)(int, int, vec3_t));
 
 _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2,
@@ -875,7 +875,7 @@ _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
 		void (*mark)(int, vec3_t), int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), int (*resolve_sprite)(int, qmodel_t **, int *),
-		void (*emit)(qmodel_t *, const void *, int),
+		void (*emit)(qmodel_t *, const void *),
 		void (*chunk)(qmodel_t *, const void *, int),
 		hwcl_burst_alloc_fn alloc, hwcl_burst_emit_fn sprite, int (*sound)(int, vec3_t));
 
@@ -932,7 +932,8 @@ _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_B
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
 extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t),
 		void (*mark)(int, vec3_t), int (*resolve)(int, qmodel_t **, int *),
-		void (*emit)(qmodel_t *, const void *, int), int (*sound)(int, int, vec3_t));
+		void (*emit)(qmodel_t *, const void *), void (*grenade)(qmodel_t *, const void *, int),
+		int (*sound)(int, int, vec3_t));
 
 static void HWCL_MarkPointImpact (int type, vec3_t pos)
 {
@@ -943,14 +944,11 @@ static void HWCL_MarkPointImpact (int type, vec3_t pos)
 		R_RunParticleEffect (pos, pos, 225, 1024);
 }
 
-static void HWCL_EmitImpactSprite (qmodel_t *model, const void *motion, int grenade_size)
+static void HWCL_EmitBigGrenade (qmodel_t *model, const void *motion, int power)
 {
 	hwcl_explosion_t *ex = HWCL_NewMotion (model, motion);
-	if (grenade_size)
-	{
-		ex->frameFunc = HWCL_MultiGrenadeThink;
-		ex->data = grenade_size;
-	}
+	ex->frameFunc = HWCL_MultiGrenadeThink;
+	ex->data = power;
 }
 
 _Static_assert (HWM_FBOOM == 73 && HWS_FLAMEEND == 29, "cl_tent.rs firewall impact");
@@ -1029,7 +1027,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_AXE_BOUNCE:
 		Host_Propagate (HWCL_TryPointImpact (type, cl.time, HWCL_ReadTEntPoint,
 				HWCL_MarkPointImpact, HWCL_TryEffectModelFrames,
-				HWCL_EmitImpactSprite, HWCL_TrySoundChan));
+				HWCL_EmitMotion, HWCL_EmitBigGrenade, HWCL_TrySoundChan));
 		return;
 
 	case HWTE_CHUNK:
@@ -1064,7 +1062,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWRAVENDIE:
 	case HWTE_HWRAVENEXPLODE:
 		Host_Propagate (HWCL_TryReadRavenSmoke (type == HWTE_HWRAVENDIE, cl.time, HX_FRAME_TIME * 10,
-				HWCL_ReadTEntPoint, HWCL_TryEffectModel, HWCL_EmitImpactSprite, HWCL_TrySoundChan));
+				HWCL_ReadTEntPoint, HWCL_TryEffectModel, HWCL_EmitMotion, HWCL_TrySoundChan));
 		return;
 
 	case HWTE_HWBONEPOWER2:
@@ -1112,7 +1110,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACIDBLOB:
 	case HWTE_ACIDBALL:
 		Host_Propagate (HWCL_TryReadBlastImpact (type, cl.time, host_frametime, HWCL_ReadTEntPoint,
-				HWCL_MarkPointImpact, rand, HWCL_TryEffectModel, HWCL_TryEffectModelFrames, HWCL_EmitImpactSprite,
+				HWCL_MarkPointImpact, rand, HWCL_TryEffectModel, HWCL_TryEffectModelFrames, HWCL_EmitMotion,
 				HWCL_EmitDebris, HWCL_AllocBurst, HWCL_SetMotion, HWCL_TryPlaySound));
 		return;
 
@@ -1156,7 +1154,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_PURIFY1_EFFECT:
 		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,
 				MSG_ReadShort, HWCL_EffectReadOK, cl.time, HWCL_TEntDirection, HWCL_PurifyTrail,
-				HWCL_TryPlaySound, HWCL_TryEffectModelFrames, HWCL_EmitImpactSprite));
+				HWCL_TryPlaySound, HWCL_TryEffectModelFrames, HWCL_EmitMotion));
 		return;
 
 	case HWTE_METEOR_CRUSH:
