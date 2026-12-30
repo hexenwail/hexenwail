@@ -1440,6 +1440,37 @@ static void test_muzzle_hooks (void)
 					ok = 0;
 		}
 		expect (ok, "each part: its type, slot, allocation, entity, origin and velocity", type);
+		chunk_trail = -1;
+		switch (type)
+		{
+		case HWTE_BLOODRAIN:
+			hwcl_explosions[0].scale = 5;
+			expect (run_frame (0.025) && chunk_trail == rt_blood &&
+					hwcl_explosions[0].scale == 0 && hwcl_explosions[0].endTime < cl.time,
+					"rain draws a final blood trail at zero scale", type);
+			run_frame (0.01);
+			expect (!hwcl_explosions[0].model, "expired rain retires next frame", type);
+			break;
+		case HWTE_SWORD_SHOT:
+		{
+			hwcl_explosion_t *shot = &hwcl_explosions[0];
+			shot->model->numframes = 32;
+			expect (run_frame (0.0625) && chunk_trail == rt_vorpal &&
+					cl_visedicts[0]->frame == 16 + 2000 % 13 && shot->data == 16 + 2001 % 13 &&
+					shot->skin == 0 && shot->abslight == 128 && (shot->flags & MLS_ABSLIGHT) == MLS_ABSLIGHT,
+					"sword draws the spawn frame and prepares the next", type);
+			expect (run_frame (0.0625) && cl_visedicts[0]->frame == 16 + 2001 % 13 && shot->skin == 1,
+					"sword advances its frame and alternates skin", type);
+			break;
+		}
+		case HWTE_ICESHOT:
+		case HWTE_METEOR:
+		case HWTE_MEGAMETEOR:
+		case HWTE_ACID_BALL_FLY:
+			expect (run_frame (0.01) && chunk_trail == (type == HWTE_ICESHOT ? rt_ice :
+					type == HWTE_ACID_BALL_FLY ? rt_acidball : rt_smoke), "projectile trail", type);
+			break;
+		}
 	}
 
 	/* the streams, beams and bursts are not shots */
