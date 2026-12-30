@@ -153,7 +153,6 @@ struct Flight {
 extern "C" fn try_read_cube_beam(
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     lookup: extern "C" fn(i32, &mut Vec3) -> i32,
-    play: extern "C" fn(i32, &mut Vec3) -> i32,
     trail: extern "C" fn(&mut Vec3, &mut Vec3), entity_limit: i32,
     draw: extern "C" fn() -> i32, resolve: EffectModel, submit: SubmitBeam,
 ) -> i32 {
@@ -173,9 +172,9 @@ extern "C" fn try_read_cube_beam(
     if !target { *dest = *source; }
     dest[2] += if target { 30.0 } else { 10.0 };
 
-    let status = play(14, source);
+    let status = hw_sound(0, 14, source);
     if status != 0 { return status; }
-    let status = play(15, dest);
+    let status = hw_sound(0, 15, dest);
     if status != 0 { return status; }
     trail(dest, source);
     // A visible target still gets sound and trail for an invalid source.
@@ -189,7 +188,7 @@ extern "C" fn try_read_cube_beam(
 extern "C" fn try_read_lightning_burst(
     kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
     read_ok: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
-    draw: extern "C" fn() -> i32, play: extern "C" fn(i32, &mut Vec3) -> i32,
+    draw: extern "C" fn() -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
     now: f64, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
@@ -211,23 +210,22 @@ extern "C" fn try_read_lightning_burst(
         _ => unreachable!(),
     };
     if visible {
-        let status = try_lightning_burst(kind, entity, &mut pos, draw, play, emit, direction);
+        let status = try_lightning_burst(kind, entity, &mut pos, draw, emit, direction);
         if status != 0 { return status; }
     }
     if kind != 50 { return 0; }
     let status = try_spell_layers(kind, &pos, now, draw, resolve, layer);
     if status != 0 { return status; }
-    play(4, &mut pos)
+    hw_sound(0, 4, &mut pos)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_lightning_burst(
     kind: i32, entity: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
-    play: extern "C" fn(i32, &mut Vec3) -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
 ) -> i32 {
-    let status = play(effect_sound(kind, 0, || draw()), origin);
+    let status = hw_sound(0, effect_sound(kind, 0, || draw()), origin);
     if status != 0 { return status; }
     let radial = kind == 78;
     let count = if radial { 10 } else { 5 };
@@ -471,7 +469,6 @@ extern "C" fn try_read_bone_hit(
     particles: ParticleRadius,
     now: f64, resolve: FramedModel,
     spawn: SpawnMotion,
-    sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     // Power leads with a ghost count. Ricochet ends with a particle count.
     let power = kind == 35;
@@ -490,7 +487,7 @@ extern "C" fn try_read_bone_hit(
     if !power {
         // The ricochet roll follows the particle palette draw.
         let id = effect_sound(kind, 0, || draw());
-        return if id < 0 { 0 } else { sound(0, id, &mut pos) };
+        return if id < 0 { 0 } else { hw_sound(0, id, &mut pos) };
     }
 
     // The flash is independent of both debris groups.
@@ -515,7 +512,7 @@ extern "C" fn try_read_bone_hit(
         });
         if status != 0 { return status; }
     }
-    sound(1, 7, &mut pos) // HWS_BONEPHIT
+    hw_sound(1, 7, &mut pos) // HWS_BONEPHIT
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -763,7 +760,7 @@ extern "C" fn step_shot(
 fn chunk_impact(
     ex: &mut ExplosionMotion, material: i32,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: ParticleBox, sound: extern "C" fn(i32, &mut Vec3) -> i32,
+    splash: ParticleBox,
 ) -> i32 {
     ex.origin = ex.previous;
     if matches!(material, FLESH | ACID) && normalize(&mut ex.velocity) > 100.0 {
@@ -772,7 +769,7 @@ fn chunk_impact(
             splash(&mut ex.origin, &mut [-40.0, -40.0, 10.0], &mut [40.0; 3],
                    136 + roll % 5, 25, 20); // pt_darken
         } else if roll % 3 == 0 {
-            return sound(28, &mut ex.origin); // HWS_DROPFIZZLE
+            return hw_sound(0, 28, &mut ex.origin); // HWS_DROPFIZZLE
         }
     }
     0
@@ -783,11 +780,11 @@ fn chunk_impact(
 extern "C" fn try_step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: ParticleBox, sound: extern "C" fn(i32, &mut Vec3) -> i32,
+    splash: ParticleBox,
     trail: RocketTrail,
 ) -> i32 {
     if moving == 0 {
-        let status = chunk_impact(ex, material, normalize, random, splash, sound);
+        let status = chunk_impact(ex, material, normalize, random, splash);
         if status != 0 { return status; }
         ex.velocity = [0.0; 3];
         ex.angular_velocity = [0.0; 3];
@@ -829,13 +826,12 @@ extern "C" fn try_step_chunk(
 #[export_name = "HWCL_TryGrenadeSound"]
 extern "C" fn try_grenade_sound(
     next: &mut i32, channels: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
-    play: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     if draw() & 7 != 0 { return 0; }
     // A mixer exit consumes the channel, but a silent roll does not.
     let channel = if (0..channels).contains(next) { *next } else { 0 };
     *next = channel + 1;
-    play(channel, 4, origin)
+    hw_sound(channel, 4, origin)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1105,7 +1101,6 @@ extern "C" fn try_read_purify_impact(
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64, direction: DirectionFn,
     trail: extern "C" fn(&mut Vec3, &mut Vec3, i32),
-    sound: extern "C" fn(i32, &mut Vec3) -> i32,
     resolve: FramedModel,
     emit: MotionEmit,
 ) -> i32 {
@@ -1114,9 +1109,9 @@ extern "C" fn try_read_purify_impact(
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
     mark_impact(&end, 58, 0, 0);
     trail(&mut packet.origin, &mut end, 19); // rt_purify
-    let status = sound(25, &mut packet.origin);
+    let status = hw_sound(0, 25, &mut packet.origin);
     if status != 0 { return status; }
-    let status = sound(26, &mut end);
+    let status = hw_sound(0, 26, &mut end);
     if status != 0 { return status; }
     try_lit_impact(62, &end, now, resolve, emit)
 }
@@ -1322,7 +1317,6 @@ unsafe extern "C" fn try_step_meteor(
     empty: extern "C" fn(&mut Vec3) -> i32, trail: RocketTrail,
     now: f64, draw: extern "C" fn() -> i32,
     resolve: FramedModel, alloc: BurstAlloc, emit: BurstEmit,
-    sound: extern "C" fn(i32, *mut f32) -> i32,
     retire: extern "C" fn(*mut u8),
 ) -> i32 {
     // SAFETY: these disjoint borrows end before allocation can reuse the meteor.
@@ -1337,7 +1331,8 @@ unsafe extern "C" fn try_step_meteor(
     if status != 0 { return status; }
     let id = effect_sound(61, 0, || draw());
     if id >= 0 {
-        let status = sound(id, centre);
+        // SAFETY: reacquire the live origin only after all burst allocations.
+        let status = hw_sound(0, id, unsafe { &mut *slot.cast::<Vec3>() });
         if status != 0 { return status; }
     }
     retire(slot.cast());
@@ -1426,7 +1421,7 @@ mod storm_clock {
 extern "C" fn try_read_storm(
     short: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
     dt: f64,
-    sound: extern "C" fn(i32, &mut Vec3) -> i32, draw: extern "C" fn() -> i32,
+    draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     submit: SubmitBeam,
 ) -> i32 {
@@ -1434,7 +1429,7 @@ extern "C" fn try_read_storm(
     let mut origin = [0.0; 3];
     // Attached storms need a positive entity; this also excludes a short read (-1).
     if entity <= 0 || lookup(entity, &mut origin) == 0 { return 0; }
-    let status = storm_clock::tick(dt, || sound(13, &mut origin)); // HWS_ICESTORM
+    let status = storm_clock::tick(dt, || hw_sound(0, 13, &mut origin)); // HWS_ICESTORM
     if status != 0 { return status; }
     for tag in 0..5 {
         // Draw only the attempted offset pair, even when allocation fails.
@@ -1463,7 +1458,6 @@ fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
 extern "C" fn try_read_raven_smoke(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     resolve: EffectModel, emit: MotionEmit,
-    sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut origin = [0.0; 3];
     if point(&mut origin) == 0 { return 0; }
@@ -1496,7 +1490,7 @@ extern "C" fn try_read_raven_smoke(
             emit(white, &puff);
         }
     }
-    sound(1, if dying { 8 } else { 9 }, &mut origin)
+    hw_sound(1, if dying { 8 } else { 9 }, &mut origin)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1507,7 +1501,6 @@ extern "C" fn try_read_emitter(
     read_ok: extern "C" fn() -> i32,
     resolve: EffectModel,
     meteor_update: ExplosionUpdate, teleport_update: ExplosionUpdate, spawn: SpawnMotion,
-    sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return 0; }
@@ -1530,7 +1523,7 @@ extern "C" fn try_read_emitter(
     });
     if status != 0 || !meteor { return status; }
     // A missing emitter still sounds; a cancelled load does not.
-    sound(4, &mut pos) // HWS_EXPLODE
+    hw_sound(0, 4, &mut pos) // HWS_EXPLODE
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1604,7 +1597,6 @@ extern "C" fn try_point_impact(
     particles: extern "C" fn(*mut Vec3, *mut Vec3, i32, i32),
     resolve: FramedModel,
     emit: MotionEmit, grenade_update: ExplosionUpdate, spawn: SpawnMotion,
-    sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     if kind == 33 {
@@ -1615,7 +1607,7 @@ extern "C" fn try_point_impact(
     if kind == 51 {
         let status = try_lit_impact(53, &pos, now, resolve, emit);
         if status != 0 { return status; }
-        return sound(0, 18, &mut pos);
+        return hw_sound(0, 18, &mut pos);
     }
     let (id, sample) = match kind {
         33 => (1, None),
@@ -1630,7 +1622,7 @@ extern "C" fn try_point_impact(
         else { emit(model, &sprite); }
     });
     if status != 0 { return status; }
-    sample.map_or(0, |id| sound(0, id, &mut pos))
+    sample.map_or(0, |id| hw_sound(0, id, &mut pos))
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1669,7 +1661,6 @@ extern "C" fn try_read_hit_layers(
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     resolve_sprite: FramedModel, sprite: MotionEmit,
-    sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
     bone: ParticleRadius,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -1698,7 +1689,7 @@ extern "C" fn try_read_hit_layers(
     });
     if status != 0 { return status; }
     // Secondary bone hits draw their palette only after channel 1 playback.
-    let status = sound((kind == 36) as i32, effect_sound(kind, variant, || draw()), &mut pos);
+    let status = hw_sound((kind == 36) as i32, effect_sound(kind, variant, || draw()), &mut pos);
     if status == 0 && kind == 36 { bone_particles(&mut pos, kind, 0, draw(), bone); }
     status
 }
@@ -1789,7 +1780,6 @@ extern "C" fn try_read_missile_flash(
 extern "C" fn try_read_teleport(
     now: f64, skin_count: i32, point: extern "C" fn(&mut Vec3) -> i32, short: extern "C" fn() -> i32,
     read_ok: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    play: extern "C" fn(i32, &mut Vec3) -> i32,
     resolve: EffectModel,
     sincos_deg: extern "C" fn(f32, &mut f32, &mut f32),
     emit: MotionEmit,
@@ -1799,7 +1789,7 @@ extern "C" fn try_read_teleport(
     let skin = short();
     // A complete -1 skin falls back to skin zero; a short read emits nothing.
     if read_ok() == 0 { return 0; }
-    let status = play(effect_sound(49, 0, || draw()), &mut pos);
+    let status = hw_sound(0, effect_sound(49, 0, || draw()), &mut pos);
     if status != 0 { return status; }
 
     // A missing flash does not suppress the rings. Cancellation stops
@@ -1880,7 +1870,6 @@ extern "C" fn try_read_spell_impact(
     now: f64, draw: extern "C" fn() -> i32,
     resolve: EffectModel,
     emit: MotionEmit,
-    sound: extern "C" fn(i32, &mut Vec3) -> i32,
     origin: extern "C" fn(i32, &mut Vec3) -> i32, submit: SubmitBeam,
 ) -> i32 {
     let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
@@ -1895,14 +1884,14 @@ extern "C" fn try_read_spell_impact(
     if caster.is_none() { mark_impact(dest, kind, 0, 0); }
     let status = try_spell_layers(kind, dest, now, draw, resolve, emit);
     if status != 0 { return status; }
-    let status = sound(19, dest);
+    let status = hw_sound(0, 19, dest);
     if status != 0 { return status; }
     // Only the second sound follows the caster. The beam starts at the
     // packet source and uses H2's straight SUNSTAFF2 renderer, not HW's spiral (#213).
     if let Some(ent) = caster {
         let mut pos = [0.0; 3];
         if origin(ent, &mut pos) != 0 {
-            let status = sound(14, &mut pos);
+            let status = hw_sound(0, 14, &mut pos);
             if status != 0 { return status; }
             return try_beam(1, ent, 0, source, dest, None, &mut 0, draw, Some(resolve), submit);
         }
@@ -1973,7 +1962,6 @@ extern "C" fn try_read_blast_impact(
     emit: MotionEmit,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     alloc: BurstAlloc, sprite: BurstEmit,
-    sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     let budget = blast_budget(kind, dt);
@@ -1992,7 +1980,7 @@ extern "C" fn try_read_blast_impact(
         let status = try_impact_chunks(&pos, ACID, false, budget.after, now, draw, resolve, chunk);
         if status != 0 { return status; }
     }
-    sound(budget.sound, &mut pos)
+    hw_sound(0, budget.sound, &mut pos)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -2183,7 +2171,6 @@ extern "C" fn try_read_flame_impact(
     resolve: FramedModel,
     draw: extern "C" fn() -> i32,
     emit: MotionEmit,
-    sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(66, point) else { return 0; };
     // A missing model skips all sprite draws, but not the impact sound.
@@ -2199,7 +2186,7 @@ extern "C" fn try_read_flame_impact(
         }
     });
     if status != 0 { return status; }
-    sound(29, &mut pos)
+    hw_sound(0, 29, &mut pos)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -2375,7 +2362,6 @@ extern "C" fn try_read_gibs(
     now: f64, dt: f64, draw: extern "C" fn() -> i32,
     direction: DirectionFn, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
-    sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
     mark_impact(&packet.origin, 57, 0, FLESH);
@@ -2387,7 +2373,7 @@ extern "C" fn try_read_gibs(
     }
     // The random death variant consumes the draw after the final gib.
     let id = effect_sound(57, packet.style, || draw());
-    if id < 0 { 0 } else { sound(id, &mut packet.origin) }
+    if id < 0 { 0 } else { hw_sound(0, id, &mut packet.origin) }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -2527,11 +2513,11 @@ const HW_SOUND_COUNT: usize = 4 + HW_EFFECTS.len();
 #[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_tent_sfx")]
 static mut HW_SOUNDS: [Sound; HW_SOUND_COUNT] = [ptr::null_mut(); HW_SOUND_COUNT];
 
-/// # Safety
-/// The client thread supplies a valid HWS slot and a live position for play_effect.
+// Only the isolated replay calls this over FFI. Production readers pass
+// their live positions directly, without a C callback through the bank.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TrySoundChan"]
-unsafe extern "C" fn hw_sound(channel: i32, id: i32, pos: *mut f32) -> i32 {
+#[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_TrySoundChan")]
+extern "C" fn hw_sound(channel: i32, id: i32, pos: &mut Vec3) -> i32 {
     // Raven decrements before use, including misses. The sequence survives
     // map changes and advances even if playback cancels the current frame.
     static mut LAST: i32 = -1;
@@ -2539,7 +2525,7 @@ unsafe extern "C" fn hw_sound(channel: i32, id: i32, pos: *mut f32) -> i32 {
     // entering the mixer, without holding a reference across the callback.
     unsafe {
         LAST = if LAST == -20 { -1 } else { LAST - 1 };
-        play_effect(LAST, channel, HW_SOUNDS[id as usize], pos)
+        play_effect(LAST, channel, HW_SOUNDS[id as usize], pos.as_mut_ptr())
     }
 }
 
@@ -3059,7 +3045,6 @@ fn read_impact(
 #[export_name = "HWCL_TryReadImpact"]
 unsafe extern "C" fn try_read_impact(
     kind: i32, byte: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
-    sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
     let Some(count) = read_impact(kind, &mut pos, Some(byte), |out| point(out) != 0) else {
@@ -3072,7 +3057,7 @@ unsafe extern "C" fn try_read_impact(
         if kind == TAR { R_AddDecal(&pos, 2); }
         emit_impact(&mut pos, kind, count);
     }
-    if kind == TAR { sound(3, &mut pos) } else { 0 } // HWS_R_EXP3
+    if kind == TAR { hw_sound(0, 3, &mut pos) } else { 0 } // HWS_R_EXP3
 }
 
 #[forbid(unsafe_code)]

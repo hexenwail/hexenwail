@@ -526,6 +526,7 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 #include "../engine/hexen2/cl_hw_tent.inc"
 
 extern int HWCL_TryPrecacheTEntSounds (void);
+extern int HWCL_TrySoundChan (int channel, int id, vec3_t pos);
 extern sfx_t *hwcl_tent_sfx[HWS_COUNT];
 
 /* ------------------------------------------------------------------ */
@@ -697,7 +698,7 @@ static void test_impacts (void)
 		"mixer exit propagates after reserving the explicit channel", 4);
 	prev = impact.channel;
 	cancel_sound = 0;
-	Host_Propagate (HWCL_TryPlaySound (HWS_EXPLODE, origin));
+	Host_Propagate (HWCL_TrySoundChan (0, HWS_EXPLODE, origin));
 	expect (!host_status && !sound_channel && impact.channel == (prev == -20 ? -1 : prev - 1),
 		"playback resumes on the next entity after cancellation", 4);
 
@@ -2098,7 +2099,7 @@ static void test_effects (void)
 		burst_count = 0;
 		srand (42);
 		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
-				HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound, capture_bolt, HWCL_TEntDirection,
+				HWCL_TEntEntityOrigin, rand, capture_bolt, HWCL_TEntDirection,
 				cl.time, HWCL_TryEffectModel, HWCL_EmitMotion);
 		int next = rand ();
 		srand (42);
@@ -2819,16 +2820,16 @@ static void test_effects (void)
 		sound_draws = 0;
 		for (sound_roll = 1; sound_roll < 8; ++sound_roll)
 			expect (!HWCL_TryGrenadeSound (&cursor, MAX_DYNAMIC_CHANNELS, grenade_pos,
-					draw_sound, HWCL_TrySoundChan) && sound_draws == sound_roll &&
+					draw_sound) && sound_draws == sound_roll &&
 					cursor == first && sound_channel == -1, "silent grenade skips playback", sound_roll);
 		cancel_sound = 3;
 		expect (HWCL_TryGrenadeSound (&cursor, MAX_DYNAMIC_CHANNELS, grenade_pos,
-				draw_sound, HWCL_TrySoundChan) == 3 && sound_draws == 8 &&
+				draw_sound) == 3 && sound_draws == 8 &&
 				sound_channel == wanted && cursor == wanted + 1,
 				"cancelled grenade consumes its sound channel", first);
 		cancel_sound = 0;
 		expect (!HWCL_TryGrenadeSound (&cursor, MAX_DYNAMIC_CHANNELS, grenade_pos,
-				draw_sound, HWCL_TrySoundChan) && sound_draws == 9 &&
+				draw_sound) && sound_draws == 9 &&
 				sound_channel == (wanted + 1) % MAX_DYNAMIC_CHANNELS &&
 				impact.sample && !strcmp (impact.sample, "weapons/explode.wav"),
 				"grenade resumes on the next channel", first);
