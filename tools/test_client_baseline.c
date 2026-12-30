@@ -1069,6 +1069,21 @@ static void hw_hud (void)
 	HWCL_ReadStat (stats, false); /* discard invalid index and its long */
 	HWCL_ReadStat (stats, false);
 	assert (stats[31] == 255 && stats[0] == -2);
+	cl.time = 10;
+	v_punchangles[0][0] = 1;
+	v_punchangles[0][1] = 2;
+	v_punchangles[0][2] = 3;
+	HWCL_ReadView (HW_SVC_SMALLKICK, &entity, &flags);
+	assert (cl.punchangle[0] == -2 && !cl.punchangle[1] && !cl.punchangle[2]);
+	assert (cl.punchtime == 10 && v_punchangles[1][2] == 3);
+	cl.time = 11;
+	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
+	cl.time = 12;
+	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
+	assert (cl.punchangle[0] == -4 && cl.punchtime == 11);
+	assert (v_punchangles[0][0] == -4 && v_punchangles[1][0] == -2);
+	assert (msg_readcount == 12 && !msg_badread && view_latches == latches);
+	assert (entity == 1 && flags == 0x104);
 	HWCL_ReadView (HW_SVC_SET_VIEW_FLAGS, &entity, &flags);
 	HWCL_ReadView (HW_SVC_CLEAR_VIEW_FLAGS, &entity, &flags);
 	assert (flags == 0x181 && cl.viewent.drawflags == 0x20);

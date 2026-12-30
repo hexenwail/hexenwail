@@ -2,7 +2,7 @@
 """Check the HexenWorld client's CE_* effect readers against the writers.
 
 Companion to scripts/hw_tent_layout_check.py, same idea for a different
-message family.  engine/hexen2/cl_hw_effects.inc has to consume every effect payload
+message family. The integrated C and Rust readers must consume every effect payload
 byte for byte or the rest of the datagram -- reliable data included -- is
 misread (GitHub #213).
 
@@ -43,6 +43,7 @@ EFFECTS_H = os.path.join(ROOT, "engine", "hexenworld", "shared", "effects.h")
 SV_EFFECT = os.path.join(ROOT, "engine", "rust", "sv_effect_hw", "tests", "original.c")
 PR_CMDS = os.path.join(ROOT, "engine", "h2shared", "pr_cmds.c")
 CL_HW = os.path.join(ROOT, "engine", "hexen2", "cl_hw_effects.inc")
+CL_EFFECT = os.path.join(ROOT, "engine", "rust", "src", "cl_effect.rs")
 
 WRITE_SIZES = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
                "Angle": 1, "Long": 4, "Float": 4}
@@ -289,15 +290,15 @@ def main():
     # less the svc byte, which the client consumes before dispatching
     m_size = m_straight - 1 + 3 * m_loop_once
 
-    # Reader side has the mirror-image fixed loop; count it the same way.
-    parse_multi = function_body(cl, "static qboolean HWCL_ParseMultiEffect")
-    r_loop = parse_multi[parse_multi.index("for ("):] if "for (" in parse_multi else ""
-    r_straight, _ = reader_arm_size(parse_multi[:len(parse_multi) - len(r_loop)])
-    r_loop_once, _ = reader_arm_size(r_loop)
-    if r_loop_once != 1 or "i < 3" not in r_loop:
-        problems.append("multieffect: the reader's slot loop is no longer "
-                        "3 x 1 byte; re-derive it by hand")
-    r_multi = r_straight + 3 * r_loop_once
+    effects = strip_comments(open(CL_EFFECT, encoding="utf-8").read())
+
+    def rust_payload(signature):
+        body = function_body(effects, signature)
+        sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
+        return sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", body))
+
+    header, _ = reader_arm_size(function_body(cl, "static qboolean HWCL_ReadMultiEffectType"))
+    r_multi = header + rust_payload("fn multi_effect(")
     if m_size != r_multi:
         problems.append("multieffect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (m_size, r_multi))
@@ -306,8 +307,7 @@ def main():
     turn = function_body(pr, "static void PF_turneffect")
     t_size = sum(WRITE_SIZES[k] for k in WRITE_RE.findall(turn))
     t_size -= 1  # the svc byte itself is not payload
-    parse_turn = function_body(cl, "static qboolean HWCL_ParseTurnEffect")
-    r_turn, _ = reader_arm_size(parse_turn)
+    r_turn = rust_payload("fn CL_TurnHWEffect(")
     if t_size != r_turn:
         problems.append("turn_effect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (t_size, r_turn))

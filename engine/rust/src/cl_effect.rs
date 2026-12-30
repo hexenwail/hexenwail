@@ -165,59 +165,58 @@ mod live {
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
 
-    crate::vm_export!(
-        CL_MultiHWEffect,
-        CL_TryMultiHWEffect,
-        multi_effect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3])
-    );
-    unsafe fn multi_effect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3]) -> VmResult<()> {
+    crate::vm_export!(CL_MultiHWEffect, CL_TryMultiHWEffect, multi_effect());
+    unsafe fn multi_effect() -> VmResult<()> {
+        // A short volley must not replace even the first live effect.
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        let slots = [byte(), byte(), byte()];
+        if crate::msg_io::msg_badread != 0 {
+            return Ok(());
+        }
         let map = crate::cl_parse_h2::renderer_colormap();
-        for &idx in slots {
+        for idx in slots {
             start_effect(idx, 72);
             let m = &mut cl.effects[idx as usize].data.missile;
-            m.origin = *origin;
-            m.velocity = *velocity;
+            m.origin = origin;
+            m.velocity = velocity;
             if !init_effect(idx, 1, 0.0, map)? {
                 free(idx as usize);
             }
         }
-        R_ParticleExplosion(origin);
+        R_ParticleExplosion(&origin);
         Ok(())
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_EndHWEffect(idx: i32) {
-        let Some(e) = (&*(&raw const cl.effects)).get(idx as usize) else {
-            return;
-        };
-        if matches!(e.kind, 68 | 72) {
-            R_ParticleExplosion(&EFFECT_ENTITIES[e.data.missile.entity as usize].origin);
+    pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
+        let idx = byte();
+        crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        // Consume every field before publishing a move, even on a short read.
+        if crate::msg_io::msg_badread != 0 {
+            return 0;
         }
-        free(idx as usize);
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_TurnHWEffect(idx: i32, origin: &Vec3, velocity: &Vec3) {
-        let Some(e) = (&mut *(&raw mut cl.effects)).get_mut(idx as usize) else {
-            return;
-        };
+        let e = &mut (&mut *(&raw mut cl.effects))[idx as usize];
         match e.kind {
             40 | 41 | 67 | 68 | 72 => {
                 let m = &mut e.data.missile;
                 let ent = &mut EFFECT_ENTITIES[m.entity as usize];
                 CL_Muzzle_HWEffectMoved(idx, ent);
                 // HW snaps to the raw server position, leaving launch origin intact.
-                ent.origin = *origin;
-                m.velocity = *velocity;
-                m.angle = orientation(*velocity);
+                ent.origin = origin;
+                m.velocity = velocity;
+                m.angle = orientation(velocity);
             }
             63 | 64 => {
                 let star = &mut e.data.star;
-                EFFECT_ENTITIES[star.entities[0] as usize].origin = *origin;
-                star.velocity = *velocity;
+                EFFECT_ENTITIES[star.entities[0] as usize].origin = origin;
+                star.velocity = velocity;
             }
             _ => (),
         }
+        1
     }
 
     unsafe fn redirect(ent: &mut RenderEntity, angles: &Vec3, origin: Vec3, vel: &mut Vec3) {
@@ -1505,12 +1504,30 @@ mod live {
         cl.active_effects[index / 32] |= 1 << (index % 32);
     }
 
+    unsafe fn end_effect(hw: bool) -> bool {
+        let index = byte();
+        if index < 0 || (hw && crate::msg_io::msg_badread != 0) {
+            return false;
+        }
+        // Both protocols address the 256-slot pool with one byte. Only
+        // HW ravens spark at the current missile position before release.
+        let index = index as usize;
+        if hw && matches!(cl.effects[index].kind, 68 | 72) {
+            let entity = cl.effects[index].data.missile.entity as usize;
+            R_ParticleExplosion(&EFFECT_ENTITIES[entity].origin);
+        }
+        free(index);
+        true
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_EndHWEffect() -> i32 {
+        end_effect(true) as i32
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn CL_EndEffect() {
-        let index = crate::msg_io::MSG_ReadByte();
-        if index >= 0 {
-            free(index as usize);
-        }
+        end_effect(false);
     }
 
     #[no_mangle]
