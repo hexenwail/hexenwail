@@ -1095,10 +1095,11 @@ static void test_effects (void)
 	}
 
 	/* A missing model stops its own group after the pre-allocation draws. */
-	for (r = 0; r < 3; ++r)
+	for (r = 0; r < 5; ++r)
 	{
-		int ghosts = r ? 2 : 0, next;
+		int ghosts = r == 0 ? 0 : r == 3 ? 1 : r == 4 ? 255 : 2, next;
 		reset_world ();
+		allocs = hwcl_tent_allocs;
 		models_missing = r == 2;
 		begin (HWTE_HWBONEPOWER);
 		put_byte (ghosts);
@@ -1113,6 +1114,14 @@ static void test_effects (void)
 		{
 			for (n = 0; n < 3 + 6; ++n) (void)rand ();
 			expect (!live_explosions () && rand () == next, "missing ghost and shard draw order", r);
+			continue;
+		}
+		expect (hwcl_tent_allocs - allocs == 21 + ghosts, "bone impact allocation count", r);
+		if (ghosts == 255)
+		{
+			for (n = 0; n < ghosts * 3 + 20 * 13; ++n) (void)rand ();
+			expect (live_explosions () == HWCL_MAX_EXPLOSIONS && rand () == next,
+				"maximum ghost count finishes shards after pool reuse", r);
 			continue;
 		}
 		expect (live_explosions () == 21 + ghosts, "bone impact counts", r);
