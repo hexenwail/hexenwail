@@ -227,6 +227,7 @@ extern "C" fn rain_flight(
 // state stay in C and are not borrowed during the motion step.
 #[cfg(feature = "cl_hw_serverdata")]
 #[repr(C)]
+#[derive(Default)]
 struct ExplosionMotion {
     origin: Vec3,
     previous: Vec3,
@@ -243,6 +244,9 @@ struct ExplosionMotion {
     scale: i32,
     animation: i32,
 }
+
+#[cfg(feature = "cl_hw_serverdata")]
+const _: () = assert!(core::mem::size_of::<ExplosionMotion>() == 112);
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitFlyer"]
@@ -1553,24 +1557,23 @@ extern "C" fn emit_flames(
 
 // Player gibs and fire wall impacts share Raven's 70 ms cutoff.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ImpactBudget"]
-extern "C" fn impact_budget(dt: f64) -> i32 {
+fn impact_budget(dt: f64) -> i32 {
     if dt < 0.07 { 12 } else { 4 }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_FlameImpact"]
-extern "C" fn flame_impact(
-    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, frames: i32, random: extern "C" fn() -> i32,
+#[export_name = "HWCL_FlameImpacts"]
+extern "C" fn flame_impacts(
+    model: *mut u8, pos: &Vec3, now: f64, dt: f64, frames: i32, draw: extern "C" fn() -> i32,
+    emit: extern "C" fn(*mut u8, &Vec3, f64, f64),
 ) {
-    for (out, &centre) in ex.origin.iter_mut().zip(pos) {
-        *out = centre + (random() % 32 - 16) as f32;
+    let end = now + frames as f64 * 0.05;
+    for _ in 0..impact_budget(dt) {
+        let origin = pos.map(|centre| centre + (draw() % 32 - 16) as f32);
+        // Integer (rand() % 150) / 200 consumed a draw but never staggered sprites.
+        draw();
+        emit(model, &origin, now, end);
     }
-    // The original integer (rand() % 150) / 200 consumed a draw but
-    // never staggered the sprites.
-    random();
-    ex.start = now;
-    ex.end = now + frames as f64 * 0.05;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1752,11 +1755,26 @@ extern "C" fn resolve_beam(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_LaunchGib"]
-extern "C" fn launch_gib(
-    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, angle: i32, pitch: i32, force: i32,
+#[export_name = "HWCL_TryGibs"]
+extern "C" fn try_gibs(
+    packet: &DirectionalEffect, now: f64, dt: f64, draw: extern "C" fn() -> i32,
+    direction: DirectionFn, place: extern "C" fn(&ExplosionMotion, i32) -> i32,
+) -> i32 {
+    for _ in 0..impact_budget(dt) {
+        let mut piece = ExplosionMotion::default();
+        let model = launch_gib(&mut piece, packet, now, draw, direction);
+        let status = place(&piece, model);
+        if status != 0 { return status; }
+    }
+    0
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn launch_gib(
+    ex: &mut ExplosionMotion, packet: &DirectionalEffect, now: f64,
     draw: extern "C" fn() -> i32, direction: DirectionFn,
 ) -> i32 {
+    let (pos, angle, pitch, force) = (&packet.origin, packet.yaw, packet.pitch, packet.force);
     for i in 0..3 {
         ex.origin[i] = pos[i] + (draw() % 40 - if i == 2 { 0 } else { 20 }) as f32;
     }
