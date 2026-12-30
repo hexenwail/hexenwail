@@ -1496,6 +1496,34 @@ extern "C" fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryBlastImpact"]
+extern "C" fn try_blast_impact(
+    kind: i32, pos: &mut Vec3, dt: f64, draw: extern "C" fn() -> i32,
+    lit: extern "C" fn(i32, &Vec3) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    chunk: extern "C" fn(*mut u8, &Vec3, i32, &ImpactChunk),
+    sprite: extern "C" fn(i32, *const f32, &mut Burst) -> i32,
+    sound: extern "C" fn(i32, &mut Vec3) -> i32,
+) -> i32 {
+    let budget = blast_budget(kind, dt);
+    if kind == 56 {
+        let status = lit(61, pos); // Purify's central flash precedes the burst.
+        if status != 0 { return status; }
+    }
+    if budget.before != 0 {
+        let status = try_impact_chunks(pos, METEOR, 0, budget.before, resolve, chunk);
+        if status != 0 { return status; }
+    }
+    let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, draw, sprite);
+    if status != 0 { return status; }
+    if budget.after != 0 {
+        let status = try_impact_chunks(pos, ACID, 0, budget.after, resolve, chunk);
+        if status != 0 { return status; }
+    }
+    sound(budget.sound, pos)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
     ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, data: f32,
