@@ -255,7 +255,13 @@ static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 typedef struct { const char *name; int numframes; } qmodel_t;
 typedef struct { const char *name; } sfx_t;
 typedef struct { int contents; } mleaf_t;
-typedef struct { vec3_t origin; float radius, die, decay, color[4]; } dlight_t;
+typedef struct {
+	vec3_t origin;
+	float radius, die, decay, minlight;
+	int key;
+	qboolean dark;
+	float color[4];
+} dlight_t;
 typedef struct
 {
 	vec3_t origin, angles;
@@ -2696,7 +2702,15 @@ static void test_muzzle_hooks (void)
 		if (type == HWTE_LIGHTNINGBALL)
 			put_short (launches[i].speed);
 		put_byte (launches[i].length);
+		memset (&test_dlight, 0, sizeof(test_dlight));
 		run_exact (type, "flyer speed and length");
+		if (type == HWTE_LIGHTNINGBALL)
+		{
+			const float color[] = {.2f, .1f, .05f, .7f};
+			expect (test_dlight.origin[0] == 40 && test_dlight.origin[1] == 50 && test_dlight.origin[2] == 60 &&
+				test_dlight.radius == 350 && test_dlight.decay == 300 && test_dlight.die == (float)(cl.time + .5) &&
+				!memcmp (test_dlight.color, color, sizeof(color)), "lightning flash outlives a zero-length shot", type);
+		}
 		for (n = 0; n < launches[i].parts; ++n)
 		{
 			hwcl_explosion_t *ex = &hwcl_explosions[n];

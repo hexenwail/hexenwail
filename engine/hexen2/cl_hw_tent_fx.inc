@@ -1082,10 +1082,12 @@ static void HWCL_AcidImpact (vec3_t pos, int type)
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
  * The caller holds this to hwte_fixed_size[] byte for byte. */
+extern void HWCL_ProjectileLight (dlight_t *light, const vec3_t origin, double now,
+		int (*flame_draw)(void));
+
 static void HWCL_TEntEffect (int type)
 {
 	hwcl_explosion_t	*ex;
-	dlight_t	*dl;
 	vec3_t	pos, vel, org;
 	float	sinval, cosval;
 	int	i, cnt, cnt2, rnd, chType, damage, ent;
@@ -1539,10 +1541,7 @@ static void HWCL_TEntEffect (int type)
 			AngleVectors (angles, forward, right, up);
 		}
 
-		dl = CL_AllocDlight (0);
-		VectorCopy (pos, dl->origin);
-		dl->radius = 200 + (rand() & 31);
-		dl->die = cl.time + 0.001;
+		HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, rand);
 
 		VectorCopy (pos, curPos);
 
@@ -1656,15 +1655,7 @@ static void HWCL_TEntEffect (int type)
 		case HWTE_MEGAMETEOR:		speed = 1600; break;
 		case HWTE_ACID_BALL_FLY:	speed = 850; break;
 		case HWTE_LIGHTNINGBALL:
-			dl = CL_AllocDlight (0);
-			VectorCopy (pos, dl->origin);
-			dl->radius = 350;
-			dl->die = cl.time + 0.5;
-			dl->decay = 300;
-			dl->color[0] = 0.2;
-			dl->color[1] = 0.1;
-			dl->color[2] = 0.05;
-			dl->color[3] = 0.7;
+			HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, NULL);
 			break;
 		}
 		flight = HWCL_Flight (yaw, pitch, length, speed,
