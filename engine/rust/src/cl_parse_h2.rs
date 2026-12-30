@@ -139,34 +139,50 @@ extern "C" fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
 }
 
-// The class table has two masks followed by ten selectable color rows.
-// Bottom wins where both masks select the same pixel. Invalid selectors
-// and unavailable classes leave the original colormap intact.
+mod palette {
+    #![forbid(unsafe_code)]
+
+    pub(super) type Map = [u8; 64 * 256];
+    // Two masks followed by ten selectable rows in gfx/player.lmp.
+    pub(super) type Class = [[u8; 256]; 12];
+
+    pub(super) fn apply(dest: &mut Map, source: &Map, rows: &Class, top: usize, bottom: usize) {
+        let mut indices = [0u8; 256];
+        for (i, index) in indices.iter_mut().enumerate() {
+            // The bottom ramp wins where both masks select the same pixel.
+            *index = if bottom != 0 && rows[1][i] != 255 {
+                rows[bottom + 1][i]
+            } else if top != 0 && rows[0][i] != 255 {
+                rows[top + 1][i]
+            } else { i as u8 };
+        }
+        for (out, row) in dest.chunks_exact_mut(256).zip(source.chunks_exact(256)) {
+            for (pixel, &index) in out.iter_mut().zip(&indices) {
+                *pixel = row[index as usize];
+            }
+        }
+    }
+}
+
+// SAFETY: source and dest are disjoint, initialized 64-grade maps. For a
+// selected class the renderer supplies its 12 rows at the fixed class offset.
+// No renderer callback may run while these maps are borrowed.
+#[deny(unsafe_op_in_unsafe_fn)]
 unsafe fn translate_palette(
     dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; 5],
     class: i32, colors: i32,
 ) {
-    let top = color_ramp((colors >> 4) & 15);
-    let bottom = color_ramp(colors & 15);
+    let top = color_ramp((colors >> 4) & 15) as usize;
+    let bottom = color_ramp(colors & 15) as usize;
+    let source = unsafe { &*source.cast::<palette::Map>() };
+    let dest = unsafe { &mut *dest.cast::<palette::Map>() };
     if !(1..=5).contains(&class) || (top == 0 && bottom == 0) {
-        ptr::copy_nonoverlapping(source, dest, 64 * 256);
+        dest.copy_from_slice(source);
         return;
     }
-    let masks = data.add(256 + offsets[class as usize - 1] as usize);
-    let mut indices = [0u8; 256];
-    for (i, index) in indices.iter_mut().enumerate() {
-        *index = if bottom != 0 && *masks.add(256 + i) != 255 {
-            *masks.add((bottom as usize + 1) * 256 + i)
-        } else if top != 0 && *masks.add(i) != 255 {
-            *masks.add((top as usize + 1) * 256 + i)
-        } else { i as u8 };
-    }
-    for grade in 0..64 {
-        let row = source.add(grade * 256);
-        for (i, &index) in indices.iter().enumerate() {
-            *dest.add(grade * 256 + i) = *row.add(index as usize);
-        }
-    }
+    let offset = 256 + offsets[class as usize - 1] as usize;
+    let rows = unsafe { &*data.add(offset).cast::<palette::Class>() };
+    palette::apply(dest, source, rows, top, bottom);
 }
 
 struct Packet {
@@ -251,13 +267,11 @@ extern "C" {
     fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
 }
 
-// The immutable table holds only addresses. Dereferencing the live slots
-// still requires exclusive access on the engine thread.
+// As in cl_inlude, project addresses and layout constants without giving
+// Fields a Sync implementation. These are not snapshots: only the engine
+// thread may dereference them, and callbacks can replace the live values.
 #[cfg(feature = "engine_storage")]
-unsafe impl Sync for Fields {}
-
-#[cfg(feature = "engine_storage")]
-static F: Fields = unsafe {
+const F: Fields = unsafe {
     use core::mem::{offset_of, size_of};
     use crate::{cl_storage::{cl, cl_entities, cl_static_entities, RenderEntity},
         cl_init::{cl_shownet, r_lerpmove}, client_static::cls, server_client_h2::{sv, svs}};
