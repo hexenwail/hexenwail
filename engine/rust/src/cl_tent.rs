@@ -482,54 +482,49 @@ const DEBRIS_MODEL_BASE: i32 = 7; // HWM_SPLNTER1
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_place_debris(
     piece: &ExplosionMotion, offset: i32, material: i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
-    let mut model = core::ptr::null_mut();
-    let status = resolve(DEBRIS_MODEL_BASE + offset, &mut model);
-    if status == 0 && !model.is_null() { emit(model, piece, material); }
-    status
+    with_model(DEBRIS_MODEL_BASE + offset, resolve, |model| emit(model, piece, material))
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_impact_chunks(
     pos: &Vec3, material: i32, shatter: bool, count: i32,
     now: f64, draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     // These three materials have fixed models. Unlike directed chunks,
     // no percentile is drawn, even if the group loads successfully.
     let debris = crate::cl_debris::select_hw(material, 0);
-    let mut model = core::ptr::null_mut();
-    let status = resolve(DEBRIS_MODEL_BASE + debris.model, &mut model);
-    if status != 0 || model.is_null() { return status; }
-    let (spread, lift, spin, scale) = match material {
-        ICE => (500, -50, 1, if shatter { 65 } else { 35 }),
-        ACID => (250, 200, 4, 45),
-        METEOR => (200, 150, 4, 45),
-        _ => unreachable!(),
-    };
-    // Placement copies the motion; only the randomized fields change per piece.
-    let mut piece = ExplosionMotion {
-        origin: *pos,
-        flags: debris.flags,
-        light: if material == ICE { 128 } else { 0 },
-        ..Default::default()
-    };
-    for _ in 0..count {
-        piece.velocity[0] = (draw() % (2 * spread) - spread) as f32;
-        piece.velocity[1] = (draw() % (2 * spread) - spread) as f32;
-        piece.velocity[2] = (draw() % 200 + lift) as f32;
-        debris_motion(&mut piece, now, false, spin, draw);
-        piece.scale = scale + draw() % 10;
-        if material == ICE {
-            piece.end = now + 2.0;
-            if shatter { piece.end += 3.0; }
+    with_model(DEBRIS_MODEL_BASE + debris.model, resolve, |model| {
+        let (spread, lift, spin, scale) = match material {
+            ICE => (500, -50, 1, if shatter { 65 } else { 35 }),
+            ACID => (250, 200, 4, 45),
+            METEOR => (200, 150, 4, 45),
+            _ => unreachable!(),
+        };
+        // Placement copies the motion; only the randomized fields change per piece.
+        let mut piece = ExplosionMotion {
+            origin: *pos,
+            flags: debris.flags,
+            light: if material == ICE { 128 } else { 0 },
+            ..Default::default()
+        };
+        for _ in 0..count {
+            piece.velocity[0] = (draw() % (2 * spread) - spread) as f32;
+            piece.velocity[1] = (draw() % (2 * spread) - spread) as f32;
+            piece.velocity[2] = (draw() % 200 + lift) as f32;
+            debris_motion(&mut piece, now, false, spin, draw);
+            piece.scale = scale + draw() % 10;
+            if material == ICE {
+                piece.end = now + 2.0;
+                if shatter { piece.end += 3.0; }
+            }
+            emit(model, &piece, material);
         }
-        emit(model, &piece, material);
-    }
-    0
+    })
 }
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
@@ -1368,32 +1363,30 @@ fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadRavenSmoke"]
 extern "C" fn try_read_raven_smoke(
-    dying: i32, now: f64, lifetime: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: MotionEmit,
+    kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
+    resolve: EffectModel, emit: MotionEmit,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut origin = [0.0; 3];
     if point(&mut origin) == 0 { return 0; }
+    let dying = kind == 38; // HWTE_HWRAVENDIE
     let mut white = core::ptr::null_mut();
     let status = resolve(5, &mut white);
     if status != 0 { return status; }
     let mut puff = ExplosionMotion {
-        origin, start: now, end: now + lifetime, ..Default::default()
+        origin, start: now, end: now + 0.5, ..Default::default()
     };
-    if dying != 0 {
+    if dying {
         // Resolve red only after the first puff: cancellation keeps it.
         if !white.is_null() {
             puff.velocity = [0.0, 8.0, -10.0];
             emit(white, &puff);
         }
-        let mut red = core::ptr::null_mut();
-        let status = resolve(6, &mut red);
-        if status != 0 { return status; }
-        if !red.is_null() {
+        let status = with_model(6, resolve, |red| {
             puff.velocity = [0.0, 0.0, -10.0];
             emit(red, &puff);
-        }
+        });
+        if status != 0 { return status; }
         if !white.is_null() {
             puff.velocity = [0.0, -8.0, -10.0];
             emit(white, &puff);
@@ -1405,7 +1398,7 @@ extern "C" fn try_read_raven_smoke(
             emit(white, &puff);
         }
     }
-    sound(1, if dying != 0 { 8 } else { 9 }, &mut origin)
+    sound(1, if dying { 8 } else { 9 }, &mut origin)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

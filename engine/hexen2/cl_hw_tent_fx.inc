@@ -651,9 +651,10 @@ static void HWCL_UpdateShot (hwcl_explosion_t *ex)
 	HWCL_StepShot (ex, ex->trail, &ex->data, cl.time, host_frametime, R_RocketTrail);
 }
 
+_Static_assert (HWTE_HWRAVENDIE == 38 && HWTE_HWRAVENEXPLODE == 39, "cl_tent.rs raven packets");
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_REDSMK1 == 6 && HWS_RAVENDIE == 8 && HWS_RAVENGO == 9,
 		"cl_tent.rs raven smoke and sounds");
-extern int HWCL_TryReadRavenSmoke (int dying, double now, double lifetime, int (*point)(vec3_t),
+extern int HWCL_TryReadRavenSmoke (int type, double now, int (*point)(vec3_t),
 		int (*resolve)(int, qmodel_t **),
 		void (*emit)(qmodel_t *, const void *), int (*sound)(int, int, vec3_t));
 
@@ -908,8 +909,8 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWRAVENDIE:
 	case HWTE_HWRAVENEXPLODE:
-		Host_Propagate (HWCL_TryReadRavenSmoke (type == HWTE_HWRAVENDIE, cl.time, HX_FRAME_TIME * 10,
-				HWCL_ReadTEntPoint, HWCL_TryEffectModel, HWCL_EmitMotion, HWCL_TrySoundChan));
+		Host_Propagate (HWCL_TryReadRavenSmoke (type, cl.time, HWCL_ReadTEntPoint,
+				HWCL_TryEffectModel, HWCL_EmitMotion, HWCL_TrySoundChan));
 		return;
 
 	case HWTE_HWBONEPOWER2:

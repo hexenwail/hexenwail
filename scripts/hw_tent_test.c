@@ -185,7 +185,6 @@ static void Con_DPrintf (const char *fmt, ...)
 #define SCALE_TYPE_UNIFORM	0
 #define SCALE_TYPE_XYONLY	8
 #define SCALE_ORIGIN_CENTER	0
-#define HX_FRAME_TIME		0.05
 #define CONTENTS_EMPTY		-1
 #define CONTENTS_SOLID		-2
 /* Above the pool size on purpose: with every slot linkable, a think
