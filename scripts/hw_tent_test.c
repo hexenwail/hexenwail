@@ -3035,7 +3035,7 @@ static void test_effects (void)
 	host_frametime = 0.25;
 	ex->trail = rt_acidball;
 	HWCL_UpdateSpriteShot (ex);
-	expect (live_explosions () == 1, "acid does not replay skipped even ticks", -1);
+	expect (live_explosions () == 1 && mod_calls == 1, "skipped acid tick avoids a model lookup", -1);
 	cl.time = 1.25;
 	host_frametime = 0.125;
 	HWCL_UpdateSpriteShot (ex);
