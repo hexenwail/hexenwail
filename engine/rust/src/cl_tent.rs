@@ -733,10 +733,19 @@ extern "C" fn storm_tick(clock: f32, dt: f64) -> StormTick {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_StormBeam"]
-extern "C" fn storm_beam(org: &Vec3, x: i32, y: i32, source: &mut Vec3, dest: &mut Vec3) {
-    *source = [org[0] + (x % 100 - 50) as f32, org[1] + (y % 100 - 50) as f32, org[2]];
-    *dest = [source[0], source[1], source[2] + 128.0];
+#[export_name = "HWCL_StormBeams"]
+extern "C" fn storm_beams(
+    entity: i32, origin: &Vec3, draw: extern "C" fn() -> i32,
+    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &Vec3) -> i32,
+) {
+    for tag in 0..5 {
+        // Draw only the attempted offset pair, even when allocation fails.
+        let x = origin[0] + (draw() % 100 - 50) as f32;
+        let y = origin[1] + (draw() % 100 - 50) as f32;
+        let source = [x, y, origin[2]];
+        let dest = [x, y, origin[2] + 128.0];
+        if emit(entity, tag, &source, &dest, origin) == 0 { break; }
+    }
 }
 
 // Only the tick we land on can emit. Do not replay skipped tenths.

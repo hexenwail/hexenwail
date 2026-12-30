@@ -388,6 +388,7 @@ static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
 static vec3_t last_stream_source, last_stream_dest;
 static vec3_t storm_source[5], storm_dest[5];
+static int storm_refuse = -1;
 static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
@@ -401,6 +402,8 @@ static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 	if (ent < 0 || ent >= MAX_EDICTS)
 		stream_bad_ent++;
 	if (!models[0])
+		return false;
+	if (storm_refuse >= 0 && tag == storm_refuse)
 		return false;
 	stream_calls++;
 	VectorCopy (source, last_stream_source);
@@ -2325,6 +2328,29 @@ static void test_effects (void)
 	put_fixed (HWTE_ICESTORM, 2, 5);
 	run_exact (HWTE_ICESTORM, "storm without beam model");
 	expect (rand() == next_draw, "failed stream stops after one offset pair", HWTE_ICESTORM);
+
+	for (storm_refuse = 0; storm_refuse <= 5; ++storm_refuse)
+	{
+		reset_world ();
+		stream_calls = stream_attached = stream_attach_ok = 0;
+		srand (314);
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "storm stream capacity");
+		next_draw = rand ();
+		srand (314);
+		for (int tag = 0; tag <= storm_refuse && tag < 5; ++tag)
+		{
+			int x = 10 + rand () % 100 - 50;
+			int y = 20 + rand () % 100 - 50;
+			expect (storm_source[tag][0] == x && storm_source[tag][1] == y &&
+				storm_dest[tag][0] == x && storm_dest[tag][1] == y,
+				"storm draws x then y for each attempted tag", tag);
+		}
+		expect (rand () == next_draw && stream_calls == storm_refuse &&
+			stream_attach_ok == storm_refuse && impact.channel < 0,
+			"storm sound survives refusal and later beams consume no draws", storm_refuse);
+	}
+	storm_refuse = -1;
 
 	/* 16. level change / disconnect: nothing survives the clear */
 	reset_world ();
