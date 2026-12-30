@@ -405,7 +405,10 @@ static void HWCL_TEntDirection (float angle, float pitch, float speed,
 }
 
 typedef struct { vec3_t angles, velocity; double duration; } hwcl_flight_t;
-extern hwcl_flight_t HWCL_Flight (int yaw, int pitch, int length, int speed, double seconds,
+_Static_assert (HWTE_AXE == 70 && HWTE_SWORD_SHOT == 72 && HWTE_ICESHOT == 73 &&
+		HWTE_LIGHTNINGBALL == 75 && HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79,
+		"cl_tent.rs projectile speeds");
+extern hwcl_flight_t HWCL_Flight (int type, int yaw, int pitch, int length, int wire_speed,
 		void (*direction)(float, float, float, vec3_t));
 typedef struct { hwcl_flight_t flight; vec3_t spread; int side_scale; } hwcl_rain_t;
 extern hwcl_rain_t HWCL_RainFlight (int yaw, int pitch, int length, int health,
@@ -1613,21 +1616,19 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
 	{
-		int yaw, pitch, length, speed, health, model;
+		int yaw, pitch, length, wire_speed, health, model;
 		hwcl_flight_t flight;
 
 		HWCL_ReadCoords (pos);
 		yaw = MSG_ReadByte ();
 		pitch = MSG_ReadByte ();
-		speed = type == HWTE_LIGHTNINGBALL ? MSG_ReadShort () : 1000;
+		wire_speed = type == HWTE_LIGHTNINGBALL ? MSG_ReadShort () : 0;
 		length = MSG_ReadByte ();
 		health = type == HWTE_BLOODRAIN ? MSG_ReadByte () : 0;
 		if (msg_badread)
 			return;
 
-		switch (type)
-		{
-		case HWTE_BLOODRAIN:
+		if (type == HWTE_BLOODRAIN)
 		{
 			hwcl_rain_t rain = HWCL_RainFlight (yaw, pitch, length, health, HWCL_TEntDirection);
 			vec3_t forward, right = {0}, up;
@@ -1655,8 +1656,7 @@ static void HWCL_TEntEffect (int type)
 			HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, NULL);
 			break;
 		}
-		flight = HWCL_Flight (yaw, pitch, length, speed,
-				type == HWTE_LIGHTNINGBALL ? 0.2 : 0.3, HWCL_TEntDirection);
+		flight = HWCL_Flight (type, yaw, pitch, length, wire_speed, HWCL_TEntDirection);
 
 		switch (type)
 		{

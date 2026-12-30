@@ -2744,6 +2744,9 @@ static void test_muzzle_hooks (void)
 	/* Lightning alone carries signed speed and uses a shorter trail clock. */
 	static const struct { int type, speed, length, parts; } launches[] = {
 		{HWTE_LIGHTNINGBALL, -32768, 255, 1}, {HWTE_LIGHTNINGBALL, 32767, 0, 1},
+		{HWTE_LIGHTNINGBALL, 0, 127, 1}, {HWTE_SWORD_SHOT, 1200, 201, 1},
+		{HWTE_PURIFY2_MISSILE, 1000, 37, 1}, {HWTE_METEOR, 1000, 99, 1},
+		{HWTE_ACID_BLOB_FLY, 1000, 254, 1},
 		{HWTE_AXE, 1100, 255, 2}, {HWTE_ICESHOT, 1200, 1, 2},
 		{HWTE_MEGAMETEOR, 1600, 1, 1}, {HWTE_ACID_BALL_FLY, 850, 255, 1}
 	};
@@ -2773,6 +2776,7 @@ static void test_muzzle_hooks (void)
 		{
 			hwcl_explosion_t *ex = &hwcl_explosions[n];
 			expect (ex->model && ex->velocity[0] == launches[i].speed &&
+					muzzle_calls[n].velocity[0] == launches[i].speed &&
 					ex->endTime == cl.time + length * (type == HWTE_LIGHTNINGBALL ? .2 : .3),
 					"each part uses packet speed and rounded duration", type);
 		}

@@ -134,9 +134,19 @@ extern "C" fn burst_bolts(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_Flight"]
 extern "C" fn flight(
-    yaw: i32, pitch: i32, length: i32, speed: i32, seconds: f64,
+    kind: i32, yaw: i32, pitch: i32, length: i32, wire_speed: i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
 ) -> Flight {
+    // Only lightning carries a signed speed. Zero is a stationary bolt,
+    // not a request for the default speed.
+    let (speed, seconds) = match kind {
+        70 => (1100, 0.3),      // axe
+        72 | 73 => (1200, 0.3), // sword, ice
+        75 => (wire_speed, 0.2),
+        76 => (1600, 0.3),      // mega meteor
+        79 => (850, 0.3),       // acid ball
+        _ => (1000, 0.3),       // Purify, meteor, acid blob
+    };
     let duration = (length as f64 * 0.01) as f32 as f64 * seconds;
     launch(yaw, pitch, speed, duration, direction)
 }
