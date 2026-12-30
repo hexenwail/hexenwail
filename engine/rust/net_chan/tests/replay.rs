@@ -270,6 +270,33 @@ unsafe fn scenario(name: &str) {
             }
             assert_eq!(rx(c, &[6, 0, 0, 0, 3, 0, 0, 0]), 1);
             assert_eq!((c.drop_count, net_drop), (2, 2));
+            #[cfg(not(feature = "c-oracle"))]
+            {
+                use channel::imp::HWCL_ProcessPacket;
+                let mut data = [7, 0, 0, 128, 0, 0, 0, 0, 42];
+                SZ_Init(&raw mut net_message, data.as_mut_ptr(), data.len() as i32);
+                net_message.cursize = data.len() as i32;
+                net_from = addr;
+                net_from.port += 1;
+                msg_io::msg_readcount = 3;
+                assert_eq!(HWCL_ProcessPacket(c), 0);
+                assert_eq!({ msg_io::msg_readcount }, 3);
+                assert_eq!(c.incoming_sequence, 6);
+                net_from = addr;
+                assert_eq!(HWCL_ProcessPacket(c), 2);
+                assert_eq!(msg_io::MSG_ReadByte(), 42);
+                assert_eq!(HWCL_ProcessPacket(c), 0); // duplicate reliable
+                assert_eq!(c.incoming_reliable_sequence, 1);
+                data[0] = 8;
+                data[3] = 0;
+                data[7] = 128; // an ACK alone is not a reliable payload
+                assert_eq!(HWCL_ProcessPacket(c), 1);
+                assert_eq!(c.incoming_reliable_sequence, 1);
+                data[0] = 9;
+                data[3] = 128;
+                assert_eq!(HWCL_ProcessPacket(c), 2);
+                assert_eq!(c.incoming_reliable_sequence, 0);
+            }
         }
         "overflow" => {
             for n in 0..2 {

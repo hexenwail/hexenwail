@@ -767,12 +767,33 @@ pub(crate) mod imp {
     /// callbacks must keep the channel and packet storage live.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_Process(chan: *mut NetChanC) -> c_int {
+        // SAFETY: same packet and channel contract; retain the legacy demo
+        // exception and qboolean result for the shared entry point.
+        unsafe { process_packet(chan, not_demo_playback()).is_some() as c_int }
+    }
+
+    /// # Safety
+    /// Same as `HWNetchan_Process`. The live client always checks the peer,
+    /// even if the Hexen II demo flag is set.
+    #[cfg(not(any(feature = "hwsv_target", feature = "sys_unix_hw")))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_ProcessPacket(chan: *mut NetChanC) -> c_int {
+        // SAFETY: the client owns the channel and current datagram.
+        match unsafe { process_packet(chan, true) } {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        }
+    }
+
+    // Only accepted packets report the reliable bit of the first word.
+    unsafe fn process_packet(chan: *mut NetChanC, check_peer: bool) -> Option<bool> {
         // SAFETY: use the target's live source address and channel; compare
         // before selecting the message so a foreign packet leaves cursors alone.
-        if unsafe { not_demo_playback() }
+        if check_peer
             && unsafe { HWNET_CompareAdr(&raw const FROM, &raw const (*chan).remote_address) } == 0
         {
-            return 0;
+            return None;
         }
 
         let msg = &raw mut MESSAGE;
@@ -810,7 +831,7 @@ pub(crate) mod imp {
                     );
                 }
             }
-            return 0;
+            return None;
         };
 
         // SAFETY: only accepted packets publish this engine-owned drop count.
@@ -857,6 +878,6 @@ pub(crate) mod imp {
             (*chan).last_received = now as f32;
         }
 
-        1
+        Some(reliable_message != 0)
     }
 }
