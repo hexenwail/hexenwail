@@ -302,9 +302,12 @@ int Host_TryLoadModel (const char *name, qmodel_t **out)
  * with one is a crash in the client; counted, and asserted zero. */
 static mleaf_t test_leaf = { CONTENTS_EMPTY };
 static int null_leaf_calls;
+static int leaf_probes;
+static vec3_t last_probe;
 static mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *m)
 {
-	(void)p;
+	leaf_probes++;
+	VectorCopy (p, last_probe);
 	if (!m)
 		null_leaf_calls++;
 	return &test_leaf;
@@ -1733,6 +1736,24 @@ static void test_effects (void)
 	HWCL_TelEffectUpdate (ex);
 	expect (!ex->frameFunc && live_explosions () == 3,
 			"teleport may emit on its final callback", -1);
+
+	/* Delayed, expired and non-colliding effects share the same frame step. */
+	for (int mode = 0; mode < 4; ++mode)
+	{
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_AXTAIL);
+		ex->startTime = cl.time + .5;
+		ex->endTime = mode == 1 ? cl.time + .25 : cl.time + 1;
+		ex->origin[0] = 17;
+		ex->velocity[0] = 8;
+		ex->exflags = mode == 2 ? 0 : HWEX_COLLIDE;
+		test_leaf.contents = mode == 1 || mode == 3 ? CONTENTS_EMPTY : CONTENTS_SOLID;
+		leaf_probes = 0;
+		expect (!run_frame (.25) && leaf_probes == (mode != 2) &&
+			(mode == 2 || last_probe[0] == 17), "probe before motion and expiry only for collision", mode);
+		expect (!!ex->model == (mode >= 2) && ex->origin[0] == (mode >= 2 ? 19 : 17),
+			"retired effects stop while delayed survivors move", mode);
+	}
 
 	reset_world ();
 	ex = HWCL_NewExplosion (HWM_AXTAIL);
