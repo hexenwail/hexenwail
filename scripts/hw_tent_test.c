@@ -3463,16 +3463,23 @@ static void test_effects (void)
 		}
 	}
 
+	for (int cancel = 0; cancel <= 1; ++cancel)
 	for (r = 0; r < 3; ++r)
 	{
 		int count = r == 2 ? 0 : r ? 4 : 12, next;
 		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "firewall impact sound bank", r);
+		host_status = 0;
+		cancel_sound = cancel ? 3 : 0;
 		models_missing = r == 2;
 		srand (937);
 		host_frametime = r ? 0.07 : 0.069;
 		begin (HWTE_FIREWALL_IMPACT);
 		put_coord3 (1, 2, 3);
 		run_exact (HWTE_FIREWALL_IMPACT, "fire wall impact");
+		expect (host_status == cancel_sound && impact.sample == hwcl_tent_sfx[HWS_FLAMEEND]->name,
+			"firewall sound follows sprites even without a model", r);
+		cancel_sound = 0;
 		next = rand();
 		expect (live_explosions () == count, "impact budget changes at 70 ms", r);
 		srand (937);

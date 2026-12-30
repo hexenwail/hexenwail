@@ -1759,18 +1759,31 @@ fn impact_budget(dt: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_FlameImpacts"]
-extern "C" fn flame_impacts(
-    model: *mut u8, pos: &Vec3, now: f64, dt: f64, frames: i32, draw: extern "C" fn() -> i32,
+#[export_name = "HWCL_TryReadFlameImpact"]
+extern "C" fn try_read_flame_impact(
+    now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    draw: extern "C" fn() -> i32,
     emit: extern "C" fn(*mut u8, &Vec3, f64, f64),
-) {
-    let end = now + frames as f64 * 0.05;
-    for _ in 0..impact_budget(dt) {
-        let origin = pos.map(|centre| centre + (draw() % 32 - 16) as f32);
-        // Integer (rand() % 150) / 200 consumed a draw but never staggered sprites.
-        draw();
-        emit(model, &origin, now, end);
+    sound: extern "C" fn(i32, &mut Vec3) -> i32,
+) -> i32 {
+    let mut pos = [0.0; 3];
+    if point(&mut pos) == 0 { return 0; }
+    let mut model = core::ptr::null_mut();
+    let mut frames = 0;
+    let status = resolve(73, &mut model, &mut frames);
+    if status != 0 { return status; }
+    // A missing model skips all sprite draws, but not the impact sound.
+    if !model.is_null() {
+        let end = now + frames as f64 * 0.05;
+        for _ in 0..impact_budget(dt) {
+            let origin = pos.map(|centre| centre + (draw() % 32 - 16) as f32);
+            // Integer (rand() % 150) / 200 consumed a draw but never staggered sprites.
+            draw();
+            emit(model, &origin, now, end);
+        }
     }
+    sound(29, &mut pos)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

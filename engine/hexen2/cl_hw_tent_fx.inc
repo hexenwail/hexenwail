@@ -690,7 +690,7 @@ extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		void (*emit)(qmodel_t *, int, const void *),
 		int (*sound)(int, int, vec3_t));
 
-static int HWCL_TryBoneModel (int id, qmodel_t **model, int *frames)
+static int HWCL_TryEffectModelFrames (int id, qmodel_t **model, int *frames)
 {
 	int status = HWCL_TryEffectModel (id, model);
 	if (!status && *model)
@@ -1071,7 +1071,7 @@ static void HWCL_BlastImpact (int type, vec3_t pos)
 
 /* For blasts whose final field is their origin. One mark at the centre,
  * independent of how many sprites this frame's budget allows. */
-static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
+static int HWCL_ReadBlastOrigin (vec3_t pos)
 {
 	HWCL_ReadCoords (pos);
 	if (msg_badread)
@@ -1116,8 +1116,10 @@ static int HWCL_FlameEmpty (vec3_t point)
 
 extern void HWCL_GroundFlame (vec3_t point, int (*empty)(vec3_t));
 
-extern void HWCL_FlameImpacts (qmodel_t *model, const vec3_t pos, double now, double dt, int frames,
-		int (*draw)(void), void (*emit)(qmodel_t *, const vec3_t, double, double));
+_Static_assert (HWM_FBOOM == 73 && HWS_FLAMEEND == 29, "cl_tent.rs firewall impact");
+extern int HWCL_TryReadFlameImpact (double now, double dt, int (*point)(vec3_t),
+		int (*resolve)(int, qmodel_t **, int *), int (*draw)(void),
+		void (*emit)(qmodel_t *, const vec3_t, double, double), int (*sound)(int, vec3_t));
 
 static void HWCL_EmitFlameImpact (qmodel_t *model, const vec3_t pos, double start, double end)
 {
@@ -1227,7 +1229,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWBONEPOWER:
 	case HWTE_HWBONERIC:
 		Host_Propagate (HWCL_TryReadBoneHit (type, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, HWCL_BoneImpact, cl.time, HWCL_TryBoneModel, HWCL_EmitBonePiece, HWCL_TrySoundChan));
+				rand, HWCL_BoneImpact, cl.time, HWCL_TryEffectModelFrames, HWCL_EmitBonePiece, HWCL_TrySoundChan));
 		return;
 
 	case HWTE_HWRAVENDIE:
@@ -1445,21 +1447,9 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_FIREWALL_IMPACT:
-	{
-		qmodel_t *model = NULL;
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		int status = HWCL_TryEffectModel (HWM_FBOOM, &model);
-		if (status)
-		{
-			Host_Propagate (status);
-			return;
-		}
-		if (model)
-			HWCL_FlameImpacts (model, pos, cl.time, host_frametime, model->numframes, rand, HWCL_EmitFlameImpact);
-		HWCL_TEntSound (HWS_FLAMEEND, pos);
+		Host_Propagate (HWCL_TryReadFlameImpact (cl.time, host_frametime, HWCL_ReadBlastOrigin,
+				HWCL_TryEffectModelFrames, rand, HWCL_EmitFlameImpact, HWCL_TryPlaySound));
 		return;
-	}
 
 	case HWTE_BLOODRAIN:
 	case HWTE_AXE:
