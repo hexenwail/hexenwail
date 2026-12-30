@@ -174,33 +174,89 @@ fn skin_name(name: &[u8]) -> &[u8] {
     if stem.ends_with(b"/") { b"base" } else { stem }
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
 impl Presentation {
-    fn update(&mut self, skin: &[u8], class: i32, top: i32, bottom: i32) -> bool {
-        let skin = skin_name(skin);
-        let class = player_class(class);
-        let (top, bottom) = (color_ramp(top), color_ramp(bottom));
-        if self.class == class && self.top == top && self.bottom == bottom &&
-            self.skin[..skin.len()] == *skin && self.skin[skin.len()] == 0
-        {
-            return false;
+    fn set_skin(&mut self, name: &[u8]) {
+        let skin = skin_name(name);
+        if self.skin[..skin.len()] != *skin || self.skin[skin.len()] != 0 {
+            self.skin[..skin.len()].copy_from_slice(skin);
+            self.skin[skin.len()] = 0;
+            self.dirty = 1;
         }
-        self.skin[..skin.len()].copy_from_slice(skin);
-        self.skin[skin.len()] = 0;
-        self.class = class;
-        self.top = top;
-        self.bottom = bottom;
-        self.dirty = 1;
-        true
+    }
+
+    fn set_class(&mut self, class: i32) {
+        let class = player_class(class);
+        if self.class != class {
+            self.class = class;
+            self.dirty = 1;
+        }
+    }
+
+    unsafe fn userinfo(&mut self, score: &mut Score, info: *const c_char) {
+        extern "C" { fn atoi(text: *const c_char) -> i32; }
+        // First occurrence wins, even when empty. Missing fields reset
+        // rather than inheriting the previous occupant's appearance.
+        let (mut name, mut skin) = (false, false);
+        let (mut class, mut top, mut bottom) = (None, None, None);
+        crate::cl_hw_serverdata::userinfo(info, |key, value| match key {
+            b"name" if !name => {
+                score.set_name(value.as_ptr());
+                name = true;
+            }
+            b"skin" if !skin => {
+                self.set_skin(value.to_bytes());
+                skin = true;
+            }
+            b"playerclass" if class.is_none() => class = Some(atoi(value.as_ptr())),
+            b"topcolor" if top.is_none() => top = Some(atoi(value.as_ptr())),
+            b"bottomcolor" if bottom.is_none() => bottom = Some(atoi(value.as_ptr())),
+            _ => (),
+        });
+        if !name { score.name[0] = 0; }
+        if !skin { self.set_skin(b""); }
+        self.set_class(class.unwrap_or(1));
+        let top = color_ramp(top.unwrap_or(0));
+        let bottom = color_ramp(bottom.unwrap_or(0));
+        if (self.top, self.bottom) != (top, bottom) {
+            self.top = top;
+            self.bottom = bottom;
+            self.dirty = 1;
+        }
     }
 }
 
-#[export_name = "HWCL_SetPlayerPresentation"]
-unsafe extern "C" fn set_presentation(p: &mut Presentation, skin: *const c_char,
-                                     class: i32, top: i32, bottom: i32) -> i32 {
-    // The userinfo scratch string is disjoint from p and live until the
-    // next lookup. Neither its pointer nor a borrow escapes this call.
-    let name = if skin.is_null() { &[][..] } else { CStr::from_ptr(skin).to_bytes() };
-    p.update(name, class, top, bottom) as i32
+impl Score {
+    unsafe fn set_name(&mut self, name: *const c_char) {
+        q_strlcpy(self.name.as_mut_ptr(), name, self.name.len());
+    }
+}
+
+// Drain even rejected records. C applies the palette after return so
+// renderer callbacks never cross a live Rust borrow.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadIdentity"]
+unsafe extern "C" fn hw_identity(service: i32, players: &mut [Presentation; 32],
+                                levels: &mut [i32; 32]) -> i32 {
+    let slot = byte();
+    let player = players.get_mut(slot as usize);
+    let score = score_slot(slot);
+    match service {
+        40 => { // HW_SVC_UPDATEUSERINFO
+            long(); // userid
+            let info = string();
+            let (Some(p), Some(score)) = (player, score) else { return -1; };
+            p.userinfo(&mut *score, info);
+        }
+        74 => { // HW_SVC_UPDATEPCLASS
+            let packed = byte();
+            let (Some(p), Some(_)) = (player, score) else { return -1; };
+            p.set_class((packed >> 5) & 7);
+            levels[slot as usize] = packed & 31;
+        }
+        _ => unreachable!(),
+    }
+    slot
 }
 
 mod palette {
@@ -1672,10 +1728,7 @@ impl Packet {
         let Some(score) = score_slot(self.x) else { return BadSlot; };
         match self.cmd {
             svc::UPDATE_FRAGS => read_frags(Some(score)),
-            svc::UPDATE_NAME => {
-                let name = &mut (*score).name;
-                q_strlcpy(name.as_mut_ptr(), string(), name.len());
-            }
+            svc::UPDATE_NAME => (*score).set_name(string()),
             _ => {
                 let value = byte();
                 if self.cmd == svc::UPDATE_CLASS { (*score).player_class = value as f32; }

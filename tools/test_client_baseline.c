@@ -1057,47 +1057,128 @@ static void hw_hud (void)
 	assert (msg_badread && stats[1] == -1 && msg_readcount == 1);
 }
 
+/* The standalone replay links the checked parser, not host_vm.inc. */
+void CL_NewTranslation (int slot)
+{
+	extern int CL_TryNewTranslation (int);
+	assert (CL_TryNewTranslation (slot) == 0);
+}
+
+static void userinfo (int slot, const char *info)
+{
+	byte wire[1024] = {slot, 1, 2, 3, 4};
+	int n = 5 + strlen(info) + 1;
+	assert (n < sizeof(wire));
+	memcpy (wire + 5, info, n - 5);
+	wire[n] = svc_nop;
+	packet_begin (wire, n + 1);
+	HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO);
+	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+}
+
+static void appearance (const char *skin, int playerclass, int top, int bottom)
+{
+	char info[256];
+	snprintf (info, sizeof(info), "playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d\\skin\\%s",
+			playerclass, top, bottom, skin);
+	userinfo (0, info);
+}
+
 static void hw_appearance (void)
 {
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
-	assert (HWCL_SetPlayerPresentation (p, "paladin.pcx", 0, -1, 11));
+	static scoreboard_t scores[HWCL_MAX_CLIENTS];
+	cl.scores = scores;
+	cl.maxclients = HWCL_MAX_CLIENTS;
+	appearance ("paladin.pcx", 0, -1, 11);
+	assert (p->translation_dirty && cl_entities[1].colormap == scores[0].translations);
 	assert (!strcmp (p->skin, "paladin"));
 	assert (p->playerclass == 1 && p->topcolor == 0 && p->bottomcolor == 0);
 	p->translation_dirty = false;
-	assert (!HWCL_SetPlayerPresentation (p, "paladin", 1, 0, 0));
+	appearance ("paladin", 1, 0, 0);
 	assert (!p->translation_dirty);
-	assert (HWCL_SetPlayerPresentation (p, "paladin", 1, 10, 1));
+	appearance ("paladin", 1, 10, 1);
 	assert (p->translation_dirty && p->topcolor == 10 && p->bottomcolor == 1);
-	assert (!HWCL_SetPlayerPresentation (p, "paladin.pcx", 1, 10, 1));
+	appearance ("paladin.pcx", 1, 10, 1);
 	assert (p->translation_dirty); /* A duplicate cannot clear pending work. */
-	assert (HWCL_SetPlayerPresentation (p, "pal", 1, 10, 1));
+	p->translation_dirty = false;
+	appearance ("pal", 1, 10, 1);
+	assert (p->translation_dirty);
 	assert (!strcmp (p->skin, "pal"));
-	assert (HWCL_SetPlayerPresentation (p, "pal", MAX_PLAYER_CLASS, 10, 1));
+	p->translation_dirty = false;
+	appearance ("pal", MAX_PLAYER_CLASS, 10, 1);
+	assert (p->translation_dirty);
 	assert (p->playerclass == MAX_PLAYER_CLASS);
 
 	const struct { const char *input, *expected; } names[] = {
-		{NULL, "base"}, {"", "base"}, {".hidden", "base"}, {"a..b", "base"},
-		{"clan/", "base"}, {"clan/.pcx", "base"}, {"clan\\mage", "base"},
+		{"", "base"}, {".hidden", "base"}, {"a..b", "base"},
+		{"clan/", "base"}, {"clan/.pcx", "base"}, {"clan\\mage", "clan"},
 		{"clan.v2/mage", "clan.v2/mage"}, {"clan/mage.red.pcx", "clan/mage.red"},
 		{"mage.", "mage"}, {"m\200ge.pcx", "m\200ge"},
 	};
 	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-		HWCL_SetPlayerPresentation (p, names[i].input, MAX_PLAYER_CLASS + 1, 1, 10);
+		appearance (names[i].input, MAX_PLAYER_CLASS + 1, 1, 10);
 		assert (!strcmp (p->skin, names[i].expected) && p->playerclass == 1);
 	}
 	for (const char *c = ":<>\"|?*\001\037\177"; *c; c++) {
 		char bad[] = {'a', *c, 'b', 0};
-		HWCL_SetPlayerPresentation (p, bad, 1, 1, 10);
+		appearance (bad, 1, 1, 10);
 		assert (!strcmp (p->skin, "base"));
 	}
 	char limit[MAX_QPATH + 1];
 	memset (limit, 'x', MAX_QPATH);
 	limit[MAX_QPATH] = 0;
-	HWCL_SetPlayerPresentation (p, limit, 1, 1, 10);
+	appearance (limit, 1, 1, 10);
 	assert (!strcmp (p->skin, "base"));
 	limit[MAX_QPATH - 1] = 0;
-	HWCL_SetPlayerPresentation (p, limit, 1, 1, 10);
+	appearance (limit, 1, 1, 10);
 	assert (!strcmp (p->skin, limit));
+
+	userinfo (31, "\\name\\one\\name\\two\\topcolor\\ +10x\\bottomcolor\\2"
+			"\\skin\\mage.pcx\\skin\\other\\playerclass\\3\\playerclass\\1");
+	p = &hwcl_player_presentation[31];
+	assert (!strcmp (scores[31].name, "one") && !strcmp (p->skin, "mage"));
+	assert (scores[31].colors == 0xa2 && scores[31].playerclass == 3);
+	p->translation_dirty = false;
+	byte packed[] = {31, (3 << 5) | 31, svc_nop};
+	packet_begin (packed, sizeof(packed));
+	HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+	assert (!msg_badread && MSG_ReadByte () == svc_nop && !p->translation_dirty);
+	assert (hwcl_server_state.playerlevel[31] == 31);
+	packed[1] = 5 << 5;
+	packet_begin (packed, 2);
+	HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+	assert (p->translation_dirty && scores[31].playerclass == 5);
+	assert (!hwcl_server_state.playerlevel[31] && scores[31].colors == 0xa2);
+	assert (!strcmp (p->skin, "mage") && !strcmp (scores[31].name, "one"));
+	packet_begin (packed, 1);
+	HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+	assert (msg_badread && msg_readcount == 1 && scores[31].playerclass == 1);
+	assert (hwcl_server_state.playerlevel[31] == 31);
+	userinfo (31, "name\\12345678901234567890123456789012345");
+	assert (!strcmp (scores[31].name, "1234567890123456789012345678901"));
+	assert (!scores[31].colors && !strcmp (p->skin, "base"));
+	userinfo (31, "name\\\\name\\ignored");
+	assert (!scores[31].name[0]);
+	userinfo (31, "name\\old");
+	userinfo (31, "name");
+	assert (!scores[31].name[0]);
+	byte partial[] = {31, 0, 0, 0, 0, 'n', 'a', 'm', 'e', '\\', 'x'};
+	packet_begin (partial, sizeof(partial));
+	HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO);
+	assert (msg_badread && !strcmp (scores[31].name, "x"));
+	userinfo (32, "name\\outside");
+	cl.maxclients = 31;
+	for (int i = 0; i < 2; i++) {
+		userinfo (31, "name\\ignored");
+		packet_begin (packed, sizeof(packed));
+		HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+		assert (!msg_badread && MSG_ReadByte () == svc_nop);
+		assert (hwcl_server_state.playerlevel[31] == 31 && !strcmp (scores[31].name, "x"));
+		cl.scores = NULL;
+		cl.maxclients = HWCL_MAX_CLIENTS;
+	}
+	cl.maxclients = 0;
 }
 
 int main (void)
