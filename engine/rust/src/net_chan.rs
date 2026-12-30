@@ -773,12 +773,28 @@ pub(crate) mod imp {
     }
 
     /// # Safety
-    /// Same as `HWNetchan_Process`. The live client always checks the peer,
-    /// even if the Hexen II demo flag is set.
+    /// Same packet ownership as `HWNetchan_Process`. `server` is the live
+    /// handshake address. `chan` is null or a stationary initialized channel.
     #[cfg(not(any(feature = "hwsv_target", feature = "sys_unix_hw")))]
     #[no_mangle]
-    pub unsafe extern "C" fn HWCL_ProcessPacket(chan: *mut NetChanC) -> c_int {
-        // SAFETY: the client owns the channel and current datagram.
+    pub unsafe extern "C" fn HWCL_ProcessPacket(chan: *mut NetChanC, server: *const NetAdrC) -> c_int {
+        let msg = &raw mut MESSAGE;
+        // SAFETY: only inspect a complete marker in the received prefix.
+        // The shared receive buffer may still contain an older packet's tail.
+        if unsafe { (*msg).cursize >= 4 && (*msg).data.cast::<u32>().read_unaligned() == u32::MAX } {
+            // SAFETY: both addresses are live. Reject foreign replies before
+            // changing the active reader, including during a pending connect.
+            if unsafe { HWNET_CompareAdr(&raw const FROM, server) } == 0 {
+                return 0;
+            }
+            // SAFETY: the packet stays live through synchronous reply parsing.
+            unsafe { MSG_BeginReadingFrom(msg) };
+            return 3;
+        }
+        if chan.is_null() {
+            return 0;
+        }
+        // SAFETY: the live channel always checks its own peer, even in demos.
         match unsafe { process_packet(chan, true) } {
             None => 0,
             Some(false) => 1,

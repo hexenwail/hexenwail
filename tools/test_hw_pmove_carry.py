@@ -444,7 +444,8 @@ def source_checks(src):
         return errs + [str(e)]
     if "if (sc1 & (1u << 6))\n\t\thwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;" not in inv:
         errs.append("HWCL_ParseInventoryUpdate must lock on SC1_TELEPORT_TIME (bit 6)")
-    if not re.search(r"\t\tpacket = HWCL_ProcessPacket \(&hwcl_netchan\);\n"
+    if not re.search(r"int packet = HWCL_ProcessPacket \([^;]+;\s+"
+                     r"if \(packet == HW_PACKET_CONNECTIONLESS\)\s+\{\s+HWCL_ConnectionlessPacket \(\);\s+continue;\s+\}\n"
                      r"\t\tif \(packet == HW_PACKET_REJECTED\)\n\t\t\tcontinue;\n"
                      r"(?:\t\t/\*.*\n(?:\t\t \*.*\n)*)?"
                      r"\t\tif \(packet == HW_PACKET_RELIABLE\)\n"

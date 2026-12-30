@@ -118,7 +118,7 @@ pub unsafe extern "C" fn HWCL_ReadReply(connecting: c_int, text: &mut *const c_c
     const A2C_PRINT: c_int = b'n' as c_int;
 
     *text = core::ptr::null();
-    MSG_ReadLong(); // connectionless marker already identified by HWCL_Frame
+    MSG_ReadLong(); // HWCL_ProcessPacket selected the reader at the marker
     match MSG_ReadByte() {
         S2C_CONNECTION => return (connecting != 0) as c_int,
         A2C_PRINT => {

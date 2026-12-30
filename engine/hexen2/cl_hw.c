@@ -1795,10 +1795,6 @@ static void HWCL_ConnectionlessPacket (void)
 {
 	const char *text = NULL;
 
-	/* Do not accept an unsolicited handshake/print from another endpoint. */
-	if (!HWNET_CompareAdr (&hw_net_from, &hwcl_server))
-		return;
-	MSG_BeginReadingFrom (&hw_net_message);
 	if (HWCL_ReadReply (hwcl_state == hwcl_connecting, &text))
 	{
 		HWCL_RequestSignon (&hwcl_netchan, &hw_net_from);
@@ -1827,19 +1823,13 @@ void HWCL_Frame (void)
 
 	while (HWNET_GetPacket ())
 	{
-		int packet;
-
-		if (hw_net_message.cursize >= 4 &&
-		    hw_net_message.data[0] == 255 && hw_net_message.data[1] == 255 &&
-		    hw_net_message.data[2] == 255 && hw_net_message.data[3] == 255)
+		int packet = HWCL_ProcessPacket (hwcl_state == hwcl_connected ? &hwcl_netchan : NULL,
+						&hwcl_server);
+		if (packet == HW_PACKET_CONNECTIONLESS)
 		{
 			HWCL_ConnectionlessPacket ();
 			continue;
 		}
-
-		if (hwcl_state != hwcl_connected)
-			continue;
-		packet = HWCL_ProcessPacket (&hwcl_netchan);
 		if (packet == HW_PACKET_REJECTED)
 			continue;
 		/* A reliable message, parsed first: no SC1_TELEPORT_TIME in it
