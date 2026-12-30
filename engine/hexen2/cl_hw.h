@@ -27,6 +27,8 @@ int HWCL_ReadServerHeader (hwcl_serverdata_t *data, int *protocol, int *serverco
 int HWCL_ReadServerPlayer (hwcl_serverdata_t *data, int protocol, float *maxspeed, float *entgravity);
 int HWCL_BuildConnect (char packet[512], int portals, const char *name,
 		int playerclass, int colors, const char *spectator);
+/* True accepts the connection. Otherwise print non-NULL text before the next string read. */
+qboolean HWCL_ReadReply (qboolean connecting, const char **text);
 void HWCL_CleanInfoValue (char dst[64], const char *src);
 void HWCL_SetInfo (const char *key, const char *value);
 /* Send a console command line to the HexenWorld server.  False when not

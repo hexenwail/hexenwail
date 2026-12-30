@@ -44,8 +44,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 
 #define HW_PORT_CLIENT 26901
 #define HW_PORT_SERVER 26950
-#define HW_S2C_CONNECTION 'j'
-#define HW_A2C_PRINT 'n'
 #define HW_CLC_MOVE 3
 #define HW_CLC_STRINGCMD 4
 
@@ -1850,20 +1848,14 @@ void HWCL_Disconnect (void)
 
 static void HWCL_ConnectionlessPacket (void)
 {
-	int command;
+	const char *text = NULL;
 
 	/* Do not accept an unsolicited handshake/print from another endpoint. */
 	if (!HWNET_CompareAdr (&hw_net_from, &hwcl_server))
 		return;
 	MSG_BeginReadingFrom (&hw_net_message);
-	MSG_ReadLong (); /* connectionless -1 marker */
-	command = MSG_ReadByte ();
-
-	if (command == HW_S2C_CONNECTION)
+	if (HWCL_ReadReply (hwcl_state == hwcl_connecting, &text))
 	{
-		if (hwcl_state != hwcl_connecting)
-			return;
-
 		HWNetchan_Setup (&hwcl_netchan, &hw_net_from);
 		MSG_WriteChar (&hwcl_netchan.message, HW_CLC_STRINGCMD);
 		MSG_WriteString (&hwcl_netchan.message, "new");
@@ -1875,18 +1867,9 @@ static void HWCL_ConnectionlessPacket (void)
 		/* Recorded only once a server has answered, so a mistyped or dead
 		 * address never reaches the menu's list. */
 		M_HW_RememberServer (hwcl_server_name);
-		return;
 	}
-
-	if (command == HW_A2C_PRINT)
-	{
-		/* NET_GetPacket sets cursize from the Huffman decode and never
-		 * terminates the buffer, so the payload must be read through the
-		 * bounds-checked reader rather than as a bare C string. */
-		const char *text = MSG_ReadString ();
-		if (!msg_badread)
-			Con_Printf ("%s", text);
-	}
+	else if (text)
+		Con_Printf ("%s", text);
 }
 
 /* HWCL_Frame's empty packet, which drives acknowledgements and reliable
