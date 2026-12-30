@@ -1172,10 +1172,7 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseServerData ();
 			break;
 		case HW_SVC_TIME:
-			/* A resync of the Siege timer, not of the clock: moving
-			 * cl.mtime here is what froze cl.time at T+0.1.  #308. */
-			HWCL_ClockServerTime (&hwcl_server_state.clock,
-					MSG_ReadFloat (), cl.time);
+			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
 			break;
 		case HW_SVC_LIGHTSTYLE:
 			CL_ReadLightstyle (true);

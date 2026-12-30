@@ -5,6 +5,7 @@
 #include "quakedef.h"
 #include "cl_hw_entities.h"
 #include "cl_hw_projectiles.inc"
+#include "cl_hw_clock.inc"
 #include <assert.h>
 
 sizebuf_t net_message;
@@ -42,5 +43,14 @@ int main(void)
 	HWCL_ParseNails();
 	assert(msg_badread && msg_readcount == sizeof(wire));
 	assert(hwcl_num_packed_ravens == 1 && hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
+	hwcl_clock_t clock = {1, 3.5, 17.0};
+	for (int cut = 0; cut < 4; ++cut) {
+		net_message.cursize = cut;
+		MSG_BeginReading();
+		HWCL_ReadServerTime(&clock, 12.5);
+		assert(msg_badread && msg_readcount == 0);
+		assert(clock.server_time_offset == -12.5);
+		assert(clock.update_pending && clock.update_time == 3.5);
+	}
 	return 0;
 }
