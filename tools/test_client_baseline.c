@@ -1444,7 +1444,8 @@ static void packet_walk (void)
 static void packet_baseline (void)
 {
 	static qmodel_t model;
-	entity_t ent = {.colormap = vid.colormap,
+	byte translated[1];
+	entity_t ent = {.colormap = translated, .sourcecolormap = translated,
 		.baseline = {.flags = 0x40, .origin = {12, 13, 14}, .angles = {1, 2, 3}}};
 	hwcl_entity_state_t state = {
 		.modelindex = 513, .frame = 258, .colormap = 7, .skinnum = 9,
@@ -1452,7 +1453,7 @@ static void packet_baseline (void)
 		.alpha = -1, .origin = {91, 92, 93}, .angles = {4, 5, 6}
 	};
 	vec3_t *origins = ent.msg_origins, *angles = ent.msg_angles;
-	assert (HWCL_ProjectPacketPose (&ent, NULL, 0, 12.5, &state, false, false));
+	assert (HWCL_ProjectPacketPose (&ent, NULL, 0, 12.5, false, vid.colormap, &state, false, false));
 	assert (ent.frame == 258 && ent.forcelink && ent.msgtime == 12.5);
 	assert (origins[0][0] == 91 && origins[1][0] == 91 && angles[0][1] == 5 && angles[1][1] == 5);
 	assert (ent.baseline.flags == BE_ON && ent.baseline.modelindex == 513 && ent.baseline.frame == 2);
@@ -1460,7 +1461,7 @@ static void packet_baseline (void)
 	assert (ent.baseline.scale == 101 && ent.baseline.drawflags == 0x42 &&
 			ent.baseline.abslight == 77 && ent.baseline.alpha == 255);
 	assert (ent.baseline.origin[0] == 12 && ent.baseline.origin[2] == 14 && ent.baseline.angles[1] == 2);
-	HWCL_ApplyPacketFields (&ent, &state);
+	assert (ent.sourcecolormap == vid.colormap);
 	assert (ent.frame == 258 && ent.colormap == vid.colormap && ent.skinnum == 9);
 	assert (ent.effects == 0x10b && ent.drawflags == 0x142 && ent.alpha == 255);
 	assert (ent.scale == 101 && ent.abslight == 77);
@@ -1468,17 +1469,22 @@ static void packet_baseline (void)
 
 	state.origin[0] = 100;
 	state.angles[1] = 15;
-	assert (!HWCL_ProjectPacketPose (&ent, NULL, 259, 12.75, &state, true, false));
+	assert (!HWCL_ProjectPacketPose (&ent, NULL, 259, 12.75, false, vid.colormap, &state, true, false));
 	assert (ent.frame == 258 && ent.forcelink && ent.msgtime == 12.75);
 	assert (origins[0][0] == 100 && origins[1][0] == 91 && angles[0][1] == 15 && angles[1][1] == 5);
 	ent.forcelink = false;
-	assert (!HWCL_ProjectPacketPose (&ent, NULL, 258, 12.75, &state, false, false));
+	assert (!HWCL_ProjectPacketPose (&ent, NULL, 258, 12.75, false, vid.colormap, &state, false, false));
 	assert (!ent.forcelink && ent.frame == 0 && ent.baseline.frame == 2 && state.frame == 258);
 	assert (origins[1][0] == 91 && angles[1][1] == 5);
 	state.origin[0] = -60;
 	state.angles[1] = 90;
 	state.frame = -1;
-	assert (HWCL_ProjectPacketPose (&ent, &model, 4, 13, &state, false, true));
+	ent.colormap = ent.sourcecolormap = translated;
+	state.skinnum = 15;
+	assert (HWCL_ProjectPacketPose (&ent, &model, 4, 13, true, vid.colormap, &state, false, true));
+	assert (ent.skinnum == 9 && ent.colormap == translated && ent.sourcecolormap == translated);
+	HWCL_ApplyPacketFields (&ent, &state);
+	assert (ent.skinnum == 15 && ent.colormap == translated && ent.sourcecolormap == translated);
 	assert (ent.frame == 0 && ent.baseline.frame == 255);
 	assert (ent.model == &model && ent.forcelink && ent.msgtime == 13);
 	assert (origins[0][0] == -60 && origins[1][0] == -60 && angles[0][1] == 90 && angles[1][1] == 90);

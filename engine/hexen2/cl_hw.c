@@ -815,7 +815,7 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 
 
 extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, int numframes, double msgtime,
-		const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
+		qboolean player, byte *colors, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 extern void HWCL_ApplyPacketFields (entity_t *ent, const hwcl_entity_state_t *state);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
@@ -831,15 +831,12 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 	if (model_changed && ent->efrag)
 		R_RemoveEfrags (ent);
 	reset = HWCL_ProjectPacketPose (ent, model, model ? model->numframes : 0, cl.mtime[0],
-			state, new_update, model_changed);
+			player, vid.colormap, state, new_update, model_changed);
 	if (player)
-		HWCL_ApplyPlayerPresentation (entitynum - 1, ent, model_changed);
-	else
 	{
-		ent->colormap = vid.colormap;
-		ent->sourcecolormap = vid.colormap;
+		HWCL_ApplyPlayerPresentation (entitynum - 1, ent, model_changed);
+		HWCL_ApplyPacketFields (ent, state);
 	}
-	HWCL_ApplyPacketFields (ent, state);
 
 	if (model_changed && model && cl.worldmodel)
 		R_AddEfrags (ent);

@@ -1284,7 +1284,12 @@ unsafe extern "C" fn apply_packet_fields(e: *mut u8, state: &crate::cl_entities_
 unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {
     let b = &field!(e, baseline, Base).values;
     field!(e, model, Model) = *F.models.add(b.model as usize);
-    field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
+    let colors = *H2_ParseRenderer.colors;
+    if hw {
+        bind_palette(e, colors, colors);
+    } else {
+        field!(e, colormap, *mut u8) = colors;
+    }
     field!(e, skinnum, i32) = b.skin as i32;
     field!(e, frame, i32) = b.frame as i32;
     apply_render_fields(e, b.effects as i32, b.scale as i32,
@@ -1292,10 +1297,7 @@ unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {
     field!(e, alpha, u8) = b.alpha;
     field!(e, origin, Vec3) = b.origin;
     field!(e, angles, Vec3) = b.angles;
-    if hw {
-        field!(e, sourcecolormap, *mut u8) = *H2_ParseRenderer.colors;
-        if field!(e, model, Model).is_null() || (*F.world).is_null() { return 0; }
-    }
+    if hw && (field!(e, model, Model).is_null() || (*F.world).is_null()) { return 0; }
     Host_TryAddEfrags(e)
 }
 
@@ -2244,6 +2246,7 @@ unsafe extern "C" fn next_entity(
 #[export_name = "HWCL_ProjectPacketPose"]
 unsafe extern "C" fn project_packet_pose(
     ent: *mut u8, model: Model, numframes: i32, msgtime: f64,
+    player: i32, colors: *mut u8,
     state: &crate::cl_entities_hw::Entity, advance: i32, model_changed: i32,
 ) -> i32 {
     let base = &mut field!(ent, baseline, Base);
@@ -2260,6 +2263,11 @@ unsafe extern "C" fn project_packet_pose(
     field!(ent, msgtime, f64) = msgtime;
     field!(ent, model, Model) = model;
     field!(ent, frame, i32) = model_frame(state.frame, numframes);
+    // Only players need a translation callback between pose and paint.
+    if player == 0 {
+        bind_palette(ent, colors, colors);
+        apply_packet_fields(ent, state);
+    }
     reset as i32
 }
 

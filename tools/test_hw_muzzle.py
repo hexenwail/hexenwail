@@ -1741,6 +1741,7 @@ const parse_fields_t H2_ParseFields = {
 		[2] = offsetof(entity_t, msgtime), [3] = offsetof(entity_t, msg_origins),
 		[4] = offsetof(entity_t, msg_angles), [7] = offsetof(entity_t, model),
 		[8] = offsetof(entity_t, frame),
+		[10] = offsetof(entity_t, colormap), [11] = offsetof(entity_t, sourcecolormap),
 		[13] = offsetof(entity_t, effects), [14] = offsetof(entity_t, skinnum),
 		[15] = offsetof(entity_t, scale), [16] = offsetof(entity_t, drawflags),
 		[17] = offsetof(entity_t, abslight), [18] = offsetof(entity_t, alpha),
@@ -1748,7 +1749,7 @@ const parse_fields_t H2_ParseFields = {
 };
 extern void HWCL_ApplyPacketFields (entity_t *ent, const hwcl_entity_state_t *state);
 extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, int numframes, double msgtime,
-		const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
+		qboolean player, byte *colors, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 static qmodel_t *HWCL_RenderModel (int index, const void *player)
 {
 	(void) player;
