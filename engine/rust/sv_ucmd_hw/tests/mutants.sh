@@ -34,7 +34,7 @@ mutants=(
 	'KILL|classic model list bounded by the array|s/    while !\(\*s\)\.is_null\(\) \{/    while !(*s).is_null() \&\& s < f.model_precache.wrapping_add(f.max_models as usize) {/'
 	'KILL|prespawn accepts a negative index (#1161)|s/if buf < 0 \|\| buf >= \*f\.num_signon \{/if buf >= *f.num_signon {/'
 	'KILL|spectator player number bit 64|s/playernum \|= 128;/playernum |= 64;/'
-	'KILL|level stats by a saturating cast|s/MSG_WriteLong\(out\(\), cvt_c\(\*\*global\)\);/MSG_WriteLong(out(), **global as c_int);/'
+	'KILL|level stats by a saturating cast|s/\Qcvt_c(**global)\E/**global as c_int/'
 	'KILL|flood window wraps by nine|s/tmp \+= 10;/tmp += 9;/'
 	'KILL|taunt 251 refused|s/speaknum > 255 - f\.print_sound/speaknum >= 255 - f.print_sound/'
 	'KILL|kill allowed at zero health|s/f\.v_health\) <= 0\.0 \&\&/f.v_health) < 0.0 \&\&/'

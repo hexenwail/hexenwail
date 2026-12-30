@@ -602,6 +602,14 @@ pub mod cl_content;
 pub mod chase;
 #[cfg(feature = "cdaudio")]
 pub mod cdaudio;
+#[cfg(any(
+    feature = "sv_quakestats",
+    feature = "sv_send_hw",
+    feature = "sv_ucmd_hw",
+    feature = "host_spawn_replay",
+    all(feature = "engine_storage", feature = "sv_main_init")
+))]
+mod sv_stats;
 #[cfg(feature = "sv_quakestats")]
 pub mod sv_quakestats;
 #[cfg(feature = "sv_redirect_hw")]

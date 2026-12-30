@@ -609,9 +609,7 @@ unsafe fn spawn_f() {
         (f.stat_secrets, f.g_found_secrets),
         (f.stat_monsters, f.g_killed_monsters),
     ] {
-        MSG_WriteByte(out(), f.svc_updatestatlong);
-        MSG_WriteByte(out(), stat);
-        MSG_WriteLong(out(), cvt_c(**global));
+        crate::sv_stats::write_long(|| out(), f.svc_updatestatlong, stat, || cvt_c(**global));
     }
 
     // get the client to check and download skins

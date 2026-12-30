@@ -6,7 +6,7 @@
 use crate::server_client_h2::{sv, sv_globals, svs, ServerClient, MAX_CLIENTS};
 use core::ffi::{c_char, c_int, CStr};
 
-use crate::msg_io::{MSG_WriteByte, MSG_WriteLong};
+use crate::sv_stats;
 use crate::pr_exec::Program;
 use crate::edict_h2::Edict;
 
@@ -74,11 +74,8 @@ unsafe fn write_stats(client: *mut ServerClient, ent: *mut u8, slot: usize, hud:
     ];
     let msg = &raw mut (*client).message;
     for (i, (index, value)) in stats.into_iter().enumerate() {
-        if force || SENT[slot][i] != value {
-            SENT[slot][i] = value;
-            MSG_WriteByte(msg, SVC_UPDATESTAT);
-            MSG_WriteByte(msg, index);
-            MSG_WriteLong(msg, value);
+        if sv_stats::update(&mut SENT[slot][i], value, force) {
+            sv_stats::write_long(|| msg, SVC_UPDATESTAT, index, || value);
         }
     }
 }
