@@ -237,7 +237,6 @@ _Static_assert (HWS_BONEHIT == 5 && HWS_BONEWAL == 6 && HWS_ICEFLESH == 10 && HW
 _Static_assert (HWTE_LIGHTNING_HAMMER == 46 && HWTE_SWORD_EXPLOSION == 50 &&
 		HWTE_LIGHTNINGEXPLODE == 78 && HWS_LIGHTNING1 == 16 && HWS_LIGHTNING2 == 17,
 		"cl_tent.rs lightning sounds");
-extern int HWCL_EffectSound (int type, int variant, int (*draw)(void));
 
 _Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONERIC == 67 && HWS_BONEPHIT == 7,
 		"cl_tent.rs bone impacts");

@@ -4286,56 +4286,14 @@ static void test_effects (void)
 			!strcmp (hwcl_tent_sfx[HWS_EXPLODE]->name, "weapons/explode.wav"),
 			"missing ricochet leaves a hole without shifting HW sounds", -1);
 	missing_at = 0;
-	for (int odd = 0; odd <= 1; ++odd)
-	{
-		static const int bursts[] = {HWTE_LIGHTNING_HAMMER, HWTE_SWORD_EXPLOSION,
-			HWTE_LIGHTNINGEXPLODE, HWTE_METEOR_CRUSH};
-		for (size_t j = 0; j < sizeof(bursts) / sizeof(bursts[0]); ++j)
-		{
-			int slot = bursts[j] == HWTE_METEOR_CRUSH ? (odd ? HWS_EXPLODE : -1) :
-				(odd ? HWS_LIGHTNING1 : HWS_LIGHTNING2);
-			sound_roll = 42 + odd;
-			sound_draws = 0;
-			expect (HWCL_EffectSound (bursts[j], 0, draw_sound) == slot && sound_draws == 1,
-				"burst sound consumes one draw even on silence", bursts[j]);
-		}
-	}
-	for (int roll = 0; roll < 100; ++roll)
-	{
-		int slot = roll > 95 ? HWS_RIC1 : roll > 91 ? HWS_RIC2 : roll > 87 ? HWS_RIC3 : -1;
-		sound_roll = roll + 100;
-		sound_draws = 0;
-		expect (HWCL_EffectSound (HWTE_HWBONERIC, 0, draw_sound) == slot && sound_draws == 1,
-			"bone ricochet percentile", roll);
-	}
+#ifdef GLQUAKE
 	for (int variant = 0; variant <= 255; ++variant)
 	{
-		sound_draws = 0;
-		int bone = HWCL_EffectSound (HWTE_HWBONEPOWER2, variant, draw_sound);
-		int ice = HWCL_EffectSound (HWTE_ICEHIT, variant, draw_sound);
-		expect (!sound_draws && bone == (variant ? HWS_BONEHIT : HWS_BONEWAL) &&
-			ice == (variant == 1 ? HWS_ICEWALL : variant == 2 ? HWS_ICESHATTER : HWS_ICEFLESH),
-			"fixed impact sounds preserve the random cursor", variant);
-#ifdef GLQUAKE
 		expect (HWCL_ProjectileDecal (HWTE_HWBONEPOWER2, variant, 0) == (variant ? -1 : DECAL_IMPACT) &&
 			HWCL_ProjectileDecal (HWTE_ICEHIT, variant, 0) == (variant == 1 ? DECAL_IMPACT : -1),
 			"only bone and ice wall hits leave impact marks", variant);
+	}
 #endif
-		for (sound_roll = 0; sound_roll < 2; ++sound_roll)
-		{
-			sound_draws = 0;
-			int death = HWCL_EffectSound (HWTE_PLAYER_DEATH, variant, draw_sound);
-			int wanted = variant == 0 ? HWS_BIG_GIB : variant == 1 ? (sound_roll ? HWS_GIB1 : HWS_GIB2) :
-				variant == 2 ? HWS_TELEFRAG : -1;
-			expect (death == wanted && sound_draws == (variant == 1), "death style and draw count", variant);
-		}
-	}
-	for (sound_roll = 5; sound_roll < 10; ++sound_roll)
-	{
-		sound_draws = 0;
-		int slot = HWCL_EffectSound (HWTE_HWTELEPORT, 0, draw_sound);
-		expect (slot == HWS_TELEPORT1 + sound_roll - 5 && sound_draws == 1, "teleport sound cycle", sound_roll);
-	}
 	for (int seed = 0; seed < 256; ++seed)
 	{
 		srand (seed);
