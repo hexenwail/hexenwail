@@ -1758,11 +1758,13 @@ unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
             coords();
             for _ in 0..3 { MSG_ReadAngle(); }
         }
+        32 | 44 | 83 => { byte(); }         // CD track (no H2 loop byte), choke count, skipped player
         36 => { byte(); short(); }          // updateping: slot, ping
+        65 => { string(); }                 // MIDI name
         69 => { byte(); byte(); byte(); }   // targetupdate: angle, pitch, distance
+        72 => { long(); }                   // players-in-view mask
         75 => { byte(); short(); byte(); }  // updatedminfo
         76..=82 => { byte(); byte(); }      // siege info/team/losses, key and doc flags
-        83 => { byte(); }                   // playerskipped
         _ => return 0,
     }
     1

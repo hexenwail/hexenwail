@@ -73,7 +73,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_CENTERPRINT 26
 #define HW_SVC_SPAWNSTATICSOUND 29
 #define HW_SVC_FINALE 31
-#define HW_SVC_CDTRACK 32
 #define HW_SVC_SMALLKICK 34
 #define HW_SVC_BIGKICK 35
 #define HW_SVC_UPDATEENTERTIME 37
@@ -83,7 +82,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_DOWNLOAD 41
 #define HW_SVC_PLAYERINFO 42
 #define HW_SVC_NAILS 43
-#define HW_SVC_CHOKECOUNT 44
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_PACKETENTITIES 47
@@ -104,13 +102,11 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
-#define HW_SVC_MIDI_NAME 65
 #define HW_SVC_RAINEFFECT 66
 #define HW_SVC_PACKMISSILE 67
 #define HW_SVC_INDEXED_PRINT 68
 #define HW_SVC_NAME_PRINT 70
 #define HW_SVC_SOUND_UPDATE_POS 71
-#define HW_SVC_UPDATE_PIV 72
 #define HW_SVC_PLAYER_SOUND 73
 #define HW_SVC_UPDATEPCLASS 74
 typedef enum
@@ -148,13 +144,9 @@ static struct
 	hwcl_clock_t clock;
 	int viewentity;
 	int stats[MAX_CL_STATS];
-	int cdtrack;
-	int chokecount;
-	int piv;
 	int playerlevel[HWCL_MAX_CLIENTS];
 	float maxspeed;
 	float entgravity;
-	char midi_name[MAX_QPATH];
 	hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS];
@@ -1222,13 +1214,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_SPAWNSTATICSOUND:
 			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
 			break;
-		case HW_SVC_CDTRACK:
-			hwcl_server_state.cdtrack = MSG_ReadByte ();
-			break;
-		case HW_SVC_MIDI_NAME:
-			q_strlcpy (hwcl_server_state.midi_name, MSG_ReadString (),
-					sizeof(hwcl_server_state.midi_name));
-			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();
 			break;
@@ -1262,9 +1247,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_DELTAPACKETENTITIES:
 			HWCL_ParsePacketEntities (true);
-			break;
-		case HW_SVC_CHOKECOUNT:
-			hwcl_server_state.chokecount = MSG_ReadByte ();
 			break;
 		case HW_SVC_MAXSPEED:
 			hwcl_server_state.maxspeed = MSG_ReadFloat ();
@@ -1316,9 +1298,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_SOUND_UPDATE_POS:
 			Host_Propagate (HWCL_TrySound (svc_sound_update_pos));
-			break;
-		case HW_SVC_UPDATE_PIV:
-			hwcl_server_state.piv = MSG_ReadLong ();
 			break;
 		case HW_SVC_PLAYER_SOUND:
 			Host_Propagate (HWCL_TrySound (HW_SVC_PLAYER_SOUND));
