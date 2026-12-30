@@ -1143,19 +1143,37 @@ static void HWCL_EmitFlameImpact (qmodel_t *model, const vec3_t pos, double star
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
-typedef struct { vec3_t origin, velocity; int model; } hwcl_flame_launch_t;
-extern void HWCL_PlaceFlame (hwcl_explosion_t *ex, const hwcl_flame_launch_t *launch,
-		double now, int frames, int step, int (*empty)(vec3_t), int (*draw)(void));
 typedef struct { vec3_t right, up; int server_time; } hwcl_flame_basis_t;
-extern void HWCL_EmitFlames (const vec3_t origin, const vec3_t delta, int count,
+extern int HWCL_TryEmitFlames (const vec3_t origin, const vec3_t delta, int count,
 		const hwcl_flame_basis_t *basis, int (*draw)(void), void (*sincos_rad)(float, float *, float *),
-		void (*emit)(const hwcl_flame_launch_t *, int));
+		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
+		void (*emit)(qmodel_t *, const void *));
+extern int HWCL_TryReadFlames (int power, int (*point)(vec3_t), int (*byte_read)(void),
+		int (*time_read)(int *), void (*direction)(float, float, float, vec3_t),
+		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), void (*light)(const vec3_t),
+		int (*draw)(void), void (*sincos_rad)(float, float *, float *),
+		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
+		void (*emit)(qmodel_t *, const void *));
 
-static void HWCL_EmitFlame (const hwcl_flame_launch_t *launch, int step)
+static int HWCL_ReadFlameTime (int *phase)
 {
-	hwcl_explosion_t *ex = HWCL_NewExplosion (launch->model);
-	if (ex)
-		HWCL_PlaceFlame (ex, launch, cl.time, ex->model->numframes, step, HWCL_FlameEmpty, rand);
+	*phase = MSG_ReadLong ();
+	return !msg_badread;
+}
+
+static int HWCL_TryFlameModel (int id, qmodel_t **model, int *frames)
+{
+	int status = HWCL_TryEffectModel (id, model);
+	if (!status && *model)
+		*frames = (*model)->numframes;
+	return status;
+}
+
+static void HWCL_EmitFlame (qmodel_t *model, const void *motion)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 }
 
 static void HWCL_EmitRainDrop (qmodel_t *model, const vec3_t pos, const hwcl_flight_t *flight, int scale)
@@ -1175,6 +1193,11 @@ static void HWCL_EmitRainDrop (qmodel_t *model, const vec3_t pos, const hwcl_fli
  * The caller holds this to hwte_fixed_size[] byte for byte. */
 extern void HWCL_ProjectileLight (dlight_t *light, const vec3_t origin, double now,
 		int (*flame_draw)(void));
+
+static void HWCL_FlameLight (const vec3_t pos)
+{
+	HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, rand);
+}
 
 static hwcl_explosion_t *HWCL_EmitShot (int type, const vec3_t pos, const hwcl_flight_t *flight,
 		qmodel_t *model, int layer_or_scale, hwcl_explosion_t *core)
@@ -1431,32 +1454,11 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_FIREWALL:
 	case HWTE_POWERFLAME:
-	{
-		const int power = type == HWTE_POWERFLAME;
-		hwcl_flame_basis_t basis;
-		int travelAng, travelPitch, fireCounts;
-		vec3_t angles = {0}, posAdd = {0};
-
-		HWCL_ReadCoords (pos);
-		travelAng = MSG_ReadByte ();
-		travelPitch = MSG_ReadByte ();
-		fireCounts = MSG_ReadByte ();
-		if (power)
-			basis.server_time = MSG_ReadLong ();
-		if (msg_badread)
-			return;
-		HWCL_FlameStep (pos, travelAng, travelPitch, posAdd,
-				power ? angles : NULL, HWCL_TEntDirection);
-		if (power)
-		{
-			vec3_t forward;
-			AngleVectors (angles, forward, basis.right, basis.up);
-		}
-
-		HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, rand);
-		HWCL_EmitFlames (pos, posAdd, fireCounts, power ? &basis : NULL, rand, q_sincosrad, HWCL_EmitFlame);
+		Host_Propagate (HWCL_TryReadFlames (type == HWTE_POWERFLAME, HWCL_ReadTEntPoint,
+				MSG_ReadByte, HWCL_ReadFlameTime, HWCL_TEntDirection, AngleVectors,
+				HWCL_FlameLight, rand, q_sincosrad, cl.time, HWCL_TryFlameModel,
+				HWCL_FlameEmpty, HWCL_EmitFlame));
 		return;
-	}
 
 	case HWTE_FIREWALL_IMPACT:
 		Host_Propagate (HWCL_TryReadFlameImpact (cl.time, host_frametime, HWCL_ReadBlastOrigin,

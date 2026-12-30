@@ -1703,7 +1703,6 @@ extern "C" fn step_explosion(
 const FLAME_INTERVAL: f64 = 0.3 / 8.0;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
 struct FlameLaunch {
     origin: Vec3,
     velocity: Vec3,
@@ -1754,27 +1753,69 @@ fn flame_pair(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_EmitFlames"]
-extern "C" fn emit_flames(
+#[export_name = "HWCL_TryReadFlames"]
+extern "C" fn try_read_flames(
+    power: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    time: extern "C" fn(&mut i32) -> i32, direction: DirectionFn,
+    vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
+    light: extern "C" fn(&Vec3), draw: extern "C" fn() -> i32,
+    sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
+    now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    empty: extern "C" fn(&mut Vec3) -> i32, emit: extern "C" fn(*mut u8, &ExplosionMotion),
+) -> i32 {
+    let mut origin = [0.0; 3];
+    if point(&mut origin) == 0 { return 0; }
+    let (yaw, pitch, count) = (byte(), byte(), byte());
+    if count < 0 { return 0; }
+    let mut delta = [0.0; 3];
+    let basis = if power != 0 {
+        let mut server_time = 0;
+        // All signed phases are valid, including the reader's -1 sentinel.
+        if time(&mut server_time) == 0 { return 0; }
+        let mut angles = [0.0; 3];
+        flame_step(&origin, yaw, pitch, &mut delta, Some(&mut angles), direction);
+        let mut basis = FlameBasis { right: [0.0; 3], up: [0.0; 3], server_time };
+        vectors(&mut angles, &mut [0.0; 3], &mut basis.right, &mut basis.up);
+        Some(basis)
+    } else {
+        flame_step(&origin, yaw, pitch, &mut delta, None, direction);
+        None
+    };
+    light(&origin);
+    try_emit_flames(&origin, &delta, count, basis.as_ref(), draw, sincos_rad, now, resolve, empty, emit)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryEmitFlames"]
+extern "C" fn try_emit_flames(
     origin: &Vec3, delta: &Vec3, count: i32, basis: Option<&FlameBasis>,
     draw: extern "C" fn() -> i32, sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
-    emit: extern "C" fn(&FlameLaunch, i32),
-) {
+    now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    empty: extern "C" fn(&mut Vec3) -> i32, emit: extern "C" fn(*mut u8, &ExplosionMotion),
+) -> i32 {
     let mut center = *origin;
     for step in 0..count {
         let pair = match basis {
             Some(b) => flame_pair(&center, &b.right, &b.up, b.server_time, step, sincos_rad),
             None => wall_pair(center, draw),
         };
-        // Host placement draws jitter only for loaded layers, before the
+        // Draw jitter only for loaded layers, before the
         // next floor model draw. Accumulate each step at float precision.
         for launch in &pair {
-            emit(launch, step);
+            let mut model = core::ptr::null_mut();
+            let mut frames = 0;
+            let status = resolve(launch.model, &mut model, &mut frames);
+            if status != 0 { return status; }
+            if model.is_null() { continue; }
+            let mut motion = ExplosionMotion::default();
+            place_flame(&mut motion, launch, now, frames, step, empty, draw);
+            emit(model, &motion);
         }
         for i in 0..3 {
             center[i] += delta[i];
         }
     }
+    0
 }
 
 // Player gibs and fire wall impacts share Raven's 70 ms cutoff.
@@ -1824,8 +1865,7 @@ extern "C" fn ground_flame(point: &mut Vec3, empty: extern "C" fn(&mut Vec3) -> 
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlaceFlame"]
-extern "C" fn place_flame(
+fn place_flame(
     ex: &mut ExplosionMotion, launch: &FlameLaunch, now: f64, frames: i32, step: i32,
     empty: extern "C" fn(&mut Vec3) -> i32, draw: extern "C" fn() -> i32,
 ) {
