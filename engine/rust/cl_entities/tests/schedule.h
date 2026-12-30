@@ -514,16 +514,18 @@ static double benchmark(void)
 #ifndef ORIGINAL
 static void hw_muzzle_light(void)
 {
-	const vec3_t origin = {13, -2, 40}, forward = {0, -0.6f, 0.8f};
+	const vec3_t origin = {13, -2, 40};
+	vec3_t angles = {-53.125f, 231.75f, 17}, forward, right, up;
 	const float tint[] = {0.2f, 0.1f, 0.05f, 0.7f};
 	dlight_t light = {.key = 31};
 	vec3_t expected;
+	AngleVectors(angles, forward, right, up);
 	VectorMA(origin, 18, forward, expected);
 	srand(73);
 	int radius = 200 + (rand() & 31);
 	int next = rand();
 	srand(73);
-	HWCL_MuzzleLight(&light, origin, forward, 12.5);
+	HWCL_MuzzleLight(&light, origin, angles, 12.5);
 	assert(light.key == 31 && light.radius == radius && rand() == next);
 	assert(light.minlight == 32 && light.die == 12.6f);
 	assert(!memcmp(light.origin, expected, sizeof(expected)));

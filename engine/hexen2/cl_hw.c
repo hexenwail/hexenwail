@@ -631,7 +631,7 @@ static void HWCL_UpdateIdentity (int command)
 
 static void HWCL_ParseMuzzleFlash (void)
 {
-	vec3_t origin, forward, right, up;
+	vec3_t origin;
 	dlight_t *dl;
 	int entitynum = HWCL_ReadMuzzleFlash (hwcl_server_state.players,
 			hwcl_server_state.entities, origin);
@@ -646,11 +646,9 @@ static void HWCL_ParseMuzzleFlash (void)
 	R_AliasMuzzleFlash (entitynum, true);
 #endif
 	dl = CL_AllocDlight (entitynum);
-	if (entitynum == cl.viewentity)
-		AngleVectors (cl.viewangles, forward, right, up);
-	else
-		AngleVectors (cl_entities[entitynum].angles, forward, right, up);
-	HWCL_MuzzleLight (dl, origin, forward, cl.time);
+	HWCL_MuzzleLight (dl, origin,
+			entitynum == cl.viewentity ? cl.viewangles : cl_entities[entitynum].angles,
+			cl.time);
 }
 
 extern void HWCL_ApplyWeaponFields (entity_t *view, const hwcl_entity_state_t *state,

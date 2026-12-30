@@ -872,11 +872,21 @@ impl Light {
     }
 }
 
+fn muzzle_forward(angles: &Vec3) -> Vec3 {
+    extern "C" {
+        fn AngleVectors(angles: *const Vec3, forward: *mut Vec3, right: *mut Vec3, up: *mut Vec3);
+    }
+    let mut forward = [0.0; 3];
+    // Both math backends accept null for the unused right and up axes.
+    unsafe { AngleVectors(angles, &mut forward, ptr::null_mut(), ptr::null_mut()) };
+    forward
+}
+
 // HW sends a one-shot event, not an entity effect. Use the packet origin
 // directly, without H2's vertical offset or flash intensity setting.
 #[no_mangle]
-pub extern "C" fn HWCL_MuzzleLight(dl: &mut Light, origin: &Vec3, forward: &Vec3, now: f64) {
-    dl.muzzle(*origin, forward, now, 1.0, [0.2, 0.1, 0.05]);
+pub extern "C" fn HWCL_MuzzleLight(dl: &mut Light, origin: &Vec3, angles: &Vec3, now: f64) {
+    dl.muzzle(*origin, &muzzle_forward(angles), now, 1.0, [0.2, 0.1, 0.05]);
 }
 
 // Keep the light pool and its scratch state out of the common unlit path.
@@ -981,7 +991,6 @@ unsafe fn relink(
         fn R_DarkFieldParticles(ent: *mut u8);
         fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const Glow) -> i32;
         fn CL_AliasFlash(index: i32);
-        fn AngleVectors(angles: *const Vec3, forward: *mut Vec3, right: *mut Vec3, up: *mut Vec3);
         fn R_GetEntityModelFlags(ent: *mut u8) -> i32;
         fn Host_TryRocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32) -> i32;
     }
@@ -1001,9 +1010,7 @@ unsafe fn relink(
         let pimp = R_GetPimpFlags(ent.base, &mut glow);
         if actor.alias_flash != 0 && frame.renderer == 0 { CL_AliasFlash(actor.index); }
         if actor.muzzle != 0 {
-            let mut right = [0.0; 3];
-            let mut up = [0.0; 3];
-            AngleVectors(ent.angle(), &raw mut actor.forward, &mut right, &mut up);
+            actor.forward = muzzle_forward(ent.angle());
         }
         let flags = R_GetEntityModelFlags(ent.base);
         let trail = submit(frame, actor, ent.base, pimp, &*glow, flags);
