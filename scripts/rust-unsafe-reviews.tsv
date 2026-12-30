@@ -1,7 +1,8 @@
 # Latest explicit boundary review per module (#2097). See CONTRIBUTING.md.
 # Reusing the base revision's rationale does not authorize another change.
 #module (repository relative)	issue: invariant justifying the unsafe change
-engine/rust/src/cl_orientation.rs	#2115: HW passes a readable velocity and writable three-float angles; libm takes only double values and retains no pointers.
+engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
+engine/rust/src/pr_builtins.rs	#2113: Read aligned VM vector slots by value before writing any output, including aliased bounds; no borrow crosses a callback.
 engine/rust/src/cl_parse_h2.rs	#2111: The engine thread borrows disjoint 64-grade score and renderer maps only during translation, with twelve rows per selected class and no callbacks.
 engine/rust/src/cl_tent.rs	#2115: Both callers supply four writable sound slots; static names outlive synchronous host callbacks and cancellation stops before advancing.
 engine/rust/audio/src/effects.rs	#2107: Render only into the allocated cache span; lookup callbacks may invalidate earlier cache pointers.

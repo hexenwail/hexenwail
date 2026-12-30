@@ -25,7 +25,6 @@ extern "C" {
 
 extern "C" {
     fn sqrt(x: f64) -> f64;
-    fn atan2(y: f64, x: f64) -> f64;
     fn floor(x: f64) -> f64;
     fn ceil(x: f64) -> f64;
     fn strcmp(a: Text, b: Text) -> i32;
@@ -59,77 +58,107 @@ pub unsafe extern "C" fn VM_Floor(f: f32) -> f32 { floor(f.into()) as f32 }
 #[no_mangle]
 pub unsafe extern "C" fn VM_Ceil(f: f32) -> f32 { ceil(f.into()) as f32 }
 
-fn length([x, y, z]: Vec3, horizontal: bool) -> f64 {
-    let [x, y, z] = [x, y, z].map(f64::from);
-    let xy = x*x + y*y;
-    unsafe { sqrt(if horizontal { xy } else { xy + z*z }) }
+mod vectors {
+    #![forbid(unsafe_code)]
+    use super::{cvt_c_f64, Vec3};
+    use crate::orientation;
+
+    pub(super) fn length([x, y, z]: Vec3, horizontal: bool) -> f64 {
+        let [x, y, z] = [x, y, z].map(f64::from);
+        let xy = x*x + y*y;
+        super::root(if horizontal { xy } else { xy + z*z })
+    }
+
+    pub(super) fn normalize(v: Vec3) -> Vec3 {
+        let len = length(v, false);
+        if len == 0.0 { return [0.0; 3]; }
+        let scale = 1.0 / len;
+        v.map(|x| (f64::from(x) * scale) as f32)
+    }
+
+    // VM casts follow the target C ABI, including exceptional float values.
+    fn whole(a: f64) -> f32 { cvt_c_f64(a) as f32 }
+
+    pub(super) fn yaw([x, y, _]: Vec3) -> f32 {
+        if x == 0.0 && y == 0.0 { 0.0 } else { orientation::degrees(y, x, whole) }
+    }
+
+    pub(super) fn angles(v: Vec3) -> Vec3 {
+        orientation::angles(v, orientation::horizontal_root, whole)
+    }
+
+    pub(super) fn turn(current: f32, ideal: f32, speed: f32) -> (f32, f32) {
+        let mut delta = ideal - current;
+        if ideal > current {
+            if delta >= 180.0 { delta -= 360.0; }
+        } else if delta <= -180.0 {
+            delta += 360.0;
+        }
+        let step = if delta > 0.0 {
+            if delta > speed { speed } else { delta }
+        } else if delta < -speed { -speed } else { delta };
+        (current + step, delta)
+    }
+
+    pub(super) fn size(lo: Vec3, hi: Vec3) -> Option<Vec3> {
+        if (0..3).any(|i| lo[i] > hi[i]) { return None; }
+        Some(core::array::from_fn(|i| hi[i] - lo[i]))
+    }
 }
 
+fn root(d: f64) -> f64 { unsafe { sqrt(d) } }
+
+// The VM supplies aligned readable input slots and writable result slots.
+// Copy inputs before writing: the game may pass an output as an input.
+
+#[deny(unsafe_op_in_unsafe_fn)]
 #[no_mangle]
 pub unsafe extern "C" fn VM_VLength(v: *const Vec3, horizontal: i32) -> f32 {
-    length(*v, horizontal != 0) as f32
+    vectors::length(unsafe { *v }, horizontal != 0) as f32
 }
 
+#[deny(unsafe_op_in_unsafe_fn)]
 #[no_mangle]
 pub unsafe extern "C" fn VM_Normalize(v: *const Vec3, out: *mut Vec3) {
-    let len = length(*v, false);
-    *out = if len == 0.0 {
-        [0.0; 3]
-    } else {
-        let scale = 1.0 / len;
-        (*v).map(|x| (f64::from(x) * scale) as f32)
-    };
+    let value = vectors::normalize(unsafe { *v });
+    unsafe { *out = value };
 }
 
-fn degrees(y: f32, x: f32) -> f32 {
-    let angle = unsafe { atan2(y.into(), x.into()) } * 180.0 / core::f64::consts::PI;
-    let d = cvt_c_f64(angle) as f32;
-    if d < 0.0 { d + 360.0 } else { d }
-}
-
+#[deny(unsafe_op_in_unsafe_fn)]
 #[no_mangle]
 pub unsafe extern "C" fn VM_Yaw(v: *const Vec3) -> f32 {
-    let [x, y, _] = *v;
-    if x == 0.0 && y == 0.0 { 0.0 } else { degrees(y, x) }
+    vectors::yaw(unsafe { *v })
 }
 
+#[deny(unsafe_op_in_unsafe_fn)]
 #[no_mangle]
 pub unsafe extern "C" fn VM_Angles(v: *const Vec3, out: *mut Vec3) {
-    let [x, y, z] = *v;
-    *out = if x == 0.0 && y == 0.0 {
-        [if z > 0.0 { 90.0 } else { 270.0 }, 0.0, 0.0]
-    } else {
-        let forward = sqrt(f64::from(x*x + y*y)) as f32;
-        [degrees(z, forward), degrees(y, x), 0.0]
-    };
+    let value = vectors::angles(unsafe { *v });
+    unsafe { *out = value };
 }
 
+#[deny(unsafe_op_in_unsafe_fn)]
 #[no_mangle]
 pub unsafe extern "C" fn VM_Turn(angle: *mut f32, ideal: f32, speed: f32) -> f32 {
-    let current = anglemod(*angle);
+    let current = unsafe { anglemod(*angle) };
     if ideal == current { return 0.0; } // Do not quantize the stored angle.
-    let mut delta = ideal - current;
-    if ideal > current {
-        if delta >= 180.0 { delta -= 360.0; }
-    } else if delta <= -180.0 {
-        delta += 360.0;
-    }
-    let step = if delta > 0.0 {
-        if delta > speed { speed } else { delta }
-    } else if delta < -speed { -speed } else { delta };
-    *angle = anglemod(current + step);
+    let (next, delta) = vectors::turn(current, ideal, speed);
+    unsafe { *angle = anglemod(next) };
     delta // QC observes the unclamped difference, not the actual step.
 }
 
+#[deny(unsafe_op_in_unsafe_fn)]
 #[no_mangle]
 pub unsafe extern "C" fn VM_SetBounds(
     low: *const Vec3, high: *const Vec3, mins: *mut Vec3, maxs: *mut Vec3, size: *mut Vec3,
 ) -> i32 {
-    let (lo, hi) = (*low, *high);
-    if (0..3).any(|i| lo[i] > hi[i]) { return 0; }
-    *mins = lo;
-    *maxs = hi;
-    *size = array::from_fn(|i| hi[i] - lo[i]);
+    let (lo, hi) = unsafe { (*low, *high) };
+    let Some(extent) = vectors::size(lo, hi) else { return 0 };
+    unsafe {
+        *mins = lo;
+        *maxs = hi;
+        *size = extent;
+    }
     1
 }
 

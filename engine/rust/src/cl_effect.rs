@@ -156,8 +156,7 @@ mod live {
     }
 
     fn orientation(v: Vec3) -> Vec3 {
-        use crate::cl_orientation::{angles, Precision};
-        angles(v, crate::cl_stream::fast_sqrt, Precision::Fractional)
+        crate::orientation::angles(v, crate::cl_stream::fast_sqrt, |a| a as f32)
     }
 
     extern "C" {
