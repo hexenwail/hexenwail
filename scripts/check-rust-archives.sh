@@ -82,6 +82,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" HWNET_Init "$hw"
         if [ "$target" = hwsv ]; then h2=0; hwspawn=1; else h2=1; hwspawn=0; fi
         check_count "$file" net_message 1
+        check_count "$file" MSG_WriteStringCmd "$wad"
         check_count "$file" hw_net_message "$wad"
         for sym in net_from net_local_adr net_loopback_adr net_drop; do
             check_count "$file" "hw_$sym" "$wad"
@@ -181,7 +182,6 @@ for target in hexenwail h2ded hwsv; do
                        CL_Muzzle_HWSent CL_Muzzle_FiringEye CL_Muzzle_PoolClock \
                        V_Init cshift_empty V_UpdateColorShifts V_SetContentsColor V_UpdatePalette V_CalcBlend \
                        V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
-                       MSG_WriteStringCmd \
                        CL_MessageReceived \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_ForwardCommand HWCL_ReadReply \

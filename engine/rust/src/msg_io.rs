@@ -14,9 +14,9 @@
 //    -DH2W, and that is the only build which defines MSG_WriteAngle16,
 //    MSG_WriteUsercmd, MSG_ReadStringLine, MSG_ReadAngle16 and
 //    MSG_ReadUsercmd; hexenwail and h2ded compile it without, so those five
-//    symbols do not exist in a Hexen II binary at all.  The consolidated
-//    static library is built once and linked into all three, so it cannot hold
-//    two definitions of one symbol, and this module defines the union instead.
+//    symbols do not exist in a Hexen II binary at all. Each target's Rust
+//    archive exports the union of the original C symbols. Only the client
+//    adds MSG_WriteStringCmd to send commands to either server.
 //
 //    Those functions are additive. The integrated HexenWorld client shares
 //    the wire encoder through HWCL_MovePacket in cl_predict_hw.rs, not
@@ -372,6 +372,7 @@ pub unsafe extern "C" fn MSG_WriteString(sb: *mut SizeBufC, s: *const c_char) {
     unsafe { SZ_Write(sb, src.cast(), len) };
 }
 
+#[cfg(not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target")))]
 pub(crate) const CLC_STRINGCMD: u8 = 4;
 
 /// Both client protocols frame a reliable command as clc_stringcmd and
@@ -381,6 +382,7 @@ pub(crate) const CLC_STRINGCMD: u8 = 4;
 /// # Safety
 /// Uphold `MSG_WriteByte` and `MSG_WriteString`'s contracts. The command
 /// must remain valid across diagnostics from either reservation.
+#[cfg(not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target")))]
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteStringCmd(sb: *mut SizeBufC, command: *const c_char) {
     // SAFETY: the caller supplies the live buffer and disjoint command.

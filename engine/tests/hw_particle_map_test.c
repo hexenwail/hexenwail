@@ -10,6 +10,8 @@
  * particle.h (engine/hexenworld/client/particle.h before the client was
  * folded into this one), under hw_ names.  It is written out again here on
  * purpose: the test must not take its answers from the table it checks.
+ * tools/test_client_baseline.c exercises svc_particle2/3/4 through the
+ * shared reader and checks the effects delivered to the renderer.
  */
 #include <stdio.h>
 #include <stdlib.h>
