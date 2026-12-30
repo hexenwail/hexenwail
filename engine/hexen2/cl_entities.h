@@ -56,12 +56,13 @@ _Static_assert(offsetof(pimp_override_t, origin) == 24 &&
                offsetof(pimp_override_t, glow_settings) == (sizeof(void *) == 8 ? 48 : 40),
                "self-light override layout");
 
-void CL_AliasFlash (int index)
+void CL_AliasFlash (int index, qboolean event)
 {
 #ifdef GLQUAKE
-	R_AliasMuzzleFlash (index, false);
+	R_AliasMuzzleFlash (index, event);
 #else
 	(void)index;
+	(void)event;
 #endif
 }
 

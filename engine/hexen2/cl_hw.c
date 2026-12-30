@@ -638,13 +638,7 @@ static void HWCL_ParseMuzzleFlash (void)
 	if (!entitynum)
 		return;
 
-	/* svc_muzzleflash is an event, not a persistent entity effect.  Do not
-	 * put EF_MUZZLEFLASH in the retained state: the next player update may
-	 * omit it, or a packet gap could leave the light on indefinitely. */
-#ifdef GLQUAKE
-	R_AliasMuzzleFlash (entitynum, true);
-#endif
-	HWCL_MuzzleLight (entitynum, origin);
+	HWCL_PresentMuzzleFlash (entitynum, origin);
 }
 
 extern void HWCL_ApplyWeaponFields (entity_t *view, const hwcl_entity_state_t *state,

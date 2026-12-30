@@ -541,6 +541,14 @@ impl Pool {
 
 
 #[cfg(feature = "cl_entities")]
+unsafe fn alias_flash(renderer: i32, index: i32, event: bool) {
+    extern "C" {
+        fn CL_AliasFlash(index: i32, event: i32);
+    }
+    if renderer == 0 { CL_AliasFlash(index, event.into()); }
+}
+
+#[cfg(feature = "cl_entities")]
 mod presentation {
     use super::*;
     #[cfg(feature = "engine_storage")]
@@ -627,7 +635,10 @@ mod presentation {
     // publication into cl.num_entities, so keep the allocator's owner test
     // separate from the packet origin used to position the light.
     #[no_mangle]
-    pub unsafe extern "C" fn HWCL_MuzzleLight(key: i32, origin: &Vec3) {
+    pub unsafe extern "C" fn HWCL_PresentMuzzleFlash(key: i32, origin: &Vec3) {
+        // HW sends one-shot events, not H2's retained EF_MUZZLEFLASH.
+        // Notify before borrowing the light pool, even if it rejects the shot.
+        alias_flash(CL_RenderLayout.renderer, key, true);
         let forward = if key == *INPUTS.view {
             muzzle_forward(&*INPUTS.angles)
         } else {
@@ -998,7 +1009,6 @@ unsafe fn relink(
         fn CL_QuakeLights(index: i32, clients: i32) -> i32;
         fn R_DarkFieldParticles(ent: *mut u8);
         fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const Glow) -> i32;
-        fn CL_AliasFlash(index: i32);
         fn R_GetEntityModelFlags(ent: *mut u8) -> i32;
         fn Host_TryRocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32) -> i32;
     }
@@ -1016,7 +1026,7 @@ unsafe fn relink(
         if actor.darkfield != 0 { R_DarkFieldParticles(ent.base); }
         let mut glow = ptr::null();
         let pimp = R_GetPimpFlags(ent.base, &mut glow);
-        if actor.alias_flash != 0 && frame.renderer == 0 { CL_AliasFlash(actor.index); }
+        if actor.alias_flash != 0 { alias_flash(frame.renderer, actor.index, false); }
         if actor.muzzle != 0 {
             actor.forward = muzzle_forward(ent.angle());
         }

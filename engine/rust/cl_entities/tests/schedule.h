@@ -106,7 +106,19 @@ qboolean CL_Muzzle_Apply(entity_t *e, vec3_t old)
 void R_RemoveEfrags(entity_t *e) { event(2000 + (int)(e-cl_entities)); e->efrag = NULL; }
 void R_DarkFieldParticles(entity_t *e) { event(3000 + (int)(e-cl_entities)); (void)rand(); }
 #ifdef GLQUAKE
-void R_AliasMuzzleFlash(int i, qboolean value) { assert(!value); event(4000+i); }
+static int hw_flashes;
+void R_AliasMuzzleFlash(int i, qboolean one_shot)
+{
+	if (!one_shot) {
+		event(4000+i);
+		return;
+	}
+	/* The first event must arrive before the keyed light resets. */
+	assert(i == (hw_flashes ? 32 : 31));
+	if (!hw_flashes)
+		assert(cl_dlights[7].decay == 10);
+	hw_flashes++;
+}
 #endif
 void R_RocketTrail(vec3_t start, vec3_t end, int type)
 {
@@ -534,7 +546,7 @@ static void hw_muzzle_light(void)
 	int radius = 200 + (rand() & 31);
 	int next = rand();
 	srand(73);
-	HWCL_MuzzleLight(31, origin);
+	HWCL_PresentMuzzleFlash(31, origin);
 	assert(light->key == 31 && light->radius == radius && rand() == next);
 	assert(light->minlight == 32 && light->die == 12.6f && !light->decay);
 	assert(!memcmp(light->origin, expected, sizeof(expected)));
@@ -551,12 +563,18 @@ static void hw_muzzle_light(void)
 		cl_dlights[i].origin[0] = 1500;
 	}
 	srand(73);
-	HWCL_MuzzleLight(32, origin);
+	HWCL_PresentMuzzleFlash(32, origin);
+#ifdef GLQUAKE
+	assert(hw_flashes == 2);
+#endif
 	assert(rand() == next);
 	for (int i = 0; i < MAX_DLIGHTS; ++i)
 		assert(cl_dlights[i].key != 32);
 	cl_dlights[3].die = 0;
-	HWCL_MuzzleLight(32, origin);
+	HWCL_PresentMuzzleFlash(32, origin);
+#ifdef GLQUAKE
+	assert(hw_flashes == 3);
+#endif
 	light = &cl_dlights[3];
 	assert(light->key == 32 && light->origin[0] == origin[0] + 18);
 	assert(light->origin[1] == origin[1] && light->origin[2] == origin[2]);
