@@ -1304,7 +1304,9 @@ unsafe fn apply_render_fields(
 
 // A missing model or unknown frame count gives us no bound yet.
 #[cfg(feature = "cl_entities_hw")]
-fn model_frame(frame: i32, count: i32) -> i32 {
+unsafe fn model_frame(model: Model, frame: i32) -> i32 {
+    if model.is_null() { return frame; }
+    let count = *model.add(H2_ParseRenderer.numframes).cast::<i32>();
     if count > 0 && !(0..count).contains(&frame) { 0 } else { frame }
 }
 
@@ -1313,11 +1315,10 @@ unsafe fn apply_weapon_fields(
     view: *mut u8, player: &crate::cl_entities_hw::Entity, model_index: i32, viewflags: i32,
 ) {
     let model = render_model(model_index, None);
-    let numframes = if model.is_null() { 0 } else { *model.add(H2_ParseRenderer.numframes).cast::<i32>() };
     set_pose_model(&mut field!(view, model, Model), &mut field!(view, lerpflags, i32), model);
     // Siege may deliver a new weapon before the matching weapon frame.
     // View-only flags survive player updates but never enter the packet state.
-    field!(view, frame, i32) = model_frame(player.weaponframe, numframes);
+    field!(view, frame, i32) = model_frame(model, player.weaponframe);
     apply_render_fields(view, player.effects, player.scale,
                         player.drawflags | viewflags, player.abslight);
 }
@@ -2360,8 +2361,7 @@ unsafe extern "C" fn next_entity(
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_ProjectPacketPose"]
 unsafe extern "C" fn project_packet_pose(
-    ent: *mut u8, model: Model, numframes: i32, msgtime: f64,
-    player: i32, colors: *mut u8,
+    ent: *mut u8, model: Model, msgtime: f64, player: i32,
     state: &crate::cl_entities_hw::Entity, advance: i32, model_changed: i32,
 ) -> i32 {
     let base = &mut field!(ent, baseline, Base);
@@ -2377,9 +2377,10 @@ unsafe extern "C" fn project_packet_pose(
     if reset { field!(ent, forcelink, i32) = 1; }
     field!(ent, msgtime, f64) = msgtime;
     field!(ent, model, Model) = model;
-    field!(ent, frame, i32) = model_frame(state.frame, numframes);
+    field!(ent, frame, i32) = model_frame(model, state.frame);
     // Only players need a translation callback between pose and paint.
     if player == 0 {
+        let colors = *H2_ParseRenderer.colors;
         bind_palette(ent, colors, colors);
         apply_packet_fields(ent, state);
     }

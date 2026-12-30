@@ -1665,7 +1665,7 @@ static void packet_baseline (void)
 		.alpha = -1, .origin = {91, 92, 93}, .angles = {4, 5, 6}
 	};
 	vec3_t *origins = ent.msg_origins, *angles = ent.msg_angles;
-	assert (HWCL_ProjectPacketPose (&ent, NULL, 0, 12.5, false, vid.colormap, &state, false, false));
+	assert (HWCL_ProjectPacketPose (&ent, NULL, 12.5, false, &state, false, false));
 	assert (ent.frame == 258 && ent.forcelink && ent.msgtime == 12.5);
 	assert (origins[0][0] == 91 && origins[1][0] == 91 && angles[0][1] == 5 && angles[1][1] == 5);
 	assert (ent.baseline.flags == BE_ON && ent.baseline.modelindex == 513 && ent.baseline.frame == 2);
@@ -1679,13 +1679,19 @@ static void packet_baseline (void)
 	assert (ent.scale == 101 && ent.abslight == 77);
 	assert (state.frame == 258 && state.effects == 0x10b && state.drawflags == 0x142);
 
+	ent.model = &model;
+	model.numframes = 0;
+	assert (!HWCL_ProjectPacketPose (&ent, &model, 12.5, false, &state, false, false));
+	assert (ent.frame == 258);
 	state.origin[0] = 100;
 	state.angles[1] = 15;
-	assert (!HWCL_ProjectPacketPose (&ent, NULL, 259, 12.75, false, vid.colormap, &state, true, false));
+	model.numframes = 259;
+	assert (!HWCL_ProjectPacketPose (&ent, &model, 12.75, false, &state, true, false));
 	assert (ent.frame == 258 && ent.forcelink && ent.msgtime == 12.75);
 	assert (origins[0][0] == 100 && origins[1][0] == 91 && angles[0][1] == 15 && angles[1][1] == 5);
 	ent.forcelink = false;
-	assert (!HWCL_ProjectPacketPose (&ent, NULL, 258, 12.75, false, vid.colormap, &state, false, false));
+	model.numframes = 258;
+	assert (!HWCL_ProjectPacketPose (&ent, &model, 12.75, false, &state, false, false));
 	assert (!ent.forcelink && ent.frame == 0 && ent.baseline.frame == 2 && state.frame == 258);
 	assert (origins[1][0] == 91 && angles[1][1] == 5);
 	state.origin[0] = -60;
@@ -1693,7 +1699,9 @@ static void packet_baseline (void)
 	state.frame = -1;
 	ent.colormap = ent.sourcecolormap = translated;
 	state.skinnum = 15;
-	assert (HWCL_ProjectPacketPose (&ent, &model, 4, 13, true, vid.colormap, &state, false, true));
+	ent.model = NULL;
+	model.numframes = 4;
+	assert (HWCL_ProjectPacketPose (&ent, &model, 13, true, &state, false, true));
 	assert (ent.skinnum == 9 && ent.colormap == translated && ent.sourcecolormap == translated);
 	HWCL_ApplyPacketFields (&ent, &state);
 	assert (ent.skinnum == 15 && ent.colormap == translated && ent.sourcecolormap == translated);

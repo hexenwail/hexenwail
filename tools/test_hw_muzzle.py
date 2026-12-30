@@ -1749,8 +1749,12 @@ const parse_fields_t H2_ParseFields = {
 	}
 };
 extern void HWCL_ApplyPacketFields (entity_t *ent, const hwcl_entity_state_t *state);
-extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, int numframes, double msgtime,
-		qboolean player, byte *colors, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
+#include "cl_parse_renderer.h"
+const cl_parse_renderer_t H2_ParseRenderer = {
+	.colors = &vid.colormap, .numframes = offsetof(qmodel_t, numframes)
+};
+extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, double msgtime,
+		qboolean player, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 static qmodel_t *HWCL_RenderModel (int index, const void *player)
 {
 	(void) player;
@@ -3198,6 +3202,7 @@ def run_runtime(cc, s, td):
     inc.mkdir(exist_ok=True)
     (inc / "cl_muzzle_math.h").write_text(s["math"])
     (inc / "fields.h").write_text((ROOT / "engine/rust/cl_parse_h2/tests/fields.h").read_text())
+    (inc / "cl_parse_renderer.h").write_text((ROOT / "engine/hexen2/cl_parse_renderer.h").read_text())
     c = Path(td) / "r.c"
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)

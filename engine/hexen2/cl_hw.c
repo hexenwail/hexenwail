@@ -633,8 +633,8 @@ static void HWCL_UpdateIdentity (int command)
 #include "cl_hw_effects.inc"
 
 
-extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, int numframes, double msgtime,
-		qboolean player, byte *colors, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
+extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, double msgtime,
+		qboolean player, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 extern void HWCL_ApplyPacketFields (entity_t *ent, const hwcl_entity_state_t *state);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
@@ -649,8 +649,7 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 	model_changed = ent->model != model;
 	if (model_changed && ent->efrag)
 		R_RemoveEfrags (ent);
-	reset = HWCL_ProjectPacketPose (ent, model, model ? model->numframes : 0, cl.mtime[0],
-			player, vid.colormap, state, new_update, model_changed);
+	reset = HWCL_ProjectPacketPose (ent, model, cl.mtime[0], player, state, new_update, model_changed);
 	if (player)
 	{
 		HWCL_ApplyPlayerPresentation (entitynum - 1, ent, model_changed);
