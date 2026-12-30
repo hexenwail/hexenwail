@@ -17,8 +17,6 @@
 /* The Rust dispatcher maps HW wire IDs to the shared H2 readers. */
 _Static_assert (HW_PARTICLE_TYPES == 29, "Rust HW particle table layout");
 extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
-extern int HWCL_ViewSlot (int view);
-extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
 extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
 extern int CL_TryBeginSounds (int clear_slots);
@@ -135,7 +133,9 @@ extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 
 #include "cl_hw_predict.inc"
 
-extern void HWCL_PublishFrame (entity_t *ent, const hwcl_pred_result_t *result);
+extern void HWCL_PublishFrame (int local, const hwcl_pred_result_t *result);
+extern int HWCL_TryPredictionTrace (const hwcl_predict_t *pred, const hwcl_pred_result_t *result,
+		const hwcl_entity_state_t *players, int view, double now, int outgoing, int solids);
 extern void HWCL_CommitSingle (entity_t *ent, hwcl_pred_result_t *result, const hwcl_pred_state_t *state);
 typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
 extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
@@ -145,6 +145,7 @@ extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
 		const vec3_t center, float reach, physent_t out[MAX_PHYSENTS - 1]);
 
 static hwcl_predict_t hwcl_pred;
+static int hwcl_pred_collider_count;
 /* 0 is the old single-step prediction, kept for A/B and as the fallback. */
 static cvar_t hw_predict = {"hw_predict", "1", CVAR_ARCHIVE};
 /* Seconds for a prediction correction to fade to 1/e; 0 snaps. */
@@ -176,7 +177,6 @@ extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 extern vec3_t player_mins, player_maxs, player_maxs_crouch;
 
 static void HWCL_PredictFrame (void);
-static void HWCL_PredictTrace (void);
 /* cl_hw_tent_fx.inc, included further down */
 static void HWCL_ClearTempEntities (void);
 static int HWCL_PrecacheTEntSounds (void);
@@ -597,7 +597,6 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 void HWCL_ApplyState (void)
 {
 	hwcl_entity_cursor_t cursor = {0};
-	hwcl_camera_t camera;
 	qboolean new_update;
 
 	/* Legacy HW kicks are one-shot svc events, so reproduce the original
@@ -619,7 +618,7 @@ void HWCL_ApplyState (void)
 		HWCL_CopyEntity (cursor.number, cursor.state, cursor.player, new_update);
 	}
 
-	camera = HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
+	HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
 			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead,
 			&cl.viewent, hwcl_view_drawflags);
 
@@ -628,9 +627,10 @@ void HWCL_ApplyState (void)
 	 * the server's origin over the predicted one.  Re-apply it here, last,
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
-	if (camera.slot == hwcl_playernum)
-		HWCL_PublishFrame (&cl_entities[camera.entity], &hwcl_result);
-	HWCL_PredictTrace ();
+	HWCL_PublishFrame (hwcl_playernum, &hwcl_result);
+	if (hw_predict_trace.integer)
+		Host_Propagate (HWCL_TryPredictionTrace (&hwcl_pred, &hwcl_result, hwcl_server_state.players,
+				hwcl_server_state.viewentity, realtime, hwcl_netchan.outgoing_sequence, hwcl_pred_collider_count));
 
 	cl.num_entities = cursor.highest + 1;
 	/* the new packet entities judged, with the whole message in */
@@ -645,23 +645,6 @@ float HWCL_LerpPoint (void)
 static int HWCL_ParseInventoryUpdate (void)
 {
 	return HWCL_TryInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
-}
-
-static void HWCL_ParsePlayerInfo (void)
-{
-	if (!HWCL_ReadPlayer (hwcl_server_state.players, hwcl_playernum, &hwcl_local,
-			&hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
-			realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST) || !hw_predict_trace.integer)
-		return;
-	if (hwcl_pred.error_valid)
-		Con_Printf ("hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n",
-				realtime, hwcl_netchan.incoming_acknowledged,
-				hwcl_netchan.outgoing_sequence,
-				hwcl_pred.error[0], hwcl_pred.error[1], hwcl_pred.error[2]);
-	else
-		Con_Printf ("hwpredack %.4f ack %d out %d err none\n",
-				realtime, hwcl_netchan.incoming_acknowledged,
-				hwcl_netchan.outgoing_sequence);
 }
 
 /* Latch even a partial fixangle before the outer loop reports badread.
@@ -720,8 +703,10 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseDownload ();
 			break;
 		case HW_SVC_PLAYERINFO:
-			HWCL_ParsePlayerInfo ();
-			HWCL_PublishPlayerView (hwcl_server_state.players, hwcl_server_state.viewentity);
+			Host_Propagate (HWCL_TryPlayerInfo (hwcl_server_state.players, hwcl_playernum,
+					&hwcl_local, &hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
+					realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST, hwcl_server_state.viewentity,
+					hw_predict_trace.integer, hwcl_netchan.outgoing_sequence));
 			break;
 		case HW_SVC_NAILS:
 			HWCL_ParseNails ();
@@ -955,7 +940,6 @@ void HWCL_Init (void)
  * HWCL_PredictUsercmd keeps that single step for when no replay is possible
  * (no ack yet, the ring overrun, a tracked view, hw_predict 0).
  */
-static int hwcl_pred_collider_count;
 
 /* Only replay passes these colliders. A single step uses the map alone. */
 static physent_t hwcl_pred_colliders[MAX_PHYSENTS - 1];
@@ -1024,32 +1008,6 @@ static void HWCL_PredictFrame (void)
 			host_frametime, hw_predict_smooth.value, HWCL_PredStepPmove, hwcl_pred_colliders);
 }
 
-/* One line per rendered frame for tools/hw_predict_trace.py: what was drawn,
- * by which path, against the newest server record. */
-static void HWCL_PredictTrace (void)
-{
-	int slot;
-	const hwcl_entity_state_t *srv;
-
-	if (!hw_predict_trace.integer || !hwcl_result.valid)
-		return;
-	slot = HWCL_ViewSlot (hwcl_server_state.viewentity);
-	if (slot < 0)
-		return;
-	srv = &hwcl_server_state.players[slot];
-	Con_Printf ("hwpred %.4f %s ran %d part %d ack %d out %d "
-			"org %.3f %.3f %.3f off %.3f %.3f %.3f srv %.3f %.3f %.3f "
-			"solids %d\n",
-			realtime, hwcl_result.replayed ? "replay" : "single",
-			hwcl_result.replayed ? hwcl_result.ran : -1,
-			hwcl_result.replayed ? hwcl_result.part : -1,
-			hwcl_pred.ack, hwcl_netchan.outgoing_sequence,
-			hwcl_result.origin[0], hwcl_result.origin[1], hwcl_result.origin[2],
-			hwcl_pred.offset[0], hwcl_pred.offset[1], hwcl_pred.offset[2],
-			srv->origin[0], srv->origin[1], srv->origin[2],
-			hwcl_result.replayed ? hwcl_pred_collider_count : -1);
-}
-
 /* The single-step fallback: the last server state advanced by the command
  * being sent, against the static world only, exactly as before #650.  Runs
  * once per tick, from CL_SendCmd, only when the last frame could not replay,
@@ -1057,23 +1015,15 @@ static void HWCL_PredictTrace (void)
  * tracking. */
 void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 {
-	const hwcl_entity_state_t *state;
 	hwcl_single_step_t step;
-	entity_t *ent;
-
-	if (hwcl_result.replayed)
-		return;
-	ent = HWCL_PredictionTarget (hwcl_server_state.players,
-			hwcl_server_state.viewentity, hwcl_playernum);
+	entity_t *ent = HWCL_PrepareSingle (hwcl_server_state.players, hwcl_server_state.viewentity,
+			hwcl_playernum, &hwcl_result, &hwcl_local, realtime, hwcl_teleport_until, cl.viewangles,
+			cmd->forwardmove, cmd->sidemove, cmd->upmove,
+			buttons, impulse, cmd->lightlevel, host_frametime, &step);
 	if (!ent)
 		return;
-	state = &hwcl_server_state.players[hwcl_playernum];
 
 	HWCL_PmoveReady ();
-	step = HWCL_PrepareSingle (state->origin, state->velocity, hwcl_result.oldbuttons,
-			&hwcl_local, realtime, hwcl_teleport_until, cl.viewangles,
-			cmd->forwardmove, cmd->sidemove, cmd->upmove,
-			buttons, impulse, cmd->lightlevel, host_frametime);
 	HWCL_PredStepPmove (&step.state, &step.flags, &step.cmd, NULL);
 	HWCL_CommitSingle (ent, &hwcl_result, &step.state);
 }

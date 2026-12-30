@@ -106,10 +106,10 @@ typedef struct
 } hwcl_predict_t;
 
 #ifdef CL_HW_ENTITIES_H
-/* A complete local player record feeds prediction and enables ack tracing. */
-extern int HWCL_ReadPlayer (hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
+/* Refresh the viewed player after each record unless host output cancels. */
+extern int HWCL_TryPlayerInfo (hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
 		hwcl_pred_flags_t *flags, hwcl_predict_t *pred, int ack, int oldbuttons,
-		double now, double teleport_until, float snap);
+		double now, double teleport_until, float snap, int view, int trace, int outgoing);
 #endif
 
 typedef struct
@@ -199,10 +199,13 @@ typedef struct
 	hwcl_usercmd_t cmd;
 } hwcl_single_step_t;
 
-extern hwcl_single_step_t HWCL_PrepareSingle (const vec3_t origin, const vec3_t velocity,
-		int oldbuttons, const hwcl_pred_flags_t *local, double now, double teleport_until,
+#ifdef CL_HW_ENTITIES_H
+/* A null target leaves the step untouched. */
+extern struct entity_s *HWCL_PrepareSingle (const hwcl_entity_state_t *players, int view, int slot,
+		const hwcl_pred_result_t *result, const hwcl_pred_flags_t *local, double now, double teleport_until,
 		const vec3_t angles, float forward, float side, float up,
-		int buttons, int impulse, int light, double seconds);
+		int buttons, int impulse, int light, double seconds, hwcl_single_step_t *step);
+#endif
 extern float HWCL_PredReach (const hwcl_predict_t *p);
 extern int HWCL_PredSelectSolids (const hwcl_pred_solid_t *in, int n,
 		const vec3_t center, float reach, int max, int *out);

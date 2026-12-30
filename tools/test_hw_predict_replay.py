@@ -48,7 +48,7 @@ for PlayerMove, and checks:
   * the decay: time constant 0 snaps, tau seconds leaves 1/e.
 
 The C/Rust gate also compares complete frame and callback traces against
-the original implementation. Needs python3, Cargo and a C compiler.
+the original implementation. Needs python3, rustc and a C compiler.
 """
 from pathlib import Path
 import shutil
@@ -56,25 +56,26 @@ import subprocess
 import sys
 import tempfile
 
-from hw_prediction_fixture import GC
+from hw_prediction_fixture import prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
+INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
 
 PRELUDE = r'''
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "quakedef.h"
 #include "cl_hw_entities.h"
-#include "cl_hw_predict.inc"
-#include "cl_parse_h2/tests/fields.h"
-
-/* A signed-on client viewing an active local player. */
-static int signon_stage = SIGNONS;
-static qmodel_t world_model, player_model;
-static qmodel_t *world_ptr = &world_model;
-static entity_t visible[MAX_EDICTS] = {[1] = {.model = &player_model}};
-static const hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {{.active = true}};
+#include "fields.h"
+static int signon = SIGNONS;
+static qmodel_t model, *world = &model;
+static entity_t rendered[2] = {[1] = {.model = &model}};
+static hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {{.active = true}};
 const parse_fields_t H2_ParseFields = {
-	.signon = &signon_stage, .world = &world_ptr, .entities = visible,
-	.stride = sizeof(entity_t), .offsets = {[7] = offsetof(entity_t, model)}
+	.signon = &signon, .world = &world, .entities = rendered, .stride = sizeof(entity_t),
+	.offsets = {[7] = offsetof(entity_t, model)}
 };
 '''
 
@@ -349,9 +350,13 @@ static void run_session (session_t *S)
 				S->fallbacks++;
 			if (S->replay && plan.commands >= 0)
 				S->clamped_frames++;
-			step = HWCL_PrepareSingle (record.origin, record.velocity, legacy_oldbuttons,
-					&flags, 0, 0, last.angles, last.forwardmove, last.sidemove, last.upmove,
-					last.buttons, last.impulse, last.lightlevel, last.msec / 1000.0);
+			VectorCopy (record.origin, players[0].origin);
+			VectorCopy (record.velocity, players[0].velocity);
+			result.oldbuttons = legacy_oldbuttons;
+			if (HWCL_PrepareSingle (players, 1, 0, &result, &flags, 0, 0,
+					last.angles, last.forwardmove, last.sidemove, last.upmove,
+					last.buttons, last.impulse, last.lightlevel, last.msec / 1000.0, &step) != &rendered[1])
+				abort ();
 			fake_step (&step.state, &step.flags, &step.cmd, NULL);
 			legacy_oldbuttons = step.state.oldbuttons;
 			drawn_x = step.state.origin[0];
@@ -688,18 +693,16 @@ def main():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
+    src = PRELUDE + INC.read_text() + HARNESS
     with tempfile.TemporaryDirectory() as td:
         c = Path(td) / "h.c"
-        c.write_text(PRELUDE + HARNESS)
-        subprocess.run(["cargo", "build", "--offline", "--release", "--manifest-path",
-                        ROOT / "engine/rust/Cargo.toml", "--target-dir", td,
-                        "--features", "cl_predict_hw,cl_entities_hw"], check=True)
+        c.write_text(src)
         exe = Path(td) / "h"
-        includes = ["-I" + str(ROOT / d) for d in ("engine/hexen2", "engine/h2shared",
-                                                    "engine/rust", "common")]
         r = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                            "-DGLQUAKE", "-DH2W_INTEGRATED", *includes,
-                            "-o", str(exe), str(c), str(Path(td) / "release/libengine_rs.a"), GC, "-lm"],
+                            "-DGLQUAKE", "-DH2W_INTEGRATED", "-I", str(INC.parent),
+                            "-I", str(ROOT / "engine/h2shared"), "-I", str(ROOT / "common"),
+                            "-I", str(ROOT / "engine/rust/cl_parse_h2/tests"),
+                            "-o", str(exe), str(c), *prediction_lib(td, entities=True), "-lm"],
                            capture_output=True, text=True)
         if r.returncode:
             sys.exit("FAIL: cl_hw_predict.inc does not build against the harness:\n" + r.stderr[-4000:])

@@ -138,8 +138,10 @@ static void raw_move (void)
 
 static entity_t *target (void)
 {
-	return HWCL_PredictionTarget (hwcl_server_state.players,
-			hwcl_server_state.viewentity, hwcl_playernum);
+	hwcl_single_step_t step;
+	return HWCL_PrepareSingle (hwcl_server_state.players, hwcl_server_state.viewentity,
+			hwcl_playernum, &hwcl_result, &hwcl_local, 0, 0, cl.viewangles,
+			0, 0, 0, 0, 0, 0, 0.01, &step);
 }
 
 static void prediction_target (void)
@@ -149,6 +151,7 @@ static void prediction_target (void)
 	cl.worldmodel = &world;
 	hwcl_server_state.viewentity = HWCL_MAX_CLIENTS;
 	hwcl_server_state.players[hwcl_playernum].active = true;
+	hwcl_result.replayed = false;
 	CHECK (!target ());
 	cl_entities[HWCL_MAX_CLIENTS].model = &decoration;
 	CHECK (target () == &cl_entities[HWCL_MAX_CLIENTS]);
