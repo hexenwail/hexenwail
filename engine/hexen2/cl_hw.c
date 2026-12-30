@@ -21,8 +21,6 @@ extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadView (int service, int *viewentity, int *flags);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
-extern void HWCL_PublishPrediction (entity_t *ent, const vec3_t origin,
-		const vec3_t velocity, int onground, int frame);
 extern int CL_ReadLightstyle (int hw);
 extern void HWCL_ReadScore (int service);
 extern qboolean HWCL_SkipPresentation (int service);
@@ -181,6 +179,7 @@ extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
 
 #include "cl_hw_predict.inc"
 
+extern void HWCL_PublishPrediction (entity_t *ent, const hwcl_pred_result_t *result, int frame);
 typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
 extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
 		const hwcl_entity_state_t entities[HWCL_MAX_ENTITIES], hwcl_brush_lookup_t lookup,
@@ -982,9 +981,8 @@ void HWCL_ApplyState (void)
 	 * the server's origin over the predicted one.  Re-apply it here, last,
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
-	if (hwcl_result.valid && camera.slot == hwcl_playernum)
-		HWCL_PublishPrediction (&cl_entities[camera.entity], hwcl_result.origin,
-				hwcl_result.velocity, hwcl_result.onground, true);
+	if (camera.slot == hwcl_playernum)
+		HWCL_PublishPrediction (&cl_entities[camera.entity], &hwcl_result, true);
 	HWCL_PredictTrace ();
 
 	cl.num_entities = highest + 1;
@@ -1547,8 +1545,7 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 			buttons, impulse, cmd->lightlevel, host_frametime);
 	HWCL_PredStepPmove (&step.state, &step.flags, &step.cmd, NULL);
 	HWCL_PredCommit (&hwcl_result, &step.state, -1, 0);
-	HWCL_PublishPrediction (ent, hwcl_result.origin, hwcl_result.velocity,
-			hwcl_result.onground, false);
+	HWCL_PublishPrediction (ent, &hwcl_result, false);
 }
 
 /* buttons and impulse are sampled by the caller and passed in: CL_GetButtonBits

@@ -1357,25 +1357,35 @@ static void hw_appearance (void)
 static void prediction_pose (void)
 {
 	entity_t ent = {0};
-	vec3_t tick = {1, -2, 3}, frame = {4, 5, -6}, velocity = {7, 8, 9};
+	hwcl_pred_result_t pose = {.origin = {1, -2, 3}, .velocity = {7, 8, 9}, .onground = true};
+	vec3_t frame = {4, 5, -6};
 	ent.msg_origins[1][0] = 42;
 	ent.baseline.flags = 0x40;
 	cl.mtime[0] = 12.5;
 	cl.mvelocity[0][0] = 88;
-	HWCL_PublishPrediction (&ent, tick, velocity, true, false);
+	cl.velocity[0] = 19;
+	cl.onground = false;
+	HWCL_PublishPrediction (&ent, &pose, true);
+	assert (!ent.msg_origins[0][0] && ent.msg_origins[1][0] == 42 && !ent.baseline.origin[0]);
+	assert (cl.velocity[0] == 19 && !cl.onground);
+
+	pose.valid = true;
+	HWCL_PublishPrediction (&ent, &pose, false);
 	assert (ent.msgtime == 12.5 && ent.msg_origins[1][0] == 42);
-	assert (!memcmp (ent.msg_origins[0], tick, sizeof(tick)));
-	assert (!memcmp (ent.baseline.origin, tick, sizeof(tick)));
-	assert (cl.onground && !memcmp (cl.velocity, velocity, sizeof(velocity)));
+	assert (!memcmp (ent.msg_origins[0], pose.origin, sizeof(vec3_t)));
+	assert (!memcmp (ent.baseline.origin, pose.origin, sizeof(vec3_t)));
+	assert (cl.onground && !memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)));
 
 	cl.mtime[0] = 13;
-	velocity[0] = -10;
-	HWCL_PublishPrediction (&ent, frame, velocity, false, true);
+	VectorCopy (frame, pose.origin);
+	pose.velocity[0] = -10;
+	pose.onground = false;
+	HWCL_PublishPrediction (&ent, &pose, true);
 	assert (ent.msgtime == 12.5 && ent.baseline.flags == 0x40);
 	assert (!memcmp (ent.msg_origins[0], frame, sizeof(frame)));
 	assert (!memcmp (ent.msg_origins[1], frame, sizeof(frame)));
 	assert (!memcmp (ent.baseline.origin, frame, sizeof(frame)) && !cl.onground);
-	assert (!memcmp (cl.velocity, velocity, sizeof(velocity)) && cl.mvelocity[0][0] == 88);
+	assert (!memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)) && cl.mvelocity[0][0] == 88);
 }
 
 static void player_view_baseline (void)

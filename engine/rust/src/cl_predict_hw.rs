@@ -64,11 +64,11 @@ pub struct State {
 #[repr(C)]
 #[derive(Default)]
 pub struct Prediction {
-    origin: Vec3,
-    velocity: Vec3,
-    onground: c_int,
+    pub(crate) origin: Vec3,
+    pub(crate) velocity: Vec3,
+    pub(crate) onground: c_int,
     oldbuttons: c_int,
-    valid: c_int,
+    pub(crate) valid: c_int,
     replayed: c_int,
     ran: c_int,
     part: c_int,

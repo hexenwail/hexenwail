@@ -1125,22 +1125,26 @@ pub(crate) unsafe fn prediction_entity(view: i32) -> *mut u8 {
     if field!(ent, model, Model).is_null() { core::ptr::null_mut() } else { ent }
 }
 
+#[cfg(feature = "cl_predict_hw")]
 #[export_name = "HWCL_PublishPrediction"]
 unsafe extern "C" fn publish_prediction(
-    ent: *mut u8, origin: &Vec3, velocity: &Vec3, ground: i32, frame: i32,
+    ent: *mut u8, result: &crate::cl_predict_hw::Prediction, frame: i32,
 ) {
+    if result.valid == 0 {
+        return;
+    }
     let history = &mut field!(ent, msg_origins, [Vec3; 2]);
-    history[0] = *origin;
+    history[0] = result.origin;
     if frame != 0 {
-        // Replay already computed this frame's pose. Interpolating from
-        // the last server sample would pull the camera back a tick.
-        history[1] = *origin;
+        // A frame can also reapply the last single step. In either case
+        // interpolation from the server sample would pull the camera back.
+        history[1] = result.origin;
     } else {
         field!(ent, msgtime, f64) = (*F.mtime)[0];
     }
-    field!(ent, baseline, Base).values.origin = *origin;
-    *F.live_velocity = *velocity;
-    *F.ground = ground;
+    field!(ent, baseline, Base).values.origin = result.origin;
+    *F.live_velocity = result.velocity;
+    *F.ground = result.onground;
 }
 
 // The renderer may still be displaying a different entity from the
