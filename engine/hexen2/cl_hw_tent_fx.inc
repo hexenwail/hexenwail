@@ -369,12 +369,10 @@ extern int HWCL_TryReadStorm (int (*read_short)(void), int (*lookup)(int, vec3_t
 		int (*sound)(int, vec3_t), int (*draw)(void), int (*resolve)(int, qmodel_t **),
 		hwcl_submit_beam_fn submit);
 
-extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
 _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 &&
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
 _Static_assert (HWM_ARROWHIT == 4 && HWM_WHTSMK1 == 5, "cl_tent.rs crossbow layers");
 extern int HWCL_TryReadCrossbowHit (int (*point)(vec3_t), int (*byte_read)(void),
-		void (*orient)(const vec3_t, vec3_t),
 		double now, int (*draw)(void), int (*resolve)(int, qmodel_t **),
 		void (*emit)(qmodel_t *, const void *));
 
@@ -839,7 +837,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_XBOWHIT:
 		Host_Propagate (HWCL_TryReadCrossbowHit (HWCL_ReadTEntPoint, MSG_ReadByte,
-				HWCL_TEntVecToAngles, cl.time, rand, HWCL_TryEffectModel, HWCL_EmitMotion));
+				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitMotion));
 		return;
 
 	case HWTE_HWBONEPOWER:
