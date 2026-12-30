@@ -608,7 +608,9 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 _Static_assert (HWTE_METEORHIT == 37 && HWTE_ICEHIT == 42 && HWTE_AXE_EXPLODE == 52 &&
 		HWTE_TIME_BOMB == 53 && HWTE_PURIFY2_EXPLODE == 56 && HWTE_ACIDBALL == 63 &&
 		HWTE_ACIDBLOB == 64, "cl_tent.rs blast budget types");
-typedef struct { int sprites, chunks, full; } hwcl_blast_budget_t;
+_Static_assert (HWS_EXPLODE == 4 && HWS_PURIFY2 == 20 && HWS_ACIDHIT == 27,
+		"cl_tent.rs blast sounds");
+typedef struct { int sprites, before, after, full, sound; } hwcl_blast_budget_t;
 extern hwcl_blast_budget_t HWCL_BlastBudget (int type, double dt);
 
 _Static_assert (THINGTYPE_ICE == 18 && THINGTYPE_ACID == 21 && THINGTYPE_METEOR == 22,
@@ -687,7 +689,7 @@ static int HWCL_MeteorEmpty (vec3_t point)
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 {
-	hwcl_blast_budget_t budget = {0, 0, 1};
+	hwcl_blast_budget_t budget = {.full = 1};
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_fireball);
 
@@ -952,9 +954,12 @@ static void HWCL_SpellImpact (vec3_t pos, int sunstaff)
 static void HWCL_BlastImpact (int type, vec3_t pos)
 {
 	hwcl_blast_budget_t budget = HWCL_BlastBudget (type, host_frametime);
-	if (budget.chunks)
-		HWCL_ImpactChunks (pos, THINGTYPE_METEOR, false, budget.chunks);
+	if (budget.before)
+		HWCL_ImpactChunks (pos, THINGTYPE_METEOR, false, budget.before);
 	HWCL_BurstSprites (type, pos, budget);
+	if (budget.after)
+		HWCL_ImpactChunks (pos, THINGTYPE_ACID, false, budget.after);
+	HWCL_TEntSound (budget.sound, pos);
 }
 
 /* For blasts whose final field is their origin. One mark at the centre,
@@ -989,15 +994,6 @@ extern void HWCL_WallPair (hwcl_flame_launch_t pair[2], const vec3_t center, int
 extern void HWCL_FlamePair (hwcl_flame_launch_t pair[2], const vec3_t center,
 		const vec3_t right, const vec3_t up, int server_time, int step,
 		void (*sincos_rad)(float, float *, float *));
-
-static void HWCL_AcidImpact (vec3_t pos, int type)
-{
-	hwcl_blast_budget_t budget = HWCL_BlastBudget (type, host_frametime);
-
-	HWCL_BurstSprites (type, pos, budget);
-	HWCL_ImpactChunks (pos, THINGTYPE_ACID, false, budget.chunks);
-	HWCL_TEntSound (HWS_ACIDHIT, pos);
-}
 
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
@@ -1129,7 +1125,7 @@ static void HWCL_TEntEffect (int type)
 #endif
 		if (cnt2)
 			HWCL_ImpactChunks (pos, THINGTYPE_ICE, cnt2 == 2,
-					HWCL_BlastBudget (type, host_frametime).chunks);
+					HWCL_BlastBudget (type, host_frametime).before);
 		else
 		{
 			vec3_t	dmin = {-10, -10, -10};
@@ -1228,10 +1224,13 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_METEORHIT:
 	case HWTE_AXE_EXPLODE:
 	case HWTE_TIME_BOMB:
+	case HWTE_PURIFY2_EXPLODE:
+	case HWTE_ACIDBLOB:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
+		if (type == HWTE_PURIFY2_EXPLODE)
+			HWCL_LitImpact (HWM_XPLOD29, pos);
 		HWCL_BlastImpact (type, pos);
-		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 
 	case HWTE_FIREBALL:
@@ -1258,14 +1257,6 @@ static void HWCL_TEntEffect (int type)
 			 * 0.8 s life.  Streams stay Hexen II's to draw (#213). */
 			HWCL_TEntStream (HWBEAM_POWER, ent, 0, vel, pos, NULL);
 		}
-		return;
-
-	case HWTE_PURIFY2_EXPLODE:
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		HWCL_LitImpact (HWM_XPLOD29, pos);
-		HWCL_BlastImpact (type, pos);
-		HWCL_TEntSound (HWS_PURIFY2, pos);
 		return;
 
 	case HWTE_PLAYER_DEATH:
@@ -1370,13 +1361,7 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		HWCL_AcidImpact (pos, type);
-		return;
-
-	case HWTE_ACIDBLOB:
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		HWCL_AcidImpact (pos, type);
+		HWCL_BlastImpact (type, pos);
 		return;
 
 	case HWTE_FIREWALL:

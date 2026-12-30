@@ -1174,8 +1174,10 @@ extern "C" fn init_spell_layer(
 #[repr(C)]
 struct BlastBudget {
     sprites: i32,
-    chunks: i32,
+    before: i32,
+    after: i32,
     full: i32,
+    sound: i32,
 }
 
 // HWTE values checked against the C reader. Decide both passes together:
@@ -1185,17 +1187,18 @@ struct BlastBudget {
 extern "C" fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
     let full = dt < 0.07;
     let detail = |high, low| if full { high } else { low };
-    let (sprites, chunks) = match kind {
-        37 => (detail(11, 3), detail(8, 4)), // meteor
-        42 => (0, detail(9, 4)),            // ice wall or shatter
-        52 => (detail(5, 2), 0),            // axe
-        53 => (detail(20, 6), 0),           // time bomb
-        56 => (12, 0), // Purify overwrote its count adjustment, not its lighting.
-        63 => (detail(5, 3), 0),            // acid ball
-        64 => (detail(12, 5), detail(8, 4)), // acid blob
-        _ => (0, 0),
+    // Chunk order affects both random draws and eviction from a full pool.
+    let (sprites, before, after, sound) = match kind {
+        37 => (detail(11, 3), detail(8, 4), 0, 4), // meteor
+        42 => (0, detail(9, 4), 0, -1), // ice selects its own hit sound
+        52 => (detail(5, 2), 0, 0, 4), // axe
+        53 => (detail(20, 6), 0, 0, 4), // time bomb
+        56 => (12, 0, 0, 20), // Purify adjusts lighting but always emits twelve
+        63 => (detail(5, 3), 0, 0, 27), // acid ball
+        64 => (detail(12, 5), 0, detail(8, 4), 27), // acid blob
+        _ => unreachable!(),
     };
-    BlastBudget { sprites, chunks, full: full as i32 }
+    BlastBudget { sprites, before, after, full: full as i32, sound }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

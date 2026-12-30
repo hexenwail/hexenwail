@@ -1599,6 +1599,26 @@ static void test_effects (void)
 	HWCL_SpellLayer (vec3_origin, HWM_VORPSHOK, HWANIM_ZAP);
 	expect (!live_explosions () && rand () == next_skin, "missing shock skips skin draw", -1);
 
+	/* A failed visual pass must not suppress the final impact sound. */
+	static const struct { int type; const char *sample; } blast_sounds[] = {
+		{HWTE_METEORHIT, "weapons/explode.wav"}, {HWTE_AXE_EXPLODE, "weapons/explode.wav"},
+		{HWTE_TIME_BOMB, "weapons/explode.wav"}, {HWTE_PURIFY2_EXPLODE, "weapons/exphuge.wav"},
+		{HWTE_ACIDBALL, "succubus/acidhit.wav"}, {HWTE_ACIDBLOB, "succubus/acidhit.wav"}
+	};
+	for (i = 0; i < sizeof(blast_sounds) / sizeof(blast_sounds[0]); ++i)
+	for (int missing = 0; missing <= 1; ++missing)
+	{
+		int type = blast_sounds[i].type;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "blast sound bank", type);
+		models_missing = missing;
+		begin (type);
+		put_coord3 (10, 20, 30);
+		run_exact (type, "blast sound");
+		expect (impact.sample && !strcmp (impact.sample, blast_sounds[i].sample) &&
+			(live_explosions () != 0) == !missing, "blast sound independent of models", type);
+	}
+
 	/* Check the native RNG cursor and sprite fields against Raven's draw order. */
 	static const struct { int type, full, reduced, spread; } blasts[] = {
 		{HWTE_AXE_EXPLODE, 5, 2, 15}, {HWTE_TIME_BOMB, 20, 6, 40},
