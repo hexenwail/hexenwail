@@ -789,6 +789,35 @@ static void directed(int rust, struct observation *pair)
 	/* The datagram held the chokecount; the transmit logged it. */
 	static const byte transmit[] = {svc_chokecount, 3};
 	CHECK(memmem(obs->log, obs->loglen, transmit, sizeof transmit) != NULL);
+
+	/* A hit is consumed once, even when its last coordinate restarts the buffer. */
+	phase = "directed damage";
+	EDICT(0)->v.origin[0] = 1.25f;
+	EDICT(0)->v.mins[1] = -1.5f;
+	EDICT(0)->v.maxs[2] = 0.75f;
+	for (int flags = 0; flags < 4; ++flags) {
+		byte saved = flags & 1 ? 7 : 0, taken = flags & 2 ? 13 : 0;
+		const byte expected[] = {svc_damage, saved, taken, 10, 0, 250, 255, 3, 0};
+		for (int capacity = 8; capacity <= 9; ++capacity) {
+			byte data[9];
+			sizebuf_t msg;
+			init_buffer(&msg, data, capacity, 0, "damage");
+			cl->edict->v.dmg_save = saved;
+			cl->edict->v.dmg_take = taken;
+			CALL(SV_WriteClientdataToMessage, cl, &msg);
+			CHECK(!cl->edict->v.dmg_save && !cl->edict->v.dmg_take);
+			int overflow = flags && capacity == 8;
+			int length = !flags ? 0 : overflow ? 2 : 9;
+			CHECK(msg.overflowed == overflow && msg.cursize == length);
+			CHECK(!memcmp(data, expected + (overflow ? 7 : 0), length));
+			SZ_Clear(&msg);
+			CALL(SV_WriteClientdataToMessage, cl, &msg);
+			CHECK(!msg.cursize);
+		}
+	}
+	VectorClear(EDICT(0)->v.origin);
+	VectorClear(EDICT(0)->v.mins);
+	VectorClear(EDICT(0)->v.maxs);
 	obs = NULL;
 }
 

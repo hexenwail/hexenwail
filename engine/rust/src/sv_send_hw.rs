@@ -44,7 +44,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use core::mem::MaybeUninit;
 
 use crate::c_cast::cvt_c;
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort};
+use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init, SZ_Write};
 use crate::vm_callback::VmResult;
 
@@ -289,20 +289,10 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
 
     let take = at::<f32>(ent, f.dmg_take);
     let save = at::<f32>(ent, f.dmg_save);
-    if *take != 0.0 || *save != 0.0 {
+    crate::sv_center::write_damage(msg, f.damage, save, take, || {
         let other = (*f.edicts).offset(*at::<c_int>(ent, f.dmg_inflictor) as isize);
-        MSG_WriteByte(msg, f.damage);
-        MSG_WriteByte(msg, cvt_c(*save));
-        MSG_WriteByte(msg, cvt_c(*take));
-        for i in 0..3 {
-            let origin = (*at::<Vec3>(other, f.origin))[i];
-            let min = (*at::<Vec3>(other, f.mins))[i];
-            let max = (*at::<Vec3>(other, f.maxs))[i];
-            MSG_WriteCoord(msg, crate::sv_center::center_axis(origin, min, max));
-        }
-        *take = 0.0;
-        *save = 0.0;
-    }
+        (at::<Vec3>(other, f.origin), at::<Vec3>(other, f.mins), at::<Vec3>(other, f.maxs))
+    });
 
     let fixangle = at::<f32>(ent, f.fixangle);
     if *fixangle != 0.0 {

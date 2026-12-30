@@ -67,7 +67,7 @@ use crate::edict_h2::Edict;
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 use crate::msg_io::{
-    MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteFloat,
+    MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat,
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
 use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write, SizeBufC};
@@ -190,24 +190,16 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     let hc_msg = &raw mut (*hc).message;
     let ex = (*hc).ex_inventory;
 
-    //
-    // send a damage message
-    //
-    if (*ent).v.dmg_take != 0.0 || (*ent).v.dmg_save != 0.0 {
-        // PROG_TO_EDICT: a pure byte offset from sv.edicts (progs.h).
-        let other = sv.map.edicts.byte_offset((*ent).v.dmg_inflictor as isize);
-        MSG_WriteByte(msg, SVC_DAMAGE);
-        MSG_WriteByte(msg, cvt_c((*ent).v.dmg_save));
-        MSG_WriteByte(msg, cvt_c((*ent).v.dmg_take));
-        for i in 0..3 {
-            let o = (*other).v.origin[i];
-            let mn = (*other).v.mins[i];
-            let mx = (*other).v.maxs[i];
-            MSG_WriteCoord(msg, crate::sv_center::center_axis(o, mn, mx));
-        }
-        (*ent).v.dmg_take = 0.0;
-        (*ent).v.dmg_save = 0.0;
-    }
+    crate::sv_center::write_damage(
+        msg,
+        SVC_DAMAGE,
+        &raw mut (*ent).v.dmg_save,
+        &raw mut (*ent).v.dmg_take,
+        || {
+            let other = sv.map.edicts.byte_offset((*ent).v.dmg_inflictor as isize);
+            (&raw const (*other).v.origin, &raw const (*other).v.mins, &raw const (*other).v.maxs)
+        },
+    );
 
     //
     // send the current viewpos offset from the view entity
