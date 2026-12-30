@@ -466,7 +466,7 @@ extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     particles: ParticleRadius,
-    now: f64, resolve: FramedModel,
+    now: f64,
     spawn: SpawnMotion,
 ) -> i32 {
     // Power leads with a ghost count. Ricochet ends with a particle count.
@@ -490,7 +490,7 @@ extern "C" fn try_read_bone_hit(
     }
 
     // The flash is independent of both debris groups.
-    let status = with_framed_model(1, resolve, |flash, frames| {
+    let status = with_framed_model(1, |flash, frames| {
         let mut piece = ExplosionMotion::default();
         impact_sprite(&mut piece, &pos, Some(&direction), now, frames);
         spawn(flash, &piece, None, 250.0);
@@ -501,7 +501,7 @@ extern "C" fn try_read_bone_hit(
         // A missing group consumes one velocity, an empty group none.
         if count <= 0 { continue; }
         let mut velocity = bone_velocity(ghost, draw);
-        let status = with_framed_model(id, resolve, |model, frames| {
+        let status = with_framed_model(id, |model, frames| {
             let mut piece = ExplosionMotion::default();
             for index in 0..count {
                 if index != 0 { velocity = bone_velocity(ghost, draw); }
@@ -835,8 +835,6 @@ type AllocChild = extern "C" fn(
     *mut u8, *mut u8, Option<&mut Vec3>, Option<&mut Vec3>, Option<&mut f32>,
 ) -> *mut u8;
 #[cfg(feature = "cl_hw_serverdata")]
-type FramedModel = extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32;
-#[cfg(feature = "cl_hw_serverdata")]
 type MotionEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 #[cfg(feature = "cl_hw_serverdata")]
 type EmitChild = extern "C" fn(*mut u8, &ExplosionMotion, Option<ExplosionUpdate>, f32);
@@ -852,12 +850,13 @@ fn with_model(id: i32, launch: impl FnOnce(*mut u8)) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn with_framed_model(id: i32, resolve: FramedModel, launch: impl FnOnce(*mut u8, i32)) -> i32 {
-    let mut model = core::ptr::null_mut();
-    let mut frames = 0;
-    let status = resolve(id, &mut model, &mut frames);
-    if status == 0 && !model.is_null() { launch(model, frames); }
-    status
+fn with_framed_model(id: i32, launch: impl FnOnce(*mut u8, i32)) -> i32 {
+    with_model(id, |model| {
+        // SAFETY: lookup returned a live model from this map. Read its
+        // frame count before launch can allocate or call the host again.
+        let frames = unsafe { crate::cl_parse_h2::model_frame_count(model) };
+        launch(model, frames);
+    })
 }
 
 // Plan one piece at a time: only successful allocations consume motion
@@ -866,13 +865,13 @@ fn with_framed_model(id: i32, resolve: FramedModel, launch: impl FnOnce(*mut u8,
 #[export_name = "HWCL_TryGrenadePieces"]
 extern "C" fn try_grenade_pieces(
     parent: *mut u8, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
-    resolve: FramedModel, lateral: ExplosionUpdate, upward: ExplosionUpdate,
+    lateral: ExplosionUpdate, upward: ExplosionUpdate,
     alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
     let count = 6 + (draw() & 2);
     for index in 0..count {
         let id = if draw() & 1 != 0 { 0 } else { 2 };
-        let status = with_framed_model(id, resolve, |model, frames| {
+        let status = with_framed_model(id, |model, frames| {
             let mut piece = ExplosionMotion::default();
             let mut power = 0.0;
             let slot = alloc(parent, model, Some(&mut piece.origin), None, Some(&mut power));
@@ -982,7 +981,7 @@ extern "C" fn try_grenade_fragment(
     draw: extern "C" fn() -> i32, rand_max: i32,
     schedule: extern "C" fn(*mut u8, f64, f64, f32),
     read_origin: extern "C" fn(*mut u8, &mut Vec3),
-    resolve: FramedModel, lateral: ExplosionUpdate, upward: ExplosionUpdate,
+    lateral: ExplosionUpdate, upward: ExplosionUpdate,
     alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
     let count = schedule_grenade_piece(parent, schedule, power, now, frames, rising, draw, rand_max);
@@ -993,7 +992,7 @@ extern "C" fn try_grenade_fragment(
         let mut origin = [0.0; 3];
         read_origin(parent, &mut origin);
         let child = plan_grenade_child(&origin, rising, draw, rand_max);
-        let status = with_framed_model(child.model, resolve, |model, frames| {
+        let status = with_framed_model(child.model, |model, frames| {
             let mut power = 0.0;
             let slot = alloc(parent, model, None, None, Some(&mut power));
             let mut piece = ExplosionMotion::default();
@@ -1094,7 +1093,6 @@ extern "C" fn try_read_purify_impact(
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64, direction: DirectionFn,
     trail: extern "C" fn(&mut Vec3, &mut Vec3, i32),
-    resolve: FramedModel,
     emit: MotionEmit,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
@@ -1106,7 +1104,7 @@ extern "C" fn try_read_purify_impact(
     if status != 0 { return status; }
     let status = hw_sound(0, 26, &mut end);
     if status != 0 { return status; }
-    try_lit_impact(62, &end, now, resolve, emit)
+    try_lit_impact(62, &end, now, emit)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1129,10 +1127,9 @@ fn flame_step(
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_lit_impact(
     id: i32, pos: &Vec3, now: f64,
-    resolve: FramedModel,
     emit: MotionEmit,
 ) -> i32 {
-    with_framed_model(id, resolve, |model, frames| {
+    with_framed_model(id, |model, frames| {
         let mut sprite = ExplosionMotion { origin: *pos, ..Default::default() };
         lit_sprite(&mut sprite, now, frames as f64 * 0.05, 100);
         emit(model, &sprite);
@@ -1144,7 +1141,6 @@ fn try_lit_impact(
 extern "C" fn try_read_explosion_line(
     point: extern "C" fn(&mut Vec3) -> i32, normalize: extern "C" fn(&mut Vec3) -> f32,
     now: f64, draw: extern "C" fn() -> i32, unit: f64,
-    resolve: FramedModel,
     emit: MotionEmit,
 ) -> i32 {
     let mut start = [0.0; 3];
@@ -1162,7 +1158,7 @@ extern "C" fn try_read_explosion_line(
             let model = [0, 2, 1][draw() as usize % 3]; // generic, big, small
             // Only loaded models consume a duration draw, before the next
             // model choice. Round the delay fraction to float on both passes.
-            let status = with_framed_model(model, resolve, |loaded, frames| {
+            let status = with_framed_model(model, |loaded, frames| {
                 let ratio = (offset as f32 / count as f32) as f64;
                 let scale = 200 - (150.0 * ratio) as i32;
                 let lifetime = frames as f64 * (0.025 + unit_draw(draw, unit) * 0.01);
@@ -1307,7 +1303,7 @@ unsafe extern "C" fn try_step_meteor(
     slot: *mut ExplosionMotion, distance: *mut f32, dt: f64,
     empty: extern "C" fn(&mut Vec3) -> i32, trail: RocketTrail,
     now: f64, draw: extern "C" fn() -> i32,
-    resolve: FramedModel, alloc: BurstAlloc, emit: BurstEmit,
+    alloc: BurstAlloc, emit: BurstEmit,
     retire: extern "C" fn(*mut u8),
 ) -> i32 {
     // SAFETY: these disjoint borrows end before allocation can reuse the meteor.
@@ -1318,7 +1314,7 @@ unsafe extern "C" fn try_step_meteor(
     // later sprites and the sound observe any replacement in this slot.
     let centre = slot.cast::<f32>();
     let count = if dt <= 0.05 { 12 } else { 5 };
-    let status = try_burst_sprites(61, centre, count, 1, now, draw, resolve, alloc, emit);
+    let status = try_burst_sprites(61, centre, count, 1, now, draw, alloc, emit);
     if status != 0 { return status; }
     let id = effect_sound(61, 0, || draw());
     if id >= 0 {
@@ -1335,7 +1331,7 @@ unsafe extern "C" fn try_step_meteor(
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_burst_sprites(
     kind: i32, centre: *const f32, count: i32, full: i32, now: f64,
-    draw: extern "C" fn() -> i32, resolve: FramedModel, alloc: BurstAlloc, emit: BurstEmit,
+    draw: extern "C" fn() -> i32, alloc: BurstAlloc, emit: BurstEmit,
 ) -> i32 {
     let (jitter, spread, models): (i32, f32, &[i32]) = match kind {
         37 | 61 => (5, 12.0, &[1, 1, 2, 0]), // meteor hit or falling meteor
@@ -1354,7 +1350,7 @@ fn try_burst_sprites(
             (draw() % (2 * jitter) - bias) as f32
         });
         let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
-        let status = with_framed_model(models[pick], resolve, |model, frames| {
+        let status = with_framed_model(models[pick], |model, frames| {
             let mut base = [0.0; 3];
             let mut recycled = 0;
             let slot = alloc(model, centre, &mut base, &mut recycled);
@@ -1584,7 +1580,6 @@ fn read_marked_impact(kind: i32, point: extern "C" fn(&mut Vec3) -> i32) -> Opti
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     particles: extern "C" fn(*mut Vec3, *mut Vec3, i32, i32),
-    resolve: FramedModel,
     emit: MotionEmit, grenade_update: ExplosionUpdate, spawn: SpawnMotion,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
@@ -1594,7 +1589,7 @@ extern "C" fn try_point_impact(
         particles(origin, origin, 225, 1024);
     }
     if kind == 51 {
-        let status = try_lit_impact(53, &pos, now, resolve, emit);
+        let status = try_lit_impact(53, &pos, now, emit);
         if status != 0 { return status; }
         return hw_sound(0, 18, &mut pos);
     }
@@ -1604,7 +1599,7 @@ extern "C" fn try_point_impact(
         _ => unreachable!(),
     };
     // A missing sprite still allows sound. Cancellation stops the packet.
-    let status = with_framed_model(id, resolve, |model, frames| {
+    let status = with_framed_model(id, |model, frames| {
         let mut sprite = ExplosionMotion::default();
         impact_sprite(&mut sprite, &pos, None, now, frames);
         if kind == 33 { spawn(model, &sprite, Some(grenade_update), 250.0); }
@@ -1648,7 +1643,7 @@ extern "C" fn try_read_hit_layers(
     draw: extern "C" fn() -> i32,
     blast: extern "C" fn(&mut Vec3, i32, i32, i32), particles: ParticleBox,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
-    resolve_sprite: FramedModel, sprite: MotionEmit,
+    sprite: MotionEmit,
     bone: ParticleRadius,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -1670,7 +1665,7 @@ extern "C" fn try_read_hit_layers(
         }
         _ => unreachable!(),
     };
-    let status = with_framed_model(id, resolve_sprite, |model, frames| {
+    let status = with_framed_model(id, |model, frames| {
         let mut motion = ExplosionMotion::default();
         impact_sprite(&mut motion, &pos, None, now, frames);
         sprite(model, &motion);
@@ -1944,7 +1939,6 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     draw: extern "C" fn() -> i32,
-    resolve_sprite: FramedModel,
     emit: MotionEmit,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     alloc: BurstAlloc, sprite: BurstEmit,
@@ -1952,7 +1946,7 @@ extern "C" fn try_read_blast_impact(
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     let budget = blast_budget(kind, dt);
     if kind == 56 {
-        let status = try_lit_impact(61, &pos, now, resolve_sprite, emit);
+        let status = try_lit_impact(61, &pos, now, emit);
         if status != 0 { return status; }
     }
     if budget.before != 0 {
@@ -1960,7 +1954,7 @@ extern "C" fn try_read_blast_impact(
         if status != 0 { return status; }
     }
     let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, now, draw,
-                                   resolve_sprite, alloc, sprite);
+                                   alloc, sprite);
     if status != 0 { return status; }
     if budget.after != 0 {
         let status = try_impact_chunks(&pos, ACID, false, budget.after, now, draw, chunk);
@@ -2099,7 +2093,7 @@ extern "C" fn try_read_flames<'a>(
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light, draw: extern "C" fn() -> i32,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
-    now: f64, resolve: FramedModel,
+    now: f64,
     empty: extern "C" fn(&mut Vec3) -> i32, emit: MotionEmit,
 ) -> i32 {
     let mut origin = [0.0; 3];
@@ -2130,7 +2124,7 @@ extern "C" fn try_read_flames<'a>(
         // Draw jitter only for loaded layers, before the
         // next floor model draw. Accumulate each step at float precision.
         for launch in &pair {
-            let status = with_framed_model(launch.model, resolve, |model, frames| {
+            let status = with_framed_model(launch.model, |model, frames| {
                 let mut motion = ExplosionMotion::default();
                 place_flame(&mut motion, launch, now, frames, step, empty, draw);
                 emit(model, &motion);
@@ -2154,13 +2148,12 @@ fn impact_budget(dt: f64) -> i32 {
 #[export_name = "HWCL_TryReadFlameImpact"]
 extern "C" fn try_read_flame_impact(
     now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    resolve: FramedModel,
     draw: extern "C" fn() -> i32,
     emit: MotionEmit,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(66, point) else { return 0; };
     // A missing model skips all sprite draws, but not the impact sound.
-    let status = with_framed_model(73, resolve, |model, frames| {
+    let status = with_framed_model(73, |model, frames| {
         let mut sprite = ExplosionMotion {
             start: now, end: now + frames as f64 * 0.05, ..Default::default()
         };
@@ -2450,9 +2443,8 @@ mod hw_models {
         super::storm_clock::reset();
     }
 
-    // Both direct Rust readers and the host frame-count adapter use the
-    // same per-map cache. Only the client thread loads effect models.
-    #[export_name = "HWCL_TryEffectModel"]
+    // Only the isolated replay host queries the per-map cache over FFI.
+    #[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_TryEffectModel")]
     pub(super) extern "C" fn lookup(id: i32, out: &mut Model) -> i32 {
         let i = id as usize;
         let Some(path) = PATHS.get(i) else { return 0 };

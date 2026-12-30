@@ -257,6 +257,8 @@ static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 }
 
 typedef struct { const char *name; int numframes; } qmodel_t;
+#include "../engine/hexen2/cl_parse_renderer.h"
+const cl_parse_renderer_t H2_ParseRenderer = { .numframes = offsetof(qmodel_t, numframes) };
 typedef struct { const char *name; } sfx_t;
 typedef struct { int contents; } mleaf_t;
 typedef struct {
@@ -527,6 +529,7 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 
 #include "../engine/hexen2/cl_hw_tent.inc"
 
+extern int HWCL_TryEffectModel (int id, qmodel_t **out);
 extern int HWCL_TryPrecacheTEntSounds (void);
 extern int HWCL_TrySoundChan (int channel, int id, vec3_t pos);
 extern sfx_t *hwcl_tent_sfx[HWS_COUNT];
@@ -972,7 +975,7 @@ static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
 static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
 	return HWCL_TryGrenadeFragment (ex, ex->data, 100, frames, rising, grenade_draw, RAND_MAX,
-			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin, HWCL_TryEffectModelFrames,
+			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin,
 			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
 			HWCL_AllocChild, HWCL_EmitChild);
 }
@@ -1973,7 +1976,7 @@ static void test_effects (void)
 		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
 		int status = HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
-				1.0, draw_puff, 1.0 / RAND_MAX, HWCL_TryEffectModelFrames, HWCL_EmitMotion);
+				1.0, draw_puff, 1.0 / RAND_MAX, HWCL_EmitMotion);
 		expect (!status && live_explosions () == 2, "line lifetime pair", high);
 		for (n = 0; n < 2; ++n)
 		{
@@ -2916,7 +2919,7 @@ static void test_effects (void)
 		ex->data = 250;
 		int count = r ? 8 : 6;
 		expect (!HWCL_TryGrenadePieces (ex, 10, r ? max_grenade_draw : zero_grenade_draw,
-				RAND_MAX, HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink,
+				RAND_MAX, HWCL_MultiGrenadePieceThink,
 				HWCL_MultiGrenadePiece2Think, HWCL_AllocChild, HWCL_EmitChild) &&
 				live_explosions () == count + 1, "full grenade burst size", r);
 		for (n = 1; n <= count; ++n)
@@ -4155,7 +4158,7 @@ static void test_effects (void)
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
 				!HWCL_TryReadFlames (HWTE_POWERFLAME, HWCL_ReadTEntPoint, MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK,
 					HWCL_TEntDirection, spiral_vectors, CL_AllocDlight, rand, q_sincosrad,
-					1.25, HWCL_TryEffectModelFrames, HWCL_TEntEmpty, capture_flame) &&
+					1.25, HWCL_TEntEmpty, capture_flame) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
 		expect (test_dlight.die == (float)(1.25 + .001),
