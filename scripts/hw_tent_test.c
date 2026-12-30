@@ -1245,7 +1245,11 @@ static void test_effects (void)
 
 	/* Unlike directed chunks, an impact group needs its model before
 	 * the first draw. Empty groups must not try to load it at all. */
-	for (int mode = 0; mode < 3; ++mode)
+	static const struct { int material, model; } groups[] = {
+		{THINGTYPE_ICE, HWM_SHARD}, {THINGTYPE_ACID, HWM_SUCWP2P}, {THINGTYPE_METEOR, HWM_TEMPMETR}
+	};
+	for (i = 0; i < sizeof(groups) / sizeof(groups[0]); ++i)
+	for (int mode = 0; mode < 4; ++mode)
 	{
 		vec3_t pos = {10, 20, 30};
 		reset_world ();
@@ -1253,11 +1257,21 @@ static void test_effects (void)
 		cancel_model = mode == 2 ? 3 : 0;
 		host_status = 0;
 		srand (17);
+		if (mode == 3)
+			for (n = 0; n < 30; ++n) (void)rand (); /* three chunks, no model draw */
 		int next = rand ();
 		srand (17);
-		HWCL_ImpactChunks (pos, THINGTYPE_ICE, false, mode ? 9 : 0);
-		expect (!live_explosions () && rand () == next && mod_calls == (mode == 1) &&
-			host_status == cancel_model, "empty or unavailable impact group skips all draws", mode);
+		HWCL_ImpactChunks (pos, groups[i].material, false, mode ? 3 : 0);
+		expect (live_explosions () == (mode == 3 ? 3 : 0) && rand () == next &&
+			mod_calls == (mode == 1 || mode == 3) && host_status == cancel_model,
+			"impact group model lookup and draw count", mode);
+		if (mode == 3)
+			for (n = 0; n < 3; ++n)
+			{
+				ex = &hwcl_explosions[n];
+				expect (ex->model == HWCL_TEntModel (groups[i].model) && ex->data == groups[i].material &&
+					!memcmp (ex->origin, pos, sizeof(pos)), "impact group launch pose", n);
+			}
 		cancel_model = 0;
 	}
 

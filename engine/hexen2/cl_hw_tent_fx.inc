@@ -601,15 +601,17 @@ extern hwcl_blast_budget_t HWCL_BlastBudget (int type, double dt);
 
 _Static_assert (THINGTYPE_ICE == 18 && THINGTYPE_ACID == 21 && THINGTYPE_METEOR == 22,
 		"cl_tent.rs impact materials");
-extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, double now, int material,
-		int shatter, int (*draw)(void));
+typedef struct { int model, flags, spread, lift, spin, scale, ice, shatter; } hwcl_impact_chunk_t;
+extern hwcl_impact_chunk_t HWCL_PlanImpactChunk (int material, int shatter);
+extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, const vec3_t pos, double now,
+		const hwcl_impact_chunk_t *plan, int (*draw)(void));
 
 static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int count)
 {
 	if (!count)
 		return;
-	qmodel_t *model = HWCL_TEntModel (material == THINGTYPE_ICE ? HWM_SHARD :
-			material == THINGTYPE_ACID ? HWM_SUCWP2P : HWM_TEMPMETR);
+	hwcl_impact_chunk_t plan = HWCL_PlanImpactChunk (material, shatter);
+	qmodel_t *model = HWCL_TEntModel (HWM_SPLNTER1 + plan.model);
 	if (!model)
 		return;
 
@@ -617,8 +619,7 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 	{
 		hwcl_explosion_t *ex = HWCL_AllocExplosion ();
 		ex->model = model;
-		VectorCopy (pos, ex->origin);
-		HWCL_LaunchImpactChunk (ex, cl.time, material, shatter, rand);
+		HWCL_LaunchImpactChunk (ex, pos, cl.time, &plan, rand);
 		ex->frameFunc = HWCL_ChunkThink;
 		ex->data = material;
 	}
