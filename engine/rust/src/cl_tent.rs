@@ -216,16 +216,45 @@ extern "C" fn init_shot_layer(ex: &mut ExplosionMotion, ice: i32, outer: i32, re
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct BoneParticles { radius: i32, color: i32, count: i32 }
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BoneParticles"]
+extern "C" fn bone_particles(kind: i32, count: i32, roll: i32) -> BoneParticles {
+    let (radius, count) = match kind {
+        35 => (50, 10), // power: wire count controls ghosts, not particles
+        36 => (3, 7),
+        _ => (3, count), // ricochet
+    };
+    BoneParticles { radius, color: 368 + roll % 16, count }
+}
+
+// A missing model still consumes the first piece's velocity draws.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BoneVelocity"]
+extern "C" fn bone_velocity(velocity: &mut Vec3, ghost: i32, draw: extern "C" fn() -> i32) {
+    for axis in velocity {
+        *axis = if ghost != 0 {
+            (draw() % 40 - 20) as f32
+        } else {
+            let speed = (300 + draw() % 400) as f32;
+            if draw() & 1 != 0 { -speed } else { speed }
+        };
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchBonePiece"]
 extern "C" fn launch_bone_piece(
-    ex: &mut ExplosionMotion, direction: Option<&Vec3>, now: f64, frames: i32, rolls: &[i32; 13],
+    ex: &mut ExplosionMotion, direction: Option<&Vec3>, now: f64, frames: i32,
+    velocity: &Vec3, draw: extern "C" fn() -> i32,
 ) {
     ex.start = now;
+    ex.velocity = *velocity;
     if let Some(direction) = direction {
         for i in 0..3 {
-            let offset = (rolls[i] % 40 - 20) as f32;
-            ex.origin[i] = (ex.origin[i] + offset) - 8.0 * direction[i];
-            ex.velocity[i] = offset;
+            ex.origin[i] = (ex.origin[i] + velocity[i]) - 8.0 * direction[i];
         }
         ex.velocity[2] += 30.0;
         ex.flags = 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
@@ -237,14 +266,10 @@ extern "C" fn launch_bone_piece(
     // Shards stay at the impact point (Raven's integer 1/700 was zero).
     // ROTATE | COLLIDE went into draw flags, not motion flags: no spin.
     ex.flags = 3;
-    for i in 0..3 {
-        let speed = (300 + rolls[2 * i] % 400) as f32;
-        ex.velocity[i] = if rolls[2 * i + 1] & 1 != 0 { -speed } else { speed };
-        ex.angles[i] = (rolls[7 + i] % 700) as f32;
-        ex.angular_velocity[i] = (rolls[10 + i] % 700) as f32;
-    }
     // Keep Hexenwail's bounded lifetime, not Raven's overflowing rand() * 50.
-    ex.end = now + (rolls[6] % 50) as f64 / 100.0;
+    ex.end = now + (draw() % 50) as f64 / 100.0;
+    for axis in &mut ex.angles { *axis = (draw() % 700) as f32; }
+    for axis in &mut ex.angular_velocity { *axis = (draw() % 700) as f32; }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
