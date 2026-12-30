@@ -1032,23 +1032,21 @@ extern "C" fn plan_burst(kind: i32, centre: &Vec3, full: i32, draw: extern "C" f
     Burst { origin, spread, model: models[pick], flags }
 }
 
+// Round before testing the threshold. A cancelled mixer call leaves the
+// interval due; even a long frame consumes at most one interval per packet.
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct StormTick {
-    elapsed: f32,
-    remaining: f32,
-    play: i32,
-}
-
-// Round before testing the threshold. Consume at most one interval, and
-// let the caller commit the remainder only after playback returns.
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_StormTick"]
-extern "C" fn storm_tick(clock: f32, dt: f64) -> StormTick {
-    let elapsed = (clock as f64 + dt) as f32;
-    let play = elapsed as f64 >= 0.6;
-    let remaining = if play { (elapsed as f64 - 0.6) as f32 } else { elapsed };
-    StormTick { elapsed, remaining, play: play as i32 }
+#[export_name = "HWCL_TryStormSound"]
+extern "C" fn try_storm_sound(
+    clock: &mut f32, dt: f64, sample: Sound, origin: *mut f32,
+    play: extern "C" fn(i32, Sound, *mut f32) -> i32,
+) -> i32 {
+    *clock = (*clock as f64 + dt) as f32;
+    if *clock as f64 >= 0.6 {
+        let status = play(0, sample, origin);
+        if status != 0 { return status; }
+        *clock = (*clock as f64 - 0.6) as f32;
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

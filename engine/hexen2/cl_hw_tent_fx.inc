@@ -137,8 +137,8 @@ static int	hwcl_tent_allocs;
 static int	hwcl_tent_streams;
 static int	hwcl_tent_linked;
 
-typedef struct { float elapsed, remaining; int play; } hwcl_storm_tick_t;
-extern hwcl_storm_tick_t HWCL_StormTick (float clock, double dt);
+extern int HWCL_TryStormSound (float *clock, double dt, sfx_t *sample, vec3_t origin,
+		int (*play)(int, sfx_t *, vec3_t));
 extern void HWCL_StormBeams (int ent, const vec3_t org, int (*draw)(void),
 		int (*emit)(int, int, const vec3_t, const vec3_t, const vec3_t));
 
@@ -1155,16 +1155,16 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_ICESTORM:
 	{
-		hwcl_storm_tick_t tick;
+		int status;
 		ent = MSG_ReadShort ();
 		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
 			return;
-		tick = HWCL_StormTick (hwcl_ice_sound_time, host_frametime);
-		hwcl_ice_sound_time = tick.elapsed;
-		if (tick.play)
+		status = HWCL_TryStormSound (&hwcl_ice_sound_time, host_frametime,
+				hwcl_tent_sfx[HWS_ICESTORM], org, HWCL_TryTEntSound);
+		if (status)
 		{
-			HWCL_TEntSound (HWS_ICESTORM, org);
-			hwcl_ice_sound_time = tick.remaining;
+			Host_Propagate (status);
+			return;
 		}
 		HWCL_StormBeams (ent, org, rand, HWCL_EmitStormBeam);
 		return;

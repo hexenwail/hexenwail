@@ -206,7 +206,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportRings \
-                       HWCL_StormTick HWCL_StormBeams \
+                       HWCL_TryStormSound HWCL_StormBeams \
                        HWCL_GroundFlame HWCL_EffectSound HWCL_ProjectileLight \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
                        HWCL_PlanBeam \
