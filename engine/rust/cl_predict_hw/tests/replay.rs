@@ -107,7 +107,7 @@ fn player_and_brush_bounds() {
         }
     }
     for (slot, flags, expected) in [(1, 0, 0), (2, 512, 0), (2, 1024, 1), (2, 0, 1)] {
-        assert_eq!(HWCL_PredPlayer(&mut s, slot, 1, flags, &origin, &mins, &maxs, &crouch), expected);
+        assert_eq!(s.set_player(slot, 1, flags, &origin, &mins, &maxs, &crouch), expected != 0);
         if expected != 0 {
             assert_eq!((s.info, s.model, s.angles), (3, ptr::null(), ZERO));
             assert_eq!(s.maxs, if flags == 0 { maxs } else { crouch });

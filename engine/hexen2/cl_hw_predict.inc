@@ -144,9 +144,6 @@ extern float HWCL_PredReach (const hwcl_predict_t *p);
 extern void HWCL_PredBrush (hwcl_pred_solid_t *out, int info, const void *model,
 		const vec3_t origin, const vec3_t angles, float radius,
 		const vec3_t mins, const vec3_t maxs);
-extern qboolean HWCL_PredPlayer (hwcl_pred_solid_t *out, int slot, int local,
-		int flags, const vec3_t origin, const vec3_t mins,
-		const vec3_t maxs, const vec3_t crouch);
 extern int HWCL_PredSelectSolids (const hwcl_pred_solid_t *in, int n,
 		const vec3_t center, float reach, int max, int *out);
 

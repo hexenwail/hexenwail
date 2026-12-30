@@ -194,6 +194,10 @@ typedef struct
 
 #include "cl_hw_predict.inc"
 
+extern int HWCL_PredPlayers (hwcl_pred_solid_t out[HWCL_MAX_CLIENTS],
+		const hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
+		const vec3_t mins, const vec3_t maxs, const vec3_t crouch);
+
 static hwcl_predict_t hwcl_pred;
 /* 0 is the old single-step prediction, kept for A/B and as the fallback. */
 static cvar_t hw_predict = {"hw_predict", "1", CVAR_ARCHIVE};
@@ -1523,15 +1527,9 @@ static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 		HWCL_PredBrush (&cand[n++], i, m, e->origin, e->angles,
 				m->radius, m->mins, m->maxs);
 	}
-	for (i = 0; i < HWCL_MAX_CLIENTS; i++)
-	{
-		const hwcl_entity_state_t *e = &hwcl_server_state.players[i];
-
-		if (e->active)
-			n += HWCL_PredPlayer (&cand[n], i, hwcl_playernum,
-					e->playerflags, e->origin, player_mins,
-					player_maxs, player_maxs_crouch);
-	}
+	/* Brush slots start above the player range, leaving room for all 32. */
+	n += HWCL_PredPlayers (&cand[n], hwcl_server_state.players, hwcl_playernum,
+			player_mins, player_maxs, player_maxs_crouch);
 
 	picked = HWCL_PredSelectSolids (cand, n, center, reach,
 			MAX_PHYSENTS - 1, pick);

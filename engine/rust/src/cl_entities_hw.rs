@@ -34,6 +34,26 @@ pub struct Entity {
 const ENTITIES: usize = 768;
 const PLAYERS: usize = 32;
 
+// Append in slot order after the brushes: the collision selector retains
+// input order for ties. Each player contributes at most one box.
+#[cfg(feature = "cl_predict_hw")]
+#[no_mangle]
+pub extern "C" fn HWCL_PredPlayers(
+    out: &mut [crate::cl_predict_hw::Solid; PLAYERS],
+    players: &[Entity; PLAYERS], local: c_int,
+    mins: &[f32; 3], maxs: &[f32; 3], crouch: &[f32; 3],
+) -> c_int {
+    let mut count = 0;
+    for (slot, player) in players.iter().enumerate() {
+        if player.active != 0 && out[count].set_player(
+            slot as c_int, local, player.playerflags, &player.origin, mins, maxs, crouch,
+        ) {
+            count += 1;
+        }
+    }
+    count as c_int
+}
+
 // Use the raw server view for tracing, prediction and playerinfo. Only
 // the presentation camera may substitute the local player for a bad view.
 #[no_mangle]

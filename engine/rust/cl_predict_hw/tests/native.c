@@ -151,6 +151,28 @@ static void prediction_target (void)
 	cl_entities[HWCL_MAX_CLIENTS].model = NULL;
 }
 
+static void player_solids (void)
+{
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
+	hwcl_pred_solid_t out[HWCL_MAX_CLIENTS + 1] = {0};
+	out[0].info = 100; /* existing brush */
+	for (int i = 0; i < HWCL_MAX_CLIENTS; i++) {
+		players[i].active = true;
+		players[i].origin[2] = i;
+	}
+	CHECK (HWCL_PredPlayers (out + 1, players, -1, player_mins, player_maxs,
+			player_maxs_crouch) == HWCL_MAX_CLIENTS);
+	CHECK (out[0].info == 100 && out[32].info == 32);
+	players[0].active = false;
+	players[2].playerflags = 1 << 9;
+	players[3].playerflags = 1 << 10;
+	CHECK (HWCL_PredPlayers (out + 1, players, 1, player_mins, player_maxs,
+			player_maxs_crouch) == HWCL_MAX_CLIENTS - 3);
+	CHECK (out[1].info == 4 && out[1].absmax[2] == 3 + player_maxs_crouch[2]);
+	CHECK (out[2].info == 5 && out[2].absmax[2] == 4 + player_maxs[2]);
+	CHECK (out[29].info == 32 && out[30].info == 30);
+}
+
 int main (void)
 {
 	raw_move ();
@@ -159,5 +181,6 @@ int main (void)
 	roundtrip ();
 	exercise ("Rust");
 	prediction_target ();
+	player_solids ();
 	return 0;
 }

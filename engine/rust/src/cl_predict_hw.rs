@@ -300,6 +300,23 @@ pub struct Solid {
 }
 
 impl Solid {
+    pub(crate) fn set_player(
+        &mut self, slot: c_int, local: c_int, flags: c_int, origin: &Vec3,
+        mins: &Vec3, maxs: &Vec3, crouch: &Vec3,
+    ) -> bool {
+        if slot == local || flags & (1 << 9) != 0 {
+            return false;
+        }
+        self.info = slot + 1;
+        self.model = core::ptr::null();
+        self.origin = *origin;
+        self.angles = [0.0; 3];
+        self.mins = *mins;
+        self.maxs = if flags & (1 << 10) != 0 { *crouch } else { *maxs };
+        self.bounds(self.mins, self.maxs);
+        true
+    }
+
     fn bounds(&mut self, mins: Vec3, maxs: Vec3) {
         for k in 0..3 {
             self.absmin[k] = self.origin[k] + mins[k];
@@ -559,24 +576,6 @@ mod ffi {
         } else {
             out.bounds(*mins, *maxs);
         }
-    }
-
-    #[no_mangle]
-    pub extern "C" fn HWCL_PredPlayer(
-        out: &mut Solid, slot: c_int, local: c_int, flags: c_int, origin: &Vec3,
-        mins: &Vec3, maxs: &Vec3, crouch: &Vec3,
-    ) -> c_int {
-        if slot == local || flags & (1 << 9) != 0 {
-            return 0;
-        }
-        out.info = slot + 1;
-        out.model = core::ptr::null();
-        out.origin = *origin;
-        out.angles = [0.0; 3];
-        out.mins = *mins;
-        out.maxs = if flags & (1 << 10) != 0 { *crouch } else { *maxs };
-        out.bounds(out.mins, out.maxs);
-        1
     }
 
     #[no_mangle]
