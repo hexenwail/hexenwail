@@ -3371,6 +3371,29 @@ static void test_muzzle_hooks (void)
 	size_t i, k;
 	int n;
 
+	for (int ice = 0; ice <= 1; ++ice)
+	for (int outer = 0; outer <= 1; ++outer)
+	{
+		int type = ice ? HWTE_ICESHOT : HWTE_AXE;
+		reset_world ();
+		if (outer)
+			HWCL_TEntModel (ice ? HWM_ICESHOT1 : HWM_AXBLADE);
+		muzzle_ncalls = 0;
+		cancel_model = 3;
+		begin (type);
+		put_coord3 (10, 20, 30);
+		put_byte (0);
+		put_byte (0);
+		put_byte (100);
+		run_exact (type, "cancelled multipart shot");
+		cancel_model = 0;
+		expect (host_status == 3 && muzzle_ncalls == outer && live_explosions () == outer,
+				"cancelled shot keeps only completed layers", type);
+		if (!outer)
+			expect (HWCL_TEntModel (ice ? HWM_ICESHOT2 : HWM_AXTAIL) != NULL,
+					"cancelled core leaves outer cache untouched", type);
+	}
+
 	/* Cache one missing layer, or force both allocations into slot zero. */
 	for (int ice = 0; ice <= 1; ++ice)
 	for (int mode = 0; mode < 4; ++mode)
