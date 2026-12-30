@@ -2708,7 +2708,23 @@ static void test_effects (void)
 		if (draw >= 0 && material == 0)
 			expect (!strcmp (impact.calls, "b") && impact.color == 136 + draw % 5, "flesh splash", speed);
 		else if (draw >= 0 && draw % 3 == 0)
+		{
 			expect (!strcmp (impact.calls, "a"), "acid fizzle", speed);
+			/* Cancellation keeps the rewind but skips stopping and gravity. */
+			srand (seed);
+			VectorSet (ex->origin, 9, 8, 7);
+			VectorSet (ex->velocity, 101, 0, 0);
+			ex->avel[1] = 17;
+			ex->scale = 100;
+			ex->endTime = cl.time;
+			host_status = 0;
+			cancel_sound = 3;
+			HWCL_ChunkThink (ex);
+			cancel_sound = 0;
+			expect (host_status == 3 && !memcmp (ex->origin, ex->oldorg, sizeof(vec3_t)) &&
+					ex->velocity[2] == 0 && ex->avel[1] == 17 && ex->scale == 100 && rand () == next,
+					"cancelled fizzle stops after rollback", seed);
+		}
 		else
 			expect (!impact.calls[0], "silent chunk collision", speed);
 	}

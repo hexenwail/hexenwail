@@ -604,36 +604,36 @@ extern "C" fn step_shot(ex: &mut ExplosionMotion, trail: i32, data: &mut f32, no
     }
 }
 
-// Rewind before the mixer or renderer sees the hit. Negative requests
-// an acid fizzle, positive is a blood palette index, zero is silent.
+// Rewind before the mixer or renderer sees the hit.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ChunkImpact"]
-extern "C" fn chunk_impact(
+fn chunk_impact(
     ex: &mut ExplosionMotion, material: i32,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
+    splash: extern "C" fn(&mut Vec3, i32), fizzle: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
     ex.origin = ex.previous;
     if matches!(material, FLESH | ACID) && normalize(&mut ex.velocity) > 100.0 {
         let roll = random();
         if material == FLESH {
-            return 136 + roll % 5;
-        }
-        if roll % 3 == 0 {
-            return -1;
+            splash(&mut ex.origin, 136 + roll % 5);
+        } else if roll % 3 == 0 {
+            return fizzle(&mut ex.origin);
         }
     }
     0
 }
 
-// Called after any collision sound or blood splash, before the trail draws.
-// Return H2 renderer trail numbers, not the original HW wire numbering.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_StepChunk"]
-extern "C" fn step_chunk(
+#[export_name = "HWCL_TryStepChunk"]
+extern "C" fn try_step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
-    smoke: &mut Vec3, random: extern "C" fn() -> i32,
+    normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
+    splash: extern "C" fn(&mut Vec3, i32), fizzle: extern "C" fn(&mut Vec3) -> i32,
+    trail: extern "C" fn(&mut Vec3, &mut Vec3, i32),
 ) -> i32 {
     if moving == 0 {
+        let status = chunk_impact(ex, material, normalize, random, splash, fizzle);
+        if status != 0 { return status; }
         ex.velocity = [0.0; 3];
         ex.angular_velocity = [0.0; 3];
     }
@@ -653,17 +653,21 @@ extern "C" fn step_chunk(
         // Preserve the intermediate float rounding of the two C assignments.
         ex.velocity[2] = (ex.velocity[2] as f64 + fall * 0.5) as f32;
     }
+    let Some(kind) = ChunkTrails::HexenWorld.trail(material, moving != 0) else { return 0 };
     if material == METEOR {
         // The renderer can advance the trail start. Never let smoke move
         // the saved position used for collision rollback.
-        *smoke = ex.previous;
+        let mut smoke = ex.previous;
         if moving == 0 {
             smoke[0] += (random() % 7 - 3) as f32;
             smoke[1] += (random() % 7 - 3) as f32;
             smoke[2] += 16.0;
         }
+        trail(&mut smoke, &mut ex.origin, kind);
+    } else {
+        trail(&mut ex.previous, &mut ex.origin, kind);
     }
-    ChunkTrails::HexenWorld.trail(material, moving != 0).unwrap_or(-1)
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
