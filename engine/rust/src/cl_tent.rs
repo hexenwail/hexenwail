@@ -20,7 +20,6 @@ const TAR: i32 = 4;
 const WIZ: i32 = 7;
 const KNIGHT: i32 = 8;
 
-#[cfg(feature = "engine_storage")]
 // Private Quake copies are cached first. The last two have no Hexen II
 // fallback. Rebuild all slots after every clear of the engine sound table.
 const NAMES: [&core::ffi::CStr; 7] = [
@@ -32,6 +31,25 @@ const NAMES: [&core::ffi::CStr; 7] = [
     c"wizard/hit.wav",
     c"hknight/hit.wav",
 ];
+
+extern "C" {
+    fn Host_TryPrecacheSound(name: Text, out: *mut Sound) -> i32;
+}
+
+// Both hosts acquire ric1..3 and r_exp3, in order, after a sound-table
+// reset. Keep separate handles: HW clears its bank on disconnect, and a
+// second precache may retry a sample that failed to load.
+#[no_mangle]
+unsafe extern "C" fn CL_TryPrecacheImpactSounds(out: *mut Sound) -> i32 {
+    for (i, name) in NAMES[1..5].iter().enumerate() {
+        let status = Host_TryPrecacheSound(name.as_ptr(), out.add(i));
+        if status != 0 {
+            return status;
+        }
+    }
+    0
+}
+
 #[cfg(feature = "engine_storage")]
 static mut SOUNDS: [Sound; 12] = [ptr::null_mut(); 12];
 
@@ -41,9 +59,6 @@ crate::vm_export!(CL_PrecacheTEntSounds, CL_TryPrecacheTEntSounds, precache());
 #[cfg(feature = "engine_storage")]
 unsafe fn precache() -> crate::vm_callback::VmResult<()> {
     use crate::quakefs::{FS_FileExists, FS_QuakeMode};
-    extern "C" {
-        fn Host_TryPrecacheSound(name: Text, out: *mut Sound) -> i32;
-    }
     let mounted = FS_QuakeMode() != 0;
     for (i, name) in NAMES.iter().enumerate() {
         SOUNDS[i] = ptr::null_mut();
@@ -64,10 +79,8 @@ unsafe fn precache() -> crate::vm_callback::VmResult<()> {
             ))?;
         }
     }
-    for (i, name) in NAMES[..5].iter().enumerate() {
-        crate::vm_callback::status(Host_TryPrecacheSound(name.as_ptr(), &raw mut SOUNDS[i + 7]))?;
-    }
-    Ok(())
+    crate::vm_callback::status(Host_TryPrecacheSound(NAMES[0].as_ptr(), &raw mut SOUNDS[7]))?;
+    crate::vm_callback::status(CL_TryPrecacheImpactSounds(&raw mut SOUNDS[8]))
 }
 
 pub(crate) fn sound(

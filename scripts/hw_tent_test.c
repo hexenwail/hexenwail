@@ -307,6 +307,16 @@ static sfx_t *S_PrecacheSound (const char *name)
 	sfx->name = name;
 	return sfx;
 }
+static int cancel_at, missing_at;
+int Host_TryPrecacheSound (const char *name, sfx_t **out)
+{
+	if (cancel_at == sfx_count + 1)
+		return 1;
+	*out = S_PrecacheSound (name);
+	if (missing_at == sfx_count)
+		*out = NULL;
+	return 0;
+}
 static void S_StartSound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 {
 	record (!ch && v == 1 && a == 1 ? 'a' : '!', o);
@@ -504,7 +514,7 @@ static void test_impacts (void)
 
 	/* HW tar has a scorch (unlike H2 tar), then a blob and a sound from
 	 * the HW cache. Its negative sound entity cycles, even for a miss. */
-	HWCL_PrecacheTEntSounds ();
+	expect (!HWCL_PrecacheTEntSounds (), "HW sound bank loaded", 4);
 	for (int i = 0; i < 21; i++)
 	{
 		if (i == 20)
@@ -1032,7 +1042,20 @@ static void test_effects (void)
 
 	/* 16. level change / disconnect: nothing survives the clear */
 	reset_world ();
-	HWCL_PrecacheTEntSounds ();
+	sfx_count = 0;
+	cancel_at = 3;
+	expect (HWCL_PrecacheTEntSounds () && sfx_count == 2,
+			"cancelled ricochet stops before later sounds", -1);
+	HWCL_ClearTempEntities ();
+	cancel_at = 0;
+	missing_at = sfx_count + 2;
+	expect (!HWCL_PrecacheTEntSounds () && sfx_count == 2 + HWS_COUNT &&
+			!strcmp (hwcl_tent_sfx[HWS_RIC1]->name, "weapons/ric1.wav") &&
+			!hwcl_tent_sfx[HWS_RIC2] &&
+			!strcmp (hwcl_tent_sfx[HWS_RIC3]->name, "weapons/ric3.wav") &&
+			!strcmp (hwcl_tent_sfx[HWS_EXPLODE]->name, "weapons/explode.wav"),
+			"missing ricochet leaves a hole without shifting HW sounds", -1);
+	missing_at = 0;
 	begin (HWTE_TIME_BOMB);
 	put_coord3 (1, 2, 3);
 	run_exact (HWTE_TIME_BOMB, "time bomb");
@@ -1046,6 +1069,9 @@ static void test_effects (void)
 		r += hwcl_tent_sfx[n] != NULL;
 	expect (r == 0, "clear drops every sound handle", -1);
 	expect (run_frame (0.01) == 0, "nothing drawn after the clear", -1);
+	expect (!HWCL_PrecacheTEntSounds () && hwcl_tent_sfx[HWS_RIC2] &&
+			!strcmp (hwcl_tent_sfx[HWS_RIC2]->name, "weapons/ric2.wav"),
+			"next map retries a missing ricochet", -1);
 
 	/* no world yet (before signon): update is a no-op, not a NULL deref */
 	reset_world ();

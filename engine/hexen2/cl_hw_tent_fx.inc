@@ -230,10 +230,9 @@ enum
  * (tink1 is Hexen II's, and cl_tent.rs already has it; hammersound and
  * buzzbee belong to the entity-effect updaters).  Its swordExplode and
  * axeExplode were both weapons/explode.wav and are HWS_EXPLODE here. */
-static const char *const hwcl_tent_sound_names[HWS_COUNT] =
+static const char *const hwcl_tent_sound_names[HWS_COUNT - HWS_EXPLODE] =
 {
-	"weapons/ric1.wav", "weapons/ric2.wav", "weapons/ric3.wav",
-	"weapons/r_exp3.wav", "weapons/explode.wav",
+	"weapons/explode.wav",
 	"necro/bonenhit.wav", "necro/bonenwal.wav", "necro/bonephit.wav",
 	"raven/death.wav", "raven/ravengo.wav",
 	"crusader/icehit.wav", "crusader/icewall.wav", "misc/icestatx.wav",
@@ -251,14 +250,19 @@ static const char *const hwcl_tent_sound_names[HWS_COUNT] =
 
 static sfx_t	*hwcl_tent_sfx[HWS_COUNT];
 
-/* From HWCL_LoadSounds, after S_ClearPrecache: these are handles into the
- * sound table that call just emptied, exactly like cl_tent.rs's own. */
-static void HWCL_PrecacheTEntSounds (void)
+/* CL_TryEndSounds has rebuilt H2's sound bank. Acquire HW's four native
+ * impact slots independently, never the Quake overrides. */
+extern int CL_TryPrecacheImpactSounds (sfx_t *out[4]);
+static int HWCL_PrecacheTEntSounds (void)
 {
 	int	i;
 
-	for (i = 0; i < HWS_COUNT; i++)
-		hwcl_tent_sfx[i] = S_PrecacheSound (hwcl_tent_sound_names[i]);
+	int status = CL_TryPrecacheImpactSounds (hwcl_tent_sfx);
+	if (status)
+		return status;
+	for (i = HWS_EXPLODE; i < HWS_COUNT; i++)
+		hwcl_tent_sfx[i] = S_PrecacheSound (hwcl_tent_sound_names[i - HWS_EXPLODE]);
+	return 0;
 }
 
 /* The original's TempSoundChannel: cycle -1..-20 so no two temp sounds
