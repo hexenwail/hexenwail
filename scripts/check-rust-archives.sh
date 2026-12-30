@@ -193,6 +193,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_Flight \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_ReadReflections HWCL_ReadChain \
+                       HWCL_RainFlight \
                        HWCL_RetireDownload \
                        HWCL_ChunkVolume HWCL_DirectedChunk HWCL_VolumeChunk \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \

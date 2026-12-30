@@ -245,9 +245,10 @@ static float VectorNormalizeFast (vec3_t v)
 static void q_sincosrad (float a, float *s, float *c) { *s = sinf (a); *c = cosf (a); }
 static void q_sincosdeg (float a, float *s, float *c) { q_sincosrad (a * (float)M_PI / 180, s, c); }
 
+static vec3_t last_basis_angles;
 static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 {
-	(void)angles;
+	VectorCopy (angles, last_basis_angles);
 	VectorSet (f, 1, 0, 0); VectorSet (r, 0, -1, 0); VectorSet (u, 0, 0, 1);
 }
 
@@ -2024,7 +2025,7 @@ static void test_muzzle_hooks (void)
 {
 	static const struct { int type, health, parts; } flyers[] =
 	{
-		{HWTE_BLOODRAIN, 50, 1}, {HWTE_BLOODRAIN, 250, 3},
+		{HWTE_BLOODRAIN, 90, 1}, {HWTE_BLOODRAIN, 91, 3}, {HWTE_BLOODRAIN, 255, 3},
 		{HWTE_AXE, 0, 2}, {HWTE_PURIFY2_MISSILE, 0, 1},
 		{HWTE_SWORD_SHOT, 0, 1}, {HWTE_ICESHOT, 0, 2}, {HWTE_METEOR, 0, 1},
 		{HWTE_LIGHTNINGBALL, 0, 1}, {HWTE_MEGAMETEOR, 0, 1},
@@ -2101,6 +2102,21 @@ static void test_muzzle_hooks (void)
 		switch (type)
 		{
 		case HWTE_BLOODRAIN:
+		{
+			float yaw = 64 * 6.28 / 256.0;
+			if (flyers[i].parts == 3)
+				expect (last_basis_angles[1] == (float)(yaw * 360 / (2 * M_PI)),
+					"rain spread uses a true turn", type);
+			for (n = 0; n < flyers[i].parts; ++n)
+			{
+				hwcl_explosion_t *drop = &hwcl_explosions[n];
+				expect (drop->scale == flyers[i].health - (n ? 90 : 0) &&
+					drop->origin[1] == (n == 1 ? 43 : n == 2 ? 57 : 50) &&
+					drop->angles[1] == (float)(yaw * 360 / 6.28) &&
+					drop->endTime == cl.time + 100 * .3 / 240.0,
+					"rain drop offset, scale, facing and deadline", type);
+			}
+		}
 			hwcl_explosions[0].scale = 5;
 			expect (run_frame (0.025) && chunk_trail == rt_blood &&
 					hwcl_explosions[0].scale == 0 && hwcl_explosions[0].endTime < cl.time,
