@@ -56,7 +56,7 @@ fn read<T>(wire: &[u8], offset: usize, parse: impl FnOnce() -> T) -> (T, i32, i3
 
 fn player(players: &mut [Entity; 32], wire: &[u8], offset: usize, h: u64) -> (i32, i32, i32, u64) {
     let mut discard = Entity::default();
-    let (slot, count, bad) = read(wire, offset, || unsafe { HWCL_ReadPlayer(players, &mut discard) });
+    let (slot, count, bad) = read(wire, offset, || unsafe { read_player(players, &mut discard).0 });
     let h = [slot, count, bad].into_iter().fold(h, |h, x| mix(h, x as u32));
     let h = state(h, std::slice::from_ref(&discard));
     (slot, count, bad, state(h, players))

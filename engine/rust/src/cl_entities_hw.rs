@@ -110,10 +110,18 @@ pub unsafe extern "C" fn HWCL_ReadPacketEntities(
     1
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadPlayer(players: *mut [Entity; PLAYERS], discard: *mut Entity) -> c_int {
+/// Decode into the selected persistent slot, or the caller's scratch state
+/// when the slot is outside the player table.
+///
+/// # Safety
+/// The caller owns the active MSG reader and its packet is disjoint from
+/// both output buffers. Scalar reads do not reenter the player decoder.
+pub unsafe fn read_player<'a>(
+    players: &'a mut [Entity; PLAYERS],
+    discard: &'a mut Entity,
+) -> (c_int, &'a Entity) {
     let slot = byte();
-    let state = (&mut *players).get_mut(slot as usize).unwrap_or(&mut *discard);
+    let state = players.get_mut(slot as usize).unwrap_or(discard);
     let flags = short() & 0xffff;
     state.active = 1;
     state.playerflags = flags;
@@ -138,5 +146,28 @@ pub unsafe extern "C" fn HWCL_ReadPlayer(players: *mut [Entity; PLAYERS], discar
     state.scale = if flags & (1 << 13) != 0 { byte() } else { 0 };
     state.abslight = if flags & (1 << 14) != 0 { byte() } else { 0 };
     if flags & (1 << 15) != 0 { short(); }
-    slot
+    (slot, state)
+}
+
+/// # Safety
+/// The packet thread supplies disjoint live player, scratch and status
+/// storage. The returned prediction sample borrows the table or scratch
+/// only until the next player read.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadPlayer(
+    players: &mut [Entity; PLAYERS],
+    discard: &mut Entity,
+    local: c_int,
+    dead: &mut c_int,
+    crouched: &mut c_int,
+) -> *const Entity {
+    let (slot, state) = read_player(players, discard);
+    if slot != local {
+        return core::ptr::null();
+    }
+    // PF_DEAD and PF_CROUCH are header bits. A short tail still changes
+    // the local hull/input flags, but must never acknowledge a command.
+    *dead = (state.playerflags >> 9) & 1;
+    *crouched = (state.playerflags >> 10) & 1;
+    if msg_badread != 0 { core::ptr::null() } else { state }
 }

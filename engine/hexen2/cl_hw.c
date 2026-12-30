@@ -215,8 +215,7 @@ static vec3_t hwcl_predicted_velocity;
 static qboolean hwcl_predicted_onground;
 static int hwcl_local_movetype = MOVETYPE_WALK;
 static float hwcl_local_hasted = 1.0f;
-static qboolean hwcl_local_dead;
-static qboolean hwcl_local_crouched;
+static int hwcl_local_dead, hwcl_local_crouched;
 /* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
 static double hwcl_teleport_until;
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
@@ -1096,16 +1095,9 @@ static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
 static void HWCL_ParsePlayerInfo (void)
 {
 	hwcl_entity_state_t discard = {0};
-	int playernum = HWCL_ReadPlayer (hwcl_server_state.players, &discard);
-	hwcl_entity_state_t *state = playernum >= 0 && playernum < HWCL_MAX_CLIENTS ?
-		&hwcl_server_state.players[playernum] : &discard;
-	if (playernum == hwcl_playernum)
-	{
-		hwcl_local_dead = (state->playerflags & (1 << 9)) != 0;
-		hwcl_local_crouched = (state->playerflags & (1 << 10)) != 0;
-	}
-
-	if (playernum == hwcl_playernum && !msg_badread)
+	const hwcl_entity_state_t *state = HWCL_ReadPlayer (hwcl_server_state.players,
+			&discard, hwcl_playernum, &hwcl_local_dead, &hwcl_local_crouched);
+	if (state)
 	{
 		hwcl_pred_flags_t pflags;
 
