@@ -105,7 +105,7 @@ engine/rust/src/cl_predict_hw.rs	#2462: End predictor borrows before protected t
 engine/rust/src/cl_punch.rs	#2111: The client thread owns recoil history. Copy the current angles before applying decay or updating the view.
 engine/rust/src/cl_stream.rs	#2111: Use live stream and entity slots only during client updates and publish temporary render entities within the available capacity.
 engine/rust/src/cl_string.rs	#2111: String offsets refer to the installed hunk buffer. Resolve them only while that table remains installed and respect terminators.
-engine/rust/src/cl_tent.rs	#2111: Read temporary effect payloads from the current message before invoking the selected host effect with copied coordinates.
+engine/rust/src/cl_tent.rs	#2493: The client supplies 35 HW slots or five native H2 slots. Static names survive synchronous mixer calls; no bank borrow crosses a callback. #2111: Read temporary effect payloads from the current message before invoking the selected host effect with copied coordinates.
 engine/rust/src/cl_view.rs	#2111: Snapshot view inputs on the client thread and use the current target layout when publishing camera and weapon values.
 engine/rust/src/client_print.rs	#2111: Command arguments remain terminated until the next tokenization. Consume them synchronously with literal print formats.
 engine/rust/src/draw_charset.rs	#2111: Read initialized glyph data and write only within the caller’s writable charset atlas.

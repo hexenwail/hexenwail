@@ -38,22 +38,51 @@ extern "C" {
     fn Host_TryPrecacheSound(name: Text, out: *mut Sound) -> i32;
 }
 
-// Both hosts acquire ric1..3 and r_exp3, in order, after a sound-table
-// reset. Keep separate handles: HW clears its bank on disconnect, and a
-// second precache may retry a sample that failed to load.
+// HW slots after the four native impacts, in HWS_EXPLODE..HWS_COUNT order.
+// The sword and axe explosions share weapons/explode.wav.
+#[cfg(feature = "cl_hw_serverdata")]
+const HW_EFFECTS: [&core::ffi::CStr; 31] = [
+    c"weapons/explode.wav",
+    c"necro/bonenhit.wav", c"necro/bonenwal.wav", c"necro/bonephit.wav",
+    c"raven/death.wav", c"raven/ravengo.wav",
+    c"crusader/icehit.wav", c"crusader/icewall.wav", c"misc/icestatx.wav",
+    c"crusader/blizzard.wav",
+    c"crusader/sunhum.wav", c"crusader/sunhit.wav", c"crusader/lghtn1.wav",
+    c"crusader/lghtn2.wav",
+    c"paladin/axric1.wav", c"weapons/fbfire.wav", c"weapons/exphuge.wav",
+    c"player/telefrag.wav",
+    c"player/megagib.wav", c"player/gib1.wav", c"player/gib2.wav",
+    c"paladin/purfire.wav", c"weapons/expsmall.wav",
+    c"succubus/acidhit.wav", c"succubus/dropfizz.wav", c"succubus/flamend.wav",
+    c"misc/teleprt1.wav", c"misc/teleprt2.wav", c"misc/teleprt3.wav",
+    c"misc/teleprt4.wav", c"misc/teleprt5.wav",
+];
+
 /// # Safety
-/// Call on the mixer-owning client thread with four consecutive writable
-/// sound slots. The host must return cancellation without unwinding.
-#[no_mangle]
-unsafe extern "C" fn CL_TryPrecacheImpactSounds(out: *mut Sound) -> i32 {
-    for (i, name) in NAMES[1..5].iter().enumerate() {
-        // SAFETY: four static names, one synchronous write per output slot.
+/// The mixer thread owns one writable slot per static name. The host
+/// returns cancellation without unwinding or retaining the output pointer.
+unsafe fn load_bank(out: *mut Sound, names: &[&'static core::ffi::CStr]) -> i32 {
+    for (i, name) in names.iter().enumerate() {
+        // SAFETY: No bank borrow spans a callback. Publish in slot order.
         let status = unsafe { Host_TryPrecacheSound(name.as_ptr(), out.add(i)) };
         if status != 0 {
             return status;
         }
     }
     0
+}
+
+/// # Safety
+/// The client supplies HWS_COUNT writable slots, independent of the H2 bank.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryPrecacheTEntSounds"]
+unsafe extern "C" fn hw_precache(out: *mut Sound) -> i32 {
+    // HW skips tink and never inherits the private Quake overrides.
+    // SAFETY: The first four slots hold the shared native impacts.
+    let status = unsafe { load_bank(out, &NAMES[1..5]) };
+    if status != 0 { return status; }
+    // SAFETY: The remaining 31 slots follow the C effect enum.
+    unsafe { load_bank(out.add(4), &HW_EFFECTS) }
 }
 
 #[cfg(feature = "engine_storage")]
@@ -93,11 +122,8 @@ unsafe fn precache() -> crate::vm_callback::VmResult<()> {
             })?;
         }
     }
-    // SAFETY: slot seven holds tink; the remaining four are contiguous.
-    crate::vm_callback::status(unsafe {
-        Host_TryPrecacheSound(NAMES[0].as_ptr(), &raw mut SOUNDS[7])
-    })?;
-    crate::vm_callback::status(unsafe { CL_TryPrecacheImpactSounds(&raw mut SOUNDS[8]) })
+    // SAFETY: Slots 7..12 hold tink followed by the four native impacts.
+    crate::vm_callback::status(unsafe { load_bank(&raw mut SOUNDS[7], &NAMES[..5]) })
 }
 
 #[forbid(unsafe_code)]

@@ -192,6 +192,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_RetireDownload \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
+                       HWCL_TryPrecacheTEntSounds \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \

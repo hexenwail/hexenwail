@@ -43,7 +43,7 @@ typedef unsigned char byte;
 static unsigned char	buf[4096];
 static int		buf_len, msg_readcount;
 static qboolean		msg_badread;
-vec3_t			vec3_origin;
+extern vec3_t		vec3_origin;
 
 static int MSG_ReadByte (void)
 {
@@ -1090,9 +1090,17 @@ static void test_effects (void)
 	expect (HWCL_PrecacheTEntSounds () && sfx_count == 2,
 			"cancelled ricochet stops before later sounds", -1);
 	HWCL_ClearTempEntities ();
+	sfx_count = 0;
+	cancel_at = HWS_TELEPORT4 + 1;
+	expect (HWCL_PrecacheTEntSounds () == 1 && sfx_count == HWS_TELEPORT4 &&
+			!strcmp (hwcl_tent_sfx[HWS_TELEPORT3]->name, "misc/teleprt3.wav") &&
+			!hwcl_tent_sfx[HWS_TELEPORT4] && !hwcl_tent_sfx[HWS_TELEPORT5],
+			"late cancellation stops the HW-only bank at the failed slot", -1);
+	sfx_count = 0;
 	cancel_at = 0;
 	missing_at = sfx_count + 2;
-	expect (!HWCL_PrecacheTEntSounds () && sfx_count == 2 + HWS_COUNT &&
+	expect (!HWCL_PrecacheTEntSounds () && sfx_count == HWS_COUNT &&
+			!strcmp (hwcl_tent_sfx[HWS_TELEPORT5]->name, "misc/teleprt5.wav") &&
 			!strcmp (hwcl_tent_sfx[HWS_RIC1]->name, "weapons/ric1.wav") &&
 			!hwcl_tent_sfx[HWS_RIC2] &&
 			!strcmp (hwcl_tent_sfx[HWS_RIC3]->name, "weapons/ric3.wav") &&

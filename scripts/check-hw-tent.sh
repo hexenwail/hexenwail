@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 link=-Wl,--gc-sections
 if [[ $(uname -s) == Darwin ]]; then link=-Wl,-dead_strip; fi
 for renderer in GLQUAKE WEBSOFT; do
-    features=cl_entities,cl_parse_h2
+    features=cl_entities,cl_parse_h2,cl_hw_serverdata
     cfg=(--cfg 'feature="engine_storage"')
     if [[ $renderer == WEBSOFT ]]; then
         features+=,platform_web_soft

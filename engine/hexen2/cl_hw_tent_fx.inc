@@ -226,43 +226,13 @@ enum
 	HWS_COUNT
 };
 
-/* The original's CL_InitTEnts list, less the ones no temp entity plays
- * (tink1 is Hexen II's, and cl_tent.rs already has it; hammersound and
- * buzzbee belong to the entity-effect updaters).  Its swordExplode and
- * axeExplode were both weapons/explode.wav and are HWS_EXPLODE here. */
-static const char *const hwcl_tent_sound_names[HWS_COUNT - HWS_EXPLODE] =
-{
-	"weapons/explode.wav",
-	"necro/bonenhit.wav", "necro/bonenwal.wav", "necro/bonephit.wav",
-	"raven/death.wav", "raven/ravengo.wav",
-	"crusader/icehit.wav", "crusader/icewall.wav", "misc/icestatx.wav",
-	"crusader/blizzard.wav",
-	"crusader/sunhum.wav", "crusader/sunhit.wav", "crusader/lghtn1.wav",
-	"crusader/lghtn2.wav",
-	"paladin/axric1.wav", "weapons/fbfire.wav", "weapons/exphuge.wav",
-	"player/telefrag.wav",
-	"player/megagib.wav", "player/gib1.wav", "player/gib2.wav",
-	"paladin/purfire.wav", "weapons/expsmall.wav",
-	"succubus/acidhit.wav", "succubus/dropfizz.wav", "succubus/flamend.wav",
-	"misc/teleprt1.wav", "misc/teleprt2.wav", "misc/teleprt3.wav",
-	"misc/teleprt4.wav", "misc/teleprt5.wav"
-};
-
+_Static_assert (HWS_EXPLODE == 4 && HWS_COUNT == 35, "cl_tent.rs sound bank layout");
 static sfx_t	*hwcl_tent_sfx[HWS_COUNT];
 
-/* HWCL_TryLoadSounds has rebuilt H2's sound bank. Acquire HW's four native
- * impact slots independently, never the Quake overrides. */
-extern int CL_TryPrecacheImpactSounds (sfx_t *out[4]);
+extern int HWCL_TryPrecacheTEntSounds (sfx_t *out[HWS_COUNT]);
 static int HWCL_PrecacheTEntSounds (void)
 {
-	int	i;
-
-	int status = CL_TryPrecacheImpactSounds (hwcl_tent_sfx);
-	if (status)
-		return status;
-	for (i = HWS_EXPLODE; i < HWS_COUNT; i++)
-		hwcl_tent_sfx[i] = S_PrecacheSound (hwcl_tent_sound_names[i - HWS_EXPLODE]);
-	return 0;
+	return HWCL_TryPrecacheTEntSounds (hwcl_tent_sfx);
 }
 
 /* The original's TempSoundChannel: cycle -1..-20 so no two temp sounds
