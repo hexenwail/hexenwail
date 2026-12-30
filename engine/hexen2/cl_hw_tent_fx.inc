@@ -9,7 +9,7 @@
  * CL_AllocExplosion, CL_UpdateExplosions and the think functions after it.
  * Models, sounds, timings, counts and colours are the original's, and so
  * is the order of the rand() draws that feed each effect -- including the
- * ones that pick a model last (HWCL_TryPlaceDebris, HWCL_BurstSprites).
+ * ones that pick a model last (HWCL_TryPlaceDebris, HWCL_EmitBurstSprite).
  * The exception: a few draws whose result the original computed and never
  * used (an ftemp in the grenade thinks, a teleport flash's avel with no
  * rotate flag) are dropped.  Where this file departs from the original in
@@ -678,7 +678,7 @@ extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double dt, int (*draw)
 extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, int (*draw)(void));
 extern int HWCL_MeteorImpact (hwcl_explosion_t *ex, float *distance, double dt,
 		int (*empty)(vec3_t));
-static void HWCL_BurstSprites (int type, const vec3_t pos, hwcl_blast_budget_t budget);
+static int HWCL_FallingMeteorSprites (const vec3_t pos, int count);
 
 static int HWCL_MeteorEmpty (vec3_t point)
 {
@@ -687,15 +687,20 @@ static int HWCL_MeteorEmpty (vec3_t point)
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 {
-	hwcl_blast_budget_t budget = {.full = 1};
+	int count, status;
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_fireball);
 
-	budget.sprites = HWCL_MeteorImpact (ex, &ex->data, host_frametime, HWCL_MeteorEmpty);
-	if (!budget.sprites)
+	count = HWCL_MeteorImpact (ex, &ex->data, host_frametime, HWCL_MeteorEmpty);
+	if (!count)
 		return;
 
-	HWCL_BurstSprites (HWTE_METEOR_CRUSH, ex->origin, budget);
+	status = HWCL_FallingMeteorSprites (ex->origin, count);
+	if (status)
+	{
+		Host_Propagate (status);
+		return;
+	}
 	HWCL_PlayEffectSound (HWTE_METEOR_CRUSH, 0, ex->origin);
 
 	ex->model = NULL;
@@ -770,13 +775,17 @@ static void HWCL_EmitLineSprite (int model, const vec3_t position, float ratio)
 		HWCL_LineSprite (position, ratio, ex, cl.time, ex->model->numframes, rand, 1.0 / RAND_MAX);
 }
 
-static void HWCL_LitImpact (int model, const vec3_t pos)
+static int HWCL_TryLitImpact (int id, const vec3_t pos)
 {
-	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
-	if (!ex)
-		return;
+	qmodel_t *model = NULL;
+	int status = HWCL_TryEffectModel (id, &model);
+	if (status || !model)
+		return status;
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
 	VectorCopy (pos, ex->origin);
 	HWCL_PurifySprite (ex, cl.time, ex->model->numframes);
+	return 0;
 }
 
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
@@ -955,9 +964,9 @@ static int HWCL_EmitBurstSprite (int type, const vec3_t pos, hwcl_burst_t *burst
 	return 0;
 }
 
-static void HWCL_BurstSprites (int type, const vec3_t pos, hwcl_blast_budget_t budget)
+static int HWCL_FallingMeteorSprites (const vec3_t pos, int count)
 {
-	Host_Propagate (HWCL_TryBurstSprites (type, pos, budget.sprites, budget.full, rand, HWCL_EmitBurstSprite));
+	return HWCL_TryBurstSprites (HWTE_METEOR_CRUSH, pos, count, 1, rand, HWCL_EmitBurstSprite);
 }
 
 static void HWCL_SpellImpact (int type, vec3_t pos)
@@ -966,15 +975,21 @@ static void HWCL_SpellImpact (int type, vec3_t pos)
 	HWCL_TEntSound (HWS_FIREBALL, pos);
 }
 
+_Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
+extern int HWCL_TryBlastImpact (int type, vec3_t pos, double dt, int (*draw)(void),
+		int (*lit)(int, const vec3_t), int (*resolve)(int, qmodel_t **),
+		void (*chunk)(qmodel_t *, const vec3_t, int, const hwcl_impact_chunk_t *),
+		int (*sprite)(int, const vec3_t, hwcl_burst_t *), int (*sound)(int, vec3_t));
+
+static int HWCL_BlastSound (int id, vec3_t pos)
+{
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
+}
+
 static void HWCL_BlastImpact (int type, vec3_t pos)
 {
-	hwcl_blast_budget_t budget = HWCL_BlastBudget (type, host_frametime);
-	if (budget.before)
-		HWCL_ImpactChunks (pos, THINGTYPE_METEOR, false, budget.before);
-	HWCL_BurstSprites (type, pos, budget);
-	if (budget.after)
-		HWCL_ImpactChunks (pos, THINGTYPE_ACID, false, budget.after);
-	HWCL_TEntSound (budget.sound, pos);
+	Host_Propagate (HWCL_TryBlastImpact (type, pos, host_frametime, rand, HWCL_TryLitImpact,
+			HWCL_TryEffectModel, HWCL_EmitImpactChunk, HWCL_EmitBurstSprite, HWCL_BlastSound));
 }
 
 /* For blasts whose final field is their origin. One mark at the centre,
@@ -1254,7 +1269,7 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		HWCL_LitImpact (HWM_SPARK, pos);
+		Host_Propagate (HWCL_TryLitImpact (HWM_SPARK, pos));
 		HWCL_TEntSound (HWS_AXEBOUNCE, pos);
 		return;
 
@@ -1265,8 +1280,6 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACIDBLOB:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		if (type == HWTE_PURIFY2_EXPLODE)
-			HWCL_LitImpact (HWM_XPLOD29, pos);
 		HWCL_BlastImpact (type, pos);
 		return;
 
@@ -1332,7 +1345,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_TEntSound (HWS_PURIFY1_FIRE, d.origin);
 		HWCL_TEntSound (HWS_PURIFY1_HIT, endPos);
 
-		HWCL_LitImpact (HWM_FCIRCLE, endPos);
+		Host_Propagate (HWCL_TryLitImpact (HWM_FCIRCLE, endPos));
 		return;
 	}
 

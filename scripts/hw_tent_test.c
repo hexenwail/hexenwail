@@ -1745,13 +1745,38 @@ static void test_effects (void)
 		reset_world ();
 		cancel_model = 3;
 		srand (42);
-		HWCL_BurstSprites (type, vec3_origin, HWCL_BlastBudget (type, .05));
+		begin (type);
+		put_coord3 (1, 2, 3);
+		run_exact (type, "cancel blast sprite");
 		cancel_model = 0;
 		int next = rand ();
 		srand (42);
 		for (n = 0; n < 4 - fixed; ++n) (void)rand ();
-		expect (host_status == 3 && !live_explosions () && next == rand (),
+		expect (host_status == 3 && !impact.sample && !live_explosions () && next == rand (),
 				"cancelled blast stops before lighting and later sprites", type);
+	}
+
+	for (int stage = 0; stage < 4; ++stage)
+	{
+		int type = stage == 0 ? HWTE_PURIFY2_EXPLODE : stage == 1 ? HWTE_METEORHIT : HWTE_ACIDBLOB;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "blast cancellation sound bank", stage);
+		if (stage == 2)
+		{
+			HWCL_TEntModel (HWM_AXPLSN_1);
+			HWCL_TEntModel (HWM_AXPLSN_2);
+			HWCL_TEntModel (HWM_AXPLSN_5);
+		}
+		host_status = 0;
+		cancel_model = stage == 3 ? 0 : 3;
+		cancel_sound = stage == 3 ? 3 : 0;
+		begin (type);
+		put_coord3 (1, 2, 3);
+		run_exact (type, "cancel ordered blast pass");
+		cancel_model = cancel_sound = 0;
+		expect (host_status == 3 && live_explosions () == (stage < 2 ? 0 : stage == 2 ? 12 : 20) &&
+				(impact.sample != NULL) == (stage == 3),
+				"cancelled blast retains only earlier passes", stage);
 	}
 
 	/* Check the native RNG cursor and sprite fields against Raven's draw order. */
