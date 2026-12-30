@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 from statistics import median
 import subprocess
+import sys
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
 
@@ -286,13 +287,28 @@ def collect(run, directory=None):
     return sample
 
 
-def recent(directory):
-    current = get(f"actions/runs/{os.environ['GITHUB_RUN_ID']}") if directory is not None else None
+def collect_first(run):
+    return collect(get(f"actions/runs/{run['id']}/attempts/1"))
+
+
+def recent(directory, workers):
+    # The two completed-run lists and the live run are independent. Keep
+    # discovery and collection in the same pool to bound concurrent gh calls.
+    current = None
+    if directory is not None:
+        current = workers.submit(get, f"actions/runs/{os.environ['GITHUB_RUN_ID']}")
+    pages = {}
     for event in ('push', 'pull_request'):
         query = f'event={event}&status=completed&per_page=15'
         if event == 'push':
             query += '&branch=master'
-        runs = get(f'actions/workflows/ci.yml/runs?{query}')['workflow_runs']
+        pages[event] = workers.submit(get, f'actions/workflows/ci.yml/runs?{query}')
+
+    samples = []
+    if current is not None:
+        current = current.result()
+    for event, page in pages.items():
+        runs = page.result()['workflow_runs']
         if current and current['event'] == event:
             runs.insert(0, current)
         seen = set()
@@ -302,10 +318,29 @@ def recent(directory):
             seen.add(run['head_sha'])
             # Never silently replace a cold first attempt with a warm rerun.
             if run['run_attempt'] > 1:
-                yield get(f"actions/runs/{run['id']}/attempts/1"), None
-            yield run, directory if run is current else None
+                samples.append(workers.submit(collect_first, run))
+            samples.append(workers.submit(collect, run, directory if run is current else None))
             if len(seen) == WINDOW:
                 break
+    return [sample.result() for sample in samples]
+
+
+def compare(directory, with_transfers):
+    with ThreadPoolExecutor(max_workers=8) as workers:
+        if with_transfers:
+            # Reserve one reader for the independent log report. Only the
+            # parent writes Markdown, in order, even if history fails.
+            command = [sys.executable, '-I', Path(__file__).with_name('ci-transfer.py')]
+            transfer = workers.submit(subprocess.run, command, stdout=subprocess.PIPE, text=True)
+        try:
+            report(recent(directory, workers))
+        except (FileNotFoundError, subprocess.SubprocessError):
+            print('### Nix reuse history unavailable\n\nCheck gh access to CI runs (actions:read, contents:read).')
+        finally:
+            if with_transfers:
+                result = transfer.result()
+                print(result.stdout, end='')
+                result.check_returncode()
 
 
 def duplicates(commands):
@@ -460,16 +495,13 @@ def warm_window(first, last):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', nargs='?', type=Path)
-    parser.add_argument('--warm-window', nargs=2, type=int, metavar=('FIRST_RUN_ID', 'LAST_RUN_ID'),
-                        help='audit ten warm master first attempts in an inclusive CI run range')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--with-transfers', action='store_true',
+                      help='also report WebAssembly and Flatpak transfers for the current CI attempt')
+    mode.add_argument('--warm-window', nargs=2, type=int, metavar=('FIRST_RUN_ID', 'LAST_RUN_ID'),
+                      help='audit ten warm master first attempts in an inclusive CI run range')
     args = parser.parse_args()
     if args.warm_window:
         warm_report(warm_window(*args.warm_window))
         raise SystemExit
-    try:
-        # Each sample fetches its own job list, artifacts and commit in
-        # sequence. Overlap requests across samples, retaining report order.
-        with ThreadPoolExecutor(max_workers=8) as workers:
-            report(list(workers.map(lambda pair: collect(*pair), recent(args.directory))))
-    except subprocess.SubprocessError:
-        print('### Nix reuse history unavailable\n\nCheck gh access to CI runs (actions:read, contents:read).')
+    compare(args.directory, args.with_transfers)

@@ -5,6 +5,9 @@ from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import runpy
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -30,6 +33,19 @@ def render(*samples):
 def record(name, *rows, job='cross', status=0):
     return json.dumps(dict(job=job, revision=f'{1:040x}', targets=[name], status=status,
                            rows=rows, seconds=1, download=1024)).encode() + b'\n'
+
+
+class CombinedReport(unittest.TestCase):
+    def test_missing_gh_keeps_both_advisories_in_order_on_rerun(self):
+        with TemporaryDirectory() as directory:
+            env = dict(PATH=directory, GITHUB_REPOSITORY='example/project',
+                       GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2')
+            text = subprocess.check_output(
+                [sys.executable, '-I', history.__file__, directory, '--with-transfers'],
+                env=env, text=True)
+        self.assertLess(text.index('Nix reuse history unavailable'),
+                        text.index('Cache transfer · attempt 2 (rerun)'))
+        self.assertIn('Missing job telemetry', text)
 
 
 class WarmWindow(unittest.TestCase):
