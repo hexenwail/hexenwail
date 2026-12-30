@@ -637,6 +637,43 @@ pub enum Action {
     Unknown,
 }
 
+// Consume the entire wire list even when the renderer cannot use more points.
+// Publish only a complete prefix: a truncated tail invalidates the whole beam.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadReflections"]
+extern "C" fn read_reflections(
+    points: &mut [core::mem::MaybeUninit<Vec3>; 4], reflections: u8,
+    read_point: extern "C" fn(&mut Vec3) -> i32,
+) -> i32 {
+    let count = 2 + usize::from(reflections);
+    let mut point = [0.0; 3];
+    for i in 0..count {
+        if read_point(&mut point) == 0 { return 0; }
+        if let Some(slot) = points.get_mut(i) {
+            // Raven stored sunstaff points in whole units, unlike chains.
+            slot.write(point.map(|v| v as i16 as f32));
+        }
+    }
+    (count.min(points.len()) - 1) as i32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadChain"]
+extern "C" fn read_chain(
+    points: &mut [core::mem::MaybeUninit<Vec3>; 9], read_point: extern "C" fn(&mut Vec3) -> i32,
+) -> i32 {
+    let mut kept = 0;
+    let mut point = [0.0; 3];
+    loop {
+        if read_point(&mut point) == 0 { return 0; }
+        if point == [0.0; 3] { return kept as i32; }
+        if let Some(slot) = points.get_mut(kept) {
+            slot.write(point);
+            kept += 1;
+        }
+    }
+}
+
 /// # Safety
 /// Own the live MSG cursor and its backing packet until the bounded reads
 /// return. Truncation is reported by the MSG primitives, not a precondition.

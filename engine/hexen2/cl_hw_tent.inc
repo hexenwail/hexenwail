@@ -149,6 +149,16 @@ static void HWCL_SkipBytes (int count)
 		MSG_ReadByte ();
 }
 
+/* Keep the active protocol's coordinate reader and MSG cursor in C. */
+static int HWCL_ReadBeamPoint (vec3_t point)
+{
+	HWCL_ReadCoords (point);
+	return !msg_badread;
+}
+
+extern int HWCL_ReadReflections (vec3_t points[4], unsigned char reflections, int (*read_point)(vec3_t));
+extern int HWCL_ReadChain (vec3_t points[9], int (*read_point)(vec3_t));
+
 /* An effect that read more or fewer bytes than hwte_fixed_size[] says.  A
  * bug in this file if it is ever non-zero; hw_tent_test.c asserts it. */
 static int hwte_size_mismatches;
@@ -164,7 +174,7 @@ extern void CL_EmitImpact (vec3_t pos, const char *script, int impacts,
 static qboolean HWCL_ParseTempEntity (void)
 {
 	vec3_t	pos;
-	int	type, h2type, count, i, ent, start, allocs, streams;
+	int	type, h2type, count, ent, start, allocs, streams;
 
 	type = MSG_ReadByte ();
 	if (msg_badread)
@@ -204,52 +214,30 @@ static qboolean HWCL_ParseTempEntity (void)
 
 	case HWTE_SUNSTAFF_CHEAP:
 	{
-		/* entity, reflect count, then 2 + reflect_count points.  The
-		 * original client read these as coords when it found the entity
-		 * and as shorts when it did not -- the same 2 bytes either way.
-		 * It kept them as whole units (a short), and had room for four:
-		 * a reflect count over 2 overran its array.  Every point is
-		 * still consumed here; only the first four are kept, which is
-		 * as many beams as the original could draw without the overrun. */
 		vec3_t	points[4];
 
 		ent = MSG_ReadShort ();
 		count = MSG_ReadByte ();
-		for (i = 0; i < 2 + count && !msg_badread; i++)
+		if (!msg_badread)
 		{
-			HWCL_ReadCoords (pos);
-			if (i < 4)
-			{
-				points[i][0] = (short)pos[0];
-				points[i][1] = (short)pos[1];
-				points[i][2] = (short)pos[2];
-			}
+			int beams = HWCL_ReadReflections (points, count, HWCL_ReadBeamPoint);
+			if (beams > 0 && cl.worldmodel)
+				HWCL_TEntSunstaffCheap (ent, points, beams);
 		}
-		if (!msg_badread && cl.worldmodel)
-			HWCL_TEntSunstaffCheap (ent, points, (count < 2 ? count : 2) + 1);
 		return true;
 	}
 
 	case HWTE_CHAINLIGHTNING:
 	{
-		/* entity, then points until an all-zero one, which ends the list
-		 * and is itself on the wire (lightwp.hc writes 0 0 0 last).  The
-		 * original kept at most 9 targets, the rest read and dropped. */
-		vec3_t	points[10];
-		int	numTargs = 0;
+		vec3_t points[9];
 
 		ent = MSG_ReadShort ();
-		for (i = 0; !msg_badread; i++)
+		if (!msg_badread)
 		{
-			HWCL_ReadCoords (pos);
-			if (!pos[0] && !pos[1] && !pos[2])
-				break;
-			VectorCopy (pos, points[numTargs]);
-			if (numTargs < 9)
-				numTargs++;
+			int targets = HWCL_ReadChain (points, HWCL_ReadBeamPoint);
+			if (targets > 1 && cl.worldmodel)
+				HWCL_TEntChainLightning (ent, points, targets);
 		}
-		if (!msg_badread && cl.worldmodel)
-			HWCL_TEntChainLightning (ent, points, numTargs);
 		return true;
 	}
 

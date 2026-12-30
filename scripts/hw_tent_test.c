@@ -360,17 +360,19 @@ static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
 /* cl_tent.c's CL_CreateStream: records every call, and flags any entity
  * number that would have indexed cl_entities out of range. */
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
+static vec3_t last_stream_dest;
 static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
 	(void)type; (void)tag; (void)duration; (void)skin;
-	(void)source; (void)dest;
+	(void)source;
 	if (ent < 0 || ent >= MAX_EDICTS)
 		stream_bad_ent++;
 	if (!models[0])
 		return false;
 	stream_calls++;
+	VectorCopy (dest, last_stream_dest);
 	/* an attached stream must be offset from where the lookup put the
 	 * entity (10 20 30 below), not from cl_entities */
 	if (flags & 16)
@@ -883,11 +885,41 @@ static void test_effects (void)
 	stream_calls = 0;
 	begin (HWTE_SUNSTAFF_CHEAP);
 	put_short (5);
-	put_byte (200);
-	for (n = 0; n < 202; n++)
+	put_byte (255);
+	for (n = 0; n < 257; n++)
 		put_coord3 (n + 1, 20, 30);
-	run_exact (HWTE_SUNSTAFF_CHEAP, "sunstaff, 200 reflections");
-	expect (stream_calls == 3, "sunstaff: at most 3 beams", HWTE_SUNSTAFF_CHEAP);
+	run_exact (HWTE_SUNSTAFF_CHEAP, "sunstaff, 255 reflections");
+	expect (stream_calls == 3 && last_stream_dest[0] == 4,
+			"sunstaff keeps the first four points", HWTE_SUNSTAFF_CHEAP);
+
+	for (r = 0; r < 2; ++r)
+	{
+		int type = r ? HWTE_CHAINLIGHTNING : HWTE_SUNSTAFF_CHEAP;
+		reset_world ();
+		stream_calls = 0;
+		begin (type);
+		put_short (5);
+		if (!r) put_byte (0);
+		put_coord3 (1, 2, 3);
+		put_short (-15);
+		put_short (9);
+		put_short (0);
+		if (r) put_coord3 (0, 0, 0);
+		run_exact (type, "fractional beam");
+		expect (stream_calls == 1 && last_stream_dest[0] == (r ? -1.875f : -1) &&
+				last_stream_dest[1] == (r ? 1.125f : 1), "only sunstaff truncates coordinates", type);
+
+		/* A partial point beyond the rendering cap must still cancel the effect. */
+		reset_world ();
+		stream_calls = 0;
+		begin (type);
+		put_short (5);
+		if (!r) put_byte (8);
+		for (n = 0; n < 9; ++n) put_coord3 (1, 2, 3);
+		put_short (4);
+		expect (HWCL_ParseTempEntity () && msg_badread && msg_readcount == buf_len &&
+				!stream_calls && !live_explosions (), "partial overflow point cancels beam", type);
+	}
 
 	/* a chain longer than the original kept */
 	reset_world ();
