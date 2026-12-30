@@ -993,10 +993,7 @@ static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
 
 static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
-	return HWCL_TryGrenadeFragment (ex, ex->data, 100, frames, rising, grenade_draw, RAND_MAX,
-			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin,
-			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
-			HWCL_AllocChild, HWCL_EmitChild);
+	return HWCL_StepGrenadeFragment (ex, 100, frames, rising, grenade_draw);
 }
 
 static void test_effects (void)
@@ -2971,6 +2968,7 @@ static void test_effects (void)
 	grenade_cursor = 0;
 	expect (!run_fragment (ex, 14, 0) && grenade_cursor == 2 && live_explosions () == 1 &&
 			ex->data == 70 && !ex->velocity[0] && !ex->accel[2] &&
+			ex->frameFunc == HWCL_MultiGrenadeExplodeSound &&
 			ex->startTime == 100 + (1 - 1 / 180.0 + 0.1f - 0.3) * 1.25 &&
 			ex->endTime == ex->startTime + 14 * 0.1 - 0.4f, "terminal fragment schedule", -1);
 	ex->data = 250;

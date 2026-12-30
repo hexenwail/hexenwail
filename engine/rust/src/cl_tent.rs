@@ -902,15 +902,25 @@ fn with_framed_model(id: i32, launch: impl FnOnce(*mut u8, i32)) -> i32 {
     })
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+fn stop_grenade(parent: &mut ExplosionMotion) {
+    parent.velocity = [0.0; 3];
+    parent.acceleration = [0.0; 3];
+}
+
 // Plan one piece at a time: only successful allocations consume motion
 // draws, and the allocator can recycle the original parent between rolls.
+/// # Safety
+/// The parent is an exclusive live explosion slot until allocation can reuse it.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadePieces"]
-extern "C" fn try_grenade_pieces(
+unsafe extern "C" fn try_grenade_pieces(
     parent: *mut u8, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
     lateral: ExplosionUpdate, upward: ExplosionUpdate,
     alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
+    // SAFETY: release the motion prefix before the first model lookup or allocation.
+    stop_grenade(unsafe { &mut *parent.cast::<ExplosionMotion>() });
     let count = 6 + (draw() & 2);
     for index in 0..count {
         let id = if draw() & 1 != 0 { 0 } else { 2 };
@@ -962,15 +972,14 @@ fn launch_grenade_piece(
 // stored each jitter in a float before adding it to the double clock.
 #[cfg(feature = "cl_hw_serverdata")]
 fn schedule_grenade_piece(
-    parent: *mut u8, schedule: extern "C" fn(*mut u8, f64, f64, f32),
-    mut power: f32, now: f64, frames: i32,
+    parent: &mut ExplosionMotion, power: &mut f32, now: f64, frames: i32,
     rising: i32, draw: extern "C" fn() -> i32, rand_max: i32,
 ) -> i32 {
     // Raven's integer division only yields one at RAND_MAX.
     let delay_roll = (rising == 0 && draw() == rand_max) as i32;
     let duration_roll = (draw() == rand_max) as i32;
-    if power < 70.0 { power = 70.0; }
-    let strength = (power - 69.0) as f64;
+    if *power < 70.0 { *power = 70.0; }
+    let strength = (*power - 69.0) as f64;
     let mut start;
     let jitter = if rising != 0 {
         start = now + (1.0 - strength / 200.0) * 1.5 - 0.2;
@@ -986,8 +995,10 @@ fn schedule_grenade_piece(
         start -= 0.4;
         end -= 0.4;
     }
-    schedule(parent, start, end, power);
-    if power <= 71.0 { return 0; }
+    stop_grenade(parent);
+    parent.start = start;
+    parent.end = end;
+    if *power <= 71.0 { return 0; }
     2 + if rising != 0 { draw() % 3 } else { draw() & 3 }
 }
 
@@ -1017,27 +1028,32 @@ fn plan_grenade_child(
     GrenadeChild { origin, model, boost }
 }
 
+/// # Safety
+/// Parent and power point to the disjoint motion prefix and data field of
+/// one live slot. Draws cannot reenter the pool. Allocation can replace the
+/// contents of that slot, but its address stays valid throughout the call.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadeFragment"]
-extern "C" fn try_grenade_fragment(
-    parent: *mut u8, power: f32, now: f64, frames: i32, rising: i32,
+unsafe extern "C" fn try_grenade_fragment(
+    parent: *mut ExplosionMotion, power: *mut f32, now: f64, frames: i32, rising: i32,
     draw: extern "C" fn() -> i32, rand_max: i32,
-    schedule: extern "C" fn(*mut u8, f64, f64, f32),
-    read_origin: extern "C" fn(*mut u8, &mut Vec3),
     lateral: ExplosionUpdate, upward: ExplosionUpdate,
     alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
-    let count = schedule_grenade_piece(parent, schedule, power, now, frames, rising, draw, rand_max);
+    // SAFETY: both exclusive borrows end before any child can reuse the slot.
+    let count = unsafe {
+        schedule_grenade_piece(&mut *parent, &mut *power, now, frames, rising, draw, rand_max)
+    };
     let update = if rising != 0 { upward } else { lateral };
     // A child can replace its own parent. Never retain a pool reference
     // across allocation or reuse the previous child's starting point.
     for _ in 0..count {
-        let mut origin = [0.0; 3];
-        read_origin(parent, &mut origin);
+        // SAFETY: copy from the current occupant before lookup and allocation.
+        let origin = unsafe { (*parent).origin };
         let child = plan_grenade_child(&origin, rising, draw, rand_max);
         let status = with_framed_model(child.model, |model, frames| {
             let mut power = 0.0;
-            let slot = alloc(parent, model, None, None, Some(&mut power));
+            let slot = alloc(parent.cast(), model, None, None, Some(&mut power));
             let mut piece = ExplosionMotion::default();
             let power = init_grenade_child(&mut piece, &child, now, frames, power, rising);
             emit(slot, &piece, Some(update), power);
