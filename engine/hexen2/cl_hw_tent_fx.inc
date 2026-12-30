@@ -766,12 +766,17 @@ _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
 extern void HWCL_PurifySprite (hwcl_explosion_t *ex, double now, int frames);
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2,
 		"cl_tent.rs line explosion model slots");
-typedef struct { vec3_t midpoint, step, position; int count, next; } hwcl_line_t;
-extern hwcl_line_t HWCL_ExplosionLine (const vec3_t start, const vec3_t end,
-		float (*normalize)(vec3_t));
-extern int HWCL_NextLineModel (hwcl_line_t *line, int (*draw)(void));
-extern void HWCL_LineSprite (const hwcl_line_t *line, hwcl_explosion_t *ex,
+extern void HWCL_ExplosionLine (const vec3_t start, const vec3_t end,
+		float (*normalize)(vec3_t), int (*draw)(void), void (*emit)(int, const vec3_t, float));
+extern void HWCL_LineSprite (const vec3_t position, float ratio, hwcl_explosion_t *ex,
 		double now, int frames, int (*draw)(void), double unit);
+
+static void HWCL_EmitLineSprite (int model, const vec3_t position, float ratio)
+{
+	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
+	if (ex)
+		HWCL_LineSprite (position, ratio, ex, cl.time, ex->model->numframes, rand, 1.0 / RAND_MAX);
+}
 
 static void HWCL_LitImpact (int model, const vec3_t pos)
 {
@@ -1333,21 +1338,13 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_LINE_EXPLOSION:
 	{
-		int model;
 		vec3_t endPos;
-		hwcl_line_t line;
 
 		HWCL_ReadCoords (pos);
 		HWCL_ReadCoords (endPos);
 		if (msg_badread)
 			return;
-		line = HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeFast);
-		while ((model = HWCL_NextLineModel (&line, rand)) >= 0)
-		{
-			ex = HWCL_NewExplosion (model);
-			if (ex)
-				HWCL_LineSprite (&line, ex, cl.time, ex->model->numframes, rand, 1.0 / RAND_MAX);
-		}
+		HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeFast, rand, HWCL_EmitLineSprite);
 		return;
 	}
 
