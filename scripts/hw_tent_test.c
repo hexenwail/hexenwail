@@ -1673,6 +1673,26 @@ static void test_effects (void)
 		expect (live_explosions () == (length ? 2 : 0), "first full mirrored pair", length);
 	}
 
+	/* Decode both segments before a stream or its endpoint can cancel. */
+	for (int stage = 0; stage < 3; ++stage)
+	{
+		int type = stage ? HWTE_CHAINLIGHTNING : HWTE_SUNSTAFF_CHEAP;
+		reset_world ();
+		if (stage == 2) HWCL_TEntModel (HWM_STLGHTNG);
+		host_status = stream_calls = 0;
+		cancel_model = 3;
+		begin (type);
+		put_short (5);
+		if (!stage) put_byte (1);
+		for (n = 0; n < 3; ++n)
+			put_coord3 (n + 1, 20, 30);
+		if (stage) put_coord3 (0, 0, 0);
+		run_exact (type, "cancel variable beam");
+		cancel_model = 0;
+		expect (host_status == 3 && stream_calls == (stage == 2) && !live_explosions (),
+				"beam cancellation preserves only the submitted segment", stage);
+	}
+
 	/* a reflect count far past the original's four-point array */
 	reset_world ();
 	stream_calls = 0;

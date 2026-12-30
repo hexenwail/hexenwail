@@ -2520,33 +2520,33 @@ pub enum Action {
     Unknown,
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
-type BeamSegment = extern "C" fn(i32, i32, &Vec3, &Vec3, &mut Vec3) -> i32;
-
 // Choose the endpoint format and its renderer together. Consume the full
 // list before publishing anything, including points past the display cap.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ReadBeam"]
-extern "C" fn read_beam(
+#[export_name = "HWCL_TryReadBeam"]
+extern "C" fn try_read_beam(
     kind: i32, entity: i32, read_byte: extern "C" fn() -> i32,
     read_point: extern "C" fn(&mut Vec3) -> i32,
-    sun: Option<BeamSegment>, chain: Option<BeamSegment>,
-) {
+    resolve: Option<extern "C" fn(i32, &mut *mut u8) -> i32>,
+    origin: extern "C" fn(i32, &mut Vec3) -> i32, draw: extern "C" fn() -> i32,
+    submit: extern "C" fn(&mut BeamPlan, i32, i32, &Vec3, &Vec3, Option<&Vec3>) -> i32,
+    emit: extern "C" fn(i32, i32, &Vec3) -> i32,
+) -> i32 {
     let mut points = [[0.0; 3]; 9];
-    let (counted, limit, emit) = match kind {
+    let (counted, limit, profile) = match kind {
         45 => {
             let reflections = read_byte();
-            if reflections < 0 { return; }
-            (Some(reflections + 2), 4, sun)
+            if reflections < 0 { return 0; }
+            (Some(reflections + 2), 4, 0)
         }
-        81 => (None, points.len(), chain),
+        81 => (None, points.len(), 5),
         _ => unreachable!(),
     };
     let mut kept = 0;
     let mut point = [0.0; 3];
     for index in 0.. {
         if counted == Some(index) { break; }
-        if read_point(&mut point) == 0 { return; }
+        if read_point(&mut point) == 0 { return 0; }
         if counted.is_none() && point == [0.0; 3] { break; }
         if kept < limit {
             // Raven stored sunstaff points in whole units, unlike chains.
@@ -2554,11 +2554,25 @@ extern "C" fn read_beam(
             kept += 1;
         }
     }
-    let Some(emit) = emit else { return }; // No world loaded yet.
-    let mut attachment = [0.0; 3];
+    if resolve.is_none() || kept < 2 { return 0; }
+    let mut caster = [0.0; 3];
+    let attachment = if counted.is_some() {
+        if origin(entity, &mut caster) == 0 { return 0; }
+        Some(&caster)
+    } else {
+        None
+    };
     for (tag, pair) in points[..kept].windows(2).enumerate() {
-        if emit(entity, tag as i32, &pair[0], &pair[1], &mut attachment) == 0 { break; }
+        let tag = tag as i32;
+        let mut beam = resolve_beam(profile, tag, draw, resolve);
+        if beam.status != 0 { return beam.status; }
+        if submit(&mut beam, entity, tag, &pair[0], &pair[1], attachment) == 0 { break; }
+        if kind == 81 {
+            let status = try_spell_layers(kind, &pair[1], emit);
+            if status != 0 { return status; }
+        }
     }
+    0
 }
 
 /// # Safety
