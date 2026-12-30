@@ -215,8 +215,8 @@ pub struct ServerSettings {
     midi_name: [c_char; 64],
 }
 
-/// Consume runs of callback-free HW records. Return the next opcode with
-/// its payload untouched, or -1 at EOF or on a sticky MSG error.
+/// Return the next unconsumed handler opcode, -1 on EOF/error, or -2 to
+/// latch a decoded fixangle before reading any subsequent record.
 ///
 /// # Safety
 /// The packet thread owns MSG, the snapshot and live prediction settings.
@@ -225,6 +225,7 @@ pub struct ServerSettings {
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_NextCommand(
     packet_size: c_int, settings: &mut ServerSettings, stats: &mut [c_int; 32],
+    entity: &mut c_int, flags: &mut c_int,
 ) -> c_int {
     use crate::msg_io::MSG_ReadFloat;
     use crate::pmove::movevars;
@@ -235,6 +236,11 @@ pub unsafe extern "C" fn HWCL_NextCommand(
                 // Unlike H2, HW consumes the value even for an invalid slot.
                 let index = MSG_ReadByte();
                 crate::cl_parse_h2::read_stat(stats, index, command == 3);
+            }
+            command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
+                if crate::cl_parse_h2::hw_view(command, entity, flags) {
+                    return -2;
+                }
             }
             32 => settings.cdtrack = MSG_ReadByte(),
             44 => settings.chokecount = MSG_ReadByte(),

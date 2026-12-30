@@ -17,7 +17,6 @@
 /* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
 extern int HWCL_TryParticles (int service, int (*map)(int));
 extern int HWCL_TryStatic (void);
-extern void HWCL_ReadView (int service, int *viewentity, int *flags);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
 extern int CL_ReadLightstyle (int hw);
@@ -51,12 +50,10 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
  * already included through quakedef.h. */
 #define HW_PROTOCOL_VERSION_EXT 26
 #define HW_SVC_DISCONNECT 2
-#define HW_SVC_SETVIEW 5
 #define HW_SVC_SOUND 6
 #define HW_SVC_TIME 7
 #define HW_SVC_PRINT 8
 #define HW_SVC_STUFFTEXT 9
-#define HW_SVC_SETANGLE 10
 #define HW_SVC_SERVERDATA 11
 #define HW_SVC_LIGHTSTYLE 12
 #define HW_SVC_UPDATEFRAGS 14
@@ -69,8 +66,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_CENTERPRINT 26
 #define HW_SVC_SPAWNSTATICSOUND 29
 #define HW_SVC_FINALE 31
-#define HW_SVC_SMALLKICK 34
-#define HW_SVC_BIGKICK 35
 #define HW_SVC_UPDATEENTERTIME 37
 #define HW_SVC_MUZZLEFLASH 39
 #define HW_SVC_UPDATEUSERINFO 40
@@ -83,11 +78,8 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_DELTAPACKETENTITIES 48
 #define HW_SVC_PLAQUE 51
 #define HW_SVC_PARTICLE_EXPLOSION 52
-#define HW_SVC_SET_VIEW_TINT 53
 #define HW_SVC_START_EFFECT 54
 #define HW_SVC_END_EFFECT 55
-#define HW_SVC_SET_VIEW_FLAGS 56
-#define HW_SVC_CLEAR_VIEW_FLAGS 57
 #define HW_SVC_UPDATE_INV 58
 #define HW_SVC_PARTICLE2 59
 #define HW_SVC_PARTICLE3 60
@@ -138,7 +130,8 @@ typedef struct
 
 _Static_assert (sizeof(hwcl_settings_t) == 84, "Rust HW server settings layout");
 _Static_assert (MAX_CL_STATS == 32, "Rust HW stat count");
-extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings, int *stats);
+extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings, int *stats,
+		int *entity, int *flags);
 
 static struct
 {
@@ -855,6 +848,18 @@ static void HWCL_ParsePlayerInfo (void)
 				hwcl_netchan.outgoing_sequence);
 }
 
+/* Latch even a partial fixangle before the outer loop reports badread.
+ * No Rust borrow of the client survives this callback. */
+static int HWCL_NextServerCommand (int size)
+{
+	int command;
+
+	while ((command = HWCL_NextCommand (size, &hwcl_server_state.settings,
+			hwcl_server_state.stats, &hwcl_server_state.viewentity, &hwcl_view_drawflags)) == -2)
+		CL_LatchFixAngle ();
+	return command;
+}
+
 static void HWCL_ParseServerMessage (void)
 {
 	int command;
@@ -866,8 +871,7 @@ static void HWCL_ParseServerMessage (void)
 	hwcl_num_packed_missiles = 0;
 	hwcl_packed_serial++;
 
-	while ((command = HWCL_NextCommand (hw_net_message.cursize, &hwcl_server_state.settings,
-			hwcl_server_state.stats)) >= 0)
+	while ((command = HWCL_NextServerCommand (hw_net_message.cursize)) >= 0)
 	{
 		switch (command)
 		{
@@ -880,15 +884,6 @@ static void HWCL_ParseServerMessage (void)
 			Con_Printf ("HexenWorld server disconnected.\n");
 			HWCL_Disconnect ();
 			return;
-		case HW_SVC_SETVIEW:
-		case HW_SVC_SETANGLE:
-		case HW_SVC_SET_VIEW_TINT:
-		case HW_SVC_SET_VIEW_FLAGS:
-		case HW_SVC_CLEAR_VIEW_FLAGS:
-		case HW_SVC_SMALLKICK:
-		case HW_SVC_BIGKICK:
-			HWCL_ReadView (command, &hwcl_server_state.viewentity, &hwcl_view_drawflags);
-			break;
 		case HW_SVC_SERVERDATA:
 			HWCL_ParseServerData ();
 			break;

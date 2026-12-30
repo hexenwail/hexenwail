@@ -1072,8 +1072,8 @@ unsafe fn read_view(cmd: i32, entity: *mut i32, flags: *mut i32, hw: bool) -> Ac
 
 extern "C" { fn CL_LatchFixAngle(); }
 
-#[export_name = "HWCL_ReadView"]
-unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
+#[cfg(feature = "cl_hw_serverdata")]
+pub(super) unsafe fn hw_view(service: i32, entity: &mut i32, flags: &mut i32) -> bool {
     let cmd = match service {
         svc::SET_VIEW | svc::SET_ANGLE => service,
         34 | 35 => {
@@ -1084,14 +1084,14 @@ unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
             ) {
                 *F.punch = next;
             }
-            return;
+            return false;
         }
         53 => svc::SET_VIEW_TINT,
         56 => svc::SET_VIEW_FLAGS,
         57 => svc::CLEAR_VIEW_FLAGS,
         _ => unreachable!(),
     };
-    if read_view(cmd, entity, flags, true) == Latch { CL_LatchFixAngle(); }
+    read_view(cmd, entity, flags, true) == Latch
 }
 
 unsafe fn set_angles(dest: &mut Vec3, interpolate: bool, js19: bool) {
