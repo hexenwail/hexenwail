@@ -1369,14 +1369,11 @@ unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
         svc::SET_VIEW | svc::SET_ANGLE => service,
         34 | 35 => {
             // HW small/big kicks carry no payload and are not fixangles.
-            let next = [if service == 34 { -2.0 } else { -4.0 }, 0.0, 0.0];
-            // SAFETY: The history and change timestamp are independent of
-            // the clock and the current client punch vector.
-            let (history, last, time) = unsafe { (&mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time) };
-            if crate::cl_clock::record_punch(history, last, time, next) {
-                // SAFETY: No history borrow crosses this write.
-                unsafe { *F.punch = next; }
-            }
+            // SAFETY: the client owns disjoint fields and history; no callbacks run here.
+            let (history, punch, changed, now) = unsafe {
+                (&mut *(&raw mut v_punchangles), &mut *F.punch, &mut *F.punchtime, *F.time)
+            };
+            crate::cl_clock::set_pitch(history, punch, changed, now, if service == 34 { -2.0 } else { -4.0 });
             return;
         }
         53 => svc::SET_VIEW_TINT,
