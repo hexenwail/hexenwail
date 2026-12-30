@@ -778,11 +778,17 @@ unsafe fn coords() -> Vec3 { [coord(), coord(), coord()] }
 // H2 reports badread on the next packet step, after the renderer call.
 type ParticleMap = extern "C" fn(i32) -> i32;
 
-// Translate HW wire numbers only here. H2's update-sound opcode is a
-// view tint in HW, and its particle2 opcode is a small kick.
-#[export_name = "HWCL_TrySoundOrParticles"]
-unsafe extern "C" fn hw_sound_or_particles(command: i32, map: ParticleMap) -> i32 {
+// Return -1 without touching MSG for an unknown HW service. Otherwise
+// return the protected callback's status for propagation back in C.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_TryPresentation"]
+unsafe extern "C" fn hw_presentation(command: i32, map: ParticleMap) -> i32 {
     let particle = match command {
+        svc::SPAWN_STATIC => return hw_static(),
+        svc::PRINT | 68 | 70 => return hw_print(command),
+        // HW finale is a centerprint without a print level, not H2's finale.
+        svc::CENTER_PRINT | svc::FINALE => return display(svc::CENTER_PRINT, true),
+        51 => return display(svc::PLAQUE, true),
         svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND | 73 => return hw_sound(command),
         71 => return hw_sound(svc::UPDATE_SOUND),
         svc::PARTICLE => svc::PARTICLE,
@@ -791,7 +797,7 @@ unsafe extern "C" fn hw_sound_or_particles(command: i32, map: ParticleMap) -> i3
         60 => svc::PARTICLE3,
         61 => svc::PARTICLE4,
         66 => svc::RAIN_EFFECT,
-        _ => unreachable!(),
+        _ => return -1,
     };
     particles(particle, Some(map))
 }
@@ -1002,17 +1008,9 @@ unsafe fn display(service: i32, hw: bool) -> i32 {
 }
 
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_TryPrint"]
-unsafe extern "C" fn hw_print(service: i32) -> i32 {
+unsafe fn hw_print(service: i32) -> i32 {
     extern "C" {
         fn Host_TryHWPrint(level: i32, text: *const c_char, index: i32) -> i32;
-    }
-    // Screen messages have no print level. HW finale is a centerprint,
-    // not H2's intermission transition, and HW plaque uses opcode 51.
-    match service {
-        svc::CENTER_PRINT | svc::FINALE => return display(svc::CENTER_PRINT, true),
-        51 => return display(svc::PLAQUE, true),
-        _ => {}
     }
     let level = byte();
     let (text, index) = match service {
@@ -2359,8 +2357,7 @@ unsafe extern "C" fn project_packet_pose(
 }
 
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_TryStatic"]
-unsafe extern "C" fn hw_static() -> i32 {
+unsafe fn hw_static() -> i32 {
     use crate::cl_entities_hw::{Entity, HWCL_ReadBaseline};
 
     // Drain the unnumbered prespawn record even on overflow or a bad model:

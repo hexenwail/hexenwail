@@ -15,11 +15,9 @@
 #include "hw_particle_mapping.h"
 
 /* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
-extern int HWCL_TrySoundOrParticles (int service, int (*map)(int));
-extern int HWCL_TryStatic (void);
+extern int HWCL_TryPresentation (int service, int (*map)(int));
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
-extern int HWCL_TryPrint (int service);
 extern void HWCL_ReadInventory (int *movetype, float *hasted, double now, double *teleport_until);
 extern int CL_TryInventoryChanged (int statusbar, int inventory);
 
@@ -45,20 +43,12 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
  * already included through quakedef.h. */
 #define HW_PROTOCOL_VERSION_EXT 26
 #define HW_SVC_DISCONNECT 2
-#define HW_SVC_SOUND 6
 #define HW_SVC_TIME 7
-#define HW_SVC_PRINT 8
 #define HW_SVC_STUFFTEXT 9
 #define HW_SVC_SERVERDATA 11
-#define HW_SVC_STOPSOUND 16
-#define HW_SVC_PARTICLE 18
 #define HW_SVC_DAMAGE 19
-#define HW_SVC_SPAWNSTATIC 20
 #define HW_SVC_SPAWNBASELINE 22
 #define HW_SVC_TEMP_ENTITY 23
-#define HW_SVC_CENTERPRINT 26
-#define HW_SVC_SPAWNSTATICSOUND 29
-#define HW_SVC_FINALE 31
 #define HW_SVC_MUZZLEFLASH 39
 #define HW_SVC_UPDATEUSERINFO 40
 #define HW_SVC_DOWNLOAD 41
@@ -68,23 +58,13 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_PACKETENTITIES 47
 #define HW_SVC_DELTAPACKETENTITIES 48
-#define HW_SVC_PLAQUE 51
-#define HW_SVC_PARTICLE_EXPLOSION 52
 #define HW_SVC_START_EFFECT 54
 #define HW_SVC_END_EFFECT 55
 #define HW_SVC_UPDATE_INV 58
-#define HW_SVC_PARTICLE2 59
-#define HW_SVC_PARTICLE3 60
-#define HW_SVC_PARTICLE4 61
 #define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
-#define HW_SVC_RAINEFFECT 66
 #define HW_SVC_PACKMISSILE 67
-#define HW_SVC_INDEXED_PRINT 68
-#define HW_SVC_NAME_PRINT 70
-#define HW_SVC_SOUND_UPDATE_POS 71
-#define HW_SVC_PLAYER_SOUND 73
 #define HW_SVC_UPDATEPCLASS 74
 typedef enum
 {
@@ -867,14 +847,6 @@ static void HWCL_ParseServerMessage (void)
 	{
 		switch (command)
 		{
-		case HW_SVC_PRINT:
-		case HW_SVC_INDEXED_PRINT:
-		case HW_SVC_NAME_PRINT:
-		case HW_SVC_CENTERPRINT:
-		case HW_SVC_FINALE:
-		case HW_SVC_PLAQUE:
-			Host_Propagate (HWCL_TryPrint (command));
-			break;
 		case HW_SVC_DISCONNECT:
 			Con_Printf ("HexenWorld server disconnected.\n");
 			HWCL_Disconnect ();
@@ -885,24 +857,8 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_TIME:
 			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
 			break;
-		case HW_SVC_SOUND:
-		case HW_SVC_STOPSOUND:
-		case HW_SVC_PARTICLE:
-		case HW_SVC_SPAWNSTATICSOUND:
-		case HW_SVC_PARTICLE_EXPLOSION:
-		case HW_SVC_PARTICLE2:
-		case HW_SVC_PARTICLE3:
-		case HW_SVC_PARTICLE4:
-		case HW_SVC_RAINEFFECT:
-		case HW_SVC_SOUND_UPDATE_POS:
-		case HW_SVC_PLAYER_SOUND:
-			Host_Propagate (HWCL_TrySoundOrParticles (command, HWCL_ParticleType));
-			break;
 		case HW_SVC_DAMAGE:
 			HWCL_ParseDamage ();
-			break;
-		case HW_SVC_SPAWNSTATIC:
-			Host_Propagate (HWCL_TryStatic ());
 			break;
 		case HW_SVC_START_EFFECT:
 			if (!HWCL_ParseStartEffect ())
@@ -1000,10 +956,18 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		}
 		default:
+		{
+			int status = HWCL_TryPresentation (command, HWCL_ParticleType);
+			if (status != -1)
+			{
+				Host_Propagate (status);
+				break;
+			}
 			/* Never guess the size of an unknown record. */
 			Con_DPrintf ("HexenWorld server message %d awaits state adapter.\n",
 					command);
 			return;
+		}
 		}
 		/* A handler may have dropped the connection (missing world, bad
 		 * download block); the rest of this packet belongs to it. */
