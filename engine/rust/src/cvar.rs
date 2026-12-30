@@ -48,6 +48,8 @@ use core::ffi::{c_char, c_float, c_int, c_uint};
 // the import is gated or an info_str-only build warns it is unused.
 #[cfg(feature = "cvar")]
 use core::ffi::c_void;
+#[cfg(feature = "cvar")]
+use core::sync::atomic::{AtomicBool, Ordering};
 
 //============================================================================
 // cvar_t
@@ -284,14 +286,9 @@ extern "C" {
 #[cfg(feature = "cvar")]
 static mut CVAR_VARS: *mut CvarC = core::ptr::null_mut();
 
-/// `static char cvar_null_string[] = ""` -- what Cvar_VariableString returns
-/// for a name that is not registered.  Not a C string literal, because the
-/// returned pointer must stay valid for the caller to read.
+// This flag reports staleness only; it does not synchronize registry access.
 #[cfg(feature = "cvar")]
-static mut CVAR_NULL_STRING: [c_char; 1] = [0];
-
-#[cfg(feature = "cvar")]
-static mut CVAR_CONFIG_DIRTY: c_int = 0;
+static CVAR_CONFIG_DIRTY: AtomicBool = AtomicBool::new(false);
 
 /// `cvaralias_t` from cvar.c: a second spelling of a registered cvar, plus the
 /// target's own callback so installing ours chains instead of replacing it.
@@ -422,7 +419,7 @@ pub unsafe extern "C" fn Cvar_VariableValue(var_name: *const c_char) -> c_float 
 pub unsafe extern "C" fn Cvar_VariableString(var_name: *const c_char) -> *const c_char {
     let var = Cvar_FindVar(var_name);
     if var.is_null() {
-        return (&raw const CVAR_NULL_STRING).cast::<c_char>();
+        return c"".as_ptr();
     }
     (*var).string
 }
@@ -430,22 +427,22 @@ pub unsafe extern "C" fn Cvar_VariableString(var_name: *const c_char) -> *const 
 /// `Cvar_MarkConfigDirty`
 #[cfg(feature = "cvar")]
 #[no_mangle]
-pub unsafe extern "C" fn Cvar_MarkConfigDirty() {
-    CVAR_CONFIG_DIRTY = 1;
+pub extern "C" fn Cvar_MarkConfigDirty() {
+    CVAR_CONFIG_DIRTY.store(true, Ordering::Relaxed);
 }
 
 /// `Cvar_ConfigDirty`
 #[cfg(feature = "cvar")]
 #[no_mangle]
-pub unsafe extern "C" fn Cvar_ConfigDirty() -> c_int {
-    CVAR_CONFIG_DIRTY
+pub extern "C" fn Cvar_ConfigDirty() -> c_int {
+    CVAR_CONFIG_DIRTY.load(Ordering::Relaxed) as c_int
 }
 
 /// `Cvar_ConfigWritten`
 #[cfg(feature = "cvar")]
 #[no_mangle]
-pub unsafe extern "C" fn Cvar_ConfigWritten() {
-    CVAR_CONFIG_DIRTY = 0;
+pub extern "C" fn Cvar_ConfigWritten() {
+    CVAR_CONFIG_DIRTY.store(false, Ordering::Relaxed);
 }
 
 //============================================================================
@@ -477,7 +474,7 @@ unsafe fn cvar_set_quick(var: *mut CvarC, value: *const c_char) {
         // config stale.  Above the callback, because a callback is free to set
         // further cvars and each of those marks itself.  uhexen2-ghv0
         if ((*var).flags & CVAR_ARCHIVE) != 0 {
-            CVAR_CONFIG_DIRTY = 1;
+            Cvar_MarkConfigDirty();
         }
 
         let len = strlen(value);
@@ -510,33 +507,21 @@ pub unsafe extern "C" fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char) {
 /// The shared body of Cvar_SetValue and Cvar_SetValueQuick: `%i` when the
 /// float is integral, otherwise `%f` with trailing zeroes trimmed.
 ///
-/// The trim loop is the C's, including its shape: `--ptr > val` is tested
-/// before `*ptr` is read, so it never looks below the buffer, and a '.' is
-/// never trimmed away (so "1.000" becomes "1.0", not "1").
+/// Keep one fractional digit when rounding produces an integer ("1.000" becomes "1.0").
 #[cfg(feature = "cvar")]
-unsafe fn format_value(value: c_float, buf: *mut c_char) {
+fn format_value(value: c_float, buf: &mut [c_char; VAL_BUF]) {
     if value == (value as c_int) as c_float {
-        q_snprintf(buf, VAL_BUF, c"%i".as_ptr(), value as c_int);
-    } else {
-        q_snprintf(buf, VAL_BUF, c"%f".as_ptr(), value as f64);
+        // SAFETY: buf has VAL_BUF writable bytes and %i takes a C int.
+        unsafe { q_snprintf(buf.as_mut_ptr(), VAL_BUF, c"%i".as_ptr(), value as c_int) };
+        return;
+    }
 
-        let mut ptr = buf;
-        while *ptr != 0 {
-            ptr = ptr.add(1);
-        }
-        loop {
-            ptr = ptr.sub(1);
-            if !(ptr > buf) {
-                break;
-            }
-            if *ptr != b'0' as c_char {
-                break;
-            }
-            if *ptr.sub(1) == b'.' as c_char {
-                break;
-            }
-            *ptr = 0;
-        }
+    // SAFETY: same buffer bound, with the float promoted to double for %f.
+    unsafe { q_snprintf(buf.as_mut_ptr(), VAL_BUF, c"%f".as_ptr(), value as f64) };
+    let mut end = buf.iter().position(|&ch| ch == 0).unwrap_or(VAL_BUF);
+    while end > 1 && buf[end - 1] == b'0' as c_char && buf[end - 2] != b'.' as c_char {
+        end -= 1;
+        buf[end] = 0;
     }
 }
 
@@ -546,7 +531,7 @@ unsafe fn format_value(value: c_float, buf: *mut c_char) {
 pub unsafe extern "C" fn Cvar_SetValueQuick(var: *mut CvarC, value: c_float) {
     let mut val = [0 as c_char; VAL_BUF];
 
-    format_value(value, val.as_mut_ptr());
+    format_value(value, &mut val);
     cvar_set_quick(var, val.as_ptr());
 }
 
@@ -576,7 +561,7 @@ pub unsafe extern "C" fn Cvar_Set(var_name: *const c_char, value: *const c_char)
 pub unsafe extern "C" fn Cvar_SetValue(var_name: *const c_char, value: c_float) {
     let mut val = [0 as c_char; VAL_BUF];
 
-    format_value(value, val.as_mut_ptr());
+    format_value(value, &mut val);
     Cvar_Set(var_name, val.as_ptr());
 }
 
