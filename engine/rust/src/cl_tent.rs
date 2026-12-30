@@ -993,6 +993,28 @@ extern "C" fn spiral_flame(
     }
 }
 
+// Player gibs and fire wall impacts share Raven's 70 ms cutoff.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ImpactBudget"]
+extern "C" fn impact_budget(dt: f64) -> i32 {
+    if dt < 0.07 { 12 } else { 4 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_FlameImpact"]
+extern "C" fn flame_impact(
+    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, frames: i32, random: extern "C" fn() -> i32,
+) {
+    for (out, &centre) in ex.origin.iter_mut().zip(pos) {
+        *out = centre + (random() % 32 - 16) as f32;
+    }
+    // The original integer (rand() % 150) / 200 consumed a draw but
+    // never staggered the sprites.
+    random();
+    ex.start = now;
+    ex.end = now + frames as f64 * 0.05;
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_PlaceFlame"]
 extern "C" fn place_flame(

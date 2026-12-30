@@ -1035,6 +1035,9 @@ static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
 	return true;
 }
 
+extern int HWCL_ImpactBudget (double dt);
+extern void HWCL_FlameImpact (hwcl_explosion_t *ex, const vec3_t pos, double now,
+		int frames, int (*random_draw)(void));
 extern void HWCL_PlaceFlame (hwcl_explosion_t *ex, double now, int frames,
 		int step, int ground, const int rolls[3]);
 extern void HWCL_SpiralFlame (hwcl_explosion_t *ex, const vec3_t right, const vec3_t up,
@@ -1451,24 +1454,23 @@ static void HWCL_TEntEffect (int type)
 		R_AddDecal (pos, DECAL_BLOOD);
 #endif
 
-		i = (host_frametime < 0.07) ? 0 : 8;
-		for ( ; i < 12; i++)
+		for (i = HWCL_ImpactBudget (host_frametime); i > 0; --i)
 		{
 			static const int	models[3] = {
 				HWM_FLESH1, HWM_FLESH2, HWM_FLESH3
 			};
-		hwcl_explosion_t t = {0};
-		int rolls[13];
+			hwcl_explosion_t t = {0};
+			int rolls[13];
 
-		/* Every piece consumes its full launch sequence before the model
-		 * draw, including when the chosen model is unavailable. */
-		for (int j = 0; j < 13; ++j)
-			rolls[j] = rand();
-		VectorCopy (pos, t.origin);
-		HWCL_LaunchGib (&t, cl.time, angle, pitch, force, rolls, HWCL_TEntDirection);
-		t.frameFunc = HWCL_ChunkThink;
-		t.exflags = HWEX_ROTATE;
-		t.data = THINGTYPE_FLESH;
+			/* Every piece consumes its full launch sequence before the model
+			 * draw, including when the chosen model is unavailable. */
+			for (int j = 0; j < 13; ++j)
+				rolls[j] = rand();
+			VectorCopy (pos, t.origin);
+			HWCL_LaunchGib (&t, cl.time, angle, pitch, force, rolls, HWCL_TEntDirection);
+			t.frameFunc = HWCL_ChunkThink;
+			t.exflags = HWEX_ROTATE;
+			t.data = THINGTYPE_FLESH;
 			HWCL_PlaceExplosion (&t, models[rand() % 3]);
 		}
 
@@ -1657,18 +1659,12 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_FIREWALL_IMPACT:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		i = (host_frametime < 0.07) ? 0 : 8;
-		for ( ; i < 12; i++)
+		for (i = HWCL_ImpactBudget (host_frametime); i > 0; --i)
 		{
 			ex = HWCL_NewExplosion (HWM_FBOOM);
 			if (!ex)
 				break;
-			VectorCopy (pos, ex->origin);
-			ex->origin[0] += (rand() % 32) - 16;
-			ex->origin[1] += (rand() % 32) - 16;
-			ex->origin[2] += (rand() % 32) - 16;
-			ex->startTime = cl.time + ((rand() % 150) / 200);	/* integer: 0, as in the original */
-			ex->endTime = ex->startTime + ex->model->numframes * 0.05;
+			HWCL_FlameImpact (ex, pos, cl.time, ex->model->numframes, rand);
 		}
 		HWCL_TEntSound (HWS_FLAMEEND, pos);
 		return;

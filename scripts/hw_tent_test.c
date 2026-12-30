@@ -2166,15 +2166,29 @@ static void test_effects (void)
 			ex[2].startTime == cl.time + 0.0375 && ex[2].endTime == ex[2].startTime + 0.25,
 			"power flame rotates and advances 375/8 units per tick", -1);
 
-	for (r = 0; r < 2; ++r)
+	for (r = 0; r < 3; ++r)
 	{
+		int count = r == 2 ? 0 : r ? 4 : 12, next;
 		reset_world ();
+		models_missing = r == 2;
+		srand (937);
 		host_frametime = r ? 0.07 : 0.069;
 		begin (HWTE_FIREWALL_IMPACT);
 		put_coord3 (1, 2, 3);
 		run_exact (HWTE_FIREWALL_IMPACT, "fire wall impact");
-		expect (live_explosions () == (r ? 4 : 12) && ex[0].startTime == cl.time,
-				"impact budget changes at 70 ms without stagger", -1);
+		next = rand();
+		expect (live_explosions () == count, "impact budget changes at 70 ms", r);
+		srand (937);
+		for (n = 0; n < count; ++n)
+		{
+			for (int axis = 0; axis < 3; ++axis)
+				expect (ex[n].origin[axis] == axis + 1 + rand() % 32 - 16,
+					"fire wall impact jitter order", n);
+			(void)rand(); /* integer delay */
+			expect (ex[n].startTime == cl.time && ex[n].endTime == cl.time + .25,
+				"fire wall impacts never stagger", n);
+		}
+		expect (rand() == next, "only loaded fire impacts consume four draws", r);
 	}
 
 	/* 20. firewall_without_world: a fire wall between svc_serverdata and
