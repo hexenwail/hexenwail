@@ -149,15 +149,13 @@ struct Flight {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type TryStream = extern "C" fn(i32, i32, i32, &Vec3, &Vec3, Option<&Vec3>, &mut i32) -> i32;
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadCubeBeam"]
 extern "C" fn try_read_cube_beam(
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     lookup: extern "C" fn(i32, &mut Vec3) -> i32,
     play: extern "C" fn(i32, &mut Vec3) -> i32,
-    trail: extern "C" fn(&mut Vec3, &mut Vec3), stream: TryStream,
+    trail: extern "C" fn(&mut Vec3, &mut Vec3), entity_limit: i32,
+    draw: extern "C" fn() -> i32, resolve: EffectModel, submit: SubmitBeam,
 ) -> i32 {
     let cube_id = short();
     let target_id = short();
@@ -180,7 +178,10 @@ extern "C" fn try_read_cube_beam(
     let status = play(15, dest);
     if status != 0 { return status; }
     trail(dest, source);
-    stream(3, cube_id, 0, source, dest, None, &mut 0)
+    // A visible target still gets sound and trail for an invalid source.
+    // Let try_beam consume the skin draw even when lookup is forbidden.
+    let resolver = (0..entity_limit).contains(&cube_id).then_some(resolve);
+    try_beam(3, cube_id, 0, source, dest, None, &mut 0, draw, resolver, submit)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1866,10 +1867,10 @@ extern "C" fn try_read_spell_impact(
     kind: i32,
     short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
     now: f64, draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     emit: MotionEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
-    origin: extern "C" fn(i32, &mut Vec3) -> i32, stream: TryStream,
+    origin: extern "C" fn(i32, &mut Vec3) -> i32, submit: SubmitBeam,
 ) -> i32 {
     let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
     let caster = if kind == 55 {
@@ -1892,7 +1893,7 @@ extern "C" fn try_read_spell_impact(
         if origin(ent, &mut pos) != 0 {
             let status = sound(14, &mut pos);
             if status != 0 { return status; }
-            return stream(1, ent, 0, source, dest, None, &mut 0);
+            return try_beam(1, ent, 0, source, dest, None, &mut 0, draw, Some(resolve), submit);
         }
     }
     0

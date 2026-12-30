@@ -999,8 +999,9 @@ static void test_effects (void)
 		int next = rand ();
 		srand (42);
 		int created;
-		expect (!HWCL_TryStream (beams[i].profile, 5, beams[i].tag, start, end,
-			(beams[i].flags & 16) ? start : NULL, &created) && created &&
+		expect (!HWCL_TryBeam (beams[i].profile, 5, beams[i].tag, start, end,
+			(beams[i].flags & 16) ? start : NULL, &created, rand,
+			HWCL_TryEffectModel, HWCL_SubmitBeam) && created &&
 			stream_layers[0] == HWCL_TEntModel (primary[type - HWTE_STREAM_SUNSTAFF1]),
 			"generated stream primary model", type);
 		expect (last_stream_type == type && last_stream_tag == beams[i].tag &&
@@ -1021,8 +1022,8 @@ static void test_effects (void)
 		stream_calls = 0;
 		cancel_model = 3;
 		int created;
-		int status = HWCL_TryStream (power ? HWBEAM_POWER : HWBEAM_SUN, 5, 1,
-				vec3_origin, vec3_origin, NULL, &created);
+		int status = HWCL_TryBeam (power ? HWBEAM_POWER : HWBEAM_SUN, 5, 1,
+				vec3_origin, vec3_origin, NULL, &created, rand, HWCL_TryEffectModel, HWCL_SubmitBeam);
 		cancel_model = 0;
 		expect (!created && !stream_calls && status == 3,
 				"cancelled layer never publishes a beam", power);
