@@ -113,7 +113,7 @@ _Static_assert (HWCL_MAX_EXPLOSIONS == 128 && sizeof(unsigned int) == 4 &&
 
 _Static_assert (HWANIM_MISSILE == 1 && HWANIM_TELEPORT == 2, "cl_tent.rs flash kinds");
 
-static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
+extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* One per slot, handed to the renderer by pointer.  The invariant that
  * keeps this safe: an entity is written ONLY by HWCL_UpdateTempEntities,
  * at the moment it is linked, and each slot is visited once per frame.
@@ -126,15 +126,14 @@ static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 static entity_t		hwcl_explosion_ents[HWCL_MAX_EXPLOSIONS];
 /* Bumped by every allocation of the slot, so the update can tell that a
  * think function reused the very slot it is running in. */
-static unsigned int	hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
-extern hwcl_explosion_t *HWCL_AllocExplosionSlot (hwcl_explosion_t (*pool)[HWCL_MAX_EXPLOSIONS],
-		unsigned int (*generations)[HWCL_MAX_EXPLOSIONS], qmodel_t *model, double now);
+extern unsigned int hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
+extern hwcl_explosion_t *HWCL_AllocExplosionSlot (qmodel_t *model, double now);
 _Static_assert (HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 && HWEX_STILL_FRAME == 4,
 		"cl_tent.rs explosion motion flags");
 extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt, int (*empty)(vec3_t));
 
 /* Running totals, read by the developer trace and by hw_tent_test.c. */
-static int	hwcl_tent_allocs;
+extern int hwcl_tent_allocs;
 static int	hwcl_tent_streams;
 static int	hwcl_tent_linked;
 
@@ -220,7 +219,6 @@ _Static_assert (pt_grav == 1 && pt_explode == 5 && pt_darken == 25 && sizeof(pty
  * handles go too; HWCL_LoadSounds takes them again. */
 static void HWCL_ClearTempEntities (void)
 {
-	memset (hwcl_explosions, 0, sizeof(hwcl_explosions));
 	memset (hwcl_explosion_ents, 0, sizeof(hwcl_explosion_ents));
 	HWCL_ClearTEntMapState ();
 }
@@ -228,8 +226,7 @@ static void HWCL_ClearTempEntities (void)
 /* Only the simulation slot is recycled. Its linked entity stays live. */
 hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
 {
-	hwcl_tent_allocs++;
-	return HWCL_AllocExplosionSlot (&hwcl_explosions, &hwcl_explosion_gen, model, cl.time);
+	return HWCL_AllocExplosionSlot (model, cl.time);
 }
 
 typedef void (*hwcl_explosion_update_fn)(hwcl_explosion_t *);

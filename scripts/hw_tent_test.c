@@ -1205,6 +1205,16 @@ static void test_effects (void)
 	}
 	expect (live_explosions () == HWCL_MAX_EXPLOSIONS,
 			"overflow reuses, never grows", -1);
+	{
+		unsigned int generation = hwcl_explosion_gen[0];
+		int total = hwcl_tent_allocs;
+		HWCL_ClearTempEntities ();
+		expect (!live_explosions () && hwcl_tent_allocs == total,
+				"map clear frees effects without resetting allocation totals", -1);
+		expect (HWCL_AllocExplosion (&worldmodel) == hwcl_explosions &&
+				hwcl_explosion_gen[0] == generation + 1 && hwcl_tent_allocs == total + 1,
+				"first post-clear allocation advances the prior slot generation", -1);
+	}
 
 	for (int ice = 0; ice <= 1; ++ice)
 	for (int bytes = 0; bytes < 7; ++bytes)

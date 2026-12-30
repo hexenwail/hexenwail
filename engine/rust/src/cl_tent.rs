@@ -2294,8 +2294,8 @@ fn place_flame(
 #[cfg(feature = "cl_hw_serverdata")]
 const EXPLOSION_COUNT: usize = 128;
 
-// C owns the simulation pool. Linked renderer entities live separately and
-// must survive even when an update recycles an already linked slot.
+// C links separate renderer entities so an already linked entity survives
+// when a child recycles its simulation slot during the same frame.
 #[cfg(feature = "cl_hw_serverdata")]
 #[repr(C)]
 #[derive(Default)]
@@ -2309,11 +2309,31 @@ struct ExplosionRecord {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "hwcl_explosions"]
+// SAFETY: zero motion and bookkeeping, null model and absent update are a free slot.
+static mut EXPLOSIONS: [ExplosionRecord; EXPLOSION_COUNT] = unsafe { core::mem::zeroed() };
+
+// Generations and the developer trace total persist across map changes.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "hwcl_explosion_gen"]
+static mut EXPLOSION_GEN: [u32; EXPLOSION_COUNT] = [0; EXPLOSION_COUNT];
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "hwcl_tent_allocs"]
+static mut TENT_ALLOCS: i32 = 0;
+
+/// # Safety
+/// Allocate on the client thread with no outstanding pool borrows. The
+/// caller must finish publishing before another allocation can reuse it.
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_AllocExplosionSlot"]
-extern "C" fn alloc_explosion_slot(
-    pool: &mut [ExplosionRecord; EXPLOSION_COUNT], generations: &mut [u32; EXPLOSION_COUNT],
-    model: *mut u8, now: f64,
-) -> *mut ExplosionRecord {
+unsafe extern "C" fn alloc_explosion_slot(model: *mut u8, now: f64) -> *mut ExplosionRecord {
+    // SAFETY: the client owns these disjoint arrays and counter exclusively
+    // through selection and reset. No callbacks run during this operation.
+    let (pool, generations) = unsafe {
+        TENT_ALLOCS = TENT_ALLOCS.wrapping_add(1);
+        (&mut *(&raw mut EXPLOSIONS), &mut *(&raw mut EXPLOSION_GEN))
+    };
     let mut chosen = 0;
     let mut oldest = now;
     for (i, slot) in pool.iter().enumerate() {
@@ -2532,8 +2552,10 @@ mod hw_models {
     /// Clear on the client thread before the next map reuses model handles.
     #[export_name = "HWCL_ClearTEntMapState"]
     unsafe extern "C" fn clear() {
-        // SAFETY: No model lookup or sound load is active during a map clear.
+        // SAFETY: no effect update or load is active. Reset simulation records
+        // in place to the same free representation used at startup.
         unsafe {
+            ptr::write_bytes(&raw mut super::EXPLOSIONS, 0, 1);
             CACHE = [None; PATHS.len()];
             super::HW_SOUNDS = [ptr::null_mut(); super::HW_SOUND_COUNT];
         }

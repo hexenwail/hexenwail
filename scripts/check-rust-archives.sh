@@ -211,6 +211,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryPrecacheTEntSounds \
                        HWCL_TryBeam \
                        HWCL_ClearTEntMapState HWCL_AllocExplosionSlot HWCL_StepExplosion \
+                       hwcl_explosions hwcl_explosion_gen hwcl_tent_allocs \
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
                        HWCL_TryGrenadeSound HWCL_TryGrenadePieces \
