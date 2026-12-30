@@ -121,6 +121,10 @@ fn packet_origin(
 }
 
 // Even local flashes originate at the active network pose, never prediction.
+/// # Safety
+/// Own the selected MSG reader and error flag on the client thread as for
+/// `MSG_ReadChar`. Keep the 32 players and 768 packet entities initialized
+/// and unchanged until the origin is copied, before any renderer callback.
 #[cfg(feature = "cl_entities")]
 pub(crate) unsafe fn read_muzzle_flash(
     players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES],

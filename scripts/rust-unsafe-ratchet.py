@@ -61,17 +61,54 @@ def scope(node):
     return tuple(names)
 
 
-def surface(root, compare):
+def exports_symbol(node):
+    # Inspect identifiers, not feature names or strings in doc attributes.
+    if node.type == 'identifier':
+        return node.text in (b'no_mangle', b'export_name')
+    return any(exports_symbol(c) for c in node.named_children
+               if c.type in ('attribute', 'token_tree', 'identifier'))
+
+
+def missing_contract(node):
+    """Check caller-facing unsafe functions, including private C exports."""
+    exposed = any(c.type == 'visibility_modifier' for c in node.named_children)
+    # Attributes and comments are siblings. Walk backwards so a heading
+    # only counts if it has a body before the next section or item.
+    body = False
+    prev = node.prev_named_sibling
+    while prev and prev.type in ('attribute_item', 'line_comment', 'block_comment'):
+        if prev.type == 'attribute_item':
+            # Include cfg_attr and unsafe(...) before target selection.
+            if not exposed:
+                exposed = exports_symbol(prev)
+        elif prev.child_by_field_name('outer'):
+            doc = prev.child_by_field_name('doc')
+            if doc:
+                for line in reversed(doc.text.splitlines()):
+                    line = line.strip().lstrip(b'*').strip()
+                    if line == b'# Safety' and body:
+                        return False
+                    if line:
+                        body = not line.startswith(b'#')
+        prev = prev.prev_named_sibling
+    return exposed
+
+
+def surface(root, compare, *, path=None):
+    missing = []
     counts, regions = Counter(), Counter()
     for kind, node, test in inventory.unsafe_items(root):
         if test:
             continue
         counts[kind] += 1
+        if path is not None and kind == 'unsafe_fn' and missing_contract(node):
+            name = node.child_by_field_name('name').text.decode()
+            missing.append(f'{path}:{node.start_point.row + 1}: unsafe API {name} requires a nonempty /// # Safety section')
         if compare:
             # Include nested blocks in the function's token stream: moving
             # an operation into or out of a wrapper now needs review too.
             regions[kind, scope(node), tuple(tokens(node))] += 1
-    return counts, regions
+    return counts, regions, missing
 
 
 def explicit_operations(root):
@@ -113,6 +150,7 @@ def check(base):
     required = set()
     boundaries = set()
     unguarded = ROOTS.copy()
+    missing = []
     for path in sorted(tracked | changed):
         role = inventory.role(path)
         if role in ('replay', 'test', 'example'):
@@ -122,7 +160,8 @@ def check(base):
         root = inventory.source_tree(path, role, data)
         if path in ROOTS and explicit_operations(root):
             unguarded.remove(path)
-        new, regions = surface(root, path in changed)
+        new, regions, errors = surface(root, path in changed, path=path)
+        missing.extend(errors)
         if new:
             boundaries.add(path)
         after[group].update(new)
@@ -130,7 +169,7 @@ def check(base):
             before[group].update(new)
             continue
         old_data = git('show', f'{base}:{path}') if path in original else b''
-        old, prior = surface(inventory.source_tree(path, role, old_data), True)
+        old, prior, _ = surface(inventory.source_tree(path, role, old_data), True)
         before[group].update(old)
         additions = regions - prior
         if not additions:
@@ -144,6 +183,8 @@ def check(base):
     print('subsystem', *inventory.KINDS, sep='\t')
     for group in sorted(after):
         print(group, *(f'{before[group][k]}->{after[group][k]}' for k in inventory.KINDS), sep='\t')
+    for error in missing:
+        print(error)
     for path in sorted(unguarded):
         print(f'{path}: require crate-level #![forbid(unsafe_op_in_unsafe_fn)]')
     # Cover unchanged modules too. A deleted review must not erase a live
@@ -158,7 +199,7 @@ def check(base):
         print(f'{path}: unsafe outside reviewed surface; add or update {REVIEWS} with #issue: invariant')
     for path in sorted(fresh - required):
         print(f'{path}: unused unsafe review in {REVIEWS}')
-    return not unguarded and not stale and required == fresh
+    return not missing and not unguarded and not stale and required == fresh
 
 
 if __name__ == '__main__':

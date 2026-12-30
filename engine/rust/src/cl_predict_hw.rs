@@ -721,6 +721,11 @@ mod ffi {
     #[cfg(feature = "cl_entities_hw")]
     type TraceLine = core::mem::MaybeUninit<[core::ffi::c_char; 1024]>;
 
+    /// # Safety
+    /// On the client thread, `predictor` must point to one aligned, initialized
+    /// predictor readable until formatting ends. The protected console may
+    /// reenter the client; it must consume the stack string synchronously and
+    /// return any error without jumping across Rust.
     #[cfg(feature = "cl_entities_hw")]
     pub(crate) unsafe fn trace_ack(
         predictor: *const Predictor, now: f64, ack: c_int, outgoing: c_int,
@@ -786,6 +791,11 @@ mod ffi {
         unsafe { crate::cl_parse_h2::Host_TryPacketPrint(out) }
     }
 
+    /// # Safety
+    /// On the client thread, supply the connection's initialized predictor
+    /// and result as separate exclusive records, disjoint from all 32 immutable
+    /// player slots and the live signon, world and renderer bindings. Run
+    /// PlayerMove only after this call returns, using the same predictor for replay.
     #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredStartFrame(
@@ -794,6 +804,8 @@ mod ffi {
     ) -> FramePlan {
         // Use the raw server view, never the presentation camera fallback.
         // Even with replay disabled, a visible single step remains valid.
+        // SAFETY: prediction_target checks the active local slot against the
+        // live player table. We test the renderer pointer without retaining it.
         let target = unsafe { crate::cl_entities_hw::prediction_target(players, view, local) };
         start_frame(p, !target.is_null(), enabled != 0, result)
     }

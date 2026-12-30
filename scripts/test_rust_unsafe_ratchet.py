@@ -61,6 +61,36 @@ class RatchetTest(unittest.TestCase):
             self.put(root, '#![forbid( unsafe_op_in_unsafe_fn )]')
         self.check(True)
 
+    def test_contract_removal_and_empty_sections_fail_without_token_changes(self):
+        api = 'pub(crate) ' + EXPLICIT
+        self.put(REVIEWS, f'{MODULE}\t#2111: pointer readable for one byte\n')
+        self.baseline('/// # Safety\n/// The caller supplies a readable byte.\n' + api)
+        self.check(True)
+        for prefix in ('', '// # Safety\n// Not rustdoc.\n',
+                       '/// # Safety\n/// # Examples\n/// Example.\n',
+                       '/// # Safety\n/// Valid byte.\nfn other() {}\n'):
+            with self.subTest(prefix=prefix):
+                self.put(MODULE, prefix + api)
+                self.assertIn('unsafe API load requires', self.check(False))
+
+    def test_private_target_exports_need_contracts_even_with_review(self):
+        self.baseline('')
+        self.put(REVIEWS, f'{MODULE}\t#2111: caller supplies a readable byte\n')
+        for attr in ('#[no_mangle]', '#[export_name = "read_byte"]',
+                     '#[cfg_attr(windows, unsafe(no_mangle))]'):
+            with self.subTest(attr=attr):
+                source = '#[cfg(windows)]\n' + attr + '\n' + EXPLICIT
+                self.put(MODULE, source)
+                self.assertIn('unsafe API load requires', self.check(False))
+                self.put(MODULE, '/// # Safety\n/// Supply a readable byte.\n' + source)
+                self.check(True)
+
+    def test_private_helpers_and_test_exports_are_not_production_apis(self):
+        self.put(REVIEWS, f'{MODULE}\t#2111: pointer readable for one byte\n')
+        self.baseline('#[cfg(feature = "no_mangle")]\n' + EXPLICIT +
+                      '\n#[cfg(test)] #[no_mangle] pub unsafe fn test_only() {}')
+        self.check(True)
+
     def test_unchanged_boundary_cannot_lose_review(self):
         self.put(REVIEWS, f'{MODULE}\t#2111: pointer readable for one byte\n')
         self.baseline(EXPLICIT)

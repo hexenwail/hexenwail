@@ -59,13 +59,15 @@ mod hw {
     use super::{push_pose, Clock};
     type Vec3 = [f32; 3];
 
-    // C supplies disjoint initialized client fields for each call. No
-    // pointer is retained and no engine callback runs during these borrows.
+    /// # Safety
+    /// On the client thread, own the selected MSG reader as for `MSG_ReadChar`
+    /// at the server-time payload. Supply one initialized, exclusive clock
+    /// disjoint from the packet and reader state for the call.
     #[cfg(feature = "cl_parse_h2")]
     #[no_mangle]
     unsafe extern "C" fn HWCL_ReadServerTime(clock: &mut Clock, now: f64) {
-        // The packet thread owns MSG. Preserve the original zero sample
-        // on a short float; the caller checks the sticky packet error.
+        // SAFETY: The exclusive reader bounds the float without callbacks;
+        // on truncation it returns zero and leaves the sticky error for C.
         let server_time = unsafe { crate::msg_io::MSG_ReadFloat() };
         // Siege resync changes only the offset, never the entity timebase.
         clock.server_time_offset = f64::from(server_time) - now;

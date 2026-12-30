@@ -1051,6 +1051,13 @@ type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
 
 // Return -1 without touching MSG for an unknown HW service. Otherwise
 // return the protected callback's status for propagation back in C.
+/// # Safety
+/// On the client thread, own the selected MSG reader and string scratch
+/// at the service payload. Keep all 29 particle mappings immutable through
+/// dispatch. Supply the service's live view, UI and string tables, scoreboard
+/// with terminated names if allocated, precaches and renderer static pool.
+/// Checked host calls must consume text and vectors synchronously, preserve
+/// the installed pools and return errors rather than jump across Rust.
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_TryPresentation"]
 unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap) -> i32 {
@@ -1577,7 +1584,10 @@ unsafe fn entity(n: i32) -> *mut u8 {
     unsafe { F.entities.add(n as usize * F.stride) }
 }
 
-// The caller has already restricted the server view to a local player.
+/// # Safety
+/// On the client thread, pass the active local player's one-based server
+/// view (1..=32) with signon, world and renderer entity bindings installed.
+/// Use a non-null result only while that map and entity slot remain live.
 pub(crate) unsafe fn prediction_entity(view: i32) -> *mut u8 {
     // SAFETY: The local player index is bounded and renderer bindings are installed.
     unsafe {
@@ -1589,6 +1599,12 @@ pub(crate) unsafe fn prediction_entity(view: i32) -> *mut u8 {
     }
 }
 
+/// # Safety
+/// After PlayerMove returns, `ent` must still be the exclusive, non-null
+/// renderer entity from `HWCL_PrepareSingle` on this map. The client thread
+/// owns the message clock and motion fields. Keep the completed step state
+/// read-only and the initialized result exclusive, separate from each other
+/// and from those client and entity fields for the call.
 #[cfg(feature = "cl_predict_hw")]
 #[export_name = "HWCL_CommitSingle"]
 unsafe extern "C" fn commit_single(
@@ -1602,6 +1618,10 @@ unsafe extern "C" fn commit_single(
     }
 }
 
+/// # Safety
+/// Run on the client thread with the camera installed and exclusive access
+/// to the renderer player slots and client motion fields. Keep one initialized
+/// prediction readable and disjoint from these outputs throughout publication.
 #[cfg(all(feature = "cl_predict_hw", feature = "cl_entities_hw"))]
 #[export_name = "HWCL_PublishFrame"]
 unsafe extern "C" fn publish_frame(local: i32, result: &crate::cl_predict_hw::Prediction) {
@@ -1634,6 +1654,12 @@ unsafe fn publish_prediction(ent: *mut u8, result: &crate::cl_predict_hw::Predic
 
 // Apply the authoritative camera before prediction. A world camera only
 // changes the view entity; it has no player stance, velocity or weapon.
+/// # Safety
+/// On the client thread, keep all 32 player records immutable and separate
+/// from the writable view, velocity and stats. Pass the zero-based local
+/// number from serverdata. For a player camera, `weapon` must be one exclusive,
+/// initialized view entity in the installed renderer layout, with the model
+/// precache and any selected model live throughout the call.
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_ApplyCamera"]
 unsafe extern "C" fn apply_camera(
@@ -1779,6 +1805,13 @@ use crate::cl_packed_hw::{Missile, Raven, CAPACITY as PACKED};
 
 // Draw ravens first, but keep the missile-first tracking indices even
 // across missing models. Only initialized slots are handed back to C.
+/// # Safety
+/// On the client thread, supply two initialized 32-slot pools with counts
+/// in 0..=32, raven model indices in 0..=1, two model pointers per pool and
+/// three spin floats. Keep these inputs immutable and separate from both
+/// exclusive outputs: 64 entry bytes and `min(available, raven_count +
+/// missile_count)` aligned renderer entities. `available` must be nonnegative.
+/// Only use the returned prefix; keep its models and colormap live through draw.
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_ProjectFlyers"]
 unsafe extern "C" fn project_flyers(
@@ -3152,6 +3185,12 @@ struct EntityCursor {
 
 // Yield before renderer and console callbacks. C owns the packet tables
 // throughout the pass and consumes each selected record before resuming.
+/// # Safety
+/// On the client thread, supply 32 initialized players, 768 packet entities
+/// and the corresponding live renderer baselines. Keep the exclusive cursor
+/// and seen mask separate from each other and those tables. Start with a zeroed
+/// cursor; keep the tables stable through any callbacks that precede use of
+/// a returned non-null `state`, which points into one of them.
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_NextEntity"]
 unsafe extern "C" fn next_entity(
@@ -3187,6 +3226,15 @@ unsafe extern "C" fn next_entity(
 
 // Dynamic poses belong to the interpolation and prediction paths. Do not
 // replace the baseline origin or angles with the incoming packet sample.
+/// # Safety
+/// On the client thread, supply one exclusive, initialized renderer entity
+/// and a separate writable reset integer. `packet` is null for retirement or
+/// points to one readable packet state. A non-null `player` is the disjoint,
+/// writable presentation for `slot` in 0..32. Keep these records live across
+/// checked unlink, translation and link calls. Supply the current world and
+/// model bindings, a null or `maxclients`-sized scoreboard and disjoint software
+/// palette tables when used. Callbacks must return without jumping over Rust
+/// or invalidating the selected model. Consume `reset_out` only on success.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
 #[export_name = "HWCL_TryProjectPacket"]
 unsafe extern "C" fn try_project_packet(
@@ -3209,7 +3257,9 @@ unsafe extern "C" fn try_project_packet(
     // SAFETY: the packet and optional player are live through selection;
     // only the model pointer survives the synchronous unlink.
     let model = unsafe { render_model((*packet).model, player.as_ref()) };
+    // SAFETY: The current renderer layout places an initialized model field here.
     let model_changed = unsafe { field!(ent, model, Model) != model };
+    // SAFETY: Unlink the live old pose before replacing it; no borrow spans the call.
     if model_changed { checked!(unsafe { Host_TryRemoveEfrags(ent) }); }
 
     // SAFETY: The packet survived unlink; the entity fields and reset output are disjoint.
