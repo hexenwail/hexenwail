@@ -2110,22 +2110,6 @@ static void test_effects (void)
 				"chain shock at each accepted destination", n);
 	}
 
-	reset_world ();
-	HWCL_TEntModel (HWM_STLGHTNG);
-	stream_calls = 0;
-	models_missing = true;
-	begin (HWTE_CHAINLIGHTNING);
-	put_short (5);
-	put_coord3 (1, 2, 3);
-	put_coord3 (4, 5, 6);
-	put_coord3 (0, 0, 0);
-	srand (42);
-	int next_skin = rand ();
-	srand (42);
-	run_exact (HWTE_CHAINLIGHTNING, "chain without a shock model");
-	expect (stream_calls == 1 && !live_explosions () && rand () == next_skin,
-			"missing shock skips skin draw but keeps the bolt", -1);
-
 	/* A failed visual pass must not suppress the final impact sound. */
 	static const struct { int type; const char *sample; } blast_sounds[] = {
 		{HWTE_METEORHIT, "weapons/explode.wav"}, {HWTE_AXE_EXPLODE, "weapons/explode.wav"},
@@ -3605,36 +3589,34 @@ static void test_effects (void)
 		int type = zap ? HWTE_CHAINLIGHTNING : HWTE_SWORD_EXPLOSION;
 		reset_world ();
 		cl.time = 42.125;
+		stream_calls = 0;
+		entities_present = false; /* Isolate the sword shock from its caster bolts. */
+		if (zap) HWCL_TEntModel (HWM_STLGHTNG);
 		models_missing = missing;
+		if (zap)
+		{
+			begin (type);
+			put_short (5);
+			put_coord3 (1, 2, 3);
+			put_coord3 (4, 5, 6);
+			put_coord3 (0, 0, 0);
+		}
+		else
+			put_fixed (type, hwte_fixed_size[type], 5);
 		srand (42);
 		if (zap && !missing) (void)rand ();
 		int next = rand ();
 		srand (42);
-		int status = HWCL_TrySpellLayers (type, vec3_origin, cl.time, rand, HWCL_TryEffectModel, HWCL_EmitSpellLayer);
-		expect (!status && live_explosions () == !missing && rand () == next,
+		run_exact (type, "spell shock with and without its model");
+		expect (stream_calls == zap && live_explosions () == !missing && rand () == next,
 			"only a loaded chain shock draws a skin", type);
 		if (!missing)
 			expect (hwcl_explosions[0].model == HWCL_TEntModel (HWM_VORPSHOK) &&
+				hwcl_explosions[0].origin[2] == (zap ? 6 : 3) &&
 				hwcl_explosions[0].startTime == cl.time &&
 				hwcl_explosions[0].endTime == cl.time + (zap ? .3 : 1.0) &&
 				hwcl_explosions[0].animation == (zap ? HWANIM_ZAP : HWANIM_SWORD),
 				"shared shock model uses spell-specific animation and deadline", type);
-	}
-
-	for (int overlay = 0; overlay <= 1; ++overlay)
-	{
-		reset_world ();
-		if (overlay)
-			HWCL_TEntModel (HWM_BLAST);
-		cancel_model = 3;
-		int status = HWCL_TrySpellLayers (HWTE_SUNSTAFF_POWER, vec3_origin, cl.time, rand,
-				HWCL_TryEffectModel, HWCL_EmitSpellLayer);
-		cancel_model = 0;
-		expect (status == 3 && live_explosions () == overlay,
-				"cancelled spell keeps only previously emitted layers", overlay);
-		if (!overlay)
-			expect (HWCL_TEntModel (HWM_STSUNSF3) != NULL,
-					"cancelled primary leaves overlay cache untouched", overlay);
 	}
 
 	for (int stage = 0; stage < 4; ++stage)
@@ -3656,6 +3638,9 @@ static void test_effects (void)
 				"cancelled layer or sound stops before sun beam", stage);
 		cancel_model = 0;
 		cancel_sample = NULL;
+		if (stage == 0)
+			expect (HWCL_TEntModel (HWM_STSUNSF3) != NULL,
+					"cancelled primary leaves overlay cache untouched", stage);
 	}
 
 	/* The sunstaff beam needs an entity; neither impact layer does. */
