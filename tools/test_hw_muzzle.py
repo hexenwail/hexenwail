@@ -1561,6 +1561,7 @@ static struct { int demoseeking, demoplayback; } cls;
 static struct {
 	double time, mtime[2];
 	qmodel_t *worldmodel;
+	qmodel_t *model_precache[5];
 	int viewentity, maxclients, intermission, num_entities;
 	struct { float health; } v;
 	entity_t viewent;
@@ -1613,15 +1614,13 @@ extern void MSG_BeginReading (void);
 enum { pt_grav = 2 };
 static qmodel_t ball_model = {"models/ball.mdl", 1}, star_model = {"models/newmmis.mdl", 1},
 	raven_model = {"models/ravproj.mdl", 1}, ravenshot_model = {"models/vindsht1.mdl", 1};
-static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
-{
-	qmodel_t *all[4] = {&ball_model, &star_model, &raven_model, &ravenshot_model};
-	int i;
-	for (i = 0; i < 4; i++)
-		if (!strcmp (all[i]->name, name))
-			return all[i];
-	return NULL;
-}
+#define MAX_QPATH 64
+static const char hwcl_model_names[2048][MAX_QPATH] = {
+	"", "models/ball.mdl", "models/newmmis.mdl", "models/ravproj.mdl", "models/vindsht1.mdl"
+};
+static int hwcl_model_count = 5;
+static qboolean hwcl_packed_models_dirty = true;
+extern void HWCL_IndexPackedModels (const char names[][MAX_QPATH], int count, int slots[4]);
 static int particles;
 static vec3_t particle_at;
 static void R_RunParticleEffect4 (vec3_t org, float radius, int color, int effect, int count)
@@ -2216,6 +2215,10 @@ static void PReset (qmodel_t *gun)
 	realtime += 1;
 	cl.time += 1;
 	cl.worldmodel = &world_model;
+	cl.model_precache[1] = &ball_model;
+	cl.model_precache[2] = &star_model;
+	cl.model_precache[3] = &raven_model;
+	cl.model_precache[4] = &ravenshot_model;
 	memset (r_refdef.vieworg, 0, sizeof(vec3_t));
 	memset (r_refdef.viewangles, 0, sizeof(vec3_t));
 	gun_tip[0] = 8; gun_tip[1] = -4; gun_tip[2] = -6;
@@ -2992,7 +2995,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
         if fn == "MZ_Judge_Shot":
             body = body.replace("MZ_Judge_Shot (", "MZ_Judge_Shot_Real (", 1)
         out += body + "\n"
-    for fn in ("HWCL_PackedMuzzle", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity", "HWCL_ClearEntity"):
+    for fn in ("HWCL_PackedModels", "HWCL_PackedMuzzle", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity", "HWCL_ClearEntity"):
         out += function_body(hw, fn) + "\n"
     return out
 

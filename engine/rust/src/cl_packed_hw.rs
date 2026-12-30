@@ -5,6 +5,25 @@
 
 pub(crate) const CAPACITY: usize = 32;
 
+// MAX_MODELS x MAX_QPATH. Slot zero is reserved; duplicate paths use
+// the first precache entry even if its model has not loaded yet.
+#[export_name = "HWCL_IndexPackedModels"]
+extern "C" fn index_models(names: &[[u8; 64]; 2048], count: i32, slots: &mut [i32; 4]) {
+    const PATHS: [&[u8]; 4] = [
+        b"models/ravproj.mdl", b"models/vindsht1.mdl",
+        b"models/ball.mdl", b"models/newmmis.mdl",
+    ];
+    *slots = [0; 4];
+    for (index, name) in names[..count as usize].iter().enumerate().skip(1) {
+        for (slot, path) in slots.iter_mut().zip(PATHS) {
+            if *slot == 0 && name[path.len()] == 0 && name[..path.len()].eq_ignore_ascii_case(path) {
+                *slot = index as i32;
+                break;
+            }
+        }
+    }
+}
+
 #[repr(C)]
 pub(crate) struct Raven {
     pub(crate) origin: [f32; 3],
