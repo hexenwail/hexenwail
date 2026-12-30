@@ -34,6 +34,92 @@ const NAMES: [&core::ffi::CStr; 7] = [
     c"hknight/hit.wav",
 ];
 
+#[cfg(feature = "cl_hw_serverdata")]
+mod hw_models {
+    use super::{ptr, Text};
+    type Model = *mut u8;
+    extern "C" {
+        fn Host_TryLoadModel(name: Text, out: *mut Model) -> i32;
+    }
+
+    // HWM_GEN_EXPL through HWM_STCLRBM, in the effect reader's enum order.
+    const PATHS: [&core::ffi::CStr; 87] = [
+        c"models/gen_expl.spr", c"models/sm_expld.spr", c"models/bg_expld.spr",
+        c"models/fl_expld.spr",
+        c"models/arrowhit.mdl", c"models/whtsmk1.spr", c"models/redsmk1.spr",
+        c"models/splnter1.mdl", c"models/splnter2.mdl", c"models/splnter3.mdl",
+        c"models/splnter4.mdl",
+        c"models/shard1.mdl", c"models/shard2.mdl", c"models/shard3.mdl",
+        c"models/shard4.mdl", c"models/shard5.mdl",
+        c"models/metlchk1.mdl", c"models/metlchk2.mdl", c"models/metlchk3.mdl",
+        c"models/metlchk4.mdl",
+        c"models/flesh1.mdl", c"models/flesh2.mdl", c"models/flesh3.mdl",
+        c"models/schunk1.mdl", c"models/schunk2.mdl", c"models/schunk3.mdl",
+        c"models/schunk4.mdl",
+        c"models/clshard1.mdl", c"models/clshard2.mdl", c"models/clshard3.mdl",
+        c"models/clshard4.mdl",
+        c"models/leafchk1.mdl", c"models/leafchk2.mdl", c"models/leafchk3.mdl",
+        c"models/hay1.mdl", c"models/hay2.mdl", c"models/hay3.mdl",
+        c"models/clthchk1.mdl", c"models/clthchk2.mdl", c"models/clthchk3.mdl",
+        c"models/shard.mdl", c"models/tempmetr.mdl", c"models/sucwp2p.mdl",
+        c"models/sflesh1.mdl", c"models/sflesh2.mdl", c"models/sflesh3.mdl",
+        c"models/ghost.spr", c"models/boneshrd.mdl", c"models/icehit.spr",
+        c"models/handfx.mdl",
+        c"models/teleport.mdl", c"models/telesmk2.spr", c"models/vorpshok.mdl",
+        c"models/spark.spr", c"models/xpspblue.spr",
+        c"models/spark0.spr", c"models/blast.mdl", c"models/stsunsf1.mdl",
+        c"models/stsunsf2.mdl", c"models/stsunsf3.mdl",
+        c"models/stsunsf4.mdl", c"models/xplod29.spr", c"models/fcircle.spr",
+        c"models/bspark.spr", c"models/sm_blue.spr",
+        c"models/null.spr", c"models/axplsn_1.spr", c"models/axplsn_2.spr",
+        c"models/axplsn_5.spr",
+        c"models/firewal1.spr", c"models/firewal4.spr", c"models/firewal5.spr",
+        c"models/flamestr.spr", c"models/fboom.spr",
+        c"models/sucwp1p.mdl", c"models/axblade.mdl", c"models/axtail.mdl",
+        c"models/drgnball.mdl", c"models/ring.mdl",
+        c"models/vorpshot.mdl", c"models/iceshot1.mdl", c"models/iceshot2.mdl",
+        c"models/lball.mdl", c"models/muzzle1.spr",
+        c"models/stice.mdl", c"models/stlghtng.mdl", c"models/stclrbm.mdl",
+    ];
+
+    // None is untried; Some(null) suppresses repeated searches and warnings.
+    static mut CACHE: [Option<Model>; PATHS.len()] = [None; PATHS.len()];
+
+    /// # Safety
+    /// Clear on the client thread before the next map reuses model handles.
+    #[export_name = "HWCL_ClearTEntModels"]
+    unsafe extern "C" fn clear() {
+        // SAFETY: No effect lookup holds a borrow into the cache.
+        unsafe { CACHE = [None; PATHS.len()] };
+    }
+
+    /// # Safety
+    /// The client thread supplies disjoint, null-initialized outputs. The
+    /// mixer-independent model loader writes synchronously or returns an exit.
+    #[export_name = "HWCL_TryTEntModel"]
+    unsafe extern "C" fn lookup(id: i32, out: *mut Model, missing: *mut Text) -> i32 {
+        let i = id as usize;
+        let Some(path) = PATHS.get(i) else { return 0 };
+        // SAFETY: PATHS and CACHE have identical bounds. Copy the entry
+        // before calling the host, which can itself run loading callbacks.
+        if let Some(model) = unsafe { CACHE[i] } {
+            unsafe { *out = model };
+            return 0;
+        }
+        // SAFETY: Mark attempted before dispatch to prevent recursive loads.
+        // The static path and caller's output survive the checked callback.
+        unsafe { CACHE[i] = Some(ptr::null_mut()) };
+        let status = unsafe { Host_TryLoadModel(path.as_ptr(), out) };
+        if status != 0 { return status; }
+        // SAFETY: Publish only after a normal return. Report a miss once.
+        unsafe {
+            CACHE[i] = Some(*out);
+            if (*out).is_null() { *missing = path.as_ptr(); }
+        }
+        0
+    }
+}
+
 extern "C" {
     fn Host_TryPrecacheSound(name: Text, out: *mut Sound) -> i32;
     fn Host_TrySound(ent: i32, channel: i32, sound: Sound, org: *mut f32,

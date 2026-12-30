@@ -164,9 +164,11 @@ void R_RunParticleEffect (vec3_t o, vec3_t d, int c, int n)
 static void R_BlobExplosion (vec3_t o) { record ('b', o); }
 
 static int verbose;
+static int model_warnings;
 static void Con_DPrintf (const char *fmt, ...)
 {
 	va_list ap;
+	if (strstr (fmt, "temp entity model")) model_warnings++;
 	if (!verbose)
 		return;
 	va_start (ap, fmt);
@@ -286,6 +288,13 @@ static qmodel_t *Mod_ForName (const char *name, qboolean crash)
 	mod_pool[mod_pool_used].numframes = 5;
 	return &mod_pool[mod_pool_used++];
 }
+static int cancel_model;
+int Host_TryLoadModel (const char *name, qmodel_t **out)
+{
+	if (cancel_model) return cancel_model;
+	*out = Mod_ForName (name, false);
+	return 0;
+}
 
 /* The engine's Mod_PointInLeaf Sys_Errors on a NULL model, so any call
  * with one is a crash in the client; counted, and asserted zero. */
@@ -317,8 +326,8 @@ int Host_TryPrecacheSound (const char *name, sfx_t **out)
 		*out = NULL;
 	return 0;
 }
-static int cancel_sound, sound_status, sound_channel;
-static void Host_Propagate (int status) { sound_status = status; }
+static int cancel_sound, host_status, sound_channel;
+static void Host_Propagate (int status) { host_status = status; }
 int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 {
 	record (!ch && v == 1 && a == 1 ? 'a' : '!', o);
@@ -542,13 +551,13 @@ static void test_impacts (void)
 	vec3_t origin = {1, 2, 3};
 	cancel_sound = 3;
 	HWCL_TEntSoundChan (1, HWS_BONEPHIT, origin);
-	expect (sound_status == 3 && sound_channel == 1 &&
+	expect (host_status == 3 && sound_channel == 1 &&
 		impact.channel == (prev == -20 ? -1 : prev - 1),
 		"mixer exit propagates after reserving the explicit channel", 4);
 	prev = impact.channel;
 	cancel_sound = 0;
 	HWCL_TEntSound (HWS_EXPLODE, origin);
-	expect (!sound_status && !sound_channel && impact.channel == (prev == -20 ? -1 : prev - 1),
+	expect (!host_status && !sound_channel && impact.channel == (prev == -20 ? -1 : prev - 1),
 		"playback resumes on the next entity after cancellation", 4);
 
 	/* Stop before a partial short, like MSG_ReadShort in msg_io.rs. */
@@ -901,6 +910,19 @@ static void test_effects (void)
 		}
 	}
 
+	reset_world ();
+	expect (!HWCL_TEntModel (-1) && !HWCL_TEntModel (HWM_COUNT) && !mod_calls,
+			"invalid effect IDs do not load models", -1);
+	cancel_model = 3;
+	model_warnings = 0;
+	expect (!HWCL_TEntModel (HWM_GEN_EXPL) && host_status == 3 && !model_warnings,
+			"cancelled model load propagates without a missing asset warning", -1);
+	cancel_model = 0;
+	HWCL_ClearTempEntities ();
+	models_missing = true;
+	expect (!HWCL_TEntModel (HWM_GEN_EXPL) && !HWCL_TEntModel (HWM_GEN_EXPL) &&
+			mod_calls == 1 && model_warnings == 1, "one warning per missing effect model", -1);
+
 	/* 12. a missing model: no explosion, no entity, and one lookup */
 	reset_world ();
 	models_missing = true;
@@ -1128,9 +1150,16 @@ static void test_effects (void)
 	expect (live_explosions () > 0, "time bomb made explosions", -1);
 	HWCL_ClearTempEntities ();
 	expect (live_explosions () == 0, "clear empties the pool", -1);
-	for (n = 0, r = 0; n < HWM_COUNT; n++)
-		r += hwcl_tent_models[n] != NULL || hwcl_tent_model_tried[n];
-	expect (r == 0, "clear forgets every model lookup", -1);
+	calls = mod_calls;
+	for (n = 0; n < HWM_COUNT; n++)
+	{
+		qmodel_t *loaded = HWCL_TEntModel (n);
+		expect (loaded && HWCL_TEntModel (n) == loaded, "warm lookup reuses the model", n);
+	}
+	expect (mod_calls == calls + HWM_COUNT, "clear forgets every model lookup", -1);
+	expect (!strcmp (HWCL_TEntModel (HWM_GEN_EXPL)->name, "models/gen_expl.spr") &&
+			!strcmp (HWCL_TEntModel (HWM_STCLRBM)->name, "models/stclrbm.mdl"),
+			"effect model table endpoints", -1);
 	for (n = 0, r = 0; n < HWS_COUNT; n++)
 		r += hwcl_tent_sfx[n] != NULL;
 	expect (r == 0, "clear drops every sound handle", -1);

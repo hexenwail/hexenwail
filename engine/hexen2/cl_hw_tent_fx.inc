@@ -147,65 +147,21 @@ enum
 	HWM_COUNT
 };
 
-static const char *const hwcl_tent_model_names[HWM_COUNT] =
-{
-	"models/gen_expl.spr", "models/sm_expld.spr", "models/bg_expld.spr",
-	"models/fl_expld.spr",
-	"models/arrowhit.mdl", "models/whtsmk1.spr", "models/redsmk1.spr",
-	"models/splnter1.mdl", "models/splnter2.mdl", "models/splnter3.mdl",
-	"models/splnter4.mdl",
-	"models/shard1.mdl", "models/shard2.mdl", "models/shard3.mdl",
-	"models/shard4.mdl", "models/shard5.mdl",
-	"models/metlchk1.mdl", "models/metlchk2.mdl", "models/metlchk3.mdl",
-	"models/metlchk4.mdl",
-	"models/flesh1.mdl", "models/flesh2.mdl", "models/flesh3.mdl",
-	"models/schunk1.mdl", "models/schunk2.mdl", "models/schunk3.mdl",
-	"models/schunk4.mdl",
-	"models/clshard1.mdl", "models/clshard2.mdl", "models/clshard3.mdl",
-	"models/clshard4.mdl",
-	"models/leafchk1.mdl", "models/leafchk2.mdl", "models/leafchk3.mdl",
-	"models/hay1.mdl", "models/hay2.mdl", "models/hay3.mdl",
-	"models/clthchk1.mdl", "models/clthchk2.mdl", "models/clthchk3.mdl",
-	"models/shard.mdl", "models/tempmetr.mdl", "models/sucwp2p.mdl",
-	"models/sflesh1.mdl", "models/sflesh2.mdl", "models/sflesh3.mdl",
-	"models/ghost.spr", "models/boneshrd.mdl", "models/icehit.spr",
-	"models/handfx.mdl",
-	"models/teleport.mdl", "models/telesmk2.spr", "models/vorpshok.mdl",
-	"models/spark.spr", "models/xpspblue.spr",
-	"models/spark0.spr", "models/blast.mdl", "models/stsunsf1.mdl",
-	"models/stsunsf2.mdl", "models/stsunsf3.mdl",
-	"models/stsunsf4.mdl", "models/xplod29.spr", "models/fcircle.spr",
-	"models/bspark.spr", "models/sm_blue.spr",
-	"models/null.spr", "models/axplsn_1.spr", "models/axplsn_2.spr",
-	"models/axplsn_5.spr",
-	"models/firewal1.spr", "models/firewal4.spr", "models/firewal5.spr",
-	"models/flamestr.spr", "models/fboom.spr",
-	"models/sucwp1p.mdl", "models/axblade.mdl", "models/axtail.mdl",
-	"models/drgnball.mdl", "models/ring.mdl",
-	"models/vorpshot.mdl", "models/iceshot1.mdl", "models/iceshot2.mdl",
-	"models/lball.mdl", "models/muzzle1.spr",
-	"models/stice.mdl", "models/stlghtng.mdl", "models/stclrbm.mdl"
-};
-
-static qmodel_t	*hwcl_tent_models[HWM_COUNT];
-static qboolean	hwcl_tent_model_tried[HWM_COUNT];
+_Static_assert (HWM_COUNT == 87, "cl_tent.rs effect model layout");
+extern int HWCL_TryTEntModel (int id, qmodel_t **out, const char **missing);
+extern void HWCL_ClearTEntModels (void);
 
 /* Resolved on first use and then remembered, found or not: a missing
  * model is one filesystem search per map, not one per explosion. */
 static qmodel_t *HWCL_TEntModel (int id)
 {
-	if (id < 0 || id >= HWM_COUNT)
-		return NULL;
-	if (!hwcl_tent_model_tried[id])
-	{
-		hwcl_tent_model_tried[id] = true;
-		hwcl_tent_models[id] = Mod_ForName (hwcl_tent_model_names[id], false);
-		if (!hwcl_tent_models[id])
-			Con_DPrintf ("HexenWorld temp entity model %s not found; "
-					"its effects will not draw\n",
-					hwcl_tent_model_names[id]);
-	}
-	return hwcl_tent_models[id];
+	qmodel_t *model = NULL;
+	const char *missing = NULL;
+	Host_Propagate (HWCL_TryTEntModel (id, &model, &missing));
+	if (missing)
+		Con_DPrintf ("HexenWorld temp entity model %s not found; "
+				"its effects will not draw\n", missing);
+	return model;
 }
 
 /* ------------------------------------------------------------------ */
@@ -258,8 +214,7 @@ static void HWCL_ClearTempEntities (void)
 {
 	memset (hwcl_explosions, 0, sizeof(hwcl_explosions));
 	memset (hwcl_explosion_ents, 0, sizeof(hwcl_explosion_ents));
-	memset (hwcl_tent_models, 0, sizeof(hwcl_tent_models));
-	memset (hwcl_tent_model_tried, 0, sizeof(hwcl_tent_model_tried));
+	HWCL_ClearTEntModels ();
 	memset (hwcl_tent_sfx, 0, sizeof(hwcl_tent_sfx));
 	hwcl_ice_sound_time = .6;
 }
