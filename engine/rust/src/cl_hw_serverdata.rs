@@ -67,6 +67,25 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
     core::ptr::null()
 }
 
+#[repr(C)]
+pub struct DownloadMeter {
+    percent: c_int,
+    bar: [u8; 11],
+}
+
+// Legacy hwsv arithmetic can wrap mid-file. Keep the last high-water
+// mark rather than clamping an overflowed report to apparent completion.
+#[no_mangle]
+pub extern "C" fn HWCL_DownloadMeter(previous: c_int, reported: c_int) -> DownloadMeter {
+    let percent = if reported <= 100 { previous.max(reported) } else { previous };
+    let mut bar = *b"          \0";
+    for (i, cell) in bar[..10].iter_mut().enumerate() {
+        if percent < (i as c_int + 1) * 10 { break; }
+        *cell = b'=';
+    }
+    DownloadMeter { percent, bar }
+}
+
 // Matches hwcl_block_t. No file or console callback runs while the packet
 // cursor is borrowed. Even ignored and over-limit payloads must be consumed.
 #[repr(i32)]

@@ -814,6 +814,18 @@ static void test_progress_display (void)
 		"a long name pushed the progress off the plaque: '%s'", rec_status);
 	HWCL_CancelDownload ();
 
+	rec_reset ();
+	begin_download ("maps/regress.bsp");
+	feed_block (sizeof(payload), 9, payload, sizeof(payload));
+	CHECK (console_said ("[          ]   9% 16 B\r"), "new transfer inherited the previous bar");
+	feed_block (sizeof(payload), 10, payload, sizeof(payload));
+	CHECK (console_said ("[=         ]  10% 32 B\r"), "first cell did not fill at ten percent");
+	feed_block (sizeof(payload), 2, payload, sizeof(payload));
+	CHECK (console_said ("[=         ]  10% 48 B\r"), "regressing report rewound progress");
+	CHECK (!strcmp (rec_status, "Downloading 10% (0 KB) maps/regress.bsp"),
+		"plaque and console disagreed after regressing report");
+	HWCL_CancelDownload ();
+
 	/* Cancellation and failures replace the active line with a terminated
 	 * status, rather than leaving a carriage-return line pending. */
 	rec_reset ();

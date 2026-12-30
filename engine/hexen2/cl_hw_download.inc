@@ -24,7 +24,6 @@
 /* hwsv serves one 1024-byte block per request and never states a total, so
  * without a ceiling a hostile server could fill the disk. */
 #define HWCL_DOWNLOAD_MAX_BYTES	(64L * 1024L * 1024L)
-#define HWCL_DOWNLOAD_BAR_WIDTH	10
 
 typedef enum
 {
@@ -41,6 +40,13 @@ static char hwcl_download_name[MAX_QPATH];
 static char hwcl_download_tempname[MAX_QPATH + 4];
 static long hwcl_download_bytes;
 static int hwcl_download_percent;
+typedef struct
+{
+	int percent;
+	char bar[11];
+} hwcl_meter_t;
+
+extern hwcl_meter_t HWCL_DownloadMeter (int previous, int reported);
 
 static void HWCL_RequestNextDownload (void);
 
@@ -50,39 +56,27 @@ static void HWCL_RequestNextDownload (void);
  * limit. */
 static void HWCL_PrintDownloadProgress (int percent, const char *status)
 {
-	char bar[HWCL_DOWNLOAD_BAR_WIDTH + 1];
-	int fill, i;
+	hwcl_meter_t meter = HWCL_DownloadMeter (hwcl_download_percent, percent);
 
-	if (percent == 100)
-		hwcl_download_percent = 100;
-	else if (percent >= 0 && percent < 100 &&
-			percent > hwcl_download_percent)
-		hwcl_download_percent = percent;
-	/* hwsv's percentage arithmetic overflows on files larger than ~21 MB.
-	 * Ignore its out-of-range intermediate values; the byte count still moves
-	 * on every block and percent 100 remains the protocol's completion marker. */
-	fill = hwcl_download_percent * HWCL_DOWNLOAD_BAR_WIDTH / 100;
-	for (i = 0; i < HWCL_DOWNLOAD_BAR_WIDTH; i++)
-		bar[i] = (i < fill) ? '=' : ' ';
-	bar[HWCL_DOWNLOAD_BAR_WIDTH] = 0;
+	hwcl_download_percent = meter.percent;
 
 	if (status)
 	{
 		/* A one-block file has no intermediate line to replace, but its
 		 * successful completion is still useful confirmation. */
-		if (!CON_EndProgress ("[%s] %3d%% %ld B %s", bar,
-				hwcl_download_percent, hwcl_download_bytes, status) &&
+		if (!CON_EndProgress ("[%s] %3d%% %ld B %s", meter.bar,
+				meter.percent, hwcl_download_bytes, status) &&
 				percent == 100)
-			Con_Printf ("[%s] %3d%% %ld B %s\n", bar,
-					hwcl_download_percent, hwcl_download_bytes, status);
+			Con_Printf ("[%s] %3d%% %ld B %s\n", meter.bar,
+					meter.percent, hwcl_download_bytes, status);
 	}
 	else
 	{
-		CON_Progressf ("[%s] %3d%% %ld B", bar,
-				hwcl_download_percent, hwcl_download_bytes);
+		CON_Progressf ("[%s] %3d%% %ld B", meter.bar,
+				meter.percent, hwcl_download_bytes);
 		/* Numbers first: a long name is what gets cut, not the progress. */
 		SCR_SetLoadingStatus ("Downloading %d%% (%ld KB) %s",
-				hwcl_download_percent, hwcl_download_bytes / 1024,
+				meter.percent, hwcl_download_bytes / 1024,
 				hwcl_download_name);
 	}
 }
