@@ -16,6 +16,16 @@ void M_HW_RememberServer (const char *address);
 extern cvar_t hw_spectator;
 
 void HWCL_Init (void);
+/* Match SignonAction in cl_hw_serverdata.rs. The text is borrowed until
+ * the next MSG_ReadString, or NULL for a truncated record. */
+typedef enum {
+	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS, HWCL_CHANGING, HWCL_RECONNECT
+} hwcl_signon_action_t;
+hwcl_signon_action_t HWCL_ReadSignonCommand (const char **text);
+/* -1 invalid offset, 0 incomplete, otherwise one past the last entry.
+ * Publish the count only after the final chunk (*next == 0). */
+int HWCL_ReadPrecacheList (int chunked, char names[][MAX_QPATH], int limit, int *next);
+
 /* Stack storage shared with cl_hw_serverdata.rs. The mount must run
  * between the reads, outside Rust, since it may abort the current frame. */
 typedef struct {
@@ -24,7 +34,19 @@ typedef struct {
 } hwcl_serverdata_t;
 /* Header: 0 unsupported protocol, -1 invalid directory, 1 ready to mount. */
 int HWCL_ReadServerHeader (hwcl_serverdata_t *data, int *protocol, int *servercount);
-int HWCL_ReadServerPlayer (hwcl_serverdata_t *data, int protocol, float *maxspeed, float *entgravity);
+int HWCL_ReadServerPlayer (hwcl_serverdata_t *data, int protocol);
+void HWCL_ReadMoveVar (int service);
+typedef struct {
+	double started, sent;
+	int attempts;
+} hwcl_handshake_t;
+/* Negative: timed out. Zero: wait. Positive: send this attempt. */
+int HWCL_HandshakeStep (hwcl_handshake_t *state, double now, qboolean start);
+int HWCL_BuildConnect (char packet[512], int portals, const char *name,
+		int playerclass, int colors, const char *spectator);
+/* True accepts the connection. Otherwise print non-NULL text before the next string read. */
+qboolean HWCL_ReadReply (qboolean connecting, const char **text);
+sizebuf_t *HWCL_ReliableMessage (void);
 void HWCL_SetInfo (const char *key, const char *value);
 /* Send a console command line to the HexenWorld server.  False when not
  * connected (still handshaking, or no HexenWorld session at all). */

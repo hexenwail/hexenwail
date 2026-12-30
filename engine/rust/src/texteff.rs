@@ -4,25 +4,64 @@
 //
 // jsHexen2 TextEff/ sequences, blood screen and material rules (#808, #809).
 // The C interface and the matching enum orders live in h2shared/texteff.h.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_void, CStr};
+use core::mem::MaybeUninit;
 use core::{ptr, slice};
 
-extern "C" {
-    fn floor(x: f64) -> f64;
-    fn floorf(x: f32) -> f32;
-    fn sqrtf(x: f32) -> f32;
-    fn sin(x: f64) -> f64;
-    fn cos(x: f64) -> f64;
+fn floor(x: f64) -> f64 {
+    extern "C" { fn floor(x: f64) -> f64; }
+    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
+    unsafe { floor(x) }
+}
+
+fn floorf(x: f32) -> f32 {
+    extern "C" { fn floorf(x: f32) -> f32; }
+    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
+    unsafe { floorf(x) }
+}
+
+fn sqrtf(x: f32) -> f32 {
+    extern "C" { fn sqrtf(x: f32) -> f32; }
+    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
+    unsafe { sqrtf(x) }
+}
+
+fn sin(x: f64) -> f64 {
+    extern "C" { fn sin(x: f64) -> f64; }
+    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
+    unsafe { sin(x) }
+}
+
+fn cos(x: f64) -> f64 {
+    extern "C" { fn cos(x: f64) -> f64; }
+    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
+    unsafe { cos(x) }
 }
 
 type Loader = unsafe extern "C" fn(*const c_char, *mut c_void) -> u32;
 
+/// # Safety
+/// For nonzero size, `buf` must be exclusively writable for `size` bytes
+/// and `base` a readable, disjoint C string.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_FrameName(
     buf: *mut c_char, size: usize, base: *const c_char, index: i32, variant: i32,
 ) -> i32 {
     if size == 0 { return 0; }
+    // SAFETY: The output allocation may be uninitialized. The base iterator
+    // stops at NUL and is consumed only to the extent the output can hold.
+    let out = unsafe { slice::from_raw_parts_mut(buf.cast::<MaybeUninit<u8>>(), size) };
+    // SAFETY: Read sequentially through the first NUL at most.
+    let bytes = (0..size).map(|i| unsafe { *base.add(i) as u8 }).take_while(|&b| b != 0);
+    frame_name(out, bytes, index, variant)
+}
+
+#[forbid(unsafe_code)]
+fn frame_name(
+    out: &mut [MaybeUninit<u8>], base: impl Iterator<Item = u8>, index: i32, variant: i32,
+) -> i32 {
     // %02i and %i differ only for 0..9. Format the signed suffix backwards
     // so truncation, even within the number, always retains its leading bytes.
     let padded = variant != 0 && (0..10).contains(&index);
@@ -39,37 +78,51 @@ pub unsafe extern "C" fn TextEff_FrameName(
         start -= 1;
         suffix[start] = if padded { b'0' } else { b'-' };
     }
+    let name = b"TextEff/".iter().copied().chain(base).chain(suffix[start..].iter().copied());
     let mut written = 0;
-    for part in [b"TextEff/".as_slice(), CStr::from_ptr(base).to_bytes(), &suffix[start..]] {
-        let len = part.len().min(size - 1 - written);
-        ptr::copy_nonoverlapping(part.as_ptr(), buf.cast::<u8>().add(written), len);
-        written += len;
+    for byte in name.take(out.len() - 1) {
+        out[written].write(byte);
+        written += 1;
     }
-    *buf.add(written) = 0;
+    out[written].write(0);
     (variant == 0 || padded) as i32
 }
 
+/// # Safety
+/// `base` must remain a valid C string across calls. `load` must accept
+/// `ctx` and consume, not retain, the temporary name before returning.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_LoadFrame(
     base: *const c_char, index: i32, load: Loader, ctx: *mut c_void,
 ) -> u32 {
     let mut name = [0; 64];
-    TextEff_FrameName(name.as_mut_ptr(), name.len(), base, index, 0);
-    let handle = load(name.as_ptr(), ctx);
-    if handle != 0 || !(0..10).contains(&index) { return handle; }
-    TextEff_FrameName(name.as_mut_ptr(), name.len(), base, index, 1);
-    load(name.as_ptr(), ctx)
+    for variant in 0..=1 {
+        // SAFETY: The stack buffer is private and disjoint from the live base.
+        unsafe { TextEff_FrameName(name.as_mut_ptr(), name.len(), base, index, variant) };
+        // SAFETY: The name is terminated and lives through this callback.
+        let handle = unsafe { load(name.as_ptr(), ctx) };
+        if handle != 0 || !(0..10).contains(&index) { return handle; }
+    }
+    0
 }
 
+/// # Safety
+/// Uphold `TextEff_LoadFrame`'s contract on every iteration. Non-null `out`
+/// must remain writable for up to `max` handles across loader callbacks.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_LoadSequence(
     base: *const c_char, out: *mut u32, max: i32, load: Loader, ctx: *mut c_void,
 ) -> i32 {
     let mut count = 0;
     for i in 0..max {
-        let handle = TextEff_LoadFrame(base, i, load, ctx);
+        // SAFETY: Caller keeps base and loader context live. No borrow of
+        // the output spans this potentially reentrant call.
+        let handle = unsafe { TextEff_LoadFrame(base, i, load, ctx) };
         if handle != 0 {
-            if !out.is_null() { *out.add(count as usize) = handle; }
+            if !out.is_null() {
+                // SAFETY: At most one success per frame: count <= i < max.
+                unsafe { out.add(count as usize).write(handle) };
+            }
             count += 1;
         }
     }
@@ -84,9 +137,9 @@ pub extern "C" fn TextEff_CausticFrame(t: f64, count: i32, mode: i32) -> i32 {
     if mode == 0 || count < 1 || t < 0.0 || !t.is_finite() { return 0; }
     let count = f64::from(count);
     if mode == CAUSTIC_JS {
-        ((t - unsafe { floor(t) }) * count) as i32
+        ((t - floor(t)) * count) as i32
     } else {
-        (unsafe { floor(t * CAUSTIC_FPS) } % count) as i32
+        (floor(t * CAUSTIC_FPS) % count) as i32
     }
 }
 
@@ -101,23 +154,47 @@ pub extern "C" fn TextEff_DetailMaterial(class: i32) -> i32 {
     (class == 0 || class >= 7) as i32
 }
 
+/// # Safety
+/// For positive `npix`, supply that many readable RGBA pixels and two
+/// initialized, writable accumulators.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_MeanLuma(rgba: *const u8, npix: i32, sum: *mut f64, count: *mut f64) {
     if npix <= 0 { return; }
-    let pixels = slice::from_raw_parts(rgba.cast::<[u8; 4]>(), npix as usize);
-    let mut total = *sum;
+    // SAFETY: The caller supplies a contiguous pixel array and initialized
+    // sum. No accumulator is modified while the pixels are borrowed.
+    let pixels = unsafe { slice::from_raw_parts(rgba.cast::<[u8; 4]>(), npix as usize) };
+    // SAFETY: Read the initial sum before either output is written.
+    let total = mean_luma(pixels, unsafe { *sum });
+    // SAFETY: Both accumulator pointers remain live; preserve write order.
+    unsafe {
+        *sum = total;
+        *count += f64::from(npix);
+    }
+}
+
+#[forbid(unsafe_code)]
+fn mean_luma(pixels: &[[u8; 4]], mut total: f64) -> f64 {
     for &[r, g, b, _] in pixels {
         total += 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b);
     }
-    *sum = total;
-    *count += f64::from(npix);
+    total
 }
 
+/// # Safety
+/// For positive `npix` and an in-range mean, `rgba` must exclusively
+/// contain that many initialized, writable RGBA pixels.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_CenterOnMean(rgba: *mut u8, npix: i32, mean: f64) {
     if npix <= 0 || !(0.0..=255.0).contains(&mean) { return; }
+    // SAFETY: The pixel count describes the caller's entire mutable region.
+    let pixels = unsafe { slice::from_raw_parts_mut(rgba.cast::<[u8; 4]>(), npix as usize) };
+    center_on_mean(pixels, mean);
+}
+
+#[forbid(unsafe_code)]
+fn center_on_mean(pixels: &mut [[u8; 4]], mean: f64) {
     let shift = 128 - (mean + 0.5) as i32;
-    for pixel in slice::from_raw_parts_mut(rgba.cast::<[u8; 4]>(), npix as usize) {
+    for pixel in pixels {
         for c in &mut pixel[..3] {
             *c = (i32::from(*c) + shift).clamp(0, 255) as u8;
         }
@@ -149,9 +226,12 @@ impl Blood {
     pub(crate) const RESET: Self = Self { start: -1.0, strength: 0.0, remaining: 0.0, pick: 0 };
 }
 
+/// # Safety
+/// `b` must point to writable, aligned storage for one blood state.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_BloodReset(b: *mut Blood) {
-    b.write(Blood::RESET);
+    // SAFETY: Initialize the whole state without reading its previous contents.
+    unsafe { b.write(Blood::RESET) };
 }
 
 #[no_mangle]
@@ -171,7 +251,7 @@ pub extern "C" fn TextEff_BloodHit(
     b: &mut Blood, mode: i32, now: f64, armor: i32, blood: i32, duration: f32, pick: i32,
 ) {
     if mode == BLOOD_JS {
-        unsafe { TextEff_BloodReset(b) };
+        *b = Blood::RESET;
         if duration > 0.0 && duration.is_finite() { b.remaining = f64::from(duration); }
         b.pick = pick;
         return;
@@ -232,6 +312,7 @@ static SURFACES: &[PrefixGroup] = &[
     (6, &[b"rtex073", b"rtex075", b"rtex094", b"rtex096", b"rtex102", b"rtex103", b"rtex100", b"rtex119", b"ttex247"]),
 ];
 
+#[forbid(unsafe_code)]
 fn first_prefix(name: &[u8], groups: &[PrefixGroup]) -> u32 {
     for &(value, prefixes) in groups {
         if prefixes.iter().any(|p| name.starts_with(p)) { return value; }
@@ -241,11 +322,14 @@ fn first_prefix(name: &[u8], groups: &[PrefixGroup]) -> u32 {
 
 // texture_t names can fill all 16 bytes without a terminator. Fold ASCII
 // once, stopping at a NUL for shorter C strings. All model prefixes also fit.
+/// # Safety
+/// A non-null name must be readable up to its first NUL or 16 bytes.
 unsafe fn name_prefix(name: *const c_char) -> [u8; 16] {
     let mut bytes = [0; 16];
     if !name.is_null() {
         for (i, b) in bytes.iter_mut().enumerate() {
-            let c = *name.add(i) as u8;
+            // SAFETY: i < 16 and no earlier byte was a terminator.
+            let c = unsafe { *name.add(i) as u8 };
             if c == 0 { break; }
             *b = c.to_ascii_lowercase();
         }
@@ -253,19 +337,30 @@ unsafe fn name_prefix(name: *const c_char) -> [u8; 16] {
     bytes
 }
 
+#[forbid(unsafe_code)]
 fn surface_class(name: &[u8; 16]) -> i32 {
     if matches!(name[0], 0 | b'*') || name.starts_with(b"sky") { return 0; }
     first_prefix(name, SURFACES) as i32
 }
 
+/// # Safety
+/// Non-null names must be readable through NUL or 16 bytes, whichever comes first.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_SurfaceClass(name: *const c_char) -> i32 {
-    surface_class(&name_prefix(name))
+    // SAFETY: The input meets the bounded texture-name contract.
+    surface_class(&unsafe { name_prefix(name) })
 }
 
+/// # Safety
+/// Non-null names must be readable through NUL or 16 bytes, whichever comes first.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_AnimSurfaceClass(name: *const c_char) -> i32 {
-    let mut base = name_prefix(name);
+    // SAFETY: The input meets the bounded texture-name contract.
+    anim_surface_class(unsafe { name_prefix(name) })
+}
+
+#[forbid(unsafe_code)]
+fn anim_surface_class(mut base: [u8; 16]) -> i32 {
     if base[0] == b'+' {
         base[1] = match base[1] {
             b'0'..=b'9' => b'0',
@@ -319,10 +414,19 @@ pub extern "C" fn TextEff_SurfaceRule(class: i32) -> *const SurfaceRule {
     SURFACE_RULES.get((class - 1) as usize).map_or(ptr::null(), ptr::from_ref)
 }
 
+/// # Safety
+/// For positive `n`, `maps` must name a readable array of `n` map indices.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_PickMap(maps: *const i32, n: i32, loaded: u32) -> i32 {
-    for i in 0..n {
-        let map = *maps.add(i as usize);
+    if n <= 0 { return NONE; }
+    // SAFETY: The caller supplies exactly this many readable entries.
+    let maps = unsafe { slice::from_raw_parts(maps, n as usize) };
+    pick_map(maps, loaded)
+}
+
+#[forbid(unsafe_code)]
+fn pick_map(maps: &[i32], loaded: u32) -> i32 {
+    for &map in maps {
         if (map as usize) < MAPS.len() && (loaded & (1 << map)) != 0 { return map; }
     }
     NONE
@@ -377,9 +481,13 @@ static MODELS: &[PrefixGroup] = &[
     (PUZZLE, &[b"puzzle/"]),
 ];
 
+/// # Safety
+/// Non-null names must be readable through NUL or 16 bytes, whichever comes first.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_ModelChrome(name: *const c_char) -> u32 {
-    match name_prefix(name).strip_prefix(b"models/") {
+    // SAFETY: All model prefixes fit the bounded name contract.
+    let bytes = unsafe { name_prefix(name) };
+    match bytes.strip_prefix(b"models/") {
         Some(model) => first_prefix(model, MODELS),
         None => 0,
     }
@@ -428,25 +536,32 @@ pub extern "C" fn TextEff_ChromeScaleName(i: i32) -> *const c_char {
     SCALE_NAMES.get(i as usize).map_or(ptr::null(), |name| name.as_ptr())
 }
 
+/// # Safety
+/// `out` must point to two writable floats.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_ChromeDrift(spin: f32, t: f64, out: *mut [f32; 2]) {
-    *out = if spin == 0.0 || t.is_nan() {
+    let drift = if spin == 0.0 || t.is_nan() {
         [0.0; 2]
     } else {
         let angle = t * f64::from(spin);
         [((sin(angle) + 1.0) * 0.5) as f32, ((cos(angle) + 1.0) * 0.5) as f32]
     };
+    // SAFETY: The caller provides space for both coordinates.
+    unsafe { out.write(drift) };
 }
 
 type Vec3 = [f32; 3];
 
+#[forbid(unsafe_code)]
 fn dot(a: Vec3, b: Vec3) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
 
+#[forbid(unsafe_code)]
 fn unit(v: Vec3) -> Vec3 {
-    let len = unsafe { sqrtf(dot(v, v)) };
+    let len = sqrtf(dot(v, v));
     if len == 0.0 { v } else { v.map(|x| x / len) }
 }
 
+#[forbid(unsafe_code)]
 fn reflection(view: Vec3, normal: Vec3) -> Vec3 {
     let v = unit(view);
     let d = dot(v, normal);
@@ -455,34 +570,57 @@ fn reflection(view: Vec3, normal: Vec3) -> Vec3 {
 
 // Preserve the original single-precision addition and tie test for the
 // plane normal (x87 FISTP, round-to-nearest-even; GLSL roundEven).
+#[forbid(unsafe_code)]
 fn round_even(x: f32) -> f32 {
-    let r = unsafe { floorf(x + 0.5) };
+    let r = floorf(x + 0.5);
     if r - x == 0.5 && r % 2.0 != 0.0 { r - 1.0 } else { r }
 }
 
+/// # Safety
+/// Supply two readable three-float vectors and two writable output floats.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_ShinyUV(
     view: *const Vec3, normal: *const Vec3, f: f32, normalize: i32, scale: f32, out: *mut [f32; 2],
 ) {
-    let n = *normal;
-    let mut r = reflection(*view, n);
-    if normalize != 0 { r = unit(r); }
-    let a = n.map(|x| round_even(x).abs());
-    *out = [
-        (dot(r, [n[1], n[2], n[0]]) * f + (1.0 - f)) * scale,
-        ((1.0 - f) - dot(r, [a[2], a[0], a[1]]) * f) * scale,
-    ];
+    // SAFETY: Copy the complete inputs before writing a possibly overlapping output.
+    let (view, n) = unsafe { (*view, *normal) };
+    let uv = shiny_uv(view, n, f, normalize, scale);
+    // SAFETY: The caller provides space for both coordinates.
+    unsafe { out.write(uv) };
 }
 
+#[forbid(unsafe_code)]
+fn shiny_uv(view: Vec3, n: Vec3, f: f32, normalize: i32, scale: f32) -> [f32; 2] {
+    let mut r = reflection(view, n);
+    if normalize != 0 { r = unit(r); }
+    let a = n.map(|x| round_even(x).abs());
+    [
+        (dot(r, [n[1], n[2], n[0]]) * f + (1.0 - f)) * scale,
+        ((1.0 - f) - dot(r, [a[2], a[0], a[1]]) * f) * scale,
+    ]
+}
+
+/// # Safety
+/// Supply three readable three-float vectors, two readable drift floats,
+/// and two writable output floats.
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_ChromeUV(
     eye: *const Vec3, pos: *const Vec3, normal: *const Vec3, scale: f32,
     drift: *const [f32; 2], out: *mut [f32; 2],
 ) {
-    let view = core::array::from_fn(|i| (*eye)[i] - (*pos)[i]);
-    let r = reflection(view, *normal);
-    *out = [
-        (r[1] + 1.0) * 0.5 * scale + (*drift)[0],
-        (0.5 - r[2] * 0.5) * scale + (*drift)[1],
-    ];
+    // SAFETY: Snapshot the vectors and drift before any overlapping write.
+    let (eye, pos, normal, drift) = unsafe { (*eye, *pos, *normal, *drift) };
+    let uv = chrome_uv(eye, pos, normal, scale, drift);
+    // SAFETY: The caller provides space for both coordinates.
+    unsafe { out.write(uv) };
+}
+
+#[forbid(unsafe_code)]
+fn chrome_uv(eye: Vec3, pos: Vec3, normal: Vec3, scale: f32, drift: [f32; 2]) -> [f32; 2] {
+    let view = core::array::from_fn(|i| eye[i] - pos[i]);
+    let r = reflection(view, normal);
+    [
+        (r[1] + 1.0) * 0.5 * scale + drift[0],
+        (0.5 - r[2] * 0.5) * scale + drift[1],
+    ]
 }

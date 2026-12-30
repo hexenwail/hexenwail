@@ -24,9 +24,7 @@ def main():
     hw = (ROOT / "engine/hexen2/cl_hw.c").read_text()
     view = (ROOT / "engine/rust/src/cl_view.rs").read_text()
 
-    # test_client_baseline.c exercises tint and flag messages on the wire.
-    assert "case HW_SVC_SMALLKICK:\n\t\t\tV_SetPunchAngle (-2);" in hw
-    assert "case HW_SVC_BIGKICK:\n\t\t\tV_SetPunchAngle (-4);" in hw
+    # test_client_baseline.c exercises kick, tint and flag messages on the wire.
     assert "case HW_SVC_MUZZLEFLASH:\n\t\t\tHWCL_ParseMuzzleFlash ();" in hw
     # Other connection cleanup may run between clearing client state and
     # resetting local presentation (for example, clearing the HW string table).
@@ -85,7 +83,7 @@ static lightstyle_t cl_lightstyle[8];
 static int hwcl_view_drawflags;
 double host_frametime;
 extern vec3_t v_punchangles[2];
-void V_SetPunchAngle(float);
+void V_ResetPunchAngle(void);
 void V_DecayPunchAngle(void);
 void V_ApplyPunchAngle(vec3_t, float);
 void CL_ShutdownCSProgs(void) {}
@@ -140,11 +138,14 @@ int main(void) {
     assert(cl.viewent.model == NULL);
 
     cl.punchtime = 10;
-    V_SetPunchAngle(-4);
+    cl.punchangle[PITCH] = -5;
+    host_frametime = 0.1;
+    V_DecayPunchAngle();
     assert(cl.punchangle[PITCH] == -4 && v_punchangles[0][PITCH] == -4);
     vec3_t angles = {1,2,3};
     cl.time = 0.05;
-    V_SetPunchAngle(-4);
+    host_frametime = 0;
+    V_DecayPunchAngle();
     V_ApplyPunchAngle(angles, 0);
     assert(angles[0] == 1);
     V_ApplyPunchAngle(angles, 2);
@@ -157,6 +158,23 @@ int main(void) {
     host_frametime = 1.0f;
     V_DecayPunchAngle();
     assert(cl.punchangle[PITCH] == 0 && v_punchangles[0][PITCH] == 0);
+
+    /* Zero elapsed frame time keeps pitch unchanged. The pitch-only HW
+       sample must still blend out yaw and roll from the H2 sample. */
+    cl.time = 2;
+    cl.punchangle[PITCH] = -2;
+    cl.punchangle[YAW] = 6;
+    cl.punchangle[ROLL] = -8;
+    V_ResetPunchAngle();
+    cl.time = 3;
+    host_frametime = 0;
+    V_DecayPunchAngle();
+    assert(cl.punchtime == 3 && !cl.punchangle[YAW] && !cl.punchangle[ROLL]);
+    assert(v_punchangles[1][YAW] == 6 && v_punchangles[1][ROLL] == -8);
+    cl.time = 3.05;
+    VectorClear(angles);
+    V_ApplyPunchAngle(angles, 2);
+    assert(angles[PITCH] == -2 && angles[YAW] == 3 && angles[ROLL] == -4);
 
     /* CL_ClearState is the shared level/connection boundary.  It must rebase
        global punch history after clearing cl, without relying on HW wrappers. */
@@ -212,7 +230,8 @@ mod cl_storage {
     extern "C" { pub static mut cl: Client; }
 }
 mod host_frame { extern "C" { pub static host_frametime: f64; } }
-''' + f'#[path = "{ROOT}/engine/rust/src/cl_punch.rs"] mod cl_punch;\n')
+''' + f'#[path = "{ROOT}/engine/rust/src/cl_clock.rs"] mod cl_clock;\n'
+    + f'#[path = "{ROOT}/engine/rust/src/cl_punch.rs"] mod cl_punch;\n')
         obj = Path(tmp) / "punch.o"
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
                         "-O", "-Cpanic=abort", str(punch), "-o", str(obj)], check=True)

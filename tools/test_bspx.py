@@ -790,7 +790,7 @@ MUTANTS = [
     (BSPX, "setup: 32-bit offsets on win64", "i64::from(u32::from_le_bytes(entry.offset))",
      "i64::from(i32::from_le_bytes(entry.offset))"),
     (BSPX, "setup: bad keeps the directory", "if offset + len > size {",
-     "if offset + len > size { (*bx).dir = dir; (*bx).numlumps = count as c_int;"),
+     "if offset + len > size { bx.dir = dir; bx.numlumps = count as c_int;"),
     (BSPX, "find: prefix match", " && (name.len() == NAME_LEN || e.name[name.len()] == 0)", ""),
     (BSPX, "find: last of a name wins", "entries.iter().find(", "entries.iter().rfind("),
     (BSPX, "find: empty lumps found", "if size == 0 {", "if false {"),

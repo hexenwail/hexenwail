@@ -49,6 +49,7 @@ pub struct View {
     depth_max: f32,
 }
 
+#[forbid(unsafe_code)]
 impl View {
     fn depth(&mut self, reflection: bool) {
         // Reversed Z trades the near and far halves of the depth buffer.
@@ -70,6 +71,9 @@ pub struct Projection {
 // The viewport includes a one-pixel allowance for fractional display
 // scaling. Convert the two edges independently: rounding the scaled size
 // instead shifts the right and bottom edges on reduced views.
+/// # Safety
+/// `projection` must be an initialized, exclusively writable viewport.
+/// Supply nonzero display dimensions and representable scaled edges.
 #[no_mangle]
 pub unsafe extern "C" fn R_FrameProjection(
     projection: *mut Projection,
@@ -80,7 +84,15 @@ pub unsafe extern "C" fn R_FrameProjection(
     js_display: c_int,
     submerged: c_int,
 ) {
-    let p = &mut *projection;
+    // SAFETY: only this transition borrows the caller's viewport.
+    project(unsafe { &mut *projection }, width, height, target_w, target_h, js_display, submerged);
+}
+
+#[forbid(unsafe_code)]
+fn project(
+    p: &mut Projection, width: c_int, height: c_int, target_w: c_int, target_h: c_int,
+    js_display: c_int, submerged: c_int,
+) {
     let mut left = p.x * target_w / width;
     let mut right = (p.x + p.width) * target_w / width;
     let mut top = (height - p.y) * target_h / height;
@@ -116,10 +128,18 @@ pub extern "C" fn R_ReflectViewer(chase: c_int, model: c_int, nodraw: c_int, cou
     (chase == 0 && model != 0 && nodraw == 0 && count < capacity) as c_int
 }
 
+/// # Safety
+/// `previous` must be a valid GL frame operation and `view` must point to
+/// the initialized, exclusive cursor of this invocation until return.
 #[no_mangle]
 pub unsafe extern "C" fn R_GLFrameNext(previous: GLFrame, view: *mut View) -> GLFrame {
+    // SAFETY: return the borrow before C executes the selected operation.
+    gl_frame(previous, unsafe { &mut *view })
+}
+
+#[forbid(unsafe_code)]
+fn gl_frame(previous: GLFrame, v: &mut View) -> GLFrame {
     use GLFrame::*;
-    let v = &mut *view;
     let profile = v.speeds >= 2;
     match previous {
         Start if v.no_refresh != 0 => Done,
@@ -319,10 +339,18 @@ pub struct Software {
     edges: c_int,
 }
 
+/// # Safety
+/// `previous` must be a valid software operation. `frame` must remain
+/// initialized and readable, without concurrent mutation, for this step.
 #[no_mangle]
 pub unsafe extern "C" fn R_SoftFrameNext(previous: SoftFrame, frame: *const Software) -> SoftFrame {
+    // SAFETY: the caller freezes this invocation's inputs for one step.
+    soft_frame(previous, unsafe { &*frame })
+}
+
+#[forbid(unsafe_code)]
+fn soft_frame(previous: SoftFrame, f: &Software) -> SoftFrame {
     use SoftFrame::*;
-    let f = &*frame;
     let timing = f.dspeeds != 0;
     match previous {
         Start if f.hunk & 3 != 0 => HunkError,
@@ -386,6 +414,7 @@ pub struct Setup {
     aspect: f32,
 }
 
+#[forbid(unsafe_code)]
 impl Setup {
     fn warp_rect(&mut self) {
         if self.width <= self.max_width && self.height <= self.max_height {
@@ -409,10 +438,18 @@ impl Setup {
     }
 }
 
+/// # Safety
+/// `previous` must be a valid setup operation. `setup` must point to this
+/// invocation's initialized, exclusively writable setup state.
 #[no_mangle]
 pub unsafe extern "C" fn R_SoftSetupNext(previous: SoftSetup, setup: *mut Setup) -> SoftSetup {
+    // SAFETY: the exclusive borrow ends before the engine's next action.
+    setup_step(previous, unsafe { &mut *setup })
+}
+
+#[forbid(unsafe_code)]
+fn setup_step(previous: SoftSetup, s: &mut Setup) -> SoftSetup {
     use SoftSetup::*;
-    let s = &mut *setup;
     match previous {
         Start if s.clients > 1 => Cheats,
         Start | Cheats if s.surfaces != 0 => Surfaces,
@@ -455,6 +492,8 @@ pub extern "C" fn SCR_FrameTimeout(disabled: c_int, in_tick: c_int, realtime: f6
     (disabled != 0 && in_tick == 0 && realtime - since > 25.0) as c_int
 }
 
+/// # Safety
+/// If painting is due, `draw_start` must be writable for one double.
 #[no_mangle]
 pub unsafe extern "C" fn SCR_FrameDue(
     active: c_int, now: f64, start: f64, next: f64, draw_start: *mut f64,
@@ -462,21 +501,37 @@ pub unsafe extern "C" fn SCR_FrameDue(
     if active == 0 || now - start < 0.5 || now < next {
         return 0;
     }
-    *draw_start = now;
+    // SAFETY: only a due frame requires a destination.
+    unsafe { draw_start.write(now) };
     1
 }
 
+/// # Safety
+/// Provide disjoint writable counters. `drawn` and `frames` are initialized;
+/// `cost` must also be initialized after the first completed frame.
 #[no_mangle]
 pub unsafe extern "C" fn SCR_FrameCompleted(
     now: f64, draw_start: f64, drawn: *mut f64, cost: *mut f64, frames: *mut c_int, next: *mut f64,
 ) {
     let elapsed = now - draw_start;
-    *drawn += elapsed;
-    *cost = if *frames != 0 { 0.5 * (*cost + elapsed) } else { elapsed };
-    *frames += 1;
+    // SAFETY: the counters belong to this load. Don't read an unseeded cost.
+    let previous = unsafe { (*frames != 0).then(|| *cost) };
+    let (average, deadline) = paint_budget(draw_start, elapsed, previous);
+    // SAFETY: independent outputs, with only the running totals read back.
+    unsafe {
+        *drawn += elapsed;
+        *frames = (*frames).wrapping_add(1);
+        cost.write(average);
+        next.write(deadline);
+    }
+}
+
+#[forbid(unsafe_code)]
+fn paint_budget(draw_start: f64, elapsed: f64, previous: Option<f64>) -> (f64, f64) {
+    let cost = previous.map_or(elapsed, |old| 0.5 * (old + elapsed));
     // Budget 5% of the load for painting, at most ten times a second,
     // with a two-second ceiling so one stalled swap cannot freeze the clock.
-    *next = draw_start + (*cost / 0.05).clamp(0.1, 2.0);
+    (cost, draw_start + (cost / 0.05).clamp(0.1, 2.0))
 }
 
 #[repr(i32)]
@@ -528,6 +583,7 @@ pub struct Display {
     copy_top: c_int,
 }
 
+#[forbid(unsafe_code)]
 impl Display {
     fn ready(&self) -> bool {
         self.dedicated == 0 && self.initialized != 0 && self.console != 0
@@ -564,10 +620,18 @@ impl Display {
     }
 }
 
+/// # Safety
+/// `previous` must be a valid screen operation. `screen` must point to the
+/// current invocation's initialized, exclusive display cursor.
 #[no_mangle]
 pub unsafe extern "C" fn SCR_FrameNext(previous: Screen, screen: *mut Display) -> Screen {
+    // SAFETY: never retain the cursor across a possible recursive repaint.
+    screen_frame(previous, unsafe { &mut *screen })
+}
+
+#[forbid(unsafe_code)]
+fn screen_frame(previous: Screen, s: &mut Display) -> Screen {
     use Screen::*;
-    let s = &mut *screen;
     let gl = s.gl != 0;
     match previous {
         Start if s.blocked != 0 || (!gl && s.skip != 0) => Done,

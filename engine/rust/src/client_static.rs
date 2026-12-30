@@ -3,6 +3,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int, c_void};
 
@@ -40,9 +42,14 @@ pub struct ClientStatic {
     pub message: SizeBufC,
 }
 
+// SAFETY: ClientStatic, FSHandleC and SizeBufC contain only numbers, raw
+// pointers and arrays thereof. Zero is the C startup state, not an open handle.
 #[no_mangle]
 pub static mut cls: ClientStatic = unsafe { core::mem::zeroed() };
 
+/// # Safety
+/// Read the persistent client state on the engine thread only.
 pub unsafe fn dedicated() -> bool {
-    cls.state == 0 // ca_dedicated
+    // SAFETY: the engine thread serializes all connection state changes.
+    unsafe { cls.state == 0 } // ca_dedicated
 }

@@ -5,6 +5,8 @@
 // HexenWorld effect RNG. QuakeC and demo-rewindable client state are
 // independent, but their draws must use the same fast-math rounding.
 
+#![forbid(unsafe_code)]
+
 pub(crate) fn scaled(seed: &mut u32, scale: f32) -> f32 {
     *seed = seed.wrapping_mul(877).wrapping_add(573) % 9968;
     // Fast-math folds the multiplier into the reciprocal. A separate
