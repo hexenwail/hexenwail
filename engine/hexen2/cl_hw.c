@@ -1208,10 +1208,8 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_END_EFFECT:
-			command = MSG_ReadByte ();
-			if (msg_badread)
+			if (!CL_EndHWEffect ())
 				return;
-			CL_EndHWEffect (command);
 			break;
 		case HW_SVC_CENTERPRINT:
 		case HW_SVC_FINALE:
