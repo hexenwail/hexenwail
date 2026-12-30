@@ -196,7 +196,7 @@ static qboolean HWCL_ParseTempEntity (void)
 		if (!msg_badread)
 			Host_Propagate (HWCL_TryReadBeam (type, ent, MSG_ReadByte, HWCL_ReadTEntPoint,
 					cl.worldmodel && ent >= 0 && ent < HWCL_MAX_ENTITIES ? HWCL_TryEffectModel : NULL,
-					HWCL_TEntEntityOrigin, rand, HWCL_SubmitBeam, HWCL_EmitSpellLayer));
+					HWCL_TEntEntityOrigin, rand, HWCL_SubmitBeam, cl.time, HWCL_EmitSpellLayer));
 		return true;
 
 	default:

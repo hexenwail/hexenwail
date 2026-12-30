@@ -255,12 +255,6 @@ static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 	VectorSet (f, 1, 0, 0); VectorCopy (basis_right, r); VectorSet (u, 0, 0, 1);
 }
 
-static void diagonal_basis (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
-{
-	AngleVectors (angles, f, r, u);
-	VectorSet (r, .25f, -.5f, .75f);
-}
-
 typedef struct { const char *name; int numframes; } qmodel_t;
 typedef struct { const char *name; } sfx_t;
 typedef struct { int contents; } mleaf_t;
@@ -530,6 +524,26 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 
 static int failures, checks;
 
+static qmodel_t *HWCL_TEntModel (int id)
+{
+	qmodel_t *model = NULL;
+	Host_Propagate (HWCL_TryEffectModel (id, &model));
+	return model;
+}
+
+static hwcl_explosion_t *HWCL_NewExplosion (int model)
+{
+	qmodel_t		*mod;
+	hwcl_explosion_t	*ex;
+
+	mod = HWCL_TEntModel (model);
+	if (!mod)
+		return NULL;
+	ex = HWCL_AllocExplosion ();
+	ex->model = mod;
+	return ex;
+}
+
 static void begin (int type)
 {
 	memset (&impact, 0, sizeof(impact));
@@ -732,6 +746,8 @@ static int draw_meteor (void) { return meteor_roll++; }
 
 static int puff_roll;
 static int draw_puff (void) { return puff_roll; }
+
+static void fill_pool (void);
 
 static void test_puff_motion (void)
 {
@@ -1069,8 +1085,10 @@ static void test_effects (void)
 		run_exact (type, "cancel raven effect");
 		cancel_model = cancel_sound = 0;
 		expect (host_status == 3 && live_explosions () == (stage == 2 ? 3 : stage) &&
-				(impact.sample != NULL) == (stage == 2),
+				(impact.sample != NULL) == (stage == 2) && (stage == 2 || !impact.calls[0]),
 				"raven cancellation retains only completed layers", stage);
+		if (stage == 1)
+			expect (hwcl_explosions[0].velocity[1] == 8, "first white puff survives red cancellation", type);
 	}
 
 	/* 9. the pool: fixed size, free slots first, then the oldest start */
@@ -1122,6 +1140,60 @@ static void test_effects (void)
 		buf_len = 1 + bytes;
 		expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && !impact.calls[0],
 				"short bone and ice hits have no audiovisual effects", type);
+	}
+
+	for (int ice = 0; ice <= 1; ++ice)
+	{
+		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "hit playback sound bank", type);
+		cl.time = 23.625;
+		int frames = ice ? 9 : 3;
+		HWCL_TEntModel (ice ? HWM_ICEHIT : HWM_WHTSMK1)->numframes = frames;
+		begin (type);
+		if (!ice) put_byte (1);
+		put_coord3 (1, 2, 3);
+		if (ice) put_byte (0);
+		srand (42);
+		int next = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_sound = 3;
+		run_exact (type, "cancel hit playback");
+		cancel_sound = 0;
+		expect (host_status == 3 && sound_channel == !ice && live_explosions () == 1 &&
+				!strchr (impact.calls, 'p') && rand () == next,
+				"cancelled playback keeps sprite but skips bone palette", type);
+		expect (hwcl_explosions[0].startTime == cl.time &&
+				hwcl_explosions[0].endTime == cl.time + frames * .1,
+				"cancelled playback preserves the selected sprite clock", type);
+	}
+
+	/* Cancel smoke, the shard group, or the flash after a full shatter. */
+	for (int stage = 0; stage < 3; ++stage)
+	{
+		int type = stage ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "hit cancellation sound bank", stage);
+		if (stage == 2)
+			HWCL_TEntModel (HWM_SHARD);
+		begin (type);
+		if (!stage) put_byte (1);
+		put_coord3 (1, 2, 3);
+		if (stage) put_byte (2);
+		srand (42);
+		int shards = stage == 2 ? 9 : 0;
+		for (n = 0; n < shards * 10; ++n) (void)rand ();
+		int next = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_model = 3;
+		run_exact (type, "cancel hit layer");
+		cancel_model = 0;
+		expect (host_status == 3 && live_explosions () == shards && !impact.calls[0] &&
+				rand () == next, "cancelled layer preserves only completed shards", stage);
+		if (stage == 1)
+			expect (HWCL_TEntModel (HWM_ICEHIT) != NULL, "cancelled shards skip flash lookup", stage);
 	}
 
 	static const int point_types[] = {HWTE_DRILLA_EXPLODE, HWTE_BIGGRENADE, HWTE_AXE_BOUNCE};
@@ -1414,11 +1486,10 @@ static void test_effects (void)
 		srand (123);
 		int next = rand ();
 		srand (123);
-		skip_sound_exits = second;
-		cancel_sound = 3;
+		cancel_sample = hwcl_tent_sfx[second ? HWS_SUNHIT : HWS_SUNSTAFF];
 		run_exact (HWTE_CUBEBEAM, "cancel cube playback");
-		cancel_sound = skip_sound_exits = 0;
-		expect (host_status == 3 && !sound_channel &&
+		cancel_sample = NULL;
+		expect (host_status == 3 && !sound_channel && strlen (impact.calls) == (size_t)second + 1 &&
 				impact.sample == hwcl_tent_sfx[second ? HWS_SUNHIT : HWS_SUNSTAFF]->name &&
 				!sun_trails && !stream_calls && !mod_calls && rand () == next,
 				"cube mixer exit stops before trail and skin draw", second);
@@ -1549,9 +1620,10 @@ static void test_effects (void)
 			for (n = 0; n < 30; ++n) (void)rand (); /* three chunks, no model draw */
 		int next = rand ();
 		srand (17);
-		HWCL_ImpactChunks (pos, groups[i].material, false, mode ? 3 : 0);
+		int status = HWCL_TryImpactChunks (pos, groups[i].material, false, mode ? 3 : 0,
+				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitDebris);
 		expect (live_explosions () == (mode == 3 ? 3 : 0) && rand () == next &&
-			mod_calls == (mode == 1 || mode == 3) && host_status == cancel_model,
+			mod_calls == (mode == 1 || mode == 3) && status == cancel_model,
 			"impact group model lookup and draw count", mode);
 		if (mode == 3)
 			for (n = 0; n < 3; ++n)
@@ -1903,8 +1975,9 @@ static void test_effects (void)
 		int count = burst_stop == bolts ? bolts : burst_stop + 1;
 		burst_count = 0;
 		srand (42);
-		HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_FinishBlastOrigin,
-				HWCL_TEntEntityOrigin, rand, HWCL_PlayLightning, capture_bolt, HWCL_TEntDirection, HWCL_EmitSpellLayer);
+		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_FinishBlastOrigin,
+				HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound, capture_bolt, HWCL_TEntDirection,
+				cl.time, HWCL_TryEffectModel, HWCL_EmitSpellLayer);
 		int next = rand ();
 		srand (42);
 		(void)rand (); /* sound variant */
@@ -1929,7 +2002,7 @@ static void test_effects (void)
 			expect (!memcmp (source, burst_source[n], sizeof(source)) &&
 				!memcmp (dest, burst_dest[n], sizeof(dest)), "burst endpoints", n);
 		}
-		expect (burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
+		expect (!status && burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
 	}
 
 	for (int radial = 0; radial <= 1; ++radial)
@@ -2037,12 +2110,20 @@ static void test_effects (void)
 	}
 
 	reset_world ();
+	HWCL_TEntModel (HWM_STLGHTNG);
+	stream_calls = 0;
 	models_missing = true;
+	begin (HWTE_CHAINLIGHTNING);
+	put_short (5);
+	put_coord3 (1, 2, 3);
+	put_coord3 (4, 5, 6);
+	put_coord3 (0, 0, 0);
 	srand (42);
 	int next_skin = rand ();
 	srand (42);
-	HWCL_SpellLayers (HWTE_CHAINLIGHTNING, vec3_origin);
-	expect (!live_explosions () && rand () == next_skin, "missing shock skips skin draw", -1);
+	run_exact (HWTE_CHAINLIGHTNING, "chain without a shock model");
+	expect (stream_calls == 1 && !live_explosions () && rand () == next_skin,
+			"missing shock skips skin draw but keeps the bolt", -1);
 
 	/* A failed visual pass must not suppress the final impact sound. */
 	static const struct { int type; const char *sample; } blast_sounds[] = {
@@ -2490,8 +2571,34 @@ static void test_effects (void)
 #else
 		const char *expected = "";
 #endif
-		expect (host_status == 3 && !live_explosions () && !strcmp (impact.calls, expected) && rand () == next,
+		expect (host_status == 3 && !live_explosions () && !impact.sample &&
+				!strcmp (impact.calls, expected) && rand () == next,
 				"cancel stops later impact draws and sound", type);
+	}
+
+	for (int style = 0; style <= 3; ++style)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "death variants", style);
+		host_frametime = .1;
+		begin (HWTE_PLAYER_DEATH);
+		put_coord3 (1, 2, 3);
+		put_bytes (3, 0);
+		put_byte (style);
+		srand (42);
+		for (n = 0; n < 4 * 14; ++n) (void)rand ();
+		int id = style == 1 ? (rand () & 1 ? HWS_GIB1 : HWS_GIB2) :
+				style == 0 ? HWS_BIG_GIB : HWS_TELEFRAG;
+		int next = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_sound = 3;
+		run_exact (HWTE_PLAYER_DEATH, "death playback after gibs");
+		cancel_sound = 0;
+		expect (live_explosions () == 4 && rand () == next &&
+				(style == 3 ? !host_status && !impact.sample :
+				 host_status == 3 && !sound_channel && impact.sample == hwcl_tent_sfx[id]->name),
+				"death variant follows all pieces and preserves them on cancellation", style);
 	}
 
 	/* Replay Raven's launch arithmetic independently of model availability. */
@@ -3173,7 +3280,9 @@ static void test_effects (void)
 		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt, draw_sound,
 				HWCL_TryEffectModel, HWCL_EmitTrailSprite);
 		expect (!status && live_explosions () == 1 + rates[i].spawn &&
-				mod_calls == loads + rates[i].spawn, "Purify rate gates model lookup and spawn", i);
+				mod_calls == loads + rates[i].spawn &&
+				(!rates[i].spawn || hwcl_explosions[1].model == HWCL_TEntModel (HWM_RING)),
+				"Purify rate gates model lookup and ring spawn", i);
 	}
 	for (int ring = 0; ring <= 1; ++ring)
 	for (int mode = 0; mode < 4; ++mode)
@@ -3479,8 +3588,8 @@ static void test_effects (void)
 		if (zap && !missing) (void)rand ();
 		int next = rand ();
 		srand (42);
-		HWCL_SpellLayers (type, vec3_origin);
-		expect (live_explosions () == !missing && rand () == next,
+		int status = HWCL_TrySpellLayers (type, vec3_origin, cl.time, rand, HWCL_TryEffectModel, HWCL_EmitSpellLayer);
+		expect (!status && live_explosions () == !missing && rand () == next,
 			"only a loaded chain shock draws a skin", type);
 		if (!missing)
 			expect (hwcl_explosions[0].model == HWCL_TEntModel (HWM_VORPSHOK) &&
@@ -3496,9 +3605,10 @@ static void test_effects (void)
 		if (overlay)
 			HWCL_TEntModel (HWM_BLAST);
 		cancel_model = 3;
-		HWCL_SpellLayers (HWTE_SUNSTAFF_POWER, vec3_origin);
+		int status = HWCL_TrySpellLayers (HWTE_SUNSTAFF_POWER, vec3_origin, cl.time, rand,
+				HWCL_TryEffectModel, HWCL_EmitSpellLayer);
 		cancel_model = 0;
-		expect (host_status == 3 && live_explosions () == overlay,
+		expect (status == 3 && live_explosions () == overlay,
 				"cancelled spell keeps only previously emitted layers", overlay);
 		if (!overlay)
 			expect (HWCL_TEntModel (HWM_STSUNSF3) != NULL,
@@ -4422,14 +4532,14 @@ static void test_muzzle_hooks (void)
 	for (int cancel = 0; cancel <= 1; ++cancel)
 	{
 		reset_world ();
-		muzzle_ncalls = 0;
+		basis_calls = muzzle_ncalls = host_status = 0;
 		models_missing = !cancel;
 		cancel_model = cancel ? 3 : 0;
 		begin (HWTE_BLOODRAIN);
 		put_coord3 (1, 2, 3);
 		put_bytes (4, 255);
 		run_exact (HWTE_BLOODRAIN, "unavailable rain model");
-		expect (!live_explosions () && !muzzle_ncalls && host_status == cancel_model,
+		expect (!live_explosions () && !muzzle_ncalls && !basis_calls && host_status == cancel_model,
 				"unavailable rain model suppresses all drops", cancel);
 		cancel_model = 0;
 	}
