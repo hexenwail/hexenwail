@@ -31,7 +31,7 @@ pub struct Entity {
     playerflags: c_int,
 }
 
-const ENTITIES: usize = 768;
+pub(crate) const ENTITIES: usize = 768;
 const PLAYERS: usize = 32;
 
 // Append in slot order after the brushes: the collision selector retains

@@ -578,6 +578,30 @@ mod ffi {
         }
     }
 
+    #[cfg(feature = "cl_entities_hw")]
+    #[no_mangle]
+    pub(crate) extern "C" fn HWCL_PredBuildPhysents(
+        candidates: &[Solid; crate::cl_entities_hw::ENTITIES], n: c_int,
+        center: &Vec3, reach: f32,
+        out: &mut [crate::physent::Physent; crate::physent::MAX_PHYSENTS],
+    ) -> c_int {
+        // Slot zero is the world. Rank indices, not entire collision boxes.
+        let mut picks = [MaybeUninit::uninit(); crate::physent::MAX_PHYSENTS - 1];
+        let count = select(&candidates[..n as usize], *center, reach, &mut picks);
+        for (dst, pick) in out[1..].iter_mut().zip(&picks[..count]) {
+            // SAFETY: select initializes precisely the returned prefix.
+            let src = &candidates[unsafe { pick.assume_init() } as usize];
+            // The static output starts zeroed. Field writes preserve padding.
+            dst.origin = src.origin;
+            dst.model = src.model.cast();
+            dst.mins = src.mins;
+            dst.maxs = src.maxs;
+            dst.angles = src.angles;
+            dst.info = src.info;
+        }
+        count as c_int
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredSelectSolids(
         solids: *const Solid, n: c_int, center: &Vec3, reach: f32, max: c_int, out: *mut c_int,

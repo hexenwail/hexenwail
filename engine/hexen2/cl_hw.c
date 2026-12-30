@@ -197,6 +197,8 @@ typedef struct
 extern int HWCL_PredPlayers (hwcl_pred_solid_t out[HWCL_MAX_CLIENTS],
 		const hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
 		const vec3_t mins, const vec3_t maxs, const vec3_t crouch);
+extern int HWCL_PredBuildPhysents (const hwcl_pred_solid_t candidates[HWCL_MAX_ENTITIES],
+		int count, const vec3_t center, float reach, physent_t out[MAX_PHYSENTS]);
 
 static hwcl_predict_t hwcl_pred;
 /* 0 is the old single-step prediction, kept for A/B and as the fallback. */
@@ -1507,9 +1509,7 @@ static void HWCL_PredWorldOnly (void)
 static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 {
 	static hwcl_pred_solid_t cand[HWCL_MAX_ENTITIES];
-	static int pick[MAX_PHYSENTS];
 	int n = 0;
-	int picked;
 	int i;
 
 	HWCL_PredWorldOnly ();
@@ -1531,22 +1531,8 @@ static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 	n += HWCL_PredPlayers (&cand[n], hwcl_server_state.players, hwcl_playernum,
 			player_mins, player_maxs, player_maxs_crouch);
 
-	picked = HWCL_PredSelectSolids (cand, n, center, reach,
-			MAX_PHYSENTS - 1, pick);
-	for (i = 0; i < picked; i++)
-	{
-		const hwcl_pred_solid_t *c = &cand[pick[i]];
-		physent_t *pe = &hwcl_pred_physents[hwcl_pred_numphysents++];
-
-		memset (pe, 0, sizeof(*pe));
-		pe->model = (qmodel_t *)c->model;
-		VectorCopy (c->origin, pe->origin);
-		VectorCopy (c->angles, pe->angles);
-		VectorCopy (c->mins, pe->mins);
-		VectorCopy (c->maxs, pe->maxs);
-		pe->info = c->info;
-	}
-	hwcl_pred_trace_solids = picked;
+	hwcl_pred_trace_solids = HWCL_PredBuildPhysents (cand, n, center, reach, hwcl_pred_physents);
+	hwcl_pred_numphysents = 1 + hwcl_pred_trace_solids;
 }
 
 static void HWCL_PredStepPmove (hwcl_pred_state_t *state,

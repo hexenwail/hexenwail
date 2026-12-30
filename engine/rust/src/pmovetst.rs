@@ -20,17 +20,7 @@ use crate::msg_io::UsercmdC;
 use crate::world_hull::facts;
 use crate::world_trace::{contents, hull_check, BoxHull, Hull, HullQuery, Trace, TracePlane};
 
-#[repr(C)]
-pub(super) struct Physent {
-    pub(super) origin: Vec3,
-    pub(super) model: *const u8,
-    pub(super) mins: Vec3,
-    pub(super) maxs: Vec3,
-    pub(super) angles: Vec3,
-    pub(super) info: c_int,
-}
-
-pub(super) const MAX_PHYSENTS: usize = 64;
+pub(super) use crate::physent::{Physent, MAX_PHYSENTS};
 
 #[repr(C)]
 pub(super) struct PlayerMoveState {

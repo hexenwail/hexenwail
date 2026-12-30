@@ -173,6 +173,30 @@ static void player_solids (void)
 	CHECK (out[29].info == 32 && out[30].info == 30);
 }
 
+static void prediction_physents (void)
+{
+	static hwcl_pred_solid_t candidates[HWCL_MAX_ENTITIES];
+	static physent_t out[MAX_PHYSENTS];
+	const vec3_t center = {0};
+	out[0].model = &world;
+	out[1].info = -1;
+	CHECK (!HWCL_PredBuildPhysents (candidates, 0, center, 256, out));
+	CHECK (out[0].model == &world && out[1].info == -1);
+	/* Equal distances fill the remaining slots in input order. */
+	for (int i = 0; i < HWCL_MAX_ENTITIES; i++)
+		candidates[i].info = i + 1;
+	candidates[0].model = &door;
+	candidates[0].angles[1] = 45;
+	candidates[1].mins[2] = -24;
+	candidates[1].maxs[2] = 16;
+	CHECK (HWCL_PredBuildPhysents (candidates, HWCL_MAX_ENTITIES, center, 256, out)
+			== MAX_PHYSENTS - 1);
+	CHECK (out[0].model == &world && out[1].model == &door && out[1].angles[1] == 45);
+	CHECK (!out[2].model && out[2].mins[2] == -24 && out[2].maxs[2] == 16);
+	for (int i = 1; i < MAX_PHYSENTS; i++)
+		CHECK (out[i].info == i);
+}
+
 int main (void)
 {
 	raw_move ();
@@ -182,5 +206,6 @@ int main (void)
 	exercise ("Rust");
 	prediction_target ();
 	player_solids ();
+	prediction_physents ();
 	return 0;
 }

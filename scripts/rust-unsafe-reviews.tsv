@@ -30,6 +30,7 @@ engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan
 engine/rust/src/cl_effect.rs	#2205: The packet thread reads update fields into local values before borrowing the pool. A sticky read error blocks publication, and a checked live slot must match the translated type before accessing its union.
 engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
 engine/rust/src/cl_entities.rs	#2241: On the client thread, pool allocation selects one live light slot. Flash initialization mutates only that slot from copied origin and live forward values; jitter takes no pointer and cannot reenter the pool.
+engine/rust/src/cl_predict_hw.rs	#2291: The predictor ranks indices into disjoint static candidate and physent buffers. Only the initialized prefix returned by select is read. Model pointers remain opaque.
 engine/rust/src/cl_entities_hw.rs	#2283: Check the one-based server view before indexing the 32 players or passing it to render storage. Active tracked players never become prediction targets. #2279: Player storage is disjoint from live render entities.
 engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
 engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Bound directory and member access by the owning allocation and end borrows before host callbacks.
