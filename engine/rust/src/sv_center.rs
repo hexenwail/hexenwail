@@ -5,6 +5,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 /// C adds the bounds in float, then the unsuffixed 0.5 promotes the
 /// product and origin addition to double. Narrow before wire quantization.
 #[inline]

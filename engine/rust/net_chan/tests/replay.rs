@@ -52,7 +52,11 @@ extern "C" {
 }
 #[cfg(not(feature = "c-oracle"))]
 use channel::imp::NET_DROP as net_drop;
-thread_local! {static SWEEP:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};static WIRE:RefCell<Option<Vec<u8>>>=const{RefCell::new(None)};}
+thread_local! {
+    static SWEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WIRE: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    static BURST: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };
+}
 #[no_mangle]
 unsafe extern "C" fn Observe(flags: u32, text: *const c_char) {
     println!("log {flags} {:?}", CStr::from_ptr(text));
@@ -69,6 +73,9 @@ unsafe extern "C" fn Cvar_RegisterVariable(v: *mut cvar::CvarC) {
 unsafe extern "C" fn ObservePacket(n: i32, data: *const u8, to: *const Addr) {
     assert!((4..=7508).contains(&n));
     let bytes = std::slice::from_raw_parts(data, n as usize);
+    if BURST.with(|b| b.borrow_mut().as_mut().map(|packets| packets.push(bytes.to_vec()))).is_some() {
+        return;
+    }
     if !SWEEP.with(|s| s.get()) {
         println!("wire {:?}:{} {}", (*to).ip, (*to).port, hex(bytes));
     }
@@ -154,10 +161,12 @@ unsafe fn rx(c: &mut Chan, bytes: &[u8]) -> i32 {
         bytes.len() as i32,
     );
     let ok = process(c);
-    println!("read {} {} {}", ok, { msg_io::msg_readcount }, {
-        msg_io::msg_badread
-    });
-    state(c);
+    if !SWEEP.with(|s| s.get()) {
+        println!("read {} {} {}", ok, { msg_io::msg_readcount }, {
+            msg_io::msg_badread
+        });
+        state(c);
+    }
     ok
 }
 const CASES: [&str; 8] = [
@@ -195,6 +204,34 @@ unsafe fn scenario(name: &str) {
                 c.cleartime = realtime + 200. * c.rate + d;
                 assert_eq!(packet(c), (d < 0.) as i32);
                 state(c);
+            }
+            #[cfg(not(feature = "c-oracle"))]
+            {
+                use channel::imp::HWCL_RequestSignon;
+                SWEEP.with(|s| s.set(true));
+                // Fresh acceptance discards stale state and sends immediately.
+                c.outgoing_sequence = 42;
+                c.good_count = 42;
+                enqueue(c, b"stale");
+                HWCL_RequestSignon(c, &addr);
+                assert_eq!(c.good_count, 0);
+                assert_eq!(wire(), b"\0\0\0\x80\0\0\0\0\x04new\0");
+
+                // Reconnect while the first command is still awaiting ACK.
+                enqueue(c, b"\x04kill\0");
+                HWCL_RequestSignon(c, std::ptr::null());
+                assert!(WIRE.with(|w| w.borrow().is_none()));
+                assert_eq!(c.outgoing_sequence, 1);
+                assert_eq!(c.reliable_length, 5);
+                assert_eq!(&c.reliable_buf[..5], b"\x04new\0");
+                assert_eq!(rx(c, b"\x01\0\0\0\0\0\0\x80"), 1);
+                assert_eq!(tx(c, b"", true), b"\x01\0\0\x80\x01\0\0\0\x04kill\0\x04new\0");
+                assert_eq!(c.good_count, 1);
+                assert_eq!(rx(c, b"\x01\0\0\0\0\0\0\x80"), 0);
+                assert_eq!(c.good_count, 1);
+                HWCL_RequestSignon(c, std::ptr::null());
+                assert_eq!(rx(c, b"\x02\0\0\0\x01\0\0\0"), 1);
+                assert_eq!(c.good_count, 2);
             }
         }
         "out-of-band" => {
@@ -241,6 +278,57 @@ unsafe fn scenario(name: &str) {
             }
             assert_eq!(rx(c, &[6, 0, 0, 0, 3, 0, 0, 0]), 1);
             assert_eq!((c.drop_count, net_drop), (2, 2));
+            #[cfg(not(feature = "c-oracle"))]
+            {
+                use channel::imp::HWCL_ProcessPacket;
+                let mut data = [7, 0, 0, 128, 0, 0, 0, 0, 42];
+                SZ_Init(&raw mut net_message, data.as_mut_ptr(), data.len() as i32);
+                net_message.cursize = data.len() as i32;
+                net_from = addr;
+                net_from.port += 1;
+                msg_io::msg_readcount = 3;
+                let server = net_from;
+                assert_eq!(HWCL_ProcessPacket(c, &server), 0);
+                assert_eq!({ msg_io::msg_readcount }, 3);
+                assert_eq!(c.incoming_sequence, 6);
+                net_from = addr;
+                assert_eq!(HWCL_ProcessPacket(std::ptr::null_mut(), &addr), 0);
+                assert_eq!(HWCL_ProcessPacket(c, &server), 2);
+                assert_eq!(msg_io::MSG_ReadByte(), 42);
+                assert_eq!(HWCL_ProcessPacket(c, &server), 0); // duplicate reliable
+                assert_eq!(c.incoming_reliable_sequence, 1);
+                data[0] = 8;
+                data[3] = 0;
+                data[7] = 128; // an ACK alone is not a reliable payload
+                assert_eq!(HWCL_ProcessPacket(c, &server), 1);
+                assert_eq!(c.incoming_reliable_sequence, 1);
+                data[0] = 9;
+                data[3] = 128;
+                assert_eq!(HWCL_ProcessPacket(c, &server), 2);
+                assert_eq!(c.incoming_reliable_sequence, 0);
+
+                // A live channel's peer does not authorize a reply on behalf
+                // of a different handshake endpoint.
+                data[..4].fill(255);
+                data[4] = b'j';
+                msg_io::msg_readcount = 3;
+                assert_eq!(HWCL_ProcessPacket(c, &server), 0);
+                assert_eq!({ msg_io::msg_readcount }, 3);
+                net_from = server;
+                for len in 0..4 {
+                    net_message.cursize = len;
+                    assert_eq!(HWCL_ProcessPacket(std::ptr::null_mut(), &server), 0);
+                    assert_eq!({ msg_io::msg_readcount }, 3);
+                }
+                net_message.cursize = 4;
+                assert_eq!(HWCL_ProcessPacket(std::ptr::null_mut(), &server), 3);
+                assert_eq!({ msg_io::msg_readcount }, 0);
+                net_message.cursize = 5;
+                assert_eq!(HWCL_ProcessPacket(c, &server), 3);
+                assert_eq!(msg_io::MSG_ReadLong(), -1);
+                assert_eq!(msg_io::MSG_ReadByte(), b'j' as i32);
+                assert_eq!(c.incoming_sequence, 9);
+            }
         }
         "overflow" => {
             for n in 0..2 {
@@ -251,6 +339,19 @@ unsafe fn scenario(name: &str) {
             assert!(WIRE.with(|w| w.take()).is_none());
             assert_eq!(c.fatal_error, 1);
             state(c);
+            #[cfg(not(feature = "c-oracle"))]
+            {
+                use channel::imp::{HWCL_ChannelFrame, HWCL_SendDrop};
+                SWEEP.with(|s| s.set(true));
+                assert_eq!(HWCL_ChannelFrame(c, 1), 1);
+                assert_eq!((c.message.overflowed, c.message.cursize, c.fatal_error), (0, 0, 0));
+                assert_eq!(HWCL_ChannelFrame(c, 1), 0);
+                BURST.with(|b| b.replace(Some(Vec::new())));
+                HWCL_SendDrop(c);
+                let packets = BURST.with(|b| b.take().unwrap());
+                assert_eq!(packets.len(), 3);
+                assert!(packets.iter().all(|packet| &packet[8..] == b"\x04drop\0"));
+            }
         }
         "rate" => {
             for _ in 0..4 {
@@ -259,6 +360,19 @@ unsafe fn scenario(name: &str) {
             }
             realtime += 1000.;
             state(c);
+            #[cfg(not(feature = "c-oracle"))]
+            {
+                use channel::imp::HWCL_ChannelFrame;
+                SWEEP.with(|s| s.set(true));
+                enqueue(c, b"\x04new\0");
+                c.cleartime = realtime + 100.;
+                assert_eq!(HWCL_ChannelFrame(c, 0), 0);
+                c.cleartime = realtime;
+                assert_eq!(HWCL_ChannelFrame(c, 1), 0);
+                assert!(WIRE.with(|w| w.borrow().is_none()));
+                assert_eq!(HWCL_ChannelFrame(c, 0), 0);
+                assert_eq!(&wire()[8..], b"\x04new\0");
+            }
         }
         "crowded" => {
             rx(p, &tx(c, b"", true));
@@ -283,6 +397,28 @@ unsafe fn scenario(name: &str) {
                     enqueue(c, &[b'r'; 7500][..7500 - spare]);
                     let sent = tx(c, &[0; 33][..n], n == spare);
                     assert_eq!(sent.len(), 7508 - spare + if n == spare { n } else { 0 });
+                }
+            }
+            #[cfg(not(feature = "c-oracle"))]
+            for queued in [0, 7494, 7495] {
+                setup(c, &addr);
+                if queued != 0 {
+                    enqueue(c, &[b'r'; 7500][..queued]);
+                }
+                BURST.with(|b| b.replace(Some(Vec::new())));
+                channel::imp::HWCL_SendDrop(c);
+                let packets = BURST.with(|b| b.take().unwrap());
+                assert_eq!(packets.len(), 3);
+                for (seq, bytes) in packets.iter().enumerate() {
+                    let reliable = seq == 0 && queued != 0;
+                    let mut expected = vec![seq as u8, 0, 0, if reliable { 128 } else { 0 }, 0, 0, 0, 0];
+                    if reliable {
+                        expected.resize(8 + queued, b'r');
+                    }
+                    if !reliable || queued <= 7494 {
+                        expected.extend_from_slice(b"\x04drop\0");
+                    }
+                    assert_eq!(*bytes, expected);
                 }
             }
         }
