@@ -787,17 +787,23 @@ extern "C" fn emit_acid_puff(now: f64, dt: f64) -> i32 {
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_RavenSmoke"]
-extern "C" fn raven_smoke(ex: &mut ExplosionMotion, now: f64, lifetime: f64, dying: i32, puff: i32) {
-    // Use the original puff index even if a sibling model failed to load.
+extern "C" fn raven_smoke(
+    origin: &Vec3, now: f64, lifetime: f64, dying: i32,
+    emit: extern "C" fn(i32, &Vec3, &Vec3, f64, f64) -> i32,
+) {
+    let end = now + lifetime;
     if dying != 0 {
-        ex.velocity[1] = (1.0 - puff as f32) * 8.0;
-        ex.velocity[2] = -10.0;
+        // A missing color must not shift or suppress its neighbors.
+        for (red, drift) in [(0, 8.0), (1, 0.0), (0, -8.0)] {
+            emit(red, origin, &[0.0, drift, -10.0], now, end);
+        }
     } else {
-        ex.origin[2] -= 5.0 * puff as f32;
-        ex.velocity[2] = 8.0;
+        // All three layers require the same white smoke model.
+        for offset in [0.0, 5.0, 10.0] {
+            let pos = [origin[0], origin[1], origin[2] - offset];
+            if emit(0, &pos, &[0.0, 0.0, 8.0], now, end) == 0 { break; }
+        }
     }
-    ex.start = now;
-    ex.end = now + lifetime;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

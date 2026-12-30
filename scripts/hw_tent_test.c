@@ -865,15 +865,23 @@ static void test_effects (void)
 	/* Cache a miss for one colour only. Surviving puffs keep their slots
 	 * in the fan, and the sound still plays even without any sprites. */
 	for (r = 0; r < 2; ++r)
-	for (int missing = 0; missing < 3; ++missing)
+	for (int missing = 0; missing < 4; ++missing)
 	{
 		int type = r ? HWTE_HWRAVENDIE : HWTE_HWRAVENEXPLODE;
 		reset_world ();
 		expect (!HWCL_PrecacheTEntSounds (), "raven sound bank", type);
+		for (int bytes = 0; bytes < 6; ++bytes)
+		{
+			begin (type);
+			put_bytes (bytes, 255);
+			expect (HWCL_ParseTempEntity () && msg_badread && !impact.calls[0] && !live_explosions (),
+					"partial raven origin produces neither smoke nor sound", type);
+		}
 		if (missing)
 		{
 			models_missing = true;
-			HWCL_TEntModel (missing == 1 ? HWM_WHTSMK1 : HWM_REDSMK1);
+			if (missing & 1) HWCL_TEntModel (HWM_WHTSMK1);
+			if (missing & 2) HWCL_TEntModel (HWM_REDSMK1);
 			models_missing = false;
 		}
 		begin (type);
@@ -886,10 +894,11 @@ static void test_effects (void)
 		for (int puff = 0; puff < 3; ++puff)
 		{
 			int red = r && puff == 1;
-			if (missing == (red ? 2 : 1))
+			if (missing & (red ? 2 : 1))
 				continue;
 			ex = &hwcl_explosions[n++];
 			expect (ex->model == HWCL_TEntModel (red ? HWM_REDSMK1 : HWM_WHTSMK1) &&
+					ex->origin[0] == 10 && ex->origin[1] == 20 && ex->velocity[0] == 0 &&
 					ex->origin[2] == (r ? 30 : 30 - 5 * puff) && ex->velocity[2] == (r ? -10 : 8) &&
 					ex->velocity[1] == (r ? 8 - 8 * puff : 0) && ex->startTime == cl.time &&
 					ex->endTime == cl.time + 0.5, "raven fan or rising stack", type);
