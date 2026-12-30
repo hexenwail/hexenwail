@@ -371,10 +371,10 @@ static dlight_t test_dlight;
 static dlight_t *CL_AllocDlight (int key) { (void)key; return &test_dlight; }
 
 static int chunk_trail;
-static vec3_t trail_start;
+static vec3_t trail_start, trail_end;
 static void R_RocketTrail (vec3_t a, vec3_t b, int t)
 {
-	(void)b;
+	VectorCopy (b, trail_end);
 	chunk_trail = t;
 	VectorCopy (a, trail_start);
 }
@@ -765,11 +765,13 @@ static void test_puff_motion (void)
 	expect (puff.origin[0] == 20 && puff.origin[1] == 20 && puff.origin[2] == 30 &&
 			!puff.velocity[0] && puff.velocity[1] == 200 && puff.velocity[2] == 20,
 			"puff launches tangent to its orbit", -1);
+	VectorCopy (puff.origin, puff.oldorg);
 	VectorSet (puff.origin, 16, 28, 30);
 	chunk_trail = -1;
 	HWCL_TelPuffMove (&puff);
 	expect (puff.velocity[0] == -262 && puff.velocity[1] == 184 &&
-			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile,
+			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile &&
+			trail_start[0] == 20 && trail_end[0] == 16 && trail_end[1] == 28,
 			"puff spirals inward and draws a magic missile trail", -1);
 	reset_world ();
 	fill_pool ();
@@ -783,11 +785,11 @@ static void test_puff_motion (void)
 	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;
 	puff_roll = 2;
-	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast, R_RocketTrail);
 	expect (!puff.velocity[0] && !puff.velocity[1] && puff.velocity[2] == 40,
 			"centred puff keeps vertical speed at forty", -1);
 	puff_roll = 1;
-	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast, R_RocketTrail);
 	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
 	reset_world ();
 }
@@ -3321,7 +3323,8 @@ static void test_effects (void)
 		ex = HWCL_NewExplosion (HWM_BLAST);
 		sound_roll = rates[i].roll;
 		int loads = mod_calls;
-		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt, draw_sound,
+		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt,
+				ex->oldorg, ex->origin, R_RocketTrail, draw_sound,
 				HWCL_TryEffectModel, HWCL_EmitTrailSprite);
 		expect (!status && live_explosions () == 1 + rates[i].spawn &&
 				mod_calls == loads + rates[i].spawn &&
@@ -3334,6 +3337,7 @@ static void test_effects (void)
 		reset_world ();
 		if (mode == 2) fill_pool ();
 		ex = mode == 2 ? hwcl_explosions : HWCL_NewExplosion (HWM_BLAST);
+		VectorSet (ex->oldorg, 4, 5, 6);
 		VectorSet (ex->origin, 10, -20, 30);
 		VectorSet (ex->angles, 15, 25, -35);
 		VectorSet (ex->velocity, 12, 13, 14);
@@ -3355,6 +3359,7 @@ static void test_effects (void)
 		expect (host_status == (mode == 3 ? 3 : 0) && rand () == next,
 				"only Purify draws, even on cancellation, miss or slot reuse", mode);
 		expect (chunk_trail == (ring ? rt_purify : rt_acidball) &&
+			trail_start[0] == 4 && trail_end[0] == 10 && trail_end[1] == -20 &&
 			hwcl_tent_allocs == allocs + (mode == 0 || mode == 2), "trail survives unavailable sprite", ring);
 		if (mode == 1 || mode == 3) continue;
 		hwcl_explosion_t *sprite = &hwcl_explosions[mode == 0];

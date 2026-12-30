@@ -614,16 +614,11 @@ static int HWCL_ChunkFizzle (vec3_t pos)
 	return HWCL_TryTEntSound (0, hwcl_tent_sfx[HWS_DROPFIZZLE], pos);
 }
 
-static void HWCL_ChunkTrail (vec3_t start, vec3_t end, int trail)
-{
-	R_RocketTrail (start, end, trail);
-}
-
 static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryStepChunk (ex, (int)ex->data, HWCL_TEntEmpty (ex->origin),
 			cl.time, host_frametime, movevars.gravity, HWCL_NormalizeFast, rand,
-			HWCL_ChunkSplash, HWCL_ChunkFizzle, HWCL_ChunkTrail));
+			HWCL_ChunkSplash, HWCL_ChunkFizzle, R_RocketTrail));
 }
 
 _Static_assert (HWTE_METEORHIT == 37 && HWTE_ICEHIT == 42 && HWTE_AXE_EXPLODE == 52 &&
@@ -703,14 +698,13 @@ _Static_assert (HWTE_PURIFY2_MISSILE == 71 && HWTE_SWORD_SHOT == 72 && HWTE_METE
 		HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79 && HWTE_ACID_BLOB_FLY == 80 &&
 		rt_smoke == 1 && rt_acidball == 16 && HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 &&
 		HWEX_STILL_FRAME == 4 && DRF_TRANSLUCENT == 128, "cl_tent.rs shot launch styles");
-extern void HWCL_StepShot (hwcl_explosion_t *ex, int trail, float *data, double now, double dt);
+extern void HWCL_StepShot (hwcl_explosion_t *ex, int trail, float *data, double now, double dt,
+		void (*draw_trail)(vec3_t, vec3_t, int));
 
 static void HWCL_UpdateShot (hwcl_explosion_t *ex)
 {
 	/* Both endpoints include the muzzle slide until this callback returns. */
-	R_RocketTrail (ex->oldorg, ex->origin, ex->trail);
-	if (ex->trail == rt_blood || ex->trail == rt_vorpal)
-		HWCL_StepShot (ex, ex->trail, &ex->data, cl.time, host_frametime);
+	HWCL_StepShot (ex, ex->trail, &ex->data, cl.time, host_frametime, R_RocketTrail);
 }
 
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_REDSMK1 == 6 && HWS_RAVENDIE == 8 && HWS_RAVENGO == 9,
@@ -748,6 +742,7 @@ static void HWCL_EmitLineSprite (qmodel_t *model, const void *motion)
 
 _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
 extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
+		vec3_t start, vec3_t end, void (*draw_trail)(vec3_t, vec3_t, int),
 		int (*draw)(void), int (*resolve)(int, qmodel_t **),
 		void (*emit)(hwcl_explosion_t *, qmodel_t *, const void *));
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
@@ -768,9 +763,9 @@ static void HWCL_EmitTrailSprite (hwcl_explosion_t *shot, qmodel_t *model, const
 
 static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 {
-	R_RocketTrail (shot->oldorg, shot->origin, shot->trail);
+	/* Allocation can recycle the shot after the trail has been drawn. */
 	Host_Propagate (HWCL_TryTrailSprite (shot, shot->trail, cl.time, host_frametime,
-			rand, HWCL_TryEffectModel, HWCL_EmitTrailSprite));
+			shot->oldorg, shot->origin, R_RocketTrail, rand, HWCL_TryEffectModel, HWCL_EmitTrailSprite));
 }
 
 _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE == 64 && HWM_NULL == 65,
@@ -779,7 +774,9 @@ extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int 
 		float (*duration)(void), int (*read_ok)(void),
 		int (*resolve)(int, qmodel_t **), void (*spawn)(qmodel_t *, int, const void *, float),
 		int (*explode)(vec3_t));
-extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
+_Static_assert (rt_magicmissile == 13, "cl_tent.rs teleport puff trail");
+extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t),
+		void (*draw_trail)(vec3_t, vec3_t, int));
 extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt, double end,
 		void (*stop)(hwcl_explosion_t *), int (*resolve)(int, qmodel_t **),
 		int (*draw)(void), double unit, void (*sincos_rad)(float, float *, float *),
@@ -788,8 +785,7 @@ extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
-	HWCL_StepPuff (ex, rand, 1.0 / RAND_MAX, HWCL_NormalizeFast);
-	R_RocketTrail (ex->oldorg, ex->origin, rt_magicmissile);
+	HWCL_StepPuff (ex, rand, 1.0 / RAND_MAX, HWCL_NormalizeFast, R_RocketTrail);
 }
 
 static void HWCL_StopPuffs (hwcl_explosion_t *parent)

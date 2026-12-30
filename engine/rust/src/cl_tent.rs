@@ -637,10 +637,16 @@ fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mut f32) -> i
     0
 }
 
-// Called after the trail, when this draw's frame has already been selected.
+#[cfg(feature = "cl_hw_serverdata")]
+type RocketTrail = extern "C" fn(*mut Vec3, *mut Vec3, i32);
+
+// The frame has already been selected; draw before changing the shot.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepShot"]
-extern "C" fn step_shot(ex: &mut ExplosionMotion, trail: i32, data: &mut f32, now: f64, dt: f64) {
+extern "C" fn step_shot(
+    ex: &mut ExplosionMotion, trail: i32, data: &mut f32, now: f64, dt: f64, draw_trail: RocketTrail,
+) {
+    draw_trail(&mut ex.previous, &mut ex.origin, trail);
     const BLOOD: i32 = 2;
     const VORPAL: i32 = 11;
     match trail {
@@ -683,7 +689,7 @@ extern "C" fn try_step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
     splash: extern "C" fn(&mut Vec3, i32), fizzle: extern "C" fn(&mut Vec3) -> i32,
-    trail: extern "C" fn(&mut Vec3, &mut Vec3, i32),
+    trail: RocketTrail,
 ) -> i32 {
     if moving == 0 {
         let status = chunk_impact(ex, material, normalize, random, splash, fizzle);
@@ -1069,10 +1075,12 @@ const SMOKE_RING: i32 = 7;
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryTrailSprite"]
 extern "C" fn try_trail_sprite(
-    shot: *mut u8, trail: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
+    shot: *mut u8, trail: i32, now: f64, dt: f64,
+    start: *mut Vec3, end: *mut Vec3, draw_trail: RocketTrail, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: extern "C" fn(*mut u8, *mut u8, &ExplosionMotion),
 ) -> i32 {
+    draw_trail(start, end, trail);
     let ring = trail == 19;
     let spawn = if ring {
         // Purify draws once even at a guaranteed spawn rate.
@@ -2602,7 +2610,7 @@ fn launch_puff(
 #[export_name = "HWCL_StepPuff"]
 extern "C" fn step_puff(
     ex: &mut ExplosionMotion, draw: extern "C" fn() -> i32, unit: f64,
-    normalize: extern "C" fn(&mut Vec3) -> f32,
+    normalize: extern "C" fn(&mut Vec3) -> f32, draw_trail: RocketTrail,
 ) {
     let rise = unit_draw(draw, unit);
     let delta: Vec3 = core::array::from_fn(|i| ex.angles[i] - ex.origin[i]);
@@ -2614,6 +2622,7 @@ extern "C" fn step_puff(
     velocity[1] = -(direction[0] * 320.0) + delta[1];
     velocity[2] = (velocity[2] as f64 + rise) as f32;
     if velocity[2] > 40.0 { velocity[2] = 30.0; }
+    draw_trail(&mut ex.previous, &mut ex.origin, 13); // rt_magicmissile
 }
 
 extern "C" {
