@@ -65,16 +65,11 @@ pub unsafe extern "C" fn HWCL_ReadServerHeader(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadServerPlayer(
-    data: *mut ServerData,
-    protocol: c_int,
-    maxspeed: *mut f32,
-    entgravity: *mut f32,
-) -> c_int {
+pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
     let slot = MSG_ReadByte();
     read_name(&raw mut (*data).levelname);
     // Even on badread the original finishes the state reset / partial reads.
-    crate::pmove::read_movevars(protocol >= 25, maxspeed, entgravity);
+    crate::pmove::read_movevars(protocol >= 25);
     if msg_badread != 0 {
         return 0;
     }

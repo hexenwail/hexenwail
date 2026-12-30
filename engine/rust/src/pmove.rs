@@ -94,12 +94,11 @@ extern "C" {
 
 /// The outer parser handles msg_badread, including partially read records.
 #[cfg(feature = "cl_hw_serverdata")]
-pub(super) unsafe fn read_movevars(present: bool, maxspeed: *mut f32, entgravity: *mut f32) {
+pub(super) unsafe fn read_movevars(present: bool) {
     use crate::msg_io::MSG_ReadFloat;
 
     if !present {
-        // Protocol 24: reset prediction to hwsv defaults on every signon,
-        // but leave the server's cleared per-player overrides alone.
+        // Protocol 24: reset prediction to hwsv defaults on every signon.
         movevars = MoveVars {
             gravity: 800.0,
             stopspeed: 100.0,
@@ -128,8 +127,19 @@ pub(super) unsafe fn read_movevars(present: bool, maxspeed: *mut f32, entgravity
         waterfriction: MSG_ReadFloat(),
         entgravity: MSG_ReadFloat(),
     };
-    *maxspeed = movevars.maxspeed;
-    *entgravity = movevars.entgravity;
+}
+
+// Live overrides target the same prediction fields as the signon snapshot.
+// A truncated float still writes the reader's zero and sets msg_badread.
+#[cfg(feature = "cl_hw_serverdata")]
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadMoveVar(service: c_int) {
+    use crate::msg_io::MSG_ReadFloat;
+    match service {
+        49 => movevars.maxspeed = MSG_ReadFloat(),
+        50 => movevars.entgravity = MSG_ReadFloat(),
+        _ => unreachable!(),
+    }
 }
 
 /// Snapshot cvars at map spawn, not on each replay. Per-player gravity is
