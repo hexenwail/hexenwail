@@ -237,6 +237,41 @@ fn packets_from_c() {
 }
 
 #[test]
+fn scalar_truncation() {
+    let _lock = READERS.lock().unwrap();
+    let mut data = [0; CAP];
+    let mut sb = buffer(&mut data, 0, &[0x55, 0x80, 0xfe, 0xff]);
+    // SAFETY: READERS serializes the globals. The selected descriptor and
+    // bytes stay live through each read; reset the selection before returning.
+    unsafe {
+        for remaining in 0..4 {
+            sb.cursize = 1 + remaining;
+            MSG_BeginReadingFrom(&raw mut sb);
+            assert_eq!(MSG_ReadByte(), 0x55);
+            assert_eq!(MSG_ReadFloat().to_bits(), 0);
+            assert_eq!((msg_readcount, msg_badread), (1, 1));
+            assert_eq!(MSG_ReadLong(), -1);
+            assert_eq!((msg_readcount, msg_badread), (1, 1));
+            if remaining < 2 {
+                assert_eq!(MSG_ReadShort(), -1);
+                assert_eq!((msg_readcount, msg_badread), (1, 1));
+            }
+            if remaining > 0 {
+                assert_eq!(MSG_ReadChar(), -128);
+                assert_eq!((msg_readcount, msg_badread), (2, 1));
+            }
+        }
+        for cursor in [-1, i32::MAX] {
+            MSG_BeginReadingFrom(&raw mut sb);
+            msg_readcount = cursor;
+            assert_eq!(MSG_ReadLong(), -1);
+            assert_eq!((msg_readcount, msg_badread), (cursor, 1));
+        }
+        MSG_BeginReading();
+    }
+}
+
+#[test]
 fn signed_wire_grid() {
     let _lock = READERS.lock().unwrap();
     // Each signed short is both an exact eighth-unit coordinate and an exact
