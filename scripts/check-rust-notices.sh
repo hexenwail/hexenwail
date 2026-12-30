@@ -161,6 +161,7 @@ derived_map() {
 	engine/rust/src/sv_redirect_hw.rs       engine/rust/sv_redirect_hw/tests/original.c
 	engine/rust/src/cl_hw_serverdata.rs     engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
+	engine/rust/src/cl_packed_hw.rs         engine/rust/cl_entities_hw/tests/packed.c
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_demo.rs              engine/rust/cl_demo/tests/cl_demo.c
 	engine/rust/src/cl_demo.rs              engine/rust/cl_entities/tests/cl_main.c

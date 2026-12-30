@@ -1601,8 +1601,9 @@ static void Con_Printf (const char *fmt, ...) { (void) fmt; }
 #include <stdlib.h>
 typedef unsigned char byte;
 static byte wire[1024];
-static int wire_len, wire_pos, msg_badread;
-static int MSG_ReadByte (void)
+static int wire_len, wire_pos;
+int msg_badread;
+int MSG_ReadByte (void)
 {
 	if (wire_pos >= wire_len)
 	{
@@ -3164,8 +3165,13 @@ def run_runtime(cc, s, td):
     c = Path(td) / "r.c"
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
+    packed = Path(td) / "packed.o"
+    if not packed.exists():
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+                        "-O", "-Cpanic=abort", "-o", str(packed),
+                        str(ROOT / "engine/rust/src/cl_packed_hw.rs")], check=True)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), str(packed), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
