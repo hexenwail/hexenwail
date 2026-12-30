@@ -8,7 +8,10 @@
 // C owns the buffer and renderer storage. Only validated byte ranges escape
 // the reader: GL borrows the poses, software copies them to relocatable hunks.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, CStr};
+use core::mem::MaybeUninit;
 use core::{ptr, slice};
 
 const MAX_FRAMES: i32 = 256;
@@ -83,19 +86,40 @@ pub struct Frame {
     name: [u8; 16],
 }
 
-impl Reader {
-    // The C caller supplies a live, writable range. Check products before
-    // advancing, including on wasm32 where count * stride can wrap usize.
-    fn take(&mut self, count: i32, stride: usize) -> Result<*mut u8> {
+struct Cursor<'a> {
+    reader: &'a mut Reader,
+    bytes: &'a mut [u8],
+}
+
+/// # Safety
+/// The caller exclusively lends the remaining initialized file bytes named
+/// by reader.data and reader.left, disjoint from the reader itself.
+unsafe fn cursor(reader: &mut Reader) -> Cursor<'_> {
+    let bytes = if reader.left == 0 {
+        &mut []
+    } else {
+        // SAFETY: the caller lends exactly the unconsumed file range.
+        unsafe { slice::from_raw_parts_mut(reader.data, reader.left) }
+    };
+    Cursor { reader, bytes }
+}
+
+#[forbid(unsafe_code)]
+impl<'a> Cursor<'a> {
+    // Commit each advance to the C cursor, preserving partial reads on error.
+    fn take(&mut self, count: i32, stride: usize) -> Result<&'a mut [u8]> {
         let len = (count as usize).checked_mul(stride).ok_or(TRUNCATED)?;
-        self.left = self.left.checked_sub(len).ok_or(TRUNCATED)?;
-        let data = self.data;
-        self.data = unsafe { data.add(len) };
+        if len > self.bytes.len() { return Err(TRUNCATED); }
+        let (data, rest) = core::mem::take(&mut self.bytes).split_at_mut(len);
+        self.reader.left = rest.len();
+        self.reader.data = rest.as_mut_ptr();
+        self.bytes = rest;
         Ok(data)
     }
 
     fn bytes<const N: usize>(&mut self) -> Result<[u8; N]> {
-        Ok(unsafe { self.take(1, N)?.cast::<[u8; N]>().read() })
+        let bytes: &[u8] = self.take(1, N)?;
+        Ok(bytes.try_into().unwrap())
     }
 
     fn int(&mut self) -> Result<i32> {
@@ -153,7 +177,7 @@ impl Reader {
         if !(1..=2048).contains(&model.tris) {
             return Err(c"Invalid # of triangles");
         }
-        let soft = self.software != 0;
+        let soft = self.reader.software != 0;
         if model.skins < 1 || (!soft && model.skins > 32) {
             return Err(c"Invalid # of skins");
         }
@@ -166,7 +190,7 @@ impl Reader {
         if soft && model.width & 3 != 0 {
             return Err(c"skinwidth not multiple of 4");
         }
-        if model.skins as usize > self.left / (4 + (model.width * model.height) as usize) {
+        if model.skins as usize > self.bytes.len() / (4 + (model.width * model.height) as usize) {
             return Err(TRUNCATED);
         }
         Ok(model)
@@ -181,13 +205,13 @@ impl Reader {
             if count < 1 {
                 return Err(c"Invalid # of group skins");
             }
-            (count, self.take(count, 4)? as *const u8)
+            (count, self.take(count, 4)?.as_ptr())
         };
         Ok(Skin {
             kind,
             count,
             intervals,
-            pixels: self.take(count, size as usize)?,
+            pixels: self.take(count, size as usize)?.as_mut_ptr(),
         })
     }
 
@@ -225,10 +249,10 @@ impl Reader {
         Ok(v)
     }
 
-    unsafe fn frame(&mut self, model: &Model, poses: *mut Pose) -> Result<Frame> {
+    fn frame(&mut self, model: &Model, poses: &mut [MaybeUninit<Pose>; MAX_FRAMES as usize]) -> Result<Frame> {
         let mut frame = Frame {
             kind: self.int()?,
-            first: self.poses,
+            first: self.reader.poses,
             count: 1,
             interval: 0.0,
             intervals: ptr::null(),
@@ -236,27 +260,28 @@ impl Reader {
             max: [0; 4],
             name: [0; 16],
         };
-        let soft = self.software != 0;
+        let soft = self.reader.software != 0;
         if frame.kind != 0 {
             frame.count = self.int()?;
             // Only GL flattens all poses into one fixed-size table.
-            let limit = if soft { MAX_FRAMES } else { MAX_FRAMES - self.poses };
+            let limit = if soft { MAX_FRAMES } else { MAX_FRAMES - self.reader.poses };
             if !(1..=limit).contains(&frame.count) {
                 return Err(c"Invalid # of group frames");
             }
             frame.min = self.bbox()?;
             frame.max = self.bbox()?;
-            frame.intervals = self.take(frame.count, 4)?;
+            let times = self.take(frame.count, 4)?;
+            frame.intervals = times.as_ptr();
             // GL uses just the first interval; software consumes the whole table.
-            frame.interval = f32::from_le_bytes(frame.intervals.cast::<[u8; 4]>().read());
-        } else if !soft && self.poses >= MAX_FRAMES {
+            frame.interval = f32::from_le_bytes(times[..4].try_into().unwrap());
+        } else if !soft && self.reader.poses >= MAX_FRAMES {
             return Err(c"too many poses");
         }
-        if self.poses == 0 {
-            self.mins = [32768.0; 3];
-            self.maxs = [-32768.0; 3];
+        if self.reader.poses == 0 {
+            self.reader.mins = [32768.0; 3];
+            self.reader.maxs = [-32768.0; 3];
         }
-        for i in 0..frame.count {
+        for pose in &mut poses[..frame.count as usize] {
             let min = self.bbox()?;
             let max = self.bbox()?;
             let name = self.bytes::<16>()?;
@@ -270,20 +295,20 @@ impl Reader {
                 frame.name[..15].copy_from_slice(&name[..15]);
             }
             let verts = self.take(model.verts, 4)?;
-            for vertex in slice::from_raw_parts(verts.cast::<[u8; 4]>(), model.verts as usize) {
+            for vertex in verts.chunks_exact(4) {
                 for (axis, &v) in vertex[..3].iter().enumerate() {
                     let coord = f32::from(v) * model.scale[axis] + model.origin[axis];
-                    if coord < self.mins[axis] {
-                        self.mins[axis] = coord;
+                    if coord < self.reader.mins[axis] {
+                        self.reader.mins[axis] = coord;
                     }
-                    if coord > self.maxs[axis] {
-                        self.maxs[axis] = coord;
+                    if coord > self.reader.maxs[axis] {
+                        self.reader.maxs[axis] = coord;
                     }
                 }
             }
-            poses.add(i as usize).write(Pose { min, max, verts });
+            pose.write(Pose { min, max, verts: verts.as_mut_ptr() });
         }
-        self.poses += frame.count;
+        self.reader.poses += frame.count;
         Ok(frame)
     }
 }
@@ -292,31 +317,51 @@ fn status(result: Result<()>) -> *const c_char {
     result.err().map_or(ptr::null(), CStr::as_ptr)
 }
 
-// Safety contract (cl_alias.h): the input cursor names the remaining file;
-// subsequent calls use the validated header and corresponding C allocations.
-// Output storage may be uninitialized and does not overlap the input.
+/// # Safety
+/// reader exclusively lends its remaining initialized file buffer. out is a
+/// separate writable model slot; like the other outputs it may be uninitialized.
 #[no_mangle]
 pub unsafe extern "C" fn CL_AliasHeader(reader: &mut Reader, out: *mut Model) -> *const c_char {
-    status(reader.header().map(|model| out.write(model)))
+    // SAFETY: reader describes the caller's full alias file.
+    let mut input = unsafe { cursor(reader) };
+    // SAFETY: only commit a validated header to the supplied slot.
+    status(input.header().map(|model| unsafe { out.write(model) }))
 }
 
+/// # Safety
+/// reader exclusively lends its remaining file or deferred skin bytes;
+/// size is the validated skin area. out is a separate writable skin slot.
 #[no_mangle]
 pub unsafe extern "C" fn CL_AliasSkin(reader: &mut Reader, size: i32, out: *mut Skin) -> *const c_char {
-    status(reader.skin(size).map(|skin| out.write(skin)))
+    // SAFETY: the original or deferred buffer remains live for this read.
+    let mut input = unsafe { cursor(reader) };
+    // SAFETY: the skin descriptor has its own output slot.
+    status(input.skin(size).map(|skin| unsafe { out.write(skin) }))
 }
 
+/// # Safety
+/// data and count come from a decoded group with count four-byte intervals.
+/// out is a separate array with space for count floats.
 #[no_mangle]
 pub unsafe extern "C" fn CL_AliasIntervals(data: *const u8, count: i32, out: *mut f32) -> *const c_char {
-    for i in 0..count as usize {
-        let interval = f32::from_le_bytes(data.cast::<[u8; 4]>().add(i).read());
+    if count <= 0 { return ptr::null(); }
+    // SAFETY: the group reader consumed all count words, at byte alignment.
+    let words = unsafe { slice::from_raw_parts(data.cast::<[u8; 4]>(), count as usize) };
+    for (i, &word) in words.iter().enumerate() {
+        let interval = f32::from_le_bytes(word);
         if interval <= 0.0 {
             return c"interval <= 0".as_ptr();
         }
-        out.add(i).write(interval);
+        // SAFETY: i is below the group's output capacity.
+        unsafe { out.add(i).write(interval) };
     }
     ptr::null()
 }
 
+/// # Safety
+/// reader exclusively lends the remaining file for this validated model.
+/// st and triangles are disjoint writable arrays of model.st and model.tris
+/// records respectively, separate from the inputs.
 #[no_mangle]
 pub unsafe extern "C" fn CL_AliasMesh(
     reader: &mut Reader,
@@ -324,18 +369,28 @@ pub unsafe extern "C" fn CL_AliasMesh(
     st: *mut [i32; 3],
     triangles: *mut Triangle,
 ) -> *const c_char {
+    // SAFETY: the file cursor is positioned after the skins.
+    let mut input = unsafe { cursor(reader) };
     status((|| {
-        let shift = if reader.software != 0 { 16 } else { 0 };
+        let shift = if input.reader.software != 0 { 16 } else { 0 };
         for i in 0..model.st as usize {
-            st.add(i).write([reader.int()?, reader.int()? << shift, reader.int()? << shift]);
+            let vertex = [input.int()?, input.int()? << shift, input.int()? << shift];
+            // SAFETY: i is below the validated ST allocation count.
+            unsafe { st.add(i).write(vertex) };
         }
         for i in 0..model.tris as usize {
-            triangles.add(i).write(reader.triangle(model)?);
+            let triangle = input.triangle(model)?;
+            // SAFETY: i is below the validated triangle allocation count.
+            unsafe { triangles.add(i).write(triangle) };
         }
         Ok(())
     })())
 }
 
+/// # Safety
+/// reader exclusively lends the remaining file for this validated model
+/// with pose state preserved between calls. out and poses are disjoint
+/// writable storage for one frame and MAX_FRAMES poses, separate from inputs.
 #[no_mangle]
 pub unsafe extern "C" fn CL_AliasFrame(
     reader: &mut Reader,
@@ -343,5 +398,10 @@ pub unsafe extern "C" fn CL_AliasFrame(
     out: *mut Frame,
     poses: *mut Pose,
 ) -> *const c_char {
-    status(reader.frame(model, poses).map(|frame| out.write(frame)))
+    // SAFETY: the reader still owns the unconsumed frame records.
+    let mut input = unsafe { cursor(reader) };
+    // SAFETY: cl_alias.h supplies the full pose table, not yet initialized.
+    let slots = unsafe { &mut *poses.cast::<[MaybeUninit<Pose>; MAX_FRAMES as usize]>() };
+    // SAFETY: the single frame slot is separate from the pose table.
+    status(input.frame(model, slots).map(|frame| unsafe { out.write(frame) }))
 }

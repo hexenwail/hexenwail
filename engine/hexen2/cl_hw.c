@@ -143,8 +143,6 @@ static struct
 	int chokecount;
 	int piv;
 	int playerlevel[HWCL_MAX_CLIENTS];
-	float maxspeed;
-	float entgravity;
 	char midi_name[MAX_QPATH];
 	hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
@@ -347,76 +345,37 @@ static void HWCL_FinishSignon (void)
 
 #include "cl_hw_download.inc"
 
-/* Consume a chunked (protocol 26+) or classic precache list and retain its
- * indices.  The chunk command uses zero-based offsets, while wire indices
- * start at one. */
+_Static_assert (MAX_QPATH == 64, "Rust precache name width");
 static void HWCL_ParsePrecacheList (qboolean models)
 {
-	int limit = models ? MAX_MODELS : MAX_SOUNDS;
-	int index = 1;
-	int next;
-	const char *entry;
+	const char *kind = models ? "model" : "sound";
+	int *count = models ? &hwcl_model_count : &hwcl_sound_count;
+	int next = 0;
+	int end = HWCL_ReadPrecacheList (hwcl_protocol >= HW_PROTOCOL_VERSION_EXT,
+			models ? hwcl_model_names : hwcl_sound_names,
+			models ? MAX_MODELS : MAX_SOUNDS, &next);
 
-	/* Protocol 26+ prefixes the chunk with its zero-based start offset.  It
-	 * comes straight off the wire, so clamp it before it can be used as a
-	 * count: storing is bounds-checked below, but the retained *_count feeds
-	 * the HWCL_Load* loops, which index cl.model_precache / cl.sound_precache
-	 * directly. */
-	if (hwcl_protocol >= HW_PROTOCOL_VERSION_EXT)
+	if (end < 0)
 	{
-		index = MSG_ReadLong () + 1;
-		if (index < 1 || index > limit)
-		{
-			Con_Printf ("HexenWorld %s list offset out of range.\n",
-					models ? "model" : "sound");
-			HWCL_Disconnect ();
-			return;
-		}
-	}
-	for (;;)
-	{
-		entry = MSG_ReadString ();
-		if (!entry[0] || msg_badread)
-			break;
-		if (index > 0 && index < limit)
-		{
-			if (models)
-				q_strlcpy (hwcl_model_names[index], entry, MAX_QPATH);
-			else
-				q_strlcpy (hwcl_sound_names[index], entry, MAX_QPATH);
-		}
-		if (index < limit)
-			index++;
-	}
-	if (msg_badread)
+		Con_Printf ("HexenWorld %s list offset out of range.\n", kind);
+		HWCL_Disconnect ();
 		return;
-
-	if (hwcl_protocol >= HW_PROTOCOL_VERSION_EXT)
+	}
+	if (!end)
+		return;
+	if (next)
 	{
-		next = MSG_ReadLong ();
-		if (msg_badread)
-			return;
-		if (next)
-		{
-			HWCL_StringCmd (va ("%slist %d %d", models ? "model" : "sound",
-					hwcl_servercount, next));
-			return;
-		}
+		HWCL_StringCmd (va ("%slist %d %d", kind, hwcl_servercount, next));
+		return;
 	}
 
 	HWCL_CancelDownload ();
+	if (end > *count)
+		*count = end;
 	if (models)
-	{
-		if (index > hwcl_model_count)
-			hwcl_model_count = index;
 		HWCL_ModelNextDownload ();
-	}
 	else
-	{
-		if (index > hwcl_sound_count)
-			hwcl_sound_count = index;
 		HWCL_SoundNextDownload ();
-	}
 }
 
 static void HWCL_ParseServerData (void)
@@ -446,8 +405,7 @@ static void HWCL_ParseServerData (void)
 	if (!FS_HWGamedir (data.gamedir))
 		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
 	Con_Printf ("HexenWorld server set the gamedir to %s\n", data.gamedir);
-	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol,
-				    &hwcl_server_state.maxspeed, &hwcl_server_state.entgravity))
+	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol))
 		return;
 
 	CL_ClearState ();
@@ -584,14 +542,6 @@ static void HWCL_SkipAngles (int count)
 
 	for (i = 0; i < count; i++)
 		MSG_ReadAngle ();
-}
-
-static void HWCL_SkipFloats (int count)
-{
-	int i;
-
-	for (i = 0; i < count; i++)
-		MSG_ReadFloat ();
 }
 
 #include "cl_hw_projectiles.inc"
@@ -1099,21 +1049,18 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_SETVIEW:
 		case HW_SVC_SETANGLE:
-		case HW_SVC_SMALLKICK:
-		case HW_SVC_BIGKICK:
 		case HW_SVC_SET_VIEW_TINT:
 		case HW_SVC_SET_VIEW_FLAGS:
 		case HW_SVC_CLEAR_VIEW_FLAGS:
+		case HW_SVC_SMALLKICK:
+		case HW_SVC_BIGKICK:
 			HWCL_ReadView (command, &hwcl_server_state.viewentity, &hwcl_view_drawflags);
 			break;
 		case HW_SVC_SERVERDATA:
 			HWCL_ParseServerData ();
 			break;
 		case HW_SVC_TIME:
-			/* A resync of the Siege timer, not of the clock: moving
-			 * cl.mtime here is what froze cl.time at T+0.1.  #308. */
-			HWCL_ClockServerTime (&hwcl_server_state.clock,
-					MSG_ReadFloat (), cl.time);
+			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
 			break;
 		case HW_SVC_LIGHTSTYLE:
 			CL_ReadLightstyle (true);
@@ -1140,11 +1087,11 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TryStatic ());
 			break;
 		case HW_SVC_START_EFFECT:
-			if (!HWCL_ParseStartEffect ())
+			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
 				return;
 			break;
 		case HW_SVC_END_EFFECT:
-			if (!CL_ParseEndHWEffect ())
+			if (!CL_EndHWEffect ())
 				return;
 			break;
 		case HW_SVC_CENTERPRINT:
@@ -1170,19 +1117,8 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseDownload ();
 			break;
 		case HW_SVC_PLAYERINFO:
-			{
-				int slot = hwcl_server_state.viewentity - 1;
-				HWCL_ParsePlayerInfo ();
-				if (slot >= 0 && slot < HWCL_MAX_CLIENTS &&
-					hwcl_server_state.players[slot].active)
-				{
-					entity_t *ent = &cl_entities[cl.viewentity];
-					const hwcl_entity_state_t *state =
-						&hwcl_server_state.players[slot];
-					VectorCopy (state->origin, ent->baseline.origin);
-					ent->baseline.flags |= BE_ON;
-				}
-			}
+			HWCL_ParsePlayerInfo ();
+			HWCL_PublishPlayerView (hwcl_server_state.players, hwcl_server_state.viewentity);
 			break;
 		case HW_SVC_NAILS:
 			HWCL_ParseNails ();
@@ -1197,26 +1133,23 @@ static void HWCL_ParseServerMessage (void)
 			hwcl_server_state.chokecount = MSG_ReadByte ();
 			break;
 		case HW_SVC_MAXSPEED:
-			hwcl_server_state.maxspeed = MSG_ReadFloat ();
-			movevars.maxspeed = hwcl_server_state.maxspeed;
-			break;
 		case HW_SVC_ENTGRAVITY:
-			hwcl_server_state.entgravity = MSG_ReadFloat ();
-			movevars.entgravity = hwcl_server_state.entgravity;
+			HWCL_ReadMoveVar (command);
 			break;
 		case HW_SVC_UPDATE_INV:
 			Host_Propagate (HWCL_ParseInventoryUpdate ());
 			break;
 		case HW_SVC_TURN_EFFECT:
-			if (!HWCL_ParseTurnEffect ())
+			if (!CL_TurnHWEffect ())
 				return;
 			break;
 		case HW_SVC_UPDATE_EFFECT:
-			if (!HWCL_ParseUpdateEffect ())
+			HWCL_ReportIgnoredUpdate (CL_UpdateHWEffect ());
+			if (msg_badread)
 				return;
 			break;
 		case HW_SVC_MULTIEFFECT:
-			if (!HWCL_ParseMultiEffect ())
+			if (!HWCL_CheckMultiEffect (CL_MultiHWEffect ()))
 				return;
 			break;
 		case HW_SVC_TEMP_ENTITY:
@@ -1239,36 +1172,30 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseBaseline ();
 			break;
 		case HW_SVC_STUFFTEXT:
-			text = MSG_ReadString ();
-			if (!msg_badread)
 			{
-				Con_DPrintf ("HexenWorld server command: %s", text);
-				/* This is a server-directed signon request, not console text: the
-				 * Hexen II command buffer uses a different transport.  Restrict it
-				 * to the three documented handshake commands. */
-				if (!q_strncasecmp (text, "cmd prespawn ", 13) ||
-					!q_strncasecmp (text, "cmd spawn ", 10) ||
-					!q_strncasecmp (text, "cmd begin", 9))
+				const char *line;
+				hwcl_signon_action_t action = HWCL_ReadSignonCommand (&line);
+				if (line)
+					Con_DPrintf ("HexenWorld server command: %s", line);
+				switch (action)
 				{
-					if (!q_strncasecmp (text, "cmd spawn ", 10))
+				case HWCL_SPAWN:
+				case HWCL_FORWARD:
+					if (action == HWCL_SPAWN)
 						SCR_SetLoadingStatus ("Spawning");
-					HWCL_StringCmd (text + 4);
-				}
-				else if (!q_strcasecmp (text, "skins\n"))
-				{
-					/* This is the legacy skin-download phase.  It uses the same
-					 * bounded, path-validated transfer as models and sounds. */
+					HWCL_StringCmd (line + 4); /* strip "cmd " */
+					break;
+				case HWCL_SKINS:
 					HWCL_SkinNextDownload ();
-				}
-				else if (!q_strcasecmp (text, "changing\n"))
-				{
-					/* Broadcast before the new level is spawned. */
+					break;
+				case HWCL_CHANGING:
 					HWCL_Changing ();
-				}
-				else if (!q_strcasecmp (text, "reconnect\n"))
-				{
-					/* Broadcast after the new level is spawned; re-enter signon. */
+					break;
+				case HWCL_RECONNECT:
 					HWCL_Reconnect ();
+					break;
+				case HWCL_IGNORE:
+					break;
 				}
 			}
 			break;

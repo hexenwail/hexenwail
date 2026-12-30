@@ -103,7 +103,13 @@ static int check (sizebuf_t *buf)
 	if (result == 1) {
 		if (msg_badread) return 1;
 		header_bytes = msg_readcount;
-		ready = HWCL_ReadServerPlayer (&data, protocol, &speed, &gravity);
+		ready = HWCL_ReadServerPlayer (&data, protocol);
+		/* The frozen C digest includes two redundant copies only for
+		 * protocols that actually carried a movevars snapshot. */
+		if (protocol >= 25) {
+			speed = movevars.maxspeed;
+			gravity = movevars.entgravity;
+		}
 		if (ready) { player = data.player; spectator = data.spectator; }
 	}
 #endif
@@ -118,6 +124,134 @@ static int check (sizebuf_t *buf)
 	feed (&gravity, sizeof(gravity));
 	return 0;
 }
+
+#ifndef ORIGINAL
+static int live_overrides (void)
+{
+	byte wire[] = {0, 0, 0xa0, 0x43, 0, 0, 0, 0x3f, 1};
+	sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = sizeof(wire) };
+	movevars_t expected = movevars;
+	MSG_BeginReadingFrom (&buf);
+	HWCL_ReadMoveVar (49);
+	expected.maxspeed = 320;
+	if (msg_badread || msg_readcount != 4 || memcmp (&movevars, &expected, sizeof(expected)))
+		return 1;
+	HWCL_ReadMoveVar (50);
+	expected.entgravity = 0.5f;
+	if (msg_badread || msg_readcount != 8 || memcmp (&movevars, &expected, sizeof(expected)) ||
+	    MSG_ReadByte () != 1)
+		return 1;
+
+	for (int service = 49; service <= 50; ++service) {
+		for (int cut = 0; cut < 4; ++cut) {
+			movevars = expected;
+			movevars_t partial = expected;
+			if (service == 49) partial.maxspeed = 0;
+			else partial.entgravity = 0;
+			buf.cursize = cut;
+			MSG_BeginReadingFrom (&buf);
+			HWCL_ReadMoveVar (service);
+			if (!msg_badread || msg_readcount || memcmp (&movevars, &partial, sizeof(partial)))
+				return 1;
+		}
+	}
+	return 0;
+}
+
+static int precache_lists (void)
+{
+	char names[5][MAX_QPATH] = {"reserved", "keep", "", "", "guard"};
+	byte wire[] = {1,0,0,0, 'a',0, 'b',0, 'c',0, 0, 3,0,0,0, 1};
+	sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire) };
+	int next = -1;
+	/* A completed name survives a later truncation. The short offset is
+	 * rejected, whereas an incomplete string or trailer stops the chunk. */
+	for (int cut = 0; cut < 15; ++cut) {
+		names[2][0] = names[3][0] = 0;
+		buf.cursize = cut;
+		MSG_BeginReadingFrom (&buf);
+		int end = HWCL_ReadPrecacheList (1, names, 4, &next);
+		int cursor = cut < 4 ? 0 : cut > 11 ? 11 : cut;
+		if (end != (cut < 4 ? -1 : 0) || !msg_badread || msg_readcount != cursor ||
+		    strcmp (names[2], cut >= 6 ? "a" : "") || strcmp (names[3], cut >= 8 ? "b" : ""))
+			return 1;
+	}
+	buf.cursize = sizeof(wire);
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_ReadPrecacheList (1, names, 4, &next) != 4 || next != 3 ||
+	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[1], "keep") ||
+	    strcmp (names[2], "a") || strcmp (names[3], "b"))
+		return 1;
+	wire[0] = 3;
+	wire[11] = 0;
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_ReadPrecacheList (1, names, 4, &next) != 4 || next ||
+	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[4], "guard"))
+		return 1;
+	const unsigned offsets[] = {4, 0x7fffffff, 0x80000000, 0xffffffff};
+	for (size_t i = 0; i < sizeof(offsets)/sizeof(offsets[0]); ++i) {
+		for (int j = 0; j < 4; ++j) wire[j] = offsets[i] >> (8 * j);
+		MSG_BeginReadingFrom (&buf);
+		if (HWCL_ReadPrecacheList (1, names, 4, &next) != -1 ||
+		    msg_badread || msg_readcount != 4)
+			return 1;
+	}
+	/* Classic lists have neither long. Truncate the stored path, not
+	 * the wire read, and stop at the empty string before the next opcode. */
+	byte classic[MAX_QPATH + 5];
+	memset (classic, 'x', MAX_QPATH + 2);
+	classic[MAX_QPATH + 2] = classic[MAX_QPATH + 3] = 0;
+	classic[MAX_QPATH + 4] = 1;
+	buf.data = classic;
+	buf.maxsize = buf.cursize = sizeof(classic);
+	next = -1;
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_ReadPrecacheList (0, names, 4, &next) != 2 || next ||
+	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[0], "reserved") ||
+	    memcmp (names[1], classic, MAX_QPATH - 1) || names[1][MAX_QPATH - 1])
+		return 1;
+	return 0;
+}
+
+static int signon_commands (void)
+{
+	static const struct {
+		const char *line;
+		hwcl_signon_action_t action;
+	} cases[] = {
+		{"cmd prespawn 17 2\n", HWCL_FORWARD}, {"CmD SpAwN 17\n", HWCL_SPAWN},
+		{"cmd begin", HWCL_FORWARD}, {"CMD BEGIN 17\n", HWCL_FORWARD},
+		{"SKINS\n", HWCL_SKINS}, {"Changing\n", HWCL_CHANGING},
+		{"reconnect\n", HWCL_RECONNECT}, {"skins", HWCL_IGNORE},
+		{"changing\nextra", HWCL_IGNORE}, {"reconnect\r\n", HWCL_IGNORE},
+		{"cmd spawn", HWCL_IGNORE}, {"cmd prespawn", HWCL_IGNORE},
+		{"cmd echo hello\n", HWCL_IGNORE}, {"", HWCL_IGNORE}
+	};
+	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
+		byte wire[64];
+		int n = strlen (cases[i].line) + 1;
+		memcpy (wire, cases[i].line, n);
+		wire[n] = 1;
+		sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = n + 1 };
+		const char *text = NULL;
+		MSG_BeginReadingFrom (&buf);
+		if (HWCL_ReadSignonCommand (&text) != cases[i].action || !text ||
+		    strcmp (text, cases[i].line) || msg_badread || msg_readcount != n ||
+		    MSG_ReadByte () != 1)
+			return 1;
+		/* Even a complete prefix is not actionable without its NUL. */
+		for (int cut = 0; cut < n; ++cut) {
+			buf.cursize = cut;
+			text = cases[i].line;
+			MSG_BeginReadingFrom (&buf);
+			if (HWCL_ReadSignonCommand (&text) != HWCL_IGNORE || text ||
+			    !msg_badread || msg_readcount != cut)
+				return 1;
+		}
+	}
+	return 0;
+}
+#endif
 
 int main (void)
 {
@@ -138,6 +272,12 @@ int main (void)
 	}
 
 	checkpoint (25, -1, 1);
+#ifndef ORIGINAL
+	if (live_overrides ()) {
+		fprintf (stderr, "HW live movevar state or cursor mismatch\n");
+		return 1;
+	}
+#endif
 	/* Distinct little-endian words include a NaN and signed zero. */
 	const byte movement[] = {
 		0,0,0x48,0x44, 0,0,0xc8,0x42, 0,0,0xa0,0x43, 0,0,0xfa,0x43,
@@ -169,5 +309,15 @@ int main (void)
 			checkpoint (protocols[i], (int)j, buf.cursize + 1);
 		}
 	}
+#ifndef ORIGINAL
+	if (precache_lists ()) {
+		fprintf (stderr, "HW precache list or cursor mismatch\n");
+		return 1;
+	}
+	if (signon_commands ()) {
+		fprintf (stderr, "HW signon command routing or cursor mismatch\n");
+		return 1;
+	}
+#endif
 	return 0;
 }

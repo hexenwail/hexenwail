@@ -23,7 +23,9 @@ macro_rules! vm_export {
     ($old:ident, $checked:ident, $body:ident($($arg:ident: $ty:ty),*)) => {
         #[no_mangle]
         pub unsafe extern "C" fn $checked($($arg: $ty),*) -> i32 {
-            $body($($arg),*).is_err() as i32
+            // SAFETY: the fixture initializes the message, mixer and renderer
+            // before invoking the checked entry, as the live host does.
+            unsafe { $body($($arg),*) }.is_err() as i32
         }
     };
 }
@@ -38,7 +40,7 @@ const QEXP: &CStr = c"quake:weapons/r_exp3.wav";
 const RIC: &CStr = c"weapons/ric2.wav";
 mod quakefs {
     use super::*;
-    pub fn FS_QuakeMode() -> i32 { 1 }
+    pub unsafe fn FS_QuakeMode() -> i32 { 1 }
     pub unsafe fn FS_FileExists(name: *const c_char, _: *mut u8) -> i32 {
         (CStr::from_ptr(name) == c"sound/weapons/r_exp3.wav") as i32
     }
@@ -85,7 +87,7 @@ extern "C" fn R_ParticleExplosion(pos: &[f32; 3]) { record(*pos, Blast); }
 #[no_mangle]
 extern "C" fn R_BlobExplosion(pos: &[f32; 3]) { record(*pos, Blob); }
 mod cl_entities {
-    pub fn temporary_light(pos: [f32; 3], radius: f32, color: Option<[f32; 4]>) {
+    pub unsafe fn temporary_light(pos: [f32; 3], radius: f32, color: Option<[f32; 4]>) {
         super::record(pos, super::Light(radius, color));
     }
 }
@@ -111,12 +113,11 @@ unsafe extern "C" fn Host_TrySound(ent: i32, ch: i32, sample: *mut u8, pos: *mut
 mod cl_storage {
     pub struct Entity { pub model: *mut u8, pub origin: [f32; 3] }
     pub static mut cl_entities: [Entity; 0] = [];
-    pub use cl_entities as cl;
 }
 mod cl_stream {
     use super::cl_tent::Effect;
-    pub fn beam(_: &Effect) { unreachable!() }
-    pub fn wire_stream(_: &Effect) -> Result<(), ()> { unreachable!() }
+    pub unsafe fn beam(_: &Effect) { unreachable!() }
+    pub unsafe fn wire_stream(_: &Effect) -> Result<(), ()> { unreachable!() }
 }
 #[no_mangle] extern "C" fn CON_Printf() { unreachable!() }
 #[no_mangle] extern "C" fn R_LavaSplash(_: *mut [f32; 3]) { unreachable!() }

@@ -155,6 +155,12 @@ int Host_TryInput (double hold)
 		       CL_RestoreFixAngle (hold));
 }
 int Host_TryScreen (void) { HOST_CALLBACK (SCR_UpdateScreen ()); }
+int Host_TryModalMessage (const char *text, float timeout, int *out)
+{
+	/* Both redraws and the event pump may abort the calling command. */
+	HOST_CALLBACK (int answer = SCR_ModalMessage (text, timeout);
+		       if (host_failure == HOST_OK) *out = answer);
+}
 int Host_TryAudio (void)
 {
 	HOST_CALLBACK (BGM_Update ();
@@ -210,9 +216,9 @@ HOST_VOID (CL_ParseEffect, CL_TryParseEffect, (void), ())
 HOST_VOID (CL_ParseTEnt, CL_TryParseTEnt, (void), ())
 HOST_VOID (CL_ParseTEntType, CL_TryParseTEntType, (int type), (type))
 HOST_VOID (CL_PrecacheTEntSounds, CL_TryPrecacheTEntSounds, (void), ())
-HOST_VOID (CL_ParseHWEffect, CL_TryParseHWEffect, (int type), (type))
-HOST_VOID (CL_MultiHWEffect, CL_TryMultiHWEffect,
-	(const vec3_t origin, const vec3_t velocity, const int slots[3]), (origin, velocity, slots))
+HOST_RESULT (hw_start_result_t, CL_ParseHWEffect, CL_TryParseHWEffect,
+	(const byte *packet, int size), (const byte *, int, hw_start_result_t *), (packet, size, &result))
+HOST_RESULT (int, CL_MultiHWEffect, CL_TryMultiHWEffect, (void), (int *), (&result))
 HOST_VOID (CL_UpdateEffects, CL_TryUpdateEffects, (void), ())
 HOST_VOID (CL_NewTranslation, CL_TryNewTranslation, (int slot), (slot))
 HOST_VOID (CL_SignonReply, CL_TrySignonReply, (void), ())

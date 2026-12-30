@@ -7,6 +7,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::msg_io::{MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
 use crate::server_client_h2::{is_js19, write_angle, UserCommand};
 use crate::sizebuf::{SizeBufC, SZ_Init};
@@ -42,6 +44,8 @@ extern "C" {
 }
 
 // Keep the socket slot, not the socket: a reconnect replaces its value.
+// SAFETY: each address projects a permanent client field without reading it.
+// The casts address the first time sample and the opaque socket pointer slot.
 #[cfg(feature = "engine_storage")]
 const CL_MoveFields: Fields = unsafe {
     use crate::{cl_storage::cl, client_static::cls};
@@ -75,16 +79,28 @@ struct Fields {
     signon: *const i32,
 }
 
-// A demo and the first two samples of a new level consume the input, but
-// must not send it. Defer packet construction until we know it will go out.
-unsafe fn send_move(cmd: *const UserCommand) -> i32 {
-    let f = &CL_MoveFields;
-    core::ptr::copy(cmd, f.command, 1);
-    let buttons = CL_GetButtonBits(core::ptr::null_mut());
-    let impulse = CL_GetImpulse();
-    if *f.playback != 0 { return 0; }
-    *f.messages = (*f.messages).wrapping_add(1);
-    if *f.messages <= 2 { return 0; }
+mod policy {
+    #![forbid(unsafe_code)]
+
+    // Input is consumed even when playback or a new level suppresses the move.
+    pub(super) fn transmit(playback: bool, messages: &mut i32) -> bool {
+        if playback { return false; }
+        *messages = messages.wrapping_add(1);
+        *messages > 2
+    }
+}
+
+/// # Safety
+/// `f` must describe live engine-thread client storage and the current
+/// transport. `cmd` is a private completed sample, separate from that storage.
+unsafe fn send_move(f: &Fields, cmd: &UserCommand) -> i32 {
+    // SAFETY: mirror the stack sample in cl.cmd before sampling any buttons.
+    unsafe { core::ptr::copy_nonoverlapping(cmd, f.command, 1) };
+    // SAFETY: engine-thread sample; H2 needs no separate press-edge output.
+    let buttons = unsafe { CL_GetButtonBits(core::ptr::null_mut()) };
+    let impulse = unsafe { CL_GetImpulse() };
+    // SAFETY: the two fields are disjoint and the counter borrow ends here.
+    if !policy::transmit(unsafe { *f.playback != 0 }, unsafe { &mut *f.messages }) { return 0; }
 
     // clc_frame and clc_move share one datagram. Both dialects fit in 29
     // bytes: 8 header, up to 12 angles, 6 motion and 3 input bytes.
@@ -92,67 +108,107 @@ unsafe fn send_move(cmd: *const UserCommand) -> i32 {
     let mut data = MaybeUninit::<[u8; MAX_MOVE]>::uninit();
     let mut buf = MaybeUninit::<SizeBufC>::uninit();
     let msg = buf.as_mut_ptr();
-    SZ_Init(msg, data.as_mut_ptr().cast(), MAX_MOVE as i32);
-    MSG_WriteByte(msg, 6); // clc_frame
-    MSG_WriteByte(msg, (*f.reference).into());
-    MSG_WriteByte(msg, (*f.sequence).into());
-    MSG_WriteByte(msg, 3); // clc_move
-    MSG_WriteFloat(msg, *f.timestamp as f32);
-    let js = is_js19(cl_protocol);
-    for angle in *f.angles { write_angle(msg, angle, js); }
-    MSG_WriteShort(msg, (*cmd).forward as i32);
-    MSG_WriteShort(msg, (*cmd).side as i32);
-    MSG_WriteShort(msg, (*cmd).up as i32);
-    MSG_WriteByte(msg, buttons);
-    MSG_WriteByte(msg, impulse);
-    MSG_WriteByte(msg, (*cmd).lightlevel.into());
-    NET_SendUnreliableMessage(*f.socket, msg)
+    // SAFETY: the descriptor and 29-byte backing store are disjoint and
+    // live through the synchronous send. Each writer advances the same cursor.
+    unsafe {
+        SZ_Init(msg, data.as_mut_ptr().cast(), MAX_MOVE as i32);
+        MSG_WriteByte(msg, 6); // clc_frame
+        MSG_WriteByte(msg, (*f.reference).into());
+        MSG_WriteByte(msg, (*f.sequence).into());
+        MSG_WriteByte(msg, 3); // clc_move
+        MSG_WriteFloat(msg, *f.timestamp as f32);
+    }
+    // SAFETY: protocol and view fields belong to this engine tick.
+    let js = unsafe { is_js19(cl_protocol) };
+    for angle in unsafe { *f.angles } {
+        // SAFETY: at most four bytes per component in the reserved angle area.
+        unsafe { write_angle(msg, angle, js) };
+    }
+    // SAFETY: the final three shorts and three bytes fit in either dialect.
+    unsafe {
+        MSG_WriteShort(msg, cmd.forward as i32);
+        MSG_WriteShort(msg, cmd.side as i32);
+        MSG_WriteShort(msg, cmd.up as i32);
+        MSG_WriteByte(msg, buttons);
+        MSG_WriteByte(msg, impulse);
+        MSG_WriteByte(msg, cmd.lightlevel.into());
+    }
+    // SAFETY: fetch the current socket; transport does not retain the datagram.
+    unsafe { NET_SendUnreliableMessage(*f.socket, msg) }
 }
 
-// A blocked queue stays intact until the next tick.
-unsafe fn flush_reliable() -> i32 {
-    let f = &CL_MoveFields;
+/// A blocked queue stays intact until the next tick.
+///
+/// # Safety
+/// `f` must provide the engine thread's initialized reliable queue and a
+/// live socket slot when a non-playback message is pending.
+unsafe fn flush_reliable(f: &Fields) -> i32 {
     let msg = f.reliable;
-    if *f.playback == 0 {
-        if (*msg).cursize == 0 { return 1; }
-        if NET_CanSendMessage(*f.socket) == 0 { return 0; }
-        if NET_SendMessage(*f.socket, msg) == -1 { return -1; }
+    // SAFETY: inspect the initialized fields before invoking the transport.
+    if unsafe { *f.playback == 0 } {
+        if unsafe { (*msg).cursize } == 0 { return 1; }
+        // SAFETY: no queue or socket borrow survives either transport call.
+        // Reload the slot because the readiness callback can replace it.
+        if unsafe { NET_CanSendMessage(*f.socket) } == 0 { return 0; }
+        if unsafe { NET_SendMessage(*f.socket, msg) } == -1 { return -1; }
     }
-    crate::sizebuf::SZ_Clear(msg);
+    // SAFETY: the persistent queue is exclusive again after the send.
+    unsafe { crate::sizebuf::SZ_Clear(msg) };
     1
 }
 
-// Both local and remote physics ticks enter here. A HexenWorld handshake
-// owns the tick even before signon; never fall through to the H2 socket.
+/// Both local and remote physics ticks enter here. A HexenWorld handshake
+/// owns the tick even before signon; never fall through to the H2 socket.
+///
+/// # Safety
+/// Run on the engine thread with client, input and transport initialized.
+/// Field addresses must remain valid across callbacks, and a signed-on
+/// CL_BuildMove must initialize its entire output without retaining it.
 #[no_mangle]
 pub unsafe extern "C" fn CL_SendCmd() -> i32 {
+    #[cfg(feature = "engine_storage")]
     let f = &CL_MoveFields;
+    // SAFETY: the standalone engine supplies the same immutable field table.
+    #[cfg(not(feature = "engine_storage"))]
+    let f = unsafe { &CL_MoveFields };
     let mut storage = MaybeUninit::<UserCommand>::uninit();
     let cmd = storage.as_mut_ptr();
+    // SAFETY: the network subsystem owns the HW status and signon slot.
     #[cfg(feature = "cl_entities_hw")]
-    if HWCL_Active() != 0 {
-        if *f.signon != 4 { return 0; }
-        CL_BuildMove(cmd);
+    if unsafe { HWCL_Active() } != 0 {
+        if unsafe { *f.signon } != 4 { return 0; }
+        // SAFETY: signed on; cmd points to a private writable stack record.
+        unsafe { CL_BuildMove(cmd) };
         // Prediction and transmission share one destructive sample.
         let mut edges = 0;
-        let buttons = CL_GetButtonBits(&mut edges);
-        let impulse = CL_GetImpulse();
-        return Host_TryHWMove(cmd, buttons, edges, impulse);
+        // SAFETY: both destructive reads run on the input thread with a
+        // private edge output; neither retains the sample.
+        let buttons = unsafe { CL_GetButtonBits(&mut edges) };
+        let impulse = unsafe { CL_GetImpulse() };
+        // SAFETY: the signed-on builder initialized cmd for this synchronous call.
+        return unsafe { Host_TryHWMove(cmd, buttons, edges, impulse) };
     }
-    if *f.state != 2 { return 0; }
-    if *f.signon == 4 {
-        CL_BuildMove(cmd);
-        if send_move(cmd) == -1 {
-            CON_Printf(PRINT_NORMAL, c"CL_SendMove: lost server connection\n".as_ptr());
+    // SAFETY: connection and signon are engine-thread client fields.
+    if unsafe { *f.state } != 2 { return 0; }
+    if unsafe { *f.signon } == 4 {
+        // SAFETY: the signed-on builder initializes the private stack sample.
+        unsafe { CL_BuildMove(cmd) };
+        // SAFETY: the sample is initialized and separate from the field table.
+        if unsafe { send_move(f, storage.assume_init_ref()) } == -1 {
+            // SAFETY: static format and no client borrow across callbacks.
+            unsafe { CON_Printf(PRINT_NORMAL, c"CL_SendMove: lost server connection\n".as_ptr()) };
+            // SAFETY: disconnect through the engine's checked callback boundary.
             #[cfg(feature = "engine_storage")]
-            if crate::host_client_commands::disconnect().is_err() { return 1; }
+            if unsafe { crate::host_client_commands::disconnect() }.is_err() { return 1; }
             #[cfg(not(feature = "engine_storage"))]
-            if crate::vm_callback::invoke(CL_Disconnect).is_err() { return 1; }
+            if unsafe { crate::vm_callback::invoke(CL_Disconnect) }.is_err() { return 1; }
         }
     }
-    match flush_reliable() {
-        0 => CON_Printf(PRINT_DEVEL, c"CL_SendCmd: can't send\n".as_ptr()),
-        -1 => return crate::vm_callback::host_error(c"CL_SendCmd: lost server connection".as_ptr()).is_err() as i32,
+    // SAFETY: queue storage persists across disconnects; use current contents.
+    match unsafe { flush_reliable(f) } {
+        // SAFETY: both diagnostics use static C strings on the engine thread.
+        0 => unsafe { CON_Printf(PRINT_DEVEL, c"CL_SendCmd: can't send\n".as_ptr()) },
+        -1 => return unsafe { crate::vm_callback::host_error(c"CL_SendCmd: lost server connection".as_ptr()) }.is_err() as i32,
         _ => (),
     }
     0

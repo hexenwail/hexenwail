@@ -7,6 +7,8 @@
 // Lightstyle animation and shared brush lightmaps for GL, GLES and software.
 // The render thread owns the style values, surfaces and frame-local mark pool.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::brush_types::{Plane, Style};
 use crate::cvar::CvarC;
 use core::{array, ffi::c_char, ptr};
@@ -29,6 +31,7 @@ extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
 
+#[forbid(unsafe_code)]
 fn clock(time: f64, rate: usize, interpolate: bool) -> (u32, f32) {
     // The client clock is double. Round once to float *before* splitting
     // the frame and fraction. INT_MAX itself rounds up to 2^31 in float.
@@ -40,10 +43,12 @@ fn clock(time: f64, rate: usize, interpolate: bool) -> (u32, f32) {
     (frame as u32, if interpolate { ticks - frame as f32 } else { 0.0 })
 }
 
+#[forbid(unsafe_code)]
 fn level(letter: c_char) -> i32 {
     (i32::from(letter) - i32::from(b'a')) * 22
 }
 
+#[forbid(unsafe_code)]
 fn animate(styles: &[Style; 256], values: &mut [i32; 256], time: f64, flat: i32, lerp: bool) {
     // Most maps use only the low slots. Clear stale values from the last map.
     let count = styles.iter().rposition(|s| s.len != 0).map_or(0, |i| i + 1);
@@ -72,15 +77,24 @@ fn animate(styles: &[Style; 256], values: &mut [i32; 256], time: f64, flat: i32,
     }
 }
 
+/// # Safety
+/// Run on the render thread with initialized clock, cvars and bounded
+/// network lightstyles. No other code may access the output during animation.
 #[no_mangle]
 pub unsafe extern "C" fn R_AnimateLight() {
-    // Network updates bound each style to the map buffer.
+    // SAFETY: engine storage owns the live client clock.
     #[cfg(feature = "engine_storage")]
-    let time = cl.time;
+    let time = unsafe { cl.time };
+    // SAFETY: standalone renderers bind the same clock by pointer.
     #[cfg(not(feature = "engine_storage"))]
-    let time = *r_lightstyle_time;
-    animate(&*ptr::addr_of!(cl_lightstyle), &mut *ptr::addr_of_mut!(d_lightstylevalue),
-            time, r_flatlightstyles.integer, r_lerplightstyles.integer != 0);
+    let time = unsafe { *r_lightstyle_time };
+    // SAFETY: the renderer owns disjoint arrays and cvars, and animate
+    // performs no engine calls while they are borrowed.
+    let (styles, values, flat, lerp) = unsafe {
+        (&*ptr::addr_of!(cl_lightstyle), &mut *ptr::addr_of_mut!(d_lightstylevalue),
+         r_flatlightstyles.integer, r_lerplightstyles.integer != 0)
+    };
+    animate(styles, values, time, flat, lerp);
 }
 
 type Vec3 = [f32; 3];
@@ -111,65 +125,112 @@ struct Mark {
 const EMPTY: Mark = Mark { entity: ptr::null(), bits: [0; 4], next: ptr::null_mut() };
 const CAPACITY: usize = 1024;
 static mut POOL: [Mark; CAPACITY] = [const { EMPTY }; CAPACITY];
-static mut FRAME: i32 = -1;
-static mut USED: usize = 0;
+struct Cursor {
+    frame: Option<i32>,
+    used: usize,
+}
+
+#[forbid(unsafe_code)]
+impl Cursor {
+    fn reserve(&mut self, frame: i32) -> Option<usize> {
+        if self.frame != Some(frame) {
+            self.frame = Some(frame);
+            self.used = 0;
+        }
+        if self.used == CAPACITY { return None; }
+        let slot = self.used;
+        self.used += 1;
+        Some(slot)
+    }
+}
+
+static mut CURSOR: Cursor = Cursor { frame: None, used: 0 };
 static mut UNKNOWN: Mark = EMPTY;
 static mut WARNED: bool = false;
 
 // Only allocate when a second entity marks this surface. R_MarkLights
 // clears its list before the first mark of each frame. Never borrow the
 // entire pool: other surfaces still hold pointers into its occupied prefix.
+/// # Safety
+/// The renderer exclusively owns the cursor and all marks from previous
+/// frames have expired. `entity` must remain live throughout this frame.
 unsafe fn alloc(entity: Entity, bits: Bits, frame: i32) -> Option<*mut Mark> {
-    if FRAME != frame {
-        FRAME = frame;
-        USED = 0;
-    }
-    if USED == CAPACITY {
-        return None;
-    }
-    let mark = ptr::addr_of_mut!(POOL).cast::<Mark>().add(USED);
-    USED += 1;
-    mark.write(Mark { entity, bits, next: ptr::null_mut() });
+    // SAFETY: no engine calls or other cursor users during reservation.
+    let cursor = unsafe { &mut *ptr::addr_of_mut!(CURSOR) };
+    let slot = cursor.reserve(frame)?;
+    // SAFETY: reserve returns an unused in-bounds slot. Publish it only
+    // after initialization, leaving other surfaces' marks alone.
+    let mark = unsafe { ptr::addr_of_mut!(POOL).cast::<Mark>().add(slot) };
+    // SAFETY: this frame has not yet exposed a pointer to this slot.
+    unsafe { mark.write(Mark { entity, bits, next: ptr::null_mut() }) };
     Some(mark)
 }
 
+/// # Safety
+/// Call on the render thread between maps, with no outstanding mark users.
 #[no_mangle]
 pub unsafe extern "C" fn R_DlightMark_NewMap() {
-    FRAME = -1; // the new map can reuse the previous map's frame stamp
+    // SAFETY: the new map can reuse the previous map's frame stamp.
+    unsafe { CURSOR.frame = None };
 }
 
+/// # Safety
+/// `surface` and its exclusive `head` slot belong to the active renderer.
+/// The chain contains only live marks from `frame`, not the overflow
+/// sentinel. `light` indexes the four mask words and `entity` lives this frame.
 unsafe fn record(surface: *mut u8, head: &mut *mut Mark, entity: Entity, light: usize, frame: i32) -> Option<()> {
-    let layout = &r_dlightmark_layout;
     if head.is_null() {
         // All bits set before the first conflict belonged to the first entity.
-        let first = *surface.add(layout.entity).cast::<Entity>();
-        let bits = *surface.add(layout.bits).cast::<Bits>();
-        *head = alloc(first, bits, frame)?;
+        // SAFETY: native offsets identify the initialized first owner and
+        // mask, disjoint from head. The renderer owns the current mark pool.
+        let (first, bits) = unsafe {
+            let layout = &r_dlightmark_layout;
+            (*surface.add(layout.entity).cast::<Entity>(), *surface.add(layout.bits).cast::<Bits>())
+        };
+        // SAFETY: the first owner's lifetime spans this frame.
+        *head = unsafe { alloc(first, bits, frame) }?;
     }
     let mut tail = head;
-    while !tail.is_null() && (**tail).entity != entity {
-        tail = &mut (**tail).next;
+    for _ in 0..CAPACITY {
+        if tail.is_null() {
+            // SAFETY: only this frame's unoccupied pool suffix can be allocated.
+            *tail = unsafe { alloc(entity, [0; 4], frame) }?;
+        }
+        // SAFETY: the link names an initialized current-frame mark. Only
+        // this traversal mutates it, and no borrow survives a callback.
+        let mark = unsafe { &mut **tail };
+        if mark.entity == entity {
+            mark.bits[light >> 5] |= 1 << (light & 31);
+            return Some(());
+        }
+        tail = &mut mark.next;
     }
-    if tail.is_null() {
-        *tail = alloc(entity, [0; 4], frame)?;
-    }
-    (**tail).bits[light >> 5] |= 1 << (light & 31);
-    Some(())
+    None
 }
 
+/// # Safety
+/// Run on the render thread after the surface's first mark this frame and
+/// before adding `light` (0..128) to its mask. The native layout, entities
+/// and current-frame mark links must remain live and exclusively managed.
 #[no_mangle]
 pub unsafe extern "C" fn R_DlightMark_Shared(surface: *mut u8, light: i32, entity: Entity, frame: i32) {
-    let head = &mut *surface.add(r_dlightmark_layout.marks).cast::<*mut Mark>();
+    // SAFETY: DLIGHTMARK_LAYOUT points to this surface's exclusive head slot.
+    let head = unsafe { &mut *surface.add(r_dlightmark_layout.marks).cast::<*mut Mark>() };
     let unknown = ptr::addr_of_mut!(UNKNOWN);
-    if *head == unknown || record(surface, head, entity, light as usize, frame).is_some() {
+    // SAFETY: the sentinel is never traversed; other chains belong to frame.
+    if *head == unknown || unsafe { record(surface, head, entity, light as usize, frame) }.is_some() {
         return;
     }
     *head = unknown;
-    if !WARNED {
-        WARNED = true;
+    // SAFETY: render-thread only. Set both the sentinel and warning latch
+    // before the console callback, with no live mark or cursor borrows.
+    if !unsafe { ptr::addr_of_mut!(WARNED).replace(true) } {
         const PRINT_DEVEL: u32 = 2;
-        CON_Printf(PRINT_DEVEL, c"R_DlightMark_Shared: more than %d shared-submodel marks in a frame; \
-            some dlights skip the one-sided test (GitHub #496)\n".as_ptr(), CAPACITY as i32);
+        // SAFETY: the static format takes exactly one promoted C int.
+        unsafe {
+            CON_Printf(PRINT_DEVEL, c"R_DlightMark_Shared: more than %d shared-submodel marks in a frame; \
+                some dlights skip the one-sided test (GitHub #496)\n".as_ptr(), CAPACITY as i32);
+        }
     }
 }
 
@@ -182,6 +243,7 @@ struct Face<'a> {
     extents: &'a [i32; 2],
 }
 
+#[forbid(unsafe_code)]
 impl Face<'_> {
     fn distance_sq(&self, origin: Vec3) -> f32 {
         let n = self.plane.normal;
@@ -198,43 +260,66 @@ impl Face<'_> {
     }
 }
 
+/// # Safety
+/// Supply a live surface with this frame's marks and native layout, a light
+/// index in 0..128, readable world coordinates and a separate writable vec3.
+/// The model transform must return normally and leave the BSP, entities
+/// and frame-local pool live throughout the walk.
 #[no_mangle]
 pub unsafe extern "C" fn R_DlightSurfaceOrigin(
     surface: *const u8, light: i32, world: *const Vec3, out: *mut Vec3,
 ) -> i32 {
-    let layout = &r_dlightmark_layout;
-    let first = *surface.add(layout.entity).cast::<Entity>();
-    let mut mark = *surface.add(layout.marks).cast::<*const Mark>();
+    // SAFETY: the renderer exports constant native offsets and a transform.
+    let layout = unsafe { &r_dlightmark_layout };
+    // SAFETY: both ownership fields were set when this surface was marked.
+    let (first, mut mark) = unsafe {
+        (*surface.add(layout.entity).cast::<Entity>(), *surface.add(layout.marks).cast::<*const Mark>())
+    };
     let known = mark != ptr::addr_of!(UNKNOWN);
     if mark.is_null() || !known {
         // Pool overflow: keep the first space, but skip the one-sided test
         // rather than drop a light that may have come through another copy.
-        (layout.model_origin)(first, world, out);
+        // SAFETY: first is the live original owner (null for the world);
+        // the caller supplies distinct input and output vectors.
+        unsafe { (layout.model_origin)(first, world, out) };
         return known as i32;
     }
-    let face = Face {
-        plane: &**surface.add(layout.plane).cast::<*const Plane>(),
-        axes: &**surface.add(layout.texinfo).cast::<*const [[f32; 4]; 2]>(),
-        mins: &*surface.add(layout.mins).cast::<[i32; 2]>(),
-        extents: &*surface.add(layout.extents).cast::<[i32; 2]>(),
-    };
     // The copies share one lightmap. Only entities that marked this light
     // compete, and a strict comparison preserves first-marked order on ties.
     let mut best = None;
-    while let Some(m) = mark.as_ref() {
-        if m.bits[light as usize >> 5] & (1 << (light & 31)) != 0 {
+    for _ in 0..CAPACITY {
+        if mark.is_null() { break; }
+        // SAFETY: a non-null, non-sentinel link identifies a live pool slot.
+        // Copy what we need rather than holding a reference in the callback.
+        let (entity, word, next) = unsafe {
+            ((*mark).entity, (*mark).bits[light as usize >> 5], (*mark).next)
+        };
+        if word & (1 << (light & 31)) != 0 {
             let mut origin = [0.0; 3];
-            (layout.model_origin)(m.entity, world, &mut origin);
+            // SAFETY: the mark's entity is live, and origin is a fresh vec3.
+            unsafe { (layout.model_origin)(entity, world, &mut origin) };
+            // SAFETY: native offsets select the face's plane, leading pair
+            // of texinfo axes and two i32 pairs. Borrow only for this score.
+            let face = unsafe {
+                Face {
+                    plane: &**surface.add(layout.plane).cast::<*const Plane>(),
+                    axes: &**surface.add(layout.texinfo).cast::<*const [[f32; 4]; 2]>(),
+                    mins: &*surface.add(layout.mins).cast::<[i32; 2]>(),
+                    extents: &*surface.add(layout.extents).cast::<[i32; 2]>(),
+                }
+            };
             let distance = face.distance_sq(origin);
             if best.is_none_or(|previous| distance < previous) {
                 best = Some(distance);
-                *out = origin;
+                // SAFETY: the destination is separate from world and the BSP.
+                unsafe { out.write(origin) };
             }
         }
-        mark = m.next;
+        mark = next;
     }
     if best.is_none() {
-        (layout.model_origin)(first, world, out);
+        // SAFETY: no copy marked the light; the first owner is still live.
+        unsafe { (layout.model_origin)(first, world, out) };
     }
     1
 }

@@ -57,20 +57,20 @@ while IFS='@' read -r name before after; do
     count=$((count+1))
     if $finale; then break; fi
 done <<'MUTANTS'
-wrong-gamecode Quake finale@FS_QuakeMode() != QUAKEMAPS@FS_QuakeMode() == -QUAKEMAPS
-old inventory tail@cl_protocol >= UH2 && !old@cl_protocol >= UH2
+wrong-gamecode Quake finale@unsafe { FS_QuakeMode() } != QUAKEMAPS@unsafe { FS_QuakeMode() } == -QUAKEMAPS
+old inventory tail@protocol >= UH2 && !old@protocol >= UH2
 page count high bit@count & 127@count & 255
-page capacity@next < F.pages.add(8) { (*page).next@next < F.pages.add(7) { (*page).next
+page capacity@index + 1..pages.len()@index + 1..pages.len() - 1
 inventory callback order@return Some((i - 9, value));@return Some((25 - i, value));
 model glow@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;@H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba.map(|v| v + 1.0);
-keepalive interval@time - LAST_NOP < 5.0@time - LAST_NOP < 50.0
+keepalive interval@time - (unsafe { LAST_NOP }) < 5.0@time - (unsafe { LAST_NOP }) < 50.0
 packed sound channel@(word >> 3, word & 7)@(word >> 3, word & 3)
 js angle wrapping@value % 360.0@value % 180.0
 static alpha@field!(e, alpha, u8) = b.alpha;@field!(e, alpha, u8) = b.alpha ^ 1;
-entity extension bit@self.bits & BIT20 != 0 && cl_protocol@self.bits & BIT20 == 0 && cl_protocol
+entity extension bit@self.bits & BIT20 != 0 && protocol@self.bits & BIT20 == 0 && protocol
 puzzle name bound@puzzle, 10);@puzzle, 9);
-seek suppression@STUFF_TEXT => { self.s = string(); if *F.seeking == 0@STUFF_TEXT => { self.s = string(); if *F.seeking != 0
-peak packet size@LastServerMessageSize.max(net_message.cursize)@net_message.cursize
+seek suppression@if unsafe { *F.seeking } == 0 { return Stuff; }@if unsafe { *F.seeking } != 0 { return Stuff; }
+peak packet size@LastServerMessageSize.max(size)@size
 MUTANTS
 (( survived == 0 )) || { echo "FAIL: $survived of $count survived"; exit 1; }
 echo "PASS: all $count killed"

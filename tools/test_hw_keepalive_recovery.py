@@ -244,14 +244,14 @@ def source_checks(src):
     except ValueError as e:
         return [str(e)]
     if not re.search(r"if \(hwcl_state == hwcl_connected &&\s+HWCL_ChannelFrame "
-                     r"\(&hwcl_netchan, cls.signon == SIGNONS\)\)", frame):
+                     r"\(&hwcl_netchan, cls\.signon == SIGNONS\)\)", frame):
         errs.append("HWCL_Frame must service only a connected channel with the final signon gate")
     if "HWNetchan_Transmit" in frame or frame.count("HWCL_ChannelFrame") != 1:
         errs.append("HWCL_Frame must service the channel once without extra sends")
     if not re.search(r"if protocol::keepalive_due\(signed_on != 0, HWNetchan_CanPacket\(chan\) != 0\)"
                      r" \{\s+HWNetchan_Transmit\(chan, 0, core::ptr::null_mut\(\)\);", src[CHANNEL]):
         errs.append("channel must gate empty sends on signon and rate")
-    m = re.search(r"if HWCL_Active\(\) != 0 \{\s+if \*f.signon != 4 \{ return 0; \}", src[CLMAIN])
+    m = re.search(r"if unsafe \{ HWCL_Active\(\) \} != 0 \{\s+if unsafe \{ \*f\.signon \} != 4 \{ return 0; \}", src[CLMAIN])
     if not m:
         errs.append("CL_SendCmd must send no HexenWorld move before signon (the empty packets carry the "
                     "handshake then)")
@@ -316,7 +316,7 @@ MUTANTS = [
      lambda s: sub(s, CLHW, "HWCL_ChannelFrame (&hwcl_netchan, cls.signon == SIGNONS",
                    "HWCL_ChannelFrame (&hwcl_netchan, cls.signon > 0")),
     ("CL_SendCmd sends moves before signon",
-     lambda s: sub(s, CLMAIN, "if *f.signon != 4 { return 0; }", "")),
+     lambda s: sub(s, CLMAIN, "if unsafe { *f.signon } != 4 { return 0; }", "")),
     # the harness must see the server's recovery: without it a loss is never recovered
     ("hwsv stops recovering from oldcmd",
      lambda s: sub(s, SVUSER, "\t\t\t\tif (net_drop > 0)\n\t\t\t\t\tSV_RunCmd (&oldcmd);\n", "")),

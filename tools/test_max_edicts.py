@@ -28,14 +28,14 @@ if not m:
     errors.append("cannot determine MAX_EDICTS for the signon capacity check")
 
 rs = read("engine/rust/src/sv_main_sound.rs")
-fits = re.search(r"unsafe fn sound_entity_fits\(ent: c_int, large: &mut bool\) -> bool \{(.*?)\n\}", rs, re.S)
+fits = re.search(r"fn sound_entity_fits\(ent: c_int, large: &mut bool, protocol: c_int\) -> bool \{(.*?)\n *\}", rs, re.S)
 if not fits or "*large = ent >= SND_MAX_PACKED_ENTITY;" not in fits.group(1) \
-        or "!*large || sv_protocol >= PROTOCOL_HEXENWAIL_1" not in fits.group(1):
+        or "!*large || protocol >= PROTOCOL_HEXENWAIL_1" not in fits.group(1):
     errors.append("sv_main_sound.rs: sound_entity_fits must allow large entities on protocol 100 only")
 for fn in ("SvMain_TryStartSound", "SV_StopSound", "SV_UpdateSoundPos"):
     body = re.search(r'pub unsafe extern "C" fn %s\(.*?\n\}' % fn, rs, re.S)
     body = body.group(0) if body else ""
-    fit = re.search(r"if !sound_entity_fits\(ent, &mut large\) \{\n        return(?: SoundResult::Ok)?;", body)
+    fit = re.search(r"if !sound_entity_fits\(ent, &mut large, protocol\) \{\n        return(?: SoundResult::Ok)?;", body)
     check = fit.start() if fit else -1
     if check < 0:
         errors.append(f"sv_main_sound.rs: {fn} must return when the entity does not fit")

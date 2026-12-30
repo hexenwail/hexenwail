@@ -5,6 +5,8 @@
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::cvar::CvarC;
 use crate::server_client_h2::{svs, PRINT_NORMAL};
 use core::ffi::{c_char, c_int};
@@ -33,31 +35,67 @@ extern "C" {
     fn Host_RunFrame(delta: f32);
 }
 
+#[forbid(unsafe_code)]
+mod profile {
+    pub(super) struct Window {
+        total: f64,
+        count: i32,
+    }
+
+    impl Window {
+        pub(super) const EMPTY: Self = Self { total: 0.0, count: 0 };
+
+        pub(super) fn sample(&mut self, seconds: f64) -> Option<i32> {
+            self.total += seconds;
+            self.count += 1;
+            if self.count != 1000 {
+                return None;
+            }
+            let ms = crate::c_cast::cvt_c_f64(self.total * 1000.0 / f64::from(self.count));
+            *self = Self::EMPTY;
+            Some(ms)
+        }
+    }
+}
+
+/// # Safety
+/// Run on the initialized dedicated host thread with no borrowed command,
+/// network, server or VM state. Dedicated errors terminate the process.
 #[cfg(feature = "h2ded_target")]
 unsafe fn Host_RunFrame(delta: f32) {
     use crate::host_tick::{Host_FilterTime, Schedule};
     extern "C" {
         fn rand() -> c_int;
     }
-    rand();
-    Host_FilterTime(
-        &raw mut realtime,
-        core::ptr::null_mut(),
-        &raw mut host_frametime,
-        delta,
-        host_framerate.value,
-        host_timescale.value,
-        0.0,
-        0,
-        0,
-    );
-    crate::cmd::Cbuf_Execute();
-    crate::net_main_h2::NET_Poll();
-    crate::sv_main_init::Host_GetConsoleCommands();
-
-    drive(Schedule::dedicated());
+    // SAFETY: the host thread owns the cvars and clocks. Null selects h2ded.
+    unsafe {
+        rand();
+        Host_FilterTime(
+            &raw mut realtime,
+            core::ptr::null_mut(),
+            &raw mut host_frametime,
+            delta,
+            host_framerate.value,
+            host_timescale.value,
+            0.0,
+            0,
+            0,
+        );
+    }
+    // SAFETY: each dispatcher runs synchronously; none borrows the other's state.
+    unsafe {
+        crate::cmd::Cbuf_Execute();
+        crate::net_main_h2::NET_Poll();
+        crate::sv_main_init::Host_GetConsoleCommands();
+    }
+    // SAFETY: no state retained from commands; the schedule reads live fields.
+    unsafe { drive(Schedule::dedicated()) };
 }
 
+/// # Safety
+/// Supply the schedule for this host variant on its frame thread. The server
+/// must provide live VM globals whenever active. Release engine borrows before
+/// entry; callbacks may run gamecode, disconnect, or cancel the frame.
 pub(crate) unsafe fn drive(schedule: crate::host_tick::Schedule) -> i32 {
     use crate::host_tick::Action;
     use crate::server_client_h2::{sv, sv_globals};
@@ -72,63 +110,90 @@ pub(crate) unsafe fn drive(schedule: crate::host_tick::Schedule) -> i32 {
         fn Host_TrySendQuake() -> i32;
         fn Key_GetDest() -> i32;
     }
-    schedule.drive(&raw mut host_frametime, || (sv.active, sv.paused, svs.maxclients), |op| {
+    // SAFETY: these host-thread globals survive a disconnect. Return copies
+    // so commands can change all three before the next transition.
+    let state = || unsafe { (sv.active, sv.paused, svs.maxclients) };
+    let run = |op| {
         match op {
-            Action::FrameTime | Action::SubstepTime => *sv_globals.frametime = host_frametime as f32,
-            Action::Clear => crate::sv_main_datagram::SV_ClearDatagram(),
-            Action::Stats => crate::sv_quakestats::SV_UpdateQuakeStats(),
-            Action::Clients => crate::sv_input_h2::run_clients().map_err(|_| ())?,
-            Action::Physics => crate::sv_phys_move::physics_frame().map_err(|_| ())?,
+            // SAFETY: the active server binds the VM slot; never cache it.
+            Action::FrameTime | Action::SubstepTime => unsafe {
+                *sv_globals.frametime = host_frametime as f32;
+            },
+            // SAFETY: active-frame services use current server storage. No
+            // references into it survive client or physics callbacks.
+            Action::Clear => unsafe { crate::sv_main_datagram::SV_ClearDatagram() },
+            Action::Stats => unsafe { crate::sv_quakestats::SV_UpdateQuakeStats() },
+            Action::Clients => unsafe { crate::sv_input_h2::run_clients() }.map_err(|_| ())?,
+            Action::Physics => unsafe { crate::sv_phys_move::physics_frame() }.map_err(|_| ())?,
             #[cfg(feature = "h2ded_target")]
-            Action::Accept => crate::sv_main_connect::SV_CheckForNewClients(),
-            #[cfg(feature = "h2ded_target")]
-            Action::Send => SV_SendClientMessagesQuake(),
+            // SAFETY: dedicated services run on the host thread without recovery.
+            other => unsafe {
+                match other {
+                    Action::Accept => crate::sv_main_connect::SV_CheckForNewClients(),
+                    Action::Send => SV_SendClientMessagesQuake(),
+                    _ => unreachable!(),
+                }
+            },
             #[cfg(not(feature = "h2ded_target"))]
-            Action::KeyDest => return Ok(Key_GetDest() == 0),
+            // SAFETY: client input and autosave are live only on the listen host.
+            Action::KeyDest => return Ok(unsafe { Key_GetDest() } == 0),
             #[cfg(not(feature = "h2ded_target"))]
-            Action::Autosave => crate::host_autosave::check().map_err(|_| ())?,
+            Action::Autosave => unsafe { crate::host_autosave::check() }.map_err(|_| ())?,
             #[cfg(not(feature = "h2ded_target"))]
             other => {
-                let failed = match other {
-                    Action::LocalCommand | Action::RemoteCommand => crate::cl_input::CL_SendCmd(),
-                    Action::Accept => Host_TryAccept(),
-                    Action::Gates => Host_TryGates(),
-                    Action::Fixtures => Host_TryFixtures(),
-                    Action::Trace => Host_TryTrace(),
-                    Action::Send => Host_TrySendQuake(),
-                    _ => unreachable!(),
+                // SAFETY: checked listen callbacks catch errors beneath Rust.
+                // Only the status survives; do not consult the old VM on failure.
+                let failed = unsafe {
+                    match other {
+                        Action::LocalCommand | Action::RemoteCommand => crate::cl_input::CL_SendCmd(),
+                        Action::Accept => Host_TryAccept(),
+                        Action::Gates => Host_TryGates(),
+                        Action::Fixtures => Host_TryFixtures(),
+                        Action::Trace => Host_TryTrace(),
+                        Action::Send => Host_TrySendQuake(),
+                        _ => unreachable!(),
+                    }
                 };
                 if failed != 0 { return Err(()); }
             }
-            #[cfg(feature = "h2ded_target")]
-            _ => unreachable!(),
         }
         Ok(false)
-    })
+    };
+    // SAFETY: the global clock has stable storage and neither closure keeps
+    // references across operations. C propagates cancellation after we return.
+    unsafe { schedule.drive(&raw mut host_frametime, state, run) }
 }
 
+/// # Safety
+/// Enter on the initialized engine thread without outstanding borrows of
+/// engine state. Graphical recovery must stay inside the C Host_RunFrame call.
 #[no_mangle]
 pub unsafe extern "C" fn Host_Frame(delta: f32) {
-    static mut TOTAL: f64 = 0.0;
-    static mut COUNT: c_int = 0;
+    static mut WINDOW: profile::Window = profile::Window::EMPTY;
     // A command can change serverprofile during the frame. Only the value
     // on entry decides whether it belongs to the current sample window.
-    if serverprofile.integer == 0 {
-        Host_RunFrame(delta);
-        return;
+    // SAFETY: the host owns this cvar and clock. Finish both reads before
+    // entering gamecode; a disabled profile must not sample the system clock.
+    let start = unsafe { (serverprofile.integer != 0).then(|| Sys_DoubleTime()) };
+    // SAFETY: no live engine reference crosses the C recovery point.
+    unsafe { Host_RunFrame(delta) };
+    let Some(start) = start else { return };
+    // SAFETY: sample only after returning to the host, without borrowing the
+    // window across time queries or printing.
+    let elapsed = unsafe { Sys_DoubleTime() } - start;
+    let window = &raw mut WINDOW;
+    // SAFETY: private, host-thread storage; sample makes no callbacks.
+    let Some(millis) = (unsafe { (*window).sample(elapsed) }) else { return };
+    // SAFETY: the post-frame client array covers maxclients slots. No calls
+    // can replace it during the count; zero clients requires no pointer access.
+    let (base, count) = unsafe { (svs.clients, svs.maxclients) };
+    let mut clients: c_int = 0;
+    for i in 0..count {
+        // SAFETY: i is in the current server's allocated prefix.
+        clients += c_int::from(unsafe { (*base.add(i as usize)).active } != 0);
     }
-    let start = Sys_DoubleTime();
-    Host_RunFrame(delta);
-    TOTAL += Sys_DoubleTime() - start;
-    COUNT += 1;
-    if COUNT == 1000 {
-        let millis = crate::c_cast::cvt_c_f64(TOTAL * 1000.0 / f64::from(COUNT));
-        TOTAL = 0.0;
-        COUNT = 0;
-        let mut clients: c_int = 0;
-        for i in 0..svs.maxclients {
-            clients += c_int::from((*svs.clients.add(i as usize)).active != 0);
-        }
+    // SAFETY: both variadic arguments are C ints matching the static format.
+    unsafe {
         CON_Printf(
             PRINT_NORMAL,
             c"serverprofile: %2i clients %2i msec\n".as_ptr(),
