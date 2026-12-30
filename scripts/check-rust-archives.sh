@@ -208,7 +208,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryReadMissileFlash HWCL_TryReadTeleport \
                        HWCL_TryReadStorm \
-                       HWCL_EffectSound HWCL_ProjectileLight \
+                       HWCL_ProjectileLight \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
                        HWCL_ResolveBeam \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \

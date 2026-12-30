@@ -154,7 +154,7 @@ fn try_lightning_burst(
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
 ) -> i32 {
-    let status = play(effect_sound(kind, 0, draw), origin);
+    let status = play(effect_sound(kind, 0, || draw()), origin);
     if status != 0 { return status; }
     let radial = kind == 78;
     let count = if radial { 10 } else { 5 };
@@ -400,7 +400,7 @@ extern "C" fn try_read_bone_hit(
     particles(&mut pos, bone_particles(kind, count, draw()));
     if !power {
         // The ricochet roll follows the particle palette draw.
-        let id = effect_sound(kind, 0, draw);
+        let id = effect_sound(kind, 0, || draw());
         return if id < 0 { 0 } else { sound(0, id, &mut pos) };
     }
 
@@ -1195,7 +1195,7 @@ extern "C" fn try_meteor_step(
     if count == 0 { return 0; }
     let status = try_burst_sprites(61, centre, count, 1, now, draw, resolve, emit);
     if status != 0 { return status; }
-    let id = effect_sound(61, 0, draw);
+    let id = effect_sound(61, 0, || draw());
     if id >= 0 {
         let status = sound(id, centre);
         if status != 0 { return status; }
@@ -1529,7 +1529,7 @@ extern "C" fn try_read_hit_layers(
     if status != 0 { return status; }
     if !model.is_null() { sprite(model, &pos, now, impact_end(now, frames(model))); }
     // Secondary bone hits draw their palette only after channel 1 playback.
-    let status = sound((kind == 36) as i32, effect_sound(kind, variant, draw), &mut pos);
+    let status = sound((kind == 36) as i32, effect_sound(kind, variant, || draw()), &mut pos);
     if status == 0 && kind == 36 { bone(&mut pos, bone_particles(kind, 0, draw())); }
     status
 }
@@ -1646,7 +1646,7 @@ extern "C" fn try_read_teleport(
     let skin = short();
     // A complete -1 skin falls back to skin zero; a short read emits nothing.
     if read_ok() == 0 { return 0; }
-    let status = play(effect_sound(49, 0, draw), &mut pos);
+    let status = play(effect_sound(49, 0, || draw()), &mut pos);
     if status != 0 { return status; }
 
     // A missing flash does not suppress the rings. Cancellation stops
@@ -2246,7 +2246,7 @@ extern "C" fn try_read_gibs(
         if status != 0 { return status; }
     }
     // The random death variant consumes the draw after the final gib.
-    let id = effect_sound(57, packet.style, draw);
+    let id = effect_sound(57, packet.style, || draw());
     if id < 0 { 0 } else { sound(id, &mut packet.origin) }
 }
 
@@ -2481,9 +2481,8 @@ unsafe fn precache() -> crate::vm_callback::VmResult<()> {
 
 // Return a HW bank slot, or -1 for silence. A missing sample still
 // reserves a sound entity. Only randomized variants advance the host RNG.
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_EffectSound"]
-extern "C" fn effect_sound(kind: i32, variant: i32, draw: extern "C" fn() -> i32) -> i32 {
+#[cfg(any(test, feature = "cl_hw_serverdata"))]
+fn effect_sound(kind: i32, variant: i32, draw: impl FnOnce() -> i32) -> i32 {
     match kind {
         36 => if variant != 0 { 5 } else { 6 }, // bone hit or wall
         42 => match variant { 1 => 11, 2 => 12, _ => 10 }, // wall, shatter, flesh
@@ -2504,6 +2503,45 @@ extern "C" fn effect_sound(kind: i32, variant: i32, draw: extern "C" fn() -> i32
             _ => -1,
         },
         _ => -1,
+    }
+}
+
+#[test]
+fn hw_sound_slots_and_random_cursor() {
+    // Slot numbers are checked against the C sound bank in cl_hw_tent_fx.inc.
+    let check = |kind, variant, roll: Option<i32>, slot| {
+        let mut consumed = false;
+        let actual = effect_sound(kind, variant, || {
+            consumed = true;
+            roll.expect("fixed sound advanced the random cursor")
+        });
+        assert_eq!((actual, consumed), (slot, roll.is_some()), "{kind}/{variant} {roll:?}");
+    };
+    for (roll, lightning, meteor) in [(42, 17, -1), (43, 16, 4)] {
+        for kind in [46, 50, 78] {
+            check(kind, 0, Some(roll), lightning);
+        }
+        check(61, 0, Some(roll), meteor);
+    }
+    for roll in 0..100 {
+        let slot = if roll < 88 { -1 } else { (99 - roll) / 4 };
+        check(67, 0, Some(roll + 100), slot);
+    }
+    for variant in 0..=255 {
+        check(36, variant, None, if variant == 0 { 6 } else { 5 });
+        check(42, variant, None, match variant { 1 => 11, 2 => 12, _ => 10 });
+        match variant {
+            0 => check(57, variant, None, 22),
+            1 => {
+                check(57, variant, Some(0), 24);
+                check(57, variant, Some(1), 23);
+            }
+            2 => check(57, variant, None, 21),
+            _ => check(57, variant, None, -1),
+        }
+    }
+    for roll in 5..10 {
+        check(49, 0, Some(roll), 30 + roll - 5);
     }
 }
 
