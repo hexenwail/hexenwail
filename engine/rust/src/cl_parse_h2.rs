@@ -1017,21 +1017,46 @@ unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
     None
 }
 
-#[export_name = "HWCL_ReadManaAndArtifacts"]
-unsafe extern "C" fn hw_mana_and_artifacts(sc1: i32) {
+#[export_name = "HWCL_ReadInventoryTail"]
+unsafe extern "C" fn hw_inventory_tail(sc1: i32, sc2: i32, movetype: *mut i32, hasted: *mut f32) {
     let mut bit = 7;
     while mana_and_artifacts(sc1, &mut bit).is_some() {}
+    inventory_tail(sc1, sc2, Some((movetype, hasted)));
 }
 
-#[export_name = "CL_ReadArmorAndRings"]
-unsafe extern "C" fn armor_and_rings(sc2: i32) {
+// H2 resumes here after the last item-count callback. HW has no page
+// callbacks and mirrors only transmitted movement fields into prediction.
+unsafe fn inventory_tail(sc1: i32, sc2: i32, prediction: Option<(*mut i32, *mut f32)>) {
+    let hw = prediction.is_some();
+    for i in 25..32 {
+        if sc1 & (1 << i) == 0 { continue; }
+        if i == 28 { *F.camera = byte(); continue; }
+        let value = match i {
+            29 => float(),
+            25 | 26 | 31 if !hw => float(),
+            _ => byte() as f32,
+        };
+        if let Some((movetype, hasted)) = prediction {
+            if i == 27 { *movetype = value as i32; }
+            if i == 29 { *hasted = value; }
+        }
+        *F.vars[i] = value;
+    }
+    if sc2 & 1 != 0 { *F.vars[32] = if hw { byte() as f32 } else { float() }; }
     for i in 1..=8 {
         if sc2 & (1 << i) != 0 { *F.vars[32 + i] = byte() as f32; }
     }
-}
-
-#[export_name = "CL_ReadLimitsAndFlags"]
-unsafe extern "C" fn limits_and_flags(sc2: i32) {
+    // HW defines bits 9 and 10 but sends no values for them.
+    if !hw {
+        for i in 9..=10 {
+            if sc2 & (1 << i) != 0 { *F.vars[32 + i] = float(); }
+        }
+    }
+    for i in 11..=18 {
+        if sc2 & (1 << i) == 0 { continue; }
+        let puzzle = string();
+        if !hw { q_strlcpy(F.puzzles.add(i - 11).cast(), puzzle, 10); }
+    }
     if sc2 & (1 << 19) != 0 { *F.vars[43] = short() as f32; }
     if sc2 & (1 << 20) != 0 { *F.vars[44] = byte() as f32; }
     if sc2 & (1 << 21) != 0 { *F.vars[45] = float(); }
@@ -1067,23 +1092,7 @@ impl Packet {
             self.y = count;
             return InventoryCount;
         }
-        for i in 25..32 {
-            if self.sc1 & (1 << i) == 0 { continue; }
-            if i == 28 { *F.camera = byte(); continue; }
-            *F.vars[i] = match i {
-                25 | 26 | 29 | 31 => float(),
-                _ => byte() as f32,
-            };
-        }
-        if self.sc2 & 1 != 0 { *F.vars[32] = float(); }
-        armor_and_rings(self.sc2);
-        for i in 9..=10 {
-            if self.sc2 & (1 << i) != 0 { *F.vars[32 + i] = float(); }
-        }
-        for i in 11..=18 {
-            if self.sc2 & (1 << i) != 0 { q_strlcpy(F.puzzles.add(i - 11).cast(), string(), 10); }
-        }
-        limits_and_flags(self.sc2);
+        inventory_tail(self.sc1, self.sc2, None);
         if cl_protocol > RAVEN_111 {
             if self.sc2 & (1 << 22) != 0 { *F.objectives = long() as u32; }
             if self.sc2 & (1 << 23) != 0 { *F.objectives2 = long() as u32; }

@@ -22,9 +22,7 @@ extern int CL_ReadStaticSound (vec3_t origin, int *volume, int *attenuation, int
 extern int CL_ReadPlaqueIndex (void);
 extern void CL_ReadInventoryMasks (int *sc1, int *sc2);
 extern void CL_ReadAttributes (int sc1);
-extern void HWCL_ReadManaAndArtifacts (int sc1);
-extern void CL_ReadArmorAndRings (int sc2);
-extern void CL_ReadLimitsAndFlags (int sc2);
+extern void HWCL_ReadInventoryTail (int sc1, int sc2, int *movetype, float *hasted);
 extern int CL_ReadParticleEffect (vec3_t origin, vec3_t direction, int *color);
 extern void CL_ReadParticleEffect2 (vec3_t origin, vec3_t dmin, vec3_t dmax,
 		int *color, int *count, int *effect);
@@ -1386,27 +1384,7 @@ static void HWCL_ParseInventoryUpdate (void)
 	 * GitHub #652. */
 	if (sc1 & (1u << 6))
 		hwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;
-	HWCL_ReadManaAndArtifacts (sc1);
-	if (sc1 & (1u << 25)) cl.v.artifact_active = MSG_ReadByte ();
-	if (sc1 & (1u << 26)) cl.v.artifact_low = MSG_ReadByte ();
-	if (sc1 & (1u << 27)) cl.v.movetype = hwcl_local_movetype = MSG_ReadByte ();
-	if (sc1 & (1u << 28)) cl.v.cameramode = MSG_ReadByte ();
-	if (sc1 & (1u << 29)) cl.v.hasted = hwcl_local_hasted = MSG_ReadFloat ();
-	if (sc1 & (1u << 30)) cl.v.inventory = MSG_ReadByte ();
-	if (sc1 & (1u << 31)) cl.v.rings_active = MSG_ReadByte ();
-
-	if (sc2 & (1u << 0)) cl.v.rings_low = MSG_ReadByte ();
-	CL_ReadArmorAndRings (sc2);
-	/* Bits 9 and 10 are declared but not serialized by this server. */
-	if (sc2 & (1u << 11)) MSG_ReadString (); /* puzzle_inv1 */
-	if (sc2 & (1u << 12)) MSG_ReadString (); /* puzzle_inv2 */
-	if (sc2 & (1u << 13)) MSG_ReadString (); /* puzzle_inv3 */
-	if (sc2 & (1u << 14)) MSG_ReadString (); /* puzzle_inv4 */
-	if (sc2 & (1u << 15)) MSG_ReadString (); /* puzzle_inv5 */
-	if (sc2 & (1u << 16)) MSG_ReadString (); /* puzzle_inv6 */
-	if (sc2 & (1u << 17)) MSG_ReadString (); /* puzzle_inv7 */
-	if (sc2 & (1u << 18)) MSG_ReadString (); /* puzzle_inv8 */
-	CL_ReadLimitsAndFlags (sc2);
+	HWCL_ReadInventoryTail (sc1, sc2, &hwcl_local_movetype, &hwcl_local_hasted);
 	Sbar_Changed ();
 	SB_InvChanged ();
 }

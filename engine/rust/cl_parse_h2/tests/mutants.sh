@@ -68,7 +68,7 @@ packed sound channel@self.y = word & 7;@self.y = word & 3;
 js angle wrapping@value % 360.0@value % 180.0
 static alpha@field!(e, alpha, u8) = b.alpha;@field!(e, alpha, u8) = b.alpha ^ 1;
 entity extension bit@self.bits & BIT20 != 0 && cl_protocol@self.bits & BIT20 == 0 && cl_protocol
-puzzle name bound@string(), 10);@string(), 9);
+puzzle name bound@puzzle, 10);@puzzle, 9);
 seek suppression@STUFF_TEXT => { self.s = string(); if *F.seeking == 0@STUFF_TEXT => { self.s = string(); if *F.seeking != 0
 peak packet size@LastServerMessageSize.max(net_message.cursize)@net_message.cursize
 MUTANTS
