@@ -746,9 +746,11 @@ jobs:
       - name: Unit test cl_muzzle arithmetic and rules
         run: |
           set -euo pipefail
+          nix develop --command rustc --edition=2021 --crate-type=lib --emit=obj -O -Cpanic=abort \
+            engine/rust/src/cl_muzzle_rules.rs -o cl_muzzle_rules.o
           nix develop --command cc -Wall -Wextra -Werror \
             -Iengine/hexen2 -o cl_muzzle_test \
-            engine/tests/cl_muzzle_test.c -lm
+            engine/tests/cl_muzzle_test.c cl_muzzle_rules.o -lm
           ./cl_muzzle_test
 
       - name: Unit test r_softemu_mdl_warp scenery exemption

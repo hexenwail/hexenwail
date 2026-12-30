@@ -178,6 +178,7 @@ for target in hexenwail h2ded hwsv; do
                        MZ_HW_PoolUpdate MZ_HW_PoolSplits \
                        MZ_HW_PoolKind MZ_HW_OffAxis MZ_HW_PoolOffsetTooLong \
                        MZ_HW_GunMatches MZ_HW_EffectGun MZ_HW_EntKind MZ_HW_VolleyMask \
+                       MZ_Judge MZ_HW_Rtt MZ_HW_Window \
                        V_Init cshift_empty V_UpdateColorShifts V_SetContentsColor V_UpdatePalette V_CalcBlend \
                        V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \

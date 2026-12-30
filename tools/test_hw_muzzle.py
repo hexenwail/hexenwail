@@ -171,6 +171,7 @@ FILES = {
     "math": "engine/hexen2/cl_muzzle_math.h",
     "muzzle": "engine/hexen2/cl_muzzle.c",
     "ring": "engine/rust/src/cl_muzzle.rs",
+    "rules": "engine/rust/src/cl_muzzle_rules.rs",
     "init": "engine/rust/src/cl_init.rs",
     "effect": "engine/rust/src/cl_effect.rs",
     "clmain": "engine/rust/src/cl_receive.rs",
@@ -3171,7 +3172,7 @@ def run_fixture(cc, s, td):
     exe = Path(td) / "t"
     c.write_text(CAMERA + HARNESS)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.a"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "rules.o"), str(Path(td) / "muzzle.a"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3194,7 +3195,7 @@ def run_runtime(cc, s, td):
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.a"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "rules.o"), str(Path(td) / "muzzle.a"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3208,6 +3209,11 @@ def check(cc, s, td):
     errs = source_checks(s)
     if errs:
         return "\n".join(errs)
+    rules = Path(td) / "rules.rs"
+    if not rules.exists() or rules.read_text() != s["rules"]:
+        rules.write_text(s["rules"])
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", "-O",
+                        "-Cpanic=abort", "-o", str(Path(td) / "rules.o"), str(rules)], check=True)
     # Only the Rust mutants change this object. Rebuild after them too.
     source = Path(td) / "muzzle.rs"
     if not source.exists() or source.read_text() != s["ring"]:
@@ -3228,30 +3234,28 @@ def check(cc, s, td):
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
-    ("loosen the window: a 2 s round-trip clamp", "math",
-     "#define MZ_HW_MAX_RTT\t\t0.5\n", "#define MZ_HW_MAX_RTT\t\t2.0\n", 1),
-    ("the window ignores the round trip", "math",
-     "\treturn MZ_ATTACK_WINDOW + MZ_HW_Rtt (rtt);\n", "\treturn MZ_ATTACK_WINDOW + 0 * rtt;\n", 1),
-    ("drop the eye-distance test", "math",
-     "\tif (c->eye_dist > MZ_EYE_RANGE)\n\t\treturn MZ_R_FAR;\n", "", 1),
-    ("drop the nearer-entity test", "math",
-     "\tif (c->other_dist >= 0 && c->other_dist < c->eye_dist)\n\t\treturn MZ_R_THEIRS;\n", "", 1),
-    ("drop the once-per-attack latch", "math",
-     "\t\telse if (!c->attack_fresh && c->once_per_attack)\n",
-     "\t\telse if (0 && !c->attack_fresh && c->once_per_attack)\n", 1),
-    ("the latch ignores the weapon (the bone shard spray is latched)", "math",
-     "\t\telse if (!c->attack_fresh && c->once_per_attack)\n",
-     "\t\telse if (!c->attack_fresh)\n", 1),
+    ("loosen the window: a 2 s round-trip clamp", "rules",
+     'MAX_RTT: f64 = 0.5', 'MAX_RTT: f64 = 2.0', 1),
+    ("the window ignores the round trip", "rules",
+     'ATTACK_WINDOW + MZ_HW_Rtt(rtt)', 'ATTACK_WINDOW', 1),
+    ("drop the eye-distance test", "rules",
+     'c.eye_dist > 48.0', 'false', 1),
+    ("drop the nearer-entity test", "rules",
+     'c.other_dist < c.eye_dist', 'false', 1),
+    ("drop the once-per-attack latch", "rules",
+     'c.attack_fresh == 0 && c.once_per_attack != 0', 'false', 1),
+    ("the latch ignores the weapon (the bone shard spray is latched)", "rules",
+     'c.attack_fresh == 0 && c.once_per_attack != 0', 'c.attack_fresh == 0', 1),
     ("the bone shards spell fires once per attack", "ring",
      'kind != BONE_SHARD && gun(kind).is_some()', 'gun(kind).is_some()', 1),
     ("the crossbow fires a volley per frame", "ring",
      'kind != BONE_SHARD && gun(kind).is_some()', 'kind != CROSSBOW && kind != BONE_SHARD && gun(kind).is_some()', 1),
-    ("flip the cvar gate", "math",
-     "\tif (c->hexenworld && !c->hw_enabled)\n", "\tif (c->hexenworld && c->hw_enabled)\n", 1),
-    ("drop the cvar gate", "math",
-     "\tif (c->hexenworld && !c->hw_enabled)\n", "\tif (0 && c->hexenworld && !c->hw_enabled)\n", 1),
-    ("drop the weapon pairing", "math",
-     "\tif (c->hexenworld && !c->gun_matches)\n", "\tif (0 && c->hexenworld && !c->gun_matches)\n", 1),
+    ("flip the cvar gate", "rules",
+     'hw && c.hw_enabled == 0', 'hw && c.hw_enabled != 0', 1),
+    ("drop the cvar gate", "rules",
+     'hw && c.hw_enabled == 0', 'false', 1),
+    ("drop the weapon pairing", "rules",
+     'hw && c.gun_matches == 0', 'false', 1),
     ("the crossbow fires from the spellbook", "ring",
      'c"models/crossbow.mdl"', 'c"models/spllbook.mdl"', 1),
     ("a name prefix pairs", "ring",
@@ -3262,19 +3266,18 @@ MUTANTS = [
      '& !turned & active', '& !turned', 1),
     ("any bolt count is a volley", "ring",
      'bolts != 3 && bolts != 5', 'false', 1),
-    ("followers slide without their lead", "math",
-     "\t\t\tif (!c->lead_accepted)\n", "\t\t\tif (0 && !c->lead_accepted)\n", 1),
-    ("followers are latched like leads", "math",
-     "\t\tif (c->follower)\n\t\t{\n", "\t\tif (c->follower && c->attack_fresh)\n\t\t{\n", 1),
-    ("a HexenWorld demo is let off the attack", "math",
-     "\tif ((!c->demo || c->hexenworld) && !attacked)\n", "\tif (!c->demo && !attacked)\n", 1),
-    ("the owner rules run in HexenWorld", "math",
-     "\tif (c->local && !c->hexenworld)\n", "\tif (c->local)\n", 1),
-    ("the HexenWorld checks leak into single player", "math",
-     "\tif (c->hexenworld)\n\t{\n\t\tif (c->follower)", "\tif (1)\n\t{\n\t\tif (c->follower)", 1),
-    ("single player's window stretches with a round trip", "math",
-     "\tdouble\twindow = c->hexenworld ? MZ_HW_Window (c->rtt) : MZ_ATTACK_WINDOW;\n",
-     "\tdouble\twindow = MZ_HW_Window (c->rtt);\n", 1),
+    ("followers slide without their lead", "rules",
+     'c.lead_accepted == 0', 'false', 1),
+    ("followers are latched like leads", "rules",
+     'if c.follower != 0', 'if c.follower != 0 && c.attack_fresh != 0', 1),
+    ("a HexenWorld demo is let off the attack", "rules",
+     '(c.demo == 0 || hw) && !attacked', 'c.demo == 0 && !attacked', 1),
+    ("the owner rules run in HexenWorld", "rules",
+     'c.local != 0 && !hw', 'c.local != 0', 1),
+    ("the HexenWorld checks leak into single player", "rules",
+     'if hw {\n        if c.follower', 'if true {\n        if c.follower', 1),
+    ("single player's window stretches with a round trip", "rules",
+     'let window = if hw', 'let window = if true', 1),
     ("a taken time from before a clock restart blocks", "ring",
      'consumed > now || attack > consumed', 'attack > consumed', 1),
     ("the round trip ignores new samples", "ring",
@@ -3449,17 +3452,14 @@ MUTANTS = [
      ' || (a.group != 0 && a.group == b.group)', '', 1),
     ("a new track reuses an id", "ring",
      'id: *next_id,', 'id: 1,', 1),
-    ("drop the off-axis test", "math",
-     "\t    (c->eye_dist > MZ_HW_POOL_LATERAL || c->front > MZ_HW_POOL_AHEAD))\n",
-     "\t    (c->front > MZ_HW_POOL_AHEAD))\n", 1),
-    ("drop the pooled reach", "math",
-     "\t    (c->eye_dist > MZ_HW_POOL_LATERAL || c->front > MZ_HW_POOL_AHEAD))\n",
-     "\t    (c->eye_dist > MZ_HW_POOL_LATERAL))\n", 1),
-    ("drop the pooled path test", "math",
-     "\tif (c->hexenworld && c->pooled && c->other_dist >= 0 && c->other_dist < MZ_HW_POOL_BODY)\n",
-     "\tif (0 && c->hexenworld && c->pooled && c->other_dist >= 0 && c->other_dist < MZ_HW_POOL_BODY)\n", 1),
-    ("the pooled rules reach every HexenWorld shot", "math",
-     "\tif (c->hexenworld && c->pooled &&\n", "\tif (c->hexenworld &&\n", 1),
+    ("drop the off-axis test", "rules",
+     'c.eye_dist > 32.0 || c.front > 208.0', 'c.front > 208.0', 1),
+    ("drop the pooled reach", "rules",
+     'c.eye_dist > 32.0 || c.front > 208.0', 'c.eye_dist > 32.0', 1),
+    ("drop the pooled path test", "rules",
+     'c.other_dist < 32.0', 'false', 1),
+    ("the pooled rules reach every HexenWorld shot", "rules",
+     'if pooled && (c.eye_dist', 'if hw && (c.eye_dist', 1),
     ("a pooled slide sideways is not held", "ring",
      'side2 > MAX_OFFSET * MAX_OFFSET', 'false', 1),
     ("a pooled slide ignores the eye shift", "ring",
@@ -3593,9 +3593,8 @@ MUTANTS = [
 ]
 
 CONTROLS = [
-    ("a comment in MZ_Judge", "math",
-     "\tif (c->hexenworld && !c->gun_matches)\n",
-     "\t/* control */\n\tif (c->hexenworld && !c->gun_matches)\n", 1),
+    ("a comment in MZ_Judge", "rules",
+     'if hw && c.gun_matches', '/* control */ if hw && c.gun_matches', 1),
 ]
 
 
