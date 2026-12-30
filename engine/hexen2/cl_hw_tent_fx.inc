@@ -536,7 +536,8 @@ static int HWCL_TEntEmpty (vec3_t p)
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex);
 static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 
-extern int HWCL_GrenadeChannel (int *next, int channels, int roll);
+extern int HWCL_TryGrenadeSound (int *next, int channels, vec3_t origin,
+		int (*draw)(void), int (*play)(int, int, vec3_t));
 typedef int (*hwcl_grenade_alloc_fn)(hwcl_explosion_t *, int, hwcl_explosion_t **, int *, float *, vec3_t);
 typedef void (*hwcl_grenade_emit_fn)(hwcl_explosion_t *, const void *, int, float);
 extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
@@ -544,9 +545,8 @@ extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
 
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 {
-	int channel = HWCL_GrenadeChannel (&hwcl_multigrenade_channel, MAX_DYNAMIC_CHANNELS, rand());
-	if (channel >= 0)
-		HWCL_TEntSoundChan (channel, HWS_EXPLODE, ex->origin);
+	Host_Propagate (HWCL_TryGrenadeSound (&hwcl_multigrenade_channel, MAX_DYNAMIC_CHANNELS,
+			ex->origin, rand, HWCL_TrySoundChan));
 	ex->frameFunc = NULL;
 }
 

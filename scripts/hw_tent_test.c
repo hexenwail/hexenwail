@@ -2354,15 +2354,30 @@ static void test_effects (void)
 	expect (cl_numvisedicts == MAX_VISEDICTS, "visedicts capped, not overrun", -1);
 
 	/* A silent callback consumes its roll, not the next sound channel. */
+	reset_world ();
+	expect (!HWCL_PrecacheTEntSounds (), "grenade sound bank", -1);
+	vec3_t grenade_pos = {10, 20, 30};
 	for (int first = -1; first <= MAX_DYNAMIC_CHANNELS; ++first)
 	{
 		int cursor = first;
 		int wanted = first < 0 || first == MAX_DYNAMIC_CHANNELS ? 0 : first;
-		for (int roll = 1; roll < 8; ++roll)
-			expect (HWCL_GrenadeChannel (&cursor, MAX_DYNAMIC_CHANNELS, roll) == -1 &&
-				cursor == first, "silent grenade leaves channel unchanged", roll);
-		expect (HWCL_GrenadeChannel (&cursor, MAX_DYNAMIC_CHANNELS, 8) == wanted &&
-			cursor == wanted + 1, "grenade reserves a channel before playback", first);
+		sound_channel = -1;
+		sound_draws = 0;
+		for (sound_roll = 1; sound_roll < 8; ++sound_roll)
+			expect (!HWCL_TryGrenadeSound (&cursor, MAX_DYNAMIC_CHANNELS, grenade_pos,
+					draw_sound, HWCL_TrySoundChan) && sound_draws == sound_roll &&
+					cursor == first && sound_channel == -1, "silent grenade skips playback", sound_roll);
+		cancel_sound = 3;
+		expect (HWCL_TryGrenadeSound (&cursor, MAX_DYNAMIC_CHANNELS, grenade_pos,
+				draw_sound, HWCL_TrySoundChan) == 3 && sound_draws == 8 &&
+				sound_channel == wanted && cursor == wanted + 1,
+				"cancelled grenade consumes its sound channel", first);
+		cancel_sound = 0;
+		expect (!HWCL_TryGrenadeSound (&cursor, MAX_DYNAMIC_CHANNELS, grenade_pos,
+				draw_sound, HWCL_TrySoundChan) && sound_draws == 9 &&
+				sound_channel == (wanted + 1) % MAX_DYNAMIC_CHANNELS &&
+				impact.sample && !strcmp (impact.sample, "weapons/explode.wav"),
+				"grenade resumes on the next channel", first);
 	}
 
 	/* A cancelled first lookup consumes the count and model rolls only. */

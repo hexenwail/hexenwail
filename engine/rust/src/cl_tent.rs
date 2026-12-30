@@ -667,12 +667,16 @@ extern "C" fn step_chunk(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_GrenadeChannel"]
-extern "C" fn grenade_channel(next: &mut i32, channels: i32, roll: i32) -> i32 {
-    if roll & 7 != 0 { return -1; }
+#[export_name = "HWCL_TryGrenadeSound"]
+extern "C" fn try_grenade_sound(
+    next: &mut i32, channels: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
+    play: extern "C" fn(i32, i32, &mut Vec3) -> i32,
+) -> i32 {
+    if draw() & 7 != 0 { return 0; }
+    // A mixer exit consumes the channel, but a silent roll does not.
     let channel = if (0..channels).contains(next) { *next } else { 0 };
     *next = channel + 1;
-    channel
+    play(channel, 4, origin)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
