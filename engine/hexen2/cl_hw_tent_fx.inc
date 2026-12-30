@@ -299,9 +299,17 @@ static hwcl_explosion_t *HWCL_AllocExplosion (void)
 	return &hwcl_explosions[idx];
 }
 
-/* Every explosion is made through this: no model, no explosion.  The
- * original set ex->model after allocating and then read
- * ex->model->numframes, which is the NULL deref this refuses to have. */
+/* Rust supplies only the motion prefix. Allocation owns the slot generation
+ * and clears the C callbacks and data before the effect installs them. */
+static hwcl_explosion_t *HWCL_NewMotion (qmodel_t *model, const void *motion)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
+	ex->model = model;
+	return ex;
+}
+
+/* Resolve the model before reserving a slot or reading its frame count. */
 static hwcl_explosion_t *HWCL_NewExplosion (int model)
 {
 	qmodel_t		*mod;
@@ -435,9 +443,7 @@ extern int HWCL_TryReadCrossbowHit (int (*point)(vec3_t), int (*byte_read)(void)
 
 static void HWCL_EmitCrossbowHit (qmodel_t *model, const void *motion)
 {
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
-	ex->model = model;
+	HWCL_NewMotion (model, motion);
 }
 
 extern int HWCL_ReadHitVariant (int type, vec3_t pos, int (*point)(vec3_t), int (*byte_read)(void));
@@ -687,7 +693,7 @@ _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_
 extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		int (*byte_read)(void), int (*draw)(void), void (*impact)(int, vec3_t, int),
 		double now, int (*resolve)(int, qmodel_t **, int *),
-		void (*emit)(qmodel_t *, int, const void *),
+		void (*emit)(qmodel_t *, int check_space, const void *),
 		int (*sound)(int, int, vec3_t));
 
 static int HWCL_TryBoneModel (int id, qmodel_t **model, int *frames)
@@ -705,12 +711,10 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 		ex->endTime = ex->startTime;
 }
 
-static void HWCL_EmitBonePiece (qmodel_t *model, int id, const void *motion)
+static void HWCL_EmitBonePiece (qmodel_t *model, int check_space, const void *motion)
 {
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
-	ex->model = model;
-	if (id == HWM_BONESHRD)
+	hwcl_explosion_t *ex = HWCL_NewMotion (model, motion);
+	if (check_space)
 		ex->frameFunc = HWCL_CheckSpaceThink;
 	ex->data = 250;
 }
@@ -751,9 +755,7 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 static void HWCL_EmitMeteor (hwcl_explosion_t *emitter, qmodel_t *model, const void *motion)
 {
 	/* A recycled emitter has zero origin and travel distance. */
-	hwcl_explosion_t *meteor = HWCL_AllocExplosion ();
-	memcpy (meteor, motion, offsetof(hwcl_explosion_t, model));
-	meteor->model = model;
+	hwcl_explosion_t *meteor = HWCL_NewMotion (model, motion);
 	meteor->frameFunc = HWCL_MeteorBlastThink;
 	if (meteor != emitter)
 	{
@@ -836,9 +838,7 @@ _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME ==
 
 static void HWCL_EmitTrailSprite (hwcl_explosion_t *shot, qmodel_t *model, const void *motion)
 {
-	hwcl_explosion_t *sprite = HWCL_AllocExplosion ();
-	memcpy (sprite, motion, offsetof(hwcl_explosion_t, model));
-	sprite->model = model;
+	hwcl_explosion_t *sprite = HWCL_NewMotion (model, motion);
 	/* A recycled shot contributes a zero pose. Keep the sprite's roll offset. */
 	if (sprite != shot)
 	{
@@ -949,9 +949,7 @@ static int HWCL_TryPlaceDebris (const void *motion, int model, int material)
 	int status = HWCL_TryEffectModel (HWM_SPLNTER1 + model, &mod);
 	if (status || !mod)
 		return status;
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
-	ex->model = mod;
+	hwcl_explosion_t *ex = HWCL_NewMotion (mod, motion);
 	ex->frameFunc = HWCL_ChunkThink;
 	ex->data = material;
 	return 0;
@@ -1099,9 +1097,7 @@ static void HWCL_MarkPointImpact (int type, vec3_t pos)
 
 static void HWCL_EmitImpactSprite (qmodel_t *model, const void *motion, int grenade_size)
 {
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	ex->model = model;
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
+	hwcl_explosion_t *ex = HWCL_NewMotion (model, motion);
 	if (grenade_size)
 	{
 		ex->frameFunc = HWCL_MultiGrenadeThink;
