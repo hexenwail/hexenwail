@@ -2257,6 +2257,51 @@ static void test_muzzle_hooks (void)
 	size_t i, k;
 	int n;
 
+	/* Cache one missing layer, or force both allocations into slot zero. */
+	for (int ice = 0; ice <= 1; ++ice)
+	for (int mode = 0; mode < 4; ++mode)
+	{
+		int type = ice ? HWTE_ICESHOT : HWTE_AXE;
+		int core = ice ? HWM_ICESHOT1 : HWM_AXBLADE;
+		int outer = ice ? HWM_ICESHOT2 : HWM_AXTAIL;
+		reset_world ();
+		if (mode == 1 || mode == 2)
+		{
+			models_missing = true;
+			HWCL_TEntModel (mode == 1 ? core : outer);
+			models_missing = false;
+		}
+		if (mode == 3)
+		{
+			fill_pool ();
+			for (n = 0; n < HWCL_MAX_EXPLOSIONS; ++n)
+				hwcl_explosions[n].startTime = cl.time;
+		}
+		muzzle_ncalls = 0;
+		begin (type);
+		put_coord3 (10, 20, 30);
+		put_byte (0);
+		put_byte (0);
+		put_byte (100);
+		run_exact (type, "multipart shot");
+		expect (muzzle_ncalls == (mode == 1 ? !ice : mode == 2 ? 1 : 2), "surviving shot layers", type);
+		if (mode == 0 || mode == 2)
+		{
+			hwcl_explosion_t *first = hwcl_explosions;
+			expect (first->model == HWCL_TEntModel (core) && !first->flags &&
+				first->exflags == (ice ? HWEX_ROTATE : HWEX_COLLIDE) &&
+				(!ice || (first->scale == 100 && first->avel[0] == 425 && first->trail == rt_ice)),
+				"shot core motion and trail", type);
+		}
+		if (mode == 2 || (mode == 1 && ice)) continue;
+		hwcl_explosion_t *last = &hwcl_explosions[mode == 0];
+		expect (last->model == HWCL_TEntModel (outer) && !last->frameFunc &&
+			last->flags == (MLS_ABSLIGHT | DRF_TRANSLUCENT) && last->abslight == 128 &&
+			last->exflags == (ice ? HWEX_ROTATE : HWEX_COLLIDE | HWEX_STILL_FRAME) &&
+			(!ice || (last->scale == 200 && last->avel[2] == (mode == 3 ? 0 : 425))),
+			"lit shot overlay and recycled spin", type);
+	}
+
 	/* Lightning alone carries signed speed and uses a shorter trail clock. */
 	static const struct { int type, speed, length, parts; } launches[] = {
 		{HWTE_LIGHTNINGBALL, -32768, 255, 1}, {HWTE_LIGHTNINGBALL, 32767, 0, 1},

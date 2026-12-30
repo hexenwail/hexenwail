@@ -195,6 +195,27 @@ struct ExplosionMotion {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitShotLayer"]
+extern "C" fn init_shot_layer(ex: &mut ExplosionMotion, ice: i32, outer: i32, reused: i32) {
+    const ROTATE: i32 = 1;
+    const COLLIDE: i32 = 2;
+    const STILL_FRAME: i32 = 4;
+    if ice != 0 {
+        // Both ice layers fly through walls. The shell originally copied
+        // the core's spin after allocation, zero if it recycled that slot.
+        ex.effect_flags = ROTATE;
+        ex.scale = if outer != 0 { 200 } else { 100 };
+        if reused == 0 { ex.angular_velocity = [425.0; 3]; }
+    } else {
+        ex.effect_flags = if outer != 0 { COLLIDE | STILL_FRAME } else { COLLIDE };
+    }
+    if outer != 0 {
+        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+        ex.light = 128;
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_BoneGhost"]
 extern "C" fn bone_ghost(
     ex: &mut ExplosionMotion, direction: &Vec3, now: f64, frames: i32, rolls: &[i32; 3],

@@ -384,6 +384,8 @@ typedef struct { hwcl_flight_t flight; vec3_t spread; int side_scale; } hwcl_rai
 extern hwcl_rain_t HWCL_RainFlight (int yaw, int pitch, int length, int health,
 		void (*direction)(float, float, float, vec3_t));
 
+extern void HWCL_InitShotLayer (hwcl_explosion_t *ex, int ice, int outer, int reused);
+
 static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_flight_t *flight)
 {
 	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
@@ -1746,7 +1748,6 @@ static void HWCL_TEntEffect (int type)
 	{
 		int yaw, pitch, length, speed, health, model;
 		hwcl_flight_t flight;
-		hwcl_explosion_t	*ex2;
 
 		HWCL_ReadCoords (pos);
 		yaw = MSG_ReadByte ();
@@ -1804,50 +1805,33 @@ static void HWCL_TEntEffect (int type)
 		switch (type)
 		{
 		case HWTE_AXE:
-			ex = HWCL_NewFlyer (HWM_AXBLADE, pos, &flight);
-			if (ex)
-			{
-				ex->exflags |= HWEX_COLLIDE;
-				HWCL_TEntMuzzle (type, ex);
-			}
-			ex = HWCL_NewFlyer (HWM_AXTAIL, pos, &flight);
-			if (ex)
-			{
-				ex->exflags |= HWEX_COLLIDE|HWEX_STILL_FRAME;
-				ex->data = 0;
-				ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
-				ex->abslight = 128;
-				ex->skin = 0;
-				HWCL_TEntMuzzle (type, ex);
-			}
-			return;
-
 		case HWTE_ICESHOT:
-			ex = HWCL_NewFlyer (HWM_ICESHOT1, pos, &flight);
-			if (!ex)
-				return;
-			ex->trail = rt_ice;
-			ex->frameFunc = HWCL_UpdateShot;
-			ex->scale = 100;
-			/* = not |=: the original dropped HWEX_COLLIDE here, so
-			 * the shot flies through walls until its time is up */
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = 425;
-			ex->avel[1] = 425;
-			ex->avel[2] = 425;
-			HWCL_TEntMuzzle (type, ex);
+		{
+			const int ice = type == HWTE_ICESHOT;
+			const int models[2] = {ice ? HWM_ICESHOT1 : HWM_AXBLADE,
+					ice ? HWM_ICESHOT2 : HWM_AXTAIL};
+			hwcl_explosion_t *core = NULL;
 
-			ex2 = ex;
-			ex = HWCL_NewFlyer (HWM_ICESHOT2, pos, &flight);
-			if (!ex)
-				return;
-			ex->scale = 200;
-			ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
-			ex->abslight = 128;
-			ex->exflags = HWEX_ROTATE;
-			VectorCopy (ex2->avel, ex->avel);
-			HWCL_TEntMuzzle (type, ex);
+			for (int layer = 0; layer < 2; ++layer)
+			{
+				ex = HWCL_NewFlyer (models[layer], pos, &flight);
+				if (!ex)
+				{
+					/* Only the axe tail can fly without its core. */
+					if (ice) break;
+					continue;
+				}
+				HWCL_InitShotLayer (ex, ice, layer, ex == core);
+				if (ice && !layer)
+				{
+					core = ex;
+					ex->trail = rt_ice;
+					ex->frameFunc = HWCL_UpdateShot;
+				}
+				HWCL_TEntMuzzle (type, ex);
+			}
 			return;
+		}
 
 		case HWTE_LIGHTNINGBALL: model = HWM_LBALL; break;
 		case HWTE_PURIFY2_MISSILE: model = HWM_DRGNBALL; break;
