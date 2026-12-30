@@ -184,7 +184,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_BuildSignon \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_CleanInfoValue HWCL_ReadReply HWCL_NextCommand HWCL_ReadStuffText HWCL_ReadPrecacheList \
-                       HWCL_ResetTransfer \
+                       HWCL_RetireDownload \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \

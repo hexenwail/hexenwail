@@ -48,20 +48,40 @@ pub unsafe extern "C" fn HWCL_DownloadNameLength(name: *const c_char) -> usize {
     }
 }
 
+#[repr(i32)]
+#[derive(Clone, Copy, PartialEq)]
+pub enum DownloadList { None, Sound, Model, Skin }
+
+#[repr(i32)]
+pub enum Retirement { Abandon, Cancel, Finish }
+
 #[repr(C)]
 pub struct Transfer {
     name: [c_char; 64],
     tempname: [c_char; 68],
     percent: c_int,
     bytes: core::ffi::c_long,
+    pub(crate) list: DownloadList,
+    pub(crate) cursor: c_int,
 }
 
-#[no_mangle]
-pub extern "C" fn HWCL_ResetTransfer(file: &mut Transfer) {
-    file.name[0] = 0;
-    file.tempname[0] = 0;
-    file.percent = 0;
-    file.bytes = 0;
+impl Transfer {
+    pub(crate) fn retire(&mut self, why: Retirement) -> Option<usize> {
+        self.name[0] = 0;
+        self.tempname[0] = 0;
+        self.percent = 0;
+        self.bytes = 0;
+        match why {
+            Retirement::Cancel => {
+                self.list = DownloadList::None;
+                self.cursor = 0;
+                None
+            }
+            Retirement::Finish if self.list == DownloadList::Skin && (1..=32).contains(&self.cursor) =>
+                Some(self.cursor as usize - 1),
+            Retirement::Finish | Retirement::Abandon => None,
+        }
+    }
 }
 
 /// # Safety
@@ -89,15 +109,17 @@ pub unsafe extern "C" fn HWCL_BuildDownloadRequest(
 /// sound path scratch are exclusive. C consumes the result before resuming.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_NextPrecacheFile(
-    names: *const [c_char; 64], count: c_int, models: c_int, cursor: &mut c_int,
+    names: *const [c_char; 64], count: c_int, list: DownloadList, file: &mut Transfer,
     sound: &mut core::mem::MaybeUninit<[u8; 70]>,
 ) -> *const c_char {
+    file.list = list;
+    let cursor = &mut file.cursor;
     *cursor = (*cursor).max(1);
     while *cursor < count {
         let row = &*names.add(*cursor as usize);
         *cursor += 1;
         if row[0] == 0 { continue; }
-        if models != 0 {
+        if list == DownloadList::Model {
             if row[0] == b'*' as c_char { continue; } // inline brush
             return row.as_ptr();
         }
@@ -158,10 +180,10 @@ pub struct DownloadPacket {
 /// The packet thread owns MSG and supplies the selected buffer's cursize.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_DownloadBlock(
-    file: &Transfer, walking: c_int, packet_size: c_int, limit: core::ffi::c_long,
+    file: &Transfer, packet_size: c_int, limit: core::ffi::c_long,
 ) -> DownloadPacket {
     use DownloadBlock::*;
-    let requested = walking != 0 && file.name[0] != 0;
+    let requested = file.list != DownloadList::None && file.name[0] != 0;
     let mut total = file.bytes;
     // Read both fields even on a short packet to preserve MSG's sticky error
     // and the exact cursor left by the two scalar reads.
