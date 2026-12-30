@@ -350,6 +350,25 @@ fn select(solids: &[Solid], center: Vec3, reach: f32, out: &mut [MaybeUninit<c_i
 mod ffi {
     use super::*;
 
+    // Single-step prediction uses the unquantized move. Only the wire
+    // writer and the replay ring reduce it to signed four-unit steps.
+    #[no_mangle]
+    pub extern "C" fn HWCL_BuildMove(
+        angles: &Vec3, forward: f32, side: f32, up: f32,
+        buttons: c_int, impulse: c_int, light: c_int, seconds: f64,
+    ) -> Command {
+        Command {
+            angles: *angles,
+            forward: forward as c_int,
+            side: side as c_int,
+            up: up as c_int,
+            buttons,
+            impulse,
+            light,
+            msec: HWCL_FrameMsec(seconds),
+        }
+    }
+
     // Normalize only the snapshot. The inventory retains the wire value,
     // and a later prediction step may be past the teleport deadline.
     #[no_mangle]

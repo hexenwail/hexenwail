@@ -568,13 +568,13 @@ def check(cc, s, inc, td):
 HOLD = "\thwcl_held_buttons |= edges;\n"
 CHOKE = "\tif (!HWNetchan_CanPacket (&hwcl_netchan))\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n\t}\n"
 CLEAR = "\t\thwcl_held_impulse = 0;\n\t\thwcl_held_buttons = 0;\n\t}\n"
-SENT = "\tcurrent.buttons = buttons | hwcl_held_buttons;\n"
+SENT = "\t\t\tbuttons | hwcl_held_buttons, hwcl_held_impulse, cmd->lightlevel, host_frametime);\n"
 CONNECTED = "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n"
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
     ("pre-#659: the sampled buttons go straight into the command", "clhw",
-     SENT, "\tcurrent.buttons = buttons;\n", 1),
+     SENT, SENT.replace("buttons | hwcl_held_buttons", "buttons"), 1),
     ("the level is held, not just the press", "clhw",
      HOLD, "\thwcl_held_buttons |= buttons | edges;\n", 1),
     ("edges carry the level", "buttons",

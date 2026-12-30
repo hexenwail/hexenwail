@@ -79,8 +79,23 @@ static void prediction_flags (void)
 	CHECK (HWCL_PredFlags (&local, 11, 10).hasted == 1 && local.hasted == -2);
 }
 
+static void raw_move (void)
+{
+	const vec3_t angles = {-17.125f, 359.999f, 3.25f};
+	hwcl_usercmd_t raw = HWCL_BuildMove (angles, 513.75f, -7.875f, -0.5f, 3, 17, 231, 0.0135);
+	hwcl_usercmd_t wire;
+	CHECK (!memcmp (raw.angles, angles, sizeof(angles)));
+	CHECK (raw.forwardmove == 513 && raw.sidemove == -7 && raw.upmove == 0);
+	CHECK (raw.buttons == 3 && raw.impulse == 17 && raw.lightlevel == 231 && raw.msec == 14);
+	HWCL_PredWireCmd (&raw, &wire);
+	CHECK (wire.forwardmove == 508 && wire.sidemove == -4 && wire.upmove == 0);
+	CHECK (HWCL_BuildMove (angles, 0, 0, 0, 0, 0, 0, 0).msec == 1);
+	CHECK (HWCL_BuildMove (angles, 0, 0, 0, 0, 0, 0, 0.3).msec == 255);
+}
+
 int main (void)
 {
+	raw_move ();
 	prediction_flags ();
 	wire_boundaries ();
 	roundtrip ();
