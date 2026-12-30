@@ -23,9 +23,8 @@ extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
 extern int HWCL_TrySound (int service);
 extern int CL_ReadPlaqueIndex (void);
-extern void CL_ReadInventoryMasks (int *sc1, int *sc2);
-extern void CL_ReadAttributes (int sc1);
-extern void HWCL_ReadInventoryTail (int sc1, int sc2, int *movetype, float *hasted);
+extern int HWCL_ReadInventory (int *movetype, float *hasted);
+extern int CL_TryInventoryChanged (int statusbar, int inventory);
 
 extern int CL_TryBeginSounds (int clear_slots);
 extern int CL_TryLoadSound (const char *name, int index, int total);
@@ -1187,15 +1186,10 @@ float HWCL_LerpPoint (void)
 	return HWCL_ClockLerpFrac (cl.time, cl.mtime, cl_nolerp.integer != 0);
 }
 
-static void HWCL_ParseInventoryUpdate (void)
+static int HWCL_ParseInventoryUpdate (void)
 {
-	int sc1, sc2;
+	int sc1 = HWCL_ReadInventory (&hwcl_local_movetype, &hwcl_local_hasted);
 
-	CL_ReadInventoryMasks (&sc1, &sc2);
-
-	/* These fields drive both the HUD and view code. Discarding health leaves
-	 * the live player at zero HP and the view code tilts the camera 80 degrees. */
-	CL_ReadAttributes (sc1);
 	/* Bit 6 is SC1_TELEPORT_TIME, with no payload.  hwsv queues it on the
 	 * reliable stream every frame the player's .teleport_time is ahead, and
 	 * while it is PM_AirMove ignores the move keys (after a teleporter, a
@@ -1207,9 +1201,7 @@ static void HWCL_ParseInventoryUpdate (void)
 	 * GitHub #652. */
 	if (sc1 & (1u << 6))
 		hwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;
-	HWCL_ReadInventoryTail (sc1, sc2, &hwcl_local_movetype, &hwcl_local_hasted);
-	Sbar_Changed ();
-	SB_InvChanged ();
+	return CL_TryInventoryChanged (true, true);
 }
 
 static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
@@ -1479,7 +1471,7 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
 			break;
 		case HW_SVC_UPDATE_INV:
-			HWCL_ParseInventoryUpdate ();
+			Host_Propagate (HWCL_ParseInventoryUpdate ());
 			break;
 		case HW_SVC_PARTICLE2:
 			Host_Propagate (HWCL_TryParticles (svc_particle2, HWCL_ParticleType));

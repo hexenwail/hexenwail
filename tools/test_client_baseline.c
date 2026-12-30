@@ -736,33 +736,18 @@ static void plaques (void)
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
 }
 
-static void inventory_masks (void)
+static int hud_order, cancel_hud;
+
+void Sbar_Changed (void)
 {
-	/* Sparse high bytes, including both sign bits. Each selected byte
-	 * must consume exactly one input byte, never the following opcode. */
-	for (unsigned groups = 0; groups < 256; groups++)
-	{
-		byte buf[10] = {(byte) groups};
-		unsigned expected[2] = {0, 0};
-		int sc1, sc2, n = 1;
-		for (unsigned i = 0; i < 8; i++)
-		{
-			if (!(groups & (1u << i))) continue;
-			buf[n++] = (byte) (0x80 + i);
-			expected[i / 4] |= (0x80u + i) << (8 * (i % 4));
-		}
-		buf[n] = svc_nop;
-		packet_begin (buf, n + 1);
-		CL_ReadInventoryMasks (&sc1, &sc2);
-		assert (!msg_badread && msg_readcount == n);
-		assert ((unsigned) sc1 == expected[0] && (unsigned) sc2 == expected[1]);
-		for (int cut = 0; cut < n; cut++)
-		{
-			packet_begin (buf, cut);
-			CL_ReadInventoryMasks (&sc1, &sc2);
-			assert (msg_badread && msg_readcount == cut);
-		}
-	}
+	hud_order = 1;
+	if (cancel_hud)
+		Host_EndGame ("HUD refresh cancelled");
+}
+
+void SB_InvChanged (void)
+{
+	hud_order = hud_order * 10 + 2;
 }
 
 static void hw_inventory (void)
@@ -794,7 +779,11 @@ static void hw_inventory (void)
 	cl.v.weapon = 42;
 	cl.ex_inventory->item_cnt[0] = 99;
 	packet_begin (buf, n + 1);
-	HWCL_ParseInventoryUpdate ();
+	realtime = 42.5;
+	hwcl_teleport_until = 0;
+	hud_order = 0;
+	assert (!HWCL_ParseInventoryUpdate ());
+	assert (hud_order == 12 && hwcl_teleport_until == 44.5);
 	assert (!msg_badread && msg_readcount == n);
 	assert (cl.v.health == -13 && cl.v.weapon == 42 && cl.v.bluemana == 17);
 	assert (cl.v.cnt_torch == 3 && cl.v.cnt_invincibility == 4);
@@ -805,16 +794,27 @@ static void hw_inventory (void)
 	assert (cl.v.rings_low == 9 && cl.v.armor_amulet == 11 && cl.v.ring_regeneration == 12);
 	assert (cl.v.max_health == 320 && cl.v.max_mana == 88 && cl.v.flags == 1024);
 	packet_begin (buf, n - 1);
-	HWCL_ParseInventoryUpdate ();
+	assert (!HWCL_ParseInventoryUpdate ());
 	assert (msg_badread);
 	/* An empty update must not copy unrelated view state into prediction. */
 	cl.v.movetype = 0;
 	cl.v.hasted = 0;
 	buf[0] = 0;
 	packet_begin (buf, 1);
-	HWCL_ParseInventoryUpdate ();
+	realtime += 1;
+	assert (!HWCL_ParseInventoryUpdate ());
+	assert (hwcl_teleport_until == 44.5);
 	assert (!msg_badread && msg_readcount == 1);
 	assert (hwcl_local_movetype == 5 && hwcl_local_hasted == 1.5f);
+
+	/* A failed status-bar callback must not enter the inventory callback. */
+	buf[1] = svc_nop;
+	packet_begin (buf, 2);
+	hud_order = 0;
+	cancel_hud = 1;
+	assert (HWCL_ParseInventoryUpdate () == 3);
+	cancel_hud = 0;
+	assert (hud_order == 1 && !msg_badread && MSG_ReadByte () == svc_nop);
 }
 
 static void hw_hud (void)
@@ -870,7 +870,6 @@ int main (void)
 	world_fx ();
 	particles ();
 	plaques ();
-	inventory_masks ();
 	hw_inventory ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];

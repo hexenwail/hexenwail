@@ -404,12 +404,16 @@ RECORD(Host_LoadStrings)
 RECORD(Hunk_Check)
 RECORD(IN_ActivateMouse)
 RECORD(R_NewMap)
+#ifndef TEST_BASELINE
 RECORD(SB_InvChanged)
+#endif
 RECORD(SCR_BeginLoadingPlaque)
 RECORD(SCR_LoadingTick)
 RECORD(S_BeginPrecaching)
 RECORD(S_ClearPrecache)
 RECORD(S_EndPrecaching)
 RECORD(SbarQ_Intermission)
+#ifndef TEST_BASELINE
 RECORD(Sbar_Changed)
+#endif
 RECORD(V_ParseDamage)

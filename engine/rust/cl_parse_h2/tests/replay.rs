@@ -214,6 +214,37 @@ unsafe fn begin(bytes: &mut [u8]) -> Packet {
 }
 
 #[test]
+fn sparse_inventory_masks() {
+    isolated("sparse_inventory_masks", || unsafe {
+        for groups in 0..=u8::MAX {
+            let mut wire = [1u8; 10]; // trailing svc_nop
+            wire[0] = groups;
+            let mut expected = [0u8; 8];
+            let mut n = 1;
+            for (i, value) in expected.iter_mut().enumerate() {
+                if groups & (1 << i) == 0 { continue; }
+                *value = 0x80 + i as u8;
+                wire[n] = *value;
+                n += 1;
+            }
+            for cut in 0..n {
+                begin(&mut wire[..cut]);
+                MSG_BeginReading();
+                inventory_masks();
+                assert_eq!((msg_readcount, msg_badread), (cut as i32, 1));
+            }
+            begin(&mut wire[..=n]);
+            MSG_BeginReading();
+            let (lo, hi) = inventory_masks();
+            assert_eq!(lo.to_le_bytes(), expected[..4]);
+            assert_eq!(hi.to_le_bytes(), expected[4..]);
+            assert_eq!((msg_readcount, msg_badread), (n as i32, 0));
+            assert_eq!(byte(), 1);
+        }
+    });
+}
+
+#[test]
 fn packed_channels() {
     isolated("packed_channels", || unsafe {
         for word in 0..=u16::MAX {
