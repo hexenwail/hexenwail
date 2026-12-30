@@ -3666,9 +3666,22 @@ static void check_chunk_pool (void)
 		{100, 100, 100, 30, 100}
 	};
 	for (int volume = 0; volume <= 1; ++volume)
+	for (int bytes = 0; bytes < 14 - volume; ++bytes)
+	{
+		int type = volume ? HWTE_CHUNK2 : HWTE_CHUNK;
+		reset_world ();
+		begin (type);
+		put_coord3 (1, 2, 3);
+		put_coord3 (16, 16, 32);
+		put_byte (THINGTYPE_FLESH);
+		buf_len = 1 + bytes;
+		expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && !impact.calls[0],
+				"truncated chunks emit neither debris nor decal", bytes);
+	}
+	for (int volume = 0; volume <= 1; ++volume)
 	for (int missing = 0; missing <= 1; ++missing)
 	{
-		vec3_t pos = {1, 2, 3}, source = {16, 16, 32};
+		int type = volume ? HWTE_CHUNK2 : HWTE_CHUNK;
 		int rolls[14], next;
 		reset_world ();
 		models_missing = missing;
@@ -3676,7 +3689,12 @@ static void check_chunk_pool (void)
 		for (int j = 0; j < 3 * (14 - volume); ++j) rolls[j % (14 - volume)] = rand ();
 		next = rand ();
 		srand (42);
-		HWCL_TEntChunks (volume ? HWTE_CHUNK2 : HWTE_CHUNK, pos, source, THINGTYPE_METEOR, 3);
+		begin (type);
+		put_coord3 (1, 2, 3);
+		put_coord3 (16, 16, 32);
+		put_byte (THINGTYPE_METEOR);
+		if (!volume) put_byte (3);
+		run_exact (type, "meteor debris");
 		expect (rand () == next && live_explosions () == (missing ? 0 : 3),
 			"missing meteor models still consume each piece's draws", volume);
 		if (missing) continue;

@@ -832,8 +832,10 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* effects                                                             */
 /* ------------------------------------------------------------------ */
 
+extern void HWCL_ReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
+		void (*emit)(vec3_t, vec3_t, int, int, int));
+
 /* Model offsets are relative to the contiguous debris range in the cache. */
-extern int HWCL_ChunkVolume (const vec3_t size, int *scale);
 extern int HWCL_LaunchChunk (hwcl_explosion_t *ex, const vec3_t pos, const vec3_t source, int count,
 		int volume_scale, double unit, int material, double now, int (*draw)(void));
 
@@ -853,18 +855,14 @@ static void HWCL_PlaceDebris (const hwcl_explosion_t *piece, int model, int mate
 
 /* TE_CHUNK (directed) and TE_CHUNK2 (volume based).  For CHUNK2 `vel' is
  * the broken object's size and `pos' its absmin. */
-static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
-		int cnt)
+static void HWCL_TEntChunks (vec3_t pos, vec3_t vel, int chType, int cnt, int scale)
 {
-	int i, scale = 0;
-
-	if (type == HWTE_CHUNK2)
-		cnt = HWCL_ChunkVolume (vel, &scale);
+	int i;
 
 #ifdef GLQUAKE
-	if (chType == THINGTYPE_FLESH && cnt > 0)
+	if (chType == THINGTYPE_FLESH)
 	{
-		if (type == HWTE_CHUNK2)
+		if (scale)
 		{
 			vec3_t centre;
 			VectorMA (pos, 0.5f, vel, centre);
@@ -1014,7 +1012,7 @@ static void HWCL_TEntEffect (int type)
 {
 	hwcl_explosion_t	*ex;
 	vec3_t	pos, vel, org;
-	int	i, cnt, cnt2, chType, damage, ent;
+	int	i, cnt, cnt2, damage, ent;
 
 	switch (type)
 	{
@@ -1039,13 +1037,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CHUNK:
 	case HWTE_CHUNK2:
-		HWCL_ReadCoords (pos);
-		HWCL_ReadCoords (vel);	/* vel for CHUNK, volume for CHUNK2 */
-		chType = MSG_ReadByte ();
-		cnt = (type == HWTE_CHUNK) ? MSG_ReadByte () : 0;
-		if (msg_badread)
-			return;
-		HWCL_TEntChunks (type, pos, vel, chType, cnt);
+		HWCL_ReadChunks (type == HWTE_CHUNK2, HWCL_ReadTEntPoint, MSG_ReadByte, HWCL_TEntChunks);
 		return;
 
 	case HWTE_XBOWHIT:
@@ -1053,7 +1045,11 @@ static void HWCL_TEntEffect (int type)
 		vec3_t hitangles;
 		HWCL_ReadCoords (pos);
 		HWCL_ReadCoords (vel);
-		chType = MSG_ReadByte ();	/* impact sounds were commented out */
+#ifdef GLQUAKE
+		int chType = MSG_ReadByte ();
+#else
+		MSG_ReadByte ();	/* material is only used for decals */
+#endif
 		damage = MSG_ReadByte ();
 		if (msg_badread)
 			return;
