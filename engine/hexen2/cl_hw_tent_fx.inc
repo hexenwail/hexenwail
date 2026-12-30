@@ -431,7 +431,7 @@ extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		hwcl_explosion_update_fn update, hwcl_explosion_update_fn update_sprite,
 		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float, hwcl_explosion_update_fn));
 extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
-		int (*short_read)(void), int (*read_ok)(void), double now, double dt, void (*blood)(const vec3_t),
+		int (*short_read)(void), int (*read_ok)(void), double now, double dt, void (*mark)(const vec3_t, int),
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
 		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *, int),
 		int (*sound)(int, vec3_t));
@@ -439,7 +439,8 @@ _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE =
 		"cl_tent.rs Purify impact");
 extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now,
-		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t),
+		void (*direction)(float, float, float, vec3_t), void (*mark)(const vec3_t, int),
+		void (*trail)(vec3_t, vec3_t, int),
 		int (*sound)(int, vec3_t), int (*resolve)(int, qmodel_t **, int *),
 		void (*emit)(qmodel_t *, const void *));
 
@@ -757,16 +758,10 @@ static void HWCL_SpawnEmitter (qmodel_t *model, int meteor, const void *motion, 
 	ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
 }
 
-extern int HWCL_TryReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
-		double now, double unit, int (*draw)(void), void (*blood)(const vec3_t),
+_Static_assert (HWTE_CHUNK == 34 && HWTE_CHUNK2 == 41, "cl_tent.rs chunk packets");
+extern int HWCL_TryReadChunks (int type, int (*point)(vec3_t), int (*byte_read)(void),
+		double now, double unit, int (*draw)(void), void (*mark)(const vec3_t, int),
 		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *, int));
-
-#ifdef GLQUAKE
-static void HWCL_ChunkBlood (const vec3_t pos)
-{
-	R_AddDecal (pos, DECAL_BLOOD);
-}
-#endif
 
 extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
 		int (*read_ok)(void), void (*mark)(const vec3_t, int), int (*lookup)(int, vec3_t), int (*draw)(void),
@@ -847,13 +842,6 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 	Host_Propagate (HWCL_StepMeteor (ex, host_frametime, HWCL_TEntEmpty));
 }
 
-static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
-{
-#ifdef GLQUAKE
-	R_AddDecal (end, DECAL_SCORCH);
-#endif
-	R_RocketTrail (start, end, rt_purify);
-}
 
 _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
@@ -943,13 +931,8 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CHUNK:
 	case HWTE_CHUNK2:
-		Host_Propagate (HWCL_TryReadChunks (type == HWTE_CHUNK2, HWCL_ReadTEntPoint,
-				MSG_ReadByte, cl.time, 1.0 / RAND_MAX, rand,
-#ifdef GLQUAKE
-				HWCL_ChunkBlood,
-#else
-				NULL,
-#endif
+		Host_Propagate (HWCL_TryReadChunks (type, HWCL_ReadTEntPoint,
+				MSG_ReadByte, cl.time, 1.0 / RAND_MAX, rand, HWCL_AddProjectileDecal,
 				HWCL_TryEffectModel, HWCL_EmitDebris));
 		return;
 
@@ -1026,19 +1009,14 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_PLAYER_DEATH:
 		Host_Propagate (HWCL_TryReadGibs (HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort,
-				HWCL_EffectReadOK, cl.time, host_frametime,
-#ifdef GLQUAKE
-				HWCL_ChunkBlood,
-#else
-				NULL,
-#endif
+				HWCL_EffectReadOK, cl.time, host_frametime, HWCL_AddProjectileDecal,
 				rand, HWCL_TEntDirection, HWCL_TryEffectModel, HWCL_EmitDebris, HWCL_TryPlaySound));
 		return;
 
 	case HWTE_PURIFY1_EFFECT:
 		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,
-				MSG_ReadShort, HWCL_EffectReadOK, cl.time, HWCL_TEntDirection, HWCL_PurifyTrail,
-				HWCL_TryPlaySound, HWCL_TryEffectModelFrames, HWCL_EmitMotion));
+				MSG_ReadShort, HWCL_EffectReadOK, cl.time, HWCL_TEntDirection, HWCL_AddProjectileDecal,
+				R_RocketTrail, HWCL_TryPlaySound, HWCL_TryEffectModelFrames, HWCL_EmitMotion));
 		return;
 
 	case HWTE_METEOR_CRUSH:

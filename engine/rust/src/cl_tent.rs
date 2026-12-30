@@ -535,9 +535,9 @@ fn try_impact_chunks(
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[export_name = "HWCL_TryReadChunks"]
 extern "C" fn try_read_chunks(
-    volume: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     now: f64, unit: f64, draw: extern "C" fn() -> i32,
-    blood: Option<extern "C" fn(&Vec3)>,
+    mark: ImpactMark,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
@@ -550,15 +550,16 @@ extern "C" fn try_read_chunks(
     if material < 0 { return 0; }
     // Directed chunks carry a count and use zero scale to request per-piece
     // random sizing. Volume chunks carry only the box and material.
-    let (count, scale) = if volume != 0 { chunk_volume(&source) } else { (byte(), 0) };
+    let volume = kind == 41; // HWTE_CHUNK2
+    let (count, scale) = if volume { chunk_volume(&source) } else { (byte(), 0) };
     if count <= 0 { return 0; }
     if material == FLESH {
-        if let Some(mark) = blood {
+        if let Some(mark) = mark {
             // Volume packets give the box minimum and size, not a hit point.
-            if volume != 0 {
-                mark(&core::array::from_fn(|i| pos[i] + 0.5 * source[i]));
+            if volume {
+                mark(&core::array::from_fn(|i| pos[i] + 0.5 * source[i]), DECAL_BLOOD);
             } else {
-                mark(&pos);
+                mark(&pos, DECAL_BLOOD);
             }
         }
     }
@@ -1025,7 +1026,7 @@ extern "C" fn try_read_purify_impact(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64, direction: DirectionFn,
-    trail: extern "C" fn(&mut Vec3, &mut Vec3),
+    mark: ImpactMark, trail: extern "C" fn(&mut Vec3, &mut Vec3, i32),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
     resolve: FramedModel,
     emit: MotionEmit,
@@ -1033,7 +1034,8 @@ extern "C" fn try_read_purify_impact(
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
-    trail(&mut packet.origin, &mut end);
+    mark_impact(mark, &end, 58, 0, 0);
+    trail(&mut packet.origin, &mut end, 19); // rt_purify
     let status = sound(25, &mut packet.origin);
     if status != 0 { return status; }
     let status = sound(26, &mut end);
@@ -1591,6 +1593,8 @@ extern "C" fn try_read_hit_layers(
 
 #[cfg(feature = "cl_hw_serverdata")]
 type ImpactMark = Option<extern "C" fn(&Vec3, i32)>;
+#[cfg(feature = "cl_hw_serverdata")]
+const DECAL_BLOOD: i32 = 1;
 
 // Bone and ice encode a wall hit differently. Crossbow flesh takes
 // precedence over the no-damage mark, but does not suppress its smoke.
@@ -1598,7 +1602,7 @@ type ImpactMark = Option<extern "C" fn(&Vec3, i32)>;
 fn mark_impact(mark: ImpactMark, pos: &Vec3, kind: i32, variant: i32, material: i32) {
     let Some(mark) = mark else { return; };
     let decal = match (kind, variant, material) {
-        (40, _, 4) => 1, // blood
+        (40, _, FLESH) => DECAL_BLOOD,
         (36 | 40, 0, _) | (42, 1, _) | (51 | 63 | 67, _, _) => 0, // impact
         (36 | 40 | 42, _, _) => return,
         _ => 2, // scorch
@@ -2286,13 +2290,13 @@ extern "C" fn try_beam(
 extern "C" fn try_read_gibs(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    now: f64, dt: f64, blood: Option<extern "C" fn(&Vec3)>, draw: extern "C" fn() -> i32,
+    now: f64, dt: f64, mark: ImpactMark, draw: extern "C" fn() -> i32,
     direction: DirectionFn, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
-    if let Some(mark) = blood { mark(&packet.origin); }
+    if let Some(mark) = mark { mark(&packet.origin, DECAL_BLOOD); }
     let mut piece = ExplosionMotion::default();
     for _ in 0..impact_budget(dt) {
         let model = launch_gib(&mut piece, &packet, now, draw, direction);
