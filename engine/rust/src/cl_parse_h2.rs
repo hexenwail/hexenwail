@@ -982,21 +982,30 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 
 // Only HW remaps effect IDs and suppresses the renderer on a short read.
 // H2 reports badread on the next packet step, after the renderer call.
-type ParticleMap = extern "C" fn(i32) -> i32;
+type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in HW wire order
 
 /// # Safety
 /// Run on the client thread with a particle opcode, exclusive MSG reader,
-/// synchronous effect remapper and initialized renderer callbacks.
+/// immutable HW particle table and initialized renderer callbacks.
 #[export_name = "HWCL_TryParticles"]
-unsafe extern "C" fn hw_particles(command: i32, map: ParticleMap) -> i32 {
+unsafe extern "C" fn hw_particles(service: i32, map: &ParticleMap) -> i32 {
+    let command = match service {
+        18 => svc::PARTICLE,
+        52 => svc::EXPLOSION,
+        59 => svc::PARTICLE2,
+        60 => svc::PARTICLE3,
+        61 => svc::PARTICLE4,
+        66 => svc::RAIN_EFFECT,
+        _ => unreachable!(),
+    };
     // SAFETY: Forward the selected reader and renderer to the shared particle decoder.
     unsafe { particles(command, Some(map)) }
 }
 
 /// # Safety
 /// Run on the client thread with the selected MSG reader. Supply only
-/// particle opcodes and synchronous renderer and optional effect callbacks.
-unsafe fn particles(command: i32, hw: Option<ParticleMap>) -> i32 {
+/// particle opcodes and synchronous renderer callbacks.
+unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
     extern "C" {
         fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
         fn Host_TryParticle2(org: *mut f32, min: *mut f32, max: *mut f32, color: i32, effect: i32, count: i32) -> i32;
@@ -1178,9 +1187,10 @@ impl SoundMessage {
 /// Run on the client thread with MSG, sample table, player bound and
 /// synchronous mixer callbacks installed.
 #[export_name = "HWCL_TrySound"]
-unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
+unsafe extern "C" fn hw_sound(service: i32) -> i32 {
+    const UPDATE_POS: i32 = 71;
     const PLAYER_SOUND: i32 = 73;
-    if cmd == PLAYER_SOUND {
+    if service == PLAYER_SOUND {
         // An unseen player can still be heard. Unlike svc_sound, the slot
         // precedes the origin and a signed sample short ends the record.
         // SAFETY: The caller owns the selected MSG reader on this thread.
@@ -1199,6 +1209,11 @@ unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
         // SAFETY: The local message is complete; play validates its sample.
         return unsafe { sound.play(Sound, true) };
     }
+    let cmd = match service {
+        svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND => service,
+        UPDATE_POS => svc::UPDATE_SOUND,
+        _ => unreachable!(),
+    };
     let mut sound = SoundMessage::default();
     // SAFETY: Decode from the selected HW message.
     let action = unsafe { sound.read(cmd, true) };
@@ -1215,8 +1230,21 @@ fn string_index(wire: &reader::Wire, count: i32) -> i32 {
 /// # Safety
 /// Own the selected reader and live UI fields. Text and plaque callbacks
 /// must consume their arguments synchronously on the client thread.
-#[export_name = "CL_TryDisplay"]
-unsafe extern "C" fn display(service: i32, hw: i32) -> i32 {
+#[export_name = "HWCL_TryDisplay"]
+unsafe extern "C" fn hw_display(service: i32) -> i32 {
+    // HW finale is a center print, not the H2 intermission transition.
+    let cmd = match service {
+        svc::CENTER_PRINT | svc::FINALE => svc::CENTER_PRINT,
+        51 => svc::PLAQUE,
+        _ => unreachable!(),
+    };
+    // SAFETY: Forward the selected reader and synchronous HW display callbacks.
+    unsafe { display(cmd, true) }
+}
+
+/// # Safety
+/// Own the selected reader and UI fields until the synchronous text or plaque call returns.
+unsafe fn display(service: i32, hw: bool) -> i32 {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     if service == svc::PLAQUE {
@@ -1226,7 +1254,7 @@ unsafe extern "C" fn display(service: i32, hw: i32) -> i32 {
         return unsafe { Host_TryPlaque(id) };
     }
     let mut text = wire.string();
-    if hw == 0 {
+    if !hw {
         // SAFETY: Only the client thread updates the demo and HUD fields.
         if unsafe { *F.seeking } != 0 { return 0; }
         if unsafe { (*F.stats)[STAT_QUAKEHUD] } != 0 {
@@ -1294,9 +1322,11 @@ unsafe extern "C" fn read_lightstyle(hw: i32) -> i32 {
     1
 }
 
-fn particle_tail(wire: &reader::Wire, hw: Option<ParticleMap>) -> (i32, i32, i32) {
+fn particle_tail(wire: &reader::Wire, hw: Option<&ParticleMap>) -> (i32, i32, i32) {
     let (color, count, effect) = (wire.short(), wire.byte(), wire.byte());
-    (color, count, hw.map_or(effect, |map| map(effect)))
+    // Unknown HW IDs use the first entry (pt_static), not H2 physics.
+    let mapped = hw.map_or(effect, |map| i32::from(*map.get(effect as usize).unwrap_or(&map[0])));
+    (color, count, mapped)
 }
 
 // Retain Raven's two-stage wrapping: adding and subtracting a turn even
@@ -1315,17 +1345,6 @@ fn normalized(mut a: f32) -> f32 {
 fn read_stat(wire: &reader::Wire, stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
     let value = if compact { wire.byte() } else { wire.long() };
     stats.get_mut(index as usize).map(|slot| core::mem::replace(slot, value))
-}
-
-/// # Safety
-/// Own the MSG reader and pass exclusive storage for 32 disjoint stat values.
-#[export_name = "HWCL_ReadStat"]
-unsafe extern "C" fn hw_stat(stats: *mut [i32; 32], compact: i32) {
-    // SAFETY: The caller owns the selected MSG reader on this thread.
-    let wire = unsafe { reader::Wire::current() };
-    let index = wire.byte();
-    // SAFETY: The caller supplies all stat slots; read_stat checks the wire index.
-    read_stat(&wire, unsafe { &mut *stats }, index, compact != 0);
 }
 
 // HW keeps the server camera and additive draw flags separate from the
@@ -2395,17 +2414,23 @@ unsafe fn read_frags(score: Option<*mut Score>) {
 }
 
 /// # Safety
-/// Own the HW message and live scoreboard, with a supported score opcode.
-#[export_name = "HWCL_ReadScore"]
-unsafe extern "C" fn hw_score(service: i32) {
-    // SAFETY: Read the slot from the selected reader.
-    let slot = unsafe { byte() };
+/// Own the HW message, 32 disjoint HUD stats and any live scoreboard.
+/// Only scoreboard records depend on the allocated player slots.
+#[export_name = "HWCL_ReadHud"]
+unsafe extern "C" fn hw_hud(service: i32, stats: *mut [i32; 32]) {
+    const UPDATE_STAT_LONG: i32 = 38;
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    let slot = wire.byte();
     match service {
+        svc::UPDATE_STAT | UPDATE_STAT_LONG => {
+            // SAFETY: The caller supplies all stat slots; read_stat checks the wire index.
+            read_stat(&wire, unsafe { &mut *stats }, slot, service == svc::UPDATE_STAT);
+        }
         // SAFETY: Resolve the checked slot immediately before the non-reentrant read.
         svc::UPDATE_FRAGS => unsafe { read_frags(score_slot(slot)) },
         37 => { // HW_SVC_UPDATEENTERTIME, not H2's updateclass
-            // SAFETY: Read the enter time before checking the slot.
-            let time = unsafe { float() };
+            let time = wire.float();
             // SAFETY: Only a checked live score is updated; no callback intervenes.
             unsafe { if let Some(score) = score_slot(slot) { (*score).enter_time = time; } }
         }
@@ -3078,7 +3103,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             // SAFETY: load_next supplied a bounded slot and persistent sound path.
             LoadSound => checked!(unsafe { load_sound(packet.s, packet.index, packet.sounds - 1) }),
             // SAFETY: Only display opcodes enter this reader action.
-            Display => checked!(unsafe { display(packet.cmd, 0) }),
+            Display => checked!(unsafe { display(packet.cmd, false) }),
             // SAFETY: These actions provide fresh terminated MSG text. Each host
             // sink consumes it synchronously before another string is read.
             Stuff => checked!(unsafe { Host_TryText(Cbuf_AddText, packet.s) }),

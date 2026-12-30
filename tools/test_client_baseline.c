@@ -374,17 +374,17 @@ static void test_hw_sound_channel (void)
 		memset (snd_channels, 0, sizeof(snd_channels));
 		cl.sound_precache[5] = NULL;
 		packet_begin (buf, n);
-		assert (!HWCL_TrySound (svc_sound));
+		assert (!HWCL_TrySound (HW_SVC_SOUND));
 		assert (!ch->sfx && msg_readcount == n);
 		cl.sound_precache[5] = &test_sfx;
 		for (int cut = 0; cut < n; cut++)
 		{
 			packet_begin (buf, cut);
-			assert (!HWCL_TrySound (svc_sound));
+			assert (!HWCL_TrySound (HW_SVC_SOUND));
 			assert (msg_badread && !ch->sfx && msg_readcount <= cut);
 		}
 		packet_begin (buf, n + 1);
-		assert (!HWCL_TrySound (svc_sound));
+		assert (!HWCL_TrySound (HW_SVC_SOUND));
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_stufftext);
 		assert (ch->sfx == &test_sfx && ch->end == 512 && ch->origin[2] == 3);
 		assert (ch->master_vol == ((flags & 2) ? 128 : 255));
@@ -396,15 +396,15 @@ static void test_hw_sound_channel (void)
 		for (int cut = 0; cut < n; cut++)
 		{
 			packet_begin (buf, cut);
-			assert (!HWCL_TrySound (svc_sound_update_pos));
+			assert (!HWCL_TrySound (HW_SVC_SOUND_UPDATE_POS));
 			assert (msg_badread && ch->origin[2] == 3);
 		}
 		packet_begin (buf, n + 1);
-		assert (!HWCL_TrySound (svc_sound_update_pos));
+		assert (!HWCL_TrySound (HW_SVC_SOUND_UPDATE_POS));
 		assert (!msg_badread && MSG_ReadByte () == svc_stufftext);
 		assert (!memcmp (ch->origin, moved, sizeof(moved)));
 		packet_begin (buf, n);
-		assert (!HWCL_TrySound (svc_stopsound));
+		assert (!HWCL_TrySound (HW_SVC_STOPSOUND));
 		assert (!msg_badread && msg_readcount == 2);
 		assert (!ch->sfx && !ch->end);
 	}
@@ -414,7 +414,7 @@ static void test_hw_sound_channel (void)
 		byte packet[] = {0x63, 0xc9, 0, 128, 2, 13, 0, 235, 255, 41, 0};
 		cl.sound_precache[2] = &test_sfx;
 		packet_begin (packet, sizeof(packet));
-		assert (!HWCL_TrySound (svc_sound));
+		assert (!HWCL_TrySound (HW_SVC_SOUND));
 		assert (ch->sfx && ch->entnum == 300 && ch->entchannel == 3);
 		S_UpdateSoundPos (300, 3, moved);
 		assert (!memcmp (ch->origin, moved, sizeof(moved)));
@@ -467,7 +467,7 @@ static void test_hw_sound_channel (void)
 static int parse_static_sound (int hw)
 {
 	if (!hw) return h2_packet(svc_spawnstaticsound, net_message.cursize);
-	assert (!HWCL_TrySound (svc_spawnstaticsound));
+	assert (!HWCL_TrySound (HW_SVC_SPAWNSTATICSOUND));
 	return !msg_badread;
 }
 
@@ -534,11 +534,11 @@ static void test_static_sound_units (void)
 	cl.sound_precache[5] = NULL;
 	n = 6; buf[n++] = 5; buf[n++] = 128; buf[n++] = 64;
 	packet_begin (buf, n);
-	assert (!HWCL_TrySound (svc_spawnstaticsound));
+	assert (!HWCL_TrySound (HW_SVC_SPAWNSTATICSOUND));
 	assert (sound_calls == 0);
 	buf[6] = 0;
 	packet_begin (buf, n);
-	assert (!HWCL_TrySound (svc_spawnstaticsound));
+	assert (!HWCL_TrySound (HW_SVC_SPAWNSTATICSOUND));
 	assert (sound_calls == 0);
 
 	/* Recovery must leave the following command for the caller. */
@@ -547,7 +547,7 @@ static void test_static_sound_units (void)
 	buf[n] = HW_SVC_NOP;
 	packet_begin (buf, n + 1);
 	cancel_static_sound = 1;
-	assert (HWCL_TrySound (svc_spawnstaticsound) == 3);
+	assert (HWCL_TrySound (HW_SVC_SPAWNSTATICSOUND) == 3);
 	cancel_static_sound = 0;
 	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == HW_SVC_NOP);
 	cl.sound_precache[5] = NULL;
@@ -569,7 +569,7 @@ static void put_vec (byte *buf, int *n, int x, int y, int z)
 static int parse_explosion (int hw)
 {
 	if (!hw) return h2_packet(svc_particle_explosion, net_message.cursize);
-	assert (!HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
+	assert (!HWCL_TryParticles (HW_SVC_PARTICLE_EXPLOSION, hw_to_h2_particle_map));
 	return !msg_badread;
 }
 
@@ -578,7 +578,7 @@ static int parse_rain (int hw, int js)
 	cl_protocol = PROTOCOL_RAVEN_112;
 	svs.js_protocol19 = js;
 	if (!hw) return h2_packet(svc_raineffect, net_message.cursize);
-	assert (!HWCL_TryParticles (svc_raineffect, HWCL_ParticleType));
+	assert (!HWCL_TryParticles (HW_SVC_RAINEFFECT, hw_to_h2_particle_map));
 	return !msg_badread;
 }
 
@@ -603,8 +603,21 @@ static int parse_particle (int hw, int variant)
 {
 	static const int commands[] = {0, svc_particle, svc_particle2, svc_particle3, svc_particle4};
 	if (!hw) return h2_packet(commands[variant], net_message.cursize);
-	assert (!HWCL_TryParticles (commands[variant], HWCL_ParticleType));
+	static const int wire[] = {0, HW_SVC_PARTICLE, HW_SVC_PARTICLE2, HW_SVC_PARTICLE3, HW_SVC_PARTICLE4};
+	assert (!HWCL_TryParticles (wire[variant], hw_to_h2_particle_map));
 	return !msg_badread;
+}
+
+static void particle_types (int variant, byte *buf, int len)
+{
+	byte saved = buf[len - 1];
+	for (int effect = 0; effect <= 255; ++effect) {
+		buf[len - 1] = effect;
+		packet_begin (buf, len);
+		assert (parse_particle (1, variant) && msg_readcount == len);
+		assert (fx.calls == 1 && fx.effect == HW_H2ParticleMap (effect));
+	}
+	buf[len - 1] = saved;
 }
 
 static void particle_truncation (int variant, byte *buf, int len,
@@ -703,7 +716,7 @@ static void particles (void)
 	buf[n] = HW_SVC_NOP;
 	packet_begin (buf, n + 1);
 	cancel_particle = 1;
-	assert (HWCL_TryParticles (svc_particle, HWCL_ParticleType) == 3);
+	assert (HWCL_TryParticles (HW_SVC_PARTICLE, hw_to_h2_particle_map) == 3);
 	cancel_particle = 0;
 	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == HW_SVC_NOP);
 	const int v1[] = {2, 2, 2, 1, 1, 1, 1, 1};
@@ -724,7 +737,9 @@ static void particles (void)
 		assert (fx.color == 0x1234 && fx.count == 17);
 		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
 	}
-	packet_begin (buf, n); buf[n - 1] = 255;
+	particle_types (2, buf, n);
+	buf[n - 1] = 255;
+	packet_begin (buf, n);
 	assert (parse_particle (0, 2));
 	assert (fx.effect == (ptype_t) 255);
 	packet_begin (buf, n); assert (parse_particle (1, 2));
@@ -745,6 +760,7 @@ static void particles (void)
 		assert (fx.color == -123 && fx.count == 9);
 		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
 	}
+	particle_types (3, buf, n);
 	const int v3[] = {2, 2, 2, 1, 1, 1, 2, 1, 1};
 	particle_truncation (3, buf, n, v3, sizeof(v3) / sizeof(*v3));
 
@@ -758,6 +774,7 @@ static void particles (void)
 		assert (fx.radius == 64 && fx.color == 321 && fx.count == 33);
 		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
 	}
+	particle_types (4, buf, n);
 	const int v4[] = {2, 2, 2, 1, 2, 1, 1};
 	particle_truncation (4, buf, n, v4, sizeof(v4) / sizeof(*v4));
 }
@@ -769,7 +786,7 @@ static void check_plaque (int index, const char *expected)
 
 	packet_begin (packet, sizeof(packet));
 	plaque_message = "stale";
-	assert (!CL_TryDisplay (svc_plaque, true));
+	assert (!HWCL_TryDisplay (HW_SVC_PLAQUE));
 	assert (!strcmp (plaque_message, expected));
 	assert (!msg_badread && msg_readcount == 2 && MSG_ReadByte () == 0x5a);
 	plaque_message = "stale";
@@ -788,7 +805,7 @@ static void plaques (void)
 	byte truncated[1] = {(byte) 1};
 	packet_begin (truncated, sizeof(truncated));
 	plaque_message = "stale";
-	assert (!CL_TryDisplay (svc_plaque, true));
+	assert (!HWCL_TryDisplay (HW_SVC_PLAQUE));
 	assert (!strcmp (plaque_message, "") && msg_badread && msg_readcount == 0);
 	plaque_message = "stale";
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
@@ -838,6 +855,7 @@ static void scoreboard_updates (void)
 	static scoreboard_t scores[2];
 	byte wire[6];
 	cl.maxclients = 2;
+	int stats[MAX_CL_STATS] = {0};
 	cl.scores = scores;
 	for (int slot = 0; slot <= 2; slot++) {
 		int n = 0;
@@ -852,14 +870,14 @@ static void scoreboard_updates (void)
 			scores[slot].frags = 0;
 		}
 		packet_begin (wire, n + 1);
-		HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+		HWCL_ReadHud (HW_SVC_UPDATEFRAGS, stats);
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
 		if (slot < 2) assert (scores[slot].frags == -32768 + slot);
 		n = 1;
 		put_float (wire, &n, 13.25f + slot);
 		wire[n] = svc_nop;
 		packet_begin (wire, n + 1);
-		HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+		HWCL_ReadHud (HW_SVC_UPDATEENTERTIME, stats);
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
 	}
 	assert (scores[0].frags == -32768 && scores[1].frags == -32767);
@@ -869,19 +887,31 @@ static void scoreboard_updates (void)
 	/* HW writes the reader's sentinel on a short value, not stale data. */
 	wire[0] = 1;
 	packet_begin (wire, 2);
-	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	HWCL_ReadHud (HW_SVC_UPDATEFRAGS, stats);
 	assert (msg_badread && msg_readcount == 1 && scores[1].frags == -1);
 	packet_begin (wire, 4);
-	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	HWCL_ReadHud (HW_SVC_UPDATEENTERTIME, stats);
 	assert (msg_badread && msg_readcount == 1 && scores[1].entertime == 0);
 
 	cl.scores = NULL;
 	packet_begin (wire, sizeof(wire));
-	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	HWCL_ReadHud (HW_SVC_UPDATEENTERTIME, stats);
 	assert (!msg_badread && MSG_ReadByte () == svc_nop);
 	packet_begin (wire, 3);
-	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	HWCL_ReadHud (HW_SVC_UPDATEFRAGS, stats);
 	assert (!msg_badread && msg_readcount == 3);
+
+	/* Missing scoreboard storage must not swallow the following HUD
+	 * updates, even when the slot and stat have the same index. */
+	byte mixed[] = {HW_SVC_UPDATESTAT, 1, 255,
+			HW_SVC_UPDATEFRAGS, 1, 3, 0,
+			HW_SVC_UPDATEENTERTIME, 1, 0, 0, 0, 0,
+			HW_SVC_UPDATESTATLONG, 2, 0xfe, 0xff, 0xff, 0xff, HW_SVC_NOP};
+	packet_begin (mixed, sizeof(mixed));
+	for (int i = 0; i < 4; ++i)
+		HWCL_ReadHud (MSG_ReadByte (), stats);
+	assert (stats[1] == 255 && stats[2] == -2);
+	assert (!msg_badread && MSG_ReadByte () == HW_SVC_NOP);
 	cl.maxclients = 0;
 }
 
@@ -894,7 +924,13 @@ static void display_messages (void)
 	static scoreboard_t scores[2];
 
 	packet_begin (center, sizeof(center));
-	assert (!CL_TryDisplay (svc_centerprint, true));
+	assert (!HWCL_TryDisplay (HW_SVC_CENTERPRINT));
+	assert (!strcmp (centered, "a\nb") && MSG_ReadByte () == svc_nop);
+	packet_begin (center, sizeof(center));
+	centered[0] = 0;
+	int intermission = cl.intermission;
+	assert (!HWCL_TryDisplay (HW_SVC_FINALE));
+	assert (cl.intermission == intermission);
 	assert (!strcmp (centered, "a\nb") && MSG_ReadByte () == svc_nop);
 	packet_begin (center, sizeof(center));
 	centered[0] = 0;
@@ -1086,9 +1122,9 @@ static void hw_hud (void)
 	byte buf[] = {31, 255, 32, 1, 2, 3, 4, 0, 254, 255, 255, 255,
 		      0x81, 4, 32, 192, 224, 0xd3, 0xfe, 0xff, svc_stufftext};
 	packet_begin (buf, sizeof(buf));
-	HWCL_ReadStat (stats, true);
-	HWCL_ReadStat (stats, false); /* discard invalid index and its long */
-	HWCL_ReadStat (stats, false);
+	HWCL_ReadHud (HW_SVC_UPDATESTAT, stats);
+	HWCL_ReadHud (HW_SVC_UPDATESTATLONG, stats); /* discard invalid index and its long */
+	HWCL_ReadHud (HW_SVC_UPDATESTATLONG, stats);
 	assert (stats[31] == 255 && stats[0] == -2);
 	cl.time = 10;
 	HWCL_ReadView (HW_SVC_SMALLKICK, &entity, &flags);
@@ -1142,11 +1178,11 @@ static void hw_hud (void)
 	assert (!flags && cl.viewent.drawflags == 0x20);
 	buf[0] = 255;
 	packet_begin (buf, 2);
-	HWCL_ReadStat (stats, true);
+	HWCL_ReadHud (HW_SVC_UPDATESTAT, stats);
 	assert (!msg_badread && msg_readcount == 2);
 	buf[0] = 1;
 	packet_begin (buf, 4);
-	HWCL_ReadStat (stats, false);
+	HWCL_ReadHud (HW_SVC_UPDATESTATLONG, stats);
 	assert (msg_badread && stats[1] == -1 && msg_readcount == 1);
 }
 

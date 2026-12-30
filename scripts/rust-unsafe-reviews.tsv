@@ -100,7 +100,7 @@ engine/rust/src/cl_input.rs	#2111: Use the current client connection only on the
 engine/rust/src/cl_motion.rs	#2111: Sample registered inputs on the client thread; apply motion and fix-angle updates to the active command and view only.
 engine/rust/src/cl_muzzle.rs	#2111: The client owns muzzle history and removal slots. Bound ring indices and copy tip coordinates into caller storage.
 engine/rust/src/cl_palette.rs	#2111: Consume the active palette and color shifts on the render thread; end temporary borrows before submitting the palette.
-engine/rust/src/cl_parse_h2.rs	#2197: Only the packet thread advances the active MSG cursor. Bounded scalar and string reads preserve sticky errors and the MIDI scratch pointer is discarded before the next read.
+engine/rust/src/cl_parse_h2.rs	#2275: The packet thread owns the bounded MSG reader, 32 disjoint HUD stats and optional scoreboard. Check each destination independently and drain rejected HW values. The immutable 29-byte particle table outlives dispatch; renderer and display callbacks consume local vectors and MSG text synchronously.
 engine/rust/src/cl_predict_hw.rs	#2111: Copy prediction inputs from initialized frame slots and respect the caller’s solid list capacity when publishing results.
 engine/rust/src/cl_punch.rs	#2111: The client thread owns recoil history. Copy the current angles before applying decay or updating the view.
 engine/rust/src/cl_stream.rs	#2111: Use live stream and entity slots only during client updates and publish temporary render entities within the available capacity.
