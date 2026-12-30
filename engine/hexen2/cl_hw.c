@@ -289,9 +289,12 @@ static void HWCL_LoadSounds (void)
 	Host_Propagate (HWCL_PrecacheTEntSounds ());
 }
 
+static void HWCL_FinishSignon (void);
+#include "cl_hw_download.inc"
+
 static void HWCL_FinishSignon (void)
 {
-	HWCL_StringCmd (va ("begin %d", hwcl_servercount));
+	HWCL_SendSignon (HWCL_BEGIN);
 	if (!cl.worldmodel)
 		Host_Error ("HexenWorld signon without a world map");
 	cls.signon = SIGNONS;
@@ -301,37 +304,31 @@ static void HWCL_FinishSignon (void)
 	Con_Printf ("HexenWorld signon complete: %s.\n", cl.mapname);
 }
 
-#include "cl_hw_download.inc"
-
 _Static_assert (MAX_QPATH == 64, "Rust precache name width");
+
 static void HWCL_ParsePrecacheList (qboolean models)
 {
-	const char *kind = models ? "model" : "sound";
+	char reply[40];
 	int *count = models ? &hwcl_model_count : &hwcl_sound_count;
-	int next = 0;
-	int end = HWCL_ReadPrecacheList (hwcl_protocol >= HW_PROTOCOL_VERSION_EXT,
-			models ? hwcl_model_names : hwcl_sound_names,
-			models ? MAX_MODELS : MAX_SOUNDS, &next);
+	int completed = HWCL_ReadPrecacheList (models ? hwcl_model_names : hwcl_sound_names,
+			models ? MAX_MODELS : MAX_SOUNDS, hwcl_protocol >= HW_PROTOCOL_VERSION_EXT,
+			*count, models ? &hwcl_packed_models_dirty : NULL, hwcl_servercount, reply);
 
-	if (end < 0)
+	if (completed < 0)
 	{
-		Con_Printf ("HexenWorld %s list offset out of range.\n", kind);
+		Con_Printf ("HexenWorld %s list offset out of range.\n", models ? "model" : "sound");
 		HWCL_Disconnect ();
 		return;
 	}
-	if (models)
-		hwcl_packed_models_dirty = true;
-	if (!end)
-		return;
-	if (next)
+	if (!completed)
 	{
-		HWCL_StringCmd (va ("%slist %d %d", kind, hwcl_servercount, next));
+		if (*reply)
+			HWCL_StringCmd (reply);
 		return;
 	}
 
 	HWCL_CancelDownload ();
-	if (end > *count)
-		*count = end;
+	*count = completed;
 	if (models)
 		HWCL_ModelNextDownload ();
 	else
@@ -407,7 +404,7 @@ static void HWCL_ParseServerData (void)
 			hwcl_protocol, data.gamedir, data.levelname, data.player,
 			data.spectator ? ", spectator" : "");
 	SCR_SetLoadingStatus ("Receiving sound list");
-	HWCL_StringCmd (va ("soundlist %d 0", hwcl_servercount));
+	HWCL_SendSignon (HWCL_SOUNDLIST);
 }
 
 static void HWCL_ParsePacketEntities (qboolean delta)
