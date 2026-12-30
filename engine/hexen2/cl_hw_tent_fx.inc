@@ -386,24 +386,6 @@ _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds"
 extern int HWCL_TryReadCubeBeam (int (*read_short)(void), int (*read_ok)(void), int (*lookup)(int, vec3_t),
 		int (*play)(int, vec3_t), void (*trail)(vec3_t, vec3_t), hwcl_try_stream_fn stream);
 
-/* The byte-encoded direction every flying temp entity carries: angle and
- * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
- * encodes it), scaled to speed. */
-static void HWCL_TEntDirection (float angle, float pitch, float speed,
-		vec3_t out)
-{
-	float	sinval, cosval;
-
-	q_sincosrad (angle, &sinval, &cosval);
-	out[0] = cosval;
-	out[1] = sinval;
-	q_sincosrad (pitch, &sinval, &cosval);
-	out[0] *= cosval;
-	out[1] *= cosval;
-	out[2] = sinval;
-	VectorScale (out, speed, out);
-}
-
 _Static_assert (HWM_TEMPMETR == 41 && HWM_SUCWP2P == 42 && HWM_AXBLADE == 75 &&
 		HWM_AXTAIL == 76 && HWM_DRGNBALL == 77 && HWM_VORPSHOT == 79 &&
 		HWM_ICESHOT1 == 80 && HWM_ICESHOT2 == 81 && HWM_LBALL == 82,
@@ -418,20 +400,20 @@ _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
 		dlight_t *(*alloc_light)(int),
-		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
+		void (*sincos_rad)(float, float *, float *), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
 		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(qmodel_t *),
 		hwcl_explosion_update_fn update, hwcl_explosion_update_fn update_sprite,
 		void (*emit)(hwcl_explosion_t *, int, const void *, int, float, hwcl_explosion_update_fn));
 extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now, double dt,
-		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
+		int (*draw)(void), void (*sincos_rad)(float, float *, float *),
 		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *, int),
 		int (*sound)(int, vec3_t));
 _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE == 62,
 		"cl_tent.rs Purify impact");
 extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now,
-		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t, int),
+		void (*sincos_rad)(float, float *, float *), void (*trail)(vec3_t, vec3_t, int),
 		int (*sound)(int, vec3_t), int (*resolve)(int, qmodel_t **, int *),
 		void (*emit)(qmodel_t *, const void *));
 
@@ -706,7 +688,7 @@ extern int HWCL_TryReadChunks (int type, int (*point)(vec3_t), int (*byte_read)(
 extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
 		int (*read_ok)(void), int (*lookup)(int, vec3_t), int (*draw)(void),
 		int (*play)(int, vec3_t), int (*emit)(int, int, const vec3_t, const vec3_t, int *),
-		void (*direction)(float, float, float, vec3_t), double now,
+		void (*sincos_rad)(float, float *, float *), double now,
 		int (*resolve)(int, qmodel_t **), void (*layer)(qmodel_t *, const void *));
 
 static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
@@ -801,7 +783,7 @@ extern int HWCL_TryReadHitLayers (int type, double now, double dt, int (*point)(
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
 extern int HWCL_TryReadFlames (int type, int (*point)(vec3_t), int (*byte_read)(void),
-		int (*read_long)(void), int (*read_ok)(void), void (*direction)(float, float, float, vec3_t),
+		int (*read_long)(void), int (*read_ok)(void),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*alloc_light)(int),
 		int (*draw)(void), void (*sincos_rad)(float, float *, float *),
 		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
@@ -878,7 +860,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_LIGHTNINGEXPLODE:
 		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
 				HWCL_EffectReadOK, HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound,
-				HWCL_EmitBurstBolt, HWCL_TEntDirection, cl.time, HWCL_TryEffectModel, HWCL_EmitMotion));
+				HWCL_EmitBurstBolt, q_sincosrad, cl.time, HWCL_TryEffectModel, HWCL_EmitMotion));
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -910,12 +892,12 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_PLAYER_DEATH:
 		Host_Propagate (HWCL_TryReadGibs (HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort,
 				HWCL_EffectReadOK, cl.time, host_frametime,
-				rand, HWCL_TEntDirection, HWCL_TryEffectModel, HWCL_EmitDebris, HWCL_TryPlaySound));
+				rand, q_sincosrad, HWCL_TryEffectModel, HWCL_EmitDebris, HWCL_TryPlaySound));
 		return;
 
 	case HWTE_PURIFY1_EFFECT:
 		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,
-				MSG_ReadShort, HWCL_EffectReadOK, cl.time, HWCL_TEntDirection, R_RocketTrail,
+				MSG_ReadShort, HWCL_EffectReadOK, cl.time, q_sincosrad, R_RocketTrail,
 				HWCL_TryPlaySound, HWCL_TryEffectModelFrames, HWCL_EmitMotion));
 		return;
 
@@ -934,7 +916,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_FIREWALL:
 	case HWTE_POWERFLAME:
 		Host_Propagate (HWCL_TryReadFlames (type, HWCL_ReadTEntPoint,
-				MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK, HWCL_TEntDirection, AngleVectors,
+				MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK, AngleVectors,
 				CL_AllocDlight, rand, q_sincosrad, cl.time, HWCL_TryEffectModelFrames,
 				HWCL_TEntEmpty, HWCL_EmitMotion));
 		return;
@@ -955,7 +937,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
 		Host_Propagate (HWCL_TryReadShot (type, cl.time, HWCL_ReadCoords, MSG_ReadByte,
-				MSG_ReadShort, HWCL_EffectReadOK, CL_AllocDlight, HWCL_TEntDirection, AngleVectors,
+				MSG_ReadShort, HWCL_EffectReadOK, CL_AllocDlight, q_sincosrad, AngleVectors,
 				HWCL_TryEffectModel, HWCL_AllocExplosion, HWCL_UpdateShot,
 				HWCL_UpdateSpriteShot, HWCL_EmitShot));
 		return;
