@@ -1176,6 +1176,28 @@ extern "C" fn raven_smoke(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryReadEmitter"]
+extern "C" fn try_read_emitter(
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
+    distance: extern "C" fn() -> i32, duration: extern "C" fn() -> f32,
+    read_ok: extern "C" fn() -> i32,
+    spawn: extern "C" fn(i32, &Vec3, f32) -> i32,
+    explode: extern "C" fn(&mut Vec3) -> i32,
+) -> i32 {
+    let mut pos = [0.0; 3];
+    if point(&mut pos) == 0 { return 0; }
+    let meteor = kind == 61;
+    // Negative distances and durations are valid, including the read
+    // sentinel. Only the protocol reader can distinguish a short packet.
+    let parameter = if meteor { distance() as f32 } else { duration() };
+    if read_ok() == 0 { return 0; }
+    let status = spawn(if meteor { 65 } else { 63 }, &pos, parameter);
+    if status != 0 || !meteor { return status; }
+    // A missing emitter still sounds; a cancelled load does not.
+    explode(&mut pos)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitEmitter"]
 extern "C" fn init_emitter(
     ex: &mut ExplosionMotion, pos: &Vec3, now: f64, meteor: i32, parameter: f32,
