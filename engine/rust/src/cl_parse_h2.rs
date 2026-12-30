@@ -999,15 +999,39 @@ unsafe extern "C" fn hw_stat(stats: *mut [i32; 32], compact: i32) {
     read_stat(&mut *stats, index, compact != 0);
 }
 
-#[export_name = "CL_ReadViewFlags"]
-unsafe extern "C" fn view_flags(flags: *mut i32, clear: i32) {
-    let mask = byte();
-    if clear != 0 { *flags &= !mask; } else { *flags |= mask; }
+// HW keeps the server camera and additive draw flags separate from the
+// rendered view. Both protocols write the live angles and weapon tint.
+unsafe fn read_view(cmd: i32, entity: *mut i32, flags: *mut i32, hw: bool) -> Action {
+    use svc::*;
+    match cmd {
+        SET_VIEW => {
+            let n = short();
+            if hw || (0..EDICTS).contains(&n) { *entity = n; }
+        }
+        SET_ANGLE | INTERPOLATE => {
+            set_angles(&mut *F.viewangles, cmd == INTERPOLATE, !hw && js());
+            return Latch;
+        }
+        SET_VIEW_TINT => *F.tint = byte() as u8,
+        SET_VIEW_FLAGS => *flags |= byte(),
+        CLEAR_VIEW_FLAGS => *flags &= !byte(),
+        _ => unreachable!(),
+    }
+    Done
 }
 
-#[export_name = "HWCL_ReadViewAngles"]
-unsafe extern "C" fn hw_angles(dest: *mut Vec3) {
-    set_angles(&mut *dest, false, false);
+extern "C" { fn CL_LatchFixAngle(); }
+
+#[export_name = "HWCL_ReadView"]
+unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
+    let cmd = match service {
+        svc::SET_VIEW | svc::SET_ANGLE => service,
+        53 => svc::SET_VIEW_TINT,
+        56 => svc::SET_VIEW_FLAGS,
+        57 => svc::CLEAR_VIEW_FLAGS,
+        _ => unreachable!(),
+    };
+    if read_view(cmd, entity, flags, true) == Latch { CL_LatchFixAngle(); }
 }
 
 unsafe fn set_angles(dest: &mut Vec3, interpolate: bool, js19: bool) {
@@ -1775,11 +1799,8 @@ impl Packet {
             STUFF_TEXT => { self.s = string(); if *F.seeking == 0 { return Stuff; } }
             DAMAGE => return Damage,
             SERVER_INFO => { MAP_MUSIC = true; return BeginInfo; }
-            SET_ANGLE | INTERPOLATE => {
-                set_angles(&mut *F.viewangles, self.cmd == INTERPOLATE, js());
-                return Latch;
-            }
-            SET_VIEW => { let n = short(); if (0..EDICTS).contains(&n) { *F.viewentity = n; } }
+            SET_VIEW | SET_ANGLE | INTERPOLATE | SET_VIEW_TINT | SET_VIEW_FLAGS | CLEAR_VIEW_FLAGS =>
+                return read_view(self.cmd, F.viewentity, F.view_flags, false),
             LIGHT_STYLE => if read_lightstyle(0) == 0 { return BadStyle; },
             SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE =>
                 return self.sound.read(self.cmd, false),
@@ -1829,8 +1850,6 @@ impl Packet {
                 return if quake { Finale } else { MapsFinale };
             }
             SELL_SCREEN => { if (*F.stats)[STAT_QUAKEHUD] != QHUD_QUAKE { return BadSell; } }
-            SET_VIEW_FLAGS | CLEAR_VIEW_FLAGS => view_flags(F.view_flags, (self.cmd == CLEAR_VIEW_FLAGS) as i32),
-            SET_VIEW_TINT => *F.tint = byte() as u8,
             START_EFFECT => return StartEffect,
             END_EFFECT => return EndEffect,
             REFERENCE => return self.reference(),
@@ -2124,7 +2143,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         static mut menu_disabled_mouse: i32;
         fn IN_ActivateMouse();
         fn CL_SignonReply();
-        fn CL_LatchFixAngle();
         fn SbarQ_Intermission();
         fn V_ParseDamage();
         fn CL_ParseTEnt();

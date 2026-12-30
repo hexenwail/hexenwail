@@ -1054,21 +1054,46 @@ static void lightstyles (void)
 static void hw_hud (void)
 {
 	int stats[MAX_CL_STATS] = {0};
-	int flags = 0x104;
-	vec3_t angles;
+	extern int view_latches;
+	extern vec3_t latched_angles;
+	int flags = 0x104, entity = 1;
+	int latches = view_latches;
+	cl.viewentity = 7;
+	cl.viewent.drawflags = 0x20;
 	byte buf[] = {31, 255, 32, 1, 2, 3, 4, 0, 254, 255, 255, 255,
-		      0x81, 4, 32, 192, 224, svc_stufftext};
+		      0x81, 4, 32, 192, 224, 0xd3, 0xfe, 0xff, svc_stufftext};
 	packet_begin (buf, sizeof(buf));
 	HWCL_ReadStat (stats, true);
 	HWCL_ReadStat (stats, false); /* discard invalid index and its long */
 	HWCL_ReadStat (stats, false);
 	assert (stats[31] == 255 && stats[0] == -2);
-	CL_ReadViewFlags (&flags, false);
-	CL_ReadViewFlags (&flags, true);
-	assert (flags == 0x181);
-	HWCL_ReadViewAngles (angles);
-	assert (angles[0] == 45 && angles[1] == -90 && angles[2] == -45);
+	HWCL_ReadView (HW_SVC_SET_VIEW_FLAGS, &entity, &flags);
+	HWCL_ReadView (HW_SVC_CLEAR_VIEW_FLAGS, &entity, &flags);
+	assert (flags == 0x181 && cl.viewent.drawflags == 0x20);
+	HWCL_ReadView (HW_SVC_SETANGLE, &entity, &flags);
+	assert (cl.viewangles[0] == 45 && cl.viewangles[1] == -90 && cl.viewangles[2] == -45);
+	assert (!memcmp (latched_angles, cl.viewangles, sizeof(vec3_t)));
+	HWCL_ReadView (HW_SVC_SET_VIEW_TINT, &entity, &flags);
+	assert (cl.viewent.colorshade == 0xd3);
+	HWCL_ReadView (HW_SVC_SETVIEW, &entity, &flags);
+	assert (entity == -2 && cl.viewentity == 7 && view_latches == latches + 1);
 	aligned ();
+	for (int cut = 0; cut < 3; cut++) {
+		packet_begin (buf + 14, cut);
+		HWCL_ReadView (HW_SVC_SETANGLE, &entity, &flags);
+		assert (msg_badread && msg_readcount == cut && view_latches == latches + 2 + cut);
+		assert (!memcmp (latched_angles, cl.viewangles, sizeof(vec3_t)));
+	}
+	packet_begin (buf, 1);
+	HWCL_ReadView (HW_SVC_SETVIEW, &entity, &flags);
+	assert (msg_badread && !msg_readcount && entity == -1 && cl.viewentity == 7);
+	packet_begin (buf, 0);
+	HWCL_ReadView (HW_SVC_SET_VIEW_TINT, &entity, &flags);
+	assert (msg_badread && cl.viewent.colorshade == 255);
+	HWCL_ReadView (HW_SVC_SET_VIEW_FLAGS, &entity, &flags);
+	assert (flags == -1);
+	HWCL_ReadView (HW_SVC_CLEAR_VIEW_FLAGS, &entity, &flags);
+	assert (!flags && cl.viewent.drawflags == 0x20);
 	buf[0] = 255;
 	packet_begin (buf, 2);
 	HWCL_ReadStat (stats, true);

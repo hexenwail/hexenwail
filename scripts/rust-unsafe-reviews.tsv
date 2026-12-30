@@ -3,7 +3,7 @@
 #module (repository relative)	issue: invariant justifying the unsafe change
 engine/rust/src/msg_io.rs	#2112: The engine thread serializes scalar reads and keeps the selected descriptor and its initialized cursize bytes stable; the adapter borrows only that extent without callbacks and updates only the cursor or sticky error.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
-engine/rust/src/cl_parse_h2.rs	#2161: The engine thread owns the active message and cursor. Only known HW layouts invoke bounded scalar readers; no pointer escapes and unknown services leave the reader untouched.
+engine/rust/src/cl_parse_h2.rs	#2163: The engine thread supplies distinct live camera and flag fields. Angle writes finish before the non-failing fixangle latch reads them; no borrow spans that call.
 engine/rust/src/cl_hw_serverdata.rs	#2158: Walk the terminated MSG string once with disjoint 512-byte stack arrays. The visitor cannot retain either field and never reenters MSG.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/pr_builtins.rs	#2113: Read aligned VM vector slots by value before writing any output, including aliased bounds; no borrow crosses a callback.
