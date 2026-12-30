@@ -2133,7 +2133,7 @@ static void SendMissiles (int n, const float (*o)[3], const int *type)
 	}
 	net_message.cursize = wire_len;
 	MSG_BeginReading ();
-	HWCL_ParsePackedMissiles ();
+	HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 }
 /* svc_nails, overloaded for the ravens (SV_EmitRavenUpdate) */
 static void SendNails (int n0, const float (*o0)[3], int n1, const float (*o1)[3])
@@ -2155,7 +2155,7 @@ static void SendNails (int n0, const float (*o0)[3], int n1, const float (*o1)[3
 	}
 	net_message.cursize = wire_len;
 	MSG_BeginReading ();
-	HWCL_ParseNails ();
+	HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 }
 static void Missile (float x, float y, float z, int type)
 {

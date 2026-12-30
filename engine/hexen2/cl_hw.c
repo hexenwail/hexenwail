@@ -743,7 +743,7 @@ static void HWCL_ParseServerMessage (void)
 					hw_predict_trace.integer, hwcl_netchan.outgoing_sequence));
 			break;
 		case HW_SVC_NAILS:
-			HWCL_ParseNails ();
+			HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 			break;
 		case HW_SVC_PACKETENTITIES:
 			HWCL_ParsePacketEntities (false);
@@ -774,7 +774,7 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_PACKMISSILE:
-			HWCL_ParsePackedMissiles ();
+			HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 			break;
 		case HW_SVC_SOUNDLIST:
 			HWCL_ParsePrecacheList (false);

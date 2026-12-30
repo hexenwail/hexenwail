@@ -177,19 +177,18 @@ extern "C" {
 // reader. MSG_ReadByte never calls back or accesses the presentation pool.
 // A prior sticky error still drains the record but must suppress publication.
 unsafe fn parse<T, const N: usize>(
-    pool: *mut [T; CAPACITY], used: i32, groups: i32, decode: impl Fn([u8; N], i32) -> T,
-) -> i32 {
-    let pool = unsafe { &mut *pool };
+    pool: &mut [T; CAPACITY], used: &mut i32, groups: i32, decode: impl Fn([u8; N], i32) -> T,
+) {
     let failed = unsafe { msg_badread } != 0;
-    wire::append(pool, used, groups, failed, || u8::try_from(unsafe { MSG_ReadByte() }).ok(), decode)
+    *used = wire::append(pool, *used, groups, failed, || u8::try_from(unsafe { MSG_ReadByte() }).ok(), decode);
 }
 
 #[no_mangle]
-unsafe extern "C" fn HWCL_ReadPackedRavens(pool: *mut [Raven; CAPACITY], used: i32) -> i32 {
+unsafe extern "C" fn HWCL_ReadPackedRavens(pool: &mut [Raven; CAPACITY], used: &mut i32) {
     unsafe { parse(pool, used, 2, wire::raven) }
 }
 
 #[no_mangle]
-unsafe extern "C" fn HWCL_ReadPackedMissiles(pool: *mut [Missile; CAPACITY], used: i32) -> i32 {
+unsafe extern "C" fn HWCL_ReadPackedMissiles(pool: &mut [Missile; CAPACITY], used: &mut i32) {
     unsafe { parse(pool, used, 1, wire::missile) }
 }
