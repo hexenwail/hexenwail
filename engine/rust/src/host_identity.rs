@@ -65,23 +65,11 @@ extern "C" {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-use crate::cl_hw_serverdata::HWCL_SetInfo;
+use crate::cl_hw_serverdata::{HWCL_SetInfo, HWCL_SetInfoNumber};
 
 #[cfg(feature = "cl_hw_serverdata")]
 extern "C" {
     fn HWCL_Active() -> i32;
-    fn q_snprintf(text: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-/// # Safety
-/// Run on the client thread while HexenWorld owns the connection.
-unsafe fn set_number(key: &CStr, value: i32) {
-    let mut text = [0; 8];
-    // SAFETY: bounded decimal formatting terminates the local array.
-    unsafe { q_snprintf(text.as_mut_ptr(), text.len(), c"%d".as_ptr(), value) };
-    // SAFETY: both strings remain live until SetInfo has consumed them.
-    unsafe { HWCL_SetInfo(key.as_ptr(), text.as_ptr()) };
 }
 
 #[cfg(not(feature = "h2ded_target"))]
@@ -233,7 +221,7 @@ pub unsafe extern "C" fn Host_Class_f() {
         #[cfg(feature = "cl_hw_serverdata")]
         // SAFETY: the active HW connection consumes this setting immediately.
         if unsafe { HWCL_Active() != 0 } {
-            unsafe { set_number(c"playerclass", requested as i32) };
+            unsafe { HWCL_SetInfoNumber(c"playerclass".as_ptr(), requested as i32) };
             return;
         }
         // SAFETY: the command is still current on the client thread.
@@ -298,8 +286,8 @@ pub unsafe extern "C" fn Host_Color_f() {
         // SAFETY: check the active connection after the cvar callback.
         if unsafe { HWCL_Active() != 0 } {
             unsafe {
-                set_number(c"topcolor", _top);
-                set_number(c"bottomcolor", bottom);
+                HWCL_SetInfoNumber(c"topcolor".as_ptr(), _top);
+                HWCL_SetInfoNumber(c"bottomcolor".as_ptr(), bottom);
             }
             return;
         }

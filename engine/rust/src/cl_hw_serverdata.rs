@@ -251,6 +251,19 @@ pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
 }
 
 /// # Safety
+/// The client thread supplies a terminated class or color key. Decimal
+/// values need no userinfo filtering, so format directly into the command.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_SetInfoNumber(key: *const c_char, value: c_int) {
+    let mut line = [0; 40];
+    // SAFETY: the longest key and signed decimal each need at most 11 bytes.
+    unsafe {
+        q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%d\"".as_ptr(), key, value);
+        HWCL_ForwardCommand(line.as_ptr());
+    }
+}
+
+/// # Safety
 /// The client thread supplies a fixed userinfo key and terminated value.
 /// The queue is used synchronously; no borrow spans a sizebuf diagnostic.
 #[no_mangle]
