@@ -3,6 +3,8 @@
 // Use the production MSG readers and the same test-only net_message as msg_io.
 pub use msg_io_rs::{msg_io, net_message, sizebuf};
 
+#[path = "../../src/cl_clock.rs"]
+mod cl_clock;
 #[path = "../../src/cl_entities_hw.rs"]
 pub mod cl_entities_hw;
 #[path = "../../src/cl_parse_h2.rs"]
