@@ -19,7 +19,6 @@ extern int HWCL_TryParticles (int service, int (*map)(int));
 extern int HWCL_TryStatic (void);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
-extern int CL_ReadLightstyle (int hw);
 extern int HWCL_TrySound (int service);
 extern int CL_TryDisplay (int service, int hw);
 extern int HWCL_TryPrint (int service);
@@ -53,7 +52,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_PRINT 8
 #define HW_SVC_STUFFTEXT 9
 #define HW_SVC_SERVERDATA 11
-#define HW_SVC_LIGHTSTYLE 12
 #define HW_SVC_STOPSOUND 16
 #define HW_SVC_PARTICLE 18
 #define HW_SVC_DAMAGE 19
@@ -885,9 +883,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_TIME:
 			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
-			break;
-		case HW_SVC_LIGHTSTYLE:
-			CL_ReadLightstyle (true);
 			break;
 		case HW_SVC_SOUND:
 			Host_Propagate (HWCL_TrySound (svc_sound));

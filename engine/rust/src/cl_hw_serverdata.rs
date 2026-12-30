@@ -242,6 +242,7 @@ pub unsafe extern "C" fn HWCL_NextCommand(
                     return -2;
                 }
             }
+            12 => { crate::cl_parse_h2::read_lightstyle(true); }
             command @ (14 | 37) => crate::cl_parse_h2::hw_score(command),
             32 => settings.cdtrack = MSG_ReadByte(),
             44 => settings.chokecount = MSG_ReadByte(),

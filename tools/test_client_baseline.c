@@ -810,7 +810,7 @@ static void hw_skipped_presentation (void)
 		int handled = n != 0 || service == 27 || service == 28 || service == 33;
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
-		case 1: case 3: case 5: case 10: case 14: case 32: case 34: case 35:
+		case 1: case 3: case 5: case 10: case 12: case 14: case 32: case 34: case 35:
 		case 37: case 38: case 44: case 49: case 50: case 53: case 56: case 57:
 		case 65: case 72:
 			continue;
@@ -1044,7 +1044,8 @@ static void hw_inventory (void)
 
 static void lightstyles (void)
 {
-	byte record[MAX_STYLESTRING + 16];
+	byte wire[MAX_STYLESTRING + 17] = {12};
+	byte *record = wire + 1;
 	for (int hw = 0; hw <= 1; hw++)
 	{
 		for (int i = 0; i < MAX_LIGHTSTYLES; i++)
@@ -1052,13 +1053,14 @@ static void lightstyles (void)
 			lightstyle_t *style = &cl_lightstyle[i];
 			record[0] = i;
 			memcpy (record + 1, "2azz", 5);
-			record[6] = svc_nop;
+			record[6] = hw ? HW_SVC_STUFFTEXT : svc_nop;
 			memset (style, 0, sizeof(*style));
-			packet_begin (record, 7);
 			if (hw) {
-				assert (CL_ReadLightstyle (true));
-				assert (!msg_badread && MSG_ReadByte () == svc_nop);
+				packet_begin (wire, 8);
+				assert (HWCL_NextServerCommand (8) == HW_SVC_STUFFTEXT);
+				assert (!msg_badread && msg_readcount == 8);
 			} else {
+				packet_begin (record, 7);
 				assert (h2_packet (svc_lightstyle, 6));
 			}
 			assert (style->length == 4 && !strcmp (style->map, "2azz"));
@@ -1070,24 +1072,32 @@ static void lightstyles (void)
 		memset (record + 1, 'm', MAX_STYLESTRING - 1);
 		memset (record + MAX_STYLESTRING, 'z', 8);
 		record[MAX_STYLESTRING + 8] = 0;
-		record[MAX_STYLESTRING + 9] = svc_nop;
-		packet_begin (record, MAX_STYLESTRING + 10);
+		record[MAX_STYLESTRING + 9] = hw ? HW_SVC_STUFFTEXT : svc_nop;
 		if (hw) {
-			assert (CL_ReadLightstyle (true));
-			assert (!msg_badread && MSG_ReadByte () == svc_nop);
+			packet_begin (wire, MAX_STYLESTRING + 11);
+			assert (HWCL_NextServerCommand (MAX_STYLESTRING + 11) == HW_SVC_STUFFTEXT);
+			assert (!msg_badread && msg_readcount == MAX_STYLESTRING + 11);
 		} else {
+			packet_begin (record, MAX_STYLESTRING + 10);
 			assert (h2_packet (svc_lightstyle, MAX_STYLESTRING + 9));
 		}
 		assert (cl_lightstyle[255].length == MAX_STYLESTRING - 1);
 		assert (!cl_lightstyle[255].map[MAX_STYLESTRING - 1]);
 		assert (cl_lightstyle[255].average == 'm' && cl_lightstyle[255].peak == 'm');
 	}
-	packet_begin (record, 0);
-	assert (!CL_ReadLightstyle (true) && msg_badread && !msg_readcount);
+	packet_begin (wire, 1);
+	assert (HWCL_NextServerCommand (1) == -1 && msg_badread && msg_readcount == 1);
 	assert (cl_lightstyle[255].length == MAX_STYLESTRING - 1);
-	packet_begin (record, 1);
-	assert (CL_ReadLightstyle (true) && msg_badread && msg_readcount == 1);
+	packet_begin (wire, 2);
+	assert (HWCL_NextServerCommand (2) == -1 && msg_badread && msg_readcount == 2);
 	assert (!cl_lightstyle[255].length && cl_lightstyle[255].peak == 'l');
+
+	/* Successive reads reuse MSG scratch, not the previous style's map. */
+	byte batch[] = {12, 0, 'a', 'b', 0, HW_SVC_NOP, 12, 255, 'z', 0, HW_SVC_PRINT, 42};
+	packet_begin (batch, sizeof(batch));
+	assert (HWCL_NextServerCommand (sizeof(batch)) == HW_SVC_PRINT);
+	assert (!strcmp (cl_lightstyle[0].map, "ab") && !strcmp (cl_lightstyle[255].map, "z"));
+	assert (MSG_ReadByte () == 42 && !msg_badread);
 }
 
 static void hw_hud (void)

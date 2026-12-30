@@ -1016,14 +1016,13 @@ unsafe extern "C" fn hw_print(service: i32) -> i32 {
 
 // The full byte range names valid styles. H2 treats a missing index as
 // fatal before reading the map; HW still attempts the string read.
-#[export_name = "CL_ReadLightstyle"]
-unsafe extern "C" fn read_lightstyle(hw: i32) -> i32 {
+pub(super) unsafe fn read_lightstyle(hw: bool) -> bool {
     let index = byte();
-    if index < 0 && hw == 0 { return 0; }
+    if index < 0 && !hw { return false; }
     let map = string();
-    let Some(style) = (&mut *F.styles).get_mut(index as usize) else { return 0; };
+    let Some(style) = (&mut *F.styles).get_mut(index as usize) else { return false; };
     crate::brush_types::CL_SetLightstyle(style, map);
-    1
+    true
 }
 
 unsafe fn particle_tail(hw: Option<ParticleMap>) -> (i32, i32, i32) {
@@ -2038,7 +2037,7 @@ impl Packet {
             SERVER_INFO => { MAP_MUSIC = true; return BeginInfo; }
             SET_VIEW | SET_ANGLE | INTERPOLATE | SET_VIEW_TINT | SET_VIEW_FLAGS | CLEAR_VIEW_FLAGS =>
                 return read_view(self.cmd, F.viewentity, F.view_flags, false),
-            LIGHT_STYLE => if read_lightstyle(0) == 0 { return BadStyle; },
+            LIGHT_STYLE => if !read_lightstyle(false) { return BadStyle; },
             SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE =>
                 return self.sound.read(self.cmd, false),
             UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
