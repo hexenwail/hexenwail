@@ -260,13 +260,8 @@ _Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONE
 typedef struct { int radius, color, count; } hwcl_bone_particles_t;
 extern hwcl_bone_particles_t HWCL_BoneParticles (int type, int count, int roll);
 
-static void HWCL_BoneImpact (int type, vec3_t pos, int count)
+static void HWCL_EmitBoneParticles (vec3_t pos, hwcl_bone_particles_t p)
 {
-#ifdef GLQUAKE
-	if (type != HWTE_HWBONEPOWER2) /* variant-specific decal already handled */
-		R_AddDecal (pos, type == HWTE_HWBONEPOWER ? DECAL_SCORCH : DECAL_IMPACT);
-#endif
-	hwcl_bone_particles_t p = HWCL_BoneParticles (type, count, rand());
 	R_RunParticleEffect4 (pos, p.radius, p.color, pt_grav, p.count);
 }
 
@@ -733,7 +728,8 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 
 _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
 extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
-		int (*byte_read)(void), int (*draw)(void), void (*impact)(int, vec3_t, int),
+		int (*byte_read)(void), int (*draw)(void), void (*mark)(int, vec3_t),
+		void (*particles)(vec3_t, hwcl_bone_particles_t),
 		double now, int (*resolve)(int, qmodel_t **, int *),
 		void (*emit)(qmodel_t *, int check_space, const void *),
 		int (*sound)(int, int, vec3_t));
@@ -1303,7 +1299,7 @@ static void HWCL_TEntEffect (int type)
 		{
 			HWCL_NewImpactSprite (HWM_WHTSMK1, hit, NULL);
 			HWCL_PlayEffectSound (type, variant, hit);
-			HWCL_BoneImpact (type, hit, 0);
+			HWCL_EmitBoneParticles (hit, HWCL_BoneParticles (type, 0, rand ()));
 			return;
 		}
 		if (variant)

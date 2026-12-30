@@ -128,7 +128,7 @@ static void CL_ParseTEntType (int type)
 static struct {
 	char calls[8];
 	const char *script, *sample;
-	float count;
+	float count, radius;
 	int color, particles, channel;
 } impact;
 static void record (char call, const vec3_t pos)
@@ -399,6 +399,7 @@ static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 	if (e == pt_grav && (r == 3 || r == 50))
 	{
 		record ('p', o);
+		impact.radius = r;
 		impact.color = c;
 		impact.particles = n;
 	}
@@ -1208,6 +1209,7 @@ static void test_effects (void)
 		srand (19);
 		run_exact (type, "bone particles without sprites");
 		srand (19);
+		expect (impact.radius == (power ? 50 : 3), "bone power particle radius", type);
 		expect (impact.color == 368 + rand () % 16 && impact.particles == (power ? 10 : 7) &&
 			strstr (impact.calls, power ? "pA" : "Ap"), "bone particle count, palette and sound order", type);
 	}
@@ -4132,7 +4134,7 @@ static void test_effects (void)
 		expect (host_status == (roll > 87 ? cancel_sound : 0),
 				"silent rolls skip playback cancellation", seed);
 		cancel_sound = 0;
-		expect (impact.particles == seed && impact.color == color && rand() == next,
+		expect (impact.radius == 3 && impact.particles == seed && impact.color == color && rand() == next,
 			"bone particle count, colour and random cursor", seed);
 		expect ((impact.channel < 0) == (roll > 87) &&
 			(sample ? impact.sample && !strcmp (sample, impact.sample) : !impact.sample),

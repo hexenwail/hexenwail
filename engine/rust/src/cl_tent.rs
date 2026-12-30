@@ -378,7 +378,8 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    impact: extern "C" fn(i32, &mut Vec3, i32),
+    mark: extern "C" fn(i32, &mut Vec3),
+    particles: extern "C" fn(&mut Vec3, BoneParticles),
     now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
     emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
@@ -395,7 +396,8 @@ extern "C" fn try_read_bone_hit(
         count = byte();
         if count < 0 { return 0; }
     }
-    impact(kind, &mut pos, count);
+    mark(kind, &mut pos);
+    particles(&mut pos, bone_particles(kind, count, draw()));
     if !power {
         // The ricochet roll follows the particle palette draw.
         let id = effect_sound(kind, 0, draw);
