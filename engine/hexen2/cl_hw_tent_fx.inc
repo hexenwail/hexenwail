@@ -557,6 +557,12 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 		ex->endTime = ex->startTime;
 }
 
+extern int HWCL_MeteorBudget (double dt, int *last_roll);
+extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, const int rolls[6]);
+extern int HWCL_MeteorImpact (float *distance, double dt);
+extern void HWCL_MeteorBurst (hwcl_explosion_t *ex, const vec3_t centre, double now,
+		int frames, int light, int scale, int delay);
+
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 {
 	int	i, maxI;
@@ -566,15 +572,9 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_fireball);
 
-	ex->data -= 1600 * host_frametime;	/* decrease distance, roughly... */
-	VectorClear (oldPos);
-
-	if (ex->data <= 0)
-	{	/* ran out of juice */
-		VectorCopy (ex->origin, oldPos);
-		hitWall = 1;
-	}
-	else
+	/* Probe the BSP only while the meteor has travel distance left. */
+	maxI = HWCL_MeteorImpact (&ex->data, host_frametime);
+	if (ex->data > 0)
 	{
 		VectorCopy (ex->oldorg, tempVect);
 		for (i = 0; (i < 10) && (!hitWall); i++)
@@ -585,15 +585,11 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 			if (!HWCL_TEntEmpty (tempVect))
 				hitWall = 1;
 		}
+		if (!hitWall)
+			return;
+		VectorCopy (oldPos, ex->origin);
 	}
 
-	if (!hitWall)
-		return;
-
-	/* collided with world */
-	VectorCopy (oldPos, ex->origin);
-
-	maxI = (host_frametime <= 0.05) ? 12 : 5;
 	for (i = 0; i < maxI; i++)
 	{
 		static const int	models[4] = {
@@ -610,15 +606,13 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 		if (!ex2)
 			continue;
 		VectorCopy (org, ex2->origin);
-		ex2->velocity[0] = (ex2->origin[0] - ex->origin[0])*12;
-		ex2->velocity[1] = (ex2->origin[1] - ex->origin[1])*12;
-		ex2->velocity[2] = (ex2->origin[2] - ex->origin[2])*12;
-		ex2->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
-		ex2->abslight = 160 + (rand() % 64);
-		ex2->skin = 0;
-		ex2->scale = 80 + (rand() % 40);
-		ex2->startTime = cl.time + ((rand() % 30) / 200.0);
-		ex2->endTime = ex2->startTime + ex2->model->numframes * 0.03;
+		/* A full pool can reuse the meteor itself. Snapshot the centre
+		 * after publishing the burst origin, before borrowing the slot. */
+		VectorCopy (ex->origin, oldPos);
+		int light = rand() % 64;
+		int scale = rand() % 40;
+		int delay = rand() % 30;
+		HWCL_MeteorBurst (ex2, oldPos, cl.time, ex2->model->numframes, light, scale, delay);
 	}
 	if (rand() & 1)
 		HWCL_TEntSound (HWS_EXPLODE, ex->origin);
@@ -629,41 +623,24 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 
 static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 {
-	float	chance;
-	hwcl_explosion_t	*ex2;
-
-	if (host_frametime <= 0.05)
-		chance = (host_frametime / .4 * 16);
-	else	chance = (host_frametime / .4 * 8);
-
-	while (chance > 0)
+	int last_roll, count = HWCL_MeteorBudget (host_frametime, &last_roll);
+	while (count-- > 0)
 	{
-		if (chance < 1.0)
-		{	/* take care of fractional numbers of meteors... */
-			if (rand() % 100 > chance * 100)
-				return;
-		}
-
+		hwcl_explosion_t *ex2;
+		int rolls[6];
+		/* Only the fractional last meteor consumes a probability draw. */
+		if (!count && last_roll >= 0 && rand() % 100 > last_roll)
+			return;
 		ex2 = HWCL_NewExplosion (HWM_TEMPMETR);
 		if (!ex2)
 			return;
 		VectorCopy (ex->origin, ex2->origin);
-		ex2->origin[0] += (rand() % 160) - 80;
-		ex2->origin[1] += (rand() % 160) - 80;
-		ex2->startTime = cl.time;
-		ex2->endTime = ex2->startTime + 2.0;
+		for (int i = 0; i < 6; ++i)
+			rolls[i] = rand();
+		HWCL_LaunchMeteor (ex2, cl.time, rolls);
 		ex2->frameFunc = HWCL_MeteorBlastThink;
 		ex2->exflags = HWEX_ROTATE;
-		ex2->avel[0] = 800;
-		ex2->avel[1] = 800;
-		ex2->avel[2] = 800;
-		ex2->velocity[0] = (rand() % 180) - 90;
-		ex2->velocity[1] = (rand() % 180) - 90;
-		ex2->velocity[2] = -1600 - (rand() % 200);
-		ex2->data = ex->data;	/* how far the thingy can travel max */
-		ex2->scale = 200 + (rand() % 120);
-
-		chance -= 1.0;
+		ex2->data = ex->data;
 	}
 }
 

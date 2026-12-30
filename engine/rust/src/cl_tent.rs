@@ -149,6 +149,56 @@ extern "C" fn emit_purify_ring(dt: f64, roll: i32) -> i32 {
     (roll as f64 / 100.0 < rate * dt) as i32
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MeteorBudget"]
+extern "C" fn meteor_budget(dt: f64, last_roll: &mut i32) -> i32 {
+    let rate = if dt <= 0.05 { 16.0 } else { 8.0 };
+    let chance = (dt / 0.4 * rate) as f32;
+    let whole = chance as i32;
+    let fraction = chance - whole as f32;
+    // The original rejects only rolls strictly above the float threshold.
+    *last_roll = if fraction > 0.0 { (fraction * 100.0) as i32 } else { -1 };
+    whole + (fraction > 0.0) as i32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LaunchMeteor"]
+extern "C" fn launch_meteor(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 6]) {
+    for i in 0..2 {
+        ex.origin[i] += (rolls[i] % 160 - 80) as f32;
+        ex.velocity[i] = (rolls[i + 2] % 180 - 90) as f32;
+    }
+    ex.start = now;
+    ex.end = now + 2.0;
+    ex.angular_velocity = [800.0; 3];
+    ex.velocity[2] = (-1600 - rolls[4] % 200) as f32;
+    ex.scale = 200 + rolls[5] % 120;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MeteorImpact"]
+extern "C" fn meteor_impact(distance: &mut f32, dt: f64) -> i32 {
+    *distance = (*distance as f64 - 1600.0 * dt) as f32;
+    if dt <= 0.05 { 12 } else { 5 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MeteorBurst"]
+extern "C" fn meteor_burst(
+    ex: &mut ExplosionMotion, centre: &Vec3, now: f64, frames: i32,
+    light: i32, scale: i32, delay: i32,
+) {
+    for i in 0..3 {
+        ex.velocity[i] = (ex.origin[i] - centre[i]) * 12.0;
+    }
+    ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+    ex.light = 160 + light;
+    ex.skin = 0;
+    ex.scale = 80 + scale;
+    ex.start = now + delay as f64 / 200.0;
+    ex.end = ex.start + frames as f64 * 0.03;
+}
+
 // Only the tick we land on can emit. Do not replay skipped tenths.
 #[cfg(feature = "cl_hw_serverdata")]
 fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
