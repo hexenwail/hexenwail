@@ -100,8 +100,13 @@ for target in listen h2ded hwsv; do
             engine/h2shared/pr_edict.c > "$work/strings.inc"
         sed -n '/^static void PF_csqc_ftos (/,/^}/p; /^static void PF_csqc_print (/,/^}/p
             /^static void PF_Fixme (/,/^}/p' engine/rust/pr_client/tests/builtins_original.c > "$work/builtins.inc"
+        # Exercise the real checked modal callback and its private landing pad
+        # without linking the rest of the renderer or listen-host entry points.
+        sed -n '/^enum host_failure /,/^void Host_Propagate (/ { /^void Host_Propagate (/!p; }
+            /^#define HOST_CALLBACK(/,/^} while (0)/p
+            /^int Host_TryModalMessage (/,/^}/p' engine/hexen2/host_vm.inc > "$work/modal.inc"
         cargo build --quiet --offline --release --manifest-path engine/rust/Cargo.toml \
-            --target-dir "$work/shutdown" --features sv_main_init,net_loop_h2,pr_client
+            --target-dir "$work/shutdown" --features sv_main_init,net_loop_h2,pr_client,strlcpy
         cc "${cflags[@]}" "$src/recovery.c" common/qsnprint.c "$work/recovery.o" \
             "$work/shutdown/release/libengine_rs.a" -lm -o "$work/recovery"
         "$work/recovery"

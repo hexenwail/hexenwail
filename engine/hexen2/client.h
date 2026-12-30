@@ -639,6 +639,7 @@ void CL_SetupIntermission (int n);
 // cl_parse_h2.rs
 //
 void CL_ParseServerMessage (void);
+void CL_MessageReceived (double arrival);
 void CL_PlayMapMusic (void);
 
 extern	int		cl_protocol;	/* protocol version used by the server */
@@ -667,7 +668,9 @@ void CL_ParseEffect (void);
 void CL_ParseHWEffect (int type);
 qboolean CL_EndHWEffect (void);
 int HWCL_TranslateEffectType (int wire_type);
-void CL_UpdateHWEffect (int idx, int wire_type);
+int CL_HWFixedEffectEnd (int wire_type, int cursor, int packet_size);
+void CL_SkipHWVolley (int sheep);
+int CL_UpdateHWEffect (void); /* ignored wire ID or -1; check msg_badread */
 qboolean CL_TurnHWEffect (void);
 void CL_MultiHWEffect (void);
 void CL_UpdateEffects (void);

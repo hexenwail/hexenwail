@@ -26,220 +26,24 @@
  * functions and diffs them against what this file reads.
  */
 
-/* quakedef.h already includes Hexen II's effects.h.  HexenWorld uses the
- * same names for a different numeric table, so keep the values local to this
- * protocol reader instead of letting the two headers collide. */
-#undef CE_ACID_MUZZFL
-#define CE_ACID_MUZZFL 58
-#undef CE_FLAMESTREAM
-#define CE_FLAMESTREAM 74
-#undef CE_BLDRN_EXPL
-#define CE_BLDRN_EXPL 57
-#undef CE_ACID_HIT
-#define CE_ACID_HIT 59
-#undef CE_FIREWALL_SMALL
-#define CE_FIREWALL_SMALL 60
-#undef CE_FIREWALL_MEDIUM
-#define CE_FIREWALL_MEDIUM 61
-#undef CE_FIREWALL_LARGE
-#define CE_FIREWALL_LARGE 62
-#undef CE_LBALL_EXPL
-#define CE_LBALL_EXPL 63
-#undef CE_ACID_SPLAT
-#define CE_ACID_SPLAT 64
-#undef CE_ACID_EXPL
-#define CE_ACID_EXPL 65
-#undef CE_FBOOM
-#define CE_FBOOM 66
-#undef CE_BOMB
-#define CE_BOMB 67
-#undef CE_BRN_BOUNCE
-#define CE_BRN_BOUNCE 68
-#undef CE_LSHOCK
-#define CE_LSHOCK 69
-#undef CE_FLAMEWALL
-#define CE_FLAMEWALL 70
-#undef CE_FLAMEWALL2
-#define CE_FLAMEWALL2 71
-#undef CE_ONFIRE
-#define CE_ONFIRE 73
-#undef CE_FLOOR_EXPLOSION3
-#define CE_FLOOR_EXPLOSION3 72
-#define CE_RIPPLE 56
-#define CE_SM_EXPLOSION2 50
-#define CE_HWMISSILESTAR 42
-#define CE_HWEIDOLONSTAR 43
+/* HW wire IDs for volleys and multieffects. */
 #define CE_HWSHEEPINATOR 44
-#define CE_TRIPMINE 45
-#define CE_HWBONEBALL 46
-#define CE_HWRAVENSTAFF 47
-#define CE_TRIPMINESTILL 48
-#define CE_SCARABCHAIN 49
-#define CE_HWSPLITFLASH 51
 #define CE_HWXBOWSHOOT 52
 #define CE_HWRAVENPOWER 53
-#define CE_HWDRILLA 54
-#define CE_DEATHBUBBLES 55
 
-static void HWCL_SkipXbowBolts (int turned)
+static qboolean HWCL_ParseEffectPayload (int wire, int packet_size)
 {
-	int i;
-
-	for (i = 0; i < 5; i++)
+	if (wire == CE_HWSHEEPINATOR || wire == CE_HWXBOWSHOOT)
+		CL_SkipHWVolley (wire == CE_HWSHEEPINATOR);
+	else
 	{
-		if (turned & (1 << i))
-		{
-			HWCL_SkipCoords (3);
-			HWCL_SkipAngles (2);
-		}
-	}
-}
-
-static qboolean HWCL_ParseEffectPayload (int type)
-{
-	switch (type)
-	{
-	case CE_RAIN:
-		HWCL_SkipCoords (12);
-		MSG_ReadShort ();
-		MSG_ReadShort ();
-		MSG_ReadFloat ();
-		break;
-	case CE_FOUNTAIN:
-		HWCL_SkipCoords (3);
-		HWCL_SkipAngles (3);
-		HWCL_SkipCoords (3);
-		MSG_ReadShort ();
-		MSG_ReadByte ();
-		break;
-	case CE_QUAKE:
-		HWCL_SkipCoords (3);
-		MSG_ReadFloat ();
-		break;
-	case CE_WHITE_SMOKE:
-	case CE_GREEN_SMOKE:
-	case CE_GREY_SMOKE:
-	case CE_RED_SMOKE:
-	case CE_SLOW_WHITE_SMOKE:
-	case CE_TELESMK1:
-	case CE_TELESMK2:
-	case CE_GHOST:
-	case CE_REDCLOUD:
-	case CE_FLAMESTREAM:
-	case CE_ACID_MUZZFL:
-	case CE_FLAMEWALL:
-	case CE_FLAMEWALL2:
-	case CE_ONFIRE:
-	case CE_RIPPLE:
-		HWCL_SkipCoords (3);
-		HWCL_SkipFloats (4);
-		break;
-	case CE_SM_WHITE_FLASH:
-	case CE_YELLOWRED_FLASH:
-	case CE_BLUESPARK:
-	case CE_YELLOWSPARK:
-	case CE_SM_CIRCLE_EXP:
-	case CE_BG_CIRCLE_EXP:
-	case CE_SM_EXPLOSION:
-	case CE_SM_EXPLOSION2:
-	case CE_LG_EXPLOSION:
-	case CE_FLOOR_EXPLOSION:
-	case CE_BLUE_EXPLOSION:
-	case CE_REDSPARK:
-	case CE_GREENSPARK:
-	case CE_ICEHIT:
-	case CE_MEDUSA_HIT:
-	case CE_MEZZO_REFLECT:
-	case CE_FLOOR_EXPLOSION2:
-	case CE_XBOW_EXPLOSION:
-	case CE_NEW_EXPLOSION:
-	case CE_MAGIC_MISSILE_EXPLOSION:
-	case CE_BONE_EXPLOSION:
-	case CE_BLDRN_EXPL:
-	case CE_ACID_HIT:
-	case CE_ACID_SPLAT:
-	case CE_ACID_EXPL:
-	case CE_LBALL_EXPL:
-	case CE_FIREWALL_SMALL:
-	case CE_FIREWALL_MEDIUM:
-	case CE_FIREWALL_LARGE:
-	case CE_FBOOM:
-	case CE_BOMB:
-	case CE_BRN_BOUNCE:
-	case CE_LSHOCK:
-	case CE_FLOOR_EXPLOSION3:
-		HWCL_SkipCoords (3);
-		break;
-	case CE_WHITE_FLASH:
-	case CE_BLUE_FLASH:
-	case CE_SM_BLUE_FLASH:
-	case CE_HWSPLITFLASH:
-	case CE_RED_FLASH:
-	case CE_RIDER_DEATH:
-	case CE_TELEPORTERPUFFS:
-		HWCL_SkipCoords (3);
-		break;
-	case CE_TELEPORTERBODY:
-		HWCL_SkipCoords (3);
-		HWCL_SkipFloats (4);
-		break;
-	case CE_BONESHRAPNEL:
-	case CE_HWBONEBALL:
-		HWCL_SkipCoords (3);
-		HWCL_SkipFloats (9);
-		break;
-	case CE_BONESHARD:
-	case CE_HWRAVENSTAFF:
-	case CE_HWMISSILESTAR:
-	case CE_HWEIDOLONSTAR:
-	case CE_HWRAVENPOWER:
-		HWCL_SkipCoords (3);
-		HWCL_SkipFloats (3);
-		break;
-	case CE_HWDRILLA:
-		HWCL_SkipCoords (3);
-		HWCL_SkipAngles (2);
-		MSG_ReadShort ();
-		break;
-	case CE_DEATHBUBBLES:
-		MSG_ReadShort ();
-		MSG_ReadByte ();
-		MSG_ReadByte ();
-		MSG_ReadByte ();
-		MSG_ReadByte ();
-		break;
-	case CE_SCARABCHAIN:
-		HWCL_SkipCoords (3);
-		MSG_ReadShort ();
-		MSG_ReadByte ();
-		break;
-	case CE_TRIPMINESTILL:
-	case CE_TRIPMINE:
-		HWCL_SkipCoords (3);
-		HWCL_SkipFloats (3);
-		break;
-	case CE_HWSHEEPINATOR:
-		HWCL_SkipCoords (3);
-		HWCL_SkipAngles (2);
-		{
-			int turned = MSG_ReadByte ();
-			MSG_ReadByte ();
-			HWCL_SkipXbowBolts (turned);
-		}
-		break;
-	case CE_HWXBOWSHOOT:
-		HWCL_SkipCoords (3);
-		HWCL_SkipAngles (2);
-		MSG_ReadByte ();
-		MSG_ReadByte ();
-		{
-			int turned = MSG_ReadByte ();
-			MSG_ReadByte ();
-			HWCL_SkipXbowBolts (turned);
-		}
-		break;
-	default:
-		return false;
+		int end = CL_HWFixedEffectEnd (wire, msg_readcount, packet_size);
+		if (end < 0)
+			return false;	/* unknown layout */
+		if (end == 0)
+			msg_badread = true;
+		else
+			msg_readcount = end;
 	}
 	return !msg_badread;
 }
@@ -254,7 +58,7 @@ static qboolean HWCL_EffectReportOnce (byte *seen, int type)
 	return true;
 }
 
-static qboolean HWCL_ParseStartEffect (void)
+static qboolean HWCL_ParseStartEffect (int packet_size)
 {
 	static byte reported[256];
 	int start = msg_readcount;
@@ -268,7 +72,7 @@ static qboolean HWCL_ParseStartEffect (void)
 	 * length follows from the wire type alone, so an effect this client has
 	 * no renderer for still leaves the read cursor where the server stopped
 	 * writing, and the rest of the datagram survives (GitHub #213). */
-	if (!HWCL_ParseEffectPayload (wire_type))
+	if (!HWCL_ParseEffectPayload (wire_type, packet_size))
 	{
 		if (!msg_badread && HWCL_EffectReportOnce (reported, wire_type))
 			Con_Printf ("HexenWorld: no payload layout for start_effect type %d, "
@@ -293,30 +97,12 @@ static qboolean HWCL_ParseStartEffect (void)
 	return true;
 }
 
-static qboolean HWCL_ParseUpdateEffect (void)
+static void HWCL_ReportIgnoredUpdate (int wire_type)
 {
 	static byte reported[256];
-	int idx = MSG_ReadByte ();
-	int wire_type = MSG_ReadByte ();
-
-	switch (wire_type)
-	{
-	case CE_SCARABCHAIN:
-	case CE_HWSHEEPINATOR:
-	case CE_HWXBOWSHOOT:
-	case CE_HWDRILLA:
-		CL_UpdateHWEffect (idx, wire_type);
-		return !msg_badread;
-	default:
-		/* PF_updateeffect (engine/h2shared/pr_cmds.c) has no default arm:
-		 * every other type writes the index and the type
-		 * byte and no payload at all.  So there is nothing left to consume
-		 * and the datagram can carry on being read. */
-		if (HWCL_EffectReportOnce (reported, wire_type))
-			Con_DPrintf ("HexenWorld: update_effect type %d carries no payload, ignored\n",
-					wire_type);
-		return !msg_badread;
-	}
+	if (HWCL_EffectReportOnce (reported, wire_type))
+		Con_DPrintf ("HexenWorld: update_effect type %d carries no payload, ignored\n",
+				wire_type);
 }
 
 static qboolean HWCL_ReadMultiEffectType (void)

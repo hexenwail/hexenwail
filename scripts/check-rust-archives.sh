@@ -179,8 +179,10 @@ for target in hexenwail h2ded hwsv; do
                        V_Init cshift_empty V_UpdateColorShifts V_SetContentsColor V_UpdatePalette V_CalcBlend \
                        V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
                        MSG_WriteStringCmd \
+                       CL_MessageReceived \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
-                       HWCL_HandshakeStep HWCL_BuildConnect HWCL_CleanInfoValue HWCL_ReadReply \
+                       HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_ForwardCommand HWCL_ReadReply \
+                       HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_ProjectPlayer HWCL_MuzzleLight \
                        HWCL_Camera HWCL_ReadPlayer HWCL_PublishPlayerView HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
@@ -256,7 +258,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" NET_Shutdown "$h2"
         for sym in SetNetTime NET_InitSocketPool NET_NewQSocket NET_FreeQSocket \
                    NET_QSocketGetTime NET_QSocketGetAddressString NET_Poll SchedulePollProcedure \
-                   NET_CheckNewConnections NET_Close NET_GetMessage NET_SendMessage \
+                   NET_CheckNewConnections NET_Close NET_MessageTimedOut NET_GetMessage NET_SendMessage \
                    NET_MaxUnreliableMessage NET_IsLocalConnection NET_SendUnreliableMessage \
                    NET_CanSendMessage NET_SendToAll; do
             check_count "$file" "$sym" "$h2"

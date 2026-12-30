@@ -26,9 +26,19 @@ extern "C" {
     fn HWCL_UpdateTempEntities();
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+mod routing {
+    #![forbid(unsafe_code)]
+
+    // A demo has no qsocket, but still needs the complete parse loop.
+    pub(super) fn drain_hexen(has_socket: bool, playback: i32) -> bool {
+        has_socket || playback != 0
+    }
+}
+
 /// # Safety
-/// Run on the host thread with initialized client, network and render state.
-/// Hold no references to that state: callbacks may disconnect or reload it.
+/// Run once per frame on the host thread with initialized client, network,
+/// renderer and recovery state. No client borrows may survive callbacks.
 pub(crate) unsafe fn frame() -> DemoResult<()> {
     // SAFETY: particles run even while disconnected; check state afterwards.
     unsafe { invoke(R_UpdateParticles)? };
@@ -59,9 +69,9 @@ pub(crate) unsafe fn frame() -> DemoResult<()> {
             // SAFETY: the checked state update completed for this HW frame.
             return Ok(unsafe { present(true)? });
         }
-        // A demo has no qsocket, but still needs the complete parse loop.
         // SAFETY: re-read this thread's client after the frame callback.
-        if unsafe { cls.netcon.is_null() && cls.demoplayback == 0 } { return Ok(()); }
+        let (has_socket, playback) = unsafe { (!cls.netcon.is_null(), cls.demoplayback) };
+        if !routing::drain_hexen(has_socket, playback) { return Ok(()); }
     }
     // SAFETY: H2 has a live socket or demo; no borrows cross parsing.
     let result = unsafe { drain()? };
