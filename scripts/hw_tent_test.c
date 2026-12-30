@@ -356,6 +356,7 @@ int Host_TryPrecacheSound (const char *name, sfx_t **out)
 	return 0;
 }
 static int cancel_sound, host_status, sound_channel;
+static sfx_t *cancel_sample;
 static void Host_Propagate (int status) { host_status = status; }
 int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 {
@@ -363,7 +364,7 @@ int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 	impact.sample = sfx ? sfx->name : NULL;
 	impact.channel = e;
 	sound_channel = ch;
-	return cancel_sound;
+	return cancel_sample && sfx == cancel_sample ? 3 : cancel_sound;
 }
 
 static dlight_t test_dlight;
@@ -1480,6 +1481,27 @@ static void test_effects (void)
 	run_exact (HWTE_PURIFY1_EFFECT, "negative one is a valid signed distance");
 	expect (live_explosions () == 1 && hwcl_explosions[0].origin[0] == 9,
 			"Purify accepts signed -1", HWTE_PURIFY1_EFFECT);
+
+	for (int stage = 0; stage < 3; ++stage)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "Purify sound bank", stage);
+		host_status = chunk_trail = mod_calls = 0;
+		cancel_sample = stage == 2 ? NULL : hwcl_tent_sfx[stage ? HWS_PURIFY1_HIT : HWS_PURIFY1_FIRE];
+		cancel_model = stage == 2 ? 3 : 0;
+		begin (HWTE_PURIFY1_EFFECT);
+		put_coord3 (1, 2, 3);
+		put_byte (0);
+		put_byte (0);
+		put_short (-80);
+		run_exact (HWTE_PURIFY1_EFFECT, "cancel Purify impact");
+		cancel_sample = NULL;
+		cancel_model = 0;
+		expect (chunk_trail == rt_purify && trail_start[0] == 1 && host_status == 3 &&
+				impact.sample == hwcl_tent_sfx[stage ? HWS_PURIFY1_HIT : HWS_PURIFY1_FIRE]->name &&
+				!mod_calls && !live_explosions (),
+				"Purify stops at cancelled fire, hit or flash", stage);
+	}
 
 	for (r = 0; r < 2; ++r)
 	{
@@ -3178,7 +3200,16 @@ static void test_effects (void)
 		HWCL_TEntDirection (yaw, pitch, distance, expected);
 		VectorAdd (expected, origin, expected);
 		if (r < 2)
-			HWCL_PurifyEndpoint (origin, 217, 43, distance, actual, HWCL_TEntDirection);
+		{
+			reset_world ();
+			begin (HWTE_PURIFY1_EFFECT);
+			put_coord3 (4095, -3900, 2550);
+			put_byte (217);
+			put_byte (43);
+			put_short (distance);
+			run_exact (HWTE_PURIFY1_EFFECT, "Purify signed distance limit");
+			VectorCopy (hwcl_explosions[0].origin, actual);
+		}
 		else
 		{
 			VectorSubtract (expected, origin, expected);
