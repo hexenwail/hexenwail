@@ -136,11 +136,8 @@ static int HWCL_ReadTEntPoint (vec3_t point)
 	return !msg_badread;
 }
 
-typedef int (*hwcl_segment_fn)(int, int, const vec3_t, const vec3_t, vec3_t);
 _Static_assert (HWTE_SUNSTAFF_CHEAP == 45 && HWTE_CHAINLIGHTNING == 81,
 		"cl_tent.rs variable beams");
-extern void HWCL_ReadBeam (int type, int ent, int (*read_byte)(void), int (*read_point)(vec3_t),
-		hwcl_segment_fn sun, hwcl_segment_fn chain);
 
 /* An effect that read more or fewer bytes than hwte_fixed_size[] says.  A
  * bug in this file if it is ever non-zero; hw_tent_test.c asserts it. */
@@ -197,8 +194,9 @@ static qboolean HWCL_ParseTempEntity (void)
 	case HWTE_CHAINLIGHTNING:
 		ent = MSG_ReadShort ();
 		if (!msg_badread)
-			HWCL_ReadBeam (type, ent, MSG_ReadByte, HWCL_ReadTEntPoint,
-					cl.worldmodel ? HWCL_SunSegment : NULL, cl.worldmodel ? HWCL_ChainSegment : NULL);
+			Host_Propagate (HWCL_TryReadBeam (type, ent, MSG_ReadByte, HWCL_ReadTEntPoint,
+					cl.worldmodel && ent >= 0 && ent < HWCL_MAX_ENTITIES ? HWCL_TryEffectModel : NULL,
+					HWCL_TEntEntityOrigin, rand, HWCL_SubmitBeam, HWCL_EmitSpellLayer));
 		return true;
 
 	default:

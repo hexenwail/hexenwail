@@ -366,7 +366,7 @@ static void HWCL_TEntMuzzle (int type, hwcl_explosion_t *ex)
 
 /* FindState, range-checked.  Entity 0 is the world, which is never in a
  * packet, so the original never found it either. */
-static qboolean HWCL_TEntEntityOrigin (int ent, vec3_t origin)
+static int HWCL_TEntEntityOrigin (int ent, vec3_t origin)
 {
 	if (ent < 1 || ent >= HWCL_MAX_ENTITIES)
 		return false;
@@ -1551,21 +1551,11 @@ static void HWCL_TEntEffect (int type)
 	}
 }
 
-static int HWCL_SunSegment (int ent, int tag, const vec3_t source, const vec3_t dest, vec3_t org)
-{
-	if (!tag && !HWCL_TEntEntityOrigin (ent, org))
-		return 0;
-	return HWCL_TEntStream (HWBEAM_SUN, ent, tag, source, dest, org);
-}
-
-static int HWCL_ChainSegment (int ent, int tag, const vec3_t source, const vec3_t dest, vec3_t org)
-{
-	(void)org;
-	if (!HWCL_TEntStream (HWBEAM_CHAIN, ent, tag, source, dest, NULL))
-		return 0;
-	HWCL_SpellLayers (HWTE_CHAINLIGHTNING, dest);
-	return 1;
-}
+_Static_assert (HWBEAM_SUN == 0 && HWBEAM_CHAIN == 5, "cl_tent.rs variable beam profiles");
+extern int HWCL_TryReadBeam (int type, int ent, int (*read_byte)(void), int (*read_point)(vec3_t),
+		int (*resolve)(int, qmodel_t **), int (*origin)(int, vec3_t), int (*draw)(void),
+		int (*submit)(hwcl_beam_t *, int, int, const vec3_t, const vec3_t, const vec3_t),
+		int (*emit)(int, int, const vec3_t));
 
 /* ------------------------------------------------------------------ */
 /* per frame                                                           */
