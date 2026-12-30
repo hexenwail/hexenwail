@@ -1141,9 +1141,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_PACKMISSILE:
 			HWCL_ParsePackedMissiles ();
 			break;
-		case HW_SVC_UPDATE_PIV:
-			hwcl_server_state.piv = MSG_ReadLong ();
-			break;
 		case HW_SVC_SOUNDLIST:
 			HWCL_ParsePrecacheList (false);
 			break;
