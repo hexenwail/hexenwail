@@ -132,9 +132,9 @@ observable behaviour, not the spelling or placement of source code.
 
 ### Optional Rust and C checks
 
-From the repository root, `nix develop .#fast-tools` adds pinned Linux x86-64
-releases of [Carnage](https://github.com/stefanpenner/carnage) and
-[FTLC](https://github.com/rysana-os/ftlc) to the Rust harness shell:
+Both `nix develop` and the smaller `nix develop .#fast-tools` shell include
+pinned Linux x86-64 releases of [Carnage](https://github.com/stefanpenner/carnage)
+and [FTLC](https://github.com/rysana-os/ftlc). From the repository root:
 
 ```sh
 carnage check -w utils/rust

@@ -2375,7 +2375,7 @@ EOF
           # drift from the package when a dependency is added to one and
           # forgotten in the other.  `nixos`, not `default`: the default is
           # the engine-plus-gamecode bundle.  GitHub #481.
-          inputsFrom = [ self.packages.${system}.nixos ];
+          inputsFrom = [ self.packages.${system}.nixos self.devShells.${system}.fast-tools ];
 
           buildInputs = with pkgs; [
             gcc
