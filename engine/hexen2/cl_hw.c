@@ -619,14 +619,6 @@ static void HWCL_SkipAngles (int count)
 		MSG_ReadAngle ();
 }
 
-static void HWCL_SkipFloats (int count)
-{
-	int i;
-
-	for (i = 0; i < count; i++)
-		MSG_ReadFloat ();
-}
-
 #include "cl_hw_projectiles.inc"
 
 /* The original HexenWorld client's FindState, for the temp entities that
@@ -1204,7 +1196,7 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TryStatic ());
 			break;
 		case HW_SVC_START_EFFECT:
-			if (!HWCL_ParseStartEffect ())
+			if (!HWCL_ParseStartEffect (hw_net_message.cursize))
 				return;
 			break;
 		case HW_SVC_END_EFFECT:

@@ -29,6 +29,27 @@ pub extern "C" fn HWCL_TranslateEffectType(wire: i32) -> i32 {
     }
 }
 
+// Fixed HW payloads have no protocol-dependent field widths. Preflight
+// needs only their end offset; replay decodes the fields once. Volleys
+// use the turned mask instead. Zero means truncated, -1 means unknown.
+#[no_mangle]
+pub extern "C" fn CL_HWFixedEffectEnd(wire: i32, cursor: i32, packet_size: i32) -> i32 {
+    let width = match wire {
+        1 => 32, // rain
+        2 | 40 | 42 | 43 | 45 | 47 | 48 | 53 => 18,
+        3 | 54 => 10, // quake, drill
+        4 | 20..=23 | 26 | 27 | 35 | 37 | 39 | 56 | 58 | 70 | 71 | 73 | 74 => 22,
+        5..=19 | 24 | 25 | 28..=34 | 36 | 38 | 50 | 51 | 55 | 57 | 59..=69 | 72 => 6,
+        41 | 46 => 42, // shrapnel, bone ball
+        49 => 9, // scarab chain
+        _ => return -1,
+    };
+    if cursor < 0 || packet_size < cursor || packet_size - cursor < width {
+        return 0;
+    }
+    cursor + width
+}
+
 #[cfg(feature = "engine_storage")]
 use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
 
