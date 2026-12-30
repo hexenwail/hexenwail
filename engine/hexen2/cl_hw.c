@@ -20,8 +20,7 @@ _Static_assert (HW_PARTICLE_TYPES == 29 && sizeof(ptype_t) == sizeof(int),
 extern int HWCL_TryPresentation (int service, const ptype_t *map);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
-extern void HWCL_ReadInventory (int *movetype, float *hasted, double now, double *teleport_until);
-extern int CL_TryInventoryChanged (int statusbar, int inventory);
+extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
 extern int CL_TryBeginSounds (int clear_slots);
 extern int CL_TryLoadSound (const char *name, int index, int total);
@@ -795,8 +794,7 @@ float HWCL_LerpPoint (void)
 
 static int HWCL_ParseInventoryUpdate (void)
 {
-	HWCL_ReadInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
-	return CL_TryInventoryChanged (true, true);
+	return HWCL_TryInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
 }
 
 static void HWCL_ParsePlayerInfo (void)

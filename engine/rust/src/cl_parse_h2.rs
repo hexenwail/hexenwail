@@ -1643,8 +1643,17 @@ unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
     None
 }
 
-#[export_name = "HWCL_ReadInventory"]
+#[export_name = "HWCL_TryInventory"]
 unsafe extern "C" fn hw_inventory(
+    movetype: *mut i32, hasted: *mut f32, now: f64, teleport_until: *mut f64,
+) -> i32 {
+    // End the prediction borrows before either protected callback. HW
+    // refreshes both displays even for an empty delta; H2 uses field masks.
+    read_hw_inventory(&mut *movetype, &mut *hasted, now, &mut *teleport_until);
+    inventory_changed(true, true)
+}
+
+unsafe fn read_hw_inventory(
     movetype: &mut i32, hasted: &mut f32, now: f64, teleport_until: &mut f64,
 ) {
     let (sc1, sc2) = inventory_prefix();
@@ -2252,10 +2261,9 @@ macro_rules! invoke {
     ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
 }
 
-#[export_name = "CL_TryInventoryChanged"]
-unsafe extern "C" fn inventory_changed(statusbar: i32, inventory: i32) -> i32 {
-    if statusbar != 0 { invoke!(Sbar_Changed); }
-    if inventory != 0 { invoke!(SB_InvChanged); }
+unsafe fn inventory_changed(statusbar: bool, inventory: bool) -> i32 {
+    if statusbar { invoke!(Sbar_Changed); }
+    if inventory { invoke!(SB_InvChanged); }
     0
 }
 
@@ -2567,7 +2575,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Fog => invoke!(Fog_ParseServerMessage),
             DemoBarrier => invoke!(CL_DemoKeys_Clear),
             Progress => invoke!(D_ShowLoadingSize),
-            InventoryChanged => checked!(inventory_changed(packet.x, packet.y)),
+            InventoryChanged => checked!(inventory_changed(packet.x != 0, packet.y != 0)),
             SkipDemo => {
                 invoke!(CL_StopPlayback);
                 invoke!(CL_NextDemo);

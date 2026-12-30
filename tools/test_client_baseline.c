@@ -990,13 +990,15 @@ static int hud_order, cancel_hud;
 void Sbar_Changed (void)
 {
 	hud_order = 1;
-	if (cancel_hud)
+	if (cancel_hud == 1)
 		Host_EndGame ("HUD refresh cancelled");
 }
 
 void SB_InvChanged (void)
 {
 	hud_order = hud_order * 10 + 2;
+	if (cancel_hud == 2)
+		Host_EndGame ("Inventory refresh cancelled");
 }
 
 static void hw_inventory (void)
@@ -1082,6 +1084,19 @@ static void hw_inventory (void)
 	assert (HWCL_ParseInventoryUpdate () == 3);
 	cancel_hud = 0;
 	assert (hud_order == 1 && !msg_badread && MSG_ReadByte () == svc_nop);
+
+	/* The second callback can fail after prediction has been updated. */
+	buf[0] = 1;
+	buf[1] = 1 << 6;
+	buf[2] = svc_nop;
+	packet_begin (buf, 3);
+	hud_order = 0;
+	cancel_hud = 2;
+	assert (HWCL_ParseInventoryUpdate () == 3);
+	cancel_hud = 0;
+	assert (hud_order == 12 && hwcl_teleport_until == realtime + 2.0);
+	assert (!msg_badread && MSG_ReadByte () == svc_nop);
+	hwcl_teleport_until = 0;
 }
 
 static void lightstyles (void)
