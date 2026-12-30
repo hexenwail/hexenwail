@@ -1988,6 +1988,35 @@ static void test_muzzle_hooks (void)
 	size_t i, k;
 	int n;
 
+	/* Lightning alone carries signed speed and uses a shorter trail clock. */
+	static const struct { int type, speed, length, parts; } launches[] = {
+		{HWTE_LIGHTNINGBALL, -32768, 255, 1}, {HWTE_LIGHTNINGBALL, 32767, 0, 1},
+		{HWTE_AXE, 1100, 255, 2}, {HWTE_ICESHOT, 1200, 1, 2},
+		{HWTE_MEGAMETEOR, 1600, 1, 1}, {HWTE_ACID_BALL_FLY, 850, 255, 1}
+	};
+	for (i = 0; i < sizeof(launches) / sizeof(launches[0]); ++i)
+	{
+		int type = launches[i].type;
+		float length = launches[i].length * .01;
+		reset_world ();
+		muzzle_ncalls = 0;
+		begin (type);
+		put_coord3 (40, 50, 60);
+		put_byte (0);
+		put_byte (0);
+		if (type == HWTE_LIGHTNINGBALL)
+			put_short (launches[i].speed);
+		put_byte (launches[i].length);
+		run_exact (type, "flyer speed and length");
+		for (n = 0; n < launches[i].parts; ++n)
+		{
+			hwcl_explosion_t *ex = &hwcl_explosions[n];
+			expect (ex->model && ex->velocity[0] == launches[i].speed &&
+					ex->endTime == cl.time + length * (type == HWTE_LIGHTNINGBALL ? .2 : .3),
+					"each part uses packet speed and rounded duration", type);
+		}
+	}
+
 	for (i = 0; i < sizeof(flyers) / sizeof(flyers[0]); i++)
 	{
 		int type = flyers[i].type, ok = 1;

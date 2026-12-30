@@ -75,6 +75,34 @@ impl ChunkTrails {
     }
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct Flight {
+    angles: Vec3,
+    velocity: Vec3,
+    duration: f64,
+}
+
+// Compute once per packet, including for the two-model axe and ice shots.
+// Keep the float roundings before the degree conversion and duration scale.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_Flight"]
+extern "C" fn flight(
+    yaw: i32, pitch: i32, length: i32, speed: i32, seconds: f64,
+    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+) -> Flight {
+    let radians = |byte: i32| (byte as f64 * 6.28 / 256.0) as f32;
+    let degrees = |rad: f32| ((rad * 360.0) as f64 / 6.28) as f32;
+    let (yaw, pitch) = (radians(yaw), radians(pitch));
+    let mut velocity = [0.0; 3];
+    direction(yaw, pitch, speed as f32, &mut velocity);
+    Flight {
+        angles: [degrees(pitch), degrees(yaw), 0.0],
+        velocity,
+        duration: (length as f64 * 0.01) as f32 as f64 * seconds,
+    }
+}
+
 // Numeric prefix of hwcl_explosion_t. The model, callbacks and renderer
 // state stay in C and are not borrowed during the motion step.
 #[cfg(feature = "cl_hw_serverdata")]
