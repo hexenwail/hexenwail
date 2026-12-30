@@ -41,7 +41,17 @@ mod sv_main_hw {
 const MUSIC: bool = CLIENT;
 
 #[path = "../../src/byteorder.rs"] mod byteorder;
-#[path = "../../src/cmd.rs"] mod cmd;
+#[path = "../../src/cmd.rs"] mod cmd_impl;
+mod cmd {
+    pub(crate) use super::cmd_impl::*;
+
+    // The C oracle wraps this call to record its position in the game switch.
+    // Linker --wrap cannot intercept a call resolved inside the same Rust crate.
+    extern "C" {
+        #[link_name = "__wrap_Cmd_StartupScript"]
+        pub fn Cmd_StartupScript() -> *const core::ffi::c_char;
+    }
+}
 #[path = "../../src/crc.rs"] mod crc;
 #[path = "../../src/lookup_batch.rs"] mod lookup_batch;
 #[path = "../../src/cvar.rs"] mod cvar;

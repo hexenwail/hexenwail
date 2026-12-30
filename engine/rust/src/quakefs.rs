@@ -26,6 +26,7 @@
 // fs_base_nomp_searchpaths rather than fs_base_searchpaths (uhexen2-5vb6), and
 // the DEVELOPER-only diagnostics keep their text.
 
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use core::ffi::CStr;
@@ -522,77 +523,144 @@ pub static mut oem: CvarC = CvarC::new(c"oem", c"0", CVAR_ROM);
 pub static mut registered: CvarC = CvarC::new(c"registered", c"0", CVAR_ROM);
 
 //============================================================================
-// the four hashindex inlines, reproduced
+// Lookup policy. Only the adapter knows how to read a link, an archive's
+// variable-length directory or a name in the initialized prefix of a C field.
 //============================================================================
-// `Hash_First`, `Hash_Next`, `Hash_GenerateKeyString` and `Hash_GenerateKeyInt`
-// are `static inline` in engine/h2shared/hashindex.h (:47, :59, :70, :90): they
-// have no symbol, so no FFI can reach them and every C caller compiles its own
-// copy.  quakefs.c calls the first three nine times (445-449, 604-607, 820-823,
-// 1550-1580), so the faithful translation is another copy here rather than an
-// export from the hashindex port -- which is what that port's own header note
-// says, and why it does not export them either.
-//
-// The bodies are the header's, including the one detail that matters for
-// parity: `*string` is a C `char`, so a byte at or above 0x80 arrives
-// sign-extended, `q_tolower` leaves it negative, and the hash accumulator goes
-// negative with it.  Reading the byte as `c_char` and widening reproduces that.
 
-/// `q_isupper` from common/q_ctype.h:32 -- ASCII A-Z only.
-#[inline]
-fn q_isupper(c: c_int) -> bool {
-    c >= b'A' as c_int && c <= b'Z' as c_int
-}
+mod lookup {
+    #![forbid(unsafe_code)]
 
-/// `q_tolower` from common/q_ctype.h:89 -- `c | ('a' - 'A')` when upper, and
-/// the byte unchanged (including negative) otherwise.
-#[inline]
-fn q_tolower(c: c_int) -> c_int {
-    if q_isupper(c) {
-        c | (b'a' as c_int - b'A' as c_int)
-    } else {
-        c
+    use core::ffi::{c_char, c_int, c_uint};
+
+    /// Hash_GenerateKeyString (hashindex.h). Fold ASCII before widening via
+    /// the target's C char: on signed-char targets high bytes contribute a
+    /// negative term. The C accumulator has int width even on LP64.
+    pub(super) fn key(name: &[u8], mask: c_int, case_sensitive: bool) -> c_int {
+        let mut hash: c_int = 0;
+        for (i, &byte) in name.iter().enumerate() {
+            let c = if case_sensitive { byte } else { byte.to_ascii_lowercase() };
+            let weight = (i as c_int).wrapping_add(119);
+            hash = hash.wrapping_add((c as c_char as c_int).wrapping_mul(weight));
+        }
+        hash & mask
+    }
+
+    /// Head insertion gives later entries precedence. Only the first `count`
+    /// directory slots are initialized, even when the hash is much larger.
+    pub(super) fn member(
+        mut index: c_int,
+        links: &[c_int],
+        count: usize,
+        matches: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        for _ in 0..count {
+            let i = index as usize;
+            if i >= count {
+                break; // includes the -1 sentinel
+            }
+            if matches(i) {
+                return Some(i);
+            }
+            index = links[i];
+        }
+        None
+    }
+
+    pub(super) fn contains_dir<'a>(
+        dir: &[u8],
+        mut names: impl Iterator<Item = &'a [u8]>,
+    ) -> bool {
+        let len = dir.len();
+        names.any(|name| {
+            name.get(len) == Some(&b'/') && name[..len].eq_ignore_ascii_case(dir)
+        })
+    }
+
+    pub(super) enum Source<P, Z, D> {
+        Pak(P),
+        Zip(Z),
+        Directory(D),
+    }
+
+    pub(super) enum Scope {
+        All,
+        Archives,
+        PakId(c_uint),
+    }
+
+    /// Do not advance a live list before a probe, or after the first hit.
+    /// The ID-specific API searches PAKs only, not PK3s.
+    pub(super) fn search<P, Z, D, T>(
+        paths: impl Iterator<Item = (c_uint, Source<P, Z, D>)>,
+        scope: Scope,
+        mut probe: impl FnMut(c_uint, Source<P, Z, D>) -> Option<T>,
+    ) -> Option<T> {
+        for (id, source) in paths {
+            match (&scope, &source) {
+                (Scope::Archives, Source::Directory(_)) => continue,
+                (Scope::PakId(want), Source::Pak(_)) if id == *want => {}
+                (Scope::PakId(_), _) => continue,
+                _ => {}
+            }
+            if let Some(hit) = probe(id, source) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    pub(super) fn music_path(leaf: &[u8], rel: &mut [u8]) -> bool {
+        if leaf.len() + 7 >= rel.len() {
+            return false;
+        }
+        rel[..6].copy_from_slice(b"music/");
+        rel[6..6 + leaf.len()].copy_from_slice(leaf);
+        rel[6 + leaf.len()] = 0;
+        true
+    }
+
+    pub(super) fn parent(path: &mut [c_char]) {
+        let slash = path.iter().rposition(|&c| c == b'/' as c_char || c == b'\\' as c_char);
+        path[slash.unwrap_or(0)] = 0;
     }
 }
 
-/// `Hash_First` -- the first index in a hash entry's chain, or -1 if empty.
-#[inline]
-unsafe fn hash_first(hi: *mut HashIndexC, key: c_int) -> c_int {
-    *(*hi).hash.add((key & (*hi).hash_mask) as usize)
-}
-
-/// `Hash_Next` -- the next index in the chain, or -1 at the end of it.
-#[inline]
-unsafe fn hash_next(hi: *mut HashIndexC, index: c_int) -> c_int {
-    *(*hi).index_chain.add(index as usize)
-}
-
-/// `Hash_GenerateKeyString` -- the string hash, case-folded when the caller
-/// says so.  Every quakefs.c call passes `false`.
+/// # Safety
+/// `hi` points to a live hash index; `string` is a readable C string.
 #[inline]
 unsafe fn hash_generate_key_string(
     hi: *mut HashIndexC,
     string: *const c_char,
     case_sensitive: c_int,
 ) -> c_int {
-    let mut hash: c_int = 0;
-    let mut p = string;
-    let mut i: c_int = 0;
+    // SAFETY: both inputs are live and immutable for this calculation.
+    let (name, mask) = unsafe { (CStr::from_ptr(string), (*hi).hash_mask) };
+    lookup::key(name.to_bytes(), mask, case_sensitive != 0)
+}
 
-    if case_sensitive != 0 {
-        while *p != 0 {
-            hash += (*p as c_int) * (i + 119);
-            p = p.add(1);
-            i += 1;
-        }
-    } else {
-        while *p != 0 {
-            hash += q_tolower(*p as c_int) * (i + 119);
-            p = p.add(1);
-            i += 1;
-        }
-    }
-
-    hash & (*hi).hash_mask
+/// # Safety
+/// `hi` is a live Hash_Allocate table for `numfiles` initialized entries.
+/// `filename` and each `name_at(i)` for i in 0..numfiles are C strings;
+/// fetching a name must neither mutate nor invalidate the table or strings.
+unsafe fn archive_index(
+    hi: *mut HashIndexC,
+    filename: *const c_char,
+    numfiles: c_int,
+    name_at: impl Fn(usize) -> *const c_char,
+) -> Option<usize> {
+    // SAFETY: the loader allocates and initializes both arrays to hash_size,
+    // sets the mask to hash_size - 1 and never resizes a mounted table.
+    let (head, links) = unsafe {
+        let key = hash_generate_key_string(hi, filename, 0);
+        let links = core::slice::from_raw_parts((*hi).index_chain, (*hi).hash_size as usize);
+        (*(*hi).hash.add(key as usize), links)
+    };
+    lookup::member(head, links, numfiles as usize, |i| {
+        let name = name_at(i);
+        // SAFETY: member bounds i by numfiles. Both names are terminated;
+        // q_strcasecmp only reads them and cannot call back into the engine.
+        unsafe { q_strcasecmp(name, filename) == 0 }
+    })
 }
 
 //============================================================================
@@ -761,6 +829,7 @@ const PRINT_SYS: c_uint = 4 | 8 | (1 << 8);
 /// `LittleLong` from common/q_endian.h -- the identity on a little-endian
 /// host, `LongSwap` on a big-endian one, so it is a property of the bytes read
 /// rather than of the field holding them, exactly as wad.rs records.
+#[forbid(unsafe_code)]
 #[inline]
 fn little_long(v: c_int) -> c_int {
     #[cfg(target_endian = "little")]
@@ -790,16 +859,22 @@ const PRINT_DEVEL: c_uint = 2;
 static mut FS_BUFFERS: [[c_char; FS_BUFFERLEN]; FS_NUM_BUFFS] = [[0; FS_BUFFERLEN]; FS_NUM_BUFFS];
 static mut FS_BUFFER_IDX: c_int = 0;
 
+/// # Safety
+/// Only the filesystem thread may rotate the buffers. No references to the
+/// next slot may remain live when it is reused.
 unsafe fn get_fs_buffer() -> *mut c_char {
-    FS_BUFFER_IDX = (FS_BUFFER_IDX + 1) & (FS_NUM_BUFFS as c_int - 1);
-    // Raw arithmetic rather than indexing: indexing a `static mut` array forms
-    // a reference, which the crate avoids everywhere else for the same reason.
-    (&raw mut FS_BUFFERS)
-        .cast::<c_char>()
-        .add(FS_BUFFER_IDX as usize * FS_BUFFERLEN)
+    // SAFETY: serialized access to the ring counter.
+    let index = paths::next_buffer(unsafe { FS_BUFFER_IDX });
+    // SAFETY: the masked index is in the ring. Take only a raw pointer to
+    // this slot; callers can still be using paths in the other slots.
+    unsafe {
+        FS_BUFFER_IDX = index;
+        (&raw mut FS_BUFFERS).cast::<[c_char; FS_BUFFERLEN]>().add(index as usize).cast()
+    }
 }
 
 /// `IS_DIR_SEPARATOR` from common/filenames.h -- '\\' counts only on Windows.
+#[forbid(unsafe_code)]
 #[inline]
 fn is_dir_separator(c: c_char) -> bool {
     #[cfg(windows)]
@@ -813,6 +888,7 @@ fn is_dir_separator(c: c_char) -> bool {
 }
 
 /// `DIR_SEPARATOR_CHAR` from common/filenames.h.
+#[forbid(unsafe_code)]
 #[inline]
 const fn dir_separator_char() -> c_char {
     #[cfg(windows)]
@@ -825,87 +901,124 @@ const fn dir_separator_char() -> c_char {
     }
 }
 
-/// `init_MakePath` -- write the base directory into `buf`, append a separator
-/// if it does not end in one, and report how many bytes that took.  Returns -1
-/// when the base does not fit, which is what turns into `*error = 1`.
-unsafe fn init_MakePath(base: c_int, buf: *mut c_char, siz: usize) -> c_int {
-    let mut len: c_int = match base {
-        MAKEPATH_USERDIR => q_strlcpy(buf, (&raw const FS_USERDIR).cast::<c_char>(), siz) as c_int,
-        MAKEPATH_GAMEDIR => q_strlcpy(buf, (&raw const FS_GAMEDIR).cast::<c_char>(), siz) as c_int,
-        MAKEPATH_USERBASE => q_strlcpy(
-            buf,
-            (*host_parms).userdir,
-            siz,
-        ) as c_int,
-        MAKEPATH_BASEDIR => q_strlcpy(buf, fs_basedir_ptr(), siz) as c_int,
-        _ => {
-            Sys_Error(c"%s: Bad FS_BASE".as_ptr(), c"init_MakePath".as_ptr());
-        }
-    };
+mod paths {
+    #![forbid(unsafe_code)]
 
-    if len >= siz as c_int - 1 {
-        return -1;
+    use super::{c_int, dir_separator_char, FS_NUM_BUFFS, MAKEPATH_GAMEDIR, MAKEPATH_USERDIR};
+    use core::mem::MaybeUninit;
+
+    pub(super) fn next_buffer(index: c_int) -> c_int {
+        (index + 1) & (FS_NUM_BUFFS as c_int - 1)
     }
-    if len != 0 && !is_dir_separator(*buf.add(len as usize)) {
-        *buf.add(len as usize) = dir_separator_char();
-        len += 1;
+
+    /// Mirror strlcpy/strlcat, including the truncated prefix on failure.
+    /// The caller may supply fresh, uninitialized C storage.
+    pub(super) fn make(base: &[u8], path: &[u8], buf: &mut [MaybeUninit<u8>]) -> bool {
+        let Some(capacity) = buf.len().checked_sub(1) else {
+            return false;
+        };
+        let mut len = base.len().min(capacity);
+        for (dst, &byte) in buf[..len].iter_mut().zip(base) {
+            dst.write(byte);
+        }
+        if len == capacity {
+            buf[len].write(0);
+            return false;
+        }
+        // C tests buf[len] (the terminator), not buf[len-1]. Even a base
+        // already ending in a separator gets another one.
+        if !base.is_empty() {
+            buf[len].write(dir_separator_char() as u8);
+            len += 1;
+        }
+        let copied = path.len().min(capacity - len);
+        for (dst, &byte) in buf[len..len + copied].iter_mut().zip(path) {
+            dst.write(byte);
+        }
+        buf[len + copied].write(0);
+        copied == path.len()
     }
-    *buf.add(len as usize) = 0;
-    len
+
+    pub(super) fn in_gamedir(probe: impl FnMut(c_int) -> bool) -> bool {
+        [MAKEPATH_USERDIR, MAKEPATH_GAMEDIR].into_iter().any(probe)
+    }
 }
 
-/// `do_MakePath` -- the base, then the path, then the truncation flag.
+/// # Safety
+/// The selected engine directory and `path` must be live C strings.
+/// `buf` must be exclusively writable for `siz` bytes and disjoint from
+/// those strings; `error`, if non-null, must be a separate writable int.
+/// Calls are serialized with engine directory changes.
 unsafe fn do_MakePath(
     base: c_int,
     error: *mut c_int,
     buf: *mut c_char,
     siz: usize,
     path: *const c_char,
-) -> *mut c_char {
-    let mut len = init_MakePath(base, buf, siz);
+) {
+    let root = match base {
+        MAKEPATH_USERDIR => (&raw const FS_USERDIR).cast::<c_char>(),
+        MAKEPATH_GAMEDIR => (&raw const FS_GAMEDIR).cast::<c_char>(),
+        // SAFETY: Sys_Init installed the host parameters and both roots.
+        MAKEPATH_USERBASE => unsafe { (*host_parms).userdir },
+        // SAFETY: directory changes are excluded during this operation.
+        MAKEPATH_BASEDIR => unsafe { fs_basedir_ptr() },
+        // SAFETY: the literal argument matches the diagnostic's %s.
+        _ => unsafe { Sys_Error(c"%s: Bad FS_BASE".as_ptr(), c"init_MakePath".as_ptr()) },
+    };
 
-    if len < 0 {
-        if !error.is_null() {
-            *error = 1;
-        }
-        CON_Printf(
-            PRINT_DEVEL,
-            c"%s: overflow (string truncated)\n".as_ptr(),
-            c"do_MakePath".as_ptr(),
-        );
-        return buf;
-    }
-
-    len = q_strlcat(buf, path, siz) as c_int;
-    if len < siz as c_int {
-        if !error.is_null() {
-            *error = 0;
-        }
+    let fits = if siz == 0 {
+        false
     } else {
-        if !error.is_null() {
-            *error = 1;
-        }
-        CON_Printf(
-            PRINT_DEVEL,
-            c"%s: overflow (string truncated)\n".as_ptr(),
-            c"do_MakePath".as_ptr(),
-        );
+        // SAFETY: the two terminated inputs do not overlap the caller's
+        // writable range. No borrow survives the call to the pure builder.
+        let (base, tail, dst) = unsafe {
+            (CStr::from_ptr(root), CStr::from_ptr(path), core::slice::from_raw_parts_mut(buf.cast(), siz))
+        };
+        paths::make(base.to_bytes(), tail.to_bytes(), dst)
+    };
+    if !error.is_null() {
+        // SAFETY: the caller provided a separate output int.
+        unsafe { *error = (!fits) as c_int };
     }
-
-    buf
+    if !fits {
+        // SAFETY: the literal argument matches the diagnostic's %s.
+        unsafe {
+            CON_Printf(
+                PRINT_DEVEL,
+                c"%s: overflow (string truncated)\n".as_ptr(),
+                c"do_MakePath".as_ptr(),
+            );
+        }
+    }
 }
 
 /// `FS_MakePath` -- into the next of the four rotating buffers.
+///
+/// # Safety
+/// Call on the filesystem thread with the selected base initialized, `path`
+/// a C string outside the next slot, and `error` null or separately writable.
+/// The returned string lasts only until the fourth subsequent rotation.
 #[no_mangle]
 pub unsafe extern "C" fn FS_MakePath(
     base: c_int,
     error: *mut c_int,
     path: *const c_char,
 ) -> *mut c_char {
-    do_MakePath(base, error, get_fs_buffer(), FS_BUFFERLEN, path)
+    // SAFETY: the caller permits reuse of the next ring slot.
+    let buf = unsafe { get_fs_buffer() };
+    // SAFETY: this slot has FS_BUFFERLEN bytes, distinct from both inputs.
+    unsafe { do_MakePath(base, error, buf, FS_BUFFERLEN, path) };
+    buf
 }
 
 /// `FS_MakePath_BUF` -- into the caller's buffer.
+///
+/// # Safety
+/// Call on the filesystem thread with the selected base initialized. `path`
+/// is a C string; `buf` is writable for `siz` bytes (may be null at zero),
+/// `error` is null or writable, and neither output overlaps another argument
+/// or the base directory.
 #[no_mangle]
 pub unsafe extern "C" fn FS_MakePath_BUF(
     base: c_int,
@@ -914,11 +1027,17 @@ pub unsafe extern "C" fn FS_MakePath_BUF(
     siz: usize,
     path: *const c_char,
 ) -> *mut c_char {
-    do_MakePath(base, error, buf, siz, path)
+    // SAFETY: the caller supplies the directory, string and output contracts.
+    unsafe { do_MakePath(base, error, buf, siz, path) };
+    buf
 }
 
 /// `FSERR_MakePath_BUF` -- `do_MakePath` but fatal on overflow, with the C's
 /// caller/line in the message.
+///
+/// # Safety
+/// Same directory and buffer requirements as FS_MakePath_BUF; `caller` must
+/// also remain a valid C string through any overflow diagnostic.
 unsafe fn fserr_make_path_buf(
     caller: *const c_char,
     linenum: c_int,
@@ -928,16 +1047,14 @@ unsafe fn fserr_make_path_buf(
     path: *const c_char,
 ) -> *mut c_char {
     let mut err: c_int = 0;
-    let p = do_MakePath(base, &mut err, buf, siz, path);
+    // SAFETY: err is a distinct local and the other arguments are forwarded.
+    unsafe { do_MakePath(base, &mut err, buf, siz, path) };
 
     if err != 0 {
-        Sys_Error(
-            c"%s: %d: string buffer overflow!".as_ptr(),
-            caller,
-            linenum,
-        );
+        // SAFETY: caller is terminated and linenum matches %d.
+        unsafe { Sys_Error(c"%s: %d: string buffer overflow!".as_ptr(), caller, linenum) };
     }
-    p
+    buf
 }
 
 #[cfg(feature = "strlcat")]
@@ -954,9 +1071,15 @@ extern "C" {
 
 /// The path builders read the C's own `static const char *fs_basedir` through
 /// this, so there is one place that knows how it is spelled.
+///
+/// # Safety
+/// The filesystem thread must serialize this read with base directory
+/// changes; use the returned pointer only while the directory is live.
 #[inline]
 unsafe fn fs_basedir_ptr() -> *const c_char {
-    FS_BASEDIR
+    let slot = &raw const FS_BASEDIR;
+    // SAFETY: the engine owns and serializes this pointer slot.
+    unsafe { slot.read() }
 }
 
 #[cfg(not(windows))]
@@ -972,6 +1095,7 @@ use crate::lookup_batch::FS_LookupBatchInvalidate;
 // Windows, OS/2 and Emscripten -- the web client gets one persistence root, so
 // a separate userdir would put config.cfg and the savegames nowhere.  The
 // cfg below is that same platform test, not merely a Windows one.
+#[forbid(unsafe_code)]
 #[inline]
 const fn do_userdirs() -> bool {
     !(cfg!(windows) || cfg!(target_family = "wasm"))
@@ -993,198 +1117,285 @@ extern "C" {
     static mut developer: CvarC;
 }
 
-/// `FS_OpenFile_Internal` -- the one search loop every open, existence check
-/// and handle open goes through.  `paks_only` skips the directory entries, so
-/// a loose file that permanently hides the pak copy can be stepped over.
+use lookup::{Scope, Source};
+type LookupSource = Source<*mut PackC, *mut ZipPackC, *const c_char>;
+
+/// # Safety
+/// `head` is null or the start of the engine's live search list. Probes
+/// must leave the current node and remaining list live if they miss.
+unsafe fn search_paths<T>(
+    head: *mut SearchPathC,
+    scope: Scope,
+    probe: impl FnMut(c_uint, LookupSource) -> Option<T>,
+) -> Option<T> {
+    let mut link = &raw const head;
+    let paths = core::iter::from_fn(|| {
+        // SAFETY: link points to the local head or to the previous live
+        // node's next field. Read it *after* the preceding probe.
+        let node = unsafe { *link };
+        if node.is_null() {
+            return None;
+        }
+        // SAFETY: this engine-owned node remains live for the probe. Keep
+        // only raw pointers, never a borrow across an I/O or cache call.
+        let (id, pak, zip, dir) = unsafe {
+            link = &raw const (*node).next;
+            ((*node).path_id, (*node).pack, (*node).zip, (&raw const (*node).filename).cast())
+        };
+        let source = if !pak.is_null() {
+            Source::Pak(pak)
+        } else if !zip.is_null() {
+            Source::Zip(zip)
+        } else {
+            Source::Directory(dir)
+        };
+        Some((id, source))
+    });
+    lookup::search(paths, scope, probe)
+}
+
+/// Try the literal OS path before the non-Windows case-insensitive fallback.
+/// Only directory existence queries suppress a truncated path outright.
+///
+/// # Safety
+/// `base` and `name` are live C strings disjoint from the writable MAX_OSPATH
+/// buffer `out`. On the filesystem thread, `probe` may inspect the resulting
+/// C string but must not retain a borrow into the buffer or change the roots.
+unsafe fn probe_loose<T>(
+    base: *const c_char,
+    name: *const c_char,
+    out: *mut c_char,
+    require_fit: bool,
+    mut probe: impl FnMut(*const c_char) -> Option<T>,
+) -> Option<T> {
+    // SAFETY: both strings match %s and the output has MAX_OSPATH bytes.
+    let len = unsafe { q_snprintf(out, MAX_OSPATH, c"%s/%s".as_ptr(), base, name) };
+    if require_fit && len >= MAX_OSPATH as c_int {
+        return None;
+    }
+    let hit = probe(out);
+    #[cfg(not(windows))]
+    // SAFETY: the same disjoint inputs and output are valid for the resolver.
+    if hit.is_none() && unsafe { case_cache::resolve(base, name, out) } {
+        return probe(out);
+    }
+    hit
+}
+
+/// # Safety
+/// `zip` owns `entry` and a live miniz reader. The filesystem thread has
+/// exclusive access to the reader and cached offset until this returns.
+unsafe fn zip_position(zip: *mut ZipPackC, entry: *mut ZipFilesC) -> c_int {
+    // SAFETY: entry is a populated member of the mounted ZIP directory.
+    let pos = unsafe { (*entry).filepos };
+    if pos != -1 {
+        return pos;
+    }
+    // SAFETY: all fields of the C stat record are integers or char arrays.
+    let mut st: MzZipArchiveFileStat = unsafe { core::mem::zeroed() };
+    // SAFETY: miniz initialized this archive; the loader kept its member
+    // index. No reference into the mount spans the reader callback.
+    let ok = unsafe {
+        mz_zip_reader_file_stat(&raw mut (*zip).archive, (*entry).index, &mut st)
+    };
+    let pos = if ok != 0 {
+        // SAFETY: the reader still owns its open FILE and supplied the offset.
+        unsafe { fs_zip_data_offset(zip, st.m_local_header_ofs) }
+    } else {
+        -2
+    };
+    // Demote unreadable STORED headers to the inflate path.
+    let pos = if pos < 0 { -2 } else { pos };
+    // SAFETY: this thread owns the cached offset in the live entry.
+    unsafe { (*entry).filepos = pos };
+    pos
+}
+
+/// # Safety
+/// `source` is a live mount for the duration of the lookup, `filename` a
+/// C string, `ospath` a private MAX_OSPATH scratch buffer for loose lookups,
+/// and `file`/`path_id` null or separate writable outputs. Only the engine
+/// thread may access the filesystem globals or the mount during the probe.
+unsafe fn open_mount(
+    source: LookupSource,
+    id: c_uint,
+    filename: *const c_char,
+    file: *mut *mut LibcFile,
+    path_id: *mut c_uint,
+    ospath: *mut c_char,
+) -> Option<c_long> {
+    enum Backing {
+        Loose,
+        Pak(c_int),
+        Zip(*mut ZipPackC, *mut ZipFilesC),
+    }
+    let (path, len, backing) = match source {
+        Source::Pak(pak) => {
+            // SAFETY: the mounted PAK owns this hash and its dense, terminated
+            // names. archive_index only requests entries below numfiles.
+            let entry = unsafe {
+                let files = (*pak).files;
+                let i = archive_index(&raw mut (*pak).hash, filename, (*pak).numfiles, |i| {
+                    (&raw const (*files.add(i)).name).cast()
+                })?;
+                files.add(i)
+            };
+            // SAFETY: the hit is initialized and belongs to this live PAK.
+            unsafe {
+                ((&raw const (*pak).filename).cast(), (*entry).filelen as c_long, Backing::Pak((*entry).filepos))
+            }
+        }
+        Source::Zip(zip) => {
+            // SAFETY: the mounted ZIP owns the hash and terminated names;
+            // archive_index only requests entries below numfiles.
+            let entry = unsafe {
+                let files = (*zip).files;
+                let i = archive_index(&raw mut (*zip).hash, filename, (*zip).numfiles, |i| {
+                    (&raw const (*files.add(i)).name).cast()
+                })?;
+                files.add(i)
+            };
+            // SAFETY: the hit is initialized and belongs to this live ZIP.
+            unsafe {
+                ((&raw const (*zip).filename).cast(), (*entry).filelen as c_long, Backing::Zip(zip, entry))
+            }
+        }
+        Source::Directory(base) => {
+            #[cfg(not(windows))]
+            // SAFETY: both names are live; this thread owns the batch cache.
+            if unsafe { case_cache::known_absent(base, filename) } {
+                return None;
+            }
+            let stat = |path| {
+                // SAFETY: probe_loose passes a terminated OS path; publish
+                // each stat result before any case-cache fallback, as in C.
+                let size = unsafe { Sys_filesize(path) };
+                // SAFETY: this thread owns the last-lookup globals.
+                unsafe { fs_filesize = size };
+                (size >= 0).then_some(size)
+            };
+            // SAFETY: the search owns a disjoint MAX_OSPATH scratch buffer.
+            let size = unsafe { probe_loose(base, filename, ospath, false, stat) }?;
+            (ospath.cast_const(), size, Backing::Loose)
+        }
+    };
+
+    // SAFETY: the source path is terminated and disjoint from the engine's
+    // last-file buffer. Any requested path-id output belongs to the caller.
+    unsafe {
+        if !matches!(backing, Backing::Loose) {
+            fs_filesize = len;
+            file_from_pak = 1;
+        }
+        q_strlcpy((&raw mut FS_LASTFILE_SOURCE).cast(), path, MAX_OSPATH);
+        if !path_id.is_null() {
+            *path_id = id;
+        }
+    }
+    if file.is_null() {
+        return Some(len); // existence checks never resolve a STORED offset
+    }
+    let offset = match backing {
+        Backing::Loose => None,
+        Backing::Pak(pos) => Some(pos),
+        Backing::Zip(zip, entry) => {
+            // SAFETY: entry is the initialized hit in this mounted ZIP.
+            let pos = unsafe { zip_position(zip, entry) };
+            if pos < 0 {
+                // SAFETY: a deflated member has no FILE. Keep the engine's
+                // live mount and entry for the immediate load/handle read.
+                unsafe {
+                    *file = core::ptr::null_mut();
+                    FS_LASTZIP = zip;
+                    FS_LASTZIPENTRY = entry;
+                }
+                return Some(len);
+            }
+            Some(pos)
+        }
+    };
+    // SAFETY: the source path and mode are terminated, file is writable.
+    let stream = unsafe { fs_fopen(path, c"rb".as_ptr()) };
+    // SAFETY: file was checked above and is the caller's writable FILE slot.
+    unsafe { *file = stream };
+    if stream.is_null() {
+        // SAFETY: path remains valid through this fatal %s diagnostic.
+        unsafe { Sys_Error(c"Couldn't reopen %s".as_ptr(), path) };
+    }
+    if let Some(pos) = offset {
+        // SAFETY: this is the newly opened archive stream.
+        unsafe { fseek(stream, pos as c_long, SEEK_SET) };
+    }
+    Some(len)
+}
+
+/// `FS_OpenFile_Internal` -- the search shared by opens, existence checks
+/// and handle opens. `paks_only` skips directories hiding an archive copy.
+///
+/// # Safety
+/// Run on the filesystem thread with a live search list (or null), a
+/// terminated filename, and separate writable or null output pointers.
+/// The mounts and inputs must remain live through the probes.
 unsafe fn fs_open_file_internal(
-    mut search: *mut SearchPathC,
+    search: *mut SearchPathC,
     filename: *const c_char,
     file: *mut *mut LibcFile,
     path_id: *mut c_uint,
     silent: c_int,
     paks_only: c_int,
 ) -> c_long {
-    let mut ospath = [0 as c_char; MAX_OSPATH];
+    // SAFETY: serialized engine lookup; retire any previous deflated hit
+    // before looking for a new one.
+    unsafe {
+        file_from_pak = 0;
+        FS_LASTZIP = core::ptr::null_mut();
+        FS_LASTZIPENTRY = core::ptr::null();
+    }
 
-    file_from_pak = 0;
-    FS_LASTZIP = core::ptr::null_mut();
-    FS_LASTZIPENTRY = core::ptr::null();
-
-    if paks_only == 0 && FS_QUAKE_MODE != FS_QUAKE_NONE {
-        let found = fs_quake_music_open(filename, file, path_id);
+    // SAFETY: the engine owns the active mode; forward the same live name
+    // and optional output slots to the private music lookup.
+    if paks_only == 0 && unsafe { FS_QUAKE_MODE } != FS_QUAKE_NONE {
+        let found = unsafe { fs_quake_music_open(filename, file, path_id) };
         if found >= 0 {
             return found;
         }
     }
 
-    // search through the path, one element at a time
-    while !search.is_null() {
-        if !(*search).pack.is_null() {
-            // look through all the pak file elements
-            let pak = (*search).pack;
-            let key = hash_generate_key_string(&mut (*pak).hash, filename, 0);
-            let mut i = hash_first(&mut (*pak).hash, key);
-            while i != -1 {
-                let entry = (*pak).files.add(i as usize);
-                if q_strcasecmp((*entry).name.as_ptr(), filename) != 0 {
-                    i = hash_next(&mut (*pak).hash, i);
-                    continue;
-                }
-                // found it!
-                fs_filesize = (*entry).filelen as c_long;
-                file_from_pak = 1;
-                q_strlcpy(
-                    (&raw mut FS_LASTFILE_SOURCE).cast::<c_char>(),
-                    (*pak).filename.as_ptr(),
-                    MAX_OSPATH,
-                );
-                if !path_id.is_null() {
-                    *path_id = (*search).path_id;
-                }
-                if file.is_null() {
-                    // for FS_FileExists()
-                    return fs_filesize;
-                }
-                // open a new file on the pakfile
-                *file = fs_fopen((*pak).filename.as_ptr(), c"rb".as_ptr());
-                if (*file).is_null() {
-                    Sys_Error(c"Couldn't reopen %s".as_ptr(), (*pak).filename.as_ptr());
-                }
-                fseek(*file, (*entry).filepos as c_long, SEEK_SET);
-                return fs_filesize;
-            }
-        } else if !(*search).zip.is_null() {
-            // look through a mounted .pk3
-            let zip = (*search).zip;
-            let key = hash_generate_key_string(&mut (*zip).hash, filename, 0);
-            let mut i = hash_first(&mut (*zip).hash, key);
-            while i != -1 {
-                let entry = (*zip).files.add(i as usize);
-                if q_strcasecmp((*entry).name.as_ptr(), filename) != 0 {
-                    i = hash_next(&mut (*zip).hash, i);
-                    continue;
-                }
-                // found it!
-                fs_filesize = (*entry).filelen as c_long;
-                // An archive member is "from a pak" for every purpose that asks.
-                file_from_pak = 1;
-                q_strlcpy(
-                    (&raw mut FS_LASTFILE_SOURCE).cast::<c_char>(),
-                    (*zip).filename.as_ptr(),
-                    MAX_OSPATH,
-                );
-                if !path_id.is_null() {
-                    *path_id = (*search).path_id;
-                }
-                if file.is_null() {
-                    // for FS_FileExists()
-                    return fs_filesize;
-                }
+    let mut ospath = [0 as c_char; MAX_OSPATH];
+    let scope = if paks_only == 0 { Scope::All } else { Scope::Archives };
+    let probe = |id, source| {
+        // SAFETY: search_paths lends a live mount. The scratch path is
+        // private to this search and the caller supplies the output slots.
+        unsafe { open_mount(source, id, filename, file, path_id, ospath.as_mut_ptr()) }
+    };
+    // SAFETY: the caller keeps this list live; misses cannot unload a mount.
+    if let Some(len) = unsafe { search_paths(search, scope, probe) } {
+        return len;
+    }
 
-                if (*entry).filepos == -1 {
-                    // STORED, offset not resolved yet
-                    let mut st: MzZipArchiveFileStat = core::mem::zeroed();
-                    let mut ofs: c_int = -2;
-
-                    if mz_zip_reader_file_stat(&mut (*zip).archive, (*entry).index, &mut st) != 0 {
-                        ofs = fs_zip_data_offset(zip, st.m_local_header_ofs);
-                    }
-                    // A local header we cannot parse demotes the entry to the
-                    // inflate path rather than failing the lookup.
-                    (*entry).filepos = if ofs < 0 { -2 } else { ofs };
-                }
-
-                if (*entry).filepos >= 0 {
-                    // STORED: contiguous plain bytes, served like a pak member
-                    *file = fs_fopen((*zip).filename.as_ptr(), c"rb".as_ptr());
-                    if (*file).is_null() {
-                        Sys_Error(c"Couldn't reopen %s".as_ptr(), (*zip).filename.as_ptr());
-                    }
-                    fseek(*file, (*entry).filepos as c_long, SEEK_SET);
-                    return fs_filesize;
-                }
-
-                // DEFLATED: no FILE * can represent this.
-                *file = core::ptr::null_mut();
-                FS_LASTZIP = zip;
-                FS_LASTZIPENTRY = entry;
-                return fs_filesize;
-            }
-        } else if paks_only == 0 {
-            // A load's misses are answered from the batch's listings, with no
-            // stat per searchpath (#1225).
-            #[cfg(not(windows))]
-            if case_cache::known_absent((*search).filename.as_ptr(), filename) {
-                search = (*search).next;
-                continue;
-            }
-            // check a file in the directory tree
-            q_snprintf(
-                ospath.as_mut_ptr(),
-                MAX_OSPATH,
-                c"%s/%s".as_ptr(),
-                (*search).filename.as_ptr(),
+    // SAFETY: the engine thread owns the initialized developer cvar.
+    if silent == 0 && unsafe { developer.integer } >= 1 {
+        // SAFETY: both arguments to %s are terminated through the call.
+        unsafe {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"%s: can't find %s\n".as_ptr(),
+                c"FS_OpenFile_Internal".as_ptr(),
                 filename,
             );
-            fs_filesize = Sys_filesize(ospath.as_ptr());
-            #[cfg(not(windows))]
-            {
-                if fs_filesize < 0 {
-                    // case-insensitive fallback for loose files
-                    if case_cache::resolve(
-                        (*search).filename.as_ptr(),
-                        filename,
-                        ospath.as_mut_ptr(),
-                    )
-                    {
-                        fs_filesize = Sys_filesize(ospath.as_ptr());
-                    }
-                }
-            }
-            if fs_filesize < 0 {
-                search = (*search).next;
-                continue;
-            }
-            q_strlcpy(
-                (&raw mut FS_LASTFILE_SOURCE).cast::<c_char>(),
-                ospath.as_ptr(),
-                MAX_OSPATH,
-            );
-            if !path_id.is_null() {
-                *path_id = (*search).path_id;
-            }
-            if file.is_null() {
-                // for FS_FileExists()
-                return fs_filesize;
-            }
-            *file = fs_fopen(ospath.as_ptr(), c"rb".as_ptr());
-            if (*file).is_null() {
-                Sys_Error(c"Couldn't reopen %s".as_ptr(), ospath.as_ptr());
-            }
-            return fs_filesize;
         }
-
-        search = (*search).next;
     }
 
-    // Only print "can't find" messages when developer >= 1 and not in silent
-    // mode (suppresses noise from optional external textures and missing
-    // assets).
-    if silent == 0 && (*(&raw const developer)).integer >= 1 {
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"%s: can't find %s\n".as_ptr(),
-            c"FS_OpenFile_Internal".as_ptr(),
-            filename,
-        );
+    // SAFETY: after any diagnostic, publish the miss to the caller's
+    // optional FILE slot and the engine-owned last-lookup state.
+    unsafe {
+        if !file.is_null() {
+            *file = core::ptr::null_mut();
+        }
+        fs_filesize = -1;
+        FS_LASTFILE_SOURCE[0] = 0;
+        fs_filesize
     }
-
-    if !file.is_null() {
-        *file = core::ptr::null_mut();
-    }
-    fs_filesize = -1;
-    FS_LASTFILE_SOURCE[0] = 0;
-    fs_filesize
 }
 
 /// `FS_LastFileSource` -- the OS path of the entry that satisfied the most
@@ -1195,33 +1406,53 @@ pub extern "C" fn FS_LastFileSource() -> *const c_char {
 }
 
 /// `FS_OpenFile`
+///
+/// # Safety
+/// Use the initialized filesystem on its engine thread. `filename` must be
+/// a live C string; non-null outputs must be writable and disjoint. The
+/// caller owns any returned FILE and must close it.
 #[no_mangle]
 pub unsafe extern "C" fn FS_OpenFile(
     filename: *const c_char,
     file: *mut *mut LibcFile,
     path_id: *mut c_uint,
 ) -> c_long {
-    fs_open_file_internal(FS_SEARCHPATHS, filename, file, path_id, 0, 0)
+    // SAFETY: this thread owns the mounted list.
+    let head = unsafe { FS_SEARCHPATHS };
+    // SAFETY: forward the caller's live name and optional output slots.
+    unsafe { fs_open_file_internal(head, filename, file, path_id, 0, 0) }
 }
 
 /// `FS_OpenFileInPak` -- pak members only, and silent because both callers
 /// report the miss themselves.
+///
+/// # Safety
+/// Same engine-thread, name, output and stream ownership rules as FS_OpenFile.
 unsafe fn fs_open_file_in_pak(
     filename: *const c_char,
     file: *mut *mut LibcFile,
     path_id: *mut c_uint,
 ) -> c_long {
-    fs_open_file_internal(FS_SEARCHPATHS, filename, file, path_id, 1, 1)
+    // SAFETY: this thread owns the mounted list.
+    let head = unsafe { FS_SEARCHPATHS };
+    // SAFETY: forward the caller's live name and optional output slots.
+    unsafe { fs_open_file_internal(head, filename, file, path_id, 1, 1) }
 }
 
 /// `FS_OpenFile_Silent`
+///
+/// # Safety
+/// Same engine-thread, name, output and stream ownership rules as FS_OpenFile.
 #[no_mangle]
 pub unsafe extern "C" fn FS_OpenFile_Silent(
     filename: *const c_char,
     file: *mut *mut LibcFile,
     path_id: *mut c_uint,
 ) -> c_long {
-    fs_open_file_internal(FS_SEARCHPATHS, filename, file, path_id, 1, 0)
+    // SAFETY: this thread owns the mounted list.
+    let head = unsafe { FS_SEARCHPATHS };
+    // SAFETY: forward the caller's live name and optional output slots.
+    unsafe { fs_open_file_internal(head, filename, file, path_id, 1, 0) }
 }
 
 /// `FS_OpenPakFileFromPathID` -- the first pak member named `filename` among
@@ -1229,6 +1460,10 @@ pub unsafe extern "C" fn FS_OpenFile_Silent(
 /// a caller prefer one source's copy of a name another source also has: a
 /// Quake mode's sounds (path_id 0) over Hexen II's same-named ones (#997).
 /// Silent; -1 with `*file` NULL when no such member exists.
+///
+/// # Safety
+/// Run on the filesystem thread with live mounts and a terminated filename.
+/// `file` must be null or independently writable; close any returned stream.
 #[no_mangle]
 pub unsafe extern "C" fn FS_OpenPakFileFromPathID(
     filename: *const c_char,
@@ -1236,215 +1471,237 @@ pub unsafe extern "C" fn FS_OpenPakFileFromPathID(
     path_id: c_uint,
 ) -> c_long {
     if !file.is_null() {
-        *file = core::ptr::null_mut();
+        // SAFETY: the caller supplied a writable FILE slot.
+        unsafe { *file = core::ptr::null_mut() };
     }
-    let mut search = FS_SEARCHPATHS;
-    while !search.is_null() {
-        let pak = (*search).pack;
-        if (*search).path_id == path_id && !pak.is_null() {
-            let key = hash_generate_key_string(&mut (*pak).hash, filename, 0);
-            let mut i = hash_first(&mut (*pak).hash, key);
-            while i != -1 {
-                let entry = (*pak).files.add(i as usize);
-                if q_strcasecmp((*entry).name.as_ptr(), filename) != 0 {
-                    i = hash_next(&mut (*pak).hash, i);
-                    continue;
-                }
-                fs_filesize = (*entry).filelen as c_long;
-                file_from_pak = 1;
-                q_strlcpy(
-                    (&raw mut FS_LASTFILE_SOURCE).cast::<c_char>(),
-                    (*pak).filename.as_ptr(),
-                    MAX_OSPATH,
-                );
-                if file.is_null() {
-                    return fs_filesize;
-                }
-                *file = fs_fopen((*pak).filename.as_ptr(), c"rb".as_ptr());
-                if (*file).is_null() {
-                    Sys_Error(c"Couldn't reopen %s".as_ptr(), (*pak).filename.as_ptr());
-                }
-                fseek(*file, (*entry).filepos as c_long, SEEK_SET);
-                return fs_filesize;
-            }
-        }
-        search = (*search).next;
-    }
-    -1
+    let probe = |id, source| {
+        // SAFETY: PakId admits only PAKs, so no loose-path scratch is used.
+        // The mount is live and the name and output are caller-supplied.
+        unsafe { open_mount(source, id, filename, file, core::ptr::null_mut(), core::ptr::null_mut()) }
+    };
+    // SAFETY: the engine thread owns this list and probing cannot unload it.
+    unsafe { search_paths(FS_SEARCHPATHS, Scope::PakId(path_id), probe) }.unwrap_or(-1)
 }
 
 /// `FS_OpenFileHandle_Internal` -- `FS_OpenFile` for callers that read
 /// incrementally, and the only way to read a DEFLATED archive entry, which no
 /// `FILE *` can represent.
+///
+/// # Safety
+/// As for FS_OpenFile, with an exclusive, unopened handle output instead
+/// of a FILE slot. On success the caller closes it with FS_fclose.
 unsafe fn fs_open_file_handle_internal(
     filename: *const c_char,
     fh: *mut FSHandleC,
     path_id: *mut c_uint,
     silent: c_int,
 ) -> c_long {
-    if fh.is_null() {
-        return -1;
-    }
-
-    memset(fh.cast::<c_void>(), 0, core::mem::size_of::<FSHandleC>());
+    // SAFETY: both public entry points require an exclusive handle and
+    // reject null. Clear padding as well as fields, like the C memset.
+    unsafe { fh.write_bytes(0, 1) };
 
     let mut f: *mut LibcFile = core::ptr::null_mut();
-    let len = fs_open_file_internal(FS_SEARCHPATHS, filename, &mut f, path_id, silent, 0);
+    // SAFETY: serialized lookup with the caller's name, optional id and a
+    // local stream slot. No borrow of the handle spans the search.
+    let len = unsafe { fs_open_file_internal(FS_SEARCHPATHS, filename, &mut f, path_id, silent, 0) };
     if len < 0 {
         return -1;
     }
 
     if !f.is_null() {
-        (*fh).file = f;
-        (*fh).pak = if file_from_pak != 0 { 1 } else { 0 };
-        (*fh).start = ftell(f);
-        (*fh).length = len;
-        (*fh).pos = 0;
+        // SAFETY: the stream just opened belongs to fh. The engine thread
+        // owns the pak flag, and the handle is exclusively writable.
+        unsafe {
+            (*fh).file = f;
+            (*fh).pak = (file_from_pak != 0) as c_int;
+            (*fh).start = ftell(f);
+            (*fh).length = len;
+            (*fh).pos = 0;
+        }
         return len;
     }
 
-    // deflated archive entry
-    (*fh).data = malloc(len as usize + 1).cast::<u8>();
-    if (*fh).data.is_null() {
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"%s: out of memory for %s\n".as_ptr(),
-            c"FS_OpenFileHandle_Internal".as_ptr(),
-            filename,
-        );
+    // SAFETY: a successful non-stream hit identifies a deflated entry
+    // whose nonnegative int length plus a terminator fits usize.
+    let data = unsafe { malloc(len as usize + 1) }.cast::<u8>();
+    // SAFETY: the caller exclusively owns the output handle.
+    unsafe { (*fh).data = data };
+    if data.is_null() {
+        // SAFETY: both %s arguments are live C strings.
+        unsafe {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"%s: out of memory for %s\n".as_ptr(),
+                c"FS_OpenFileHandle_Internal".as_ptr(),
+                filename,
+            );
+        }
         return -1;
     }
-    *(*fh).data.add(len as usize) = 0;
-
-    if fs_zip_read_entry(FS_LASTZIP, FS_LASTZIPENTRY, (*fh).data.cast::<c_void>()) == 0 {
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"%s: corrupt deflate stream for %s in %s\n".as_ptr(),
-            c"FS_OpenFileHandle_Internal".as_ptr(),
-            filename,
-            (*FS_LASTZIP).filename.as_ptr(),
-        );
-        free((*fh).data.cast::<c_void>());
-        (*fh).data = core::ptr::null_mut();
+    // SAFETY: data has len + 1 bytes. Snapshot the just-opened hit before
+    // calling the reader; no references into either object survive the call.
+    let (zip, entry) = unsafe {
+        *data.add(len as usize) = 0;
+        (FS_LASTZIP, FS_LASTZIPENTRY)
+    };
+    // SAFETY: this hit belongs to the live ZIP and data holds its full size.
+    if unsafe { fs_zip_read_entry(zip, entry, data.cast()) } == 0 {
+        // SAFETY: the live mount and caller supply the diagnostic strings.
+        unsafe {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"%s: corrupt deflate stream for %s in %s\n".as_ptr(),
+                c"FS_OpenFileHandle_Internal".as_ptr(),
+                filename,
+                (&raw const (*zip).filename).cast::<c_char>(),
+            );
+        }
+        // SAFETY: this failed handle still owns the malloc allocation.
+        unsafe {
+            free(data.cast());
+            (*fh).data = core::ptr::null_mut();
+        }
         return -1;
     }
 
-    (*fh).pak = 1; // it came out of packaged content
-    (*fh).start = 0;
-    (*fh).length = len;
-    (*fh).pos = 0;
+    // SAFETY: start and pos were zeroed before the search. Transfer the
+    // inflated payload to the caller's exclusive handle until FS_fclose.
+    unsafe {
+        (*fh).pak = 1;
+        (*fh).length = len;
+    }
     len
 }
 
 /// `FS_OpenFileHandle`
+///
+/// # Safety
+/// Use the initialized filesystem on its engine thread. Supply a C string,
+/// a null or exclusive unopened handle, and a null or separate writable id.
+/// Close a successfully initialized handle with FS_fclose.
 #[no_mangle]
 pub unsafe extern "C" fn FS_OpenFileHandle(
     filename: *const c_char,
     fh: *mut FSHandleC,
     path_id: *mut c_uint,
 ) -> c_long {
-    fs_open_file_handle_internal(filename, fh, path_id, 0)
+    if fh.is_null() {
+        return -1;
+    }
+    // SAFETY: the non-null handle, name and id obey the caller contract.
+    unsafe { fs_open_file_handle_internal(filename, fh, path_id, 0) }
 }
 
 /// `FS_OpenFileHandle_Silent` -- for optional content whose absence is normal.
+///
+/// # Safety
+/// Same engine-thread, name, output and ownership rules as FS_OpenFileHandle.
 #[no_mangle]
 pub unsafe extern "C" fn FS_OpenFileHandle_Silent(
     filename: *const c_char,
     fh: *mut FSHandleC,
     path_id: *mut c_uint,
 ) -> c_long {
-    fs_open_file_handle_internal(filename, fh, path_id, 1)
+    if fh.is_null() {
+        return -1;
+    }
+    // SAFETY: the non-null handle, name and id obey the caller contract.
+    unsafe { fs_open_file_handle_internal(filename, fh, path_id, 1) }
 }
 
 /// `FS_FileExists`
+///
+/// # Safety
+/// Run on the filesystem thread with live mounts, a terminated filename
+/// and a null or independently writable path-id slot.
 #[no_mangle]
 pub unsafe extern "C" fn FS_FileExists(
     filename: *const c_char,
     path_id: *mut c_uint,
 ) -> c_int {
-    let ret = fs_open_file_internal(FS_SEARCHPATHS, filename, core::ptr::null_mut(), path_id, 1, 0);
-    if ret < 0 {
-        0
-    } else {
-        1
-    }
+    // SAFETY: the name and id are caller-supplied; no stream is requested.
+    let ret = unsafe { FS_OpenFile_Silent(filename, core::ptr::null_mut(), path_id) };
+    (ret >= 0) as c_int
 }
 
 /// A loose directory or an implicit one in a PAK/PK3. Called at map load,
 /// not per image: a negative answer requires scanning all archive names.
+///
+/// # Safety
+/// Run on the filesystem thread with live mounts and a terminated `dirname`
+/// that remains valid through the search.
 #[no_mangle]
 pub unsafe extern "C" fn FS_DirectoryExists(dirname: *const c_char) -> c_int {
-    let len = strlen(dirname);
+    // SAFETY: dirname is a terminated input. Use its bytes only during
+    // archive scans, never across a directory probe.
+    let len = unsafe { strlen(dirname) };
     let mut path = [0 as c_char; MAX_OSPATH];
-    let mut search = FS_SEARCHPATHS;
-    while !search.is_null() {
-        let pack = (*search).pack;
-        let zip = (*search).zip;
-        if !pack.is_null() || !zip.is_null() {
-            let count = if !pack.is_null() {
-                (*pack).numfiles
-            } else {
-                (*zip).numfiles
-            };
-            for i in 0..count as usize {
-                let name = if !pack.is_null() {
-                    (*(*pack).files.add(i)).name.as_ptr()
-                } else {
-                    (*(*zip).files.add(i)).name.as_ptr()
-                };
-                if q_strncasecmp(name, dirname, len) == 0 && *name.add(len) == b'/' as c_char {
-                    return 1;
-                }
+    let probe = |_, source: LookupSource| {
+        let found = match source {
+            Source::Pak(pak) => {
+                // SAFETY: only the populated prefix of the PAK directory is
+                // scanned. Name fields are initialized through their NUL.
+                let (files, count) = unsafe { ((*pak).files, (*pak).numfiles as usize) };
+                let names = (0..count).map(|i| {
+                    // SAFETY: i is a populated slot. Do not borrow its tail.
+                    unsafe { CStr::from_ptr((&raw const (*files.add(i)).name).cast()) }.to_bytes()
+                });
+                // SAFETY: len was measured on this still-live input.
+                let dir = unsafe { core::slice::from_raw_parts(dirname.cast(), len) };
+                lookup::contains_dir(dir, names)
             }
-        } else {
-            let base = (*search).filename.as_ptr();
-            #[cfg(not(windows))]
-            if case_cache::known_absent(base, dirname) {
-                search = (*search).next;
-                continue;
+            Source::Zip(zip) => {
+                // SAFETY: the loader retained count live ZIP directory slots.
+                let (files, count) = unsafe { ((*zip).files, (*zip).numfiles as usize) };
+                let names = (0..count).map(|i| {
+                    // SAFETY: i is a populated slot. Read only through NUL.
+                    unsafe { CStr::from_ptr((&raw const (*files.add(i)).name).cast()) }.to_bytes()
+                });
+                // SAFETY: len was measured on this still-live input.
+                let dir = unsafe { core::slice::from_raw_parts(dirname.cast(), len) };
+                lookup::contains_dir(dir, names)
             }
-            if q_snprintf(
-                path.as_mut_ptr(),
-                MAX_OSPATH,
-                c"%s/%s".as_ptr(),
-                base,
-                dirname,
-            ) < MAX_OSPATH as c_int
-            {
-                if Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY {
-                    return 1;
-                }
+            Source::Directory(base) => {
                 #[cfg(not(windows))]
-                if case_cache::resolve(base, dirname, path.as_mut_ptr())
-                    && Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY
-                {
-                    return 1;
+                // SAFETY: this thread owns the cache; both names are live.
+                if unsafe { case_cache::known_absent(base, dirname) } {
+                    return None;
                 }
+                let is_dir = |name| {
+                    // SAFETY: probe_loose supplies a terminated OS path.
+                    (unsafe { Sys_FileType(name) } == FS_ENT_DIRECTORY).then_some(())
+                };
+                // SAFETY: path is private MAX_OSPATH storage, disjoint from
+                // the mounted directory and caller's name.
+                unsafe { probe_loose(base, dirname, path.as_mut_ptr(), true, is_dir) }.is_some()
             }
-        }
-        search = (*search).next;
-    }
-    0
+        };
+        found.then_some(())
+    };
+    // SAFETY: the filesystem thread owns the list throughout these probes.
+    unsafe { search_paths(FS_SEARCHPATHS, Scope::All, probe) }.is_some() as c_int
 }
 
 /// `FS_FileExistsInPak` -- is there a copy inside some pak, whether or not a
 /// loose file is hiding it?  No syscalls, so ask it first.
+///
+/// # Safety
+/// Run on the filesystem thread with live mounts, a terminated filename
+/// and a null or independently writable path-id slot.
 #[no_mangle]
 pub unsafe extern "C" fn FS_FileExistsInPak(
     filename: *const c_char,
     path_id: *mut c_uint,
 ) -> c_int {
-    let ret = fs_open_file_in_pak(filename, core::ptr::null_mut(), path_id);
-    if ret < 0 {
-        0
-    } else {
-        1
-    }
+    // SAFETY: the name and id are caller-supplied; no stream is requested.
+    let ret = unsafe { fs_open_file_in_pak(filename, core::ptr::null_mut(), path_id) };
+    (ret >= 0) as c_int
 }
 
 /// The file a Quake music name stands for: `quake/music/<leaf>` with one
 /// plain file name after the prefix, or None.  Pure, so
 /// tools/test_quake_music.py runs it with rustc.
+#[forbid(unsafe_code)]
 fn fs_quake_music_leaf(name: &[u8]) -> Option<&[u8]> {
     const PREFIX: &[u8] = b"quake/music/";
     if name.len() <= PREFIX.len() || !name[..PREFIX.len()].eq_ignore_ascii_case(PREFIX) {
@@ -1465,88 +1722,101 @@ fn fs_quake_music_leaf(name: &[u8]) -> Option<&[u8]> {
 /// private name `quake/music/<leaf>` (for a Quake map) and found
 /// in the Quake mode's own gamedir (userdir first, then the install), then in
 /// the folder of the mounted Quake PAK (its id1).  -1 when none has it.
+///
+/// # Safety
+/// The filesystem thread must keep the current Quake mount and roots live.
+/// `filename` is a C string; outputs are null or independently writable.
 unsafe fn fs_quake_music_open(
     filename: *const c_char,
     file: *mut *mut LibcFile,
     path_id: *mut c_uint,
 ) -> c_long {
-    let name = core::slice::from_raw_parts(filename.cast::<u8>(), strlen(filename));
+    // SAFETY: borrow the initialized name only to validate and copy its leaf.
+    let name = unsafe { CStr::from_ptr(filename) }.to_bytes();
     let Some(leaf) = fs_quake_music_leaf(name) else {
         return -1;
     };
-    let mut rel = [0 as c_char; MAX_QPATH];
-    if leaf.len() + 7 >= MAX_QPATH {
+    let mut rel = [0u8; MAX_QPATH];
+    if !lookup::music_path(leaf, &mut rel) {
         return -1;
     }
-    core::ptr::copy_nonoverlapping(c"music/".as_ptr(), rel.as_mut_ptr(), 6);
-    core::ptr::copy_nonoverlapping(leaf.as_ptr().cast::<c_char>(), rel.as_mut_ptr().add(6), leaf.len());
 
     let mut quakedir = [0 as c_char; MAX_OSPATH];
-    q_strlcpy(quakedir.as_mut_ptr(), (&raw const FS_QUAKE_PAK).cast::<c_char>(), MAX_OSPATH);
-    let slash = quakedir.iter().rposition(|&c| c == b'/' as c_char || c == b'\\' as c_char);
-    match slash {
-        Some(i) => quakedir[i] = 0,
-        None => quakedir[0] = 0,
-    }
-    let mode_dir = FS_QuakeModeForGame((&raw const fs_gamedir_nopath).cast::<c_char>()) != FS_QUAKE_NONE;
+    // SAFETY: the mounted Quake path is terminated; the destination is a
+    // separate MAX_OSPATH array.
+    unsafe { q_strlcpy(quakedir.as_mut_ptr(), (&raw const FS_QUAKE_PAK).cast(), MAX_OSPATH) };
+    lookup::parent(&mut quakedir);
+    // SAFETY: the engine thread owns the current terminated gamedir name.
+    let mode_dir = unsafe { FS_QuakeModeForGame((&raw const fs_gamedir_nopath).cast::<c_char>()) } != FS_QUAKE_NONE;
     let dirs: [*const c_char; 3] = [
         if mode_dir { (&raw const FS_USERDIR).cast::<c_char>() } else { core::ptr::null() },
         if mode_dir { (&raw const FS_GAMEDIR).cast::<c_char>() } else { core::ptr::null() },
         quakedir.as_ptr(),
     ];
     let mut ospath = [0 as c_char; MAX_OSPATH];
-    for dir in dirs {
-        if dir.is_null() || *dir == 0 {
-            continue;
+    let hit = dirs.into_iter().find_map(|dir| {
+        // SAFETY: each non-null candidate is a live engine or local C string.
+        if dir.is_null() || unsafe { *dir } == 0 {
+            return None;
         }
-        q_snprintf(ospath.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(), dir, rel.as_ptr());
-        let mut size = Sys_filesize(ospath.as_ptr());
-        #[cfg(not(windows))]
-        {
-            if size < 0 && case_cache::resolve(dir, rel.as_ptr(), ospath.as_mut_ptr()) {
-                size = Sys_filesize(ospath.as_ptr());
-            }
-        }
-        if size < 0 {
-            continue;
-        }
+        let stat = |path| {
+            // SAFETY: probe_loose supplies a terminated OS path.
+            let size = unsafe { Sys_filesize(path) };
+            (size >= 0).then_some(size)
+        };
+        // SAFETY: both input names are terminated and the local OS path
+        // provides MAX_OSPATH bytes, disjoint from both.
+        unsafe { probe_loose(dir, rel.as_ptr().cast(), ospath.as_mut_ptr(), false, stat) }
+    });
+    let Some(size) = hit else {
+        return -1;
+    };
+    // SAFETY: the successful probe initialized ospath. This thread owns
+    // the last-lookup globals, and path_id is null or writable.
+    unsafe {
         fs_filesize = size;
-        q_strlcpy((&raw mut FS_LASTFILE_SOURCE).cast::<c_char>(), ospath.as_ptr(), MAX_OSPATH);
+        q_strlcpy((&raw mut FS_LASTFILE_SOURCE).cast(), ospath.as_ptr(), MAX_OSPATH);
         if !path_id.is_null() {
             *path_id = 0;
         }
-        if file.is_null() {
-            return size;
-        }
-        *file = fs_fopen(ospath.as_ptr(), c"rb".as_ptr());
-        if (*file).is_null() {
+    }
+    if !file.is_null() {
+        // SAFETY: the path and mode are terminated, and the caller supplied
+        // a writable stream slot.
+        let stream = unsafe { fs_fopen(ospath.as_ptr(), c"rb".as_ptr()) };
+        // SAFETY: file is a distinct writable FILE slot.
+        unsafe { *file = stream };
+        if stream.is_null() {
             return -1;
         }
-        return size;
     }
-    -1
+    size
 }
 
 /// `FS_FileInGamedir` -- a readable loose file in fs_gamedir or fs_userdir,
 /// never a pak member.
+///
+/// # Safety
+/// Call on the filesystem thread with initialized roots and a terminated
+/// `filename` that remains live across two path-buffer rotations.
 #[no_mangle]
 pub unsafe extern "C" fn FS_FileInGamedir(filename: *const c_char) -> c_int {
-    let mut ret = Sys_FileType(FS_MakePath(MAKEPATH_USERDIR, core::ptr::null_mut(), filename));
-    if ret & FS_ENT_FILE != 0 {
-        return 1;
-    }
-
-    ret = Sys_FileType(FS_MakePath(MAKEPATH_GAMEDIR, core::ptr::null_mut(), filename));
-    if ret & FS_ENT_FILE != 0 {
-        return 1;
-    }
-
-    0
+    paths::in_gamedir(|base| {
+        // SAFETY: the input survives the rotation and the returned path is
+        // inspected immediately, before another slot can be reused.
+        let path = unsafe { FS_MakePath(base, core::ptr::null_mut(), filename) };
+        // SAFETY: FS_MakePath produced a terminated string in the live slot.
+        unsafe { Sys_FileType(path) & FS_ENT_FILE != 0 }
+    }) as c_int
 }
 
 /// `FS_UserdirHasFile` -- did the player put their own loose copy in the
 /// userdir's `gamedir`?  False where there is no user directory, and false
 /// where the userdir and the install directory are the same place.
+///
+/// # Safety
+/// Use the initialized filesystem on its engine thread. `gamedir` and
+/// `filename` must remain readable C strings throughout the lookup.
 #[no_mangle]
 pub unsafe extern "C" fn FS_UserdirHasFile(
     gamedir: *const c_char,
@@ -1560,46 +1830,37 @@ pub unsafe extern "C" fn FS_UserdirHasFile(
     let mut basepath = [0 as c_char; MAX_OSPATH];
     let mut ospath = [0 as c_char; MAX_OSPATH];
 
-    FS_MakePath_BUF(
-        MAKEPATH_USERBASE,
-        core::ptr::null_mut(),
-        userpath.as_mut_ptr(),
-        MAX_OSPATH,
-        gamedir,
-    );
-    FS_MakePath_BUF(
-        MAKEPATH_BASEDIR,
-        core::ptr::null_mut(),
-        basepath.as_mut_ptr(),
-        MAX_OSPATH,
-        gamedir,
-    );
-    if strcmp(userpath.as_ptr(), basepath.as_ptr()) == 0 {
+    // SAFETY: the inputs are live and each output is a distinct local
+    // MAX_OSPATH array. These calls always terminate their output.
+    unsafe {
+        FS_MakePath_BUF(
+            MAKEPATH_USERBASE,
+            core::ptr::null_mut(),
+            userpath.as_mut_ptr(),
+            MAX_OSPATH,
+            gamedir,
+        );
+        FS_MakePath_BUF(
+            MAKEPATH_BASEDIR,
+            core::ptr::null_mut(),
+            basepath.as_mut_ptr(),
+            MAX_OSPATH,
+            gamedir,
+        );
+    }
+    // SAFETY: the path builders initialized both strings through NUL.
+    if unsafe { strcmp(userpath.as_ptr(), basepath.as_ptr()) } == 0 {
         return 0;
     }
 
-    q_snprintf(
-        ospath.as_mut_ptr(),
-        MAX_OSPATH,
-        c"%s/%s".as_ptr(),
-        userpath.as_ptr(),
-        filename,
-    );
-    if Sys_FileType(ospath.as_ptr()) & FS_ENT_FILE != 0 {
-        return 1;
-    }
-    #[cfg(not(windows))]
-    {
-        if case_cache::resolve(userpath.as_ptr(), filename, ospath.as_mut_ptr()) {
-            return if Sys_FileType(ospath.as_ptr()) & FS_ENT_FILE != 0 {
-                1
-            } else {
-                0
-            };
-        }
-    }
-
-    0
+    let is_file = |path| {
+        // SAFETY: probe_loose supplies a terminated OS path.
+        (unsafe { Sys_FileType(path) } & FS_ENT_FILE != 0).then_some(())
+    };
+    // SAFETY: userpath and filename are terminated and the separate local
+    // buffer has MAX_OSPATH bytes for the literal and case-resolved paths.
+    unsafe { probe_loose(userpath.as_ptr(), filename, ospath.as_mut_ptr(), false, is_file) }
+        .is_some() as c_int
 }
 
 //============================================================================
@@ -1673,10 +1934,77 @@ extern "C" {
     );
 }
 
+mod path_rules {
+    #![forbid(unsafe_code)]
+
+    use super::{c_char, c_int, c_uint, is_dir_separator, MAX_QPATH};
+
+    pub(super) fn next_path_id(previous: Option<c_uint>) -> c_uint {
+        let path_id;
+        if let Some(id) = previous {
+            path_id = id << 1;
+        } else {
+            path_id = 1;
+        }
+        path_id
+    }
+
+    pub(super) fn single_component(dir: &[u8]) -> bool {
+        !dir.is_empty() && dir != b"." && !dir.windows(2).any(|w| w == b"..")
+            && !dir.iter().any(|&c| matches!(c, b'/' | b'\\' | b':'))
+    }
+
+    pub(super) fn wire_component(dir: &[u8]) -> bool {
+        dir.len() < MAX_QPATH && single_component(dir)
+            && !dir.eq_ignore_ascii_case(b"data1") && !dir.eq_ignore_ascii_case(b"portals")
+            && dir.iter().all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+    }
+
+    pub(super) enum PathError {
+        OutsideUserdir,
+        MissingSeparator,
+    }
+
+    pub(super) fn start(path: &[u8], userdir: &[u8]) -> Result<usize, PathError> {
+        let rest = path.strip_prefix(userdir).ok_or(PathError::OutsideUserdir)?;
+        let Some(&first) = rest.first() else { return Ok(path.len()) };
+        if is_dir_separator(first as c_char) {
+            Ok(userdir.len() + 1)
+        } else if userdir.last().is_some_and(|&c| !is_dir_separator(c as c_char)) {
+            Err(PathError::MissingSeparator)
+        } else {
+            Ok(userdir.len())
+        }
+    }
+
+    // Expose only the temporarily terminated prefix to the platform, and
+    // restore the original path even when the directory creation fails.
+    pub(super) fn create_dirs(
+        path: &mut [u8], start: usize, mut mkdir: impl FnMut(&[u8]) -> c_int,
+    ) -> c_int {
+        for i in start..path.len() {
+            let c = path[i];
+            if is_dir_separator(c as c_char) {
+                path[i] = 0;
+                let err = mkdir(&path[..=i]);
+                path[i] = c;
+                if err != 0 {
+                    return err;
+                }
+            }
+        }
+        0
+    }
+}
+
 /// The `FSERR_MakePath_VABUF (…, "…%s…", …)` sites, without varargs: the tail
 /// is formatted first and handed to the non-variadic builder the module owns.
 /// The C's caller name and line number are passed through so an overflow reads
 /// identically.
+///
+/// # Safety
+/// The engine owns the active bases. caller is a C string and buf is
+/// writable for siz bytes, disjoint from the base and caller.
 unsafe fn fserr_make_path_vabuf_pak(
     caller: *const c_char,
     linenum: c_int,
@@ -1687,10 +2015,16 @@ unsafe fn fserr_make_path_vabuf_pak(
 ) -> *mut c_char {
     let mut tail = [0 as c_char; MAX_OSPATH];
 
-    q_snprintf(tail.as_mut_ptr(), MAX_OSPATH, c"pak%i.pak".as_ptr(), index);
-    fserr_make_path_buf(caller, linenum, base, buf, siz, tail.as_ptr())
+    // SAFETY: the local tail fits the formatted int; the caller supplies the output extent.
+    unsafe {
+        q_snprintf(tail.as_mut_ptr(), MAX_OSPATH, c"pak%i.pak".as_ptr(), index);
+        fserr_make_path_buf(caller, linenum, base, buf, siz, tail.as_ptr())
+    }
 }
 
+///
+/// # Safety
+/// As for fserr_make_path_vabuf_pak; name must also be a live C string.
 unsafe fn fserr_make_path_vabuf_name(
     caller: *const c_char,
     linenum: c_int,
@@ -1701,211 +2035,187 @@ unsafe fn fserr_make_path_vabuf_name(
 ) -> *mut c_char {
     let mut tail = [0 as c_char; MAX_OSPATH];
 
-    q_snprintf(tail.as_mut_ptr(), MAX_OSPATH, c"%s".as_ptr(), name);
-    fserr_make_path_buf(caller, linenum, base, buf, siz, tail.as_ptr())
+    // SAFETY: snprintf bounds and terminates tail; the base and output satisfy the builder.
+    unsafe {
+        q_snprintf(tail.as_mut_ptr(), MAX_OSPATH, c"%s".as_ptr(), name);
+        fserr_make_path_buf(caller, linenum, base, buf, siz, tail.as_ptr())
+    }
 }
 
 /// The preview and mount must see the same archives, including the cap.
+///
+/// # Safety
+/// scandir must stay a valid directory C string through enumeration.
 unsafe fn fs_list_zips(
     scandir: *const c_char,
     names: &mut [[c_char; MAX_QPATH]; MAX_PK3_PER_DIR],
 ) -> usize {
-    let mut find: FSFindC = core::mem::zeroed();
+    let mut find = FSFindC { priv_: core::ptr::null_mut(), name: [0; MAX_OSPATH] };
     let mut count = 0;
-    let mut name = Sys_FindFirstFile((&raw mut find).cast(), scandir, c"*.pk3".as_ptr());
+    // SAFETY: find is local, and both directory and pattern are terminated.
+    let mut name = unsafe { Sys_FindFirstFile((&raw mut find).cast(), scandir, c"*.pk3".as_ptr()) };
     while !name.is_null() {
         if count == MAX_PK3_PER_DIR {
-            CON_Printf(
-                PRINT_TERMONLY,
-                c"WARNING: more than %i pk3 files in %s, ignoring the rest\n".as_ptr(),
-                MAX_PK3_PER_DIR as c_int,
-                scandir,
-            );
+            // SAFETY: the count and live directory match the diagnostic's format.
+            unsafe {
+                CON_Printf(
+                    PRINT_TERMONLY,
+                    c"WARNING: more than %i pk3 files in %s, ignoring the rest\n".as_ptr(),
+                    MAX_PK3_PER_DIR as c_int,
+                    scandir,
+                );
+            }
             break;
         }
-        q_strlcpy(names[count].as_mut_ptr(), name, MAX_QPATH);
+        // SAFETY: the current name lives until FindNext, and the row has MAX_QPATH bytes.
+        unsafe {
+            q_strlcpy(names[count].as_mut_ptr(), name, MAX_QPATH);
+            name = Sys_FindNextFile((&raw mut find).cast());
+        }
         count += 1;
-        name = Sys_FindNextFile((&raw mut find).cast());
     }
-    Sys_FindClose((&raw mut find).cast());
+    // SAFETY: close exactly the context passed to FindFirst, including on early exit.
+    unsafe { Sys_FindClose((&raw mut find).cast()) };
     count
+}
+
+/// # Safety
+/// The caller exclusively owns the zone and the search list. A supplied
+/// archive is live and transfers to the new node; a directory is a C string.
+unsafe fn mount_path(path_id: c_uint, source: Mount) {
+    // SAFETY: the zone returns aligned, zeroed storage or reports a fatal error.
+    let search = unsafe {
+        Z_Malloc(core::mem::size_of::<SearchPathC>() as c_int, Z_MAINZONE).cast::<SearchPathC>()
+    };
+    match source {
+        // SAFETY: the node is private until linked; unused fields stay zero.
+        Mount::Pak(pak) => unsafe { (*search).pack = pak },
+        // SAFETY: the mounted zip is owned by the new node.
+        Mount::Zip(zip) => unsafe { (*search).zip = zip },
+        Mount::Dir(dir, line) => {
+            // SAFETY: dir is terminated and the node has a fresh MAX_OSPATH field.
+            unsafe {
+                qerr_strlcpy(
+                    c"FS_AddGameDirectory".as_ptr(), line,
+                    (&raw mut (*search).filename).cast(), dir, MAX_OSPATH,
+                );
+            }
+        }
+    }
+    // SAFETY: publish the initialized node on the engine's exclusive list.
+    unsafe {
+        (*search).path_id = path_id;
+        (*search).next = FS_SEARCHPATHS;
+        FS_SEARCHPATHS = search;
+    }
+}
+
+enum Mount {
+    Pak(*mut PackC),
+    Zip(*mut ZipPackC),
+    Dir(*const c_char, c_int),
 }
 
 /// `FS_AddGameDirectory` -- set fs_gamedir/fs_userdir/fs_gamedir_nopath, add
 /// the directory, then load every pak and every pk3 in it.  The C reaches the
 /// userdir half with a `goto add_pakfile`; the loop here is the same control
 /// flow (gamedir first, then the userdir when it is a different place).
+///
+/// # Safety
+/// Requires exclusive filesystem and zone access. dir must remain a valid
+/// C string independent of the path globals throughout the mount.
 unsafe fn fs_add_game_directory(dir: *const c_char, base_fs: c_int) {
     // The searchpaths change: an open lookup batch starts over (#1225).
-    FS_LookupBatchInvalidate();
+    // SAFETY: the caller owns the search path and its lookup batch.
+    unsafe { FS_LookupBatchInvalidate() };
     let mut pakfile = [0 as c_char; MAX_OSPATH];
-    let path_id: c_uint;
-    let mut do_userdir = 0;
 
-    qerr_strlcpy(
-        c"FS_AddGameDirectory".as_ptr(),
-        947,
-        (&raw mut fs_gamedir_nopath).cast::<c_char>(),
-        dir,
-        MAX_QPATH,
-    );
-    fserr_make_path_buf(
-        c"FS_AddGameDirectory".as_ptr(),
-        949,
-        MAKEPATH_BASEDIR,
-        (&raw mut FS_GAMEDIR).cast::<c_char>(),
-        MAX_OSPATH,
-        dir,
-    );
-    fserr_make_path_buf(
-        c"FS_AddGameDirectory".as_ptr(),
-        951,
-        MAKEPATH_USERBASE,
-        (&raw mut FS_USERDIR).cast::<c_char>(),
-        MAX_OSPATH,
-        dir,
-    );
-    fs_quake_flavor_userdir(dir);
-
-    // assign a path_id to this game directory
-    if !FS_SEARCHPATHS.is_null() {
-        path_id = (*FS_SEARCHPATHS).path_id << 1;
-    } else {
-        path_id = 1;
+    // SAFETY: all three destinations are disjoint engine arrays of the
+    // stated capacities, and dir is independent of the paths being built.
+    unsafe {
+        qerr_strlcpy(
+            c"FS_AddGameDirectory".as_ptr(), 947,
+            (&raw mut fs_gamedir_nopath).cast::<c_char>(), dir, MAX_QPATH,
+        );
+        fserr_make_path_buf(
+            c"FS_AddGameDirectory".as_ptr(), 949, MAKEPATH_BASEDIR,
+            (&raw mut FS_GAMEDIR).cast::<c_char>(), MAX_OSPATH, dir,
+        );
+        fserr_make_path_buf(
+            c"FS_AddGameDirectory".as_ptr(), 951, MAKEPATH_USERBASE,
+            (&raw mut FS_USERDIR).cast::<c_char>(),
+            MAX_OSPATH,
+            dir,
+        );
+        fs_quake_flavor_userdir(dir);
     }
 
-    // Recorded where it is assigned rather than recomputed by walking the
-    // searchpath later.
-    if q_strcasecmp(dir, c"portals".as_ptr()) == 0 {
-        FS_PORTALS_PATH_ID = path_id;
+    // SAFETY: a non-null head belongs to the current live search list.
+    let previous = unsafe { FS_SEARCHPATHS.as_ref().map(|head| head.path_id) };
+    let path_id = path_rules::next_path_id(previous);
+    // SAFETY: dir is still live and the path id belongs to this mount.
+    if unsafe { CStr::from_ptr(dir) }.to_bytes().eq_ignore_ascii_case(b"portals") {
+        // SAFETY: the caller owns filesystem globals.
+        unsafe { FS_PORTALS_PATH_ID = path_id; }
     }
 
-    loop {
-        // add any pak files in the format pak0.pak pak1.pak, ...; Hexen II
-        // cannot stop at the first unavailable pak, since the mission pack has
-        // only pak3 and hw only pak4.
-        let mut i: c_int = 0;
-        while i < 10 {
-            let base = if do_userdir != 0 {
-                MAKEPATH_USERDIR
-            } else {
-                MAKEPATH_GAMEDIR
+    for base in [MAKEPATH_GAMEDIR, MAKEPATH_USERDIR] {
+        let user = base == MAKEPATH_USERDIR;
+        let game_dir = FS_GetGamedir();
+        let user_dir = FS_GetUserdir();
+        let scandir = if user { user_dir } else { game_dir };
+        if user {
+            // SAFETY: both paths were terminated by the builders above.
+            if !do_userdirs() || unsafe { strcmp(game_dir, user_dir) } == 0 {
+                break;
+            }
+            // SAFETY: user_dir names the initialized user path.
+            unsafe { Sys_mkdir(user_dir, 1) };
+        }
+
+        // Probe all ten slots: the mission pack has only pak3, hw only pak4.
+        for i in 0..10 {
+            // SAFETY: the builder writes a terminated path to the local array
+            // before the loader consumes it under the active zone ownership.
+            let pak = unsafe {
+                fserr_make_path_vabuf_pak(
+                    c"FS_AddGameDirectory".as_ptr(), 974, base, pakfile.as_mut_ptr(), MAX_OSPATH, i,
+                );
+                fs_load_pack_file(pakfile.as_ptr(), i, base_fs, FS_QUAKE_NONE, None)
             };
-            fserr_make_path_vabuf_pak(
-                c"FS_AddGameDirectory".as_ptr(),
-                974,
-                base,
-                pakfile.as_mut_ptr(),
-                MAX_OSPATH,
-                i,
-            );
-            let pak = fs_load_pack_file(pakfile.as_ptr(), i, base_fs, FS_QUAKE_NONE, None);
             if !pak.is_null() {
-                let search = Z_Malloc(
-                    core::mem::size_of::<SearchPathC>() as c_int,
-                    Z_MAINZONE,
-                )
-                .cast::<SearchPathC>();
-                (*search).path_id = path_id;
-                (*search).pack = pak;
-                (*search).next = FS_SEARCHPATHS;
-                FS_SEARCHPATHS = search;
+                // SAFETY: the loader transfers this live pak to the search list.
+                unsafe { mount_path(path_id, Mount::Pak(pak)) };
             }
-            i += 1;
         }
 
-        // add any .pk3 archives in this directory, alphabetically.  Pushed
-        // after the numbered paks and before the loose directory, so the
-        // search order is loose files, then pk3s, then paks; within the pk3s
-        // the alphabetically last wins, because each is pushed onto the head.
-        {
-            let mut zipnames = [[0 as c_char; MAX_QPATH]; MAX_PK3_PER_DIR];
-            let scandir = if do_userdir != 0 {
-                (&raw const FS_USERDIR).cast::<c_char>()
-            } else {
-                (&raw const FS_GAMEDIR).cast::<c_char>()
-            };
-
-            let numzips = fs_list_zips(scandir, &mut zipnames);
-
-            // Sys_FindFirstFile makes no ordering promise -- readdir order is
-            // filesystem order -- so sort rather than assume.
-            if numzips > 1 {
-                qsort(
-                    zipnames.as_mut_ptr().cast::<c_void>(),
-                    numzips,
-                    MAX_QPATH,
-                    fs_compare_zip_names,
-                );
-            }
-
-            let mut j: usize = 0;
-            while j < numzips {
-                let base = if do_userdir != 0 {
-                    MAKEPATH_USERDIR
-                } else {
-                    MAKEPATH_GAMEDIR
-                };
+        // Each mount goes to the head, so the last alphabetical pk3 wins
+        // over the other pk3s and paks. Loose files will beat all of them.
+        let mut zipnames = [[0 as c_char; MAX_QPATH]; MAX_PK3_PER_DIR];
+        // SAFETY: scandir remains the active, terminated directory.
+        let numzips = unsafe { fs_list_zips(scandir, &mut zipnames) };
+        if numzips > 1 {
+            // SAFETY: the initialized prefix consists of numzips terminated
+            // MAX_QPATH rows, as required by the comparator.
+            unsafe { qsort(zipnames.as_mut_ptr().cast(), numzips, MAX_QPATH, fs_compare_zip_names) };
+        }
+        for name in &zipnames[..numzips] {
+            // SAFETY: name is a terminated enumeration result, and pakfile
+            // is writable for the builder's full output bound.
+            let zip = unsafe {
                 fserr_make_path_vabuf_name(
-                    c"FS_AddGameDirectory".as_ptr(),
-                    1028,
-                    base,
-                    pakfile.as_mut_ptr(),
-                    MAX_OSPATH,
-                    zipnames[j].as_ptr(),
+                    c"FS_AddGameDirectory".as_ptr(), 1028, base,
+                    pakfile.as_mut_ptr(), MAX_OSPATH, name.as_ptr(),
                 );
-                let zip = fs_load_zip_file(pakfile.as_ptr(), base_fs, None);
-                if !zip.is_null() {
-                    let search = Z_Malloc(
-                        core::mem::size_of::<SearchPathC>() as c_int,
-                        Z_MAINZONE,
-                    )
-                    .cast::<SearchPathC>();
-                    (*search).path_id = path_id;
-                    (*search).zip = zip;
-                    (*search).next = FS_SEARCHPATHS;
-                    FS_SEARCHPATHS = search;
-                }
-                j += 1;
+                fs_load_zip_file(pakfile.as_ptr(), base_fs, None)
+            };
+            if !zip.is_null() {
+                // SAFETY: the loader transfers this live zip to the search list.
+                unsafe { mount_path(path_id, Mount::Zip(zip)) };
             }
         }
-
-        // add the directory itself, ~after~ the paks in it, so a loose file
-        // overrides the packaged copy.
-        let search =
-            Z_Malloc(core::mem::size_of::<SearchPathC>() as c_int, Z_MAINZONE).cast::<SearchPathC>();
-        if do_userdir != 0 {
-            qerr_strlcpy(
-                c"FS_AddGameDirectory".as_ptr(),
-                1048,
-                (*search).filename.as_mut_ptr(),
-                (&raw const FS_USERDIR).cast::<c_char>(),
-                MAX_OSPATH,
-            );
-        } else {
-            qerr_strlcpy(
-                c"FS_AddGameDirectory".as_ptr(),
-                1049,
-                (*search).filename.as_mut_ptr(),
-                (&raw const FS_GAMEDIR).cast::<c_char>(),
-                MAX_OSPATH,
-            );
-        }
-        (*search).path_id = path_id;
-        (*search).next = FS_SEARCHPATHS;
-        FS_SEARCHPATHS = search;
-
-        if do_userdir != 0 {
-            return;
-        }
-        do_userdir = 1;
-
-        // add the user's directory to the search path and its paks too, but
-        // only where that is a different place from the install directory.
-        if !do_userdirs() || strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {
-            return;
-        }
-        Sys_mkdir((&raw const FS_USERDIR).cast::<c_char>(), 1);
+        // SAFETY: scandir is the live path for this half of the mount.
+        unsafe { mount_path(path_id, Mount::Dir(scandir, if user { 1048 } else { 1049 })) };
     }
 }
 
@@ -1914,225 +2224,222 @@ use crate::zone::Cache_Flush;
 extern "C" {
     /// engine/hexen2/host.h -- `qboolean host_initialized`.
     static host_initialized: c_int;
-    fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
 }
 
 /// `_PRINT_NORMAL` -- what the C's `Con_Printf (fmt, ...)` macro passes.
 const PRINT_NORMAL: c_uint = 0;
 #[cfg(feature = "sv_main_hw")]
+///
+/// # Safety
+/// The server owns its info buffer and dir is a disjoint C string.
 unsafe fn set_hw_serverinfo(dir: *const c_char) {
-    let (info, size) = crate::sv_main_hw::serverinfo();
-    crate::info_str::Info_SetValueForStarKey(info, c"*gamedir".as_ptr(), dir, size);
+    // SAFETY: the caller has exclusive access to the active server.
+    let (info, size) = unsafe { crate::sv_main_hw::serverinfo() };
+    // SAFETY: info and its matching capacity come from the server; key and value are terminated.
+    unsafe { crate::info_str::Info_SetValueForStarKey(info, c"*gamedir".as_ptr(), dir, size) };
 }
 
 
 /// pointing the gamedir variables at "hw".
 /// serverinfo write inside it is the hwsv-only hook.
+///
+/// # Safety
+/// Requires exclusive access to initialized path globals and HW server state.
 unsafe fn set_hw_dir() {
-    qerr_strlcpy(
-        c"set_hw_dir".as_ptr(),
-        1143,
-        (&raw mut fs_gamedir_nopath).cast::<c_char>(),
-        c"hw".as_ptr(),
-        MAX_QPATH,
-    );
-    fserr_make_path_buf(
-        c"set_hw_dir".as_ptr(),
-        1145,
-        MAKEPATH_BASEDIR,
-        (&raw mut FS_GAMEDIR).cast::<c_char>(),
-        MAX_OSPATH,
-        c"hw".as_ptr(),
-    );
-    fserr_make_path_buf(
-        c"set_hw_dir".as_ptr(),
-        1147,
-        MAKEPATH_USERBASE,
-        (&raw mut FS_USERDIR).cast::<c_char>(),
-        MAX_OSPATH,
-        c"hw".as_ptr(),
-    );
+    let hw = c"hw".as_ptr();
+    // SAFETY: all three arrays are exclusive, have the indicated capacities
+    // and cannot alias the literal name or either base.
+    unsafe {
+        qerr_strlcpy(c"set_hw_dir".as_ptr(), 1143, (&raw mut fs_gamedir_nopath).cast(), hw, MAX_QPATH);
+        fserr_make_path_buf(
+            c"set_hw_dir".as_ptr(), 1145, MAKEPATH_BASEDIR,
+            (&raw mut FS_GAMEDIR).cast(), MAX_OSPATH, hw,
+        );
+        fserr_make_path_buf(
+            c"set_hw_dir".as_ptr(), 1147, MAKEPATH_USERBASE,
+            (&raw mut FS_USERDIR).cast(), MAX_OSPATH, hw,
+        );
+    }
     #[cfg(feature = "sv_main_hw")]
-    set_hw_serverinfo(c"hw".as_ptr());
+    // SAFETY: the server info buffer is live and hw points to a literal.
+    unsafe { set_hw_serverinfo(hw) };
 }
 
 /// `FS_HWGamedir` (H2W_INTEGRATED only in the C).  A wire string must be one
 /// safe directory component: not empty, not a path, not traversal, not a
 /// reserved local base directory, and only [A-Za-z0-9_.-].
+///
+/// # Safety
+/// Requires exclusive access to initialized search paths and cache. dir is
+/// a C string that survives cache flushes, path replacement and callbacks.
 #[no_mangle]
 pub unsafe extern "C" fn FS_HWGamedir(dir: *const c_char) -> c_int {
     // The searchpaths change: an open lookup batch starts over (#1225).
-    FS_LookupBatchInvalidate();
-    let mut p = dir.cast::<u8>();
-
-    if *p == 0
-        || strlen(dir) >= MAX_QPATH
-        || strcmp(dir, c".".as_ptr()) == 0
-        || !strstr(dir, c"..".as_ptr()).is_null()
-        || q_strcasecmp(dir, c"data1".as_ptr()) == 0
-        || q_strcasecmp(dir, c"portals".as_ptr()) == 0
-    {
+    // SAFETY: the engine owns the active batch and dir is terminated.
+    unsafe { FS_LookupBatchInvalidate() };
+    // SAFETY: borrow the wire string only for validation.
+    if !path_rules::wire_component(unsafe { CStr::from_ptr(dir) }.to_bytes()) {
         return 0;
     }
-    while *p != 0 {
-        let c = *p;
-        let ok = (c >= b'a' && c <= b'z')
-            || (c >= b'A' && c <= b'Z')
-            || (c >= b'0' && c <= b'9')
-            || c == b'_'
-            || c == b'-'
-            || c == b'.';
-        if !ok {
-            return 0;
-        }
-        p = p.add(1);
-    }
 
-    if FS_HW_SAVED_PATHS.is_null() {
+    // SAFETY: saved search paths are touched only during exclusive game switches.
+    if unsafe { FS_HW_SAVED_PATHS.is_null() } {
         // Keep the local game's paths alive, but out of the server's search
         // order; only temporary HW/mod entries above the base are freed.
-        FS_HW_SAVED_PATHS = FS_SEARCHPATHS;
-        q_strlcpy(
-            (&raw mut FS_HW_SAVED_GAME).cast::<c_char>(),
-            (&raw const fs_gamedir_nopath).cast::<c_char>(),
-            MAX_QPATH,
-        );
-        q_strlcpy(
-            (&raw mut FS_HW_SAVED_GAMEDIR).cast::<c_char>(),
-            (&raw const FS_GAMEDIR).cast::<c_char>(),
-            MAX_OSPATH,
-        );
-        q_strlcpy(
-            (&raw mut FS_HW_SAVED_USERDIR).cast::<c_char>(),
-            (&raw const FS_USERDIR).cast::<c_char>(),
-            MAX_OSPATH,
-        );
-        FS_HW_SAVED_FLAGS = gameflags;
-        FS_SEARCHPATHS = FS_BASE_SEARCHPATHS;
+        // SAFETY: matching source and backup arrays are disjoint, initialized
+        // and the original list stays allocated until restoration.
+        unsafe {
+            FS_HW_SAVED_PATHS = FS_SEARCHPATHS;
+            q_strlcpy(
+                (&raw mut FS_HW_SAVED_GAME).cast(), (&raw const fs_gamedir_nopath).cast(), MAX_QPATH,
+            );
+            q_strlcpy((&raw mut FS_HW_SAVED_GAMEDIR).cast(), FS_GetGamedir(), MAX_OSPATH);
+            q_strlcpy((&raw mut FS_HW_SAVED_USERDIR).cast(), FS_GetUserdir(), MAX_OSPATH);
+            FS_HW_SAVED_FLAGS = gameflags;
+            FS_SEARCHPATHS = FS_BASE_SEARCHPATHS;
+        }
     } else {
-        fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);
+        // SAFETY: only temporary mounts precede the still-live base sentinel.
+        unsafe { fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0) };
     }
-    Cache_Flush();
-    fs_add_game_directory(c"hw".as_ptr(), 0);
-    if q_strcasecmp(dir, c"hw".as_ptr()) != 0 {
-        fs_add_game_directory(dir, 0);
+    // SAFETY: the engine owns the cache and paths. No borrowed mount survives the flush.
+    unsafe {
+        Cache_Flush();
+        fs_add_game_directory(c"hw".as_ptr(), 0);
+    }
+    // SAFETY: the caller keeps dir alive across the base mount.
+    if unsafe { q_strcasecmp(dir, c"hw".as_ptr()) } != 0 {
+        // SAFETY: this validated component is independent of the path globals.
+        unsafe { fs_add_game_directory(dir, 0) };
     }
     1
 }
 
 /// `FS_HWRestore` -- put the local game's searchpath back, as it was before
 /// the H2W server took the gamedir over.
+///
+/// # Safety
+/// Requires exclusive search path and cache access. Saved local mounts
+/// must not have been freed while the temporary HW mounts were active.
 #[no_mangle]
 pub unsafe extern "C" fn FS_HWRestore() {
     // The searchpaths change: an open lookup batch starts over (#1225).
-    FS_LookupBatchInvalidate();
-    if FS_HW_SAVED_PATHS.is_null() {
+    // SAFETY: the caller owns the lookup batch and the saved list.
+    unsafe { FS_LookupBatchInvalidate() };
+    // SAFETY: no concurrent game switch can change the saved head.
+    if unsafe { FS_HW_SAVED_PATHS.is_null() } {
         return;
     }
-    Cache_Flush();
-    fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);
-    FS_SEARCHPATHS = FS_HW_SAVED_PATHS;
-    FS_HW_SAVED_PATHS = core::ptr::null_mut();
-    gameflags = FS_HW_SAVED_FLAGS;
-    q_strlcpy(
-        (&raw mut fs_gamedir_nopath).cast::<c_char>(),
-        (&raw const FS_HW_SAVED_GAME).cast::<c_char>(),
-        MAX_QPATH,
-    );
-    q_strlcpy(
-        (&raw mut FS_GAMEDIR).cast::<c_char>(),
-        (&raw const FS_HW_SAVED_GAMEDIR).cast::<c_char>(),
-        MAX_OSPATH,
-    );
-    q_strlcpy(
-        (&raw mut FS_USERDIR).cast::<c_char>(),
-        (&raw const FS_HW_SAVED_USERDIR).cast::<c_char>(),
-        MAX_OSPATH,
-    );
+    // SAFETY: the base sentinel belongs to the active list. Only temporary
+    // nodes are released and no reference is kept across either callback.
+    unsafe {
+        Cache_Flush();
+        fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);
+    }
+    // SAFETY: the still-owned saved list and its disjoint, size-matched
+    // backup arrays were populated by FS_HWGamedir.
+    unsafe {
+        FS_SEARCHPATHS = FS_HW_SAVED_PATHS;
+        FS_HW_SAVED_PATHS = core::ptr::null_mut();
+        gameflags = FS_HW_SAVED_FLAGS;
+        q_strlcpy(
+            (&raw mut fs_gamedir_nopath).cast(), (&raw const FS_HW_SAVED_GAME).cast(), MAX_QPATH,
+        );
+        q_strlcpy((&raw mut FS_GAMEDIR).cast(), (&raw const FS_HW_SAVED_GAMEDIR).cast(), MAX_OSPATH);
+        q_strlcpy((&raw mut FS_USERDIR).cast(), (&raw const FS_HW_SAVED_USERDIR).cast(), MAX_OSPATH);
+    }
 }
 
 /// `FS_Gamedir` -- set the gamedir and path to a different directory.  Hexen II
 /// uses it for `-game`; HexenWorld calls it on every map change from
 /// CL_ParseServerData and from SV_Gamedir_f, which is why the three reserved
 /// names below exist at all.
+///
+/// # Safety
+/// Requires exclusive access to initialized search paths and cache. dir is
+/// a C string that survives cache flushes, path replacement and callbacks.
 #[no_mangle]
 pub unsafe extern "C" fn FS_Gamedir(dir: *const c_char) {
     // The searchpaths change: an open lookup batch starts over (#1225).
-    FS_LookupBatchInvalidate();
-    if *dir == 0
-        || strcmp(dir, c".".as_ptr()) == 0
-        || !strstr(dir, c"..".as_ptr()).is_null()
-        || !strstr(dir, c"/".as_ptr()).is_null()
-        || !strstr(dir, c"\\".as_ptr()).is_null()
-        || !strstr(dir, c":".as_ptr()).is_null()
-    {
-        if *(&raw const host_initialized) == 0 {
-            Sys_Error(c"gamedir should be a single directory name, not a path\n".as_ptr());
-        } else {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"gamedir should be a single directory name, not a path\n".as_ptr(),
-            );
-            return;
+    // SAFETY: filesystem mutation is serialized by the caller.
+    unsafe { FS_LookupBatchInvalidate() };
+    // SAFETY: the input is terminated; this borrow ends before any callbacks.
+    if !path_rules::single_component(unsafe { CStr::from_ptr(dir) }.to_bytes()) {
+        let message = c"gamedir should be a single directory name, not a path\n".as_ptr();
+        // SAFETY: the engine controls the host flag and message takes no varargs.
+        if unsafe { host_initialized } == 0 {
+            // SAFETY: message is a static format without arguments.
+            unsafe { Sys_Error(message) };
         }
+        // SAFETY: same literal for the nonfatal diagnostic.
+        unsafe { CON_Printf(PRINT_NORMAL, message) };
+        return;
     }
 
-    if q_strcasecmp((&raw const fs_gamedir_nopath).cast::<c_char>(), dir) == 0 {
+    // SAFETY: both the current name and the request are terminated.
+    if unsafe { q_strcasecmp((&raw const fs_gamedir_nopath).cast(), dir) } == 0 {
         return; // still the same
     }
 
     // free up any current game dir info: the top searchpath dir will be hw and
     // any gamedirs set by this very procedure are removed.
-    fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);
+    // SAFETY: the live base sentinel bounds the list being removed.
+    unsafe { fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0) };
 
     // flush all data, so it will be forced to reload
-    Cache_Flush();
+    // SAFETY: the caller owns the engine cache; no borrow crosses the flush.
+    unsafe { Cache_Flush() };
     // The listings stay correct on their own (each use re-stats); this only
     // frees the old game's directories, which are no longer searched.
     #[cfg(not(windows))]
-    case_cache::flush();
+    // SAFETY: no concurrent case lookup may use these directory listings.
+    unsafe { case_cache::flush() };
 
     // check for reserved gamedirs
-    if q_strcasecmp(dir, c"hw".as_ptr()) == 0 {
+    // SAFETY: the request outlives the flush; only borrow for this comparison.
+    if unsafe { q_strcasecmp(dir, c"hw".as_ptr()) } == 0 {
         if crate::HWSV {
             // the hw server went back to pure hw: adjust our variables
-            set_hw_dir();
+            // SAFETY: this is an exclusive HW server switch.
+            unsafe { set_hw_dir() };
         } else if crate::H2W_INTEGRATED {
             // The HexenWorld client lives inside a plain Hexenwail launch whose
             // base searchpaths were built for data1; the server-directed
             // gamedir has to be mounted now or every model, sound and map it
             // references -- hw/pak4.pak especially -- is unresolvable.
-            fs_add_game_directory(dir, 0);
+            // SAFETY: dir is a validated component, still live after the flush.
+            unsafe { fs_add_game_directory(dir, 0) };
         } else {
             // hw is reserved for hexenworld only; hexen2 should not use it
-            CON_Printf(
-                PRINT_NORMAL,
-                c"WARNING: Gamedir not set to hw :\nIt is reserved for HexenWorld.\n".as_ptr(),
-            );
+            // SAFETY: the diagnostic is a literal without arguments.
+            unsafe {
+                CON_Printf(
+                    PRINT_NORMAL,
+                    c"WARNING: Gamedir not set to hw :\nIt is reserved for HexenWorld.\n".as_ptr(),
+                );
+            }
         }
         return;
     }
 
-    if q_strcasecmp(dir, c"portals".as_ptr()) == 0 {
-        // hw must stay above portals in the hierarchy; hypothetical for h2
+    // SAFETY: dir still names the caller's terminated, independent request.
+    let reserved = unsafe {
+        q_strcasecmp(dir, c"portals".as_ptr()) == 0 || q_strcasecmp(dir, c"data1".as_ptr()) == 0
+    };
+    if reserved {
+        // hw must stay above portals and data1 in the hierarchy.
         if crate::HWSV {
-            set_hw_dir();
+            // SAFETY: this is an exclusive HW server switch.
+            unsafe { set_hw_dir() };
         }
         return;
     }
 
-    if q_strcasecmp(dir, c"data1".as_ptr()) == 0 {
-        // hypothetical: no hw mod is supposed to do this
-        if crate::HWSV {
-            set_hw_dir();
-        }
-        return;
-    }
-
-    // a new gamedir: let's set it here
-    fs_add_game_directory(dir, 0);
+    // SAFETY: the new component is valid and independent of path globals.
+    unsafe { fs_add_game_directory(dir, 0) };
     #[cfg(feature = "sv_main_hw")]
-    set_hw_serverinfo(dir);
+    // SAFETY: the request remains valid through publication to the server.
+    unsafe { set_hw_serverinfo(dir) };
 }
 
 //============================================================================
@@ -2158,6 +2465,10 @@ const COPY_READ_BUFSIZE: usize = 8192;
 /// Reachable from the background save worker, so it must stay free of zone
 /// allocation and console output: FS_CreatePath only needs a mutable copy,
 /// which the stack provides, and the caller reports failures with both paths.
+///
+/// # Safety
+/// Non-null arguments must be readable C strings through the copy. The
+/// host user base must be initialized and stable, including on the worker.
 #[no_mangle]
 pub unsafe extern "C" fn FS_CopyFile(
     frompath: *const c_char,
@@ -2168,20 +2479,27 @@ pub unsafe extern "C" fn FS_CopyFile(
     if frompath.is_null() || topath.is_null() {
         return 1;
     }
-    if q_strlcpy(tmp.as_mut_ptr(), topath, MAX_OSPATH) >= MAX_OSPATH {
+    // SAFETY: topath is terminated and tmp is a disjoint MAX_OSPATH array.
+    if unsafe { q_strlcpy(tmp.as_mut_ptr(), topath, MAX_OSPATH) } >= MAX_OSPATH {
         return 1;
     }
     // create directories up to the dest file
-    let err = FS_CreatePath(tmp.as_mut_ptr());
+    // SAFETY: tmp is a private mutable, terminated copy.
+    let err = unsafe { FS_CreatePath(tmp.as_mut_ptr()) };
     if err != 0 {
         return err;
     }
 
-    Sys_CopyFile(frompath, topath)
+    // SAFETY: both non-null paths remain live through the platform copy.
+    unsafe { Sys_CopyFile(frompath, topath) }
 }
 
 /// `FS_WriteFileFromHandle` -- copy an already-open file's first `size` bytes
 /// to a path, creating directories as needed.
+///
+/// # Safety
+/// Non-null fromfile must be an open, readable stream under caller control;
+/// non-null topath must remain a C string. Host paths and console must be live.
 #[no_mangle]
 pub unsafe extern "C" fn FS_WriteFileFromHandle(
     fromfile: *mut LibcFile,
@@ -2191,75 +2509,60 @@ pub unsafe extern "C" fn FS_WriteFileFromHandle(
     let mut buf = [0 as c_char; COPY_READ_BUFSIZE];
     let mut tmp = [0 as c_char; MAX_OSPATH];
 
+    let caller = c"FS_WriteFileFromHandle".as_ptr();
     if fromfile.is_null() || topath.is_null() {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: null input\n".as_ptr(),
-            c"FS_WriteFileFromHandle".as_ptr(),
-        );
+        // SAFETY: caller is a static C string matching %s.
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s: null input\n".as_ptr(), caller) };
         return 1;
     }
-    if q_strlcpy(tmp.as_mut_ptr(), topath, MAX_OSPATH) >= MAX_OSPATH {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: path too long\n".as_ptr(),
-            c"FS_WriteFileFromHandle".as_ptr(),
-        );
+    // SAFETY: topath is terminated and tmp is a private MAX_OSPATH array.
+    if unsafe { q_strlcpy(tmp.as_mut_ptr(), topath, MAX_OSPATH) } >= MAX_OSPATH {
+        // SAFETY: caller is a static C string matching %s.
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s: path too long\n".as_ptr(), caller) };
         return 1;
     }
 
-    // create directories up to the dest file
-    let err = FS_CreatePath(tmp.as_mut_ptr());
+    // SAFETY: tmp is a private, writable copy with a terminator.
+    let err = unsafe { FS_CreatePath(tmp.as_mut_ptr()) };
     if err != 0 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: unable to create directory\n".as_ptr(),
-            c"FS_WriteFileFromHandle".as_ptr(),
-        );
+        // SAFETY: caller is a static C string matching %s.
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s: unable to create directory\n".as_ptr(), caller) };
         return err;
     }
 
-    let out = fs_fopen(topath, c"wb".as_ptr());
+    // SAFETY: the caller keeps topath valid through the open.
+    let out = unsafe { fs_fopen(topath, c"wb".as_ptr()) };
     if out.is_null() {
-        // The C names the path first and the function second here, which is
-        // the wrong way round; kept as written.
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: unable to create %s\n".as_ptr(),
-            topath,
-            c"FS_WriteFileFromHandle".as_ptr(),
-        );
+        // The C names the path first and the function second here.
+        // SAFETY: both arguments are live C strings matching the format.
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s: unable to create %s\n".as_ptr(), topath, caller) };
         return 1;
     }
 
     let mut remaining = size;
     while remaining != 0 {
-        let count = if remaining < COPY_READ_BUFSIZE {
-            remaining
-        } else {
-            COPY_READ_BUFSIZE
+        let count = remaining.min(buf.len());
+        // SAFETY: both streams are open. Write only a completely read
+        // chunk; count cannot exceed the private scratch buffer.
+        let copied = unsafe {
+            fread(buf.as_mut_ptr().cast(), 1, count, fromfile) == count
+                && fwrite(buf.as_ptr().cast(), 1, count, out) == count
         };
-
-        if fread(buf.as_mut_ptr().cast::<c_void>(), 1, count, fromfile) != count {
+        if !copied {
             break;
         }
-        if fwrite(buf.as_ptr().cast::<c_void>(), 1, count, out) != count {
-            break;
-        }
-
         remaining -= count;
     }
-
-    fclose(out);
-
-    if remaining == 0 {
-        0
-    } else {
-        1
-    }
+    // SAFETY: out was opened here and has not been closed, even on short I/O.
+    unsafe { fclose(out) };
+    (remaining != 0) as c_int
 }
 
 /// `FS_WriteFile` -- write a buffer under the user's gamedir.
+///
+/// # Safety
+/// filename is a C string; data must remain readable for len bytes across
+/// console callbacks. Requires initialized, exclusive filesystem access.
 #[no_mangle]
 pub unsafe extern "C" fn FS_WriteFile(
     filename: *const c_char,
@@ -2269,38 +2572,44 @@ pub unsafe extern "C" fn FS_WriteFile(
     let mut name = [0 as c_char; MAX_OSPATH];
     let mut err: c_int = 0;
 
-    FS_MakePath_BUF(
-        MAKEPATH_USERDIR,
-        &mut err,
-        name.as_mut_ptr(),
-        MAX_OSPATH,
-        filename,
-    );
+    // SAFETY: the path builder receives a disjoint output and error slot
+    // with a live filename and initialized user directory.
+    unsafe {
+        FS_MakePath_BUF(MAKEPATH_USERDIR, &mut err, name.as_mut_ptr(), MAX_OSPATH, filename);
+    }
     if err != 0 {
         let reason = c"FS_WriteFile: 1359: string buffer overflow!".as_ptr();
         if crate::HWSV {
-            SV_Error(reason);
+            // SAFETY: static diagnostic with no arguments on the server.
+            unsafe { SV_Error(reason) };
         }
-        Host_Error(reason);
+        // SAFETY: static diagnostic with no arguments on the host.
+        unsafe { Host_Error(reason) };
     }
 
-    let f = fs_fopen(name.as_ptr(), c"wb".as_ptr());
+    // SAFETY: the successful builder terminated the local path.
+    let f = unsafe { fs_fopen(name.as_ptr(), c"wb".as_ptr()) };
     if f.is_null() {
-        CON_Printf(PRINT_NORMAL, c"Error opening %s\n".as_ptr(), filename);
+        // SAFETY: filename is a live C string matching %s.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Error opening %s\n".as_ptr(), filename) };
         return 1;
     }
 
-    CON_Printf(
-        PRINT_TERMONLY,
-        c"%s: %s\n".as_ptr(),
-        c"FS_WriteFile".as_ptr(),
-        name.as_ptr(),
-    );
-    let size = fwrite(data, 1, len, f);
-    fclose(f);
-    FS_LookupBatchInvalidate();
+    // SAFETY: both names are live C strings for the duration of the diagnostic.
+    unsafe {
+        CON_Printf(PRINT_TERMONLY, c"%s: %s\n".as_ptr(), c"FS_WriteFile".as_ptr(), name.as_ptr());
+    }
+    // SAFETY: f is privately owned, data has the requested extent, and
+    // the active lookup batch must see even a partial write after close.
+    let size = unsafe { fwrite(data, 1, len, f) };
+    // SAFETY: this is the only close and the caller owns the lookup batch.
+    unsafe {
+        fclose(f);
+        FS_LookupBatchInvalidate();
+    }
     if size != len {
-        CON_Printf(PRINT_NORMAL, c"Error in writing %s\n".as_ptr(), filename);
+        // SAFETY: filename remains a valid string across the write.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Error in writing %s\n".as_ptr(), filename) };
         return 1;
     }
     0
@@ -2309,68 +2618,48 @@ pub unsafe extern "C" fn FS_WriteFile(
 /// `FS_CreatePath` -- make every directory component under the user's path.
 /// The path must either name a file or end in a separator when the full path
 /// is meant to exist.
+///
+/// # Safety
+/// A non-null path is an exclusively writable C string. Host parameters
+/// and their userdir string must remain readable during this operation.
 #[no_mangle]
 pub unsafe extern "C" fn FS_CreatePath(path: *mut c_char) -> c_int {
-    let mut err: c_int = 0;
-
-    if path.is_null() || *path == 0 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: no path!\n".as_ptr(),
-            c"FS_CreatePath".as_ptr(),
-        );
+    let caller = c"FS_CreatePath".as_ptr();
+    // SAFETY: non-null path points to a terminated string, even if empty.
+    if path.is_null() || unsafe { *path } == 0 {
+        // SAFETY: caller is a static string matching %s.
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s: no path!\n".as_ptr(), caller) };
         return 1;
     }
-
-    if !strstr(path, c"..".as_ptr()).is_null() {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Relative pathnames are not allowed.\n".as_ptr(),
-        );
+    // SAFETY: path remains readable until the mutable view below.
+    let bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
+    if bytes.windows(2).any(|w| w == b"..") {
+        // SAFETY: static format with no arguments.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Relative pathnames are not allowed.\n".as_ptr()) };
         return 1;
     }
-
-    let userdir = (*host_parms).userdir;
-    let offset = strlen(userdir);
-    if offset != 0 && strstr(path, userdir) != path {
-        Sys_Error(c"Attempted to create a directory out of user's path".as_ptr());
-    }
-
-    let mut ofs = path.add(offset);
-    if *ofs == 0 {
-        return 0; // not necessarily an error
-    }
-    // check for the path separator after the userdir
-    if is_dir_separator(*ofs) {
-        ofs = ofs.add(1);
-    } else if offset != 0 {
-        // if the userdir itself has no trailing separator either, then it is a
-        // bad path
-        if !is_dir_separator(*userdir.add(offset - 1)) {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"%s: bad path\n".as_ptr(),
-                c"FS_CreatePath".as_ptr(),
-            );
+    // SAFETY: the initialized host owns a stable terminated user base.
+    let userdir = unsafe { CStr::from_ptr((*host_parms).userdir) };
+    let start = match path_rules::start(bytes, userdir.to_bytes()) {
+        Ok(start) => start,
+        Err(path_rules::PathError::OutsideUserdir) => {
+            // SAFETY: static format with no arguments.
+            unsafe { Sys_Error(c"Attempted to create a directory out of user's path".as_ptr()) }
+        }
+        Err(path_rules::PathError::MissingSeparator) => {
+            // SAFETY: caller is a static C string matching %s.
+            unsafe { CON_Printf(PRINT_NORMAL, c"%s: bad path\n".as_ptr(), caller) };
             return 1;
         }
-    }
-
-    while *ofs != 0 {
-        let c = *ofs;
-        if is_dir_separator(c) {
-            // create the directory
-            *ofs = 0;
-            err = Sys_mkdir(path, 0);
-            *ofs = c;
-            if err != 0 {
-                break;
-            }
-        }
-        ofs = ofs.add(1);
-    }
-
-    err
+    };
+    let len = bytes.len();
+    // SAFETY: the measured, exclusively writable extent excludes the final
+    // terminator; neither shared view is used during mutation.
+    let path = unsafe { core::slice::from_raw_parts_mut(path.cast(), len) };
+    path_rules::create_dirs(path, start, |prefix| {
+        // SAFETY: each prefix ends with a temporary NUL. mkdir reads it synchronously.
+        unsafe { Sys_mkdir(prefix.as_ptr().cast(), 0) }
+    })
 }
 
 //============================================================================
@@ -2383,76 +2672,99 @@ extern "C" {
     fn COM_FileBase(input: *const c_char, out: *mut c_char, outsize: usize);
 }
 
+mod load_rules {
+    #![forbid(unsafe_code)]
+
+    use super::{c_int, c_long, LOADFILE_STACK, LOADFILE_TEMPHUNK};
+
+    // The trailing NUL must fit both the allocation and the C int passed
+    // to the engine allocators, even on systems with a 64-bit long.
+    pub(super) fn allocation_size(len: c_long) -> Option<c_int> {
+        c_int::try_from(len).ok().filter(|&n| n >= 0)?.checked_add(1)
+    }
+
+    pub(super) fn destination(request: c_int, size: c_int, stack_size: c_long) -> c_int {
+        if request == LOADFILE_STACK && c_long::from(size) > stack_size {
+            LOADFILE_TEMPHUNK
+        } else {
+            request
+        }
+    }
+}
+
 /// `FS_AllocLoadBuffer` -- the allocation half of a load, split out so the
 /// archive path can obtain a buffer by exactly the same rules before inflating
 /// into it (uhexen2-pzha).
+///
+/// # Safety
+/// The engine serializes loads. path is a C string and the selected
+/// allocator is initialized, including the current zone, cache user or
+/// writable caller buffer and capacity for those variants.
 unsafe fn fs_alloc_load_buffer(path: *const c_char, usehunk: c_int, len: c_long) -> *mut u8 {
-    // Every allocator below but malloc takes an int size, and the terminator
-    // write at the end indexes by the full long.  A loose file past 2 GB
-    // would truncate len+1 to a small or negative int, get a buffer to
-    // match, and then write the terminator gigabytes past it.  The zip path
-    // already refuses entries over 0x7fffffff, and len+1 has to fit the int
-    // as well, so the line is one byte lower here (r37 audit, bug 23).
-    if len < 0 || len >= 0x7fff_ffff {
-        Sys_Error(
-            c"%s: %s is too large to load (%ld bytes)".as_ptr(),
-            c"FS_AllocLoadBuffer".as_ptr(),
-            path,
-            len,
-        );
-    }
-
-    let mut base = [0 as c_char; 32];
-
-    // extract the file's base name for the hunk tag
-    COM_FileBase(path, base.as_mut_ptr(), 32);
-
-    let buf: *mut c_void = match usehunk {
-        LOADFILE_HUNK => Hunk_AllocName(len as c_int + 1, base.as_ptr()),
-        LOADFILE_TEMPHUNK => Hunk_TempAlloc(len as c_int + 1),
-        LOADFILE_ZONE => Z_Malloc(len as c_int + 1, ZONE_NUM),
-        LOADFILE_CACHE => Cache_Alloc(LOADCACHE, len as c_int + 1, base.as_ptr()),
-        LOADFILE_STACK => {
-            if len < LOADSIZE {
-                LOADBUF.cast::<c_void>()
-            } else {
-                Hunk_TempAlloc(len as c_int + 1)
-            }
-        }
-        LOADFILE_MALLOC => malloc(len as usize + 1),
-        _ => {
+    let Some(size) = load_rules::allocation_size(len) else {
+        // SAFETY: the path and C long match the diagnostic format.
+        unsafe {
             Sys_Error(
-                c"%s: bad usehunk".as_ptr(),
-                c"FS_AllocLoadBuffer".as_ptr(),
+                c"%s: %s is too large to load (%ld bytes)".as_ptr(),
+                c"FS_AllocLoadBuffer".as_ptr(), path, len,
             );
         }
     };
 
+    let mut base = [0 as c_char; 32];
+    // SAFETY: path is terminated; the local tag buffer has the specified capacity.
+    unsafe { COM_FileBase(path, base.as_mut_ptr(), base.len()) };
+    // SAFETY: the load is serialized with updates to the stack capacity.
+    let target = load_rules::destination(usehunk, size, unsafe { LOADSIZE });
+    let buf = match target {
+        // SAFETY: size is positive and the initialized hunk copies the local tag.
+        LOADFILE_HUNK => unsafe { Hunk_AllocName(size, base.as_ptr()) },
+        // SAFETY: size includes the terminator and the temp hunk is available.
+        LOADFILE_TEMPHUNK => unsafe { Hunk_TempAlloc(size) },
+        // SAFETY: the zone loader selected the active zone for this allocation.
+        LOADFILE_ZONE => unsafe { Z_Malloc(size, ZONE_NUM) },
+        // SAFETY: the cache loader supplied an exclusive live cache user.
+        LOADFILE_CACHE => unsafe { Cache_Alloc(LOADCACHE, size, base.as_ptr()) },
+        // SAFETY: destination checked the caller's extent including the terminator.
+        LOADFILE_STACK => unsafe { LOADBUF.cast::<c_void>() },
+        // SAFETY: size is positive and representable by size_t on all targets.
+        LOADFILE_MALLOC => unsafe { malloc(size as usize) },
+        // SAFETY: the diagnostic takes one literal C string.
+        _ => unsafe { Sys_Error(c"%s: bad usehunk".as_ptr(), c"FS_AllocLoadBuffer".as_ptr()) },
+    };
     if buf.is_null() {
-        Sys_Error(
-            c"%s: not enough space for %s".as_ptr(),
-            c"FS_AllocLoadBuffer".as_ptr(),
-            path,
-        );
+        // SAFETY: both strings match the two %s arguments.
+        unsafe {
+            Sys_Error(
+                c"%s: not enough space for %s".as_ptr(), c"FS_AllocLoadBuffer".as_ptr(), path,
+            );
+        }
     }
-
     let bytes = buf.cast::<u8>();
-    *bytes.add(len as usize) = 0;
+    // SAFETY: each successful allocation covers len bytes plus this terminator.
+    unsafe { bytes.add(len as usize).write(0) };
     bytes
 }
 
 /// `FS_ReadIntoBuffer` -- allocate, read the whole thing, and define every
 /// byte even when the read comes up short.
+///
+/// # Safety
+/// Requires the selected load allocator and a stable path C string as in
+/// fs_alloc_load_buffer. Ownership of the readable stream h transfers here.
 unsafe fn fs_read_into_buffer(
     h: *mut LibcFile,
     path: *const c_char,
     usehunk: c_int,
     len: c_long,
 ) -> *mut u8 {
-    let buf = fs_alloc_load_buffer(path, usehunk, len);
-
-    let nread = fread(buf.cast::<c_void>(), 1, len as usize, h);
-    fclose(h);
+    // SAFETY: the current load owns its allocator state and path.
+    let buf = unsafe { fs_alloc_load_buffer(path, usehunk, len) };
+    // SAFETY: buf has at least len writable bytes. This function owns h
+    // and closes it once, regardless of a short read.
+    let nread = unsafe { fread(buf.cast(), 1, len as usize, h) };
+    // SAFETY: h is still open and is not used again.
+    unsafe { fclose(h) };
 
     // A short read means the promised length and the bytes that arrived
     // disagree.  Every caller sizes its parsing from fs_filesize rather than
@@ -2462,19 +2774,17 @@ unsafe fn fs_read_into_buffer(
     // Deliberately not an error -- the loaders' contract is unchanged.
     // uhexen2-huys.
     if nread < len as usize {
-        memset(
-            buf.add(nread).cast::<c_void>(),
-            0,
-            len as usize - nread,
-        );
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"WARNING: %s: short read on %s (%lu of %ld bytes)\n".as_ptr(),
-            c"FS_ReadIntoBuffer".as_ptr(),
-            path,
-            nread as core::ffi::c_ulong,
-            len,
-        );
+        // SAFETY: nread bounds the initialized prefix; fill exactly the
+        // remaining allocation before notifying callers of the short read.
+        unsafe { buf.add(nread).write_bytes(0, len as usize - nread) };
+        // SAFETY: path is live and the counts are passed as C unsigned long and long.
+        unsafe {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"WARNING: %s: short read on %s (%lu of %ld bytes)\n".as_ptr(),
+                c"FS_ReadIntoBuffer".as_ptr(), path, nread as core::ffi::c_ulong, len,
+            );
+        }
     }
 
     buf
@@ -2483,31 +2793,45 @@ unsafe fn fs_read_into_buffer(
 /// `FS_ReadZipIntoBuffer` -- inflate the DEFLATED entry the preceding
 /// FS_OpenFile left in fs_lastzip.  Allocates by the same rules, so from the
 /// caller's side only the bytes' origin differs.
+///
+/// # Safety
+/// Requires the selected load allocator and a stable path C string as in
+/// fs_alloc_load_buffer. The last lookup selected a mounted, len-byte deflated
+/// entry and that mount must remain alive through extraction.
 unsafe fn fs_read_zip_into_buffer(
     path: *const c_char,
     usehunk: c_int,
     len: c_long,
 ) -> *mut u8 {
-    let buf = fs_alloc_load_buffer(path, usehunk, len);
-
-    if fs_zip_read_entry(FS_LASTZIP, FS_LASTZIPENTRY, buf.cast::<c_void>()) == 0 {
-        // Matches FS_ReadIntoBuffer's short-read contract rather than
-        // erroring: callers size their parsing from fs_filesize, so the buffer
-        // has to be fully defined either way.
-        memset(buf.cast::<c_void>(), 0, len as usize);
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"WARNING: %s: corrupt deflate stream for %s in %s\n".as_ptr(),
-            c"FS_ReadZipIntoBuffer".as_ptr(),
-            path,
-            (*FS_LASTZIP).filename.as_ptr(),
-        );
+    // SAFETY: capture the exact entry that supplied len, not the result of
+    // a nested lookup during allocation. The caller keeps this mount alive.
+    let (zip, entry) = unsafe { (FS_LASTZIP, FS_LASTZIPENTRY) };
+    // SAFETY: the selected load destination and path are valid for this load.
+    let buf = unsafe { fs_alloc_load_buffer(path, usehunk, len) };
+    // SAFETY: buf covers the selected entry's uncompressed length.
+    if unsafe { fs_zip_read_entry(zip, entry, buf.cast()) } == 0 {
+        // SAFETY: define the entire payload on failure, just as for a short read.
+        unsafe { buf.write_bytes(0, len as usize) };
+        // SAFETY: the mounted archive and path provide live strings matching %s.
+        unsafe {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"WARNING: %s: corrupt deflate stream for %s in %s\n".as_ptr(),
+                c"FS_ReadZipIntoBuffer".as_ptr(), path, (&raw const (*zip).filename).cast::<c_char>(),
+            );
+        }
     }
 
     buf
 }
 
 /// `FS_LoadFile`
+///
+/// # Safety
+/// Requires serialized filesystem and allocator access. path must stay a
+/// valid C string across callbacks; path_id is null or a disjoint writable
+/// unsigned int. Mounted archives must stay live throughout the load. The
+/// selected allocator state must satisfy fs_alloc_load_buffer.
 unsafe fn fs_load_file(
     path: *const c_char,
     usehunk: c_int,
@@ -2515,29 +2839,34 @@ unsafe fn fs_load_file(
 ) -> *mut u8 {
     let mut h: *mut LibcFile = core::ptr::null_mut();
 
-    // look for it in the filesystem or pack files
-    let len = fs_open_file_internal(FS_SEARCHPATHS, path, &mut h, path_id, 0, 0);
+    // SAFETY: the current list and path are live; the output slots are disjoint.
+    let len = unsafe { fs_open_file_internal(FS_SEARCHPATHS, path, &mut h, path_id, 0, 0) };
     if len < 0 {
         return core::ptr::null_mut();
     }
-
     if h.is_null() {
-        // deflated archive entry -- inflate rather than read
-        return fs_read_zip_into_buffer(path, usehunk, len);
+        // SAFETY: a successful lookup without a stream selected a len-byte deflated member.
+        return unsafe { fs_read_zip_into_buffer(path, usehunk, len) };
     }
-
-    fs_read_into_buffer(h, path, usehunk, len)
+    // SAFETY: the lookup transferred the open stream to this load.
+    unsafe { fs_read_into_buffer(h, path, usehunk, len) }
 }
 
 /// `FS_LoadHunkFileFromOSPath` -- load a loose file by its OS path, with the
 /// same state left behind that the searchpath path leaves.
+///
+/// # Safety
+/// Requires serialized filesystem and hunk access. ospath must remain a
+/// live C string independent of the last-source output buffer.
 #[no_mangle]
 pub unsafe extern "C" fn FS_LoadHunkFileFromOSPath(ospath: *const c_char) -> *mut u8 {
-    let len = Sys_filesize(ospath);
+    // SAFETY: ospath is the caller's live, terminated path.
+    let len = unsafe { Sys_filesize(ospath) };
     if len < 0 {
         return core::ptr::null_mut();
     }
-    let h = fs_fopen(ospath, c"rb".as_ptr());
+    // SAFETY: path and mode are terminated strings.
+    let h = unsafe { fs_fopen(ospath, c"rb".as_ptr()) };
     if h.is_null() {
         return core::ptr::null_mut();
     }
@@ -2545,25 +2874,35 @@ pub unsafe extern "C" fn FS_LoadHunkFileFromOSPath(ospath: *const c_char) -> *mu
     // Callers read fs_filesize, file_from_pak and FS_LastFileSource() as state
     // left behind by the load: PR_LoadProgs uses fs_filesize three times, so a
     // stale one there corrupts the CRC and the bounds check silently.
-    fs_filesize = len;
-    file_from_pak = 0;
-    q_strlcpy(
-        (&raw mut FS_LASTFILE_SOURCE).cast::<c_char>(),
-        ospath,
-        MAX_OSPATH,
-    );
-
-    fs_read_into_buffer(h, ospath, LOADFILE_HUNK, len)
+    // SAFETY: this load owns provenance and the disjoint MAX_OSPATH output.
+    unsafe {
+        fs_filesize = len;
+        file_from_pak = 0;
+        q_strlcpy((&raw mut FS_LASTFILE_SOURCE).cast(), ospath, MAX_OSPATH);
+    }
+    // SAFETY: h is an owned readable stream and the hunk is initialized.
+    unsafe { fs_read_into_buffer(h, ospath, LOADFILE_HUNK, len) }
 }
 
 /// `FS_LoadHunkFile`
+///
+/// # Safety
+/// Requires serialized filesystem and allocator access. path must stay a
+/// valid C string across callbacks; path_id is null or a disjoint writable
+/// unsigned int. Mounted archives must stay live throughout the load.
 #[no_mangle]
 pub unsafe extern "C" fn FS_LoadHunkFile(path: *const c_char, path_id: *mut c_uint) -> *mut u8 {
-    fs_load_file(path, LOADFILE_HUNK, path_id)
+    // SAFETY: the caller supplies the lookup arguments; the hunk needs no extra state.
+    unsafe { fs_load_file(path, LOADFILE_HUNK, path_id) }
 }
 
 /// `FS_LoadHunkFileFromPak` -- pak members only, with the provenance state
 /// left naming the pak rather than the loose file it stepped over.
+///
+/// # Safety
+/// Requires serialized filesystem and allocator access. path must stay a
+/// valid C string across callbacks; path_id is null or a disjoint writable
+/// unsigned int. Mounted archives must stay live throughout the load.
 #[no_mangle]
 pub unsafe extern "C" fn FS_LoadHunkFileFromPak(
     path: *const c_char,
@@ -2571,51 +2910,83 @@ pub unsafe extern "C" fn FS_LoadHunkFileFromPak(
 ) -> *mut u8 {
     let mut h: *mut LibcFile = core::ptr::null_mut();
 
-    let len = fs_open_file_in_pak(path, &mut h, path_id);
+    // SAFETY: path names a live C string; h and optional path_id are disjoint outputs.
+    let len = unsafe { fs_open_file_in_pak(path, &mut h, path_id) };
     if len < 0 {
         return core::ptr::null_mut();
     }
 
     if h.is_null() {
         // deflated archive entry -- inflate rather than read
-        return fs_read_zip_into_buffer(path, LOADFILE_HUNK, len);
+        // SAFETY: a successful streamless lookup denotes the current len-byte member.
+        return unsafe { fs_read_zip_into_buffer(path, LOADFILE_HUNK, len) };
     }
 
-    fs_read_into_buffer(h, path, LOADFILE_HUNK, len)
+    // SAFETY: transfer the newly opened stream to the hunk reader.
+    unsafe { fs_read_into_buffer(h, path, LOADFILE_HUNK, len) }
 }
 
 /// `FS_LoadZoneFile`
+///
+/// # Safety
+/// Requires serialized filesystem and allocator access. path must stay a
+/// valid C string across callbacks; path_id is null or a disjoint writable
+/// unsigned int. Mounted archives must stay live throughout the load.
+/// zone_id must select a live allocation zone.
 #[no_mangle]
 pub unsafe extern "C" fn FS_LoadZoneFile(
     path: *const c_char,
     zone_id: c_int,
     path_id: *mut c_uint,
 ) -> *mut u8 {
-    ZONE_NUM = zone_id;
-    fs_load_file(path, LOADFILE_ZONE, path_id)
+    // SAFETY: the engine serializes selection of a live zone with the load.
+    unsafe { ZONE_NUM = zone_id };
+    // SAFETY: the caller supplies the lookup arguments and the zone is selected.
+    unsafe { fs_load_file(path, LOADFILE_ZONE, path_id) }
 }
 
 /// `FS_LoadTempFile`
+///
+/// # Safety
+/// Requires serialized filesystem and allocator access. path must stay a
+/// valid C string across callbacks; path_id is null or a disjoint writable
+/// unsigned int. Mounted archives must stay live throughout the load.
 #[no_mangle]
 pub unsafe extern "C" fn FS_LoadTempFile(path: *const c_char, path_id: *mut c_uint) -> *mut u8 {
-    fs_load_file(path, LOADFILE_TEMPHUNK, path_id)
+    // SAFETY: the caller supplies the lookup arguments; the temporary hunk needs no extra state.
+    unsafe { fs_load_file(path, LOADFILE_TEMPHUNK, path_id) }
 }
 
 /// `FS_LoadCacheFile` -- the client-only cache variant.  The C compiles it
 /// out of the dedicated builds entirely; here it exists but is unreachable
 /// there, and its only target-only symbol (Cache_Alloc) is the zone port's.
+///
+/// # Safety
+/// Requires serialized filesystem and allocator access. path must stay a
+/// valid C string across callbacks; path_id is null or a disjoint writable
+/// unsigned int. Mounted archives must stay live throughout the load.
+/// cu must be a writable, empty cache user that survives its cache entry.
 #[no_mangle]
 pub unsafe extern "C" fn FS_LoadCacheFile(
     path: *const c_char,
     cu: *mut CacheUserC,
     path_id: *mut c_uint,
 ) {
-    LOADCACHE = cu;
-    fs_load_file(path, LOADFILE_CACHE, path_id);
+    // SAFETY: cu belongs to this serialized load and outlives its cache entry.
+    unsafe { LOADCACHE = cu };
+    // SAFETY: the caller supplies the lookup arguments and valid cache user.
+    unsafe { fs_load_file(path, LOADFILE_CACHE, path_id) };
 }
 
 /// `FS_LoadStackFile` -- uses the temp hunk when the file is larger than the
 /// caller's buffer.
+///
+/// # Safety
+/// Requires serialized filesystem and allocator access. path must stay a
+/// valid C string across callbacks; path_id is null or a disjoint writable
+/// unsigned int. Mounted archives must stay live throughout the load.
+/// For positive bufsize, buffer must be disjoint and writable for bufsize
+/// bytes. The result may borrow buffer or the temp hunk.
 #[no_mangle]
 pub unsafe extern "C" fn FS_LoadStackFile(
     path: *const c_char,
@@ -2623,18 +2994,28 @@ pub unsafe extern "C" fn FS_LoadStackFile(
     bufsize: c_long,
     path_id: *mut c_uint,
 ) -> *mut u8 {
-    LOADBUF = buffer.cast::<u8>();
-    LOADSIZE = bufsize;
-    fs_load_file(path, LOADFILE_STACK, path_id)
+    // SAFETY: publish the caller's buffer and matching extent for this serialized load.
+    unsafe {
+        LOADBUF = buffer.cast::<u8>();
+        LOADSIZE = bufsize;
+    }
+    // SAFETY: the destination selector falls back to the temp hunk if needed.
+    unsafe { fs_load_file(path, LOADFILE_STACK, path_id) }
 }
 
 /// `FS_LoadMallocFile` -- returns malloc'd memory.
+///
+/// # Safety
+/// Requires serialized filesystem and allocator access. path must stay a
+/// valid C string across callbacks; path_id is null or a disjoint writable
+/// unsigned int. Mounted archives must stay live throughout the load.
 #[no_mangle]
 pub unsafe extern "C" fn FS_LoadMallocFile(
     path: *const c_char,
     path_id: *mut c_uint,
 ) -> *mut u8 {
-    fs_load_file(path, LOADFILE_MALLOC, path_id)
+    // SAFETY: the caller supplies the lookup arguments; the C heap needs no extra state.
+    unsafe { fs_load_file(path, LOADFILE_MALLOC, path_id) }
 }
 
 //============================================================================
@@ -2658,15 +3039,73 @@ extern "C" {
     fn va(format: *const c_char, ...) -> *mut c_char;
     fn q_strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
-    fn strchr(s: *const c_char, c: c_int) -> *mut c_char;
 }
 
 /// `MAX_GAMEDIRS` from quakefs.c:2240 -- how many subdirectories "game" probes.
 const MAX_GAMEDIRS: usize = 128;
 
+mod listing {
+    #![forbid(unsafe_code)]
+
+    use super::{c_int, SearchPathC, MAX_MATCHES, MAX_QPATH};
+
+    // Follow links only after the visitor, and not at all on early exit.
+    pub(super) fn walk(
+        mut node: *mut SearchPathC,
+        mut next: impl FnMut(*mut SearchPathC) -> *mut SearchPathC,
+        mut visit: impl FnMut(*mut SearchPathC) -> bool,
+    ) {
+        while !node.is_null() && visit(node) {
+            node = next(node);
+        }
+    }
+
+    // A loose name is already relative. Archive directories are matched
+    // case-sensitively, unlike the completion prefix and extension.
+    pub(super) fn stem<'a>(
+        name: &'a [u8], archive_dir: Option<&[u8]>, prefix: &[u8], ext: &[u8],
+    ) -> Option<&'a [u8]> {
+        let name = match archive_dir {
+            None => name,
+            Some([]) if name.contains(&b'/') => return None,
+            Some(dir) => name.strip_prefix(dir)?,
+        };
+        // maplist matches the prefix before stripping the extension.
+        if name.len() >= MAX_QPATH || name.len() <= ext.len()
+            || !name.get(..prefix.len())?.eq_ignore_ascii_case(prefix)
+        {
+            return None;
+        }
+        let (base, suffix) = name.split_at(name.len() - ext.len());
+        suffix.eq_ignore_ascii_case(ext).then_some(base)
+    }
+
+    pub(super) fn matches(pos: c_int, count: c_int) -> usize {
+        (MAX_MATCHES - pos).clamp(0, count) as usize
+    }
+}
+
+/// # Safety
+/// Search paths must be initialized and stay mounted during the walk.
+/// The visitor may not retain a borrow or release a node in the list.
+unsafe fn walk_search_paths(visit: impl FnMut(*mut SearchPathC) -> bool) {
+    // SAFETY: the engine serializes listing with mount changes.
+    let head = unsafe { FS_SEARCHPATHS };
+    listing::walk(
+        head,
+        // SAFETY: walk passes only non-null nodes reached through the live list.
+        |node| unsafe { (*node).next },
+        visit,
+    );
+}
+
 /// `FS_ListSearchSubdirs` -- enumerate subdirectories of `relpath` across the
 /// loose (non-archive) searchpath entries, highest priority first, skipping
 /// case-insensitive duplicates.
+///
+/// # Safety
+/// The search list must stay mounted. A non-null relpath is a C string;
+/// non-null dirs must have maxdirs writable rows disjoint from the input.
 #[no_mangle]
 pub unsafe extern "C" fn FS_ListSearchSubdirs(
     relpath: *const c_char,
@@ -2675,154 +3114,173 @@ pub unsafe extern "C" fn FS_ListSearchSubdirs(
 ) -> c_int {
     let mut path = [0 as c_char; MAX_OSPATH];
     let mut buf = [[0 as c_char; 64]; 64];
-    let mut count: c_int = 0;
-
     if relpath.is_null() || dirs.is_null() || maxdirs <= 0 {
         return 0;
     }
-
-    let mut search = FS_SEARCHPATHS;
-    while !search.is_null() && count < maxdirs {
-        // Archives are skipped, pk3s as well as paks: a zip searchpath has
-        // no filename, and listing "/<relpath>" from the filesystem root
-        // would offer whatever directories happen to live there.
-        if !(*search).pack.is_null() || !(*search).zip.is_null() {
-            search = (*search).next;
-            continue;
+    let mut count = 0usize;
+    let mut visit = |search: *mut SearchPathC| {
+        // A zip, like a pak, has no directory name: listing it would instead
+        // search the filesystem root. Only loose paths contribute rows.
+        // SAFETY: walk_search_paths visits live, non-null nodes.
+        let (pak, zip) = unsafe { ((*search).pack, (*search).zip) };
+        if !pak.is_null() || !zip.is_null() {
+            return true;
         }
-        q_snprintf(
-            path.as_mut_ptr(),
-            MAX_OSPATH,
-            c"%s/%s".as_ptr(),
-            (*search).filename.as_ptr(),
-            relpath,
-        );
-        let n = Sys_ListDirectories(path.as_ptr(), buf.as_mut_ptr(), 64);
-        let mut i: c_int = 0;
-        while i < n && count < maxdirs {
-            let mut dup = 0;
-            let mut j: c_int = 0;
-            while j < count {
-                if q_strcasecmp((*dirs.add(j as usize)).as_ptr(), buf[i as usize].as_ptr()) == 0 {
-                    dup = 1;
-                    break;
-                }
-                j += 1;
-            }
-            if dup == 0 {
-                q_strlcpy(
-                    (*dirs.add(count as usize)).as_mut_ptr(),
-                    buf[i as usize].as_ptr(),
-                    64,
-                );
+        // SAFETY: both components are terminated, path has the specified
+        // capacity, and the platform writes at most buf.len() complete rows.
+        let n = unsafe {
+            q_snprintf(
+                path.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(),
+                (&raw const (*search).filename).cast::<c_char>(), relpath,
+            );
+            Sys_ListDirectories(path.as_ptr(), buf.as_mut_ptr(), buf.len() as c_int)
+        };
+        for name in buf.iter().take(n.max(0) as usize) {
+            // SAFETY: only the first count rows have been filled, each with
+            // a terminated name. Unwritten output bytes need not be initialized.
+            let duplicate = (0..count).any(|j| unsafe {
+                q_strcasecmp(dirs.add(j).cast(), name.as_ptr()) == 0
+            });
+            if !duplicate {
+                // SAFETY: count is below maxdirs and the stack row is disjoint.
+                unsafe { q_strlcpy(dirs.add(count).cast(), name.as_ptr(), 64) };
                 count += 1;
+                if count == maxdirs as usize {
+                    return false;
+                }
             }
-            i += 1;
         }
-        search = (*search).next;
-    }
-
-    count
+        true
+    };
+    // SAFETY: this visitor reads mounted paths and writes only the caller's rows.
+    unsafe { walk_search_paths(&mut visit) };
+    count as c_int
 }
 
 /// `FS_Path_f` -- print the search path.
+///
+/// # Safety
+/// Called on the command thread with the search paths kept mounted while
+/// the console prints their names.
 #[allow(dead_code)] // registered by FS_Init, which is the next group
 unsafe extern "C" fn fs_path_f() {
-    CON_Printf(PRINT_NORMAL, c"Current search path:\n".as_ptr());
-
-    let mut s = FS_SEARCHPATHS;
-    while !s.is_null() {
-        if s == FS_BASE_SEARCHPATHS {
-            CON_Printf(PRINT_NORMAL, c"----------\n".as_ptr());
+    // SAFETY: the console is live and this format has no arguments.
+    unsafe { CON_Printf(PRINT_NORMAL, c"Current search path:\n".as_ptr()) };
+    let visit = |s: *mut SearchPathC| {
+        // SAFETY: the base sentinel belongs to the current serialized search list.
+        if s == unsafe { FS_BASE_SEARCHPATHS } {
+            // SAFETY: static diagnostic without arguments.
+            unsafe { CON_Printf(PRINT_NORMAL, c"----------\n".as_ptr()) };
         }
-        if !(*s).pack.is_null() {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"%s (%i files)\n".as_ptr(),
-                (*(*s).pack).filename.as_ptr(),
-                (*(*s).pack).numfiles,
-            );
-        } else if !(*s).zip.is_null() {
-            // A pk3 has no filename of its own: name the archive.
-            CON_Printf(
-                PRINT_NORMAL,
-                c"%s (%i files)\n".as_ptr(),
-                (*(*s).zip).filename.as_ptr(),
-                (*(*s).zip).numfiles,
-            );
+        // SAFETY: s is a non-null mounted node. Take only raw pointers,
+        // never references to engine storage spanning a console callback.
+        let (pack, zip) = unsafe { ((*s).pack, (*s).zip) };
+        if !pack.is_null() {
+            // SAFETY: the live pak provides the terminated filename and int count.
+            unsafe {
+                CON_Printf(
+                    PRINT_NORMAL, c"%s (%i files)\n".as_ptr(),
+                    (&raw const (*pack).filename).cast::<c_char>(), (*pack).numfiles,
+                );
+            }
+        } else if !zip.is_null() {
+            // SAFETY: the live zip provides the terminated filename and int count.
+            unsafe {
+                CON_Printf(
+                    PRINT_NORMAL, c"%s (%i files)\n".as_ptr(),
+                    (&raw const (*zip).filename).cast::<c_char>(), (*zip).numfiles,
+                );
+            }
         } else {
-            CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), (*s).filename.as_ptr());
+            // SAFETY: a loose node stores a terminated path in filename.
+            unsafe { CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), (&raw const (*s).filename).cast::<c_char>()) };
         }
-        s = (*s).next;
-    }
+        true
+    };
+    // SAFETY: a command listing only prints the live paths and cannot retain them.
+    unsafe { walk_search_paths(visit) };
 }
 
 /// `FS_FreeNameList` -- release the names the last scan handed out.
+///
+/// # Safety
+/// The caller owns the shared name list and zone. Previously returned
+/// completion pointers must no longer be in use.
 #[no_mangle]
 pub unsafe extern "C" fn FS_FreeNameList() {
-    while LISTNAME_COUNT != 0 {
-        LISTNAME_COUNT -= 1;
-        Z_Free(LISTNAMES[LISTNAME_COUNT as usize].cast::<c_void>());
+    // SAFETY: the list is exclusive; each counted slot owns one zone string.
+    while unsafe { LISTNAME_COUNT } != 0 {
+        // SAFETY: remove the last initialized pointer before handing it to the zone.
+        let name = unsafe {
+            LISTNAME_COUNT -= 1;
+            LISTNAMES[LISTNAME_COUNT as usize]
+        };
+        // SAFETY: this slot was populated by Z_Strdup and is no longer counted.
+        unsafe { Z_Free(name.cast()) };
     }
 }
 
 /// `addListName` -- add one already-trimmed name, skipping case-insensitive
 /// duplicates.  Returns 0 when skipped, the new count when added, or -1 when
 /// the list is full.
+///
+/// # Safety
+/// name is a live C string. Requires exclusive access to the zone and list.
 unsafe fn add_list_name(name: *const c_char) -> c_int {
-    if LISTNAME_COUNT >= MAX_LISTNAMES as c_int {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"WARNING: reached maximum number of names to list\n".as_ptr(),
-        );
+    // SAFETY: the engine serializes scans and name releases.
+    let count = unsafe { LISTNAME_COUNT };
+    if count >= MAX_LISTNAMES as c_int {
+        // SAFETY: static format without arguments.
+        unsafe {
+            CON_Printf(PRINT_NORMAL, c"WARNING: reached maximum number of names to list\n".as_ptr());
+        }
         return -1;
     }
-
-    let mut j: c_int = 0;
-    while j < LISTNAME_COUNT {
-        if q_strcasecmp(LISTNAMES[j as usize], name) == 0 {
-            return 0; // duplicated name.  skip.
-        }
-        j += 1;
+    // SAFETY: every counted slot holds a live zone string. The comparison
+    // is synchronous and does not change the list.
+    if (0..count as usize).any(|i| unsafe { q_strcasecmp(LISTNAMES[i], name) == 0 }) {
+        return 0;
     }
-
-    LISTNAMES[LISTNAME_COUNT as usize] = Z_Strdup(name);
-    LISTNAME_COUNT += 1;
-    LISTNAME_COUNT
+    // SAFETY: copy the terminated string before returning to the enumerator.
+    let owned = unsafe { Z_Strdup(name) };
+    // SAFETY: the scan owns the next slot and the capacity check passed.
+    unsafe {
+        LISTNAMES[count as usize] = owned;
+        LISTNAME_COUNT = count + 1;
+    }
+    count + 1
 }
 
 /// `addFileName` -- prefix-filter a filename, strip its extension and add it.
 /// The prefix is matched with the extension still on, which is what the
 /// maplist command has always done.
+///
+/// # Safety
+/// Requires an exclusive scan. filename and ext are live C strings;
+/// partial is readable for len_partial bytes when nonzero.
 unsafe fn add_file_name(
     filename: *const c_char,
+    archive_dir: Option<&[u8]>,
     partial: *const c_char,
     len_partial: usize,
     ext: *const c_char,
 ) -> c_int {
-    let mut cur_name = [0 as c_char; MAX_QPATH];
-    let extlen = strlen(ext);
-
-    if len_partial != 0 && q_strncasecmp(partial, filename, len_partial) != 0 {
-        return 0; // doesn't match the prefix.  skip.
-    }
-
-    let len = q_strlcpy(cur_name.as_mut_ptr(), filename, MAX_QPATH);
-    if len >= MAX_QPATH {
-        return 0; // truncated: not a name we could hand back
-    }
-    if len <= extlen {
+    let prefix = if len_partial == 0 {
+        &[][..]
+    } else {
+        // SAFETY: the scan supplies the prefix and its matching byte length.
+        unsafe { core::slice::from_raw_parts(partial.cast::<u8>(), len_partial) }
+    };
+    // SAFETY: enumeration and the scan own terminated strings. Their
+    // borrows end before the zone allocation or a list-full diagnostic.
+    let (name, suffix) = unsafe { (CStr::from_ptr(filename), CStr::from_ptr(ext)) };
+    let Some(stem) = listing::stem(name.to_bytes(), archive_dir, prefix, suffix.to_bytes()) else {
         return 0;
-    }
-
-    let len = len - extlen;
-    if q_strcasecmp((&raw const cur_name).cast::<c_char>().add(len), ext) != 0 {
-        return 0;
-    }
-
-    cur_name[len] = 0;
-
-    add_list_name(cur_name.as_ptr())
+    };
+    let mut cur_name = [0u8; MAX_QPATH];
+    cur_name[..stem.len()].copy_from_slice(stem);
+    // SAFETY: stem is shorter than the array so a trailing NUL remains.
+    unsafe { add_list_name(cur_name.as_ptr().cast()) }
 }
 
 // Unix fnmatch must not reject mixed-case loose maps before add_file_name
@@ -2832,6 +3290,11 @@ const BSP_GLOB: &CStr = if cfg!(windows) { c"*.bsp" } else { c"*.[bB][sS][pP]" }
 /// `FS_ScanFilesEx` -- walk every searchpath collecting files with the given
 /// extension.  `subdir` names a directory below the gamedir, or is NULL to
 /// scan the root, in which case pak entries in subdirectories are ignored.
+///
+/// # Safety
+/// Requires serialized access to mounted paths, the name list and zone.
+/// subdir may be null; otherwise it and ext are C strings. prefix is valid
+/// for pre_len bytes when nonzero. Inputs must outlive any list reset.
 unsafe fn fs_scan_files_ex(
     subdir: *const c_char,
     ext: *const c_char,
@@ -2843,196 +3306,231 @@ unsafe fn fs_scan_files_ex(
     let mut pattern = [0 as c_char; MAX_QPATH];
 
     if reset != 0 {
-        FS_FreeNameList();
+        // SAFETY: this scan owns the shared list and its previous names.
+        unsafe { FS_FreeNameList() };
     }
-
-    pakdir[0] = 0;
     if !subdir.is_null() {
-        q_snprintf(
-            pakdir.as_mut_ptr(),
-            MAX_QPATH,
-            c"%s/".as_ptr(),
-            subdir,
-        );
+        // SAFETY: the directory is terminated and the local array has MAX_QPATH bytes.
+        unsafe { q_snprintf(pakdir.as_mut_ptr(), MAX_QPATH, c"%s/".as_ptr(), subdir) };
     }
-    let dirlen = strlen(pakdir.as_ptr());
-    let glob = if strcmp(ext, c".bsp".as_ptr()) == 0 {
+    // SAFETY: pakdir is zero-initialized or terminated by q_snprintf.
+    let archive_dir = unsafe { CStr::from_ptr(pakdir.as_ptr()) }.to_bytes();
+    // SAFETY: ext is a live scan parameter and the comparison uses a literal.
+    let glob = if unsafe { strcmp(ext, c".bsp".as_ptr()) } == 0 {
         BSP_GLOB.as_ptr()
     } else {
-        q_snprintf(pattern.as_mut_ptr(), MAX_QPATH, c"*%s".as_ptr(), ext);
+        // SAFETY: the pattern buffer is sized to the bound and ext is terminated.
+        unsafe { q_snprintf(pattern.as_mut_ptr(), MAX_QPATH, c"*%s".as_ptr(), ext) };
         pattern.as_ptr()
     };
 
-    let mut search = FS_SEARCHPATHS;
-    while !search.is_null() {
-        if !(*search).pack.is_null() {
-            let mut i: c_int = 0;
-            while i < (*(*search).pack).numfiles {
-                let mut name = (*(*(*search).pack).files.add(i as usize)).name.as_ptr();
-
-                if dirlen != 0 {
-                    if strncmp(pakdir.as_ptr(), name, dirlen) != 0 {
-                        i += 1;
-                        continue;
-                    }
-                    name = name.add(dirlen);
-                } else if !strchr(name, b'/' as c_int).is_null() {
-                    // gamedir root only
-                    i += 1;
-                    continue;
-                }
-
-                if add_file_name(name, prefix, pre_len, ext) < 0 {
-                    return;
-                }
-                i += 1;
-            }
-        } else if !(*search).zip.is_null() {
-            // A mounted .pk3 lists its members the way a pak does.  Without
-            // this branch a zip searchpath fell through to the loose-file
-            // scan below with an empty filename, so maplist, the map menu,
-            // randmap and the demo/cfg/sky listings saw nothing inside any
-            // pk3 and globbed "/maps" at the filesystem root instead.
-            let zip = (*search).zip;
-            let mut i: c_int = 0;
-            while i < (*zip).numfiles {
-                let mut name = (*(*zip).files.add(i as usize)).name.as_ptr();
-
-                if dirlen != 0 {
-                    if strncmp(pakdir.as_ptr(), name, dirlen) != 0 {
-                        i += 1;
-                        continue;
-                    }
-                    name = name.add(dirlen);
-                } else if !strchr(name, b'/' as c_int).is_null() {
-                    // gamedir root only
-                    i += 1;
-                    continue;
-                }
-
-                if add_file_name(name, prefix, pre_len, ext) < 0 {
-                    return;
-                }
-                i += 1;
-            }
-        } else {
-            let mut find: FSFindC = core::mem::zeroed();
-            let mut findname = Sys_FindFirstFile(
-                (&raw mut find).cast(),
-                if !subdir.is_null() {
-                    va(
-                        c"%s/%s".as_ptr(),
-                        (*search).filename.as_ptr(),
-                        subdir,
-                    )
+    let visit = |search: *mut SearchPathC| {
+        // SAFETY: walk_search_paths supplies one live node at a time.
+        let (pak, zip) = unsafe { ((*search).pack, (*search).zip) };
+        if !pak.is_null() || !zip.is_null() {
+            // A zip lists members just like a pak; never glob its empty
+            // directory name at the filesystem root.
+            let count = if !pak.is_null() {
+                // SAFETY: the node owns this mounted pak and its member table.
+                unsafe { (*pak).numfiles }
+            } else {
+                // SAFETY: the node owns this mounted zip and its member table.
+                unsafe { (*zip).numfiles }
+            };
+            return (0..count).all(|i| {
+                // SAFETY: the selected archive owns count entries of the
+                // corresponding type, each with a terminated name field.
+                let name = if !pak.is_null() {
+                    unsafe { (&raw const (*(*pak).files.add(i as usize)).name).cast::<c_char>() }
                 } else {
-                    (*search).filename.as_ptr()
-                },
-                glob,
-            );
-            while !findname.is_null() {
-                if add_file_name(findname, prefix, pre_len, ext) < 0 {
-                    Sys_FindClose((&raw mut find).cast());
-                    return;
-                }
-                findname = Sys_FindNextFile((&raw mut find).cast());
-            }
-            Sys_FindClose((&raw mut find).cast());
+                    // SAFETY: i is bounded by this zip's count.
+                    unsafe { (&raw const (*(*zip).files.add(i as usize)).name).cast::<c_char>() }
+                };
+                // SAFETY: the mounted name and scan parameters remain live through the copy.
+                unsafe { add_file_name(name, Some(archive_dir), prefix, pre_len, ext) >= 0 }
+            });
         }
-        search = (*search).next;
-    }
+
+        let mut find = FSFindC { priv_: core::ptr::null_mut(), name: [0; MAX_OSPATH] };
+        // SAFETY: a loose node owns a terminated directory string.
+        let root = unsafe { (&raw const (*search).filename).cast::<c_char>() };
+        let dir = if subdir.is_null() {
+            root
+        } else {
+            // SAFETY: use va's result immediately, before the next formatter call.
+            unsafe { va(c"%s/%s".as_ptr(), root, subdir) as *const c_char }
+        };
+        // SAFETY: the context is private, both search strings are live and terminated.
+        let mut name = unsafe { Sys_FindFirstFile((&raw mut find).cast(), dir, glob) };
+        while !name.is_null() {
+            // SAFETY: name lives until the next step or close of this context.
+            if unsafe { add_file_name(name, None, prefix, pre_len, ext) } < 0 {
+                break;
+            }
+            // SAFETY: FindFirst initialized this still-open context.
+            name = unsafe { Sys_FindNextFile((&raw mut find).cast()) };
+        }
+        // SAFETY: close once on exhaustion and also on early list overflow.
+        unsafe { Sys_FindClose((&raw mut find).cast()) };
+        name.is_null()
+    };
+    // SAFETY: enumeration only reads mounted nodes and never retains them.
+    unsafe { walk_search_paths(visit) };
 }
 
 /// `FS_ScanFiles` -- the common case: one extension, starting a fresh list.
+///
+/// # Safety
+/// Requires serialized access to mounted paths, the name list and zone.
+/// subdir may be null; otherwise it and ext are C strings. prefix is valid
+/// for pre_len bytes when nonzero. Inputs must outlive any list reset.
 unsafe fn fs_scan_files(
     subdir: *const c_char,
     ext: *const c_char,
     prefix: *const c_char,
     pre_len: usize,
 ) {
-    fs_scan_files_ex(subdir, ext, prefix, pre_len, 1);
+    // SAFETY: the scan contract includes ownership of the list being reset.
+    unsafe { fs_scan_files_ex(subdir, ext, prefix, pre_len, 1) };
 }
 
 /// `fillMatches` -- hand the scanned names to a tab-completion caller in the
 /// ListCommands() shape: fill `buf[pos+i]`, return the count added.
+///
+/// # Safety
+/// Requires a stable name list. If buf is not null, pos is nonnegative
+/// and buf has writable pointer slots from pos up to MAX_MATCHES.
 unsafe fn fill_matches(buf: *mut *const c_char, pos: c_int) -> c_int {
     if buf.is_null() {
         return 0;
     }
 
-    let mut i: c_int = 0;
-    while i < LISTNAME_COUNT {
-        if pos + i >= MAX_MATCHES {
-            break;
+    // SAFETY: the scan has finished and its list is stable.
+    let count = listing::matches(pos, unsafe { LISTNAME_COUNT });
+    if count != 0 {
+        // SAFETY: both spans contain count pointer slots; the caller's output
+        // does not overlap the live name list. The strings remain zone-owned.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&raw const LISTNAMES).cast::<*const c_char>(), buf.add(pos as usize), count,
+            );
         }
-        *buf.add((pos + i) as usize) = LISTNAMES[i as usize];
-        i += 1;
     }
-
-    i
+    count as c_int
 }
 
 /// The `strlen(prefix)` the listers hand to the scanner.
+///
+/// # Safety
+/// A non-null prefix must be a readable C string.
 #[inline]
 unsafe fn prefix_len(prefix: *const c_char) -> usize {
     if prefix.is_null() {
         0
     } else {
-        strlen(prefix)
+        // SAFETY: the null case was handled above.
+        unsafe { strlen(prefix) }
     }
 }
 
 /// `ListMaps`
+///
+/// # Safety
+/// Requires an exclusive scan with mounted paths and a live zone. prefix
+/// is null or a C string independent of the old list. Non-null buf must
+/// have writable slots from nonnegative pos up to MAX_MATCHES. Returned
+/// names expire on the next scan or FS_FreeNameList.
 #[no_mangle]
 pub unsafe extern "C" fn ListMaps(
     prefix: *const c_char,
     buf: *mut *const c_char,
     pos: c_int,
 ) -> c_int {
-    fs_scan_files(c"maps".as_ptr(), c".bsp".as_ptr(), prefix, prefix_len(prefix));
-    fill_matches(buf, pos)
+    // SAFETY: the optional prefix is terminated and independent of the previous list.
+    let pre_len = unsafe { prefix_len(prefix) };
+    // SAFETY: the scan uses constant search parameters and the measured prefix.
+    unsafe { fs_scan_files(c"maps".as_ptr(), c".bsp".as_ptr(), prefix, pre_len) };
+    // SAFETY: the scan is complete and the caller supplies the output slots.
+    unsafe { fill_matches(buf, pos) }
 }
 
 /// `ListDemos`
+///
+/// # Safety
+/// Requires an exclusive scan with mounted paths and a live zone. prefix
+/// is null or a C string independent of the old list. Non-null buf must
+/// have writable slots from nonnegative pos up to MAX_MATCHES. Returned
+/// names expire on the next scan or FS_FreeNameList.
 #[no_mangle]
 pub unsafe extern "C" fn ListDemos(
     prefix: *const c_char,
     buf: *mut *const c_char,
     pos: c_int,
 ) -> c_int {
-    fs_scan_files(core::ptr::null(), c".dem".as_ptr(), prefix, prefix_len(prefix));
-    fill_matches(buf, pos)
+    // SAFETY: the optional prefix is terminated and independent of the previous list.
+    let pre_len = unsafe { prefix_len(prefix) };
+    // SAFETY: the scan uses constant search parameters and the measured prefix.
+    unsafe { fs_scan_files(core::ptr::null(), c".dem".as_ptr(), prefix, pre_len) };
+    // SAFETY: the scan is complete and the caller supplies the output slots.
+    unsafe { fill_matches(buf, pos) }
 }
 
 /// `ListCfgs`
+///
+/// # Safety
+/// Requires an exclusive scan with mounted paths and a live zone. prefix
+/// is null or a C string independent of the old list. Non-null buf must
+/// have writable slots from nonnegative pos up to MAX_MATCHES. Returned
+/// names expire on the next scan or FS_FreeNameList.
 #[no_mangle]
 pub unsafe extern "C" fn ListCfgs(
     prefix: *const c_char,
     buf: *mut *const c_char,
     pos: c_int,
 ) -> c_int {
-    fs_scan_files(core::ptr::null(), c".cfg".as_ptr(), prefix, prefix_len(prefix));
-    fill_matches(buf, pos)
+    // SAFETY: the optional prefix is terminated and independent of the previous list.
+    let pre_len = unsafe { prefix_len(prefix) };
+    // SAFETY: the scan uses constant search parameters and the measured prefix.
+    unsafe { fs_scan_files(core::ptr::null(), c".cfg".as_ptr(), prefix, pre_len) };
+    // SAFETY: the scan is complete and the caller supplies the output slots.
+    unsafe { fill_matches(buf, pos) }
 }
 
 /// `ListSkies` -- the union of png, tga and pcx `_rt` faces with the suffix
 /// trimmed; the right face is enough to offer a name.
+///
+/// # Safety
+/// Requires an exclusive scan with mounted paths and a live zone. prefix
+/// is null or a C string independent of the old list. Non-null buf must
+/// have writable slots from nonnegative pos up to MAX_MATCHES. Returned
+/// names expire on the next scan or FS_FreeNameList.
 #[no_mangle]
 pub unsafe extern "C" fn ListSkies(
     prefix: *const c_char,
     buf: *mut *const c_char,
     pos: c_int,
 ) -> c_int {
-    let pre_len = prefix_len(prefix);
-
-    fs_scan_files_ex(c"gfx/env".as_ptr(), c"_rt.png".as_ptr(), prefix, pre_len, 1);
-    fs_scan_files_ex(c"gfx/env".as_ptr(), c"_rt.tga".as_ptr(), prefix, pre_len, 0);
-    fs_scan_files_ex(c"gfx/env".as_ptr(), c"_rt.pcx".as_ptr(), prefix, pre_len, 0);
-    fill_matches(buf, pos)
+    // SAFETY: the optional prefix is terminated and independent of the previous list.
+    let pre_len = unsafe { prefix_len(prefix) };
+    for (i, suffix) in [c"_rt.png", c"_rt.tga", c"_rt.pcx"].iter().enumerate() {
+        // SAFETY: all suffixes and the directory are literals. The scan owns
+        // the list, resetting it only for the first pass over the prefix.
+        unsafe {
+            fs_scan_files_ex(c"gfx/env".as_ptr(), suffix.as_ptr(), prefix, pre_len, (i == 0) as c_int);
+        }
+    }
+    // SAFETY: the scan is complete and the caller supplies the output slots.
+    unsafe { fill_matches(buf, pos) }
 }
 
 /// `ListSaves` -- directories directly under the userdir holding an info.dat,
 /// which is the same test Host_Loadgame_f applies before it reads one.
+///
+/// # Safety
+/// Requires an exclusive scan with mounted paths and a live zone. prefix
+/// is null or a C string independent of the old list. Non-null buf must
+/// have writable slots from nonnegative pos up to MAX_MATCHES. Returned
+/// names expire on the next scan or FS_FreeNameList.
 #[no_mangle]
 pub unsafe extern "C" fn ListSaves(
     prefix: *const c_char,
@@ -3041,42 +3539,38 @@ pub unsafe extern "C" fn ListSaves(
 ) -> c_int {
     let mut alldirs = [[0 as c_char; MAX_QPATH]; MAX_GAMEDIRS];
     let mut path = [0 as c_char; MAX_OSPATH];
-    let pre_len = prefix_len(prefix);
-
-    FS_FreeNameList();
-
-    let numdirs = Sys_ListDirectories(
-        (&raw const FS_USERDIR).cast::<c_char>(),
-        alldirs.as_mut_ptr(),
-        MAX_GAMEDIRS as c_int,
-    );
-
-    let mut i: c_int = 0;
-    while i < numdirs {
-        if pre_len != 0
-            && q_strncasecmp(prefix, alldirs[i as usize].as_ptr(), pre_len) != 0
-        {
-            i += 1;
+    // SAFETY: the optional prefix is terminated and independent of the previous list.
+    let pre_len = unsafe { prefix_len(prefix) };
+    // SAFETY: the caller relinquishes all names from the previous scan.
+    unsafe { FS_FreeNameList() };
+    // SAFETY: the current user path is terminated and the output holds
+    // exactly MAX_GAMEDIRS rows of the platform's required width.
+    let numdirs = unsafe {
+        Sys_ListDirectories(FS_GetUserdir(), alldirs.as_mut_ptr(), MAX_GAMEDIRS as c_int)
+    };
+    for dir in alldirs.iter().take(numdirs.max(0) as usize) {
+        // SAFETY: a nonempty prefix and this enumerated row are live C strings.
+        if pre_len != 0 && unsafe { q_strncasecmp(prefix, dir.as_ptr(), pre_len) } != 0 {
             continue;
         }
-        q_snprintf(
-            path.as_mut_ptr(),
-            MAX_OSPATH,
-            c"%s/%s/info.dat".as_ptr(),
-            (&raw const FS_USERDIR).cast::<c_char>(),
-            alldirs[i as usize].as_ptr(),
-        );
-        if Sys_FileType(path.as_ptr()) != FS_ENT_FILE {
-            i += 1;
+        // SAFETY: use the two terminated components to build a bounded path
+        // and pass its still-live local storage to the synchronous stat.
+        let kind = unsafe {
+            q_snprintf(
+                path.as_mut_ptr(), MAX_OSPATH, c"%s/%s/info.dat".as_ptr(), FS_GetUserdir(), dir.as_ptr(),
+            );
+            Sys_FileType(path.as_ptr())
+        };
+        if kind != FS_ENT_FILE {
             continue;
         }
-        if add_list_name(alldirs[i as usize].as_ptr()) < 0 {
+        // SAFETY: the scan owns the name list and dir lives through duplication.
+        if unsafe { add_list_name(dir.as_ptr()) } < 0 {
             break;
         }
-        i += 1;
     }
-
-    fill_matches(buf, pos)
+    // SAFETY: the scan is complete and the caller supplies the output slots.
+    unsafe { fill_matches(buf, pos) }
 }
 
 //============================================================================
@@ -3084,15 +3578,25 @@ pub unsafe extern "C" fn ListSaves(
 //============================================================================
 
 /// `FS_GetBasedir`
+///
+/// # Safety
+/// Read on the engine thread. The borrowed pointer is valid only while
+/// the filesystem base remains installed.
 #[no_mangle]
 pub unsafe extern "C" fn FS_GetBasedir() -> *const c_char {
-    fs_basedir_ptr()
+    // SAFETY: the caller serializes reads with base changes.
+    unsafe { fs_basedir_ptr() }
 }
 
 /// `FS_GetUserbase`
+///
+/// # Safety
+/// Host parameters must be initialized and remain live while the returned
+/// user base is used.
 #[no_mangle]
 pub unsafe extern "C" fn FS_GetUserbase() -> *const c_char {
-    (*host_parms).userdir
+    // SAFETY: host_parms points to the caller's initialized host parameters.
+    unsafe { (*host_parms).userdir }
 }
 
 /// `FS_GetGamedir`
@@ -3108,20 +3612,25 @@ pub extern "C" fn FS_GetUserdir() -> *const c_char {
 }
 
 /// `FS_GetPortalsPathID`
+///
+/// # Safety
+/// Serialize with mounts and changes of the game directory.
 #[no_mangle]
 pub unsafe extern "C" fn FS_GetPortalsPathID() -> c_uint {
-    FS_PORTALS_PATH_ID
+    // SAFETY: no concurrent mount can write this id.
+    unsafe { FS_PORTALS_PATH_ID }
 }
 
 /// `FS_GetGamedirPathID` -- the path_id of the gamedir added last, which is
 /// the one fs_gamedir names; 0 before any gamedir exists.
+///
+/// # Safety
+/// Serialize with changes of the search list and keep its head live.
 #[no_mangle]
 pub unsafe extern "C" fn FS_GetGamedirPathID() -> c_uint {
-    if FS_SEARCHPATHS.is_null() {
-        0
-    } else {
-        (*FS_SEARCHPATHS).path_id
-    }
+    // SAFETY: the caller keeps any non-null list head mounted during this read.
+    let head = unsafe { FS_SEARCHPATHS.as_ref() };
+    head.map_or(0, |s| s.path_id)
 }
 
 //============================================================================
@@ -3172,8 +3681,9 @@ extern "C" {
 
 /// Set `errno`, the way the C's `errno = EBADF` does.
 #[inline]
-unsafe fn set_errno(value: c_int) {
-    *errno_location() = value;
+fn set_errno(value: c_int) {
+    // SAFETY: each target's libc returns this thread's writable errno slot.
+    unsafe { *errno_location() = value };
 }
 
 extern "C" {
@@ -3183,7 +3693,44 @@ extern "C" {
     fn fgets(s: *mut c_char, size: c_int, f: *mut LibcFile) -> *mut c_char;
 }
 
+mod handle_io {
+    #![forbid(unsafe_code)]
+
+    use super::{c_int, c_long, SEEK_CUR, SEEK_END, SEEK_SET};
+
+    pub(super) fn read_size(length: c_long, pos: c_long, size: usize, count: usize) -> usize {
+        let available = length.saturating_sub(pos).max(0) as usize;
+        count.saturating_mul(size).min(available)
+    }
+
+    pub(super) fn seek(length: c_long, pos: c_long, offset: c_long, whence: c_int) -> Option<c_long> {
+        let origin = match whence {
+            SEEK_SET => 0,
+            SEEK_CUR => pos,
+            SEEK_END => length,
+            _ => return None,
+        };
+        let target = origin.checked_add(offset)?;
+        (target >= 0).then_some(target.min(length))
+    }
+
+    pub(super) fn line_capacity(length: c_long, pos: c_long, size: c_int) -> c_int {
+        let available = length.saturating_sub(pos).saturating_add(1);
+        available.min(c_long::from(size)) as c_int
+    }
+
+    pub(super) fn line_bytes(src: &[u8]) -> usize {
+        src.iter().position(|&c| c == b'\n').map_or(src.len(), |i| i + 1)
+    }
+}
+
 /// `FS_fread`
+///
+/// # Safety
+/// A non-null fh must be an exclusively held, open FS handle. Its stream
+/// or inflated payload must stay live and its position within the member.
+/// Non-null ptr must be disjoint and writable for the requested bytes
+/// up to the remaining member length.
 #[no_mangle]
 pub unsafe extern "C" fn FS_fread(
     ptr: *mut c_void,
@@ -3205,36 +3752,30 @@ pub unsafe extern "C" fn FS_fread(
         return 0;
     }
 
-    let mut byte_size: c_long = (nmemb * size) as c_long;
-    if byte_size > (*fh).length - (*fh).pos {
-        // just read to end
-        byte_size = (*fh).length - (*fh).pos;
-    }
-    let bytes_read: c_long;
-    if !(*fh).data.is_null() {
-        // inflated archive entry, already in memory
-        memcpy(
-            ptr,
-            (*fh).data.add((*fh).pos as usize).cast::<c_void>(),
-            byte_size as usize,
-        );
-        bytes_read = byte_size;
+    // SAFETY: fh is initialized and exclusive. Snapshot only the scalar
+    // position and backing pointers, never a borrow spanning stdio.
+    let (pos, length, data, file) = unsafe { ((*fh).pos, (*fh).length, (*fh).data, (*fh).file) };
+    let count = handle_io::read_size(length, pos, size, nmemb);
+    let bytes_read = if !data.is_null() {
+        // SAFETY: the read is bounded by the payload after pos and the
+        // caller supplies disjoint output for this many bytes.
+        unsafe { memcpy(ptr, data.add(pos as usize).cast(), count) };
+        count
     } else {
-        bytes_read = fread(ptr, 1, byte_size as usize, (*fh).file) as c_long;
-    }
-    (*fh).pos += bytes_read;
-
-    // fread() must return the number of elements read, not the total number
-    // of bytes.  A partially read last element still counts as whole.
-    let mut nmemb_read = (bytes_read as usize) / size;
-    if (bytes_read as usize) % size != 0 {
-        nmemb_read += 1;
-    }
-
-    nmemb_read
+        // SAFETY: the caller owns the readable stream and output extent.
+        unsafe { fread(ptr, 1, count, file) }
+    };
+    // SAFETY: the read was capped at the end of this exclusively held member.
+    unsafe { (*fh).pos += bytes_read as c_long };
+    // Unlike libc, the engine counts a partially read last element as whole.
+    bytes_read.div_ceil(size)
 }
 
 /// `FS_fseek`
+///
+/// # Safety
+/// A non-null fh must be an exclusively held, open FS handle. Its stream
+/// or inflated payload must stay live and its position within the member.
 #[no_mangle]
 pub unsafe extern "C" fn FS_fseek(fh: *mut FSHandleC, offset: c_long, whence: c_int) -> c_int {
     if fh.is_null() {
@@ -3242,174 +3783,214 @@ pub unsafe extern "C" fn FS_fseek(fh: *mut FSHandleC, offset: c_long, whence: c_
         return -1;
     }
 
-    // the relative file position shouldn't be smaller than zero or bigger
-    // than the filesize
-    let mut offset = offset;
-    match whence {
-        SEEK_SET => {}
-        SEEK_CUR => offset += (*fh).pos,
-        SEEK_END => offset = (*fh).length + offset,
-        _ => {
-            set_errno(EINVAL);
-            return -1;
-        }
-    }
-
-    if offset < 0 {
+    // SAFETY: the caller supplies a live, initialized handle after the null check.
+    let (pos, length) = unsafe { ((*fh).pos, (*fh).length) };
+    let Some(offset) = handle_io::seek(length, pos, offset, whence) else {
         set_errno(EINVAL);
         return -1;
-    }
-
-    if offset > (*fh).length {
-        // just seek to end
-        offset = (*fh).length;
-    }
-
-    if (*fh).data.is_null() {
-        let ret = fseek((*fh).file, (*fh).start + offset, SEEK_SET);
+    };
+    // SAFETY: the handle's backing is fixed throughout this seek.
+    if unsafe { (*fh).data.is_null() } {
+        // SAFETY: the stream is open and the member's start and bounded
+        // offset describe a representable absolute position in this file.
+        let ret = unsafe { fseek((*fh).file, (*fh).start + offset, SEEK_SET) };
         if ret < 0 {
             return ret;
         }
     }
-
-    (*fh).pos = offset;
+    // SAFETY: update the exclusive handle only after a successful seek.
+    unsafe { (*fh).pos = offset };
     0
 }
 
 /// `FS_fclose`
+///
+/// # Safety
+/// If non-null, fh must transfer sole ownership of an open handle and its
+/// stream or malloc-allocated data. The handle may not be reused after close.
 #[no_mangle]
 pub unsafe extern "C" fn FS_fclose(fh: *mut FSHandleC) -> c_int {
     if fh.is_null() {
         set_errno(EBADF);
         return -1;
     }
-    if !(*fh).data.is_null() {
-        free((*fh).data.cast::<c_void>());
-        (*fh).data = core::ptr::null_mut();
+    // SAFETY: the caller transfers the initialized handle and its backing.
+    let data = unsafe { (*fh).data };
+    if !data.is_null() {
+        // SAFETY: the inflated payload was allocated by malloc and is uniquely owned.
+        unsafe {
+            free(data.cast());
+            (*fh).data = core::ptr::null_mut();
+        }
         return 0;
     }
-    fclose((*fh).file)
+    // SAFETY: the stream branch owns one open FILE and closes it exactly once.
+    unsafe { fclose((*fh).file) }
 }
 
 /// `FS_ftell`
+///
+/// # Safety
+/// Non-null fh must point to a live, initialized handle and remain
+/// readable without concurrent modification.
 #[no_mangle]
 pub unsafe extern "C" fn FS_ftell(fh: *mut FSHandleC) -> c_long {
     if fh.is_null() {
         set_errno(EBADF);
         return -1;
     }
-    (*fh).pos
+    // SAFETY: the caller keeps the non-null handle readable.
+    unsafe { (*fh).pos }
 }
 
 /// `FS_rewind`
+///
+/// # Safety
+/// A non-null fh must be an exclusively held, open FS handle. Its stream
+/// or inflated payload must stay live and its position within the member.
 #[no_mangle]
 pub unsafe extern "C" fn FS_rewind(fh: *mut FSHandleC) {
     if fh.is_null() {
         return;
     }
-    if (*fh).data.is_null() {
-        clearerr((*fh).file);
-        fseek((*fh).file, (*fh).start, SEEK_SET);
+    // SAFETY: fh is initialized and the backing remains stable.
+    if unsafe { (*fh).data.is_null() } {
+        // SAFETY: a stream-backed handle owns a live FILE and a member start.
+        unsafe {
+            clearerr((*fh).file);
+            fseek((*fh).file, (*fh).start, SEEK_SET);
+        }
     }
-    (*fh).pos = 0;
+    // SAFETY: this call holds exclusive access to the member position.
+    unsafe { (*fh).pos = 0 };
 }
 
 /// `FS_feof`
+///
+/// # Safety
+/// Non-null fh must point to a live, initialized handle and remain
+/// readable without concurrent modification.
 #[no_mangle]
 pub unsafe extern "C" fn FS_feof(fh: *mut FSHandleC) -> c_int {
     if fh.is_null() {
         set_errno(EBADF);
         return -1;
     }
-    if (*fh).pos >= (*fh).length {
-        return -1;
-    }
-    0
+    // SAFETY: both scalar fields belong to the same readable, open handle.
+    let at_end = unsafe { (*fh).pos >= (*fh).length };
+    if at_end { -1 } else { 0 }
 }
 
 /// `FS_ferror`
+///
+/// # Safety
+/// A non-null fh must be an exclusively held, open FS handle. Its stream
+/// or inflated payload must stay live and its position within the member.
 #[no_mangle]
 pub unsafe extern "C" fn FS_ferror(fh: *mut FSHandleC) -> c_int {
     if fh.is_null() {
         set_errno(EBADF);
         return -1;
     }
-    if !(*fh).data.is_null() {
+    // SAFETY: fh is non-null and initialized.
+    if unsafe { !(*fh).data.is_null() } {
         // a memory-backed handle has no stream to fault
         return 0;
     }
-    ferror((*fh).file)
+    // SAFETY: only a stream-backed handle reaches libc.
+    unsafe { ferror((*fh).file) }
 }
 
 /// `FS_fgetc`
+///
+/// # Safety
+/// A non-null fh must be an exclusively held, open FS handle. Its stream
+/// or inflated payload must stay live and its position within the member.
 #[no_mangle]
 pub unsafe extern "C" fn FS_fgetc(fh: *mut FSHandleC) -> c_int {
     if fh.is_null() {
         set_errno(EBADF);
         return EOF;
     }
-    if (*fh).pos >= (*fh).length {
+    // SAFETY: fh is initialized and its backing is stable.
+    let (pos, length, data) = unsafe { ((*fh).pos, (*fh).length, (*fh).data) };
+    if pos >= length {
         return EOF;
     }
-    if !(*fh).data.is_null() {
-        let c = *(*fh).data.add((*fh).pos as usize);
-        (*fh).pos += 1;
+    if !data.is_null() {
+        // SAFETY: pos is strictly within the initialized payload.
+        let c = unsafe { *data.add(pos as usize) };
+        // SAFETY: this handle is exclusively held and there was one byte left.
+        unsafe { (*fh).pos += 1 };
         return c as c_int;
     }
-    (*fh).pos += 1;
-    fgetc((*fh).file)
+    // SAFETY: the handle owns this readable FILE. Like the C implementation,
+    // advance before fgetc, even when the stream then reports an error.
+    unsafe {
+        (*fh).pos += 1;
+        fgetc((*fh).file)
+    }
 }
 
 /// `FS_fgets`
+///
+/// # Safety
+/// A non-null fh must be an exclusively held, open FS handle. Its stream
+/// or inflated payload must stay live and its position within the member.
+/// s must be a disjoint writable output for size bytes when size is positive.
 #[no_mangle]
 pub unsafe extern "C" fn FS_fgets(
     s: *mut c_char,
     size: c_int,
     fh: *mut FSHandleC,
 ) -> *mut c_char {
-    if FS_feof(fh) != 0 {
+    // SAFETY: the same open-handle contract applies to the EOF probe.
+    if unsafe { FS_feof(fh) } != 0 {
         return core::ptr::null_mut();
     }
-
-    let mut size = size;
-    if size as c_long > ((*fh).length - (*fh).pos) + 1 {
-        size = ((*fh).length - (*fh).pos + 1) as c_int;
-    }
-
-    if !(*fh).data.is_null() {
-        // same contract as fgets(): copy up to and including the first
-        // newline, stop at size-1 bytes, always NUL-terminate.
+    // SAFETY: the probe excluded a null handle and an exhausted member.
+    let (pos, length, data) = unsafe { ((*fh).pos, (*fh).length, (*fh).data) };
+    let size = handle_io::line_capacity(length, pos, size);
+    if !data.is_null() {
         if size < 2 {
             return core::ptr::null_mut();
         }
-        let mut i: c_int = 0;
-        while i < size - 1 && (*fh).pos < (*fh).length {
-            let c = *(*fh).data.add((*fh).pos as usize) as c_char;
-            (*fh).pos += 1;
-            *s.add(i as usize) = c;
-            i += 1;
-            if c as u8 == b'\n' {
-                break;
-            }
+        // SAFETY: line_capacity leaves a byte for the output terminator,
+        // so the remaining initialized payload covers this entire view.
+        let src = unsafe { core::slice::from_raw_parts(data.add(pos as usize), size as usize - 1) };
+        let count = handle_io::line_bytes(src);
+        // SAFETY: copy at most size - 1 bytes into the disjoint output and
+        // terminate even when the last byte read was a newline.
+        unsafe {
+            core::ptr::copy_nonoverlapping(src.as_ptr(), s.cast::<u8>(), count);
+            s.add(count).write(0);
+            (*fh).pos += count as c_long;
         }
-        *s.add(i as usize) = 0;
-        return if i != 0 { s } else { core::ptr::null_mut() };
+        return s;
     }
 
-    let ret = fgets(s, size, (*fh).file);
-    (*fh).pos = ftell((*fh).file) - (*fh).start;
-
+    // SAFETY: the handle owns a readable stream and s has the requested
+    // capacity. No reference into the handle survives either stdio call.
+    let ret = unsafe { fgets(s, size, (*fh).file) };
+    // SAFETY: the still-open FILE position is relative to the enclosing
+    // archive; publish the member-relative position on the exclusive handle.
+    unsafe { (*fh).pos = ftell((*fh).file) - (*fh).start };
     ret
 }
 
 /// `FS_filelength`
+///
+/// # Safety
+/// Non-null fh must point to a live, initialized handle and remain
+/// readable without concurrent modification.
 #[no_mangle]
 pub unsafe extern "C" fn FS_filelength(fh: *mut FSHandleC) -> c_long {
     if fh.is_null() {
         set_errno(EBADF);
         return -1;
     }
-    (*fh).length
+    // SAFETY: the non-null handle remains initialized and readable.
+    unsafe { (*fh).length }
 }
 
 //============================================================================
@@ -3448,54 +4029,165 @@ extern "C" {
     fn Con_ShowList(num: c_int, list: *const *const c_char);
 }
 
-// Draw, Sbar and SCR fetch these by name. Fail before reinitializing the
-// client: a missing lump would otherwise be a fatal W_GetLumpinfo error.
-fn wad_unusable(wad: &[u8]) -> Option<&'static CStr> {
-    if wad.len() < 12 || !wad.starts_with(b"WAD2") {
-        return Some(c"its gfx.wad is not a WAD2 file");
+mod game_data {
+    #![forbid(unsafe_code)]
+
+    use super::{
+        big_short, c_char, c_int, c_uint, little_long, CStr, DHeaderC, BSP2VERSION, BSPVERSION,
+        LUMP_ENTITIES, MAX_QPATH, POP,
+    };
+
+    // Draw, Sbar and SCR fetch these by name. Fail before reinitializing the
+    // client: a missing lump would otherwise be a fatal W_GetLumpinfo error.
+    pub(super) fn wad_unusable(wad: &[u8]) -> Option<&'static CStr> {
+        if wad.len() < 12 || !wad.starts_with(b"WAD2") {
+            return Some(c"its gfx.wad is not a WAD2 file");
+        }
+        let count = i32::from_le_bytes(wad[4..8].try_into().unwrap());
+        let offset = i32::from_le_bytes(wad[8..12].try_into().unwrap());
+        if count < 0 || offset < 0 || offset as usize > wad.len()
+            || count as usize > (wad.len() - offset as usize) / 32
+        {
+            return Some(c"its gfx.wad is truncated");
+        }
+        let table = &wad[offset as usize..][..count as usize * 32];
+        let names = table.chunks_exact(32).map(|entry| {
+            let name = &entry[16..];
+            &name[..name.iter().position(|&b| b == 0).unwrap_or(16)]
+        });
+        macro_rules! require {
+            ($($name:literal),*) => {
+                for (want, reason) in [$(($name, concat!("its gfx.wad has no ", $name, "\0"))),*] {
+                    if !names.clone().any(|name| name.eq_ignore_ascii_case(want.as_bytes())) {
+                        return Some(CStr::from_bytes_with_nul(reason.as_bytes()).unwrap());
+                    }
+                }
+            };
+        }
+        require!("tinyfont", "num_0", "num_1", "num_2", "num_3", "num_4", "num_5",
+            "num_6", "num_7", "num_8", "num_9", "num_minus", "num_colon", "num_slash",
+            "ram", "net", "turtle");
+        None
     }
-    let count = i32::from_le_bytes(wad[4..8].try_into().unwrap());
-    let offset = i32::from_le_bytes(wad[8..12].try_into().unwrap());
-    if count < 0 || offset < 0 || offset as usize > wad.len()
-        || count as usize > (wad.len() - offset as usize) / 32
-    {
-        return Some(c"its gfx.wad is truncated");
+
+    // A HexenWorld mod carries gamecode too. A bare maps/ directory or
+    // one holding only .lit or .ent sidecars, though, is not a map pack.
+    pub(super) fn is_gamedir(mut probe: impl FnMut(&CStr, Option<&CStr>) -> bool) -> bool {
+        [c"/progs.dat", c"/hwprogs.dat", c"/pak0.pak", c"/pak1.pak", c"/pak2.pak",
+         c"/pak3.pak", c"/pak4.pak", c"/pak5.pak", c"/pak6.pak", c"/pak7.pak",
+         c"/pak8.pak", c"/pak9.pak"]
+            .into_iter().any(|file| probe(file, None))
+            || probe(c"", Some(c"*.pk3"))
+            || probe(c"/maps", Some(super::BSP_GLOB))
     }
-    let table = &wad[offset as usize..][..count as usize * 32];
-    let names = table.chunks_exact(32).map(|entry| {
-        let name = &entry[16..];
-        &name[..name.iter().position(|&b| b == 0).unwrap_or(16)]
-    });
-    macro_rules! require {
-        ($($name:literal),*) => {
-            for (want, reason) in [$(($name, concat!("its gfx.wad has no ", $name, "\0"))),*] {
-                if !names.clone().any(|name| name.eq_ignore_ascii_case(want.as_bytes())) {
-                    return Some(CStr::from_bytes_with_nul(reason.as_bytes()).unwrap());
+
+    pub(super) enum Archive<'a> {
+        Pak(c_int),
+        Zip(&'a [c_char; MAX_QPATH]),
+    }
+
+    pub(super) fn archives(
+        zips: &[[c_char; MAX_QPATH]],
+        check_overrides: bool,
+    ) -> impl Iterator<Item = Archive<'_>> {
+        // Only pak3 can identify the mission pack. Any archive can
+        // override progs.dat, so the detailed probe needs all of them.
+        let paks = if check_overrides { 0..10 } else { 3..4 };
+        paks.map(Archive::Pak).chain(zips.iter().map(Archive::Zip))
+    }
+
+    pub(super) fn mod_candidate(dir: &CStr) -> bool {
+        let name = dir.to_bytes();
+        // Only the hwcl/hwsv binaries can use hw; portals was probed separately.
+        !name.eq_ignore_ascii_case(b"hw") && !name.eq_ignore_ascii_case(b"portals")
+    }
+
+    pub(super) fn entities(header: &DHeaderC, capacity: usize) -> Option<(c_int, usize)> {
+        if !matches!(little_long(header.version), BSPVERSION | BSP2VERSION) {
+            return None;
+        }
+        let lump = header.lumps[LUMP_ENTITIES];
+        let ofs = little_long(lump.fileofs);
+        let len = little_long(lump.filelen);
+        (ofs >= 0 && len > 0).then(|| (ofs, (len as usize).min(capacity)))
+    }
+
+    // Stop at '}' so the scan cannot leave worldspawn for the next entity.
+    fn fs_map_title_quoted(input: &[u8]) -> Option<(&[u8], &[u8])> {
+        let start = input.iter().position(|&b| b == b'"' || b == b'}')?;
+        let quoted = input[start..].strip_prefix(b"\"")?;
+        let end = quoted.iter().position(|&b| b == b'"')?;
+        Some((&quoted[..end], &quoted[end + 1..]))
+    }
+
+    pub(super) fn fs_map_title(entities: &[u8]) -> Option<&[u8]> {
+        let text = entities.split(|&b| b == 0).next()?;
+        let start = text.iter().position(|&b| b == b'{')?;
+        let mut rest = &text[start + 1..];
+        loop {
+            let (key, tail) = fs_map_title_quoted(rest)?;
+            let (value, tail) = fs_map_title_quoted(tail)?;
+            if key.eq_ignore_ascii_case(b"message") {
+                // Preserve the original 256-byte title buffer's payload limit.
+                return Some(&value[..value.len().min(255)]);
+            }
+            rest = tail;
+        }
+    }
+
+    pub(super) fn random_map(random: c_uint, time: f64, count: c_int) -> c_int {
+        (random.wrapping_add((time * 1000.0) as c_uint) % count as c_uint) as c_int
+    }
+
+    pub(super) fn skyboxes(mut scan: impl FnMut(&CStr, &CStr, bool)) {
+        static SKYFACES: [&[u8; 2]; 6] = [b"rt", b"bk", b"lf", b"ft", b"up", b"dn"];
+        static SKYEXTS: [&[u8; 4]; 3] = [b".png", b".tga", b".pcx"];
+        static SKYDIRS: [&CStr; 2] = [c"gfx/env", c"skies"];
+        let mut suffix = *b"_rt.png\0";
+        let mut reset = true;
+        for dir in SKYDIRS {
+            for face in SKYFACES {
+                suffix[1..3].copy_from_slice(face);
+                for ext in SKYEXTS {
+                    suffix[3..7].copy_from_slice(ext);
+                    scan(dir, CStr::from_bytes_with_nul(&suffix).unwrap(), reset);
+                    reset = false;
                 }
             }
-        };
+        }
     }
-    require!("tinyfont", "num_0", "num_1", "num_2", "num_3", "num_4", "num_5",
-        "num_6", "num_7", "num_8", "num_9", "num_minus", "num_colon", "num_slash",
-        "ram", "net", "turtle");
-    None
+
+    pub(super) fn registered(check: &[u16; 128]) -> bool {
+        check.iter().zip(&POP).all(|(&word, &want)| big_short(word) == want)
+    }
 }
 
+/// # Safety
+/// Run on the filesystem thread with a live search path and no intervening
+/// file lookup that could replace the load's `fs_filesize`.
 unsafe fn game_unusable() -> *const c_char {
-    if crate::zone::dedicated() {
+    // SAFETY: The running host has initialized its dedicated flag and
+    // search path. The malloc load takes a static name and no path ID.
+    if unsafe { crate::zone::dedicated() } {
         return core::ptr::null();
     }
-    let wad = FS_LoadMallocFile(c"gfx.wad".as_ptr(), core::ptr::null_mut());
+    let wad = unsafe { FS_LoadMallocFile(c"gfx.wad".as_ptr(), core::ptr::null_mut()) };
     if wad.is_null() {
         return c"it has no gfx.wad".as_ptr();
     }
-    let why = wad_unusable(core::slice::from_raw_parts(wad, fs_filesize as usize));
-    free(wad.cast());
+    // SAFETY: The malloc loader initialized fs_filesize bytes, including
+    // any short-read tail. The diagnostic is static, not a borrow of wad.
+    let why = unsafe { game_data::wad_unusable(core::slice::from_raw_parts(wad, fs_filesize as usize)) };
+    // SAFETY: This is the matching free of the successful malloc load.
+    unsafe { free(wad.cast()); }
     why.map_or(core::ptr::null(), CStr::as_ptr)
 }
 
+/// # Safety
+/// Read the dedicated flag on the initialized host thread.
 unsafe fn quake_data_hint() -> *const c_char {
-    if crate::zone::dedicated() {
+    // SAFETY: The caller supplies the live host state.
+    if unsafe { crate::zone::dedicated() } {
         c"start the server with -quakemaps <that folder>/pak0.pak instead".as_ptr()
     } else {
         c"point quake_path at it and pick a mode from Mods > Quake".as_ptr()
@@ -3537,6 +4229,7 @@ const _: () = {
 
 /// `BigShort` from common/q_endian.h -- a byte swap on a little-endian host.
 #[inline]
+#[forbid(unsafe_code)]
 fn big_short(v: u16) -> u16 {
     #[cfg(target_endian = "little")]
     {
@@ -3551,167 +4244,159 @@ fn big_short(v: u16) -> u16 {
 /// `FS_IsGamedir` -- does `dir` under `basedir` look like game data?  Gamecode
 /// (progs.dat or hwprogs.dat), any pak0..pak9, any .pk3, or a maps/ directory
 /// holding at least one .bsp.
+///
+/// # Safety
+/// Both arguments must be readable C strings throughout the platform probes.
+/// Run on the engine thread with the platform filesystem available.
 #[no_mangle]
 pub unsafe extern "C" fn FS_IsGamedir(basedir: *const c_char, dir: *const c_char) -> c_int {
     let mut path = [0 as c_char; MAX_OSPATH];
-
-    q_snprintf(
-        path.as_mut_ptr(),
-        MAX_OSPATH,
-        c"%s/%s/progs.dat".as_ptr(),
-        basedir,
-        dir,
-    );
-    if Sys_FileType(path.as_ptr()) == FS_ENT_FILE {
-        return 1;
-    }
-
-    // ...or hwprogs.dat: a HexenWorld mod carries gamecode just as much as a
-    // Hexen II one does (uhexen2-3m0h).
-    q_snprintf(
-        path.as_mut_ptr(),
-        MAX_OSPATH,
-        c"%s/%s/hwprogs.dat".as_ptr(),
-        basedir,
-        dir,
-    );
-    if Sys_FileType(path.as_ptr()) == FS_ENT_FILE {
-        return 1;
-    }
-
-    let mut i: c_int = 0;
-    while i < 10 {
-        q_snprintf(
-            path.as_mut_ptr(),
-            MAX_OSPATH,
-            c"%s/%s/pak%d.pak".as_ptr(),
-            basedir,
-            dir,
-            i,
-        );
-        if Sys_FileType(path.as_ptr()) == FS_ENT_FILE {
-            return 1;
+    game_data::is_gamedir(|suffix, glob| {
+        // SAFETY: All three strings live through formatting into the full
+        // disjoint local buffer. q_snprintf terminates even on truncation.
+        unsafe {
+            q_snprintf(path.as_mut_ptr(), path.len(), c"%s/%s%s".as_ptr(),
+                basedir, dir, suffix.as_ptr());
         }
-        i += 1;
-    }
-
-    // ...or any .pk3: a mod shipped as a single archive is still a mod
-    // (uhexen2-pzha).  Unlike the pak probe this cannot be a fixed set of
-    // names.
-    q_snprintf(
-        path.as_mut_ptr(),
-        MAX_OSPATH,
-        c"%s/%s".as_ptr(),
-        basedir,
-        dir,
-    );
-    let mut find: FSFindC = core::mem::zeroed();
-    let findname = Sys_FindFirstFile((&raw mut find).cast(), path.as_ptr(), c"*.pk3".as_ptr());
-    let found = !findname.is_null();
-    Sys_FindClose((&raw mut find).cast());
-    if found {
-        return 1;
-    }
-
-    // ...or a maps/ directory holding at least one .bsp: a pure map pack
-    // ships no gamecode and no archive, but it is still a mod the player
-    // dropped in (uhexen2-3m0h).  The .bsp probe matters -- a bare maps/
-    // directory, or one holding only .lit or .ent sidecars, is not a map pack.
-    q_snprintf(
-        path.as_mut_ptr(),
-        MAX_OSPATH,
-        c"%s/%s/maps".as_ptr(),
-        basedir,
-        dir,
-    );
-    if Sys_FileType(path.as_ptr()) != FS_ENT_DIRECTORY {
-        return 0;
-    }
-
-    let mut find: FSFindC = core::mem::zeroed();
-    let findname = Sys_FindFirstFile((&raw mut find).cast(), path.as_ptr(), BSP_GLOB.as_ptr());
-    let found = !findname.is_null();
-    Sys_FindClose((&raw mut find).cast());
-
-    if found {
-        1
-    } else {
-        0
-    }
+        let Some(glob) = glob else {
+            // SAFETY: The formatted path is a live C string.
+            return unsafe { Sys_FileType(path.as_ptr()) == FS_ENT_FILE };
+        };
+        // SAFETY: The maps directory probe uses the same local path.
+        if !suffix.is_empty() && unsafe { Sys_FileType(path.as_ptr()) } != FS_ENT_DIRECTORY {
+            return false;
+        }
+        let mut find = FSFindC { priv_: core::ptr::null_mut(), name: [0; MAX_OSPATH] };
+        // SAFETY: The initialized search is private to this probe; no
+        // pointer into it is used after the matching close, even on miss.
+        unsafe {
+            let name = Sys_FindFirstFile((&raw mut find).cast(), path.as_ptr(), glob.as_ptr());
+            let found = !name.is_null();
+            Sys_FindClose((&raw mut find).cast());
+            found
+        }
+    }) as c_int
 }
 
 /// Examine one search path without opening or inflating the member.
+///
+/// # Safety
+/// `search` must be null or head a live chain during this engine-thread lookup.
 unsafe fn fs_campaign_progs(search: *mut SearchPathC, paks_only: c_int) -> bool {
-    fs_open_file_internal(
-        search, c"progs.dat".as_ptr(), core::ptr::null_mut(), core::ptr::null_mut(), 1, paks_only,
-    ) >= 0
+    // SAFETY: A probe with neither output requested borrows the chain only
+    // for the call; no archive handle or member escapes.
+    let len = unsafe {
+        fs_open_file_internal(
+            search, c"progs.dat".as_ptr(), core::ptr::null_mut(), core::ptr::null_mut(), 1, paks_only,
+        )
+    };
+    len >= 0
 }
 
 /// Start below any mods. Visit each portals root in mount order: its
 /// archives beat the previous root's loose files; its loose directory
 /// beats all its archives. Nothing is linked into the live game.
+///
+/// # Safety
+/// The engine thread must own the initialized roots and non-mission base
+/// chain. `loose` must be null or point to two exclusive writable ints.
 #[no_mangle]
 pub unsafe extern "C" fn FS_ProbeCampaigns(loose: *mut c_int) -> c_int {
     let mut flags = 0;
     let mut packed = false;
-    if !loose.is_null() {
-        packed = fs_campaign_progs(FS_BASE_NOMP_SEARCHPATHS, 1);
-        *loose = (packed && fs_campaign_progs(FS_BASE_NOMP_SEARCHPATHS, 0) && file_from_pak == 0) as c_int;
-        *loose.add(1) = *loose;
+    let detailed = !loose.is_null();
+    if detailed {
+        // SAFETY: Probe the host's base chain and consume its source flag
+        // immediately. Both output slots are writable by contract.
+        unsafe {
+            packed = fs_campaign_progs(FS_BASE_NOMP_SEARCHPATHS, 1);
+            let found = packed && fs_campaign_progs(FS_BASE_NOMP_SEARCHPATHS, 0) && file_from_pak == 0;
+            loose.write(found as c_int);
+            loose.add(1).write(found as c_int);
+        }
     }
 
-    let roots = [fs_basedir_ptr(), (*host_parms).userdir];
+    // SAFETY: Both roots are host-owned C strings stable throughout the probe.
+    let roots = unsafe { [fs_basedir_ptr(), (*host_parms).userdir] };
     for (r, root) in roots.into_iter().enumerate() {
-        if r != 0 && strcmp(roots[0], root) == 0 {
+        // SAFETY: Compare the initialized host strings, not their addresses.
+        if r != 0 && unsafe { strcmp(roots[0], root) } == 0 {
             break;
         }
-        let mut entry: SearchPathC = core::mem::zeroed();
-        let dir = entry.filename.as_mut_ptr();
-        if q_snprintf(dir, MAX_OSPATH, c"%s/portals".as_ptr(), root) >= MAX_OSPATH as c_int
-            || Sys_FileType(dir) != FS_ENT_DIRECTORY
-        {
+        let mut entry = SearchPathC {
+            path_id: 0,
+            filename: [0; MAX_OSPATH],
+            pack: core::ptr::null_mut(),
+            zip: core::ptr::null_mut(),
+            next: core::ptr::null_mut(),
+        };
+        // SAFETY: The local filename has MAX_OSPATH slots and root is a
+        // stable C string. No reference into entry survives a lookup.
+        let len = unsafe {
+            q_snprintf(entry.filename.as_mut_ptr(), MAX_OSPATH, c"%s/portals".as_ptr(), root)
+        };
+        // SAFETY: The formatted name is terminated and fits if tested.
+        if len >= MAX_OSPATH as c_int || unsafe { Sys_FileType(entry.filename.as_ptr()) } != FS_ENT_DIRECTORY {
             continue;
         }
         let mut zips = [[0 as c_char; MAX_QPATH]; MAX_PK3_PER_DIR];
-        let count = fs_list_zips(dir, &mut zips);
+        // SAFETY: The local array holds the full capped list of terminated names.
+        let count = unsafe { fs_list_zips(entry.filename.as_ptr(), &mut zips) };
         let mut path = [0 as c_char; MAX_OSPATH];
-        for i in 0..10 + count {
-            if i < 10 {
-                if (loose.is_null() && i != 3)
-                    || q_snprintf(path.as_mut_ptr(), MAX_OSPATH, c"%s/pak%i.pak".as_ptr(), dir, i as c_int)
-                        >= MAX_OSPATH as c_int
-                {
-                    continue;
+        for archive in game_data::archives(&zips[..count], detailed) {
+            let dir = entry.filename.as_ptr();
+            match archive {
+                game_data::Archive::Pak(i) => {
+                    // SAFETY: The directory is terminated, the format takes
+                    // a C int, and the loader only borrows the preview flag.
+                    unsafe {
+                        if q_snprintf(path.as_mut_ptr(), path.len(), c"%s/pak%i.pak".as_ptr(), dir, i)
+                            >= MAX_OSPATH as c_int
+                        {
+                            continue;
+                        }
+                        entry.pack = fs_load_pack_file(path.as_ptr(), i, 1, FS_QUAKE_NONE, Some(&mut flags));
+                    }
                 }
-                entry.pack = fs_load_pack_file(path.as_ptr(), i as c_int, 1, FS_QUAKE_NONE, Some(&mut flags));
-            } else {
-                if q_snprintf(path.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(), dir, zips[i - 10].as_ptr())
-                    >= MAX_OSPATH as c_int
-                {
-                    continue;
+                game_data::Archive::Zip(name) => {
+                    // SAFETY: Both names are terminated local buffers;
+                    // the preview never links the returned archive.
+                    unsafe {
+                        if q_snprintf(path.as_mut_ptr(), path.len(), c"%s/%s".as_ptr(), dir, name.as_ptr())
+                            >= MAX_OSPATH as c_int
+                        {
+                            continue;
+                        }
+                        entry.zip = fs_load_zip_file(path.as_ptr(), 1, Some(&mut flags));
+                    }
                 }
-                entry.zip = fs_load_zip_file(path.as_ptr(), 1, Some(&mut flags));
             }
             if entry.pack.is_null() && entry.zip.is_null() {
                 continue;
             }
-            if !loose.is_null() && fs_campaign_progs(&raw mut entry, 1) {
+            // SAFETY: Exactly one archive is live on this isolated node.
+            if detailed && unsafe { fs_campaign_progs(&raw mut entry, 1) } {
                 packed = true;
-                *loose.add(1) = 0;
+                // SAFETY: detailed means the second output slot exists.
+                unsafe { loose.add(1).write(0); }
             }
-            if !entry.pack.is_null() {
-                fs_free_pack(entry.pack);
-                entry.pack = core::ptr::null_mut();
-            } else {
-                fs_free_zip(entry.zip);
-                entry.zip = core::ptr::null_mut();
+            // SAFETY: Transfer the sole owned pointer to the matching free
+            // and leave the node ready for the next probe or loose lookup.
+            unsafe {
+                if !entry.pack.is_null() {
+                    fs_free_pack(core::mem::replace(&mut entry.pack, core::ptr::null_mut()));
+                } else {
+                    fs_free_zip(core::mem::replace(&mut entry.zip, core::ptr::null_mut()));
+                }
             }
-            if loose.is_null() && flags & GAME_PORTALS != 0 {
+            if !detailed && flags & GAME_PORTALS != 0 {
                 return 1;
             }
         }
-        if !loose.is_null() && packed && fs_campaign_progs(&raw mut entry, 0) {
-            *loose.add(1) = 1;
+        // SAFETY: The isolated node now contains only this root's loose directory.
+        if detailed && packed && unsafe { fs_campaign_progs(&raw mut entry, 0) } {
+            // SAFETY: detailed guarantees the expansion output slot.
+            unsafe { loose.add(1).write(1); }
         }
     }
     (flags & GAME_PORTALS != 0) as c_int
@@ -3720,6 +4405,12 @@ pub unsafe extern "C" fn FS_ProbeCampaigns(loose: *mut c_int) -> c_int {
 /// `ListGames` -- everything Host_Game_f accepts: data1 unconditionally,
 /// portals when installed, and every other game data directory under both
 /// roots.
+///
+/// # Safety
+/// Run with exclusive use of the host's shared scan list. `prefix` is null
+/// or a C string independent of that list. For non-null `buf`, `pos` is a
+/// nonnegative offset into MAX_MATCHES writable pointer slots. Results
+/// borrow the list until the next scan or FS_FreeNameList.
 #[no_mangle]
 pub unsafe extern "C" fn ListGames(
     prefix: *const c_char,
@@ -3727,178 +4418,180 @@ pub unsafe extern "C" fn ListGames(
     pos: c_int,
 ) -> c_int {
     let mut alldirs = [[0 as c_char; MAX_QPATH]; MAX_GAMEDIRS];
-    let pre_len = prefix_len(prefix);
-
-    FS_FreeNameList();
-
-    // fs_basedir, not host_parms->basedir: Host_Game_f resolves its argument
-    // against the former, which -basedir moves (uhexen2-5mhd).
-    if pre_len == 0 || q_strncasecmp(prefix, c"data1".as_ptr(), pre_len) == 0 {
-        add_list_name(c"data1".as_ptr());
+    // SAFETY: The prefix survives the reset; no earlier list is in use.
+    let pre_len = unsafe { prefix_len(prefix) };
+    // SAFETY: This scan owns the name list.
+    unsafe { FS_FreeNameList(); }
+    let matches = |name: &CStr| {
+        // SAFETY: A positive length implies a live, non-null prefix.
+        pre_len == 0 || unsafe { q_strncasecmp(prefix, name.as_ptr(), pre_len) } == 0
+    };
+    if matches(c"data1") {
+        // SAFETY: The list duplicates the static name.
+        unsafe { add_list_name(c"data1".as_ptr()); }
+    }
+    // SAFETY: The initialized roots are available; no override slots requested.
+    if matches(c"portals") && unsafe { FS_ProbeCampaigns(core::ptr::null_mut()) } != 0 {
+        // SAFETY: As for data1, the name is a static literal.
+        unsafe { add_list_name(c"portals".as_ptr()); }
     }
 
-    if (pre_len == 0 || q_strncasecmp(prefix, c"portals".as_ptr(), pre_len) == 0)
-        && FS_ProbeCampaigns(core::ptr::null_mut()) != 0
-    {
-        add_list_name(c"portals".as_ptr());
+    // Host_Game_f uses fs_basedir, not host_parms->basedir: -basedir
+    // moves only the former. List the distinct roots in mount order.
+    // SAFETY: Each platform scan fills at most the supplied number of
+    // fixed-size slots and returns the count of terminated names.
+    let mut numdirs = unsafe {
+        Sys_ListDirectories(fs_basedir_ptr(), alldirs.as_mut_ptr(), MAX_GAMEDIRS as c_int)
+    } as usize;
+    // SAFETY: Both host roots are live, terminated paths.
+    if unsafe { strcmp(fs_basedir_ptr(), (*host_parms).userdir) } != 0 {
+        let remaining = &mut alldirs[numdirs..];
+        // SAFETY: The second root gets only the unused suffix, even when full.
+        numdirs += unsafe {
+            Sys_ListDirectories((*host_parms).userdir, remaining.as_mut_ptr(), remaining.len() as c_int)
+        } as usize;
     }
-
-    // Both roots: a gamedir under the userdir mounts exactly as one under the
-    // basedir does, and addListName de-duplicates case-insensitively.  The
-    // second pass is skipped where the two are the same directory
-    // (uhexen2-3m0h).
-    let mut numdirs = Sys_ListDirectories(
-        fs_basedir_ptr(),
-        alldirs.as_mut_ptr(),
-        MAX_GAMEDIRS as c_int,
-    );
-    if strcmp(fs_basedir_ptr(), (*host_parms).userdir) != 0 {
-        numdirs += Sys_ListDirectories(
-            (*host_parms).userdir,
-            alldirs.as_mut_ptr().add(numdirs as usize),
-            MAX_GAMEDIRS as c_int - numdirs,
-        );
-    }
-
-    let mut i: c_int = 0;
-    while i < numdirs {
-        let dir = alldirs[i as usize].as_ptr();
-
-        // hw holds HexenWorld's data, which only the hwcl/hwsv binaries can
-        // use; the single player client has nothing to do with it
-        if q_strcasecmp(dir, c"hw".as_ptr()) == 0 || q_strcasecmp(dir, c"portals".as_ptr()) == 0 {
-            i += 1;
+    for slot in &alldirs[..numdirs] {
+        // SAFETY: Only initialized directory slots are visited.
+        let dir = unsafe { CStr::from_ptr(slot.as_ptr()) };
+        if !game_data::mod_candidate(dir) || !matches(dir) {
             continue;
         }
-        if pre_len != 0 && q_strncasecmp(prefix, dir, pre_len) != 0 {
-            i += 1;
-            continue;
-        }
-        if FS_IsGamedir(fs_basedir_ptr(), dir) == 0
-            && FS_IsGamedir((*host_parms).userdir, dir) == 0
-        {
-            i += 1;
-            continue;
-        }
-        if add_list_name(dir) < 0 {
+        // SAFETY: The name is local, not a borrow into the list. Reacquire
+        // the second host root after the first probe.
+        let installed = unsafe {
+            FS_IsGamedir(fs_basedir_ptr(), dir.as_ptr()) != 0
+                || FS_IsGamedir((*host_parms).userdir, dir.as_ptr()) != 0
+        };
+        // SAFETY: add_list_name duplicates this local C string.
+        if installed && unsafe { add_list_name(dir.as_ptr()) } < 0 {
             break;
         }
-        i += 1;
     }
-
-    fill_matches(buf, pos)
+    // SAFETY: Pass through the caller's completion buffer contract.
+    unsafe { fill_matches(buf, pos) }
 }
 
 /// The `Cmd_Argc() > 1 ? Cmd_Argv(1) : NULL` preamble every lister command
 /// shares.
+///
+/// # Safety
+/// The active command and its arguments must remain live until the prefix
+/// is consumed by the scanner.
 #[inline]
 unsafe fn cmd_prefix_arg() -> (*const c_char, usize) {
-    if Cmd_Argc() > 1 {
-        let prefix = Cmd_Argv(1);
-        (prefix, strlen(prefix))
+    // SAFETY: Command dispatch owns the active argument vector.
+    if unsafe { Cmd_Argc() } > 1 {
+        // SAFETY: Argument 1 exists and is a terminated command string.
+        let prefix = unsafe { Cmd_Argv(1) };
+        // SAFETY: No command parsing has intervened.
+        (prefix, unsafe { strlen(prefix) })
     } else {
         (core::ptr::null(), 0)
     }
 }
 
-/// The shared tail of maplist/skies/games: nothing found, else sort and show.
-unsafe fn show_name_list(empty_msg: *const c_char, found_fmt: *const c_char) {
-    if LISTNAME_COUNT == 0 {
-        CON_Printf(PRINT_NORMAL, empty_msg);
-        return;
+/// # Safety
+/// The engine thread must own a populated name list; no scan may replace
+/// the array during qsort.
+unsafe fn sort_name_list() {
+    // SAFETY: The scanner maintains a bounded initialized prefix.
+    let count = unsafe { LISTNAME_COUNT };
+    if count > 1 {
+        // SAFETY: COM_StrCompare compares exactly the C string pointer
+        // elements of that prefix, never retaining or modifying them.
+        unsafe {
+            qsort((&raw mut LISTNAMES).cast(), count as usize, PTR_SIZE, COM_StrCompare);
+        }
     }
-
-    CON_Printf(PRINT_NORMAL, found_fmt, LISTNAME_COUNT);
-    if LISTNAME_COUNT > 1 {
-        qsort(
-            (&raw mut LISTNAMES).cast::<c_void>(),
-            LISTNAME_COUNT as usize,
-            PTR_SIZE,
-            com_str_compare_thunk,
-        );
-    }
-    if crate::CLIENT {
-        Con_ShowList(LISTNAME_COUNT, (&raw const LISTNAMES).cast::<*const c_char>());
-    }
-    CON_Printf(PRINT_NORMAL, c"\n".as_ptr());
-
-    FS_FreeNameList();
 }
 
-/// `COM_StrCompare` is a C function, so it cannot be passed to `qsort`
-/// directly through a Rust `unsafe extern "C" fn` item without naming it; this
-/// thunk is the one place that does.
-unsafe extern "C" fn com_str_compare_thunk(a: *const c_void, b: *const c_void) -> c_int {
-    COM_StrCompare(a, b)
+/// The shared tail of maplist/skies/games: nothing found, else sort and show.
+///
+/// # Safety
+/// The command owns the current scan. `empty_msg` takes no arguments;
+/// `found_fmt` takes a single C int.
+unsafe fn show_name_list(empty_msg: &CStr, found_fmt: &CStr) {
+    // SAFETY: This is the active command's list, read before printing.
+    let count = unsafe { LISTNAME_COUNT };
+    if count == 0 {
+        // SAFETY: The supplied empty-list format takes no arguments.
+        unsafe { CON_Printf(PRINT_NORMAL, empty_msg.as_ptr()); }
+        return;
+    }
+    // SAFETY: The count matches the single %d format. Re-read the list
+    // after printing, without retaining any pointer to a list entry.
+    unsafe {
+        CON_Printf(PRINT_NORMAL, found_fmt.as_ptr(), count);
+        sort_name_list();
+    }
+    if crate::CLIENT {
+        // SAFETY: The renderer consumes the current live prefix synchronously.
+        unsafe { Con_ShowList(LISTNAME_COUNT, (&raw const LISTNAMES).cast()); }
+    }
+    // SAFETY: The command has finished using the shared list.
+    unsafe {
+        CON_Printf(PRINT_NORMAL, c"\n".as_ptr());
+        FS_FreeNameList();
+    }
 }
 
 /// `FS_Maplist_f`
+///
+/// # Safety
+/// Dispatch on the engine thread with live arguments and exclusive scan storage.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn FS_Maplist_f() {
-    let (prefix, pre_len) = cmd_prefix_arg();
-
-    fs_scan_files(c"maps".as_ptr(), c".bsp".as_ptr(), prefix, pre_len);
-    show_name_list(
-        c"No maps found.\n\n".as_ptr(),
-        c"Found %d maps:\n\n".as_ptr(),
-    );
+    // SAFETY: The command prefix stays live through the synchronous scan.
+    let (prefix, pre_len) = unsafe { cmd_prefix_arg() };
+    // SAFETY: Both path fragments are static, and the command owns the list.
+    unsafe { fs_scan_files(c"maps".as_ptr(), c".bsp".as_ptr(), prefix, pre_len); }
+    // SAFETY: The result format consumes exactly one count.
+    unsafe { show_name_list(c"No maps found.\n\n", c"Found %d maps:\n\n"); }
 }
 
 /// `FS_BuildMapList` -- the scan maplist and randmap already do, exposed so
 /// the maps browser menu can drive it too (uhexen2-a5nn.13).  The names live
 /// in the shared scan storage until FS_FreeNameList or the next scan.
+///
+/// # Safety
+/// Own the shared scan storage on the filesystem thread. `prefix` must
+/// be null or a C string that survives replacement of the previous list.
 #[no_mangle]
 pub unsafe extern "C" fn FS_BuildMapList(prefix: *const c_char) -> c_int {
-    fs_scan_files(c"maps".as_ptr(), c".bsp".as_ptr(), prefix, prefix_len(prefix));
-
-    if LISTNAME_COUNT > 1 {
-        qsort(
-            (&raw mut LISTNAMES).cast::<c_void>(),
-            LISTNAME_COUNT as usize,
-            PTR_SIZE,
-            com_str_compare_thunk,
-        );
+    // SAFETY: prefix_len accepts the same nullable prefix as the scanner.
+    let len = unsafe { prefix_len(prefix) };
+    // SAFETY: Both static path components and the prefix outlive the scan.
+    unsafe { fs_scan_files(c"maps".as_ptr(), c".bsp".as_ptr(), prefix, len); }
+    // SAFETY: The completed list remains owned by this command.
+    unsafe {
+        sort_name_list();
+        LISTNAME_COUNT
     }
-
-    LISTNAME_COUNT
 }
 
 /// `FS_MapListName`
+///
+/// # Safety
+/// Read on the scan-owning thread. A non-null result is borrowed only
+/// until the next scan or FS_FreeNameList.
 #[no_mangle]
 pub unsafe extern "C" fn FS_MapListName(i: c_int) -> *const c_char {
-    if i < 0 || i >= LISTNAME_COUNT {
+    // SAFETY: The shared count describes the live prefix on this thread.
+    if i < 0 || i >= unsafe { LISTNAME_COUNT } {
         return core::ptr::null();
     }
-    LISTNAMES[i as usize]
-}
-
-/// `FS_MapTitle_Quoted` -- walk to a quoted value, stopping at '}' so the
-/// scan cannot leave worldspawn for the next entity.
-fn fs_map_title_quoted(input: &[u8]) -> Option<(&[u8], &[u8])> {
-    let start = input.iter().position(|&b| b == b'"' || b == b'}')?;
-    let quoted = input[start..].strip_prefix(b"\"")?;
-    let end = quoted.iter().position(|&b| b == b'"')?;
-    Some((&quoted[..end], &quoted[end + 1..]))
-}
-
-fn fs_map_title(entities: &[u8]) -> Option<&[u8]> {
-    let text = entities.split(|&b| b == 0).next()?;
-    let start = text.iter().position(|&b| b == b'{')?;
-    let mut rest = &text[start + 1..];
-    loop {
-        let (key, tail) = fs_map_title_quoted(rest)?;
-        let (value, tail) = fs_map_title_quoted(tail)?;
-        if key.eq_ignore_ascii_case(b"message") {
-            // Preserve the original 256-byte title buffer's payload limit.
-            return Some(&value[..value.len().min(255)]);
-        }
-        rest = tail;
-    }
+    // SAFETY: No callbacks intervene between the bounds check and access.
+    unsafe { LISTNAMES[i as usize] }
 }
 
 /// `FS_GetMapTitle` -- the worldspawn "message" key of maps/<name>.bsp, which
 /// is what the maps browser lists instead of a filename.
+///
+/// # Safety
+/// Run with live filesystem state. `mapname` is null or a readable C string;
+/// non-null `out` must provide `outsize` disjoint writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn FS_GetMapTitle(
     mapname: *const c_char,
@@ -3911,77 +4604,76 @@ pub unsafe extern "C" fn FS_GetMapTitle(
     if out.is_null() || outsize == 0 {
         return 0;
     }
-    *out = 0;
-    if mapname.is_null() || *mapname == 0 {
+    // SAFETY: A nonempty output has at least its terminator slot.
+    unsafe { out.write(0); }
+    // SAFETY: The non-null input has a readable first byte.
+    if mapname.is_null() || unsafe { *mapname } == 0 {
         return 0;
     }
 
-    q_snprintf(
-        path.as_mut_ptr(),
-        MAX_QPATH,
-        c"maps/%s.bsp".as_ptr(),
-        mapname,
-    );
-    let mut fh: FSHandleC = core::mem::zeroed();
-    if FS_OpenFileHandle_Silent(path.as_ptr(), &mut fh, core::ptr::null_mut()) < 0 {
+    // SAFETY: The only %s is the caller's string. The private handle
+    // contains only nullable pointers and integers, all valid at zero.
+    let mut fh: FSHandleC = unsafe { core::mem::zeroed() };
+    // SAFETY: Formatting terminates the local path before opening it.
+    let opened = unsafe {
+        q_snprintf(path.as_mut_ptr(), path.len(), c"maps/%s.bsp".as_ptr(), mapname);
+        FS_OpenFileHandle_Silent(path.as_ptr(), &mut fh, core::ptr::null_mut())
+    };
+    if opened < 0 {
         return 0;
     }
 
-    let mut header: DHeaderC = core::mem::zeroed();
-    if FS_fread(
-        (&mut header as *mut DHeaderC).cast::<c_void>(),
-        1,
-        core::mem::size_of::<DHeaderC>(),
-        &mut fh,
-    ) != core::mem::size_of::<DHeaderC>()
-    {
-        FS_fclose(&mut fh);
-        return 0;
+    let mut header = core::mem::MaybeUninit::<DHeaderC>::uninit();
+    let size = core::mem::size_of::<DHeaderC>();
+    // SAFETY: The private handle is open and the header storage has size bytes.
+    let read = unsafe { FS_fread(header.as_mut_ptr().cast(), 1, size, &mut fh) };
+    let mut got = 0;
+    if read == size {
+        // SAFETY: The entire header was read; all bit patterns of its
+        // contiguous integer fields are valid.
+        let header = unsafe { header.assume_init_ref() };
+        if let Some((ofs, len)) = game_data::entities(header, buf.len() - 1) {
+            // SAFETY: The handle is still open and the validated read length
+            // is bounded by the local buffer, even for a malformed BSP.
+            unsafe {
+                if FS_fseek(&mut fh, ofs as c_long, SEEK_SET) == 0 {
+                    got = FS_fread(buf.as_mut_ptr().cast(), 1, len, &mut fh);
+                }
+            }
+        }
     }
-
-    let version = little_long(header.version);
-    if version != BSPVERSION && version != BSP2VERSION {
-        FS_fclose(&mut fh);
-        return 0;
-    }
-
-    let ofs = little_long(header.lumps[LUMP_ENTITIES].fileofs);
-    let mut len = little_long(header.lumps[LUMP_ENTITIES].filelen);
-    if ofs < 0 || len <= 0 {
-        FS_fclose(&mut fh);
-        return 0;
-    }
-    if len > 8192 - 1 {
-        len = 8192 - 1;
-    }
-
-    if FS_fseek(&mut fh, ofs as c_long, SEEK_SET) != 0 {
-        FS_fclose(&mut fh);
-        return 0;
-    }
-    let got = FS_fread(buf.as_mut_ptr().cast::<c_void>(), 1, len as usize, &mut fh);
-    FS_fclose(&mut fh);
-    let Some(title) = fs_map_title(&buf[..got]) else {
+    // SAFETY: Every successful open is closed once, including short headers.
+    unsafe { FS_fclose(&mut fh); }
+    let Some(title) = game_data::fs_map_title(&buf[..got]) else {
         return 0;
     };
     let n = title.len().min(outsize - 1);
-    // The caller supplies outsize writable bytes; only borrow the prefix we fill.
-    let dest = core::slice::from_raw_parts_mut(out.cast::<u8>(), n + 1);
-    dest[..n].copy_from_slice(&title[..n]);
-    dest[n] = 0;
+    // SAFETY: The disjoint caller buffer has room for n bytes and the NUL.
+    // Do not form a reference to potentially uninitialized output bytes.
+    unsafe {
+        core::ptr::copy_nonoverlapping(title.as_ptr(), out.cast(), n);
+        out.add(n).write(0);
+    }
     (n != 0) as c_int
 }
 
 /// `FS_RandMap_f` -- pick one of the installed maps and start it.
+///
+/// # Safety
+/// Dispatch on the engine thread with live command and filesystem state
+/// and exclusive use of the shared scan list.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn FS_RandMap_f() {
-    let (prefix, pre_len) = cmd_prefix_arg();
-
-    fs_scan_files(c"maps".as_ptr(), c".bsp".as_ptr(), prefix, pre_len);
-
-    if LISTNAME_COUNT == 0 {
-        CON_Printf(PRINT_NORMAL, c"No maps found.\n".as_ptr());
+    // SAFETY: The command owns its arguments until the scan returns.
+    let (prefix, pre_len) = unsafe { cmd_prefix_arg() };
+    // SAFETY: The static fragments and prefix are live, and the list is ours.
+    unsafe { fs_scan_files(c"maps".as_ptr(), c".bsp".as_ptr(), prefix, pre_len); }
+    // SAFETY: No call has intervened since the scan.
+    let count = unsafe { LISTNAME_COUNT };
+    if count == 0 {
+        // SAFETY: Literal format without substitutions.
+        unsafe { CON_Printf(PRINT_NORMAL, c"No maps found.\n".as_ptr()); }
         return;
     }
 
@@ -3991,142 +4683,283 @@ unsafe extern "C" fn FS_RandMap_f() {
     // a console command would change all of them; mix the clock in locally
     // instead, so two randmaps in one session differ and nothing else is
     // touched.
-    let which = ((rand() as c_uint) + ((Sys_DoubleTime() * 1000.0) as c_uint))
-        % (LISTNAME_COUNT as c_uint);
-
-    CON_Printf(
-        PRINT_NORMAL,
-        c"Starting map %s...\n".as_ptr(),
-        LISTNAMES[which as usize],
-    );
-    Cbuf_AddText(va(c"map %s\n".as_ptr(), LISTNAMES[which as usize]));
-
-    FS_FreeNameList();
+    // SAFETY: Sample the engine's RNG and clock on their owner thread.
+    let (random, time) = unsafe { (rand() as c_uint, Sys_DoubleTime()) };
+    let which = game_data::random_map(random, time, count);
+    // SAFETY: The nonempty list has this index and the format takes one name.
+    unsafe {
+        CON_Printf(PRINT_NORMAL, c"Starting map %s...\n".as_ptr(), LISTNAMES[which as usize]);
+    }
+    // SAFETY: Reacquire the entry after printing; do not retain a pointer
+    // across the callback. va's temporary is consumed immediately.
+    let name = unsafe { FS_MapListName(which) };
+    if !name.is_null() {
+        // SAFETY: The live name is terminated and the buffer copies its input.
+        unsafe { Cbuf_AddText(va(c"map %s\n".as_ptr(), name)); }
+    }
+    // SAFETY: The queued command no longer depends on the scan storage.
+    unsafe { FS_FreeNameList(); }
 }
 
 /// `FS_Skies_f` -- the skyboxes `sky` will accept.  gl_sky.c's suf[] and its
 /// two search directories are restated because quakefs.c is renderer-
 /// independent and is also compiled into the software client, which has no
 /// gl_sky.c to extern them from.
+///
+/// # Safety
+/// Dispatch with stable command arguments and exclusive use of the scan list.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn FS_Skies_f() {
-    static SKYFACES: [&[u8]; 6] = [b"rt\0", b"bk\0", b"lf\0", b"ft\0", b"up\0", b"dn\0"];
-    static SKYEXTS: [&[u8]; 3] = [b".png\0", b".tga\0", b".pcx\0"];
-    static SKYDIRS: [&[u8]; 2] = [b"gfx/env\0", b"skies\0"];
-
-    let (prefix, pre_len) = cmd_prefix_arg();
-    let mut suffix = [0 as c_char; 16];
-    let mut reset: c_int = 1;
-
-    for d in 0..2 {
-        for f in 0..6 {
-            for e in 0..3 {
-                q_snprintf(
-                    suffix.as_mut_ptr(),
-                    16,
-                    c"_%s%s".as_ptr(),
-                    SKYFACES[f].as_ptr().cast::<c_char>(),
-                    SKYEXTS[e].as_ptr().cast::<c_char>(),
-                );
-                fs_scan_files_ex(
-                    SKYDIRS[d].as_ptr().cast::<c_char>(),
-                    suffix.as_ptr(),
-                    prefix,
-                    pre_len,
-                    reset,
-                );
-                reset = 0;
-            }
+    // SAFETY: This command owns the prefix throughout all suffix scans.
+    let (prefix, pre_len) = unsafe { cmd_prefix_arg() };
+    game_data::skyboxes(|dir, suffix, reset| {
+        // SAFETY: The scanner consumes each terminated suffix synchronously.
+        unsafe {
+            fs_scan_files_ex(dir.as_ptr(), suffix.as_ptr(), prefix, pre_len, reset as c_int);
         }
-    }
-
-    show_name_list(
-        c"No skyboxes found.\n\n".as_ptr(),
-        c"Found %d skyboxes:\n\n".as_ptr(),
-    );
+    });
+    // SAFETY: The result format consumes exactly one count.
+    unsafe { show_name_list(c"No skyboxes found.\n\n", c"Found %d skyboxes:\n\n"); }
 }
 
 /// `FS_Games_f` -- the same scan ListGames does, rendered to the console
 /// instead of into a completion buffer; fillMatches returns early on a NULL
 /// buffer, which is what makes passing NULL here safe.
+///
+/// # Safety
+/// Dispatch on the engine thread with initialized roots and exclusive scan storage.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn FS_Games_f() {
-    let (prefix, _pre_len) = cmd_prefix_arg();
-
-    ListGames(prefix, core::ptr::null_mut(), 0);
-    show_name_list(
-        c"No game directories found.\n\n".as_ptr(),
-        c"Found %d game directories:\n\n".as_ptr(),
-    );
+    // SAFETY: The active command supplies the prefix through the scan.
+    let (prefix, _) = unsafe { cmd_prefix_arg() };
+    // SAFETY: A null destination requests the shared list only.
+    unsafe { ListGames(prefix, core::ptr::null_mut(), 0); }
+    // SAFETY: The nonempty format consumes the count as a C int.
+    unsafe {
+        show_name_list(c"No game directories found.\n\n", c"Found %d game directories:\n\n");
+    }
 }
 
 /// `CheckRegistered` -- the pop.txt graphic has to be in the pak for the
 /// registered features, and this verifies it byte for byte.
+///
+/// # Safety
+/// Run on the filesystem thread with an initialized search path.
 #[no_mangle]
 pub unsafe extern "C" fn CheckRegistered() -> c_int {
     let mut check = [0u16; 128];
-    let mut fh: FSHandleC = core::mem::zeroed();
+    // SAFETY: A handle consists only of integers and nullable pointers.
+    let mut fh: FSHandleC = unsafe { core::mem::zeroed() };
 
     // Through the handle, not a raw FILE *: an install repacked as a .pk3
     // keeps pop.lmp in a deflated entry, and FS_OpenFile hands back a NULL
     // FILE * for those.  Reading it the old way silently demoted a registered
     // install to shareware.
-    if FS_OpenFileHandle(c"gfx/pop.lmp".as_ptr(), &mut fh, core::ptr::null_mut()) < 0 {
+    // SAFETY: The literal is terminated and the handle is uniquely owned.
+    if unsafe { FS_OpenFileHandle(c"gfx/pop.lmp".as_ptr(), &mut fh, core::ptr::null_mut()) } < 0 {
         return -1;
     }
 
-    if FS_fread(
-        check.as_mut_ptr().cast::<c_void>(),
-        1,
-        core::mem::size_of_val(&check),
-        &mut fh,
-    ) != core::mem::size_of_val(&check)
-    {
+    let size = core::mem::size_of_val(&check);
+    // SAFETY: This open handle is consumed exactly once. The local array
+    // accepts size arbitrary bytes, including a short read.
+    let got = unsafe {
+        let got = FS_fread(check.as_mut_ptr().cast(), 1, size, &mut fh);
         FS_fclose(&mut fh);
+        got
+    };
+    if got != size {
         return -1;
     }
-    FS_fclose(&mut fh);
-
-    for i in 0..128 {
-        if POP[i] != big_short(check[i]) {
-            CON_Printf(PRINT_TERMONLY, c"Corrupted data file\n".as_ptr());
-            return -1;
-        }
+    if !game_data::registered(&check) {
+        // SAFETY: Literal format without substitutions.
+        unsafe { CON_Printf(PRINT_TERMONLY, c"Corrupted data file\n".as_ptr()); }
+        return -1;
     }
-
     0
 }
 
 /// Point the gamedir tracking back at data1, whose paths are the base ones.
+///
+/// # Safety
+/// The switch owns the filesystem globals and both host roots are live.
 unsafe fn fs_gamedir_data1() {
-    qerr_strlcpy(
-        c"Host_Game_f".as_ptr(),
-        3471,
-        (&raw mut fs_gamedir_nopath).cast::<c_char>(),
-        c"data1".as_ptr(),
-        MAX_QPATH,
-    );
-    FS_MakePath_BUF(
-        MAKEPATH_BASEDIR,
-        core::ptr::null_mut(),
-        (&raw mut FS_GAMEDIR).cast::<c_char>(),
-        MAX_OSPATH,
-        c"data1".as_ptr(),
-    );
-    FS_MakePath_BUF(
-        MAKEPATH_USERBASE,
-        core::ptr::null_mut(),
-        (&raw mut FS_USERDIR).cast::<c_char>(),
-        MAX_OSPATH,
-        c"data1".as_ptr(),
-    );
+    // SAFETY: The static name fits the exclusive MAX_QPATH tracking buffer.
+    unsafe {
+        qerr_strlcpy(c"Host_Game_f".as_ptr(), 3471,
+            (&raw mut fs_gamedir_nopath).cast(), c"data1".as_ptr(), MAX_QPATH);
+    }
+    for (base, dest) in [
+        (MAKEPATH_BASEDIR, &raw mut FS_GAMEDIR),
+        (MAKEPATH_USERBASE, &raw mut FS_USERDIR),
+    ] {
+        // SAFETY: Each selected root is initialized and each corresponding
+        // destination has MAX_OSPATH writable slots.
+        unsafe {
+            FS_MakePath_BUF(base, core::ptr::null_mut(), dest.cast(), MAX_OSPATH, c"data1".as_ptr());
+        }
+    }
 }
 
 /// The longest list `game` reports, and the most directories it takes.
 const FS_GAMENAMES_LEN: usize = 1024;
 const FS_GAME_MAXDIRS: usize = 16;
+
+mod game_switch {
+    #![forbid(unsafe_code)]
+
+    use super::{
+        c_char, c_int, CStr, SearchPathC, FS_GAMENAMES_LEN, FS_GAME_MAXDIRS, MAX_OSPATH, MAX_QPATH,
+    };
+
+    pub(super) fn mounted_names<'a>(
+        paths: impl Iterator<Item = &'a SearchPathC>,
+    ) -> impl Iterator<Item = &'a [c_char]> {
+        let mut names: [Option<&[c_char; MAX_OSPATH]>; 32] = [None; 32];
+        let mut ids = [0; 32];
+        let mut n = 0;
+        for s in paths {
+            if s.pack.is_null() && s.zip.is_null() && s.path_id != 0 && !ids[..n].contains(&s.path_id) {
+                ids[n] = s.path_id;
+                names[n] = Some(&s.filename);
+                n += 1;
+                if n == names.len() {
+                    break;
+                }
+            }
+        }
+        names.into_iter().take(n).rev().flatten().map(|path| {
+            // COM_SkipPath: everything after the last separator.
+            let end = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+            path[..end].rsplit(|&c| matches!(c as u8, b'/' | b'\\')).next().unwrap()
+        })
+    }
+
+    // Both the requested and mounted lists use strlcat's truncation and
+    // separator rules. The C output need not have been initialized.
+    pub(super) fn join_names<'a>(
+        names: impl Iterator<Item = &'a [u8]>,
+        mut write: impl FnMut(usize, c_char),
+    ) {
+        let mut used = 0;
+        for name in names {
+            if used == FS_GAMENAMES_LEN - 1 {
+                break;
+            }
+            if used != 0 {
+                write(used, b';' as c_char);
+                used += 1;
+            }
+            for &byte in name.iter().take(FS_GAMENAMES_LEN - 1 - used) {
+                write(used, byte as c_char);
+                used += 1;
+            }
+        }
+        write(used, 0);
+    }
+
+    pub(super) fn gamecode<'a>(
+        argc: c_int,
+        argv: impl Fn(c_int) -> &'a CStr,
+    ) -> Result<Option<&'static CStr>, ()> {
+        if argc != 4 || argv(2) != c"-gamecode" {
+            return Ok(None);
+        }
+        let dir = argv(1).to_bytes();
+        if !dir.eq_ignore_ascii_case(b"data1") && !dir.eq_ignore_ascii_case(b"portals") {
+            return Ok(None);
+        }
+        Ok(Some(match argv(3).to_bytes() {
+            b"0" => c"sv_gamecode 0\n",
+            b"1" => c"sv_gamecode 1\n",
+            b"2" => c"sv_gamecode 2\n",
+            b"3" => c"sv_gamecode 3\n",
+            _ => return Err(()),
+        }))
+    }
+
+    pub(super) enum DirError {
+        Invalid,
+        TooMany,
+        NoPortals,
+    }
+
+    pub(super) fn dir_name(slot: &[u8; MAX_QPATH]) -> &CStr {
+        CStr::from_bytes_until_nul(slot).unwrap()
+    }
+
+    pub(super) fn game_dirs<'a>(
+        dirs: &mut [[u8; MAX_QPATH]; FS_GAME_MAXDIRS],
+        argc: c_int,
+        argv: impl Fn(c_int) -> &'a CStr,
+        nonzero: impl Fn(&CStr) -> bool,
+        has_portals: impl Fn() -> bool,
+    ) -> Result<usize, DirError> {
+        let mut ndirs = 0;
+        let mut legacy_portals = false;
+        for pri in 0..2 {
+            for i in 1..argc {
+                let p = argv(i);
+                let arg = p.to_bytes();
+                if i > 1 && !arg.is_empty() && arg.iter().all(u8::is_ascii_digit) {
+                    if pri == 0 && nonzero(p) {
+                        legacy_portals = true;
+                    }
+                    continue;
+                }
+                let arg = if arg.is_empty() { &b"data1"[..] } else { arg };
+                let name = if pri == 0 {
+                    let Some(name) = arg.strip_prefix(b"-") else { continue };
+                    name
+                } else if arg.starts_with(b"-") {
+                    continue;
+                } else {
+                    arg
+                };
+
+                // ':' too: on Windows "C:foo" is a drive-relative path.
+                if name.is_empty()
+                    || name == b"."
+                    || name.windows(2).any(|w| w == b"..")
+                    || name.iter().any(|&c| c == b'/' || c == b'\\' || c == b':')
+                    || name.len() >= MAX_QPATH
+                {
+                    return Err(DirError::Invalid);
+                }
+                if name.eq_ignore_ascii_case(b"data1")
+                    || dirs[..ndirs].iter().any(|d| dir_name(d).to_bytes().eq_ignore_ascii_case(name))
+                {
+                    continue;
+                }
+                if ndirs == FS_GAME_MAXDIRS {
+                    return Err(DirError::TooMany);
+                }
+                dirs[ndirs][..name.len()].copy_from_slice(name);
+                dirs[ndirs][name.len()] = 0;
+                ndirs += 1;
+            }
+        }
+        // No command argument is needed once probing can call into the host.
+        let mut portals_at = dirs[..ndirs]
+            .iter()
+            .position(|d| dir_name(d).to_bytes().eq_ignore_ascii_case(b"portals"));
+        if portals_at.is_some() {
+            if !has_portals() {
+                return Err(DirError::NoPortals);
+            }
+        } else if legacy_portals && ndirs > 0 && ndirs < FS_GAME_MAXDIRS && has_portals() {
+            portals_at = Some(ndirs);
+            ndirs += 1;
+        }
+        if let Some(j) = portals_at {
+            dirs[..=j].rotate_right(1);
+            dirs[0][..8].copy_from_slice(b"portals\0");
+        }
+        Ok(ndirs)
+    }
+}
 
 /// `FS_GameNames` -- what `game` reports, the way Ironwail's
 /// COM_GetGameNames(true) does: data1, then every gamedir above it, bottom to
@@ -4135,43 +4968,37 @@ const FS_GAME_MAXDIRS: usize = 16;
 /// folds in and a runtime switch all report what is actually mounted.  Each
 /// gamedir is one path_id (its basedir and userdir halves share it), and the
 /// Quake PAK's path_id 0 is no gamedir.
+///
+/// # Safety
+/// The engine thread must keep the search chain live and unchanged for
+/// this call. `out` points to FS_GAMENAMES_LEN exclusive writable bytes
+/// disjoint from the chain, not necessarily initialized by the C caller.
 #[export_name = "FS_GameNames"]
-unsafe extern "C" fn fs_game_names(out: &mut [c_char; FS_GAMENAMES_LEN]) {
-    let mut names: [*const c_char; 32] = [core::ptr::null(); 32];
-    let mut ids = [0 as c_uint; 32];
-    let mut n = 0usize;
-    let mut search = FS_SEARCHPATHS;
-    while !search.is_null() && n < 32 {
-        let s = &*search;
-        if s.pack.is_null() && s.zip.is_null() && s.path_id != 0 && !ids[..n].contains(&s.path_id) {
-            // COM_SkipPath: what follows the last separator
-            let full = s.filename.as_ptr();
-            let mut base = full;
-            let mut p = full;
-            while *p != 0 {
-                if *p == b'/' as c_char || *p == b'\\' as c_char {
-                    base = p.add(1);
-                }
-                p = p.add(1);
-            }
-            ids[n] = s.path_id;
-            names[n] = base;
-            n += 1;
-        }
-        search = s.next;
-    }
-    out[0] = 0;
-    while n > 0 {
-        n -= 1;
-        if out[0] != 0 {
-            q_strlcat(out.as_mut_ptr(), c";".as_ptr(), FS_GAMENAMES_LEN);
-        }
-        q_strlcat(out.as_mut_ptr(), names[n], FS_GAMENAMES_LEN);
-    }
+unsafe extern "C" fn fs_game_names(out: *mut [c_char; FS_GAMENAMES_LEN]) {
+    // SAFETY: The host owns a stable chain; no callbacks run during the walk.
+    let mut search = unsafe { FS_SEARCHPATHS };
+    let paths = core::iter::from_fn(|| {
+        // SAFETY: Each non-null link points to a live node on that chain.
+        let node = unsafe { search.as_ref()? };
+        search = node.next;
+        Some(node)
+    });
+    let names = game_switch::mounted_names(paths).map(|name| {
+        // SAFETY: c_char is a byte with the same alignment and size as u8.
+        unsafe { core::slice::from_raw_parts(name.as_ptr().cast(), name.len()) }
+    });
+    // SAFETY: Only uninitialized storage is assumed, and join_names writes
+    // within the caller's FS_GAMENAMES_LEN slots including the terminator.
+    let out = unsafe { &mut *out.cast::<[core::mem::MaybeUninit<c_char>; FS_GAMENAMES_LEN]>() };
+    game_switch::join_names(names, |i, value| { out[i].write(value); });
 }
 
-// Keep each fallible C callback below its own recovery point. A cancelled
-// disconnect or shutdown must not proceed to clearing or remounting.
+/// Keep each fallible C callback below its own recovery point. A cancelled
+/// disconnect or shutdown must not proceed to clearing or remounting.
+///
+/// # Safety
+/// Dispatch from the live host thread with exclusive control of the client,
+/// server and their memory. Do not keep client borrows across the reset.
 #[cfg(any(feature = "net_loop_h2", not(feature = "engine_storage")))]
 unsafe fn reset_client() -> crate::vm_callback::VmResult<()> {
     use crate::client_static::cls;
@@ -4183,10 +5010,14 @@ unsafe fn reset_client() -> crate::vm_callback::VmResult<()> {
     }
     #[cfg(feature = "engine_storage")]
     {
-        crate::host_config::Host_WriteConfiguration(c"config.cfg".as_ptr());
-        crate::host_client_commands::disconnect()?;
-        crate::host_shutdown::shutdown_server(1)?;
-        crate::sv_main_spawn::clear_memory()?;
+        // SAFETY: The current game is still mounted. Each host operation
+        // completes or cancels before the next consumes the new state.
+        unsafe {
+            crate::host_config::Host_WriteConfiguration(c"config.cfg".as_ptr());
+            crate::host_client_commands::disconnect()?;
+            crate::host_shutdown::shutdown_server(1)?;
+            crate::sv_main_spawn::clear_memory()?;
+        }
     }
     #[cfg(not(feature = "engine_storage"))]
     {
@@ -4195,24 +5026,40 @@ unsafe fn reset_client() -> crate::vm_callback::VmResult<()> {
             fn Host_ShutdownServer(crash: c_int);
             fn Host_ClearMemory();
         }
-        Host_WriteConfiguration(c"config.cfg".as_ptr());
-        invoke(CL_Disconnect)?;
-        Host_ShutdownServer(1);
-        invoke(Host_ClearMemory)?;
+        // SAFETY: The standalone host supplies the same callbacks. Invoke
+        // each fallible callback separately without borrowing host globals.
+        unsafe {
+            Host_WriteConfiguration(c"config.cfg".as_ptr());
+            invoke(CL_Disconnect)?;
+            Host_ShutdownServer(1);
+            invoke(Host_ClearMemory)?;
+        }
     }
-    if !cls.demofile.is_null() {
-        fclose(cls.demofile.cast());
-        cls.demofile = core::ptr::null_mut();
+    // SAFETY: Reacquire the demo stream after all teardown callbacks. A
+    // remaining non-null stream belongs to cls and is closed exactly once.
+    let demo = unsafe { cls.demofile };
+    if !demo.is_null() {
+        // SAFETY: No intervening callback has taken ownership of demo.
+        unsafe {
+            fclose(demo.cast());
+            cls.demofile = core::ptr::null_mut();
+        }
     }
-    (&raw mut cls.demos).write_bytes(0, 1);
-    cls.demonum = 0;
-    cls.demorecording = 0;
-    cls.demoplayback = 0;
-    cls.timedemo = 0;
-    cls.signon = 0;
+    // SAFETY: The reset owns cls; demos is a fixed array of character arrays.
+    unsafe {
+        (&raw mut cls.demos).write_bytes(0, 1);
+        cls.demonum = 0;
+        cls.demorecording = 0;
+        cls.demoplayback = 0;
+        cls.timedemo = 0;
+        cls.signon = 0;
+    }
     Ok(())
 }
 
+/// # Safety
+/// Run on the host thread with the new game mounted and the client ready
+/// for reinitialization. No references into old client state may be live.
 unsafe fn reload_client() -> crate::vm_callback::VmResult<()> {
     use crate::vm_callback::invoke;
     extern "C" {
@@ -4223,13 +5070,18 @@ unsafe fn reload_client() -> crate::vm_callback::VmResult<()> {
         fn M_BuildBindList();
         fn IN_GyroNewGame();
     }
-    if !crate::zone::dedicated() {
-        #[cfg(not(feature = "platform_web_soft"))]
-        invoke(TexMgr_NewGame)?;
-        invoke(Draw_ReInit)?;
-        invoke(BGM_Stop)?;
-        invoke(M_BuildBindList)?;
-        invoke(IN_GyroNewGame)?;
+    // SAFETY: The host has initialized its dedicated flag.
+    if !unsafe { crate::zone::dedicated() } {
+        // SAFETY: The target supplies these callbacks for a running client.
+        // Each has its own recovery point; stop at the first cancellation.
+        unsafe {
+            #[cfg(not(feature = "platform_web_soft"))]
+            invoke(TexMgr_NewGame)?;
+            invoke(Draw_ReInit)?;
+            invoke(BGM_Stop)?;
+            invoke(M_BuildBindList)?;
+            invoke(IN_GyroNewGame)?;
+        }
     }
     Ok(())
 }
@@ -4242,141 +5094,87 @@ unsafe fn reload_client() -> crate::vm_callback::VmResult<()> {
 /// old "game <dir> 1" is kept: a number after the first argument is the
 /// portals flag, and adds portals only under a mod, and only where it is
 /// installed, as it always did.  #1272.
+///
+/// # Safety
+/// Dispatch a live command on the host thread with exclusive authority to
+/// reset client/server memory and remount the filesystem. No caller may
+/// retain references into command, client or filesystem state across it.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Host_Game_f() {
     let mut path = [0 as c_char; MAX_OSPATH];
-    let mut dirs = [[0 as c_char; MAX_QPATH]; FS_GAME_MAXDIRS];
+    let mut dirs = [[0u8; MAX_QPATH]; FS_GAME_MAXDIRS];
     let mut names = [0 as c_char; FS_GAMENAMES_LEN];
     let mut current = [0 as c_char; FS_GAMENAMES_LEN];
-    let mut ndirs = 0usize;
-    let mut legacy_portals = false;
     if !crate::CLIENT {
         return;
     }
-    let mut argc = Cmd_Argc();
-    // Keep only a validated campaign choice across teardown, never arbitrary
-    // command text or a borrowed pointer into the old command buffer.
-    let mut choice = None;
-    if argc == 4 && CStr::from_ptr(Cmd_Argv(2)).to_bytes() == b"-gamecode" {
-        let dir = CStr::from_ptr(Cmd_Argv(1)).to_bytes();
-        if dir.eq_ignore_ascii_case(b"data1") || dir.eq_ignore_ascii_case(b"portals") {
-            choice = Some(match CStr::from_ptr(Cmd_Argv(3)).to_bytes() {
-                b"0" => c"sv_gamecode 0\n",
-                b"1" => c"sv_gamecode 1\n",
-                b"2" => c"sv_gamecode 2\n",
-                b"3" => c"sv_gamecode 3\n",
-                _ => {
-                    CON_Printf(PRINT_NORMAL, c"Invalid campaign gamecode\n".as_ptr());
-                    return;
-                }
-            });
-            argc = 2;
-        }
-    }
+    // SAFETY: These queries access the active command before any teardown
+    // or nested command parsing. Only owned names and static scripts escape.
+    let argc = unsafe { Cmd_Argc() };
+    // SAFETY: The parser requests only existing, terminated arguments and
+    // consumes them before the campaign probe or any reporting callback.
+    let argv = |i| unsafe { CStr::from_ptr(Cmd_Argv(i)) };
+    let Ok(mut choice) = game_switch::gamecode(argc, argv) else {
+        // SAFETY: Literal format without substitutions.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Invalid campaign gamecode\n".as_ptr()); }
+        return;
+    };
+    let argc = if choice.is_some() { 2 } else { argc };
 
-    fs_game_names(&mut current);
+    // SAFETY: The mount list is stable and the local buffer has full capacity.
+    unsafe { fs_game_names(&mut current); }
     if argc < 2 {
-        CON_Printf(PRINT_NORMAL, c"\"game\" is \"%s\"\n".as_ptr(), current.as_ptr());
+        // SAFETY: The report consumes the just-terminated local string.
+        unsafe { CON_Printf(PRINT_NORMAL, c"\"game\" is \"%s\"\n".as_ptr(), current.as_ptr()); }
         return;
     }
 
-    for pri in 0..2 {
-        for i in 1..argc {
-            let mut p = Cmd_Argv(i);
-            let arg = CStr::from_ptr(p).to_bytes();
-            if i > 1 && !arg.is_empty() && arg.iter().all(u8::is_ascii_digit) {
-                if pri == 0 && atoi(p) != 0 {
-                    legacy_portals = true;
-                }
-                continue;
-            }
-            if *p == 0 {
-                p = c"data1".as_ptr();
-            }
-            if pri == 0 {
-                if *p != b'-' as c_char {
-                    continue;
-                }
-                p = p.add(1);
-            } else if *p == b'-' as c_char {
-                continue;
-            }
-
-            // ':' too: on Windows "C:foo" is a drive-relative path, which
-            // FS_Gamedir already refuses at launch
-            let name = CStr::from_ptr(p).to_bytes();
-            if name.is_empty()
-                || name == b"."
-                || name.windows(2).any(|w| w == b"..")
-                || name.iter().any(|&c| c == b'/' || c == b'\\' || c == b':')
-                || name.len() >= MAX_QPATH
-            {
-                CON_Printf(
-                    PRINT_NORMAL,
-                    c"gamedir should be a single directory name, not a path\n".as_ptr(),
-                );
-                return;
-            }
-            if q_strcasecmp(p, c"data1".as_ptr()) == 0 {
-                continue; // always there, below everything
-            }
-            if dirs[..ndirs].iter().any(|d| q_strcasecmp(d.as_ptr(), p) == 0) {
-                continue;
-            }
-            if ndirs == FS_GAME_MAXDIRS {
-                CON_Printf(PRINT_NORMAL, c"too many game directories\n".as_ptr());
-                return;
-            }
-            q_strlcpy(dirs[ndirs].as_mut_ptr(), p, MAX_QPATH);
-            ndirs += 1;
+    let result = game_switch::game_dirs(
+        &mut dirs,
+        argc,
+        argv,
+        // SAFETY: Retain the platform atoi semantics on a terminated digit string.
+        |arg| unsafe { atoi(arg.as_ptr()) != 0 },
+        // SAFETY: The old game is still mounted and the roots are live.
+        || unsafe { FS_ProbeCampaigns(core::ptr::null_mut()) != 0 },
+    );
+    let ndirs = match result {
+        Ok(n) => n,
+        Err(error) => {
+            use game_switch::DirError;
+            let reason = match error {
+                DirError::Invalid => c"gamedir should be a single directory name, not a path\n",
+                DirError::TooMany => c"too many game directories\n",
+                DirError::NoPortals => c"Portal of Praevus data not found\n",
+            };
+            // SAFETY: Each diagnostic is a literal with no format arguments.
+            unsafe { CON_Printf(PRINT_NORMAL, reason.as_ptr()); }
+            return;
         }
-    }
-
-    let mut portals_at = dirs[..ndirs]
-        .iter()
-        .position(|d| q_strcasecmp(d.as_ptr(), c"portals".as_ptr()) == 0);
-    if portals_at.is_some() && FS_ProbeCampaigns(core::ptr::null_mut()) == 0 {
-        CON_Printf(PRINT_NORMAL, c"Portal of Praevus data not found\n".as_ptr());
-        return;
-    }
-    if portals_at.is_none() && legacy_portals && ndirs > 0 && ndirs < FS_GAME_MAXDIRS
-        && FS_ProbeCampaigns(core::ptr::null_mut()) != 0
-    {
-        portals_at = Some(ndirs);
-        ndirs += 1;
-    }
-    if let Some(j) = portals_at {
-        dirs[..=j].rotate_right(1);
-        q_strlcpy(dirs[0].as_mut_ptr(), c"portals".as_ptr(), MAX_QPATH);
-    }
-
-    q_strlcpy(names.as_mut_ptr(), c"data1".as_ptr(), FS_GAMENAMES_LEN);
-    for d in &dirs[..ndirs] {
-        q_strlcat(names.as_mut_ptr(), c";".as_ptr(), FS_GAMENAMES_LEN);
-        q_strlcat(names.as_mut_ptr(), d.as_ptr(), FS_GAMENAMES_LEN);
-    }
+    };
+    let requested = core::iter::once(c"data1".to_bytes())
+        .chain(dirs[..ndirs].iter().map(|d| game_switch::dir_name(d).to_bytes()));
+    game_switch::join_names(requested, |i, value| names[i] = value);
 
     // The top of the list: the gamedir, and the one a Quake mode is named by.
-    let mut dir = if ndirs > 0 {
-        dirs[ndirs - 1].as_ptr()
-    } else {
-        c"data1".as_ptr()
-    };
+    let dir = dirs[..ndirs].last().map_or(c"data1", game_switch::dir_name).as_ptr();
 
     // already the current game?  A Quake mode's gamedir counts only with its
     // PAK mounted from where quake_path points now: `-game quake-cross`
     // starts with none, and a changed quake_path must take effect (#1176).
-    if q_strcasecmp(names.as_ptr(), current.as_ptr()) == 0
+    // SAFETY: Both reports and the top directory are local C strings.
+    // No reference to live mounts is held across the Quake check.
+    if unsafe { q_strcasecmp(names.as_ptr(), current.as_ptr()) == 0
         && fs_quake_mount_current(dir)
-    {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"\"game\" is already \"%s\"\n".as_ptr(),
-            current.as_ptr(),
-        );
+    } {
+        // SAFETY: The single %s consumes the local report.
+        unsafe {
+            CON_Printf(PRINT_NORMAL, c"\"game\" is already \"%s\"\n".as_ptr(), current.as_ptr());
+        }
         if let Some(choice) = choice {
-            Cbuf_AddText(choice.as_ptr());
+            // SAFETY: The validated choice is a static, terminated command.
+            unsafe { Cbuf_AddText(choice.as_ptr()); }
         }
         return;
     }
@@ -4385,28 +5183,29 @@ unsafe extern "C" fn Host_Game_f() {
     // content.  hwsv is exempt, as it is from the startup check.  #171.
     if !crate::HWSV
         && ndirs > 0
-        && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0
+        // SAFETY: The host owns the current installation flags.
+        && (unsafe { gameflags } & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0
     {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"You must have the full version of Hexen II to play modified games\n".as_ptr(),
-        );
+        // SAFETY: Literal format without substitutions.
+        unsafe {
+            CON_Printf(PRINT_NORMAL, c"You must have the full version of Hexen II to play modified games\n".as_ptr());
+        }
         return;
     }
 
     // A Quake mode's gamedir (#1176) runs alone: it is a whole game with its
     // own PAK, saves and config.cfg, not a layer over another one.
-    let qmode = FS_QuakeModeForGame(dir);
+    // SAFETY: The top directory is terminated and owned by this command.
+    let qmode = unsafe { FS_QuakeModeForGame(dir) };
     if ndirs > 1 {
-        if let Some(d) = dirs[..ndirs]
-            .iter()
-            .find(|d| FS_QuakeModeForGame(d.as_ptr()) != FS_QUAKE_NONE)
-        {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"\"%s\" is a Quake mode and runs on its own\n".as_ptr(),
-                d.as_ptr(),
-            );
+        if let Some(d) = dirs[..ndirs].iter().map(game_switch::dir_name).find(|d| {
+            // SAFETY: The parser copied and terminated all selected names.
+            unsafe { FS_QuakeModeForGame(d.as_ptr()) != FS_QUAKE_NONE }
+        }) {
+            // SAFETY: The diagnostic consumes the local name synchronously.
+            unsafe {
+                CON_Printf(PRINT_NORMAL, c"\"%s\" is a Quake mode and runs on its own\n".as_ptr(), d.as_ptr());
+            }
             return;
         }
     }
@@ -4419,65 +5218,59 @@ unsafe extern "C" fn Host_Game_f() {
     let mut qpaks = QuakePaks::none();
     let mut qpath = [0 as c_char; MAX_OSPATH];
     if qmode != FS_QUAKE_NONE {
-        qpaks = fs_quake_open(Cvar_VariableString(c"quake_path".as_ptr()), qmode, &mut qpath);
+        // SAFETY: Consume the cvar string immediately; the returned PAKs
+        // are privately owned until installed. qpath is local storage.
+        qpaks = unsafe {
+            fs_quake_open(Cvar_VariableString(c"quake_path".as_ptr()), qmode, &mut qpath)
+        };
         if qpaks.count == 0 {
             return;
         }
-        if fs_quake_flavor_subdir(qmode, fs_quake_set_rerelease(&qpaks)).is_none() {
-            q_snprintf(
-                path.as_mut_ptr(),
-                MAX_OSPATH,
-                c"%s/%s".as_ptr(),
-                (*host_parms).userdir,
-                dir,
-            );
-            Sys_mkdir(path.as_ptr(), 0);
+        // SAFETY: The preview owns its open archives. Both userdir and
+        // the parsed local name are terminated; path has full capacity.
+        unsafe {
+            if fs_quake_flavor_subdir(qmode, fs_quake_set_rerelease(&qpaks)).is_none() {
+                q_snprintf(path.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(), (*host_parms).userdir, dir);
+                Sys_mkdir(path.as_ptr(), 0);
+            }
         }
     }
     // validate that every directory exists (data1 is never in the list)
     else {
         for d in &dirs[..ndirs] {
-            dir = d.as_ptr();
-            // fs_basedir, not host_parms->basedir: -basedir moves the former
-            // and never touches the latter (uhexen2-5mhd).
-            q_snprintf(
-                path.as_mut_ptr(),
-                MAX_OSPATH,
-                c"%s/%s".as_ptr(),
-                fs_basedir_ptr(),
-                dir,
-            );
-            if Sys_FileType(path.as_ptr()) != FS_ENT_DIRECTORY {
-                // ...or under the userdir: FS_AddGameDirectory mounts both and
-                // requires neither to exist, so a mod installed only under
-                // ~/.hexen2/<dir> loads perfectly well (uhexen2-3m0h).
-                q_snprintf(
-                    path.as_mut_ptr(),
-                    MAX_OSPATH,
-                    c"%s/%s".as_ptr(),
-                    (*host_parms).userdir,
-                    dir,
-                );
-                if Sys_FileType(path.as_ptr()) != FS_ENT_DIRECTORY {
-                    CON_Printf(
-                        PRINT_NORMAL,
-                        c"Game directory \"%s\" not found\n".as_ptr(),
-                        dir,
-                    );
-                    return;
+            let dir = d.as_ptr().cast::<c_char>();
+            // FS_AddGameDirectory mounts both roots. -basedir moves
+            // fs_basedir, not host_parms->basedir (uhexen2-5mhd).
+            let mut exists = |root: *const c_char| {
+                // SAFETY: The host roots and parsed name are live C strings;
+                // the platform query consumes the formatted local path.
+                unsafe {
+                    q_snprintf(path.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(), root, dir);
+                    Sys_FileType(path.as_ptr()) == FS_ENT_DIRECTORY
                 }
+            };
+            // SAFETY: The host owns these initialized roots. Read userdir
+            // only if the first lookup missed.
+            if !exists(unsafe { fs_basedir_ptr() }) && !exists(unsafe { (*host_parms).userdir }) {
+                // SAFETY: The %s argument is the local parsed name.
+                unsafe { CON_Printf(PRINT_NORMAL, c"Game directory \"%s\" not found\n".as_ptr(), dir); }
+                return;
             }
             // Quake's own data is not a Hexen II mod: mounted as one, its
             // gfx.wad replaces Hexen II's (#1238).  It is what quake_path is for.
-            if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0
+            // SAFETY: Probe the host roots in order with the local name.
+            if unsafe { FS_IsQuakeData(fs_basedir_ptr(), dir) != 0
                 || FS_IsQuakeData((*host_parms).userdir, dir) != 0
-            {
-                CON_Printf(
-                    PRINT_NORMAL,
-                    c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
-                    dir,
-                    quake_data_hint(),
-                );
+            } {
+                // SAFETY: Both %s arguments remain live through printing.
+                unsafe {
+                    CON_Printf(
+                        PRINT_NORMAL,
+                        c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
+                        dir,
+                        quake_data_hint(),
+                    );
+                }
                 return;
             }
         }
@@ -4488,20 +5281,26 @@ unsafe extern "C" fn Host_Game_f() {
     // save config to the old mod's directory, stop everything, flush the
     // memory, and drop the stale client state
     #[cfg(any(feature = "net_loop_h2", not(feature = "engine_storage")))]
-    if reset_client().is_err() {
+    // SAFETY: No arguments or engine borrows survive validation.
+    if unsafe { reset_client() }.is_err() {
         return;
     }
 
     // discard any pending commands from the old mod
-    Cbuf_Clear();
+    // SAFETY: Teardown succeeded and all command input has been consumed.
+    unsafe { Cbuf_Clear(); }
 
     // Reset the filesystem back to the base game before adding new game
     // paths.  Unwind to fs_base_nomp_searchpaths, NOT fs_base_searchpaths:
     // the latter includes portals whenever the session was launched with
     // -game, and stopping there left pak3 on the path across every later
     // switch (uhexen2-5vb6).
-    fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS, 0);
-    FS_BASE_SEARCHPATHS = FS_BASE_NOMP_SEARCHPATHS;
+    // SAFETY: The base mark survives the reset. Reacquire it after the
+    // unwind instead of keeping a reference into the freed chain.
+    unsafe {
+        fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS, 0);
+        FS_BASE_SEARCHPATHS = FS_BASE_NOMP_SEARCHPATHS;
+    }
 
     // The unwind above just took pak3/pak4 off the searchpath, so drop the
     // flag that says they are on it.  gameflags is accumulate-only except for
@@ -4509,79 +5308,104 @@ unsafe extern "C" fn Host_Game_f() {
     // CL_ParseServerInfo calls CL_LoadInfoStrings whenever it is set, and that
     // Host_Errors on a missing infolist.txt in the middle of a map load
     // (uhexen2-lx4m).  It is re-set below when portals is genuinely re-added.
-    gameflags &= !GAME_PORTALS;
-
-    Cache_Flush();
+    // SAFETY: This command owns the post-unwind flags and cache.
+    unsafe {
+        gameflags &= !GAME_PORTALS;
+        Cache_Flush();
+    }
 
     // The Quake PAK follows the game: a Quake mode's gamedir mounts its own,
     // anything else gets the command line's back (usually none).  After the
     // reset above, so nothing still holds a model or sound from it.
-    if qmode != FS_QUAKE_NONE {
-        fs_quake_install(&qpaks, qmode, qpath.as_ptr());
-    } else {
-        fs_quake_restore_startup();
+    // SAFETY: The old mount is no longer referenced by the client.
+    // Transfer only successfully opened archives, or restore the startup set.
+    unsafe {
+        if qmode != FS_QUAKE_NONE {
+            fs_quake_install(&qpaks, qmode, qpath.as_ptr());
+        } else {
+            fs_quake_restore_startup();
+        }
     }
 
     // mount them bottom to top.  portals under a mod is the base the mod
     // reads, so the base mark moves above it; portals alone does not.
     for (j, d) in dirs[..ndirs].iter().enumerate() {
-        dir = d.as_ptr();
-        let base_fs = if q_strcasecmp(dir, c"portals".as_ptr()) == 0 {
-            1
-        } else {
-            0
-        };
-        fs_add_game_directory(dir, base_fs);
+        let name = game_switch::dir_name(d);
+        let dir = name.as_ptr();
+        let base_fs = name.to_bytes().eq_ignore_ascii_case(b"portals") as c_int;
+        // SAFETY: The local name survives mounting and the host owns the chain.
+        unsafe { fs_add_game_directory(dir, base_fs); }
         if base_fs != 0 && j + 1 < ndirs {
-            FS_BASE_SEARCHPATHS = FS_SEARCHPATHS;
+            // SAFETY: Read the new head only after mounting has completed.
+            unsafe { FS_BASE_SEARCHPATHS = FS_SEARCHPATHS; }
         }
     }
     if ndirs == 0 {
-        fs_gamedir_data1();
+        // SAFETY: Only the base mount remains and the host owns its paths.
+        unsafe { fs_gamedir_data1(); }
     }
 
     // A game the client cannot run -- a gfx.wad without a lump it fetches by
     // name would be a Sys_Error in Draw_ReInit -- falls back to data1, with
     // a message, before anything loads from it (#1238).
+    // SAFETY: The new paths are fully mounted for the synchronous WAD load.
     if ndirs > 0 {
-        let why = game_unusable();
+        let why = unsafe { game_unusable() };
         if !why.is_null() {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"Can't switch to \"%s\": %s.  Back to data1.\n".as_ptr(),
-                names.as_ptr(),
-                why,
-            );
-            fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS, 0);
-            FS_BASE_SEARCHPATHS = FS_BASE_NOMP_SEARCHPATHS;
-            gameflags &= !GAME_PORTALS;
-            fs_quake_restore_startup();
-            fs_gamedir_data1();
+            // SAFETY: The diagnostic and local name survive printing. The
+            // switch still owns the search chain; restore the surviving
+            // base mark and flags before restoring the startup PAKs.
+            unsafe {
+                CON_Printf(
+                    PRINT_NORMAL,
+                    c"Can't switch to \"%s\": %s.  Back to data1.\n".as_ptr(),
+                    names.as_ptr(),
+                    why,
+                );
+                fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS, 0);
+                FS_BASE_SEARCHPATHS = FS_BASE_NOMP_SEARCHPATHS;
+                gameflags &= !GAME_PORTALS;
+                fs_quake_restore_startup();
+                fs_gamedir_data1();
+            }
             choice = None;
         }
     }
 
     // One mod's edict limit does not carry into the next (Ironwail's
     // COM_SwitchGame).  By name: the cvar is the server's (sv_main.c).
-    let edicts = Cvar_FindVar(c"max_edicts".as_ptr());
-    if !edicts.is_null() && !(*edicts).default_string.is_null() {
-        Cvar_SetQuick(edicts, (*edicts).default_string);
+    // SAFETY: The host owns the cvar registry. A successful lookup stays
+    // live until the setter; no pointer is used after its callbacks.
+    unsafe {
+        let edicts = Cvar_FindVar(c"max_edicts".as_ptr());
+        if !edicts.is_null() && !(*edicts).default_string.is_null() {
+            Cvar_SetQuick(edicts, (*edicts).default_string);
+        }
     }
 
     // Reload the client's view of the new mod and hold the video mode across
     // the config exec that follows
-    if reload_client().is_err() {
+    // SAFETY: The new paths (or fallback) are now ready for client callbacks.
+    if unsafe { reload_client() }.is_err() {
         return;
     }
-    VID_Lock();
-    Cbuf_AddText(c"unbindall\nunaliasall\n".as_ptr());
-    Cbuf_AddText(Cmd_StartupScript());
-    Cbuf_AddText(c"vid_unlock\n".as_ptr());
-    if let Some(choice) = choice {
-        Cbuf_AddText(choice.as_ptr());
+    // SAFETY: The live client owns video and command storage. Each
+    // command is static or copied before the next engine call.
+    unsafe {
+        VID_Lock();
+        Cbuf_AddText(c"unbindall\nunaliasall\n".as_ptr());
+        Cbuf_AddText(Cmd_StartupScript());
+        Cbuf_AddText(c"vid_unlock\n".as_ptr());
+        if let Some(choice) = choice {
+            Cbuf_AddText(choice.as_ptr());
+        }
     }
-    fs_game_names(&mut names);
-    CON_Printf(PRINT_NORMAL, c"\n\"game\" changed to \"%s\"\n".as_ptr(), names.as_ptr());
+    // SAFETY: Read the final mounts only after the callbacks. The local
+    // result has full capacity and is terminated for the single %s.
+    unsafe {
+        fs_game_names(&mut names);
+        CON_Printf(PRINT_NORMAL, c"\n\"game\" changed to \"%s\"\n".as_ptr(), names.as_ptr());
+    }
 }
 
 //============================================================================
@@ -4693,6 +5517,7 @@ const FS_QUAKE_RERELEASE_DIR: &CStr = c".rerelease";
 /// `<userdir>/<dir>` itself: the rerelease's folder for a Quake mode's
 /// gamedir with the rerelease mounted.  Pure, so test_quake_flavor.py
 /// compiles it.
+#[forbid(unsafe_code)]
 fn fs_quake_flavor_subdir(mode: c_int, rerelease: bool) -> Option<&'static CStr> {
     if mode != FS_QUAKE_NONE && rerelease {
         Some(FS_QUAKE_RERELEASE_DIR)
@@ -4706,31 +5531,52 @@ fn fs_quake_flavor_subdir(mode: c_int, rerelease: bool) -> Option<&'static CStr>
 /// was the original's folder (Windows and the browser keep the userdir in
 /// the Hexen II folder), it moves too, so the original's saves and
 /// config.cfg are not on the search path at all.
+///
+/// # Safety
+/// Run on the filesystem thread with initialized directory buffers and a readable, terminated
+/// `dir` independent of those buffers.
 unsafe fn fs_quake_flavor_userdir(dir: *const c_char) {
-    let Some(sub) = fs_quake_flavor_subdir(FS_QuakeModeForGame(dir), FS_QUAKE_RERELEASE) else {
+    // SAFETY: dir is live and the mount flags are serialized by the caller.
+    let (mode, rerelease) = unsafe { (FS_QuakeModeForGame(dir), FS_QUAKE_RERELEASE) };
+    let Some(sub) = fs_quake_flavor_subdir(mode, rerelease) else {
         return;
     };
     let mut path = [0 as c_char; MAX_OSPATH];
     let mut err: c_int = 0;
-    FS_MakePath_BUF(MAKEPATH_USERBASE, &mut err, path.as_mut_ptr(), MAX_OSPATH, sub.as_ptr());
+    // SAFETY: The destination spans MAX_OSPATH and sub is a static C string.
+    unsafe {
+        FS_MakePath_BUF(MAKEPATH_USERBASE, &mut err, path.as_mut_ptr(), MAX_OSPATH, sub.as_ptr());
+    }
     if err != 0 {
         return;
     }
-    Sys_mkdir(path.as_ptr(), 0);
-    let n = strlen(path.as_ptr());
-    if q_snprintf(path.as_mut_ptr().add(n), MAX_OSPATH - n, c"/%s".as_ptr(), dir) as usize >= MAX_OSPATH - n {
+    // SAFETY: Success guarantees a terminator within path. Append in the remaining space.
+    let (n, written) = unsafe {
+        Sys_mkdir(path.as_ptr(), 0);
+        let n = strlen(path.as_ptr());
+        let written = q_snprintf(path[n..].as_mut_ptr(), MAX_OSPATH - n, c"/%s".as_ptr(), dir);
+        (n, written)
+    };
+    if written as usize >= MAX_OSPATH - n {
         return;
     }
-    Sys_mkdir(path.as_ptr(), 0);
-    if strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {
-        q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), path.as_ptr(), MAX_OSPATH);
+    // SAFETY: The joined path fits and is disjoint from both engine-owned buffers.
+    unsafe {
+        Sys_mkdir(path.as_ptr(), 0);
+        if strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {
+            q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), path.as_ptr(), MAX_OSPATH);
+        }
+        q_strlcpy((&raw mut FS_USERDIR).cast::<c_char>(), path.as_ptr(), MAX_OSPATH);
     }
-    q_strlcpy((&raw mut FS_USERDIR).cast::<c_char>(), path.as_ptr(), MAX_OSPATH);
 }
 
 /// pak0 of `set` holds E2M1, which only the 2021 rerelease's does.
+///
+/// # Safety
+/// Each counted slot must still name a loaded pack with an intact directory.
 unsafe fn fs_quake_set_rerelease(set: &QuakePaks) -> bool {
-    set.count > 0 && fs_quake_pack_has(set.pak[0], c"maps/e2m1.bsp")
+    // SAFETY: The count guards the first loaded pack.
+    set.count > 0 && unsafe { fs_quake_pack_has(set.pak[0], c"maps/e2m1.bsp") }
 }
 
 /// The most PAKs one mount takes, pak0 included.  Ironwail has no limit; with
@@ -4753,17 +5599,25 @@ impl QuakePaks {
 /// `FS_QuakeMode` -- what the mounted Quake PAK is for, FS_QUAKE_NONE when
 /// none is.  Read by the server instead of the command line, so the mode can
 /// change at runtime.
+///
+/// # Safety
+/// Serialize this read with filesystem changes on the engine thread.
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeMode() -> c_int {
-    FS_QUAKE_MODE
+    // SAFETY: The engine thread owns this filesystem state.
+    unsafe { FS_QUAKE_MODE }
 }
 
 /// `FS_QuakeRegistered` -- whether the mounted Quake PAKs are registered
 /// Quake, by fs_quake_registered (Ironwail's COM_CheckRegistered test); false
 /// when none is mounted.  What Quake's gamecode should read as `registered`.
+///
+/// # Safety
+/// Serialize this read with filesystem changes on the engine thread.
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeRegistered() -> c_int {
-    FS_QUAKE_REGISTERED as c_int
+    // SAFETY: The engine thread owns this filesystem state.
+    (unsafe { FS_QUAKE_REGISTERED }) as c_int
 }
 
 /// `FS_QuakePak` -- the pak0 the mounted Quake PAKs came from, "" when none
@@ -4775,27 +5629,31 @@ pub extern "C" fn FS_QuakePak() -> *const c_char {
 
 /// `FS_QuakeGeneration` -- bumped on every mount and unmount, so code that
 /// caches something read from the PAK (the Quake palette) knows to reread it.
+///
+/// # Safety
+/// Serialize this read with filesystem changes on the engine thread.
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeGeneration() -> c_uint {
-    FS_QUAKE_GEN
+    // SAFETY: The engine thread owns this filesystem state.
+    unsafe { FS_QUAKE_GEN }
 }
 
 /// `FS_QuakeModeForGame` -- the mode a gamedir name selects, FS_QUAKE_NONE
 /// for every other directory.
+///
+/// # Safety
+/// A non-null `dir` must be a readable, terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeModeForGame(dir: *const c_char) -> c_int {
     if dir.is_null() {
         return FS_QUAKE_NONE;
     }
-    for (name, mode) in FS_QUAKE_GAMES {
-        if q_strcasecmp(dir, name.as_ptr()) == 0 {
-            return mode;
-        }
-    }
-    FS_QUAKE_NONE
+    // SAFETY: dir is non-null and terminated; all table names are static C strings.
+    startup::mode_for_game(|name| unsafe { q_strcasecmp(dir, name.as_ptr()) == 0 })
 }
 
 /// The gamedir a mode plays in, from FS_QUAKE_GAMES.
+#[forbid(unsafe_code)]
 fn fs_quake_game_for_mode(mode: c_int) -> &'static CStr {
     for (name, m) in FS_QUAKE_GAMES {
         if m == mode {
@@ -4808,16 +5666,24 @@ fn fs_quake_game_for_mode(mode: c_int) -> &'static CStr {
 /// Resolve the `quake_path` setting to a PAK file: the file itself, or
 /// PAK0.PAK inside it or inside its id1, in either case (quakestore's
 /// find_pak0).  False when the setting is empty or names nothing usable.
+///
+/// # Safety
+/// A non-null `setting` must be a readable C string disjoint from `out`. Use the engine thread
+/// for platform path lookups.
 unsafe fn fs_quake_find(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool {
-    if setting.is_null() || *setting == 0 {
+    // SAFETY: Short-circuit before touching a null setting.
+    if setting.is_null() || unsafe { *setting } == 0 {
         return false;
     }
-    match Sys_FileType(setting) {
+    // SAFETY: The setting is a live, nonempty C string.
+    match unsafe { Sys_FileType(setting) } {
         FS_ENT_FILE => {
-            q_strlcpy(out.as_mut_ptr(), setting, MAX_OSPATH);
+            // SAFETY: out has MAX_OSPATH slots and cannot overlap setting.
+            unsafe { q_strlcpy(out.as_mut_ptr(), setting, MAX_OSPATH) };
             true
         }
-        FS_ENT_DIRECTORY => quakestore::find_pak0(setting, out),
+        // SAFETY: The directory string remains live and out is distinct.
+        FS_ENT_DIRECTORY => unsafe { quakestore::find_pak0(setting, out) },
         _ => false,
     }
 }
@@ -4830,6 +5696,7 @@ unsafe fn fs_quake_find(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) 
 const FS_QUAKE_PATH_UNSET: i32 = 0;
 const FS_QUAKE_PATH_RELATIVE: i32 = 1;
 const FS_QUAKE_PATH_ABSOLUTE: i32 = 2;
+#[forbid(unsafe_code)]
 fn fs_quake_path_kind(setting: &[u8]) -> i32 {
     match setting {
         [] => FS_QUAKE_PATH_UNSET,
@@ -4846,35 +5713,28 @@ const FS_QUAKE_MAX_DEFAULTS: usize = quakestore::MAX_CANDIDATES;
 /// (common.c COM_InitBaseDir): -steam, -gog and -epic (or -egs) search only
 /// the stores named, not even the Hexen II folder; -nosteam, -nogog and
 /// -noegs (or -noepic) leave one out.
+///
+/// # Safety
+/// The engine command line must be initialized and stable.
 unsafe fn fs_quake_search() -> u32 {
-    let mut only = 0;
-    if COM_CheckParm(c"-steam".as_ptr()) != 0 {
-        only |= quakestore::SEARCH_STEAM;
-    }
-    if COM_CheckParm(c"-gog".as_ptr()) != 0 {
-        only |= quakestore::SEARCH_GOG;
-    }
-    if COM_CheckParm(c"-epic".as_ptr()) != 0 || COM_CheckParm(c"-egs".as_ptr()) != 0 {
-        only |= quakestore::SEARCH_EPIC;
-    }
-    let mut search = if only != 0 { only } else { quakestore::SEARCH_ALL };
-    if COM_CheckParm(c"-nosteam".as_ptr()) != 0 {
-        search &= !quakestore::SEARCH_STEAM;
-    }
-    if COM_CheckParm(c"-nogog".as_ptr()) != 0 {
-        search &= !quakestore::SEARCH_GOG;
-    }
-    if COM_CheckParm(c"-noegs".as_ptr()) != 0 || COM_CheckParm(c"-noepic".as_ptr()) != 0 {
-        search &= !quakestore::SEARCH_EPIC;
-    }
-    search
+    // SAFETY: Each option is a static C string and COM has a live argument table.
+    let has = |flag: &CStr| unsafe { COM_CheckParm(flag.as_ptr()) != 0 };
+    startup::search(
+        [has(c"-steam"), has(c"-gog"), has(c"-epic") || has(c"-egs")],
+        [has(c"-nosteam"), has(c"-nogog"), has(c"-noegs") || has(c"-noepic")],
+    )
 }
 
 /// Where Quake may be when `quake_path` is unset, in order: its id1 beside
 /// data1 in the Hexen II folder, then a Steam, GOG or Epic install (#1186).
 /// Each is a directory fs_quake_find's search runs in.
+///
+/// # Safety
+/// Run on the engine thread with the basedir, platform environment and command line
+/// initialized.
 unsafe fn fs_quake_default_dirs(dirs: &mut [quakestore::Candidate; FS_QUAKE_MAX_DEFAULTS]) -> usize {
-    quakestore::candidates(FS_GetBasedir(), &quakestore::os_roots(), fs_quake_search(), dirs)
+    // SAFETY: The process roots and basedir outlive enumeration; dirs is caller-owned.
+    unsafe { quakestore::candidates(FS_GetBasedir(), &quakestore::os_roots(), fs_quake_search(), dirs) }
 }
 
 /// Which Quake an unset `quake_path` takes when it finds both the original
@@ -4883,25 +5743,32 @@ unsafe fn fs_quake_default_dirs(dirs: &mut [quakestore::Candidate; FS_QUAKE_MAX_
 /// then -preforiginal or -original), and `fixed` says one decided; then
 /// the `quake_flavor` cvar the Quake modes menu keeps in quakepath.cfg.  The
 /// dedicated servers have no such cvar, so only the switches choose there.
+///
+/// # Safety
+/// Use the engine thread after command-line and cvar initialization.
 unsafe fn fs_quake_flavor(fixed: &mut bool) -> c_int {
+    // SAFETY: Each flag is a C string and the engine's argument table is live.
+    let has = |flag: &CStr| unsafe { COM_CheckParm(flag.as_ptr()) != 0 };
     *fixed = true;
     for flag in [c"-prefremaster", c"-remaster", c"-remastered"] {
-        if COM_CheckParm(flag.as_ptr()) != 0 {
+        if has(flag) {
             return quakestore::FLAVOR_REMASTERED;
         }
     }
     for flag in [c"-preforiginal", c"-original"] {
-        if COM_CheckParm(flag.as_ptr()) != 0 {
+        if has(flag) {
             return quakestore::FLAVOR_ORIGINAL;
         }
     }
     *fixed = false;
-    fs_quake_flavor_value(CStr::from_ptr(Cvar_VariableString(c"quake_flavor".as_ptr())).to_bytes())
+    // SAFETY: Cvar returns a terminated value (or the empty string), consumed before any callback.
+    fs_quake_flavor_value(unsafe { CStr::from_ptr(Cvar_VariableString(c"quake_flavor".as_ptr())) }.to_bytes())
 }
 
 /// A `quake_flavor` value, `quakestore::FLAVOR_*`: Ironwail's button
 /// labels, in any case; anything else has not been asked.  Pure, so
 /// test_quake_flavor.py compiles it.
+#[forbid(unsafe_code)]
 fn fs_quake_flavor_value(value: &[u8]) -> c_int {
     if value.eq_ignore_ascii_case(b"remastered") {
         quakestore::FLAVOR_REMASTERED
@@ -4926,80 +5793,140 @@ static mut FS_QUAKE_PROBE_FOUND: u32 = 0;
 /// takes the first default whose PAK0.PAK is Quake's, of the flavour
 /// fs_quake_flavor names when both are found, or failing that the first
 /// PAK0.PAK at all, so the caller can say it is not Quake's.
+///
+/// # Safety
+/// Serialize search state on the engine thread with live cvars, arguments and basedir. A non-
+/// null `setting` must be a readable C string distinct from `out`.
 unsafe fn fs_quake_locate(setting: *const c_char, out: &mut [c_char; MAX_OSPATH]) -> bool {
     let bytes: &[u8] = if setting.is_null() {
         &[]
     } else {
-        CStr::from_ptr(setting).to_bytes()
+        // SAFETY: The non-null input is terminated and only borrowed to classify it.
+        unsafe { CStr::from_ptr(setting) }.to_bytes()
     };
-    FS_QUAKE_FROM = quakestore::FROM_NONE;
-    FS_QUAKE_FOUND = 0;
+    // SAFETY: This lookup owns the last-search fields.
+    unsafe {
+        FS_QUAKE_FROM = quakestore::FROM_NONE;
+        FS_QUAKE_FOUND = 0;
+    }
     let found = match fs_quake_path_kind(bytes) {
         FS_QUAKE_PATH_UNSET => {
             let mut dirs = [quakestore::NO_CANDIDATE; FS_QUAKE_MAX_DEFAULTS];
-            let count = fs_quake_default_dirs(&mut dirs);
-            let mut fixed = false;
-            let flavor = fs_quake_flavor(&mut fixed);
-            let mut seen = 0;
-            FS_QUAKE_FROM = quakestore::pick(&dirs[..count], flavor, out, &mut seen);
-            FS_QUAKE_FOUND = seen;
-            return FS_QUAKE_FROM != quakestore::FROM_NONE;
+            // SAFETY: Candidates fill at most dirs.len() entries; the engine owns the result fields.
+            unsafe {
+                let count = fs_quake_default_dirs(&mut dirs);
+                let mut fixed = false;
+                let flavor = fs_quake_flavor(&mut fixed);
+                let mut seen = 0;
+                FS_QUAKE_FROM = quakestore::pick(&dirs[..count], flavor, out, &mut seen);
+                FS_QUAKE_FOUND = seen;
+                return FS_QUAKE_FROM != quakestore::FROM_NONE;
+            }
         }
         FS_QUAKE_PATH_RELATIVE => {
             let mut dir = [0 as c_char; MAX_OSPATH];
-            let n = q_snprintf(
-                dir.as_mut_ptr(),
-                MAX_OSPATH,
-                c"%s/%s".as_ptr(),
-                FS_GetBasedir(),
-                setting,
-            );
-            (n as usize) < MAX_OSPATH && fs_quake_find(dir.as_ptr(), out)
+            // SAFETY: Both strings are live and independent of dir; only search a complete result.
+            unsafe {
+                let n = q_snprintf(
+                    dir.as_mut_ptr(),
+                    MAX_OSPATH,
+                    c"%s/%s".as_ptr(),
+                    FS_GetBasedir(),
+                    setting,
+                );
+                (n as usize) < MAX_OSPATH && fs_quake_find(dir.as_ptr(), out)
+            }
         }
-        _ => fs_quake_find(setting, out),
+        // SAFETY: An absolute path is nonempty, readable and disjoint from out.
+        _ => unsafe { fs_quake_find(setting, out) },
     };
     if found {
-        FS_QUAKE_FROM = quakestore::FROM_PATH;
+        // SAFETY: The engine thread owns the result fields.
+        unsafe { FS_QUAKE_FROM = quakestore::FROM_PATH };
     }
     found
 }
 
-/// Does a pak loaded for a Quake mode hold `name` (already renamed)?
-unsafe fn fs_quake_pack_has(pak: *const PackC, name: &CStr) -> bool {
-    for i in 0..(*pak).numfiles as usize {
-        if strcmp((*(*pak).files.add(i)).name.as_ptr(), name.as_ptr()) == 0 {
-            return true;
-        }
+/// Find the first renamed entry without reading uninitialized name padding.
+///
+/// # Safety
+/// `pak` must be live and have `numfiles` initialized entry prefixes and metadata.
+unsafe fn fs_quake_entry(pak: *const PackC, name: &CStr) -> Option<(c_int, c_int)> {
+    // SAFETY: These fields describe the loader's contiguous retained entries.
+    let (files, count) = unsafe { ((*pak).files, (*pak).numfiles as usize) };
+    let index = startup::entry(count, |i| {
+        // SAFETY: The loader initializes through the first NUL, not the whole name.
+        // The cursor is bounded by count and strcmp only reads the live prefix.
+        unsafe { strcmp((&raw const (*files.add(i)).name).cast(), name.as_ptr()) == 0 }
+    })?;
+    // SAFETY: Only a matching index in the retained directory can be returned.
+    unsafe {
+        let entry = files.add(index);
+        Some(((*entry).filepos, (*entry).filelen))
     }
-    false
 }
 
-/// Free a pack that is on no search path.
+/// Does a pak loaded for a Quake mode hold `name` (already renamed)?
+///
+/// # Safety
+/// `pak` must still own its loaded directory.
+unsafe fn fs_quake_pack_has(pak: *const PackC, name: &CStr) -> bool {
+    // SAFETY: The directory remains intact throughout the lookup.
+    unsafe { fs_quake_entry(pak, name) }.is_some()
+}
+
+/// Release a loaded pack and its directory.
+///
+/// # Safety
+/// The caller relinquishes exclusive ownership of this live pack. No lookup may
+/// use it during teardown or afterward, even if the node is still being unlinked.
 unsafe fn fs_free_pack(pak: *mut PackC) {
-    fclose((*pak).handle);
-    free((*pak).files.cast::<c_void>());
-    Hash_Free(&mut (*pak).hash);
-    Z_Free(pak.cast::<c_void>());
+    // SAFETY: Only this pack owns the open handle and malloc-backed entries.
+    unsafe {
+        fclose((*pak).handle);
+        free((*pak).files.cast::<c_void>());
+    }
+    // SAFETY: Free the embedded hash before returning the pack to its zone.
+    unsafe {
+        Hash_Free(&raw mut (*pak).hash);
+        Z_Free(pak.cast::<c_void>());
+    }
 }
 
+/// Release a ZIP and its directory.
+///
+/// # Safety
+/// `zip` is a live, exclusively owned archive with no outstanding users. The
+/// caller must discard its search node and not use the archive again.
 unsafe fn fs_free_zip(zip: *mut ZipPackC) {
-    mz_zip_reader_end(&mut (*zip).archive);
-    fclose((*zip).handle);
-    free((*zip).files.cast::<c_void>());
-    Hash_Free(&mut (*zip).hash);
-    Z_Free(zip.cast::<c_void>());
+    // SAFETY: End the live reader before closing the file backing it.
+    unsafe {
+        mz_zip_reader_end(&raw mut (*zip).archive);
+        fclose((*zip).handle);
+    }
+    // SAFETY: Match the loader's directory, hash and zone allocation domains.
+    unsafe {
+        free((*zip).files.cast::<c_void>());
+        Hash_Free(&raw mut (*zip).hash);
+        Z_Free(zip.cast::<c_void>());
+    }
 }
 
 /// Free a set that never reached the search path.
+///
+/// # Safety
+/// All counted packs must be live, distinct and exclusively owned by this set.
 unsafe fn fs_quake_free_paks(set: &mut QuakePaks) {
     for pak in &set.pak[..set.count] {
-        fs_free_pack(*pak);
+        // SAFETY: Each counted pack is released exactly once before the count is reset.
+        unsafe { fs_free_pack(*pak) };
     }
     set.count = 0;
 }
 
 /// `pak<n>.pak`, or `PAK<n>.PAK` when `upper`, into `out`; the length.
 /// Pure, so test_quake_modes.py compiles it.
+#[forbid(unsafe_code)]
 fn fs_quake_pak_name(n: usize, upper: bool, out: &mut [u8; 16]) -> usize {
     let (stem, ext) = if upper { (b"PAK", b".PAK") } else { (b"pak", b".pak") };
     let mut digits = [0u8; 8];
@@ -5040,6 +5967,7 @@ enum QuakeScan {
 /// sound-only PAK with nothing to serve, and that must not hide the next.
 /// Returns the first index not tried.  Pure over `open`, so
 /// test_quake_modes.py compiles it against a real directory.
+#[forbid(unsafe_code)]
 fn fs_quake_scan(max: usize, mut open: impl FnMut(&[u8]) -> QuakeScan) -> usize {
     let mut n = 1;
     while n < max {
@@ -5063,6 +5991,7 @@ fn fs_quake_scan(max: usize, mut open: impl FnMut(&[u8]) -> QuakeScan) -> usize 
 /// The folder `path` names a pak0.pak in, as a length to cut it at (the
 /// slash included), or None when the file is named anything else: a PAK the
 /// player picked by its own name is mounted alone.  Pure, for the test.
+#[forbid(unsafe_code)]
 fn fs_quake_pak0_dir(path: &[u8]) -> Option<usize> {
     let cut = path.iter().rposition(|&c| c == b'/' || c == b'\\').map_or(0, |i| i + 1);
     if path[cut..].eq_ignore_ascii_case(b"pak0.pak") {
@@ -5073,24 +6002,32 @@ fn fs_quake_pak0_dir(path: &[u8]) -> Option<usize> {
 }
 
 /// Load the PAKs after the pak0 at `path` into `set`, for `mode`.
+///
+/// # Safety
+/// On the filesystem thread, pass an owned set containing only pak0 and its NUL-terminated
+/// path. No other code may access the new packs before installation.
 unsafe fn fs_quake_add_siblings(set: &mut QuakePaks, path: *const c_char, mode: c_int) {
-    let bytes = CStr::from_ptr(path).to_bytes();
+    // SAFETY: The caller supplies a terminated path; copy its prefix before callbacks.
+    let bytes = unsafe { CStr::from_ptr(path) }.to_bytes();
     let Some(cut) = fs_quake_pak0_dir(bytes) else {
         return;
     };
-    let mut file = [0 as c_char; MAX_OSPATH];
+    let mut file = [0u8; MAX_OSPATH];
+    if cut >= file.len() {
+        return;
+    }
+    file[..cut].copy_from_slice(&bytes[..cut]);
     let stop = fs_quake_scan(FS_QUAKE_MAX_PAKS, |name| {
-        if cut + name.len() >= MAX_OSPATH {
+        if !startup::sibling(&mut file, cut, name) {
             return QuakeScan::Missing;
         }
-        let dst = core::slice::from_raw_parts_mut(file.as_mut_ptr().cast::<u8>(), MAX_OSPATH);
-        dst[..cut].copy_from_slice(&bytes[..cut]);
-        dst[cut..cut + name.len()].copy_from_slice(name);
-        dst[cut + name.len()] = 0;
-        if Sys_FileType(file.as_ptr()) != FS_ENT_FILE {
+        let path = file.as_ptr().cast::<c_char>();
+        // SAFETY: The NUL-terminated sibling is private to this scan and not retained.
+        if unsafe { Sys_FileType(path) } != FS_ENT_FILE {
             return QuakeScan::Missing;
         }
-        let pak = fs_load_pack_file(file.as_ptr(), 0, 0, mode, None);
+        // SAFETY: Same stable stack path, and the engine's pack allocator is live.
+        let pak = unsafe { fs_load_pack_file(path, 0, 0, mode, None) };
         if pak.is_null() {
             return QuakeScan::Unusable;
         }
@@ -5099,23 +6036,32 @@ unsafe fn fs_quake_add_siblings(set: &mut QuakePaks, path: *const c_char, mode: 
         QuakeScan::Mounted
     });
     if stop == FS_QUAKE_MAX_PAKS {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Quake modes read pak0 to pak%d; any later PAK is not mounted\n".as_ptr(),
-            (FS_QUAKE_MAX_PAKS - 1) as c_int,
-        );
+        // SAFETY: The static format takes one promoted C integer.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"Quake modes read pak0 to pak%d; any later PAK is not mounted\n".as_ptr(),
+                (FS_QUAKE_MAX_PAKS - 1) as c_int,
+            );
+        }
     }
 }
 
 /// pak0 at `path`, then its siblings: what -quakemaps and quake_path mount.
 /// Empty when pak0 itself does not load.
+///
+/// # Safety
+/// Run on the engine thread with the pack loader initialized. `path` must remain a readable C
+/// string during loading. Install or release the returned packs exactly once.
 unsafe fn fs_quake_load_paks(path: *const c_char, mode: c_int) -> QuakePaks {
     let mut set = QuakePaks::none();
-    let pak0 = fs_load_pack_file(path, 0, 0, mode, None);
+    // SAFETY: The caller keeps the path and loader live.
+    let pak0 = unsafe { fs_load_pack_file(path, 0, 0, mode, None) };
     if !pak0.is_null() {
         set.pak[0] = pak0;
         set.count = 1;
-        fs_quake_add_siblings(&mut set, path, mode);
+        // SAFETY: Only pak0 is present, exclusively owned by this set.
+        unsafe { fs_quake_add_siblings(&mut set, path, mode) };
     }
     set
 }
@@ -5124,25 +6070,26 @@ unsafe fn fs_quake_load_paks(path: *const c_char, mode: c_int) -> QuakePaks {
 /// gfx/pop.lmp, byte for byte, in a PAK of the set (registered PAK1 has it,
 /// shareware PAK0 does not).  The mode filter keeps it as quake/gfx/pop.lmp,
 /// so Hexen II's own CheckRegistered never sees it.
+///
+/// # Safety
+/// All counted packs must be live with intact directories and seekable handles reserved for
+/// this operation.
 unsafe fn fs_quake_registered(set: &QuakePaks) -> bool {
-    set.pak[..set.count].iter().any(|&pak| {
-        let mut check = [0u16; 128];
-        for i in 0..(*pak).numfiles as usize {
-            let file = (*pak).files.add(i);
-            if strcmp((*file).name.as_ptr(), c"quake/gfx/pop.lmp".as_ptr()) != 0 {
-                continue;
-            }
-            return (*file).filelen as usize >= core::mem::size_of_val(&check)
-                && fseek((*pak).handle, (*file).filepos as c_long, SEEK_SET) == 0
-                && fread(
-                    check.as_mut_ptr().cast::<c_void>(),
-                    1,
-                    core::mem::size_of_val(&check),
-                    (*pak).handle,
-                ) == core::mem::size_of_val(&check)
-                && (0..128).all(|i| POP[i] == big_short(check[i]));
+    startup::registered(&set.pak[..set.count], |pak, check| {
+        // SAFETY: The caller keeps each directory live while its first match is found.
+        let Some((pos, len)) = (unsafe { fs_quake_entry(pak, c"quake/gfx/pop.lmp") }) else {
+            return false;
+        };
+        let bytes = core::mem::size_of_val(check);
+        if (len as usize) < bytes {
+            return false;
         }
-        false
+        // SAFETY: The pack owns the stream; check spans the requested writable byte count.
+        unsafe {
+            let handle = (*pak).handle;
+            fseek(handle, pos as c_long, SEEK_SET) == 0
+                && fread(check.as_mut_ptr().cast(), 1, bytes, handle) == bytes
+        }
     })
 }
 
@@ -5151,6 +6098,7 @@ unsafe fn fs_quake_registered(set: &QuakePaks) -> bool {
 /// run its progs.dat, whose `$' text, builtins and quad and pent lights the
 /// Quake VM has had since #1291.  A mode added later is refused until it is
 /// named here.  Pure, so test_quake_rerelease.py compiles it.
+#[forbid(unsafe_code)]
 fn fs_quake_rerelease_supports(mode: c_int) -> bool {
     matches!(mode, FS_QUAKE_MAPS | FS_QUAKE_PROGS | FS_QUAKE_CROSS | FS_QUAKE_PLAYER)
 }
@@ -5174,6 +6122,7 @@ pub extern "C" fn FS_QuakeRereleaseSupports(mode: c_int) -> c_int {
 /// says "rerelease", not "not Quake", whatever the rerelease's progs.dat is
 /// called.  Pure over `has`, so test_quake_rerelease.py runs it on
 /// synthetic PAK directories.
+#[forbid(unsafe_code)]
 fn fs_quake_pak0_verdict(mode: c_int, has: impl Fn(&CStr) -> bool) -> c_int {
     if !has(c"maps/e1m1.bsp") || !has(c"gfx/quakepal.lmp") {
         return FS_QUAKE_PROBE_NOT_QUAKE;
@@ -5191,29 +6140,39 @@ fn fs_quake_pak0_verdict(mode: c_int, has: impl Fn(&CStr) -> bool) -> c_int {
 /// what every mode starts from, so a PAK without them -- Hexen II's own
 /// pak0.pak, say -- is refused here, not at the first map load.
 /// pak0 is checked alone, before any sibling is opened.
+///
+/// # Safety
+/// Use the engine thread with mounted base data. `setting` is null or a readable C string
+/// disjoint from `out`; the caller must install or release any returned set.
 unsafe fn fs_quake_load(
     setting: *const c_char,
     mode: c_int,
     out: &mut [c_char; MAX_OSPATH],
 ) -> (QuakePaks, c_int) {
     let mut set = QuakePaks::none();
-    if !fs_quake_locate(setting, out) {
-        let unset = setting.is_null() || *setting == 0;
+    // SAFETY: The setting and destination satisfy the lookup contract.
+    if !unsafe { fs_quake_locate(setting, out) } {
+        // SAFETY: A non-null input is still valid on the miss path.
+        let unset = setting.is_null() || unsafe { *setting } == 0;
         let result = if unset { FS_QUAKE_PROBE_UNSET } else { FS_QUAKE_PROBE_MISSING };
         return (set, result);
     }
-    let pak = fs_load_pack_file(out.as_ptr(), 0, 0, mode, None);
+    // SAFETY: Successful location left a terminated path in out.
+    let pak = unsafe { fs_load_pack_file(out.as_ptr(), 0, 0, mode, None) };
     if pak.is_null() {
         return (set, FS_QUAKE_PROBE_NOT_QUAKE);
     }
-    let verdict = fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(pak, name));
+    // SAFETY: pak is newly loaded and remains owned here until after the verdict.
+    let verdict = fs_quake_pak0_verdict(mode, |name| unsafe { fs_quake_pack_has(pak, name) });
     if verdict != FS_QUAKE_PROBE_OK {
-        fs_free_pack(pak);
+        // SAFETY: The rejected pack was never published.
+        unsafe { fs_free_pack(pak) };
         return (set, verdict);
     }
     set.pak[0] = pak;
     set.count = 1;
-    fs_quake_add_siblings(&mut set, out.as_ptr(), mode);
+    // SAFETY: Only the validated pak0 is present; out is its stable path.
+    unsafe { fs_quake_add_siblings(&mut set, out.as_ptr(), mode) };
     (set, FS_QUAKE_PROBE_OK)
 }
 
@@ -5226,6 +6185,11 @@ const FS_QUAKE_PROBE_RERELEASE: c_int = 4;
 
 /// `FS_QuakeProbe` -- would `setting` work for a Quake mode?  The menu asks
 /// this to say what is wrong before the player picks a mode.
+///
+/// # Safety
+/// Call on the engine thread with a live filesystem. `setting` is null or a readable C string.
+/// Non-null outputs must remain writable for `foundsize` chars and one aligned int
+/// respectively, independent of engine state.
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeProbe(
     setting: *const c_char,
@@ -5235,46 +6199,74 @@ pub unsafe extern "C" fn FS_QuakeProbe(
 ) -> c_int {
     let mut path = [0 as c_char; MAX_OSPATH];
     // A look, not a mount: opening the menu must not mark the game modified.
-    let flags = gameflags;
-    let (mut set, result) = fs_quake_load(setting, FS_QUAKE_PROGS, &mut path);
-    gameflags = flags;
-    FS_QUAKE_PROBE_FROM = FS_QUAKE_FROM;
-    FS_QUAKE_PROBE_FOUND = FS_QUAKE_FOUND;
-    if !is_registered.is_null() {
-        *is_registered = fs_quake_registered(&set) as c_int;
+    // SAFETY: The engine thread owns the flags that a temporary mount can change.
+    let flags = unsafe { gameflags };
+    // SAFETY: The path is private and the caller supplies a valid setting.
+    let (mut set, result) = unsafe { fs_quake_load(setting, FS_QUAKE_PROGS, &mut path) };
+    // SAFETY: Publish this probe and restore the serialized flags before reporting it.
+    unsafe {
+        gameflags = flags;
+        FS_QUAKE_PROBE_FROM = FS_QUAKE_FROM;
+        FS_QUAKE_PROBE_FOUND = FS_QUAKE_FOUND;
     }
-    fs_quake_free_paks(&mut set);
+    if !is_registered.is_null() {
+        // SAFETY: The output is writable and all loaded packs still belong to this probe.
+        unsafe {
+            *is_registered = fs_quake_registered(&set) as c_int;
+        }
+    }
+    // SAFETY: No probe pack was mounted or handed to another owner.
+    unsafe { fs_quake_free_paks(&mut set) };
     if !found.is_null() && foundsize > 0 {
         // fs_quake_find leaves its last miss in `path`
         let located = result != FS_QUAKE_PROBE_UNSET && result != FS_QUAKE_PROBE_MISSING;
-        q_strlcpy(found, if located { path.as_ptr() } else { c"".as_ptr() }, foundsize);
+        // SAFETY: The output spans foundsize and cannot overlap our private path.
+        unsafe {
+            q_strlcpy(found, if located { path.as_ptr() } else { c"".as_ptr() }, foundsize);
+        }
     }
     result
 }
 
 /// `FS_QuakeFoundFrom` -- where the last FS_QuakeProbe found its PAK,
 /// `FS_QUAKE_FROM_*`, so the menu can say "Found Quake (Steam)".
+///
+/// # Safety
+/// Serialize this read with filesystem changes on the engine thread.
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeFoundFrom() -> c_int {
-    FS_QUAKE_PROBE_FROM
+    // SAFETY: The engine thread owns this filesystem state.
+    unsafe { FS_QUAKE_PROBE_FROM }
 }
 
 /// `FS_QuakeFlavors` -- which flavours the last FS_QuakeProbe's store search
 /// found, `FS_QUAKE_FOUND_*`: both is when the menu asks which to play.
+///
+/// # Safety
+/// Serialize this read with filesystem changes on the engine thread.
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeFlavors() -> c_int {
-    FS_QUAKE_PROBE_FOUND as c_int
+    // SAFETY: The engine thread owns this filesystem state.
+    (unsafe { FS_QUAKE_PROBE_FOUND }) as c_int
 }
 
 /// `FS_QuakeFlavor` -- the flavour an unset quake_path takes when it finds
 /// both, `FS_QUAKE_FLAVOR_*`; `fixed` (may be null) gets whether a
 /// command-line switch chose it, which the menu cannot change.
+///
+/// # Safety
+/// Call on the engine thread with live cvars and arguments. A non-null `fixed` must point to a
+/// writable aligned int.
 #[no_mangle]
 pub unsafe extern "C" fn FS_QuakeFlavor(fixed: *mut c_int) -> c_int {
     let mut f = false;
-    let flavor = fs_quake_flavor(&mut f);
+    // SAFETY: The command line and cvars are live, and f is private to this call.
+    let flavor = unsafe { fs_quake_flavor(&mut f) };
     if !fixed.is_null() {
-        *fixed = f as c_int;
+        // SAFETY: The caller provides an aligned writable output.
+        unsafe {
+            *fixed = f as c_int;
+        }
     }
     flavor
 }
@@ -5283,6 +6275,7 @@ pub unsafe extern "C" fn FS_QuakeFlavor(fixed: *mut c_int) -> c_int {
 /// palette -- what fs_quake_load asks of any Quake mode's pak0?  Hexen II's
 /// pak0 has the palette and no E1M1.  Pure, so test_quake_data_dir.py
 /// compiles it.
+#[forbid(unsafe_code)]
 fn fs_pak_dir_is_quake(dir: &[u8]) -> bool {
     let mut map = false;
     let mut pal = false;
@@ -5299,146 +6292,199 @@ fn fs_pak_dir_is_quake(dir: &[u8]) -> bool {
 /// directory (fs_pak_dir_is_quake)?  Such a folder is not a Hexen II mod,
 /// whatever it is named (#1238).  Reads the directory and nothing else, so
 /// the Mods menu can ask it of every folder without mounting or printing.
+///
+/// # Safety
+/// Run on the engine thread. `root` and `dir` must be readable, terminated C strings.
 #[no_mangle]
 pub unsafe extern "C" fn FS_IsQuakeData(root: *const c_char, dir: *const c_char) -> c_int {
     let mut folder = [0 as c_char; MAX_OSPATH];
     let mut pak0 = [0 as c_char; MAX_OSPATH];
-    let n = q_snprintf(folder.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(), root, dir);
-    if n < 0 || n as usize >= MAX_OSPATH || Sys_FileType(folder.as_ptr()) != FS_ENT_DIRECTORY {
+    // SAFETY: Both format arguments are live strings, distinct from the full-size output.
+    let n = unsafe { q_snprintf(folder.as_mut_ptr(), MAX_OSPATH, c"%s/%s".as_ptr(), root, dir) };
+    // SAFETY: Check only a successfully formatted and terminated path.
+    if n < 0 || n as usize >= MAX_OSPATH || unsafe { Sys_FileType(folder.as_ptr()) } != FS_ENT_DIRECTORY {
         return 0;
     }
-    if !quakestore::find_pak0(folder.as_ptr(), &mut pak0) {
+    // SAFETY: folder is terminated and the destination is separate.
+    if !unsafe { quakestore::find_pak0(folder.as_ptr(), &mut pak0) } {
         return 0;
     }
-    let handle = fs_fopen(pak0.as_ptr(), c"rb".as_ptr());
+    // SAFETY: The successful search returned a complete path.
+    let handle = unsafe { fs_fopen(pak0.as_ptr(), c"rb".as_ptr()) };
     if handle.is_null() {
         return 0;
     }
-    let mut header: PackHeaderC = core::mem::zeroed();
-    let mut quake = false;
-    if fread(
-        (&mut header as *mut PackHeaderC).cast::<c_void>(),
-        1,
-        core::mem::size_of::<PackHeaderC>(),
-        handle,
-    ) == core::mem::size_of::<PackHeaderC>()
-        && header.id[..4].iter().map(|&c| c as u8).eq(*b"PACK")
-    {
+    // This probe intentionally checks only the directory, not the member data.
+    #[forbid(unsafe_code)]
+    fn directory(header: PackHeaderC, got: usize) -> Option<(c_int, c_int)> {
+        if got != core::mem::size_of::<PackHeaderC>() || !header.id.iter().map(|&c| c as u8).eq(*b"PACK") {
+            return None;
+        }
         let dirofs = little_long(header.dirofs);
         let dirlen = little_long(header.dirlen);
         let entsize = core::mem::size_of::<PackFileC>() as c_int;
-        if dirofs >= 0
-            && dirlen > 0
-            && dirlen % entsize == 0
-            && dirlen <= MAX_FILES_IN_PACK * entsize
-            && fseek(handle, dirofs as c_long, SEEK_SET) == 0
-        {
-            let buf = malloc(dirlen as usize).cast::<u8>();
+        (dirofs >= 0 && dirlen > 0 && dirlen % entsize == 0 && dirlen <= MAX_FILES_IN_PACK * entsize)
+            .then_some((dirofs, dirlen))
+    }
+
+    let mut header = PackHeaderC { id: [0; 4], dirofs: 0, dirlen: 0 };
+    let mut quake = false;
+    let size = core::mem::size_of::<PackHeaderC>();
+    // SAFETY: The stream is open and the ABI-checked integer header accepts every bit pattern.
+    let got = unsafe { fread((&raw mut header).cast(), 1, size, handle) };
+    if let Some((dirofs, dirlen)) = directory(header, got) {
+        // SAFETY: The stream is open; the validated offset fits a C long.
+        if unsafe { fseek(handle, dirofs as c_long, SEEK_SET) } == 0 {
+            // SAFETY: dirlen is positive and bounded by the maximum on-disk directory.
+            let buf = unsafe { malloc(dirlen as usize) }.cast::<u8>();
             if !buf.is_null() {
-                if fread(buf.cast::<c_void>(), 1, dirlen as usize, handle) == dirlen as usize {
-                    quake = fs_pak_dir_is_quake(core::slice::from_raw_parts(buf, dirlen as usize));
+                // SAFETY: The allocation spans dirlen bytes. Borrow only a full read,
+                // then release it once after the slice's last use.
+                unsafe {
+                    if fread(buf.cast::<c_void>(), 1, dirlen as usize, handle) == dirlen as usize {
+                        quake = fs_pak_dir_is_quake(core::slice::from_raw_parts(buf, dirlen as usize));
+                    }
+                    free(buf.cast::<c_void>());
                 }
-                free(buf.cast::<c_void>());
             }
         }
     }
-    fclose(handle);
+    // SAFETY: This function owns the one successful open, including on short reads.
+    unsafe { fclose(handle); }
     quake as c_int
 }
 
 /// Host_Game_f's half of fs_quake_load: the PAK, or a message and null.
+///
+/// # Safety
+/// Use the engine thread with initialized cvars and filesystem. A non-null `setting` must stay
+/// readable and terminated during lookup and diagnostics and must not overlap `out`. The
+/// returned packs must be installed or freed once.
 unsafe fn fs_quake_open(
     setting: *const c_char,
     mode: c_int,
     out: &mut [c_char; MAX_OSPATH],
 ) -> QuakePaks {
-    let (set, result) = fs_quake_load(setting, mode, out);
+    // SAFETY: The caller supplies the setting and an independent output path.
+    let (set, result) = unsafe { fs_quake_load(setting, mode, out) };
     match result {
         FS_QUAKE_PROBE_OK => {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"Quake from %s: %s\n".as_ptr(),
-                quakestore::from_name(FS_QUAKE_FROM).as_ptr(),
-                out.as_ptr(),
-            );
-            // Where Ironwail would have asked: say there was a choice.
-            let mut fixed = false;
-            if FS_QUAKE_FOUND == quakestore::FOUND_ORIGINAL | quakestore::FOUND_RERELEASE
-                && fs_quake_flavor(&mut fixed) == quakestore::FLAVOR_ASK
-            {
+            // SAFETY: The lookup source and successful output path are terminated strings.
+            unsafe {
                 CON_Printf(
                     PRINT_NORMAL,
-                    c"The 2021 rerelease is installed too; Mods > Quake, quake_flavor or -remastered picks it\n"
+                    c"Quake from %s: %s\n".as_ptr(),
+                    quakestore::from_name(FS_QUAKE_FROM).as_ptr(),
+                    out.as_ptr(),
+                );
+            }
+            // Where Ironwail would have asked: say there was a choice.
+            let mut fixed = false;
+            // SAFETY: Only engine-owned flavor settings and a literal diagnostic are used.
+            unsafe {
+                if FS_QUAKE_FOUND == quakestore::FOUND_ORIGINAL | quakestore::FOUND_RERELEASE
+                    && fs_quake_flavor(&mut fixed) == quakestore::FLAVOR_ASK
+                {
+                    CON_Printf(
+                        PRINT_NORMAL,
+                        c"The 2021 rerelease is installed too; Mods > Quake, quake_flavor or -remastered picks it\n"
+                            .as_ptr(),
+                    );
+                }
+            }
+        }
+        // The menu registers quake_path, so the dedicated servers have none.
+        // SAFETY: The cvar table is live and the queried name is static.
+        FS_QUAKE_PROBE_UNSET if unsafe { Cvar_FindVar(c"quake_path".as_ptr()) }.is_null() => {
+            // SAFETY: The diagnostic is a static format with no arguments.
+            unsafe {
+                CON_Printf(
+                    PRINT_NORMAL,
+                    c"Quake modes need the client; use -quakemaps with -quakeprogs, -quakecross or -quakeplayer here\n"
                         .as_ptr(),
                 );
             }
         }
-        // The menu registers quake_path, so the dedicated servers have none.
-        FS_QUAKE_PROBE_UNSET if Cvar_FindVar(c"quake_path".as_ptr()).is_null() => CON_Printf(
-            PRINT_NORMAL,
-            c"Quake modes need the client; use -quakemaps with -quakeprogs, -quakecross or -quakeplayer here\n"
-                .as_ptr(),
-        ),
-        FS_QUAKE_PROBE_UNSET => CON_Printf(
-            PRINT_NORMAL,
-            c"No Quake data: put Quake's id1 folder in %s, or set quake_path (no Steam, GOG or Epic Quake was found)\n".as_ptr(),
-            FS_GetBasedir(),
-        ),
-        FS_QUAKE_PROBE_MISSING
-            if fs_quake_path_kind(CStr::from_ptr(setting).to_bytes()) == FS_QUAKE_PATH_RELATIVE =>
-        {
+        // SAFETY: The basedir is initialized and readable through the print.
+        FS_QUAKE_PROBE_UNSET => unsafe {
             CON_Printf(
                 PRINT_NORMAL,
-                c"No PAK0.PAK at quake_path \"%s\" (relative to %s)\n".as_ptr(),
-                setting,
+                c"No Quake data: put Quake's id1 folder in %s, or set quake_path (no Steam, GOG or Epic Quake was found)\n".as_ptr(),
                 FS_GetBasedir(),
-            )
+            );
+        },
+        FS_QUAKE_PROBE_MISSING => {
+            // SAFETY: MISSING means a non-null, nonempty setting, borrowed only for classification.
+            let kind = fs_quake_path_kind(unsafe { CStr::from_ptr(setting) }.to_bytes());
+            // SAFETY: The setting and engine basedir are live for their respective %s arguments.
+            unsafe {
+                if kind == FS_QUAKE_PATH_RELATIVE {
+                    CON_Printf(
+                        PRINT_NORMAL,
+                        c"No PAK0.PAK at quake_path \"%s\" (relative to %s)\n".as_ptr(),
+                        setting,
+                        FS_GetBasedir(),
+                    );
+                } else {
+                    CON_Printf(PRINT_NORMAL, c"No PAK0.PAK at quake_path \"%s\"\n".as_ptr(), setting);
+                }
+            }
         }
-        FS_QUAKE_PROBE_MISSING => CON_Printf(
-            PRINT_NORMAL,
-            c"No PAK0.PAK at quake_path \"%s\"\n".as_ptr(),
-            setting,
-        ),
-        FS_QUAKE_PROBE_RERELEASE => CON_Printf(
-            PRINT_NORMAL,
-            c"%s is the 2021 rerelease's, which this mode does not run (#1191); point quake_path at the original id1 with PAK0.PAK and PAK1.PAK\n"
-                .as_ptr(),
-            out.as_ptr(),
-        ),
-        _ => CON_Printf(
-            PRINT_NORMAL,
-            c"%s is not Quake's PAK0.PAK (needs maps/e1m1.bsp, gfx/palette.lmp and progs.dat)\n"
-                .as_ptr(),
-            out.as_ptr(),
-        ),
+        _ => {
+            let message = if result == FS_QUAKE_PROBE_RERELEASE {
+                c"%s is the 2021 rerelease's, which this mode does not run (#1191); point quake_path at the original id1 with PAK0.PAK and PAK1.PAK\n"
+            } else {
+                c"%s is not Quake's PAK0.PAK (needs maps/e1m1.bsp, gfx/palette.lmp and progs.dat)\n"
+            };
+            // SAFETY: Both refusals follow successful location of a terminated path.
+            unsafe { CON_Printf(PRINT_NORMAL, message.as_ptr(), out.as_ptr()) };
+        }
     }
     set
 }
 
 /// Take every Quake PAK off the search path: pak0 and all after it.
+///
+/// # Safety
+/// Run on the engine thread with exclusive mutation access to the live search list. Lookups
+/// must have released pack resources; print callbacks must not mutate the list.
 unsafe fn fs_quake_unmount() {
     // The searchpaths change: an open lookup batch starts over (#1225).
-    FS_LookupBatchInvalidate();
-    let mut link: *mut *mut SearchPathC = &raw mut FS_SEARCHPATHS;
-    while !(*link).is_null() {
-        let search = *link;
-        if (*search).path_id == 0 && !(*search).pack.is_null() {
-            sys_print1(
-                c"Removed packfile %s\n".as_ptr(),
-                (*(*search).pack).filename.as_ptr(),
-            );
-            *link = (*search).next;
-            fs_free_pack((*search).pack);
-            Z_Free(search.cast::<c_void>());
-            continue;
-        }
-        link = &raw mut (*search).next;
+    // SAFETY: Invalidate cached pointers before the first list edit.
+    unsafe { FS_LookupBatchInvalidate() };
+    startup::retain_base(
+        &raw mut FS_SEARCHPATHS,
+        |link| {
+            // SAFETY: link points to the head or to the next field of a retained node.
+            unsafe {
+                let search = *link;
+                if search.is_null() {
+                    return None;
+                }
+                Some((&raw mut (*search).next, (*search).path_id, !(*search).pack.is_null()))
+            }
+        },
+        |link| {
+            // SAFETY: This is the current Quake node and its live pack. Pass only
+            // raw pointers through the print; unlink before releasing either object.
+            unsafe {
+                let search = *link;
+                let pak = (*search).pack;
+                sys_print1(c"Removed packfile %s\n".as_ptr(), (&raw const (*pak).filename).cast());
+                *link = (*search).next;
+                fs_free_pack(pak);
+                Z_Free(search.cast::<c_void>());
+            }
+        },
+    );
+    // SAFETY: The engine thread owns these mount fields and all Quake nodes are gone.
+    unsafe {
+        FS_QUAKE_MODE = FS_QUAKE_NONE;
+        FS_QUAKE_REGISTERED = false;
+        FS_QUAKE_RERELEASE = false;
+        FS_QUAKE_PAK[0] = 0;
+        FS_QUAKE_GEN = FS_QUAKE_GEN.wrapping_add(1);
     }
-    FS_QUAKE_MODE = FS_QUAKE_NONE;
-    FS_QUAKE_REGISTERED = false;
-    FS_QUAKE_RERELEASE = false;
-    FS_QUAKE_PAK[0] = 0;
-    FS_QUAKE_GEN = FS_QUAKE_GEN.wrapping_add(1);
 }
 
 /// Replace whatever Quake PAKs are mounted with `set`, for `mode`; `path` is
@@ -5446,77 +6492,311 @@ unsafe fn fs_quake_unmount() {
 /// reserved for these archives and ED_LoadFromFile can identify their maps.
 /// The last PAK goes first, so it overrides the ones before it, as each
 /// COM_AddGameDirectory PAK does the last.
+///
+/// # Safety
+/// Use the engine thread with exclusive mutation access and at least one permanent base node.
+/// `set` transfers distinct, unmounted packs. `path` must be a readable C string independent of
+/// the old mount and destination. Callbacks may not alter the list.
 unsafe fn fs_quake_install(set: &QuakePaks, mode: c_int, path: *const c_char) {
-    fs_quake_unmount();
-    let mut tail = FS_SEARCHPATHS;
-    while !(*tail).next.is_null() {
-        tail = (*tail).next;
-    }
-    for &pak in set.pak[..set.count].iter().rev() {
-        let search = Z_Malloc(core::mem::size_of::<SearchPathC>() as c_int, Z_MAINZONE)
-            .cast::<SearchPathC>();
-        (*search).pack = pak;
-        (*search).path_id = 0;
-        (*tail).next = search;
-        tail = search;
-    }
-    FS_QUAKE_MODE = mode;
-    FS_QUAKE_REGISTERED = fs_quake_registered(set);
-    FS_QUAKE_RERELEASE = fs_quake_set_rerelease(set);
-    q_strlcpy((&raw mut FS_QUAKE_PAK).cast::<c_char>(), path, MAX_OSPATH);
-    CON_Printf(
-        PRINT_NORMAL,
-        if FS_QUAKE_REGISTERED {
-            c"Quake: registered, %d PAK(s)\n".as_ptr()
-        } else {
-            c"Quake: shareware, %d PAK(s)\n".as_ptr()
+    // SAFETY: The serialized list retains at least the base node after unmounting.
+    unsafe { fs_quake_unmount() };
+    // SAFETY: The engine thread owns the list head.
+    let head = unsafe { FS_SEARCHPATHS };
+    startup::append_paks(
+        head,
+        &set.pak[..set.count],
+        |node| {
+            // SAFETY: The base list is live and traversal stops at the first null next.
+            let next = unsafe { (*node).next };
+            (!next.is_null()).then_some(next)
         },
-        set.count as c_int,
+        |tail, pak| {
+            // SAFETY: Z_Malloc supplies a fresh zeroed node or aborts. The tail
+            // stays live and each pack transfers to exactly one new search node.
+            unsafe {
+                let search = Z_Malloc(core::mem::size_of::<SearchPathC>() as c_int, Z_MAINZONE)
+                    .cast::<SearchPathC>();
+                (*search).pack = pak;
+                (*search).path_id = 0;
+                (*tail).next = search;
+                search
+            }
+        },
     );
+    // SAFETY: Installed packs are still live. Publish their metadata and copy
+    // the independent path into the full-sized engine buffer before printing.
+    let is_registered = unsafe {
+        FS_QUAKE_MODE = mode;
+        FS_QUAKE_REGISTERED = fs_quake_registered(set);
+        FS_QUAKE_RERELEASE = fs_quake_set_rerelease(set);
+        q_strlcpy((&raw mut FS_QUAKE_PAK).cast::<c_char>(), path, MAX_OSPATH);
+        FS_QUAKE_REGISTERED
+    };
+    let message = if is_registered {
+        c"Quake: registered, %d PAK(s)\n"
+    } else {
+        c"Quake: shareware, %d PAK(s)\n"
+    };
+    // SAFETY: Both static formats take one C integer.
+    unsafe { CON_Printf(PRINT_NORMAL, message.as_ptr(), set.count as c_int) };
 }
 
 /// Whether the mount matches what `game <dir>` would mount: always for a
 /// gamedir that is no Quake mode, else that mode from quake_path's PAK.
+///
+/// # Safety
+/// Use the engine thread with initialized mount and cvar state; `dir` is null or a readable C
+/// string.
 unsafe fn fs_quake_mount_current(dir: *const c_char) -> bool {
     // The searchpaths change: an open lookup batch starts over (#1225).
-    FS_LookupBatchInvalidate();
-    let mode = FS_QuakeModeForGame(dir);
+    // SAFETY: The engine thread owns the active batch.
+    unsafe { FS_LookupBatchInvalidate() };
+    // SAFETY: The caller guarantees a readable name when non-null.
+    let mode = unsafe { FS_QuakeModeForGame(dir) };
     if mode == FS_QUAKE_NONE {
         return true;
     }
     let mut path = [0 as c_char; MAX_OSPATH];
-    FS_QUAKE_MODE == mode
-        && fs_quake_locate(Cvar_VariableString(c"quake_path".as_ptr()), &mut path)
-        && strcmp(path.as_ptr(), (&raw const FS_QUAKE_PAK).cast::<c_char>()) == 0
+    // SAFETY: The path cvar is stable during lookup; success yields two terminated paths.
+    unsafe {
+        FS_QUAKE_MODE == mode
+            && fs_quake_locate(Cvar_VariableString(c"quake_path".as_ptr()), &mut path)
+            && strcmp(path.as_ptr(), (&raw const FS_QUAKE_PAK).cast::<c_char>()) == 0
+    }
 }
 
 /// Leaving a Quake mode's gamedir: back to what the command line asked for.
+///
+/// # Safety
+/// The engine thread must own the live base list and startup argv storage. No outstanding users
+/// may retain old pack resources or change the list in callbacks.
 unsafe fn fs_quake_restore_startup() {
-    if FS_QUAKE_MODE == FS_QUAKE_STARTUP_MODE
-        && (FS_QUAKE_STARTUP_PAK.is_null()
-            || strcmp((&raw const FS_QUAKE_PAK).cast::<c_char>(), FS_QUAKE_STARTUP_PAK) == 0)
-    {
+    // SAFETY: The startup path, when set, is a persistent argv string; the
+    // engine thread serializes the current mode and terminated mounted path.
+    let current = unsafe {
+        FS_QUAKE_MODE == FS_QUAKE_STARTUP_MODE
+            && (FS_QUAKE_STARTUP_PAK.is_null()
+                || strcmp((&raw const FS_QUAKE_PAK).cast::<c_char>(), FS_QUAKE_STARTUP_PAK) == 0)
+    };
+    if current {
         return;
     }
-    fs_quake_unmount();
-    if FS_QUAKE_STARTUP_PAK.is_null() {
+    // SAFETY: No external users retain these resources.
+    unsafe { fs_quake_unmount() };
+    // SAFETY: The engine owns the persistent startup path.
+    if unsafe { FS_QUAKE_STARTUP_PAK }.is_null() {
         return;
     }
-    let set = fs_quake_load_paks(FS_QUAKE_STARTUP_PAK, FS_QUAKE_STARTUP_MODE);
+    // SAFETY: The non-null startup path remains valid across mount changes.
+    let set = unsafe { fs_quake_load_paks(FS_QUAKE_STARTUP_PAK, FS_QUAKE_STARTUP_MODE) };
     if set.count == 0 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"No usable Quake maps in %s\n".as_ptr(),
-            FS_QUAKE_STARTUP_PAK,
-        );
+        // SAFETY: The startup path remains available for the %s argument.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"No usable Quake maps in %s\n".as_ptr(),
+                FS_QUAKE_STARTUP_PAK,
+            );
+        }
         return;
     }
-    fs_quake_install(&set, FS_QUAKE_STARTUP_MODE, FS_QUAKE_STARTUP_PAK);
+    // SAFETY: The fresh set transfers to the base list, using the same persistent path.
+    unsafe { fs_quake_install(&set, FS_QUAKE_STARTUP_MODE, FS_QUAKE_STARTUP_PAK) };
 }
 
 //============================================================================
 // FS_Init
 //============================================================================
+
+// Filesystem policy and traversal never dereference engine storage. Adapters
+// provide bounded inputs or advance one live cursor at a time.
+mod startup {
+    #![forbid(unsafe_code)]
+    use super::*;
+
+    pub(super) fn mode_for_game(matches: impl Fn(&CStr) -> bool) -> c_int {
+        FS_QUAKE_GAMES.into_iter().find(|(name, _)| matches(name))
+            .map_or(FS_QUAKE_NONE, |(_, mode)| mode)
+    }
+
+    pub(super) fn search(only: [bool; 3], skip: [bool; 3]) -> u32 {
+        let mut selected = 0;
+        let mut excluded = 0;
+        let stores = [quakestore::SEARCH_STEAM, quakestore::SEARCH_GOG, quakestore::SEARCH_EPIC];
+        for (i, store) in stores.into_iter().enumerate() {
+            if only[i] {
+                selected |= store;
+            }
+            if skip[i] {
+                excluded |= store;
+            }
+        }
+        let search = if selected == 0 { quakestore::SEARCH_ALL } else { selected };
+        search & !excluded
+    }
+
+    pub(super) fn sibling(file: &mut [u8], cut: usize, name: &[u8]) -> bool {
+        let end = cut + name.len();
+        if end >= file.len() {
+            return false;
+        }
+        file[cut..end].copy_from_slice(name);
+        file[end] = 0;
+        true
+    }
+
+    pub(super) fn entry(count: usize, matches: impl Fn(usize) -> bool) -> Option<usize> {
+        (0..count).find(|&index| matches(index))
+    }
+
+    pub(super) fn registered<T: Copy>(
+        packs: &[T],
+        mut read: impl FnMut(T, &mut [u16; 128]) -> bool,
+    ) -> bool {
+        packs.iter().any(|&pak| {
+            let mut check = [0u16; 128];
+            read(pak, &mut check) && (0..128).all(|i| POP[i] == big_short(check[i]))
+        })
+    }
+
+    // Removing the current node changes the same link, so inspect it again.
+    pub(super) fn retain_base<L: Copy>(
+        mut link: L,
+        mut inspect: impl FnMut(L) -> Option<(L, c_uint, bool)>,
+        mut remove: impl FnMut(L),
+    ) {
+        while let Some((next, id, packed)) = inspect(link) {
+            if id == 0 && packed {
+                remove(link);
+                continue;
+            }
+            link = next;
+        }
+    }
+
+    pub(super) fn append_paks<N: Copy, P: Copy>(
+        mut tail: N,
+        packs: &[P],
+        next: impl Fn(N) -> Option<N>,
+        mut append: impl FnMut(N, P) -> N,
+    ) {
+        while let Some(node) = next(tail) {
+            tail = node;
+        }
+        for &pak in packs.iter().rev() {
+            tail = append(tail, pak);
+        }
+    }
+
+    pub(super) fn totals(counts: impl Iterator<Item = u32>) -> (u32, u32) {
+        counts.fold((0, 0), |(packs, files), n| (packs + 1, files + n))
+    }
+
+    // Con_Count: at most ten digits, three separators and the terminator.
+    pub(super) fn format_count(files: u32, count: &mut [u8; 14]) -> &[u8] {
+        let mut start = count.len() - 1;
+        let mut n = files;
+        while n != 0 {
+            if (count.len() - start) % 4 == 0 {
+                start -= 1;
+                count[start] = b',';
+            }
+            start -= 1;
+            count[start] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+        &count[start..]
+    }
+
+    pub(super) fn installation_flags(mut flags: c_uint) -> c_uint {
+        if (flags & GAME_REGISTERED0) != 0 && (flags & GAME_REGISTERED1) != 0 {
+            flags |= GAME_REGISTERED;
+        }
+        if (flags & GAME_OEM0) != 0 && (flags & GAME_OEM2) != 0 {
+            flags |= GAME_OEM;
+        }
+        if (flags & GAME_OLD_CDROM0) != 0 && (flags & GAME_OLD_CDROM1) != 0 {
+            flags |= GAME_REGISTERED_OLD;
+        }
+        if (flags & GAME_OLD_OEM0) != 0 && (flags & GAME_OLD_OEM2) != 0 {
+            flags |= GAME_OLD_OEM;
+        }
+        flags
+    }
+
+    pub(super) fn refusal(flags: c_uint) -> Option<&'static CStr> {
+        // check for bad installations (mix'n'match data)
+        let registered_bits = GAME_REGISTERED | GAME_REGISTERED_OLD;
+        let demos = GAME_DEMO | GAME_OLD_DEMO;
+        let oems = GAME_OEM0 | GAME_OLD_OEM0 | GAME_OEM2 | GAME_OLD_OEM2;
+        if (flags & GAME_REGISTERED0 != 0 && flags & GAME_OLD_CDROM1 != 0)
+            || (flags & GAME_REGISTERED1 != 0 && flags & GAME_OLD_CDROM0 != 0)
+            || (flags & (GAME_OEM2 | GAME_OLD_OEM2) != 0 && flags & (registered_bits | demos) != 0)
+            || (flags & (GAME_REGISTERED1 | GAME_OLD_CDROM1) != 0
+                && flags & (demos | oems) != 0)
+        {
+            return Some(c"Bad Hexen II installation: mixed data from incompatible versions");
+        }
+
+        if ENABLE_OLD_DEMO == 0 && (flags & GAME_OLD_DEMO) != 0 {
+            return Some(c"Old version of Hexen II demo isn't supported");
+        }
+        if ENABLE_OLD_RETAIL == 0
+            && (flags & (GAME_OLD_CDROM0 | GAME_OLD_CDROM1 | GAME_OLD_OEM0 | GAME_OLD_OEM2)) != 0
+        {
+            return Some(c"You must patch your installation with Raven's 1.11 update");
+        }
+        None
+    }
+
+    pub(super) fn quake_mode(
+        maps: c_int,
+        cross: bool,
+        progs: bool,
+        player: bool,
+    ) -> Result<c_int, &'static CStr> {
+        if cross && maps == 0 {
+            return Err(c"-quakecross requires -quakemaps <pak>");
+        }
+        if cross && progs {
+            return Err(c"Choose either -quakecross or -quakeprogs");
+        }
+        if maps == 0 && progs {
+            return Err(c"-quakeprogs requires -quakemaps <pak>");
+        }
+        // Mode 2 (#1174): the Quake player on Hexen II maps.
+        if player {
+            if maps == 0 {
+                return Err(c"-quakeplayer requires -quakemaps <pak>");
+            }
+            if cross || progs {
+                return Err(c"Choose one of -quakeplayer, -quakecross or -quakeprogs");
+            }
+            return Ok(FS_QUAKE_PLAYER);
+        }
+        Ok(if cross { FS_QUAKE_CROSS } else if progs { FS_QUAKE_PROGS } else { FS_QUAKE_MAPS })
+    }
+
+    pub(super) fn portals(
+        flags: c_uint,
+        has: impl Fn(&CStr) -> bool,
+        has_arg: impl Fn(&CStr) -> bool,
+    ) -> Result<bool, &'static CStr> {
+        if has(c"-noportals") {
+            return Ok(false);
+        }
+        let retail = flags & (GAME_REGISTERED | GAME_REGISTERED_OLD) != 0;
+        if crate::HWSV {
+            return Ok(retail);
+        }
+        let requested = has(c"-portals") || has(c"-missionpack") || has(c"-h2mp")
+            || has_arg(c"-game") || has_arg(c"-mod");
+        if requested && !retail {
+            return Err(c"Portal of Praevus requires registered version of Hexen II");
+        }
+        Ok(requested)
+    }
+}
 
 /// `ENABLE_OLD_RETAIL` and `ENABLE_OLD_DEMO` from engine/h2shared/h2config.h
 /// :101 and :119 -- both 0 in this tree, so both refusals are live.
@@ -5533,6 +6813,9 @@ const PROTOCOL_RAVEN_111: c_int = 18;
 /// too), so no real install reaches it.  It grants
 /// nothing else: not registered, not demo, not -game.  Absent from the
 /// browser build, as the C's `#if !defined(__EMSCRIPTEN__)` arm is.
+///
+/// # Safety
+/// Run on the engine thread after argument and base directory setup.
 #[cfg(not(target_os = "emscripten"))]
 unsafe fn fs_test_data_opt_in() -> bool {
     const MAGIC: &[u8] = b"HEXENWAIL SYNTHETIC TEST DATA 1\n";
@@ -5540,25 +6823,32 @@ unsafe fn fs_test_data_opt_in() -> bool {
     let mut head = [0u8; MAGIC.len()];
     let mut err: c_int = 0;
 
-    if COM_CheckParm(c"-testdata".as_ptr()) == 0 || gameflags != 0 {
+    // SAFETY: The argument table and flags are initialized and serialized.
+    if unsafe { COM_CheckParm(c"-testdata".as_ptr()) == 0 || gameflags != 0 } {
         return false;
     }
-    FS_MakePath_BUF(
-        MAKEPATH_BASEDIR,
-        &mut err,
-        path.as_mut_ptr(),
-        MAX_OSPATH,
-        c"data1/hexenwail-testdata.txt".as_ptr(),
-    );
+    // SAFETY: The base is live; the fixed path and error buffers are independent.
+    unsafe {
+        FS_MakePath_BUF(
+            MAKEPATH_BASEDIR,
+            &mut err,
+            path.as_mut_ptr(),
+            MAX_OSPATH,
+            c"data1/hexenwail-testdata.txt".as_ptr(),
+        );
+    }
     if err != 0 {
         return false;
     }
-    let f = fs_fopen(path.as_ptr(), c"rb".as_ptr());
+    // SAFETY: Path construction succeeded and both strings are terminated.
+    let f = unsafe { fs_fopen(path.as_ptr(), c"rb".as_ptr()) };
     if f.is_null() {
         return false;
     }
-    let got = fread(head.as_mut_ptr().cast::<c_void>(), 1, head.len(), f);
-    fclose(f);
+    // SAFETY: The stream is open and head has exactly the requested capacity.
+    let got = unsafe { fread(head.as_mut_ptr().cast::<c_void>(), 1, head.len(), f) };
+    // SAFETY: The stream belongs to this probe and is no longer needed.
+    unsafe { fclose(f) };
     got == head.len() && head == *MAGIC
 }
 #[cfg(target_os = "emscripten")]
@@ -5567,46 +6857,53 @@ fn fs_test_data_opt_in() -> bool {
 }
 
 /// Count only the final mounts, after mission pack rollback and -game.
+///
+/// # Safety
+/// Serialize access to the live search path and all its archive metadata on the engine thread.
 unsafe fn fs_report_packs() {
-    let (mut packs, mut files) = (0u32, 0u32);
-    let mut s = FS_SEARCHPATHS;
-    while !s.is_null() {
-        if !(*s).pack.is_null() {
-            files += (*(*s).pack).numfiles as u32;
-            packs += 1;
-        } else if !(*s).zip.is_null() {
-            files += (*(*s).zip).numfiles as u32;
-            packs += 1;
+    // SAFETY: No callbacks occur while this cursor follows the live search list.
+    let mut s = unsafe { FS_SEARCHPATHS };
+    let counts = core::iter::from_fn(|| {
+        if s.is_null() {
+            return None;
         }
-        s = (*s).next;
-    }
+        // SAFETY: The current node and either optional archive are still mounted.
+        unsafe {
+            let node = s;
+            s = (*node).next;
+            let pack = (*node).pack;
+            let zip = (*node).zip;
+            Some(if !pack.is_null() {
+                Some((*pack).numfiles as u32)
+            } else if !zip.is_null() {
+                Some((*zip).numfiles as u32)
+            } else {
+                None
+            })
+        }
+    });
+    let (packs, files) = startup::totals(counts.flatten());
     if packs == 0 {
         return;
     }
 
-    // Con_Count: at most ten digits, three separators and the terminator.
     let mut count = [0u8; 14];
-    let mut start = count.len() - 1;
-    let mut n = files;
-    while n != 0 {
-        if (count.len() - start) % 4 == 0 {
-            start -= 1;
-            count[start] = b',';
-        }
-        start -= 1;
-        count[start] = b'0' + (n % 10) as u8;
-        n /= 10;
+    let digits = startup::format_count(files, &mut count);
+    // SAFETY: The format receives a C unsigned and three terminated strings.
+    unsafe {
+        CON_Printf(
+            PRINT_SYS,
+            c"Loaded %u pack%s (%s file%s)\n".as_ptr(),
+            packs,
+            if packs == 1 { c"" } else { c"s" }.as_ptr(),
+            digits.as_ptr().cast::<c_char>(),
+            if files == 1 { c"" } else { c"s" }.as_ptr(),
+        );
     }
-    CON_Printf(
-        PRINT_SYS,
-        c"Loaded %u pack%s (%s file%s)\n".as_ptr(),
-        packs,
-        if packs == 1 { c"" } else { c"s" }.as_ptr(),
-        count.as_ptr().add(start).cast::<c_char>(),
-        if files == 1 { c"" } else { c"s" }.as_ptr(),
-    );
 }
 
+/// # Safety
+/// On Hexen II targets the initialized server protocol must be stable during this read.
 unsafe fn old_protocol_requested() -> bool {
     // hwsv has no Hexen II protocol selector. Standalone filesystem
     // replays supply the same global as the original C session.
@@ -5616,7 +6913,23 @@ unsafe fn old_protocol_requested() -> bool {
     const PROTOCOL_RAVEN_111: c_int = 18;
     #[cfg(not(feature = "sv_main_init"))]
     extern "C" { static sv_protocol: c_int; }
-    !crate::HWSV && sv_protocol == PROTOCOL_RAVEN_111
+    // SAFETY: HWSV short-circuits before accessing the Hexen II server global.
+    !crate::HWSV && unsafe { sv_protocol } == PROTOCOL_RAVEN_111
+}
+
+/// The operand of an option, if supplied. The raw pointer stays in argv storage.
+///
+/// # Safety
+/// The engine's host parameters and argv must be initialized and stable. `i`
+/// is zero or the positive index returned by COM_CheckParm for this argv.
+unsafe fn fs_startup_arg(i: c_int) -> Option<*const c_char> {
+    // SAFETY: host_parms is live and describes argc readable argv pointers.
+    let argc = unsafe { (*host_parms).argc };
+    if i == 0 || i >= argc - 1 {
+        return None;
+    }
+    // SAFETY: The positive option index has a following element in argv.
+    Some(unsafe { *(*host_parms).argv.add((i + 1) as usize) })
 }
 
 /// `FS_Init` -- the whole search path, in the C's order, because that order is
@@ -5624,292 +6937,281 @@ unsafe fn old_protocol_requested() -> bool {
 /// that decide whether this is a real installation at all, then the mission
 /// pack, then hw for HexenWorld, and only then any -game/-mod override.
 ///
+/// # Safety
+/// Call once on the engine thread after host parameters, command line, zone,
+/// cvars and command dispatch are initialized. Host directories and argv strings
+/// must remain live throughout filesystem use. Callbacks must not mutate the
+/// search list or retain resources while a mount is being rolled back.
 #[no_mangle]
 pub unsafe extern "C" fn FS_Init() {
-    let mut check_portals: c_int = 0;
+    // SAFETY: The engine argument table is live and each flag is a C string.
+    let parm = |flag: &CStr| unsafe { COM_CheckParm(flag.as_ptr()) };
+    let has = |flag: &CStr| parm(flag) != 0;
     let client = crate::CLIENT;
     let info = if client { PRINT_SYS } else { PRINT_NORMAL };
 
-    Cvar_RegisterVariable(&raw mut oem);
-    Cvar_RegisterVariable(&raw mut registered);
+    // SAFETY: The cvars, command names and target-specific callbacks all have static storage.
+    unsafe {
+        Cvar_RegisterVariable(&raw mut oem);
+        Cvar_RegisterVariable(&raw mut registered);
 
-    Cmd_AddCommand(c"path".as_ptr(), Some(fs_path_f));
-    // The five client-only ones, behind the predicate: a command that exists
-    // in one target and not another is observable through Cmd_Exists.
-    if client {
-        Cmd_AddCommand(c"maplist".as_ptr(), Some(FS_Maplist_f));
-        Cmd_AddCommand(c"randmap".as_ptr(), Some(FS_RandMap_f));
-        Cmd_AddCommand(c"skies".as_ptr(), Some(FS_Skies_f));
-        Cmd_AddCommand(c"games".as_ptr(), Some(FS_Games_f));
-        Cmd_AddCommand(c"game".as_ptr(), Some(Host_Game_f));
+        Cmd_AddCommand(c"path".as_ptr(), Some(fs_path_f));
+        // The five client-only ones, behind the predicate: a command that exists
+        // in one target and not another is observable through Cmd_Exists.
+        if client {
+            Cmd_AddCommand(c"maplist".as_ptr(), Some(FS_Maplist_f));
+            Cmd_AddCommand(c"randmap".as_ptr(), Some(FS_RandMap_f));
+            Cmd_AddCommand(c"skies".as_ptr(), Some(FS_Skies_f));
+            Cmd_AddCommand(c"games".as_ptr(), Some(FS_Games_f));
+            Cmd_AddCommand(c"game".as_ptr(), Some(Host_Game_f));
+        }
     }
 
     // -basedir <path> overrides the system supplied base directory
-    let i = COM_CheckParm(c"-basedir".as_ptr());
-    if i != 0 && i < (*host_parms).argc - 1 {
-        FS_BASEDIR = *(*host_parms).argv.add((i + 1) as usize);
-        if *FS_BASEDIR == 0 {
-            Sys_Error(c"Bad argument to -basedir".as_ptr());
-        }
-        if !do_userdirs() {
-            (*host_parms).userdir = *(*host_parms).argv.add((i + 1) as usize);
+    let i = parm(c"-basedir");
+    // SAFETY: i comes from the current host argv, which survives startup.
+    if let Some(base) = unsafe { fs_startup_arg(i) } {
+        // SAFETY: The option supplies a live C string; host_parms is exclusive during setup.
+        unsafe {
+            FS_BASEDIR = base;
+            if *base == 0 {
+                Sys_Error(c"Bad argument to -basedir".as_ptr());
+            }
+            if !do_userdirs() {
+                (*host_parms).userdir = base;
+            }
         }
         if !client {
-            CON_Printf(
-                PRINT_TERMONLY,
-                c"%s: basedir changed to: %s\n".as_ptr(),
-                c"FS_Init".as_ptr(),
-                FS_BASEDIR,
-            );
+            // SAFETY: The function name and selected basedir are stable strings.
+            unsafe {
+                CON_Printf(
+                    PRINT_TERMONLY,
+                    c"%s: basedir changed to: %s\n".as_ptr(),
+                    c"FS_Init".as_ptr(),
+                    FS_BASEDIR,
+                );
+            }
         }
     } else {
-        FS_BASEDIR = (*host_parms).basedir;
+        // SAFETY: The host supplies a persistent default basedir.
+        unsafe { FS_BASEDIR = (*host_parms).basedir };
     }
     if client {
-        CON_Printf(info, c"\nGame directory: %s\n".as_ptr(), FS_BASEDIR);
-        CON_Printf(info, c"User directory: %s\n".as_ptr(), (*host_parms).userdir);
+        // SAFETY: Each print reads a live host path; retain no borrow across callbacks.
+        unsafe {
+            CON_Printf(info, c"\nGame directory: %s\n".as_ptr(), FS_BASEDIR);
+            CON_Printf(info, c"User directory: %s\n".as_ptr(), (*host_parms).userdir);
+        }
     }
 
     // step 1: start up with data1 by default
-    fs_add_game_directory(c"data1".as_ptr(), 1);
+    // SAFETY: The base path is ready and startup owns the empty search list.
+    unsafe { fs_add_game_directory(c"data1".as_ptr(), 1) };
 
-    if (gameflags & GAME_REGISTERED0) != 0 && (gameflags & GAME_REGISTERED1) != 0 {
-        gameflags |= GAME_REGISTERED;
-    }
-    if (gameflags & GAME_OEM0) != 0 && (gameflags & GAME_OEM2) != 0 {
-        gameflags |= GAME_OEM;
-    }
-    if (gameflags & GAME_OLD_CDROM0) != 0 && (gameflags & GAME_OLD_CDROM1) != 0 {
-        gameflags |= GAME_REGISTERED_OLD;
-    }
-    if (gameflags & GAME_OLD_OEM0) != 0 && (gameflags & GAME_OLD_OEM2) != 0 {
-        gameflags |= GAME_OLD_OEM;
-    }
-
-    // check for bad installations (mix'n'match data)
-    let registered_bits = GAME_REGISTERED | GAME_REGISTERED_OLD;
-    let demos = GAME_DEMO | GAME_OLD_DEMO;
-    let oems = GAME_OEM0 | GAME_OLD_OEM0 | GAME_OEM2 | GAME_OLD_OEM2;
-    if (gameflags & GAME_REGISTERED0 != 0 && gameflags & GAME_OLD_CDROM1 != 0)
-        || (gameflags & GAME_REGISTERED1 != 0 && gameflags & GAME_OLD_CDROM0 != 0)
-        || (gameflags & (GAME_OEM2 | GAME_OLD_OEM2) != 0 && gameflags & (registered_bits | demos) != 0)
-        || (gameflags & (GAME_REGISTERED1 | GAME_OLD_CDROM1) != 0
-            && gameflags & (demos | oems) != 0)
-    {
-        Sys_Error(c"Bad Hexen II installation: mixed data from incompatible versions".as_ptr());
-    }
-
-    if ENABLE_OLD_DEMO == 0 && (gameflags & GAME_OLD_DEMO) != 0 {
-        Sys_Error(c"Old version of Hexen II demo isn't supported".as_ptr());
-    }
-    if ENABLE_OLD_RETAIL == 0
-        && (gameflags & (GAME_OLD_CDROM0 | GAME_OLD_CDROM1 | GAME_OLD_OEM0 | GAME_OLD_OEM2)) != 0
-    {
-        Sys_Error(c"You must patch your installation with Raven's 1.11 update".as_ptr());
+    // SAFETY: This thread owns the data1 flags. Publish the derived flags before errors.
+    let flags = unsafe {
+        gameflags = startup::installation_flags(gameflags);
+        gameflags
+    };
+    if let Some(message) = startup::refusal(flags) {
+        // SAFETY: All refusal strings are literal formats without arguments.
+        unsafe { Sys_Error(message.as_ptr()) };
     }
 
     // finish the base filesystem setup
-    if (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0 {
-        Cvar_SetROM(c"registered".as_ptr(), c"1".as_ptr());
-        CON_Printf(info, c"Game: Hexen II (registered)\n".as_ptr());
-    } else if (gameflags & GAME_OEM) != 0 {
-        Cvar_SetROM(c"oem".as_ptr(), c"1".as_ptr());
-        CON_Printf(info, c"Game: Hexen II (OEM, Continent of Blackmarsh)\n".as_ptr());
-    } else if (gameflags & (GAME_DEMO | GAME_OLD_DEMO)) != 0 {
-        CON_Printf(info, c"Game: Hexen II (demo)\n".as_ptr());
-    } else if fs_test_data_opt_in() {
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"*** TEST DATA MODE: synthetic content, not Hexen II (-testdata) ***\n".as_ptr(),
-        );
+    if (flags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0 {
+        // SAFETY: The registered cvar is installed; both calls take static strings.
+        unsafe {
+            Cvar_SetROM(c"registered".as_ptr(), c"1".as_ptr());
+            CON_Printf(info, c"Game: Hexen II (registered)\n".as_ptr());
+        }
+    } else if (flags & GAME_OEM) != 0 {
+        // SAFETY: The OEM cvar is installed; both calls take static strings.
+        unsafe {
+            Cvar_SetROM(c"oem".as_ptr(), c"1".as_ptr());
+            CON_Printf(info, c"Game: Hexen II (OEM, Continent of Blackmarsh)\n".as_ptr());
+        }
+    } else if (flags & (GAME_DEMO | GAME_OLD_DEMO)) != 0 {
+        // SAFETY: Static diagnostic takes no arguments.
+        unsafe { CON_Printf(info, c"Game: Hexen II (demo)\n".as_ptr()) };
+    // SAFETY: The command line and data1 mount are established.
+    } else if unsafe { fs_test_data_opt_in() } {
+        // SAFETY: The format takes no arguments.
+        unsafe {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"*** TEST DATA MODE: synthetic content, not Hexen II (-testdata) ***\n".as_ptr(),
+            );
+        }
     } else {
         // No proper Raven data.  The Windows and Unix forms differ only in how
         // they name the fetch helper; the browser form names the launcher's
         // import controls and demo button instead, matching the C's
         // __EMSCRIPTEN__ arm, and the text is the C's verbatim
         // (uhexen2-49ep, uhexen2-bmj9).
-        #[cfg(target_os = "emscripten")]
-        Sys_Error(
-            c"Unable to find a proper Hexen II installation.\n\nWanted a \"data1\" directory containing pak0.pak, but no\ngame data has been imported into the launcher yet.\n\nIf you own Hexen II (Steam, GOG or the CD), import that\ninstallation's data1 directory with the launcher's import\ncontrols -- loose files or a .zip both work.\n\nIf you don't, the free three-level 1997 demo works. Press\n\"Get the free demo (13 MB)\" in the launcher: it downloads\nRaven's November 1997 demo, verifies it against known hashes,\nand installs it for you."
-                .as_ptr(),
-        );
-        #[cfg(all(not(target_os = "emscripten"), windows))]
-        Sys_Error(
-            c"Unable to find a proper Hexen II installation.\n\nWanted a \"data1\" directory containing pak0.pak, under:\n    %s\n\nIf you own Hexen II (Steam, GOG or the CD), copy that\ninstallation's data1 directory to the path above.\n\nFor the free 1997 demo, extract its data1 folder beside\nhexenwail.exe in a separate installation. See BUILD_INFO.txt."
-                .as_ptr(),
-            FS_BASEDIR,
-        );
-        #[cfg(all(not(target_os = "emscripten"), not(windows)))]
-        Sys_Error(
-            c"Unable to find a proper Hexen II installation.\n\nWanted a \"data1\" directory containing pak0.pak, under:\n    %s\n\nIf you own Hexen II (Steam, GOG or the CD), copy that\ninstallation's data1 directory to the path above.\n\nIf you don't, the free three-level 1997 demo works. A\nhelper that downloads and verifies it ships next to this\nexecutable:\n    ./get_demo.sh\n\nIn a source checkout it is scripts/get_demo.sh instead, or\nrun: nix run .#get-demo -- \"%s\""
-                .as_ptr(),
-            FS_BASEDIR,
-            FS_BASEDIR,
-        );
+        // SAFETY: Each target supplies exactly the live basedir strings its format requests.
+        unsafe {
+            #[cfg(target_os = "emscripten")]
+            Sys_Error(
+                c"Unable to find a proper Hexen II installation.\n\nWanted a \"data1\" directory containing pak0.pak, but no\ngame data has been imported into the launcher yet.\n\nIf you own Hexen II (Steam, GOG or the CD), import that\ninstallation's data1 directory with the launcher's import\ncontrols -- loose files or a .zip both work.\n\nIf you don't, the free three-level 1997 demo works. Press\n\"Get the free demo (13 MB)\" in the launcher: it downloads\nRaven's November 1997 demo, verifies it against known hashes,\nand installs it for you."
+                    .as_ptr(),
+            );
+            #[cfg(all(not(target_os = "emscripten"), windows))]
+            Sys_Error(
+                c"Unable to find a proper Hexen II installation.\n\nWanted a \"data1\" directory containing pak0.pak, under:\n    %s\n\nIf you own Hexen II (Steam, GOG or the CD), copy that\ninstallation's data1 directory to the path above.\n\nFor the free 1997 demo, extract its data1 folder beside\nhexenwail.exe in a separate installation. See BUILD_INFO.txt."
+                    .as_ptr(),
+                FS_BASEDIR,
+            );
+            #[cfg(all(not(target_os = "emscripten"), not(windows)))]
+            Sys_Error(
+                c"Unable to find a proper Hexen II installation.\n\nWanted a \"data1\" directory containing pak0.pak, under:\n    %s\n\nIf you own Hexen II (Steam, GOG or the CD), copy that\ninstallation's data1 directory to the path above.\n\nIf you don't, the free three-level 1997 demo works. A\nhelper that downloads and verifies it ships next to this\nexecutable:\n    ./get_demo.sh\n\nIn a source checkout it is scripts/get_demo.sh instead, or\nrun: nix run .#get-demo -- \"%s\""
+                    .as_ptr(),
+                FS_BASEDIR,
+                FS_BASEDIR,
+            );
+        }
     }
 
-    if (gameflags & (GAME_OLD_DEMO | GAME_REGISTERED_OLD | GAME_OLD_OEM)) != 0 {
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"Using old/unsupported, pre-1.11 version pak files.\n".as_ptr(),
-        );
-    }
-    if (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0 {
-        if CheckRegistered() != 0 {
-            Sys_Error(c"Unable to verify retail version data.".as_ptr());
+    // SAFETY: Read mount state afresh after the cvar and console callbacks.
+    if (unsafe { gameflags } & (GAME_OLD_DEMO | GAME_REGISTERED_OLD | GAME_OLD_OEM)) != 0 {
+        // SAFETY: Static diagnostic takes no arguments.
+        unsafe {
+            CON_Printf(
+                PRINT_TERMONLY,
+                c"Using old/unsupported, pre-1.11 version pak files.\n".as_ptr(),
+            );
         }
     }
-    let maps = COM_CheckParm(c"-quakemaps".as_ptr());
-    if COM_CheckParm(c"-quakecross".as_ptr()) != 0 {
-        if maps == 0 {
-            Sys_Error(c"-quakecross requires -quakemaps <pak>".as_ptr());
-        }
-        if COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
-            Sys_Error(c"Choose either -quakecross or -quakeprogs".as_ptr());
-        }
+    // SAFETY: The base list is live and registration reads it on the engine thread.
+    if unsafe { (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0 && CheckRegistered() != 0 } {
+        // SAFETY: Static diagnostic takes no arguments.
+        unsafe { Sys_Error(c"Unable to verify retail version data.".as_ptr()) };
     }
-    if maps == 0 && COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
-        Sys_Error(c"-quakeprogs requires -quakemaps <pak>".as_ptr());
-    }
-    // Mode 2 (#1174): the Quake player on Hexen II maps.
-    if COM_CheckParm(c"-quakeplayer".as_ptr()) != 0 {
-        if maps == 0 {
-            Sys_Error(c"-quakeplayer requires -quakemaps <pak>".as_ptr());
-        }
-        if COM_CheckParm(c"-quakecross".as_ptr()) != 0
-            || COM_CheckParm(c"-quakeprogs".as_ptr()) != 0
-        {
-            Sys_Error(c"Choose one of -quakeplayer, -quakecross or -quakeprogs".as_ptr());
-        }
-    }
+    let maps = parm(c"-quakemaps");
+    let mode = startup::quake_mode(
+        maps, has(c"-quakecross"), has(c"-quakeprogs"), has(c"-quakeplayer"),
+    ).unwrap_or_else(|message| {
+        // SAFETY: The mode refusals are static formats without substitutions.
+        unsafe { Sys_Error(message.as_ptr()) }
+    });
     if maps != 0 && !crate::HWSV {
-        if maps >= (*host_parms).argc - 1 {
-            Sys_Error(c"-quakemaps requires a Quake PAK path".as_ptr());
-        }
-        let path = *(*host_parms).argv.add((maps + 1) as usize);
-        let mode = if COM_CheckParm(c"-quakecross".as_ptr()) != 0 {
-            FS_QUAKE_CROSS
-        } else if COM_CheckParm(c"-quakeplayer".as_ptr()) != 0 {
-            FS_QUAKE_PLAYER
-        } else if COM_CheckParm(c"-quakeprogs".as_ptr()) != 0 {
-            FS_QUAKE_PROGS
-        } else {
-            FS_QUAKE_MAPS
+        // SAFETY: maps indexes the live host argument table.
+        let Some(path) = (unsafe { fs_startup_arg(maps) }) else {
+            // SAFETY: Static diagnostic takes no arguments.
+            unsafe { Sys_Error(c"-quakemaps requires a Quake PAK path".as_ptr()) };
         };
-        let set = fs_quake_load_paks(path, mode);
+        // SAFETY: The path is a persistent argv string, and the base list is ready.
+        let set = unsafe { fs_quake_load_paks(path, mode) };
         if set.count == 0 {
-            Sys_Error(c"No usable Quake maps in %s".as_ptr(), path);
+            // SAFETY: The path argument is a live argv string.
+            unsafe { Sys_Error(c"No usable Quake maps in %s".as_ptr(), path) };
         }
         // The menu's refusal, for the command line's mode (#1191).
-        if fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(set.pak[0], name))
+        // SAFETY: The nonempty set still owns the loaded pak0.
+        if fs_quake_pak0_verdict(mode, |name| unsafe { fs_quake_pack_has(set.pak[0], name) })
             == FS_QUAKE_PROBE_RERELEASE
         {
-            Sys_Error(
-                c"%s is the 2021 rerelease's, which this mode does not run (#1191)"
-                    .as_ptr(),
-                path,
-            );
+            // SAFETY: The path argument is a live argv string.
+            unsafe {
+                Sys_Error(
+                    c"%s is the 2021 rerelease's, which this mode does not run (#1191)"
+                        .as_ptr(),
+                    path,
+                );
+            }
         }
         // Remembered so a game switch out of a menu-picked Quake mode puts
         // the command line's archive and mode back (fs_quake_follow_game).
-        FS_QUAKE_STARTUP_PAK = path;
-        FS_QUAKE_STARTUP_MODE = mode;
-        fs_quake_install(&set, mode, path);
+        // SAFETY: The persistent startup selection transfers all fresh packs to the base list.
+        unsafe {
+            FS_QUAKE_STARTUP_PAK = path;
+            FS_QUAKE_STARTUP_MODE = mode;
+            fs_quake_install(&set, mode, path);
+        }
     }
 
     // Only hwsv permits modified content on demo data.
+    // SAFETY: Re-read flags after the Quake mount, which may mark the game modified.
+    let flags = unsafe { gameflags };
     if !crate::HWSV
-        && (gameflags & GAME_MODIFIED) != 0
-        && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0
+        && (flags & GAME_MODIFIED) != 0
+        && (flags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0
     {
-        Sys_Error(
-            c"You must have the full version of Hexen II to play modified games".as_ptr(),
-        );
+        // SAFETY: Static diagnostic takes no arguments.
+        unsafe {
+            Sys_Error(
+                c"You must have the full version of Hexen II to play modified games".as_ptr(),
+            );
+        }
     }
 
     // Mark the end of step 1.  Everything at or below this point is the base
     // game and nothing else; Host_Game_f unwinds here to return to data1.
     // uhexen2-5vb6.
-    FS_BASE_NOMP_SEARCHPATHS = FS_SEARCHPATHS;
+    // SAFETY: All mounts through the current head survive mission pack rollback.
+    unsafe { FS_BASE_NOMP_SEARCHPATHS = FS_SEARCHPATHS };
 
     // step 2: portals directory (mission pack)
-    if crate::HWSV {
-        // hwsv: portals only for a registered install, and -noportals wins
-        if COM_CheckParm(c"-noportals".as_ptr()) == 0
-            && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0
-        {
-            check_portals = 1;
-        }
-    } else {
-        if COM_CheckParm(c"-noportals".as_ptr()) != 0 {
-            check_portals = 0;
-        } else {
-            check_portals = if COM_CheckParm(c"-portals".as_ptr()) != 0
-                || COM_CheckParm(c"-missionpack".as_ptr()) != 0
-                || COM_CheckParm(c"-h2mp".as_ptr()) != 0
-            {
-                1
-            } else {
-                0
-            };
-            let mut i = COM_CheckParm(c"-game".as_ptr());
-            if i != 0 && i < (*host_parms).argc - 1 {
-                check_portals = 1;
-            }
-            i = COM_CheckParm(c"-mod".as_ptr());
-            if i != 0 && i < (*host_parms).argc - 1 {
-                check_portals = 1;
-            }
-        }
-        if check_portals != 0 && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0 {
-            Sys_Error(
-                c"Portal of Praevus requires registered version of Hexen II".as_ptr(),
-            );
-        }
-    }
-    // The old-protocol refusal is a non-H2W guard in the C, and the shim
-    // answers it: hwsv has no sv_protocol to ask about.
-    if check_portals != 0 && old_protocol_requested() {
-        Sys_Error(c"Old protocol request not compatible with the Mission Pack".as_ptr());
+    let check_portals = startup::portals(flags, has, |flag| {
+        // SAFETY: Each option index comes from the live argument table.
+        unsafe { fs_startup_arg(parm(flag)) }.is_some()
+    }).unwrap_or_else(|message| {
+        // SAFETY: The mission pack refusal has no format arguments.
+        unsafe { Sys_Error(message.as_ptr()) }
+    });
+    // SAFETY: The protocol is initialized on Hexen II; hwsv short-circuits the read.
+    if check_portals && unsafe { old_protocol_requested() } {
+        // SAFETY: Static diagnostic takes no arguments.
+        unsafe { Sys_Error(c"Old protocol request not compatible with the Mission Pack".as_ptr()) };
     }
 
-    if check_portals != 0 {
-        let mark = FS_SEARCHPATHS;
-        fs_add_game_directory(c"portals".as_ptr(), 1);
-        if (gameflags & GAME_PORTALS) == 0 {
+    if check_portals {
+        // SAFETY: Startup owns the list. The mark stays live beneath the new nodes.
+        let mark = unsafe { FS_SEARCHPATHS };
+        // SAFETY: The reserved name is static and the base is already installed.
+        unsafe { fs_add_game_directory(c"portals".as_ptr(), 1) };
+        // SAFETY: The engine thread owns flags updated by the mount.
+        if (unsafe { gameflags } & GAME_PORTALS) == 0 {
             // back out searchpaths from invalid mission pack installations,
             // because the portals directory is reserved for the mission pack
-            CON_Printf(
-                info,
-                c"WARNING: Missing or invalid mission pack installation. Using data1.\n".as_ptr(),
-            );
+            // SAFETY: The literal diagnostic takes no arguments.
+            unsafe {
+                CON_Printf(
+                    info,
+                    c"WARNING: Missing or invalid mission pack installation. Using data1.\n".as_ptr(),
+                );
+            }
 
-            fs_unwind_searchpaths(mark, 1);
+            // SAFETY: The mark is still reachable and the failed mount has no other users.
+            unsafe { fs_unwind_searchpaths(mark, 1) };
             // back to data1 -- all three, the way Host_Game_f's own
             // reset-to-data1 does it, since leaving fs_gamedir_nopath on
             // "portals" while the path holds only data1 makes the engine
             // misreport which game it is running (uhexen2-1bmj).
-            qerr_strlcpy(
-                c"FS_Init".as_ptr(),
-                3471,
-                (&raw mut fs_gamedir_nopath).cast::<c_char>(),
-                c"data1".as_ptr(),
-                MAX_QPATH,
-            );
-            FS_MakePath_BUF(
-                MAKEPATH_BASEDIR,
-                core::ptr::null_mut(),
-                (&raw mut FS_GAMEDIR).cast::<c_char>(),
-                MAX_OSPATH,
-                c"data1".as_ptr(),
-            );
-            FS_MakePath_BUF(
-                MAKEPATH_USERBASE,
-                core::ptr::null_mut(),
-                (&raw mut FS_USERDIR).cast::<c_char>(),
-                MAX_OSPATH,
-                c"data1".as_ptr(),
-            );
+            // SAFETY: Restore all three owned buffers at their declared capacities from static data1.
+            unsafe {
+                qerr_strlcpy(
+                    c"FS_Init".as_ptr(),
+                    3471,
+                    (&raw mut fs_gamedir_nopath).cast::<c_char>(),
+                    c"data1".as_ptr(),
+                    MAX_QPATH,
+                );
+                FS_MakePath_BUF(
+                    MAKEPATH_BASEDIR,
+                    core::ptr::null_mut(),
+                    (&raw mut FS_GAMEDIR).cast::<c_char>(),
+                    MAX_OSPATH,
+                    c"data1".as_ptr(),
+                );
+                FS_MakePath_BUF(
+                    MAKEPATH_USERBASE,
+                    core::ptr::null_mut(),
+                    (&raw mut FS_USERDIR).cast::<c_char>(),
+                    MAX_OSPATH,
+                    c"data1".as_ptr(),
+                );
+            }
         }
         // nothing to do on success: the portals entry stays where
         // FS_AddGameDirectory put it, below fs_base_searchpaths.
@@ -5917,57 +7219,75 @@ pub unsafe extern "C" fn FS_Init() {
 
     // step 3: hw directory (hexenworld)
     if crate::HWSV {
-        fs_add_game_directory(c"hw".as_ptr(), 1);
-        if (gameflags & GAME_HEXENWORLD) == 0 {
-            Sys_Error(c"You must have the HexenWorld data installed".as_ptr());
+        // SAFETY: Startup owns the initialized list and the reserved name is static.
+        unsafe { fs_add_game_directory(c"hw".as_ptr(), 1) };
+        // SAFETY: Only the engine thread accesses mount flags.
+        unsafe {
+            if (gameflags & GAME_HEXENWORLD) == 0 {
+                Sys_Error(c"You must have the HexenWorld data installed".as_ptr());
+            }
         }
         // hw is added ABOVE portals, so one pointer cannot mark a base that
         // keeps hw and drops the mission pack; HexenWorld never rolls back to
         // data1 at runtime, so the two marks collapse.
-        FS_BASE_NOMP_SEARCHPATHS = FS_SEARCHPATHS;
+        // SAFETY: No further HexenWorld rollback discards this permanent mount.
+        unsafe { FS_BASE_NOMP_SEARCHPATHS = FS_SEARCHPATHS };
     }
 
     // this is the end of our base searchpath: any gamedirs set later, from
     // -game, exec'd configs or the server, are freed up to here.
-    FS_BASE_SEARCHPATHS = FS_SEARCHPATHS;
+    // SAFETY: Startup owns the list and this head is the final base mark.
+    unsafe { FS_BASE_SEARCHPATHS = FS_SEARCHPATHS };
 
-    let mut i = COM_CheckParm(c"-game".as_ptr());
+    let mut i = parm(c"-game");
     if i == 0 {
-        i = COM_CheckParm(c"-mod".as_ptr());
+        i = parm(c"-mod");
     }
     // -quakeplayer plays in the mode's own gamedir, as the menu row's `game
     // quake-player` does, so New Game asks Quake's skill and saves stay apart
     // (#1174).  The other switches stay in data1: tools/crossover_trace
     // stages its maps and progs there.  -game/-mod still win, and the menu's
     // registered-only gate applies here too.
-    if i == 0
-        && !crate::HWSV
-        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER
-        && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0
-    {
-        FS_Gamedir(fs_quake_game_for_mode(FS_QUAKE_PLAYER).as_ptr());
+    // SAFETY: Startup owns the mount state and supplies the mode table's static name.
+    unsafe {
+        if i == 0
+            && !crate::HWSV
+            && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER
+            && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0
+        {
+            FS_Gamedir(fs_quake_game_for_mode(FS_QUAKE_PLAYER).as_ptr());
+        }
     }
     if i != 0 {
         // only registered versions can do -game/-mod
-        if (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0 {
-            Sys_Error(
-                c"You must have the full version of Hexen II to play modified games".as_ptr(),
-            );
+        // SAFETY: Read the current flags after all mounts.
+        if (unsafe { gameflags } & (GAME_REGISTERED | GAME_REGISTERED_OLD)) == 0 {
+            // SAFETY: Static diagnostic takes no arguments.
+            unsafe {
+                Sys_Error(
+                    c"You must have the full version of Hexen II to play modified games".as_ptr(),
+                );
+            }
         }
         // add basedir/gamedir as an override game.  Portals sits below it
         // already (step 2 put it there), and it is deliberately not re-added
         // when step 2 rolled it back: that rollback means the mission pack
         // failed validation, and putting the directory back would serve a
         // broken install's files to the mod anyway (uhexen2-6h8x/ofgb).
-        if i < (*host_parms).argc - 1 {
-            fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));
+        // SAFETY: The selected index comes from the live host argument table.
+        if let Some(dir) = unsafe { fs_startup_arg(i) } {
+            // SAFETY: The override is a persistent argv string above the saved base mark.
+            unsafe { fs_startup_game(dir) };
         }
     }
-    if !crate::zone::dedicated() {
-        fs_report_packs();
+    // SAFETY: The host has initialized its dedicated-mode state.
+    if !unsafe { crate::zone::dedicated() } {
+        // SAFETY: All startup mounts and rollbacks are complete.
+        unsafe { fs_report_packs() };
     }
     if !crate::CLIENT {
-        FS_PrintStartupNotice();
+        // SAFETY: The server console is ready by filesystem startup.
+        unsafe { FS_PrintStartupNotice() };
     }
 }
 
@@ -5979,59 +7299,87 @@ static mut FS_STARTUP_NOTICE: [c_char; 512] = [0; 512];
 /// to (#1238): Quake's data is refused, and a game the client cannot draw
 /// leaves the base game as FS_Init built it, rather than a Sys_Error in
 /// Draw_Init (#1242).
+///
+/// # Safety
+/// The engine thread must own the initialized filesystem and its live base mark. `dir` is a
+/// persistent argv C string independent of the directory and notice buffers. Callbacks must not
+/// change the search list during rollback.
 unsafe fn fs_startup_game(dir: *const c_char) {
     let notice = (&raw mut FS_STARTUP_NOTICE).cast::<c_char>();
-    if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0
-        || FS_IsQuakeData((*host_parms).userdir, dir) != 0
-    {
-        q_snprintf(
-            notice,
-            512,
-            c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
-            dir,
-            quake_data_hint(),
-        );
-        return;
+    // SAFETY: Both host roots and dir are readable; the static notice spans 512 characters.
+    unsafe {
+        if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0
+            || FS_IsQuakeData((*host_parms).userdir, dir) != 0
+        {
+            q_snprintf(
+                notice,
+                512,
+                c"\"%s\" holds Quake's data, not a Hexen II mod: %s\n".as_ptr(),
+                dir,
+                quake_data_hint(),
+            );
+            return;
+        }
     }
 
     let mut nopath = [0 as c_char; MAX_QPATH];
     let mut gamedir = [0 as c_char; MAX_OSPATH];
     let mut userdir = [0 as c_char; MAX_OSPATH];
-    q_strlcpy(nopath.as_mut_ptr(), (&raw const fs_gamedir_nopath).cast::<c_char>(), MAX_QPATH);
-    q_strlcpy(gamedir.as_mut_ptr(), (&raw const FS_GAMEDIR).cast::<c_char>(), MAX_OSPATH);
-    q_strlcpy(userdir.as_mut_ptr(), (&raw const FS_USERDIR).cast::<c_char>(), MAX_OSPATH);
+    // SAFETY: The engine directory strings and corresponding local buffers have matching sizes.
+    unsafe {
+        q_strlcpy(nopath.as_mut_ptr(), (&raw const fs_gamedir_nopath).cast::<c_char>(), MAX_QPATH);
+        q_strlcpy(gamedir.as_mut_ptr(), (&raw const FS_GAMEDIR).cast::<c_char>(), MAX_OSPATH);
+        q_strlcpy(userdir.as_mut_ptr(), (&raw const FS_USERDIR).cast::<c_char>(), MAX_OSPATH);
+    }
 
-    FS_Gamedir(dir);
-    if q_strcasecmp((&raw const fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr()) == 0 {
+    // SAFETY: The base is mounted and dir stays valid across any callbacks.
+    unsafe { FS_Gamedir(dir) };
+    // SAFETY: Compare only the freshly read name and the terminated local snapshot.
+    if unsafe { q_strcasecmp((&raw const fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr()) } == 0 {
         return; // nothing was mounted: the base game, or a reserved name
     }
-    let why = game_unusable();
+    // SAFETY: Check assets against the newly mounted game on the engine thread.
+    let why = unsafe { game_unusable() };
     if why.is_null() {
         return;
     }
-    q_snprintf(
-        notice,
-        512,
-        c"Can't start in \"%s\": %s.  Staying in %s.\n".as_ptr(),
-        dir,
-        why,
-        nopath.as_ptr(),
-    );
-    fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);
-    q_strlcpy((&raw mut fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr(), MAX_QPATH);
-    q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), gamedir.as_ptr(), MAX_OSPATH);
-    q_strlcpy((&raw mut FS_USERDIR).cast::<c_char>(), userdir.as_ptr(), MAX_OSPATH);
+    // SAFETY: The reason and both directory strings are valid while formatting into the notice.
+    unsafe {
+        q_snprintf(
+            notice,
+            512,
+            c"Can't start in \"%s\": %s.  Staying in %s.\n".as_ptr(),
+            dir,
+            why,
+            nopath.as_ptr(),
+        );
+    }
+    // SAFETY: The base mark stays reachable; the snapshots are disjoint and match buffer capacities.
+    unsafe {
+        fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);
+        q_strlcpy((&raw mut fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr(), MAX_QPATH);
+        q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), gamedir.as_ptr(), MAX_OSPATH);
+        q_strlcpy((&raw mut FS_USERDIR).cast::<c_char>(), userdir.as_ptr(), MAX_OSPATH);
+    }
 }
 
 /// `FS_PrintStartupNotice` -- print, once, what FS_Init refused at launch.
 /// The servers print it from FS_Init; the client calls this after Con_Init,
 /// so the player sees it in the console too (#1242).
+///
+/// # Safety
+/// Call on the engine thread with a live console. Do not reenter notice printing or overwrite
+/// the notice from the print callback.
 #[no_mangle]
 pub unsafe extern "C" fn FS_PrintStartupNotice() {
     let notice = (&raw mut FS_STARTUP_NOTICE).cast::<c_char>();
-    if *notice != 0 {
-        CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), notice);
-        *notice = 0;
+    // SAFETY: The fixed engine notice buffer is initialized and serialized.
+    if unsafe { *notice } != 0 {
+        // SAFETY: The formatted notice is terminated; clear it only after the callback returns.
+        unsafe {
+            CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), notice);
+            *notice = 0;
+        }
     }
 }
 
@@ -6041,431 +7389,161 @@ pub unsafe extern "C" fn FS_PrintStartupNotice() {
 
 /// `FS_FOpen` -- `Sys_fopen`: on Windows the path is UTF-8 and the CRT wants
 /// UTF-16, which the `fopen` extern above resolves to (quakefs.c:38).
+///
+/// # Safety
+/// Both strings must be readable through their NUL and `mode` a valid fopen mode.
 unsafe fn fs_fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile {
-    fopen(path, mode)
+    // SAFETY: the caller supplies the two CRT strings.
+    unsafe { fopen(path, mode) }
 }
 
 /// `FS_CompareZipNames` -- the `qsort` comparator the pk3 scan sorts names
 /// with.  Reproduced here with the hashinlines because it belongs to the
 /// loader half of the file.
-#[allow(dead_code)] // used once the directory scan lands
+///
+/// # Safety
+/// Both qsort elements must start with a NUL-terminated archive name.
 unsafe extern "C" fn fs_compare_zip_names(a: *const c_void, b: *const c_void) -> c_int {
-    q_strcasecmp(a.cast::<c_char>(), b.cast::<c_char>())
+    // SAFETY: each element is a character array, not a pointer to one.
+    unsafe { q_strcasecmp(a.cast(), b.cast()) }
 }
 
 /// The `sys_printf!` sites, written out: `CON_Printf` with `_PRINT_TERMONLY`.
+///
+/// # Safety
+/// `fmt` must take one `%s`; both strings must remain readable through the call.
 #[inline]
 unsafe fn sys_print1(fmt: *const c_char, a1: *const c_char) {
-    CON_Printf(PRINT_TERMONLY, fmt, a1);
+    // SAFETY: the caller guarantees the format and string lifetime.
+    unsafe { CON_Printf(PRINT_TERMONLY, fmt, a1) };
 }
 
-#[inline]
-unsafe fn sys_print2i(fmt: *const c_char, a1: *const c_char, a2: c_int) {
-    CON_Printf(PRINT_TERMONLY, fmt, a1, a2);
-}
+/// Archive formats and mount policy. No engine storage or file handles here.
+mod archive_core {
+    #![forbid(unsafe_code)]
 
-#[inline]
-unsafe fn sys_print2u(fmt: *const c_char, a1: *const c_char, a2: c_uint) {
-    CON_Printf(PRINT_TERMONLY, fmt, a1, a2);
-}
+    use super::*;
 
-#[inline]
-unsafe fn sys_print2s(fmt: *const c_char, a1: *const c_char, a2: *const c_char) {
-    CON_Printf(PRINT_TERMONLY, fmt, a1, a2);
-}
-
-#[inline]
-unsafe fn sys_print3(fmt: *const c_char, a1: *const c_char, a2: *const c_char, a3: c_int) {
-    CON_Printf(PRINT_TERMONLY, fmt, a1, a2, a3);
-}
-
-#[inline]
-unsafe fn sys_print_pakfiles(fmt: *const c_char, a1: *const c_char, a2: c_int, a3: c_int) {
-    CON_Printf(PRINT_TERMONLY, fmt, a1, a2, a3);
-}
-
-#[inline]
-unsafe fn sys_print_zipfiles(fmt: *const c_char, a1: *const c_char, a2: c_uint, a3: c_int) {
-    CON_Printf(PRINT_TERMONLY, fmt, a1, a2, a3);
-}
-
-/// `check_known_paks` -- fingerprint the container: a CRC over the pak
-/// directory plus its file count, and the gamedir it was shipped in.
-unsafe fn check_known_paks(dir: *const c_char, paknum: c_int, numfiles: c_int, crc: u16) -> c_uint {
-    if paknum >= MAX_PAKDATA as c_int {
-        return GAME_MODIFIED;
-    }
-
-    let i = paknum as usize;
-    if strcmp(dir, PAKDATA[i].dirname.as_ptr()) != 0 {
-        return GAME_MODIFIED; // Raven didn't ship like that
-    }
-
-    if numfiles != PAKDATA[i].numfiles {
+    pub(super) fn check_known_paks(dir: &CStr, paknum: c_int, numfiles: c_int, crc: u16) -> c_uint {
+        let Some(pak) = PAKDATA.get(paknum as usize) else {
+            return GAME_MODIFIED;
+        };
+        if dir != pak.dirname {
+            return GAME_MODIFIED;
+        }
+        if numfiles != pak.numfiles {
+            let matches = |data: &PakDataC| numfiles == data.numfiles && crc == data.crc as u16;
+            return match paknum {
+                0 if numfiles == DEMO_PAKDATA[0].numfiles && crc == DEMO_PAKDATA[0].crc as u16 => GAME_DEMO,
+                0 if matches(&OEM0_PAKDATA[0]) => GAME_OEM0,
+                0 if matches(&OLD_PAKDATA[2]) => GAME_OLD_DEMO,
+                0 if matches(&OLD_PAKDATA[0]) => GAME_OLD_CDROM0,
+                0 if matches(&OLD_PAKDATA[3]) => GAME_OLD_OEM0,
+                1 if matches(&OLD_PAKDATA[1]) => GAME_OLD_CDROM1,
+                2 if matches(&OLD_PAKDATA[4]) => GAME_OLD_OEM2,
+                4 if matches(&OLD_PAKDATA[5]) => GAME_HEXENWORLD,
+                _ => GAME_MODIFIED,
+            };
+        }
+        if crc != pak.crc as u16 {
+            return GAME_MODIFIED;
+        }
         match paknum {
-            0 => {
-                if numfiles == DEMO_PAKDATA[0].numfiles && crc == DEMO_PAKDATA[0].crc as u16 {
-                    return GAME_DEMO;
-                }
-                if numfiles == OEM0_PAKDATA[0].numfiles && crc == OEM0_PAKDATA[0].crc as u16 {
-                    return GAME_OEM0;
-                }
-                if numfiles == OLD_PAKDATA[2].numfiles && crc == OLD_PAKDATA[2].crc as u16 {
-                    return GAME_OLD_DEMO;
-                }
-                if numfiles == OLD_PAKDATA[0].numfiles && crc == OLD_PAKDATA[0].crc as u16 {
-                    return GAME_OLD_CDROM0;
-                }
-                if numfiles == OLD_PAKDATA[3].numfiles && crc == OLD_PAKDATA[3].crc as u16 {
-                    return GAME_OLD_OEM0;
-                }
-                return GAME_MODIFIED;
-            }
-            1 => {
-                if numfiles == OLD_PAKDATA[1].numfiles && crc == OLD_PAKDATA[1].crc as u16 {
-                    return GAME_OLD_CDROM1;
-                }
-                return GAME_MODIFIED;
-            }
-            2 => {
-                if numfiles == OLD_PAKDATA[4].numfiles && crc == OLD_PAKDATA[4].crc as u16 {
-                    return GAME_OLD_OEM2;
-                }
-                return GAME_MODIFIED;
-            }
-            4 => {
-                if numfiles == OLD_PAKDATA[5].numfiles && crc == OLD_PAKDATA[5].crc as u16 {
-                    return GAME_HEXENWORLD;
-                }
-                return GAME_MODIFIED;
-            }
-            _ => return GAME_MODIFIED,
+            0 => GAME_REGISTERED0,
+            1 => GAME_REGISTERED1,
+            2 => GAME_OEM2,
+            3 => GAME_PORTALS,
+            4 => GAME_HEXENWORLD,
+            _ => GAME_MODIFIED,
         }
     }
 
-    if crc != PAKDATA[i].crc as u16 {
-        return GAME_MODIFIED;
-    }
-
-    match paknum {
-        0 => GAME_REGISTERED0,
-        1 => GAME_REGISTERED1,
-        2 => GAME_OEM2,
-        3 => GAME_PORTALS,
-        4 => GAME_HEXENWORLD,
-        _ => GAME_MODIFIED,
-    }
-}
-
-/// `zip_has_marks` -- does this one archive hold every listed member, each at
-/// its exact size?
-unsafe fn zip_has_marks(
-    zip: *mut ZipPackC,
-    marks: &[ContentMarkC],
-) -> c_int {
-    for mark in marks {
-        let mut found = 0;
-        let key = hash_generate_key_string(&mut (*zip).hash, mark.name.as_ptr(), 0);
-        let mut j = hash_first(&mut (*zip).hash, key);
-        while j != -1 {
-            let file = (*zip).files.add(j as usize);
-            if q_strcasecmp((*file).name.as_ptr(), mark.name.as_ptr()) != 0 {
-                j = hash_next(&mut (*zip).hash, j);
+    pub(super) fn check_known_zip(
+        dir: &CStr,
+        numfiles: c_int,
+        mut lookup: impl FnMut(&CStr) -> Option<c_int>,
+    ) -> (c_uint, bool) {
+        let mut flags = 0;
+        let mut taken = 0;
+        let mut whole = false;
+        'content: for cd in CONTENTDATA.iter() {
+            if dir != cd.dirname {
                 continue;
             }
-            // Right name, wrong size is a NO rather than a keep-looking.
-            if (*file).filelen != mark.filelen {
-                return 0;
+            for mark in cd.marks {
+                let Some(filelen) = lookup(mark.name) else {
+                    continue 'content;
+                };
+                // Only the first matching name counts, even if its size is wrong.
+                if filelen != mark.filelen {
+                    continue 'content;
+                }
             }
-            found = 1;
-            break;
-        }
-        if found == 0 {
-            return 0;
-        }
-    }
-
-    1
-}
-
-/// `check_known_zip` -- the container-agnostic half of `check_known_paks`:
-/// ask what is inside instead of fingerprinting the archive format.
-unsafe fn check_known_zip(dir: *const c_char, zip: *mut ZipPackC, whole: &mut bool) -> c_uint {
-    let mut flags: c_uint = 0;
-    let mut taken: c_uint = 0;
-
-    *whole = false;
-
-    for cd in CONTENTDATA.iter() {
-        if strcmp(dir, cd.dirname.as_ptr()) != 0 {
-            continue; // Raven didn't ship it there
-        }
-        if zip_has_marks(zip, cd.marks) != 0 {
             flags |= cd.gameflag;
             taken |= cd.supersedes;
-            if (*zip).numfiles == cd.numfiles {
-                *whole = true;
+            if numfiles == cd.numfiles {
+                whole = true;
             }
         }
+        (flags & !taken, whole)
     }
 
-    flags & !taken
-}
-
-/// `FS_ZipRead` -- miniz's I/O callback, over the same FILE the rest of the
-/// file layer uses so that UTF-8 archive paths keep working on Windows.
-unsafe extern "C" fn fs_zip_read(
-    opaque: *mut c_void,
-    ofs: u64,
-    buf: *mut c_void,
-    n: usize,
-) -> usize {
-    let f = opaque as *mut LibcFile;
-
-    if fseek(f, ofs as c_long, SEEK_SET) != 0 {
-        return 0;
-    }
-    fread(buf, 1, n, f)
-}
-
-/// `FS_ZipDataOffset` -- resolve where a STORED entry's bytes start, from the
-/// local header rather than the central directory.
-unsafe fn fs_zip_data_offset(zip: *mut ZipPackC, mut localhdr: u64) -> c_int {
-    /// `ZIP_LOCALHDR_SIZE` from quakefs.c.
-    const ZIP_LOCALHDR_SIZE: usize = 30;
-    /// `ZIP_LOCALHDR_SIG` from quakefs.c.
-    const ZIP_LOCALHDR_SIG: c_uint = 0x0403_4b50;
-
-    let mut hdr = [0u8; ZIP_LOCALHDR_SIZE];
-
-    if fseek((*zip).handle, localhdr as c_long, SEEK_SET) != 0 {
-        return -1;
-    }
-    if fread(
-        hdr.as_mut_ptr().cast::<c_void>(),
-        1,
-        ZIP_LOCALHDR_SIZE,
-        (*zip).handle,
-    ) != ZIP_LOCALHDR_SIZE
-    {
-        return -1;
-    }
-
-    // little-endian on the wire regardless of host byte order
-    let sig = hdr[0] as c_uint
-        | (hdr[1] as c_uint) << 8
-        | (hdr[2] as c_uint) << 16
-        | (hdr[3] as c_uint) << 24;
-    if sig != ZIP_LOCALHDR_SIG {
-        return -1;
-    }
-
-    let namelen = hdr[26] as c_uint | (hdr[27] as c_uint) << 8;
-    let extralen = hdr[28] as c_uint | (hdr[29] as c_uint) << 8;
-
-    localhdr += ZIP_LOCALHDR_SIZE as u64 + namelen as u64 + extralen as u64;
-    if localhdr > 0x7fff_ffffu64 {
-        return -1; // past what fseek()/filepos can address; inflate instead
-    }
-
-    localhdr as c_int
-}
-
-unsafe fn fs_detail_flags() -> c_uint {
-    if crate::zone::dedicated() { PRINT_TERMONLY } else { 4 | 8 | PRINT_DEVEL }
-}
-
-/// Individual packs belong in developer output and the `path` command.
-unsafe fn fs_report_pack(mut path: *const c_char, files: c_int, zip: bool) {
-    let flags = fs_detail_flags();
-    if flags == PRINT_TERMONLY {
-        CON_Printf(
-            flags,
-            c"Added %s %s (%i files)\n".as_ptr(),
-            if zip { c"archive" } else { c"packfile" }.as_ptr(),
-            path,
-            files,
-        );
-        return;
-    }
-    if !FS_BASEDIR.is_null() && *FS_BASEDIR != 0 {
-        let len = strlen(FS_BASEDIR);
-        if strncmp(path, FS_BASEDIR, len) == 0 {
-            if is_dir_separator(*path.add(len)) {
-                path = path.add(len + 1);
-            } else if is_dir_separator(*FS_BASEDIR.add(len - 1)) {
-                path = path.add(len);
-            }
+    pub(super) fn report_offset(path: &CStr, base: &CStr) -> usize {
+        let base = base.to_bytes();
+        let Some(tail) = path.to_bytes().strip_prefix(base) else {
+            return 0;
+        };
+        if base.is_empty() {
+            return 0;
+        }
+        if tail.first().is_some_and(|&c| is_dir_separator(c as c_char)) {
+            base.len() + 1
+        } else if is_dir_separator(base[base.len() - 1] as c_char) {
+            base.len()
+        } else {
+            0
         }
     }
-    CON_Printf(
-        flags,
-        c"Pack: %s (%i file%s)\n".as_ptr(),
-        path,
-        files,
-        if files == 1 { c"" } else { c"s" }.as_ptr(),
-    );
-}
 
-/// `FS_LoadPackFile` -- load a pak's header and directory into a new
-/// `pack_t`.
-unsafe fn fs_load_pack_file(
-    packfile: *const c_char,
-    paknum: c_int,
-    base_fs: c_int,
-    quake: c_int,
-    preview: Option<&mut c_uint>,
-) -> *mut PackC {
-    // A Quake PAK mounted for one of the FS_QUAKE_* modes; FS_QUAKE_NONE is
-    // every ordinary pak.
-    let maps_only = quake != FS_QUAKE_NONE;
-    let mut header: PackHeaderC = core::mem::zeroed();
-    let mut info = [PackFileC {
-        name: [0; PAK_PATH_LENGTH],
-        filepos: 0,
-        filelen: 0,
-    }; MAX_FILES_IN_PACK as usize];
-
-    let packhandle = fs_fopen(packfile, c"rb".as_ptr());
-    if packhandle.is_null() {
-        return core::ptr::null_mut();
+    fn le_int(bytes: &[u8]) -> c_int {
+        c_int::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
     }
 
-    // The pak's size bounds its directory and every entry in it (r37 audit,
-    // bugs 13, 21, 22).  quakefs.c:FS_LoadPackFile, line for line.
-    if fseek(packhandle, 0, SEEK_END) != 0 {
-        sys_print1(c"WARNING: %s is not a packfile, ignored\n".as_ptr(), packfile);
-        fclose(packhandle);
-        return core::ptr::null_mut();
-    }
-    let paksize: c_long = ftell(packhandle);
-    if paksize <= 0 || fseek(packhandle, 0, SEEK_SET) != 0 {
-        sys_print1(c"WARNING: %s is not a packfile, ignored\n".as_ptr(), packfile);
-        fclose(packhandle);
-        return core::ptr::null_mut();
-    }
+    pub(super) const PACK_ENTRY_SIZE: usize = core::mem::size_of::<PackFileC>();
 
-    if fread(
-        (&mut header as *mut PackHeaderC).cast::<c_void>(),
-        1,
-        core::mem::size_of::<PackHeaderC>(),
-        packhandle,
-    ) != core::mem::size_of::<PackHeaderC>()
-        || header.id[0] != b'P' as c_char
-        || header.id[1] != b'A' as c_char
-        || header.id[2] != b'C' as c_char
-        || header.id[3] != b'K' as c_char
-    {
-        sys_print1(c"WARNING: %s is not a packfile, ignored\n".as_ptr(), packfile);
-        fclose(packhandle);
-        return core::ptr::null_mut();
-    }
-
-    header.dirofs = little_long(header.dirofs);
-    header.dirlen = little_long(header.dirlen);
-
-    // The directory is read into info[] below, so dirlen itself has to fit
-    // it, not just the entry count dirlen / sizeof(dpackfile_t) rounds down
-    // to: dirlen = 131135 claims 2048 entries and then writes 63 bytes past
-    // the array.  A ragged dirlen is not a whole number of entries either.
-    // And the directory has to lie inside the file.
-    let entsize = core::mem::size_of::<PackFileC>() as c_int;
-    if header.dirlen < 0
-        || header.dirofs < 0
-        || header.dirlen % entsize != 0
-        || header.dirlen > MAX_FILES_IN_PACK * entsize
-        // In i64, not c_long: c_long is 32 bits on Windows, where the sum of
-        // two in-range ints can wrap negative and pass.
-        || header.dirofs as i64 + header.dirlen as i64 > paksize as i64
-    {
-        sys_print_pakfiles(
-            c"WARNING: %s has a bad directory (dirlen: %i, dirofs: %i), ignored\n".as_ptr(),
-            packfile,
-            header.dirlen,
-            header.dirofs,
-        );
-        fclose(packhandle);
-        return core::ptr::null_mut();
-    }
-
-    let numpackfiles = header.dirlen / entsize;
-
-    if numpackfiles == 0 {
-        sys_print1(c"WARNING: %s has no files, ignored\n".as_ptr(), packfile);
-        fclose(packhandle);
-        return core::ptr::null_mut();
-    }
-
-    // malloc, NOT Z_Malloc: one full pak's directory is 7% of the client's
-    // 2 MB zone and a mod shipping a dozen would exhaust it (uhexen2-mm4l).
-    let newfiles = malloc(numpackfiles as usize * core::mem::size_of::<PakFilesC>()).cast::<PakFilesC>();
-    if newfiles.is_null() {
-        Sys_Error(
-            c"%s: out of memory for %i pak entries".as_ptr(),
-            c"FS_LoadPackFile".as_ptr(),
-            numpackfiles,
-        );
-    }
-
-    if fseek(packhandle, header.dirofs as c_long, SEEK_SET) != 0
-        || fread(
-            info.as_mut_ptr().cast::<c_void>(),
-            1,
-            header.dirlen as usize,
-            packhandle,
-        ) != header.dirlen as usize
-    {
-        sys_print1(
-            c"WARNING: %s: short read on directory, ignored\n".as_ptr(),
-            packfile,
-        );
-        free(newfiles.cast::<c_void>());
-        fclose(packhandle);
-        return core::ptr::null_mut();
-    }
-
-    // crc the directory
-    let mut crc: u16 = 0;
-    CRC_Init(&mut crc);
-    for i in 0..header.dirlen as usize {
-        CRC_ProcessByte(&mut crc, info.as_ptr().cast::<u8>().add(i).read());
-    }
-
-    let pack = Z_Malloc(core::mem::size_of::<PackC>() as c_int, Z_MAINZONE).cast::<PackC>();
-    // get the hash table size from the number of files in the pak
-    let mut i: c_int = 1;
-    while i < MAX_FILES_IN_PACK {
-        if i > numpackfiles {
-            break;
+    /// A ragged directory can fit the rounded-down count but overrun the buffer.
+    /// Check the byte length itself, and widen the sum even on 32-bit targets.
+    pub(super) fn pack_directory(
+        header: &[u8; core::mem::size_of::<PackHeaderC>()],
+        paksize: c_long,
+    ) -> Result<(c_long, usize), (c_int, c_int)> {
+        let dirofs = le_int(&header[4..]);
+        let dirlen = le_int(&header[8..]);
+        if dirofs < 0
+            || dirlen < 0
+            || dirlen % PACK_ENTRY_SIZE as c_int != 0
+            || dirlen > MAX_FILES_IN_PACK * PACK_ENTRY_SIZE as c_int
+            || dirofs as i64 + dirlen as i64 > paksize as i64
+        {
+            return Err((dirlen, dirofs));
         }
-        i <<= 1;
+        Ok((dirofs as c_long, dirlen as usize))
     }
-    Hash_Allocate(&mut (*pack).hash, i);
 
-    // Parse the directory, skipping entries that cannot be served -- the same
-    // per-entry refusal the zip path makes.  The name field is
-    // PAK_PATH_LENGTH bytes and need not be NUL-terminated (a name using all
-    // 56 is legitimate), so it is copied bounded; 56 < MAX_QPATH, so the
-    // result always fits.
-    let mut numfiles: c_int = 0;
-    let native = quake == FS_QUAKE_PROGS || quake == FS_QUAKE_CROSS || quake == FS_QUAKE_PLAYER;
-    for n in 0..numpackfiles as usize {
-        let name = &info[n].name;
-        let namelen = name.iter().position(|&c| c == 0).unwrap_or(PAK_PATH_LENGTH);
-        if namelen == 0 {
-            sys_print2i(
-                c"WARNING: %s: entry %i has no name, skipped\n".as_ptr(),
-                packfile,
-                n as c_int,
-            );
-            continue;
-        }
-        // Private names keep Quake out of the normal palette and VM search.
-        // Never expose startup scripts or configuration from a map archive.
-        let mut path = core::slice::from_raw_parts(name.as_ptr().cast::<u8>(), namelen);
-        // "quake/" + a 56-byte PAK name still fits the 64-byte entry name.
-        let mut private = [0u8; 6 + PAK_PATH_LENGTH];
-        if maps_only {
+    pub(super) fn pack_hash_size(count: usize) -> c_int {
+        // Unlike ZIP, use the next strictly larger power of two, up to the cap.
+        (count + 1).next_power_of_two().min(MAX_FILES_IN_PACK as usize) as c_int
+    }
+
+    fn pack_path<'a>(
+        mut path: &'a [u8],
+        private: &'a mut [u8; 6 + PAK_PATH_LENGTH],
+        quake: c_int,
+    ) -> Option<&'a [u8]> {
+        if quake != FS_QUAKE_NONE {
+            let native = quake == FS_QUAKE_PROGS || quake == FS_QUAKE_CROSS || quake == FS_QUAKE_PLAYER;
+            // Keep Quake out of the normal palette and VM search. Never mount
+            // startup scripts or configuration from a map archive.
             if path == b"gfx/palette.lmp" {
                 path = b"gfx/quakepal.lmp";
             } else if native && path == b"progs.dat" {
@@ -6474,10 +7552,6 @@ unsafe fn fs_load_pack_file(
                 || (path.starts_with(b"gfx/") && path.ends_with(b".lmp"))
                 || (quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_MODELS.contains(&path))
             {
-                // The Quake status bar's art (sbar_quake.c), under private
-                // names so it can never stand in for Hexen II's gfx.wad or
-                // menu pictures.  Any mode with the PAK mounted may draw it.
-                // And the maps mode's boss models, under the same prefix.
                 private[..6].copy_from_slice(b"quake/");
                 private[6..6 + path.len()].copy_from_slice(path);
                 path = &private[..6 + path.len()];
@@ -6488,64 +7562,415 @@ unsafe fn fs_load_pack_file(
                 let sound = path.starts_with(b"sound/") && path.ends_with(b".wav");
                 let key_sound = quake == FS_QUAKE_MAPS && FS_QUAKE_MAPS_SOUNDS.contains(&path);
                 if !bsp && !key_sound && !(native && (model || sound)) {
-                    continue;
+                    return None;
                 }
             }
         }
-        let filepos = little_long(info[n].filepos);
-        let filelen = little_long(info[n].filelen);
-        if filepos < 0 || filelen < 0 || filepos as i64 + filelen as i64 > paksize as i64 {
-            CON_Printf(
-                PRINT_TERMONLY,
-                c"WARNING: %s: entry %.*s lies outside the packfile, skipped\n".as_ptr(),
-                packfile,
-                namelen as c_int,
-                name.as_ptr(),
-            );
-            continue;
-        }
-        let dst = newfiles.add(numfiles as usize);
-        core::ptr::copy_nonoverlapping(path.as_ptr().cast(), (*dst).name.as_mut_ptr(), path.len());
-        (*dst).name[path.len()] = 0;
-        (*dst).filepos = filepos;
-        (*dst).filelen = filelen;
-        let key = hash_generate_key_string(&mut (*pack).hash, (*dst).name.as_ptr(), 0);
-        Hash_Add(&mut (*pack).hash, key, numfiles);
-        numfiles += 1;
+        Some(path)
     }
 
-    if numfiles == 0 {
-        sys_print1(
-            c"WARNING: %s has no usable files, ignored\n".as_ptr(),
-            packfile,
+    pub(super) enum PackEntry<'a> {
+        Empty(c_int),
+        Outside(&'a [u8]),
+        File(&'a [u8], c_int, c_int),
+    }
+
+    pub(super) fn visit_pack(
+        directory: &[u8],
+        paksize: c_long,
+        quake: c_int,
+        mut visit: impl FnMut(PackEntry<'_>),
+    ) {
+        let mut private = [0u8; 6 + PAK_PATH_LENGTH];
+        for (n, entry) in directory.chunks_exact(PACK_ENTRY_SIZE).enumerate() {
+            // All 56 bytes may be used, without a NUL.
+            let (name, fields) = entry.split_at(PAK_PATH_LENGTH);
+            let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())];
+            if name.is_empty() {
+                visit(PackEntry::Empty(n as c_int));
+                continue;
+            }
+            let Some(path) = pack_path(name, &mut private, quake) else {
+                continue;
+            };
+            let filepos = le_int(fields);
+            let filelen = le_int(&fields[4..]);
+            if filepos < 0 || filelen < 0 || filepos as i64 + filelen as i64 > paksize as i64 {
+                visit(PackEntry::Outside(name));
+            } else {
+                visit(PackEntry::File(path, filepos, filelen));
+            }
+        }
+    }
+
+    pub(super) const ZIP_LOCALHDR_SIZE: usize = 30;
+
+    pub(super) fn zip_offset(hdr: &[u8; ZIP_LOCALHDR_SIZE], localhdr: u64) -> c_int {
+        if hdr[..4] != *b"PK\x03\x04" {
+            return -1;
+        }
+        let namelen = u16::from_le_bytes([hdr[26], hdr[27]]);
+        let extralen = u16::from_le_bytes([hdr[28], hdr[29]]);
+        let skip = ZIP_LOCALHDR_SIZE as u64 + namelen as u64 + extralen as u64;
+        // Offsets that don't fit filepos must use the inflation path.
+        localhdr.checked_add(skip).and_then(|pos| c_int::try_from(pos).ok()).unwrap_or(-1)
+    }
+
+    pub(super) fn zip_directory(count: u32) -> Option<(core::ops::Range<u32>, c_int)> {
+        if !(1..=MAX_FILES_IN_ZIP as u32).contains(&count) {
+            return None;
+        }
+        Some((0..count, count.next_power_of_two().max(16) as c_int))
+    }
+
+    pub(super) enum ZipEntry {
+        Directory,
+        Refused(&'static CStr),
+        InflateLimit(c_uint, c_uint),
+        File { filelen: c_int, filepos: c_int },
+    }
+
+    pub(super) fn zip_entry(stat: &MzZipArchiveFileStat) -> ZipEntry {
+        if stat.m_is_directory != 0 {
+            return ZipEntry::Directory;
+        }
+        if stat.m_is_supported == 0 {
+            return ZipEntry::Refused(c"WARNING: %s: unsupported entry %s, skipped\n");
+        }
+        if stat.m_uncomp_size > c_int::MAX as u64 {
+            return ZipEntry::Refused(c"WARNING: %s: entry %s too large, skipped\n");
+        }
+        if stat.m_method != 0 && stat.m_uncomp_size > MAX_ZIP_INFLATE as u64 {
+            let mb = ((stat.m_uncomp_size + (1 << 20) - 1) >> 20) as c_uint;
+            return ZipEntry::InflateLimit(mb, (MAX_ZIP_INFLATE >> 20) as c_uint);
+        }
+        if !stat.m_filename[..MAX_QPATH].contains(&0) {
+            return ZipEntry::Refused(c"WARNING: %s: entry name too long, skipped: %s\n");
+        }
+        ZipEntry::File {
+            filelen: stat.m_uncomp_size as c_int,
+            // STORED offsets are resolved on first open; -2 requires inflation.
+            filepos: if stat.m_method == 0 { -1 } else { -2 },
+        }
+    }
+}
+
+/// # Safety
+/// `file` must be a live, seekable stream exclusively used by this loader.
+unsafe fn archive_size(file: *mut LibcFile) -> c_long {
+    // SAFETY: the caller keeps the stream open through both CRT calls.
+    if unsafe { fseek(file, 0, SEEK_END) } != 0 {
+        return -1;
+    }
+    // SAFETY: the seek succeeded on the same live stream.
+    unsafe { ftell(file) }
+}
+
+/// # Safety
+/// `hash` must be an initialized, exclusively owned archive index with room
+/// for `index`; `name` must be a terminated entry name.
+unsafe fn index_archive_file(hash: *mut HashIndexC, name: *const c_char, index: c_int) {
+    // SAFETY: both the name and hash are live until insertion finishes.
+    let key = unsafe { hash_generate_key_string(hash, name, 0) };
+    // SAFETY: the loader sized the table for every directory entry.
+    unsafe { Hash_Add(hash, key, index) };
+}
+
+/// # Safety
+/// `hash` must be the completed hash for the initialized `files` prefix and
+/// remain unchanged during the lookups.
+unsafe fn check_known_zip(
+    dir: &CStr,
+    hash: *mut HashIndexC,
+    files: &[ZipFilesC],
+) -> (c_uint, bool) {
+    let numfiles = files.len() as c_int;
+    archive_core::check_known_zip(dir, numfiles, |name| {
+        // SAFETY: the bounded chain only accesses this prefix. Its names
+        // were validated before insertion; lookup does not mutate the index.
+        let i = unsafe { archive_index(hash, name.as_ptr(), numfiles, |i| files[i].name.as_ptr()) }?;
+        Some(files[i].filelen)
+    })
+}
+
+/// `FS_ZipRead` -- miniz's I/O callback, over the same FILE the rest of the
+/// file layer uses so that UTF-8 archive paths keep working on Windows.
+///
+/// # Safety
+/// `opaque` must be the live FILE installed by the loader. miniz supplies
+/// a disjoint writable buffer of at least `n` bytes for this call.
+unsafe extern "C" fn fs_zip_read(
+    opaque: *mut c_void,
+    ofs: u64,
+    buf: *mut c_void,
+    n: usize,
+) -> usize {
+    let f = opaque as *mut LibcFile;
+    // SAFETY: miniz calls us while the archive owns this open stream.
+    if ofs > c_long::MAX as u64 || unsafe { fseek(f, ofs as c_long, SEEK_SET) } != 0 {
+        return 0;
+    }
+    // SAFETY: the callback contract supplies the full destination extent.
+    unsafe { fread(buf, 1, n, f) }
+}
+
+/// `FS_ZipDataOffset` -- resolve where a STORED entry's bytes start, from the
+/// local header rather than the central directory.
+///
+/// # Safety
+/// `zip` must be live with exclusive access to its open stream.
+unsafe fn fs_zip_data_offset(zip: *mut ZipPackC, localhdr: u64) -> c_int {
+    let mut hdr = [0u8; archive_core::ZIP_LOCALHDR_SIZE];
+    // SAFETY: the stream belongs to this ZIP, and hdr is a fresh local buffer.
+    let got = unsafe { fs_zip_read((*zip).handle, localhdr, hdr.as_mut_ptr().cast(), hdr.len()) };
+    if got != hdr.len() {
+        return -1;
+    }
+    archive_core::zip_offset(&hdr, localhdr)
+}
+
+/// # Safety
+/// Called on the engine thread while the host's dedicated state is live.
+unsafe fn fs_detail_flags() -> c_uint {
+    // SAFETY: the caller holds the engine-thread state.
+    if unsafe { crate::zone::dedicated() } { PRINT_TERMONLY } else { 4 | 8 | PRINT_DEVEL }
+}
+
+/// Individual packs belong in developer output and the `path` command.
+///
+/// # Safety
+/// On the engine thread, `path` and the configured base directory (if any)
+/// must be readable C strings. The path must survive the diagnostic.
+unsafe fn fs_report_pack(mut path: *const c_char, files: c_int, zip: bool) {
+    // SAFETY: the loader runs on the engine thread.
+    let flags = unsafe { fs_detail_flags() };
+    if flags == PRINT_TERMONLY {
+        // SAFETY: both strings are terminated and the count is a C int.
+        unsafe {
+            CON_Printf(
+                flags,
+                c"Added %s %s (%i files)\n".as_ptr(),
+                if zip { c"archive" } else { c"packfile" }.as_ptr(),
+                path,
+                files,
+            );
+        }
+        return;
+    }
+    // SAFETY: the configured root is read only on the engine thread.
+    let base = unsafe { FS_BASEDIR };
+    if !base.is_null() {
+        // SAFETY: both strings live through this calculation, before printing.
+        let skip = unsafe { archive_core::report_offset(CStr::from_ptr(path), CStr::from_ptr(base)) };
+        path = path.wrapping_add(skip);
+    }
+    // SAFETY: the offset is within the terminated path, and the format
+    // consumes two C strings and one C int in the indicated order.
+    unsafe {
+        CON_Printf(
+            flags,
+            c"Pack: %s (%i file%s)\n".as_ptr(),
+            path,
+            files,
+            if files == 1 { c"" } else { c"s" }.as_ptr(),
         );
-        Hash_Free(&mut (*pack).hash);
-        Z_Free(pack.cast::<c_void>());
-        free(newfiles.cast::<c_void>());
-        fclose(packhandle);
+    }
+}
+
+/// `FS_LoadPackFile` -- load a pak's header and directory into a new
+/// `pack_t`.
+///
+/// # Safety
+/// Run on the engine thread with the zone and filesystem initialized.
+/// `packfile` must remain a readable C string across diagnostics. The caller
+/// takes ownership of a non-null result and must ultimately free the pack.
+unsafe fn fs_load_pack_file(
+    packfile: *const c_char,
+    paknum: c_int,
+    base_fs: c_int,
+    quake: c_int,
+    preview: Option<&mut c_uint>,
+) -> *mut PackC {
+    use archive_core::{PackEntry, PACK_ENTRY_SIZE};
+
+    // SAFETY: the caller supplies a live path, and the mode is static.
+    let packhandle = unsafe { fs_fopen(packfile, c"rb".as_ptr()) };
+    if packhandle.is_null() {
         return core::ptr::null_mut();
     }
 
-    qerr_strlcpy(
-        c"FS_LoadPackFile".as_ptr(),
-        611,
-        (*pack).filename.as_mut_ptr(),
-        packfile,
-        MAX_OSPATH,
-    );
-    (*pack).handle = packhandle;
-    (*pack).numfiles = numfiles;
-    (*pack).files = newfiles;
+    let mut header = [0u8; core::mem::size_of::<PackHeaderC>()];
+    // SAFETY: the stream is private to the loader until publication.
+    let paksize = unsafe { archive_size(packhandle) };
+    // SAFETY: the seek and bounded read use the same open stream and a local array.
+    if paksize <= 0
+        || unsafe { fseek(packhandle, 0, SEEK_SET) } != 0
+        || unsafe { fread(header.as_mut_ptr().cast(), 1, header.len(), packhandle) } != header.len()
+        || header[..4] != *b"PACK"
+    {
+        // SAFETY: the diagnostic uses the caller's path; we still own the stream.
+        unsafe {
+            sys_print1(c"WARNING: %s is not a packfile, ignored\n".as_ptr(), packfile);
+            fclose(packhandle);
+        }
+        return core::ptr::null_mut();
+    }
+
+    let (dirofs, dirlen) = match archive_core::pack_directory(&header, paksize) {
+        Ok(dir) => dir,
+        Err((len, ofs)) => {
+            // SAFETY: the path and two C ints match the format. Nothing else owns this FILE.
+            unsafe {
+                CON_Printf(
+                    PRINT_TERMONLY,
+                    c"WARNING: %s has a bad directory (dirlen: %i, dirofs: %i), ignored\n".as_ptr(),
+                    packfile,
+                    len,
+                    ofs,
+                );
+                fclose(packhandle);
+            }
+            return core::ptr::null_mut();
+        }
+    };
+    let count = dirlen / PACK_ENTRY_SIZE;
+    if count == 0 {
+        // SAFETY: the caller's path is live; release this unmounted stream.
+        unsafe {
+            sys_print1(c"WARNING: %s has no files, ignored\n".as_ptr(), packfile);
+            fclose(packhandle);
+        }
+        return core::ptr::null_mut();
+    }
+
+    // malloc, not Z_Malloc: a full directory alone takes 7% of the client's zone.
+    // SAFETY: count is bounded by MAX_FILES_IN_PACK, including on ILP32.
+    let newfiles = unsafe { malloc(count * core::mem::size_of::<PakFilesC>()) }.cast::<PakFilesC>();
+    if newfiles.is_null() {
+        // SAFETY: the literal and bounded C int match the fatal diagnostic.
+        unsafe {
+            Sys_Error(
+                c"%s: out of memory for %i pak entries".as_ptr(),
+                c"FS_LoadPackFile".as_ptr(),
+                count as c_int,
+            );
+        }
+    }
+
+    let mut info = [0u8; MAX_FILES_IN_PACK as usize * PACK_ENTRY_SIZE];
+    let directory = &mut info[..dirlen];
+    // SAFETY: the stream is live and the exact byte extent was checked before slicing.
+    if unsafe { fseek(packhandle, dirofs, SEEK_SET) } != 0
+        || unsafe { fread(directory.as_mut_ptr().cast(), 1, directory.len(), packhandle) } != dirlen
+    {
+        // SAFETY: both allocations remain unpublished and owned by this loader.
+        unsafe {
+            sys_print1(c"WARNING: %s: short read on directory, ignored\n".as_ptr(), packfile);
+            free(newfiles.cast());
+            fclose(packhandle);
+        }
+        return core::ptr::null_mut();
+    }
+
+    // CRC the original directory bytes, including entries later filtered out.
+    let mut crc: u16 = 0;
+    // SAFETY: the CRC functions only update the private accumulator.
+    unsafe { CRC_Init(&mut crc) };
+    for &byte in directory.iter() {
+        // SAFETY: no pointer to the accumulator escapes the CRC call.
+        unsafe { CRC_ProcessByte(&mut crc, byte) };
+    }
+
+    // SAFETY: Z_Malloc returns aligned, zeroed storage or fails fatally.
+    let pack = unsafe { Z_Malloc(core::mem::size_of::<PackC>() as c_int, Z_MAINZONE) }.cast::<PackC>();
+    // SAFETY: the new hash is uninitialized (zeroed) and private.
+    let hash = unsafe { &raw mut (*pack).hash };
+    // SAFETY: the table is a power of two covering all possible output indices.
+    unsafe { Hash_Allocate(hash, archive_core::pack_hash_size(count)) };
+    // SAFETY: malloc returned space for exactly count records. Only the prefix
+    // written below is initialized; no reference to an unwritten record is formed.
+    let slots = unsafe {
+        core::slice::from_raw_parts_mut(newfiles.cast::<core::mem::MaybeUninit<PakFilesC>>(), count)
+    };
+    let mut numfiles: c_int = 0;
+    archive_core::visit_pack(directory, paksize, quake, |entry| match entry {
+        PackEntry::Empty(n) => {
+            // SAFETY: the path and C int match this diagnostic.
+            unsafe {
+                CON_Printf(
+                    PRINT_TERMONLY,
+                    c"WARNING: %s: entry %i has no name, skipped\n".as_ptr(),
+                    packfile,
+                    n,
+                );
+            }
+        }
+        PackEntry::Outside(name) => {
+            // SAFETY: the precision limits %s to this possibly unterminated field.
+            unsafe {
+                CON_Printf(
+                    PRINT_TERMONLY,
+                    c"WARNING: %s: entry %.*s lies outside the packfile, skipped\n".as_ptr(),
+                    packfile,
+                    name.len() as c_int,
+                    name.as_ptr().cast::<c_char>(),
+                );
+            }
+        }
+        PackEntry::File(path, filepos, filelen) => {
+            let dst = slots[numfiles as usize].write(PakFilesC { name: [0; MAX_QPATH], filepos, filelen });
+            // Even the private "quake/" prefix leaves room for a trailing NUL.
+            for (out, &byte) in dst.name[..path.len()].iter_mut().zip(path) {
+                *out = byte as c_char;
+            }
+            // SAFETY: one insertion per accepted entry, into a table covering count slots.
+            unsafe { index_archive_file(hash, dst.name.as_ptr(), numfiles) };
+            numfiles += 1;
+        }
+    });
+
+    if numfiles == 0 {
+        // SAFETY: no resources have been published. Release each through its own allocator.
+        unsafe {
+            sys_print1(c"WARNING: %s has no usable files, ignored\n".as_ptr(), packfile);
+            Hash_Free(hash);
+            Z_Free(pack.cast());
+            free(newfiles.cast());
+            fclose(packhandle);
+        }
+        return core::ptr::null_mut();
+    }
+
+    // SAFETY: the pack is private, its filename holds MAX_OSPATH characters,
+    // and only the initialized file prefix is exposed to lookups.
+    unsafe {
+        qerr_strlcpy(
+            c"FS_LoadPackFile".as_ptr(),
+            611,
+            (&raw mut (*pack).filename).cast(),
+            packfile,
+            MAX_OSPATH,
+        );
+        (*pack).handle = packhandle;
+        (*pack).numfiles = numfiles;
+        (*pack).files = newfiles;
+    }
 
     if let Some(flags) = preview {
-        *flags |= check_known_paks(c"portals".as_ptr(), paknum, numpackfiles, crc);
+        *flags |= archive_core::check_known_paks(c"portals", paknum, count as c_int, crc);
     } else {
-        gameflags |= if base_fs != 0 {
-            check_known_paks((&raw const fs_gamedir_nopath).cast(), paknum, numpackfiles, crc)
+        let flags = if base_fs != 0 {
+            // SAFETY: the current game name is terminated, stable until the next engine call.
+            let dir = unsafe { CStr::from_ptr((&raw const fs_gamedir_nopath).cast()) };
+            archive_core::check_known_paks(dir, paknum, count as c_int, crc)
         } else {
             GAME_MODIFIED
         };
-        fs_report_pack(packfile, numfiles, false);
+        // SAFETY: only this thread updates the flags, and the path is live through reporting.
+        unsafe {
+            gameflags |= flags;
+            fs_report_pack(packfile, numfiles, false);
+        }
     }
     pack
 }
@@ -6553,244 +7978,272 @@ unsafe fn fs_load_pack_file(
 /// `FS_LoadZipFile` -- mount a .pk3/.zip as a searchpath entry.  Returns NULL
 /// on anything malformed: these are optional content, so a bad archive costs a
 /// warning rather than a Sys_Error.
+///
+/// # Safety
+/// Run on the engine thread with the zone and filesystem initialized.
+/// `zipfile` must remain a readable C string across diagnostics. The caller
+/// owns a non-null result and must eventually release it with `fs_free_zip`.
 unsafe fn fs_load_zip_file(zipfile: *const c_char, base_fs: c_int, preview: Option<&mut c_uint>) -> *mut ZipPackC {
-    let handle = fs_fopen(zipfile, c"rb".as_ptr());
+    use archive_core::ZipEntry;
+
+    // SAFETY: the caller supplies a live path, and the mode is static.
+    let handle = unsafe { fs_fopen(zipfile, c"rb".as_ptr()) };
     if handle.is_null() {
         return core::ptr::null_mut();
     }
-
-    if fseek(handle, 0, SEEK_END) != 0 {
-        fclose(handle);
-        return core::ptr::null_mut();
-    }
-    let filesize = ftell(handle);
+    // SAFETY: this loader owns the stream until the ZIP is published.
+    let filesize = unsafe { archive_size(handle) };
     if filesize <= 0 {
-        fclose(handle);
+        // SAFETY: no reader has been created; we still own the stream.
+        unsafe { fclose(handle) };
         return core::ptr::null_mut();
     }
 
-    let zip = Z_Malloc(core::mem::size_of::<ZipPackC>() as c_int, Z_MAINZONE).cast::<ZipPackC>();
-    memset(zip.cast::<c_void>(), 0, core::mem::size_of::<ZipPackC>());
-    (*zip).handle = handle;
-    (*zip).archive.m_pRead = Some(fs_zip_read);
-    (*zip).archive.m_pIO_opaque = handle;
-
-    if mz_zip_reader_init(&mut (*zip).archive, filesize as u64, 0) == 0 {
-        sys_print1(
-            c"WARNING: %s is not a valid zip archive, ignored\n".as_ptr(),
-            zipfile,
-        );
-        Z_Free(zip.cast::<c_void>());
-        fclose(handle);
+    // SAFETY: the engine zone supplies aligned, writable storage or aborts.
+    let zip = unsafe { Z_Malloc(core::mem::size_of::<ZipPackC>() as c_int, Z_MAINZONE) }.cast::<ZipPackC>();
+    // SAFETY: this private allocation has the exact embedded miniz layout.
+    // Its stream stays open until after the reader is ended.
+    let archive = unsafe {
+        memset(zip.cast(), 0, core::mem::size_of::<ZipPackC>());
+        (*zip).handle = handle;
+        (*zip).archive.m_pRead = Some(fs_zip_read);
+        (*zip).archive.m_pIO_opaque = handle;
+        &raw mut (*zip).archive
+    };
+    // SAFETY: the callback and opaque stream are installed in the zeroed reader.
+    if unsafe { mz_zip_reader_init(archive, filesize as u64, 0) } == 0 {
+        // SAFETY: failed initialization leaves no reader to end.
+        unsafe {
+            sys_print1(c"WARNING: %s is not a valid zip archive, ignored\n".as_ptr(), zipfile);
+            Z_Free(zip.cast());
+            fclose(handle);
+        }
         return core::ptr::null_mut();
     }
 
-    // mz_zip_reader_get_num_files() sits inside a block Ironwail disabled;
-    // m_total_files is the public field it would have returned.
-    let numentries = (*zip).archive.m_total_files;
-    if numentries == 0 {
-        sys_print1(c"WARNING: %s has no files, ignored\n".as_ptr(), zipfile);
-        mz_zip_reader_end(&mut (*zip).archive);
-        Z_Free(zip.cast::<c_void>());
-        fclose(handle);
+    // SAFETY: successful initialization set the public count field.
+    let numentries = unsafe { (*archive).m_total_files };
+    let Some((entries, hashsize)) = archive_core::zip_directory(numentries) else {
+        if numentries == 0 {
+            // SAFETY: the caller's path remains live.
+            unsafe { sys_print1(c"WARNING: %s has no files, ignored\n".as_ptr(), zipfile) };
+        } else {
+            // SAFETY: the path, unsigned count and signed limit match the format.
+            unsafe {
+                CON_Printf(
+                    PRINT_TERMONLY,
+                    c"WARNING: %s has %u files (max. allowed is %i), ignored\n".as_ptr(),
+                    zipfile,
+                    numentries,
+                    MAX_FILES_IN_ZIP,
+                );
+            }
+        }
+        // SAFETY: end the private reader before freeing its backing storage and stream.
+        unsafe {
+            mz_zip_reader_end(archive);
+            Z_Free(zip.cast());
+            fclose(handle);
+        }
         return core::ptr::null_mut();
-    }
-    if numentries > MAX_FILES_IN_ZIP as u32 {
-        sys_print_zipfiles(
-            c"WARNING: %s has %u files (max. allowed is %i), ignored\n".as_ptr(),
-            zipfile,
-            numentries,
-            MAX_FILES_IN_ZIP,
-        );
-        mz_zip_reader_end(&mut (*zip).archive);
-        Z_Free(zip.cast::<c_void>());
-        fclose(handle);
-        return core::ptr::null_mut();
-    }
+    };
 
-    // malloc, NOT Z_Malloc: MAX_FILES_IN_ZIP entries is 4.75 MB against a
-    // fixed 2 MB zone, and the searchpath holds every mounted archive at once.
-    let newfiles = malloc(numentries as usize * core::mem::size_of::<ZipFilesC>()).cast::<ZipFilesC>();
+    // malloc, not Z_Malloc: MAX_FILES_IN_ZIP entries exceed the 2 MB zone.
+    let count = entries.len();
+    // SAFETY: the count was capped before multiplying, including on ILP32.
+    let newfiles = unsafe { malloc(count * core::mem::size_of::<ZipFilesC>()) }.cast::<ZipFilesC>();
     if newfiles.is_null() {
-        Sys_Error(
-            c"%s: out of memory for %u zip entries".as_ptr(),
-            c"FS_LoadZipFile".as_ptr(),
-            numentries,
-        );
+        // SAFETY: the literal and unsigned entry count match the fatal diagnostic.
+        unsafe {
+            Sys_Error(
+                c"%s: out of memory for %u zip entries".as_ptr(),
+                c"FS_LoadZipFile".as_ptr(),
+                numentries,
+            );
+        }
     }
 
-    // smallest power of two that covers the entry count, floor of 16
-    let mut hashsize: c_int = 16;
-    while (hashsize as u32) < numentries {
-        hashsize <<= 1;
-    }
-    Hash_Allocate(&mut (*zip).hash, hashsize);
-
+    // SAFETY: the archive owns a zeroed hash, sized for the bounded entry count.
+    let hash = unsafe { &raw mut (*zip).hash };
+    // SAFETY: hashsize is a power of two covering all possible output indices.
+    unsafe { Hash_Allocate(hash, hashsize) };
+    // SAFETY: malloc returned count uninitialized slots, private until publication.
+    let slots = unsafe {
+        core::slice::from_raw_parts_mut(newfiles.cast::<core::mem::MaybeUninit<ZipFilesC>>(), count)
+    };
     let mut numfiles: c_int = 0;
-    let mut i: u32 = 0;
-    while i < numentries {
-        let mut stat: MzZipArchiveFileStat = core::mem::zeroed();
-
-        if mz_zip_reader_file_stat(&mut (*zip).archive, i, &mut stat) == 0 {
-            i += 1;
+    for i in entries {
+        // SAFETY: the C stat contains only integer fields and byte arrays.
+        let mut stat: MzZipArchiveFileStat = unsafe { core::mem::zeroed() };
+        // SAFETY: i is in the reader's advertised range and stat is the complete C layout.
+        if unsafe { mz_zip_reader_file_stat(archive, i, &mut stat) } == 0 {
             continue;
         }
-        if stat.m_is_directory != 0 {
-            i += 1;
-            continue;
+        match archive_core::zip_entry(&stat) {
+            ZipEntry::Directory => continue,
+            ZipEntry::Refused(fmt) => {
+                // SAFETY: miniz terminates m_filename; these formats take exactly two strings.
+                unsafe { CON_Printf(PRINT_TERMONLY, fmt.as_ptr(), zipfile, stat.m_filename.as_ptr()) };
+            }
+            ZipEntry::InflateLimit(mb, limit) => {
+                // SAFETY: both paths are terminated and both sizes are unsigned C ints.
+                unsafe {
+                    CON_Printf(
+                        PRINT_TERMONLY,
+                        c"WARNING: %s: deflated entry %s inflates to %u MB, over the %u MB limit -- skipped\n"
+                            .as_ptr(),
+                        zipfile,
+                        stat.m_filename.as_ptr(),
+                        mb,
+                        limit,
+                    );
+                }
+            }
+            ZipEntry::File { filelen, filepos } => {
+                let entry = slots[numfiles as usize].write(ZipFilesC {
+                    name: stat.m_filename[..MAX_QPATH].try_into().unwrap(),
+                    index: i,
+                    filelen,
+                    filepos,
+                });
+                // SAFETY: the accepted name contains a NUL, and one insertion
+                // per entry fits the table sized to the full directory.
+                unsafe { index_archive_file(hash, entry.name.as_ptr(), numfiles) };
+                numfiles += 1;
+            }
         }
-        if stat.m_is_supported == 0 {
-            // encrypted, or a compression method miniz cannot decode
-            sys_print2s(
-                c"WARNING: %s: unsupported entry %s, skipped\n".as_ptr(),
-                zipfile,
-                stat.m_filename.as_ptr(),
-            );
-            i += 1;
-            continue;
-        }
-        if stat.m_uncomp_size > 0x7fff_ffffu64 {
-            sys_print2s(
-                c"WARNING: %s: entry %s too large, skipped\n".as_ptr(),
-                zipfile,
-                stat.m_filename.as_ptr(),
-            );
-            i += 1;
-            continue;
-        }
-        if stat.m_method != 0 && stat.m_uncomp_size > MAX_ZIP_INFLATE as u64 {
-            let mb = ((stat.m_uncomp_size + (1 << 20) - 1) >> 20) as c_uint;
-            let limit = (MAX_ZIP_INFLATE >> 20) as c_uint;
-            CON_Printf(
-                PRINT_TERMONLY,
-                c"WARNING: %s: deflated entry %s inflates to %u MB, over the %u MB limit -- skipped\n"
-                    .as_ptr(),
-                zipfile,
-                stat.m_filename.as_ptr(),
-                mb,
-                limit,
-            );
-            i += 1;
-            continue;
-        }
-        if strlen(stat.m_filename.as_ptr()) >= MAX_QPATH {
-            sys_print2s(
-                c"WARNING: %s: entry name too long, skipped: %s\n".as_ptr(),
-                zipfile,
-                stat.m_filename.as_ptr(),
-            );
-            i += 1;
-            continue;
-        }
-
-        let entry = newfiles.add(numfiles as usize);
-        q_strlcpy((*entry).name.as_mut_ptr(), stat.m_filename.as_ptr(), MAX_QPATH);
-        (*entry).index = i;
-        (*entry).filelen = stat.m_uncomp_size as c_int;
-        // STORED entries get a real offset resolved on first open; anything
-        // else is flagged as needing inflation.  -1 means "not yet resolved".
-        (*entry).filepos = if stat.m_method == 0 { -1 } else { -2 };
-
-        let key = hash_generate_key_string(&mut (*zip).hash, (*entry).name.as_ptr(), 0);
-        Hash_Add(&mut (*zip).hash, key, numfiles);
-        numfiles += 1;
-        i += 1;
     }
 
     if numfiles == 0 {
-        sys_print1(
-            c"WARNING: %s has no usable files, ignored\n".as_ptr(),
-            zipfile,
-        );
-        Hash_Free(&mut (*zip).hash);
-        free(newfiles.cast::<c_void>());
-        mz_zip_reader_end(&mut (*zip).archive);
-        Z_Free(zip.cast::<c_void>());
-        fclose(handle);
+        // SAFETY: these resources are still private. End the reader before
+        // releasing the enclosing object and its callback's FILE.
+        unsafe {
+            sys_print1(c"WARNING: %s has no usable files, ignored\n".as_ptr(), zipfile);
+            Hash_Free(hash);
+            free(newfiles.cast());
+            mz_zip_reader_end(archive);
+            Z_Free(zip.cast());
+            fclose(handle);
+        }
         return core::ptr::null_mut();
     }
 
-    q_strlcpy((*zip).filename.as_mut_ptr(), zipfile, MAX_OSPATH);
-    (*zip).numfiles = numfiles;
-    (*zip).files = newfiles;
+    // SAFETY: the ZIP has MAX_OSPATH bytes for its name; only the fully
+    // initialized prefix of the allocated table is exposed to consumers.
+    unsafe {
+        q_strlcpy((&raw mut (*zip).filename).cast(), zipfile, MAX_OSPATH);
+        (*zip).numfiles = numfiles;
+        (*zip).files = newfiles;
+    }
 
-    // Modified unless it is a whole Raven pak repacked: marks matched AND the
-    // pak's member count, as check_known_paks reads numfiles and the CRC.  The
-    // demo needs that to run as a pk3 at all (#130).
-    let mut whole = false;
-    if let Some(flags) = preview {
-        *flags |= check_known_zip(c"portals".as_ptr(), zip, &mut whole);
+    // A whole Raven repack must match both the marks and the file count.
+    let (flags, whole) = if preview.is_some() || base_fs != 0 {
+        let dir = if preview.is_some() {
+            c"portals"
+        } else {
+            // SAFETY: the game name is terminated and lookup does not mutate engine state.
+            unsafe { CStr::from_ptr((&raw const fs_gamedir_nopath).cast()) }
+        };
+        // SAFETY: each accepted stat wrote one complete slot and inserted
+        // that same index. Neither table changes during recognition.
+        let files = unsafe { core::slice::from_raw_parts(newfiles, numfiles as usize) };
+        // SAFETY: hash and files describe the same still-private archive.
+        unsafe { check_known_zip(dir, hash, files) }
     } else {
-        if base_fs != 0 {
-            gameflags |= check_known_zip((&raw const fs_gamedir_nopath).cast(), zip, &mut whole);
+        (0, false)
+    };
+    if let Some(preview) = preview {
+        *preview |= flags;
+    } else {
+        // SAFETY: the engine thread owns gameflags and the path survives reporting.
+        unsafe {
+            gameflags |= flags | if whole { 0 } else { GAME_MODIFIED };
+            fs_report_pack(zipfile, numfiles, true);
         }
-        if !whole {
-            gameflags |= GAME_MODIFIED;
-        }
-        fs_report_pack(zipfile, numfiles, true);
     }
     zip
 }
 
-/// `FS_ZipReadEntry` -- inflate a DEFLATED entry into a caller buffer, which
-/// must hold `entry->filelen` bytes.
+/// `FS_ZipReadEntry` -- inflate a DEFLATED entry into a caller buffer.
+///
+/// # Safety
+/// `entry` must be a validated member of the live reader `zip`. The caller
+/// must own exclusive reader access and `entry->filelen` disjoint writable bytes.
 unsafe fn fs_zip_read_entry(zip: *mut ZipPackC, entry: *const ZipFilesC, buf: *mut c_void) -> c_int {
-    if (*entry).filelen == 0 {
-        return 1; // nothing to do; an empty entry is not an error
+    // SAFETY: this is an initialized directory entry, with nonnegative length.
+    let (len, index) = unsafe { ((*entry).filelen, (*entry).index) };
+    if len == 0 {
+        return 1;
     }
-    if mz_zip_reader_extract_to_mem(
-        &mut (*zip).archive,
-        (*entry).index,
-        buf,
-        (*entry).filelen as usize,
-        0,
-    ) != 0
-    {
-        1
-    } else {
-        0
-    }
+    // SAFETY: the reader is live, the index belongs to it and the caller
+    // supplies the full destination. No borrow crosses the miniz callback.
+    let ok = unsafe {
+        mz_zip_reader_extract_to_mem(&raw mut (*zip).archive, index, buf, len as usize, 0)
+    };
+    (ok != 0) as c_int
 }
 
 /// `FS_UnwindSearchpaths` -- pop and free every searchpath entry above
 /// `mark`, leaving `fs_searchpaths` at `mark`.  Centralised because of
 /// `fs_portals_path_id`: an id that outlives the entries it names would hand
 /// PR_ShouldSubstituteProgs a stale answer (uhexen2-5vb6).
+///
+/// # Safety
+/// On the engine thread, `mark` must remain reachable from the search head
+/// (or be null). The prefix above it is exclusively owned by the filesystem,
+/// with no outstanding users of the entries or their archive storage.
 unsafe fn fs_unwind_searchpaths(mark: *mut SearchPathC, verbose: c_int) {
-    // The searchpaths change: an open lookup batch starts over (#1225).
-    FS_LookupBatchInvalidate();
-    while FS_SEARCHPATHS != mark {
-        if !(*FS_SEARCHPATHS).pack.is_null() {
-            if verbose != 0 {
-                CON_Printf(
-                    fs_detail_flags(),
-                    c"Removed packfile %s\n".as_ptr(),
-                    (*(*FS_SEARCHPATHS).pack).filename.as_ptr(),
-                );
-            }
-            fs_free_pack((*FS_SEARCHPATHS).pack);
-        } else if !(*FS_SEARCHPATHS).zip.is_null() {
-            if verbose != 0 {
-                CON_Printf(
-                    fs_detail_flags(),
-                    c"Removed archive %s\n".as_ptr(),
-                    (*(*FS_SEARCHPATHS).zip).filename.as_ptr(),
-                );
-            }
-            fs_free_zip((*FS_SEARCHPATHS).zip);
-        } else if verbose != 0 {
-            CON_Printf(
-                fs_detail_flags(),
-                c"Removed path %s\n".as_ptr(),
-                (*FS_SEARCHPATHS).filename.as_ptr(),
-            );
+    // SAFETY: invalidate cached lookups before releasing any searchpath.
+    unsafe { FS_LookupBatchInvalidate() };
+    loop {
+        // SAFETY: the engine thread owns the list. Reload its head after each pop.
+        let head = unsafe { FS_SEARCHPATHS };
+        if head == mark {
+            break;
         }
-        if FS_PORTALS_PATH_ID != 0 && (*FS_SEARCHPATHS).path_id == FS_PORTALS_PATH_ID {
-            FS_PORTALS_PATH_ID = 0;
+        let head = if verbose != 0 {
+            // SAFETY: reachability of mark implies this is a live node.
+            let (pack, zip) = unsafe { ((*head).pack, (*head).zip) };
+            // SAFETY: the selected owner contains a NUL-terminated name.
+            // Keep only raw addresses across the console call.
+            let (fmt, name) = if !pack.is_null() {
+                (c"Removed packfile %s\n", unsafe { (&raw const (*pack).filename).cast::<c_char>() })
+            } else if !zip.is_null() {
+                (c"Removed archive %s\n", unsafe { (&raw const (*zip).filename).cast::<c_char>() })
+            } else {
+                (c"Removed path %s\n", unsafe { (&raw const (*head).filename).cast::<c_char>() })
+            };
+            // SAFETY: each format takes the one live string selected above.
+            unsafe { CON_Printf(fs_detail_flags(), fmt.as_ptr(), name) };
+            // SAFETY: the console may have reentered the filesystem. Reload
+            // the head and its contents even if the zone reused the address.
+            let current = unsafe { FS_SEARCHPATHS };
+            if current != head {
+                continue;
+            }
+            current
+        } else {
+            head
+        };
+        // SAFETY: this is the current head, strictly above the reachable mark.
+        let (pack, zip) = unsafe { ((*head).pack, (*head).zip) };
+        if !pack.is_null() {
+            // SAFETY: this node uniquely owns its mounted pack.
+            unsafe { fs_free_pack(pack) };
+        } else if !zip.is_null() {
+            // SAFETY: this node uniquely owns its mounted ZIP.
+            unsafe { fs_free_zip(zip) };
         }
-        let next = (*FS_SEARCHPATHS).next;
-        Z_Free(FS_SEARCHPATHS.cast::<c_void>());
-        FS_SEARCHPATHS = next;
+        // SAFETY: the head itself remains allocated until Z_Free. Save its
+        // successor and clear the stale path id before releasing the node.
+        unsafe {
+            if FS_PORTALS_PATH_ID != 0 && (*head).path_id == FS_PORTALS_PATH_ID {
+                FS_PORTALS_PATH_ID = 0;
+            }
+            let next = (*head).next;
+            Z_Free(head.cast());
+            FS_SEARCHPATHS = next;
+        }
     }
 }
 

@@ -87,8 +87,8 @@ def run_leaf(rs, td):
 def check_sources(s):
     rs = s["rs"]
     internal = function(rs, "unsafe fn fs_open_file_internal(")
-    if not internal or ("if paks_only == 0 && FS_QUAKE_MODE != FS_QUAKE_NONE {\n"
-                        "        let found = fs_quake_music_open(filename, file, path_id);") not in internal:
+    if not internal or ("if paks_only == 0 && unsafe { FS_QUAKE_MODE } != FS_QUAKE_NONE {" not in internal
+                        or "let found = unsafe { fs_quake_music_open(filename, file, path_id) };" not in internal):
         return "fs_open_file_internal: the Quake music name resolves only with a Quake PAK, never paks-only"
     opener = function(rs, "unsafe fn fs_quake_music_open(")
     if not opener:
@@ -98,7 +98,7 @@ def check_sources(s):
              "        quakedir.as_ptr(),")
     if order not in opener:
         return "fs_quake_music_open: the mode's gamedir (userdir, install) first, then Quake's id1"
-    if "FS_QuakeModeForGame((&raw const fs_gamedir_nopath).cast::<c_char>()) != FS_QUAKE_NONE" not in opener:
+    if "FS_QuakeModeForGame((&raw const fs_gamedir_nopath).cast::<c_char>()) } != FS_QUAKE_NONE" not in opener:
         return "fs_quake_music_open: only a Quake mode's own gamedir is searched, never data1"
     if "fs_quake_music_leaf(name)" not in opener:
         return "fs_quake_music_open must validate the name"
@@ -110,7 +110,7 @@ def check(s, td):
 
 
 MUTANTS = [
-    ("rs", "if paks_only == 0 && FS_QUAKE_MODE != FS_QUAKE_NONE {", "if FS_QUAKE_MODE != FS_QUAKE_NONE {"),
+    ("rs", "if paks_only == 0 && unsafe { FS_QUAKE_MODE }", "if unsafe { FS_QUAKE_MODE }"),
     ("rs", "!= FS_QUAKE_NONE;\n    let dirs", "== FS_QUAKE_NONE;\n    let dirs"),
     ("rs", "if leaf[0] == b'.' || leaf.iter().any(|&c| c == b'/' ||", "if leaf.iter().any(|&c| c == b'/' ||"),
     ("rs", "|| c == b':') {", ") {"),

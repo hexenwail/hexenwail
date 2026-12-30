@@ -24,6 +24,12 @@ engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot fr
 engine/rust/src/cl_parse_h2.rs	#2163: The engine thread supplies distinct live camera and flag fields. Angle writes finish before the non-failing fixangle latch reads them; no borrow spans that call.
 engine/rust/src/cl_hw_serverdata.rs	#2158: Walk the terminated MSG string once with disjoint 512-byte stack arrays. The visitor cannot retain either field and never reenters MSG.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
+engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
+engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
+engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
+engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Bound directory and member access by the owning allocation and end borrows before host callbacks.
+engine/rust/src/quakestore.rs	#2108: Use terminated paths during platform queries and bound reads by the opened file; do not retain temporary discovery buffers.
+engine/rust/src/wad.rs	#2108: The loaded WAD owns directory and lump bytes until replacement; validate offsets and lengths before accessing either span.
 engine/rust/src/pr_builtins.rs	#2113: Read aligned VM vector slots by value before writing any output, including aliased bounds; no borrow crosses a callback.
 engine/rust/src/cl_tent.rs	#2115: Both callers supply four writable sound slots; static names outlive synchronous host callbacks and cancellation stops before advancing.
 engine/rust/src/cmd.rs	#2114: Command extraction exclusively borrows the initialized queue prefix on the engine thread; only a terminated local copy crosses reentrant dispatch.
