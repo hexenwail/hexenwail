@@ -709,11 +709,15 @@ static void reset_world (void)
 static int meteor_roll;
 static int draw_meteor (void) { return meteor_roll++; }
 
+static int puff_roll;
+static int draw_puff (void) { return puff_roll; }
+
 static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
 	VectorSet (puff.origin, 10, 20, 30);
-	HWCL_LaunchPuff (&puff, 2.5, 0, 0, q_sincosrad);
+	puff_roll = 0;
+	HWCL_LaunchPuff (&puff, 2.5, draw_puff, 1.0 / RAND_MAX, 0, q_sincosrad);
 	expect (puff.angles[0] == 10 && puff.angles[1] == 20 && puff.angles[2] == 30 &&
 			puff.startTime == 2.5 && puff.endTime == 2.5 + 3.2 && puff.scale == 100 &&
 			puff.flags == MLS_ABSLIGHT && puff.abslight == 128, "lit puff retains orbit centre", -1);
@@ -726,15 +730,17 @@ static void test_puff_motion (void)
 	expect (puff.velocity[0] == -262 && puff.velocity[1] == 184 &&
 			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile,
 			"puff spirals inward and draws a magic missile trail", -1);
-	HWCL_LaunchPuff (&puff, 3, 0, 1, q_sincosrad);
+	HWCL_LaunchPuff (&puff, 3, draw_puff, 1.0 / RAND_MAX, 1, q_sincosrad);
 	expect (puff.origin[0] == 26 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
 	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;
-	HWCL_StepPuff (&puff, 0.5, HWCL_NormalizeFast);
+	puff_roll = 2;
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (!puff.velocity[0] && !puff.velocity[1] && puff.velocity[2] == 40,
 			"centred puff keeps vertical speed at forty", -1);
-	HWCL_StepPuff (&puff, 0.25, HWCL_NormalizeFast);
+	puff_roll = 1;
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
 }
 
@@ -1359,7 +1365,9 @@ static void test_effects (void)
 				expect (HWCL_NextLineModel (&line, rand) >= 0, "line continues through both passes", n);
 				if (n != 1)
 				{
-					HWCL_LineSprite (&line, &sprite, 1, 5, 0);
+					puff_roll = RAND_MAX;
+					HWCL_LineSprite (&line, &sprite, 1, 5, draw_puff, 1.0 / RAND_MAX);
+					expect (sprite.endTime == sprite.startTime + 5 * (.025 + .01), "line maximum lifetime", n);
 					expect (!memcmp (sprite.origin, expected, sizeof(expected)) &&
 						sprite.startTime == 1 + (n / (float)count) * .75, "line advances across gaps", n);
 				}
@@ -2465,6 +2473,22 @@ static void test_effects (void)
 				child->velocity[0] == (20 - y) * 20 && child->velocity[1] == -(10 - x) * 20,
 				"half-turn puff angle and tangent use rounded offsets", seed);
 		}
+	}
+
+	for (int full = 0; full <= 1; ++full)
+	{
+		reset_world ();
+		cl.time = 1.25;
+		host_frametime = .125;
+		if (full) fill_pool ();
+		ex = full ? hwcl_explosions : HWCL_NewExplosion (HWM_BSPARK);
+		ex->startTime = -100;
+		ex->endTime = cl.time + .01;
+		ex->frameFunc = HWCL_TelEffectUpdate;
+		HWCL_TelEffectUpdate (ex);
+		expect (ex->startTime == (full ? cl.time + .01 : -100) &&
+			ex->frameFunc == (full ? HWCL_TelPuffMove : NULL),
+			"puff reschedule uses post-allocation deadline and excludes equality", full);
 	}
 
 	/* Delayed, expired and non-colliding effects share the same frame step. */
