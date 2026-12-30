@@ -1009,9 +1009,9 @@ extern "C" fn try_trail_sprite(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryMeteorWave"]
 extern "C" fn try_meteor_wave(
-    emitter: *mut u8, dt: f64, draw: extern "C" fn() -> i32,
+    emitter: *mut u8, now: f64, dt: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, *mut u8),
+    emit: extern "C" fn(*mut u8, *mut u8, &ExplosionMotion),
 ) -> i32 {
     let rate = if dt <= 0.05 { 16.0 } else { 8.0 };
     let chance = (dt / 0.4 * rate) as f32;
@@ -1024,28 +1024,25 @@ extern "C" fn try_meteor_wave(
     let status = resolve(41, &mut model); // HWM_TEMPMETR
     if status != 0 || model.is_null() { return status; }
 
-    // The opaque emitter may be recycled by any allocation. Each guaranteed
-    // launch consumes six draws before the optional final roll.
-    for _ in 0..whole {
-        emit(emitter, model);
-    }
-    if whole <= 0 || extra() {
-        emit(emitter, model);
-    }
+    // The pool adds the live emitter position after allocating each slot.
+    // Finish all six launch draws before rolling for an extra meteor.
+    let mut meteor = ExplosionMotion {
+        start: now,
+        end: now + 2.0,
+        angular_velocity: [800.0; 3],
+        effect_flags: 1, // HWEX_ROTATE
+        ..Default::default()
+    };
+    let mut launch = || {
+        for axis in &mut meteor.origin[..2] { *axis = (draw() % 160 - 80) as f32; }
+        for axis in &mut meteor.velocity[..2] { *axis = (draw() % 180 - 90) as f32; }
+        meteor.velocity[2] = (-1600 - draw() % 200) as f32;
+        meteor.scale = 200 + draw() % 120;
+        emit(emitter, model, &meteor);
+    };
+    for _ in 0..whole { launch(); }
+    if whole <= 0 || extra() { launch(); }
     0
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_LaunchMeteor"]
-extern "C" fn launch_meteor(ex: &mut ExplosionMotion, now: f64, draw: extern "C" fn() -> i32) {
-    for axis in &mut ex.origin[..2] { *axis += (draw() % 160 - 80) as f32; }
-    for axis in &mut ex.velocity[..2] { *axis = (draw() % 180 - 90) as f32; }
-    ex.effect_flags = 1; // HWEX_ROTATE
-    ex.start = now;
-    ex.end = now + 2.0;
-    ex.angular_velocity = [800.0; 3];
-    ex.velocity[2] = (-1600 - draw() % 200) as f32;
-    ex.scale = 200 + draw() % 120;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
