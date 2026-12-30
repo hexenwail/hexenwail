@@ -2137,6 +2137,22 @@ static void test_effects (void)
 		expect (live_explosions () == loaded + 1, "grenade launch count", r);
 		expect (rand() == next, "grenade launch draw cursor", r);
 	}
+	/* Cancellation, unlike an absent model, ends the burst immediately. */
+	{
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+		cancel_model = 3;
+		srand (83);
+		HWCL_MultiGrenadeThink (ex);
+		cancel_model = 0;
+		int next = rand ();
+		srand (83);
+		(void)rand (); /* count */
+		(void)rand (); /* first model */
+		expect (host_status == 3 && live_explosions () == 1 && next == rand () &&
+				ex->frameFunc == HWCL_MultiGrenadeExplodeSound,
+				"cancelled grenade stops before motion draws", -1);
+	}
 	for (n = 0; n < 3; ++n)
 	{
 		hwcl_explosion_t piece = {0};
