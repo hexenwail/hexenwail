@@ -29,20 +29,58 @@ fn download_component(part: &[u8]) -> bool {
     }
 }
 
-fn download_name(name: &[u8]) -> bool {
-    // Require a subdirectory: the gamedir root holds config.cfg and paks.
-    name.len() < 64 && name.contains(&b'/') && !name.starts_with(b".") &&
-        !name.windows(2).any(|pair| pair == b"..") &&
-        !name.iter().any(|&c| c.is_ascii_control() || b"\\:<>\"|?*".contains(&c)) &&
-        name.split(|&c| c == b'/').all(download_component)
-}
-
+/// Return the validated byte length, or zero for a rejected path.
 /// # Safety
 /// Supply a readable, terminated file name for this call.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
-    // SAFETY: validation borrows the terminated name without calling the host.
-    download_name(unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes()) as c_int
+pub unsafe extern "C" fn HWCL_DownloadNameLength(name: *const c_char) -> usize {
+    let path = core::ffi::CStr::from_ptr(name).to_bytes();
+    // Require a subdirectory: never write beside the gamedir's config or paks.
+    if path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
+        && !path.windows(2).any(|pair| pair == b"..")
+        && !path.iter().any(|&b| b < 32 || b == 127 || b"\\:<>\"|?*".contains(&b))
+        && path.split(|&b| b == b'/').all(download_component)
+    {
+        path.len()
+    } else {
+        0
+    }
+}
+
+#[repr(C)]
+pub struct Transfer {
+    name: [c_char; 64],
+    tempname: [c_char; 68],
+    percent: c_int,
+    bytes: core::ffi::c_long,
+}
+
+#[no_mangle]
+pub extern "C" fn HWCL_ResetTransfer(file: &mut Transfer) {
+    file.name[0] = 0;
+    file.tempname[0] = 0;
+    file.percent = 0;
+    file.bytes = 0;
+}
+
+/// # Safety
+/// After a filesystem miss, name still holds the validated len bytes plus NUL.
+/// The initialized transfer and 73-byte command are disjoint from the source.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_BuildDownloadRequest(
+    name: *const c_char, len: usize, file: &mut Transfer, command: *mut c_char,
+) {
+    use core::ptr::copy_nonoverlapping as copy;
+    const PREFIX: &[u8] = b"download ";
+    const SUFFIX: &[u8] = b".tmp\0";
+    file.bytes = 0;
+    file.percent = 0;
+    copy(name, file.name.as_mut_ptr(), len + 1);
+    let temp = file.tempname.as_mut_ptr();
+    copy(name, temp, len);
+    copy(SUFFIX.as_ptr().cast(), temp.add(len), SUFFIX.len());
+    copy(PREFIX.as_ptr().cast(), command, PREFIX.len());
+    copy(name, command.add(PREFIX.len()), len + 1);
 }
 
 /// # Safety
@@ -76,23 +114,32 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
     core::ptr::null()
 }
 
-#[repr(C)]
-pub struct DownloadMeter {
-    percent: c_int,
-    bar: [u8; 11],
-}
-
-// Legacy hwsv arithmetic can wrap mid-file. Keep the last high-water
-// mark rather than clamping an overflowed report to apparent completion.
+/// # Safety
+/// The client owns two disjoint 64-byte outputs and a terminated name.
+/// A non-null terminal status is terminated and leaves the plaque untouched.
 #[no_mangle]
-pub extern "C" fn HWCL_DownloadMeter(previous: c_int, reported: c_int) -> DownloadMeter {
-    let percent = if reported <= 100 { previous.max(reported) } else { previous };
+pub unsafe extern "C" fn HWCL_DownloadProgress(
+    file: &mut Transfer, reported: c_int, status: *const c_char,
+    line: *mut c_char, plaque: *mut c_char,
+) {
+    // Legacy hwsv arithmetic can wrap mid-file. Don't turn overflow into 100%.
+    if reported <= 100 { file.percent = file.percent.max(reported); }
+    let (percent, bytes) = (file.percent, file.bytes);
     let mut bar = *b"          \0";
     for (i, cell) in bar[..10].iter_mut().enumerate() {
         if percent < (i as c_int + 1) * 10 { break; }
         *cell = b'=';
     }
-    DownloadMeter { percent, bar }
+    // Put numbers first so only the filename is clipped by the loading plaque.
+    if status.is_null() {
+        q_snprintf(line, 64, b"[%s] %3d%% %ld B\0".as_ptr().cast(),
+                   bar.as_ptr(), percent, bytes);
+        q_snprintf(plaque, 64, b"Downloading %d%% (%ld KB) %s\0".as_ptr().cast(),
+                   percent, bytes / 1024, file.name.as_ptr());
+    } else {
+        q_snprintf(line, 64, b"[%s] %3d%% %ld B %s\0".as_ptr().cast(),
+                   bar.as_ptr(), percent, bytes, status);
+    }
 }
 
 // Matches hwcl_block_t. Even ignored and over-limit payloads must be consumed.
@@ -107,15 +154,18 @@ pub struct DownloadPacket {
     size: c_int,
     percent: c_int,
     payload: c_int,
+    total: core::ffi::c_long,
 }
 
 /// # Safety
 /// The packet thread owns MSG and supplies the selected buffer's cursize.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_DownloadBlock(
-    requested: c_int, packet_size: c_int, received: c_long, limit: c_long,
+    file: &Transfer, walking: c_int, packet_size: c_int, limit: core::ffi::c_long,
 ) -> DownloadPacket {
     use DownloadBlock::*;
+    let requested = walking != 0 && file.name[0] != 0;
+    let mut total = file.bytes;
     // Read both fields even on a short packet to preserve MSG's sticky error
     // and the exact cursor left by the two scalar reads.
     // SAFETY: exclusive packet cursor, sampled after both header reads.
@@ -125,20 +175,22 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
     let kind = if failed != 0 {
         Ignore
     } else if size < 0 {
-        if requested != 0 { Refused } else { Ignore }
+        if requested { Refused } else { Ignore }
     } else if size > packet_size - payload {
         Overrun
     } else {
-        // SAFETY: the payload fits within the selected packet.
-        unsafe { msg_readcount += size; }
-        if requested == 0 { Ignore }
+        msg_readcount += size;
+        if !requested { Ignore }
         else if size == 0 { Empty }
-        else if received > limit - c_long::from(size) { Limit }
-        // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
-        else if percent == 100 { Complete }
-        else { More }
+        else if total > limit - core::ffi::c_long::from(size) { Limit }
+        else {
+            // C commits the proposed total only after a full fwrite.
+            total += core::ffi::c_long::from(size);
+            // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
+            if percent == 100 { Complete } else { More }
+        }
     };
-    DownloadPacket { kind, size, percent, payload }
+    DownloadPacket { kind, size, percent, payload, total }
 }
 
 // Limits count emitted bytes, not skipped separators or quotes.
@@ -369,72 +421,43 @@ pub enum SignonAction {
     Ignore, Forward, Spawn, Skins, Changing, Reconnect,
 }
 
-// HW stufftext is not an H2 console command. The three handshake
-// prefixes carry server arguments; map and download transitions must
-// match the entire line, including its newline.
-#[forbid(unsafe_code)]
-fn signon_action(line: &[u8]) -> SignonAction {
-    use SignonAction::*;
-    let starts = |prefix: &[u8]| line.get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix));
-    if starts(b"cmd spawn ") { Spawn }
-    else if starts(b"cmd prespawn ") || starts(b"cmd begin") { Forward }
-    else if line.eq_ignore_ascii_case(b"skins\n") { Skins }
-    else if line.eq_ignore_ascii_case(b"changing\n") { Changing }
-    else if line.eq_ignore_ascii_case(b"reconnect\n") { Reconnect }
-    else { Ignore }
+#[repr(i32)]
+pub enum SignonStep {
+    SoundList, ModelList, Prespawn, Begin,
 }
 
-/// Leave logging, network writes and potentially aborting transitions in C.
-///
 /// # Safety
-/// The client thread owns the active reader and its string scratch space.
-/// `text` must point to a writable output slot disjoint from the reader.
-/// Consume any returned string before the next MSG_ReadString.
+/// The caller supplies an exclusive 40-byte buffer and a local signon step,
+/// never a wire opcode. Even two signed 32-bit fields fit with the terminator.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: *mut *const c_char) -> SignonAction {
-    // SAFETY: read one command and check the same cursor before another read.
-    let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
-    if failed != 0 {
-        // SAFETY: initialize the caller's output even on a truncated command.
-        unsafe { *text = core::ptr::null() };
-        return SignonAction::Ignore;
-    }
-    // SAFETY: the output slot is disjoint from the terminated scratch string,
-    // which is not reused during classification.
-    unsafe { *text = line };
-    signon_action(unsafe { core::ffi::CStr::from_ptr(line) }.to_bytes())
+pub unsafe extern "C" fn HWCL_BuildSignon(
+    reply: *mut c_char, step: SignonStep, server: c_int, offset: c_int,
+) {
+    let format: &[u8] = match step {
+        SignonStep::SoundList => b"soundlist %d %d\0",
+        SignonStep::ModelList => b"modellist %d %d\0",
+        SignonStep::Prespawn => b"prespawn %d %d\0",
+        SignonStep::Begin => b"begin %d\0",
+    };
+    q_snprintf(reply, 40, format.as_ptr().cast(), server, offset);
 }
 
-/// A long level name is truncated; an oversized game directory is rejected.
-///
+/// Return the final high-water count, zero while incomplete, or -1 for a
+/// bad offset. Only a complete non-final chunk produces a signon reply.
 /// # Safety
-/// Own the active message reader and provide a writable array disjoint from
-/// its string scratch. Consume the scratch before reading another string.
-unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
-    // SAFETY: MSG_ReadString terminates its scratch even on a short read,
-    // and the destination array has exactly N bytes.
-    unsafe { crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N }
-}
-
-/// The server sends zero-based chunk offsets, but slot zero is reserved.
-/// Consume excess entries without growing the bound used by the loaders.
-///
-/// # Safety
-/// Own the active reader and supply `limit` writable slots disjoint from
-/// the reader's scratch and the continuation output.
+/// The packet thread owns limit writable MAX_QPATH rows, a separate 40-byte
+/// reply and, for models only, an exclusive cache invalidation flag.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPrecacheList(
-    chunked: c_int,
-    names: *mut [c_char; 64],
-    limit: c_int,
-    next: &mut c_int,
+    names: *mut [c_char; 64], limit: c_int, chunked: c_int, count: c_int,
+    models_dirty: *mut c_int, server: c_int, reply: *mut c_char,
 ) -> c_int {
-    // SAFETY: the packet thread owns the active cursor throughout this read.
-    let read_offset = || if chunked != 0 { unsafe { MSG_ReadLong() } } else { 0 };
-    let offset = read_offset();
-    // Check before adding one. A short offset also yields -1.
+    *reply = 0;
+    let offset = if chunked != 0 { MSG_ReadLong() } else { 0 };
+    // Validate before converting the zero-based offset to a one-based slot.
     if !(0..limit).contains(&offset) { return -1; }
+    // A short record can still replace names before the read fails.
+    if !models_dirty.is_null() { *models_dirty = 1; }
     let mut index = offset + 1;
     loop {
         // SAFETY: the terminated scratch stays live until the next string read.
@@ -447,11 +470,14 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
             index += 1;
         }
     }
-    let continuation = read_offset();
-    // SAFETY: the same reader is still exclusively owned by this thread.
-    if unsafe { msg_badread } != 0 { return 0; }
-    *next = continuation;
-    index
+    let continuation = if chunked != 0 { MSG_ReadLong() } else { 0 };
+    if msg_badread != 0 { return 0; }
+    if continuation != 0 {
+        let step = if models_dirty.is_null() { SignonStep::SoundList } else { SignonStep::ModelList };
+        HWCL_BuildSignon(reply, step, server, continuation);
+        return 0;
+    }
+    count.max(index)
 }
 
 /// Stop before reading the player: FS_HWGamedir can reject the directory

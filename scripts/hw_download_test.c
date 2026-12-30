@@ -141,7 +141,7 @@ static size_t q_strlcpy (char *dst, const char *src, size_t siz)
 	return len;
 }
 
-static int q_snprintf (char *str, size_t size, const char *fmt, ...)
+int q_snprintf (char *str, size_t size, const char *fmt, ...)
 {
 	va_list	ap;
 	int	n;
@@ -150,19 +150,6 @@ static int q_snprintf (char *str, size_t size, const char *fmt, ...)
 	n = vsnprintf (str, size, fmt, ap);
 	va_end (ap);
 	return n;
-}
-
-static char *va (const char *fmt, ...)
-{
-	static char	buf[4][1024];
-	static int	idx;
-	va_list		ap;
-
-	idx = (idx + 1) & 3;
-	va_start (ap, fmt);
-	vsnprintf (buf[idx], sizeof(buf[idx]), fmt, ap);
-	va_end (ap);
-	return buf[idx];
 }
 
 static void rec_console_append (const char *text)
@@ -402,8 +389,9 @@ static void begin_download (const char *name)
 	HWCL_CancelDownload ();
 	hwcl_download_type = hwcl_dl_model;
 	hwcl_download_number = 1;
-	q_strlcpy (hwcl_download_name, name, sizeof(hwcl_download_name));
-	q_snprintf (hwcl_download_tempname, sizeof(hwcl_download_tempname), "%s.tmp", name);
+	q_strlcpy (hwcl_transfer.name, name, sizeof(hwcl_transfer.name));
+	q_snprintf (hwcl_transfer.tempname, sizeof(hwcl_transfer.tempname), "%s.tmp", name);
+	hwcl_transfer.bytes = 0;
 	/* One entry, already "present", so the walk that follows a finished or
 	 * abandoned file terminates instead of asking for more. */
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
@@ -524,10 +512,10 @@ static void test_name_safety (void)
 	int i;
 
 	for (i = 0; reject[i]; i++)
-		CHECK (!HWCL_DownloadNameIsSafe (reject[i]),
+		CHECK (!HWCL_DownloadNameLength (reject[i]),
 			"accepted unsafe name \"%s\"", reject[i]);
 	for (i = 0; accept[i]; i++)
-		CHECK (HWCL_DownloadNameIsSafe (accept[i]),
+		CHECK (HWCL_DownloadNameLength (accept[i]) == strlen (accept[i]),
 			"rejected legitimate name \"%s\"", accept[i]);
 
 	/* MAX_QPATH-1 is the last accepted length; one more is refused.  Asserted
@@ -547,7 +535,19 @@ static void test_name_safety (void)
 	CHECK (!sent_cmd ("download"), "requested an unsafe name from the server");
 	CHECK (console_said ("Refusing to download unsafe path"),
 		"unsafe name was refused silently");
-	CHECK (hwcl_download_name[0] == 0, "unsafe name became the active download");
+	CHECK (hwcl_transfer.name[0] == 0, "unsafe name became the active download");
+
+	stub_fs_fileexists = 1;
+	CHECK (HWCL_CheckOrDownloadFile (NAME_LONGEST_OK), "cached file stalled the walk");
+	CHECK (!rec_stringcmd_count && !hwcl_transfer.name[0] && !hwcl_transfer.tempname[0],
+		"cached file started a transfer");
+	stub_fs_fileexists = 0;
+	CHECK (!HWCL_CheckOrDownloadFile (NAME_LONGEST_OK), "missing file was skipped");
+	CHECK (rec_stringcmd_count == 1 && !strcmp (rec_stringcmd[0], "download " NAME_LONGEST_OK),
+		"maximum-length request was not sent intact");
+	CHECK (!strcmp (hwcl_transfer.name, NAME_LONGEST_OK) &&
+		!strcmp (hwcl_transfer.tempname, NAME_LONGEST_OK ".tmp"), "download paths were truncated");
+	HWCL_CancelDownload ();
 }
 
 /* ================================================================== */
@@ -561,7 +561,7 @@ static void test_size_negative (void)
 	feed_block (-1, 0, NULL, 0);
 	CHECK (console_said ("Server cannot send maps/gone.bsp"),
 		"size -1 was not reported as a refusal");
-	CHECK (hwcl_download_name[0] == 0, "size -1 left the download active");
+	CHECK (hwcl_transfer.name[0] == 0, "size -1 left the download active");
 	CHECK (!exists ("maps/gone.bsp.tmp"), "size -1 left a temp file behind");
 	CHECK (rec_disconnects == 0, "size -1 dropped the connection");
 	/* The walk continues: the one-entry model list finishes and asks to spawn. */
@@ -572,7 +572,7 @@ static void test_size_negative (void)
 	begin_download ("maps/gone.bsp");
 	feed_block (-32768, 0, NULL, 0);
 	CHECK (rec_disconnects == 0, "size -32768 dropped the connection");
-	CHECK (hwcl_download_name[0] == 0, "size -32768 left the download active");
+	CHECK (hwcl_transfer.name[0] == 0, "size -32768 left the download active");
 }
 
 static void test_size_zero (void)
@@ -584,7 +584,7 @@ static void test_size_zero (void)
 		"an empty block was not reported");
 	CHECK (!exists ("maps/empty.bsp"), "an empty block created the target file");
 	CHECK (!exists ("maps/empty.bsp.tmp"), "an empty block left a temp file");
-	CHECK (hwcl_download_name[0] == 0, "an empty block left the download active");
+	CHECK (hwcl_transfer.name[0] == 0, "an empty block left the download active");
 	CHECK (rec_disconnects == 0, "an empty block dropped the connection");
 
 	/* percent 100 must not make an empty block count as a finished file. */
@@ -654,7 +654,7 @@ static void test_unsolicited (void)
 	rec_reset ();
 	HWCL_CancelDownload ();
 	hwcl_download_type = hwcl_dl_model;
-	hwcl_download_name[0] = 0;
+	hwcl_transfer.name[0] = 0;
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
 	CHECK (msg_readcount == 3 + (int) sizeof(payload),
 		"a nameless block was not consumed");
@@ -697,11 +697,11 @@ static void test_size_cap (void)
 	rec_reset ();
 	begin_download ("maps/cap.bsp");
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
-	hwcl_download_bytes = HWCL_DOWNLOAD_MAX_BYTES - (long) sizeof(payload);
+	hwcl_transfer.bytes = HWCL_DOWNLOAD_MAX_BYTES - (long) sizeof(payload);
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
 	CHECK (!console_said ("exceeds the"), "a block landing exactly on the cap was refused");
-	CHECK (hwcl_download_bytes == HWCL_DOWNLOAD_MAX_BYTES,
-		"byte counter is %ld, expected %ld", hwcl_download_bytes,
+	CHECK (hwcl_transfer.bytes == HWCL_DOWNLOAD_MAX_BYTES,
+		"byte counter is %ld, expected %ld", hwcl_transfer.bytes,
 		HWCL_DOWNLOAD_MAX_BYTES);
 
 	/* One byte past it is not. */
@@ -709,7 +709,7 @@ static void test_size_cap (void)
 	CHECK (msg_readcount == 4, "over-limit block left bytes in the message");
 	CHECK (console_said ("exceeds the 64 MB download limit"),
 		"passing the cap was not reported");
-	CHECK (hwcl_download_name[0] == 0, "passing the cap left the download active");
+	CHECK (hwcl_transfer.name[0] == 0, "passing the cap left the download active");
 	CHECK (!exists ("maps/cap.bsp"), "passing the cap renamed a partial file into place");
 	CHECK (!exists ("maps/cap.bsp.tmp"), "passing the cap left a temp file");
 	CHECK (rec_loadmodels_calls == 1, "passing the cap did not resume the walk");
@@ -718,20 +718,20 @@ static void test_size_cap (void)
 	/* The running total is a long on purpose.  Counted in an int, a server
 	 * that kept feeding blocks would wrap the sum negative right here and
 	 * sail straight past the cap. */
-	CHECK (sizeof(hwcl_download_bytes) >= sizeof(long),
+	CHECK (sizeof(hwcl_transfer.bytes) >= sizeof(long),
 		"the byte counter is %d bytes, too narrow to hold the sum safely",
-		(int) sizeof(hwcl_download_bytes));
+		(int) sizeof(hwcl_transfer.bytes));
 	rec_reset ();
 	begin_download ("maps/cap2.bsp");
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
-	hwcl_download_bytes = (long) INT_MAX;
+	hwcl_transfer.bytes = (long) INT_MAX;
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
 	CHECK (console_said ("exceeds the"), "a block at INT_MAX slipped under the cap");
 	CHECK (!exists ("maps/cap2.bsp"), "a block at INT_MAX renamed a partial file");
 
 	rec_reset ();
 	begin_download ("maps/cap3.bsp");
-	hwcl_download_bytes = LONG_MAX;
+	hwcl_transfer.bytes = LONG_MAX;
 	feed_block (1, 100, payload, 1);
 	CHECK (console_said ("exceeds the") && msg_readcount == 4,
 		"byte ceiling wrapped at LONG_MAX");
@@ -787,6 +787,7 @@ static void test_progress_display (void)
 	feed_block (sizeof(payload), 40, payload, sizeof(payload));
 	CHECK (!strncmp (rec_status, "Downloading 40% (0 KB) maps/", 28),
 		"a long name pushed the progress off the plaque: '%s'", rec_status);
+	CHECK (strlen (rec_status) == sizeof(rec_status) - 1, "plaque clipped the filename early");
 	HWCL_CancelDownload ();
 
 	rec_reset ();
@@ -878,7 +879,7 @@ static void test_percent_guard (void)
 				"percent %d did not keep the partial file open", midfile[i]);
 			CHECK (sent_cmd ("nextdl"),
 				"percent %d did not ask for the next block", midfile[i]);
-			CHECK (hwcl_download_name[0] != 0,
+			CHECK (hwcl_transfer.name[0] != 0,
 				"percent %d cleared the active download", midfile[i]);
 			HWCL_CancelDownload ();
 			CHECK (!exists ("maps/pct.bsp.tmp"),
@@ -891,6 +892,8 @@ static void test_percent_guard (void)
 	begin_download ("maps/pct.bsp");
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
 	CHECK (exists ("maps/pct.bsp"), "percent 100 did not complete the file");
+	CHECK (console_said ("[==========] 100% 16 B complete\n"),
+		"one-block completion was not printed: %s", rec_console);
 	CHECK (!exists ("maps/pct.bsp.tmp"), "percent 100 left the temp file");
 	CHECK (filesize ("maps/pct.bsp") == (long) sizeof(payload),
 		"completed file is %ld bytes, expected %d",
@@ -948,7 +951,7 @@ static void test_rename_guard (void)
 		fclose (f);
 		CHECK (!strcmp (buf, "ORIGINAL"), "the pre-existing file was overwritten: \"%s\"", buf);
 	}
-	CHECK (hwcl_download_name[0] == 0, "the discard left the download active");
+	CHECK (hwcl_transfer.name[0] == 0, "the discard left the download active");
 	CHECK (rec_loadmodels_calls == 1, "the discard did not resume the walk");
 	CHECK (rec_invalidates == 0, "a discarded download invalidated the lookup batch");
 	unlink (tmppath ("maps/pre.bsp"));
@@ -972,7 +975,7 @@ static void test_rename_guard (void)
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
 	CHECK (console_said ("Download path for maps/long.bsp is too long"),
 		"an unrepresentable path was not reported");
-	CHECK (hwcl_download_name[0] == 0, "the path failure left the download active");
+	CHECK (hwcl_transfer.name[0] == 0, "the path failure left the download active");
 	CHECK (rec_loadmodels_calls == 1, "the path failure did not resume the walk");
 	stub_makepath_fail = 0;
 	unlink (tmppath ("maps/long.bsp.tmp"));
@@ -1035,6 +1038,20 @@ static void test_walk_requests (void)
 		"the walk did not request the first missing model");
 	CHECK (!strcmp (rec_status, "Downloading maps/world.bsp"),
 		"the walk did not put the download on the plaque: '%s'", rec_status);
+	/* A refusal after a partial write drops only this file, not the walk. */
+	feed_block (1, 75, (const byte *)"x", 1);
+	CHECK (exists ("maps/world.bsp.tmp"), "partial model never reached disk");
+	feed_block (-1, 0, NULL, 0);
+	CHECK (!exists ("maps/world.bsp.tmp") && sent_cmd ("download models/thing.mdl"),
+		"refusal did not clear the partial and resume after the inline model");
+	feed_block (1, 5, (const byte *)"y", 1);
+	CHECK (console_said ("[          ]   5% 1 B\r"),
+		"the next model inherited the previous byte count or meter");
+	HWCL_CancelDownload ();
+	CHECK (!exists ("models/thing.mdl.tmp") && !hwcl_transfer.name[0] &&
+		!hwcl_transfer.tempname[0] && !hwcl_transfer.percent && !hwcl_transfer.bytes &&
+		hwcl_download_type == hwcl_dl_none && !hwcl_download_number,
+		"cancel did not retire the transfer and its walk");
 
 	/* Inline brush models have no file to fetch: asking hwsv for "*1" gets a
 	 * refusal at best, and the walk must step over them rather than stall on
@@ -1072,8 +1089,8 @@ static void test_walk_requests (void)
 	HWCL_ModelNextDownload ();
 	CHECK (sent_cmd ("download maps/world.bsp"), "the walk did not start at index 1");
 	rec_reset ();
-	hwcl_download_name[0] = 0;
-	hwcl_download_tempname[0] = 0;
+	hwcl_transfer.name[0] = 0;
+	hwcl_transfer.tempname[0] = 0;
 	HWCL_RequestNextDownload ();
 	CHECK (sent_cmd ("download models/thing.mdl"),
 		"the walk did not resume past the file it just handled");
