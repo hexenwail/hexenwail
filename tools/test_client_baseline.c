@@ -1060,6 +1060,15 @@ static void hw_hud (void)
 	extern int view_latches;
 	extern vec3_t latched_angles;
 	int flags = 0x104, entity = 1;
+	/* A pitch-only HW kick must retire the other axes of an H2 sample
+	 * even when the pitch itself is unchanged. */
+	byte punch[] = {SU_PUNCH1 | SU_PUNCH2 | SU_PUNCH3, 0, 254, 6, 248};
+	cl.time = 9;
+	packet_begin (punch, sizeof(punch));
+	assert (h2_packet (svc_clientdata, sizeof(punch)));
+	assert (cl.punchtime == 9 && cl.punchangle[0] == -2);
+	assert (cl.punchangle[1] == 6 && cl.punchangle[2] == -8);
+
 	int latches = view_latches;
 	cl.viewentity = 7;
 	cl.viewent.drawflags = 0x20;
@@ -1071,14 +1080,13 @@ static void hw_hud (void)
 	HWCL_ReadStat (stats, false);
 	assert (stats[31] == 255 && stats[0] == -2);
 	cl.time = 10;
-	v_punchangles[0][0] = 1;
-	v_punchangles[0][1] = 2;
-	v_punchangles[0][2] = 3;
 	HWCL_ReadView (HW_SVC_SMALLKICK, &entity, &flags);
 	assert (cl.punchangle[0] == -2 && !cl.punchangle[1] && !cl.punchangle[2]);
-	assert (cl.punchtime == 10 && v_punchangles[1][2] == 3);
+	assert (cl.punchtime == 10 && v_punchangles[1][0] == -2);
+	assert (v_punchangles[1][1] == 6 && v_punchangles[1][2] == -8);
 	cl.time = 11;
 	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
+	assert (cl.punchangle[PITCH] == -4 && cl.punchtime == 11);
 	cl.time = 12;
 	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
 	assert (cl.punchangle[0] == -4 && cl.punchtime == 11);
@@ -1095,6 +1103,15 @@ static void hw_hud (void)
 	assert (cl.viewent.colorshade == 0xd3);
 	HWCL_ReadView (HW_SVC_SETVIEW, &entity, &flags);
 	assert (entity == -2 && cl.viewentity == 7 && view_latches == latches + 1);
+	/* Repeating a small kick must also preserve the interpolation
+	 * interval and leave the following service unread. */
+	cl.time = 13;
+	HWCL_ReadView (HW_SVC_SMALLKICK, &entity, &flags);
+	cl.time = 14;
+	HWCL_ReadView (HW_SVC_SMALLKICK, &entity, &flags);
+	assert (cl.punchangle[PITCH] == -2 && cl.punchtime == 13);
+	assert (v_punchangles[1][PITCH] == -4 && v_punchangles[0][PITCH] == -2);
+	assert (view_latches == latches + 1 && entity == -2 && flags == 0x181);
 	aligned ();
 	for (int cut = 0; cut < 3; cut++) {
 		packet_begin (buf + 14, cut);

@@ -190,11 +190,39 @@ pub struct ServerData {
     spectator: c_int,
 }
 
-/// A long level name is truncated; an oversized game directory is rejected.
-///
-/// # Safety
-/// Own the active message reader and provide a writable array disjoint from
-/// its string scratch. Consume the scratch before reading another string.
+#[repr(C)]
+pub enum SignonAction {
+    Ignore, Forward, Spawn, Skins, Changing, Reconnect,
+}
+
+// HW stufftext is not an H2 console command. The three handshake
+// prefixes carry server arguments; map and download transitions must
+// match the entire line, including its newline.
+fn signon_action(line: &[u8]) -> SignonAction {
+    use SignonAction::*;
+    let starts = |prefix: &[u8]| line.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix));
+    if starts(b"cmd spawn ") { Spawn }
+    else if starts(b"cmd prespawn ") || starts(b"cmd begin") { Forward }
+    else if line.eq_ignore_ascii_case(b"skins\n") { Skins }
+    else if line.eq_ignore_ascii_case(b"changing\n") { Changing }
+    else if line.eq_ignore_ascii_case(b"reconnect\n") { Reconnect }
+    else { Ignore }
+}
+
+// Leave logging, network writes and potentially aborting transitions in C.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: &mut *const c_char) -> SignonAction {
+    let line = MSG_ReadString();
+    if msg_badread != 0 {
+        *text = core::ptr::null();
+        return SignonAction::Ignore;
+    }
+    *text = line;
+    signon_action(core::ffi::CStr::from_ptr(line).to_bytes())
+}
+
+// A long level name is truncated; an oversized game directory is rejected.
 unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     // SAFETY: MSG_ReadString terminates its scratch even on a short read,
     // and the destination array has exactly N bytes.
@@ -233,20 +261,12 @@ pub unsafe extern "C" fn HWCL_ReadServerHeader(
 /// `data` must be writable and disjoint from the reader and movement state.
 /// Protocols >= 25 also require two aligned writable float outputs.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadServerPlayer(
-    data: *mut ServerData,
-    protocol: c_int,
-    maxspeed: *mut f32,
-    entgravity: *mut f32,
-) -> c_int {
-    // SAFETY: the caller owns the resumed cursor and writable level name.
-    let slot = unsafe { MSG_ReadByte() };
-    unsafe { read_name(&raw mut (*data).levelname) };
+pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
+    let slot = MSG_ReadByte();
+    read_name(&raw mut (*data).levelname);
     // Even on badread the original finishes the state reset / partial reads.
-    // SAFETY: the protocol determines whether the float outputs are used.
-    unsafe { crate::pmove::read_movevars(protocol >= 25, maxspeed, entgravity) };
-    // SAFETY: this is the same reader's error flag after all ordered reads.
-    if unsafe { msg_badread != 0 } {
+    crate::pmove::read_movevars(protocol >= 25);
+    if msg_badread != 0 {
         return 0;
     }
     // SAFETY: publish the remaining fields only after a complete read.

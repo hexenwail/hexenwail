@@ -1369,14 +1369,11 @@ unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
         svc::SET_VIEW | svc::SET_ANGLE => service,
         34 | 35 => {
             // HW small/big kicks carry no payload and are not fixangles.
-            let next = [if service == 34 { -2.0 } else { -4.0 }, 0.0, 0.0];
-            // SAFETY: The history and change timestamp are independent of
-            // the clock and the current client punch vector.
-            let (history, last, time) = unsafe { (&mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time) };
-            if crate::cl_clock::record_punch(history, last, time, next) {
-                // SAFETY: No history borrow crosses this write.
-                unsafe { *F.punch = next; }
-            }
+            // SAFETY: the client fields are disjoint; no callbacks run during the update.
+            crate::cl_clock::set_pitch(
+                &mut *(&raw mut v_punchangles), &mut *F.punch, &mut *F.punchtime,
+                *F.time, if service == 34 { -2.0 } else { -4.0 },
+            );
             return;
         }
         53 => svc::SET_VIEW_TINT,
@@ -1428,22 +1425,15 @@ unsafe fn client_data() {
         if bits & (4 << i) != 0 { unsafe { (*F.punch)[i] = wire.signed() as f32; } }
         if bits & (32 << i) != 0 { velocity[0][i] = (wire.signed() * 16) as f32; }
     }
-    // SAFETY: Separate history and timestamp outputs, with clock and punch by value.
-    unsafe {
-        crate::cl_clock::record_punch(
-            &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
-        );
-    }
-    // SAFETY: The motion bits update only the corresponding client scalars.
-    unsafe {
-        *F.ground = (bits & 1024 != 0) as i32;
-        *F.water = (bits & 2048 != 0) as i32;
-    }
-    // SAFETY: The fixed stats array is exclusive during these scalar reads.
-    let stats = unsafe { &mut *F.stats };
-    if bits & 4096 != 0 { stats[5] = wire.byte(); }
-    if bits & 8192 != 0 { stats[4] = wire.byte(); }
-    if bits & 16384 != 0 { stats[2] = wire.short(); }
+    // SAFETY: the client owns disjoint history and timestamp storage.
+    crate::cl_clock::record_punch(
+        &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
+    );
+    *F.ground = (bits & 1024 != 0) as i32;
+    *F.water = (bits & 2048 != 0) as i32;
+    if bits & 4096 != 0 { (*F.stats)[5] = byte(); }
+    if bits & 8192 != 0 { (*F.stats)[4] = byte(); }
+    if bits & 16384 != 0 { (*F.stats)[2] = short(); }
 }
 
 // Entity updates. Model changes can enter the renderer before the frame

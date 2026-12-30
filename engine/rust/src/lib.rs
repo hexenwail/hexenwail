@@ -609,7 +609,7 @@ pub mod cl_hw_serverdata;
 pub mod cl_entities_hw;
 #[cfg(feature = "cl_entities_hw")]
 mod cl_packed_hw;
-#[cfg(feature = "cl_parse_h2")]
+#[cfg(any(feature = "cl_parse_h2", all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target"))))]
 mod cl_clock;
 #[cfg(feature = "cl_parse_h2")]
 #[deny(unsafe_op_in_unsafe_fn)]

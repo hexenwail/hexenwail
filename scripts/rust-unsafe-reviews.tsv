@@ -21,6 +21,9 @@ engine/rust/src/net_udp_socket.rs	#2112: Pass platform-sized handles unchanged a
 engine/rust/src/net_win_h2.rs	#2112: On the network thread, pair each successful Winsock startup with cleanup and use only the installed driver table and live socket handles.
 engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A reservation can restart at offset zero; recompute the print destination after overflow instead of writing before the allocation.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
+engine/rust/src/cl_parse_h2.rs	#2269: HW kicks borrow disjoint punch, history and timestamp fields without reading bytes or calling back. #2279: The packet thread copies the origin before borrowing the bounded live view baseline. No callbacks or retained references. #2237: Origin and angle histories are disjoint.
+engine/rust/src/cl_punch.rs	#2269: Decay borrows disjoint punch, timestamp and two-sample history fields only for a synchronous safe update. Time and decayed pitch are copied scalars.
+engine/rust/src/cl_hw_serverdata.rs	#2167: The client lends one writable pointer slot separate from MSG storage. Only a successful read publishes the terminated string; C consumes it before the next string read and runs transitions after Rust returns. #2165: Player parsing writes only bounded serverdata fields. #2251: Stack commands remain disjoint from the connected client's queue.
 engine/rust/src/cl_clock.rs	#2223: The HW packet thread owns the selected MSG reader and a disjoint clock. The scalar float read invokes no callbacks; only the Siege offset is written, even on short input.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/cl_receive.rs	#2111: The packet thread consumes each active connection's message before polling again. Release map and channel borrows before parsing, disconnecting or publishing the next frame.
@@ -67,6 +70,7 @@ engine/rust/src/pr_persist.rs	#2113: Keep the save record and stream live while 
 engine/rust/src/pr_strings.rs	#2113: VM handles resolve against the loaded program or current host storage. Copy ephemeral text before a callback can recycle its backing buffer.
 engine/rust/src/pr_validate.rs	#2113: Only inspect the loaded image within its declared extents and publish validation outputs into caller-provided live storage.
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
+engine/rust/src/cl_effect.rs	#2221: The packet thread passes the active MSG data and extent. Preflight bounds the mask load, retains no packet borrow through rendering and commits the record end only after successful callbacks. The checked result is a writable C pair of ints.
 engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
 engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
 engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Bound directory and member access by the owning allocation and end borrows before host callbacks.
@@ -158,7 +162,7 @@ engine/rust/src/snd_playback/music.rs	#2107: Keep selection strings terminated a
 engine/rust/src/snd_playback/music_client.rs	#2107: Read into aligned scratch space and consume only bytes returned by the codec before close.
 engine/rust/src/snd_playback/silent.rs	#2107: Borrow initialized cvars and engine-owned arguments only for the current dispatch.
 engine/rust/src/movement.rs	#2109: Math adapters take numeric values by copy and do not retain caller storage.
-engine/rust/src/pmove.rs	#2109: The active movement context owns the player state and bounded collision lists; release temporary borrows before tracing.
+engine/rust/src/pmove.rs	#2165: The client thread owns the MSG cursor and prediction state. Signon and live overrides write movevars without foreign output pointers or callbacks. #2109: The active movement context owns the player state and bounded collision lists; release temporary borrows before tracing.
 engine/rust/src/pmovetst.rs	#2109: Each test uses the current player hulls and live physical entities; trace outputs must remain writable for the call.
 engine/rust/src/sv_move.rs	#2109: Monster movement reads live edicts and copies vectors before callbacks that can relink or free entities.
 engine/rust/src/sv_phys.rs	#2109: Physics uses current server storage; callbacks may change either participant, and traces must not borrow temporary vectors.
