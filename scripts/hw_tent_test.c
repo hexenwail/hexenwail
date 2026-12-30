@@ -1044,7 +1044,7 @@ static void test_effects (void)
 				continue;
 			ex = &hwcl_explosions[n++];
 			expect (ex->model == HWCL_TEntModel (red ? HWM_REDSMK1 : HWM_WHTSMK1) &&
-					ex->origin[0] == 10 && ex->origin[1] == 20 && ex->velocity[0] == 0 &&
+					!ex->flags && ex->origin[0] == 10 && ex->origin[1] == 20 && ex->velocity[0] == 0 &&
 					ex->origin[2] == (r ? 30 : 30 - 5 * puff) && ex->velocity[2] == (r ? -10 : 8) &&
 					ex->velocity[1] == (r ? 8 - 8 * puff : 0) && ex->startTime == cl.time &&
 					ex->endTime == cl.time + 0.5, "raven fan or rising stack", type);

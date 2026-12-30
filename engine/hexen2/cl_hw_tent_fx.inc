@@ -332,7 +332,13 @@ static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
 	VectorCopy (velocity, ex->velocity);
 	ex->startTime = start;
 	ex->endTime = end;
-	ex->flags = DRF_TRANSLUCENT;
+	return ex;
+}
+
+static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
+		const vec3_t velocity, double start, double end)
+{
+	HWCL_PlaceSmoke (model, origin, velocity, start, end)->flags = DRF_TRANSLUCENT;
 }
 
 static int HWCL_TryPlaySound (int id, vec3_t pos)
