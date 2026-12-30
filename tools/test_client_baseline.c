@@ -63,8 +63,11 @@ void R_AddEfrags (entity_t *ent)
 	linked = ent;
 }
 
+static int cancel_unlink;
 int Host_TryRemoveEfrags (entity_t *ent)
 {
+	if (cancel_unlink)
+		return 3;
 	if (linked == ent)
 		linked = NULL;
 	return 0;
@@ -1758,8 +1761,18 @@ static void packet_baseline (void)
 	assert (ent.model == &model && ent.forcelink && ent.msgtime == 13);
 	assert (origins[0][0] == -60 && origins[1][0] == -60 && angles[0][1] == 90 && angles[1][1] == 90);
 	assert (linked == &ent);
+	cancel_unlink = 1;
+	assert (HWCL_TryProjectPacket (&ent, 14, NULL, 39, NULL, true, &reset) == 3);
+	cancel_unlink = 0;
+	assert (linked == &ent && ent.model == &model && ent.baseline.flags == BE_ON);
+	assert (!HWCL_TryProjectPacket (&ent, 14, NULL, 39, NULL, true, &reset));
+	assert (!reset && !linked && !ent.model && !ent.baseline.flags && !ent.forcelink);
+	assert (!ent.colormap && !ent.skinnum && !ent.msgtime && !origins[1][0]);
+	state.origin[0] = 42;
+	assert (!HWCL_TryProjectPacket (&ent, 15, NULL, 39, &state, false, &reset));
+	assert (reset && linked == &ent && origins[0][0] == 42 && origins[1][0] == 42);
 	cl.model_precache[513] = NULL;
-	assert (!HWCL_TryProjectPacket (&ent, 14, NULL, 39, &state, true, &reset));
+	assert (!HWCL_TryProjectPacket (&ent, 16, NULL, 39, &state, true, &reset));
 	assert (reset && !linked && !ent.model);
 	cl.model_precache[513] = saved;
 }

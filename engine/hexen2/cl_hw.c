@@ -632,15 +632,6 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		CL_Muzzle_NewHWEntity (entitynum);
 }
 
-static void HWCL_ClearEntity (int entitynum)
-{
-	entity_t *ent = &cl_entities[entitynum];
-
-	if (ent->efrag)
-		R_RemoveEfrags (ent);
-	memset (ent, 0, sizeof(*ent));
-}
-
 void HWCL_ApplyState (void)
 {
 	hwcl_entity_cursor_t cursor = {0};
@@ -664,11 +655,6 @@ void HWCL_ApplyState (void)
 	while (HWCL_NextEntity (hwcl_server_state.players, hwcl_server_state.entities,
 			&cursor, &hwcl_players_seen))
 	{
-		if (!cursor.state)
-		{
-			HWCL_ClearEntity (cursor.number);
-			continue;
-		}
 		if (cursor.announce)
 			Con_DPrintf ("HexenWorld player %d spawned.\n", cursor.number - 1);
 		HWCL_CopyEntity (cursor.number, cursor.state, cursor.player, new_update);

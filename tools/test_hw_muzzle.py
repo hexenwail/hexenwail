@@ -124,9 +124,8 @@ shot's split shots carrying on its slide, a magic missile in the same
 message untouched; the ravens never slid; the cvar off mid-slide; two
 shots' missiles that could have swapped both dropped.
 
-For the packet entities it compiles cl_hw.c's HWCL_CopyEntity and
-HWCL_ClearEntity (hwcl_entity_state_t and HWCL_TryProjectPacket as the
-files have them) and cl_muzzle.c's CL_Muzzle_NewHWEntity,
+For packet activation and retirement it compiles cl_hw.c's HWCL_CopyEntity
+with HWCL_TryProjectPacket and cl_muzzle.c's CL_Muzzle_NewHWEntity,
 CL_Muzzle_HWEntities, CL_Muzzle_BeginFrame, CL_Muzzle_Apply and
 CL_Muzzle_Clear, drives them as HWCL_ApplyState and the relink do, and
 checks with the real judge: the gate; our grenade drawn at the gun, half
@@ -1699,7 +1698,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 }
 """
 
-# slice 4: what cl_hw.c's HWCL_CopyEntity and HWCL_ClearEntity and
+# slice 4: what cl_hw.c's HWCL_CopyEntity and
 # cl_muzzle.c's CL_Muzzle_BeginFrame and CL_Muzzle_Clear need, after the
 # slide types. The engine archive projects packet poses; only the model
 # lookup and player paint are stubbed here.
@@ -2570,8 +2569,8 @@ static void PooledFlyers (void)
 	judge_real = 0;
 }
 
-/* slice 4: the packet entities, through cl_hw.c's HWCL_CopyEntity and
- * HWCL_ClearEntity, cl_muzzle.c's hooks, CL_Muzzle_BeginFrame and slide,
+/* slice 4: the packet entities, through cl_hw.c's HWCL_CopyEntity,
+ * cl_muzzle.c's hooks, CL_Muzzle_BeginFrame and slide,
  * and the real judge */
 static qmodel_t hamthrow_model = {"models/hamthrow.mdl", 1}, assgren_model = {"models/assgren.mdl", 1},
 	birdmsl2_model = {"models/birdmsl2.mdl", 1}, scrbpbdy_model = {"models/scrbpbdy.mdl", 1},
@@ -2604,7 +2603,7 @@ static void EFrame (double dt, int msg)
 		if (estates[i].active)
 			HWCL_CopyEntity (i, &estates[i], false, msg);
 		else if (cl_entities[i].baseline.flags & BE_ON)
-			HWCL_ClearEntity (i);
+			HWCL_CopyEntity (i, NULL, false, msg);
 	}
 	cl.num_entities = NSTATES;
 	CL_Muzzle_HWEntities ();
@@ -2837,14 +2836,14 @@ static void PacketEntities (void)
 	EReset (&v_assgr_model);
 	Put (40, M_GRENADE, 40, -8, -2);
 	HWCL_CopyEntity (40, &estates[40], false, true);
-	HWCL_ClearEntity (40);
+	HWCL_CopyEntity (40, NULL, false, true);
 	CL_Muzzle_HWEntities ();
 	Check (mz_count == 0 && !cl_entities[40].model && Near (cl_entities[40].origin, 0, 0, 0),
 	       "removed before its judge: freed, never judged, its origin untouched");
 	/* and one removed mid-slide is freed by the hand-over, not left to the relink */
 	m = OwnGrenade ();
 	m->flown = true;
-	HWCL_ClearEntity (40);
+	HWCL_CopyEntity (40, NULL, false, true);
 	CL_Muzzle_HWEntities ();
 	Check (mz_count == 0, "removed mid-slide: freed at once");
 	EReset (&scarabst_model);
@@ -3004,7 +3003,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
         if fn == "MZ_Judge_Shot":
             body = body.replace("MZ_Judge_Shot (", "MZ_Judge_Shot_Real (", 1)
         out += body + "\n"
-    for fn in ("HWCL_PackedModels", "HWCL_PackedMuzzle", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity", "HWCL_ClearEntity"):
+    for fn in ("HWCL_PackedModels", "HWCL_PackedMuzzle", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity"):
         out += function_body(hw, fn) + "\n"
     return out
 

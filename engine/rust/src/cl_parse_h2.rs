@@ -2364,6 +2364,15 @@ unsafe extern "C" fn try_project_packet(
     ent: *mut u8, msgtime: f64, player: *mut Presentation, slot: i32,
     packet: *const crate::cl_entities_hw::Entity, advance: i32, reset_out: *mut i32,
 ) -> i32 {
+    // A null cursor sample retires the slot. The renderer still needs the
+    // old links; only the next active sample should signal a new entity.
+    if packet.is_null() {
+        checked!(Host_TryRemoveEfrags(ent));
+        ptr::write_bytes(ent, 0, F.stride);
+        *reset_out = 0;
+        return 0;
+    }
+
     let model = render_model((*packet).model, player.as_ref());
     let model_changed = field!(ent, model, Model) != model;
     if model_changed { checked!(Host_TryRemoveEfrags(ent)); }
