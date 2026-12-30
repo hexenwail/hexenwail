@@ -310,6 +310,14 @@ static mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *m)
 	return &test_leaf;
 }
 
+static int meteor_block, meteor_probes;
+static vec3_t meteor_points[10];
+static int meteor_empty (vec3_t point)
+{
+	VectorCopy (point, meteor_points[meteor_probes]);
+	return ++meteor_probes != meteor_block;
+}
+
 static sfx_t test_sfx[64];
 static int sfx_count;
 static sfx_t *S_PrecacheSound (const char *name)
@@ -1668,6 +1676,33 @@ static void test_effects (void)
 
 	reset_world ();
 	int last_roll;
+	/* Block each tenth in turn. Zero means clear, eleven means the
+	 * distance ran out and no BSP lookup should occur. */
+	for (meteor_block = 0; meteor_block <= 11; ++meteor_block)
+	{
+		hwcl_explosion_t meteor = {0};
+		vec3_t start = {-4095.125f, 77.625f, 1500.75f};
+		vec3_t end = {3911.375f, -131.125f, -2001.875f}, last, point;
+		VectorCopy (start, meteor.oldorg);
+		VectorCopy (end, meteor.origin);
+		VectorCopy (start, last);
+		meteor.data = meteor_block == 11 ? 80 : 160;
+		meteor_probes = 0;
+		int bursts = HWCL_MeteorImpact (&meteor, &meteor.data, .05, meteor_empty);
+		int probes = meteor_block == 11 ? 0 : meteor_block ? meteor_block : 10;
+		expect (meteor_probes == probes && bursts == (meteor_block ? 12 : 0),
+			"meteor stops at first obstruction or distance limit", meteor_block);
+		for (n = 0; n < probes; ++n)
+		{
+			VectorScale (end, .1 * (n + 1), point);
+			VectorMA (point, 1.0 - .1 * (n + 1), start, point);
+			expect (!memcmp (point, meteor_points[n], sizeof(point)), "meteor probe rounding", n);
+			if (n + 1 != meteor_block)
+				VectorCopy (point, last);
+		}
+		expect (!memcmp (meteor.origin, meteor_block && probes ? last : end, sizeof(end)),
+			"meteor keeps last free point only on collision", meteor_block);
+	}
 	expect (HWCL_MeteorBudget (0.05, &last_roll) == 2 && last_roll == -1,
 			"50 ms produces two guaranteed meteors", -1);
 	expect (HWCL_MeteorBudget (0.0625, &last_roll) == 2 && last_roll == 25,
