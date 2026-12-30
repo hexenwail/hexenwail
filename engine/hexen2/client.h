@@ -665,7 +665,7 @@ void V_SetContentsColor (int contents);
 void CL_ClearEffects (void);
 void CL_EndEffect (void);
 void CL_ParseEffect (void);
-void CL_ParseHWEffect (int type);
+void CL_ParseHWEffect (byte slot, int type);
 qboolean CL_EndHWEffect (void);
 int HWCL_TranslateEffectType (int wire_type);
 int CL_HWFixedEffectEnd (int wire_type, int cursor, int packet_size);
