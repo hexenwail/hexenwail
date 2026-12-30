@@ -328,7 +328,19 @@ qmodel_t *Mod_FindName(const char *s)
 	return &models[i];
 }
 qmodel_t *Mod_ForName(const char *s, qboolean crash) { EV("%s %d", s, crash); return Mod_FindName(s); }
-sfx_t *S_PrecacheSound(const char *s) { static sfx_t sample; EV("%s", s); return &sample; }
+#ifdef TEST_BASELINE
+const char *cancel_precache;
+int sound_finishes;
+#endif
+sfx_t *S_PrecacheSound(const char *s)
+{
+	static sfx_t sample;
+	EV("%s", s);
+#ifdef TEST_BASELINE
+	if (cancel_precache && !strcmp(cancel_precache, s)) Host_EndGame("precache cancelled");
+#endif
+	return &sample;
+}
 void SCR_SetLoadingStatus(const char *fmt, ...)
 {
 	char text[256]; va_list ap;
@@ -396,7 +408,11 @@ RECORD(SCR_BeginLoadingPlaque)
 RECORD(SCR_LoadingTick)
 RECORD(S_BeginPrecaching)
 RECORD(S_ClearPrecache)
+#ifdef TEST_BASELINE
+void S_EndPrecaching(void) { sound_finishes++; }
+#else
 RECORD(S_EndPrecaching)
+#endif
 RECORD(SbarQ_Intermission)
 #ifndef TEST_BASELINE
 RECORD(Sbar_Changed)

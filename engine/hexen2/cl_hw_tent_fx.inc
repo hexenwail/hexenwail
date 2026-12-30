@@ -250,7 +250,7 @@ static const char *const hwcl_tent_sound_names[HWS_COUNT - HWS_EXPLODE] =
 
 static sfx_t	*hwcl_tent_sfx[HWS_COUNT];
 
-/* CL_TryEndSounds has rebuilt H2's sound bank. Acquire HW's four native
+/* HWCL_TryLoadSounds has rebuilt H2's sound bank. Acquire HW's four native
  * impact slots independently, never the Quake overrides. */
 extern int CL_TryPrecacheImpactSounds (sfx_t *out[4]);
 static int HWCL_PrecacheTEntSounds (void)

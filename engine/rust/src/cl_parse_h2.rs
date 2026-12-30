@@ -3297,12 +3297,11 @@ unsafe fn hw_static() -> i32 {
 
 /// # Safety
 /// Run on the client thread with the sound precache and its callbacks installed.
-#[export_name = "CL_TryBeginSounds"]
-unsafe extern "C" fn begin_sounds(clear_slots: i32) -> i32 {
+unsafe fn begin_sounds(clear_slots: bool) -> i32 {
     invoke!(S_ClearPrecache);
     // H2 already cleared these slots before reading the server lists.
     // SAFETY: The live sample table has SOUNDS writable pointer slots.
-    if clear_slots != 0 { unsafe { ptr::write_bytes(F.samples, 0, SOUNDS as usize); } }
+    if clear_slots { unsafe { ptr::write_bytes(F.samples, 0, SOUNDS as usize); } }
     // SAFETY: No sample-table borrow spans checked sound initialization.
     unsafe { Cmd_TryInvoke(S_BeginPrecaching) }
 }
@@ -3310,8 +3309,7 @@ unsafe extern "C" fn begin_sounds(clear_slots: i32) -> i32 {
 /// # Safety
 /// Run on the client thread with a terminated sound name stable across
 /// loading callbacks and a writable sample table.
-#[export_name = "CL_TryLoadSound"]
-unsafe extern "C" fn load_sound(name: *const c_char, index: i32, total: i32) -> i32 {
+unsafe fn load_sound(name: *const c_char, index: i32, total: i32) -> i32 {
     if !(0..SOUNDS).contains(&index) {
         // SAFETY: A checked host error consumes the literal synchronously.
         return unsafe { Host_PacketError(Disposition::Drop, c"Invalid sound precache index".as_ptr()) };
@@ -3325,11 +3323,30 @@ unsafe extern "C" fn load_sound(name: *const c_char, index: i32, total: i32) -> 
 
 /// # Safety
 /// Run on the client thread with the sound and temporary-entity backends ready.
-#[export_name = "CL_TryEndSounds"]
-unsafe extern "C" fn end_sounds() -> i32 {
+unsafe fn end_sounds() -> i32 {
     invoke!(S_EndPrecaching);
     // SAFETY: The sound backend was finalized by the preceding checked callback.
     unsafe { Cmd_TryInvoke(CL_PrecacheTEntSounds) }
+}
+
+/// # Safety
+/// Run on the client thread. The finalized HW list contains count terminated
+/// rows of MAX_QPATH bytes and stays allocated through loading callbacks.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryLoadSounds"]
+unsafe extern "C" fn hw_load_sounds(names: *const [c_char; 64], count: i32) -> i32 {
+    // SAFETY: HW installs the same backends as H2 but reuses the old slots.
+    checked!(unsafe { begin_sounds(true) });
+    for index in 1..count {
+        // SAFETY: The list reader caps count at SOUNDS. Keep raw pointers
+        // across callbacks so a sparse row retains its original wire index.
+        let name = unsafe { names.add(index as usize).cast::<c_char>() };
+        if unsafe { *name } == 0 { continue; }
+        // SAFETY: The row is terminated and independent of the sample table.
+        checked!(unsafe { load_sound(name, index, count - 1) });
+    }
+    // SAFETY: All requested loads completed without a host exit.
+    unsafe { end_sounds() }
 }
 
 /// # Safety
@@ -3554,7 +3571,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 invoke!(CL_NextDemo);
             }
             // SAFETY: The H2 sound slots were cleared during list decoding.
-            BeginSounds => checked!(unsafe { begin_sounds(0) }),
+            BeginSounds => checked!(unsafe { begin_sounds(false) }),
             // SAFETY: All pending sound loads have returned successfully.
             EndSounds => checked!(unsafe { end_sounds() }),
             SaveMessage => {
