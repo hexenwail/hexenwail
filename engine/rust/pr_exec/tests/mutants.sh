@@ -12,7 +12,7 @@ mkdir -p "$work/engine/rust"
 ln -s "$root"/{scripts,common} "$work/"
 ln -s "$root"/engine/{hexen2,h2shared,hexenworld,tests} "$work/engine/"
 cp -r engine/rust/{Cargo.toml,build.rs,src,pr_exec,pr_boundary} "$work/engine/rust/"
-ln -s "$root"/engine/rust/*.{h,c,inc} "$root"/engine/rust/{sv_spawn_hw,sv_phys,host_tick,mathlib,hashindex} "$work/engine/rust/"
+ln -s "$root"/engine/rust/*.{h,c,inc} "$root"/engine/rust/{pr_client,sv_main,sv_spawn_hw,sv_phys,host_tick,mathlib,hashindex} "$work/engine/rust/"
 # The runner locates the source tree relative to itself, not through a symlink.
 mkdir "$work/gates"
 cp "scripts/check-rust-pr-$suite.sh" "$work/gates/run.sh"
