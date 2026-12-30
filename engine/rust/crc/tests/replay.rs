@@ -119,6 +119,16 @@ fn null_pointer_with_zero_count() {
     assert_eq!(unsafe { CRC_Block(core::ptr::null(), 0) }, 0xffff);
 }
 
+#[test]
+fn negative_lengths_never_become_unsigned_slice_lengths() {
+    for count in [-1, i32::MIN] {
+        let mut crc = 0xbeef;
+        unsafe { CRC_ProcessBlock(core::ptr::null(), &mut crc, count) };
+        assert_eq!(crc, 0xbeef);
+        assert_eq!(unsafe { CRC_Block(core::ptr::null(), count) }, 0xffff);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Exhaustive cross-check against an INDEPENDENT reference.
 //
