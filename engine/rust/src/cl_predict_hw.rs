@@ -693,7 +693,7 @@ mod ffi {
     ) -> FramePlan {
         // Use the raw server view, never the presentation camera fallback.
         // Even with replay disabled, a visible single step remains valid.
-        let target = unsafe { crate::cl_entities_hw::HWCL_PredictionTarget(players, view, local) };
+        let target = unsafe { crate::cl_entities_hw::prediction_target(players, view, local) };
         start_frame(p, !target.is_null(), enabled != 0, result)
     }
 
@@ -776,8 +776,25 @@ mod ffi {
         0
     }
 
+    #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
-    pub extern "C" fn HWCL_PrepareSingle(
+    pub unsafe extern "C" fn HWCL_PrepareSingle(
+        players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+        view: c_int, slot: c_int, result: &Prediction, local: &Flags, now: f64, teleport_until: f64,
+        angles: &Vec3, forward: f32, side: f32, up: f32,
+        buttons: c_int, impulse: c_int, light: c_int, seconds: f64,
+        step: &mut core::mem::MaybeUninit<SingleStep>,
+    ) -> *mut u8 {
+        if result.replayed != 0 { return core::ptr::null_mut(); }
+        let target = unsafe { crate::cl_entities_hw::prediction_target(players, view, slot) };
+        if target.is_null() { return target; }
+        let player = &players[slot as usize];
+        step.write(prepare_single(&player.origin, &player.velocity, result.oldbuttons,
+            local, now, teleport_until, angles, forward, side, up, buttons, impulse, light, seconds));
+        target
+    }
+
+    pub(super) fn prepare_single(
         origin: &Vec3, velocity: &Vec3, oldbuttons: c_int,
         local: &Flags, now: f64, teleport_until: f64,
         angles: &Vec3, forward: f32, side: f32, up: f32,

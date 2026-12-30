@@ -66,15 +66,17 @@ PRELUDE = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-typedef int qboolean;
-#define true 1
-#define false 0
-typedef float vec_t;
-typedef vec_t vec3_t[3];
-#define VectorCopy(a,b)		((b)[0] = (a)[0], (b)[1] = (a)[1], (b)[2] = (a)[2])
-#define VectorSubtract(a,b,c)	((c)[0] = (a)[0] - (b)[0], (c)[1] = (a)[1] - (b)[1], (c)[2] = (a)[2] - (b)[2])
-#define VectorClear(a)		((a)[0] = (a)[1] = (a)[2] = 0)
-#define VectorLength(a)		sqrt ((a)[0] * (a)[0] + (a)[1] * (a)[1] + (a)[2] * (a)[2])
+#include "quakedef.h"
+#include "cl_hw_entities.h"
+#include "fields.h"
+static int signon = SIGNONS;
+static qmodel_t model, *world = &model;
+static entity_t rendered[2] = {[1] = {.model = &model}};
+static hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {{.active = true}};
+const parse_fields_t H2_ParseFields = {
+	.signon = &signon, .world = &world, .entities = rendered, .stride = sizeof(entity_t),
+	.offsets = {[7] = offsetof(entity_t, model)}
+};
 '''
 
 HARNESS = r'''
@@ -329,7 +331,7 @@ static void run_session (session_t *S)
 		/* HWCL_ApplyState: what the client knows of the world, then the replay */
 		cl_world.solids = cl_solids;
 		cl_world.pick = pick;
-		plan = HWCL_PredStartFrame (&pr, true, S->replay, &result);
+		plan = HWCL_PredStartFrame (&pr, players, 1, 0, S->replay, &result);
 		cl_world.n = S->client_ignores_door || !plan.reach ? 0 :
 			HWCL_PredSelectSolids (cl_solids, n_cl, plan.replay.state.origin, plan.reach, 8, pick);
 		HWCL_PredDraw (&pr, &plan, &result, now / (double)US, accum / (double)US,
@@ -348,9 +350,13 @@ static void run_session (session_t *S)
 				S->fallbacks++;
 			if (S->replay && plan.commands >= 0)
 				S->clamped_frames++;
-			step = HWCL_PrepareSingle (record.origin, record.velocity, legacy_oldbuttons,
-					&flags, 0, 0, last.angles, last.forwardmove, last.sidemove, last.upmove,
-					last.buttons, last.impulse, last.lightlevel, last.msec / 1000.0);
+			VectorCopy (record.origin, players[0].origin);
+			VectorCopy (record.velocity, players[0].velocity);
+			result.oldbuttons = legacy_oldbuttons;
+			if (HWCL_PrepareSingle (players, 1, 0, &result, &flags, 0, 0,
+					last.angles, last.forwardmove, last.sidemove, last.upmove,
+					last.buttons, last.impulse, last.lightlevel, last.msec / 1000.0, &step) != &rendered[1])
+				abort ();
 			fake_step (&step.state, &step.flags, &step.cmd, NULL);
 			legacy_oldbuttons = step.state.oldbuttons;
 			drawn_x = step.state.origin[0];
@@ -692,8 +698,11 @@ def main():
         c = Path(td) / "h.c"
         c.write_text(src)
         exe = Path(td) / "h"
-        r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                            "-o", str(exe), str(c), *prediction_lib(td), "-lm"],
+        r = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                            "-DGLQUAKE", "-DH2W_INTEGRATED", "-I", str(INC.parent),
+                            "-I", str(ROOT / "engine/h2shared"), "-I", str(ROOT / "common"),
+                            "-I", str(ROOT / "engine/rust/cl_parse_h2/tests"),
+                            "-o", str(exe), str(c), *prediction_lib(td, entities=True), "-lm"],
                            capture_output=True, text=True)
         if r.returncode:
             sys.exit("FAIL: cl_hw_predict.inc does not build against the harness:\n" + r.stderr[-4000:])

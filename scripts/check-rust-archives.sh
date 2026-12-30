@@ -189,7 +189,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_IndexPackedModels HWCL_ProjectFlyers HWCL_AdvancePackedFrame HWCL_ProjectPool \
                        HWCL_PublishPlayerView HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_FindOrigin \
-                       HWCL_ViewSlot HWCL_PredictionTarget HWCL_CommitSingle HWCL_PublishFrame \
+                       HWCL_ViewSlot HWCL_CommitSingle HWCL_PublishFrame \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \

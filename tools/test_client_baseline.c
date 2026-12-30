@@ -1943,21 +1943,38 @@ static void player_view_baseline (void)
 	cls.signon = SIGNONS;
 	assert (HWCL_ViewSlot (1) == 0 && HWCL_ViewSlot (32) == 31);
 	assert (HWCL_ViewSlot (-1) == -1 && HWCL_ViewSlot (33) == -1);
-	assert (!HWCL_PredictionTarget (players, 0, -1));
-	assert (!HWCL_PredictionTarget (players, 33, 32));
-	assert (!HWCL_PredictionTarget (players, 32, 0));
-	assert (HWCL_PredictionTarget (players, 32, 31) == &cl_entities[32]);
+	hwcl_pred_result_t result = {.oldbuttons = 2};
+	hwcl_single_step_t step = {0};
+	players[31].velocity[2] = 63;
+	assert (!HWCL_PrepareSingle (players, 0, -1, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
+	assert (!HWCL_PrepareSingle (players, 33, 32, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
+	assert (!HWCL_PrepareSingle (players, 32, 0, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
+	assert (HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step) == &cl_entities[32]);
+	assert (step.state.velocity[2] == 63 && step.state.oldbuttons == 2 && step.cmd.forwardmove == 513);
+	result.replayed = true;
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			0, 0, 0, 0, 0, 0, 0.01, &step));
+	assert (step.cmd.forwardmove == 513);
+	result.replayed = false;
 	players[31].active = false;
-	assert (!HWCL_PredictionTarget (players, 32, 31));
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
 	players[31].active = true;
 	cls.signon = SIGNONS - 1;
-	assert (!HWCL_PredictionTarget (players, 32, 31));
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
 	cls.signon = SIGNONS;
 	cl.worldmodel = NULL;
-	assert (!HWCL_PredictionTarget (players, 32, 31));
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
 	cl.worldmodel = &model;
 	cl_entities[32].model = NULL;
-	assert (!HWCL_PredictionTarget (players, 32, 31));
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
 	cl_entities[32].model = previous;
 	cl.worldmodel = world;
 	cls.signon = signon;

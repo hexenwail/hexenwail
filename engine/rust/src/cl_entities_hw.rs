@@ -124,8 +124,8 @@ pub extern "C" fn HWCL_ViewSlot(view: c_int) -> c_int {
 /// # Safety
 /// The client thread owns the player table and initialized render bindings.
 /// The returned entity is valid only for the current map.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_PredictionTarget(
+#[cfg(feature = "cl_predict_hw")]
+pub(crate) unsafe fn prediction_target(
     players: &[Entity; PLAYERS], view: c_int, local: c_int,
 ) -> *mut u8 {
     let slot = HWCL_ViewSlot(view);

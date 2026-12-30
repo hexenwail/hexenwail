@@ -19,7 +19,6 @@ _Static_assert (HW_PARTICLE_TYPES == 29 && sizeof(ptype_t) == sizeof(int),
 		"Rust HW particle table layout");
 extern int HWCL_TryPresentation (int service, const ptype_t *map);
 extern int HWCL_ViewSlot (int view);
-extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
 extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
 extern int CL_TryBeginSounds (int clear_slots);
@@ -1122,23 +1121,15 @@ static void HWCL_PredictTrace (void)
  * tracking. */
 void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 {
-	const hwcl_entity_state_t *state;
 	hwcl_single_step_t step;
-	entity_t *ent;
-
-	if (hwcl_result.replayed)
-		return;
-	ent = HWCL_PredictionTarget (hwcl_server_state.players,
-			hwcl_server_state.viewentity, hwcl_playernum);
+	entity_t *ent = HWCL_PrepareSingle (hwcl_server_state.players, hwcl_server_state.viewentity,
+			hwcl_playernum, &hwcl_result, &hwcl_local, realtime, hwcl_teleport_until, cl.viewangles,
+			cmd->forwardmove, cmd->sidemove, cmd->upmove,
+			buttons, impulse, cmd->lightlevel, host_frametime, &step);
 	if (!ent)
 		return;
-	state = &hwcl_server_state.players[hwcl_playernum];
 
 	HWCL_PmoveReady ();
-	step = HWCL_PrepareSingle (state->origin, state->velocity, hwcl_result.oldbuttons,
-			&hwcl_local, realtime, hwcl_teleport_until, cl.viewangles,
-			cmd->forwardmove, cmd->sidemove, cmd->upmove,
-			buttons, impulse, cmd->lightlevel, host_frametime);
 	HWCL_PredStepPmove (&step.state, &step.flags, &step.cmd, NULL);
 	HWCL_CommitSingle (ent, &hwcl_result, &step.state);
 }
