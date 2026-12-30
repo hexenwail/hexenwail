@@ -769,19 +769,19 @@ def check(srcs, c_exe, td, tag):
 
 MUTANTS = [
     ("GOG searched before Steam", "store",
-     "    if has_steam {\n        push(&[path_bytes(&steam)], FROM_STEAM);\n    }\n"
-     "    if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {\n        push(&[path_bytes(&roots.gog)], FROM_GOG);\n    }\n",
-     "    if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {\n        push(&[path_bytes(&roots.gog)], FROM_GOG);\n    }\n"
-     "    if has_steam {\n        push(&[path_bytes(&steam)], FROM_STEAM);\n    }\n", 1),
+     "        if has_steam {\n            push(&[path_bytes(&steam)], FROM_STEAM);\n        }\n"
+     "        if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {\n            push(&[path_bytes(&roots.gog)], FROM_GOG);\n        }\n",
+     "        if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {\n            push(&[path_bytes(&roots.gog)], FROM_GOG);\n        }\n"
+     "        if has_steam {\n            push(&[path_bytes(&steam)], FROM_STEAM);\n        }\n", 1),
     ("a rerelease ahead of GOG's original (#1191)", "store",
-     "    if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {\n        push(&[path_bytes(&roots.gog)], FROM_GOG);\n    }\n"
-     "    if has_steam {\n        push(&[path_bytes(&steam), b\"/rerelease\"], FROM_STEAM_RERELEASE);\n    }\n",
-     "    if has_steam {\n        push(&[path_bytes(&steam), b\"/rerelease\"], FROM_STEAM_RERELEASE);\n    }\n"
-     "    if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {\n        push(&[path_bytes(&roots.gog)], FROM_GOG);\n    }\n", 1),
+     "        if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {\n            push(&[path_bytes(&roots.gog)], FROM_GOG);\n        }\n"
+     "        if has_steam {\n            push(&[path_bytes(&steam), b\"/rerelease\"], FROM_STEAM_RERELEASE);\n        }\n",
+     "        if has_steam {\n            push(&[path_bytes(&steam), b\"/rerelease\"], FROM_STEAM_RERELEASE);\n        }\n"
+     "        if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {\n            push(&[path_bytes(&roots.gog)], FROM_GOG);\n        }\n", 1),
     ("Steam's rerelease folder dropped", "store",
      '        push(&[path_bytes(&steam), b"/rerelease"], FROM_STEAM_RERELEASE);\n', "", 1),
     ("a PAK0.PAK that is not Quake's is taken", "store",
-     "        let kind = pak_quake(pak.as_ptr());", "        let kind = PAK_ORIGINAL;", 1),
+     "        let kind = probe(&pak);", "        let kind = PAK_ORIGINAL;", 1),
     ("a rerelease pak0 ranks with the original (#1191)", "store",
      "        15 => PAK_RERELEASE,", "        15 => PAK_ORIGINAL,", 1),
     ("the first rerelease is not kept over a later one", "store",
@@ -799,7 +799,8 @@ MUTANTS = [
     ("an original is not reported found", "store",
      "            PAK_ORIGINAL => FOUND_ORIGINAL,", "            PAK_ORIGINAL => 0,", 1),
     ("a pak that is not Quake's is reported as the original", "store",
-     "            _ => 0,\n        };", "            _ => FOUND_ORIGINAL,\n        };", 1),
+     "PAK_RERELEASE => FOUND_RERELEASE,\n                _ => 0,",
+     "PAK_RERELEASE => FOUND_RERELEASE,\n                _ => FOUND_ORIGINAL,", 1),
     ("the search stops at the first original, before seeing a rerelease", "store",
      "            best_rank = r;\n", "            best_rank = r;\n            if kind == PAK_ORIGINAL {\n                break;\n            }\n", 1),
     ("found is not cleared", "store", "    *found = 0;\n", "", 1),
@@ -813,32 +814,32 @@ MUTANTS = [
     ("Flatpak Steam dropped", "store",
      '    b"/.var/app/com.valvesoftware.Steam/.local/share/Steam",\n', "", 1),
     ("only the first valid Steam folder is read", "store",
-     "            if join(&mut dir, &[home, sub]) && steam_find_game(path_bytes(&dir), QUAKE_STEAM_APPID, out) {\n"
-     "                return true;\n            }",
-     "            if join(&mut dir, &[home, sub]) && Sys_FileType(dir.as_ptr()) == FS_ENT_DIRECTORY {\n"
-     "                return steam_find_game(path_bytes(&dir), QUAKE_STEAM_APPID, out);\n            }", 1),
+     "                if join(&mut dir, &[home, sub]) && steam_find_game(path_bytes(&dir), QUAKE_STEAM_APPID, out) {\n"
+     "                    return true;\n                }",
+     "                if join(&mut dir, &[home, sub]) && file_type(&dir) == FS_ENT_DIRECTORY {\n"
+     "                    return steam_find_game(path_bytes(&dir), QUAKE_STEAM_APPID, out);\n                }", 1),
     ("an app id outside \"apps\" counts", "store",
      ' && s(path[2]) == b"apps"', "", 1),
     ("VDF \\n unescapes to n", "store",
-     "                    b'n' => b'\\n',\n                    b'r' => b'\\r',\n                    b't' => b'\\t',\n                    b'v' => 0x0b,",
-     "                    b'n' => b'n',\n                    b'r' => b'\\r',\n                    b't' => b'\\t',\n                    b'v' => 0x0b,", 1),
+     "                    b'n' => b'\\n',\n                        b'r' => b'\\r',\n                        b't' => b'\\t',\n                        b'v' => 0x0b,",
+     "                    b'n' => b'n',\n                        b'r' => b'\\r',\n                        b't' => b'\\t',\n                        b'v' => 0x0b,", 1),
     ("a stray character after a node's entries is accepted", "store",
-     "                if self.at(self.pos) != 0 {\n                    return false;\n                }",
-     "                if self.at(self.pos) != 0 {\n                    self.pos += 1;\n                }", 1),
+     "                if self.at(self.pos) != 0 {\n                        return false;\n                    }",
+     "                if self.at(self.pos) != 0 {\n                        self.pos += 1;\n                    }", 1),
     ("an incomplete Epic install is taken", "store",
      'json_find_bool(b, root, b"bIsIncompleteInstall") != Some(true)', "true", 1),
     ("any Epic app is taken", "store",
      "            Some(n) if &v[..n] == want => {}", "            Some(_) => {}", 1),
     ("-steam does not skip the Hexen II folder", "store",
-     "    if search & SEARCH_BASEDIR != 0 && !basedir.is_null() {", "    if !basedir.is_null() {", 1),
+     "    let base = if search & SEARCH_BASEDIR != 0 && !basedir.is_null() {", "    let base = if !basedir.is_null() {", 1),
     ("a JSON byte order mark is refused", "store",
      'let bom = if b.starts_with(b"\\xef\\xbb\\xbf") { 3 } else { 0 };', "let bom = 0;", 1),
     ("a JSON \\/ is not unescaped", "store", "                    b'/' => b'/',", "                    b'/' => b'\\\\',", 1),
     ("progs.dat need not be inside the file", "store",
      "            if pos < 0 || len < 0 || pos + len > size {\n                continue;\n            }", "", 1),
     ("a set quake_path searches the stores", "quakefs",
-     "        _ => fs_quake_find(setting, out),\n    };",
-     "        _ => fs_quake_find(setting, out) || quakestore::pick(&[], 0, out, &mut 0) != 0,\n    };", 1),
+     "        _ => unsafe { fs_quake_find(setting, out) },\n    };",
+     "        _ => unsafe { fs_quake_find(setting, out) || quakestore::pick(&[], 0, out, &mut 0) != 0 },\n    };", 1),
     ("a registered Steam install hides the store", "menu",
      '\t\tcase FS_QUAKE_FROM_STEAM:\treturn "Found registered Quake (Steam)";\n', "", 1),
     ("the menu forgets which store", "menu",

@@ -2,6 +2,12 @@
 # Reusing the base revision's rationale does not authorize another change.
 #module (repository relative)	issue: invariant justifying the unsafe change
 engine/rust/src/msg_io.rs	#2112: The engine thread serializes scalar reads and keeps the selected descriptor and its initialized cursize bytes stable; the adapter borrows only that extent without callbacks and updates only the cursor or sticky error.
+engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
+engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
+engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
+engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Bound directory and member access by the owning allocation and end borrows before host callbacks.
+engine/rust/src/quakestore.rs	#2108: Use terminated paths during platform queries and bound reads by the opened file; do not retain temporary discovery buffers.
+engine/rust/src/wad.rs	#2108: The loaded WAD owns directory and lump bytes until replacement; validate offsets and lengths before accessing either span.
 engine/rust/src/cl_orientation.rs	#2115: HW passes a readable velocity and writable three-float angles; libm takes only double values and retains no pointers.
 engine/rust/src/cl_parse_h2.rs	#2111: The engine thread borrows disjoint 64-grade score and renderer maps only during translation, with twelve rows per selected class and no callbacks.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.

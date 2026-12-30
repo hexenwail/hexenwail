@@ -264,17 +264,17 @@ def source_checks(src):
     rs, menu = src["rs"], src["menu"]
     try:
         load = function(rs, "unsafe fn fs_quake_load(")
-        if "fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(pak, name))" not in load:
+        if "fs_quake_pak0_verdict(mode, |name| unsafe { fs_quake_pack_has(pak, name) })" not in load:
             errs.append("fs_quake_load does not take fs_quake_pak0_verdict's verdict")
         if load.index("fs_quake_pak0_verdict(") > load.index("fs_quake_add_siblings("):
             errs.append("fs_quake_load opens the siblings before pak0 is judged")
         init = rs[rs.index('pub unsafe extern "C" fn FS_Init()'):]
-        cmd = init[init.index("let set = fs_quake_load_paks(path, mode);"):]
-        cmd = cmd[:cmd.index("fs_quake_install(&set, mode, path);")]
-        if not re.search(r"fs_quake_pak0_verdict\(mode, \|name\| fs_quake_pack_has\(set\.pak\[0\], name\)\)"
-                         r"\s*== FS_QUAKE_PROBE_RERELEASE\s*\{\s*Sys_Error\(", cmd):
+        cmd = init[init.index("fs_quake_load_paks(path, mode)"):]
+        cmd = cmd[:cmd.index("fs_quake_install(&set, mode, path)")]
+        if not re.search(r"fs_quake_pak0_verdict\(mode, \|name\| unsafe \{ fs_quake_pack_has\(set\.pak\[0\], name\) \}\)"
+                         r"\s*== FS_QUAKE_PROBE_RERELEASE\s*\{\s*(?://[^\n]*\s*)*unsafe \{\s*Sys_Error\(", cmd):
             errs.append("-quakeprogs/-quakecross/-quakeplayer take a rerelease pak0 from the command line")
-        if 'pub unsafe extern "C" fn FS_QuakeRereleaseSupports(mode: c_int) -> c_int {\n' \
+        if 'pub extern "C" fn FS_QuakeRereleaseSupports(mode: c_int) -> c_int {\n' \
                 '    fs_quake_rerelease_supports(mode) as c_int\n}' not in rs:
             errs.append("FS_QuakeRereleaseSupports is not fs_quake_rerelease_supports")
         probe = function(rs, 'pub unsafe extern "C" fn FS_QuakeProbe(')
@@ -359,11 +359,11 @@ MUTANTS = [
     ("the Quake-gamecode modes stop needing progs.dat", "rs",
      '    if mode != FS_QUAKE_MAPS && !has(c"quake/progs.dat") {', "    if false {", 1),
     ("fs_quake_load ignores the verdict", "rs",
-     "    let verdict = fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(pak, name));",
+     "    let verdict = fs_quake_pak0_verdict(mode, |name| unsafe { fs_quake_pack_has(pak, name) });",
      "    let verdict = FS_QUAKE_PROBE_OK;", 1),
     ("the command line takes a rerelease for -quakeprogs", "rs",
-     "            == FS_QUAKE_PROBE_RERELEASE\n        {\n            Sys_Error(",
-     "            == -1\n        {\n            Sys_Error(", 1),
+     "            == FS_QUAKE_PROBE_RERELEASE\n        {",
+     "            == -1\n        {", 1),
     ("the menu export says no", "rs",
      "    fs_quake_rerelease_supports(mode) as c_int\n}", "    0\n}", 1),
     ("the menu lets every mode run on the rerelease", "menu",
