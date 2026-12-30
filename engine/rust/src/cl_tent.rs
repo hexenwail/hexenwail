@@ -101,17 +101,21 @@ extern "C" fn cube_beam(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_BurstBolts"]
-extern "C" fn burst_bolts(
-    entity: i32, origin: &Vec3, draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(i32, i32, &Vec3, &Vec3) -> i32,
-    radial: Option<extern "C" fn(f32, f32, f32, &mut Vec3)>,
-) {
-    let count = if radial.is_some() { 10 } else { 5 };
+#[export_name = "HWCL_TryLightningBurst"]
+extern "C" fn try_lightning_burst(
+    kind: i32, entity: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
+    play: extern "C" fn(i32, &mut Vec3) -> i32,
+    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
+    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+) -> i32 {
+    let status = play(effect_sound(kind, 0, draw), origin);
+    if status != 0 { return status; }
+    let radial = kind == 78;
+    let count = if radial { 10 } else { 5 };
     for tag in 0..count {
         let mut source = *origin;
         let mut dest;
-        if let Some(direction) = radial {
+        if radial {
             let angle = || ((draw() % 628) as f64 / 100.0) as f32;
             dest = [0.0; 3];
             direction(angle(), angle(), 75.0, &mut dest);
@@ -124,9 +128,14 @@ extern "C" fn burst_bolts(
             dest[1] += (draw() % 80 - 40) as f32;
             dest[2] += (64 + draw() % 48) as f32;
         }
-        // A refused stream consumes its own draws, but no later bolts'.
-        if emit(entity, tag, &source, &dest) == 0 { break; }
+        // Refusal ends only this burst. Cancellation also stops the
+        // sword's follow-up flash and explosion sound.
+        let mut created = 0;
+        let status = emit(entity, tag, &source, &dest, &mut created);
+        if status != 0 { return status; }
+        if created == 0 { break; }
     }
+    0
 }
 
 // Compute once per packet, including for the two-model axe and ice shots.

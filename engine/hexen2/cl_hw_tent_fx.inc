@@ -372,21 +372,30 @@ extern hwcl_beam_t HWCL_ResolveBeam (int profile, int tag, int (*draw)(void),
 
 /* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
  * only with HWCL_STREAM_ATTACHED, NULL otherwise. */
-static qboolean HWCL_TEntStream (int profile, int ent, int tag,
-		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
+static int HWCL_TryStream (int profile, int ent, int tag, const vec3_t source,
+		const vec3_t dest, const vec3_t attach_origin, int *created)
 {
 	const int valid = ent >= 0 && ent < HWCL_MAX_ENTITIES;
 	hwcl_beam_t beam = HWCL_ResolveBeam (profile, tag, rand, valid ? HWCL_TryEffectModel : NULL);
+	*created = 0;
 	if (!valid || beam.status)
-	{
-		Host_Propagate (beam.status);
-		return false;
-	}
+		return beam.status;
 	if (!CL_CreateStream (beam.type, ent, beam.flags, tag, beam.duration, beam.skin, beam.models,
 			source, dest, attach_origin))
-		return false;
+		return 0;
 	hwcl_tent_streams++;
-	return true;
+	*created = 1;
+	return 0;
+}
+
+static qboolean HWCL_TEntStream (int profile, int ent, int tag,
+		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
+{
+	int created;
+	int status = HWCL_TryStream (profile, ent, tag, source, dest, attach_origin, &created);
+	if (status)
+		Host_Propagate (status);
+	return created;
 }
 
 static int HWCL_EmitStormBeam (int ent, int tag, const vec3_t source,
@@ -886,20 +895,27 @@ static int HWCL_EmitChunk (const vec3_t pos, const vec3_t vel, int chType, int c
 	return HWCL_TryPlaceDebris (&piece, model, chType);
 }
 
-extern void HWCL_BurstBolts (int ent, const vec3_t pos, int (*draw)(void),
-		int (*emit)(int, int, const vec3_t, const vec3_t),
-		void (*radial)(float, float, float, vec3_t));
+extern int HWCL_TryLightningBurst (int type, int ent, vec3_t pos, int (*draw)(void),
+		int (*play)(int, vec3_t), int (*emit)(int, int, const vec3_t, const vec3_t, int *),
+		void (*direction)(float, float, float, vec3_t));
 
-static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest)
+static int HWCL_PlayLightning (int id, vec3_t pos)
 {
-	return HWCL_TEntStream (HWBEAM_BURST, ent, tag, source, dest, NULL);
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
 }
 
-static void HWCL_LightningBurst (int type, int ent, vec3_t pos)
+static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
 {
-	HWCL_PlayEffectSound (type, 0, pos);
-	HWCL_BurstBolts (ent, pos, rand, HWCL_EmitBurstBolt,
-			type == HWTE_LIGHTNINGEXPLODE ? HWCL_TEntDirection : NULL);
+	return HWCL_TryStream (HWBEAM_BURST, ent, tag, source, dest, NULL, created);
+}
+
+static qboolean HWCL_LightningBurst (int type, int ent, vec3_t pos)
+{
+	int status = HWCL_TryLightningBurst (type, ent, pos, rand,
+			HWCL_PlayLightning, HWCL_EmitBurstBolt, HWCL_TEntDirection);
+	if (status)
+		Host_Propagate (status);
+	return !status;
 }
 
 _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
@@ -1241,8 +1257,8 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_SCORCH);
 #endif
-		if (HWCL_TEntEntityOrigin (ent, org))
-			HWCL_LightningBurst (type, ent, pos);
+		if (HWCL_TEntEntityOrigin (ent, org) && !HWCL_LightningBurst (type, ent, pos))
+			return;
 		HWCL_SpellLayers (type, pos);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;

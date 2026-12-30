@@ -465,7 +465,7 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 
 static int burst_stop, burst_count;
 static vec3_t burst_source[10], burst_dest[10];
-static int capture_bolt (int ent, int tag, const vec3_t source, const vec3_t dest)
+static int capture_bolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
 {
 	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10)
 	{
@@ -475,7 +475,8 @@ static int capture_bolt (int ent, int tag, const vec3_t source, const vec3_t des
 	VectorCopy (source, burst_source[tag]);
 	VectorCopy (dest, burst_dest[tag]);
 	++burst_count;
-	return tag != burst_stop;
+	*created = tag != burst_stop;
+	return 0;
 }
 
 /* Snapshot every entity as it is linked; test 18 proves none of them is
@@ -1613,13 +1614,15 @@ static void test_effects (void)
 	for (int bolts = 5; bolts <= 10; bolts += 5)
 	for (burst_stop = 0; burst_stop <= bolts; ++burst_stop)
 	{
-		const vec3_t origin = {1.125f, -62.5f, 75.25f};
+		vec3_t origin = {1.125f, -62.5f, 75.25f};
 		int count = burst_stop == bolts ? bolts : burst_stop + 1;
 		burst_count = 0;
 		srand (42);
-		HWCL_BurstBolts (17, origin, rand, capture_bolt, bolts == 10 ? HWCL_TEntDirection : NULL);
+		HWCL_TryLightningBurst (bolts == 10 ? HWTE_LIGHTNINGEXPLODE : HWTE_LIGHTNING_HAMMER,
+				17, origin, rand, HWCL_PlayLightning, capture_bolt, HWCL_TEntDirection);
 		int next = rand ();
 		srand (42);
+		(void)rand (); /* sound variant */
 		for (n = 0; n < count; ++n)
 		{
 			vec3_t source, dest;
@@ -1655,6 +1658,29 @@ static void test_effects (void)
 		srand (42);
 		run_exact (type, "lightning sound before bolts");
 		expect (impact.sample && !strcmp (impact.sample, sample), "first draw selects lightning", type);
+	}
+
+	for (int variant = 0; variant < 3; ++variant)
+	for (int model = 0; model <= 1; ++model)
+	{
+		int type = variant == 0 ? HWTE_LIGHTNING_HAMMER :
+				variant == 1 ? HWTE_SWORD_EXPLOSION : HWTE_LIGHTNINGEXPLODE;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "burst cancellation sound bank", type);
+		stream_calls = host_status = 0;
+		put_fixed (type, hwte_fixed_size[type], 5);
+		srand (42);
+		int draws = 1 + (model ? (variant == 2 ? 2 : 5) : 0);
+		for (n = 0; n < draws; ++n) (void)rand ();
+		int next = rand ();
+		srand (42);
+		cancel_model = model ? 3 : 0;
+		cancel_sound = model ? 0 : 3;
+		run_exact (type, "cancel lightning burst");
+		cancel_model = cancel_sound = 0;
+		expect (host_status == 3 && !stream_calls && !live_explosions () && rand () == next &&
+				impact.sample && !strncmp (impact.sample, "crusader/lghtn", 14),
+				"burst cancellation stops later draws, shock and sound", type);
 	}
 
 	/* Hammer bolts use the entity origin; a sword still flashes without it. */
