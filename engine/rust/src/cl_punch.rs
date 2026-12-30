@@ -19,10 +19,11 @@ pub unsafe extern "C" fn V_ResetPunchAngle() {
 #[no_mangle]
 pub unsafe extern "C" fn V_SetPunchAngle(pitch: f32) {
     let next = [pitch, 0.0, 0.0];
-    if v_punchangles[0] != next {
-        v_punchangles = [next, v_punchangles[0]];
+    // SAFETY: the client owns both fields and the update cannot reenter.
+    if crate::cl_clock::push_punch(
+        &mut *(&raw mut v_punchangles), next, &mut *(&raw mut cl.punch_time), cl.time,
+    ) {
         cl.punch = next;
-        cl.punch_time = cl.time;
     }
 }
 

@@ -1072,11 +1072,10 @@ unsafe fn client_data() {
         if bits & (4 << i) != 0 { (*F.punch)[i] = signed() as f32; }
         if bits & (32 << i) != 0 { velocity[0][i] = (signed() * 16) as f32; }
     }
-    if v_punchangles[0] != *F.punch {
-        v_punchangles[1] = v_punchangles[0];
-        v_punchangles[0] = *F.punch;
-        *F.punchtime = *F.time;
-    }
+    // SAFETY: the client owns disjoint history and timestamp storage.
+    crate::cl_clock::push_punch(
+        &mut *(&raw mut v_punchangles), *F.punch, &mut *F.punchtime, *F.time,
+    );
     *F.ground = (bits & 1024 != 0) as i32;
     *F.water = (bits & 2048 != 0) as i32;
     if bits & 4096 != 0 { (*F.stats)[5] = byte(); }

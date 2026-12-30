@@ -158,6 +158,22 @@ int main(void) {
     V_DecayPunchAngle();
     assert(cl.punchangle[PITCH] == 0 && v_punchangles[0][PITCH] == 0);
 
+    /* A pitch-only HW kick must also retire the other axes of a previous
+       H2 sample, even when both pitch values are identical. */
+    cl.time = 2;
+    cl.punchangle[PITCH] = -2;
+    cl.punchangle[YAW] = 6;
+    cl.punchangle[ROLL] = -8;
+    V_ResetPunchAngle();
+    cl.time = 3;
+    V_SetPunchAngle(-2);
+    assert(cl.punchtime == 3 && !cl.punchangle[YAW] && !cl.punchangle[ROLL]);
+    assert(v_punchangles[1][YAW] == 6 && v_punchangles[1][ROLL] == -8);
+    cl.time = 3.05;
+    VectorClear(angles);
+    V_ApplyPunchAngle(angles, 2);
+    assert(angles[PITCH] == -2 && angles[YAW] == 3 && angles[ROLL] == -4);
+
     /* CL_ClearState is the shared level/connection boundary.  It must rebase
        global punch history after clearing cl, without relying on HW wrappers. */
     cl.time = 20;
@@ -212,7 +228,8 @@ mod cl_storage {
     extern "C" { pub static mut cl: Client; }
 }
 mod host_frame { extern "C" { pub static host_frametime: f64; } }
-''' + f'#[path = "{ROOT}/engine/rust/src/cl_punch.rs"] mod cl_punch;\n')
+''' + f'#[path = "{ROOT}/engine/rust/src/cl_clock.rs"] mod cl_clock;\n'
+    + f'#[path = "{ROOT}/engine/rust/src/cl_punch.rs"] mod cl_punch;\n')
         obj = Path(tmp) / "punch.o"
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
                         "-O", "-Cpanic=abort", str(punch), "-o", str(obj)], check=True)

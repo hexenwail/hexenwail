@@ -1,6 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
-// Entity sample history and the HexenWorld receipt clock (#308, #567).
+// Client sample histories and the HexenWorld receipt clock (#308, #567).
+
+// Repeated H2 clientdata or HW kicks must not restart interpolation.
+#[forbid(unsafe_code)]
+pub(crate) fn push_punch(
+    history: &mut [[f32; 3]; 2], next: [f32; 3], changed_at: &mut f64, now: f64,
+) -> bool {
+    if history[0] == next {
+        return false;
+    }
+    *history = [next, history[0]];
+    *changed_at = now;
+    true
+}
 
 #[forbid(unsafe_code)]
 pub(crate) fn push_pose<T: Copy>(
