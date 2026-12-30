@@ -1093,8 +1093,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_SETVIEW:
 		case HW_SVC_SETANGLE:
-		case HW_SVC_SMALLKICK:
-		case HW_SVC_BIGKICK:
 		case HW_SVC_SET_VIEW_TINT:
 		case HW_SVC_SET_VIEW_FLAGS:
 		case HW_SVC_CLEAR_VIEW_FLAGS:
