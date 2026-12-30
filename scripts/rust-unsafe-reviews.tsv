@@ -21,7 +21,7 @@ engine/rust/src/net_udp_socket.rs	#2112: Pass platform-sized handles unchanged a
 engine/rust/src/net_win_h2.rs	#2112: On the network thread, pair each successful Winsock startup with cleanup and use only the installed driver table and live socket handles.
 engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A reservation can restart at offset zero; recompute the print destination after overflow instead of writing before the allocation.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
-engine/rust/src/cl_effect.rs	#2205: The packet thread reads update fields into local values before borrowing the pool. A sticky read error blocks publication, and a checked live slot must match the translated type before accessing its union.
+engine/rust/src/cl_effect.rs	#2207: The packet thread decodes a complete update before accessing the pool. The renderer kind is derived from the wire ID, not supplied separately, and must match the checked live slot before union access.
 engine/rust/src/cl_parse_h2.rs	#2163: The engine thread supplies distinct live camera and flag fields. Angle writes finish before the non-failing fixangle latch reads them; no borrow spans that call.
 engine/rust/src/cl_hw_serverdata.rs	#2158: Walk the terminated MSG string once with disjoint 512-byte stack arrays. The visitor cannot retain either field and never reenters MSG.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.

@@ -246,7 +246,6 @@ static void hw_pool (void)
 static void hw_updates (void)
 {
 	const int wire[] = {44, 52, 54};
-	const int kind[] = {CE_HW_SHEEPINATOR, CE_HW_XBOWSHOOT, CE_HW_DRILLA};
 	byte start[12] = {255, 49};
 	byte chain[] = {0x23, 0x41, 0xab};
 	CL_ClearEffects ();
@@ -258,11 +257,11 @@ static void hw_updates (void)
 	check_type (255, CE_HW_SCARABCHAIN);
 	for (int cut = 0; cut < 2; ++cut) {
 		read_record (chain, cut);
-		CL_UpdateHWEffect (255, 49, CE_HW_SCARABCHAIN);
+		CL_UpdateHWEffect (255, 49);
 		assert (msg_badread && !msg_readcount && !cl.Effects[255].ef.Chain.owner);
 	}
 	read_record (chain, sizeof(chain));
-	CL_UpdateHWEffect (255, 49, CE_HW_SCARABCHAIN);
+	CL_UpdateHWEffect (255, 49);
 	check_end ();
 	assert (cl.Effects[255].ef.Chain.owner == 0x123 && cl.Effects[255].ef.Chain.material == 4);
 	assert (cl.Effects[255].ef.Chain.state == 1);
@@ -275,11 +274,11 @@ static void hw_updates (void)
 			tail[size] = 0xab;
 			for (int cut = 0; cut < size; ++cut) {
 				read_record (tail, cut);
-				CL_UpdateHWEffect (255, wire[t], kind[t]);
+				CL_UpdateHWEffect (255, wire[t]);
 				assert (msg_badread && msg_readcount <= cut);
 			}
 			read_record (tail, size + 1);
-			CL_UpdateHWEffect (255, wire[t], kind[t]);
+			CL_UpdateHWEffect (255, wire[t]);
 			check_end ();
 			check_type (255, CE_HW_SCARABCHAIN);
 			assert (cl.Effects[255].ef.Chain.owner == 0x123);

@@ -18,8 +18,7 @@
  * walking those writers, so the sizes below are a second, hand-written
  * copy of the spec and the reader is checked twice.
  *
- * Build and run:
- *     cc -Wall -Wextra -o /tmp/hwcetest scripts/hw_ce_test.c && /tmp/hwcetest
+ * Build with cl_effect.rs as in the HexenWorld effect step of ci.yml.
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -122,12 +121,11 @@ static void CL_ParseHWEffect (int type)
 	last_parse_type = type;
 }
 
-static int update_slot, update_wire, update_type;
-static void CL_UpdateHWEffect (int idx, int wire, int type)
+static int update_slot, update_wire;
+static void CL_UpdateHWEffect (int idx, int wire)
 {
 	update_slot = idx;
 	update_wire = wire;
-	update_type = type;
 }
 
 static int dprintf_calls, printf_calls;
@@ -137,9 +135,15 @@ static void Con_Printf (const char *fmt, ...) { (void)fmt; printf_calls++; }
 /* All current layouts have translations. Also exercise a client that
  * understands the volley wire format but has no crossbow renderer. */
 static int xbow_renderer = CE_HW_XBOWSHOOT;
-#undef CE_HW_XBOWSHOOT
-#define CE_HW_XBOWSHOOT xbow_renderer
+extern int HWCL_TranslateEffectType (int wire);
+static int available_renderer (int wire)
+{
+	int kind = HWCL_TranslateEffectType (wire);
+	return kind == CE_HW_XBOWSHOOT ? xbow_renderer : kind;
+}
+#define HWCL_TranslateEffectType available_renderer
 #include "../engine/hexen2/cl_hw_effects.inc"
+#undef HWCL_TranslateEffectType
 
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
@@ -415,13 +419,12 @@ static void test_update (void)
 {
 	int before;
 	const int types[] = {49, 44, 52, 54};
-	const int translated[] = {70, 65, 71, 73};
 	for (int i = 0; i < 4; i++)
 	{
 		reset ();
 		put_byte (3); put_byte (types[i]); put_byte (SENTINEL);
 		run_exact (HWCL_ParseUpdateEffect (), types[i], "update header");
-		expect (update_slot == 3 && update_wire == types[i] && update_type == translated[i],
+		expect (update_slot == 3 && update_wire == types[i],
 			"update dispatch", types[i]);
 	}
 
@@ -497,6 +500,11 @@ static void test_multi (void)
 
 int main (void)
 {
+	for (int wire = -1; wire <= 255; ++wire)
+	{
+		int expected = wire >= 1 && wire <= 74 ? client_kind (wire) : CE_NONE;
+		expect (HWCL_TranslateEffectType (wire) == expected, "client effect ID", wire);
+	}
 	test_start_fixed ();
 	test_start_bolts ();
 	test_start_unknown ();

@@ -226,8 +226,10 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command python3 scripts/hw_ce_layout_check.py
+          nix develop --command rustc --edition=2021 --crate-type=lib --emit=obj \
+            -O -Cpanic=abort -o effect.o engine/rust/src/cl_effect.rs
           nix develop --command cc -Wall -Wextra -Werror \
-            -o hw_ce_test scripts/hw_ce_test.c
+            -o hw_ce_test scripts/hw_ce_test.c effect.o
           ./hw_ce_test
 
       - name: Unit test HexenWorld packed projectiles
