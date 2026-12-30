@@ -720,6 +720,27 @@ static int draw_meteor (void) { return meteor_roll++; }
 static int puff_roll;
 static int draw_puff (void) { return puff_roll; }
 
+static vec3_t line_mid, line_step, line_expected;
+static int line_count, line_half;
+static void capture_line_sprite (int model, const vec3_t position, float ratio)
+{
+	int n = line_count++ % line_half;
+	expect (model >= 0, "line model", n);
+	if (!n)
+		VectorCopy (line_mid, line_expected);
+	if (n != 1)
+	{
+		hwcl_explosion_t sprite = {0};
+		HWCL_LineSprite (position, ratio, &sprite, 1, 5, draw_puff, 1.0 / RAND_MAX);
+		expect (sprite.endTime == sprite.startTime + 5 * (.025 + .01), "line maximum lifetime", n);
+		expect (!memcmp (sprite.origin, line_expected, sizeof(line_expected)) &&
+			sprite.startTime == 1 + (n / (float)line_half) * .75, "line advances across gaps", n);
+	}
+	VectorAdd (line_expected, line_step, line_expected);
+	if (line_count == line_half)
+		VectorScale (line_step, -1, line_step);
+}
+
 static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
@@ -1413,34 +1434,16 @@ static void test_effects (void)
 	/* Reversed, diagonal ray. Skip a model mid-pass and compare the
 	 * accumulated float positions on both sides of the midpoint. */
 	{
-		vec3_t start = {321, 172, -49}, end = {-90, 15, 63}, mid, step, expected;
-		hwcl_line_t line = HWCL_ExplosionLine (start, end, HWCL_NormalizeFast);
-		VectorAdd (start, end, mid);
-		VectorScale (mid, .5, mid);
-		VectorSubtract (mid, start, step);
-		int count = (int)(VectorNormalizeFast (step) * .025);
-		VectorScale (step, 40, step);
-		expect (line.count == count, "line half-length", -1);
-		for (int pass = 0; pass < 2; ++pass)
-		{
-			VectorCopy (mid, expected);
-			for (n = 0; n < count; ++n)
-			{
-				hwcl_explosion_t sprite = {0};
-				expect (HWCL_NextLineModel (&line, rand) >= 0, "line continues through both passes", n);
-				if (n != 1)
-				{
-					puff_roll = RAND_MAX;
-					HWCL_LineSprite (&line, &sprite, 1, 5, draw_puff, 1.0 / RAND_MAX);
-					expect (sprite.endTime == sprite.startTime + 5 * (.025 + .01), "line maximum lifetime", n);
-					expect (!memcmp (sprite.origin, expected, sizeof(expected)) &&
-						sprite.startTime == 1 + (n / (float)count) * .75, "line advances across gaps", n);
-				}
-				VectorAdd (expected, step, expected);
-			}
-			VectorScale (step, -1, step);
-		}
-		expect (HWCL_NextLineModel (&line, rand) == -1, "line ends after mirrored pass", -1);
+		vec3_t start = {321, 172, -49}, end = {-90, 15, 63};
+		VectorAdd (start, end, line_mid);
+		VectorScale (line_mid, .5, line_mid);
+		VectorSubtract (line_mid, start, line_step);
+		line_half = (int)(VectorNormalizeFast (line_step) * .025);
+		VectorScale (line_step, 40, line_step);
+		line_count = 0;
+		puff_roll = RAND_MAX;
+		HWCL_ExplosionLine (start, end, HWCL_NormalizeFast, rand, capture_line_sprite);
+		expect (line_count == 2 * line_half, "line ends after mirrored pass", -1);
 	}
 	for (int length = 0; length <= 80; length += 80)
 	{

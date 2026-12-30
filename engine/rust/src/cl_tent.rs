@@ -789,41 +789,28 @@ extern "C" fn purify_sprite(ex: &mut ExplosionMotion, now: f64, frames: i32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct ExplosionLine {
-    midpoint: Vec3,
-    step: Vec3,
-    position: Vec3,
-    count: i32,
-    next: i32,
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_ExplosionLine"]
 extern "C" fn explosion_line(
     start: &Vec3, end: &Vec3, normalize: extern "C" fn(&mut Vec3) -> f32,
-) -> ExplosionLine {
+    draw: extern "C" fn() -> i32, emit: extern "C" fn(i32, &Vec3, f32),
+) {
     let midpoint: Vec3 = core::array::from_fn(|i| (start[i] + end[i]) * 0.5);
     let mut step = core::array::from_fn(|i| midpoint[i] - start[i]);
     // The engine uses separate fast reciprocal and length approximations.
     let count = (normalize(&mut step) as f64 * 0.025) as i32;
-    ExplosionLine { midpoint, step: step.map(|v| v * 40.0), position: midpoint, count, next: 0 }
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_NextLineModel"]
-extern "C" fn next_line_model(line: &mut ExplosionLine, draw: extern "C" fn() -> i32) -> i32 {
-    if line.next >= 2 * line.count { return -1; }
-    if line.next == line.count {
-        line.position = line.midpoint;
-        line.step = line.step.map(|v| -v);
-    } else if line.next != 0 {
-        // Advance even across missing models. Multiplying by the index
-        // instead of accumulating in float changes diagonal positions.
-        for i in 0..3 { line.position[i] += line.step[i]; }
+    let step = step.map(|v| v * 40.0);
+    for delta in [step, step.map(|v| -v)] {
+        let mut position = midpoint;
+        for offset in 0..count {
+            let model = [0, 2, 1][draw() as usize % 3]; // generic, big, small
+            // Only loaded models consume a duration draw, before the next
+            // model choice. Round the delay fraction to float on both passes.
+            emit(model, &position, offset as f32 / count as f32);
+            // Missing models still advance. Scaling by offset instead of
+            // accumulating in float changes diagonal positions.
+            for i in 0..3 { position[i] += delta[i]; }
+        }
     }
-    line.next += 1;
-    [0, 2, 1][draw() as usize % 3] // generic, big, small
 }
 
 // Multiply by the host's rounded reciprocal, not a fresh division.
@@ -835,15 +822,11 @@ fn unit_draw(draw: extern "C" fn() -> i32, unit: f64) -> f64 {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LineSprite"]
 extern "C" fn line_sprite(
-    line: &ExplosionLine, ex: &mut ExplosionMotion, now: f64, frames: i32,
+    position: &Vec3, ratio: f32, ex: &mut ExplosionMotion, now: f64, frames: i32,
     draw: extern "C" fn() -> i32, unit: f64,
 ) {
-    ex.origin = line.position;
-    // Both halves begin at index zero. Round the ratio to float before
-    // promoting for the original double-precision delay and scale math.
-    let index = line.next - 1;
-    let offset = if index < line.count { index } else { index - line.count };
-    let ratio = (offset as f32 / line.count as f32) as f64;
+    ex.origin = *position;
+    let ratio = ratio as f64;
     let scale = 200 - (150.0 * ratio) as i32;
     let lifetime = frames as f64 * (0.025 + unit_draw(draw, unit) * 0.01);
     lit_sprite(ex, now + ratio * 0.75, lifetime, scale);
