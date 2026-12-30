@@ -970,12 +970,28 @@ extern "C" fn init_trail_sprite(ex: &mut ExplosionMotion, now: f64, ring: i32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_EmitTrailSprite"]
-extern "C" fn emit_trail_sprite(trail: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32) -> i32 {
-    if trail == 16 { return puff_tick(now, dt, 2) as i32; }
-    // Purify draws once after the trail, even at a guaranteed spawn rate.
-    let rate = if dt <= 0.05 { 20.0 } else { 8.0 };
-    ((draw() % 100) as f64 / 100.0 < rate * dt) as i32
+#[export_name = "HWCL_TryTrailSprite"]
+extern "C" fn try_trail_sprite(
+    shot: *mut u8, trail: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, *mut u8, f64, i32),
+) -> i32 {
+    let ring = trail == 19;
+    let spawn = if ring {
+        // Purify draws once even at a guaranteed spawn rate.
+        let rate = if dt <= 0.05 { 20.0 } else { 8.0 };
+        (draw() % 100) as f64 / 100.0 < rate * dt
+    } else {
+        puff_tick(now, dt, 2)
+    };
+    if !spawn { return 0; }
+    let mut model = core::ptr::null_mut();
+    let status = resolve(if ring { 78 } else { 83 }, &mut model);
+    if status == 0 && !model.is_null() {
+        // Keep the parent opaque: allocation can recycle its slot.
+        emit(shot, model, now, ring as i32);
+    }
+    status
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
