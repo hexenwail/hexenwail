@@ -1041,12 +1041,11 @@ unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
         svc::SET_VIEW | svc::SET_ANGLE => service,
         34 | 35 => {
             // HW small/big kicks carry no payload and are not fixangles.
-            let next = [if service == 34 { -2.0 } else { -4.0 }, 0.0, 0.0];
-            if crate::cl_clock::record_punch(
-                &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, next,
-            ) {
-                *F.punch = next;
-            }
+            // SAFETY: the client fields are disjoint; no callbacks run during the update.
+            crate::cl_clock::set_pitch(
+                &mut *(&raw mut v_punchangles), &mut *F.punch, &mut *F.punchtime,
+                *F.time, if service == 34 { -2.0 } else { -4.0 },
+            );
             return;
         }
         53 => svc::SET_VIEW_TINT,

@@ -35,6 +35,17 @@ pub(crate) fn record_punch(
     true
 }
 
+// HW kick messages and local decay both supply pitch only.
+#[forbid(unsafe_code)]
+pub(crate) fn set_pitch(
+    history: &mut [[f32; 3]; 2], punch: &mut [f32; 3], changed_at: &mut f64, now: f64, pitch: f32,
+) {
+    let next = [pitch, 0.0, 0.0];
+    if record_punch(history, changed_at, now, next) {
+        *punch = next;
+    }
+}
+
 #[cfg(feature = "cl_entities_hw")]
 mod hw {
     use super::push_pose;
