@@ -6,6 +6,8 @@
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 use core::ffi::{c_int, c_long, c_void};
 
 /// `fshandle_t` from quakefs.h.

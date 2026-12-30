@@ -26,13 +26,18 @@ macro_rules! vm_import {
         use $crate::$module::$body;
 
         #[cfg(not($guard))]
+        /// # Safety
+        #[doc = concat!("Uphold `", stringify!($legacy), "`'s engine and argument contracts, including reentrant access to host state.")]
+        #[deny(unsafe_op_in_unsafe_fn)]
         unsafe fn $body($($arg: $ty),*) -> $crate::vm_callback::VmResult<$crate::vm_import!(@ret $($ret)?)> {
             #[cfg(not(feature = "vm_callbacks"))]
             {
                 extern "C" {
                     fn $legacy($($arg: $ty),*) $(-> $ret)?;
                 }
-                Ok($legacy($($arg),*))
+                // SAFETY: the isolated host implements the same legacy ABI and
+                // receives the caller's arguments unchanged.
+                Ok(unsafe { $legacy($($arg),*) })
             }
             #[cfg(feature = "vm_callbacks")]
             {
@@ -46,11 +51,15 @@ macro_rules! vm_import {
     (@ret) => { () };
     (@ret $ret:ty) => { $ret };
     (@checked $checked:ident($($arg:ident),*)) => {
-        $crate::vm_callback::status($checked($($arg),*))
+        // SAFETY: the checked callback takes the same arguments; cancellation
+        // is returned to the caller rather than propagated across Rust.
+        $crate::vm_callback::status(unsafe { $checked($($arg),*) })
     };
     (@checked $checked:ident($($arg:ident),*) -> $ret:ty) => {{
         let mut out = <$ret>::default();
-        $crate::vm_callback::status($checked($($arg,)* &mut out))?;
+        // SAFETY: out is private writable storage for the duration of the call.
+        // Do not publish it if the checked callback reports cancellation.
+        $crate::vm_callback::status(unsafe { $checked($($arg,)* &mut out) })?;
         Ok(out)
     }};
 }

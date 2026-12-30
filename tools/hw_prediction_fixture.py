@@ -14,13 +14,13 @@ def prediction_lib(work, mutant=None):
         return out, GC
     root = SRC / 'lib.rs'
     if mutant is not None:
-        for module in ('msg_io.rs', 'sizebuf.rs'):
-            (Path(work) / module).symlink_to(SRC / module)
-        # The water-jump regression mutates the ack seed in Rust, not the
-        # callback. A mutant that fails to compile must fail the whole check.
-        (Path(work) / 'cl_predict_hw.rs').write_text(mutant)
         root = Path(work) / 'lib.rs'
-        root.write_bytes((SRC / 'lib.rs').read_bytes())
+        if not root.exists():
+            for module in ('msg_io.rs', 'sizebuf.rs'):
+                (Path(work) / module).symlink_to(SRC / module)
+            root.write_bytes((SRC / 'lib.rs').read_bytes())
+        # Only the predictor changes between mutations in the same workspace.
+        (Path(work) / 'cl_predict_hw.rs').write_text(mutant)
     subprocess.run([os.environ.get('RUSTC', 'rustc'), '--edition=2021',
                     '--cfg=feature="msg_io"', '--cfg=feature="sizebuf"',
                     '--crate-type=staticlib', '-O', '-Cpanic=abort',

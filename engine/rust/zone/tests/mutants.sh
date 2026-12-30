@@ -56,16 +56,16 @@ while IFS='|' read -r name before after; do
     esac
     count=$((count + 1))
 done <<'MUTANTS'
-wrong default|let mut zonesize = MAIN_BYTES;|let mut zonesize = MAIN_BYTES / 2;
-wrong override units|isize + 1)) * 1024;|isize + 1)) * 512;
-ignore dedicated flag|SECONDARY_BYTES > 0 && !dedicated()|SECONDARY_BYTES > 0
-wrong secondary size|ZMAGIC2, SECONDARY_BYTES);|ZMAGIC2, SECONDARY_BYTES / 2);
+wrong default|None => MAIN_BYTES,|None => MAIN_BYTES / 2,
+wrong override units|Some(kb) => kb * 1024,|Some(kb) => kb * 512,
+ignore dedicated flag|SECONDARY_BYTES > 0 && !unsafe { dedicated() }|SECONDARY_BYTES > 0
+wrong secondary size|ZMAGIC2, SECONDARY_BYTES)|ZMAGIC2, SECONDARY_BYTES / 2)
 register flush on server|    if crate::CLIENT {|    if true {
 wrong command|c"flush"|c"purge"
-wrong zone rounding|size = (size + 7) & !7;|size = (size + 15) & !15;
+wrong zone rounding|(size + 7) & !7|(size + 15) & !15
 no split|if extra > MINFRAGMENT|if extra > 1000000
-skip previous coalescing|let mut other = (*block).prev;|let mut other = &raw mut (*(*z).zone).blocklist;
-wrong rover|(*(*z).zone).rover = (*base).next;|(*(*z).zone).rover = base;
+skip previous coalescing|if unsafe { (*prev).tag } == 0|if false
+wrong rover|(*zone).rover = (*base).next;|(*zone).rover = base;
 miss payload zero fill|memset(buf, 0, size as usize);|memset(buf, 1, size as usize);
 truncate hunk names|const HUNKNAME_LEN: usize = 24;|const HUNKNAME_LEN: usize = 23;
 null free message|%s: NULL pointer|%s: null pointer
@@ -73,19 +73,19 @@ double free message|freed a freed pointer|freed twice
 bad zone id|Bad zone id %i|Bad zone %i
 wrong allocation diagnostic|failed on allocation of %i bytes|allocation failed: %i
 wrong zone string|Z_Malloc(sz as c_int, Z_MAINZONE)|Z_Malloc(sz as c_int + 16, Z_MAINZONE)
-wrong hunk alignment|HUNK_LOW_USED += size;|HUNK_LOW_USED += size + 16;
-wrong high mark|HUNK_HIGH_USED += size;|HUNK_HIGH_USED += size + 16;
-keep stale low bytes|(HUNK_LOW_USED - mark) as usize,|0,
-low mark not restored|HUNK_LOW_USED = mark;|HUNK_LOW_USED = mark + 16;
-high mark not restored|HUNK_HIGH_USED = mark;|HUNK_HIGH_USED = mark + 16;
-wrong heap hint|(HUNK_SIZE / 1024) * 2|(HUNK_SIZE / 1024) * 3
+wrong hunk alignment|MARKS.low += size;|MARKS.low += size + 16;
+wrong high mark|MARKS.high += size;|MARKS.high += size + 16;
+keep stale low bytes|(self.low - mark) as usize|0usize
+low mark not restored|MARKS.low = mark;|MARKS.low = mark + 16;
+high mark not restored|MARKS.high = mark;|MARKS.high = mark + 16;
+wrong heap hint|name, kb, kb * 2,|name, kb, kb * 3,
 change high failure flag|const PRINT_NORMAL: c_uint = 0;|const PRINT_NORMAL: c_uint = 2;
-forget temp|HUNK_TEMPACTIVE = 1;|HUNK_TEMPACTIVE = 0;
+forget temp|HUNK_TEMPACTIVE = true;|HUNK_TEMPACTIVE = false;
 cache size rounding|size_of::<CacheSystemC>() as c_int + 15) & !15|size_of::<CacheSystemC>() as c_int + 31) & !31
-cache hit loses LRU|/* move to head of LRU */|return (*c).data;
+cache hit loses LRU|cache_unlink_lru(hit);|return data;
 forget to free handle|(*c).data = core::ptr::null_mut();|(*c).data = (*c).data;
 wrong report units|((1024 * 1024) as f64)|((1024 * 512) as f64)
-forget relocation|cache_free_low(HUNK_LOW_USED);|cache_free_low(0);
+forget relocation|cache_free_low(MARKS.low);|cache_free_low(0);
 cache duplicate message|%s is already allocated|%s already allocated
 zero cache size accepted|if size <= 0 {|if size < 0 {
 MUTANTS

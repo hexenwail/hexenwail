@@ -30,8 +30,8 @@ typedef struct
  * time is older than the record the replay starts from. */
 typedef struct
 {
-	qboolean	dead;
-	qboolean	crouched;
+	int		dead;
+	int		crouched;
 	qboolean	spectator;
 	int		movetype;
 	float		hasted;
@@ -39,6 +39,9 @@ typedef struct
 	 * the move keys.  See cl_hw.c's HWCL_ParseInventoryUpdate. */
 	qboolean	teleported;
 } hwcl_pred_flags_t;
+
+extern hwcl_pred_flags_t HWCL_PredFlags (const hwcl_pred_flags_t *local,
+		double now, double teleport_until);
 
 typedef struct
 {
@@ -102,6 +105,21 @@ typedef struct
 	int			pieces;
 } hwcl_pred_replay_t;
 
+typedef struct
+{
+	hwcl_usercmd_t oldest, previous;
+} hwcl_backups_t;
+
+typedef struct
+{
+	hwcl_backups_t backups;
+	qboolean ready;
+} hwcl_move_history_t;
+
+extern hwcl_backups_t HWCL_MoveBackups (hwcl_move_history_t *history,
+		const hwcl_usercmd_t *current);
+extern hwcl_usercmd_t HWCL_BuildMove (const vec3_t angles, float forward, float side, float up,
+		int buttons, int impulse, int light, double seconds);
 extern int HWCL_FrameMsec (double seconds);
 extern void HWCL_PredWireCmd (const hwcl_usercmd_t *in, hwcl_usercmd_t *out);
 extern void HWCL_PredReset (hwcl_predict_t *p);

@@ -46,6 +46,8 @@
 // msg_readcount directly to rewind a packet, so these are real exported
 // globals and not module-private state.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_float, c_int, c_void};
 
 use crate::sizebuf::SizeBufC;
@@ -164,213 +166,278 @@ const CM_MSEC: c_int = 1 << 7;
 // writing
 //============================================================================
 
-/// The C `(int)` conversion the quantizing writers use, reproducing what the
-/// reference platform's compiler emits.
-///
-/// C leaves a float-to-int conversion whose value cannot be represented
-/// undefined (C11 6.3.1.4), and x86-64 answers one with INT_MIN --
-/// cvttss2si's "integer indefinite".  Rust's `as` saturates instead, which is
-/// what AArch64 does, so the two disagree on every positive overflow: +Inf, a
-/// coordinate at or past 2^31/8 = 268435456, an angle at or past about 3.0e9.
-/// This reproduces the x86-64 answer, which is what makes the differential
-/// harness a *total* oracle on the platform the gate runs on: every input it
-/// compares is compared for real rather than excluded from the comparison.
-///
-/// There is deliberately no target_arch cfg.  A branch CI never compiles or
-/// runs is untested code, and it would be the branch that matters least -- the
-/// harness runs on x86-64, so that is where the port has to agree.  On
-/// AArch64, where the C saturates instead, these inputs make the harness fail
-/// loudly rather than hide a difference behind a conditional.
-///
-/// These inputs are reachable, not theoretical.  MSG_WriteCoord and
-/// MSG_WriteAngle are QuakeC builtins exposed to every mod -- PF_WriteCoord and
-/// PF_WriteAngle in engine/h2shared/pr_cmds.c, registered as builtins #56 and
-/// #57 in the table both engines share -- and they take whatever float the mod
-/// evaluates, including an ent->v.origin[i] / ent->v.angles[i] a mod assigned
-/// directly and nothing anglemods.  QuakeC's division is unchecked (OP_DIV_F
-/// in pr_exec.c), so a mod dividing by zero is what supplies the Inf and NaN
-/// that arrive here.  MSG_WriteAngle16 is reachable the same way, through the
-/// command sv_ents_hw.rs (once sv_ents.c) echoes back to clients.
-///
-/// NaN and negative overflow need no special case: MSG_WriteShort truncates
-/// the saturated and the indefinite value to the same two bytes, and the angle
-/// paths mask the same way, so those already agreed byte for byte with Rust's
-/// `as` before this.  Only positive overflow changes anything.
-#[inline]
-fn quantize(f: c_float) -> c_int {
-    if f >= 2147483648.0 {
-        c_int::MIN
-    } else {
-        f as c_int
+#[forbid(unsafe_code)]
+mod wire {
+    use super::*;
+
+    pub(super) fn char_byte(c: c_int) -> u8 {
+        c as u8
+    }
+
+    pub(super) fn byte(c: c_int) -> u8 {
+        c as u8
+    }
+
+    pub(super) fn short(c: c_int) -> [u8; 2] {
+        (c as i16).to_le_bytes()
+    }
+
+    pub(super) fn long(c: c_int) -> [u8; 4] {
+        c.to_le_bytes()
+    }
+
+    pub(super) fn float(f: c_float) -> [u8; 4] {
+        f.to_bits().to_le_bytes()
+    }
+
+    // The x86-64 reference compiler emits cvttss2si for the C (int)
+    // conversion. Where C leaves overflow undefined, this produces INT_MIN.
+    // Rust's saturating cast agrees in the transmitted low bits for NaN and
+    // negative overflow, but not for positive overflow. QuakeC can send all
+    // of these (including the result of division by zero). Match the fixture
+    // platform on every target instead of filtering inputs from the oracle.
+    #[inline]
+    fn quantize(f: c_float) -> c_int {
+        if f >= 2147483648.0 {
+            c_int::MIN
+        } else {
+            f as c_int
+        }
+    }
+
+    pub(super) fn coord(f: c_float) -> c_int {
+        if f >= 0.0 {
+            quantize(f * 8.0 + 0.5)
+        } else {
+            quantize(f * 8.0 - 0.5)
+        }
+    }
+
+    // Round to nearest on both sides of zero before masking.
+    pub(super) fn angle(f: c_float) -> c_int {
+        if f >= 0.0 {
+            quantize(f * (256.0 / 360.0) + 0.5) & 255
+        } else {
+            quantize(f * (256.0 / 360.0) - 0.5) & 255
+        }
+    }
+
+    #[inline]
+    pub(crate) fn angle16(angle: c_float) -> c_int {
+        let bias = if angle >= 0.0 { 0.5 } else { -0.5 };
+        quantize(angle * (65536.0 / 360.0) + bias) & 65535
+    }
+
+    // Presence precedes rounding, clamping and narrowing. Even a move of -1
+    // or a client impulse of 256 needs its zero byte on the wire. Emit each
+    // field separately: combining reservations changes overflow behaviour.
+    pub(super) fn command(
+        angles: [c_float; 3],
+        [forward, side, up]: [c_int; 3],
+        [buttons, impulse, msec]: [c_int; 3],
+        light: Option<c_int>,
+        move_byte: impl Fn(c_int) -> c_int,
+        mut emit: impl FnMut(&[u8]),
+    ) {
+        let mut bits: c_int = 0;
+        if angles[0] != 0.0 {
+            bits |= CM_ANGLE1;
+        }
+        if angles[2] != 0.0 {
+            bits |= CM_ANGLE3;
+        }
+        if forward != 0 {
+            bits |= CM_FORWARD;
+        }
+        if side != 0 {
+            bits |= CM_SIDE;
+        }
+        if up != 0 {
+            bits |= CM_UP;
+        }
+        if buttons != 0 {
+            bits |= CM_BUTTONS;
+        }
+        if impulse != 0 {
+            bits |= CM_IMPULSE;
+        }
+        if msec != 0 {
+            bits |= CM_MSEC;
+        }
+
+        emit(&[byte(bits)]);
+        if let Some(light) = light {
+            emit(&[byte(light)]);
+        }
+        if bits & CM_ANGLE1 != 0 {
+            emit(&short(angle16(angles[0])));
+        }
+        emit(&short(angle16(angles[1])));
+        if bits & CM_ANGLE3 != 0 {
+            emit(&short(angle16(angles[2])));
+        }
+        if bits & CM_FORWARD != 0 {
+            emit(&[char_byte(move_byte(forward))]);
+        }
+        if bits & CM_SIDE != 0 {
+            emit(&[char_byte(move_byte(side))]);
+        }
+        if bits & CM_UP != 0 {
+            emit(&[char_byte(move_byte(up))]);
+        }
+        if bits & CM_BUTTONS != 0 {
+            emit(&[byte(buttons)]);
+        }
+        if bits & CM_IMPULSE != 0 {
+            emit(&[byte(impulse)]);
+        }
+        if bits & CM_MSEC != 0 {
+            emit(&[byte(msec)]);
+        }
     }
 }
 
+pub(crate) use wire::angle16;
+
+/// # Safety
+/// Uphold `MSG_WriteChar`'s contract for the field width. `bytes` must be
+/// disjoint from the destination and fit in a C int.
+#[inline]
+unsafe fn put(sb: *mut SizeBufC, bytes: &[u8]) {
+    // SAFETY: reserve this field before borrowing any destination storage.
+    let dst = unsafe { SZ_GetSpace(sb, bytes.len() as c_int) };
+    // SAFETY: a successful reservation covers exactly these disjoint bytes.
+    unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), dst.cast(), bytes.len()) };
+}
+
+/// # Safety
+/// On the engine thread supply an initialized, writable sizebuf with valid
+/// storage, cursor and optional C name per `SZ_GetSpace`. Keep it live across
+/// diagnostics and ensure the cursor plus field width fits a C int.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteChar(sb: *mut SizeBufC, c: c_int) {
-    let buf = SZ_GetSpace(sb, 1).cast::<u8>();
-    *buf = c as u8;
+    let bytes = [wire::char_byte(c)];
+    // SAFETY: the caller grants a one-byte reservation; bytes are local.
+    unsafe { put(sb, &bytes) };
 }
 
+/// # Safety
+/// Uphold `MSG_WriteChar`'s contract.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteByte(sb: *mut SizeBufC, c: c_int) {
-    let buf = SZ_GetSpace(sb, 1).cast::<u8>();
-    *buf = c as u8;
+    let bytes = [wire::byte(c)];
+    // SAFETY: the caller grants a one-byte reservation; bytes are local.
+    unsafe { put(sb, &bytes) };
 }
 
+/// # Safety
+/// Uphold `MSG_WriteChar`'s contract for two bytes.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteShort(sb: *mut SizeBufC, c: c_int) {
-    let buf = SZ_GetSpace(sb, 2).cast::<u8>();
-    *buf = (c & 0xff) as u8;
-    // C's `c >> 8` is an arithmetic shift, so a negative c yields 0xff here
-    // once truncated to a byte.  Rust's signed shift is arithmetic too.
-    *buf.add(1) = (c >> 8) as u8;
+    let bytes = wire::short(c);
+    // SAFETY: the caller grants a two-byte reservation; bytes are local.
+    unsafe { put(sb, &bytes) };
 }
 
+/// # Safety
+/// Uphold `MSG_WriteChar`'s contract for four bytes.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteLong(sb: *mut SizeBufC, c: c_int) {
-    let buf = SZ_GetSpace(sb, 4).cast::<u8>();
-    *buf = (c & 0xff) as u8;
-    *buf.add(1) = ((c >> 8) & 0xff) as u8;
-    *buf.add(2) = ((c >> 16) & 0xff) as u8;
-    *buf.add(3) = (c >> 24) as u8;
+    let bytes = wire::long(c);
+    // SAFETY: the caller grants a four-byte reservation; bytes are local.
+    unsafe { put(sb, &bytes) };
 }
 
-/// The C writes `dat.l` after `LittleLong`, i.e. the four bytes of the float's
-/// bit pattern in little-endian order on any host.  `to_le_bytes` is that,
-/// spelled portably.
+/// # Safety
+/// Uphold `MSG_WriteChar`'s contract for four bytes.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteFloat(sb: *mut SizeBufC, f: c_float) {
-    let bytes = f.to_bits().to_le_bytes();
-    SZ_Write(sb, bytes.as_ptr().cast::<c_void>(), 4);
+    let bytes = wire::float(f);
+    // SAFETY: the caller grants a four-byte reservation; bytes are local.
+    unsafe { SZ_Write(sb, bytes.as_ptr().cast(), 4) };
 }
 
+/// # Safety
+/// Uphold `MSG_WriteChar`'s contract for the string including NUL. `s`
+/// must be null or a disjoint C string, stable across diagnostics.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteString(sb: *mut SizeBufC, s: *const c_char) {
-    if s.is_null() {
-        SZ_Write(sb, c"".as_ptr().cast::<c_void>(), 1);
+    let (src, len) = if s.is_null() {
+        (c"".as_ptr(), 1)
     } else {
-        SZ_Write(sb, s.cast::<c_void>(), strlen(s) as c_int + 1);
-    }
+        // SAFETY: the caller guarantees a terminated string of C int size.
+        (s, unsafe { strlen(s) } as c_int + 1)
+    };
+    // SAFETY: both branches supply the full disjoint string, including NUL.
+    unsafe { SZ_Write(sb, src.cast(), len) };
 }
 
+/// # Safety
+/// Uphold `MSG_WriteShort`'s contract.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteCoord(sb: *mut SizeBufC, f: c_float) {
-    if f >= 0.0 {
-        MSG_WriteShort(sb, quantize(f * 8.0 + 0.5));
-    } else {
-        MSG_WriteShort(sb, quantize(f * 8.0 - 0.5));
-    }
+    let value = wire::coord(f);
+    // SAFETY: a coordinate is a single short reservation.
+    unsafe { MSG_WriteShort(sb, value) };
 }
 
-/// LordHavoc's change is load-bearing: this rounds to nearest rather than
-/// toward zero, and both halves of the round-to-nearest happen in the sign
-/// branch.
+/// # Safety
+/// Uphold `MSG_WriteByte`'s contract.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteAngle(sb: *mut SizeBufC, f: c_float) {
-    if f >= 0.0 {
-        MSG_WriteByte(sb, quantize(f * (256.0 / 360.0) + 0.5) & 255);
-    } else {
-        MSG_WriteByte(sb, quantize(f * (256.0 / 360.0) - 0.5) & 255);
-    }
+    let value = wire::angle(f);
+    // SAFETY: the compact angle occupies one byte.
+    unsafe { MSG_WriteByte(sb, value) };
 }
 
-#[inline]
-pub(crate) fn angle16(angle: c_float) -> c_int {
-    let bias = if angle >= 0.0 { 0.5 } else { -0.5 };
-    quantize(angle * (65536.0 / 360.0) + bias) & 65535
-}
-
+/// # Safety
+/// Uphold `MSG_WriteShort`'s contract.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteAngle16(sb: *mut SizeBufC, f: c_float) {
-    MSG_WriteShort(sb, angle16(f));
+    let value = angle16(f);
+    // SAFETY: the high precision angle occupies one short.
+    unsafe { MSG_WriteShort(sb, value) };
 }
 
+/// # Safety
+/// Uphold `MSG_WriteChar`'s contract for successive byte and short fields.
+/// `cmd` must point to a readable, aligned HexenWorld command. Only the
+/// long format requires an initialized light level.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteUsercmd(
     buf: *mut SizeBufC,
     cmd: *const UsercmdC,
     long_msg: c_int,
 ) {
-    // The server doesn't clamp. Dividing a signed short by four truncates
-    // toward zero exactly like C's (int)(move * 0.25f); WriteChar wraps it.
-    write_hw_usercmd(
-        buf,
-        &(*cmd).angles,
-        [(*cmd).forwardmove.into(), (*cmd).sidemove.into(), (*cmd).upmove.into()],
-        [(*cmd).buttons.into(), (*cmd).impulse.into(), (*cmd).msec.into()],
-        (long_msg != 0).then(|| (*cmd).light_level.into()),
-        |value| value / 4,
-    );
+    // SAFETY: snapshot only the required fields before any sizebuf callback.
+    let (angles, movement, controls, light) = unsafe {
+        (
+            (*cmd).angles,
+            [(*cmd).forwardmove.into(), (*cmd).sidemove.into(), (*cmd).upmove.into()],
+            [(*cmd).buttons.into(), (*cmd).impulse.into(), (*cmd).msec.into()],
+            (long_msg != 0).then(|| (*cmd).light_level.into()),
+        )
+    };
+    // The server doesn't clamp. Signed division by four truncates toward zero.
+    // SAFETY: the fields are local and the caller provides the output buffer.
+    unsafe { write_hw_usercmd(buf, &angles, movement, controls, light, |value| value / 4) };
 }
 
-// Presence is determined before rounding, clamping or narrowing: even a
-// move of -1 or a client impulse of 256 needs its zero byte on the wire.
+/// # Safety
+/// Uphold `MSG_WriteChar`'s contract for successive byte and short fields.
+/// `move_byte` must leave the buffer valid for subsequent reservations.
 pub(crate) unsafe fn write_hw_usercmd(
     buf: *mut SizeBufC,
     angles: &[c_float; 3],
-    [forward, side, up]: [c_int; 3],
-    [buttons, impulse, msec]: [c_int; 3],
+    movement: [c_int; 3],
+    controls: [c_int; 3],
     light: Option<c_int>,
     move_byte: impl Fn(c_int) -> c_int,
 ) {
-    let mut bits: c_int = 0;
-    if angles[0] != 0.0 {
-        bits |= CM_ANGLE1;
-    }
-    if angles[2] != 0.0 {
-        bits |= CM_ANGLE3;
-    }
-    if forward != 0 {
-        bits |= CM_FORWARD;
-    }
-    if side != 0 {
-        bits |= CM_SIDE;
-    }
-    if up != 0 {
-        bits |= CM_UP;
-    }
-    if buttons != 0 {
-        bits |= CM_BUTTONS;
-    }
-    if impulse != 0 {
-        bits |= CM_IMPULSE;
-    }
-    if msec != 0 {
-        bits |= CM_MSEC;
-    }
-
-    MSG_WriteByte(buf, bits);
-    if let Some(light) = light {
-        MSG_WriteByte(buf, light);
-    }
-
-    if bits & CM_ANGLE1 != 0 {
-        MSG_WriteAngle16(buf, angles[0]);
-    }
-    MSG_WriteAngle16(buf, angles[1]);
-    if bits & CM_ANGLE3 != 0 {
-        MSG_WriteAngle16(buf, angles[2]);
-    }
-
-    if bits & CM_FORWARD != 0 {
-        MSG_WriteChar(buf, move_byte(forward));
-    }
-    if bits & CM_SIDE != 0 {
-        MSG_WriteChar(buf, move_byte(side));
-    }
-    if bits & CM_UP != 0 {
-        MSG_WriteChar(buf, move_byte(up));
-    }
-
-    if bits & CM_BUTTONS != 0 {
-        MSG_WriteByte(buf, buttons);
-    }
-    if bits & CM_IMPULSE != 0 {
-        MSG_WriteByte(buf, impulse);
-    }
-    if bits & CM_MSEC != 0 {
-        MSG_WriteByte(buf, msec);
-    }
+    wire::command(*angles, movement, controls, light, move_byte, |field| {
+        // SAFETY: the encoder emits disjoint local fields of one or two bytes.
+        unsafe { put(buf, field) };
+    });
 }
 
 //============================================================================
@@ -392,20 +459,33 @@ pub static mut msg_badread: c_int = 0;
 /// referenced directly, rather than dereferencing NULL.
 static mut MSG_READBUF: *mut SizeBufC = &raw mut net_message;
 
+/// # Safety
+/// Serialize reader access on the engine thread. The selected descriptor and
+/// payload must satisfy `MSG_ReadChar`'s contract whenever a read occurs.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_BeginReadingFrom(message: *mut SizeBufC) {
-    MSG_READBUF = message;
-    msg_readcount = 0;
-    msg_badread = 0;
+    // SAFETY: exclusive reader access allows changing the active descriptor.
+    unsafe { MSG_READBUF = message };
+    // SAFETY: no other read can observe a partially reset cursor/error pair.
+    unsafe {
+        msg_readcount = 0;
+        msg_badread = 0;
+    }
 }
 
+/// # Safety
+/// Uphold `MSG_BeginReadingFrom`'s contract for `net_message`.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_BeginReading() {
-    MSG_BeginReadingFrom(&raw mut net_message);
+    let default = &raw mut net_message;
+    // SAFETY: the default message is selected under the same exclusive access.
+    unsafe { MSG_BeginReadingFrom(default) };
 }
 
 #[forbid(unsafe_code)]
 mod scalar {
+    use super::*;
+
     // The cursor can be rewritten by C. Check it before doing any arithmetic;
     // a short field consumes nothing, so a narrower read can still succeed.
     pub(super) fn take<const N: usize>(packet: &[u8], cursor: i32) -> Option<([u8; N], i32)> {
@@ -433,21 +513,101 @@ mod scalar {
     pub(super) fn float(bytes: Option<[u8; 4]>) -> f32 {
         bytes.map_or(0.0, f32::from_le_bytes)
     }
+
+    pub(super) fn coord(value: c_int) -> c_float {
+        value as c_float * (1.0 / 8.0)
+    }
+
+    pub(super) fn angle(value: c_int) -> c_float {
+        value as c_float * (360.0 / 256.0)
+    }
+
+    pub(super) fn angle16(value: c_int) -> c_float {
+        value as c_float * (360.0 / 65536.0)
+    }
+
+    pub(super) struct Reader<'a> {
+        pub packet: &'a [u8],
+        pub cursor: c_int,
+        pub badread: c_int,
+    }
+
+    impl Reader<'_> {
+        pub fn next<const N: usize>(&mut self) -> Option<[u8; N]> {
+            let Some((bytes, end)) = take(self.packet, self.cursor) else {
+                self.badread = 1;
+                return None;
+            };
+            self.cursor = end;
+            Some(bytes)
+        }
+
+        pub fn string(&mut self, out: &mut [c_char; 2048], line: bool) {
+            let mut l = 0;
+            while l < 2048 - 1 {
+                let c = byte(self.next());
+                if c == -1 || c == 0 || (line && c == b'\n' as c_int) {
+                    break;
+                }
+                out[l] = c as c_char;
+                l += 1;
+            }
+            out[l] = 0;
+        }
+
+        fn angle16(&mut self) -> c_float {
+            angle16(short(self.next()))
+        }
+
+        // The destination is already zeroed, including padding. Keep reading
+        // after truncation: an unsuccessful short can leave one valid byte.
+        pub fn command(&mut self, cmd: &mut UsercmdC, long_msg: c_int) {
+            let bits = byte(self.next());
+            if long_msg != 0 {
+                cmd.light_level = byte(self.next()) as u8;
+            }
+            if bits & CM_ANGLE1 != 0 {
+                cmd.angles[0] = self.angle16();
+            }
+            cmd.angles[1] = self.angle16();
+            if bits & CM_ANGLE3 != 0 {
+                cmd.angles[2] = self.angle16();
+            }
+            if bits & CM_FORWARD != 0 {
+                cmd.forwardmove = (signed_byte(self.next()) * 4) as i16;
+            }
+            if bits & CM_SIDE != 0 {
+                cmd.sidemove = (signed_byte(self.next()) * 4) as i16;
+            }
+            if bits & CM_UP != 0 {
+                cmd.upmove = (signed_byte(self.next()) * 4) as i16;
+            }
+            if bits & CM_BUTTONS != 0 {
+                cmd.buttons = byte(self.next()) as u8;
+            }
+            if bits & CM_IMPULSE != 0 {
+                cmd.impulse = byte(self.next()) as u8;
+            }
+            if bits & CM_MSEC != 0 {
+                cmd.msec = byte(self.next()) as u8;
+            }
+        }
+    }
 }
 
-#[deny(unsafe_op_in_unsafe_fn)]
 mod scalar_readers {
     use super::{c_float, c_int, msg_badread, msg_readcount, scalar, MSG_READBUF};
 
     /// # Safety
     /// The caller must uphold `MSG_ReadChar`'s message and reader-state contract.
+    /// Decode synchronously, without callbacks or access to the reader globals.
     #[inline]
-    unsafe fn next<const N: usize>() -> Option<[u8; N]> {
+    pub(super) unsafe fn read<R>(decode: impl FnOnce(&mut scalar::Reader<'_>) -> R) -> R {
         // SAFETY: the engine thread owns the reader state and the selected
         // descriptor stays live and stable for this call.
-        let (data, len, cursor) = unsafe {
+        let (data, len, cursor, badread) = unsafe {
             let msg = MSG_READBUF;
-            ((*msg).data, (*msg).cursize, msg_readcount)
+            ((*msg).data, (*msg).cursize, msg_readcount, msg_badread)
         };
         let packet = if len > 0 {
             // SAFETY: the caller supplies one initialized, immutable extent.
@@ -456,14 +616,14 @@ mod scalar_readers {
         } else {
             &[]
         };
-        let Some((bytes, end)) = scalar::take(packet, cursor) else {
-            // SAFETY: exclusive reader state; no callback can intervene.
-            unsafe { msg_badread = 1 };
-            return None;
-        };
-        // SAFETY: same exclusive access. Success never clears a prior error.
-        unsafe { msg_readcount = end };
-        Some(bytes)
+        let mut reader = scalar::Reader { packet, cursor, badread };
+        let result = decode(&mut reader);
+        // SAFETY: no callback can intervene between snapshot and publication.
+        unsafe {
+            msg_readcount = reader.cursor;
+            msg_badread = reader.badread;
+        }
+        result
     }
 
     /// # Safety
@@ -474,7 +634,7 @@ mod scalar_readers {
     #[no_mangle]
     pub unsafe extern "C" fn MSG_ReadChar() -> c_int {
         // SAFETY: the caller provides the selected message and reader state.
-        scalar::signed_byte(unsafe { next() })
+        scalar::signed_byte(unsafe { read(|r| r.next()) })
     }
 
     /// # Safety
@@ -482,7 +642,7 @@ mod scalar_readers {
     #[no_mangle]
     pub unsafe extern "C" fn MSG_ReadByte() -> c_int {
         // SAFETY: same contract as MSG_ReadChar.
-        scalar::byte(unsafe { next() })
+        scalar::byte(unsafe { read(|r| r.next()) })
     }
 
     /// # Safety
@@ -490,7 +650,7 @@ mod scalar_readers {
     #[no_mangle]
     pub unsafe extern "C" fn MSG_ReadShort() -> c_int {
         // SAFETY: same contract as MSG_ReadChar.
-        scalar::short(unsafe { next() })
+        scalar::short(unsafe { read(|r| r.next()) })
     }
 
     /// # Safety
@@ -498,7 +658,7 @@ mod scalar_readers {
     #[no_mangle]
     pub unsafe extern "C" fn MSG_ReadLong() -> c_int {
         // SAFETY: same contract as MSG_ReadChar.
-        scalar::long(unsafe { next() })
+        scalar::long(unsafe { read(|r| r.next()) })
     }
 
     /// A truncated float sets msg_badread and returns positive zero.
@@ -508,11 +668,12 @@ mod scalar_readers {
     #[no_mangle]
     pub unsafe extern "C" fn MSG_ReadFloat() -> c_float {
         // SAFETY: same contract as MSG_ReadChar.
-        scalar::float(unsafe { next() })
+        scalar::float(unsafe { read(|r| r.next()) })
     }
 }
 
 pub use scalar_readers::{MSG_ReadByte, MSG_ReadChar, MSG_ReadFloat, MSG_ReadLong, MSG_ReadShort};
+use scalar_readers::read;
 
 /// The two string readers each own a 2048-byte static buffer, exactly as the C
 /// does -- so they do not clobber one another -- and the returned pointer is
@@ -522,124 +683,60 @@ pub use scalar_readers::{MSG_ReadByte, MSG_ReadChar, MSG_ReadFloat, MSG_ReadLong
 static mut MSG_STRING: [c_char; 2048] = [0; 2048];
 static mut MSG_STRING_LINE: [c_char; 2048] = [0; 2048];
 
+/// # Safety
+/// Uphold `MSG_ReadChar`'s contract and grant exclusive access to this
+/// function's static output, disjoint from the message, until return.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_ReadString() -> *const c_char {
-    let string = (&raw mut MSG_STRING).cast::<c_char>();
-    let mut l: usize = 0;
-
-    loop {
-        let c = MSG_ReadByte();
-        if c == -1 || c == 0 {
-            break;
-        }
-        *string.add(l) = c as c_char;
-        l += 1;
-        if l >= 2048 - 1 {
-            break;
-        }
-    }
-
-    *string.add(l) = 0;
-
-    string
+    let string = &raw mut MSG_STRING;
+    // SAFETY: this non-reentrant call owns both reader and disjoint output.
+    unsafe { read(|r| r.string(&mut *string, false)) };
+    string.cast()
 }
 
+/// # Safety
+/// Uphold `MSG_ReadString`'s contract for the separate line output.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_ReadStringLine() -> *const c_char {
-    let string = (&raw mut MSG_STRING_LINE).cast::<c_char>();
-    let mut l: usize = 0;
-
-    loop {
-        let c = MSG_ReadByte();
-        if c == -1 || c == 0 || c == b'\n' as c_int {
-            break;
-        }
-        *string.add(l) = c as c_char;
-        l += 1;
-        if l >= 2048 - 1 {
-            break;
-        }
-    }
-
-    *string.add(l) = 0;
-
-    string
+    let string = &raw mut MSG_STRING_LINE;
+    // SAFETY: this non-reentrant call owns both reader and disjoint line output.
+    unsafe { read(|r| r.string(&mut *string, true)) };
+    string.cast()
 }
 
+/// # Safety
+/// Uphold `MSG_ReadChar`'s message and reader-state contract.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_ReadCoord() -> c_float {
-    MSG_ReadShort() as c_float * (1.0 / 8.0)
+    // SAFETY: only a checked short read uses the selected message.
+    scalar::coord(unsafe { MSG_ReadShort() })
 }
 
+/// # Safety
+/// Uphold `MSG_ReadChar`'s message and reader-state contract.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_ReadAngle() -> c_float {
-    MSG_ReadChar() as c_float * (360.0 / 256.0)
+    // SAFETY: only a checked signed byte read uses the selected message.
+    scalar::angle(unsafe { MSG_ReadChar() })
 }
 
+/// # Safety
+/// Uphold `MSG_ReadChar`'s message and reader-state contract.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_ReadAngle16() -> c_float {
-    MSG_ReadShort() as c_float * (360.0 / 65536.0)
+    // SAFETY: only a checked short read uses the selected message.
+    scalar::angle16(unsafe { MSG_ReadShort() })
 }
 
+/// # Safety
+/// Uphold `MSG_ReadChar`'s contract. `move_` must be aligned, writable and
+/// exclusively accessible for a HexenWorld command, disjoint from the reader.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_ReadUsercmd(move_: *mut UsercmdC, long_msg: c_int) {
-    // The C memsets sizeof(*move) -- 28 bytes of the HexenWorld struct, and
-    // the same 28 the Hexen II one occupies, so the memset size does not
-    // depend on which struct the caller had in mind.
-    memset(
-        move_.cast::<c_void>(),
-        0,
-        core::mem::size_of::<UsercmdC>(),
-    );
-
-    let bits = MSG_ReadByte();
-    if long_msg != 0 {
-        (*move_).light_level = MSG_ReadByte() as u8;
-    } else {
-        (*move_).light_level = 0;
-    }
-
-    // read current angles
-    if bits & CM_ANGLE1 != 0 {
-        (*move_).angles[0] = MSG_ReadAngle16();
-    } else {
-        (*move_).angles[0] = 0.0;
-    }
-    (*move_).angles[1] = MSG_ReadAngle16();
-    if bits & CM_ANGLE3 != 0 {
-        (*move_).angles[2] = MSG_ReadAngle16();
-    } else {
-        (*move_).angles[2] = 0.0;
-    }
-
-    // read movement
-    if bits & CM_FORWARD != 0 {
-        (*move_).forwardmove = (MSG_ReadChar() * 4) as i16;
-    }
-    if bits & CM_SIDE != 0 {
-        (*move_).sidemove = (MSG_ReadChar() * 4) as i16;
-    }
-    if bits & CM_UP != 0 {
-        (*move_).upmove = (MSG_ReadChar() * 4) as i16;
-    }
-
-    // read buttons
-    if bits & CM_BUTTONS != 0 {
-        (*move_).buttons = MSG_ReadByte() as u8;
-    } else {
-        (*move_).buttons = 0;
-    }
-
-    if bits & CM_IMPULSE != 0 {
-        (*move_).impulse = MSG_ReadByte() as u8;
-    } else {
-        (*move_).impulse = 0;
-    }
-
-    // read time to run command
-    if bits & CM_MSEC != 0 {
-        (*move_).msec = MSG_ReadByte() as u8;
-    } else {
-        (*move_).msec = 0;
-    }
+    // SAFETY: all 28 bytes including padding are writable, and all-zero
+    // fields form a valid command before the first reference is created.
+    unsafe { memset(move_.cast(), 0, core::mem::size_of::<UsercmdC>()) };
+    // SAFETY: the disjoint output and selected message remain live and
+    // exclusive throughout the synchronous, callback-free decode.
+    unsafe { read(|r| r.command(&mut *move_, long_msg)) };
 }

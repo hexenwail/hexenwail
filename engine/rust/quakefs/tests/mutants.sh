@@ -57,14 +57,14 @@ while IFS='@' read -r name before after; do
 done <<'MUTANTS'
 client map registration@Cmd_AddCommand(c"maplist"@Cmd_AddCommand(c"maplists"
 base path id@path_id = 1;@path_id = 2;
-path separator@if len != 0 && !is_dir_separator(*buf.add(len as usize))@if len == 0 && !is_dir_separator(*buf.add(len as usize))
+path separator@if !base.is_empty() {@if base.is_empty() {
 miss length@fs_filesize = -1;@fs_filesize = 0;
-archive directory boundary@*name.add(len) == b'/' as c_char@*name.add(len) != 0
+archive directory boundary@name.get(len) == Some(&b'/')@name.get(len).is_some()
 reject valid pak entries@filepos as i64 + filelen as i64 > paksize as i64@filepos as i64 + filelen as i64 > 0
-pak payload offset@(*dst).filepos = filepos;@(*dst).filepos = filepos + 1;
+pak payload offset@PakFilesC { name: [0; MAX_QPATH], filepos, filelen }@PakFilesC { name: [0; MAX_QPATH], filepos: filepos + 1, filelen }
 demo installation CRC@crc == DEMO_PAKDATA[0].crc as u16@crc != DEMO_PAKDATA[0].crc as u16
-pk3 size marks@(*file).filelen != mark.filelen@(*file).filelen == mark.filelen
-pk3 member count@(*zip).numfiles == cd.numfiles@(*zip).numfiles != cd.numfiles
+pk3 size marks@filelen != mark.filelen@filelen == mark.filelen
+pk3 member count@numfiles == cd.numfiles@numfiles != cd.numfiles
 hw data requirement@if (gameflags & GAME_HEXENWORLD) == 0@if (gameflags & GAME_HEXENWORLD) != 0
 testdata opt-in@COM_CheckParm(c"-testdata".as_ptr()) == 0@COM_CheckParm(c"-testdata".as_ptr()) != 0
 testdata magic@got == head.len() && head == *MAGIC@got == head.len()

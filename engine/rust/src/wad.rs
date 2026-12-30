@@ -7,7 +7,7 @@
 //
 // wad.c loads gfx.wad -- the tinyfont, conchars, backtile and menu pictures the
 // client and the menu draw -- and then edits the *mapped bytes* rather than
-// copying them.  Three properties of the C original shape this port.
+// copying them.  Four properties of the C original shape this port.
 //
 // 1. Every caller of W_LoadWadFile, W_GetLumpName and SwapPic is client-only.
 //    The gate expects one definition in hexenwail and at most one in h2ded
@@ -35,11 +35,8 @@
 //    as the address of a `LumpInfoC`/`QPicC` that is known to be aligned.  The
 //    C casts to the struct pointer and dereferences, which makes alignment a
 //    caller precondition; in Rust that same dereference would be undefined
-//    behaviour rather than a fault the caller could be blamed for.  `field_ptr`
-//    below computes field addresses arithmetically and every field access goes
-//    through `read_unaligned`/`write_unaligned`, so the precondition is gone and
-//    no byte in the mapping changes -- see issue #249 and the harness's
-//    unaligned-table case.
+//    behaviour. Read header words unaligned and walk the table as byte arrays,
+//    using the C field offsets even for odd table starts (issue #249).
 //
 // LittleLong is a compile-time macro in the C (common/q_endian.h: on a
 // little-endian host it is the identity, on a big-endian host it is LongSwap).
@@ -47,6 +44,8 @@
 // is deliberately not a no-op on a big-endian host.  Endianness is therefore a
 // property of the bytes that were read, not of the field that held them, which
 // is why every read goes through it explicitly.
+
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_int, c_void};
 #[cfg(not(feature = "quakefs"))]
@@ -225,29 +224,61 @@ pub extern "C" fn Wad_LittleLong(v: c_int) -> c_int {
     little_long(v)
 }
 
-#[inline]
-fn little_long(v: c_int) -> c_int {
-    #[cfg(target_endian = "little")]
-    {
-        v
-    }
-    #[cfg(target_endian = "big")]
-    {
-        v.swap_bytes()
-    }
-}
+use image::little_long;
 
-/// Address of the field at `offset` bytes into the mapping at `base`.
-///
-/// Deliberately arithmetic, never `(*base).field`: the offsets in a wad are read
-/// out of the file, so the address they produce is not known to be aligned for
-/// `T`, and forming a reference there would be undefined behaviour even before
-/// the field is touched.  The read/write helpers below take the pointer this
-/// returns.  `offset_of!` supplies the offsets, so the field layout stays stated
-/// in one place.
-#[inline]
-fn field_ptr<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.wrapping_add(offset).cast::<T>()
+mod image {
+    #![forbid(unsafe_code)]
+
+    use super::{LumpInfoC, NAME_LEN, TYP_QPIC};
+    use core::ffi::c_int;
+    use core::mem::{offset_of, size_of};
+
+    pub(super) type Entry = [u8; size_of::<LumpInfoC>()];
+    const FILEPOS: usize = offset_of!(LumpInfoC, filepos);
+    const SIZE: usize = offset_of!(LumpInfoC, size);
+    const NAME: usize = offset_of!(LumpInfoC, name);
+
+    #[inline]
+    pub(super) fn little_long(v: c_int) -> c_int {
+        c_int::from_le(v)
+    }
+
+    // A full name has no terminator. Never compare beyond the 16-byte field.
+    #[allow(non_snake_case)]
+    pub(super) fn W_CleanupName(name: &mut [u8]) {
+        let mut i = 0;
+        while i < NAME_LEN {
+            let c = name[i];
+            if c == 0 {
+                break;
+            }
+            name[i] = if (b'A'..=b'Z').contains(&c) {
+                c + (b'a' - b'A')
+            } else {
+                c
+            };
+            i += 1;
+        }
+        name[i..].fill(0);
+    }
+
+    fn swap_word(entry: &mut Entry, offset: usize) -> c_int {
+        let bytes = &mut entry[offset..offset + size_of::<c_int>()];
+        let value = little_long(c_int::from_ne_bytes(bytes[..].try_into().unwrap()));
+        bytes.copy_from_slice(&value.to_ne_bytes());
+        value
+    }
+
+    pub(super) fn prepare(entry: &mut Entry) -> Option<c_int> {
+        let filepos = swap_word(entry, FILEPOS);
+        swap_word(entry, SIZE);
+        W_CleanupName(&mut entry[NAME..]);
+        (entry[offset_of!(LumpInfoC, type_)] == TYP_QPIC as u8).then_some(filepos)
+    }
+
+    pub(super) fn find(entries: &[Entry], clean: &[u8; NAME_LEN]) -> Option<usize> {
+        entries.iter().position(|entry| &entry[NAME..] == clean)
+    }
 }
 
 //============================================================================
@@ -285,54 +316,6 @@ extern "C" {
     /// return, which is why the state they leave behind is the state the
     /// engine dies with rather than a state any caller can observe and repair.
     fn Sys_Error(fmt: *const c_char, ...) -> !;
-
-    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
-}
-
-//============================================================================
-// name cleanup
-//============================================================================
-
-/// `W_CleanupName` -- lowercases and zero-pads to `NAME_LEN` bytes.
-///
-/// Two details are the contract, and both are pinned by the differential
-/// harness.  The first is that it rewrites the caller's buffer, which here is
-/// the mapped wad itself, so `input` and `out` are the same pointer.  The
-/// second is the loop shape: the C breaks out on the first NUL and *then*
-/// zero-fills the rest, so a source name of exactly 16 non-zero bytes produces
-/// a 16-byte result with no terminator at all -- and a source name with a NUL
-/// anywhere in it gets zeros from that byte onwards, not preserved padding.
-///
-/// The C name is kept: it is the same function, and a reviewer searching for
-/// the in-place edit contract has one spelling to look for.
-#[allow(non_snake_case)]
-unsafe fn W_CleanupName(input: *const c_char, out: *mut c_char) {
-    let mut i = 0;
-
-    while i < NAME_LEN {
-        let c = *input.add(i) as u8;
-        if c == 0 {
-            break;
-        }
-
-        // The C takes `in[i]` as a signed char into an `int` and compares
-        // against 'A'..'Z'; bytes >= 0x80 are negative there and negative here
-        // after the u8 read, so the range test is false either way.  Copying
-        // the byte unchanged is the same behaviour as the C's `out[i] = c`.
-        let c = if (b'A'..=b'Z').contains(&c) {
-            c + (b'a' - b'A')
-        } else {
-            c
-        };
-
-        *out.add(i) = c as c_char;
-        i += 1;
-    }
-
-    while i < NAME_LEN {
-        *out.add(i) = 0;
-        i += 1;
-    }
 }
 
 //============================================================================
@@ -340,106 +323,69 @@ unsafe fn W_CleanupName(input: *const c_char, out: *mut c_char) {
 //============================================================================
 
 /// `W_LoadWadFile`
+///
+/// # Safety
+/// Run on the engine thread with no outstanding users of the previous WAD.
+/// `filename` must be a live C string independent of that mapping. The loader
+/// supplies a malloc-owned image: the ID must be readable, and WAD2 images
+/// must contain the header, declared table and every referenced QPIC header.
 #[no_mangle]
 pub unsafe extern "C" fn W_LoadWadFile(filename: *const c_char) {
-    if !wad_base.is_null() {
-        free(wad_base.cast::<c_void>());
+    // SAFETY: the engine owns the previous allocation exclusively.
+    if !unsafe { wad_base }.is_null() {
+        // SAFETY: the non-null base is the original malloc pointer.
+        unsafe { free(wad_base.cast::<c_void>()); }
     }
 
     // path_id is NULL: the C passes it and never looks at it.
-    wad_base = FS_LoadMallocFile(filename, core::ptr::null_mut());
-    if wad_base.is_null() {
+    // SAFETY: the filename survives the load; no path ID is requested.
+    let base = unsafe { FS_LoadMallocFile(filename, core::ptr::null_mut()) };
+    // SAFETY: publish even a failed mapping before invoking the fatal hook.
+    unsafe { wad_base = base };
+    if base.is_null() {
         // The old buffer is already released, but wad_base now holds the NULL
         // the call returned -- the C writes it before testing.
-        Sys_Error(
-            c"%s: couldn't load %s".as_ptr(),
-            c"W_LoadWadFile".as_ptr(),
-            filename,
-        );
+        // SAFETY: both %s arguments are live C strings.
+        unsafe {
+            Sys_Error(c"%s: couldn't load %s".as_ptr(), c"W_LoadWadFile".as_ptr(), filename);
+        }
     }
 
     // Identification is read as four plain chars, not through LittleLong:
     // the check is byte-order independent on purpose, and "2DAW" -- the same
     // four bytes reversed -- is rejected here too.  Read unaligned: `wad_base`
     // is a byte mapping, so nothing guarantees `wadinfo_t`'s alignment.
-    let identification = core::ptr::read_unaligned(field_ptr::<[c_char; 4]>(
-        wad_base,
-        core::mem::offset_of!(WadInfoC, identification),
-    ));
+    // SAFETY: the loader supplies at least the four identification bytes.
+    let identification = unsafe { base.cast::<[c_char; 4]>().read_unaligned() };
     if identification[0] != b'W' as c_char
         || identification[1] != b'A' as c_char
         || identification[2] != b'D' as c_char
         || identification[3] != b'2' as c_char
     {
-        Sys_Error(
-            c"Wad file %s doesn't have WAD2 id\n".as_ptr(),
-            filename,
-        );
+        // SAFETY: filename is the live string for the single %s.
+        unsafe { Sys_Error(c"Wad file %s doesn't have WAD2 id\n".as_ptr(), filename) };
     }
 
-    wad_numlumps = little_long(core::ptr::read_unaligned(field_ptr::<c_int>(
-        wad_base,
-        core::mem::offset_of!(WadInfoC, numlumps),
-    )));
-    let infotableofs = little_long(core::ptr::read_unaligned(field_ptr::<c_int>(
-        wad_base,
-        core::mem::offset_of!(WadInfoC, infotableofs),
-    )));
+    // SAFETY: WAD2 guarantees the rest of the header. No alignment required.
+    let header = unsafe { base.cast::<WadInfoC>().read_unaligned() };
+    let count = little_long(header.numlumps);
+    let infotableofs = little_long(header.infotableofs);
+    let table = base.wrapping_offset(infotableofs as isize).cast::<LumpInfoC>();
+    // SAFETY: engine-thread publication; no callback observes a partial pair.
+    unsafe {
+        wad_numlumps = count;
+        wad_lumps = table;
+    }
 
-    // The C computes `(lumpinfo_t *)(wad_base + infotableofs)`; wrapping keeps
-    // that a byte offset into the mapping instead of an inbounds assumption, so
-    // a malformed table offset cannot turn into a Rust-level precondition
-    // failure that the C original does not have.  For the same reason the
-    // fields are reached through `field_ptr` and read unaligned -- the C has a
-    // caller precondition where Rust would have undefined behaviour.
-    wad_lumps = wad_base
-        .wrapping_offset(infotableofs as isize)
-        .cast::<LumpInfoC>();
-
-    let mut i = 0;
-    while i < wad_numlumps {
-        let entry = wad_lumps.wrapping_add(i as usize).cast::<u8>();
-
-        // filepos and size are the two fields read back out of the table as
-        // integers; disksize, type, compression and the pads are left as they
-        // are -- type in particular is compared against TYP_QPIC below without
-        // any conversion.
-        let filepos = little_long(core::ptr::read_unaligned(field_ptr::<c_int>(
-            entry,
-            core::mem::offset_of!(LumpInfoC, filepos),
-        )));
-        core::ptr::write_unaligned(
-            field_ptr::<c_int>(entry, core::mem::offset_of!(LumpInfoC, filepos)),
-            filepos,
-        );
-        core::ptr::write_unaligned(
-            field_ptr::<c_int>(entry, core::mem::offset_of!(LumpInfoC, size)),
-            little_long(core::ptr::read_unaligned(field_ptr::<c_int>(
-                entry,
-                core::mem::offset_of!(LumpInfoC, size),
-            ))),
-        );
-
-        // The byte pointer is handed to W_CleanupName for the same reason: it
-        // walks the field as bytes, which is defined at any alignment, whereas
-        // `(*lump_p).name` would form a reference to a possibly-misaligned
-        // array first.
-        let name = field_ptr::<c_char>(entry, core::mem::offset_of!(LumpInfoC, name));
-        W_CleanupName(name, name);
-
-        if core::ptr::read_unaligned(field_ptr::<c_char>(
-            entry,
-            core::mem::offset_of!(LumpInfoC, type_),
-        )) == TYP_QPIC
-        {
-            SwapPic(
-                wad_base
-                    .wrapping_offset(filepos as isize)
-                    .cast::<QPicC>(),
-            );
+    for i in 0..count {
+        // SAFETY: the declared table contains this entry. The array is byte
+        // aligned and its borrow ends before touching any picture bytes.
+        let entry = unsafe { &mut *table.cast::<image::Entry>().add(i as usize) };
+        if let Some(filepos) = image::prepare(entry) {
+            let pic = base.wrapping_offset(filepos as isize).cast::<QPicC>();
+            // SAFETY: the mapped QPIC header is writable and may be unaligned.
+            unsafe { SwapPic(pic) };
         }
-
-        i += 1;
     }
 }
 
@@ -448,42 +394,52 @@ pub unsafe extern "C" fn W_LoadWadFile(filename: *const c_char) {
 //============================================================================
 
 /// `W_GetLumpinfo`
+///
+/// # Safety
+/// `name` must be a C string. Access the live WAD only on the engine thread;
+/// the returned possibly unaligned pointer expires on the next load.
 #[no_mangle]
 pub unsafe extern "C" fn W_GetLumpinfo(name: *const c_char) -> *mut LumpInfoC {
-    let mut clean = [0 as c_char; NAME_LEN];
+    // SAFETY: the caller supplies a terminated name.
+    let bytes = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
+    let mut clean = [0; NAME_LEN];
+    let n = bytes.len().min(NAME_LEN);
+    clean[..n].copy_from_slice(&bytes[..n]);
+    image::W_CleanupName(&mut clean);
 
-    W_CleanupName(name, clean.as_mut_ptr());
-
-    let mut i = 0;
-    while i < wad_numlumps {
-        let entry = wad_lumps.wrapping_add(i as usize).cast::<u8>();
-        let name_p = field_ptr::<c_char>(entry, core::mem::offset_of!(LumpInfoC, name));
-
-        if strcmp(clean.as_ptr(), name_p) == 0 {
-            return wad_lumps.wrapping_add(i as usize);
+    // SAFETY: a successful load publishes the table and count together.
+    let (count, table) = unsafe { (wad_numlumps, wad_lumps) };
+    if count > 0 {
+        // SAFETY: the live mapping spans all entries, even at odd offsets.
+        let entries = unsafe { core::slice::from_raw_parts(table.cast::<image::Entry>(), count as usize) };
+        if let Some(i) = image::find(entries, &clean) {
+            return table.wrapping_add(i);
         }
-
-        i += 1;
     }
 
-    // The name reported is the caller's, not the cleaned one.
-    Sys_Error(
-        c"%s: %s not found".as_ptr(),
-        c"W_GetLumpinfo".as_ptr(),
-        name,
-    );
+    // SAFETY: both %s arguments are terminated. Report the original name.
+    unsafe {
+        Sys_Error(
+            c"%s: %s not found".as_ptr(),
+            c"W_GetLumpinfo".as_ptr(),
+            name,
+        );
+    }
 }
 
 /// `W_GetLumpName` -- a pointer into the mapping, not a copy.
+///
+/// # Safety
+/// Same requirements as `W_GetLumpinfo`. Use the result only within the
+/// mapped lump, before the next WAD load.
 #[no_mangle]
 pub unsafe extern "C" fn W_GetLumpName(name: *const c_char) -> *mut c_void {
-    let lump = W_GetLumpinfo(name);
-    let filepos = core::ptr::read_unaligned(field_ptr::<c_int>(
-        lump.cast::<u8>(),
-        core::mem::offset_of!(LumpInfoC, filepos),
-    ));
-
-    wad_base
+    // SAFETY: the caller meets the lookup contract; failure never returns.
+    let lump = unsafe { W_GetLumpinfo(name) };
+    // SAFETY: filepos is the first word of this live, possibly odd entry.
+    let filepos = unsafe { lump.cast::<c_int>().read_unaligned() };
+    // SAFETY: no intervening reload; this is the same mapping.
+    unsafe { wad_base }
         .wrapping_offset(filepos as isize)
         .cast::<c_void>()
 }
@@ -498,15 +454,19 @@ pub unsafe extern "C" fn W_GetLumpName(name: *const c_char) -> *mut c_void {
 /// `SwapPic` -- called from W_LoadWadFile and directly from gl_draw.c, draw.c
 /// and menu.c, so it is part of the same ABI and lives with the rest of the
 /// port.  It swaps the two header words in place and leaves `data` alone.
+///
+/// # Safety
+/// `pic` must allow exclusive access to two initialized header words.
 #[no_mangle]
 pub unsafe extern "C" fn SwapPic(pic: *mut QPicC) {
     let base = pic.cast::<u8>();
-    let width = field_ptr::<c_int>(base, core::mem::offset_of!(QPicC, width));
-    let height = field_ptr::<c_int>(base, core::mem::offset_of!(QPicC, height));
+    let width = base.wrapping_add(core::mem::offset_of!(QPicC, width)).cast::<c_int>();
+    let height = base.wrapping_add(core::mem::offset_of!(QPicC, height)).cast::<c_int>();
 
-    core::ptr::write_unaligned(width, little_long(core::ptr::read_unaligned(width)));
-    core::ptr::write_unaligned(
-        height,
-        little_long(core::ptr::read_unaligned(height)),
-    );
+    // SAFETY: the caller provides exactly these two writable words; neither
+    // access assumes alignment and the variable-sized pixel data is untouched.
+    unsafe {
+        core::ptr::write_unaligned(width, little_long(core::ptr::read_unaligned(width)));
+        core::ptr::write_unaligned(height, little_long(core::ptr::read_unaligned(height)));
+    }
 }

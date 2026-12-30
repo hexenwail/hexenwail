@@ -42,6 +42,8 @@
 // keeps the functions out of the info_str-only build, as sizebuf.rs does for
 // msg_io.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_float, c_int, c_uint};
 
 // Only the cvar functions cast through c_void; the ABI half above does not, so
@@ -225,6 +227,65 @@ const VALUE_BUF: usize = 512;
 #[cfg(feature = "cvar")]
 const VAL_BUF: usize = 32;
 
+// Keep value and command policy independent of the registry, allocator and
+// libc. In particular, cycle asks for one comparison at a time, not borrowed
+// command arguments that could become stale during the eventual setter.
+#[cfg(feature = "cvar")]
+#[forbid(unsafe_code)]
+mod rules {
+    use super::{c_char, c_float, c_int, c_uint, CVAR_LOCKED, CVAR_REGISTERED, CVAR_ROM, VAL_BUF};
+
+    pub(super) fn selected(flags: c_uint, with_flags: c_uint) -> bool {
+        with_flags == 0 || flags & with_flags != 0
+    }
+
+    pub(super) fn writable(flags: c_uint) -> bool {
+        flags & (CVAR_ROM | CVAR_LOCKED | CVAR_REGISTERED) == CVAR_REGISTERED
+    }
+
+    pub(super) fn trim_fraction(buf: &mut [c_char; VAL_BUF]) {
+        let mut end = buf.iter().position(|&ch| ch == 0).unwrap_or(VAL_BUF);
+        while end > 1 && buf[end - 1] == b'0' as c_char && buf[end - 2] != b'.' as c_char {
+            end -= 1;
+            buf[end] = 0;
+        }
+    }
+
+    pub(super) fn has_value(a: Option<f64>, b: Option<f64>, text_equal: impl FnOnce() -> bool) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => a == b,
+            _ => text_equal(),
+        }
+    }
+
+    // Values occupy argv[2..argc]. The first match in traversal order wins,
+    // even for duplicate spellings. A miss wraps just like the last match.
+    pub(super) fn cycle(argc: c_int, forward: bool, matches: impl Fn(c_int) -> bool) -> c_int {
+        let (first, step) = if forward { (2, 1) } else { (argc - 1, -1) };
+        let mut i = first;
+        while (2..argc).contains(&i) {
+            if matches(i) {
+                let next = i + step;
+                return if (2..argc).contains(&next) { next } else { first };
+            }
+            i += step;
+        }
+        first
+    }
+
+    pub(super) fn increment(value: c_float, amount: Option<f64>) -> c_float {
+        match amount {
+            // The C adds atof's double before narrowing on the call.
+            Some(amount) => (value as f64 + amount) as c_float,
+            None => value + 1.0,
+        }
+    }
+
+    pub(super) fn toggle(value: c_float) -> &'static core::ffi::CStr {
+        if value != 0.0 { c"0" } else { c"1" }
+    }
+}
+
 #[cfg(feature = "cvar")]
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, Cmd_Exists};
@@ -317,22 +378,31 @@ static mut NUM_CVAR_ALIASES: c_int = 0;
 //============================================================================
 
 /// `Cvar_FindVar`
+///
+/// # Safety
+/// Run on the registry thread with a readable NUL-terminated `var_name`.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC {
-    let mut var = CVAR_VARS;
+    // SAFETY: only the registry thread accesses the list head.
+    let mut var = unsafe { CVAR_VARS };
 
     while !var.is_null() {
-        if strcmp(var_name, (*var).name) == 0 {
+        // SAFETY: linked nodes and their names live for the registry's lifetime.
+        if unsafe { strcmp(var_name, (*var).name) } == 0 {
             return var;
         }
-        var = (*var).next;
+        // SAFETY: the non-null cursor is still linked.
+        var = unsafe { (*var).next };
     }
 
     core::ptr::null_mut()
 }
 
 /// `Cvar_FindVarAfter`
+///
+/// # Safety
+/// As for `Cvar_FindVar`; `prev_name` may be the empty C string.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_FindVarAfter(
@@ -341,21 +411,28 @@ pub unsafe extern "C" fn Cvar_FindVarAfter(
 ) -> *mut CvarC {
     let mut var;
 
-    if *prev_name != 0 {
-        let prev = Cvar_FindVar(prev_name);
+    // SAFETY: even the empty C string has a readable first byte.
+    if unsafe { *prev_name } != 0 {
+        // SAFETY: same name and registry contract.
+        let prev = unsafe { Cvar_FindVar(prev_name) };
         if prev.is_null() {
             return core::ptr::null_mut();
         }
-        var = (*prev).next;
+        // SAFETY: lookup returned a live linked node.
+        var = unsafe { (*prev).next };
     } else {
-        var = CVAR_VARS;
+        // SAFETY: the registry thread owns the head.
+        var = unsafe { CVAR_VARS };
     }
 
     while !var.is_null() {
-        if ((*var).flags & with_flags) != 0 || with_flags == 0 {
+        // SAFETY: the cursor is a live registered node.
+        let flags = unsafe { (*var).flags };
+        if rules::selected(flags, with_flags) {
             break;
         }
-        var = (*var).next;
+        // SAFETY: no callback can change the node during filtering.
+        var = unsafe { (*var).next };
     }
 
     var
@@ -366,34 +443,51 @@ pub unsafe extern "C" fn Cvar_FindVarAfter(
 //============================================================================
 
 /// `Cvar_LockVar`
+///
+/// # Safety
+/// The caller must meet `Cvar_FindVar`'s name and registry requirements.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_LockVar(var_name: *const c_char) {
-    let var = Cvar_FindVar(var_name);
+    // SAFETY: caller supplies the lookup contract.
+    let var = unsafe { Cvar_FindVar(var_name) };
     if !var.is_null() {
-        (*var).flags |= CVAR_LOCKED;
+        // SAFETY: a successful lookup yields a writable registry node.
+        unsafe { (*var).flags |= CVAR_LOCKED };
     }
 }
 
 /// `Cvar_UnlockVar`
+///
+/// # Safety
+/// The caller must meet `Cvar_FindVar`'s name and registry requirements.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_UnlockVar(var_name: *const c_char) {
-    let var = Cvar_FindVar(var_name);
+    // SAFETY: caller supplies the lookup contract.
+    let var = unsafe { Cvar_FindVar(var_name) };
     if !var.is_null() {
-        (*var).flags &= !CVAR_LOCKED;
+        // SAFETY: a successful lookup yields a writable registry node.
+        unsafe { (*var).flags &= !CVAR_LOCKED };
     }
 }
 
 /// `Cvar_UnlockAll`
+///
+/// # Safety
+/// Run on the registry thread with all linked nodes live and writable.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_UnlockAll() {
-    let mut var = CVAR_VARS;
+    // SAFETY: the registry thread owns the head.
+    let mut var = unsafe { CVAR_VARS };
 
     while !var.is_null() {
-        (*var).flags &= !CVAR_LOCKED;
-        var = (*var).next;
+        // SAFETY: the non-null cursor is a live, writable list node.
+        unsafe {
+            (*var).flags &= !CVAR_LOCKED;
+            var = (*var).next;
+        }
     }
 }
 
@@ -403,25 +497,36 @@ pub unsafe extern "C" fn Cvar_UnlockAll() {
 
 /// `Cvar_VariableValue` -- the C returns `atof(...)`, a double, from a
 /// function declared `float`, so the narrowing happens on return.
+///
+/// # Safety
+/// Meet `Cvar_FindVar`'s requirements; a matching node must have a C string.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_VariableValue(var_name: *const c_char) -> c_float {
-    let var = Cvar_FindVar(var_name);
+    // SAFETY: caller supplies the lookup contract.
+    let var = unsafe { Cvar_FindVar(var_name) };
     if var.is_null() {
         return 0.0;
     }
-    atof((*var).string) as c_float
+    // SAFETY: the registered value is a live C string.
+    unsafe { atof((*var).string) as c_float }
 }
 
 /// `Cvar_VariableString` -- returns the node's own storage, not a copy.
+///
+/// # Safety
+/// Meet `Cvar_FindVar`'s requirements. Do not use the returned storage
+/// across a set or callback that can replace it.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_VariableString(var_name: *const c_char) -> *const c_char {
-    let var = Cvar_FindVar(var_name);
+    // SAFETY: caller supplies the lookup contract.
+    let var = unsafe { Cvar_FindVar(var_name) };
     if var.is_null() {
         return c"".as_ptr();
     }
-    (*var).string
+    // SAFETY: the successful lookup yields a live node.
+    unsafe { (*var).string }
 }
 
 /// `Cvar_MarkConfigDirty`
@@ -450,58 +555,64 @@ pub extern "C" fn Cvar_ConfigWritten() {
 //============================================================================
 
 /// `Cvar_SetQuick`, the function every other setter funnels through.
-#[cfg(feature = "cvar")]
-unsafe fn cvar_set_quick(var: *mut CvarC, value: *const c_char) {
-    if ((*var).flags & (CVAR_ROM | CVAR_LOCKED)) != 0 {
-        return;
-    }
-    if ((*var).flags & CVAR_REGISTERED) == 0 {
-        return;
-    }
-
-    if (*var).string.is_null() {
-        (*var).string = Z_Strdup(value);
-    } else {
-        // If no change, then DON'T do anything at all.  Some, if not all, of
-        // the cvar callbacks may actually rely on this behavior -- and the
-        // alias mirror relies on it to bottom out.
-        if strcmp((*var).string, value) == 0 {
-            return;
-        }
-
-        (*var).flags |= CVAR_CHANGED;
-        // Below the no-change return, so a redundant set does not mark the
-        // config stale.  Above the callback, because a callback is free to set
-        // further cvars and each of those marks itself.  uhexen2-ghv0
-        if ((*var).flags & CVAR_ARCHIVE) != 0 {
-            Cvar_MarkConfigDirty();
-        }
-
-        let len = strlen(value);
-        if len != strlen((*var).string) {
-            Z_Free((*var).string.cast::<c_void>());
-            (*var).string = Z_Malloc((len + 1) as c_int, Z_MAINZONE).cast::<c_char>();
-        }
-        memcpy(
-            (*var).string.cast::<c_void>(),
-            value.cast::<c_void>(),
-            len + 1,
-        );
-    }
-
-    (*var).value = atof((*var).string) as c_float;
-    (*var).integer = (*var).value as c_int;
-
-    if let Some(callback) = (*var).callback {
-        callback(var);
-    }
-}
-
-/// `Cvar_SetQuick` as the header declares it.
+///
+/// # Safety
+/// Run on the registry thread with a writable `var` and a C string `value`
+/// fitting a zone allocation (including NUL) in `c_int`. Unless identical,
+/// `value` must not overlap the old string. Registered nodes must retain
+/// their zone storage and callable callbacks, including through nested sets.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char) {
-    cvar_set_quick(var, value);
+    // SAFETY: even an unregistered caller-owned node has initialized flags.
+    let flags = unsafe { (*var).flags };
+    if !rules::writable(flags) {
+        return;
+    }
+
+    // SAFETY: registered nodes have a zone string or the initial null slot.
+    let old = unsafe { (*var).string };
+    if old.is_null() {
+        // SAFETY: registration supplies a readable initializer and writable slot.
+        unsafe { (*var).string = Z_Strdup(value) };
+    } else {
+        // A redundant set must do nothing, including on the return hop of
+        // an alias mirror. Otherwise the two callbacks would recurse.
+        // SAFETY: both inputs remain valid C strings until the change below.
+        if unsafe { strcmp(old, value) } == 0 {
+            return;
+        }
+        // SAFETY: the registry thread owns writes to the live node.
+        unsafe { (*var).flags |= CVAR_CHANGED };
+        // Publish staleness before the callback can set more variables.
+        if flags & CVAR_ARCHIVE != 0 {
+            Cvar_MarkConfigDirty();
+        }
+        // SAFETY: both strings are still live and terminated.
+        let (len, old_len) = unsafe { (strlen(value), strlen(old)) };
+        if len != old_len {
+            // SAFETY: old is the node's zone allocation and the distinct
+            // source remains valid. Z_Malloc returns storage or aborts.
+            unsafe {
+                Z_Free(old.cast::<c_void>());
+                (*var).string = Z_Malloc((len + 1) as c_int, Z_MAINZONE).cast::<c_char>();
+            }
+        }
+        // SAFETY: either destination has len + 1 bytes; source is disjoint.
+        unsafe { memcpy((*var).string.cast(), value.cast(), len + 1) };
+    }
+    // SAFETY: either path installed a terminated value. Publish both caches
+    // and copy out the callback before it can replace this very string.
+    let notify = unsafe {
+        (*var).value = atof((*var).string) as c_float;
+        (*var).integer = (*var).value as c_int;
+        (*var).callback
+    };
+    if let Some(callback) = notify {
+        // SAFETY: the installed callback accepts this live node; no borrow
+        // of its fields or the registry survives into user code.
+        unsafe { callback(var) };
+    }
 }
 
 /// The shared body of Cvar_SetValue and Cvar_SetValueQuick: `%i` when the
@@ -518,160 +629,240 @@ fn format_value(value: c_float, buf: &mut [c_char; VAL_BUF]) {
 
     // SAFETY: same buffer bound, with the float promoted to double for %f.
     unsafe { q_snprintf(buf.as_mut_ptr(), VAL_BUF, c"%f".as_ptr(), value as f64) };
-    let mut end = buf.iter().position(|&ch| ch == 0).unwrap_or(VAL_BUF);
-    while end > 1 && buf[end - 1] == b'0' as c_char && buf[end - 2] != b'.' as c_char {
-        end -= 1;
-        buf[end] = 0;
-    }
+    rules::trim_fraction(buf);
 }
 
 /// `Cvar_SetValueQuick`
+///
+/// # Safety
+/// `var` and the registry must satisfy `Cvar_SetQuick`'s requirements.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_SetValueQuick(var: *mut CvarC, value: c_float) {
     let mut val = [0 as c_char; VAL_BUF];
 
     format_value(value, &mut val);
-    cvar_set_quick(var, val.as_ptr());
+    // SAFETY: the bounded formatter terminated this independent stack buffer.
+    unsafe { Cvar_SetQuick(var, val.as_ptr()) };
 }
 
 /// `Cvar_Set`
+///
+/// # Safety
+/// Supply a valid lookup name and meet `Cvar_SetQuick`'s registry and
+/// source-string requirements for the matching node.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_Set(var_name: *const c_char, value: *const c_char) {
-    let var = Cvar_FindVar(var_name);
+    // SAFETY: caller supplies the lookup contract.
+    let var = unsafe { Cvar_FindVar(var_name) };
 
     if var.is_null() {
         // there is an error in C code if this happens
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: variable %s not found\n".as_ptr(),
-            c"Cvar_Set".as_ptr(),
-            var_name,
-        );
+        // SAFETY: the two %s arguments are terminated and live through print.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"%s: variable %s not found\n".as_ptr(),
+                c"Cvar_Set".as_ptr(),
+                var_name,
+            );
+        }
         return;
     }
 
-    cvar_set_quick(var, value);
+    // SAFETY: the successful lookup supplies a writable registered node.
+    unsafe { Cvar_SetQuick(var, value) };
 }
 
 /// `Cvar_SetValue`
+///
+/// # Safety
+/// Supply a valid lookup name on the registry thread with callbacks live.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_SetValue(var_name: *const c_char, value: c_float) {
     let mut val = [0 as c_char; VAL_BUF];
 
     format_value(value, &mut val);
-    Cvar_Set(var_name, val.as_ptr());
+    // SAFETY: the bounded formatter terminated this independent stack buffer.
+    unsafe { Cvar_Set(var_name, val.as_ptr()) };
 }
 
 /// `Cvar_SetROM`
+///
+/// # Safety
+/// Meet `Cvar_Set`'s requirements, including when writing a ROM variable.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_SetROM(var_name: *const c_char, value: *const c_char) {
-    let var = Cvar_FindVar(var_name);
+    // SAFETY: caller supplies the lookup contract.
+    let var = unsafe { Cvar_FindVar(var_name) };
     if !var.is_null() {
-        (*var).flags &= !CVAR_ROM;
-        cvar_set_quick(var, value);
-        (*var).flags |= CVAR_ROM;
+        // SAFETY: the linked node survives the nested set. Modify the live
+        // flags afterwards, not a snapshot taken before the callback.
+        unsafe {
+            (*var).flags &= !CVAR_ROM;
+            Cvar_SetQuick(var, value);
+            (*var).flags |= CVAR_ROM;
+        }
     }
 }
 
 /// `Cvar_SetValueROM`
+///
+/// # Safety
+/// Meet `Cvar_SetValue`'s requirements, including for ROM variables.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_SetValueROM(var_name: *const c_char, value: c_float) {
-    let var = Cvar_FindVar(var_name);
+    // SAFETY: caller supplies the lookup contract.
+    let var = unsafe { Cvar_FindVar(var_name) };
     if !var.is_null() {
-        (*var).flags &= !CVAR_ROM;
-        Cvar_SetValueQuick(var, value);
-        (*var).flags |= CVAR_ROM;
+        // SAFETY: the linked node remains writable across nested callbacks.
+        unsafe {
+            (*var).flags &= !CVAR_ROM;
+            Cvar_SetValueQuick(var, value);
+            (*var).flags |= CVAR_ROM;
+        }
     }
 }
 
 /// `Cvar_RegisterVariable` -- links the caller's node in and copies its
 /// initial value into storage the port owns.
+///
+/// # Safety
+/// On the registry thread, supply a writable node with initialized flags,
+/// C name and initial string, and a callable callback if flagged. On success
+/// the node and name must remain at stable addresses for the registry lifetime.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_RegisterVariable(variable: *mut CvarC) {
     let mut value = [0 as c_char; VALUE_BUF];
 
-    // first check to see if it has already been defined
-    if !Cvar_FindVar((*variable).name).is_null() {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Can't register variable %s, already defined\n".as_ptr(),
-            (*variable).name,
-        );
+    // SAFETY: the node and name are initialized and remain live for lookup.
+    let name = unsafe { (*variable).name };
+    // SAFETY: registration runs on the registry thread with a valid name.
+    if !unsafe { Cvar_FindVar(name) }.is_null() {
+        // SAFETY: the name supplies the single %s argument.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"Can't register variable %s, already defined\n".as_ptr(),
+                name,
+            );
+        }
         return;
     }
 
     // check for overlap with a command
-    if Cmd_Exists((*variable).name) != 0 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: %s is a command\n".as_ptr(),
-            c"Cvar_RegisterVariable".as_ptr(),
-            (*variable).name,
-        );
+    // SAFETY: Cmd_Exists reads the same valid C name on the engine thread.
+    if unsafe { Cmd_Exists(name) } != 0 {
+        // SAFETY: both %s arguments are live C strings.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"%s: %s is a command\n".as_ptr(),
+                c"Cvar_RegisterVariable".as_ptr(),
+                name,
+            );
+        }
         return;
     }
 
-    // link the variable in
-    (*variable).next = CVAR_VARS;
-    CVAR_VARS = variable;
-    (*variable).flags |= CVAR_REGISTERED;
+    // SAFETY: the caller provides a stable writable node and serializes
+    // insertion. Prepend before invoking the initializer callback.
+    unsafe {
+        (*variable).next = CVAR_VARS;
+        CVAR_VARS = variable;
+        (*variable).flags |= CVAR_REGISTERED;
+    }
 
     // copy the value off, because future sets will Z_Free it.  This is also
     // what makes Cvar_RegisterAlias's seeding of alias->string from the
     // target's default_string safe: the seeding is a read, and this copies it
     // before Cvar_SetQuick could ever free anything.
-    q_strlcpy(value.as_mut_ptr(), (*variable).string, VALUE_BUF);
-    (*variable).string = core::ptr::null_mut();
+    // SAFETY: the caller's string is readable and the local array has
+    // VALUE_BUF bytes. Drop the borrowed pointer without freeing it.
+    unsafe {
+        q_strlcpy(value.as_mut_ptr(), (*variable).string, VALUE_BUF);
+        (*variable).string = core::ptr::null_mut();
+    }
 
     // remember it, so resetcfg/resetall have somewhere to go back to.
     // Z_Strdup rather than keeping the caller's pointer: most are string
     // literals and would be fine, but a few cvars are registered from
     // generated names.
-    (*variable).default_string = Z_Strdup(value.as_ptr());
+    // SAFETY: the bounded copy is terminated and the node is writable.
+    let flags = unsafe {
+        (*variable).default_string = Z_Strdup(value.as_ptr());
+        (*variable).flags
+    };
 
-    if ((*variable).flags & CVAR_CALLBACK) == 0 {
-        (*variable).callback = None;
+    if flags & CVAR_CALLBACK == 0 {
+        // SAFETY: never read an unflagged callback before initializing it.
+        unsafe { (*variable).callback = None };
     }
 
     // set it through the function to be consistent
-    let set_rom = ((*variable).flags & CVAR_ROM) != 0;
-    (*variable).flags &= !CVAR_ROM;
-    cvar_set_quick(variable, value.as_ptr());
-    if set_rom {
-        (*variable).flags |= CVAR_ROM;
+    // SAFETY: the new node now owns its default, and the independent local
+    // value survives initialization. No node borrow crosses the callback.
+    unsafe {
+        (*variable).flags &= !CVAR_ROM;
+        Cvar_SetQuick(variable, value.as_ptr());
+    }
+    if flags & CVAR_ROM != 0 {
+        // SAFETY: registration keeps the node live; preserve callback edits.
+        unsafe { (*variable).flags |= CVAR_ROM };
     }
 }
 
 /// `Cvar_Reset`
+///
+/// # Safety
+/// Supply a valid lookup name on the registry thread with callbacks live.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_Reset(name: *const c_char) {
-    let var = Cvar_FindVar(name);
+    // SAFETY: caller supplies the lookup contract.
+    let var = unsafe { Cvar_FindVar(name) };
 
     if var.is_null() {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Cvar_Reset: variable %s not found\n".as_ptr(),
-            name,
-        );
+        // SAFETY: name supplies the single %s argument.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Cvar_Reset: variable %s not found\n".as_ptr(), name) };
         return;
     }
-    if (*var).default_string.is_null() {
+    // SAFETY: the successful lookup supplies a live node.
+    let default = unsafe { (*var).default_string };
+    if default.is_null() {
         return; // registered before defaults were captured
     }
 
-    cvar_set_quick(var, (*var).default_string);
+    // SAFETY: registration allocated the default separately from the value.
+    unsafe { Cvar_SetQuick(var, default) };
+}
+
+/// Preserve libc's numeric grammar, including its handling of whitespace.
+///
+/// # Safety
+/// `text` must be a readable C string for the duration of parsing.
+#[cfg(feature = "cvar")]
+unsafe fn parse_number(text: *const c_char) -> Option<f64> {
+    let mut end = core::ptr::null_mut();
+    // SAFETY: strtod stores a pointer into text, at latest its NUL byte.
+    let number = unsafe { strtod(text, &mut end) };
+    // SAFETY: the returned end pointer is still readable.
+    let complete = end != text.cast_mut() && unsafe { *end } == 0;
+    complete.then_some(number)
 }
 
 /// `Cvar_HasValue` -- numeric when both sides parse as numbers, textual
 /// otherwise, so `cycle r_scale 1 2` still matches a cvar reading "1.000"
 /// while the string cvars treat "1.0" and "1" as different.
+///
+/// # Safety
+/// Unless null, `var` must be a live node with a C string and `value` a
+/// readable C string. Neither may be mutated during comparison.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_HasValue(var: *const CvarC, value: *const c_char) -> c_int {
@@ -679,17 +870,15 @@ pub unsafe extern "C" fn Cvar_HasValue(var: *const CvarC, value: *const c_char) 
         return 0;
     }
 
-    let mut endvar: *mut c_char = core::ptr::null_mut();
-    let mut endval: *mut c_char = core::ptr::null_mut();
-
-    let a = strtod((*var).string, &mut endvar);
-    let b = strtod(value, &mut endval);
-
-    if endvar != (*var).string && *endvar == 0 && endval != value as *mut c_char && *endval == 0 {
-        return (a == b) as c_int;
-    }
-
-    (strcmp((*var).string, value) == 0) as c_int
+    // SAFETY: both pointers passed the null check; neither string changes
+    // during parsing or the fallback comparison.
+    let current = unsafe { (*var).string };
+    // SAFETY: both inputs meet parse_number's C string contract.
+    let (a, b) = unsafe { (parse_number(current), parse_number(value)) };
+    rules::has_value(a, b, || {
+        // SAFETY: the same two C strings are still live.
+        unsafe { strcmp(current, value) == 0 }
+    }) as c_int
 }
 
 //============================================================================
@@ -698,157 +887,193 @@ pub unsafe extern "C" fn Cvar_HasValue(var: *const CvarC, value: *const c_char) 
 
 /// `Cvar_Cycle_f` -- registered for both `cycle` and `cycleback`, and it
 /// dispatches on argv[0].
+///
+/// # Safety
+/// Dispatch on the registry thread with live command arguments and cvars.
 #[cfg(feature = "cvar")]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cvar_Cycle_f() {
-    if Cmd_Argc() < 3 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s <cvar> <value list>: cycle a cvar through a list of values\n".as_ptr(),
-            Cmd_Argv(0),
-        );
+    // SAFETY: a command dispatch is active.
+    let argc = unsafe { Cmd_Argc() };
+    if argc < 3 {
+        // SAFETY: argv[0] is the live command name for %s.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"%s <cvar> <value list>: cycle a cvar through a list of values\n".as_ptr(),
+                Cmd_Argv(0),
+            );
+        }
         return;
     }
 
-    let var = Cvar_FindVar(Cmd_Argv(1));
+    // SAFETY: argc includes a terminated variable name.
+    let var = unsafe { Cvar_FindVar(Cmd_Argv(1)) };
     if var.is_null() {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Cvar \"%s\" not found\n".as_ptr(),
-            Cmd_Argv(1),
-        );
+        // SAFETY: the name remains a live C string for %s.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Cvar \"%s\" not found\n".as_ptr(), Cmd_Argv(1)) };
         return;
     }
 
-    // Find where we are in the list and step off it.  A list that repeats a
-    // value sticks on the first copy; upstream has the same hole and it is not
-    // worth the ambiguity of guessing which one was meant.
-    let mut i;
-    if q_strcasecmp(Cmd_Argv(0), c"cycle".as_ptr()) == 0 {
-        i = 2;
-        while i < Cmd_Argc() {
-            if Cvar_HasValue(var, Cmd_Argv(i)) != 0 {
-                break;
-            }
-            i += 1;
-        }
-        i += 1;
-        if i >= Cmd_Argc() {
-            i = 2;
-        }
-    } else {
-        i = Cmd_Argc() - 1;
-        while i >= 2 {
-            if Cvar_HasValue(var, Cmd_Argv(i)) != 0 {
-                break;
-            }
-            i -= 1;
-        }
-        i -= 1;
-        if i < 2 {
-            i = Cmd_Argc() - 1;
-        }
-    }
-
-    cvar_set_quick(var, Cmd_Argv(i));
+    // SAFETY: both command names are terminated.
+    let forward = unsafe { q_strcasecmp(Cmd_Argv(0), c"cycle".as_ptr()) == 0 };
+    let i = rules::cycle(argc, forward, |i| {
+        // SAFETY: cycle visits only present arguments. Comparisons do not
+        // dispatch callbacks, so the command and registered value stay live.
+        unsafe { Cvar_HasValue(var, Cmd_Argv(i)) != 0 }
+    });
+    // SAFETY: the selected argument is copied before callbacks can reenter.
+    unsafe { Cvar_SetQuick(var, Cmd_Argv(i)) };
 }
 
 /// `Cvar_Inc_f`
+///
+/// # Safety
+/// Dispatch on the registry thread with live command arguments and cvars.
 #[cfg(feature = "cvar")]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cvar_Inc_f() {
-    match Cmd_Argc() {
-        2 => Cvar_SetValue(Cmd_Argv(1), Cvar_VariableValue(Cmd_Argv(1)) + 1.0),
-        3 => {
-            // The C adds a float to atof()'s double and narrows on the call,
-            // so the addition happens at double width here too.
-            let sum = Cvar_VariableValue(Cmd_Argv(1)) as f64 + atof(Cmd_Argv(2));
-            Cvar_SetValue(Cmd_Argv(1), sum as c_float);
-        }
-        _ => CON_Printf(PRINT_NORMAL, c"inc <cvar> [amount] : increment a cvar\n".as_ptr()),
+    // SAFETY: a command dispatch is active.
+    let argc = unsafe { Cmd_Argc() };
+    if argc != 2 && argc != 3 {
+        // SAFETY: literal format with no substitutions.
+        unsafe { CON_Printf(PRINT_NORMAL, c"inc <cvar> [amount] : increment a cvar\n".as_ptr()) };
+        return;
     }
+    // SAFETY: the name argument is present and lookup does not dispatch.
+    let name = unsafe { Cmd_Argv(1) };
+    // SAFETY: the live name is a terminated string.
+    let value = unsafe { Cvar_VariableValue(name) };
+    let amount = if argc == 3 {
+        // SAFETY: the optional amount is present and terminated.
+        Some(unsafe { atof(Cmd_Argv(2)) })
+    } else {
+        None
+    };
+    let sum = rules::increment(value, amount);
+    // SAFETY: the name is consumed before any callback.
+    unsafe { Cvar_SetValue(name, sum) };
 }
 
 /// `Cvar_Toggle_f` -- zero becomes 1, anything else becomes 0.
+///
+/// # Safety
+/// Dispatch on the registry thread with live command arguments and cvars.
 #[cfg(feature = "cvar")]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cvar_Toggle_f() {
-    match Cmd_Argc() {
-        2 => {
-            if Cvar_VariableValue(Cmd_Argv(1)) != 0.0 {
-                Cvar_Set(Cmd_Argv(1), c"0".as_ptr());
-            } else {
-                Cvar_Set(Cmd_Argv(1), c"1".as_ptr());
-            }
+    // SAFETY: a command dispatch is active.
+    if unsafe { Cmd_Argc() } != 2 {
+        // SAFETY: literal format with no substitutions.
+        unsafe {
+            CON_Printf(PRINT_NORMAL, c"toggle <cvar> : toggle a cvar between 0 and 1\n".as_ptr());
         }
-        _ => CON_Printf(
-            PRINT_NORMAL,
-            c"toggle <cvar> : toggle a cvar between 0 and 1\n".as_ptr(),
-        ),
+        return;
     }
+    // SAFETY: argv[1] is a live name; lookup cannot replace arguments.
+    let name = unsafe { Cmd_Argv(1) };
+    // SAFETY: the name is present and terminated.
+    let value = unsafe { Cvar_VariableValue(name) };
+    let next = rules::toggle(value);
+    // SAFETY: the name is consumed before any callback; next is static.
+    unsafe { Cvar_Set(name, next.as_ptr()) };
 }
 
 /// `Cvar_Reset_f`
+///
+/// # Safety
+/// Dispatch on the registry thread with live command arguments and cvars.
 #[cfg(feature = "cvar")]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cvar_Reset_f() {
-    match Cmd_Argc() {
-        2 => Cvar_Reset(Cmd_Argv(1)),
-        _ => CON_Printf(
-            PRINT_NORMAL,
-            c"reset <cvar> : reset a cvar to its default value\n".as_ptr(),
-        ),
+    // SAFETY: a command dispatch is active.
+    if unsafe { Cmd_Argc() } == 2 {
+        // SAFETY: argv[1] is a live name, consumed before any callback.
+        unsafe { Cvar_Reset(Cmd_Argv(1)) };
+    } else {
+        // SAFETY: literal format with no substitutions.
+        unsafe {
+            CON_Printf(PRINT_NORMAL, c"reset <cvar> : reset a cvar to its default value\n".as_ptr());
+        }
     }
 }
 
 /// `Cvar_ResetAll_f`
+///
+/// # Safety
+/// Dispatch on the registry thread with registered nodes and callbacks live.
 #[cfg(feature = "cvar")]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cvar_ResetAll_f() {
-    // `next` is read after Cvar_Reset returns, because the callback it can
-    // reach is free to change the list; the C's for-loop update does the same.
-    let mut var = CVAR_VARS;
+    // SAFETY: the registry thread owns the list head.
+    let mut var = unsafe { CVAR_VARS };
     while !var.is_null() {
-        Cvar_Reset((*var).name);
-        var = (*var).next;
+        // SAFETY: the linked node's name is a stable C string.
+        unsafe { Cvar_Reset((*var).name) };
+        // SAFETY: callbacks may relink nodes but cannot free them. Follow
+        // the current link only after the callback, like the C for-loop.
+        var = unsafe { (*var).next };
     }
 }
 
 /// `Cvar_ResetCfg_f`
+///
+/// # Safety
+/// Dispatch on the registry thread with registered nodes and callbacks live.
 #[cfg(feature = "cvar")]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cvar_ResetCfg_f() {
-    let mut var = CVAR_VARS;
+    // SAFETY: the registry thread owns the list head.
+    let mut var = unsafe { CVAR_VARS };
     while !var.is_null() {
-        if ((*var).flags & CVAR_ARCHIVE) != 0 {
-            Cvar_Reset((*var).name);
+        // SAFETY: the cursor points at a live registered node.
+        if unsafe { (*var).flags } & CVAR_ARCHIVE != 0 {
+            // SAFETY: the linked node's name is a stable C string.
+            unsafe { Cvar_Reset((*var).name) };
         }
-        var = (*var).next;
+        // SAFETY: the node survives reset; read the potentially changed link.
+        var = unsafe { (*var).next };
     }
 }
 
 /// `Cvar_Init`
+///
+/// # Safety
+/// Run during engine-thread initialization when Cmd accepts registrations
+/// and dispatches handlers with a live command and registry.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_Init() {
-    Cmd_AddCommand(c"cycle".as_ptr(), Some(Cvar_Cycle_f));
-    Cmd_AddCommand(c"cycleback".as_ptr(), Some(Cvar_Cycle_f));
-    Cmd_AddCommand(c"inc".as_ptr(), Some(Cvar_Inc_f));
-    Cmd_AddCommand(c"toggle".as_ptr(), Some(Cvar_Toggle_f)); // uhexen2-a5nn.24
-    Cmd_AddCommand(c"reset".as_ptr(), Some(Cvar_Reset_f)); // uhexen2-a5nn.24
-    Cmd_AddCommand(c"resetall".as_ptr(), Some(Cvar_ResetAll_f));
-    Cmd_AddCommand(c"resetcfg".as_ptr(), Some(Cvar_ResetCfg_f));
+    let add = |name: &'static core::ffi::CStr, handler: unsafe extern "C" fn()| {
+        // SAFETY: command names and handlers are static; Cmd invokes each
+        // handler under the engine's command dispatch contract.
+        unsafe { Cmd_AddCommand(name.as_ptr(), Some(handler)) };
+    };
+    add(c"cycle", Cvar_Cycle_f);
+    add(c"cycleback", Cvar_Cycle_f);
+    add(c"inc", Cvar_Inc_f);
+    add(c"toggle", Cvar_Toggle_f);
+    add(c"reset", Cvar_Reset_f);
+    add(c"resetall", Cvar_ResetAll_f);
+    add(c"resetcfg", Cvar_ResetCfg_f);
 }
 
 /// `Cvar_SetCallback`
+///
+/// # Safety
+/// Supply a writable node with initialized flags on the registry thread.
+/// `func`, if present, must accept that node throughout its installation.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_SetCallback(var: *mut CvarC, func: CvarCallback) {
-    (*var).callback = func;
+    // SAFETY: the caller owns writes to the node and provides the callback.
+    unsafe { (*var).callback = func };
     if func.is_some() {
-        (*var).flags |= CVAR_CALLBACK;
+        // SAFETY: the flags remain writable through installation.
+        unsafe { (*var).flags |= CVAR_CALLBACK };
     } else {
-        (*var).flags &= !CVAR_CALLBACK;
+        // SAFETY: the flags remain writable through removal.
+        unsafe { (*var).flags &= !CVAR_CALLBACK };
     }
 }
 
@@ -857,26 +1082,35 @@ pub unsafe extern "C" fn Cvar_SetCallback(var: *mut CvarC, func: CvarCallback) {
 //============================================================================
 
 /// `Cvar_FindAlias`
+///
+/// # Safety
+/// Access the alias table on the registry thread only.
 #[cfg(feature = "cvar")]
 unsafe fn cvar_find_alias(var: *const CvarC) -> *mut CvarAliasC {
-    let mut i: c_int = 0;
-
-    while i < NUM_CVAR_ALIASES {
-        let a = &raw mut CVAR_ALIASES[i as usize];
-        if (*a).alias == var as *mut CvarC || (*a).target == var as *mut CvarC {
+    // SAFETY: the registry thread exclusively maintains the occupied prefix.
+    let count = unsafe { NUM_CVAR_ALIASES };
+    for i in 0..count {
+        // SAFETY: the prefix contains initialized pairs, and no callback
+        // can change it during this search. Do not borrow a slot on return.
+        let a = unsafe { &raw mut CVAR_ALIASES[i as usize] };
+        // SAFETY: a points into that prefix.
+        if unsafe { (*a).alias == var.cast_mut() || (*a).target == var.cast_mut() } {
             return a;
         }
-        i += 1;
     }
 
     core::ptr::null_mut()
 }
 
 /// `Cvar_AliasCallback`
+///
+/// # Safety
+/// Called on the registry thread with a live registered node and value.
 #[cfg(feature = "cvar")]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cvar_AliasCallback(var: *mut CvarC) {
-    let a = cvar_find_alias(var);
+    // SAFETY: the setter dispatches callbacks on the registry thread.
+    let a = unsafe { cvar_find_alias(var) };
 
     if a.is_null() {
         return;
@@ -885,77 +1119,115 @@ unsafe extern "C" fn Cvar_AliasCallback(var: *mut CvarC) {
     // Not a recursion hazard: Cvar_SetQuick returns without touching the
     // callback when the value is already what it is being set to, so the
     // mirror bottoms out on the first hop back.
-    if var == (*a).alias {
-        cvar_set_quick((*a).target, (*var).string);
+    // SAFETY: the non-null slot belongs to the fixed table and its linked
+    // nodes have independent zone strings. Retain only raw pointers.
+    let alias = unsafe { (*a).alias };
+    if var == alias {
+        // SAFETY: the setter consumes the input before the mirror reenters.
+        unsafe { Cvar_SetQuick((*a).target, (*var).string) };
     } else {
-        cvar_set_quick((*a).alias, (*var).string);
+        // SAFETY: the alias owns its own storage, distinct from var's.
+        unsafe { Cvar_SetQuick(alias, (*var).string) };
         // Chained rather than replaced.  Aliasing a cvar that already had a
         // callback must not silently stop it firing -- that failure is
         // invisible at the console, where both names would still read back
         // correctly while whatever the callback did stopped happening.
-        if let Some(callback) = (*a).target_callback {
-            callback(var);
+        // SAFETY: alias slots remain live across reentry. Read the chained
+        // callback only after the mirror, as in C.
+        if let Some(callback) = unsafe { (*a).target_callback } {
+            // SAFETY: registration saved this target's own callback.
+            unsafe { callback(var) };
         }
     }
 }
 
 /// `Cvar_RegisterAlias`
+///
+/// # Safety
+/// On the registry thread provide a fresh alias as for `Cvar_RegisterVariable`
+/// (its string is supplied here) and a live target with a C name. Registered
+/// targets must own their default and value. Initializer callbacks must leave
+/// room for this pair and must not alias either node during registration.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_RegisterAlias(alias: *mut CvarC, target: *mut CvarC) {
-    if ((*target).flags & CVAR_REGISTERED) == 0 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: %s is not registered\n".as_ptr(),
-            c"Cvar_RegisterAlias".as_ptr(),
-            (*target).name,
-        );
+    // SAFETY: the target's flags and name are initialized even on rejection.
+    let (flags, name) = unsafe { ((*target).flags, (*target).name) };
+    if flags & CVAR_REGISTERED == 0 {
+        // SAFETY: both %s arguments are live C strings.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"%s: %s is not registered\n".as_ptr(),
+                c"Cvar_RegisterAlias".as_ptr(),
+                name,
+            );
+        }
         return;
     }
-    if !cvar_find_alias(target).is_null() || !cvar_find_alias(alias).is_null() {
-        // Refused rather than supported: a chain would make the ping-pong
-        // above ambiguous, and two spellings is the problem to solve, not a
-        // thing to have more of.
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: %s is already aliased\n".as_ptr(),
-            c"Cvar_RegisterAlias".as_ptr(),
-            (*target).name,
-        );
+    // SAFETY: both lookups run on the registry thread without dispatch.
+    if unsafe { !cvar_find_alias(target).is_null() || !cvar_find_alias(alias).is_null() } {
+        // Reject chains: mirroring requires an unambiguous pair.
+        // SAFETY: both %s arguments are live C strings.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"%s: %s is already aliased\n".as_ptr(),
+                c"Cvar_RegisterAlias".as_ptr(),
+                name,
+            );
+        }
         return;
     }
-    if NUM_CVAR_ALIASES == MAX_CVAR_ALIASES {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: too many cvar aliases\n".as_ptr(),
-            c"Cvar_RegisterAlias".as_ptr(),
-        );
+    // SAFETY: the registry thread owns the table count.
+    if unsafe { NUM_CVAR_ALIASES } == MAX_CVAR_ALIASES {
+        // SAFETY: the single %s argument is static.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"%s: too many cvar aliases\n".as_ptr(),
+                c"Cvar_RegisterAlias".as_ptr(),
+            );
+        }
         return;
     }
 
-    (*alias).flags &= !CVAR_ARCHIVE;
     // Seeded from the target's DEFAULT, not its current value, so that
     // resetall and resetcfg send both names to the same place.  The set below
     // then brings it to the target's current value.  This is a read of the
     // target's default_string, not a sharing of it: Cvar_RegisterVariable
     // copies the value into storage of the alias's own before anything can
     // free the target's.
-    (*alias).string = (*target).default_string;
-    Cvar_RegisterVariable(alias);
-    if ((*alias).flags & CVAR_REGISTERED) == 0 {
+    // SAFETY: the fresh node is writable and registration copies the seed
+    // before setting the alias or invoking any initializer.
+    unsafe {
+        (*alias).flags &= !CVAR_ARCHIVE;
+        (*alias).string = (*target).default_string;
+        Cvar_RegisterVariable(alias);
+    }
+    // SAFETY: the caller's node remains live even on rejection.
+    if unsafe { (*alias).flags } & CVAR_REGISTERED == 0 {
         return; // name clash: Cvar_RegisterVariable already said so
     }
 
-    let a = &raw mut CVAR_ALIASES[NUM_CVAR_ALIASES as usize];
-    (*a).alias = alias;
-    (*a).target = target;
-    (*a).target_callback = (*target).callback;
-    NUM_CVAR_ALIASES += 1;
+    // SAFETY: append at the live count after any initializer callback; both
+    // registered nodes and the previous callback remain valid. Publish the
+    // complete pair before installing either mirror.
+    unsafe {
+        let a = &raw mut CVAR_ALIASES[NUM_CVAR_ALIASES as usize];
+        (*a).alias = alias;
+        (*a).target = target;
+        (*a).target_callback = (*target).callback;
+        NUM_CVAR_ALIASES += 1;
+    }
 
-    Cvar_SetCallback(alias, Some(Cvar_AliasCallback));
-    Cvar_SetCallback(target, Some(Cvar_AliasCallback));
-
-    cvar_set_quick(alias, (*target).string);
+    // SAFETY: both nodes now have a stable pair, with distinct strings.
+    // Install both callbacks before the first potentially reentrant set.
+    unsafe {
+        Cvar_SetCallback(alias, Some(Cvar_AliasCallback));
+        Cvar_SetCallback(target, Some(Cvar_AliasCallback));
+        Cvar_SetQuick(alias, (*target).string);
+    }
 }
 
 //============================================================================
@@ -964,40 +1236,57 @@ pub unsafe extern "C" fn Cvar_RegisterAlias(alias: *mut CvarC, target: *mut Cvar
 
 /// `Cvar_Command` -- what Cmd_ExecuteString calls when argv[0] is not a
 /// command.
+///
+/// # Safety
+/// Dispatch a nonempty command on the registry thread with live arguments
+/// and registered values and callbacks.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_Command() -> c_int {
-    // check variables
-    let v = Cvar_FindVar(Cmd_Argv(0));
+    // SAFETY: argv[0] is a terminated command name.
+    let v = unsafe { Cvar_FindVar(Cmd_Argv(0)) };
     if v.is_null() {
         return 0;
     }
 
-    // perform a variable print or set
-    if Cmd_Argc() == 1 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"\"%s\" is \"%s\"\n".as_ptr(),
-            (*v).name,
-            (*v).string,
-        );
+    // SAFETY: dispatch is still active; lookup does not invoke callbacks.
+    if unsafe { Cmd_Argc() } == 1 {
+        // SAFETY: the live node supplies two C strings for %s.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"\"%s\" is \"%s\"\n".as_ptr(),
+                (*v).name,
+                (*v).string,
+            );
+        }
         return 1;
     }
 
-    Cvar_Set((*v).name, Cmd_Argv(1));
+    // SAFETY: argv[1] is present and consumed before any callback.
+    unsafe { Cvar_Set((*v).name, Cmd_Argv(1)) };
     1
 }
 
 /// `Cvar_WriteVariables`
+///
+/// # Safety
+/// On the registry thread supply a writable `FILE *` and live C strings
+/// for all archived nodes.
 #[cfg(feature = "cvar")]
 #[no_mangle]
 pub unsafe extern "C" fn Cvar_WriteVariables(f: *mut c_void) {
-    let mut var = CVAR_VARS;
+    // SAFETY: the registry thread owns the list head.
+    let mut var = unsafe { CVAR_VARS };
 
     while !var.is_null() {
-        if ((*var).flags & CVAR_ARCHIVE) != 0 {
-            fprintf(f, c"%s \"%s\"\n".as_ptr(), (*var).name, (*var).string);
+        // SAFETY: the cursor is a live list node.
+        let flags = unsafe { (*var).flags };
+        if rules::selected(flags, CVAR_ARCHIVE) {
+            // SAFETY: f accepts output and both %s arguments are live C strings.
+            unsafe { fprintf(f, c"%s \"%s\"\n".as_ptr(), (*var).name, (*var).string) };
         }
-        var = (*var).next;
+        // SAFETY: registered nodes remain live across output.
+        var = unsafe { (*var).next };
     }
 }

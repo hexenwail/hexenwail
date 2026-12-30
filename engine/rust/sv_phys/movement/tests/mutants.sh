@@ -44,12 +44,12 @@ for pair in walk:h2 walk:hw move:h2 move:hw; do
 		echo "killed $pair $name: $(grep -m1 '^MISMATCH' "$work/log")"
 	done <<'MUTANTS'
 walk:h2|waist| (level > 1) as c_int| (level > 0) as c_int
-walk:h2|unstick-edge|*origin.add(0)) as f64) > 4.0|*origin.add(0)) as f64) >= 4.0
+walk:h2|unstick-edge|(oldorg[0] - origin[0]) as f64).abs() > 4.0|(oldorg[0] - origin[0]) as f64).abs() >= 4.0
 walk:h2|wall-tangent|if d >= 0.0|if d > 0.0
 walk:hw|short-sweep|if trace.fraction < 1.0|if trace.fraction < 0.999
-move:h2|bounce-stop|*velocity.add(2) < 60.0|*velocity.add(2) < 61.0
-move:h2|spawn-guard|&& i > Phys_MaxClients()|&& i >= Phys_MaxClients()
+move:h2|bounce-stop|vz < 60.0|vz < 61.0
+move:h2|spawn-guard|&& i > max_clients|&& i >= max_clients
 move:hw|newmis-frame|*Phys_HostFrametimePtr() = 0.05;|*Phys_HostFrametimePtr() = 0.1;
-move:hw|mintic|if *ft < Phys_MinTic()|if *ft <= Phys_MinTic()
+move:hw|mintic|if elapsed < min_tic|if elapsed <= min_tic
 MUTANTS
 done

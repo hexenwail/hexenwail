@@ -128,13 +128,14 @@ pub unsafe extern "C" fn CRC_ProcessBlock(start: *const u8, crcvalue: *mut u16, 
     if count <= 0 {
         return;
     }
-    // SAFETY: the caller supplies the initialized accumulator and input range.
-    // The positive C int fits isize on all supported targets. Finish the slice
-    // borrow before writing back, even if the accumulator overlaps the input.
+    // SAFETY: the caller supplies a readable, aligned accumulator.
     let crc = unsafe { *crcvalue };
+    // SAFETY: the input is live and stable for count initialized bytes.
+    // A positive C int fits isize on all supported targets.
     let bytes = unsafe { core::slice::from_raw_parts(start, count as usize) };
     let result = algorithm::update(crc, bytes);
-    // SAFETY: the input borrow has ended and the accumulator is writable.
+    // SAFETY: the input borrow has ended, even if it overlapped the
+    // accumulator. The caller grants write access to the latter.
     unsafe { *crcvalue = result };
 }
 

@@ -140,7 +140,7 @@ def source_checks(src):
             errs.append("%s reads a -quake* switch; use FS_QuakeMode()" % name)
     init = rs[rs.index("pub unsafe extern \"C\" fn FS_Init()"):]
     before_init = rs[:rs.index("pub unsafe extern \"C\" fn FS_Init()")]
-    if re.search(r'COM_CheckParm\(c"-quake', before_init):
+    if re.search(r'(?:COM_CheckParm|parm|has)\(c"-quake', before_init):
         errs.append("quakefs.rs reads a -quake* switch outside FS_Init")
     # -quakeplayer plays in quake-player/, as the menu row does, unless
     # -game/-mod name a gamedir; only the registered game switches (#1232).
@@ -220,28 +220,31 @@ def source_checks(src):
     # PAK1 and later (#1185).
     try:
         install = function(rs, "unsafe fn fs_quake_install(")
-        if not re.search(r"for &pak in set\.pak\[\.\.set\.count\]\.iter\(\)\.rev\(\) \{", install):
+        append = function(rs, "fn append_paks<")
+        if "startup::append_paks(" not in install or "&set.pak[..set.count]" not in install or not re.search(r"for &pak in packs\.iter\(\)\.rev\(\) \{", append):
             errs.append("fs_quake_install does not put the last PAK first (pak1 must override pak0)")
-        if "(*tail).next = search;\n        tail = search;" not in install:
+        if "(*tail).next = search;" not in install or "tail = append(tail, pak);" not in append:
             errs.append("fs_quake_install does not chain every PAK at the tail")
         unmount = function(rs, "unsafe fn fs_quake_unmount(")
-        if "break;" in unmount or "continue;" not in unmount:
+        retain = function(rs, "fn retain_base<")
+        if "startup::retain_base(" not in unmount or "break;" in retain or "continue;" not in retain:
             errs.append("fs_quake_unmount stops after one PAK; leaving a mode must unmount all")
         load = function(rs, "unsafe fn fs_quake_load(")
         if load.index("fs_quake_add_siblings(&mut set, out.as_ptr(), mode)") < load.index("fs_quake_pak0_verdict("):
             errs.append("fs_quake_load opens the siblings before pak0 is checked")
         # Which modes take the rerelease's pak0 is test_quake_rerelease.py's.
-        if "fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(pak, name))" not in load:
+        if "fs_quake_pak0_verdict(mode, |name| unsafe { fs_quake_pack_has(pak, name) })" not in load:
             errs.append("fs_quake_load no longer judges pak0 (the 2021 rerelease is let through)")
         siblings = function(rs, "unsafe fn fs_quake_add_siblings(")
         if "fs_quake_pak0_dir(bytes)" not in siblings or "fs_quake_scan(FS_QUAKE_MAX_PAKS" not in siblings:
             errs.append("fs_quake_add_siblings skips the pak0 rule or the scan")
         if "fs_quake_load_paks(FS_QUAKE_STARTUP_PAK" not in function(rs, "unsafe fn fs_quake_restore_startup("):
             errs.append("leaving a menu mode restores -quakemaps without its PAK1")
-        if "let set = fs_quake_load_paks(path, mode);" not in rs[rs.index('pub unsafe extern "C" fn FS_Init()'):]:
+        if "let set = unsafe { fs_quake_load_paks(path, mode) };" not in rs[rs.index('pub unsafe extern "C" fn FS_Init()'):]:
             errs.append("-quakemaps <pak0> no longer mounts its PAK1")
         reg = function(rs, "unsafe fn fs_quake_registered(")
-        if 'c"quake/gfx/pop.lmp"' not in reg or "POP[i] == big_short(check[i])" not in reg:
+        check = function(rs, "fn registered<")
+        if 'c"quake/gfx/pop.lmp"' not in reg or "startup::registered(" not in reg or "POP[i] == big_short(check[i])" not in check:
             errs.append("registered Quake is no longer id's pop.lmp, byte for byte")
         if "FS_QUAKE_REGISTERED = fs_quake_registered(set);" not in install or \
                 "FS_QUAKE_REGISTERED = false;" not in unmount:
@@ -517,11 +520,11 @@ MUTANTS = [
     ("-quakeplayer stays in data1 (#1232)", "rs",
      "FS_Gamedir(fs_quake_game_for_mode(FS_QUAKE_PLAYER).as_ptr());", ";", 1),
     ("-quakeplayer overrides -game (#1232)", "rs",
-     "    if i == 0\n        && !crate::HWSV\n        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER",
-     "    if !crate::HWSV\n        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER", 1),
+     "        if i == 0\n            && !crate::HWSV\n            && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER",
+     "        if !crate::HWSV\n            && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER", 1),
     ("-quakeplayer skips the registered gate (#1232)", "rs",
-     "        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\n        && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0\n",
-     "        && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\n", 1),
+     "            && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\n            && (gameflags & (GAME_REGISTERED | GAME_REGISTERED_OLD)) != 0\n",
+     "            && FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER\n", 1),
     ("-quakecross moves out of data1 too (#1232)", "rs",
      "&& FS_QUAKE_STARTUP_MODE == FS_QUAKE_PLAYER", "&& FS_QUAKE_STARTUP_MODE != FS_QUAKE_NONE", 1),
     ("the server reads the command line again", "pr",
@@ -531,16 +534,16 @@ MUTANTS = [
      "cross = quake && FS_QuakeMode () == FS_QUAKE_CROSS",
      'cross = quake && COM_CheckParm ("-quakecross")', 1),
     ("the PAK is mounted before the reset", "rs",
-     "    if qmode != FS_QUAKE_NONE {\n        fs_quake_install(&qpaks, qmode, qpath.as_ptr());\n    } else {\n        fs_quake_restore_startup();\n    }\n",
-     "    fs_quake_restore_startup();\n", 1),
+     "        if qmode != FS_QUAKE_NONE {\n            fs_quake_install(&qpaks, qmode, qpath.as_ptr());\n        } else {\n            fs_quake_restore_startup();\n        }\n",
+     "        fs_quake_restore_startup();\n", 1),
     ("a bad path switches anyway", "rs",
      "        if qpaks.count == 0 {\n            return;\n        }\n",
      "", 1),
     ("the scan lists mode gamedirs", "menu",
      "\t\tif (FS_QuakeModeForGame(alldirs[i]) != FS_QUAKE_NONE)\n\t\t\tcontinue;\n", "", 1),
     ("-game quake-cross stays without its PAK", "rs",
-     "    if q_strcasecmp(names.as_ptr(), current.as_ptr()) == 0\n        && fs_quake_mount_current(dir)\n",
-     "    if q_strcasecmp(names.as_ptr(), current.as_ptr()) == 0\n", 1),
+     "    if unsafe { q_strcasecmp(names.as_ptr(), current.as_ptr()) == 0\n        && fs_quake_mount_current(dir)\n",
+     "    if unsafe { q_strcasecmp(names.as_ptr(), current.as_ptr()) == 0\n", 1),
     ("the menu skips the current gamedir", "menu",
      "\tm_entersound = true;\n\t/* Even when",
      "\tm_entersound = true;\n\tif (!q_strcasecmp (fs_gamedir_nopath, m->game))\n\t\treturn;\n\t/* Even when", 1),
@@ -564,7 +567,7 @@ MUTANTS = [
      "            (n as usize) < MAX_OSPATH && fs_quake_find(dir.as_ptr(), out)",
      "            (n as usize) < MAX_OSPATH && fs_quake_find(setting, out)", 1),
     ("the probe ignores the basedir", "rs",
-     "    if !fs_quake_locate(setting, out) {", "    if !fs_quake_find(setting, out) {", 1),
+     "    if !unsafe { fs_quake_locate(setting, out) } {", "    if !unsafe { fs_quake_find(setting, out) } {", 1),
     ("id1 is listed as a mod", "menu",
      '\t\tif (!q_strcasecmp(alldirs[i], "id1"))\n\t\t\tcontinue;\n', "", 1),
     ("a typed path is saved absolute", "menu",
@@ -580,12 +583,12 @@ MUTANTS = [
      "\tend = strchr (p, '\\\"');\n\tif (end)\n\t\t*end = '\\0';", 1),
     # PAK1 and later (#1185).
     ("pak0 overrides pak1 (no reverse)", "rs",
-     "for &pak in set.pak[..set.count].iter().rev() {", "for &pak in set.pak[..set.count].iter() {", 1),
+     "for &pak in packs.iter().rev() {", "for &pak in packs.iter() {", 1),
     ("only one PAK is chained", "rs",
-     "        (*tail).next = search;\n        tail = search;\n", "        (*tail).next = search;\n", 1),
+     "            tail = append(tail, pak);\n", "            append(tail, pak);\n", 1),
     ("leaving a mode unmounts only pak0", "rs",
-     "            Z_Free(search.cast::<c_void>());\n            continue;\n",
-     "            Z_Free(search.cast::<c_void>());\n            break;\n", 1),
+     "                remove(link);\n                continue;\n",
+     "                remove(link);\n                break;\n", 1),
     ("a missing PAK no longer stops the scan", "rs",
      "        if !found {\n            break;\n        }\n", "", 1),
     ("an unusable PAK stops the scan", "rs",
@@ -604,18 +607,18 @@ MUTANTS = [
     ("a backslash path is not split", "rs",
      "rposition(|&c| c == b'/' || c == b'\\\\')", "rposition(|&c| c == b'/')", 1),
     ("the menu mode skips the siblings", "rs",
-     "    fs_quake_add_siblings(&mut set, out.as_ptr(), mode);\n", "", 1),
+     "    unsafe { fs_quake_add_siblings(&mut set, out.as_ptr(), mode) };\n", "", 1),
     ("-quakemaps mounts pak0 alone", "rs",
-     "        let set = fs_quake_load_paks(path, mode);",
-     "        let mut set = QuakePaks::none();\n        set.pak[0] = fs_load_pack_file(path, 0, 0, mode, None);\n        set.count = (!set.pak[0].is_null()) as usize;", 1),
+     "        let set = unsafe { fs_quake_load_paks(path, mode) };",
+     "        let mut set = QuakePaks::none();\n        set.pak[0] = unsafe { fs_load_pack_file(path, 0, 0, mode, None) };\n        set.count = (!set.pak[0].is_null()) as usize;", 1),
     ("registered is any pop.lmp", "rs",
-     "                && (0..128).all(|i| POP[i] == big_short(check[i]));", "                && true;", 1),
+     " && (0..128).all(|i| POP[i] == big_short(check[i]))", "", 1),
     ("the probe never reports registered", "rs",
      "        *is_registered = fs_quake_registered(&set) as c_int;", "        *is_registered = 0;", 1),
     ("FS_QuakeRegistered outlives the mount", "rs",
      "    FS_QUAKE_REGISTERED = false;\n", "", 1),
     ("the rerelease is let through", "rs",
-     "    let verdict = fs_quake_pak0_verdict(mode, |name| fs_quake_pack_has(pak, name));",
+     "    let verdict = fs_quake_pak0_verdict(mode, |name| unsafe { fs_quake_pack_has(pak, name) });",
      "    let verdict = FS_QUAKE_PROBE_OK;", 1),
     ("the menu hides registered", "menu",
      "\tif (quake_registered)\n\t{\n\t\tswitch (quake_from)", "\tif (0)\n\t{\n\t\tswitch (quake_from)", 1),

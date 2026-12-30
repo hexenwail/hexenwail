@@ -123,6 +123,8 @@
 // The mathlib port carries the same exposure; the harness runs on x86_64,
 // where neither side fuses.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
 use crate::mathlib::{MPlane, Vec3};
@@ -179,11 +181,18 @@ impl BoxHull {
         }; 6],
     };
 
-    // Storage must be static; the hull is retained across queries.
+    /// # Safety
+    /// `storage` must point to a live, stationary box for the lifetime of
+    /// every hull built from it. The engine uses separate static boxes.
     pub const unsafe fn hull(storage: *mut Self) -> Hull {
+        // SAFETY: Project only the two arrays of the supplied box. Do not
+        // borrow the whole box: these pointers survive init and expansion.
+        let (clipnodes, planes) = unsafe {
+            ((&raw mut (*storage).nodes).cast(), (&raw mut (*storage).planes).cast())
+        };
         Hull {
-            clipnodes: (&raw mut (*storage).nodes).cast(),
-            planes: (&raw mut (*storage).planes).cast(),
+            clipnodes,
+            planes,
             firstclipnode: 0,
             lastclipnode: 5,
             clip_mins: [0.0; 3],
@@ -191,22 +200,231 @@ impl BoxHull {
         }
     }
 
-    // Keep using raw pointers: the Hull retains pointers into both arrays.
+    /// # Safety
+    /// `storage` is the subsystem's initialized scratch box. No query may
+    /// use its arrays until initialization finishes.
     pub unsafe fn init(storage: *mut Self) {
+        // SAFETY: No outstanding borrows through retained hull pointers.
+        let data = unsafe { &mut *storage };
+        walk::init_box(data);
+    }
+
+    /// # Safety
+    /// The subsystem must have exclusive access to the initialized box
+    /// until the new plane distances are installed.
+    pub unsafe fn expand(storage: *mut Self, mins: Vec3, maxs: Vec3, mover_mins: Vec3, mover_maxs: Vec3) {
+        // SAFETY: No query is using the box while its owner updates it.
+        let data = unsafe { &mut *storage };
+        walk::expand_box(data, mins, maxs, mover_mins, mover_maxs);
+    }
+}
+
+mod walk {
+    #![forbid(unsafe_code)]
+
+    use super::*;
+
+    #[cfg(any(feature = "world_hull", feature = "pmovetst"))]
+    pub(super) fn init_box(storage: &mut BoxHull) {
         for i in 0..6 {
             let side = i & 1;
-            (*storage).nodes[i].planenum = i as c_int;
-            (*storage).nodes[i].children[side] = CONTENTS_EMPTY;
-            (*storage).nodes[i].children[side ^ 1] = if i == 5 { CONTENTS_SOLID } else { (i + 1) as c_int };
-            (*storage).planes[i].r#type = (i / 2) as u8;
-            (*storage).planes[i].normal[i / 2] = 1.0;
+            storage.nodes[i].planenum = i as c_int;
+            storage.nodes[i].children[side] = CONTENTS_EMPTY;
+            storage.nodes[i].children[side ^ 1] = if i == 5 { CONTENTS_SOLID } else { (i + 1) as c_int };
+            storage.planes[i].r#type = (i / 2) as u8;
+            storage.planes[i].normal[i / 2] = 1.0;
         }
     }
 
-    pub unsafe fn expand(storage: *mut Self, mins: Vec3, maxs: Vec3, mover_mins: Vec3, mover_maxs: Vec3) {
+    #[cfg(any(feature = "world_hull", feature = "pmovetst"))]
+    pub(super) fn expand_box(storage: &mut BoxHull, mins: Vec3, maxs: Vec3, mover_mins: Vec3, mover_maxs: Vec3) {
         for i in 0..3 {
-            (*storage).planes[2 * i].dist = maxs[i] - mover_mins[i];
-            (*storage).planes[2 * i + 1].dist = mins[i] - mover_maxs[i];
+            storage.planes[2 * i].dist = maxs[i] - mover_mins[i];
+            storage.planes[2 * i + 1].dist = mins[i] - mover_maxs[i];
+        }
+    }
+
+    #[inline]
+    pub(super) fn oblique(plane: &MPlane, p: &Vec3) -> f32 {
+        // DotProductDBL subtracts dist before rounding the result to float.
+        let n = &plane.normal;
+        let dot = n[0] as f64 * p[0] as f64
+            + n[1] as f64 * p[1] as f64
+            + n[2] as f64 * p[2] as f64;
+        (dot - plane.dist as f64) as f32
+    }
+
+    #[inline(always)]
+    fn plane_dist<Q: HullQuery>(plane: &MPlane, p: &Vec3) -> f32 {
+        let axis = plane.r#type as usize;
+        if axis < 3 {
+            p[axis] - plane.dist
+        } else {
+            Q::oblique(plane, p)
+        }
+    }
+
+    #[inline]
+    pub(super) fn contents<Q: HullQuery>(tree: &Tree, mut num: c_int, p: &Vec3, caller: &CStr) -> c_int {
+        while num >= 0 {
+            let (node, plane) = tree.split::<Q>(num, caller);
+            // Keep the branch for coherent runs through the same BSP (#1561).
+            if plane_dist::<Q>(plane, p) < 0.0 {
+                num = node.children[1];
+            } else {
+                num = node.children[0];
+            }
+        }
+        num
+    }
+
+    // Share the axial BSP path under all four feet. At a split or slope,
+    // resume the original point tests at that node, in the original order.
+    #[cfg(feature = "sv_move")]
+    pub(super) fn corners(tree: &Tree, mins: &Vec3, maxs: &Vec3) -> bool {
+        let z = mins[2] - 1.0;
+        let mut num = 0;
+        while num >= 0 {
+            let (node, plane) = tree.split::<World>(num, World::POINT);
+            let axis = plane.r#type as usize;
+            let back = match axis {
+                0 | 1 => {
+                    let side = mins[axis] - plane.dist < 0.0;
+                    if side != (maxs[axis] - plane.dist < 0.0) {
+                        break;
+                    }
+                    side
+                }
+                2 => z - plane.dist < 0.0,
+                _ => break,
+            };
+            num = node.children[back as usize];
+        }
+        if num < 0 {
+            return num == CONTENTS_SOLID;
+        }
+        for x in [mins[0], maxs[0]] {
+            for y in [mins[1], maxs[1]] {
+                if contents::<World>(tree, num, &[x, y, z], World::POINT) != CONTENTS_SOLID {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    // Descend the common path once; test only the midpoint's child at
+    // the first split and let the far trace resume there.
+    fn far_start<Q: HullQuery>(tree: &Tree, mut num: c_int, mid: &Vec3, end: &Vec3) -> c_int {
+        while num >= 0 {
+            let (node, plane) = tree.split::<Q>(num, Q::POINT);
+            let a = plane_dist::<Q>(plane, mid);
+            let b = plane_dist::<Q>(plane, end);
+            if a >= 0.0 && b >= 0.0 {
+                num = node.children[0];
+            } else if a < 0.0 && b < 0.0 {
+                num = node.children[1];
+            } else {
+                let child = node.children[(a < 0.0) as usize];
+                if contents::<Q>(tree, child, mid, Q::POINT) == CONTENTS_SOLID {
+                    return CONTENTS_SOLID;
+                }
+                break;
+            }
+        }
+        num
+    }
+
+    pub(super) fn check<Q: HullQuery>(
+        tree: &Tree, mut num: c_int, mut p1f: f32, p2f: f32,
+        mut p1: Vec3, p2: &Vec3, trace: &mut Trace<Q::Entity>,
+    ) -> c_int {
+        // Only near splits need a stack frame.
+        loop {
+            if num < 0 {
+                if num != CONTENTS_SOLID {
+                    trace.allsolid = 0;
+                    if num == CONTENTS_EMPTY {
+                        trace.inopen = 1;
+                    } else {
+                        trace.inwater = 1;
+                    }
+                } else {
+                    trace.startsolid = 1;
+                }
+                return 1;
+            }
+
+            let (node, plane) = tree.split::<Q>(num, Q::TRACE);
+            let t1 = plane_dist::<Q>(plane, &p1);
+            let t2 = plane_dist::<Q>(plane, p2);
+            if t1 >= 0.0 && t2 >= 0.0 {
+                num = node.children[0];
+                continue;
+            }
+            if t1 < 0.0 && t2 < 0.0 {
+                num = node.children[1];
+                continue;
+            }
+
+            // Bias the crosspoint toward the near side. Promote the float
+            // difference to double, not its operands, and round just once.
+            let side = (t1 < 0.0) as usize;
+            let mut frac = if side != 0 {
+                ((t1 as f64 + DIST_EPSILON) / (t1 - t2) as f64) as f32
+            } else {
+                ((t1 as f64 - DIST_EPSILON) / (t1 - t2) as f64) as f32
+            };
+            if frac < 0.0 {
+                frac = 0.0;
+            } else if frac > 1.0 {
+                frac = 1.0;
+            }
+
+            let midpoint = |frac| {
+                let midf = p1f + (p2f - p1f) * frac;
+                let mid: Vec3 = core::array::from_fn(|i| p1[i] + frac * (p2[i] - p1[i]));
+                (midf, mid)
+            };
+            let (mut midf, mut mid) = midpoint(frac);
+            if check::<Q>(tree, node.children[side], p1f, midf, p1, &mid, trace) == 0 {
+                return 0;
+            }
+
+            let far = far_start::<Q>(tree, node.children[side ^ 1], &mid, p2);
+            if far != CONTENTS_SOLID {
+                num = far;
+                p1f = midf;
+                p1 = mid;
+                continue;
+            }
+            if trace.allsolid != 0 {
+                return 0; // never got out of the solid area
+            }
+
+            if side == 0 {
+                trace.plane.normal = plane.normal;
+                trace.plane.dist = plane.dist;
+            } else {
+                trace.plane.normal = plane.normal.map(|x| -x);
+                trace.plane.dist = -plane.dist;
+            }
+
+            while contents::<Q>(tree, tree.first(), &mid, Q::POINT) == CONTENTS_SOLID {
+                // float -= double literal: promote, subtract, round.
+                frac = (frac as f64 - 0.1) as f32;
+                // Also exit for NaN, where C spins forever (see header).
+                if !(frac >= 0.0) {
+                    trace.fraction = midf;
+                    trace.endpos = mid;
+                    backup_warning();
+                    return 0;
+                }
+                (midf, mid) = midpoint(frac);
+            }
+            trace.fraction = midf;
+            trace.endpos = mid;
+            return 0;
         }
     }
 }
@@ -288,6 +506,8 @@ pub(crate) trait HullQuery {
     type Entity;
     const POINT: &'static CStr;
     const TRACE: &'static CStr;
+    /// # Safety
+    /// `func` must be a readable NUL-terminated diagnostic name.
     unsafe fn bad_node(func: *const c_char) -> !;
     fn oblique(plane: &MPlane, p: &Vec3) -> f32;
 }
@@ -300,40 +520,71 @@ impl HullQuery for World {
     const TRACE: &'static CStr = c"SV_RecursiveHullCheck";
 
     unsafe fn bad_node(func: *const c_char) -> ! {
+        // SAFETY: The literal's sole %s is the caller-supplied C string.
         #[cfg(not(feature = "world_trace_hw"))]
-        Sys_Error(c"%s: bad node number".as_ptr(), func);
+        unsafe { Sys_Error(c"%s: bad node number".as_ptr(), func) }
         #[cfg(feature = "world_trace_hw")]
-        SV_Error(c"%s: bad node number".as_ptr(), func);
+        unsafe { SV_Error(c"%s: bad node number".as_ptr(), func) }
     }
 
-    // DotProductDBL subtracts dist before rounding the result to float.
     #[inline]
     fn oblique(plane: &MPlane, p: &Vec3) -> f32 {
-        let n = &plane.normal;
-        let dot = n[0] as f64 * p[0] as f64
-            + n[1] as f64 * p[1] as f64
-            + n[2] as f64 * p[2] as f64;
-        (dot - plane.dist as f64) as f32
+        walk::oblique(plane, p)
     }
 }
 
-#[inline(always)]
-unsafe fn plane_dist<Q: HullQuery>(plane: *const MPlane, p: *const f32) -> f32 {
-    let axis = (*plane).r#type as usize;
-    if axis < 3 {
-        *p.add(axis) - (*plane).dist
-    } else {
-        Q::oblique(&*plane, &*p.cast())
+#[cold]
+fn backup_warning() {
+    // SAFETY: Constant, conversion-free format; no variadic arguments.
+    unsafe { CON_Printf(PRINT_DEVEL, c"backup past 0\n".as_ptr()) }
+}
+
+// A hull has no plane count. Keep the trust in the loader's planenum
+// validation behind a private constructor, not in the recursive walk.
+mod bsp {
+    use super::*;
+
+    pub(super) struct Tree<'a>(&'a Hull);
+
+    impl<'a> Tree<'a> {
+        /// # Safety
+        /// For `'a`, the hull and its reachable nodes and planes must be
+        /// readable and immutable. Nonnegative node indices in the declared
+        /// range must address clipnodes with valid plane indices.
+        pub(super) unsafe fn new(hull: *const Hull) -> Self {
+            // SAFETY: The caller lends this hull for the query.
+            Self(unsafe { &*hull })
+        }
+
+        pub(super) fn first(&self) -> c_int {
+            self.0.firstclipnode
+        }
+
+        #[inline(always)]
+        pub(super) fn split<Q: HullQuery>(&self, num: c_int, caller: &CStr) -> (&MClipNode, &MPlane) {
+            if num < 0 || num < self.first() || num > self.0.lastclipnode {
+                // SAFETY: The CStr remains live for the fatal diagnostic.
+                unsafe { Q::bad_node(caller.as_ptr()) }
+            }
+            // SAFETY: The bounds above and Tree's invariant cover this
+            // node and the plane it names. Both borrows end with the query.
+            let node = unsafe { &*self.0.clipnodes.add(num as usize) };
+            let plane = unsafe { &*self.0.planes.offset(node.planenum as isize) };
+            (node, plane)
+        }
     }
 }
 
-#[inline(always)]
-unsafe fn split<Q: HullQuery>(hull: *const Hull, num: c_int, caller: &CStr) -> (*const MClipNode, *const MPlane) {
-    if num < (*hull).firstclipnode || num > (*hull).lastclipnode {
-        Q::bad_node(caller.as_ptr());
-    }
-    let node = (*hull).clipnodes.add(num as usize);
-    (node, (*hull).planes.offset((*node).planenum as isize))
+use bsp::Tree;
+
+/// # Safety
+/// `hull` must be the live, immutable world point hull, with the node
+/// range and plane indices guaranteed by the BSP loader.
+#[cfg(feature = "sv_move")]
+pub(crate) unsafe fn solid_corners(hull: *const Hull, mins: &Vec3, maxs: &Vec3) -> bool {
+    // SAFETY: The world remains installed throughout this read-only walk.
+    let tree = unsafe { Tree::new(hull) };
+    walk::corners(&tree, mins, maxs)
 }
 
 /// `int SV_HullPointContents (hull_t *hull, int num, vec3_t p)`.
@@ -344,47 +595,26 @@ unsafe fn split<Q: HullQuery>(hull: *const Hull, num: c_int, caller: &CStr) -> (
 /// SV_TestPlayerPosition (under `#if 0`) call it too, in no build.
 /// hexen2/world.h declared it only behind the dead id386 arm and
 /// hexenworld/server/world.h not at all; both now declare it unconditionally.
+///
+/// # Safety
+/// Supply a readable vec3 and a stable, loaded hull, as for `contents`.
 #[no_mangle]
 pub unsafe extern "C" fn SV_HullPointContents(hull: *mut Hull, num: c_int, p: *mut f32) -> c_int {
-    contents::<World>(hull, num, p, World::POINT)
+    // SAFETY: The C caller supplies the hull and point described above.
+    unsafe { contents::<World>(hull, num, p, World::POINT) }
 }
 
+/// # Safety
+/// `p` is a readable vec3. The hull, its declared clipnode range and
+/// referenced planes must be live and immutable throughout the query.
 #[inline]
-pub(crate) unsafe fn contents<Q: HullQuery>(hull: *const Hull, mut num: c_int, p: *const f32, caller: &CStr) -> c_int {
-    while num >= 0 {
-        let (node, plane) = split::<Q>(hull, num, caller);
-        // Keep the branch for coherent runs through the same BSP (#1561).
-        if plane_dist::<Q>(plane, p) < 0.0 {
-            num = (*node).children[1];
-        } else {
-            num = (*node).children[0];
-        }
+pub(crate) unsafe fn contents<Q: HullQuery>(hull: *const Hull, num: c_int, p: *const f32, caller: &CStr) -> c_int {
+    if num < 0 {
+        return num;
     }
-
-    num
-}
-
-// The far side needs a point-contents test before tracing the remaining
-// segment. Descend their common path just once. At the first split, test
-// only the midpoint's child and let the trace resume at that split.
-unsafe fn far_start<Q: HullQuery>(hull: *const Hull, mut num: c_int, mid: *const f32, end: *const f32) -> c_int {
-    while num >= 0 {
-        let (node, plane) = split::<Q>(hull, num, Q::POINT);
-        let a = plane_dist::<Q>(plane, mid);
-        let b = plane_dist::<Q>(plane, end);
-        if a >= 0.0 && b >= 0.0 {
-            num = (*node).children[0];
-        } else if a < 0.0 && b < 0.0 {
-            num = (*node).children[1];
-        } else {
-            let child = (*node).children[(a < 0.0) as usize];
-            if contents::<Q>(hull, child, mid, Q::POINT) == CONTENTS_SOLID {
-                return CONTENTS_SOLID;
-            }
-            break;
-        }
-    }
-    num
+    // SAFETY: The caller supplies read-only BSP storage and three floats.
+    let (tree, point) = unsafe { (Tree::new(hull), &*p.cast::<Vec3>()) };
+    walk::contents::<Q>(&tree, num, point, caller)
 }
 
 /// `qboolean SV_RecursiveHullCheck (hull_t *hull, int num, float p1f,
@@ -392,6 +622,10 @@ unsafe fn far_start<Q: HullQuery>(hull: *const Hull, mut num: c_int, mid: *const
 ///
 /// Returns 1 while the move is still clear, 0 once it has been clipped.
 /// The near half recurses; the far half resumes with the split midpoint.
+///
+/// # Safety
+/// Supply a stable loaded hull, two readable vec3s and an initialized,
+/// exclusively writable trace, as for `hull_check`.
 #[no_mangle]
 pub unsafe extern "C" fn SV_RecursiveHullCheck(
     hull: *mut Hull,
@@ -402,128 +636,28 @@ pub unsafe extern "C" fn SV_RecursiveHullCheck(
     p2: *mut f32,
     trace: *mut Trace,
 ) -> c_int {
-    hull_check::<World>(hull, num, p1f, p2f, p1, p2, trace)
+    // SAFETY: Forward the engine's hull, endpoints and exclusive trace.
+    unsafe { hull_check::<World>(hull, num, p1f, p2f, p1, p2, trace) }
 }
 
+/// # Safety
+/// The hull, its declared nodes and their planes must be live and immutable
+/// throughout the query. Both points are readable vec3s; `trace` is an
+/// initialized, exclusive result disjoint from those inputs.
 pub(crate) unsafe fn hull_check<Q: HullQuery>(
     hull: *const Hull,
-    mut num: c_int,
-    mut p1f: f32,
+    num: c_int,
+    p1f: f32,
     p2f: f32,
-    mut p1: *const f32,
+    p1: *const f32,
     p2: *const f32,
     trace: *mut Trace<Q::Entity>,
 ) -> c_int {
-    // Only near splits need a stack frame. Keep the far segment's new
-    // start separate from the midpoint being computed on the next split.
-    let mut from: Vec3;
-    loop {
-        // check for empty
-        if num < 0 {
-            if num != CONTENTS_SOLID {
-                (*trace).allsolid = 0;
-                if num == CONTENTS_EMPTY {
-                    (*trace).inopen = 1;
-                } else {
-                    (*trace).inwater = 1;
-                }
-            } else {
-                (*trace).startsolid = 1;
-            }
-            return 1; // empty
-        }
-
-        let (node, plane) = split::<Q>(hull, num, Q::TRACE);
-        let t1 = plane_dist::<Q>(plane, p1);
-        let t2 = plane_dist::<Q>(plane, p2);
-
-        if t1 >= 0.0 && t2 >= 0.0 {
-            num = (*node).children[0];
-            continue;
-        }
-        if t1 < 0.0 && t2 < 0.0 {
-            num = (*node).children[1];
-            continue;
-        }
-
-        // put the crosspoint DIST_EPSILON pixels on the near side.  side is
-        // `(t1 < 0)`; the numerator is float +/- the double DIST_EPSILON, the
-        // denominator the float t1-t2 promoted, and the quotient rounds once.
-        let side: usize = (t1 < 0.0) as usize;
-        let mut frac: f32 = if side != 0 {
-            ((t1 as f64 + DIST_EPSILON) / (t1 - t2) as f64) as f32
-        } else {
-            ((t1 as f64 - DIST_EPSILON) / (t1 - t2) as f64) as f32
-        };
-        if frac < 0.0 {
-            frac = 0.0;
-        } else if frac > 1.0 {
-            frac = 1.0;
-        }
-
-        let mut midf: f32 = p1f + (p2f - p1f) * frac;
-        let mut mid: Vec3 = [0.0; 3];
-        for i in 0..3 {
-            mid[i] = *p1.add(i) + frac * (*p2.add(i) - *p1.add(i));
-        }
-
-        // move up to the node
-        if hull_check::<Q>(hull, (*node).children[side], p1f, midf, p1, mid.as_ptr(), trace) == 0 {
-            return 0;
-        }
-
-        // (PARANOID's mid-in-solid check is compiled out in both originals.)
-
-        let far = far_start::<Q>(hull, (*node).children[side ^ 1], mid.as_ptr(), p2);
-        if far != CONTENTS_SOLID {
-            num = far;
-            p1f = midf;
-            from = mid;
-            p1 = from.as_ptr();
-            continue;
-        }
-
-        if (*trace).allsolid != 0 {
-            return 0; // never got out of the solid area
-        }
-
-        // the other side of the node is solid, this is the impact point
-        if side == 0 {
-            (*trace).plane.normal = (*plane).normal;
-            (*trace).plane.dist = (*plane).dist;
-        } else {
-            let n = (*plane).normal;
-            (*trace).plane.normal = [-n[0], -n[1], -n[2]];
-            (*trace).plane.dist = -(*plane).dist;
-        }
-
-        // "shouldn't really happen, but does occasionally"
-        while contents::<Q>(hull, (*hull).firstclipnode, mid.as_ptr(), Q::POINT) == CONTENTS_SOLID {
-            // float -= double literal: promote, subtract 0.1 (double), round.
-            frac = (frac as f64 - 0.1) as f32;
-            // The C's `if (frac < 0)`, written so a NaN frac takes the exit.
-            // For every finite frac the two are the same test.  For NaN the
-            // C's never fires, and since mid is then NaN in every component
-            // the point walk below takes the same path to SOLID each time:
-            // the C spins forever.  This is the port's one deliberate
-            // departure from the C source -- see "NaN" in the header.
-            if !(frac >= 0.0) {
-                (*trace).fraction = midf;
-                (*trace).endpos = mid;
-                CON_Printf(PRINT_DEVEL, c"backup past 0\n".as_ptr());
-                return 0;
-            }
-            midf = p1f + (p2f - p1f) * frac;
-            for i in 0..3 {
-                mid[i] = *p1.add(i) + frac * (*p2.add(i) - *p1.add(i));
-            }
-        }
-
-        (*trace).fraction = midf;
-        (*trace).endpos = mid;
-
-        return 0;
-    }
+    // SAFETY: The caller lends stable hull data and two vec3s for the walk.
+    let (tree, from, to) = unsafe { (Tree::new(hull), *p1.cast::<Vec3>(), &*p2.cast::<Vec3>()) };
+    // SAFETY: No input aliases the caller's initialized trace.
+    let trace = unsafe { &mut *trace };
+    walk::check::<Q>(&tree, num, p1f, p2f, from, to, trace)
 }
 
 // --- ABI cross-check surface (scripts/check-rust-abi.sh) --------------------
