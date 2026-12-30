@@ -4043,9 +4043,9 @@ static void test_effects (void)
 			ex[2].origin[0] >= 43.875 && ex[2].origin[0] <= 50.875 &&
 			ex[2].startTime == cl.time + 0.0375 && ex[2].endTime == ex[2].startTime + 0.25,
 			"power flame rotates and advances 375/8 units per tick", -1);
-	for (int clock = 0; clock < 3; ++clock)
+	static const int times[] = {-13, -1, 9, 16777217};
+	for (size_t clock = 0; clock < sizeof(times) / sizeof(times[0]); ++clock)
 	{
-		static const int times[] = {-13, 9, 16777217};
 		vec3_t center = {10.25f, -3.5f, 1};
 		vec3_t delta, right = {.3f, -.4f, .5f}, up = {.7f, .2f, -.3f};
 		HWCL_TEntDirection (217 * 6.28 / 256.0, 43 * 6.28 / 256.0, 375, delta);
@@ -4063,11 +4063,13 @@ static void test_effects (void)
 		put_short ((unsigned)times[clock] >> 16);
 		srand (42);
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
-				!HWCL_TryReadFlames (1, HWCL_ReadTEntPoint, MSG_ReadByte, HWCL_ReadFlameTime,
-					HWCL_TEntDirection, spiral_vectors, HWCL_FlameLight, rand, q_sincosrad,
+				!HWCL_TryReadFlames (HWTE_POWERFLAME, HWCL_ReadTEntPoint, MSG_ReadByte,
+					MSG_ReadLong, HWCL_EffectReadOK, HWCL_TEntDirection, spiral_vectors,
+					HWCL_NewProjectileLight, rand, q_sincosrad,
 					1.25, HWCL_TryEffectModelFrames, HWCL_TEntEmpty, capture_flame) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
+		expect (test_dlight.die == (float)(1.25 + .001), "flame light follows effect clock", clock);
 		expect (flame_count == 510, "maximum flame path", clock);
 		srand (42);
 		(void)rand (); /* light */

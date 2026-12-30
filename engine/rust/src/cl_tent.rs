@@ -191,6 +191,8 @@ fn try_lightning_burst(
 
 #[cfg(feature = "cl_hw_serverdata")]
 type ExplosionUpdate = extern "C" fn(*mut u8);
+#[cfg(feature = "cl_hw_serverdata")]
+type ProjectileLight = extern "C" fn(&Vec3, f64, Option<extern "C" fn() -> i32>);
 
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
@@ -199,7 +201,7 @@ type ExplosionUpdate = extern "C" fn(*mut u8);
 extern "C" fn try_read_shot(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3),
     byte: extern "C" fn() -> i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    light: extern "C" fn(&Vec3, f64),
+    light: ProjectileLight,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
@@ -209,7 +211,7 @@ extern "C" fn try_read_shot(
 ) -> i32 {
     let Some(packet) = checked_directional_effect(kind, point, byte, short, read_ok) else { return 0; };
     // The flash belongs to the packet, even if the model load is cancelled.
-    if kind == 75 { light(&packet.origin, now); }
+    if kind == 75 { light(&packet.origin, now, None); }
     if kind == 69 {
         let mut model = core::ptr::null_mut();
         let status = resolve(74, &mut model); // HWM_SUCWP1P
@@ -2030,10 +2032,10 @@ fn flame_pair(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadFlames"]
 extern "C" fn try_read_flames(
-    power: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    time: extern "C" fn(&mut i32) -> i32, direction: DirectionFn,
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    long: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32, direction: DirectionFn,
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
-    light: extern "C" fn(&Vec3), draw: extern "C" fn() -> i32,
+    light: ProjectileLight, draw: extern "C" fn() -> i32,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
     now: f64, resolve: FramedModel,
     empty: extern "C" fn(&mut Vec3) -> i32, emit: MotionEmit,
@@ -2043,10 +2045,10 @@ extern "C" fn try_read_flames(
     let (yaw, pitch, count) = (byte(), byte(), byte());
     if count < 0 { return 0; }
     let mut delta = [0.0; 3];
-    let basis = if power != 0 {
-        let mut server_time = 0;
+    let basis = if kind == 68 { // HWTE_POWERFLAME
+        let server_time = long();
         // All signed phases are valid, including the reader's -1 sentinel.
-        if time(&mut server_time) == 0 { return 0; }
+        if read_ok() == 0 { return 0; }
         let mut angles = [0.0; 3];
         flame_step(&origin, yaw, pitch, &mut delta, Some(&mut angles), direction);
         let mut basis = FlameBasis { right: [0.0; 3], up: [0.0; 3], server_time };
@@ -2056,7 +2058,7 @@ extern "C" fn try_read_flames(
         flame_step(&origin, yaw, pitch, &mut delta, None, direction);
         None
     };
-    light(&origin);
+    light(&origin, now, Some(draw));
     let mut center = origin;
     for step in 0..count {
         let pair = match &basis {
