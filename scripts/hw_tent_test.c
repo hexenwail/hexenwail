@@ -972,6 +972,57 @@ static void test_effects (void)
 	run_exact (HWTE_PLAYER_DEATH, "gibs, slow frame");
 	expect (live_explosions () == 4, "slow frame: 4 gibs", -1);
 
+	/* Replay Raven's launch arithmetic independently of model availability. */
+	for (r = 0; r < 4; ++r)
+	{
+		int force = (r & 1) ? 255 : 0;
+		int pieces = force ? 4 : 12;
+		int next;
+
+		reset_world ();
+		models_missing = r >= 2;
+		host_frametime = force ? 0.07 : 0.069;
+		begin (HWTE_PLAYER_DEATH);
+		put_coord3 (1, 2, 3);
+		put_byte (255);
+		put_byte (63);
+		put_byte (force);
+		put_byte (10); /* silent style */
+		srand (42);
+		run_exact (HWTE_PLAYER_DEATH, "debris launch");
+		next = rand ();
+		expect (live_explosions () == (models_missing ? 0 : pieces), "debris budget", r);
+		srand (42);
+		for (n = 0; n < pieces; ++n)
+		{
+			vec3_t org, velocity;
+			if (models_missing)
+			{
+				for (int j = 0; j < 14; ++j) (void)rand ();
+				continue;
+			}
+			float power, yaw, tilt;
+			ex = &hwcl_explosions[n];
+			org[0] = 1 + rand () % 40 - 20;
+			org[1] = 2 + rand () % 40 - 20;
+			org[2] = 3 + rand () % 40;
+			power = 3.5 + (rand () % 100) / 100.0;
+			power *= force;
+			yaw = 255 * 6.28 / 256.0 + (rand () % 100) / 50.0 - 1.0;
+			tilt = 63 * 6.28 / 256.0 + (rand () % 100) / 100.0 - 0.5;
+			HWCL_TEntDirection (yaw, tilt, power, velocity);
+			expect (!memcmp (org, ex->origin, sizeof(org)) && !memcmp (velocity, ex->velocity, sizeof(velocity)),
+						"debris origin and velocity match C", r);
+			for (int j = 0; j < 3; ++j)
+				expect (ex->angles[j] == rand () % 360, "debris angle", r);
+			for (int j = 0; j < 3; ++j)
+				expect (ex->avel[j] == rand () % 850 - 425, "debris spin", r);
+			expect (ex->scale == 80 + rand () % 40, "debris scale", r);
+			(void)rand (); /* model */
+		}
+		expect (rand () == next, "debris RNG cursor including missing models", r);
+	}
+
 	/* the visedict list is never overrun */
 	reset_world ();
 	fill_pool ();
