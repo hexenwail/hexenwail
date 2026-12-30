@@ -85,6 +85,7 @@ static lightstyle_t cl_lightstyle[8];
 static int hwcl_view_drawflags;
 double host_frametime;
 extern vec3_t v_punchangles[2];
+void V_ResetPunchAngle(void);
 void V_SetPunchAngle(float);
 void V_DecayPunchAngle(void);
 void V_ApplyPunchAngle(vec3_t, float);
