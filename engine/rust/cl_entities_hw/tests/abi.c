@@ -73,6 +73,7 @@ int main(void)
 		0, 1, 0,8,128,0,72,192, /* second raven group */
 		1, 0,8,128,0,8,0 /* truncated: missing second count */
 	};
+	camera_views();
 	int sequence = -1;
 	net_message.data = wire;
 	net_message.cursize = sizeof(wire);
@@ -97,6 +98,5 @@ int main(void)
 	assert(msg_badread && msg_readcount == sizeof(wire));
 	assert(hwcl_num_packed_ravens == 1 && hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
 	prediction_samples();
-	camera_views();
 	return 0;
 }
