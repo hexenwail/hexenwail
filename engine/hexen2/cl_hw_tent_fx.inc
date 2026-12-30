@@ -372,21 +372,30 @@ extern hwcl_beam_t HWCL_ResolveBeam (int profile, int tag, int (*draw)(void),
 
 /* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
  * only with HWCL_STREAM_ATTACHED, NULL otherwise. */
-static qboolean HWCL_TEntStream (int profile, int ent, int tag,
-		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
+static int HWCL_TryTEntStream (int profile, int ent, int tag,
+		const vec3_t source, const vec3_t dest, const vec3_t attach_origin, qboolean *created)
 {
 	const int valid = ent >= 0 && ent < HWCL_MAX_ENTITIES;
 	hwcl_beam_t beam = HWCL_ResolveBeam (profile, tag, rand, valid ? HWCL_TryEffectModel : NULL);
+	*created = false;
 	if (!valid || beam.status)
-	{
-		Host_Propagate (beam.status);
-		return false;
-	}
+		return beam.status;
 	if (!CL_CreateStream (beam.type, ent, beam.flags, tag, beam.duration, beam.skin, beam.models,
 			source, dest, attach_origin))
-		return false;
+		return 0;
 	hwcl_tent_streams++;
-	return true;
+	*created = true;
+	return 0;
+}
+
+static qboolean HWCL_TEntStream (int profile, int ent, int tag,
+		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
+{
+	qboolean created;
+	int status = HWCL_TryTEntStream (profile, ent, tag, source, dest, attach_origin, &created);
+	if (status)
+		Host_Propagate (status);
+	return created;
 }
 
 static int HWCL_EmitStormBeam (int ent, int tag, const vec3_t source,
@@ -413,8 +422,22 @@ static void HWCL_AddProjectileDecal (const vec3_t pos, int type, int variant, in
 }
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
-extern int HWCL_TryCubeBeam (int cube, int target, vec3_t source, vec3_t dest,
-		int (*lookup)(int, vec3_t), int (*play)(int, vec3_t), int *ready);
+extern int HWCL_TryReadCubeBeam (int (*pair)(int *, int *), int (*lookup)(int, vec3_t),
+		int (*play)(int, vec3_t), int (*emit)(int, vec3_t, vec3_t));
+
+static int HWCL_ReadCubePair (int *cube, int *target)
+{
+	*cube = MSG_ReadShort ();
+	*target = MSG_ReadShort ();
+	return !msg_badread;
+}
+
+static int HWCL_EmitCubeBeam (int ent, vec3_t source, vec3_t dest)
+{
+	qboolean created;
+	R_SunStaffTrail (dest, source);
+	return HWCL_TryTEntStream (HWBEAM_CUBE, ent, 0, source, dest, NULL, &created);
+}
 
 static int HWCL_CubeSound (int id, vec3_t pos)
 {
@@ -1478,23 +1501,9 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_CUBEBEAM:
-	{
-		int ent2, ready = 0;
-		vec3_t source = {0}, dest = {0};
-
-		ent = MSG_ReadShort ();
-		ent2 = MSG_ReadShort ();
-		if (msg_badread)
-			return;
-		int status = HWCL_TryCubeBeam (ent, ent2, source, dest, HWCL_TEntEntityOrigin, HWCL_CubeSound, &ready);
-		if (status)
-			Host_Propagate (status);
-		if (!ready)
-			return;
-		R_SunStaffTrail (dest, source);
-		HWCL_TEntStream (HWBEAM_CUBE, ent, 0, source, dest, NULL);
+		Host_Propagate (HWCL_TryReadCubeBeam (HWCL_ReadCubePair, HWCL_TEntEntityOrigin,
+				HWCL_CubeSound, HWCL_EmitCubeBeam));
 		return;
-	}
 
 	case HWTE_LIGHTNINGEXPLODE:
 		ent = MSG_ReadShort ();		/* the original looked it up and ignored it */

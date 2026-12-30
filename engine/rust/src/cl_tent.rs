@@ -84,13 +84,16 @@ struct Flight {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryCubeBeam"]
-extern "C" fn try_cube_beam(
-    cube_id: i32, target_id: i32, source: &mut Vec3, dest: &mut Vec3,
+#[export_name = "HWCL_TryReadCubeBeam"]
+extern "C" fn try_read_cube_beam(
+    pair: extern "C" fn(&mut i32, &mut i32) -> i32,
     lookup: extern "C" fn(i32, &mut Vec3) -> i32,
-    play: extern "C" fn(i32, &mut Vec3) -> i32, ready: &mut i32,
+    play: extern "C" fn(i32, &mut Vec3) -> i32,
+    emit: extern "C" fn(i32, &mut Vec3, &mut Vec3) -> i32,
 ) -> i32 {
-    *ready = 0;
+    let (mut cube_id, mut target_id) = (0, 0);
+    if pair(&mut cube_id, &mut target_id) == 0 { return 0; }
+    let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
     let cube = lookup(cube_id, source) != 0;
     let target = lookup(target_id, dest) != 0;
     // Only a visible endpoint supplies coordinates. With one endpoint
@@ -106,8 +109,8 @@ extern "C" fn try_cube_beam(
     let status = play(14, source);
     if status != 0 { return status; }
     let status = play(15, dest);
-    if status == 0 { *ready = 1; }
-    status
+    if status != 0 { return status; }
+    emit(cube_id, source, dest)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

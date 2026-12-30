@@ -1316,10 +1316,11 @@ static void test_effects (void)
 				"cube mixer exit stops before trail and skin draw", second);
 	}
 
-	for (int mode = 0; mode < 3; ++mode)
+	for (int mode = 0; mode < 4; ++mode)
 	{
 		reset_world ();
-		stream_calls = 0;
+		stream_calls = sun_trails = host_status = 0;
+		cancel_model = mode == 3 ? 3 : 0;
 		models_missing = mode == 1;
 		begin (HWTE_CUBEBEAM);
 		put_short (mode == 2 ? -1 : 5);
@@ -1329,6 +1330,9 @@ static void test_effects (void)
 		int next = rand ();
 		srand (123);
 		run_exact (HWTE_CUBEBEAM, "cube stream rejection");
+		expect (sun_trails == 1 && host_status == cancel_model,
+				"cube model cancellation propagates after the trail", mode);
+		cancel_model = 0;
 		expect (rand () == next && stream_calls == !mode && (mode || last_stream_skin == skin),
 			"cube draws skin before model or entity rejection", mode);
 	}
