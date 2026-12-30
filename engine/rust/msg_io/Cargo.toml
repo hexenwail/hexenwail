@@ -12,4 +12,4 @@ sizebuf = []
 
 # Compile the production sizebuf implementation without the engine allocator.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("zone", "cmd", "quakefs"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("zone", "cmd", "quakefs", "sys_unix_server", "h2ded_target", "hwsv_target"))'] }

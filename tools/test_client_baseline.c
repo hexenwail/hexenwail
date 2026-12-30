@@ -613,9 +613,15 @@ static void particle_types (int variant, byte *buf, int len)
 	byte saved = buf[len - 1];
 	for (int effect = 0; effect <= 255; ++effect) {
 		buf[len - 1] = effect;
-		packet_begin (buf, len);
-		assert (parse_particle (1, variant) && msg_readcount == len);
-		assert (fx.calls == 1 && fx.effect == HW_H2ParticleMap (effect));
+		/* Only HW translates the effect byte, even for unknown types. */
+		for (int hw = 0; hw <= 1; hw++) {
+			packet_begin (buf, len);
+			assert (parse_particle (hw, variant) && msg_readcount == len + !hw);
+			assert (fx.calls == 1 && fx.kind == variant);
+			assert (fx.effect == (hw ? HW_H2ParticleMap (effect) : (ptype_t) effect));
+			if (hw && effect > 28)
+				assert (fx.effect == pt_static);
+		}
 	}
 	buf[len - 1] = saved;
 }
@@ -735,16 +741,9 @@ static void particles (void)
 		assert (fx.b[0] == 1.5f && fx.b[1] == -2.25f && fx.b[2] == 0.125f);
 		assert (fx.c[0] == 4.5f && fx.c[1] == 6.75f && fx.c[2] == -8.125f);
 		assert (fx.color == 0x1234 && fx.count == 17);
-		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
+		assert (fx.effect == (hw ? pt_bluestep : pt_redfire));
 	}
 	particle_types (2, buf, n);
-	buf[n - 1] = 255;
-	packet_begin (buf, n);
-	assert (parse_particle (0, 2));
-	assert (fx.effect == (ptype_t) 255);
-	packet_begin (buf, n); assert (parse_particle (1, 2));
-	assert (fx.effect == HW_H2ParticleMap (255) && fx.effect == pt_static);
-	buf[n - 1] = 28;
 	const int v2[] = {2, 2, 2, 4, 4, 4, 4, 4, 4, 2, 1, 1};
 	particle_truncation (2, buf, n, v2, sizeof(v2) / sizeof(*v2));
 
@@ -758,7 +757,7 @@ static void particles (void)
 		assert (msg_readcount == n + !hw && fx.calls == 1 && fx.kind == 3);
 		assert (fx.b[0] == 32 && fx.b[1] == 64 && fx.b[2] == 128);
 		assert (fx.color == -123 && fx.count == 9);
-		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
+		assert (fx.effect == (hw ? pt_bluestep : pt_redfire));
 	}
 	particle_types (3, buf, n);
 	const int v3[] = {2, 2, 2, 1, 1, 1, 2, 1, 1};
@@ -772,7 +771,7 @@ static void particles (void)
 		assert (parse_particle (hw, 4));
 		assert (msg_readcount == n + !hw && fx.calls == 1 && fx.kind == 4);
 		assert (fx.radius == 64 && fx.color == 321 && fx.count == 33);
-		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
+		assert (fx.effect == (hw ? pt_bluestep : pt_redfire));
 	}
 	particle_types (4, buf, n);
 	const int v4[] = {2, 2, 2, 1, 2, 1, 1};
