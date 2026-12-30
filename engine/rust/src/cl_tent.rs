@@ -115,6 +115,43 @@ extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+const MISSILE: i32 = 1;
+#[cfg(feature = "cl_hw_serverdata")]
+const TELEPORT: i32 = 2;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MissileFlash"]
+extern "C" fn missile_flash(ex: &mut ExplosionMotion, now: f64, spin: i32, scale: i32) {
+    ex.animation = MISSILE;
+    ex.start = now;
+    ex.end = now + 2.0;
+    // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
+    ex.angular_velocity[2] = (spin & 0x7fff) as f32 * 360.0 + 360.0;
+    ex.light = 128;
+    ex.scale = 80 + scale % 40;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TeleportFlash"]
+extern "C" fn teleport_flash(ex: &mut ExplosionMotion, now: f64, skin: i32, skin_count: i32) {
+    ex.animation = TELEPORT;
+    ex.start = now;
+    ex.end = now + 2.0;
+    // Out-of-range wire skins must not reach the renderer's external skin lookup.
+    ex.skin = if (0..skin_count).contains(&skin) { skin } else { 0 };
+    ex.scale = 100;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TeleportSmoke"]
+extern "C" fn teleport_smoke(ex: &mut ExplosionMotion, now: f64, x: f32, y: f32, layer: i32) {
+    ex.origin[2] += 64.0 * layer as f32;
+    ex.velocity = [x * 10.0, y * 10.0, 0.0];
+    ex.start = now;
+    ex.end = now + 0.5;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
     ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, rotate: i32, still: i32, data: f32,
@@ -141,8 +178,6 @@ extern "C" fn step_explosion(
     };
     // HWANIM_* in cl_hw_tent_fx.inc. Flash expiry affects the next
     // update, not the frame already selected for this draw.
-    const MISSILE: i32 = 1;
-    const TELEPORT: i32 = 2;
     const SWORD: i32 = 3;
     const ZAP: i32 = 4;
     const FIREBALL: i32 = 5;
