@@ -713,6 +713,7 @@ struct ExplosionLine {
     step: Vec3,
     position: Vec3,
     count: i32,
+    next: i32,
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -724,28 +725,34 @@ extern "C" fn explosion_line(
     let mut step = core::array::from_fn(|i| midpoint[i] - start[i]);
     // The engine uses separate fast reciprocal and length approximations.
     let count = (normalize(&mut step) as f64 * 0.025) as i32;
-    ExplosionLine { midpoint, step: step.map(|v| v * 40.0), position: midpoint, count }
+    ExplosionLine { midpoint, step: step.map(|v| v * 40.0), position: midpoint, count, next: 0 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_NextLineModel"]
+extern "C" fn next_line_model(line: &mut ExplosionLine, draw: extern "C" fn() -> i32) -> i32 {
+    if line.next >= 2 * line.count { return -1; }
+    if line.next == line.count {
+        line.position = line.midpoint;
+        line.step = line.step.map(|v| -v);
+    } else if line.next != 0 {
+        // Advance even across missing models. Multiplying by the index
+        // instead of accumulating in float changes diagonal positions.
+        for i in 0..3 { line.position[i] += line.step[i]; }
+    }
+    line.next += 1;
+    [0, 2, 1][draw() as usize % 3] // generic, big, small
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LineSprite"]
 extern "C" fn line_sprite(
-    line: &mut ExplosionLine, index: i32, ex: Option<&mut ExplosionMotion>, now: f64, frames: i32, roll: f64,
+    line: &ExplosionLine, ex: &mut ExplosionMotion, now: f64, frames: i32, roll: f64,
 ) {
-    if index == line.count {
-        line.position = line.midpoint;
-        line.step = line.step.map(|v| -v);
-    }
-    // Missing models still occupy their place. Accumulate in float rather
-    // than multiplying by the index, which changes diagonal positions.
-    let position = line.position;
-    for i in 0..3 {
-        line.position[i] += line.step[i];
-    }
-    let Some(ex) = ex else { return };
-    ex.origin = position;
+    ex.origin = line.position;
     // Both halves begin at index zero. Round the ratio to float before
     // promoting for the original double-precision delay and scale math.
+    let index = line.next - 1;
     let offset = if index < line.count { index } else { index - line.count };
     let ratio = (offset as f32 / line.count as f32) as f64;
     let scale = 200 - (150.0 * ratio) as i32;
