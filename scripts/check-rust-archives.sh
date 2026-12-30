@@ -188,7 +188,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_BuildSignon \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
-                       HWCL_InitCrossbowHit \
+                       HWCL_InitCrossbowHit HWCL_ProjectileDecal \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_Flight \
                        HWCL_PurifyEndpoint HWCL_FlameStep \
