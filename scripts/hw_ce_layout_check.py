@@ -50,7 +50,6 @@ WRITE_SIZES = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
 
 WRITE_RE = re.compile(r"\bMSG_Write(Coord|Short|Byte|Char|Angle|Long|Float)\s*\(")
 
-READ_SINGLE_RE = re.compile(r"\bMSG_Read(Coord|Short|Byte|Char|Angle|Long|Float)\s*\(")
 
 # Writer arms whose length depends on the data they carry: the five-bolt
 # loop in SV_SendEffect, and the branch-per-command arms of PF_updateeffect.
@@ -276,9 +275,7 @@ def main():
         sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
         return sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", body))
 
-    multi_type = function_body(cl, "static qboolean HWCL_ReadMultiEffectType")
-    header = sum(WRITE_SIZES[k] for k in READ_SINGLE_RE.findall(multi_type))
-    r_multi = header + rust_payload("fn multi_effect(")
+    r_multi = rust_payload("fn multi_effect(")
     if m_size != r_multi:
         problems.append("multieffect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (m_size, r_multi))
