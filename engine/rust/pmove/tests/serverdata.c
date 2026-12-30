@@ -310,6 +310,10 @@ int main (void)
 		}
 	}
 #ifndef ORIGINAL
+	if (precache_lists ()) {
+		fprintf (stderr, "HW precache list or cursor mismatch\n");
+		return 1;
+	}
 	if (signon_commands ()) {
 		fprintf (stderr, "HW signon command routing or cursor mismatch\n");
 		return 1;

@@ -243,8 +243,12 @@ unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     unsafe { crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N }
 }
 
-// The server sends zero-based chunk offsets, but slot zero is reserved.
-// Consume excess entries without growing the bound used by the loaders.
+/// The server sends zero-based chunk offsets, but slot zero is reserved.
+/// Consume excess entries without growing the bound used by the loaders.
+///
+/// # Safety
+/// Own the active reader and supply `limit` writable slots disjoint from
+/// the reader's scratch and the continuation output.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     chunked: c_int,
@@ -252,21 +256,26 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     limit: c_int,
     next: &mut c_int,
 ) -> c_int {
-    let offset = if chunked != 0 { MSG_ReadLong() } else { 0 };
+    // SAFETY: the packet thread owns the active cursor throughout this read.
+    let read_offset = || if chunked != 0 { unsafe { MSG_ReadLong() } } else { 0 };
+    let offset = read_offset();
     // Check before adding one. A short offset also yields -1.
     if !(0..limit).contains(&offset) { return -1; }
     let mut index = offset + 1;
     loop {
-        let entry = MSG_ReadString();
-        if msg_badread != 0 { return 0; }
-        if *entry == 0 { break; }
+        // SAFETY: the terminated scratch stays live until the next string read.
+        let entry = unsafe { MSG_ReadString() };
+        if unsafe { msg_badread } != 0 { return 0; }
+        if unsafe { *entry } == 0 { break; }
         if index < limit {
-            crate::strlcpy::q_strlcpy(names.add(index as usize).cast(), entry, 64);
+            // SAFETY: the validated index selects one disjoint 64-byte slot.
+            unsafe { crate::strlcpy::q_strlcpy(names.add(index as usize).cast(), entry, 64) };
             index += 1;
         }
     }
-    let continuation = if chunked != 0 { MSG_ReadLong() } else { 0 };
-    if msg_badread != 0 { return 0; }
+    let continuation = read_offset();
+    // SAFETY: the same reader is still exclusively owned by this thread.
+    if unsafe { msg_badread } != 0 { return 0; }
     *next = continuation;
     index
 }

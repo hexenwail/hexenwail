@@ -94,7 +94,7 @@ engine/rust/src/cl_entities.rs	#2111: The client owns the frame entity arrays. U
 engine/rust/src/cl_entities_hw.rs	#2111: Decode with the active HW reader, validate entity and player indices and write only into the supplied frame capacity.
 engine/rust/src/cl_fixture.rs	#2111: Use the live client’s model and entity slots during fixture dispatch and release all borrows before linking efrags.
 engine/rust/src/cl_gun.rs	#2111: Copy the live view and cvar inputs before writing weapon offsets to caller-owned vector storage.
-engine/rust/src/cl_hw_serverdata.rs	#2111: Publish only a successfully read string into a disjoint output slot and consume MSG scratch before reuse. Filter terminated cvars into bounded connect fields; keep queued commands disjoint from the live connection's writable buffer through diagnostics.
+engine/rust/src/cl_hw_serverdata.rs	#2169: The client supplies limit writable 64-byte slots and a separate continuation output. Validate offsets before incrementing, copy only within the table and consume each MSG string before scratch reuse.
 engine/rust/src/cl_inlude.rs	#2111: Use the installed string table only while live and propagate load failure before publishing intermission state.
 engine/rust/src/cl_input.rs	#2111: Use the current client connection only on the sending thread and release packet borrows before network or VM callbacks.
 engine/rust/src/cl_motion.rs	#2111: Sample registered inputs on the client thread; apply motion and fix-angle updates to the active command and view only.
