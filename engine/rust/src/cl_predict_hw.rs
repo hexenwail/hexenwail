@@ -471,6 +471,15 @@ mod ffi {
         state.onground = (ground != -1) as c_int;
     }
 
+    // hwsv repeats SC1_TELEPORT_TIME in each reliable update while locked.
+    // Clear before parsing: inventory may renew it before playerinfo acks.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PredPacket(until: &mut f64, before: c_int, after: c_int) {
+        if before != after {
+            *until = 0.0;
+        }
+    }
+
     // Normalize only the snapshot. The inventory retains the wire value,
     // and a later prediction step may be past the teleport deadline.
     #[no_mangle]

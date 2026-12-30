@@ -29,7 +29,7 @@ extern qboolean HWCL_SkipPresentation (int service);
 extern int HWCL_TrySound (int service);
 extern int CL_TryDisplay (int service, int hw);
 extern int HWCL_TryPrint (int service);
-extern int HWCL_ReadInventory (int *movetype, float *hasted);
+extern void HWCL_ReadInventory (int *movetype, float *hasted, double now, double *teleport_until);
 extern int CL_TryInventoryChanged (int statusbar, int inventory);
 
 extern int CL_TryBeginSounds (int clear_slots);
@@ -1005,19 +1005,7 @@ float HWCL_LerpPoint (void)
 
 static int HWCL_ParseInventoryUpdate (void)
 {
-	int sc1 = HWCL_ReadInventory (&hwcl_local.movetype, &hwcl_local.hasted);
-
-	/* Bit 6 is SC1_TELEPORT_TIME, with no payload.  hwsv queues it on the
-	 * reliable stream every frame the player's .teleport_time is ahead, and
-	 * while it is PM_AirMove ignores the move keys (after a teleporter, a
-	 * water jump, a freeze).  The value itself is never sent, so this holds
-	 * the lock for 2 s, as Raven's client did, and HWCL_Frame ends it early
-	 * at the first reliable message that comes without the bit: one built
-	 * while the lock was on always has it.  The reliable part leads the
-	 * packet, so the svc_playerinfo after it acks with this settled.
-	 * GitHub #652. */
-	if (sc1 & (1u << 6))
-		hwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;
+	HWCL_ReadInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
 	return CL_TryInventoryChanged (true, true);
 }
 
@@ -1755,10 +1743,7 @@ void HWCL_Frame (void)
 		reliable_before = hwcl_netchan.incoming_reliable_sequence;
 		if (!HWNetchan_Process (&hwcl_netchan))
 			continue;
-		/* A reliable message, parsed first: no SC1_TELEPORT_TIME in it
-		 * means the lock is off (HWCL_ParseInventoryUpdate). */
-		if (hwcl_netchan.incoming_reliable_sequence != reliable_before)
-			hwcl_teleport_until = 0;
+		HWCL_PredPacket (&hwcl_teleport_until, reliable_before, hwcl_netchan.incoming_reliable_sequence);
 
 		hwcl_last_received = realtime;
 		/* SCR_DrawNet reads this, and only CL_ReadFromServer's qsocket loop

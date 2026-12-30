@@ -7,7 +7,6 @@
 
 #define HWCL_PRED_RING		128	/* commands; ~1.7 s of 72 Hz ticks */
 #define HWCL_PRED_SNAP_DIST	64.0f	/* a correction this large is a teleport */
-#define HWCL_PRED_TELEPORT_HOLD	2.0	/* s; Raven's client: cl.v.teleport_time = realtime + 2 */
 
 typedef struct
 {
@@ -60,6 +59,7 @@ typedef struct
 	qboolean	teleported;
 } hwcl_pred_flags_t;
 
+extern void HWCL_PredPacket (double *teleport_until, int reliable_before, int reliable_after);
 extern hwcl_pred_flags_t HWCL_PredFlags (const hwcl_pred_flags_t *local,
 		double now, double teleport_until);
 

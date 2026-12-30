@@ -1461,7 +1461,9 @@ unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
 }
 
 #[export_name = "HWCL_ReadInventory"]
-unsafe extern "C" fn hw_inventory(movetype: &mut i32, hasted: &mut f32) -> i32 {
+unsafe extern "C" fn hw_inventory(
+    movetype: &mut i32, hasted: &mut f32, now: f64, teleport_until: &mut f64,
+) {
     let (sc1, sc2) = inventory_prefix();
     let mut bit = 7;
     while mana_and_artifacts(sc1, &mut bit).is_some() {}
@@ -1469,7 +1471,9 @@ unsafe extern "C" fn hw_inventory(movetype: &mut i32, hasted: &mut f32) -> i32 {
     // Missing fields must not replace prediction with unrelated view state.
     if sc1 & (1 << 27) != 0 { *movetype = *F.vars[27] as i32; }
     if sc1 & (1 << 29) != 0 { *hasted = *F.vars[29]; }
-    sc1
+    // SC1_TELEPORT_TIME carries no duration. Raven's client holds the
+    // movement lock for two seconds unless the next reliable update ends it.
+    if sc1 & (1 << 6) != 0 { *teleport_until = now + 2.0; }
 }
 
 // H2 resumes here after the last item-count callback. HW has no pages.

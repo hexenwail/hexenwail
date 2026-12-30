@@ -995,6 +995,24 @@ static void hw_inventory (void)
 	assert (!msg_badread && msg_readcount == 1);
 	assert (hwcl_local.movetype == 5 && hwcl_local.hasted == 1.5f);
 
+	/* A reliable packet clears first. Its bit-only inventory renews the
+	 * deadline without consuming the next service or changing movement. */
+	HWCL_PredPacket (&hwcl_teleport_until, 0, 0);
+	assert (hwcl_teleport_until == 44.5);
+	HWCL_PredPacket (&hwcl_teleport_until, 0, 1);
+	assert (hwcl_teleport_until == 0);
+	buf[0] = 1;
+	buf[1] = 1 << 6;
+	buf[2] = svc_nop;
+	packet_begin (buf, 3);
+	assert (!HWCL_ParseInventoryUpdate ());
+	assert (hwcl_teleport_until == 45.5 && MSG_ReadByte () == svc_nop && !msg_badread);
+	assert (hwcl_local.movetype == 5 && hwcl_local.hasted == 1.5f);
+	HWCL_PredPacket (&hwcl_teleport_until, 1, 0);
+	buf[0] = 0;
+	packet_begin (buf, 1);
+	assert (!HWCL_ParseInventoryUpdate () && hwcl_teleport_until == 0);
+
 	/* A failed status-bar callback must not enter the inventory callback. */
 	buf[1] = svc_nop;
 	packet_begin (buf, 2);
