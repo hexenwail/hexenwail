@@ -24,15 +24,10 @@ def main():
     hw = (ROOT / "engine/hexen2/cl_hw.c").read_text()
     view = (ROOT / "engine/rust/src/cl_view.rs").read_text()
 
-    # Pin every one-byte local-feedback opcode to an action rather than a
-    # packet-alignment-only discard, and keep view tint / flags on viewent.
+    # test_client_baseline.c exercises tint and flag messages on the wire.
     assert "case HW_SVC_SMALLKICK:\n\t\t\tV_SetPunchAngle (-2);" in hw
     assert "case HW_SVC_BIGKICK:\n\t\t\tV_SetPunchAngle (-4);" in hw
     assert "case HW_SVC_MUZZLEFLASH:\n\t\t\tHWCL_ParseMuzzleFlash ();" in hw
-    assert "cl.viewent.colorshade = MSG_ReadByte ();" in hw
-    assert "hwcl_view_drawflags |= MSG_ReadByte ();" in hw
-    assert "hwcl_view_drawflags &= ~MSG_ReadByte ();" in hw
-    assert "state->drawflags | hwcl_view_drawflags" in hw
     # Other connection cleanup may run between clearing client state and
     # resetting local presentation (for example, clearing the HW string table).
     # Keep the invariant about both connection paths without requiring the two

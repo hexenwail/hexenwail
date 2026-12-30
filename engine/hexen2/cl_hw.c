@@ -18,8 +18,7 @@
 extern int HWCL_TryParticles (int service, int (*map)(int));
 extern int HWCL_TryStatic (void);
 extern void HWCL_ReadStat (int *stats, int compact);
-extern void HWCL_ReadViewAngles (vec3_t angles);
-extern void CL_ReadViewFlags (int *flags, int clear);
+extern void HWCL_ReadView (int service, int *viewentity, int *flags);
 extern int CL_ReadLightstyle (int hw);
 extern void HWCL_ReadScore (int service);
 extern qboolean HWCL_SkipPresentation (int service);
@@ -151,7 +150,6 @@ static int hwcl_entity_sequence = -1;
 static struct
 {
 	hwcl_clock_t clock;
-	vec3_t viewangles;
 	int viewentity;
 	int stats[MAX_CL_STATS];
 	int cdtrack;
@@ -1168,7 +1166,11 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ReadStat (hwcl_server_state.stats, command == HW_SVC_UPDATESTAT);
 			break;
 		case HW_SVC_SETVIEW:
-			hwcl_server_state.viewentity = MSG_ReadShort ();
+		case HW_SVC_SETANGLE:
+		case HW_SVC_SET_VIEW_TINT:
+		case HW_SVC_SET_VIEW_FLAGS:
+		case HW_SVC_CLEAR_VIEW_FLAGS:
+			HWCL_ReadView (command, &hwcl_server_state.viewentity, &hwcl_view_drawflags);
 			break;
 		case HW_SVC_SERVERDATA:
 			HWCL_ParseServerData ();
@@ -1178,11 +1180,6 @@ static void HWCL_ParseServerMessage (void)
 			 * cl.mtime here is what froze cl.time at T+0.1.  #308. */
 			HWCL_ClockServerTime (&hwcl_server_state.clock,
 					MSG_ReadFloat (), cl.time);
-			break;
-		case HW_SVC_SETANGLE:
-			HWCL_ReadViewAngles (hwcl_server_state.viewangles);
-			VectorCopy (hwcl_server_state.viewangles, cl.viewangles);
-			CL_LatchFixAngle ();
 			break;
 		case HW_SVC_LIGHTSTYLE:
 			CL_ReadLightstyle (true);
@@ -1205,13 +1202,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_SPAWNSTATIC:
 			Host_Propagate (HWCL_TryStatic ());
-			break;
-		case HW_SVC_SET_VIEW_TINT:
-			cl.viewent.colorshade = MSG_ReadByte ();
-			break;
-		case HW_SVC_SET_VIEW_FLAGS:
-		case HW_SVC_CLEAR_VIEW_FLAGS:
-			CL_ReadViewFlags (&hwcl_view_drawflags, command == HW_SVC_CLEAR_VIEW_FLAGS);
 			break;
 		case HW_SVC_START_EFFECT:
 			if (!HWCL_ParseStartEffect ())
