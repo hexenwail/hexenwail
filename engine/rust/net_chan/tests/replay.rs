@@ -161,10 +161,12 @@ unsafe fn rx(c: &mut Chan, bytes: &[u8]) -> i32 {
         bytes.len() as i32,
     );
     let ok = process(c);
-    println!("read {} {} {}", ok, { msg_io::msg_readcount }, {
-        msg_io::msg_badread
-    });
-    state(c);
+    if !SWEEP.with(|s| s.get()) {
+        println!("read {} {} {}", ok, { msg_io::msg_readcount }, {
+            msg_io::msg_badread
+        });
+        state(c);
+    }
     ok
 }
 const CASES: [&str; 8] = [
@@ -202,6 +204,26 @@ unsafe fn scenario(name: &str) {
                 c.cleartime = realtime + 200. * c.rate + d;
                 assert_eq!(packet(c), (d < 0.) as i32);
                 state(c);
+            }
+            #[cfg(not(feature = "c-oracle"))]
+            {
+                use channel::imp::HWCL_RequestSignon;
+                SWEEP.with(|s| s.set(true));
+                // Fresh acceptance discards stale state and sends immediately.
+                c.outgoing_sequence = 42;
+                enqueue(c, b"stale");
+                HWCL_RequestSignon(c, &addr);
+                assert_eq!(wire(), b"\0\0\0\x80\0\0\0\0\x04new\0");
+
+                // Reconnect while the first command is still awaiting ACK.
+                enqueue(c, b"\x04kill\0");
+                HWCL_RequestSignon(c, std::ptr::null());
+                assert!(WIRE.with(|w| w.borrow().is_none()));
+                assert_eq!(c.outgoing_sequence, 1);
+                assert_eq!(c.reliable_length, 5);
+                assert_eq!(&c.reliable_buf[..5], b"\x04new\0");
+                assert_eq!(rx(c, b"\x01\0\0\0\0\0\0\x80"), 1);
+                assert_eq!(tx(c, b"", true), b"\x01\0\0\x80\x01\0\0\0\x04kill\0\x04new\0");
             }
         }
         "out-of-band" => {

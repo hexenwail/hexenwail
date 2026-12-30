@@ -568,6 +568,28 @@ pub(crate) mod imp {
         unsafe { HWNetchan_CanPacket(chan) }
     }
 
+    /// An accepted connection sends `new` immediately. A live map change
+    /// queues it behind existing commands for the next normal transmission.
+    ///
+    /// # Safety
+    /// The client owns stationary channel storage. A non-null `peer` must
+    /// satisfy `HWNetchan_Setup`'s address contract; otherwise the channel
+    /// must already be initialized with a valid reliable queue.
+    #[cfg(all(feature = "msg_io", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_RequestSignon(chan: *mut NetChanC, peer: *const NetAdrC) {
+        if !peer.is_null() {
+            // SAFETY: separate peer and stationary storage supplied by the client.
+            unsafe { HWNetchan_Setup(chan, peer) };
+        }
+        // SAFETY: both paths now have a live queue disjoint from the literal.
+        unsafe { crate::msg_io::MSG_WriteStringCmd(&raw mut (*chan).message, c"new".as_ptr()) };
+        if !peer.is_null() {
+            // SAFETY: the fresh channel contains just the reliable command.
+            unsafe { HWNetchan_Transmit(chan, 0, core::ptr::null_mut()) };
+        }
+    }
+
     /// Disconnect cannot wait for an ACK. Send three independently sequenced
     /// copies, even when a pending reliable message crowds out the first.
     ///
