@@ -158,6 +158,61 @@ static int live_overrides (void)
 	return 0;
 }
 
+static int precache_lists (void)
+{
+	char names[5][MAX_QPATH] = {"reserved", "keep", "", "", "guard"};
+	byte wire[] = {1,0,0,0, 'a',0, 'b',0, 'c',0, 0, 3,0,0,0, 1};
+	sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire) };
+	int next = -1;
+	/* A completed name survives a later truncation. The short offset is
+	 * rejected, whereas an incomplete string or trailer stops the chunk. */
+	for (int cut = 0; cut < 15; ++cut) {
+		names[2][0] = names[3][0] = 0;
+		buf.cursize = cut;
+		MSG_BeginReadingFrom (&buf);
+		int end = HWCL_ReadPrecacheList (1, names, 4, &next);
+		int cursor = cut < 4 ? 0 : cut > 11 ? 11 : cut;
+		if (end != (cut < 4 ? -1 : 0) || !msg_badread || msg_readcount != cursor ||
+		    strcmp (names[2], cut >= 6 ? "a" : "") || strcmp (names[3], cut >= 8 ? "b" : ""))
+			return 1;
+	}
+	buf.cursize = sizeof(wire);
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_ReadPrecacheList (1, names, 4, &next) != 4 || next != 3 ||
+	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[1], "keep") ||
+	    strcmp (names[2], "a") || strcmp (names[3], "b"))
+		return 1;
+	wire[0] = 3;
+	wire[11] = 0;
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_ReadPrecacheList (1, names, 4, &next) != 4 || next ||
+	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[4], "guard"))
+		return 1;
+	const unsigned offsets[] = {4, 0x7fffffff, 0x80000000, 0xffffffff};
+	for (size_t i = 0; i < sizeof(offsets)/sizeof(offsets[0]); ++i) {
+		for (int j = 0; j < 4; ++j) wire[j] = offsets[i] >> (8 * j);
+		MSG_BeginReadingFrom (&buf);
+		if (HWCL_ReadPrecacheList (1, names, 4, &next) != -1 ||
+		    msg_badread || msg_readcount != 4)
+			return 1;
+	}
+	/* Classic lists have neither long. Truncate the stored path, not
+	 * the wire read, and stop at the empty string before the next opcode. */
+	byte classic[MAX_QPATH + 5];
+	memset (classic, 'x', MAX_QPATH + 2);
+	classic[MAX_QPATH + 2] = classic[MAX_QPATH + 3] = 0;
+	classic[MAX_QPATH + 4] = 1;
+	buf.data = classic;
+	buf.maxsize = buf.cursize = sizeof(classic);
+	next = -1;
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_ReadPrecacheList (0, names, 4, &next) != 2 || next ||
+	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[0], "reserved") ||
+	    memcmp (names[1], classic, MAX_QPATH - 1) || names[1][MAX_QPATH - 1])
+		return 1;
+	return 0;
+}
+
 static int signon_commands (void)
 {
 	static const struct {
@@ -201,6 +256,10 @@ static int signon_commands (void)
 int main (void)
 {
 #ifndef ORIGINAL
+	if (precache_lists ()) {
+		fprintf (stderr, "HW precache list or cursor mismatch\n");
+		return 1;
+	}
 	if (signon_commands ()) {
 		fprintf (stderr, "HW signon command routing or cursor mismatch\n");
 		return 1;

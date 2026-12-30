@@ -77,6 +77,34 @@ unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N
 }
 
+// The server sends zero-based chunk offsets, but slot zero is reserved.
+// Consume excess entries without growing the bound used by the loaders.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadPrecacheList(
+    chunked: c_int,
+    names: *mut [c_char; 64],
+    limit: c_int,
+    next: &mut c_int,
+) -> c_int {
+    let offset = if chunked != 0 { MSG_ReadLong() } else { 0 };
+    // Check before adding one. A short offset also yields -1.
+    if !(0..limit).contains(&offset) { return -1; }
+    let mut index = offset + 1;
+    loop {
+        let entry = MSG_ReadString();
+        if msg_badread != 0 { return 0; }
+        if *entry == 0 { break; }
+        if index < limit {
+            crate::strlcpy::q_strlcpy(names.add(index as usize).cast(), entry, 64);
+            index += 1;
+        }
+    }
+    let continuation = if chunked != 0 { MSG_ReadLong() } else { 0 };
+    if msg_badread != 0 { return 0; }
+    *next = continuation;
+    index
+}
+
 /// Stop before reading the player: FS_HWGamedir can reject the directory
 /// or abort the frame. Unsupported protocols never consume the server count.
 #[no_mangle]
