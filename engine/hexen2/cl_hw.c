@@ -663,12 +663,7 @@ static void HWCL_ParseServerMessage (void)
 {
 	int command;
 
-	/* These compact records describe only the current network update.  Keep
-	 * them out of cl_entities and replace the presentation set atomically per
-	 * server message, as the original HexenWorld client did. */
-	hwcl_num_packed_ravens = 0;
-	hwcl_num_packed_missiles = 0;
-	hwcl_packed_serial++;
+	HWCL_BeginPackedMessage (&hwcl_num_packed_ravens, &hwcl_num_packed_missiles, &hwcl_packed_serial);
 
 	while ((command = HWCL_NextServerCommand (hw_net_message.cursize)) >= 0)
 	{
@@ -709,7 +704,7 @@ static void HWCL_ParseServerMessage (void)
 					hw_predict_trace.integer, hwcl_netchan.outgoing_sequence));
 			break;
 		case HW_SVC_NAILS:
-			HWCL_ParseNails ();
+			HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 			break;
 		case HW_SVC_PACKETENTITIES:
 			HWCL_ParsePacketEntities (false);
@@ -738,7 +733,7 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_PACKMISSILE:
-			HWCL_ParsePackedMissiles ();
+			HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 			break;
 		case HW_SVC_SOUNDLIST:
 			HWCL_ParsePrecacheList (false);

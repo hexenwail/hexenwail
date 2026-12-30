@@ -84,6 +84,15 @@ struct Pooled {
     model: Model,
 }
 
+// Packed projectiles live for one server message, not one render frame.
+// Retire both pools even if the new message contains no projectile records.
+#[export_name = "HWCL_BeginPackedMessage"]
+extern "C" fn begin_message(ravens: &mut i32, missiles: &mut i32, serial: &mut u32) {
+    *ravens = 0;
+    *missiles = 0;
+    *serial = serial.wrapping_add(1);
+}
+
 // Spin follows render time, but muzzle tracking consumes each message once,
 // including empty messages that retire the previous pool.
 #[export_name = "HWCL_AdvancePackedFrame"]
@@ -187,19 +196,18 @@ extern "C" {
 // reader. MSG_ReadByte never calls back or accesses the presentation pool.
 // A prior sticky error still drains the record but must suppress publication.
 unsafe fn parse<T, const N: usize>(
-    pool: *mut [T; CAPACITY], used: i32, groups: i32, decode: impl Fn([u8; N], i32) -> T,
-) -> i32 {
-    let pool = unsafe { &mut *pool };
+    pool: &mut [T; CAPACITY], used: &mut i32, groups: i32, decode: impl Fn([u8; N], i32) -> T,
+) {
     let failed = unsafe { msg_badread } != 0;
-    wire::append(pool, used, groups, failed, || u8::try_from(unsafe { MSG_ReadByte() }).ok(), decode)
+    *used = wire::append(pool, *used, groups, failed, || u8::try_from(unsafe { MSG_ReadByte() }).ok(), decode);
 }
 
 #[no_mangle]
-unsafe extern "C" fn HWCL_ReadPackedRavens(pool: *mut [Raven; CAPACITY], used: i32) -> i32 {
+unsafe extern "C" fn HWCL_ReadPackedRavens(pool: &mut [Raven; CAPACITY], used: &mut i32) {
     unsafe { parse(pool, used, 2, wire::raven) }
 }
 
 #[no_mangle]
-unsafe extern "C" fn HWCL_ReadPackedMissiles(pool: *mut [Missile; CAPACITY], used: i32) -> i32 {
+unsafe extern "C" fn HWCL_ReadPackedMissiles(pool: &mut [Missile; CAPACITY], used: &mut i32) {
     unsafe { parse(pool, used, 1, wire::missile) }
 }

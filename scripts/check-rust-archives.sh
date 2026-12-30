@@ -190,7 +190,8 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_DownloadNameIsSafe HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadMeter \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
-                       HWCL_IndexPackedModels HWCL_ProjectFlyers HWCL_AdvancePackedFrame HWCL_ProjectPool \
+                       HWCL_IndexPackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_AdvancePackedFrame HWCL_ProjectPool \
+                       HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_FindOrigin \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \

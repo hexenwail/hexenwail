@@ -156,14 +156,14 @@ int main(void)
 	assert(flags.dead && flags.crouched && pred.ack == 9);
 	assert(players[31].frame == 42 && players[31].playerflags == 0x600);
 	assert(!msg_badread && msg_readcount == sizeof(wire) - (6 + 8 + 7));
-	HWCL_ParsePackedMissiles();
+	HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 	assert(hwcl_num_packed_missiles == 1 && hwcl_packed_missiles[0].type == 1);
 	assert(hwcl_packed_missiles[0].origin[1] == 0);
-	HWCL_ParseNails();
+	HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 	assert(!msg_badread && hwcl_num_packed_ravens == 1);
 	assert(hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
 	assert(hwcl_packed_ravens[0].angles[0] == 90 && hwcl_packed_ravens[0].angles[1] == 270);
-	HWCL_ParseNails();
+	HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 	assert(msg_badread && msg_readcount == sizeof(wire));
 	assert(hwcl_num_packed_ravens == 1 && hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
 	test_event_origins();
