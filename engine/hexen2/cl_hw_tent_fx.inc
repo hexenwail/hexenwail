@@ -232,18 +232,12 @@ hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
 	return &hwcl_explosions[idx];
 }
 
-/* Rust supplies only the motion prefix. Allocation owns the slot generation
- * and clears the C callbacks and data before the effect installs them. */
-static void HWCL_SetMotion (hwcl_explosion_t *slot, const void *motion)
-{
-	memcpy (slot, motion, offsetof(hwcl_explosion_t, model));
-}
-
 typedef void (*hwcl_explosion_update_fn)(hwcl_explosion_t *);
 
+/* Rust supplies the motion prefix; allocation owns the model and generation. */
 void HWCL_EmitChild (hwcl_explosion_t *ex, const void *motion, hwcl_explosion_update_fn update, float data)
 {
-	HWCL_SetMotion (ex, motion);
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	ex->frameFunc = update;
 	ex->data = data;
 }
@@ -545,24 +539,11 @@ _Static_assert (HWTE_METEOR_CRUSH == 61, "cl_tent.rs falling meteor burst");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 		HWM_XPSPBLUE == 54 && HWM_SPARK0 == 55 && HWM_AXPLSN_1 == 66 &&
 		HWM_AXPLSN_2 == 67 && HWM_AXPLSN_5 == 68, "cl_tent.rs burst model slots");
-typedef hwcl_explosion_t *(*hwcl_burst_alloc_fn)(qmodel_t *, const vec3_t, vec3_t, int *);
-typedef void (*hwcl_burst_emit_fn)(hwcl_explosion_t *, const void *);
 _Static_assert (rt_fireball == 7, "cl_tent.rs meteor trail");
 extern int HWCL_TryStepMeteor (hwcl_explosion_t *ex, float *distance, double dt,
 		int (*empty)(vec3_t),
 		double now, int (*draw)(void),
-		hwcl_burst_alloc_fn alloc, hwcl_burst_emit_fn emit,
 		void (*retire)(hwcl_explosion_t *));
-
-static hwcl_explosion_t *HWCL_AllocBurst (qmodel_t *model, const vec3_t pos, vec3_t centre, int *recycled)
-{
-	hwcl_explosion_t *slot;
-	/* Save the live centre before allocation can clear the falling meteor. */
-	VectorCopy (pos, centre);
-	slot = HWCL_AllocExplosion (model);
-	*recycled = pos == slot->origin;
-	return slot;
-}
 
 _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
 extern int HWCL_TryReadSpellImpact (int type,
@@ -572,8 +553,7 @@ extern int HWCL_TryReadSpellImpact (int type,
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
-		int (*draw)(void),
-		hwcl_burst_alloc_fn alloc, hwcl_burst_emit_fn sprite);
+		int (*draw)(void));
 
 static void HWCL_RetireMeteor (hwcl_explosion_t *ex)
 {
@@ -583,8 +563,7 @@ static void HWCL_RetireMeteor (hwcl_explosion_t *ex)
 
 static int HWCL_StepMeteor (hwcl_explosion_t *ex, double dt, int (*empty)(vec3_t))
 {
-	return HWCL_TryStepMeteor (ex, &ex->data, dt, empty, cl.time, rand,
-			HWCL_AllocBurst, HWCL_SetMotion, HWCL_RetireMeteor);
+	return HWCL_TryStepMeteor (ex, &ex->data, dt, empty, cl.time, rand, HWCL_RetireMeteor);
 }
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
@@ -693,7 +672,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACIDBLOB:
 	case HWTE_ACIDBALL:
 		Host_Propagate (HWCL_TryReadBlastImpact (type, cl.time, host_frametime, HWCL_ReadTEntPoint,
-				rand, HWCL_AllocBurst, HWCL_SetMotion));
+				rand));
 		return;
 
 	case HWTE_FIREBALL:

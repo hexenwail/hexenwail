@@ -1371,15 +1371,10 @@ fn step_meteor_flight(
     false
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
-type BurstAlloc = extern "C" fn(*mut u8, *const f32, &mut Vec3, &mut i32) -> *mut u8;
-#[cfg(feature = "cl_hw_serverdata")]
-type BurstEmit = extern "C" fn(*mut u8, &ExplosionMotion);
-
 /// # Safety
 /// The client owns a live C explosion slot with an initialized motion
 /// prefix and a disjoint distance field. Trail and collision callbacks
-/// must not retain references or recycle the slot. Burst callbacks may
+/// must not retain references or recycle the slot. Burst allocations may
 /// recycle it but the pool storage stays valid through retirement.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryStepMeteor"]
@@ -1387,18 +1382,16 @@ unsafe extern "C" fn try_step_meteor(
     slot: *mut ExplosionMotion, distance: *mut f32, dt: f64,
     empty: extern "C" fn(&mut Vec3) -> i32,
     now: f64, draw: extern "C" fn() -> i32,
-    alloc: BurstAlloc, emit: BurstEmit,
     retire: extern "C" fn(*mut u8),
 ) -> i32 {
     // SAFETY: these disjoint borrows end before allocation can reuse the meteor.
     let hit = unsafe { step_meteor_flight(&mut *slot, &mut *distance, dt, empty) };
     if !hit { return 0; }
 
-    // Origin is the first field. Keep its live address, not a snapshot:
-    // later sprites and the sound observe any replacement in this slot.
-    let centre = slot.cast::<f32>();
     let count = if dt <= 0.05 { 12 } else { 5 };
-    let status = try_burst_sprites(61, centre, count, 1, now, draw, alloc, emit);
+    // SAFETY: origin is the first field of a stable pool slot. Pass its
+    // address so later sprites observe any replacement, just like sound.
+    let status = unsafe { try_burst_sprites(61, slot.cast(), count, 1, now, draw) };
     if status != 0 { return status; }
     let id = effect_sound(61, 0, || draw());
     if id >= 0 {
@@ -1412,10 +1405,13 @@ unsafe extern "C" fn try_step_meteor(
 
 // Jitter precedes model selection. Even a missing model consumes these
 // draws, but never the lighting, scale or delay draws below.
+/// # Safety
+/// The centre must stay readable through all allocations. For a live
+/// meteor pass its actual origin address, with no outstanding borrows.
 #[cfg(feature = "cl_hw_serverdata")]
-fn try_burst_sprites(
-    kind: i32, centre: *const f32, count: i32, full: i32, now: f64,
-    draw: extern "C" fn() -> i32, alloc: BurstAlloc, emit: BurstEmit,
+unsafe fn try_burst_sprites(
+    kind: i32, centre: *const Vec3, count: i32, full: i32, now: f64,
+    draw: extern "C" fn() -> i32,
 ) -> i32 {
     let (jitter, spread, models): (i32, f32, &[i32]) = match kind {
         37 | 61 => (5, 12.0, &[1, 1, 2, 0]), // meteor hit or falling meteor
@@ -1428,21 +1424,21 @@ fn try_burst_sprites(
     };
     let mut sprite = ExplosionMotion::default();
     for _ in 0..count {
-        // Keep the centre opaque: allocation can recycle a falling meteor.
         sprite.origin = core::array::from_fn(|axis| {
             let bias = if kind == 61 && axis == 2 { 0 } else { jitter };
             (draw() % (2 * jitter) - bias) as f32
         });
         let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
         let status = with_framed_model(models[pick], |model, frames| {
-            let mut base = [0.0; 3];
-            let mut recycled = 0;
-            let slot = alloc(model, centre, &mut base, &mut recycled);
+            // SAFETY: copy the current centre before allocation can clear it.
+            let base = unsafe { *centre };
+            let slot = alloc_explosion(model);
+            let recycled = core::ptr::eq(centre, slot.0.cast::<Vec3>());
             // Derive spread from rounded world coordinates. A recycled meteor
             // becomes its own centre, so its first sprite has no displacement.
             for (axis, coordinate) in base.into_iter().enumerate() {
                 sprite.origin[axis] += coordinate;
-                sprite.velocity[axis] = if recycled != 0 { 0.0 }
+                sprite.velocity[axis] = if recycled { 0.0 }
                     else { (sprite.origin[axis] - coordinate) * spread };
             }
             sprite.flags = match kind {
@@ -1452,7 +1448,7 @@ fn try_burst_sprites(
                 _ => TRANSLUCENT | 7,
             };
             init_blast_sprite(&mut sprite, kind, now, frames, draw);
-            emit(slot, &sprite);
+            slot.publish(&sprite, None, 0.0);
         });
         if status != 0 { return status; }
     }
@@ -2020,7 +2016,6 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     draw: extern "C" fn() -> i32,
-    alloc: BurstAlloc, sprite: BurstEmit,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     let budget = blast_budget(kind, dt);
@@ -2032,8 +2027,8 @@ extern "C" fn try_read_blast_impact(
         let status = try_impact_chunks(&pos, METEOR, false, budget.before, now, draw);
         if status != 0 { return status; }
     }
-    let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, now, draw,
-                                   alloc, sprite);
+    // SAFETY: the packet centre is local and cannot alias a pool slot.
+    let status = unsafe { try_burst_sprites(kind, &pos, budget.sprites, budget.full, now, draw) };
     if status != 0 { return status; }
     if budget.after != 0 {
         let status = try_impact_chunks(&pos, ACID, false, budget.after, now, draw);
