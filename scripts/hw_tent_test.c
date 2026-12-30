@@ -1190,6 +1190,22 @@ static void test_muzzle_hooks (void)
 	}
 }
 
+static void check_impact_angles (void)
+{
+	static const struct { vec3_t velocity; int pitch, yaw; } cases[] = {
+		{{0, 0, 0}, 270, 0}, {{0, 0, 1}, 90, 0}, {{0, 0, -1}, 270, 0},
+		{{3, 4, 5}, 45, 53}, {{-3, -4, -5}, 315, 234},
+		{{100, -1, -1}, 0, 0}
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+	{
+		vec3_t angles;
+		HWCL_TEntVecToAngles (cases[i].velocity, angles);
+		expect (angles[0] == cases[i].pitch && angles[1] == cases[i].yaw &&
+			angles[2] == 0, "crossbow impact pitch, yaw and roll", HWTE_XBOWHIT);
+	}
+}
+
 static void check_debris (void)
 {
 	/* 0.42 and 0.84 round below their double thresholds. */
@@ -1218,6 +1234,7 @@ int main (void)
 	int r, n;
 
 	check_debris ();
+	check_impact_angles ();
 	/* 1. every fixed layout, filled with 0x01 so no short reads as zero */
 	for (i = 0; i < sizeof(spec) / sizeof(spec[0]); i++)
 	{

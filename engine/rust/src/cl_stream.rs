@@ -173,22 +173,15 @@ pub(crate) fn direction(v: &mut Vec3) -> f32 {
 
 impl Orientation {
     fn angles(&mut self, v: Vec3) -> Vec3 {
+        use crate::cl_orientation::{angles, Precision};
+        // Vertical vectors need no trig and must not evict the cached beam.
         if v[0] == 0.0 && v[1] == 0.0 {
-            return [if v[2] > 0.0 { 90.0 } else { 270.0 }, 0.0, 0.0];
+            return angles(v, fast_sqrt, Precision::Whole);
         }
         let delta = v.map(f32::to_bits);
         if self.delta != delta {
-            fn degrees(y: f32, x: f32) -> f32 {
-                extern "C" {
-                    fn atan2(y: f64, x: f64) -> f64;
-                }
-                let a = unsafe { atan2(y as f64, x as f64) } * 180.0 / core::f64::consts::PI;
-                let i = a as i32;
-                (if i < 0 { i + 360 } else { i }) as f32
-            }
             self.delta = delta;
-            self.yaw = degrees(v[1], v[0]);
-            self.pitch = degrees(v[2], fast_sqrt(v[0] * v[0] + v[1] * v[1]));
+            [self.pitch, self.yaw, _] = angles(v, fast_sqrt, Precision::Whole);
         }
         [self.pitch, self.yaw, 0.0]
     }
@@ -491,6 +484,19 @@ mod draw {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn effect_angle_precision() {
+        use crate::cl_orientation::{angles, Precision};
+        let mut stream = Orientation::default();
+        assert_eq!(stream.angles([0.0; 3]), [270.0, 0.0, 0.0]);
+        // H2's fast root of 25 is 5.125, not the 5 used by HW impacts.
+        assert_eq!(stream.angles([3.0, 4.0, 5.0]), [44.0, 53.0, 0.0]);
+        let v = [100.0, -1.0, 0.0];
+        assert_eq!(stream.angles(v), [0.0; 3]);
+        let projectile = angles(v, fast_sqrt, Precision::Fractional);
+        assert!((projectile[1] - 359.42706).abs() < 0.0001);
+    }
+
     #[test]
     fn stream_direction_and_fade() {
         let mut orientation = Orientation::default();
