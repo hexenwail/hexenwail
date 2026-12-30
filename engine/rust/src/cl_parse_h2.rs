@@ -1082,6 +1082,7 @@ unsafe fn client_data() {
         if bits & (4 << i) != 0 { (*F.punch)[i] = signed() as f32; }
         if bits & (32 << i) != 0 { velocity[0][i] = (signed() * 16) as f32; }
     }
+    // SAFETY: the client owns disjoint history and timestamp storage.
     crate::cl_clock::record_punch(
         &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
     );
