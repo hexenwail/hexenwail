@@ -20,7 +20,7 @@ if [[ ${VM_CALLBACKS:-0} == 1 ]]; then features+=,vm_callbacks; fi
 mutants=(
 	'comment only|s/Every other stat/Each other stat/'
 	'missing models use zero|s/\Q*slot = -1;\E/*slot = 0;/'
-	'swap damage saved for taken|s/\Qcvt_c(*save)\E/cvt_c(*take)/'
+	'swap damage saved for taken|s/\Qf.damage, save, take,\E/f.damage, take, save,/'
 	'leave fixangle set|s/\Q*fixangle = 0.0;\E/*fixangle = 1.0;/'
 	'NaN target distance not clamped|s/if dist < 255\.0/if !(dist >= 255.0)/'
 	'disable spectator tracking|s/track > 0/track > 32/'
