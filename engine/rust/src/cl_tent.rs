@@ -1146,18 +1146,23 @@ extern "C" fn try_burst_sprites(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryStorm"]
-extern "C" fn try_storm(
-    entity: i32, origin: &mut Vec3, clock: &mut f32, dt: f64,
+#[export_name = "HWCL_TryReadStorm"]
+extern "C" fn try_read_storm(
+    short: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    clock: &mut f32, dt: f64,
     sound: extern "C" fn(&mut Vec3) -> i32, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     submit: extern "C" fn(&mut BeamPlan, i32, i32, &Vec3, &Vec3, &Vec3) -> i32,
 ) -> i32 {
+    let entity = short();
+    let mut origin = [0.0; 3];
+    // Attached storms need a positive entity; this also excludes a short read (-1).
+    if entity <= 0 || lookup(entity, &mut origin) == 0 { return 0; }
     // Round before testing. A cancelled sound leaves the interval due;
     // a cancelled beam must not replay a sound that already started.
     *clock = (*clock as f64 + dt) as f32;
     if *clock as f64 >= 0.6 {
-        let status = sound(origin);
+        let status = sound(&mut origin);
         if status != 0 { return status; }
         *clock = (*clock as f64 - 0.6) as f32;
     }
@@ -1169,7 +1174,7 @@ extern "C" fn try_storm(
         let dest = [x, y, origin[2] + 128.0];
         let mut beam = resolve_beam(4, tag, draw, Some(resolve));
         if beam.status != 0 { return beam.status; }
-        if submit(&mut beam, entity, tag, &source, &dest, origin) == 0 { break; }
+        if submit(&mut beam, entity, tag, &source, &dest, &origin) == 0 { break; }
     }
     0
 }
