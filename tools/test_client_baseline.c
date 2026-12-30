@@ -1343,7 +1343,7 @@ static void player_view_baseline (void)
 	int dead = 0, crouched = 0;
 	int old_view = cl.viewentity;
 	entity_t *view = &cl_entities[7];
-	entity_state2_t saved = view->baseline;
+	entity_state3_t saved = view->baseline;
 	cl.viewentity = 7;
 	view->baseline.flags = 0x40;
 	view->baseline.origin[0] = 99;
