@@ -1044,15 +1044,9 @@ fn normalized(mut a: f32) -> f32 {
 }
 // H2 rejects a bad index before reading its value. HW discards the
 // complete record instead, so the next command stays aligned.
-unsafe fn read_stat(stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
+pub(super) unsafe fn read_stat(stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
     let value = if compact { byte() } else { long() };
     stats.get_mut(index as usize).map(|slot| core::mem::replace(slot, value))
-}
-
-#[export_name = "HWCL_ReadStat"]
-unsafe extern "C" fn hw_stat(stats: *mut [i32; 32], compact: i32) {
-    let index = byte();
-    read_stat(&mut *stats, index, compact != 0);
 }
 
 // HW keeps the server camera and additive draw flags separate from the

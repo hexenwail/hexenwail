@@ -1077,18 +1077,19 @@ static void lightstyles (void)
 static void hw_hud (void)
 {
 	int stats[MAX_CL_STATS] = {0};
+	hwcl_settings_t settings = {0};
 	extern int view_latches;
 	extern vec3_t latched_angles;
 	int flags = 0x104, entity = 1;
 	int latches = view_latches;
 	cl.viewentity = 7;
 	cl.viewent.drawflags = 0x20;
-	byte buf[] = {31, 255, 32, 1, 2, 3, 4, 0, 254, 255, 255, 255,
-		      0x81, 4, 32, 192, 224, 0xd3, 0xfe, 0xff, svc_stufftext};
-	packet_begin (buf, sizeof(buf));
-	HWCL_ReadStat (stats, true);
-	HWCL_ReadStat (stats, false); /* discard invalid index and its long */
-	HWCL_ReadStat (stats, false);
+	byte records[] = {3, 31, 255, 38, 32, 1, 2, 3, 4, 44, 7,
+			  38, 0, 254, 255, 255, 255, HW_SVC_SMALLKICK};
+	byte buf[] = {0x81, 4, 32, 192, 224, 0xd3, 0xfe, 0xff, svc_stufftext};
+	packet_begin (records, sizeof(records));
+	assert (HWCL_NextCommand (sizeof(records), &settings, stats) == HW_SVC_SMALLKICK);
+	assert (settings.chokecount == 7 && msg_readcount == sizeof(records) && !msg_badread);
 	assert (stats[31] == 255 && stats[0] == -2);
 	cl.time = 10;
 	v_punchangles[0][0] = 1;
@@ -1103,8 +1104,9 @@ static void hw_hud (void)
 	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
 	assert (cl.punchangle[0] == -4 && cl.punchtime == 11);
 	assert (v_punchangles[0][0] == -4 && v_punchangles[1][0] == -2);
-	assert (msg_readcount == 12 && !msg_badread && view_latches == latches);
+	assert (msg_readcount == sizeof(records) && !msg_badread && view_latches == latches);
 	assert (entity == 1 && flags == 0x104);
+	packet_begin (buf, sizeof(buf));
 	HWCL_ReadView (HW_SVC_SET_VIEW_FLAGS, &entity, &flags);
 	HWCL_ReadView (HW_SVC_CLEAR_VIEW_FLAGS, &entity, &flags);
 	assert (flags == 0x181 && cl.viewent.drawflags == 0x20);
@@ -1117,7 +1119,7 @@ static void hw_hud (void)
 	assert (entity == -2 && cl.viewentity == 7 && view_latches == latches + 1);
 	aligned ();
 	for (int cut = 0; cut < 3; cut++) {
-		packet_begin (buf + 14, cut);
+		packet_begin (buf + 2, cut);
 		HWCL_ReadView (HW_SVC_SETANGLE, &entity, &flags);
 		assert (msg_badread && msg_readcount == cut && view_latches == latches + 2 + cut);
 		assert (!memcmp (latched_angles, cl.viewangles, sizeof(vec3_t)));
@@ -1132,14 +1134,14 @@ static void hw_hud (void)
 	assert (flags == -1);
 	HWCL_ReadView (HW_SVC_CLEAR_VIEW_FLAGS, &entity, &flags);
 	assert (!flags && cl.viewent.drawflags == 0x20);
-	buf[0] = 255;
-	packet_begin (buf, 2);
-	HWCL_ReadStat (stats, true);
-	assert (!msg_badread && msg_readcount == 2);
-	buf[0] = 1;
-	packet_begin (buf, 4);
-	HWCL_ReadStat (stats, false);
-	assert (msg_badread && stats[1] == -1 && msg_readcount == 1);
+	byte invalid[] = {3, 255, 99};
+	packet_begin (invalid, sizeof(invalid));
+	assert (HWCL_NextCommand (sizeof(invalid), &settings, stats) == -1);
+	assert (!msg_badread && msg_readcount == sizeof(invalid));
+	byte truncated[] = {38, 1, 3, 31, 7};
+	packet_begin (truncated, sizeof(truncated));
+	assert (HWCL_NextCommand (sizeof(truncated), &settings, stats) == -1);
+	assert (msg_badread && stats[1] == -1 && stats[31] == 255 && msg_readcount == 2);
 }
 
 /* The standalone replay links the checked parser, not host_vm.inc. */
@@ -1218,6 +1220,7 @@ static void hw_connectionless_replies (void)
 static void hw_server_settings (void)
 {
 	hwcl_settings_t settings = {0};
+	int stats[MAX_CL_STATS] = {0};
 	/* NOP, track, choke, PIV and speed; yield for a view payload, then
 	 * resume with gravity and a trailing NOP. */
 	byte wire[] = {HW_SVC_NOP, 32, 255, 44, 128, 72, 0, 0, 0, 128, 49, 0, 0, 160, 67,
@@ -1226,11 +1229,11 @@ static void hw_server_settings (void)
 	byte short_speed[] = {49, 32, 7, 1};
 	float speed = movevars.maxspeed, gravity = movevars.entgravity;
 	packet_begin (wire, sizeof(wire));
-	assert (HWCL_NextCommand (sizeof(wire), &settings) == HW_SVC_SETVIEW);
+	assert (HWCL_NextCommand (sizeof(wire), &settings, stats) == HW_SVC_SETVIEW);
 	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
 	assert (settings.maxspeed == 320 && movevars.maxspeed == 320 && movevars.entgravity == gravity);
 	assert (MSG_ReadShort () == 42);
-	assert (HWCL_NextCommand (sizeof(wire), &settings) == -1);
+	assert (HWCL_NextCommand (sizeof(wire), &settings, stats) == -1);
 	assert (settings.entgravity == 0.5f && movevars.entgravity == 0.5f && movevars.maxspeed == 320);
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
@@ -1240,14 +1243,14 @@ static void hw_server_settings (void)
 	name[82] = 255; /* unknown command is not EOF */
 	name[83] = 42;
 	packet_begin (name, sizeof(name));
-	assert (HWCL_NextCommand (sizeof(name), &settings) == 255);
+	assert (HWCL_NextCommand (sizeof(name), &settings, stats) == 255);
 	assert (strlen (settings.midi_name) == MAX_QPATH - 1);
 	assert (!memcmp (settings.midi_name, name + 1, MAX_QPATH - 1));
 	assert (MSG_ReadByte () == 42 && !msg_badread);
 	packet_begin (short_speed, sizeof(short_speed));
-	assert (HWCL_NextCommand (sizeof(short_speed), &settings) == -1);
+	assert (HWCL_NextCommand (sizeof(short_speed), &settings, stats) == -1);
 	assert (msg_badread && msg_readcount == 1 && !settings.maxspeed && !movevars.maxspeed);
-	assert (HWCL_NextCommand (sizeof(short_speed), &settings) == -1);
+	assert (HWCL_NextCommand (sizeof(short_speed), &settings, stats) == -1);
 	assert (msg_readcount == 1 && settings.cdtrack == 255);
 	assert (settings.entgravity == 0.5f && movevars.entgravity == 0.5f);
 	movevars.maxspeed = speed;

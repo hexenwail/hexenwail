@@ -5,7 +5,7 @@
 use core::ffi::{c_char, c_int};
 
 use crate::msg_io::{
-    msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadFloat, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
+    msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
 
 #[path = "info_pair.rs"]
@@ -204,6 +204,7 @@ pub extern "C" fn HWCL_HandshakeStep(state: &mut Handshake, now: f64, start: c_i
     state.attempts
 }
 
+#[cfg(feature = "cl_parse_h2")]
 #[repr(C)]
 pub struct ServerSettings {
     cdtrack: c_int,
@@ -220,12 +221,21 @@ pub struct ServerSettings {
 /// # Safety
 /// The packet thread owns MSG, the snapshot and live prediction settings.
 /// `packet_size` is the selected message's cursize.
+#[cfg(feature = "cl_parse_h2")]
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_NextCommand(packet_size: c_int, settings: &mut ServerSettings) -> c_int {
+pub unsafe extern "C" fn HWCL_NextCommand(
+    packet_size: c_int, settings: &mut ServerSettings, stats: &mut [c_int; 32],
+) -> c_int {
+    use crate::msg_io::MSG_ReadFloat;
     use crate::pmove::movevars;
     while msg_badread == 0 && msg_readcount < packet_size {
         match MSG_ReadByte() {
             1 => {} // svc_nop
+            command @ (3 | 38) => {
+                // Unlike H2, HW consumes the value even for an invalid slot.
+                let index = MSG_ReadByte();
+                crate::cl_parse_h2::read_stat(stats, index, command == 3);
+            }
             32 => settings.cdtrack = MSG_ReadByte(),
             44 => settings.chokecount = MSG_ReadByte(),
             49 => {

@@ -17,7 +17,6 @@
 /* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
 extern int HWCL_TryParticles (int service, int (*map)(int));
 extern int HWCL_TryStatic (void);
-extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadView (int service, int *viewentity, int *flags);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
@@ -52,7 +51,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
  * already included through quakedef.h. */
 #define HW_PROTOCOL_VERSION_EXT 26
 #define HW_SVC_DISCONNECT 2
-#define HW_SVC_UPDATESTAT 3
 #define HW_SVC_SETVIEW 5
 #define HW_SVC_SOUND 6
 #define HW_SVC_TIME 7
@@ -74,7 +72,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_SMALLKICK 34
 #define HW_SVC_BIGKICK 35
 #define HW_SVC_UPDATEENTERTIME 37
-#define HW_SVC_UPDATESTATLONG 38
 #define HW_SVC_MUZZLEFLASH 39
 #define HW_SVC_UPDATEUSERINFO 40
 #define HW_SVC_DOWNLOAD 41
@@ -140,7 +137,8 @@ typedef struct
 } hwcl_settings_t;
 
 _Static_assert (sizeof(hwcl_settings_t) == 84, "Rust HW server settings layout");
-extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings);
+_Static_assert (MAX_CL_STATS == 32, "Rust HW stat count");
+extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings, int *stats);
 
 static struct
 {
@@ -868,7 +866,8 @@ static void HWCL_ParseServerMessage (void)
 	hwcl_num_packed_missiles = 0;
 	hwcl_packed_serial++;
 
-	while ((command = HWCL_NextCommand (hw_net_message.cursize, &hwcl_server_state.settings)) >= 0)
+	while ((command = HWCL_NextCommand (hw_net_message.cursize, &hwcl_server_state.settings,
+			hwcl_server_state.stats)) >= 0)
 	{
 		switch (command)
 		{
@@ -881,10 +880,6 @@ static void HWCL_ParseServerMessage (void)
 			Con_Printf ("HexenWorld server disconnected.\n");
 			HWCL_Disconnect ();
 			return;
-		case HW_SVC_UPDATESTAT:
-		case HW_SVC_UPDATESTATLONG:
-			HWCL_ReadStat (hwcl_server_state.stats, command == HW_SVC_UPDATESTAT);
-			break;
 		case HW_SVC_SETVIEW:
 		case HW_SVC_SETANGLE:
 		case HW_SVC_SET_VIEW_TINT:
