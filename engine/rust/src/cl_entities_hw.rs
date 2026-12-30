@@ -32,17 +32,21 @@ pub struct Entity {
 }
 
 pub(crate) const ENTITIES: usize = 768;
-const PLAYERS: usize = 32;
+pub(crate) const PLAYERS: usize = 32;
+
+#[cfg(feature = "cl_predict_hw")]
+pub(crate) type BrushLookup =
+    extern "C" fn(c_int, &mut [f32; 3], &mut [f32; 3], &mut f32) -> *const core::ffi::c_void;
 
 // Packet entities are in slot order. Skip the world and player slots,
 // leaving space for every player even if all other slots are brushes.
 #[cfg(feature = "cl_predict_hw")]
-#[no_mangle]
-pub extern "C" fn HWCL_PredBrushes(
-    out: &mut [crate::cl_predict_hw::Solid; ENTITIES],
-    entities: &[Entity; ENTITIES],
-    lookup: extern "C" fn(c_int, &mut [f32; 3], &mut [f32; 3], &mut f32) -> *const core::ffi::c_void,
-) -> c_int {
+pub(crate) fn prediction_candidates<'a>(
+    out: &'a mut [crate::cl_predict_hw::Solid; ENTITIES],
+    entities: &[Entity; ENTITIES], lookup: BrushLookup,
+    players: &[Entity; PLAYERS], local: c_int,
+    player_mins: &[f32; 3], player_maxs: &[f32; 3], crouch: &[f32; 3],
+) -> &'a [crate::cl_predict_hw::Solid] {
     let mut count = 0;
     let (mut mins, mut maxs, mut radius) = ([0.; 3], [0.; 3], 0.);
     for (slot, entity) in entities.iter().enumerate().skip(PLAYERS + 1) {
@@ -55,27 +59,15 @@ pub extern "C" fn HWCL_PredBrushes(
             count += 1;
         }
     }
-    count as c_int
-}
-
-// Append in slot order after the brushes: the collision selector retains
-// input order for ties. Each player contributes at most one box.
-#[cfg(feature = "cl_predict_hw")]
-#[no_mangle]
-pub extern "C" fn HWCL_PredPlayers(
-    out: &mut [crate::cl_predict_hw::Solid; PLAYERS],
-    players: &[Entity; PLAYERS], local: c_int,
-    mins: &[f32; 3], maxs: &[f32; 3], crouch: &[f32; 3],
-) -> c_int {
-    let mut count = 0;
+    // Stable selection gives brushes priority over players at equal distance.
     for (slot, player) in players.iter().enumerate() {
         if player.active != 0 && out[count].set_player(
-            slot as c_int, local, player.playerflags, &player.origin, mins, maxs, crouch,
+            slot as c_int, local, player.playerflags, &player.origin, player_mins, player_maxs, crouch,
         ) {
             count += 1;
         }
     }
-    count as c_int
+    &out[..count]
 }
 
 // Use the raw server view for tracing, prediction and playerinfo. Only

@@ -194,13 +194,11 @@ typedef struct
 #include "cl_hw_predict.inc"
 
 typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
-extern int HWCL_PredBrushes (hwcl_pred_solid_t out[HWCL_MAX_ENTITIES],
-		const hwcl_entity_state_t entities[HWCL_MAX_ENTITIES], hwcl_brush_lookup_t lookup);
-extern int HWCL_PredPlayers (hwcl_pred_solid_t out[HWCL_MAX_CLIENTS],
+extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[HWCL_MAX_ENTITIES],
+		const hwcl_entity_state_t entities[HWCL_MAX_ENTITIES], hwcl_brush_lookup_t lookup,
 		const hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
-		const vec3_t mins, const vec3_t maxs, const vec3_t crouch);
-extern int HWCL_PredBuildPhysents (const hwcl_pred_solid_t candidates[HWCL_MAX_ENTITIES],
-		int count, const vec3_t center, float reach, physent_t out[MAX_PHYSENTS - 1]);
+		const vec3_t mins, const vec3_t maxs, const vec3_t crouch,
+		const vec3_t center, float reach, physent_t out[MAX_PHYSENTS - 1]);
 
 static hwcl_predict_t hwcl_pred;
 /* 0 is the old single-step prediction, kept for A/B and as the fallback. */
@@ -1507,14 +1505,11 @@ static const void *HWCL_InlineBrush (int index, vec3_t mins, vec3_t maxs, float 
  * CL_SetSolidEntities) and the other living players as boxes. */
 static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 {
-	static hwcl_pred_solid_t cand[HWCL_MAX_ENTITIES];
-	int n = HWCL_PredBrushes (cand, hwcl_server_state.entities, HWCL_InlineBrush);
-
-	/* Brush slots start above the player range, leaving room for all 32. */
-	n += HWCL_PredPlayers (&cand[n], hwcl_server_state.players, hwcl_playernum,
-			player_mins, player_maxs, player_maxs_crouch);
-
-	hwcl_pred_collider_count = HWCL_PredBuildPhysents (cand, n, center, reach, hwcl_pred_colliders);
+	static hwcl_pred_solid_t scratch[HWCL_MAX_ENTITIES];
+	hwcl_pred_collider_count = HWCL_PredBuildPhysents (scratch,
+			hwcl_server_state.entities, HWCL_InlineBrush, hwcl_server_state.players,
+			hwcl_playernum, player_mins, player_maxs, player_maxs_crouch,
+			center, reach, hwcl_pred_colliders);
 }
 
 static void HWCL_PredStepPmove (hwcl_pred_state_t *state,

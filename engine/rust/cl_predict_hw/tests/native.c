@@ -164,33 +164,42 @@ static void prediction_target (void)
 
 static void player_solids (void)
 {
-	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
-	hwcl_pred_solid_t out[HWCL_MAX_CLIENTS + 1] = {0};
-	out[0].info = 100; /* existing brush */
+	hwcl_entity_state_t *players = hwcl_server_state.players;
+	physent_t *out = hwcl_pred_colliders;
+	const vec3_t center = {0};
+	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
+	hwcl_playernum = -1;
+	cl.model_precache[1] = &door;
+	hwcl_server_state.entities[100].active = true;
+	hwcl_server_state.entities[100].modelindex = 1;
 	for (int i = 0; i < HWCL_MAX_CLIENTS; i++) {
 		players[i].active = true;
 		players[i].origin[2] = i;
 	}
-	CHECK (HWCL_PredPlayers (out + 1, players, -1, player_mins, player_maxs,
-			player_maxs_crouch) == HWCL_MAX_CLIENTS);
+	HWCL_PredBuildSolids (center, 256);
+	CHECK (hwcl_pred_collider_count == HWCL_MAX_CLIENTS + 1);
 	CHECK (out[0].info == 100 && out[32].info == 32);
 	players[0].active = false;
 	players[2].playerflags = 1 << 9;
 	players[3].playerflags = 1 << 10;
-	CHECK (HWCL_PredPlayers (out + 1, players, 1, player_mins, player_maxs,
-			player_maxs_crouch) == HWCL_MAX_CLIENTS - 3);
-	CHECK (out[1].info == 4 && out[1].absmax[2] == 3 + player_maxs_crouch[2]);
-	CHECK (out[2].info == 5 && out[2].absmax[2] == 4 + player_maxs[2]);
+	hwcl_playernum = 1;
+	HWCL_PredBuildSolids (center, 256);
+	CHECK (hwcl_pred_collider_count == HWCL_MAX_CLIENTS - 2);
+	CHECK (out[0].info == 100 && out[1].info == 4 && out[1].origin[2] == 3);
+	CHECK (!out[1].model && out[1].maxs[2] == player_maxs_crouch[2]);
+	CHECK (out[2].info == 5 && out[2].origin[2] == 4 && out[2].maxs[2] == player_maxs[2]);
 	CHECK (out[29].info == 32 && out[30].info == 30);
 }
 
 static void prediction_brushes (void)
 {
-	static hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
-	static hwcl_pred_solid_t out[HWCL_MAX_ENTITIES];
+	hwcl_entity_state_t *entities = hwcl_server_state.entities;
+	physent_t *out = hwcl_pred_colliders;
+	const vec3_t center = {0};
 	static qmodel_t brush, prop;
 	const int first = HWCL_MAX_CLIENTS + 1, last = HWCL_MAX_ENTITIES - 1;
 	const int models[] = {1, -1, 0, MAX_MODELS, 2, 3, 4};
+	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 
 	brush.type = mod_brush;
 	brush.name[0] = '*';
@@ -213,40 +222,53 @@ static void prediction_brushes (void)
 	entities[last].active = true;
 	entities[last].origin[0] = 10;
 	entities[last].angles[1] = 45;
-	CHECK (HWCL_PredBrushes (out, entities, HWCL_InlineBrush) == 2);
-	CHECK (out[0].info == first && out[0].model == &brush && out[0].absmin[0] == -4);
-	CHECK (out[1].info == last && out[1].absmin[0] == -30 && out[1].absmax[0] == 50);
+	HWCL_PredBuildSolids (center, 256);
+	CHECK (hwcl_pred_collider_count == 2);
+	CHECK (out[0].info == first && out[0].model == &brush);
+	CHECK (out[1].info == last && out[1].angles[1] == 45);
+	/* Rotated bounds reach x=50; the unrotated brush stops at x=0. */
+	const vec3_t edge = {50, 0, 0};
+	HWCL_PredBuildSolids (edge, 0);
+	CHECK (hwcl_pred_collider_count == 1 && out[0].info == last);
+	entities[last].angles[1] = 0;
+	HWCL_PredBuildSolids (edge, 0);
+	CHECK (hwcl_pred_collider_count == 0);
 }
 
 static void prediction_physents (void)
 {
-	static hwcl_pred_solid_t candidates[HWCL_MAX_ENTITIES];
-	static physent_t out[MAX_PHYSENTS - 1];
+	hwcl_entity_state_t *entities = hwcl_server_state.entities;
+	physent_t *out = hwcl_pred_colliders;
 	playermove_t move = {0};
 	hwcl_pred_state_t state = {0};
 	hwcl_pred_flags_t flags = {0};
 	hwcl_usercmd_t cmd = {0};
 	const vec3_t center = {0};
 	out[0].info = -1;
-	CHECK (!HWCL_PredBuildPhysents (candidates, 0, center, 256, out));
+	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
+	HWCL_PredBuildSolids (center, 256);
+	CHECK (hwcl_pred_collider_count == 0);
 	CHECK (out[0].info == -1);
 	HWCL_PredPrepareMove (&move, &state, &flags, &cmd, 0, &world, out, 0);
 	CHECK (move.numphysent == 1 && move.physents[0].model == &world);
 	/* Equal distances fill the remaining slots in input order. */
-	for (int i = 0; i < HWCL_MAX_ENTITIES; i++)
-		candidates[i].info = i + 1;
-	candidates[0].model = &door;
-	candidates[0].angles[1] = 45;
-	candidates[1].mins[2] = -24;
-	candidates[1].maxs[2] = 16;
-	CHECK (HWCL_PredBuildPhysents (candidates, HWCL_MAX_ENTITIES, center, 256, out)
-			== MAX_PHYSENTS - 1);
+	cl.model_precache[1] = &door;
+	hwcl_playernum = -1;
+	for (int i = 0; i < HWCL_MAX_CLIENTS; i++)
+		hwcl_server_state.players[i].active = true;
+	for (int i = HWCL_MAX_CLIENTS + 1; i < HWCL_MAX_ENTITIES; i++) {
+		entities[i].active = true;
+		entities[i].modelindex = 1;
+	}
+	entities[HWCL_MAX_CLIENTS + 1].angles[1] = 45;
+	HWCL_PredBuildSolids (center, 256);
+	CHECK (hwcl_pred_collider_count == MAX_PHYSENTS - 1);
 	HWCL_PredPrepareMove (&move, &state, &flags, &cmd, 0, &world, out, MAX_PHYSENTS - 1);
 	CHECK (move.numphysent == MAX_PHYSENTS && move.physents[0].model == &world);
 	CHECK (move.physents[1].model == &door && move.physents[1].angles[1] == 45);
-	CHECK (!move.physents[2].model && move.physents[2].mins[2] == -24 && move.physents[2].maxs[2] == 16);
+	CHECK (move.physents[2].model == &door && !move.physents[2].angles[1]);
 	for (int i = 1; i < MAX_PHYSENTS; i++)
-		CHECK (move.physents[i].info == i);
+		CHECK (move.physents[i].info == HWCL_MAX_CLIENTS + i);
 	memset (&move, 0, sizeof(move));
 	HWCL_PredPrepareMove (&move, &state, &flags, &cmd, 0, &world, NULL, MAX_PHYSENTS - 1);
 	CHECK (move.numphysent == 1 && move.physents[0].model == &world && !move.physents[1].model);

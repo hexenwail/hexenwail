@@ -669,13 +669,20 @@ mod ffi {
     #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
     pub(crate) extern "C" fn HWCL_PredBuildPhysents(
-        candidates: &[Solid; crate::cl_entities_hw::ENTITIES], n: c_int,
+        scratch: &mut [Solid; crate::cl_entities_hw::ENTITIES],
+        entities: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
+        lookup: crate::cl_entities_hw::BrushLookup,
+        players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS], local: c_int,
+        mins: &Vec3, maxs: &Vec3, crouch: &Vec3,
         center: &Vec3, reach: f32,
         out: &mut [crate::physent::Physent; crate::physent::MAX_PHYSENTS - 1],
     ) -> c_int {
+        let candidates = crate::cl_entities_hw::prediction_candidates(
+            scratch, entities, lookup, players, local, mins, maxs, crouch,
+        );
         // Reserve space for the map in PlayerMove, not in the replay cache.
         let mut picks = [MaybeUninit::uninit(); crate::physent::MAX_PHYSENTS - 1];
-        let count = select(&candidates[..n as usize], *center, reach, &mut picks);
+        let count = select(candidates, *center, reach, &mut picks);
         for (dst, pick) in out.iter_mut().zip(&picks[..count]) {
             // SAFETY: select initializes precisely the returned prefix.
             let src = &candidates[unsafe { pick.assume_init() } as usize];

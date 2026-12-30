@@ -160,8 +160,8 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_BuildMove HWCL_PredPrepareMove HWCL_PredFinishMove \
                        HWCL_PredFlags HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredCommit HWCL_PredBegin HWCL_PredResume HWCL_PredDrawStep \
-                       HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrushes \
-                       HWCL_PredPlayers HWCL_PredBuildPhysents HWCL_PredSelectSolids h2_mod_find h2_mod_clear \
+                       HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBuildPhysents \
+                       HWCL_PredSelectSolids h2_mod_find h2_mod_clear \
                        CL_VisEdictsForRender CL_AllocDlight CL_DecayLights CL_SetLightstyle CL_PlayMapMusic \
                        CL_BuildMove CL_LatchFixAngle CL_RestoreFixAngle \
                        cl cl_efrags cl_entities cl_static_entities cl_lightstyle cl_dlights cl_numvisedicts cl_visedicts \
