@@ -61,7 +61,7 @@ wrong-gamecode Quake finale@FS_QuakeMode() != QUAKEMAPS@FS_QuakeMode() == -QUAKE
 old inventory tail@cl_protocol >= UH2 && !old@cl_protocol >= UH2
 page count high bit@count & 127@count & 255
 page capacity@next < F.pages.add(8) { (*page).next@next < F.pages.add(7) { (*page).next
-inventory callback order@self.x = i - 9;@self.x = 25 - i;
+inventory callback order@return Some((i - 9, value));@return Some((25 - i, value));
 model glow@H2_ParseGlow(i, flags,@H2_ParseGlow(i, flags ^ 1,
 keepalive interval@time - LAST_NOP < 5.0@time - LAST_NOP < 50.0
 packed sound channel@self.y = word & 7;@self.y = word & 3;

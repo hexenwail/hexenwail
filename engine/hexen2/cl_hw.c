@@ -20,6 +20,7 @@ extern void CL_ReadRainEffect (vec3_t origin, vec3_t size, int *x_dir, int *y_di
 		int *color, int *count, int js19);
 extern int CL_ReadStaticSound (vec3_t origin, int *volume, int *attenuation, int byte_index);
 extern int CL_ReadPlaqueIndex (void);
+extern void CL_ReadInventoryMasks (int *sc1, int *sc2);
 extern void CL_ReadAttributes (int sc1);
 extern void HWCL_ReadManaAndArtifacts (int sc1);
 extern void CL_ReadArmorAndRings (int sc2);
@@ -29,6 +30,15 @@ extern void CL_ReadParticleEffect2 (vec3_t origin, vec3_t dmin, vec3_t dmax,
 		int *color, int *count, int *effect);
 extern void CL_ReadParticleEffect3 (vec3_t origin, vec3_t box, int *color, int *count, int *effect);
 extern void CL_ReadParticleEffect4 (vec3_t origin, float *radius, int *color, int *count, int *effect);
+
+extern int CL_TryBeginSounds (int clear_slots);
+extern int CL_TryLoadSound (const char *name, int index, int total);
+extern int CL_TryEndSounds (void);
+extern int CL_TryLoadWorld (const char *map, const char *name, qmodel_t **out);
+extern int CL_TryModelStatus (int index, int total);
+extern int Host_TryLoadModel (const char *name, qmodel_t **model);
+extern void CL_InstallWorld (void);
+extern int CL_TryBuildWorld (void);
 
 _Static_assert(MAX_QPATH == 64 && sizeof(hwcl_serverdata_t) == 1096,
 		"cl_hw_serverdata.rs wire scratch layout");
@@ -345,49 +355,8 @@ static void HWCL_StringCmd (const char *command)
 	MSG_WriteString (&hwcl_netchan.message, command);
 }
 
-/* The encoders live in cl_predict_hw.rs so the ring can store exactly what
- * the server decodes. */
-static void HWCL_WriteAngle16 (sizebuf_t *buf, float angle)
-{
-	MSG_WriteShort (buf, HWCL_PredAngle16 (angle));
-}
-
-static int HWCL_QuantizeMove (int move)
-{
-	return HWCL_PredMoveByte (move);
-}
-
-/* The third command in a clc_move is the "long" form: SV_ReadClientMessage
- * reads it with MSG_ReadUsercmd(..., true), which consumes a light_level byte
- * straight after the bits byte.  Omitting it shifts every following field and
- * desynchronises the server's read of the whole packet. */
-static void HWCL_WriteUsercmd (sizebuf_t *buf, const hwcl_usercmd_t *cmd,
-		qboolean long_msg)
-{
-	int bits = 0;
-
-	if (cmd->angles[0]) bits |= (1 << 0);
-	if (cmd->angles[2]) bits |= (1 << 1);
-	if (cmd->forwardmove) bits |= (1 << 2);
-	if (cmd->sidemove) bits |= (1 << 3);
-	if (cmd->upmove) bits |= (1 << 4);
-	if (cmd->buttons) bits |= (1 << 5);
-	if (cmd->impulse) bits |= (1 << 6);
-	if (cmd->msec) bits |= (1 << 7);
-
-	MSG_WriteByte (buf, bits);
-	if (long_msg)
-		MSG_WriteByte (buf, cmd->lightlevel);
-	if (bits & (1 << 0)) HWCL_WriteAngle16 (buf, cmd->angles[0]);
-	HWCL_WriteAngle16 (buf, cmd->angles[1]);
-	if (bits & (1 << 1)) HWCL_WriteAngle16 (buf, cmd->angles[2]);
-	if (bits & (1 << 2)) MSG_WriteChar (buf, HWCL_QuantizeMove (cmd->forwardmove));
-	if (bits & (1 << 3)) MSG_WriteChar (buf, HWCL_QuantizeMove (cmd->sidemove));
-	if (bits & (1 << 4)) MSG_WriteChar (buf, HWCL_QuantizeMove (cmd->upmove));
-	if (bits & (1 << 5)) MSG_WriteByte (buf, cmd->buttons);
-	if (bits & (1 << 6)) MSG_WriteByte (buf, cmd->impulse);
-	if (bits & (1 << 7)) MSG_WriteByte (buf, cmd->msec);
-}
+extern void HWCL_WriteUsercmd (sizebuf_t *buf, const hwcl_usercmd_t *cmd,
+		qboolean long_msg);
 
 /* HexenWorld's strings.txt for indexed prints (obituaries, pickups, "joined
  * the game") and plaques.  Host_LoadHWStrings picks the table, never data1's
@@ -416,13 +385,13 @@ static qboolean HWCL_LoadModels (void)
 		if (i == 1)
 		{
 			COM_FileBase (hwcl_model_names[1], mapname, sizeof(mapname));
-			SCR_SetLoadingStatus ("Loading map %s", mapname);
+			Host_Propagate (CL_TryLoadWorld (mapname, hwcl_model_names[i], &model));
 		}
 		else
-			SCR_SetLoadingStatus ("Precaching models %d/%d", i,
-					hwcl_model_count - 1);
-		SCR_LoadingTick ();
-		model = Mod_ForName (hwcl_model_names[i], false);
+		{
+			Host_Propagate (CL_TryModelStatus (i, hwcl_model_count - 1));
+			Host_Propagate (Host_TryLoadModel (hwcl_model_names[i], &model));
+		}
 		/* Index 1 is the world: the caller reports that one and disconnects,
 		 * because by here a download has already been attempted for it.
 		 * Stop at once: the "*N" brush models right after it are submodels
@@ -457,11 +426,9 @@ static qboolean HWCL_LoadModels (void)
 	if (!cl.model_precache[1])
 		return false;
 
-	cl.worldmodel = cl_entities[0].model = cl.model_precache[1];
+	CL_InstallWorld ();
 	COM_FileBase (hwcl_model_names[1], cl.mapname, sizeof(cl.mapname));
-	SCR_SetLoadingStatus ("Building world");
-	SCR_LoadingTick ();
-	R_NewMap ();
+	Host_Propagate (CL_TryBuildWorld ());
 	HWCL_LoadStrings ();
 	return true;
 }
@@ -470,20 +437,14 @@ static void HWCL_LoadSounds (void)
 {
 	int i;
 
-	S_ClearPrecache ();
-	memset (cl.sound_precache, 0, sizeof(cl.sound_precache));
-	S_BeginPrecaching ();
+	Host_Propagate (CL_TryBeginSounds (true));
 	for (i = 1; i < hwcl_sound_count; i++)
 	{
 		if (!hwcl_sound_names[i][0])
 			continue;
-		SCR_SetLoadingStatus ("Precaching sounds %d/%d", i,
-				hwcl_sound_count - 1);
-		SCR_LoadingTick ();
-		cl.sound_precache[i] = S_PrecacheSound (hwcl_sound_names[i]);
+		Host_Propagate (CL_TryLoadSound (hwcl_sound_names[i], i, hwcl_sound_count - 1));
 	}
-	S_EndPrecaching ();
-	CL_PrecacheTEntSounds ();
+	Host_Propagate (CL_TryEndSounds ());
 	HWCL_PrecacheTEntSounds ();
 }
 
@@ -1231,9 +1192,7 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 
 	if (modelindex > 0 && modelindex < MAX_MODELS)
 		model = cl.model_precache[modelindex];
-	if (cl.viewent.model != model)
-		cl.viewent.lerpflags |= LERP_RESETANIM;
-	cl.viewent.model = model;
+	R_SetViewModel (&cl.viewent, model);
 	/* HexenWorld mods can change the weapon model and weaponframe on separate
 	 * reliable/unreliable paths.  Siege in particular can momentarily pair
 	 * models/crossbow.mdl with paladin weapon frames in the 40s/50s; clamp here
@@ -1438,19 +1397,9 @@ float HWCL_LerpPoint (void)
 
 static void HWCL_ParseInventoryUpdate (void)
 {
-	unsigned int sc1 = 0;
-	unsigned int sc2 = 0;
-	int groups;
+	int sc1, sc2;
 
-	groups = MSG_ReadByte ();
-	if (groups & 1) sc1 |= (unsigned int)MSG_ReadByte ();
-	if (groups & 2) sc1 |= (unsigned int)MSG_ReadByte () << 8;
-	if (groups & 4) sc1 |= (unsigned int)MSG_ReadByte () << 16;
-	if (groups & 8) sc1 |= (unsigned int)MSG_ReadByte () << 24;
-	if (groups & 16) sc2 |= (unsigned int)MSG_ReadByte ();
-	if (groups & 32) sc2 |= (unsigned int)MSG_ReadByte () << 8;
-	if (groups & 64) sc2 |= (unsigned int)MSG_ReadByte () << 16;
-	if (groups & 128) sc2 |= (unsigned int)MSG_ReadByte () << 24;
+	CL_ReadInventoryMasks (&sc1, &sc2);
 
 	/* These fields drive both the HUD and view code. Discarding health leaves
 	 * the live player at zero HP and the view code tilts the camera 80 degrees. */

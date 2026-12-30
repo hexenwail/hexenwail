@@ -1,13 +1,44 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
  * The production client and engine archive, without the frozen predictor. */
+#include <limits.h>
 #include "cl_hw.c"
 #include "session.h"
 
 /* msg_io's default buffer is H2's, not the integrated transport alias. */
 #undef net_message
 sizebuf_t net_message;
+extern void MSG_WriteUsercmd (sizebuf_t *, const hw_usercmd_t *, qboolean);
 extern void MSG_ReadUsercmd (hw_usercmd_t *, qboolean);
+
+/* Decoding alone can't distinguish absent fields from present zero bytes. */
+static void wire_boundaries (void)
+{
+	const float half = 180.0f / 65536;
+	const hwcl_usercmd_t empty = {.angles = {-0.0f, 0, -0.0f}, .lightlevel = 99};
+	const hwcl_usercmd_t tiny = {{half / 2, 360, -half / 2},
+		1, -2, 3, 256, -256, 512, 99};
+	const hwcl_usercmd_t full = {{half, 180, -half},
+		INT_MIN, INT_MAX, -7, 0x181, 0x142, 0x10d, 0xa7};
+	const byte expected[] = {
+		0, 0, 0,
+		0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		0xff, 0xa7, 1, 0, 0, 0x80, 0xff, 0xff, 0x80, 0x7f, 0xff, 0x81, 0x42, 13
+	};
+	byte bytes[sizeof(expected)];
+	sizebuf_t buf = {.data = bytes, .maxsize = sizeof(bytes)};
+	HWCL_WriteUsercmd (&buf, &empty, false);
+	HWCL_WriteUsercmd (&buf, &tiny, false);
+	HWCL_WriteUsercmd (&buf, &full, true);
+	CHECK (buf.cursize == sizeof(expected) && !memcmp (bytes, expected, sizeof(expected)));
+
+	/* The server echoes signed shorts without the client's movement clamp. */
+	const hw_usercmd_t echo = {.forwardmove = 512, .sidemove = -516, .upmove = -3};
+	const byte echoed[] = {0x1c, 0, 0, 0x80, 0x7f, 0};
+	buf.cursize = 0;
+	MSG_WriteUsercmd (&buf, &echo, false);
+	CHECK (buf.cursize == sizeof(echoed) && !memcmp (bytes, echoed, sizeof(echoed)));
+}
 
 static void roundtrip (void)
 {
@@ -30,13 +61,14 @@ static void roundtrip (void)
 			CHECK (decoded.forwardmove == rs.forwardmove && decoded.sidemove == rs.sidemove);
 			CHECK (decoded.upmove == rs.upmove && decoded.buttons == rs.buttons);
 			CHECK (decoded.impulse == rs.impulse && decoded.msec == rs.msec);
-			CHECK (!full || decoded.light_level == rs.lightlevel);
+			CHECK (decoded.light_level == (full ? rs.lightlevel : 0));
 		}
 	}
 }
 
 int main (void)
 {
+	wire_boundaries ();
 	roundtrip ();
 	exercise ("Rust");
 	return 0;

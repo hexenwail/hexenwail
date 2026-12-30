@@ -1045,6 +1045,13 @@ unsafe fn mask(test: i32) -> i32 {
     bits
 }
 
+#[export_name = "CL_ReadInventoryMasks"]
+unsafe extern "C" fn inventory_masks(sc1: *mut i32, sc2: *mut i32) {
+    let groups = byte();
+    sc1.write(mask(groups));
+    sc2.write(mask(groups >> 4));
+}
+
 impl Packet {
     unsafe fn inventory(&mut self) -> Action {
         // The two runs of QC fields use the wire bit order, not entvars_t
@@ -1387,8 +1394,7 @@ impl Packet {
             EndSounds => {
                 total_loading_size = 0;
                 loading_stage = 0;
-                *F.world = *F.models.add(1);
-                field!(entity(0), model, Model) = *F.world;
+                install_world();
                 BuildWorld
             }
             _ => FinishInfo,
@@ -1522,9 +1528,7 @@ impl Packet {
                 return self.remove();
             }
             UPDATE_INV => {
-                let test = byte();
-                self.sc1 = mask(test);
-                self.sc2 = mask(test >> 4);
+                inventory_masks(&mut self.sc1, &mut self.sc2);
                 self.bit = 0;
                 return self.inventory();
             }
@@ -1633,6 +1637,90 @@ unsafe fn packet_error(p: &Packet) -> i32 {
     }
 }
 
+extern "C" {
+    fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
+    fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
+    fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
+    fn Host_TryLoadingStatus(text: *const c_char) -> i32;
+    fn SCR_LoadingTick();
+    fn R_NewMap();
+    fn CL_PrecacheTEntSounds();
+    #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_ClearPrecache")]
+    fn S_ClearPrecache();
+    #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_BeginPrecaching")]
+    fn S_BeginPrecaching();
+    #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_EndPrecaching")]
+    fn S_EndPrecaching();
+}
+
+// Stop at the first cancelled callback. HW propagates the status in C;
+// H2 returns it through the packet loop without advancing the next action.
+macro_rules! checked {
+    ($call:expr) => {{
+        let status = $call;
+        if status != 0 { return status; }
+    }};
+}
+macro_rules! invoke {
+    ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
+}
+// The longest field is the 127-byte mod name, plus its label.
+macro_rules! report {
+    ($sink:ident, $format:expr, $($arg:expr),+) => {{
+        let mut text = core::mem::MaybeUninit::<[c_char; 160]>::uninit();
+        let out = text.as_mut_ptr().cast();
+        q_snprintf(out, 160, $format.as_ptr(), $($arg),+);
+        checked!($sink(out));
+    }};
+}
+
+#[export_name = "CL_TryBeginSounds"]
+unsafe extern "C" fn begin_sounds(clear_slots: i32) -> i32 {
+    invoke!(S_ClearPrecache);
+    // H2 already cleared these slots before reading the server lists.
+    if clear_slots != 0 { ptr::write_bytes(F.samples, 0, SOUNDS as usize); }
+    Cmd_TryInvoke(S_BeginPrecaching)
+}
+
+#[export_name = "CL_TryLoadSound"]
+unsafe extern "C" fn load_sound(name: *const c_char, index: i32, total: i32) -> i32 {
+    report!(Host_TryLoadingStatus, c"Precaching sounds %d/%d", index, total);
+    invoke!(SCR_LoadingTick);
+    Host_TryPrecacheSound(name, F.samples.add(index as usize))
+}
+
+#[export_name = "CL_TryEndSounds"]
+unsafe extern "C" fn end_sounds() -> i32 {
+    invoke!(S_EndPrecaching);
+    Cmd_TryInvoke(CL_PrecacheTEntSounds)
+}
+
+#[export_name = "CL_TryLoadWorld"]
+unsafe extern "C" fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -> i32 {
+    report!(Host_TryLoadingStatus, c"Loading map %s", map);
+    invoke!(SCR_LoadingTick);
+    Host_TryLoadModel(name, out)
+}
+
+#[export_name = "CL_TryModelStatus"]
+unsafe extern "C" fn model_status(index: i32, total: i32) -> i32 {
+    report!(Host_TryLoadingStatus, c"Precaching models %d/%d", index, total);
+    Cmd_TryInvoke(SCR_LoadingTick)
+}
+
+#[export_name = "CL_InstallWorld"]
+unsafe extern "C" fn install_world() {
+    *F.world = *F.models.add(1);
+    field!(entity(0), model, Model) = *F.world;
+}
+
+#[export_name = "CL_TryBuildWorld"]
+unsafe extern "C" fn build_world() -> i32 {
+    checked!(Host_TryLoadingStatus(c"Building world".as_ptr()));
+    invoke!(SCR_LoadingTick);
+    Cmd_TryInvoke(R_NewMap)
+}
+
 // Loading a model or sound can poll the same network buffer for keepalives.
 // Save only the occupied bytes, and do not retain a borrow over the poll.
 #[no_mangle]
@@ -1672,11 +1760,9 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
         fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
         fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
-        fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
         fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
         fn Host_TryAddEfrags(entity: *mut u8) -> i32;
-        fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
         fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
         fn SCR_CenterPrint(text: *const c_char);
         fn Cbuf_AddText(text: *const c_char);
@@ -1689,10 +1775,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn CL_Muzzle_NewEntity(index: i32);
         fn CL_Muzzle_Removed(index: i32);
         fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
-        fn Host_TryLoadingStatus(text: *const c_char) -> i32;
         fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
-        fn SCR_LoadingTick();
-        fn R_NewMap();
         fn Host_LoadStrings();
         fn CL_LoadPuzzleStrings();
         fn CL_LoadInfoStrings();
@@ -1701,7 +1784,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Hunk_Check();
         static mut menu_disabled_mouse: i32;
         fn IN_ActivateMouse();
-        fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
         fn CL_SignonReply();
         fn CL_LatchFixAngle();
         fn Sbar_Changed();
@@ -1718,39 +1800,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn CL_NextDemo();
         fn SCR_BeginLoadingPlaque();
         fn CL_ClearState();
-        fn CL_PrecacheTEntSounds();
-        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_ClearPrecache")]
-        fn S_ClearPrecache();
-        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_BeginPrecaching")]
-        fn S_BeginPrecaching();
-        #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_EndPrecaching")]
-        fn S_EndPrecaching();
-    }
-    // The host catches non-local exits below Rust. Never run a later step
-    // (especially CL_ClearState or CL_NextDemo) after a cancelled callback.
-    macro_rules! checked {
-        ($call:expr) => {{
-            let status = $call;
-            if status != 0 { return status; }
-        }};
-    }
-    macro_rules! invoke {
-        ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
-    }
-    // The longest field is the 127-byte mod name, plus its label.
-    macro_rules! report {
-        ($sink:ident, $format:expr, $($arg:expr),+) => {{
-            let mut text = core::mem::MaybeUninit::<[c_char; 160]>::uninit();
-            let out = text.as_mut_ptr().cast();
-            q_snprintf(out, 160, $format.as_ptr(), $($arg),+);
-            checked!($sink(out));
-        }};
-    }
-    macro_rules! loading {
-        ($format:expr, $($arg:expr),+) => {{
-            report!(Host_TryLoadingStatus, $format, $($arg),+);
-            invoke!(SCR_LoadingTick);
-        }};
     }
     static mut SAVED_DATA: [u8; 32768] = [0; 32768];
     let mut saved = core::mem::MaybeUninit::<SizeBufC>::uninit();
@@ -1804,11 +1853,9 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 else { *F.items = allocation.cast(); }
             }
             FileBase => COM_FileBase(packet.s, F.map_name, 40),
-            ModelStatus => loading!(c"Precaching models %d/%d", packet.index, packet.models - 1),
+            ModelStatus => checked!(model_status(packet.index, packet.models - 1)),
             BuildWorld => {
-                checked!(Host_TryLoadingStatus(c"Building world".as_ptr()));
-                invoke!(SCR_LoadingTick);
-                invoke!(R_NewMap);
+                checked!(build_world());
                 if *F.active == 0 { invoke!(Host_LoadStrings); }
                 invoke!(CL_LoadPuzzleStrings);
                 if Game_HasPortals() != 0 { invoke!(CL_LoadInfoStrings); }
@@ -1816,10 +1863,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 menu_disabled_mouse = 0;
                 invoke!(IN_ActivateMouse);
             }
-            LoadSound => {
-                loading!(c"Precaching sounds %d/%d", packet.index, packet.sounds - 1);
-                checked!(Host_TryPrecacheSound(packet.s, F.samples.add(packet.index as usize)));
-            }
+            LoadSound => checked!(load_sound(packet.s, packet.index, packet.sounds - 1)),
             Center => checked!(Host_TryText(SCR_CenterPrint, packet.s)),
             Stuff => checked!(Host_TryText(Cbuf_AddText, packet.s)),
             Finale => checked!(Host_TryText(SbarQ_Finale, packet.s)),
@@ -1831,10 +1875,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             NewEntity => checked!(Host_TryIndex(CL_Muzzle_NewEntity, packet.num)),
             Removed => checked!(Host_TryIndex(CL_Muzzle_Removed, packet.num)),
             Static => checked!(Host_TryAddEfrags(F.statics.add(packet.x as usize * F.stride))),
-            LoadWorld => {
-                loading!(c"Loading map %s", F.map_name);
-                checked!(Host_TryLoadModel(packet.s, F.models.add(1)));
-            }
+            LoadWorld => checked!(load_world(F.map_name, packet.s, F.models.add(1))),
             LoadModel => checked!(Host_TryLoadModel(packet.s, F.models.add(packet.index as usize))),
             FindModel => checked!(Host_TryFindModel(packet.s, F.models.add(packet.index as usize))),
             Signon => invoke!(CL_SignonReply),
@@ -1857,14 +1898,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 invoke!(CL_StopPlayback);
                 invoke!(CL_NextDemo);
             }
-            BeginSounds => {
-                invoke!(S_ClearPrecache);
-                invoke!(S_BeginPrecaching);
-            }
-            EndSounds => {
-                invoke!(S_EndPrecaching);
-                invoke!(CL_PrecacheTEntSounds);
-            }
+            BeginSounds => checked!(begin_sounds(0)),
+            EndSounds => checked!(end_sounds()),
             SaveMessage => {
                 saved.write((&raw const net_message).read());
                 ptr::copy_nonoverlapping(net_message.data, (&raw mut SAVED_DATA).cast(), net_message.cursize as usize);

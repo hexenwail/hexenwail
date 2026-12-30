@@ -103,8 +103,6 @@ typedef struct
 } hwcl_pred_replay_t;
 
 extern int HWCL_FrameMsec (double seconds);
-extern int HWCL_PredMoveByte (int move);
-extern int HWCL_PredAngle16 (float angle);
 extern void HWCL_PredWireCmd (const hwcl_usercmd_t *in, hwcl_usercmd_t *out);
 extern void HWCL_PredReset (hwcl_predict_t *p);
 extern void HWCL_PredRecord (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd);

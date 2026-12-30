@@ -253,15 +253,8 @@ pub extern "C" fn HWCL_FrameMsec(seconds: f64) -> c_int {
     milliseconds(seconds).clamp(1, 255)
 }
 
-#[no_mangle]
-pub extern "C" fn HWCL_PredMoveByte(value: c_int) -> c_int {
+fn move_byte(value: c_int) -> c_int {
     value.clamp(-512, 508) / 4
-}
-
-#[no_mangle]
-pub extern "C" fn HWCL_PredAngle16(angle: f32) -> c_int {
-    let bias = if angle >= 0.0 { 0.5 } else { -0.5 };
-    crate::msg_io::quantize(angle * (65536.0 / 360.0) + bias) & 65535
 }
 
 impl Command {
@@ -269,10 +262,10 @@ impl Command {
     // its short; moves are signed chars in units of four.
     fn wire(self) -> Self {
         Command {
-            angles: self.angles.map(|a| HWCL_PredAngle16(a) as i16 as f32 * (360.0 / 65536.0)),
-            forward: HWCL_PredMoveByte(self.forward) * 4,
-            side: HWCL_PredMoveByte(self.side) * 4,
-            up: HWCL_PredMoveByte(self.up) * 4,
+            angles: self.angles.map(|a| crate::msg_io::angle16(a) as i16 as f32 * (360.0 / 65536.0)),
+            forward: move_byte(self.forward) * 4,
+            side: move_byte(self.side) * 4,
+            up: move_byte(self.up) * 4,
             buttons: self.buttons & 255,
             impulse: self.impulse & 255,
             msec: self.msec & 255,
@@ -352,6 +345,20 @@ mod ffi {
     #[no_mangle]
     pub extern "C" fn HWCL_PredChoke(p: &mut Predictor) {
         p.choked = 1;
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_WriteUsercmd(
+        buf: *mut crate::sizebuf::SizeBufC, cmd: &Command, long_msg: c_int,
+    ) {
+        crate::msg_io::write_hw_usercmd(
+            buf,
+            &cmd.angles,
+            [cmd.forward, cmd.side, cmd.up],
+            [cmd.buttons, cmd.impulse, cmd.msec],
+            (long_msg != 0).then_some(cmd.light),
+            move_byte,
+        );
     }
 
     #[no_mangle]

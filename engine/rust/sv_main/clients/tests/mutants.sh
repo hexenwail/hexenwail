@@ -18,15 +18,21 @@ run() {
 	bash "$here/target.sh" "$part"
 }
 
-if (($# == 0)); then set -- ents datagram connect; fi
-for part in "$@"; do
-	case $part in
+if (($# == 0)); then set -- ents datagram datagram-mask datagram-page connect; fi
+for mutant in "$@"; do
+	part=${mutant%%-*}
+	file=src/sv_main_$part.rs
+	case $mutant in
 		ents) change='s/1\.\.sv.map.num_edicts/2..sv.map.num_edicts/' ;;
 		datagram) change='s/sv_datagram_dropped = 0/sv_datagram_dropped = 1/' ;;
+		datagram-mask) file=src/sv_artifacts.rs; change='s/presence(sc2) << 4/presence(sc2) << 3/' ;;
+		datagram-page)
+			# $id is a literal Rust macro metavariable, not a shell variable.
+			# shellcheck disable=SC2016
+			change='s/INV_UpdateExItem(ex, \$id, n, 0);/INV_UpdateExItem(ex, $id, n + 1, 0);/' ;;
 		connect) change='s@Raven/H2/1.11@Raven/H2/1.10@' ;;
 		*) exit 2 ;;
 	esac
-	file=src/sv_main_$part.rs
 	run
 	sed "$change" "$rust/$file" >"$work/rust/$file"
 	if cmp -s "$rust/$file" "$work/rust/$file"; then echo "no edit: $file" >&2; exit 2; fi

@@ -676,6 +676,35 @@ static void plaques (void)
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
 }
 
+static void inventory_masks (void)
+{
+	/* Sparse high bytes, including both sign bits. Each selected byte
+	 * must consume exactly one input byte, never the following opcode. */
+	for (unsigned groups = 0; groups < 256; groups++)
+	{
+		byte buf[10] = {(byte) groups};
+		unsigned expected[2] = {0, 0};
+		int sc1, sc2, n = 1;
+		for (unsigned i = 0; i < 8; i++)
+		{
+			if (!(groups & (1u << i))) continue;
+			buf[n++] = (byte) (0x80 + i);
+			expected[i / 4] |= (0x80u + i) << (8 * (i % 4));
+		}
+		buf[n] = svc_nop;
+		packet_begin (buf, n + 1);
+		CL_ReadInventoryMasks (&sc1, &sc2);
+		assert (!msg_badread && msg_readcount == n);
+		assert ((unsigned) sc1 == expected[0] && (unsigned) sc2 == expected[1]);
+		for (int cut = 0; cut < n; cut++)
+		{
+			packet_begin (buf, cut);
+			CL_ReadInventoryMasks (&sc1, &sc2);
+			assert (msg_badread && msg_readcount == cut);
+		}
+	}
+}
+
 static void hw_inventory (void)
 {
 	/* Bit 6 carries no weapon byte. Bracket shared runs with HW-only
@@ -722,6 +751,7 @@ int main (void)
 	world_fx ();
 	particles ();
 	plaques ();
+	inventory_masks ();
 	hw_inventory ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];

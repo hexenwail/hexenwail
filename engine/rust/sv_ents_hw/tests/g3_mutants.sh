@@ -17,8 +17,8 @@
 #     the writes is what the wire sees, and its mutants are listed.
 set -euo pipefail
 
-# kind|name|perl -0 substitution.  kind is KILL (must be a MISMATCH) or
-# CONTROL (must survive).
+# kind|name|perl -0 substitution. INVENTORY targets the shared wire runs.
+# DIFF/PUT use bit|replacement body to override a single visitor arm.
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
 	'CONTROL|a comment changes|s/the C.s `end:., reached with or without a message/the end label, reached either way/'
@@ -29,17 +29,17 @@ mutants=(
 	'KILL|send_all_v read as a byte|s/\.add\(h\.client_send_all_v\)\.cast::<c_int>\(\)/.add(h.client_send_all_v).cast::<u8>()/'
 	'KILL|the diff starts with the health bit|s/        sc1 = 0;\n        sc2 = 0;\n/        sc1 = 1;\n        sc2 = 0;\n/'
 	# the diff
-	'KILL|health compares level|s/diff!\(sc1, f_changed, h\.v_health, sc1_health\)/diff!(sc1, f_changed, h.v_level, sc1_health)/'
-	'KILL|health sets the level bit|s/diff!\(sc1, f_changed, h\.v_health, sc1_health\)/diff!(sc1, f_changed, h.v_health, sc1_level)/'
-	'KILL|dexterity never diffed|s/\n        diff!\(sc1, f_changed, h\.v_dexterity, sc1_dexterity\);\n/\n/'
-	'KILL|bluemana compared as an int|s/diff!\(sc1, f_changed, h\.v_bluemana/diff!(sc1, i_changed, h.v_bluemana/'
-	'KILL|floats compared by their bits|s/\*v\.add\(member\)\.cast::<f32>\(\) != \*old\.add\(member\)\.cast::<f32>\(\)/(*v.add(member).cast::<f32>()).to_bits() != (*old.add(member).cast::<f32>()).to_bits()/'
-	'KILL|cameramode compared as a float|s/diff!\(sc1, i_changed, h\.v_cameramode/diff!(sc1, f_changed, h.v_cameramode/'
-	'KILL|movetype never diffed|s/\n        diff!\(sc1, f_changed, w\.v_movetype, sc1_movetype\);\n/\n/'
-	'KILL|rings_low compares rings_active|s/diff!\(sc2, f_changed, h\.v_rings_low/diff!(sc2, f_changed, h.v_rings_active/'
-	'KILL|puzzle1 compares puzzle2|s/diff!\(sc2, i_changed, h\.v_puzzle_inv1, sc2_puzzle1\)/diff!(sc2, i_changed, h.v_puzzle_inv2, sc2_puzzle1)/'
-	'KILL|max_mana sets an sc1 bit|s/diff!\(sc2, f_changed, h\.v_max_mana, sc2_maxmana\)/diff!(sc1, f_changed, h.v_max_mana, sc2_maxmana)/'
-	'KILL|flags compares max_mana|s/diff!\(sc2, f_changed, w\.v_flags, sc2_flags\)/diff!(sc2, f_changed, h.v_max_mana, sc2_flags)/'
+	'DIFF|health compares level|sc1_health|diff!(sc1, sc1_health, v_level, f32);'
+	'DIFF|health sets the level bit|sc1_health|diff!(sc1, sc1_level, v_health, f32);'
+	'DIFF|dexterity never diffed|sc1_dexterity|'
+	'DIFF|bluemana compared as an int|sc1_bluemana|diff!(sc1, sc1_bluemana, v_bluemana, i32);'
+	'KILL|floats compared by their bits|s/\.add\(offset\)\.cast::<\$ty>\(\)/.add(offset).cast::<u32>()/g'
+	'DIFF|cameramode compared as a float|sc1_cameramode|diff!(sc1, sc1_cameramode, v_cameramode, f32);'
+	'DIFF|movetype never diffed|sc1_movetype|'
+	'DIFF|rings_low compares rings_active|sc2_rings_low|diff!(sc2, sc2_rings_low, v_rings_active, f32);'
+	'DIFF|puzzle1 compares puzzle2|sc2_puzzle1|diff!(sc2, sc2_puzzle1, v_puzzle_inv2, i32);'
+	'DIFF|max_mana sets an sc1 bit|sc2_maxmana|diff!(sc1, sc2_maxmana, v_max_mana, f32);'
+	'DIFF|flags compares max_mana|sc2_flags|diff!(sc2, sc2_flags, v_max_mana, f32);'
 	'KILL|teleport_time at sv.time|s/as f64 > World_SvTime\(\)/as f64 >= World_SvTime()/'
 	'KILL|teleport_time compared in float|s/\*v\.add\(h\.v_teleport_time\)\.cast::<f32>\(\) as f64 > World_SvTime\(\)/*v.add(h.v_teleport_time).cast::<f32>() > World_SvTime() as f32/'
 	'KILL|teleport_time never sets its bit|s/            sc1 \|= h\.sc1_teleport_time;\n//'
@@ -47,29 +47,29 @@ mutants=(
 	'KILL|nothing sent for sc2 alone|s/if sc1 != 0 \|\| sc2 != 0 \{/if sc1 != 0 {/'
 	'KILL|nothing sent for sc1 alone|s/if sc1 != 0 \|\| sc2 != 0 \{/if sc2 != 0 {/'
 	'KILL|svc_update_inv off by one|s/MSG_WriteByte\(msg, h\.msg_update_inv\)/MSG_WriteByte(msg, h.msg_update_inv + 1)/'
-	'KILL|the test byte from three bytes each|s/for k in 0\.\.4 \{\n            if \(sc1 as u32/for k in 0..3 {\n            if (sc1 as u32/'
-	'KILL|sc2 test bits from sc1|s/if \(sc2 as u32 >> \(8 \* k\)\) & 0xff != 0/if (sc1 as u32 >> (8 * k)) \& 0xff != 0/'
-	'KILL|sc2 test bits one low|s/test \|= 16 << k;/test |= 8 << k;/'
-	'KILL|sc1 mask bytes of 7 bits|s/MSG_WriteByte\(msg, \(sc1 >> \(8 \* k\)\) & 0xff\)/MSG_WriteByte(msg, (sc1 >> (8 * k)) \& 0x7f)/'
-	'KILL|sc2 mask bytes before sc1|s/(        for k in 0\.\.4 \{\n            if test & \(1 << k\) != 0 \{\n.*?\n        \}\n)(        for k in 0\.\.4 \{\n            if test & \(16 << k\) != 0 \{\n.*?\n        \}\n)/$2$1/s'
+	'INVENTORY|the test byte from three bytes each|s/\.into_iter\(\)\.enumerate\(\)/.into_iter().take(3).enumerate()/'
+	'INVENTORY|sc2 test bits from sc1|s/presence\(sc2\)/presence(sc1)/'
+	'INVENTORY|sc2 test bits one low|s/presence\(sc2\) << 4/presence(sc2) << 3/'
+	'INVENTORY|mask bytes of 7 bits|s/i32::from\(byte\)/i32::from(byte) \& 0x7f/'
+	'INVENTORY|sc2 mask bytes before sc1|s/(    write_mask_bytes\(msg, sc1\);\n)(    write_mask_bytes\(msg, sc2\);\n)/$2$1/'
 	# the fields
-	'KILL|health as a byte|s/put!\(sc1, sc1_health, MSG_WriteShort/put!(sc1, sc1_health, MSG_WriteByte/'
-	'KILL|level read saturating|s/cvt_c\(fv\(h\.v_level\)\)/fv(h.v_level) as c_int/'
-	'KILL|intelligence before level|s/(        put!\(sc1, sc1_level, .*?\n)(        put!\(sc1, sc1_intelligence, .*?\n)/$2$1/'
-	'KILL|experience as a short|s/put!\(sc1, sc1_experience, MSG_WriteLong/put!(sc1, sc1_experience, MSG_WriteShort/'
-	'KILL|cnt_glyph written from cnt_haste|s/macro_rules! put_count \{/macro_rules! put_count {\n            (sc1_cnt_glyph, cnt_glyph, 9) => { put!(sc1, sc1_cnt_glyph, MSG_WriteByte, cvt_c(fv(h.cnt_haste))); };/'
-	'KILL|cameramode through a float|s/put!\(sc1, sc1_cameramode, MSG_WriteByte, iv\(h\.v_cameramode\)\)/put!(sc1, sc1_cameramode, MSG_WriteByte, cvt_c(fv(h.v_cameramode)))/'
-	'KILL|hasted as a byte|s/put!\(sc1, sc1_hasted, MSG_WriteFloat, fv\(h\.v_hasted\)\)/put!(sc1, sc1_hasted, MSG_WriteByte, cvt_c(fv(h.v_hasted)))/'
-	'KILL|rings_active before inventory|s/(        put!\(sc1, sc1_inventory, .*?\n)(        put!\(sc1, sc1_rings_active, .*?\n)/$2$1/'
-	'KILL|rings_active never written|s/\n        put!\(sc1, sc1_rings_active, [^\n]*\n/\n/'
-	'KILL|amulet tested in sc1|s/put!\(sc2, sc2_amulet,/put!(sc1, sc2_amulet,/'
-	'KILL|puzzle3 written from puzzle4|s/put!\(sc2, sc2_puzzle3, MSG_WriteString, PR_GetString\(iv\(h\.v_puzzle_inv3\)\)\)/put!(sc2, sc2_puzzle3, MSG_WriteString, PR_GetString(iv(h.v_puzzle_inv4)))/'
-	'KILL|max_health as a byte|s/put!\(sc2, sc2_maxhealth, MSG_WriteShort/put!(sc2, sc2_maxhealth, MSG_WriteByte/'
-	'KILL|flags as a long|s/put!\(sc2, sc2_flags, MSG_WriteFloat, fv\(w\.v_flags\)\)/put!(sc2, sc2_flags, MSG_WriteLong, cvt_c(fv(w.v_flags)))/'
+	'PUT|health as a byte|sc1_health|put!(sc1, sc1_health, v_health, f32, byte);'
+	'PUT|level read saturating|sc1_level|if sc1 & h.sc1_level != 0 { MSG_WriteByte(msg, *v.add(h.v_level).cast::<f32>() as c_int); }'
+	'INVENTORY|intelligence before level|s/(        \$visit!\(sc1_level, [^\n]*\n)(        \$visit!\(sc1_intelligence, [^\n]*\n)/$2$1/'
+	'PUT|experience as a short|sc1_experience|put!(sc1, sc1_experience, v_experience, f32, short);'
+	'PUT|cnt_glyph written from cnt_haste|sc1_cnt_glyph|put!(sc1, sc1_cnt_glyph, cnt_haste, f32, byte);'
+	'PUT|cameramode through a float|sc1_cameramode|put!(sc1, sc1_cameramode, v_cameramode, f32, byte);'
+	'PUT|hasted as a byte|sc1_hasted|put!(sc1, sc1_hasted, v_hasted, f32, byte);'
+	'INVENTORY|rings_active before inventory|s/(        \$visit!\(sc1_inventory, [^\n]*\n)(        \$visit!\(sc1_rings_active, [^\n]*\n)/$2$1/'
+	'PUT|rings_active never written|sc1_rings_active|'
+	'PUT|amulet tested in sc1|sc2_amulet|put!(sc1, sc2_amulet, v_armor_amulet, f32, byte);'
+	'PUT|puzzle3 written from puzzle4|sc2_puzzle3|put!(sc2, sc2_puzzle3, v_puzzle_inv4, i32, puzzle);'
+	'PUT|max_health as a byte|sc2_maxhealth|put!(sc2, sc2_maxhealth, v_max_health, f32, byte);'
+	'PUT|flags as a long|sc2_flags|put!(sc2, sc2_flags, v_flags, f32, long);'
 	# the refresh
 	'KILL|old_v never refreshed|s/\n    core::ptr::copy\(v, old, h\.entvars_size\);\n/\n/'
 	'KILL|old_v refreshed short|s/core::ptr::copy\(v, old, h\.entvars_size\)/core::ptr::copy(v, old, h.entvars_size - 4)/'
-	'KILL|old_v refreshed only with a message|s/(        put!\(sc2, sc2_flags, [^\n]*\n    \}\n)\n    \/\/ the C.s `end:., reached with or without a message\n    core::ptr::copy\(v, old, h\.entvars_size\);\n/        core::ptr::copy(v, old, h.entvars_size);\n$1/'
+	'KILL|old_v refreshed only with a message|s/(    core::ptr::copy\(v, old, h\.entvars_size\);)/    if sc1 != 0 || sc2 != 0 {\n    $1\n    }/'
 )
 
 # shellcheck source=engine/rust/sv_ents_hw/tests/mutants.sh

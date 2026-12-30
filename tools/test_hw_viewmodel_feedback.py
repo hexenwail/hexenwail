@@ -117,6 +117,11 @@ int main(void) {
     assert(cl.viewent.effects == 11 && cl.viewent.scale == 12);
     assert(cl.viewent.drawflags == 13 && cl.viewent.abslight == 14);
     assert(cl.viewent.lerpflags & LERP_RESETANIM);
+    cl.viewent.lerpflags = 1;
+    HWCL_ApplyViewModel(&state);
+    assert(cl.viewent.lerpflags == 1);
+    R_SetViewModel(&cl.viewent, NULL);
+    assert(!cl.viewent.model && cl.viewent.lerpflags == (1 | LERP_RESETANIM));
 
     /* Mods can transiently pair a new model with an old weapon frame. */
     weapon.numframes = 4;
@@ -192,6 +197,7 @@ int main(void) {
 '''
     source = (prelude +
               clear_state + "\n" +
+              function("engine/hexen2/render.h", "static inline void R_SetViewModel") + "\n" +
               function("engine/hexen2/cl_hw.c",
                        "static int HWCL_ClampModelFrame") + "\n" +
               function("engine/hexen2/cl_hw.c",
