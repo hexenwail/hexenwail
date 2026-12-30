@@ -1589,26 +1589,21 @@ extern "C" fn missile_flash(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TeleportFlash"]
-extern "C" fn teleport_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, skin: i32, skin_count: i32) {
-    init_flash(ex, pos, now, TELEPORT);
-    ex.flags = TRANSLUCENT | 8; // SCALE_TYPE_XYONLY
-    // Out-of-range wire skins must not reach the renderer's external skin lookup.
-    ex.skin = if (0..skin_count).contains(&skin) { skin } else { 0 };
-    ex.scale = 100;
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryTeleport"]
-extern "C" fn try_teleport(
-    pos: &mut Vec3, now: f64, skin: i32, draw: extern "C" fn() -> i32,
+#[export_name = "HWCL_TryReadTeleport"]
+extern "C" fn try_read_teleport(
+    now: f64, skin_count: i32, point: extern "C" fn(&mut Vec3) -> i32, short: extern "C" fn() -> i32,
+    read_ok: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     play: extern "C" fn(i32, &mut Vec3) -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    flash: extern "C" fn(*mut u8, &Vec3, f64, i32),
     sincos_deg: extern "C" fn(f32, &mut f32, &mut f32),
-    emit: extern "C" fn(*mut u8, &Vec3, &Vec3, f64, f64),
+    emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
-    let status = play(effect_sound(49, 0, draw), pos);
+    let mut pos = [0.0; 3];
+    if point(&mut pos) == 0 { return 0; }
+    let skin = short();
+    // A complete -1 skin falls back to skin zero; a short read emits nothing.
+    if read_ok() == 0 { return 0; }
+    let status = play(effect_sound(49, 0, draw), &mut pos);
     if status != 0 { return status; }
 
     // A missing flash does not suppress the rings. Cancellation stops
@@ -1616,18 +1611,31 @@ extern "C" fn try_teleport(
     let mut model = core::ptr::null_mut();
     let status = resolve(50, &mut model);
     if status != 0 { return status; }
-    if !model.is_null() { flash(model, pos, now, skin); }
+    if !model.is_null() {
+        let mut flash = ExplosionMotion::default();
+        init_flash(&mut flash, &pos, now, TELEPORT);
+        flash.flags = TRANSLUCENT | 8; // SCALE_TYPE_XYONLY
+        // Keep external skin indices out of the renderer.
+        flash.skin = if (0..skin_count).contains(&skin) { skin } else { 0 };
+        flash.scale = 100;
+        emit(model, &flash);
+    }
     let status = resolve(51, &mut model);
     if status != 0 || model.is_null() { return status; }
 
-    let upper = [pos[0], pos[1], pos[2] + 64.0];
+    let mut smoke = ExplosionMotion {
+        origin: pos, start: now, end: now + 0.5, flags: TRANSLUCENT, ..Default::default()
+    };
+    let upper = pos[2] + 64.0;
     // Allocation order matters when the explosion pool recycles a slot.
     for spoke in 0..8 {
         let (mut s, mut c) = (0.0, 0.0);
         sincos_deg((spoke * 45) as f32, &mut s, &mut c);
-        let velocity = [c * 10.0, s * 10.0, 0.0];
-        emit(model, pos, &velocity, now, now + 0.5);
-        emit(model, &upper, &velocity, now, now + 0.5);
+        smoke.velocity = [c * 10.0, s * 10.0, 0.0];
+        smoke.origin[2] = pos[2];
+        emit(model, &smoke);
+        smoke.origin[2] = upper;
+        emit(model, &smoke);
     }
     0
 }
