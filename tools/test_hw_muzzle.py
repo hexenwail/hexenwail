@@ -1721,7 +1721,7 @@ static qmodel_t *ent_models[16];
 """
 ENT_STUBS_2 = r"""
 extern qboolean HWCL_ProjectPacketPose (void *base, vec3_t origins[2], vec3_t angles[2],
-		const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
+		int *frame, int numframes, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 static qmodel_t *HWCL_RenderModel (int index, const void *player)
 {
 	(void) player;
@@ -2947,7 +2947,6 @@ def runtime_source(mz, fx, hw, mzh, proj):
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
     out += ENT_STUBS + (ROOT / "engine/hexen2/cl_hw_entities.h").read_text() + ENT_STUBS_2
-    out += function_body(hw, "HWCL_ClampModelFrame") + "\n"
     out += function_body(hw, "HWCL_TEntLive") + "\n"
     out += "static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org);\n"
     for fn in RUNTIME_FUNCS:

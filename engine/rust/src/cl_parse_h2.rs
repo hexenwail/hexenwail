@@ -1231,12 +1231,19 @@ unsafe fn apply_render_fields(
     field!(e, abslight, i32) = abslight;
 }
 
+// A missing model or unknown frame count gives us no bound yet.
+#[cfg(feature = "cl_entities_hw")]
+fn model_frame(frame: i32, count: i32) -> i32 {
+    if count > 0 && !(0..count).contains(&frame) { 0 } else { frame }
+}
+
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_ApplyWeaponFields"]
 unsafe extern "C" fn apply_weapon_fields(
-    view: *mut u8, player: &crate::cl_entities_hw::Entity, frame: i32, viewflags: i32,
+    view: *mut u8, player: &crate::cl_entities_hw::Entity, numframes: i32, viewflags: i32,
 ) {
     // View-only flags survive player updates but never enter the packet state.
+    let frame = model_frame(player.weaponframe, numframes);
     apply_render_fields(view, frame, player.effects, player.scale,
                         player.drawflags | viewflags, player.abslight);
 }
@@ -2206,6 +2213,7 @@ unsafe extern "C" fn next_entity(
 #[export_name = "HWCL_ProjectPacketPose"]
 extern "C" fn project_packet_pose(
     base: &mut Base, origins: &mut [Vec3; 2], angles: &mut [Vec3; 2],
+    frame: &mut i32, numframes: i32,
     state: &crate::cl_entities_hw::Entity, advance: i32, model_changed: i32,
 ) -> i32 {
     let reset = base.flags & BE_ON == 0 || model_changed != 0;
@@ -2214,6 +2222,7 @@ extern "C" fn project_packet_pose(
     base.values.effects = state.effects as u8;
     base.values.alpha = state.alpha as u8;
     crate::cl_clock::push_pose(origins, angles, state.origin, state.angles, advance != 0, reset);
+    *frame = model_frame(state.frame, numframes);
     reset as i32
 }
 

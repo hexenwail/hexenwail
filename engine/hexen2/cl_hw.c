@@ -796,16 +796,8 @@ static void HWCL_ParseMuzzleFlash (void)
 	HWCL_MuzzleLight (dl, state->origin, forward, cl.time);
 }
 
-static int HWCL_ClampModelFrame (qmodel_t *model, int frame)
-{
-	if (model && model->numframes > 0 &&
-			(frame < 0 || frame >= model->numframes))
-		return 0;
-	return frame;
-}
-
 extern void HWCL_ApplyWeaponFields (entity_t *view, const hwcl_entity_state_t *state,
-		int frame, int viewflags);
+		int numframes, int viewflags);
 
 static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 {
@@ -817,7 +809,7 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 	 * models/crossbow.mdl with paladin weapon frames in the 40s/50s; clamp here
 	 * so the renderer does not emit a "no such frame" line every draw. */
 	HWCL_ApplyWeaponFields (&cl.viewent, state,
-			HWCL_ClampModelFrame (model, state->weaponframe), hwcl_view_drawflags);
+			model ? model->numframes : 0, hwcl_view_drawflags);
 }
 
 /* CE_* wire numbers and the effect readers. */
@@ -825,7 +817,7 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 
 
 extern qboolean HWCL_ProjectPacketPose (entity_state3_t *base, vec3_t origins[2], vec3_t angles[2],
-		const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
+		int *frame, int numframes, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		qboolean player, qboolean new_update)
@@ -840,12 +832,11 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 	if (model_changed && ent->efrag)
 		R_RemoveEfrags (ent);
 	reset = HWCL_ProjectPacketPose (&ent->baseline, ent->msg_origins, ent->msg_angles,
-			state, new_update, model_changed);
+			&ent->frame, model ? model->numframes : 0, state, new_update, model_changed);
 	if (reset)
 		ent->forcelink = true;
 	ent->msgtime = cl.mtime[0];
 	ent->model = model;
-	ent->frame = HWCL_ClampModelFrame (model, state->frame);
 	if (player)
 	{
 		int slot = entitynum - 1;

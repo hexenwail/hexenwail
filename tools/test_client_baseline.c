@@ -1444,7 +1444,9 @@ static void packet_baseline (void)
 		.alpha = -1, .origin = {91, 92, 93}, .angles = {4, 5, 6}
 	};
 	vec3_t origins[2] = {{0}}, angles[2] = {{0}};
-	assert (HWCL_ProjectPacketPose (&base, origins, angles, &state, false, false));
+	int frame;
+	assert (HWCL_ProjectPacketPose (&base, origins, angles, &frame, 0, &state, false, false));
+	assert (frame == 258);
 	assert (origins[0][0] == 91 && origins[1][0] == 91 && angles[0][1] == 5 && angles[1][1] == 5);
 	assert (base.flags == BE_ON && base.modelindex == 513 && base.frame == 2);
 	assert (base.colormap == 7 && base.skin == 9 && base.effects == 11);
@@ -1454,13 +1456,17 @@ static void packet_baseline (void)
 
 	state.origin[0] = 100;
 	state.angles[1] = 15;
-	assert (!HWCL_ProjectPacketPose (&base, origins, angles, &state, true, false));
+	assert (!HWCL_ProjectPacketPose (&base, origins, angles, &frame, 259, &state, true, false));
+	assert (frame == 258);
 	assert (origins[0][0] == 100 && origins[1][0] == 91 && angles[0][1] == 15 && angles[1][1] == 5);
-	assert (!HWCL_ProjectPacketPose (&base, origins, angles, &state, false, false));
+	assert (!HWCL_ProjectPacketPose (&base, origins, angles, &frame, 258, &state, false, false));
+	assert (frame == 0 && base.frame == 2 && state.frame == 258);
 	assert (origins[1][0] == 91 && angles[1][1] == 5);
 	state.origin[0] = -60;
 	state.angles[1] = 90;
-	assert (HWCL_ProjectPacketPose (&base, origins, angles, &state, false, true));
+	state.frame = -1;
+	assert (HWCL_ProjectPacketPose (&base, origins, angles, &frame, 4, &state, false, true));
+	assert (frame == 0 && base.frame == 255);
 	assert (origins[0][0] == -60 && origins[1][0] == -60 && angles[0][1] == 90 && angles[1][1] == 90);
 }
 
@@ -1528,9 +1534,12 @@ static void weapon_pose (void)
 	hwcl_view_drawflags = 0;
 	HWCL_ApplyViewModel (&state);
 	assert (cl.viewent.drawflags == 8);
+	state.weaponframe = -1;
+	HWCL_ApplyViewModel (&state);
+	assert (cl.viewent.frame == 0);
 	hwcl_server_state.stats[STAT_WEAPON] = MAX_MODELS;
 	HWCL_ApplyViewModel (&state);
-	assert (!cl.viewent.model);
+	assert (!cl.viewent.model && cl.viewent.frame == -1);
 
 	cl.viewent = saved;
 	cl.model_precache[3] = previous;
