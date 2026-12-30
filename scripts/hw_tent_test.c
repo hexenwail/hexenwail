@@ -623,6 +623,32 @@ static void reset_world (void)
 	host_frametime = 0.01;
 }
 
+static void test_puff_motion (void)
+{
+	hwcl_explosion_t puff = {0};
+	VectorSet (puff.origin, 10, 20, 30);
+	VectorCopy (puff.origin, puff.angles);
+	HWCL_LaunchPuff (puff.origin, puff.velocity, 0.6f, 0.8f, 0);
+	expect (puff.origin[0] == 16 && puff.origin[1] == 28 && puff.origin[2] == 30 &&
+			puff.velocity[0] == -160 && puff.velocity[1] == 120 && puff.velocity[2] == 20,
+			"puff launches tangent to its orbit", -1);
+	chunk_trail = -1;
+	HWCL_TelPuffMove (&puff);
+	expect (puff.velocity[0] == -262 && puff.velocity[1] == 184 &&
+			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile,
+			"puff spirals inward and draws a magic missile trail", -1);
+	HWCL_LaunchPuff (puff.origin, puff.velocity, 0, 1, 1);
+	expect (puff.origin[1] == 38 && !puff.velocity[0] && !puff.velocity[1] &&
+			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
+	vec3_t zero = {0};
+	puff.velocity[2] = 39.5f;
+	HWCL_StepPuff (puff.velocity, zero, zero, 0.5);
+	expect (!puff.velocity[0] && !puff.velocity[1] && puff.velocity[2] == 40,
+			"centred puff keeps vertical speed at forty", -1);
+	HWCL_StepPuff (puff.velocity, zero, zero, 0.25);
+	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
+}
+
 /* Exercise the wire reader, not just the vector helper. HW uses a 6.28
  * turn, including the intermediate float rounding before model rotation. */
 static void test_projectile_bytes (void)
@@ -1584,6 +1610,7 @@ int main (void)
 	test_effects ();
 	test_muzzle_hooks ();
 	test_projectile_bytes ();
+	test_puff_motion ();
 
 	printf ("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS",
 			checks, failures);

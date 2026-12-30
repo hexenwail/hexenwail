@@ -457,6 +457,31 @@ pub(crate) fn sound(
 
 type Vec3 = [f32; 3];
 
+// HW teleport puffs start ten units from their centre. Derive the tangent
+// from the rounded world coordinates, not the original sine and cosine.
+#[export_name = "HWCL_LaunchPuff"]
+extern "C" fn launch_puff(origin: &mut Vec3, velocity: &mut Vec3, cosine: f32, sine: f32, reused: i32) {
+    let [x, y, _] = *origin;
+    origin[0] += cosine * 10.0;
+    origin[1] += sine * 10.0;
+    // A full pool can replace the emitter itself. Its origin then moves
+    // with the puff, leaving zero displacement for the initial tangent.
+    *velocity = if reused != 0 {
+        [0.0, -0.0, 20.0]
+    } else {
+        [(y - origin[1]) * 20.0, -(x - origin[0]) * 20.0, 20.0]
+    };
+}
+
+#[export_name = "HWCL_StepPuff"]
+extern "C" fn step_puff(velocity: &mut Vec3, delta: &Vec3, direction: &Vec3, rise: f64) {
+    // Add inward drift to the tangent so the orbit does not spread out.
+    velocity[0] = direction[1] * 320.0 + delta[0];
+    velocity[1] = -(direction[0] * 320.0) + delta[1];
+    velocity[2] = (velocity[2] as f64 + rise) as f32;
+    if velocity[2] > 40.0 { velocity[2] = 30.0; }
+}
+
 extern "C" {
     static mut vec3_origin: Vec3;
     static mut r_partscript_live: i32;

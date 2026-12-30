@@ -789,25 +789,18 @@ static void HWCL_UpdateAcidBlob (hwcl_explosion_t *ex)
 	}
 }
 
+extern void HWCL_LaunchPuff (vec3_t origin, vec3_t velocity, float cosine, float sine, int reused);
+extern void HWCL_StepPuff (vec3_t velocity, const vec3_t delta, const vec3_t direction, double rise);
+
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
-	vec3_t	tvec, tvec2;
+	vec3_t delta, direction;
 
-	/* angles holds the centre of the swirl, not an orientation */
-	VectorSubtract (ex->angles, ex->origin, tvec);
-	VectorCopy (tvec, tvec2);
-	VectorNormalizeFast (tvec);
-	VectorScale (tvec, 320, tvec);
-
-	ex->velocity[0] = tvec[1];
-	ex->velocity[1] = -tvec[0];
-	ex->velocity[2] += HWCL_FRANDOM();
-	if (ex->velocity[2] > 40)
-		ex->velocity[2] = 30;
-
-	/* keep it from getting too spread out */
-	ex->velocity[0] += tvec2[0];
-	ex->velocity[1] += tvec2[1];
+	/* angles holds the swirl centre. Keep the native fast normalization. */
+	VectorSubtract (ex->angles, ex->origin, delta);
+	VectorCopy (delta, direction);
+	VectorNormalizeFast (direction);
+	HWCL_StepPuff (ex->velocity, delta, direction, HWCL_FRANDOM ());
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_magicmissile);
 }
@@ -817,7 +810,7 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 	hwcl_explosion_t	*ex2;
 	float	angle;
 	int	action = HWCL_TeleportPuff (cl.time, host_frametime, ex->endTime);
-	vec3_t	tvec;
+	float	sine, cosine;
 
 	if (action & HWPUFF_STOP)
 		ex->frameFunc = NULL;
@@ -830,21 +823,14 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 			angle = HWCL_FRANDOM() * 3.14159;
 			VectorCopy (ex->origin, ex2->origin);
 			VectorCopy (ex->origin, ex2->angles);
-			q_sincosrad (angle, &tvec[1], &tvec[0]);
-			ex2->origin[0] += tvec[0]*10;
-			ex2->origin[1] += tvec[1]*10;
-
-			VectorSubtract (ex->origin, ex2->origin, tvec);
-			VectorScale (tvec, 20, tvec);
+			q_sincosrad (angle, &sine, &cosine);
+			HWCL_LaunchPuff (ex2->origin, ex2->velocity, cosine, sine, ex2 == ex);
 			ex2->startTime = cl.time;
 			ex2->endTime = ex2->startTime + 3.2;
 			ex2->scale = 100;
 			ex2->data = 0;
 			ex2->skin = 0;
 			ex2->frameFunc = HWCL_TelPuffMove;
-			ex2->velocity[0] = tvec[1];
-			ex2->velocity[1] = -tvec[0];
-			ex2->velocity[2] = 20.0;
 			ex2->flags |= MLS_ABSLIGHT;
 			ex2->abslight = 128;
 		}
