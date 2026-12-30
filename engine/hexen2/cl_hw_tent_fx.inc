@@ -247,9 +247,15 @@ static void HWCL_PlayEffectSound (int type, int variant, vec3_t pos)
 		HWCL_TEntSoundChan (type == HWTE_HWBONEPOWER2 ? 1 : 0, id, pos);
 }
 
-static void HWCL_BoneParticles (vec3_t pos, int radius, int count)
+_Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONERIC == 67,
+		"cl_tent.rs bone impacts");
+typedef struct { int radius, color, count; } hwcl_bone_particles_t;
+extern hwcl_bone_particles_t HWCL_BoneParticles (int type, int count, int roll);
+
+static void HWCL_EmitBoneParticles (vec3_t pos, int type, int count)
 {
-	R_RunParticleEffect4 (pos, radius, 368 + (rand() % 16), pt_grav, count);
+	hwcl_bone_particles_t p = HWCL_BoneParticles (type, count, rand());
+	R_RunParticleEffect4 (pos, p.radius, p.color, pt_grav, p.count);
 }
 
 /* ------------------------------------------------------------------ */
@@ -623,8 +629,9 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 	}
 }
 
+extern void HWCL_BoneVelocity (vec3_t velocity, int ghost, int (*draw)(void));
 extern void HWCL_LaunchBonePiece (hwcl_explosion_t *ex, const vec3_t direction,
-		double now, int frames, const int rolls[13]);
+		double now, int frames, const vec3_t velocity, int (*draw)(void));
 
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
@@ -635,26 +642,24 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 
 static void HWCL_BonePieces (const vec3_t pos, const vec3_t direction, int count)
 {
-	const int model = direction ? HWM_GHOST : HWM_BONESHRD;
-	const int before = direction ? 3 : 6;
-	int rolls[13] = {0};
+	qmodel_t *model = NULL;
 
 	for (int i = 0; i < count; ++i)
 	{
-		/* Only shard lifetime, orientation and spin follow model lookup. */
-		for (int j = 0; j < before; ++j)
-			rolls[j] = rand();
-		hwcl_explosion_t *ex = HWCL_NewExplosion (model);
-		if (!ex)
-			break;
-		if (!direction)
+		vec3_t velocity = {0};
+		HWCL_BoneVelocity (velocity, direction != NULL, rand);
+		if (!model)
 		{
-			for (int j = 6; j < 13; ++j)
-				rolls[j] = rand();
-			ex->frameFunc = HWCL_CheckSpaceThink;
+			model = HWCL_TEntModel (direction ? HWM_GHOST : HWM_BONESHRD);
+			if (!model)
+				return;
 		}
+		hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+		ex->model = model;
+		if (!direction)
+			ex->frameFunc = HWCL_CheckSpaceThink;
 		VectorCopy (pos, ex->origin);
-		HWCL_LaunchBonePiece (ex, direction, cl.time, ex->model->numframes, rolls);
+		HWCL_LaunchBonePiece (ex, direction, cl.time, model->numframes, velocity, rand);
 		ex->data = 250;
 	}
 }
@@ -1185,7 +1190,7 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_SCORCH);
 #endif
-		HWCL_BoneParticles (pos, 50, 10);
+		HWCL_EmitBoneParticles (pos, type, cnt);
 
 		ex = HWCL_NewImpactSprite (HWM_SM_EXPLD, pos, movedir);
 		if (ex)

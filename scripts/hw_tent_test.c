@@ -349,7 +349,7 @@ static int cancel_sound, host_status, sound_channel;
 static void Host_Propagate (int status) { host_status = status; }
 int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 {
-	record (!ch && v == 1 && a == 1 ? 'a' : '!', o);
+	record (v == 1 && a == 1 && ch == 1 ? 'A' : !ch && v == 1 && a == 1 ? 'a' : '!', o);
 	impact.sample = sfx ? sfx->name : NULL;
 	impact.channel = e;
 	sound_channel = ch;
@@ -378,7 +378,7 @@ static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e
 }
 static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 {
-	if (e == pt_grav && r == 3)
+	if (e == pt_grav && (r == 3 || r == 50))
 	{
 		record ('p', o);
 		impact.color = c;
@@ -1017,6 +1017,22 @@ static void test_effects (void)
 			ex->flags == (lit ? MLS_ABSLIGHT : 0), "impact uses model clock and lighting", type);
 		if (type == HWTE_BIGGRENADE)
 			expect (ex->frameFunc == HWCL_MultiGrenadeThink && ex->data == 250, "grenade keeps think", type);
+	}
+
+	for (int power = 0; power <= 1; ++power)
+	{
+		int type = power ? HWTE_HWBONEPOWER : HWTE_HWBONEPOWER2;
+		reset_world ();
+		models_missing = true;
+		begin (type);
+		put_byte (255);
+		put_coord3 (1, 2, 3);
+		if (power) put_coord3 (1, 0, 0);
+		srand (19);
+		run_exact (type, "bone particles without sprites");
+		srand (19);
+		expect (impact.color == 368 + rand () % 16 && impact.particles == (power ? 10 : 7) &&
+			strstr (impact.calls, power ? "pA" : "Ap"), "bone particle count, palette and sound order", type);
 	}
 
 	/* A miss terminates only that group, not the other model's launch. */

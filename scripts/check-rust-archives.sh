@@ -233,7 +233,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_FindOrigin \
                        HWCL_PurifySprite HWCL_ExplosionLine HWCL_LineSprite \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
-                       HWCL_LaunchBonePiece \
+                       HWCL_BoneParticles HWCL_BoneVelocity HWCL_LaunchBonePiece \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        HWCL_LaunchImpactChunk \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
