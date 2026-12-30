@@ -134,8 +134,7 @@ extern "C" fn try_read_lightning_burst(
     let entity = short();
     if kind == 78 { point(&mut pos); }
     if read_ok() == 0 { return 0; }
-    #[cfg(not(feature = "platform_web_soft"))]
-    if kind != 46 { add_decal(&pos, 2); }
+    if kind != 46 { mark_impact(&pos, kind, 0, 0); }
 
     // Sword needs a visible caster only for its bolts, never for the shock.
     let visible = match kind {
@@ -1793,7 +1792,7 @@ fn try_spell_layers(
 extern "C" fn try_read_spell_impact(
     kind: i32,
     short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
-    mark: ImpactMark, now: f64, draw: extern "C" fn() -> i32,
+    now: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: MotionEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
@@ -1808,8 +1807,7 @@ extern "C" fn try_read_spell_impact(
         None
     };
     if point(dest) == 0 { return 0; }
-    #[cfg(not(feature = "platform_web_soft"))]
-    if kind == 54 { add_decal(dest, 2); } // Fireball only, not the sunstaff beam.
+    if caster.is_none() { mark_impact(dest, kind, 0, 0); }
     let status = try_spell_layers(kind, dest, now, draw, resolve, emit);
     if status != 0 { return status; }
     let status = sound(19, dest);
@@ -2095,15 +2093,12 @@ fn impact_budget(dt: f64) -> i32 {
 #[export_name = "HWCL_TryReadFlameImpact"]
 extern "C" fn try_read_flame_impact(
     now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    mark: ImpactMark, resolve: FramedModel,
+    resolve: FramedModel,
     draw: extern "C" fn() -> i32,
     emit: MotionEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
-    let mut pos = [0.0; 3];
-    if point(&mut pos) == 0 { return 0; }
-    #[cfg(not(feature = "platform_web_soft"))]
-    add_decal(&pos, 2);
+    let Some(mut pos) = read_marked_impact(66, point) else { return 0; };
     // A missing model skips all sprite draws, but not the impact sound.
     let status = with_framed_model(73, resolve, |model, frames| {
         let mut sprite = ExplosionMotion {
