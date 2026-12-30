@@ -343,6 +343,9 @@ static void HWCL_TEntDirection (float angle, float pitch, float speed,
 	VectorScale (out, speed, out);
 }
 
+extern void HWCL_LaunchGib (hwcl_explosion_t *ex, double now, int angle, int pitch,
+		int force, const int rolls[13], void (*direction)(float, float, float, vec3_t));
+
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
  * from svc_serverdata until the model list loads -- a window a temp entity
  * can arrive in.  Defence in depth, not the fix: today neither caller can
@@ -1624,7 +1627,6 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_PLAYER_DEATH:
 	{
 		int	angle, pitch, force, style;	/* 0 to 255 */
-		float	throwPower, curAng, curPitch;
 
 		HWCL_ReadCoords (pos);
 		angle = MSG_ReadByte ();
@@ -1643,34 +1645,18 @@ static void HWCL_TEntEffect (int type)
 			static const int	models[3] = {
 				HWM_FLESH1, HWM_FLESH2, HWM_FLESH3
 			};
-			hwcl_explosion_t	t;
+		hwcl_explosion_t t = {0};
+		int rolls[13];
 
-			/* filled first, model drawn last, as the original */
-			memset (&t, 0, sizeof(t));
-			ex = &t;
-			VectorCopy (pos, ex->origin);
-			ex->origin[0] += (rand() % 40) - 20;
-			ex->origin[1] += (rand() % 40) - 20;
-			ex->origin[2] += (rand() % 40);
-			ex->frameFunc = HWCL_ChunkThink;
-
-			throwPower = 3.5 + ((rand() % 100) / 100.0);
-			throwPower *= force;
-			curAng = angle*6.28/256.0 + ((rand() % 100) / 50.0) - 1.0;
-			curPitch = pitch*6.28/256.0 + ((rand() % 100) / 100.0) - .5;
-			HWCL_TEntDirection (curAng, curPitch, throwPower, ex->velocity);
-
-			ex->angles[0] = rand() % 360;
-			ex->angles[1] = rand() % 360;
-			ex->angles[2] = rand() % 360;
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = (rand() % 850) - 425;
-			ex->avel[1] = (rand() % 850) - 425;
-			ex->avel[2] = (rand() % 850) - 425;
-			ex->scale = 80 + (rand() % 40);
-			ex->data = THINGTYPE_FLESH;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + 4.0;
+		/* Every piece consumes its full launch sequence before the model
+		 * draw, including when the chosen model is unavailable. */
+		for (int j = 0; j < 13; ++j)
+			rolls[j] = rand();
+		VectorCopy (pos, t.origin);
+		HWCL_LaunchGib (&t, cl.time, angle, pitch, force, rolls, HWCL_TEntDirection);
+		t.frameFunc = HWCL_ChunkThink;
+		t.exflags = HWEX_ROTATE;
+		t.data = THINGTYPE_FLESH;
 			HWCL_PlaceExplosion (&t, models[rand() % 3]);
 		}
 

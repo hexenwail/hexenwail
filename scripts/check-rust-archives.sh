@@ -205,6 +205,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
                        HWCL_InitBlastSprite \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
+                       HWCL_LaunchGib \
                        HWCL_FindOrigin \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \

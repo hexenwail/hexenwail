@@ -411,6 +411,28 @@ const NAMES: [&core::ffi::CStr; 7] = [
 ];
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LaunchGib"]
+extern "C" fn launch_gib(
+    ex: &mut ExplosionMotion, now: f64, angle: i32, pitch: i32, force: i32,
+    rolls: &[i32; 13], direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+) {
+    for i in 0..3 {
+        ex.origin[i] += (rolls[i] % 40 - if i == 2 { 0 } else { 20 }) as f32;
+        ex.angles[i] = (rolls[6 + i] % 360) as f32;
+        ex.angular_velocity[i] = (rolls[9 + i] % 850 - 425) as f32;
+    }
+    // Raven rounds power before multiplying by force, and encodes a turn
+    // as 6.28. Use the same engine trigonometry as the other projectiles.
+    let power = (3.5 + (rolls[3] % 100) as f64 / 100.0) as f32 * force as f32;
+    let yaw = angle as f64 * 6.28 / 256.0 + (rolls[4] % 100) as f64 / 50.0 - 1.0;
+    let tilt = pitch as f64 * 6.28 / 256.0 + (rolls[5] % 100) as f64 / 100.0 - 0.5;
+    direction(yaw as f32, tilt as f32, power, &mut ex.velocity);
+    ex.scale = 80 + rolls[12] % 40;
+    ex.start = now;
+    ex.end = now + 4.0;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 mod hw_models {
     use super::{ptr, Text};
     type Model = *mut u8;
