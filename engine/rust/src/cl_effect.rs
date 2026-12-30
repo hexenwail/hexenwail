@@ -280,17 +280,6 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_EndHWEffect(idx: i32) {
-        let Some(e) = (&*(&raw const cl.effects)).get(idx as usize) else {
-            return;
-        };
-        if matches!(e.kind, 68 | 72) {
-            R_ParticleExplosion(&EFFECT_ENTITIES[e.data.missile.entity as usize].origin);
-        }
-        free(idx as usize);
-    }
-
-    #[no_mangle]
     pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
         let idx = byte();
         crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
@@ -300,7 +289,7 @@ mod live {
         if crate::msg_io::msg_badread != 0 {
             return 0;
         }
-        let e = &mut cl.effects[idx as usize];
+        let e = &mut (&mut *(&raw mut cl.effects))[idx as usize];
         match e.kind {
             40 | 41 | 67 | 68 | 72 => {
                 let m = &mut e.data.missile;
@@ -1625,12 +1614,30 @@ mod live {
         cl.active_effects[index / 32] |= 1 << (index % 32);
     }
 
+    unsafe fn end_effect(hw: bool) -> bool {
+        let index = byte();
+        if index < 0 || (hw && crate::msg_io::msg_badread != 0) {
+            return false;
+        }
+        // Both protocols address the 256-slot pool with one byte. Only
+        // HW ravens spark at the current missile position before release.
+        let index = index as usize;
+        if hw && matches!(cl.effects[index].kind, 68 | 72) {
+            let entity = cl.effects[index].data.missile.entity as usize;
+            R_ParticleExplosion(&EFFECT_ENTITIES[entity].origin);
+        }
+        free(index);
+        true
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_EndHWEffect() -> i32 {
+        end_effect(true) as i32
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn CL_EndEffect() {
-        let index = crate::msg_io::MSG_ReadByte();
-        if index >= 0 {
-            free(index as usize);
-        }
+        end_effect(false);
     }
 
     #[no_mangle]

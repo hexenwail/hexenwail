@@ -134,6 +134,16 @@ extern	int	net_drop;		// packets dropped before this one
 
 void Netchan_Init (void);
 qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);
+#ifdef H2W_INTEGRATED
+/* Pass the accepted peer for a fresh channel, NULL to reuse a live one. */
+void HWCL_RequestSignon (netchan_t *chan, const netadr_t *peer);
+/* True if a fatal send overflow was cleared for disconnect. */
+qboolean HWCL_ChannelFrame (netchan_t *chan, qboolean signed_on);
+enum { HW_PACKET_REJECTED, HW_PACKET_UNRELIABLE, HW_PACKET_RELIABLE, HW_PACKET_CONNECTIONLESS };
+/* NULL channel while connecting: only replies from server are eligible. */
+int HWCL_ProcessPacket (netchan_t *chan, const netadr_t *server);
+void HWCL_SendDrop (netchan_t *chan);
+#endif
 void Netchan_OutOfBand (const netadr_t *adr, int length, byte *data);
 qboolean Netchan_Process (netchan_t *chan);
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr);
