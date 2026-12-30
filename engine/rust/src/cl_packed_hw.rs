@@ -5,33 +5,21 @@
 
 pub(crate) const CAPACITY: usize = 32;
 
-#[repr(C)]
-#[derive(Default)]
-struct PackedModels {
-    raven: i32,
-    ravenshot: i32,
-    ball: i32,
-    star: i32,
-}
-
-// Match the server's names, not renderer substitutions. Keep the first
-// matching slot just as the old per-frame name searches did.
-fn index_models(names: &[[u8; 64]]) -> PackedModels {
-    let mut slots = PackedModels::default();
-    for (i, field) in names.iter().enumerate().skip(1) {
-        let name = field.split(|&c| c == 0).next().unwrap_or_default();
-        let slot = if name.eq_ignore_ascii_case(b"models/ravproj.mdl") {
-            &mut slots.raven
-        } else if name.eq_ignore_ascii_case(b"models/vindsht1.mdl") {
-            &mut slots.ravenshot
-        } else if name.eq_ignore_ascii_case(b"models/ball.mdl") {
-            &mut slots.ball
-        } else if name.eq_ignore_ascii_case(b"models/newmmis.mdl") {
-            &mut slots.star
-        } else {
-            continue;
-        };
-        if *slot == 0 { *slot = i as i32; }
+// MAX_MODELS x MAX_QPATH. Slot zero is reserved; duplicate paths use
+// the first precache entry even if its model has not loaded yet.
+fn index_models(names: &[[u8; 64]; 2048], count: i32, slots: &mut [i32; 4]) {
+    const PATHS: [&[u8]; 4] = [
+        b"models/ravproj.mdl", b"models/vindsht1.mdl",
+        b"models/ball.mdl", b"models/newmmis.mdl",
+    ];
+    *slots = [0; 4];
+    for (index, name) in names[..count as usize].iter().enumerate().skip(1) {
+        for (slot, path) in slots.iter_mut().zip(PATHS) {
+            if *slot == 0 && name[path.len()] == 0 && name[..path.len()].eq_ignore_ascii_case(path) {
+                *slot = index as i32;
+                break;
+            }
+        }
     }
     slots
 }
@@ -41,6 +29,25 @@ unsafe extern "C" fn HWCL_IndexPackedModels(names: *const [u8; 64], count: i32) 
     // The client owns a zero-initialized name table, with count bounded
     // by the precache reader. No reference survives model installation.
     index_models(unsafe { core::slice::from_raw_parts(names, count as usize) })
+}
+
+// A chunk changes indices; a download can change pointers without a new chunk.
+#[export_name = "HWCL_ResolvePackedModels"]
+extern "C" fn resolve_models(
+    names: &[[u8; 64]; 2048], count: i32, precache: &[Model; 2048],
+    dirty: &mut i32, slots: &mut [i32; 4],
+    ravens: &mut core::mem::MaybeUninit<[Model; 2]>,
+    missiles: &mut core::mem::MaybeUninit<[Model; 2]>,
+) {
+    if *dirty != 0 {
+        index_models(names, count, slots);
+        *dirty = 0;
+    }
+    let model = |index: i32| {
+        if index == 0 { core::ptr::null_mut() } else { precache[index as usize] }
+    };
+    ravens.write([model(slots[0]), model(slots[1])]);
+    missiles.write([model(slots[2]), model(slots[3])]);
 }
 
 #[repr(C)]
@@ -95,21 +102,20 @@ extern "C" fn begin_message(ravens: &mut i32, missiles: &mut i32, serial: &mut u
 
 // Spin follows render time, but muzzle tracking consumes each message once,
 // including empty messages that retire the previous pool.
-#[export_name = "HWCL_AdvancePackedFrame"]
-extern "C" fn advance_frame(spin: &mut [f32; 3], dt: f64, serial: u32, handed: &mut u32) -> i32 {
-    spin[1] = (f64::from(spin[1]) + dt * 300.0) as f32;
-    spin[2] = (f64::from(spin[2]) + dt * 400.0) as f32;
-    (core::mem::replace(handed, serial) != serial) as i32
-}
-
-// Slide indices follow message order, not draw order. Missing models
-// still occupy their original slots even though rendering skips them.
-#[export_name = "HWCL_ProjectPool"]
-extern "C" fn project_pool(
+// Return -1 only for an already handed-off message; zero is a fresh empty pool.
+#[export_name = "HWCL_PreparePackedFrame"]
+extern "C" fn prepare_frame(
+    spin: &mut [f32; 3], dt: f64, serial: u32, handed: &mut u32,
     out: &mut [core::mem::MaybeUninit<Pooled>; CAPACITY * 2],
     missiles: &[Missile; CAPACITY], missile_count: i32, missile_models: &[Model; 2],
     ravens: &[Raven; CAPACITY], raven_count: i32, raven_models: &[Model; 2],
 ) -> i32 {
+    spin[1] = (f64::from(spin[1]) + dt * 300.0) as f32;
+    spin[2] = (f64::from(spin[2]) + dt * 400.0) as f32;
+    if *handed == serial { return -1; }
+    *handed = serial;
+
+    // Tracking is missile-first, including missing models skipped at draw time.
     let mut n = 0;
     for missile in &missiles[..missile_count as usize] {
         out[n].write(Pooled {

@@ -110,7 +110,7 @@ scripts/hw_tent_test.c checks the parser hands every
 part over and nothing else.
 
 For the pooled flyers it compiles cl_hw_projectiles.inc's decoder,
-cl_hw.c's HWCL_PackedMuzzle and HWCL_LinkPackedProjectiles and
+cl_hw.c's HWCL_LinkPackedProjectiles and
 cl_muzzle.c's tracker and pooled slide code, feeds them svc_packmissile and
 svc_nails bytes as hwsv writes them, and checks with the real judge: the
 gate (nothing tracked or slid with the cvar 0), our magic missile drawn at
@@ -1560,7 +1560,7 @@ static struct { int demoseeking, demoplayback; } cls;
 static struct {
 	double time, mtime[2];
 	qmodel_t *worldmodel;
-	qmodel_t *model_precache[5];
+	qmodel_t *model_precache[2048];
 	int viewentity, maxclients, intermission, num_entities;
 	struct { float health; } v;
 	entity_t viewent;
@@ -1618,7 +1618,7 @@ static const char hwcl_model_names[2048][MAX_QPATH] = {
 	"", "models/ball.mdl", "models/newmmis.mdl", "models/ravproj.mdl", "models/vindsht1.mdl"
 };
 static int hwcl_model_count = 5;
-static qboolean hwcl_packed_models_dirty = true;
+static int hwcl_packed_models_dirty = true;
 static int particles;
 static vec3_t particle_at;
 static void R_RunParticleEffect4 (vec3_t org, float radius, int color, int effect, int count)
@@ -3002,7 +3002,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
     message = function_body(hw, "HWCL_ParseServerMessage")
     setup = message.split("int command;", 1)[1].split("while ((command = HWCL_NextServerCommand", 1)[0]
     out += "static void Msg (void)\n{\n" + setup + "}\n"
-    out += "".join(re.findall(r"^extern int HWCL_(?:AdvancePackedFrame|Project(?:Flyers|Pool)) \([^;]+;\n", hw, re.M))
+    out += "".join(re.findall(r"^extern int HWCL_(?:PreparePackedFrame|ProjectFlyers) \([^;]+;\n", hw, re.M))
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
@@ -3023,7 +3023,8 @@ def runtime_source(mz, fx, hw, mzh, proj):
         if fn == "MZ_Judge_Shot":
             body = body.replace("MZ_Judge_Shot (", "MZ_Judge_Shot_Real (", 1)
         out += body + "\n"
-    for fn in ("HWCL_PackedModels", "HWCL_PackedMuzzle", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity"):
+    out += re.search(r"^extern void HWCL_ResolvePackedModels \([^;]+;\n", hw, re.M).group(0)
+    for fn in ("HWCL_PackedModels", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity"):
         out += function_body(hw, fn) + "\n"
     return out
 
@@ -3148,8 +3149,7 @@ def source_checks(s):
             errs.append("cl_hw.c must include cl_muzzle.h for the temp-entity hooks")
         # slice 3: the pooled flyers
         link = function_body(hw, "HWCL_LinkPackedProjectiles")
-        if link.find("HWCL_PackedMuzzle (raven_models, missile_models);") < 0 or \
-                link.find("HWCL_PackedMuzzle (raven_models, missile_models);") > link.find("for (i = 0;"):
+        if not 0 <= link.find("CL_Muzzle_HWPool (pooled, n);") < link.find("for (i = 0;"):
             errs.append("HWCL_LinkPackedProjectiles must hand the pool to cl_muzzle.c before drawing any of it")
         if "MZ_HW_Reset" in mz and "memset (mz_pool, 0, sizeof(mz_pool));" not in function_body(mz, "MZ_HW_Reset"):
             errs.append("MZ_HW_Reset must clear the pooled tracks")
@@ -3558,8 +3558,8 @@ MUTANTS = [
      "\t\tif (m->state == MZ_SLIDING)\n\t\t\tmz_pool[m->pool].group = m->group;\n", "", 1),
     # slice 3, cl_hw.c
     ("the pool handed over every frame", "clhw",
-     "host_frametime, hwcl_packed_serial, &hwcl_packed_handed)",
-     "host_frametime, ++hwcl_packed_serial, &hwcl_packed_handed)", 1),
+     "host_frametime, hwcl_packed_serial, &hwcl_packed_handed,",
+     "host_frametime, ++hwcl_packed_serial, &hwcl_packed_handed,", 1),
     ("the ravens slid as the missiles' entries", "clhw",
      "CL_Muzzle_HWPoolSlide (entry, ent);",
      "CL_Muzzle_HWPoolSlide (entry < hwcl_num_packed_missiles ? entry : entry - hwcl_num_packed_missiles, ent);", 1),
@@ -3571,8 +3571,8 @@ MUTANTS = [
      "&hwcl_num_packed_missiles, &hwcl_packed_serial);",
      "&hwcl_num_packed_missiles, &(unsigned int){0});", 1),
     ("the missiles handed over as nails", "clhw",
-     "\tCL_Muzzle_HWPool (pooled, n);",
-     "\tfor (int i = 0; i < hwcl_num_packed_missiles; i++) pooled[i].nails = 1;\n\tCL_Muzzle_HWPool (pooled, n);", 1),
+     "\t\tCL_Muzzle_HWPool (pooled, n);",
+     "\t{\n\t\tfor (int i = 0; i < hwcl_num_packed_missiles; i++) pooled[i].nails = 1;\n\t\tCL_Muzzle_HWPool (pooled, n);\n\t}", 1),
     # the audit: timing, the speed clamp, contested tracks
     ("the pool timed on the client's clock", "muzzle",
      "CL_Muzzle_PoolClock (realtime)", "realtime", 1),

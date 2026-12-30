@@ -162,7 +162,7 @@ static double hwcl_teleport_until;
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
 static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
 static int hwcl_model_count;
-static qboolean hwcl_packed_models_dirty;
+static int hwcl_packed_models_dirty;
 static int hwcl_sound_count;
 static int hwcl_playernum;
 /* svc_set/clear_view_flags is local presentation state, not part of the
@@ -489,23 +489,16 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 
 #include "cl_hw_tent.inc"
 
-_Static_assert(MAX_QPATH == 64, "HWCL_IndexPackedModels table layout");
+_Static_assert(MAX_MODELS == 2048 && MAX_QPATH == 64, "HWCL_ResolvePackedModels table layout");
+extern void HWCL_ResolvePackedModels (const char names[][MAX_QPATH], int count,
+		qmodel_t *const *precache, int *dirty, int slots[4], qmodel_t **ravens, qmodel_t **missiles);
 
 static void HWCL_PackedModels (qmodel_t **ravens, qmodel_t **missiles)
 {
-	static hwcl_packed_models_t slots;
+	static int slots[4];
 
-	/* A list can arrive in chunks. Cache indices, never model pointers:
-	 * downloads can populate the precache after the list arrives. */
-	if (hwcl_packed_models_dirty)
-	{
-		slots = HWCL_IndexPackedModels (hwcl_model_names, hwcl_model_count);
-		hwcl_packed_models_dirty = false;
-	}
-	ravens[0] = slots.raven ? cl.model_precache[slots.raven] : NULL;
-	ravens[1] = slots.ravenshot ? cl.model_precache[slots.ravenshot] : NULL;
-	missiles[0] = slots.ball ? cl.model_precache[slots.ball] : NULL;
-	missiles[1] = slots.star ? cl.model_precache[slots.star] : NULL;
+	HWCL_ResolvePackedModels (hwcl_model_names, hwcl_model_count, cl.model_precache,
+			&hwcl_packed_models_dirty, slots, ravens, missiles);
 }
 
 /* cl_muzzle_hw (#574): each server message's pooled flyers go to
@@ -514,21 +507,10 @@ static void HWCL_PackedModels (qmodel_t **ravens, qmodel_t **missiles)
  * the cvar 0. */
 static unsigned int hwcl_packed_serial, hwcl_packed_handed;
 
-extern int HWCL_AdvancePackedFrame (vec3_t spin, double dt, unsigned int serial, unsigned int *handed);
-extern int HWCL_ProjectPool (mz_hwpooled_t *out,
+extern int HWCL_PreparePackedFrame (vec3_t spin, double dt, unsigned int serial,
+		unsigned int *handed, mz_hwpooled_t *out,
 		const hwcl_packed_missile_t *missiles, int missile_count, qmodel_t *const missile_models[2],
 		const hwcl_packed_raven_t *ravens, int raven_count, qmodel_t *const raven_models[2]);
-
-static void HWCL_PackedMuzzle (qmodel_t *const *raven_models, qmodel_t *const *missile_models)
-{
-	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
-	int n;
-
-	n = HWCL_ProjectPool (pooled,
-			hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
-			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models);
-	CL_Muzzle_HWPool (pooled, n);
-}
 
 void HWCL_LinkPackedProjectiles (void)
 {
@@ -537,12 +519,16 @@ void HWCL_LinkPackedProjectiles (void)
 	qmodel_t *raven_models[2];
 	qmodel_t *missile_models[2];
 	byte entries[HWCL_MAX_PACKED_RAVENS + HWCL_MAX_PACKED_MISSILES];
-	int i, entity_count;
+	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
+	int i, n, entity_count;
 
 	HWCL_PackedModels (raven_models, missile_models);
 
-	if (HWCL_AdvancePackedFrame (missilestar_angles, host_frametime, hwcl_packed_serial, &hwcl_packed_handed))
-		HWCL_PackedMuzzle (raven_models, missile_models);
+	n = HWCL_PreparePackedFrame (missilestar_angles, host_frametime, hwcl_packed_serial, &hwcl_packed_handed,
+			pooled, hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
+			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models);
+	if (n >= 0)
+		CL_Muzzle_HWPool (pooled, n);
 
 	entity_count = HWCL_ProjectFlyers (entities, entries, MAX_VISEDICTS - cl_numvisedicts,
 			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models,
