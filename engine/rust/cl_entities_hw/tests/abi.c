@@ -4,6 +4,7 @@
  */
 #include "quakedef.h"
 #include "cl_hw_entities.h"
+#include "cl_hw_projectiles.inc"
 #include <assert.h>
 
 sizebuf_t net_message;
@@ -15,7 +16,10 @@ int main(void)
 	byte wire[] = {
 		255,1, 44,1, 1,2,3,4,5,6, 8,0,32, 224,255,192, 64,0,224, /* baseline 511 */
 		255,1, 0,0, /* copy baseline */
-		31,0,6, 8,0,16,0,24,0, 42 /* last player, dead and crouched */
+		31,0,6, 8,0,16,0,24,0, 42, /* last player, dead and crouched */
+		1, 0,8,128,0,24, /* missile type 1 at the origin */
+		0, 1, 0,8,128,0,72,192, /* second raven group */
+		1, 0,8,128,0,8,0 /* truncated: missing second count */
 	};
 	int sequence = -1;
 	net_message.data = wire;
@@ -27,6 +31,16 @@ int main(void)
 	assert(entities[511].origin[1] == -4 && entities[511].angles[2] == -45);
 	assert(HWCL_ReadPlayer(players, &discard) == 31);
 	assert(players[31].frame == 42 && players[31].playerflags == 0x600);
-	assert(!msg_badread && msg_readcount == sizeof(wire));
+	assert(!msg_badread && msg_readcount == sizeof(wire) - (6 + 8 + 7));
+	HWCL_ParsePackedMissiles();
+	assert(hwcl_num_packed_missiles == 1 && hwcl_packed_missiles[0].type == 1);
+	assert(hwcl_packed_missiles[0].origin[1] == 0);
+	HWCL_ParseNails();
+	assert(!msg_badread && hwcl_num_packed_ravens == 1);
+	assert(hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
+	assert(hwcl_packed_ravens[0].angles[0] == 90 && hwcl_packed_ravens[0].angles[1] == 270);
+	HWCL_ParseNails();
+	assert(msg_badread && msg_readcount == sizeof(wire));
+	assert(hwcl_num_packed_ravens == 1 && hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
 	return 0;
 }
