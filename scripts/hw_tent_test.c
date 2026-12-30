@@ -2787,6 +2787,21 @@ static void test_effects (void)
 				"shared shock model uses spell-specific animation", type);
 	}
 
+	for (int overlay = 0; overlay <= 1; ++overlay)
+	{
+		reset_world ();
+		if (overlay)
+			HWCL_TEntModel (HWM_BLAST);
+		cancel_model = 3;
+		HWCL_SpellLayers (HWTE_SUNSTAFF_POWER, vec3_origin);
+		cancel_model = 0;
+		expect (host_status == 3 && live_explosions () == overlay,
+				"cancelled spell keeps only previously emitted layers", overlay);
+		if (!overlay)
+			expect (HWCL_TEntModel (HWM_STSUNSF3) != NULL,
+					"cancelled primary leaves overlay cache untouched", overlay);
+	}
+
 	/* The sunstaff beam needs an entity; neither impact layer does. */
 	for (r = 0; r < 5; ++r)
 	{

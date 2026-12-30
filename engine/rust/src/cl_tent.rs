@@ -1271,16 +1271,9 @@ const SUNBALL: i32 = 6;
 const SUNBALL_LIFE: f64 = 0.8;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct SpellLayer {
-    model: i32,
-    animation: i32,
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlanSpellLayers"]
-extern "C" fn plan_spell_layers(
-    kind: i32, layers: &mut [core::mem::MaybeUninit<SpellLayer>; 2],
+#[export_name = "HWCL_TrySpellLayers"]
+extern "C" fn try_spell_layers(
+    kind: i32, pos: &Vec3, emit: extern "C" fn(i32, i32, &Vec3) -> i32,
 ) -> i32 {
     const SHOCK: i32 = 52;
     const BLAST: i32 = 56;
@@ -1291,12 +1284,13 @@ extern "C" fn plan_spell_layers(
         81 => (SHOCK, ZAP),
         _ => unreachable!(),
     };
-    layers[0].write(SpellLayer { model, animation });
-    if animation == SUNBALL {
-        layers[1].write(SpellLayer { model: 59, animation: 0 });
-        return 2;
+    // A missing primary is not an error: the sunstaff overlay can still
+    // load. A cancelled lookup must unwind to the host before any retry.
+    let status = emit(model, animation, pos);
+    if status == 0 && animation == SUNBALL {
+        return emit(59, 0, pos);
     }
-    1
+    status
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
