@@ -224,9 +224,14 @@ static int HWCL_PrecacheTEntSounds (void)
 }
 
 extern int HWCL_TryTEntSound (int channel, sfx_t *sample, vec3_t pos);
+static int HWCL_TrySoundChan (int channel, int id, vec3_t pos)
+{
+	return HWCL_TryTEntSound (channel, hwcl_tent_sfx[id], pos);
+}
+
 static void HWCL_TEntSoundChan (int entchannel, int id, vec3_t pos)
 {
-	Host_Propagate (HWCL_TryTEntSound (entchannel, hwcl_tent_sfx[id], pos));
+	Host_Propagate (HWCL_TrySoundChan (entchannel, id, pos));
 }
 
 static void HWCL_TEntSound (int id, vec3_t pos)
@@ -252,7 +257,7 @@ static void HWCL_PlayEffectSound (int type, int variant, vec3_t pos)
 		HWCL_TEntSoundChan (type == HWTE_HWBONEPOWER2 ? 1 : 0, id, pos);
 }
 
-_Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONERIC == 67,
+_Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONERIC == 67 && HWS_BONEPHIT == 7,
 		"cl_tent.rs bone impacts");
 typedef struct { int radius, color, count; } hwcl_bone_particles_t;
 extern hwcl_bone_particles_t HWCL_BoneParticles (int type, int count, int roll);
@@ -689,10 +694,11 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 }
 
 _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
-extern int HWCL_TryReadBoneHit (int type, vec3_t pos, int (*point)(vec3_t),
+extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		int (*byte_read)(void), int (*draw)(void), void (*impact)(int, vec3_t, int),
 		int (*resolve)(int, qmodel_t **),
-		void (*emit)(qmodel_t *, int, const vec3_t, const vec3_t, const vec3_t));
+		void (*emit)(qmodel_t *, int, const vec3_t, const vec3_t, const vec3_t),
+		int (*sound)(int, int, vec3_t));
 extern void HWCL_LaunchBonePiece (hwcl_explosion_t *ex, const vec3_t pos, const vec3_t direction,
 		double now, int frames, int id, const vec3_t velocity, int (*draw)(void));
 
@@ -1255,21 +1261,9 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWBONEPOWER:
 	case HWTE_HWBONERIC:
-	{
-		vec3_t hit = {0};
-		int status = HWCL_TryReadBoneHit (type, hit, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, HWCL_BoneImpact, HWCL_TryEffectModel, HWCL_EmitBonePiece);
-		if (status || msg_badread)
-		{
-			Host_Propagate (status);
-			return;
-		}
-		if (type == HWTE_HWBONEPOWER)
-			HWCL_TEntSoundChan (1, HWS_BONEPHIT, hit);
-		else
-			HWCL_PlayEffectSound (type, 0, hit);
+		Host_Propagate (HWCL_TryReadBoneHit (type, HWCL_ReadTEntPoint, MSG_ReadByte,
+				rand, HWCL_BoneImpact, HWCL_TryEffectModel, HWCL_EmitBonePiece, HWCL_TrySoundChan));
 		return;
-	}
 
 	case HWTE_HWRAVENDIE:
 	case HWTE_HWRAVENEXPLODE:
