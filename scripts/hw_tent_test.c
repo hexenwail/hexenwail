@@ -4018,10 +4018,12 @@ static void test_effects (void)
 		srand (42);
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
 				!HWCL_TryReadFlames (1, HWCL_ReadTEntPoint, MSG_ReadByte, HWCL_ReadFlameTime,
-					HWCL_TEntDirection, spiral_vectors, HWCL_FlameLight, rand, q_sincosrad,
+					HWCL_TEntDirection, spiral_vectors, CL_AllocDlight, rand, q_sincosrad,
 					1.25, HWCL_TryFlameModel, HWCL_TEntEmpty, capture_flame) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
+		expect (test_dlight.die == (float)(1.25 + .001),
+				"spiral light follows the supplied launch clock", clock);
 		expect (flame_count == 510, "maximum flame path", clock);
 		srand (42);
 		(void)rand (); /* light */

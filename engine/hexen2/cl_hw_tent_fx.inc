@@ -463,7 +463,7 @@ _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
 extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
-		void (*light)(const vec3_t, double),
+		dlight_t *(*alloc_light)(int),
 		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
 		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(void),
 		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float));
@@ -1069,7 +1069,7 @@ _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
 extern int HWCL_TryReadFlames (int power, int (*point)(vec3_t), int (*byte_read)(void),
 		int (*time_read)(int *), void (*direction)(float, float, float, vec3_t),
-		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), void (*light)(const vec3_t),
+		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*alloc_light)(int),
 		int (*draw)(void), void (*sincos_rad)(float, float *, float *),
 		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
 		void (*emit)(qmodel_t *, const void *));
@@ -1098,19 +1098,6 @@ static void HWCL_EmitFlame (qmodel_t *model, const void *motion)
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
  * The caller holds this to hwte_fixed_size[] byte for byte. */
-extern void HWCL_ProjectileLight (dlight_t *light, const vec3_t origin, double now,
-		int (*flame_draw)(void));
-
-static void HWCL_FlameLight (const vec3_t pos)
-{
-	HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, rand);
-}
-
-static void HWCL_LightLightningBall (const vec3_t pos, double now)
-{
-	HWCL_ProjectileLight (CL_AllocDlight (0), pos, now, NULL);
-}
-
 static void HWCL_EmitShot (hwcl_explosion_t *ex, int type, qmodel_t *model,
 		const void *motion, int trail, float data)
 {
@@ -1279,7 +1266,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_POWERFLAME:
 		Host_Propagate (HWCL_TryReadFlames (type == HWTE_POWERFLAME, HWCL_ReadTEntPoint,
 				MSG_ReadByte, HWCL_ReadFlameTime, HWCL_TEntDirection, AngleVectors,
-				HWCL_FlameLight, rand, q_sincosrad, cl.time, HWCL_TryFlameModel,
+				CL_AllocDlight, rand, q_sincosrad, cl.time, HWCL_TryFlameModel,
 				HWCL_TEntEmpty, HWCL_EmitFlame));
 		return;
 
@@ -1299,7 +1286,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
 		Host_Propagate (HWCL_TryReadShot (type, cl.time, HWCL_ReadCoords, MSG_ReadByte,
-				MSG_ReadShort, HWCL_EffectReadOK, HWCL_LightLightningBall, HWCL_TEntDirection, AngleVectors,
+				MSG_ReadShort, HWCL_EffectReadOK, CL_AllocDlight, HWCL_TEntDirection, AngleVectors,
 				HWCL_TryEffectModel, HWCL_AllocExplosion, HWCL_EmitShot));
 		return;
 
