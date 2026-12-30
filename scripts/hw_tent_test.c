@@ -965,10 +965,10 @@ static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
 
 static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
-	return HWCL_TryGrenadeFragment (ex, ex->data, 100, frames, rising, grenade_draw, RAND_MAX,
+	return HWCL_TryGrenadeFragment (ex, ex->data, 100, frames, rising ? HWEX_RISING : 0,
+			grenade_draw, RAND_MAX,
 			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin, HWCL_TryEffectModelFrames,
-			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
-			HWCL_AllocChild, HWCL_EmitChild);
+			HWCL_MultiGrenadePieceThink, HWCL_AllocChild, HWCL_EmitChild);
 }
 
 static void test_effects (void)
@@ -2875,8 +2875,9 @@ static void test_effects (void)
 				for (int axis = 0; axis < 2; ++axis)
 					expect (piece->velocity[axis] == rand() % range - range / 2, "grenade spread", n);
 				expect (piece->velocity[2] == (kind == 1 ? rand() % 150 + 150 : 0) &&
-					piece->frameFunc == (kind == 1 ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink),
-					"grenade branch velocity and callback", n);
+					piece->frameFunc == HWCL_MultiGrenadePieceThink &&
+					piece->exflags == (kind == 1 ? HWEX_RISING : 0),
+					"grenade branch velocity and family", n);
 			}
 			float jitter = rand() / RAND_MAX * (kind ? .3 : .2) - (kind ? .15 : .1);
 			float boost = rand() / RAND_MAX * .2;
@@ -2894,7 +2895,7 @@ static void test_effects (void)
 		int count = r ? 8 : 6;
 		expect (!HWCL_TryGrenadePieces (ex, 10, r ? max_grenade_draw : zero_grenade_draw,
 				RAND_MAX, HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink,
-				HWCL_MultiGrenadePiece2Think, HWCL_AllocChild, HWCL_EmitChild) &&
+				HWCL_AllocChild, HWCL_EmitChild) &&
 				live_explosions () == count + 1, "full grenade burst size", r);
 		for (n = 1; n <= count; ++n)
 		{
@@ -2939,7 +2940,8 @@ static void test_effects (void)
 		for (n = 0; n < 2 - r; n++) (void)rand ();
 		next = rand ();
 		srand (42);
-		HWCL_GrenadePieces (ex, r);
+		ex->exflags = r ? HWEX_RISING : 0;
+		HWCL_MultiGrenadePieceThink (ex);
 		expect (live_explosions () == 1 && rand () == next, "power 71 stops before child rolls", r);
 		ex->data = 72;
 		srand (42);
@@ -2948,9 +2950,10 @@ static void test_effects (void)
 		for (n = 0; n < children * (5 - r); n++) (void)rand ();
 		next = rand ();
 		srand (42);
-		HWCL_GrenadePieces (ex, r);
+		HWCL_MultiGrenadePieceThink (ex);
 		expect (live_explosions () == children + 1 && rand () == next &&
-				hwcl_explosions[1].frameFunc == (r ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink),
+				hwcl_explosions[1].frameFunc == HWCL_MultiGrenadePieceThink &&
+				hwcl_explosions[1].exflags == (r ? HWEX_RISING : 0),
 				"recursive fragments preserve family and random stream", r);
 
 		/* Only a maximum draw gives a nonzero integer quotient. */
@@ -2987,7 +2990,8 @@ static void test_effects (void)
 		ex->data = 72;
 		models_missing = true;
 		srand (42);
-		HWCL_GrenadePieces (ex, r);
+		ex->exflags = r ? HWEX_RISING : 0;
+		HWCL_MultiGrenadePieceThink (ex);
 		expect (live_explosions () == 1 && rand () == next, "missing children consume all placement draws", r);
 
 		reset_world ();
@@ -2995,7 +2999,8 @@ static void test_effects (void)
 		ex->data = 72;
 		cancel_model = 3;
 		srand (42);
-		HWCL_GrenadePieces (ex, r);
+		ex->exflags = r ? HWEX_RISING : 0;
+		HWCL_MultiGrenadePieceThink (ex);
 		cancel_model = 0;
 		int after_cancel = rand ();
 		srand (42);
@@ -3011,7 +3016,8 @@ static void test_effects (void)
 		ex->data = 72;
 		ex->origin[2] = 1000;
 		srand (42);
-		HWCL_GrenadePieces (ex, r);
+		ex->exflags = r ? HWEX_RISING : 0;
+		HWCL_MultiGrenadePieceThink (ex);
 		expect (ex->origin[2] >= 980 && ex->data == (r ? -20 : 0),
 			"reused parent preserves origin but reads reset power", r);
 	}

@@ -48,6 +48,7 @@
 #define HWEX_ROTATE		1
 #define HWEX_COLLIDE		2
 #define HWEX_STILL_FRAME	4
+#define HWEX_RISING		8
 
 /* cl_stream.rs's STREAM_ATTACHED, and the stream numbers, which the two games
  * share.  HWTE_STREAM_CHAIN / _FAMINE are in the TE_* enum already. */
@@ -453,7 +454,6 @@ static int HWCL_TEntEmpty (vec3_t p)
 /* ------------------------------------------------------------------ */
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex);
-static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 
 extern int HWCL_TryGrenadeSound (int *next, int channels, vec3_t origin,
 		int (*draw)(void), int (*play)(int, int, vec3_t));
@@ -470,7 +470,7 @@ typedef hwcl_explosion_t *(*hwcl_alloc_child_fn)(hwcl_explosion_t *, qmodel_t *,
 typedef void (*hwcl_emit_child_fn)(hwcl_explosion_t *, const void *, hwcl_explosion_update_fn, float);
 extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
 		int (*draw)(void), int rand_max, int (*resolve)(int, qmodel_t **, int *),
-		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward,
+		hwcl_explosion_update_fn update,
 		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
 
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
@@ -505,17 +505,18 @@ static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
 	HWCL_StopGrenade (ex);
 	Host_Propagate (HWCL_TryGrenadePieces (ex, cl.time, rand, RAND_MAX,
-			HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
+			HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink,
 			HWCL_AllocChild, HWCL_EmitChild));
 }
 
+_Static_assert (HWEX_RISING == 8, "cl_tent.rs grenade family");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 		"cl_tent.rs grenade child models");
 extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, float power, double now,
-		int frames, int rising, int (*draw)(void), int rand_max,
+		int frames, int exflags, int (*draw)(void), int rand_max,
 		void (*schedule)(hwcl_explosion_t *, double, double, float),
 		void (*read_origin)(hwcl_explosion_t *, vec3_t), int (*resolve)(int, qmodel_t **, int *),
-		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward,
+		hwcl_explosion_update_fn update,
 		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
 
 static void HWCL_SetGrenadeSchedule (hwcl_explosion_t *ex, double start, double end, float power)
@@ -531,22 +532,12 @@ static void HWCL_GrenadeOrigin (hwcl_explosion_t *parent, vec3_t origin)
 	VectorCopy (parent->origin, origin);
 }
 
-static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
-{
-	Host_Propagate (HWCL_TryGrenadeFragment (ex, ex->data, cl.time, ex->model->numframes,
-			rising, rand, RAND_MAX, HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin,
-			HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
-			HWCL_AllocChild, HWCL_EmitChild));
-}
-
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
 {
-	HWCL_GrenadePieces (ex, false);
-}
-
-static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex)
-{
-	HWCL_GrenadePieces (ex, true);
+	Host_Propagate (HWCL_TryGrenadeFragment (ex, ex->data, cl.time, ex->model->numframes,
+			ex->exflags, rand, RAND_MAX, HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin,
+			HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink,
+			HWCL_AllocChild, HWCL_EmitChild));
 }
 
 _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke == 18 &&
