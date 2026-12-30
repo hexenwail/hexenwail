@@ -29,6 +29,8 @@ class RatchetTest(unittest.TestCase):
                         GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.org')
         self.git('init', '-q')
         self.put(REVIEWS, '')
+        for root in ('engine/rust/src/lib.rs', 'engine/rust/audio/src/lib.rs'):
+            self.put(root, '#![forbid(unsafe_op_in_unsafe_fn)]')
 
     def git(self, *args):
         return subprocess.check_output(['git', *args], cwd=self.root, env=self.env, text=True).strip()
@@ -49,23 +51,41 @@ class RatchetTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0 if expected else 1, result.stdout + result.stderr)
         return result.stdout + result.stderr
 
-    def test_lint_migration_is_not_an_operation_allowance(self):
+    def test_crate_gate_cannot_be_lowered_or_nested(self):
+        self.baseline('')
+        for root in ('engine/rust/src/lib.rs', 'engine/rust/audio/src/lib.rs'):
+            self.put(root, '#![deny(unsafe_op_in_unsafe_fn)]')
+            self.assertIn(root + ': require crate-level', self.check(False))
+            self.put(root, 'mod inner { #![forbid(unsafe_op_in_unsafe_fn)] }')
+            self.assertIn(root + ': require crate-level', self.check(False))
+            self.put(root, '#![forbid( unsafe_op_in_unsafe_fn )]')
+        self.check(True)
+
+    def test_unchanged_boundary_cannot_lose_review(self):
+        self.put(REVIEWS, f'{MODULE}\t#2111: pointer readable for one byte\n')
+        self.baseline(EXPLICIT)
+        self.put(REVIEWS, '')
+        self.assertIn('outside reviewed surface', self.check(False))
+
+    def test_last_boundary_retires_review(self):
+        self.put(REVIEWS, f'{MODULE}\t#2111: pointer readable for one byte\n')
+        self.baseline(EXPLICIT)
+        self.put(MODULE, 'fn safe() {}')
+        self.assertIn('remove its review', self.check(False))
+        self.put(REVIEWS, '')
+        self.check(True)
+
+    def test_wrappers_are_part_of_the_reviewed_boundary(self):
         self.baseline(IMPLICIT)
         self.put(MODULE, EXPLICIT)
-        self.assertIn('lint migration: +1', self.check(True))
-        self.put(MODULE, EXPLICIT.replace('*p', '*p.add(1)'))
-        self.assertIn('boundary change: unsafe_fn', self.check(False))
-        self.put(MODULE, IMPLICIT.replace('*p', '*p.add(1)'))
-        self.assertIn('boundary change: unsafe_fn', self.check(False))
-        self.put(MODULE, EXPLICIT + '\nunsafe fn extra() {}')
-        mixed = self.check(False)
-        self.assertIn('lint migration: +1', mixed)
-        self.assertIn('boundary change: unsafe_fn', mixed)
+        self.assertIn('boundary change: unsafe_block, unsafe_fn', self.check(False))
+        self.put(REVIEWS, f'{MODULE}\t#2111: pointer readable for one byte\n')
+        self.check(True)
 
     def test_explicit_regression_is_not_a_deletion(self):
         self.baseline(EXPLICIT)
         self.put(MODULE, IMPLICIT)
-        self.assertIn('removed explicit wrapper', self.check(False))
+        self.assertIn('boundary change: unsafe_fn', self.check(False))
         (self.root / MODULE).unlink()
         self.check(True)
 

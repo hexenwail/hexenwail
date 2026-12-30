@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 inventory = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name('rust-unsafe-inventory.py'))))
 REVIEWS = Path('scripts/rust-unsafe-reviews.tsv')
+ROOTS = {Path('engine/rust/src/lib.rs'), Path('engine/rust/audio/src/lib.rs')}
 
 
 def subsystem(path, role):
@@ -38,20 +39,15 @@ def subsystem(path, role):
     return 'runtime #2114'
 
 
-def tokens(node, unwrap=False):
+def tokens(node):
     """Keep token boundaries and literals, ignoring comments and layout."""
     if node.type in ('line_comment', 'block_comment'):
         return
     if not node.child_count:
         yield node.text
         return
-    children = node.children
-    if unwrap and node.type == 'unsafe_block':
-        # Ignore only the wrapper. Adding a call, dereference or even changing
-        # an argument inside it still changes the unsafe function's contents.
-        children = next(c for c in children if c.type == 'block').children[1:-1]
-    for child in children:
-        yield from tokens(child, unwrap)
+    for child in node.children:
+        yield from tokens(child)
 
 
 def scope(node):
@@ -65,31 +61,24 @@ def scope(node):
     return tuple(names)
 
 
-def surface(path, role, data, compare):
-    counts, regions, wrappers = Counter(), Counter(), Counter()
-    root = inventory.source_tree(path, role, data)
-    unsafe_functions = {}
+def surface(root, compare):
+    counts, regions = Counter(), Counter()
     for kind, node, test in inventory.unsafe_items(root):
         if test:
             continue
         counts[kind] += 1
-        if not compare:
-            continue
-        # Syntax counts alone miss operations inside existing blocks and
-        # implicit operations inside unsafe functions. Compare their bodies
-        # conservatively, not line numbers or a fungible subsystem total.
-        if kind == 'unsafe_block':
-            parent = node.parent
-            while parent and parent.type != 'function_item':
-                parent = parent.parent
-            if parent and parent.id in unsafe_functions:
-                wrappers[unsafe_functions[parent.id], tuple(tokens(node, unwrap=True))] += 1
-                continue
-        region = kind, scope(node), tuple(tokens(node, unwrap=kind == 'unsafe_fn'))
-        regions[region] += 1
-        if kind == 'unsafe_fn':
-            unsafe_functions[node.id] = region
-    return counts, regions, wrappers
+        if compare:
+            # Include nested blocks in the function's token stream: moving
+            # an operation into or out of a wrapper now needs review too.
+            regions[kind, scope(node), tuple(tokens(node))] += 1
+    return counts, regions
+
+
+def explicit_operations(root):
+    # A comment, nested module or cfg-dependent attribute is not a crate gate.
+    return any(node.type == 'inner_attribute_item' and
+               b''.join(tokens(node)) == b'#![forbid(unsafe_op_in_unsafe_fn)]'
+               for node in root.named_children)
 
 
 def reviews(text):
@@ -122,33 +111,32 @@ def check(base):
     tracked = paths('ls-files', '-z', '--', '*.rs')
     before, after = defaultdict(Counter), defaultdict(Counter)
     required = set()
+    boundaries = set()
+    unguarded = ROOTS.copy()
     for path in sorted(tracked | changed):
         role = inventory.role(path)
         if role in ('replay', 'test', 'example'):
             continue
         group = subsystem(path, role)
         data = path.read_bytes() if path in tracked and path.exists() else b''
-        new, regions, wrappers = surface(path, role, data, path in changed)
+        root = inventory.source_tree(path, role, data)
+        if path in ROOTS and explicit_operations(root):
+            unguarded.remove(path)
+        new, regions = surface(root, path in changed)
+        if new:
+            boundaries.add(path)
         after[group].update(new)
         if path not in changed:
             before[group].update(new)
             continue
         old_data = git('show', f'{base}:{path}') if path in original else b''
-        old, prior, wrapped = surface(path, role, old_data, True)
+        old, prior = surface(inventory.source_tree(path, role, old_data), True)
         before[group].update(old)
         additions = regions - prior
-        # Deleting a function retires its wrappers. Removing a wrapper from
-        # a surviving function instead makes previously explicit work implicit.
-        regression = any(fn in regions for fn, _ in wrapped - wrappers)
-        migration = sum(n for (fn, _), n in (wrappers - wrapped).items() if fn in prior)
-        if migration:
-            print(f'{group}: {path}: lint migration: +{migration} explicit blocks')
-        if not additions and not regression:
+        if not additions:
             continue
         required.add(path)
         kinds = sorted({kind for kind, _, _ in additions})
-        if regression:
-            kinds.append('changed/removed explicit wrapper')
         status = 'boundary change' if old else 'new boundary'
         print(f'{group}: {path}: {status}: {", ".join(kinds)}')
 
@@ -156,12 +144,21 @@ def check(base):
     print('subsystem', *inventory.KINDS, sep='\t')
     for group in sorted(after):
         print(group, *(f'{before[group][k]}->{after[group][k]}' for k in inventory.KINDS), sep='\t')
+    for path in sorted(unguarded):
+        print(f'{path}: require crate-level #![forbid(unsafe_op_in_unsafe_fn)]')
+    # Cover unchanged modules too. A deleted review must not erase a live
+    # boundary, and removing the last unsafe item retires its review.
+    required.update(boundaries - previous.keys())
+    required.update(boundaries - current.keys())
+    stale = current.keys() - boundaries
+    for path in sorted(stale):
+        print(f'{path}: no production boundary remains; remove its review')
     fresh = {path for path, reason in current.items() if previous.get(path) != reason}
     for path in sorted(required - fresh):
         print(f'{path}: unsafe outside reviewed surface; add or update {REVIEWS} with #issue: invariant')
     for path in sorted(fresh - required):
         print(f'{path}: unused unsafe review in {REVIEWS}')
-    return required == fresh
+    return not unguarded and not stale and required == fresh
 
 
 if __name__ == '__main__':
