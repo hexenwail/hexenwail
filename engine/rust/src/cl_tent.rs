@@ -929,11 +929,14 @@ fn launch_grenade_piece(
 // The caller supplies the original integer rand()/RAND_MAX draws. Raven
 // stored each jitter in a float before adding it to the double clock.
 #[cfg(feature = "cl_hw_serverdata")]
+type GrenadeSchedule = extern "C" fn(*mut u8, f64, f64, f32, &mut Vec3);
+
+#[cfg(feature = "cl_hw_serverdata")]
 fn schedule_grenade_piece(
-    parent: *mut u8, schedule: extern "C" fn(*mut u8, f64, f64, f32),
+    parent: *mut u8, schedule: GrenadeSchedule,
     mut power: f32, now: f64, frames: i32,
     rising: bool, draw: extern "C" fn() -> i32, rand_max: i32,
-) -> i32 {
+) -> (i32, Vec3) {
     // Raven's integer division only yields one at RAND_MAX.
     let delay_roll = (!rising && draw() == rand_max) as i32;
     let duration_roll = (draw() == rand_max) as i32;
@@ -954,9 +957,10 @@ fn schedule_grenade_piece(
         start -= 0.4;
         end -= 0.4;
     }
-    schedule(parent, start, end, power);
-    if power <= 71.0 { return 0; }
-    2 + if rising { draw() % 3 } else { draw() & 3 }
+    let mut origin = [0.0; 3];
+    schedule(parent, start, end, power, &mut origin);
+    let count = if power <= 71.0 { 0 } else if rising { 2 + draw() % 3 } else { 2 + (draw() & 3) };
+    (count, origin)
 }
 
 // The origin is captured before allocation, but power comes from the
@@ -990,18 +994,14 @@ fn plan_grenade_child(
 extern "C" fn try_grenade_fragment(
     parent: *mut u8, power: f32, now: f64, frames: i32, effect_flags: i32,
     draw: extern "C" fn() -> i32, rand_max: i32,
-    schedule: extern "C" fn(*mut u8, f64, f64, f32),
-    read_origin: extern "C" fn(*mut u8, &mut Vec3),
+    schedule: GrenadeSchedule,
     resolve: FramedModel, update: ExplosionUpdate,
     alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
     let rising = effect_flags & GRENADE_RISING != 0;
-    let count = schedule_grenade_piece(parent, schedule, power, now, frames, rising, draw, rand_max);
-    // A child can replace its own parent. Never retain a pool reference
-    // across allocation or reuse the previous child's starting point.
+    let (count, mut origin) =
+        schedule_grenade_piece(parent, schedule, power, now, frames, rising, draw, rand_max);
     for _ in 0..count {
-        let mut origin = [0.0; 3];
-        read_origin(parent, &mut origin);
         let child = plan_grenade_child(&origin, rising, draw, rand_max);
         let status = with_framed_model(child.model, resolve, |model, frames| {
             let mut power = 0.0;
@@ -1009,6 +1009,9 @@ extern "C" fn try_grenade_fragment(
             let mut piece = ExplosionMotion::default();
             let power = init_grenade_child(&mut piece, &child, now, frames, power, rising);
             emit(slot, &piece, Some(update), power);
+            // Only a successful allocation into the parent slot changes
+            // the starting point for subsequent siblings.
+            if slot == parent { origin = piece.origin; }
         });
         if status != 0 { return status; }
     }

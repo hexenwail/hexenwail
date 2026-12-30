@@ -967,7 +967,7 @@ static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
 	return HWCL_TryGrenadeFragment (ex, ex->data, 100, frames, rising ? HWEX_RISING : 0,
 			grenade_draw, RAND_MAX,
-			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin, HWCL_TryEffectModelFrames,
+			HWCL_SetGrenadeSchedule, HWCL_TryEffectModelFrames,
 			HWCL_MultiGrenadePieceThink, HWCL_AllocChild, HWCL_EmitChild);
 }
 
@@ -3009,17 +3009,26 @@ static void test_effects (void)
 				"cancelled child lookup stops after one placement", r);
 
 		reset_world ();
+		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+		ex->data = 72;
+		ex->origin[2] = 1000;
+		memset (grenade_rolls, 0, sizeof(grenade_rolls));
+		grenade_cursor = 0;
+		expect (!run_fragment (ex, 5, r) && hwcl_explosions[1].origin[2] == (r ? 1030 : 996) &&
+				hwcl_explosions[2].origin[2] == hwcl_explosions[1].origin[2],
+			"siblings use the same origin while the parent survives", r);
+
+		reset_world ();
 		fill_pool ();
 		for (n = 0; n < HWCL_MAX_EXPLOSIONS; ++n)
 			hwcl_explosions[n].startTime = cl.time + 1;
 		ex = hwcl_explosions; /* slot zero is reused when no start predates now */
 		ex->data = 72;
 		ex->origin[2] = 1000;
-		srand (42);
-		ex->exflags = r ? HWEX_RISING : 0;
-		HWCL_MultiGrenadePieceThink (ex);
-		expect (ex->origin[2] >= 980 && ex->data == (r ? -20 : 0),
-			"reused parent preserves origin but reads reset power", r);
+		grenade_cursor = 0;
+		expect (!run_fragment (ex, 5, r) && ex->origin[2] == (r ? 1060 : 992) &&
+				ex->data == (r ? -20 : 0),
+			"two parent replacements accumulate offsets but read reset power", r);
 	}
 
 	/* 18. pool_full_think_reuses_linked_slot: with every slot live, a

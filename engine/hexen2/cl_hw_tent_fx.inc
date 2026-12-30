@@ -514,28 +514,24 @@ _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 		"cl_tent.rs grenade child models");
 extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, float power, double now,
 		int frames, int exflags, int (*draw)(void), int rand_max,
-		void (*schedule)(hwcl_explosion_t *, double, double, float),
-		void (*read_origin)(hwcl_explosion_t *, vec3_t), int (*resolve)(int, qmodel_t **, int *),
-		hwcl_explosion_update_fn update,
+		void (*schedule)(hwcl_explosion_t *, double, double, float, vec3_t),
+		int (*resolve)(int, qmodel_t **, int *), hwcl_explosion_update_fn update,
 		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
 
-static void HWCL_SetGrenadeSchedule (hwcl_explosion_t *ex, double start, double end, float power)
+static void HWCL_SetGrenadeSchedule (hwcl_explosion_t *ex, double start, double end,
+		float power, vec3_t origin)
 {
 	HWCL_StopGrenade (ex);
 	ex->startTime = start;
 	ex->endTime = end;
 	ex->data = power;
-}
-
-static void HWCL_GrenadeOrigin (hwcl_explosion_t *parent, vec3_t origin)
-{
-	VectorCopy (parent->origin, origin);
+	VectorCopy (ex->origin, origin);
 }
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryGrenadeFragment (ex, ex->data, cl.time, ex->model->numframes,
-			ex->exflags, rand, RAND_MAX, HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin,
+			ex->exflags, rand, RAND_MAX, HWCL_SetGrenadeSchedule,
 			HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink,
 			HWCL_AllocChild, HWCL_EmitChild));
 }
