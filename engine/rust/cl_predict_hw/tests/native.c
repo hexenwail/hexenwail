@@ -152,10 +152,21 @@ static void prediction_target (void)
 	CHECK (!target ());
 	cl_entities[HWCL_MAX_CLIENTS].model = &decoration;
 	CHECK (target () == &cl_entities[HWCL_MAX_CLIENTS]);
+	hwcl_pred_result_t result = {.valid = 1, .replayed = 1};
+	hwcl_frame_plan_t plan = HWCL_PredStartFrame (&hwcl_pred, hwcl_server_state.players,
+			hwcl_server_state.viewentity, hwcl_playernum, false, &result);
+	CHECK (!plan.reach && result.valid && !result.replayed);
 	hwcl_server_state.viewentity = 1;
 	CHECK (!target ());
+	plan = HWCL_PredStartFrame (&hwcl_pred, hwcl_server_state.players,
+			hwcl_server_state.viewentity, hwcl_playernum, true, &result);
+	CHECK (!plan.reach && !result.valid);
 	hwcl_server_state.viewentity = 0;
 	CHECK (!target ());
+	result.valid = 1;
+	plan = HWCL_PredStartFrame (&hwcl_pred, hwcl_server_state.players,
+			hwcl_server_state.viewentity, hwcl_playernum, false, &result);
+	CHECK (!plan.reach && !result.valid);
 	hwcl_server_state.viewentity = HWCL_MAX_CLIENTS;
 	hwcl_server_state.players[hwcl_playernum].active = false;
 	CHECK (!target ());

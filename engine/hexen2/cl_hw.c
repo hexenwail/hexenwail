@@ -1077,10 +1077,8 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
  * arrived this frame were parsed. */
 static void HWCL_PredictFrame (void)
 {
-	qboolean visible = HWCL_PredictionTarget (hwcl_server_state.players,
-			hwcl_server_state.viewentity, hwcl_playernum) != NULL;
-	hwcl_frame_plan_t plan = HWCL_PredStartFrame (&hwcl_pred, visible,
-			hw_predict.integer, &hwcl_result);
+	hwcl_frame_plan_t plan = HWCL_PredStartFrame (&hwcl_pred, hwcl_server_state.players,
+			hwcl_server_state.viewentity, hwcl_playernum, hw_predict.integer, &hwcl_result);
 
 	if (!plan.reach)
 		return;

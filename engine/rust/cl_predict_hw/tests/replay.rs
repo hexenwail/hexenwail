@@ -155,7 +155,7 @@ fn record_frame(p: &mut Predictor, frame: i32, now: f64) {
 fn run_frame(p: &mut Predictor, frame: i32, now: f64) -> i32 {
     let visible = frame % 43 != 4 && !matches!(frame % 41, 25 | 26);
     let mut result = Prediction { valid: 1, replayed: 1, ..Prediction::default() };
-    let mut plan = HWCL_PredStartFrame(p, visible as i32, (frame % 39 != 5) as i32, &mut result);
+    let mut plan = start_frame(p, visible, frame % 39 != 5, &mut result);
     if plan.reach == 0. {
         assert_eq!((result.valid, result.replayed), (visible as i32, 0));
         return visible as i32; // Only the visible client takes the single-step fallback.
@@ -292,7 +292,7 @@ fn replay_keeps_single_step_buttons() {
     assert_eq!((result.valid, result.replayed, result.oldbuttons), (1, 1, 2));
     assert_eq!(result.origin[0], 42.);
     let mut p: Predictor = unsafe { zeroed() };
-    let plan = HWCL_PredStartFrame(&mut p, 1, 1, &mut result);
+    let plan = start_frame(&mut p, true, true, &mut result);
     assert_eq!((plan.replay.remaining, plan.reach), (-1, 256.));
     // An interrupted replay must not discard the last committed position.
     assert_eq!((result.valid, result.replayed, result.origin[0]), (1, 0, 42.));
@@ -309,11 +309,11 @@ fn replay_window_after_wrap() {
     for sequence in 1..=end {
         p.record(sequence, Command { msec: 10, ..Command::default() });
     }
-    let lost = HWCL_PredStartFrame(&mut p, 1, 1, &mut result);
+    let lost = start_frame(&mut p, true, true, &mut result);
     assert_eq!((lost.replay.remaining, lost.reach), (-1, 256. + RING as f32 * 10.));
     for (ack, remaining) in [(end - 2, 2), (end, 0)] {
         HWCL_PredAck(&mut p, ack, &ZERO, &ZERO, &WALK, 0, 1., 64.);
-        let plan = HWCL_PredStartFrame(&mut p, 1, 1, &mut result);
+        let plan = start_frame(&mut p, true, true, &mut result);
         assert_eq!(plan.replay.remaining, remaining);
         assert_eq!(plan.reach, 256. + remaining as f32 * 10.);
     }
@@ -325,7 +325,7 @@ fn publish_only_after_partial_step_returns() {
     let mut result = Prediction { valid: 1, origin: [42.; 3], ..Prediction::default() };
     HWCL_PredAck(&mut p, 0, &ZERO, &ZERO, &WALK, 0, 0., 64.);
     p.record(1, Command { msec: 14, ..Command::default() });
-    let mut plan = HWCL_PredStartFrame(&mut p, 1, 1, &mut result);
+    let mut plan = start_frame(&mut p, true, true, &mut result);
     for x in [1., 2.] {
         assert_eq!(HWCL_PredAdvanceFrame(&mut p, &mut plan, &mut result, 1., 0.007, 0., 0.), 1);
         assert_eq!((result.replayed, result.origin[0]), (0, 42.));
@@ -335,7 +335,7 @@ fn publish_only_after_partial_step_returns() {
     assert_eq!((result.replayed, result.origin[0], result.ran, result.part), (1, 2., 1, 7));
 
     p.clamp_until = 2.;
-    let mut plan = HWCL_PredStartFrame(&mut p, 1, 1, &mut result);
+    let mut plan = start_frame(&mut p, true, true, &mut result);
     assert_eq!(HWCL_PredAdvanceFrame(&mut p, &mut plan, &mut result, 1., 0., 0., 0.), 1);
     plan.replay.state.origin[0] = 99.;
     assert_eq!(HWCL_PredAdvanceFrame(&mut p, &mut plan, &mut result, 1., 0., 0., 0.), 0);

@@ -685,15 +685,26 @@ mod ffi {
         p.error_valid
     }
 
+    #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
-    pub extern "C" fn HWCL_PredStartFrame(
-        p: &mut Predictor, visible: c_int, enabled: c_int, result: &mut Prediction,
+    pub unsafe extern "C" fn HWCL_PredStartFrame(
+        p: &mut Predictor, players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+        view: c_int, local: c_int, enabled: c_int, result: &mut Prediction,
+    ) -> FramePlan {
+        // Use the raw server view, never the presentation camera fallback.
+        // Even with replay disabled, a visible single step remains valid.
+        let target = unsafe { crate::cl_entities_hw::HWCL_PredictionTarget(players, view, local) };
+        start_frame(p, !target.is_null(), enabled != 0, result)
+    }
+
+    pub(super) fn start_frame(
+        p: &mut Predictor, visible: bool, enabled: bool, result: &mut Prediction,
     ) -> FramePlan {
         result.replayed = 0;
-        if visible == 0 {
+        if !visible {
             result.valid = 0;
         }
-        if visible == 0 || enabled == 0 {
+        if !visible || !enabled {
             p.offset = [0.0; 3];
             return FramePlan { replay: p.replay_cursor(0), reach: 0.0, commands: -1 };
         }

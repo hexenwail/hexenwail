@@ -181,8 +181,8 @@ typedef struct
 	int commands;
 } hwcl_frame_plan_t;
 
-extern hwcl_frame_plan_t HWCL_PredStartFrame (hwcl_predict_t *p, qboolean visible,
-		int enabled, hwcl_pred_result_t *result);
+extern hwcl_frame_plan_t HWCL_PredStartFrame (hwcl_predict_t *p, const hwcl_entity_state_t *players,
+		int view, int local, int enabled, hwcl_pred_result_t *result);
 extern qboolean HWCL_PredAdvanceFrame (hwcl_predict_t *p, hwcl_frame_plan_t *plan,
 		hwcl_pred_result_t *result, double now, double remainder, double dt, double tau);
 extern int HWCL_PredBegin (const hwcl_predict_t *p, hwcl_pred_replay_t *r);
