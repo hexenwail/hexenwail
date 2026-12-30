@@ -415,7 +415,7 @@ extern "C" fn try_read_bone_hit(
         count = byte();
         if count < 0 { return 0; }
     }
-    mark_point_impact(kind, &pos);
+    mark_impact(&pos, kind, 0, 0);
     bone_particles(&mut pos, kind, count, draw(), particles);
     if !power {
         // The ricochet roll follows the particle palette draw.
@@ -1480,11 +1480,15 @@ fn impact_sprite(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn mark_point_impact(_kind: i32, _pos: &Vec3) {
+fn mark_impact(_pos: &Vec3, _kind: i32, _variant: i32, _material: i32) {
+    // Bone and ice encode wall hits differently. Crossbow flesh takes
+    // precedence over the no-damage mark without suppressing smoke.
     #[cfg(not(feature = "platform_web_soft"))]
-    add_decal(_pos, match _kind {
-        51 | 63 | 67 => 0, // axe bounce, acid ball and bone ricochet
-        _ => 2,
+    add_decal(_pos, match (_kind, _variant, _material) {
+        (40, _, FLESH) => 1, // blood
+        (36 | 40, 0, _) | (42, 1, _) | (51 | 63 | 67, _, _) => 0, // impact
+        (36 | 40 | 42, _, _) => return,
+        _ => 2, // scorch
     });
 }
 
@@ -1493,7 +1497,7 @@ fn read_marked_impact(kind: i32, point: extern "C" fn(&mut Vec3) -> i32) -> Opti
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return None; }
     // One mark per complete impact, independent of model availability or sprite budget.
-    mark_point_impact(kind, &pos);
+    mark_impact(&pos, kind, 0, 0);
     Some(pos)
 }
 
@@ -1575,11 +1579,7 @@ extern "C" fn try_read_hit_layers(
     let mut pos = [0.0; 3];
     let variant = read_hit_variant(kind, &mut pos, point, byte);
     if variant < 0 { return 0; }
-    // Bone and ice encode wall hits differently.
-    #[cfg(not(feature = "platform_web_soft"))]
-    if matches!((kind, variant), (36, 0) | (42, 1)) {
-        add_decal(&pos, 0);
-    }
+    mark_impact(&pos, kind, variant, 0);
     let id = match kind {
         36 => 5, // bone smoke
         42 => {
@@ -1622,11 +1622,7 @@ extern "C" fn try_read_crossbow_hit(
     let material = byte();
     let damage = byte();
     if material < 0 || damage < 0 { return 0; }
-    // Flesh takes precedence over a no-damage mark without suppressing smoke.
-    #[cfg(not(feature = "platform_web_soft"))]
-    if material == FLESH || damage == 0 {
-        add_decal(&pos, (material == FLESH) as i32);
-    }
+    mark_impact(&pos, 40, damage, material);
     let mut angles = [0.0; 3];
     orient(&direction, &mut angles);
     // A missing bolt still permits smoke on an invulnerable hit.
