@@ -86,6 +86,29 @@ pub struct Entity {
 const ENTITIES: usize = 768;
 const PLAYERS: usize = 32;
 
+fn event_origin<'a>(
+    players: &'a [Entity; PLAYERS], entities: &'a [Entity; ENTITIES], number: c_int,
+) -> Option<&'a [f32; 3]> {
+    let state = match number as usize {
+        0 => return None, // world
+        n @ 1..=PLAYERS => &players[n - 1],
+        n => entities.get(n)?,
+    };
+    (state.active != 0).then_some(&state.origin)
+}
+
+/// # Safety
+/// Supply both initialized packet tables. Consume the returned origin, if
+/// non-null, before the next state update.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_EventOrigin(
+    players: *const [Entity; PLAYERS], entities: *const [Entity; ENTITIES], number: c_int,
+) -> *const f32 {
+    // SAFETY: the client owns both tables and lookup cannot reenter it.
+    event_origin(unsafe { &*players }, unsafe { &*entities }, number)
+        .map_or(core::ptr::null(), |origin| origin.as_ptr())
+}
+
 /// Refresh after every playerinfo without falling back to the local player.
 ///
 /// # Safety

@@ -553,8 +553,6 @@ static void HWCL_SkipAngles (int count)
 		MSG_ReadAngle ();
 }
 
-#include "cl_hw_projectiles.inc"
-
 /* The original HexenWorld client's FindState, for the temp entities that
  * name an entity: where is entity n in the latest packet?  Players are
  * 1..HWCL_MAX_CLIENTS, and the local one is wherever prediction put it, as
@@ -726,7 +724,7 @@ static void HWCL_ParseMuzzleFlash (void)
 		AngleVectors (cl.viewangles, forward, right, up);
 	else
 		AngleVectors (cl_entities[entitynum].angles, forward, right, up);
-	HWCL_MuzzleLight (dl, state->origin, forward, cl.time);
+	HWCL_MuzzleLight (dl, origin, forward, cl.time);
 }
 
 static int HWCL_ClampModelFrame (qmodel_t *model, int frame)
@@ -996,7 +994,6 @@ static void HWCL_ParsePlayerInfo (void)
 static void HWCL_ParseServerMessage (void)
 {
 	int command;
-	const char *text;
 
 	/* These compact records describe only the current network update.  Keep
 	 * them out of cl_entities and replace the presentation set atomically per

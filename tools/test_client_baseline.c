@@ -1067,22 +1067,19 @@ static void hw_score_packets (void)
 		svc_stufftext
 	};
 	packet_begin (buf, sizeof(buf));
-	HWCL_ReadScore (scores, 2, false);
-	HWCL_ReadScore (scores, 2, false);
-	HWCL_ReadScore (NULL, 0, false);
-	HWCL_ReadScore (scores, 2, true);
-	HWCL_ReadScore (scores, 2, true);
-	HWCL_ReadScore (NULL, 2, true);
+	cl.scores = scores;
+	cl.maxclients = 2;
+	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	assert (HWCL_SkipPresentation (36)); /* updateping */
+	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	cl.scores = NULL;
+	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	cl.maxclients = 0;
 	assert (scores[1].frags == -2 && scores[1].entertime == 2.5f);
 	assert (!scores[0].frags && !scores[2].frags);
 	aligned ();
-
-	packet_begin (buf, 2);
-	HWCL_ReadScore (scores, 2, false);
-	assert (msg_badread && msg_readcount == 1 && scores[1].frags == -1);
-	packet_begin (buf, 4);
-	HWCL_ReadScore (scores, 2, true);
-	assert (msg_badread && msg_readcount == 1);
 }
 
 static void lightstyle_packet (void)
@@ -1091,21 +1088,43 @@ static void lightstyle_packet (void)
 	lightstyle_t *last = &cl_lightstyle[255];
 
 	packet_begin (buf, sizeof(buf));
-	assert (CL_ReadLightstyle ());
+	assert (CL_ReadLightstyle (true));
 	assert (last->length == 3 && !strcmp (last->map, "2az"));
 	assert (last->average == 'm' && last->peak == 'z');
-	assert (CL_ReadLightstyle ());
+	assert (CL_ReadLightstyle (true));
 	assert (!cl_lightstyle[0].length && cl_lightstyle[0].average == 'l' &&
 		cl_lightstyle[0].peak == 'l');
 	aligned ();
 
 	packet_begin (buf, 0);
-	assert (!CL_ReadLightstyle () && msg_badread && !msg_readcount);
+	assert (!CL_ReadLightstyle (true) && msg_badread && !msg_readcount);
 	assert (!strcmp (last->map, "2az"));
 	/* MSG_ReadString returns the terminated prefix and marks the short read. */
 	packet_begin (buf, 3);
-	CL_ReadLightstyle ();
+	CL_ReadLightstyle (true);
 	assert (msg_badread && msg_readcount == 3 && !strcmp (last->map, "2a"));
+}
+
+static void hw_viewmodel_packets (void)
+{
+	/* Tint, two independent view flags, then clear just one of them. */
+	byte wire[] = {53, 231, 56, 64, 56, 128, 57, 64, 53};
+	hwcl_entity_state_t state = {.drawflags = 13};
+	packet_begin (wire, sizeof(wire));
+	for (int i = 0; i < 5; i++) {
+		HWCL_ReadView (MSG_ReadByte (), &hwcl_server_state.viewentity, &hwcl_view_drawflags);
+		if (i == 4) break;
+		HWCL_ApplyViewModel (&state);
+		assert (cl.viewent.colorshade == 231 && !msg_badread);
+		if (i == 1) {
+			assert (cl.viewent.drawflags == (13 | 64));
+			state.drawflags = 8; /* later player update omits the view-only flag */
+		}
+		if (i == 2) assert (cl.viewent.drawflags == (8 | 64 | 128));
+		if (i == 3) assert (cl.viewent.drawflags == (8 | 128) && msg_readcount == 8);
+	}
+	assert (msg_badread && msg_readcount == 9);
+	hwcl_view_drawflags = 0;
 }
 
 static void hw_hud (void)
@@ -1485,6 +1504,9 @@ int main (void)
 	cl.worldmodel = cl.model_precache[300] = &model;
 	lightstyles ();
 	scoreboard_updates ();
+	hw_score_packets ();
+	lightstyle_packet ();
+	hw_viewmodel_packets ();
 	hw_skipped_presentation ();
 	hw_hud ();
 	reliable_commands ();
