@@ -1336,6 +1336,32 @@ static void hw_appearance (void)
 	cl.maxclients = 0;
 }
 
+static void player_view_baseline (void)
+{
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0}, discard = {0};
+	byte wire[] = {31, 0, 0, 8, 0, 240, 255, 24, 0, 42, HW_SVC_NOP};
+	int dead = 0, crouched = 0;
+	int old_view = cl.viewentity;
+	entity_t *view = &cl_entities[7];
+	entity_state2_t saved = view->baseline;
+	cl.viewentity = 7;
+	view->baseline.flags = 0x40;
+	view->baseline.origin[0] = 99;
+	packet_begin (wire, sizeof(wire));
+	assert (!HWCL_ReadPlayer (players, &discard, 0, &dead, &crouched));
+	assert (MSG_ReadByte () == HW_SVC_NOP && !msg_badread);
+	HWCL_PublishPlayerView (players, 0);
+	HWCL_PublishPlayerView (players, 33);
+	HWCL_PublishPlayerView (players, 1); /* inactive */
+	assert (view->baseline.flags == 0x40 && view->baseline.origin[0] == 99);
+	HWCL_PublishPlayerView (players, 32);
+	assert (view->baseline.flags == (0x40 | BE_ON));
+	assert (view->baseline.origin[0] == 1 && view->baseline.origin[1] == -2
+			&& view->baseline.origin[2] == 3);
+	view->baseline = saved;
+	cl.viewentity = old_view;
+}
+
 int main (void)
 {
 	const int h2[] = {18, 19, 20, 21, 100};
@@ -1357,6 +1383,7 @@ int main (void)
 	plaques ();
 	display_messages ();
 	hw_inventory ();
+	player_view_baseline ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];
 		for (int opt = 0; opt <= 1; opt++) {

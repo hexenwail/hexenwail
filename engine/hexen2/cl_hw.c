@@ -1176,19 +1176,8 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseDownload ();
 			break;
 		case HW_SVC_PLAYERINFO:
-			{
-				int slot = hwcl_server_state.viewentity - 1;
-				HWCL_ParsePlayerInfo ();
-				if (slot >= 0 && slot < HWCL_MAX_CLIENTS &&
-					hwcl_server_state.players[slot].active)
-				{
-					entity_t *ent = &cl_entities[cl.viewentity];
-					const hwcl_entity_state_t *state =
-						&hwcl_server_state.players[slot];
-					VectorCopy (state->origin, ent->baseline.origin);
-					ent->baseline.flags |= BE_ON;
-				}
-			}
+			HWCL_ParsePlayerInfo ();
+			HWCL_PublishPlayerView (hwcl_server_state.players, hwcl_server_state.viewentity);
 			break;
 		case HW_SVC_NAILS:
 			HWCL_ParseNails ();
