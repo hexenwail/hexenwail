@@ -132,6 +132,13 @@ pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
     0
 }
 
+// Ramp zero means no translation. HW receives untrusted integer userinfo;
+// H2 keeps the original nibbles for diagnostics before selecting ramps.
+#[export_name = "CL_PlayerColorRamp"]
+extern "C" fn color_ramp(color: i32) -> i32 {
+    if (1..=10).contains(&color) { color } else { 0 }
+}
+
 // The class table has two masks followed by ten selectable color rows.
 // Bottom wins where both masks select the same pixel. Invalid selectors
 // and unavailable classes leave the original colormap intact.
@@ -139,20 +146,18 @@ unsafe fn translate_palette(
     dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; 5],
     class: i32, colors: i32,
 ) {
-    let top = (colors >> 4) & 15;
-    let bottom = colors & 15;
-    let top_on = (1..=10).contains(&top);
-    let bottom_on = (1..=10).contains(&bottom);
-    if !(1..=5).contains(&class) || !(top_on || bottom_on) {
+    let top = color_ramp((colors >> 4) & 15);
+    let bottom = color_ramp(colors & 15);
+    if !(1..=5).contains(&class) || (top == 0 && bottom == 0) {
         ptr::copy_nonoverlapping(source, dest, 64 * 256);
         return;
     }
     let masks = data.add(256 + offsets[class as usize - 1] as usize);
     let mut indices = [0u8; 256];
     for (i, index) in indices.iter_mut().enumerate() {
-        *index = if bottom_on && *masks.add(256 + i) != 255 {
+        *index = if bottom != 0 && *masks.add(256 + i) != 255 {
             *masks.add((bottom as usize + 1) * 256 + i)
-        } else if top_on && *masks.add(i) != 255 {
+        } else if top != 0 && *masks.add(i) != 255 {
             *masks.add((top as usize + 1) * 256 + i)
         } else { i as u8 };
     }
@@ -688,9 +693,33 @@ fn normalized(mut a: f32) -> f32 {
     else if a <= 360.0 { a += (360 * (1 + (-a / 360.0) as i32)) as f32; }
     half_turn(a)
 }
-unsafe fn set_angles(interpolate: bool) {
-    for current in &mut *F.viewangles {
-        let new = angle();
+// H2 rejects a bad index before reading its value. HW discards the
+// complete record instead, so the next command stays aligned.
+unsafe fn read_stat(stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
+    let value = if compact { byte() } else { long() };
+    stats.get_mut(index as usize).map(|slot| core::mem::replace(slot, value))
+}
+
+#[export_name = "HWCL_ReadStat"]
+unsafe extern "C" fn hw_stat(stats: *mut [i32; 32], compact: i32) {
+    let index = byte();
+    read_stat(&mut *stats, index, compact != 0);
+}
+
+#[export_name = "CL_ReadViewFlags"]
+unsafe extern "C" fn view_flags(flags: *mut i32, clear: i32) {
+    let mask = byte();
+    if clear != 0 { *flags &= !mask; } else { *flags |= mask; }
+}
+
+#[export_name = "HWCL_ReadViewAngles"]
+unsafe extern "C" fn hw_angles(dest: *mut Vec3) {
+    set_angles(&mut *dest, false, false);
+}
+
+unsafe fn set_angles(dest: &mut Vec3, interpolate: bool, js19: bool) {
+    for current in dest {
+        let new = wire_angle(js19);
         *current = if interpolate {
             let delta = half_turn(normalized(new) - normalized(*current));
             normalized(*current + delta / 8.0)
@@ -777,6 +806,24 @@ unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
     Ok(())
 }
 
+// Both hosts have already accepted the model and populated the baseline.
+// HW clears the slot first; H2 may retain alpha and effects across reuse.
+#[export_name = "CL_ApplyStaticBaseline"]
+unsafe extern "C" fn apply_static(e: *mut u8) {
+    let b = &field!(e, baseline, Base).values;
+    field!(e, model, Model) = *F.models.add(b.model as usize);
+    field!(e, frame, i32) = b.frame as i32;
+    field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
+    field!(e, skinnum, i32) = b.skin as i32;
+    field!(e, scale, i32) = b.scale as i32;
+    field!(e, effects, i32) = b.effects as i32;
+    field!(e, drawflags, i32) = b.drawflags as i32;
+    field!(e, abslight, i32) = b.abslight as i32;
+    field!(e, alpha, u8) = b.alpha;
+    field!(e, origin, Vec3) = b.origin;
+    field!(e, angles, Vec3) = b.angles;
+}
+
 impl Packet {
     unsafe fn spawn(&mut self, numbered: bool) -> Action {
         let e = if numbered {
@@ -803,18 +850,7 @@ impl Packet {
             return BadBaseline;
         }
         if numbered { return Done; }
-        let b = field!(e, baseline, Base).values;
-        field!(e, model, Model) = *F.models.add(b.model as usize);
-        field!(e, frame, i32) = b.frame as i32;
-        field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
-        field!(e, skinnum, i32) = b.skin as i32;
-        field!(e, scale, i32) = b.scale as i32;
-        field!(e, effects, i32) = b.effects as i32;
-        field!(e, drawflags, i32) = b.drawflags as i32;
-        field!(e, abslight, i32) = b.abslight as i32;
-        field!(e, alpha, u8) = b.alpha;
-        field!(e, origin, Vec3) = b.origin;
-        field!(e, angles, Vec3) = b.angles;
+        apply_static(e);
         Static
     }
 
@@ -1491,7 +1527,10 @@ impl Packet {
             STUFF_TEXT => { self.s = string(); if *F.seeking == 0 { return Stuff; } }
             DAMAGE => return Damage,
             SERVER_INFO => { MAP_MUSIC = true; return BeginInfo; }
-            SET_ANGLE | INTERPOLATE => { set_angles(self.cmd == INTERPOLATE); return Latch; }
+            SET_ANGLE | INTERPOLATE => {
+                set_angles(&mut *F.viewangles, self.cmd == INTERPOLATE, js());
+                return Latch;
+            }
             SET_VIEW => { let n = short(); if (0..EDICTS).contains(&n) { *F.viewentity = n; } }
             LIGHT_STYLE => {
                 self.x = byte();
@@ -1519,9 +1558,7 @@ impl Packet {
             UPDATE_STAT => {
                 self.x = byte();
                 if !(0..32).contains(&self.x) { return BadStat; }
-                let stat = &mut (*F.stats)[self.x as usize];
-                self.y = *stat;
-                *stat = long();
+                self.y = read_stat(&mut *F.stats, self.x, false).unwrap();
                 return Stat;
             }
             CD_TRACK => {
@@ -1548,8 +1585,7 @@ impl Packet {
                 return if quake { Finale } else { MapsFinale };
             }
             SELL_SCREEN => { if (*F.stats)[STAT_QUAKEHUD] != QHUD_QUAKE { return BadSell; } }
-            SET_VIEW_FLAGS => *F.view_flags |= byte(),
-            CLEAR_VIEW_FLAGS => *F.view_flags &= !byte(),
+            SET_VIEW_FLAGS | CLEAR_VIEW_FLAGS => view_flags(F.view_flags, (self.cmd == CLEAR_VIEW_FLAGS) as i32),
             SET_VIEW_TINT => *F.tint = byte() as u8,
             START_EFFECT => return StartEffect,
             END_EFFECT => return EndEffect,

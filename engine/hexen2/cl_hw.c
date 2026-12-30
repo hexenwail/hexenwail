@@ -18,6 +18,11 @@
 extern void CL_ReadParticleExplosion (vec3_t origin, int *color, int *radius, int *counter);
 extern void CL_ReadRainEffect (vec3_t origin, vec3_t size, int *x_dir, int *y_dir,
 		int *color, int *count, int js19);
+extern int CL_PlayerColorRamp (int color);
+extern void CL_ApplyStaticBaseline (entity_t *ent);
+extern void HWCL_ReadStat (int *stats, int compact);
+extern void HWCL_ReadViewAngles (vec3_t angles);
+extern void CL_ReadViewFlags (int *flags, int clear);
 extern int CL_ReadStaticSound (vec3_t origin, int *volume, int *attenuation, int byte_index);
 extern int HWCL_ReadSoundStart (int *entity, int *channel, vec3_t origin, int *volume, float *attenuation);
 extern void HWCL_ReadSoundKey (int *entity, int *channel, vec3_t origin);
@@ -200,15 +205,6 @@ static int HWCL_ClampPlayerClass (int playerclass)
 	return playerclass;
 }
 
-static int HWCL_ClampPlayerColor (int color)
-{
-	/* gfx/player.lmp has ten colour ramps.  Zero deliberately means the
-	 * unmodified ramp; accepting a negative value would address before it. */
-	if (color < 0 || color > 10)
-		return 0;
-	return color;
-}
-
 static void HWCL_NormalizeSkinName (char *dst, const char *src)
 {
 	char *extension;
@@ -260,8 +256,8 @@ static qboolean HWCL_SetPlayerPresentation (int slot, const char *skin,
 
 	HWCL_NormalizeSkinName (normalized_skin, skin);
 	playerclass = HWCL_ClampPlayerClass (playerclass);
-	topcolor = HWCL_ClampPlayerColor (topcolor);
-	bottomcolor = HWCL_ClampPlayerColor (bottomcolor);
+	topcolor = CL_PlayerColorRamp (topcolor);
+	bottomcolor = CL_PlayerColorRamp (bottomcolor);
 	if (!strcmp (presentation->skin, normalized_skin) &&
 			presentation->playerclass == playerclass &&
 			presentation->topcolor == topcolor &&
@@ -756,17 +752,8 @@ static void HWCL_ParseStatic (void)
 			cl.num_statics, ent->baseline.modelindex, ent->baseline.frame,
 			ent->baseline.scale);
 
-	ent->model = cl.model_precache[ent->baseline.modelindex];
-	ent->frame = ent->baseline.frame;
-	ent->colormap = vid.colormap;
+	CL_ApplyStaticBaseline (ent);
 	ent->sourcecolormap = vid.colormap;
-	ent->skinnum = ent->baseline.skin;
-	ent->scale = ent->baseline.scale;
-	ent->drawflags = ent->baseline.drawflags;
-	ent->abslight = ent->baseline.abslight;
-	ent->alpha = ent->baseline.alpha;
-	VectorCopy (ent->baseline.origin, ent->origin);
-	VectorCopy (ent->baseline.angles, ent->angles);
 	if (ent->model && cl.worldmodel)
 		R_AddEfrags (ent);
 }
@@ -1486,11 +1473,8 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_Disconnect ();
 			return;
 		case HW_SVC_UPDATESTAT:
-			command = MSG_ReadByte ();
-			if (command >= 0 && command < MAX_CL_STATS)
-				hwcl_server_state.stats[command] = MSG_ReadByte ();
-			else
-				MSG_ReadByte ();
+		case HW_SVC_UPDATESTATLONG:
+			HWCL_ReadStat (hwcl_server_state.stats, command == HW_SVC_UPDATESTAT);
 			break;
 		case HW_SVC_SETVIEW:
 			hwcl_server_state.viewentity = MSG_ReadShort ();
@@ -1505,9 +1489,7 @@ static void HWCL_ParseServerMessage (void)
 					MSG_ReadFloat (), cl.time);
 			break;
 		case HW_SVC_SETANGLE:
-			hwcl_server_state.viewangles[0] = MSG_ReadAngle ();
-			hwcl_server_state.viewangles[1] = MSG_ReadAngle ();
-			hwcl_server_state.viewangles[2] = MSG_ReadAngle ();
+			HWCL_ReadViewAngles (hwcl_server_state.viewangles);
 			VectorCopy (hwcl_server_state.viewangles, cl.viewangles);
 			CL_LatchFixAngle ();
 			break;
@@ -1546,10 +1528,8 @@ static void HWCL_ParseServerMessage (void)
 			cl.viewent.colorshade = MSG_ReadByte ();
 			break;
 		case HW_SVC_SET_VIEW_FLAGS:
-			hwcl_view_drawflags |= MSG_ReadByte ();
-			break;
 		case HW_SVC_CLEAR_VIEW_FLAGS:
-			hwcl_view_drawflags &= ~MSG_ReadByte ();
+			CL_ReadViewFlags (&hwcl_view_drawflags, command == HW_SVC_CLEAR_VIEW_FLAGS);
 			break;
 		case HW_SVC_START_EFFECT:
 			if (!HWCL_ParseStartEffect ())
@@ -1602,13 +1582,6 @@ static void HWCL_ParseServerMessage (void)
 				if (slot >= 0 && slot < cl.maxclients && cl.scores)
 					cl.scores[slot].entertime = entertime;
 			}
-			break;
-		case HW_SVC_UPDATESTATLONG:
-			command = MSG_ReadByte ();
-			if (command >= 0 && command < MAX_CL_STATS)
-				hwcl_server_state.stats[command] = MSG_ReadLong ();
-			else
-				MSG_ReadLong ();
 			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();
