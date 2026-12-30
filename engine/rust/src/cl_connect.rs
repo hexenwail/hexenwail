@@ -3,7 +3,6 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 // Hexen II connection selection and provisional signon from hexen2/cl_main.c.
-
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::*;
@@ -106,6 +105,7 @@ pub(super) unsafe fn establish(host: *const c_char) -> VmResult<()> {
     // SAFETY: inspect client state before disconnecting, without retaining
     // a borrow of the connection being torn down.
     if unsafe { dedicated() || cls.demoplayback != 0 } { return Ok(()); }
+    // SAFETY: the caller keeps the address independent of the departing client.
     unsafe { disconnect() }?;
     #[cfg(feature = "cl_hw_serverdata")]
     let (host, auto, previous) = {
@@ -121,12 +121,16 @@ pub(super) unsafe fn establish(host: *const c_char) -> VmResult<()> {
         };
         // SAFETY: the client owns the menu's return-on-error flag.
         let previous = unsafe { m_return_onerror };
-        if auto { unsafe { m_return_onerror = 0 }; }
+        if auto {
+            // SAFETY: suppress menu recovery only during automatic probing.
+            unsafe { m_return_onerror = 0 };
+        }
         (name, auto, previous)
     };
     // SAFETY: host survives re-entry, and the bridge writes the persistent
     // socket slot through a raw pointer without borrowing cls.
     status(unsafe { Host_TryNetConnect(host, &raw mut cls.netcon) })?;
+    // SAFETY: the checked attempt completed and published its socket.
     if unsafe { cls.netcon.is_null() } {
         #[cfg(feature = "cl_hw_serverdata")]
         {
@@ -155,19 +159,19 @@ pub(super) unsafe fn establish(host: *const c_char) -> VmResult<()> {
             cl_auto_h2_pending = 1;
         }
     }
-    // SAFETY: a successful attempt installed a live qsocket. Publish the
-    // new signon state before updating the loading screen.
-    let remote = unsafe {
+    // SAFETY: successful connection installed a live socket in this client.
+    let socket = unsafe {
         cls.demonum = -1;
         cls.state = 2;
         cls.signon = 0;
-        crate::net_dispatch_h2::NET_IsLocalConnection(cls.netcon.cast()) == 0
+        cls.netcon
     };
-    if remote {
-        // SAFETY: static status with no format arguments.
+    // SAFETY: query the just-installed socket before calling the UI.
+    if unsafe { crate::net_dispatch_h2::NET_IsLocalConnection(socket.cast()) } == 0 {
+        // SAFETY: literal format with no substitutions.
         unsafe { SCR_SetLoadingStatus(c"Waiting for server info".as_ptr()) };
     }
-    // SAFETY: the client owns its initialized reliable message.
+    // SAFETY: the initialized outgoing message belongs to this client.
     unsafe { crate::msg_io::MSG_WriteByte(&raw mut cls.message, 1) }; // clc_nop
     Ok(())
 }

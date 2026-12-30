@@ -4,6 +4,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_void};
 
 #[repr(C)]
@@ -14,9 +16,11 @@ pub struct Style {
     pub peak: c_char,
 }
 
+#[forbid(unsafe_code)]
 impl Style {
     pub fn frames(&self) -> (usize, &[c_char]) {
-        match &self.map[..self.len as usize] {
+        let map = self.map.get(..self.len as usize).unwrap_or_default();
+        match map {
             [prefix, rest @ ..] if (b'1'..=b'3').contains(&(*prefix as u8)) => {
                 ((*prefix as u8 - b'1') as usize, rest)
             }
@@ -25,17 +29,29 @@ impl Style {
     }
 }
 
-// H2 and HW transmit a rate selector before the frames. Exclude it from
-// the flat light levels just as the animation clock does.
+/// H2 and HW transmit a rate selector before the frames. Exclude it from
+/// the flat light levels just as the animation clock does.
+///
+/// # Safety
+/// Supply an exclusive initialized style and a disjoint map readable up
+/// to and including its first NUL or for 63 bytes, whichever comes first.
 #[no_mangle]
 pub unsafe extern "C" fn CL_SetLightstyle(style: &mut Style, map: *const c_char) {
     let mut len = 0;
-    while len < style.map.len() - 1 && *map.add(len) != 0 {
-        style.map[len] = *map.add(len);
+    while len < style.map.len() - 1 {
+        // SAFETY: len is below 63 and no earlier byte was a terminator.
+        let frame = unsafe { *map.add(len) };
+        if frame == 0 { break; }
+        style.map[len] = frame;
         len += 1;
     }
     style.map[len] = 0;
     style.len = len as i32;
+    levels(style);
+}
+
+#[forbid(unsafe_code)]
+fn levels(style: &mut Style) {
     let (_, frames) = style.frames();
     let (average, peak) = if let Some(&first) = frames.first() {
         let mut total = 0;

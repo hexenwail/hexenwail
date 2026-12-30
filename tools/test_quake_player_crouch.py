@@ -93,7 +93,7 @@ def static_checks(tree):
             or "if crouch { old | mask } else { old & !mask }" not in buttons):
         errs.append("the H2 input path no longer sets FL2_CROUCHED from the move's bit 4")
     cin = rd("engine/rust/src/cl_buttons.rs")
-    if "if CROUCH.state & DOWN != 0 { bits |= 4; }" not in cin:
+    if "if crouch & DOWN != 0 { bits |= 4; }" not in cin or not re.search(r"policy::sample\([^\n]*, CROUCH\.state\)", cin):
         errs.append("cl_buttons.rs no longer sends +crouch as bit 4")
 
     qp = rd("engine/h2shared/pr_qplayer.h")

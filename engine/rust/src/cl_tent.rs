@@ -5,6 +5,8 @@
 // Temporary effects shared by the Hexen II and HexenWorld readers. Decode
 // before handing off to the host: model loads and script effects can abort.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::msg_io::{
     msg_badread, MSG_ReadByte as byte, MSG_ReadCoord as coord, MSG_ReadShort as short,
 };
@@ -39,10 +41,14 @@ extern "C" {
 // Both hosts acquire ric1..3 and r_exp3, in order, after a sound-table
 // reset. Keep separate handles: HW clears its bank on disconnect, and a
 // second precache may retry a sample that failed to load.
+/// # Safety
+/// Call on the mixer-owning client thread with four consecutive writable
+/// sound slots. The host must return cancellation without unwinding.
 #[no_mangle]
 unsafe extern "C" fn CL_TryPrecacheImpactSounds(out: *mut Sound) -> i32 {
     for (i, name) in NAMES[1..5].iter().enumerate() {
-        let status = Host_TryPrecacheSound(name.as_ptr(), out.add(i));
+        // SAFETY: four static names, one synchronous write per output slot.
+        let status = unsafe { Host_TryPrecacheSound(name.as_ptr(), out.add(i)) };
         if status != 0 {
             return status;
         }
@@ -57,11 +63,17 @@ static mut SOUNDS: [Sound; 12] = [ptr::null_mut(); 12];
 crate::vm_export!(CL_PrecacheTEntSounds, CL_TryPrecacheTEntSounds, precache());
 
 #[cfg(feature = "engine_storage")]
+/// # Safety
+/// Run on the client thread with the filesystem and mixer initialized.
+/// No playback or cache reset may race the sound bank rebuild.
 unsafe fn precache() -> crate::vm_callback::VmResult<()> {
     use crate::quakefs::{FS_FileExists, FS_QuakeMode};
-    let mounted = FS_QuakeMode() != 0;
+    // SAFETY: the client's mount table is live for the whole precache.
+    let mounted = unsafe { FS_QuakeMode() != 0 };
     for (i, name) in NAMES.iter().enumerate() {
-        SOUNDS[i] = ptr::null_mut();
+        // SAFETY: NAMES covers only the seven private slots; no borrow of
+        // the bank survives a filesystem or mixer callback.
+        unsafe { SOUNDS[i] = ptr::null_mut() };
         if !mounted {
             continue;
         }
@@ -71,18 +83,24 @@ unsafe fn precache() -> crate::vm_callback::VmResult<()> {
         let suffix = name.to_bytes_with_nul();
         path[..6].copy_from_slice(b"sound/");
         path[6..6 + suffix.len()].copy_from_slice(suffix);
-        if FS_FileExists(path.as_ptr().cast(), ptr::null_mut()) != 0 {
+        // SAFETY: suffix includes the NUL and the path id output is optional.
+        if unsafe { FS_FileExists(path.as_ptr().cast(), ptr::null_mut()) } != 0 {
             path[..6].copy_from_slice(b"quake:");
-            crate::vm_callback::status(Host_TryPrecacheSound(
-                path.as_ptr().cast(),
-                &raw mut SOUNDS[i],
-            ))?;
+            // SAFETY: the mixer consumes this terminated stack path during
+            // the call and writes only the selected private bank entry.
+            crate::vm_callback::status(unsafe {
+                Host_TryPrecacheSound(path.as_ptr().cast(), &raw mut SOUNDS[i])
+            })?;
         }
     }
-    crate::vm_callback::status(Host_TryPrecacheSound(NAMES[0].as_ptr(), &raw mut SOUNDS[7]))?;
-    crate::vm_callback::status(CL_TryPrecacheImpactSounds(&raw mut SOUNDS[8]))
+    // SAFETY: slot seven holds tink; the remaining four are contiguous.
+    crate::vm_callback::status(unsafe {
+        Host_TryPrecacheSound(NAMES[0].as_ptr(), &raw mut SOUNDS[7])
+    })?;
+    crate::vm_callback::status(unsafe { CL_TryPrecacheImpactSounds(&raw mut SOUNDS[8]) })
 }
 
+#[forbid(unsafe_code)]
 pub(crate) fn sound(
     bank: &[Sound; 12],
     kind: i32,
@@ -112,7 +130,7 @@ type Vec3 = [f32; 3];
 
 extern "C" {
     static mut vec3_origin: Vec3;
-    static r_partscript_live: i32;
+    static mut r_partscript_live: i32;
     fn R_RunParticleEffect(org: *mut Vec3, dir: *mut Vec3, color: i32, count: i32);
     fn R_PartScript_Effect(name: Text, pos: *const Vec3, dir: *const Vec3, count: f32, color: i32) -> i32;
     #[cfg(not(feature = "platform_web_soft"))]
@@ -121,20 +139,27 @@ extern "C" {
 
 // A script gets the number of impacts, not the fallback particle count.
 // A zero-count HW impact still reaches the script, but leaves no decal.
+/// # Safety
+/// Run on the renderer thread with a writable position and a terminated
+/// script name valid throughout the synchronous particle calls.
 #[export_name = "CL_EmitImpact"]
 unsafe extern "C" fn emit_impact(
     pos: *mut Vec3, script: Text, impacts: i32, color: i32, particles: i32, blood: i32,
 ) {
     #[cfg(not(feature = "platform_web_soft"))]
     if impacts != 0 {
-        R_AddDecal(&*pos, blood); // DECAL_IMPACT = 0, DECAL_BLOOD = 1
+        // SAFETY: the renderer reads the caller's position synchronously.
+        unsafe { R_AddDecal(&*pos, blood) }; // DECAL_IMPACT = 0, DECAL_BLOOD = 1
     }
     #[cfg(feature = "platform_web_soft")]
     let _ = blood;
-    if r_partscript_live == 0
-        || R_PartScript_Effect(script, pos, ptr::null(), impacts as f32, -1) == 0
+    // SAFETY: the live renderer accepts a null direction. Script failure
+    // leaves the position available for the legacy particle call.
+    if unsafe { r_partscript_live } == 0
+        || unsafe { R_PartScript_Effect(script, pos, ptr::null(), impacts as f32, -1) } == 0
     {
-        R_RunParticleEffect(pos, &raw mut vec3_origin, color, particles);
+        // SAFETY: both vectors remain valid until the particle call returns.
+        unsafe { R_RunParticleEffect(pos, &raw mut vec3_origin, color, particles) };
     }
 }
 
@@ -142,7 +167,7 @@ unsafe extern "C" fn emit_impact(
 mod live {
     use super::*;
     use crate::{
-        cl_storage::{cl, cl_entities},
+        cl_storage::cl_entities,
         vm_callback::{status, VmResult},
     };
     extern "C" {
@@ -164,38 +189,62 @@ mod live {
     }
     crate::vm_export!(CL_ParseTEnt, CL_TryParseTEnt, parse());
     crate::vm_export!(CL_ParseTEntType, CL_TryParseTEntType, dispatch(wire: i32));
+
+    /// # Safety
+    /// As for `dispatch`, with the type byte still on the message cursor.
     unsafe fn parse() -> VmResult<()> {
-        dispatch(byte())
+        // SAFETY: the checked MSG primitive reads the type from this packet.
+        let wire = unsafe { byte() };
+        // SAFETY: the remaining cursor and live host are inherited from parse.
+        unsafe { dispatch(wire) }
     }
 
+    /// # Safety
+    /// Own the active MSG cursor and client thread. Entity models, renderer,
+    /// cached sounds and checked host callbacks must be live for this packet.
     unsafe fn dispatch(wire: i32) -> VmResult<()> {
         use Action::*;
         let mut e = Effect::default();
-        match decode(wire, &mut e) {
+        // SAFETY: no callback can touch the packet until decode returns.
+        match unsafe { decode(wire, &mut e) } {
             Skip => return Ok(()),
-            Impact => emit_impact(&mut e.pos, e.script, 1, e.color, e.count, 0),
-            Blob => R_BlobExplosion(&mut e.pos),
+            // SAFETY: Impact selects a static script and a complete position.
+            Impact => unsafe { emit_impact(&mut e.pos, e.script, 1, e.color, e.count, 0) },
+            // SAFETY: the renderer consumes the local position synchronously.
+            Blob => unsafe { R_BlobExplosion(&mut e.pos) },
             Blast => {
                 #[cfg(not(feature = "platform_web_soft"))]
-                R_AddDecal(&e.pos, 2);
-                R_ParticleExplosion(&e.pos);
-                crate::cl_entities::temporary_light(e.pos, 350.0, Some([0.8, 0.2, 0.2, 0.7]));
+                // SAFETY: the decal uses only the local decoded position.
+                unsafe { R_AddDecal(&e.pos, 2) };
+                // SAFETY: client particle and light pools are live; neither
+                // call retains the packet or a reference to the local effect.
+                unsafe {
+                    R_ParticleExplosion(&e.pos);
+                    crate::cl_entities::temporary_light(e.pos, 350.0, Some([0.8, 0.2, 0.2, 0.7]));
+                }
             }
             Beam => {
-                crate::cl_stream::beam(&e);
+                // SAFETY: Beam selects a static model name; precaches are live.
+                unsafe { crate::cl_stream::beam(&e) };
                 return Ok(());
             }
-            Stream => return crate::cl_stream::wire_stream(&e),
+            // SAFETY: all names come from decode; the host handles load errors.
+            Stream => return unsafe { crate::cl_stream::wire_stream(&e) },
             Lava => {
-                R_LavaSplash(&mut e.pos);
+                // SAFETY: the renderer receives a writable local vector.
+                unsafe { R_LavaSplash(&mut e.pos) };
                 return Ok(());
             }
             Teleport => {
-                R_TeleportSplash(&mut e.pos);
+                // SAFETY: the renderer receives a writable local vector.
+                unsafe { R_TeleportSplash(&mut e.pos) };
                 return Ok(());
             }
             Pulse => {
-                let Some(ent) = (&mut *(&raw mut cl_entities)).get_mut(e.entity as usize) else {
+                // SAFETY: the entity table is stable on the client thread;
+                // the wire index is checked before passing a slot to C.
+                let entities = unsafe { &mut *(&raw mut cl_entities) };
+                let Some(ent) = entities.get_mut(e.entity as usize) else {
                     return Ok(());
                 };
                 let origin = ent.origin;
@@ -203,25 +252,35 @@ mod live {
                     None
                 } else {
                     let mut glow = ptr::null();
-                    R_GetPimpFlags(ptr::from_mut(ent).cast(), &mut glow);
-                    Some(core::array::from_fn(|i| (*glow)[i]))
+                    // SAFETY: both renderers return the model or override's
+                    // ten-float settings. Copy RGBA before allocating a light.
+                    unsafe { R_GetPimpFlags(ptr::from_mut(ent).cast(), &mut glow) };
+                    Some(core::array::from_fn(|i| unsafe { (*glow)[i] }))
                 };
-                crate::cl_entities::temporary_light(origin, 250.0, color);
+                // SAFETY: light storage is live, and all inputs are owned.
+                unsafe { crate::cl_entities::temporary_light(origin, 250.0, color) };
                 return Ok(());
             }
             Unknown => {
-                CON_Printf(
-                    2,
-                    c"CL_ParseTEntType: Unknown effect type %d, skipping\n".as_ptr(),
-                    wire,
-                );
+                // SAFETY: the sole %d consumes a promoted integer.
+                unsafe {
+                    CON_Printf(
+                        2,
+                        c"CL_ParseTEntType: Unknown effect type %d, skipping\n".as_ptr(),
+                        wire,
+                    );
+                }
                 return Ok(());
             }
         }
         // Particles and ricochets share the random sequence, in this order.
-        let sample = sound(&*(&raw const SOUNDS), e.kind, e.quake != 0, || rand());
+        // SAFETY: the bank is stable during selection; libc rand cannot
+        // reenter the sound table. The borrow ends before mixer playback.
+        let sample = unsafe { sound(&*(&raw const SOUNDS), e.kind, e.quake != 0, || rand()) };
         if !sample.is_null() {
-            status(Host_TrySound(-1, 0, sample, e.pos.as_mut_ptr(), 1.0, 1.0))?;
+            // SAFETY: a nonnull cache entry and the local position remain
+            // live through this checked mixer call.
+            status(unsafe { Host_TrySound(-1, 0, sample, e.pos.as_mut_ptr(), 1.0, 1.0) })?;
         }
         Ok(())
     }
@@ -229,7 +288,7 @@ mod live {
 
 #[derive(Default)]
 pub struct Effect {
-    pub(crate) models: [Text; 4],
+    pub(crate) models: [Option<&'static core::ffi::CStr>; 4],
     script: Text,
     pub pos: [f32; 3],
     pub dest: [f32; 3],
@@ -257,11 +316,31 @@ pub enum Action {
     Unknown,
 }
 
-unsafe fn point() -> [f32; 3] {
-    [coord(), coord(), coord()]
+/// # Safety
+/// Own the live MSG cursor and its backing packet until the bounded reads
+/// return. Truncation is reported by the MSG primitives, not a precondition.
+pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
+    // SAFETY: each primitive checks its field against the current packet.
+    // No host callback runs while the cursor is being advanced.
+    decode_fields(
+        wire,
+        e,
+        || unsafe { byte() },
+        || unsafe { short() },
+        || unsafe { [coord(), coord(), coord()] },
+        || unsafe { msg_badread != 0 },
+    )
 }
 
-pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
+#[forbid(unsafe_code)]
+fn decode_fields(
+    wire: i32,
+    e: &mut Effect,
+    byte: impl Fn() -> i32,
+    short: impl Fn() -> i32,
+    point: impl Fn() -> Vec3,
+    bad_read: impl Fn() -> bool,
+) -> Action {
     use Action::*;
     *e = Effect::default();
     // Only Quake's sounding types have alternate ids (quake_tent.h).
@@ -271,7 +350,7 @@ pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
     match e.kind {
         SPIKE | SUPER | GUN | WIZ | KNIGHT | EXPLODE | TAR => {
             e.pos = point();
-            if msg_badread != 0 {
+            if bad_read() {
                 return Skip;
             }
             let (name, color, count) = match e.kind {
@@ -292,12 +371,11 @@ pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
             e.entity = short();
             e.pos = point();
             e.dest = point();
-            e.models[0] = match e.kind {
+            e.models[0] = Some(match e.kind {
                 5 => c"progs/bolt.mdl",
                 6 => c"progs/bolt2.mdl",
                 _ => c"progs/bolt3.mdl",
-            }
-            .as_ptr();
+            });
             Beam
         }
         10 | 11 => {
@@ -317,14 +395,14 @@ pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
             }
             e.pos = point();
             e.dest = point();
-            e.models[0] = match e.kind {
+            e.models[0] = Some(match e.kind {
                 24 => c"models/stltng2.mdl",
                 25 => c"models/stchain.mdl",
                 26 | 27 => {
-                    e.models[2] = c"models/stsunsf3.mdl".as_ptr();
-                    e.models[3] = c"models/stsunsf4.mdl".as_ptr();
+                    e.models[2] = Some(c"models/stsunsf3.mdl");
+                    e.models[3] = Some(c"models/stsunsf4.mdl");
                     if e.kind == 26 {
-                        e.models[1] = c"models/stsunsf2.mdl".as_ptr();
+                        e.models[1] = Some(c"models/stsunsf2.mdl");
                         c"models/stsunsf1.mdl"
                     } else {
                         c"models/stsunsf5.mdl"
@@ -335,8 +413,7 @@ pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
                 30 => c"models/stice.mdl",
                 31 => c"models/stmedgaz.mdl",
                 _ => c"models/fambeam.mdl",
-            }
-            .as_ptr();
+            });
             Stream
         }
         33 => {

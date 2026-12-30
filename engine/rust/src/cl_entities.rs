@@ -19,6 +19,16 @@ pub(crate) mod diagnostics;
 type Vec3 = [f32; 3];
 type Glow = [f32; 10];
 
+// Match the engine pools and the standalone C replay (cl_entities.h).
+#[cfg(feature = "engine_storage")]
+use crate::server_client_h2::map::MAX_EDICTS;
+#[cfg(feature = "engine_storage")]
+use crate::cl_parse_h2::MAX_STATICS;
+#[cfg(not(feature = "engine_storage"))]
+const MAX_EDICTS: i32 = 32000;
+#[cfg(not(feature = "engine_storage"))]
+const MAX_STATICS: i32 = 2048;
+
 // The two renderer layouts and pointer widths differ. These tables are
 // computed with offsetof by the compiler building the actual target. Each
 // typed accessor borrows just one initialized field, not struct padding or
@@ -29,14 +39,19 @@ macro_rules! fields {
         pub struct $layout { pub(crate) stride: usize, $(pub(crate) $name: usize),+ }
         struct $slot<'a> { base: *mut u8, layout: &'a $layout }
         impl $layout {
-            // SAFETY: base points to the table described by this layout;
-            // i is in range, and the host grants exclusive slot access.
+            /// # Safety
+            /// `base` covers slot i with the stride and aligned, initialized
+            /// fields specified by this target's layout. Keep the slot live
+            /// and grant exclusive access to each mutably borrowed field.
             unsafe fn slot(&self, base: *mut u8, i: usize) -> $slot<'_> {
-                $slot { base: base.add(i * self.stride), layout: self }
+                // SAFETY: i is inside the caller's contiguous table.
+                $slot { base: unsafe { base.add(i * self.stride) }, layout: self }
             }
         }
         impl $slot<'_> {
             $(fn $name(&mut self) -> &mut $ty {
+                // SAFETY: slot construction guarantees this field's type,
+                // alignment and extent. The borrow cannot outlive &mut self.
                 unsafe { &mut *self.base.add(self.layout.$name).cast() }
             })+
         }
@@ -61,24 +76,43 @@ impl Model<'_> {
     fn pending_skins(&mut self) -> bool { self.gl() && !self.pending().is_null() }
 }
 
+/// # Safety
+/// Supply an exclusive, initialized `capacity`-slot model registry matching
+/// `layout`, a readable bucket at `key`, `capacity` initialized chain
+/// links and disjoint counters. `name` is a readable C string, possibly
+/// a registered name.
+/// No registry mutation or cache callbacks may race the lookup.
 #[no_mangle]
 pub unsafe extern "C" fn h2_mod_find(
     layout: &Models, base: *mut u8, count: &mut i32, capacity: i32,
     name: *const c_char, key: i32, buckets: *const i32, next: *const i32, create: i32, insert: &mut i32,
 ) -> i32 {
-    let bytes = CStr::from_ptr(name).to_bytes();
+    // SAFETY: the caller provides a terminated, stable lookup key.
+    let bytes = unsafe { CStr::from_ptr(name) }.to_bytes();
     if bytes.is_empty() { return -1; }
-    let mut index = *buckets.add(key as usize);
-    while index >= 0 {
+    if !(0..=capacity).contains(count) || !(0..capacity).contains(&key) { return -2; }
+    // SAFETY: Hash_Allocate sizes both tables to capacity; key is in range.
+    let mut index = unsafe { *buckets.add(key as usize) };
+    // Only active indices can occur in a chain, at most once each. Never
+    // follow a bad link or insert into a cyclic chain.
+    for _ in 0..*count {
+        if index < 0 { break; }
+        if index >= *count { return -2; }
         // The search key may be this slot's own name (Mod_TouchModel).
         // Do not take a mutable borrow while comparing the two strings.
-        let slot = layout.slot(base, index as usize);
-        let stored = &*slot.base.add(layout.name).cast::<[u8; 64]>();
+        // SAFETY: the checked slot has an initialized MAX_QPATH field and
+        // this lookup only shares it with the possibly identical key.
+        let stored = unsafe {
+            let slot = layout.slot(base, index as usize);
+            &*slot.base.add(layout.name).cast::<[u8; 64]>()
+        };
         if bytes.len() < stored.len() && stored[bytes.len()] == 0 && stored.starts_with(bytes) {
             return index;
         }
-        index = *next.add(index as usize);
+        // SAFETY: index was checked against the live registry prefix.
+        index = unsafe { *next.add(index as usize) };
     }
+    if index >= 0 { return -2; }
     if create == 0 { return -1; }
     // Never recycle early: external model handles and cache users are
     // addresses into this array. Software keeps unreferenced aliases.
@@ -87,18 +121,27 @@ pub unsafe extern "C" fn h2_mod_find(
         *count += 1;
     } else {
         let Some(i) = (0..capacity).find(|&i| {
-            let mut slot = layout.slot(base, i as usize);
+            // SAFETY: the full table is initialized and the scan is bounded.
+            let mut slot = unsafe { layout.slot(base, i as usize) };
             *slot.load() == UNREFERENCED && (slot.gl() || *slot.kind() != ALIAS)
         }) else { return -2; };
         index = i;
-        let mut slot = layout.slot(base, index as usize);
+        // SAFETY: the scan returned an existing unreferenced model.
+        let mut slot = unsafe { layout.slot(base, index as usize) };
         if !slot.gl() && *slot.kind() == SPRITE { *slot.data() = ptr::null_mut(); }
     }
-    let mut slot = layout.slot(base, index as usize);
-    let stored = slot.name();
-    let n = bytes.len().min(stored.len() - 1);
-    stored[..n].copy_from_slice(&bytes[..n]);
-    stored[n] = 0;
+    // SAFETY: either appended within capacity or recycled a checked slot.
+    let mut slot = unsafe { layout.slot(base, index as usize) };
+    // SAFETY: the layout gives the writable 64-byte name. Use raw pointers
+    // for a key drawn from the registry, including overlapping storage.
+    let dest = unsafe { slot.base.add(layout.name) };
+    let n = bytes.len().min(64 - 1);
+    // SAFETY: n excludes the terminator, fits both buffers and leaves room
+    // for the NUL. The shared lookup borrow ended at the length calculation.
+    unsafe {
+        ptr::copy(name.cast::<u8>(), dest, n);
+        dest.add(n).write(0);
+    }
     *slot.load() = NEEDS_LOAD;
     *slot.placeholder() = 0;
     *insert = 1;
@@ -108,11 +151,15 @@ pub unsafe extern "C" fn h2_mod_find(
 #[repr(i32)]
 pub enum Clear { Keep, Remove, FreeCache, FreeHunk }
 
+/// # Safety
+/// `base` is one exclusive, initialized model described by `layout`.
+/// The host must complete any returned release action before reusing it.
 #[no_mangle]
 pub unsafe extern "C" fn h2_mod_clear(
     layout: &Models, base: *mut u8, invalidate: i32, flush: i32, purge: i32, skins: i32,
 ) -> Clear {
-    let mut m = layout.slot(base, 0);
+    // SAFETY: the caller lends this exact model, not a cache payload.
+    let mut m = unsafe { layout.slot(base, 0) };
     if !m.gl() {
         *m.load() = UNREFERENCED;
         return Clear::Keep;
@@ -124,18 +171,24 @@ pub unsafe extern "C" fn h2_mod_clear(
     }
     if *m.kind() != ALIAS || m.on_hunk() {
         if m.name()[0] != 0 { return Clear::Remove; }
-        h2_mod_retire(layout, base, Clear::Remove, 0);
+        // SAFETY: this unnamed model needs no hash removal or cache callback.
+        unsafe { h2_mod_retire(layout, base, Clear::Remove, 0) };
     } else if m.pending_skins() || (flush != 0 && purge != 0) || skins != 0 {
         return Clear::FreeCache;
     }
     Clear::Keep
 }
 
+/// # Safety
+/// Supply the exclusive model and matching layout used by `h2_mod_clear`
+/// after the requested hash/cache operation. Invalidation is GL-only.
 #[no_mangle]
 pub unsafe extern "C" fn h2_mod_retire(layout: &Models, base: *mut u8, action: Clear, invalidate: i32) {
-    let mut m = layout.slot(base, 0);
+    // SAFETY: the same registry slot remains live after the host callback.
+    let mut m = unsafe { layout.slot(base, 0) };
     if matches!(action, Clear::Remove) {
-        base.write_bytes(0, layout.stride);
+        // SAFETY: stride covers one exclusive C model, valid when zeroed.
+        unsafe { base.write_bytes(0, layout.stride) };
         *m.load() = UNREFERENCED;
     } else {
         if invalidate != 0 {
@@ -152,9 +205,13 @@ pub enum Cache { Return, Check, Load, LoadKeepFlags, Failed }
 #[repr(i32)]
 pub enum CachePhase { Touch, Probe, Reload, Loaded }
 
+/// # Safety
+/// `base` must be an exclusive initialized model matching `layout` for
+/// this phase. Complete any cache work between calls, never during one.
 #[no_mangle]
 pub unsafe extern "C" fn h2_mod_cache(layout: &Models, base: *mut u8, phase: CachePhase, stream: i32) -> Cache {
-    let mut m = layout.slot(base, 0);
+    // SAFETY: the caller lends the model fields for this decision only.
+    let mut m = unsafe { layout.slot(base, 0) };
     match phase {
         CachePhase::Touch if *m.load() == PRESENT && *m.kind() == ALIAS && !m.on_hunk() => Cache::Check,
         CachePhase::Probe if !m.on_hunk() => Cache::Check,
@@ -166,9 +223,12 @@ pub unsafe extern "C" fn h2_mod_cache(layout: &Models, base: *mut u8, phase: Cac
     }
 }
 
+/// # Safety
+/// `base` must point to one exclusive initialized model matching `layout`.
 #[no_mangle]
 pub unsafe extern "C" fn h2_mod_defaults(layout: &Models, base: *mut u8, save: i32) -> i32 {
-    let mut m = layout.slot(base, 0);
+    // SAFETY: both live and original settings belong to this model.
+    let mut m = unsafe { layout.slot(base, 0) };
     if save != 0 {
         *m.orig_flags() = *m.flags();
         *m.orig_extra() = *m.extra();
@@ -187,9 +247,15 @@ pub unsafe extern "C" fn h2_mod_defaults(layout: &Models, base: *mut u8, save: i
 
 // Retire statics before the host loses the previous level's count. Clear
 // the other pools separately, after the view, demo and message reset hooks.
+/// # Safety
+/// Supply disjoint, exclusive zeroable regions: `size` client bytes and
+/// `count` static entities of `stride` bytes, in their respective allocations.
 unsafe fn h2_cl_clear(client: *mut u8, size: usize, statics: *mut u8, count: i32, stride: usize) {
-    statics.write_bytes(0, count as usize * stride);
-    client.write_bytes(0, size);
+    let count = count.clamp(0, MAX_STATICS);
+    // SAFETY: the level lends its old static prefix and the whole client.
+    unsafe { statics.write_bytes(0, count as usize * stride) };
+    // SAFETY: all-zero is the client's initial state.
+    unsafe { client.write_bytes(0, size) };
 }
 
 #[cfg(feature = "cl_entities")]
@@ -222,6 +288,8 @@ mod reset {
     }
 
     #[cfg(feature = "engine_storage")]
+    // SAFETY: only form raw addresses of permanent engine storage; access
+    // is deferred until the client thread enters clear_state.
     const CL_ResetFields: Reset = unsafe {
         use crate::{cl_storage::*, client_static::cls, server_client_h2::sv};
         use core::mem::size_of;
@@ -267,37 +335,63 @@ mod reset {
     }
 
     crate::vm_export!(CL_ClearState, CL_TryClearState, clear_state());
+    /// # Safety
+    /// Run on the engine thread with exclusive level pools and a live reset
+    /// descriptor whose fields match their target storage. Hooks must return
+    /// normally or propagate cancellation through the checked host boundary.
     unsafe fn clear_state() -> VmResult<()> {
-        invoke(CL_ShutdownCSProgs)?;
-        let f = &CL_ResetFields;
+        // SAFETY: the checked shutdown runs before borrowing any level data.
+        unsafe { invoke(CL_ShutdownCSProgs) }?;
+        // SAFETY: the descriptor is immutable for the session; only copy
+        // its scalars before the host can invalidate the old level state.
+        let (f, count, active) = unsafe { (&CL_ResetFields, *CL_ResetFields.count, *CL_ResetFields.active) };
         // Host_ClearMemory also zeroes cl on remote joins. Preserve the old
         // length so an aborted or smaller load cannot inherit static models.
-        let count = *f.count;
-        if *f.active == 0 {
+        if active == 0 {
             #[cfg(feature = "engine_storage")]
-            crate::sv_main_spawn::clear_memory()?;
+            // SAFETY: no listen server or client pool borrow survives here.
+            unsafe { crate::sv_main_spawn::clear_memory() }?;
             #[cfg(not(feature = "engine_storage"))]
-            Host_ClearMemory();
+            // SAFETY: the replay supplies the same synchronous reset hook.
+            unsafe { Host_ClearMemory() };
         }
-        h2_cl_clear(f.client.data, f.client.size, f.statics, count, f.stride);
-        V_ResetPunchAngle();
+        // SAFETY: the permanently allocated pools survive Host_ClearMemory.
+        unsafe { h2_cl_clear(f.client.data, f.client.size, f.statics, count, f.stride) };
+        // SAFETY: the view owns live punch state and no client borrow is held.
+        unsafe { V_ResetPunchAngle() };
         // Blood timers and demo keyframes belong to the old level clock.
-        crate::texteff::TextEff_BloodReset(&raw mut v_bloodscreen);
+        // SAFETY: exclusive, initialized blood state is outside the cleared pools.
+        unsafe { crate::texteff::TextEff_BloodReset(&raw mut v_bloodscreen) };
         #[cfg(feature = "cl_demo")]
-        crate::cl_demo::CL_DemoKeys_Clear();
+        // SAFETY: no demo read or seek is active during this reset.
+        unsafe { crate::cl_demo::CL_DemoKeys_Clear() };
         #[cfg(not(feature = "cl_demo"))]
-        CL_DemoKeys_Clear();
-        crate::sizebuf::SZ_Clear(f.message);
+        // SAFETY: the replay hook has the same exclusive keyframe ownership.
+        unsafe { CL_DemoKeys_Clear() };
+        // SAFETY: the descriptor points to the permanent client message.
+        unsafe { crate::sizebuf::SZ_Clear(f.message) };
         for region in [&f.frags, &f.entities, &f.lights, &f.styles] {
-            region.data.write_bytes(0, region.size);
+            // SAFETY: each region spans exactly one zeroable level pool.
+            unsafe { region.data.write_bytes(0, region.size) };
         }
-        CL_ClearTEnts();
-        CL_ClearEffects();
-        CL_Muzzle_Clear();
-        *f.free = h2_cl_link_pool(f.frags.data.cast(), (f.frags.size / core::mem::size_of::<Efrag>()) as i32,
-            &mut *f.frame, &mut *f.sequence, &mut *f.reference, &mut *f.last, &mut *f.last_sequence, &mut *f.build);
-        SCR_SetPlaqueMessage(c"".as_ptr());
-        SB_InvReset();
+        // SAFETY: these synchronous subsystem resets own separate pools;
+        // no references to their contents are live across the calls.
+        unsafe { CL_ClearTEnts() };
+        // SAFETY: effect storage is live and exclusively owned by the client.
+        unsafe { CL_ClearEffects() };
+        // SAFETY: no projectile history or firing camera is borrowed.
+        unsafe { CL_Muzzle_Clear() };
+        let frags = f.frags.size / core::mem::size_of::<Efrag>();
+        // SAFETY: the cleared region is an Efrag array. The free head and
+        // six sentinel bytes are disjoint client fields, not part of it.
+        unsafe {
+            *f.free = h2_cl_link_pool(f.frags.data.cast(), frags as i32, &mut *f.frame,
+                &mut *f.sequence, &mut *f.reference, &mut *f.last, &mut *f.last_sequence, &mut *f.build);
+        }
+        // SAFETY: the plaque hook receives a permanent terminated string.
+        unsafe { SCR_SetPlaqueMessage(c"".as_ptr()) };
+        // SAFETY: reset has released all client borrows before the HUD hook.
+        unsafe { SB_InvReset() };
         Ok(())
     }
 }
@@ -306,14 +400,20 @@ mod reset {
 #[repr(C)]
 pub struct Efrag { links: [*mut u8; 3], next: *mut Efrag }
 
+/// # Safety
+/// `pool` covers `count` exclusive, initialized Efrags, disjoint from the
+/// six sentinel bytes. Keep it at a stable address while the list is live.
 unsafe fn h2_cl_link_pool(
     pool: *mut Efrag, count: i32, frame: &mut u8, seq: &mut u8, reference: &mut u8,
     last: &mut u8, last_seq: &mut u8, build: &mut u8,
 ) -> *mut Efrag {
     let mut next = ptr::null_mut();
-    for i in (0..count as usize).rev() {
-        let slot = pool.add(i);
-        (*slot).next = next;
+    for i in (0..count).rev() {
+        // SAFETY: reverse traversal visits each in-bounds slot once, and
+        // next is null or a previously linked slot in the same pool.
+        let slot = unsafe { pool.add(i as usize) };
+        // SAFETY: only this exclusive slot's next field is modified.
+        unsafe { (*slot).next = next };
         next = slot;
     }
     *frame = 99;
@@ -332,6 +432,7 @@ pub struct State {
 
 // The world walk appends statics. Re-rendering without a new client frame
 // (timerefresh, envmap) must start with just the dynamic list again.
+#[forbid(unsafe_code)]
 fn present(state: &mut State, count: &mut i32) {
     if state.presented != state.relinks {
         state.presented = state.relinks;
@@ -341,6 +442,7 @@ fn present(state: &mut State, count: &mut i32) {
     }
 }
 
+#[forbid(unsafe_code)]
 fn lerp(time: &mut f64, msg: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32 {
     let mut tick = (msg[0] - msg[1]) as f32;
     if tick == 0.0 || disabled != 0 || timedemo != 0 {
@@ -357,6 +459,7 @@ fn lerp(time: &mut f64, msg: &mut [f64; 2], disabled: i32, timedemo: i32) -> f32
     frac.clamp(0.0, 2.0)
 }
 
+#[forbid(unsafe_code)]
 fn blend(old: Vec3, new: Vec3, fraction: f32, angles: bool) -> Vec3 {
     core::array::from_fn(|i| {
         let mut d = new[i] - old[i];
@@ -368,6 +471,7 @@ fn blend(old: Vec3, new: Vec3, fraction: f32, angles: bool) -> Vec3 {
     })
 }
 
+#[forbid(unsafe_code)]
 fn begin(
     state: &mut State, count: &mut i32, frac: f32, speeds: &[Vec3; 2], velocity: &mut Vec3,
     views: &[Vec3; 2], angles: &mut Vec3, demo: i32, intro: i32,
@@ -405,6 +509,7 @@ const RESET_ANIM: i32 = 4;
 const FINISH: i32 = 16;
 const FLASH_HELD: i32 = 64;
 
+#[forbid(unsafe_code)]
 impl Entity<'_> {
     fn step_move(&mut self, now: f64, pos: Vec3, angle: Vec3) {
         if *self.flags() & RESET_MOVE != 0 {
@@ -460,13 +565,18 @@ impl Entity<'_> {
     }
 }
 
+/// # Safety
+/// `entities` contains the live `count`-slot prefix with the frame's layout.
+/// The cursor starts at world zero and the client owns these slots exclusively.
 unsafe fn next_actor(
     frame: &Frame, actor: &mut Actor, entities: *mut u8, count: i32,
 ) -> i32 {
     // Start after the world; skip sparse slots without crossing the ABI.
+    let count = count.min(MAX_EDICTS);
     while actor.index + 1 < count {
         actor.index += 1;
-        let mut ent = frame.layout.slot(entities, actor.index as usize);
+        // SAFETY: the forward-only cursor is inside the current live prefix.
+        let mut ent = unsafe { frame.layout.slot(entities, actor.index as usize) };
         if ent.model().is_null() {
             if *ent.force() != 0 { return 1; } // remove stale efrags
             continue;
@@ -493,20 +603,29 @@ pub struct Light {
     key: i32, dark: i32, color: [f32; 4],
 }
 
+/// # Safety
+/// The client thread must own the current level and light pool exclusively.
 #[cfg(feature = "engine_storage")]
 pub(crate) unsafe fn temporary_light(origin: Vec3, radius: f32, color: Option<[f32; 4]>) {
-    let light = &mut *presentation::CL_AllocDlight(0);
+    // SAFETY: allocation always returns an exclusive slot (or the discard
+    // light). No callback runs before its initialization is complete.
+    let light = unsafe { &mut *presentation::CL_AllocDlight(0) };
     light.origin = origin;
     light.radius = radius;
-    light.die = (crate::cl_storage::cl.time + 0.5) as f32;
+    // SAFETY: the client clock is live and disjoint from the chosen light.
+    light.die = (unsafe { crate::cl_storage::cl.time } + 0.5) as f32;
     light.decay = 300.0;
     if let Some(color) = color { light.color = color; }
 }
 
+/// # Safety
+/// No renderer or client callback may mutate the light pool during the scan.
 #[cfg(feature = "engine_storage")]
 pub(crate) unsafe fn active_lights(now: f64) -> i32 {
     use crate::cl_storage::cl_dlights;
-    (&*(&raw const cl_dlights)).iter().filter(|dl| f64::from(dl.die) >= now && dl.radius != 0.0).count() as i32
+    // SAFETY: the fixed pool is initialized and shared only for this count.
+    let lights = unsafe { &*(&raw const cl_dlights) };
+    lights.iter().filter(|dl| f64::from(dl.die) >= now && dl.radius != 0.0).count() as i32
 }
 
 #[repr(C)]
@@ -529,13 +648,15 @@ struct Lights<'a> {
 }
 
 impl Pool {
-    // The single-threaded client lends the state and lights until this
-    // operation returns. No renderer callback may run with a live borrow.
+    /// # Safety
+    /// Lend exclusive initialized state and lights, disjoint from stable
+    /// styles and eye. Drop all borrows before any renderer callback.
     unsafe fn borrow(&self) -> Lights<'_> {
-        Lights {
-            state: &mut *self.state, lights: &mut *self.lights,
-            styles: &*self.styles, eye: *self.eye, now: self.time,
-        }
+        // SAFETY: borrow only the four typed pools/fields for this operation.
+        let (state, lights, styles, eye) = unsafe {
+            (&mut *self.state, &mut *self.lights, &*self.styles, *self.eye)
+        };
+        Lights { state, lights, styles, eye, now: self.time }
     }
 }
 
@@ -547,6 +668,7 @@ mod presentation {
     use crate::{cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, cl_numvisedicts}, host_frame::host_frametime};
 
     // Interpolation and light hints survive level changes, unlike the pools.
+    // SAFETY: the hints, counters and scratch light contain only numeric values.
     static mut STATE: State = State { presented: -1, ..unsafe { core::mem::zeroed() } };
     #[cfg(feature = "engine_storage")]
     use crate::{cl_storage::{cl_entity_layout, cl_visedicts}, client_static::cls,
@@ -564,6 +686,7 @@ mod presentation {
         clients: *const i32,
     }
     #[cfg(feature = "engine_storage")]
+    // SAFETY: take only addresses of permanent client/connection fields.
     const INPUTS: Inputs = unsafe {
         Inputs {
             time: &raw mut cl.time, times: &raw mut cl.msg_time,
@@ -608,56 +731,92 @@ mod presentation {
         static host_frametime: f64;
     }
 
+    /// # Safety
+    /// Call on the client thread while the input clock and pools are live.
     unsafe fn light_pool() -> Pool {
         Pool {
             state: &raw mut STATE,
             lights: &raw mut cl_dlights,
             styles: &raw const cl_lightstyle,
             eye: &raw const r_origin,
-            time: *INPUTS.time,
+            // SAFETY: the frame descriptor identifies the current level clock.
+            time: unsafe { *INPUTS.time },
         }
     }
 
+    /// # Safety
+    /// Own the client entity and light pools. Finish using the returned
+    /// slot before another allocation, level reset or renderer callback.
     #[no_mangle]
     pub unsafe extern "C" fn CL_AllocDlight(key: i32) -> *mut Light {
-        alloc_light(&light_pool(), key, &cl_entity_layout, (&raw mut cl_entities).cast(), *INPUTS.count)
+        // SAFETY: the host supplies matching layout, entity storage and
+        // current live prefix, disjoint from the exclusive light pool.
+        unsafe { alloc_light(&light_pool(), key, &cl_entity_layout, (&raw mut cl_entities).cast(), *INPUTS.count) }
     }
 
+    /// # Safety
+    /// The client thread owns the light pool and both frame clocks.
     #[no_mangle]
     pub unsafe extern "C" fn CL_DecayLights() {
-        decay(&mut *(&raw mut cl_dlights), *INPUTS.time, host_frametime as f32);
+        // SAFETY: the clocks are live and disjoint from the exclusive array.
+        let (lights, now, dt) = unsafe { (&mut *(&raw mut cl_dlights), *INPUTS.time, host_frametime) };
+        decay(lights, now, dt as f32);
     }
 
+    /// # Safety
+    /// Run between relink and the world walk with exclusive presentation state.
     #[no_mangle]
     pub unsafe extern "C" fn CL_VisEdictsForRender() {
-        present(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts));
+        // SAFETY: the relink counters and visible length are distinct globals.
+        let (state, count) = unsafe { (&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts)) };
+        present(state, count);
     }
 
+    /// # Safety
+    /// The client owns the active clock, cvars and disjoint input fields.
     unsafe fn interpolation(f: &Inputs) -> f32 {
         // Replays exercise both clocks. The web client links only H2.
         #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
-        if HWCL_Active() != 0 {
-            return HWCL_LerpPoint();
+        // SAFETY: HW clock hooks run before any time fields are borrowed.
+        if unsafe { HWCL_Active() } != 0 {
+            // SAFETY: the integrated HW connection is active.
+            return unsafe { HWCL_LerpPoint() };
         }
-        lerp(&mut *f.time, &mut *f.times, cl_nolerp.integer, *f.timedemo)
+        // SAFETY: the level owns both distinct clocks and the settings are live.
+        let (time, times, disabled, timedemo) = unsafe {
+            (&mut *f.time, &mut *f.times, cl_nolerp.integer, *f.timedemo)
+        };
+        lerp(time, times, disabled, timedemo)
     }
 
+    /// # Safety
+    /// Enter on the client thread with live frame inputs and renderer
+    /// layouts. Use the snapshot only during the current relink.
     unsafe fn frame() -> Frame<'static> {
-        let f = &INPUTS;
-        let fraction = interpolation(f);
-        CL_Muzzle_BeginFrame();
-        begin(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts), fraction,
-            &*f.speeds, &mut *f.velocity, &*f.views, &mut *f.angles, *f.demo, intro_playing);
-        let model = &CL_RenderLayout;
-        Frame {
-            pool: light_pool(), latest: (*f.times)[0], fraction, intensity: gl_flashintensity.value,
-            view: *f.view, step: r_lerpmove.integer, chase: chase_active.integer,
-            profiles: r_dlight_profiles.integer, dynamic: r_dynamic.integer,
-            extra: gl_extra_dynamic_lights.integer, torch: gl_torch_dlight.integer,
-            missile: gl_missile_glows.integer, colored: gl_coloredlight.integer,
-            renderer: model.renderer, layout: &cl_entity_layout,
-            model_type: model.kind, model_flags: model.flags, model_profile: model.profile,
-            visible: (&raw mut cl_visedicts).cast(), count: &raw mut cl_numvisedicts, capacity: 16384,
+        // SAFETY: only the immutable descriptor survives clock selection.
+        let (f, fraction) = unsafe { (&INPUTS, interpolation(&INPUTS)) };
+        // SAFETY: clock borrows have ended before muzzle restoration.
+        unsafe { CL_Muzzle_BeginFrame() };
+        // SAFETY: the descriptor's input, output and counter fields are
+        // initialized and pairwise disjoint. begin invokes no callbacks.
+        unsafe {
+            begin(&mut *(&raw mut STATE), &mut *(&raw mut cl_numvisedicts), fraction,
+                &*f.speeds, &mut *f.velocity, &*f.views, &mut *f.angles, *f.demo, intro_playing);
+        }
+        // SAFETY: snapshot live settings and the static layout. Keep only
+        // raw pool pointers, never client borrows, across renderer calls.
+        unsafe {
+            let model = &CL_RenderLayout;
+            Frame {
+                pool: light_pool(), latest: (*f.times)[0], fraction, intensity: gl_flashintensity.value,
+                view: *f.view, step: r_lerpmove.integer, chase: chase_active.integer,
+                profiles: r_dlight_profiles.integer, dynamic: r_dynamic.integer,
+                extra: gl_extra_dynamic_lights.integer, torch: gl_torch_dlight.integer,
+                missile: gl_missile_glows.integer, colored: gl_coloredlight.integer,
+                renderer: model.renderer, layout: &cl_entity_layout,
+                model_type: model.kind, model_flags: model.flags, model_profile: model.profile,
+                visible: (&raw mut cl_visedicts).cast(), count: &raw mut cl_numvisedicts, capacity: 16384,
+            }
         }
     }
 
@@ -667,29 +826,48 @@ mod presentation {
         origin: Vec3, model: *const u8, glow: Glow,
     }
 
+    /// # Safety
+    /// The client thread must own live renderer and client pools and the
+    /// target's layout tables. Hooks may update slots synchronously but must
+    /// not relocate the pools or unwind through Rust.
     #[cfg_attr(not(feature = "engine_storage"), export_name = "CL_TryRelinkEntities")]
     pub(crate) unsafe extern "C" fn relink_frame() -> i32 {
         extern "C" {
             fn R_GetPimpSelfOnly(keys: *mut *const i32) -> i32;
             fn R_GetPimpOverride(key: i32) -> *const Override;
         }
-        let frame = frame();
+        // SAFETY: take the current snapshot before borrowing any entity.
+        let frame = unsafe { frame() };
         let entities = (&raw mut cl_entities).cast();
         let mut actor = Actor::default();
-        if !relink(&frame, &mut actor, entities, INPUTS.count, INPUTS.clients) { return 1; }
+        // SAFETY: count and max_clients point into stable client storage,
+        // disjoint from the entity array and stack-owned cursor.
+        if !unsafe { relink(&frame, &mut actor, entities, INPUTS.count, INPUTS.clients) } { return 1; }
 
         // Self-only controllers are never sent as visible entities. A slot
         // ever seen in the PVS must go dark when it leaves it.
         let mut keys = ptr::null();
-        for i in 0..R_GetPimpSelfOnly(&mut keys) {
-            let key = *keys.add(i as usize);
-            let Some(p) = R_GetPimpOverride(key).as_ref() else { continue; };
+        // SAFETY: the renderer publishes its compacted list and length
+        // together. R_GetPimpOverride does not rebuild or free the list.
+        let len = unsafe { R_GetPimpSelfOnly(&mut keys) };
+        const MAX_PIMP_SELF_ONLY: i32 = 1024;
+        for i in 0..len.min(MAX_PIMP_SELF_ONLY) {
+            // SAFETY: i is inside the returned initialized prefix.
+            let key = unsafe { *keys.add(i as usize) };
+            if !(0..MAX_EDICTS).contains(&key) { continue; }
+            // SAFETY: this lookup returns null or a stable override for key.
+            let Some(p) = (unsafe { R_GetPimpOverride(key).as_ref() }) else { continue; };
             if p.light == 0 || p.extra & NO_LIGHT != 0 { continue; }
-            if !p.model.is_null() && *p.model.add(CL_RenderLayout.extra).cast::<i32>() & NO_LIGHT != 0 {
+            // SAFETY: a non-null override model is live with target layout.
+            if !p.model.is_null() && unsafe { *p.model.add(CL_RenderLayout.extra).cast::<i32>() } & NO_LIGHT != 0 {
                 continue;
             }
-            if *frame.layout.slot(entities, key as usize).msgtime() == 0.0 {
-                frame.pool.borrow().cast(key, p.origin, &p.glow);
+            // SAFETY: self-only keys address the full pool, not just the
+            // transmitted prefix. The msgtime borrow ends before lighting.
+            let msgtime = unsafe { *frame.layout.slot(entities, key as usize).msgtime() };
+            if msgtime == 0.0 {
+                // SAFETY: no callback or other light borrow runs during cast.
+                unsafe { frame.pool.borrow() }.cast(key, p.origin, &p.glow);
             }
         }
         0
@@ -701,9 +879,16 @@ pub(crate) use presentation::relink_frame;
 
 fn distance(a: Vec3, b: Vec3) -> f64 {
     let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    // SAFETY: libm takes a scalar sum of squares and returns a scalar.
     unsafe { sqrt(f64::from(x*x + y*y + z*z)) }
 }
 
+fn sine(phase: f64) -> f64 {
+    // SAFETY: libm's scalar sine has no pointer or callback preconditions.
+    unsafe { sin(phase) }
+}
+
+#[forbid(unsafe_code)]
 impl Lights<'_> {
     fn choose(&self, key: i32, owner: Option<Vec3>, hint: usize) -> Option<usize> {
         if key != 0 && self.lights[hint].key == key { return Some(hint); }
@@ -757,7 +942,7 @@ impl Lights<'_> {
         let mut intensity = 1.0;
         if (1..256).contains(&style) {
             let ls = &self.styles[style as usize];
-            if ls.len != 0 {
+            if (1..=ls.map.len() as i32).contains(&ls.len) {
                 let i = ((self.now * 10.0) as i32).rem_euclid(ls.len) as usize;
                 intensity = ((ls.map[i] as i32 - 97) * 22) as f32 / 255.0;
             }
@@ -783,7 +968,7 @@ impl Lights<'_> {
         dl.origin = org;
         if rotate {
             let phase = f64::from(org[0] + org[1]) + now * 3.0;
-            dl.origin[2] = (f64::from(org[2]) + unsafe { sin(phase) } * 16.0) as f32;
+            dl.origin[2] = (f64::from(org[2]) + sine(phase) * 16.0) as f32;
         }
         dl.radius = radius;
         dl.die = (now + 0.01) as f32;
@@ -791,13 +976,22 @@ impl Lights<'_> {
     }
 }
 
+/// # Safety
+/// Uphold `Pool::borrow` and supply the matching initialized entity prefix
+/// at `base`. Finish using the returned light before another pool operation.
 unsafe fn alloc_light(
     pool: &Pool, key: i32, layout: &Entities, base: *mut u8, count: i32,
 ) -> *mut Light {
-    let org = (key > 0 && key < count).then(|| *layout.slot(base, key as usize).origin());
-    pool.borrow().alloc(key, org)
+    // SAFETY: only a live, non-world owner can supply an origin; copy it
+    // before lending the lights to the allocator.
+    let org = (key > 0 && key < count.min(MAX_EDICTS)).then(|| unsafe {
+        *layout.slot(base, key as usize).origin()
+    });
+    // SAFETY: the caller exclusively lends the pool for this allocation.
+    unsafe { pool.borrow() }.alloc(key, org)
 }
 
+#[forbid(unsafe_code)]
 fn decay(lights: &mut [Light; 128], now: f64, frame: f32) {
     for dl in lights {
         if f64::from(dl.die) < now || dl.decay == 0.0 || dl.radius == 0.0 { continue; }
@@ -822,10 +1016,13 @@ const TORCH: i32 = 1;
 const CAST: i32 = 128;
 const NO_LIGHT: i32 = 256;
 
+/// # Safety
+/// `base` is the exclusive current actor slot described by `frame.layout`.
 unsafe fn visuals(
     frame: &Frame, actor: &mut Actor, base: *mut u8, applied: i32, quake: i32,
 ) -> i32 {
-    let mut ent = frame.layout.slot(base, 0);
+    // SAFETY: the muzzle hook has returned and the actor slot remains live.
+    let mut ent = unsafe { frame.layout.slot(base, 0) };
     if applied == 0 {
         *ent.force() = 0;
         return 0;
@@ -841,6 +1038,7 @@ unsafe fn visuals(
 
 // Ordered model flags -> particle.h rt_type_t. First match wins, even
 // when a magic missile's random particle is skipped.
+#[forbid(unsafe_code)]
 fn trail(flags: i32) -> i32 {
     const TRAILS: [(u8, i32); 18] = [
         (2, 2), (5, 4), (23, 17), (4, 3), (6, 5), (0, 0), (8, 7), (22, 16),
@@ -858,8 +1056,14 @@ fn trail(flags: i32) -> i32 {
     -1
 }
 
-fn jitter(radius: i32) -> f32 { (radius + (unsafe { rand() } & 31)) as f32 }
+fn random() -> i32 {
+    // SAFETY: libc rand takes no arguments; the client serializes samples.
+    unsafe { rand() }
+}
 
+fn jitter(radius: i32) -> f32 { (radius + (random() & 31)) as f32 }
+
+#[forbid(unsafe_code)]
 impl Light {
     fn muzzle(&mut self, origin: Vec3, forward: &Vec3, now: f64, intensity: f32, rgb: Vec3) {
         for i in 0..3 {
@@ -880,12 +1084,16 @@ pub extern "C" fn HWCL_MuzzleLight(dl: &mut Light, origin: &Vec3, forward: &Vec3
 }
 
 // Keep the light pool and its scratch state out of the common unlit path.
+/// # Safety
+/// Uphold `Pool::borrow`. If a profile is supplied, `model` is a live
+/// model with the frame's flags offset, disjoint from the light pool.
 #[inline(never)]
 unsafe fn entity_lights(
     frame: &Frame, actor: &Actor, org: &Vec3, pimp: i32, gs: &Glow,
     model: *const u8, profile: Option<&Profile>,
 ) {
-    let mut lights = frame.pool.borrow();
+    // SAFETY: no renderer callback occurs during this lighting pass.
+    let mut lights = unsafe { frame.pool.borrow() };
     let key = actor.index;
     let effects = actor.effects;
     // Muzzle flashes belong to the shot, not the standing light of a prop.
@@ -917,7 +1125,8 @@ unsafe fn entity_lights(
             lights.cast(key, *org, gs);
         } else if let Some(p) = profile {
             if effects & (BRIGHT | DIM | DARK | LIGHT) == 0 && actor.muzzle == 0 {
-                let flags = *model.add(frame.model_flags).cast::<i32>();
+                // SAFETY: a selected profile implies a live matching model.
+                let flags = unsafe { *model.add(frame.model_flags).cast::<i32>() };
                 lights.profile(key, *org, p, flags & 8 != 0, frame.colored != 0);
             }
         } else if frame.torch != 0 && pimp & TORCH != 0 {
@@ -929,31 +1138,44 @@ unsafe fn entity_lights(
 // Most actors need no renderer call between lighting and publication. Only
 // suspend for a real trail; its callback can consume random numbers, mutate
 // the entity, or abort the frame. No borrow crosses that callback.
+/// # Safety
+/// `base` is the current exclusive slot. Its model and any profile match
+/// the target offsets. The frame lends disjoint light and visibility pools.
 unsafe fn submit(
     frame: &Frame, actor: &mut Actor, base: *mut u8, pimp: i32, gs: &Glow, flags: i32,
 ) -> i32 {
-    let mut ent = frame.layout.slot(base, 0);
+    // SAFETY: the host returned the same stable actor slot after its hooks.
+    let mut ent = unsafe { frame.layout.slot(base, 0) };
     let model = *ent.model();
-    let profile = (*model.add(frame.model_profile).cast::<*const Profile>()).as_ref().filter(|p| {
+    // SAFETY: the live model's profile field is null or points to an
+    // initialized profile. No borrow survives the next renderer callback.
+    let profile = unsafe { (*model.add(frame.model_profile).cast::<*const Profile>()).as_ref() };
+    let profile = profile.filter(|p| {
         frame.profiles != 0 && frame.dynamic != 0 && frame.extra != 0
-            && *model.add(frame.model_type).cast::<i32>() == ALIAS
+            // SAFETY: the same target model has an aligned type field.
+            && unsafe { *model.add(frame.model_type).cast::<i32>() } == ALIAS
             && (actor.index != frame.view || frame.chase != 0) && actor.effects & NODRAW == 0
             && *ent.alpha() != 1 && (p.torch == 0 || frame.torch != 0)
     });
     if actor.effects != 0 || pimp & (CAST | TORCH) != 0 || profile.is_some() {
-        entity_lights(frame, actor, ent.origin(), pimp, gs, model, profile);
+        // SAFETY: model, profile and origin stay live and disjoint from lights.
+        unsafe { entity_lights(frame, actor, ent.origin(), pimp, gs, model, profile) };
     }
     let kind = trail(flags);
     if kind >= 0 {
         actor.trail_light = if profile.is_none() { kind } else { -1 };
-        if kind != 13 || rand() & 3 == 0 { return kind; }
+        if kind != 13 || random() & 3 == 0 { return kind; }
         // The random skip suppresses the particle, not the missile light.
-        trail_light(frame, actor, ent.origin());
+        // SAFETY: the previous light borrow has ended; no renderer call ran.
+        unsafe { trail_light(frame, actor, ent.origin()) };
     }
-    publish(frame, actor.index, ent);
+    // SAFETY: visibility storage is exclusive and no actor fields are borrowed.
+    unsafe { publish(frame, actor.index, ent) };
     -1
 }
 
+/// # Safety
+/// The frame's light pool must be available exclusively and disjoint from org.
 unsafe fn trail_light(frame: &Frame, actor: &Actor, org: &Vec3) {
     // R_RocketTrail consumes the same random stream; sample *after* it.
     let light = match actor.trail_light {
@@ -966,10 +1188,15 @@ unsafe fn trail_light(frame: &Frame, actor: &Actor, org: &Vec3) {
         _ => None,
     };
     if let Some((radius, life, color)) = light {
-        frame.pool.borrow().emit(actor.index, *org, (radius - rand() % 20) as f32, life, color);
+        // SAFETY: this is a fresh pool borrow, after any renderer callback.
+        unsafe { frame.pool.borrow() }.emit(actor.index, *org, (radius - random() % 20) as f32, life, color);
     }
 }
 
+/// # Safety
+/// Supply the current frame's stable entity array, live count and client
+/// count. Renderer callbacks must preserve pool addresses, release borrowed
+/// arguments before returning and report trail cancellation through status.
 #[cfg(feature = "cl_entities")]
 unsafe fn relink(
     frame: &Frame, actor: &mut Actor, entities: *mut u8, count: *const i32, clients: *const i32,
@@ -986,49 +1213,81 @@ unsafe fn relink(
         fn Host_TryRocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32) -> i32;
     }
     loop {
-        let action = next_actor(frame, actor, entities, *count);
+        // SAFETY: resample the live count after each callback; next_actor
+        // touches only the owned prefix and leaves no field borrowed.
+        let action = unsafe { next_actor(frame, actor, entities, *count) };
         if action == 0 { return true; }
-        let mut ent = frame.layout.slot(entities, actor.index as usize);
+        // SAFETY: next_actor selected this in-bounds slot. The handle holds
+        // only a raw slot pointer and the immutable layout between hooks.
+        let mut ent = unsafe { frame.layout.slot(entities, actor.index as usize) };
         if action == 1 {
-            R_RemoveEfrags(ent.base);
+            // SAFETY: the stale slot is exclusive for this synchronous unlink.
+            unsafe { R_RemoveEfrags(ent.base) };
             continue;
         }
-        let applied = CL_Muzzle_Apply(ent.base, &raw mut actor.old);
-        let quake = applied != 0 && CL_QuakeLights(actor.index, *clients) != 0;
-        if visuals(frame, actor, ent.base, applied, quake as i32) == 0 { continue; }
-        if actor.darkfield != 0 { R_DarkFieldParticles(ent.base); }
+        // SAFETY: the hook receives a live entity and a disjoint trail start.
+        let applied = unsafe { CL_Muzzle_Apply(ent.base, &raw mut actor.old) };
+        // SAFETY: only scalar client state is sampled after muzzle application.
+        let quake = applied != 0 && unsafe { CL_QuakeLights(actor.index, *clients) } != 0;
+        // SAFETY: reacquire the same slot after the muzzle and lighting hooks.
+        if unsafe { visuals(frame, actor, ent.base, applied, quake as i32) } == 0 { continue; }
+        if actor.darkfield != 0 {
+            // SAFETY: particle generation sees no outstanding entity borrow.
+            unsafe { R_DarkFieldParticles(ent.base) };
+        }
         let mut glow = ptr::null();
-        let pimp = R_GetPimpFlags(ent.base, &mut glow);
-        if actor.alias_flash != 0 && frame.renderer == 0 { CL_AliasFlash(actor.index); }
+        // SAFETY: the renderer writes a pointer to its model/override glow
+        // array or the static null-glow settings, live through submission.
+        let pimp = unsafe { R_GetPimpFlags(ent.base, &mut glow) };
+        if actor.alias_flash != 0 && frame.renderer == 0 {
+            // SAFETY: the GL flash hook receives the selected live index.
+            unsafe { CL_AliasFlash(actor.index) };
+        }
         if actor.muzzle != 0 {
             let mut right = [0.0; 3];
             let mut up = [0.0; 3];
-            AngleVectors(ent.angle(), &raw mut actor.forward, &mut right, &mut up);
+            // SAFETY: AngleVectors reads one angle and writes three disjoint
+            // vectors synchronously; it cannot reenter entity rendering.
+            unsafe { AngleVectors(ent.angle(), &raw mut actor.forward, &mut right, &mut up) };
         }
-        let flags = R_GetEntityModelFlags(ent.base);
-        let trail = submit(frame, actor, ent.base, pimp, &*glow, flags);
+        // SAFETY: flags are read from the current live actor.
+        let flags = unsafe { R_GetEntityModelFlags(ent.base) };
+        // SAFETY: glow is initialized above and borrowed only until submit
+        // returns. The frame owns both visibility and light storage.
+        let trail = unsafe { submit(frame, actor, ent.base, pimp, &*glow, flags) };
         if trail >= 0 {
             // The renderer may abort, move the endpoint or remove the model.
             // Do not publish a partial actor or retain borrows over the call.
-            let end = ent.base.add(frame.layout.origin).cast();
-            if Host_TryRocketTrail(&raw mut actor.old, end, trail) != 0 { return false; }
-            trail_light(frame, actor, ent.origin());
-            publish(frame, actor.index, ent);
+            // SAFETY: the target origin offset denotes one writable Vec3.
+            let end = unsafe { ent.base.add(frame.layout.origin).cast() };
+            // SAFETY: start and end are distinct and the checked host wrapper
+            // traps cancellation before returning to this Rust frame.
+            if unsafe { Host_TryRocketTrail(&raw mut actor.old, end, trail) } != 0 { return false; }
+            // SAFETY: read the possibly moved endpoint only after success.
+            unsafe { trail_light(frame, actor, ent.origin()) };
+            // SAFETY: publication reloads model and alpha from the stable slot.
+            unsafe { publish(frame, actor.index, ent) };
         }
     }
 }
 
+/// # Safety
+/// The actor's current model is null or valid for the target layout.
+/// The frame exclusively owns the count and `capacity` visibility slots.
 unsafe fn publish(frame: &Frame, index: i32, mut ent: Entity<'_>) {
     *ent.force() = 0;
     if (index == frame.view && frame.chase == 0) || *ent.effects() & NODRAW != 0 { return; }
     if frame.renderer != 0 {
         let model = *ent.model();
-        let kind = if model.is_null() { ALIAS } else { *model.add(frame.model_type).cast::<i32>() };
+        // SAFETY: a surviving model has the target's aligned type field.
+        let kind = if model.is_null() { ALIAS } else { unsafe { *model.add(frame.model_type).cast::<i32>() } };
         if h2_cl_visible(frame.renderer, kind, i32::from(*ent.alpha()), ent.draw()) == 0 { return; }
     }
-    let count = &mut *frame.count;
-    if *count < frame.capacity {
-        *frame.visible.add(*count as usize) = ent.base;
+    // SAFETY: the frame owns the live visible length, disjoint from ent.
+    let count = unsafe { &mut *frame.count };
+    if (0..frame.capacity).contains(count) {
+        // SAFETY: the checked append index fits the caller's visible array.
+        unsafe { frame.visible.add(*count as usize).write(ent.base) };
         *count += 1;
     }
 }

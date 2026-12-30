@@ -63,7 +63,7 @@ view history@views[1] = views[0];@views[1] = [0.0; 3];
 zero length@0..=limit@1..=limit
 negative length@0..=limit@-1..=limit
 maximum length@0..=limit@0..limit
-header byte order@words.write(len.to_le_bytes())@words.write(len.to_be_bytes())
+header byte order@len.to_le_bytes()@len.to_be_bytes()
 angle encoding@angle.to_le_bytes()@angle.to_be_bytes()
 EOF counter@MESSAGES.wrapping_add(1)@MESSAGES.wrapping_add(2)
 track sign@if negative { track.wrapping_neg()@if !negative { track.wrapping_neg()
