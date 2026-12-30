@@ -41,7 +41,6 @@ typedef enum {
 } hwcl_text_t;
 /* The returned text borrows MSG scratch until the next string read. */
 hwcl_text_t HWCL_ReadStuffText (const char **text);
-void HWCL_CleanInfoValue (char dst[64], const char *src);
 void HWCL_SetInfo (const char *key, const char *value);
 /* Send a console command line to the HexenWorld server.  False when not
  * connected (still handshaking, or no HexenWorld session at all). */

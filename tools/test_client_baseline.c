@@ -1419,7 +1419,7 @@ static void hw_stufftext (void)
 
 static void hw_connect_packet (void)
 {
-	char packet[512], clean[64], long_value[96];
+	char packet[512], long_value[96];
 	const char expected[] = "\377\377\377\377connect 1 \"\\name\\A\200B\\playerclass\\5"
 		"\\topcolor\\10\\bottomcolor\\2\\*cap\\A\"\n";
 	const char *off[] = {"", "0"};
@@ -1439,8 +1439,32 @@ static void hw_connect_packet (void)
 	const char *spec = strstr (packet, "\\spectator\\");
 	assert (name && strspn (name + 6, "x") == 31);
 	assert (spec && strspn (spec + 11, "x") == 47);
-	HWCL_CleanInfoValue (clean, long_value);
-	assert (strspn (clean, "x") == 63 && !clean[63]);
+
+	byte reliable[256];
+	sizebuf_t saved = hwcl_netchan.message;
+	hwcl_state_t state = hwcl_state;
+	const char updates[] = "\004setinfo \"name\" \"A\200B\"\0"
+		"\004setinfo \"topcolor\" \"13\"\0\004setinfo \"bottomcolor\" \"0\"";
+	SZ_Init (&hwcl_netchan.message, reliable, sizeof(reliable));
+	hwcl_state = hwcl_disconnected;
+	HWCL_SetInfo ("name", "offline");
+	hwcl_state = hwcl_connecting;
+	HWCL_SetInfo ("name", "pending");
+	assert (!hwcl_netchan.message.cursize);
+	hwcl_state = hwcl_connected;
+	HWCL_SetInfo ("name", "A\\\200\"B");
+	HWCL_SetInfo ("topcolor", "13");
+	HWCL_SetInfo ("bottomcolor", "0");
+	assert (hwcl_netchan.message.cursize == sizeof(updates) && !memcmp (reliable, updates, sizeof(updates)));
+	hwcl_netchan.message.cursize = 0;
+	HWCL_SetInfo ("playerclass", long_value);
+	const char prefix[] = "\004setinfo \"playerclass\" \"";
+	assert (hwcl_netchan.message.cursize == sizeof(prefix) - 1 + 63 + 2);
+	assert (!memcmp (reliable, prefix, sizeof(prefix) - 1));
+	const char *field = (const char *)reliable + sizeof(prefix) - 1;
+	assert (strspn (field, "x") == 63 && !strcmp (field + 63, "\""));
+	hwcl_netchan.message = saved;
+	hwcl_state = state;
 }
 
 static void hw_appearance (void)

@@ -225,11 +225,21 @@ unsafe fn clean_value(mut dst: *mut c_char, mut src: *const c_char, mut remainin
     dst.write(0);
 }
 
+extern "C" {
+    fn HWCL_ForwardCommand(text: *const c_char) -> c_int;
+}
+
 /// # Safety
-/// `src` is terminated and disjoint from the 64-byte setinfo buffer.
+/// The client supplies a fixed identity key (at most 11 bytes) and a
+/// terminated cvar value. The reliable writer consumes the line synchronously.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_CleanInfoValue(dst: *mut c_char, src: *const c_char) {
-    clean_value(dst, src, 63);
+pub unsafe extern "C" fn HWCL_SetInfo(key: *const c_char, value: *const c_char) {
+    let mut clean = [0; 64];
+    let mut line = [0; 96];
+    clean_value(clean.as_mut_ptr(), value, clean.len() - 1);
+    q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%s\"".as_ptr(), key, clean.as_ptr());
+    // During handshake the next connect packet reads the updated cvars.
+    HWCL_ForwardCommand(line.as_ptr());
 }
 
 /// # Safety
