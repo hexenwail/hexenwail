@@ -154,8 +154,7 @@ static int hwcl_state = hwcl_connected;
 static int hwcl_protocol = 1;
 static stub_netchan_t hwcl_netchan;
 static hwcl_predict_t hwcl_pred;
-static hwcl_usercmd_t hwcl_cmd_history[3];
-static qboolean hwcl_have_cmd_history;
+static hwcl_move_history_t hwcl_cmd_history;
 static int hwcl_held_impulse;
 static int hwcl_held_buttons;
 
@@ -240,8 +239,7 @@ static void reset (void)
 	hwcl_state = hwcl_connected;
 	hwcl_netchan.outgoing_sequence = 1;
 	HWCL_PredReset (&hwcl_pred);
-	memset (hwcl_cmd_history, 0, sizeof(hwcl_cmd_history));
-	hwcl_have_cmd_history = false;
+	hwcl_cmd_history.ready = false;
 	hwcl_held_impulse = 0;
 	hwcl_held_buttons = 0;
 	can_packet = 1;
@@ -591,8 +589,8 @@ MUTANTS = [
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_buttons = 0;\n\t\treturn;\n", 1),
     ("cleared even when the move did not go out", "clhw",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\n",
-     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_buttons = 0;\n\t}\n\n", 1),
+     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n}",
+     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_buttons = 0;\n\t}\n}", 1),
     ("never cleared after a send", "clhw",
      CLEAR, "\t\thwcl_held_impulse = 0;\n\t}\n", 1),
     ("held while not connected", "clhw",

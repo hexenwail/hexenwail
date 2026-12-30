@@ -201,8 +201,7 @@ static cvar_t hw_predict_smooth = {"hw_predict_smooth", "0.1", CVAR_ARCHIVE};
 /* One console line per frame and per ack: tools/hw_predict_trace.py reads them. */
 static cvar_t hw_predict_trace = {"hw_predict_trace", "0", CVAR_NONE};
 
-static hwcl_usercmd_t hwcl_cmd_history[3];
-static qboolean hwcl_have_cmd_history;
+static hwcl_move_history_t hwcl_cmd_history;
 /* An impulse waiting for a move packet to carry it: see HWCL_SendCmd. */
 static int hwcl_held_impulse;
 /* Attack/jump presses (CL_GetButtonBits edges) waiting the same way. */
@@ -1815,11 +1814,9 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 {
 	hwcl_usercmd_t current;
-	hwcl_usercmd_t oldest;
-	hwcl_usercmd_t oldcmd;
+	hwcl_backups_t backups;
 	sizebuf_t buf;
 	byte data[128];
-	int i;
 	int sequence;
 
 	if (hwcl_state != hwcl_connected || hwcl_protocol == 0)
@@ -1850,30 +1847,14 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 	current.lightlevel = cmd->lightlevel;
 	current.msec = HWCL_FrameMsec (host_frametime);
 
-	if (!hwcl_have_cmd_history)
-	{
-		hwcl_cmd_history[0] = current;
-		hwcl_cmd_history[1] = current;
-		hwcl_cmd_history[2] = current;
-		hwcl_have_cmd_history = true;
-	}
-
-	/* history[2] is the previous frame's command and history[1] the one
-	 * before it -- SV_ReadClientMessage replays oldest at net_drop > 1 and
-	 * oldcmd at net_drop > 0, so these must be cmd[n-2] and cmd[n-1].
-	 * Reading [0]/[1] here skipped the most recent backup, which is exactly
-	 * the command a single dropped packet needs to recover. */
-	oldest = hwcl_cmd_history[1];
-	oldcmd = hwcl_cmd_history[2];
-	/* Impulses are one-shot commands.  Replaying them from the two backup
-	 * commands would fire a weapon or select an item multiple times. */
-	oldest.impulse = 0;
-	oldcmd.impulse = 0;
+	/* Backup history counts packet attempts, even when reliable data
+	 * crowds the move out. Only the prediction ring requires delivery. */
+	backups = HWCL_MoveBackups (&hwcl_cmd_history, &current);
 
 	SZ_Init (&buf, data, sizeof(data));
 	MSG_WriteByte (&buf, HW_CLC_MOVE);
-	HWCL_WriteUsercmd (&buf, &oldest, false);
-	HWCL_WriteUsercmd (&buf, &oldcmd, false);
+	HWCL_WriteUsercmd (&buf, &backups.oldest, false);
+	HWCL_WriteUsercmd (&buf, &backups.previous, false);
 	HWCL_WriteUsercmd (&buf, &current, true);
 	sequence = hwcl_netchan.outgoing_sequence;
 	/* Only a command that left is one the server will run, and it runs
@@ -1891,10 +1872,6 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 	}
 	else
 		HWCL_PredChoke (&hwcl_pred);
-
-	for (i = 0; i < 2; i++)
-		hwcl_cmd_history[i] = hwcl_cmd_history[i + 1];
-	hwcl_cmd_history[2] = current;
 }
 
 void HWCL_Disconnect (void)
@@ -1906,7 +1883,6 @@ void HWCL_Disconnect (void)
 	hwcl_protocol = 0;
 	hwcl_servercount = 0;
 	hwcl_entity_sequence = -1;
-	hwcl_have_cmd_history = false;
 	hwcl_pmove_oldbuttons = 0;
 	hwcl_predicted_valid = false;
 	hwcl_pred_replay_ok = false;
@@ -1915,7 +1891,7 @@ void HWCL_Disconnect (void)
 	hwcl_held_buttons = 0;
 	hwcl_local = (hwcl_pred_flags_t){.movetype = MOVETYPE_WALK, .hasted = 1.0f};
 	hwcl_teleport_until = 0;
-	memset (hwcl_cmd_history, 0, sizeof(hwcl_cmd_history));
+	hwcl_cmd_history.ready = false;
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	cls.signon = 0;
 	if (hwcl_state == hwcl_connected)
