@@ -3,3 +3,4 @@
 #module (repository relative)	issue: invariant justifying the unsafe change
 engine/rust/src/cl_orientation.rs	#2115: HW passes a readable velocity and writable three-float angles; libm takes only double values and retains no pointers.
 engine/rust/src/cl_tent.rs	#2115: Both callers supply four writable sound slots; static names outlive synchronous host callbacks and cancellation stops before advancing.
+engine/rust/src/msg_io.rs	#2112: The engine thread serializes scalar reads and keeps the selected descriptor and its initialized cursize bytes stable; the adapter borrows only that extent without callbacks and updates only the cursor or sticky error.
