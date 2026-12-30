@@ -405,6 +405,10 @@ static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_
 
 extern void HWCL_LaunchGib (hwcl_explosion_t *ex, double now, int angle, int pitch,
 		int force, const int rolls[13], void (*direction)(float, float, float, vec3_t));
+extern void HWCL_PurifyEndpoint (const vec3_t pos, int yaw, int pitch, int distance,
+		vec3_t out, void (*direction)(float, float, float, vec3_t));
+extern void HWCL_FlameStep (const vec3_t pos, int yaw, int pitch, vec3_t step,
+		vec3_t spiral, void (*direction)(float, float, float, vec3_t));
 
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
  * from svc_serverdata until the model list loads -- a window a temp entity
@@ -1484,17 +1488,16 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_PURIFY1_EFFECT:
 	{
-		float	angle, pitch, dist;
-		vec3_t	endPos;
+		int angle, pitch, dist;
+		vec3_t endPos = {0};
 
 		HWCL_ReadCoords (pos);
-		angle = MSG_ReadByte ()*6.28/256.0;
-		pitch = MSG_ReadByte ()*6.28/256.0;
+		angle = MSG_ReadByte ();
+		pitch = MSG_ReadByte ();
 		dist = MSG_ReadShort ();
 		if (msg_badread)
 			return;
-		HWCL_TEntDirection (angle, pitch, dist, endPos);
-		VectorAdd (endPos, pos, endPos);
+		HWCL_PurifyEndpoint (pos, angle, pitch, dist, endPos, HWCL_TEntDirection);
 #ifdef GLQUAKE
 		R_AddDecal (endPos, DECAL_SCORCH);
 #endif
@@ -1608,24 +1611,23 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_POWERFLAME:
 	{
 		const int power = type == HWTE_POWERFLAME;
-		float travelAng, travelPitch, svTime = 0;
-		int fireCounts;
-		vec3_t endPos, curPos, posAdd, right, up;
+		float svTime = 0;
+		int travelAng, travelPitch, fireCounts;
+		vec3_t angles = {0}, curPos, posAdd = {0}, right, up;
 
 		HWCL_ReadCoords (pos);
-		travelAng = MSG_ReadByte ()*6.28/256.0;
-		travelPitch = MSG_ReadByte ()*6.28/256.0;
+		travelAng = MSG_ReadByte ();
+		travelPitch = MSG_ReadByte ();
 		fireCounts = MSG_ReadByte ();
 		if (power)
 			svTime = MSG_ReadLong ();
 		if (msg_badread)
 			return;
+		HWCL_FlameStep (pos, travelAng, travelPitch, posAdd,
+				power ? angles : NULL, HWCL_TEntDirection);
 		if (power)
 		{
-			vec3_t angles, forward;
-			angles[0] = travelPitch*360/(2*M_PI);
-			angles[1] = travelAng*360/(2*M_PI);
-			angles[2] = 0;
+			vec3_t forward;
 			AngleVectors (angles, forward, right, up);
 		}
 
@@ -1634,11 +1636,7 @@ static void HWCL_TEntEffect (int type)
 		dl->radius = 200 + (rand() & 31);
 		dl->die = cl.time + 0.001;
 
-		HWCL_TEntDirection (travelAng, travelPitch, power ? 375 : 450, endPos);
-		VectorAdd (endPos, pos, endPos);
 		VectorCopy (pos, curPos);
-		VectorSubtract (endPos, pos, posAdd);
-		VectorScale (posAdd, .125, posAdd);
 
 		for (i = 0; i < fireCounts; i++)
 		{

@@ -2060,6 +2060,28 @@ static void test_effects (void)
 	expect (run_frame (0.01) == 0 && live_explosions () == 0,
 			"axe removed on hitting solid", HWTE_AXE);
 
+	/* A non-axial ray at a large origin exposes endpoint rounding. */
+	for (r = 0; r < 4; ++r)
+	{
+		vec3_t origin = {4095, -3900, 2550}, expected, actual = {0}, angles = {0};
+		float yaw = 217 * 6.28 / 256.0, pitch = 43 * 6.28 / 256.0;
+		int distance = r == 0 ? -32768 : r == 1 ? 32767 : r == 2 ? 450 : 375;
+		HWCL_TEntDirection (yaw, pitch, distance, expected);
+		VectorAdd (expected, origin, expected);
+		if (r < 2)
+			HWCL_PurifyEndpoint (origin, 217, 43, distance, actual, HWCL_TEntDirection);
+		else
+		{
+			VectorSubtract (expected, origin, expected);
+			VectorScale (expected, .125, expected);
+			HWCL_FlameStep (origin, 217, 43, actual, r == 3 ? angles : NULL, HWCL_TEntDirection);
+		}
+		expect (!memcmp (actual, expected, sizeof(actual)), "rounded directed effect", r);
+		if (r == 3)
+			expect (angles[0] == (float)(pitch*360/(2*M_PI)) && angles[1] == (float)(yaw*360/(2*M_PI)),
+				"power flame basis uses a true turn", HWTE_POWERFLAME);
+	}
+
 	/* a fire wall over a floorless void stops looking for the floor */
 	reset_world ();
 	begin (HWTE_FIREWALL);
