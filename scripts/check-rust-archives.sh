@@ -198,7 +198,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ReadBeam \
                        HWCL_ChunkImpact \
                        HWCL_RetireDownload \
-                       HWCL_BlastBudget HWCL_TryBlastImpact \
+                       HWCL_BlastBudget HWCL_TryReadBlastImpact \
                        HWCL_TryReadChunks \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_CubeBeam HWCL_BurstBolts \

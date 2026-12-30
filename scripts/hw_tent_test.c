@@ -1853,6 +1853,18 @@ static void test_effects (void)
 		{HWTE_ACIDBALL, "succubus/acidhit.wav"}, {HWTE_ACIDBLOB, "succubus/acidhit.wav"}
 	};
 	for (i = 0; i < sizeof(blast_sounds) / sizeof(blast_sounds[0]); ++i)
+	{
+		int type = blast_sounds[i].type;
+		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
+		{
+			reset_world ();
+			begin (type);
+			put_bytes (bytes, 1);
+			expect (HWCL_ParseTempEntity () && msg_badread && !impact.calls[0] &&
+					!mod_calls && !live_explosions (), "short blast leaves no mark or effects", type);
+		}
+	}
+	for (i = 0; i < sizeof(blast_sounds) / sizeof(blast_sounds[0]); ++i)
 	for (int missing = 0; missing <= 1; ++missing)
 	{
 		int type = blast_sounds[i].type;
@@ -1860,8 +1872,12 @@ static void test_effects (void)
 		expect (!HWCL_PrecacheTEntSounds (), "blast sound bank", type);
 		models_missing = missing;
 		begin (type);
-		put_coord3 (10, 20, 30);
+		put_coord3 (1, 2, 3);
 		run_exact (type, "blast sound");
+#ifdef GLQUAKE
+		expect (impact.calls[0] == (type == HWTE_ACIDBALL ? 'I' : 'S'),
+				"blast marks the centre before model-dependent effects", type);
+#endif
 		expect (impact.sample && !strcmp (impact.sample, blast_sounds[i].sample) &&
 			(live_explosions () != 0) == !missing, "blast sound independent of models", type);
 	}
