@@ -539,7 +539,8 @@ _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE =
 extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void),
 		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t),
-		int (*sound)(int, vec3_t), int (*flash)(int, const vec3_t));
+		int (*sound)(int, vec3_t), int (*resolve)(int, qmodel_t **), int (*frames)(qmodel_t *),
+		void (*emit)(qmodel_t *, const void *, int));
 extern void HWCL_FlameStep (const vec3_t pos, int yaw, int pitch, vec3_t step,
 		vec3_t spiral, void (*direction)(float, float, float, vec3_t));
 
@@ -838,7 +839,6 @@ static int HWCL_SpriteFrames (qmodel_t *model)
 }
 
 _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
-extern void HWCL_PurifySprite (hwcl_explosion_t *ex, double now, int frames);
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2,
 		"cl_tent.rs line explosion model slots");
 extern int HWCL_TryReadExplosionLine (int (*point)(vec3_t), float (*normalize)(vec3_t),
@@ -858,19 +858,6 @@ static void HWCL_EmitLineSprite (qmodel_t *model, const void *motion)
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
 	ex->model = model;
 	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
-}
-
-static int HWCL_TryLitImpact (int id, const vec3_t pos)
-{
-	qmodel_t *model = NULL;
-	int status = HWCL_TryEffectModel (id, &model);
-	if (status || !model)
-		return status;
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	ex->model = model;
-	VectorCopy (pos, ex->origin);
-	HWCL_PurifySprite (ex, cl.time, ex->model->numframes);
-	return 0;
 }
 
 _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");

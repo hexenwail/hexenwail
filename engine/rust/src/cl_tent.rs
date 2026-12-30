@@ -1006,7 +1006,8 @@ extern "C" fn try_read_purify_impact(
     direction: DirectionFn,
     trail: extern "C" fn(&mut Vec3, &mut Vec3),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
-    flash: extern "C" fn(i32, &Vec3) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
@@ -1016,7 +1017,7 @@ extern "C" fn try_read_purify_impact(
     if status != 0 { return status; }
     let status = sound(26, &mut end);
     if status != 0 { return status; }
-    flash(62, &end)
+    try_lit_impact(62, &end, now, resolve, frames, emit)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1038,9 +1039,18 @@ extern "C" fn flame_step(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PurifySprite"]
-extern "C" fn purify_sprite(ex: &mut ExplosionMotion, now: f64, frames: i32) {
-    lit_sprite(ex, now, frames as f64 * 0.05, 100);
+fn try_lit_impact(
+    id: i32, pos: &Vec3, now: f64,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+) -> i32 {
+    let mut model = core::ptr::null_mut();
+    let status = resolve(id, &mut model);
+    if status != 0 || model.is_null() { return status; }
+    let mut sprite = ExplosionMotion { origin: *pos, ..Default::default() };
+    lit_sprite(&mut sprite, now, frames(model) as f64 * 0.05, 100);
+    emit(model, &sprite, 0);
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1452,6 +1462,17 @@ fn read_marked_impact(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+fn read_marked_impact(
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, mark: extern "C" fn(i32, &mut Vec3),
+) -> Option<Vec3> {
+    let mut pos = [0.0; 3];
+    if point(&mut pos) == 0 { return None; }
+    // One mark per complete impact, independent of model availability or sprite budget.
+    mark(kind, &mut pos);
+    Some(pos)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryPointImpact"]
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
@@ -1464,7 +1485,6 @@ extern "C" fn try_point_impact(
     let (id, sample, grenade_size) = match kind {
         33 => (1, None, 250),
         47 => (0, Some(4), 0),
-        51 => (53, Some(18), 0),
         _ => unreachable!(),
     };
     // A missing sprite still allows sound. Cancellation stops the packet.
@@ -1473,12 +1493,7 @@ extern "C" fn try_point_impact(
     if status != 0 { return status; }
     if !model.is_null() {
         let mut sprite = ExplosionMotion::default();
-        if kind == 51 {
-            sprite.origin = pos;
-            purify_sprite(&mut sprite, now, frames(model));
-        } else {
-            impact_sprite(&mut sprite, &pos, None, now, frames(model));
-        }
+        impact_sprite(&mut sprite, &pos, None, now, frames(model));
         emit(model, &sprite, grenade_size);
     }
     sample.map_or(0, |id| sound(0, id, &mut pos))
