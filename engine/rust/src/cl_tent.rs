@@ -987,26 +987,11 @@ extern "C" fn line_sprite(
 const SMOKE_RING: i32 = 7;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitTrailSprite"]
-extern "C" fn init_trail_sprite(ex: &mut ExplosionMotion, now: f64, ring: i32) {
-    ex.start = now;
-    ex.end = now + if ring != 0 { 1.2 } else { 0.4 };
-    ex.angles[2] += 90.0;
-    ex.flags |= 128; // DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER
-    if ring != 0 {
-        ex.scale = 150;
-        ex.effect_flags |= 4; // HWEX_STILL_FRAME
-        ex.animation = SMOKE_RING;
-        ex.velocity[2] = 15.0;
-    }
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryTrailSprite"]
 extern "C" fn try_trail_sprite(
     shot: *mut u8, trail: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, *mut u8, f64, i32),
+    emit: extern "C" fn(*mut u8, *mut u8, &ExplosionMotion),
 ) -> i32 {
     let ring = trail == 19;
     let spawn = if ring {
@@ -1019,11 +1004,24 @@ extern "C" fn try_trail_sprite(
     if !spawn { return 0; }
     let mut model = core::ptr::null_mut();
     let status = resolve(if ring { 78 } else { 83 }, &mut model);
-    if status == 0 && !model.is_null() {
-        // Keep the parent opaque: allocation can recycle its slot.
-        emit(shot, model, now, ring as i32);
+    if status != 0 || model.is_null() { return status; }
+
+    // Keep the parent opaque: the pool may recycle it before applying the pose.
+    let mut sprite = ExplosionMotion {
+        start: now,
+        end: now + if ring { 1.2 } else { 0.4 },
+        angles: [0.0, 0.0, 90.0],
+        flags: 128, // DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER
+        ..Default::default()
+    };
+    if ring {
+        sprite.scale = 150;
+        sprite.effect_flags = 4; // HWEX_STILL_FRAME
+        sprite.animation = SMOKE_RING;
+        sprite.velocity[2] = 15.0;
     }
-    status
+    emit(shot, model, &sprite);
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

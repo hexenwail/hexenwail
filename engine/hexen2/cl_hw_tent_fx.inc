@@ -829,19 +829,23 @@ static int HWCL_TryLitImpact (int id, const vec3_t pos)
 _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
 extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
 		int (*draw)(void), int (*resolve)(int, qmodel_t **),
-		void (*emit)(hwcl_explosion_t *, qmodel_t *, double, int));
+		void (*emit)(hwcl_explosion_t *, qmodel_t *, const void *));
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
 		(DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER) == 128, "cl_tent.rs trail sprites");
-extern void HWCL_InitTrailSprite (hwcl_explosion_t *sprite, double now, int ring);
 
-static void HWCL_EmitTrailSprite (hwcl_explosion_t *shot, qmodel_t *model, double now, int ring)
+static void HWCL_EmitTrailSprite (hwcl_explosion_t *shot, qmodel_t *model, const void *motion)
 {
 	hwcl_explosion_t *sprite = HWCL_AllocExplosion ();
+	memcpy (sprite, motion, offsetof(hwcl_explosion_t, model));
 	sprite->model = model;
-	/* Allocate first: a full pool may have just cleared the shot itself. */
-	VectorCopy (shot->origin, sprite->origin);
-	VectorCopy (shot->angles, sprite->angles);
-	HWCL_InitTrailSprite (sprite, now, ring);
+	/* A recycled shot contributes a zero pose. Keep the sprite's roll offset. */
+	if (sprite != shot)
+	{
+		VectorCopy (shot->origin, sprite->origin);
+		sprite->angles[0] = shot->angles[0];
+		sprite->angles[1] = shot->angles[1];
+		sprite->angles[2] += shot->angles[2];
+	}
 }
 
 static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
