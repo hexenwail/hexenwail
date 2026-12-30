@@ -1714,18 +1714,22 @@ static qboolean HWCL_Active (void) { return true; }
 static mzslide_t *MZ_Parent (int num) { (void) num; return NULL; }
 static void R_RemoveEfrags (entity_t *ent) { ent->efrag = NULL; }
 static void R_AddEfrags (entity_t *ent) { (void) ent; }
-static struct { qboolean translation_dirty; } hwcl_player_presentation[32];
-static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent, qboolean changed)
+typedef struct { char skin[64]; int playerclass, topcolor, bottomcolor, translation_dirty; } presentation_t;
+static presentation_t hwcl_player_presentation[32];
+static void Host_Propagate (int status) { if (status) abort(); }
+/* This replay runs before scoreboard allocation. No translation callback
+ * may run until a scoreboard exists. */
+int Host_TryPlayerSkin (int slot) { (void) slot; abort(); }
+int Host_TryPacketPrint (const char *text) { (void) text; abort(); }
+int Host_PacketError (int kind, const char *text) { (void) kind; (void) text; abort(); }
+int q_snprintf (char *out, size_t size, const char *fmt, ...)
 {
-	(void) slot;
-	(void) changed;
-	ent->colormap = vid.colormap;
+	(void) out; (void) size; (void) fmt; abort();
 }
 static qmodel_t *ent_models[16];
 """
 ENT_STUBS_2 = r"""
 #include <stddef.h>
-/* Only the offset table is used by packet paint. */
 #define MAX_LIGHTSTYLES 64
 typedef int lightstyle_t;
 typedef struct sfx_s sfx_t;
@@ -1734,7 +1738,9 @@ typedef struct ex_item_s ex_item_t;
 typedef struct ex_inventory_page_s ex_inventory_page_t;
 typedef struct client_frames2_s client_frames2_t;
 #include "fields.h"
+static scoreboard_t *scores;
 const parse_fields_t H2_ParseFields = {
+	.scores = &scores,
 	.stride = sizeof(entity_t),
 	.offsets = {
 		[0] = offsetof(entity_t, baseline), [1] = offsetof(entity_t, forcelink),
@@ -1748,7 +1754,8 @@ const parse_fields_t H2_ParseFields = {
 		[17] = offsetof(entity_t, abslight), [18] = offsetof(entity_t, alpha),
 	}
 };
-extern void HWCL_ApplyPacketFields (entity_t *ent, const hwcl_entity_state_t *state);
+extern int HWCL_TryPlayerAppearance (entity_t *ent, presentation_t *players,
+		int slot, qboolean changed, const hwcl_entity_state_t *state);
 #include "cl_parse_renderer.h"
 const cl_parse_renderer_t H2_ParseRenderer = {
 	.colors = &vid.colormap, .numframes = offsetof(qmodel_t, numframes)
@@ -2860,7 +2867,9 @@ static void PacketEntities (void)
 	pst.active = true;
 	pst.modelindex = M_GRENADE;
 	pst.origin[0] = 40;
+	pst.skinnum = 7;
 	HWCL_CopyEntity (5, &pst, true, true);
+	Check (cl_entities[5].skinnum == 7, "player paint before scoreboard allocation");
 	CL_Muzzle_HWEntities ();
 	Check (mz_count == 0, "a player's slot is never a shot");
 	judge_real = 0;
@@ -3210,7 +3219,7 @@ def run_runtime(cc, s, td):
     archive = Path(td) / "release/libengine_rs.a"
     if not archive.exists():
         subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
-                        "--offline", "--release", "--features", "cl_entities_hw",
+                        "--offline", "--release", "--features", "cl_entities_hw,cl_hw_serverdata",
                         "--target-dir", td], check=True)
     gc = "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections"
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",

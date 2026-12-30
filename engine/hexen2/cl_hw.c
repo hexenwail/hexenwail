@@ -135,8 +135,6 @@ _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS ==
 extern qmodel_t *HWCL_RenderModel (int index, const hwcl_player_presentation_t *player);
 extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
 		int fallback);
-extern int HWCL_TryPlayerPalette (entity_t *ent, hwcl_player_presentation_t *players,
-		int slot, qboolean model_changed);
 extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
@@ -607,11 +605,6 @@ void HWCL_LinkPackedProjectiles (void)
 	}
 }
 
-static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent, qboolean model_changed)
-{
-	Host_Propagate (HWCL_TryPlayerPalette (ent, hwcl_player_presentation, slot, model_changed));
-}
-
 static int HWCL_UpdateIdentity (int command)
 {
 	return HWCL_TryIdentity (command, hwcl_player_presentation, hwcl_server_state.playerlevel);
@@ -623,7 +616,8 @@ static int HWCL_UpdateIdentity (int command)
 
 extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, double msgtime,
 		qboolean player, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
-extern void HWCL_ApplyPacketFields (entity_t *ent, const hwcl_entity_state_t *state);
+extern int HWCL_TryPlayerAppearance (entity_t *ent, hwcl_player_presentation_t *players,
+		int slot, qboolean model_changed, const hwcl_entity_state_t *state);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		qboolean player, qboolean new_update)
@@ -639,10 +633,8 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		R_RemoveEfrags (ent);
 	reset = HWCL_ProjectPacketPose (ent, model, cl.mtime[0], player, state, new_update, model_changed);
 	if (player)
-	{
-		HWCL_ApplyPlayerPresentation (entitynum - 1, ent, model_changed);
-		HWCL_ApplyPacketFields (ent, state);
-	}
+		Host_Propagate (HWCL_TryPlayerAppearance (ent, hwcl_player_presentation,
+				entitynum - 1, model_changed, state));
 
 	if (model_changed && model && cl.worldmodel)
 		R_AddEfrags (ent);

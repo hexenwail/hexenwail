@@ -1443,33 +1443,39 @@ static void hw_appearance (void)
 	/* A model can arrive after playerinfo but before userinfo. Defer the
 	 * palette copy until then and don't repeat it for an unchanged slot. */
 	entity_t early = {0};
+	hwcl_entity_state_t packet = {0};
 	colors[sizeof(colors) - 1] = 73;
-	HWCL_ApplyPlayerPresentation (1, &early, false);
+	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 0);
 	assert (scores[1].playerclass == 1 && hwcl_player_presentation[1].translation_dirty);
 	assert (early.sourcecolormap == scores[1].translations && early.colormap == early.sourcecolormap);
 	assert (early.colormap[sizeof(colors) - 1] == 0);
 	early.model = &model;
-	HWCL_ApplyPlayerPresentation (1, &early, false);
+	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 0);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	colors[sizeof(colors) - 1] = 0;
-	HWCL_ApplyPlayerPresentation (1, &early, false);
+	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 0);
 	assert (early.colormap[sizeof(colors) - 1] == 73);
 	cl.scores = NULL;
-	HWCL_ApplyPlayerPresentation (1, &early, true);
+	packet.skinnum = 4;
+	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, true, &packet) == 0);
+	assert (early.skinnum == 4);
 	assert (hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	cl.scores = scores;
 	/* Interrupt the invalid-color diagnostic after binding. A later
 	 * update must retry the translation even without a model change. */
 	hwcl_player_presentation[1].topcolor = 12;
 	cancel_print = 1;
-	assert (HWCL_TryPlayerPalette (&early, hwcl_player_presentation, 1, false) == 3);
+	packet.skinnum = 9;
+	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 3);
+	assert (early.skinnum == 4);
 	cancel_print = 0;
 	assert (hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	hwcl_player_presentation[1].topcolor = 0;
-	HWCL_ApplyPlayerPresentation (1, &early, false);
+	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 0);
+	assert (early.skinnum == 9);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 0);
 	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
-	HWCL_ApplyPlayerPresentation (2, &cl_entities[3], false);
+	assert (HWCL_TryPlayerAppearance (&cl_entities[3], hwcl_player_presentation, 2, false, &packet) == 0);
 	assert (scores[2].playerclass == 4 && hwcl_player_presentation[2].translation_dirty);
 
 	appearance ("paladin.pcx", 0, -1, 11);
@@ -1722,7 +1728,7 @@ static void packet_baseline (void)
 	model.numframes = 4;
 	assert (HWCL_ProjectPacketPose (&ent, &model, 13, true, &state, false, true));
 	assert (ent.skinnum == 9 && ent.colormap == translated && ent.sourcecolormap == translated);
-	HWCL_ApplyPacketFields (&ent, &state);
+	assert (!HWCL_TryPlayerAppearance (&ent, hwcl_player_presentation, 0, true, &state));
 	assert (ent.skinnum == 15 && ent.colormap == translated && ent.sourcecolormap == translated);
 	assert (ent.frame == 0 && ent.baseline.frame == 255);
 	assert (ent.model == &model && ent.forcelink && ent.msgtime == 13);

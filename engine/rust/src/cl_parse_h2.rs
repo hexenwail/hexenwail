@@ -1179,16 +1179,23 @@ unsafe fn bind_palette(e: *mut u8, source: *mut u8, visible: *mut u8) {
     field!(e, colormap, *mut u8) = visible;
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryPlayerPalette"]
-unsafe extern "C" fn try_player_palette(
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
+#[export_name = "HWCL_TryPlayerAppearance"]
+unsafe extern "C" fn try_player_appearance(
     ent: *mut u8, players: *mut [Presentation; 32], slot: i32, model_changed: i32,
+    state: *const crate::cl_entities_hw::Entity,
 ) -> i32 {
     let Some(player) = (&mut *players).get_mut(slot as usize) else { return 0 };
     // Alias skin dimensions can change even with identical userinfo.
     if model_changed != 0 { player.dirty = 1; }
-    let Some(score) = score_slot(slot) else { return 0 };
-    publish_palette(ent, player, score, slot)
+    if let Some(score) = score_slot(slot) {
+        let status = publish_palette(ent, player, score, slot);
+        if status != 0 { return status; }
+    }
+    // Translation sees the previous skin. Borrow the packet only after
+    // the renderer returns, even when no scoreboard has arrived yet.
+    apply_packet_fields(ent, &*state);
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1338,8 +1345,7 @@ unsafe fn apply_weapon_fields(
 // The clamped frame is already visible to player translation. Publish the
 // remaining fields afterwards, from the full packet rather than its byte baseline.
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_ApplyPacketFields"]
-unsafe extern "C" fn apply_packet_fields(e: *mut u8, state: &crate::cl_entities_hw::Entity) {
+unsafe fn apply_packet_fields(e: *mut u8, state: &crate::cl_entities_hw::Entity) {
     field!(e, skinnum, i32) = state.skin;
     apply_render_fields(e, state.effects, state.scale, state.drawflags, state.abslight);
     field!(e, alpha, u8) = state.alpha as u8;
