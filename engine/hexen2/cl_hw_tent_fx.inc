@@ -414,6 +414,7 @@ _Static_assert (HWM_SUCWP1P == 74, "cl_tent.rs blood rain model");
 _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
 typedef void (*hwcl_explosion_update_fn)(hwcl_explosion_t *);
+typedef void (*hwcl_projectile_light_fn)(const vec3_t, double, int (*)(void));
 extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
 		dlight_t *(*alloc_light)(int),
@@ -864,12 +865,6 @@ extern int HWCL_TryReadFlames (int power, int (*point)(vec3_t), int (*byte_read)
 		int (*draw)(void), void (*sincos_rad)(float, float *, float *),
 		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
 		void (*emit)(qmodel_t *, const void *));
-
-static int HWCL_ReadFlameTime (int *phase)
-{
-	*phase = MSG_ReadLong ();
-	return !msg_badread;
-}
 
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.

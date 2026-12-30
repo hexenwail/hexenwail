@@ -4088,9 +4088,9 @@ static void test_effects (void)
 			ex[2].origin[0] >= 43.875 && ex[2].origin[0] <= 50.875 &&
 			ex[2].startTime == cl.time + 0.0375 && ex[2].endTime == ex[2].startTime + 0.25,
 			"power flame rotates and advances 375/8 units per tick", -1);
-	for (int clock = 0; clock < 3; ++clock)
+	static const int times[] = {-13, -1, 9, 16777217};
+	for (size_t clock = 0; clock < sizeof(times) / sizeof(times[0]); ++clock)
 	{
-		static const int times[] = {-13, 9, 16777217};
 		vec3_t center = {10.25f, -3.5f, 1};
 		vec3_t delta, right = {.3f, -.4f, .5f}, up = {.7f, .2f, -.3f};
 		HWCL_TEntDirection (217 * 6.28 / 256.0, 43 * 6.28 / 256.0, 375, delta);
