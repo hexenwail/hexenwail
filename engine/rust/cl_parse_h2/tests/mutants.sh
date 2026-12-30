@@ -10,7 +10,7 @@ export CARGO_TARGET_DIR="$work/target"
 mkdir -p "$work/engine/rust/src"
 ln -s "$PWD/../../common" "$work/common"
 for dir in h2shared hexen2; do ln -s "$PWD/../$dir" "$work/engine/$dir"; done
-cp src/{lib,brush_types,cl_parse_h2,cl_tent,msg_io,sizebuf,strlcpy}.rs "$work/engine/rust/src/"
+cp src/{lib,brush_types,cl_clock,cl_parse_h2,cl_tent,msg_io,sizebuf,strlcpy}.rs "$work/engine/rust/src/"
 cp src/cl_parse_h2.rs "$work/original"
 mkdir "$work/engine/rust/cl_parse_h2"
 cp -R cl_parse_h2/tests "$work/engine/rust/cl_parse_h2/"
