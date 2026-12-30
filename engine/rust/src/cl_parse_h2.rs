@@ -591,6 +591,35 @@ unsafe extern "C" fn rain(origin: *mut Vec3, size: *mut Vec3, x: *mut i32, y: *m
     count.write(short());
 }
 
+fn packed_sound_key(word: i32) -> (i32, i32) {
+    (word >> 3, word & 7)
+}
+
+unsafe fn sound_options(volume: bool, attenuation: bool, units: f32) -> (i32, f32) {
+    let volume = if volume { byte() } else { 255 };
+    let attenuation = if attenuation { byte() as f32 / units } else { 1.0 };
+    (volume, attenuation)
+}
+
+// Only HW starts embed option bits in the key. Stops and moves use
+// the original signed short; H2 instead treats all 16 bits as unsigned.
+#[export_name = "HWCL_ReadSoundStart"]
+unsafe extern "C" fn hw_sound_start(entity: *mut i32, channel: *mut i32, origin: *mut Vec3,
+                                    volume: *mut i32, attenuation: *mut f32) -> i32 {
+    let word = short();
+    (*entity, *channel) = packed_sound_key(word & 0x3fff);
+    (*volume, *attenuation) = sound_options(word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
+    let index = byte();
+    origin.write(coords());
+    index
+}
+
+#[export_name = "HWCL_ReadSoundKey"]
+unsafe extern "C" fn hw_sound_key(entity: *mut i32, channel: *mut i32, origin: *mut Vec3) {
+    (*entity, *channel) = packed_sound_key(short());
+    if !origin.is_null() { origin.write(coords()); }
+}
+
 #[export_name = "CL_ReadStaticSound"]
 unsafe extern "C" fn static_sound(origin: *mut Vec3, volume: *mut i32, attenuation: *mut i32,
                                  byte_index: i32) -> i32 {
@@ -1143,9 +1172,9 @@ impl Packet {
         let starting = self.cmd == svc::SOUND;
         let mask = if starting { byte() } else { 0 };
         if starting {
-            let volume = if mask & 1 != 0 { byte() } else { 255 };
+            let (volume, attenuation) = sound_options(mask & 1 != 0, mask & 2 != 0, 64.0);
             self.a[0] = (volume as f64 / 255.0) as f32;
-            self.a[1] = if mask & 2 != 0 { byte() as f32 / 64.0 } else { 1.0 };
+            self.a[1] = attenuation;
         }
         // Packed channels use all 16 bits (edict numbers 4096..8191).
         let word = short() as u16 as i32;
@@ -1153,8 +1182,7 @@ impl Packet {
             self.x = word;
             self.y = byte();
         } else {
-            self.x = word >> 3;
-            self.y = word & 7;
+            (self.x, self.y) = packed_sound_key(word);
         }
         if matches!(self.cmd, svc::STOP_SOUND | svc::STOP_LARGE) { self.y &= 7; return StopSound; }
         if starting {

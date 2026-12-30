@@ -19,6 +19,8 @@ extern void CL_ReadParticleExplosion (vec3_t origin, int *color, int *radius, in
 extern void CL_ReadRainEffect (vec3_t origin, vec3_t size, int *x_dir, int *y_dir,
 		int *color, int *count, int js19);
 extern int CL_ReadStaticSound (vec3_t origin, int *volume, int *attenuation, int byte_index);
+extern int HWCL_ReadSoundStart (int *entity, int *channel, vec3_t origin, int *volume, float *attenuation);
+extern void HWCL_ReadSoundKey (int *entity, int *channel, vec3_t origin);
 extern int CL_ReadPlaqueIndex (void);
 extern void CL_ReadInventoryMasks (int *sc1, int *sc2);
 extern void CL_ReadAttributes (int sc1);
@@ -129,8 +131,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_ISDOC 81
 #define HW_SVC_NODOC 82
 #define HW_SVC_PLAYERSKIPPED 83
-#define HW_SND_VOLUME (1 << 15)
-#define HW_SND_ATTENUATION (1 << 14)
 typedef enum
 {
 	hwcl_disconnected,
@@ -680,29 +680,33 @@ static void HWCL_Reconnect (void)
 
 static void HWCL_ParseSound (void)
 {
-	int channel;
-	int sound_num;
-	int volume = 255;
-	float attenuation = 1.0f;
+	int entity, channel, volume;
+	float attenuation;
 	vec3_t origin;
-	int i;
+	int sound_num = HWCL_ReadSoundStart (&entity, &channel, origin, &volume, &attenuation);
 
-	channel = MSG_ReadShort ();
-	if (channel & HW_SND_VOLUME)
-		volume = MSG_ReadByte ();
-	if (channel & HW_SND_ATTENUATION)
-		attenuation = MSG_ReadByte () / 32.0f;
-	sound_num = MSG_ReadByte ();
-	for (i = 0; i < 3; i++)
-		origin[i] = MSG_ReadCoord ();
 	if (!msg_badread && sound_num > 0 && sound_num < MAX_SOUNDS &&
 			cl.sound_precache[sound_num])
 	{
-		/* Update and stop use the plain packed key, without start options. */
-		channel = (unsigned short)channel & ~(HW_SND_VOLUME | HW_SND_ATTENUATION);
-		S_StartSound (channel >> 3, channel & 7, cl.sound_precache[sound_num],
+		S_StartSound (entity, channel, cl.sound_precache[sound_num],
 				origin, volume / 255.0f, attenuation);
 	}
+}
+
+static void HWCL_ParseSoundPosition (void)
+{
+	int entity, channel;
+	vec3_t origin;
+	HWCL_ReadSoundKey (&entity, &channel, origin);
+	if (!msg_badread)
+		S_UpdateSoundPos (entity, channel, origin);
+}
+
+static void HWCL_ParseStopSound (void)
+{
+	int entity, channel;
+	HWCL_ReadSoundKey (&entity, &channel, NULL);
+	S_StopSound (entity, channel);
 }
 
 /*
@@ -1527,10 +1531,7 @@ static void HWCL_ParseServerMessage (void)
 			}
 			break;
 		case HW_SVC_STOPSOUND:
-			{
-				int channel = MSG_ReadShort ();
-				S_StopSound (channel >> 3, channel & 7);
-			}
+			HWCL_ParseStopSound ();
 			break;
 		case HW_SVC_PARTICLE:
 			HWCL_ParseParticle ();
@@ -1725,13 +1726,7 @@ static void HWCL_ParseServerMessage (void)
 				HWCL_Print (level, cl.scores[command].name);
 			break;
 		case HW_SVC_SOUND_UPDATE_POS:
-			{
-				vec3_t origin;
-				int channel = MSG_ReadShort ();
-				HWCL_ReadCoords (origin);
-				if (!msg_badread)
-					S_UpdateSoundPos (channel >> 3, channel & 7, origin);
-			}
+			HWCL_ParseSoundPosition ();
 			break;
 		case HW_SVC_UPDATE_PIV:
 			hwcl_server_state.piv = MSG_ReadLong ();
