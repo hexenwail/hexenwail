@@ -532,10 +532,15 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex)
 	}
 }
 
+_Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke == 18 &&
+		(DRF_TRANSLUCENT | MLS_ABSLIGHT) == 135, "cl_tent.rs chunk presentation");
+extern int HWCL_StepChunk (hwcl_explosion_t *ex, int material, int moving,
+		double now, double dt, double gravity);
+
 static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
 	vec3_t	oldorg;
-	int	moving = 1;
+	int	trail, moving = 1;
 
 	if (!HWCL_TEntEmpty (ex->origin))
 	{	/* collided with world */
@@ -560,51 +565,12 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 			}
 		}
 
-		VectorClear (ex->velocity);
-		VectorClear (ex->avel);
 		moving = 0;
 	}
 
-	if (cl.time + host_frametime * 5 > ex->endTime)
-	{	/* chunk leaves in 5 frames about */
-		switch ((int)ex->data)
-		{
-		case THINGTYPE_METEOR:
-			if (cl.time + host_frametime * 4 < ex->endTime)
-				ex->abslight = 200;	/* just crossed the threshold */
-			else	ex->abslight -= 35;
-			ex->flags |= DRF_TRANSLUCENT|MLS_ABSLIGHT;
-			ex->scale *= 1.4;
-			ex->angles[0] += 20;
-			break;
-		default:
-			ex->scale *= .8;
-			break;
-		}
-	}
-
-	ex->velocity[2] -= host_frametime * movevars.gravity;
-
-	/* The original passed HW trail numbers 16 and 1 raw; in HW's numbering
-	 * those were grenade smoke and smoke.  Hexen II numbers its trails
-	 * differently, so they are named here. */
-	switch ((int)ex->data)
+	trail = HWCL_StepChunk (ex, (int)ex->data, moving, cl.time, host_frametime, movevars.gravity);
+	if (trail == rt_smoke)
 	{
-	case THINGTYPE_FLESH:
-		if (moving)
-			R_RocketTrail (ex->oldorg, ex->origin, rt_blood);
-		break;
-	case THINGTYPE_ICE:
-		ex->velocity[2] += host_frametime * movevars.gravity * 0.5;	/* lower gravity for ice */
-		if (moving)
-			R_RocketTrail (ex->oldorg, ex->origin, rt_ice);
-		break;
-	case THINGTYPE_ACID:
-	case THINGTYPE_GREENFLESH:
-		if (moving)
-			R_RocketTrail (ex->oldorg, ex->origin, rt_grensmoke);
-		break;
-	case THINGTYPE_METEOR:
 		VectorCopy (ex->oldorg, oldorg);
 		if (!moving)
 		{	/* resting meteors still give off smoke */
@@ -613,8 +579,9 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 			oldorg[2] += 16;
 		}
 		R_RocketTrail (oldorg, ex->origin, rt_smoke);
-		break;
 	}
+	else if (trail >= 0)
+		R_RocketTrail (ex->oldorg, ex->origin, trail);
 }
 
 /* remove tent if not in open air */

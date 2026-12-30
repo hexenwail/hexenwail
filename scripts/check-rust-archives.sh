@@ -194,6 +194,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
+                       HWCL_StepChunk \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \

@@ -43,6 +43,48 @@ struct ExplosionMotion {
     animation: i32,
 }
 
+// Called after any collision sound or blood splash, before the trail draws.
+// Return H2 renderer trail numbers, not the original HW wire numbering.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_StepChunk"]
+extern "C" fn step_chunk(
+    ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
+) -> i32 {
+    const FLESH: i32 = 4;
+    const ICE: i32 = 18;
+    const ACID: i32 = 21;
+    const METEOR: i32 = 22;
+    const GREEN_FLESH: i32 = 23;
+    if moving == 0 {
+        ex.velocity = [0.0; 3];
+        ex.angular_velocity = [0.0; 3];
+    }
+    if now + dt * 5.0 > ex.end {
+        if material == METEOR {
+            ex.light = if now + dt * 4.0 < ex.end { 200 } else { ex.light - 35 };
+            ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+            ex.scale = (ex.scale as f64 * 1.4) as i32;
+            ex.angles[0] += 20.0;
+        } else {
+            ex.scale = (ex.scale as f64 * 0.8) as i32;
+        }
+    }
+    let fall = dt * gravity;
+    ex.velocity[2] = (ex.velocity[2] as f64 - fall) as f32;
+    if material == ICE {
+        // Preserve the intermediate float rounding of the two C assignments.
+        ex.velocity[2] = (ex.velocity[2] as f64 + fall * 0.5) as f32;
+    }
+    match material {
+        METEOR => 1, // Smoke even at rest; the host jitters its origin.
+        _ if moving == 0 => -1,
+        FLESH => 2,
+        ICE => 8,
+        ACID | GREEN_FLESH => 18,
+        _ => -1,
+    }
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(

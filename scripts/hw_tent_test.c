@@ -341,7 +341,14 @@ int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 static dlight_t test_dlight;
 static dlight_t *CL_AllocDlight (int key) { (void)key; return &test_dlight; }
 
-static void R_RocketTrail (vec3_t a, vec3_t b, int t) { (void)a; (void)b; (void)t; }
+static int chunk_trail;
+static float trail_start_z;
+static void R_RocketTrail (vec3_t a, vec3_t b, int t)
+{
+	(void)b;
+	chunk_trail = t;
+	trail_start_z = a[2];
+}
 static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
 { (void)o; (void)a; (void)b; (void)c; (void)e; (void)n; }
 static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
@@ -1027,6 +1034,50 @@ static void test_effects (void)
 				"think_reuses_own_slot: the reused slot waits a frame", -1);
 		expect (visedicts_intact (), "think_reuses_own_slot: visedicts intact", -1);
 	}
+
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_TEMPMETR);
+	ex->data = THINGTYPE_METEOR;
+	ex->scale = 100;
+	host_frametime = 0.125;
+	ex->endTime = cl.time + 5 * host_frametime;
+	HWCL_ChunkThink (ex);
+	expect (ex->scale == 100 && ex->velocity[2] == -100 && chunk_trail == rt_smoke,
+			"meteor unchanged at five-frame boundary", -1);
+	cl.time += 0.0625;
+	HWCL_ChunkThink (ex);
+	expect (ex->abslight == 200 && ex->scale == 140 && ex->angles[0] == 20 &&
+			ex->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT), "meteor enters fade", -1);
+	cl.time += 0.0625;
+	test_leaf.contents = CONTENTS_SOLID;
+	ex->oldorg[2] = 7;
+	ex->avel[0] = 42;
+	HWCL_ChunkThink (ex);
+	expect (ex->abslight == 165 && ex->origin[2] == 7 && !ex->avel[0] &&
+			ex->velocity[2] == -100 && trail_start_z == 23 && ex->oldorg[2] == 7,
+			"resting meteor emits raised smoke at four-frame boundary", -1);
+	ex->data = THINGTYPE_ICE;
+	chunk_trail = -1;
+	HWCL_ChunkThink (ex);
+	expect (ex->velocity[2] == -50 && chunk_trail == -1, "resting ice has half gravity without a trail", -1);
+	test_leaf.contents = CONTENTS_EMPTY;
+	ex->scale = 99;
+	host_frametime = 0.01;
+	ex->velocity[2] = 0.1f;
+	HWCL_ChunkThink (ex);
+	expect (ex->velocity[2] == (float)((float)(0.1f - 8.0) + 4.0) && chunk_trail == rt_ice &&
+			ex->scale == 99, "ice gravity rounds between assignments", -1);
+	ex->endTime = cl.time + 0.02;
+	ex->data = THINGTYPE_FLESH;
+	HWCL_ChunkThink (ex);
+	expect (chunk_trail == rt_blood && ex->scale == 79, "flesh shrinks and bleeds", -1);
+	ex->data = THINGTYPE_ACID;
+	HWCL_ChunkThink (ex);
+	expect (chunk_trail == rt_grensmoke, "acid uses grenade smoke", -1);
+	chunk_trail = -1;
+	ex->data = THINGTYPE_GREENFLESH;
+	HWCL_ChunkThink (ex);
+	expect (chunk_trail == rt_grensmoke, "green flesh uses grenade smoke", -1);
 
 	reset_world ();
 	ex = HWCL_NewExplosion (HWM_AXTAIL);
