@@ -476,22 +476,6 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 	return true;
 }
 
-static int burst_stop, burst_count;
-static vec3_t burst_source[10], burst_dest[10];
-static int capture_bolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
-{
-	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10)
-	{
-		burst_count = -1;
-		return 0;
-	}
-	VectorCopy (source, burst_source[tag]);
-	VectorCopy (dest, burst_dest[tag]);
-	++burst_count;
-	*created = tag != burst_stop;
-	return 0;
-}
-
 /* Snapshot every entity as it is linked; test 18 proves none of them is
  * written again before the frame is drawn. */
 static entity_t link_snap[MAX_VISEDICTS];
@@ -524,6 +508,31 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 }
 
 #include "../engine/hexen2/cl_hw_tent.inc"
+
+/* Only the replay host calls the profile builder directly. */
+enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM_CHAIN };
+extern int HWCL_TryBeam (int profile, int ent, int tag, const vec3_t source, const vec3_t dest,
+		const vec3_t attach_origin, int *created, int (*draw)(void),
+		int (*resolve)(int, qmodel_t **), hwcl_submit_beam_fn submit);
+
+static int burst_stop, burst_count;
+static vec3_t burst_source[10], burst_dest[10];
+static int capture_bolt (int type, int ent, int flags, int tag, float duration,
+		int skin, qmodel_t *const models[4], const vec3_t source, const vec3_t dest,
+		const vec3_t attachment)
+{
+	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10 ||
+	    type != HWTE_STREAM_LIGHTNING || flags != tag || duration != .5f ||
+	    skin || attachment || !models[0] || models[1] || models[2] || models[3])
+	{
+		burst_count = -1;
+		return 0;
+	}
+	VectorCopy (source, burst_source[tag]);
+	VectorCopy (dest, burst_dest[tag]);
+	++burst_count;
+	return tag != burst_stop;
+}
 
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
@@ -2079,7 +2088,7 @@ static void test_effects (void)
 		burst_count = 0;
 		srand (42);
 		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
-				HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound, capture_bolt, HWCL_TEntDirection,
+				HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound, HWCL_MAX_ENTITIES, capture_bolt, HWCL_TEntDirection,
 				cl.time, HWCL_TryEffectModel, HWCL_EmitMotion);
 		int next = rand ();
 		srand (42);

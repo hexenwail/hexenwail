@@ -190,9 +190,9 @@ extern "C" fn try_read_lightning_burst(
     kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
     read_ok: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
     draw: extern "C" fn() -> i32, play: extern "C" fn(i32, &mut Vec3) -> i32,
-    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
+    entity_limit: i32, submit: SubmitBeam,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
-    now: f64, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    now: f64, resolve: EffectModel,
     layer: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -211,7 +211,10 @@ extern "C" fn try_read_lightning_burst(
         _ => unreachable!(),
     };
     if visible {
-        let status = try_lightning_burst(kind, entity, &mut pos, draw, play, emit, direction);
+        // Radial bursts may carry an invalid source. Consume the sound and
+        // first endpoint draws, but refuse the bolt before model lookup.
+        let resolver = (0..entity_limit).contains(&entity).then_some(resolve);
+        let status = try_lightning_burst(kind, entity, &mut pos, draw, play, resolver, submit, direction);
         if status != 0 { return status; }
     }
     if kind != 50 { return 0; }
@@ -224,7 +227,7 @@ extern "C" fn try_read_lightning_burst(
 fn try_lightning_burst(
     kind: i32, entity: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
     play: extern "C" fn(i32, &mut Vec3) -> i32,
-    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
+    resolve: Option<EffectModel>, submit: SubmitBeam,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
 ) -> i32 {
     let status = play(effect_sound(kind, 0, || draw()), origin);
@@ -250,7 +253,7 @@ fn try_lightning_burst(
         // Refusal ends only this burst. Cancellation also stops the
         // sword's follow-up flash and explosion sound.
         let mut created = 0;
-        let status = emit(entity, tag, &source, &dest, &mut created);
+        let status = try_beam(2, entity, tag, &source, &dest, None, &mut created, draw, resolve, submit);
         if status != 0 { return status; }
         if created == 0 { break; }
     }
@@ -2322,11 +2325,11 @@ type SubmitBeam = extern "C" fn(
 // Generated beams use the same models as wire streams, but chain and
 // burst lightning have different lifetimes despite sharing a stream type.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryBeam"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_TryBeam")]
 extern "C" fn try_beam(
     profile: i32, entity: i32, tag: i32, source: &Vec3, dest: &Vec3, attachment: Option<&Vec3>,
     created: &mut i32, draw: extern "C" fn() -> i32,
-    resolve: Option<extern "C" fn(i32, &mut *mut u8) -> i32>, submit: SubmitBeam,
+    resolve: Option<EffectModel>, submit: SubmitBeam,
 ) -> i32 {
     *created = 0;
     let (kind, duration, attached, skin) = match profile {
