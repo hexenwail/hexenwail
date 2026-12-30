@@ -63,10 +63,6 @@ enum
 	HWTE_COUNT
 };
 
-/* The Hexen II client's number for its own TE_STREAM_LIGHTNING_SMALL
- * (cl_tent.rs). */
-#define HWTE_H2_STREAM_LIGHTNING_SMALL	24
-
 /* Fixed payload sizes in bytes after the type byte, for every type whose
  * layout does not depend on its own contents.  0 means "not fixed": either
  * handled explicitly below or not a HexenWorld temp entity at all.  On the
@@ -124,24 +120,8 @@ static const unsigned char hwte_fixed_size[HWTE_COUNT] =
 	[HWTE_ACID_BLOB_FLY]	= 6 + 3,
 };
 
-/* Types the Hexen II renderer already handles with the same payload. */
-static int HWCL_TEntHexen2Type (int type)
-{
-	switch (type)
-	{
-	case HWTE_SPIKE: case HWTE_SUPERSPIKE: case HWTE_EXPLOSION:
-	case HWTE_LIGHTNING1: case HWTE_LIGHTNING2: case HWTE_LIGHTNING3:
-	case HWTE_WIZSPIKE: case HWTE_KNIGHTSPIKE:
-	case HWTE_LAVASPLASH: case HWTE_TELEPORT:
-		return type;
-	case HWTE_STREAM_LIGHTNING_SMALL:
-		return HWTE_H2_STREAM_LIGHTNING_SMALL;
-	default:
-		if (type >= HWTE_STREAM_CHAIN && type <= HWTE_STREAM_FAMINE)
-			return type;
-		return -1;
-	}
-}
+/* cl_tent.rs owns the shared payload IDs and the small-lightning remap. */
+extern int HWCL_TEntHexen2Type (int type);
 
 static void HWCL_SkipBytes (int count)
 {

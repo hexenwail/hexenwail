@@ -2207,6 +2207,27 @@ int main (void)
 	}
 
 	/* 6. routing to the Hexen II renderer */
+	/* Exercise every byte, including H2-only pulse and Quake aliases. */
+	for (int wire = 0; wire <= 255; ++wire)
+	{
+		int expected = -1;
+		switch (wire)
+		{
+		case HWTE_SPIKE: case HWTE_SUPERSPIKE: case HWTE_EXPLOSION:
+		case HWTE_LIGHTNING1: case HWTE_LIGHTNING2: case HWTE_LIGHTNING3:
+		case HWTE_WIZSPIKE: case HWTE_KNIGHTSPIKE:
+		case HWTE_LAVASPLASH: case HWTE_TELEPORT:
+		case HWTE_STREAM_CHAIN: case HWTE_STREAM_SUNSTAFF1: case HWTE_STREAM_SUNSTAFF2:
+		case HWTE_STREAM_LIGHTNING: case HWTE_STREAM_COLORBEAM: case HWTE_STREAM_ICECHUNKS:
+		case 31: /* gaze */ case HWTE_STREAM_FAMINE:
+			expected = wire;
+			break;
+		case HWTE_STREAM_LIGHTNING_SMALL:
+			expected = 24;
+			break;
+		}
+		expect (HWCL_TEntHexen2Type (wire) == expected, "HW to H2 payload compatibility", wire);
+	}
 	begin (HWTE_STREAM_LIGHTNING_SMALL);
 	put_bytes (16, 1);
 	last_h2type = -1;
