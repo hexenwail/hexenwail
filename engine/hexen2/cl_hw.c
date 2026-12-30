@@ -138,7 +138,7 @@ extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 
 #include "cl_hw_predict.inc"
 
-extern void HWCL_PublishFrame (entity_t *ent, const hwcl_pred_result_t *result);
+extern void HWCL_PublishFrame (int local, const hwcl_pred_result_t *result);
 extern void HWCL_CommitSingle (entity_t *ent, hwcl_pred_result_t *result, const hwcl_pred_state_t *state);
 typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
 extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
@@ -635,7 +635,6 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 void HWCL_ApplyState (void)
 {
 	hwcl_entity_cursor_t cursor = {0};
-	hwcl_camera_t camera;
 	qboolean new_update;
 
 	/* Legacy HW kicks are one-shot svc events, so reproduce the original
@@ -657,7 +656,7 @@ void HWCL_ApplyState (void)
 		HWCL_CopyEntity (cursor.number, cursor.state, cursor.player, new_update);
 	}
 
-	camera = HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
+	HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
 			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead,
 			&cl.viewent, hwcl_view_drawflags);
 
@@ -666,8 +665,7 @@ void HWCL_ApplyState (void)
 	 * the server's origin over the predicted one.  Re-apply it here, last,
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
-	if (camera.slot == hwcl_playernum)
-		HWCL_PublishFrame (&cl_entities[camera.entity], &hwcl_result);
+	HWCL_PublishFrame (hwcl_playernum, &hwcl_result);
 	HWCL_PredictTrace ();
 
 	cl.num_entities = cursor.highest + 1;

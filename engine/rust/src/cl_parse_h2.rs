@@ -1222,14 +1222,16 @@ unsafe extern "C" fn commit_single(
     publish_prediction(ent, result);
 }
 
-#[cfg(feature = "cl_predict_hw")]
+#[cfg(all(feature = "cl_predict_hw", feature = "cl_entities_hw"))]
 #[export_name = "HWCL_PublishFrame"]
-unsafe extern "C" fn publish_frame(
-    ent: *mut u8, result: &crate::cl_predict_hw::Prediction,
-) {
-    if result.valid == 0 {
+unsafe extern "C" fn publish_frame(local: i32, result: &crate::cl_predict_hw::Prediction) {
+    // Planning checks the raw server view. Only the published camera can
+    // receive the resulting pose, and never while tracking another player.
+    let view = *F.viewentity;
+    if result.valid == 0 || local < 0 || crate::cl_entities_hw::HWCL_ViewSlot(view) != local {
         return;
     }
+    let ent = entity(view);
     // Reapplying even a single step must not interpolate back to the server sample.
     field!(ent, msg_origins, [Vec3; 2])[1] = result.origin;
     publish_prediction(ent, result);
@@ -1251,7 +1253,7 @@ unsafe extern "C" fn apply_camera(
     players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
     view: i32, local: i32, spectator: i32, crouched: i32, dead: i32,
     weapon: *mut u8, viewflags: i32,
-) -> crate::cl_entities_hw::Camera {
+) {
     let camera = crate::cl_entities_hw::HWCL_Camera(view, local, spectator, crouched, dead);
     *F.viewentity = camera.entity;
     if let Some(player) = players.get(camera.slot as usize) {
@@ -1260,7 +1262,6 @@ unsafe extern "C" fn apply_camera(
         *F.viewheight = camera.height as f32;
         apply_weapon_fields(weapon, player, (*F.stats)[STAT_WEAPON], viewflags);
     }
-    camera
 }
 
 // The renderer may still be displaying a different entity from the

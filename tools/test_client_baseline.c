@@ -1603,39 +1603,45 @@ static void hw_appearance (void)
 
 static void prediction_pose (void)
 {
-	entity_t ent = {0};
+	int saved_view = cl.viewentity;
+	entity_t *ent = &cl_entities[HWCL_MAX_CLIENTS];
+	entity_t saved = *ent;
+	*ent = (entity_t){0};
+	cl.viewentity = HWCL_MAX_CLIENTS;
 	hwcl_pred_result_t pose = {.replayed = true, .ran = 3, .part = 7};
 	hwcl_pred_state_t step = {.origin = {1, -2, 3}, .velocity = {7, 8, 9}, .onground = true, .oldbuttons = 2};
 	vec3_t frame = {4, 5, -6};
-	ent.msg_origins[1][0] = 42;
-	ent.baseline.flags = 0x40;
+	ent->msg_origins[1][0] = 42;
+	ent->baseline.flags = 0x40;
 	cl.mtime[0] = 12.5;
 	cl.mvelocity[0][0] = 88;
 	cl.velocity[0] = 19;
 	cl.onground = false;
-	HWCL_PublishFrame (&ent, &pose);
-	assert (!ent.msg_origins[0][0] && ent.msg_origins[1][0] == 42 && !ent.baseline.origin[0]);
+	HWCL_PublishFrame (HWCL_MAX_CLIENTS - 1, &pose);
+	assert (!ent->msg_origins[0][0] && ent->msg_origins[1][0] == 42 && !ent->baseline.origin[0]);
 	assert (cl.velocity[0] == 19 && !cl.onground);
 
-	HWCL_CommitSingle (&ent, &pose, &step);
+	HWCL_CommitSingle (ent, &pose, &step);
 	assert (pose.valid && !pose.replayed && pose.oldbuttons == 2 && pose.ran == 3 && pose.part == 7);
 	assert (!memcmp (pose.origin, step.origin, sizeof(vec3_t)));
 	assert (!memcmp (pose.velocity, step.velocity, sizeof(vec3_t)));
-	assert (ent.msgtime == 12.5 && ent.msg_origins[1][0] == 42);
-	assert (!memcmp (ent.msg_origins[0], pose.origin, sizeof(vec3_t)));
-	assert (!memcmp (ent.baseline.origin, pose.origin, sizeof(vec3_t)));
+	assert (ent->msgtime == 12.5 && ent->msg_origins[1][0] == 42);
+	assert (!memcmp (ent->msg_origins[0], pose.origin, sizeof(vec3_t)));
+	assert (!memcmp (ent->baseline.origin, pose.origin, sizeof(vec3_t)));
 	assert (cl.onground && !memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)));
 
 	cl.mtime[0] = 13;
 	VectorCopy (frame, pose.origin);
 	pose.velocity[0] = -10;
 	pose.onground = false;
-	HWCL_PublishFrame (&ent, &pose);
-	assert (ent.msgtime == 12.5 && ent.baseline.flags == 0x40);
-	assert (!memcmp (ent.msg_origins[0], frame, sizeof(frame)));
-	assert (!memcmp (ent.msg_origins[1], frame, sizeof(frame)));
-	assert (!memcmp (ent.baseline.origin, frame, sizeof(frame)) && !cl.onground);
+	HWCL_PublishFrame (HWCL_MAX_CLIENTS - 1, &pose);
+	assert (ent->msgtime == 12.5 && ent->baseline.flags == 0x40);
+	assert (!memcmp (ent->msg_origins[0], frame, sizeof(frame)));
+	assert (!memcmp (ent->msg_origins[1], frame, sizeof(frame)));
+	assert (!memcmp (ent->baseline.origin, frame, sizeof(frame)) && !cl.onground);
 	assert (!memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)) && cl.mvelocity[0][0] == 88);
+	*ent = saved;
+	cl.viewentity = saved_view;
 }
 
 static void packet_walk (void)
@@ -1893,24 +1899,32 @@ static void camera_pose (void)
 {
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
 	entity_t weapon = {0};
+	hwcl_pred_result_t pose = {.valid = true, .velocity = {0, 81, 0}, .origin = {42, 0, 0}};
+	entity_t saved = cl_entities[1];
 	players[31].velocity[1] = 123;
 	players[31].weaponframe = 9;
 	players[0].velocity[1] = -60;
 	players[0].weaponframe = 17;
 
 	/* Track the last player, then a nonplayer, then fall back to local. */
-	hwcl_camera_t camera = HWCL_ApplyCamera (players, 32, 0, true, true, false, &weapon, 64);
+	HWCL_ApplyCamera (players, 32, 0, true, true, false, &weapon, 64);
+	HWCL_PublishFrame (0, &pose);
 	assert (weapon.frame == 9 && weapon.drawflags == 64);
-	assert (camera.slot == 31 && cl.viewentity == 32 && cl.viewheight == 50);
+	assert (cl.viewentity == 32 && cl.viewheight == 50);
 	assert (cl.velocity[1] == 123 && cl.stats[STAT_WEAPONFRAME] == 9);
-	camera = HWCL_ApplyCamera (players, 33, 0, false, false, true, &weapon, 0);
+	HWCL_ApplyCamera (players, 33, 0, false, false, true, &weapon, 0);
+	HWCL_PublishFrame (0, &pose);
+	HWCL_PublishFrame (-1, &pose);
 	assert (weapon.frame == 9 && weapon.drawflags == 64);
-	assert (camera.slot == -1 && cl.viewentity == 33 && cl.viewheight == 50);
+	assert (cl.viewentity == 33 && cl.viewheight == 50);
 	assert (cl.velocity[1] == 123 && cl.stats[STAT_WEAPONFRAME] == 9);
-	camera = HWCL_ApplyCamera (players, 0, 0, false, true, true, &weapon, 0);
+	HWCL_ApplyCamera (players, 0, 0, false, true, true, &weapon, 0);
 	assert (weapon.frame == 17 && !weapon.drawflags);
-	assert (camera.slot == 0 && cl.viewentity == 1 && cl.viewheight == 24);
+	assert (cl.viewentity == 1 && cl.viewheight == 24);
 	assert (cl.velocity[1] == -60 && cl.stats[STAT_WEAPONFRAME] == 17);
+	HWCL_PublishFrame (0, &pose);
+	assert (cl.velocity[1] == 81 && cl_entities[1].baseline.origin[0] == 42);
+	cl_entities[1] = saved;
 }
 
 static void player_view_baseline (void)

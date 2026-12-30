@@ -37,9 +37,9 @@ typedef struct
 
 hwcl_camera_t HWCL_Camera (int view, int local, int spectator, int crouched, int dead);
 struct entity_s;
-hwcl_camera_t HWCL_ApplyCamera (const hwcl_entity_state_t *players, int view, int local,
-                                int spectator, int crouched, int dead, struct entity_s *weapon,
-                                int viewflags);
+void HWCL_ApplyCamera (const hwcl_entity_state_t *players, int view, int local,
+                       int spectator, int crouched, int dead, struct entity_s *weapon,
+                       int viewflags);
 
 /* Zero at frame start. A null state clears a stale slot. The highest
  * active number excludes clears and stays zero for a world-only frame. */
