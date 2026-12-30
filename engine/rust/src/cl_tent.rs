@@ -21,6 +21,27 @@ const EXPLODE: i32 = 3;
 const TAR: i32 = 4;
 const WIZ: i32 = 7;
 const KNIGHT: i32 = 8;
+const LIGHTNING1: i32 = 5;
+const LIGHTNING2: i32 = 6;
+const LIGHTNING3: i32 = 9;
+const LAVA_SPLASH: i32 = 10;
+const TELEPORT_SPLASH: i32 = 11;
+const SMALL_LIGHTNING: i32 = 24;
+const CHAIN: i32 = 25;
+const FAMINE: i32 = 32;
+
+// Only identical payloads can enter the H2 decoder. In particular HW gunshot
+// carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TEntHexen2Type"]
+extern "C" fn hexen2_type(wire: i32) -> i32 {
+    match wire {
+        SPIKE | SUPER | EXPLODE | WIZ | KNIGHT | LIGHTNING1 | LIGHTNING2 | LIGHTNING3
+        | LAVA_SPLASH | TELEPORT_SPLASH | CHAIN..=FAMINE => wire,
+        62 => SMALL_LIGHTNING,
+        _ => -1,
+    }
+}
 
 // Numeric prefix of hwcl_explosion_t. The model, callbacks and renderer
 // state stay in C and are not borrowed during the motion step.
@@ -688,26 +709,26 @@ fn decode_fields(
             e.count = count;
             Impact
         }
-        5 | 6 | 9 => {
+        LIGHTNING1 | LIGHTNING2 | LIGHTNING3 => {
             e.entity = short();
             e.pos = point();
             e.dest = point();
             e.models[0] = Some(match e.kind {
-                5 => c"progs/bolt.mdl",
-                6 => c"progs/bolt2.mdl",
+                LIGHTNING1 => c"progs/bolt.mdl",
+                LIGHTNING2 => c"progs/bolt2.mdl",
                 _ => c"progs/bolt3.mdl",
             });
             Beam
         }
-        10 | 11 => {
+        LAVA_SPLASH | TELEPORT_SPLASH => {
             e.pos = point();
-            if e.kind == 10 {
+            if e.kind == LAVA_SPLASH {
                 Lava
             } else {
                 Teleport
             }
         }
-        24..=32 => {
+        SMALL_LIGHTNING | CHAIN..=FAMINE => {
             e.entity = short();
             e.flags = byte();
             e.duration = (byte() as f64 * 0.05) as f32;
@@ -717,8 +738,8 @@ fn decode_fields(
             e.pos = point();
             e.dest = point();
             e.models[0] = Some(match e.kind {
-                24 => c"models/stltng2.mdl",
-                25 => c"models/stchain.mdl",
+                SMALL_LIGHTNING => c"models/stltng2.mdl",
+                CHAIN => c"models/stchain.mdl",
                 26 | 27 => {
                     e.models[2] = Some(c"models/stsunsf3.mdl");
                     e.models[3] = Some(c"models/stsunsf4.mdl");
