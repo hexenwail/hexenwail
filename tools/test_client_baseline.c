@@ -709,13 +709,19 @@ static void hw_inventory (void)
 {
 	/* Bit 6 carries no weapon byte. Bracket shared runs with HW-only
 	 * flags and a puzzle string, leaving the following command unread. */
-	byte buf[64] = {0x7f, 0xc1, 0x04, 0, 0x03, 0x03, 0x09, 0x38};
+	byte buf[64] = {0x7f, 0xc1, 0x04, 0, 0xff, 0x03, 0x0f, 0x38};
 	int n = 8;
 	put_short (buf, &n, -13);
 	buf[n++] = 17; /* blue mana */
 	buf[n++] = 3;  /* torch */
 	buf[n++] = 4;  /* invincibility */
 	buf[n++] = 7;  /* artifact active */
+	buf[n++] = 201; /* artifact low */
+	buf[n++] = 5;   /* movetype */
+	buf[n++] = 33;  /* camera */
+	put_float (buf, &n, 1.5f);
+	buf[n++] = 77;  /* inventory */
+	buf[n++] = 192; /* rings active */
 	buf[n++] = 9;  /* rings low */
 	buf[n++] = 11; /* amulet */
 	buf[n++] = 12; /* regeneration */
@@ -733,11 +739,22 @@ static void hw_inventory (void)
 	assert (cl.v.health == -13 && cl.v.weapon == 42 && cl.v.bluemana == 17);
 	assert (cl.v.cnt_torch == 3 && cl.v.cnt_invincibility == 4);
 	assert (cl.ex_inventory->item_cnt[0] == 99 && cl.v.artifact_active == 7);
+	assert (cl.v.artifact_low == 201 && cl.v.cameramode == 33 && cl.v.inventory == 77);
+	assert (cl.v.movetype == 5 && hwcl_local_movetype == 5);
+	assert (cl.v.hasted == 1.5f && hwcl_local_hasted == 1.5f && cl.v.rings_active == 192);
 	assert (cl.v.rings_low == 9 && cl.v.armor_amulet == 11 && cl.v.ring_regeneration == 12);
 	assert (cl.v.max_health == 320 && cl.v.max_mana == 88 && cl.v.flags == 1024);
 	packet_begin (buf, n - 1);
 	HWCL_ParseInventoryUpdate ();
 	assert (msg_badread);
+	/* An empty update must not copy unrelated view state into prediction. */
+	cl.v.movetype = 0;
+	cl.v.hasted = 0;
+	buf[0] = 0;
+	packet_begin (buf, 1);
+	HWCL_ParseInventoryUpdate ();
+	assert (!msg_badread && msg_readcount == 1);
+	assert (hwcl_local_movetype == 5 && hwcl_local_hasted == 1.5f);
 }
 
 int main (void)
