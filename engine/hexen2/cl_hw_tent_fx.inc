@@ -461,19 +461,14 @@ _Static_assert (HWM_SUCWP1P == 74, "cl_tent.rs blood rain model");
 
 _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
-typedef struct {
-	vec3_t origin;
-	int yaw, pitch, force, style, distance, speed, length, health;
-} hwcl_directional_t;
-extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(vec3_t),
-		int (*byte_read)(void), int (*short_read)(void));
 extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
 		void (*light)(const vec3_t, double),
 		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
 		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(void),
 		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float));
-extern int HWCL_TryGibs (hwcl_directional_t *packet, double now, double dt,
+extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
+		int (*short_read)(void), int (*read_ok)(void), double now, double dt, void (*blood)(const vec3_t),
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
 		int (*place)(const void *, int), int (*sound)(int, vec3_t));
 _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE == 62,
@@ -1265,18 +1260,15 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_PLAYER_DEATH:
-	{
-		hwcl_directional_t d = HWCL_ReadDirectionalEffect (type, HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort);
-		if (msg_badread)
-			return;
+		Host_Propagate (HWCL_TryReadGibs (HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort,
+				HWCL_EffectReadOK, cl.time, host_frametime,
 #ifdef GLQUAKE
-		R_AddDecal (d.origin, DECAL_BLOOD);
+				HWCL_ChunkBlood,
+#else
+				NULL,
 #endif
-
-		Host_Propagate (HWCL_TryGibs (&d, cl.time, host_frametime, rand, HWCL_TEntDirection,
-				HWCL_PlaceGib, HWCL_TryPlaySound));
+				rand, HWCL_TEntDirection, HWCL_PlaceGib, HWCL_TryPlaySound));
 		return;
-	}
 
 	case HWTE_PURIFY1_EFFECT:
 		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,
