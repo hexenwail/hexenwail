@@ -1604,7 +1604,8 @@ static void hw_appearance (void)
 static void prediction_pose (void)
 {
 	entity_t ent = {0};
-	hwcl_pred_result_t pose = {.origin = {1, -2, 3}, .velocity = {7, 8, 9}, .onground = true};
+	hwcl_pred_result_t pose = {.replayed = true, .ran = 3, .part = 7};
+	hwcl_pred_state_t step = {.origin = {1, -2, 3}, .velocity = {7, 8, 9}, .onground = true, .oldbuttons = 2};
 	vec3_t frame = {4, 5, -6};
 	ent.msg_origins[1][0] = 42;
 	ent.baseline.flags = 0x40;
@@ -1612,12 +1613,14 @@ static void prediction_pose (void)
 	cl.mvelocity[0][0] = 88;
 	cl.velocity[0] = 19;
 	cl.onground = false;
-	HWCL_PublishPrediction (&ent, &pose, true);
+	HWCL_PublishFrame (&ent, &pose);
 	assert (!ent.msg_origins[0][0] && ent.msg_origins[1][0] == 42 && !ent.baseline.origin[0]);
 	assert (cl.velocity[0] == 19 && !cl.onground);
 
-	pose.valid = true;
-	HWCL_PublishPrediction (&ent, &pose, false);
+	HWCL_CommitSingle (&ent, &pose, &step);
+	assert (pose.valid && !pose.replayed && pose.oldbuttons == 2 && pose.ran == 3 && pose.part == 7);
+	assert (!memcmp (pose.origin, step.origin, sizeof(vec3_t)));
+	assert (!memcmp (pose.velocity, step.velocity, sizeof(vec3_t)));
 	assert (ent.msgtime == 12.5 && ent.msg_origins[1][0] == 42);
 	assert (!memcmp (ent.msg_origins[0], pose.origin, sizeof(vec3_t)));
 	assert (!memcmp (ent.baseline.origin, pose.origin, sizeof(vec3_t)));
@@ -1627,7 +1630,7 @@ static void prediction_pose (void)
 	VectorCopy (frame, pose.origin);
 	pose.velocity[0] = -10;
 	pose.onground = false;
-	HWCL_PublishPrediction (&ent, &pose, true);
+	HWCL_PublishFrame (&ent, &pose);
 	assert (ent.msgtime == 12.5 && ent.baseline.flags == 0x40);
 	assert (!memcmp (ent.msg_origins[0], frame, sizeof(frame)));
 	assert (!memcmp (ent.msg_origins[1], frame, sizeof(frame)));

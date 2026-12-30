@@ -1213,22 +1213,31 @@ pub(crate) unsafe fn prediction_entity(view: i32) -> *mut u8 {
 }
 
 #[cfg(feature = "cl_predict_hw")]
-#[export_name = "HWCL_PublishPrediction"]
-unsafe extern "C" fn publish_prediction(
-    ent: *mut u8, result: &crate::cl_predict_hw::Prediction, frame: i32,
+#[export_name = "HWCL_CommitSingle"]
+unsafe extern "C" fn commit_single(
+    ent: *mut u8, result: &mut crate::cl_predict_hw::Prediction, state: &crate::cl_predict_hw::State,
+) {
+    result.commit(state, None);
+    field!(ent, msgtime, f64) = (*F.mtime)[0];
+    publish_prediction(ent, result);
+}
+
+#[cfg(feature = "cl_predict_hw")]
+#[export_name = "HWCL_PublishFrame"]
+unsafe extern "C" fn publish_frame(
+    ent: *mut u8, result: &crate::cl_predict_hw::Prediction,
 ) {
     if result.valid == 0 {
         return;
     }
-    let history = &mut field!(ent, msg_origins, [Vec3; 2]);
-    history[0] = result.origin;
-    if frame != 0 {
-        // A frame can also reapply the last single step. In either case
-        // interpolation from the server sample would pull the camera back.
-        history[1] = result.origin;
-    } else {
-        field!(ent, msgtime, f64) = (*F.mtime)[0];
-    }
+    // Reapplying even a single step must not interpolate back to the server sample.
+    field!(ent, msg_origins, [Vec3; 2])[1] = result.origin;
+    publish_prediction(ent, result);
+}
+
+#[cfg(feature = "cl_predict_hw")]
+unsafe fn publish_prediction(ent: *mut u8, result: &crate::cl_predict_hw::Prediction) {
+    field!(ent, msg_origins, [Vec3; 2])[0] = result.origin;
     field!(ent, baseline, Base).values.origin = result.origin;
     *F.live_velocity = result.velocity;
     *F.ground = result.onground;

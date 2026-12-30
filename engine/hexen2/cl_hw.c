@@ -139,7 +139,8 @@ extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 
 #include "cl_hw_predict.inc"
 
-extern void HWCL_PublishPrediction (entity_t *ent, const hwcl_pred_result_t *result, int frame);
+extern void HWCL_PublishFrame (entity_t *ent, const hwcl_pred_result_t *result);
+extern void HWCL_CommitSingle (entity_t *ent, hwcl_pred_result_t *result, const hwcl_pred_state_t *state);
 typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
 extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
 		const hwcl_entity_state_t entities[HWCL_MAX_ENTITIES], hwcl_brush_lookup_t lookup,
@@ -667,7 +668,7 @@ void HWCL_ApplyState (void)
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
 	if (camera.slot == hwcl_playernum)
-		HWCL_PublishPrediction (&cl_entities[camera.entity], &hwcl_result, true);
+		HWCL_PublishFrame (&cl_entities[camera.entity], &hwcl_result);
 	HWCL_PredictTrace ();
 
 	cl.num_entities = cursor.highest + 1;
@@ -1141,8 +1142,7 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 			cmd->forwardmove, cmd->sidemove, cmd->upmove,
 			buttons, impulse, cmd->lightlevel, host_frametime);
 	HWCL_PredStepPmove (&step.state, &step.flags, &step.cmd, NULL);
-	HWCL_PredCommit (&hwcl_result, &step.state, -1, 0);
-	HWCL_PublishPrediction (ent, &hwcl_result, false);
+	HWCL_CommitSingle (ent, &hwcl_result, &step.state);
 }
 
 /* buttons and impulse are sampled by the caller and passed in: CL_GetButtonBits

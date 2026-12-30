@@ -185,9 +185,6 @@ extern hwcl_frame_plan_t HWCL_PredStartFrame (hwcl_predict_t *p, qboolean visibl
 		int enabled, hwcl_pred_result_t *result);
 extern qboolean HWCL_PredAdvanceFrame (hwcl_predict_t *p, hwcl_frame_plan_t *plan,
 		hwcl_pred_result_t *result, double now, double remainder, double dt, double tau);
-/* A negative command count denotes the single-step fallback. */
-extern void HWCL_PredCommit (hwcl_pred_result_t *result, const hwcl_pred_state_t *state,
-		int ran, int part);
 extern int HWCL_PredBegin (const hwcl_predict_t *p, hwcl_pred_replay_t *r);
 extern qboolean HWCL_PredResume (hwcl_predict_t *p, hwcl_pred_replay_t *r);
 /* 1: run cmd and resume; 0: draw state; -1: use single-step fallback. */

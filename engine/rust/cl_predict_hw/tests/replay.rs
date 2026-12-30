@@ -285,10 +285,10 @@ fn fallback_uses_current_flags_and_unquantized_input() {
 fn replay_keeps_single_step_buttons() {
     let mut result = Prediction::default();
     let mut state = State { oldbuttons: 2, ..State::default() };
-    HWCL_PredCommit(&mut result, &state, -1, 0);
+    result.commit(&state, None);
     state.oldbuttons = 0;
     state.origin[0] = 42.;
-    HWCL_PredCommit(&mut result, &state, 0, 7);
+    result.commit(&state, Some((0, 7)));
     assert_eq!((result.valid, result.replayed, result.oldbuttons), (1, 1, 2));
     assert_eq!(result.origin[0], 42.);
     let mut p: Predictor = unsafe { zeroed() };
@@ -296,7 +296,7 @@ fn replay_keeps_single_step_buttons() {
     assert_eq!((plan.replay.remaining, plan.reach), (-1, 256.));
     // An interrupted replay must not discard the last committed position.
     assert_eq!((result.valid, result.replayed, result.origin[0]), (1, 0, 42.));
-    HWCL_PredCommit(&mut result, &state, -1, 0);
+    result.commit(&state, None);
     assert_eq!((result.oldbuttons, result.ran, result.part), (0, 0, 7));
 }
 

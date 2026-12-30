@@ -74,6 +74,24 @@ pub struct Prediction {
     part: c_int,
 }
 
+impl Prediction {
+    // A replay with zero unacknowledged commands is still a replay.
+    // Only single steps update buttons; replay owns its command ring.
+    pub(crate) fn commit(&mut self, state: &State, replay: Option<(c_int, c_int)>) {
+        self.origin = state.origin;
+        self.velocity = state.velocity;
+        self.onground = state.onground;
+        self.valid = 1;
+        self.replayed = replay.is_some() as c_int;
+        if let Some((ran, part)) = replay {
+            self.ran = ran;
+            self.part = part;
+        } else {
+            self.oldbuttons = state.oldbuttons;
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Flags {
@@ -684,26 +702,6 @@ mod ffi {
         FramePlan { commands: replay.remaining, replay, reach }
     }
 
-    // Commit only after every movement callback has returned. A replay
-    // with zero unacknowledged commands is still a completed replay.
-    #[no_mangle]
-    pub extern "C" fn HWCL_PredCommit(
-        result: &mut Prediction, state: &State, ran: c_int, part: c_int,
-    ) {
-        result.origin = state.origin;
-        result.velocity = state.velocity;
-        result.onground = state.onground;
-        result.valid = 1;
-        result.replayed = (ran >= 0) as c_int;
-        if ran >= 0 {
-            result.ran = ran;
-            result.part = part;
-        } else {
-            // Replay has its own button history in the command ring.
-            result.oldbuttons = state.oldbuttons;
-        }
-    }
-
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredBegin(p: &Predictor, replay: *mut Replay) -> c_int {
         let cursor = p.replay_cursor(p.unacked(p.ack));
@@ -761,7 +759,7 @@ mod ffi {
         }
         match HWCL_PredDrawStep(p, &mut plan.replay, now, remainder, dt, tau) {
             1 => return 1,
-            0 => HWCL_PredCommit(result, &plan.replay.state, plan.commands, p.held_partial_msec),
+            0 => result.commit(&plan.replay.state, Some((plan.commands, p.held_partial_msec))),
             _ => {} // Clamped: leave the last committed pose intact.
         }
         0
