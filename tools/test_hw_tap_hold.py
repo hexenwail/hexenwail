@@ -67,6 +67,7 @@ CLHW = ROOT / "engine/hexen2/cl_hw.c"
 BUTTONS = ROOT / "engine/rust/src/cl_buttons.rs"
 CLMAIN = ROOT / "engine/rust/src/cl_input.rs"
 INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
+PRED = ROOT / "engine/rust/src/cl_predict_hw.rs"
 
 PRELUDE = r'''
 #include <math.h>
@@ -521,7 +522,8 @@ def run_fixture(cc, s, inc, td):
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-Wno-unused-variable", "-o", str(exe), str(c), obj, *prediction_lib(td), "-lm"],
+                        "-Wno-unused-variable", "-o", str(exe), str(c), obj,
+                        *prediction_lib(td, s.get("pred")), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -540,13 +542,13 @@ def check(cc, s, inc, td):
 
 SAMPLE = "&hwcl_cmd_history, edges, impulse,"
 CLEAR = "\tHWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered, &hwcl_cmd_history);\n"
-SENT = "\t\t\tcmd->lightlevel, host_frametime);\n"
+SENT = "\tif (!length)\n\t\treturn;\n"
 CONNECTED = "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n"
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
-    ("pre-#659: the sampled buttons go straight into the command", "clhw",
-     "buttons | hwcl_cmd_history.presses", "buttons", 1),
+    ("pre-#659: the sampled buttons go straight into the command", "pred",
+     "buttons | history.presses", "buttons", 1),
     ("the level is held, not just the press", "clhw",
      SAMPLE, SAMPLE.replace("edges", "buttons | edges"), 1),
     ("edges carry the level", "buttons",
@@ -557,9 +559,8 @@ MUTANTS = [
      "ATTACK.state &= !PRESS;", "", 1),
     ("the muzzle fires for a held-over bit", "clhw",
      SENT, SENT + "\tif (hwcl_cmd_history.presses & 1)\n\t\tCL_Muzzle_Attack ();\n", 1),
-    ("the choke drops the held presses", "clhw",
-     "HWNetchan_CanPacket (&hwcl_netchan)))\n\t\treturn;",
-     "HWNetchan_CanPacket (&hwcl_netchan))) { hwcl_cmd_history.presses = 0; return; }", 1),
+    ("the choke drops the held presses", "pred",
+     "if can_packet == 0 {", "if can_packet == 0 { history.presses = 0;", 1),
     ("cleared even when the move did not go out", "clhw",
      CLEAR, CLEAR + "\thwcl_cmd_history.presses = 0;\n", 1),
     ("never cleared after a send", "clhw",
@@ -594,6 +595,7 @@ def main():
         sys.exit("FAIL: no C compiler")
     srcs = {"clhw": CLHW.read_text(), "clmain": CLMAIN.read_text()}
     srcs["buttons"] = BUTTONS.read_text()
+    pred = PRED.read_text()
     inc = INC.read_text()
     with tempfile.TemporaryDirectory() as td:
         err = check(cc, srcs, inc, td)
@@ -604,7 +606,7 @@ def main():
         blind = []
         for name, which, old, new, count in MUTANTS:
             try:
-                m = apply(srcs, which, old, new, count)
+                m = apply(dict(srcs, pred=pred) if which == "pred" else srcs, which, old, new, count)
             except ValueError as e:
                 sys.exit("FAIL: %s: %s" % (name, e))
             err = check(cc, m, inc, td)

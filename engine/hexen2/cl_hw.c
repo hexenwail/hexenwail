@@ -1574,7 +1574,7 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
  * the bits of buttons that a press since the last sample set. */
 void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 {
-	hwcl_usercmd_t current;
+	hwcl_usercmd_t current = {0};
 	byte data[HWCL_MOVE_BYTES] = {0};
 	int length;
 	int sequence;
@@ -1582,17 +1582,13 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 
 	if (hwcl_state != hwcl_connected || hwcl_protocol == 0)
 		return;
-	if (!HWCL_PredSample (&hwcl_pred, &hwcl_cmd_history, edges, impulse,
-			HWNetchan_CanPacket (&hwcl_netchan)))
+	length = HWCL_PrepareMovePacket (&hwcl_pred, &hwcl_cmd_history, edges, impulse,
+			HWNetchan_CanPacket (&hwcl_netchan), cl.viewangles,
+			cmd->forwardmove, cmd->sidemove, cmd->upmove, buttons,
+			cmd->lightlevel, host_frametime, &current, data);
+	if (!length)
 		return;
 
-	current = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
-			buttons | hwcl_cmd_history.presses, hwcl_cmd_history.impulse,
-			cmd->lightlevel, host_frametime);
-
-	/* Backup history counts packet attempts, even when reliable data
-	 * crowds the move out. Only the prediction ring requires delivery. */
-	length = HWCL_MovePacket (&hwcl_cmd_history, &current, data);
 	sequence = hwcl_netchan.outgoing_sequence;
 	delivered = HWNetchan_Transmit (&hwcl_netchan, length, data);
 	HWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered, &hwcl_cmd_history);

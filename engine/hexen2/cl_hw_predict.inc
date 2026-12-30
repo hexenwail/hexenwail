@@ -163,8 +163,10 @@ extern void HWCL_PredResetLevel (hwcl_predict_t *p, hwcl_pred_result_t *result,
 		hwcl_move_history_t *history, double *teleport_until);
 extern void HWCL_PredRecord (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd);
 extern void HWCL_PredChoke (hwcl_predict_t *p);
-extern qboolean HWCL_PredSample (hwcl_predict_t *p, hwcl_move_history_t *history,
-		int edges, int impulse, qboolean can_packet);
+extern int HWCL_PrepareMovePacket (hwcl_predict_t *p, hwcl_move_history_t *history,
+		int edges, int impulse, qboolean can_packet, const vec3_t angles,
+		float forward, float side, float up, int buttons, int light, double seconds,
+		hwcl_usercmd_t *current, unsigned char data[HWCL_MOVE_BYTES]);
 extern void HWCL_PredDelivery (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd,
 		qboolean delivered, hwcl_move_history_t *history);
 extern qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,

@@ -566,9 +566,11 @@ mod ffi {
     // Sampling consumes presses and impulses even on a choked tick. Retain
     // every press edge (not button levels) and the latest nonzero impulse.
     #[no_mangle]
-    pub extern "C" fn HWCL_PredSample(
+    pub extern "C" fn HWCL_PrepareMovePacket(
         p: &mut Predictor, history: &mut MoveHistory, edges: c_int,
-        impulse: c_int, can_packet: c_int,
+        impulse: c_int, can_packet: c_int, angles: &Vec3,
+        forward: f32, side: f32, up: f32, buttons: c_int, light: c_int, seconds: f64,
+        current: &mut Command, data: &mut [u8; 41],
     ) -> c_int {
         history.presses |= edges;
         if impulse != 0 {
@@ -576,8 +578,14 @@ mod ffi {
         }
         if can_packet == 0 {
             HWCL_PredChoke(p);
+            return 0;
         }
-        can_packet
+        *current = HWCL_BuildMove(
+            angles, forward, side, up, buttons | history.presses, history.impulse, light, seconds,
+        );
+        // Backups count attempts even if reliable traffic crowds this move
+        // out. Only the prediction ring waits for confirmed transmission.
+        HWCL_MovePacket(history, current, data)
     }
 
     // A reliable payload can spend the sequence without carrying the move.

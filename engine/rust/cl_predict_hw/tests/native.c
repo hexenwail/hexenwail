@@ -299,7 +299,10 @@ static void prediction_level_reset (void)
 	hwcl_result.oldbuttons = 2;
 	hwcl_local.dead = hwcl_local.crouched = 1;
 	hwcl_local.hasted = 2;
-	CHECK (!HWCL_PredSample (&hwcl_pred, &hwcl_cmd_history, 3, 8, false));
+	CHECK (!HWCL_PrepareMovePacket (&hwcl_pred, &hwcl_cmd_history, 3, 8, false,
+			cl.viewangles, 0, 0, 0, 3, 0, 0.014, &cmd, bytes));
+	CHECK (hwcl_pred.choked && hwcl_cmd_history.presses == 3 && hwcl_cmd_history.impulse == 8);
+	CHECK (cmd.forwardmove == 200 && cmd.impulse == 7);
 	hwcl_teleport_until = 100;
 	HWCL_ResetPrediction (true);
 	CHECK (!hwcl_pred.count && !hwcl_pred.have_ack && !hwcl_pred.choked);

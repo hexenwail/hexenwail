@@ -347,8 +347,8 @@ CLEAR = "\tHWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered, &hwcl_c
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
-    ("pre-#570: the sampled impulse goes straight into the command", "clhw",
-     "hwcl_cmd_history.presses, hwcl_cmd_history.impulse,", "hwcl_cmd_history.presses, impulse,", 1),
+    ("pre-#570: the sampled impulse goes straight into the command", "pred",
+     "history.presses, history.impulse, light", "history.presses, impulse, light", 1),
     ("the choke drops the held impulse", "pred",
      "if can_packet == 0 {", "if can_packet == 0 { history.impulse = 0;", 1),
     ("cleared even when the netchan refused the packet", "pred",
