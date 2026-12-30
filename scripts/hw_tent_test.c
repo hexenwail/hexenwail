@@ -3380,7 +3380,7 @@ static void test_effects (void)
 		int loads = mod_calls;
 		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt,
 				ex->oldorg, ex->origin, R_RocketTrail, draw_sound,
-				HWCL_TryEffectModel, HWCL_EmitTrailSprite);
+				HWCL_TryEffectModel, HWCL_AllocChild, HWCL_SetMotion);
 		expect (!status && live_explosions () == 1 + rates[i].spawn &&
 				mod_calls == loads + rates[i].spawn &&
 				(!rates[i].spawn || hwcl_explosions[1].model == HWCL_TEntModel (HWM_RING)),
@@ -4094,7 +4094,7 @@ static void test_effects (void)
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
 				!HWCL_TryReadFlames (1, HWCL_ReadTEntPoint, MSG_ReadByte, HWCL_ReadFlameTime,
 					HWCL_TEntDirection, spiral_vectors, CL_AllocDlight, rand, q_sincosrad,
-					1.25, HWCL_TryFlameModel, HWCL_TEntEmpty, capture_flame) &&
+					1.25, HWCL_TryEffectModelFrames, HWCL_TEntEmpty, capture_flame) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
 		expect (test_dlight.die == (float)(1.25 + .001),
@@ -4365,14 +4365,6 @@ static void test_effects (void)
 			!strcmp (hwcl_tent_sfx[HWS_EXPLODE]->name, "weapons/explode.wav"),
 			"missing ricochet leaves a hole without shifting HW sounds", -1);
 	missing_at = 0;
-#ifdef GLQUAKE
-	for (int variant = 0; variant <= 255; ++variant)
-	{
-		expect (HWCL_ProjectileDecal (HWTE_HWBONEPOWER2, variant, 0) == (variant ? -1 : DECAL_IMPACT) &&
-			HWCL_ProjectileDecal (HWTE_ICEHIT, variant, 0) == (variant == 1 ? DECAL_IMPACT : -1),
-			"only bone and ice wall hits leave impact marks", variant);
-	}
-#endif
 	for (int seed = 0; seed < 256; ++seed)
 	{
 		srand (seed);
@@ -4946,7 +4938,7 @@ static void check_debris (void)
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
 		int status = HWCL_TryReadChunks (0, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
-				1.0 / RAND_MAX, draw_debris, HWCL_TryPlaceDebris);
+				1.0 / RAND_MAX, draw_debris, HWCL_TryEffectModel, HWCL_EmitDebris);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
 			piece->skin == cases[i].skin && piece->flags == cases[i].flags &&

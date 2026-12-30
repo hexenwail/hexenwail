@@ -193,7 +193,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryReadHitLayers \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_TryReadShot \
-                       HWCL_TryReadPurifyImpact HWCL_FlameStep \
+                       HWCL_TryReadPurifyImpact \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_TryReadBeam \
                        HWCL_TryStepChunk \
@@ -208,7 +208,6 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryReadMissileFlash HWCL_TryReadTeleport \
                        HWCL_TryReadStorm \
-                       HWCL_ProjectileLight \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
                        HWCL_TryBeam \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \

@@ -399,7 +399,7 @@ extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     particles: ParticleRadius,
-    now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    now: f64, resolve: FramedModel,
     emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
@@ -538,7 +538,8 @@ fn try_impact_chunks(
 extern "C" fn try_read_chunks(
     volume: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     now: f64, unit: f64, draw: extern "C" fn() -> i32,
-    place: extern "C" fn(&ExplosionMotion, i32, i32) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     let mut pos = [0.0; 3];
     let mut source = [0.0; 3];
@@ -696,7 +697,7 @@ extern "C" fn step_shot(
 fn chunk_impact(
     ex: &mut ExplosionMotion, material: i32,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: ParticleBox, fizzle: extern "C" fn(&mut Vec3) -> i32,
+    splash: ParticleBox, sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     ex.origin = ex.previous;
     if matches!(material, FLESH | ACID) && normalize(&mut ex.velocity) > 100.0 {
@@ -716,7 +717,7 @@ fn chunk_impact(
 extern "C" fn try_step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: extern "C" fn(&mut Vec3, i32), fizzle: extern "C" fn(&mut Vec3) -> i32,
+    splash: ParticleBox, sound: extern "C" fn(i32, &mut Vec3) -> i32,
     trail: RocketTrail,
 ) -> i32 {
     if moving == 0 {
@@ -1501,8 +1502,8 @@ fn read_marked_impact(kind: i32, point: extern "C" fn(&mut Vec3) -> i32) -> Opti
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     particles: extern "C" fn(*mut Vec3, *mut Vec3, i32, i32),
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+    resolve: FramedModel,
+    emit: MotionEmit, grenade: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
@@ -1602,7 +1603,7 @@ extern "C" fn try_read_hit_layers(
     if status != 0 { return status; }
     // Secondary bone hits draw their palette only after channel 1 playback.
     let status = sound((kind == 36) as i32, effect_sound(kind, variant, || draw()), &mut pos);
-    if status == 0 && kind == 36 { bone(&mut pos, bone_particles(kind, 0, draw())); }
+    if status == 0 && kind == 36 { bone_particles(&mut pos, kind, 0, draw(), bone); }
     status
 }
 
@@ -1889,8 +1890,8 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, resolve_sprite: FramedModel,
+    emit: MotionEmit,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     alloc: BurstAlloc, sprite: BurstEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
@@ -2107,10 +2108,6 @@ extern "C" fn try_read_flame_impact(
     if point(&mut pos) == 0 { return 0; }
     #[cfg(not(feature = "platform_web_soft"))]
     add_decal(&pos, 2);
-    let mut model = core::ptr::null_mut();
-    let mut frames = 0;
-    let status = resolve(73, &mut model, &mut frames);
-    if status != 0 { return status; }
     // A missing model skips all sprite draws, but not the impact sound.
     let status = with_framed_model(73, resolve, |model, frames| {
         let mut sprite = ExplosionMotion {
@@ -2298,7 +2295,8 @@ extern "C" fn try_read_gibs(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64, dt: f64, draw: extern "C" fn() -> i32,
-    direction: DirectionFn, place: extern "C" fn(&ExplosionMotion, i32) -> i32,
+    direction: DirectionFn, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
