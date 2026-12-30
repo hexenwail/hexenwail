@@ -1293,7 +1293,7 @@ unsafe fn packed_pose(e: *mut u8, model: Model, colors: *mut u8, origin: Vec3) {
 unsafe extern "C" fn project_raven(
     e: *mut u8, raven: &crate::cl_packed_hw::Raven, models: &[Model; 2], colors: *mut u8,
 ) -> i32 {
-    let model = models[raven.model as usize];
+    let model = raven.render_model(models);
     if model.is_null() { return 0; }
     packed_pose(e, model, colors, raven.origin);
     field!(e, frame, i32) = raven.frame;
@@ -1307,9 +1307,8 @@ unsafe extern "C" fn project_missile(
     e: *mut u8, missile: &crate::cl_packed_hw::Missile, models: &[Model; 2],
     colors: *mut u8, spin: &Vec3, drawflags: i32,
 ) -> i32 {
-    // Only type 1 is the ice-mace ball. All other types use the spinning star.
-    let star = missile.kind != 1;
-    let model = models[star as usize];
+    let star = missile.is_star();
+    let model = missile.render_model(models);
     if model.is_null() { return 0; }
     packed_pose(e, model, colors, missile.origin);
     field!(e, scale, i32) = if star { 50 } else { 10 };

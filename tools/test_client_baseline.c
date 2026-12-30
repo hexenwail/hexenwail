@@ -1648,6 +1648,23 @@ static void packed_poses (void)
 	hwcl_packed_missile_t missile = {{10, 11, 12}, 15};
 	vec3_t spin = {0, 32, 64};
 	int flags = SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER;
+	hwcl_packed_missile_t missiles[HWCL_MAX_PACKED_MISSILES] = {0};
+	hwcl_packed_raven_t ravens[HWCL_MAX_PACKED_RAVENS] = {0};
+	mz_hwpooled_t pool[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
+	qmodel_t *raven_models[2] = {&second, &model};
+
+	assert (!HWCL_ProjectPool (pool, missiles, 0, models, ravens, 0, raven_models));
+	missiles[0] = missile;
+	missiles[31].type = 1;
+	ravens[0] = raven;
+	ravens[31].origin[2] = 99;
+	assert (HWCL_ProjectPool (pool, missiles, 32, models, ravens, 32, raven_models) == 64);
+	assert (!pool[0].nails && pool[0].type == 15 && !pool[0].model && pool[0].origin[1] == 11);
+	assert (!pool[31].nails && pool[31].model == &model && pool[31].type == 1);
+	assert (pool[32].nails && pool[32].type == 1 && pool[32].model == &model && pool[32].origin[0] == 1);
+	assert (pool[63].nails && pool[63].model == &second && pool[63].origin[2] == 99);
+	assert (HWCL_ProjectPool (pool, missiles, 1, models, ravens, 1, raven_models) == 2);
+	assert (!pool[0].model && pool[1].nails && pool[1].model == &model);
 
 	assert (!HWCL_ProjectRaven (&ent, &raven, models, colors));
 	assert (!HWCL_ProjectMissile (&ent, &missile, models, colors, spin, flags));

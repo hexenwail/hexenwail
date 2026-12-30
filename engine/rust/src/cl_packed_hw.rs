@@ -19,6 +19,59 @@ pub(crate) struct Missile {
     pub(crate) kind: i32,
 }
 
+type Model = *mut u8;
+
+impl Raven {
+    pub(crate) fn render_model(&self, models: &[Model; 2]) -> Model {
+        models[self.model as usize]
+    }
+}
+
+impl Missile {
+    pub(crate) fn is_star(&self) -> bool {
+        // Only type 1 is the ice-mace ball.
+        self.kind != 1
+    }
+
+    pub(crate) fn render_model(&self, models: &[Model; 2]) -> Model {
+        models[self.is_star() as usize]
+    }
+}
+
+#[repr(C)]
+struct Pooled {
+    origin: [f32; 3],
+    nails: i32,
+    kind: i32,
+    model: Model,
+}
+
+// Slide indices follow message order, not draw order. Missing models
+// still occupy their original slots even though rendering skips them.
+#[export_name = "HWCL_ProjectPool"]
+extern "C" fn project_pool(
+    out: &mut [core::mem::MaybeUninit<Pooled>; CAPACITY * 2],
+    missiles: &[Missile; CAPACITY], missile_count: i32, missile_models: &[Model; 2],
+    ravens: &[Raven; CAPACITY], raven_count: i32, raven_models: &[Model; 2],
+) -> i32 {
+    let mut n = 0;
+    for missile in &missiles[..missile_count as usize] {
+        out[n].write(Pooled {
+            origin: missile.origin, nails: 0, kind: missile.kind,
+            model: missile.render_model(missile_models),
+        });
+        n += 1;
+    }
+    for raven in &ravens[..raven_count as usize] {
+        out[n].write(Pooled {
+            origin: raven.origin, nails: 1, kind: raven.model,
+            model: raven.render_model(raven_models),
+        });
+        n += 1;
+    }
+    n as i32
+}
+
 mod wire {
     #![forbid(unsafe_code)]
     use super::{Missile, Raven, CAPACITY};

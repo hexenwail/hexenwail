@@ -2259,6 +2259,8 @@ static void PooledFlyers (void)
 	Check (m && m->state == MZ_SLIDING && m->tip == stub_tip && !m->provisional && !m->follower &&
 	       m->efftype == MZ_PM_MAGICMISSILE, "our own magic missile: a pooled slide, motion known");
 	Check (e && Near (e->origin, 8, -4, -6), "its first frame drawn at the gun");
+	if (!m)
+		return; /* The failed slide check above has no track to follow. */
 	k = m->pool;
 	t0 = mz_pool[k].time;
 	/* no new message: the same pool is not tracked again; half way */
@@ -2969,7 +2971,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
         raise ValueError("mz_hwpooled_t (cl_muzzle.h) or hwcl_packed_serial (cl_hw.c) not found")
     out = "".join(re.findall(r"^#define (?:HWCL_MAX_EXPLOSIONS|HWEX_\w+)\b.*\n", fx, re.M))
     out += proj + t2.group(0) + t3.group(0)
-    out += "".join(re.findall(r"^extern int HWCL_Project(?:Raven|Missile) \([^;]+;\n", hw, re.M))
+    out += "".join(re.findall(r"^extern int HWCL_Project(?:Raven|Missile|Pool) \([^;]+;\n", hw, re.M))
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
@@ -3537,7 +3539,8 @@ MUTANTS = [
     ("no new pool per message", "clhw",
      "\thwcl_num_packed_missiles = 0;\n\thwcl_packed_serial++;\n", "\thwcl_num_packed_missiles = 0;\n", 1),
     ("the missiles handed over as nails", "clhw",
-     "\t\tpooled[n].nails = 0;\n", "\t\tpooled[n].nails = 1;\n", 1),
+     "\tCL_Muzzle_HWPool (pooled, n);",
+     "\tfor (int i = 0; i < hwcl_num_packed_missiles; i++) pooled[i].nails = 1;\n\tCL_Muzzle_HWPool (pooled, n);", 1),
     # the audit: timing, the speed clamp, contested tracks
     ("the pool timed on the client's clock", "muzzle",
      "CL_Muzzle_PoolClock (realtime)", "realtime", 1),
