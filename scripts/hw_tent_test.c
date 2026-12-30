@@ -3863,14 +3863,16 @@ static void check_chunk_pool (void)
 				"truncated chunks emit neither debris nor decal", bytes);
 	}
 	for (int volume = 0; volume <= 1; ++volume)
-	for (int missing = 0; missing <= 1; ++missing)
+	for (int mode = 0; mode < 3; ++mode)
 	{
 		int type = volume ? HWTE_CHUNK2 : HWTE_CHUNK;
 		int rolls[14], next;
 		reset_world ();
-		models_missing = missing;
+		models_missing = mode == 1;
+		cancel_model = mode == 2 ? 3 : 0;
+		int attempts = cancel_model ? 1 : 3;
 		srand (42);
-		for (int j = 0; j < 3 * (14 - volume); ++j) rolls[j % (14 - volume)] = rand ();
+		for (int j = 0; j < attempts * (14 - volume); ++j) rolls[j % (14 - volume)] = rand ();
 		next = rand ();
 		srand (42);
 		begin (type);
@@ -3879,9 +3881,10 @@ static void check_chunk_pool (void)
 		put_byte (THINGTYPE_METEOR);
 		if (!volume) put_byte (3);
 		run_exact (type, "meteor debris");
-		expect (rand () == next && live_explosions () == (missing ? 0 : 3),
-			"missing meteor models still consume each piece's draws", volume);
-		if (missing) continue;
+		expect (rand () == next && live_explosions () == (mode ? 0 : 3) && host_status == cancel_model,
+			"missing debris continues but cancellation stops after one launch", volume);
+		cancel_model = 0;
+		if (mode) continue;
 		hwcl_explosion_t *last = &hwcl_explosions[2];
 		expect (last->avel[0] == 4 * (volume ? rolls[9] % 1200 : rolls[9] % 850 - 425) &&
 			last->exflags == (volume ? 0 : HWEX_ROTATE) && last->startTime == cl.time &&
