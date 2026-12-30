@@ -336,7 +336,7 @@ static void HWCL_PredictFrame (void);
 static void HWCL_PredictTrace (void);
 /* cl_hw_tent_fx.inc, included further down */
 static void HWCL_ClearTempEntities (void);
-static void HWCL_PrecacheTEntSounds (void);
+static int HWCL_PrecacheTEntSounds (void);
 
 static void HWCL_ResetPresentation (void)
 {
@@ -439,7 +439,7 @@ static void HWCL_LoadSounds (void)
 		Host_Propagate (CL_TryLoadSound (hwcl_sound_names[i], i, hwcl_sound_count - 1));
 	}
 	Host_Propagate (CL_TryEndSounds ());
-	HWCL_PrecacheTEntSounds ();
+	Host_Propagate (HWCL_PrecacheTEntSounds ());
 }
 
 static void HWCL_FinishSignon (void)

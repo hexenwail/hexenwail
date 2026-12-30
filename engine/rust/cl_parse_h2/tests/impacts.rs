@@ -43,9 +43,14 @@ mod quakefs {
         (CStr::from_ptr(name) == c"sound/weapons/r_exp3.wav") as i32
     }
 }
+static mut CANCEL_RIC: bool = false;
+thread_local! { static LOADS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) }; }
 #[no_mangle]
 unsafe extern "C" fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32 {
-    *out = [EXP, QEXP, RIC].into_iter().find(|&s| s == CStr::from_ptr(name))
+    let sample = CStr::from_ptr(name);
+    LOADS.with_borrow_mut(|calls| calls.push(sample.to_bytes().to_vec()));
+    if CANCEL_RIC && sample == RIC { return 1; }
+    *out = [EXP, QEXP, RIC].into_iter().find(|&s| s == sample)
         .map_or(ptr::null_mut(), |s| s.as_ptr().cast_mut().cast());
     0
 }
@@ -142,7 +147,14 @@ unsafe fn check(id: u8, expected: &[Event]) {
 #[test]
 fn h2_impacts() {
     unsafe {
+        CANCEL_RIC = true;
+        assert_eq!(cl_tent::CL_TryPrecacheTEntSounds(), 1);
+        let order = [QEXP, c"weapons/tink1.wav", c"weapons/ric1.wav", RIC, c"weapons/ric3.wav", EXP]
+            .map(CStr::to_bytes);
+        assert_eq!(LOADS.take(), &order[..4]);
+        CANCEL_RIC = false;
         assert_eq!(cl_tent::CL_TryPrecacheTEntSounds(), 0);
+        assert_eq!(LOADS.take(), order);
         for (id, script, color, count) in [
             (0, c"te_spike", 0, 10), (1, c"te_superspike", 0, 20),
             (2, c"te_gunshot", 0, 20), (7, c"te_wizspike", 20, 30),
