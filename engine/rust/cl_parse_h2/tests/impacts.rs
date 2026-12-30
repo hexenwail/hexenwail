@@ -13,6 +13,24 @@ use std::ptr;
 #[allow(unused_imports)]
 #[path = "../../src/cl_tent.rs"] mod cl_tent;
 
+#[test]
+fn chunk_trails_use_renderer_ids_and_stop_on_contact() {
+    use cl_tent::ChunkTrails::{Hexen2, HexenWorld};
+
+    // Use the material bytes, not model indices: green flesh shares acid's trail.
+    for (material, h2, hw) in [(4, 17, 2), (18, 8, 8), (21, 16, 18), (22, 1, 1), (23, 16, 18)] {
+        assert_eq!(Hexen2.trail(material, true), Some(h2));
+        assert_eq!(HexenWorld.trail(material, true), Some(hw));
+        let resting = (material == 22).then_some(1);
+        assert_eq!(Hexen2.trail(material, false), resting);
+        assert_eq!(HexenWorld.trail(material, false), resting);
+    }
+    for material in [2, 24, 25, 255] {
+        assert_eq!(Hexen2.trail(material, true), None);
+        assert_eq!(HexenWorld.trail(material, true), None);
+    }
+}
+
 // Only the checked ABI: callbacks return to the caller even on cancellation.
 mod vm_callback {
     pub type VmResult<T> = Result<T, ()>;

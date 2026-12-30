@@ -22,6 +22,38 @@ const TAR: i32 = 4;
 const WIZ: i32 = 7;
 const KNIGHT: i32 = 8;
 
+const FLESH: i32 = 4;
+const ICE: i32 = 18;
+const ACID: i32 = 21;
+const METEOR: i32 = 22;
+const GREEN_FLESH: i32 = 23;
+
+pub(crate) enum ChunkTrails {
+    Hexen2,
+    HexenWorld,
+}
+
+impl ChunkTrails {
+    // Both clients draw with H2 renderer IDs. Only meteor smoke survives
+    // contact; HW additionally jitters the start of that trail in C.
+    pub(crate) fn trail(self, material: i32, moving: bool) -> Option<i32> {
+        match material {
+            METEOR => Some(1), // smoke
+            _ if !moving => None,
+            ICE => Some(8),
+            FLESH => Some(match self {
+                Self::Hexen2 => 17,    // bloodshot
+                Self::HexenWorld => 2, // blood
+            }),
+            ACID | GREEN_FLESH => Some(match self {
+                Self::Hexen2 => 16,     // acid ball
+                Self::HexenWorld => 18, // grenade smoke
+            }),
+            _ => None,
+        }
+    }
+}
+
 // Numeric prefix of hwcl_explosion_t. The model, callbacks and renderer
 // state stay in C and are not borrowed during the motion step.
 #[cfg(feature = "cl_hw_serverdata")]
@@ -50,11 +82,6 @@ struct ExplosionMotion {
 extern "C" fn step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
 ) -> i32 {
-    const FLESH: i32 = 4;
-    const ICE: i32 = 18;
-    const ACID: i32 = 21;
-    const METEOR: i32 = 22;
-    const GREEN_FLESH: i32 = 23;
     if moving == 0 {
         ex.velocity = [0.0; 3];
         ex.angular_velocity = [0.0; 3];
@@ -75,14 +102,7 @@ extern "C" fn step_chunk(
         // Preserve the intermediate float rounding of the two C assignments.
         ex.velocity[2] = (ex.velocity[2] as f64 + fall * 0.5) as f32;
     }
-    match material {
-        METEOR => 1, // Smoke even at rest; the host jitters its origin.
-        _ if moving == 0 => -1,
-        FLESH => 2,
-        ICE => 8,
-        ACID | GREEN_FLESH => 18,
-        _ => -1,
-    }
+    ChunkTrails::HexenWorld.trail(material, moving != 0).unwrap_or(-1)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
