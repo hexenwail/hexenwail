@@ -4,6 +4,41 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // Chunk materials from cl_effect.c and the integrated HW temp-entity reader.
 
+// Wire material bytes, not the model offsets below.
+pub(crate) mod material {
+    pub(crate) const FLESH: i32 = 4;
+    pub(crate) const ICE: i32 = 18;
+    pub(crate) const ACID: i32 = 21;
+    pub(crate) const METEOR: i32 = 22;
+    pub(crate) const GREEN_FLESH: i32 = 23;
+}
+
+pub(crate) enum ChunkTrails {
+    Hexen2,
+    HexenWorld,
+}
+
+impl ChunkTrails {
+    // Both clients draw with H2 renderer IDs. Only meteor smoke survives
+    // contact; only HW raises and jitters the resting trail's start.
+    pub(crate) fn trail(self, material: i32, moving: bool) -> Option<i32> {
+        match material {
+            material::METEOR => Some(1), // smoke
+            _ if !moving => None,
+            material::ICE => Some(8),
+            material::FLESH => Some(match self {
+                Self::Hexen2 => 17,    // bloodshot
+                Self::HexenWorld => 2, // blood
+            }),
+            material::ACID | material::GREEN_FLESH => Some(match self {
+                Self::Hexen2 => 16,     // acid ball
+                Self::HexenWorld => 18, // grenade smoke
+            }),
+            _ => None,
+        }
+    }
+}
+
 // Relative to HWM_SPLNTER1 in the HW model cache. H2 loads by name instead.
 const WOOD: i32 = 0;
 const GLASS: i32 = 4;
@@ -62,7 +97,7 @@ pub(crate) fn select(material: i32, hundredth: i32) -> Debris {
     let model = match material {
         2 => WOOD + quarter,
         3 => METAL + quarter,
-        4 => FLESH + third,
+        material::FLESH => FLESH + third,
         6 | 24 => CLAY + quarter,
         7 => LEAVES + third,
         8 => HAY + third,
@@ -81,16 +116,16 @@ pub(crate) fn select(material: i32, hundredth: i32) -> Debris {
             (if (roll * 8.0) as i32 % 2 == 0 { a } else { b }) + quarter
         }
         16 | 17 | 19 | 20 => GLASS + (roll * 5.0) as i32,
-        18 => ICE,
-        21 => ACID,
-        22 => METEOR,
-        23 => GREEN_FLESH + third,
+        material::ICE => ICE,
+        material::ACID => ACID,
+        material::METEOR => METEOR,
+        material::GREEN_FLESH => GREEN_FLESH + third,
         _ => STONE + quarter,
     };
     let (skin, flags) = match material {
         9 | 24 => (1, 0),
         16 => (3, TRANSLUCENT),
-        18 => (0, TRANSLUCENT | ABS_LIGHT),
+        material::ICE => (0, TRANSLUCENT | ABS_LIGHT),
         19 => (1, TRANSLUCENT),
         20 => (2, 0),
         _ => (0, 0),

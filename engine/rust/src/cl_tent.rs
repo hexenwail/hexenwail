@@ -109,37 +109,8 @@ extern "C" fn tent_route(wire: i32) -> i32 {
     }
 }
 
-const FLESH: i32 = 4;
-const ICE: i32 = 18;
-const ACID: i32 = 21;
-const METEOR: i32 = 22;
-const GREEN_FLESH: i32 = 23;
-
-pub(crate) enum ChunkTrails {
-    Hexen2,
-    HexenWorld,
-}
-
-impl ChunkTrails {
-    // Both clients draw with H2 renderer IDs. Only meteor smoke survives
-    // contact; only HW raises and jitters the resting trail's start.
-    pub(crate) fn trail(self, material: i32, moving: bool) -> Option<i32> {
-        match material {
-            METEOR => Some(1), // smoke
-            _ if !moving => None,
-            ICE => Some(8),
-            FLESH => Some(match self {
-                Self::Hexen2 => 17,    // bloodshot
-                Self::HexenWorld => 2, // blood
-            }),
-            ACID | GREEN_FLESH => Some(match self {
-                Self::Hexen2 => 16,     // acid ball
-                Self::HexenWorld => 18, // grenade smoke
-            }),
-            _ => None,
-        }
-    }
-}
+#[cfg(feature = "cl_hw_serverdata")]
+use crate::cl_debris::{material::{ACID, FLESH, ICE, METEOR}, ChunkTrails};
 
 #[cfg(feature = "cl_hw_serverdata")]
 struct Flight {
