@@ -3078,13 +3078,14 @@ static void test_effects (void)
  * velocity, and no other temp entity hands over anything. */
 static void test_muzzle_hooks (void)
 {
-	static const struct { int type, health, parts; } flyers[] =
+	static const struct { int type, health, parts, model; } flyers[] =
 	{
-		{HWTE_BLOODRAIN, 90, 1}, {HWTE_BLOODRAIN, 91, 3}, {HWTE_BLOODRAIN, 255, 3},
-		{HWTE_AXE, 0, 2}, {HWTE_PURIFY2_MISSILE, 0, 1},
-		{HWTE_SWORD_SHOT, 0, 1}, {HWTE_ICESHOT, 0, 2}, {HWTE_METEOR, 0, 1},
-		{HWTE_LIGHTNINGBALL, 0, 1}, {HWTE_MEGAMETEOR, 0, 1},
-		{HWTE_ACID_BALL_FLY, 0, 1}, {HWTE_ACID_BLOB_FLY, 0, 1},
+		{HWTE_BLOODRAIN, 90, 1, HWM_SUCWP1P}, {HWTE_BLOODRAIN, 91, 3, HWM_SUCWP1P},
+		{HWTE_BLOODRAIN, 255, 3, HWM_SUCWP1P}, {HWTE_AXE, 0, 2, HWM_AXBLADE},
+		{HWTE_PURIFY2_MISSILE, 0, 1, HWM_DRGNBALL}, {HWTE_SWORD_SHOT, 0, 1, HWM_VORPSHOT},
+		{HWTE_ICESHOT, 0, 2, HWM_ICESHOT1}, {HWTE_METEOR, 0, 1, HWM_TEMPMETR},
+		{HWTE_LIGHTNINGBALL, 0, 1, HWM_LBALL}, {HWTE_MEGAMETEOR, 0, 1, HWM_TEMPMETR},
+		{HWTE_ACID_BALL_FLY, 0, 1, HWM_SUCWP2P}, {HWTE_ACID_BLOB_FLY, 0, 1, HWM_SUCWP2P},
 	};
 	size_t i, k;
 	int n;
@@ -3218,6 +3219,10 @@ static void test_muzzle_hooks (void)
 		{
 			int slot = muzzle_calls[k].slot;
 			hwcl_explosion_t *ex = &hwcl_explosions[slot];
+			int model = flyers[i].model;
+			if (k && type == HWTE_AXE) model = HWM_AXTAIL;
+			if (k && type == HWTE_ICESHOT) model = HWM_ICESHOT2;
+			expect (ex->model == HWCL_TEntModel (model), "projectile model at muzzle", type);
 
 			if (type == HWTE_METEOR || type == HWTE_MEGAMETEOR)
 			{

@@ -129,6 +129,13 @@ extern "C" fn burst_bolts(
     }
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct ShotPlan {
+    flight: Flight,
+    models: [i32; 2], // primary and optional outer layer (-1 if absent)
+}
+
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
 #[cfg(feature = "cl_hw_serverdata")]
@@ -136,19 +143,23 @@ extern "C" fn burst_bolts(
 extern "C" fn flight(
     kind: i32, yaw: i32, pitch: i32, length: i32, wire_speed: i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
-) -> Flight {
+) -> ShotPlan {
     // Only lightning carries a signed speed. Zero is a stationary bolt,
     // not a request for the default speed.
-    let (speed, seconds) = match kind {
-        70 => (1100, 0.3),      // axe
-        72 | 73 => (1200, 0.3), // sword, ice
-        75 => (wire_speed, 0.2),
-        76 => (1600, 0.3),      // mega meteor
-        79 => (850, 0.3),       // acid ball
-        _ => (1000, 0.3),       // Purify, meteor, acid blob
+    let (speed, seconds, models) = match kind {
+        70 => (1100, 0.3, [75, 76]), // axe blade and tail
+        71 => (1000, 0.3, [77, -1]), // Purify
+        72 => (1200, 0.3, [79, -1]), // sword
+        73 => (1200, 0.3, [80, 81]), // ice core and shell
+        74 => (1000, 0.3, [41, -1]), // meteor
+        75 => (wire_speed, 0.2, [82, -1]), // lightning
+        76 => (1600, 0.3, [41, -1]), // mega meteor
+        79 => (850, 0.3, [42, -1]),  // acid ball
+        80 => (1000, 0.3, [42, -1]), // acid blob
+        _ => unreachable!(),
     };
     let duration = (length as f64 * 0.01) as f32 as f64 * seconds;
-    launch(yaw, pitch, speed, duration, direction)
+    ShotPlan { flight: launch(yaw, pitch, speed, duration, direction), models }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

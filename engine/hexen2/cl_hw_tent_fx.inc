@@ -429,10 +429,15 @@ static void HWCL_TEntDirection (float angle, float pitch, float speed,
 }
 
 typedef struct { vec3_t angles, velocity; double duration; } hwcl_flight_t;
+typedef struct { hwcl_flight_t flight; int models[2]; } hwcl_shot_plan_t;
+_Static_assert (HWM_TEMPMETR == 41 && HWM_SUCWP2P == 42 && HWM_AXBLADE == 75 &&
+		HWM_AXTAIL == 76 && HWM_DRGNBALL == 77 && HWM_VORPSHOT == 79 &&
+		HWM_ICESHOT1 == 80 && HWM_ICESHOT2 == 81 && HWM_LBALL == 82,
+		"cl_tent.rs projectile models");
 _Static_assert (HWTE_AXE == 70 && HWTE_SWORD_SHOT == 72 && HWTE_ICESHOT == 73 &&
 		HWTE_LIGHTNINGBALL == 75 && HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79,
 		"cl_tent.rs projectile speeds");
-extern hwcl_flight_t HWCL_Flight (int type, int yaw, int pitch, int length, int wire_speed,
+extern hwcl_shot_plan_t HWCL_Flight (int type, int yaw, int pitch, int length, int wire_speed,
 		void (*direction)(float, float, float, vec3_t));
 typedef struct { hwcl_flight_t flight; vec3_t spread; int side_scale; } hwcl_rain_t;
 extern hwcl_rain_t HWCL_RainFlight (int yaw, int pitch, int length, int health,
@@ -1462,8 +1467,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
 	{
-		int yaw, pitch, length, wire_speed, health, model;
-		hwcl_flight_t flight;
+		int yaw, pitch, length, wire_speed, health;
 
 		HWCL_ReadCoords (pos);
 		yaw = MSG_ReadByte ();
@@ -1495,21 +1499,15 @@ static void HWCL_TEntEffect (int type)
 		}
 		if (type == HWTE_LIGHTNINGBALL)
 			HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, NULL);
-		flight = HWCL_Flight (type, yaw, pitch, length, wire_speed, HWCL_TEntDirection);
-
-		switch (type)
-		{
-		case HWTE_AXE:
-		case HWTE_ICESHOT:
+		hwcl_shot_plan_t shot = HWCL_Flight (type, yaw, pitch, length, wire_speed, HWCL_TEntDirection);
+		if (shot.models[1] >= 0)
 		{
 			const int ice = type == HWTE_ICESHOT;
-			const int models[2] = {ice ? HWM_ICESHOT1 : HWM_AXBLADE,
-					ice ? HWM_ICESHOT2 : HWM_AXTAIL};
 			hwcl_explosion_t *core = NULL;
 
 			for (int layer = 0; layer < 2; ++layer)
 			{
-				ex = HWCL_NewFlyer (models[layer], pos, &flight);
+				ex = HWCL_NewFlyer (shot.models[layer], pos, &shot.flight);
 				if (!ex)
 				{
 					/* Only the axe tail can fly without its core. */
@@ -1528,15 +1526,7 @@ static void HWCL_TEntEffect (int type)
 			return;
 		}
 
-		case HWTE_LIGHTNINGBALL: model = HWM_LBALL; break;
-		case HWTE_PURIFY2_MISSILE: model = HWM_DRGNBALL; break;
-		case HWTE_SWORD_SHOT: model = HWM_VORPSHOT; break;
-		case HWTE_METEOR:
-		case HWTE_MEGAMETEOR: model = HWM_TEMPMETR; break;
-		default: model = HWM_SUCWP2P; break; /* acid */
-		}
-
-		ex = HWCL_NewFlyer (model, pos, &flight);
+		ex = HWCL_NewFlyer (shot.models[0], pos, &shot.flight);
 		if (!ex)
 			return;
 		ex->trail = HWCL_InitShot (ex, type, cl.time, &ex->data);
