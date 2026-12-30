@@ -58,6 +58,8 @@
 //     sv.models[] past theirs.  The port aborts instead, as sv_main_spawn.rs
 //     does for Hexen II.  No retail map comes near it.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
@@ -318,162 +320,288 @@ extern "C" {
 }
 
 #[inline(always)]
-unsafe fn facts() -> &'static TargetFacts {
-    &*ptr::addr_of!(SvSpawnHw_TargetFacts)
+fn facts() -> &'static TargetFacts {
+    // SAFETY: the linked C target provides an immutable, layout-matched
+    // descriptor. Only the storage behind its raw pointers can change.
+    unsafe { &*ptr::addr_of!(SvSpawnHw_TargetFacts) }
 }
 
 #[inline(always)]
-unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.add(offset).cast::<T>()
+fn at<T>(base: *mut u8, offset: usize) -> *mut T {
+    base.wrapping_add(offset).cast::<T>()
 }
 
 macro_rules! spawn_error {
     ($($args:expr),+) => {{
+        // SAFETY: the call sites supply static formats and matching C arguments.
         #[cfg(not(feature = "vm_callbacks"))]
-        SV_Error($($args),+);
+        unsafe { SV_Error($($args),+); }
         #[cfg(feature = "vm_callbacks")]
         {
-            VM_RecordHostError($($args),+);
+            // SAFETY: the recording callback takes the same variadic arguments.
+            unsafe { VM_RecordHostError($($args),+); }
             return Err(crate::vm_callback::Cancelled);
         }
     }};
 }
 
 crate::vm_export!(SV_ModelIndex, SV_TryModelIndex, model_index(name: *const c_char) -> c_int);
+/// # Safety
+/// On the server thread, `name` must be null or a C string and the
+/// current map's precache must contain only live strings up to its sentinel.
 pub(crate) unsafe fn model_index(name: *const c_char) -> VmResult<c_int> {
-    if let Some(index) = model_index::lookup(name, facts().model_precache, facts().max_models) {
+    let f = facts();
+    // SAFETY: the target gives the actual slot count and the caller owns the list.
+    if let Some(index) = unsafe { model_index::lookup(name, f.model_precache, f.max_models) } {
         return Ok(index);
     }
     spawn_error!(c"%s: model %s not precached".as_ptr(), c"SV_ModelIndex".as_ptr(), name);
 }
 
 crate::vm_export!(SV_FlushSignon, SV_TryFlushSignon, flush_signon());
+/// # Safety
+/// Signon must be initialized, with a live current buffer and a one-based
+/// count within the target's backing arrays, owned by the server thread.
 unsafe fn flush_signon() -> VmResult<()> {
     let f = facts();
     let signon = f.signon.buf;
-    if (*signon).cursize < (*signon).maxsize - 100 {
+    // SAFETY: signon is the current initialized sizebuf.
+    let (used, capacity) = unsafe { ((*signon).cursize, (*signon).maxsize) };
+    if used < capacity - 100 {
         return Ok(());
     }
-    let num = *f.num_signon;
+    // SAFETY: the count is live and is not changed by the size check.
+    let num = unsafe { *f.num_signon };
     if num == f.max_signon - 1 {
         spawn_error!(c"sv.num_signon_buffers == MAX_SIGNON_BUFFERS-1".as_ptr());
     }
-    *f.signon_sizes.offset(num as isize - 1) = (*signon).cursize;
-    (*signon).data = f.signon_buffers.wrapping_offset(num as isize * f.signon_stride as isize);
-    *f.num_signon = num + 1;
-    (*signon).cursize = 0;
+    // SAFETY: the one-based count identifies the old slot; the check above
+    // leaves room for the next buffer. No callbacks during the switch.
+    unsafe {
+        *f.signon_sizes.offset(num as isize - 1) = used;
+        (*signon).data = f.signon_buffers.wrapping_offset(num as isize * f.signon_stride as isize);
+        *f.num_signon = num + 1;
+        (*signon).cursize = 0;
+    }
     Ok(())
 }
 
+/// # Safety
+/// The server thread owns initialized edicts, VM strings, model precache
+/// and signon buffers. Live edicts must match the target field offsets and
+/// remain allocated through lookup and serialization.
 unsafe fn create_baseline() -> VmResult<()> {
     let f = facts();
     let msg = f.signon.buf;
     let mut entnum: c_int = 0;
-    while entnum < *f.num_edicts {
+    // SAFETY: re-read the live count after every callback.
+    while entnum < unsafe { *f.num_edicts } {
+        // SAFETY: the loop bounds entnum; the checked provider signals failure by null.
         #[cfg(feature = "vm_callbacks")]
-        let e = SvSpawnHw_TryBaselineEdict(entnum);
+        let e = unsafe { SvSpawnHw_TryBaselineEdict(entnum) };
         #[cfg(feature = "vm_callbacks")]
         if e.is_null() {
             return Err(crate::vm_callback::Cancelled);
         }
+        // SAFETY: the live count bounds this legacy lookup.
         #[cfg(not(feature = "vm_callbacks"))]
-        let e = EDICT_NUM(entnum);
+        let e = unsafe { EDICT_NUM(entnum) };
         let number = entnum;
         entnum += 1;
-        if *at::<c_int>(e, f.e_free) != 0 {
+        // SAFETY: e is a valid edict; the target offsets select aligned fields.
+        if unsafe { *at::<c_int>(e, f.e_free) } != 0 {
             continue;
         }
         // create baselines for all player slots, and any other edict that
         // has a visible model
-        if number > f.max_clients && *at::<f32>(e, f.v_modelindex) == 0.0 {
+        // SAFETY: only non-free non-player entities need a VM model index.
+        if number > f.max_clients && unsafe { *at::<f32>(e, f.v_modelindex) } == 0.0 {
             continue;
         }
-        for (src, dst) in [(f.v_origin, f.es_origin), (f.v_angles, f.es_angles)] {
-            *at::<[f32; 3]>(e, dst) = *at::<[f32; 3]>(e, src);
+        // SAFETY: these VM and baseline fields belong to the same live edict.
+        // The target pairs each source vector with a distinct three-float field.
+        unsafe {
+            for (src, dst) in [(f.v_origin, f.es_origin), (f.v_angles, f.es_angles)] {
+                *at::<[f32; 3]>(e, dst) = *at::<[f32; 3]>(e, src);
+            }
+            let frame = *at::<f32>(e, f.v_frame);
+            *at::<c_int>(e, f.es_frame) = cvt_c(frame);
+            *at::<c_int>(e, f.es_skin) = cvt_c(*at(e, f.v_skin));
         }
-        let frame = *at::<f32>(e, f.v_frame);
-        *at::<c_int>(e, f.es_frame) = cvt_c(frame);
-        *at::<c_int>(e, f.es_skin) = cvt_c(*at(e, f.v_skin));
-        if number > 0 && number <= f.max_clients {
-            *at::<c_int>(e, f.es_colormap) = number;
-            *at::<c_int>(e, f.es_modelindex) = model_index(c"models/paladin.mdl".as_ptr())?;
+        let name = if number > 0 && number <= f.max_clients {
+            // SAFETY: es_colormap is the writable integer field in e's baseline.
+            unsafe { *at::<c_int>(e, f.es_colormap) = number; }
+            c"models/paladin.mdl".as_ptr()
         } else {
-            *at::<c_int>(e, f.es_colormap) = 0;
-            *at::<c_int>(e, f.es_modelindex) = model_index(PR_GetString(*at::<c_int>(e, f.v_model)))?;
+            // SAFETY: v_model is a VM string handle. Publish colormap before lookup.
+            unsafe {
+                *at::<c_int>(e, f.es_colormap) = 0;
+                PR_GetString(*at::<c_int>(e, f.v_model))
+            }
+        };
+        // SAFETY: the model name is static or owned by the active VM.
+        let index = unsafe { model_index(name) }?;
+        // SAFETY: e is stable through lookup; read appearance only after it returns.
+        unsafe {
+            *at::<c_int>(e, f.es_modelindex) = index;
+            *at::<c_int>(e, f.es_scale) = percent_byte(*at(e, f.v_scale)) as c_int;
+            *at::<c_int>(e, f.es_drawflags) = cvt_c(*at(e, f.v_drawflags));
+            *at::<c_int>(e, f.es_abslight) = light_byte(*at(e, f.v_abslight)) as c_int;
         }
-        *at::<c_int>(e, f.es_scale) = percent_byte(*at(e, f.v_scale)) as c_int;
-        *at::<c_int>(e, f.es_drawflags) = cvt_c(*at(e, f.v_drawflags));
-        *at::<c_int>(e, f.es_abslight) = light_byte(*at(e, f.v_abslight)) as c_int;
         // baseline.alpha stays 0: see the note in the C original.
 
-        flush_signon()?;
+        // SAFETY: signon is initialized. A failed flush stops before any bytes are sent.
+        unsafe { flush_signon()?; }
 
-        baseline::write(
-            msg, f.spawnbaseline, number, *at(e, f.es_modelindex),
-            [f.es_frame, f.es_colormap, f.es_skin, f.es_scale, f.es_drawflags, f.es_abslight]
-                .map(|offset| *at::<c_int>(e, offset)),
-            at(e, f.es_origin), at(e, f.es_angles), |a| MSG_WriteAngle(msg, a),
-        );
+        // SAFETY: the flush left room for a baseline. Re-read fields and pass
+        // raw vector pointers so no edict borrow spans a message callback.
+        unsafe {
+            baseline::write(
+                msg, f.spawnbaseline, number, *at(e, f.es_modelindex),
+                [f.es_frame, f.es_colormap, f.es_skin, f.es_scale, f.es_drawflags, f.es_abslight]
+                    .map(|offset| *at::<c_int>(e, offset)),
+                at(e, f.es_origin), at(e, f.es_angles), |a| MSG_WriteAngle(msg, a),
+            );
+        }
     }
     Ok(())
 }
 
+/// # Safety
+/// Call on the server thread with a live world edict and initialized VM
+/// and host strings. The returned string is borrowed from those tables.
 #[no_mangle]
 pub unsafe extern "C" fn SV_GetLevelname() -> *const c_char {
     let f = facts();
-    let world = *f.edicts;
-    levelname::resolve(
-        *world.add(f.v_message).cast::<f32>(),
-        || *f.string_count,
-        || *world.add(f.v_netname).cast::<c_int>(),
-    )
+    // SAFETY: the edict array begins with the world and v_message is a float.
+    let world = unsafe { *f.edicts };
+    // SAFETY: the target offsets refer to that world. String resolution
+    // consults the current tables and reads netname only on fallback.
+    unsafe {
+        levelname::resolve(
+            *at::<f32>(world, f.v_message),
+            || *f.string_count,
+            || *at::<c_int>(world, f.v_netname),
+        )
+    }
 }
 
 crate::vm_export!(SV_SaveSpawnparms, SV_TrySaveSpawnparms, save_spawnparms());
+/// # Safety
+/// The server thread owns the server and clients. When active, VM globals
+/// and edicts must be live. SetChangeParms may redirect host_client but it
+/// must leave the cursor and subsequent iterations within the client array.
 unsafe fn save_spawnparms() -> crate::vm_callback::VmResult<()> {
     let f = facts();
-    if *f.state == 0 {
+    // SAFETY: state is readable even before the first map.
+    if unsafe { *f.state } == 0 {
         return Ok(()); // no progs loaded yet
     }
-    *f.serverflags = cvt_c(**f.g_serverflags);
-    // host_client is the loop variable, as in the C: SetChangeParms may move it.
-    *f.host_client = f.clients;
+    // SAFETY: progs are loaded and the persistent server fields are writable.
+    unsafe {
+        *f.serverflags = cvt_c(**f.g_serverflags);
+        *f.host_client = f.clients;
+    }
     let mut i = 0;
     while i < f.max_clients {
-        let client = *f.host_client;
-        if *at::<c_int>(client, f.client_state) == f.spawned {
-            *at::<c_int>(client, f.client_state) = f.connected;
-            let edict = *at::<*mut u8>(client, f.client_edict);
-            **f.g_self = (edict as isize).wrapping_sub(*f.edicts as isize) as c_int;
-            crate::vm_callback::execute(**f.g_change_parms, c"SetChangeParms".as_ptr())?;
-            let client = *f.host_client;
-            let parms = at::<f32>(client, f.client_spawn_parms);
-            for j in 0..f.spawn_parms as usize {
-                *parms.add(j) = *(*f.g_parm).add(j);
+        // SAFETY: the cursor starts in the client array and the previous
+        // callback left it valid for this iteration.
+        let client = unsafe { *f.host_client };
+        // SAFETY: client_state is an initialized integer at the target offset.
+        if unsafe { *at::<c_int>(client, f.client_state) } == f.spawned {
+            // SAFETY: spawned clients have a live edict. The VM uses a byte
+            // offset from the edict base, not an entity number.
+            unsafe {
+                *at::<c_int>(client, f.client_state) = f.connected;
+                let edict = *at::<*mut u8>(client, f.client_edict);
+                **f.g_self = (edict as isize).wrapping_sub(*f.edicts as isize) as c_int;
+                crate::vm_callback::execute(**f.g_change_parms, c"SetChangeParms".as_ptr())?;
+            }
+            // SAFETY: SetChangeParms may move host_client. Both parameter
+            // arrays have the target's spawn_parms floats after it returns.
+            unsafe {
+                let client = *f.host_client;
+                let parms = at::<f32>(client, f.client_spawn_parms);
+                for j in 0..f.spawn_parms as usize {
+                    *parms.add(j) = *(*f.g_parm).add(j);
+                }
             }
         }
         i += 1;
-        *f.host_client = (*f.host_client).wrapping_add(f.client_size);
+        // SAFETY: advance the live cursor, leaving it one past the last slot.
+        unsafe { *f.host_client = (*f.host_client).wrapping_add(f.client_size); }
     }
     Ok(())
 }
 
-/// Bits 0..num of a visibility row, as the C's per-bit loops count them.
-#[inline(always)]
-unsafe fn row_bits(row: *const u8, num: usize) -> u32 {
-    let full = core::slice::from_raw_parts(row, num >> 3);
-    let mut n: u32 = full.iter().map(|b| b.count_ones()).sum();
-    if num & 7 != 0 {
-        n += (*row.add(num >> 3) & ((1u8 << (num & 7)) - 1)).count_ones();
+#[forbid(unsafe_code)]
+mod visibility {
+    // Count only bits 0..num, never the hunk padding.
+    fn row_bits(row: &[u8], num: usize) -> u32 {
+        let mut bytes = row.iter();
+        let mut n: u32 = bytes.by_ref().take(num >> 3).map(|b| b.count_ones()).sum();
+        if num & 7 != 0 {
+            if let Some(&last) = bytes.next() {
+                n += (last & ((1u8 << (num & 7)) - 1)).count_ones();
+            }
+        }
+        n
     }
-    n
+
+    pub(super) fn finish_row(row: &mut [u8], n: usize, i: usize, vcount: &mut u32) {
+        if n & 7 != 0 {
+            // mod_novis is all ones: no bits past leaf num.
+            if let Some(last) = row.last_mut() {
+                *last &= (1u8 << (n & 7)) - 1;
+            }
+        }
+        if i != 0 {
+            *vcount = vcount.wrapping_add(row_bits(row, n));
+        }
+    }
+
+    pub(super) fn expand(pvs: &[u8], phs: &mut [u8], rowbytes: usize, n: usize) -> u32 {
+        let mut count: u32 = 0;
+        let rows = pvs.chunks_exact(rowbytes);
+        for (i, (scan, dest)) in rows.clone().zip(phs.chunks_exact_mut(rowbytes)).enumerate() {
+            dest.copy_from_slice(scan);
+            if i == 0 {
+                continue; // solid leaf zero is already all-visible
+            }
+            for (j, &bitbyte) in scan.iter().enumerate() {
+                if bitbyte == 0 {
+                    continue;
+                }
+                for k in 0..8 {
+                    if bitbyte & (1 << k) == 0 {
+                        continue;
+                    }
+                    // Bit zero represents leaf one. Padding has no matching row.
+                    let idx = (j << 3) + k + 1;
+                    if let Some(src) = rows.clone().nth(idx) {
+                        for (d, s) in dest.iter_mut().zip(src) {
+                            *d |= *s;
+                        }
+                    }
+                }
+            }
+            count = count.wrapping_add(row_bits(dest, n));
+        }
+        count
+    }
 }
 
+/// # Safety
+/// The server thread owns the map hunk and a loaded brush model. For a
+/// valid count its leaf array includes solid leaf zero; Mod_LeafPVS must
+/// return the packed visibility bytes for each leaf through the next call.
 unsafe fn calc_phs() -> VmResult<()> {
     let f = facts();
-    CON_Printf(f.normal as c_uint, c"Building PHS...\n".as_ptr());
+    // SAFETY: static format without arguments; read the world after printing.
+    unsafe { CON_Printf(f.normal as c_uint, c"Building PHS...\n".as_ptr()); }
 
-    let num = *at::<c_int>(*f.world, f.model_numleafs);
+    // SAFETY: the loaded model has the target's integer leaf count.
+    let num = unsafe { *at::<c_int>(*f.world, f.model_numleafs) };
     if num < 1 || num > f.max_leafs {
         spawn_error!(c"%s: invalid visible leaf count %d".as_ptr(), c"SV_CalcPHS".as_ptr(), num);
     }
@@ -485,62 +613,49 @@ unsafe fn calc_phs() -> VmResult<()> {
     let rowbytes = rowwords * 4;
     let size = (rowbytes as c_int) * (num + 1);
 
-    let pvs = Hunk_AllocName(size, c"pvs".as_ptr()).cast::<u8>();
-    *f.pvs = pvs;
+    // SAFETY: the target's leaf limit bounds size. The hunk returns initialized
+    // storage for all padded rows, or fails without returning.
+    let pvs = unsafe { Hunk_AllocName(size, c"pvs".as_ptr()).cast::<u8>() };
+    // SAFETY: publish the table before invoking the first leaf callback.
+    unsafe { *f.pvs = pvs; }
     let used = (n + 7) >> 3;
     let mut vcount: u32 = 0;
     for i in 0..=n {
-        let world = *f.world;
-        let leaf = (*at::<*mut u8>(world, f.model_leafs)).wrapping_add(i * f.leaf_size);
-        let scan = pvs.add(i * rowbytes);
-        ptr::copy_nonoverlapping(Mod_LeafPVS(leaf, world), scan, used);
-        if n & 7 != 0 {
-            // mod_novis is all ones: no bits past leaf num
-            *scan.add(n >> 3) &= (1u8 << (n & 7)) - 1;
-        }
-        if i != 0 {
-            vcount = vcount.wrapping_add(row_bits(scan, n));
-        }
+        // SAFETY: the loaded leaf array spans 0..=n. Re-read the world
+        // before each callback and copy its transient result immediately.
+        let scan = unsafe {
+            let world = *f.world;
+            let leaf = (*at::<*mut u8>(world, f.model_leafs)).wrapping_add(i * f.leaf_size);
+            let scan = pvs.add(i * rowbytes);
+            ptr::copy_nonoverlapping(Mod_LeafPVS(leaf, world), scan, used);
+            core::slice::from_raw_parts_mut(scan, used)
+        };
+        visibility::finish_row(scan, n, i, &mut vcount);
     }
 
-    let phs = Hunk_AllocName(size, c"phs".as_ptr()).cast::<u8>();
-    *f.phs = phs;
-    let mut count: u32 = 0;
-    // Row zero is already all-visible.  Only expand real source rows.
-    ptr::copy_nonoverlapping(pvs, phs, rowbytes);
-    for i in 1..=n {
-        let scan = core::slice::from_raw_parts(pvs.add(i * rowbytes), rowbytes);
-        let dest = core::slice::from_raw_parts_mut(phs.add(i * rowbytes), rowbytes);
-        dest.copy_from_slice(scan);
-        for (j, &bitbyte) in scan.iter().enumerate() {
-            if bitbyte == 0 {
-                continue;
-            }
-            for k in 0..8 {
-                if bitbyte & (1 << k) == 0 {
-                    continue;
-                }
-                // or this pvs row into the phs; +1 because pvs is 1 based
-                let idx = (j << 3) + k + 1;
-                if idx > n {
-                    continue;
-                }
-                let src = core::slice::from_raw_parts(pvs.add(idx * rowbytes), rowbytes);
-                for (d, s) in dest.iter_mut().zip(src) {
-                    *d |= *s;
-                }
-            }
-        }
-        count = count.wrapping_add(row_bits(dest.as_ptr(), n));
-    }
+    // SAFETY: this allocation has the same bounded size and is disjoint
+    // from pvs. No callbacks occur while the hunk slices are borrowed.
+    let count = unsafe {
+        let phs = Hunk_AllocName(size, c"phs".as_ptr()).cast::<u8>();
+        *f.phs = phs;
+        visibility::expand(
+            core::slice::from_raw_parts(pvs, size as usize),
+            core::slice::from_raw_parts_mut(phs, size as usize),
+            rowbytes,
+            n,
+        )
+    };
 
-    CON_Printf(
-        f.normal as c_uint,
-        c"Average leafs visible / hearable / total: %u / %u / %i\n".as_ptr(),
-        vcount / num as u32,
-        count / num as u32,
-        num,
-    );
+    // SAFETY: the format takes two unsigned averages and a signed count.
+    unsafe {
+        CON_Printf(
+            f.normal as c_uint,
+            c"Average leafs visible / hearable / total: %u / %u / %i\n".as_ptr(),
+            vcount / num as u32,
+            count / num as u32,
+            num,
+        );
+    }
     Ok(())
 }
 
@@ -554,177 +669,248 @@ pub extern "C" fn SvSpawnHw_RustFactsSize() -> usize {
     core::mem::size_of::<TargetFacts>()
 }
 
+/// # Safety
+/// The descriptor must identify a writable sizebuf and `size` bytes of
+/// distinct backing storage owned by this server.
 unsafe fn init_buffer(b: &SpawnBuffer) {
-    SZ_Init(b.buf, b.data, b.size);
+    // SAFETY: the descriptor pairs the native buffer with its own array.
+    unsafe { SZ_Init(b.buf, b.data, b.size); }
 }
 
+/// # Safety
+/// The VM global must be bound to a writable float and the cvar readable.
 unsafe fn set_global(global: *const *mut c_float, value: *const c_float) {
-    **global = *value;
+    // SAFETY: caller checks optional bindings before copying the cvar.
+    unsafe { **global = *value; }
 }
 
 crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const c_char, startspot: *const c_char));
 /// Change the server to a new map, taking all connected clients along with
 /// it.  Only SV_Map_f calls it.
+///
+/// # Safety
+/// Run on the server thread with initialized persistent state, hunk mark,
+/// clients and engine callbacks. `server` and non-null `startspot` must be
+/// C strings that remain readable through the hunk reset and last copy.
+/// Successful loaders must establish the target's VM, model and edict layouts.
 pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
     let this = c"SV_SpawnServer".as_ptr();
-    CON_Printf(f.developer as c_uint, c"%s: %s\n".as_ptr(), this, server);
+    // SAFETY: both strings match the diagnostic format.
+    unsafe { CON_Printf(f.developer as c_uint, c"%s: %s\n".as_ptr(), this, server); }
 
-    save_spawnparms()?;
+    // SAFETY: save the active VM's client data before discarding the old map.
+    unsafe { save_spawnparms()?; }
 
-    // any partially connected client will be restarted
-    *f.spawncount = (*f.spawncount).wrapping_add(1);
-
-    *f.state = f.dead;
-
-    Mod_ClearAll();
-    Hunk_FreeToLowMark(*f.hunklevel);
-
-    // wipe the entire per-level structure
-    memset(f.sv.cast(), 0, f.sv_size);
-
-    init_buffer(&f.datagram);
-    (*f.datagram.buf).allowoverflow = 1;
-    init_buffer(&f.reliable);
-    init_buffer(&f.multicast);
-    init_buffer(&f.master);
-    init_buffer(&f.signon);
-    *f.num_signon = 1;
-
-    q_strlcpy(f.name, server, f.name_size);
-    if !startspot.is_null() {
-        q_strlcpy(f.startspot, startspot, f.startspot_size);
+    // SAFETY: the persistent spawn count and state are server-owned.
+    unsafe {
+        *f.spawncount = (*f.spawncount).wrapping_add(1);
+        *f.state = f.dead;
     }
 
-    // load progs to get entity field count, which determines how big each
-    // edict is
-    PR_LoadProgs();
-    SV_ResolveAlphaField(); // must follow PR_LoadProgs: reads the field table
+    // SAFETY: the old map is dead. No references to models or hunk storage
+    // survive the reset. The target supplies the full per-level structure size.
+    unsafe {
+        Mod_ClearAll();
+        Hunk_FreeToLowMark(*f.hunklevel);
+        memset(f.sv.cast(), 0, f.sv_size);
+    }
+
+    // SAFETY: each descriptor pairs a cleared sizebuf with its own backing
+    // array. The first signon buffer is active, as counted from one.
+    unsafe {
+        init_buffer(&f.datagram);
+        (*f.datagram.buf).allowoverflow = 1;
+        init_buffer(&f.reliable);
+        init_buffer(&f.multicast);
+        init_buffer(&f.master);
+        init_buffer(&f.signon);
+        *f.num_signon = 1;
+    }
+
+    // SAFETY: the name is still live and the target supplies the array bound.
+    unsafe { q_strlcpy(f.name, server, f.name_size); }
+    if !startspot.is_null() {
+        // SAFETY: non-null startspot is a C string with a separate destination.
+        unsafe { q_strlcpy(f.startspot, startspot, f.startspot_size); }
+    }
+
+    // SAFETY: the reset server can load progs. Resolve alpha only after
+    // the loader has populated the field table and determined edict size.
+    unsafe {
+        PR_LoadProgs();
+        SV_ResolveAlphaField();
+    }
     // HexenWorld's own string table, never data1's or portals' (#214).
-    if Host_LoadHWStrings() == 0 {
+    // SAFETY: the host string loader runs with initialized filesystem state.
+    if unsafe { Host_LoadHWStrings() } == 0 {
         spawn_error!(c"%s: no HexenWorld string table".as_ptr(), this);
     }
 
-    // allocate edicts
-    *f.edicts = Hunk_AllocName(f.max_edicts.wrapping_mul(*f.edict_size), c"edicts".as_ptr()).cast();
+    // SAFETY: the loaded VM supplies edict size, and the hunk returns
+    // initialized storage for the target's edict array.
+    unsafe {
+        *f.edicts = Hunk_AllocName(f.max_edicts.wrapping_mul(*f.edict_size), c"edicts".as_ptr()).cast();
+    }
 
-    edicts::reserve_clients(
-        f.num_edicts,
-        *f.temp_edicts,
-        || f.max_clients,
-        |i, ent| {
-            let cl = f.clients.add(i as usize * f.client_size);
-            *at::<*mut u8>(cl, f.client_edict) = ent;
-            *at::<c_int>(cl, f.client_old_frags) = 0;
-        },
-    );
+    // SAFETY: the reserved client slots are within that array. Client offsets
+    // and stride come from the same target as the fixed slot count.
+    unsafe {
+        edicts::reserve_clients(
+            f.num_edicts,
+            *f.temp_edicts,
+            || f.max_clients,
+            |i, ent| {
+                let cl = f.clients.add(i as usize * f.client_size);
+                *at::<*mut u8>(cl, f.client_edict) = ent;
+                *at::<c_int>(cl, f.client_old_frags) = 0;
+            },
+        );
+    }
 
-    *f.time = 1.0;
-
-    q_strlcpy(f.name, server, f.name_size);
-    q_snprintf(f.modelname, f.modelname_size, c"maps/%s.bsp".as_ptr(), server);
+    // SAFETY: the map fields are writable; server is still a C string
+    // and both destinations use their target capacities.
+    unsafe {
+        *f.time = 1.0;
+        q_strlcpy(f.name, server, f.name_size);
+        q_snprintf(f.modelname, f.modelname_size, c"maps/%s.bsp".as_ptr(), server);
+    }
+    // SAFETY: q_snprintf terminated the map path; null reports cancellation.
     #[cfg(feature = "vm_callbacks")]
-    let world = SvSpawnHw_TryWorld(f.modelname);
+    let world = unsafe { SvSpawnHw_TryWorld(f.modelname) };
     #[cfg(feature = "vm_callbacks")]
     if world.is_null() {
         return Err(crate::vm_callback::Cancelled);
     }
+    // SAFETY: the legacy loader takes the same path and fails fatally.
     #[cfg(not(feature = "vm_callbacks"))]
-    let world = Mod_ForName(f.modelname, 1);
-    *f.world = world;
-    calc_phs()?;
-
-    // clear physics interaction links
-    SV_ClearWorld();
-
-    precache::seed(f.sound_precache, f.model_precache, f.dummy, f.modelname);
-    *f.models.add(1) = *f.world;
-    precache::load_inline(
-        f.model_precache, f.models, f.max_models as usize,
-        |i| f.localmodels.add(i * f.localmodel_size),
-        || *at::<c_int>(*f.world, f.model_submodels),
-    );
-
-    // spawn the rest of the entities on the map; precache and static
-    // commands can be issued during map initialization
-    *f.state = f.loading;
-
-    let ent = EDICT_NUM(0);
-    edicts::init_world(
-        at(ent, f.e_free),
-        at(ent, f.v_model),
-        at(ent, f.v_modelindex),
-        at(ent, f.v_solid),
-        at(ent, f.v_movetype),
-        (*f.world).add(f.model_name).cast(),
-    );
-
-    if *f.coop_integer != 0 {
-        Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr());
+    let world = unsafe { Mod_ForName(f.modelname, 1) };
+    // SAFETY: both successful paths return a loaded world with a leaf array.
+    unsafe {
+        *f.world = world;
+        calc_phs()?;
     }
 
-    set_global(f.g_coop, f.coop);
-    set_global(f.g_deathmatch, f.deathmatch);
-    set_global(f.g_randomclass, f.randomclass);
-    set_global(f.g_damage_scale, f.damage_scale);
-    set_global(f.g_shy_respawn, f.shy_respawn);
-    if !(*f.g_spartan_print).is_null() {
-        // need v0.12 or newer
-        set_global(f.g_spartan_print, f.spartan_print);
-    }
-    set_global(f.g_melee_scale, f.melee_scale);
-    set_global(f.g_mana_scale, f.mana_scale);
-    set_global(f.g_tome_mode, f.tome_mode);
-    set_global(f.g_tome_respawn, f.tome_respawn);
-    set_global(f.g_w2_respawn, f.w2_respawn);
-    set_global(f.g_alt_respawn, f.alt_respawn);
-    set_global(f.g_fixed_level, f.fixed_level);
-    set_global(f.g_auto_items, f.auto_items);
-    set_global(f.g_dm_mode, f.dm_mode);
-    set_global(f.g_easy_fourth, f.easy_fourth);
-    set_global(f.g_pattern_runner, f.pattern_runner);
-    if !(*f.g_max_players).is_null() {
-        // need v0.12 or newer
-        set_global(f.g_max_players, f.maxclients);
+    // SAFETY: the new world and visibility tables are published.
+    unsafe { SV_ClearWorld(); }
+
+    // SAFETY: both precaches have a dummy slot and the model arrays have
+    // max_models slots. Inline names have stable target-sized storage; the
+    // count closure consults the current world after each model load.
+    unsafe {
+        precache::seed(f.sound_precache, f.model_precache, f.dummy, f.modelname);
+        *f.models.add(1) = *f.world;
+        precache::load_inline(
+            f.model_precache, f.models, f.max_models as usize,
+            |i| f.localmodels.add(i * f.localmodel_size),
+            || *at::<c_int>(*f.world, f.model_submodels),
+        );
     }
 
-    **f.g_startspot = PR_SetEngineString(f.startspot);
+    // SAFETY: slot zero is reserved; allow precaching before looking it up.
+    let ent = unsafe {
+        *f.state = f.loading;
+        EDICT_NUM(0)
+    };
+    // SAFETY: the target offsets address writable fields of the world edict.
+    // Use the model's own persistent name, not the server's path buffer.
+    unsafe {
+        edicts::init_world(
+            at(ent, f.e_free),
+            at(ent, f.v_model),
+            at(ent, f.v_modelindex),
+            at(ent, f.v_solid),
+            at(ent, f.v_movetype),
+            (*f.world).add(f.model_name).cast(),
+        );
+    }
 
-    *f.current_skill = (*f.skill_integer).clamp(0, 3);
-    Cvar_SetValue(c"skill".as_ptr(), *f.current_skill as c_float);
+    // SAFETY: coop is registered and both setter arguments are static strings.
+    if unsafe { *f.coop_integer } != 0 {
+        // SAFETY: cvars are live; re-read their values after the callback.
+        unsafe { Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr()); }
+    }
 
-    **f.g_mapname = PR_SetEngineString(f.name);
-    // serverflags are for cross level information (sigils)
-    **f.g_serverflags = *f.serverflags as c_float;
+    // SAFETY: PR_LoadProgs bound the required floats. Only v0.12 and later
+    // bind spartanPrint and maxPlayers; test those slots before writing.
+    unsafe {
+        set_global(f.g_coop, f.coop);
+        set_global(f.g_deathmatch, f.deathmatch);
+        set_global(f.g_randomclass, f.randomclass);
+        set_global(f.g_damage_scale, f.damage_scale);
+        set_global(f.g_shy_respawn, f.shy_respawn);
+        if !(*f.g_spartan_print).is_null() {
+            set_global(f.g_spartan_print, f.spartan_print);
+        }
+        set_global(f.g_melee_scale, f.melee_scale);
+        set_global(f.g_mana_scale, f.mana_scale);
+        set_global(f.g_tome_mode, f.tome_mode);
+        set_global(f.g_tome_respawn, f.tome_respawn);
+        set_global(f.g_w2_respawn, f.w2_respawn);
+        set_global(f.g_alt_respawn, f.alt_respawn);
+        set_global(f.g_fixed_level, f.fixed_level);
+        set_global(f.g_auto_items, f.auto_items);
+        set_global(f.g_dm_mode, f.dm_mode);
+        set_global(f.g_easy_fourth, f.easy_fourth);
+        set_global(f.g_pattern_runner, f.pattern_runner);
+        if !(*f.g_max_players).is_null() {
+            set_global(f.g_max_players, f.maxclients);
+        }
+    }
 
-    // run the frame start qc function to let progs check cvars
-    prog_start_frame()?;
+    // SAFETY: startspot is terminated (empty after reset if absent), and
+    // the skill cvar and its latch are live throughout the setter.
+    unsafe {
+        **f.g_startspot = PR_SetEngineString(f.startspot);
+        *f.current_skill = (*f.skill_integer).clamp(0, 3);
+        Cvar_SetValue(c"skill".as_ptr(), *f.current_skill as c_float);
+    }
 
-    // load and spawn all other entities
-    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *at::<*const c_char>(*f.world, f.model_entities))?;
+    // SAFETY: the server name survives the map and these globals are bound.
+    unsafe {
+        **f.g_mapname = PR_SetEngineString(f.name);
+        **f.g_serverflags = *f.serverflags as c_float;
+    }
 
-    // look up some model indexes for specialized message compression
-    SV_FindModelNumbers();
+    // SAFETY: QC globals are ready. Do not hold any VM or map borrow
+    // through StartFrame, or proceed if it fails.
+    unsafe { prog_start_frame()?; }
 
-    edicts::activate_and_settle(
-        f.state,
-        f.active,
-        f.frametime,
-        f.frame_time,
-        Some(f.realtime),
-        || physics_frame_hw(),
-    )?;
+    // SAFETY: the current brush model owns its entity text through parsing.
+    unsafe {
+        crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *at::<*const c_char>(*f.world, f.model_entities))?;
+    }
 
-    // save movement vars
-    SV_SetMoveVars();
+    // SAFETY: entity loading finished populating the model precache.
+    unsafe { SV_FindModelNumbers(); }
 
-    // create a baseline for more efficient communications
-    create_baseline()?;
-    *f.signon_sizes.offset(*f.num_signon as isize - 1) = (*f.signon.buf).cursize;
+    // SAFETY: the engine owns these clocks through both physics callbacks.
+    unsafe {
+        edicts::activate_and_settle(
+            f.state,
+            f.active,
+            f.frametime,
+            f.frame_time,
+            Some(f.realtime),
+            || physics_frame_hw(),
+        )?;
+    }
 
-    Info_SetValueForKey(f.info, c"map".as_ptr(), f.name, f.info_size);
-    CON_Printf(f.developer as c_uint, c"Server spawned.\n".as_ptr());
+    // SAFETY: settled edicts, movement cvars and signon storage are live.
+    unsafe {
+        SV_SetMoveVars();
+        create_baseline()?;
+    }
+    // SAFETY: the successful flush path left a valid one-based buffer count.
+    unsafe { *f.signon_sizes.offset(*f.num_signon as isize - 1) = (*f.signon.buf).cursize; }
 
-    *f.changelevel_issued = 0; // now safe to issue another
+    // SAFETY: the server info array has the given capacity; map name and
+    // diagnostic are terminated. Reset the flag only after both calls return.
+    unsafe {
+        Info_SetValueForKey(f.info, c"map".as_ptr(), f.name, f.info_size);
+        CON_Printf(f.developer as c_uint, c"Server spawned.\n".as_ptr());
+        *f.changelevel_issued = 0;
+    }
+
     Ok(())
 }
