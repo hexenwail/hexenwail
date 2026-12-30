@@ -24,6 +24,29 @@ include!("../../src/cl_entities.rs");
 use std::mem::{offset_of, size_of, zeroed};
 
 #[test]
+fn chunk_scale_rounding_and_model_draw_order() {
+    use cl_debris::ChunkScale;
+    for count in 0..=255 {
+        for jitter in 0..40 {
+            let h2 = ChunkScale::Directed((30.0 + 2.5 * count as f32) as f64);
+            let hw = ChunkScale::hw_directed(count);
+            let expected = 30 + 5 * count / 2 + jitter;
+            // Above the next power of two, jitter rounds away the HW deficit.
+            let short = matches!(count, 164 | 174) || (count == 82 && expected <= 256)
+                || (count == 184 && expected <= 512);
+            for (sizing, size) in [(h2, expected), (hw, expected - i32::from(short))] {
+                let mut rolls = [40 + jitter, 199].into_iter();
+                let (scale, debris) = sizing.roll(2, || rolls.next().unwrap());
+                assert_eq!((scale, debris.model), (size, 3), "count {count}, jitter {jitter}");
+            }
+        }
+    }
+    let mut rolls = [99].into_iter();
+    let (scale, debris) = ChunkScale::Volume(45).roll(2, || rolls.next().unwrap());
+    assert_eq!((scale, debris.model), (45, 3));
+}
+
+#[test]
 fn debris_rotation_draws() {
     let mut rolls = [359, 360, 721, 0, 425, 849, 850, 849, 424].into_iter();
     let mut draw = || rolls.next().unwrap();

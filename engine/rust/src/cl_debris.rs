@@ -98,9 +98,33 @@ pub(crate) fn select(material: i32, hundredth: i32) -> Debris {
     Debris { model, skin, flags }
 }
 
-pub(crate) fn select_hw(material: i32, hundredth: i32) -> Debris {
+pub(crate) fn hw_material(material: i32) -> i32 {
     // HW dirt is brown stone; H2 bone is not a recognized HW material.
-    select(match material { 25 => 9, 24 => 1, other => other }, hundredth)
+    match material { 25 => 9, 24 => 1, other => other }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ChunkScale {
+    Directed(f64),
+    Volume(i32),
+}
+
+impl ChunkScale {
+    pub(crate) fn hw_directed(count: i32) -> Self {
+        // Do not fold to H2's 2.5 * count. At 82 pieces, for example,
+        // the double result is just below 235 before jitter and truncation.
+        Self::Directed(30.0 + 100.0 * (count as f64 / 40.0))
+    }
+
+    // Both games roll size immediately before model selection. Volume
+    // debris has a fixed box-dependent size and skips the first draw.
+    pub(crate) fn roll(self, material: i32, mut random: impl FnMut() -> i32) -> (i32, Debris) {
+        let scale = match self {
+            Self::Directed(base) => (base + (random() % 40) as f64) as i32,
+            Self::Volume(scale) => scale,
+        };
+        (scale, select(material, random() % 100))
+    }
 }
 
 // Contiguous in the HW model cache; H2 resolves the same entries by name.
