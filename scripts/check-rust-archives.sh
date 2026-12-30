@@ -214,7 +214,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
-                       HWCL_GrenadeChannel HWCL_GrenadeBurst HWCL_TryGrenadePieces \
+                       HWCL_TryGrenadeSound HWCL_TryGrenadePieces \
                        HWCL_TryMeteorWave HWCL_MeteorImpact \
                        HWCL_TryReadRavenSmoke \
                        HWCL_TEntHexen2Type \

@@ -727,25 +727,16 @@ extern "C" fn try_step_chunk(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_GrenadeChannel"]
-extern "C" fn grenade_channel(next: &mut i32, channels: i32, roll: i32) -> i32 {
-    if roll & 7 != 0 { return -1; }
+#[export_name = "HWCL_TryGrenadeSound"]
+extern "C" fn try_grenade_sound(
+    next: &mut i32, channels: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
+    play: extern "C" fn(i32, i32, &mut Vec3) -> i32,
+) -> i32 {
+    if draw() & 7 != 0 { return 0; }
+    // A mixer exit consumes the channel, but a silent roll does not.
     let channel = if (0..channels).contains(next) { *next } else { 0 };
     *next = channel + 1;
-    channel
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-fn stop_grenade(ex: &mut ExplosionMotion) {
-    ex.velocity = [0.0; 3];
-    ex.acceleration = [0.0; 3];
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_GrenadeBurst"]
-extern "C" fn grenade_burst(parent: &mut ExplosionMotion, roll: i32) -> i32 {
-    stop_grenade(parent);
-    6 + (roll & 2)
+    play(channel, 4, origin)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -758,9 +749,10 @@ type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, i32, f32);
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadePieces"]
 extern "C" fn try_grenade_pieces(
-    parent: *mut u8, count: i32, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
+    parent: *mut u8, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
     alloc: GrenadeAlloc, emit: GrenadeEmit,
 ) -> i32 {
+    let count = 6 + (draw() & 2);
     for index in 0..count {
         let id = if draw() & 1 != 0 { 0 } else { 2 };
         let (mut slot, mut frames, mut power) = (core::ptr::null_mut(), 0, 0.0);
