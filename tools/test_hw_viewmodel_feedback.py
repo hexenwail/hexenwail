@@ -29,10 +29,11 @@ def main():
     assert "case HW_SVC_SMALLKICK:\n\t\t\tV_SetPunchAngle (-2);" in hw
     assert "case HW_SVC_BIGKICK:\n\t\t\tV_SetPunchAngle (-4);" in hw
     assert "case HW_SVC_MUZZLEFLASH:\n\t\t\tHWCL_ParseMuzzleFlash ();" in hw
-    assert "cl.viewent.colorshade = MSG_ReadByte ();" in hw
-    assert "hwcl_view_drawflags |= MSG_ReadByte ();" in hw
-    assert "hwcl_view_drawflags &= ~MSG_ReadByte ();" in hw
-    assert "state->drawflags | hwcl_view_drawflags" in hw
+    # Run the actual dispatch cases against the shared H2/HW packet reader.
+    view_cases = hw[hw.index("case HW_SVC_SET_VIEW_TINT:"):hw.index("case HW_SVC_START_EFFECT:")]
+    view_defs = "\n".join(line for line in hw.splitlines() if line.startswith(
+        ("#define HW_SVC_SET_VIEW_", "#define HW_SVC_CLEAR_VIEW_",
+         "extern void CL_ReadViewFlags ", "extern byte CL_ReadViewTint ")))
     # Other connection cleanup may run between clearing client state and
     # resetting local presentation (for example, clearing the HW string table).
     # Keep the invariant about both connection paths without requiring the two
@@ -61,13 +62,17 @@ typedef int qboolean;
 #define LERP_RESETANIM 4
 typedef struct qmodel_s { int id, numframes; } qmodel_t;
 typedef float vec3_t[3];
-typedef struct { qmodel_t *model; int frame, effects, scale, drawflags, abslight, lerpflags; } entity_t;
+typedef struct { qmodel_t *model; int frame, effects, scale, drawflags, abslight, lerpflags; unsigned char colorshade; } entity_t;
 typedef struct efrag_s { void *other[3]; struct efrag_s *entnext; } efrag_t;
 typedef unsigned char byte;
 extern void CL_ClearState(void);
 typedef struct { int value; } dlight_t;
 typedef struct { int value; } lightstyle_t;
 typedef struct { int allowoverflow, overflowed; byte *data; int maxsize, cursize; const char *name; } sizebuf_t;
+sizebuf_t net_message;
+extern int msg_readcount, msg_badread;
+void MSG_BeginReading(void);
+int MSG_ReadByte(void);
 typedef struct {
     vec3_t punchangle;
     double punchtime, time;
@@ -129,16 +134,26 @@ int main(void) {
     assert(cl.viewent.frame == 0);
     weapon.numframes = 0;
 
-    /* A view-only invisibility flag precedes ordinary player updates. */
-    hwcl_view_drawflags = 64;
+    /* Tint, two independent view flags, then clear just one of them. */
+    byte wire[] = {53, 231, 56, 64, 56, 128, 57, 64, 53};
+    net_message.data = wire;
+    net_message.cursize = sizeof(wire);
+    MSG_BeginReading();
+    read_view_command();
+    read_view_command();
     HWCL_ApplyViewModel(&state);
     assert(cl.viewent.drawflags == (13 | 64));
+    assert(cl.viewent.colorshade == 231);
+    read_view_command();
     state.drawflags = 8; /* later player update omits the view-only flag */
     HWCL_ApplyViewModel(&state);
-    assert(cl.viewent.drawflags == (8 | 64));
-    hwcl_view_drawflags &= ~64;
+    assert(cl.viewent.drawflags == (8 | 64 | 128));
+    read_view_command();
     HWCL_ApplyViewModel(&state);
-    assert(cl.viewent.drawflags == 8);
+    assert(cl.viewent.drawflags == (8 | 128));
+    assert(cl.viewent.colorshade == 231 && !msg_badread && msg_readcount == 8);
+    read_view_command();
+    assert(msg_badread && msg_readcount == 9);
 
     hwcl_server_state.stats[STAT_WEAPON] = MAX_MODELS;
     HWCL_ApplyViewModel(&state);
@@ -196,6 +211,9 @@ int main(void) {
 }
 '''
     source = (prelude +
+              view_defs + "\nstatic void read_view_command(void) {\n"
+              "    int command = MSG_ReadByte();\n    switch (command) {\n" +
+              view_cases + "default: assert(0);\n    }\n}\n" +
               clear_state + "\n" +
               function("engine/hexen2/render.h", "static inline void R_SetViewModel") + "\n" +
               function("engine/hexen2/cl_hw.c",
@@ -222,7 +240,7 @@ mod host_frame { extern "C" { pub static host_frametime: f64; } }
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
                         "-O", "-Cpanic=abort", str(punch), "-o", str(obj)], check=True)
         subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
-                        "--offline", "--release", "--features", "cl_entities", "--target-dir", tmp], check=True)
+                        "--offline", "--release", "--features", "cl_entities,cl_parse_h2", "--target-dir", tmp], check=True)
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra",
             "-Werror", str(cfile), str(obj), str(Path(tmp) / "release/libengine_rs.a"),

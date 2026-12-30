@@ -735,6 +735,11 @@ unsafe extern "C" fn view_flags(flags: *mut i32, clear: i32) {
     if clear != 0 { *flags &= !mask; } else { *flags |= mask; }
 }
 
+#[export_name = "CL_ReadViewTint"]
+unsafe extern "C" fn view_tint() -> u8 {
+    byte() as u8
+}
+
 #[export_name = "HWCL_ReadViewAngles"]
 unsafe extern "C" fn hw_angles(dest: *mut Vec3) {
     set_angles(&mut *dest, false, false);
@@ -1574,7 +1579,7 @@ impl Packet {
             }
             SELL_SCREEN => { if (*F.stats)[STAT_QUAKEHUD] != QHUD_QUAKE { return BadSell; } }
             SET_VIEW_FLAGS | CLEAR_VIEW_FLAGS => view_flags(F.view_flags, (self.cmd == CLEAR_VIEW_FLAGS) as i32),
-            SET_VIEW_TINT => *F.tint = byte() as u8,
+            SET_VIEW_TINT => *F.tint = view_tint(),
             START_EFFECT => return StartEffect,
             END_EFFECT => return EndEffect,
             PLAQUE => {

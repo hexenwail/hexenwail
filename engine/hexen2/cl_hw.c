@@ -21,6 +21,7 @@ extern void CL_ApplyStaticBaseline (entity_t *ent);
 extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
+extern byte CL_ReadViewTint (void);
 extern int CL_ReadStaticSound (vec3_t origin, int *volume, int *attenuation, int byte_index);
 extern int HWCL_ReadSoundStart (int *entity, int *channel, vec3_t origin, int *volume, float *attenuation);
 extern void HWCL_ReadSoundKey (int *entity, int *channel, vec3_t origin);
@@ -1384,7 +1385,7 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseStatic ();
 			break;
 		case HW_SVC_SET_VIEW_TINT:
-			cl.viewent.colorshade = MSG_ReadByte ();
+			cl.viewent.colorshade = CL_ReadViewTint ();
 			break;
 		case HW_SVC_SET_VIEW_FLAGS:
 		case HW_SVC_CLEAR_VIEW_FLAGS:
