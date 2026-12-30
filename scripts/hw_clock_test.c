@@ -69,10 +69,13 @@ static void check (int condition, const char *format, ...)
 
 static void server_time (hwcl_clock_t *clock, float sample, double now)
 {
-	byte packet[5];
-	SZ_Init (&net_message, packet, sizeof(packet));
-	MSG_WriteFloat (&net_message, sample);
-	MSG_WriteByte (&net_message, 0xab);
+	static byte packet[5] = {0, 0, 0, 0, 0xab};
+	uint32_t bits;
+	memcpy (&bits, &sample, sizeof(bits));
+	for (int i = 0; i < 4; ++i)
+		packet[i] = (byte)(bits >> (8 * i));
+	net_message.data = packet;
+	net_message.cursize = sizeof(packet);
 	MSG_BeginReading ();
 	HWCL_ReadServerTime (clock, now);
 	CHECK (MSG_ReadByte () == 0xab && !msg_badread, "svc_time crossed packet boundary");
