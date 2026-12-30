@@ -241,6 +241,21 @@ extern "C" fn emit_acid_puff(now: f64, dt: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_RavenSmoke"]
+extern "C" fn raven_smoke(ex: &mut ExplosionMotion, now: f64, lifetime: f64, dying: i32, puff: i32) {
+    // Use the original puff index even if a sibling model failed to load.
+    if dying != 0 {
+        ex.velocity[1] = (1.0 - puff as f32) * 8.0;
+        ex.velocity[2] = -10.0;
+    } else {
+        ex.origin[2] -= 5.0 * puff as f32;
+        ex.velocity[2] = 8.0;
+    }
+    ex.start = now;
+    ex.end = now + lifetime;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TeleportPuff"]
 extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
     // HWPUFF_STOP disables future calls, not the current tick's emission.
