@@ -669,7 +669,7 @@ int CL_HWFixedEffectEnd (int wire_type, int cursor, int packet_size);
 void CL_SkipHWVolley (int sheep);
 int CL_UpdateHWEffect (void); /* ignored wire ID or -1; check msg_badread */
 qboolean CL_TurnHWEffect (void);
-void CL_MultiHWEffect (void);
+int CL_MultiHWEffect (void); /* unknown wire ID or -1; check msg_badread */
 void CL_UpdateEffects (void);
 /* The entity effect idx draws its missile part with, or NULL: the crossbow's
  * bolt part, any other missile effect's one missile at part 0 (cl_muzzle). */

@@ -3,7 +3,7 @@
  * (engine/hexen2/cl_hw_effects.inc).  GitHub #213.
  *
  * Companion to scripts/hw_tent_test.c, same duty for a different message
- * family: consume start payloads and multieffect headers exactly.
+ * family: consume start payloads exactly and check packet diagnostics.
  * One byte short or
  * long and everything after it in the packet -- reliable svc_update_inv
  * included -- is misread or dropped.
@@ -392,33 +392,16 @@ static void test_update (void)
 
 static void test_multi (void)
 {
-	int before;
-
-	/* Type dispatch leaves the entire raven payload to Rust. */
+	int before = printf_calls;
 	reset ();
-	put_byte (53);			/* CE_HWRAVENPOWER */
-	put_byte (SENTINEL);
-	run_exact (HWCL_ReadMultiEffectType (), 53, "multieffect type");
-
-	/* Any other type is unreachable from a real server and has no knowable
-	 * length, so the reader must refuse loudly rather than guess. */
-	before = printf_calls;
+	expect (HWCL_CheckMultiEffect (-1), "rejected complete volley", 53);
+	msg_badread = true;
+	expect (!HWCL_CheckMultiEffect (-1), "accepted short volley", 53);
+	expect (printf_calls == before, "reported a short volley as unknown", 53);
 	reset ();
-	put_byte (16);
-	put_bytes (8, 1);
-	put_byte (SENTINEL);
-	checks++;
-	if (HWCL_ReadMultiEffectType ())
-	{
-		failures++;
-		printf ("FAIL: multieffect accepted a non-CE_HWRAVENPOWER type\n");
-	}
-	checks++;
-	if (printf_calls == before)
-	{
-		failures++;
-		printf ("FAIL: multieffect did not report the bad type\n");
-	}
+	expect (!HWCL_CheckMultiEffect (16), "accepted unknown type", 16);
+	expect (!HWCL_CheckMultiEffect (16), "accepted repeated unknown type", 16);
+	expect (printf_calls == before + 1, "expected one report per type", 16);
 }
 
 int main (void)
