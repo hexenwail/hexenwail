@@ -13,6 +13,33 @@ extern "C" {
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
+fn download_component(component: &[u8]) -> bool {
+    // Windows strips trailing spaces and dots, and recognizes devices
+    // even with spaces before an extension. Apply the same rules everywhere.
+    if matches!(component.last(), None | Some(b'.' | b' ')) { return false; }
+    let mut stem = component.split(|&b| b == b'.').next().unwrap_or_default();
+    while let Some(shorter) = stem.strip_suffix(b" ") { stem = shorter; }
+    match stem {
+        [_, _, _] => ![b"con", b"prn", b"aux", b"nul"].iter()
+            .any(|device| stem.eq_ignore_ascii_case(*device)),
+        [prefix @ .., b'1'..=b'9'] if prefix.len() == 3 =>
+            !prefix.eq_ignore_ascii_case(b"com") && !prefix.eq_ignore_ascii_case(b"lpt"),
+        _ => true,
+    }
+}
+
+/// # Safety
+/// The caller supplies a terminated precache or skin path for this call.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
+    let path = core::ffi::CStr::from_ptr(name).to_bytes();
+    // Require a subdirectory: never write beside the gamedir's config or paks.
+    (path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
+        && !path.windows(2).any(|pair| pair == b"..")
+        && !path.iter().any(|&b| b < 32 || b == 127 || b"\\:<>\"|?*".contains(&b))
+        && path.split(|&b| b == b'/').all(download_component)) as c_int
+}
+
 // Keep legacy high bytes. The limits count emitted bytes, not skipped
 // userinfo separators and quotes.
 unsafe fn clean_value(mut dst: *mut c_char, mut src: *const c_char, mut remaining: usize) {

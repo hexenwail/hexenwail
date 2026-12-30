@@ -14,7 +14,7 @@
  * unlink and already-exists paths exercise the real syscalls.
  *
  * Build and run:
- *     nix develop -c sh -c 'cc -Wall -Wextra -o /tmp/hwdltest scripts/hw_download_test.c && /tmp/hwdltest'
+ *     nix develop -c bash scripts/check-hw-download.sh
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -153,11 +153,6 @@ static int q_snprintf (char *str, size_t size, const char *fmt, ...)
 	n = vsnprintf (str, size, fmt, ap);
 	va_end (ap);
 	return n;
-}
-
-static int q_strncasecmp (const char *s1, const char *s2, size_t n)
-{
-	return strncasecmp (s1, s2, n);
 }
 
 static char *va (const char *fmt, ...)

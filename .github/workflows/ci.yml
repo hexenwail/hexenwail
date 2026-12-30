@@ -200,11 +200,7 @@ jobs:
         run: nix eval --raw .#devShells.x86_64-linux.wasm.drvPath
 
       - name: Unit test HexenWorld download parsing
-        run: |
-          set -euo pipefail
-          nix develop --command cc -Wall -Wextra -Werror \
-            -o hw_download_test scripts/hw_download_test.c
-          ./hw_download_test
+        run: nix develop --command bash scripts/check-hw-download.sh
 
       # Deterministic, data-free gates for the HexenWorld client:
       # temp-entity payload layouts (#213) against the gamecode writers and

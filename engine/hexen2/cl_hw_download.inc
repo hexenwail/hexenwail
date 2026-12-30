@@ -98,61 +98,7 @@ static void HWCL_ResetDownloadProgress (void)
 }
 
 /* The name comes off the wire and becomes a path under the userdir. */
-static qboolean HWCL_DownloadNameIsSafe (const char *name)
-{
-	static const char *const devices[] = { "con", "prn", "aux", "nul" };
-	const unsigned char *p;
-	const char *comp, *end;
-	size_t len, baselen;
-	int i;
-
-	if (!name[0] || strlen (name) >= MAX_QPATH)
-		return false;
-	if (strstr (name, "..") || name[0] == '/' || name[0] == '.')
-		return false;
-	/* '\\' is refused anywhere, not just leading: it is a separator on
-	 * Windows.  The rest are invalid in Windows file names. */
-	for (p = (const unsigned char *)name; *p; p++)
-	{
-		if (*p < 0x20 || *p == 0x7f || strchr ("\\:<>\"|?*", *p))
-			return false;
-	}
-	/* hwsv demands a subdirectory too; a bare name would land in the
-	 * gamedir root beside config.cfg and the paks. */
-	if (!strchr (name, '/'))
-		return false;
-
-	for (comp = name; ; comp = end + 1)
-	{
-		end = strchr (comp, '/');
-		len = end ? (size_t)(end - comp) : strlen (comp);
-		/* Windows silently strips a trailing '.' or ' ', so the name we
-		 * checked would not be the file that gets opened. */
-		if (len == 0 || comp[len - 1] == '.' || comp[len - 1] == ' ')
-			return false;
-		/* Device names open the device whatever the extension ("nul.bsp"),
-		 * and Windows ignores spaces before that extension. */
-		for (baselen = 0; baselen < len && comp[baselen] != '.'; baselen++)
-			;
-		while (baselen > 0 && comp[baselen - 1] == ' ')
-			baselen--;
-		if (baselen == 3)
-		{
-			for (i = 0; i < (int)(sizeof(devices) / sizeof(devices[0])); i++)
-			{
-				if (!q_strncasecmp (comp, devices[i], 3))
-					return false;
-			}
-		}
-		else if (baselen == 4 && comp[3] >= '1' && comp[3] <= '9' &&
-				(!q_strncasecmp (comp, "com", 3) ||
-				 !q_strncasecmp (comp, "lpt", 3)))
-			return false;
-		if (!end)
-			break;
-	}
-	return true;
-}
+extern qboolean HWCL_DownloadNameIsSafe (const char *name);
 
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 {
