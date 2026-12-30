@@ -2726,17 +2726,22 @@ static void test_effects (void)
 		expect (!ex->model && rand () == next, "meteor burst draw order and retirement", mode);
 	}
 
-	sound_roll = 199;
-	expect (HWCL_EmitTrailSprite (rt_purify, 0, .05, draw_sound) &&
-		!HWCL_EmitTrailSprite (rt_purify, 0, .051, draw_sound),
-			"purify switches rate above 50 ms", -1);
-	sound_roll = 179;
-	expect (HWCL_EmitTrailSprite (rt_purify, 0, .1, draw_sound), "purify below cutoff", -1);
-	sound_roll = 180;
-	expect (!HWCL_EmitTrailSprite (rt_purify, 0, .1, draw_sound),
-			"purify probability excludes the upper endpoint", -1);
+	static const struct { int roll; double dt; int spawn; } rates[] = {
+		{199, .05, 1}, {199, .051, 0}, {179, .1, 1}, {180, .1, 0}
+	};
+	for (i = 0; i < sizeof(rates) / sizeof(rates[0]); ++i)
+	{
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_BLAST);
+		sound_roll = rates[i].roll;
+		int loads = mod_calls;
+		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt, draw_sound,
+				HWCL_TryEffectModel, HWCL_EmitTrailSprite);
+		expect (!status && live_explosions () == 1 + rates[i].spawn &&
+				mod_calls == loads + rates[i].spawn, "Purify rate gates model lookup and spawn", i);
+	}
 	for (int ring = 0; ring <= 1; ++ring)
-	for (int mode = 0; mode < 3; ++mode)
+	for (int mode = 0; mode < 4; ++mode)
 	{
 		reset_world ();
 		if (mode == 2) fill_pool ();
@@ -2753,11 +2758,15 @@ static void test_effects (void)
 		if (ring) (void)rand ();
 		int next = rand ();
 		srand (42);
+		host_status = 0;
+		cancel_model = mode == 3 ? 3 : 0;
 		HWCL_UpdateSpriteShot (ex);
-		expect (rand () == next, "only Purify draws, even on model miss or slot reuse", mode);
+		cancel_model = 0;
+		expect (host_status == (mode == 3 ? 3 : 0) && rand () == next,
+				"only Purify draws, even on cancellation, miss or slot reuse", mode);
 		expect (chunk_trail == (ring ? rt_purify : rt_acidball) &&
-			hwcl_tent_allocs == allocs + (mode != 1), "trail survives missing sprite", ring);
-		if (mode == 1) continue;
+			hwcl_tent_allocs == allocs + (mode == 0 || mode == 2), "trail survives unavailable sprite", ring);
+		if (mode == 1 || mode == 3) continue;
 		hwcl_explosion_t *sprite = &hwcl_explosions[mode == 0];
 		expect (sprite->model == HWCL_TEntModel (ring ? HWM_RING : HWM_MUZZLE1) &&
 			sprite->origin[1] == (mode ? 0 : -20) && sprite->angles[0] == (mode ? 0 : 15) &&

@@ -798,7 +798,6 @@ static int HWCL_EmitRavenSmoke (int red, const vec3_t pos, const vec3_t velocity
 	ex->endTime = end;
 	return 1;
 }
-extern int HWCL_EmitTrailSprite (int trail, double now, double dt, int (*draw)(void));
 
 _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
 extern void HWCL_PurifySprite (hwcl_explosion_t *ex, double now, int frames);
@@ -829,23 +828,29 @@ static int HWCL_TryLitImpact (int id, const vec3_t pos)
 	return 0;
 }
 
+_Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
+extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
+		int (*draw)(void), int (*resolve)(int, qmodel_t **),
+		void (*emit)(hwcl_explosion_t *, qmodel_t *, double, int));
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
 		(DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER) == 128, "cl_tent.rs trail sprites");
 extern void HWCL_InitTrailSprite (hwcl_explosion_t *sprite, double now, int ring);
 
-static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
+static void HWCL_EmitTrailSprite (hwcl_explosion_t *shot, qmodel_t *model, double now, int ring)
 {
-	R_RocketTrail (shot->oldorg, shot->origin, shot->trail);
-	if (!HWCL_EmitTrailSprite (shot->trail, cl.time, host_frametime, rand))
-		return;
-	int ring = shot->trail == rt_purify;
-	hwcl_explosion_t *sprite = HWCL_NewExplosion (ring ? HWM_RING : HWM_MUZZLE1);
-	if (!sprite)
-		return;
+	hwcl_explosion_t *sprite = HWCL_AllocExplosion ();
+	sprite->model = model;
 	/* Allocate first: a full pool may have just cleared the shot itself. */
 	VectorCopy (shot->origin, sprite->origin);
 	VectorCopy (shot->angles, sprite->angles);
-	HWCL_InitTrailSprite (sprite, cl.time, ring);
+	HWCL_InitTrailSprite (sprite, now, ring);
+}
+
+static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
+{
+	R_RocketTrail (shot->oldorg, shot->origin, shot->trail);
+	Host_Propagate (HWCL_TryTrailSprite (shot, shot->trail, cl.time, host_frametime,
+			rand, HWCL_TryEffectModel, HWCL_EmitTrailSprite));
 }
 
 _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_NULL == 65,
