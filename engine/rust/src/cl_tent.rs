@@ -1340,7 +1340,9 @@ extern "C" fn try_read_crossbow_hit(
     point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>,
     orient: extern "C" fn(&Vec3, &mut Vec3),
-    emit: extern "C" fn(i32, &Vec3, &Vec3, &Vec3) -> i32,
+    now: f64, draw: extern "C" fn() -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     let mut pos = [0.0; 3];
     let mut direction = [0.0; 3];
@@ -1352,32 +1354,29 @@ extern "C" fn try_read_crossbow_hit(
     let mut angles = [0.0; 3];
     orient(&direction, &mut angles);
     // A missing bolt still permits smoke on an invulnerable hit.
-    let status = emit(4, &pos, &direction, &angles);
-    if status != 0 || damage != 0 { return status; }
-    emit(5, &pos, &direction, &angles)
-}
+    for (id, offset) in [(4, 1.0), (5, 2.0)] {
+        if id == 5 && damage != 0 { break; }
+        let mut model = core::ptr::null_mut();
+        let status = resolve(id, &mut model);
+        if status != 0 { return status; }
+        if model.is_null() { continue; }
 
-// Only the bolt consumes a spin draw. The optional smoke starts twice
-// as far back and rises instead of spinning.
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitCrossbowHit"]
-extern "C" fn crossbow_hit(
-    ex: &mut ExplosionMotion, now: f64, pos: &Vec3, direction: &Vec3, angles: &Vec3,
-    spin_draw: Option<extern "C" fn() -> i32>,
-) {
-    let offset = if spin_draw.is_some() { 1.0 } else { 2.0 };
-    ex.origin = core::array::from_fn(|i| pos[i] - direction[i] * offset);
-    ex.angles = *angles;
-    ex.start = now;
-    if let Some(draw) = spin_draw {
-        spinning_flash(ex, (200 + draw() % 500) as f32);
-        ex.scale = 10;
-        ex.end = now + 0.3;
-    } else {
-        ex.flags = TRANSLUCENT;
-        ex.velocity[2] = 80.0;
-        ex.end = now + 0.35;
+        let mut layer = ExplosionMotion {
+            origin: core::array::from_fn(|i| pos[i] - direction[i] * offset),
+            angles, start: now, ..Default::default()
+        };
+        if id == 4 {
+            spinning_flash(&mut layer, (200 + draw() % 500) as f32);
+            layer.scale = 10;
+            layer.end = now + 0.3;
+        } else {
+            layer.flags = TRANSLUCENT;
+            layer.velocity[2] = 80.0;
+            layer.end = now + 0.35;
+        }
+        emit(model, &layer);
     }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

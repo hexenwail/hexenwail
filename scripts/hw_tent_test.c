@@ -4103,6 +4103,18 @@ static void check_impact_angles (void)
 			expect (HWCL_TEntModel (HWM_WHTSMK1) != NULL, "cancelled bolt leaves smoke uncached", smoke);
 	}
 
+	reset_world ();
+	fill_pool ();
+	models_missing = true;
+	begin (HWTE_XBOWHIT);
+	put_coord3 (1, 2, 3);
+	put_coord3 (3, 4, 5);
+	put_bytes (2, 0);
+	int allocations = hwcl_tent_allocs, loads = mod_calls;
+	run_exact (HWTE_XBOWHIT, "both crossbow layers missing");
+	expect (hwcl_tent_allocs == allocations && mod_calls == loads + 2,
+			"missing crossbow layers do not evict live effects", -1);
+
 	/* Prime a negative cache entry for just one model at a time. */
 	for (int missing = 0; missing < 3; ++missing)
 	for (int damage = 0; damage <= 1; ++damage)
