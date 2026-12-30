@@ -860,6 +860,25 @@ fn trail(flags: i32) -> i32 {
 
 fn jitter(radius: i32) -> f32 { (radius + (unsafe { rand() } & 31)) as f32 }
 
+impl Light {
+    fn muzzle(&mut self, origin: Vec3, forward: &Vec3, now: f64, intensity: f32, rgb: Vec3) {
+        for i in 0..3 {
+            self.origin[i] = origin[i] + 18.0 * forward[i];
+        }
+        self.radius = jitter(200) * intensity;
+        self.minlight = 32.0;
+        self.die = (now + 0.1) as f32;
+        self.color = [rgb[0], rgb[1], rgb[2], 0.7];
+    }
+}
+
+// HW sends a one-shot event, not an entity effect. Use the packet origin
+// directly, without H2's vertical offset or flash intensity setting.
+#[no_mangle]
+pub extern "C" fn HWCL_MuzzleLight(dl: &mut Light, origin: &Vec3, forward: &Vec3, now: f64) {
+    dl.muzzle(*origin, forward, now, 1.0, [0.2, 0.1, 0.05]);
+}
+
 // Keep the light pool and its scratch state out of the common unlit path.
 #[inline(never)]
 unsafe fn entity_lights(
@@ -871,10 +890,10 @@ unsafe fn entity_lights(
     let effects = actor.effects;
     // Muzzle flashes belong to the shot, not the standing light of a prop.
     if actor.muzzle != 0 {
-        let dl = lights.emit(key, *org, jitter(200) * frame.intensity, 0.1, [1.0, 1.0, 0.5]);
-        dl.origin[2] += 16.0;
-        for i in 0..3 { dl.origin[i] += 18.0 * actor.forward[i]; }
-        dl.minlight = 32.0;
+        let mut origin = *org;
+        origin[2] += 16.0;
+        let now = lights.now;
+        lights.alloc(key, Some(*org)).muzzle(origin, &actor.forward, now, frame.intensity, [1.0, 1.0, 0.5]);
     }
     if pimp & NO_LIGHT == 0 {
         for (mask, radius, rgb) in [

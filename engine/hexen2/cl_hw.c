@@ -812,19 +812,11 @@ static void HWCL_ParseMuzzleFlash (void)
 	R_AliasMuzzleFlash (entitynum, true);
 #endif
 	dl = CL_AllocDlight (entitynum);
-	VectorCopy (state->origin, dl->origin);
 	if (entitynum == cl.viewentity)
 		AngleVectors (cl.viewangles, forward, right, up);
 	else
 		AngleVectors (cl_entities[entitynum].angles, forward, right, up);
-	VectorMA (dl->origin, 18, forward, dl->origin);
-	dl->radius = 200 + (rand () & 31);
-	dl->minlight = 32;
-	dl->die = cl.time + 0.1;
-	dl->color[0] = 0.2;
-	dl->color[1] = 0.1;
-	dl->color[2] = 0.05;
-	dl->color[3] = 0.7;
+	HWCL_MuzzleLight (dl, state->origin, forward, cl.time);
 }
 
 static int HWCL_ClampModelFrame (qmodel_t *model, int frame)
