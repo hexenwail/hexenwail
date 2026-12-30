@@ -180,6 +180,7 @@ pub(crate) use live::required_model;
 mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
+    use crate::cl_tent::ChunkTrails;
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
@@ -1933,12 +1934,8 @@ mod live {
             // this pass, including the trail's endpoint adjustment.
             unsafe { link_entity(ent) };
             c.velocity[i][2] -= dt * 500.0;
-            let trail = match c.material {
-                4 if moving => 17,       // flesh: bloodshot
-                18 if moving => 8,       // ice
-                21 | 23 if moving => 16, // acid or green flesh
-                22 => 1,                 // meteors smoke even on contact
-                _ => continue,
+            let Some(trail) = ChunkTrails::Hexen2.trail(c.material as i32, moving) else {
+                continue;
             };
             // SAFETY: local start and live child endpoint are distinct.
             unsafe { R_RocketTrail(&mut old, &mut ent.origin, trail) };
