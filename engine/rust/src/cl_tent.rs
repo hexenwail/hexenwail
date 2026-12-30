@@ -1664,15 +1664,18 @@ struct BeamPlan {
     flags: i32,
     skin: i32,
     duration: f32,
-    count: i32,
-    ids: [i32; 4],
+    status: i32,
+    models: [*mut u8; 4],
 }
 
 // Generated beams use the same models as wire streams, but chain and
 // burst lightning have different lifetimes despite sharing a stream type.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlanBeam"]
-extern "C" fn plan_beam(profile: i32, tag: i32, draw: extern "C" fn() -> i32) -> BeamPlan {
+#[export_name = "HWCL_ResolveBeam"]
+extern "C" fn resolve_beam(
+    profile: i32, tag: i32, draw: extern "C" fn() -> i32,
+    resolve: Option<extern "C" fn(i32, &mut *mut u8) -> i32>,
+) -> BeamPlan {
     let (kind, duration, attached, skin) = match profile {
         0 => (stream::SUNSTAFF1, 0.5, tag == 0, 0), // only the first segment follows the caster
         1 => (stream::SUNSTAFF2, 0.8, false, 0),
@@ -1683,11 +1686,20 @@ extern "C" fn plan_beam(profile: i32, tag: i32, draw: extern "C" fn() -> i32) ->
         _ => unreachable!(),
     };
     let flags = tag + if attached { stream::ATTACHED } else { 0 };
+    let mut beam = BeamPlan {
+        kind, flags, skin, duration, status: 0, models: [core::ptr::null_mut(); 4],
+    };
+    // Rejected source keys still consume the cube skin draw, but must
+    // not touch the model cache.
+    let Some(resolve) = resolve else { return beam };
     let layers = stream_layers(kind);
-    let mut ids = [0; 4];
-    for (id, &(slot, _)) in ids.iter_mut().zip(layers) { *id = slot; }
-    if kind == stream::SUNSTAFF2 { ids.swap(0, 1); }
-    BeamPlan { kind, flags, skin, duration, count: layers.len() as i32, ids }
+    for (index, model) in beam.models.iter_mut().take(layers.len()).enumerate() {
+        // Swap before lookup: a cancelled load must leave later slots untouched.
+        let layer = if kind == stream::SUNSTAFF2 && index < 2 { 1 - index } else { index };
+        beam.status = resolve(layers[layer].0, model);
+        if beam.status != 0 { break; }
+    }
+    beam
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
