@@ -176,6 +176,8 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
 extern int HWCL_ClampPlayerClass (int playerclass);
+extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
+		int fallback);
 extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
@@ -494,12 +496,8 @@ static void HWCL_ParseServerData (void)
 	cl.viewentity = hwcl_playernum + 1;
 	hwcl_server_state.viewentity = cl.viewentity;
 	if (hwcl_playernum >= 0 && hwcl_playernum < HWCL_MAX_CLIENTS)
-	{
-		int playerclass = HWCL_ClampPlayerClass ((int)cl_playerclass.value);
-		hwcl_player_presentation[hwcl_playernum].playerclass = playerclass;
-		hwcl_player_presentation[hwcl_playernum].translation_dirty = true;
-		cl.scores[hwcl_playernum].playerclass = (float)playerclass;
-	}
+		HWCL_ProjectPlayer (&hwcl_player_presentation[hwcl_playernum],
+				&cl.scores[hwcl_playernum], (int)cl_playerclass.value);
 
 	Con_Printf ("HexenWorld protocol %d, game %s, level %s (player %d%s).\n",
 			hwcl_protocol, data.gamedir, data.levelname, data.player,
@@ -765,17 +763,7 @@ static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent)
 	if (slot < 0 || slot >= HWCL_MAX_CLIENTS || !cl.scores)
 		return;
 	presentation = &hwcl_player_presentation[slot];
-	/* A playerinfo may precede that slot's userinfo on a lossy signon.  Give
-	 * the renderer a translated paladin fallback instead of an uninitialised
-	 * player texture until the authoritative metadata arrives. */
-	if (!presentation->playerclass)
-	{
-		presentation->playerclass = 1;
-		presentation->translation_dirty = true;
-	}
-	cl.scores[slot].colors = (presentation->topcolor << 4) |
-		presentation->bottomcolor;
-	cl.scores[slot].playerclass = (float)presentation->playerclass;
+	HWCL_ProjectPlayer (presentation, &cl.scores[slot], 1);
 	/* The software renderer consumes this palette translation; GL uses the
 	 * distinct pointer as the cue to bind playertextures[slot]. */
 	ent->colormap = ent->sourcecolormap = cl.scores[slot].translations;

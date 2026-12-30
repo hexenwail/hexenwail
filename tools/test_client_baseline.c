@@ -14,7 +14,7 @@ viddef_t vid;
 sizebuf_t net_message;
 
 static qmodel_t model;
-static byte colors[256];
+static byte colors[64 * 256];
 static entity_t *linked;
 static jmp_buf bad_model;
 static char diagnostic[256];
@@ -1139,6 +1139,25 @@ static void hw_appearance (void)
 	static scoreboard_t scores[HWCL_MAX_CLIENTS];
 	cl.scores = scores;
 	cl.maxclients = HWCL_MAX_CLIENTS;
+
+	/* A model can arrive after playerinfo but before userinfo. Defer the
+	 * palette copy until then and don't repeat it for an unchanged slot. */
+	entity_t early = {0};
+	colors[sizeof(colors) - 1] = 73;
+	HWCL_ApplyPlayerPresentation (1, &early);
+	assert (scores[1].playerclass == 1 && hwcl_player_presentation[1].translation_dirty);
+	assert (early.sourcecolormap == scores[1].translations && early.colormap == early.sourcecolormap);
+	assert (early.colormap[sizeof(colors) - 1] == 0);
+	early.model = &model;
+	HWCL_ApplyPlayerPresentation (1, &early);
+	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
+	colors[sizeof(colors) - 1] = 0;
+	HWCL_ApplyPlayerPresentation (1, &early);
+	assert (early.colormap[sizeof(colors) - 1] == 73);
+	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
+	HWCL_ApplyPlayerPresentation (2, &cl_entities[3]);
+	assert (scores[2].playerclass == 4 && hwcl_player_presentation[2].translation_dirty);
+
 	appearance ("paladin.pcx", 0, -1, 11);
 	assert (p->translation_dirty && cl_entities[1].colormap == scores[0].translations);
 	assert (!strcmp (p->skin, "paladin"));
