@@ -9,8 +9,8 @@
  * block or a percent byte that overflowed.  Those are the paths here.
  *
  * The .inc is textually included, so the file-static functions are reachable
- * without publishing them.  Every engine symbol it references is stubbed
- * below; the FS/Sys stubs are backed by a real temp directory so the rename,
+ * without publishing them. Packet reads use the production Rust MSG reader.
+ * The FS/Sys stubs use a real temp directory so the rename,
  * unlink and already-exists paths exercise the real syscalls.
  *
  * Build and run:
@@ -50,8 +50,11 @@ typedef unsigned char byte;
 
 typedef struct
 {
+	int	allowoverflow, overflowed;
 	byte	*data;
+	int	maxsize;
 	int	cursize;
+	const char *name;
 } sizebuf_t;
 
 /* ------------------------------------------------------------------ */
@@ -341,42 +344,15 @@ static int Sys_FileType (const char *path)
 }
 
 /* ------------------------------------------------------------------ */
-/* message stubs                                                       */
+/* Production MSG state, with a separate selected HW packet. */
 /* ------------------------------------------------------------------ */
 
 static sizebuf_t	hw_net_message;
-static int		msg_readcount;
-static qboolean		msg_badread;
+sizebuf_t net_message;
+extern int msg_readcount;
+extern qboolean msg_badread;
+extern void MSG_BeginReadingFrom (sizebuf_t *message);
 static byte		msg_buffer[70000];
-
-static int MSG_ReadShort (void)
-{
-	int c;
-
-	if (msg_readcount + 2 > hw_net_message.cursize)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	c = (short)(hw_net_message.data[msg_readcount]
-			+ (hw_net_message.data[msg_readcount + 1] << 8));
-	msg_readcount += 2;
-	return c;
-}
-
-static int MSG_ReadByte (void)
-{
-	int c;
-
-	if (msg_readcount + 1 > hw_net_message.cursize)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	c = hw_net_message.data[msg_readcount];
-	msg_readcount++;
-	return c;
-}
 
 /* ------------------------------------------------------------------ */
 /* precache tables the walk reads                                      */
@@ -458,8 +434,7 @@ static void feed_block (int size, int percent, const byte *payload, int payload_
 	if (payload_len > 0)
 		memcpy (msg_buffer + 3, payload, payload_len);
 	hw_net_message.cursize = 3 + payload_len;
-	msg_readcount = 0;
-	msg_badread = false;
+	MSG_BeginReadingFrom (&hw_net_message);
 	HWCL_ParseDownload ();
 }
 
@@ -702,11 +677,14 @@ static void test_unsolicited (void)
 	rec_reset ();
 	begin_download ("maps/x.bsp");
 	hw_net_message.data = msg_buffer;
-	hw_net_message.cursize = 1;	/* one byte: not even the short */
-	msg_readcount = 0;
-	msg_badread = false;
-	HWCL_ParseDownload ();
-	CHECK (msg_badread, "a truncated header did not set msg_badread");
+	for (int n = 0; n < 3; n++)
+	{
+		hw_net_message.cursize = n;
+		MSG_BeginReadingFrom (&hw_net_message);
+		HWCL_ParseDownload ();
+		CHECK (msg_badread && msg_readcount == n,
+			"%d-byte header: badread %d, cursor %d", n, msg_badread, msg_readcount);
+	}
 	CHECK (!exists ("maps/x.bsp.tmp"), "a truncated header opened a file");
 }
 
@@ -759,9 +737,12 @@ static void test_size_cap (void)
 	CHECK (console_said ("exceeds the"), "a block at INT_MAX slipped under the cap");
 	CHECK (!exists ("maps/cap2.bsp"), "a block at INT_MAX renamed a partial file");
 
-	int cursor = 3;
-	CHECK (HWCL_DownloadBlock (1, 100, 1, &cursor, 4, LONG_MAX, HWCL_DOWNLOAD_MAX_BYTES)
-			== HWCL_BLOCK_LIMIT && cursor == 4, "byte ceiling wrapped at LONG_MAX");
+	rec_reset ();
+	begin_download ("maps/cap3.bsp");
+	hwcl_download_bytes = LONG_MAX;
+	feed_block (1, 100, payload, 1);
+	CHECK (console_said ("exceeds the") && msg_readcount == 4,
+		"byte ceiling wrapped at LONG_MAX");
 }
 
 /* ================================================================== */

@@ -4,7 +4,7 @@
 
 use core::ffi::{c_char, c_int};
 
-use crate::msg_io::{msg_badread, MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
+use crate::msg_io::{msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString};
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -86,27 +86,48 @@ pub extern "C" fn HWCL_DownloadMeter(previous: c_int, reported: c_int) -> Downlo
     DownloadMeter { percent, bar }
 }
 
-// Matches hwcl_block_t. No file or console callback runs while the packet
-// cursor is borrowed. Even ignored and over-limit payloads must be consumed.
+// Matches hwcl_block_t. Even ignored and over-limit payloads must be consumed.
 #[repr(i32)]
 pub enum DownloadBlock {
     Ignore, Refused, Overrun, Empty, Limit, More, Complete,
 }
 
+#[repr(C)]
+pub struct DownloadPacket {
+    kind: DownloadBlock,
+    size: c_int,
+    percent: c_int,
+    payload: c_int,
+}
+
+/// # Safety
+/// The packet thread owns MSG and supplies the selected buffer's cursize.
 #[no_mangle]
-pub extern "C" fn HWCL_DownloadBlock(
-    size: c_int, percent: c_int, requested: c_int, cursor: &mut c_int,
-    packet_size: c_int, received: core::ffi::c_long, limit: core::ffi::c_long,
-) -> DownloadBlock {
+pub unsafe extern "C" fn HWCL_DownloadBlock(
+    requested: c_int, packet_size: c_int, received: core::ffi::c_long, limit: core::ffi::c_long,
+) -> DownloadPacket {
     use DownloadBlock::*;
-    if size < 0 { return if requested != 0 { Refused } else { Ignore }; }
-    if size > packet_size - *cursor { return Overrun; }
-    *cursor += size;
-    if requested == 0 { return Ignore; }
-    if size == 0 { return Empty; }
-    if received > limit - core::ffi::c_long::from(size) { return Limit; }
-    // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
-    if percent == 100 { Complete } else { More }
+    // Read both fields even on a short packet to preserve MSG's sticky error
+    // and the exact cursor left by the two scalar reads.
+    let size = MSG_ReadShort();
+    let percent = MSG_ReadByte();
+    let payload = msg_readcount;
+    let kind = if msg_badread != 0 {
+        Ignore
+    } else if size < 0 {
+        if requested != 0 { Refused } else { Ignore }
+    } else if size > packet_size - payload {
+        Overrun
+    } else {
+        msg_readcount += size;
+        if requested == 0 { Ignore }
+        else if size == 0 { Empty }
+        else if received > limit - core::ffi::c_long::from(size) { Limit }
+        // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
+        else if percent == 100 { Complete }
+        else { More }
+    };
+    DownloadPacket { kind, size, percent, payload }
 }
 
 // Keep legacy high bytes. The limits count emitted bytes, not skipped

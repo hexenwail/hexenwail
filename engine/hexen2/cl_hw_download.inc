@@ -269,30 +269,30 @@ typedef enum
 	HWCL_BLOCK_LIMIT, HWCL_BLOCK_MORE, HWCL_BLOCK_COMPLETE
 } hwcl_block_t;
 
-extern hwcl_block_t HWCL_DownloadBlock (int size, int percent, int requested, int *cursor,
-		int packet_size, long received, long limit);
+typedef struct
+{
+	hwcl_block_t kind;
+	int size, percent, payload;
+} hwcl_download_packet_t;
+
+extern hwcl_download_packet_t HWCL_DownloadBlock (int requested, int packet_size,
+		long received, long limit);
 
 static void HWCL_ParseDownload (void)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
-	int size;
-	int percent;
-	int payload;
-	hwcl_block_t block;
+	hwcl_download_packet_t packet = HWCL_DownloadBlock (
+			hwcl_download_type != hwcl_dl_none && hwcl_download_name[0],
+			hw_net_message.cursize, hwcl_download_bytes, HWCL_DOWNLOAD_MAX_BYTES);
+	hwcl_block_t block = packet.kind;
 
-	size = MSG_ReadShort ();
-	percent = MSG_ReadByte ();
 	if (msg_badread)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		return;
 	}
 
-	payload = msg_readcount;
-	block = HWCL_DownloadBlock (size, percent,
-			hwcl_download_type != hwcl_dl_none && hwcl_download_name[0],
-			&msg_readcount, hw_net_message.cursize, hwcl_download_bytes, HWCL_DOWNLOAD_MAX_BYTES);
 	if (block == HWCL_BLOCK_IGNORE)
 		return;
 	if (block == HWCL_BLOCK_REFUSED)
@@ -347,8 +347,8 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	if (fwrite (hw_net_message.data + payload, 1, size, hwcl_download)
-			!= (size_t)size)
+	if (fwrite (hw_net_message.data + packet.payload, 1, packet.size, hwcl_download)
+			!= (size_t)packet.size)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Write error while downloading %s.\n", hwcl_download_name);
@@ -356,11 +356,11 @@ static void HWCL_ParseDownload (void)
 		HWCL_RequestNextDownload ();
 		return;
 	}
-	hwcl_download_bytes += size;
+	hwcl_download_bytes += packet.size;
 
 	if (block == HWCL_BLOCK_MORE)
 	{
-		HWCL_PrintDownloadProgress (percent, NULL);
+		HWCL_PrintDownloadProgress (packet.percent, NULL);
 		HWCL_StringCmd ("nextdl");
 		return;
 	}
