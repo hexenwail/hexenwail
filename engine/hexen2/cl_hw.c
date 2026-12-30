@@ -126,7 +126,6 @@ static char hwcl_server_name[HW_ADDRESS_MAX + 1];
 static netchan_t hwcl_netchan;
 static hwcl_handshake_t hwcl_handshake;
 static double hwcl_last_received;
-static qboolean hwcl_received_packet;
 static int hwcl_protocol;
 static int hwcl_servercount;
 static int hwcl_entity_sequence = -1;
@@ -458,7 +457,7 @@ static void HWCL_ParseServerData (void)
 	Con_Diagf (MAP, "HexenWorld protocol: %d\n", hwcl_protocol);
 	/* Serverdata resets the map, not the connection. Keep SCR_DrawNet's
 	 * clock on the accepted packet until the next one arrives. */
-	cl.last_received_message = hwcl_last_received;
+	CL_MessageReceived (hwcl_last_received);
 	/* The table lived on the hunk CL_ClearState just freed; HWCL_LoadModels
 	 * loads the new map's.  Until then an indexed print shows nothing
 	 * rather than reading freed memory. */
@@ -1789,7 +1788,6 @@ void HWCL_Disconnect (void)
 		SCR_EndLoadingPlaque ();
 	}
 	hwcl_state = hwcl_disconnected;
-	hwcl_received_packet = false;
 }
 
 static void HWCL_ConnectionlessPacket (void)
@@ -1839,16 +1837,10 @@ void HWCL_Frame (void)
 			hwcl_teleport_until = 0;
 
 		hwcl_last_received = realtime;
-		/* SCR_DrawNet reads this, and only CL_ReadFromServer's qsocket loop
-		 * used to set it, so a live HexenWorld session showed the
-		 * disconnected-net icon the whole time.  GitHub #211. */
-		cl.last_received_message = realtime;
-		if (!hwcl_received_packet)
-		{
+		CL_MessageReceived (hwcl_last_received);
+		if (hwcl_netchan.good_count == 1)
 			Con_Printf ("HexenWorld netchan established (%d payload bytes).\n",
 					hw_net_message.cursize - msg_readcount);
-			hwcl_received_packet = true;
-		}
 		HWCL_ParseServerMessage ();
 	}
 
