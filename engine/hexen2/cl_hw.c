@@ -1541,36 +1541,13 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 {
 	(void) ctx;
 
-	memset (&pmove, 0, sizeof(pmove));
-	VectorCopy (state->origin, pmove.origin);
-	VectorCopy (state->velocity, pmove.velocity);
-	/* SV_RunCmd: pmove.angles is v_angle, which is the command's angles. */
-	HWCL_PmoveCmd (cmd, &pmove.cmd);
-	VectorCopy (pmove.cmd.angles, pmove.angles);
-	pmove.oldbuttons = state->oldbuttons;
-	pmove.dead = flags->dead;
-	pmove.crouched = flags->crouched;
-	pmove.movetype = flags->movetype;
-	pmove.hasted = flags->hasted;
-	pmove.spectator = flags->spectator;
-	pmove.waterjumptime = state->waterjumptime;
-	/* PM_AirMove compares it with realtime; any time ahead locks.  As a
-	 * float it must outlast its own rounding. */
-	pmove.teleport_time = flags->teleported ? (float)(realtime + 10.0) : 0;
-
 	if (hwcl_pred_numphysents < 1)
 		HWCL_PredWorldOnly ();
-	pmove.numphysent = hwcl_pred_numphysents;
-	memcpy (pmove.physents, hwcl_pred_physents,
-			hwcl_pred_numphysents * sizeof(physent_t));
-
+	memset (&pmove, 0, sizeof(pmove));
+	HWCL_PredPrepareMove (&pmove, state, flags, cmd, realtime,
+			hwcl_pred_physents, hwcl_pred_numphysents);
 	PlayerMove ();
-
-	VectorCopy (pmove.origin, state->origin);
-	VectorCopy (pmove.velocity, state->velocity);
-	state->oldbuttons = pmove.oldbuttons;
-	state->waterjumptime = pmove.waterjumptime;
-	state->onground = (onground != -1);
+	HWCL_PredFinishMove (state, &pmove, onground);
 }
 
 /* Called from HWCL_ApplyState, every rendered frame, after the packets that

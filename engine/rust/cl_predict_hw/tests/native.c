@@ -51,6 +51,15 @@ static void wire_boundaries (void)
 	CHECK (buf.cursize == sizeof(echoed) && !memcmp (bytes, echoed, sizeof(echoed)));
 }
 
+static hw_usercmd_t movement_command (const hwcl_usercmd_t *cmd)
+{
+	hwcl_pred_state_t state = {0};
+	hwcl_pred_flags_t flags = {0};
+	playermove_t move = {0};
+	HWCL_PredPrepareMove (&move, &state, &flags, cmd, 0, hwcl_pred_physents, 1);
+	return move.cmd;
+}
+
 static void roundtrip (void)
 {
 	byte bytes[128];
@@ -62,8 +71,7 @@ static void roundtrip (void)
 		hwcl_usercmd_t rs;
 		hw_usercmd_t decoded;
 		HWCL_PredWireCmd (&cmd, &rs);
-		hw_usercmd_t move = {0};
-		HWCL_PmoveCmd (&rs, &move);
+		hw_usercmd_t move = movement_command (&rs);
 		CHECK (!memcmp (move.angles, rs.angles, sizeof(vec3_t)));
 		CHECK (move.forwardmove == rs.forwardmove && move.sidemove == rs.sidemove);
 		CHECK (move.upmove == rs.upmove && move.light_level == (byte)rs.lightlevel);
@@ -107,8 +115,7 @@ static void raw_move (void)
 	CHECK (raw.buttons == 3 && raw.impulse == 17 && raw.lightlevel == 231 && raw.msec == 14);
 	HWCL_PredWireCmd (&raw, &wire);
 	CHECK (wire.forwardmove == 508 && wire.sidemove == -4 && wire.upmove == 0);
-	hw_usercmd_t move = {0};
-	HWCL_PmoveCmd (&raw, &move);
+	hw_usercmd_t move = movement_command (&raw);
 	CHECK (move.forwardmove == 513 && move.sidemove == -7);
 	CHECK (!memcmp (move.angles, angles, sizeof(angles)));
 	raw.forwardmove = 32768;
@@ -118,7 +125,7 @@ static void raw_move (void)
 	raw.msec = 257;
 	raw.impulse = 258;
 	raw.lightlevel = 259;
-	HWCL_PmoveCmd (&raw, &move);
+	move = movement_command (&raw);
 	CHECK (move.forwardmove == -32768 && move.sidemove == 32767 && move.upmove == -1);
 	CHECK (move.buttons == 255 && move.msec == 1 && move.impulse == 2 && move.light_level == 3);
 	CHECK (HWCL_BuildMove (angles, 0, 0, 0, 0, 0, 0, 0).msec == 1);

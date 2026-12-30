@@ -388,8 +388,7 @@ mod ffi {
 
     // Replay commands are already decoded. Single steps need raw input,
     // narrowed to the native HW fields without wire quantization.
-    #[no_mangle]
-    pub extern "C" fn HWCL_PmoveCmd(cmd: &Command, out: &mut crate::msg_io::UsercmdC) {
+    fn pmove_cmd(cmd: &Command, out: &mut crate::msg_io::UsercmdC) {
         // Preserve the zeroed padding in PlayerMove's input buffer.
         out.msec = cmd.msec as u8;
         out.angles = cmd.angles;
@@ -399,6 +398,42 @@ mod ffi {
         out.buttons = cmd.buttons as u8;
         out.impulse = cmd.impulse as u8;
         out.light_level = cmd.light as u8;
+    }
+
+    // C clears the whole movement buffer (including padding) and calls
+    // PlayerMove between these two transfers. Host_Error may abandon it.
+    #[no_mangle]
+    pub(crate) extern "C" fn HWCL_PredPrepareMove(
+        pm: &mut crate::physent::PlayerMoveState, state: &State, flags: &Flags,
+        cmd: &Command, now: f64, solids: &[crate::physent::Physent; crate::physent::MAX_PHYSENTS],
+        count: c_int,
+    ) {
+        pm.origin = state.origin;
+        pm.velocity = state.velocity;
+        pm.angles = cmd.angles;
+        pmove_cmd(cmd, &mut pm.cmd);
+        pm.oldbuttons = state.oldbuttons;
+        pm.dead = flags.dead;
+        pm.crouched = flags.crouched;
+        pm.movetype = flags.movetype;
+        pm.hasted = flags.hasted;
+        pm.spectator = flags.spectator;
+        pm.waterjumptime = state.waterjumptime;
+        // PM_AirMove compares with realtime; leave room for float rounding.
+        pm.teleport_time = if flags.teleported != 0 { (now + 10.0) as f32 } else { 0.0 };
+        pm.numphysent = count;
+        pm.physents[..count as usize].copy_from_slice(&solids[..count as usize]);
+    }
+
+    #[no_mangle]
+    pub(crate) extern "C" fn HWCL_PredFinishMove(
+        state: &mut State, pm: &crate::physent::PlayerMoveState, ground: c_int,
+    ) {
+        state.origin = pm.origin;
+        state.velocity = pm.velocity;
+        state.oldbuttons = pm.oldbuttons;
+        state.waterjumptime = pm.waterjumptime;
+        state.onground = (ground != -1) as c_int;
     }
 
     // Normalize only the snapshot. The inventory retains the wire value,

@@ -16,32 +16,10 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::mathlib::{MPlane, Vec3};
 use crate::movement::dot;
-use crate::msg_io::UsercmdC;
 use crate::world_hull::facts;
 use crate::world_trace::{contents, hull_check, BoxHull, Hull, HullQuery, Trace, TracePlane};
 
-pub(super) use crate::physent::{Physent, MAX_PHYSENTS};
-
-#[repr(C)]
-pub(super) struct PlayerMoveState {
-    sequence: c_int,
-    pub(super) origin: Vec3,
-    pub(super) angles: Vec3,
-    pub(super) velocity: Vec3,
-    pub(super) oldbuttons: c_int,
-    pub(super) waterjumptime: f32,
-    pub(super) teleport_time: f32,
-    pub(super) dead: c_int,
-    pub(super) spectator: c_int,
-    pub(super) hasted: f32,
-    pub(super) movetype: c_int,
-    pub(super) crouched: c_int,
-    pub(super) numphysent: c_int,
-    pub(super) physents: [Physent; MAX_PHYSENTS],
-    pub(super) cmd: UsercmdC,
-    pub(super) numtouch: c_int,
-    pub(super) touchindex: [c_int; MAX_PHYSENTS],
-}
+pub(super) use crate::physent::{Physent, PlayerMoveState, MAX_PHYSENTS};
 
 // pmtrace_t is returned by value. Unlike world_trace::Trace, ent is the
 // physent array index, not an edict pointer (nor the physent's info field).

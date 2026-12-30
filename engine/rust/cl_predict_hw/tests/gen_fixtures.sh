@@ -14,7 +14,7 @@ esac
 # gen_fixtures.c supplies the original slot and movement command conversions.
 sed -E '/^typedef struct$/,/^} hwcl_/d; /^typedef void /,/ctx\);/d;
     s/(HWCL_Pred[a-zA-Z]+|HWCL_FrameMsec)/C_\1/g;
-    s/C_(HWCL_PredStepPmove|HWCL_PredWorldOnly)/\1/g' \
+    s/C_HWCL_PredWorldOnly/HWCL_PredWorldOnly/g' \
     "$src/original.inc" "$src/original_frame.inc" > "$work/reference.inc"
 cc -std=gnu11 -O2 -ffp-contract=off -Wall -Werror -DGLQUAKE -DH2W_INTEGRATED \
     -ffunction-sections -fdata-sections -Iengine/hexen2 -Iengine/h2shared \

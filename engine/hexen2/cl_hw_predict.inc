@@ -122,8 +122,12 @@ extern hwcl_usercmd_t HWCL_BuildMove (const vec3_t angles, float forward, float 
 		int buttons, int impulse, int light, double seconds);
 extern int HWCL_FrameMsec (double seconds);
 extern void HWCL_PredWireCmd (const hwcl_usercmd_t *in, hwcl_usercmd_t *out);
-struct hw_usercmd_s;
-extern void HWCL_PmoveCmd (const hwcl_usercmd_t *cmd, struct hw_usercmd_s *move);
+#ifdef __PLAYERMOVE_H
+extern void HWCL_PredPrepareMove (playermove_t *move, const hwcl_pred_state_t *state,
+		const hwcl_pred_flags_t *flags, const hwcl_usercmd_t *cmd, double now,
+		const physent_t solids[MAX_PHYSENTS], int count);
+extern void HWCL_PredFinishMove (hwcl_pred_state_t *state, const playermove_t *move, int ground);
+#endif
 extern void HWCL_PredReset (hwcl_predict_t *p);
 extern void HWCL_PredRecord (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd);
 extern void HWCL_PredChoke (hwcl_predict_t *p);

@@ -501,18 +501,18 @@ def chain(*muts):
     return apply
 
 
-STEP_LOAD = "\tpmove.waterjumptime = state->waterjumptime;\n"
-STEP_STORE = "\tstate->waterjumptime = pmove.waterjumptime;\n"
-STEP_TELE = "\tpmove.teleport_time = flags->teleported ? (float)(realtime + 10.0) : 0;\n"
+STEP_LOAD = "pm.waterjumptime = state.waterjumptime;"
+STEP_STORE = "state.waterjumptime = pm.waterjumptime;"
+STEP_TELE = "pm.teleport_time = if flags.teleported != 0 { (now + 10.0) as f32 } else { 0.0 };"
 
 MUTANTS = [
     ("the pre-fix step: waterjumptime and teleport_time memset to 0",
-     chain(lambda s: sub(s, CLHW, STEP_LOAD, ""), lambda s: sub(s, CLHW, STEP_STORE, ""),
-           lambda s: sub(s, CLHW, STEP_TELE, ""))),
-    ("the step does not load waterjumptime", lambda s: sub(s, CLHW, STEP_LOAD, "")),
-    ("the step does not store waterjumptime", lambda s: sub(s, CLHW, STEP_STORE, "")),
-    ("the step ignores the teleport lock", lambda s: sub(s, CLHW, STEP_TELE, "")),
-    ("the lock's time is behind", lambda s: sub(s, CLHW, "(float)(realtime + 10.0) : 0;", "(float)(realtime - 10.0) : 0;")),
+     chain(lambda s: sub(s, PRED, STEP_LOAD, ""), lambda s: sub(s, PRED, STEP_STORE, ""),
+           lambda s: sub(s, PRED, STEP_TELE, ""))),
+    ("the step does not load waterjumptime", lambda s: sub(s, PRED, STEP_LOAD, "")),
+    ("the step does not store waterjumptime", lambda s: sub(s, PRED, STEP_STORE, "")),
+    ("the step ignores the teleport lock", lambda s: sub(s, PRED, STEP_TELE, "")),
+    ("the lock's time is behind", lambda s: sub(s, PRED, "(now + 10.0) as f32", "(now - 10.0) as f32")),
     ("the ack seeds waterjumptime 0", lambda s: sub(s, PRED, "self.ack_state = last.after;",
         "self.ack_state = last.after; self.ack_state.waterjumptime = 0.0;")),
     ("hwsv keeps waterjumptime in the global pmove",

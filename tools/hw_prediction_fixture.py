@@ -16,7 +16,7 @@ def prediction_lib(work, mutant=None):
     if mutant is not None:
         root = Path(work) / 'lib.rs'
         if not root.exists():
-            for module in ('msg_io.rs', 'sizebuf.rs'):
+            for module in ('msg_io.rs', 'sizebuf.rs', 'physent.rs'):
                 (Path(work) / module).symlink_to(SRC / module)
             root.write_bytes((SRC / 'lib.rs').read_bytes())
         # Only the predictor changes between mutations in the same workspace.
