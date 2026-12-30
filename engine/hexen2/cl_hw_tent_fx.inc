@@ -586,15 +586,8 @@ extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		int (*byte_read)(void), int (*draw)(void),
 		hwcl_particle_radius_fn particles,
 		double now, int (*resolve)(int, qmodel_t **, int *),
-		hwcl_explosion_update_fn check_space, hwcl_spawn_motion_fn spawn,
+		hwcl_spawn_motion_fn spawn,
 		int (*sound)(int, int, vec3_t));
-
-/* remove tent if not in open air */
-static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
-{
-	if (!HWCL_TEntEmpty (ex->origin))
-		ex->endTime = ex->startTime;
-}
 
 extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double now, double dt, int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), hwcl_explosion_update_fn update,
@@ -846,7 +839,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWBONERIC:
 		Host_Propagate (HWCL_TryReadBoneHit (type, HWCL_ReadTEntPoint, MSG_ReadByte,
 				rand, R_RunParticleEffect4, cl.time,
-				HWCL_TryEffectModelFrames, HWCL_CheckSpaceThink, HWCL_SpawnMotion, HWCL_TrySoundChan));
+				HWCL_TryEffectModelFrames, HWCL_SpawnMotion, HWCL_TrySoundChan));
 		return;
 
 	case HWTE_HWRAVENDIE:

@@ -1488,14 +1488,30 @@ static void test_effects (void)
 			expect (ex->endTime == cl.time + (rand () % 50) / 100.0 &&
 				ex->origin[0] == 10 && ex->origin[1] == 20 && ex->origin[2] == 30 &&
 					ex->flags == (HWEX_ROTATE | HWEX_COLLIDE) && !ex->exflags &&
-					ex->data == 250 && ex->frameFunc == HWCL_CheckSpaceThink,
-					"unspun shard lifetime and collision", n);
+					ex->data == 250,
+					"unspun shard lifetime and draw flags", n);
 			for (int j = 0; j < 3; ++j)
 				expect (ex->angles[j] == rand () % 700, "shard orientation", n);
 			for (int j = 0; j < 3; ++j)
 				expect (ex->avel[j] == rand () % 700, "shard angular velocity", n);
 		}
 		expect (rand () == next, "bone impact RNG cursor", r);
+		/* Hold all shards alive through an open step and a blocked step,
+		 * independent of their random lifetimes. Ghosts and flash never probe. */
+		for (n = 0; n < 20; ++n)
+			hwcl_explosions[1 + ghosts + n].endTime = cl.time + 1;
+		leaf_probes = 0;
+		test_leaf.contents = CONTENTS_EMPTY;
+		expect (run_frame (.0625) == 21 + ghosts && leaf_probes == 20 &&
+				last_probe[0] == 10 + ex->velocity[0] * .0625,
+				"shards probe the moved position in open air", r);
+		test_leaf.contents = CONTENTS_SOLID;
+		expect (run_frame (.0625) == 21 + ghosts && leaf_probes == 40 &&
+				last_probe[0] == 10 + ex->velocity[0] * .125,
+				"shards draw on the contact frame", r);
+		expect (run_frame (.0625) == 1 + ghosts && leaf_probes == 40 && !ex->model,
+				"only flash and ghosts survive contact", r);
+		test_leaf.contents = CONTENTS_EMPTY;
 	}
 	reset_world ();
 
