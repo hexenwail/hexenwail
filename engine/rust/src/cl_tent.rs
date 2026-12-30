@@ -1182,36 +1182,42 @@ fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
 extern "C" fn try_read_raven_smoke(
     dying: i32, now: f64, lifetime: f64, point: extern "C" fn(&mut Vec3) -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &Vec3, &Vec3, f64, f64),
-    sound: extern "C" fn(i32, &mut Vec3) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+    sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut origin = [0.0; 3];
     if point(&mut origin) == 0 { return 0; }
     let mut white = core::ptr::null_mut();
     let status = resolve(5, &mut white);
     if status != 0 { return status; }
-    let end = now + lifetime;
+    let mut puff = ExplosionMotion {
+        origin, start: now, end: now + lifetime, ..Default::default()
+    };
     if dying != 0 {
         // Resolve red only after the first puff: cancellation keeps it.
         if !white.is_null() {
-            emit(white, &origin, &[0.0, 8.0, -10.0], now, end);
+            puff.velocity = [0.0, 8.0, -10.0];
+            emit(white, &puff, 0);
         }
         let mut red = core::ptr::null_mut();
         let status = resolve(6, &mut red);
         if status != 0 { return status; }
         if !red.is_null() {
-            emit(red, &origin, &[0.0, 0.0, -10.0], now, end);
+            puff.velocity = [0.0, 0.0, -10.0];
+            emit(red, &puff, 0);
         }
         if !white.is_null() {
-            emit(white, &origin, &[0.0, -8.0, -10.0], now, end);
+            puff.velocity = [0.0, -8.0, -10.0];
+            emit(white, &puff, 0);
         }
     } else if !white.is_null() {
+        puff.velocity[2] = 8.0;
         for offset in [0.0, 5.0, 10.0] {
-            let pos = [origin[0], origin[1], origin[2] - offset];
-            emit(white, &pos, &[0.0, 0.0, 8.0], now, end);
+            puff.origin[2] = origin[2] - offset;
+            emit(white, &puff, 0);
         }
     }
-    sound(if dying != 0 { 8 } else { 9 }, &mut origin)
+    sound(1, if dying != 0 { 8 } else { 9 }, &mut origin)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1289,29 +1295,36 @@ extern "C" fn impact_sprite(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryPointImpact"]
 extern "C" fn try_point_impact(
-    kind: i32, pos: &mut Vec3, sound: &mut i32, point: extern "C" fn(&mut Vec3) -> i32,
-    mark: extern "C" fn(i32, &mut Vec3), lit: extern "C" fn(i32, &Vec3) -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &Vec3, i32),
+    kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
+    mark: extern "C" fn(i32, &mut Vec3),
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+    sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
-    *sound = -1;
-    if point(pos) == 0 { return 0; }
-    mark(kind, pos);
+    let mut pos = [0.0; 3];
+    if point(&mut pos) == 0 { return 0; }
+    mark(kind, &mut pos);
+    let (id, sample, grenade_size) = match kind {
+        33 => (1, None, 250),
+        47 => (0, Some(4), 0),
+        51 => (53, Some(18), 0),
+        _ => unreachable!(),
+    };
     // A missing sprite still allows sound. Cancellation stops the packet.
-    if kind == 51 {
-        let status = lit(53, pos); // axe spark
-        if status == 0 { *sound = 18; }
-        return status;
-    }
-    let grenade = kind == 33;
     let mut model = core::ptr::null_mut();
-    let status = resolve(if grenade { 1 } else { 0 }, &mut model);
+    let status = resolve(id, &mut model);
     if status != 0 { return status; }
     if !model.is_null() {
-        emit(model, pos, if grenade { 250 } else { 0 });
+        let mut sprite = ExplosionMotion::default();
+        if kind == 51 {
+            sprite.origin = pos;
+            purify_sprite(&mut sprite, now, frames(model));
+        } else {
+            impact_sprite(&mut sprite, &pos, None, now, frames(model));
+        }
+        emit(model, &sprite, grenade_size);
     }
-    if !grenade { *sound = 4; }
-    0
+    sample.map_or(0, |id| sound(0, id, &mut pos))
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

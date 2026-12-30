@@ -1149,6 +1149,22 @@ static void test_effects (void)
 		}
 	}
 
+	for (i = 0; i < sizeof(point_types) / sizeof(point_types[0]); ++i)
+	{
+		int type = point_types[i];
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "point playback bank", type);
+		begin (type);
+		put_coord3 (1, 2, 3);
+		host_status = 0;
+		cancel_sound = 3;
+		run_exact (type, "cancel point playback");
+		cancel_sound = 0;
+		expect (live_explosions () == 1 && (type == HWTE_BIGGRENADE ?
+				!host_status && !impact.sample : host_status == 3 && !sound_channel && impact.sample),
+				"point playback follows placement and skips silent grenades", type);
+	}
+
 	static const struct { int type, model; } impacts[] = {
 		{HWTE_DRILLA_EXPLODE, HWM_GEN_EXPL}, {HWTE_BIGGRENADE, HWM_SM_EXPLD},
 		{HWTE_HWBONEPOWER2, HWM_WHTSMK1}, {HWTE_ICEHIT, HWM_ICEHIT},

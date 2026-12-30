@@ -790,23 +790,11 @@ _Static_assert (HWM_WHTSMK1 == 5 && HWM_REDSMK1 == 6 && HWS_RAVENDIE == 8 && HWS
 		"cl_tent.rs raven smoke and sounds");
 extern int HWCL_TryReadRavenSmoke (int dying, double now, double lifetime, int (*point)(vec3_t),
 		int (*resolve)(int, qmodel_t **),
-		void (*emit)(qmodel_t *, const vec3_t, const vec3_t, double, double),
-		int (*sound)(int, vec3_t));
+		void (*emit)(qmodel_t *, const void *, int), int (*sound)(int, int, vec3_t));
 
-static int HWCL_RavenSound (int id, vec3_t pos)
+static int HWCL_SpriteFrames (qmodel_t *model)
 {
-	return HWCL_TryTEntSound (1, hwcl_tent_sfx[id], pos);
-}
-
-static void HWCL_EmitRavenSmoke (qmodel_t *model, const vec3_t pos, const vec3_t velocity,
-		double start, double end)
-{
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	ex->model = model;
-	VectorCopy (pos, ex->origin);
-	VectorCopy (velocity, ex->velocity);
-	ex->startTime = start;
-	ex->endTime = end;
+	return model->numframes;
 }
 
 _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
@@ -1091,9 +1079,9 @@ static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
 
 _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
-extern int HWCL_TryPointImpact (int type, vec3_t pos, int *sound, int (*point)(vec3_t),
-		void (*mark)(int, vec3_t), int (*lit)(int, const vec3_t),
-		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const vec3_t, int));
+extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t),
+		void (*mark)(int, vec3_t), int (*resolve)(int, qmodel_t **), int (*frames)(qmodel_t *),
+		void (*emit)(qmodel_t *, const void *, int), int (*sound)(int, int, vec3_t));
 
 static void HWCL_MarkPointImpact (int type, vec3_t pos)
 {
@@ -1104,11 +1092,11 @@ static void HWCL_MarkPointImpact (int type, vec3_t pos)
 		R_RunParticleEffect (pos, pos, 225, 1024);
 }
 
-static void HWCL_EmitPointImpact (qmodel_t *model, const vec3_t pos, int grenade_size)
+static void HWCL_EmitImpactSprite (qmodel_t *model, const void *motion, int grenade_size)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
 	ex->model = model;
-	HWCL_ImpactSprite (ex, pos, NULL, cl.time, model->numframes);
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	if (grenade_size)
 	{
 		ex->frameFunc = HWCL_MultiGrenadeThink;
@@ -1204,17 +1192,10 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_DRILLA_EXPLODE:
 	case HWTE_BIGGRENADE:
 	case HWTE_AXE_BOUNCE:
-	{
-		int sound = -1;
-		vec3_t hit = {0};
-		int status = HWCL_TryPointImpact (type, hit, &sound, HWCL_ReadTEntPoint,
-				HWCL_MarkPointImpact, HWCL_TryLitImpact, HWCL_TryEffectModel, HWCL_EmitPointImpact);
-		if (status)
-			Host_Propagate (status);
-		else if (sound >= 0)
-			HWCL_TEntSound (sound, hit);
+		Host_Propagate (HWCL_TryPointImpact (type, cl.time, HWCL_ReadTEntPoint,
+				HWCL_MarkPointImpact, HWCL_TryEffectModel, HWCL_SpriteFrames,
+				HWCL_EmitImpactSprite, HWCL_TrySoundChan));
 		return;
-	}
 
 	case HWTE_CHUNK:
 	case HWTE_CHUNK2:
@@ -1247,7 +1228,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWRAVENDIE:
 	case HWTE_HWRAVENEXPLODE:
 		Host_Propagate (HWCL_TryReadRavenSmoke (type == HWTE_HWRAVENDIE, cl.time, HX_FRAME_TIME * 10,
-				HWCL_ReadTEntPoint, HWCL_TryEffectModel, HWCL_EmitRavenSmoke, HWCL_RavenSound));
+				HWCL_ReadTEntPoint, HWCL_TryEffectModel, HWCL_EmitImpactSprite, HWCL_TrySoundChan));
 		return;
 
 	case HWTE_HWBONEPOWER2:
