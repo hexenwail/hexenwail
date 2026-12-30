@@ -165,23 +165,26 @@ mod live {
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
 
-    crate::vm_export!(
-        CL_MultiHWEffect,
-        CL_TryMultiHWEffect,
-        multi_effect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3])
-    );
-    unsafe fn multi_effect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3]) -> VmResult<()> {
+    crate::vm_export!(CL_MultiHWEffect, CL_TryMultiHWEffect, multi_effect());
+    unsafe fn multi_effect() -> VmResult<()> {
+        // A short volley must not replace even the first live effect.
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        let slots = [byte(), byte(), byte()];
+        if crate::msg_io::msg_badread != 0 {
+            return Ok(());
+        }
         let map = crate::cl_parse_h2::renderer_colormap();
-        for &idx in slots {
+        for idx in slots {
             start_effect(idx, 72);
             let m = &mut cl.effects[idx as usize].data.missile;
-            m.origin = *origin;
-            m.velocity = *velocity;
+            m.origin = origin;
+            m.velocity = velocity;
             if !init_effect(idx, 1, 0.0, map)? {
                 free(idx as usize);
             }
         }
-        R_ParticleExplosion(origin);
+        R_ParticleExplosion(&origin);
         Ok(())
     }
 

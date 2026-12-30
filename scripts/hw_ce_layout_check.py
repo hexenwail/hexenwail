@@ -290,15 +290,15 @@ def main():
     # less the svc byte, which the client consumes before dispatching
     m_size = m_straight - 1 + 3 * m_loop_once
 
-    # Reader side has the mirror-image fixed loop; count it the same way.
-    parse_multi = function_body(cl, "static qboolean HWCL_ParseMultiEffect")
-    r_loop = parse_multi[parse_multi.index("for ("):] if "for (" in parse_multi else ""
-    r_straight, _ = reader_arm_size(parse_multi[:len(parse_multi) - len(r_loop)])
-    r_loop_once, _ = reader_arm_size(r_loop)
-    if r_loop_once != 1 or "i < 3" not in r_loop:
-        problems.append("multieffect: the reader's slot loop is no longer "
-                        "3 x 1 byte; re-derive it by hand")
-    r_multi = r_straight + 3 * r_loop_once
+    effects = strip_comments(open(CL_EFFECT, encoding="utf-8").read())
+
+    def rust_payload(signature):
+        body = function_body(effects, signature)
+        sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
+        return sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", body))
+
+    header, _ = reader_arm_size(function_body(cl, "static qboolean HWCL_ReadMultiEffectType"))
+    r_multi = header + rust_payload("fn multi_effect(")
     if m_size != r_multi:
         problems.append("multieffect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (m_size, r_multi))
@@ -307,10 +307,7 @@ def main():
     turn = function_body(pr, "static void PF_turneffect")
     t_size = sum(WRITE_SIZES[k] for k in WRITE_RE.findall(turn))
     t_size -= 1  # the svc byte itself is not payload
-    effects = strip_comments(open(CL_EFFECT, encoding="utf-8").read())
-    parse_turn = function_body(effects, "fn CL_TurnHWEffect(")
-    sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
-    r_turn = sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", parse_turn))
+    r_turn = rust_payload("fn CL_TurnHWEffect(")
     if t_size != r_turn:
         problems.append("turn_effect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (t_size, r_turn))
