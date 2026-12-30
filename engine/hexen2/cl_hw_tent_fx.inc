@@ -369,8 +369,6 @@ _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 
 extern void HWCL_InitCrossbowHit (hwcl_explosion_t *ex, double now, const vec3_t pos,
 		const vec3_t direction, const vec3_t angles, int (*spin_draw)(void));
 extern int HWCL_CubeBeam (const vec3_t cube, const vec3_t target, vec3_t source, vec3_t dest);
-extern void HWCL_RadialBolt (const vec3_t origin, int yaw, int pitch, vec3_t dest,
-		void (*direction)(float, float, float, vec3_t));
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -891,7 +889,8 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 }
 
 extern void HWCL_BurstBolts (int ent, const vec3_t pos, int (*draw)(void),
-		int (*emit)(int, int, const vec3_t, const vec3_t));
+		int (*emit)(int, int, const vec3_t, const vec3_t),
+		void (*radial)(float, float, float, vec3_t));
 
 static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest)
 {
@@ -899,10 +898,10 @@ static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3
 			HWM_STLGHTNG, -1, -1, -1, source, dest, NULL);
 }
 
-static void HWCL_LightningBurst (int ent, vec3_t pos)
+static void HWCL_LightningBurst (int ent, vec3_t pos, qboolean radial)
 {
 	HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
-	HWCL_BurstBolts (ent, pos, rand, HWCL_EmitBurstBolt);
+	HWCL_BurstBolts (ent, pos, rand, HWCL_EmitBurstBolt, radial ? HWCL_TEntDirection : NULL);
 }
 
 _Static_assert (HWANIM_SWORD == 3 && HWANIM_ZAP == 4 && MLS_ABSLIGHT == 7,
@@ -1264,7 +1263,7 @@ static void HWCL_TEntEffect (int type)
 		ent = MSG_ReadShort ();
 		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
 			return;
-		HWCL_LightningBurst (ent, org);
+		HWCL_LightningBurst (ent, org, false);
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -1307,7 +1306,7 @@ static void HWCL_TEntEffect (int type)
 		R_AddDecal (pos, DECAL_SCORCH);
 #endif
 		if (HWCL_TEntEntityOrigin (ent, org))
-			HWCL_LightningBurst (ent, pos);
+			HWCL_LightningBurst (ent, pos, false);
 		HWCL_Shock (pos, HWANIM_SWORD);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
@@ -1750,17 +1749,7 @@ static void HWCL_TEntEffect (int type)
 		ent = MSG_ReadShort ();		/* the original looked it up and ignored it */
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
-		for (i = 0; i < 10; i++)
-		{	/* make some lightning */
-			vec3_t dest = {0};
-			int yaw = rand();
-
-			HWCL_RadialBolt (pos, yaw, rand(), dest, HWCL_TEntDirection);
-			if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, i, i, 0.5, 0,
-					HWM_STLGHTNG, -1, -1, -1, pos, dest, NULL))
-				break;
-		}
+		HWCL_LightningBurst (ent, pos, true);
 		return;
 	}
 }

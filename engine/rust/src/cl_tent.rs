@@ -105,30 +105,27 @@ extern "C" fn cube_beam(
 extern "C" fn burst_bolts(
     entity: i32, origin: &Vec3, draw: extern "C" fn() -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3) -> i32,
+    radial: Option<extern "C" fn(f32, f32, f32, &mut Vec3)>,
 ) {
-    for tag in 0..5 {
+    let count = if radial.is_some() { 10 } else { 5 };
+    for tag in 0..count {
         let mut source = *origin;
-        source[0] += (draw() % 30 - 15) as f32;
-        source[1] += (draw() % 30 - 15) as f32;
-        let mut dest = source;
-        dest[0] += (draw() % 80 - 40) as f32;
-        dest[1] += (draw() % 80 - 40) as f32;
-        dest[2] += (64 + draw() % 48) as f32;
+        let mut dest;
+        if let Some(direction) = radial {
+            let angle = || ((draw() % 628) as f64 / 100.0) as f32;
+            dest = [0.0; 3];
+            direction(angle(), angle(), 75.0, &mut dest);
+            for i in 0..3 { dest[i] += origin[i]; }
+        } else {
+            source[0] += (draw() % 30 - 15) as f32;
+            source[1] += (draw() % 30 - 15) as f32;
+            dest = source;
+            dest[0] += (draw() % 80 - 40) as f32;
+            dest[1] += (draw() % 80 - 40) as f32;
+            dest[2] += (64 + draw() % 48) as f32;
+        }
         // A refused stream consumes its own draws, but no later bolts'.
         if emit(entity, tag, &source, &dest) == 0 { break; }
-    }
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_RadialBolt"]
-extern "C" fn radial_bolt(
-    origin: &Vec3, yaw: i32, pitch: i32, dest: &mut Vec3,
-    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
-) {
-    let radians = |roll: i32| ((roll % 628) as f64 / 100.0) as f32;
-    direction(radians(yaw), radians(pitch), 75.0, dest);
-    for i in 0..3 {
-        dest[i] += origin[i];
     }
 }
 
