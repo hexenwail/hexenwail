@@ -445,13 +445,14 @@ _Static_assert (HWTE_AXE == 70 && HWTE_SWORD_SHOT == 72 && HWTE_ICESHOT == 73 &&
 		"cl_tent.rs projectile speeds");
 extern hwcl_shot_plan_t HWCL_Flight (int type, int yaw, int pitch, int length, int wire_speed,
 		void (*direction)(float, float, float, vec3_t));
-typedef struct { hwcl_flight_t flight; vec3_t spread; int side_scale; } hwcl_rain_t;
+typedef struct { hwcl_flight_t flight; vec3_t right; int count, scale, side_scale; } hwcl_rain_t;
 extern hwcl_rain_t HWCL_RainFlight (int yaw, int pitch, int length, int health,
-		void (*direction)(float, float, float, vec3_t));
+		void (*direction)(float, float, float, vec3_t),
+		void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t));
 
 extern void HWCL_InitFlyer (hwcl_explosion_t *ex, const vec3_t pos, const hwcl_flight_t *flight, double now);
 extern void HWCL_InitRainDrop (hwcl_explosion_t *ex, const vec3_t pos, const hwcl_rain_t *rain,
-		double now, const vec3_t right, int part, int health);
+		double now, int part);
 _Static_assert (HWEX_COLLIDE == 2, "cl_tent.rs rain collision");
 extern void HWCL_InitShotLayer (hwcl_explosion_t *ex, int ice, int outer, int reused);
 
@@ -1474,17 +1475,13 @@ static void HWCL_TEntEffect (int type)
 
 		if (type == HWTE_BLOODRAIN)
 		{
-			hwcl_rain_t rain = HWCL_RainFlight (yaw, pitch, length, health, HWCL_TEntDirection);
-			vec3_t forward, right = {0}, up;
-
-			if (rain.side_scale)
-				AngleVectors (rain.spread, forward, right, up);
-			for (i = 0; i < (rain.side_scale ? 3 : 1); i++)
+		hwcl_rain_t rain = HWCL_RainFlight (yaw, pitch, length, health, HWCL_TEntDirection, AngleVectors);
+		for (i = 0; i < rain.count; i++)
 			{
 				ex = HWCL_NewExplosion (HWM_SUCWP1P);
 				if (!ex)
 					break;
-				HWCL_InitRainDrop (ex, pos, &rain, cl.time, right, i, health);
+				HWCL_InitRainDrop (ex, pos, &rain, cl.time, i);
 				ex->trail = rt_blood;
 				ex->frameFunc = HWCL_UpdateShot;
 				HWCL_TEntMuzzle (type, ex);

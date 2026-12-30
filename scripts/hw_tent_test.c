@@ -245,9 +245,11 @@ static float VectorNormalizeFast (vec3_t v)
 static void q_sincosrad (float a, float *s, float *c) { *s = sinf (a); *c = cosf (a); }
 static void q_sincosdeg (float a, float *s, float *c) { q_sincosrad (a * (float)M_PI / 180, s, c); }
 
+static int basis_calls;
 static vec3_t last_basis_angles;
 static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 {
+	++basis_calls;
 	VectorCopy (angles, last_basis_angles);
 	VectorSet (f, 1, 0, 0); VectorSet (r, 0, -1, 0); VectorSet (u, 0, 0, 1);
 }
@@ -3270,17 +3272,34 @@ static void test_muzzle_hooks (void)
 		}
 	}
 
+	for (int health = 0; health <= 255; ++health)
+	{
+		basis_calls = 0;
+		hwcl_rain_t rain = HWCL_RainFlight (17, 91, 255, health, HWCL_TEntDirection, AngleVectors);
+		expect (rain.count == (health > 90 ? 3 : 1) && basis_calls == (health > 90),
+			"rain computes one basis only for a three-drop spread", health);
+		const vec3_t pos = {10, 20, 30};
+		for (n = 0; n < rain.count; ++n)
+		{
+			hwcl_explosion_t drop = {0};
+			HWCL_InitRainDrop (&drop, pos, &rain, 0, n);
+			expect (drop.scale == health - (n ? 90 : 0) &&
+				drop.origin[1] == (n == 1 ? 13 : n == 2 ? 27 : 20), "rain scale and offset", health);
+		}
+	}
+
 	/* The replay AngleVectors stub returns an axis-aligned right vector.
 	 * Exercise all components, including a fractional launch time. */
 	{
 		const vec3_t pos = {10, -20, 30}, right = {.25f, -.5f, .75f};
-		hwcl_rain_t rain = HWCL_RainFlight (17, 91, 255, 91, HWCL_TEntDirection);
+		hwcl_rain_t rain = HWCL_RainFlight (17, 91, 255, 91, HWCL_TEntDirection, AngleVectors);
+		VectorCopy (right, rain.right);
 		for (n = 0; n < 3; ++n)
 		{
 			hwcl_explosion_t drop = {0};
 			vec3_t expected;
 			VectorMA (pos, n == 0 ? 0 : n == 1 ? 7 : -7, right, expected);
-			HWCL_InitRainDrop (&drop, pos, &rain, 12.125, right, n, 91);
+			HWCL_InitRainDrop (&drop, pos, &rain, 12.125, n);
 			expect (!memcmp (expected, drop.origin, sizeof(expected)) &&
 				!memcmp (rain.flight.velocity, drop.velocity, sizeof(vec3_t)) &&
 				!memcmp (rain.flight.angles, drop.angles, sizeof(vec3_t)) &&
