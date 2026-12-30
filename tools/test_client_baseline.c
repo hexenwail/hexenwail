@@ -421,6 +421,46 @@ static void test_hw_sound_channel (void)
 		assert (!ch->sfx);
 		cl.sound_precache[2] = NULL;
 	}
+
+	/* svc_player_sound is sent without playerinfo for an unseen player.
+	 * Keep the next opcode aligned even for rejected slots and samples. */
+	const int last = HWCL_MAX_CLIENTS - 1;
+	const int sample = MAX_SOUNDS - 1;
+	const struct { int slot, index, audible; } cases[] = {
+		{0, 0, 0}, {0, -1, 0}, {0, MAX_SOUNDS, 0}, {0, 42, 0},
+		{HWCL_MAX_CLIENTS, sample, 0}, {255, sample, 0},
+		{0, sample, 1}, {last, sample, 1},
+	};
+	cl.maxclients = HWCL_MAX_CLIENTS;
+	cl.sound_precache[0] = cl.sound_precache[sample] = &test_sfx;
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+	{
+		int n = 0;
+		buf[n++] = cases[i].slot;
+		put_short (buf, &n, -12);
+		put_short (buf, &n, 20);
+		put_short (buf, &n, 33);
+		put_short (buf, &n, cases[i].index);
+		buf[n] = svc_stufftext;
+		memset (snd_channels, 0, sizeof(snd_channels));
+		for (int cut = 0; cut < n; cut++)
+		{
+			packet_begin (buf, cut);
+			assert (!HWCL_TrySound (HW_SVC_PLAYER_SOUND));
+			assert (msg_badread && msg_readcount <= cut && !ch->sfx);
+		}
+		packet_begin (buf, n + 1);
+		assert (!HWCL_TrySound (HW_SVC_PLAYER_SOUND));
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_stufftext);
+		assert (!!ch->sfx == cases[i].audible);
+		if (!cases[i].audible) continue;
+		assert (ch->sfx == &test_sfx && ch->entnum == cases[i].slot + 1 && ch->entchannel == 2);
+		assert (ch->origin[0] == -1.5f && ch->origin[1] == 2.5f && ch->origin[2] == 4.125f);
+		assert (ch->master_vol == 255 && ch->dist_mult == 0.001f);
+		S_StopSound (ch->entnum, 2);
+	}
+	cl.sound_precache[0] = cl.sound_precache[sample] = NULL;
+	cl.maxclients = 0;
 }
 
 static int parse_static_sound (int hw)

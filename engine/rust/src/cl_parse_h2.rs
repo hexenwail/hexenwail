@@ -763,6 +763,22 @@ impl SoundMessage {
 
 #[export_name = "HWCL_TrySound"]
 unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
+    const PLAYER_SOUND: i32 = 73;
+    if cmd == PLAYER_SOUND {
+        // An unseen player can still be heard. Unlike svc_sound, the slot
+        // precedes the origin and a signed sample short ends the record.
+        let slot = byte();
+        let mut sound = SoundMessage {
+            entity: slot + 1,
+            channel: 2,
+            origin: coords(),
+            index: short(),
+            volume: 1.0,
+            attenuation: 1.0,
+        };
+        if !(0..*F.maxclients).contains(&slot) { return 0; }
+        return sound.play(Sound, true);
+    }
     let mut sound = SoundMessage::default();
     let action = sound.read(cmd, true);
     sound.play(action, true)
