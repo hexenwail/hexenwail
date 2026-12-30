@@ -889,6 +889,34 @@ static void test_effects (void)
 	run_exact (HWTE_SUNSTAFF_CHEAP, "sunstaff, 200 reflections");
 	expect (stream_calls == 3, "sunstaff: at most 3 beams", HWTE_SUNSTAFF_CHEAP);
 
+	/* Hammer bolts use the entity origin; a sword still flashes without it. */
+	for (r = 0; r < 2; ++r)
+	for (int mode = 0; mode < 3; ++mode)
+	{
+		int type = r ? HWTE_SWORD_EXPLOSION : HWTE_LIGHTNING_HAMMER;
+		int next, draws = mode == 1 ? 0 : mode == 2 ? 6 : 26;
+		reset_world ();
+		stream_calls = 0;
+		entities_present = mode != 1;
+		models_missing = mode == 2;
+		put_fixed (type, hwte_fixed_size[type], 5);
+		srand (42);
+		run_exact (type, "lightning burst");
+		next = rand ();
+		srand (42);
+		for (n = 0; n < draws; ++n) (void)rand ();
+		expect (stream_calls == (mode ? 0 : 5) && rand () == next,
+				"burst stops drawing on the first refused bolt", type);
+		expect (live_explosions () == (r && !models_missing), "only sword adds a shock", type);
+		if (r && !models_missing)
+		{
+			ex = hwcl_explosions;
+			expect (ex->origin[0] == 1 && ex->animation == HWANIM_SWORD && ex->scale == 100 &&
+					ex->abslight == 128 && ex->skin == 0 && ex->endTime == cl.time + 1,
+					"sword shock uses packet origin regardless of entity", type);
+		}
+	}
+
 	/* a chain longer than the original kept */
 	reset_world ();
 	stream_calls = 0;
@@ -897,9 +925,18 @@ static void test_effects (void)
 	for (n = 0; n < 40; n++)
 		put_coord3 (n + 1, 1, 1);
 	put_coord3 (0, 0, 0);
+	srand (42);
 	run_exact (HWTE_CHAINLIGHTNING, "chain, 40 targets");
 	expect (stream_calls == 8, "chain: 9 targets kept, 8 bolts",
 			HWTE_CHAINLIGHTNING);
+	srand (42);
+	for (n = 0; n < 8; ++n)
+	{
+		ex = &hwcl_explosions[n];
+		expect (ex->origin[0] == n + 2 && ex->animation == HWANIM_ZAP && ex->scale == 150 &&
+				ex->abslight == 224 && ex->endTime == cl.time + 0.3 && ex->skin == (rand () & 1),
+				"chain shock at each accepted destination", n);
+	}
 
 	/* 11. teleport skins: the wire value is held to the model skin range */
 	{

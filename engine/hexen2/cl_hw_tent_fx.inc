@@ -973,6 +973,38 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 	}
 }
 
+static void HWCL_LightningBurst (int ent, vec3_t pos)
+{
+	HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
+	for (int i = 0; i < 5; i++)
+	{
+		vec3_t source, dest;
+		VectorCopy (pos, source);
+		source[0] += (rand() % 30) - 15;
+		source[1] += (rand() % 30) - 15;
+		VectorCopy (source, dest);
+		dest[0] += (rand() % 80) - 40;
+		dest[1] += (rand() % 80) - 40;
+		dest[2] += 64 + (rand() % 48);
+		if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, i, i, 0.5, 0,
+				HWM_STLGHTNG, -1, -1, -1, source, dest, NULL))
+			break;
+	}
+}
+
+_Static_assert (HWANIM_SWORD == 3 && HWANIM_ZAP == 4 && MLS_ABSLIGHT == 7,
+		"cl_tent.rs shock animation");
+extern void HWCL_InitShock (hwcl_explosion_t *ex, double now, int animation, int skin);
+
+static void HWCL_Shock (const vec3_t pos, int animation)
+{
+	hwcl_explosion_t *ex = HWCL_NewExplosion (HWM_VORPSHOK);
+	if (!ex)
+		return;
+	VectorCopy (pos, ex->origin);
+	HWCL_InitShock (ex, cl.time, animation, animation == HWANIM_ZAP ? rand() & 1 : 0);
+}
+
 /* The "spray of sprites around pos" explosions (METEORHIT's blast,
  * AXE_EXPLODE, TIME_BOMB, PURIFY2_EXPLODE, ACIDBALL, ACIDBLOB) share this
  * placement: jitter the origin by +-jitter, fly outward at spread times
@@ -1413,22 +1445,7 @@ static void HWCL_TEntEffect (int type)
 		ent = MSG_ReadShort ();
 		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
 			return;
-		HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, org);
-		for (i = 0; i < 5; i++)
-		{	/* make some lightning */
-			vec3_t	source, dest;
-
-			VectorCopy (org, source);
-			source[0] += (rand() % 30) - 15;
-			source[1] += (rand() % 30) - 15;
-			VectorCopy (source, dest);
-			dest[0] += (rand() % 80) - 40;
-			dest[1] += (rand() % 80) - 40;
-			dest[2] += 64 + (rand() % 48);
-			if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, i, i, 0.5, 0,
-					HWM_STLGHTNG, -1, -1, -1, source, dest, NULL))
-				break;
-		}
+		HWCL_LightningBurst (ent, org);
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -1489,37 +1506,8 @@ static void HWCL_TEntEffect (int type)
 		R_AddDecal (pos, DECAL_SCORCH);
 #endif
 		if (HWCL_TEntEntityOrigin (ent, org))
-		{
-			HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
-			for (i = 0; i < 5; i++)
-			{	/* make some lightning */
-				vec3_t	source, dest;
-
-				VectorCopy (pos, source);
-				source[0] += (rand() % 30) - 15;
-				source[1] += (rand() % 30) - 15;
-				VectorCopy (source, dest);
-				dest[0] += (rand() % 80) - 40;
-				dest[1] += (rand() % 80) - 40;
-				dest[2] += 64 + (rand() % 48);
-				if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, i, i,
-						0.5, 0, HWM_STLGHTNG, -1, -1, -1,
-						source, dest, NULL))
-					break;
-			}
-		}
-		ex = HWCL_NewExplosion (HWM_VORPSHOK);
-		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + 1.0;
-			ex->flags |= MLS_ABSLIGHT;
-			ex->abslight = 128;
-			ex->skin = 0;
-			ex->scale = 100;
-			ex->animation = HWANIM_SWORD;
-		}
+			HWCL_LightningBurst (ent, pos);
+		HWCL_Shock (pos, HWANIM_SWORD);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 
@@ -2443,7 +2431,6 @@ static void HWCL_TEntSunstaffCheap (int ent, vec3_t points[4], int beams)
  * every point it reaches. */
 static void HWCL_TEntChainLightning (int ent, vec3_t *points, int numTargs)
 {
-	hwcl_explosion_t	*ex;
 	int	i;
 
 	for (i = 0; i < numTargs - 1; i++)
@@ -2452,17 +2439,7 @@ static void HWCL_TEntChainLightning (int ent, vec3_t *points, int numTargs)
 				HWM_STLGHTNG, -1, -1, -1, points[i], points[i + 1],
 				NULL))
 			return;
-		ex = HWCL_NewExplosion (HWM_VORPSHOK);
-		if (!ex)
-			continue;
-		VectorCopy (points[i + 1], ex->origin);
-		ex->startTime = cl.time;
-		ex->endTime = ex->startTime + .3;
-		ex->flags |= MLS_ABSLIGHT;
-		ex->abslight = 224;
-		ex->skin = rand() & 1;
-		ex->scale = 150;
-		ex->animation = HWANIM_ZAP;
+		HWCL_Shock (points[i + 1], HWANIM_ZAP);
 	}
 }
 

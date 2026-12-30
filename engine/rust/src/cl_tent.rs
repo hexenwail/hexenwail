@@ -115,6 +115,24 @@ extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+const SWORD: i32 = 3;
+#[cfg(feature = "cl_hw_serverdata")]
+const ZAP: i32 = 4;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitShock"]
+extern "C" fn init_shock(ex: &mut ExplosionMotion, now: f64, animation: i32, skin: i32) {
+    let chain = animation == ZAP;
+    ex.animation = animation;
+    ex.start = now;
+    ex.end = now + if chain { 0.3 } else { 1.0 };
+    ex.flags |= 7; // MLS_ABSLIGHT
+    ex.light = if chain { 224 } else { 128 };
+    ex.skin = skin;
+    ex.scale = if chain { 150 } else { 100 };
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
     ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, rotate: i32, still: i32, data: f32,
@@ -143,8 +161,6 @@ extern "C" fn step_explosion(
     // update, not the frame already selected for this draw.
     const MISSILE: i32 = 1;
     const TELEPORT: i32 = 2;
-    const SWORD: i32 = 3;
-    const ZAP: i32 = 4;
     const FIREBALL: i32 = 5;
     const SUNBALL: i32 = 6;
     const SMOKE_RING: i32 = 7;
