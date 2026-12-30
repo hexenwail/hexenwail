@@ -3035,6 +3035,7 @@ static void test_effects (void)
 	{
 		int type = zap ? HWTE_CHAINLIGHTNING : HWTE_SWORD_EXPLOSION;
 		reset_world ();
+		cl.time = 42.125;
 		models_missing = missing;
 		srand (42);
 		if (zap && !missing) (void)rand ();
@@ -3045,8 +3046,10 @@ static void test_effects (void)
 			"only a loaded chain shock draws a skin", type);
 		if (!missing)
 			expect (hwcl_explosions[0].model == HWCL_TEntModel (HWM_VORPSHOK) &&
+				hwcl_explosions[0].startTime == cl.time &&
+				hwcl_explosions[0].endTime == cl.time + (zap ? .3 : 1.0) &&
 				hwcl_explosions[0].animation == (zap ? HWANIM_ZAP : HWANIM_SWORD),
-				"shared shock model uses spell-specific animation", type);
+				"shared shock model uses spell-specific animation and deadline", type);
 	}
 
 	for (int overlay = 0; overlay <= 1; ++overlay)
