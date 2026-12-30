@@ -233,7 +233,19 @@ static void HWCL_TEntSound (int id, vec3_t pos)
 }
 
 _Static_assert (HWS_RIC1 == 0 && HWS_RIC2 == 1 && HWS_RIC3 == 2, "HW ricochet bank");
-extern int HWCL_BoneRicochet (int roll);
+_Static_assert (HWTE_HWBONEPOWER2 == 36 && HWTE_ICEHIT == 42 && HWTE_HWTELEPORT == 49 &&
+		HWTE_PLAYER_DEATH == 57 && HWTE_HWBONERIC == 67, "cl_tent.rs sound variants");
+_Static_assert (HWS_BONEHIT == 5 && HWS_BONEWAL == 6 && HWS_ICEFLESH == 10 && HWS_ICEWALL == 11 &&
+		HWS_ICESHATTER == 12 && HWS_TELEFRAG == 21 && HWS_BIG_GIB == 22 && HWS_GIB1 == 23 &&
+		HWS_GIB2 == 24 && HWS_TELEPORT1 == 30, "cl_tent.rs sound slots");
+extern int HWCL_EffectSound (int type, int variant, int (*draw)(void));
+
+static void HWCL_PlayEffectSound (int type, int variant, vec3_t pos)
+{
+	int id = HWCL_EffectSound (type, variant, rand);
+	if (id >= 0)
+		HWCL_TEntSoundChan (type == HWTE_HWBONEPOWER2 ? 1 : 0, id, pos);
+}
 
 static void HWCL_BoneParticles (vec3_t pos, int radius, int count)
 {
@@ -1221,7 +1233,7 @@ static void HWCL_TEntEffect (int type)
 			R_AddDecal (pos, DECAL_IMPACT);
 #endif
 		HWCL_NewImpactSprite (HWM_WHTSMK1, pos, NULL);
-		HWCL_TEntSoundChan (1, cnt2 ? HWS_BONEHIT : HWS_BONEWAL, pos);
+		HWCL_PlayEffectSound (type, cnt2, pos);
 		HWCL_BoneParticles (pos, 3, 7);
 		return;
 
@@ -1269,11 +1281,7 @@ static void HWCL_TEntEffect (int type)
 		}
 		/* make the actual explosion */
 		HWCL_NewImpactSprite (HWM_ICEHIT, pos, NULL);
-		if (cnt2 == 1)
-			HWCL_TEntSound (HWS_ICEWALL, pos);	/* hit a wall */
-		else if (cnt2 == 2)
-			HWCL_TEntSound (HWS_ICESHATTER, pos);
-		else	HWCL_TEntSound (HWS_ICEFLESH, pos);	/* hit a person */
+		HWCL_PlayEffectSound (type, cnt2, pos);
 		return;
 
 	case HWTE_ICESTORM:
@@ -1337,7 +1345,7 @@ static void HWCL_TEntEffect (int type)
 		cnt = MSG_ReadShort ();		/* skin# */
 		if (msg_badread)
 			return;
-		HWCL_TEntSound (HWS_TELEPORT1 + rand() % 5, pos);
+		HWCL_PlayEffectSound (type, 0, pos);
 
 		ex = HWCL_NewExplosion (HWM_TELEPORT);
 		if (ex)
@@ -1467,18 +1475,7 @@ static void HWCL_TEntEffect (int type)
 			HWCL_PlaceExplosion (&t, models[rand() % 3]);
 		}
 
-		switch (style)
-		{
-		case 0:
-			HWCL_TEntSound (HWS_BIG_GIB, pos);
-			break;
-		case 1:
-			HWCL_TEntSound ((rand() % 2) ? HWS_GIB1 : HWS_GIB2, pos);
-			break;
-		case 2:
-			HWCL_TEntSound (HWS_TELEFRAG, pos);
-			break;
-		}
+		HWCL_PlayEffectSound (type, style, pos);
 		return;
 	}
 
@@ -1706,9 +1703,7 @@ static void HWCL_TEntEffect (int type)
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
 		HWCL_BoneParticles (pos, 3, cnt);
-		rnd = HWCL_BoneRicochet (rand());
-		if (rnd >= 0)
-			HWCL_TEntSound (rnd, pos);
+		HWCL_PlayEffectSound (type, 0, pos);
 		return;
 
 	case HWTE_BLOODRAIN:

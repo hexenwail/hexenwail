@@ -1225,16 +1225,28 @@ unsafe fn precache() -> crate::vm_callback::VmResult<()> {
     crate::vm_callback::status(unsafe { load_bank(&raw mut SOUNDS[7], &NAMES[..5]) })
 }
 
-// The HW bank starts with the three native ricochets, without H2's tink.
-// Silence skips playback entirely; a missing selected sample still reserves
-// its sound entity. Draw only after the renderer has emitted the particles.
+// Return a HW bank slot, or -1 for silence. A missing sample still
+// reserves a sound entity. Only randomized variants advance the host RNG.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_BoneRicochet"]
-extern "C" fn bone_ricochet(roll: i32) -> i32 {
-    match roll % 100 {
-        96..=99 => 0,
-        92..=95 => 1,
-        88..=91 => 2,
+#[export_name = "HWCL_EffectSound"]
+extern "C" fn effect_sound(kind: i32, variant: i32, draw: extern "C" fn() -> i32) -> i32 {
+    match kind {
+        36 => if variant != 0 { 5 } else { 6 }, // bone hit or wall
+        42 => match variant { 1 => 11, 2 => 12, _ => 10 }, // wall, shatter, flesh
+        49 => 30 + draw() % 5, // teleport
+        57 => match variant {
+            0 => 22, // mega gib
+            1 => if draw() & 1 != 0 { 23 } else { 24 },
+            2 => 21, // telefrag
+            _ => -1,
+        },
+        // HW starts with the three ricochets, without H2's tink.
+        67 => match draw() % 100 {
+            96..=99 => 0,
+            92..=95 => 1,
+            88..=91 => 2,
+            _ => -1,
+        },
         _ => -1,
     }
 }

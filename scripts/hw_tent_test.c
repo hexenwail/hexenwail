@@ -822,6 +822,9 @@ static void put_gibs (void)
 	put_bytes (4, 10);	/* angle, pitch, force, style */
 }
 
+static int sound_roll, sound_draws;
+static int draw_sound (void) { ++sound_draws; return sound_roll; }
+
 static int max_grenade_draw (void) { return RAND_MAX; }
 
 static void test_effects (void)
@@ -2224,7 +2227,33 @@ static void test_effects (void)
 	for (int roll = 0; roll < 100; ++roll)
 	{
 		int slot = roll > 95 ? HWS_RIC1 : roll > 91 ? HWS_RIC2 : roll > 87 ? HWS_RIC3 : -1;
-		expect (HWCL_BoneRicochet (roll + 100) == slot, "bone ricochet percentile", roll);
+		sound_roll = roll + 100;
+		sound_draws = 0;
+		expect (HWCL_EffectSound (HWTE_HWBONERIC, 0, draw_sound) == slot && sound_draws == 1,
+			"bone ricochet percentile", roll);
+	}
+	for (int variant = 0; variant <= 255; ++variant)
+	{
+		sound_draws = 0;
+		int bone = HWCL_EffectSound (HWTE_HWBONEPOWER2, variant, draw_sound);
+		int ice = HWCL_EffectSound (HWTE_ICEHIT, variant, draw_sound);
+		expect (!sound_draws && bone == (variant ? HWS_BONEHIT : HWS_BONEWAL) &&
+			ice == (variant == 1 ? HWS_ICEWALL : variant == 2 ? HWS_ICESHATTER : HWS_ICEFLESH),
+			"fixed impact sounds preserve the random cursor", variant);
+		for (sound_roll = 0; sound_roll < 2; ++sound_roll)
+		{
+			sound_draws = 0;
+			int death = HWCL_EffectSound (HWTE_PLAYER_DEATH, variant, draw_sound);
+			int wanted = variant == 0 ? HWS_BIG_GIB : variant == 1 ? (sound_roll ? HWS_GIB1 : HWS_GIB2) :
+				variant == 2 ? HWS_TELEFRAG : -1;
+			expect (death == wanted && sound_draws == (variant == 1), "death style and draw count", variant);
+		}
+	}
+	for (sound_roll = 5; sound_roll < 10; ++sound_roll)
+	{
+		sound_draws = 0;
+		int slot = HWCL_EffectSound (HWTE_HWTELEPORT, 0, draw_sound);
+		expect (slot == HWS_TELEPORT1 + sound_roll - 5 && sound_draws == 1, "teleport sound cycle", sound_roll);
 	}
 	for (int seed = 0; seed < 256; ++seed)
 	{
