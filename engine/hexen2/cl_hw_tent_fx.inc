@@ -422,14 +422,14 @@ _Static_assert (HWM_SUCWP1P == 74, "cl_tent.rs blood rain model");
 
 _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
-typedef void (*hwcl_shot_update_fn)(hwcl_explosion_t *);
+typedef void (*hwcl_explosion_update_fn)(hwcl_explosion_t *);
 extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
 		void (*light)(const vec3_t, double),
 		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
 		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(void),
-		hwcl_shot_update_fn update, hwcl_shot_update_fn update_sprite,
-		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float, hwcl_shot_update_fn));
+		hwcl_explosion_update_fn update, hwcl_explosion_update_fn update_sprite,
+		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float, hwcl_explosion_update_fn));
 extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now, double dt, void (*blood)(const vec3_t),
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
@@ -475,9 +475,10 @@ static int HWCL_TryEffectModelFrames (int id, qmodel_t **model, int *frames)
 }
 
 typedef hwcl_explosion_t *(*hwcl_grenade_alloc_fn)(hwcl_explosion_t *, qmodel_t *, float *, vec3_t);
-typedef void (*hwcl_grenade_emit_fn)(hwcl_explosion_t *, const void *, int, float);
+typedef void (*hwcl_grenade_emit_fn)(hwcl_explosion_t *, const void *, hwcl_explosion_update_fn, float);
 extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
 		int (*draw)(void), int rand_max, int (*resolve)(int, qmodel_t **, int *),
+		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward,
 		hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
 
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
@@ -499,14 +500,12 @@ static hwcl_explosion_t *HWCL_AllocGrenade (hwcl_explosion_t *parent, qmodel_t *
 	return slot;
 }
 
-static void HWCL_EmitGrenade (hwcl_explosion_t *missile, const void *motion, int kind, float power)
+static void HWCL_EmitGrenade (hwcl_explosion_t *missile, const void *motion,
+		hwcl_explosion_update_fn update, float power)
 {
 	HWCL_SetMotion (missile, motion);
 	missile->data = power;
-	if (kind == 1)
-		missile->frameFunc = HWCL_MultiGrenadePiece2Think;
-	else if (kind == 2)
-		missile->frameFunc = HWCL_MultiGrenadePieceThink;
+	missile->frameFunc = update;
 }
 
 static void HWCL_StopGrenade (hwcl_explosion_t *ex)
@@ -520,7 +519,8 @@ static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
 	HWCL_StopGrenade (ex);
 	Host_Propagate (HWCL_TryGrenadePieces (ex, cl.time, rand, RAND_MAX,
-			HWCL_TryEffectModelFrames, HWCL_AllocGrenade, HWCL_EmitGrenade));
+			HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
+			HWCL_AllocGrenade, HWCL_EmitGrenade));
 }
 
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
@@ -529,6 +529,7 @@ extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, float power, doubl
 		int frames, int rising, int (*draw)(void), int rand_max,
 		void (*schedule)(hwcl_explosion_t *, double, double, float),
 		void (*read_origin)(hwcl_explosion_t *, vec3_t), int (*resolve)(int, qmodel_t **, int *),
+		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward,
 		hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
 
 static void HWCL_SetGrenadeSchedule (hwcl_explosion_t *ex, double start, double end, float power)
@@ -548,7 +549,8 @@ static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 {
 	Host_Propagate (HWCL_TryGrenadeFragment (ex, ex->data, cl.time, ex->model->numframes,
 			rising, rand, RAND_MAX, HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin,
-			HWCL_TryEffectModelFrames, HWCL_AllocGrenade, HWCL_EmitGrenade));
+			HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
+			HWCL_AllocGrenade, HWCL_EmitGrenade));
 }
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
@@ -949,7 +951,7 @@ static void HWCL_LightLightningBall (const vec3_t pos, double now)
 }
 
 static void HWCL_EmitShot (hwcl_explosion_t *ex, int type, qmodel_t *model,
-		const void *motion, int trail, float data, hwcl_shot_update_fn update)
+		const void *motion, int trail, float data, hwcl_explosion_update_fn update)
 {
 	HWCL_SetMotion (ex, motion);
 	ex->model = model;

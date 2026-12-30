@@ -190,7 +190,7 @@ fn try_lightning_burst(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type ShotUpdate = extern "C" fn(*mut u8);
+type ExplosionUpdate = extern "C" fn(*mut u8);
 
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
@@ -204,8 +204,8 @@ extern "C" fn try_read_shot(
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     alloc: extern "C" fn() -> *mut u8,
-    update: ShotUpdate, update_sprite: ShotUpdate,
-    emit: extern "C" fn(*mut u8, i32, *mut u8, &ExplosionMotion, i32, f32, Option<ShotUpdate>),
+    update: ExplosionUpdate, update_sprite: ExplosionUpdate,
+    emit: extern "C" fn(*mut u8, i32, *mut u8, &ExplosionMotion, i32, f32, Option<ExplosionUpdate>),
 ) -> i32 {
     let Some(packet) = checked_directional_effect(kind, point, byte, short, read_ok) else { return 0; };
     // The flash belongs to the packet, even if the model load is cancelled.
@@ -776,7 +776,7 @@ type FramedModel = extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32;
 #[cfg(feature = "cl_hw_serverdata")]
 type MotionEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 #[cfg(feature = "cl_hw_serverdata")]
-type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, i32, f32);
+type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, Option<ExplosionUpdate>, f32);
 
 // A missing model skips this layer; cancellation stops the effect.
 // Keep effect-specific draws that precede lookup outside the closure.
@@ -795,7 +795,8 @@ fn with_framed_model(id: i32, resolve: FramedModel, launch: impl FnOnce(*mut u8,
 #[export_name = "HWCL_TryGrenadePieces"]
 extern "C" fn try_grenade_pieces(
     parent: *mut u8, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
-    resolve: FramedModel, alloc: GrenadeAlloc, emit: GrenadeEmit,
+    resolve: FramedModel, lateral: ExplosionUpdate, upward: ExplosionUpdate,
+    alloc: GrenadeAlloc, emit: GrenadeEmit,
 ) -> i32 {
     let count = 6 + (draw() & 2);
     for index in 0..count {
@@ -806,7 +807,12 @@ extern "C" fn try_grenade_pieces(
             let slot = alloc(parent, model, &mut power, Some(&mut piece.origin));
             let kind = (index + 1) % 3;
             let power = launch_grenade_piece(&mut piece, now, frames, kind, power, draw, rand_max);
-            emit(slot, &piece, kind, power);
+            let update = match kind {
+                1 => Some(upward),
+                2 => Some(lateral),
+                _ => None,
+            };
+            emit(slot, &piece, update, power);
         });
         if status != 0 { return status; }
     }
@@ -905,9 +911,11 @@ extern "C" fn try_grenade_fragment(
     draw: extern "C" fn() -> i32, rand_max: i32,
     schedule: extern "C" fn(*mut u8, f64, f64, f32),
     read_origin: extern "C" fn(*mut u8, &mut Vec3),
-    resolve: FramedModel, alloc: GrenadeAlloc, emit: GrenadeEmit,
+    resolve: FramedModel, lateral: ExplosionUpdate, upward: ExplosionUpdate,
+    alloc: GrenadeAlloc, emit: GrenadeEmit,
 ) -> i32 {
     let count = schedule_grenade_piece(parent, schedule, power, now, frames, rising, draw, rand_max);
+    let update = if rising != 0 { upward } else { lateral };
     // A child can replace its own parent. Never retain a pool reference
     // across allocation or reuse the previous child's starting point.
     for _ in 0..count {
@@ -919,7 +927,7 @@ extern "C" fn try_grenade_fragment(
             let slot = alloc(parent, model, &mut power, None);
             let mut piece = ExplosionMotion::default();
             let power = init_grenade_child(&mut piece, &child, now, frames, power, rising);
-            emit(slot, &piece, if rising != 0 { 1 } else { 2 }, power);
+            emit(slot, &piece, Some(update), power);
         });
         if status != 0 { return status; }
     }
