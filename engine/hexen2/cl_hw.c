@@ -15,7 +15,9 @@
 #include "hw_particle_mapping.h"
 
 /* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
-extern int HWCL_TryPresentation (int service, int (*map)(int));
+_Static_assert (HW_PARTICLE_TYPES == 29 && sizeof(ptype_t) == sizeof(int),
+		"Rust HW particle table layout");
+extern int HWCL_TryPresentation (int service, const ptype_t *map);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
 extern void HWCL_ReadInventory (int *movetype, float *hasted, double now, double *teleport_until);
@@ -486,12 +488,6 @@ static void HWCL_Reconnect (void)
 	HWCL_Handshake (true);
 }
 
-
-static int HWCL_ParticleType (int effect)
-{
-	return HW_H2ParticleMap (effect);
-}
-
 static void HWCL_SkipCoords (int count)
 {
 	int i;
@@ -957,7 +953,7 @@ static void HWCL_ParseServerMessage (void)
 		}
 		default:
 		{
-			int status = HWCL_TryPresentation (command, HWCL_ParticleType);
+			int status = HWCL_TryPresentation (command, hw_to_h2_particle_map);
 			if (status != -1)
 			{
 				Host_Propagate (status);

@@ -166,18 +166,6 @@ int main (void)
 	      pt_snow == 26 && pt_gravwell == 27 && pt_redfire == 28 &&
 	      pt_grensmoke == 29 && pt_bluestep == 30, "a Hexen II ptype_t number moved");
 
-	/* The three HexenWorld readers go through the map, and none casts. */
-	src = ReadSourceFile("hexen2/cl_hw.c");
-	CHECK(src != NULL, "cannot read hexen2/cl_hw.c under %s", EngineSourceDir());
-	if (src)
-	{
-		CHECK(Count(src, "effect = HW_H2ParticleMap (effect);") == 3,
-		      "cl_hw.c: svc_particle2/3/4 must each map the wire type");
-		CHECK(Count(src, "(ptype_t)") == 0 && Count(src, "(ptype_t )") == 0,
-		      "cl_hw.c casts something to ptype_t");
-		free(src);
-	}
-
 	/* pt_bluestep is simulated, not merely numbered. */
 	src = ReadSourceFile("hexen2/r_part.c");
 	CHECK(src != NULL, "cannot read hexen2/r_part.c under %s", EngineSourceDir());

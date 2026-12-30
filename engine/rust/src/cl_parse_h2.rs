@@ -776,7 +776,7 @@ unsafe fn coords() -> Vec3 { [coord(), coord(), coord()] }
 
 // Only HW remaps effect IDs and suppresses the renderer on a short read.
 // H2 reports badread on the next packet step, after the renderer call.
-type ParticleMap = extern "C" fn(i32) -> i32;
+type ParticleMap = &'static [i32; 29];
 
 // Return -1 without touching MSG for an unknown HW service. Otherwise
 // return the protected callback's status for propagation back in C.
@@ -1043,7 +1043,9 @@ pub(super) unsafe fn read_lightstyle(hw: bool) -> bool {
 
 unsafe fn particle_tail(hw: Option<ParticleMap>) -> (i32, i32, i32) {
     let (color, count, effect) = (short(), byte(), byte());
-    (color, count, hw.map_or(effect, |map| map(effect)))
+    // Slot zero is pt_static. Unknown HW IDs must not acquire H2 physics.
+    let mapped = hw.map_or(effect, |map| map.get(effect as usize).copied().unwrap_or(map[0]));
+    (color, count, mapped)
 }
 
 // Retain Raven's two-stage wrapping: adding and subtracting a turn even
