@@ -1208,7 +1208,7 @@ extern "C" fn step_meteor_flight(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type BurstModel = extern "C" fn(i32, *const f32, &mut Vec3, &mut *mut u8, &mut i32, &mut i32) -> i32;
+type BurstAlloc = extern "C" fn(*mut u8, *const f32, &mut Vec3, &mut i32) -> *mut u8;
 #[cfg(feature = "cl_hw_serverdata")]
 type BurstEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 
@@ -1218,11 +1218,11 @@ type BurstEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 #[export_name = "HWCL_TryMeteorBurst"]
 extern "C" fn try_meteor_burst(
     slot: *mut u8, centre: *mut f32, count: i32, now: f64, draw: extern "C" fn() -> i32,
-    resolve: BurstModel, emit: BurstEmit,
+    resolve: FramedModel, alloc: BurstAlloc, emit: BurstEmit,
     sound: extern "C" fn(i32, *mut f32) -> i32,
     retire: extern "C" fn(*mut u8),
 ) -> i32 {
-    let status = try_burst_sprites(61, centre, count, 1, now, draw, resolve, emit);
+    let status = try_burst_sprites(61, centre, count, 1, now, draw, resolve, alloc, emit);
     if status != 0 { return status; }
     let id = effect_sound(61, 0, || draw());
     if id >= 0 {
@@ -1238,7 +1238,7 @@ extern "C" fn try_meteor_burst(
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_burst_sprites(
     kind: i32, centre: *const f32, count: i32, full: i32, now: f64,
-    draw: extern "C" fn() -> i32, resolve: BurstModel, emit: BurstEmit,
+    draw: extern "C" fn() -> i32, resolve: FramedModel, alloc: BurstAlloc, emit: BurstEmit,
 ) -> i32 {
     let (jitter, spread, models): (i32, f32, &[i32]) = match kind {
         37 | 61 => (5, 12.0, &[1, 1, 2, 0]), // meteor hit or falling meteor
@@ -1257,27 +1257,27 @@ fn try_burst_sprites(
             (draw() % (2 * jitter) - bias) as f32
         });
         let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
-        let mut slot = core::ptr::null_mut();
-        let mut base = [0.0; 3];
-        let (mut frames, mut recycled) = (0, 0);
-        let status = resolve(models[pick], centre, &mut base, &mut slot, &mut frames, &mut recycled);
+        let status = with_framed_model(models[pick], resolve, |model, frames| {
+            let mut base = [0.0; 3];
+            let mut recycled = 0;
+            let slot = alloc(model, centre, &mut base, &mut recycled);
+            // Derive spread from rounded world coordinates. A recycled meteor
+            // becomes its own centre, so its first sprite has no displacement.
+            for (axis, coordinate) in base.into_iter().enumerate() {
+                sprite.origin[axis] += coordinate;
+                sprite.velocity[axis] = if recycled != 0 { 0.0 }
+                    else { (sprite.origin[axis] - coordinate) * spread };
+            }
+            sprite.flags = match kind {
+                52 if pick < 2 => 7, // only the first two blue axe slots are opaque
+                52 | 53 => TRANSLUCENT | 7,
+                _ if full == 0 => 0,
+                _ => TRANSLUCENT | 7,
+            };
+            init_blast_sprite(&mut sprite, kind, now, frames, draw);
+            emit(slot, &sprite);
+        });
         if status != 0 { return status; }
-        if slot.is_null() { continue; }
-        // Derive spread from rounded world coordinates. A recycled meteor
-        // becomes its own centre, so its first sprite has no displacement.
-        for (axis, coordinate) in base.into_iter().enumerate() {
-            sprite.origin[axis] += coordinate;
-            sprite.velocity[axis] = if recycled != 0 { 0.0 }
-                else { (sprite.origin[axis] - coordinate) * spread };
-        }
-        sprite.flags = match kind {
-            52 if pick < 2 => 7, // only the first two blue axe slots are opaque
-            52 | 53 => TRANSLUCENT | 7,
-            _ if full == 0 => 0,
-            _ => TRANSLUCENT | 7,
-        };
-        init_blast_sprite(&mut sprite, kind, now, frames, draw);
-        emit(slot, &sprite);
     }
     0
 }
@@ -1850,7 +1850,7 @@ extern "C" fn try_read_blast_impact(
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32, resolve_sprite: FramedModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
-    sprite_model: BurstModel, sprite: BurstEmit,
+    alloc: BurstAlloc, sprite: BurstEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
@@ -1863,7 +1863,8 @@ extern "C" fn try_read_blast_impact(
         let status = try_impact_chunks(&pos, METEOR, false, budget.before, now, draw, resolve, chunk);
         if status != 0 { return status; }
     }
-    let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, now, draw, sprite_model, sprite);
+    let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, now, draw,
+                                   resolve_sprite, alloc, sprite);
     if status != 0 { return status; }
     if budget.after != 0 {
         let status = try_impact_chunks(&pos, ACID, false, budget.after, now, draw, resolve, chunk);
