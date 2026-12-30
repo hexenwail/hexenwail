@@ -2228,6 +2228,45 @@ static void test_effects (void)
 	expect (!ex->model && ex->origin[2] == 27 && live_explosions () == 18,
 			"slow wall impact emits five bursts at last free point", -1);
 
+	for (int slow = 0; slow <= 1; ++slow)
+	for (int mode = 0; mode < 3; ++mode)
+	{
+		const int models[] = {HWM_SM_EXPLD, HWM_SM_EXPLD, HWM_BG_EXPLD, HWM_GEN_EXPL};
+		vec3_t centre = {10, 20, 30};
+		reset_world ();
+		if (mode == 2) fill_pool ();
+		ex = mode == 2 ? hwcl_explosions : HWCL_NewExplosion (HWM_TEMPMETR);
+		VectorCopy (centre, ex->origin);
+		models_missing = mode == 1;
+		host_frametime = slow ? .051 : .05;
+		srand (42);
+		HWCL_MeteorBlastThink (ex);
+		int next = rand ();
+		srand (42);
+		for (n = 0; n < (slow ? 5 : 12); ++n)
+		{
+			vec3_t org;
+			for (int j = 0; j < 3; ++j)
+				org[j] = centre[j] + rand () % 10 - (j == 2 ? 0 : 5);
+			int model = models[rand () % 4];
+			if (models_missing) continue;
+			hwcl_explosion_t *piece = &hwcl_explosions[n + (mode != 2)];
+			if (piece == ex) VectorCopy (org, centre);
+			for (int j = 0; j < 3; ++j)
+				expect (piece->origin[j] == org[j] && piece->velocity[j] == (org[j] - centre[j]) * 12,
+					"meteor burst follows recycled impact centre", n);
+			int light = 160 + rand () % 64;
+			int scale = 80 + rand () % 40;
+			double start = cl.time + (rand () % 30) / 200.0;
+			expect (piece->flags == (MLS_ABSLIGHT | DRF_TRANSLUCENT) && piece->abslight == light &&
+				piece->scale == scale && piece->startTime == start && (piece == ex ? !piece->model :
+				(piece->model == HWCL_TEntModel (model) && piece->endTime == start + .15)),
+				"meteor burst model, lighting and timing", n);
+		}
+		(void)rand (); /* sound */
+		expect (!ex->model && rand () == next, "meteor burst draw order and retirement", mode);
+	}
+
 	expect (HWCL_EmitPurifyRing (0.05, 99) && !HWCL_EmitPurifyRing (0.051, 99),
 			"purify switches rate above 50 ms", -1);
 	expect (HWCL_EmitPurifyRing (0.1, 79) && !HWCL_EmitPurifyRing (0.1, 80),
