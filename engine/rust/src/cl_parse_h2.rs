@@ -89,6 +89,14 @@ pub(crate) struct Score {
     player_class: f32,
 }
 
+// Only the engine thread changes the scoreboard allocation. Resolve the
+// slot again after a host callback rather than retaining a score borrow.
+unsafe fn score_slot(slot: i32) -> Option<*mut Score> {
+    let scores = *F.scores;
+    if scores.is_null() || !(0..*F.maxclients).contains(&slot) { return None; }
+    Some(scores.add(slot as usize))
+}
+
 #[repr(C)]
 struct Renderer {
     colors: *const *mut u8,
@@ -109,10 +117,9 @@ unsafe fn sync_base(model: Model) -> f32 {
 // Both H2 score updates and the HexenWorld presentation path use this.
 #[no_mangle]
 pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
-    if !(0..*F.maxclients).contains(&slot) {
+    let Some(score) = score_slot(slot) else {
         return Host_PacketError(Disposition::Fatal, c"CL_NewTranslation: slot > cl.maxclients".as_ptr());
-    }
-    let score = (*F.scores).add(slot as usize);
+    };
     if (*score).player_class == 0.0 { return 0; }
     if F.gl != 0 { return Host_TryPlayerSkin(slot); }
 
@@ -125,7 +132,7 @@ pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
         let status = Host_TryPacketPrint(text.as_ptr());
         if status != 0 { return status; }
     }
-    let score = (*F.scores).add(slot as usize);
+    let Some(score) = score_slot(slot) else { return 0; };
     translate_palette((&raw mut (*score).translations).cast(), *H2_ParseRenderer.colors,
         *H2_ParseRenderer.translation, &*H2_ParseRenderer.offsets, (*score).player_class as i32, colors);
     0
@@ -828,10 +835,8 @@ unsafe extern "C" fn hw_print(service: i32) -> i32 {
             (ptr::null(), id)
         }
         70 => { // HW_SVC_NAME_PRINT
-            let slot = byte();
-            let scores = *F.scores;
-            if scores.is_null() || !(0..*F.maxclients).contains(&slot) { return 0; }
-            ((&raw const (*scores.add(slot as usize)).name).cast(), -1)
+            let Some(score) = score_slot(byte()) else { return 0; };
+            ((&raw const (*score).name).cast(), -1)
         }
         _ => unreachable!(),
     };
@@ -1582,18 +1587,41 @@ impl Packet {
     }
 }
 
+// H2 rejects a bad slot before consuming its payload. HW drains the
+// record even when the scoreboard has not been allocated yet.
+unsafe fn read_frags(score: Option<*mut Score>) {
+    let frags = short();
+    if let Some(score) = score { (*score).frags = frags; }
+}
+
+#[export_name = "HWCL_ReadScore"]
+unsafe extern "C" fn hw_score(service: i32) {
+    let slot = byte();
+    match service {
+        svc::UPDATE_FRAGS => read_frags(score_slot(slot)),
+        36 => { short(); } // HW_SVC_UPDATEPING: no ping column in H2
+        37 => { // HW_SVC_UPDATEENTERTIME, not H2's updateclass
+            let time = float();
+            if let Some(score) = score_slot(slot) { (*score).enter_time = time; }
+        }
+        _ => unreachable!(),
+    }
+}
+
 impl Packet {
     unsafe fn score(&mut self) -> Action {
         self.x = byte();
-        if !(0..*F.maxclients).contains(&self.x) { return BadSlot; }
-        let score = &mut *(*F.scores).add(self.x as usize);
+        let Some(score) = score_slot(self.x) else { return BadSlot; };
         match self.cmd {
-            svc::UPDATE_NAME => { q_strlcpy(score.name.as_mut_ptr(), string(), score.name.len()); }
-            svc::UPDATE_FRAGS => score.frags = short(),
+            svc::UPDATE_FRAGS => read_frags(Some(score)),
+            svc::UPDATE_NAME => {
+                let name = &mut (*score).name;
+                q_strlcpy(name.as_mut_ptr(), string(), name.len());
+            }
             _ => {
                 let value = byte();
-                if self.cmd == svc::UPDATE_CLASS { score.player_class = value as f32; }
-                else { score.colors = value; }
+                if self.cmd == svc::UPDATE_CLASS { (*score).player_class = value as f32; }
+                else { (*score).colors = value; }
                 return Translate;
             }
         }

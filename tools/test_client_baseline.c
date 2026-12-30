@@ -793,6 +793,62 @@ static void plaques (void)
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
 }
 
+static void scoreboard_updates (void)
+{
+	static scoreboard_t scores[2];
+	byte wire[6];
+	cl.maxclients = 2;
+	cl.scores = scores;
+	for (int slot = 0; slot <= 2; slot++) {
+		int n = 0;
+		wire[n++] = slot;
+		put_short (wire, &n, -32768 + slot);
+		wire[n] = svc_nop;
+		packet_begin (wire, n + 1);
+		assert (h2_packet (svc_updatefrags, n) == (slot < 2));
+		assert (msg_readcount == (slot < 2 ? n + 1 : 2));
+		if (slot < 2) {
+			assert (scores[slot].frags == -32768 + slot);
+			scores[slot].frags = 0;
+		}
+		packet_begin (wire, n + 1);
+		HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+		if (slot < 2) assert (scores[slot].frags == -32768 + slot);
+		wire[1] = wire[2] = 0;
+		packet_begin (wire, n + 1);
+		HWCL_ReadScore (HW_SVC_UPDATEPING);
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+		n = 1;
+		put_float (wire, &n, 13.25f + slot);
+		wire[n] = svc_nop;
+		packet_begin (wire, n + 1);
+		HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+	}
+	assert (scores[0].frags == -32768 && scores[1].frags == -32767);
+	assert (scores[0].entertime == 13.25f && scores[1].entertime == 14.25f);
+	assert (!scores[0].playerclass && !scores[1].playerclass);
+
+	/* HW writes the reader's sentinel on a short value, not stale data. */
+	wire[0] = 1;
+	packet_begin (wire, 2);
+	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	assert (msg_badread && msg_readcount == 1 && scores[1].frags == -1);
+	packet_begin (wire, 4);
+	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	assert (msg_badread && msg_readcount == 1 && scores[1].entertime == 0);
+
+	cl.scores = NULL;
+	packet_begin (wire, sizeof(wire));
+	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	assert (!msg_badread && MSG_ReadByte () == svc_nop);
+	packet_begin (wire, 3);
+	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	assert (!msg_badread && msg_readcount == 3);
+	cl.maxclients = 0;
+}
+
 static void display_messages (void)
 {
 	byte center[] = {'a', '\n', 'b', 0, svc_nop};
@@ -1020,6 +1076,7 @@ int main (void)
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
 	lightstyles ();
+	scoreboard_updates ();
 	hw_hud ();
 	hw_appearance ();
 	test_static_sound_units ();
