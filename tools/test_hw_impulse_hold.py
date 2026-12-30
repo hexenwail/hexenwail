@@ -376,7 +376,7 @@ CLEAR = "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t\thwcl_held_impul
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
     ("pre-#570: the sampled impulse goes straight into the command", "clhw",
-     "\tcurrent.impulse = hwcl_held_impulse;\n", "\tcurrent.impulse = impulse;\n", 1),
+     "buttons | hwcl_held_buttons, hwcl_held_impulse,", "buttons | hwcl_held_buttons, impulse,", 1),
     ("the choke drops the held impulse", "clhw",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t\treturn;\n", 1),

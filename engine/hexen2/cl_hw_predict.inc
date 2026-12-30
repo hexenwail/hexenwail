@@ -118,6 +118,8 @@ typedef struct
 
 extern hwcl_backups_t HWCL_MoveBackups (hwcl_move_history_t *history,
 		const hwcl_usercmd_t *current);
+extern hwcl_usercmd_t HWCL_BuildMove (const vec3_t angles, float forward, float side, float up,
+		int buttons, int impulse, int light, double seconds);
 extern int HWCL_FrameMsec (double seconds);
 extern void HWCL_PredWireCmd (const hwcl_usercmd_t *in, hwcl_usercmd_t *out);
 extern void HWCL_PredReset (hwcl_predict_t *p);

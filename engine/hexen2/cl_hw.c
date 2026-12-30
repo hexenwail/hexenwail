@@ -1780,15 +1780,8 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 	HWCL_PredWorldOnly ();
 	HWCL_LocalPredFlags (&flags);
 
-	memset (&ucmd, 0, sizeof(ucmd));
-	VectorCopy (cl.viewangles, ucmd.angles);
-	ucmd.forwardmove = (int)cmd->forwardmove;
-	ucmd.sidemove = (int)cmd->sidemove;
-	ucmd.upmove = (int)cmd->upmove;
-	ucmd.buttons = buttons;
-	ucmd.impulse = impulse;
-	ucmd.lightlevel = cmd->lightlevel;
-	ucmd.msec = HWCL_FrameMsec (host_frametime);
+	ucmd = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
+			buttons, impulse, cmd->lightlevel, host_frametime);
 
 	HWCL_PredSingle (state->origin, state->velocity, hwcl_pmove_oldbuttons,
 			&flags, &ucmd, HWCL_PredStepPmove, NULL, &pstate);
@@ -1837,15 +1830,8 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 		return;
 	}
 
-	memset (&current, 0, sizeof(current));
-	VectorCopy (cl.viewangles, current.angles);
-	current.forwardmove = (int)cmd->forwardmove;
-	current.sidemove = (int)cmd->sidemove;
-	current.upmove = (int)cmd->upmove;
-	current.buttons = buttons | hwcl_held_buttons;
-	current.impulse = hwcl_held_impulse;
-	current.lightlevel = cmd->lightlevel;
-	current.msec = HWCL_FrameMsec (host_frametime);
+	current = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
+			buttons | hwcl_held_buttons, hwcl_held_impulse, cmd->lightlevel, host_frametime);
 
 	/* Backup history counts packet attempts, even when reliable data
 	 * crowds the move out. Only the prediction ring requires delivery. */
