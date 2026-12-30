@@ -22,8 +22,10 @@ typedef enum {
 	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS, HWCL_CHANGING, HWCL_RECONNECT
 } hwcl_signon_action_t;
 hwcl_signon_action_t HWCL_ReadSignonCommand (const char **text);
-/* -1 invalid offset, 0 incomplete, otherwise one past the last entry.
- * Publish the count only after the final chunk (*next == 0). */
+void HWCL_ResetPrecache (char models[MAX_MODELS][MAX_QPATH], char sounds[MAX_SOUNDS][MAX_QPATH],
+		int *model_count, int *sound_count, int *models_dirty);
+/* -1 invalid offset, 0 incomplete, otherwise the final high-water count.
+ * An incomplete chunk with a nonempty reply requests the next offset. */
 int HWCL_ReadPrecacheList (char names[][MAX_QPATH], int limit, int chunked,
 		int count, int *models_dirty, int server, char reply[40]);
 

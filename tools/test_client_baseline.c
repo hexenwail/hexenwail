@@ -2278,13 +2278,22 @@ static void packed_models (void)
 	cl.model_precache[2] = &model;
 	HWCL_PackedModels (ravens, missiles);
 	assert (missiles[0] == &model);
-	hwcl_model_count = 1;
-	hwcl_packed_models_dirty = true;
+	/* The previous map left both published and unfinished list entries. */
+	hwcl_sound_count = 2;
+	strcpy (hwcl_sound_names[1], "old.wav");
+	strcpy (hwcl_sound_names[MAX_SOUNDS - 1], "late.wav");
+	strcpy (hwcl_model_names[MAX_MODELS - 1], "models/late.mdl");
+	HWCL_ResetPrecache (hwcl_model_names, hwcl_sound_names, &hwcl_model_count,
+			&hwcl_sound_count, &hwcl_packed_models_dirty);
+	assert (hwcl_model_count == 1 && hwcl_sound_count == 1);
+	assert (!hwcl_model_names[2][0] && !hwcl_model_names[MAX_MODELS - 1][0]);
+	assert (!hwcl_sound_names[1][0] && !hwcl_sound_names[MAX_SOUNDS - 1][0]);
 	HWCL_PackedModels (ravens, missiles);
 	assert (!ravens[0] && !ravens[1] && !missiles[0] && !missiles[1]);
 	memcpy (hwcl_model_names, previous, sizeof(names));
 	memcpy (cl.model_precache, saved, sizeof(saved));
 	hwcl_model_count = count;
+	hwcl_sound_count = 0;
 	hwcl_packed_models_dirty = true;
 }
 
