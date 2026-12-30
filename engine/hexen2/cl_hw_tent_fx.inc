@@ -9,7 +9,7 @@
  * CL_AllocExplosion, CL_UpdateExplosions and the think functions after it.
  * Models, sounds, timings, counts and colours are the original's, and so
  * is the order of the rand() draws that feed each effect -- including the
- * ones that pick a model last (HWCL_PlaceExplosion, HWCL_BurstSprites).
+ * ones that pick a model last (HWCL_PlaceDebris, HWCL_BurstSprites).
  * The exception: a few draws whose result the original computed and never
  * used (an ftemp in the grenade thinks, a teleport flash's avel with no
  * rotate flag) are dropped.  Where this file departs from the original in
@@ -334,24 +334,6 @@ static hwcl_explosion_t *HWCL_NewImpactSprite (int model, const vec3_t pos, cons
 	return ex;
 }
 
-/* For effects the original filled in first and gave a model last, with a
- * rand() draw: build the explosion in `t', draw the model, and only then
- * take a pool slot -- so the draws keep the original's order and a
- * missing model still costs no slot. */
-static hwcl_explosion_t *HWCL_PlaceExplosion (const hwcl_explosion_t *t,
-		int model)
-{
-	qmodel_t		*mod;
-	hwcl_explosion_t	*ex;
-
-	mod = HWCL_TEntModel (model);
-	if (!mod)
-		return NULL;
-	ex = HWCL_AllocExplosion ();
-	*ex = *t;
-	ex->model = mod;
-	return ex;
-}
 
 /* cl_muzzle_hw (#574): ex, just filled in, is a flyer that may be the shot
  * our own gun fired; cl_muzzle.c judges it and may draw it from the gun.
@@ -464,7 +446,7 @@ static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_
 	return ex;
 }
 
-extern int HWCL_LaunchGib (hwcl_explosion_t *ex, double now, int angle, int pitch,
+extern int HWCL_LaunchGib (hwcl_explosion_t *ex, const vec3_t pos, double now, int angle, int pitch,
 		int force, int (*draw)(void), void (*direction)(float, float, float, vec3_t));
 extern void HWCL_PurifyEndpoint (const vec3_t pos, int yaw, int pitch, int distance,
 		vec3_t out, void (*direction)(float, float, float, vec3_t));
@@ -842,8 +824,22 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 
 /* Model offsets are relative to the contiguous debris range in the cache. */
 extern int HWCL_ChunkVolume (const vec3_t size, int *scale);
-extern int HWCL_LaunchChunk (hwcl_explosion_t *ex, const vec3_t source, int count,
+extern int HWCL_LaunchChunk (hwcl_explosion_t *ex, const vec3_t pos, const vec3_t source, int count,
 		int volume_scale, double unit, int material, double now, int (*draw)(void));
+
+/* Both gibs and chunks draw the model last. Missing pieces consume all
+ * launch draws but must not evict a live explosion. */
+static void HWCL_PlaceDebris (const hwcl_explosion_t *piece, int model, int material)
+{
+	qmodel_t *mod = HWCL_TEntModel (HWM_SPLNTER1 + model);
+	if (!mod)
+		return;
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	*ex = *piece;
+	ex->model = mod;
+	ex->frameFunc = HWCL_ChunkThink;
+	ex->data = material;
+}
 
 /* TE_CHUNK (directed) and TE_CHUNK2 (volume based).  For CHUNK2 `vel' is
  * the broken object's size and `pos' its absmin. */
@@ -876,13 +872,9 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 	for (i = 0; i < cnt; i++)
 	{
 		hwcl_explosion_t t = {0};
-
-		VectorCopy (pos, t.origin);
-		t.frameFunc = HWCL_ChunkThink;
-		t.data = chType;
-		int model = HWCL_LaunchChunk (&t, vel, cnt, scale, 1.0 / RAND_MAX,
+		int model = HWCL_LaunchChunk (&t, pos, vel, cnt, scale, 1.0 / RAND_MAX,
 				chType, cl.time, rand);
-		HWCL_PlaceExplosion (&t, HWM_SPLNTER1 + model);
+		HWCL_PlaceDebris (&t, model, chType);
 	}
 }
 
@@ -1276,11 +1268,8 @@ static void HWCL_TEntEffect (int type)
 		for (i = HWCL_ImpactBudget (host_frametime); i > 0; --i)
 		{
 			hwcl_explosion_t t = {0};
-			VectorCopy (pos, t.origin);
-			int model = HWCL_LaunchGib (&t, cl.time, angle, pitch, force, rand, HWCL_TEntDirection);
-			t.frameFunc = HWCL_ChunkThink;
-			t.data = THINGTYPE_FLESH;
-			HWCL_PlaceExplosion (&t, HWM_FLESH1 + model);
+			int model = HWCL_LaunchGib (&t, pos, cl.time, angle, pitch, force, rand, HWCL_TEntDirection);
+			HWCL_PlaceDebris (&t, model, THINGTYPE_FLESH);
 		}
 
 		HWCL_PlayEffectSound (type, style, pos);

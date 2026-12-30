@@ -25,6 +25,12 @@ pub(crate) struct Debris {
     pub flags: i32,
 }
 
+// Player gibs use equal variants, not the chunk percentile thresholds.
+#[cfg(feature = "cl_hw_serverdata")]
+pub(crate) fn gib_model(roll: i32) -> i32 {
+    FLESH + roll % 3
+}
+
 // VectorScale evaluated the random multiplier once per axis in both engines.
 // Round each product to float before adding the next three jitter draws.
 pub(crate) fn directed_velocity(source: [f32; 3], mut random: impl FnMut() -> i32) -> [f32; 3] {

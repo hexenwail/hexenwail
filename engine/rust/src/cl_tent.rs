@@ -404,19 +404,20 @@ extern "C" fn chunk_volume(size: &Vec3, scale: &mut i32) -> i32 {
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[export_name = "HWCL_LaunchChunk"]
 extern "C" fn launch_chunk(
-    ex: &mut ExplosionMotion, source: &Vec3, count: i32, volume_scale: i32, unit: f64,
+    ex: &mut ExplosionMotion, pos: &Vec3, source: &Vec3, count: i32, volume_scale: i32, unit: f64,
     material: i32, now: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
     let volume = volume_scale != 0;
     if volume {
         for i in 0..3 {
-            ex.origin[i] = (ex.origin[i] as f64 + draw() as f64 * unit * source[i] as f64) as f32;
+            ex.origin[i] = (pos[i] as f64 + draw() as f64 * unit * source[i] as f64) as f32;
         }
         for i in 0..3 {
             let spread = if i == 2 { 490.0 } else { 420.0 };
             ex.velocity[i] = (-210.0 + draw() as f64 * unit * spread) as f32;
         }
     } else {
+        ex.origin = *pos;
         ex.velocity = crate::cl_debris::directed_velocity(*source, || draw());
     }
     debris_motion(ex, now, volume, if material == METEOR { 4 } else { 1 }, draw);
@@ -1522,11 +1523,11 @@ extern "C" fn plan_beam(profile: i32, tag: i32, draw: extern "C" fn() -> i32) ->
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchGib"]
 extern "C" fn launch_gib(
-    ex: &mut ExplosionMotion, now: f64, angle: i32, pitch: i32, force: i32,
+    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, angle: i32, pitch: i32, force: i32,
     draw: extern "C" fn() -> i32, direction: DirectionFn,
 ) -> i32 {
     for i in 0..3 {
-        ex.origin[i] += (draw() % 40 - if i == 2 { 0 } else { 20 }) as f32;
+        ex.origin[i] = pos[i] + (draw() % 40 - if i == 2 { 0 } else { 20 }) as f32;
     }
     // Raven rounds power before multiplying by force, and encodes a turn
     // as 6.28. Use the same engine trigonometry as the other projectiles.
@@ -1536,7 +1537,7 @@ extern "C" fn launch_gib(
     direction(yaw as f32, tilt as f32, power, &mut ex.velocity);
     debris_motion(ex, now, false, 1, draw);
     ex.scale = 80 + draw() % 40;
-    draw() % 3 // equal flesh variants, unlike the chunk percentile table
+    crate::cl_debris::gib_model(draw())
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

@@ -1910,14 +1910,20 @@ static void test_effects (void)
 	expect (live_explosions () == 4, "slow frame: 4 gibs", -1);
 
 	/* Replay Raven's launch arithmetic independently of model availability. */
-	for (r = 0; r < 4; ++r)
+	for (r = 0; r < 6; ++r)
 	{
 		int force = (r & 1) ? 255 : 0;
 		int pieces = force ? 4 : 12;
 		int next;
 
 		reset_world ();
+		int loaded = 0;
 		models_missing = r >= 2;
+		if (r >= 4)
+		{
+			HWCL_TEntModel (HWM_FLESH2);
+			models_missing = false;
+		}
 		host_frametime = force ? 0.07 : 0.069;
 		begin (HWTE_PLAYER_DEATH);
 		put_coord3 (1, 2, 3);
@@ -1928,7 +1934,6 @@ static void test_effects (void)
 		srand (42);
 		run_exact (HWTE_PLAYER_DEATH, "debris launch");
 		next = rand ();
-		expect (live_explosions () == (models_missing ? 0 : pieces), "debris budget", r);
 		srand (42);
 		for (n = 0; n < pieces; ++n)
 		{
@@ -1939,7 +1944,16 @@ static void test_effects (void)
 				continue;
 			}
 			float power, yaw, tilt;
-			ex = &hwcl_explosions[n];
+			if (r >= 4)
+			{
+				for (int j = 0; j < 13; ++j) (void)rand ();
+				int model = HWM_FLESH1 + rand () % 3;
+				if (model != HWM_FLESH2)
+					expect (hwcl_explosions[loaded++].model == HWCL_TEntModel (model),
+						"missing gib variant leaves no slot gap", n);
+				continue;
+			}
+			ex = &hwcl_explosions[loaded++];
 			org[0] = 1 + rand () % 40 - 20;
 			org[1] = 2 + rand () % 40 - 20;
 			org[2] = 3 + rand () % 40;
@@ -1960,6 +1974,7 @@ static void test_effects (void)
 				ex->data == THINGTYPE_FLESH && ex->startTime == cl.time && ex->endTime == cl.time + 4,
 				"gib model follows launch draws and retains rotating flesh motion", n);
 		}
+		expect (live_explosions () == loaded, "debris budget", r);
 		expect (rand () == next, "debris RNG cursor including missing models", r);
 	}
 
@@ -3542,7 +3557,7 @@ static void check_debris (void)
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
 		const vec3_t source = {0};
-		int model = HWCL_LaunchChunk (&piece, source, 1, 0, 1.0 / RAND_MAX,
+		int model = HWCL_LaunchChunk (&piece, vec3_origin, source, 1, 0, 1.0 / RAND_MAX,
 				cases[i].material, 0, draw_debris);
 		expect (debris_draws == 14 && HWM_SPLNTER1 + model == cases[i].model &&
 			piece.skin == cases[i].skin && piece.flags == cases[i].flags,
