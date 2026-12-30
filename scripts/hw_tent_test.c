@@ -1166,6 +1166,22 @@ static void test_effects (void)
 				"short bone and ice hits have no audiovisual effects", type);
 	}
 
+#ifdef GLQUAKE
+	for (int ice = 0; ice <= 1; ++ice)
+	for (int variant = 0; variant <= 255; ++variant)
+	{
+		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
+		reset_world ();
+		begin (type);
+		if (!ice) put_byte (variant);
+		put_coord3 (1, 2, 3);
+		if (ice) put_byte (variant);
+		run_exact (type, "bone and ice decal variant");
+		expect ((impact.calls[0] == 'I') == (variant == ice) && !strpbrk (impact.calls, "BS"),
+				"only bone and ice wall hits leave impact marks", variant);
+	}
+#endif
+
 	for (int ice = 0; ice <= 1; ++ice)
 	{
 		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
@@ -4318,14 +4334,6 @@ static void test_effects (void)
 			!strcmp (hwcl_tent_sfx[HWS_EXPLODE]->name, "weapons/explode.wav"),
 			"missing ricochet leaves a hole without shifting HW sounds", -1);
 	missing_at = 0;
-#ifdef GLQUAKE
-	for (int variant = 0; variant <= 255; ++variant)
-	{
-		expect (HWCL_ProjectileDecal (HWTE_HWBONEPOWER2, variant, 0) == (variant ? -1 : DECAL_IMPACT) &&
-			HWCL_ProjectileDecal (HWTE_ICEHIT, variant, 0) == (variant == 1 ? DECAL_IMPACT : -1),
-			"only bone and ice wall hits leave impact marks", variant);
-	}
-#endif
 	for (int seed = 0; seed < 256; ++seed)
 	{
 		srand (seed);

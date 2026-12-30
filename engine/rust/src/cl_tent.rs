@@ -393,7 +393,7 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    mark: extern "C" fn(i32, &mut Vec3),
+    mark: ImpactMark,
     particles: extern "C" fn(&mut Vec3, BoneParticles),
     now: f64, resolve: FramedModel,
     emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
@@ -411,7 +411,7 @@ extern "C" fn try_read_bone_hit(
         count = byte();
         if count < 0 { return 0; }
     }
-    mark(kind, &mut pos);
+    mark_impact(mark, &pos, kind, 0, 0);
     particles(&mut pos, bone_particles(kind, count, draw()));
     if !power {
         // The ricochet roll follows the particle palette draw.
@@ -1476,12 +1476,12 @@ fn impact_sprite(
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn read_marked_impact(
-    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, mark: extern "C" fn(i32, &mut Vec3),
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, mark: ImpactMark,
 ) -> Option<Vec3> {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return None; }
     // One mark per complete impact, independent of model availability or sprite budget.
-    mark(kind, &mut pos);
+    mark_impact(mark, &pos, kind, 0, 0);
     Some(pos)
 }
 
@@ -1489,12 +1489,13 @@ fn read_marked_impact(
 #[export_name = "HWCL_TryPointImpact"]
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    mark: extern "C" fn(i32, &mut Vec3),
+    mark: ImpactMark, particles: extern "C" fn(&mut Vec3),
     resolve: FramedModel,
     emit: MotionEmit, grenade: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
+    if kind == 33 { particles(&mut pos); }
     if kind == 51 {
         let status = try_lit_impact(53, &pos, now, resolve, emit);
         if status != 0 { return status; }
@@ -1547,7 +1548,7 @@ fn read_hit_variant(
 #[export_name = "HWCL_TryReadHitLayers"]
 extern "C" fn try_read_hit_layers(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>, draw: extern "C" fn() -> i32,
+    decal: ImpactMark, draw: extern "C" fn() -> i32,
     particles: extern "C" fn(&mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
@@ -1558,7 +1559,7 @@ extern "C" fn try_read_hit_layers(
     let mut pos = [0.0; 3];
     let variant = read_hit_variant(kind, &mut pos, point, byte);
     if variant < 0 { return 0; }
-    if let Some(mark) = decal { mark(&pos, kind, variant, 0); }
+    mark_impact(decal, &pos, kind, variant, 0);
     let id = match kind {
         36 => 5, // bone smoke
         42 => {
@@ -1585,23 +1586,28 @@ extern "C" fn try_read_hit_layers(
     status
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+type ImpactMark = Option<extern "C" fn(&Vec3, i32)>;
+
 // Bone and ice encode a wall hit differently. Crossbow flesh takes
 // precedence over the no-damage mark, but does not suppress its smoke.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ProjectileDecal"]
-extern "C" fn projectile_decal(kind: i32, variant: i32, material: i32) -> i32 {
-    match (kind, variant, material) {
+fn mark_impact(mark: ImpactMark, pos: &Vec3, kind: i32, variant: i32, material: i32) {
+    let Some(mark) = mark else { return; };
+    let decal = match (kind, variant, material) {
         (40, _, 4) => 1, // blood
-        (36 | 40, 0, _) | (42, 1, _) => 0, // impact
-        _ => -1,
-    }
+        (36 | 40, 0, _) | (42, 1, _) | (51 | 63 | 67, _, _) => 0, // impact
+        (36 | 40 | 42, _, _) => return,
+        _ => 2, // scorch
+    };
+    mark(pos, decal);
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadCrossbowHit"]
 extern "C" fn try_read_crossbow_hit(
     point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>,
+    decal: ImpactMark,
     orient: extern "C" fn(&Vec3, &mut Vec3),
     now: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
@@ -1613,7 +1619,7 @@ extern "C" fn try_read_crossbow_hit(
     let material = byte();
     let damage = byte();
     if material < 0 || damage < 0 { return 0; }
-    if let Some(mark) = decal { mark(&pos, 40, damage, material); }
+    mark_impact(decal, &pos, 40, damage, material);
     let mut angles = [0.0; 3];
     orient(&direction, &mut angles);
     // A missing bolt still permits smoke on an invulnerable hit.
@@ -1874,7 +1880,7 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 #[export_name = "HWCL_TryReadBlastImpact"]
 extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    mark: extern "C" fn(i32, &mut Vec3), draw: extern "C" fn() -> i32,
+    mark: ImpactMark, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32, resolve_sprite: FramedModel,
     emit: MotionEmit,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
