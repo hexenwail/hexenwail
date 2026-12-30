@@ -126,7 +126,7 @@ static qboolean HWCL_ParseTempEntity (void)
 		Host_Propagate (HWCL_TryReadBeam (type, cl.worldmodel ? HWCL_MAX_ENTITIES : 0,
 				MSG_ReadShort, HWCL_EffectReadOK, MSG_ReadByte, HWCL_ReadTEntPoint,
 				rand, HWCL_SubmitBeam,
-				cl.time, HWCL_EmitMotion));
+				cl.time));
 		return true;
 
 	case HWTE_ROUTE_TABLE:

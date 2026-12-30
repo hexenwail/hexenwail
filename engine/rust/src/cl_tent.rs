@@ -212,7 +212,6 @@ extern "C" fn try_read_lightning_burst(
     draw: extern "C" fn() -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
     now: f64,
-    layer: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     let mut pos = [0.0; 3];
     // Sword sends the point first, radial lightning last. Hammer has no decal.
@@ -234,7 +233,7 @@ extern "C" fn try_read_lightning_burst(
         if status != 0 { return status; }
     }
     if kind != 50 { return 0; }
-    let status = try_spell_layers(kind, &pos, now, draw, layer);
+    let status = try_spell_layers(kind, &pos, now, draw);
     if status != 0 { return status; }
     hw_sound(0, 4, &mut pos)
 }
@@ -889,7 +888,9 @@ fn alloc_explosion(model: *mut u8) -> ExplosionSlot {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type MotionEmit = extern "C" fn(*mut u8, &ExplosionMotion);
+fn publish_sprite(model: *mut u8, motion: &ExplosionMotion) {
+    alloc_explosion(model).publish(motion, None, 0.0);
+}
 #[cfg(feature = "cl_hw_serverdata")]
 impl ExplosionSlot {
     fn publish(self, motion: &ExplosionMotion, update: Option<ExplosionUpdate>, data: f32) -> *mut u8 {
@@ -1169,7 +1170,6 @@ extern "C" fn try_read_purify_impact(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64,
-    emit: MotionEmit,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
@@ -1180,7 +1180,7 @@ extern "C" fn try_read_purify_impact(
     if status != 0 { return status; }
     let status = hw_sound(0, 26, &mut end);
     if status != 0 { return status; }
-    try_lit_impact(62, &end, now, emit)
+    try_lit_impact(62, &end, now)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1203,12 +1203,11 @@ fn flame_step(
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_lit_impact(
     id: i32, pos: &Vec3, now: f64,
-    emit: MotionEmit,
 ) -> i32 {
     with_framed_model(id, |model, frames| {
         let mut sprite = ExplosionMotion { origin: *pos, ..Default::default() };
         lit_sprite(&mut sprite, now, frames as f64 * 0.05, 100);
-        emit(model, &sprite);
+        publish_sprite(model, &sprite);
     })
 }
 
@@ -1217,7 +1216,6 @@ fn try_lit_impact(
 extern "C" fn try_read_explosion_line(
     point: extern "C" fn(&mut Vec3) -> i32, normalize: extern "C" fn(&mut Vec3) -> f32,
     now: f64, draw: extern "C" fn() -> i32, unit: f64,
-    emit: MotionEmit,
 ) -> i32 {
     let mut start = [0.0; 3];
     let mut end = [0.0; 3];
@@ -1240,7 +1238,7 @@ extern "C" fn try_read_explosion_line(
                 let lifetime = frames as f64 * (0.025 + unit_draw(draw, unit) * 0.01);
                 sprite.origin = position;
                 lit_sprite(&mut sprite, now + ratio * 0.75, lifetime, scale);
-                emit(loaded, &sprite);
+                publish_sprite(loaded, &sprite);
             });
             if status != 0 { return status; }
             // Missing models still advance. Scaling by offset instead of
@@ -1528,7 +1526,6 @@ fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
 #[export_name = "HWCL_TryReadRavenSmoke"]
 extern "C" fn try_read_raven_smoke(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    emit: MotionEmit,
 ) -> i32 {
     let mut origin = [0.0; 3];
     if point(&mut origin) == 0 { return 0; }
@@ -1543,22 +1540,22 @@ extern "C" fn try_read_raven_smoke(
         // Resolve red only after the first puff: cancellation keeps it.
         if !white.is_null() {
             puff.velocity = [0.0, 8.0, -10.0];
-            emit(white, &puff);
+            publish_sprite(white, &puff);
         }
         let status = with_model(6, |red| {
             puff.velocity = [0.0, 0.0, -10.0];
-            emit(red, &puff);
+            publish_sprite(red, &puff);
         });
         if status != 0 { return status; }
         if !white.is_null() {
             puff.velocity = [0.0, -8.0, -10.0];
-            emit(white, &puff);
+            publish_sprite(white, &puff);
         }
     } else if !white.is_null() {
         puff.velocity[2] = 8.0;
         for offset in [0.0, 5.0, 10.0] {
             puff.origin[2] = origin[2] - offset;
-            emit(white, &puff);
+            publish_sprite(white, &puff);
         }
     }
     hw_sound(1, if dying { 8 } else { 9 }, &mut origin)
@@ -1671,7 +1668,7 @@ fn read_marked_impact(kind: i32, point: extern "C" fn(&mut Vec3) -> i32) -> Opti
 #[export_name = "HWCL_TryPointImpact"]
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    emit: MotionEmit, grenade_update: ExplosionUpdate,
+    grenade_update: ExplosionUpdate,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     if kind == 33 {
@@ -1681,7 +1678,7 @@ extern "C" fn try_point_impact(
         unsafe { R_RunParticleEffect(origin, origin, 225, 1024) };
     }
     if kind == 51 {
-        let status = try_lit_impact(53, &pos, now, emit);
+        let status = try_lit_impact(53, &pos, now);
         if status != 0 { return status; }
         return hw_sound(0, 18, &mut pos);
     }
@@ -1733,7 +1730,6 @@ fn read_hit_variant(
 extern "C" fn try_read_hit_layers(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     draw: extern "C" fn() -> i32,
-    sprite: MotionEmit,
 ) -> i32 {
     let mut pos = [0.0; 3];
     let variant = read_hit_variant(kind, &mut pos, point, byte);
@@ -1758,7 +1754,7 @@ extern "C" fn try_read_hit_layers(
     let status = with_framed_model(id, |model, frames| {
         let mut motion = ExplosionMotion::default();
         impact_sprite(&mut motion, &pos, None, now, frames);
-        sprite(model, &motion);
+        publish_sprite(model, &motion);
     });
     if status != 0 { return status; }
     // Secondary bone hits draw their palette only after channel 1 playback.
@@ -1772,7 +1768,6 @@ extern "C" fn try_read_hit_layers(
 extern "C" fn try_read_crossbow_hit(
     point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     now: f64, draw: extern "C" fn() -> i32,
-    emit: MotionEmit,
 ) -> i32 {
     let mut pos = [0.0; 3];
     let mut direction = [0.0; 3];
@@ -1801,7 +1796,7 @@ extern "C" fn try_read_crossbow_hit(
                 layer.velocity[2] = 80.0;
                 layer.end = now + 0.35;
             }
-            emit(model, &layer);
+            publish_sprite(model, &layer);
         });
         if status != 0 { return status; }
     }
@@ -1826,7 +1821,6 @@ fn init_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32) {
 extern "C" fn try_read_missile_flash(
     now: f64, point: extern "C" fn(&mut Vec3) -> i32, coord: extern "C" fn() -> f32,
     read_ok: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    emit: MotionEmit,
 ) -> i32 {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return 0; }
@@ -1844,7 +1838,7 @@ extern "C" fn try_read_missile_flash(
         // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
         spinning_flash(&mut flash, (draw() & 0x7fff) as f32 * 360.0 + 360.0);
         flash.scale = 80 + draw() % 40;
-        emit(model, &flash);
+        publish_sprite(model, &flash);
     })
 }
 
@@ -1854,7 +1848,6 @@ extern "C" fn try_read_teleport(
     now: f64, skin_count: i32, point: extern "C" fn(&mut Vec3) -> i32, short: extern "C" fn() -> i32,
     read_ok: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     sincos_deg: extern "C" fn(f32, &mut f32, &mut f32),
-    emit: MotionEmit,
 ) -> i32 {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return 0; }
@@ -1873,7 +1866,7 @@ extern "C" fn try_read_teleport(
         // Keep external skin indices out of the renderer.
         flash.skin = if (0..skin_count).contains(&skin) { skin } else { 0 };
         flash.scale = 100;
-        emit(model, &flash);
+        publish_sprite(model, &flash);
     });
     if status != 0 { return status; }
     with_model(51, |model| {
@@ -1887,9 +1880,9 @@ extern "C" fn try_read_teleport(
             sincos_deg((spoke * 45) as f32, &mut s, &mut c);
             smoke.velocity = [c * 10.0, s * 10.0, 0.0];
             smoke.origin[2] = pos[2];
-            emit(model, &smoke);
+            publish_sprite(model, &smoke);
             smoke.origin[2] = upper;
-            emit(model, &smoke);
+            publish_sprite(model, &smoke);
         }
     })
 }
@@ -1909,7 +1902,6 @@ const SUNBALL_LIFE: f64 = 0.8;
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_spell_layers(
     kind: i32, pos: &Vec3, now: f64, draw: extern "C" fn() -> i32,
-    emit: MotionEmit,
 ) -> i32 {
     const SHOCK: i32 = 52;
     const BLAST: i32 = 56;
@@ -1925,7 +1917,7 @@ fn try_spell_layers(
     let layer = |id, animation| with_model(id, |handle| {
         let mut motion = ExplosionMotion::default();
         init_spell_layer(&mut motion, pos, now, animation, draw);
-        emit(handle, &motion);
+        publish_sprite(handle, &motion);
     });
     let status = layer(model, animation);
     if status == 0 && animation == SUNBALL {
@@ -1940,7 +1932,6 @@ extern "C" fn try_read_spell_impact(
     kind: i32,
     short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
     now: f64, draw: extern "C" fn() -> i32,
-    emit: MotionEmit,
     submit: SubmitBeam,
 ) -> i32 {
     let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
@@ -1953,7 +1944,7 @@ extern "C" fn try_read_spell_impact(
     };
     if point(dest) == 0 { return 0; }
     if caster.is_none() { mark_impact(dest, kind, 0, 0); }
-    let status = try_spell_layers(kind, dest, now, draw, emit);
+    let status = try_spell_layers(kind, dest, now, draw);
     if status != 0 { return status; }
     let status = hw_sound(0, 19, dest);
     if status != 0 { return status; }
@@ -2029,13 +2020,12 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     draw: extern "C" fn() -> i32,
-    emit: MotionEmit,
     alloc: BurstAlloc, sprite: BurstEmit,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     let budget = blast_budget(kind, dt);
     if kind == 56 {
-        let status = try_lit_impact(61, &pos, now, emit);
+        let status = try_lit_impact(61, &pos, now);
         if status != 0 { return status; }
     }
     if budget.before != 0 {
@@ -2181,7 +2171,7 @@ extern "C" fn try_read_flames<'a>(
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light, draw: extern "C" fn() -> i32,
     now: f64,
-    empty: extern "C" fn(&mut Vec3) -> i32, emit: MotionEmit,
+    empty: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
     let mut origin = [0.0; 3];
     if point(&mut origin) == 0 { return 0; }
@@ -2214,7 +2204,7 @@ extern "C" fn try_read_flames<'a>(
             let status = with_framed_model(launch.model, |model, frames| {
                 let mut motion = ExplosionMotion::default();
                 place_flame(&mut motion, launch, now, frames, step, empty, draw);
-                emit(model, &motion);
+                publish_sprite(model, &motion);
             });
             if status != 0 { return status; }
         }
@@ -2236,7 +2226,6 @@ fn impact_budget(dt: f64) -> i32 {
 extern "C" fn try_read_flame_impact(
     now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     draw: extern "C" fn() -> i32,
-    emit: MotionEmit,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(66, point) else { return 0; };
     // A missing model skips all sprite draws, but not the impact sound.
@@ -2248,7 +2237,7 @@ extern "C" fn try_read_flame_impact(
             sprite.origin = pos.map(|centre| centre + (draw() % 32 - 16) as f32);
             // Integer (rand() % 150) / 200 consumed a draw but never staggered sprites.
             draw();
-            emit(model, &sprite);
+            publish_sprite(model, &sprite);
         }
     });
     if status != 0 { return status; }
@@ -3023,7 +3012,7 @@ extern "C" fn try_read_beam(
     read_byte: extern "C" fn() -> i32, read_point: extern "C" fn(&mut Vec3) -> i32,
     draw: extern "C" fn() -> i32,
     submit: SubmitBeam,
-    now: f64, emit: MotionEmit,
+    now: f64,
 ) -> i32 {
     let entity = short();
     // A complete -1 still has endpoints to drain; a short read does not.
@@ -3067,7 +3056,7 @@ extern "C" fn try_read_beam(
         if status != 0 { return status; }
         if created == 0 { break; }
         if kind == 81 {
-            let status = try_spell_layers(kind, &pair[1], now, draw, emit);
+            let status = try_spell_layers(kind, &pair[1], now, draw);
             if status != 0 { return status; }
         }
     }

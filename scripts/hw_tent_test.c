@@ -546,7 +546,9 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 	return false;
 }
 
+#define HWCL_EmitChild publish_child
 #include "../engine/hexen2/cl_hw_tent.inc"
+#undef HWCL_EmitChild
 
 extern int HWCL_TryEffectModel (int id, qmodel_t **out);
 extern int HWCL_TryPrecacheTEntSounds (void);
@@ -979,13 +981,18 @@ static void spiral_vectors (vec3_t angles, vec3_t forward, vec3_t right, vec3_t 
 }
 
 static hwcl_explosion_t flame_path[510];
-static int flame_count;
-static void capture_flame (qmodel_t *model, const void *motion)
+static int flame_count, capture_flames;
+
+/* Record every published streak before the 128-slot pool reuses it. */
+void HWCL_EmitChild (hwcl_explosion_t *slot, const void *motion, hwcl_explosion_update_fn update, float data)
 {
-	expect (model == HWCL_TEntModel (HWM_FLAMESTR) && flame_count < 510,
+	publish_child (slot, motion, update, data);
+	if (!capture_flames)
+		return;
+	expect (slot->model == HWCL_TEntModel (HWM_FLAMESTR) && flame_count < 510,
 			"power flame streak model", flame_count);
 	if (flame_count < 510)
-		memcpy (&flame_path[flame_count++], motion, offsetof(hwcl_explosion_t, model));
+		flame_path[flame_count++] = *slot;
 }
 
 static int sound_roll, sound_draws;
@@ -2008,7 +2015,7 @@ static void test_effects (void)
 		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
 		int status = HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
-				1.0, draw_puff, 1.0 / RAND_MAX, HWCL_EmitMotion);
+				1.0, draw_puff, 1.0 / RAND_MAX);
 		expect (!status && live_explosions () == 2, "line lifetime pair", high);
 		for (n = 0; n < 2; ++n)
 		{
@@ -2137,7 +2144,7 @@ static void test_effects (void)
 		srand (42);
 		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
 				rand, capture_bolt,
-				cl.time, HWCL_EmitMotion);
+				cl.time);
 		int next = rand ();
 		srand (42);
 		(void)rand (); /* sound variant */
@@ -4189,6 +4196,7 @@ static void test_effects (void)
 		VectorSubtract (delta, center, delta);
 		VectorScale (delta, .125, delta);
 		flame_count = 0;
+		capture_flames = 1;
 		reset_world ();
 		begin (HWTE_POWERFLAME);
 		for (int axis = 0; axis < 3; ++axis) put_short (center[axis] * 8);
@@ -4201,9 +4209,10 @@ static void test_effects (void)
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
 				!HWCL_TryReadFlames (HWTE_POWERFLAME, HWCL_ReadTEntPoint, MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK,
 					spiral_vectors, CL_AllocDlight, rand,
-					1.25, HWCL_TEntEmpty, capture_flame) &&
+					1.25, HWCL_TEntEmpty) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
+		capture_flames = 0;
 		expect (test_dlight.die == (float)(1.25 + .001),
 				"spiral light follows the supplied launch clock", clock);
 		expect (flame_count == 510, "maximum flame path", clock);

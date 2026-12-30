@@ -250,19 +250,12 @@ void HWCL_EmitChild (hwcl_explosion_t *ex, const void *motion, hwcl_explosion_up
 
 _Static_assert (HWM_HANDFX == 49, "cl_tent.rs missile flash model");
 extern int HWCL_TryReadMissileFlash (double now, int (*point)(vec3_t), float (*coord)(void),
-		int (*read_ok)(void), int (*draw)(void),
-		void (*emit)(qmodel_t *, const void *));
-
-static void HWCL_EmitMotion (qmodel_t *model, const void *motion)
-{
-	HWCL_EmitChild (HWCL_AllocExplosion (model), motion, NULL, 0);
-}
+		int (*read_ok)(void), int (*draw)(void));
 
 _Static_assert (HWM_TELEPORT == 50 && HWM_TELESMK2 == 51, "cl_tent.rs teleport models");
 extern int HWCL_TryReadTeleport (double now, int skin_count, int (*point)(vec3_t), int (*skin)(void),
 		int (*read_ok)(void), int (*draw)(void),
-		void (*sincos_deg)(float, float *, float *),
-		void (*emit)(qmodel_t *, const void *));
+		void (*sincos_deg)(float, float *, float *));
 
 /* cl_muzzle_hw (#574): ex, just filled in, is a flyer that may be the shot
  * our own gun fired; cl_muzzle.c judges it and may draw it from the gun.
@@ -308,8 +301,7 @@ _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
 _Static_assert (HWM_ARROWHIT == 4 && HWM_WHTSMK1 == 5, "cl_tent.rs crossbow layers");
 extern int HWCL_TryReadCrossbowHit (int (*point)(vec3_t), int (*byte_read)(void),
-		double now, int (*draw)(void),
-		void (*emit)(qmodel_t *, const void *));
+		double now, int (*draw)(void));
 
 #ifdef GLQUAKE
 _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 &&
@@ -348,8 +340,7 @@ extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
 _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE == 62,
 		"cl_tent.rs Purify impact");
 extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(void),
-		int (*short_read)(void), int (*read_ok)(void), double now,
-		void (*emit)(qmodel_t *, const void *));
+		int (*short_read)(void), int (*read_ok)(void), double now);
 
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
  * from svc_serverdata until the model list loads -- a window a temp entity
@@ -477,15 +468,13 @@ static void HWCL_UpdateShot (hwcl_explosion_t *ex)
 _Static_assert (HWTE_HWRAVENDIE == 38 && HWTE_HWRAVENEXPLODE == 39, "cl_tent.rs raven packets");
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_REDSMK1 == 6 && HWS_RAVENDIE == 8 && HWS_RAVENGO == 9,
 		"cl_tent.rs raven smoke and sounds");
-extern int HWCL_TryReadRavenSmoke (int type, double now, int (*point)(vec3_t),
-		void (*emit)(qmodel_t *, const void *));
+extern int HWCL_TryReadRavenSmoke (int type, double now, int (*point)(vec3_t));
 
 _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2,
 		"cl_tent.rs line explosion model slots");
 extern int HWCL_TryReadExplosionLine (int (*point)(vec3_t), float (*normalize)(vec3_t),
-		double now, int (*draw)(void), double unit,
-		void (*emit)(qmodel_t *, const void *));
+		double now, int (*draw)(void), double unit);
 
 _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
 extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
@@ -537,8 +526,7 @@ extern int HWCL_TryReadChunks (int type, int (*point)(vec3_t), int (*byte_read)(
 extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
 		int (*read_ok)(void), int (*draw)(void),
 		int (*emit)(int, int, const vec3_t, const vec3_t, int *),
-		double now,
-		void (*layer)(qmodel_t *, const void *));
+		double now);
 
 static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
 {
@@ -580,12 +568,11 @@ _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell soun
 extern int HWCL_TryReadSpellImpact (int type,
 		int (*read_short)(void), int (*point)(vec3_t),
 		double now, int (*draw)(void),
-		void (*emit)(qmodel_t *, const void *), hwcl_submit_beam_fn submit);
+		hwcl_submit_beam_fn submit);
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
 		int (*draw)(void),
-		void (*emit)(qmodel_t *, const void *),
 		hwcl_burst_alloc_fn alloc, hwcl_burst_emit_fn sprite);
 
 static void HWCL_RetireMeteor (hwcl_explosion_t *ex)
@@ -608,18 +595,16 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
 extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t),
-		void (*emit)(qmodel_t *, const void *), hwcl_explosion_update_fn grenade);
+		hwcl_explosion_update_fn grenade);
 
 _Static_assert (HWTE_FIREWALL_IMPACT == 66 && HWM_FBOOM == 73 && HWS_FLAMEEND == 29,
 		"cl_tent.rs firewall impact");
 extern int HWCL_TryReadFlameImpact (double now, double dt, int (*point)(vec3_t),
-		int (*draw)(void),
-		void (*emit)(qmodel_t *, const void *));
+		int (*draw)(void));
 
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
 extern int HWCL_TryReadHitLayers (int type, double now, double dt, int (*point)(vec3_t), int (*byte_read)(void),
-		int (*draw)(void),
-		void (*sprite)(qmodel_t *, const void *));
+		int (*draw)(void));
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
@@ -627,8 +612,7 @@ extern int HWCL_TryReadFlames (int type, int (*point)(vec3_t), int (*byte_read)(
 		int (*read_long)(void), int (*read_ok)(void),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*alloc_light)(int),
 		int (*draw)(void),
-		double now, int (*empty)(vec3_t),
-		void (*emit)(qmodel_t *, const void *));
+		double now, int (*empty)(vec3_t));
 
 static void HWCL_FinishShot (hwcl_explosion_t *ex, int type, int trail)
 {
@@ -647,7 +631,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_BIGGRENADE:
 	case HWTE_AXE_BOUNCE:
 		Host_Propagate (HWCL_TryPointImpact (type, cl.time, HWCL_ReadTEntPoint,
-				HWCL_EmitMotion, HWCL_MultiGrenadeThink));
+				HWCL_MultiGrenadeThink));
 		return;
 
 	case HWTE_CHUNK:
@@ -658,7 +642,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_XBOWHIT:
 		Host_Propagate (HWCL_TryReadCrossbowHit (HWCL_ReadTEntPoint, MSG_ReadByte,
-				cl.time, rand, HWCL_EmitMotion));
+				cl.time, rand));
 		return;
 
 	case HWTE_HWBONEPOWER:
@@ -669,14 +653,13 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWRAVENDIE:
 	case HWTE_HWRAVENEXPLODE:
-		Host_Propagate (HWCL_TryReadRavenSmoke (type, cl.time, HWCL_ReadTEntPoint,
-				HWCL_EmitMotion));
+		Host_Propagate (HWCL_TryReadRavenSmoke (type, cl.time, HWCL_ReadTEntPoint));
 		return;
 
 	case HWTE_HWBONEPOWER2:
 	case HWTE_ICEHIT:
 		Host_Propagate (HWCL_TryReadHitLayers (type, cl.time, host_frametime, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, HWCL_EmitMotion));
+				rand));
 		return;
 
 	case HWTE_ICESTORM:
@@ -685,7 +668,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWMISSILEFLASH:
 		Host_Propagate (HWCL_TryReadMissileFlash (cl.time, HWCL_ReadTEntPoint, MSG_ReadCoord,
-				HWCL_EffectReadOK, rand, HWCL_EmitMotion));
+				HWCL_EffectReadOK, rand));
 		return;
 
 	case HWTE_LIGHTNING_HAMMER:
@@ -693,13 +676,13 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_LIGHTNINGEXPLODE:
 		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
 				HWCL_EffectReadOK, rand,
-				HWCL_EmitBurstBolt, cl.time, HWCL_EmitMotion));
+				HWCL_EmitBurstBolt, cl.time));
 		return;
 
 	case HWTE_HWTELEPORT:
 		Host_Propagate (HWCL_TryReadTeleport (cl.time, HWCL_MAX_MODEL_SKIN, HWCL_ReadTEntPoint,
 				MSG_ReadShort, HWCL_EffectReadOK, rand,
-				q_sincosdeg, HWCL_EmitMotion));
+				q_sincosdeg));
 		return;
 
 
@@ -710,13 +693,13 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACIDBLOB:
 	case HWTE_ACIDBALL:
 		Host_Propagate (HWCL_TryReadBlastImpact (type, cl.time, host_frametime, HWCL_ReadTEntPoint,
-				rand, HWCL_EmitMotion, HWCL_AllocBurst, HWCL_SetMotion));
+				rand, HWCL_AllocBurst, HWCL_SetMotion));
 		return;
 
 	case HWTE_FIREBALL:
 	case HWTE_SUNSTAFF_POWER:
 		Host_Propagate (HWCL_TryReadSpellImpact (type, MSG_ReadShort,
-				HWCL_ReadTEntPoint, cl.time, rand, HWCL_EmitMotion, HWCL_SubmitBeam));
+				HWCL_ReadTEntPoint, cl.time, rand, HWCL_SubmitBeam));
 		return;
 
 	case HWTE_PLAYER_DEATH:
@@ -727,8 +710,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_PURIFY1_EFFECT:
 		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,
-				MSG_ReadShort, HWCL_EffectReadOK, cl.time,
-				HWCL_EmitMotion));
+				MSG_ReadShort, HWCL_EffectReadOK, cl.time));
 		return;
 
 	case HWTE_METEOR_CRUSH:
@@ -740,7 +722,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_LINE_EXPLOSION:
 		Host_Propagate (HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
-				cl.time, rand, 1.0 / RAND_MAX, HWCL_EmitMotion));
+				cl.time, rand, 1.0 / RAND_MAX));
 		return;
 
 	case HWTE_FIREWALL:
@@ -748,12 +730,12 @@ static void HWCL_TEntEffect (int type)
 		Host_Propagate (HWCL_TryReadFlames (type, HWCL_ReadTEntPoint,
 				MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK, AngleVectors,
 				CL_AllocDlight, rand, cl.time,
-				HWCL_TEntEmpty, HWCL_EmitMotion));
+				HWCL_TEntEmpty));
 		return;
 
 	case HWTE_FIREWALL_IMPACT:
 		Host_Propagate (HWCL_TryReadFlameImpact (cl.time, host_frametime, HWCL_ReadTEntPoint,
-				rand, HWCL_EmitMotion));
+				rand));
 		return;
 
 	case HWTE_BLOODRAIN:
@@ -784,7 +766,7 @@ _Static_assert (HWBEAM_SUN == 0 && HWBEAM_CHAIN == 5, "cl_tent.rs variable beam 
 extern int HWCL_TryReadBeam (int type, int entity_limit, int (*read_short)(void), int (*read_ok)(void),
 		int (*read_byte)(void), int (*read_point)(vec3_t),
 		int (*draw)(void), hwcl_submit_beam_fn submit,
-		double now, void (*emit)(qmodel_t *, const void *));
+		double now);
 
 /* ------------------------------------------------------------------ */
 /* per frame                                                           */
