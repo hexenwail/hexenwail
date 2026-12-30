@@ -953,7 +953,8 @@ static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
 static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
 	return HWCL_TryGrenadeFragment (ex, ex->data, 100, frames, rising, grenade_draw, RAND_MAX,
-			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin, HWCL_AllocGrenade, HWCL_EmitGrenade);
+			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin, HWCL_TryEffectModelFrames,
+			HWCL_AllocGrenade, HWCL_EmitGrenade);
 }
 
 static void test_effects (void)
@@ -2807,7 +2808,7 @@ static void test_effects (void)
 		ex->data = 250;
 		int count = r ? 8 : 6;
 		expect (!HWCL_TryGrenadePieces (ex, 10, r ? max_grenade_draw : zero_grenade_draw,
-				RAND_MAX, HWCL_AllocGrenade, HWCL_EmitGrenade) &&
+				RAND_MAX, HWCL_TryEffectModelFrames, HWCL_AllocGrenade, HWCL_EmitGrenade) &&
 				live_explosions () == count + 1, "full grenade burst size", r);
 		for (n = 1; n <= count; ++n)
 		{

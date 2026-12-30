@@ -744,9 +744,22 @@ extern "C" fn try_grenade_sound(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type GrenadeAlloc = extern "C" fn(*mut u8, i32, &mut *mut u8, &mut i32, &mut f32, Option<&mut Vec3>) -> i32;
+type GrenadeAlloc = extern "C" fn(*mut u8, *mut u8, &mut f32, Option<&mut Vec3>) -> *mut u8;
+#[cfg(feature = "cl_hw_serverdata")]
+type FramedModel = extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32;
 #[cfg(feature = "cl_hw_serverdata")]
 type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, i32, f32);
+
+// A missing model skips one piece; cancellation stops the entire burst.
+// Neither may evict a live slot.
+#[cfg(feature = "cl_hw_serverdata")]
+fn with_grenade_model(id: i32, resolve: FramedModel, launch: impl FnOnce(*mut u8, i32)) -> i32 {
+    let mut model = core::ptr::null_mut();
+    let mut frames = 0;
+    let status = resolve(id, &mut model, &mut frames);
+    if status == 0 && !model.is_null() { launch(model, frames); }
+    status
+}
 
 // Plan one piece at a time: only successful allocations consume motion
 // draws, and the allocator can recycle the original parent between rolls.
@@ -754,20 +767,20 @@ type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, i32, f32);
 #[export_name = "HWCL_TryGrenadePieces"]
 extern "C" fn try_grenade_pieces(
     parent: *mut u8, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
-    alloc: GrenadeAlloc, emit: GrenadeEmit,
+    resolve: FramedModel, alloc: GrenadeAlloc, emit: GrenadeEmit,
 ) -> i32 {
     let count = 6 + (draw() & 2);
     for index in 0..count {
         let id = if draw() & 1 != 0 { 0 } else { 2 };
-        let (mut slot, mut frames, mut power) = (core::ptr::null_mut(), 0, 0.0);
-        let mut piece = ExplosionMotion::default();
-        let status = alloc(parent, id, &mut slot, &mut frames, &mut power, Some(&mut piece.origin));
-        if status != 0 { return status; }
-        if !slot.is_null() {
+        let status = with_grenade_model(id, resolve, |model, frames| {
+            let mut piece = ExplosionMotion::default();
+            let mut power = 0.0;
+            let slot = alloc(parent, model, &mut power, Some(&mut piece.origin));
             let kind = (index + 1) % 3;
             let power = launch_grenade_piece(&mut piece, now, frames, kind, power, draw, rand_max);
             emit(slot, &piece, kind, power);
-        }
+        });
+        if status != 0 { return status; }
     }
     0
 }
@@ -864,7 +877,7 @@ extern "C" fn try_grenade_fragment(
     draw: extern "C" fn() -> i32, rand_max: i32,
     schedule: extern "C" fn(*mut u8, f64, f64, f32),
     read_origin: extern "C" fn(*mut u8, &mut Vec3),
-    alloc: GrenadeAlloc, emit: GrenadeEmit,
+    resolve: FramedModel, alloc: GrenadeAlloc, emit: GrenadeEmit,
 ) -> i32 {
     let count = schedule_grenade_piece(parent, schedule, power, now, frames, rising, draw, rand_max);
     // A child can replace its own parent. Never retain a pool reference
@@ -873,13 +886,14 @@ extern "C" fn try_grenade_fragment(
         let mut origin = [0.0; 3];
         read_origin(parent, &mut origin);
         let child = plan_grenade_child(&origin, rising, draw, rand_max);
-        let (mut slot, mut frames, mut power) = (core::ptr::null_mut(), 0, 0.0);
-        let status = alloc(parent, child.model, &mut slot, &mut frames, &mut power, None);
+        let status = with_grenade_model(child.model, resolve, |model, frames| {
+            let mut power = 0.0;
+            let slot = alloc(parent, model, &mut power, None);
+            let mut piece = ExplosionMotion::default();
+            let power = init_grenade_child(&mut piece, &child, now, frames, power, rising);
+            emit(slot, &piece, if rising != 0 { 1 } else { 2 }, power);
+        });
         if status != 0 { return status; }
-        if slot.is_null() { continue; }
-        let mut piece = ExplosionMotion::default();
-        let power = init_grenade_child(&mut piece, &child, now, frames, power, rising);
-        emit(slot, &piece, if rising != 0 { 1 } else { 2 }, power);
     }
     0
 }

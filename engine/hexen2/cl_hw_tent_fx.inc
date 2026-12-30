@@ -505,10 +505,20 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 
 extern int HWCL_TryGrenadeSound (int *next, int channels, vec3_t origin,
 		int (*draw)(void), int (*play)(int, int, vec3_t));
-typedef int (*hwcl_grenade_alloc_fn)(hwcl_explosion_t *, int, hwcl_explosion_t **, int *, float *, vec3_t);
+
+static int HWCL_TryEffectModelFrames (int id, qmodel_t **model, int *frames)
+{
+	int status = HWCL_TryEffectModel (id, model);
+	if (!status && *model)
+		*frames = (*model)->numframes;
+	return status;
+}
+
+typedef hwcl_explosion_t *(*hwcl_grenade_alloc_fn)(hwcl_explosion_t *, qmodel_t *, float *, vec3_t);
 typedef void (*hwcl_grenade_emit_fn)(hwcl_explosion_t *, const void *, int, float);
 extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
-		int (*draw)(void), int rand_max, hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
+		int (*draw)(void), int rand_max, int (*resolve)(int, qmodel_t **, int *),
+		hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
 
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 {
@@ -517,26 +527,21 @@ static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 	ex->frameFunc = NULL;
 }
 
-static int HWCL_AllocGrenade (hwcl_explosion_t *parent, int id, hwcl_explosion_t **slot,
-		int *frames, float *power, vec3_t origin)
+static hwcl_explosion_t *HWCL_AllocGrenade (hwcl_explosion_t *parent, qmodel_t *model,
+		float *power, vec3_t origin)
 {
-	qmodel_t *model = NULL;
-	int status = HWCL_TryEffectModel (id, &model);
-	if (status || !model)
-		return status;
-	*slot = HWCL_AllocExplosion ();
-	(*slot)->model = model;
-	*frames = model->numframes;
+	hwcl_explosion_t *slot = HWCL_AllocExplosion ();
+	slot->model = model;
 	/* Allocation may have cleared the parent. Children already have a position. */
 	*power = parent->data;
 	if (origin)
 		VectorCopy (parent->origin, origin);
-	return 0;
+	return slot;
 }
 
 static void HWCL_EmitGrenade (hwcl_explosion_t *missile, const void *motion, int kind, float power)
 {
-	memcpy (missile, motion, offsetof(hwcl_explosion_t, model));
+	HWCL_SetMotion (missile, motion);
 	missile->data = power;
 	if (kind == 1)
 		missile->frameFunc = HWCL_MultiGrenadePiece2Think;
@@ -555,7 +560,7 @@ static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
 	HWCL_StopGrenade (ex);
 	Host_Propagate (HWCL_TryGrenadePieces (ex, cl.time, rand, RAND_MAX,
-			HWCL_AllocGrenade, HWCL_EmitGrenade));
+			HWCL_TryEffectModelFrames, HWCL_AllocGrenade, HWCL_EmitGrenade));
 }
 
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
@@ -563,7 +568,7 @@ _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, float power, double now,
 		int frames, int rising, int (*draw)(void), int rand_max,
 		void (*schedule)(hwcl_explosion_t *, double, double, float),
-		void (*read_origin)(hwcl_explosion_t *, vec3_t),
+		void (*read_origin)(hwcl_explosion_t *, vec3_t), int (*resolve)(int, qmodel_t **, int *),
 		hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
 
 static void HWCL_SetGrenadeSchedule (hwcl_explosion_t *ex, double start, double end, float power)
@@ -583,7 +588,7 @@ static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 {
 	Host_Propagate (HWCL_TryGrenadeFragment (ex, ex->data, cl.time, ex->model->numframes,
 			rising, rand, RAND_MAX, HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin,
-			HWCL_AllocGrenade, HWCL_EmitGrenade));
+			HWCL_TryEffectModelFrames, HWCL_AllocGrenade, HWCL_EmitGrenade));
 }
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
@@ -649,14 +654,6 @@ extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		double now, int (*resolve)(int, qmodel_t **, int *),
 		void (*emit)(qmodel_t *, int check_space, const void *),
 		int (*sound)(int, int, vec3_t));
-
-static int HWCL_TryEffectModelFrames (int id, qmodel_t **model, int *frames)
-{
-	int status = HWCL_TryEffectModel (id, model);
-	if (!status && *model)
-		*frames = (*model)->numframes;
-	return status;
-}
 
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
