@@ -37,18 +37,18 @@ if [ "${1:-}" = "--" ]; then shift; kill_cmd=("$@"); else kill_cmd=(replay); fi
 # name|perl -0 substitution (applied to strlcpy.rs)
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
-	'copy loop stops one byte early|s/if n == 0 \{\n                break;/if n <= 1 {\n                break;/'
-	'size treated as siz + 1|s/let mut n = siz;/let mut n = siz.wrapping_add(1);/'
-	'copy loop ignores the source NUL|s/if byte == 0 \{/if byte == 7 {/'
-	'terminator is not NUL|s/\*d = 0;/*d = 1;/'
-	'size 0 still writes the terminator|s/if siz != 0 \{\n            \*d = 0;/if true {\n            *d = 0;/'
-	'size 1 skips the terminator|s/if n != 0 \{\n        loop/if n > 1 {\n        loop/'
-	'terminator also clobbers the last copied byte|s/\*d = 0;/*d = 0;\n            if siz > 2 { *d.sub(1) = 0; }/'
-	'terminator written one byte too far|s/\*d = 0;/*d = 0;\n            *d.add(1) = 0;/'
-	'destination pointer never advances|s/d = d.add\(1\);/d = d.add(0);/'
-	'return value is the truncated length|s/s\.offset_from\(src\) as usize - 1/(s.offset_from(src) as usize - 1).min(siz.saturating_sub(1))/'
-	'return value off by one|s/s\.offset_from\(src\) as usize - 1/s.offset_from(src) as usize/'
-	'return value excludes the NUL scan|s/s\.offset_from\(src\) as usize - 1\n/s.offset_from(src) as usize - 1 - (n == 0) as usize\n/'
+	'copy stops one byte early|s/slen\.min\(room\)/slen.min(room.saturating_sub(1))/'
+	'size treated as siz + 1|s/let room = siz\.checked_sub\(1\)\?;/let room = siz;/'
+	'copy advances past the source NUL|s/Some\(slen\.min\(room\)\)/Some((slen + 1).min(room))/'
+	'terminator is not NUL|s/\*dst\.add\(n\) = 0;/*dst.add(n) = 1;/'
+	'size 0 still writes the terminator|s/siz\.checked_sub\(1\)\?/siz.saturating_sub(1)/'
+	'size 1 skips the terminator|s/let room = siz/if siz == 1 { return None; } let room = siz/'
+	'terminator also clobbers the last copied byte|s/\*dst\.add\(n\) = 0;/*dst.add(n) = 0; if n > 0 { *dst.add(n - 1) = 0; }/'
+	'terminator written one byte too far|s/\*dst\.add\(n\) = 0;/*dst.add(n) = 0; *dst.add(n + 1) = 0;/'
+	'destination pointer never advances|s/core::ptr::copy_nonoverlapping\(src, dst, n\);/for i in 0..n { *dst = *src.add(i); }/'
+	'return value is the truncated length|s/\n    slen\n/\n    slen.min(siz.saturating_sub(1))\n/'
+	'return value off by one|s/\n    slen\n/\n    slen + 1\n/'
+	'return value excludes the NUL scan on truncation|s/\n    slen\n/\n    slen.wrapping_sub((slen >= siz) as usize)\n/'
 )
 
 survived=0

@@ -3,6 +3,7 @@
 // Hexen II intermissions: only the screen number comes from the server.
 // Copyright (C) 2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::c_cast::cvt_c_f64;
 use core::ffi::{c_char, c_int};
@@ -37,6 +38,7 @@ struct Fields {
 }
 
 #[cfg(feature = "engine_storage")]
+// SAFETY: Only form field addresses in permanent engine storage; no reads or borrows.
 const F: Fields = unsafe {
     use crate::cl_storage::cl;
     Fields {
@@ -62,17 +64,23 @@ extern "C" {
     fn va(format: *const c_char, ...) -> *mut c_char;
 }
 
-// Publish the entire screen before an abort or a reentrant strings load.
-// quake_finale is a separate mode, not part of the H2 page sequence.
-#[no_mangle]
-pub unsafe extern "C" fn CL_TrySetupIntermission(num: c_int) -> c_int {
-    let f = &F;
-    *f.intermission = if *f.oem != 0 && num == 1 { 9 } else { num };
-    *f.lasting = 0;
-    *f.next = 0;
-    let mut clock = *f.time;
+struct Screen {
+    number: c_int,
+    completed: c_int,
+    message: c_int,
+    flags: c_int,
+    picture: *const c_char,
+    lasting: c_int,
+    next: c_int,
+    action: Action,
+}
+
+#[forbid(unsafe_code)]
+fn screen(num: c_int, oem: bool, mut clock: f64, realtime: f64) -> Screen {
+    let number = if oem && num == 1 { 9 } else { num };
+    let (mut lasting, mut next) = (0, 0);
     let mut action = Action::Ready;
-    (*f.message, *f.flags, *f.picture) = match *f.intermission {
+    let (message, flags, picture) = match number {
         1 => (395, 0, c"gfx/meso.lmp".as_ptr()),
         2 => (396, 0, c"gfx/egypt.lmp".as_ptr()),
         3 => (397, 0, c"gfx/roman.lmp".as_ptr()),
@@ -81,8 +89,8 @@ pub unsafe extern "C" fn CL_TrySetupIntermission(num: c_int) -> c_int {
         5 => (408, 0, c"gfx/castle.lmp".as_ptr()),
         6 | 7 => {
             // Eidolon's first two pages advance automatically; the third stays up.
-            *f.lasting = 15;
-            *f.next = num + 1;
+            lasting = 15;
+            next = num + 1;
             let pic = if num == 6 { c"gfx/end-1.lmp" } else { c"gfx/end-2.lmp" };
             (386 + num, PRINT_DELAY | PRINT_WHITE | PRINT_TOP, pic.as_ptr())
         }
@@ -93,7 +101,7 @@ pub unsafe extern "C" fn CL_TrySetupIntermission(num: c_int) -> c_int {
         12 => {
             // The mission pack menu starts this before connecting to a server:
             // cl.time isn't running and strings.txt may not be loaded yet.
-            clock = *f.realtime;
+            clock = realtime;
             action = Action::LoadStrings;
             (561, NOT_CONNECTED | NO_MENUS, c"gfx/end-3.lmp".as_ptr())
         }
@@ -102,12 +110,43 @@ pub unsafe extern "C" fn CL_TrySetupIntermission(num: c_int) -> c_int {
             (c_int::MAX, 0, ptr::null())
         }
     };
-    *f.completed = cvt_c_f64(clock);
-    match action {
+    Screen { number, completed: cvt_c_f64(clock), message, flags, picture, lasting, next, action }
+}
+
+/// # Safety
+/// Run on the engine thread with live client fields and host callbacks. The
+/// caller must propagate a nonzero status through the host error boundary.
+#[no_mangle]
+pub unsafe extern "C" fn CL_TrySetupIntermission(num: c_int) -> c_int {
+    // SAFETY: Both the native bindings and the fixture table point to live,
+    // distinct fields. Only copy the inputs; never borrow client state.
+    #[cfg(not(feature = "engine_storage"))]
+    let f = unsafe { &F };
+    #[cfg(feature = "engine_storage")]
+    let f = &F;
+    // SAFETY: The engine thread owns the clocks and the OEM cvar.
+    let (oem, time, realtime) = unsafe { (*f.oem, *f.time, *f.realtime) };
+    let page = screen(num, oem != 0, time, realtime);
+    // SAFETY: Publish the entire screen before an abort or a reentrant strings
+    // load. quake_finale is separate, not part of the H2 page sequence.
+    unsafe {
+        *f.intermission = page.number;
+        *f.completed = page.completed;
+        *f.message = page.message;
+        *f.flags = page.flags;
+        *f.picture = page.picture;
+        *f.lasting = page.lasting;
+        *f.next = page.next;
+    }
+    match page.action {
         Action::Ready => 0,
-        Action::LoadStrings => crate::vm_callback::invoke(Host_LoadStrings).is_err() as c_int,
+        // SAFETY: Host state is ready, no client references cross the callback.
+        Action::LoadStrings => unsafe { crate::vm_callback::invoke(Host_LoadStrings) }.is_err() as c_int,
         Action::BadNumber => {
-            Host_RecordError(va(c"CL_SetupIntermission: Bad intermission number %d".as_ptr(), *f.intermission));
+            // SAFETY: The one %d takes a C int; record va's text before reuse.
+            unsafe {
+                Host_RecordError(va(c"CL_SetupIntermission: Bad intermission number %d".as_ptr(), page.number));
+            }
             1
         }
     }

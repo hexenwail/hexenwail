@@ -51,8 +51,8 @@ for VARIANT in h2 hw; do
     mutate trace '*g.fraction = trace.fraction;' '*g.fraction = 1.0;'
     mutate yaw 'delta > 45.0 &&' 'delta >= 45.0 &&'
     mutate diagonal '215.0' '225.0'
-    mutate cancel $'// the move is ok\n    if relink != 0 {\n        link_edict(ent, 1)?;' \
-        $'// the move is ok\n    if relink != 0 {\n        let _ = link_edict(ent, 1);'
+    mutate cancel $'actor.land(&trace);\n        if relink {\n            actor.link()?;' \
+        $'actor.land(&trace);\n        if relink {\n            let _ = actor.link();'
     if [[ $VARIANT == h2 ]]; then
         mutate pursuit 'turn >= 90.0' 'turn >= 20.0' sv_pursuit
     fi

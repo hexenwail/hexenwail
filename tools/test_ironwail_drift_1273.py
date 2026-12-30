@@ -109,18 +109,19 @@ def check_basemove(t, cc, work):
     for name in ("cl_sidespeed", "cl_backspeed"):
         if name in code:
             errs.append("CL_BaseMove reads %s; Hexen II movement would change" % name)
-    if code.count("225.0 * sample!") != 4:
+    if not all(f"cmd.side {op}= 225.0 * {key};" in code for op, key in (
+            ("+", "right"), ("-", "left"), ("+", "move_right"), ("-", "move_left"))):
         errs.append("CL_BaseMove no longer strafes at Raven's hardcoded 225")
-    if "-= 200.0 * sample!(in_back)" not in code:
+    if "cmd.forward -= 200.0 * back;" not in code:
         errs.append("CL_BaseMove no longer backpedals at Raven's hardcoded 200")
     return errs
 
 
 BASEMOVE_MUTANTS = [
-    (MOTION, "cmd.forward -= 200.0 * sample!(in_back);",
-     "cmd.forward -= cl_backspeed.value * sample!(in_back);", "cl_backspeed made live"),
-    (MOTION, "cmd.side += 225.0 * sample!(in_moveright);",
-     "cmd.side += cl_sidespeed.value * sample!(in_moveright);", "cl_sidespeed made live"),
+    (MOTION, "cmd.forward -= 200.0 * back;",
+     "cmd.forward -= cl_backspeed.value * back;", "cl_backspeed made live"),
+    (MOTION, "cmd.side += 225.0 * move_right;",
+     "cmd.side += cl_sidespeed.value * move_right;", "cl_sidespeed made live"),
 ]
 
 

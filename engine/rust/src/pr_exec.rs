@@ -7,6 +7,8 @@
 //! Dispatch validated QuakeC/HexenC statements until a host action or return.
 //! Reentrant work and all nonlocal errors belong to the C driver, between polls.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::c_char;
 #[cfg(not(feature = "pr_exec_live"))]
 use core::slice;
@@ -35,12 +37,28 @@ const STEP_LIMIT: i32 = 100_000;
 // Live lookup must not call Host_Error. Let C report the offending handle
 // through PR_GetString after VM_PollNative has released the image.
 fn string(n: i32) -> Result<*const c_char, (i32, i32)> {
+    // SAFETY: polls bind a non-reentrant lookup; the isolated harness
+    // supplies only valid handles and the live lookup returns null on error.
     let text = unsafe { lookup_string(n) };
     if text.is_null() {
         Err((BAD_STRING, n))
     } else {
         Ok(text)
     }
+}
+
+fn compare_strings(a: i32, b: i32) -> Result<i32, (i32, i32)> {
+    let left = string(a)?;
+    let right = string(b)?;
+    // SAFETY: both successful lookups are stable terminated strings from
+    // the same poll. strcmp cannot reenter or change the active image.
+    Ok(unsafe { strcmp(left, right) })
+}
+
+fn empty_string(n: i32) -> Result<bool, (i32, i32)> {
+    let text = string(n)?;
+    // SAFETY: even a successful empty string has a readable terminator.
+    Ok(unsafe { *text == 0 })
 }
 
 // Both disk formats are expanded to dstatement_v7_t before execution.
@@ -112,6 +130,11 @@ pub struct Outcome {
     detail: i32,
 }
 
+/// # Safety
+/// All bytecode spans, branches, and resume PCs must be validated for these
+/// exact globals and statements. The image, if present, must satisfy the
+/// frame poll contract. Only returning, non-reentrant leaves may run here;
+/// the coverage hook must not touch VM storage. Yield for all host actions.
 #[inline(always)]
 unsafe fn run(
     g: &mut [f32],
@@ -138,6 +161,7 @@ unsafe fn run(
             OP_STORE_F | OP_STORE_S | OP_STORE_ENT | OP_STORE_FLD | OP_STORE_FNC
         ) {
             #[cfg(feature = "pr_exec_coverage")]
+            // SAFETY: the coverage leaf only records the scalar opcode.
             unsafe {
                 VM_Observed(st.op)
             };
@@ -149,8 +173,10 @@ unsafe fn run(
     loop {
         // Use a statement pointer on the hot path; only materialize the
         // instruction number when publishing a checkpoint or diagnostic.
-        let pc = || unsafe { cursor.offset_from(base) as i32 };
         assert!(code.as_ptr_range().contains(&cursor));
+        // SAFETY: cursor was derived from base in whole statements and
+        // is inside the immutable code slice at this iteration.
+        let pc = || unsafe { cursor.offset_from(base) as i32 };
         let st = unsafe { &*cursor };
         steps += 1;
         let stop = |status, detail| Outcome {
@@ -170,6 +196,7 @@ unsafe fn run(
             return stop(1, 0);
         }
         #[cfg(feature = "pr_exec_coverage")]
+        // SAFETY: the harness observes an opcode, not the borrowed image.
         unsafe {
             VM_Observed(st.op)
         };
@@ -179,6 +206,8 @@ unsafe fn run(
         // those direct words, never for computed indices or relative jumps.
         macro_rules! word {
             ($index:ident) => {
+                // SAFETY: only fixed operands covered by the loader's span
+                // checks reach this macro. Each access reads/writes one word.
                 *unsafe { g.get_unchecked_mut($index) }
             };
         }
@@ -189,9 +218,12 @@ unsafe fn run(
                 // Forward the predicate to an adjacent branch, but keep
                 // the temporary store and both instruction charges.
                 if following < code.as_ptr_range().end {
+                    // SAFETY: the successor of an in-range statement is
+                    // still a full statement when strictly before end.
                     let next = unsafe { &*following };
                     if matches!(next.op, OP_IF | OP_IFNOT) && next.a == st.c && steps < limit {
                         #[cfg(feature = "pr_exec_coverage")]
+                        // SAFETY: the observer cannot access VM storage.
                         unsafe {
                             VM_Observed(next.op)
                         };
@@ -212,9 +244,11 @@ unsafe fn run(
                 // HCC emits a STORE of the arithmetic temporary for an
                 // assignment. Preserve both writes and charge both ops.
                 if following < code.as_ptr_range().end {
+                    // SAFETY: the successor is below the slice's end.
                     let next = unsafe { &*following };
                     if next.op == OP_STORE_F && next.a == st.c && steps < limit {
                         #[cfg(feature = "pr_exec_coverage")]
+                        // SAFETY: the observer cannot access VM storage.
                         unsafe {
                             VM_Observed(next.op)
                         };
@@ -263,6 +297,8 @@ unsafe fn run(
                     frame.call(g, st)
                 }) {
                     Ok(frames::Call::Leaf(leaf)) => {
+                        // SAFETY: only audited returning leaves get the
+                        // exclusive globals pointer; no host action runs here.
                         unsafe { leaf(g.as_mut_ptr()) };
                     }
                     Ok(frames::Call::Enter(next)) => {
@@ -337,6 +373,8 @@ unsafe fn run(
                 }
             }
             random::OP_RAND0..=random::OP_RANDV2 => {
+                // SAFETY: both RNG leaves return normally without touching
+                // the VM. The draw count and ordering belong to the opcode.
                 random::execute(g, st, || unsafe { rand() }, unsafe { VM_RandMax() })
             }
             _ => {
@@ -351,6 +389,7 @@ unsafe fn run(
 
 // Share the vector, logical and string handlers between the flow,
 // native and image dispatchers rather than inlining three copies.
+#[forbid(unsafe_code)]
 #[inline(never)]
 fn value_op(g: &mut [f32], st: &Statement) -> Result<(), (i32, i32)> {
     let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
@@ -389,9 +428,7 @@ fn value_op(g: &mut [f32], st: &Statement) -> Result<(), (i32, i32)> {
         OP_OR => g[c] = truth(g[a] != 0.0 || g[b] != 0.0),
         OP_EQ_S | OP_NE_S => {
             // NE_S returns libc's actual comparison, not a boolean.
-            let left = string(g[a].to_bits() as i32)?;
-            let right = string(g[b].to_bits() as i32)?;
-            let diff = unsafe { strcmp(left, right) };
+            let diff = compare_strings(g[a].to_bits() as i32, g[b].to_bits() as i32)?;
             g[c] = if st.op == OP_EQ_S {
                 truth(diff == 0)
             } else {
@@ -400,7 +437,7 @@ fn value_op(g: &mut [f32], st: &Statement) -> Result<(), (i32, i32)> {
         }
         OP_NOT_S => {
             let n = g[a].to_bits() as i32;
-            g[c] = truth(n == 0 || unsafe { *string(n)? == 0 });
+            g[c] = truth(n == 0 || empty_string(n)?);
         }
         _ => return Err((2, st.op as i32)),
     }
@@ -423,10 +460,13 @@ pub unsafe extern "C" fn VM_RunFlow(
     len: usize,
     v6: i32,
 ) -> Outcome {
+    // SAFETY: the harness lends disjoint, initialized arrays of these sizes.
     let words = unsafe { slice::from_raw_parts_mut(globals, count) };
     let statements = unsafe { slice::from_raw_parts(code, len) };
     let mut inv = frames::Invocation::default();
     inv.pc = 1;
+    // SAFETY: the harness validates control flow and direct spans, and only
+    // returning string/RNG/coverage leaves can run without a frame context.
     unsafe {
         run(
             words,

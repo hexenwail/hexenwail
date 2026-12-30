@@ -236,6 +236,25 @@ fn replay_c_fixtures() {
     }
 }
 
+// C writes the first replacement byte at data[-1] after restarting. This
+// case cannot be generated from C; keep only its in-range effects.
+#[test]
+fn print_restart_preserves_guard_and_retained_suffix() {
+    let mut storage = Storage::new(5, 1, 0xa5);
+    let mut buf = dirty();
+    // SAFETY: the guarded region is live; both strings are separate literals.
+    unsafe { SZ_Init(&mut buf, storage.data(), 5) };
+    buf.allowoverflow = 1;
+    unsafe { SZ_Print(&mut buf, c"abc".as_ptr()) };
+    unsafe { SZ_Print(&mut buf, c"xyz".as_ptr()) };
+    assert_eq!(storage.checked(), b"yz\0\0\xa5");
+    assert_eq!((buf.cursize, buf.allowoverflow, buf.overflowed), (3, 1, 1));
+    assert_eq!(
+        EFFECT.take(),
+        "print 1 SZ_GetSpace: overflow\\nunnamed buffer: currently 4 of 5, requested 3\\n"
+    );
+}
+
 // All legal starting positions and reservation sizes in small buffers. Model
 // the destination as a byte window, including any stale suffix after restart.
 #[test]

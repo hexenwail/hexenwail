@@ -37,33 +37,33 @@ fi
 "${check[@]}" > "$work/check.log" 2>&1 || { cat "$work/check.log" >&2; exit 2; }
 
 # macOS always uses Application Support; the XDG branch is compiled out.
-legacy='legacy@using_xdg = Sys_FileType(dst) != DIRECTORY;@using_xdg = true;'
+legacy='legacy@using_xdg = unsafe { Sys_FileType(dst) } != DIRECTORY;@using_xdg = true;'
 if [[ $(uname -s) == Darwin ]]; then
     legacy='legacy@c"Library/Application Support/Hexen2"@c".hexen2"'
 fi
 mutants=(
-    'mkdir-file@&& Sys_FileType(path) == DIRECTORY@'
+    'mkdir-file@&& unsafe { Sys_FileType(path) } == DIRECTORY@'
     'size-nonfile@size as c_long } else { -1@size as c_long } else { 0'
     'copy-short@if remaining != 0 {@if remaining > size as usize {'
     'copy-mtime@HW_UnixUtime(to, modified);@HW_UnixUtime(to, modified + 1);'
-    'find-filter@&& Sys_FileType(dst) == FILE@'
-    "list-hidden@*name != b'.' as c_char &&@"
+    'find-filter@&& unsafe { Sys_FileType(dst) } == FILE@'
+    "list-hidden@unsafe { *name } != b'.' as c_char@true"
     'fatal-state@errstate.wrapping_add(1)@errstate.wrapping_add(2)'
-    'fatal-log@if con_debuglog != 0@if con_debuglog == 0'
-    'quit-shutdown@pub unsafe extern "C" fn Sys_Quit() -> ! {@pub unsafe extern "C" fn Sys_Quit() -> ! { exit(0);'
-    'web-fatal@if let Some(notify) = HW_UnixWebFatal@if let Some(notify) = None::<unsafe extern "C" fn(Str)>'
-    'web-quit@if let Some(notify) = HW_UnixWebQuit@if let Some(notify) = None::<unsafe extern "C" fn()>'
+    'fatal-log@if unsafe { con_debuglog } != 0@if unsafe { con_debuglog } == 0'
+    'quit-shutdown@pub unsafe extern "C" fn Sys_Quit() -> ! {@pub unsafe extern "C" fn Sys_Quit() -> ! { unsafe { exit(0); }'
+    'web-fatal@if let Some(notify) = unsafe { HW_UnixWebFatal }@if let Some(notify) = None::<unsafe extern "C" fn(Str)>'
+    'web-quit@if let Some(notify) = unsafe { HW_UnixWebQuit }@if let Some(notify) = None::<unsafe extern "C" fn()>'
     'stdout@fputs(text, HW_UnixStdout());@fputs(c"wrong".as_ptr(), HW_UnixStdout());'
-    'line-limit@if LENGTH == 256@if LENGTH == 255'
-    'backspace@LENGTH.saturating_sub(1)@LENGTH.saturating_sub(2)'
+    'line-limit@if self.len == 255@if self.len == 254'
+    'backspace@self.len.saturating_sub(1)@self.len.saturating_sub(2)'
     'eof@INPUT_DISABLED = true;@INPUT_DISABLED = false;'
-    "hw-newline@*line.add(LENGTH) = b'\\n' as c_char;@*line.add(LENGTH) = 0;"
+    "hw-newline@self.bytes[end] = b'\\n' as c_char;@self.bytes[end] = 0;"
     'hw-tty@b"raw" | b"dumb"@b"raw"'
-    'hw-log@if !sv_logfile.is_null()@if false'
+    'hw-log@if !log.is_null()@if false'
     'clock@usec as f64 / 1e6@usec as f64 / 2e6'
     'year@year / 100 + 19@year / 100 + 20'
     'sleep@ms.wrapping_mul(1000)@ms.wrapping_mul(100)'
-    'home@home = getenv(c"HOME".as_ptr());@home = getenv(c"XDG_DATA_HOME".as_ptr());'
+    'home@getenv(c"HOME".as_ptr())@getenv(c"XDG_DATA_HOME".as_ptr())'
     "$legacy"
     'explicit-parents@q_strlcpy(dst, path, PATH_MAX);@q_strlcpy(dst, path, 7);'
     'long-path@(PATH_MAX - 50) as c_int@(PATH_MAX - 51) as c_int'

@@ -51,11 +51,11 @@ while IFS=';' read -r VARIANT PORT name before after; do
     run "$name"
     cp "$rust/$src" "$tmp/rust/$src"
 done <<'MUTANTS'
-h2;sv_phys;floor-flag;if *normal.add(2) > 0.0;if *normal.add(2) < 0.0
+h2;sv_phys;floor-flag;if normal[2] > 0.0;if normal[2] < 0.0
 h2;sv_phys;fatal-message;Sys_Error(c"%s: !trace.ent";Sys_Error(c"%s: no hit"
-h2;sv_phys;velocity-limit;if w > Phys_MaxVelocity();if w > 2.0 * Phys_MaxVelocity()
-hw;sv_phys;reverse-gravity;*vz as f64 - (scale;*vz as f64 + (scale
-hw;sv_phys;late-think;thinktime as f64 > World_SvTime() + Phys_HostFrametime();thinktime as f64 > World_SvTime()
+h2;sv_phys;velocity-limit;if w > maximum;if w > 2.0 * maximum
+hw;sv_phys;reverse-gravity;vz as f64 - (scale;vz as f64 + (scale
+hw;sv_phys;late-think;thinktime as f64 > now + dt;thinktime as f64 > now
 h2;sv_phys_push;blocked-other;*World_GlobalOther() = edict_to_prog(check);*World_GlobalOther() = edict_to_prog(pusher)
 h2;sv_phys_push;skip-nudge;elevators >= 2.0;elevators >= 4.0
 hw;sv_phys_push;corpse-width;*mins.add(1) = 0.0;*mins.add(1) = 1.0

@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
 mkdir -p "$work/rust/src"
 cd "$work/rust"
-cp "$rust"/src/{cl_entities_hw,cl_parse_h2,msg_io,sizebuf}.rs src/
+cp "$rust"/src/{brush_types,cl_clock,cl_entities_hw,cl_parse_h2,msg_io,sizebuf}.rs src/
 source_file=src/cl_entities_hw.rs
 cp "$source_file" "$work/orig"
 
@@ -35,32 +35,32 @@ fi
 # Literal replacements. A missing or ambiguous site is a broken mutant.
 mutants=(
     'baseline last slot|index < ENTITIES|index < ENTITIES - 1'
-    'baseline model width|let model = short();|let model = byte();'
+    'baseline model width|let model = unsafe { short() };|let model = unsafe { byte() };'
     'baseline static|if numbered != 0|if true'
     'entity layout|alpha: c_int,\n    effects: c_int,|effects: c_int,\n    alpha: c_int,'
     'entity number mask|word & 511|word & 3'
-    'baseline inheritance|*to = (*baselines)[id];|*to = Entity::default();'
-    'byte model|{ short() } else { byte() }|{ short() } else { short() }'
-    'long model|{ short() } else { byte() }|{ byte() } else { byte() }'
-    'effects width|to.effects = MSG_ReadLong();|to.effects = short();'
-    'alpha before sound|to.alpha = byte();|short(); to.alpha = byte();'
+    'baseline inheritance|*to = baselines[id];|*to = Entity::default();'
+    'byte model|{ msg.short() } else { msg.byte() }|{ msg.short() } else { msg.short() }'
+    'long model|{ msg.short() } else { msg.byte() }|{ msg.byte() } else { msg.byte() }'
+    'effects width|to.effects = msg.long();|to.effects = msg.short();'
+    'alpha before sound|to.alpha = msg.byte();|msg.short(); to.alpha = msg.byte();'
     'delta axes|[0, 12, 1]|[0, 12, 8]'
-    'skip sound|if bits & (1 << 17) != 0 { short(); }|if false { short(); }'
+    'skip sound|if bits & (1 << 17) != 0 { msg.short(); }|if false { msg.short(); }'
     'remove|to.active = 0;|to.active = 1;'
     'stale source|source == (*sequence & 255)|true'
     'sequence wrap|source == (*sequence & 255)|source == *sequence'
     'stale stamp|if apply { *sequence = incoming; }|if apply { *sequence = incoming; } else { return 0; }'
-    'partial packet|delta_fields(to, word);|delta_fields(to, word); if msg_badread != 0 { return 1; }'
+    'partial packet|delta_fields(msg, to, word);|delta_fields(msg, to, word); if msg.failed() { return 1; }'
     'player slot|.get_mut(slot as usize)|.get_mut((slot & 31) as usize)'
-    'player flags|let flags = short() & 0xffff;|let flags = short();'
+    'player flags|let flags = msg.short() & 0xffff;|let flags = msg.short();'
     'player msec|if flags & 1 != 0|if flags & 2 != 0'
     'usercmd light|cmd.as_mut_ptr(), 0|cmd.as_mut_ptr(), 1'
-    'velocity reset|short() as f32 } else { 0.0 }|short() as f32 } else { *value }'
-    'model persistence|state.model = short(); }|state.model = short(); } else { state.model = 0; }'
-    'skin persistence|state.skin = byte(); }|state.skin = byte(); } else { state.skin = 0; }'
-    'effects high|state.effects |= byte() << 8;|state.effects = byte() << 8;'
-    'weapon frame reset|state.weaponframe = if flags & (1 << 8) != 0 { byte() } else { 0 }|state.weaponframe = if flags & (1 << 8) != 0 { byte() } else { state.weaponframe }'
-    'player sound|if flags & (1 << 15) != 0 { short(); }|if false { short(); }'
+    'velocity reset|msg.short() as f32 } else { 0.0 }|msg.short() as f32 } else { *value }'
+    'model persistence|state.model = msg.short(); }|state.model = msg.short(); } else { state.model = 0; }'
+    'skin persistence|state.skin = msg.byte(); }|state.skin = msg.byte(); } else { state.skin = 0; }'
+    'effects high|state.effects |= msg.byte() << 8;|state.effects = msg.byte() << 8;'
+    'weapon frame reset|state.weaponframe = if flags & (1 << 8) != 0 { msg.byte() } else { 0 }|state.weaponframe = if flags & (1 << 8) != 0 { msg.byte() } else { state.weaponframe }'
+    'player sound|if flags & (1 << 15) != 0 { msg.short(); }|if false { msg.short(); }'
 )
 survived=0
 for mutant in "${mutants[@]}"; do

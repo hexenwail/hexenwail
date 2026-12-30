@@ -15,8 +15,13 @@ pub mod ffi;
 /// sound on the System V and AArch64 Linux calling conventions the host runs:
 /// a variadic caller passes the fixed argument the same way and the callee
 /// ignores the rest.  The message is therefore the unformatted template.
+///
+/// # Safety
+/// `fmt` must point to a live, NUL-terminated format string for this call.
+#[deny(unsafe_op_in_unsafe_fn)]
 #[no_mangle]
-pub extern "C" fn Sys_Error(fmt: *const core::ffi::c_char) -> ! {
+pub unsafe extern "C" fn Sys_Error(fmt: *const core::ffi::c_char) -> ! {
+    // SAFETY: both error paths pass static C string literals.
     let msg = unsafe { core::ffi::CStr::from_ptr(fmt) };
     eprintln!("Sys_Error: {}", msg.to_string_lossy());
     std::process::abort()

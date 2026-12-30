@@ -214,6 +214,56 @@ unsafe fn begin(bytes: &mut [u8]) -> Packet {
 }
 
 #[test]
+fn truncated_lightstyle() {
+    isolated("truncated_lightstyle", || unsafe {
+        let mut wire = [svc::LIGHT_STYLE as u8, 255, b'a', b'z'];
+        let mut packet = begin(&mut wire[..1]);
+        assert!(advance(&mut packet) == BadStyle);
+        assert_eq!((msg_readcount, msg_badread), (1, 1));
+
+        // A missing terminator is a packet error, not a bad index. Both
+        // clients still apply the received frames before reporting it.
+        let mut packet = begin(&mut wire);
+        assert!(advance(&mut packet) == BadRead);
+        assert_eq!((msg_readcount, msg_badread), (4, 1));
+        let style = &(*F.styles)[255];
+        assert_eq!(style.len, 2);
+        assert_eq!((style.average as u8, style.peak as u8), (b'm', b'z'));
+    });
+}
+
+#[test]
+fn sparse_inventory_masks() {
+    isolated("sparse_inventory_masks", || unsafe {
+        for groups in 0..=u8::MAX {
+            let mut wire = [1u8; 10]; // trailing svc_nop
+            wire[0] = groups;
+            let mut expected = [0u8; 8];
+            let mut n = 1;
+            for (i, value) in expected.iter_mut().enumerate() {
+                if groups & (1 << i) == 0 { continue; }
+                *value = 0x80 + i as u8;
+                wire[n] = *value;
+                n += 1;
+            }
+            for cut in 0..n {
+                begin(&mut wire[..cut]);
+                MSG_BeginReading();
+                inventory_masks();
+                assert_eq!((msg_readcount, msg_badread), (cut as i32, 1));
+            }
+            begin(&mut wire[..=n]);
+            MSG_BeginReading();
+            let (lo, hi) = inventory_masks();
+            assert_eq!(lo.to_le_bytes(), expected[..4]);
+            assert_eq!(hi.to_le_bytes(), expected[4..]);
+            assert_eq!((msg_readcount, msg_badread), (n as i32, 0));
+            assert_eq!(byte(), 1);
+        }
+    });
+}
+
+#[test]
 fn packed_channels() {
     isolated("packed_channels", || unsafe {
         for word in 0..=u16::MAX {
@@ -222,10 +272,19 @@ fn packed_channels() {
             let original = wire;
             let mut p = begin(&mut wire[1..5]);
             assert!(advance(&mut p) == StopSound);
-            assert_eq!((p.x, p.y), ((word / 8) as i32, (word % 8) as i32));
+            assert_eq!((p.sound.entity, p.sound.channel), ((word / 8) as i32, (word % 8) as i32));
             assert_eq!((msg_readcount, msg_badread), (3, 0));
             assert!(advance(&mut p) == End);
             assert_eq!((msg_readcount, msg_badread), (4, 1));
+            assert_eq!(wire, original);
+
+            // The same stop key in HW has a signed entity field.
+            let mut hw = begin(&mut wire[2..5]);
+            MSG_BeginReading();
+            assert!(hw.sound.read(svc::STOP_SOUND, true) == StopSound);
+            assert_eq!((hw.sound.entity, hw.sound.channel),
+                       ((word as i16 as i32).div_euclid(8), (word % 8) as i32));
+            assert_eq!((msg_readcount, msg_badread), (2, 0));
             assert_eq!(wire, original);
         }
     });

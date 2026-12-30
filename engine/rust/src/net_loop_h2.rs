@@ -3,6 +3,8 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 /// `struct qsockaddr` from engine/hexen2/net_defs.h, and the `sockaddr_in`
 /// every land driver casts it to.
 ///
@@ -128,7 +130,7 @@ pub use imp::*;
 mod imp {
 use crate::server_client_h2::{sv, svs};
 use super::{HostCache, QSocket, NET_MAXMESSAGE};
-use core::ffi::{c_char, c_int};
+use core::ffi::{c_char, c_int, CStr};
 use core::ptr;
 use crate::sizebuf::SizeBufC;
 
@@ -155,133 +157,278 @@ extern "C" {
     static mut net_message: SizeBufC;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
-    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
-    fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char;
 }
 static mut LOCAL_CONNECT_PENDING: bool = false;
 static mut LOOP_CLIENT: *mut QSocket = ptr::null_mut();
 static mut LOOP_SERVER: *mut QSocket = ptr::null_mut();
 
+#[forbid(unsafe_code)]
+mod fifo {
+    use super::*;
+
+    const HEADER: usize = 4; // kind, little-endian length, skipped alignment byte
+
+    pub(super) fn name(dst: &mut [c_char], src: &CStr) {
+        let bytes = src.to_bytes();
+        let n = bytes.len().min(dst.len() - 1);
+        for (out, &byte) in dst[..n].iter_mut().zip(bytes) {
+            *out = byte as c_char;
+        }
+        dst[n] = 0;
+    }
+
+    pub(super) fn reset(sock: &mut QSocket) {
+        sock.receive_message_length = 0;
+        sock.send_message_length = 0;
+        sock.can_send = 1;
+    }
+
+    fn int_align(value: usize) -> usize { (value + 3) & !3 }
+
+    pub(super) fn end(used: c_int, len: c_int) -> Option<usize> {
+        // The C unreliable check counted only three header bytes, but both
+        // kinds skip a fourth byte before copying and round the cursor up.
+        let start = usize::try_from(used).ok()? + HEADER;
+        let len = usize::try_from(len).ok()?;
+        if len > NET_MAXMESSAGE.checked_sub(start)? { return None; }
+        let end = int_align(start + len);
+        (end <= NET_MAXMESSAGE).then_some(end)
+    }
+
+    pub(super) fn enqueue(peer: &mut QSocket, bytes: &[u8], reliable: bool, end: usize) {
+        let start = peer.receive_message_length as usize;
+        let frame = &mut peer.receive_message[start..end];
+        frame[0] = if reliable { 1 } else { 2 };
+        frame[1..3].copy_from_slice(&(bytes.len() as u16).to_le_bytes());
+        frame[HEADER..HEADER + bytes.len()].copy_from_slice(bytes);
+        peer.receive_message_length = end as c_int;
+    }
+
+    pub(super) fn front(sock: &QSocket) -> Option<(c_int, *const u8, usize)> {
+        let queue = sock.receive_message.get(..sock.receive_message_length as usize)?;
+        let &[kind, lo, hi, _] = queue.first_chunk::<HEADER>()?;
+        let len = u16::from_le_bytes([lo, hi]) as usize;
+        let bytes = queue.get(HEADER..HEADER + len)?;
+        Some((kind as c_int, bytes.as_ptr(), len))
+    }
+
+    pub(super) fn dequeue(sock: &mut QSocket, len: usize) {
+        let consumed = int_align(HEADER + len);
+        let used = sock.receive_message_length as usize;
+        sock.receive_message.copy_within(consumed..used, 0);
+        sock.receive_message_length = (used - consumed) as c_int;
+    }
+}
+
+/// # Safety
+/// Read the initialized client state on the engine thread.
 #[no_mangle]
-pub unsafe extern "C" fn Loop_Init() -> c_int { if crate::client_static::dedicated() { -1 } else { 0 } }
+pub unsafe extern "C" fn Loop_Init() -> c_int {
+    // SAFETY: the caller owns the live client globals.
+    if unsafe { crate::client_static::dedicated() } { -1 } else { 0 }
+}
+
+/// # Safety
+/// No extra requirements; retained as an unsafe driver callback.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_Shutdown() {}
+
+/// # Safety
+/// No extra requirements; retained as an unsafe driver callback.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_Listen(_state: c_int) {}
+
+/// # Safety
+/// The engine thread owns the host cache and server globals. An active
+/// server must provide live, terminated hostname and map strings.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_SearchForHosts(_xmit: c_int) {
-    if sv.active == 0 { return; }
-    hostCacheCount = 1;
-    let host = hostname.string;
-    let cache = &raw mut hostcache[0];
-    let name = if strcmp(host, c"UNNAMED".as_ptr()) == 0 { c"local".as_ptr() } else { host };
-    strcpy((*cache).name.as_mut_ptr(), name);
-    strcpy((*cache).map.as_mut_ptr(), (&raw const sv.name).cast());
-    (*cache).users = net_activeconnections;
-    (*cache).maxusers = svs.maxclients;
-    (*cache).driver = net_driverlevel;
-    strcpy((*cache).cname.as_mut_ptr(), c"local".as_ptr());
+    // SAFETY: inspect the server before reading its active-only fields.
+    if unsafe { sv.active } == 0 { return; }
+    // SAFETY: live server strings and counts are independent of the host cache.
+    let (host, map, users, maxusers, driver) = unsafe {
+        (CStr::from_ptr(hostname.string), CStr::from_ptr((&raw const sv.name).cast()),
+         net_activeconnections, svs.maxclients, net_driverlevel)
+    };
+    // SAFETY: the active server publishes exactly the first entry; no callback.
+    let cache = unsafe {
+        hostCacheCount = 1;
+        &mut *(&raw mut hostcache[0])
+    };
+    fifo::name(&mut cache.name, if host == c"UNNAMED" { c"local" } else { host });
+    fifo::name(&mut cache.map, map);
+    cache.users = users;
+    cache.maxusers = maxusers;
+    cache.driver = driver;
+    fifo::name(&mut cache.cname, c"local");
 }
+
+/// # Safety
+/// `slot` is an engine-owned loopback slot, null or pointing to an
+/// initialized, exclusive pool socket. The socket pool must be available.
+unsafe fn endpoint(slot: *mut *mut QSocket, name: &CStr) -> *mut QSocket {
+    // SAFETY: read the slot without borrowing it across allocation.
+    let mut sock = unsafe { *slot };
+    if sock.is_null() {
+        // SAFETY: the engine thread owns the pool and current driver level.
+        sock = unsafe { NET_NewQSocket() };
+        // SAFETY: publish the result in the persistent slot before diagnostics.
+        unsafe { *slot = sock };
+        if sock.is_null() {
+            // SAFETY: the single string argument is static and terminated.
+            unsafe { CON_Printf(0, c"%s: no qsocket available\n".as_ptr(), c"Loop_Connect".as_ptr()) };
+            return sock;
+        }
+        // SAFETY: this socket has just been obtained from the pool.
+        fifo::name(unsafe { &mut (*sock).address }, name);
+    }
+    // SAFETY: new or retained, the socket is live and exclusive here.
+    fifo::reset(unsafe { &mut *sock });
+    sock
+}
+
+/// # Safety
+/// `host` must be a C string. Call on the engine thread with exclusive
+/// access to the socket pool and both loopback endpoints.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_Connect(host: *const c_char) -> *mut QSocket {
-    if strcmp(host, c"local".as_ptr()) != 0 { return ptr::null_mut(); }
-    LOCAL_CONNECT_PENDING = true;
-    if LOOP_CLIENT.is_null() {
-        LOOP_CLIENT = NET_NewQSocket();
-        if LOOP_CLIENT.is_null() {
-            CON_Printf(0, c"%s: no qsocket available\n".as_ptr(), c"Loop_Connect".as_ptr());
-            return ptr::null_mut();
-        }
-        strcpy((*LOOP_CLIENT).address.as_mut_ptr(), c"localhost".as_ptr());
+    // SAFETY: host is readable through the terminating NUL.
+    if unsafe { CStr::from_ptr(host) } != c"local" { return ptr::null_mut(); }
+    // SAFETY: only this thread schedules and accepts local connections.
+    unsafe { LOCAL_CONNECT_PENDING = true };
+    // SAFETY: these are distinct persistent slots in the engine's socket pool.
+    let client = unsafe { endpoint(&raw mut LOOP_CLIENT, c"localhost") };
+    if client.is_null() { return ptr::null_mut(); }
+    // SAFETY: the client is reserved before acquiring the server end.
+    let server = unsafe { endpoint(&raw mut LOOP_SERVER, c"LOCAL") };
+    if server.is_null() { return ptr::null_mut(); }
+    // SAFETY: both endpoints are now reserved until Loop_Close.
+    unsafe {
+        (*client).driverdata = server;
+        (*server).driverdata = client;
     }
-    (*LOOP_CLIENT).receive_message_length = 0;
-    (*LOOP_CLIENT).send_message_length = 0;
-    (*LOOP_CLIENT).can_send = 1;
-    if LOOP_SERVER.is_null() {
-        LOOP_SERVER = NET_NewQSocket();
-        if LOOP_SERVER.is_null() {
-            CON_Printf(0, c"%s: no qsocket available\n".as_ptr(), c"Loop_Connect".as_ptr());
-            return ptr::null_mut();
-        }
-        strcpy((*LOOP_SERVER).address.as_mut_ptr(), c"LOCAL".as_ptr());
-    }
-    (*LOOP_SERVER).receive_message_length = 0;
-    (*LOOP_SERVER).send_message_length = 0;
-    (*LOOP_SERVER).can_send = 1;
-    (*LOOP_CLIENT).driverdata = LOOP_SERVER;
-    (*LOOP_SERVER).driverdata = LOOP_CLIENT;
-    LOOP_CLIENT
+    client
 }
+
+/// # Safety
+/// Call on the engine thread while all reserved loop sockets are live.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_CheckNewConnections() -> *mut QSocket {
-    if !LOCAL_CONNECT_PENDING { return ptr::null_mut(); }
-    LOCAL_CONNECT_PENDING = false;
-    (*LOOP_SERVER).send_message_length = 0;
-    (*LOOP_SERVER).receive_message_length = 0;
-    (*LOOP_SERVER).can_send = 1;
-    (*LOOP_CLIENT).send_message_length = 0;
-    (*LOOP_CLIENT).receive_message_length = 0;
-    (*LOOP_CLIENT).can_send = 1;
-    LOOP_SERVER
+    // SAFETY: the engine owns both endpoint slots and the pending flag.
+    if !unsafe { LOCAL_CONNECT_PENDING } { return ptr::null_mut(); }
+    // SAFETY: take the pending request before resetting either end.
+    let (server, client) = unsafe {
+        LOCAL_CONNECT_PENDING = false;
+        (LOOP_SERVER, LOOP_CLIENT)
+    };
+    // Pool exhaustion can leave a pending request with only one endpoint.
+    if server.is_null() || client.is_null() { return ptr::null_mut(); }
+    // SAFETY: the two reserved, initialized sockets are distinct.
+    fifo::reset(unsafe { &mut *server });
+    fifo::reset(unsafe { &mut *client });
+    server
 }
-#[inline]
-fn int_align(value: c_int) -> c_int { (value + 3) & !3 }
+
+/// # Safety
+/// `sock` owns a queue made by the loop driver; any connected peer is
+/// live and writable. The engine thread owns a separate NET_MAXMESSAGE
+/// sizebuf and the queue stays stable during delivery.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_GetMessage(sock: *mut QSocket) -> c_int {
-    if (*sock).receive_message_length == 0 { return 0; }
-    let ret = (*sock).receive_message[0] as c_int;
-    let length = (*sock).receive_message[1] as c_int +
-        (((*sock).receive_message[2] as c_int) << 8);
-    SZ_Clear(&raw mut net_message);
-    SZ_Write(&raw mut net_message, (*sock).receive_message.as_ptr().add(4).cast(), length);
-    let consumed = int_align(length + 4);
-    (*sock).receive_message_length -= consumed;
-    if (*sock).receive_message_length != 0 {
-        ptr::copy((*sock).receive_message.as_ptr().add(consumed as usize),
-            (*sock).receive_message.as_mut_ptr(), (*sock).receive_message_length as usize);
+    // SAFETY: inspect only the initialized queue; no reference escapes.
+    let Some((ret, bytes, len)) = fifo::front(unsafe { &*sock }) else { return 0; };
+    // SAFETY: the checked frame remains live and disjoint from net_message.
+    unsafe {
+        SZ_Clear(&raw mut net_message);
+        SZ_Write(&raw mut net_message, bytes.cast(), len as c_int);
     }
-    if !(*sock).driverdata.is_null() && ret == 1 { (*(*sock).driverdata).can_send = 1; }
+    // SAFETY: sizebuf delivery has finished, so the queue can move now.
+    fifo::dequeue(unsafe { &mut *sock }, len);
+    // SAFETY: a connected socket's driverdata points at the other live endpoint.
+    let peer = unsafe { (*sock).driverdata };
+    if !peer.is_null() && ret == 1 {
+        // SAFETY: only the engine thread updates the sender's reliable gate.
+        unsafe { (*peer).can_send = 1 };
+    }
     ret
 }
+
+/// # Safety
+/// Same endpoint and input requirements as `Loop_SendMessage`.
 unsafe fn send_message(sock: *mut QSocket, data: *mut SizeBufC, reliable: bool) -> c_int {
-    let peer = (*sock).driverdata;
+    // SAFETY: a live endpoint may have lost its peer to Loop_Close.
+    let peer = unsafe { (*sock).driverdata };
     if peer.is_null() { return -1; }
-    let old_len = (*peer).receive_message_length;
-    let len = (*data).cursize;
-    if reliable {
-        if old_len + len + 4 > NET_MAXMESSAGE as c_int {
-            Sys_Error(c"%s: overflow".as_ptr(), c"Loop_SendMessage".as_ptr());
+    // SAFETY: the connected peer and sizebuf descriptor are both live.
+    let (used, len) = unsafe { ((*peer).receive_message_length, (*data).cursize) };
+    let Some(end) = fifo::end(used, len) else {
+        if reliable {
+            // SAFETY: report overflow before modifying any queue state.
+            unsafe { Sys_Error(c"%s: overflow".as_ptr(), c"Loop_SendMessage".as_ptr()) };
         }
-    } else if old_len + len + 3 > NET_MAXMESSAGE as c_int { return 0; }
-    let buffer = (*peer).receive_message.as_mut_ptr().add(old_len as usize);
-    *buffer = if reliable { 1 } else { 2 };
-    *buffer.add(1) = len as u8;
-    *buffer.add(2) = (len >> 8) as u8;
-    ptr::copy_nonoverlapping((*data).data, buffer.add(4), len as usize);
-    (*peer).receive_message_length = int_align(old_len + len + 4);
-    if reliable { (*sock).can_send = 0; }
+        return 0;
+    };
+    let bytes = if len == 0 { &[][..] } else {
+        // SAFETY: the nonempty source covers the checked length and is disjoint from peer.
+        unsafe { core::slice::from_raw_parts((*data).data, len as usize) }
+    };
+    // SAFETY: exclusive connected endpoint; its cursor hasn't changed since the fit check.
+    fifo::enqueue(unsafe { &mut *peer }, bytes, reliable, end);
+    if reliable {
+        // SAFETY: block only this sender until its peer consumes the frame.
+        unsafe { (*sock).can_send = 0 };
+    }
     1
 }
+
+/// # Safety
+/// Call on the engine thread with an exclusive initialized socket and
+/// a live, distinct connected peer if non-null. `data` must describe
+/// `cursize` readable bytes disjoint from the peer.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_SendMessage(sock: *mut QSocket, data: *mut SizeBufC) -> c_int {
-    send_message(sock, data, true)
+    // SAFETY: caller supplies both live endpoints and the input extent.
+    unsafe { send_message(sock, data, true) }
 }
+
+/// # Safety
+/// Same endpoint and input requirements as `Loop_SendMessage`.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_SendUnreliableMessage(sock: *mut QSocket, data: *mut SizeBufC) -> c_int {
-    send_message(sock, data, false)
+    // SAFETY: caller supplies both live endpoints and the input extent.
+    unsafe { send_message(sock, data, false) }
 }
+
+/// # Safety
+/// `sock` must be a readable, stable loopback endpoint.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_CanSendMessage(sock: *mut QSocket) -> c_int {
-    if (*sock).driverdata.is_null() { 0 } else { (*sock).can_send }
+    // SAFETY: no callback while inspecting this initialized socket.
+    let sock = unsafe { &*sock };
+    if sock.driverdata.is_null() { 0 } else { sock.can_send }
 }
+
+/// # Safety
+/// No extra requirements; retained as an unsafe driver callback.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_CanSendUnreliableMessage(_sock: *mut QSocket) -> c_int { 1 }
+
+/// # Safety
+/// The engine thread owns the live endpoint, its non-null peer if any,
+/// and the loop driver slots. Close before returning `sock` to the pool.
 #[no_mangle]
 pub unsafe extern "C" fn Loop_Close(sock: *mut QSocket) {
-    if !(*sock).driverdata.is_null() { (*(*sock).driverdata).driverdata = ptr::null_mut(); }
-    (*sock).receive_message_length = 0;
-    (*sock).send_message_length = 0;
-    (*sock).can_send = 1;
-    if sock == LOOP_CLIENT { LOOP_CLIENT = ptr::null_mut(); } else { LOOP_SERVER = ptr::null_mut(); }
+    // SAFETY: peer is null or points at the other live endpoint.
+    let peer = unsafe { (*sock).driverdata };
+    if !peer.is_null() {
+        // SAFETY: detach the other endpoint while both sockets are live.
+        unsafe { (*peer).driverdata = ptr::null_mut() };
+    }
+    // SAFETY: only the closing endpoint's queue is reset.
+    fifo::reset(unsafe { &mut *sock });
+    // SAFETY: the engine owns both slots until pool recycling.
+    unsafe {
+        if sock == LOOP_CLIENT { LOOP_CLIENT = ptr::null_mut(); } else { LOOP_SERVER = ptr::null_mut(); }
+    }
 }
 } // client-only implementation

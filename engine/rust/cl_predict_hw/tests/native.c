@@ -66,10 +66,60 @@ static void roundtrip (void)
 	}
 }
 
+static void prediction_flags (void)
+{
+	hwcl_pred_flags_t local = {.dead = 1, .crouched = 1, .spectator = true, .movetype = 5};
+	hwcl_pred_flags_t ack = HWCL_PredFlags (&local, 9.999, 10);
+	CHECK (ack.teleported && ack.hasted == 1 && local.hasted == 0 && !local.teleported);
+	CHECK (ack.dead && ack.crouched && ack.spectator && ack.movetype == 5);
+	local.hasted = 1.5f;
+	hwcl_pred_flags_t step = HWCL_PredFlags (&local, 10, 10);
+	CHECK (!step.teleported && step.hasted == 1.5f && ack.teleported && ack.hasted == 1);
+	local.hasted = -2;
+	CHECK (HWCL_PredFlags (&local, 11, 10).hasted == 1 && local.hasted == -2);
+}
+
+static void raw_move (void)
+{
+	const vec3_t angles = {-17.125f, 359.999f, 3.25f};
+	hwcl_usercmd_t raw = HWCL_BuildMove (angles, 513.75f, -7.875f, -0.5f, 3, 17, 231, 0.0135);
+	hwcl_usercmd_t wire;
+	CHECK (!memcmp (raw.angles, angles, sizeof(angles)));
+	CHECK (raw.forwardmove == 513 && raw.sidemove == -7 && raw.upmove == 0);
+	CHECK (raw.buttons == 3 && raw.impulse == 17 && raw.lightlevel == 231 && raw.msec == 14);
+	HWCL_PredWireCmd (&raw, &wire);
+	CHECK (wire.forwardmove == 508 && wire.sidemove == -4 && wire.upmove == 0);
+	CHECK (HWCL_BuildMove (angles, 0, 0, 0, 0, 0, 0, 0).msec == 1);
+	CHECK (HWCL_BuildMove (angles, 0, 0, 0, 0, 0, 0, 0.3).msec == 255);
+}
+
+static void prediction_target (void)
+{
+	hwcl_playernum = HWCL_MAX_CLIENTS - 1;
+	cls.signon = SIGNONS;
+	cl.worldmodel = &world;
+	hwcl_server_state.viewentity = HWCL_MAX_CLIENTS;
+	hwcl_server_state.players[hwcl_playernum].active = true;
+	CHECK (!HWCL_PredictionTarget ());
+	cl_entities[HWCL_MAX_CLIENTS].model = &decoration;
+	CHECK (HWCL_PredictionTarget () == &cl_entities[HWCL_MAX_CLIENTS]);
+	hwcl_server_state.viewentity = 1;
+	CHECK (!HWCL_PredictionTarget ());
+	hwcl_server_state.viewentity = 0;
+	CHECK (!HWCL_PredictionTarget ());
+	hwcl_server_state.viewentity = HWCL_MAX_CLIENTS;
+	hwcl_server_state.players[hwcl_playernum].active = false;
+	CHECK (!HWCL_PredictionTarget ());
+	cl_entities[HWCL_MAX_CLIENTS].model = NULL;
+}
+
 int main (void)
 {
+	raw_move ();
+	prediction_flags ();
 	wire_boundaries ();
 	roundtrip ();
 	exercise ("Rust");
+	prediction_target ();
 	return 0;
 }

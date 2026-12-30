@@ -58,11 +58,12 @@
 // trunc_sat and aarch64's fcvtzs -- everywhere else.  Each target's port
 // then picks the hull that target's C picked.
 //
-// A `hull` index outside the model's eight hulls makes the C form a pointer
-// outside the array and read through it; the port forms the same address
-// (wrapping arithmetic) and reads the same memory -- garbage, in both.
+// Hull addressing preserves the C index and stride (including signed
+// offsets); the engine must supply readable storage for the selected hull.
 
-use core::ffi::{c_char, c_int, c_uint};
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use core::ffi::{c_char, c_int, c_uint, CStr};
 
 use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
@@ -154,11 +155,14 @@ extern "C" {
 }
 
 /// `X_Error ("<message>")`, X per target; the message has no conversions.
-unsafe fn fatal(msg: *const c_char) -> ! {
+/// # Safety
+/// `msg` must not contain printf conversions.
+unsafe fn fatal(msg: &CStr) -> ! {
+    // SAFETY: The caller supplies a conversion-free C string.
     #[cfg(not(feature = "world_trace_hw"))]
-    Sys_Error(msg);
+    unsafe { Sys_Error(msg.as_ptr()) }
     #[cfg(feature = "world_trace_hw")]
-    SV_Error(msg);
+    unsafe { SV_Error(msg.as_ptr()) }
 }
 
 // --- the box hull ------------------------------------------------------------
@@ -176,42 +180,136 @@ static mut BOX_HULL: Hull = Hull {
 static mut BOX: BoxHull = BoxHull::EMPTY;
 
 /// Called by SV_ClearWorld for the server's six-plane scratch hull.
+///
+/// # Safety
+/// Run on the server thread, outside any query using the box hull.
 #[no_mangle]
 pub unsafe extern "C" fn SV_InitBoxHull() {
-    BOX_HULL = BoxHull::hull(&raw mut BOX);
-    BoxHull::init(&raw mut BOX);
+    let storage = &raw mut BOX;
+    // SAFETY: The static box never moves and no trace is using it.
+    let hull = unsafe { BoxHull::hull(storage) };
+    // SAFETY: The server owns both scratch objects through initialization.
+    unsafe {
+        BOX_HULL = hull;
+        BoxHull::init(storage);
+    }
 }
 
 // --- field access through the target's facts ----------------------------------
 
+/// # Safety
+/// The linked target must provide the matching immutable C layout table
+/// for the process lifetime.
 #[inline(always)]
 pub(crate) unsafe fn facts() -> &'static WorldTargetFacts {
-    &*(&raw const World_TargetFacts)
+    // SAFETY: World_TargetFacts is const and linked once per engine.
+    unsafe { &World_TargetFacts }
 }
 
 /// `&ent->v.<member>`, as a float pointer.
+///
+/// # Safety
+/// `ent` must address an edict in this target's layout and `member` must
+/// be an offset into its entvars. The returned pointer borrows no fields.
 #[inline(always)]
 pub(crate) unsafe fn v(ent: *mut u8, member: usize) -> *mut f32 {
-    ent.add(facts().edict_v + member).cast::<f32>()
+    // SAFETY: Both offsets are relative to the supplied edict allocation.
+    unsafe { ent.add(facts().edict_v + member).cast::<f32>() }
 }
 
+/// # Safety
+/// `ent` must be a readable edict in the current target's layout.
 #[cfg(any(not(feature = "world_trace_hw"), feature = "world_link"))]
 #[inline(always)]
 pub(crate) unsafe fn flags(ent: *mut u8) -> c_int {
-    cvt_c(*v(ent, facts().v_flags))
+    // SAFETY: v_flags names one float in this edict.
+    let value = unsafe { *v(ent, facts().v_flags) };
+    cvt_c(value)
 }
 
 /// QuakeC entity references are signed byte offsets, not edict indices.
+///
+/// # Safety
+/// Call on the server thread with an installed edict arena.
 #[cfg(feature = "world_link")]
 #[inline(always)]
 pub(crate) unsafe fn edict_to_prog(e: *mut u8) -> c_int {
-    (e as isize).wrapping_sub(World_SvEdicts() as isize) as c_int
+    // SAFETY: World_SvEdicts returns the current arena base.
+    let base = unsafe { World_SvEdicts() };
+    (e as isize).wrapping_sub(base as isize) as c_int
 }
 
+/// # Safety
+/// Call on the server thread with an installed edict arena. The caller
+/// must validate the resulting edict before accessing it.
 #[cfg(feature = "world_move")]
 #[inline(always)]
 pub(crate) unsafe fn prog_to_edict(e: c_int) -> *mut u8 {
-    World_SvEdicts().wrapping_offset(e as isize)
+    // SAFETY: Obtain the active arena base; do not dereference the result.
+    let base = unsafe { World_SvEdicts() };
+    base.wrapping_offset(e as isize)
+}
+
+mod selection {
+    #![forbid(unsafe_code)]
+
+    use super::{c_int, cvt_c, Hull, Vec3};
+
+    pub(super) fn brush(
+        hull_field: f32, mins: Vec3, maxs: Vec3,
+        hulls: impl Fn(c_int) -> *mut Hull,
+        #[cfg(not(feature = "world_trace_hw"))] spawnflags: impl FnOnce() -> c_int,
+        invalid: impl FnOnce(c_int),
+    ) -> *mut Hull {
+        if hull_field != 0.0 {
+            let idx = cvt_c(hull_field - 1.0);
+            let h = hulls(idx);
+            // Keep C's null-address fallback even for a wrapping index.
+            if h.is_null() {
+                invalid(idx);
+                return hulls(0);
+            }
+            return h;
+        }
+
+        let size: Vec3 = core::array::from_fn(|i| maxs[i] - mins[i]);
+        #[cfg(not(feature = "world_trace_hw"))]
+        let pentacles = || size[0] <= 8.0 && (spawnflags() & 1) != 0;
+        #[cfg(feature = "world_trace_hw")]
+        let pentacles = || false;
+        if size[0] < 3.0 {
+            hulls(0) // Point
+        } else if pentacles() {
+            hulls(4) // Pentacles (hexen2 only)
+        } else if size[0] <= 32.0 && size[2] <= 28.0 {
+            hulls(3) // Half Player
+        } else if size[0] <= 32.0 {
+            hulls(1) // Full Player
+        } else {
+            hulls(5) // Golem
+        }
+    }
+
+    // Read inputs lazily, interleaved with output writes as in VectorSubtract
+    // and VectorAdd. The C ABI permits overlapping input and output vectors.
+    pub(super) fn center(
+        clip_min: impl Fn(usize) -> f32, min: impl Fn(usize) -> f32,
+        origin: impl Fn(usize) -> f32, offset: impl Fn(usize) -> f32,
+        store: impl Fn(usize, f32),
+        #[cfg(not(feature = "world_trace_hw"))] monster: impl FnOnce() -> bool,
+    ) {
+        for i in 0..3 {
+            store(i, clip_min(i) - min(i));
+        }
+        #[cfg(not(feature = "world_trace_hw"))]
+        if monster() && (offset(0) != 0.0 || offset(1) != 0.0) {
+            store(0, 0.0);
+            store(1, 0.0);
+        }
+        for i in 0..3 {
+            store(i, offset(i) + origin(i));
+        }
+    }
 }
 
 /// `hull_t *SV_HullForEntity (edict_t *ent, vec3_t mins, vec3_t maxs,
@@ -223,6 +321,13 @@ pub(crate) unsafe fn prog_to_edict(e: c_int) -> *mut u8 {
 /// Vector macros' element writes, are the C's: `offset` is written before
 /// `mins`'s later elements are read, which matters only to a caller that
 /// aliases them, and that caller then sees what the C gave it.
+///
+/// # Safety
+/// Run on the server thread with valid target facts, live edicts, models
+/// and initialized scratch storage. `mins` and `maxs` must be readable
+/// vec3s, `offset` writable. For a brush, `move_ent` must be readable and
+/// model and hull indices must address their respective storage. Finish
+/// using a returned box before another query updates it.
 #[no_mangle]
 pub unsafe extern "C" fn SV_HullForEntity(
     ent: *mut u8,
@@ -231,106 +336,63 @@ pub unsafe extern "C" fn SV_HullForEntity(
     offset: *mut f32,
     move_ent: *mut u8,
 ) -> *mut Hull {
-    let f = facts();
-    let hull: *mut Hull;
-
-    // decide which clipping hull to use, based on the size
-    if *v(ent, f.v_solid) == f.solid_bsp as f32 {
-        // explicit hulls in the BSP model
-        if *v(ent, f.v_movetype) != f.movetype_push as f32 {
-            fatal(c"SOLID_BSP without MOVETYPE_PUSH".as_ptr());
+    // SAFETY: Both fields belong to the supplied edict's target layout.
+    let f = unsafe { facts() };
+    let (solid, origin) = unsafe { (*v(ent, f.v_solid), v(ent, f.v_origin)) };
+    if solid != f.solid_bsp as f32 {
+        // SAFETY: All inputs are vec3s; the server thread owns the box.
+        unsafe {
+            BoxHull::expand(
+                &raw mut BOX,
+                *v(ent, f.v_mins).cast::<Vec3>(), *v(ent, f.v_maxs).cast::<Vec3>(),
+                *mins.cast::<Vec3>(), *maxs.cast::<Vec3>(),
+            );
         }
-
-        let index = cvt_c(*v(ent, f.v_modelindex));
-        let model = *World_SvModels().wrapping_offset(index as isize);
-
-        if model.is_null() || *model.add(f.model_type).cast::<c_int>() != f.mod_brush {
-            fatal(c"SOLID_BSP with a non bsp model".as_ptr());
-        }
-
-        let mut size = [0.0f32; 3];
         for i in 0..3 {
-            size[i] = *maxs.add(i) - *mins.add(i);
+            // SAFETY: Copy one component at a time to preserve alias order.
+            unsafe { *offset.add(i) = *origin.add(i) };
         }
-
-        // &model->hulls[i]
-        let hulls = |i: c_int| -> *mut Hull {
-            model
-                .add(f.model_hulls)
-                .wrapping_offset(i as isize * f.hull_size as isize)
-                .cast::<Hull>()
-        };
-
-        let hull_field = *v(move_ent, f.v_hull);
-        if hull_field != 0.0 {
-            // Entity is specifying which hull to use
-            let idx = cvt_c(hull_field - 1.0);
-            let mut h = hulls(idx);
-            if h.is_null() {
-                // Invalid hull.  In C the address of an array element is
-                // never null, so the compiler drops this branch; the port keeps
-                // the source's text.  It fires only if a far out-of-range
-                // `hull` index lands the address exactly on zero: on 64-bit
-                // only for a model below about 96 GiB at a multiple of
-                // sizeof (hull_t), on 32-bit (wasm32) more easily.  There the
-                // port prints and takes hulls[0], where the C goes on to
-                // dereference the out-of-bounds pointer.
-                CON_Printf(PRINT_NORMAL, c"ERROR: hull %d is null.\n".as_ptr(), idx);
-                h = hulls(0);
-            }
-            hull = h;
-        } else {
-            // Using the old way uses size to determine hull to use
-            #[cfg(not(feature = "world_trace_hw"))]
-            let pentacles = || {
-                size[0] <= 8.0 && (cvt_c(*v(World_SvEdicts(), f.v_spawnflags)) & 1) != 0
-            };
-            #[cfg(feature = "world_trace_hw")]
-            let pentacles = || false;
-
-            hull = if size[0] < 3.0 {
-                hulls(0) // Point
-            } else if pentacles() {
-                hulls(4) // Pentacles (hexen2 only)
-            } else if size[0] <= 32.0 && size[2] <= 28.0 {
-                hulls(3) // Half Player
-            } else if size[0] <= 32.0 {
-                hulls(1) // Full Player
-            } else {
-                hulls(5) // Golem
-            };
-        }
-
-        // calculate an offset value to center the origin
-        for i in 0..3 {
-            *offset.add(i) = (*hull).clip_mins[i] - *mins.add(i);
-        }
-        #[cfg(not(feature = "world_trace_hw"))]
-        if (flags(move_ent) & f.fl_monster) != 0
-            && (*offset.add(0) != 0.0 || *offset.add(1) != 0.0)
-        {
-            *offset.add(0) = 0.0;
-            *offset.add(1) = 0.0;
-        }
-        let origin = v(ent, f.v_origin);
-        for i in 0..3 {
-            *offset.add(i) = *offset.add(i) + *origin.add(i);
-        }
-    } else {
-        // create a temp hull from bounding box sizes
-        BoxHull::expand(
-            &raw mut BOX,
-            *v(ent, f.v_mins).cast::<Vec3>(), *v(ent, f.v_maxs).cast::<Vec3>(),
-            *mins.cast::<Vec3>(), *maxs.cast::<Vec3>(),
-        );
-        hull = &raw mut BOX_HULL;
-
-        let origin = v(ent, f.v_origin);
-        for i in 0..3 {
-            *offset.add(i) = *origin.add(i);
-        }
+        return &raw mut BOX_HULL;
     }
 
+    // SAFETY: v_movetype and v_modelindex are scalar fields on this edict.
+    if unsafe { *v(ent, f.v_movetype) } != f.movetype_push as f32 {
+        // SAFETY: Literal with no conversions.
+        unsafe { fatal(c"SOLID_BSP without MOVETYPE_PUSH") };
+    }
+    // SAFETY: The brush's index selects a slot in the live model table.
+    let index = cvt_c(unsafe { *v(ent, f.v_modelindex) });
+    let model = unsafe { *World_SvModels().wrapping_offset(index as isize) };
+    // SAFETY: A non-null slot holds a model with the target's type field.
+    if model.is_null() || unsafe { *model.add(f.model_type).cast::<c_int>() } != f.mod_brush {
+        // SAFETY: Literal with no conversions.
+        unsafe { fatal(c"SOLID_BSP with a non bsp model") };
+    }
+
+    // SAFETY: The mover and its bounds are live. No writes have occurred.
+    let (field, lo, hi) = unsafe { (*v(move_ent, f.v_hull), *mins.cast::<Vec3>(), *maxs.cast::<Vec3>()) };
+    let base = model.wrapping_add(f.model_hulls);
+    let hull = selection::brush(
+        field, lo, hi,
+        |i| base.wrapping_offset((i as isize).wrapping_mul(f.hull_size as isize)).cast(),
+        #[cfg(not(feature = "world_trace_hw"))]
+        // SAFETY: The first installed edict is worldspawn.
+        || cvt_c(unsafe { *v(World_SvEdicts(), f.v_spawnflags) }),
+        // SAFETY: The format expects one promoted int.
+        |idx| unsafe { CON_Printf(PRINT_NORMAL, c"ERROR: hull %d is null.\n".as_ptr(), idx) },
+    );
+
+    // SAFETY: Selection addresses a live hull. center uses only axes
+    // 0..3 and reads each offset component only after initializing it.
+    selection::center(
+        |i| unsafe { (*hull).clip_mins[i] },
+        |i| unsafe { *mins.add(i) },
+        |i| unsafe { *origin.add(i) },
+        |i| unsafe { *offset.add(i) },
+        |i, x| unsafe { *offset.add(i) = x },
+        #[cfg(not(feature = "world_trace_hw"))]
+        || (unsafe { flags(move_ent) } & f.fl_monster) != 0,
+    );
     hull
 }
 

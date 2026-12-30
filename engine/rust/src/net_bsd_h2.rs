@@ -4,6 +4,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // The order and function-pointer fields are the network driver's C ABI.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int};
 use crate::sizebuf::SizeBufC;
 use crate::net_loop_h2::{QSockAddr, QSocket};
@@ -138,6 +140,8 @@ macro_rules! driver {
     }};
 }
 
+// C owns the initialized/control_sock fields on the network thread. Building
+// the tables only takes function addresses; the dispatcher owns call safety.
 #[cfg(not(feature = "h2ded_target"))]
 #[no_mangle]
 pub static mut net_drivers: [NetDriver; 2] = [driver!(Loop), driver!(Datagram)];
@@ -151,6 +155,7 @@ pub static net_numdrivers: c_int = 2;
 #[no_mangle]
 pub static net_numdrivers: c_int = 1;
 
+#[forbid(unsafe_code)]
 const fn landriver() -> NetLandriver { NetLandriver {
     name: if cfg!(feature = "net_win_h2") { c"TCPIP".as_ptr() } else { c"UDP".as_ptr() },
     initialized: 0, control_sock: 0,

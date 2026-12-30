@@ -56,6 +56,8 @@
 // - No Steam API, achievements or Nightdive user folder: install detection
 //   only.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
 /// `MAX_OSPATH` from common/q_stdinc.h, which is the C library's PATH_MAX:
@@ -182,27 +184,21 @@ pub fn path_bytes(p: &Path) -> &[u8] {
     unsafe { core::slice::from_raw_parts(p.as_ptr().cast::<u8>(), n) }
 }
 
-/// `parts` joined into `out`, NUL-terminated.  False, and `out` emptied,
-/// when it would not fit: a truncated path names some other file.
-pub fn join(out: &mut Path, parts: &[&[u8]]) -> bool {
-    let mut n = 0;
-    for part in parts {
-        if n + part.len() >= PATH_MAX {
-            out[0] = 0;
-            return false;
-        }
-        for &b in *part {
-            out[n] = b as c_char;
-            n += 1;
-        }
-    }
-    out[n] = 0;
-    true
+// Path can be constructed by the standalone store fixture too. Do not pass
+// a buffer lacking a terminator to the OS, even when every byte is nonzero.
+fn path_cstr(path: &Path) -> Option<&CStr> {
+    // SAFETY: every initialized c_char is also a byte, with identical alignment.
+    let bytes = unsafe { core::slice::from_raw_parts(path.as_ptr().cast(), PATH_MAX) };
+    CStr::from_bytes_until_nul(bytes).ok()
 }
 
-unsafe fn cstr_bytes<'a>(p: *const c_char) -> &'a [u8] {
-    CStr::from_ptr(p).to_bytes()
+fn file_type(path: &Path) -> c_int {
+    let Some(path) = path_cstr(path) else { return 0 };
+    // SAFETY: the borrowed path is terminated and valid for the query.
+    unsafe { Sys_FileType(path.as_ptr()) }
 }
+
+pub use records::*;
 
 //============================================================================
 // files
@@ -233,46 +229,58 @@ impl Drop for FileBuf {
     }
 }
 
+/// # Safety
+/// `f` must be a live, exclusively used FILE.
 unsafe fn file_size(f: *mut c_void) -> c_long {
-    if fseek(f, 0, SEEK_END) != 0 {
+    // SAFETY: seek, tell and rewind the same open file.
+    if unsafe { fseek(f, 0, SEEK_END) } != 0 {
         return -1;
     }
-    let size = ftell(f);
-    if size < 0 || fseek(f, 0, SEEK_SET) != 0 {
+    // SAFETY: the stream remains open after a successful seek.
+    let size = unsafe { ftell(f) };
+    // SAFETY: no alias has changed or closed the stream.
+    if size < 0 || unsafe { fseek(f, 0, SEEK_SET) } != 0 {
         return -1;
     }
     size
 }
 
-unsafe fn read_file(path: *const c_char) -> Option<FileBuf> {
-    let f = fopen(path, c"rb".as_ptr());
+fn read_file(path: &Path) -> Option<FileBuf> {
+    let path = path_cstr(path)?;
+    // SAFETY: both strings are terminated and valid for fopen.
+    let f = unsafe { fopen(path.as_ptr(), c"rb".as_ptr()) };
     if f.is_null() {
         return None;
     }
-    let size = file_size(f);
+    // SAFETY: f is the newly opened stream, used here exclusively.
+    let size = unsafe { file_size(f) };
     if !(0..=MAX_STORE_FILE).contains(&size) {
-        fclose(f);
+        // SAFETY: this branch ends ownership of the stream.
+        unsafe { fclose(f) };
         return None;
     }
     let len = size as usize;
-    let ptr = malloc(len + 1).cast::<u8>();
+    // SAFETY: the size limit leaves room for one extra terminator byte.
+    let ptr = unsafe { malloc(len + 1) }.cast::<u8>();
     if ptr.is_null() {
+        // SAFETY: this branch ends ownership of the stream.
+        unsafe { fclose(f) };
+        return None;
+    }
+    // SAFETY: ptr has len writable bytes, and f is closed once after reading.
+    let got = unsafe {
+        let got = fread(ptr.cast::<c_void>(), 1, len, f);
         fclose(f);
-        return None;
-    }
-    let got = fread(ptr.cast::<c_void>(), 1, len, f);
-    fclose(f);
+        got
+    };
     if got != len {
-        free(ptr.cast::<c_void>());
+        // SAFETY: discard our incomplete allocation before publishing it.
+        unsafe { free(ptr.cast::<c_void>()) };
         return None;
     }
-    *ptr.add(len) = 0;
+    // SAFETY: len is the reserved byte after the fully initialized payload.
+    unsafe { *ptr.add(len) = 0 };
     Some(FileBuf { ptr, len })
-}
-
-#[inline]
-fn le32(b: &[u8]) -> i64 {
-    i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as i64
 }
 
 /// pak_quake's answers, worst first, so pick can rank by them.
@@ -290,43 +298,90 @@ pub const PAK_ORIGINAL: c_int = 2;
 /// tells them apart.  A read, not a mount: nothing is allocated from the
 /// zone and gameflags is not touched, so the search can try every
 /// candidate.
+///
+/// # Safety
+/// `path` must point to a readable C string for this call.
 pub unsafe fn pak_quake(path: *const c_char) -> c_int {
-    let f = fopen(path, c"rb".as_ptr());
+    // SAFETY: path is caller-provided and the mode is a literal.
+    let f = unsafe { fopen(path, c"rb".as_ptr()) };
     if f.is_null() {
         return PAK_NOT_QUAKE;
     }
-    let kind = pak_kind(f);
-    fclose(f);
+    // SAFETY: we have exclusive use of this stream up to its close.
+    let kind = unsafe { pak_kind(f) };
+    // SAFETY: pak_kind borrows the stream and never closes it.
+    unsafe { fclose(f) };
     kind
 }
 
+fn probe(path: &Path) -> c_int {
+    let Some(path) = path_cstr(path) else { return PAK_NOT_QUAKE };
+    // SAFETY: path is terminated and borrowed for the duration of the probe.
+    unsafe { pak_quake(path.as_ptr()) }
+}
+
+/// # Safety
+/// `f` is a live, exclusively borrowed binary stream.
 unsafe fn pak_kind(f: *mut c_void) -> c_int {
-    let size = file_size(f) as i64;
+    // SAFETY: only this probe uses the stream.
+    let size = unsafe { file_size(f) } as i64;
     let mut header = [0u8; 12];
-    if size <= 0
-        || fread(header.as_mut_ptr().cast::<c_void>(), 1, 12, f) != 12
-        || &header[..4] != b"PACK"
-    {
+    // SAFETY: the header has space for 12 bytes from the rewound stream.
+    if size <= 0 || unsafe { fread(header.as_mut_ptr().cast(), 1, 12, f) } != 12 {
         return PAK_NOT_QUAKE;
     }
-    let (dirofs, dirlen) = (le32(&header[4..]), le32(&header[8..]));
-    if dirofs < 0
-        || dirlen <= 0
-        || dirlen % PAK_ENTRY as i64 != 0
-        || dirlen > MAX_FILES_IN_PACK * PAK_ENTRY as i64
-        || dirofs + dirlen > size
-    {
+    let Some((dirofs, dirlen)) = pak::directory(&header, size) else {
         return PAK_NOT_QUAKE;
-    }
-    let dir = malloc(dirlen as usize).cast::<u8>();
+    };
+    // SAFETY: directory() bounds the allocation by MAX_FILES_IN_PACK entries.
+    let dir = unsafe { malloc(dirlen) }.cast::<u8>();
     if dir.is_null() {
         return PAK_NOT_QUAKE;
     }
-    let mut seen = 0u8;
-    if fseek(f, dirofs as c_long, SEEK_SET) == 0
-        && fread(dir.cast::<c_void>(), 1, dirlen as usize, f) == dirlen as usize
-    {
-        let entries = core::slice::from_raw_parts(dir, dirlen as usize);
+    // SAFETY: seek in the same stream, then initialize at most dirlen bytes.
+    let ok = unsafe {
+        fseek(f, dirofs, SEEK_SET) == 0 && fread(dir.cast(), 1, dirlen, f) == dirlen
+    };
+    let kind = if ok {
+        // SAFETY: the complete directory was read and remains live through kind.
+        let entries = unsafe { core::slice::from_raw_parts(dir, dirlen) };
+        pak::kind(entries, size)
+    } else {
+        PAK_NOT_QUAKE
+    };
+    // SAFETY: the directory borrow has ended and we own the allocation.
+    unsafe { free(dir.cast()) };
+    kind
+}
+
+mod pak {
+    #![forbid(unsafe_code)]
+
+    use super::*;
+
+    #[inline]
+    fn le32(b: &[u8]) -> i64 {
+        i32::from_le_bytes([b[0], b[1], b[2], b[3]]) as i64
+    }
+
+    pub(super) fn directory(header: &[u8; 12], size: i64) -> Option<(c_long, usize)> {
+        if &header[..4] != b"PACK" {
+            return None;
+        }
+        let (dirofs, dirlen) = (le32(&header[4..]), le32(&header[8..]));
+        if dirofs < 0
+            || dirlen <= 0
+            || dirlen % PAK_ENTRY as i64 != 0
+            || dirlen > MAX_FILES_IN_PACK * PAK_ENTRY as i64
+            || dirofs + dirlen > size
+        {
+            return None;
+        }
+        Some((dirofs as c_long, dirlen as usize))
+    }
+
+    pub(super) fn kind(entries: &[u8], size: i64) -> c_int {
+        let mut seen = 0u8;
         for e in entries.chunks_exact(PAK_ENTRY) {
             let name = &e[..PAK_PATH_LENGTH];
             let name = &name[..name.iter().position(|&c| c == 0).unwrap_or(PAK_PATH_LENGTH)];
@@ -342,12 +397,11 @@ unsafe fn pak_kind(f: *mut c_void) -> c_int {
                 _ => 0,
             };
         }
-    }
-    free(dir.cast::<c_void>());
-    match seen {
-        7 => PAK_ORIGINAL,
-        15 => PAK_RERELEASE,
-        _ => PAK_NOT_QUAKE,
+        match seen {
+            7 => PAK_ORIGINAL,
+            15 => PAK_RERELEASE,
+            _ => PAK_NOT_QUAKE,
+        }
     }
 }
 
@@ -366,562 +420,679 @@ const PAK0_NAMES: [&[u8]; 8] = [
 ];
 
 /// The first PAK0_NAMES file in `dir`, into `out`.
+///
+/// # Safety
+/// `dir` must be a readable C string disjoint from `out`.
 pub unsafe fn find_pak0(dir: *const c_char, out: &mut Path) -> bool {
-    let dir = cstr_bytes(dir);
-    for name in PAK0_NAMES {
-        if join(out, &[dir, b"/", name]) && Sys_FileType(out.as_ptr()) == FS_ENT_FILE {
-            return true;
-        }
-    }
-    false
+    // SAFETY: the caller supplies a live, non-aliasing C string.
+    let dir = unsafe { CStr::from_ptr(dir) };
+    records::first_pak(dir.to_bytes(), out)
 }
 
-//============================================================================
-// VDF, Valve's KeyValues text (steam.c VDB_*)
-//============================================================================
-
-/// A string inside the buffer being parsed, by its byte range.
-pub type Span = (usize, usize);
-
-/// q_isspace: the C locale's isspace.
-#[inline]
-fn is_space(c: u8) -> bool {
-    matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+// The find API reuses its name buffer. Finish each visit before advancing
+// and close even an empty search, as on the C side.
+fn visit_manifests(dir: &Path, mut visit: impl FnMut(&[u8]) -> bool) -> bool {
+    let Some(dir) = path_cstr(dir) else { return false };
+    let mut find = FindC { priv_: core::ptr::null_mut(), name: [0; PATH_MAX] };
+    // SAFETY: find has the platform fsfind_t layout; both paths are terminated.
+    let mut name = unsafe {
+        Sys_FindFirstFile((&raw mut find).cast(), dir.as_ptr(), c"*.item".as_ptr())
+    };
+    let mut found = false;
+    while !name.is_null() {
+        // SAFETY: this result lives until the next advance or close.
+        let current = unsafe { CStr::from_ptr(name) };
+        if visit(current.to_bytes()) {
+            found = true;
+            break;
+        }
+        // SAFETY: the visitor cannot retain current or access the find state.
+        name = unsafe { Sys_FindNextFile((&raw mut find).cast()) };
+    }
+    // SAFETY: this search is closed exactly once on either exit.
+    unsafe { Sys_FindClose((&raw mut find).cast()) };
+    found
 }
 
-/// VDB_Parse's state.  `path` is vdbcontext_t's, the names of the nodes
-/// the parser is inside.  The buffer is read as C reads a string: a NUL,
-/// or its end, stops it.
-struct Vdb<'a, 'f> {
-    buf: &'a mut [u8],
-    pos: usize,
-    depth: usize,
-    path: [Span; 256],
-    callback: &'f mut dyn FnMut(&[u8], &[Span], Span, Span),
-}
+mod records {
+    #![forbid(unsafe_code)]
 
-impl Vdb<'_, '_> {
-    #[inline]
-    fn at(&self, i: usize) -> u8 {
-        if i < self.buf.len() {
-            self.buf[i]
-        } else {
-            0
-        }
-    }
+    use super::*;
 
-    fn skip_space(&mut self) {
-        while is_space(self.at(self.pos)) {
-            self.pos += 1;
-        }
-    }
-
-    /// VDB_ParseString: a quoted string, unescaped in place.
-    fn parse_string(&mut self) -> Option<Span> {
-        self.skip_space();
-        if self.at(self.pos) != b'"' {
-            return None;
-        }
-        self.pos += 1;
-        let start = self.pos;
-        let mut write = self.pos;
-        loop {
-            let c = self.at(self.pos);
-            if c == 0 {
-                return None;
-            }
-            if c == b'\\' {
-                self.pos += 1;
-                let e = match self.at(self.pos) {
-                    b'\'' => b'\'',
-                    b'"' => b'"',
-                    b'?' => b'?',
-                    b'\\' => b'\\',
-                    b'a' => 0x07,
-                    b'b' => 0x08,
-                    b'f' => 0x0c,
-                    b'n' => b'\n',
-                    b'r' => b'\r',
-                    b't' => b'\t',
-                    b'v' => 0x0b,
-                    _ => return None,
-                };
-                self.buf[write] = e;
-                write += 1;
-                self.pos += 1;
-                continue;
-            }
-            if c == b'"' {
-                self.pos += 1;
-                self.buf[write] = 0;
-                return Some((start, write));
-            }
-            self.buf[write] = c;
-            write += 1;
-            self.pos += 1;
-        }
-    }
-
-    /// VDB_ParseEntry: a key and value, or a named node of entries.
-    fn parse_entry(&mut self) -> bool {
-        self.skip_space();
-        if self.at(self.pos) == 0 {
-            return true;
-        }
-        let Some(name) = self.parse_string() else {
-            return false;
-        };
-        self.skip_space();
-
-        if self.at(self.pos) == b'"' {
-            let Some(value) = self.parse_string() else {
-                return false;
-            };
-            (self.callback)(&*self.buf, &self.path[..self.depth], name, value);
-            return true;
-        }
-
-        if self.at(self.pos) == b'{' {
-            self.pos += 1;
-            if self.depth == self.path.len() {
+    /// `parts` joined into `out`, NUL-terminated.  False, and `out` emptied,
+    /// when it would not fit: a truncated path names some other file.
+    pub fn join(out: &mut Path, parts: &[&[u8]]) -> bool {
+        let mut n = 0;
+        for part in parts {
+            if n + part.len() >= PATH_MAX {
+                out[0] = 0;
                 return false;
             }
-            self.path[self.depth] = name;
-            self.depth += 1;
-
-            while self.at(self.pos) != 0 {
-                self.skip_space();
-                if self.at(self.pos) == b'}' {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    break;
-                }
-                if self.at(self.pos) == b'"' {
-                    if !self.parse_entry() {
-                        return false;
-                    }
-                    continue;
-                }
-                if self.at(self.pos) != 0 {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        false
-    }
-}
-
-/// VDB_Parse: every key and value in `buf`, in order, to `callback` with
-/// the buffer, the names of the enclosing nodes, the key and the value.
-/// False on a syntax error, after reporting the pairs before it.
-pub fn vdb_parse(buf: &mut [u8], callback: &mut dyn FnMut(&[u8], &[Span], Span, Span)) -> bool {
-    let mut vdb = Vdb { buf, pos: 0, depth: 0, path: [(0, 0); 256], callback };
-    while vdb.at(vdb.pos) != 0 {
-        if !vdb.parse_entry() {
-            return false;
-        }
-    }
-    true
-}
-
-/// sscanf (s, "%d", &idx) == 1.
-fn scans_int(s: &[u8]) -> bool {
-    let mut i = 0;
-    while i < s.len() && is_space(s[i]) {
-        i += 1;
-    }
-    if i < s.len() && (s[i] == b'+' || s[i] == b'-') {
-        i += 1;
-    }
-    i < s.len() && s[i].is_ascii_digit()
-}
-
-/// VDB_OnLibFolderProperty over a whole libraryfolders.vdf: the path of
-/// the library whose "apps" lists `appid`.
-pub fn vdf_library_for(buf: &mut [u8], appid: &[u8]) -> Option<Span> {
-    let mut current: Option<Span> = None;
-    let mut result: Option<Span> = None;
-    let ok = vdb_parse(buf, &mut |b: &[u8], path: &[Span], key: Span, value: Span| {
-        let s = |r: Span| &b[r.0..r.1];
-        if path.len() >= 2 && s(path[0]) == b"libraryfolders" && scans_int(s(path[1])) {
-            if path.len() == 2 {
-                if s(key) == b"path" {
-                    current = Some(value);
-                }
-            } else if path.len() == 3 && s(key) == appid && s(path[2]) == b"apps" {
-                result = current;
+            for &b in *part {
+                out[n] = b as c_char;
+                n += 1;
             }
         }
-    });
-    if ok {
-        result
-    } else {
-        None
+        out[n] = 0;
+        true
     }
-}
 
-/// ACF_OnManifestProperty over a whole appmanifest_<appid>.acf: its
-/// installdir, the folder under steamapps/common.
-pub fn acf_install_dir(buf: &mut [u8]) -> Option<Span> {
-    let mut result: Option<Span> = None;
-    let ok = vdb_parse(buf, &mut |b: &[u8], path: &[Span], key: Span, value: Span| {
-        if path.len() == 1 && &b[key.0..key.1] == b"installdir" && &b[path[0].0..path[0].1] == b"AppState" {
-            result = Some(value);
-        }
-    });
-    if ok {
-        result
-    } else {
-        None
-    }
-}
-
-//============================================================================
-// Steam (Steam_IsValidPath, Steam_FindGame, Steam_ResolvePath)
-//============================================================================
-
-/// Steam_FindGame then Steam_ResolvePath for the Steam install at
-/// `steam_dir`: `<library>/steamapps/common/<installdir>`.  Steam_IsValidPath
-/// is the read of config/libraryfolders.vdf failing.
-unsafe fn steam_find_game(steam_dir: &[u8], appid: &[u8], out: &mut Path) -> bool {
-    let mut path = [0 as c_char; PATH_MAX];
-    if !join(&mut path, &[steam_dir, b"/config/libraryfolders.vdf"])
-        || Sys_FileType(path.as_ptr()) != FS_ENT_FILE
-    {
-        return false;
-    }
-    let Some(mut cfg) = read_file(path.as_ptr()) else {
-        return false;
-    };
-    let Some(lib) = vdf_library_for(cfg.bytes_mut(), appid) else {
-        return false;
-    };
-    let library = &cfg.bytes()[lib.0..lib.1];
-    if !join(&mut path, &[library, b"/steamapps/appmanifest_", appid, b".acf"]) {
-        return false;
-    }
-    let Some(mut manifest) = read_file(path.as_ptr()) else {
-        return false;
-    };
-    let Some(sub) = acf_install_dir(manifest.bytes_mut()) else {
-        return false;
-    };
-    let subdir = &manifest.bytes()[sub.0..sub.1];
-    join(out, &[library, b"/steamapps/common/", subdir])
-}
-
-/// Quake's Steam install, from the first Steam folder that has one: the
-/// registry's on Windows, the home folder's four elsewhere.
-unsafe fn steam_find_quake(roots: &Roots, out: &mut Path) -> bool {
-    if roots.steam[0] != 0 && steam_find_game(path_bytes(&roots.steam), QUAKE_STEAM_APPID, out) {
-        return true;
-    }
-    if roots.home[0] != 0 {
-        let home = path_bytes(&roots.home);
-        let mut dir = [0 as c_char; PATH_MAX];
-        for sub in STEAM_HOME_DIRS {
-            if join(&mut dir, &[home, sub]) && steam_find_game(path_bytes(&dir), QUAKE_STEAM_APPID, out) {
+    pub(super) fn first_pak(dir: &[u8], out: &mut Path) -> bool {
+        for name in PAK0_NAMES {
+            if join(out, &[dir, b"/", name]) && file_type(out) == FS_ENT_FILE {
                 return true;
             }
         }
+        false
     }
-    false
-}
 
-//============================================================================
-// JSON, for the Epic Games Store's files
-//============================================================================
+    //============================================================================
+    // VDF, Valve's KeyValues text (steam.c VDB_*)
+    //============================================================================
 
-/// Deepest nesting skip_value follows; the files read here use three.
-const JSON_MAX_DEPTH: usize = 64;
+    /// A string inside the buffer being parsed, by its byte range.
+    pub type Span = (usize, usize);
 
-fn json_ws(b: &[u8], mut i: usize) -> usize {
-    while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r') {
-        i += 1;
+    /// q_isspace: the C locale's isspace.
+    #[inline]
+    fn is_space(c: u8) -> bool {
+        matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
     }
-    i
-}
 
-fn hex4(b: &[u8], i: usize) -> Option<u32> {
-    let mut v = 0;
-    for k in 0..4 {
-        let d = (*b.get(i + k)? as char).to_digit(16)?;
-        v = v * 16 + d;
+    /// VDB_Parse's state.  `path` is vdbcontext_t's, the names of the nodes
+    /// the parser is inside.  The buffer is read as C reads a string: a NUL,
+    /// or its end, stops it.
+    struct Vdb<'a, 'f> {
+        buf: &'a mut [u8],
+        pos: usize,
+        depth: usize,
+        path: [Span; 256],
+        callback: &'f mut dyn FnMut(&[u8], &[Span], Span, Span),
     }
-    Some(v)
-}
 
-/// Append `c` to a decoded string; None when `out` is full.
-fn json_put(out: &mut Option<&mut [u8]>, n: &mut usize, c: &[u8]) -> Option<()> {
-    if let Some(o) = out.as_deref_mut() {
-        o.get_mut(*n..*n + c.len())?.copy_from_slice(c);
-    }
-    *n += c.len();
-    Some(())
-}
+    impl Vdb<'_, '_> {
+        #[inline]
+        fn at(&self, i: usize) -> u8 {
+            if i < self.buf.len() {
+                self.buf[i]
+            } else {
+                0
+            }
+        }
 
-/// The string starting at the quote `b[i]`, decoded into `out` when given.
-/// The index after its closing quote, and the decoded length.
-fn json_string(b: &[u8], mut i: usize, mut out: Option<&mut [u8]>) -> Option<(usize, usize)> {
-    if b.get(i) != Some(&b'"') {
-        return None;
-    }
-    i += 1;
-    let mut n = 0;
-    loop {
-        let c = *b.get(i)?;
-        i += 1;
-        match c {
-            b'"' => return Some((i, n)),
-            b'\\' => {
-                let e = *b.get(i)?;
-                i += 1;
-                let simple = match e {
-                    b'"' => b'"',
-                    b'\\' => b'\\',
-                    b'/' => b'/',
-                    b'b' => 0x08,
-                    b'f' => 0x0c,
-                    b'n' => b'\n',
-                    b'r' => b'\r',
-                    b't' => b'\t',
-                    b'u' => 0,
-                    _ => return None,
-                };
-                if e != b'u' {
-                    json_put(&mut out, &mut n, &[simple])?;
-                    continue;
-                }
-                let mut cp = hex4(b, i)?;
-                i += 4;
-                if (0xd800..0xdc00).contains(&cp) {
-                    if b.get(i) != Some(&b'\\') || b.get(i + 1) != Some(&b'u') {
-                        return None;
-                    }
-                    let lo = hex4(b, i + 2)?;
-                    if !(0xdc00..0xe000).contains(&lo) {
-                        return None;
-                    }
-                    i += 6;
-                    cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
-                } else if (0xdc00..0xe000).contains(&cp) {
+        fn skip_space(&mut self) {
+            while is_space(self.at(self.pos)) {
+                self.pos += 1;
+            }
+        }
+
+        /// VDB_ParseString: a quoted string, unescaped in place.
+        fn parse_string(&mut self) -> Option<Span> {
+            self.skip_space();
+            if self.at(self.pos) != b'"' {
+                return None;
+            }
+            self.pos += 1;
+            let start = self.pos;
+            let mut write = self.pos;
+            loop {
+                let c = self.at(self.pos);
+                if c == 0 {
                     return None;
                 }
-                let mut utf8 = [0u8; 4];
-                let s = char::from_u32(cp)?.encode_utf8(&mut utf8);
-                json_put(&mut out, &mut n, s.as_bytes())?;
-            }
-            0..=0x1f => return None,
-            _ => json_put(&mut out, &mut n, &[c])?,
-        }
-    }
-}
-
-/// The index after the value starting at `b[i]` (no leading space).
-fn json_skip(b: &[u8], i: usize, depth: usize) -> Option<usize> {
-    if depth > JSON_MAX_DEPTH {
-        return None;
-    }
-    match *b.get(i)? {
-        b'"' => json_string(b, i, None).map(|(end, _)| end),
-        b'{' => json_members(b, i, depth, &mut |_: usize, _: usize| true),
-        b'[' => json_elements(b, i, depth, &mut |_: usize| true),
-        b't' if b[i..].starts_with(b"true") => Some(i + 4),
-        b'f' if b[i..].starts_with(b"false") => Some(i + 5),
-        b'n' if b[i..].starts_with(b"null") => Some(i + 4),
-        b'-' | b'0'..=b'9' => {
-            let mut j = i + (b[i] == b'-') as usize;
-            let digits = |b: &[u8], mut j: usize| {
-                let s = j;
-                while j < b.len() && b[j].is_ascii_digit() {
-                    j += 1;
+                if c == b'\\' {
+                    self.pos += 1;
+                    let e = match self.at(self.pos) {
+                        b'\'' => b'\'',
+                        b'"' => b'"',
+                        b'?' => b'?',
+                        b'\\' => b'\\',
+                        b'a' => 0x07,
+                        b'b' => 0x08,
+                        b'f' => 0x0c,
+                        b'n' => b'\n',
+                        b'r' => b'\r',
+                        b't' => b'\t',
+                        b'v' => 0x0b,
+                        _ => return None,
+                    };
+                    self.buf[write] = e;
+                    write += 1;
+                    self.pos += 1;
+                    continue;
                 }
-                (j > s).then_some(j)
+                if c == b'"' {
+                    self.pos += 1;
+                    self.buf[write] = 0;
+                    return Some((start, write));
+                }
+                self.buf[write] = c;
+                write += 1;
+                self.pos += 1;
+            }
+        }
+
+        /// VDB_ParseEntry: a key and value, or a named node of entries.
+        fn parse_entry(&mut self) -> bool {
+            self.skip_space();
+            if self.at(self.pos) == 0 {
+                return true;
+            }
+            let Some(name) = self.parse_string() else {
+                return false;
             };
-            j = digits(b, j)?;
-            if b.get(j) == Some(&b'.') {
-                j = digits(b, j + 1)?;
-            }
-            if matches!(b.get(j), Some(b'e' | b'E')) {
-                j += 1;
-                if matches!(b.get(j), Some(b'+' | b'-')) {
-                    j += 1;
-                }
-                j = digits(b, j)?;
-            }
-            Some(j)
-        }
-        _ => None,
-    }
-}
+            self.skip_space();
 
-/// Each member of the object at `b[i]`, as (key start, value start), until
-/// `f` returns false.  The index after the object.
-fn json_members(
-    b: &[u8],
-    i: usize,
-    depth: usize,
-    f: &mut dyn FnMut(usize, usize) -> bool,
-) -> Option<usize> {
-    let mut j = json_ws(b, i + 1);
-    if b.get(j) == Some(&b'}') {
-        return Some(j + 1);
+            if self.at(self.pos) == b'"' {
+                let Some(value) = self.parse_string() else {
+                    return false;
+                };
+                (self.callback)(&*self.buf, &self.path[..self.depth], name, value);
+                return true;
+            }
+
+            if self.at(self.pos) == b'{' {
+                self.pos += 1;
+                if self.depth == self.path.len() {
+                    return false;
+                }
+                self.path[self.depth] = name;
+                self.depth += 1;
+
+                while self.at(self.pos) != 0 {
+                    self.skip_space();
+                    if self.at(self.pos) == b'}' {
+                        self.pos += 1;
+                        self.depth -= 1;
+                        break;
+                    }
+                    if self.at(self.pos) == b'"' {
+                        if !self.parse_entry() {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if self.at(self.pos) != 0 {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            false
+        }
     }
-    let mut more = true;
-    loop {
-        let key = j;
-        j = json_string(b, j, None)?.0;
-        j = json_ws(b, j);
-        if b.get(j) != Some(&b':') {
+
+    /// VDB_Parse: every key and value in `buf`, in order, to `callback` with
+    /// the buffer, the names of the enclosing nodes, the key and the value.
+    /// False on a syntax error, after reporting the pairs before it.
+    pub fn vdb_parse(buf: &mut [u8], callback: &mut dyn FnMut(&[u8], &[Span], Span, Span)) -> bool {
+        let mut vdb = Vdb { buf, pos: 0, depth: 0, path: [(0, 0); 256], callback };
+        while vdb.at(vdb.pos) != 0 {
+            if !vdb.parse_entry() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// sscanf (s, "%d", &idx) == 1.
+    fn scans_int(s: &[u8]) -> bool {
+        let mut i = 0;
+        while i < s.len() && is_space(s[i]) {
+            i += 1;
+        }
+        if i < s.len() && (s[i] == b'+' || s[i] == b'-') {
+            i += 1;
+        }
+        i < s.len() && s[i].is_ascii_digit()
+    }
+
+    /// VDB_OnLibFolderProperty over a whole libraryfolders.vdf: the path of
+    /// the library whose "apps" lists `appid`.
+    pub fn vdf_library_for(buf: &mut [u8], appid: &[u8]) -> Option<Span> {
+        let mut current: Option<Span> = None;
+        let mut result: Option<Span> = None;
+        let ok = vdb_parse(buf, &mut |b: &[u8], path: &[Span], key: Span, value: Span| {
+            let s = |r: Span| &b[r.0..r.1];
+            if path.len() >= 2 && s(path[0]) == b"libraryfolders" && scans_int(s(path[1])) {
+                if path.len() == 2 {
+                    if s(key) == b"path" {
+                        current = Some(value);
+                    }
+                } else if path.len() == 3 && s(key) == appid && s(path[2]) == b"apps" {
+                    result = current;
+                }
+            }
+        });
+        if ok {
+            result
+        } else {
+            None
+        }
+    }
+
+    /// ACF_OnManifestProperty over a whole appmanifest_<appid>.acf: its
+    /// installdir, the folder under steamapps/common.
+    pub fn acf_install_dir(buf: &mut [u8]) -> Option<Span> {
+        let mut result: Option<Span> = None;
+        let ok = vdb_parse(buf, &mut |b: &[u8], path: &[Span], key: Span, value: Span| {
+            if path.len() == 1 && &b[key.0..key.1] == b"installdir" && &b[path[0].0..path[0].1] == b"AppState" {
+                result = Some(value);
+            }
+        });
+        if ok {
+            result
+        } else {
+            None
+        }
+    }
+
+    //============================================================================
+    // Steam (Steam_IsValidPath, Steam_FindGame, Steam_ResolvePath)
+    //============================================================================
+
+    /// Steam_FindGame then Steam_ResolvePath for the Steam install at
+    /// `steam_dir`: `<library>/steamapps/common/<installdir>`.  Steam_IsValidPath
+    /// is the read of config/libraryfolders.vdf failing.
+    fn steam_find_game(steam_dir: &[u8], appid: &[u8], out: &mut Path) -> bool {
+        let mut path = [0 as c_char; PATH_MAX];
+        if !join(&mut path, &[steam_dir, b"/config/libraryfolders.vdf"])
+            || file_type(&path) != FS_ENT_FILE
+        {
+            return false;
+        }
+        let Some(mut cfg) = read_file(&path) else {
+            return false;
+        };
+        let Some(lib) = vdf_library_for(cfg.bytes_mut(), appid) else {
+            return false;
+        };
+        let library = &cfg.bytes()[lib.0..lib.1];
+        if !join(&mut path, &[library, b"/steamapps/appmanifest_", appid, b".acf"]) {
+            return false;
+        }
+        let Some(mut manifest) = read_file(&path) else {
+            return false;
+        };
+        let Some(sub) = acf_install_dir(manifest.bytes_mut()) else {
+            return false;
+        };
+        let subdir = &manifest.bytes()[sub.0..sub.1];
+        join(out, &[library, b"/steamapps/common/", subdir])
+    }
+
+    /// Quake's Steam install, from the first Steam folder that has one: the
+    /// registry's on Windows, the home folder's four elsewhere.
+    fn steam_find_quake(roots: &Roots, out: &mut Path) -> bool {
+        if roots.steam[0] != 0 && steam_find_game(path_bytes(&roots.steam), QUAKE_STEAM_APPID, out) {
+            return true;
+        }
+        if roots.home[0] != 0 {
+            let home = path_bytes(&roots.home);
+            let mut dir = [0 as c_char; PATH_MAX];
+            for sub in STEAM_HOME_DIRS {
+                if join(&mut dir, &[home, sub]) && steam_find_game(path_bytes(&dir), QUAKE_STEAM_APPID, out) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    //============================================================================
+    // JSON, for the Epic Games Store's files
+    //============================================================================
+
+    /// Deepest nesting skip_value follows; the files read here use three.
+    const JSON_MAX_DEPTH: usize = 64;
+
+    fn json_ws(b: &[u8], mut i: usize) -> usize {
+        while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r') {
+            i += 1;
+        }
+        i
+    }
+
+    fn hex4(b: &[u8], i: usize) -> Option<u32> {
+        let mut v = 0;
+        for k in 0..4 {
+            let d = (*b.get(i + k)? as char).to_digit(16)?;
+            v = v * 16 + d;
+        }
+        Some(v)
+    }
+
+    /// Append `c` to a decoded string; None when `out` is full.
+    fn json_put(out: &mut Option<&mut [u8]>, n: &mut usize, c: &[u8]) -> Option<()> {
+        if let Some(o) = out.as_deref_mut() {
+            o.get_mut(*n..*n + c.len())?.copy_from_slice(c);
+        }
+        *n += c.len();
+        Some(())
+    }
+
+    /// The string starting at the quote `b[i]`, decoded into `out` when given.
+    /// The index after its closing quote, and the decoded length.
+    fn json_string(b: &[u8], mut i: usize, mut out: Option<&mut [u8]>) -> Option<(usize, usize)> {
+        if b.get(i) != Some(&b'"') {
             return None;
         }
-        let value = json_ws(b, j + 1);
-        if more {
-            more = f(key, value);
-        }
-        j = json_ws(b, json_skip(b, value, depth + 1)?);
-        match *b.get(j)? {
-            b',' => j = json_ws(b, j + 1),
-            b'}' => return Some(j + 1),
-            _ => return None,
-        }
-    }
-}
-
-/// Each element of the array at `b[i]`, by its start, until `f` returns
-/// false.  The index after the array.
-fn json_elements(b: &[u8], i: usize, depth: usize, f: &mut dyn FnMut(usize) -> bool) -> Option<usize> {
-    let mut j = json_ws(b, i + 1);
-    if b.get(j) == Some(&b']') {
-        return Some(j + 1);
-    }
-    let mut more = true;
-    loop {
-        if more {
-            more = f(j);
-        }
-        j = json_ws(b, json_skip(b, j, depth + 1)?);
-        match *b.get(j)? {
-            b',' => j = json_ws(b, j + 1),
-            b']' => return Some(j + 1),
-            _ => return None,
-        }
-    }
-}
-
-/// Is `b` one JSON value, with nothing but space around it?  JSON_Parse's
-/// test: a file that fails it is not read at all.  A UTF-8 byte order mark
-/// is skipped first, as JSON_Parse skips it.
-fn json_document(b: &[u8]) -> Option<usize> {
-    let bom = if b.starts_with(b"\xef\xbb\xbf") { 3 } else { 0 };
-    let start = json_ws(b, bom);
-    let end = json_ws(b, json_skip(b, start, 0)?);
-    (end == b.len()).then_some(start)
-}
-
-/// JSON_Find: the value of the object at `b[obj]`'s first member named
-/// `name`, by its start.
-fn json_find(b: &[u8], obj: usize, name: &[u8]) -> Option<usize> {
-    if b.get(obj) != Some(&b'{') {
-        return None;
-    }
-    let mut found = None;
-    json_members(b, obj, 0, &mut |key: usize, value: usize| {
-        let mut k = [0u8; 64];
-        match json_string(b, key, Some(&mut k)) {
-            Some((_, n)) if &k[..n] == name => {
-                found = Some(value);
-                false
+        i += 1;
+        let mut n = 0;
+        loop {
+            let c = *b.get(i)?;
+            i += 1;
+            match c {
+                b'"' => return Some((i, n)),
+                b'\\' => {
+                    let e = *b.get(i)?;
+                    i += 1;
+                    let simple = match e {
+                        b'"' => b'"',
+                        b'\\' => b'\\',
+                        b'/' => b'/',
+                        b'b' => 0x08,
+                        b'f' => 0x0c,
+                        b'n' => b'\n',
+                        b'r' => b'\r',
+                        b't' => b'\t',
+                        b'u' => 0,
+                        _ => return None,
+                    };
+                    if e != b'u' {
+                        json_put(&mut out, &mut n, &[simple])?;
+                        continue;
+                    }
+                    let mut cp = hex4(b, i)?;
+                    i += 4;
+                    if (0xd800..0xdc00).contains(&cp) {
+                        if b.get(i) != Some(&b'\\') || b.get(i + 1) != Some(&b'u') {
+                            return None;
+                        }
+                        let lo = hex4(b, i + 2)?;
+                        if !(0xdc00..0xe000).contains(&lo) {
+                            return None;
+                        }
+                        i += 6;
+                        cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+                    } else if (0xdc00..0xe000).contains(&cp) {
+                        return None;
+                    }
+                    let mut utf8 = [0u8; 4];
+                    let s = char::from_u32(cp)?.encode_utf8(&mut utf8);
+                    json_put(&mut out, &mut n, s.as_bytes())?;
+                }
+                0..=0x1f => return None,
+                _ => json_put(&mut out, &mut n, &[c])?,
             }
-            _ => true,
-        }
-    })?;
-    found
-}
-
-/// JSON_FindString, decoded into `out`: its length.
-fn json_find_string(b: &[u8], obj: usize, name: &[u8], out: &mut [u8]) -> Option<usize> {
-    let v = json_find(b, obj, name)?;
-    json_string(b, v, Some(out)).map(|(_, n)| n)
-}
-
-/// JSON_FindBoolean.
-fn json_find_bool(b: &[u8], obj: usize, name: &[u8]) -> Option<bool> {
-    let v = json_find(b, obj, name)?;
-    match b[v] {
-        b't' => Some(true),
-        b'f' => Some(false),
-        _ => None,
-    }
-}
-
-/// One install record, matched on all three ids, with a location: the
-/// location into `out`.  `keys` are the record's names for the namespace,
-/// item and app ids, which differ between the two files.
-fn egs_match(b: &[u8], obj: usize, keys: [&[u8]; 3], out: &mut Path) -> bool {
-    let want = [QUAKE_EGS_NAMESPACE, QUAKE_EGS_ITEM_ID, QUAKE_EGS_APP_NAME];
-    for (key, want) in keys.iter().zip(want) {
-        let mut v = [0u8; 64];
-        match json_find_string(b, obj, key, &mut v) {
-            Some(n) if &v[..n] == want => {}
-            _ => return false,
         }
     }
-    let mut loc = [0u8; PATH_MAX];
-    match json_find_string(b, obj, b"InstallLocation", &mut loc) {
-        Some(n) if n > 0 && !loc[..n].contains(&0) => join(out, &[&loc[..n]]),
-        _ => false,
-    }
-}
 
-/// EGS_FindGame for Quake: LauncherInstalled.dat's InstallationList first,
-/// then each manifest under EpicGamesLauncher/Data/Manifests that is not an
-/// incomplete install.
-unsafe fn egs_find_quake(programdata: &[u8], out: &mut Path) -> bool {
-    let mut path = [0 as c_char; PATH_MAX];
-    if join(&mut path, &[programdata, b"/Epic/UnrealEngineLauncher/LauncherInstalled.dat"]) {
-        if let Some(file) = read_file(path.as_ptr()) {
-            let b = &file.bytes()[..file.len];
-            if let Some(root) = json_document(b) {
-                if let Some(list) = json_find(b, root, b"InstallationList").filter(|&v| b[v] == b'[') {
-                    let mut found = false;
-                    json_elements(b, list, 0, &mut |item: usize| {
-                        found = egs_match(b, item, [b"NamespaceId", b"ItemId", b"AppName"], out);
-                        !found
-                    });
-                    if found {
-                        return true;
+    /// The index after the value starting at `b[i]` (no leading space).
+    fn json_skip(b: &[u8], i: usize, depth: usize) -> Option<usize> {
+        if depth > JSON_MAX_DEPTH {
+            return None;
+        }
+        match *b.get(i)? {
+            b'"' => json_string(b, i, None).map(|(end, _)| end),
+            b'{' => json_members(b, i, depth, &mut |_: usize, _: usize| true),
+            b'[' => json_elements(b, i, depth, &mut |_: usize| true),
+            b't' if b[i..].starts_with(b"true") => Some(i + 4),
+            b'f' if b[i..].starts_with(b"false") => Some(i + 5),
+            b'n' if b[i..].starts_with(b"null") => Some(i + 4),
+            b'-' | b'0'..=b'9' => {
+                let mut j = i + (b[i] == b'-') as usize;
+                let digits = |b: &[u8], mut j: usize| {
+                    let s = j;
+                    while j < b.len() && b[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    (j > s).then_some(j)
+                };
+                j = digits(b, j)?;
+                if b.get(j) == Some(&b'.') {
+                    j = digits(b, j + 1)?;
+                }
+                if matches!(b.get(j), Some(b'e' | b'E')) {
+                    j += 1;
+                    if matches!(b.get(j), Some(b'+' | b'-')) {
+                        j += 1;
+                    }
+                    j = digits(b, j)?;
+                }
+                Some(j)
+            }
+            _ => None,
+        }
+    }
+
+    /// Each member of the object at `b[i]`, as (key start, value start), until
+    /// `f` returns false.  The index after the object.
+    fn json_members(
+        b: &[u8],
+        i: usize,
+        depth: usize,
+        f: &mut dyn FnMut(usize, usize) -> bool,
+    ) -> Option<usize> {
+        let mut j = json_ws(b, i + 1);
+        if b.get(j) == Some(&b'}') {
+            return Some(j + 1);
+        }
+        let mut more = true;
+        loop {
+            let key = j;
+            j = json_string(b, j, None)?.0;
+            j = json_ws(b, j);
+            if b.get(j) != Some(&b':') {
+                return None;
+            }
+            let value = json_ws(b, j + 1);
+            if more {
+                more = f(key, value);
+            }
+            j = json_ws(b, json_skip(b, value, depth + 1)?);
+            match *b.get(j)? {
+                b',' => j = json_ws(b, j + 1),
+                b'}' => return Some(j + 1),
+                _ => return None,
+            }
+        }
+    }
+
+    /// Each element of the array at `b[i]`, by its start, until `f` returns
+    /// false.  The index after the array.
+    fn json_elements(b: &[u8], i: usize, depth: usize, f: &mut dyn FnMut(usize) -> bool) -> Option<usize> {
+        let mut j = json_ws(b, i + 1);
+        if b.get(j) == Some(&b']') {
+            return Some(j + 1);
+        }
+        let mut more = true;
+        loop {
+            if more {
+                more = f(j);
+            }
+            j = json_ws(b, json_skip(b, j, depth + 1)?);
+            match *b.get(j)? {
+                b',' => j = json_ws(b, j + 1),
+                b']' => return Some(j + 1),
+                _ => return None,
+            }
+        }
+    }
+
+    /// Is `b` one JSON value, with nothing but space around it?  JSON_Parse's
+    /// test: a file that fails it is not read at all.  A UTF-8 byte order mark
+    /// is skipped first, as JSON_Parse skips it.
+    fn json_document(b: &[u8]) -> Option<usize> {
+        let bom = if b.starts_with(b"\xef\xbb\xbf") { 3 } else { 0 };
+        let start = json_ws(b, bom);
+        let end = json_ws(b, json_skip(b, start, 0)?);
+        (end == b.len()).then_some(start)
+    }
+
+    /// JSON_Find: the value of the object at `b[obj]`'s first member named
+    /// `name`, by its start.
+    fn json_find(b: &[u8], obj: usize, name: &[u8]) -> Option<usize> {
+        if b.get(obj) != Some(&b'{') {
+            return None;
+        }
+        let mut found = None;
+        json_members(b, obj, 0, &mut |key: usize, value: usize| {
+            let mut k = [0u8; 64];
+            match json_string(b, key, Some(&mut k)) {
+                Some((_, n)) if &k[..n] == name => {
+                    found = Some(value);
+                    false
+                }
+                _ => true,
+            }
+        })?;
+        found
+    }
+
+    /// JSON_FindString, decoded into `out`: its length.
+    fn json_find_string(b: &[u8], obj: usize, name: &[u8], out: &mut [u8]) -> Option<usize> {
+        let v = json_find(b, obj, name)?;
+        json_string(b, v, Some(out)).map(|(_, n)| n)
+    }
+
+    /// JSON_FindBoolean.
+    fn json_find_bool(b: &[u8], obj: usize, name: &[u8]) -> Option<bool> {
+        let v = json_find(b, obj, name)?;
+        match b[v] {
+            b't' => Some(true),
+            b'f' => Some(false),
+            _ => None,
+        }
+    }
+
+    /// One install record, matched on all three ids, with a location: the
+    /// location into `out`.  `keys` are the record's names for the namespace,
+    /// item and app ids, which differ between the two files.
+    fn egs_match(b: &[u8], obj: usize, keys: [&[u8]; 3], out: &mut Path) -> bool {
+        let want = [QUAKE_EGS_NAMESPACE, QUAKE_EGS_ITEM_ID, QUAKE_EGS_APP_NAME];
+        for (key, want) in keys.iter().zip(want) {
+            let mut v = [0u8; 64];
+            match json_find_string(b, obj, key, &mut v) {
+                Some(n) if &v[..n] == want => {}
+                _ => return false,
+            }
+        }
+        let mut loc = [0u8; PATH_MAX];
+        match json_find_string(b, obj, b"InstallLocation", &mut loc) {
+            Some(n) if n > 0 && !loc[..n].contains(&0) => join(out, &[&loc[..n]]),
+            _ => false,
+        }
+    }
+
+    /// EGS_FindGame for Quake: LauncherInstalled.dat's InstallationList first,
+    /// then each manifest under EpicGamesLauncher/Data/Manifests that is not an
+    /// incomplete install.
+    fn egs_find_quake(programdata: &[u8], out: &mut Path) -> bool {
+        let mut path = [0 as c_char; PATH_MAX];
+        if join(&mut path, &[programdata, b"/Epic/UnrealEngineLauncher/LauncherInstalled.dat"]) {
+            if let Some(file) = read_file(&path) {
+                let b = &file.bytes()[..file.len];
+                if let Some(root) = json_document(b) {
+                    if let Some(list) = json_find(b, root, b"InstallationList").filter(|&v| b[v] == b'[') {
+                        let mut found = false;
+                        json_elements(b, list, 0, &mut |item: usize| {
+                            found = egs_match(b, item, [b"NamespaceId", b"ItemId", b"AppName"], out);
+                            !found
+                        });
+                        if found {
+                            return true;
+                        }
                     }
                 }
             }
         }
+
+        let mut dir = [0 as c_char; PATH_MAX];
+        if !join(&mut dir, &[programdata, b"/Epic/EpicGamesLauncher/Data/Manifests"]) {
+            return false;
+        }
+        visit_manifests(&dir, |name| {
+            if !join(&mut path, &[path_bytes(&dir), b"/", name]) {
+                return false;
+            }
+            let Some(file) = read_file(&path) else { return false };
+            let b = &file.bytes()[..file.len];
+            let Some(root) = json_document(b) else { return false };
+            json_find_bool(b, root, b"bIsIncompleteInstall") != Some(true)
+                && egs_match(b, root, [b"CatalogNamespace", b"CatalogItemId", b"AppName"], out)
+        })
     }
 
-    let mut dir = [0 as c_char; PATH_MAX];
-    if !join(&mut dir, &[programdata, b"/Epic/EpicGamesLauncher/Data/Manifests"]) {
-        return false;
-    }
-    let mut find = FindC { priv_: core::ptr::null_mut(), name: [0; PATH_MAX] };
-    let mut name = Sys_FindFirstFile((&raw mut find).cast(), dir.as_ptr(), c"*.item".as_ptr());
-    let mut found = false;
-    while !name.is_null() && !found {
-        if join(&mut path, &[path_bytes(&dir), b"/", cstr_bytes(name)]) {
-            if let Some(file) = read_file(path.as_ptr()) {
-                let b = &file.bytes()[..file.len];
-                if let Some(root) = json_document(b) {
-                    found = json_find_bool(b, root, b"bIsIncompleteInstall") != Some(true)
-                        && egs_match(b, root, [b"CatalogNamespace", b"CatalogItemId", b"AppName"], out);
-                }
+    pub(super) fn collect(basedir: Option<&[u8]>, roots: &Roots, search: u32, out: &mut [Candidate]) -> usize {
+        let mut n = 0;
+        let mut push = |parts: &[&[u8]], from: c_int| {
+            if n < out.len() && join(&mut out[n].dir, parts) {
+                out[n].from = from;
+                n += 1;
+            }
+        };
+        if let Some(base) = basedir {
+            for sub in [c"id1", c"ID1"] {
+                push(&[base, b"/", sub.to_bytes()], FROM_BASEDIR);
             }
         }
-        if !found {
-            name = Sys_FindNextFile((&raw mut find).cast());
+        let mut steam = [0 as c_char; PATH_MAX];
+        let has_steam = search & SEARCH_STEAM != 0 && steam_find_quake(roots, &mut steam);
+        if has_steam {
+            push(&[path_bytes(&steam)], FROM_STEAM);
+        }
+        if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {
+            push(&[path_bytes(&roots.gog)], FROM_GOG);
+        }
+        if has_steam {
+            push(&[path_bytes(&steam), b"/rerelease"], FROM_STEAM_RERELEASE);
+        }
+        if search & SEARCH_GOG != 0 && roots.gog_enhanced[0] != 0 {
+            push(&[path_bytes(&roots.gog_enhanced)], FROM_GOG_ENHANCED);
+        }
+        let mut dir = [0 as c_char; PATH_MAX];
+        if search & SEARCH_EPIC != 0 && roots.programdata[0] != 0 && egs_find_quake(path_bytes(&roots.programdata), &mut dir) {
+            push(&[path_bytes(&dir)], FROM_EPIC);
+        }
+        n
+    }
+
+    /// How `pick` ranks a pak_quake answer: the flavour asked for first, the
+    /// other Quake second, a pak that is not Quake's last.
+    fn rank(kind: c_int, flavor: c_int) -> c_int {
+        match (kind, flavor) {
+            (PAK_RERELEASE, FLAVOR_REMASTERED) => 2,
+            (PAK_ORIGINAL, FLAVOR_REMASTERED) => 1,
+            _ => kind,
         }
     }
-    Sys_FindClose((&raw mut find).cast());
-    found
+
+    pub(super) fn choose(cands: &[Candidate], flavor: c_int, out: &mut Path, found: &mut u32) -> c_int {
+        let mut pak = [0 as c_char; PATH_MAX];
+        let mut best = FROM_NONE;
+        let mut best_rank = -1;
+        *found = 0;
+        for c in cands {
+            if file_type(&c.dir) != FS_ENT_DIRECTORY || !first_pak(path_bytes(&c.dir), &mut pak) {
+                continue;
+            }
+            let kind = probe(&pak);
+            *found |= match kind {
+                PAK_ORIGINAL => FOUND_ORIGINAL,
+                PAK_RERELEASE => FOUND_RERELEASE,
+                _ => 0,
+            };
+            let r = rank(kind, flavor);
+            if r > best_rank {
+                *out = pak;
+                best = c.from;
+                best_rank = r;
+            }
+        }
+        best
+    }
 }
 
 //============================================================================
@@ -956,6 +1127,9 @@ impl Roots {
 
 /// Steam resolves ~ against HOME first, even when the password entry differs.
 /// The web client has no installed stores.
+///
+/// # Safety
+/// Run on the engine thread with a stable process environment and home hook.
 pub unsafe fn os_roots() -> Roots {
     #[cfg(target_family = "wasm")]
     return Roots::empty();
@@ -965,15 +1139,23 @@ pub unsafe fn os_roots() -> Roots {
         #[cfg(unix)]
         {
             extern "C" { fn getenv(name: *const c_char) -> *const c_char; }
-            let home = getenv(c"HOME".as_ptr());
-            if !home.is_null() && *home != 0 {
-                join(&mut roots.home, &[cstr_bytes(home)]);
+            // SAFETY: HOME is terminated; the environment is stable during the copy.
+            let home = unsafe { getenv(c"HOME".as_ptr()) };
+            // SAFETY: non-null getenv results are readable C strings.
+            if !home.is_null() && unsafe { *home } != 0 {
+                // SAFETY: no intervening environment modification.
+                let home = unsafe { CStr::from_ptr(home) };
+                join(&mut roots.home, &[home.to_bytes()]);
             } else {
                 #[cfg(feature = "sys_unix")]
-                if let Some(lookup) = crate::sys_unix::HW_UnixHome {
-                    let home = lookup();
+                // SAFETY: the engine installs the hook before this lookup.
+                if let Some(lookup) = unsafe { crate::sys_unix::HW_UnixHome } {
+                    // SAFETY: invoked on the engine thread, with no borrowed environment data.
+                    let home = unsafe { lookup() };
                     if !home.is_null() {
-                        join(&mut roots.home, &[cstr_bytes(home)]);
+                        // SAFETY: consume the hook's C string before another lookup.
+                        let home = unsafe { CStr::from_ptr(home) };
+                        join(&mut roots.home, &[home.to_bytes()]);
                     }
                 }
             }
@@ -985,7 +1167,7 @@ pub unsafe fn os_roots() -> Roots {
 }
 
 #[cfg(all(windows, feature = "sys_win"))]
-unsafe fn windows_roots(roots: &mut Roots) {
+fn windows_roots(roots: &mut Roots) {
     use core::ptr::null_mut;
     type Key = *mut c_void;
     const HKCU: Key = 0x80000001u32 as i32 as isize as Key;
@@ -1011,14 +1193,20 @@ unsafe fn windows_roots(roots: &mut Roots) {
         }
         out
     }
-    unsafe fn convert(path: &[u16], out: &mut Path) {
-        if crate::sys_win::utf8(path.as_ptr(), out.as_mut_ptr(), out.len()) == 0 {
+    fn convert(path: &[u16], out: &mut Path) {
+        // SAFETY: restrict input to a terminated wide string; output is disjoint
+        // and the capacity passed to the Windows converter is its real size.
+        if !path.contains(&0) || unsafe { crate::sys_win::utf8(path.as_ptr(), out.as_mut_ptr(), out.len()) } == 0 {
             out[0] = 0;
         }
     }
-    unsafe fn registry(root: Key, dir: &[u16], value: &[u16], out: &mut Path) {
+    fn registry(root: Key, dir: &[u16], value: &[u16], out: &mut Path) {
+        // All key and value names come from the terminated literals below.
+        assert_eq!(dir.last(), Some(&0));
+        assert_eq!(value.last(), Some(&0));
         let mut key = null_mut();
-        if RegOpenKeyExW(root, dir.as_ptr(), 0, KEY_READ, &mut key) != 0 {
+        // SAFETY: a predefined registry root, terminated name and writable handle.
+        if unsafe { RegOpenKeyExW(root, dir.as_ptr(), 0, KEY_READ, &mut key) } != 0 {
             return;
         }
         // REG_SZ does not guarantee a terminator. Reserve a separate word
@@ -1026,8 +1214,13 @@ unsafe fn windows_roots(roots: &mut Roots) {
         let mut path = [0u16; PATH_MAX + 1];
         let mut size = (PATH_MAX * 2) as u32;
         let mut kind = 0;
-        let rc = RegQueryValueExW(key, value.as_ptr(), null_mut(), &mut kind, path.as_mut_ptr().cast(), &mut size);
-        RegCloseKey(key);
+        // SAFETY: key opened above; the data capacity is in bytes and leaves
+        // one u16 for termination. No references escape before closing key.
+        let rc = unsafe {
+            let rc = RegQueryValueExW(key, value.as_ptr(), null_mut(), &mut kind, path.as_mut_ptr().cast(), &mut size);
+            RegCloseKey(key);
+            rc
+        };
         if rc == 0 && kind == REG_SZ {
             path[size as usize / 2] = 0;
             convert(&path, out);
@@ -1046,7 +1239,8 @@ unsafe fn windows_roots(roots: &mut Roots) {
         }
     }
     let mut path = [0u16; PATH_MAX];
-    if SHGetFolderPathW(null_mut(), CSIDL_COMMON_APPDATA, null_mut(), 0, path.as_mut_ptr()) == 0 {
+    // SAFETY: PATH_MAX on Windows is MAX_PATH wide characters.
+    if unsafe { SHGetFolderPathW(null_mut(), CSIDL_COMMON_APPDATA, null_mut(), 0, path.as_mut_ptr()) } == 0 {
         convert(&path, &mut roots.programdata);
     }
 }
@@ -1067,49 +1261,17 @@ pub const NO_CANDIDATE: Candidate = Candidate { dir: [0; PATH_MAX], from: FROM_N
 /// Within each flavour this order decides; which flavour wins is `pick`'s.
 /// Only the places in `search`.  Folders, each one find_pak0 searches; a
 /// store appears only when its records name an install.
+///
+/// # Safety
+/// When enabled, `basedir` must be null or a C string disjoint from `out`.
 pub unsafe fn candidates(basedir: *const c_char, roots: &Roots, search: u32, out: &mut [Candidate]) -> usize {
-    let mut n = 0;
-    let mut push = |parts: &[&[u8]], from: c_int| {
-        if n < out.len() && join(&mut out[n].dir, parts) {
-            out[n].from = from;
-            n += 1;
-        }
+    let base = if search & SEARCH_BASEDIR != 0 && !basedir.is_null() {
+        // SAFETY: enabled, non-null basedir is readable until collection ends.
+        Some(unsafe { CStr::from_ptr(basedir) }.to_bytes())
+    } else {
+        None
     };
-    if search & SEARCH_BASEDIR != 0 && !basedir.is_null() {
-        let base = cstr_bytes(basedir);
-        for sub in [c"id1", c"ID1"] {
-            push(&[base, b"/", sub.to_bytes()], FROM_BASEDIR);
-        }
-    }
-    let mut steam = [0 as c_char; PATH_MAX];
-    let has_steam = search & SEARCH_STEAM != 0 && steam_find_quake(roots, &mut steam);
-    if has_steam {
-        push(&[path_bytes(&steam)], FROM_STEAM);
-    }
-    if search & SEARCH_GOG != 0 && roots.gog[0] != 0 {
-        push(&[path_bytes(&roots.gog)], FROM_GOG);
-    }
-    if has_steam {
-        push(&[path_bytes(&steam), b"/rerelease"], FROM_STEAM_RERELEASE);
-    }
-    if search & SEARCH_GOG != 0 && roots.gog_enhanced[0] != 0 {
-        push(&[path_bytes(&roots.gog_enhanced)], FROM_GOG_ENHANCED);
-    }
-    let mut dir = [0 as c_char; PATH_MAX];
-    if search & SEARCH_EPIC != 0 && roots.programdata[0] != 0 && egs_find_quake(path_bytes(&roots.programdata), &mut dir) {
-        push(&[path_bytes(&dir)], FROM_EPIC);
-    }
-    n
-}
-
-/// How `pick` ranks a pak_quake answer: the flavour asked for first, the
-/// other Quake second, a pak that is not Quake's last.
-fn rank(kind: c_int, flavor: c_int) -> c_int {
-    match (kind, flavor) {
-        (PAK_RERELEASE, FLAVOR_REMASTERED) => 2,
-        (PAK_ORIGINAL, FLAVOR_REMASTERED) => 1,
-        _ => kind,
-    }
+    records::collect(base, roots, search, out)
 }
 
 /// The first candidate whose PAK0.PAK is the flavour asked for, its PAK into
@@ -1119,32 +1281,18 @@ fn rank(kind: c_int, flavor: c_int) -> c_int {
 /// what is wrong with it; FROM_NONE when there is none.  Every candidate is
 /// read, so `found` gets FOUND_ORIGINAL and FOUND_RERELEASE for whichever
 /// flavours exist anywhere: both is the question to ask.
+///
+/// # Safety
+/// The engine's filesystem hooks must be available for the search.
 pub unsafe fn pick(cands: &[Candidate], flavor: c_int, out: &mut Path, found: &mut u32) -> c_int {
-    let mut pak = [0 as c_char; PATH_MAX];
-    let mut best = FROM_NONE;
-    let mut best_rank = -1;
-    *found = 0;
-    for c in cands {
-        if Sys_FileType(c.dir.as_ptr()) != FS_ENT_DIRECTORY || !find_pak0(c.dir.as_ptr(), &mut pak) {
-            continue;
-        }
-        let kind = pak_quake(pak.as_ptr());
-        *found |= match kind {
-            PAK_ORIGINAL => FOUND_ORIGINAL,
-            PAK_RERELEASE => FOUND_RERELEASE,
-            _ => 0,
-        };
-        let r = rank(kind, flavor);
-        if r > best_rank {
-            *out = pak;
-            best = c.from;
-            best_rank = r;
-        }
-    }
-    best
+    records::choose(cands, flavor, out, found)
 }
 
 /// candidates then pick: the whole search for an unset quake_path.
+///
+/// # Safety
+/// `basedir` must be null or a readable C string disjoint from both outputs;
+/// the filesystem hooks must be available.
 pub unsafe fn locate(
     basedir: *const c_char,
     roots: &Roots,
@@ -1154,8 +1302,10 @@ pub unsafe fn locate(
     found: &mut u32,
 ) -> c_int {
     let mut cands = [NO_CANDIDATE; MAX_CANDIDATES];
-    let n = candidates(basedir, roots, search, &mut cands);
-    pick(&cands[..n], flavor, out, found)
+    // SAFETY: basedir is caller-provided; the candidate array is private here.
+    let n = unsafe { candidates(basedir, roots, search, &mut cands) };
+    // SAFETY: only the initialized prefix is searched with live engine hooks.
+    unsafe { pick(&cands[..n], flavor, out, found) }
 }
 
 /// What a FROM_* is called in a message.

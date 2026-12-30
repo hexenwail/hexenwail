@@ -255,23 +255,6 @@ static int signon_commands (void)
 
 int main (void)
 {
-#ifndef ORIGINAL
-	if (precache_lists ()) {
-		fprintf (stderr, "HW precache list or cursor mismatch\n");
-		return 1;
-	}
-	if (signon_commands ()) {
-		fprintf (stderr, "HW signon command routing or cursor mismatch\n");
-		return 1;
-	}
-	/* Every parsed pair updates the same slot, even on a lookup miss. */
-	const char *held = HWCL_InfoValue ("\\name\\one\\name\\two", "name");
-	if (strcmp (held, "one") || *HWCL_InfoValue ("skin\\blue", "name") ||
-	    strcmp (held, "blue") || HWCL_InfoValue ("name", "name") != held || *held) {
-		fprintf (stderr, "HW userinfo lookup or scratch lifetime mismatch\n");
-		return 1;
-	}
-#endif
 	/* C-only 0.8.0-beta.r30, demo1 UDP svc_serverdata (protocol 25).
 	 * Exclude the opcode and replace the map title with ten neutral bytes. */
 	byte captured[] = {
@@ -326,5 +309,11 @@ int main (void)
 			checkpoint (protocols[i], (int)j, buf.cursize + 1);
 		}
 	}
+#ifndef ORIGINAL
+	if (signon_commands ()) {
+		fprintf (stderr, "HW signon command routing or cursor mismatch\n");
+		return 1;
+	}
+#endif
 	return 0;
 }

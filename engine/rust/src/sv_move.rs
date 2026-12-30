@@ -65,15 +65,17 @@
 // vector can differ from an old binary's by an ulp.  The retail-map run in
 // the PR found no observable difference.
 
-use core::ffi::{c_char, c_int};
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use core::ffi::{c_char, c_int, CStr};
 
 use crate::mathlib::anglemod;
 use crate::c_cast::cvt_c;
 use crate::movement::STEP_SIZE;
-use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
+use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, World_SvEdicts};
 use crate::world_link::{link_edict, VmResult};
 use crate::world_move::{world_hull, SV_Move, SV_PointContents};
-use crate::world_trace::{Trace, CONTENTS_EMPTY, CONTENTS_SOLID, SV_HullPointContents};
+use crate::world_trace::{solid_corners, Trace, CONTENTS_EMPTY};
 
 #[cfg(not(feature = "world_trace_hw"))]
 #[path = "sv_pursuit.rs"]
@@ -122,235 +124,388 @@ extern "C" {
 /// `vec3_origin`: always zero, and only ever read through these calls.
 static ZERO: [f32; 3] = [0.0; 3];
 
-/// `SV_Move (start, vec3_origin, vec3_origin, stop, true, ent)`, with
-/// CheckBottom's `.hull` save and restore around it.
-unsafe fn point_trace_down(ent: *mut u8, start: &mut [f32; 3], stop: &mut [f32; 3]) -> Trace {
-    let hull = v(ent, facts().v_hull);
-    let save_hull = *hull; // temp hack so HullForEntity doesn't calculate the wrong offset
-    *hull = 0.0;
-    let trace = SV_Move(
-        start.as_mut_ptr(),
-        ZERO.as_ptr().cast_mut(),
-        ZERO.as_ptr().cast_mut(),
-        stop.as_mut_ptr(),
-        1,
-        ent,
-    );
-    *hull = save_hull;
-    trace
+type Point = [f32; 3];
+
+// Keep field pointers, global writes and the C calls here. An Actor is a
+// server slot, NOT a borrow of its contents: a touch may free or reuse it.
+mod server {
+    use super::*;
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Actor(*mut u8);
+
+    impl Actor {
+        /// # Safety
+        /// Run on the server thread with the VM, world and edict arena
+        /// installed. The slot and any referenced slots used for movement
+        /// must stay allocated through successful callbacks. On callback
+        /// failure propagate the error without accessing server state.
+        pub(super) unsafe fn new(ent: *mut u8) -> Self {
+            Self(ent)
+        }
+
+        pub(super) fn layout(&self) -> &WorldTargetFacts {
+            // SAFETY: Actor construction requires the linked target layout.
+            unsafe { facts() }
+        }
+
+        pub(super) fn flags(self) -> c_int {
+            // SAFETY: Read the current value, including any changes by touches.
+            unsafe { flags(self.0) }
+        }
+
+        pub(super) fn set_flags(self, value: c_int) {
+            let field = self.layout().v_flags;
+            // SAFETY: A scalar field of the installed slot.
+            unsafe { *v(self.0, field) = value as f32 };
+        }
+
+        pub(super) fn origin(self) -> Point {
+            // SAFETY: Copy the live vec3; no field borrow escapes.
+            unsafe { *v(self.0, self.layout().v_origin).cast::<Point>() }
+        }
+
+        pub(super) fn set_origin(self, point: Point) {
+            // SAFETY: The server owns this slot's three origin components.
+            unsafe { *v(self.0, self.layout().v_origin).cast::<Point>() = point };
+        }
+
+        pub(super) fn bounds(self) -> (Point, Point) {
+            let f = self.layout();
+            // SAFETY: Both absolute bounds are vec3s in this slot.
+            unsafe { (*v(self.0, f.v_absmin).cast::<Point>(), *v(self.0, f.v_absmax).cast::<Point>()) }
+        }
+
+        pub(super) fn enemy(self) -> Option<Self> {
+            // SAFETY: v_enemy stores a VM byte offset in the current arena.
+            let enemy = unsafe { prog_to_edict(*v(self.0, self.layout().v_enemy).cast::<c_int>()) };
+            // SAFETY: Slot zero is the sentinel, not a target.
+            (enemy != unsafe { World_SvEdicts() }).then_some(Self(enemy))
+        }
+
+        pub(super) fn goal(self) -> Self {
+            // SAFETY: The VM supplies a goalentity byte offset, not a float.
+            Self(unsafe { prog_to_edict(*v(self.0, self.layout().v_goalentity).cast::<c_int>()) })
+        }
+
+        pub(super) fn land(self, trace: &Trace) {
+            let field = self.layout().v_groundentity;
+            // SAFETY: Store the traced slot's VM offset in an entity field.
+            unsafe { *v(self.0, field).cast::<c_int>() = edict_to_prog(trace.ent.cast()) };
+        }
+
+        pub(super) fn ideal_yaw(self) -> f32 {
+            // SAFETY: Scalar entvar in the current slot.
+            unsafe { *v(self.0, self.layout().v_ideal_yaw) }
+        }
+
+        pub(super) fn set_ideal_yaw(self, yaw: f32) {
+            // SAFETY: Scalar entvar in the current slot.
+            unsafe { *v(self.0, self.layout().v_ideal_yaw) = yaw };
+        }
+
+        pub(super) fn turn(self, yaw: f32) {
+            self.set_ideal_yaw(yaw);
+            // SAFETY: The VM has self installed; changeyaw turns self.
+            unsafe { PF_changeyaw() };
+        }
+
+        pub(super) fn facing(self) -> f32 {
+            // SAFETY: YAW indexes the slot's three angles.
+            unsafe { *v(self.0, self.layout().v_angles).add(YAW) }
+        }
+
+        pub(super) fn link(self) -> VmResult<()> {
+            // SAFETY: Only a slot address crosses this reentrant call.
+            unsafe { link_edict(self.0, 1) }
+        }
+
+        pub(super) fn supported(self) -> bool {
+            // SAFETY: The active slot and world satisfy CheckBottom's contract.
+            unsafe { SV_CheckBottom(self.0) != 0 }
+        }
+
+        pub(super) fn corners_over_solid(self, mins: &Point, maxs: &Point) -> bool {
+            // SAFETY: The world's point hull is stable during the BSP walk.
+            unsafe { solid_corners(world_hull(0), mins, maxs) }
+        }
+
+        pub(super) fn trace_down(self, mut start: Point, mut stop: Point) -> Trace {
+            // SAFETY: The slot is live. Temporarily request point-hull
+            // selection; SV_Move does not link or run touch callbacks.
+            let hull = unsafe { v(self.0, self.layout().v_hull) };
+            let saved = unsafe { hull.replace(0.0) };
+            // SAFETY: All vectors are live and SV_Move reads bounds only.
+            let trace = unsafe {
+                SV_Move(start.as_mut_ptr(), ZERO.as_ptr().cast_mut(), ZERO.as_ptr().cast_mut(),
+                        stop.as_mut_ptr(), 1, self.0)
+            };
+            // SAFETY: Restore the same slot before any diagnostic or link.
+            unsafe { *hull = saved };
+            trace
+        }
+
+        pub(super) fn sweep(self, mut start: Point, mut end: Point) -> Trace {
+            let f = self.layout();
+            // SAFETY: The slot supplies the two bounds. The endpoints are
+            // stack vectors, and the non-linking trace retains no pointers.
+            unsafe {
+                SV_Move(start.as_mut_ptr(), v(self.0, f.v_mins), v(self.0, f.v_maxs),
+                        end.as_mut_ptr(), 0, self.0)
+            }
+        }
+
+        pub(super) fn empty(self, mut point: Point) -> bool {
+            // SAFETY: The installed world and this local vec3 are readable.
+            unsafe { SV_PointContents(point.as_mut_ptr()) == CONTENTS_EMPTY }
+        }
+
+        pub(super) fn publish(self, trace: &Trace) {
+            let g = self.trace_globals();
+            // SAFETY: World_TraceGlobals supplied writable scalar and vec3
+            // destinations. The trace is local, disjoint from VM storage.
+            unsafe {
+                *g.allsolid = trace.allsolid as f32;
+                *g.startsolid = trace.startsolid as f32;
+                *g.fraction = trace.fraction;
+                *g.inwater = trace.inwater as f32;
+                *g.inopen = trace.inopen as f32;
+                *g.endpos.cast::<Point>() = trace.endpos;
+                *g.plane_normal.cast::<Point>() = trace.plane.normal;
+                *g.plane_dist = trace.plane.dist;
+            }
+            // SAFETY: A missing hit maps to the world's edict.
+            unsafe {
+                let hit = if trace.ent.is_null() { World_SvEdicts() } else { trace.ent.cast() };
+                *g.ent = edict_to_prog(hit);
+            }
+        }
+
+        fn trace_globals(self) -> TraceGlobals {
+            let mut g = core::mem::MaybeUninit::<TraceGlobals>::uninit();
+            // SAFETY: The installed VM writes every field before returning.
+            unsafe { World_TraceGlobals(g.as_mut_ptr()) };
+            unsafe { g.assume_init() }
+        }
+
+        #[cfg(not(feature = "world_trace_hw"))]
+        pub(super) fn reset_plane(self) {
+            let g = self.trace_globals();
+            // SAFETY: The current VM's normal occupies three floats.
+            unsafe { *g.plane_normal.cast::<Point>() = [0.0; 3] };
+        }
+
+        pub(super) fn result(self, value: f32) {
+            // SAFETY: Fetch the current VM globals after any callbacks.
+            unsafe { *pr_globals.add(OFS_RETURN) = value };
+        }
+
+        pub(super) fn no_midpoint(self, start: Point) {
+            // SAFETY: Conversion-free message with no trace, then a local vec3.
+            unsafe {
+                SV_DebugMoveStep_Log(self.0, core::ptr::null(), c"CheckBottom: midpoint trace had no ground within 2*STEPSIZE down".as_ptr());
+                SV_DebugMoveStep_DumpMovers(start.as_ptr());
+            }
+        }
+
+        pub(super) fn bad_corner(self, trace: &Trace, start: Point, mid: f32, x: c_int, y: c_int) {
+            let why = if trace.fraction == 1.0 { c"off edge" } else { c"drop > STEPSIZE" };
+            // SAFETY: Two ints, one string and two promoted doubles; stack
+            // trace and foot position are consumed before return.
+            unsafe {
+                SV_DebugMoveStep_Log(self.0, trace,
+                    c"CheckBottom: corner (x=%d,y=%d) %s (mid=%.1f corner_z=%.1f)".as_ptr(),
+                    x, y, why.as_ptr(), mid as f64, trace.endpos[2] as f64);
+                SV_DebugMoveStep_DumpMovers(start.as_ptr());
+            }
+        }
+
+        pub(super) fn blocked(self, trace: &Trace, swim: bool) {
+            let fmt = if swim { c"swim monster left water (frac=%.2f)" } else { c"flier blocked (frac=%.2f)" };
+            // SAFETY: Both formats consume one promoted double.
+            unsafe { SV_DebugMoveStep_Log(self.0, trace, fmt.as_ptr(), trace.fraction as f64) };
+        }
+
+        pub(super) fn solid(self, trace: &Trace, motion: Point, foot: Point, retry: bool) {
+            let [a, b, c] = motion.map(f64::from);
+            let [x, y, z] = foot.map(f64::from);
+            if retry {
+                let why = if trace.allsolid != 0 { c"allsolid" } else { c"startsolid" };
+                // SAFETY: One string and six promoted doubles.
+                unsafe {
+                    SV_DebugMoveStep_Log(self.0, trace,
+                        c"step-down still %s after retry (move=%.0f %.0f %.0f) foot=%.0f %.0f %.0f".as_ptr(),
+                        why.as_ptr(), a, b, c, x, y, z);
+                }
+            } else {
+                // SAFETY: Six promoted doubles.
+                unsafe {
+                    SV_DebugMoveStep_Log(self.0, trace,
+                        c"step-down trace allsolid (move=%.0f %.0f %.0f) foot=%.0f %.0f %.0f".as_ptr(),
+                        a, b, c, x, y, z);
+                }
+            }
+            // SAFETY: The foot vector is local and read synchronously.
+            unsafe { SV_DebugMoveStep_DumpMovers(foot.as_ptr()) };
+        }
+
+        pub(super) fn ledge(self, trace: &Trace, motion: Point) {
+            let [x, y, z] = motion.map(f64::from);
+            // SAFETY: The format consumes three promoted doubles.
+            unsafe {
+                SV_DebugMoveStep_Log(self.0, trace,
+                    c"walked off edge: no ground within 2*STEPSIZE down (move=%.0f %.0f %.0f)".as_ptr(), x, y, z);
+            }
+        }
+
+        pub(super) fn unsupported(self, trace: &Trace) {
+            // SAFETY: No conversions, and the trace remains live.
+            unsafe { SV_DebugMoveStep_Log(self.0, trace, c"CheckBottom failed at landing pos (groundent above)".as_ptr()) };
+        }
+
+        #[cfg(not(feature = "world_trace_hw"))]
+        pub(super) fn floor(self) -> c_int {
+            // SAFETY: Groundentity is a VM byte offset.
+            unsafe { *v(self.0, self.layout().v_groundentity).cast::<c_int>() }
+        }
+
+        #[cfg(not(feature = "world_trace_hw"))]
+        pub(super) fn set_floor(self, floor: c_int) {
+            // SAFETY: Restore the saved VM offset to the same slot.
+            unsafe { *v(self.0, self.layout().v_groundentity).cast::<c_int>() = floor };
+        }
+
+        #[cfg(not(feature = "world_trace_hw"))]
+        pub(super) fn foot_offset(self) -> f32 {
+            // SAFETY: mins is a three-component entvar.
+            unsafe { *v(self.0, self.layout().v_mins).add(2) }
+        }
+    }
+
+    pub(super) fn debug_bottom(actor: Actor, mins: &Point, maxs: &Point, ok: c_int, why: &CStr) -> c_int {
+        // SAFETY: Diagnostics consume these vectors and string synchronously.
+        unsafe { SV_DebugMoveStep_Call(actor.0, mins.as_ptr(), maxs.as_ptr(), ok, why.as_ptr()) }
+    }
+
+    pub(super) fn random() -> c_int {
+        // SAFETY: As in C, the server thread owns the rand sequence.
+        unsafe { rand() }
+    }
+
+    pub(super) fn wrap(angle: f32) -> f32 {
+        // SAFETY: Scalar-only engine math.
+        unsafe { anglemod(angle) }
+    }
+
+    pub(super) fn trig(angle: f64) -> (f64, f64) {
+        // SAFETY: Scalar libm calls with the engine's double ABI.
+        unsafe { (cos(angle), sin(angle)) }
+    }
 }
 
-/// Share the axial BSP path under all four feet. At a split or slope,
-/// resume the original point tests at that node, in the original order.
-unsafe fn corners_over_solid(mins: &[f32; 3], maxs: &[f32; 3]) -> bool {
-    let hull = world_hull(0);
-    let z = mins[2] - 1.0;
-    let mut num = 0;
-    while num >= 0 {
-        if num < (*hull).firstclipnode || num > (*hull).lastclipnode {
-            break; // let SV_HullPointContents report the bad node
-        }
-        let node = &*(*hull).clipnodes.offset(num as isize);
-        let plane = &*(*hull).planes.offset(node.planenum as isize);
-        let axis = plane.r#type as usize;
-        let back = match axis {
-            0 | 1 => {
-                let side = mins[axis] - plane.dist < 0.0;
-                if side != (maxs[axis] - plane.dist < 0.0) {
-                    break;
-                }
-                side
-            }
-            2 => z - plane.dist < 0.0,
-            _ => break,
-        };
-        num = node.children[back as usize];
-    }
-    if num < 0 {
-        return num == CONTENTS_SOLID;
-    }
-    for x in [mins[0], maxs[0]] {
-        for y in [mins[1], maxs[1]] {
-            if SV_HullPointContents(hull, num, [x, y, z].as_mut_ptr()) != CONTENTS_SOLID {
-                return false;
-            }
-        }
-    }
-    true
-}
+use server::Actor;
 
 /// `qboolean SV_CheckBottom (edict_t *ent)`.
+///
+/// # Safety
+/// The server thread must supply a live, writable edict with its own
+/// initialized bounds and an installed world, area tree and VM.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CheckBottom(ent: *mut u8) -> c_int {
-    let f = facts();
+    // SAFETY: The engine supplies the current slot and loaded world.
+    let actor = unsafe { Actor::new(ent) };
+    let f = actor.layout();
     let mut mins = [0.0f32; 3];
     let mut maxs = [0.0f32; 3];
-    let mut start = [0.0f32; 3];
-    let mut stop = [0.0f32; 3];
 
     // The corner box is the entity's own bbox.  Hexen II's original carries
     // a commented-out block that would replace it with a world clip hull's
     // fixed box; it was live here for six months and is wrong (#278).  The
     // account is the comment on that block in sv_move_h2.c, and
     // engine/tests/sv_checkbottom_test.c fails if it comes back, here or there.
-    let origin = v(ent, f.v_origin);
-    for i in 0..3 {
-        mins[i] = *origin.add(i) + *v(ent, f.v_mins).add(i);
-    }
-    for i in 0..3 {
-        maxs[i] = *origin.add(i) + *v(ent, f.v_maxs).add(i);
-    }
-
-    // if all of the points under the corners are solid world, don't bother
-    // with the tougher checks; the corners must be within 16 of the midpoint
-    if corners_over_solid(&mins, &maxs) {
-        // we got out easy
-        return SV_DebugMoveStep_Call(ent, mins.as_ptr(), maxs.as_ptr(), 1, c"all corners over solid".as_ptr());
-    }
-
-    // realcheck: check it for real...
-    start[2] = mins[2];
-
-    // the midpoint must be within 16 of the bottom; `(a + b) * 0.5` in
-    // double, assigned to stop first and start from it
-    stop[0] = ((mins[0] + maxs[0]) as f64 * 0.5) as f32;
-    start[0] = stop[0];
-    stop[1] = ((mins[1] + maxs[1]) as f64 * 0.5) as f32;
-    start[1] = stop[1];
-    stop[2] = start[2] - 2.0 * STEP_SIZE;
-
-    let trace = point_trace_down(ent, &mut start, &mut stop);
-
-    if trace.fraction == 1.0 {
-        SV_DebugMoveStep_Log(ent, core::ptr::null(), c"CheckBottom: midpoint trace had no ground within 2*STEPSIZE down".as_ptr());
-        SV_DebugMoveStep_DumpMovers(start.as_ptr());
-        return SV_DebugMoveStep_Call(ent, mins.as_ptr(), maxs.as_ptr(), 0, c"midpoint has no ground".as_ptr());
-    }
-
-    // trace did not reach full 36 below, so set mid and bottom
-    let mid = trace.endpos[2];
-    let mut bottom = trace.endpos[2];
-
-    // the corners must be within 16 of the midpoint
-    for x in 0..2 {
-        for y in 0..2 {
-            // `start[0] = stop[0] = x ? maxs[0] : mins[0];`
-            stop[0] = if x != 0 { maxs[0] } else { mins[0] };
-            start[0] = stop[0];
-            stop[1] = if y != 0 { maxs[1] } else { mins[1] };
-            start[1] = stop[1];
-
-            // same check as above, just from the 4 corners down 36
-            let trace = point_trace_down(ent, &mut start, &mut stop);
-
-            if trace.fraction != 1.0 && trace.endpos[2] > bottom {
-                bottom = trace.endpos[2];
-            }
-
-            if trace.fraction == 1.0 || mid - trace.endpos[2] > STEP_SIZE {
-                let off = trace.fraction == 1.0;
-                SV_DebugMoveStep_Log(
-                    ent,
-                    &trace,
-                    c"CheckBottom: corner (x=%d,y=%d) %s (mid=%.1f corner_z=%.1f)".as_ptr(),
-                    x as c_int,
-                    y as c_int,
-                    if off { c"off edge".as_ptr() } else { c"drop > STEPSIZE".as_ptr() },
-                    mid as f64,
-                    trace.endpos[2] as f64,
-                );
-                SV_DebugMoveStep_DumpMovers(start.as_ptr());
-                return SV_DebugMoveStep_Call(
-                    ent,
-                    mins.as_ptr(),
-                    maxs.as_ptr(),
-                    0,
-                    if off { c"a corner is off an edge".as_ptr() } else { c"a corner drops > STEPSIZE".as_ptr() },
-                );
-            }
+    // SAFETY: These three fields are vec3s in the current edict. Copy
+    // before any trace, without retaining references into server storage.
+    unsafe {
+        let origin = v(ent, f.v_origin);
+        for i in 0..3 {
+            mins[i] = *origin.add(i) + *v(ent, f.v_mins).add(i);
+        }
+        for i in 0..3 {
+            maxs[i] = *origin.add(i) + *v(ent, f.v_maxs).add(i);
         }
     }
-    let _ = bottom; // computed, as the C does, and never read
 
-    SV_DebugMoveStep_Call(ent, mins.as_ptr(), maxs.as_ptr(), 1, c"traced, corners within STEPSIZE".as_ptr())
+    use server::debug_bottom as SV_DebugMoveStep_Call;
+    if actor.corners_over_solid(&mins, &maxs) {
+        return SV_DebugMoveStep_Call(actor, &mins, &maxs, 1, c"all corners over solid");
+    }
+    match steps::bottom(actor, mins, maxs) {
+        steps::Support::NoMidpoint => {
+            return SV_DebugMoveStep_Call(actor, &mins, &maxs, 0, c"midpoint has no ground");
+        }
+        steps::Support::Corner(off) => {
+            let why = if off { c"a corner is off an edge" } else { c"a corner drops > STEPSIZE" };
+            return SV_DebugMoveStep_Call(actor, &mins, &maxs, 0, why);
+        }
+        steps::Support::Ground => {}
+    }
+    SV_DebugMoveStep_Call(actor, &mins, &maxs, 1, c"traced, corners within STEPSIZE")
 }
 
-/// `static void set_move_trace (trace_t *trace)`.
-unsafe fn set_move_trace(trace: &Trace) {
-    let mut g = core::mem::MaybeUninit::<TraceGlobals>::uninit();
-    World_TraceGlobals(g.as_mut_ptr());
-    let g = g.assume_init();
-    *g.allsolid = trace.allsolid as f32;
-    *g.startsolid = trace.startsolid as f32;
-    *g.fraction = trace.fraction;
-    *g.inwater = trace.inwater as f32;
-    *g.inopen = trace.inopen as f32;
-    for i in 0..3 {
-        *g.endpos.add(i) = trace.endpos[i];
-    }
-    for i in 0..3 {
-        *g.plane_normal.add(i) = trace.plane.normal[i];
-    }
-    *g.plane_dist = trace.plane.dist;
-    if !trace.ent.is_null() {
-        *g.ent = edict_to_prog(trace.ent.cast::<u8>());
-    } else {
-        *g.ent = edict_to_prog(World_SvEdicts());
-    }
-}
+mod steps {
+    #![forbid(unsafe_code)]
 
-#[inline(always)]
-unsafe fn move_ent(ent: *mut u8, start: *mut f32, end: *mut f32) -> Trace {
-    let f = facts();
-    SV_Move(start, v(ent, f.v_mins), v(ent, f.v_maxs), end, 0, ent)
-}
+    use super::{Actor, Point, VmResult, DI_NODIR, M_PI, STEP_SIZE, c_int, cvt_c};
+    use super::server::{random, trig, wrap};
 
-crate::vm_export!(SV_movestep, Move_TryStep, move_step(ent: *mut u8, move_: *mut f32, relink: c_int, noenemy: c_int, set_trace: c_int) -> c_int);
-
-pub(crate) unsafe fn move_step(ent: *mut u8, move_: *mut f32, relink: c_int, noenemy: c_int, set_trace: c_int) -> VmResult<c_int> {
-    let f = facts();
-    let origin = v(ent, f.v_origin);
-    let mut oldorg = [0.0f32; 3];
-    let mut neworg = [0.0f32; 3];
-    let mut trace: Trace;
-    let mut enemy: *mut u8 = core::ptr::null_mut();
-
-    // try the move
-    for i in 0..3 {
-        oldorg[i] = *origin.add(i);
-    }
-    for i in 0..3 {
-        neworg[i] = *origin.add(i) + *move_.add(i);
+    pub(super) enum Support {
+        Ground,
+        NoMidpoint,
+        Corner(bool),
     }
 
-    // flying monsters don't step up
-    #[cfg(not(feature = "world_trace_hw"))]
-    let flier = (flags(ent) & (f.fl_swim | f.fl_fly)) != 0
-        && (flags(ent) & f.fl_huntface) == 0
-        && (flags(ent) & f.fl_noz) == 0;
-    #[cfg(feature = "world_trace_hw")]
-    let flier = (flags(ent) & (f.fl_swim | f.fl_fly)) != 0;
-
-    if flier {
-        // try one move with vertical motion, then one without
-        // only read after the loop, which always assigns it at least once
-        trace = core::mem::zeroed();
-        for i in 0..2 {
-            for k in 0..3 {
-                neworg[k] = *origin.add(k) + *move_.add(k);
+    pub(super) fn bottom(actor: Actor, mins: Point, maxs: Point) -> Support {
+        let down = |start: Point| {
+            let mut stop = start;
+            stop[2] -= 2.0 * STEP_SIZE;
+            actor.trace_down(start, stop)
+        };
+        let center = |i: usize| ((mins[i] + maxs[i]) as f64 * 0.5) as f32;
+        let start = [center(0), center(1), mins[2]];
+        let trace = down(start);
+        if trace.fraction == 1.0 {
+            actor.no_midpoint(start);
+            return Support::NoMidpoint;
+        }
+        let mid = trace.endpos[2];
+        for x in 0..2 {
+            for y in 0..2 {
+                let start = [
+                    if x != 0 { maxs[0] } else { mins[0] },
+                    if y != 0 { maxs[1] } else { mins[1] },
+                    mins[2],
+                ];
+                let trace = down(start);
+                if trace.fraction == 1.0 || mid - trace.endpos[2] > STEP_SIZE {
+                    actor.bad_corner(&trace, start, mid, x, y);
+                    return Support::Corner(trace.fraction == 1.0);
+                }
             }
-            if noenemy == 0 {
-                enemy = prog_to_edict(*v(ent, f.v_enemy).cast::<c_int>());
-                if i == 0 && enemy != World_SvEdicts() {
-                    let dz = *origin.add(2) - *v(prog_to_edict(*v(ent, f.v_enemy).cast::<c_int>()), f.v_origin).add(2);
-                    // Go for face; "utterly broken", as the C says: the
-                    // flier test above already excluded FL_HUNTFACE
-                    #[cfg(not(feature = "world_trace_hw"))]
-                    let dz = if (flags(ent) & f.fl_huntface) != 0 {
-                        dz + *v(prog_to_edict(*v(ent, f.v_enemy).cast::<c_int>()), f.v_view_ofs).add(2)
-                    } else {
-                        dz
-                    };
+        }
+        Support::Ground
+    }
+
+    fn flight(actor: Actor, motion: Point, relink: bool, noenemy: bool, publish: bool) -> VmResult<c_int> {
+        let f = actor.layout();
+        let mut first = true;
+        loop {
+            let origin = actor.origin();
+            let mut neworg = core::array::from_fn(|i| origin[i] + motion[i]);
+            let enemy = if noenemy { None } else { actor.enemy() };
+            if first {
+                if let Some(enemy) = enemy {
+                    // H2's flier test has already excluded FL_HUNTFACE.
+                    let dz = origin[2] - enemy.origin()[2];
                     if dz > 40.0 {
                         neworg[2] -= 8.0;
                     } else if dz < 30.0 {
@@ -360,378 +515,255 @@ pub(crate) unsafe fn move_step(ent: *mut u8, move_: *mut f32, relink: c_int, noe
             }
 
             #[cfg(not(feature = "world_trace_hw"))]
-            {
-                if (flags(ent) & f.fl_swim) != 0 && SV_PointContents(neworg.as_mut_ptr()) == CONTENTS_EMPTY {
-                    // Would end up out of water, don't do z move
-                    neworg[2] = *origin.add(2);
-                    trace = move_ent(ent, origin, neworg.as_mut_ptr());
-                    if set_trace != 0 {
-                        set_move_trace(&trace);
-                    }
-                    if trace.fraction < 1.0 || SV_PointContents(trace.endpos.as_mut_ptr()) == CONTENTS_EMPTY {
-                        SV_DebugMoveStep_Log(ent, &trace, c"swim monster left water (frac=%.2f)".as_ptr(), trace.fraction as f64);
-                        return Ok(0); // swim monster left water
-                    }
-                } else {
-                    trace = move_ent(ent, origin, neworg.as_mut_ptr());
-                    if set_trace != 0 {
-                        set_move_trace(&trace);
-                    }
-                }
+            let flatten = actor.flags() & f.fl_swim != 0 && actor.empty(neworg);
+            #[cfg(not(feature = "world_trace_hw"))]
+            if flatten {
+                neworg[2] = origin[2];
             }
-            #[cfg(feature = "world_trace_hw")]
-            {
-                trace = move_ent(ent, origin, neworg.as_mut_ptr());
-                if set_trace != 0 {
-                    set_move_trace(&trace);
-                }
+            let trace = actor.sweep(origin, neworg);
+            if publish {
+                actor.publish(&trace);
+            }
+            #[cfg(not(feature = "world_trace_hw"))]
+            if flatten && (trace.fraction < 1.0 || actor.empty(trace.endpos)) {
+                actor.blocked(&trace, true);
+                return Ok(0);
             }
 
-            // A wholly solid sweep can still have the initial fraction 1
-            // and requested endpos. Allow escaping a starting overlap, but
-            // never step farther through solid (#1323).
+            // A wholly solid sweep can still have its initial fraction 1.
+            // Allow escaping a starting overlap, never moving through it.
             if trace.fraction == 1.0 && trace.allsolid == 0 {
                 #[cfg(feature = "world_trace_hw")]
-                if (flags(ent) & f.fl_swim) != 0 && SV_PointContents(trace.endpos.as_mut_ptr()) == CONTENTS_EMPTY {
-                    SV_DebugMoveStep_Log(ent, &trace, c"swim monster left water (frac=%.2f)".as_ptr(), trace.fraction as f64);
-                    return Ok(0); // swim monster left water
+                if actor.flags() & f.fl_swim != 0 && actor.empty(trace.endpos) {
+                    actor.blocked(&trace, true);
+                    return Ok(0);
                 }
-                for k in 0..3 {
-                    *origin.add(k) = trace.endpos[k];
-                }
-                if relink != 0 {
-                    link_edict(ent, 1)?;
+                actor.set_origin(trace.endpos);
+                if relink {
+                    actor.link()?;
                 }
                 return Ok(1);
             }
-
-            if noenemy != 0 || enemy == World_SvEdicts() {
-                break;
+            if !first || enemy.is_none() {
+                actor.blocked(&trace, false);
+                return Ok(0);
             }
+            first = false;
+        }
+    }
+
+    pub(super) fn try_step(actor: Actor, motion: Point, relink: bool, noenemy: bool, publish: bool) -> VmResult<c_int> {
+        let f = actor.layout();
+        let flags = actor.flags();
+        let flier = flags & (f.fl_swim | f.fl_fly) != 0;
+        #[cfg(not(feature = "world_trace_hw"))]
+        let flier = flier && flags & (f.fl_huntface | f.fl_noz) == 0;
+        if flier {
+            return flight(actor, motion, relink, noenemy, publish);
         }
 
-        SV_DebugMoveStep_Log(ent, &trace, c"flier blocked (frac=%.2f)".as_ptr(), trace.fraction as f64);
-        return Ok(0);
-    }
-
-    // push down from a step height above the wished position
-    neworg[2] += STEP_SIZE;
-    let mut end = neworg;
-    end[2] -= 2.0 * STEP_SIZE;
-
-    trace = move_ent(ent, neworg.as_mut_ptr(), end.as_mut_ptr());
-
-    if set_trace != 0 {
-        set_move_trace(&trace);
-    }
-
-    if trace.allsolid != 0 {
-        SV_DebugMoveStep_Log(
-            ent,
-            &trace,
-            c"step-down trace allsolid (move=%.0f %.0f %.0f) foot=%.0f %.0f %.0f".as_ptr(),
-            *move_.add(0) as f64,
-            *move_.add(1) as f64,
-            *move_.add(2) as f64,
-            neworg[0] as f64,
-            neworg[1] as f64,
-            neworg[2] as f64,
-        );
-        SV_DebugMoveStep_DumpMovers(neworg.as_ptr());
-        return Ok(0);
-    }
-
-    if trace.startsolid != 0 {
-        neworg[2] -= STEP_SIZE;
-        trace = move_ent(ent, neworg.as_mut_ptr(), end.as_mut_ptr());
-        if set_trace != 0 {
-            set_move_trace(&trace);
-        }
-        if trace.allsolid != 0 || trace.startsolid != 0 {
-            SV_DebugMoveStep_Log(
-                ent,
-                &trace,
-                c"step-down still %s after retry (move=%.0f %.0f %.0f) foot=%.0f %.0f %.0f"
-                    .as_ptr(),
-                if trace.allsolid != 0 { c"allsolid".as_ptr() } else { c"startsolid".as_ptr() },
-                *move_.add(0) as f64,
-                *move_.add(1) as f64,
-                *move_.add(2) as f64,
-                neworg[0] as f64,
-                neworg[1] as f64,
-                neworg[2] as f64,
-            );
-            SV_DebugMoveStep_DumpMovers(neworg.as_ptr());
+        // Push down from one step above the desired position.
+        let oldorg = actor.origin();
+        let desired: Point = core::array::from_fn(|i| oldorg[i] + motion[i]);
+        let mut start = desired;
+        start[2] += STEP_SIZE;
+        let mut end = start;
+        end[2] -= 2.0 * STEP_SIZE;
+        let sweep = |start| {
+            let trace = actor.sweep(start, end);
+            if publish {
+                actor.publish(&trace);
+            }
+            trace
+        };
+        let mut trace = sweep(start);
+        if trace.allsolid != 0 {
+            actor.solid(&trace, motion, start, false);
             return Ok(0);
         }
-    }
-    if trace.fraction == 1.0 {
-        // if monster had the ground pulled out, go ahead and fall
-        if (flags(ent) & f.fl_partialground) != 0 {
-            for k in 0..3 {
-                *origin.add(k) = *origin.add(k) + *move_.add(k);
-            }
-            if relink != 0 {
-                link_edict(ent, 1)?;
-            }
-            *v(ent, f.v_flags) = (flags(ent) & !f.fl_onground) as f32;
-            return Ok(1);
-        }
-
-        SV_DebugMoveStep_Log(
-            ent,
-            &trace,
-            c"walked off edge: no ground within 2*STEPSIZE down (move=%.0f %.0f %.0f)".as_ptr(),
-            *move_.add(0) as f64,
-            *move_.add(1) as f64,
-            *move_.add(2) as f64,
-        );
-        return Ok(0); // walked off an edge
-    }
-
-    // check point traces down for dangling corners
-    for k in 0..3 {
-        *origin.add(k) = trace.endpos[k];
-    }
-
-    if SV_CheckBottom(ent) == 0 {
-        if (flags(ent) & f.fl_partialground) != 0 {
-            // entity had floor mostly pulled out from underneath it and is
-            // trying to correct
-            if relink != 0 {
-                link_edict(ent, 1)?;
-            }
-            return Ok(1);
-        }
-
-        SV_DebugMoveStep_Log(ent, &trace, c"CheckBottom failed at landing pos (groundent above)".as_ptr());
-        for k in 0..3 {
-            *origin.add(k) = oldorg[k];
-        }
-        return Ok(0);
-    }
-
-    if (flags(ent) & f.fl_partialground) != 0 {
-        *v(ent, f.v_flags) = (flags(ent) & !f.fl_partialground) as f32;
-    }
-    *v(ent, f.v_groundentity).cast::<c_int>() = edict_to_prog(trace.ent.cast::<u8>());
-
-    // the move is ok
-    if relink != 0 {
-        link_edict(ent, 1)?;
-    }
-    Ok(1)
-}
-
-/// `static qboolean SV_StepDirection (edict_t *ent, float yaw, float dist)`.
-unsafe fn sv_step_direction(ent: *mut u8, yaw: f32, dist: f32) -> VmResult<c_int> {
-    let f = facts();
-    let origin = v(ent, f.v_origin);
-
-    *v(ent, f.v_ideal_yaw) = yaw;
-    PF_changeyaw();
-
-    // `yaw = yaw * M_PI * 2 / 360;` in double, back to float
-    let yaw = ((yaw as f64 * M_PI * 2.0) / 360.0) as f32;
-    let mut move_ = [0.0f32; 3];
-    move_[0] = (cos(yaw as f64) * dist as f64) as f32;
-    move_[1] = (sin(yaw as f64) * dist as f64) as f32;
-    move_[2] = 0.0;
-
-    let mut oldorigin = [0.0f32; 3];
-    for k in 0..3 {
-        oldorigin[k] = *origin.add(k);
-    }
-    #[cfg(not(feature = "world_trace_hw"))]
-    let set_trace_plane: c_int = if (flags(ent) & f.fl_set_trace) != 0 { 1 } else { 0 };
-    #[cfg(feature = "world_trace_hw")]
-    let set_trace_plane: c_int = 0;
-
-    if move_step(ent, move_.as_mut_ptr(), 0, 0, set_trace_plane)? != 0 {
-        let delta = *v(ent, f.v_angles).add(YAW) - *v(ent, f.v_ideal_yaw);
-        if delta > 45.0 && delta < 315.0 {
-            // not turned far enough, so don't take the step
-            for k in 0..3 {
-                *origin.add(k) = oldorigin[k];
+        if trace.startsolid != 0 {
+            start[2] -= STEP_SIZE;
+            trace = sweep(start);
+            if trace.allsolid != 0 || trace.startsolid != 0 {
+                actor.solid(&trace, motion, start, true);
+                return Ok(0);
             }
         }
-        link_edict(ent, 1)?;
-        return Ok(1);
+        if trace.fraction == 1.0 {
+            if actor.flags() & f.fl_partialground != 0 {
+                // The ground was pulled out. Fall, then clear onground
+                // on the current occupant, not on a pre-touch snapshot.
+                actor.set_origin(desired);
+                if relink {
+                    actor.link()?;
+                }
+                actor.set_flags(actor.flags() & !actor.layout().fl_onground);
+                return Ok(1);
+            }
+            actor.ledge(&trace, motion);
+            return Ok(0);
+        }
+
+        actor.set_origin(trace.endpos);
+        if !actor.supported() {
+            if actor.flags() & f.fl_partialground != 0 {
+                if relink {
+                    actor.link()?;
+                }
+                return Ok(1);
+            }
+            actor.unsupported(&trace);
+            actor.set_origin(oldorg);
+            return Ok(0);
+        }
+        let flags = actor.flags();
+        if flags & f.fl_partialground != 0 {
+            actor.set_flags(flags & !f.fl_partialground);
+        }
+        actor.land(&trace);
+        if relink {
+            actor.link()?;
+        }
+        Ok(1)
     }
-    link_edict(ent, 1)?;
-    Ok(0)
-}
 
-/// `static void SV_FixCheckBottom (edict_t *ent)`.
-unsafe fn sv_fix_check_bottom(ent: *mut u8) {
-    let f = facts();
-    *v(ent, f.v_flags) = (flags(ent) | f.fl_partialground) as f32;
-}
+    fn step_direction(actor: Actor, yaw: f32, dist: f32) -> VmResult<bool> {
+        actor.turn(yaw);
+        // The C rounds the angle to float before passing it to libm.
+        let yaw = ((yaw as f64 * M_PI * 2.0) / 360.0) as f32;
+        let (cos, sin) = trig(yaw as f64);
+        let motion = [(cos * dist as f64) as f32, (sin * dist as f64) as f32, 0.0];
+        let old = actor.origin();
+        #[cfg(not(feature = "world_trace_hw"))]
+        let publish = actor.flags() & actor.layout().fl_set_trace != 0;
+        #[cfg(feature = "world_trace_hw")]
+        let publish = false;
+        let moved = try_step(actor, motion, false, false, publish)? != 0;
+        if moved {
+            let delta = actor.facing() - actor.ideal_yaw();
+            if delta > 45.0 && delta < 315.0 {
+                actor.set_origin(old); // not turned far enough
+            }
+        }
+        actor.link()?;
+        Ok(moved)
+    }
 
-/// `static void SV_NewChaseDir (edict_t *actor, edict_t *enemy, float dist)`.
-unsafe fn sv_new_chase_dir(actor: *mut u8, enemy: *mut u8, dist: f32) -> VmResult<()> {
-    let f = facts();
-    let mut d = [0.0f32; 3];
-
-    // `(int)(ideal_yaw / 45) * 45`: the product overflows for a yaw past
-    // about 2.1e9, where the C is undefined and the targets' imul wraps
-    let olddir = anglemod(cvt_c(*v(actor, f.v_ideal_yaw) / 45.0).wrapping_mul(45) as f32);
-    let turnaround = anglemod(olddir - 180.0);
-
-    let deltax = *v(enemy, f.v_origin).add(0) - *v(actor, f.v_origin).add(0);
-    let deltay = *v(enemy, f.v_origin).add(1) - *v(actor, f.v_origin).add(1);
-
-    d[1] = if deltax > 10.0 {
-        0.0
-    } else if deltax < -10.0 {
-        180.0
-    } else {
-        DI_NODIR
-    };
-
-    d[2] = if deltay < -10.0 {
-        270.0
-    } else if deltay > 10.0 {
-        90.0
-    } else {
-        DI_NODIR
-    };
-
-    // try direct route
-    if d[1] != DI_NODIR && d[2] != DI_NODIR {
-        let tdir: f32 = if d[1] == 0.0 {
-            if d[2] == 90.0 { 45.0 } else { 315.0 }
-        } else if d[2] == 90.0 {
-            135.0
-        } else {
-            215.0
-        };
-
-        if tdir != turnaround && sv_step_direction(actor, tdir, dist)? != 0 {
+    fn new_chase_dir(actor: Actor, enemy: Actor, dist: f32) -> VmResult<()> {
+        // Preserve C's wrapping imul for an out-of-range ideal yaw.
+        let olddir = wrap(cvt_c(actor.ideal_yaw() / 45.0).wrapping_mul(45) as f32);
+        let turnaround = wrap(olddir - 180.0);
+        let from = actor.origin();
+        let to = enemy.origin();
+        let deltax = to[0] - from[0];
+        let deltay = to[1] - from[1];
+        let mut x = if deltax > 10.0 { 0.0 } else if deltax < -10.0 { 180.0 } else { DI_NODIR };
+        let mut y = if deltay < -10.0 { 270.0 } else if deltay > 10.0 { 90.0 } else { DI_NODIR };
+        let step = |dir| step_direction(actor, dir, dist);
+        if x != DI_NODIR && y != DI_NODIR {
+            let direct = if x == 0.0 {
+                if y == 90.0 { 45.0 } else { 315.0 }
+            } else if y == 90.0 {
+                135.0
+            } else {
+                215.0
+            };
+            if direct != turnaround && step(direct)? {
+                return Ok(());
+            }
+        }
+        if ((random() & 3) & 1) != 0 || cvt_c(deltay).wrapping_abs() > cvt_c(deltax).wrapping_abs() {
+            core::mem::swap(&mut x, &mut y);
+        }
+        for dir in [x, y] {
+            if dir != DI_NODIR && dir != turnaround && step(dir)? {
+                return Ok(());
+            }
+        }
+        if olddir != DI_NODIR && step(olddir)? {
             return Ok(());
         }
-    }
-
-    // try other directions
-    if ((rand() & 3) & 1) != 0 || cvt_c(deltay).wrapping_abs() > cvt_c(deltax).wrapping_abs() {
-        let tdir = d[1];
-        d[1] = d[2];
-        d[2] = tdir;
-    }
-
-    if d[1] != DI_NODIR && d[1] != turnaround && sv_step_direction(actor, d[1], dist)? != 0 {
-        return Ok(());
-    }
-
-    if d[2] != DI_NODIR && d[2] != turnaround && sv_step_direction(actor, d[2], dist)? != 0 {
-        return Ok(());
-    }
-
-    // there is no direct path to the player, so pick another direction
-    if olddir != DI_NODIR && sv_step_direction(actor, olddir, dist)? != 0 {
-        return Ok(());
-    }
-
-    if (rand() & 1) != 0 {
-        // randomly determine direction of search
-        let mut tdir: f32 = 0.0;
-        while tdir <= 315.0 {
-            if tdir != turnaround && sv_step_direction(actor, tdir, dist)? != 0 {
+        let forward = random() & 1 != 0;
+        for i in 0..8 {
+            let dir = (if forward { i } else { 7 - i }) as f32 * 45.0;
+            if dir != turnaround && step(dir)? {
                 return Ok(());
             }
-            tdir += 45.0;
         }
-    } else {
-        let mut tdir: f32 = 315.0;
-        while tdir >= 0.0 {
-            if tdir != turnaround && sv_step_direction(actor, tdir, dist)? != 0 {
-                return Ok(());
+        if turnaround != DI_NODIR && step(turnaround)? {
+            return Ok(());
+        }
+        actor.set_ideal_yaw(olddir);
+        if !actor.supported() {
+            actor.set_flags(actor.flags() | actor.layout().fl_partialground);
+        }
+        Ok(())
+    }
+
+    pub(super) fn close_enough(actor: Actor, goal: Actor, dist: f32) -> bool {
+        let (mins, maxs) = actor.bounds();
+        let (lo, hi) = goal.bounds();
+        for i in 0..3 {
+            if lo[i] > maxs[i] + dist || hi[i] < mins[i] - dist {
+                return false;
             }
-            tdir -= 45.0;
         }
+        true
     }
 
-    if turnaround != DI_NODIR && sv_step_direction(actor, turnaround, dist)? != 0 {
-        return Ok(());
+    pub(super) fn to_goal(actor: Actor, dist: f32) -> VmResult<()> {
+        let f = actor.layout();
+        let goal = actor.goal();
+        #[cfg(not(feature = "world_trace_hw"))]
+        actor.reset_plane();
+        if actor.flags() & (f.fl_onground | f.fl_fly | f.fl_swim) == 0 {
+            actor.result(0.0);
+            return Ok(());
+        }
+        if actor.enemy().is_some() && close_enough(actor, goal, dist) {
+            #[cfg(not(feature = "world_trace_hw"))]
+            actor.result(0.0);
+            return Ok(());
+        }
+        // Keep the two engines' distinct short-circuit and rand order.
+        #[cfg(not(feature = "world_trace_hw"))]
+        {
+            let moved = step_direction(actor, actor.ideal_yaw(), dist)?;
+            if !moved || (random() & 3) == 1 {
+                new_chase_dir(actor, goal, dist)?;
+            }
+            actor.result(if moved { 1.0 } else { 0.0 });
+        }
+        #[cfg(feature = "world_trace_hw")]
+        if (random() & 3) == 1 || !step_direction(actor, actor.ideal_yaw(), dist)? {
+            new_chase_dir(actor, goal, dist)?;
+        }
+        Ok(())
     }
-
-    *v(actor, f.v_ideal_yaw) = olddir; // can't move
-
-    // if a bridge was pulled out from underneath a monster, it may not have
-    // a valid standing position at all
-    if SV_CheckBottom(actor) == 0 {
-        sv_fix_check_bottom(actor);
-    }
-    Ok(())
 }
 
-/// `static qboolean SV_CloseEnough (edict_t *ent, edict_t *goal, float dist)`.
-unsafe fn sv_close_enough(ent: *mut u8, goal: *mut u8, dist: f32) -> bool {
-    let f = facts();
-    for i in 0..3 {
-        if *v(goal, f.v_absmin).add(i) > *v(ent, f.v_absmax).add(i) + dist {
-            return false;
-        }
-        if *v(goal, f.v_absmax).add(i) < *v(ent, f.v_absmin).add(i) - dist {
-            return false;
-        }
-    }
-    true
+crate::vm_export!(SV_movestep, Move_TryStep, move_step(ent: *mut u8, move_: *mut f32, relink: c_int, noenemy: c_int, set_trace: c_int) -> c_int);
+
+/// # Safety
+/// `ent` must be an installed server slot with valid movement references
+/// and `move_` a readable displacement vec3. Keep the world, edict arena
+/// and VM installed through successful callbacks. Propagate link failures.
+pub(crate) unsafe fn move_step(ent: *mut u8, move_: *mut f32, relink: c_int, noenemy: c_int, set_trace: c_int) -> VmResult<c_int> {
+    // SAFETY: The caller supplies the current slot and three floats.
+    let (actor, motion) = unsafe { (Actor::new(ent), *move_.cast::<Point>()) };
+    steps::try_step(actor, motion, relink != 0, noenemy != 0, set_trace != 0)
 }
 
 crate::vm_export!(SV_MoveToGoal, Move_TryMoveToGoal, move_to_goal());
 
+/// # Safety
+/// Invoke as the movetogoal builtin on the server thread, with self,
+/// parameter zero and the referenced edict slots installed. The world and
+/// arena must remain live on successful returns from touch callbacks.
 unsafe fn move_to_goal() -> VmResult<()> {
-    let f = facts();
-    let ent = prog_to_edict(*World_GlobalSelf()); // Entity moving
-    let goal = prog_to_edict(*v(ent, f.v_goalentity).cast::<c_int>()); // its goalentity
-    let dist = *pr_globals.add(OFS_PARM0); // how far to move
-
-    #[cfg(not(feature = "world_trace_hw"))]
-    {
-        // Reset trace_plane_normal
-        let mut g = core::mem::MaybeUninit::<TraceGlobals>::uninit();
-        World_TraceGlobals(g.as_mut_ptr());
-        let g = g.assume_init();
-        for i in 0..3 {
-            *g.plane_normal.add(i) = 0.0;
-        }
-    }
-
-    // If not onground, flying, or swimming, return 0
-    if (flags(ent) & (f.fl_onground | f.fl_fly | f.fl_swim)) == 0 {
-        *pr_globals.add(OFS_RETURN) = 0.0;
-        return Ok(());
-    }
-
-    // if the next step hits the enemy, return immediately
-    if prog_to_edict(*v(ent, f.v_enemy).cast::<c_int>()) != World_SvEdicts() && sv_close_enough(ent, goal, dist) {
-        #[cfg(not(feature = "world_trace_hw"))]
-        {
-            *pr_globals.add(OFS_RETURN) = 0.0;
-        }
-        return Ok(());
-    }
-
-    // bump around...
-    #[cfg(not(feature = "world_trace_hw"))]
-    {
-        if sv_step_direction(ent, *v(ent, f.v_ideal_yaw), dist)? == 0 {
-            // Find a new direction to go in instead
-            sv_new_chase_dir(ent, goal, dist)?;
-            *pr_globals.add(OFS_RETURN) = 0.0;
-        } else {
-            if (rand() & 3) == 1 {
-                sv_new_chase_dir(ent, goal, dist)?;
-            }
-            *pr_globals.add(OFS_RETURN) = 1.0;
-        }
-    }
-    #[cfg(feature = "world_trace_hw")]
-    {
-        if (rand() & 3) == 1 || sv_step_direction(ent, *v(ent, f.v_ideal_yaw), dist)? == 0 {
-            sv_new_chase_dir(ent, goal, dist)?;
-        }
-    }
-    Ok(())
+    // SAFETY: The VM supplies self as an edict byte offset and a float
+    // argument. No borrow of either global survives a movement callback.
+    let actor = unsafe { Actor::new(prog_to_edict(*World_GlobalSelf())) };
+    let dist = unsafe { *pr_globals.add(OFS_PARM0) };
+    steps::to_goal(actor, dist)
 }

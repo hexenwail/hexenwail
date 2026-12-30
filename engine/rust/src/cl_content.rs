@@ -9,6 +9,8 @@
 // No engine call (including Cache_Check or a nested load) runs with a Rust
 // frame live. A Host_Error discards the continuation before it can commit.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, CStr};
 use core::slice;
 
@@ -72,6 +74,7 @@ fn word(data: &[u8], offset: usize) -> Option<i32> {
     Some(i32::from_le_bytes(data.get(offset..offset + 4)?.try_into().ok()?))
 }
 
+#[forbid(unsafe_code)]
 impl Load {
     // Ignore unknown tokens, including overlong ones. Spaces *inside* a
     // comma-delimited field end its token, not start a new field.
@@ -124,14 +127,18 @@ impl Load {
     }
 }
 
-// SAFETY: C supplies an initialized Load. The name and optional priority
-// are live C strings; data is borrowed only on Prepare, before any reader
-// can invalidate the temporary file buffer.
+/// # Safety
+/// Pass the exclusive, initialized continuation and a valid previous action.
+/// On Prepare, name is a C string and data spans len initialized bytes. On
+/// Prepare and candidate retries, a non-null priority is a live C string.
+/// These inputs are disjoint from the continuation and borrowed only here.
 #[no_mangle]
 pub unsafe extern "C" fn HW_ModelLoad(load: &mut Load, last: Action, ok: i32) -> Action {
     use Action::*;
     let priority = || {
-        if load.priority.is_null() { &[][..] } else { CStr::from_ptr(load.priority).to_bytes() }
+        if load.priority.is_null() { return &[][..]; }
+        // SAFETY: only Prepare and candidate retries evaluate this closure.
+        unsafe { CStr::from_ptr(load.priority) }.to_bytes()
     };
     match last {
         Precache if ok == 0 && load.placeholder == 0 => Warn,
@@ -144,11 +151,14 @@ pub unsafe extern "C" fn HW_ModelLoad(load: &mut Load, last: Action, ok: i32) ->
         Read if load.placeholder != 0 => Placeholder,
         Read if load.crash != 0 => Missing,
         Read => Absent,
-        Prepare => load.dispatch(
-            CStr::from_ptr(load.name).to_bytes(),
-            slice::from_raw_parts(load.data, load.len),
-            priority(),
-        ),
+        Prepare => {
+            // SAFETY: Prepare precedes any reader that could invalidate the
+            // temporary file. Neither input is borrowed across a C action.
+            let name = unsafe { CStr::from_ptr(load.name) };
+            // SAFETY: Read supplied this file pointer and its saved length.
+            let data = unsafe { slice::from_raw_parts(load.data, load.len) };
+            load.dispatch(name.to_bytes(), data, priority())
+        }
         Probe if ok != 0 && load.candidate_id >= load.path_id => Substitute,
         Substitute if ok != 0 => Inherit,
         // A bad candidate breaks the old inner loader-table loop only;
@@ -198,6 +208,7 @@ pub extern "C" fn HW_ModelReload(
 
 // The MD5 parser supplies animated bounds (equal corners if absent). Extend
 // them by the rest pose, then pad once, as for native alias models.
+#[forbid(unsafe_code)]
 fn mesh_bounds(vertices: impl Iterator<Item = [f32; 3]>, lo: &mut [f32; 3], hi: &mut [f32; 3]) -> bool {
     let anim_lo = *lo;
     let anim_hi = *hi;
@@ -229,14 +240,19 @@ fn mesh_bounds(vertices: impl Iterator<Item = [f32; 3]>, lo: &mut [f32; 3], hi: 
     true
 }
 
-// SAFETY: the mesh parser has produced count vertices of stride bytes,
-// xyz first. Read just those three floats, not any struct padding.
+/// # Safety
+/// For non-null vertices, each of the count records at stride-byte offsets
+/// must start with three readable floats, disjoint from the exclusive,
+/// initialized lo and hi corners. The records need not be aligned.
 #[no_mangle]
 pub unsafe extern "C" fn HW_MD5Bounds(
     vertices: *const u8, count: i32, stride: usize, lo: &mut [f32; 3], hi: &mut [f32; 3],
 ) -> i32 {
     let count = if vertices.is_null() { 0 } else { count };
-    let points = (0..count).map(|i| vertices.add(i as usize * stride).cast::<[f32; 3]>().read_unaligned());
+    let points = (0..count).map(|i| {
+        // SAFETY: i selects a supplied vertex. Only read xyz, not padding.
+        unsafe { vertices.add(i as usize * stride).cast::<[f32; 3]>().read_unaligned() }
+    });
     mesh_bounds(points, lo, hi) as i32
 }
 
@@ -276,6 +292,7 @@ pub enum SpriteStep {
     Truncated,
 }
 
+#[forbid(unsafe_code)]
 impl Sprite {
     fn next(&mut self, data: &[u8]) -> Option<i32> {
         let v = word(data, self.pos)?;
@@ -338,12 +355,19 @@ impl Sprite {
     }
 }
 
-// SAFETY: the file remains live throughout this synchronous loop. Only a
-// Group result is resumed with a non-null, count-sized hunk allocation.
+/// # Safety
+/// Supply a zeroed Sprite or the exclusive continuation for this same live
+/// len-byte file. Only resume Group with non-null intervals: a separate,
+/// initialized hunk of exactly sprite.group writable floats.
 #[no_mangle]
 pub unsafe extern "C" fn HW_LoadSprite(
     sprite: &mut Sprite, data: *const u8, len: usize, intervals: *mut f32,
 ) -> SpriteStep {
-    let times = (!intervals.is_null()).then(|| slice::from_raw_parts_mut(intervals, sprite.group as usize));
-    sprite.read(slice::from_raw_parts(data, len), times).unwrap_or(SpriteStep::Truncated)
+    let times = (!intervals.is_null()).then(|| {
+        // SAFETY: Group validated the count before C allocated the hunk.
+        unsafe { slice::from_raw_parts_mut(intervals, sprite.group as usize) }
+    });
+    // SAFETY: C retains the complete file throughout the sprite loop.
+    let bytes = unsafe { slice::from_raw_parts(data, len) };
+    sprite.read(bytes, times).unwrap_or(SpriteStep::Truncated)
 }

@@ -89,11 +89,11 @@ fn replay_c_fixtures() {
             "isnan" => {
                 let x = fbits(f[1]);
                 let want = int(f[2]);
-                assert_eq!(unsafe { Q_isnan(x) }, want, "{at}");
+                assert_eq!(Q_isnan(x), want, "{at}");
                 if want == 1 { nan_true += 1 } else { nan_false += 1 }
             }
             "anglemod" => {
-                let got = unsafe { anglemod(fbits(f[1])) };
+                let got = anglemod(fbits(f[1]));
                 assert_eq!(got.to_bits(), fbits(f[2]).to_bits(), "{at}: got {got:e}");
                 // The C expression runs in double (its constants are doubles).
                 // Count records where the same expression in single precision
@@ -105,19 +105,19 @@ fn replay_c_fixtures() {
                     angle_f32_differs += 1;
                 }
             }
-            "log2" => assert_eq!(unsafe { Q_log2(int(f[1])) }, int(f[2]), "{at}"),
+            "log2" => assert_eq!(Q_log2(int(f[1])), int(f[2]), "{at}"),
             "inv" => {
                 let v = int(f[1]);
-                assert_eq!(unsafe { Invert24To16(v) }, int(f[2]), "{at}");
+                assert_eq!(Invert24To16(v), int(f[2]), "{at}");
                 if v < 256 { inv_small += 1 } else { inv_big += 1 }
             }
             "gcd" => {
-                let got = unsafe { GreatestCommonDivisor(int(f[1]), int(f[2])) };
+                let got = GreatestCommonDivisor(int(f[1]), int(f[2]));
                 assert_eq!(got, int(f[3]), "{at}");
             }
             "nearest" => {
                 let (num, mul) = (int(f[1]), int(f[2]));
-                assert_eq!(unsafe { NearestMultiple(num, mul) }, int(f[3]), "{at}");
+                assert_eq!(NearestMultiple(num, mul), int(f[3]), "{at}");
                 if num < 0 {
                     near_neg += 1;
                     if num % mul != 0 {
