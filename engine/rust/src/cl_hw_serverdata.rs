@@ -48,17 +48,36 @@ pub unsafe extern "C" fn HWCL_DownloadNameLength(name: *const c_char) -> usize {
     }
 }
 
+#[repr(C)]
+pub struct Transfer {
+    name: [c_char; 64],
+    tempname: [c_char; 68],
+    percent: c_int,
+    bytes: core::ffi::c_long,
+}
+
+#[no_mangle]
+pub extern "C" fn HWCL_ResetTransfer(file: &mut Transfer) {
+    file.name[0] = 0;
+    file.tempname[0] = 0;
+    file.percent = 0;
+    file.bytes = 0;
+}
+
 /// # Safety
 /// After a filesystem miss, name still holds the validated len bytes plus NUL.
-/// The three outputs are separate from it and writable for 64, 68 and 73 bytes.
+/// The initialized transfer and 73-byte command are disjoint from the source.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_BuildDownloadRequest(
-    name: *const c_char, len: usize, active: *mut c_char, temp: *mut c_char, command: *mut c_char,
+    name: *const c_char, len: usize, file: &mut Transfer, command: *mut c_char,
 ) {
     use core::ptr::copy_nonoverlapping as copy;
     const PREFIX: &[u8] = b"download ";
     const SUFFIX: &[u8] = b".tmp\0";
-    copy(name, active, len + 1);
+    file.bytes = 0;
+    file.percent = 0;
+    copy(name, file.name.as_mut_ptr(), len + 1);
+    let temp = file.tempname.as_mut_ptr();
     copy(name, temp, len);
     copy(SUFFIX.as_ptr().cast(), temp.add(len), SUFFIX.len());
     copy(PREFIX.as_ptr().cast(), command, PREFIX.len());
@@ -97,11 +116,12 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
 /// A non-null terminal status is terminated and leaves the plaque untouched.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_DownloadProgress(
-    previous: c_int, reported: c_int, bytes: core::ffi::c_long,
-    name: *const c_char, status: *const c_char, line: *mut c_char, plaque: *mut c_char,
-) -> c_int {
+    file: &mut Transfer, reported: c_int, status: *const c_char,
+    line: *mut c_char, plaque: *mut c_char,
+) {
     // Legacy hwsv arithmetic can wrap mid-file. Don't turn overflow into 100%.
-    let percent = if reported <= 100 { previous.max(reported) } else { previous };
+    if reported <= 100 { file.percent = file.percent.max(reported); }
+    let (percent, bytes) = (file.percent, file.bytes);
     let mut bar = *b"          \0";
     for (i, cell) in bar[..10].iter_mut().enumerate() {
         if percent < (i as c_int + 1) * 10 { break; }
@@ -112,12 +132,11 @@ pub unsafe extern "C" fn HWCL_DownloadProgress(
         q_snprintf(line, 64, b"[%s] %3d%% %ld B\0".as_ptr().cast(),
                    bar.as_ptr(), percent, bytes);
         q_snprintf(plaque, 64, b"Downloading %d%% (%ld KB) %s\0".as_ptr().cast(),
-                   percent, bytes / 1024, name);
+                   percent, bytes / 1024, file.name.as_ptr());
     } else {
         q_snprintf(line, 64, b"[%s] %3d%% %ld B %s\0".as_ptr().cast(),
                    bar.as_ptr(), percent, bytes, status);
     }
-    percent
 }
 
 // Matches hwcl_block_t. Even ignored and over-limit payloads must be consumed.
@@ -132,15 +151,18 @@ pub struct DownloadPacket {
     size: c_int,
     percent: c_int,
     payload: c_int,
+    total: core::ffi::c_long,
 }
 
 /// # Safety
 /// The packet thread owns MSG and supplies the selected buffer's cursize.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_DownloadBlock(
-    requested: c_int, packet_size: c_int, received: core::ffi::c_long, limit: core::ffi::c_long,
+    file: &Transfer, walking: c_int, packet_size: c_int, limit: core::ffi::c_long,
 ) -> DownloadPacket {
     use DownloadBlock::*;
+    let requested = walking != 0 && file.name[0] != 0;
+    let mut total = file.bytes;
     // Read both fields even on a short packet to preserve MSG's sticky error
     // and the exact cursor left by the two scalar reads.
     let size = MSG_ReadShort();
@@ -149,19 +171,22 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
     let kind = if msg_badread != 0 {
         Ignore
     } else if size < 0 {
-        if requested != 0 { Refused } else { Ignore }
+        if requested { Refused } else { Ignore }
     } else if size > packet_size - payload {
         Overrun
     } else {
         msg_readcount += size;
-        if requested == 0 { Ignore }
+        if !requested { Ignore }
         else if size == 0 { Empty }
-        else if received > limit - core::ffi::c_long::from(size) { Limit }
-        // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
-        else if percent == 100 { Complete }
-        else { More }
+        else if total > limit - core::ffi::c_long::from(size) { Limit }
+        else {
+            // C commits the proposed total only after a full fwrite.
+            total += core::ffi::c_long::from(size);
+            // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
+            if percent == 100 { Complete } else { More }
+        }
     };
-    DownloadPacket { kind, size, percent, payload }
+    DownloadPacket { kind, size, percent, payload, total }
 }
 
 // Keep legacy high bytes. The limits count emitted bytes, not skipped
