@@ -155,12 +155,13 @@ fn record_frame(p: &mut Predictor, frame: i32, now: f64) {
 fn run_frame(p: &mut Predictor, frame: i32, now: f64) -> i32 {
     let visible = frame % 43 != 4 && !matches!(frame % 41, 25 | 26);
     let mut result = Prediction { valid: 1, replayed: 1, ..Prediction::default() };
-    if HWCL_PredFrameReady(p, visible as i32, (frame % 39 != 5) as i32, &mut result) == 0 {
+    let plan = HWCL_PredStartFrame(p, visible as i32, (frame % 39 != 5) as i32, &mut result);
+    if plan.reach == 0. {
         assert_eq!((result.valid, result.replayed), (visible as i32, 0));
         return visible as i32; // Only the visible client takes the single-step fallback.
     }
-    let mut r: Replay = unsafe { zeroed() };
-    if unsafe { HWCL_PredBegin(p, &mut r) } < 0 {
+    let mut r = plan.replay;
+    if r.remaining < 0 {
         return 1;
     }
     let mut calls = 0;
@@ -296,9 +297,29 @@ fn replay_keeps_single_step_buttons() {
     assert_eq!((result.valid, result.replayed, result.oldbuttons), (1, 1, 2));
     assert_eq!(result.origin[0], 42.);
     let mut p: Predictor = unsafe { zeroed() };
-    assert_eq!(HWCL_PredFrameReady(&mut p, 1, 1, &mut result), 1);
+    let plan = HWCL_PredStartFrame(&mut p, 1, 1, &mut result);
+    assert_eq!((plan.replay.remaining, plan.reach), (-1, 256.));
     // An interrupted replay must not discard the last committed position.
     assert_eq!((result.valid, result.replayed, result.origin[0]), (1, 0, 42.));
     HWCL_PredCommit(&mut result, &state, -1, 0);
     assert_eq!((result.oldbuttons, result.ran, result.part), (0, 0, 7));
+}
+
+#[test]
+fn replay_window_after_wrap() {
+    let mut p: Predictor = unsafe { zeroed() };
+    let mut result = Prediction::default();
+    HWCL_PredAck(&mut p, 0, &ZERO, &ZERO, &WALK, 0, 0., 64.);
+    let end = RING as i32 + 1;
+    for sequence in 1..=end {
+        p.record(sequence, Command { msec: 10, ..Command::default() });
+    }
+    let lost = HWCL_PredStartFrame(&mut p, 1, 1, &mut result);
+    assert_eq!((lost.replay.remaining, lost.reach), (-1, 256. + RING as f32 * 10.));
+    for (ack, remaining) in [(end - 2, 2), (end, 0)] {
+        HWCL_PredAck(&mut p, ack, &ZERO, &ZERO, &WALK, 0, 1., 64.);
+        let plan = HWCL_PredStartFrame(&mut p, 1, 1, &mut result);
+        assert_eq!(plan.replay.remaining, remaining);
+        assert_eq!(plan.reach, 256. + remaining as f32 * 10.);
+    }
 }

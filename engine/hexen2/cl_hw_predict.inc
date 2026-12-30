@@ -172,7 +172,15 @@ extern void HWCL_PredDelivery (hwcl_predict_t *p, int sequence, const hwcl_userc
 extern qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,
 		const vec3_t origin, const vec3_t velocity, const hwcl_pred_flags_t *flags,
 		int oldbuttons, double now, float snap_dist);
-extern qboolean HWCL_PredFrameReady (hwcl_predict_t *p, qboolean visible,
+/* Zero reach skips frame setup. Negative remaining still builds the
+ * collision set, but leaves movement to the single-step fallback. */
+typedef struct
+{
+	hwcl_pred_replay_t replay;
+	float reach;
+} hwcl_frame_plan_t;
+
+extern hwcl_frame_plan_t HWCL_PredStartFrame (hwcl_predict_t *p, qboolean visible,
 		int enabled, hwcl_pred_result_t *result);
 /* A negative command count denotes the single-step fallback. */
 extern void HWCL_PredCommit (hwcl_pred_result_t *result, const hwcl_pred_state_t *state,

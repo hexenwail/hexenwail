@@ -223,6 +223,38 @@ pub struct Replay {
     pieces: c_int,
 }
 
+#[repr(C)]
+pub struct FramePlan {
+    replay: Replay,
+    reach: f32,
+}
+
+impl Predictor {
+    fn replay_cursor(&self, count: c_int) -> Replay {
+        let incomplete = self.have_ack == 0 || (count == self.count && self.overflowed != 0);
+        Replay {
+            state: self.ack_state,
+            cmd: Command::default(),
+            remaining: if incomplete { -1 } else { count },
+            pieces: 0,
+        }
+    }
+
+    // AddLinksToPmove's 256-unit box plus 1000 units/s of unacked input.
+    // The same ring boundary determines where replay starts.
+    fn replay_window(&self) -> (c_int, f32) {
+        let mut msec = 0;
+        for age in 0..self.count {
+            let entry = &self.ring[self.index(age)];
+            if self.have_ack != 0 && entry.sequence <= self.ack {
+                return (age, 256.0 + msec as f32);
+            }
+            msec += entry.cmd.msec;
+        }
+        (self.count, 256.0 + msec as f32)
+    }
+}
+
 impl Replay {
     fn command(&mut self, mut cmd: Command) {
         // SV_RunCmd splits both halves identically, losing odd milliseconds
@@ -632,18 +664,19 @@ mod ffi {
     }
 
     #[no_mangle]
-    pub extern "C" fn HWCL_PredFrameReady(
+    pub extern "C" fn HWCL_PredStartFrame(
         p: &mut Predictor, visible: c_int, enabled: c_int, result: &mut Prediction,
-    ) -> c_int {
+    ) -> FramePlan {
         result.replayed = 0;
         if visible == 0 {
             result.valid = 0;
         }
         if visible == 0 || enabled == 0 {
             p.offset = [0.0; 3];
-            return 0;
+            return FramePlan { replay: p.replay_cursor(0), reach: 0.0 };
         }
-        1
+        let (count, reach) = p.replay_window();
+        FramePlan { replay: p.replay_cursor(count), reach }
     }
 
     // Commit only after every movement callback has returned. A replay
@@ -668,19 +701,11 @@ mod ffi {
 
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredBegin(p: &Predictor, replay: *mut Replay) -> c_int {
-        if p.have_ack == 0 {
-            return -1;
+        let cursor = p.replay_cursor(p.unacked(p.ack));
+        let remaining = cursor.remaining;
+        if remaining >= 0 {
+            replay.write(cursor);
         }
-        let remaining = p.unacked(p.ack);
-        if remaining == p.count && p.overflowed != 0 {
-            return -1;
-        }
-        replay.write(Replay {
-            state: p.ack_state,
-            cmd: Command::default(),
-            remaining,
-            pieces: 0,
-        });
         remaining
     }
 
@@ -736,16 +761,7 @@ mod ffi {
 
     #[no_mangle]
     pub extern "C" fn HWCL_PredReach(p: &Predictor) -> f32 {
-        // AddLinksToPmove's 256-unit box plus 1000 units/s of unacked input.
-        let mut msec = 0;
-        for age in 0..p.count {
-            let entry = &p.ring[p.index(age)];
-            if p.have_ack != 0 && entry.sequence <= p.ack {
-                break;
-            }
-            msec += entry.cmd.msec;
-        }
-        256.0 + msec as f32
+        p.replay_window().1
     }
 
     #[cfg(feature = "cl_entities_hw")]

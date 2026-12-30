@@ -1482,24 +1482,23 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
  * arrived this frame were parsed. */
 static void HWCL_PredictFrame (void)
 {
-	hwcl_pred_replay_t replay;
 	qboolean visible = HWCL_PredictionTarget (hwcl_server_state.players,
 			hwcl_server_state.viewentity, hwcl_playernum) != NULL;
-	int ran;
+	hwcl_frame_plan_t plan = HWCL_PredStartFrame (&hwcl_pred, visible,
+			hw_predict.integer, &hwcl_result);
+	int ran = plan.replay.remaining;
 
-	if (!HWCL_PredFrameReady (&hwcl_pred, visible, hw_predict.integer, &hwcl_result))
+	if (!plan.reach)
 		return;
 
 	HWCL_PmoveReady ();
-	HWCL_PredBuildSolids (hwcl_pred.ack_state.origin,
-			HWCL_PredReach (&hwcl_pred));
-	ran = HWCL_PredBegin (&hwcl_pred, &replay);
+	HWCL_PredBuildSolids (plan.replay.state.origin, plan.reach);
 	if (ran < 0)
 		return;
-	if (!HWCL_PredDraw (&hwcl_pred, &replay, realtime, host_tick_remainder,
+	if (!HWCL_PredDraw (&hwcl_pred, &plan.replay, realtime, host_tick_remainder,
 			host_frametime, hw_predict_smooth.value, HWCL_PredStepPmove, hwcl_pred_colliders))
 		return;
-	HWCL_PredCommit (&hwcl_result, &replay.state, ran, hwcl_pred.held_partial_msec);
+	HWCL_PredCommit (&hwcl_result, &plan.replay.state, ran, hwcl_pred.held_partial_msec);
 }
 
 /* One line per rendered frame for tools/hw_predict_trace.py: what was drawn,
