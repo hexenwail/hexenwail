@@ -194,7 +194,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ReadDirectionalEffect HWCL_PurifyEndpoint HWCL_FlameStep \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_ReadBeam \
-                       HWCL_RainFlight \
+                       HWCL_EmitRain \
                        HWCL_ChunkImpact \
                        HWCL_RetireDownload \
                        HWCL_BlastBudget \
@@ -211,7 +211,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
                        HWCL_PlanBeam \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
-                       HWCL_InitFlyer HWCL_InitRainDrop HWCL_InitGrenadeChild \
+                       HWCL_InitFlyer HWCL_InitGrenadeChild \
                        HWCL_LaunchGrenadePiece HWCL_ScheduleGrenadePiece HWCL_PlanGrenadeChild \
                        HWCL_StepChunk HWCL_EmitTrailSprite HWCL_TeleportPuff \
                        HWCL_InitTrailSprite \

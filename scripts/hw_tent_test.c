@@ -254,6 +254,12 @@ static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 	VectorSet (f, 1, 0, 0); VectorSet (r, 0, -1, 0); VectorSet (u, 0, 0, 1);
 }
 
+static void diagonal_basis (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
+{
+	AngleVectors (angles, f, r, u);
+	VectorSet (r, .25f, -.5f, .75f);
+}
+
 typedef struct { const char *name; int numframes; } qmodel_t;
 typedef struct { const char *name; } sfx_t;
 typedef struct { int contents; } mleaf_t;
@@ -3460,17 +3466,23 @@ static void test_muzzle_hooks (void)
 
 	for (int health = 0; health <= 255; ++health)
 	{
-		basis_calls = 0;
-		hwcl_rain_t rain = HWCL_RainFlight (17, 91, 255, health, HWCL_TEntDirection, AngleVectors);
-		expect (rain.count == (health > 90 ? 3 : 1) && basis_calls == (health > 90),
+		reset_world ();
+		basis_calls = muzzle_ncalls = 0;
+		begin (HWTE_BLOODRAIN);
+		put_coord3 (10, 20, 30);
+		put_byte (17);
+		put_byte (91);
+		put_byte (255);
+		put_byte (health);
+		run_exact (HWTE_BLOODRAIN, "rain health byte");
+		int count = health > 90 ? 3 : 1;
+		expect (live_explosions () == count && muzzle_ncalls == count && basis_calls == (health > 90),
 			"rain computes one basis only for a three-drop spread", health);
-		const vec3_t pos = {10, 20, 30};
-		for (n = 0; n < rain.count; ++n)
+		for (n = 0; n < count; ++n)
 		{
-			hwcl_explosion_t drop = {0};
-			HWCL_InitRainDrop (&drop, pos, &rain, 0, n);
-			expect (drop.scale == health - (n ? 90 : 0) &&
-				drop.origin[1] == (n == 1 ? 13 : n == 2 ? 27 : 20), "rain scale and offset", health);
+			const hwcl_explosion_t *drop = &hwcl_explosions[n];
+			expect (drop->scale == health - (n ? 90 : 0) &&
+				drop->origin[1] == (n == 1 ? 13 : n == 2 ? 27 : 20), "rain scale and offset", health);
 		}
 	}
 
@@ -3478,21 +3490,38 @@ static void test_muzzle_hooks (void)
 	 * Exercise all components, including a fractional launch time. */
 	{
 		const vec3_t pos = {10, -20, 30}, right = {.25f, -.5f, .75f};
-		hwcl_rain_t rain = HWCL_RainFlight (17, 91, 255, 91, HWCL_TEntDirection, AngleVectors);
-		VectorCopy (right, rain.right);
+		reset_world ();
+		cl.time = 12.125;
+		hwcl_directional_t packet = {.yaw = 17, .pitch = 91, .length = 255, .health = 91};
+		VectorCopy (pos, packet.origin);
+		HWCL_EmitRain (&packet, HWCL_TEntModel (HWM_SUCWP1P), HWCL_TEntDirection, diagonal_basis, HWCL_EmitRainDrop);
 		for (n = 0; n < 3; ++n)
 		{
-			hwcl_explosion_t drop = {0};
+			const hwcl_explosion_t *drop = &hwcl_explosions[n];
 			vec3_t expected;
 			VectorMA (pos, n == 0 ? 0 : n == 1 ? 7 : -7, right, expected);
-			HWCL_InitRainDrop (&drop, pos, &rain, 12.125, n);
-			expect (!memcmp (expected, drop.origin, sizeof(expected)) &&
-				!memcmp (rain.flight.velocity, drop.velocity, sizeof(vec3_t)) &&
-				!memcmp (rain.flight.angles, drop.angles, sizeof(vec3_t)) &&
-				drop.scale == (n ? 1 : 91) && drop.exflags == HWEX_COLLIDE &&
-				drop.startTime == 12.125 && drop.endTime == 12.125 + 255 * .3 / 240,
+			expect (!memcmp (expected, drop->origin, sizeof(expected)) &&
+				!memcmp (hwcl_explosions[0].velocity, drop->velocity, sizeof(vec3_t)) &&
+				!memcmp (hwcl_explosions[0].angles, drop->angles, sizeof(vec3_t)) &&
+				drop->scale == (n ? 1 : 91) && drop->exflags == HWEX_COLLIDE &&
+				drop->startTime == 12.125 && drop->endTime == 12.125 + 255 * .3 / 240,
 				"rain offsets position without changing trajectory or lifetime", n);
 		}
+	}
+
+	for (int cancel = 0; cancel <= 1; ++cancel)
+	{
+		reset_world ();
+		muzzle_ncalls = 0;
+		models_missing = !cancel;
+		cancel_model = cancel ? 3 : 0;
+		begin (HWTE_BLOODRAIN);
+		put_coord3 (1, 2, 3);
+		put_bytes (4, 255);
+		run_exact (HWTE_BLOODRAIN, "unavailable rain model");
+		expect (!live_explosions () && !muzzle_ncalls && host_status == cancel_model,
+				"unavailable rain model suppresses all drops", cancel);
+		cancel_model = 0;
 	}
 
 	for (i = 0; i < sizeof(flyers) / sizeof(flyers[0]); i++)

@@ -437,15 +437,7 @@ _Static_assert (HWTE_AXE == 70 && HWTE_SWORD_SHOT == 72 && HWTE_ICESHOT == 73 &&
 		"cl_tent.rs projectile speeds");
 extern hwcl_shot_plan_t HWCL_Flight (int type, int yaw, int pitch, int length, int wire_speed,
 		void (*direction)(float, float, float, vec3_t));
-typedef struct { hwcl_flight_t flight; vec3_t right; int count, scale, side_scale; } hwcl_rain_t;
-extern hwcl_rain_t HWCL_RainFlight (int yaw, int pitch, int length, int health,
-		void (*direction)(float, float, float, vec3_t),
-		void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t));
-
 extern void HWCL_InitFlyer (hwcl_explosion_t *ex, const vec3_t pos, const hwcl_flight_t *flight, double now);
-extern void HWCL_InitRainDrop (hwcl_explosion_t *ex, const vec3_t pos, const hwcl_rain_t *rain,
-		double now, int part);
-_Static_assert (HWEX_COLLIDE == 2, "cl_tent.rs rain collision");
 extern void HWCL_InitShotLayer (hwcl_explosion_t *ex, int ice, int outer, int reused);
 
 static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_flight_t *flight)
@@ -462,6 +454,10 @@ typedef struct {
 	vec3_t origin;
 	int yaw, pitch, force, style, distance, speed, length, health;
 } hwcl_directional_t;
+extern void HWCL_EmitRain (const hwcl_directional_t *packet, qmodel_t *model,
+		void (*direction)(float, float, float, vec3_t),
+		void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
+		void (*emit)(qmodel_t *, const vec3_t, const hwcl_flight_t *, int));
 extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void));
 extern int HWCL_LaunchGib (hwcl_explosion_t *ex, const vec3_t pos, double now, int angle, int pitch,
@@ -1023,6 +1019,18 @@ static void HWCL_EmitFlame (const hwcl_flame_launch_t *launch, int step)
 		HWCL_PlaceFlame (ex, launch, cl.time, ex->model->numframes, step, HWCL_FlameEmpty, rand);
 }
 
+static void HWCL_EmitRainDrop (qmodel_t *model, const vec3_t pos, const hwcl_flight_t *flight, int scale)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_InitFlyer (ex, pos, flight, cl.time);
+	ex->exflags |= HWEX_COLLIDE;
+	ex->scale = scale;
+	ex->trail = rt_blood;
+	ex->frameFunc = HWCL_UpdateShot;
+	HWCL_TEntMuzzle (HWTE_BLOODRAIN, ex);
+}
+
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
  * The caller holds this to hwte_fixed_size[] byte for byte. */
@@ -1429,17 +1437,9 @@ static void HWCL_TEntEffect (int type)
 
 		if (type == HWTE_BLOODRAIN)
 		{
-			hwcl_rain_t rain = HWCL_RainFlight (d.yaw, d.pitch, d.length, d.health, HWCL_TEntDirection, AngleVectors);
-			for (i = 0; i < rain.count; i++)
-			{
-				ex = HWCL_NewExplosion (HWM_SUCWP1P);
-				if (!ex)
-					break;
-				HWCL_InitRainDrop (ex, d.origin, &rain, cl.time, i);
-				ex->trail = rt_blood;
-				ex->frameFunc = HWCL_UpdateShot;
-				HWCL_TEntMuzzle (type, ex);
-			}
+			qmodel_t *model = HWCL_TEntModel (HWM_SUCWP1P);
+			if (model)
+				HWCL_EmitRain (&d, model, HWCL_TEntDirection, AngleVectors, HWCL_EmitRainDrop);
 			return;
 		}
 		if (type == HWTE_LIGHTNINGBALL)
