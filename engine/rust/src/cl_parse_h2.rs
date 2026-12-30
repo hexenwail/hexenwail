@@ -140,9 +140,67 @@ pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
 
 // Ramp zero means no translation. HW receives untrusted integer userinfo;
 // H2 keeps the original nibbles for diagnostics before selecting ramps.
-#[export_name = "CL_PlayerColorRamp"]
-extern "C" fn color_ramp(color: i32) -> i32 {
+fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
+}
+
+#[export_name = "HWCL_ClampPlayerClass"]
+extern "C" fn player_class(class: i32) -> i32 {
+    if (1..=5).contains(&class) { class } else { 1 }
+}
+
+#[repr(C)]
+struct Presentation {
+    skin: [u8; 64],
+    class: i32,
+    top: i32,
+    bottom: i32,
+    dirty: i32,
+}
+
+// Userinfo names a skin, not a file. Keep legacy directories and remove
+// only the last component's extension. Download validation is separate.
+fn skin_name(name: &[u8]) -> &[u8] {
+    if name.is_empty() || name.len() >= 64 || name.starts_with(b".") ||
+        name.windows(2).any(|w| w == b"..") ||
+        name.iter().any(|&c| c < 32 || c == 127 || b"\\:<>\"|?*".contains(&c))
+    {
+        return b"base";
+    }
+    let stem = match name.iter().rposition(|&c| c == b'.' || c == b'/') {
+        Some(i) if name[i] == b'.' => &name[..i],
+        _ => name,
+    };
+    if stem.ends_with(b"/") { b"base" } else { stem }
+}
+
+impl Presentation {
+    fn update(&mut self, skin: &[u8], class: i32, top: i32, bottom: i32) -> bool {
+        let skin = skin_name(skin);
+        let class = player_class(class);
+        let (top, bottom) = (color_ramp(top), color_ramp(bottom));
+        if self.class == class && self.top == top && self.bottom == bottom &&
+            self.skin[..skin.len()] == *skin && self.skin[skin.len()] == 0
+        {
+            return false;
+        }
+        self.skin[..skin.len()].copy_from_slice(skin);
+        self.skin[skin.len()] = 0;
+        self.class = class;
+        self.top = top;
+        self.bottom = bottom;
+        self.dirty = 1;
+        true
+    }
+}
+
+#[export_name = "HWCL_SetPlayerPresentation"]
+unsafe extern "C" fn set_presentation(p: &mut Presentation, skin: *const c_char,
+                                     class: i32, top: i32, bottom: i32) -> i32 {
+    // The userinfo scratch string is disjoint from p and live until the
+    // next lookup. Neither its pointer nor a borrow escapes this call.
+    let name = if skin.is_null() { &[][..] } else { CStr::from_ptr(skin).to_bytes() };
+    p.update(name, class, top, bottom) as i32
 }
 
 mod palette {

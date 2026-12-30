@@ -1060,13 +1060,44 @@ static void hw_hud (void)
 static void hw_appearance (void)
 {
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
-	assert (HWCL_SetPlayerPresentation (0, "paladin", 0, -1, 11));
+	assert (HWCL_SetPlayerPresentation (p, "paladin.pcx", 0, -1, 11));
+	assert (!strcmp (p->skin, "paladin"));
 	assert (p->playerclass == 1 && p->topcolor == 0 && p->bottomcolor == 0);
 	p->translation_dirty = false;
-	assert (!HWCL_SetPlayerPresentation (0, "paladin", 1, 0, 0));
+	assert (!HWCL_SetPlayerPresentation (p, "paladin", 1, 0, 0));
 	assert (!p->translation_dirty);
-	assert (HWCL_SetPlayerPresentation (0, "paladin", 1, 10, 1));
+	assert (HWCL_SetPlayerPresentation (p, "paladin", 1, 10, 1));
 	assert (p->translation_dirty && p->topcolor == 10 && p->bottomcolor == 1);
+	assert (!HWCL_SetPlayerPresentation (p, "paladin.pcx", 1, 10, 1));
+	assert (p->translation_dirty); /* A duplicate cannot clear pending work. */
+	assert (HWCL_SetPlayerPresentation (p, "pal", 1, 10, 1));
+	assert (!strcmp (p->skin, "pal"));
+	assert (HWCL_SetPlayerPresentation (p, "pal", MAX_PLAYER_CLASS, 10, 1));
+	assert (p->playerclass == MAX_PLAYER_CLASS);
+
+	const struct { const char *input, *expected; } names[] = {
+		{NULL, "base"}, {"", "base"}, {".hidden", "base"}, {"a..b", "base"},
+		{"clan/", "base"}, {"clan/.pcx", "base"}, {"clan\\mage", "base"},
+		{"clan.v2/mage", "clan.v2/mage"}, {"clan/mage.red.pcx", "clan/mage.red"},
+		{"mage.", "mage"}, {"m\200ge.pcx", "m\200ge"},
+	};
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		HWCL_SetPlayerPresentation (p, names[i].input, MAX_PLAYER_CLASS + 1, 1, 10);
+		assert (!strcmp (p->skin, names[i].expected) && p->playerclass == 1);
+	}
+	for (const char *c = ":<>\"|?*\001\037\177"; *c; c++) {
+		char bad[] = {'a', *c, 'b', 0};
+		HWCL_SetPlayerPresentation (p, bad, 1, 1, 10);
+		assert (!strcmp (p->skin, "base"));
+	}
+	char limit[MAX_QPATH + 1];
+	memset (limit, 'x', MAX_QPATH);
+	limit[MAX_QPATH] = 0;
+	HWCL_SetPlayerPresentation (p, limit, 1, 1, 10);
+	assert (!strcmp (p->skin, "base"));
+	limit[MAX_QPATH - 1] = 0;
+	HWCL_SetPlayerPresentation (p, limit, 1, 1, 10);
+	assert (!strcmp (p->skin, limit));
 }
 
 int main (void)
