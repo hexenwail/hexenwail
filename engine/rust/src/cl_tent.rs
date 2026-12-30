@@ -412,14 +412,35 @@ extern "C" fn launch_impact_chunk(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ChunkVolume"]
-extern "C" fn chunk_volume(size: &Vec3, scale: &mut i32) -> i32 {
+#[export_name = "HWCL_ReadChunks"]
+extern "C" fn read_chunks(
+    volume: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    emit: extern "C" fn(&mut Vec3, &mut Vec3, i32, i32, i32),
+) {
+    let mut pos = [0.0; 3];
+    let mut source = [0.0; 3];
+    if point(&mut pos) == 0 || point(&mut source) == 0 {
+        return;
+    }
+    let material = byte();
+    if material < 0 { return; }
+    // Directed chunks carry a count and use zero scale to request per-piece
+    // random sizing. Volume chunks carry only the box and material.
+    let (count, scale) = if volume != 0 { chunk_volume(&source) } else { (byte(), 0) };
+    if count > 0 {
+        emit(&mut pos, &mut source, material, count, scale);
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn chunk_volume(size: &Vec3) -> (i32, i32) {
     let volume = size[0] * size[1] * size[2];
-    *scale = if volume < 5000.0 { 20 } else if volume < 50000.0 { 45 }
+    let scale = if volume < 5000.0 { 20 } else if volume < 50000.0 { 45 }
         else if volume < 500000.0 { 50 } else if volume < 1000000.0 { 75 } else { 100 };
     // Truncate before tripling: a box smaller than 8192 emits nothing.
     let pieces = (volume / 8192.0) as i32;
-    if volume < 50000.0 { pieces.max(0) * 3 } else { pieces.min(30) }
+    let count = if volume < 50000.0 { pieces.max(0) * 3 } else { pieces.min(30) };
+    (count, scale)
 }
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
