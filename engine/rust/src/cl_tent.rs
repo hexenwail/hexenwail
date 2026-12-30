@@ -884,6 +884,34 @@ extern "C" fn init_spell_ball(ex: &mut ExplosionMotion, now: f64, animation: i32
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct BlastBudget {
+    sprites: i32,
+    chunks: i32,
+    full: i32,
+}
+
+// HWTE values checked against the C reader. Decide both passes together:
+// meteors emit chunks first, acid blobs emit them after the sprites.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BlastBudget"]
+extern "C" fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
+    let full = dt < 0.07;
+    let detail = |high, low| if full { high } else { low };
+    let (sprites, chunks) = match kind {
+        37 => (detail(11, 3), detail(8, 4)), // meteor
+        42 => (0, detail(9, 4)),            // ice wall or shatter
+        52 => (detail(5, 2), 0),            // axe
+        53 => (detail(20, 6), 0),           // time bomb
+        56 => (12, 0), // Purify overwrote its count adjustment, not its lighting.
+        63 => (detail(5, 3), 0),            // acid ball
+        64 => (detail(12, 5), detail(8, 4)), // acid blob
+        _ => (0, 0),
+    };
+    BlastBudget { sprites, chunks, full: full as i32 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_AcidBurst"]
 extern "C" fn acid_burst(
     ex: &mut ExplosionMotion, now: f64, frames: i32, full: i32,

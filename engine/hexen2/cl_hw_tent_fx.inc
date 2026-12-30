@@ -581,13 +581,18 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 		R_RocketTrail (ex->oldorg, ex->origin, trail);
 }
 
+_Static_assert (HWTE_METEORHIT == 37 && HWTE_ICEHIT == 42 && HWTE_AXE_EXPLODE == 52 &&
+		HWTE_TIME_BOMB == 53 && HWTE_PURIFY2_EXPLODE == 56 && HWTE_ACIDBALL == 63 &&
+		HWTE_ACIDBLOB == 64, "cl_tent.rs blast budget types");
+typedef struct { int sprites, chunks, full; } hwcl_blast_budget_t;
+extern hwcl_blast_budget_t HWCL_BlastBudget (int type, double dt);
+
 extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, double now, int ice,
 		int shatter, const int rolls[10]);
 
-static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter)
+static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int count)
 {
 	const int ice = material == THINGTYPE_ICE;
-	const int count = host_frametime < 0.07 ? (ice ? 9 : 8) : 4;
 
 	for (int i = 0; i < count; ++i)
 	{
@@ -975,36 +980,34 @@ static void HWCL_BlastSprites (int type, vec3_t pos)
 			HWM_XPSPBLUE, HWM_SPARK0, HWM_SPARK0};
 	static const int bomb[] = {HWM_SM_EXPLD, HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_GEN_EXPL};
 	static const int rapid[] = {HWM_SM_EXPLD, HWM_SM_EXPLD, HWM_BG_EXPLD, HWM_GEN_EXPL};
-	const int full = host_frametime < 0.07;
+	hwcl_blast_budget_t budget = HWCL_BlastBudget (type, host_frametime);
 	const int *models;
-	int count, jitter, spread;
+	int jitter, spread;
 
 	switch (type)
 	{
 	case HWTE_AXE_EXPLODE:
 		models = axe;
-		count = full ? 5 : 2;
 		jitter = 3;
 		spread = 15;
 		break;
 	case HWTE_TIME_BOMB:
 		models = bomb;
-		count = full ? 20 : 6;
 		jitter = 3;
 		spread = 40;
 		break;
 	case HWTE_METEORHIT:
 	case HWTE_PURIFY2_EXPLODE:
 		models = rapid;
-		/* Purify overwrote its frame-rate adjustment: always all 12. */
-		count = type == HWTE_METEORHIT ? (full ? 11 : 3) : 12;
 		jitter = type == HWTE_METEORHIT ? 5 : 10;
 		spread = 12;
 		break;
 	default:
 		return;
 	}
-	while (count--)
+	if (budget.chunks)
+		HWCL_ImpactChunks (pos, THINGTYPE_METEOR, false, budget.chunks);
+	while (budget.sprites--)
 	{
 		int pick, rolls[3], flags = MLS_ABSLIGHT | DRF_TRANSLUCENT;
 		hwcl_explosion_t *ex = HWCL_TEntBurstPiece (models, models == axe ? 6 : 4,
@@ -1014,7 +1017,7 @@ static void HWCL_BlastSprites (int type, vec3_t pos)
 		/* Only the first two blue axe slots are opaque. */
 		if (models == axe && pick < 2)
 			flags = MLS_ABSLIGHT;
-		if (models == rapid && !full)
+		if (models == rapid && !budget.full)
 			flags = 0;
 		for (int j = 0; j < 3; j++)
 			rolls[j] = rand();
@@ -1047,15 +1050,14 @@ extern void HWCL_AcidBurst (hwcl_explosion_t *ex, double now, int frames,
 		int full, int light, int scale, int delay);
 extern void HWCL_AcidChunk (hwcl_explosion_t *ex, double now, const int rolls[10]);
 
-static void HWCL_AcidImpact (vec3_t pos, int blob)
+static void HWCL_AcidImpact (vec3_t pos, int type)
 {
 	/* A ball uses just the first model, without a model-selection draw. */
 	static const int models[] = {HWM_AXPLSN_2, HWM_AXPLSN_1, HWM_AXPLSN_5, HWM_AXPLSN_5};
-	int full = host_frametime < 0.07;
-	int bursts = blob ? (full ? 12 : 5) : (full ? 5 : 3);
-	int chunks = blob ? (full ? 8 : 4) : 0;
+	const int blob = type == HWTE_ACIDBLOB;
+	hwcl_blast_budget_t budget = HWCL_BlastBudget (type, host_frametime);
 
-	while (bursts--)
+	while (budget.sprites--)
 	{
 		int light, scale, delay;
 		hwcl_explosion_t *ex = HWCL_TEntBurstPiece (models, blob ? 4 : 1, pos, 3, blob ? 25 : 6, NULL);
@@ -1064,9 +1066,9 @@ static void HWCL_AcidImpact (vec3_t pos, int blob)
 		light = blob ? 1 : 160 + rand() % 24;
 		scale = rand() % 40;
 		delay = rand() % 50;
-		HWCL_AcidBurst (ex, cl.time, ex->model->numframes, full, light, scale, delay);
+		HWCL_AcidBurst (ex, cl.time, ex->model->numframes, budget.full, light, scale, delay);
 	}
-	while (chunks--)
+	while (budget.chunks--)
 	{
 		int rolls[10];
 		hwcl_explosion_t *ex = HWCL_NewExplosion (HWM_SUCWP2P);
@@ -1158,14 +1160,6 @@ static void HWCL_TEntEffect (int type)
 		}
 		return;
 	}
-
-	case HWTE_METEORHIT:
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		HWCL_ImpactChunks (pos, THINGTYPE_METEOR, false);
-		HWCL_BlastSprites (type, pos);
-		HWCL_TEntSound (HWS_EXPLODE, pos);
-		return;
 
 	case HWTE_HWBONEPOWER:
 	{
@@ -1267,7 +1261,8 @@ static void HWCL_TEntEffect (int type)
 			R_AddDecal (pos, DECAL_IMPACT);
 #endif
 		if (cnt2)
-			HWCL_ImpactChunks (pos, THINGTYPE_ICE, cnt2 == 2);
+			HWCL_ImpactChunks (pos, THINGTYPE_ICE, cnt2 == 2,
+					HWCL_BlastBudget (type, host_frametime).chunks);
 		else
 		{
 			vec3_t	dmin = {-10, -10, -10};
@@ -1395,6 +1390,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_TEntSound (HWS_AXEBOUNCE, pos);
 		return;
 
+	case HWTE_METEORHIT:
 	case HWTE_AXE_EXPLODE:
 	case HWTE_TIME_BOMB:
 		if (!HWCL_ReadBlastOrigin (pos))
@@ -1578,13 +1574,13 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		HWCL_AcidImpact (pos, false);
+		HWCL_AcidImpact (pos, type);
 		return;
 
 	case HWTE_ACIDBLOB:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		HWCL_AcidImpact (pos, true);
+		HWCL_AcidImpact (pos, type);
 		return;
 
 	case HWTE_FIREWALL:
