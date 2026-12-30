@@ -224,7 +224,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_InitShot HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
-                       HWCL_PlaceFlame HWCL_TryReadFlames HWCL_TryEmitFlames \
+                       HWCL_TryReadFlames HWCL_TryEmitFlames \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
                        HWCL_TryBurstSprites HWCL_InitBlastSprite \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \

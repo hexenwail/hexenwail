@@ -227,6 +227,7 @@ extern "C" fn rain_flight(
 // state stay in C and are not borrowed during the motion step.
 #[cfg(feature = "cl_hw_serverdata")]
 #[repr(C)]
+#[derive(Default)]
 struct ExplosionMotion {
     origin: Vec3,
     previous: Vec3,
@@ -1477,7 +1478,6 @@ extern "C" fn step_explosion(
 const FLAME_INTERVAL: f64 = 0.3 / 8.0;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
 struct FlameLaunch {
     origin: Vec3,
     velocity: Vec3,
@@ -1535,7 +1535,8 @@ extern "C" fn try_read_flames(
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     light: extern "C" fn(&Vec3), draw: extern "C" fn() -> i32,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
-    emit: extern "C" fn(&FlameLaunch, i32) -> i32,
+    now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    empty: extern "C" fn(&mut Vec3) -> i32, emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     let mut origin = [0.0; 3];
     if point(&mut origin) == 0 { return 0; }
@@ -1556,7 +1557,7 @@ extern "C" fn try_read_flames(
         None
     };
     light(&origin);
-    try_emit_flames(&origin, &delta, count, basis.as_ref(), draw, sincos_rad, emit)
+    try_emit_flames(&origin, &delta, count, basis.as_ref(), draw, sincos_rad, now, resolve, empty, emit)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1564,7 +1565,8 @@ extern "C" fn try_read_flames(
 extern "C" fn try_emit_flames(
     origin: &Vec3, delta: &Vec3, count: i32, basis: Option<&FlameBasis>,
     draw: extern "C" fn() -> i32, sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
-    emit: extern "C" fn(&FlameLaunch, i32) -> i32,
+    now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    empty: extern "C" fn(&mut Vec3) -> i32, emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     let mut center = *origin;
     for step in 0..count {
@@ -1572,11 +1574,17 @@ extern "C" fn try_emit_flames(
             Some(b) => flame_pair(&center, &b.right, &b.up, b.server_time, step, sincos_rad),
             None => wall_pair(center, draw),
         };
-        // Host placement draws jitter only for loaded layers, before the
+        // Draw jitter only for loaded layers, before the
         // next floor model draw. Accumulate each step at float precision.
         for launch in &pair {
-            let status = emit(launch, step);
+            let mut model = core::ptr::null_mut();
+            let mut frames = 0;
+            let status = resolve(launch.model, &mut model, &mut frames);
             if status != 0 { return status; }
+            if model.is_null() { continue; }
+            let mut motion = ExplosionMotion::default();
+            place_flame(&mut motion, launch, now, frames, step, empty, draw);
+            emit(model, &motion);
         }
         for i in 0..3 {
             center[i] += delta[i];
@@ -1620,8 +1628,7 @@ extern "C" fn ground_flame(point: &mut Vec3, empty: extern "C" fn(&mut Vec3) -> 
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlaceFlame"]
-extern "C" fn place_flame(
+fn place_flame(
     ex: &mut ExplosionMotion, launch: &FlameLaunch, now: f64, frames: i32, step: i32,
     empty: extern "C" fn(&mut Vec3) -> i32, draw: extern "C" fn() -> i32,
 ) {

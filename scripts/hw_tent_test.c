@@ -906,14 +906,14 @@ static void put_gibs (void)
 	put_bytes (4, 10);	/* angle, pitch, force, style */
 }
 
-static hwcl_flame_launch_t flame_path[510];
+static hwcl_explosion_t flame_path[510];
 static int flame_count;
-static int capture_flame (const hwcl_flame_launch_t *launch, int step)
+static void capture_flame (qmodel_t *model, const void *motion)
 {
-	expect (step == flame_count / 2 && flame_count < 510, "flame layer order", step);
+	expect (model == HWCL_TEntModel (HWM_FLAMESTR) && flame_count < 510,
+			"power flame streak model", flame_count);
 	if (flame_count < 510)
-		flame_path[flame_count++] = *launch;
-	return 0;
+		memcpy (&flame_path[flame_count++], motion, offsetof(hwcl_explosion_t, model));
 }
 
 static int sound_roll, sound_draws;
@@ -3166,12 +3166,16 @@ static void test_effects (void)
 		const vec3_t delta = {.1f, -.3f, .7f};
 		const hwcl_flame_basis_t basis = {{.3f, -.4f, .5f}, {.7f, .2f, -.3f}, times[clock]};
 		flame_count = 0;
-		expect (!HWCL_TryEmitFlames (center, delta, 255, &basis, rand, q_sincosrad, capture_flame),
+		reset_world ();
+		srand (42);
+		expect (!HWCL_TryEmitFlames (center, delta, 255, &basis, rand, q_sincosrad,
+				1.25, HWCL_TryFlameModel, HWCL_FlameEmpty, capture_flame),
 				"complete power flame spiral", HWTE_POWERFLAME);
 		expect (flame_count == 510, "maximum flame path", clock);
+		srand (42);
 		for (int step = 0; step < 255; ++step)
 		{
-			const hwcl_flame_launch_t *pair = &flame_path[2 * step];
+			const hwcl_explosion_t *pair = &flame_path[2 * step];
 			float s, c;
 			q_sincosrad (((float)times[clock] + step * .3 / 8.0) * 8, &s, &c);
 			for (int layer = 0; layer < 2; ++layer)
@@ -3182,6 +3186,12 @@ static void test_effects (void)
 				VectorMA (origin, y, basis.up, origin);
 				VectorMA (velocity, x * 4.0, basis.right, velocity);
 				VectorMA (velocity, y * 4.0, basis.up, velocity);
+				origin[0] += rand () % 8 - 4;
+				origin[1] += rand () % 8 - 4;
+				origin[2] += rand () % 6 - 3;
+				expect (pair[layer].startTime == 1.25 + step * (0.3 / 8.0) &&
+						pair[layer].endTime == pair[layer].startTime + .25,
+						"paired flame launch and animation clock", step);
 				expect (!memcmp (origin, pair[layer].origin, sizeof(origin)) &&
 					!memcmp (velocity, pair[layer].velocity, sizeof(velocity)), "power flame phase and rounding", step);
 			}
