@@ -272,9 +272,9 @@ extern "C" fn try_read_shot<'a>(
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    alloc: extern "C" fn() -> *mut u8,
+    alloc: extern "C" fn(*mut u8) -> *mut u8,
     update: ExplosionUpdate, update_sprite: ExplosionUpdate,
-    emit: extern "C" fn(*mut u8, i32, *mut u8, &ExplosionMotion, i32, f32, Option<ExplosionUpdate>),
+    emit: extern "C" fn(*mut u8, i32, &ExplosionMotion, i32, f32, Option<ExplosionUpdate>),
 ) -> i32 {
     let Some(packet) = checked_directional_effect(kind, point, byte, short, read_ok) else { return 0; };
     // The flash belongs to the packet, even if the model load is cancelled.
@@ -289,7 +289,8 @@ extern "C" fn try_read_shot<'a>(
         let mut drop = flight.motion(packet.origin, now);
         drop.scale = packet.health;
         drop.effect_flags = 2; // HWEX_COLLIDE
-        emit(alloc(), kind, model, &drop, 2, 0.0, Some(update)); // rt_blood
+        let rain = |motion: &ExplosionMotion| emit(alloc(model), kind, motion, 2, 0.0, Some(update)); // rt_blood
+        rain(&drop);
         if packet.health > 90 {
             // Spread uses a true turn, not the model's 6.28.
             let spread = |byte| ((flight_radians(byte) * 360.0) as f64 / core::f64::consts::TAU) as f32;
@@ -299,7 +300,7 @@ extern "C" fn try_read_shot<'a>(
             drop.scale -= 90;
             for offset in [7.0, -7.0] {
                 drop.origin = core::array::from_fn(|i| packet.origin[i] + offset * right[i]);
-                emit(alloc(), kind, model, &drop, 2, 0.0, Some(update));
+                rain(&drop);
             }
         }
         return 0;
@@ -333,7 +334,7 @@ extern "C" fn try_read_shot<'a>(
         }
         // Allocation can recycle the core for its shell. Compare identity
         // without borrowing a pool slot across the allocation.
-        let slot = alloc();
+        let slot = alloc(model);
         let mut shot = flight.motion(packet.origin, now);
         let mut data = 0.0;
         let trail = if matches!(kind, 70 | 73) {
@@ -348,7 +349,7 @@ extern "C" fn try_read_shot<'a>(
             _ if trail != 0 => Some(update),
             _ => None,
         };
-        emit(slot, kind, model, &shot, trail, data, think);
+        emit(slot, kind, &shot, trail, data, think);
         core = slot;
     }
     0

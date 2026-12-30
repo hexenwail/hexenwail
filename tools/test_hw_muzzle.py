@@ -1829,8 +1829,7 @@ static void Steal (hwcl_explosion_t *ex)
 }
 static hwcl_explosion_t *Flyer (float x)
 {
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	ex->model = &tent_model;
+	hwcl_explosion_t *ex = HWCL_AllocExplosion (&tent_model);
 	ex->origin[0] = x;
 	ex->velocity[0] = 1000;
 	ex->startTime = cl.time;
