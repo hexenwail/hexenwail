@@ -1082,6 +1082,18 @@ fn spinning_flash(ex: &mut ExplosionMotion, spin: f32) {
     ex.light = 128;
 }
 
+// Bone and ice encode a wall hit differently. Crossbow flesh takes
+// precedence over the no-damage mark, but does not suppress its smoke.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ProjectileDecal"]
+extern "C" fn projectile_decal(kind: i32, variant: i32, material: i32) -> i32 {
+    match (kind, variant, material) {
+        (40, _, 4) => 1, // blood
+        (36 | 40, 0, _) | (42, 1, _) => 0, // impact
+        _ => -1,
+    }
+}
+
 // Only the bolt consumes a spin draw. The optional smoke starts twice
 // as far back and rises instead of spinning.
 #[cfg(feature = "cl_hw_serverdata")]

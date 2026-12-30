@@ -3125,6 +3125,11 @@ static void test_effects (void)
 		expect (!sound_draws && bone == (variant ? HWS_BONEHIT : HWS_BONEWAL) &&
 			ice == (variant == 1 ? HWS_ICEWALL : variant == 2 ? HWS_ICESHATTER : HWS_ICEFLESH),
 			"fixed impact sounds preserve the random cursor", variant);
+#ifdef GLQUAKE
+		expect (HWCL_ProjectileDecal (HWTE_HWBONEPOWER2, variant, 0) == (variant ? -1 : DECAL_IMPACT) &&
+			HWCL_ProjectileDecal (HWTE_ICEHIT, variant, 0) == (variant == 1 ? DECAL_IMPACT : -1),
+			"only bone and ice wall hits leave impact marks", variant);
+#endif
 		for (sound_roll = 0; sound_roll < 2; ++sound_roll)
 		{
 			sound_draws = 0;
@@ -3522,6 +3527,7 @@ static void check_impact_angles (void)
 	/* Prime a negative cache entry for just one model at a time. */
 	for (int missing = 0; missing < 3; ++missing)
 	for (int damage = 0; damage <= 1; ++damage)
+	for (int flesh = 0; flesh <= 1; ++flesh)
 	{
 		int arrow = missing != 1, smoke = !damage && missing != 2;
 		reset_world ();
@@ -3532,21 +3538,27 @@ static void check_impact_angles (void)
 			models_missing = false;
 		}
 		begin (HWTE_XBOWHIT);
-		put_coord3 (10, 20, 30);
+		put_coord3 (1, 2, 3);
 		put_coord3 (3, 4, 5);
-		put_byte (THINGTYPE_WOOD);
+		put_byte (flesh ? THINGTYPE_FLESH : THINGTYPE_WOOD);
 		put_byte (damage);
 		srand (42);
 		int spin = arrow ? 200 + rand () % 500 : 0;
 		int next = rand ();
 		srand (42);
 		run_exact (HWTE_XBOWHIT, "crossbow hit");
+#ifdef GLQUAKE
+		expect (!strcmp (impact.calls, flesh ? "B" : damage ? "" : "I"),
+			"crossbow flesh overrides impact independently of smoke and model availability", damage);
+#else
+		expect (!impact.calls[0], "software crossbow hit skips decals", damage);
+#endif
 		expect (rand () == next, "only a loaded bolt consumes spin", HWTE_XBOWHIT);
 		expect (live_explosions () == arrow + smoke, "independent bolt and smoke", HWTE_XBOWHIT);
 		if (arrow)
 		{
 			hwcl_explosion_t *bolt = &hwcl_explosions[0];
-			expect (bolt->origin[0] == 7 && bolt->origin[1] == 16 && bolt->origin[2] == 25 &&
+			expect (bolt->origin[0] == -2 && bolt->origin[1] == -2 && bolt->origin[2] == -2 &&
 				bolt->angles[0] == 45 && bolt->angles[1] == 53 && bolt->avel[2] == spin &&
 				bolt->exflags == HWEX_ROTATE && bolt->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT) &&
 				bolt->scale == 10 && bolt->abslight == 128 &&
@@ -3555,7 +3567,7 @@ static void check_impact_angles (void)
 		if (smoke)
 		{
 			hwcl_explosion_t *puff = &hwcl_explosions[arrow];
-			expect (puff->origin[0] == 4 && puff->origin[1] == 12 && puff->origin[2] == 20 &&
+			expect (puff->origin[0] == -5 && puff->origin[1] == -6 && puff->origin[2] == -7 &&
 				puff->angles[0] == 45 && puff->angles[1] == 53 && puff->velocity[2] == 80 &&
 				puff->flags == DRF_TRANSLUCENT && !puff->exflags && !puff->abslight &&
 				puff->endTime == cl.time + .35, "rising bolt smoke", HWTE_XBOWHIT);
