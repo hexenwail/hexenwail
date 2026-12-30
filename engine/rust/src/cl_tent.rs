@@ -1075,24 +1075,31 @@ fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_RavenSmoke"]
-extern "C" fn raven_smoke(
+#[export_name = "HWCL_TryRavenSmoke"]
+extern "C" fn try_raven_smoke(
     origin: &Vec3, now: f64, lifetime: f64, dying: i32,
-    emit: extern "C" fn(i32, &Vec3, &Vec3, f64, f64) -> i32,
-) {
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &Vec3, &Vec3, f64, f64),
+) -> i32 {
+    let mut white = core::ptr::null_mut();
+    let status = resolve(0, &mut white);
+    if status != 0 { return status; }
     let end = now + lifetime;
     if dying != 0 {
-        // A missing color must not shift or suppress its neighbors.
-        for (red, drift) in [(0, 8.0), (1, 0.0), (0, -8.0)] {
-            emit(red, origin, &[0.0, drift, -10.0], now, end);
-        }
-    } else {
-        // All three layers require the same white smoke model.
+        // Resolve red only after the first puff: cancellation preserves it.
+        if !white.is_null() { emit(white, origin, &[0.0, 8.0, -10.0], now, end); }
+        let mut red = core::ptr::null_mut();
+        let status = resolve(1, &mut red);
+        if status != 0 { return status; }
+        if !red.is_null() { emit(red, origin, &[0.0, 0.0, -10.0], now, end); }
+        if !white.is_null() { emit(white, origin, &[0.0, -8.0, -10.0], now, end); }
+    } else if !white.is_null() {
         for offset in [0.0, 5.0, 10.0] {
             let pos = [origin[0], origin[1], origin[2] - offset];
-            if emit(0, &pos, &[0.0, 0.0, 8.0], now, end) == 0 { break; }
+            emit(white, &pos, &[0.0, 0.0, 8.0], now, end);
         }
     }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

@@ -1018,12 +1018,31 @@ static void test_effects (void)
 				continue;
 			ex = &hwcl_explosions[n++];
 			expect (ex->model == HWCL_TEntModel (red ? HWM_REDSMK1 : HWM_WHTSMK1) &&
-					ex->origin[0] == 10 && ex->origin[1] == 20 && ex->velocity[0] == 0 &&
+					!ex->flags && ex->origin[0] == 10 && ex->origin[1] == 20 && ex->velocity[0] == 0 &&
 					ex->origin[2] == (r ? 30 : 30 - 5 * puff) && ex->velocity[2] == (r ? -10 : 8) &&
 					ex->velocity[1] == (r ? 8 - 8 * puff : 0) && ex->startTime == cl.time &&
 					ex->endTime == cl.time + 0.5, "raven fan or rising stack", type);
 		}
 		expect (live_explosions () == n, "only available smoke colours spawn", type);
+	}
+
+	for (int layer = 0; layer < 3; ++layer)
+	{
+		int type = layer ? HWTE_HWRAVENDIE : HWTE_HWRAVENEXPLODE;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "raven cancellation sound bank", type);
+		if (layer == 2)
+			HWCL_TEntModel (HWM_WHTSMK1);
+		cancel_model = 3;
+		host_status = 0;
+		begin (type);
+		put_coord3 (10, 20, 30);
+		run_exact (type, "cancel raven model load");
+		cancel_model = 0;
+		expect (host_status == 3 && !impact.calls[0] && live_explosions () == (layer == 2),
+				"cancelled raven keeps earlier smoke and skips sound", layer);
+		if (layer == 2)
+			expect (hwcl_explosions[0].velocity[1] == 8, "first white puff survives red cancellation", type);
 	}
 
 	/* 9. the pool: fixed size, free slots first, then the oldest start */

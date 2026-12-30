@@ -183,14 +183,20 @@ extern void HWCL_ClearTEntModels (void);
 
 /* Resolved on first use and then remembered, found or not: a missing
  * model is one filesystem search per map, not one per explosion. */
+static int HWCL_TryEffectModel (int id, qmodel_t **model)
+{
+	const char *missing = NULL;
+	int status = HWCL_TryTEntModel (id, model, &missing);
+	if (!status && missing)
+		Con_DPrintf ("HexenWorld temp entity model %s not found; "
+				"its effects will not draw\n", missing);
+	return status;
+}
+
 static qmodel_t *HWCL_TEntModel (int id)
 {
 	qmodel_t *model = NULL;
-	const char *missing = NULL;
-	Host_Propagate (HWCL_TryTEntModel (id, &model, &missing));
-	if (missing)
-		Con_DPrintf ("HexenWorld temp entity model %s not found; "
-				"its effects will not draw\n", missing);
+	Host_Propagate (HWCL_TryEffectModel (id, &model));
 	return model;
 }
 
@@ -304,8 +310,7 @@ static hwcl_explosion_t *HWCL_NewExplosion (int model)
 	return ex;
 }
 
-/* Resolve the model before entering Rust: emission only touches the pool. */
-static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
+static hwcl_explosion_t *HWCL_PlaceSmoke (qmodel_t *model, const vec3_t origin,
 		const vec3_t velocity, double start, double end)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
@@ -314,7 +319,13 @@ static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
 	VectorCopy (velocity, ex->velocity);
 	ex->startTime = start;
 	ex->endTime = end;
-	ex->flags = DRF_TRANSLUCENT;
+	return ex;
+}
+
+static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
+		const vec3_t velocity, double start, double end)
+{
+	HWCL_PlaceSmoke (model, origin, velocity, start, end)->flags = DRF_TRANSLUCENT;
 }
 
 extern void HWCL_TeleportRings (qmodel_t *model, const vec3_t pos, double now,
@@ -743,20 +754,19 @@ static void HWCL_UpdateShot (hwcl_explosion_t *ex)
 		HWCL_StepShot (ex, ex->trail, &ex->data, cl.time, host_frametime);
 }
 
-extern void HWCL_RavenSmoke (const vec3_t pos, double now, double lifetime, int dying,
-		int (*emit)(int, const vec3_t, const vec3_t, double, double));
+extern int HWCL_TryRavenSmoke (const vec3_t pos, double now, double lifetime, int dying,
+		int (*resolve)(int, qmodel_t **),
+		void (*emit)(qmodel_t *, const vec3_t, const vec3_t, double, double));
 
-static int HWCL_EmitRavenSmoke (int red, const vec3_t pos, const vec3_t velocity,
+static int HWCL_TryRavenModel (int red, qmodel_t **model)
+{
+	return HWCL_TryEffectModel (red ? HWM_REDSMK1 : HWM_WHTSMK1, model);
+}
+
+static void HWCL_EmitRavenSmoke (qmodel_t *model, const vec3_t pos, const vec3_t velocity,
 		double start, double end)
 {
-	hwcl_explosion_t *ex = HWCL_NewExplosion (red ? HWM_REDSMK1 : HWM_WHTSMK1);
-	if (!ex)
-		return 0;
-	VectorCopy (pos, ex->origin);
-	VectorCopy (velocity, ex->velocity);
-	ex->startTime = start;
-	ex->endTime = end;
-	return 1;
+	HWCL_PlaceSmoke (model, pos, velocity, start, end);
 }
 extern int HWCL_EmitTrailSprite (int trail, double now, double dt, int (*draw)(void));
 enum { HWPUFF_EMIT = 1, HWPUFF_STOP = 2 };
@@ -1116,7 +1126,13 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (pos);
 		if (msg_badread)
 			return;
-		HWCL_RavenSmoke (pos, cl.time, HX_FRAME_TIME * 10, dying, HWCL_EmitRavenSmoke);
+		int status = HWCL_TryRavenSmoke (pos, cl.time, HX_FRAME_TIME * 10, dying,
+				HWCL_TryRavenModel, HWCL_EmitRavenSmoke);
+		if (status)
+		{
+			Host_Propagate (status);
+			return;
+		}
 		HWCL_TEntSoundChan (1, dying ? HWS_RAVENDIE : HWS_RAVENGO, pos);
 		return;
 	}
