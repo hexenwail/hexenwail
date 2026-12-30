@@ -127,8 +127,11 @@ static entity_t		hwcl_explosion_ents[HWCL_MAX_EXPLOSIONS];
 static unsigned int	hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
 extern int HWCL_AllocExplosionSlot (void *pool, unsigned int *generations, int count,
 		size_t stride, size_t model_offset, size_t start_offset, double now);
+_Static_assert (HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 && HWEX_STILL_FRAME == 4,
+		"cl_tent.rs explosion motion flags");
+enum { HWFRAME_RETIRED = -2, HWFRAME_DELAYED = -1 };
 extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt,
-		int frames, int rotate, int still, float data);
+		int frames, float data, int (*empty)(vec3_t));
 
 /* Running totals, read by the developer trace and by hw_tent_test.c. */
 static int	hwcl_tent_allocs;
@@ -409,7 +412,7 @@ extern void HWCL_LaunchGib (hwcl_explosion_t *ex, double now, int angle, int pit
  * get here without a world (HWCL_ParseTempEntity drops every effect when
  * there is none, and HWCL_UpdateTempEntities returns first).  This keeps a
  * future caller from reaching the Sys_Error.  No world reads as solid. */
-static qboolean HWCL_TEntEmpty (vec3_t p)
+static int HWCL_TEntEmpty (vec3_t p)
 {
 	if (!cl.worldmodel)
 		return false;
@@ -1927,23 +1930,14 @@ void HWCL_UpdateTempEntities (void)
 		if (!ex->model)
 			continue;
 
-		if ((ex->exflags & HWEX_COLLIDE) && !HWCL_TEntEmpty (ex->origin))
-		{
-			ex->model = NULL;
-			continue;
-		}
-
-		/* if we hit endTime, get rid of explosion */
-		if (ex->endTime <= cl.time)
-		{
-			ex->model = NULL;
-			continue;
-		}
-
-		/* A delayed effect moves but does not draw or think yet. */
 		f = HWCL_StepExplosion (ex, cl.time, host_frametime, ex->model->numframes,
-				ex->exflags & HWEX_ROTATE, ex->exflags & HWEX_STILL_FRAME, ex->data);
-		if (f < 0)
+				ex->data, HWCL_TEntEmpty);
+		if (f == HWFRAME_RETIRED)
+		{
+			ex->model = NULL;
+			continue;
+		}
+		if (f == HWFRAME_DELAYED)
 			continue;
 
 		gen = hwcl_explosion_gen[i];

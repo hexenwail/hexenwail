@@ -834,22 +834,33 @@ extern "C" fn acid_chunk(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 10]) 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
-    ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, rotate: i32, still: i32, data: f32,
+    ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, data: f32,
+    empty: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
+    const ROTATE: i32 = 1;
+    const COLLIDE: i32 = 2;
+    const STILL_FRAME: i32 = 4;
+    const RETIRED: i32 = -2;
+    const DELAYED: i32 = -1;
+
+    // Probe the pre-motion position, even on the expiry tick. Delayed
+    // effects still integrate, but retired slots must not move or think.
+    if (ex.effect_flags & COLLIDE != 0 && empty(&mut ex.origin) == 0) || ex.end <= now {
+        return RETIRED;
+    }
     ex.previous = ex.origin;
     for i in 0..3 {
         // VectorMA promotes to double through host_frametime and rounds
         // only on assignment. Position uses the pre-acceleration velocity.
         ex.origin[i] = (ex.origin[i] as f64 + dt * ex.velocity[i] as f64) as f32;
         ex.velocity[i] = (ex.velocity[i] as f64 + dt * ex.acceleration[i] as f64) as f32;
-        if rotate != 0 {
+        if ex.effect_flags & ROTATE != 0 {
             ex.angles[i] = (ex.angles[i] as f64 + dt * ex.angular_velocity[i] as f64) as f32;
         }
     }
-    // Reserve -1 for a delayed start. C clamps the upper bound against
-    // the model selected by the subsequent think callback.
-    if ex.start > now { return -1; }
-    let frame = if still != 0 {
+    if ex.start > now { return DELAYED; }
+    // C clamps against the model selected by the subsequent think callback.
+    let frame = if ex.effect_flags & STILL_FRAME != 0 {
         (data as i32).max(0)
     } else if ex.end > ex.start && frames > 1 {
         ((frames - 1) as f64 * (now - ex.start) / (ex.end - ex.start)) as i32
