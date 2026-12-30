@@ -1193,7 +1193,12 @@ extern "C" fn impact_sprite(
         None => *pos,
     };
     ex.start = now;
-    ex.end = now + frames as f64 * 0.1;
+    ex.end = impact_end(now, frames);
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn impact_end(now: f64, frames: i32) -> f64 {
+    now + frames as f64 * 0.1
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1226,12 +1231,13 @@ fn read_hit_variant(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadHitLayers"]
 extern "C" fn try_read_hit_layers(
-    kind: i32, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>, draw: extern "C" fn() -> i32,
     particles: extern "C" fn(&mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     chunk: extern "C" fn(*mut u8, &Vec3, i32, &ImpactChunk),
-    sprite: extern "C" fn(*mut u8, &Vec3),
+    frames: extern "C" fn(*mut u8) -> i32,
+    sprite: extern "C" fn(*mut u8, &Vec3, f64, f64),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
     bone: extern "C" fn(&mut Vec3, BoneParticles),
 ) -> i32 {
@@ -1256,7 +1262,7 @@ extern "C" fn try_read_hit_layers(
     let mut model = core::ptr::null_mut();
     let status = resolve(id, &mut model);
     if status != 0 { return status; }
-    if !model.is_null() { sprite(model, &pos); }
+    if !model.is_null() { sprite(model, &pos, now, impact_end(now, frames(model))); }
     // Secondary bone hits draw their palette only after channel 1 playback.
     let status = sound((kind == 36) as i32, effect_sound(kind, variant, draw), &mut pos);
     if status == 0 && kind == 36 { bone(&mut pos, bone_particles(kind, 0, draw())); }

@@ -1100,6 +1100,9 @@ static void test_effects (void)
 		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
 		reset_world ();
 		expect (!HWCL_PrecacheTEntSounds (), "hit playback sound bank", type);
+		cl.time = 23.625;
+		int frames = ice ? 9 : 3;
+		HWCL_TEntModel (ice ? HWM_ICEHIT : HWM_WHTSMK1)->numframes = frames;
 		begin (type);
 		if (!ice) put_byte (1);
 		put_coord3 (1, 2, 3);
@@ -1114,6 +1117,9 @@ static void test_effects (void)
 		expect (host_status == 3 && sound_channel == !ice && live_explosions () == 1 &&
 				!strchr (impact.calls, 'p') && rand () == next,
 				"cancelled playback keeps sprite but skips bone palette", type);
+		expect (hwcl_explosions[0].startTime == cl.time &&
+				hwcl_explosions[0].endTime == cl.time + frames * .1,
+				"cancelled playback preserves the selected sprite clock", type);
 	}
 
 	/* Cancel smoke, the shard group, or the flash after a full shatter. */

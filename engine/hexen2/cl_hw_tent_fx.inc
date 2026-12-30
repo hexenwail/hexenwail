@@ -652,11 +652,12 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 }
 
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
-extern int HWCL_TryReadHitLayers (int type, double dt, int (*point)(vec3_t), int (*byte_read)(void),
+extern int HWCL_TryReadHitLayers (int type, double now, double dt, int (*point)(vec3_t), int (*byte_read)(void),
 		void (*decal)(const vec3_t, int, int, int), int (*draw)(void),
 		void (*particles)(vec3_t), int (*resolve)(int, qmodel_t **),
 		void (*chunk)(qmodel_t *, const vec3_t, int, const hwcl_impact_chunk_t *),
-		void (*sprite)(qmodel_t *, const vec3_t), int (*sound)(int, int, vec3_t),
+		int (*frames)(qmodel_t *), void (*sprite)(qmodel_t *, const vec3_t, double, double),
+		int (*sound)(int, int, vec3_t),
 		void (*bone)(vec3_t, hwcl_bone_particles_t));
 
 static void HWCL_IceParticles (vec3_t pos)
@@ -667,11 +668,18 @@ static void HWCL_IceParticles (vec3_t pos)
 	R_RunParticleEffect2 (pos, dmin, dmax, 145, pt_explode, 14);
 }
 
-static void HWCL_EmitHitSprite (qmodel_t *model, const vec3_t pos)
+static int HWCL_SpriteFrames (qmodel_t *model)
+{
+	return model->numframes;
+}
+
+static void HWCL_EmitHitSprite (qmodel_t *model, const vec3_t pos, double start, double end)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
 	ex->model = model;
-	HWCL_ImpactSprite (ex, pos, NULL, cl.time, model->numframes);
+	VectorCopy (pos, ex->origin);
+	ex->startTime = start;
+	ex->endTime = end;
 }
 
 _Static_assert (HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
@@ -1171,14 +1179,14 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWBONEPOWER2:
 	case HWTE_ICEHIT:
-		Host_Propagate (HWCL_TryReadHitLayers (type, host_frametime, HWCL_ReadTEntPoint, MSG_ReadByte,
+		Host_Propagate (HWCL_TryReadHitLayers (type, cl.time, host_frametime, HWCL_ReadTEntPoint, MSG_ReadByte,
 #ifdef GLQUAKE
 				HWCL_AddProjectileDecal,
 #else
 				NULL,
 #endif
 				rand, HWCL_IceParticles, HWCL_TryEffectModel, HWCL_EmitImpactChunk,
-				HWCL_EmitHitSprite, HWCL_TrySoundChan, HWCL_EmitBoneParticles));
+				HWCL_SpriteFrames, HWCL_EmitHitSprite, HWCL_TrySoundChan, HWCL_EmitBoneParticles));
 		return;
 
 	case HWTE_ICESTORM:
