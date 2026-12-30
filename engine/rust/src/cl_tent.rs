@@ -336,22 +336,24 @@ extern "C" fn try_read_bone_hit(
     if !flash.is_null() {
         let mut piece = ExplosionMotion::default();
         impact_sprite(&mut piece, &pos, Some(&direction), now, frames);
-        emit(flash, 1, &piece);
+        emit(flash, 0, &piece);
     }
     for (id, count) in [(GHOST_MODEL, count), (47, 20)] {
+        let ghost = id == GHOST_MODEL;
         let mut model = core::ptr::null_mut();
         let mut piece = ExplosionMotion::default();
         for index in 0..count {
             // Draw before lookup: a missing group consumes one velocity,
             // an empty group none. Finish each shard before the next draw.
-            let velocity = bone_velocity(id == GHOST_MODEL, draw);
+            let velocity = bone_velocity(ghost, draw);
             if index == 0 {
                 let status = resolve(id, &mut model, &mut frames);
                 if status != 0 { return status; }
                 if model.is_null() { break; }
             }
-            launch_bone_piece(&mut piece, &pos, &direction, now, frames, id, &velocity, draw);
-            emit(model, id, &piece);
+            launch_bone_piece(&mut piece, &pos, &direction, now, frames, ghost, &velocity, draw);
+            // Only shards retire when they leave open space.
+            emit(model, (!ghost) as i32, &piece);
         }
     }
     sound(1, 7, &mut pos) // HWS_BONEPHIT
@@ -360,11 +362,11 @@ extern "C" fn try_read_bone_hit(
 #[cfg(feature = "cl_hw_serverdata")]
 fn launch_bone_piece(
     ex: &mut ExplosionMotion, pos: &Vec3, direction: &Vec3, now: f64, frames: i32,
-    id: i32, velocity: &Vec3, draw: extern "C" fn() -> i32,
+    ghost: bool, velocity: &Vec3, draw: extern "C" fn() -> i32,
 ) {
     ex.start = now;
     ex.velocity = *velocity;
-    if id == GHOST_MODEL {
+    if ghost {
         for i in 0..3 {
             ex.origin[i] = (pos[i] + ex.velocity[i]) - 8.0 * direction[i];
         }

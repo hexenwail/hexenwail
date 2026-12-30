@@ -1319,7 +1319,7 @@ static void test_effects (void)
 		expect (live_explosions () == 21 + ghosts, "bone impact counts", r);
 		ex = hwcl_explosions;
 		expect (ex->origin[0] == 4 && ex->origin[1] == 32 && ex->origin[2] == 12 &&
-			ex->endTime == cl.time + .5, "bone flash backs up six direction units", r);
+			!ex->frameFunc && ex->endTime == cl.time + .5, "bone flash backs up six direction units", r);
 		for (n = 0; n < ghosts; ++n)
 		{
 			int x = rand () % 40 - 20;
@@ -1328,7 +1328,7 @@ static void test_effects (void)
 			ex = &hwcl_explosions[1 + n];
 			expect (ex->origin[0] == 2 + x && ex->origin[1] == 36 + y && ex->origin[2] == 6 + z &&
 					ex->velocity[2] == z + 30 && ex->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT) &&
-					ex->startTime == cl.time && ex->endTime == cl.time + (r == 1 ? 1.0 : 0.5),
+					!ex->frameFunc && ex->startTime == cl.time && ex->endTime == cl.time + (r == 1 ? 1.0 : 0.5),
 					"ghost offset, rise and independent model duration", n);
 		}
 		for (n = 0; n < 20; ++n)
