@@ -9,7 +9,7 @@
  * CL_AllocExplosion, CL_UpdateExplosions and the think functions after it.
  * Models, sounds, timings, counts and colours are the original's, and so
  * is the order of the rand() draws that feed each effect -- including the
- * ones that pick a model last (HWCL_TryPlaceDebris, HWCL_TryBurstModel).
+ * ones that pick a model last (chunks, gibs and burst sprites).
  * The exception: a few draws whose result the original computed and never
  * used (an ftemp in the grenade thinks, a teleport flash's avel with no
  * rotate flag) are dropped.  Where this file departs from the original in
@@ -474,7 +474,8 @@ extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now, double dt, void (*blood)(const vec3_t),
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
-		int (*place)(const void *, int), int (*sound)(int, vec3_t));
+		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *, int),
+		int (*sound)(int, vec3_t));
 _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE == 62,
 		"cl_tent.rs Purify impact");
 extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(void),
@@ -807,24 +808,7 @@ static int HWCL_MeteorSound (vec3_t pos)
 
 extern int HWCL_TryReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
 		double now, double unit, int (*draw)(void), void (*blood)(const vec3_t),
-		int (*place)(const void *, int, int));
-
-/* Both gibs and chunks draw the model last. Missing pieces consume all
- * launch draws but must not evict a live explosion. */
-static int HWCL_TryPlaceDebris (const void *motion, int model, int material)
-{
-	qmodel_t *mod = NULL;
-	int status = HWCL_TryEffectModel (HWM_SPLNTER1 + model, &mod);
-	if (status || !mod)
-		return status;
-	HWCL_EmitDebris (mod, motion, material);
-	return 0;
-}
-
-static int HWCL_PlaceGib (const void *motion, int model)
-{
-	return HWCL_TryPlaceDebris (motion, model, THINGTYPE_FLESH);
-}
+		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *, int));
 
 #ifdef GLQUAKE
 static void HWCL_ChunkBlood (const vec3_t pos)
@@ -1062,7 +1046,7 @@ static void HWCL_TEntEffect (int type)
 #else
 				NULL,
 #endif
-				HWCL_TryPlaceDebris));
+				HWCL_TryEffectModel, HWCL_EmitDebris));
 		return;
 
 	case HWTE_XBOWHIT:
@@ -1171,7 +1155,7 @@ static void HWCL_TEntEffect (int type)
 #else
 				NULL,
 #endif
-				rand, HWCL_TEntDirection, HWCL_PlaceGib, HWCL_TryPlaySound));
+				rand, HWCL_TEntDirection, HWCL_TryEffectModel, HWCL_EmitDebris, HWCL_TryPlaySound));
 		return;
 
 	case HWTE_PURIFY1_EFFECT:

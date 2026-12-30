@@ -457,6 +457,23 @@ fn launch_bone_piece(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+const DEBRIS_MODEL_BASE: i32 = 7; // HWM_SPLNTER1
+
+// Chunks and gibs draw their model last. A miss consumes the launch
+// draws without evicting a slot; cancellation stops the packet.
+#[cfg(feature = "cl_hw_serverdata")]
+fn try_place_debris(
+    piece: &ExplosionMotion, offset: i32, material: i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+) -> i32 {
+    let mut model = core::ptr::null_mut();
+    let status = resolve(DEBRIS_MODEL_BASE + offset, &mut model);
+    if status == 0 && !model.is_null() { emit(model, piece, material); }
+    status
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 fn try_impact_chunks(
     pos: &Vec3, material: i32, shatter: bool, count: i32,
     now: f64, draw: extern "C" fn() -> i32,
@@ -467,7 +484,7 @@ fn try_impact_chunks(
     // no percentile is drawn, even if the group loads successfully.
     let debris = crate::cl_debris::select_hw(material, 0);
     let mut model = core::ptr::null_mut();
-    let status = resolve(7 + debris.model, &mut model); // HWM_SPLNTER1 + debris offset
+    let status = resolve(DEBRIS_MODEL_BASE + debris.model, &mut model);
     if status != 0 || model.is_null() { return status; }
     let (spread, lift, spin, scale) = match material {
         ICE => (500, -50, 1, if shatter { 65 } else { 35 }),
@@ -503,7 +520,8 @@ extern "C" fn try_read_chunks(
     volume: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     now: f64, unit: f64, draw: extern "C" fn() -> i32,
     blood: Option<extern "C" fn(&Vec3)>,
-    place: extern "C" fn(&ExplosionMotion, i32, i32) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     let mut pos = [0.0; 3];
     let mut source = [0.0; 3];
@@ -526,12 +544,10 @@ extern "C" fn try_read_chunks(
             }
         }
     }
-    // Each piece competes independently for a pool slot. Missing models
-    // consume their launch draws; a cancelled load stops the packet.
     for _ in 0..count {
         let mut piece = ExplosionMotion::default();
         let model = launch_chunk(&mut piece, &pos, &source, count, scale, unit, material, now, draw);
-        let status = place(&piece, model, material);
+        let status = try_place_debris(&piece, model, material, resolve, emit);
         if status != 0 { return status; }
     }
     0
@@ -2238,7 +2254,8 @@ extern "C" fn try_read_gibs(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64, dt: f64, blood: Option<extern "C" fn(&Vec3)>, draw: extern "C" fn() -> i32,
-    direction: DirectionFn, place: extern "C" fn(&ExplosionMotion, i32) -> i32,
+    direction: DirectionFn, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
@@ -2246,7 +2263,7 @@ extern "C" fn try_read_gibs(
     let mut piece = ExplosionMotion::default();
     for _ in 0..impact_budget(dt) {
         let model = launch_gib(&mut piece, &packet, now, draw, direction);
-        let status = place(&piece, model);
+        let status = try_place_debris(&piece, model, FLESH, resolve, emit);
         if status != 0 { return status; }
     }
     // The random death variant consumes the draw after the final gib.

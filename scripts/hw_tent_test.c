@@ -4876,10 +4876,11 @@ static void check_debris (void)
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
 		int status = HWCL_TryReadChunks (0, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
-				1.0 / RAND_MAX, draw_debris, NULL, HWCL_TryPlaceDebris);
+				1.0 / RAND_MAX, draw_debris, NULL, HWCL_TryEffectModel, HWCL_EmitDebris);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
-			piece->skin == cases[i].skin && piece->flags == cases[i].flags,
+			piece->skin == cases[i].skin && piece->flags == cases[i].flags &&
+			piece->data == cases[i].material && piece->frameFunc == HWCL_ChunkThink,
 			"chunk model, skin and draw flags", cases[i].material);
 	}
 }
