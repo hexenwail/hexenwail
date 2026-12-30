@@ -959,7 +959,7 @@ static void test_missing_world (void)
 	hwcl_model_count = 2;
 	stub_fs_fileexists = 1;		/* pretend it is on disk, so no request */
 	stub_loadmodels_result = false;	/* but it will not load */
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (console_said ("could not be found or downloaded"),
 		"a missing world was not reported");
 	CHECK (console_said ("maps/nosuch.bsp"), "the report did not name the map");
@@ -974,7 +974,7 @@ static void test_missing_world (void)
 	stub_fs_fileexists = 1;
 	stub_loadmodels_result = true;
 	hwcl_model_count = 2;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (rec_disconnects == 0, "a loadable world disconnected");
 	CHECK (sent_cmd ("prespawn 7 0"), "a loadable world did not ask to spawn");
 	CHECK (!strcmp (rec_status, "Receiving world state"),
@@ -996,7 +996,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[3], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 4;
 	stub_fs_fileexists = 0;		/* nothing on disk */
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download maps/world.bsp"),
 		"the walk did not request the first missing model");
 	CHECK (!strcmp (rec_status, "Downloading maps/world.bsp"),
@@ -1015,7 +1015,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[4], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 5;
 	stub_fs_fileexists = 0;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download models/thing.mdl"),
 		"the walk did not step over the inline brush models");
 	CHECK (!sent_cmd ("download *"), "the walk requested an inline brush model");
@@ -1035,7 +1035,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[2], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 3;
 	stub_fs_fileexists = 0;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download maps/world.bsp"), "the walk did not start at index 1");
 	rec_reset ();
 	hwcl_download_name[0] = 0;
@@ -1049,17 +1049,30 @@ static void test_walk_requests (void)
 	rec_reset ();
 	HWCL_CancelDownload ();
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
-	q_strlcpy (hwcl_sound_names[1], "misc/talk.wav", MAX_QPATH);
-	hwcl_sound_count = 2;
+	q_strlcpy (hwcl_sound_names[0], "reserved.wav", MAX_QPATH);
+	q_strlcpy (hwcl_sound_names[1], NAME_LONGEST_OK, MAX_QPATH);
+	q_strlcpy (hwcl_sound_names[3], "misc/talk.wav", MAX_QPATH);
+	q_strlcpy (hwcl_sound_names[5], "misc/last.wav", MAX_QPATH);
+	hwcl_sound_count = 6;
 	stub_fs_fileexists = 0;
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
+	CHECK (console_said ("Refusing to download unsafe path sound/"),
+		"an overlong prefixed sound was not rejected");
 	CHECK (sent_cmd ("download sound/misc/talk.wav"),
 		"the sound walk did not prefix the path");
+	rec_reset ();
+	feed_block (-1, 0, NULL, 0);
+	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download sound/misc/last.wav"),
+		"a refused sound did not resume at the next populated slot");
+	rec_reset ();
+	feed_block (-1, 0, NULL, 0);
+	CHECK (rec_loadsounds_calls == 1 && sent_cmd ("modellist 7 0"),
+		"the last refusal did not advance to the model list");
 
 	rec_reset ();
 	HWCL_CancelDownload ();
 	stub_fs_fileexists = 1;		/* all present */
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
 	CHECK (rec_loadsounds_calls == 1, "a complete sound list did not load");
 	CHECK (sent_cmd ("modellist 7 0"), "a complete sound list did not ask for models");
 }

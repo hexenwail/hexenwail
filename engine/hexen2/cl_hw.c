@@ -474,10 +474,7 @@ static void HWCL_ParsePrecacheList (qboolean models)
 	HWCL_CancelDownload ();
 	if (end > *count)
 		*count = end;
-	if (models)
-		HWCL_ModelNextDownload ();
-	else
-		HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (models ? hwcl_dl_model : hwcl_dl_sound);
 }
 
 static void HWCL_ParseServerData (void)

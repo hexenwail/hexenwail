@@ -140,6 +140,23 @@ pub unsafe extern "C" fn HWCL_ReadDownload(
     packet.data.add(start as usize)
 }
 
+// Both lists reserve slot zero. Inline brush models live in the map and
+// have no standalone file. Return an index, not a borrow across host I/O.
+fn next_precache(names: &[[c_char; 64]], start: usize, models: bool) -> Option<usize> {
+    (start.max(1)..names.len()).find(|&i| {
+        let first = names[i][0];
+        first != 0 && !(models && first == b'*' as c_char)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_NextPrecache(
+    names: *const [c_char; 64], count: c_int, start: c_int, models: c_int,
+) -> c_int {
+    let names = core::slice::from_raw_parts(names, count as usize);
+    next_precache(names, start as usize, models != 0).unwrap_or(0) as c_int
+}
+
 // The server sends zero-based chunk offsets, but slot zero is reserved.
 // Consume excess entries without growing the bound used by the loaders.
 #[no_mangle]

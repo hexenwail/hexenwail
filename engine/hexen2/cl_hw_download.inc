@@ -160,49 +160,33 @@ static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 	return false;
 }
 
-static void HWCL_SoundNextDownload (void)
+extern int HWCL_NextPrecache (const char names[][MAX_QPATH], int count,
+		int start, int models);
+
+static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
 {
-	if (hwcl_download_number == 0)
-		hwcl_download_number = 1;
-	hwcl_download_type = hwcl_dl_sound;
-	for ( ; hwcl_download_number < hwcl_sound_count; hwcl_download_number++)
+	qboolean models = type == hwcl_dl_model;
+	const char (*names)[MAX_QPATH] = models ? hwcl_model_names : hwcl_sound_names;
+	int count = models ? hwcl_model_count : hwcl_sound_count;
+	int slot;
+
+	hwcl_download_type = type;
+	while ((slot = HWCL_NextPrecache (names, count, hwcl_download_number, models)) != 0)
 	{
-		if (!hwcl_sound_names[hwcl_download_number][0])
-			continue;
-		if (!HWCL_CheckOrDownloadFile (va ("sound/%s",
-				hwcl_sound_names[hwcl_download_number])))
-		{
-			hwcl_download_number++;	/* resume after this one */
+		const char *path = models ? names[slot] : va ("sound/%s", names[slot]);
+		hwcl_download_number = slot + 1;	/* resume after a request or refusal */
+		if (!HWCL_CheckOrDownloadFile (path))
 			return;
-		}
 	}
 
 	HWCL_CancelDownload ();
-	HWCL_LoadSounds ();
-	SCR_SetLoadingStatus ("Receiving model list");
-	HWCL_StringCmd (va ("modellist %d 0", hwcl_servercount));
-}
-
-static void HWCL_ModelNextDownload (void)
-{
-	const char *name;
-
-	if (hwcl_download_number == 0)
-		hwcl_download_number = 1;
-	hwcl_download_type = hwcl_dl_model;
-	for ( ; hwcl_download_number < hwcl_model_count; hwcl_download_number++)
+	if (!models)
 	{
-		name = hwcl_model_names[hwcl_download_number];
-		if (!name[0] || name[0] == '*')
-			continue;	/* empty slot or inline brush model */
-		if (!HWCL_CheckOrDownloadFile (name))
-		{
-			hwcl_download_number++;
-			return;
-		}
+		HWCL_LoadSounds ();
+		SCR_SetLoadingStatus ("Receiving model list");
+		HWCL_StringCmd (va ("modellist %d 0", hwcl_servercount));
+		return;
 	}
-
-	HWCL_CancelDownload ();
 	if (!HWCL_LoadModels ())
 	{
 		/* Everything else is optional (a portals-less install is legal), but
@@ -254,10 +238,8 @@ static void HWCL_RequestNextDownload (void)
 	switch (hwcl_download_type)
 	{
 	case hwcl_dl_sound:
-		HWCL_SoundNextDownload ();
-		break;
 	case hwcl_dl_model:
-		HWCL_ModelNextDownload ();
+		HWCL_PrecacheNextDownload (hwcl_download_type);
 		break;
 	case hwcl_dl_skin:
 		HWCL_SkinNextDownload ();
