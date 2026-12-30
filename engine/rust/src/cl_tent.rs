@@ -186,12 +186,12 @@ fn try_lightning_burst(
 
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
-#[cfg(feature = "cl_hw_serverdata")]
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[export_name = "HWCL_TryReadShot"]
-extern "C" fn try_read_shot(
+extern "C" fn try_read_shot<'a>(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3),
     byte: extern "C" fn() -> i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    light: extern "C" fn(&Vec3, f64),
+    alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
@@ -200,7 +200,9 @@ extern "C" fn try_read_shot(
 ) -> i32 {
     let Some(packet) = checked_directional_effect(kind, point, byte, short, read_ok) else { return 0; };
     // The flash belongs to the packet, even if the model load is cancelled.
-    if kind == 75 { light(&packet.origin, now); }
+    if kind == 75 {
+        crate::cl_entities::projectile_light(alloc_light(0), &packet.origin, now, None);
+    }
     if kind == 69 {
         let mut model = core::ptr::null_mut();
         let status = resolve(74, &mut model); // HWM_SUCWP1P
@@ -1977,13 +1979,13 @@ fn flame_pair(
     })
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[export_name = "HWCL_TryReadFlames"]
-extern "C" fn try_read_flames(
+extern "C" fn try_read_flames<'a>(
     power: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     time: extern "C" fn(&mut i32) -> i32, direction: DirectionFn,
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
-    light: extern "C" fn(&Vec3), draw: extern "C" fn() -> i32,
+    alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light, draw: extern "C" fn() -> i32,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
     now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
     empty: extern "C" fn(&mut Vec3) -> i32, emit: extern "C" fn(*mut u8, &ExplosionMotion),
@@ -2006,7 +2008,7 @@ extern "C" fn try_read_flames(
         flame_step(&origin, yaw, pitch, &mut delta, None, direction);
         None
     };
-    light(&origin);
+    crate::cl_entities::projectile_light(alloc_light(0), &origin, now, Some(draw));
     let mut center = origin;
     for step in 0..count {
         let pair = match &basis {
