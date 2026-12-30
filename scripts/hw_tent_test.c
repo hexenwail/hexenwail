@@ -3640,6 +3640,28 @@ static void test_effects (void)
 			expect ((impact.channel < 0) == plays[step], "storm sound carry", HWTE_ICESTORM);
 		}
 	}
+	{
+		reset_world ();
+		stream_calls = host_status = 0;
+		const float elapsed = (float)(.6f + host_frametime);
+		srand (314);
+		int first_draw = rand ();
+		srand (314);
+		cancel_sound = 3;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "cancel storm playback");
+		cancel_sound = 0;
+		expect (host_status == 3 && !stream_calls && rand () == first_draw &&
+				hwcl_ice_sound_time == elapsed,
+				"cancelled storm retains elapsed time and skips offsets", HWTE_ICESTORM);
+		host_frametime = 0;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "retry storm playback");
+		expect (impact.channel < 0 && sound_channel == 0 && stream_calls == 5 &&
+				hwcl_ice_sound_time == (float)(elapsed - .6),
+				"retry consumes one interval before emitting beams", HWTE_ICESTORM);
+	}
+
 	reset_world ();
 	models_missing = true;
 	srand (314);

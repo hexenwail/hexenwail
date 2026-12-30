@@ -1147,6 +1147,8 @@ extern "C" fn try_burst_sprites(
     0
 }
 
+// Round before testing the threshold. A cancelled mixer call leaves the
+// interval due; even a long frame consumes at most one interval per packet.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadStorm"]
 extern "C" fn try_read_storm(
