@@ -642,9 +642,6 @@ _Static_assert (HWS_EXPLODE == 4 && HWS_PURIFY2 == 20 && HWS_ACIDHIT == 27,
 
 _Static_assert (THINGTYPE_ICE == 18 && THINGTYPE_ACID == 21 && THINGTYPE_METEOR == 22,
 		"cl_tent.rs impact materials");
-extern int HWCL_TryImpactChunks (const vec3_t pos, int material, int shatter, int count,
-		double now, int (*draw)(void), int (*resolve)(int, qmodel_t **),
-		void (*emit)(qmodel_t *, const void *, int));
 
 static void HWCL_EmitDebris (qmodel_t *model, const void *motion, int material)
 {

@@ -462,14 +462,12 @@ fn launch_bone_piece(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryImpactChunks"]
-extern "C" fn try_impact_chunks(
-    pos: &Vec3, material: i32, shatter: i32, count: i32,
+fn try_impact_chunks(
+    pos: &Vec3, material: i32, shatter: bool, count: i32,
     now: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
-    if count == 0 { return 0; }
     // These three materials have fixed models. Unlike directed chunks,
     // no percentile is drawn, even if the group loads successfully.
     let debris = crate::cl_debris::select_hw(material, 0);
@@ -477,7 +475,7 @@ extern "C" fn try_impact_chunks(
     let status = resolve(7 + debris.model, &mut model); // HWM_SPLNTER1 + debris offset
     if status != 0 || model.is_null() { return status; }
     let (spread, lift, spin, scale) = match material {
-        ICE => (500, -50, 1, if shatter != 0 { 65 } else { 35 }),
+        ICE => (500, -50, 1, if shatter { 65 } else { 35 }),
         ACID => (250, 200, 4, 45),
         METEOR => (200, 150, 4, 45),
         _ => unreachable!(),
@@ -497,7 +495,7 @@ extern "C" fn try_impact_chunks(
         piece.scale = scale + draw() % 10;
         if material == ICE {
             piece.end = now + 2.0;
-            if shatter != 0 { piece.end += 3.0; }
+            if shatter { piece.end += 3.0; }
         }
         emit(model, &piece, material);
     }
@@ -1517,7 +1515,7 @@ extern "C" fn try_read_hit_layers(
                 particles(&mut pos);
             } else {
                 let count = blast_budget(kind, dt).before;
-                let status = try_impact_chunks(&pos, ICE, (variant == 2) as i32, count, now, draw, resolve, chunk);
+                let status = try_impact_chunks(&pos, ICE, variant == 2, count, now, draw, resolve, chunk);
                 if status != 0 { return status; }
             }
             48 // ice flash, even when the shard model is missing
@@ -1838,13 +1836,13 @@ extern "C" fn try_read_blast_impact(
         if status != 0 { return status; }
     }
     if budget.before != 0 {
-        let status = try_impact_chunks(&pos, METEOR, 0, budget.before, now, draw, resolve, chunk);
+        let status = try_impact_chunks(&pos, METEOR, false, budget.before, now, draw, resolve, chunk);
         if status != 0 { return status; }
     }
     let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, now, draw, sprite_model, sprite);
     if status != 0 { return status; }
     if budget.after != 0 {
-        let status = try_impact_chunks(&pos, ACID, 0, budget.after, now, draw, resolve, chunk);
+        let status = try_impact_chunks(&pos, ACID, false, budget.after, now, draw, resolve, chunk);
         if status != 0 { return status; }
     }
     sound(budget.sound, &mut pos)
