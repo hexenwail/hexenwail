@@ -59,6 +59,7 @@ int main(void)
 		1, 0,8,128,0,8,0 /* truncated: missing second count */
 	};
 	int sequence = -1;
+	prediction_samples();
 	net_message.data = wire;
 	net_message.cursize = sizeof(wire);
 	MSG_BeginReading();
@@ -81,6 +82,5 @@ int main(void)
 	HWCL_ParseNails();
 	assert(msg_badread && msg_readcount == sizeof(wire));
 	assert(hwcl_num_packed_ravens == 1 && hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
-	prediction_samples();
 	return 0;
 }
