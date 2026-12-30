@@ -1474,6 +1474,7 @@ static void test_effects (void)
 		{
 			ex = hwcl_explosions;
 			expect (ex->origin[0] == 1 && ex->animation == HWANIM_SWORD && ex->scale == 100 &&
+					ex->flags == MLS_ABSLIGHT && !ex->exflags &&
 					ex->abslight == 128 && ex->skin == 0 && ex->endTime == cl.time + 1,
 					"sword shock uses packet origin regardless of entity", type);
 		}
@@ -1496,9 +1497,18 @@ static void test_effects (void)
 	{
 		ex = &hwcl_explosions[n];
 		expect (ex->origin[0] == n + 2 && ex->animation == HWANIM_ZAP && ex->scale == 150 &&
+				ex->flags == MLS_ABSLIGHT && !ex->exflags &&
 				ex->abslight == 224 && ex->endTime == cl.time + 0.3 && ex->skin == (rand () & 1),
 				"chain shock at each accepted destination", n);
 	}
+
+	reset_world ();
+	models_missing = true;
+	srand (42);
+	int next_skin = rand ();
+	srand (42);
+	HWCL_SpellLayer (vec3_origin, HWM_VORPSHOK, HWANIM_ZAP);
+	expect (!live_explosions () && rand () == next_skin, "missing shock skips skin draw", -1);
 
 	/* Check the native RNG cursor and sprite fields against Raven's draw order. */
 	static const struct { int type, full, reduced, spread; } blasts[] = {
@@ -2460,6 +2470,8 @@ static void test_effects (void)
 			ex = &hwcl_explosions[n];
 			expect (ex->model == HWCL_TEntModel (overlay ? HWM_STSUNSF3 : HWM_BLAST) &&
 					ex->origin[0] == 10 && ex->scale == (r ? 200 : 1) && ex->abslight == 128 &&
+					ex->exflags == HWEX_ROTATE && (ex->flags & MLS_ABSLIGHT) == MLS_ABSLIGHT &&
+					ex->animation == (overlay ? HWANIM_NONE : r ? HWANIM_SUNBALL : HWANIM_FIREBALL) &&
 					!!(ex->flags & DRF_TRANSLUCENT) == (r && !overlay) &&
 					ex->endTime == cl.time + (r ? 0.8 : 1.0), "spell layer at endpoint", r);
 		}
@@ -2471,6 +2483,18 @@ static void test_effects (void)
 					ex->scale == (!r ? 63 : (n || r == 3) ? 200 : 84), "rotation and layer scaling", r);
 		}
 	}
+
+	reset_world ();
+	expect (!HWCL_PrecacheTEntSounds (), "spell impact sound bank", -1);
+	models_missing = true;
+	entities_present = false;
+	begin (HWTE_SUNSTAFF_POWER);
+	put_short (5);
+	put_coord3 (4, 5, 6);
+	put_coord3 (1, 2, 3);
+	run_exact (HWTE_SUNSTAFF_POWER, "missing sunstaff layers");
+	expect (!live_explosions () && impact.sample && !strcmp (impact.sample, "weapons/fbfire.wav"),
+		"sun impact sound survives missing layers and beam source", -1);
 
 	/* 14. a still frame past the model's end is pinned for the renderer */
 	reset_world ();

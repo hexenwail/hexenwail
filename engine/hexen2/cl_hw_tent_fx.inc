@@ -942,17 +942,18 @@ static void HWCL_LightningBurst (int ent, vec3_t pos, qboolean radial)
 	HWCL_BurstBolts (ent, pos, rand, HWCL_EmitBurstBolt, radial ? HWCL_TEntDirection : NULL);
 }
 
-_Static_assert (HWANIM_SWORD == 3 && HWANIM_ZAP == 4 && MLS_ABSLIGHT == 7,
-		"cl_tent.rs shock animation");
-extern void HWCL_InitShock (hwcl_explosion_t *ex, double now, int animation, int skin);
+_Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
+		HWANIM_FIREBALL == 5 && HWANIM_SUNBALL == 6 && HWEX_ROTATE == 1 &&
+		(MLS_ABSLIGHT | SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER) == 7,
+		"cl_tent.rs spell impact layers");
+extern void HWCL_InitSpellLayer (hwcl_explosion_t *ex, const vec3_t pos, double now,
+		int animation, int (*draw)(void));
 
-static void HWCL_Shock (const vec3_t pos, int animation)
+static void HWCL_SpellLayer (const vec3_t pos, int model, int animation)
 {
-	hwcl_explosion_t *ex = HWCL_NewExplosion (HWM_VORPSHOK);
-	if (!ex)
-		return;
-	VectorCopy (pos, ex->origin);
-	HWCL_InitShock (ex, cl.time, animation, animation == HWANIM_ZAP ? rand() & 1 : 0);
+	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
+	if (ex)
+		HWCL_InitSpellLayer (ex, pos, cl.time, animation, rand);
 }
 
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
@@ -974,26 +975,12 @@ static void HWCL_BurstSprites (int type, const vec3_t pos, hwcl_blast_budget_t b
 	}
 }
 
-_Static_assert (HWANIM_FIREBALL == 5 && HWANIM_SUNBALL == 6, "cl_tent.rs spell animations");
-extern void HWCL_InitSpellBall (hwcl_explosion_t *ex, double now, int animation);
-
 static void HWCL_SpellImpact (vec3_t pos, int sunstaff)
 {
-	/* Both sunstaff layers rotate, but only the translucent blast shrinks.
-	 * Try the overlay even when the blast model is unavailable. */
-	for (int layer = 0; layer < (sunstaff ? 2 : 1); ++layer)
-	{
-		hwcl_explosion_t *ex = HWCL_NewExplosion (layer ? HWM_STSUNSF3 : HWM_BLAST);
-		if (!ex)
-			continue;
-		VectorCopy (pos, ex->origin);
-		ex->flags |= MLS_ABSLIGHT | SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER;
-		ex->exflags = HWEX_ROTATE;
-		if (sunstaff && !layer)
-			ex->flags |= DRF_TRANSLUCENT;
-		HWCL_InitSpellBall (ex, cl.time, layer ? HWANIM_NONE :
-				(sunstaff ? HWANIM_SUNBALL : HWANIM_FIREBALL));
-	}
+	HWCL_SpellLayer (pos, HWM_BLAST, sunstaff ? HWANIM_SUNBALL : HWANIM_FIREBALL);
+	/* The overlay survives a missing blast. */
+	if (sunstaff)
+		HWCL_SpellLayer (pos, HWM_STSUNSF3, HWANIM_NONE);
 	HWCL_TEntSound (HWS_FIREBALL, pos);
 }
 
@@ -1260,7 +1247,7 @@ static void HWCL_TEntEffect (int type)
 #endif
 		if (HWCL_TEntEntityOrigin (ent, org))
 			HWCL_LightningBurst (ent, pos, false);
-		HWCL_Shock (pos, HWANIM_SWORD);
+		HWCL_SpellLayer (pos, HWM_VORPSHOK, HWANIM_SWORD);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 
@@ -1672,7 +1659,7 @@ static int HWCL_ChainSegment (int ent, int tag, const vec3_t source, const vec3_
 	if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, tag, tag, 0.3, 0,
 			source, dest, NULL))
 		return 0;
-	HWCL_Shock (dest, HWANIM_ZAP);
+	HWCL_SpellLayer (dest, HWM_VORPSHOK, HWANIM_ZAP);
 	return 1;
 }
 

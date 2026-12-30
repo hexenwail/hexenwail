@@ -1113,19 +1113,6 @@ const SWORD: i32 = 3;
 const ZAP: i32 = 4;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitShock"]
-extern "C" fn init_shock(ex: &mut ExplosionMotion, now: f64, animation: i32, skin: i32) {
-    let chain = animation == ZAP;
-    ex.animation = animation;
-    ex.start = now;
-    ex.end = now + if chain { 0.3 } else { 1.0 };
-    ex.flags |= 7; // MLS_ABSLIGHT
-    ex.light = if chain { 224 } else { 128 };
-    ex.skin = skin;
-    ex.scale = if chain { 150 } else { 100 };
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 const FIREBALL: i32 = 5;
 #[cfg(feature = "cl_hw_serverdata")]
 const SUNBALL: i32 = 6;
@@ -1133,17 +1120,29 @@ const SUNBALL: i32 = 6;
 const SUNBALL_LIFE: f64 = 0.8;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitSpellBall"]
-extern "C" fn init_spell_ball(ex: &mut ExplosionMotion, now: f64, animation: i32) {
-    // The unanimated sunstaff overlay has the same initial size and lifetime.
-    let fire = animation == FIREBALL;
+#[export_name = "HWCL_InitSpellLayer"]
+extern "C" fn init_spell_layer(
+    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32, draw: extern "C" fn() -> i32,
+) {
+    ex.origin = *pos;
     ex.animation = animation;
-    ex.angular_velocity = [50.0; 3];
-    ex.light = 128;
-    ex.skin = 0;
-    ex.scale = if fire { 1 } else { 200 };
-    ex.start = now;
-    ex.end = now + if fire { 1.0 } else { SUNBALL_LIFE };
+    match animation {
+        SWORD => lit_sprite(ex, now, 1.0, 100),
+        ZAP => {
+            lit_sprite(ex, now, 0.3, 150);
+            ex.light = 224;
+            ex.skin = draw() & 1;
+        }
+        FIREBALL | SUNBALL | 0 => {
+            // The opaque sunstaff overlay rotates but never shrinks.
+            let (life, scale) = if animation == FIREBALL { (1.0, 1) } else { (SUNBALL_LIFE, 200) };
+            lit_sprite(ex, now, life, scale);
+            if animation == SUNBALL { ex.flags |= TRANSLUCENT; }
+            ex.effect_flags = 1; // HWEX_ROTATE
+            ex.angular_velocity = [50.0; 3];
+        }
+        _ => unreachable!(),
+    }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
