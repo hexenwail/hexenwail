@@ -395,6 +395,32 @@ extern "C" fn meteor_burst(
     ex.end = ex.start + frames as f64 * 0.03;
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct StormTick {
+    elapsed: f32,
+    remaining: f32,
+    play: i32,
+}
+
+// Round before testing the threshold. Consume at most one interval, and
+// let the caller commit the remainder only after playback returns.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_StormTick"]
+extern "C" fn storm_tick(clock: f32, dt: f64) -> StormTick {
+    let elapsed = (clock as f64 + dt) as f32;
+    let play = elapsed as f64 >= 0.6;
+    let remaining = if play { (elapsed as f64 - 0.6) as f32 } else { elapsed };
+    StormTick { elapsed, remaining, play: play as i32 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_StormBeam"]
+extern "C" fn storm_beam(org: &Vec3, x: i32, y: i32, source: &mut Vec3, dest: &mut Vec3) {
+    *source = [org[0] + (x % 100 - 50) as f32, org[1] + (y % 100 - 50) as f32, org[2]];
+    *dest = [source[0], source[1], source[2] + 128.0];
+}
+
 // Only the tick we land on can emit. Do not replay skipped tenths.
 #[cfg(feature = "cl_hw_serverdata")]
 fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
