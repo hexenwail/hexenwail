@@ -6,6 +6,8 @@
 // Copyright (C) 2007-2016  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_float, c_int, c_short};
 
 // common/q_endian.h and the supported targets' system headers.
@@ -29,10 +31,17 @@ pub extern "C" fn DetectByteorder() -> c_int {
     // COM_ValidateByteorder checks the CPU against the compiler's BYTE_ORDER.
     // Keep the word store and byte load independent of target_endian.
     let mut word = 0u32;
+    // SAFETY: the aligned local is initialized by the volatile word store;
+    // its first byte is then readable through a byte pointer.
     let first = unsafe {
         (&raw mut word).write_volatile(get_0x12345678());
         (&raw const word).cast::<u8>().read_volatile()
     };
+    detect(first)
+}
+
+#[forbid(unsafe_code)]
+fn detect(first: u8) -> c_int {
     match first {
         0x12 => BIG_ENDIAN,
         0x78 => LITTLE_ENDIAN,
@@ -77,34 +86,44 @@ extern "C" fn no_swap<T>(value: T) -> T {
     value
 }
 
-unsafe fn init_order(order: c_int) {
-    host_byteorder = order;
-    host_bigendian = c_int::from(order == BIG_ENDIAN);
-    match order {
-        BIG_ENDIAN => {
-            BigShort = Some(no_swap);
-            LittleShort = Some(ShortSwap);
-            BigLong = Some(no_swap);
-            LittleLong = Some(LongSwap);
-            BigFloat = Some(no_swap);
-            LittleFloat = Some(FloatSwap);
-        }
-        LITTLE_ENDIAN => {
-            BigShort = Some(ShortSwap);
-            LittleShort = Some(no_swap);
-            BigLong = Some(LongSwap);
-            LittleLong = Some(no_swap);
-            BigFloat = Some(FloatSwap);
-            LittleFloat = Some(no_swap);
-        }
-        _ => (),
+#[forbid(unsafe_code)]
+fn converters<T>(big: bool, swap: extern "C" fn(T) -> T) -> (Convert<T>, Convert<T>) {
+    if big {
+        (Some(no_swap), Some(swap))
+    } else {
+        (Some(swap), Some(no_swap))
     }
 }
 
-/// Called at startup, before any other thread reads the engine globals.
+/// # Safety
+/// The caller must have exclusive access to all byte order globals.
+unsafe fn init_order(order: c_int) {
+    let big = order == BIG_ENDIAN;
+    // SAFETY: startup owns both flags even for an unsupported host order.
+    unsafe {
+        host_byteorder = order;
+        host_bigendian = c_int::from(big);
+    }
+    if matches!(order, BIG_ENDIAN | LITTLE_ENDIAN) {
+        let shorts = converters(big, ShortSwap);
+        let longs = converters(big, LongSwap);
+        let floats = converters(big, FloatSwap);
+        // SAFETY: no reads of the dispatch slots can race startup.
+        unsafe {
+            (BigShort, LittleShort) = shorts;
+            (BigLong, LittleLong) = longs;
+            (BigFloat, LittleFloat) = floats;
+        }
+    }
+}
+
+/// # Safety
+/// Call at startup, before any other thread accesses the engine globals.
 #[no_mangle]
 pub unsafe extern "C" fn ByteOrder_Init() {
-    init_order(DetectByteorder());
+    let order = DetectByteorder();
+    // SAFETY: startup guarantees exclusive access to flags and dispatch slots.
+    unsafe { init_order(order) };
 }
 
 #[cfg(test)]
@@ -135,7 +154,7 @@ mod tests {
 
     #[test]
     fn runtime_dispatch_and_host_detection() {
-        // Only this test writes the globals. Finish with the native order.
+        // SAFETY: only this test accesses the globals. Finish with native order.
         unsafe {
             let f = f32::from_bits(0xffc1_2345);
             for (order, big, little) in [

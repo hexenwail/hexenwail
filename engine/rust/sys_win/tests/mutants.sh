@@ -62,31 +62,31 @@ while IFS='|' read -r file name before after; do
 done <<'MUTANTS'
 sys_win|previous instance|if !previous.is_null() {|if false && !previous.is_null() {
 sys_win|argument cap|MAX_ARGS: usize = 50|MAX_ARGS: usize = 49
-sys_win|undersize argv|let size = Sys_ArgvUTF8Size(count, wide, max);|let size = Sys_ArgvUTF8Size(count, wide, max).saturating_sub(1);
+sys_win|undersize argv|let size = unsafe { Sys_ArgvUTF8Size(count, wide, max) };|let size = unsafe { Sys_ArgvUTF8Size(count, wide, max) }.saturating_sub(1);
 sys_win|argv byte spacing|used += n as usize;|used += n as usize - 1;
 sys_win|shell release|LocalFree(wide.cast());|if count == 0 { LocalFree(wide.cast()); }
-sys_win|fallback split|while (33..=126).contains(&*line)|while (32..=126).contains(&*line)
-sys_win|relative program name|*p.argv = exe;|if p.argc == 0 { *p.argv = exe; }
+sys_win|fallback split|&& (33..=126).contains(&line[pos])|&& (32..=126).contains(&line[pos])
+sys_win|relative program name|*argv = exe;|if argc == 0 { *argv = exe; }
 sys_win|root trimming|while end > 1|while end > 0
-sys_win|ignore cwd fallback|let rc = GetCurrentDirectoryA(cap as u32, dst) as usize;|let rc = 0usize;
+sys_win|ignore cwd fallback|let rc = unsafe { GetCurrentDirectoryA(cap as u32, dst) } as usize;|let rc = 0usize;
 sys_win|report suffix|b".RPT\0"|b".TXT\0"
 sys_win|console failure|Couldn't create dedicated server console|Console creation failed
-sys_win|skip byteorder|    COM_ValidateByteorder();|    if HWSV { COM_ValidateByteorder(); }
-sys_win|ACP retry|GetLastError() == ERROR_NO_UNICODE_TRANSLATION|GetLastError() == 0
-sys_win|mkdir exists|GetLastError() == ERROR_ALREADY_EXISTS|GetLastError() == 5
+sys_win|skip byteorder|unsafe { COM_ValidateByteorder(); }|if HWSV { unsafe { COM_ValidateByteorder(); } }
+sys_win|ACP retry|GetLastError() } == ERROR_NO_UNICODE_TRANSLATION|GetLastError() } == 0
+sys_win|mkdir exists|GetLastError() } == ERROR_ALREADY_EXISTS|GetLastError() } == 5
 sys_win|transfer action|if rename {|if !rename {
-sys_win|maximum file size|(*data).low > i32::MAX|(*data).low >= i32::MAX
+sys_win|maximum file size|low > i32::MAX|low >= i32::MAX
 sys_win|directory count| !HWSV {| false {
 sys_win|directory truncation|(n as usize - 1).min(63)|(n as usize - 1).min(62)
 sys_win|echo when silent|dedicated() && sys_start::sys_nostdout.integer == 0|dedicated()
-sys_win|console wrap|(LENGTH + 1) & 255|(LENGTH + 1) & 127
-sys_win|world line separator|LINE[LENGTH] = b'\n'|LINE[LENGTH] = b' '
+sys_win|console wrap|self.len.wrapping_add(1)|self.len.wrapping_add(1) & 127
+sys_win|world line separator|self.bytes[end] = b'\n'|self.bytes[end] = b' '
 sys_win|short read diagnostic|Couldn't read console input|Short console read
-sys_win|fatal wait|Sys_DoubleTime() - begin < 60.0|Sys_DoubleTime() - begin <= 60.0
-sys_win|GUI dialog|if !dedicated() {|if dedicated() {
-sys_win|quit console|if CLIENT && dedicated()|if !CLIENT && dedicated()
+sys_win|fatal wait|Sys_DoubleTime() } - begin < 60.0|Sys_DoubleTime() } - begin <= 60.0
+sys_win|GUI dialog|if !unsafe { dedicated() } {|if unsafe { dedicated() } {
+sys_win|quit console|if CLIENT && unsafe { dedicated() }|if !CLIENT && unsafe { dedicated() }
 sys_win|world devlog index|devlog = COM_CheckParm(c"-devlog".as_ptr());|devlog = 1;
-sys_win|clock wrap|u32::MAX - START + now|u32::MAX - START + now + 1
+sys_win|clock wrap|u32::MAX - start + now|u32::MAX - start + now + 1
 sys_win|date month|(0, st.month)|(0, st.day)
 sys_start|help priority|b"-?" => return Action::Help|b"-!" => return Action::Help
 sys_start|heap scale|wrapping_mul(1024)|wrapping_mul(512)

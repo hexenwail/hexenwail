@@ -26,13 +26,18 @@ macro_rules! vm_import {
         use $crate::$module::$body;
 
         #[cfg(not($guard))]
+        /// # Safety
+        #[doc = concat!("Uphold `", stringify!($legacy), "`'s engine and argument contracts, including reentrant access to host state.")]
+        #[deny(unsafe_op_in_unsafe_fn)]
         unsafe fn $body($($arg: $ty),*) -> $crate::vm_callback::VmResult<$crate::vm_import!(@ret $($ret)?)> {
             #[cfg(not(feature = "vm_callbacks"))]
             {
                 extern "C" {
                     fn $legacy($($arg: $ty),*) $(-> $ret)?;
                 }
-                Ok($legacy($($arg),*))
+                // SAFETY: the isolated host implements the same legacy ABI and
+                // receives the caller's arguments unchanged.
+                Ok(unsafe { $legacy($($arg),*) })
             }
             #[cfg(feature = "vm_callbacks")]
             {
@@ -46,11 +51,15 @@ macro_rules! vm_import {
     (@ret) => { () };
     (@ret $ret:ty) => { $ret };
     (@checked $checked:ident($($arg:ident),*)) => {
-        $crate::vm_callback::status($checked($($arg),*))
+        // SAFETY: the checked callback takes the same arguments; cancellation
+        // is returned to the caller rather than propagated across Rust.
+        $crate::vm_callback::status(unsafe { $checked($($arg),*) })
     };
     (@checked $checked:ident($($arg:ident),*) -> $ret:ty) => {{
         let mut out = <$ret>::default();
-        $crate::vm_callback::status($checked($($arg,)* &mut out))?;
+        // SAFETY: out is private writable storage for the duration of the call.
+        // Do not publish it if the checked callback reports cancellation.
+        $crate::vm_callback::status(unsafe { $checked($($arg,)* &mut out) })?;
         Ok(out)
     }};
 }
@@ -237,6 +246,8 @@ macro_rules! vm_call {
 }
 
 pub mod vm_callback {
+    #![deny(unsafe_op_in_unsafe_fn)]
+
     use core::ffi::{c_char, c_int};
 
     // The C driver owns the first diagnostic. Cancellation is not a
@@ -249,6 +260,10 @@ pub mod vm_callback {
 
     /// Only the listen host can recover. Record its diagnostic before returning
     /// through Rust; the outer C driver will perform the non-local exit.
+    ///
+    /// # Safety
+    /// Pass a readable terminated message on the host thread. Without checked
+    /// callbacks the error handler must terminate, not jump over Rust frames.
     #[cfg(any(
         feature = "cl_input",
         feature = "sv_main_spawn",
@@ -260,13 +275,15 @@ pub mod vm_callback {
         #[cfg(feature = "vm_callbacks")]
         {
             extern "C" { fn Host_RecordError(message: *const c_char); }
-            Host_RecordError(message);
+            // SAFETY: the host copies the message before returning.
+            unsafe { Host_RecordError(message) };
             Err(Cancelled)
         }
         #[cfg(not(feature = "vm_callbacks"))]
         {
             extern "C" { fn Host_Error(format: *const c_char, ...) -> !; }
-            Host_Error(c"%s".as_ptr(), message);
+            // SAFETY: the fixed format consumes exactly the caller's string.
+            unsafe { Host_Error(c"%s".as_ptr(), message) };
         }
     }
 
@@ -277,20 +294,31 @@ pub mod vm_callback {
     // Loading and game switches also call back into the listen host.
     // Keep the recovery target in C, below the current Rust frame.
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+    /// # Safety
+    /// Meet the callback's preconditions and release any references to state
+    /// that the callback can mutate or free before invoking it.
     pub unsafe fn invoke(callback: unsafe extern "C" fn()) -> VmResult<()> {
         extern "C" {
             fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
         }
-        status(Cmd_TryInvoke(callback))
+        // SAFETY: the C trampoline catches non-local exits below this frame.
+        status(unsafe { Cmd_TryInvoke(callback) })
     }
 
     #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+    /// # Safety
+    /// Meet the callback's preconditions with no conflicting borrows. Without
+    /// a trampoline the callback must return normally or terminate the process.
     pub unsafe fn invoke(callback: unsafe extern "C" fn()) -> VmResult<()> {
-        callback();
+        // SAFETY: the caller establishes the direct callback contract above.
+        unsafe { callback() };
         Ok(())
     }
 
-
+    /// # Safety
+    /// Run on the VM thread with a loaded program and the argument globals set.
+    /// Provide the host's diagnostic name pointer and allow reentrant access
+    /// to edicts and globals. Do not retain borrows into that state.
     #[inline]
     pub unsafe fn execute(fnum: c_int, name: *const c_char) -> VmResult<()> {
         extern "C" {
@@ -299,7 +327,9 @@ pub mod vm_callback {
             #[cfg(feature = "vm_callbacks")]
             fn PR_TryExecuteProgram(fnum: c_int, funcname: *const c_char) -> c_int;
         }
-        vm_call!(PR_ExecuteProgram, PR_TryExecuteProgram, fnum, name)
+        // SAFETY: the selected VM entry uses the caller's live program and
+        // arguments. Checked hosts return cancellation before Rust unwinds.
+        unsafe { vm_call!(PR_ExecuteProgram, PR_TryExecuteProgram, fnum, name) }
     }
 }
 

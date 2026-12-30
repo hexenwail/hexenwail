@@ -1063,7 +1063,9 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     *sv_globals.serverflags = svs.serverflags as c_float;
 
     loading_step(5)?;
-    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, brush::entities(worldmodel()))?;
+    // SAFETY: the active map owns the entity text through this load. No
+    // model borrow survives entry into spawn functions.
+    unsafe { crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, brush::entities(worldmodel())) }?;
 
     sv.active = 1;
     edicts::activate_and_settle(

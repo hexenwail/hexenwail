@@ -700,8 +700,9 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // run the frame start qc function to let progs check cvars
     prog_start_frame()?;
 
-    // load and spawn all other entities
-    crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *at::<*const c_char>(*f.world, f.model_entities))?;
+    // SAFETY: the loaded world owns the entity string through this call.
+    // Fetch its pointer after StartFrame, without borrowing across spawn.
+    unsafe { crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, *at::<*const c_char>(*f.world, f.model_entities)) }?;
 
     // look up some model indexes for specialized message compression
     SV_FindModelNumbers();
