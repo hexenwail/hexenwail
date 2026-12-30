@@ -647,6 +647,7 @@ static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
  * the cvar 0. */
 static unsigned int hwcl_packed_serial, hwcl_packed_handed;
 
+extern int HWCL_AdvancePackedFrame (vec3_t spin, double dt, unsigned int serial, unsigned int *handed);
 extern int HWCL_ProjectPool (mz_hwpooled_t *out,
 		const hwcl_packed_missile_t *missiles, int missile_count, qmodel_t *const missile_models[2],
 		const hwcl_packed_raven_t *ravens, int raven_count, qmodel_t *const raven_models[2]);
@@ -656,9 +657,6 @@ static void HWCL_PackedMuzzle (qmodel_t *const *raven_models, qmodel_t *const *m
 	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
 	int n;
 
-	if (hwcl_packed_handed == hwcl_packed_serial)
-		return;
-	hwcl_packed_handed = hwcl_packed_serial;
 	n = HWCL_ProjectPool (pooled,
 			hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
 			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models);
@@ -680,9 +678,8 @@ void HWCL_LinkPackedProjectiles (void)
 	missile_models[0] = HWCL_PrecacheModelNamed ("models/ball.mdl");
 	missile_models[1] = HWCL_PrecacheModelNamed ("models/newmmis.mdl");
 
-	missilestar_angles[1] += host_frametime * 300.0f;
-	missilestar_angles[2] += host_frametime * 400.0f;
-	HWCL_PackedMuzzle (raven_models, missile_models);
+	if (HWCL_AdvancePackedFrame (missilestar_angles, host_frametime, hwcl_packed_serial, &hwcl_packed_handed))
+		HWCL_PackedMuzzle (raven_models, missile_models);
 
 	for (i = 0; i < hwcl_num_packed_ravens; i++)
 	{

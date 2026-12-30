@@ -2971,7 +2971,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
         raise ValueError("mz_hwpooled_t (cl_muzzle.h) or hwcl_packed_serial (cl_hw.c) not found")
     out = "".join(re.findall(r"^#define (?:HWCL_MAX_EXPLOSIONS|HWEX_\w+)\b.*\n", fx, re.M))
     out += proj + t2.group(0) + t3.group(0)
-    out += "".join(re.findall(r"^extern int HWCL_Project(?:Raven|Missile|Pool) \([^;]+;\n", hw, re.M))
+    out += "".join(re.findall(r"^extern int HWCL_(?:AdvancePackedFrame|Project(?:Raven|Missile|Pool)) \([^;]+;\n", hw, re.M))
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
@@ -3529,7 +3529,8 @@ MUTANTS = [
      "\t\tif (m->state == MZ_SLIDING)\n\t\t\tmz_pool[m->pool].group = m->group;\n", "", 1),
     # slice 3, cl_hw.c
     ("the pool handed over every frame", "clhw",
-     "\tif (hwcl_packed_handed == hwcl_packed_serial)\n\t\treturn;\n", "", 1),
+     "host_frametime, hwcl_packed_serial, &hwcl_packed_handed)",
+     "host_frametime, ++hwcl_packed_serial, &hwcl_packed_handed)", 1),
     ("the ravens slid as the missiles' entries", "clhw",
      "CL_Muzzle_HWPoolSlide (hwcl_num_packed_missiles + i, ent);", "CL_Muzzle_HWPoolSlide (i, ent);", 1),
     ("no slide for the packed missiles", "clhw",

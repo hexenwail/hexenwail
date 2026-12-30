@@ -46,6 +46,15 @@ struct Pooled {
     model: Model,
 }
 
+// Spin follows render time, but muzzle tracking consumes each message once,
+// including empty messages that retire the previous pool.
+#[export_name = "HWCL_AdvancePackedFrame"]
+extern "C" fn advance_frame(spin: &mut [f32; 3], dt: f64, serial: u32, handed: &mut u32) -> i32 {
+    spin[1] = (f64::from(spin[1]) + dt * 300.0) as f32;
+    spin[2] = (f64::from(spin[2]) + dt * 400.0) as f32;
+    (core::mem::replace(handed, serial) != serial) as i32
+}
+
 // Slide indices follow message order, not draw order. Missing models
 // still occupy their original slots even though rendering skips them.
 #[export_name = "HWCL_ProjectPool"]

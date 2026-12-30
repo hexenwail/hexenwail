@@ -1652,6 +1652,16 @@ static void packed_poses (void)
 	hwcl_packed_raven_t ravens[HWCL_MAX_PACKED_RAVENS] = {0};
 	mz_hwpooled_t pool[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
 	qmodel_t *raven_models[2] = {&second, &model};
+	unsigned int handed = 0;
+	vec3_t angles = {7, 0, 0};
+
+	assert (!HWCL_AdvancePackedFrame (angles, 0.125, 0, &handed));
+	assert (angles[0] == 7 && angles[1] == 37.5f && angles[2] == 50);
+	assert (HWCL_AdvancePackedFrame (angles, 0.125, ~0u, &handed));
+	assert (!HWCL_AdvancePackedFrame (angles, 0.125, ~0u, &handed));
+	assert (angles[1] == 112.5f && angles[2] == 150);
+	assert (HWCL_AdvancePackedFrame (angles, 0, 0, &handed));
+	assert (handed == 0 && angles[1] == 112.5f && angles[2] == 150);
 
 	assert (!HWCL_ProjectPool (pool, missiles, 0, models, ravens, 0, raven_models));
 	missiles[0] = missile;
