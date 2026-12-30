@@ -351,7 +351,14 @@ static void R_RocketTrail (vec3_t a, vec3_t b, int t)
 	trail_start_z = a[2];
 }
 static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
-{ (void)o; (void)a; (void)b; (void)c; (void)e; (void)n; }
+{
+	(void)a; (void)b;
+	if (e == pt_darken && n == 20)
+	{
+		record ('b', o);
+		impact.color = c;
+	}
+}
 static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 { (void)o; (void)r; (void)c; (void)e; (void)n; }
 static void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
@@ -1629,6 +1636,35 @@ static void test_effects (void)
 	ex->data = THINGTYPE_GREENFLESH;
 	HWCL_ChunkThink (ex);
 	expect (chunk_trail == rt_grensmoke, "green flesh uses grenade smoke", -1);
+
+	/* Only fast red flesh and acid consume a collision draw. Both
+	 * effects must see the previous position, before gravity resumes. */
+	for (int material = 0; material < 3; ++material)
+	for (int speed = 100; speed <= 101; ++speed)
+	for (int seed = 1; seed <= 8; ++seed)
+	{
+		int draw, next;
+		reset_world ();
+		test_leaf.contents = CONTENTS_SOLID;
+		ex = HWCL_NewExplosion (HWM_FLESH1);
+		ex->data = material == 0 ? THINGTYPE_FLESH : material == 1 ? THINGTYPE_ACID : THINGTYPE_GREENFLESH;
+		VectorSet (ex->oldorg, 1, 2, 3);
+		ex->velocity[0] = speed;
+		srand (seed);
+		draw = speed > 100 && material != 2 ? rand() : -1;
+		next = rand();
+		srand (seed);
+		memset (&impact, 0, sizeof(impact));
+		HWCL_ChunkThink (ex);
+		expect (rand() == next && ex->origin[2] == 3 && !ex->velocity[0] && ex->velocity[2] == -8,
+			"chunk rollback, draw and gravity order", material);
+		if (draw >= 0 && material == 0)
+			expect (!strcmp (impact.calls, "b") && impact.color == 136 + draw % 5, "flesh splash", speed);
+		else if (draw >= 0 && draw % 3 == 0)
+			expect (!strcmp (impact.calls, "a"), "acid fizzle", speed);
+		else
+			expect (!impact.calls[0], "silent chunk collision", speed);
+	}
 
 	reset_world ();
 	int last_roll;
