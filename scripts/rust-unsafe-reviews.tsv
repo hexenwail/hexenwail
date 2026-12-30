@@ -4,7 +4,7 @@
 engine/rust/src/huffman.rs	#2112: Input spans cover the specified packet and the caller supplies room for the result. Traverse initialized codec tables and bound each decoded write by the output limit.
 engine/rust/src/info_pair.rs	#2112: Read only through the next field delimiter or NUL. When the input aliases the rotating scratch slot, forward writes must not overwrite unread bytes.
 engine/rust/src/info_str.rs	#2112: Host strings are terminated and mutations fit the supplied capacity. Copy overlapping tails in place and keep rotating result buffers independent of the source walk.
-engine/rust/src/msg_io.rs	#2112: The engine owns the active message and cursor. Read only initialized bytes, preserve sticky failures, and write only into space reserved for each field.
+engine/rust/src/msg_io.rs	#2249: The engine owns the active message and cursor. Command text is disjoint and stable across both reservations and diagnostics. Preserve #2112 initialized reads, sticky failures and per-field write bounds.
 engine/rust/src/net_chan.rs	#2112: Caller supplies a live channel with initialized queues; bound the header and both payloads by the current packet buffer and release views before transmission.
 engine/rust/src/net_dgrm_control.rs	#2112: Parse only the received control message and end access to global packet state before invoking a driver or building the reply.
 engine/rust/src/net_dgrm_control/client.rs	#2112: Copy reply fields out of the active message before polling again; driver callbacks may replace message and address state.

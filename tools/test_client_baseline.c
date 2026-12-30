@@ -1133,6 +1133,30 @@ static void appearance (const char *skin, int playerclass, int top, int bottom)
 	userinfo (0, info);
 }
 
+static void reliable_commands (void)
+{
+	static const byte expected[] = "\004new\0\004say \"two  words\"\0\004spawn 1 2";
+	byte data[sizeof(expected) + 1];
+	sizebuf_t *message = &hwcl_netchan.message;
+	SZ_Init (message, data, sizeof(expected));
+	data[sizeof(expected)] = 0xa5;
+	HWCL_StringCmd ("new");
+	HWCL_StringCmd ("say \"two  words\"");
+	MSG_WriteStringCmd (message, "spawn ");
+	SZ_Print (message, "1 2");
+	assert (!message->overflowed && message->cursize == sizeof(expected));
+	assert (!memcmp (data, expected, sizeof(expected)) && data[sizeof(expected)] == 0xa5);
+
+	/* Only the opcode fits. The text reservation restarts the buffer;
+	 * the netchan uses the overflow flag to reject this payload. */
+	message->allowoverflow = true;
+	message->cursize--;
+	HWCL_StringCmd ("new");
+	assert (message->overflowed && message->cursize == 4 && !memcmp (data, "new", 4));
+	assert (data[sizeof(expected)] == 0xa5);
+	memset (message, 0, sizeof(*message));
+}
+
 static void hw_handshake_deadlines (void)
 {
 	hwcl_handshake_t state = {0};
@@ -1331,6 +1355,7 @@ int main (void)
 	scoreboard_updates ();
 	hw_skipped_presentation ();
 	hw_hud ();
+	reliable_commands ();
 	hw_handshake_deadlines ();
 	hw_connect_packet ();
 	hw_connectionless_replies ();
