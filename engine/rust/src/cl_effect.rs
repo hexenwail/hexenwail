@@ -149,27 +149,9 @@ mod live {
         fn CL_Muzzle_HWEffectMoved(idx: i32, ent: *mut RenderEntity);
     }
 
-    // Unlike stream segments, projectile orientation keeps fractional degrees.
-    fn orientation([x, y, z]: Vec3) -> Vec3 {
-        if x == 0.0 && y == 0.0 {
-            return [if z > 0.0 { 90.0 } else { 270.0 }, 0.0, 0.0];
-        }
-        fn degrees(y: f32, x: f32) -> f32 {
-            extern "C" {
-                fn atan2(y: f64, x: f64) -> f64;
-            }
-            let a = (unsafe { atan2(y as f64, x as f64) } * 180.0 / core::f64::consts::PI) as f32;
-            if a < 0.0 {
-                a + 360.0
-            } else {
-                a
-            }
-        }
-        [
-            degrees(z, crate::cl_stream::fast_sqrt(x * x + y * y)),
-            degrees(y, x),
-            0.0,
-        ]
+    fn orientation(v: Vec3) -> Vec3 {
+        use crate::cl_orientation::{angles, Precision};
+        angles(v, crate::cl_stream::fast_sqrt, Precision::Fractional)
     }
 
     extern "C" {
