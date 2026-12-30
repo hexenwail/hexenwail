@@ -574,22 +574,17 @@ unsafe fn update_to_reliable_messages() {
         let hc = clients.add(i as usize);
         host_client = hc;
         let ent = (*hc).edict;
-        // int != float: the int widens, as C's usual arithmetic
-        // conversions do it.
-        if (*hc).old_frags as f32 != (*ent).v.frags {
-            let mut j: c_int = 0;
-            while j < maxclients {
+        crate::sv_clientdata::update_frags(
+            SVC_UPDATEFRAGS,
+            i,
+            || &raw mut (*hc).old_frags,
+            || (*ent).v.frags,
+            (0..maxclients).filter_map(|j| {
                 let client = clients.add(j as usize);
-                if (*client).active != 0 {
-                    let cmsg = &raw mut (*client).message;
-                    MSG_WriteByte(cmsg, SVC_UPDATEFRAGS);
-                    MSG_WriteByte(cmsg, i);
-                    MSG_WriteShort(cmsg, cvt_c((*ent).v.frags));
-                }
-                j += 1;
-            }
-            (*hc).old_frags = cvt_c((*ent).v.frags);
-        }
+                ((*client).active != 0).then_some(&raw mut (*client).message)
+            }),
+            |_| {},
+        );
         i += 1;
     }
 
