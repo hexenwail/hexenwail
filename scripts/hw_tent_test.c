@@ -5071,6 +5071,16 @@ int main (void)
 		run_exact (HWTE_CHAINLIGHTNING, "chain lightning list");
 	}
 
+	/* A partial entity short must not consume its low byte as a reflection count. */
+	for (int chain = 0; chain <= 1; ++chain)
+	{
+		int type = chain ? HWTE_CHAINLIGHTNING : HWTE_SUNSTAFF_CHEAP;
+		begin (type);
+		put_byte (255);
+		expect (HWCL_ParseTempEntity () && msg_badread && msg_readcount == 1,
+				"short beam header stops before endpoint data", type);
+	}
+
 	/* 4. a truncated chain (no terminator) must stop at the end */
 	begin (HWTE_CHAINLIGHTNING);
 	put_short (7);

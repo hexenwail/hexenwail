@@ -400,15 +400,8 @@ static void HWCL_AddProjectileDecal (const vec3_t pos, int type, int variant, in
 }
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
-extern int HWCL_TryReadCubeBeam (int (*pair)(int *, int *), int (*lookup)(int, vec3_t),
+extern int HWCL_TryReadCubeBeam (int (*read_short)(void), int (*read_ok)(void), int (*lookup)(int, vec3_t),
 		int (*play)(int, vec3_t), int (*emit)(int, vec3_t, vec3_t));
-
-static int HWCL_ReadCubePair (int *cube, int *target)
-{
-	*cube = MSG_ReadShort ();
-	*target = MSG_ReadShort ();
-	return !msg_badread;
-}
 
 static int HWCL_EmitCubeBeam (int ent, vec3_t source, vec3_t dest)
 {
@@ -1168,7 +1161,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_CUBEBEAM:
-		Host_Propagate (HWCL_TryReadCubeBeam (HWCL_ReadCubePair, HWCL_TEntEntityOrigin,
+		Host_Propagate (HWCL_TryReadCubeBeam (MSG_ReadShort, HWCL_EffectReadOK, HWCL_TEntEntityOrigin,
 				HWCL_TryPlaySound, HWCL_EmitCubeBeam));
 		return;
 
@@ -1176,7 +1169,8 @@ static void HWCL_TEntEffect (int type)
 }
 
 _Static_assert (HWBEAM_SUN == 0 && HWBEAM_CHAIN == 5, "cl_tent.rs variable beam profiles");
-extern int HWCL_TryReadBeam (int type, int ent, int (*read_byte)(void), int (*read_point)(vec3_t),
+extern int HWCL_TryReadBeam (int type, int entity_limit, int (*read_short)(void), int (*read_ok)(void),
+		int (*read_byte)(void), int (*read_point)(vec3_t),
 		int (*resolve)(int, qmodel_t **), int (*origin)(int, vec3_t), int (*draw)(void),
 		int (*submit)(hwcl_beam_t *, int, int, const vec3_t, const vec3_t, const vec3_t),
 		double now, void (*emit)(qmodel_t *, const void *));

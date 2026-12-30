@@ -156,7 +156,7 @@ extern int HWCL_TryReadImpact (int kind, int (*read_byte)(void), int (*read_poin
  * packet rather than misread it. */
 static qboolean HWCL_ParseTempEntity (void)
 {
-	int	type, h2type, count, ent, start, allocs, streams;
+	int	type, h2type, count, start, allocs, streams;
 
 	type = MSG_ReadByte ();
 	if (msg_badread)
@@ -180,11 +180,10 @@ static qboolean HWCL_ParseTempEntity (void)
 
 	case HWTE_SUNSTAFF_CHEAP:
 	case HWTE_CHAINLIGHTNING:
-		ent = MSG_ReadShort ();
-		if (!msg_badread)
-			Host_Propagate (HWCL_TryReadBeam (type, ent, MSG_ReadByte, HWCL_ReadTEntPoint,
-					cl.worldmodel && ent >= 0 && ent < HWCL_MAX_ENTITIES ? HWCL_TryEffectModel : NULL,
-					HWCL_TEntEntityOrigin, rand, HWCL_SubmitBeam, cl.time, HWCL_EmitMotion));
+		Host_Propagate (HWCL_TryReadBeam (type, cl.worldmodel ? HWCL_MAX_ENTITIES : 0,
+				MSG_ReadShort, HWCL_EffectReadOK, MSG_ReadByte, HWCL_ReadTEntPoint,
+				HWCL_TryEffectModel, HWCL_TEntEntityOrigin, rand, HWCL_SubmitBeam,
+				cl.time, HWCL_EmitMotion));
 		return true;
 
 	default:

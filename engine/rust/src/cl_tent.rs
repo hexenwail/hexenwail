@@ -85,13 +85,14 @@ struct Flight {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadCubeBeam"]
 extern "C" fn try_read_cube_beam(
-    pair: extern "C" fn(&mut i32, &mut i32) -> i32,
+    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     lookup: extern "C" fn(i32, &mut Vec3) -> i32,
     play: extern "C" fn(i32, &mut Vec3) -> i32,
     emit: extern "C" fn(i32, &mut Vec3, &mut Vec3) -> i32,
 ) -> i32 {
-    let (mut cube_id, mut target_id) = (0, 0);
-    if pair(&mut cube_id, &mut target_id) == 0 { return 0; }
+    let cube_id = short();
+    let target_id = short();
+    if read_ok() == 0 { return 0; }
     let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
     let cube = lookup(cube_id, source) != 0;
     let target = lookup(target_id, dest) != 0;
@@ -2844,13 +2845,16 @@ pub enum Action {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadBeam"]
 extern "C" fn try_read_beam(
-    kind: i32, entity: i32, read_byte: extern "C" fn() -> i32,
-    read_point: extern "C" fn(&mut Vec3) -> i32,
-    resolve: Option<extern "C" fn(i32, &mut *mut u8) -> i32>,
+    kind: i32, entity_limit: i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+    read_byte: extern "C" fn() -> i32, read_point: extern "C" fn(&mut Vec3) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     origin: extern "C" fn(i32, &mut Vec3) -> i32, draw: extern "C" fn() -> i32,
     submit: extern "C" fn(&mut BeamPlan, i32, i32, &Vec3, &Vec3, Option<&Vec3>) -> i32,
-    now: f64, emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    now: f64, emit: MotionEmit,
 ) -> i32 {
+    let entity = short();
+    // A complete -1 still has endpoints to drain; a short read does not.
+    if read_ok() == 0 { return 0; }
     let mut points = [[0.0; 3]; 9];
     let (counted, limit, profile) = match kind {
         45 => {
@@ -2873,8 +2877,8 @@ extern "C" fn try_read_beam(
             kept += 1;
         }
     }
-    let Some(resolve) = resolve else { return 0; };
-    if kept < 2 { return 0; }
+    // Before signon the entity range is empty, even for world beams.
+    if kept < 2 || !(0..entity_limit).contains(&entity) { return 0; }
     let mut caster = [0.0; 3];
     let attachment = if counted.is_some() {
         if origin(entity, &mut caster) == 0 { return 0; }
