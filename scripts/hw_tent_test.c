@@ -162,7 +162,7 @@ void R_RunParticleEffect (vec3_t o, vec3_t d, int c, int n)
 	impact.color = c;
 	impact.particles = n;
 }
-static void R_BlobExplosion (vec3_t o) { record ('b', o); }
+void R_BlobExplosion (vec3_t o) { record ('b', o); }
 
 static int verbose;
 static int model_warnings;
@@ -581,6 +581,13 @@ static void test_impacts (void)
 	/* HW tar has a scorch (unlike H2 tar), then a blob and a sound from
 	 * the HW cache. Its negative sound entity cycles, even for a miss. */
 	expect (!HWCL_PrecacheTEntSounds (), "HW sound bank loaded", 4);
+	for (int bytes = 0; bytes < 6; ++bytes)
+	{
+		begin (HWTE_TAREXPLOSION);
+		put_bytes (bytes, 255);
+		expect (HWCL_ParseTempEntity () && msg_badread && !impact.calls[0],
+			"truncated tar produces no scorch, blob or sound", bytes);
+	}
 	for (int i = 0; i < 21; i++)
 	{
 		if (i == 20)
