@@ -144,7 +144,7 @@ the cvar's default and registration, every HexenWorld entry point returning
 at once with the cvar 0, the HexenWorld clear in CL_Muzzle_BeginFrame, the
 latch being taken, the hooks at the four effect paths and the round trip;
 and for the temp entities, their numbers against cl_hw_tent.inc's and the
-seven hand-overs in cl_hw_tent_fx.inc (none in a stream or burst); for the
+absence of hand-overs in streams or bursts; for the
 pooled flyers, a new pool serial per server message, the pool handed over
 before any of it is drawn, the tracks cleared with the rest; for the
 packet entities, the hand-over at the end of HWCL_CopyEntity and the judge
@@ -3059,14 +3059,10 @@ HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved",
               "CL_Muzzle_EffectTrail", "CL_Muzzle_NewHWTEnt", "CL_Muzzle_HWTEntSlide",
               "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide", "CL_Muzzle_NewHWEntity", "CL_Muzzle_HWEntities")
 
-# The temp entities cl_muzzle_hw slides, by cl_hw_tent.inc's names, and how
-# many parts each hands to HWCL_TEntMuzzle in cl_hw_tent_fx.inc (the blood
-# rain's 1 or 3 drops in one loop, the axe's blade and tail, the ice shard's
-# two models, one call for the six other single-model flyers, the lightning
-# ball's own).
+# scripts/hw_tent_test.c checks each flyer's actual hand-overs, including
+# multipart shots and the signed-speed lightning ball.
 TE_SLID = ("BLOODRAIN", "AXE", "PURIFY2_MISSILE", "SWORD_SHOT", "ICESHOT", "METEOR",
            "LIGHTNINGBALL", "MEGAMETEOR", "ACID_BALL_FLY", "ACID_BLOB_FLY")
-TE_HOOKS = 7
 
 
 def source_checks(s):
@@ -3139,9 +3135,6 @@ def source_checks(s):
         for k, v in mzte.items():
             if hwte.get(k) != v:
                 errs.append("MZ_TE_%s is %d but cl_hw_tent.inc's HWTE_%s is %r" % (k, v, k, hwte.get(k)))
-        if fx.count("HWCL_TEntMuzzle (type, ex);") != TE_HOOKS:
-            errs.append("cl_hw_tent_fx.inc must hand every flyer part to HWCL_TEntMuzzle (%d calls, has %d)"
-                        % (TE_HOOKS, fx.count("HWCL_TEntMuzzle (type, ex);")))
         tef = function_body(fx, "HWCL_TEntEffect")
         for case in ("FIREWALL", "POWERFLAME", "CUBEBEAM", "LIGHTNINGEXPLODE"):
             seg = re.search(r"\tcase HWTE_%s:.*?\n\t(?:case HWTE_|\})" % case, tef, re.S)
@@ -3462,9 +3455,6 @@ MUTANTS = [
      "\t\tif (ex->frameFunc)\n\t\t\tex->frameFunc (ex);\n",
      "\t\tif (ex->frameFunc)\n\t\t\tex->frameFunc (ex);\n"
      "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, real);\n", 1),
-    ("the ice shard's second model is not handed over", "tentfx",
-     "\t\t\tVectorCopy (ex2->avel, ex->avel);\n\t\t\tHWCL_TEntMuzzle (type, ex);\n",
-     "\t\t\tVectorCopy (ex2->avel, ex->avel);\n", 1),
     ("the hand-over passes the wrong allocation", "tentfx",
      "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],", "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot] + 1,", 1),
     # slice 3: the pooled flyers, cl_muzzle_math.h

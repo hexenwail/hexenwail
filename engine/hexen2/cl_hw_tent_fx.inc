@@ -342,6 +342,24 @@ static void HWCL_TEntDirection (float angle, float pitch, float speed,
 	VectorScale (out, speed, out);
 }
 
+typedef struct { vec3_t angles, velocity; double duration; } hwcl_flight_t;
+extern hwcl_flight_t HWCL_Flight (int yaw, int pitch, int length, int speed, double seconds,
+		void (*direction)(float, float, float, vec3_t));
+
+static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_flight_t *flight)
+{
+	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
+	if (ex)
+	{
+		VectorCopy (pos, ex->origin);
+		VectorCopy (flight->angles, ex->angles);
+		VectorCopy (flight->velocity, ex->velocity);
+		ex->startTime = cl.time;
+		ex->endTime = cl.time + flight->duration;
+	}
+	return ex;
+}
+
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
  * from svc_serverdata until the model list loads -- a window a temp entity
  * can arrive in.  Defence in depth, not the fix: today neither caller can
@@ -2168,14 +2186,17 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_MEGAMETEOR:
 	case HWTE_ACID_BALL_FLY:
 	case HWTE_ACID_BLOB_FLY:
+	case HWTE_LIGHTNINGBALL:
 	{
-		float	travelAng, travelPitch, trailLen, speed;
+		int yaw, pitch, length, speed;
+		hwcl_flight_t flight;
 		hwcl_explosion_t	*ex2;
 
 		HWCL_ReadCoords (pos);
-		travelAng = MSG_ReadByte ()*6.28/256.0;
-		travelPitch = MSG_ReadByte ()*6.28/256.0;
-		trailLen = MSG_ReadByte () * .01;
+		yaw = MSG_ReadByte ();
+		pitch = MSG_ReadByte ();
+		speed = type == HWTE_LIGHTNINGBALL ? MSG_ReadShort () : 1000;
+		length = MSG_ReadByte ();
 		if (msg_badread)
 			return;
 
@@ -2186,34 +2207,33 @@ static void HWCL_TEntEffect (int type)
 		case HWTE_ICESHOT:		speed = 1200; break;
 		case HWTE_MEGAMETEOR:		speed = 1600; break;
 		case HWTE_ACID_BALL_FLY:	speed = 850; break;
-		default:			speed = 1000; break;	/* purify2, meteor, acid blob */
+		case HWTE_LIGHTNINGBALL:
+			dl = CL_AllocDlight (0);
+			VectorCopy (pos, dl->origin);
+			dl->radius = 350;
+			dl->die = cl.time + 0.5;
+			dl->decay = 300;
+			dl->color[0] = 0.2;
+			dl->color[1] = 0.1;
+			dl->color[2] = 0.05;
+			dl->color[3] = 0.7;
+			break;
 		}
-		HWCL_TEntDirection (travelAng, travelPitch, speed, vel);
+		flight = HWCL_Flight (yaw, pitch, length, speed,
+				type == HWTE_LIGHTNINGBALL ? 0.2 : 0.3, HWCL_TEntDirection);
 
 		switch (type)
 		{
 		case HWTE_AXE:
-			ex = HWCL_NewExplosion (HWM_AXBLADE);
+			ex = HWCL_NewFlyer (HWM_AXBLADE, pos, &flight);
 			if (ex)
 			{
-				VectorCopy (pos, ex->origin);
-				ex->startTime = cl.time;
-				ex->endTime = ex->startTime + trailLen*.3;
-				ex->angles[0] = travelPitch*360/6.28;
-				ex->angles[1] = travelAng*360/6.28;
-				VectorCopy (vel, ex->velocity);
 				ex->exflags |= HWEX_COLLIDE;
 				HWCL_TEntMuzzle (type, ex);
 			}
-			ex = HWCL_NewExplosion (HWM_AXTAIL);
+			ex = HWCL_NewFlyer (HWM_AXTAIL, pos, &flight);
 			if (ex)
 			{
-				VectorCopy (pos, ex->origin);
-				ex->startTime = cl.time;
-				ex->endTime = ex->startTime + trailLen*.3;
-				ex->angles[0] = travelPitch*360/6.28;
-				ex->angles[1] = travelAng*360/6.28;
-				VectorCopy (vel, ex->velocity);
 				ex->exflags |= HWEX_COLLIDE|HWEX_STILL_FRAME;
 				ex->data = 0;
 				ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
@@ -2224,15 +2244,9 @@ static void HWCL_TEntEffect (int type)
 			return;
 
 		case HWTE_ICESHOT:
-			ex = HWCL_NewExplosion (HWM_ICESHOT1);
+			ex = HWCL_NewFlyer (HWM_ICESHOT1, pos, &flight);
 			if (!ex)
 				return;
-			VectorCopy (pos, ex->origin);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + trailLen*.3;
-			ex->angles[0] = travelPitch*360/6.28;
-			ex->angles[1] = travelAng*360/6.28;
-			VectorCopy (vel, ex->velocity);
 			ex->frameFunc = HWCL_UpdateIceShot;
 			ex->scale = 100;
 			/* = not |=: the original dropped HWEX_COLLIDE here, so
@@ -2244,15 +2258,9 @@ static void HWCL_TEntEffect (int type)
 			HWCL_TEntMuzzle (type, ex);
 
 			ex2 = ex;
-			ex = HWCL_NewExplosion (HWM_ICESHOT2);
+			ex = HWCL_NewFlyer (HWM_ICESHOT2, pos, &flight);
 			if (!ex)
 				return;
-			VectorCopy (pos, ex->origin);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + trailLen*.3;
-			ex->angles[0] = travelPitch*360/6.28;
-			ex->angles[1] = travelAng*360/6.28;
-			VectorCopy (vel, ex->velocity);
 			ex->scale = 200;
 			ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
 			ex->abslight = 128;
@@ -2268,20 +2276,15 @@ static void HWCL_TEntEffect (int type)
 		/* the single-model flyers */
 		switch (type)
 		{
-		case HWTE_PURIFY2_MISSILE:	ex = HWCL_NewExplosion (HWM_DRGNBALL); break;
-		case HWTE_SWORD_SHOT:		ex = HWCL_NewExplosion (HWM_VORPSHOT); break;
+		case HWTE_LIGHTNINGBALL:	ex = HWCL_NewFlyer (HWM_LBALL, pos, &flight); break;
+		case HWTE_PURIFY2_MISSILE:	ex = HWCL_NewFlyer (HWM_DRGNBALL, pos, &flight); break;
+		case HWTE_SWORD_SHOT:	ex = HWCL_NewFlyer (HWM_VORPSHOT, pos, &flight); break;
 		case HWTE_METEOR:
-		case HWTE_MEGAMETEOR:		ex = HWCL_NewExplosion (HWM_TEMPMETR); break;
-		default:			ex = HWCL_NewExplosion (HWM_SUCWP2P); break;	/* acid */
+		case HWTE_MEGAMETEOR:	ex = HWCL_NewFlyer (HWM_TEMPMETR, pos, &flight); break;
+		default:			ex = HWCL_NewFlyer (HWM_SUCWP2P, pos, &flight); break; /* acid */
 		}
 		if (!ex)
 			return;
-		VectorCopy (pos, ex->origin);
-		ex->startTime = cl.time;
-		ex->endTime = ex->startTime + trailLen*.3;
-		ex->angles[0] = travelPitch*360/6.28;
-		ex->angles[1] = travelAng*360/6.28;
-		VectorCopy (vel, ex->velocity);
 		ex->exflags |= HWEX_COLLIDE;
 		switch (type)
 		{
@@ -2318,43 +2321,6 @@ static void HWCL_TEntEffect (int type)
 			ex->scale = 230;
 			break;
 		}
-		HWCL_TEntMuzzle (type, ex);
-		return;
-	}
-
-	case HWTE_LIGHTNINGBALL:
-	{
-		float	travelAng, travelPitch, trailLen, speed;
-
-		HWCL_ReadCoords (pos);
-		travelAng = MSG_ReadByte ()*6.28/256.0;
-		travelPitch = MSG_ReadByte ()*6.28/256.0;
-		speed = MSG_ReadShort ();
-		trailLen = MSG_ReadByte () * .01;
-		if (msg_badread)
-			return;
-
-		dl = CL_AllocDlight (0);
-		VectorCopy (pos, dl->origin);
-		dl->radius = 350;
-		dl->die = cl.time + 0.5;
-		dl->decay = 300;
-		dl->color[0] = 0.2;
-		dl->color[1] = 0.1;
-		dl->color[2] = 0.05;
-		dl->color[3] = 0.7;
-
-		HWCL_TEntDirection (travelAng, travelPitch, speed, vel);
-		ex = HWCL_NewExplosion (HWM_LBALL);
-		if (!ex)
-			return;
-		VectorCopy (pos, ex->origin);
-		ex->startTime = cl.time;
-		ex->endTime = ex->startTime + trailLen*.2;
-		ex->angles[0] = travelPitch*360/6.28;
-		ex->angles[1] = travelAng*360/6.28;
-		VectorCopy (vel, ex->velocity);
-		ex->exflags |= HWEX_COLLIDE;
 		HWCL_TEntMuzzle (type, ex);
 		return;
 	}
