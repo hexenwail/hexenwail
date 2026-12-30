@@ -4,3 +4,25 @@
 engine/rust/src/cl_orientation.rs	#2115: HW passes a readable velocity and writable three-float angles; libm takes only double values and retains no pointers.
 engine/rust/src/cl_parse_h2.rs	#2111: The engine thread borrows disjoint 64-grade score and renderer maps only during translation, with twelve rows per selected class and no callbacks.
 engine/rust/src/cl_tent.rs	#2115: Both callers supply four writable sound slots; static names outlive synchronous host callbacks and cancellation stops before advancing.
+engine/rust/audio/src/effects.rs	#2107: Render only into the allocated cache span; lookup callbacks may invalidate earlier cache pointers.
+engine/rust/audio/src/ffmpeg.rs	#2107: AVIO callbacks borrow the open stream until teardown; conversion must respect the PCM capacity.
+engine/rust/audio/src/fluid.rs	#2107: The synth outlives its font and player operations; detach the player before destroying the synth.
+engine/rust/audio/src/lib.rs	#2107: Registry handles own decoder state until close; PCM writes are bounded by the requested length.
+engine/rust/audio/src/midi.rs	#2107: Read initialized volume cvars on the audio control thread.
+engine/rust/audio/src/opus.rs	#2107: Callbacks require a live stream; op_read receives aligned output and capacity in i16 samples.
+engine/rust/audio/src/registry.rs	#2107: Dispatch on live handles only; closing consumes ownership and callbacks can invalidate stream pointers.
+engine/rust/audio/src/soundfont.rs	#2107: Paths stay terminated throughout filesystem calls; scans cannot retain borrowed file buffers.
+engine/rust/audio/src/timidity.rs	#2107: Input callbacks borrow the open stream; release songs before shutting down the synthesizer.
+engine/rust/audio/src/umx.rs	#2107: Bound container offsets by the input; forwarding transfers stream handling to the selected codec.
+engine/rust/audio/src/winmm.rs	#2107: Submitted headers and MIDI buffers must stay pinned until returned by the driver.
+engine/rust/audio/src/xmp.rs	#2107: Use a live player context, bound PCM output and pair each successful load with release.
+engine/rust/src/cdaudio.rs	#2107: Issue device commands only on the engine thread with a live backend handle.
+engine/rust/src/platform_audio.rs	#2107: Preserve the ring until callbacks stop and share the SDL cursor atomically.
+engine/rust/src/platform_audio/alsa.rs	#2107: Keep the PCM library loaded through close and limit mapped writes to negotiated frames before commit.
+engine/rust/src/snd_mix.rs	#2107: Bound sample accesses to active spans and borrow only writable ring spans under the device lock.
+engine/rust/src/snd_playback.rs	#2107: Callers supply valid channel ranges and lengths; PCM input can be unaligned and requires byte access.
+engine/rust/src/snd_playback/dma_client.rs	#2107: End channel borrows before engine callbacks and pair driver locks with submission.
+engine/rust/src/snd_playback/midi.rs	#2107: The registered driver and current handle must remain live for each call; closing ends ownership.
+engine/rust/src/snd_playback/music.rs	#2107: Keep selection strings terminated and readable; respect the declared output capacity.
+engine/rust/src/snd_playback/music_client.rs	#2107: Read into aligned scratch space and consume only bytes returned by the codec before close.
+engine/rust/src/snd_playback/silent.rs	#2107: Borrow initialized cvars and engine-owned arguments only for the current dispatch.

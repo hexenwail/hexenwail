@@ -101,7 +101,7 @@ impl Run {
         init_scale(&mut self.mixer, v);
     }
     fn water(&mut self, target: f32, fx: f32, dt: f64) {
-        unsafe { set_water(&mut self.mixer, target, fx, dt) }
+        set_water(&mut self.mixer, target, fx, dt)
     }
     fn paint(&mut self, endtime: i32) {
         let mut job = PaintJob {

@@ -9,6 +9,8 @@
 // to libasound; no pointer into either survives shutdown. ALSA, not the mixer,
 // owns the memory returned by mmap_begin.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use super::*;
 use core::ffi::{c_long, c_ulong};
 
@@ -49,7 +51,11 @@ extern "C" {
 
 struct Library(Handle);
 impl Drop for Library {
-    fn drop(&mut self) { unsafe { dlclose(self.0); } }
+    fn drop(&mut self) {
+        // SAFETY: One Library per successful dlopen, dropped after the last
+        // PCM call or on a failed symbol lookup before any PCM was opened.
+        unsafe { dlclose(self.0); }
+    }
 }
 
 // Preserve the required symbol set and lookup order, even for the unused
@@ -61,17 +67,26 @@ macro_rules! bindings {
             $($name: unsafe extern "C" fn($($arg),*) -> $ret,)+
         }
         impl Api {
+            /// # Safety
+            /// Load on the engine thread with the console initialized; the
+            /// system library must implement the libasound.so.2 ABI below.
             unsafe fn load() -> Option<Self> {
-                let handle = dlopen(c"libasound.so.2".as_ptr(), RTLD_GLOBAL | RTLD_NOW);
+                // SAFETY: Static soname and the target's native dlfcn flags.
+                let handle = unsafe { dlopen(c"libasound.so.2".as_ptr(), RTLD_GLOBAL | RTLD_NOW) };
                 if handle.is_null() {
-                    print!(c"Couldn't load libasound.so.2: %s\n", dlerror());
+                    // SAFETY: A failed dlopen leaves a C string for dlerror,
+                    // consumed before the next loader call on this thread.
+                    unsafe { print!(c"Couldn't load libasound.so.2: %s\n", dlerror()); }
                     return None;
                 }
                 let library = Library(handle);
                 let lookup = |name: Text| {
-                    let p = dlsym(handle, name);
+                    // SAFETY: library still owns handle; all invocations below
+                    // supply static, NUL-terminated symbol names.
+                    let p = unsafe { dlsym(handle, name) };
                     if p.is_null() {
-                        print!(c"Couldn't load ALSA function %s\n", name);
+                        // SAFETY: The same static symbol name satisfies %s.
+                        unsafe { print!(c"Couldn't load ALSA function %s\n", name); }
                         return None;
                     }
                     Some(p)
@@ -79,7 +94,11 @@ macro_rules! bindings {
                 $(
                     $(lookup($check.as_ptr())?;)?
                     let p = lookup(concat!(stringify!($name), "\0").as_ptr().cast())?;
-                    let $name = core::mem::transmute::<Handle, unsafe extern "C" fn($($arg),*) -> $ret>(p);
+                    // SAFETY: POSIX dlsym returned the named function. Each
+                    // declaration below matches its C ABI; Api retains library.
+                    let $name = unsafe {
+                        core::mem::transmute::<Handle, unsafe extern "C" fn($($arg),*) -> $ret>(p)
+                    };
                 )+
                 Some(Self { _library: library, $($name,)+ })
             }
@@ -118,6 +137,8 @@ bindings! {
     snd_pcm_pause(Handle, i32) -> i32;
 }
 
+// Constructed only after a successful open; no method may be called after
+// close. The library stays resident until all PCM and parameter calls finish.
 struct Device {
     api: Api,
     pcm: Handle,
@@ -126,39 +147,78 @@ struct Device {
 static mut DEVICE: Option<Device> = None;
 static mut DEVICE_NAME: Text = c"default".as_ptr();
 
-// Nearest power of two to 150 ms, after truncating to frames as in C.
-fn buffer_frames(rate: u32) -> Frames {
-    let frames = (rate as f32 * 0.15) as u32;
-    if frames == 0 { return 0; }
-    let base = 1 << frames.ilog2();
-    if frames - base >= base >> 1 { (base * 2) as Frames } else { base as Frames }
+mod pcm {
+    #![forbid(unsafe_code)]
+
+    use super::Frames;
+
+    // Nearest power of two to 150 ms, after truncating to frames as in C.
+    pub(super) fn buffer_frames(rate: u32) -> Frames {
+        let frames = (rate as f32 * 0.15) as u32;
+        if frames == 0 { return 0; }
+        let base = 1 << frames.ilog2();
+        if frames - base >= base >> 1 { (base * 2) as Frames } else { base as Frames }
+    }
+
+    pub(super) fn period_frames(frames: Frames) -> Frames { frames / 4 }
+
+    pub(super) fn ring_frames(samples: i32, channels: i32) -> Frames {
+        (samples / channels) as Frames
+    }
+
+    pub(super) fn sample_position(offset: Frames, channels: i32) -> i32 {
+        offset as i32 * channels
+    }
+
+    pub(super) fn submission_frames(paintedtime: i32, soundtime: i32, channels: i32) -> Frames {
+        ((paintedtime - soundtime) / channels) as Frames
+    }
 }
 
 impl Device {
+    /// # Safety
+    /// `hw` must be the live hardware-parameter block for this open PCM.
+    /// Call on the engine thread with settings, rate table and console live.
     unsafe fn rate(&self, hw: Handle) -> Option<u32> {
-        let set = |rate: &mut u32| (self.api.snd_pcm_hw_params_set_rate_near)(self.pcm, hw, rate, null_mut());
-        let mut requested = desired_speed;
+        // SAFETY: The parameter block belongs to this PCM, rate is in/out,
+        // and ALSA accepts null for the optional direction.
+        let set = |rate: &mut u32| unsafe {
+            (self.api.snd_pcm_hw_params_set_rate_near)(self.pcm, hw, rate, null_mut())
+        };
+        // SAFETY: Engine settings are stable during device negotiation.
+        let mut requested = unsafe { desired_speed };
         let mut rate = requested as u32;
         if set(&mut rate) < 0 {
-            print!(c"Problems setting sample rate, trying alternatives..\n");
-            for &candidate in core::slice::from_raw_parts(&raw const tryrates, MAX_TRYRATES as usize) {
+            // SAFETY: The console is live and the literal takes no arguments.
+            unsafe { print!(c"Problems setting sample rate, trying alternatives..\n"); }
+            // SAFETY: The C symbol names the first entry of the engine's
+            // immutable, contiguous MAX_TRYRATES-element int array.
+            let rates = unsafe { core::slice::from_raw_parts(&raw const tryrates, MAX_TRYRATES as usize) };
+            for &candidate in rates {
                 requested = candidate;
                 rate = requested as u32;
                 if set(&mut rate) >= 0 { break; }
-                CON_Printf(2, c"Unable to set sample rate %d\n".as_ptr(), requested);
+                // SAFETY: requested is an i32 for %d.
+                unsafe { CON_Printf(2, c"Unable to set sample rate %d\n".as_ptr(), requested); }
                 rate = 0;
             }
             if rate == 0 {
-                print!(c"Unable to set any sample rates.\n");
+                // SAFETY: The literal takes no arguments.
+                unsafe { print!(c"Unable to set any sample rates.\n"); }
                 return None;
             }
         }
         if rate != requested as u32 {
-            print!(c"Warning: Rate set (%u) didn't match requested rate (%d)!\n", rate, requested);
+            // SAFETY: The actual and requested rates match %u and %d.
+            unsafe { print!(c"Warning: Rate set (%u) didn't match requested rate (%d)!\n", rate, requested); }
         }
         Some(rate)
     }
 
+    /// # Safety
+    /// Run during exclusive driver startup with the console/settings live,
+    /// `dma` writable through shutdown, and two initially null output slots.
+    /// The caller must free any returned parameter handles even on failure.
     unsafe fn configure(&self, dma: *mut Dma, hw_out: &mut Handle, sw_out: &mut Handle) -> Option<()> {
         let a = &self.api;
         let pcm = self.pcm;
@@ -166,150 +226,265 @@ impl Device {
             ($call:expr, $msg:literal $(, $arg:expr)*) => {{
                 let err = $call;
                 if err < 0 {
-                    print!($msg, $($arg,)* (a.snd_strerror)(err));
+                    // SAFETY: snd_strerror supplies the trailing C string;
+                    // each invocation pairs any preceding value with its format.
+                    unsafe { print!($msg, $($arg,)* (a.snd_strerror)(err)); }
                     return None;
                 }
             }};
         }
-        check!((a.snd_pcm_hw_params_malloc)(hw_out), c"ALSA: unable to allocate hardware params. %s\n");
+        // SAFETY: hw_out is a writable pointer slot owned by the caller.
+        check!(unsafe { (a.snd_pcm_hw_params_malloc)(hw_out) }, c"ALSA: unable to allocate hardware params. %s\n");
         let hw = *hw_out;
-        check!((a.snd_pcm_hw_params_any)(pcm, hw), c"ALSA: unable to init hardware params. %s\n");
-        check!((a.snd_pcm_hw_params_set_access)(pcm, hw, MMAP_INTERLEAVED),
+        // SAFETY: Successful allocation produced writable parameter storage.
+        check!(unsafe { (a.snd_pcm_hw_params_any)(pcm, hw) }, c"ALSA: unable to init hardware params. %s\n");
+        // SAFETY: hw is initialized for this live PCM; require interleaved mmap.
+        check!(unsafe { (a.snd_pcm_hw_params_set_access)(pcm, hw, MMAP_INTERLEAVED) },
             c"ALSA: unable to set interleaved access. %s\n");
 
         let format = |bits| if bits == 8 { U8_FORMAT } else { S16_FORMAT };
-        let mut bits = if desired_bits == 8 { 8 } else { 16 };
-        if (a.snd_pcm_hw_params_set_format)(pcm, hw, format(bits)) < 0 {
-            print!(c"Problems setting %d bit format, trying alternatives..\n", desired_bits);
+        // SAFETY: Engine settings are stable during configuration.
+        let (requested_bits, requested_channels) = unsafe { (desired_bits, desired_channels) };
+        let mut bits = if requested_bits == 8 { 8 } else { 16 };
+        // SAFETY: Both attempts use a native format enum on the same live hw.
+        let set_format = |bits| unsafe { (a.snd_pcm_hw_params_set_format)(pcm, hw, format(bits)) };
+        if set_format(bits) < 0 {
+            // SAFETY: requested_bits is an i32 for %d.
+            unsafe { print!(c"Problems setting %d bit format, trying alternatives..\n", requested_bits); }
             bits = if bits == 8 { 16 } else { 8 };
-            check!((a.snd_pcm_hw_params_set_format)(pcm, hw, format(bits)),
+            check!(set_format(bits),
                 c"ALSA: Neither 8 nor 16 bit format supported. %s\n");
         }
-        let mut channels = desired_channels;
+        let mut channels = requested_channels;
         if channels > 2 {
-            print!(c"ALSA: %d channel output is not supported, using stereo (try -sndsdl)\n", channels);
+            // SAFETY: channels is an i32 for %d.
+            unsafe { print!(c"ALSA: %d channel output is not supported, using stereo (try -sndsdl)\n", channels); }
             channels = 2;
         }
-        if (a.snd_pcm_hw_params_set_channels)(pcm, hw, channels as u32) < 0 {
+        // SAFETY: Both channel attempts constrain this PCM's live hw block.
+        let set_channels = |n: i32| unsafe { (a.snd_pcm_hw_params_set_channels)(pcm, hw, n as u32) };
+        if set_channels(channels) < 0 {
             let alternate = if channels == 2 { 1 } else { 2 };
-            print!(c"Problems setting channels to %s, retrying for %s\n",
-                SND_ChannelLayoutName(channels), SND_ChannelLayoutName(alternate));
+            // SAFETY: The two layout names are static C strings.
+            unsafe {
+                print!(c"Problems setting channels to %s, retrying for %s\n",
+                    SND_ChannelLayoutName(channels), SND_ChannelLayoutName(alternate));
+            }
             channels = alternate;
-            check!((a.snd_pcm_hw_params_set_channels)(pcm, hw, channels as u32),
+            check!(set_channels(channels),
                 c"ALSA: unable to set desired channels. %s\n");
         }
-        let rate = self.rate(hw)?;
-        let mut frames = buffer_frames(rate);
-        check!((a.snd_pcm_hw_params_set_buffer_size_near)(pcm, hw, &mut frames),
+        // SAFETY: hw remains allocated for this PCM through negotiation.
+        let rate = unsafe { self.rate(hw) }?;
+        let mut frames = pcm::buffer_frames(rate);
+        // SAFETY: frames is a writable snd_pcm_uframes_t for this hw block.
+        check!(unsafe { (a.snd_pcm_hw_params_set_buffer_size_near)(pcm, hw, &mut frames) },
             c"ALSA: unable to set buffer size near %lu (%s)\n", frames);
-        check!((a.snd_pcm_hw_params_get_buffer_size)(hw, &mut frames),
+        // SAFETY: Query the resulting size into the same writable slot.
+        check!(unsafe { (a.snd_pcm_hw_params_get_buffer_size)(hw, &mut frames) },
             c"ALSA: unable to get buffer size. %s\n");
         if frames & frames.wrapping_sub(1) != 0 {
-            print!(c"WARNING: ALSA buffer size (%lu frames) is not a power of two. If audio breaks up, try a plughw or hw device or adjust dmix.\n", frames);
+            // SAFETY: Frames is c_ulong, as required by %lu.
+            unsafe {
+                print!(c"WARNING: ALSA buffer size (%lu frames) is not a power of two. If audio breaks up, try a plughw or hw device or adjust dmix.\n", frames);
+            }
         }
-        let mut period = frames / 4;
-        check!((a.snd_pcm_hw_params_set_period_size_near)(pcm, hw, &mut period, null_mut()),
+        let mut period = pcm::period_frames(frames);
+        // SAFETY: period is a writable frame count and direction is optional.
+        check!(unsafe { (a.snd_pcm_hw_params_set_period_size_near)(pcm, hw, &mut period, null_mut()) },
             c"ALSA: unable to set period size near %i. %s\n", period as i32);
-        check!((a.snd_pcm_hw_params)(pcm, hw), c"ALSA: unable to install hardware params. %s\n");
-        check!((a.snd_pcm_sw_params_malloc)(sw_out), c"ALSA: unable to allocate software params. %s\n");
+        // SAFETY: Install the negotiated parameters on their original PCM.
+        check!(unsafe { (a.snd_pcm_hw_params)(pcm, hw) }, c"ALSA: unable to install hardware params. %s\n");
+        // SAFETY: sw_out is a distinct writable pointer slot.
+        check!(unsafe { (a.snd_pcm_sw_params_malloc)(sw_out) }, c"ALSA: unable to allocate software params. %s\n");
         let sw = *sw_out;
-        check!((a.snd_pcm_sw_params_current)(pcm, sw),
+        // SAFETY: Successful allocation produced writable software parameters.
+        check!(unsafe { (a.snd_pcm_sw_params_current)(pcm, sw) },
             c"ALSA: unable to determine current software params. %s\n");
-        check!((a.snd_pcm_sw_params_set_start_threshold)(pcm, sw, u32::MAX as Frames),
+        // SAFETY: sw is initialized for this PCM; thresholds are frame counts.
+        check!(unsafe { (a.snd_pcm_sw_params_set_start_threshold)(pcm, sw, u32::MAX as Frames) },
             c"ALSA: unable to set playback threshold. %s\n");
-        check!((a.snd_pcm_sw_params_set_stop_threshold)(pcm, sw, u32::MAX as Frames),
+        // SAFETY: The same PCM and software parameter storage are still live.
+        check!(unsafe { (a.snd_pcm_sw_params_set_stop_threshold)(pcm, sw, u32::MAX as Frames) },
             c"ALSA: unable to set playback stop threshold. %s\n");
-        check!((a.snd_pcm_sw_params)(pcm, sw), c"ALSA: unable to install software params. %s\n");
-        install(dma, channels, bits, rate as i32, frames as i32);
-        CON_Printf(SND_DIAGNOSTIC, c"Audio backend: ALSA (device: %s, interleaved mmap)\n".as_ptr(), DEVICE_NAME);
-        self.position()?;
+        // SAFETY: Install the software parameters on their original PCM.
+        check!(unsafe { (a.snd_pcm_sw_params)(pcm, sw) }, c"ALSA: unable to install software params. %s\n");
+        // SAFETY: The caller lent the descriptor exclusively; ALSA has no
+        // callback. The retained device name is a static or host argv string.
+        unsafe {
+            install(dma, channels, bits, rate as i32, frames as i32);
+            CON_Printf(SND_DIAGNOSTIC, c"Audio backend: ALSA (device: %s, interleaved mmap)\n".as_ptr(), DEVICE_NAME);
+        }
+        // SAFETY: install initialized the descriptor, still exclusively ours.
+        let descriptor = unsafe { &mut *dma };
+        self.position(descriptor)?;
         Some(())
     }
 
     // The first field of each channel area is addr. The mixer uses the first
     // area for both channels because we require interleaved access above.
-    unsafe fn begin(&self, mut frames: Frames) -> Option<(*const Handle, Frames, Frames)> {
+    fn begin(&self, mut frames: Frames) -> Option<(*const Handle, Frames, Frames)> {
         let mut areas = null();
         let mut offset = 0;
-        (self.api.snd_pcm_avail_update)(self.pcm);
-        if (self.api.snd_pcm_mmap_begin)(self.pcm, &mut areas, &mut offset, &mut frames) < 0 {
+        // SAFETY: This configured PCM stays open throughout the engine-thread
+        // call. Refresh availability before passing three distinct output slots.
+        let result = unsafe {
+            (self.api.snd_pcm_avail_update)(self.pcm);
+            (self.api.snd_pcm_mmap_begin)(self.pcm, &mut areas, &mut offset, &mut frames)
+        };
+        if result < 0 {
             return None;
         }
         Some((areas, offset, frames))
     }
 
-    unsafe fn position(&self) -> Option<i32> {
-        let (areas, offset, frames) = self.begin(((*shm).samples / (*shm).channels) as Frames)?;
-        // The initial commit is needed even before the first paint.
-        (self.api.snd_pcm_mmap_commit)(self.pcm, offset, frames);
-        (*shm).samplepos = offset as i32 * (*shm).channels;
-        (*shm).buffer = (*areas).cast();
-        Some((*shm).samplepos)
+    fn position(&self, dma: &mut Dma) -> Option<i32> {
+        let (areas, offset, frames) = self.begin(pcm::ring_frames(dma.samples, dma.channels))?;
+        // SAFETY: Successful mmap_begin supplies at least one channel area.
+        // Read its address before commit; the interleaved mapping belongs to
+        // the PCM, not the parameter blocks or this temporary area pointer.
+        let buffer = unsafe { *areas };
+        // SAFETY: Commit the exact returned range on the same PCM, including
+        // the initial query before any paint.
+        unsafe { (self.api.snd_pcm_mmap_commit)(self.pcm, offset, frames); }
+        dma.samplepos = pcm::sample_position(offset, dma.channels);
+        dma.buffer = buffer.cast();
+        Some(dma.samplepos)
+    }
+
+    fn pause(&self, enabled: bool) {
+        // SAFETY: The published device holds a live PCM and library. ALSA
+        // expects an integer flag, one to pause and zero to resume.
+        unsafe { (self.api.snd_pcm_pause)(self.pcm, enabled as i32); }
     }
 }
 
+/// # Safety
+/// Run on the engine thread with no active driver. Supply an aligned writable
+/// descriptor through shutdown, initialized settings/console, stable host
+/// arguments and the system libasound.so.2 ABI. ALSA owns the mapped buffer.
 #[no_mangle]
 pub unsafe extern "C" fn S_ALSA_Init(dma: *mut Dma) -> i32 {
-    let Some(api) = Api::load() else { return 0; };
-    let i = COM_CheckParm(c"-alsadev".as_ptr());
-    if i != 0 && i < (*host_parms).argc - 1 {
-        DEVICE_NAME = *(*host_parms).argv.add(i as usize + 1);
+    // SAFETY: The engine uses the system ALSA ABI and a live console.
+    let Some(api) = (unsafe { Api::load() }) else { return 0; };
+    // SAFETY: Host arguments are initialized; COM_CheckParm returns zero
+    // or a positive argument index for this static option name.
+    let i = unsafe { COM_CheckParm(c"-alsadev".as_ptr()) };
+    if i != 0 {
+        // SAFETY: HostArgs describes the initialized prefix of quakeparms_t.
+        let args = unsafe { &*host_parms };
+        if i < args.argc - 1 {
+            // SAFETY: The following argument exists and its NUL-terminated
+            // storage outlives this and subsequent engine-thread opens.
+            unsafe { DEVICE_NAME = *args.argv.add(i as usize + 1); }
+        }
     }
     let mut pcm = null_mut();
-    let err = (api.snd_pcm_open)(&mut pcm, DEVICE_NAME, PLAYBACK, NONBLOCK);
+    // SAFETY: pcm is a writable handle slot, and DEVICE_NAME is either the
+    // static default or a retained command-line C string.
+    let err = unsafe { (api.snd_pcm_open)(&mut pcm, DEVICE_NAME, PLAYBACK, NONBLOCK) };
     if err < 0 {
-        print!(c"ALSA: error opening device \"%s\": %s\n", DEVICE_NAME, (api.snd_strerror)(err));
+        // SAFETY: Both strings are live until the open error is reported.
+        unsafe { print!(c"ALSA: error opening device \"%s\": %s\n", DEVICE_NAME, (api.snd_strerror)(err)); }
         // Unlike the old C early return, dropping api also releases dlopen.
         return 0;
     }
     let device = Device { api, pcm };
     let (mut hw, mut sw) = (null_mut(), null_mut());
-    let result = device.configure(dma, &mut hw, &mut sw);
-    if !hw.is_null() { (device.api.snd_pcm_hw_params_free)(hw); }
-    if !sw.is_null() { (device.api.snd_pcm_sw_params_free)(sw); }
+    // SAFETY: This thread exclusively owns the open PCM and caller's
+    // descriptor; both parameter slots start null.
+    let result = unsafe { device.configure(dma, &mut hw, &mut sw) };
+    // SAFETY: Each non-null handle came from its corresponding malloc and
+    // is no longer in use. Release in hardware/software order before close.
+    unsafe {
+        if !hw.is_null() { (device.api.snd_pcm_hw_params_free)(hw); }
+        if !sw.is_null() { (device.api.snd_pcm_sw_params_free)(sw); }
+    }
     if result.is_none() {
-        shm = null_mut();
-        (device.api.snd_pcm_close)(pcm);
+        // SAFETY: No active mixer has seen the descriptor. Revoke any
+        // partial publication and close the owned PCM before Api drops.
+        unsafe {
+            shm = null_mut();
+            (device.api.snd_pcm_close)(pcm);
+        }
         return 0;
     }
-    DEVICE = Some(device);
+    // SAFETY: Exclusive startup guarantees that the device slot is vacant.
+    unsafe { DEVICE = Some(device); }
     1
 }
 
+/// # Safety
+/// Run on the engine thread after ending all borrows of the PCM mapping.
+/// Keep the descriptor alive until the driver detaches it.
 #[no_mangle]
 pub unsafe extern "C" fn S_ALSA_Shutdown() {
-    if let Some(device) = (*(&raw mut DEVICE)).take() {
-        CON_Printf(2, c"Shutting down ALSA audio\n".as_ptr());
-        (device.api.snd_pcm_drop)(device.pcm);
-        (device.api.snd_pcm_close)(device.pcm);
-        detach();
+    // SAFETY: Only this thread accesses the slot; take prevents double close.
+    let active = unsafe { (*(&raw mut DEVICE)).take() };
+    if let Some(device) = active {
+        // SAFETY: We own the open PCM and library. No mixer is using the
+        // mapping, and the published descriptor remains valid after close.
+        unsafe {
+            CON_Printf(2, c"Shutting down ALSA audio\n".as_ptr());
+            (device.api.snd_pcm_drop)(device.pcm);
+            (device.api.snd_pcm_close)(device.pcm);
+            detach();
+        }
     }
 }
 
+/// # Safety
+/// Run on the engine thread without outstanding borrows of the descriptor
+/// or mapping. A live ALSA device must still own `shm`.
 #[no_mangle]
 pub unsafe extern "C" fn S_ALSA_GetDMAPos() -> i32 {
-    (*(&raw const DEVICE)).as_ref().and_then(|d| d.position()).unwrap_or(0)
+    // SAFETY: Shutdown cannot run during this engine-thread operation.
+    let Some(device) = (unsafe { &*(&raw const DEVICE) }) else { return 0; };
+    // SAFETY: Successful startup installed an exclusive, initialized descriptor.
+    let descriptor = unsafe { &mut *shm };
+    device.position(descriptor).unwrap_or(0)
 }
 
 #[no_mangle]
 pub extern "C" fn S_ALSA_LockBuffer() { /* No callback thread for mmap. */ }
 
+/// # Safety
+/// Run on the engine thread after painting, with no outstanding mapping
+/// borrows and with the mixer clocks and active DMA descriptor initialized.
 #[no_mangle]
 pub unsafe extern "C" fn S_ALSA_Submit() {
-    let Some(d) = &*(&raw const DEVICE) else { return; };
-    let count = (paintedtime - soundtime) / (*shm).channels;
-    let Some((_, offset, frames)) = d.begin(count as Frames) else { return; };
-    let state = (d.api.snd_pcm_state)(d.pcm);
+    // SAFETY: Only the engine thread installs or removes the device.
+    let Some(d) = (unsafe { &*(&raw const DEVICE) }) else { return; };
+    // SAFETY: The live device owns the descriptor and the engine owns both clocks.
+    let (painted, sound, channels) = unsafe { (paintedtime, soundtime, (*shm).channels) };
+    let count = pcm::submission_frames(painted, sound, channels);
+    let Some((_, offset, frames)) = d.begin(count) else { return; };
+    // SAFETY: The configured PCM remains open throughout submission.
+    let state = unsafe { (d.api.snd_pcm_state)(d.pcm) };
     if matches!(state, PREPARED | RUNNING) {
-        (d.api.snd_pcm_mmap_commit)(d.pcm, offset, frames);
-        if state == PREPARED { (d.api.snd_pcm_start)(d.pcm); }
+        // SAFETY: Commit the range returned by this PCM's mmap_begin.
+        unsafe { (d.api.snd_pcm_mmap_commit)(d.pcm, offset, frames); }
+        if state == PREPARED {
+            // SAFETY: Only start a configured PCM observed in PREPARED.
+            unsafe { (d.api.snd_pcm_start)(d.pcm); }
+        }
     }
 }
 
-unsafe fn pause(enable: i32) {
-    if let Some(d) = &*(&raw const DEVICE) { (d.api.snd_pcm_pause)(d.pcm, enable); }
+/// # Safety
+/// Call on the engine thread, serialized with startup and shutdown.
+#[no_mangle]
+pub unsafe extern "C" fn S_ALSA_BlockSound() {
+    // SAFETY: Only this thread owns the slot; shutdown cannot overlap.
+    let active = unsafe { &*(&raw const DEVICE) };
+    if let Some(device) = active { device.pause(true); }
 }
+
+/// # Safety
+/// Call on the engine thread, serialized with startup and shutdown.
 #[no_mangle]
-pub unsafe extern "C" fn S_ALSA_BlockSound() { pause(1); }
-#[no_mangle]
-pub unsafe extern "C" fn S_ALSA_UnblockSound() { pause(0); }
+pub unsafe extern "C" fn S_ALSA_UnblockSound() {
+    // SAFETY: Only this thread owns the slot; shutdown cannot overlap.
+    let active = unsafe { &*(&raw const DEVICE) };
+    if let Some(device) = active { device.pause(false); }
+}

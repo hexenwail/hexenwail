@@ -650,13 +650,13 @@ MUTANTS = [
      "music_channels(channels) as u8", "channels as u8", 1),
     ("SDL trusts the re-query after switching the stream", "sdl",
      "spec = want;",
-     "if SDL_GetAudioStreamFormat(stream, &mut spec, null_mut()) { spec = want; }", 1),
+     "if unsafe { SDL_GetAudioStreamFormat(stream, &mut spec, null_mut()) } { spec = want; }", 1),
     ("-sndchannels is ignored", "playback",
      "options.channels = options.requested;", "options.channels = 2;", 1),
     ("-sndchannels beats -sndmono", "playback",
      "if mono != 0 {", "if mono != 0 && channels.is_null() {", 1),
     ("ALSA takes a surround request", "alsa",
-     "channels = 2;", "channels = desired_channels;", 1),
+     "channels = 2;", "channels = requested_channels;", 1),
 ]
 
 CONTROLS = [

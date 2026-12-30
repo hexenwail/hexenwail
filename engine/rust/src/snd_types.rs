@@ -3,6 +3,8 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 pub const MAX_CHANNELS: usize = 2048;
 pub const MAX_RAW_SAMPLES: usize = 8192;
 pub const SND_MAX_OUTPUT_CHANNELS: usize = 8;
