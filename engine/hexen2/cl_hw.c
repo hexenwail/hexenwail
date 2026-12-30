@@ -347,76 +347,37 @@ static void HWCL_FinishSignon (void)
 
 #include "cl_hw_download.inc"
 
-/* Consume a chunked (protocol 26+) or classic precache list and retain its
- * indices.  The chunk command uses zero-based offsets, while wire indices
- * start at one. */
+_Static_assert (MAX_QPATH == 64, "Rust precache name width");
 static void HWCL_ParsePrecacheList (qboolean models)
 {
-	int limit = models ? MAX_MODELS : MAX_SOUNDS;
-	int index = 1;
-	int next;
-	const char *entry;
+	const char *kind = models ? "model" : "sound";
+	int *count = models ? &hwcl_model_count : &hwcl_sound_count;
+	int next = 0;
+	int end = HWCL_ReadPrecacheList (hwcl_protocol >= HW_PROTOCOL_VERSION_EXT,
+			models ? hwcl_model_names : hwcl_sound_names,
+			models ? MAX_MODELS : MAX_SOUNDS, &next);
 
-	/* Protocol 26+ prefixes the chunk with its zero-based start offset.  It
-	 * comes straight off the wire, so clamp it before it can be used as a
-	 * count: storing is bounds-checked below, but the retained *_count feeds
-	 * the HWCL_Load* loops, which index cl.model_precache / cl.sound_precache
-	 * directly. */
-	if (hwcl_protocol >= HW_PROTOCOL_VERSION_EXT)
+	if (end < 0)
 	{
-		index = MSG_ReadLong () + 1;
-		if (index < 1 || index > limit)
-		{
-			Con_Printf ("HexenWorld %s list offset out of range.\n",
-					models ? "model" : "sound");
-			HWCL_Disconnect ();
-			return;
-		}
-	}
-	for (;;)
-	{
-		entry = MSG_ReadString ();
-		if (!entry[0] || msg_badread)
-			break;
-		if (index > 0 && index < limit)
-		{
-			if (models)
-				q_strlcpy (hwcl_model_names[index], entry, MAX_QPATH);
-			else
-				q_strlcpy (hwcl_sound_names[index], entry, MAX_QPATH);
-		}
-		if (index < limit)
-			index++;
-	}
-	if (msg_badread)
+		Con_Printf ("HexenWorld %s list offset out of range.\n", kind);
+		HWCL_Disconnect ();
 		return;
-
-	if (hwcl_protocol >= HW_PROTOCOL_VERSION_EXT)
+	}
+	if (!end)
+		return;
+	if (next)
 	{
-		next = MSG_ReadLong ();
-		if (msg_badread)
-			return;
-		if (next)
-		{
-			HWCL_StringCmd (va ("%slist %d %d", models ? "model" : "sound",
-					hwcl_servercount, next));
-			return;
-		}
+		HWCL_StringCmd (va ("%slist %d %d", kind, hwcl_servercount, next));
+		return;
 	}
 
 	HWCL_CancelDownload ();
+	if (end > *count)
+		*count = end;
 	if (models)
-	{
-		if (index > hwcl_model_count)
-			hwcl_model_count = index;
 		HWCL_ModelNextDownload ();
-	}
 	else
-	{
-		if (index > hwcl_sound_count)
-			hwcl_sound_count = index;
 		HWCL_SoundNextDownload ();
-	}
 }
 
 static void HWCL_ParseServerData (void)
