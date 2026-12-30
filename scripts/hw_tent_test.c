@@ -924,6 +924,13 @@ static void put_gibs (void)
 	put_bytes (4, 10);	/* angle, pitch, force, style */
 }
 
+static void spiral_vectors (vec3_t angles, vec3_t forward, vec3_t right, vec3_t up)
+{
+	AngleVectors (angles, forward, right, up);
+	VectorSet (right, .3f, -.4f, .5f);
+	VectorSet (up, .7f, .2f, -.3f);
+}
+
 static hwcl_explosion_t flame_path[510];
 static int flame_count;
 static void capture_flame (qmodel_t *model, const void *motion)
@@ -3831,7 +3838,7 @@ static void test_effects (void)
 	/* A non-axial ray at a large origin exposes endpoint rounding. */
 	for (r = 0; r < 4; ++r)
 	{
-		vec3_t origin = {4095, -3900, 2550}, expected, actual = {0}, angles = {0};
+		vec3_t origin = {4095, -3900, 2550}, expected, actual = {0};
 		float yaw = 217 * 6.28 / 256.0, pitch = 43 * 6.28 / 256.0;
 		int distance = r == 0 ? -32768 : r == 1 ? 32767 : r == 2 ? 450 : 375;
 		HWCL_TEntDirection (yaw, pitch, distance, expected);
@@ -3851,11 +3858,36 @@ static void test_effects (void)
 		{
 			VectorSubtract (expected, origin, expected);
 			VectorScale (expected, .125, expected);
-			HWCL_FlameStep (origin, 217, 43, actual, r == 3 ? angles : NULL, HWCL_TEntDirection);
+			int type = r == 3 ? HWTE_POWERFLAME : HWTE_FIREWALL;
+			reset_world ();
+			begin (type);
+			put_coord3 (4095, -3900, 2550);
+			put_byte (217);
+			put_byte (43);
+			put_byte (2);
+			if (r == 3) put_bytes (4, 0);
+			srand (42);
+			run_exact (type, "non-axial flame step");
+			VectorAdd (origin, expected, expected);
+			if (r == 3)
+			{
+				float s, c;
+				q_sincosrad (.3f, &s, &c);
+				VectorMA (expected, -10 * c, basis_right, expected);
+				expected[2] -= 10 * s;
+			}
+			/* Light, first pair, second leading layer and both floor picks for a wall. */
+			srand (42);
+			for (int j = 0; j < (r == 3 ? 10 : 12); ++j) (void)rand ();
+			expected[0] += rand () % 8 - 4;
+			expected[1] += rand () % 8 - 4;
+			expected[2] += rand () % 6 - 3;
+			VectorCopy (hwcl_explosions[3].origin, actual);
 		}
 		expect (!memcmp (actual, expected, sizeof(actual)), "rounded directed effect", r);
 		if (r == 3)
-			expect (angles[0] == (float)(pitch*360/(2*M_PI)) && angles[1] == (float)(yaw*360/(2*M_PI)),
+			expect (last_basis_angles[0] == (float)(pitch*360/(2*M_PI)) &&
+				last_basis_angles[1] == (float)(yaw*360/(2*M_PI)),
 				"power flame basis uses a true turn", HWTE_POWERFLAME);
 	}
 
@@ -3937,16 +3969,30 @@ static void test_effects (void)
 	{
 		static const int times[] = {-13, 9, 16777217};
 		vec3_t center = {10.25f, -3.5f, 1};
-		const vec3_t delta = {.1f, -.3f, .7f};
-		const hwcl_flame_basis_t basis = {{.3f, -.4f, .5f}, {.7f, .2f, -.3f}, times[clock]};
+		vec3_t delta, right = {.3f, -.4f, .5f}, up = {.7f, .2f, -.3f};
+		HWCL_TEntDirection (217 * 6.28 / 256.0, 43 * 6.28 / 256.0, 375, delta);
+		VectorAdd (delta, center, delta);
+		VectorSubtract (delta, center, delta);
+		VectorScale (delta, .125, delta);
 		flame_count = 0;
 		reset_world ();
+		begin (HWTE_POWERFLAME);
+		for (int axis = 0; axis < 3; ++axis) put_short (center[axis] * 8);
+		put_byte (217);
+		put_byte (43);
+		put_byte (255);
+		put_short (times[clock]);
+		put_short ((unsigned)times[clock] >> 16);
 		srand (42);
-		expect (!HWCL_TryEmitFlames (center, delta, 255, &basis, rand, q_sincosrad,
-				1.25, HWCL_TryFlameModel, HWCL_FlameEmpty, capture_flame),
+		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
+				!HWCL_TryReadFlames (1, HWCL_ReadTEntPoint, MSG_ReadByte, HWCL_ReadFlameTime,
+					HWCL_TEntDirection, spiral_vectors, HWCL_FlameLight, rand, q_sincosrad,
+					1.25, HWCL_TryFlameModel, HWCL_FlameEmpty, capture_flame) &&
+				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
 		expect (flame_count == 510, "maximum flame path", clock);
 		srand (42);
+		(void)rand (); /* light */
 		for (int step = 0; step < 255; ++step)
 		{
 			const hwcl_explosion_t *pair = &flame_path[2 * step];
@@ -3956,10 +4002,10 @@ static void test_effects (void)
 			{
 				float x = c * (layer ? -10 : 10), y = s * (layer ? -10 : 10);
 				vec3_t origin, velocity = {0};
-				VectorMA (center, x, basis.right, origin);
-				VectorMA (origin, y, basis.up, origin);
-				VectorMA (velocity, x * 4.0, basis.right, velocity);
-				VectorMA (velocity, y * 4.0, basis.up, velocity);
+				VectorMA (center, x, right, origin);
+				VectorMA (origin, y, up, origin);
+				VectorMA (velocity, x * 4.0, right, velocity);
+				VectorMA (velocity, y * 4.0, up, velocity);
 				origin[0] += rand () % 8 - 4;
 				origin[1] += rand () % 8 - 4;
 				origin[2] += rand () % 6 - 3;

@@ -483,8 +483,6 @@ extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(voi
 		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t),
 		int (*sound)(int, vec3_t), int (*resolve)(int, qmodel_t **), int (*frames)(qmodel_t *),
 		void (*emit)(qmodel_t *, const void *, int));
-extern void HWCL_FlameStep (const vec3_t pos, int yaw, int pitch, vec3_t step,
-		vec3_t spiral, void (*direction)(float, float, float, vec3_t));
 
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
  * from svc_serverdata until the model list loads -- a window a temp entity
@@ -1079,11 +1077,6 @@ static void HWCL_EmitHitSprite (qmodel_t *model, const vec3_t pos, double start,
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
-typedef struct { vec3_t right, up; int server_time; } hwcl_flame_basis_t;
-extern int HWCL_TryEmitFlames (const vec3_t origin, const vec3_t delta, int count,
-		const hwcl_flame_basis_t *basis, int (*draw)(void), void (*sincos_rad)(float, float *, float *),
-		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
-		void (*emit)(qmodel_t *, const void *));
 extern int HWCL_TryReadFlames (int power, int (*point)(vec3_t), int (*byte_read)(void),
 		int (*time_read)(int *), void (*direction)(float, float, float, vec3_t),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), void (*light)(const vec3_t),

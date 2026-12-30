@@ -997,8 +997,7 @@ extern "C" fn try_read_purify_impact(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_FlameStep"]
-extern "C" fn flame_step(
+fn flame_step(
     pos: &Vec3, yaw: i32, pitch: i32, step: &mut Vec3, spiral: Option<&mut Vec3>, direction: DirectionFn,
 ) {
     let distance = if spiral.is_some() { 375 } else { 450 };
@@ -1940,7 +1939,6 @@ fn wall_pair(center: Vec3, draw: extern "C" fn() -> i32) -> [FlameLaunch; 2] {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
 struct FlameBasis {
     right: Vec3,
     up: Vec3,
@@ -2001,20 +1999,9 @@ extern "C" fn try_read_flames(
         None
     };
     light(&origin);
-    try_emit_flames(&origin, &delta, count, basis.as_ref(), draw, sincos_rad, now, resolve, empty, emit)
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryEmitFlames"]
-extern "C" fn try_emit_flames(
-    origin: &Vec3, delta: &Vec3, count: i32, basis: Option<&FlameBasis>,
-    draw: extern "C" fn() -> i32, sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
-    now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
-    empty: extern "C" fn(&mut Vec3) -> i32, emit: extern "C" fn(*mut u8, &ExplosionMotion),
-) -> i32 {
-    let mut center = *origin;
+    let mut center = origin;
     for step in 0..count {
-        let pair = match basis {
+        let pair = match &basis {
             Some(b) => flame_pair(&center, &b.right, &b.up, b.server_time, step, sincos_rad),
             None => wall_pair(center, draw),
         };
