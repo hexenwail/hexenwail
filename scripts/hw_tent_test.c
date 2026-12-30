@@ -1304,12 +1304,14 @@ static void test_effects (void)
 		for (n = 0; r && n < 6; ++n)
 		{
 			double start, end, ratio = (n % 3) / 3.0f;
-			(void)rand (); /* model */
+			const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
+			int model = models[rand () % 3];
 			if (models_missing)
 				continue;
 			start = cl.time + ratio * 0.75;
 			end = start + 5 * (0.025 + rand () * (1.0 / RAND_MAX) * 0.01);
 			ex = &hwcl_explosions[n];
+			expect (ex->model == HWCL_TEntModel (model), "line explosion model order", n);
 			expect (ex->origin[0] == 120 + (n % 3) * (n < 3 ? 40 : -40) &&
 					ex->scale == 200 - (int)(150 * ratio) && ex->startTime == start &&
 					ex->endTime == end && ex->abslight == 128, "line restarts at midpoint", n);
@@ -1334,13 +1336,18 @@ static void test_effects (void)
 			for (n = 0; n < count; ++n)
 			{
 				hwcl_explosion_t sprite = {0};
-				HWCL_LineSprite (&line, pass * count + n, n == 1 ? NULL : &sprite, 1, 5, 0);
+				expect (HWCL_NextLineModel (&line, rand) >= 0, "line continues through both passes", n);
 				if (n != 1)
-					expect (!memcmp (sprite.origin, expected, sizeof(expected)), "line advances across gaps", n);
+				{
+					HWCL_LineSprite (&line, &sprite, 1, 5, 0);
+					expect (!memcmp (sprite.origin, expected, sizeof(expected)) &&
+						sprite.startTime == 1 + (n / (float)count) * .75, "line advances across gaps", n);
+				}
 				VectorAdd (expected, step, expected);
 			}
 			VectorScale (step, -1, step);
 		}
+		expect (HWCL_NextLineModel (&line, rand) == -1, "line ends after mirrored pass", -1);
 	}
 	for (int length = 0; length <= 80; length += 80)
 	{
@@ -1531,6 +1538,14 @@ static void test_effects (void)
 					"blast jitter and outward velocity", type);
 			}
 			pick = rand ();
+			int model;
+			if (type == HWTE_AXE_EXPLODE)
+				model = pick % 6 < 4 ? HWM_XPSPBLUE : HWM_SPARK0;
+			else if (pick % 4 == 2)
+				model = HWM_BG_EXPLD;
+			else
+				model = pick % 4 <= rapid ? HWM_SM_EXPLD : HWM_GEN_EXPL;
+			expect (ex->model == HWCL_TEntModel (model), "weighted blast model", type);
 			if (type == HWTE_AXE_EXPLODE && pick % 6 < 2) flags = MLS_ABSLIGHT;
 			light = 160 + rand () % (rapid ? 64 : 24);
 			scale = 80 + rand () % 40;
@@ -1694,9 +1709,16 @@ static void test_effects (void)
 		run_exact (type, "acid impact");
 		expect (live_explosions () == bursts + chunks && rand () == next,
 				"acid impact budget and RNG cursor", type);
+		srand (42);
 		for (n = 0; n < bursts; ++n)
 		{
 			ex = &hwcl_explosions[n];
+			for (int axis = 0; axis < 3; ++axis) (void)rand ();
+			int pick = rand (); /* model for blobs, light for balls */
+			int model = !blob || pick % 4 == 0 ? HWM_AXPLSN_2 : pick % 4 == 1 ? HWM_AXPLSN_1 : HWM_AXPLSN_5;
+			expect (ex->model == HWCL_TEntModel (model), "weighted acid model", type);
+			(void)rand ();
+			(void)rand ();
 			expect (ex->flags == (slow ? 0 : (MLS_ABSLIGHT | DRF_TRANSLUCENT)) &&
 					(blob ? ex->abslight == 1 : (ex->abslight >= 160 && ex->abslight < 184)) &&
 					ex->velocity[0] == (ex->origin[0] - 10) * (blob ? 25 : 6) &&

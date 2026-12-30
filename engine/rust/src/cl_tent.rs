@@ -713,6 +713,7 @@ struct ExplosionLine {
     step: Vec3,
     position: Vec3,
     count: i32,
+    next: i32,
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -724,28 +725,34 @@ extern "C" fn explosion_line(
     let mut step = core::array::from_fn(|i| midpoint[i] - start[i]);
     // The engine uses separate fast reciprocal and length approximations.
     let count = (normalize(&mut step) as f64 * 0.025) as i32;
-    ExplosionLine { midpoint, step: step.map(|v| v * 40.0), position: midpoint, count }
+    ExplosionLine { midpoint, step: step.map(|v| v * 40.0), position: midpoint, count, next: 0 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_NextLineModel"]
+extern "C" fn next_line_model(line: &mut ExplosionLine, draw: extern "C" fn() -> i32) -> i32 {
+    if line.next >= 2 * line.count { return -1; }
+    if line.next == line.count {
+        line.position = line.midpoint;
+        line.step = line.step.map(|v| -v);
+    } else if line.next != 0 {
+        // Advance even across missing models. Multiplying by the index
+        // instead of accumulating in float changes diagonal positions.
+        for i in 0..3 { line.position[i] += line.step[i]; }
+    }
+    line.next += 1;
+    [0, 2, 1][draw() as usize % 3] // generic, big, small
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LineSprite"]
 extern "C" fn line_sprite(
-    line: &mut ExplosionLine, index: i32, ex: Option<&mut ExplosionMotion>, now: f64, frames: i32, roll: f64,
+    line: &ExplosionLine, ex: &mut ExplosionMotion, now: f64, frames: i32, roll: f64,
 ) {
-    if index == line.count {
-        line.position = line.midpoint;
-        line.step = line.step.map(|v| -v);
-    }
-    // Missing models still occupy their place. Accumulate in float rather
-    // than multiplying by the index, which changes diagonal positions.
-    let position = line.position;
-    for i in 0..3 {
-        line.position[i] += line.step[i];
-    }
-    let Some(ex) = ex else { return };
-    ex.origin = position;
+    ex.origin = line.position;
     // Both halves begin at index zero. Round the ratio to float before
     // promoting for the original double-precision delay and scale math.
+    let index = line.next - 1;
     let offset = if index < line.count { index } else { index - line.count };
     let ratio = (offset as f32 / line.count as f32) as f64;
     let scale = 200 - (150.0 * ratio) as i32;
@@ -857,14 +864,37 @@ fn burst_velocity(ex: &mut ExplosionMotion, centre: &Vec3, spread: f32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlaceBurst"]
-extern "C" fn place_burst(
-    ex: &mut ExplosionMotion, centre: &Vec3, jitter: i32, spread: f32, rolls: &[i32; 3],
-) {
-    for i in 0..3 {
-        ex.origin[i] = centre[i] + (rolls[i] % (2 * jitter) - jitter) as f32;
-    }
-    burst_velocity(ex, centre, spread);
+#[repr(C)]
+struct Burst {
+    origin: Vec3,
+    spread: f32,
+    model: i32,
+    flags: i32,
+}
+
+// Jitter precedes model selection. Even a missing model consumes these
+// draws, but never the lighting, scale or delay draws below.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PlanBurst"]
+extern "C" fn plan_burst(kind: i32, centre: &Vec3, full: i32, draw: extern "C" fn() -> i32) -> Burst {
+    let (jitter, spread, models): (i32, f32, &[i32]) = match kind {
+        37 => (5, 12.0, &[1, 1, 2, 0]),     // meteor
+        52 => (3, 15.0, &[54, 54, 54, 54, 55, 55]), // axe
+        53 => (3, 40.0, &[1, 0, 2, 0]),      // time bomb
+        56 => (10, 12.0, &[1, 1, 2, 0]),     // Purify
+        63 => (3, 6.0, &[67]),                // acid ball
+        64 => (3, 25.0, &[67, 66, 68, 68]),  // acid blob
+        _ => unreachable!(),
+    };
+    let origin = centre.map(|v| v + (draw() % (2 * jitter) - jitter) as f32);
+    let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
+    let flags = match kind {
+        52 if pick < 2 => 7, // only the first two blue axe slots are opaque
+        52 | 53 => TRANSLUCENT | 7,
+        _ if full == 0 => 0,
+        _ => TRANSLUCENT | 7,
+    };
+    Burst { origin, spread, model: models[pick], flags }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1145,18 +1175,6 @@ extern "C" fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_AcidBurst"]
-extern "C" fn acid_burst(
-    ex: &mut ExplosionMotion, now: f64, frames: i32, full: i32,
-    light: i32, scale: i32, delay: i32,
-) {
-    if full != 0 {
-        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
-    }
-    burst_sprite(ex, now, frames, 0.05, light, scale, delay);
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
     ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, data: f32,
@@ -1347,11 +1365,18 @@ unsafe extern "C" fn alloc_explosion_slot(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitBlastSprite"]
 extern "C" fn init_blast_sprite(
-    ex: &mut ExplosionMotion, now: f64, frames: i32, flags: i32, rapid: i32, rolls: &[i32; 3],
+    ex: &mut ExplosionMotion, burst: &Burst, centre: &Vec3, kind: i32, now: f64, frames: i32,
+    draw: extern "C" fn() -> i32,
 ) {
-    let (lights, interval) = if rapid != 0 { (64, 0.04) } else { (24, 0.05) };
-    ex.flags |= flags;
-    burst_sprite(ex, now, frames, interval, 160 + rolls[0] % lights, rolls[1] % 40, rolls[2] % 50);
+    ex.origin = burst.origin;
+    burst_velocity(ex, centre, burst.spread);
+    ex.flags |= burst.flags;
+    let (light, interval) = match kind {
+        37 | 56 => (160 + draw() % 64, 0.04),
+        64 => (1, 0.05), // acid blobs skip the brightness roll
+        _ => (160 + draw() % 24, 0.05),
+    };
+    burst_sprite(ex, now, frames, interval, light, draw() % 40, draw() % 50);
 }
 
 // Private Quake copies are cached first. The last two have no Hexen II

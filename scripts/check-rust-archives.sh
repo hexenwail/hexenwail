@@ -224,15 +224,14 @@ for target in hexenwail h2ded hwsv; do
                        CL_EmitImpact \
                        HWCL_InitShot HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
-                       HWCL_AcidBurst \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
                        HWCL_PlaceFlame HWCL_FlamePair \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
-                       HWCL_PlaceBurst HWCL_InitBlastSprite \
+                       HWCL_PlanBurst HWCL_InitBlastSprite \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_LaunchGib \
                        HWCL_FindOrigin \
-                       HWCL_PurifySprite HWCL_ExplosionLine HWCL_LineSprite \
+                       HWCL_PurifySprite HWCL_ExplosionLine HWCL_NextLineModel HWCL_LineSprite \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
                        HWCL_BoneParticles HWCL_BoneVelocity HWCL_LaunchBonePiece \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
