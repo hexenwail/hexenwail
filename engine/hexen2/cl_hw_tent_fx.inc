@@ -673,21 +673,28 @@ static void HWCL_EmitBonePiece (qmodel_t *model, int check_space, const void *mo
 	ex->data = 250;
 }
 
-typedef hwcl_explosion_t *(*hwcl_alloc_child_fn)(hwcl_explosion_t *, qmodel_t *, vec3_t, int);
+typedef hwcl_explosion_t *(*hwcl_alloc_child_fn)(hwcl_explosion_t *, qmodel_t *, vec3_t, vec3_t, int);
 extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double now, double dt, int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), hwcl_alloc_child_fn alloc, void (*emit)(hwcl_explosion_t *, const void *));
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex);
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex);
 
-static hwcl_explosion_t *HWCL_AllocChild (hwcl_explosion_t *parent, qmodel_t *model, vec3_t origin, int meteor)
+static hwcl_explosion_t *HWCL_AllocChild (hwcl_explosion_t *parent, qmodel_t *model,
+		vec3_t origin, vec3_t angles, int meteor)
 {
 	/* Allocation may have cleared the parent itself. Sample it afterwards. */
 	hwcl_explosion_t *child = HWCL_AllocExplosion ();
 	VectorCopy (parent->origin, origin);
-	if (meteor)
-		child->data = parent->data;
 	child->model = model;
-	child->frameFunc = meteor ? HWCL_MeteorBlastThink : HWCL_TelPuffMove;
+	if (angles) /* Trail sprites inherit the shot pose but have no movement callback. */
+		VectorCopy (parent->angles, angles);
+	else if (meteor)
+	{
+		child->data = parent->data;
+		child->frameFunc = HWCL_MeteorBlastThink;
+	}
+	else
+		child->frameFunc = HWCL_TelPuffMove;
 	return child;
 }
 
@@ -749,28 +756,16 @@ _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
 extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
 		vec3_t start, vec3_t end, void (*draw_trail)(vec3_t, vec3_t, int),
 		int (*draw)(void), int (*resolve)(int, qmodel_t **),
-		void (*emit)(hwcl_explosion_t *, qmodel_t *, const void *));
+		hwcl_alloc_child_fn alloc, void (*emit)(hwcl_explosion_t *, const void *));
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
 		(DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER) == 128, "cl_tent.rs trail sprites");
-
-static void HWCL_EmitTrailSprite (hwcl_explosion_t *shot, qmodel_t *model, const void *motion)
-{
-	hwcl_explosion_t *sprite = HWCL_NewMotion (model, motion);
-	/* A recycled shot contributes a zero pose. Keep the sprite's roll offset. */
-	if (sprite != shot)
-	{
-		VectorCopy (shot->origin, sprite->origin);
-		sprite->angles[0] = shot->angles[0];
-		sprite->angles[1] = shot->angles[1];
-		sprite->angles[2] += shot->angles[2];
-	}
-}
 
 static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 {
 	/* Allocation can recycle the shot after the trail has been drawn. */
 	Host_Propagate (HWCL_TryTrailSprite (shot, shot->trail, cl.time, host_frametime,
-			shot->oldorg, shot->origin, R_RocketTrail, rand, HWCL_TryEffectModel, HWCL_EmitTrailSprite));
+			shot->oldorg, shot->origin, R_RocketTrail, rand, HWCL_TryEffectModel,
+			HWCL_AllocChild, HWCL_SetMotion));
 }
 
 _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE == 64 && HWM_NULL == 65,

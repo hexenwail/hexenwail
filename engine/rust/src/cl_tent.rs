@@ -1078,7 +1078,7 @@ extern "C" fn try_trail_sprite(
     shot: *mut u8, trail: i32, now: f64, dt: f64,
     start: *mut Vec3, end: *mut Vec3, draw_trail: RocketTrail, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, *mut u8, &ExplosionMotion),
+    alloc: AllocChild, emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     draw_trail(start, end, trail);
     let ring = trail == 19;
@@ -1098,7 +1098,6 @@ extern "C" fn try_trail_sprite(
     let mut sprite = ExplosionMotion {
         start: now,
         end: now + if ring { 1.2 } else { 0.4 },
-        angles: [0.0, 0.0, 90.0],
         flags: 128, // DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER
         ..Default::default()
     };
@@ -1108,12 +1107,14 @@ extern "C" fn try_trail_sprite(
         sprite.animation = SMOKE_RING;
         sprite.velocity[2] = 15.0;
     }
-    emit(shot, model, &sprite);
+    let slot = alloc(shot, model, &mut sprite.origin, Some(&mut sprite.angles), 0);
+    sprite.angles[2] += 90.0;
+    emit(slot, &sprite);
     0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type AllocChild = extern "C" fn(*mut u8, *mut u8, &mut Vec3, i32) -> *mut u8;
+type AllocChild = extern "C" fn(*mut u8, *mut u8, &mut Vec3, Option<&mut Vec3>, i32) -> *mut u8;
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryMeteorWave"]
@@ -1147,7 +1148,7 @@ extern "C" fn try_meteor_wave(
         for axis in &mut meteor.velocity[..2] { *axis = (draw() % 180 - 90) as f32; }
         meteor.velocity[2] = (-1600 - draw() % 200) as f32;
         meteor.scale = 200 + draw() % 120;
-        let slot = alloc(emitter, model, &mut meteor.origin, 1);
+        let slot = alloc(emitter, model, &mut meteor.origin, None, 1);
         meteor.origin[0] += x;
         meteor.origin[1] += y;
         emit(slot, &meteor);
@@ -1401,7 +1402,7 @@ extern "C" fn try_teleport_puff(
         if status != 0 { return status; }
         if !model.is_null() {
             let mut puff = ExplosionMotion::default();
-            let slot = alloc(parent, model, &mut puff.origin, 0);
+            let slot = alloc(parent, model, &mut puff.origin, None, 0);
             launch_puff(&mut puff, now, draw, unit, slot == parent, sincos);
             if slot == parent { deadline = puff.end; }
             emit(slot, &puff);

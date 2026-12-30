@@ -3330,7 +3330,7 @@ static void test_effects (void)
 		int loads = mod_calls;
 		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt,
 				ex->oldorg, ex->origin, R_RocketTrail, draw_sound,
-				HWCL_TryEffectModel, HWCL_EmitTrailSprite);
+				HWCL_TryEffectModel, HWCL_AllocChild, HWCL_SetMotion);
 		expect (!status && live_explosions () == 1 + rates[i].spawn &&
 				mod_calls == loads + rates[i].spawn &&
 				(!rates[i].spawn || hwcl_explosions[1].model == HWCL_TEntModel (HWM_RING)),
@@ -3372,7 +3372,7 @@ static void test_effects (void)
 			sprite->origin[0] == (mode ? 0 : 10) && sprite->origin[1] == (mode ? 0 : -20) &&
 			sprite->origin[2] == (mode ? 0 : 30) && sprite->angles[0] == (mode ? 0 : 15) &&
 			sprite->angles[1] == (mode ? 0 : 25) && !sprite->skin &&
-			!sprite->velocity[0] && !sprite->velocity[1] &&
+			!sprite->frameFunc && !sprite->velocity[0] && !sprite->velocity[1] &&
 			sprite->angles[2] == (mode ? 90 : 55) && sprite->flags == DRF_TRANSLUCENT &&
 			sprite->startTime == cl.time && sprite->endTime == cl.time + (ring ? 1.2 : .4),
 			"trail sprite inherits post-allocation pose and rolls ninety degrees", ring);
