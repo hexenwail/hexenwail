@@ -539,38 +539,32 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex)
 
 _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke == 18 &&
 		(DRF_TRANSLUCENT | MLS_ABSLIGHT) == 135, "cl_tent.rs chunk presentation");
+extern int HWCL_ChunkImpact (hwcl_explosion_t *ex, int material,
+		float (*normalize)(vec3_t), int (*random_draw)(void));
 extern int HWCL_StepChunk (hwcl_explosion_t *ex, int material, int moving,
 		double now, double dt, double gravity);
+
+static float HWCL_ImpactSpeed (vec3_t velocity)
+{
+	return VectorNormalizeFast (velocity);
+}
 
 static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
 	vec3_t	oldorg;
-	int	trail, moving = 1;
+	int trail, moving = HWCL_TEntEmpty (ex->origin);
 
-	if (!HWCL_TEntEmpty (ex->origin))
-	{	/* collided with world */
-		VectorCopy (ex->oldorg, ex->origin);
-
-		if ((int)ex->data == THINGTYPE_FLESH)
+	if (!moving)
+	{
+		int hit = HWCL_ChunkImpact (ex, (int)ex->data, HWCL_ImpactSpeed, rand);
+		if (hit > 0)
 		{
-			if (VectorNormalizeFast (ex->velocity) > 100.0)
-			{	/* hit, now make a splash of blood */
-				vec3_t	dmin = {-40, -40, 10};
-				vec3_t	dmax = {40, 40, 40};
-				R_RunParticleEffect2 (ex->origin, dmin, dmax,
-						136 + (rand() % 5), pt_darken, 20);
-			}
+			vec3_t dmin = {-40, -40, 10};
+			vec3_t dmax = {40, 40, 40};
+			R_RunParticleEffect2 (ex->origin, dmin, dmax, hit, pt_darken, 20);
 		}
-		else if ((int)ex->data == THINGTYPE_ACID)
-		{
-			if (VectorNormalizeFast (ex->velocity) > 100.0)
-			{
-				if (!(rand() % 3))
-					HWCL_TEntSound (HWS_DROPFIZZLE, ex->origin);
-			}
-		}
-
-		moving = 0;
+		else if (hit < 0)
+			HWCL_TEntSound (HWS_DROPFIZZLE, ex->origin);
 	}
 
 	trail = HWCL_StepChunk (ex, (int)ex->data, moving, cl.time, host_frametime, movevars.gravity);

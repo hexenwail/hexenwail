@@ -320,6 +320,27 @@ extern "C" fn step_shot(ex: &mut ExplosionMotion, trail: i32, data: &mut f32, no
     }
 }
 
+// Rewind before the mixer or renderer sees the hit. Negative requests
+// an acid fizzle, positive is a blood palette index, zero is silent.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ChunkImpact"]
+extern "C" fn chunk_impact(
+    ex: &mut ExplosionMotion, material: i32,
+    normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
+) -> i32 {
+    ex.origin = ex.previous;
+    if matches!(material, FLESH | ACID) && normalize(&mut ex.velocity) > 100.0 {
+        let roll = random();
+        if material == FLESH {
+            return 136 + roll % 5;
+        }
+        if roll % 3 == 0 {
+            return -1;
+        }
+    }
+    0
+}
+
 // Called after any collision sound or blood splash, before the trail draws.
 // Return H2 renderer trail numbers, not the original HW wire numbering.
 #[cfg(feature = "cl_hw_serverdata")]
