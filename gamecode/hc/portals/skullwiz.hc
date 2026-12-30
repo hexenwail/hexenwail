@@ -697,6 +697,8 @@ void skullwiz_blinkin1 (void)
 	self.think = skullwiz_blinkin;
 
 	setmodel(self, "models/skullwiz.mdl");
+	// setmodel replaces the standing box, lifting the wizard off the floor.
+	setsize(self, '-24 -24 0', '24 24 64');
 	self.frame = $skwalk1;
 }
 

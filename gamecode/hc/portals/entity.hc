@@ -763,3 +763,7 @@ entity	sight_entity;	//So monsters wake up other monsters
 .float fire_damage;
 .float scoped;
 
+// Preserve mapper settings across saves with the jsHexen2 variant.
+.float messagetime;
+.float message_log;
+

@@ -446,9 +446,47 @@ void SpiderJumpTouch ()
 	}
 }
 
+// Gravity acts before each move; a single arc estimate can miss a low lip.
+float SpiderJumpClear (vector start, vector launch)
+{
+	local vector stepEnd;
+	local float dt, fall, elapsed;
+
+	dt = frametime;
+	if (dt < 0.011)
+		dt = 0.011;  // At most ten sweeps for the first tenth of a second.
+	fall = cvar("sv_gravity") * dt;
+	if (self.gravity)
+		fall *= self.gravity;
+	elapsed = 0;
+	while (elapsed < 0.1)
+	{
+		launch_z -= fall;
+		stepEnd = start + launch * dt;
+		tracearea(start, stepEnd, self.mins, self.maxs, TRUE, self);
+		if (trace_startsolid || trace_fraction < 1)
+			return FALSE;
+		start = stepEnd;
+		elapsed += dt;
+	}
+	return TRUE;
+}
+
+// A partly supported spider can walk off an edge even when walkmove succeeds.
+float SpiderWindupStep (vector stepEnd, float yaw, float stride)
+{
+	tracearea(self.origin, stepEnd, self.mins, self.maxs, FALSE, self);
+	if (trace_startsolid || trace_fraction < 1)
+		return FALSE;
+	tracearea(stepEnd, stepEnd - '0 0 2', self.mins, self.maxs, TRUE, self);
+	if (trace_startsolid || trace_fraction == 1 || trace_plane_normal_z < 0.7)
+		return FALSE;
+	return walkmove(yaw, stride, FALSE);
+}
+
 void SpiderJumpBegin(void) [++ $sjump1..$sjump11]
 {
-	local vector launch, endpos;
+	local vector launch, stepEnd;
 	local float stride;
 
 	if(self.frame==$sjump1)
@@ -459,51 +497,48 @@ void SpiderJumpBegin(void) [++ $sjump1..$sjump11]
 			self.nextthink=time;
 			return;
 		}
-		else
-			self.last_attack=time;
+		self.last_attack = time;
 	}
 	if(self.frame <= $sjump5)
 	{
-		// CheckJump ran before the four charge steps. Keep room to rise
-		// over a low lip; movetogoal can take a second step or turn aside.
-		stride = 0;
 		if(self.frame < $sjump5)
-		{
 			self.angles_y = self.ideal_yaw = vectoyaw(self.enemy.origin - self.origin);
-			stride = self.speed / 2;
-		}
 		makevectors(self.angles);
 		launch = v_forward * self.level * 12 * self.scale;
 		launch_z = self.level * 10 * self.scale;
-		// Sweep the first tenth of a second, including the proposed stride.
-		endpos = self.origin + v_forward * stride + launch * 0.1;
-		endpos_z -= cvar("sv_gravity") * 0.005;
-		tracearea(self.origin, endpos, self.mins, self.maxs, TRUE, self);
-		if(self.frame < $sjump5)
+
+		// Keep room to rise during the four strides before takeoff.
+		if (self.frame < $sjump5 && (self.flags & FL_ONGROUND))
 		{
-			if(!trace_startsolid && trace_fraction == 1)
-				walkmove(self.angles_y, stride, FALSE);
-			else if(!trace_startsolid && trace_plane_normal_z == 0)
+			// walkmove uses yaw alone, even when the spider tilts uphill.
+			makevectors('0 1 0' * self.angles_y);
+			stride = self.speed / 2;
+			stepEnd = self.origin + v_forward * stride;
+			if (SpiderJumpClear(stepEnd, launch))
+				if (SpiderWindupStep(stepEnd, self.angles_y, stride))
+					return;
+			if (SpiderJumpClear(self.origin, launch))
+				return;
+			makevectors('0 1 0' * (self.angles_y + 180));
+			stride = self.maxs_x / 2;
+			stepEnd = self.origin + v_forward * stride;
+			if (SpiderWindupStep(stepEnd, self.angles_y + 180, stride))
+				return;
+		}
+		else if (self.frame == $sjump5 && (self.flags & FL_ONGROUND))
+		{
+			if (SpiderJumpClear(self.origin, launch))
 			{
-				// Already too close even without the stride? Back up half
-				// a body radius while there are still windup frames left.
-				tracearea(self.origin, endpos - v_forward * stride, self.mins, self.maxs, TRUE, self);
-				if(trace_fraction < 1)
-					walkmove(self.angles_y + 180, self.maxs_x / 2, FALSE);
+				self.last_attack = time;
+				self.touch = SpiderJumpTouch;
+				self.jump_flag = time + 7;
+				self.velocity = launch;
+				self.flags(-)FL_ONGROUND;
+				return;
 			}
-			return;
 		}
-		if(trace_startsolid || trace_fraction < 1)
-		{
-			self.think = SpiderRun;
-			self.nextthink = time;
-			return;
-		}
-		self.last_attack = time;
-		self.touch = SpiderJumpTouch;
-		self.jump_flag = time + 7;
-		self.velocity = launch;
-		self.flags(-)FL_ONGROUND;
+		self.think = SpiderRun;
+		self.nextthink = time;
 	}
 	else if(self.frame == $sjump11)
 	{

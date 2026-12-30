@@ -738,7 +738,37 @@ float dist,dot;
 
 void imp_missile ()
 {
-	if(self.classname == "monster_imp_ice"||(self.classname == "monster_imp_lord"&&random()<0.5))
+float ice,clear;
+vector eye,muzzle,aimpoint;
+
+	// [2026-12-27] Komi - Cover can block the offset muzzle or the target during the windup, including shots substituted for a missed swipe.
+	ice = self.classname == "monster_imp_ice" || (self.classname == "monster_imp_lord" && random() < 0.5);
+	clear = FALSE;
+	if (self.enemy != world && self.enemy != self.controller && self.enemy != self && self.enemy.health > 0 && visible(self.enemy))
+	{
+		makevectors(self.angles);
+		eye = self.origin + self.view_ofs;
+		muzzle = eye + v_factor('14 8 0' * self.scale);
+		aimpoint = self.enemy.origin + self.enemy.view_ofs;
+		if (ice)
+			aimpoint = self.enemy.origin + self.enemy.proj_ofs;
+		traceline(eye, muzzle, TRUE, self);
+		if (trace_fraction == 1 && !trace_startsolid)
+		{
+			traceline(muzzle, aimpoint, TRUE, self);
+			clear = trace_fraction == 1 && !trace_startsolid;
+		}
+	}
+	if (!clear)
+	{
+		self.attack_state = AS_STRAIGHT;
+		self.attack_finished = time + 0.3;
+		self.think = imp_fly;
+		thinktime self : HX_FRAME_TIME;
+		return;
+	}
+
+	if (ice)
 	{
 		sound (self, CHAN_WEAPON, "imp/shard.wav", 1, ATTN_NORM);
 

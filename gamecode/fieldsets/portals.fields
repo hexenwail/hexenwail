@@ -230,6 +230,8 @@ maxs_y                           float     40
 maxs_z                           float     41
 mdl                              string    246
 message                          float     133
+message_log                      float     393
+messagetime                      float     392
 mins                             vector    36
 mins_x                           float     36
 mins_y                           float     37

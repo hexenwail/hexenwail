@@ -48,6 +48,12 @@ GitHub #796), and installs
 share/hexenwail/variants/jshexen2/portals/progs.dat.  It runs in the
 portals gamedir; data1 falls back to our flat bundled copy, out loud.
 
+Synced to 79d1ddb (jsHexen2-progs 4c52269..79d1ddb):
+- The standard variant adds messagetime and message_log at offsets 392
+  and 393. Both portals images now preserve those fields; the previous
+  511 field definitions retain their names, types and offsets.
+- jsHexen2-hcc 1.0.7: 1141244 bytes, sha256 7e5d12ef...57fb8.
+
 Synced to 4c52269 (jsHexen2-progs #20, Hexenwail #1453):
 - The unmodified variant picks up the Pestilence steering, archer range,
   imp turning, monster sight and Rider ambient sound fixes.
@@ -262,6 +268,18 @@ for jsHexen2-hcc 1.0.3:
 
 Hexenwail fork (diverges from 1.29c):
 =====================================
+
+2026-12-30 [jsHexen2-progs 4c52269..79d1ddb]:
+- Necromancer Soul Spheres expire with their reward. Skull Wizards regain
+  their standing collision box after blinking. Imps check their muzzle and
+  target again before firing. Stationary archers face visible enemies.
+- Spiders check footing during windup and trace takeoff one step at a
+  time. Retain classic pursuit and the existing jump timing.
+- Keep our existing storm, Eidolon and Fallen Angel fixes. Leave optional
+  movement, attack timing, visual and mapper extensions to the upstream
+  variant: several require host queries or client support not available
+  here. Keep separate DATA1 images for the original campaign and its
+  redirected maps rather than changing its saved layout.
 
 2026-12-25 [#1636 follow-up]:
 - In both campaigns, flaming crossbow bolts stay stuck to walls until

@@ -908,6 +908,14 @@ entity previous_enemy;
 	if (CheckAnyAttack ())
 		return;					// beginning an attack
 		
+	// [2026-12-27] Komi - A zero-length chase step can turn a stationary archer away from a visible target.
+	if (dist == 0 && enemy_vis && self.th_missile == archerdraw)
+	{
+		self.ideal_yaw = vectoyaw(self.enemy.origin - self.origin);
+		ChangeYaw();
+		return;
+	}
+
 	if (self.attack_state == AS_SLIDING)
 	{
 		ai_run_slide ();

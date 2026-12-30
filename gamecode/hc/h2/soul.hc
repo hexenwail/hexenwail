@@ -43,6 +43,11 @@ void () necro_soul_touch =
 {
 	float pot_mult;	// Pa3PyX
 
+	// Touch can precede the next soul_move after the reward expires.
+	pot_mult = self.lifetime + self.lifespan - time;
+	if (pot_mult <= 0)
+		return;
+
 	if(!other.flags2&FL_ALIVE)
 		return;
 
@@ -71,11 +76,7 @@ void () necro_soul_touch =
 		   so the Necromancer must be swift!"
 		3) The health bonus will no longer cancel the effect
 		   of the Mystic Urn (above max hitpoints).	*/
-		pot_mult = 15.0 - time + self.lifetime;
-		if (pot_mult < 0)
-			pot_mult = 0;
 		if (other.health < other.max_health) {
-		//	sprint(other, ftos(self.lifetime));
 			other.health += 2.0 * pot_mult;
 			if (other.health > other.max_health)
 				other.health = other.max_health;
@@ -146,12 +147,13 @@ void () soul_move =
 		sound (self, CHAN_VOICE, "raven/soul.wav", 1, ATTN_NORM);
 	}
 
-	if (self.health <= 0)
+	// Only the Necromancer's reward fades with age.
+	if (self.health <= 0 || (self.classname == "soulskull" && time >= self.lifetime + self.lifespan))
 	{
 		sound (self, CHAN_VOICE, "misc/null.wav", 1, ATTN_NORM);
 		CreateLittleWhiteFlash(self.origin);
-		remove(self);
 		remove(self.enemy);
+		remove(self);
 		return;
 	}
 
