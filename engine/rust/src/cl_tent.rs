@@ -1297,6 +1297,17 @@ extern "C" fn impact_sprite(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+fn read_marked_impact(
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, mark: extern "C" fn(i32, &mut Vec3),
+) -> Option<Vec3> {
+    let mut pos = [0.0; 3];
+    if point(&mut pos) == 0 { return None; }
+    // One mark per complete impact, independent of model availability or sprite budget.
+    mark(kind, &mut pos);
+    Some(pos)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryPointImpact"]
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
@@ -1305,9 +1316,7 @@ extern "C" fn try_point_impact(
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
-    let mut pos = [0.0; 3];
-    if point(&mut pos) == 0 { return 0; }
-    mark(kind, &mut pos);
+    let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
     let (id, sample, grenade_size) = match kind {
         33 => (1, None, 250),
         47 => (0, Some(4), 0),
@@ -1579,31 +1588,33 @@ extern "C" fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryBlastImpact"]
-extern "C" fn try_blast_impact(
-    kind: i32, pos: &mut Vec3, dt: f64, draw: extern "C" fn() -> i32,
+#[export_name = "HWCL_TryReadBlastImpact"]
+extern "C" fn try_read_blast_impact(
+    kind: i32, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
+    mark: extern "C" fn(i32, &mut Vec3), draw: extern "C" fn() -> i32,
     lit: extern "C" fn(i32, &Vec3) -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     chunk: extern "C" fn(*mut u8, &Vec3, i32, &ImpactChunk),
     sprite: extern "C" fn(i32, *const f32, &mut Burst) -> i32,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
+    let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
     let budget = blast_budget(kind, dt);
     if kind == 56 {
-        let status = lit(61, pos); // Purify's central flash precedes the burst.
+        let status = lit(61, &pos); // Purify's central flash precedes the burst.
         if status != 0 { return status; }
     }
     if budget.before != 0 {
-        let status = try_impact_chunks(pos, METEOR, 0, budget.before, resolve, chunk);
+        let status = try_impact_chunks(&pos, METEOR, 0, budget.before, resolve, chunk);
         if status != 0 { return status; }
     }
     let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, draw, sprite);
     if status != 0 { return status; }
     if budget.after != 0 {
-        let status = try_impact_chunks(pos, ACID, 0, budget.after, resolve, chunk);
+        let status = try_impact_chunks(&pos, ACID, 0, budget.after, resolve, chunk);
         if status != 0 { return status; }
     }
-    sound(budget.sound, pos)
+    sound(budget.sound, &mut pos)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

@@ -1050,7 +1050,8 @@ static void HWCL_SpellImpact (int type, vec3_t pos)
 }
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
-extern int HWCL_TryBlastImpact (int type, vec3_t pos, double dt, int (*draw)(void),
+extern int HWCL_TryReadBlastImpact (int type, double dt, int (*point)(vec3_t),
+		void (*mark)(int, vec3_t), int (*draw)(void),
 		int (*lit)(int, const vec3_t), int (*resolve)(int, qmodel_t **),
 		void (*chunk)(qmodel_t *, const vec3_t, int, const hwcl_impact_chunk_t *),
 		int (*sprite)(int, const vec3_t, hwcl_burst_t *), int (*sound)(int, vec3_t));
@@ -1061,12 +1062,6 @@ static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
 	R_AddDecal (end, DECAL_SCORCH);
 #endif
 	R_RocketTrail (start, end, rt_purify);
-}
-
-static void HWCL_BlastImpact (int type, vec3_t pos)
-{
-	Host_Propagate (HWCL_TryBlastImpact (type, pos, host_frametime, rand, HWCL_TryLitImpact,
-			HWCL_TryEffectModel, HWCL_EmitImpactChunk, HWCL_EmitBurstSprite, HWCL_TryPlaySound));
 }
 
 /* For blasts whose final field is their origin. One mark at the centre,
@@ -1091,7 +1086,7 @@ extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t),
 static void HWCL_MarkPointImpact (int type, vec3_t pos)
 {
 #ifdef GLQUAKE
-	R_AddDecal (pos, type == HWTE_AXE_BOUNCE ? DECAL_IMPACT : DECAL_SCORCH);
+	R_AddDecal (pos, (type == HWTE_AXE_BOUNCE || type == HWTE_ACIDBALL) ? DECAL_IMPACT : DECAL_SCORCH);
 #endif
 	if (type == HWTE_BIGGRENADE)
 		R_RunParticleEffect (pos, pos, 225, 1024);
@@ -1326,9 +1321,10 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_TIME_BOMB:
 	case HWTE_PURIFY2_EXPLODE:
 	case HWTE_ACIDBLOB:
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		HWCL_BlastImpact (type, pos);
+	case HWTE_ACIDBALL:
+		Host_Propagate (HWCL_TryReadBlastImpact (type, host_frametime, HWCL_ReadTEntPoint,
+				HWCL_MarkPointImpact, rand, HWCL_TryLitImpact, HWCL_TryEffectModel,
+				HWCL_EmitImpactChunk, HWCL_EmitBurstSprite, HWCL_TryPlaySound));
 		return;
 
 	case HWTE_FIREBALL:
@@ -1404,16 +1400,6 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeFast, rand, HWCL_EmitLineSprite);
 		return;
 	}
-
-	case HWTE_ACIDBALL:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
-			return;
-#ifdef GLQUAKE
-		R_AddDecal (pos, DECAL_IMPACT);
-#endif
-		HWCL_BlastImpact (type, pos);
-		return;
 
 	case HWTE_FIREWALL:
 	case HWTE_POWERFLAME:
