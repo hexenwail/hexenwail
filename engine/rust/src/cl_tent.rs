@@ -686,22 +686,29 @@ extern "C" fn grenade_burst(parent: &mut ExplosionMotion, roll: i32) -> i32 {
     6 + (roll & 2)
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+type GrenadeAlloc = extern "C" fn(*mut u8, i32, &mut *mut u8, &mut i32, &mut f32, Option<&mut Vec3>) -> i32;
+#[cfg(feature = "cl_hw_serverdata")]
+type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, i32, f32);
+
 // Plan one piece at a time: only successful allocations consume motion
 // draws, and the allocator can recycle the original parent between rolls.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadePieces"]
 extern "C" fn try_grenade_pieces(
-    parent: *mut u8, count: i32, draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, *mut u8, i32),
+    parent: *mut u8, count: i32, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
+    alloc: GrenadeAlloc, emit: GrenadeEmit,
 ) -> i32 {
     for index in 0..count {
         let id = if draw() & 1 != 0 { 0 } else { 2 };
-        let mut model = core::ptr::null_mut();
-        let status = resolve(id, &mut model);
+        let (mut slot, mut frames, mut power) = (core::ptr::null_mut(), 0, 0.0);
+        let mut piece = ExplosionMotion::default();
+        let status = alloc(parent, id, &mut slot, &mut frames, &mut power, Some(&mut piece.origin));
         if status != 0 { return status; }
-        if !model.is_null() {
-            emit(parent, model, (index + 1) % 3);
+        if !slot.is_null() {
+            let kind = (index + 1) % 3;
+            let power = launch_grenade_piece(&mut piece, now, frames, kind, power, draw, rand_max);
+            emit(slot, &piece, kind, power);
         }
     }
     0
@@ -710,8 +717,7 @@ extern "C" fn try_grenade_pieces(
 // First-generation pieces cycle through rising, lateral and stationary.
 // Raven used integer rand()/RAND_MAX: only the maximum draw yields one.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_LaunchGrenadePiece"]
-extern "C" fn launch_grenade_piece(
+fn launch_grenade_piece(
     ex: &mut ExplosionMotion, now: f64, frames: i32, kind: i32, power: f32,
     random: extern "C" fn() -> i32, rand_max: i32,
 ) -> f32 {
@@ -769,7 +775,6 @@ extern "C" fn schedule_grenade_piece(
 // The origin is captured before allocation, but power comes from the
 // parent slot afterwards: a full pool can recycle that very slot.
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
 struct GrenadeChild {
     origin: Vec3,
     model: i32,
@@ -796,9 +801,9 @@ fn plan_grenade_child(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadeChildren"]
 extern "C" fn try_grenade_children(
-    parent: *mut u8, count: i32, rising: i32, draw: extern "C" fn() -> i32, rand_max: i32,
+    parent: *mut u8, count: i32, rising: i32, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
     read_origin: extern "C" fn(*mut u8, &mut Vec3),
-    emit: extern "C" fn(*mut u8, &GrenadeChild, i32) -> i32,
+    alloc: GrenadeAlloc, emit: GrenadeEmit,
 ) -> i32 {
     // A child can replace its own parent. Never retain a pool reference
     // across allocation or reuse the previous child's starting point.
@@ -806,15 +811,19 @@ extern "C" fn try_grenade_children(
         let mut origin = [0.0; 3];
         read_origin(parent, &mut origin);
         let child = plan_grenade_child(&origin, rising, draw, rand_max);
-        let status = emit(parent, &child, rising);
+        let (mut slot, mut frames, mut power) = (core::ptr::null_mut(), 0, 0.0);
+        let status = alloc(parent, child.model, &mut slot, &mut frames, &mut power, None);
         if status != 0 { return status; }
+        if slot.is_null() { continue; }
+        let mut piece = ExplosionMotion::default();
+        let power = init_grenade_child(&mut piece, &child, now, frames, power, rising);
+        emit(slot, &piece, if rising != 0 { 1 } else { 2 }, power);
     }
     0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitGrenadeChild"]
-extern "C" fn init_grenade_child(
+fn init_grenade_child(
     ex: &mut ExplosionMotion, child: &GrenadeChild, now: f64, frames: i32, power: f32, rising: i32,
 ) -> f32 {
     ex.origin = child.origin;

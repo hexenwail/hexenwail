@@ -531,8 +531,10 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 
 extern int HWCL_GrenadeChannel (int *next, int channels, int roll);
 extern int HWCL_GrenadeBurst (hwcl_explosion_t *parent, int roll);
-extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, int count, int (*draw)(void),
-		int (*resolve)(int, qmodel_t **), void (*emit)(hwcl_explosion_t *, qmodel_t *, int));
+typedef int (*hwcl_grenade_alloc_fn)(hwcl_explosion_t *, int, hwcl_explosion_t **, int *, float *, vec3_t);
+typedef void (*hwcl_grenade_emit_fn)(hwcl_explosion_t *, const void *, int, float);
+extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, int count, double now,
+		int (*draw)(void), int rand_max, hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
 
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 {
@@ -542,58 +544,52 @@ static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 	ex->frameFunc = NULL;
 }
 
-extern float HWCL_LaunchGrenadePiece (hwcl_explosion_t *ex, double now, int frames,
-		int kind, float power, int (*random_draw)(void), int rand_max);
-
-static void HWCL_EmitGrenadePiece (hwcl_explosion_t *parent, qmodel_t *model, int kind)
+static int HWCL_AllocGrenade (hwcl_explosion_t *parent, int id, hwcl_explosion_t **slot,
+		int *frames, float *power, vec3_t origin)
 {
-	hwcl_explosion_t *missile = HWCL_AllocExplosion ();
-	missile->model = model;
-	/* Allocation may have replaced the parent. Read its state only now. */
-	VectorCopy (parent->origin, missile->origin);
+	qmodel_t *model = NULL;
+	int status = HWCL_TryEffectModel (id, &model);
+	if (status || !model)
+		return status;
+	*slot = HWCL_AllocExplosion ();
+	(*slot)->model = model;
+	*frames = model->numframes;
+	/* Allocation may have cleared the parent. Children already have a position. */
+	*power = parent->data;
+	if (origin)
+		VectorCopy (parent->origin, origin);
+	return 0;
+}
+
+static void HWCL_EmitGrenade (hwcl_explosion_t *missile, const void *motion, int kind, float power)
+{
+	memcpy (missile, motion, offsetof(hwcl_explosion_t, model));
+	missile->data = power;
 	if (kind == 1)
 		missile->frameFunc = HWCL_MultiGrenadePiece2Think;
 	else if (kind == 2)
 		missile->frameFunc = HWCL_MultiGrenadePieceThink;
-	missile->data = HWCL_LaunchGrenadePiece (missile, cl.time, model->numframes,
-			kind, parent->data, rand, RAND_MAX);
 }
 
 static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
 	int count = HWCL_GrenadeBurst (ex, rand ());
-	Host_Propagate (HWCL_TryGrenadePieces (ex, count, rand, HWCL_TryEffectModel, HWCL_EmitGrenadePiece));
+	Host_Propagate (HWCL_TryGrenadePieces (ex, count, cl.time, rand, RAND_MAX,
+			HWCL_AllocGrenade, HWCL_EmitGrenade));
 }
 
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 		"cl_tent.rs grenade child models");
-typedef struct { vec3_t origin; int model, boost; } hwcl_grenade_child_t;
 extern int HWCL_ScheduleGrenadePiece (hwcl_explosion_t *ex, float *power, double now,
 		int frames, int rising, int (*draw)(void), int rand_max);
-extern int HWCL_TryGrenadeChildren (hwcl_explosion_t *parent, int count, int rising,
+extern int HWCL_TryGrenadeChildren (hwcl_explosion_t *parent, int count, int rising, double now,
 		int (*draw)(void), int rand_max, void (*read_origin)(hwcl_explosion_t *, vec3_t),
-		int (*emit)(hwcl_explosion_t *, const hwcl_grenade_child_t *, int));
-extern float HWCL_InitGrenadeChild (hwcl_explosion_t *ex, const hwcl_grenade_child_t *child,
-		double now, int frames, float power, int rising);
+		hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
 
 static void HWCL_GrenadeOrigin (hwcl_explosion_t *parent, vec3_t origin)
 {
 	VectorCopy (parent->origin, origin);
-}
-
-static int HWCL_EmitGrenadeChild (hwcl_explosion_t *parent, const hwcl_grenade_child_t *child, int rising)
-{
-	qmodel_t *model = NULL;
-	int status = HWCL_TryEffectModel (child->model, &model);
-	if (status || !model)
-		return status;
-	hwcl_explosion_t *missile = HWCL_AllocExplosion ();
-	missile->model = model;
-	missile->frameFunc = rising ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink;
-	/* Allocation can reuse the parent: read its power only now. */
-	missile->data = HWCL_InitGrenadeChild (missile, child, cl.time, model->numframes, parent->data, rising);
-	return 0;
 }
 
 static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
@@ -604,8 +600,8 @@ static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 	count = HWCL_ScheduleGrenadePiece (ex, &ex->data, cl.time, ex->model->numframes,
 			rising, rand, RAND_MAX);
 	if (count)
-		Host_Propagate (HWCL_TryGrenadeChildren (ex, count, rising, rand, RAND_MAX,
-				HWCL_GrenadeOrigin, HWCL_EmitGrenadeChild));
+		Host_Propagate (HWCL_TryGrenadeChildren (ex, count, rising, cl.time, rand, RAND_MAX,
+				HWCL_GrenadeOrigin, HWCL_AllocGrenade, HWCL_EmitGrenade));
 }
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)

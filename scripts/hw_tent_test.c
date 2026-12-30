@@ -2414,12 +2414,16 @@ static void test_effects (void)
 		expect (live_explosions () == loaded + 1, "grenade launch count", r);
 		expect (rand() == next, "grenade launch draw cursor", r);
 	}
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_GEN_EXPL);
+	ex->data = 250;
+	expect (!HWCL_TryGrenadePieces (ex, 3, 10, max_grenade_draw, RAND_MAX,
+			HWCL_AllocGrenade, HWCL_EmitGrenade), "maximum grenade burst", -1);
 	for (n = 0; n < 3; ++n)
 	{
-		hwcl_explosion_t piece = {0};
-		float power = HWCL_LaunchGrenadePiece (&piece, 10, 5, n, 250, max_grenade_draw, RAND_MAX);
-		expect (piece.startTime == 10.0 + (n ? 0 : .2f) &&
-			piece.endTime == piece.startTime + .5 + (n ? .15f : .1f) && power == 225,
+		const hwcl_explosion_t *piece = &hwcl_explosions[n + 1];
+		expect (piece->startTime == 10.0 + (n == 2 ? .2f : 0) &&
+			piece->endTime == piece->startTime + .5 + (n == 2 ? .1f : .15f) && piece->data == 225,
 			"maximum grenade rolls survive integer division", n);
 	}
 
@@ -2487,8 +2491,8 @@ static void test_effects (void)
 			int model = r ? (pick & 1 ? HWM_GEN_EXPL : HWM_BG_EXPLD) : (pick ? HWM_BG_EXPLD : HWM_FL_EXPLD);
 			qmodel_t *expected = HWCL_TEntModel (model);
 			expected->numframes = 7;
-			int status = HWCL_TryGrenadeChildren (ex, 1, r, grenade_draw, RAND_MAX,
-					HWCL_GrenadeOrigin, HWCL_EmitGrenadeChild);
+			int status = HWCL_TryGrenadeChildren (ex, 1, r, cl.time, grenade_draw, RAND_MAX,
+					HWCL_GrenadeOrigin, HWCL_AllocGrenade, HWCL_EmitGrenade);
 			expect (!status && grenade_cursor == 5 - r && hwcl_explosions[1 + pick].model == expected,
 					"fragment model weights and draw count", pick);
 		}
