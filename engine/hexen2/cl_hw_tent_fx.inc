@@ -1286,38 +1286,7 @@ static void HWCL_TEntEffect (int type)
 			R_AddDecal (pos, DECAL_IMPACT);
 #endif
 		if (cnt2)
-		{
-			i = (host_frametime < .07) ? 0 : 5;	/* based on framerate */
-			for ( ; i < 9; i++)
-			{
-				ex = HWCL_NewExplosion (HWM_SHARD);
-				if (!ex)
-					break;
-				VectorCopy (pos, ex->origin);
-				ex->frameFunc = HWCL_ChunkThink;
-				ex->velocity[0] += (rand() % 1000) - 500;
-				ex->velocity[1] += (rand() % 1000) - 500;
-				ex->velocity[2] += (rand() % 200 ) - 50;
-				ex->angles[0] = rand() % 360;
-				ex->angles[1] = rand() % 360;
-				ex->angles[2] = rand() % 360;
-				ex->exflags = HWEX_ROTATE;
-				ex->avel[0] = (rand() % 850) - 425;
-				ex->avel[1] = (rand() % 850) - 425;
-				ex->avel[2] = (rand() % 850) - 425;
-				if (cnt2 == 2)
-					ex->scale = 65 + (rand() % 10);
-				else	ex->scale = 35 + (rand() % 10);
-				ex->data = THINGTYPE_ICE;
-				ex->skin = 0;
-				ex->flags |= DRF_TRANSLUCENT|MLS_ABSLIGHT;
-				ex->abslight = 128;
-				ex->startTime = cl.time;
-				ex->endTime = ex->startTime + 2.0;
-				if (cnt2 == 2)
-					ex->endTime += 3.0;
-			}
-		}
+			HWCL_ImpactChunks (pos, THINGTYPE_ICE, cnt2 == 2);
 		else
 		{
 			vec3_t	dmin = {-10, -10, -10};
