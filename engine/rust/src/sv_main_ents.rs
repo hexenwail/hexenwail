@@ -205,23 +205,12 @@ mod visibility;
 #[cfg_attr(not(feature = "engine_storage"), export_name = "h2_replay_pvs")]
 static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
 
-
 /// SV_FatPVS: the inclusive OR of the PVS of all leafs within 8 units of
 /// `org`.
 unsafe fn fat_pvs(org: &[f32; 3]) -> *mut u8 {
     let world = sv.map.worldmodel.cast::<u8>();
     let numleafs = crate::sv_model_h2::numleafs(world);
-    let n = numleafs.wrapping_add(31) >> 3;
-    if n as usize > visibility::CAPACITY {
-        Host_Error(
-            c"SV_FatPVS: %i fat PVS bytes, more than the %i there is room for".as_ptr(),
-            n,
-            visibility::CAPACITY as c_int,
-        );
-    }
-    let fat = core::slice::from_raw_parts_mut((&raw mut FAT_PVS).cast(), n as usize);
-    visibility::fill(org.as_ptr(), world, CONTENTS_SOLID, fat);
-    fat.as_mut_ptr()
+    visibility::build(org.as_ptr(), world, numleafs, CONTENTS_SOLID, Host_Error)
 }
 
 // --- sizes and priorities ---------------------------------------------------
@@ -426,24 +415,18 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
     MSG_WriteByte(msg, *current_frame as c_int);
     MSG_WriteByte(msg, *current_sequence as c_int);
 
-    // find the client's PVS
-    let mut org = [0.0f32; 3];
     // Snapshot generation does not run gamecode. Both the sizing and
     // writing passes walk the same edict allocation and active range.
     let edicts = sv.map.edicts;
     let stride = crate::server_client_h2::pr_edict_size as usize;
     let count = sv.map.num_edicts;
     let cameramode = (*clent).v.cameramode;
-    if cameramode != 0 {
+    let org = if cameramode != 0 {
         let cam = edicts.byte_offset(cameramode as isize);
-        org = (*cam).v.origin;
+        (*cam).v.origin
     } else {
-        let o = &(*clent).v.origin;
-        let vo = &(*clent).v.view_ofs;
-        for i in 0..3 {
-            org[i] = o[i] + vo[i];
-        }
-    }
+        visibility::eye((*clent).v.origin.as_ptr(), (*clent).v.view_ofs.as_ptr())
+    };
 
     let pvs = fat_pvs(&org);
 
@@ -484,7 +467,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
                 do_remove = true;
             } else if ent != clent {
                 // clent is ALWAYS sent; ignore ents without visible models
-                if (*ent).v.modelindex == 0.0 || *PR_GetString((*ent).v.model) == 0 {
+                if !visibility::has_model((*ent).v.modelindex, || (*ent).v.model) {
                     do_remove = true;
                 } else {
                     let num_leafs = (*ent).num_leafs;
