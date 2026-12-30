@@ -327,7 +327,7 @@ static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
 	ex->flags = DRF_TRANSLUCENT;
 }
 
-static int HWCL_PlayTeleport (int id, vec3_t pos)
+static int HWCL_TryPlaySound (int id, vec3_t pos)
 {
 	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
 }
@@ -497,8 +497,11 @@ extern int HWCL_TryShot (int type, const hwcl_directional_t *packet,
 extern int HWCL_TryGibs (const hwcl_directional_t *packet, double now, double dt,
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
 		int (*place)(const void *, int));
-extern void HWCL_PurifyEndpoint (const vec3_t pos, int yaw, int pitch, int distance,
-		vec3_t out, void (*direction)(float, float, float, vec3_t));
+_Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE == 62,
+		"cl_tent.rs Purify impact");
+extern int HWCL_TryPurifyImpact (hwcl_directional_t *packet,
+		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t),
+		int (*sound)(int, vec3_t), int (*flash)(int, const vec3_t));
 extern void HWCL_FlameStep (const vec3_t pos, int yaw, int pitch, vec3_t step,
 		vec3_t spiral, void (*direction)(float, float, float, vec3_t));
 
@@ -1063,15 +1066,18 @@ extern int HWCL_TryBlastImpact (int type, vec3_t pos, double dt, int (*draw)(voi
 		void (*chunk)(qmodel_t *, const vec3_t, int, const hwcl_impact_chunk_t *),
 		int (*sprite)(int, const vec3_t, hwcl_burst_t *), int (*sound)(int, vec3_t));
 
-static int HWCL_BlastSound (int id, vec3_t pos)
+static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
 {
-	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
+#ifdef GLQUAKE
+	R_AddDecal (end, DECAL_SCORCH);
+#endif
+	R_RocketTrail (start, end, rt_purify);
 }
 
 static void HWCL_BlastImpact (int type, vec3_t pos)
 {
 	Host_Propagate (HWCL_TryBlastImpact (type, pos, host_frametime, rand, HWCL_TryLitImpact,
-			HWCL_TryEffectModel, HWCL_EmitImpactChunk, HWCL_EmitBurstSprite, HWCL_BlastSound));
+			HWCL_TryEffectModel, HWCL_EmitImpactChunk, HWCL_EmitBurstSprite, HWCL_TryPlaySound));
 }
 
 /* For blasts whose final field is their origin. One mark at the centre,
@@ -1313,7 +1319,7 @@ static void HWCL_TEntEffect (int type)
 		cnt = MSG_ReadShort ();		/* skin# */
 		if (msg_badread)
 			return;
-		Host_Propagate (HWCL_TryTeleport (pos, cl.time, cnt, rand, HWCL_PlayTeleport,
+		Host_Propagate (HWCL_TryTeleport (pos, cl.time, cnt, rand, HWCL_TryPlaySound,
 				HWCL_TryEffectModel, HWCL_EmitTeleportFlash, q_sincosdeg, HWCL_EmitTeleportSmoke));
 		return;
 
@@ -1401,20 +1407,10 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_PURIFY1_EFFECT:
 	{
 		hwcl_directional_t d = HWCL_ReadDirectionalEffect (type, HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort);
-		vec3_t endPos = {0};
-
 		if (msg_badread)
 			return;
-		HWCL_PurifyEndpoint (d.origin, d.yaw, d.pitch, d.distance, endPos, HWCL_TEntDirection);
-#ifdef GLQUAKE
-		R_AddDecal (endPos, DECAL_SCORCH);
-#endif
-
-		R_RocketTrail (d.origin, endPos, rt_purify);
-		HWCL_TEntSound (HWS_PURIFY1_FIRE, d.origin);
-		HWCL_TEntSound (HWS_PURIFY1_HIT, endPos);
-
-		Host_Propagate (HWCL_TryLitImpact (HWM_FCIRCLE, endPos));
+		Host_Propagate (HWCL_TryPurifyImpact (&d, HWCL_TEntDirection, HWCL_PurifyTrail,
+				HWCL_TryPlaySound, HWCL_TryLitImpact));
 		return;
 	}
 

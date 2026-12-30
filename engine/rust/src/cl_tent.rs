@@ -866,11 +866,21 @@ extern "C" fn read_directional_effect(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PurifyEndpoint"]
-extern "C" fn purify_endpoint(
-    pos: &Vec3, yaw: i32, pitch: i32, distance: i32, out: &mut Vec3, direction: DirectionFn,
-) {
-    effect_endpoint(pos, yaw, pitch, distance, out, direction);
+#[export_name = "HWCL_TryPurifyImpact"]
+extern "C" fn try_purify_impact(
+    packet: &mut DirectionalEffect, direction: DirectionFn,
+    trail: extern "C" fn(&mut Vec3, &mut Vec3),
+    sound: extern "C" fn(i32, &mut Vec3) -> i32,
+    flash: extern "C" fn(i32, &Vec3) -> i32,
+) -> i32 {
+    let mut end = [0.0; 3];
+    effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
+    trail(&mut packet.origin, &mut end);
+    let status = sound(25, &mut packet.origin);
+    if status != 0 { return status; }
+    let status = sound(26, &mut end);
+    if status != 0 { return status; }
+    flash(62, &end)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
