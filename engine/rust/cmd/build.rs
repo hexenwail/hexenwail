@@ -19,7 +19,7 @@ fn main() {
     for file in ["../src/lib.rs", "tests/build_native.sh", "tests/native.c", "tests/vm_commands.inc",
                  "../vm_disposition.h", "../pr_boundary/tests/disposition.c",
                  "../../../scripts/build-vm-disposition.sh", "../src/host_create.rs",
-                 "../src/host_kill.rs",
+                 "../src/host_kill.rs", "../src/player_commands.rs",
                  "../../hexen2/host.c", "../../hexen2/host_lifecycle.inc", "../src/host_fatal.rs",
                  "../../hexenworld/server/sv_main.c", "../../h2shared/common.c", "../../../common/qsnprint.c"] {
         println!("cargo:rerun-if-changed={file}");

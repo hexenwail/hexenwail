@@ -501,6 +501,18 @@ mod cl_muzzle;
 mod cl_punch;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target")))]
 mod host_view;
+#[cfg(any(
+    all(feature = "engine_storage", feature = "sv_main_init"),
+    feature = "sv_ccmds_hw",
+    feature = "sv_ucmd_hw"
+))]
+mod chat_tail;
+#[cfg(any(
+    all(feature = "engine_storage", feature = "sv_main_init"),
+    feature = "sv_ccmds_hw",
+    feature = "sv_ucmd_hw"
+))]
+mod player_commands;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]
 mod host_cheats;
 #[cfg(all(feature = "engine_storage", feature = "sv_main_init"))]

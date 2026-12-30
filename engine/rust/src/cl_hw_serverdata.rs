@@ -6,6 +6,30 @@ use core::ffi::{c_char, c_int};
 
 use crate::msg_io::{msg_badread, MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
 
+#[path = "info_pair.rs"]
+mod info_pair;
+
+// Unlike hwsv's rotating slots, this result lasts only until the next lookup.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_InfoValue(mut p: *const c_char, key: *const c_char) -> *const c_char {
+    static mut VALUE: [c_char; info_pair::WIDTH] = [0; info_pair::WIDTH];
+    let value = (&raw mut VALUE).cast::<c_char>();
+    let mut current = [0; info_pair::WIDTH];
+    if *p == b'\\' as c_char {
+        p = p.add(1);
+    }
+    while *p != 0 {
+        p = info_pair::read::<true>(p, &mut current, value).unwrap();
+        if core::ffi::CStr::from_ptr(current.as_ptr()) == core::ffi::CStr::from_ptr(key) {
+            return value;
+        }
+        if *p == b'\\' as c_char {
+            p = p.add(1);
+        }
+    }
+    c"".as_ptr()
+}
+
 // Stack-owned by the client, including across the filesystem mount. Neither
 // string may borrow MSG_ReadString's scratch buffer after the next read.
 #[repr(C)]

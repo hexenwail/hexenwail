@@ -117,6 +117,7 @@ use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::player_commands::cheats::{self, Give};
 use crate::vm_callback::{execute, VmResult};
 
 /// sv_ccmds_hw_target.c's `sv_ccmds_hw_facts_t`, field for field.
@@ -266,12 +267,6 @@ extern "C" {
     fn FS_GetGamedir() -> *const c_char;
     fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
     fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, siz: usize, path: *const c_char) -> *mut c_char;
-}
-#[cfg(feature = "strlcat")]
-use crate::strlcat::q_strlcat;
-#[cfg(not(feature = "strlcat"))]
-extern "C" {
-    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
 }
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
@@ -493,8 +488,7 @@ unsafe extern "C" fn god_f() {
     }
 
     let flags = at::<c_float>(player(), f.v_flags);
-    *flags = (cvt_c(*flags) ^ f.fl_godmode) as c_float;
-    if cvt_c(*at::<c_float>(player(), f.v_flags)) & f.fl_godmode == 0 {
+    if !cheats::toggle_flag(&mut *flags, f.fl_godmode, cvt_c) {
         SV_ClientPrintf(host(), f.print_high, c"godmode OFF\n".as_ptr());
     } else {
         SV_ClientPrintf(host(), f.print_high, c"godmode ON\n".as_ptr());
@@ -509,11 +503,9 @@ unsafe extern "C" fn noclip_f() {
     }
 
     let movetype = at::<c_float>(player(), f.v_movetype);
-    if *movetype != f.movetype_noclip as c_float {
-        *movetype = f.movetype_noclip as c_float;
+    if cheats::noclip(&mut *movetype, f.movetype_noclip as f32, f.movetype_walk as f32) {
         SV_ClientPrintf(host(), f.print_high, c"noclip ON\n".as_ptr());
     } else {
-        *movetype = f.movetype_walk as c_float;
         SV_ClientPrintf(host(), f.print_high, c"noclip OFF\n".as_ptr());
     }
 }
@@ -528,14 +520,13 @@ unsafe extern "C" fn give_f() {
     let t = Cmd_Argv(2);
     let v = atoi(Cmd_Argv(3));
 
-    match *t as u8 {
-        c @ b'2'..=b'9' => {
+    match cheats::give(*t as u8, f.it_shotgun) {
+        Give::Item(mask) => {
             let items = at::<c_float>(player(), f.v_items);
-            *items = (cvt_c(*items) | f.it_shotgun << (c - b'2')) as c_float;
+            *items = (cvt_c(*items) | mask) as c_float;
         }
-        // s, n, r and c set Quake's ammo, commented out by Raven
-        b'h' => *at::<c_float>(player(), f.v_health) = v as c_float,
-        _ => {}
+        Give::Health => *at::<c_float>(player(), f.v_health) = v as c_float,
+        Give::Ignore => {}
     }
 }
 
@@ -815,7 +806,6 @@ unsafe extern "C" fn status_f() {
 unsafe extern "C" fn consay_f() {
     let f = facts();
     let mut text: [c_char; SAY_SIZE] = [0; SAY_SIZE];
-    let mut quoted = false;
 
     if Cmd_Argc() < 2 {
         return;
@@ -827,20 +817,8 @@ unsafe extern "C" fn consay_f() {
         q_strlcpy(text.as_mut_ptr(), c"ServerAdmin: ".as_ptr(), SAY_SIZE);
     }
 
-    let mut p = Cmd_Args();
-
-    if *p == b'"' as c_char {
-        p = p.add(1);
-        quoted = true;
-    }
-
-    q_strlcat(text.as_mut_ptr(), p, SAY_SIZE);
-    let last = strlen(text.as_ptr()) - 1;
-    // #1180: only a closing quote; the cut at 1023 bytes may have taken it
-    if quoted && text[last] == b'"' as c_char {
-        // remove trailing quotes
-        text[last] = 0;
-    }
+    let (tail, quoted) = crate::chat_tail::open(Cmd_Args());
+    crate::chat_tail::append(&mut text, tail, quoted);
 
     for j in 0..f.max_clients {
         let cl = client(j);

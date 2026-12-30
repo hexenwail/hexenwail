@@ -52,9 +52,12 @@
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
+#[path = "info_pair.rs"]
+mod info_pair;
+
 /// C's `pkey[512]` and `value[512]` in the parse loops, and the width of one
 /// Info_ValueForKey rotation slot (`static char value[4][512]`).
-const MAX_INFO_VALUE: usize = 512;
+const MAX_INFO_VALUE: usize = info_pair::WIDTH;
 
 /// The `> 63` length rejection: keys and values must be < 64 characters.
 const MAX_KEYVALUE: usize = 63;
@@ -179,29 +182,12 @@ pub unsafe extern "C" fn Info_ValueForKey(
     }
 
     loop {
-        let mut o = pkey.as_mut_ptr();
-        while *s != BACKSLASH {
-            if *s == 0 {
-                return EMPTY;
-            }
-            *o = *s;
-            o = o.add(1);
-            s = s.add(1);
-        }
-        *o = 0;
-        s = s.add(1);
-
         let value = (&raw mut INFO_VALUE[INFO_VALUE_INDEX]).cast::<c_char>();
 
-        // The C repeats `if (!*s) return ""` inside this loop, which the loop
-        // condition already covers; there is no other exit.
-        let mut o = value;
-        while *s != BACKSLASH && *s != 0 {
-            *o = *s;
-            o = o.add(1);
-            s = s.add(1);
-        }
-        *o = 0;
+        let Some(end) = info_pair::read::<false>(s, &mut pkey, value) else {
+            return EMPTY;
+        };
+        s = end;
 
         if strcmp(key, pkey.as_ptr()) == 0 {
             return value;

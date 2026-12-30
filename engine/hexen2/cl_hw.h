@@ -25,6 +25,7 @@ typedef struct {
 /* Header: 0 unsupported protocol, -1 invalid directory, 1 ready to mount. */
 int HWCL_ReadServerHeader (hwcl_serverdata_t *data, int *protocol, int *servercount);
 int HWCL_ReadServerPlayer (hwcl_serverdata_t *data, int protocol, float *maxspeed, float *entgravity);
+const char *HWCL_InfoValue (const char *info, const char *key);
 void HWCL_SetInfo (const char *key, const char *value);
 /* Send a console command line to the HexenWorld server.  False when not
  * connected (still handshaking, or no HexenWorld session at all). */
