@@ -41,23 +41,23 @@ if [ "${1:-}" = "--" ]; then shift; kill_cmd=("$@"); else kill_cmd=(replay); fi
 mutants=(
 	'poly 0x1021 -> 0x1023|s/\^ 0x1021/^ 0x1023/'
 	'table builder runs 7 bits, not 8|s/bit < 8/bit < 7/'
-	'table entry 0x5a has one bit flipped|s/(\n    table\n\})/\n    table[0x5a] ^= 1;$1/'
+	'table entry 0x5a has one bit flipped|s/(\n        table\n    \})/\n        table[0x5a] ^= 1;$1/'
 	'init value 0xffff -> 0x0000|s/CRC_INIT_VALUE: u16 = 0xffff/CRC_INIT_VALUE: u16 = 0x0000/'
 	'final xor 0x0000 -> 0x0001|s/CRC_XOR_VALUE: u16 = 0x0000/CRC_XOR_VALUE: u16 = 0x0001/'
 	'step shifts 7 not 8|s/\(crc << 8\) \^ CRCTABLE/(crc << 7) ^ CRCTABLE/'
 	'step index ORs the data instead of xor|s/as u8 \^ data\) as usize/as u8 | data) as usize/'
-	'block loop stops one byte early|s/while count != 0/while count > 1/'
-	'block loop re-reads the same byte|s/start = start.add\(1\)/start = start.add(0)/'
-	'ProcessBlock ignores the running value|s/let mut crc = \*crcvalue;/let mut crc = 0xffff;/'
-	'CRC_Block drops the last byte|s/CRC_ProcessBlock\(start, &mut crc, count\)/CRC_ProcessBlock(start, &mut crc, (count - 1).max(0))/'
-	'CRC_Block seeds with 0 not init|s/CRC_Init\(&mut crc\);/crc = 0;/'
+	'block tail skips its first byte|s/chunks\.remainder\(\)/chunks.remainder().iter().skip(1)/'
+	'block loop re-reads the same byte|s/step\(crc, byte\)/step(crc, chunks.remainder()[0])/'
+	'ProcessBlock ignores the running value|s/let crc = unsafe \{ \*crcvalue \};/let crc = 0xffff;/'
+	'CRC_Block drops the last byte|s/CRC_ProcessBlock\(start, &mut crc, count\)/CRC_ProcessBlock(start, &mut crc, count.saturating_sub(1))/'
+	'CRC_Block seeds with 0 not init|s/let mut crc = CRC_INIT_VALUE;/let mut crc = 0;/'
 )
 
 survived=0
 for m in "${mutants[@]}"; do
 	name="${m%%|*}"; sub="${m#*|}"
-	perl -0pe 's/\n\/\/ Spot-check.*?\n\};\n//s' "$orig" | perl -0pe "$sub" >"$src"
-	if cmp -s "$src" "$orig"; then echo "BROKEN MUTANT (no change): $name" >&2; exit 2; fi
+	perl -0pe 's/\n    \/\/ Spot-check.*?\n    \};\n//s' "$orig" >"$src"
+	perl -0i -pe "$sub or die \"BROKEN MUTANT (no change)\\n\"" "$src"
 	rc=0
 	"${kill_cmd[@]}" >/dev/null 2>"$errf" || rc=$?
 	if [ "$rc" -eq 2 ]; then cat "$errf" >&2; echo "(mutant: $name)" >&2; exit 2; fi
