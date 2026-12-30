@@ -570,7 +570,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	{
 		c.hexenworld = true;
 		c.hw_enabled = cl_muzzle_hw.integer != 0;
-		c.efftype = m->efftype;
+		c.once_per_attack = MZ_HW_OncePerAttack (m->efftype);
 		c.gun_matches = cl.viewent.model &&
 				MZ_HW_GunMatches (m->efftype, cl.viewent.model->name);
 		c.attack_fresh = MZ_HW_AttackFresh (mz_attacktime, mz_hw_consumed, cl.time);

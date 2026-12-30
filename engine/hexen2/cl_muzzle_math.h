@@ -530,22 +530,7 @@ int MZ_HW_PoolOffsetTooLong (const float offset[3], const float eyeshift[3], con
 #define MZ_ENT_SCARABWINGS	MZ_HW_ENT (5)
 
 /* The kind of packet entity drawn with this model, or 0 for none. */
-static inline int MZ_HW_EntKind (const char *model)
-{
-	if (!model)
-		return 0;
-	if (!strcmp (model, "models/hamthrow.mdl"))
-		return MZ_ENT_HAMMER;
-	if (!strcmp (model, "models/assgren.mdl"))
-		return MZ_ENT_GRENADE;
-	if (!strcmp (model, "models/birdmsl2.mdl"))
-		return MZ_ENT_SUPERRAVEN;
-	if (!strcmp (model, "models/scrbpbdy.mdl"))
-		return MZ_ENT_SCARAB;
-	if (!strcmp (model, "models/scrbpwng.mdl"))
-		return MZ_ENT_SCARABWINGS;
-	return 0;
-}
+int MZ_HW_EntKind (const char *model);
 
 /* Longest round trip the attack window stretches for.  A ping above this is
  * a stall or a spike, and a shot that late reads as an echo, not our press. */
@@ -559,52 +544,7 @@ static inline int MZ_HW_EntKind (const char *model)
  * warhamer.hc tomed (warhammer_throw), assgren.hc, ravenstf.hc and
  * setstaff.hc tomed.  The ravens, MZ_NAIL_RAVEN, leave from a missile half a
  * second out; the scarab's wings ride their ball). */
-static inline const char *MZ_HW_EffectGun (int efftype)
-{
-	switch (efftype)
-	{
-	case MZ_CE_BONESHARD:
-	case MZ_CE_HW_BONEBALL:
-		return "models/spllbook.mdl";
-	case MZ_CE_HW_XBOWSHOOT:
-		return "models/crossbow.mdl";
-	case MZ_CE_HW_DRILLA:
-		return "models/scarabst.mdl";
-	case MZ_TE_AXE:
-		return "models/axe.mdl";
-	case MZ_TE_SWORD_SHOT:
-		return "models/vorpal.mdl";
-	case MZ_TE_PURIFY2_MISSILE:
-		return "models/purifier.mdl";
-	case MZ_TE_ICESHOT:
-		return "models/icestaff.mdl";
-	case MZ_TE_METEOR:
-	case MZ_TE_MEGAMETEOR:
-		return "models/meteor.mdl";
-	case MZ_TE_BLOODRAIN:
-		return "models/sucwp1.mdl";
-	case MZ_TE_ACID_BALL_FLY:
-	case MZ_TE_ACID_BLOB_FLY:
-		return "models/sucwp2.mdl";
-	case MZ_TE_LIGHTNINGBALL:
-		return "models/sucwp4.mdl";
-	case MZ_PM_MAGICMISSILE:
-		return "models/spllbook.mdl";
-	case MZ_PM_BLIZZARD:
-		return "models/icestaff.mdl";
-	case MZ_NAIL_RAVENSHOT:
-		return "models/ravenstf.mdl";
-	case MZ_ENT_HAMMER:
-		return "models/warhamer.mdl";
-	case MZ_ENT_GRENADE:
-		return "models/v_assgr.mdl";
-	case MZ_ENT_SUPERRAVEN:
-		return "models/ravenstf.mdl";
-	case MZ_ENT_SCARAB:
-		return "models/scarabst.mdl";
-	}
-	return 0;
-}
+const char *MZ_HW_EffectGun (int efftype);
 
 int MZ_HW_JoinsWithin (int kind, double time, const float org[3],
                        int lastkind, double lasttime, const float lastorg[3], float range);
@@ -623,32 +563,14 @@ static inline int MZ_HW_EntAttaches (int kind, double time, const float org[3],
 }
 
 /* The gun in view fires this effect. */
-static inline int MZ_HW_GunMatches (int efftype, const char *viewmodel)
-{
-	const char	*a = MZ_HW_EffectGun (efftype), *b = viewmodel;
-
-	if (!a || !b)
-		return 0;
-	while (*a && *a == *b)
-		a++, b++;
-	return !*a && !*b;
-}
+int MZ_HW_GunMatches (int efftype, const char *viewmodel);
 
 /* Which of an effect's missiles slide, one bit each.  A single-missile
  * effect is bit 0.  The crossbow sends its 3 bolts, or 5 tomed, in one
  * effect (crossbow.hc, crossbow_fire); a bolt the effect already turned or
  * stopped is not leaving the gun.  Any other bolt count is not a retail
  * volley, and none of it slides. */
-static inline int MZ_HW_VolleyMask (int efftype, int bolts, int turnedbolts, int activebolts)
-{
-	if (efftype == MZ_CE_HW_XBOWSHOOT)
-	{
-		if (bolts != 3 && bolts != 5)
-			return 0;
-		return ((1 << bolts) - 1) & ~turnedbolts & activebolts;
-	}
-	return MZ_HW_EffectGun (efftype) ? 1 : 0;
-}
+int MZ_HW_VolleyMask (int efftype, int bolts, int turnedbolts, int activebolts);
 
 /* The round trip as far as the attack window goes: unknown is none, and a
  * spike is clamped. */
@@ -759,7 +681,7 @@ typedef struct
 	/* HexenWorld only; all 0 elsewhere, where none of them is read */
 	int	hexenworld;	/* a HexenWorld session */
 	int	hw_enabled;	/* cl_muzzle_hw */
-	int	efftype;	/* the effect's CE_ type */
+	int	once_per_attack;	/* MZ_HW_OncePerAttack */
 	int	gun_matches;	/* MZ_HW_GunMatches */
 	int	attack_fresh;	/* MZ_HW_AttackFresh */
 	int	follower;	/* a volley's later bolt */
@@ -919,7 +841,7 @@ static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 			if (!c->lead_accepted)
 				return MZ_R_NOLEAD;
 		}
-		else if (!c->attack_fresh && MZ_HW_OncePerAttack (c->efftype))
+		else if (!c->attack_fresh && c->once_per_attack)
 			return MZ_R_LATCHED;
 	}
 	return MZ_ACCEPT;
