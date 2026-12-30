@@ -303,10 +303,13 @@ static qboolean hwcl_local_dead;
 static qboolean hwcl_local_crouched;
 /* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
 static double hwcl_teleport_until;
+#include "cl_hw_projectiles.inc"
+
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
 static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
 static int hwcl_model_count;
 static int hwcl_sound_count;
+static hwcl_packed_models_t hwcl_packed_models;
 static int hwcl_playernum;
 /* Bit 128 of the svc_serverdata player number.  hwsv decides spectator mode
  * at connect and never changes it, and runs PlayerMove with it set. */
@@ -411,6 +414,7 @@ static qboolean HWCL_LoadModels (void)
 	if (!cl.model_precache[1])
 		return false;
 
+	hwcl_packed_models = HWCL_IndexPackedModels (hwcl_model_names, hwcl_model_count);
 	CL_InstallWorld ();
 	COM_FileBase (hwcl_model_names[1], cl.mapname, sizeof(cl.mapname));
 	Host_Propagate (CL_TryBuildWorld ());
@@ -521,6 +525,7 @@ static void HWCL_ParseServerData (void)
 	HWCL_ClearTempEntities ();
 	cls.signon = 0;
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
+	hwcl_packed_models = (hwcl_packed_models_t){0};
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
 	memset (hwcl_players_seen, 0, sizeof(hwcl_players_seen));
 	/* A new level: no command in the ring was run against this map. */
@@ -762,8 +767,6 @@ static void HWCL_SkipFloats (int count)
 		MSG_ReadFloat ();
 }
 
-#include "cl_hw_projectiles.inc"
-
 /* The original HexenWorld client's FindState, for the temp entities that
  * name an entity: where is entity n in the latest packet?  Players are
  * 1..HWCL_MAX_CLIENTS, and the local one is wherever prediction put it, as
@@ -793,17 +796,6 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 
 #include "cl_hw_tent.inc"
 
-static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
-{
-	int i;
-
-	for (i = 1; i < hwcl_model_count; i++)
-	{
-		if (!q_strcasecmp (hwcl_model_names[i], name))
-			return cl.model_precache[i];
-	}
-	return NULL;
-}
 
 /* cl_muzzle_hw (#574): each server message's pooled flyers go to
  * cl_muzzle.c once, missiles first, which follows each from one message to
@@ -846,10 +838,10 @@ void HWCL_LinkPackedProjectiles (void)
 	int entity_count = 0;
 	int i, model;
 
-	raven_models[HWCL_RAVEN_MODEL] = HWCL_PrecacheModelNamed ("models/ravproj.mdl");
-	raven_models[HWCL_RAVEN2_MODEL] = HWCL_PrecacheModelNamed ("models/vindsht1.mdl");
-	missile_models[0] = HWCL_PrecacheModelNamed ("models/ball.mdl");
-	missile_models[1] = HWCL_PrecacheModelNamed ("models/newmmis.mdl");
+	raven_models[HWCL_RAVEN_MODEL] = cl.model_precache[hwcl_packed_models.raven];
+	raven_models[HWCL_RAVEN2_MODEL] = cl.model_precache[hwcl_packed_models.ravenshot];
+	missile_models[0] = cl.model_precache[hwcl_packed_models.ball];
+	missile_models[1] = cl.model_precache[hwcl_packed_models.star];
 
 	missilestar_angles[1] += host_frametime * 300.0f;
 	missilestar_angles[2] += host_frametime * 400.0f;

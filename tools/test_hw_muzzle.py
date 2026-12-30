@@ -1562,6 +1562,7 @@ static struct { int demoseeking, demoplayback; } cls;
 static struct {
 	double time, mtime[2];
 	qmodel_t *worldmodel;
+	qmodel_t *model_precache[5];
 	int viewentity, maxclients, intermission, num_entities;
 	struct { float health; } v;
 	entity_t viewent;
@@ -1617,15 +1618,6 @@ int MSG_ReadByte (void)
 enum { pt_grav = 2 };
 static qmodel_t ball_model = {"models/ball.mdl", 1}, star_model = {"models/newmmis.mdl", 1},
 	raven_model = {"models/ravproj.mdl", 1}, ravenshot_model = {"models/vindsht1.mdl", 1};
-static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
-{
-	qmodel_t *all[4] = {&ball_model, &star_model, &raven_model, &ravenshot_model};
-	int i;
-	for (i = 0; i < 4; i++)
-		if (!strcmp (all[i]->name, name))
-			return all[i];
-	return NULL;
-}
 static int particles;
 static vec3_t particle_at;
 static void R_RunParticleEffect4 (vec3_t org, float radius, int color, int effect, int count)
@@ -2831,6 +2823,13 @@ int main (void)
 	mzslide_t	*a, *b, *f1, *f2;
 	int		n, i;
 	vec3_t		from, to;
+	const char names[][64] = {"", "models/ball.mdl", "models/newmmis.mdl",
+		"models/ravproj.mdl", "models/vindsht1.mdl"};
+	cl.model_precache[1] = &ball_model;
+	cl.model_precache[2] = &star_model;
+	cl.model_precache[3] = &raven_model;
+	cl.model_precache[4] = &ravenshot_model;
+	hwcl_packed_models = HWCL_IndexPackedModels (names, 5);
 
 	/* the gate */
 	cl_muzzle_hw.integer = 0;
@@ -2938,6 +2937,7 @@ def runtime_source(mz, fx, hw, mzh, proj, clock):
         raise ValueError("mz_hwpooled_t (cl_muzzle.h) or hwcl_packed_serial (cl_hw.c) not found")
     out = "".join(re.findall(r"^#define (?:HWCL_MAX_EXPLOSIONS|HWEX_\w+)\b.*\n", fx, re.M))
     out += proj + t2.group(0) + t3.group(0)
+    out += "static hwcl_packed_models_t hwcl_packed_models;\n"
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"

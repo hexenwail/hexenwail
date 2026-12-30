@@ -4,7 +4,7 @@
 engine/rust/src/pmove.rs	#2165: The client thread owns prediction state and the active MSG reader. Signon and live overrides write movevars directly, with no foreign output pointers or callbacks.
 engine/rust/src/cl_hw_serverdata.rs	#2177: The engine thread supplies a static table of initialized 64-byte names with count bounded by the precache reader. Scanning returns only an index; no borrow crosses file checks or download callbacks.
 engine/rust/src/msg_io.rs	#2112: The engine thread serializes scalar reads and keeps the selected descriptor and its initialized cursize bytes stable; the adapter borrows only that extent without callbacks and updates only the cursor or sticky error.
-engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
+engine/rust/src/cl_packed_hw.rs	#2179: At world installation the client lends the bounded initialized 64-byte name table. Only integer slot indices survive the scan; no model pointer is retained.
 engine/rust/src/cl_parse_h2.rs	#2138: The engine thread reads the active MSG cursor, maps scalar HW IDs synchronously, and lends initialized stack vectors only to checked renderer calls. No pointer is retained or abort crosses Rust.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/pr_builtins.rs	#2113: Read aligned VM vector slots by value before writing any output, including aliased bounds; no borrow crosses a callback.

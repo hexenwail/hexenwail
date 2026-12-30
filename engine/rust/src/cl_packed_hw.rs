@@ -6,6 +6,44 @@
 const CAPACITY: usize = 32;
 
 #[repr(C)]
+#[derive(Default)]
+struct PackedModels {
+    raven: i32,
+    ravenshot: i32,
+    ball: i32,
+    star: i32,
+}
+
+// Match the server's names, not renderer substitutions. Keep the first
+// matching slot just as the old per-frame name searches did.
+fn index_models(names: &[[u8; 64]]) -> PackedModels {
+    let mut slots = PackedModels::default();
+    for (i, field) in names.iter().enumerate().skip(1) {
+        let name = field.split(|&c| c == 0).next().unwrap_or_default();
+        let slot = if name.eq_ignore_ascii_case(b"models/ravproj.mdl") {
+            &mut slots.raven
+        } else if name.eq_ignore_ascii_case(b"models/vindsht1.mdl") {
+            &mut slots.ravenshot
+        } else if name.eq_ignore_ascii_case(b"models/ball.mdl") {
+            &mut slots.ball
+        } else if name.eq_ignore_ascii_case(b"models/newmmis.mdl") {
+            &mut slots.star
+        } else {
+            continue;
+        };
+        if *slot == 0 { *slot = i as i32; }
+    }
+    slots
+}
+
+#[no_mangle]
+unsafe extern "C" fn HWCL_IndexPackedModels(names: *const [u8; 64], count: i32) -> PackedModels {
+    // The client owns a zero-initialized name table, with count bounded
+    // by the precache reader. No reference survives model installation.
+    index_models(unsafe { core::slice::from_raw_parts(names, count as usize) })
+}
+
+#[repr(C)]
 struct Raven {
     origin: [f32; 3],
     angles: [f32; 3],
