@@ -157,6 +157,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
+                       HWCL_MoveBackups \
                        HWCL_PredFlags HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
                        HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \

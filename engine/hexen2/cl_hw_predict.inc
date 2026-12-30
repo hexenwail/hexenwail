@@ -105,6 +105,19 @@ typedef struct
 	int			pieces;
 } hwcl_pred_replay_t;
 
+typedef struct
+{
+	hwcl_usercmd_t oldest, previous;
+} hwcl_backups_t;
+
+typedef struct
+{
+	hwcl_backups_t backups;
+	qboolean ready;
+} hwcl_move_history_t;
+
+extern hwcl_backups_t HWCL_MoveBackups (hwcl_move_history_t *history,
+		const hwcl_usercmd_t *current);
 extern int HWCL_FrameMsec (double seconds);
 extern void HWCL_PredWireCmd (const hwcl_usercmd_t *in, hwcl_usercmd_t *out);
 extern void HWCL_PredReset (hwcl_predict_t *p);

@@ -37,6 +37,19 @@ pub struct Command {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Backups {
+    oldest: Command,
+    previous: Command,
+}
+
+#[repr(C)]
+pub struct MoveHistory {
+    backups: Backups,
+    ready: c_int,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct State {
     origin: Vec3,
@@ -346,6 +359,21 @@ mod ffi {
             teleported: (now < teleport_until) as c_int,
             ..*local
         }
+    }
+
+    // The server replays n-2 then n-1 on loss. Seed both from the first
+    // move and never repeat a one-shot impulse in either backup.
+    #[no_mangle]
+    pub extern "C" fn HWCL_MoveBackups(history: &mut MoveHistory, current: &Command) -> Backups {
+        let next = Command { impulse: 0, ..*current };
+        let backups = if history.ready != 0 {
+            history.backups
+        } else {
+            history.ready = 1;
+            Backups { oldest: next, previous: next }
+        };
+        history.backups = Backups { oldest: backups.previous, previous: next };
+        backups
     }
 
     #[no_mangle]
