@@ -10,7 +10,7 @@
  *
  *     HWCL_Frame       parse whatever arrived: HWCL_ClockEntityUpdate
  *     CL_AdvanceTime   cl.time += host_frametime
- *     HWCL_ApplyState  HWCL_ClockLatch, then HWCL_ClockPushSample per entity
+ *     HWCL_ApplyState  HWCL_ClockLatch, then HWCL_ClockPushPose per entity
  *     CL_RelinkEntities  forcelink: origin = [0]
  *                        else:      origin = [1] + HWCL_LerpPoint () * ([0] - [1])
  *
@@ -21,7 +21,7 @@
  * of whatever the slot held before.  The reset condition itself
  * (!was_on || model_changed) is mirrored here, not shared.
  *
- * Build and run: see the HexenWorld client clock step in ci.yml.
+ * Build and run: scripts/check-rust-cl-entities-hw.sh.
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -30,12 +30,9 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef int qboolean;
-#define true	1
-#define false	0
-typedef float vec_t;
-typedef vec_t vec3_t[3];
-#define VectorCopy(a,b)	((b)[0] = (a)[0], (b)[1] = (a)[1], (b)[2] = (a)[2])
+#include "quakedef.h"
+
+sizebuf_t net_message;
 
 #include "../engine/hexen2/cl_hw_clock.inc"
 
@@ -70,6 +67,20 @@ static void check (int condition, const char *format, ...)
 
 #define CHECK(condition, ...) check ((condition), __VA_ARGS__)
 
+static void server_time (hwcl_clock_t *clock, float sample, double now)
+{
+	static byte packet[5] = {0, 0, 0, 0, 0xab};
+	uint32_t bits;
+	memcpy (&bits, &sample, sizeof(bits));
+	for (int i = 0; i < 4; ++i)
+		packet[i] = (byte)(bits >> (8 * i));
+	net_message.data = packet;
+	net_message.cursize = sizeof(packet);
+	MSG_BeginReading ();
+	HWCL_ReadServerTime (clock, now);
+	CHECK (MSG_ReadByte () == 0xab && !msg_badread, "svc_time crossed packet boundary");
+}
+
 /* ------------------------------------------------------------------ */
 /* a HexenWorld session in miniature                                   */
 /* ------------------------------------------------------------------ */
@@ -85,6 +96,7 @@ typedef struct
 	double		mtime[2];
 	hwcl_clock_t	clock;
 	vec3_t		msg_origins[2];
+	vec3_t		msg_angles[2];
 	qboolean	was_on;
 	int		ent_model;	/* ent->model */
 	qboolean	forcelink;	/* this frame's CopyEntity set it */
@@ -92,6 +104,7 @@ typedef struct
 	float		drawn;		/* x drawn this frame */
 	/* newest state the parser has, as HWCL_ParsePacketEntities leaves it */
 	vec3_t		server_state;
+	vec3_t		server_angles;
 	int		state_model;
 	qboolean	have_state;
 	/* server: a queue of updates in flight */
@@ -157,14 +170,15 @@ static void client_frame (session_t *s, double frametime)
 		qboolean reset = !s->was_on || s->ent_model != s->state_model;
 
 		s->forcelink = reset;
-		HWCL_ClockPushSample (s->msg_origins, s->server_state,
-				s->was_on && new_update, reset);
+		HWCL_ClockPushPose (s->msg_origins, s->msg_angles, s->server_state,
+				s->server_angles, new_update, reset);
 		s->was_on = true;
 		s->ent_model = s->state_model;
 	}
 	else if (s->was_on)
 	{	/* HWCL_ClearEntity: memset */
 		memset (s->msg_origins, 0, sizeof(s->msg_origins));
+		memset (s->msg_angles, 0, sizeof(s->msg_angles));
 		s->ent_model = 0;
 		s->was_on = false;
 	}
@@ -425,7 +439,7 @@ static void test_svc_time_is_not_a_clock_step (void)
 		server_send (&s, (float)(SPEED * t), t + 0.03);
 
 	client_frame (&s, 1.0 / 60.0);
-	HWCL_ClockServerTime (&s.clock, 1234.5, s.cl_time);	/* at connect */
+	server_time (&s.clock, 1234.5f, s.cl_time);	/* at connect */
 	CHECK (fabs (s.clock.server_time_offset - (1234.5 - s.cl_time)) < 1e-9,
 		"svc_time offset %.4f, want %.4f", s.clock.server_time_offset,
 		1234.5 - s.cl_time);
@@ -435,7 +449,7 @@ static void test_svc_time_is_not_a_clock_step (void)
 	before_time = s.cl_time;
 	before_m0 = s.mtime[0];
 	before_m1 = s.mtime[1];
-	HWCL_ClockServerTime (&s.clock, 0.25, s.cl_time);	/* behind: a resync */
+	server_time (&s.clock, 0.25f, s.cl_time);	/* behind: a resync */
 	CHECK (s.cl_time == before_time && s.mtime[0] == before_m0 &&
 			s.mtime[1] == before_m1,
 		"svc_time moved the clock: time %.4f->%.4f mtime0 %.4f->%.4f",
@@ -496,14 +510,16 @@ static void compare_original (void)
 	hwcl_clock_t a = {0}, b = {0};
 	double ta[2] = {0}, tb[2] = {0};
 	vec3_t ha[2] = {{0}}, hb[2] = {{0}};
+	vec3_t aa[2] = {{0}}, ab[2] = {{0}};
 	double now = 0;
 
 	for (int i = 0; i < 512; ++i)
 	{
 		vec3_t value = {i, -i, i * 0.25f};
+		vec3_t angles = {i % 90, (i * 17) % 360, -i * 0.5f};
 		now += i % 17 == 0 ? 0.5 : (i % 5) * 0.007;
 		Original_ServerTime (&a, 40 - i, now);
-		HWCL_ClockServerTime (&b, 40 - i, now);
+		server_time (&b, 40 - i, now);
 		for (int j = 0; j < i % 3; ++j)
 		{
 			Original_Update (&a, now + j * 0.001);
@@ -515,8 +531,10 @@ static void compare_original (void)
 			a.update_pending == b.update_pending && a.update_time == b.update_time &&
 			a.server_time_offset == b.server_time_offset, "clock at frame %d", i);
 		Original_Push (ha, value, advance, i % 7 == 0);
-		HWCL_ClockPushSample (hb, value, actual, i % 7 == 0);
-		CHECK (!memcmp (ha, hb, sizeof(ha)), "history at frame %d", i);
+		Original_Push (aa, angles, advance, i % 7 == 0);
+		HWCL_ClockPushPose (hb, ab, value, angles, actual, i % 7 == 0);
+		CHECK (!memcmp (ha, hb, sizeof(ha)), "origin history at frame %d", i);
+		CHECK (!memcmp (aa, ab, sizeof(aa)), "angle history at frame %d", i);
 		for (int j = -1; j <= 12; ++j)
 		{
 			double draw = now + j * 0.01;

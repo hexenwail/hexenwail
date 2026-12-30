@@ -7,6 +7,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 use core::ffi::c_int;
 
 // Only 1..=41 have the same numbers. The patterns below also use mission

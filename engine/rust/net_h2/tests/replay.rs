@@ -168,6 +168,36 @@ fn loopback_queue() {
             }
             assert_eq!(Loop_GetMessage(&raw mut server), 0);
         }
+
+        // Leave eight bytes free. Five payload bytes plus three header
+        // fields appear to fit but would overwrite the adjacent address
+        // after skipping the alignment byte. Four must still fit exactly.
+        let split = NET_MAXMESSAGE - 8;
+        data.cursize = (split - 4) as i32;
+        assert_eq!(Loop_SendMessage(&raw mut client, &mut data), 1);
+        server.receive_message[split..].fill(0xa5);
+        server.addr.storage.fill(0xcc);
+        data.cursize = 5;
+        assert_eq!(Loop_SendUnreliableMessage(&raw mut client, &mut data), 0);
+        assert_eq!(server.receive_message_length as usize, split);
+        assert_eq!(&server.receive_message[split..], &[0xa5; 8]);
+        assert_eq!(server.addr.storage, [0xcc; 16]);
+        assert_eq!(Loop_CanSendMessage(&raw mut client), 0);
+        data.cursize = 4;
+        assert_eq!(Loop_SendUnreliableMessage(&raw mut client, &mut data), 1);
+        assert_eq!(server.receive_message_length as usize, NET_MAXMESSAGE);
+        assert_eq!(&server.receive_message[split..split + 4], &[2, 4, 0, 0xa5]);
+        assert_eq!(&server.receive_message[split + 4..], &payload[..4]);
+        assert_eq!(server.addr.storage, [0xcc; 16]);
+        assert_eq!(Loop_CanSendMessage(&raw mut client), 0);
+        assert_eq!(Loop_GetMessage(&raw mut server), 1);
+        assert_eq!({ net_message.cursize } as usize, split - 4);
+        assert_eq!(&output[..split - 4], &payload[..split - 4]);
+        assert_eq!(Loop_CanSendMessage(&raw mut client), 1);
+        assert_eq!(Loop_GetMessage(&raw mut server), 2);
+        assert_eq!({ net_message.cursize }, 4);
+        assert_eq!(&output[..4], &payload[..4]);
+        assert_eq!(Loop_GetMessage(&raw mut server), 0);
         net_message = std::mem::zeroed();
     }
 }

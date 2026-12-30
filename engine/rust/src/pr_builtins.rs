@@ -8,10 +8,12 @@
 //! renderer and message sinks. In particular, never call a trace, a link, a
 //! printer or an aborting string lookup while a Rust frame is live.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::c_cast::{cvt_c, cvt_c_f64};
 use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteShort, MSG_WriteString};
 use crate::sizebuf::SizeBufC;
-use core::{array, ffi::c_char, ptr};
+use core::{ffi::{c_char, CStr}, ptr};
 
 type Vec3 = [f32; 3];
 type Text = *const c_char;
@@ -52,11 +54,23 @@ pub extern "C" fn VM_Fabs(f: f32) -> f32 {
     (f as f64).abs() as f32
 }
 
+/// # Safety
+/// No caller restrictions beyond the C scalar ABI.
 #[no_mangle]
-pub unsafe extern "C" fn VM_Floor(f: f32) -> f32 { floor(f.into()) as f32 }
+pub unsafe extern "C" fn VM_Floor(f: f32) -> f32 {
+    // SAFETY: libm floor accepts every double, including exceptional values.
+    let value = unsafe { floor(f.into()) };
+    value as f32
+}
 
+/// # Safety
+/// No caller restrictions beyond the C scalar ABI.
 #[no_mangle]
-pub unsafe extern "C" fn VM_Ceil(f: f32) -> f32 { ceil(f.into()) as f32 }
+pub unsafe extern "C" fn VM_Ceil(f: f32) -> f32 {
+    // SAFETY: libm ceil accepts every double, including exceptional values.
+    let value = unsafe { ceil(f.into()) };
+    value as f32
+}
 
 mod vectors {
     #![forbid(unsafe_code)]
@@ -106,54 +120,71 @@ mod vectors {
     }
 }
 
-fn root(d: f64) -> f64 { unsafe { sqrt(d) } }
+fn root(d: f64) -> f64 {
+    // SAFETY: libm sqrt has no pointer arguments or preconditions on d.
+    unsafe { sqrt(d) }
+}
 
-// The VM supplies aligned readable input slots and writable result slots.
-// Copy inputs before writing: the game may pass an output as an input.
-
-#[deny(unsafe_op_in_unsafe_fn)]
+/// # Safety
+/// `v` is a readable, aligned three-float VM slot.
 #[no_mangle]
 pub unsafe extern "C" fn VM_VLength(v: *const Vec3, horizontal: i32) -> f32 {
+    // SAFETY: Copy the complete VM input slot by value.
     vectors::length(unsafe { *v }, horizontal != 0) as f32
 }
 
-#[deny(unsafe_op_in_unsafe_fn)]
+/// # Safety
+/// `v` is a readable vector. `out` is a writable vector and may overlap `v`.
 #[no_mangle]
 pub unsafe extern "C" fn VM_Normalize(v: *const Vec3, out: *mut Vec3) {
+    // SAFETY: Read the full vector before the potentially aliased output store.
     let value = vectors::normalize(unsafe { *v });
+    // SAFETY: The return slot holds three floats.
     unsafe { *out = value };
 }
 
-#[deny(unsafe_op_in_unsafe_fn)]
+/// # Safety
+/// `v` is a readable, aligned three-float VM slot.
 #[no_mangle]
 pub unsafe extern "C" fn VM_Yaw(v: *const Vec3) -> f32 {
+    // SAFETY: The VM supplies the complete input vector.
     vectors::yaw(unsafe { *v })
 }
 
-#[deny(unsafe_op_in_unsafe_fn)]
+/// # Safety
+/// `v` is a readable vector. `out` is a writable vector and may overlap `v`.
 #[no_mangle]
 pub unsafe extern "C" fn VM_Angles(v: *const Vec3, out: *mut Vec3) {
+    // SAFETY: Snapshot the input before updating the return slot.
     let value = vectors::angles(unsafe { *v });
+    // SAFETY: The VM supplies space for all three angles.
     unsafe { *out = value };
 }
 
-#[deny(unsafe_op_in_unsafe_fn)]
+/// # Safety
+/// `angle` is an initialized, writable entity angle word.
 #[no_mangle]
 pub unsafe extern "C" fn VM_Turn(angle: *mut f32, ideal: f32, speed: f32) -> f32 {
+    // SAFETY: The word is readable and anglemod consumes only its scalar value.
     let current = unsafe { anglemod(*angle) };
     if ideal == current { return 0.0; } // Do not quantize the stored angle.
     let (next, delta) = vectors::turn(current, ideal, speed);
+    // SAFETY: The same word remains writable; anglemod cannot reenter the VM.
     unsafe { *angle = anglemod(next) };
     delta // QC observes the unclamped difference, not the actual step.
 }
 
-#[deny(unsafe_op_in_unsafe_fn)]
+/// # Safety
+/// `low` and `high` are readable vectors. The other three vectors are
+/// writable and may overlap the inputs; stores occur in argument order.
 #[no_mangle]
 pub unsafe extern "C" fn VM_SetBounds(
     low: *const Vec3, high: *const Vec3, mins: *mut Vec3, maxs: *mut Vec3, size: *mut Vec3,
 ) -> i32 {
+    // SAFETY: Both bounds are readable before any destination changes.
     let (lo, hi) = unsafe { (*low, *high) };
     let Some(extent) = vectors::size(lo, hi) else { return 0 };
+    // SAFETY: The validated bounds fit the three writable entity vectors.
     unsafe {
         *mins = lo;
         *maxs = hi;
@@ -179,41 +210,54 @@ pub struct Edicts {
 }
 
 impl Edicts {
-    unsafe fn at(&self, i: i32) -> *mut u8 {
-        self.base.add((i * self.stride) as usize)
+    fn at(&self, i: i32) -> *mut u8 {
+        self.base.wrapping_add((i * self.stride) as usize)
     }
 }
 
+/// # Safety
+/// `offset` selects a readable, initialized `T` within `ed`'s allocation.
 unsafe fn field<T: Copy>(ed: *mut u8, offset: usize) -> T {
-    ed.add(offset).cast::<T>().read_unaligned()
+    let slot = ed.wrapping_add(offset).cast::<T>();
+    // SAFETY: The caller selects a field matching T; its alignment can vary.
+    unsafe { slot.read_unaligned() }
 }
 
+/// # Safety
+/// `f` gives the three readable vector offsets for this edict layout.
 unsafe fn bounds(ed: *mut u8, f: &Fields) -> (Vec3, Vec3, Vec3) {
-    (field(ed, f.origin), field(ed, f.mins), field(ed, f.maxs))
+    // SAFETY: All three fields are complete vectors in the same live edict.
+    let origin = unsafe { field(ed, f.origin) };
+    // SAFETY: The bounds use this edict's layout too; copy, never borrow.
+    let (lo, hi) = unsafe { (field(ed, f.mins), field(ed, f.maxs)) };
+    (origin, lo, hi)
 }
 
+/// # Safety
+/// `edicts` describes `count` live slots with byte offsets fitting `i32`
+/// and valid `Fields` offsets. Free flags, occupied solids and solid bounds
+/// are readable; solid chain words are writable. `point` is a readable vector.
 #[no_mangle]
 pub unsafe extern "C" fn VM_FindRadius(
     edicts: &Edicts, point: *const Vec3, radius: f32, not_solid: i32,
 ) -> i32 {
-    let f = &*edicts.fields;
+    // SAFETY: The host pins its layout separately from the mutable edict arena.
+    let f = unsafe { &*edicts.fields };
     let mut chain = 0;
     let limit = radius * radius;
-    'entities: for i in 1..edicts.count {
+    for i in 1..edicts.count {
         let ed = edicts.at(i);
-        if field::<i32>(ed, f.free) != 0 || field::<f32>(ed, f.solid) == not_solid as f32 {
+        // SAFETY: This slot is in range; only occupied slots need a solid field.
+        if unsafe { field::<i32>(ed, f.free) } != 0
+            || unsafe { field::<f32>(ed, f.solid) } == not_solid as f32 {
             continue;
         }
-        let (origin, lo, hi) = bounds(ed, f);
-        let mut sum = 0.0;
-        for j in 0..3 {
-            // The box sum is float; the half and subtraction are double.
-            let center = origin[j] as f64 + (lo[j] + hi[j]) as f64 * 0.5;
-            let d = ((*point)[j] as f64 - center) as f32;
-            sum += d * d;
-            if sum > limit { continue 'entities; }
-        }
-        ed.add(f.chain).cast::<i32>().write_unaligned(chain);
+        // SAFETY: The point and this solid's bounds are initialized. Do not
+        // borrow the arena across the chain store, even if the point aliases it.
+        let (point, box_bounds) = unsafe { (*point, bounds(ed, f)) };
+        if !aim::in_radius(point, box_bounds, limit) { continue; }
+        // SAFETY: The selected chain word belongs to this writable slot.
+        unsafe { ed.add(f.chain).cast::<i32>().write_unaligned(chain) };
         chain = i * edicts.stride;
     }
     chain
@@ -221,51 +265,118 @@ pub unsafe extern "C" fn VM_FindRadius(
 
 // Null name implements nextent. A bad string reports the handle separately
 // so C can raise the original PR_GetString diagnostic after returning.
+/// # Safety
+/// `edicts` describes the current arena and its separate layout; the search
+/// from `start + 1` visits only allocated slots with readable free flags.
+/// For a non-null, terminated `name`, `slot` selects a string handle in each
+/// occupied edict, `bad` is writable and the active string table stays live.
 #[no_mangle]
 pub unsafe extern "C" fn VM_FindEntity(
     edicts: &Edicts, start: i32, slot: i32, name: Text, bad: *mut i32,
 ) -> i32 {
-    let f = &*edicts.fields;
+    // SAFETY: Layout metadata is immutable for the duration of the search.
+    let f = unsafe { &*edicts.fields };
     for i in start + 1..edicts.count {
         let ed = edicts.at(i);
-        if field::<i32>(ed, f.free) != 0 { continue; }
+        // SAFETY: Each slot in this range has the host's free flag.
+        if unsafe { field::<i32>(ed, f.free) } != 0 { continue; }
         if !name.is_null() {
-            let handle = ed.add(f.vars).cast::<i32>().offset(slot as isize).read_unaligned();
-            let value = VM_TryString(handle);
+            // SAFETY: The named form supplies a field offset in four-byte words.
+            let handle = unsafe { ed.add(f.vars).cast::<i32>().offset(slot as isize).read_unaligned() };
+            // SAFETY: VM_TryString only queries the current table. Unlike
+            // PR_GetString it returns null instead of raising a host error.
+            let value = unsafe { VM_TryString(handle) };
             if value.is_null() {
-                *bad = handle;
+                // SAFETY: Only the named search needs the bad-handle output.
+                unsafe { *bad = handle; }
                 return -1;
             }
-            if strcmp(value, name) != 0 { continue; }
+            // SAFETY: Both strings are terminated and live through comparison.
+            if unsafe { strcmp(value, name) } != 0 { continue; }
         }
         return i * edicts.stride;
     }
     0
 }
 
+/// # Safety
+/// `origin` is a readable vector and `end` a writable, possibly aliased vector.
 #[no_mangle]
 pub unsafe extern "C" fn VM_DropEnd(origin: *const Vec3, end: *mut Vec3) {
-    *end = *origin;
-    (*end)[2] -= 256.0;
+    // SAFETY: Read the source before writing the endpoint.
+    let mut point = unsafe { *origin };
+    point[2] -= 256.0;
+    // SAFETY: The destination holds the complete endpoint.
+    unsafe { *end = point };
 }
 
+/// # Safety
+/// On a successful trace, `hit` is readable and `origin` writable for one
+/// vector. The slots may coincide.
 #[no_mangle]
 pub unsafe extern "C" fn VM_Land(
     fraction: f32, all_solid: i32, hit: *const Vec3, origin: *mut Vec3,
 ) -> i32 {
     if fraction == 1.0 || all_solid != 0 { return 0; }
-    *origin = *hit;
+    // SAFETY: Only a successful trace supplies a hit; copy it before storing.
+    unsafe { *origin = *hit };
     1
 }
 
-fn dot(a: Vec3, b: Vec3) -> f32 { a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
+mod aim {
+    #![forbid(unsafe_code)]
+    use super::{root, Aim, Vec3};
+    use core::array;
 
-// Unlike QC normalize(), aim uses mathlib.h's float VectorNormalize.
-fn direction(v: Vec3) -> Vec3 {
-    let len = unsafe { sqrt(dot(v, v).into()) } as f32;
-    if len == 0.0 { return v; }
-    let scale = (1.0 / f64::from(len)) as f32;
-    v.map(|x| x * scale)
+    fn dot(a: Vec3, b: Vec3) -> f32 { a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
+
+    // Unlike QC normalize(), aim uses mathlib.h's float VectorNormalize.
+    fn direction(v: Vec3) -> Vec3 {
+        let len = root(dot(v, v).into()) as f32;
+        if len == 0.0 { return v; }
+        let scale = (1.0 / f64::from(len)) as f32;
+        v.map(|x| x * scale)
+    }
+
+    // The box sum is float; the half and subtraction are double.
+    fn center(origin: f32, lo: f32, hi: f32) -> f64 {
+        origin as f64 + (lo + hi) as f64 * 0.5
+    }
+
+    pub(super) fn in_radius(point: Vec3, (org, lo, hi): (Vec3, Vec3, Vec3), limit: f32) -> bool {
+        let mut sum = 0.0;
+        for j in 0..3 {
+            let d = (point[j] as f64 - center(org[j], lo[j], hi[j])) as f32;
+            sum += d * d;
+            if sum > limit { return false; }
+        }
+        true
+    }
+
+    pub(super) fn straight(mut start: Vec3, forward: Vec3) -> (Vec3, Vec3) {
+        start[2] += 20.0;
+        (start, array::from_fn(|i| start[i] + 2048.0 * forward[i]))
+    }
+
+    pub(super) fn candidate(
+        a: &mut Aim, i: i32, (org, lo, hi): (Vec3, Vec3, Vec3), forward: Vec3,
+    ) -> bool {
+        let end: Vec3 = array::from_fn(|j| center(org[j], lo[j], hi[j]) as f32);
+        let dir = direction(array::from_fn(|j| end[j] - a.start[j]));
+        let score = dot(dir, forward);
+        if score < a.best_score { return false; }
+        a.candidate = i;
+        a.end = end;
+        a.score = score;
+        true
+    }
+
+    pub(super) fn finish(a: &Aim, mut org: Vec3, hi: Vec3, shot: Vec3, forward: Vec3) -> Vec3 {
+        if a.center != 0 { org[2] = (org[2] as f64 + 0.5 * hi[2] as f64) as f32; }
+        let dir = array::from_fn(|i| org[i] - shot[i]);
+        let dist = dot(dir, forward);
+        direction([forward[0] * dist, forward[1] * dist, dir[2]])
+    }
 }
 
 #[repr(C)]
@@ -276,35 +387,51 @@ pub struct Aim {
     center: i32, candidate: i32, best: i32,
 }
 
+/// # Safety
+/// `state` is writable for one Aim; `forward` is a readable vector. The host
+/// keeps `shooter` and the shot vector (its origin in Quake, otherwise `parm`)
+/// live and readable through all resumptions. Neither aliases `state`.
 #[no_mangle]
 pub unsafe extern "C" fn VM_StartAim(
     state: *mut Aim, fields: &Fields, shooter: *mut u8, parm: *const Vec3,
     forward: *const Vec3, quake: i32, h2_targets: i32, damage_yes: i32,
 ) {
-    let shot = if quake != 0 { shooter.add(fields.origin).cast::<Vec3>() } else { parm };
+    let shot = if quake != 0 { shooter.wrapping_add(fields.origin).cast::<Vec3>().cast_const() } else { parm };
     let center = quake == 0 || h2_targets != 0;
-    let mut start = *shot;
-    start[2] += 20.0;
-    *state = Aim {
-        start, end: array::from_fn(|i| start[i] + 2048.0 * (*forward)[i]), straight: *forward,
+    // SAFETY: Both inputs are complete vectors; only the chosen shot is read.
+    let (origin, straight) = unsafe { (*shot, *forward) };
+    let (start, end) = aim::straight(origin, straight);
+    let initial = Aim {
+        start, end, straight,
         shooter, shot, damage: if center { damage_yes as f32 } else { 2.0 },
         best_score: 0.0, score: 0.0, center: center as i32, candidate: 0, best: 0,
     };
+    // SAFETY: Initialize the host's state without borrowing it across SV_Move.
+    unsafe { state.write(initial) };
 }
 
 // A nonzero return requests one SV_Move with hull zero. Never hold an edict
 // reference across it. A hit on the straight trace wins without a scan.
+/// # Safety
+/// `a` is the exclusive continuation from VM_StartAim, disjoint from all
+/// inputs and outputs. `edicts` describes the current readable arena and
+/// layout, including saved candidates, the shooter and any non-null hit.
+/// `forward` and the saved shot are readable; `result` is a writable vector.
 #[no_mangle]
 pub unsafe extern "C" fn VM_ResumeAim(
     a: &mut Aim, edicts: &Edicts, hit: *mut u8, teamplay: i32, threshold: f32,
     forward: *const Vec3, result: *mut Vec3,
 ) -> i32 {
-    let f = &*edicts.fields;
-    let team: f32 = field(a.shooter, f.team);
+    // SAFETY: The caller refreshes the separate layout and arena after each trace.
+    let f = unsafe { &*edicts.fields };
+    // SAFETY: The saved shooter still occupies a live edict in this arena.
+    let team: f32 = unsafe { field(a.shooter, f.team) };
     if a.candidate == 0 {
-        if !hit.is_null() && field::<f32>(hit, f.damage) == a.damage
-            && (teamplay == 0 || team <= 0.0 || team != field::<f32>(hit, f.team)) {
-            *result = *forward;
+        // SAFETY: The trace returns null or an edict with damage and team fields.
+        if !hit.is_null() && unsafe { field::<f32>(hit, f.damage) } == a.damage
+            && (teamplay == 0 || team <= 0.0 || team != unsafe { field::<f32>(hit, f.team) }) {
+            // SAFETY: The straight trace won; copy forward before storing.
+            unsafe { *result = *forward };
             return 0;
         }
         a.best_score = threshold;
@@ -314,57 +441,78 @@ pub unsafe extern "C" fn VM_ResumeAim(
     }
     for i in a.candidate + 1..edicts.count {
         let ed = edicts.at(i);
-        if field::<f32>(ed, f.damage) != a.damage || ed == a.shooter
-            || (teamplay != 0 && team > 0.0 && team == field::<f32>(ed, f.team)) {
+        // SAFETY: The scan stays within the current count and uses its field layout.
+        if unsafe { field::<f32>(ed, f.damage) } != a.damage || ed == a.shooter
+            || (teamplay != 0 && team > 0.0 && team == unsafe { field::<f32>(ed, f.team) }) {
             continue;
         }
-        let (org, lo, hi) = bounds(ed, f);
-        let end: Vec3 = array::from_fn(|j| (org[j] as f64 + 0.5 * (lo[j]+hi[j]) as f64) as f32);
-        let dir = direction(array::from_fn(|j| end[j] - a.start[j]));
-        let score = dot(dir, *forward);
-        if score < a.best_score { continue; }
-        a.candidate = i;
-        a.end = end;
-        a.score = score;
-        return 1;
+        // SAFETY: Read just this candidate's bounds and the current direction.
+        let (box_bounds, forward) = unsafe { (bounds(ed, f), *forward) };
+        if aim::candidate(a, i, box_bounds, forward) { return 1; }
     }
-    *result = if a.best == 0 {
+    let direction = if a.best == 0 {
         a.straight
     } else {
-        let (mut org, _, hi) = bounds(edicts.at(a.best), f);
-        if a.center != 0 { org[2] = (org[2] as f64 + 0.5 * hi[2] as f64) as f32; }
-        let dir = array::from_fn(|i| org[i] - (*a.shot)[i]);
-        let dist = dot(dir, *forward);
-        direction([(*forward)[0] * dist, (*forward)[1] * dist, dir[2]])
+        let best = edicts.at(a.best);
+        // SAFETY: The winning slot is still live. Re-read the shot, not a
+        // stale copy from before a trace, and borrow no host data afterwards.
+        let (org, hi) = unsafe { (field(best, f.origin), field(best, f.maxs)) };
+        // SAFETY: Both saved and current vectors remain readable on resume.
+        let (shot, forward) = unsafe { (*a.shot, *forward) };
+        aim::finish(a, org, hi, shot, forward)
     };
+    // SAFETY: All potentially overlapping input reads precede this result store.
+    unsafe { *result = direction };
     0
 }
 
-// A returned slot either already holds the name or is the first empty slot;
-// limit indicates a full table. Never search beyond a hole.
+/// # Safety
+/// The host supplies `limit` slots readable through the first hole and
+/// terminated strings for the query and each occupied slot.
+unsafe fn cache_slot(table: *const Text, limit: i32, name: Text) -> (i32, bool) {
+    for i in 0..limit {
+        // SAFETY: The scan stops at the first hole and at the table limit.
+        let value = unsafe { *table.add(i as usize) };
+        if value.is_null() { return (i, false); }
+        // SAFETY: Both the query and this occupied slot are terminated.
+        if unsafe { strcmp(value, name) } == 0 { return (i, true); }
+    }
+    (limit, false)
+}
+
+/// Return a match or the first empty slot; `limit` indicates a full table.
+///
+/// # Safety
+/// `table` is readable up to `limit` or the first hole. `name` and all
+/// scanned non-null entries are terminated strings.
 #[no_mangle]
 pub unsafe extern "C" fn VM_CacheSlot(table: *const Text, limit: i32, name: Text) -> i32 {
-    for i in 0..limit {
-        let value = *table.add(i as usize);
-        if value.is_null() || strcmp(value, name) == 0 { return i; }
-    }
-    limit
+    // SAFETY: Forward the host's bounded cache and string contract unchanged.
+    let (slot, _) = unsafe { cache_slot(table, limit, name) };
+    slot
 }
 
+/// # Safety
+/// The cache and query have the same contract as VM_CacheSlot.
 #[no_mangle]
 pub unsafe extern "C" fn VM_Cached(table: *const Text, limit: i32, name: Text) -> i32 {
-    let i = VM_CacheSlot(table, limit, name);
-    (i < limit && !(*table.add(i as usize)).is_null()) as i32
+    // SAFETY: Scan only the supplied table prefix and terminated query.
+    let (_, found) = unsafe { cache_slot(table, limit, name) };
+    found as i32
 }
 
+/// # Safety
+/// The cache meets VM_CacheSlot's contract for both `plain` and `quake`.
 #[no_mangle]
 pub unsafe extern "C" fn VM_UseQuakeSound(
     table: *const Text, limit: i32, plain: Text, quake: Text, quake_side: i32,
 ) -> i32 {
+    // SAFETY: Both names below are live queries against the same bounded cache.
+    let cached = |name| unsafe { cache_slot(table, limit, name) }.1;
     if quake_side != 0 {
-        (VM_Cached(table, limit, quake) != 0 || VM_Cached(table, limit, plain) == 0) as i32
+        (cached(quake) || !cached(plain)) as i32
     } else {
-        (VM_Cached(table, limit, plain) == 0 && VM_Cached(table, limit, quake) != 0) as i32
+        (!cached(plain) && cached(quake)) as i32
     }
 }
 
@@ -373,15 +521,20 @@ pub extern "C" fn VM_CanPrecache(number: i32, retail: i32, quake: i32, oem: i32)
     (retail != 0 || (number == 2 && quake != 0) || (number == 3 && oem != 0)) as i32
 }
 
+/// # Safety
+/// When precaching is allowed `name` is a terminated string and the table
+/// meets VM_CacheSlot's contract.
 #[no_mangle]
 pub unsafe extern "C" fn VM_PrecacheSlot(
     table: *const Text, limit: i32, name: Text, loading: i32, ignore: i32, campaign: i32,
 ) -> i32 {
     if loading == 0 && ignore == 0 { return -1; }
-    if *name <= b' ' as c_char { return -2; }
-    let index = VM_CacheSlot(table, limit, name);
+    // SAFETY: An allowed request has at least the name's first byte.
+    if unsafe { *name } <= b' ' as c_char { return -2; }
+    // SAFETY: Only valid names reach the bounded host table scan.
+    let (index, found) = unsafe { cache_slot(table, limit, name) };
     if index == limit { return if campaign != 0 { -4 } else { -3 }; }
-    if (*table.add(index as usize)).is_null() { index } else { -5 }
+    if found { -5 } else { index }
 }
 
 #[no_mangle]
@@ -393,12 +546,16 @@ pub extern "C" fn VM_SoundAttenuation(attenuation: f32) -> i32 { cvt_c(attenuati
 #[no_mangle]
 pub extern "C" fn VM_ValidChannel(channel: i32) -> i32 { (0..=7).contains(&channel) as i32 }
 
+/// # Safety
+/// `name` is a terminated string. It must stay live while the caller uses
+/// the result, which may be the same pointer.
 #[no_mangle]
 pub unsafe extern "C" fn VM_CvarName(name: Text, quake: i32) -> Text {
-    if quake != 0 && strcmp(name, c"registered".as_ptr()) == 0 {
+    // SAFETY: Compare the live input to terminated static names only.
+    let matches = |other: &CStr| unsafe { strcmp(name, other.as_ptr()) == 0 };
+    if quake != 0 && matches(c"registered") {
         ptr::null()
-    } else if strcmp(name, c"pr_monstermovement".as_ptr()) == 0
-        || strcmp(name, c"pr_flymovement".as_ptr()) == 0 {
+    } else if matches(c"pr_monstermovement") || matches(c"pr_flymovement") {
         c"jsp_monstermovement".as_ptr()
     } else {
         name
@@ -423,123 +580,215 @@ pub extern "C" fn VM_SuppressPrint(spartan: i32, level: i32, high: i32) -> i32 {
 // The HW server broadcasts literal names to connected clients that have not
 // received the player table yet. Indexed strings use a one-based short even
 // for these clients; the player table instead uses a zero-based byte.
+/// # Safety
+/// `buf` and its backing store are a writable MSG destination for each field,
+/// including any allowed overflow resets. `name` is only a presence flag.
 #[no_mangle]
 pub unsafe extern "C" fn VM_PrintRecord(buf: *mut SizeBufC, style: i32, index: i32, name: Text) {
     if name.is_null() {
-        MSG_WriteByte(buf, 68); // svc_indexed_print
-        MSG_WriteByte(buf, style);
-        MSG_WriteShort(buf, index);
+        // SAFETY: Write the indexed form field by field to the live sink.
+        unsafe {
+            MSG_WriteByte(buf, 68); // svc_indexed_print
+            MSG_WriteByte(buf, style);
+            MSG_WriteShort(buf, index);
+        }
     } else {
-        MSG_WriteByte(buf, 70); // svc_name_print
-        MSG_WriteByte(buf, style);
-        MSG_WriteByte(buf, index - 1);
+        // SAFETY: The name form uses a one-byte player index, not a short.
+        unsafe {
+            MSG_WriteByte(buf, 70); // svc_name_print
+            MSG_WriteByte(buf, style);
+            MSG_WriteByte(buf, index - 1);
+        }
     }
 }
 
+/// # Safety
+/// A selected `buf` must remain a writable MSG destination through all
+/// fields. Non-null literal names are terminated and disjoint from the sink.
 #[no_mangle]
 pub unsafe extern "C" fn VM_BroadcastPrint(
     buf: *mut SizeBufC, style: i32, index: i32, name: Text, level: i32, state: i32, spawned: i32,
 ) {
     if style < level || state == 0 { return; }
     if state != spawned && !name.is_null() {
-        MSG_WriteByte(buf, 8); // svc_print
-        MSG_WriteByte(buf, style);
-        MSG_WriteString(buf, name);
+        // SAFETY: The literal name remains live across both header writes.
+        unsafe {
+            MSG_WriteByte(buf, 8); // svc_print
+            MSG_WriteByte(buf, style);
+            MSG_WriteString(buf, name);
+        }
     } else {
-        VM_PrintRecord(buf, style, index, name);
+        // SAFETY: The same live sink accepts the non-literal form.
+        unsafe { VM_PrintRecord(buf, style, index, name) };
     }
 }
 
 // Use individual MSG writes, not a single reservation: an overflow resets
 // only at the field that crosses the limit, preserving the original suffix.
+/// # Safety
+/// `buf` is a writable MSG destination throughout both writes. `text` is
+/// null or a terminated string, stable and disjoint from the sink.
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteText(buf: *mut SizeBufC, opcode: i32, text: Text) {
-    MSG_WriteByte(buf, opcode);
-    MSG_WriteString(buf, text);
+    // SAFETY: The sink accepts the opcode; hold no borrow over a reset.
+    unsafe { MSG_WriteByte(buf, opcode) };
+    // SAFETY: The host retains the separate string through the second write.
+    unsafe { MSG_WriteString(buf, text) };
 }
 
+/// # Safety
+/// The sink and text meet VM_WriteText's contract through all three writes.
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteLightStyle(buf: *mut SizeBufC, style: i32, text: Text) {
-    MSG_WriteChar(buf, 12); // svc_lightstyle
-    MSG_WriteChar(buf, style);
-    MSG_WriteString(buf, text);
+    // SAFETY: These are separate char reservations in the same live sink.
+    unsafe {
+        MSG_WriteChar(buf, 12); // svc_lightstyle
+        MSG_WriteChar(buf, style);
+    }
+    // SAFETY: The string is independent of both reservations and any reset.
+    unsafe { MSG_WriteString(buf, text) };
 }
 
+/// # Safety
+/// `buf` is a writable MSG destination for the record's individual fields.
+/// `position` is a readable vector after the opcode write.
 #[no_mangle]
 pub unsafe extern "C" fn VM_WriteAmbient(
     buf: *mut SizeBufC, position: *const Vec3, sound: i32, narrow: i32, volume: f32, attenuation: f32,
 ) {
-    MSG_WriteByte(buf, 29); // svc_spawnstaticsound
-    for xyz in *position { MSG_WriteCoord(buf, xyz); }
-    if narrow != 0 { MSG_WriteByte(buf, sound); } else { MSG_WriteShort(buf, sound); }
-    MSG_WriteByte(buf, VM_SoundVolume(volume));
-    MSG_WriteByte(buf, VM_SoundAttenuation(attenuation));
+    // SAFETY: The host keeps the sink live through all field reservations.
+    unsafe { MSG_WriteByte(buf, 29) }; // svc_spawnstaticsound
+    // SAFETY: Copy the complete position before writing coordinates.
+    let position = unsafe { *position };
+    for xyz in position {
+        // SAFETY: Each coordinate uses its own reservation in the live sink.
+        unsafe { MSG_WriteCoord(buf, xyz) };
+    }
+    // SAFETY: The protocol selects the width of this field in the same sink.
+    if narrow != 0 {
+        unsafe { MSG_WriteByte(buf, sound) };
+    } else {
+        unsafe { MSG_WriteShort(buf, sound) };
+    }
+    // SAFETY: Both scalar bytes go to the same still-live destination.
+    unsafe {
+        MSG_WriteByte(buf, VM_SoundVolume(volume));
+        MSG_WriteByte(buf, VM_SoundAttenuation(attenuation));
+    }
 }
 
 // Append only the current argument: a truncated output must not look up a
 // later (possibly invalid) QC string. The C owner performs localization.
+/// # Safety
+/// `used < capacity` and `out` is writable for `capacity` bytes. `src` is
+/// readable up to the first NUL or through the truncation byte, even if it
+/// aliases the destination. The return value `capacity` ends the append loop.
 #[no_mangle]
 pub unsafe extern "C" fn VM_AppendString(
     out: *mut c_char, capacity: usize, mut used: usize, mut src: Text,
 ) -> usize {
-    while used + 1 < capacity && *src != 0 {
-        *out.add(used) = *src;
-        src = src.add(1);
+    while used + 1 < capacity {
+        // SAFETY: The source is readable up to the terminator or truncation.
+        let byte = unsafe { *src };
+        if byte == 0 { break; }
+        // SAFETY: Leave space for NUL and advance only past non-NUL bytes.
+        unsafe {
+            *out.add(used) = byte;
+            src = src.add(1);
+        }
         used += 1;
     }
-    *out.add(used) = 0;
-    if *src == 0 { used } else { capacity }
+    // SAFETY: `used` always leaves a terminator slot. Read the source after
+    // that store to preserve the cursor behavior even for overlapping strings.
+    unsafe { *out.add(used) = 0 };
+    if unsafe { *src } == 0 { used } else { capacity }
 }
 
 // Return one complete printer action at a time to retain host call order.
 // Positive: literal byte count. Zero: rest of string. -1: percent. -2: value.
+/// # Safety
+/// `cursor` and `substituted` point to separate initialized writable words.
+/// The cursor points into a terminated string disjoint from both words.
 #[no_mangle]
 pub unsafe extern "C" fn VM_PrintToken(cursor: *mut Text, substituted: *mut i32) -> i32 {
-    let start = *cursor;
-    let mut p = start;
-    while *p != 0 && *p != b'%' as c_char { p = p.add(1); }
-    if *p == 0 { return 0; }
-    if p != start {
-        *cursor = p;
-        return p.offset_from(start) as i32;
+    // SAFETY: The host supplies a live cursor, not retained across prints.
+    let start = unsafe { *cursor };
+    let mut n = 0;
+    loop {
+        // SAFETY: Stop at the first NUL; no later token is inspected.
+        let byte = unsafe { *start.add(n) };
+        if byte == 0 { return 0; }
+        if byte == b'%' as c_char { break; }
+        n += 1;
     }
-    let next = *p.add(1);
-    if next == b's' as c_char && *substituted == 0 {
-        *cursor = p.add(2);
-        *substituted = 1;
+    if n != 0 {
+        // SAFETY: The percent is within the same string; publish its address.
+        unsafe { *cursor = start.add(n) };
+        return n as i32;
+    }
+    // SAFETY: A leading percent is non-NUL, so at least one byte follows.
+    let next = unsafe { *start.add(1) };
+    if next == b's' as c_char && unsafe { *substituted == 0 } {
+        // SAFETY: Both bytes of %s are present. Publish both output words
+        // before C calls the printer, which may abort or reenter the VM.
+        unsafe {
+            *cursor = start.add(2);
+            *substituted = 1;
+        }
         -2
     } else {
-        *cursor = p.add(if next == b'%' as c_char { 2 } else { 1 });
+        let consumed = if next == b'%' as c_char { 2 } else { 1 };
+        // SAFETY: The literal percent consumes one byte, or two for %%.
+        unsafe { *cursor = start.add(consumed) };
         -1
     }
 }
 
 // Use the engine's libc conversion, including its locale and tie rounding.
 // The largest fixed-point f32 vector fits in the smaller (256 byte) buffer.
+/// # Safety
+/// `out` has at least 256 writable bytes for the formatted value and NUL.
 #[no_mangle]
 pub unsafe extern "C" fn VM_FormatFloat(out: *mut c_char, f: f32) {
     let n = cvt_c(f);
-    if f == n as f32 { sprintf(out, c"%d".as_ptr(), n); }
-    else { sprintf(out, c"%5.1f".as_ptr(), f as f64); }
+    if f == n as f32 {
+        // SAFETY: The decimal int fits the host buffer and matches %d.
+        unsafe { sprintf(out, c"%d".as_ptr(), n) };
+    } else {
+        // SAFETY: One fixed-point f32 fits the buffer; %f takes a double.
+        unsafe { sprintf(out, c"%5.1f".as_ptr(), f as f64) };
+    }
 }
 
+/// # Safety
+/// `v` is a readable vector. `out` has at least 256 writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn VM_FormatVector(out: *mut c_char, v: *const Vec3) {
-    let [x, y, z] = (*v).map(f64::from);
-    sprintf(out, c"'%5.1f %5.1f %5.1f'".as_ptr(), x, y, z);
+    // SAFETY: Snapshot all inputs before formatting into the destination.
+    let [x, y, z] = unsafe { *v }.map(f64::from);
+    // SAFETY: Three promoted f32s fit the engine buffer and match the three %f's.
+    unsafe { sprintf(out, c"'%5.1f %5.1f %5.1f'".as_ptr(), x, y, z) };
 }
 
+/// # Safety
+/// `styles` contains `limit` readable words and `scale` is a positive divisor.
 #[no_mangle]
 pub unsafe extern "C" fn VM_StyleValue(styles: *const i32, limit: i32, style: f32, scale: i32) -> f32 {
     if style >= 0.0 && style < limit as f32 {
-        (*styles.add(style as usize) / scale) as f32
+        // SAFETY: The nonnegative style truncates to an in-range index.
+        let value = unsafe { *styles.add(style as usize) };
+        (value / scale) as f32
     } else { 0.0 }
 }
 
+/// # Safety
+/// `out` points to a writable integer if `style` selects a valid slot.
 #[no_mangle]
 pub unsafe extern "C" fn VM_StaticStyle(style: f32, limit: i32, level: f32, out: *mut i32) -> i32 {
     if !(style >= 0.0 && style < limit as f32) { return -1; }
-    *out = cvt_c(level).clamp(0, 25);
+    let value = cvt_c(level).clamp(0, 25);
+    // SAFETY: Only a valid style publishes its level.
+    unsafe { *out = value };
     style as i32
 }
 
@@ -556,34 +805,59 @@ pub struct Override {
     flags: i32, trail: i32, reupload: i32, share_glow: i32,
 }
 
+mod render {
+    #![forbid(unsafe_code)]
+    use super::{Effects, Override, Vec3};
+
+    pub(super) fn effects(e: &Effects, spawn: i32, extra: i32, original: i32, requested: i32) -> Override {
+        let mut bits = extra;
+        for (flag, effect) in [(1,e.spin), (2,e.float), (4,e.glow), (8,e.light),
+                               (64,e.no_dlight), (128,e.envmap)] {
+            if spawn & flag != 0 { bits |= effect; }
+        }
+        let self_only = spawn & 16 != 0;
+        let mut shared = bits & (e.spin | e.float);
+        if !self_only { shared |= bits & (e.glow | e.light | e.no_dlight | e.envmap); }
+        const TRAILS: i32 = 0x01ff_ffff;
+        let flags = original | (requested & TRAILS);
+        Override {
+            extra: bits, shared,
+            self_orb: (self_only && spawn & 4 != 0) as i32,
+            self_light: (self_only && spawn & 8 != 0) as i32,
+            flags, trail: (flags & !TRAILS) | (requested & TRAILS),
+            reupload: ((flags ^ original) & e.skins != 0) as i32,
+            share_glow: (shared & (e.glow | e.light) != 0) as i32,
+        }
+    }
+
+    pub(super) fn glow(v: Vec3) -> Option<Vec3> {
+        if v.iter().any(|&x| x > 1.0) { Some(v.map(|x| x / 255.0)) }
+        else if v != [0.0; 3] { Some(v) }
+        else { None }
+    }
+}
+
+/// # Safety
+/// `out` holds one writable override, separate from the target's immutable `e`.
 #[no_mangle]
 pub unsafe extern "C" fn VM_ModelEffects(
     e: &Effects, spawn: i32, extra: i32, original: i32, requested: i32, out: *mut Override,
 ) {
-    let mut bits = extra;
-    for (flag, effect) in [(1,e.spin), (2,e.float), (4,e.glow), (8,e.light),
-                           (64,e.no_dlight), (128,e.envmap)] {
-        if spawn & flag != 0 { bits |= effect; }
-    }
-    let self_only = spawn & 16 != 0;
-    let mut shared = bits & (e.spin | e.float);
-    if !self_only { shared |= bits & (e.glow | e.light | e.no_dlight | e.envmap); }
-    const TRAILS: i32 = 0x01ff_ffff;
-    let flags = original | (requested & TRAILS);
-    *out = Override {
-        extra: bits, shared,
-        self_orb: (self_only && spawn & 4 != 0) as i32,
-        self_light: (self_only && spawn & 8 != 0) as i32,
-        flags, trail: (flags & !TRAILS) | (requested & TRAILS),
-        reupload: ((flags ^ original) & e.skins != 0) as i32,
-        share_glow: (shared & (e.glow | e.light) != 0) as i32,
-    };
+    let value = render::effects(e, spawn, extra, original, requested);
+    // SAFETY: The host provides a separate complete override record.
+    unsafe { out.write(value) };
 }
 
+/// # Safety
+/// `color` is readable and `rgb` writable for one vector. The two may overlap.
 #[no_mangle]
 pub unsafe extern "C" fn VM_GlowColor(color: *const Vec3, alpha: f32, rgb: *mut Vec3) -> f32 {
-    let v = *color;
-    if v.iter().any(|&x| x > 1.0) { *rgb = v.map(|x| x / 255.0); }
-    else if v != [0.0; 3] { *rgb = v; }
+    // SAFETY: Read the whole input before a possibly overlapping store.
+    let color = unsafe { *color };
+    if let Some(value) = render::glow(color) {
+        // SAFETY: A nonzero color updates the writable vector, otherwise
+        // the caller's existing color must remain untouched.
+        unsafe { *rgb = value };
+    }
     if alpha == 0.0 { 0.75 } else { alpha }
 }

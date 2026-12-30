@@ -173,7 +173,7 @@ def source_checks(s):
         refuse = game.index("FS_IsQuakeData(fs_basedir_ptr(), dir) != 0")
         reset = game.index("reset_client()")
         mount = game.index("fs_add_game_directory(dir, base_fs);")
-        ask = game.index("let why = game_unusable();")
+        ask = game.index("let why = unsafe { game_unusable() };")
         reinit = game.index("reload_client()")
     except ValueError as e:
         return ["Host_Game_f: " + str(e)]
@@ -202,7 +202,7 @@ def source_checks(s):
     # the report reads the search path after the fallback, so an unusable
     # game is announced as data1 (#1272 reads it off the mounts)
     try:
-        report = game.index("fs_game_names(&mut names);\n    CON_Printf(")
+        report = game.index("fs_game_names(&mut names);\n        CON_Printf(")
     except ValueError:
         report = -1
     if not ask < report:
@@ -232,7 +232,7 @@ def source_checks(s):
         ('FS_LoadMallocFile(c"gfx.wad".as_ptr()', "reads some other file"),
         ("wad_unusable(core::slice::from_raw_parts(wad, fs_filesize as usize))", "does not check the wad"),
         ("free(wad.cast());", "leaks the wad"),
-        ("if crate::zone::dedicated() {\n        return core::ptr::null();", "checks a dedicated server"),
+        ("if unsafe { crate::zone::dedicated() } {\n        return core::ptr::null();", "checks a dedicated server"),
     ):
         if need not in unusable:
             errs.append("game_unusable " + why)
@@ -252,17 +252,17 @@ def startup_checks(s):
         hinit = block(s["host"], "unsafe fn start_client(")
     except ValueError as e:
         return ["startup: " + str(e)]
-    if "fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));" not in init:
+    if not re.search(r"if let Some\(dir\) = unsafe \{ fs_startup_arg\(i\) \} \{\s*(?://[^\n]*\s*)*unsafe \{ fs_startup_game\(dir\) \};", init):
         errs.append("FS_Init does not check -game")
     if "FS_Gamedir(*(*host_parms).argv" in init:
         errs.append("FS_Init mounts -game unchecked")
-    if not re.search(r"if !crate::CLIENT \{\s*FS_PrintStartupNotice\(\);\s*\}\s*\}$", init):
+    if not re.search(r"if !crate::CLIENT \{\s*(?://[^\n]*\s*)*unsafe \{ FS_PrintStartupNotice\(\) \};\s*\}\s*\}$", init):
         errs.append("the servers never print the startup notice")
 
     try:
         refuse = start.index("if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0")
-        mount = start.index("FS_Gamedir(dir);")
-        ask = start.index("let why = game_unusable();")
+        mount = start.index("unsafe { FS_Gamedir(dir) };")
+        ask = start.index("let why = unsafe { game_unusable() };")
     except ValueError as e:
         return errs + ["fs_startup_game: " + str(e)]
     if "|| FS_IsQuakeData((*host_parms).userdir, dir) != 0" not in start[refuse:mount]:
@@ -297,7 +297,7 @@ def startup_checks(s):
     if len(hint) != 2:
         errs.append("a Quake-data refusal does not say where Quake goes on this target")
     hint_body = block(s["rs"], "unsafe fn quake_data_hint(")
-    if not re.search(r'if crate::zone::dedicated\(\) \{\s*c"[^"\n]*-quakemaps', hint_body):
+    if not re.search(r'if unsafe \{ crate::zone::dedicated\(\) \} \{\s*c"[^"\n]*-quakemaps', hint_body):
         errs.append("a server does not receive the -quakemaps hint")
     if not re.search(r'else \{\s*c"[^"\n]*quake_path.*Mods > Quake', hint_body):
         errs.append("the client is not pointed at quake_path and Mods > Quake")
@@ -329,17 +329,17 @@ MUTANTS = [
     ("a ragged tail counts", "rs", "for entry in dir.chunks_exact(64) {",
      "for entry in dir.chunks(64) {\n        if entry.len() < 56 { map = true; continue; }", 1),
     ("Quake's data in the basedir is let through", "rs",
-     "            if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0\n", "            if false\n", 1),
+     "            if unsafe { FS_IsQuakeData(fs_basedir_ptr(), dir) != 0\n", "            if false\n", 1),
     ("the userdir copy is let through", "rs",
      "                || FS_IsQuakeData((*host_parms).userdir, dir) != 0\n", "", 1),
     ("the fallback keeps the game mounted", "rs",
-     "            fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS, 0);\n            FS_BASE_SEARCHPATHS",
-     "            FS_BASE_SEARCHPATHS", 1),
+     "                fs_unwind_searchpaths(FS_BASE_NOMP_SEARCHPATHS, 0);\n                FS_BASE_SEARCHPATHS",
+     "                FS_BASE_SEARCHPATHS", 1),
     ("the fallback keeps the gamedir name", "rs",
-     "            fs_quake_restore_startup();\n            fs_gamedir_data1();\n",
-     "            fs_quake_restore_startup();\n", 1),
+     "                fs_quake_restore_startup();\n                fs_gamedir_data1();\n",
+     "                fs_quake_restore_startup();\n", 1),
     ("the fallback keeps a Quake PAK", "rs",
-     "            fs_quake_restore_startup();\n            fs_gamedir_data1", "            fs_gamedir_data1", 1),
+     "                fs_quake_restore_startup();\n                fs_gamedir_data1", "                fs_gamedir_data1", 1),
     ("no fallback", "rs", "        if !why.is_null() {", "        if false && !why.is_null() {", 1),
     ("the Mods scan lists Quake data", "menu",
      "\t\tif (FS_IsQuakeData(root, alldirs[i]))\n", "\t\tif (0 && FS_IsQuakeData(root, alldirs[i]))\n", 1),
@@ -351,46 +351,48 @@ MUTANTS = [
     ("the header is not checked", "rs", '!wad.starts_with(b"WAD2")', 'false', 1),
     ("the table bound is off", "rs", '(wad.len() - offset as usize) / 32', '(wad.len() - offset as usize) / 16', 1),
     ("the table start is not bounded", "rs", ' || offset as usize > wad.len()', '', 1),
-    ("a dedicated server is checked", "rs", 'if crate::zone::dedicated() {\n        return core::ptr::null();\n    }\n    let wad',
+    ("a dedicated server is checked", "rs", 'if unsafe { crate::zone::dedicated() } {\n        return core::ptr::null();\n    }\n    let wad',
      'let wad', 1),
-    ("the dedicated arm refuses", "rs", 'return core::ptr::null();\n    }\n    let wad = FS_LoadMallocFile',
-     'return c"x".as_ptr();\n    }\n    let wad = FS_LoadMallocFile', 1),
+    ("the dedicated arm refuses", "rs", 'return core::ptr::null();\n    }\n    let wad = unsafe { FS_LoadMallocFile',
+     'return c"x".as_ptr();\n    }\n    let wad = unsafe { FS_LoadMallocFile', 1),
     # at launch (#1242)
     ("-game is mounted unchecked", "rs",
-     "            fs_startup_game(*(*host_parms).argv.add((i + 1) as usize));",
-     "            FS_Gamedir(*(*host_parms).argv.add((i + 1) as usize));", 1),
+     "unsafe { fs_startup_game(dir) };",
+     "unsafe { FS_Gamedir(dir) };", 1),
     ("Quake's data starts as a mod", "rs",
-     ".cast::<c_char>();\n    if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0\n",
-     ".cast::<c_char>();\n    if false\n", 1),
+     "        if FS_IsQuakeData(fs_basedir_ptr(), dir) != 0\n",
+     "        if false\n", 1),
     ("a userdir Quake copy starts as a mod", "rs",
-     "        || FS_IsQuakeData((*host_parms).userdir, dir) != 0\n    {", "    {", 1),
+     "            || FS_IsQuakeData((*host_parms).userdir, dir) != 0\n        {", "        {", 1),
     ("Quake's data is refused and mounted anyway", "rs",
-     "            quake_data_hint(),\n        );\n        return;\n    }\n\n    let mut nopath",
-     "            quake_data_hint(),\n        );\n    }\n\n    let mut nopath", 1),
+     "                quake_data_hint(),\n            );\n            return;\n        }\n    }\n\n    let mut nopath",
+     "                quake_data_hint(),\n            );\n        }\n    }\n\n    let mut nopath", 1),
     # the hint (#1244): the client's menu, a server's command line
     ("a server is pointed at a menu it does not have", "rs",
      'start the server with -quakemaps <that folder>/pak0.pak instead', 'use Mods > Quake', 1),
     ("a dedicated client is pointed at the menu", "rs",
-     'if crate::zone::dedicated() {\n        c"start the server', 'if !crate::CLIENT {\n        c"start the server', 1),
+     'if unsafe { crate::zone::dedicated() } {\n        c"start the server', 'if !crate::CLIENT {\n        c"start the server', 1),
     ("the runtime refusal says nothing of where Quake goes", "rs",
-     "                    dir,\n                    quake_data_hint(),\n",
-     '                    dir,\n                    c"".as_ptr(),\n', 1),
+     "                        dir,\n                        quake_data_hint(),\n",
+     '                        dir,\n                        c"".as_ptr(),\n', 1),
     ("the launch refusal says nothing of where Quake goes", "rs",
-     "            dir,\n            quake_data_hint(),\n",
-     '            dir,\n            c"".as_ptr(),\n', 1),
+     "                dir,\n                quake_data_hint(),\n",
+     '                dir,\n                c"".as_ptr(),\n', 1),
     ("no fallback at launch", "rs", "    if why.is_null() {\n        return;\n    }",
      "    if true {\n        return;\n    }", 1),
     ("the launch fallback keeps the game mounted", "rs",
-     "    );\n    fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);\n    q_strlcpy(", "    );\n    q_strlcpy(", 1),
+     "        fs_unwind_searchpaths(FS_BASE_SEARCHPATHS, 0);\n        q_strlcpy(", "        q_strlcpy(", 1),
     ("the launch fallback keeps the game's name", "rs",
      "    q_strlcpy((&raw mut fs_gamedir_nopath).cast::<c_char>(), nopath.as_ptr(), MAX_QPATH);\n", "", 1),
     ("the servers never print the notice", "rs",
-     "    if !crate::CLIENT {\n        FS_PrintStartupNotice();\n    }\n", "", 1),
+     "unsafe { FS_PrintStartupNotice() };", "", 1),
     ("the client never prints the notice", "host", "crate::quakefs::FS_PrintStartupNotice();", "", 1),
-    ("the servers wait for a console", "rs", "if !crate::CLIENT {\n        FS_PrintStartupNotice();",
-     "if false {\n        FS_PrintStartupNotice();", 1),
-    ("the client prints before its console", "rs", "if !crate::CLIENT {\n        FS_PrintStartupNotice();",
-     "if true {\n        FS_PrintStartupNotice();", 1),
+    ("the servers wait for a console", "rs",
+     "fs_report_packs() };\n    }\n    if !crate::CLIENT {",
+     "fs_report_packs() };\n    }\n    if false {", 1),
+    ("the client prints before its console", "rs",
+     "fs_report_packs() };\n    }\n    if !crate::CLIENT {",
+     "fs_report_packs() };\n    }\n    if true {", 1),
 ]
 
 

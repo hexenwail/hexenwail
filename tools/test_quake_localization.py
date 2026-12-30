@@ -332,7 +332,7 @@ def source_checks(src):
         errs.append("pr_cmds.c: %s" % e)
     if not re.search(r"Host_InitCommands\(\);\s*crate::localization::LOC_Init\(\);", host):
         errs.append("LOC_Init does not follow Host_InitCommands on both hosts")
-    if 'pub unsafe extern "C" fn FS_QuakePak() -> *const c_char {' not in rs:
+    if 'pub extern "C" fn FS_QuakePak() -> *const c_char {' not in rs:
         errs.append("quakefs.rs does not export FS_QuakePak")
     return errs
 
@@ -393,7 +393,7 @@ pub extern "C" fn rust_eh_personality() {{}}
 
 MUTANTS = [
     ("Ironwail's {N} index is ignored", "core",
-     "arg = arg.checked_mul(10)?.checked_add(*p as c_int - 48)?;", "arg = 0;", 1),
+     "arg = arg.checked_mul(10)?.checked_add(digit as c_int - 48)?;", "arg = 0;", 1),
     ("a value keeps its surrounding blanks", "core",
      "while written > value &&", "while false &&", 1),
     ("an unquoted value ends the parse", "core",
@@ -402,14 +402,13 @@ MUTANTS = [
     ("the closing quote is kept", "core", """&& line[read] != b'"'""", "", 1),
     ("the BOM is part of the first key", "core", "{ 3 } else { 0 };", "{ 0 } else { 0 };", 1),
     ("keys are looked up without the `$'", "core",
-     "|| *key != b'$' as c_char {\n        return null();\n    }\n    let key = key.add(1);",
-     "{ return null(); }", 1),
-    ("a collision is not probed past", "core", "while *INDICES.add(pos)", "if *INDICES.add(pos)", 1),
-    ("lookups stop at the first slot", "core", "pos = (pos + 1) % SLOTS;", "return null();", 1),
-    ("placeholders count with no table", "core", "if SLOTS == 0 {", "if false {", 1),
-    ("UTF-8 is left as bytes", "core", "UTF8_ToQuake(dst, written - value + 1, dst);", "", 1),
+     "if key.first() != Some(&b'$') { return None; }\n        let key = &key[1..];", "", 1),
+    ("a collision is not probed past", "core", "while indices[pos]", "if indices[pos]", 1),
+    ("lookups stop at the first slot", "core", "pos = (pos + 1) % indices.len();", "return None;", 1),
+    ("placeholders count with no table", "core", "if unsafe { SLOTS } == 0 {", "if false {", 1),
+    ("UTF-8 is left as bytes", "core", "UTF8_ToQuake(dst, written - value + 1, dst);", "let _: *mut c_char = dst;", 1),
     ("transliteration runs before the lines are split", "core",
-     "if let Some(count) = parse(", "UTF8_ToQuake(text, size, text);\n    if let Some(count) = parse(", 1),
+     "let parsed = unsafe { parse(", "unsafe { UTF8_ToQuake(text, size, text) };\n    let parsed = unsafe { parse(", 1),
     ("the formatter overruns its buffer", "core", ".min(len - 1 - written)", "", 1),
     ("the zip read never seeks", "core", "fseek(f, offset as c_long, 0) != 0", "false", 1),
     ("Hexen II's progs are localised too", "pr",

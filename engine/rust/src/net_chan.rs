@@ -34,7 +34,7 @@
 // the matching reliable bit.  The #if 0 block in the C (a rate-estimation
 // experiment) is dead and is not ported.
 
-const _: () = ();
+#![deny(unsafe_op_in_unsafe_fn)]
 
 #[cfg(any(unix, windows))]
 pub(crate) mod imp {
@@ -222,20 +222,140 @@ pub(crate) mod imp {
         playback: c_int,
     }
 
+    /// # Safety
+    /// On a client, read the initialized demo state on the engine thread.
     #[inline]
     unsafe fn not_demo_playback() -> bool {
         #[cfg(feature = "cl_demo")]
         {
             extern "C" { static cls: ClientPrefix; }
-            cls.playback == 0
+            // SAFETY: the integrated client owns this layout-checked prefix.
+            unsafe { cls.playback == 0 }
         }
         #[cfg(not(feature = "cl_demo"))]
         { true }
     }
 
-    #[inline]
-    unsafe fn realtime_now() -> f64 {
-        realtime
+    /// # Safety
+    /// The sizebuf API must be available. Keep `storage` stationary and
+    /// reserved for the returned descriptor until the synchronous send ends.
+    unsafe fn packet_buffer(storage: &mut [u8; HWNET_MAX_MSGLEN + PACKET_HEADER]) -> SizeBufC {
+        let mut buf = core::mem::MaybeUninit::<SizeBufC>::uninit();
+        // SAFETY: the descriptor is writable and the fixed array supplies
+        // exactly the declared capacity; SZ_Init never allocates in this case.
+        unsafe { SZ_Init(buf.as_mut_ptr(), storage.as_mut_ptr(), storage.len() as c_int) };
+        // SAFETY: SZ_Init initializes the complete descriptor, including flags.
+        unsafe { buf.assume_init() }
+    }
+
+    #[forbid(unsafe_code)]
+    mod protocol {
+        use super::{c_int, c_uint, NetChanC, MAX_BACKUP, MAX_LATENT, OLD_AVG};
+
+        // Before signon the initial sequence-zero "new" needs another
+        // packet to advance the handshake. After signon every move carries
+        // an ACK. Extra packets would make hwsv count lost packets as lost
+        // moves and replay the wrong backups (#652).
+        pub(super) fn keepalive_due(signed_on: bool, can_packet: bool) -> bool {
+            !signed_on && can_packet
+        }
+
+        pub(super) fn can_packet(chan: &NetChanC, now: f64) -> c_int {
+            (chan.cleartime < now + MAX_BACKUP * chan.rate) as c_int
+        }
+
+        pub(super) enum Reliable { Stage, Retry, None }
+
+        pub(super) fn reliable(chan: &NetChanC) -> Reliable {
+            if chan.reliable_length == 0 && chan.message.cursize != 0 {
+                Reliable::Stage
+            } else if chan.incoming_acknowledged > chan.last_reliable_sequence
+                && chan.incoming_reliable_acknowledged != chan.reliable_sequence
+            {
+                Reliable::Retry
+            } else {
+                Reliable::None
+            }
+        }
+
+        // Borrow only the relevant fields: message.data points back into message_buf.
+        pub(super) fn stage(
+            src: &[u8], queued: &mut c_int, dst: &mut [u8], length: &mut c_int,
+            reliable_sequence: &mut c_int,
+        ) {
+            let n = *queued as usize;
+            dst[..n].copy_from_slice(&src[..n]);
+            *length = *queued;
+            *queued = 0;
+            *reliable_sequence ^= 1;
+        }
+
+        pub(super) fn encode(chan: &NetChanC, send_reliable: bool) -> (c_int, c_int) {
+            let w1 = chan.outgoing_sequence as c_uint | ((send_reliable as c_uint) << 31);
+            let w2 = chan.incoming_sequence as c_uint | ((chan.incoming_reliable_sequence as c_uint) << 31);
+            (w1 as c_int, w2 as c_int)
+        }
+
+        pub(super) fn record(
+            sizes: &mut [c_int; MAX_LATENT], times: &mut [f64; MAX_LATENT],
+            sequence: c_int, size: c_int, now: f64,
+        ) {
+            let i = (sequence as usize) & (MAX_LATENT - 1);
+            sizes[i] = size;
+            times[i] = now;
+        }
+
+        pub(super) fn charge(cleartime: &mut f64, now: f64, size: c_int, rate: f64) {
+            if *cleartime < now {
+                *cleartime = now + size as f64 * rate;
+            } else {
+                *cleartime += size as f64 * rate;
+            }
+        }
+
+        pub(super) struct Header {
+            pub sequence: c_uint,
+            pub reliable_message: c_int,
+            pub sequence_ack: c_uint,
+            pub reliable_ack: c_int,
+        }
+
+        pub(super) fn decode(sequence: c_uint, sequence_ack: c_uint) -> Header {
+            Header {
+                sequence: sequence & !(1u32 << 31),
+                reliable_message: (sequence >> 31) as c_int,
+                sequence_ack: sequence_ack & !(1u32 << 31),
+                reliable_ack: (sequence_ack >> 31) as c_int,
+            }
+        }
+
+        pub(super) fn drops(sequence: c_uint, incoming: c_int) -> Option<c_int> {
+            if sequence <= incoming as c_uint {
+                None
+            } else {
+                Some(sequence as c_int - (incoming + 1))
+            }
+        }
+
+        pub(super) fn acknowledge(
+            reliable_ack: c_int, reliable_sequence: c_int, length: &mut c_int,
+            reliable_message: c_int, incoming_reliable_sequence: &mut c_int,
+        ) {
+            if reliable_ack == reliable_sequence {
+                *length = 0;
+            }
+            if reliable_message != 0 {
+                *incoming_reliable_sequence ^= 1;
+            }
+        }
+
+        pub(super) fn averages(chan: &NetChanC, sequence_ack: c_uint, now: f64) -> (f32, f32) {
+            // C promotes the sequence to unsigned before subtracting the ACK.
+            let outstanding = (chan.outgoing_sequence as c_uint).wrapping_sub(sequence_ack);
+            let latency = chan.frame_latency as f64 * OLD_AVG + outstanding as f64 * (1.0 - OLD_AVG);
+            let rate = chan.frame_rate as f64 * OLD_AVG + (now - chan.last_received as f64) * (1.0 - OLD_AVG);
+            (latency as f32, rate as f32)
+        }
     }
 
     // The layout accessors let the C differential harness and
@@ -362,13 +482,23 @@ pub(crate) mod imp {
     }
 
     /// `Netchan_Init`
+    ///
+    /// # Safety
+    /// Call once on the engine thread with an initialized cvar registry.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_Init() {
-        Cvar_RegisterVariable(&raw mut SHOWPACKETS);
-        Cvar_RegisterVariable(&raw mut SHOWDROP);
+        // SAFETY: the registry retains these distinct process-lifetime cvars.
+        unsafe { Cvar_RegisterVariable(&raw mut SHOWPACKETS); }
+        // SAFETY: registration of the first variable has returned.
+        unsafe { Cvar_RegisterVariable(&raw mut SHOWDROP); }
     }
 
     /// `Netchan_OutOfBand` -- sends an out-of-band datagram.
+    ///
+    /// # Safety
+    /// The engine thread owns the transport and demo globals. `adr` is a
+    /// live destination and `data` supplies `length` readable bytes for the
+    /// sizebuf writer. The transport must consume the packet synchronously.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_OutOfBand(
         adr: *const NetAdrC,
@@ -376,52 +506,135 @@ pub(crate) mod imp {
         data: *mut u8,
     ) {
         let mut send_buf = [0u8; HWNET_MAX_MSGLEN + PACKET_HEADER];
-        let mut senddata = core::mem::MaybeUninit::<SizeBufC>::zeroed().assume_init();
-
-        SZ_Init(&mut senddata, send_buf.as_mut_ptr(), send_buf.len() as c_int);
-        // -1 sequence means out of band
-        MSG_WriteLong(&mut senddata, -1);
-        SZ_Write(&mut senddata, data.cast::<c_void>(), length);
-
-        if not_demo_playback() {
-            HWNET_SendPacket(senddata.cursize, senddata.data.cast::<c_void>(), adr);
+        // SAFETY: send_buf is dedicated to this packet and never moves during the send.
+        let mut senddata = unsafe { packet_buffer(&mut send_buf) };
+        // SAFETY: write the -1 out-of-band marker, then the supplied extent
+        // through the normal sizebuf overflow path.
+        unsafe {
+            MSG_WriteLong(&mut senddata, -1);
+            SZ_Write(&mut senddata, data.cast::<c_void>(), length);
+        }
+        // SAFETY: the engine owns the current playback flag.
+        if unsafe { not_demo_playback() } {
+            // SAFETY: the packet and destination remain live until SendPacket returns.
+            unsafe { HWNET_SendPacket(senddata.cursize, senddata.data.cast::<c_void>(), adr) };
         }
     }
 
     /// `Netchan_Setup` -- opens a channel to a remote system.
+    ///
+    /// # Safety
+    /// On the engine thread, provide exclusive, aligned `NetChanC` storage
+    /// and a separate initialized address. Keep the channel stationary
+    /// afterwards: the message descriptor points into its inline buffer.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_Setup(chan: *mut NetChanC, adr: *const NetAdrC) {
-        core::ptr::write_bytes(chan.cast::<u8>(), 0, core::mem::size_of::<NetChanC>());
-
-        (*chan).remote_address = *adr;
-        (*chan).last_received = realtime_now() as f32;
-
-        SZ_Init(
-            &mut (*chan).message,
-            (*chan).message_buf.as_mut_ptr(),
-            (*chan).message_buf.len() as c_int,
-        );
-        (*chan).message.allowoverflow = 1;
-
-        (*chan).rate = 1.0 / 2500.0;
+        // SAFETY: caller grants the whole channel; all fields permit zero bits.
+        unsafe { core::ptr::write_bytes(chan, 0, 1) };
+        // SAFETY: independent address and engine clock; no channel borrow
+        // may cover the self-referential sizebuf initialization.
+        unsafe {
+            (*chan).remote_address = *adr;
+            (*chan).last_received = realtime as f32;
+        }
+        // SAFETY: disjoint descriptor and fixed storage within the stationary channel.
+        unsafe {
+            SZ_Init(
+                &raw mut (*chan).message,
+                (&raw mut (*chan).message_buf).cast(),
+                HWNET_MAX_MSGLEN as c_int,
+            );
+        }
+        // SAFETY: the initialized channel remains exclusively owned.
+        unsafe {
+            (*chan).message.allowoverflow = 1;
+            (*chan).rate = 1.0 / 2500.0;
+        }
     }
 
     /// `Netchan_CanPacket` -- true when the bandwidth choke is not active.
+    ///
+    /// # Safety
+    /// `chan` must be an initialized, readable channel on the engine thread.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_CanPacket(chan: *const NetChanC) -> c_int {
-        if (*chan).cleartime < realtime_now() + MAX_BACKUP * (*chan).rate {
-            return 1;
-        }
-        0
+        // SAFETY: the live channel and engine clock are stable during this calculation.
+        protocol::can_packet(unsafe { &*chan }, unsafe { realtime })
     }
 
     /// `Netchan_CanReliable`
+    ///
+    /// # Safety
+    /// Same channel and clock requirements as `HWNetchan_CanPacket`.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_CanReliable(chan: *const NetChanC) -> c_int {
-        if (*chan).reliable_length != 0 {
+        // SAFETY: no mutation during inspection of the reliable queue.
+        if unsafe { (*chan).reliable_length } != 0 {
             return 0; // waiting for ack
         }
-        HWNetchan_CanPacket(chan)
+        // SAFETY: the same live channel and engine clock are available.
+        unsafe { HWNetchan_CanPacket(chan) }
+    }
+
+    /// An accepted connection sends `new` immediately. A live map change
+    /// queues it behind existing commands for the next normal transmission.
+    ///
+    /// # Safety
+    /// The client owns stationary channel storage. A non-null `peer` must
+    /// satisfy `HWNetchan_Setup`'s address contract; otherwise the channel
+    /// must already be initialized with a valid reliable queue.
+    #[cfg(all(feature = "msg_io", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_RequestSignon(chan: *mut NetChanC, peer: *const NetAdrC) {
+        if !peer.is_null() {
+            // SAFETY: separate peer and stationary storage supplied by the client.
+            unsafe { HWNetchan_Setup(chan, peer) };
+        }
+        // SAFETY: both paths now have a live queue disjoint from the literal.
+        unsafe { crate::msg_io::MSG_WriteStringCmd(&raw mut (*chan).message, c"new".as_ptr()) };
+        if !peer.is_null() {
+            // SAFETY: the fresh channel contains just the reliable command.
+            unsafe { HWNetchan_Transmit(chan, 0, core::ptr::null_mut()) };
+        }
+    }
+
+    /// Drive signon traffic and report a fatal transmit overflow once.
+    /// Clear the failed queue before the host disconnects so drop can leave.
+    ///
+    /// # Safety
+    /// The client supplies a live connected channel satisfying the transmit
+    /// contract, with exclusive access between synchronous callbacks.
+    #[cfg(all(feature = "sizebuf", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_ChannelFrame(chan: *mut NetChanC, signed_on: c_int) -> c_int {
+        // SAFETY: the channel is initialized and no borrow spans a send.
+        unsafe {
+            if protocol::keepalive_due(signed_on != 0, HWNetchan_CanPacket(chan) != 0) {
+                HWNetchan_Transmit(chan, 0, core::ptr::null_mut());
+            }
+            if (*chan).fatal_error == 0 {
+                return 0;
+            }
+            crate::sizebuf::SZ_Clear(&raw mut (*chan).message);
+            (*chan).fatal_error = 0;
+        }
+        1
+    }
+
+    /// Disconnect cannot wait for an ACK. Send three independently sequenced
+    /// copies, even when a pending reliable message crowds out the first.
+    ///
+    /// # Safety
+    /// Uphold `HWNetchan_Transmit`'s channel contract through all three sends.
+    #[cfg(all(feature = "msg_io", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_SendDrop(chan: *mut NetChanC) {
+        let mut drop = [crate::msg_io::CLC_STRINGCMD, b'd', b'r', b'o', b'p', 0];
+        for _ in 0..3 {
+            // SAFETY: the caller keeps the channel live. Transmit copies the
+            // local payload synchronously and retains no pointer to it.
+            unsafe { HWNetchan_Transmit(chan, drop.len() as c_int, drop.as_mut_ptr()) };
+        }
     }
 
     /// `Netchan_Transmit` -- sends an unreliable message and handles the
@@ -430,220 +643,257 @@ pub(crate) mod imp {
     /// when the unreliable message did not go out: the channel overflowed and
     /// sent nothing, or the reliable part left no room for it, in which case
     /// the outgoing sequence still advanced.
+    ///
+    /// # Safety
+    /// The engine thread owns a stationary channel initialized by Setup,
+    /// with bounded message and reliable cursors. `length` is nonnegative
+    /// and `data` supplies the indicated readable payload when it fits.
+    /// Callbacks consume the packet synchronously and keep the channel live.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_Transmit(
         chan: *mut NetChanC,
         length: c_int,
         data: *mut u8,
     ) -> c_int {
-        let mut send_buf = [0u8; HWNET_MAX_MSGLEN + PACKET_HEADER];
-        let mut senddata = core::mem::MaybeUninit::<SizeBufC>::zeroed().assume_init();
-        let mut send_reliable: bool;
-        let w1: c_uint;
-        let w2: c_uint;
-
-        // check for message overflow
-        if (*chan).message.overflowed != 0 {
-            (*chan).fatal_error = 1;
-            CON_Printf(
-                0,
-                c"%s:Outgoing message overflow\n".as_ptr(),
-                HWNET_AdrToString(&(*chan).remote_address),
-            );
+        use protocol::Reliable;
+        // SAFETY: the caller supplies an initialized sizebuf descriptor.
+        if unsafe { (*chan).message.overflowed } != 0 {
+            // SAFETY: publish the fatal state before diagnostics. The address
+            // is live and AdrToString supplies a terminated string for %s.
+            unsafe {
+                (*chan).fatal_error = 1;
+                CON_Printf(
+                    0,
+                    c"%s:Outgoing message overflow\n".as_ptr(),
+                    HWNET_AdrToString(&raw const (*chan).remote_address),
+                );
+            }
             return 0;
         }
 
-        // if the remote side dropped the last reliable message, resend it
-        send_reliable = false;
+        // SAFETY: inspect the queue without borrowing it during a callback.
+        let send_reliable = match protocol::reliable(unsafe { &*chan }) {
+            Reliable::Stage => {
+                // SAFETY: the bounded queue, reliable storage and cursors are
+                // distinct fields. Never reborrow the whole channel mutably.
+                unsafe {
+                    protocol::stage(
+                        &(*chan).message_buf, &mut (*chan).message.cursize,
+                        &mut (*chan).reliable_buf, &mut (*chan).reliable_length,
+                        &mut (*chan).reliable_sequence,
+                    );
+                }
+                true
+            }
+            Reliable::Retry => true,
+            Reliable::None => false,
+        };
 
-        if (*chan).incoming_acknowledged > (*chan).last_reliable_sequence
-            && (*chan).incoming_reliable_acknowledged != (*chan).reliable_sequence
-        {
-            send_reliable = true;
+        let mut send_buf = [0u8; HWNET_MAX_MSGLEN + PACKET_HEADER];
+        // SAFETY: local stationary storage lives through the synchronous send.
+        let mut senddata = unsafe { packet_buffer(&mut send_buf) };
+        // SAFETY: sample both sequence words after sizebuf initialization.
+        let (w1, w2) = protocol::encode(unsafe { &*chan }, send_reliable);
+        // SAFETY: the exclusive channel advances before either header write.
+        unsafe { (*chan).outgoing_sequence = (*chan).outgoing_sequence.wrapping_add(1) };
+        // SAFETY: the local descriptor has room for both words.
+        unsafe {
+            MSG_WriteLong(&mut senddata, w1);
+            MSG_WriteLong(&mut senddata, w2);
         }
-
-        // if the reliable transmit buffer is empty, copy the current message out
-        if (*chan).reliable_length == 0 && (*chan).message.cursize != 0 {
-            let n = (*chan).message.cursize as usize;
-            core::ptr::copy_nonoverlapping(
-                (*chan).message_buf.as_ptr(),
-                (*chan).reliable_buf.as_mut_ptr(),
-                n,
-            );
-            (*chan).reliable_length = (*chan).message.cursize;
-            (*chan).message.cursize = 0;
-            (*chan).reliable_sequence ^= 1;
-            send_reliable = true;
-        }
-
-        // write the packet header
-        SZ_Init(&mut senddata, send_buf.as_mut_ptr(), send_buf.len() as c_int);
-
-        w1 = ((*chan).outgoing_sequence as c_uint) | ((send_reliable as c_uint) << 31);
-        w2 = ((*chan).incoming_sequence as c_uint)
-            | (((*chan).incoming_reliable_sequence as c_uint) << 31);
-
-        (*chan).outgoing_sequence = (*chan).outgoing_sequence.wrapping_add(1);
-
-        MSG_WriteLong(&mut senddata, w1 as c_int);
-        MSG_WriteLong(&mut senddata, w2 as c_int);
-
-        // copy the reliable message to the packet first
         if send_reliable {
-            SZ_Write(
-                &mut senddata,
-                (*chan).reliable_buf.as_ptr().cast::<c_void>(),
-                (*chan).reliable_length,
-            );
-            (*chan).last_reliable_sequence = (*chan).outgoing_sequence;
+            // SAFETY: initialized reliable prefix fits the separate send buffer.
+            unsafe {
+                SZ_Write(
+                    &mut senddata, (&raw const (*chan).reliable_buf).cast(),
+                    (*chan).reliable_length,
+                );
+            }
+            // SAFETY: record the post-increment sequence after the write.
+            unsafe { (*chan).last_reliable_sequence = (*chan).outgoing_sequence };
         }
 
         // add the unreliable part if space is available
         let sent_unreliable = senddata.maxsize - senddata.cursize >= length;
         if sent_unreliable {
-            SZ_Write(&mut senddata, data.cast::<c_void>(), length);
+            // SAFETY: the caller supplies this extent and it fits after the reliable part.
+            unsafe { SZ_Write(&mut senddata, data.cast::<c_void>(), length) };
         }
 
-        // send the datagram
-        let i = ((*chan).outgoing_sequence as usize) & (MAX_LATENT - 1);
-        (*chan).outgoing_size[i] = senddata.cursize;
-        (*chan).outgoing_time[i] = realtime_now();
-
-        if not_demo_playback() {
-            HWNET_SendPacket(
-                senddata.cursize,
-                senddata.data.cast::<c_void>(),
-                &(*chan).remote_address,
+        // SAFETY: ring fields are disjoint and the engine owns the clock.
+        // Record the post-increment sequence even during demo playback.
+        unsafe {
+            protocol::record(
+                &mut (*chan).outgoing_size, &mut (*chan).outgoing_time,
+                (*chan).outgoing_sequence, senddata.cursize, realtime,
             );
         }
-
-        let now = realtime_now();
-        if (*chan).cleartime < now {
-            (*chan).cleartime = now + senddata.cursize as f64 * (*chan).rate;
-        } else {
-            (*chan).cleartime += senddata.cursize as f64 * (*chan).rate;
+        // SAFETY: the playback flag is engine-thread state.
+        if unsafe { not_demo_playback() } {
+            // SAFETY: only raw pointers to the channel and local packet
+            // reach the transport; no channel borrow spans the callback.
+            unsafe {
+                HWNET_SendPacket(
+                    senddata.cursize, senddata.data.cast::<c_void>(),
+                    &raw const (*chan).remote_address,
+                );
+            }
         }
 
-        if SHOWPACKETS.integer != 0 {
-            CON_Printf(
-                0,
-                c"--> s=%i(%i) a=%i(%i) %i\n".as_ptr(),
-                (*chan).outgoing_sequence,
-                send_reliable as c_int,
-                (*chan).incoming_sequence,
-                (*chan).incoming_reliable_sequence,
-                senddata.cursize,
-            );
+        // SAFETY: reload timing from the engine and live channel after SendPacket.
+        unsafe { protocol::charge(&mut (*chan).cleartime, realtime, senddata.cursize, (*chan).rate) };
+        // SAFETY: engine-thread cvar and integer arguments matching the fixed format.
+        if unsafe { SHOWPACKETS.integer } != 0 {
+            // SAFETY: snapshot channel fields by value before calling the console.
+            unsafe {
+                CON_Printf(
+                    0, c"--> s=%i(%i) a=%i(%i) %i\n".as_ptr(),
+                    (*chan).outgoing_sequence, send_reliable as c_int, (*chan).incoming_sequence,
+                    (*chan).incoming_reliable_sequence, senddata.cursize,
+                );
+            }
         }
 
         sent_unreliable as c_int
     }
 
     /// `Netchan_Process` -- called when the current net_message is from the
-    /// channel's remote address; modifies net_message so that it points at the
-    /// packet payload.
+    /// channel's remote address; leaves the message reader at the payload.
+    ///
+    /// # Safety
+    /// The engine thread owns the initialized, stationary channel, source
+    /// address, packet and reader globals. The active message has an initialized
+    /// readable prefix and stays live as the selected reader. Diagnostic
+    /// callbacks must keep the channel and packet storage live.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_Process(chan: *mut NetChanC) -> c_int {
-        let sequence;
-        let sequence_ack;
-        let reliable_ack: c_int;
-        let reliable_message: c_int;
+        // SAFETY: same packet and channel contract; retain the legacy demo
+        // exception and qboolean result for the shared entry point.
+        unsafe { process_packet(chan, not_demo_playback()).is_some() as c_int }
+    }
 
-        if not_demo_playback() && HWNET_CompareAdr(&raw const FROM, &(*chan).remote_address) == 0
-        {
+    /// # Safety
+    /// Same packet ownership as `HWNetchan_Process`. `server` is the live
+    /// handshake address. `chan` is null or a stationary initialized channel.
+    #[cfg(not(any(feature = "hwsv_target", feature = "sys_unix_hw")))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_ProcessPacket(chan: *mut NetChanC, server: *const NetAdrC) -> c_int {
+        let msg = &raw mut MESSAGE;
+        // SAFETY: only inspect a complete marker in the received prefix.
+        // The shared receive buffer may still contain an older packet's tail.
+        if unsafe { (*msg).cursize >= 4 && (*msg).data.cast::<u32>().read_unaligned() == u32::MAX } {
+            // SAFETY: both addresses are live. Reject foreign replies before
+            // changing the active reader, including during a pending connect.
+            if unsafe { HWNET_CompareAdr(&raw const FROM, server) } == 0 {
+                return 0;
+            }
+            // SAFETY: the packet stays live through synchronous reply parsing.
+            unsafe { MSG_BeginReadingFrom(msg) };
+            return 3;
+        }
+        if chan.is_null() {
             return 0;
         }
+        // SAFETY: the live channel always checks its own peer, even in demos.
+        match unsafe { process_packet(chan, true) } {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        }
+    }
 
-        // get sequence numbers.  The C picks MSG_BeginReading() or
-        // MSG_BeginReadingFrom(&net_message) by target; both name the same
-        // buffer here, so the port always passes it explicitly.
+    // Only accepted packets report the reliable bit of the first word.
+    unsafe fn process_packet(chan: *mut NetChanC, check_peer: bool) -> Option<bool> {
+        // SAFETY: use the target's live source address and channel; compare
+        // before selecting the message so a foreign packet leaves cursors alone.
+        if check_peer
+            && unsafe { HWNET_CompareAdr(&raw const FROM, &raw const (*chan).remote_address) } == 0
+        {
+            return None;
+        }
+
         let msg = &raw mut MESSAGE;
-        MSG_BeginReadingFrom(msg);
-        sequence = MSG_ReadLong() as c_uint;
-        sequence_ack = MSG_ReadLong() as c_uint;
+        // SAFETY: the engine's packet outlives the reader. Keep both reads,
+        // including the short-read cursor, sticky error and -1 sentinels.
+        let (first, second) = unsafe {
+            MSG_BeginReadingFrom(msg);
+            (MSG_ReadLong() as c_uint, MSG_ReadLong() as c_uint)
+        };
+        let protocol::Header { sequence, sequence_ack, reliable_message, reliable_ack } =
+            protocol::decode(first, second);
+        // SAFETY: engine-thread cvar access.
+        if unsafe { SHOWPACKETS.integer } != 0 {
+            // SAFETY: live message size and decoded fields match the format.
+            unsafe {
+                CON_Printf(
+                    0, c"<-- s=%u(%i) a=%u(%i) %i\n".as_ptr(),
+                    sequence, reliable_message, sequence_ack, reliable_ack, (*msg).cursize,
+                );
+            }
+        }
 
-        reliable_message = (sequence >> 31) as c_int;
-        reliable_ack = (sequence_ack >> 31) as c_int;
+        // SAFETY: read the channel after packet diagnostics, not across them.
+        let incoming = unsafe { (*chan).incoming_sequence };
+        let Some(drop) = protocol::drops(sequence, incoming) else {
+            // SAFETY: engine-thread cvar access.
+            if unsafe { SHOWDROP.integer } != 0 {
+                // SAFETY: the channel address is live and its string is consumed
+                // immediately; the remaining arguments match %u and %i.
+                unsafe {
+                    CON_Printf(
+                        0, c"%s:Out of order packet %u at %i\n".as_ptr(),
+                        HWNET_AdrToString(&raw const (*chan).remote_address),
+                        sequence, (*chan).incoming_sequence,
+                    );
+                }
+            }
+            return None;
+        };
 
-        let sequence = sequence & !(1u32 << 31);
-        let sequence_ack = sequence_ack & !(1u32 << 31);
+        // SAFETY: only accepted packets publish this engine-owned drop count.
+        unsafe { NET_DROP = drop };
+        if drop > 0 {
+            // SAFETY: one counter increment per gap, before drop diagnostics.
+            unsafe { (*chan).drop_count += 1 };
+            // SAFETY: the engine owns the cvar.
+            if unsafe { SHOWDROP.integer } != 0 {
+                // SAFETY: live address string and unsigned integers match the format.
+                unsafe {
+                    CON_Printf(
+                        0, c"%s:Dropped %u packets at %u\n".as_ptr(),
+                        HWNET_AdrToString(&raw const (*chan).remote_address),
+                        drop as c_uint, sequence,
+                    );
+                }
+            }
+        }
 
-        if SHOWPACKETS.integer != 0 {
-            CON_Printf(
-                0,
-                c"<-- s=%u(%i) a=%u(%i) %i\n".as_ptr(),
-                sequence,
-                reliable_message,
-                sequence_ack,
-                reliable_ack,
-                (*msg).cursize,
+        // SAFETY: reload the reliable state after diagnostics. Only the two
+        // distinct acknowledgement fields are borrowed for this update.
+        unsafe {
+            protocol::acknowledge(
+                reliable_ack, (*chan).reliable_sequence, &mut (*chan).reliable_length,
+                reliable_message, &mut (*chan).incoming_reliable_sequence,
             );
         }
-
-        // The #if 0 rate-estimation block in the C is dead code and is not
-        // ported; chan->rate keeps the value Netchan_Setup gives it.
-
-        // discard stale or duplicated packets
-        if sequence <= (*chan).incoming_sequence as c_uint {
-            if SHOWDROP.integer != 0 {
-                CON_Printf(
-                    0,
-                    c"%s:Out of order packet %u at %i\n".as_ptr(),
-                    HWNET_AdrToString(&(*chan).remote_address),
-                    sequence,
-                    (*chan).incoming_sequence,
-                );
-            }
-            return 0;
+        // SAFETY: publish the decoded header to the exclusive live channel.
+        unsafe {
+            (*chan).incoming_sequence = sequence as c_int;
+            (*chan).incoming_acknowledged = sequence_ack as c_int;
+            (*chan).incoming_reliable_acknowledged = reliable_ack;
+        }
+        // SAFETY: sample the engine clock once and read the old channel averages.
+        let now = unsafe { realtime };
+        // SAFETY: no callback or mutation during the calculation.
+        let (latency, rate) = protocol::averages(unsafe { &*chan }, sequence_ack, now);
+        // SAFETY: only this engine thread writes the channel statistics.
+        unsafe {
+            (*chan).frame_latency = latency;
+            (*chan).frame_rate = rate;
+            (*chan).good_count += 1;
+            (*chan).last_received = now as f32;
         }
 
-        // dropped packets don't keep the message from being used
-        let drop = sequence as c_int - ((*chan).incoming_sequence + 1);
-        NET_DROP = drop;
-        if drop > 0 {
-            (*chan).drop_count += 1;
-
-            if SHOWDROP.integer != 0 {
-                CON_Printf(
-                    0,
-                    c"%s:Dropped %u packets at %u\n".as_ptr(),
-                    HWNET_AdrToString(&(*chan).remote_address),
-                    sequence.wrapping_sub((*chan).incoming_sequence as c_uint + 1),
-                    sequence,
-                );
-            }
-        }
-
-        // if the current outgoing reliable message has been acknowledged,
-        // clear the buffer to make way for the next
-        if reliable_ack == (*chan).reliable_sequence {
-            (*chan).reliable_length = 0; // it has been received
-        }
-
-        // if this message contains a reliable message, bump
-        // incoming_reliable_sequence
-        (*chan).incoming_sequence = sequence as c_int;
-        (*chan).incoming_acknowledged = sequence_ack as c_int;
-        (*chan).incoming_reliable_acknowledged = reliable_ack;
-        if reliable_message != 0 {
-            (*chan).incoming_reliable_sequence ^= 1;
-        }
-
-        // the message can now be read from the current message pointer;
-        // update statistics counters
-        let now = realtime_now();
-        // C promotes the sequence to unsigned before subtracting the ACK.
-        let outstanding = ((*chan).outgoing_sequence as c_uint).wrapping_sub(sequence_ack);
-        (*chan).frame_latency = ((*chan).frame_latency as f64 * OLD_AVG
-            + outstanding as f64 * (1.0 - OLD_AVG))
-            as f32;
-        (*chan).frame_rate =
-            ((*chan).frame_rate as f64 * OLD_AVG + (now - (*chan).last_received as f64) * (1.0 - OLD_AVG))
-                as f32;
-        (*chan).good_count += 1;
-
-        (*chan).last_received = now as f32;
-
-        1
+        Some(reliable_message != 0)
     }
 }

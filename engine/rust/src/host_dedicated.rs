@@ -5,31 +5,51 @@
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
-use crate::server_client_h2::PRINT_DEVEL;
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::c_char;
 
-const TERMINAL: u32 = 1;
-const LOG: u32 = 2;
+mod routing {
+    #![forbid(unsafe_code)]
+    use crate::debuglog::LOG_DEVEL;
+    use crate::server_client_h2::PRINT_DEVEL;
 
-// Decide before traversing the C varargs: developer diagnostics can be hot.
-#[no_mangle]
-pub unsafe extern "C" fn Host_PrintTargets(flags: u32) -> u32 {
-    use crate::debuglog::{con_debuglog, LOG_DEVEL};
-    if flags & PRINT_DEVEL != 0 && crate::host_rules::developer.integer == 0 {
-        return if con_debuglog & LOG_DEVEL != 0 { LOG } else { 0 };
+    pub(super) const TERMINAL: u32 = 1;
+    pub(super) const LOG: u32 = 2;
+
+    pub(super) fn targets(flags: u32, developer: i32, log: u32) -> u32 {
+        if flags & PRINT_DEVEL != 0 && developer == 0 {
+            return if log & LOG_DEVEL != 0 { LOG } else { 0 };
+        }
+        TERMINAL | if log != 0 { LOG } else { 0 }
     }
-    TERMINAL | if con_debuglog != 0 { LOG } else { 0 }
 }
 
+/// Decide before traversing the C varargs: developer diagnostics can be hot.
+///
+/// # Safety
+/// Run on the dedicated host thread, serialized with cvar and log updates.
+#[no_mangle]
+pub unsafe extern "C" fn Host_PrintTargets(flags: u32) -> u32 {
+    // SAFETY: copy both settings before the caller starts formatting.
+    let (developer, log) = unsafe { (crate::host_rules::developer.integer, crate::debuglog::con_debuglog) };
+    routing::targets(flags, developer, log)
+}
+
+/// # Safety
+/// On the host thread, keep `text` readable and NUL-terminated through both
+/// synchronous outputs, including any nested printing.
 #[no_mangle]
 pub unsafe extern "C" fn Host_PrintText(targets: u32, text: *const c_char) {
     extern "C" {
         fn Sys_PrintTerm(text: *const c_char);
     }
-    if targets & TERMINAL != 0 {
-        Sys_PrintTerm(text);
+    if targets & routing::TERMINAL != 0 {
+        // SAFETY: the terminal consumes the caller's string synchronously.
+        unsafe { Sys_PrintTerm(text) };
     }
-    if targets & LOG != 0 {
-        crate::debuglog::LOG_Print(text);
+    if targets & routing::LOG != 0 {
+        // SAFETY: the same string is still live and log access is serialized.
+        unsafe { crate::debuglog::LOG_Print(text) };
     }
 }

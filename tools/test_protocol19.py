@@ -411,7 +411,7 @@ def build(tmp):
     c = tmp / 'wire.c'
     c.write_text(HARNESS.replace('@PARSERS@', parsers))
     rust = ENGINE / 'rust'
-    features = ('cl_entities_hw', 'playback_client', 'strlcpy', 'strlcat',
+    features = ('cl_entities_hw', 'cl_hw_serverdata', 'playback_client', 'strlcpy', 'strlcat',
                 'sv_phys', 'sv_main_datagram', 'sv_main_connect', 'cl_input')
     subprocess.run(['cargo', 'build', '--release', '--offline', '--quiet',
                     '--manifest-path', rust / 'Cargo.toml', '--target-dir', tmp,

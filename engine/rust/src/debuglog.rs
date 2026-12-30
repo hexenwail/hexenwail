@@ -4,6 +4,8 @@
 // Copyright (C) 2008-2010  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::quakestore::PATH_MAX;
 use crate::sys_files::Sys_open;
 use crate::zone::QuakeParmsC;
@@ -44,94 +46,135 @@ pub static mut con_debuglog: c_uint = 0;
 static mut LOG_FD: c_int = -1;
 
 // One unbuffered write per message, including the fatal-error path.
-unsafe fn emit(text: &[u8]) {
+fn emit(fd: c_int, text: &[u8]) {
+    // SAFETY: synchronous CRT writes read at most the supplied slice.
     #[cfg(not(windows))]
-    write(LOG_FD, text.as_ptr(), text.len());
+    unsafe { write(fd, text.as_ptr(), text.len()); }
     #[cfg(windows)]
-    _write(LOG_FD, text.as_ptr(), text.len() as c_uint);
+    unsafe { _write(fd, text.as_ptr(), text.len() as c_uint); }
 }
 
+/// # Safety
+/// Serialize log access. Non-null text must remain a readable C string.
 #[no_mangle]
 pub unsafe extern "C" fn LOG_Print(text: *const c_char) {
-    if LOG_FD != -1 && !text.is_null() && *text != 0 {
-        emit(CStr::from_ptr(text).to_bytes());
+    // SAFETY: snapshot the serialized descriptor before accessing caller text.
+    let fd = unsafe { LOG_FD };
+    if fd != -1 && !text.is_null() {
+        // SAFETY: caller provides a terminated string for the write.
+        let bytes = unsafe { CStr::from_ptr(text) }.to_bytes();
+        if !bytes.is_empty() { emit(fd, bytes); }
     }
 }
 
 // Paths, command lines and console text need not be valid UTF-8. Keep bytes
 // up to the old strlcat/snprintf limit, including a partial final argument.
-fn join<'a>(out: &'a mut [u8], parts: &[&[u8]]) -> &'a [u8] {
-    let mut used = 0;
-    for part in parts {
-        let n = part.len().min(out.len() - used);
-        out[used..used + n].copy_from_slice(&part[..n]);
-        used += n;
-    }
-    &out[..used]
-}
+mod format {
+    #![forbid(unsafe_code)]
 
-unsafe fn command_line(buf: &mut [u8], parms: *const QuakeParmsC) {
-    const PREFIX: &[u8] = b"Command line: ";
-    let mut used = join(buf, &[PREFIX]).len();
-    // Leave room for the newline even when the argument list is truncated.
-    let limit = buf.len() - 1;
-    for i in 0..(*parms).argc {
-        let arg = *(*parms).argv.add(i as usize);
-        if *arg != 0 && *arg != b' ' as c_char {
-            used += join(&mut buf[used..limit], &[CStr::from_ptr(arg).to_bytes(), b" "]).len();
-            if used == limit {
-                break;
+    pub(super) fn join<'a>(out: &'a mut [u8], parts: &[&[u8]]) -> &'a [u8] {
+        let mut used = 0;
+        for part in parts {
+            let n = part.len().min(out.len() - used);
+            out[used..used + n].copy_from_slice(&part[..n]);
+            used += n;
+        }
+        &out[..used]
+    }
+
+    pub(super) fn path(out: &mut [u8], dir: &[u8]) {
+        let sep: &[u8] = match dir.last() {
+            None | Some(b'/') => b"",
+            Some(b'\\') if cfg!(windows) => b"",
+            _ if cfg!(windows) => b"\\",
+            _ => b"/",
+        };
+        join(out, &[dir, sep, b"qconsole.log"]);
+    }
+
+    pub(super) fn command_line<'a, 'b>(buf: &'a mut [u8], args: impl Iterator<Item = &'b [u8]>) -> &'a [u8] {
+        const PREFIX: &[u8] = b"Command line: ";
+        let mut used = join(buf, &[PREFIX]).len();
+        // Leave room for the newline even when the argument list is truncated.
+        let limit = buf.len() - 1;
+        for arg in args {
+            if !matches!(arg.first(), None | Some(b' ')) {
+                used += join(&mut buf[used..limit], &[arg, b" "]).len();
+                if used == limit {
+                    break;
+                }
             }
         }
+        if used == PREFIX.len() {
+            used += join(&mut buf[used..], &[b"(none)"]).len();
+        }
+        buf[used] = b'\n';
+        &buf[..=used]
     }
-    if used == PREFIX.len() {
-        used += join(&mut buf[used..], &[b"(none)"]).len();
-    }
-    buf[used] = b'\n';
-    emit(&buf[..=used]);
 }
 
+/// # Safety
+/// Run on the startup thread with published parms, a valid userdir and
+/// argc readable argument strings. No other log users may race initialization.
 #[no_mangle]
 pub unsafe extern "C" fn LOG_Init(parms: *mut QuakeParmsC) {
-    con_debuglog |= LOG_NORMAL;
-    if COM_CheckParm(c"-devlog".as_ptr()) != 0 {
-        con_debuglog |= LOG_DEVEL;
+    use format::join;
+    // SAFETY: publish normal logging before querying the active command line.
+    unsafe { con_debuglog |= LOG_NORMAL; }
+    if unsafe { COM_CheckParm(c"-devlog".as_ptr()) } != 0 {
+        // SAFETY: startup has exclusive access to this flag.
+        unsafe { con_debuglog |= LOG_DEVEL; }
     }
 
-    let dir = CStr::from_ptr((*parms).userdir).to_bytes();
-    let sep: &[u8] = match dir.last() {
-        None | Some(b'/') => b"",
-        Some(b'\\') if cfg!(windows) => b"",
-        _ if cfg!(windows) => b"\\",
-        _ => b"/",
-    };
+    // SAFETY: userdir is terminated; finish borrowing it before calling out.
+    let dir = unsafe { CStr::from_ptr((*parms).userdir) }.to_bytes();
     let mut path = [0; PATH_MAX];
-    join(&mut path[..PATH_MAX - 1], &[dir, sep, b"qconsole.log"]);
+    format::path(&mut path[..PATH_MAX - 1], dir);
     let mut session = [0; 24];
-    Sys_DateTimeString(session.as_mut_ptr());
-    LOG_FD = Sys_open(path.as_ptr().cast(), OPEN_FLAGS, 0o666);
-    if LOG_FD == -1 {
-        con_debuglog = 0;
-        Sys_PrintTerm(c"Error: Unable to create log file\n".as_ptr());
+    // SAFETY: session has room for the 20-byte timestamp, and path retains
+    // a trailing NUL even when the directory fills the output.
+    unsafe { Sys_DateTimeString(session.as_mut_ptr()); }
+    let fd = unsafe { Sys_open(path.as_ptr().cast(), OPEN_FLAGS, 0o666) };
+    // SAFETY: publish status before any diagnostic may reenter logging.
+    unsafe { LOG_FD = fd; }
+    if fd == -1 {
+        // SAFETY: startup owns the flags; the message has static storage.
+        unsafe {
+            con_debuglog = 0;
+            Sys_PrintTerm(c"Error: Unable to create log file\n".as_ptr());
+        }
         return;
     }
 
-    let level: &[u8] = if con_debuglog & LOG_DEVEL != 0 { b"full" } else { b"normal" };
+    // SAFETY: timestamp is terminated and log flags are serialized.
+    let session = unsafe { CStr::from_ptr(session.as_ptr()) }.to_bytes();
+    let level: &[u8] = if unsafe { con_debuglog } & LOG_DEVEL != 0 { b"full" } else { b"normal" };
     let buf = &mut [0; MAX_PRINTMSG - 1];
-    emit(join(buf, &[b"LOG started on: ", CStr::from_ptr(session.as_ptr()).to_bytes(),
-                     b" - LOG LEVEL: ", level, b"\n"]));
-    command_line(buf, parms);
+    emit(fd, join(buf, &[b"LOG started on: ", session, b" - LOG LEVEL: ", level, b"\n"]));
+    // SAFETY: only the published argc entries are read, and no argument
+    // borrow escapes command_line or spans a write.
+    let (argc, argv) = unsafe { ((*parms).argc, (*parms).argv) };
+    let args = (0..argc).map(|i| unsafe { CStr::from_ptr(*argv.add(i as usize)) }.to_bytes());
+    emit(fd, format::command_line(buf, args));
 
-    let platform = CStr::from_ptr(HW_SysPlatform).to_bytes();
-    emit(join(buf, &[concat!("Hexenwail ", env!("HW_VERSION"), " (").as_bytes(), platform, b")\n"]));
-    emit(concat!("Based on Hexen II ", env!("ENGINE_VERSION"), " and Hammer of Thyrion 1.5.10\n").as_bytes());
-    emit(b"=======================================\n");
+    // SAFETY: the linked target owns this static platform string.
+    let platform = unsafe { CStr::from_ptr(HW_SysPlatform) }.to_bytes();
+    emit(fd, join(buf, &[concat!("Hexenwail ", env!("HW_VERSION"), " (").as_bytes(), platform, b")\n"]));
+    emit(fd, concat!("Based on Hexen II ", env!("ENGINE_VERSION"), " and Hammer of Thyrion 1.5.10\n").as_bytes());
+    emit(fd, b"=======================================\n");
 }
 
+/// # Safety
+/// Serialize with log writes and initialization; the engine owns the descriptor.
 #[no_mangle]
 pub unsafe extern "C" fn LOG_Close() {
-    if LOG_FD != -1 {
-        close(LOG_FD);
-        LOG_FD = -1;
+    // SAFETY: LOG_Init published a CRT descriptor or -1 on failure.
+    let fd = unsafe { LOG_FD };
+    if fd != -1 {
+        // SAFETY: no other thread closes or replaces this descriptor.
+        unsafe {
+            close(fd);
+            LOG_FD = -1;
+        }
     }
 }

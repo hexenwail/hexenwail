@@ -79,8 +79,7 @@ enum { hwcl_disconnected, hwcl_connecting, hwcl_connected };
 static int hwcl_state = hwcl_connected, hwcl_protocol = 26;
 static struct { vec3_t viewangles; } cl;
 static double host_frametime = 1.0 / 72;
-static qboolean hwcl_have_cmd_history;
-static hwcl_usercmd_t hwcl_cmd_history[3];
+static hwcl_move_history_t hwcl_cmd_history;
 static hwcl_predict_t hwcl_pred;
 static int hwcl_held_impulse, hwcl_held_buttons;
 
@@ -89,11 +88,14 @@ typedef struct { int outgoing_sequence; } netchan_t;
 static netchan_t hwcl_netchan;
 static char mode = 'o';
 static int packets, moves_on_wire[64];
+static int backups[64][2];
 static qboolean HWNetchan_CanPacket (const netchan_t *c) { (void) c; return mode != 'c'; }
 static qboolean HWNetchan_Transmit (netchan_t *c, int length, byte *data)
 {
 	(void) length;
 	moves_on_wire[c->outgoing_sequence & 63] = mode == 'o' ? data[3] : -1;	/* clc, oldest, oldcmd, current */
+	backups[c->outgoing_sequence & 63][0] = data[1];
+	backups[c->outgoing_sequence & 63][1] = data[2];
 	c->outgoing_sequence++;
 	packets++;
 	return mode == 'o';
@@ -123,6 +125,9 @@ int main (void)
 	}
 
 	CHECK (packets == 7, "7 of 8 ticks should put a packet on the wire (%d)", packets);
+	CHECK (backups[10][0] == 4 && backups[10][1] == 4, "first packet must seed both backups");
+	CHECK (backups[13][0] == 8 && backups[13][1] == 12, "crowded move still occupies a backup slot");
+	CHECK (backups[15][0] == 16 && backups[15][1] == 20, "choke must not advance backup history");
 	CHECK (choked_after_x == 2, "the crowded-out and the choked ticks should both mark the ring choked (%d)", choked_after_x);
 	for (i = 0; i < hwcl_pred.count; i++)
 	{
@@ -253,7 +258,7 @@ MUTANTS = [
     ("the Rust module reports every payload sent",
      lambda s: sub(s, RS, "        sent_unreliable as c_int\n", "        1\n")),
     ("the Rust module reports an overflowed channel as sent",
-     lambda s: sub(s, RS, "            );\n            return 0;\n        }", "            );\n            return 1;\n        }")),
+     lambda s: sub(s, RS, "            }\n            return 0;\n        }", "            }\n            return 1;\n        }")),
     ("the C reference returns nothing",
      lambda s: sub(s, NETCHAN_C, "\treturn sent_unreliable;\n}", "}")),
     ("net.h declares it void",

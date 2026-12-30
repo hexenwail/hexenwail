@@ -15,6 +15,9 @@
 #define S_ClearPrecache Record_ClearPrecache
 #define S_EndPrecaching Record_EndPrecaching
 #define S_StaticSound Record_StaticSound
+#ifdef TEST_BASELINE
+#define S_LocalSound Record_LocalSound
+#endif
 #ifndef TEST_BASELINE
 #define S_StartSound Record_StartSound
 #define S_StopSound Record_StopSound
@@ -56,6 +59,7 @@ const struct {
 	const qboolean *active;
 	const int *precache;
 	int gl;
+	lightstyle_t (*styles)[MAX_LIGHTSTYLES];
 	int *stats;
 	vec3_t *viewangles, *velocity, *punch;
 	double *punchtime, *time, *mtime;
@@ -85,6 +89,7 @@ const struct {
 } H2_ParseFields = {
 	&svs.js_protocol19, &cl_shownet.integer, &r_lerpmove.integer, &cls.demoplayback,
 	&cls.demoseeking, &cls.signon, &cls.demorecording, &cls.forcetrack, &bgmtype.string, &sv.active, &precache.integer, PARSE_GL,
+	&cl_lightstyle,
 	cl.stats, &cl.viewangles, cl.mvelocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
 	&cl.viewheight, &cl.crouch, &cl.idealpitch, &cl.idealroll,
 	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
@@ -256,7 +261,17 @@ int INV_UpdateExItem(ex_inventory_page_t *page, int id, int cnt, qboolean inc)
 	page->item_id[id - 1] = id;
 	return page->item_cnt[id - 1] = cnt;
 }
+#ifdef TEST_BASELINE
+int view_latches;
+vec3_t latched_angles;
+void CL_LatchFixAngle(void)
+{
+	view_latches++;
+	VectorCopy(cl.viewangles, latched_angles);
+}
+#else
 RECORD(CL_LatchFixAngle)
+#endif
 RECORD(CL_StopPlayback)
 RECORD(CL_SignonReply)
 #endif
@@ -359,7 +374,9 @@ double Sys_DoubleTime(void) { EV("%a", realtime); return realtime; }
 int NET_SendMessage(struct qsocket_s *s, sizebuf_t *b) { EV("%d %d %d", !!s, b->cursize, b->data[0]); return 1; }
 #endif
 void Cbuf_AddText(const char *s) { EV("%s", s); }
+#ifndef TEST_BASELINE
 void SCR_CenterPrint(const char *s) { EV("%s", s); }
+#endif
 void CL_SetupIntermission(int n) { EV("%d", n); }
 void SbarQ_StatChanged(int stat, int old, int val) { EV("%d %d %d", stat, old, val); }
 void SbarQ_Finale(const char *s) { EV("%s", s); }
@@ -404,12 +421,16 @@ RECORD(Host_LoadStrings)
 RECORD(Hunk_Check)
 RECORD(IN_ActivateMouse)
 RECORD(R_NewMap)
+#ifndef TEST_BASELINE
 RECORD(SB_InvChanged)
+#endif
 RECORD(SCR_BeginLoadingPlaque)
 RECORD(SCR_LoadingTick)
 RECORD(S_BeginPrecaching)
 RECORD(S_ClearPrecache)
 RECORD(S_EndPrecaching)
 RECORD(SbarQ_Intermission)
+#ifndef TEST_BASELINE
 RECORD(Sbar_Changed)
+#endif
 RECORD(V_ParseDamage)

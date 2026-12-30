@@ -779,10 +779,10 @@ def source_checks(srcs):
         probe = function(rs, 'pub unsafe extern "C" fn FS_QuakeProbe(')
         if "FS_QUAKE_PROBE_FOUND = FS_QUAKE_FOUND;" not in probe:
             errs.append("FS_QuakeProbe does not record which flavours it found")
-        if "FS_QUAKE_PROBE_FOUND as c_int" not in function(rs, 'pub unsafe extern "C" fn FS_QuakeFlavors()'):
+        if "(unsafe { FS_QUAKE_PROBE_FOUND }) as c_int" not in function(rs, 'pub unsafe extern "C" fn FS_QuakeFlavors()'):
             errs.append("FS_QuakeFlavors does not report the probe's flavours")
         flav = function(rs, 'pub unsafe extern "C" fn FS_QuakeFlavor(fixed: *mut c_int) -> c_int')
-        if "let flavor = fs_quake_flavor(&mut f);" not in flav or "*fixed = f as c_int;" not in flav:
+        if "let flavor = unsafe { fs_quake_flavor(&mut f) };" not in flav or "*fixed = f as c_int;" not in flav:
             errs.append("FS_QuakeFlavor is not fs_quake_flavor")
         opened = function(rs, "unsafe fn fs_quake_open(")
         if not re.search(r"if FS_QUAKE_FOUND == quakestore::FOUND_ORIGINAL \| quakestore::FOUND_RERELEASE\s*"
@@ -801,7 +801,7 @@ def source_checks(srcs):
             errs.append("mounting the Quake PAKs does not record whether they are the rerelease's")
         if "FS_QUAKE_RERELEASE = false;" not in function(rs, "unsafe fn fs_quake_unmount("):
             errs.append("unmounting the Quake PAKs keeps the rerelease's flag")
-        if 'set.count > 0 && fs_quake_pack_has(set.pak[0], c"maps/e2m1.bsp")' not in \
+        if 'set.count > 0 && unsafe { fs_quake_pack_has(set.pak[0], c"maps/e2m1.bsp") }' not in \
                 function(rs, "unsafe fn fs_quake_set_rerelease(set: &QuakePaks) -> bool"):
             errs.append("fs_quake_set_rerelease is not fs_quake_pak0_verdict's E2M1 test")
         game = function(rs, 'unsafe extern "C" fn Host_Game_f()')
@@ -839,17 +839,17 @@ MUTANTS = [
     ("-prefremaster is not a switch", "rs", '[c"-prefremaster", ', "[", 1),
     ("the original switches are tested first", "rs",
      "    for flag in [c\"-prefremaster\", c\"-remaster\", c\"-remastered\"] {\n"
-     "        if COM_CheckParm(flag.as_ptr()) != 0 {\n            return quakestore::FLAVOR_REMASTERED;\n        }\n    }\n"
+     "        if has(flag) {\n            return quakestore::FLAVOR_REMASTERED;\n        }\n    }\n"
      "    for flag in [c\"-preforiginal\", c\"-original\"] {\n"
-     "        if COM_CheckParm(flag.as_ptr()) != 0 {\n            return quakestore::FLAVOR_ORIGINAL;\n        }\n    }\n",
+     "        if has(flag) {\n            return quakestore::FLAVOR_ORIGINAL;\n        }\n    }\n",
      "    for flag in [c\"-preforiginal\", c\"-original\"] {\n"
-     "        if COM_CheckParm(flag.as_ptr()) != 0 {\n            return quakestore::FLAVOR_ORIGINAL;\n        }\n    }\n"
+     "        if has(flag) {\n            return quakestore::FLAVOR_ORIGINAL;\n        }\n    }\n"
      "    for flag in [c\"-prefremaster\", c\"-remaster\", c\"-remastered\"] {\n"
-     "        if COM_CheckParm(flag.as_ptr()) != 0 {\n            return quakestore::FLAVOR_REMASTERED;\n        }\n    }\n", 1),
+     "        if has(flag) {\n            return quakestore::FLAVOR_REMASTERED;\n        }\n    }\n", 1),
     ("a switch does not say it decided", "rs", "    *fixed = true;\n", "    *fixed = false;\n", 1),
-    ("the cvar says it decided", "rs", "    *fixed = false;\n    fs_quake_flavor_value(", "    fs_quake_flavor_value(", 1),
+    ("the cvar says it decided", "rs", "    *fixed = false;\n", "", 1),
     ("quake_flavor is ignored", "rs",
-     'fs_quake_flavor_value(CStr::from_ptr(Cvar_VariableString(c"quake_flavor".as_ptr())).to_bytes())',
+     'fs_quake_flavor_value(unsafe { CStr::from_ptr(Cvar_VariableString(c"quake_flavor".as_ptr())) }.to_bytes())',
      "quakestore::FLAVOR_ASK", 1),
     ("quake_flavor is case-sensitive", "rs",
      'value.eq_ignore_ascii_case(b"remastered")', 'value == b"remastered"', 1),
@@ -866,18 +866,18 @@ MUTANTS = [
     ("the rerelease's folder is not hidden", "rs",
      'const FS_QUAKE_RERELEASE_DIR: &CStr = c".rerelease";', 'const FS_QUAKE_RERELEASE_DIR: &CStr = c"rerelease";', 1),
     ("the gamedir stays the original's folder where the userdir is the Hexen II folder", "rs",
-     "    if strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {\n"
-     "        q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), path.as_ptr(), MAX_OSPATH);\n    }\n", "", 1),
+     "        if strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {\n"
+     "            q_strlcpy((&raw mut FS_GAMEDIR).cast::<c_char>(), path.as_ptr(), MAX_OSPATH);\n        }\n", "", 1),
     ("the gamedir always moves", "rs",
-     "    if strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {\n",
-     "    if true {\n", 1),
+     "        if strcmp((&raw const FS_GAMEDIR).cast::<c_char>(), (&raw const FS_USERDIR).cast::<c_char>()) == 0 {\n",
+     "        if true {\n", 1),
     ("the .rerelease folder is not created", "rs",
-     "    Sys_mkdir(path.as_ptr(), 0);\n    let n = strlen(path.as_ptr());", "    let n = strlen(path.as_ptr());", 1),
+     "        Sys_mkdir(path.as_ptr(), 0);\n        let n = strlen(path.as_ptr());", "        let n = strlen(path.as_ptr());", 1),
     ("fs_add_game_directory keeps the original's folder", "rs", "    fs_quake_flavor_userdir(dir);\n", "", 1),
     ("the mount forgets it is the rerelease", "rs",
      "    FS_QUAKE_RERELEASE = fs_quake_set_rerelease(set);\n", "    FS_QUAKE_RERELEASE = false;\n", 1),
-    ("unmounting keeps the rerelease flag", "rs", "    FS_QUAKE_RERELEASE = false;\n    FS_QUAKE_PAK[0] = 0;",
-     "    FS_QUAKE_PAK[0] = 0;", 1),
+    ("unmounting keeps the rerelease flag", "rs", "    FS_QUAKE_RERELEASE = false;\n        FS_QUAKE_PAK[0] = 0;",
+     "        FS_QUAKE_PAK[0] = 0;", 1),
     ("the rerelease is told by E1M1", "rs",
      'fs_quake_pack_has(set.pak[0], c"maps/e2m1.bsp")', 'fs_quake_pack_has(set.pak[0], c"maps/e1m1.bsp")', 1),
     ("game <mode> on the rerelease creates the original's folder", "rs",
