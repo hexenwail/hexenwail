@@ -47,7 +47,7 @@
 # warp, motion blur) is tools/sweep-warp-gpu.steps' since P4c, with
 # r_pp_time holding the warp's phase.
 #
-# GAMMA BELOW 1 ONLY.  V_UpdatePalette (view.c) puts any gamma above 1 back
+# GAMMA BELOW 1 ONLY.  V_UpdatePalette (cl_palette.rs) puts any gamma above 1 back
 # to 1, so a "gamma 1.2" frame is the gamma-1 frame and proves nothing: the
 # first P4a-2 runs had 14 (then gamma 1.2) equal to 01 on -gpu, and GL's
 # differing only by the fault below.  Every gamma here is 0.7-0.9.

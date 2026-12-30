@@ -145,9 +145,13 @@ pub struct Blood {
     pick: i32,
 }
 
+impl Blood {
+    pub(crate) const RESET: Self = Self { start: -1.0, strength: 0.0, remaining: 0.0, pick: 0 };
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn TextEff_BloodReset(b: *mut Blood) {
-    b.write(Blood { start: -1.0, strength: 0.0, remaining: 0.0, pick: 0 });
+    b.write(Blood::RESET);
 }
 
 #[no_mangle]

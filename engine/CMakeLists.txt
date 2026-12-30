@@ -815,7 +815,6 @@ set(CLIENT_SOURCES
     ${ENGINE_TOP}/hexen2/menu_quake.c
     ${ENGINE_TOP}/hexen2/sbar.c
     ${ENGINE_TOP}/hexen2/sbar_quake.c
-    ${ENGINE_TOP}/hexen2/view.c
     # Both renderers use the PNG and JPEG screenshot writers.
     ${COMMONDIR}/image.c
 )
@@ -1561,7 +1560,8 @@ elseif(WIN32)
 elseif(UNIX)
     # The audio staticlib includes Rust std and multiple codec backends.
     # Keep only reachable sections of the linked archive members.
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(RUST_SYMBOL_AUDIT "Retain unreferenced linked symbols for Rust ownership checks" OFF)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT RUST_SYMBOL_AUDIT)
         target_link_options(${EXECUTABLE_NAME} PRIVATE "LINKER:--gc-sections")
     endif()
 

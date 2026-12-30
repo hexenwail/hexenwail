@@ -402,7 +402,7 @@ def cut(text, start, end):
 
 
 def build(tmp):
-    dem = (H2 / 'cl_demo.c').read_text()
+    dem = (ENGINE / 'rust/cl_demo/tests/cl_demo.c').read_text()
     parsers = '\n'.join([
         cut(dem, 'static int CL_ReadDemoMessage (void)\n{', 'static int CL_GetDemoMessage'),
         '#include "platform_input/tests/cl_input_fields.inc"',

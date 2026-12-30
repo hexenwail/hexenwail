@@ -41,7 +41,7 @@
 #      08-turn-blur's anisotropy (the mean step between horizontal
 #      neighbours over that between vertical ones) is at most BLUR_RATIO
 #      (default 0.85) of 08-turn-noblur's.  Both are one still view: paused,
-#      V_RenderView skips V_CalcRefdef (view.c), so the rendered view stays
+#      V_RenderView skips calc_refdef (cl_view.rs), so the rendered view stays
 #      where setpos put it, while +right keeps turning cl.viewangles, which
 #      is what the blur's viewdelta reads.  The blur's length is the turn
 #      per frame, so it follows the frame rate: structural, not frame

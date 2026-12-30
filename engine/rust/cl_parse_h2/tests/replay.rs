@@ -148,14 +148,14 @@ fn truncated_item() { isolated("truncated_item", || replay(2)); }
 
 #[test]
 fn temporary_effects() {
-    use cl_tent::{sound, Action::*, Effect, CL_DecodeTEnt};
+    use cl_tent::{sound, Action::*, Effect, decode};
     isolated("temporary_effects", || unsafe {
         let mut e = Effect::default();
         let mut data = [8, 0, 240, 255, 4, 0, 0x5a];
         for id in 0..=255 {
             begin(&mut data);
             MSG_BeginReading();
-            let action = CL_DecodeTEnt(id, &mut e);
+            let action = decode(id, &mut e);
             let quake = matches!(id, 128 | 129 | 131 | 132 | 135 | 136);
             assert_eq!(e.quake != 0, quake);
             if quake || matches!(id, 0..=4 | 7 | 8 | 10 | 11) {
@@ -169,7 +169,7 @@ fn temporary_effects() {
         }
         begin(&mut data[..5]);
         MSG_BeginReading();
-        assert_eq!(CL_DecodeTEnt(132, &mut e), Skip);
+        assert_eq!(decode(132, &mut e), Skip);
         assert_eq!((msg_badread, msg_readcount), (1, 4));
         for id in 24..=32 {
             let mut wire = [0; 18];
@@ -177,7 +177,7 @@ fn temporary_effects() {
             wire[16 + usize::from(id == 29)] = 0x5a;
             begin(&mut wire);
             MSG_BeginReading();
-            assert_eq!(CL_DecodeTEnt(id, &mut e), Stream);
+            assert_eq!(decode(id, &mut e), Stream);
             assert_eq!((e.entity, e.flags, e.duration), (-1, 19, 0.25));
             assert_eq!(e.skin, if id == 29 { 70 } else { 0 });
             assert_eq!(byte(), 0x5a);

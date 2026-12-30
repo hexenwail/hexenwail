@@ -6,7 +6,7 @@
 #ifndef H2_CL_MUZZLE_H
 #define H2_CL_MUZZLE_H
 
-void CL_Muzzle_Init (void);
+void MZ_HW_Reset (void);
 void CL_Muzzle_Clear (void);
 
 /* The attack bit went to the server (CL_GetButtonBits). */
@@ -29,7 +29,6 @@ void CL_Muzzle_NewEffect (int idx, entity_t *ent);
 void CL_Muzzle_NewHWEffect (int idx);
 void CL_Muzzle_HWEffectMoved (int idx, const entity_t *ent);
 void CL_Muzzle_HWSent (int sequence);
-void CL_Muzzle_HWAck (int ack);
 /* HWCL_TEntEffect: a temp-entity flyer of TE type `type` was made in
  * explosion slot `slot` (allocation gen), drawn with ent, at origin, flying
  * at velocity.  HWCL_UpdateTempEntities, once it has moved that explosion to
@@ -75,12 +74,7 @@ void CL_Muzzle_ViewReady (void);
  * slice (GitHub #1197, MZ_InGunReach). */
 qboolean CL_Muzzle_InGunSpace (const entity_t *ent);
 
-/* Demo rewind (cl_demo.c, GitHub #76). */
-#ifdef DEMO_ORACLE
-void CL_Muzzle_SaveState (demostate_t *s);
-void CL_Muzzle_RestoreState (const byte **cur);
-#else
+/* Demo rewind (cl_demo.rs, GitHub #76). */
 void CL_Muzzle_AfterRestore (void);
-#endif
 
 #endif	/* H2_CL_MUZZLE_H */

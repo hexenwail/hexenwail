@@ -165,7 +165,7 @@ typedef struct
 // entering a map (and clearing client_state_t)
 	qboolean	demorecording;
 	qboolean	demoplayback;
-	qboolean	demoseeking;	/* rewind re-parsing to its target, silently (cl_demo.c, GitHub #76) */
+	qboolean	demoseeking;	/* rewind re-parsing to its target, silently (cl_demo.rs, GitHub #76) */
 	qboolean	timedemo;
 	int		forcetrack;		// -1 = use normal cd track
 	FILE		*demofile;	/* recording only -- writes need a stream */
@@ -585,14 +585,9 @@ int CL_GetButtonBits (int *edges);
 int CL_GetImpulse (void);
 
 //
-// cl_demo.c
+// cl_demo.rs
 //
 void CL_StopPlayback (void);
-typedef struct {
-	int status, result;
-	size_t used, expected;
-} demo_outcome_t;
-int Demo_Finish (demo_outcome_t out);
 int CL_GetMessage (void);
 
 void CL_Stop_f (void);
@@ -689,28 +684,10 @@ void CL_RestoreFixAngle (double hold);
 void CL_PrecacheTEntSounds (void);
 void CL_ClearTEnts (void);
 
-#ifdef DEMO_ORACLE
-/* Demo rewind keyframes (cl_demo.c, GitHub #76): a growing byte buffer, and
- * the savers for client state that lives in other files' statics. */
-typedef struct
-{
-	byte	*data;
-	size_t	size, cap;
-} demostate_t;
-void DemoState_Put (demostate_t *s, const void *p, size_t n);
-void DemoState_Get (const byte **cur, void *p, size_t n);
-void CL_TEnts_SaveState (demostate_t *s);
-void CL_TEnts_RestoreState (const byte **cur);
-void CL_Effects_SaveState (demostate_t *s);
-void CL_Effects_RestoreState (const byte **cur);
-void V_SaveState (demostate_t *s);
-void V_RestoreState (const byte **cur);
-#else
 /* Demo rewind: module-private storage, in snapshot order. */
 typedef struct { void *data; size_t size; } demo_region_t;
 #define DEMO_REGION(field) { &(field), sizeof(field) }
-extern const demo_region_t CL_Muzzle_Regions[2], V_Regions[5];
-#endif
+extern const demo_region_t CL_Muzzle_Regions[2];
 void CL_DemoKeyframe (void);
 void CL_DemoKeys_Clear (void);
 qboolean CL_TestFixtureAllowed (void);	/* testparticles, testentity: #340 P3b */

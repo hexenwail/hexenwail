@@ -30,8 +30,8 @@
 # wobble drawn beside the screen warp cannot hide.  06 the graveyard above
 # any water, PP off and r_waterwarp 1 (wakes the chain, warps nothing); 07
 # r_motionblur 1 at rest.  08 the graveyard's cobbles from above with +right
-# held, motion blur off and on: paused, V_RenderView skips V_CalcRefdef
-# (view.c), so the rendered view stays where setpos put it while +right
+# held, motion blur off and on: paused, V_RenderView skips calc_refdef
+# (cl_view.rs), so the rendered view stays where setpos put it while +right
 # keeps turning cl.viewangles, which is what the blur's viewdelta reads --
 # one still view, blurred by a turn per frame that follows the frame rate.
 #
@@ -197,7 +197,7 @@ cmd echo REPORT-ABOVE-END
 sleep 1
 
 # --- turning, paused, looking down at the cobbles: the view stays put
-# (paused, V_RenderView skips V_CalcRefdef) while +right turns
+# (paused, V_RenderView skips calc_refdef) while +right turns
 # cl.viewangles, which the blur reads ---
 cmd setpos -918 -2034 0 80 45 0
 sleep 2

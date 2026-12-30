@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Hexenwail contributors.
+// Projectile lifetimes and retail weapon tips from hexen2/cl_muzzle.c (#567).
+
+use core::ffi::{c_char, CStr};
+
+use crate::server_client_h2::map::MAX_EDICTS;
+
+const RING: usize = 64;
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Sent {
+    seq: i32,
+    time: f64,
+    eye: [f32; 3],
+    angles: [f32; 3],
+}
+
+#[cfg_attr(test, no_mangle)]
+pub static mut mz_hw_ring: [Sent; RING] = [Sent {
+    seq: -1,
+    time: 0.0,
+    eye: [0.0; 3],
+    angles: [0.0; 3],
+}; RING];
+
+#[cfg_attr(test, no_mangle)]
+pub unsafe extern "C" fn MZ_HW_RingClear(ring: *mut Sent) {
+    for i in 0..RING {
+        (*ring.add(i)).seq = -1;
+    }
+}
+
+// A choked tick may be stamped again when the packet actually goes out.
+#[cfg_attr(test, no_mangle)]
+pub unsafe extern "C" fn MZ_HW_Record(
+    ring: *mut Sent,
+    seq: i32,
+    time: f64,
+    eye: *const [f32; 3],
+    angles: *const [f32; 3],
+) {
+    ring.add(seq as usize % RING).write(Sent {
+        seq,
+        time,
+        eye: *eye,
+        angles: *angles,
+    });
+}
+
+#[cfg_attr(test, no_mangle)]
+pub unsafe extern "C" fn MZ_HW_Sent(ring: *const Sent, seq: i32) -> *const Sent {
+    let slot = ring.add(seq as usize % RING);
+    if seq >= 0 && (*slot).seq == seq {
+        slot
+    } else {
+        core::ptr::null()
+    }
+}
+
+// Search newest first: the ordinary exact ack needs just one probe. Never
+// use an unacknowledged camera or one a full ring behind the ack.
+#[cfg_attr(test, no_mangle)]
+pub unsafe extern "C" fn MZ_HW_FiringEye(ring: *const Sent, ack: i32) -> *const Sent {
+    if ack < 0 {
+        return core::ptr::null();
+    }
+    for age in 0..RING as i32 {
+        let slot = MZ_HW_Sent(ring, ack - age);
+        if !slot.is_null() {
+            return slot;
+        }
+    }
+    core::ptr::null()
+}
+
+// Attack is recorded when the command is sent. The HW-only reset invalidates
+// the matching ack and volley clocks without discarding a pending local attack.
+#[no_mangle]
+pub static mut mz_attacktime: f64 = -1.0;
+#[no_mangle]
+pub static mut mz_hw_consumed: f64 = -1.0;
+#[no_mangle]
+pub static mut mz_hw_rtt: f64 = -1.0;
+#[cfg_attr(test, no_mangle)]
+pub static mut mz_hw_lastack: i32 = -1;
+#[no_mangle]
+pub static mut mz_hw_tetype: i32 = -1;
+#[no_mangle]
+pub static mut mz_hw_tetime: f64 = -1.0;
+#[no_mangle]
+pub static mut mz_hw_pmtype: i32 = -1;
+#[no_mangle]
+pub static mut mz_hw_pmtime: f64 = -1.0;
+
+// Prediction drew the firing camera a round trip ago. Leave both current
+// view pointers untouched if no acknowledged camera survives in the ring.
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_FiringEye(eye: *mut *const f32, angles: *mut *const f32) {
+    let sent = MZ_HW_FiringEye((&raw const mz_hw_ring).cast(), mz_hw_lastack);
+    if !sent.is_null() {
+        *eye = (&raw const (*sent).eye).cast();
+        *angles = (&raw const (*sent).angles).cast();
+    }
+}
+
+static mut POOL_OFFSET: f64 = 0.0;
+
+// hwsv answers commands immediately. Use their send times so bunched or
+// delayed replies don't distort velocity. On a missing ack, advance on the
+// local clock with the last measured offset instead of jumping to realtime.
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_PoolClock(now: f64) -> f64 {
+    let sent = MZ_HW_Sent((&raw const mz_hw_ring).cast(), mz_hw_lastack);
+    if !sent.is_null() && (*sent).time >= 0.0 {
+        POOL_OFFSET = now - (*sent).time;
+        (*sent).time
+    } else {
+        now - POOL_OFFSET
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_HWSent(sequence: i32) {
+    extern "C" {
+        static V_ViewOrigin: *mut [f32; 3];
+        static V_ViewAngles: *mut [f32; 3];
+    }
+    if crate::cl_init::cl_muzzle_hw.integer == 0 {
+        return;
+    }
+    MZ_HW_Record(
+        (&raw mut mz_hw_ring).cast(),
+        sequence,
+        crate::host_frame::realtime,
+        V_ViewOrigin,
+        V_ViewAngles,
+    );
+}
+
+// Advance even when the packet predates opt-in or its ring slot was reused.
+// The firing camera falls back to earlier packets; RTT needs an exact match.
+#[cfg(feature = "cl_hw_serverdata")]
+pub(crate) unsafe fn acknowledge(ack: i32, enabled: bool, now: f64) {
+    if !enabled || ack == mz_hw_lastack {
+        return;
+    }
+    mz_hw_lastack = ack;
+    let sent = MZ_HW_Sent((&raw const mz_hw_ring).cast(), ack);
+    if !sent.is_null() {
+        let sample = now - (*sent).time;
+        // A backwards clock step is not a network measurement.
+        if sample < 0.0 {
+            return;
+        }
+        mz_hw_rtt = if mz_hw_rtt < 0.0 {
+            sample
+        } else {
+            mz_hw_rtt + 0.125 * (sample - mz_hw_rtt)
+        };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_Attack() {
+    mz_attacktime = crate::cl_storage::cl.time;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_ResetClocks() {
+    mz_hw_consumed = -1.0;
+    mz_hw_rtt = -1.0;
+    mz_hw_lastack = -1;
+    MZ_HW_RingClear((&raw mut mz_hw_ring).cast());
+    POOL_OFFSET = 0.0;
+    mz_hw_tetype = -1;
+    mz_hw_tetime = -1.0;
+    mz_hw_pmtype = -1;
+    mz_hw_pmtime = -1.0;
+}
+
+// Per-slot history deliberately survives a demo seek. Only the one-shot
+// svc_clear_edicts flags are discarded when restoring a snapshot.
+#[derive(Clone, Copy)]
+struct Life {
+    model: *const u8,
+    time: f64,
+}
+const EMPTY: Life = Life {
+    model: core::ptr::null(),
+    time: 0.0,
+};
+static mut LIFE: [Life; MAX_EDICTS as usize] = [EMPTY; MAX_EDICTS as usize];
+static mut REMOVED: [u32; (MAX_EDICTS as usize).div_ceil(32)] =
+    [0; (MAX_EDICTS as usize).div_ceil(32)];
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_SameLife(num: i32, model: *const u8, now: f64) -> i32 {
+    let Some(last) = (&*(&raw const LIFE)).get(num as usize) else {
+        return 0;
+    };
+    // ED_Alloc normally holds freed slots for half a second. As before, a
+    // same-model reuse during the first two map seconds can look like a resend.
+    (model == last.model && now >= last.time && now - last.time < 0.5) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_Remember(num: i32, model: *const u8, now: f64) {
+    if let Some(last) = (&mut *(&raw mut LIFE)).get_mut(num as usize) {
+        *last = Life { model, time: now };
+    }
+}
+
+unsafe fn removal(num: i32, set: bool) -> i32 {
+    if num <= 0 || num >= MAX_EDICTS {
+        return 0;
+    }
+    let mask = 1u32 << (num & 31);
+    let word = &mut REMOVED[num as usize / 32];
+    let was_set = *word & mask != 0;
+    if set {
+        *word |= mask;
+    } else {
+        *word &= !mask;
+    }
+    was_set as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_Removed(num: i32) {
+    removal(num, true);
+}
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_TakeRemoved(num: i32) -> i32 {
+    removal(num, false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_ResetRemoved() {
+    (*(&raw mut REMOVED)).fill(0);
+}
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_ResetHistory() {
+    (*(&raw mut LIFE)).fill(EMPTY);
+    CL_Muzzle_ResetRemoved();
+    mz_attacktime = -1.0;
+}
+
+// Forward, right, up in the firing frame (+Y in the model is left). The
+// spellbook uses the casting hand, not the book corner (#583). Portals
+// replacements share the same tips. Keep fire-frame comments for muzzle_sheet.py.
+fn tips(model: &[u8]) -> &'static [[f32; 3]] {
+    match model {
+        b"models/v_assgr.mdl" => &[
+            [11.0, 19.0, -3.0], // assgren.hc throw5
+        ],
+        b"models/axe.mdl" => &[
+            [43.0, -4.0, -15.0], // axe.hc 1stAxe15, tomed blade
+        ],
+        b"models/spllbook.mdl" => &[
+            [23.0, 7.0, -4.0],  // magicmis.hc mfire5, casting hand
+            [23.0, 11.0, -4.0], // boner.hc fire3, casting hand
+        ],
+        b"models/crossbow.mdl" => &[
+            [34.0, 0.0, -11.0], // crossbow.hc shoot2..shoot4
+        ],
+        b"models/icestaff.mdl" => &[
+            [27.0, 0.0, -9.0],  // icemace.hc fire1a..fire5a
+            [20.0, 0.0, -10.0], // icemace.hc power1
+        ],
+        b"models/meteor.mdl" => &[
+            [18.0, 0.0, -8.0], // meteor.hc Shoot1
+        ],
+        b"models/purifier.mdl" => &[
+            [27.0, 0.0, -11.0],  // purifier.hc power2
+            [38.0, 8.0, -10.0],  // purifier.hc 1Rshot1
+            [38.0, -8.0, -10.0], // purifier.hc 1Lshot1
+        ],
+        b"models/ravenstf.mdl" => &[
+            [18.0, 0.0, -7.0], // ravenstf.hc fire1, fire3
+        ],
+        b"models/scarabst.mdl" => &[
+            [33.0, 0.0, -12.0], // setstaff.hc scarab2
+            [30.0, 0.0, -12.0], // setstaff.hc build15
+        ],
+        b"models/vorpal.mdl" => &[
+            [14.0, 10.0, -1.0], // vorpal.hc 3rdSwd9
+        ],
+        b"models/warhamer.mdl" => &[
+            [22.0, 2.0, -6.0], // warhamer.hc Throw7
+        ],
+        b"models/sucwp1.mdl" => &[
+            [33.0, -14.0, -15.0], // portals bldrain.hc fire7, left hand
+        ],
+        b"models/sucwp2.mdl" => &[
+            [33.0, -15.0, -15.0], // portals acidorb.hc acidon141, left hand
+        ],
+        b"models/sucwp3.mdl" => &[
+            [33.0, -18.0, -10.0], // portals flameorb.hc fireon52, left hand
+        ],
+        b"models/sucwp4.mdl" => &[
+            [25.0, 0.0, -10.0], // portals lightwp.hc fidle1, between the hands
+        ],
+        _ => &[],
+    }
+}
+
+// Passing no output only asks whether a mod replaced a known weapon.
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_Tips(name: *const c_char, out: *mut *const [f32; 3]) -> i32 {
+    let points = tips(CStr::from_ptr(name).to_bytes());
+    if !out.is_null() {
+        *out = points.as_ptr();
+    }
+    points.len() as i32
+}

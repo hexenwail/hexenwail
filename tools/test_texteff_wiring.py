@@ -68,13 +68,25 @@ def body_of(text, signature):
 
 
 def cvar_decls(text):
-    """C identifier -> (cvar name, default)."""
-    return {m.group(1): (m.group(2), m.group(3)) for m in
-            re.finditer(r'cvar_t\s+(\w+)\s*=\s*\{\s*"([^"]+)"\s*,\s*"([^"]*)"', text)}
+    """C and Rust identifiers -> (cvar name, default)."""
+    return {m.group(1): (m.group(2), m.group(3)) for pattern in (
+        r'cvar_t\s+(\w+)\s*=\s*\{\s*"([^"]+)"\s*,\s*"([^"]*)"',
+        r'static mut (\w+): CvarC\s*=\s*CvarC::new\(\s*c"([^"]+)"\s*,\s*c"([^"]*)"',
+    ) for m in re.finditer(pattern, text)}
+
+
+def registrations(path):
+    # Normalize Rust raw borrows and optional trailing commas for the same
+    # registration order, callback and alias-count checks as C.
+    text = strip(read(path))
+    if path.endswith(".rs"):
+        text = re.sub(r"&raw mut\s+", "&", text)
+        text = re.sub(r",\s*\)", ")", text)
+    return text
 
 
 GL_TEXTEFF = "engine/h2shared/gl_texteff.c"
-VIEW = "engine/hexen2/view.c"
+VIEW = "engine/rust/src/cl_view.rs"
 
 # ---------------------------------------------------------------- cvar names
 EXPECT = {
@@ -111,7 +123,7 @@ for f in (GL_TEXTEFF, VIEW, "engine/hexen2/gl_rmain.c"):
 
 found = {}
 for f in (GL_TEXTEFF, VIEW):
-    s = strip(read(f))
+    s = registrations(f)
     for m in re.finditer(r"Cvar_RegisterAlias\s*\(\s*&(\w+)\s*,\s*&(\w+)\s*\)", s):
         a, t = m.group(1), m.group(2)
         if a not in decls or t not in decls:
@@ -151,7 +163,7 @@ for name, want in DEFAULTS.items():
 # length: the call is one line, the table entries are many)
 total = 0
 for f in ("engine/h2shared/gl_screen.c", "engine/h2shared/gl_vidsdl.c", GL_TEXTEFF, VIEW):
-    t = strip(read(f))
+    t = registrations(f)
     arrays = {m.group(1): len(re.findall(r'\{\s*"', m.group(2))) for m in
               re.finditer(r"cvar_t\s+(\w+)\s*\[[^\]]*\]\s*=\s*\{(.*?)\n\};", t, re.S)}
     for m in re.finditer(r"Cvar_RegisterAlias\s*\(\s*&(\w+)(\s*\[)?", t):
@@ -303,9 +315,9 @@ clp = body_of(gl, r"static\s+float\s+R_TextEff_Clamp\s*\([^)]*\)")
 if clp is None or "!(v == v)" not in clp:
     errors.append("gl_texteff.c: R_TextEff_Clamp must reject NaN")
 # the blood pick must not draw from libc's stream, which gamecode shares
-pd = body_of(strip(read(VIEW)), r"void\s+V_ParseDamage\s*\(\s*void\s*\)")
+pd = body_of(strip(read("engine/rust/src/cl_view.rs")), r"fn\s+V_ParseDamage\s*\(\s*\)")
 if pd is None or re.search(r"\brand\s*\(", pd) or not re.search(r"TextEff_Rand\s*\(", pd):
-    errors.append("view.c: V_ParseDamage must pick the blood image with TextEff_Rand, never rand ()")
+    errors.append("cl_view.rs: V_ParseDamage must pick the blood image with TextEff_Rand, never rand ()")
 if not re.search(r"highp\s+vec4\s+u_ftexeff\s*;\s*/\*\s*144", read("engine/shaders/uniforms.inc")):
     errors.append("uniforms.inc: FragParams must carry u_ftexeff at 144")
 if not re.search(r"float\s+texeff\[4\]\s*;\s*/\*\s*144", read("engine/h2shared/gl_uniforms.h")):

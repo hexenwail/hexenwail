@@ -194,13 +194,13 @@ const Z_MAINZONE: c_int = 1 << 0;
 
 /// cvar.h flag bits.  `CVAR_NONE` is not spelled out because it is 0 and is
 /// never used as an argument here.
-#[cfg(any(feature = "cvar", feature = "engine_storage", feature = "cl_input", all(
+#[cfg(any(feature = "render_frame", feature = "cvar", feature = "engine_storage", feature = "cl_input", all(
     any(feature = "sys_unix", feature = "sys_win"),
     not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target"))
 )))]
 pub(crate) const CVAR_ARCHIVE: c_uint = 1 << 0;
-#[cfg(feature = "cvar")]
-const CVAR_CHANGED: c_uint = 1 << 4;
+#[cfg(any(feature = "cvar", feature = "render_frame", feature = "engine_storage"))]
+pub(crate) const CVAR_CHANGED: c_uint = 1 << 4;
 #[cfg(any(feature = "cvar", feature = "engine_storage"))]
 pub(crate) const CVAR_ROM: c_uint = 1 << 6;
 #[cfg(feature = "cvar")]
