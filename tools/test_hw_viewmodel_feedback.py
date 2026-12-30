@@ -138,11 +138,13 @@ int main(void) {
     assert(cl.viewent.model == NULL);
 
     cl.punchtime = 10;
-    cl.punchangle[PITCH] = -4;
-    V_DecayPunchAngle(); /* zero elapsed time, first sample */
+    cl.punchangle[PITCH] = -5;
+    host_frametime = 0.1;
+    V_DecayPunchAngle();
     assert(cl.punchangle[PITCH] == -4 && v_punchangles[0][PITCH] == -4);
     vec3_t angles = {1,2,3};
     cl.time = 0.05;
+    host_frametime = 0;
     V_DecayPunchAngle();
     V_ApplyPunchAngle(angles, 0);
     assert(angles[0] == 1);
@@ -157,8 +159,8 @@ int main(void) {
     V_DecayPunchAngle();
     assert(cl.punchangle[PITCH] == 0 && v_punchangles[0][PITCH] == 0);
 
-    /* A pitch-only HW kick must also retire the other axes of a previous
-       H2 sample, even when both pitch values are identical. */
+    /* Zero elapsed frame time keeps pitch unchanged. The pitch-only HW
+       sample must still blend out yaw and roll from the H2 sample. */
     cl.time = 2;
     cl.punchangle[PITCH] = -2;
     cl.punchangle[YAW] = 6;

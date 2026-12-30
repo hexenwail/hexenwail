@@ -44,4 +44,5 @@ int HWCL_ReadPacketEntities (hwcl_entity_state_t *entities, const hwcl_entity_st
 /* Only a complete local record returns a prediction sample. */
 const hwcl_entity_state_t *HWCL_ReadPlayer (hwcl_entity_state_t *players,
 		hwcl_entity_state_t *discard, int local, int *dead, int *crouched);
+void HWCL_PublishPlayerView (const hwcl_entity_state_t *players, int view);
 #endif

@@ -61,6 +61,8 @@
 //   * SV_ProtocolName returns a nullable `*const c_char`; a NULL passed
 //     to `%s` prints `(null)` under glibc, exactly as the C's does.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::sv_settings_h2::{coop, deathmatch};
 use crate::server_client_h2::map::{MAX_MODELS, MAX_SOUNDS, SIGNON_BUFFERS, SIGNON_SIZE};
 use crate::server_client_h2::{
@@ -85,37 +87,62 @@ mod model_index;
 #[path = "sv_baseline.rs"]
 mod baseline;
 
+/// # Safety
+/// `client` must have a live writable reliable buffer; `text` must be a
+/// terminated string outside that buffer and survive both writes.
 #[cfg(feature = "engine_storage")]
 unsafe fn send_text(client: *mut ServerClient, opcode: c_int, text: *const c_char) {
-    let message = &raw mut (*client).message;
-    MSG_WriteByte(message, opcode);
-    MSG_WriteString(message, text);
+    // SAFETY: Project only the live message; keep no borrow across writes.
+    let message = unsafe { &raw mut (*client).message };
+    // SAFETY: The caller supplies the buffer and disjoint C string.
+    unsafe {
+        MSG_WriteByte(message, opcode);
+        MSG_WriteString(message, text);
+    }
 }
 
+/// # Safety
+/// The client and print string must meet `send_text`'s contract.
 #[cfg(feature = "engine_storage")]
 pub(crate) unsafe fn print_client(client: *mut ServerClient, text: *const c_char) {
-    send_text(client, SVC_PRINT, text);
+    // SAFETY: Forward the live client and text unchanged.
+    unsafe { send_text(client, SVC_PRINT, text) };
 }
 
+/// # Safety
+/// Dispatch on the host thread with a current client and a terminated
+/// string that remains readable outside the client's reliable buffer.
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_PrintClient(text: *const c_char) {
-    print_client(crate::server_client_h2::host_client, text);
+    // SAFETY: The command owns the current client for this dispatch.
+    unsafe { print_client(crate::server_client_h2::host_client, text) };
 }
 
+/// # Safety
+/// As for `Host_PrintClient`, the host must retain the current client
+/// and the disjoint command string through both message writes.
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_StuffClient(text: *const c_char) {
-    send_text(crate::server_client_h2::host_client, SVC_STUFFTEXT, text);
+    // SAFETY: The dispatch contract supplies the live client and command.
+    unsafe { send_text(crate::server_client_h2::host_client, SVC_STUFFTEXT, text) };
 }
 
+/// # Safety
+/// The host must retain the client list and each spawned client's message
+/// buffer. `text` must stay NUL-terminated and disjoint from all of them.
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_PrintAll(text: *const c_char) {
-    for i in 0..svs.maxclients {
-        let client = svs.clients.add(i as usize);
-        if (*client).active != 0 && (*client).spawned != 0 {
-            print_client(client, text);
+    // SAFETY: The server thread owns this many client slots.
+    let count = unsafe { svs.maxclients };
+    for i in 0..count {
+        // SAFETY: The bounded slot remains live while its flags are read.
+        let client = unsafe { svs.clients.add(i as usize) };
+        if unsafe { (*client).active != 0 && (*client).spawned != 0 } {
+            // SAFETY: A spawned client has its own initialized buffer.
+            unsafe { print_client(client, text) };
         }
     }
 }
@@ -186,6 +213,7 @@ extern "C" {
 }
 
 /// Copy a byte string into `buf`; returns bytes written.
+#[forbid(unsafe_code)]
 fn write_str(buf: &mut [u8], s: &[u8]) -> usize {
     buf[..s.len()].copy_from_slice(s);
     s.len()
@@ -198,6 +226,7 @@ fn write_str(buf: &mut [u8], s: &[u8]) -> usize {
 /// round-half-to-even needs the true halfway cases).  `buf` must hold at
 /// least 32 bytes.  Returns bytes written.  Values whose integer part
 /// exceeds u64::MAX saturate; production input is ENGINE_VERSION (1.29).
+#[forbid(unsafe_code)]
 fn fmt_4_2f(buf: &mut [u8], v: f64) -> usize {
     // glibc's shapes for the non-finite values, width-padded like the rest.
     if v.is_nan() {
@@ -289,6 +318,7 @@ fn fmt_4_2f(buf: &mut [u8], v: f64) -> usize {
 }
 
 /// Left-pad `s` with spaces to `width`; returns bytes written.
+#[forbid(unsafe_code)]
 fn write_padded(buf: &mut [u8], s: &[u8], width: usize) -> usize {
     let mut out = 0;
     for _ in s.len()..width {
@@ -301,6 +331,7 @@ fn write_padded(buf: &mut [u8], s: &[u8], width: usize) -> usize {
 
 /// `%i` / `%d`: decimal int, no padding.  `buf` must hold at least 12
 /// bytes.  Returns bytes written.
+#[forbid(unsafe_code)]
 fn fmt_int(buf: &mut [u8], v: c_int) -> usize {
     let neg = v < 0;
     // i64 so abs(INT_MIN) does not overflow.
@@ -332,6 +363,7 @@ fn fmt_int(buf: &mut [u8], v: c_int) -> usize {
 /// `%02d`: decimal int, minimum width 2, zero-padded; the sign counts
 /// toward the width (`5` -> `"05"`, `-5` -> `"-5"`, `123` -> `"123"`).
 /// `buf` must hold at least 12 bytes.  Returns bytes written.
+#[forbid(unsafe_code)]
 fn fmt_02d(buf: &mut [u8], v: c_int) -> usize {
     let neg = v < 0;
     let mut x = if neg { -(v as i64) } else { v as i64 } as u64;
@@ -367,31 +399,54 @@ fn fmt_02d(buf: &mut [u8], v: c_int) -> usize {
 // Test hooks for the differential harness: the formatters above, callable
 // from C.  Each writes into the caller's buffer (32 bytes for %4.2f, 12
 // for the ints) and returns the bytes written, NUL-terminated.
+/// # Safety
+/// `buf` must be writable for 32 bytes, including the terminator.
 #[no_mangle]
 pub unsafe extern "C" fn SvMainConnect_TestFmt42(buf: *mut u8, v: c_double) -> usize {
-    let n = fmt_4_2f(core::slice::from_raw_parts_mut(buf, 32), v);
-    *buf.add(n) = 0;
+    let mut out = [0u8; 32];
+    let n = fmt_4_2f(&mut out, v);
+    // SAFETY: The caller's output may be uninitialized. Copy exactly the
+    // formatted prefix plus its NUL from the disjoint local buffer.
+    unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), buf, n + 1) };
     n
 }
+/// # Safety
+/// `buf` must be writable for 12 bytes, including the terminator.
 #[no_mangle]
 pub unsafe extern "C" fn SvMainConnect_TestFmtInt(buf: *mut u8, v: c_int) -> usize {
-    let n = fmt_int(core::slice::from_raw_parts_mut(buf, 12), v);
-    *buf.add(n) = 0;
+    let mut out = [0u8; 12];
+    let n = fmt_int(&mut out, v);
+    // SAFETY: At most eleven characters and a NUL fit in either buffer.
+    unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), buf, n + 1) };
     n
 }
+/// # Safety
+/// `buf` must be writable for 12 bytes, including the terminator.
 #[no_mangle]
 pub unsafe extern "C" fn SvMainConnect_TestFmt02d(buf: *mut u8, v: c_int) -> usize {
-    let n = fmt_02d(core::slice::from_raw_parts_mut(buf, 12), v);
-    *buf.add(n) = 0;
+    let mut out = [0u8; 12];
+    let n = fmt_02d(&mut out, v);
+    // SAFETY: Zero padding to width two cannot exceed the eleven-digit bound.
+    unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), buf, n + 1) };
     n
 }
 
 /// The name for the selected server wire format, or NULL for an unknown number.
+///
+/// # Safety
+/// The host thread must own the server's protocol settings.
 #[no_mangle]
 pub unsafe extern "C" fn SV_ProtocolName(protocol: c_int) -> *const c_char {
+    // SAFETY: The host serializes the dialect flag with protocol selection.
+    let js = unsafe { is_js19(protocol) };
+    protocol_name(protocol, js)
+}
+
+#[forbid(unsafe_code)]
+fn protocol_name(protocol: c_int, js: bool) -> *const c_char {
     if protocol == PROTOCOL_RAVEN_111 {
         c"Raven/H2/1.11".as_ptr()
-    } else if is_js19(protocol) {
+    } else if js {
         c"jsHexen2/1.21".as_ptr()
     } else if protocol == PROTOCOL_RAVEN_112 {
         c"Raven/MP/1.12".as_ptr()
@@ -406,291 +461,347 @@ pub unsafe extern "C" fn SV_ProtocolName(protocol: c_int) -> *const c_char {
     }
 }
 
-/// SV_SignonBufferCount: the sealed buffers plus the one being filled.
-#[inline(always)]
-unsafe fn signon_buffer_count() -> c_int {
-    sv.map.num_signon_buffers + 1
-}
-
-/// SV_SignonBufferSize: sealed buffers read sv.signon_size[i]; the filling
-/// buffer's length is sv.signon.cursize.
-#[inline(always)]
-unsafe fn signon_buffer_size(i: c_int) -> c_int {
-    if i < sv.map.num_signon_buffers {
-        sv.map.signon_size[i as usize]
-    } else {
-        sv.map.signon.cursize
-    }
-}
-
-/// SV_SendServerinfo: the first reliable message to a connected client.
-#[no_mangle]
-pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
-    let msg = &raw mut (*client).message;
-
-    MSG_WriteByte(msg, SVC_PRINT);
-    // sprintf(message, "%c\nVERSION %4.2f SERVER (%i CRC)", 2,
-    //         ENGINE_VERSION, pr_crc)
-    let mut message = [0u8; 2048];
+#[forbid(unsafe_code)]
+fn banner(message: &mut [u8; 2048], crc: c_ushort) {
     let mut n = 0;
     message[n] = 2;
     n += 1;
     n += write_str(&mut message[n..], b"\nVERSION ");
     n += fmt_4_2f(&mut message[n..], ENGINE_VERSION);
     n += write_str(&mut message[n..], b" SERVER (");
-    n += fmt_int(&mut message[n..], pr_crc as c_int);
+    n += fmt_int(&mut message[n..], crc as c_int);
     n += write_str(&mut message[n..], b" CRC)");
     message[n] = 0;
-    MSG_WriteString(msg, message.as_ptr().cast::<c_char>());
+}
 
-    // Con_DPrintf ("%s: %s, protocol %i (%s), datagram %i, reliable %i\n", ...)
-    // The C evaluates NET_IsLocalConnection three times; the harness's
-    // call log records every stub call, so this does too.
-    let netconnection = (*client).netconnection.cast();
-    let proto = sv_protocol;
-    CON_Printf(
-        PRINT_DEVEL,
-        c"%s: %s, protocol %i (%s), datagram %i, reliable %i\n".as_ptr(),
-        c"SV_SendServerinfo".as_ptr(),
-        if NET_IsLocalConnection(netconnection) != 0 {
-            c"local".as_ptr()
-        } else {
-            c"remote".as_ptr()
-        },
-        proto,
-        SV_ProtocolName(proto),
-        if NET_IsLocalConnection(netconnection) != 0 {
-            NET_MaxUnreliableMessage(netconnection)
-        } else {
-            SV_MaxDatagram()
-        },
-        if NET_IsLocalConnection(netconnection) != 0 {
-            crate::net_loop_h2::NET_MAXMESSAGE as c_int
-        } else {
-            SV_MaxReliableMessage()
-        },
-    );
+#[forbid(unsafe_code)]
+fn default_icon(tmp: &mut [u8; 64], id: c_int) {
+    let mut n = write_str(tmp, b"gfx/arti");
+    n += fmt_02d(&mut tmp[n..], id);
+    n += write_str(&mut tmp[n..], b".lmp");
+    tmp[n] = 0;
+}
 
-    MSG_WriteByte(msg, SVC_SERVERINFO);
-    MSG_WriteLong(msg, proto);
-    MSG_WriteByte(msg, svs.maxclients);
-
-    if coop.integer == 0 && deathmatch.integer != 0 {
-        MSG_WriteByte(msg, GAME_DEATHMATCH);
-        if proto > PROTOCOL_RAVEN_111 {
-            MSG_WriteShort(msg, crate::sv_settings_h2::sv_kingofhill);
-        }
-    } else {
-        MSG_WriteByte(msg, GAME_COOP);
-    }
-
-    // send full levelname
-    MSG_WriteString(msg, SV_GetLevelname());
-
-    // The precache walks rely on the NULL terminator; a completely full
-    // array stops at MAX_MODELS/MAX_SOUNDS, as the C's `i <` guard does.
-    let model_precache = (&raw const sv.map.model_precache).cast::<*const c_char>();
-    let mut i = 1;
-    while i < MAX_MODELS as c_int {
-        let s = *model_precache.add(i as usize);
-        if s.is_null() {
+/// # Safety
+/// `list` must have `limit` readable slots up to the first null, with
+/// terminated names retained by the map. `msg` must be writable and disjoint.
+unsafe fn send_precache(msg: *mut SizeBufC, list: *const *const c_char, limit: usize) {
+    for i in 1..limit {
+        // SAFETY: Both the array bound and the previous entries permit this slot.
+        let name = unsafe { *list.add(i) };
+        if name.is_null() {
             break;
         }
-        MSG_WriteString(msg, s);
-        i += 1;
+        // SAFETY: Only the copied name pointer spans the message write.
+        unsafe { MSG_WriteString(msg, name) };
     }
-    MSG_WriteByte(msg, 0);
+    // SAFETY: End the list in the same initialized reliable message.
+    unsafe { MSG_WriteByte(msg, 0) };
+}
 
-    let sound_precache = (&raw const sv.map.sound_precache).cast::<*const c_char>();
-    i = 1;
-    while i < MAX_SOUNDS as c_int {
-        let s = *sound_precache.add(i as usize);
-        if s.is_null() {
+/// # Safety
+/// The host must retain the current map's precaches, target-specific models
+/// and inventory icons, and a writable client message disjoint from them.
+unsafe fn send_extensions(msg: *mut SizeBufC) {
+    for i in 1..MAX_MODELS {
+        // SAFETY: The map owns both fixed-size arrays. Only the GL layout
+        // has the effect fields, and the first null ends the name list.
+        let name = unsafe { sv.map.model_precache[i] };
+        if name.is_null() {
             break;
         }
-        MSG_WriteString(msg, s);
-        i += 1;
-    }
-    MSG_WriteByte(msg, 0);
-
-    if proto >= PROTOCOL_UH2_114 {
-        // Only GL builds send model effects.
-        let models = (&raw mut sv.map.models).cast::<*mut u8>();
-        i = 1;
-        while i < MAX_MODELS as c_int {
-            let s = *model_precache.add(i as usize);
-            if s.is_null() {
-                break;
+        // SAFETY: The target selector matches the live model prefix.
+        let model = unsafe {
+            if !matches!(MODEL_KIND, Kind::Gl) {
+                continue;
             }
-            if matches!(MODEL_KIND, Kind::Gl) {
-                let model = (*models.add(i as usize)).cast::<GlModel>();
-                if !model.is_null() && GlModel::flags(model) != 0 {
-                    MSG_WriteString(msg, s);
-                    MSG_WriteShort(msg, GlModel::flags(model));
-                    let glow = (&raw const (*model).glow).cast::<f32>();
-                    MSG_WriteFloat(msg, *glow.add(0));
-                    MSG_WriteFloat(msg, *glow.add(1));
-                    MSG_WriteFloat(msg, *glow.add(2));
-                    MSG_WriteFloat(msg, *glow.add(3));
+            sv.map.models[i].cast::<GlModel>()
+        };
+        // SAFETY: Non-null GL models expose the flags and glow array.
+        if !model.is_null() && unsafe { GlModel::flags(model) } != 0 {
+            // SAFETY: Emit the retained name, flags and first four floats
+            // without borrowing the model across message callbacks.
+            unsafe {
+                MSG_WriteString(msg, name);
+                MSG_WriteShort(msg, GlModel::flags(model));
+                for j in 0..4 {
+                    MSG_WriteFloat(msg, (*model).glow[j]);
                 }
             }
-            i += 1;
         }
+    }
+    // SAFETY: End the model list, then read the map's live item array.
+    let (count, items) = unsafe {
         MSG_WriteByte(msg, 0);
-
-        // send inventory extension info: only new/changed artifacts
-        let num_ex_items = sv.map.num_ex_items;
-        let ex_items = sv.map.ex_items;
-        let mut tmp = [0u8; 64];
-        i = 0;
-        while i < num_ex_items {
-            let item = ex_items.add(i as usize);
-            let id = (*item).id;
-            let icon = (&raw const (*item).icon).cast::<c_char>();
-            // va("gfx/arti%02d.lmp", id)
-            let mut n = write_str(&mut tmp, b"gfx/arti");
-            n += fmt_02d(&mut tmp[n..], id);
-            n += write_str(&mut tmp[n..], b".lmp");
-            tmp[n] = 0;
-            if strcmp(tmp.as_ptr().cast::<c_char>(), icon) == 0 || id > 15 {
+        (sv.map.num_ex_items, sv.map.ex_items)
+    };
+    let mut tmp = [0u8; 64];
+    for i in 0..count {
+        // SAFETY: i is below the allocated item count; the icon stays in the map.
+        let (id, icon) = unsafe {
+            let item = items.add(i as usize);
+            ((*item).id, (&raw const (*item).icon).cast::<c_char>())
+        };
+        default_icon(&mut tmp, id);
+        // SAFETY: Both paths are NUL-terminated and live for the comparison.
+        if unsafe { strcmp(tmp.as_ptr().cast(), icon) } == 0 || id > 15 {
+            // SAFETY: The retained icon is disjoint from the reliable buffer.
+            unsafe {
                 MSG_WriteByte(msg, id);
                 MSG_WriteString(msg, icon);
             }
-            i += 1;
         }
-        MSG_WriteByte(msg, 0);
+    }
+    // SAFETY: Terminate the item list on the same message.
+    unsafe { MSG_WriteByte(msg, 0) };
+}
+
+/// SV_SendServerinfo: the first reliable message to a connected client.
+///
+/// # Safety
+/// Run on the host thread. The connected client's socket, message and edict
+/// must remain live through all writes. The loaded map must retain its VM,
+/// strings, precaches and model data with the selected target's layout.
+#[no_mangle]
+pub unsafe extern "C" fn SV_SendServerinfo(client: *mut ServerClient) {
+    // SAFETY: The connected client has an initialized reliable message.
+    let msg = unsafe { &raw mut (*client).message };
+    // SAFETY: Write the opcode before reading the live progs checksum.
+    let crc = unsafe {
+        MSG_WriteByte(msg, SVC_PRINT);
+        pr_crc
+    };
+    let mut message = [0u8; 2048];
+    banner(&mut message, crc);
+    // SAFETY: The banner is a local terminated string; read the socket
+    // and protocol only after it has been copied into the client message.
+    let (netconnection, proto) = unsafe {
+        MSG_WriteString(msg, message.as_ptr().cast::<c_char>());
+        ((*client).netconnection.cast(), sv_protocol)
+    };
+
+    // SAFETY: The socket stays connected through all three queries. Preserve
+    // the C call order, including the protocol lookup between the first two.
+    let (kind, name, datagram, reliable) = unsafe {
+        let kind = if NET_IsLocalConnection(netconnection) != 0 { c"local" } else { c"remote" };
+        let name = SV_ProtocolName(proto);
+        let datagram = if NET_IsLocalConnection(netconnection) != 0 {
+            NET_MaxUnreliableMessage(netconnection)
+        } else {
+            SV_MaxDatagram()
+        };
+        let reliable = if NET_IsLocalConnection(netconnection) != 0 {
+            crate::net_loop_h2::NET_MAXMESSAGE as c_int
+        } else {
+            SV_MaxReliableMessage()
+        };
+        (kind, name, datagram, reliable)
+    };
+    // SAFETY: The server uses a validated protocol. Names have static storage
+    // and the remaining format arguments are C ints.
+    unsafe {
+        CON_Printf(
+            PRINT_DEVEL,
+            c"%s: %s, protocol %i (%s), datagram %i, reliable %i\n".as_ptr(),
+            c"SV_SendServerinfo".as_ptr(), kind.as_ptr(), proto, name, datagram, reliable,
+        );
     }
 
-    // send music
-    MSG_WriteByte(msg, SVC_CDTRACK);
-    MSG_WriteByte(msg, sv.map.cd_track as c_int);
-    MSG_WriteByte(msg, sv.map.cd_track as c_int);
-
-    MSG_WriteByte(msg, SVC_MIDI_NAME);
-    MSG_WriteString(msg, (&raw const sv.map.midi_name).cast());
-
-    if proto >= PROTOCOL_UQE_113 {
-        MSG_WriteByte(msg, SVC_MOD_NAME);
-        MSG_WriteString(msg, (&raw const sv.map.mod_name).cast());
-        MSG_WriteByte(msg, SVC_SKYBOX);
-        MSG_WriteString(msg, (&raw const sv.map.skybox).cast());
+    // SAFETY: Only raw pointers cross the writes. Read the cvars afterwards
+    // since a callback can change them.
+    let competitive = unsafe {
+        MSG_WriteByte(msg, SVC_SERVERINFO);
+        MSG_WriteLong(msg, proto);
+        MSG_WriteByte(msg, svs.maxclients);
+        coop.integer == 0 && deathmatch.integer != 0
+    };
+    if competitive {
+        // SAFETY: The host supplies the live king-of-hill slot on newer protocols.
+        unsafe {
+            MSG_WriteByte(msg, GAME_DEATHMATCH);
+            if proto > PROTOCOL_RAVEN_111 {
+                MSG_WriteShort(msg, crate::sv_settings_h2::sv_kingofhill);
+            }
+        }
+    } else {
+        // SAFETY: The client message remains writable.
+        unsafe { MSG_WriteByte(msg, GAME_COOP) };
     }
 
-    // set view
-    MSG_WriteByte(msg, SVC_SETVIEW);
-    let edict = (*client).edict.cast::<u8>();
-    let edicts = sv.map.edicts.cast::<u8>();
-    let edict_size = crate::server_client_h2::pr_edict_size as usize;
-    MSG_WriteShort(msg, ((edict as usize - edicts as usize) / edict_size) as c_int);
+    // SAFETY: The title and each name belong to the loaded map. Both
+    // precache bounds are the corresponding fixed array lengths.
+    unsafe {
+        MSG_WriteString(msg, SV_GetLevelname());
+        send_precache(msg, (&raw const sv.map.model_precache).cast(), MAX_MODELS);
+        send_precache(msg, (&raw const sv.map.sound_precache).cast(), MAX_SOUNDS);
+    }
+    if proto >= PROTOCOL_UH2_114 {
+        // SAFETY: The target's model layout and the item array are live.
+        unsafe { send_extensions(msg) };
+    }
 
-    MSG_WriteByte(msg, SVC_SIGNONNUM);
-    MSG_WriteByte(msg, 1);
+    // SAFETY: Music names and the skybox are terminated map fields, disjoint
+    // from the message. Read the track twice as the original writer does.
+    unsafe {
+        MSG_WriteByte(msg, SVC_CDTRACK);
+        MSG_WriteByte(msg, sv.map.cd_track as c_int);
+        MSG_WriteByte(msg, sv.map.cd_track as c_int);
+        MSG_WriteByte(msg, SVC_MIDI_NAME);
+        MSG_WriteString(msg, (&raw const sv.map.midi_name).cast());
+        if proto >= PROTOCOL_UQE_113 {
+            MSG_WriteByte(msg, SVC_MOD_NAME);
+            MSG_WriteString(msg, (&raw const sv.map.mod_name).cast());
+            MSG_WriteByte(msg, SVC_SKYBOX);
+            MSG_WriteString(msg, (&raw const sv.map.skybox).cast());
+        }
+    }
 
-    (*client).sendsignon = 1;
-    (*client).spawned = 0;
-    // Void anything the previous map's signon list still owed this client
-    // (uhexen2-z5wt): prespawn restarts the list from 0.
-    (*client).signon_buffer = -1;
+    // SAFETY: The client's edict is in the VM arena, with a positive stride.
+    let (edict, edicts, stride) = unsafe {
+        MSG_WriteByte(msg, SVC_SETVIEW);
+        ((*client).edict, sv.map.edicts, crate::server_client_h2::pr_edict_size as usize)
+    };
+    let view = ((edict as usize - edicts as usize) / stride) as c_int;
+    // SAFETY: Complete the message before publishing the new signon state.
+    // Prespawn restarts from zero; discard any previous map's pending list.
+    unsafe {
+        MSG_WriteShort(msg, view);
+        MSG_WriteByte(msg, SVC_SIGNONNUM);
+        MSG_WriteByte(msg, 1);
+        (*client).sendsignon = 1;
+        (*client).spawned = 0;
+        (*client).signon_buffer = -1;
+    }
 }
 
 /// SV_ConnectClient: initialize a client_t for a new net connection.
 /// Private: only SV_CheckForNewClients calls it.
+///
+/// # Safety
+/// `clientnum` must be a free slot with a new socket, corresponding VM
+/// edict and frame state. The server must be ready to send map information.
 unsafe fn sv_connect_client(clientnum: c_int) {
-    let clients = svs.clients;
-    let client = clients.add(clientnum as usize);
-
-    CON_Printf(
-        PRINT_DEVEL,
-        c"Client %s connected\n".as_ptr(),
-        NET_QSocketGetAddressString((*client).netconnection.cast()),
-    );
+    // SAFETY: The reserved client slot contains the accepted socket.
+    let client = unsafe { svs.clients.add(clientnum as usize) };
+    // SAFETY: The socket retains its terminated address during the print.
+    unsafe {
+        CON_Printf(
+            PRINT_DEVEL,
+            c"Client %s connected\n".as_ptr(),
+            NET_QSocketGetAddressString((*client).netconnection.cast()),
+        );
+    }
 
     let edictnum = clientnum + 1;
-    let ent = sv.map.edicts.cast::<u8>().add(edictnum as usize * crate::server_client_h2::pr_edict_size as usize);
-
-    // set up the client_t: netconnection always survives the memset,
-    // spawn_parms only when loading a game.
-    let netconnection = (*client).netconnection;
-    let saved = (sv.loadgame != 0).then(|| (*client).spawn_parms);
-    core::ptr::write_bytes(client, 0, 1);
-    (*client).send_all_v = 1;
-    (*client).netconnection = netconnection;
-
-    // strcpy (client->name, "unconnected")
+    // SAFETY: Slots 1..=maxclients follow the world at the VM's byte stride.
+    let ent = unsafe {
+        sv.map.edicts.byte_add(edictnum as usize * crate::server_client_h2::pr_edict_size as usize)
+    };
     let name = c"unconnected".to_bytes_with_nul();
-    core::ptr::copy_nonoverlapping(name.as_ptr(), (&raw mut (*client).name).cast(), name.len());
-    (*client).active = 1;
-    (*client).spawned = 0;
-    (*client).signon_buffer = -1;
-    (*client).edict = ent.cast();
+    // SAFETY: This slot is exclusively reserved. Its scalar and raw pointer
+    // fields accept zero. Preserve the socket and only saved-game parms;
+    // the literal with its terminator fits the 32-byte name.
+    let saved = unsafe {
+        let netconnection = (*client).netconnection;
+        let saved = (sv.loadgame != 0).then(|| (*client).spawn_parms);
+        core::ptr::write_bytes(client, 0, 1);
+        (*client).send_all_v = 1;
+        (*client).netconnection = netconnection;
+        core::ptr::copy_nonoverlapping(name.as_ptr(), (&raw mut (*client).name).cast(), name.len());
+        (*client).active = 1;
+        (*client).spawned = 0;
+        (*client).signon_buffer = -1;
+        (*client).edict = ent;
+        saved
+    };
 
-    (*client).ex_inventory = SV_ClientInventoryPage(clientnum);
+    // SAFETY: The map owns the page pool; both client buffers have exactly
+    // NET_MAXMESSAGE bytes and remain at these addresses across map changes.
+    unsafe {
+        (*client).ex_inventory = SV_ClientInventoryPage(clientnum);
+        let msg = &raw mut (*client).message;
+        SZ_Init(msg, (&raw mut (*client).msgbuf).cast(), crate::net_loop_h2::NET_MAXMESSAGE as c_int);
+        (*msg).allowoverflow = 1;
+        SZ_Init(
+            &raw mut (*client).datagram,
+            (&raw mut (*client).datagram_buf).cast(),
+            crate::net_loop_h2::NET_MAXMESSAGE as c_int,
+        );
+    }
 
-    let msg = &raw mut (*client).message;
-    SZ_Init(
-        msg,
-        (&raw mut (*client).msgbuf).cast(),
-        crate::net_loop_h2::NET_MAXMESSAGE as c_int,
-    );
-    (*msg).allowoverflow = 1; // we can catch it
-    SZ_Init(
-        &raw mut (*client).datagram,
-        (&raw mut (*client).datagram_buf).cast(),
-        crate::net_loop_h2::NET_MAXMESSAGE as c_int,
-    );
-
-    core::ptr::write_bytes(sv.map.states.add(clientnum as usize), 0, 1);
+    // SAFETY: The map allocates one numeric frame history per client.
+    unsafe { core::ptr::write_bytes(sv.map.states.add(clientnum as usize), 0, 1) };
 
     if let Some(parms) = saved {
-        (*client).spawn_parms = parms;
+        // SAFETY: Restore the private slot after clearing its frame history.
+        unsafe { (*client).spawn_parms = parms };
     }
-    SV_SendServerinfo(client);
+    // SAFETY: Socket, edict, buffers, and inventory are now installed.
+    unsafe { SV_SendServerinfo(client) };
 }
 
 /// SV_CheckForNewClients: accept pending sockets into free client slots.
 /// #[no_mangle]: called from host.c and HexenWorld's host.c.
+///
+/// # Safety
+/// Run on the host thread with network dispatch active, a stable client
+/// array and a loaded map with edict and frame storage for every slot.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CheckForNewClients() {
-    let clients = svs.clients;
-    let maxclients = svs.maxclients;
+    // SAFETY: The host retains these slots throughout the accept loop.
+    let (clients, maxclients) = unsafe { (svs.clients, svs.maxclients) };
     loop {
-        let ret = NET_CheckNewConnections();
+        // SAFETY: Poll the initialized host network drivers synchronously.
+        let ret = unsafe { NET_CheckNewConnections() };
         if ret.is_null() {
             break;
         }
         let mut i = 0;
         while i < maxclients {
-            if (*clients.add(i as usize)).active == 0 {
+            // SAFETY: i is below the live client count.
+            if unsafe { (*clients.add(i as usize)).active } == 0 {
                 break;
             }
             i += 1;
         }
         if i == maxclients {
-            Sys_Error(
-                c"%s: no free clients".as_ptr(),
-                c"SV_CheckForNewClients".as_ptr(),
-            );
+            // SAFETY: The format consumes one static function name.
+            unsafe { Sys_Error(c"%s: no free clients".as_ptr(), c"SV_CheckForNewClients".as_ptr()) };
         }
-        let client = clients.add(i as usize);
-        (*client).netconnection = ret.cast();
-        sv_connect_client(i);
-        net_activeconnections += 1;
+        // SAFETY: The search found a free slot. Install the new socket
+        // before initializing it and count it only once initialization returns.
+        unsafe {
+            (*clients.add(i as usize)).netconnection = ret.cast();
+            sv_connect_client(i);
+            net_activeconnections += 1;
+        }
     }
 }
 
 /// SV_ModelIndex: the precache index of a model name, 0 for NULL, empty,
 /// or not precached (with a console line naming the miss).
+///
+/// # Safety
+/// `name` is null or a terminated string readable through any diagnostic.
+/// The host must retain the map's model precache and its terminated names.
 #[no_mangle]
 pub unsafe extern "C" fn SV_ModelIndex(name: *const c_char) -> c_int {
-    if let Some(i) = model_index::lookup(name, (&raw const sv.map.model_precache).cast::<*const c_char>(), MAX_MODELS as c_int) {
+    // SAFETY: The map supplies MAX_MODELS slots and lookup stops at null.
+    let index = unsafe {
+        model_index::lookup(name, (&raw const sv.map.model_precache).cast(), MAX_MODELS as c_int)
+    };
+    if let Some(i) = index {
         i
     } else {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: model %s not precached\n".as_ptr(),
-            c"SV_ModelIndex".as_ptr(),
-            name,
-        );
+        // SAFETY: A miss is necessarily a nonempty live string.
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"%s: model %s not precached\n".as_ptr(),
+                c"SV_ModelIndex".as_ptr(),
+                name,
+            );
+        }
         0
     }
 }
@@ -704,84 +815,135 @@ pub enum ReserveResult {
     Full,
 }
 
+/// # Safety
+/// Run on the host thread with a live signon cursor and protocol settings.
 #[cfg_attr(not(feature = "engine_storage"), export_name = "SvMain_TryReserveSignonSpace")]
 unsafe extern "C" fn try_reserve(length: c_int) -> ReserveResult {
-    let js = js_protocol19();
+    // SAFETY: The active protocol and dialect belong to this host.
+    let js = unsafe { js_protocol19() };
     if length > SIGNON_SIZE as c_int - signon_trailer(js) {
         return ReserveResult::TooLarge;
     }
-    if reserve_signon_space(length, js) {
+    // SAFETY: The record fits a fresh buffer, including its protocol trailer.
+    if unsafe { reserve_signon_space(length, js) } {
         ReserveResult::Ok
     } else {
         ReserveResult::Full
     }
 }
 
+/// # Safety
+/// Use the host thread's va ring; consume the result before it wraps.
 unsafe fn signon_full() -> *const c_char {
-    va(
-        c"Too much signon data for this map: %d buffers of %d bytes are full.  Raise MAX_SIGNON_BUFFERS (server.h) or cut static entities / ambient sounds.".as_ptr(),
-        SIGNON_BUFFERS as c_int,
-        SIGNON_SIZE as c_int,
-    )
+    // SAFETY: Both limits are promoted C ints matching the two %d fields.
+    unsafe {
+        va(
+            c"Too much signon data for this map: %d buffers of %d bytes are full.  Raise MAX_SIGNON_BUFFERS (server.h) or cut static entities / ambient sounds.".as_ptr(),
+            SIGNON_BUFFERS as c_int,
+            SIGNON_SIZE as c_int,
+        )
+    }
 }
 
 crate::vm_export!(SV_ReserveSignonSpace, SV_TryReserveSignonSpace, reserve_record(length: c_int));
+/// # Safety
+/// The VM host must own the map's signon state and its error boundary.
 unsafe fn reserve_record(length: c_int) -> crate::vm_callback::VmResult<()> {
-    match try_reserve(length) {
+    // SAFETY: The VM requests space on the live signon cursor.
+    match unsafe { try_reserve(length) } {
         ReserveResult::Ok => Ok(()),
-        ReserveResult::TooLarge => Sys_Error(
-            c"SV_ReserveSignonSpace: %d byte record does not fit a %d byte signon buffer".as_ptr(),
-            length,
-            SIGNON_SIZE as c_int,
-        ),
-        ReserveResult::Full => crate::vm_callback::host_error(signon_full()),
+        // SAFETY: Two C ints match the fatal diagnostic.
+        ReserveResult::TooLarge => unsafe {
+            Sys_Error(
+                c"SV_ReserveSignonSpace: %d byte record does not fit a %d byte signon buffer".as_ptr(),
+                length,
+                SIGNON_SIZE as c_int,
+            )
+        },
+        // SAFETY: Consume the va diagnostic immediately at the VM boundary.
+        ReserveResult::Full => unsafe { crate::vm_callback::host_error(signon_full()) },
     }
 }
 
 // The final reliable packet also has to fit svc_signonnum and its byte.
+#[forbid(unsafe_code)]
 fn signon_trailer(js: bool) -> c_int {
     if js { 2 } else { 0 }
 }
 
+#[forbid(unsafe_code)]
+fn signon_slot(used: c_int, capacity: c_int, sealed: c_int, length: c_int, js: bool) -> Option<c_int> {
+    if used + length <= capacity - signon_trailer(js) {
+        Some(sealed)
+    } else if sealed + 1 < SIGNON_BUFFERS as c_int {
+        Some(sealed + 1)
+    } else {
+        None
+    }
+}
+
 /// Reserve one record known to fit an empty buffer. On exhaustion do not
 /// seal the current buffer or advance the cursor.
+///
+/// # Safety
+/// The map's filling buffer must be initialized at a valid signon index.
+/// The host must own the cursor and the record must fit an empty buffer.
 unsafe fn reserve_signon_space(length: c_int, js: bool) -> bool {
-    let signon = &raw mut sv.map.signon;
-    if (*signon).cursize + length <= (*signon).maxsize - signon_trailer(js) {
+    // SAFETY: Read the live cursor without borrowing its backing array.
+    let (signon, used, capacity, sealed) = unsafe {
+        (&raw mut sv.map.signon, sv.map.signon.cursize, sv.map.signon.maxsize, sv.map.num_signon_buffers)
+    };
+    let Some(slot) = signon_slot(used, capacity, sealed, length, js) else {
+        return false;
+    };
+    if slot == sealed {
         return true;
     }
-    if sv.map.num_signon_buffers + 1 >= SIGNON_BUFFERS as c_int {
-        return false;
+    // SAFETY: Both slots are in bounds. Seal before binding the cursor to
+    // the next disjoint SIGNON_SIZE-byte array, whose address is stable.
+    unsafe {
+        sv.map.signon_size[sealed as usize] = used;
+        sv.map.num_signon_buffers = slot;
+        SZ_Init(signon, (&raw mut sv.map.signon_bufs[slot as usize]).cast(), SIGNON_SIZE as c_int);
+        (*signon).name = c"sv.signon".as_ptr();
     }
-    sv.map.signon_size[sv.map.num_signon_buffers as usize] = (*signon).cursize;
-    sv.map.num_signon_buffers += 1;
-    SZ_Init(
-        signon,
-        (&raw mut sv.map.signon_bufs[sv.map.num_signon_buffers as usize]).cast(),
-        SIGNON_SIZE as c_int,
-    );
-    (*signon).name = c"sv.signon".as_ptr();
     true
 }
 
+/// # Safety
+/// Dispatch on the command thread. A remote command requires a current
+/// connected client, live argv and an initialized map signon list.
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_PreSpawn_f() {
     use crate::cmd::{Cmd_Argv, SRC_COMMAND};
     use crate::server_client_h2::host_client;
-    if cmd_source == SRC_COMMAND {
-        CON_Printf(PRINT_NORMAL, c"prespawn is not valid from the console\n".as_ptr());
+    // SAFETY: Only remote commands have a current host_client.
+    if unsafe { cmd_source } == SRC_COMMAND {
+        // SAFETY: Literal diagnostic without arguments.
+        unsafe { CON_Printf(PRINT_NORMAL, c"prespawn is not valid from the console\n".as_ptr()) };
         return;
     }
-    if (*host_client).spawned != 0 {
-        CON_Printf(PRINT_NORMAL, c"prespawn not valid -- already spawned\n".as_ptr());
+    // SAFETY: Dispatch selected a live remote client.
+    if unsafe { (*host_client).spawned } != 0 {
+        // SAFETY: Literal diagnostic without arguments.
+        unsafe { CON_Printf(PRINT_NORMAL, c"prespawn not valid -- already spawned\n".as_ptr()) };
         return;
     }
-    (*host_client).printcmds = (strcmp(Cmd_Argv(1), c"printcmds".as_ptr()) == 0) as i32;
-    (*host_client).signon_buffer = 0;
-    SV_SendSignonBuffer(host_client);
+    // SAFETY: Cmd_Argv returns a terminated word or the empty string.
+    let printcmds = unsafe { strcmp(Cmd_Argv(1), c"printcmds".as_ptr()) == 0 };
+    // SAFETY: Start at the first signon slot with the current client's
+    // writable reliable message. No borrow crosses the send.
+    unsafe {
+        (*host_client).printcmds = printcmds as i32;
+        (*host_client).signon_buffer = 0;
+        SV_SendSignonBuffer(host_client);
+    }
 }
 
+/// # Safety
+/// Run under the host command boundary. Remote dispatch supplies a current
+/// client and a live VM, restoring the client on successful callback return.
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_Begin_f() {
@@ -789,14 +951,18 @@ pub unsafe extern "C" fn Host_Begin_f() {
     extern "C" {
         fn PR_RestoreTorchSound();
     }
-    if cmd_source == crate::cmd::SRC_COMMAND {
-        CON_Printf(PRINT_NORMAL, c"begin is not valid from the console\n".as_ptr());
+    // SAFETY: The dispatcher owns the command source.
+    if unsafe { cmd_source } == crate::cmd::SRC_COMMAND {
+        // SAFETY: Literal diagnostic without arguments.
+        unsafe { CON_Printf(PRINT_NORMAL, c"begin is not valid from the console\n".as_ptr()) };
         return;
     }
     // Sound restoration may abort through the VM. Return to the C command
     // boundary before propagating the error and never publish a partial spawn.
-    if crate::vm_callback::invoke(PR_RestoreTorchSound).is_ok() {
-        (*host_client).spawned = 1;
+    // SAFETY: The active VM supports the guarded sound callback.
+    if unsafe { crate::vm_callback::invoke(PR_RestoreTorchSound) }.is_ok() {
+        // SAFETY: Reacquire the dispatch client's pointer after reentry.
+        unsafe { (*host_client).spawned = 1 };
     }
 }
 
@@ -804,99 +970,137 @@ pub unsafe extern "C" fn Host_Begin_f() {
 /// or the signon-stage marker once the last one has gone.
 /// #[no_mangle]: called from SV_SendClientMessages (slice C) and
 /// Host_PreSpawn_f.
+///
+/// # Safety
+/// The host must retain `client`, its writable reliable buffer, and the map's
+/// signon list with valid lengths for all sealed and filling buffers.
 #[no_mangle]
 pub unsafe extern "C" fn SV_SendSignonBuffer(client: *mut ServerClient) {
-    let msg = &raw mut (*client).message;
-    let i = (*client).signon_buffer;
-    if i < 0 || i >= signon_buffer_count() {
-        (*client).signon_buffer = -1;
+    // SAFETY: The list contains the sealed slots and the one being filled.
+    let (msg, i, sealed) = unsafe {
+        (&raw mut (*client).message, (*client).signon_buffer, sv.map.num_signon_buffers)
+    };
+    if i < 0 || i > sealed {
+        // SAFETY: Invalidate the cursor without indexing the list.
+        unsafe { (*client).signon_buffer = -1 };
         return;
     }
-    SZ_Write(
-        msg,
-        (&raw const sv.map.signon_bufs[i as usize]).cast::<c_void>(),
-        signon_buffer_size(i),
-    );
-    if i + 1 < signon_buffer_count() {
-        (*client).signon_buffer = i + 1;
-    } else {
-        (*client).signon_buffer = -1;
-        MSG_WriteByte(msg, SVC_SIGNONNUM);
-        MSG_WriteByte(msg, 2);
+    // SAFETY: i is a live slot. Its recorded length (or the active cursor)
+    // bounds a disjoint copy into the client's message.
+    unsafe {
+        let size = if i < sealed { sv.map.signon_size[i as usize] } else { sv.map.signon.cursize };
+        SZ_Write(msg, (&raw const sv.map.signon_bufs[i as usize]).cast::<c_void>(), size);
     }
-    (*client).sendsignon = 1;
+    // SAFETY: Re-read the filling index after the sizebuf call.
+    if i < unsafe { sv.map.num_signon_buffers } {
+        // SAFETY: The next slot exists and the client remains live.
+        unsafe { (*client).signon_buffer = i + 1 };
+    } else {
+        // SAFETY: Mark the cursor complete before sending its final stage.
+        unsafe {
+            (*client).signon_buffer = -1;
+            MSG_WriteByte(msg, SVC_SIGNONNUM);
+            MSG_WriteByte(msg, 2);
+        }
+    }
+    // SAFETY: Publish only after the complete buffer and any trailer.
+    unsafe { (*client).sendsignon = 1 };
 }
 
 // A float-angle record and the final trailer fit in an empty buffer.
 const _: () = assert!(SIGNON_SIZE >= 29 + 2);
 
+#[forbid(unsafe_code)]
+fn baseline_fields(b: &mut crate::edict_h2::EntityState, vars: &crate::edict_h2::EntVars) {
+    b.origin = vars.origin;
+    b.angles = vars.angles;
+    b.frame = cvt_c(vars.frame) as u8;
+    b.skin = cvt_c(vars.skin) as u8;
+    b.scale = percent_byte(vars.scale) as u8;
+    b.drawflags = cvt_c(vars.drawflags) as u8;
+    b.abslight = light_byte(vars.abslight) as u8;
+}
+
 /// SV_CreateBaseline: per-entity baselines for every non-free edict with
 /// a model. Return NULL on success; consume any diagnostic before the next va call.
+///
+/// # Safety
+/// During spawn the host must retain the initialized VM edict arena, field
+/// and string tables, model precache and writable map signon buffers.
 #[no_mangle]
 pub unsafe extern "C" fn SvMain_TryCreateBaseline() -> *const c_char {
-    let js = js_protocol19();
-    if js && !sv.map.model_precache[512].is_null() {
+    // SAFETY: The protocol and fixed precache array belong to this map.
+    let js = unsafe { js_protocol19() };
+    if js && unsafe { !sv.map.model_precache[512].is_null() } {
         return c"jsHexen2 protocol 19 supports only 511 model precaches".as_ptr();
     }
-    let signon = &raw mut sv.map.signon;
-    let edicts = sv.map.edicts;
-    let edict_size = crate::server_client_h2::pr_edict_size as usize;
-    let num_edicts = sv.map.num_edicts;
-    let maxclients = svs.maxclients;
-    let mut entnum = 0;
-    while entnum < num_edicts {
-        let svent = edicts.byte_add(entnum as usize * edict_size);
-        if (*svent).free != 0 {
-            entnum += 1;
+    // SAFETY: Snapshot only addresses and bounds. The VM's runtime stride
+    // accounts for game-specific fields after each fixed edict prefix.
+    let (signon, edicts, edict_size, num_edicts, maxclients) = unsafe {
+        (
+            &raw mut sv.map.signon, sv.map.edicts, crate::server_client_h2::pr_edict_size as usize,
+            sv.map.num_edicts, svs.maxclients,
+        )
+    };
+    for entnum in 0..num_edicts {
+        // SAFETY: The arena contains num_edicts slots at this byte stride.
+        let svent = unsafe { edicts.byte_add(entnum as usize * edict_size) };
+        // SAFETY: Free edicts need not contain any initialized entity fields.
+        if unsafe { (*svent).free != 0 } {
             continue;
         }
-        if entnum > maxclients && (*svent).v.modelindex == 0.0 {
-            entnum += 1;
+        // SAFETY: The live edict has disjoint baseline and VM variable fields.
+        let (b, vars) = unsafe { (&raw mut (*svent).baseline, &raw const (*svent).v) };
+        if entnum > maxclients && unsafe { (*vars).modelindex == 0.0 } {
             continue;
         }
-
-        // create entity baseline
-        let baseline = &raw mut (*svent).baseline;
-        let vars = &raw const (*svent).v;
-        (*baseline).origin = (*vars).origin;
-        (*baseline).angles = (*vars).angles;
-        (*baseline).frame = cvt_c((*vars).frame) as u8;
-        (*baseline).skin = cvt_c((*vars).skin) as u8;
-        (*baseline).scale = percent_byte((*vars).scale) as u8;
-        (*baseline).drawflags = cvt_c((*vars).drawflags) as u8;
-        (*baseline).abslight = light_byte((*vars).abslight) as u8;
-        let val = GetEdictFieldValue(svent.cast(), c"alpha".as_ptr());
-        (*baseline).alpha = if val.is_null() {
+        // SAFETY: Borrow these fields only for the scalar conversions, never
+        // through field lookup, precache diagnostics or a message write.
+        unsafe { baseline_fields(&mut *b, &*vars) };
+        // SAFETY: Lookup on a live edict returns null or its readable float field.
+        let val = unsafe { GetEdictFieldValue(svent.cast(), c"alpha".as_ptr()) };
+        let alpha = if val.is_null() {
             ENTALPHA_DEFAULT as u8
         } else {
-            entalpha_encode(ENTALPHA_DEFAULT, *val)
+            // SAFETY: The returned field is still live; no callback intervened.
+            entalpha_encode(ENTALPHA_DEFAULT, unsafe { *val })
         };
-        if entnum > 0 && entnum <= maxclients {
-            (*baseline).colormap = entnum as u8;
-            (*baseline).modelindex = 0;
-        } else {
-            (*baseline).colormap = 0;
-            (*baseline).modelindex = SV_ModelIndex(PR_GetString((*vars).model)) as i16;
+        let player = entnum > 0 && entnum <= maxclients;
+        // SAFETY: The baseline stays writable during spawn. Install alpha and
+        // colormap before looking up a non-player's model using its VM string.
+        unsafe {
+            (*b).alpha = alpha;
+            (*b).colormap = if player { entnum as u8 } else { 0 };
+            (*b).modelindex = if player { 0 } else { SV_ModelIndex(PR_GetString((*vars).model)) as i16 };
+            (*b).clear_count = [99; 32];
         }
-        (*baseline).clear_count = [99; 32];
 
-        // Keep the native reservation; a float-angle record is 11 + 3*(2+4).
-        if !reserve_signon_space(if js { 29 } else { 24 }, js) {
-            return signon_full();
+        // SAFETY: Both the native reservation and float-angle record fit a
+        // fresh buffer including the trailer, as asserted above.
+        if !unsafe { reserve_signon_space(if js { 29 } else { 24 }, js) } {
+            // SAFETY: Return the va diagnostic directly to the spawn caller.
+            return unsafe { signon_full() };
         }
-        let b = &*baseline;
-        baseline::write(
-            signon, SVC_SPAWNBASELINE, entnum, b.modelindex as u16 as c_int,
-            [b.frame, b.colormap, b.skin, b.scale, b.drawflags, b.abslight].map(c_int::from),
-            b.origin.as_ptr(), b.angles.as_ptr(), |a| write_angle(signon, a, js),
-        );
-        entnum += 1;
+        // SAFETY: Re-read the stored baseline after reservation. The two
+        // three-float fields stay live and disjoint from the signon message.
+        unsafe {
+            baseline::write(
+                signon, SVC_SPAWNBASELINE, entnum, (*b).modelindex as u16 as c_int,
+                [(*b).frame, (*b).colormap, (*b).skin, (*b).scale, (*b).drawflags, (*b).abslight].map(c_int::from),
+                (&raw const (*b).origin).cast(), (&raw const (*b).angles).cast(),
+                |a| write_angle(signon, a, js),
+            );
+        }
     }
     core::ptr::null()
 }
 
 crate::vm_export!(SV_SendReconnect, SV_TrySendReconnect, send_reconnect());
 /// SV_SendReconnect: tell all clients the server is changing levels.
+///
+/// # Safety
+/// The host must have active network dispatch and, for a listen server,
+/// a live command interpreter and VM error boundary.
 pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
     let mut data = [0u8; 128];
     let mut msg = SizeBufC {
@@ -907,10 +1111,13 @@ pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
         cursize: 0,
         name: core::ptr::null(),
     };
-    MSG_WriteChar(&mut msg as *mut SizeBufC, SVC_STUFFTEXT);
-    MSG_WriteString(&mut msg as *mut SizeBufC, c"reconnect\n".as_ptr());
-    // The C original ignores the count of clients reached.
-    let _ = NET_SendToAll(&mut msg as *mut SizeBufC, 5.0);
+    // SAFETY: The local sizebuf owns 128 disjoint bytes for this short
+    // command. The network call consumes it synchronously without retaining it.
+    unsafe {
+        MSG_WriteChar(&raw mut msg, SVC_STUFFTEXT);
+        MSG_WriteString(&raw mut msg, c"reconnect\n".as_ptr());
+        let _ = NET_SendToAll(&raw mut msg, 5.0);
+    }
     // The C's `#if !defined(SERVERONLY)` listen-server arm: the local
     // client runs Host_Reconnect_f synchronously here, instead of only
     // through the loopback stufftext on its next frame (loading plaque
@@ -918,11 +1125,16 @@ pub(crate) unsafe fn send_reconnect() -> crate::vm_callback::VmResult<()> {
     // isDedicated is always true, so this is dead there -- exactly where
     // the C's #if removed it -- and the SERVERONLY harness never takes
     // it either.
-    if isDedicated == 0 {
-        #[cfg(feature = "cmd")]
-        crate::cmd::execute_string(c"reconnect\n".as_ptr(), cmd_source)?;
-        #[cfg(not(feature = "cmd"))]
-        Cmd_ExecuteString(c"reconnect\n".as_ptr(), cmd_source);
+    // SAFETY: Read the host mode after network dispatch returns.
+    if unsafe { isDedicated } == 0 {
+        // SAFETY: Execute a static command with the live source. No engine
+        // borrow crosses possible synchronous command reentry.
+        unsafe {
+            #[cfg(feature = "cmd")]
+            crate::cmd::execute_string(c"reconnect\n".as_ptr(), cmd_source)?;
+            #[cfg(not(feature = "cmd"))]
+            Cmd_ExecuteString(c"reconnect\n".as_ptr(), cmd_source);
+        }
     }
     Ok(())
 }

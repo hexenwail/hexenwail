@@ -4,6 +4,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::c_cast::cvt_c;
 use core::{mem::size_of, slice};
 
@@ -81,6 +83,20 @@ struct Arena {
 }
 
 impl Arena {
+    fn new(ed: &Edicts, #[cfg(feature = "pr_exec_live")] fields: usize) -> Self {
+        Self {
+            words: ed.words,
+            len: ed.len,
+            vars: ed.vars,
+            // SAFETY: a live poll owns the active binding. Its stride is
+            // stable and word-aligned until control returns to the driver.
+            #[cfg(feature = "pr_exec_live")]
+            stride: unsafe { pr_edict_size as usize } / size_of::<f32>(),
+            #[cfg(feature = "pr_exec_live")]
+            fields,
+        }
+    }
+
     fn word(&self, offset: f32) -> Result<usize, i32> {
         let bytes = offset.to_bits() as usize;
         let index = bytes / size_of::<f32>();
@@ -102,7 +118,9 @@ impl Arena {
         // The oracle supplies a flat initialized word image, not a stride.
         #[cfg(not(feature = "pr_exec_live"))]
         let count = (self.len - base).checked_sub(self.vars).ok_or(BAD_EDICT)?;
-        // The host guarantees complete edicts and a validated field count.
+        // SAFETY: the poll supplies complete edicts with initialized variable
+        // fields. The aligned base check (or flat-image subtraction) excludes
+        // the empty arena, and the borrow prevents overlapping field views.
         Ok(unsafe { slice::from_raw_parts_mut(self.words.add(base + self.vars), count) })
     }
 
@@ -118,10 +136,26 @@ impl Arena {
                 return Err(BAD_EDICT);
             }
         }
+        // SAFETY: the checked span is entirely in initialized variable
+        // words, never host metadata or padding. Only one view is live.
         Ok(unsafe { slice::from_raw_parts_mut(self.words.add(p), width) })
     }
 }
 
+impl Edicts {
+    fn set_cycle(&self, g: &mut [f32], wrapped: f32) {
+        if self.cycle_idx >= 0 {
+            g[self.cycle_idx as usize] = wrapped;
+        } else {
+            // SAFETY: for a server cycle without an in-image binding the host
+            // supplies an exclusive float distinct from globals and fields.
+            #[cfg(feature = "pr_exec_live")]
+            unsafe { *self.cycle_external = wrapped };
+        }
+    }
+}
+
+#[forbid(unsafe_code)]
 fn cycle(frame: &mut f32, start: f32, end: f32, wrapped: &mut f32) {
     let up = start <= end;
     let (low, high) = if up { (start, end) } else { (end, start) };
@@ -136,6 +170,7 @@ fn cycle(frame: &mut f32, start: f32, end: f32, wrapped: &mut f32) {
     }
 }
 
+#[forbid(unsafe_code)]
 pub(super) fn execute(
     g: &mut [f32],
     st: &super::Statement,
@@ -144,15 +179,11 @@ pub(super) fn execute(
     quake: bool,
     #[cfg(feature = "pr_exec_live")] fields: usize,
 ) -> Result<(), i32> {
-    let mut arena = Arena {
-        words: ed.words,
-        len: ed.len,
-        vars: ed.vars,
-        #[cfg(feature = "pr_exec_live")]
-        stride: unsafe { pr_edict_size as usize } / size_of::<f32>(),
+    let mut arena = Arena::new(
+        ed,
         #[cfg(feature = "pr_exec_live")]
         fields,
-    };
+    );
     let (a, b, c) = (st.a as usize, st.b as usize, st.c as usize);
     match st.op {
         OP_LOAD_F | OP_LOAD_V | OP_LOAD_S | OP_LOAD_ENT | OP_LOAD_FLD | OP_LOAD_FNC
@@ -250,14 +281,7 @@ pub(super) fn execute(
                 let start = cvt_c(g[a]) as f32;
                 let end = cvt_c(g[b]) as f32;
                 cycle(&mut vars[frame - ed.vars], start, end, &mut wrapped);
-                if ed.cycle_idx >= 0 {
-                    g[ed.cycle_idx as usize] = wrapped;
-                } else {
-                    #[cfg(feature = "pr_exec_live")]
-                    unsafe {
-                        *ed.cycle_external = wrapped;
-                    }
-                }
+                ed.set_cycle(g, wrapped);
             }
         }
         OP_THINKTIME => {

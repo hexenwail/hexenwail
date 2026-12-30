@@ -21,11 +21,13 @@ pub unsafe extern "C" fn V_ResetPunchAngle() {
 pub unsafe extern "C" fn V_DecayPunchAngle() {
     if cl.punch[0] < 0.0 {
         let pitch = (f64::from(cl.punch[0]) + 10.0 * host_frametime) as f32;
-        // SAFETY: disjoint client fields; no callbacks during the update.
-        crate::cl_clock::set_pitch(
-            &mut *(&raw mut v_punchangles), &mut *(&raw mut cl.punch),
-            &mut *(&raw mut cl.punch_time), cl.time, if pitch > 0.0 { 0.0 } else { pitch },
-        );
+        let next = [if pitch > 0.0 { 0.0 } else { pitch }, 0.0, 0.0];
+        // SAFETY: the client owns both fields and the update cannot reenter.
+        if crate::cl_clock::record_punch(
+            &mut *(&raw mut v_punchangles), &mut *(&raw mut cl.punch_time), cl.time, next,
+        ) {
+            cl.punch = next;
+        }
     }
 }
 
