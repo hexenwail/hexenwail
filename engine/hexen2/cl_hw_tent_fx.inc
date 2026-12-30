@@ -630,11 +630,21 @@ static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 		"cl_tent.rs grenade child models");
-extern int HWCL_ScheduleGrenadePiece (hwcl_explosion_t *ex, float *power, double now,
-		int frames, int rising, int (*draw)(void), int rand_max);
-extern int HWCL_TryGrenadeChildren (hwcl_explosion_t *parent, int count, int rising, double now,
-		int (*draw)(void), int rand_max, void (*read_origin)(hwcl_explosion_t *, vec3_t),
+extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, float power, double now,
+		int frames, int rising, int (*draw)(void), int rand_max,
+		void (*schedule)(hwcl_explosion_t *, double, double, float),
+		void (*read_origin)(hwcl_explosion_t *, vec3_t),
 		hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
+
+static void HWCL_SetGrenadeSchedule (hwcl_explosion_t *ex, double start, double end, float power)
+{
+	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
+	VectorClear (ex->velocity);
+	VectorClear (ex->accel);
+	ex->startTime = start;
+	ex->endTime = end;
+	ex->data = power;
+}
 
 static void HWCL_GrenadeOrigin (hwcl_explosion_t *parent, vec3_t origin)
 {
@@ -643,14 +653,9 @@ static void HWCL_GrenadeOrigin (hwcl_explosion_t *parent, vec3_t origin)
 
 static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 {
-	int count;
-
-	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-	count = HWCL_ScheduleGrenadePiece (ex, &ex->data, cl.time, ex->model->numframes,
-			rising, rand, RAND_MAX);
-	if (count)
-		Host_Propagate (HWCL_TryGrenadeChildren (ex, count, rising, cl.time, rand, RAND_MAX,
-				HWCL_GrenadeOrigin, HWCL_AllocGrenade, HWCL_EmitGrenade));
+	Host_Propagate (HWCL_TryGrenadeFragment (ex, ex->data, cl.time, ex->model->numframes,
+			rising, rand, RAND_MAX, HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin,
+			HWCL_AllocGrenade, HWCL_EmitGrenade));
 }
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
