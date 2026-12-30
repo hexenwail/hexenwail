@@ -463,16 +463,36 @@ mod ffi {
     // The server replays n-2 then n-1 on loss. Seed both from the first
     // move and never repeat a one-shot impulse in either backup.
     #[no_mangle]
-    pub extern "C" fn HWCL_MoveBackups(history: &mut MoveHistory, current: &Command) -> Backups {
+    pub extern "C" fn HWCL_MovePacket(
+        history: &mut MoveHistory, current: &Command, data: &mut [u8; 41],
+    ) -> c_int {
         let next = Command { impulse: 0, ..*current };
-        let backups = if history.ready != 0 {
-            history.backups
-        } else {
+        if history.ready == 0 {
+            history.backups = Backups { oldest: next, previous: next };
             history.ready = 1;
-            Backups { oldest: next, previous: next }
-        };
-        history.backups = Backups { oldest: backups.previous, previous: next };
-        backups
+        }
+        // clc_move, two short commands (13 bytes max), one with light (14).
+        data[0] = 3;
+        let mut len = 1;
+        let backups = &mut history.backups;
+        for (cmd, light) in [
+            (&backups.oldest, None), (&backups.previous, None), (current, Some(current.light)),
+        ] {
+            crate::msg_io::wire::command(
+                cmd.angles,
+                [cmd.forward, cmd.side, cmd.up],
+                [cmd.buttons, cmd.impulse, cmd.msec],
+                light,
+                move_byte,
+                |field| {
+                    data[len..len + field.len()].copy_from_slice(field);
+                    len += field.len();
+                },
+            );
+        }
+        backups.oldest = backups.previous;
+        backups.previous = next;
+        len as c_int
     }
 
     #[no_mangle]
@@ -483,20 +503,6 @@ mod ffi {
     #[no_mangle]
     pub extern "C" fn HWCL_PredChoke(p: &mut Predictor) {
         p.choked = 1;
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn HWCL_WriteUsercmd(
-        buf: *mut crate::sizebuf::SizeBufC, cmd: &Command, long_msg: c_int,
-    ) {
-        crate::msg_io::write_hw_usercmd(
-            buf,
-            &cmd.angles,
-            [cmd.forward, cmd.side, cmd.up],
-            [cmd.buttons, cmd.impulse, cmd.msec],
-            (long_msg != 0).then_some(cmd.light),
-            move_byte,
-        );
     }
 
     #[no_mangle]

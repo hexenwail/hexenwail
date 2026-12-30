@@ -149,7 +149,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" Sys_DateTimeString 1
             check_count "$file" LauncherEnv_Restore "$wad"
             check_count "$file" LauncherEnv_Reapply "$wad"
-            for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_WriteUsercmd \
+            for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_MovePacket \
                        CL_TryNewTranslation cl_protocol LastServerMessageSize player_models \
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
@@ -157,7 +157,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
-                       HWCL_BuildMove HWCL_MoveBackups HWCL_PredPrepareMove HWCL_PredFinishMove \
+                       HWCL_BuildMove HWCL_PredPrepareMove HWCL_PredFinishMove \
                        HWCL_PredFlags HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredCommit HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
                        HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \

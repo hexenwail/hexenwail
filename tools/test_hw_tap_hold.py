@@ -60,7 +60,7 @@ import argparse
 import sys
 import tempfile
 
-from hw_prediction_fixture import prediction_lib
+from hw_prediction_fixture import MOVE_READER, prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
@@ -102,7 +102,7 @@ unsafe extern "C" fn test_button(bit: i32) -> *mut Button {
 # What KeyDown/KeyUp/CL_GetButtonBits and HWCL_SendCmd reach outside
 # themselves, stubbed.  The netchan records the current command's buttons
 # for each packet that leaves.
-STUBS = r'''
+STUBS = MOVE_READER + r'''
 typedef struct { int down[2]; int state; } kbutton_t;
 extern kbutton_t *test_button(int bit);
 #define in_attack (*test_button(1))
@@ -143,10 +143,8 @@ static void command(const char *name, int key) {
 }
 
 typedef struct { vec3_t viewangles; float forwardmove, sidemove, upmove; byte lightlevel; } usercmd_t;
-typedef struct { byte *data; int maxsize; int cursize; } sizebuf_t;
 typedef struct { int outgoing_sequence; } stub_netchan_t;
 enum { hwcl_disconnected, hwcl_connecting, hwcl_connected };
-#define HW_CLC_MOVE 3
 
 static struct { vec3_t viewangles; } cl;
 static double host_frametime = 1.0 / 72;
@@ -162,26 +160,15 @@ static int can_packet = 1;	/* HWNetchan_CanPacket */
 static int refuse = 0;		/* overflow: nothing sent, sequence kept */
 static int crowd = 0;		/* the reliable part crowds the move out */
 #define MAXPK 64
-static int pending[3], npending;
 static int pk_buttons[MAXPK], pk_seq[MAXPK], npk;
 
 static qboolean HWNetchan_CanPacket (const stub_netchan_t *c) { (void)c; return can_packet; }
-static void SZ_Init (sizebuf_t *b, byte *d, int n) { b->data = d; b->maxsize = n; b->cursize = 0; }
-static void MSG_WriteByte (sizebuf_t *b, int v) { if (b->cursize < b->maxsize) b->data[b->cursize++] = (byte)v; }
-static void HWCL_WriteUsercmd (sizebuf_t *b, const hwcl_usercmd_t *cmd, qboolean last)
-{
-	(void)b; (void)last;
-	/* the increment inside the test: GCC 16's -Warray-bounds takes an
-	 * unbounded npending++ to wrap to INT_MIN and fails the -Werror build */
-	if (npending < 3)
-		pending[npending++] = cmd->buttons;
-}
 /* As net_chan.c: overflow sends nothing and leaves the sequence; a reliable
  * part that leaves no room spends the sequence without the move. */
 static qboolean HWNetchan_Transmit (stub_netchan_t *c, int len, byte *data)
 {
-	(void)len; (void)data;
-	npending = 0;
+	wire_cmd_t cmds[3];
+	read_move (data, len, cmds);
 	if (refuse)
 		return false;
 	if (crowd)
@@ -191,7 +178,7 @@ static qboolean HWNetchan_Transmit (stub_netchan_t *c, int len, byte *data)
 	}
 	if (npk < MAXPK)
 	{
-		pk_buttons[npk] = pending[2];
+		pk_buttons[npk] = cmds[2].buttons;
 		pk_seq[npk] = c->outgoing_sequence;
 		npk++;
 	}
@@ -245,7 +232,6 @@ static void reset (void)
 	can_packet = 1;
 	refuse = 0;
 	crowd = 0;
-	npending = 0;
 	npk = 0;
 }
 

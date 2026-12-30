@@ -32,15 +32,15 @@ static void wire_boundaries (void)
 	const hwcl_usercmd_t full = {{half, 180, -half},
 		INT_MIN, INT_MAX, -7, 0x181, 0x142, 0x10d, 0xa7};
 	const byte expected[] = {
+		3,
 		0, 0, 0,
 		0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0xff, 0xa7, 1, 0, 0, 0x80, 0xff, 0xff, 0x80, 0x7f, 0xff, 0x81, 0x42, 13
 	};
-	byte bytes[sizeof(expected)];
+	byte bytes[HWCL_MOVE_BYTES] = {0};
 	sizebuf_t buf = {.data = bytes, .maxsize = sizeof(bytes)};
-	HWCL_WriteUsercmd (&buf, &empty, false);
-	HWCL_WriteUsercmd (&buf, &tiny, false);
-	HWCL_WriteUsercmd (&buf, &full, true);
+	hwcl_move_history_t history = {{empty, tiny}, true};
+	buf.cursize = HWCL_MovePacket (&history, &full, bytes);
 	CHECK (buf.cursize == sizeof(expected) && !memcmp (bytes, expected, sizeof(expected)));
 
 	/* The server echoes signed shorts without the client's movement clamp. */
@@ -62,7 +62,7 @@ static hw_usercmd_t movement_command (const hwcl_usercmd_t *cmd)
 
 static void roundtrip (void)
 {
-	byte bytes[128];
+	byte bytes[HWCL_MOVE_BYTES] = {0};
 	sizebuf_t buf = {.data = bytes, .maxsize = sizeof(bytes)};
 	for (int i = -1024; i <= 1024; i++) {
 		float angle = i * (360.0f / 65536) * 0.5f;
@@ -77,18 +77,22 @@ static void roundtrip (void)
 		CHECK (move.upmove == rs.upmove && move.light_level == (byte)rs.lightlevel);
 		CHECK (move.msec == (byte)rs.msec && move.buttons == (byte)rs.buttons);
 		CHECK (move.impulse == (byte)rs.impulse);
-		for (int full = 0; full <= 1; full++) {
-			buf.cursize = 0;
-			HWCL_WriteUsercmd (&buf, &cmd, full);
-			MSG_BeginReadingFrom (&buf);
+		hwcl_move_history_t history = {{cmd, cmd}, true};
+		buf.cursize = HWCL_MovePacket (&history, &cmd, bytes);
+		if (i == 2)
+			CHECK (buf.cursize == sizeof(bytes));
+		MSG_BeginReadingFrom (&buf);
+		CHECK (MSG_ReadByte () == 3);
+		for (int slot = 0; slot < 3; slot++) {
+			int full = slot == 2;
 			MSG_ReadUsercmd (&decoded, full);
-			CHECK (!msg_badread && msg_readcount == buf.cursize);
 			CHECK (!memcmp (rs.angles, decoded.angles, sizeof(vec3_t)));
 			CHECK (decoded.forwardmove == rs.forwardmove && decoded.sidemove == rs.sidemove);
 			CHECK (decoded.upmove == rs.upmove && decoded.buttons == rs.buttons);
 			CHECK (decoded.impulse == rs.impulse && decoded.msec == rs.msec);
 			CHECK (decoded.light_level == (full ? rs.lightlevel : 0));
 		}
+		CHECK (!msg_badread && msg_readcount == buf.cursize);
 	}
 }
 

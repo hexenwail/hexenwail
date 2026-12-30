@@ -50,7 +50,7 @@ import argparse
 import sys
 import tempfile
 
-from hw_prediction_fixture import prediction_lib
+from hw_prediction_fixture import MOVE_READER, prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
@@ -75,14 +75,11 @@ typedef vec_t vec3_t[3];
 #define VectorLength(a)		sqrt ((a)[0] * (a)[0] + (a)[1] * (a)[1] + (a)[2] * (a)[2])
 '''
 
-# What HWCL_SendCmd reaches outside itself, stubbed.  The netchan records the
-# usercmds HWCL_WriteUsercmd wrote for each packet that leaves.
-STUBS = r'''
+# The netchan records decoded commands for each packet that leaves.
+STUBS = MOVE_READER + r'''
 typedef struct { vec3_t viewangles; float forwardmove, sidemove, upmove; byte lightlevel; } usercmd_t;
-typedef struct { byte *data; int maxsize; int cursize; } sizebuf_t;
 typedef struct { int outgoing_sequence; } stub_netchan_t;
 enum { hwcl_disconnected, hwcl_connecting, hwcl_connected };
-#define HW_CLC_MOVE 3
 
 static struct { vec3_t viewangles; } cl;
 static double host_frametime = 1.0 / 72;
@@ -98,28 +95,17 @@ static int can_packet = 1;	/* HWNetchan_CanPacket */
 static int refuse = 0;		/* HWNetchan_Transmit refuses (overflow) */
 static int crowd = 0;		/* the reliable part crowds the move out */
 #define MAXPK 64
-static int pending[3], npending;
 static int pk_impulse[MAXPK][3], pk_seq[MAXPK], npk;
 
 static qboolean HWNetchan_CanPacket (const stub_netchan_t *c) { (void)c; return can_packet; }
-static void SZ_Init (sizebuf_t *b, byte *d, int n) { b->data = d; b->maxsize = n; b->cursize = 0; }
-static void MSG_WriteByte (sizebuf_t *b, int v) { if (b->cursize < b->maxsize) b->data[b->cursize++] = (byte)v; }
-static void HWCL_WriteUsercmd (sizebuf_t *b, const hwcl_usercmd_t *cmd, qboolean last)
-{
-	(void)b; (void)last;
-	/* the increment inside the test: GCC 16's -Warray-bounds takes an
-	 * unbounded npending++ to wrap to INT_MIN and fails the -Werror build */
-	if (npending < 3)
-		pending[npending++] = cmd->impulse;
-}
 /* As net_chan.c: overflow sends nothing and leaves the sequence; a reliable
  * part that leaves no room spends the sequence without the move. */
 static qboolean HWNetchan_Transmit (stub_netchan_t *c, int len, byte *data)
 {
 	int i;
 
-	(void)len; (void)data;
-	npending = 0;
+	wire_cmd_t cmds[3];
+	read_move (data, len, cmds);
 	if (refuse)
 		return false;
 	if (crowd)
@@ -130,7 +116,7 @@ static qboolean HWNetchan_Transmit (stub_netchan_t *c, int len, byte *data)
 	if (npk < MAXPK)
 	{
 		for (i = 0; i < 3; i++)
-			pk_impulse[npk][i] = pending[i];
+			pk_impulse[npk][i] = cmds[i].impulse;
 		pk_seq[npk] = c->outgoing_sequence;
 		npk++;
 	}
@@ -153,7 +139,6 @@ static void reset (void)
 	can_packet = 1;
 	refuse = 0;
 	crowd = 0;
-	npending = 0;
 	npk = 0;
 }
 

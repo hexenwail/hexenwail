@@ -48,7 +48,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 
 #define HW_PORT_CLIENT 26901
 #define HW_PORT_SERVER 26950
-#define HW_CLC_MOVE 3
 #define HW_CLC_STRINGCMD 4
 
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
@@ -250,9 +249,6 @@ static void HWCL_StringCmd (const char *command)
 	MSG_WriteByte (&hwcl_netchan.message, HW_CLC_STRINGCMD);
 	MSG_WriteString (&hwcl_netchan.message, command);
 }
-
-extern void HWCL_WriteUsercmd (sizebuf_t *buf, const hwcl_usercmd_t *cmd,
-		qboolean long_msg);
 
 /* HexenWorld's strings.txt for indexed prints (obituaries, pickups, "joined
  * the game") and plaques.  Host_LoadHWStrings picks the table, never data1's
@@ -1639,9 +1635,8 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 {
 	hwcl_usercmd_t current;
-	hwcl_backups_t backups;
-	sizebuf_t buf;
-	byte data[128];
+	byte data[HWCL_MOVE_BYTES] = {0};
+	int length;
 	int sequence;
 
 	if (hwcl_state != hwcl_connected || hwcl_protocol == 0)
@@ -1667,19 +1662,13 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 
 	/* Backup history counts packet attempts, even when reliable data
 	 * crowds the move out. Only the prediction ring requires delivery. */
-	backups = HWCL_MoveBackups (&hwcl_cmd_history, &current);
-
-	SZ_Init (&buf, data, sizeof(data));
-	MSG_WriteByte (&buf, HW_CLC_MOVE);
-	HWCL_WriteUsercmd (&buf, &backups.oldest, false);
-	HWCL_WriteUsercmd (&buf, &backups.previous, false);
-	HWCL_WriteUsercmd (&buf, &current, true);
+	length = HWCL_MovePacket (&hwcl_cmd_history, &current, data);
 	sequence = hwcl_netchan.outgoing_sequence;
 	/* Only a command that left is one the server will run, and it runs
 	 * what MSG_ReadUsercmd decodes, not what we had.  A reliable message
 	 * that fills the packet leaves the move out but still spends the
 	 * sequence (GitHub #652): for the ring that tick was choked. */
-	if (HWNetchan_Transmit (&hwcl_netchan, buf.cursize, buf.data))
+	if (HWNetchan_Transmit (&hwcl_netchan, length, data))
 	{
 		hwcl_usercmd_t sent;
 

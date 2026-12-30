@@ -124,8 +124,10 @@ typedef struct
 	qboolean ready;
 } hwcl_move_history_t;
 
-extern hwcl_backups_t HWCL_MoveBackups (hwcl_move_history_t *history,
-		const hwcl_usercmd_t *current);
+/* Opcode, two backups and the current command with light level. */
+#define HWCL_MOVE_BYTES (1 + 2 * 13 + 14)
+extern int HWCL_MovePacket (hwcl_move_history_t *history,
+		const hwcl_usercmd_t *current, unsigned char data[HWCL_MOVE_BYTES]);
 extern hwcl_usercmd_t HWCL_BuildMove (const vec3_t angles, float forward, float side, float up,
 		int buttons, int impulse, int light, double seconds);
 extern int HWCL_FrameMsec (double seconds);
