@@ -665,6 +665,20 @@ extern int HWCL_EmitAcidPuff (double now, double dt);
 enum { HWPUFF_EMIT = 1, HWPUFF_STOP = 2 };
 extern int HWCL_TeleportPuff (double now, double dt, double end);
 
+_Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
+extern void HWCL_PurifySprite (hwcl_explosion_t *ex, double now, int frames);
+extern void HWCL_LineSprite (hwcl_explosion_t *ex, double now, int frames,
+		int index, int count, double roll);
+
+static void HWCL_PurifyImpact (int model, const vec3_t pos)
+{
+	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
+	if (!ex)
+		return;
+	VectorCopy (pos, ex->origin);
+	HWCL_PurifySprite (ex, cl.time, ex->model->numframes);
+}
+
 static void HWCL_UpdatePurify2 (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*ex2;
@@ -1696,17 +1710,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_TEntSound (HWS_PURIFY1_FIRE, pos);
 		HWCL_TEntSound (HWS_PURIFY1_HIT, endPos);
 
-		ex = HWCL_NewExplosion (HWM_FCIRCLE);
-		if (ex)
-		{
-			VectorCopy (endPos, ex->origin);
-			ex->startTime = cl.time;
-			ex->flags |= MLS_ABSLIGHT;
-			ex->abslight = 128;
-			ex->skin = 0;
-			ex->scale = 100;
-			ex->endTime = ex->startTime + ex->model->numframes * 0.05;
-		}
+		HWCL_PurifyImpact (HWM_FCIRCLE, endPos);
 		return;
 	}
 
@@ -1736,7 +1740,6 @@ static void HWCL_TEntEffect (int type)
 	{
 		int	distance, pass;
 		vec3_t	endPos, midPos, curPos, distVec;
-		float	ratio;
 
 		HWCL_ReadCoords (pos);
 		HWCL_ReadCoords (endPos);
@@ -1762,13 +1765,7 @@ static void HWCL_TEntEffect (int type)
 				if (ex)
 				{
 					VectorCopy (curPos, ex->origin);
-					ex->flags |= MLS_ABSLIGHT;
-					ex->abslight = 128;
-					ex->skin = 0;
-					ratio = (float)i / (float)distance;
-					ex->scale = 200 - (int)(150.0*ratio);
-					ex->startTime = cl.time + ratio*0.75;
-					ex->endTime = ex->startTime + ex->model->numframes * (0.025 + HWCL_FRANDOM()*0.01);
+					HWCL_LineSprite (ex, cl.time, ex->model->numframes, i, distance, HWCL_FRANDOM());
 				}
 				VectorAdd (curPos, distVec, curPos);
 			}

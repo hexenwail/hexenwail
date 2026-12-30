@@ -142,6 +142,34 @@ extern "C" fn schedule_grenade_piece(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+fn lit_sprite(ex: &mut ExplosionMotion, start: f64, frames: i32, interval: f64, scale: i32) {
+    ex.flags |= 7; // MLS_ABSLIGHT
+    ex.light = 128;
+    ex.skin = 0;
+    ex.scale = scale;
+    ex.start = start;
+    ex.end = start + frames as f64 * interval;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PurifySprite"]
+extern "C" fn purify_sprite(ex: &mut ExplosionMotion, now: f64, frames: i32) {
+    lit_sprite(ex, now, frames, 0.05, 100);
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LineSprite"]
+extern "C" fn line_sprite(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, index: i32, count: i32, roll: f64,
+) {
+    // Both halves begin at index zero. Round the ratio to float before
+    // promoting for the original double-precision delay and scale math.
+    let ratio = (index as f32 / count as f32) as f64;
+    let scale = 200 - (150.0 * ratio) as i32;
+    lit_sprite(ex, now + ratio * 0.75, frames, 0.025 + roll * 0.01, scale);
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_EmitPurifyRing"]
 extern "C" fn emit_purify_ring(dt: f64, roll: i32) -> i32 {
     // The host draws once after the trail, even at a guaranteed spawn rate.
