@@ -593,14 +593,6 @@ static void HWCL_SkipAngles (int count)
 		MSG_ReadAngle ();
 }
 
-static void HWCL_SkipFloats (int count)
-{
-	int i;
-
-	for (i = 0; i < count; i++)
-		MSG_ReadFloat ();
-}
-
 #include "cl_hw_projectiles.inc"
 
 /* The original HexenWorld client's FindState, for the temp entities that
@@ -1107,16 +1099,15 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_SET_VIEW_TINT:
 		case HW_SVC_SET_VIEW_FLAGS:
 		case HW_SVC_CLEAR_VIEW_FLAGS:
+		case HW_SVC_SMALLKICK:
+		case HW_SVC_BIGKICK:
 			HWCL_ReadView (command, &hwcl_server_state.viewentity, &hwcl_view_drawflags);
 			break;
 		case HW_SVC_SERVERDATA:
 			HWCL_ParseServerData ();
 			break;
 		case HW_SVC_TIME:
-			/* A resync of the Siege timer, not of the clock: moving
-			 * cl.mtime here is what froze cl.time at T+0.1.  #308. */
-			HWCL_ClockServerTime (&hwcl_server_state.clock,
-					MSG_ReadFloat (), cl.time);
+			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
 			break;
 		case HW_SVC_LIGHTSTYLE:
 			CL_ReadLightstyle (true);
@@ -1141,24 +1132,16 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TryStatic ());
 			break;
 		case HW_SVC_START_EFFECT:
-			if (!HWCL_ParseStartEffect ())
+			if (!HWCL_ParseStartEffect (hw_net_message.cursize))
 				return;
 			break;
 		case HW_SVC_END_EFFECT:
-			command = MSG_ReadByte ();
-			if (msg_badread)
+			if (!CL_EndHWEffect ())
 				return;
-			CL_EndHWEffect (command);
 			break;
 		case HW_SVC_CENTERPRINT:
 		case HW_SVC_FINALE:
 			Host_Propagate (CL_TryDisplay (svc_centerprint, true));
-			break;
-		case HW_SVC_SMALLKICK:
-			V_SetPunchAngle (-2);
-			break;
-		case HW_SVC_BIGKICK:
-			V_SetPunchAngle (-4);
 			break;
 		case HW_SVC_SPAWNSTATICSOUND:
 			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
@@ -1181,19 +1164,8 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseDownload ();
 			break;
 		case HW_SVC_PLAYERINFO:
-			{
-				int slot = hwcl_server_state.viewentity - 1;
-				HWCL_ParsePlayerInfo ();
-				if (slot >= 0 && slot < HWCL_MAX_CLIENTS &&
-					hwcl_server_state.players[slot].active)
-				{
-					entity_t *ent = &cl_entities[cl.viewentity];
-					const hwcl_entity_state_t *state =
-						&hwcl_server_state.players[slot];
-					VectorCopy (state->origin, ent->baseline.origin);
-					ent->baseline.flags |= BE_ON;
-				}
-			}
+			HWCL_ParsePlayerInfo ();
+			HWCL_PublishPlayerView (hwcl_server_state.players, hwcl_server_state.viewentity);
 			break;
 		case HW_SVC_NAILS:
 			HWCL_ParseNails ();
@@ -1234,7 +1206,7 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TryParticles (svc_particle4, HWCL_ParticleType));
 			break;
 		case HW_SVC_TURN_EFFECT:
-			if (!HWCL_ParseTurnEffect ())
+			if (!CL_TurnHWEffect ())
 				return;
 			break;
 		case HW_SVC_UPDATE_EFFECT:
@@ -1242,7 +1214,10 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_MULTIEFFECT:
-			if (!HWCL_ParseMultiEffect ())
+			if (!HWCL_ReadMultiEffectType ())
+				return;
+			CL_MultiHWEffect ();
+			if (msg_badread)
 				return;
 			break;
 		case HW_SVC_RAINEFFECT:

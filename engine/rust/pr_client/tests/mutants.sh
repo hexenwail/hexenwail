@@ -12,7 +12,7 @@ ln -s "$PWD/common" "$work/"
 ln -s "$PWD"/engine/{h2shared,hexen2,hexenworld} "$work/engine/"
 ln -s "$PWD"/engine/rust/*.h "$rust/"
 cp engine/rust/{Cargo.toml,build.rs} "$rust/"
-cp -r engine/rust/src/{lib.rs,c_cast.rs,pr_*,msg_io.rs,sizebuf.rs} "$rust/src/"
+cp -r engine/rust/src/{lib.rs,c_cast.rs,orientation.rs,pr_*,msg_io.rs,sizebuf.rs} "$rust/src/"
 cp scripts/check-rust-pr-client.sh "$work/scripts/"
 cp -r engine/rust/pr_client/tests "$rust/pr_client/"
 orig=$PWD/engine/rust/src/pr_client.rs
