@@ -336,6 +336,9 @@ static qboolean HWCL_TEntStream (int type, int ent, int flags, int tag,
 extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
 extern void HWCL_InitCrossbowHit (hwcl_explosion_t *ex, double now, const vec3_t pos,
 		const vec3_t direction, const vec3_t angles, int spin);
+extern int HWCL_CubeBeam (const vec3_t cube, const vec3_t target, vec3_t source, vec3_t dest);
+extern void HWCL_RadialBolt (const vec3_t origin, int yaw, int pitch, vec3_t dest,
+		void (*direction)(float, float, float, vec3_t));
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -1965,7 +1968,7 @@ static void HWCL_TEntEffect (int type)
 	{
 		int	ent2;
 		qboolean	have1, have2;
-		vec3_t	org2, source, dest;
+		vec3_t org2, source = {0}, dest = {0};
 
 		ent = MSG_ReadShort ();
 		ent2 = MSG_ReadShort ();
@@ -1973,25 +1976,8 @@ static void HWCL_TEntEffect (int type)
 			return;
 		have1 = HWCL_TEntEntityOrigin (ent, org);
 		have2 = HWCL_TEntEntityOrigin (ent2, org2);
-		if (!have1 && !have2)
+		if (!HWCL_CubeBeam (have1 ? org : NULL, have2 ? org2 : NULL, source, dest))
 			return;
-		if (have1)
-			VectorCopy (org, source);
-		else
-		{	/* don't know where the cube is: put it all at the target */
-			VectorCopy (org2, source);
-			source[2] += 10;
-		}
-		if (have2)
-		{
-			VectorCopy (org2, dest);
-			dest[2] += 30;
-		}
-		else
-		{	/* don't know where the victim is: put it all at the cube */
-			VectorCopy (source, dest);
-			dest[2] += 10;
-		}
 		HWCL_TEntSound (HWS_SUNSTAFF, source);
 		HWCL_TEntSound (HWS_SUNHIT, dest);
 		R_SunStaffTrail (dest, source);
@@ -2007,13 +1993,10 @@ static void HWCL_TEntEffect (int type)
 		HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
 		for (i = 0; i < 10; i++)
 		{	/* make some lightning */
-			vec3_t	dest;
-			float	tempAng, tempPitch;
+			vec3_t dest = {0};
+			int yaw = rand();
 
-			tempAng = (rand() % 628) / 100.0;
-			tempPitch = (rand() % 628) / 100.0;
-			HWCL_TEntDirection (tempAng, tempPitch, 75, dest);
-			VectorAdd (dest, pos, dest);
+			HWCL_RadialBolt (pos, yaw, rand(), dest, HWCL_TEntDirection);
 			if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, i, i, 0.5, 0,
 					HWM_STLGHTNG, -1, -1, -1, pos, dest, NULL))
 				break;
