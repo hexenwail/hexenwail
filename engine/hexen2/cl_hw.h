@@ -24,7 +24,8 @@ typedef struct {
 } hwcl_serverdata_t;
 /* Header: 0 unsupported protocol, -1 invalid directory, 1 ready to mount. */
 int HWCL_ReadServerHeader (hwcl_serverdata_t *data, int *protocol, int *servercount);
-int HWCL_ReadServerPlayer (hwcl_serverdata_t *data, int protocol, float *maxspeed, float *entgravity);
+int HWCL_ReadServerPlayer (hwcl_serverdata_t *data, int protocol);
+void HWCL_ReadMoveVar (int service);
 typedef struct {
 	double started, sent;
 	int attempts;
