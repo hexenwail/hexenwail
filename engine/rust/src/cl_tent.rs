@@ -543,9 +543,28 @@ extern "C" fn launch_meteor(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 6]
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_MeteorImpact"]
-extern "C" fn meteor_impact(distance: &mut f32, dt: f64) -> i32 {
+extern "C" fn meteor_impact(
+    ex: &mut ExplosionMotion, distance: &mut f32, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
+) -> i32 {
     *distance = (*distance as f64 - 1600.0 * dt) as f32;
-    if dt <= 0.05 { 12 } else { 5 }
+    let bursts = if dt <= 0.05 { 12 } else { 5 };
+    if *distance <= 0.0 { return bursts; }
+
+    let mut last = ex.previous;
+    for step in 1..=10 {
+        let t = 0.1 * step as f64;
+        let mut point = core::array::from_fn(|i| {
+            // VectorScale stored a float before VectorMA added the old origin.
+            let scaled = (ex.origin[i] as f64 * t) as f32;
+            (scaled as f64 + (1.0 - t) * ex.previous[i] as f64) as f32
+        });
+        if empty(&mut point) == 0 {
+            ex.origin = last;
+            return bursts;
+        }
+        last = point;
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

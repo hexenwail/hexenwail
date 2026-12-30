@@ -611,36 +611,27 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 
 extern int HWCL_MeteorBudget (double dt, int *last_roll);
 extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, const int rolls[6]);
-extern int HWCL_MeteorImpact (float *distance, double dt);
+extern int HWCL_MeteorImpact (hwcl_explosion_t *ex, float *distance, double dt,
+		int (*empty)(vec3_t));
 extern void HWCL_MeteorBurst (hwcl_explosion_t *ex, const vec3_t centre, double now,
 		int frames, int light, int scale, int delay);
+
+static int HWCL_MeteorEmpty (vec3_t point)
+{
+	return HWCL_TEntEmpty (point);
+}
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 {
 	int	i, maxI;
 	hwcl_explosion_t	*ex2;
-	vec3_t	tempVect, oldPos;
-	int	hitWall = 0;
+	vec3_t oldPos;
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_fireball);
 
-	/* Probe the BSP only while the meteor has travel distance left. */
-	maxI = HWCL_MeteorImpact (&ex->data, host_frametime);
-	if (ex->data > 0)
-	{
-		VectorCopy (ex->oldorg, tempVect);
-		for (i = 0; (i < 10) && (!hitWall); i++)
-		{
-			VectorCopy (tempVect, oldPos);
-			VectorScale (ex->origin, .1 * (i+1), tempVect);
-			VectorMA (tempVect, 1.0 - (.1 * (i+1)), ex->oldorg, tempVect);
-			if (!HWCL_TEntEmpty (tempVect))
-				hitWall = 1;
-		}
-		if (!hitWall)
-			return;
-		VectorCopy (oldPos, ex->origin);
-	}
+	maxI = HWCL_MeteorImpact (ex, &ex->data, host_frametime, HWCL_MeteorEmpty);
+	if (!maxI)
+		return;
 
 	for (i = 0; i < maxI; i++)
 	{
