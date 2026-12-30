@@ -565,7 +565,7 @@ extern int HWCL_ChunkImpact (hwcl_explosion_t *ex, int material,
 extern int HWCL_StepChunk (hwcl_explosion_t *ex, int material, int moving,
 		double now, double dt, double gravity, vec3_t smoke, int (*random_draw)(void));
 
-static float HWCL_ImpactSpeed (vec3_t velocity)
+static float HWCL_NormalizeFast (vec3_t velocity)
 {
 	return VectorNormalizeFast (velocity);
 }
@@ -577,7 +577,7 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 
 	if (!moving)
 	{
-		int hit = HWCL_ChunkImpact (ex, (int)ex->data, HWCL_ImpactSpeed, rand);
+		int hit = HWCL_ChunkImpact (ex, (int)ex->data, HWCL_NormalizeFast, rand);
 		if (hit > 0)
 		{
 			vec3_t dmin = {-40, -40, 10};
@@ -784,11 +784,6 @@ extern hwcl_line_t HWCL_ExplosionLine (const vec3_t start, const vec3_t end,
 extern void HWCL_LineSprite (hwcl_line_t *line, int index, hwcl_explosion_t *ex,
 		double now, int frames, double roll);
 
-static float HWCL_NormalizeLine (vec3_t step)
-{
-	return VectorNormalizeFast (step);
-}
-
 static void HWCL_LitImpact (int model, const vec3_t pos)
 {
 	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
@@ -834,23 +829,14 @@ extern void HWCL_StepPuff (vec3_t velocity, const vec3_t delta, const vec3_t dir
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
-	vec3_t delta, direction;
-
-	/* angles holds the swirl centre. Keep the native fast normalization. */
-	VectorSubtract (ex->angles, ex->origin, delta);
-	VectorCopy (delta, direction);
-	VectorNormalizeFast (direction);
-	HWCL_StepPuff (ex->velocity, delta, direction, HWCL_FRANDOM ());
-
+	HWCL_StepPuff (ex, HWCL_FRANDOM (), HWCL_NormalizeFast);
 	R_RocketTrail (ex->oldorg, ex->origin, rt_magicmissile);
 }
 
 static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*ex2;
-	float	angle;
 	int	action = HWCL_TeleportPuff (cl.time, host_frametime, ex->endTime);
-	float	sine, cosine;
 
 	if (action & HWPUFF_STOP)
 		ex->frameFunc = NULL;
@@ -860,10 +846,8 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 		ex2 = HWCL_NewExplosion (HWM_SM_BLUE);
 		if (ex2)
 		{
-			angle = HWCL_FRANDOM() * 3.14159;
 			VectorCopy (ex->origin, ex2->origin);
-			q_sincosrad (angle, &sine, &cosine);
-			HWCL_LaunchPuff (ex2, cl.time, cosine, sine, ex2 == ex);
+			HWCL_LaunchPuff (ex2, cl.time, HWCL_FRANDOM (), ex2 == ex, q_sincosrad);
 			ex2->frameFunc = HWCL_TelPuffMove;
 		}
 	}
@@ -1489,7 +1473,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (endPos);
 		if (msg_badread)
 			return;
-		line = HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeLine);
+		line = HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeFast);
 		for (i = 0; i < 2 * line.count; i++)
 		{
 			ex = HWCL_NewExplosion (models[rand() % 3]);
