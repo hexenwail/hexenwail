@@ -584,6 +584,30 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 		R_RocketTrail (ex->oldorg, ex->origin, trail);
 }
 
+extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, double now, int ice,
+		int shatter, const int rolls[10]);
+
+static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter)
+{
+	const int ice = material == THINGTYPE_ICE;
+	const int count = host_frametime < 0.07 ? (ice ? 9 : 8) : 4;
+
+	for (int i = 0; i < count; ++i)
+	{
+		int rolls[10];
+		hwcl_explosion_t *ex = HWCL_NewExplosion (ice ? HWM_SHARD : HWM_TEMPMETR);
+		if (!ex)
+			break;
+		for (int j = 0; j < 10; ++j)
+			rolls[j] = rand();
+		VectorCopy (pos, ex->origin);
+		HWCL_LaunchImpactChunk (ex, cl.time, ice, shatter, rolls);
+		ex->frameFunc = HWCL_ChunkThink;
+		ex->exflags = HWEX_ROTATE;
+		ex->data = material;
+	}
+}
+
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 {
@@ -1109,32 +1133,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_METEORHIT:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		/* always make 8 meteors */
-		i = (host_frametime < .07) ? 0 : 4;	/* based on framerate */
-		for ( ; i < 8; i++)
-		{
-			ex = HWCL_NewExplosion (HWM_TEMPMETR);
-			if (!ex)
-				break;
-			VectorCopy (pos, ex->origin);
-			ex->frameFunc = HWCL_ChunkThink;
-			ex->velocity[0] += (rand() % 400) - 200;
-			ex->velocity[1] += (rand() % 400) - 200;
-			ex->velocity[2] += (rand() % 200) + 150;
-			ex->angles[0] = rand() % 360;
-			ex->angles[1] = rand() % 360;
-			ex->angles[2] = rand() % 360;
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = (rand() % 850) - 425;
-			ex->avel[1] = (rand() % 850) - 425;
-			ex->avel[2] = (rand() % 850) - 425;
-			ex->scale = 45 + (rand() % 10);
-			ex->data = THINGTYPE_METEOR;
-			ex->skin = 0;
-			VectorScale (ex->avel, 4.0, ex->avel);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + 4.0;
-		}
+		HWCL_ImpactChunks (pos, THINGTYPE_METEOR, false);
 		/* make the actual explosion */
 		i = (host_frametime < .07) ? 0 : 8;
 		for ( ; i < 11; i++)
@@ -1304,38 +1303,7 @@ static void HWCL_TEntEffect (int type)
 			R_AddDecal (pos, DECAL_IMPACT);
 #endif
 		if (cnt2)
-		{
-			i = (host_frametime < .07) ? 0 : 5;	/* based on framerate */
-			for ( ; i < 9; i++)
-			{
-				ex = HWCL_NewExplosion (HWM_SHARD);
-				if (!ex)
-					break;
-				VectorCopy (pos, ex->origin);
-				ex->frameFunc = HWCL_ChunkThink;
-				ex->velocity[0] += (rand() % 1000) - 500;
-				ex->velocity[1] += (rand() % 1000) - 500;
-				ex->velocity[2] += (rand() % 200 ) - 50;
-				ex->angles[0] = rand() % 360;
-				ex->angles[1] = rand() % 360;
-				ex->angles[2] = rand() % 360;
-				ex->exflags = HWEX_ROTATE;
-				ex->avel[0] = (rand() % 850) - 425;
-				ex->avel[1] = (rand() % 850) - 425;
-				ex->avel[2] = (rand() % 850) - 425;
-				if (cnt2 == 2)
-					ex->scale = 65 + (rand() % 10);
-				else	ex->scale = 35 + (rand() % 10);
-				ex->data = THINGTYPE_ICE;
-				ex->skin = 0;
-				ex->flags |= DRF_TRANSLUCENT|MLS_ABSLIGHT;
-				ex->abslight = 128;
-				ex->startTime = cl.time;
-				ex->endTime = ex->startTime + 2.0;
-				if (cnt2 == 2)
-					ex->endTime += 3.0;
-			}
-		}
+			HWCL_ImpactChunks (pos, THINGTYPE_ICE, cnt2 == 2);
 		else
 		{
 			vec3_t	dmin = {-10, -10, -10};

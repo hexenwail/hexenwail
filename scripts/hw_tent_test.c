@@ -851,6 +851,49 @@ static void test_effects (void)
 		}
 	}
 
+	/* Replay the original ten draws per chunk before the impact sprites. */
+	static const struct { int type, hit, full, reduced, scale, lifetime; } debris[] = {
+		{HWTE_METEORHIT, 0, 8, 4, 45, 4},
+		{HWTE_ICEHIT, 0, 0, 0, 0, 0},
+		{HWTE_ICEHIT, 1, 9, 4, 35, 2},
+		{HWTE_ICEHIT, 2, 9, 4, 65, 5}
+	};
+	for (i = 0; i < sizeof(debris) / sizeof(debris[0]); ++i)
+	for (r = 0; r < 3; ++r)
+	{
+		int type = debris[i].type, ice = type == HWTE_ICEHIT;
+		int count = r ? debris[i].reduced : debris[i].full;
+		int sprites = ice ? 1 : (r ? 3 : 11);
+		reset_world ();
+		host_frametime = r ? 0.07 : 0.069;
+		models_missing = r == 2;
+		begin (type);
+		put_coord3 (10, 20, 30);
+		if (ice) put_byte (debris[i].hit);
+		srand (42);
+		run_exact (type, "impact debris");
+		expect (live_explosions () == (models_missing ? 0 : count + sprites), "impact detail budget", type);
+		if (models_missing)
+			continue;
+		srand (42);
+		for (n = 0; n < count; ++n)
+		{
+			ex = &hwcl_explosions[n];
+			for (int j = 0; j < 2; ++j)
+				expect (ex->velocity[j] == (ice ? rand () % 1000 - 500 : rand () % 400 - 200),
+						"impact spread", type);
+			expect (ex->velocity[2] == rand () % 200 + (ice ? -50 : 150), "impact lift", type);
+			for (int j = 0; j < 3; ++j)
+				expect (ex->angles[j] == rand () % 360, "impact angles", type);
+			for (int j = 0; j < 3; ++j)
+				expect (ex->avel[j] == (rand () % 850 - 425) * (ice ? 1 : 4), "impact spin", type);
+			expect (ex->scale == debris[i].scale + rand () % 10 && ex->endTime == cl.time + debris[i].lifetime &&
+					ex->data == (ice ? THINGTYPE_ICE : THINGTYPE_METEOR) && ex->exflags == HWEX_ROTATE &&
+					ex->flags == (ice ? DRF_TRANSLUCENT | MLS_ABSLIGHT : 0) && ex->abslight == (ice ? 128 : 0),
+					"impact scale, lifetime and lighting", type);
+		}
+	}
+
 	/* SUNSTAFF_CHEAP and CHAINLIGHTNING carry an entity too */
 	for (b = 0; b < sizeof(bad_ents) / sizeof(bad_ents[0]); b++)
 	{

@@ -43,6 +43,34 @@ struct ExplosionMotion {
     animation: i32,
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LaunchImpactChunk"]
+extern "C" fn launch_impact_chunk(
+    ex: &mut ExplosionMotion, now: f64, ice: i32, shatter: i32, rolls: &[i32; 10],
+) {
+    // Both effects draw velocity, orientation, spin, then scale in that order.
+    let (spread, lift, spin) = if ice != 0 { (500, -50, 1) } else { (200, 150, 4) };
+    ex.velocity[0] = (rolls[0] % (2 * spread) - spread) as f32;
+    ex.velocity[1] = (rolls[1] % (2 * spread) - spread) as f32;
+    ex.velocity[2] = (rolls[2] % 200 + lift) as f32;
+    for i in 0..3 {
+        ex.angles[i] = (rolls[3 + i] % 360) as f32;
+        ex.angular_velocity[i] = ((rolls[6 + i] % 850 - 425) * spin) as f32;
+    }
+    ex.skin = 0;
+    ex.start = now;
+    if ice != 0 {
+        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+        ex.light = 128;
+        ex.scale = (if shatter != 0 { 65 } else { 35 }) + rolls[9] % 10;
+        ex.end = now + 2.0;
+        if shatter != 0 { ex.end += 3.0; }
+    } else {
+        ex.scale = 45 + rolls[9] % 10;
+        ex.end = now + 4.0;
+    }
+}
+
 // Called after any collision sound or blood splash, before the trail draws.
 // Return H2 renderer trail numbers, not the original HW wire numbering.
 #[cfg(feature = "cl_hw_serverdata")]
