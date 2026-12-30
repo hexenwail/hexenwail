@@ -361,7 +361,7 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 extern int HWCL_TryGrenadeSound (int *next, int channels, vec3_t origin,
 		int (*draw)(void));
 
-extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, const float *power, double now,
+extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
 		int (*draw)(void), int rand_max,
 		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward);
 
@@ -375,13 +375,13 @@ static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-	Host_Propagate (HWCL_TryGrenadePieces (ex, &ex->data, cl.time, rand, RAND_MAX,
+	Host_Propagate (HWCL_TryGrenadePieces (ex, cl.time, rand, RAND_MAX,
 			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think));
 }
 
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 		"cl_tent.rs grenade child models");
-extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, float *power, double now,
+extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, double now,
 		int frames, int rising, int (*draw)(void), int rand_max,
 		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward);
 
@@ -389,7 +389,7 @@ static int HWCL_StepGrenadeFragment (hwcl_explosion_t *ex, double now, int frame
 		int rising, int (*draw)(void))
 {
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-	return HWCL_TryGrenadeFragment (ex, &ex->data, now, frames, rising, draw, RAND_MAX,
+	return HWCL_TryGrenadeFragment (ex, now, frames, rising, draw, RAND_MAX,
 			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think);
 }
 
@@ -437,13 +437,13 @@ _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_
 extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		int (*byte_read)(void), int (*draw)(void), double now);
 
-extern int HWCL_TryMeteorWave (const hwcl_explosion_t *emitter, const float *distance,
+extern int HWCL_TryMeteorWave (const hwcl_explosion_t *emitter,
 		double now, double dt, int (*draw)(void), hwcl_explosion_update_fn update);
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex);
 
 static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 {
-	Host_Propagate (HWCL_TryMeteorWave (ex, &ex->data, cl.time, host_frametime, rand,
+	Host_Propagate (HWCL_TryMeteorWave (ex, cl.time, host_frametime, rand,
 			HWCL_MeteorBlastThink));
 }
 
@@ -453,12 +453,12 @@ _Static_assert (HWTE_PURIFY2_MISSILE == 71 && HWTE_SWORD_SHOT == 72 && HWTE_METE
 		HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79 && HWTE_ACID_BLOB_FLY == 80 &&
 		rt_smoke == 1 && rt_acidball == 16 && HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 &&
 		HWEX_STILL_FRAME == 4 && DRF_TRANSLUCENT == 128, "cl_tent.rs shot launch styles");
-extern void HWCL_StepShot (hwcl_explosion_t *ex, int trail, float *data, double now, double dt);
+extern void HWCL_StepShot (hwcl_explosion_t *ex, double now, double dt);
 
 static void HWCL_UpdateShot (hwcl_explosion_t *ex)
 {
 	/* Both endpoints include the muzzle slide until this callback returns. */
-	HWCL_StepShot (ex, ex->trail, &ex->data, cl.time, host_frametime);
+	HWCL_StepShot (ex, cl.time, host_frametime);
 }
 
 _Static_assert (HWTE_HWRAVENDIE == 38 && HWTE_HWRAVENEXPLODE == 39, "cl_tent.rs raven packets");
@@ -473,7 +473,7 @@ extern int HWCL_TryReadExplosionLine (int (*point)(vec3_t), float (*normalize)(v
 		double now, int (*draw)(void), double unit);
 
 _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
-extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
+extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, double now, double dt,
 		int (*draw)(void));
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
 		(DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER) == 128, "cl_tent.rs trail sprites");
@@ -481,7 +481,7 @@ _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME ==
 static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 {
 	/* Allocation can recycle the shot after the trail has been drawn. */
-	Host_Propagate (HWCL_TryTrailSprite (shot, shot->trail, cl.time, host_frametime, rand));
+	Host_Propagate (HWCL_TryTrailSprite (shot, cl.time, host_frametime, rand));
 }
 
 _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE == 64 && HWM_NULL == 65,
@@ -491,7 +491,7 @@ extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int 
 		hwcl_explosion_update_fn meteor, hwcl_explosion_update_fn teleport);
 _Static_assert (rt_magicmissile == 13, "cl_tent.rs teleport puff trail");
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
-extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, hwcl_explosion_update_fn *frame,
+extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent,
 		double now, double dt, int (*draw)(void), double unit,
 		hwcl_explosion_update_fn update);
 
@@ -502,7 +502,7 @@ static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 
 static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
-	Host_Propagate (HWCL_TryTeleportPuff (ex, &ex->frameFunc, cl.time, host_frametime,
+	Host_Propagate (HWCL_TryTeleportPuff (ex, cl.time, host_frametime,
 			rand, 1.0 / RAND_MAX, HWCL_TelPuffMove));
 }
 
@@ -542,10 +542,9 @@ _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 		HWM_XPSPBLUE == 54 && HWM_SPARK0 == 55 && HWM_AXPLSN_1 == 66 &&
 		HWM_AXPLSN_2 == 67 && HWM_AXPLSN_5 == 68, "cl_tent.rs burst model slots");
 _Static_assert (rt_fireball == 7, "cl_tent.rs meteor trail");
-extern int HWCL_TryStepMeteor (hwcl_explosion_t *ex, float *distance, double dt,
+extern int HWCL_TryStepMeteor (hwcl_explosion_t *ex, double dt,
 		int (*empty)(vec3_t),
-		double now, int (*draw)(void),
-		void (*retire)(hwcl_explosion_t *));
+		double now, int (*draw)(void));
 
 _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
 extern int HWCL_TryReadSpellImpact (int type,
@@ -557,15 +556,9 @@ _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
 		int (*draw)(void));
 
-static void HWCL_RetireMeteor (hwcl_explosion_t *ex)
-{
-	ex->model = NULL;
-	ex->endTime = cl.time;
-}
-
 static int HWCL_StepMeteor (hwcl_explosion_t *ex, double dt, int (*empty)(vec3_t))
 {
-	return HWCL_TryStepMeteor (ex, &ex->data, dt, empty, cl.time, rand, HWCL_RetireMeteor);
+	return HWCL_TryStepMeteor (ex, dt, empty, cl.time, rand);
 }
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)

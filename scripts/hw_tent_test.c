@@ -799,7 +799,7 @@ static void test_puff_motion (void)
 	puff_roll = 0;
 	parent->endTime = 5;
 	parent->frameFunc = HWCL_TelEffectUpdate;
-	int status = HWCL_TryTeleportPuff (parent, &parent->frameFunc, 2.4, .1,
+	int status = HWCL_TryTeleportPuff (parent, 2.4, .1,
 			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove);
 	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
 			"puff schedules parent and installs orbit update", -1);
@@ -824,7 +824,7 @@ static void test_puff_motion (void)
 	VectorSet (parent->origin, 16, 28, 30);
 	parent->endTime = 3;
 	parent->frameFunc = HWCL_TelEffectUpdate;
-	status = HWCL_TryTeleportPuff (parent, &parent->frameFunc, 3, .1,
+	status = HWCL_TryTeleportPuff (parent, 3, .1,
 			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove);
 	puff = *parent;
 	expect (!status && puff.frameFunc == HWCL_TelPuffMove && puff.startTime == 3.01 &&
@@ -2961,7 +2961,7 @@ static void test_effects (void)
 		ex = HWCL_NewExplosion (HWM_GEN_EXPL);
 		ex->data = 250;
 		int count = r ? 8 : 6;
-		expect (!HWCL_TryGrenadePieces (ex, &ex->data, 10, r ? max_grenade_draw : zero_grenade_draw,
+		expect (!HWCL_TryGrenadePieces (ex, 10, r ? max_grenade_draw : zero_grenade_draw,
 				RAND_MAX, HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think) &&
 				live_explosions () == count + 1, "full grenade burst size", r);
 		for (n = 1; n <= count; ++n)
@@ -3265,7 +3265,7 @@ static void test_effects (void)
 		VectorSet (emitter.origin, 10, -20, 30);
 		emitter.data = 245.5f;
 		meteor_roll = roll - 6; /* first launch precedes the fractional roll */
-		int status = HWCL_TryMeteorWave (&emitter, &emitter.data, 3.25, .0625, draw_meteor,
+		int status = HWCL_TryMeteorWave (&emitter, 3.25, .0625, draw_meteor,
 				HWCL_MeteorBlastThink);
 		int count = 1 + (roll == 125);
 		expect (!status && live_explosions () == count && meteor_roll == roll + 1 + 6 * (count - 1),
@@ -3497,9 +3497,10 @@ static void test_effects (void)
 	{
 		reset_world ();
 		ex = HWCL_NewExplosion (HWM_BLAST);
+		ex->trail = rt_purify;
 		sound_roll = rates[i].roll;
 		int loads = mod_calls;
-		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt, draw_sound);
+		int status = HWCL_TryTrailSprite (ex, 0, rates[i].dt, draw_sound);
 		expect (!status && live_explosions () == 1 + rates[i].spawn &&
 				mod_calls == loads + rates[i].spawn &&
 				(!rates[i].spawn || hwcl_explosions[1].model == HWCL_TEntModel (HWM_RING)),

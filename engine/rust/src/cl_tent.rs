@@ -777,9 +777,9 @@ pub(crate) fn rocket_trail(start: &mut Vec3, end: &mut Vec3, kind: i32) {
 // The frame has already been selected; draw before changing the shot.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepShot"]
-extern "C" fn step_shot(
-    ex: &mut ExplosionMotion, trail: i32, data: &mut f32, now: f64, dt: f64,
-) {
+extern "C" fn step_shot(slot: &mut ExplosionRecord, now: f64, dt: f64) {
+    let ex = &mut slot.motion;
+    let trail = slot.trail;
     rocket_trail(&mut ex.previous, &mut ex.origin, trail);
     const BLOOD: i32 = 2;
     const VORPAL: i32 = 11;
@@ -789,7 +789,7 @@ extern "C" fn step_shot(
             if ex.scale <= 0 { ex.end = now - 1.0; }
         }
         VORPAL => {
-            *data = sword_frame(now);
+            slot.data = sword_frame(now);
             ex.flags |= 7; // MLS_ABSLIGHT
             ex.light = 128;
             ex.skin = 1 - ((now * 20.0) as i32 & 1);
@@ -933,23 +933,22 @@ fn stop_grenade(parent: &mut ExplosionMotion) {
 // Plan one piece at a time: only successful allocations consume motion
 // draws, and the allocator can recycle the original parent between rolls.
 /// # Safety
-/// Parent and power address the motion prefix and data of one live slot.
-/// Allocation may replace its contents but not its address.
+/// Parent is a live slot. Allocation may replace its contents but not its address.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadePieces"]
 unsafe extern "C" fn try_grenade_pieces(
-    parent: *mut ExplosionMotion, power: *const f32, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
+    parent: *mut ExplosionRecord, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
     lateral: ExplosionUpdate, upward: ExplosionUpdate,
 ) -> i32 {
     // SAFETY: release the motion prefix before the first model lookup or allocation.
-    stop_grenade(unsafe { &mut *parent });
+    stop_grenade(unsafe { &mut (*parent).motion });
     let count = 6 + (draw() & 2);
     for index in 0..count {
         let id = if draw() & 1 != 0 { 0 } else { 2 };
         let status = with_framed_model(id, |model, frames| {
             let slot = alloc_explosion(model);
             // SAFETY: inherit both fields from the occupant after allocation.
-            let (origin, power) = unsafe { ((*parent).origin, *power) };
+            let (origin, power) = unsafe { ((*parent).motion.origin, (*parent).data) };
             let mut piece = ExplosionMotion { origin, ..Default::default() };
             let kind = (index + 1) % 3;
             let power = launch_grenade_piece(&mut piece, now, frames, kind, power, draw, rand_max);
@@ -1052,31 +1051,31 @@ fn plan_grenade_child(
 }
 
 /// # Safety
-/// Parent and power point to the disjoint motion prefix and data field of
-/// one live slot. Draws cannot reenter the pool. Allocation can replace the
-/// contents of that slot, but its address stays valid throughout the call.
+/// Parent is a live slot. Draws cannot reenter the pool. Allocation can
+/// replace its contents, but its address stays valid throughout the call.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadeFragment"]
 unsafe extern "C" fn try_grenade_fragment(
-    parent: *mut ExplosionMotion, power: *mut f32, now: f64, frames: i32, rising: i32,
+    parent: *mut ExplosionRecord, now: f64, frames: i32, rising: i32,
     draw: extern "C" fn() -> i32, rand_max: i32,
     lateral: ExplosionUpdate, upward: ExplosionUpdate,
 ) -> i32 {
     // SAFETY: both exclusive borrows end before any child can reuse the slot.
     let count = unsafe {
-        schedule_grenade_piece(&mut *parent, &mut *power, now, frames, rising, draw, rand_max)
+        let record = &mut *parent;
+        schedule_grenade_piece(&mut record.motion, &mut record.data, now, frames, rising, draw, rand_max)
     };
     let update = if rising != 0 { upward } else { lateral };
     // A child can replace its own parent. Never retain a pool reference
     // across allocation or reuse the previous child's starting point.
     for _ in 0..count {
         // SAFETY: copy from the current occupant before lookup and allocation.
-        let origin = unsafe { (*parent).origin };
+        let origin = unsafe { (*parent).motion.origin };
         let child = plan_grenade_child(&origin, rising, draw, rand_max);
         let status = with_framed_model(child.model, |model, frames| {
             let slot = alloc_explosion(model);
             // SAFETY: unlike the pre-allocation origin, power follows slot reuse.
-            let power = unsafe { *power };
+            let power = unsafe { (*parent).data };
             let mut piece = ExplosionMotion::default();
             let power = init_grenade_child(&mut piece, &child, now, frames, power, rising);
             slot.publish(&piece, Some(update), power);
@@ -1264,10 +1263,10 @@ const SMOKE_RING: i32 = 7;
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryTrailSprite"]
 unsafe extern "C" fn try_trail_sprite(
-    shot: *mut ExplosionMotion, trail: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
+    shot: *mut ExplosionRecord, now: f64, dt: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
     // SAFETY: borrow only for drawing, never across lookup or allocation.
-    let motion = unsafe { &mut *shot };
+    let (motion, trail) = unsafe { (&mut (*shot).motion, (*shot).trail) };
     rocket_trail(&mut motion.previous, &mut motion.origin, trail);
     let ring = trail == 19;
     let spawn = if ring {
@@ -1281,7 +1280,7 @@ unsafe extern "C" fn try_trail_sprite(
     with_model(if ring { 78 } else { 83 }, |model| {
         let slot = alloc_explosion(model);
         // SAFETY: trail drawing has ended and the slot address survives reuse.
-        let (origin, angles) = unsafe { ((*shot).origin, (*shot).angles) };
+        let (origin, angles) = unsafe { ((*shot).motion.origin, (*shot).motion.angles) };
         let mut sprite = ExplosionMotion {
             origin, angles,
             start: now,
@@ -1301,12 +1300,11 @@ unsafe extern "C" fn try_trail_sprite(
 }
 
 /// # Safety
-/// Emitter and distance point into the same live slot. The pool can reuse
-/// its storage between launches, but both addresses remain valid.
+/// Emitter points to a live slot whose address survives reuse between launches.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryMeteorWave"]
 unsafe extern "C" fn try_meteor_wave(
-    emitter: *const ExplosionMotion, distance: *const f32, now: f64, dt: f64,
+    emitter: *const ExplosionRecord, now: f64, dt: f64,
     draw: extern "C" fn() -> i32, update: ExplosionUpdate,
 ) -> i32 {
     let rate = if dt <= 0.05 { 16.0 } else { 8.0 };
@@ -1333,7 +1331,7 @@ unsafe extern "C" fn try_meteor_wave(
             meteor.scale = 200 + draw() % 120;
             let slot = alloc_explosion(model);
             // SAFETY: snapshot this launch's current parent, not the original wave.
-            let (origin, distance) = unsafe { ((*emitter).origin, *distance) };
+            let (origin, distance) = unsafe { ((*emitter).motion.origin, (*emitter).data) };
             meteor.origin = origin;
             meteor.origin[0] += x;
             meteor.origin[1] += y;
@@ -1372,34 +1370,39 @@ fn step_meteor_flight(
 }
 
 /// # Safety
-/// The client owns a live C explosion slot with an initialized motion
-/// prefix and a disjoint distance field. Trail and collision callbacks
+/// The client owns a live explosion record. Trail and collision callbacks
 /// must not retain references or recycle the slot. Burst allocations may
 /// recycle it but the pool storage stays valid through retirement.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryStepMeteor"]
 unsafe extern "C" fn try_step_meteor(
-    slot: *mut ExplosionMotion, distance: *mut f32, dt: f64,
+    slot: *mut ExplosionRecord, dt: f64,
     empty: extern "C" fn(&mut Vec3) -> i32,
     now: f64, draw: extern "C" fn() -> i32,
-    retire: extern "C" fn(*mut u8),
 ) -> i32 {
     // SAFETY: these disjoint borrows end before allocation can reuse the meteor.
-    let hit = unsafe { step_meteor_flight(&mut *slot, &mut *distance, dt, empty) };
+    let hit = unsafe {
+        let record = &mut *slot;
+        step_meteor_flight(&mut record.motion, &mut record.data, dt, empty)
+    };
     if !hit { return 0; }
 
     let count = if dt <= 0.05 { 12 } else { 5 };
-    // SAFETY: origin is the first field of a stable pool slot. Pass its
-    // address so later sprites observe any replacement, just like sound.
-    let status = unsafe { try_burst_sprites(61, slot.cast(), count, 1, now, draw) };
+    // SAFETY: pass the stable field address, not a borrow across allocation.
+    let status = unsafe { try_burst_sprites(61, &raw const (*slot).motion.origin, count, 1, now, draw) };
     if status != 0 { return status; }
     let id = effect_sound(61, 0, || draw());
     if id >= 0 {
         // SAFETY: reacquire the live origin only after all burst allocations.
-        let status = hw_sound(0, id, unsafe { &mut *slot.cast::<Vec3>() });
+        let status = hw_sound(0, id, unsafe { &mut (*slot).motion.origin });
         if status != 0 { return status; }
     }
-    retire(slot.cast());
+    // SAFETY: playback has returned. Retire the current occupant even if
+    // the burst replaced the meteor, but never on a cancelled effect.
+    unsafe {
+        (*slot).model = ptr::null_mut();
+        (*slot).motion.end = now;
+    }
     0
 }
 
@@ -1590,26 +1593,25 @@ extern "C" fn try_read_emitter(
 }
 
 /// # Safety
-/// Parent and frame address the motion prefix and callback field of one
-/// live pool slot. Allocation can replace its contents but not its address.
+/// Parent points to a live slot whose address survives child allocation.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryTeleportPuff"]
 unsafe extern "C" fn try_teleport_puff(
-    parent: *mut ExplosionMotion, frame: *mut Option<ExplosionUpdate>,
+    parent: *mut ExplosionRecord,
     now: f64, dt: f64, draw: extern "C" fn() -> i32, unit: f64,
     update: ExplosionUpdate,
 ) -> i32 {
     // SAFETY: retire the emitter before lookup can cancel or allocation
-    // can install a new callback in this slot. Neither pointer is borrowed.
+    // can install a new callback in this slot.
     unsafe {
-        if (*parent).end - now <= 1.2 { *frame = None; }
+        if (*parent).motion.end - now <= 1.2 { (*parent).update = None; }
     }
     if puff_tick(now, dt, 3) {
         let status = with_model(64, |model| {
             let slot = alloc_explosion(model);
             // SAFETY: sample the current occupant after allocation. Reusing
             // the parent clears its origin and cancels the launch tangent.
-            let origin = unsafe { (*parent).origin };
+            let origin = unsafe { (*parent).motion.origin };
             let mut puff = ExplosionMotion { origin, ..Default::default() };
             launch_puff(&mut puff, now, draw, unit, slot.0 == parent.cast());
             slot.publish(&puff, Some(update), 0.0);
@@ -1619,7 +1621,7 @@ unsafe extern "C" fn try_teleport_puff(
     let next = now + 0.01;
     // SAFETY: publication is complete. The deadline belongs to whichever
     // effect now occupies this stable slot, including the puff itself.
-    let current = unsafe { &mut *parent };
+    let current = unsafe { &mut (*parent).motion };
     if current.end > next { current.start = next; }
     0
 }
