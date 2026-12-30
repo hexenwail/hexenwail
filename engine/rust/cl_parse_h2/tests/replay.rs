@@ -163,7 +163,7 @@ fn temporary_effects() {
             if quake || matches!(id, 0..=4 | 7 | 8 | 10 | 11) {
                 assert_eq!(e.pos, [1.0, -2.0, 0.5]);
                 assert_eq!(byte(), 0x5a);
-                if id == 132 { assert_eq!(action, Blob); }
+                if id == 132 { assert_eq!(e.kind, 4); }
             } else if id >= 128 {
                 assert_eq!(action, Unknown);
                 assert_eq!(byte(), 8);

@@ -145,7 +145,8 @@ static int hwte_size_mismatches;
 
 #include "cl_hw_tent_fx.inc"
 
-_Static_assert (HWTE_GUNSHOT == 2 && HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13,
+_Static_assert (HWTE_GUNSHOT == 2 && HWTE_TAREXPLOSION == 4 &&
+		HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13,
 		"cl_tent.rs impact kinds");
 extern void CL_EmitImpact (vec3_t pos, int kind, unsigned char impacts);
 
@@ -173,18 +174,18 @@ static qboolean HWCL_ParseTempEntity (void)
 	case HWTE_GUNSHOT:
 	case HWTE_BLOOD:
 	case HWTE_LIGHTNINGBLOOD:
-		count = type == HWTE_LIGHTNINGBLOOD ? 1 : MSG_ReadByte ();
-		HWCL_ReadCoords (pos);
-		if (!msg_badread)
-			CL_EmitImpact (pos, type, count);
-		return true;
-
 	case HWTE_TAREXPLOSION:
-		if (HWCL_ReadBlastOrigin (pos))
-		{
-			R_BlobExplosion (pos);
+		count = (type == HWTE_GUNSHOT || type == HWTE_BLOOD) ? MSG_ReadByte () : 1;
+		HWCL_ReadCoords (pos);
+		if (msg_badread)
+			return true;
+#ifdef GLQUAKE
+		if (type == HWTE_TAREXPLOSION)
+			R_AddDecal (pos, DECAL_SCORCH);
+#endif
+		CL_EmitImpact (pos, type, count);
+		if (type == HWTE_TAREXPLOSION)
 			HWCL_TEntSound (HWS_R_EXP3, pos);
-		}
 		return true;
 
 	case HWTE_SUNSTAFF_CHEAP:

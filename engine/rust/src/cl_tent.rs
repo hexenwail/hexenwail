@@ -1295,6 +1295,7 @@ extern "C" fn step_puff(velocity: &mut Vec3, delta: &Vec3, direction: &Vec3, ris
 extern "C" {
     static mut vec3_origin: Vec3;
     static mut r_partscript_live: i32;
+    fn R_BlobExplosion(org: *mut Vec3);
     fn R_RunParticleEffect(org: *mut Vec3, dir: *mut Vec3, color: i32, count: i32);
     fn R_PartScript_Effect(name: Text, pos: *const Vec3, dir: *const Vec3, count: f32, color: i32) -> i32;
     #[cfg(not(feature = "platform_web_soft"))]
@@ -1310,6 +1311,12 @@ extern "C" {
 unsafe extern "C" fn emit_impact(pos: *mut Vec3, kind: i32, impacts: u8) {
     const BLOOD: i32 = 12;
     const LIGHTNING_BLOOD: i32 = 13;
+    if kind == TAR {
+        // SAFETY: both readers supply a complete writable local position.
+        // Only HW adds a scorch, before dispatch; each host owns its sound.
+        unsafe { R_BlobExplosion(pos) };
+        return;
+    }
     let (script, color, per_hit) = match kind {
         SPIKE => (c"te_spike", 0, 10),
         SUPER => (c"te_superspike", 0, 20),
@@ -1346,7 +1353,6 @@ mod live {
     };
     extern "C" {
         fn CON_Printf(flags: u32, fmt: Text, ...);
-        fn R_BlobExplosion(org: *mut Vec3);
         fn R_ParticleExplosion(org: *const Vec3);
         fn R_LavaSplash(org: *mut Vec3);
         fn R_TeleportSplash(org: *mut Vec3);
@@ -1376,8 +1382,6 @@ mod live {
             Skip => return Ok(()),
             // SAFETY: the decoded position is complete; H2 has one impact per packet.
             Impact => unsafe { emit_impact(&mut e.pos, e.kind, 1) },
-            // SAFETY: the renderer consumes the local position synchronously.
-            Blob => unsafe { R_BlobExplosion(&mut e.pos) },
             Blast => {
                 #[cfg(not(feature = "platform_web_soft"))]
                 // SAFETY: the decal uses only the local decoded position.
@@ -1470,7 +1474,6 @@ pub enum Action {
     Skip,
     Impact,
     Blast,
-    Blob,
     Beam,
     Stream,
     Lava,
@@ -1553,11 +1556,7 @@ fn decode_fields(
             if bad_read() {
                 return Skip;
             }
-            match e.kind {
-                EXPLODE => Blast,
-                TAR => Blob,
-                _ => Impact,
-            }
+            if e.kind == EXPLODE { Blast } else { Impact }
         }
         LIGHTNING1 | LIGHTNING2 | LIGHTNING3 => {
             e.entity = short();
