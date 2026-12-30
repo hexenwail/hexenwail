@@ -364,45 +364,18 @@ static qboolean HWCL_ParseUpdateEffect (void)
 	int idx = MSG_ReadByte ();
 	int wire_type = MSG_ReadByte ();
 	int type = HWCL_TranslateEffectType (wire_type);
-	int command = 0, extra = 0;
-	float value = 0;
-	vec3_t angles = {0, 0, 0}, origin = {0, 0, 0};
 
 	switch (wire_type)
 	{
 	case CE_SCARABCHAIN:
-		extra = MSG_ReadShort ();
-		break;
 	case CE_HWSHEEPINATOR:
 	case CE_HWXBOWSHOOT:
-		command = MSG_ReadByte ();
-		if (command & 1)
-			value = MSG_ReadCoord ();
-		else
-		{
-			angles[0] = -MSG_ReadAngle ();
-			angles[1] = MSG_ReadAngle ();
-			if (command & 128)
-				HWCL_ReadCoords (origin);
-		}
-		break;
 	case CE_HWDRILLA:
-		command = MSG_ReadByte ();
-		if (!command)
-		{
-			HWCL_ReadCoords (origin);
-			extra = MSG_ReadByte ();
-		}
-		else
-		{
-			angles[0] = -MSG_ReadAngle ();
-			angles[1] = MSG_ReadAngle ();
-			HWCL_ReadCoords (origin);
-		}
-		break;
+		CL_UpdateHWEffect (idx, wire_type, type);
+		return !msg_badread;
 	default:
 		/* PF_updateeffect (engine/h2shared/pr_cmds.c) has no default arm:
-		 * every type outside the three above writes the index and the type
+		 * every other type writes the index and the type
 		 * byte and no payload at all.  So there is nothing left to consume
 		 * and the datagram can carry on being read. */
 		if (HWCL_EffectReportOnce (reported, wire_type))
@@ -410,10 +383,6 @@ static qboolean HWCL_ParseUpdateEffect (void)
 					wire_type);
 		return !msg_badread;
 	}
-	if (msg_badread || type == CE_NONE)
-		return !msg_badread;
-	CL_UpdateHWEffect (idx, type, command, value, angles, origin, extra);
-	return true;
 }
 
 static qboolean HWCL_ReadMultiEffectType (void)

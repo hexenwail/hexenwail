@@ -666,8 +666,7 @@ void CL_EndEffect (void);
 void CL_ParseEffect (void);
 void CL_ParseHWEffect (int type);
 qboolean CL_EndHWEffect (void);
-void CL_UpdateHWEffect (int idx, int type, int command,
-		float value, const vec3_t angles, const vec3_t origin, int extra);
+void CL_UpdateHWEffect (int idx, int wire_type, int type);
 qboolean CL_TurnHWEffect (void);
 void CL_MultiHWEffect (void);
 void CL_UpdateEffects (void);

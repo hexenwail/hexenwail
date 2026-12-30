@@ -57,12 +57,10 @@ READ_SINGLE = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
                "Angle": 1, "Long": 4, "Float": 4}
 READ_COUNTED_RE = re.compile(r"\b(HWCL_Skip(?:Coords|Angles|Floats))\s*\(\s*(\d+)\s*\)")
 READ_SINGLE_RE = re.compile(r"\bMSG_Read(Coord|Short|Byte|Char|Angle|Long|Float)\s*\(")
-READ_COORDS_RE = re.compile(r"\bHWCL_ReadCoords\s*\(")
 
 # Writer arms whose length depends on the data they carry: the five-bolt
 # loop in SV_SendEffect, and the branch-per-command arms of PF_updateeffect.
-# Byte accounting for these is asserted in scripts/hw_ce_test.c instead,
-# which walks each branch against the reader.
+# The start fixture and live effect pool replay walk every variable branch.
 VARIABLE_START = {"CE_HWSHEEPINATOR", "CE_HWXBOWSHOOT"}
 VARIABLE_UPDATE = {"CE_HWSHEEPINATOR", "CE_HWXBOWSHOOT", "CE_HWDRILLA"}
 
@@ -155,7 +153,6 @@ def reader_arm_size(src):
     for name, count in READ_COUNTED_RE.findall(src):
         size += READ_COUNTED[name] * int(count)
     src_wo = READ_COUNTED_RE.sub("", src)
-    size += 6 * len(READ_COORDS_RE.findall(src_wo))
     size += sum(READ_SINGLE[k] for k in READ_SINGLE_RE.findall(src_wo))
     return size, variable
 
@@ -249,21 +246,17 @@ def main():
 
     parse_upd = function_body(cl, "static qboolean HWCL_ParseUpdateEffect")
     pu_arms, pu_default = case_arms(switch_after(parse_upd, ""))
-    pu_read, pu_read_var = arms_to_sizes(pu_arms, VARIABLE_UPDATE,
-                                         "read update_effect", problems,
-                                         HAND_VERIFIED_UPDATE)
+    handled = {label for labels, _ in pu_arms for label in labels}
     if not pu_default:
         problems.append("update_effect: the reader lost its default arm, so "
                         "an unknown type would fall through unhandled")
-    for label in sorted((set(u_write) | u_write_var) -
-                        (set(pu_read) | pu_read_var)):
-        problems.append("update_effect: server can send %s but the reader "
-                        "has no case for it" % label)
-    for label in sorted(set(u_write) & set(pu_read)):
-        if u_write[label] != pu_read[label]:
-            problems.append("update_effect: %s writes %d bytes, reader "
-                            "consumes %d" % (label, u_write[label],
-                                             pu_read[label]))
+    if handled != set(u_write) | u_write_var:
+        problems.append("update_effect: server/client payload types differ: %s" %
+                        sorted(handled ^ (set(u_write) | u_write_var)))
+    # The live client replay checks the corresponding reader widths for
+    # every command. Reject any writer change that invalidates those cases.
+    if u_write != HAND_VERIFIED_UPDATE or u_write_var != VARIABLE_UPDATE:
+        problems.append("update_effect: re-derive the live replay's payload layouts")
 
     # --- svc_multieffect --------------------------------------------------
     multi = function_body(sv, "void SV_ParseMultiEffect")
