@@ -228,9 +228,14 @@ static int HWCL_PrecacheTEntSounds (void)
 }
 
 extern int HWCL_TryTEntSound (int channel, sfx_t *sample, vec3_t pos);
+static int HWCL_TrySoundChan (int channel, int id, vec3_t pos)
+{
+	return HWCL_TryTEntSound (channel, hwcl_tent_sfx[id], pos);
+}
+
 static void HWCL_TEntSoundChan (int entchannel, int id, vec3_t pos)
 {
-	Host_Propagate (HWCL_TryTEntSound (entchannel, hwcl_tent_sfx[id], pos));
+	Host_Propagate (HWCL_TrySoundChan (entchannel, id, pos));
 }
 
 static void HWCL_TEntSound (int id, vec3_t pos)
@@ -253,7 +258,7 @@ static void HWCL_PlayEffectSound (int type, int variant, vec3_t pos)
 {
 	int id = HWCL_EffectSound (type, variant, rand);
 	if (id >= 0)
-		HWCL_TEntSoundChan (type == HWTE_HWBONEPOWER2 ? 1 : 0, id, pos);
+		HWCL_TEntSound (id, pos);
 }
 
 _Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONERIC == 67,
@@ -261,9 +266,8 @@ _Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONE
 typedef struct { int radius, color, count; } hwcl_bone_particles_t;
 extern hwcl_bone_particles_t HWCL_BoneParticles (int type, int count, int roll);
 
-static void HWCL_EmitBoneParticles (vec3_t pos, int type, int count)
+static void HWCL_EmitBoneParticles (vec3_t pos, hwcl_bone_particles_t p)
 {
-	hwcl_bone_particles_t p = HWCL_BoneParticles (type, count, rand());
 	R_RunParticleEffect4 (pos, p.radius, p.color, pt_grav, p.count);
 }
 
@@ -400,7 +404,6 @@ _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
 extern void HWCL_InitCrossbowHit (hwcl_explosion_t *ex, double now, const vec3_t pos,
 		const vec3_t direction, const vec3_t angles, int (*spin_draw)(void));
-extern int HWCL_ReadHitVariant (int type, vec3_t pos, int (*point)(vec3_t), int (*byte_read)(void));
 #ifdef GLQUAKE
 _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 &&
 		DECAL_BLOOD == 1, "cl_tent.rs projectile decals");
@@ -649,10 +652,12 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 }
 
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
-extern int HWCL_TryHitLayers (int type, int variant, vec3_t pos, double dt,
+extern int HWCL_TryReadHitLayers (int type, double dt, int (*point)(vec3_t), int (*byte_read)(void),
+		void (*decal)(const vec3_t, int, int, int), int (*draw)(void),
 		void (*particles)(vec3_t), int (*resolve)(int, qmodel_t **),
 		void (*chunk)(qmodel_t *, const vec3_t, int, const hwcl_impact_chunk_t *),
-		void (*sprite)(qmodel_t *, const vec3_t));
+		void (*sprite)(qmodel_t *, const vec3_t), int (*sound)(int, int, vec3_t),
+		void (*bone)(vec3_t, hwcl_bone_particles_t));
 
 static void HWCL_IceParticles (vec3_t pos)
 {
@@ -1142,7 +1147,7 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_SCORCH);
 #endif
-		HWCL_EmitBoneParticles (pos, type, cnt);
+		HWCL_EmitBoneParticles (pos, HWCL_BoneParticles (type, cnt, rand ()));
 
 		ex = HWCL_NewImpactSprite (HWM_SM_EXPLD, pos, movedir);
 		if (ex)
@@ -1166,26 +1171,15 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWBONEPOWER2:
 	case HWTE_ICEHIT:
-	{
-		vec3_t hit = {0};
-		int variant = HWCL_ReadHitVariant (type, hit, HWCL_ReadTEntPoint, MSG_ReadByte);
-		if (variant < 0)
-			return;
+		Host_Propagate (HWCL_TryReadHitLayers (type, host_frametime, HWCL_ReadTEntPoint, MSG_ReadByte,
 #ifdef GLQUAKE
-		HWCL_AddProjectileDecal (hit, type, variant, 0);
+				HWCL_AddProjectileDecal,
+#else
+				NULL,
 #endif
-		int status = HWCL_TryHitLayers (type, variant, hit, host_frametime, HWCL_IceParticles,
-				HWCL_TryEffectModel, HWCL_EmitImpactChunk, HWCL_EmitHitSprite);
-		if (status)
-		{
-			Host_Propagate (status);
-			return;
-		}
-		HWCL_PlayEffectSound (type, variant, hit);
-		if (type == HWTE_HWBONEPOWER2)
-			HWCL_EmitBoneParticles (hit, type, 0);
+				rand, HWCL_IceParticles, HWCL_TryEffectModel, HWCL_EmitImpactChunk,
+				HWCL_EmitHitSprite, HWCL_TrySoundChan, HWCL_EmitBoneParticles));
 		return;
-	}
 
 	case HWTE_ICESTORM:
 	{
@@ -1442,7 +1436,7 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		HWCL_EmitBoneParticles (pos, type, cnt);
+		HWCL_EmitBoneParticles (pos, HWCL_BoneParticles (type, cnt, rand ()));
 		HWCL_PlayEffectSound (type, 0, pos);
 		return;
 

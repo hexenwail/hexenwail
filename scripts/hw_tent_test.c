@@ -1095,6 +1095,27 @@ static void test_effects (void)
 				"short bone and ice hits have no audiovisual effects", type);
 	}
 
+	for (int ice = 0; ice <= 1; ++ice)
+	{
+		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "hit playback sound bank", type);
+		begin (type);
+		if (!ice) put_byte (1);
+		put_coord3 (1, 2, 3);
+		if (ice) put_byte (0);
+		srand (42);
+		int next = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_sound = 3;
+		run_exact (type, "cancel hit playback");
+		cancel_sound = 0;
+		expect (host_status == 3 && sound_channel == !ice && live_explosions () == 1 &&
+				!strchr (impact.calls, 'p') && rand () == next,
+				"cancelled playback keeps sprite but skips bone palette", type);
+	}
+
 	/* Cancel smoke, the shard group, or the flash after a full shatter. */
 	for (int stage = 0; stage < 3; ++stage)
 	{

@@ -188,7 +188,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_BuildSignon \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
-                       HWCL_InitCrossbowHit HWCL_ReadHitVariant HWCL_ProjectileDecal \
+                       HWCL_InitCrossbowHit HWCL_ProjectileDecal \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_TryShot \
                        HWCL_ReadDirectionalEffect HWCL_PurifyEndpoint HWCL_FlameStep \
@@ -203,7 +203,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_CubeBeam HWCL_BurstBolts \
                        HWCL_ImpactBudget HWCL_FlameImpact \
                        HWCL_TrySpellLayers HWCL_InitSpellLayer \
-                       HWCL_TryHitLayers \
+                       HWCL_TryReadHitLayers \
                        HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportRings \
