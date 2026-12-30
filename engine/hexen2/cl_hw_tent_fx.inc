@@ -134,7 +134,6 @@ static int	hwcl_tent_allocs;
 static int	hwcl_tent_streams;
 static int	hwcl_tent_linked;
 
-static float	hwcl_ice_sound_time = .6;
 static int	hwcl_multigrenade_channel;
 
 /* ------------------------------------------------------------------ */
@@ -171,7 +170,7 @@ enum
 _Static_assert (HWM_SPLNTER1 == 7 && HWM_GHOST == 46 && HWM_COUNT == 87,
 		"cl_tent.rs effect model layout");
 extern int HWCL_TryTEntModel (int id, qmodel_t **out, const char **missing);
-extern void HWCL_ClearTEntModels (void);
+extern void HWCL_ClearTEntMapState (void);
 
 /* Resolved on first use and then remembered, found or not: a missing
  * model is one filesystem search per map, not one per explosion. */
@@ -253,9 +252,8 @@ static void HWCL_ClearTempEntities (void)
 {
 	memset (hwcl_explosions, 0, sizeof(hwcl_explosions));
 	memset (hwcl_explosion_ents, 0, sizeof(hwcl_explosion_ents));
-	HWCL_ClearTEntModels ();
+	HWCL_ClearTEntMapState ();
 	memset (hwcl_tent_sfx, 0, sizeof(hwcl_tent_sfx));
-	hwcl_ice_sound_time = .6;
 }
 
 /* Only the simulation slot is recycled. Its linked entity stays live. */
@@ -355,7 +353,7 @@ _Static_assert (HWBEAM_POWER == 1 && HWBEAM_CUBE == 3, "cl_tent.rs sunstaff prof
 
 _Static_assert (HWBEAM_STORM == 4, "cl_tent.rs storm profile");
 extern int HWCL_TryReadStorm (int (*read_short)(void), int (*lookup)(int, vec3_t),
-		float *clock, double dt,
+		double dt,
 		int (*sound)(int, vec3_t), int (*draw)(void), int (*resolve)(int, qmodel_t **),
 		hwcl_submit_beam_fn submit);
 
@@ -847,7 +845,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_ICESTORM:
 		Host_Propagate (HWCL_TryReadStorm (MSG_ReadShort, HWCL_TEntEntityOrigin,
-				&hwcl_ice_sound_time, host_frametime,
+				host_frametime,
 				HWCL_TryPlaySound, rand, HWCL_TryEffectModel, HWCL_SubmitBeam));
 		return;
 

@@ -1393,11 +1393,39 @@ fn try_burst_sprites(
     0
 }
 
+// Single client thread. Store the rounded float without borrowing map
+// state across a mixer callback. The first storm on each map is due.
+#[cfg(feature = "cl_hw_serverdata")]
+mod storm_clock {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    const INTERVAL: f64 = 0.6;
+    // f32::to_bits is not const on the minimum Rust version (1.82).
+    static ELAPSED: AtomicU32 = AtomicU32::new(0x3f19_999a); // 0.6f32
+
+    pub(super) fn reset() {
+        ELAPSED.store((INTERVAL as f32).to_bits(), Relaxed);
+    }
+
+    pub(super) fn tick(dt: f64, play: impl FnOnce() -> i32) -> i32 {
+        let elapsed = (f32::from_bits(ELAPSED.load(Relaxed)) as f64 + dt) as f32;
+        // Consume at most one interval. A cancelled sound remains due;
+        // a later beam failure must not replay a successful sound.
+        ELAPSED.store(elapsed.to_bits(), Relaxed);
+        if elapsed as f64 >= INTERVAL {
+            let status = play();
+            if status != 0 { return status; }
+            ELAPSED.store(((elapsed as f64 - INTERVAL) as f32).to_bits(), Relaxed);
+        }
+        0
+    }
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadStorm"]
 extern "C" fn try_read_storm(
     short: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
-    clock: &mut f32, dt: f64,
+    dt: f64,
     sound: extern "C" fn(i32, &mut Vec3) -> i32, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     submit: SubmitBeam,
@@ -1406,14 +1434,8 @@ extern "C" fn try_read_storm(
     let mut origin = [0.0; 3];
     // Attached storms need a positive entity; this also excludes a short read (-1).
     if entity <= 0 || lookup(entity, &mut origin) == 0 { return 0; }
-    // Round before testing and consume at most one interval per packet.
-    // A cancelled sound leaves it due, a cancelled beam doesn't replay it.
-    *clock = (*clock as f64 + dt) as f32;
-    if *clock as f64 >= 0.6 {
-        let status = sound(13, &mut origin); // HWS_ICESTORM
-        if status != 0 { return status; }
-        *clock = (*clock as f64 - 0.6) as f32;
-    }
+    let status = storm_clock::tick(dt, || sound(13, &mut origin)); // HWS_ICESTORM
+    if status != 0 { return status; }
     for tag in 0..5 {
         // Draw only the attempted offset pair, even when allocation fails.
         let x = origin[0] + (draw() % 100 - 50) as f32;
@@ -2445,10 +2467,11 @@ mod hw_models {
 
     /// # Safety
     /// Clear on the client thread before the next map reuses model handles.
-    #[export_name = "HWCL_ClearTEntModels"]
+    #[export_name = "HWCL_ClearTEntMapState"]
     unsafe extern "C" fn clear() {
         // SAFETY: No effect lookup holds a borrow into the cache.
         unsafe { CACHE = [None; PATHS.len()] };
+        super::storm_clock::reset();
     }
 
     /// # Safety

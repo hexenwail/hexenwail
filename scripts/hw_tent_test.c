@@ -4267,7 +4267,6 @@ static void test_effects (void)
 		entities_present = false;
 		stream_calls = 0;
 		host_frametime = .125;
-		float clock = hwcl_ice_sound_time;
 		srand (314);
 		int next = rand ();
 		srand (314);
@@ -4275,8 +4274,17 @@ static void test_effects (void)
 		if (bytes == 2) put_short (5);
 		else put_bytes (bytes, 5);
 		expect (HWCL_ParseTempEntity () && msg_badread == (bytes < 2) &&
-				hwcl_ice_sound_time == clock && !impact.calls[0] && !stream_calls && rand () == next,
+				!impact.calls[0] && !stream_calls && rand () == next,
 				"short or unresolved storm leaves cadence and offsets untouched", bytes);
+		entities_present = true;
+		host_frametime = 0;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "first resolved storm after map clear");
+		expect (impact.channel < 0, "first storm is due", bytes);
+		host_frametime = .5;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "storm after rejected packet");
+		expect (!impact.calls[0], "rejected storm added no elapsed time", bytes);
 	}
 
 	for (int sound = 0; sound <= 1; ++sound)
@@ -4343,7 +4351,6 @@ static void test_effects (void)
 	{
 		reset_world ();
 		stream_calls = host_status = 0;
-		const float elapsed = (float)(.6f + host_frametime);
 		srand (314);
 		int first_draw = rand ();
 		srand (314);
@@ -4352,14 +4359,21 @@ static void test_effects (void)
 		run_exact (HWTE_ICESTORM, "cancel storm playback");
 		cancel_sound = 0;
 		expect (host_status == 3 && !stream_calls && rand () == first_draw &&
-				hwcl_ice_sound_time == elapsed,
+				impact.channel < 0,
 				"cancelled storm retains elapsed time and skips offsets", HWTE_ICESTORM);
 		host_frametime = 0;
 		put_fixed (HWTE_ICESTORM, 2, 5);
 		run_exact (HWTE_ICESTORM, "retry storm playback");
-		expect (impact.channel < 0 && sound_channel == 0 && stream_calls == 5 &&
-				hwcl_ice_sound_time == (float)(elapsed - .6),
+		expect (impact.channel < 0 && sound_channel == 0 && stream_calls == 5,
 				"retry consumes one interval before emitting beams", HWTE_ICESTORM);
+		host_frametime = .589;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "storm just before retry remainder matures");
+		expect (!impact.calls[0], "retry consumed the due interval", HWTE_ICESTORM);
+		host_frametime = .002;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "storm after retry remainder matures");
+		expect (impact.channel < 0, "retry retained the original frame time", HWTE_ICESTORM);
 	}
 
 	reset_world ();
