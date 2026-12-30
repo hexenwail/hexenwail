@@ -160,7 +160,8 @@ extern void HWCL_PredFinishMove (hwcl_pred_state_t *state, const playermove_t *m
 #endif
 extern void HWCL_PredReset (hwcl_predict_t *p);
 extern void HWCL_PredResetLevel (hwcl_predict_t *p, hwcl_pred_result_t *result,
-		hwcl_move_history_t *history, double *teleport_until);
+		hwcl_move_history_t *history, double *teleport_until,
+		hwcl_pred_flags_t *local, int spectator);
 extern void HWCL_PredRecord (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd);
 extern void HWCL_PredChoke (hwcl_predict_t *p);
 extern int HWCL_PrepareMovePacket (hwcl_predict_t *p, hwcl_move_history_t *history,

@@ -12,6 +12,7 @@ use core::mem::MaybeUninit;
 type Vec3 = [f32; 3];
 const RING: usize = 128;
 const MAX_SOLIDS: usize = 256;
+const MOVETYPE_WALK: c_int = 3;
 // Candidate input cannot exceed the HW packet table.
 const MAX_CANDIDATES: c_int = 768;
 
@@ -615,7 +616,7 @@ mod ffi {
     #[no_mangle]
     pub extern "C" fn HWCL_PredResetLevel(
         p: &mut Predictor, result: &mut Prediction, history: &mut MoveHistory,
-        teleport_until: &mut f64,
+        teleport_until: &mut f64, local: &mut Flags, spectator: c_int,
     ) {
         // SAFETY: exclusive predictor storage; all fields admit zero.
         unsafe { HWCL_PredReset(p) };
@@ -625,6 +626,12 @@ mod ffi {
         history.presses = 0;
         history.impulse = 0;
         *teleport_until = 0.0;
+        // Inventory and playerinfo belong to the old map. Only the caller's
+        // spectator selection carries over until fresh records arrive.
+        *local = Flags {
+            dead: 0, crouched: 0, spectator,
+            movetype: MOVETYPE_WALK, hasted: 1.0, teleported: 0,
+        };
     }
 
     #[no_mangle]
