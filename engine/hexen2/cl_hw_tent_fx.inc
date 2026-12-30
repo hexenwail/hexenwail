@@ -410,7 +410,18 @@ static int HWCL_SubmitBeam (hwcl_beam_t *beam, int ent, int tag,
 			beam->models, source, dest, attach_origin))
 		return false;
 	hwcl_tent_streams++;
-	return true;
+	*created = 1;
+	return 0;
+}
+
+static qboolean HWCL_TEntStream (int profile, int ent, int tag,
+		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
+{
+	int created;
+	int status = HWCL_TryStream (profile, ent, tag, source, dest, attach_origin, &created);
+	if (status)
+		Host_Propagate (status);
+	return created;
 }
 
 /* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
@@ -1009,16 +1020,14 @@ extern void HWCL_BurstBolts (int ent, const vec3_t pos, int (*draw)(void),
 		int (*emit)(int, int, const vec3_t, const vec3_t),
 		void (*radial)(float, float, float, vec3_t));
 
-static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest)
+static int HWCL_PlayLightning (int id, vec3_t pos)
 {
-	return HWCL_TEntStream (HWBEAM_BURST, ent, tag, source, dest, NULL);
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
 }
 
-static void HWCL_LightningBurst (int type, int ent, vec3_t pos)
+static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
 {
-	HWCL_PlayEffectSound (type, 0, pos);
-	HWCL_BurstBolts (ent, pos, rand, HWCL_EmitBurstBolt,
-			type == HWTE_LIGHTNINGEXPLODE ? HWCL_TEntDirection : NULL);
+	return HWCL_TryStream (HWBEAM_BURST, ent, tag, source, dest, NULL, created);
 }
 
 _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
@@ -1104,11 +1113,13 @@ static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
  * independent of how many sprites this frame's budget allows. */
 static int HWCL_ReadBlastOrigin (vec3_t pos)
 {
-	HWCL_ReadCoords (pos);
 	if (msg_badread)
 		return false;
 #ifdef GLQUAKE
-	R_AddDecal (pos, DECAL_SCORCH);
+	if (pos)
+		R_AddDecal (pos, DECAL_SCORCH);
+#else
+	(void)pos;
 #endif
 	return true;
 }
@@ -1341,10 +1352,11 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_LIGHTNING_HAMMER:
-		ent = MSG_ReadShort ();
-		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
-			return;
-		HWCL_LightningBurst (type, ent, org);
+	case HWTE_SWORD_EXPLOSION:
+	case HWTE_LIGHTNINGEXPLODE:
+		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
+				HWCL_FinishBlastOrigin, HWCL_TEntEntityOrigin, rand, HWCL_PlayLightning,
+				HWCL_EmitBurstBolt, HWCL_TEntDirection, HWCL_EmitSpellLayer));
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -1477,12 +1489,6 @@ static void HWCL_TEntEffect (int type)
 				HWCL_CubeSound, HWCL_EmitCubeBeam));
 		return;
 
-	case HWTE_LIGHTNINGEXPLODE:
-		ent = MSG_ReadShort ();		/* the original looked it up and ignored it */
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		HWCL_LightningBurst (type, ent, pos);
-		return;
 	}
 }
 

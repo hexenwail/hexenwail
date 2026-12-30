@@ -113,17 +113,54 @@ extern "C" fn try_read_cube_beam(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_BurstBolts"]
-extern "C" fn burst_bolts(
-    entity: i32, origin: &Vec3, draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(i32, i32, &Vec3, &Vec3) -> i32,
-    radial: Option<extern "C" fn(f32, f32, f32, &mut Vec3)>,
-) {
-    let count = if radial.is_some() { 10 } else { 5 };
+#[export_name = "HWCL_TryReadLightningBurst"]
+extern "C" fn try_read_lightning_burst(
+    kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
+    finish: extern "C" fn(*mut f32) -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    draw: extern "C" fn() -> i32, play: extern "C" fn(i32, &mut Vec3) -> i32,
+    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
+    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+    layer: extern "C" fn(i32, i32, &Vec3) -> i32,
+) -> i32 {
+    let mut pos = [0.0; 3];
+    // Sword sends the point first, radial lightning last. Hammer has no decal.
+    if kind == 50 { point(&mut pos); }
+    let entity = short();
+    if kind == 78 { point(&mut pos); }
+    if finish(if kind == 46 { core::ptr::null_mut() } else { pos.as_mut_ptr() }) == 0 { return 0; }
+
+    // Sword needs a visible caster only for its bolts, never for the shock.
+    let visible = match kind {
+        46 => lookup(entity, &mut pos) != 0,
+        50 => lookup(entity, &mut [0.0; 3]) != 0,
+        78 => true,
+        _ => unreachable!(),
+    };
+    if visible {
+        let status = try_lightning_burst(kind, entity, &mut pos, draw, play, emit, direction);
+        if status != 0 { return status; }
+    }
+    if kind != 50 { return 0; }
+    let status = try_spell_layers(kind, &pos, layer);
+    if status != 0 { return status; }
+    play(4, &mut pos)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn try_lightning_burst(
+    kind: i32, entity: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
+    play: extern "C" fn(i32, &mut Vec3) -> i32,
+    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
+    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+) -> i32 {
+    let status = play(effect_sound(kind, 0, draw), origin);
+    if status != 0 { return status; }
+    let radial = kind == 78;
+    let count = if radial { 10 } else { 5 };
     for tag in 0..count {
         let mut source = *origin;
         let mut dest;
-        if let Some(direction) = radial {
+        if radial {
             let angle = || ((draw() % 628) as f64 / 100.0) as f32;
             dest = [0.0; 3];
             direction(angle(), angle(), 75.0, &mut dest);
@@ -136,9 +173,14 @@ extern "C" fn burst_bolts(
             dest[1] += (draw() % 80 - 40) as f32;
             dest[2] += (64 + draw() % 48) as f32;
         }
-        // A refused stream consumes its own draws, but no later bolts'.
-        if emit(entity, tag, &source, &dest) == 0 { break; }
+        // Refusal ends only this burst. Cancellation also stops the
+        // sword's follow-up flash and explosion sound.
+        let mut created = 0;
+        let status = emit(entity, tag, &source, &dest, &mut created);
+        if status != 0 { return status; }
+        if created == 0 { break; }
     }
+    0
 }
 
 // Compute once per packet, including for the two-model axe and ice shots.
