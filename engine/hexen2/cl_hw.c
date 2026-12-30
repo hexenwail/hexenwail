@@ -1076,9 +1076,9 @@ static int HWCL_ParseInventoryUpdate (void)
 	return CL_TryInventoryChanged (true, true);
 }
 
-static hwcl_pred_flags_t HWCL_LocalPredFlags (void)
+static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
 {
-	return HWCL_PredFlags (&hwcl_local, realtime, hwcl_teleport_until);
+	*flags = HWCL_PredFlags (&hwcl_local, realtime, hwcl_teleport_until);
 }
 
 static void HWCL_ParsePlayerInfo (void)
@@ -1088,7 +1088,9 @@ static void HWCL_ParsePlayerInfo (void)
 			&discard, hwcl_playernum, &hwcl_local.dead, &hwcl_local.crouched);
 	if (state)
 	{
-		hwcl_pred_flags_t pflags = HWCL_LocalPredFlags ();
+		hwcl_pred_flags_t pflags;
+
+		HWCL_LocalPredFlags (&pflags);
 		HWCL_PredAck (&hwcl_pred, hwcl_netchan.incoming_acknowledged,
 				state->origin, state->velocity, &pflags,
 				hwcl_pmove_oldbuttons, realtime, HWCL_PRED_SNAP_DIST);
@@ -1777,7 +1779,7 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 
 	HWCL_PmoveReady ();
 	HWCL_PredWorldOnly ();
-	flags = HWCL_LocalPredFlags ();
+	HWCL_LocalPredFlags (&flags);
 
 	memset (&ucmd, 0, sizeof(ucmd));
 	VectorCopy (cl.viewangles, ucmd.angles);

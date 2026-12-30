@@ -295,7 +295,7 @@ static result_t session (const vec3_t start, int upmove, float teleport_left, qb
 	sv.teleport_left = teleport_left;
 	hwcl_local.movetype = MOVETYPE_WALK;
 	hwcl_teleport_until = teleported ? realtime + teleport_left : realtime;
-	f = HWCL_LocalPredFlags ();
+	HWCL_LocalPredFlags (&f);
 	memset (&c, 0, sizeof(c));
 	c.forwardmove = 200;
 	c.upmove = upmove;
