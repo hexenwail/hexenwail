@@ -951,11 +951,8 @@ static int HWCL_MeteorSound (vec3_t pos)
 }
 
 extern int HWCL_TryReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
-		int (*emit)(const vec3_t, const vec3_t, int, int, int, int));
-
-/* Model offsets are relative to the contiguous debris range in the cache. */
-extern int HWCL_LaunchChunk (hwcl_explosion_t *ex, const vec3_t pos, const vec3_t source, int count,
-		int volume_scale, double unit, int material, double now, int (*draw)(void));
+		double now, double unit, int (*draw)(void), void (*blood)(const vec3_t),
+		int (*place)(const void *, int, int));
 
 /* Both gibs and chunks draw the model last. Missing pieces consume all
  * launch draws but must not evict a live explosion. */
@@ -978,30 +975,12 @@ static int HWCL_PlaceGib (const void *motion, int model)
 	return HWCL_TryPlaceDebris (motion, model, THINGTYPE_FLESH);
 }
 
-/* TE_CHUNK (directed) and TE_CHUNK2 (volume based).  For CHUNK2 `vel' is
- * the broken object's size and `pos' its absmin. */
-static int HWCL_EmitChunk (const vec3_t pos, const vec3_t vel, int chType, int cnt, int scale, int index)
-{
 #ifdef GLQUAKE
-	if (!index && chType == THINGTYPE_FLESH)
-	{
-		if (scale)
-		{
-			vec3_t centre;
-			VectorMA (pos, 0.5f, vel, centre);
-			R_AddDecal (centre, DECAL_BLOOD);
-		}
-		else
-			R_AddDecal (pos, DECAL_BLOOD);
-	}
-#else
-	(void)index;
-#endif
-	hwcl_explosion_t piece = {0};
-	int model = HWCL_LaunchChunk (&piece, pos, vel, cnt, scale, 1.0 / RAND_MAX,
-			chType, cl.time, rand);
-	return HWCL_TryPlaceDebris (&piece, model, chType);
+static void HWCL_ChunkBlood (const vec3_t pos)
+{
+	R_AddDecal (pos, DECAL_BLOOD);
 }
+#endif
 
 extern void HWCL_BurstBolts (int ent, const vec3_t pos, int (*draw)(void),
 		int (*emit)(int, int, const vec3_t, const vec3_t),
@@ -1246,7 +1225,13 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_CHUNK:
 	case HWTE_CHUNK2:
 		Host_Propagate (HWCL_TryReadChunks (type == HWTE_CHUNK2, HWCL_ReadTEntPoint,
-				MSG_ReadByte, HWCL_EmitChunk));
+				MSG_ReadByte, cl.time, 1.0 / RAND_MAX, rand,
+#ifdef GLQUAKE
+				HWCL_ChunkBlood,
+#else
+				NULL,
+#endif
+				HWCL_TryPlaceDebris));
 		return;
 
 	case HWTE_XBOWHIT:
