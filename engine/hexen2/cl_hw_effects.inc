@@ -416,26 +416,10 @@ static qboolean HWCL_ParseUpdateEffect (void)
 	return true;
 }
 
-static qboolean HWCL_ParseTurnEffect (void)
-{
-	int idx = MSG_ReadByte ();
-	vec3_t origin, velocity;
-
-	(void) MSG_ReadFloat (); /* legacy interpolation timestamp */
-	HWCL_ReadCoords (origin);
-	HWCL_ReadCoords (velocity);
-	if (msg_badread)
-		return false;
-	CL_TurnHWEffect (idx, origin, velocity);
-	return true;
-}
-
-static qboolean HWCL_ParseMultiEffect (void)
+static qboolean HWCL_ReadMultiEffectType (void)
 {
 	static byte reported[256];
 	int type = MSG_ReadByte ();
-	int slots[3], i;
-	vec3_t origin, velocity;
 
 	if (type != CE_HWRAVENPOWER)
 	{
@@ -449,12 +433,5 @@ static qboolean HWCL_ParseMultiEffect (void)
 					"dropping the rest of the packet\n", type);
 		return false;
 	}
-	HWCL_ReadCoords (origin);
-	HWCL_ReadCoords (velocity);
-	for (i = 0; i < 3; i++)
-		slots[i] = MSG_ReadByte ();
-	if (msg_badread)
-		return false;
-	CL_MultiHWEffect (origin, velocity, slots);
 	return true;
 }
