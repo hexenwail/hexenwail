@@ -401,6 +401,8 @@ static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
  * number that would have indexed cl_entities out of range. */
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
 static vec3_t last_stream_source, last_stream_dest;
+static int last_stream_type, last_stream_flags, last_stream_tag, last_stream_skin;
+static float last_stream_duration;
 static vec3_t storm_source[5], storm_dest[5];
 static qmodel_t *stream_layers[4];
 static int storm_refuse = -1;
@@ -408,7 +410,6 @@ static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
-	(void)type; (void)tag; (void)duration; (void)skin;
 	if (attach_origin && tag >= 0 && tag < 5)
 	{
 		VectorCopy (source, storm_source[tag]);
@@ -421,6 +422,11 @@ static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 	if (storm_refuse >= 0 && tag == storm_refuse)
 		return false;
 	stream_calls++;
+	last_stream_type = type;
+	last_stream_flags = flags;
+	last_stream_tag = tag;
+	last_stream_skin = skin;
+	last_stream_duration = duration;
 	memcpy (stream_layers, models, sizeof(stream_layers));
 	VectorCopy (source, last_stream_source);
 	VectorCopy (dest, last_stream_dest);
@@ -885,13 +891,31 @@ static void test_effects (void)
 	hwcl_explosion_t *ex;
 
 	reset_world ();
-	for (int type = HWTE_STREAM_SUNSTAFF1; type <= HWTE_STREAM_ICECHUNKS; ++type)
+	static const struct { int profile, type, tag, flags; float duration; } beams[] = {
+		{HWBEAM_SUN, HWTE_STREAM_SUNSTAFF1, 0, 16, .5f},
+		{HWBEAM_SUN, HWTE_STREAM_SUNSTAFF1, 3, 3, .5f},
+		{HWBEAM_POWER, HWTE_STREAM_SUNSTAFF2, 0, 0, .8f},
+		{HWBEAM_BURST, HWTE_STREAM_LIGHTNING, 4, 4, .5f},
+		{HWBEAM_CHAIN, HWTE_STREAM_LIGHTNING, 4, 4, .3f},
+		{HWBEAM_CUBE, HWTE_STREAM_COLORBEAM, 0, 0, .1f},
+		{HWBEAM_STORM, HWTE_STREAM_ICECHUNKS, 2, 18, .3f}
+	};
+	for (i = 0; i < sizeof(beams) / sizeof(beams[0]); ++i)
 	{
 		vec3_t start = {1, 2, 3}, end = {4, 5, 6};
 		const int primary[] = {HWM_STSUNSF1, HWM_STSUNSF2, HWM_STLGHTNG, HWM_STCLRBM, HWM_STICE};
-		expect (HWCL_TEntStream (type, 5, 0, 0, .5, 0, start, end, NULL) &&
+		int type = beams[i].type;
+		srand (42);
+		int skin = type == HWTE_STREAM_COLORBEAM ? rand () % 5 : 0;
+		int next = rand ();
+		srand (42);
+		expect (HWCL_TEntStream (beams[i].profile, 5, beams[i].tag, start, end,
+			(beams[i].flags & 16) ? start : NULL) &&
 			stream_layers[0] == HWCL_TEntModel (primary[type - HWTE_STREAM_SUNSTAFF1]),
 			"generated stream primary model", type);
+		expect (last_stream_type == type && last_stream_tag == beams[i].tag &&
+			last_stream_flags == beams[i].flags && last_stream_duration == beams[i].duration &&
+			last_stream_skin == skin && rand () == next, "generated beam profile and draw order", type);
 		if (type <= HWTE_STREAM_SUNSTAFF2)
 			expect (stream_layers[1] == HWCL_TEntModel (type == HWTE_STREAM_SUNSTAFF1 ? HWM_STSUNSF2 : HWM_STSUNSF1) &&
 				stream_layers[2] == HWCL_TEntModel (HWM_STSUNSF3) && stream_layers[3] == HWCL_TEntModel (HWM_STSUNSF4),
@@ -1158,6 +1182,22 @@ static void test_effects (void)
 		}
 	}
 
+	for (int mode = 0; mode < 3; ++mode)
+	{
+		reset_world ();
+		stream_calls = 0;
+		models_missing = mode == 1;
+		begin (HWTE_CUBEBEAM);
+		put_short (mode == 2 ? -1 : 5);
+		put_short (5);
+		srand (123);
+		int skin = rand () % 5;
+		int next = rand ();
+		srand (123);
+		run_exact (HWTE_CUBEBEAM, "cube stream rejection");
+		expect (rand () == next && stream_calls == !mode && (mode || last_stream_skin == skin),
+			"cube draws skin before model or entity rejection", mode);
+	}
 	/* Entity zero is a valid stream key but has no resolved origin. */
 	for (int mask = 0; mask < 4; ++mask)
 	{

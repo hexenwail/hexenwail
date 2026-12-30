@@ -373,23 +373,27 @@ static qboolean HWCL_TEntEntityOrigin (int ent, vec3_t origin)
 _Static_assert (HWM_STSUNSF1 == 57 && HWM_STSUNSF2 == 58 && HWM_STSUNSF3 == 59 &&
 		HWM_STSUNSF4 == 60 && HWM_STICE == 84 && HWM_STLGHTNG == 85 && HWM_STCLRBM == 86,
 		"cl_tent.rs generated stream layers");
-extern int HWCL_StreamModels (int type, int ids[4]);
+enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM_CHAIN };
+_Static_assert (HWTE_STREAM_SUNSTAFF1 == 26 && HWTE_STREAM_SUNSTAFF2 == 27 &&
+		HWTE_STREAM_LIGHTNING == 28 && HWTE_STREAM_COLORBEAM == 29 &&
+		HWTE_STREAM_ICECHUNKS == 30 && HWCL_STREAM_ATTACHED == 16, "cl_tent.rs beam profiles");
+typedef struct { int type, flags, skin; float duration; int count, ids[4]; } hwcl_beam_t;
+extern hwcl_beam_t HWCL_PlanBeam (int profile, int tag, int (*draw)(void));
 
 /* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
  * only with HWCL_STREAM_ATTACHED, NULL otherwise. */
-static qboolean HWCL_TEntStream (int type, int ent, int flags, int tag,
-		float duration, int skin,
+static qboolean HWCL_TEntStream (int profile, int ent, int tag,
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
 	qmodel_t *models[4] = {NULL};
-	int ids[4] = {0};
+	/* Cube skin is drawn even when the source key is rejected. */
+	hwcl_beam_t beam = HWCL_PlanBeam (profile, tag, rand);
 
 	if (ent < 0 || ent >= HWCL_MAX_ENTITIES)
 		return false;
-	int count = HWCL_StreamModels (type, ids);
-	for (int i = 0; i < count; ++i)
-		models[i] = HWCL_TEntModel (ids[i]);
-	if (!CL_CreateStream (type, ent, flags, tag, duration, skin, models,
+	for (int i = 0; i < beam.count; ++i)
+		models[i] = HWCL_TEntModel (beam.ids[i]);
+	if (!CL_CreateStream (beam.type, ent, beam.flags, tag, beam.duration, beam.skin, models,
 			source, dest, attach_origin))
 		return false;
 	hwcl_tent_streams++;
@@ -399,8 +403,7 @@ static qboolean HWCL_TEntStream (int type, int ent, int flags, int tag,
 static int HWCL_EmitStormBeam (int ent, int tag, const vec3_t source,
 		const vec3_t dest, const vec3_t org)
 {
-	return HWCL_TEntStream (HWTE_STREAM_ICECHUNKS, ent, tag + HWCL_STREAM_ATTACHED,
-			tag, 0.3, 0, source, dest, org);
+	return HWCL_TEntStream (HWBEAM_STORM, ent, tag, source, dest, org);
 }
 
 extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
@@ -890,8 +893,7 @@ extern void HWCL_BurstBolts (int ent, const vec3_t pos, int (*draw)(void),
 
 static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest)
 {
-	return HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, tag, tag, 0.5, 0,
-			source, dest, NULL);
+	return HWCL_TEntStream (HWBEAM_BURST, ent, tag, source, dest, NULL);
 }
 
 static void HWCL_LightningBurst (int ent, vec3_t pos, qboolean radial)
@@ -1255,8 +1257,7 @@ static void HWCL_TEntEffect (int type)
 			 * HexenWorld, whose renderer twisted two strands of [0]
 			 * and [1] around the beam in a spiral that shrank over its
 			 * 0.8 s life.  Streams stay Hexen II's to draw (#213). */
-			HWCL_TEntStream (HWTE_STREAM_SUNSTAFF2, ent, 0, 0, 0.8, 0,
-				vel, pos, NULL);
+			HWCL_TEntStream (HWBEAM_POWER, ent, 0, vel, pos, NULL);
 		}
 		return;
 
@@ -1567,8 +1568,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_TEntSound (HWS_SUNSTAFF, source);
 		HWCL_TEntSound (HWS_SUNHIT, dest);
 		R_SunStaffTrail (dest, source);
-		HWCL_TEntStream (HWTE_STREAM_COLORBEAM, ent, 0, 0, 0.1, rand() % 5,
-				source, dest, NULL);
+		HWCL_TEntStream (HWBEAM_CUBE, ent, 0, source, dest, NULL);
 		return;
 	}
 
@@ -1585,16 +1585,13 @@ static int HWCL_SunSegment (int ent, int tag, const vec3_t source, const vec3_t 
 {
 	if (!tag && !HWCL_TEntEntityOrigin (ent, org))
 		return 0;
-	return HWCL_TEntStream (HWTE_STREAM_SUNSTAFF1, ent,
-			tag ? tag : HWCL_STREAM_ATTACHED, tag, 0.5, 0,
-			source, dest, org);
+	return HWCL_TEntStream (HWBEAM_SUN, ent, tag, source, dest, org);
 }
 
 static int HWCL_ChainSegment (int ent, int tag, const vec3_t source, const vec3_t dest, vec3_t org)
 {
 	(void)org;
-	if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, tag, tag, 0.3, 0,
-			source, dest, NULL))
+	if (!HWCL_TEntStream (HWBEAM_CHAIN, ent, tag, source, dest, NULL))
 		return 0;
 	HWCL_SpellLayer (dest, HWM_VORPSHOK, HWANIM_ZAP);
 	return 1;
