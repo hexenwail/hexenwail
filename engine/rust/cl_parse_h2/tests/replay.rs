@@ -5,6 +5,8 @@
 include!("../../src/cl_parse_h2.rs");
 #[path = "../../src/cl_clock.rs"]
 mod cl_clock;
+#[path = "../../src/stream_kind.rs"]
+mod stream_kind;
 #[path = "../../src/cl_tent.rs"]
 mod cl_tent;
 #[path = "../../src/brush_types.rs"]
@@ -186,6 +188,14 @@ fn temporary_effects() {
                 let first = if id == 26 { c"models/stsunsf1.mdl" } else { c"models/stsunsf5.mdl" };
                 assert_eq!(e.models, [Some(first), (id == 26).then_some(c"models/stsunsf2.mdl"),
                     Some(c"models/stsunsf3.mdl"), Some(c"models/stsunsf4.mdl")]);
+            } else {
+                let model = match id {
+                    24 => c"models/stltng2.mdl", 25 => c"models/stchain.mdl",
+                    28 => c"models/stlghtng.mdl", 29 => c"models/stclrbm.mdl",
+                    30 => c"models/stice.mdl", 31 => c"models/stmedgaz.mdl",
+                    32 => c"models/fambeam.mdl", _ => unreachable!(),
+                };
+                assert_eq!(e.models, [Some(model), None, None, None]);
             }
             assert_eq!(byte(), 0x5a);
         }

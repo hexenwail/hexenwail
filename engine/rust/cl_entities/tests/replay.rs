@@ -11,6 +11,8 @@ pub mod brush_types;
 mod texteff;
 #[path = "../../src/orientation.rs"]
 mod orientation;
+#[path = "../../src/stream_kind.rs"]
+mod stream_kind;
 #[path = "../../src/cl_stream.rs"]
 mod cl_stream;
 #[path = "../../src/cl_effect.rs"]

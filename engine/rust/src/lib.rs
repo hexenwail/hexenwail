@@ -616,6 +616,8 @@ mod cl_clock;
 pub mod cl_parse_h2;
 #[cfg(feature = "cl_parse_h2")]
 pub mod cl_tent;
+#[cfg(feature = "cl_parse_h2")]
+mod stream_kind;
 #[cfg(feature = "cl_predict_hw")]
 pub mod cl_predict_hw;
 #[cfg(any(feature = "cl_entities", all(feature = "cl_parse_h2", feature = "cl_hw_serverdata")))]

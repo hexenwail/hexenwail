@@ -10,6 +10,7 @@ use std::ptr;
 
 #[path = "../../src/sizebuf.rs"] mod sizebuf;
 #[path = "../../src/msg_io.rs"] mod msg_io;
+#[path = "../../src/stream_kind.rs"] mod stream_kind;
 #[allow(unused_imports)]
 #[path = "../../src/cl_tent.rs"] mod cl_tent;
 

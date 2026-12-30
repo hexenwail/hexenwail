@@ -8,13 +8,11 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::stream_kind::*;
 use core::{mem::zeroed, ptr};
 
 type Vec3 = [f32; 3];
 type Models = [*mut u8; 4];
-const ATTACHED: i32 = 16;
-const SUNSTAFF1: i32 = 26;
-const SUNSTAFF2: i32 = 27;
 
 struct Stream {
     kind: i32,
@@ -78,7 +76,7 @@ unsafe fn reserve_effect(effect: i32, tag: i32, now: f64) -> *mut Stream {
     };
     // SAFETY: a cleared slot is valid and reservation selected it uniquely.
     unsafe { ptr::write_bytes(slot, 0, 1) };
-    slot.kind = 25; // TE_STREAM_CHAIN
+    slot.kind = CHAIN;
     slot.entity = entity;
     slot.tag = tag;
     slot
@@ -100,7 +98,7 @@ pub(crate) unsafe fn effect_stream(
     if !slot.is_null() {
         // SAFETY: the static name survives the checked host call. Only a
         // raw slot address, not a pool borrow, crosses the callback.
-        let model = unsafe { crate::cl_effect::required_model(c"models/stchain.mdl") }?;
+        let model = unsafe { crate::cl_effect::required_model(CHAIN_MODEL) }?;
         // SAFETY: successful loading leaves the reservation intact.
         let slot = unsafe { &mut *slot };
         slot.models[0] = model;
@@ -210,9 +208,6 @@ impl Orientation {
         [self.pitch, self.yaw, 0.0]
     }
 }
-
-const SMALL: i32 = 24;
-const LIGHTNING: i32 = 28;
 
 #[forbid(unsafe_code)]
 impl Stream {
@@ -401,11 +396,6 @@ mod draw {
 
     const ABSOLUTE: i32 = 7;
     const TRANSLUCENT: i32 = 128;
-    const ICE: i32 = 30;
-    const CHAIN: i32 = 25;
-    const COLOR: i32 = 29;
-    const GAZE: i32 = 31;
-    const FAMINE: i32 = 32;
 
     extern "C" {
         fn rand() -> i32;
