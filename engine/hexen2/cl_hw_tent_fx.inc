@@ -427,23 +427,17 @@ static int HWCL_StormSound (vec3_t org)
 extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
 _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 &&
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
-extern void HWCL_InitCrossbowHit (hwcl_explosion_t *ex, double now, const vec3_t pos,
-		const vec3_t direction, const vec3_t angles, int (*spin_draw)(void));
 _Static_assert (HWM_ARROWHIT == 4 && HWM_WHTSMK1 == 5, "cl_tent.rs crossbow layers");
 extern int HWCL_TryReadCrossbowHit (int (*point)(vec3_t), int (*byte_read)(void),
 		void (*decal)(const vec3_t, int, int, int), void (*orient)(const vec3_t, vec3_t),
-		int (*emit)(int, const vec3_t, const vec3_t, const vec3_t));
+		double now, int (*draw)(void), int (*resolve)(int, qmodel_t **),
+		void (*emit)(qmodel_t *, const void *));
 
-static int HWCL_EmitCrossbowHit (int id, const vec3_t pos, const vec3_t direction, const vec3_t angles)
+static void HWCL_EmitCrossbowHit (qmodel_t *model, const void *motion)
 {
-	qmodel_t *model = NULL;
-	int status = HWCL_TryEffectModel (id, &model);
-	if (status || !model)
-		return status;
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	ex->model = model;
-	HWCL_InitCrossbowHit (ex, cl.time, pos, direction, angles, id == HWM_ARROWHIT ? rand : NULL);
-	return 0;
 }
 
 extern int HWCL_ReadHitVariant (int type, vec3_t pos, int (*point)(vec3_t), int (*byte_read)(void));
@@ -1256,7 +1250,7 @@ static void HWCL_TEntEffect (int type)
 #else
 				NULL,
 #endif
-				HWCL_TEntVecToAngles, HWCL_EmitCrossbowHit));
+				HWCL_TEntVecToAngles, cl.time, rand, HWCL_TryEffectModel, HWCL_EmitCrossbowHit));
 		return;
 
 	case HWTE_HWBONEPOWER:
