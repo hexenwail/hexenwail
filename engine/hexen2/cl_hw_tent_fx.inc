@@ -1009,25 +1009,19 @@ _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 _Static_assert (HWTE_SWORD_EXPLOSION == 50 && HWTE_FIREBALL == 54 &&
 		HWTE_SUNSTAFF_POWER == 55 && HWTE_CHAINLIGHTNING == 81 && HWM_VORPSHOK == 52 &&
 		HWM_BLAST == 56 && HWM_STSUNSF3 == 59, "cl_tent.rs spell models");
-extern int HWCL_TrySpellLayers (int type, const vec3_t pos, int (*emit)(int, int, const vec3_t));
-extern void HWCL_InitSpellLayer (hwcl_explosion_t *ex, const vec3_t pos, double now,
-		int animation, int (*draw)(void));
+extern int HWCL_TrySpellLayers (int type, const vec3_t pos, double now, int (*draw)(void),
+		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *));
 
-static int HWCL_EmitSpellLayer (int id, int animation, const vec3_t pos)
+static void HWCL_EmitSpellLayer (qmodel_t *model, const void *motion)
 {
-	qmodel_t *model = NULL;
-	int status = HWCL_TryEffectModel (id, &model);
-	if (status || !model)
-		return status;
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	ex->model = model;
-	HWCL_InitSpellLayer (ex, pos, cl.time, animation, rand);
-	return 0;
 }
 
 static void HWCL_SpellLayers (int type, const vec3_t pos)
 {
-	Host_Propagate (HWCL_TrySpellLayers (type, pos, HWCL_EmitSpellLayer));
+	Host_Propagate (HWCL_TrySpellLayers (type, pos, cl.time, rand, HWCL_TryEffectModel, HWCL_EmitSpellLayer));
 }
 
 _Static_assert (HWTE_METEOR_CRUSH == 61, "cl_tent.rs falling meteor burst");
@@ -1061,10 +1055,15 @@ static void HWCL_EmitBurstSprite (hwcl_explosion_t *slot, const void *motion)
 	memcpy (slot, motion, offsetof(hwcl_explosion_t, model));
 }
 
-static void HWCL_SpellImpact (int type, vec3_t pos)
+_Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
+extern int HWCL_TryReadSpellImpact (int type, int *beam, vec3_t source, vec3_t dest,
+		int (*read_short)(void), int (*point)(vec3_t), double now, int (*draw)(void),
+		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *),
+		int (*sound)(int, vec3_t), int (*origin)(int, vec3_t));
+
+static int HWCL_SpellCaster (int ent, vec3_t origin)
 {
-	HWCL_SpellLayers (type, pos);
-	HWCL_TEntSound (HWS_FIREBALL, pos);
+	return HWCL_TEntEntityOrigin (ent, origin);
 }
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
@@ -1379,30 +1378,30 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_FIREBALL:
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		HWCL_SpellImpact (type, pos);
-		return;
-
 	case HWTE_SUNSTAFF_POWER:
-		ent = MSG_ReadShort ();
-		HWCL_ReadCoords (vel);
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
-			return;
-		HWCL_SpellImpact (type, pos);
-		if (HWCL_TEntEntityOrigin (ent, org))
+	{
+		vec3_t source = {0}, dest = {0};
+		int caster = -1;
+		int status = HWCL_TryReadSpellImpact (type, &caster, source, dest, MSG_ReadShort,
+				type == HWTE_FIREBALL ? HWCL_ReadBlastOrigin : HWCL_ReadTEntPoint,
+				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitSpellLayer, HWCL_TryPlaySound, HWCL_SpellCaster);
+		if (status)
 		{
-			HWCL_TEntSound (HWS_SUNSTAFF, org);
+			Host_Propagate (status);
+			return;
+		}
+		if (caster >= 0)
+		{
 			/* Drawn by Hexen II's SUNSTAFF2 stream renderer
 			 * (cl_stream.rs CL_UpdateTEnts): a straight run of models[0]
 			 * with [2] and [3] at the end.  That LOOKS DIFFERENT from
 			 * HexenWorld, whose renderer twisted two strands of [0]
 			 * and [1] around the beam in a spiral that shrank over its
 			 * 0.8 s life.  Streams stay Hexen II's to draw (#213). */
-			HWCL_TEntStream (HWBEAM_POWER, ent, 0, vel, pos, NULL);
+			HWCL_TEntStream (HWBEAM_POWER, caster, 0, source, dest, NULL);
 		}
 		return;
+	}
 
 	case HWTE_PLAYER_DEATH:
 	{

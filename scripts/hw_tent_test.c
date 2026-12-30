@@ -3344,6 +3344,7 @@ static void test_effects (void)
 	{
 		int type = zap ? HWTE_CHAINLIGHTNING : HWTE_SWORD_EXPLOSION;
 		reset_world ();
+		cl.time = 42.125;
 		models_missing = missing;
 		srand (42);
 		if (zap && !missing) (void)rand ();
@@ -3354,8 +3355,10 @@ static void test_effects (void)
 			"only a loaded chain shock draws a skin", type);
 		if (!missing)
 			expect (hwcl_explosions[0].model == HWCL_TEntModel (HWM_VORPSHOK) &&
+				hwcl_explosions[0].startTime == cl.time &&
+				hwcl_explosions[0].endTime == cl.time + (zap ? .3 : 1.0) &&
 				hwcl_explosions[0].animation == (zap ? HWANIM_ZAP : HWANIM_SWORD),
-				"shared shock model uses spell-specific animation", type);
+				"shared shock model uses spell-specific animation and deadline", type);
 	}
 
 	for (int overlay = 0; overlay <= 1; ++overlay)
@@ -3371,6 +3374,27 @@ static void test_effects (void)
 		if (!overlay)
 			expect (HWCL_TEntModel (HWM_STSUNSF3) != NULL,
 					"cancelled primary leaves overlay cache untouched", overlay);
+	}
+
+	for (int stage = 0; stage < 4; ++stage)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "sun impact sounds", stage);
+		entities_present = true;
+		if (stage == 1) HWCL_TEntModel (HWM_BLAST);
+		host_status = stream_calls = 0;
+		cancel_model = stage < 2 ? 3 : 0;
+		cancel_sample = stage < 2 ? NULL : hwcl_tent_sfx[stage == 2 ? HWS_FIREBALL : HWS_SUNSTAFF];
+		begin (HWTE_SUNSTAFF_POWER);
+		put_short (5);
+		put_coord3 (1, 2, 3);
+		put_coord3 (10, 20, 30);
+		run_exact (HWTE_SUNSTAFF_POWER, "cancel sun impact");
+		expect (host_status == 3 && !stream_calls && live_explosions () == (stage < 2 ? stage : 2) &&
+				impact.sample == (cancel_sample ? cancel_sample->name : NULL),
+				"cancelled layer or sound stops before sun beam", stage);
+		cancel_model = 0;
+		cancel_sample = NULL;
 	}
 
 	/* The sunstaff beam needs an entity; neither impact layer does. */

@@ -1561,7 +1561,9 @@ const SUNBALL_LIFE: f64 = 0.8;
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TrySpellLayers"]
 extern "C" fn try_spell_layers(
-    kind: i32, pos: &Vec3, emit: extern "C" fn(i32, i32, &Vec3) -> i32,
+    kind: i32, pos: &Vec3, now: f64, draw: extern "C" fn() -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     const SHOCK: i32 = 52;
     const BLAST: i32 = 56;
@@ -1574,16 +1576,61 @@ extern "C" fn try_spell_layers(
     };
     // A missing primary is not an error: the sunstaff overlay can still
     // load. A cancelled lookup must unwind to the host before any retry.
-    let status = emit(model, animation, pos);
+    let layer = |id, animation| {
+        let mut handle = core::ptr::null_mut();
+        let status = resolve(id, &mut handle);
+        if status != 0 || handle.is_null() { return status; }
+        let mut motion = ExplosionMotion::default();
+        init_spell_layer(&mut motion, pos, now, animation, draw);
+        emit(handle, &motion);
+        0
+    };
+    let status = layer(model, animation);
     if status == 0 && animation == SUNBALL {
-        return emit(59, 0, pos);
+        return layer(59, 0);
     }
     status
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitSpellLayer"]
-extern "C" fn init_spell_layer(
+#[export_name = "HWCL_TryReadSpellImpact"]
+extern "C" fn try_read_spell_impact(
+    kind: i32, beam: &mut i32, source: &mut Vec3, dest: &mut Vec3,
+    short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
+    now: f64, draw: extern "C" fn() -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    sound: extern "C" fn(i32, &mut Vec3) -> i32,
+    origin: extern "C" fn(i32, &mut Vec3) -> i32,
+) -> i32 {
+    *beam = -1;
+    let caster = if kind == 55 {
+        let ent = short();
+        if point(source) == 0 { return 0; }
+        Some(ent)
+    } else {
+        None
+    };
+    if point(dest) == 0 { return 0; }
+    let status = try_spell_layers(kind, dest, now, draw, resolve, emit);
+    if status != 0 { return status; }
+    let status = sound(19, dest);
+    if status != 0 { return status; }
+    // Only the second sound follows the caster. The beam starts at the
+    // packet source and must be created after returning to the host.
+    if let Some(ent) = caster {
+        let mut pos = [0.0; 3];
+        if origin(ent, &mut pos) != 0 {
+            let status = sound(14, &mut pos);
+            if status != 0 { return status; }
+            *beam = ent;
+        }
+    }
+    0
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn init_spell_layer(
     ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32, draw: extern "C" fn() -> i32,
 ) {
     ex.origin = *pos;
