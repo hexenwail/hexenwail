@@ -193,6 +193,9 @@ typedef struct
 
 #include "cl_hw_predict.inc"
 
+typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
+extern int HWCL_PredBrushes (hwcl_pred_solid_t out[HWCL_MAX_ENTITIES],
+		const hwcl_entity_state_t entities[HWCL_MAX_ENTITIES], hwcl_brush_lookup_t lookup);
 extern int HWCL_PredPlayers (hwcl_pred_solid_t out[HWCL_MAX_CLIENTS],
 		const hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
 		const vec3_t mins, const vec3_t maxs, const vec3_t crouch);
@@ -1482,6 +1485,22 @@ static void HWCL_PmoveReady (void)
 	}
 }
 
+/* Read only the renderer's precache. No loading or Host_Error across Rust. */
+static const void *HWCL_InlineBrush (int index, vec3_t mins, vec3_t maxs, float *radius)
+{
+	const qmodel_t *m;
+
+	if (index <= 0 || index >= MAX_MODELS)
+		return NULL;
+	m = cl.model_precache[index];
+	if (!m || m->type != mod_brush || m->name[0] != '*')
+		return NULL;
+	VectorCopy (m->mins, mins);
+	VectorCopy (m->maxs, maxs);
+	*radius = m->radius;
+	return m;
+}
+
 /* What hwsv's AddLinksToPmove would hand PlayerMove, from what the client
  * has: brush-model entities (doors, plats, trains -- the client cannot see
  * .solid, so every inline brush model it is sent counts, as in QuakeWorld's
@@ -1489,22 +1508,8 @@ static void HWCL_PmoveReady (void)
 static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 {
 	static hwcl_pred_solid_t cand[HWCL_MAX_ENTITIES];
-	int n = 0;
-	int i;
+	int n = HWCL_PredBrushes (cand, hwcl_server_state.entities, HWCL_InlineBrush);
 
-	for (i = HWCL_MAX_CLIENTS + 1; i < HWCL_MAX_ENTITIES; i++)
-	{
-		const hwcl_entity_state_t *e = &hwcl_server_state.entities[i];
-		qmodel_t *m;
-
-		if (!e->active || e->modelindex <= 0 || e->modelindex >= MAX_MODELS)
-			continue;
-		m = cl.model_precache[e->modelindex];
-		if (!m || m->type != mod_brush || m->name[0] != '*')
-			continue;
-		HWCL_PredBrush (&cand[n++], i, m, e->origin, e->angles,
-				m->radius, m->mins, m->maxs);
-	}
 	/* Brush slots start above the player range, leaving room for all 32. */
 	n += HWCL_PredPlayers (&cand[n], hwcl_server_state.players, hwcl_playernum,
 			player_mins, player_maxs, player_maxs_crouch);

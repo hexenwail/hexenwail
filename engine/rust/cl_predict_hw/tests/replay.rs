@@ -98,7 +98,7 @@ fn player_and_brush_bounds() {
     let crouch = [16.; 3];
     let model = ptr::from_ref(&origin).cast();
     for angles in [ZERO, [0., 35., 0.]] {
-        HWCL_PredBrush(&mut s, 10, model, &origin, &angles, 40., &mins, &maxs);
+        s.set_brush(10, model, &origin, &angles, 40., mins, maxs);
         assert_eq!((s.info, s.model, s.origin, s.angles), (10, model, origin, angles));
         if angles == ZERO {
             assert_eq!((s.absmin, s.absmax), ([-15., -14., -21.], [17., 18., 35.]));

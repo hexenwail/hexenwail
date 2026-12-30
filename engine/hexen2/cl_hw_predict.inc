@@ -157,9 +157,6 @@ extern int HWCL_PredDrawStep (hwcl_predict_t *p, hwcl_pred_replay_t *r,
 extern void HWCL_PredSingleSeed (const vec3_t origin, const vec3_t velocity,
 		int oldbuttons, hwcl_pred_state_t *out);
 extern float HWCL_PredReach (const hwcl_predict_t *p);
-extern void HWCL_PredBrush (hwcl_pred_solid_t *out, int info, const void *model,
-		const vec3_t origin, const vec3_t angles, float radius,
-		const vec3_t mins, const vec3_t maxs);
 extern int HWCL_PredSelectSolids (const hwcl_pred_solid_t *in, int n,
 		const vec3_t center, float reach, int max, int *out);
 

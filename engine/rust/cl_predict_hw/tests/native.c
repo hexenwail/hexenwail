@@ -184,6 +184,40 @@ static void player_solids (void)
 	CHECK (out[29].info == 32 && out[30].info == 30);
 }
 
+static void prediction_brushes (void)
+{
+	static hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
+	static hwcl_pred_solid_t out[HWCL_MAX_ENTITIES];
+	static qmodel_t brush, prop;
+	const int first = HWCL_MAX_CLIENTS + 1, last = HWCL_MAX_ENTITIES - 1;
+	const int models[] = {1, -1, 0, MAX_MODELS, 2, 3, 4};
+
+	brush.type = mod_brush;
+	brush.name[0] = '*';
+	brush.radius = 40;
+	brush.mins[0] = -4;
+	prop.type = mod_alias;
+	prop.name[0] = '*';
+	cl.model_precache[1] = &brush;
+	cl.model_precache[2] = NULL;
+	cl.model_precache[3] = &prop;
+	cl.model_precache[4] = &decoration; /* non-inline brush */
+	for (int i = 0; i < HWCL_MAX_ENTITIES; i++)
+		entities[i].modelindex = 1;
+	entities[first - 1].active = true;
+	for (size_t i = 0; i < sizeof(models) / sizeof(models[0]); i++)
+	{
+		entities[first + i].active = true;
+		entities[first + i].modelindex = models[i];
+	}
+	entities[last].active = true;
+	entities[last].origin[0] = 10;
+	entities[last].angles[1] = 45;
+	CHECK (HWCL_PredBrushes (out, entities, HWCL_InlineBrush) == 2);
+	CHECK (out[0].info == first && out[0].model == &brush && out[0].absmin[0] == -4);
+	CHECK (out[1].info == last && out[1].absmin[0] == -30 && out[1].absmax[0] == 50);
+}
+
 static void prediction_physents (void)
 {
 	static hwcl_pred_solid_t candidates[HWCL_MAX_ENTITIES];
@@ -227,6 +261,7 @@ int main (void)
 	exercise ("Rust");
 	prediction_target ();
 	player_solids ();
+	prediction_brushes ();
 	prediction_physents ();
 	return 0;
 }

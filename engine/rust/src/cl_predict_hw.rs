@@ -313,6 +313,23 @@ pub struct Solid {
 }
 
 impl Solid {
+    pub(crate) fn set_brush(
+        &mut self, info: c_int, model: *const c_void, origin: &Vec3, angles: &Vec3,
+        radius: f32, mins: Vec3, maxs: Vec3,
+    ) {
+        self.info = info;
+        self.model = model;
+        self.origin = *origin;
+        self.angles = *angles;
+        self.mins = [0.0; 3];
+        self.maxs = [0.0; 3];
+        if *angles != [0.0; 3] {
+            self.bounds([-radius; 3], [radius; 3]);
+        } else {
+            self.bounds(mins, maxs);
+        }
+    }
+
     pub(crate) fn set_player(
         &mut self, slot: c_int, local: c_int, flags: c_int, origin: &Vec3,
         mins: &Vec3, maxs: &Vec3, crouch: &Vec3,
@@ -647,24 +664,6 @@ mod ffi {
             msec += entry.cmd.msec;
         }
         256.0 + msec as f32
-    }
-
-    #[no_mangle]
-    pub extern "C" fn HWCL_PredBrush(
-        out: &mut Solid, info: c_int, model: *const c_void, origin: &Vec3, angles: &Vec3,
-        radius: f32, mins: &Vec3, maxs: &Vec3,
-    ) {
-        out.info = info;
-        out.model = model;
-        out.origin = *origin;
-        out.angles = *angles;
-        out.mins = [0.0; 3];
-        out.maxs = [0.0; 3];
-        if *angles != [0.0; 3] {
-            out.bounds([-radius; 3], [radius; 3]);
-        } else {
-            out.bounds(*mins, *maxs);
-        }
     }
 
     #[cfg(feature = "cl_entities_hw")]

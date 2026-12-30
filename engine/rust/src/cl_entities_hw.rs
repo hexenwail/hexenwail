@@ -34,6 +34,30 @@ pub struct Entity {
 pub(crate) const ENTITIES: usize = 768;
 const PLAYERS: usize = 32;
 
+// Packet entities are in slot order. Skip the world and player slots,
+// leaving space for every player even if all other slots are brushes.
+#[cfg(feature = "cl_predict_hw")]
+#[no_mangle]
+pub extern "C" fn HWCL_PredBrushes(
+    out: &mut [crate::cl_predict_hw::Solid; ENTITIES],
+    entities: &[Entity; ENTITIES],
+    lookup: extern "C" fn(c_int, &mut [f32; 3], &mut [f32; 3], &mut f32) -> *const core::ffi::c_void,
+) -> c_int {
+    let mut count = 0;
+    let (mut mins, mut maxs, mut radius) = ([0.; 3], [0.; 3], 0.);
+    for (slot, entity) in entities.iter().enumerate().skip(PLAYERS + 1) {
+        if entity.active == 0 {
+            continue;
+        }
+        let model = lookup(entity.model, &mut mins, &mut maxs, &mut radius);
+        if !model.is_null() {
+            out[count].set_brush(slot as c_int, model, &entity.origin, &entity.angles, radius, mins, maxs);
+            count += 1;
+        }
+    }
+    count as c_int
+}
+
 // Append in slot order after the brushes: the collision selector retains
 // input order for ties. Each player contributes at most one box.
 #[cfg(feature = "cl_predict_hw")]
