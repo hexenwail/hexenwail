@@ -1932,6 +1932,7 @@ static void test_effects (void)
 		for (i = 0; i < sizeof(skins) / sizeof(skins[0]); i++)
 		{
 			reset_world ();
+			cl.time = 13.625;
 			begin (HWTE_HWTELEPORT);
 			put_coord3 (1, 2, 3);
 			put_short (skins[i].wire);
@@ -1952,6 +1953,8 @@ static void test_effects (void)
 		float s, c;
 		q_sincosdeg ((n / 2) * 45, &s, &c);
 		ex = &hwcl_explosions[1 + n];
+		expect (ex->animation == HWANIM_NONE && !ex->skin && !ex->scale,
+				"ring smoke does not inherit teleport flash animation or skin", n);
 		expect (ex->model == HWCL_TEntModel (HWM_TELESMK2) && ex->origin[0] == 1 &&
 			ex->origin[1] == 2 && ex->velocity[2] == 0 && ex->startTime == cl.time,
 			"teleport ring model, center and start", n);

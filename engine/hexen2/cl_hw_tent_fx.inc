@@ -108,8 +108,6 @@ _Static_assert (offsetof(hwcl_explosion_t, model) == 112, "cl_tent.rs ExplosionM
 _Static_assert (HWANIM_MISSILE == 1 && HWANIM_TELEPORT == 2, "cl_tent.rs flash kinds");
 extern void HWCL_MissileFlash (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		float pitch, float yaw, int roll, int (*draw)(void));
-extern void HWCL_TeleportFlash (hwcl_explosion_t *ex, const vec3_t pos, double now,
-		int skin, int skin_count);
 
 static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* One per slot, handed to the renderer by pointer.  The invariant that
@@ -315,16 +313,11 @@ static hwcl_explosion_t *HWCL_NewExplosion (int model)
 	return ex;
 }
 
-static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
-		const vec3_t velocity, double start, double end)
+static void HWCL_EmitTeleport (qmodel_t *model, const void *motion)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	ex->model = model;
-	VectorCopy (origin, ex->origin);
-	VectorCopy (velocity, ex->velocity);
-	ex->startTime = start;
-	ex->endTime = end;
-	ex->flags = DRF_TRANSLUCENT;
 }
 
 static int HWCL_PlayTeleport (int id, vec3_t pos)
@@ -332,20 +325,12 @@ static int HWCL_PlayTeleport (int id, vec3_t pos)
 	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
 }
 
-static void HWCL_EmitTeleportFlash (qmodel_t *model, const vec3_t pos, double now, int skin)
-{
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	ex->model = model;
-	HWCL_TeleportFlash (ex, pos, now, skin, HWCL_MAX_MODEL_SKIN);
-}
-
 _Static_assert (HWM_TELEPORT == 50 && HWM_TELESMK2 == 51, "cl_tent.rs teleport models");
-extern int HWCL_TryReadTeleport (double now, int (*point)(vec3_t), int (*skin)(void),
+extern int HWCL_TryReadTeleport (double now, int skin_count, int (*point)(vec3_t), int (*skin)(void),
 		int (*read_ok)(void), int (*draw)(void),
 		int (*play)(int, vec3_t), int (*resolve)(int, qmodel_t **),
-		void (*flash)(qmodel_t *, const vec3_t, double, int),
 		void (*sincos_deg)(float, float *, float *),
-		void (*emit)(qmodel_t *, const vec3_t, const vec3_t, double, double));
+		void (*emit)(qmodel_t *, const void *));
 
 extern void HWCL_ImpactSprite (hwcl_explosion_t *ex, const vec3_t pos,
 		const vec3_t direction, double now, int frames);
@@ -1307,9 +1292,9 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_HWTELEPORT:
-		Host_Propagate (HWCL_TryReadTeleport (cl.time, HWCL_ReadTEntPoint, MSG_ReadShort,
-				HWCL_EffectReadOK, rand, HWCL_PlayTeleport,
-				HWCL_TryEffectModel, HWCL_EmitTeleportFlash, q_sincosdeg, HWCL_EmitTeleportSmoke));
+		Host_Propagate (HWCL_TryReadTeleport (cl.time, HWCL_MAX_MODEL_SKIN, HWCL_ReadTEntPoint,
+				MSG_ReadShort, HWCL_EffectReadOK, rand, HWCL_PlayTeleport,
+				HWCL_TryEffectModel, q_sincosdeg, HWCL_EmitTeleport));
 		return;
 
 	case HWTE_SWORD_EXPLOSION:
