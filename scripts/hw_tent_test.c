@@ -1440,6 +1440,7 @@ static void test_effects (void)
 		}
 		ex = hwcl_explosions;
 		expect (ex->angles[0] == -10 && ex->angles[1] == 20 && ex->angles[2] == roll &&
+			ex->flags == (MLS_ABSLIGHT | DRF_TRANSLUCENT) && ex->abslight == 128 &&
 				ex->avel[2] == spin && ex->exflags == HWEX_ROTATE && ex->scale == scale && rand () == n,
 				"missile preserves wire angles and bounded spin", -1);
 		expect (run_frame (0.01) == 1 && ex->scale == scale + 5 && ex->abslight == 115,
@@ -1467,6 +1468,7 @@ static void test_effects (void)
 	}
 	ex = hwcl_explosions;
 	expect (live_explosions () == 17 && ex->scale == 100 && !ex->exflags &&
+		ex->flags == (SCALE_TYPE_XYONLY | DRF_TRANSLUCENT) &&
 			ex->animation == HWANIM_TELEPORT && ex->endTime == cl.time + 2,
 			"stationary teleport flash and two smoke rings", -1);
 	for (n = 0; n < 16; ++n)
@@ -2720,14 +2722,20 @@ static void check_impact_angles (void)
 		put_coord3 (3, 4, 5);
 		put_byte (THINGTYPE_WOOD);
 		put_byte (damage);
+		srand (42);
+		int spin = arrow ? 200 + rand () % 500 : 0;
+		int next = rand ();
+		srand (42);
 		run_exact (HWTE_XBOWHIT, "crossbow hit");
+		expect (rand () == next, "only a loaded bolt consumes spin", HWTE_XBOWHIT);
 		expect (live_explosions () == arrow + smoke, "independent bolt and smoke", HWTE_XBOWHIT);
 		if (arrow)
 		{
 			hwcl_explosion_t *bolt = &hwcl_explosions[0];
 			expect (bolt->origin[0] == 7 && bolt->origin[1] == 16 && bolt->origin[2] == 25 &&
-				bolt->angles[0] == 45 && bolt->angles[1] == 53 && bolt->avel[2] >= 200 &&
-				bolt->avel[2] < 700 && bolt->scale == 10 && bolt->abslight == 128 &&
+				bolt->angles[0] == 45 && bolt->angles[1] == 53 && bolt->avel[2] == spin &&
+				bolt->exflags == HWEX_ROTATE && bolt->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT) &&
+				bolt->scale == 10 && bolt->abslight == 128 &&
 				bolt->endTime == cl.time + .3, "spinning bolt placement", HWTE_XBOWHIT);
 		}
 		if (smoke)
@@ -2735,6 +2743,7 @@ static void check_impact_angles (void)
 			hwcl_explosion_t *puff = &hwcl_explosions[arrow];
 			expect (puff->origin[0] == 4 && puff->origin[1] == 12 && puff->origin[2] == 20 &&
 				puff->angles[0] == 45 && puff->angles[1] == 53 && puff->velocity[2] == 80 &&
+				puff->flags == DRF_TRANSLUCENT && !puff->exflags && !puff->abslight &&
 				puff->endTime == cl.time + .35, "rising bolt smoke", HWTE_XBOWHIT);
 		}
 	}

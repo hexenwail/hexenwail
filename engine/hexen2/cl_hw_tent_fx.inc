@@ -364,8 +364,10 @@ static int HWCL_EmitStormBeam (int ent, int tag, const vec3_t source,
 }
 
 extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
+_Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 &&
+		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
 extern void HWCL_InitCrossbowHit (hwcl_explosion_t *ex, double now, const vec3_t pos,
-		const vec3_t direction, const vec3_t angles, int spin);
+		const vec3_t direction, const vec3_t angles, int (*spin_draw)(void));
 extern int HWCL_CubeBeam (const vec3_t cube, const vec3_t target, vec3_t source, vec3_t dest);
 extern void HWCL_RadialBolt (const vec3_t origin, int yaw, int pitch, vec3_t dest,
 		void (*direction)(float, float, float, vec3_t));
@@ -1145,17 +1147,10 @@ static void HWCL_TEntEffect (int type)
 		HWCL_TEntVecToAngles (vel, hitangles);
 		ex = HWCL_NewExplosion (HWM_ARROWHIT);
 		if (ex)
-		{
-			HWCL_InitCrossbowHit (ex, cl.time, pos, vel, hitangles, 200 + rand() % 500);
-			ex->exflags = HWEX_ROTATE;
-			ex->flags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
-		}
+			HWCL_InitCrossbowHit (ex, cl.time, pos, vel, hitangles, rand);
 		/* white smoke if invulnerable impact */
 		if (!damage && (ex = HWCL_NewExplosion (HWM_WHTSMK1)) != NULL)
-		{
-			HWCL_InitCrossbowHit (ex, cl.time, pos, vel, hitangles, 0);
-			ex->flags = DRF_TRANSLUCENT;
-		}
+			HWCL_InitCrossbowHit (ex, cl.time, pos, vel, hitangles, NULL);
 		return;
 	}
 
@@ -1309,8 +1304,6 @@ static void HWCL_TEntEffect (int type)
 		/* Draw spin before scale, and neither on a missing model. */
 		rnd = rand();
 		HWCL_MissileFlash (ex, cl.time, rnd, rand());
-		ex->exflags = HWEX_ROTATE;
-		ex->flags = MLS_ABSLIGHT|DRF_TRANSLUCENT;
 		return;
 
 	case HWTE_LIGHTNING_HAMMER:
@@ -1335,7 +1328,6 @@ static void HWCL_TEntEffect (int type)
 		{
 			VectorCopy (pos, ex->origin);
 			HWCL_TeleportFlash (ex, cl.time, cnt, HWCL_MAX_MODEL_SKIN);
-			ex->flags = SCALE_TYPE_XYONLY | DRF_TRANSLUCENT;
 		}
 		for (dir = 0; dir < 360; dir += 45)
 		{
@@ -1347,7 +1339,6 @@ static void HWCL_TEntEffect (int type)
 					break;
 				VectorCopy (pos, ex->origin);
 				HWCL_TeleportSmoke (ex, cl.time, cosval, sinval, i);
-				ex->flags = DRF_TRANSLUCENT;
 			}
 		}
 		return;

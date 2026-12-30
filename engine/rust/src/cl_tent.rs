@@ -805,25 +805,37 @@ extern "C" fn impact_sprite(
     ex.end = now + frames as f64 * 0.1;
 }
 
-// A bolt spins at 200..699 degrees/s. Zero selects the optional smoke
-// sprite, which starts twice as far back and rises instead of spinning.
+#[cfg(feature = "cl_hw_serverdata")]
+const TRANSLUCENT: i32 = 128;
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn spinning_flash(ex: &mut ExplosionMotion, spin: f32) {
+    ex.effect_flags = 1; // HWEX_ROTATE
+    ex.flags = TRANSLUCENT | 7; // MLS_ABSLIGHT
+    ex.angular_velocity[2] = spin;
+    ex.light = 128;
+}
+
+// Only the bolt consumes a spin draw. The optional smoke starts twice
+// as far back and rises instead of spinning.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitCrossbowHit"]
 extern "C" fn crossbow_hit(
-    ex: &mut ExplosionMotion, now: f64, pos: &Vec3, direction: &Vec3, angles: &Vec3, spin: i32,
+    ex: &mut ExplosionMotion, now: f64, pos: &Vec3, direction: &Vec3, angles: &Vec3,
+    spin_draw: Option<extern "C" fn() -> i32>,
 ) {
-    let smoke = spin == 0;
-    let offset = if smoke { 2.0 } else { 1.0 };
+    let offset = if spin_draw.is_some() { 1.0 } else { 2.0 };
     ex.origin = core::array::from_fn(|i| pos[i] - direction[i] * offset);
     ex.angles = *angles;
     ex.start = now;
-    ex.end = now + if smoke { 0.35 } else { 0.3 };
-    if smoke {
-        ex.velocity[2] = 80.0;
-    } else {
-        ex.angular_velocity[2] = spin as f32;
+    if let Some(draw) = spin_draw {
+        spinning_flash(ex, (200 + draw() % 500) as f32);
         ex.scale = 10;
-        ex.light = 128;
+        ex.end = now + 0.3;
+    } else {
+        ex.flags = TRANSLUCENT;
+        ex.velocity[2] = 80.0;
+        ex.end = now + 0.35;
     }
 }
 
@@ -839,8 +851,7 @@ extern "C" fn missile_flash(ex: &mut ExplosionMotion, now: f64, spin: i32, scale
     ex.start = now;
     ex.end = now + 2.0;
     // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
-    ex.angular_velocity[2] = (spin & 0x7fff) as f32 * 360.0 + 360.0;
-    ex.light = 128;
+    spinning_flash(ex, (spin & 0x7fff) as f32 * 360.0 + 360.0);
     ex.scale = 80 + scale % 40;
 }
 
@@ -848,6 +859,7 @@ extern "C" fn missile_flash(ex: &mut ExplosionMotion, now: f64, spin: i32, scale
 #[export_name = "HWCL_TeleportFlash"]
 extern "C" fn teleport_flash(ex: &mut ExplosionMotion, now: f64, skin: i32, skin_count: i32) {
     ex.animation = TELEPORT;
+    ex.flags = TRANSLUCENT | 8; // SCALE_TYPE_XYONLY
     ex.start = now;
     ex.end = now + 2.0;
     // Out-of-range wire skins must not reach the renderer's external skin lookup.
@@ -858,6 +870,7 @@ extern "C" fn teleport_flash(ex: &mut ExplosionMotion, now: f64, skin: i32, skin
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TeleportSmoke"]
 extern "C" fn teleport_smoke(ex: &mut ExplosionMotion, now: f64, x: f32, y: f32, layer: i32) {
+    ex.flags = TRANSLUCENT;
     ex.origin[2] += 64.0 * layer as f32;
     ex.velocity = [x * 10.0, y * 10.0, 0.0];
     ex.start = now;
