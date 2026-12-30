@@ -60,6 +60,31 @@ pub unsafe extern "C" fn HWCL_BuildConnect(
         prefix.as_ptr(), value.as_ptr())
 }
 
+#[repr(C)]
+pub struct Handshake {
+    started: f64,
+    sent: f64,
+    attempts: c_int,
+}
+
+/// Start a handshake or poll one in progress. Return the one-based send
+/// number, zero while waiting, or -1 when the connection has timed out.
+#[no_mangle]
+pub extern "C" fn HWCL_HandshakeStep(state: &mut Handshake, now: f64, start: c_int) -> c_int {
+    if start != 0 {
+        *state = Handshake { started: now, sent: now, attempts: 1 };
+    } else if now - state.started > 15.0 {
+        return -1;
+    } else if now - state.sent > 5.0 {
+        // A delayed frame sends once, not a burst of missed retries.
+        state.sent = now;
+        state.attempts += 1;
+    } else {
+        return 0;
+    }
+    state.attempts
+}
+
 /// Read a connectionless packet after the endpoint and marker checks.
 /// Only a pending connection may start a channel; prints are independent.
 ///

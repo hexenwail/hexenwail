@@ -1133,6 +1133,26 @@ static void appearance (const char *skin, int playerclass, int top, int bottom)
 	userinfo (0, info);
 }
 
+static void hw_handshake_deadlines (void)
+{
+	hwcl_handshake_t state = {0};
+	assert (HWCL_HandshakeStep (&state, 100, true) == 1);
+	assert (HWCL_HandshakeStep (&state, 105, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 105.25, false) == 2);
+	assert (HWCL_HandshakeStep (&state, 110.25, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 110.5, false) == 3);
+	assert (HWCL_HandshakeStep (&state, 115, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 115.25, false) == -1);
+
+	/* A delayed poll can retry at exactly 15 seconds, never after. */
+	assert (HWCL_HandshakeStep (&state, 200, true) == 1);
+	assert (HWCL_HandshakeStep (&state, 215, false) == 2);
+	assert (HWCL_HandshakeStep (&state, 215, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 221, false) == -1);
+	assert (HWCL_HandshakeStep (&state, 221, true) == 1);
+	assert (HWCL_HandshakeStep (&state, 226, false) == 0);
+}
+
 static void hw_connectionless_replies (void)
 {
 	byte wire[] = {255, 255, 255, 255, 'n', '%', 's', 0, 42};
@@ -1311,6 +1331,7 @@ int main (void)
 	scoreboard_updates ();
 	hw_skipped_presentation ();
 	hw_hud ();
+	hw_handshake_deadlines ();
 	hw_connect_packet ();
 	hw_connectionless_replies ();
 	hw_appearance ();
