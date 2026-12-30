@@ -285,7 +285,7 @@ extern "C" fn try_read_shot<'a>(
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     update: ExplosionUpdate, update_sprite: ExplosionUpdate,
-    finish: extern "C" fn(*mut u8, i32, i32),
+    muzzle: extern "C" fn(i32, *mut ExplosionRecord),
 ) -> i32 {
     let Some(packet) = checked_directional_effect(kind, point, byte, short, read_ok) else { return 0; };
     // The flash belongs to the packet, even if the model load is cancelled.
@@ -299,8 +299,8 @@ extern "C" fn try_read_shot<'a>(
             drop.scale = packet.health;
             drop.effect_flags = 2; // HWEX_COLLIDE
             let rain = |motion: &ExplosionMotion| {
-                let slot = alloc_explosion(model).publish(motion, Some(update), 0.0);
-                finish(slot, kind, 2); // rt_blood
+                let slot = alloc_explosion(model).publish_shot(motion, Some(update), 0.0, 2); // rt_blood
+                muzzle(kind, slot);
             };
             rain(&drop);
             if packet.health > 90 {
@@ -361,8 +361,8 @@ extern "C" fn try_read_shot<'a>(
             _ if trail != 0 => Some(update),
             _ => None,
         };
-        core = slot.publish(&shot, think, data);
-        finish(core, kind, trail);
+        core = slot.publish_shot(&shot, think, data, trail);
+        muzzle(kind, core);
     }
     0
 }
@@ -408,7 +408,7 @@ fn effect_direction(yaw: f32, pitch: f32, speed: f32) -> Vec3 {
 // leaving the callback and renderer bookkeeping available to the caller.
 #[cfg(feature = "cl_hw_serverdata")]
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct ExplosionMotion {
     origin: Vec3,
     previous: Vec3,
@@ -877,12 +877,12 @@ extern "C" fn try_grenade_sound(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-struct ExplosionSlot(*mut u8);
+struct ExplosionSlot(*mut ExplosionRecord);
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn alloc_explosion(model: *mut u8) -> ExplosionSlot {
     extern "C" {
-        fn HWCL_AllocExplosion(model: *mut u8) -> *mut u8;
+        fn HWCL_AllocExplosion(model: *mut u8) -> *mut ExplosionRecord;
     }
     // SAFETY: client-thread allocation installs the opaque model and clears
     // a stable pool slot. Callers keep no pool borrows across this call.
@@ -895,14 +895,24 @@ fn publish_sprite(model: *mut u8, motion: &ExplosionMotion) {
 }
 #[cfg(feature = "cl_hw_serverdata")]
 impl ExplosionSlot {
-    fn publish(self, motion: &ExplosionMotion, update: Option<ExplosionUpdate>, data: f32) -> *mut u8 {
-        extern "C" {
-            fn HWCL_EmitChild(slot: *mut u8, motion: &ExplosionMotion, update: Option<ExplosionUpdate>, data: f32);
-        }
-        // SAFETY: consume the allocated slot before another allocation can
-        // recycle it. C copies the local motion and owns the callback fields.
-        unsafe { HWCL_EmitChild(self.0, motion, update, data) };
-        self.0
+    fn publish(self, motion: &ExplosionMotion, update: Option<ExplosionUpdate>, data: f32) {
+        // SAFETY: consume a freshly allocated slot before another allocation
+        // can recycle it. Preserve the installed model and link bookkeeping.
+        let slot = unsafe { &mut *self.0 };
+        slot.motion = *motion;
+        slot.update = update;
+        slot.data = data;
+    }
+
+    #[cfg(feature = "cl_entities")]
+    fn publish_shot(
+        self, motion: &ExplosionMotion, update: Option<ExplosionUpdate>, data: f32, trail: i32,
+    ) -> *mut ExplosionRecord {
+        let slot = self.0;
+        self.publish(motion, update, data);
+        // SAFETY: publication cannot allocate. Finish the shot before muzzle tracking.
+        unsafe { (*slot).trail = trail };
+        slot
     }
 }
 
@@ -1617,7 +1627,7 @@ unsafe extern "C" fn try_teleport_puff(
             // the parent clears its origin and cancels the launch tangent.
             let origin = unsafe { (*parent).motion.origin };
             let mut puff = ExplosionMotion { origin, ..Default::default() };
-            launch_puff(&mut puff, now, draw, unit, slot.0 == parent.cast());
+            launch_puff(&mut puff, now, draw, unit, slot.0 == parent);
             slot.publish(&puff, Some(update), 0.0);
         });
         if status != 0 { return status; }

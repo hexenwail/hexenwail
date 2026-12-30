@@ -546,9 +546,10 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 	return false;
 }
 
-#define HWCL_EmitChild publish_child
+#define HWCL_AllocExplosion alloc_explosion
 #include "../engine/hexen2/cl_hw_tent.inc"
-#undef HWCL_EmitChild
+#undef HWCL_AllocExplosion
+hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model);
 
 extern int HWCL_TryEffectModel (int id, qmodel_t **out);
 extern int HWCL_TryPrecacheTEntSounds (void);
@@ -982,17 +983,28 @@ static void spiral_vectors (vec3_t angles, vec3_t forward, vec3_t right, vec3_t 
 
 static hwcl_explosion_t flame_path[510];
 static int flame_count, capture_flames;
+static hwcl_explosion_t *pending_flame;
 
-/* Record every published streak before the 128-slot pool reuses it. */
-void HWCL_EmitChild (hwcl_explosion_t *slot, const void *motion, hwcl_explosion_update_fn update, float data)
+/* Snapshot the last published streak before the next allocation can reuse it. */
+static void capture_pending_flame (void)
 {
-	publish_child (slot, motion, update, data);
-	if (!capture_flames)
+	hwcl_explosion_t *slot = pending_flame;
+	pending_flame = NULL;
+	if (!slot)
 		return;
 	expect (slot->model == HWCL_TEntModel (HWM_FLAMESTR) && flame_count < 510,
 			"power flame streak model", flame_count);
 	if (flame_count < 510)
 		flame_path[flame_count++] = *slot;
+}
+
+hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
+{
+	if (!capture_flames)
+		return alloc_explosion (model);
+	capture_pending_flame ();
+	pending_flame = alloc_explosion (model);
+	return pending_flame;
 }
 
 static int sound_roll, sound_draws;
@@ -4217,6 +4229,7 @@ static void test_effects (void)
 					1.25, HWCL_TEntEmpty) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
+		capture_pending_flame ();
 		capture_flames = 0;
 		expect (test_dlight.die == (float)(1.25 + .001),
 				"spiral light follows the supplied launch clock", clock);

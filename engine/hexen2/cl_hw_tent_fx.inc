@@ -234,14 +234,6 @@ hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
 
 typedef void (*hwcl_explosion_update_fn)(hwcl_explosion_t *);
 
-/* Rust supplies the motion prefix; allocation owns the model and generation. */
-void HWCL_EmitChild (hwcl_explosion_t *ex, const void *motion, hwcl_explosion_update_fn update, float data)
-{
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
-	ex->frameFunc = update;
-	ex->data = data;
-}
-
 _Static_assert (HWM_HANDFX == 49, "cl_tent.rs missile flash model");
 extern int HWCL_TryReadMissileFlash (double now, int (*point)(vec3_t), float (*coord)(void),
 		int (*read_ok)(void), int (*draw)(void));
@@ -327,7 +319,7 @@ extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		dlight_t *(*alloc_light)(int),
 		void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
 		hwcl_explosion_update_fn update, hwcl_explosion_update_fn update_sprite,
-		void (*finish)(hwcl_explosion_t *, int, int));
+		void (*muzzle)(int, hwcl_explosion_t *));
 extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now, double dt,
 		int (*draw)(void));
@@ -585,12 +577,6 @@ extern int HWCL_TryReadFlames (int type, int (*point)(vec3_t), int (*byte_read)(
 		int (*draw)(void),
 		double now, int (*empty)(vec3_t));
 
-static void HWCL_FinishShot (hwcl_explosion_t *ex, int type, int trail)
-{
-	ex->trail = trail;
-	HWCL_TEntMuzzle (type, ex);
-}
-
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
  * The caller holds this to hwte_fixed_size[] byte for byte. */
@@ -722,7 +708,7 @@ static void HWCL_TEntEffect (int type)
 		Host_Propagate (HWCL_TryReadShot (type, cl.time, HWCL_ReadCoords, MSG_ReadByte,
 				MSG_ReadShort, HWCL_EffectReadOK, CL_AllocDlight, AngleVectors,
 				HWCL_UpdateShot,
-				HWCL_UpdateSpriteShot, HWCL_FinishShot));
+				HWCL_UpdateSpriteShot, HWCL_TEntMuzzle));
 		return;
 
 	case HWTE_CUBEBEAM:
