@@ -1031,6 +1031,20 @@ static void test_effects (void)
 	expect (live_explosions () == HWCL_MAX_EXPLOSIONS,
 			"overflow reuses, never grows", -1);
 
+	for (int ice = 0; ice <= 1; ++ice)
+	for (int bytes = 0; bytes < 7; ++bytes)
+	{
+		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
+		reset_world ();
+		begin (type);
+		if (!ice) put_byte (0);
+		put_coord3 (1, 2, 3);
+		if (ice) put_byte (1);
+		buf_len = 1 + bytes;
+		expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && !impact.calls[0],
+				"short bone and ice hits have no audiovisual effects", type);
+	}
+
 	static const struct { int type, model; } impacts[] = {
 		{HWTE_DRILLA_EXPLODE, HWM_GEN_EXPL}, {HWTE_BIGGRENADE, HWM_SM_EXPLD},
 		{HWTE_HWBONEPOWER2, HWM_WHTSMK1}, {HWTE_ICEHIT, HWM_ICEHIT},

@@ -1104,6 +1104,23 @@ fn spinning_flash(ex: &mut ExplosionMotion, spin: f32) {
     ex.light = 128;
 }
 
+// Bone sends its hit byte first; ice sends it after the position.
+// Keep all 256 variants distinct from MSG_ReadByte's failure sentinel.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadHitVariant"]
+extern "C" fn read_hit_variant(
+    kind: i32, pos: &mut Vec3, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+) -> i32 {
+    match kind {
+        36 => {
+            let hit = byte();
+            if hit < 0 || point(pos) == 0 { -1 } else { hit }
+        }
+        42 if point(pos) != 0 => byte(),
+        _ => -1,
+    }
+}
+
 // Bone and ice encode a wall hit differently. Crossbow flesh takes
 // precedence over the no-damage mark, but does not suppress its smoke.
 #[cfg(feature = "cl_hw_serverdata")]

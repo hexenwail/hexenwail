@@ -130,7 +130,7 @@ static void HWCL_SkipBytes (int count)
 }
 
 /* Keep the active protocol's coordinate reader and MSG cursor in C. */
-static int HWCL_ReadBeamPoint (vec3_t point)
+static int HWCL_ReadTEntPoint (vec3_t point)
 {
 	HWCL_ReadCoords (point);
 	return !msg_badread;
@@ -195,7 +195,7 @@ static qboolean HWCL_ParseTempEntity (void)
 	case HWTE_CHAINLIGHTNING:
 		ent = MSG_ReadShort ();
 		if (!msg_badread)
-			HWCL_ReadBeam (type, ent, MSG_ReadByte, HWCL_ReadBeamPoint,
+			HWCL_ReadBeam (type, ent, MSG_ReadByte, HWCL_ReadTEntPoint,
 					cl.worldmodel ? HWCL_SunSegment : NULL, cl.worldmodel ? HWCL_ChainSegment : NULL);
 		return true;
 
