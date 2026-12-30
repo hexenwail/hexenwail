@@ -2140,15 +2140,21 @@ static void packed_poses (void)
 	qmodel_t *raven_models[2] = {&second, &model};
 	unsigned int handed = 0;
 	vec3_t angles = {7, 0, 0};
-
+	unsigned int serial = ~0u;
+	int raven_count = 7, missile_count = 32;
 
 	assert (!HWCL_AdvancePackedFrame (angles, 0.125, 0, &handed));
 	assert (angles[0] == 7 && angles[1] == 37.5f && angles[2] == 50);
 	assert (HWCL_AdvancePackedFrame (angles, 0.125, ~0u, &handed));
 	assert (!HWCL_AdvancePackedFrame (angles, 0.125, ~0u, &handed));
 	assert (angles[1] == 112.5f && angles[2] == 150);
-	assert (HWCL_AdvancePackedFrame (angles, 0, 0, &handed));
+	HWCL_BeginPackedMessage (&raven_count, &missile_count, &serial);
+	assert (!raven_count && !missile_count && serial == 0);
+	assert (HWCL_AdvancePackedFrame (angles, 0, serial, &handed));
+	assert (!HWCL_AdvancePackedFrame (angles, 0, serial, &handed));
 	assert (handed == 0 && angles[1] == 112.5f && angles[2] == 150);
+	HWCL_BeginPackedMessage (&raven_count, &missile_count, &serial);
+	assert (HWCL_AdvancePackedFrame (angles, 0, serial, &handed));
 
 	assert (!HWCL_ProjectPool (pool, missiles, 0, models, ravens, 0, raven_models));
 	missiles[0] = missile;

@@ -65,6 +65,15 @@ struct Pooled {
     model: Model,
 }
 
+// Packed projectiles live for one server message, not one render frame.
+// Retire both pools even if the new message contains no projectile records.
+#[export_name = "HWCL_BeginPackedMessage"]
+extern "C" fn begin_message(ravens: &mut i32, missiles: &mut i32, serial: &mut u32) {
+    *ravens = 0;
+    *missiles = 0;
+    *serial = serial.wrapping_add(1);
+}
+
 // Spin follows render time, but muzzle tracking consumes each message once,
 // including empty messages that retire the previous pool.
 #[export_name = "HWCL_AdvancePackedFrame"]

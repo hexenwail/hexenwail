@@ -28,6 +28,7 @@ static hwcl_packed_missile_t hwcl_packed_missiles[HWCL_MAX_PACKED_MISSILES];
 static int hwcl_num_packed_ravens;
 static int hwcl_num_packed_missiles;
 
+extern void HWCL_BeginPackedMessage (int *ravens, int *missiles, unsigned int *serial);
 extern int HWCL_ReadPackedRavens (hwcl_packed_raven_t *pool, int used);
 extern int HWCL_ReadPackedMissiles (hwcl_packed_missile_t *pool, int used);
 

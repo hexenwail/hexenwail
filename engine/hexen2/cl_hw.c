@@ -702,12 +702,7 @@ static void HWCL_ParseServerMessage (void)
 {
 	int command;
 
-	/* These compact records describe only the current network update.  Keep
-	 * them out of cl_entities and replace the presentation set atomically per
-	 * server message, as the original HexenWorld client did. */
-	hwcl_num_packed_ravens = 0;
-	hwcl_num_packed_missiles = 0;
-	hwcl_packed_serial++;
+	HWCL_BeginPackedMessage (&hwcl_num_packed_ravens, &hwcl_num_packed_missiles, &hwcl_packed_serial);
 
 	while ((command = HWCL_NextServerCommand (hw_net_message.cursize)) >= 0)
 	{
