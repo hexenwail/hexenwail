@@ -144,7 +144,7 @@ static void save (snapshot_t *s)
 	s->replay_ok = hwcl_result.replayed;
 	s->ran = hwcl_result.ran;
 	s->part = hwcl_result.part;
-	s->solids = hwcl_pred_trace_solids;
+	s->solids = hwcl_pred_collider_count;
 	VectorCopy (hwcl_result.origin, s->origin);
 	VectorCopy (hwcl_result.velocity, s->velocity);
 	s->cl_ground = cl.onground;

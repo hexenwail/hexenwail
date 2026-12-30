@@ -135,7 +135,7 @@ extern void HWCL_PredWireCmd (const hwcl_usercmd_t *in, hwcl_usercmd_t *out);
 #ifdef __PLAYERMOVE_H
 extern void HWCL_PredPrepareMove (playermove_t *move, const hwcl_pred_state_t *state,
 		const hwcl_pred_flags_t *flags, const hwcl_usercmd_t *cmd, double now,
-		const physent_t solids[MAX_PHYSENTS], int count);
+		const void *world, const physent_t *colliders, int count);
 extern void HWCL_PredFinishMove (hwcl_pred_state_t *state, const playermove_t *move, int ground);
 #endif
 extern void HWCL_PredReset (hwcl_predict_t *p);

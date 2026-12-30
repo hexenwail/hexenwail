@@ -197,7 +197,7 @@ extern int HWCL_PredPlayers (hwcl_pred_solid_t out[HWCL_MAX_CLIENTS],
 		const hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
 		const vec3_t mins, const vec3_t maxs, const vec3_t crouch);
 extern int HWCL_PredBuildPhysents (const hwcl_pred_solid_t candidates[HWCL_MAX_ENTITIES],
-		int count, const vec3_t center, float reach, physent_t out[MAX_PHYSENTS]);
+		int count, const vec3_t center, float reach, physent_t out[MAX_PHYSENTS - 1]);
 
 static hwcl_predict_t hwcl_pred;
 /* 0 is the old single-step prediction, kept for A/B and as the fallback. */
@@ -1468,12 +1468,10 @@ void HWCL_Init (void)
  * HWCL_PredictUsercmd keeps that single step for when no replay is possible
  * (no ack yet, the ring overrun, a tracked view, hw_predict 0).
  */
-static int hwcl_pred_trace_solids;	/* physents besides the world */
+static int hwcl_pred_collider_count;
 
-/* The replay's world: [0] the map, then the solids HWCL_PredBuildSolids
- * picked this frame.  Copied into pmove for every command. */
-static physent_t hwcl_pred_physents[MAX_PHYSENTS];
-static int hwcl_pred_numphysents;
+/* Only replay passes these colliders. A single step uses the map alone. */
+static physent_t hwcl_pred_colliders[MAX_PHYSENTS - 1];
 
 static void HWCL_PmoveReady (void)
 {
@@ -1482,13 +1480,6 @@ static void HWCL_PmoveReady (void)
 		Pmove_Init ();
 		hwcl_pmove_ready = true;
 	}
-}
-
-static void HWCL_PredWorldOnly (void)
-{
-	memset (&hwcl_pred_physents[0], 0, sizeof(hwcl_pred_physents[0]));
-	hwcl_pred_physents[0].model = cl.worldmodel;
-	hwcl_pred_numphysents = 1;
 }
 
 /* What hwsv's AddLinksToPmove would hand PlayerMove, from what the client
@@ -1500,8 +1491,6 @@ static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 	static hwcl_pred_solid_t cand[HWCL_MAX_ENTITIES];
 	int n = 0;
 	int i;
-
-	HWCL_PredWorldOnly ();
 
 	for (i = HWCL_MAX_CLIENTS + 1; i < HWCL_MAX_ENTITIES; i++)
 	{
@@ -1520,21 +1509,16 @@ static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 	n += HWCL_PredPlayers (&cand[n], hwcl_server_state.players, hwcl_playernum,
 			player_mins, player_maxs, player_maxs_crouch);
 
-	hwcl_pred_trace_solids = HWCL_PredBuildPhysents (cand, n, center, reach, hwcl_pred_physents);
-	hwcl_pred_numphysents = 1 + hwcl_pred_trace_solids;
+	hwcl_pred_collider_count = HWCL_PredBuildPhysents (cand, n, center, reach, hwcl_pred_colliders);
 }
 
 static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 		const hwcl_pred_flags_t *flags, const hwcl_usercmd_t *cmd,
 		void *ctx)
 {
-	(void) ctx;
-
-	if (hwcl_pred_numphysents < 1)
-		HWCL_PredWorldOnly ();
 	memset (&pmove, 0, sizeof(pmove));
 	HWCL_PredPrepareMove (&pmove, state, flags, cmd, realtime,
-			hwcl_pred_physents, hwcl_pred_numphysents);
+			cl.worldmodel, ctx, hwcl_pred_collider_count);
 	PlayerMove ();
 	HWCL_PredFinishMove (state, &pmove, onground);
 }
@@ -1558,7 +1542,7 @@ static void HWCL_PredictFrame (void)
 	if (ran < 0)
 		return;
 	if (!HWCL_PredDraw (&hwcl_pred, &replay, realtime, host_tick_remainder,
-			host_frametime, hw_predict_smooth.value, HWCL_PredStepPmove, NULL))
+			host_frametime, hw_predict_smooth.value, HWCL_PredStepPmove, hwcl_pred_colliders))
 		return;
 	HWCL_PredCommit (&hwcl_result, &replay.state, ran, hwcl_pred.held_partial_msec);
 }
@@ -1586,7 +1570,7 @@ static void HWCL_PredictTrace (void)
 			hwcl_result.origin[0], hwcl_result.origin[1], hwcl_result.origin[2],
 			hwcl_pred.offset[0], hwcl_pred.offset[1], hwcl_pred.offset[2],
 			srv->origin[0], srv->origin[1], srv->origin[2],
-			hwcl_result.replayed ? hwcl_pred_trace_solids : -1);
+			hwcl_result.replayed ? hwcl_pred_collider_count : -1);
 }
 
 /* The single-step fallback: the last server state advanced by the command
@@ -1611,7 +1595,6 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 	state = &hwcl_server_state.players[hwcl_playernum];
 
 	HWCL_PmoveReady ();
-	HWCL_PredWorldOnly ();
 	HWCL_LocalPredFlags (&flags);
 
 	ucmd = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,

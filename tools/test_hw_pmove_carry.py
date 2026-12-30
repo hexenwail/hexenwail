@@ -217,13 +217,8 @@ pmtrace_t PM_PlayerMove (vec3_t start, vec3_t end)
 CLIENT_STUBS = r'''
 static hwcl_pred_flags_t hwcl_local;
 static double hwcl_teleport_until;
-static physent_t hwcl_pred_physents[MAX_PHYSENTS];
-static int hwcl_pred_numphysents;
-static void HWCL_PredWorldOnly (void)
-{
-	memset (&hwcl_pred_physents[0], 0, sizeof(hwcl_pred_physents[0]));
-	hwcl_pred_numphysents = 1;
-}
+static struct { void *worldmodel; } cl;
+static int hwcl_pred_collider_count;
 '''
 
 HARNESS = r'''

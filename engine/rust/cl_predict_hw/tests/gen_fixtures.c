@@ -1,8 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 Hexenwail contributors.
- * Use cl_hw.c's native layouts, world and PlayerMove adapter. Only the
- * preserved original.inc and original_frame.inc supply prediction here. */
+ * Use cl_hw.c's native layouts with the frozen C prediction adapters. */
 #include "cl_hw.c"
+
+static physent_t hwcl_pred_physents[MAX_PHYSENTS];
+static int hwcl_pred_numphysents;
+
+static void HWCL_PredWorldOnly (void)
+{
+	memset (&hwcl_pred_physents[0], 0, sizeof(hwcl_pred_physents[0]));
+	hwcl_pred_physents[0].model = cl.worldmodel;
+	hwcl_pred_numphysents = 1;
+}
 
 /* The frozen frame uses the pre-port haste and lock rules, not the archive. */
 hwcl_pred_flags_t HWCL_PredFlags (const hwcl_pred_flags_t *local, double now, double until)

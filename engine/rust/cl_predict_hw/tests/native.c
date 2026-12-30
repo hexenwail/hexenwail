@@ -56,7 +56,7 @@ static hw_usercmd_t movement_command (const hwcl_usercmd_t *cmd)
 	hwcl_pred_state_t state = {0};
 	hwcl_pred_flags_t flags = {0};
 	playermove_t move = {0};
-	HWCL_PredPrepareMove (&move, &state, &flags, cmd, 0, hwcl_pred_physents, 1);
+	HWCL_PredPrepareMove (&move, &state, &flags, cmd, 0, &world, NULL, 0);
 	return move.cmd;
 }
 
@@ -187,12 +187,17 @@ static void player_solids (void)
 static void prediction_physents (void)
 {
 	static hwcl_pred_solid_t candidates[HWCL_MAX_ENTITIES];
-	static physent_t out[MAX_PHYSENTS];
+	static physent_t out[MAX_PHYSENTS - 1];
+	playermove_t move = {0};
+	hwcl_pred_state_t state = {0};
+	hwcl_pred_flags_t flags = {0};
+	hwcl_usercmd_t cmd = {0};
 	const vec3_t center = {0};
-	out[0].model = &world;
-	out[1].info = -1;
+	out[0].info = -1;
 	CHECK (!HWCL_PredBuildPhysents (candidates, 0, center, 256, out));
-	CHECK (out[0].model == &world && out[1].info == -1);
+	CHECK (out[0].info == -1);
+	HWCL_PredPrepareMove (&move, &state, &flags, &cmd, 0, &world, out, 0);
+	CHECK (move.numphysent == 1 && move.physents[0].model == &world);
 	/* Equal distances fill the remaining slots in input order. */
 	for (int i = 0; i < HWCL_MAX_ENTITIES; i++)
 		candidates[i].info = i + 1;
@@ -202,10 +207,15 @@ static void prediction_physents (void)
 	candidates[1].maxs[2] = 16;
 	CHECK (HWCL_PredBuildPhysents (candidates, HWCL_MAX_ENTITIES, center, 256, out)
 			== MAX_PHYSENTS - 1);
-	CHECK (out[0].model == &world && out[1].model == &door && out[1].angles[1] == 45);
-	CHECK (!out[2].model && out[2].mins[2] == -24 && out[2].maxs[2] == 16);
+	HWCL_PredPrepareMove (&move, &state, &flags, &cmd, 0, &world, out, MAX_PHYSENTS - 1);
+	CHECK (move.numphysent == MAX_PHYSENTS && move.physents[0].model == &world);
+	CHECK (move.physents[1].model == &door && move.physents[1].angles[1] == 45);
+	CHECK (!move.physents[2].model && move.physents[2].mins[2] == -24 && move.physents[2].maxs[2] == 16);
 	for (int i = 1; i < MAX_PHYSENTS; i++)
-		CHECK (out[i].info == i);
+		CHECK (move.physents[i].info == i);
+	memset (&move, 0, sizeof(move));
+	HWCL_PredPrepareMove (&move, &state, &flags, &cmd, 0, &world, NULL, MAX_PHYSENTS - 1);
+	CHECK (move.numphysent == 1 && move.physents[0].model == &world && !move.physents[1].model);
 }
 
 int main (void)

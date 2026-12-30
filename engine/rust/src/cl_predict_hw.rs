@@ -418,7 +418,8 @@ mod ffi {
     #[no_mangle]
     pub(crate) extern "C" fn HWCL_PredPrepareMove(
         pm: &mut crate::physent::PlayerMoveState, state: &State, flags: &Flags,
-        cmd: &Command, now: f64, solids: &[crate::physent::Physent; crate::physent::MAX_PHYSENTS],
+        cmd: &Command, now: f64, world: *const c_void,
+        colliders: Option<&[crate::physent::Physent; crate::physent::MAX_PHYSENTS - 1]>,
         count: c_int,
     ) {
         pm.origin = state.origin;
@@ -434,8 +435,14 @@ mod ffi {
         pm.waterjumptime = state.waterjumptime;
         // PM_AirMove compares with realtime; leave room for float rounding.
         pm.teleport_time = if flags.teleported != 0 { (now + 10.0) as f32 } else { 0.0 };
-        pm.numphysent = count;
-        pm.physents[..count as usize].copy_from_slice(&solids[..count as usize]);
+        // The cleared first slot needs only its model. A fallback tick
+        // has no collider list, even if the last replay filled every slot.
+        pm.physents[0].model = world.cast();
+        pm.numphysent = 1;
+        if let Some(solids) = colliders {
+            pm.physents[1..][..count as usize].copy_from_slice(&solids[..count as usize]);
+            pm.numphysent += count;
+        }
     }
 
     #[no_mangle]
@@ -665,12 +672,12 @@ mod ffi {
     pub(crate) extern "C" fn HWCL_PredBuildPhysents(
         candidates: &[Solid; crate::cl_entities_hw::ENTITIES], n: c_int,
         center: &Vec3, reach: f32,
-        out: &mut [crate::physent::Physent; crate::physent::MAX_PHYSENTS],
+        out: &mut [crate::physent::Physent; crate::physent::MAX_PHYSENTS - 1],
     ) -> c_int {
-        // Slot zero is the world. Rank indices, not entire collision boxes.
+        // Reserve space for the map in PlayerMove, not in the replay cache.
         let mut picks = [MaybeUninit::uninit(); crate::physent::MAX_PHYSENTS - 1];
         let count = select(&candidates[..n as usize], *center, reach, &mut picks);
-        for (dst, pick) in out[1..].iter_mut().zip(&picks[..count]) {
+        for (dst, pick) in out.iter_mut().zip(&picks[..count]) {
             // SAFETY: select initializes precisely the returned prefix.
             let src = &candidates[unsafe { pick.assume_init() } as usize];
             // The static output starts zeroed. Field writes preserve padding.
