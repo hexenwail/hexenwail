@@ -137,6 +137,8 @@ qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);
 #ifdef H2W_INTEGRATED
 /* Pass the accepted peer for a fresh channel, NULL to reuse a live one. */
 void HWCL_RequestSignon (netchan_t *chan, const netadr_t *peer);
+/* True if a fatal send overflow was cleared for disconnect. */
+qboolean HWCL_ChannelFrame (netchan_t *chan, qboolean signed_on);
 void HWCL_SendDrop (netchan_t *chan);
 #endif
 void Netchan_OutOfBand (const netadr_t *adr, int length, byte *data);

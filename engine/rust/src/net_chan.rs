@@ -252,6 +252,14 @@ pub(crate) mod imp {
     mod protocol {
         use super::{c_int, c_uint, NetChanC, MAX_BACKUP, MAX_LATENT, OLD_AVG};
 
+        // Before signon the initial sequence-zero "new" needs another
+        // packet to advance the handshake. After signon every move carries
+        // an ACK. Extra packets would make hwsv count lost packets as lost
+        // moves and replay the wrong backups (#652).
+        pub(super) fn keepalive_due(signed_on: bool, can_packet: bool) -> bool {
+            !signed_on && can_packet
+        }
+
         pub(super) fn can_packet(chan: &NetChanC, now: f64) -> c_int {
             (chan.cleartime < now + MAX_BACKUP * chan.rate) as c_int
         }
@@ -588,6 +596,29 @@ pub(crate) mod imp {
             // SAFETY: the fresh channel contains just the reliable command.
             unsafe { HWNetchan_Transmit(chan, 0, core::ptr::null_mut()) };
         }
+    }
+
+    /// Drive signon traffic and report a fatal transmit overflow once.
+    /// Clear the failed queue before the host disconnects so drop can leave.
+    ///
+    /// # Safety
+    /// The client supplies a live connected channel satisfying the transmit
+    /// contract, with exclusive access between synchronous callbacks.
+    #[cfg(all(feature = "sizebuf", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_ChannelFrame(chan: *mut NetChanC, signed_on: c_int) -> c_int {
+        // SAFETY: the channel is initialized and no borrow spans a send.
+        unsafe {
+            if protocol::keepalive_due(signed_on != 0, HWNetchan_CanPacket(chan) != 0) {
+                HWNetchan_Transmit(chan, 0, core::ptr::null_mut());
+            }
+            if (*chan).fatal_error == 0 {
+                return 0;
+            }
+            crate::sizebuf::SZ_Clear(&raw mut (*chan).message);
+            (*chan).fatal_error = 0;
+        }
+        1
     }
 
     /// Disconnect cannot wait for an ACK. Send three independently sequenced

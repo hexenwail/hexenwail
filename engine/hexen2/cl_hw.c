@@ -1839,26 +1839,6 @@ static void HWCL_ConnectionlessPacket (void)
 		Con_Printf ("%s", text);
 }
 
-/* HWCL_Frame's empty packet, which drives acknowledgements and reliable
- * retransmission when no move goes out.  Before signon it is the only traffic:
- * sequence zero is rejected by the historical receiver, so the queued "new"
- * command must advance to sequence one on the following frame.
- *
- * Once signed on, CL_SendCmd sends a move every tick and each one carries the
- * same header, so an empty packet adds nothing but a sequence number.  And
- * that number does harm: hwsv's SV_ExecuteClientMessage counts net_drop in
- * packets and recovers a lost move from the next move's backups by that
- * count.  A lost empty packet made it re-run oldcmd, a command it had already
- * run; a lost move followed by an empty packet that arrived left net_drop at 0
- * for the next move, so the lost command never ran.  With moves alone on the
- * wire the count is in moves again, as QuakeWorld's protocol assumes, which
- * fixes this against every HexenWorld server.  GitHub #652. */
-static qboolean HWCL_KeepaliveDue (qboolean connected, qboolean signed_on,
-		qboolean can_packet)
-{
-	return connected && !signed_on && can_packet;
-}
-
 void HWCL_Frame (void)
 {
 	if (!hwcl_net_initialized || hwcl_state == hwcl_disconnected)
@@ -1907,23 +1887,10 @@ void HWCL_Frame (void)
 		HWCL_ParseServerMessage ();
 	}
 
-	if (HWCL_KeepaliveDue (hwcl_state == hwcl_connected,
-			cls.signon == SIGNONS, HWNetchan_CanPacket (&hwcl_netchan)))
-		HWNetchan_Transmit (&hwcl_netchan, 0, NULL);
-
-	/* More reliable data queued in one round trip than the netchan holds
-	 * (HWNET_MAX_MSGLEN): an exec or paste of many forwarded commands can do
-	 * it since #212.  HWNetchan_Transmit then refuses every packet, moves
-	 * included, and the session would sit dead until the server timed it
-	 * out.  Drop the overflowed buffer so HWCL_Disconnect's "drop" can
-	 * still go out, and say why. */
-	if (hwcl_state == hwcl_connected && hwcl_netchan.fatal_error)
-	{
-		SZ_Clear (&hwcl_netchan.message);
-		hwcl_netchan.fatal_error = false;
+	if (hwcl_state == hwcl_connected &&
+	    HWCL_ChannelFrame (&hwcl_netchan, cls.signon == SIGNONS))
 		Host_Error ("HexenWorld: too many commands queued for the server "
 				"(outgoing message overflow)");
-	}
 }
 
 void HWCL_Shutdown (void)
