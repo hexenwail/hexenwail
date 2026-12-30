@@ -1312,18 +1312,40 @@ static void test_effects (void)
 			int pick, light, scale;
 			double start;
 			ex = &hwcl_explosions[first + n];
-			for (int j = 0; j < 3; ++j) (void)rand ();
+			int jitter = type == HWTE_METEORHIT ? 5 : type == HWTE_PURIFY2_EXPLODE ? 10 : 3;
+			for (int j = 0; j < 3; ++j)
+			{
+				int delta = rand () % (2 * jitter) - jitter;
+				expect (ex->origin[j] == 10 * (j + 1) + delta && ex->velocity[j] == delta * blasts[i].spread,
+					"blast jitter and outward velocity", type);
+			}
 			pick = rand ();
 			if (type == HWTE_AXE_EXPLODE && pick % 6 < 2) flags = MLS_ABSLIGHT;
 			light = 160 + rand () % (rapid ? 64 : 24);
 			scale = 80 + rand () % 40;
 			start = cl.time + (rand () % 50) / 200.0;
 			expect (ex->flags == flags && ex->abslight == light && ex->scale == scale &&
-					ex->velocity[0] == (ex->origin[0] - 10) * blasts[i].spread &&
 					ex->startTime == start && ex->endTime == start + (rapid ? 0.2 : 0.25),
 					"blast lighting, spread and animation", type);
 		}
 		expect (rand () == next, "blast RNG cursor", type);
+	}
+
+	/* The acid ball skips model selection. Both variants consume their
+	 * offset draws even when the model is unavailable. */
+	for (r = 0; r < 2; ++r)
+	{
+		int type = r ? HWTE_ACIDBLOB : HWTE_ACIDBALL;
+		reset_world ();
+		models_missing = true;
+		begin (type);
+		put_coord3 (10, 20, 30);
+		srand (42);
+		run_exact (type, "missing acid burst models");
+		int next = rand ();
+		srand (42);
+		for (n = 0; n < (r ? 12 * 4 : 5 * 3); ++n) (void)rand ();
+		expect (!live_explosions () && rand () == next, "missing burst stops before lighting draws", type);
 	}
 
 	for (r = 0; r < 2; ++r)

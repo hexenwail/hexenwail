@@ -931,6 +931,9 @@ static void HWCL_Shock (const vec3_t pos, int animation)
 	HWCL_InitShock (ex, cl.time, animation, animation == HWANIM_ZAP ? rand() & 1 : 0);
 }
 
+extern void HWCL_PlaceBurst (hwcl_explosion_t *ex, const vec3_t centre, int jitter,
+		float spread, const int rolls[3]);
+
 /* The "spray of sprites around pos" explosions (METEORHIT's blast,
  * AXE_EXPLODE, TIME_BOMB, PURIFY2_EXPLODE, ACIDBALL, ACIDBLOB) share this
  * placement: jitter the origin by +-jitter, fly outward at spread times
@@ -940,21 +943,16 @@ static hwcl_explosion_t *HWCL_TEntBurstPiece (const int *models, int count,
 		vec3_t pos, int jitter, float spread, int *pick)
 {
 	hwcl_explosion_t	*ex;
-	vec3_t	org;
-	int	j, n;
+	int rolls[3], n;
 
-	VectorCopy (pos, org);
-	for (j = 0; j < 3; j++)
-		org[j] += (rand() % (jitter * 2)) - jitter;
+	for (int j = 0; j < 3; j++)
+		rolls[j] = rand();
 	n = (count > 1) ? rand() % count : 0;
 	if (pick)
 		*pick = n;
 	ex = HWCL_NewExplosion (models[n]);
-	if (!ex)
-		return NULL;
-	VectorCopy (org, ex->origin);
-	for (j = 0; j < 3; j++)
-		ex->velocity[j] = (ex->origin[j] - pos[j]) * spread;
+	if (ex)
+		HWCL_PlaceBurst (ex, pos, jitter, spread, rolls);
 	return ex;
 }
 
