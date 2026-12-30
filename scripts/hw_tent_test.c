@@ -246,6 +246,22 @@ static float VectorNormalizeFast (vec3_t v)
 static void q_sincosrad (float a, float *s, float *c) { *s = sinf (a); *c = cosf (a); }
 static void q_sincosdeg (float a, float *s, float *c) { q_sincosrad (a * (float)M_PI / 180, s, c); }
 
+/* Original C direction calculation, independent of the Rust launch paths. */
+static void HWCL_TEntDirection (float angle, float pitch, float speed,
+		vec3_t out)
+{
+	float	sinval, cosval;
+
+	q_sincosrad (angle, &sinval, &cosval);
+	out[0] = cosval;
+	out[1] = sinval;
+	q_sincosrad (pitch, &sinval, &cosval);
+	out[0] *= cosval;
+	out[1] *= cosval;
+	out[2] = sinval;
+	VectorScale (out, speed, out);
+}
+
 static int basis_calls;
 static vec3_t basis_right = {0, -1, 0};
 static vec3_t last_basis_angles;
@@ -780,7 +796,7 @@ static void test_puff_motion (void)
 	VectorSet (parent->origin, 10, 20, 30);
 	puff_roll = 0;
 	int status = HWCL_TryTeleportPuff (parent, 2.4, .1, 5, HWCL_StopPuffs,
-			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
+			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
 	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
 			"puff schedules parent and installs orbit update", -1);
 	hwcl_explosion_t puff = hwcl_explosions[1];
@@ -803,7 +819,7 @@ static void test_puff_motion (void)
 	parent = hwcl_explosions;
 	VectorSet (parent->origin, 16, 28, 30);
 	status = HWCL_TryTeleportPuff (parent, 3, .1, 3, HWCL_StopPuffs,
-			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
+			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
 	puff = *parent;
 	expect (!status && puff.startTime == 3.01 && puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
@@ -2118,7 +2134,7 @@ static void test_effects (void)
 		burst_count = 0;
 		srand (42);
 		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
-				rand, capture_bolt, HWCL_TEntDirection,
+				rand, capture_bolt,
 				cl.time, HWCL_EmitMotion);
 		int next = rand ();
 		srand (42);
@@ -4184,7 +4200,7 @@ static void test_effects (void)
 		srand (42);
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
 				!HWCL_TryReadFlames (HWTE_POWERFLAME, HWCL_ReadTEntPoint, MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK,
-					HWCL_TEntDirection, spiral_vectors, CL_AllocDlight, rand, q_sincosrad,
+					spiral_vectors, CL_AllocDlight, rand,
 					1.25, HWCL_TEntEmpty, capture_flame) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);

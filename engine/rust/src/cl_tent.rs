@@ -211,7 +211,6 @@ extern "C" fn try_read_lightning_burst(
     read_ok: extern "C" fn() -> i32,
     draw: extern "C" fn() -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
-    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
     now: f64,
     layer: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
@@ -231,7 +230,7 @@ extern "C" fn try_read_lightning_burst(
         _ => unreachable!(),
     };
     if visible {
-        let status = try_lightning_burst(kind, entity, &mut pos, draw, emit, direction);
+        let status = try_lightning_burst(kind, entity, &mut pos, draw, emit);
         if status != 0 { return status; }
     }
     if kind != 50 { return 0; }
@@ -244,7 +243,6 @@ extern "C" fn try_read_lightning_burst(
 fn try_lightning_burst(
     kind: i32, entity: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
-    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
 ) -> i32 {
     let status = hw_sound(0, effect_sound(kind, 0, || draw()), origin);
     if status != 0 { return status; }
@@ -255,8 +253,7 @@ fn try_lightning_burst(
         let mut dest;
         if radial {
             let angle = || ((draw() % 628) as f64 / 100.0) as f32;
-            dest = [0.0; 3];
-            direction(angle(), angle(), 75.0, &mut dest);
+            dest = effect_direction(angle(), angle(), 75.0);
             for i in 0..3 { dest[i] += origin[i]; }
         } else {
             source[0] += (draw() % 30 - 15) as f32;
@@ -289,7 +286,6 @@ extern "C" fn try_read_shot<'a>(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3),
     byte: extern "C" fn() -> i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
-    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     alloc: extern "C" fn(*mut u8) -> *mut u8,
     update: ExplosionUpdate, update_sprite: ExplosionUpdate,
@@ -302,7 +298,7 @@ extern "C" fn try_read_shot<'a>(
     }
     if kind == 69 {
         return with_model(74, |model| { // HWM_SUCWP1P
-            let flight = launch(packet.yaw, packet.pitch, 800, packet.length as f64 * 0.3 / 240.0, direction);
+            let flight = launch(packet.yaw, packet.pitch, 800, packet.length as f64 * 0.3 / 240.0);
             let mut drop = flight.motion(packet.origin, now);
             drop.scale = packet.health;
             drop.effect_flags = 2; // HWEX_COLLIDE
@@ -337,7 +333,7 @@ extern "C" fn try_read_shot<'a>(
         _ => unreachable!(),
     };
     let duration = (packet.length as f64 * 0.01) as f32 as f64 * seconds;
-    let flight = launch(packet.yaw, packet.pitch, speed, duration, direction);
+    let flight = launch(packet.yaw, packet.pitch, speed, duration);
     let mut core = core::ptr::null_mut();
     for (layer, id) in models.into_iter().enumerate() {
         if id < 0 { break; }
@@ -375,12 +371,10 @@ extern "C" fn try_read_shot<'a>(
 #[cfg(feature = "cl_hw_serverdata")]
 fn launch(
     yaw: i32, pitch: i32, speed: i32, duration: f64,
-    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
 ) -> Flight {
     let (yaw, pitch) = (flight_radians(yaw), flight_radians(pitch));
     let degrees = |rad: f32| ((rad * 360.0) as f64 / 6.28) as f32;
-    let mut velocity = [0.0; 3];
-    direction(yaw, pitch, speed as f32, &mut velocity);
+    let velocity = effect_direction(yaw, pitch, speed as f32);
     Flight {
         angles: [degrees(pitch), degrees(yaw), 0.0],
         velocity,
@@ -391,6 +385,24 @@ fn launch(
 #[cfg(feature = "cl_hw_serverdata")]
 fn flight_radians(byte: i32) -> f32 {
     (byte as f64 * 6.28 / 256.0) as f32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn effect_sincos(angle: f32) -> (f32, f32) {
+    extern "C" {
+        fn HWCL_SinCosRad(angle: f32, sine: *mut f32, cosine: *mut f32);
+    }
+    let (mut sine, mut cosine) = (0.0, 0.0);
+    // SAFETY: the renderer's table or libm path fills both distinct locals synchronously.
+    unsafe { HWCL_SinCosRad(angle, &mut sine, &mut cosine) };
+    (sine, cosine)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn effect_direction(yaw: f32, pitch: f32, speed: f32) -> Vec3 {
+    let (sy, cy) = effect_sincos(yaw);
+    let (sp, cp) = effect_sincos(pitch);
+    [cy * cp * speed, sy * cp * speed, sp * speed]
 }
 
 // Numeric prefix of hwcl_explosion_t. The model, callbacks and renderer
@@ -1061,15 +1073,11 @@ fn lit_sprite(ex: &mut ExplosionMotion, start: f64, lifetime: f64, scale: i32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type DirectionFn = extern "C" fn(f32, f32, f32, &mut Vec3);
-
-#[cfg(feature = "cl_hw_serverdata")]
 fn effect_endpoint(
-    pos: &Vec3, yaw: i32, pitch: i32, distance: i32, out: &mut Vec3, direction: DirectionFn,
+    pos: &Vec3, yaw: i32, pitch: i32, distance: i32, out: &mut Vec3,
 ) -> (f32, f32) {
-    let radians = |byte: i32| (byte as f64 * 6.28 / 256.0) as f32;
-    let (yaw, pitch) = (radians(yaw), radians(pitch));
-    direction(yaw, pitch, distance as f32, out);
+    let (yaw, pitch) = (flight_radians(yaw), flight_radians(pitch));
+    *out = effect_direction(yaw, pitch, distance as f32);
     for i in 0..3 {
         out[i] += pos[i];
     }
@@ -1122,12 +1130,12 @@ fn checked_directional_effect(
 extern "C" fn try_read_purify_impact(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    now: f64, direction: DirectionFn,
+    now: f64,
     emit: MotionEmit,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
-    effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
+    effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end);
     mark_impact(&end, 58, 0, 0);
     rocket_trail(&mut packet.origin, &mut end, 19); // rt_purify
     let status = hw_sound(0, 25, &mut packet.origin);
@@ -1139,10 +1147,10 @@ extern "C" fn try_read_purify_impact(
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn flame_step(
-    pos: &Vec3, yaw: i32, pitch: i32, step: &mut Vec3, spiral: Option<&mut Vec3>, direction: DirectionFn,
+    pos: &Vec3, yaw: i32, pitch: i32, step: &mut Vec3, spiral: Option<&mut Vec3>,
 ) {
     let distance = if spiral.is_some() { 375 } else { 450 };
-    let (yaw, pitch) = effect_endpoint(pos, yaw, pitch, distance, step, direction);
+    let (yaw, pitch) = effect_endpoint(pos, yaw, pitch, distance, step);
     // Keep the rounded world endpoint: scaling the direction directly
     // changes the step when the origin is far from zero.
     for i in 0..3 {
@@ -1549,7 +1557,7 @@ extern "C" fn try_read_emitter(
 extern "C" fn try_teleport_puff(
     parent: *mut u8, now: f64, dt: f64, end: f64,
     stop: extern "C" fn(*mut u8),
-    draw: extern "C" fn() -> i32, unit: f64, sincos: extern "C" fn(f32, &mut f32, &mut f32),
+    draw: extern "C" fn() -> i32, unit: f64,
     update: ExplosionUpdate, alloc: AllocChild, emit: EmitChild,
     schedule: extern "C" fn(*mut u8, f64),
 ) -> i32 {
@@ -1561,7 +1569,7 @@ extern "C" fn try_teleport_puff(
         let status = with_model(64, |model| {
             let mut puff = ExplosionMotion::default();
             let slot = alloc(parent, model, Some(&mut puff.origin), None, None);
-            launch_puff(&mut puff, now, draw, unit, slot == parent, sincos);
+            launch_puff(&mut puff, now, draw, unit, slot == parent);
             if slot == parent { deadline = puff.end; }
             emit(slot, &puff, Some(update), 0.0);
         });
@@ -2096,12 +2104,11 @@ struct FlameBasis {
 #[cfg(feature = "cl_hw_serverdata")]
 fn flame_pair(
     center: &Vec3, right: &Vec3, up: &Vec3,
-    server_time: i32, step: i32, sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
+    server_time: i32, step: i32,
 ) -> [FlameLaunch; 2] {
     // Raven rounds the signed clock to float before adding the step in double.
     let phase = (server_time as f32 as f64 + step as f64 * FLAME_INTERVAL) * 8.0;
-    let (mut s, mut c) = (0.0, 0.0);
-    sincos_rad(phase as f32, &mut s, &mut c);
+    let (s, c) = effect_sincos(phase as f32);
     [1.0, -1.0].map(|sign| {
         let (lateral, vertical) = (sign * (c * 10.0), sign * (s * 10.0));
         let mut origin = *center;
@@ -2121,10 +2128,9 @@ fn flame_pair(
 #[export_name = "HWCL_TryReadFlames"]
 extern "C" fn try_read_flames<'a>(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    long: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32, direction: DirectionFn,
+    long: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light, draw: extern "C" fn() -> i32,
-    sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
     now: f64,
     empty: extern "C" fn(&mut Vec3) -> i32, emit: MotionEmit,
 ) -> i32 {
@@ -2138,19 +2144,19 @@ extern "C" fn try_read_flames<'a>(
         // All signed phases are valid, including the reader's -1 sentinel.
         if read_ok() == 0 { return 0; }
         let mut angles = [0.0; 3];
-        flame_step(&origin, yaw, pitch, &mut delta, Some(&mut angles), direction);
+        flame_step(&origin, yaw, pitch, &mut delta, Some(&mut angles));
         let mut basis = FlameBasis { right: [0.0; 3], up: [0.0; 3], server_time };
         vectors(&mut angles, &mut [0.0; 3], &mut basis.right, &mut basis.up);
         Some(basis)
     } else {
-        flame_step(&origin, yaw, pitch, &mut delta, None, direction);
+        flame_step(&origin, yaw, pitch, &mut delta, None);
         None
     };
     crate::cl_entities::projectile_light(alloc_light(0), &origin, now, Some(draw));
     let mut center = origin;
     for step in 0..count {
         let pair = match &basis {
-            Some(b) => flame_pair(&center, &b.right, &b.up, b.server_time, step, sincos_rad),
+            Some(b) => flame_pair(&center, &b.right, &b.up, b.server_time, step),
             None => wall_pair(center, draw),
         };
         // Draw jitter only for loaded layers, before the
@@ -2371,14 +2377,13 @@ extern "C" fn try_read_gibs(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64, dt: f64, draw: extern "C" fn() -> i32,
-    direction: DirectionFn,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
     mark_impact(&packet.origin, 57, 0, FLESH);
     let mut piece = ExplosionMotion::default();
     for _ in 0..impact_budget(dt) {
-        let model = launch_gib(&mut piece, &packet, now, draw, direction);
+        let model = launch_gib(&mut piece, &packet, now, draw);
         let status = try_place_debris(&piece, model, FLESH, emit);
         if status != 0 { return status; }
     }
@@ -2390,7 +2395,7 @@ extern "C" fn try_read_gibs(
 #[cfg(feature = "cl_hw_serverdata")]
 fn launch_gib(
     ex: &mut ExplosionMotion, packet: &DirectionalEffect, now: f64,
-    draw: extern "C" fn() -> i32, direction: DirectionFn,
+    draw: extern "C" fn() -> i32,
 ) -> i32 {
     let (pos, angle, pitch, force) = (&packet.origin, packet.yaw, packet.pitch, packet.force);
     for i in 0..3 {
@@ -2401,7 +2406,7 @@ fn launch_gib(
     let power = (3.5 + (draw() % 100) as f64 / 100.0) as f32 * force as f32;
     let yaw = angle as f64 * 6.28 / 256.0 + (draw() % 100) as f64 / 50.0 - 1.0;
     let tilt = pitch as f64 * 6.28 / 256.0 + (draw() % 100) as f64 / 100.0 - 0.5;
-    direction(yaw as f32, tilt as f32, power, &mut ex.velocity);
+    ex.velocity = effect_direction(yaw as f32, tilt as f32, power);
     debris_motion(ex, now, false, 1, draw);
     ex.scale = 80 + draw() % 40;
     crate::cl_debris::gib_model(draw())
@@ -2729,11 +2734,9 @@ type Vec3 = [f32; 3];
 #[cfg(feature = "cl_hw_serverdata")]
 fn launch_puff(
     ex: &mut ExplosionMotion, now: f64, draw: extern "C" fn() -> i32, unit: f64, reused: bool,
-    sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
 ) {
     // Raven samples a half-turn and rounds only the final angle to float.
-    let (mut sine, mut cosine) = (0.0, 0.0);
-    sincos_rad((unit_draw(draw, unit) * 3.14159) as f32, &mut sine, &mut cosine);
+    let (sine, cosine) = effect_sincos((unit_draw(draw, unit) * 3.14159) as f32);
     lit_sprite(ex, now, 3.2, 100);
     ex.angles = ex.origin; // orbit centre before applying the launch offset
     let origin = &mut ex.origin;
