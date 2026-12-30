@@ -2034,7 +2034,7 @@ static void test_effects (void)
 		int count = burst_stop == bolts ? bolts : burst_stop + 1;
 		burst_count = 0;
 		srand (42);
-		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_FinishBlastOrigin,
+		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
 				HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound, capture_bolt, HWCL_TEntDirection,
 				cl.time, HWCL_TryEffectModel, HWCL_EmitSpellLayer);
 		int next = rand ();
@@ -3758,6 +3758,21 @@ static void test_effects (void)
 	run_exact (HWTE_SUNSTAFF_POWER, "missing sunstaff layers");
 	expect (!live_explosions () && impact.sample && !strcmp (impact.sample, "weapons/fbfire.wav"),
 		"sun impact sound survives missing layers and beam source", -1);
+	expect (!strchr (impact.calls, 'S'), "sun impact leaves no scorch", HWTE_SUNSTAFF_POWER);
+
+	reset_world ();
+	begin (HWTE_FIREBALL);
+	put_coord3 (1, 2, 3);
+	host_status = 0;
+	cancel_model = 3;
+	run_exact (HWTE_FIREBALL, "cancel fireball model");
+	cancel_model = 0;
+#ifdef GLQUAKE
+	expect (host_status == 3 && !strcmp (impact.calls, "S"),
+			"fireball scorches before model cancellation", HWTE_FIREBALL);
+#else
+	expect (host_status == 3 && !impact.calls[0], "software skips fireball scorch", HWTE_FIREBALL);
+#endif
 
 	/* 14. Pin still frames without confusing negative indices with the
 	 * delayed/retired sentinels. Short models still run their animation. */
@@ -4924,7 +4939,7 @@ static void check_debris (void)
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
 		int status = HWCL_TryReadChunks (0, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
-				1.0 / RAND_MAX, draw_debris, NULL, HWCL_TryPlaceDebris);
+				1.0 / RAND_MAX, draw_debris, HWCL_TryPlaceDebris);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
 			piece->skin == cases[i].skin && piece->flags == cases[i].flags,

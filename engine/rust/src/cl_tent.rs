@@ -116,7 +116,7 @@ extern "C" fn try_read_cube_beam(
 #[export_name = "HWCL_TryReadLightningBurst"]
 extern "C" fn try_read_lightning_burst(
     kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
-    finish: extern "C" fn(*mut f32) -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    read_ok: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
     draw: extern "C" fn() -> i32, play: extern "C" fn(i32, &mut Vec3) -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
@@ -128,7 +128,9 @@ extern "C" fn try_read_lightning_burst(
     if kind == 50 { point(&mut pos); }
     let entity = short();
     if kind == 78 { point(&mut pos); }
-    if finish(if kind == 46 { core::ptr::null_mut() } else { pos.as_mut_ptr() }) == 0 { return 0; }
+    if read_ok() == 0 { return 0; }
+    #[cfg(not(feature = "platform_web_soft"))]
+    if kind != 46 { add_decal(&pos, 2); }
 
     // Sword needs a visible caster only for its bolts, never for the shock.
     let visible = match kind {
@@ -506,7 +508,6 @@ fn try_impact_chunks(
 extern "C" fn try_read_chunks(
     volume: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     now: f64, unit: f64, draw: extern "C" fn() -> i32,
-    blood: Option<extern "C" fn(&Vec3)>,
     place: extern "C" fn(&ExplosionMotion, i32, i32) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -520,14 +521,13 @@ extern "C" fn try_read_chunks(
     // random sizing. Volume chunks carry only the box and material.
     let (count, scale) = if volume != 0 { chunk_volume(&source) } else { (byte(), 0) };
     if count <= 0 { return 0; }
+    #[cfg(not(feature = "platform_web_soft"))]
     if material == FLESH {
-        if let Some(mark) = blood {
-            // Volume packets give the box minimum and size, not a hit point.
-            if volume != 0 {
-                mark(&core::array::from_fn(|i| pos[i] + 0.5 * source[i]));
-            } else {
-                mark(&pos);
-            }
+        // Volume packets give the box minimum and size, not a hit point.
+        if volume != 0 {
+            add_decal(&core::array::from_fn(|i| pos[i] + 0.5 * source[i]), 1);
+        } else {
+            add_decal(&pos, 1);
         }
     }
     // Each piece competes independently for a pool slot. Missing models
@@ -973,6 +973,8 @@ extern "C" fn try_read_purify_impact(
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
+    #[cfg(not(feature = "platform_web_soft"))]
+    add_decal(&end, 2);
     trail(&mut packet.origin, &mut end);
     let status = sound(25, &mut packet.origin);
     if status != 0 { return status; }
@@ -1754,6 +1756,8 @@ extern "C" fn try_read_spell_impact(
         None
     };
     if point(dest) == 0 { return 0; }
+    #[cfg(not(feature = "platform_web_soft"))]
+    if kind == 54 { add_decal(dest, 2); } // Fireball only, not the sunstaff beam.
     let status = try_spell_layers(kind, dest, now, draw, resolve, emit);
     if status != 0 { return status; }
     let status = sound(19, dest);
@@ -2047,6 +2051,8 @@ extern "C" fn try_read_flame_impact(
 ) -> i32 {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return 0; }
+    #[cfg(not(feature = "platform_web_soft"))]
+    add_decal(&pos, 2);
     let mut model = core::ptr::null_mut();
     let mut frames = 0;
     let status = resolve(73, &mut model, &mut frames);
@@ -2239,12 +2245,13 @@ extern "C" fn resolve_beam(
 extern "C" fn try_read_gibs(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    now: f64, dt: f64, blood: Option<extern "C" fn(&Vec3)>, draw: extern "C" fn() -> i32,
+    now: f64, dt: f64, draw: extern "C" fn() -> i32,
     direction: DirectionFn, place: extern "C" fn(&ExplosionMotion, i32) -> i32,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
-    if let Some(mark) = blood { mark(&packet.origin); }
+    #[cfg(not(feature = "platform_web_soft"))]
+    add_decal(&packet.origin, 1);
     let mut piece = ExplosionMotion::default();
     for _ in 0..impact_budget(dt) {
         let model = launch_gib(&mut piece, &packet, now, draw, direction);

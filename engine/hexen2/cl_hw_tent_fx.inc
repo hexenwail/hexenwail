@@ -461,7 +461,7 @@ extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(void),
 		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float));
 extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
-		int (*short_read)(void), int (*read_ok)(void), double now, double dt, void (*blood)(const vec3_t),
+		int (*short_read)(void), int (*read_ok)(void), double now, double dt,
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
 		int (*place)(const void *, int), int (*sound)(int, vec3_t));
 _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE == 62,
@@ -841,7 +841,7 @@ static int HWCL_MeteorSound (vec3_t pos)
 }
 
 extern int HWCL_TryReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
-		double now, double unit, int (*draw)(void), void (*blood)(const vec3_t),
+		double now, double unit, int (*draw)(void),
 		int (*place)(const void *, int, int));
 
 /* Both gibs and chunks draw the model last. Missing pieces consume all
@@ -861,15 +861,8 @@ static int HWCL_PlaceGib (const void *motion, int model)
 	return HWCL_TryPlaceDebris (motion, model, THINGTYPE_FLESH);
 }
 
-#ifdef GLQUAKE
-static void HWCL_ChunkBlood (const vec3_t pos)
-{
-	R_AddDecal (pos, DECAL_BLOOD);
-}
-#endif
-
 extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
-		int (*finish)(vec3_t), int (*lookup)(int, vec3_t), int (*draw)(void),
+		int (*read_ok)(void), int (*lookup)(int, vec3_t), int (*draw)(void),
 		int (*play)(int, vec3_t), int (*emit)(int, int, const vec3_t, const vec3_t, int *),
 		void (*direction)(float, float, float, vec3_t), double now,
 		int (*resolve)(int, qmodel_t **), void (*layer)(qmodel_t *, const void *));
@@ -976,30 +969,7 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 
 static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
 {
-#ifdef GLQUAKE
-	R_AddDecal (end, DECAL_SCORCH);
-#endif
 	R_RocketTrail (start, end, rt_purify);
-}
-
-/* Only complete packets leave a scorch. Hammer has no impact point. */
-static int HWCL_FinishBlastOrigin (vec3_t pos)
-{
-	if (msg_badread)
-		return false;
-#ifdef GLQUAKE
-	if (pos)
-		R_AddDecal (pos, DECAL_SCORCH);
-#else
-	(void)pos;
-#endif
-	return true;
-}
-
-static int HWCL_ReadBlastOrigin (vec3_t pos)
-{
-	HWCL_ReadCoords (pos);
-	return HWCL_FinishBlastOrigin (pos);
 }
 
 _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
@@ -1125,11 +1095,6 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_CHUNK2:
 		Host_Propagate (HWCL_TryReadChunks (type == HWTE_CHUNK2, HWCL_ReadTEntPoint,
 				MSG_ReadByte, cl.time, 1.0 / RAND_MAX, rand,
-#ifdef GLQUAKE
-				HWCL_ChunkBlood,
-#else
-				NULL,
-#endif
 				HWCL_TryPlaceDebris));
 		return;
 
@@ -1173,7 +1138,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_SWORD_EXPLOSION:
 	case HWTE_LIGHTNINGEXPLODE:
 		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
-				HWCL_FinishBlastOrigin, HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound,
+				HWCL_EffectReadOK, HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound,
 				HWCL_EmitBurstBolt, HWCL_TEntDirection, cl.time, HWCL_TryEffectModel, HWCL_EmitSpellLayer));
 		return;
 
@@ -1201,7 +1166,7 @@ static void HWCL_TEntEffect (int type)
 		vec3_t source = {0}, dest = {0};
 		int caster = -1;
 		int status = HWCL_TryReadSpellImpact (type, &caster, source, dest, MSG_ReadShort,
-				type == HWTE_FIREBALL ? HWCL_ReadBlastOrigin : HWCL_ReadTEntPoint,
+				HWCL_ReadTEntPoint,
 				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitSpellLayer, HWCL_TryPlaySound, HWCL_SpellCaster);
 		if (status)
 		{
@@ -1224,11 +1189,6 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_PLAYER_DEATH:
 		Host_Propagate (HWCL_TryReadGibs (HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort,
 				HWCL_EffectReadOK, cl.time, host_frametime,
-#ifdef GLQUAKE
-				HWCL_ChunkBlood,
-#else
-				NULL,
-#endif
 				rand, HWCL_TEntDirection, HWCL_PlaceGib, HWCL_TryPlaySound));
 		return;
 
@@ -1258,7 +1218,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_FIREWALL_IMPACT:
-		Host_Propagate (HWCL_TryReadFlameImpact (cl.time, host_frametime, HWCL_ReadBlastOrigin,
+		Host_Propagate (HWCL_TryReadFlameImpact (cl.time, host_frametime, HWCL_ReadTEntPoint,
 				HWCL_TryEffectModelFrames, rand, HWCL_EmitHitSprite, HWCL_TryPlaySound));
 		return;
 
