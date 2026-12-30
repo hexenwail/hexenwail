@@ -544,14 +544,11 @@ static qmodel_t *HWCL_TEntModel (int id)
 static hwcl_explosion_t *HWCL_NewExplosion (int model)
 {
 	qmodel_t		*mod;
-	hwcl_explosion_t	*ex;
 
 	mod = HWCL_TEntModel (model);
 	if (!mod)
 		return NULL;
-	ex = HWCL_AllocExplosion ();
-	ex->model = mod;
-	return ex;
+	return HWCL_AllocExplosion (mod);
 }
 
 static void begin (int type)
@@ -1132,21 +1129,19 @@ static void test_effects (void)
 	hwcl_explosions[57].startTime = 10;	/* the oldest */
 	hwcl_explosions[58].startTime = 10;
 	hwcl_explosion_gen[57] = ~0u;
-	ex = HWCL_AllocExplosion ();
+	ex = HWCL_AllocExplosion (NULL);
 	expect (ex == &hwcl_explosions[57] && !hwcl_explosion_gen[57],
 			"oldest tie reuses the first slot and wraps its generation", -1);
 	expect (!ex->model && !ex->frameFunc && ex->startTime == 0,
 			"a reused slot comes back zeroed", -1);
 	ex->model = &worldmodel;
 	hwcl_explosions[90].model = NULL;
-	expect (HWCL_AllocExplosion () == &hwcl_explosions[90],
+	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[90],
 			"a free slot wins over the oldest", -1);
-	hwcl_explosions[90].model = &worldmodel;
 	for (n = 0; n < HWCL_MAX_EXPLOSIONS; n++)
 		hwcl_explosions[n].startTime = cl.time + 5;	/* all in the future */
-	expect (HWCL_AllocExplosion () == &hwcl_explosions[0],
+	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[0],
 			"nothing older than now: slot 0, as the original", -1);
-	hwcl_explosions[0].model = &worldmodel;
 	for (n = 0; n < 500; n++)
 	{
 		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
@@ -3860,8 +3855,7 @@ static void test_effects (void)
 	{
 		qmodel_t model = {"short", frames};
 		reset_world ();
-		ex = HWCL_AllocExplosion ();
-		ex->model = &model;
+		ex = HWCL_AllocExplosion (&model);
 		ex->startTime = cl.time;
 		ex->endTime = cl.time + 1;
 		ex->animation = HWANIM_FIREBALL;

@@ -259,12 +259,13 @@ static void HWCL_ClearTempEntities (void)
 }
 
 /* Only the simulation slot is recycled. Its linked entity stays live. */
-static hwcl_explosion_t *HWCL_AllocExplosion (void)
+static hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
 {
 	int idx = HWCL_AllocExplosionSlot (hwcl_explosions, hwcl_explosion_gen,
 			HWCL_MAX_EXPLOSIONS, sizeof(hwcl_explosion_t),
 			offsetof(hwcl_explosion_t, model), offsetof(hwcl_explosion_t, startTime), cl.time);
 	hwcl_tent_allocs++;
+	hwcl_explosions[idx].model = model;
 	return &hwcl_explosions[idx];
 }
 
@@ -287,9 +288,7 @@ static void HWCL_EmitChild (hwcl_explosion_t *ex, const void *motion, hwcl_explo
 
 static void HWCL_SpawnMotion (qmodel_t *model, const void *motion, hwcl_explosion_update_fn update, float data)
 {
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	ex->model = model;
-	HWCL_EmitChild (ex, motion, update, data);
+	HWCL_EmitChild (HWCL_AllocExplosion (model), motion, update, data);
 }
 
 _Static_assert (HWM_HANDFX == 49, "cl_tent.rs missile flash model");
@@ -426,9 +425,9 @@ extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
 		dlight_t *(*alloc_light)(int),
 		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
-		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(void),
+		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(qmodel_t *),
 		hwcl_explosion_update_fn update, hwcl_explosion_update_fn update_sprite,
-		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float, hwcl_explosion_update_fn));
+		void (*emit)(hwcl_explosion_t *, int, const void *, int, float, hwcl_explosion_update_fn));
 extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now, double dt,
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
@@ -490,8 +489,7 @@ static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 static hwcl_explosion_t *HWCL_AllocChild (hwcl_explosion_t *parent, qmodel_t *model,
 		vec3_t origin, vec3_t angles, float *data)
 {
-	hwcl_explosion_t *slot = HWCL_AllocExplosion ();
-	slot->model = model;
+	hwcl_explosion_t *slot = HWCL_AllocExplosion (model);
 	/* Sample only the requested fields, after allocation may have recycled the parent. */
 	if (origin)
 		VectorCopy (parent->origin, origin);
@@ -746,8 +744,7 @@ static hwcl_explosion_t *HWCL_AllocBurst (qmodel_t *model, const vec3_t pos, vec
 	hwcl_explosion_t *slot;
 	/* Save the live centre before allocation can clear the falling meteor. */
 	VectorCopy (pos, centre);
-	slot = HWCL_AllocExplosion ();
-	slot->model = model;
+	slot = HWCL_AllocExplosion (model);
 	*recycled = pos == slot->origin;
 	return slot;
 }
@@ -824,20 +821,17 @@ extern int HWCL_TryReadFlames (int type, int (*point)(vec3_t), int (*byte_read)(
 		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
 		void (*emit)(qmodel_t *, const void *));
 
-/* Everything with a fixed payload.  Reads exactly the fields the original
- * CL_ParseTEnt read, in its order, and draws only when the read was good.
- * The caller holds this to hwte_fixed_size[] byte for byte. */
-static void HWCL_EmitShot (hwcl_explosion_t *ex, int type, qmodel_t *model,
+static void HWCL_EmitShot (hwcl_explosion_t *ex, int type,
 		const void *motion, int trail, float data, hwcl_explosion_update_fn update)
 {
-	HWCL_SetMotion (ex, motion);
-	ex->model = model;
+	HWCL_EmitChild (ex, motion, update, data);
 	ex->trail = trail;
-	ex->data = data;
-	ex->frameFunc = update;
 	HWCL_TEntMuzzle (type, ex);
 }
 
+/* Everything with a fixed payload.  Reads exactly the fields the original
+ * CL_ParseTEnt read, in its order, and draws only when the read was good.
+ * The caller holds this to hwte_fixed_size[] byte for byte. */
 static void HWCL_TEntEffect (int type)
 {
 	switch (type)
