@@ -1388,6 +1388,22 @@ static void prediction_pose (void)
 	assert (!memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)) && cl.mvelocity[0][0] == 88);
 }
 
+static void packet_baseline (void)
+{
+	entity_state3_t base = {.flags = 0x40, .origin = {12, 13, 14}, .angles = {1, 2, 3}};
+	hwcl_entity_state_t state = {
+		.modelindex = 513, .frame = 258, .colormap = 7, .skinnum = 9,
+		.effects = 0x10b, .scale = 101, .drawflags = 0x142, .abslight = 77,
+		.alpha = -1, .origin = {91, 92, 93}, .angles = {4, 5, 6}
+	};
+	HWCL_ProjectBaseline (&base, &state);
+	assert (base.flags == BE_ON && base.modelindex == 513 && base.frame == 2);
+	assert (base.colormap == 7 && base.skin == 9 && base.effects == 11);
+	assert (base.scale == 101 && base.drawflags == 0x42 && base.abslight == 77 && base.alpha == 255);
+	assert (base.origin[0] == 12 && base.origin[2] == 14 && base.angles[1] == 2);
+	assert (state.frame == 258 && state.effects == 0x10b && state.drawflags == 0x142);
+}
+
 static void render_model_selection (void)
 {
 	hwcl_player_presentation_t player = {.playerclass = MAX_PLAYER_CLASS};
@@ -1555,6 +1571,7 @@ int main (void)
 	plaques ();
 	display_messages ();
 	hw_inventory ();
+	packet_baseline ();
 	render_model_selection ();
 	weapon_pose ();
 	camera_pose ();

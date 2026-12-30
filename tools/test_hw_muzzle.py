@@ -1549,8 +1549,8 @@ typedef struct {
 	int effects;
 	void *efrag;
 	unsigned char *sourcecolormap, alpha;
-	struct { int flags, modelindex, frame, colormap, skin, effects, scale, drawflags, abslight;
-		unsigned char alpha; } baseline;
+	struct { unsigned char flags; vec3_t origin, angles; short modelindex;
+		unsigned char frame, colormap, skin, effects, scale, drawflags, abslight, alpha; } baseline;
 } entity_t;
 #define CE_HW_XBOWSHOOT 71
 #define CE_HW_DRILLA 73
@@ -1601,17 +1601,14 @@ static void Con_Printf (const char *fmt, ...) { (void) fmt; }
 #include <stdlib.h>
 typedef unsigned char byte;
 static byte wire[1024];
-static int wire_len, wire_pos;
-int msg_badread;
-int MSG_ReadByte (void)
-{
-	if (wire_pos >= wire_len)
-	{
-		msg_badread = 1;
-		return -1;
-	}
-	return wire[wire_pos++];
-}
+struct {
+	int allowoverflow, overflowed;
+	byte *data;
+	int maxsize, cursize;
+	const char *name;
+} net_message = {0, 0, wire, sizeof(wire), 0, "muzzle"};
+extern int msg_badread;
+extern void MSG_BeginReading (void);
 #define SCALE_TYPE_UNIFORM 0
 #define SCALE_ORIGIN_CENTER 2
 enum { pt_grav = 2 };
@@ -1725,6 +1722,7 @@ static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent) { (void) slot
 static qmodel_t *ent_models[16];
 """
 ENT_STUBS_2 = r"""
+extern void HWCL_ProjectBaseline (void *base, const hwcl_entity_state_t *state);
 static qmodel_t *HWCL_RenderModel (int index, const void *player)
 {
 	(void) player;
@@ -2098,7 +2096,7 @@ static void SendMissiles (int n, const float (*o)[3], const int *type)
 {
 	int i;
 
-	wire_len = wire_pos = msg_badread = 0;
+	int wire_len = 0;
 	wire[wire_len++] = n;
 	for (i = 0; i < n; i++)
 	{
@@ -2106,6 +2104,8 @@ static void SendMissiles (int n, const float (*o)[3], const int *type)
 		wire[wire_len + 4] |= type[i] << 4;
 		wire_len += 5;
 	}
+	net_message.cursize = wire_len;
+	MSG_BeginReading ();
 	HWCL_ParsePackedMissiles ();
 }
 /* svc_nails, overloaded for the ravens (SV_EmitRavenUpdate) */
@@ -2113,7 +2113,7 @@ static void SendNails (int n0, const float (*o0)[3], int n1, const float (*o1)[3
 {
 	int i;
 
-	wire_len = wire_pos = msg_badread = 0;
+	int wire_len = 0;
 	wire[wire_len++] = n0;
 	for (i = 0; i < n0; i++, wire_len += 6)
 	{
@@ -2126,6 +2126,8 @@ static void SendNails (int n0, const float (*o0)[3], int n1, const float (*o1)[3
 		PutOrigin (&wire[wire_len], o1[i]);
 		wire[wire_len + 5] = 0;
 	}
+	net_message.cursize = wire_len;
+	MSG_BeginReading ();
 	HWCL_ParseNails ();
 }
 static void Missile (float x, float y, float z, int type)
@@ -3165,19 +3167,16 @@ def run_runtime(cc, s, td):
     c = Path(td) / "r.c"
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
-    packed = Path(td) / "packed.o"
-    if not packed.exists():
-        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
-                        "-O", "-Cpanic=abort", "-o", str(packed),
-                        str(ROOT / "engine/rust/src/cl_packed_hw.rs")], check=True)
-    clock = Path(td) / "clock.o"
-    if not clock.exists():
-        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
-                        '--cfg=feature="cl_entities_hw"', "-O", "-Cpanic=abort", "-o", str(clock),
-                        str(ROOT / "engine/rust/src/cl_clock.rs")], check=True)
+    # Use the production packet baseline, pooled projectile and pose helpers.
+    archive = Path(td) / "release/libengine_rs.a"
+    if not archive.exists():
+        subprocess.run(["cargo", "build", "--manifest-path", str(ROOT / "engine/rust/Cargo.toml"),
+                        "--offline", "--release", "--features", "cl_entities_hw",
+                        "--target-dir", td], check=True)
+    gc = "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections"
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                         "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"),
-                        str(packed), str(clock), "-lm"],
+                        str(archive), gc, "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]

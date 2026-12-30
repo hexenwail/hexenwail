@@ -824,6 +824,8 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 #include "cl_hw_effects.inc"
 
 
+extern void HWCL_ProjectBaseline (entity_state3_t *base, const hwcl_entity_state_t *state);
+
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		qboolean player, qboolean new_update)
 {
@@ -842,16 +844,7 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 	if (reset)
 		ent->forcelink = true;
 
-	ent->baseline.flags = BE_ON;
-	ent->baseline.modelindex = state->modelindex;
-	ent->baseline.frame = state->frame;
-	ent->baseline.colormap = state->colormap;
-	ent->baseline.skin = state->skinnum;
-	ent->baseline.effects = state->effects;
-	ent->baseline.scale = state->scale;
-	ent->baseline.drawflags = state->drawflags;
-	ent->baseline.abslight = state->abslight;
-	ent->baseline.alpha = (byte)state->alpha;
+	HWCL_ProjectBaseline (&ent->baseline, state);
 
 	HWCL_ClockPushPose (ent->msg_origins, ent->msg_angles, state->origin, state->angles,
 			new_update, reset);

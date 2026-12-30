@@ -23,7 +23,7 @@ pub struct Entity {
     pub(crate) scale: c_int,
     pub(crate) drawflags: c_int,
     pub(crate) abslight: c_int,
-    alpha: c_int,
+    pub(crate) alpha: c_int,
     pub(crate) effects: c_int,
     pub(crate) origin: [f32; 3],
     pub(crate) angles: [f32; 3],

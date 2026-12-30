@@ -2141,6 +2141,28 @@ macro_rules! report {
 }
 
 #[cfg(feature = "cl_entities_hw")]
+fn hw_baseline_fields(b: &mut Values, state: &crate::cl_entities_hw::Entity) {
+    b.model = state.model as i16;
+    b.frame = state.frame as u8;
+    b.colormap = state.colormap as u8;
+    b.skin = state.skin as u8;
+    b.scale = state.scale as u8;
+    b.drawflags = state.drawflags as u8;
+    b.abslight = state.abslight as u8;
+}
+
+// Dynamic poses belong to the interpolation and prediction paths. Do not
+// replace the baseline origin or angles with the incoming packet sample.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_ProjectBaseline"]
+extern "C" fn project_baseline(base: &mut Base, state: &crate::cl_entities_hw::Entity) {
+    base.flags = 1; // BE_ON
+    hw_baseline_fields(&mut base.values, state);
+    base.values.effects = state.effects as u8;
+    base.values.alpha = state.alpha as u8;
+}
+
+#[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_TryStatic"]
 unsafe extern "C" fn hw_static() -> i32 {
     use crate::cl_entities_hw::{Entity, HWCL_ReadBaseline};
@@ -2157,12 +2179,10 @@ unsafe extern "C" fn hw_static() -> i32 {
     *F.num_statics = slot + 1;
     let e = F.statics.add(slot as usize * F.stride);
     ptr::write_bytes(e, 0, F.stride);
-    field!(e, baseline, Base).values = Values {
-        model: state.model as i16, frame: state.frame as u8, colormap: state.colormap as u8,
-        skin: state.skin as u8, scale: state.scale as u8, drawflags: state.drawflags as u8,
-        abslight: state.abslight as u8, origin: state.origin, angles: state.angles,
-        ..Values::default()
-    };
+    let b = &mut field!(e, baseline, Base).values;
+    hw_baseline_fields(b, &state);
+    b.origin = state.origin;
+    b.angles = state.angles;
     if msg_badread != 0 { return 0; }
     if !(0..MODELS).contains(&state.model) {
         report!(Host_TryPacketPrint, c"HexenWorld static has bad model index %d\n", state.model);
