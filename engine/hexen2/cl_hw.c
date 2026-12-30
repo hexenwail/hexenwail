@@ -862,7 +862,6 @@ static void HWCL_ParsePlayerInfo (void)
 static void HWCL_ParseServerMessage (void)
 {
 	int command;
-	const char *text;
 
 	/* These compact records describe only the current network update.  Keep
 	 * them out of cl_entities and replace the presentation set atomically per
@@ -1046,39 +1045,35 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseBaseline ();
 			break;
 		case HW_SVC_STUFFTEXT:
-			text = MSG_ReadString ();
-			if (!msg_badread)
+		{
+			const char *text = NULL;
+			hwcl_text_t action = HWCL_ReadStuffText (&text);
+			if (!text)
+				break;
+			Con_DPrintf ("HexenWorld server command: %s", text);
+			/* Signon replies use HW transport, never the H2 command buffer. */
+			switch (action)
 			{
-				Con_DPrintf ("HexenWorld server command: %s", text);
-				/* This is a server-directed signon request, not console text: the
-				 * Hexen II command buffer uses a different transport.  Restrict it
-				 * to the three documented handshake commands. */
-				if (!q_strncasecmp (text, "cmd prespawn ", 13) ||
-					!q_strncasecmp (text, "cmd spawn ", 10) ||
-					!q_strncasecmp (text, "cmd begin", 9))
-				{
-					if (!q_strncasecmp (text, "cmd spawn ", 10))
-						SCR_SetLoadingStatus ("Spawning");
-					HWCL_StringCmd (text + 4);
-				}
-				else if (!q_strcasecmp (text, "skins\n"))
-				{
-					/* This is the legacy skin-download phase.  It uses the same
-					 * bounded, path-validated transfer as models and sounds. */
-					HWCL_SkinNextDownload ();
-				}
-				else if (!q_strcasecmp (text, "changing\n"))
-				{
-					/* Broadcast before the new level is spawned. */
-					HWCL_Changing ();
-				}
-				else if (!q_strcasecmp (text, "reconnect\n"))
-				{
-					/* Broadcast after the new level is spawned; re-enter signon. */
-					HWCL_Reconnect ();
-				}
+			case HWCL_TEXT_FORWARD:
+			case HWCL_TEXT_SPAWN:
+				if (action == HWCL_TEXT_SPAWN)
+					SCR_SetLoadingStatus ("Spawning");
+				HWCL_StringCmd (text + 4);
+				break;
+			case HWCL_TEXT_SKINS:
+				HWCL_SkinNextDownload ();
+				break;
+			case HWCL_TEXT_CHANGING:
+				HWCL_Changing ();
+				break;
+			case HWCL_TEXT_RECONNECT:
+				HWCL_Reconnect ();
+				break;
+			case HWCL_TEXT_IGNORE:
+				break;
 			}
 			break;
+		}
 		default:
 			if (HWCL_SkipPresentation (command))
 				break;

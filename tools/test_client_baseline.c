@@ -1212,6 +1212,34 @@ static void hw_connectionless_replies (void)
 	}
 }
 
+static void hw_stufftext (void)
+{
+	static const struct { const char *line; hwcl_text_t action; } cases[] = {
+		{"Cmd PreSpawn 7 0\n", HWCL_TEXT_FORWARD}, {"cmd begin", HWCL_TEXT_FORWARD},
+		{"CMD BEGIN 7\n", HWCL_TEXT_FORWARD}, {"cMd SpAwN 7 1\n", HWCL_TEXT_SPAWN},
+		{"SKINS\n", HWCL_TEXT_SKINS}, {"Changing\n", HWCL_TEXT_CHANGING},
+		{"reconnect\n", HWCL_TEXT_RECONNECT}, {"skins", HWCL_TEXT_IGNORE},
+		{"changing\nextra", HWCL_TEXT_IGNORE}, {"reconnect\r\n", HWCL_TEXT_IGNORE},
+		{"cmd spawn", HWCL_TEXT_IGNORE}, {"cmd prespawn\n", HWCL_TEXT_IGNORE},
+		{"cmd say hello", HWCL_TEXT_IGNORE}, {"", HWCL_TEXT_IGNORE}
+	};
+	byte wire[64];
+	const char *text = NULL;
+	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
+		int n = strlen (cases[i].line) + 1;
+		memcpy (wire, cases[i].line, n);
+		wire[n] = 42;
+		packet_begin (wire, n + 1);
+		assert (HWCL_ReadStuffText (&text) == cases[i].action);
+		assert (text && !strcmp (text, cases[i].line));
+		assert (MSG_ReadByte () == 42 && !msg_badread);
+	}
+	memcpy (wire, "cmd begin", 9);
+	packet_begin (wire, 9);
+	assert (HWCL_ReadStuffText (&text) == HWCL_TEXT_IGNORE);
+	assert (!text && msg_badread && msg_readcount == 9);
+}
+
 static void hw_connect_packet (void)
 {
 	char packet[512], clean[64], long_value[96];
@@ -1811,6 +1839,7 @@ int main (void)
 	hw_handshake_deadlines ();
 	hw_connect_packet ();
 	hw_connectionless_replies ();
+	hw_stufftext ();
 	hw_appearance ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();

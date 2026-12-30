@@ -35,6 +35,12 @@ int HWCL_BuildConnect (char packet[512], int portals, const char *name,
 		int playerclass, int colors, const char *spectator);
 /* True accepts the connection. Otherwise print non-NULL text before the next string read. */
 qboolean HWCL_ReadReply (qboolean connecting, const char **text);
+typedef enum {
+	HWCL_TEXT_IGNORE, HWCL_TEXT_FORWARD, HWCL_TEXT_SPAWN,
+	HWCL_TEXT_SKINS, HWCL_TEXT_CHANGING, HWCL_TEXT_RECONNECT
+} hwcl_text_t;
+/* The returned text borrows MSG scratch until the next string read. */
+hwcl_text_t HWCL_ReadStuffText (const char **text);
 void HWCL_CleanInfoValue (char dst[64], const char *src);
 void HWCL_SetInfo (const char *key, const char *value);
 /* Send a console command line to the HexenWorld server.  False when not

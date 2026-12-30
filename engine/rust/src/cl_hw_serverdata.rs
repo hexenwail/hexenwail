@@ -202,6 +202,37 @@ pub extern "C" fn HWCL_HandshakeStep(state: &mut Handshake, now: f64, start: c_i
     state.attempts
 }
 
+#[repr(i32)]
+pub enum StuffText {
+    Ignore, Forward, Spawn, Skins, Changing, Reconnect,
+}
+
+/// # Safety
+/// The packet thread owns MSG. Consume the diagnostic or forwarding text
+/// before the next string read, including for unrecognized commands.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadStuffText(text: &mut *const c_char) -> StuffText {
+    use StuffText::*;
+    let message = MSG_ReadString();
+    if msg_badread != 0 {
+        *text = core::ptr::null();
+        return Ignore;
+    }
+    *text = message;
+    let bytes = core::ffi::CStr::from_ptr(message).to_bytes();
+    let starts = |prefix: &[u8]| {
+        bytes.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+    };
+    // Legacy begin is a prefix without a required following space.
+    // Level and skin notifications instead match the entire line.
+    if starts(b"cmd prespawn ") || starts(b"cmd begin") { Forward }
+    else if starts(b"cmd spawn ") { Spawn }
+    else if bytes.eq_ignore_ascii_case(b"skins\n") { Skins }
+    else if bytes.eq_ignore_ascii_case(b"changing\n") { Changing }
+    else if bytes.eq_ignore_ascii_case(b"reconnect\n") { Reconnect }
+    else { Ignore }
+}
+
 /// Read a connectionless packet after the endpoint and marker checks.
 /// Only a pending connection may start a channel; prints are independent.
 ///
