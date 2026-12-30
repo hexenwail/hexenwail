@@ -19,7 +19,7 @@ pub struct Entity {
     pub(crate) frame: c_int,
     pub(crate) colormap: c_int,
     pub(crate) skin: c_int,
-    weaponframe: c_int,
+    pub(crate) weaponframe: c_int,
     pub(crate) scale: c_int,
     pub(crate) drawflags: c_int,
     pub(crate) abslight: c_int,
@@ -27,7 +27,7 @@ pub struct Entity {
     effects: c_int,
     pub(crate) origin: [f32; 3],
     pub(crate) angles: [f32; 3],
-    velocity: [f32; 3],
+    pub(crate) velocity: [f32; 3],
     playerflags: c_int,
 }
 
@@ -106,9 +106,9 @@ pub unsafe extern "C" fn HWCL_PublishPlayerView(players: &[Entity; PLAYERS], vie
 
 #[repr(C)]
 pub struct Camera {
-    entity: c_int,
-    slot: c_int,
-    height: c_int,
+    pub(crate) entity: c_int,
+    pub(crate) slot: c_int,
+    pub(crate) height: c_int,
 }
 
 // Only presentation falls back to the local player. Prediction must use

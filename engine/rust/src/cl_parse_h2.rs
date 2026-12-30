@@ -1069,6 +1069,8 @@ unsafe fn set_angles(dest: &mut Vec3, interpolate: bool, js19: bool) {
     }
 }
 
+const STAT_WEAPONFRAME: usize = 5;
+
 unsafe fn client_data() {
     let bits = short();
     if bits & 1 != 0 {
@@ -1089,7 +1091,7 @@ unsafe fn client_data() {
     );
     *F.ground = (bits & 1024 != 0) as i32;
     *F.water = (bits & 2048 != 0) as i32;
-    if bits & 4096 != 0 { (*F.stats)[5] = byte(); }
+    if bits & 4096 != 0 { (*F.stats)[STAT_WEAPONFRAME] = byte(); }
     if bits & 8192 != 0 { (*F.stats)[4] = byte(); }
     if bits & 16384 != 0 { (*F.stats)[2] = short(); }
 }
@@ -1145,6 +1147,24 @@ unsafe extern "C" fn publish_prediction(
     field!(ent, baseline, Base).values.origin = result.origin;
     *F.live_velocity = result.velocity;
     *F.ground = result.onground;
+}
+
+// Apply the authoritative camera before prediction. A world camera only
+// changes the view entity; it has no player stance, velocity or weapon.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_ApplyCamera"]
+unsafe extern "C" fn apply_camera(
+    players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    view: i32, local: i32, spectator: i32, crouched: i32, dead: i32,
+) -> crate::cl_entities_hw::Camera {
+    let camera = crate::cl_entities_hw::HWCL_Camera(view, local, spectator, crouched, dead);
+    *F.viewentity = camera.entity;
+    if let Some(player) = players.get(camera.slot as usize) {
+        *F.live_velocity = player.velocity;
+        (*F.stats)[STAT_WEAPONFRAME] = player.weaponframe;
+        *F.viewheight = camera.height as f32;
+    }
+    camera
 }
 
 // The renderer may still be displaying a different entity from the

@@ -1388,6 +1388,26 @@ static void prediction_pose (void)
 	assert (!memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)) && cl.mvelocity[0][0] == 88);
 }
 
+static void camera_pose (void)
+{
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
+	players[31].velocity[1] = 123;
+	players[31].weaponframe = 9;
+	players[0].velocity[1] = -60;
+	players[0].weaponframe = 17;
+
+	/* Track the last player, then a nonplayer, then fall back to local. */
+	hwcl_camera_t camera = HWCL_ApplyCamera (players, 32, 0, true, true, false);
+	assert (camera.slot == 31 && cl.viewentity == 32 && cl.viewheight == 50);
+	assert (cl.velocity[1] == 123 && cl.stats[STAT_WEAPONFRAME] == 9);
+	camera = HWCL_ApplyCamera (players, 33, 0, false, false, true);
+	assert (camera.slot == -1 && cl.viewentity == 33 && cl.viewheight == 50);
+	assert (cl.velocity[1] == 123 && cl.stats[STAT_WEAPONFRAME] == 9);
+	camera = HWCL_ApplyCamera (players, 0, 0, false, true, true);
+	assert (camera.slot == 0 && cl.viewentity == 1 && cl.viewheight == 24);
+	assert (cl.velocity[1] == -60 && cl.stats[STAT_WEAPONFRAME] == 17);
+}
+
 static void player_view_baseline (void)
 {
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
@@ -1461,6 +1481,7 @@ int main (void)
 	plaques ();
 	display_messages ();
 	hw_inventory ();
+	camera_pose ();
 	player_view_baseline ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];

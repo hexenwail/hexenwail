@@ -960,21 +960,10 @@ void HWCL_ApplyState (void)
 			HWCL_ClearEntity (i);
 	}
 
-	camera = HWCL_Camera (hwcl_server_state.viewentity, hwcl_playernum,
+	camera = HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
 			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead);
-	cl.viewentity = camera.entity;
 	if (camera.slot >= 0)
-	{
-		state = &hwcl_server_state.players[camera.slot];
-		VectorCopy (state->velocity, cl.velocity);
-		cl.stats[STAT_WEAPONFRAME] = state->weaponframe;
-		/* Keep all viewmodel state separate from player-origin prediction:
-		 * prediction owns only the view entity's position and velocity,
-		 * while these values always come from the last authoritative player
-		 * record.  This lets weapon animation continue while movement predicts. */
-		HWCL_ApplyViewModel (state);
-		cl.viewheight = camera.height;
-	}
+		HWCL_ApplyViewModel (&hwcl_server_state.players[camera.slot]);
 
 	/* _Host_Frame calls CL_SendCmd -- and so HWCL_PredictUsercmd -- before
 	 * CL_ReadFromServer, so the HWCL_CopyEntity pass above has just written
