@@ -450,8 +450,8 @@ static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_
 	return ex;
 }
 
-extern void HWCL_LaunchGib (hwcl_explosion_t *ex, double now, int angle, int pitch,
-		int force, const int rolls[13], void (*direction)(float, float, float, vec3_t));
+extern int HWCL_LaunchGib (hwcl_explosion_t *ex, double now, int angle, int pitch,
+		int force, int (*draw)(void), void (*direction)(float, float, float, vec3_t));
 extern void HWCL_PurifyEndpoint (const vec3_t pos, int yaw, int pitch, int distance,
 		vec3_t out, void (*direction)(float, float, float, vec3_t));
 extern void HWCL_FlameStep (const vec3_t pos, int yaw, int pitch, vec3_t step,
@@ -853,7 +853,7 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* Model offsets are relative to the contiguous debris range in the cache. */
 extern int HWCL_ChunkVolume (const vec3_t size, int *scale);
 extern int HWCL_LaunchChunk (hwcl_explosion_t *ex, const vec3_t source, int count,
-		int volume_scale, double unit, const int rolls[13], int material, int hundredth, double now);
+		int volume_scale, double unit, int material, double now, int (*draw)(void));
 
 /* TE_CHUNK (directed) and TE_CHUNK2 (volume based).  For CHUNK2 `vel' is
  * the broken object's size and `pos' its absmin. */
@@ -886,16 +886,12 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 	for (i = 0; i < cnt; i++)
 	{
 		hwcl_explosion_t t = {0};
-		int rolls[13];
 
 		VectorCopy (pos, t.origin);
 		t.frameFunc = HWCL_ChunkThink;
-		for (int j = 0; j < 12; ++j)
-			rolls[j] = rand();
-		rolls[12] = type == HWTE_CHUNK ? rand() : 0;
 		t.data = chType;
 		int model = HWCL_LaunchChunk (&t, vel, cnt, scale, 1.0 / RAND_MAX,
-				rolls, chType, rand() % 100, cl.time);
+				chType, cl.time, rand);
 		HWCL_PlaceExplosion (&t, HWM_SPLNTER1 + model);
 	}
 }
@@ -1303,22 +1299,12 @@ static void HWCL_TEntEffect (int type)
 
 		for (i = HWCL_ImpactBudget (host_frametime); i > 0; --i)
 		{
-			static const int	models[3] = {
-				HWM_FLESH1, HWM_FLESH2, HWM_FLESH3
-			};
 			hwcl_explosion_t t = {0};
-			int rolls[13];
-
-			/* Every piece consumes its full launch sequence before the model
-			 * draw, including when the chosen model is unavailable. */
-			for (int j = 0; j < 13; ++j)
-				rolls[j] = rand();
 			VectorCopy (pos, t.origin);
-			HWCL_LaunchGib (&t, cl.time, angle, pitch, force, rolls, HWCL_TEntDirection);
+			int model = HWCL_LaunchGib (&t, cl.time, angle, pitch, force, rand, HWCL_TEntDirection);
 			t.frameFunc = HWCL_ChunkThink;
-			t.exflags = HWEX_ROTATE;
 			t.data = THINGTYPE_FLESH;
-			HWCL_PlaceExplosion (&t, models[rand() % 3]);
+			HWCL_PlaceExplosion (&t, HWM_FLESH1 + model);
 		}
 
 		HWCL_PlayEffectSound (type, style, pos);
