@@ -850,9 +850,6 @@ type EmitChild = extern "C" fn(*mut u8, &ExplosionMotion, Option<ExplosionUpdate
 #[cfg(feature = "cl_hw_serverdata")]
 type EffectModel = extern "C" fn(i32, &mut *mut u8) -> i32;
 
-#[cfg(feature = "cl_hw_serverdata")]
-type EffectModel = extern "C" fn(i32, &mut *mut u8) -> i32;
-
 // A missing model skips this layer; cancellation stops the effect.
 // Keep effect-specific draws that precede lookup outside the closure.
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1474,16 +1471,13 @@ extern "C" fn try_read_raven_smoke(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type SpawnEmitter = extern "C" fn(*mut u8, &ExplosionMotion, ExplosionUpdate, f32);
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadEmitter"]
 extern "C" fn try_read_emitter(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     distance: extern "C" fn() -> i32, duration: extern "C" fn() -> f32,
     read_ok: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    meteor_update: ExplosionUpdate, teleport_update: ExplosionUpdate, spawn: SpawnEmitter,
+    meteor_update: ExplosionUpdate, teleport_update: ExplosionUpdate, spawn: SpawnMotion,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -1502,10 +1496,10 @@ extern "C" fn try_read_emitter(
             // Each child inherits the full distance, not the emitter lifetime.
             emitter.start = now;
             emitter.end = now + 0.4;
-            spawn(model, &emitter, meteor_update, parameter);
+            spawn(model, &emitter, Some(meteor_update), parameter);
         } else {
             lit_sprite(&mut emitter, now, parameter as f64, 0);
-            spawn(model, &emitter, teleport_update, 0.0);
+            spawn(model, &emitter, Some(teleport_update), 0.0);
         }
     }
     if !meteor { return 0; }
@@ -1585,7 +1579,7 @@ extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     particles: extern "C" fn(*mut Vec3, *mut Vec3, i32, i32),
     resolve: FramedModel,
-    emit: MotionEmit, grenade_update: ExplosionUpdate, spawn: SpawnEmitter,
+    emit: MotionEmit, grenade_update: ExplosionUpdate, spawn: SpawnMotion,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
@@ -1608,7 +1602,7 @@ extern "C" fn try_point_impact(
     let status = with_framed_model(id, resolve, |model, frames| {
         let mut sprite = ExplosionMotion::default();
         impact_sprite(&mut sprite, &pos, None, now, frames);
-        if kind == 33 { spawn(model, &sprite, grenade_update, 250.0); }
+        if kind == 33 { spawn(model, &sprite, Some(grenade_update), 250.0); }
         else { emit(model, &sprite); }
     });
     if status != 0 { return status; }
