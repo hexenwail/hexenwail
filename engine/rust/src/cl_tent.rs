@@ -2034,31 +2034,37 @@ pub enum Action {
     Unknown,
 }
 
-// Consume the entire wire list even when the renderer cannot use more points.
-// A negative reflection count selects the zero-terminated lightning chain.
-// Do not publish any segments until even the discarded tail is complete.
+#[cfg(feature = "cl_hw_serverdata")]
+type BeamSegment = extern "C" fn(i32, i32, &Vec3, &Vec3, &mut Vec3) -> i32;
+
+// Choose the endpoint format and its renderer together. Consume the full
+// list before publishing anything, including points past the display cap.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_ReadBeam"]
 extern "C" fn read_beam(
-    entity: i32, reflections: i32, read_point: extern "C" fn(&mut Vec3) -> i32,
-    emit: Option<extern "C" fn(i32, i32, &Vec3, &Vec3, &mut Vec3) -> i32>,
+    kind: i32, entity: i32, read_byte: extern "C" fn() -> i32,
+    read_point: extern "C" fn(&mut Vec3) -> i32,
+    sun: Option<BeamSegment>, chain: Option<BeamSegment>,
 ) {
-    let chain = reflections < 0;
     let mut points = [[0.0; 3]; 9];
-    let limit = if chain { points.len() } else { 4 };
-    let mut kept = 0;
-    let mut remaining = reflections + 2;
-    let mut point = [0.0; 3];
-    while chain || remaining > 0 {
-        if read_point(&mut point) == 0 { return; }
-        if chain {
-            if point == [0.0; 3] { break; }
-        } else {
-            remaining -= 1;
+    let (counted, limit, emit) = match kind {
+        45 => {
+            let reflections = read_byte();
+            if reflections < 0 { return; }
+            (Some(reflections + 2), 4, sun)
         }
+        81 => (None, points.len(), chain),
+        _ => unreachable!(),
+    };
+    let mut kept = 0;
+    let mut point = [0.0; 3];
+    for index in 0.. {
+        if counted == Some(index) { break; }
+        if read_point(&mut point) == 0 { return; }
+        if counted.is_none() && point == [0.0; 3] { break; }
         if kept < limit {
             // Raven stored sunstaff points in whole units, unlike chains.
-            points[kept] = if chain { point } else { point.map(|v| v as i16 as f32) };
+            points[kept] = if counted.is_some() { point.map(|v| v as i16 as f32) } else { point };
             kept += 1;
         }
     }
