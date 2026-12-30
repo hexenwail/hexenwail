@@ -52,7 +52,11 @@ extern "C" {
 }
 #[cfg(not(feature = "c-oracle"))]
 use channel::imp::NET_DROP as net_drop;
-thread_local! {static SWEEP:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};static WIRE:RefCell<Option<Vec<u8>>>=const{RefCell::new(None)};}
+thread_local! {
+    static SWEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WIRE: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    static BURST: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };
+}
 #[no_mangle]
 unsafe extern "C" fn Observe(flags: u32, text: *const c_char) {
     println!("log {flags} {:?}", CStr::from_ptr(text));
@@ -69,6 +73,9 @@ unsafe extern "C" fn Cvar_RegisterVariable(v: *mut cvar::CvarC) {
 unsafe extern "C" fn ObservePacket(n: i32, data: *const u8, to: *const Addr) {
     assert!((4..=7508).contains(&n));
     let bytes = std::slice::from_raw_parts(data, n as usize);
+    if BURST.with(|b| b.borrow_mut().as_mut().map(|packets| packets.push(bytes.to_vec()))).is_some() {
+        return;
+    }
     if !SWEEP.with(|s| s.get()) {
         println!("wire {:?}:{} {}", (*to).ip, (*to).port, hex(bytes));
     }
@@ -283,6 +290,28 @@ unsafe fn scenario(name: &str) {
                     enqueue(c, &[b'r'; 7500][..7500 - spare]);
                     let sent = tx(c, &[0; 33][..n], n == spare);
                     assert_eq!(sent.len(), 7508 - spare + if n == spare { n } else { 0 });
+                }
+            }
+            #[cfg(not(feature = "c-oracle"))]
+            for queued in [0, 7494, 7495] {
+                setup(c, &addr);
+                if queued != 0 {
+                    enqueue(c, &[b'r'; 7500][..queued]);
+                }
+                BURST.with(|b| b.replace(Some(Vec::new())));
+                channel::imp::HWCL_SendDrop(c);
+                let packets = BURST.with(|b| b.take().unwrap());
+                assert_eq!(packets.len(), 3);
+                for (seq, bytes) in packets.iter().enumerate() {
+                    let reliable = seq == 0 && queued != 0;
+                    let mut expected = vec![seq as u8, 0, 0, if reliable { 128 } else { 0 }, 0, 0, 0, 0];
+                    if reliable {
+                        expected.resize(8 + queued, b'r');
+                    }
+                    if !reliable || queued <= 7494 {
+                        expected.extend_from_slice(b"\x04drop\0");
+                    }
+                    assert_eq!(*bytes, expected);
                 }
             }
         }
