@@ -652,7 +652,6 @@ void V_UpdatePalette (void);
 void V_Register (void);
 void V_ParseDamage (void);
 void V_ResetPunchAngle (void);
-void V_SetPunchAngle (float pitch);
 void V_DecayPunchAngle (void);
 void V_SetContentsColor (int contents);
 
@@ -663,7 +662,7 @@ void CL_ClearEffects (void);
 void CL_EndEffect (void);
 void CL_ParseEffect (void);
 void CL_ParseHWEffect (int type);
-void CL_EndHWEffect (int idx);
+qboolean CL_EndHWEffect (void);
 void CL_UpdateHWEffect (int idx, int type, int command,
 		float value, const vec3_t angles, const vec3_t origin, int extra);
 qboolean CL_TurnHWEffect (void);

@@ -1026,6 +1026,16 @@ extern "C" { fn CL_LatchFixAngle(); }
 unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
     let cmd = match service {
         svc::SET_VIEW | svc::SET_ANGLE => service,
+        34 | 35 => {
+            // HW small/big kicks carry no payload and are not fixangles.
+            let next = [if service == 34 { -2.0 } else { -4.0 }, 0.0, 0.0];
+            if crate::cl_clock::record_punch(
+                &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, next,
+            ) {
+                *F.punch = next;
+            }
+            return;
+        }
         53 => svc::SET_VIEW_TINT,
         56 => svc::SET_VIEW_FLAGS,
         57 => svc::CLEAR_VIEW_FLAGS,
@@ -1059,11 +1069,9 @@ unsafe fn client_data() {
         if bits & (4 << i) != 0 { (*F.punch)[i] = signed() as f32; }
         if bits & (32 << i) != 0 { velocity[0][i] = (signed() * 16) as f32; }
     }
-    if v_punchangles[0] != *F.punch {
-        v_punchangles[1] = v_punchangles[0];
-        v_punchangles[0] = *F.punch;
-        *F.punchtime = *F.time;
-    }
+    crate::cl_clock::record_punch(
+        &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
+    );
     *F.ground = (bits & 1024 != 0) as i32;
     *F.water = (bits & 2048 != 0) as i32;
     if bits & 4096 != 0 { (*F.stats)[5] = byte(); }
@@ -1745,12 +1753,19 @@ unsafe extern "C" fn hw_score(service: i32) {
     }
 }
 
-// HW-only services without a maintained client presentation. A failed
+// Services without a maintained presentation in the HW client. A failed
 // short leaves the cursor in place; a subsequent byte may still consume
 // the last octet. Preserve field reads rather than skipping a byte count.
 #[export_name = "HWCL_SkipPresentation"]
 unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
     match service {
+        27 | 28 | 33 => {} // killedmonster, foundsecret, sellscreen
+        30 => {
+            // HW intermission carries a camera pose, not H2's episode
+            // number. Angles are always bytes, independent of H2 protocol.
+            coords();
+            for _ in 0..3 { MSG_ReadAngle(); }
+        }
         36 => { byte(); short(); }          // updateping: slot, ping
         69 => { byte(); byte(); byte(); }   // targetupdate: angle, pitch, distance
         75 => { byte(); short(); byte(); }  // updatedminfo
