@@ -330,7 +330,7 @@ extern "C" fn launch_bone_piece(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchImpactChunk"]
 extern "C" fn launch_impact_chunk(
-    ex: &mut ExplosionMotion, now: f64, material: i32, shatter: i32, rolls: &[i32; 10],
+    ex: &mut ExplosionMotion, now: f64, material: i32, shatter: i32, draw: extern "C" fn() -> i32,
 ) {
     // All three draw velocity, orientation, spin, then scale.
     let (spread, lift, spin) = match material {
@@ -338,24 +338,19 @@ extern "C" fn launch_impact_chunk(
         ACID => (250, 200, 4),
         _ => (200, 150, 4), // meteor
     };
-    ex.velocity[0] = (rolls[0] % (2 * spread) - spread) as f32;
-    ex.velocity[1] = (rolls[1] % (2 * spread) - spread) as f32;
-    ex.velocity[2] = (rolls[2] % 200 + lift) as f32;
-    for i in 0..3 {
-        ex.angles[i] = (rolls[3 + i] % 360) as f32;
-        ex.angular_velocity[i] = ((rolls[6 + i] % 850 - 425) * spin) as f32;
-    }
+    ex.velocity[0] = (draw() % (2 * spread) - spread) as f32;
+    ex.velocity[1] = (draw() % (2 * spread) - spread) as f32;
+    ex.velocity[2] = (draw() % 200 + lift) as f32;
+    debris_motion(ex, now, false, spin, draw);
     ex.skin = 0;
-    ex.start = now;
     if material == ICE {
         ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
         ex.light = 128;
-        ex.scale = (if shatter != 0 { 65 } else { 35 }) + rolls[9] % 10;
+        ex.scale = (if shatter != 0 { 65 } else { 35 }) + draw() % 10;
         ex.end = now + 2.0;
         if shatter != 0 { ex.end += 3.0; }
     } else {
-        ex.scale = 45 + rolls[9] % 10;
-        ex.end = now + 4.0;
+        ex.scale = 45 + draw() % 10;
     }
 }
 
@@ -388,26 +383,25 @@ extern "C" fn launch_chunk(
     } else {
         ex.velocity = crate::cl_debris::directed_velocity(*source, || draw());
     }
-    debris_motion(ex, now, volume, draw);
+    debris_motion(ex, now, volume, if material == METEOR { 4 } else { 1 }, draw);
     ex.scale = if volume { volume_scale } else {
         (30.0 + 100.0 * (count as f64 / 40.0) + (draw() % 40) as f64) as i32
     };
     let debris = crate::cl_debris::select_hw(material, draw() % 100);
     ex.skin = debris.skin;
     ex.flags |= debris.flags;
-    if material == METEOR {
-        for spin in &mut ex.angular_velocity { *spin *= 4.0; }
-    }
     debris.model
 }
 
-// All three families draw every angle before any spin, then scale and
-// model (even on a cache miss). Volume chunks carry spin but never rotate.
+// Draw every angle before any spin. Volume chunks carry spin but never rotate.
 #[cfg(feature = "cl_hw_serverdata")]
-fn debris_motion(ex: &mut ExplosionMotion, now: f64, volume: bool, draw: extern "C" fn() -> i32) {
+fn debris_motion(
+    ex: &mut ExplosionMotion, now: f64, volume: bool, multiplier: i32, draw: extern "C" fn() -> i32,
+) {
     for angle in &mut ex.angles { *angle = (draw() % 360) as f32; }
     for spin in &mut ex.angular_velocity {
-        *spin = if volume { draw() % 1200 } else { draw() % 850 - 425 } as f32;
+        let speed = if volume { draw() % 1200 } else { draw() % 850 - 425 };
+        *spin = (speed * multiplier) as f32;
     }
     ex.effect_flags = if volume { 0 } else { 1 }; // HWEX_ROTATE
     ex.start = now;
@@ -1434,7 +1428,7 @@ extern "C" fn launch_gib(
     let yaw = angle as f64 * 6.28 / 256.0 + (draw() % 100) as f64 / 50.0 - 1.0;
     let tilt = pitch as f64 * 6.28 / 256.0 + (draw() % 100) as f64 / 100.0 - 0.5;
     direction(yaw as f32, tilt as f32, power, &mut ex.velocity);
-    debris_motion(ex, now, false, draw);
+    debris_motion(ex, now, false, 1, draw);
     ex.scale = 80 + draw() % 40;
     draw() % 3 // equal flesh variants, unlike the chunk percentile table
 }
