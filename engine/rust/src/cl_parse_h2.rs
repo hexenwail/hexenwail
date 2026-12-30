@@ -674,6 +674,7 @@ extern "C" {
 }
 
 const NET_MAXMESSAGE: usize = 32768;
+pub(crate) const HW_MAX_ENTITIES: usize = 768;
 
 // MSG scalar readers already bound each field and preserve sticky badread.
 // This zero-sized capability grants only synchronous reads, never a borrow

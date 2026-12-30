@@ -162,16 +162,14 @@ pub(crate) fn sunstaff_trail(source: &mut Vec3, dest: &Vec3) {
 #[export_name = "HWCL_TryReadCubeBeam"]
 extern "C" fn try_read_cube_beam(
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    lookup: extern "C" fn(i32, &mut Vec3) -> i32,
-    entity_limit: i32,
     draw: extern "C" fn() -> i32, submit: SubmitBeam,
 ) -> i32 {
     let cube_id = short();
     let target_id = short();
     if read_ok() == 0 { return 0; }
     let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
-    let cube = lookup(cube_id, source) != 0;
-    let target = lookup(target_id, dest) != 0;
+    let cube = effect_origin(cube_id, source);
+    let target = effect_origin(target_id, dest);
     // Only a visible endpoint supplies coordinates. With one endpoint
     // missing, Raven draws a short vertical beam at the other.
     if !cube && !target { return 0; }
@@ -190,15 +188,27 @@ extern "C" fn try_read_cube_beam(
     sunstaff_trail(dest, source);
     // A visible target still gets sound and trail for an invalid source.
     // Let try_beam consume the skin draw even when lookup is forbidden.
-    let valid = (0..entity_limit).contains(&cube_id);
+    let valid = (0..crate::cl_parse_h2::HW_MAX_ENTITIES as i32).contains(&cube_id);
     try_beam(3, cube_id, 0, source, dest, None, &mut 0, draw, valid as i32, submit)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn effect_origin(entity: i32, out: &mut Vec3) -> bool {
+    extern "C" {
+        fn HWCL_EntityStateOrigin(entity: i32, out: *mut Vec3) -> i32;
+    }
+    // World is a valid stream key, but never a packet entity.
+    if !(1..crate::cl_parse_h2::HW_MAX_ENTITIES as i32).contains(&entity) { return false; }
+    // SAFETY: the client thread copies a bounded packet or predicted origin
+    // into the exclusive output without retaining it or invoking effects.
+    unsafe { HWCL_EntityStateOrigin(entity, out) != 0 }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadLightningBurst"]
 extern "C" fn try_read_lightning_burst(
     kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
-    read_ok: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    read_ok: extern "C" fn() -> i32,
     draw: extern "C" fn() -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
@@ -215,8 +225,8 @@ extern "C" fn try_read_lightning_burst(
 
     // Sword needs a visible caster only for its bolts, never for the shock.
     let visible = match kind {
-        46 => lookup(entity, &mut pos) != 0,
-        50 => lookup(entity, &mut [0.0; 3]) != 0,
+        46 => effect_origin(entity, &mut pos),
+        50 => effect_origin(entity, &mut [0.0; 3]),
         78 => true,
         _ => unreachable!(),
     };
@@ -1430,15 +1440,14 @@ mod storm_clock {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadStorm"]
 extern "C" fn try_read_storm(
-    short: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    short: extern "C" fn() -> i32,
     dt: f64,
     draw: extern "C" fn() -> i32,
     submit: SubmitBeam,
 ) -> i32 {
     let entity = short();
     let mut origin = [0.0; 3];
-    // Attached storms need a positive entity; this also excludes a short read (-1).
-    if entity <= 0 || lookup(entity, &mut origin) == 0 { return 0; }
+    if !effect_origin(entity, &mut origin) { return 0; }
     let status = storm_clock::tick(dt, || hw_sound(0, 13, &mut origin)); // HWS_ICESTORM
     if status != 0 { return status; }
     for tag in 0..5 {
@@ -1874,7 +1883,7 @@ extern "C" fn try_read_spell_impact(
     short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
     now: f64, draw: extern "C" fn() -> i32,
     emit: MotionEmit,
-    origin: extern "C" fn(i32, &mut Vec3) -> i32, submit: SubmitBeam,
+    submit: SubmitBeam,
 ) -> i32 {
     let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
     let caster = if kind == 55 {
@@ -1894,7 +1903,7 @@ extern "C" fn try_read_spell_impact(
     // packet source and uses H2's straight SUNSTAFF2 renderer, not HW's spiral (#213).
     if let Some(ent) = caster {
         let mut pos = [0.0; 3];
-        if origin(ent, &mut pos) != 0 {
+        if effect_origin(ent, &mut pos) {
             let status = hw_sound(0, 14, &mut pos);
             if status != 0 { return status; }
             return try_beam(1, ent, 0, source, dest, None, &mut 0, draw, 1, submit);
@@ -2961,7 +2970,7 @@ pub enum Action {
 extern "C" fn try_read_beam(
     kind: i32, entity_limit: i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     read_byte: extern "C" fn() -> i32, read_point: extern "C" fn(&mut Vec3) -> i32,
-    origin: extern "C" fn(i32, &mut Vec3) -> i32, draw: extern "C" fn() -> i32,
+    draw: extern "C" fn() -> i32,
     submit: SubmitBeam,
     now: f64, emit: MotionEmit,
 ) -> i32 {
@@ -2994,7 +3003,7 @@ extern "C" fn try_read_beam(
     if kept < 2 || !(0..entity_limit).contains(&entity) { return 0; }
     let mut caster = [0.0; 3];
     let attachment = if counted.is_some() {
-        if origin(entity, &mut caster) == 0 { return 0; }
+        if !effect_origin(entity, &mut caster) { return 0; }
         Some(&caster)
     } else {
         None

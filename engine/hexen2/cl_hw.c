@@ -414,7 +414,7 @@ extern int HWCL_ProjectFlyers (entity_t *entities, byte *entries, int available,
 		byte *colors, const vec3_t spin, int drawflags);
 
 /* Temporary effects follow the predicted local player, not the last server sample. */
-static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
+int HWCL_EntityStateOrigin (int ent, vec3_t origin)
 {
 	return HWCL_FindOrigin (hwcl_server_state.players, hwcl_server_state.entities,
 			ent, hwcl_playernum, hwcl_result.valid ? hwcl_result.origin : NULL, origin);

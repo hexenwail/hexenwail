@@ -469,7 +469,7 @@ static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
  * hwcl_server_state there. */
 static qboolean entities_present = true;
 static int state_calls, state_bad_ent;
-static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
+int HWCL_EntityStateOrigin (int ent, vec3_t origin)
 {
 	state_calls++;
 	if (ent < 1 || ent >= HWCL_MAX_ENTITIES)
@@ -2118,7 +2118,7 @@ static void test_effects (void)
 		burst_count = 0;
 		srand (42);
 		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
-				HWCL_TEntEntityOrigin, rand, capture_bolt, HWCL_TEntDirection,
+				rand, capture_bolt, HWCL_TEntDirection,
 				cl.time, HWCL_EmitMotion);
 		int next = rand ();
 		srand (42);

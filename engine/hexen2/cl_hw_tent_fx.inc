@@ -19,8 +19,8 @@
  * have, and what stands in for them:
  *
  *  - FindState(n), which looked entity n up in the latest packet (and
- *    returned cl.simorg for the local player).  HWCL_TEntEntityOrigin below
- *    range-checks n and then asks cl_hw.c's HWCL_EntityStateOrigin, which
+ *    returned cl.simorg for the local player). Rust's effect_origin
+ *    range-checks n and asks cl_hw.c's HWCL_EntityStateOrigin, which
  *    reads hwcl_server_state -- the same latest-packet record -- and the
  *    predicted origin for the local player.
  *
@@ -281,15 +281,6 @@ static void HWCL_TEntMuzzle (int type, hwcl_explosion_t *ex)
 			&hwcl_explosion_ents[slot], ex->origin, ex->velocity);
 }
 
-/* FindState, range-checked.  Entity 0 is the world, which is never in a
- * packet, so the original never found it either. */
-static int HWCL_TEntEntityOrigin (int ent, vec3_t origin)
-{
-	if (ent < 1 || ent >= HWCL_MAX_ENTITIES)
-		return false;
-	return HWCL_EntityStateOrigin (ent, origin);
-}
-
 _Static_assert (HWM_STSUNSF1 == 57 && HWM_STSUNSF2 == 58 && HWM_STSUNSF3 == 59 &&
 		HWM_STSUNSF4 == 60 && HWM_STICE == 84 && HWM_STLGHTNG == 85 && HWM_STCLRBM == 86,
 		"cl_tent.rs generated stream layers");
@@ -316,9 +307,7 @@ static int HWCL_SubmitBeam (int type, int ent, int flags, int tag, float duratio
 _Static_assert (HWBEAM_POWER == 1 && HWBEAM_CUBE == 3, "cl_tent.rs sunstaff profiles");
 
 _Static_assert (HWBEAM_STORM == 4, "cl_tent.rs storm profile");
-extern int HWCL_TryReadStorm (int (*read_short)(void), int (*lookup)(int, vec3_t),
-		double dt,
-		int (*draw)(void),
+extern int HWCL_TryReadStorm (int (*read_short)(void), double dt, int (*draw)(void),
 		hwcl_submit_beam_fn submit);
 
 _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 &&
@@ -333,8 +322,8 @@ _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 
 		DECAL_BLOOD == 1 && DECAL_SCORCH == 2, "cl_tent.rs projectile decals");
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
-extern int HWCL_TryReadCubeBeam (int (*read_short)(void), int (*read_ok)(void), int (*lookup)(int, vec3_t),
-		int entity_limit, int (*draw)(void), hwcl_submit_beam_fn submit);
+extern int HWCL_TryReadCubeBeam (int (*read_short)(void), int (*read_ok)(void),
+		int (*draw)(void), hwcl_submit_beam_fn submit);
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -629,7 +618,7 @@ extern int HWCL_TryReadChunks (int type, int (*point)(vec3_t), int (*byte_read)(
 		void (*emit)(qmodel_t *, const void *, int));
 
 extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
-		int (*read_ok)(void), int (*lookup)(int, vec3_t), int (*draw)(void),
+		int (*read_ok)(void), int (*draw)(void),
 		int (*emit)(int, int, const vec3_t, const vec3_t, int *),
 		void (*direction)(float, float, float, vec3_t), double now,
 		void (*layer)(qmodel_t *, const void *));
@@ -674,8 +663,7 @@ _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell soun
 extern int HWCL_TryReadSpellImpact (int type,
 		int (*read_short)(void), int (*point)(vec3_t),
 		double now, int (*draw)(void),
-		void (*emit)(qmodel_t *, const void *),
-		int (*origin)(int, vec3_t), hwcl_submit_beam_fn submit);
+		void (*emit)(qmodel_t *, const void *), hwcl_submit_beam_fn submit);
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
@@ -781,9 +769,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_ICESTORM:
-		Host_Propagate (HWCL_TryReadStorm (MSG_ReadShort, HWCL_TEntEntityOrigin,
-				host_frametime,
-				rand, HWCL_SubmitBeam));
+		Host_Propagate (HWCL_TryReadStorm (MSG_ReadShort, host_frametime, rand, HWCL_SubmitBeam));
 		return;
 
 	case HWTE_HWMISSILEFLASH:
@@ -795,7 +781,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_SWORD_EXPLOSION:
 	case HWTE_LIGHTNINGEXPLODE:
 		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
-				HWCL_EffectReadOK, HWCL_TEntEntityOrigin, rand,
+				HWCL_EffectReadOK, rand,
 				HWCL_EmitBurstBolt, HWCL_TEntDirection, cl.time, HWCL_EmitMotion));
 		return;
 
@@ -820,9 +806,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_FIREBALL:
 	case HWTE_SUNSTAFF_POWER:
 		Host_Propagate (HWCL_TryReadSpellImpact (type, MSG_ReadShort,
-				HWCL_ReadTEntPoint,
-				cl.time, rand, HWCL_EmitMotion,
-				HWCL_TEntEntityOrigin, HWCL_SubmitBeam));
+				HWCL_ReadTEntPoint, cl.time, rand, HWCL_EmitMotion, HWCL_SubmitBeam));
 		return;
 
 	case HWTE_PLAYER_DEATH:
@@ -879,8 +863,8 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_CUBEBEAM:
-		Host_Propagate (HWCL_TryReadCubeBeam (MSG_ReadShort, HWCL_EffectReadOK, HWCL_TEntEntityOrigin,
-				HWCL_MAX_ENTITIES, rand, HWCL_SubmitBeam));
+		Host_Propagate (HWCL_TryReadCubeBeam (MSG_ReadShort, HWCL_EffectReadOK,
+				rand, HWCL_SubmitBeam));
 		return;
 
 	}
@@ -889,8 +873,7 @@ static void HWCL_TEntEffect (int type)
 _Static_assert (HWBEAM_SUN == 0 && HWBEAM_CHAIN == 5, "cl_tent.rs variable beam profiles");
 extern int HWCL_TryReadBeam (int type, int entity_limit, int (*read_short)(void), int (*read_ok)(void),
 		int (*read_byte)(void), int (*read_point)(vec3_t),
-		int (*origin)(int, vec3_t), int (*draw)(void),
-		hwcl_submit_beam_fn submit,
+		int (*draw)(void), hwcl_submit_beam_fn submit,
 		double now, void (*emit)(qmodel_t *, const void *));
 
 /* ------------------------------------------------------------------ */
