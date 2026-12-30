@@ -42,7 +42,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EFFECTS_H = os.path.join(ROOT, "engine", "hexenworld", "shared", "effects.h")
 SV_EFFECT = os.path.join(ROOT, "engine", "rust", "sv_effect_hw", "tests", "original.c")
 PR_CMDS = os.path.join(ROOT, "engine", "h2shared", "pr_cmds.c")
-CL_HW = os.path.join(ROOT, "engine", "hexen2", "cl_hw_effects.inc")
 CL_EFFECT = os.path.join(ROOT, "engine", "rust", "src", "cl_effect.rs")
 
 WRITE_SIZES = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
@@ -182,7 +181,6 @@ def main():
 
     sv = strip_comments(open(SV_EFFECT, encoding="latin-1").read())
     pr = strip_comments(open(PR_CMDS, encoding="latin-1").read())
-    cl = strip_comments(open(CL_HW, encoding="latin-1").read())
 
     # --- svc_start_effect ------------------------------------------------
     send = function_body(sv, "void SV_SendEffect")
@@ -194,7 +192,7 @@ def main():
                                          "write start_effect", problems)
 
     effects = strip_comments(open(CL_EFFECT, encoding="utf-8").read())
-    fixed = function_body(effects, "fn CL_HWFixedEffectEnd(")
+    fixed = function_body(effects, "fn CL_HWEffectEnd(")
     widths = {}
     for patterns, size in re.findall(r"([\d.=\s|]+)=>\s*(\d+),", fixed):
         for pattern in patterns.split("|"):
@@ -202,14 +200,15 @@ def main():
             for wire in range(int(ends[0]), int(ends[-1]) + 1):
                 widths[wire] = int(size)
     r_start = {name: widths[n] for name, n in nums.items() if n in widths}
-    payload = function_body(cl, "static qboolean HWCL_ParseEffectPayload")
-    r_start_var = set(re.findall(r"\bCE_\w+", payload))
+    variable_ids = {int(n) for arm in re.findall(r"^\s*([\d |]+)=>\s*\{", fixed, re.M)
+                    for n in arm.split("|")}
+    r_start_var = {name for name, n in nums.items() if n in variable_ids}
 
     emittable = set(w_start) | w_start_var
     readable = set(r_start) | r_start_var
     for label in sorted(emittable - readable):
         problems.append("start_effect: server can send %s but "
-                        "HWCL_ParseEffectPayload has no case for it" % label)
+                        "CL_HWEffectEnd has no case for it" % label)
     for label in sorted(emittable & readable):
         if label in w_start_var or label in r_start_var:
             if not (label in w_start_var and label in r_start_var):

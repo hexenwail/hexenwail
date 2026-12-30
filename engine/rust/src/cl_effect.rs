@@ -29,11 +29,18 @@ pub extern "C" fn HWCL_TranslateEffectType(wire: i32) -> i32 {
     }
 }
 
-// Fixed HW payloads have no protocol-dependent field widths. Preflight
-// needs only their end offset; replay decodes the fields once. Volleys
-// use the turned mask instead. Zero means truncated, -1 means unknown.
+// Preflight without advancing MSG. Zero means truncated, -1 means unknown.
+// HW field widths are independent of the H2 protocol selected for playback.
+/// # Safety
+/// `packet` must remain readable for `packet_size` bytes during this call.
 #[no_mangle]
-pub extern "C" fn CL_HWFixedEffectEnd(wire: i32, cursor: i32, packet_size: i32) -> i32 {
+pub unsafe extern "C" fn CL_HWEffectEnd(
+    wire: i32, packet: *const u8, cursor: i32, packet_size: i32,
+) -> i32 {
+    if cursor < 0 || packet_size < cursor {
+        return 0;
+    }
+    let remaining = packet_size - cursor;
     let width = match wire {
         1 => 32, // rain
         2 | 40 | 42 | 43 | 45 | 47 | 48 | 53 => 18,
@@ -42,59 +49,24 @@ pub extern "C" fn CL_HWFixedEffectEnd(wire: i32, cursor: i32, packet_size: i32) 
         5..=19 | 24 | 25 | 28..=34 | 36 | 38 | 50 | 51 | 55 | 57 | 59..=69 | 72 => 6,
         41 | 46 => 42, // shrapnel, bone ball
         49 => 9, // scarab chain
+        44 | 52 => {
+            // Eight-byte pose, optional crossbow count and seed, then
+            // turned and active masks. Even a three-bolt shot can carry
+            // all five optional poses; high mask bits add no poses.
+            let header = if wire == 44 { 10 } else { 12 };
+            if remaining < header {
+                return 0;
+            }
+            // SAFETY: the complete header fits in the caller's packet.
+            let turned = unsafe { *packet.add((cursor + header - 2) as usize) };
+            header + 8 * (turned & 31).count_ones() as i32
+        }
         _ => return -1,
     };
-    if cursor < 0 || packet_size < cursor || packet_size - cursor < width {
+    if remaining < width {
         return 0;
     }
     cursor + width
-}
-
-#[cfg(feature = "engine_storage")]
-use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
-
-// The standalone wire fixture supplies the same scalar readers in C.
-#[cfg(not(feature = "engine_storage"))]
-extern "C" {
-    #[link_name = "MSG_ReadAngle"]
-    fn angle() -> f32;
-    #[link_name = "MSG_ReadByte"]
-    fn byte() -> i32;
-    #[link_name = "MSG_ReadCoord"]
-    fn coord() -> f32;
-}
-
-struct VolleyHeader {
-    origin: [f32; 3],
-    angles: [f32; 3],
-    crossbow: Option<(i32, i32)>,
-    turned: i32,
-    active: i32,
-}
-
-unsafe fn bolt_pose() -> ([f32; 3], [f32; 3]) {
-    ([coord(), coord(), coord()], [angle(), angle(), 0.0])
-}
-
-unsafe fn volley_header(sheep: i32) -> VolleyHeader {
-    let (origin, angles) = bolt_pose();
-    VolleyHeader {
-        origin,
-        angles,
-        crossbow: (sheep == 0).then(|| (byte().min(5), byte())),
-        turned: byte() & 31,
-        active: byte() & 31,
-    }
-}
-
-// Preflight follows the entire five-bit mask, even when the renderer
-// only spawns three bolts or stops early on an allocation failure.
-#[no_mangle]
-pub unsafe extern "C" fn CL_SkipHWVolley(sheep: i32) {
-    let header = volley_header(sheep);
-    for _ in 0..header.turned.count_ones() {
-        bolt_pose();
-    }
 }
 
 type Slots = [u32; 8];
@@ -129,6 +101,7 @@ pub(crate) use live::required_model;
 mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
+    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
 
@@ -158,17 +131,21 @@ mod live {
         fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
     }
 
+    unsafe fn bolt_pose() -> (Vec3, Vec3) {
+        ([coord(), coord(), coord()], [angle(), angle(), 0.0])
+    }
+
     unsafe fn read_volley(x: &mut Xbow, sheep: i32) -> (Volley, &'static core::ffi::CStr) {
-        let VolleyHeader { origin, angles, crossbow, turned, active } = volley_header(sheep);
+        let (origin, angles) = bolt_pose();
         x.angle = angles;
-        if let Some((bolts, seed)) = crossbow {
-            x.bolts = bolts;
-            x.seed = seed;
+        if sheep == 0 {
+            x.bolts = byte().min(5);
+            x.seed = byte();
         } else {
             x.bolts = 5;
         }
-        x.turned = turned;
-        x.active = active;
+        x.turned = byte() & 31;
+        x.active = byte() & 31;
         let mut right = [0.0; 3];
         AngleVectors(&x.angle, &mut x.velocity, &mut right, ptr::null_mut());
         crate::cl_stream::direction(&mut x.velocity);

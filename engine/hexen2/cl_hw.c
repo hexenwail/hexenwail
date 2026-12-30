@@ -1129,7 +1129,7 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TryStatic ());
 			break;
 		case HW_SVC_START_EFFECT:
-			if (!HWCL_ParseStartEffect (hw_net_message.cursize))
+			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
 				return;
 			break;
 		case HW_SVC_END_EFFECT:
