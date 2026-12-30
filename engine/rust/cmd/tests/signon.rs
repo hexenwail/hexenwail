@@ -13,6 +13,8 @@ pub mod pr_records;
 pub mod c_cast;
 #[path = "../../src/quakestore.rs"]
 pub mod quakestore;
+#[path = "../../src/sv_stats.rs"]
+mod sv_stats;
 #[path = "../../src/host_spawn.rs"]
 pub mod host_spawn;
 #[path = "../../src/host_reentry.rs"]

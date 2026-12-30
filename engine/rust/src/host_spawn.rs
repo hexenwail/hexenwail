@@ -8,7 +8,7 @@
 use crate::c_cast::cvt_c;
 use crate::edict_h2::Edict;
 use crate::msg_io::{
-    MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
+    MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort, MSG_WriteString,
 };
 use crate::server_client_h2::{
     host_client, is_js19, sv, sv_globals, sv_protocol, svs, write_angle, PRINT_NORMAL,
@@ -145,9 +145,7 @@ pub unsafe extern "C" fn Host_Spawn_f() {
         sv_globals.killed_monsters,
     ];
     for (i, value) in stats.into_iter().enumerate() {
-        MSG_WriteByte(msg, SVC_UPDATESTAT);
-        MSG_WriteByte(msg, 11 + i as i32);
-        MSG_WriteLong(msg, cvt_c(*value));
+        crate::sv_stats::write_long(|| msg, SVC_UPDATESTAT, 11 + i as i32, || cvt_c(*value));
     }
     SV_SpawnQuakeStats(host_client);
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]

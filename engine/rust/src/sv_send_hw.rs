@@ -318,7 +318,6 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
 unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
     let f = facts();
     let mut ent = edict_of(cl);
-    let mut stats = [0 as c_int; MAX_CL_STATS];
 
     // A spectator tracking a player gets that player's status bar.
     let track = *at::<c_int>(cl, f.spec_track);
@@ -328,22 +327,19 @@ unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
 
     // Every other stat is a constant zero in HexenWorld.
     let name = PR_GetString(*at::<c_int>(ent, f.weaponmodel));
-    stats[f.stat_weapon as usize] = model_index(name)?;
+    let weapon = model_index(name)?;
 
     let msg = message(cl);
     let current = at::<c_int>(cl, f.stats);
-    for (i, &stat) in stats.iter().enumerate() {
-        let known = current.add(i);
-        if stat != *known {
-            *known = stat;
+    for i in 0..MAX_CL_STATS {
+        let stat = if i == f.stat_weapon as usize { weapon } else { 0 };
+        if crate::sv_stats::update(&mut *current.add(i), stat, false) {
             if (0..=255).contains(&stat) {
                 MSG_WriteByte(msg, f.stat);
                 MSG_WriteByte(msg, i as c_int);
                 MSG_WriteByte(msg, stat);
             } else {
-                MSG_WriteByte(msg, f.stat_long);
-                MSG_WriteByte(msg, i as c_int);
-                MSG_WriteLong(msg, stat);
+                crate::sv_stats::write_long(|| msg, f.stat_long, i as c_int, || stat);
             }
         }
     }
