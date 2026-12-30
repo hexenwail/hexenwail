@@ -171,3 +171,66 @@ pub extern "C" fn MZ_Judge(c: &Candidate) -> Verdict {
     }
     Accept
 }
+
+type Point = [f32; 3];
+
+// Inverse smoothstep has zero slope at both ends, preserving velocity
+// on departure and when rejoining the real path.
+#[no_mangle]
+pub extern "C" fn MZ_Weight(age: f64, duration: f64) -> f32 {
+    if duration <= 0.0 || age >= duration {
+        return 0.0;
+    }
+    if age <= 0.0 {
+        return 1.0;
+    }
+    let s = age / duration;
+    ((1.0 - s) * (1.0 - s) * (1.0 + 2.0 * s)) as f32
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_OffsetTooLong(offset: &Point) -> i32 {
+    const MAX_OFFSET: f32 = 40.0;
+    let [x, y, z] = *offset;
+    (x * x + y * y + z * z > MAX_OFFSET * MAX_OFFSET) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_OffsetTooLongShifted(offset: &Point, eyeshift: &Point) -> i32 {
+    let rest = core::array::from_fn(|i| offset[i] - eyeshift[i]);
+    MZ_OffsetTooLong(&rest)
+}
+
+// A large correction must still converge on the real position as the cap decays.
+#[no_mangle]
+pub extern "C" fn MZ_HoldProgress(prev: &Point, u: &Point, cap: f32, drawn: &mut Point) {
+    let mut behind =
+        (prev[0] - drawn[0]) * u[0] + (prev[1] - drawn[1]) * u[1] + (prev[2] - drawn[2]) * u[2];
+    if behind <= 0.0 {
+        return;
+    }
+    if behind > cap {
+        behind = cap;
+    }
+    for i in 0..3 {
+        drawn[i] += u[i] * behind;
+    }
+}
+
+// Keep the C update order even when both particle endpoints share a buffer.
+#[no_mangle]
+pub unsafe extern "C" fn MZ_TrailOnSlide(
+    drawn_valid: i32,
+    drawn: *const Point,
+    offset: &Point,
+    weight: f32,
+    from: *mut Point,
+    to: *mut Point,
+) {
+    for i in 0..3 {
+        if drawn_valid != 0 {
+            (*from)[i] = (*drawn)[i];
+        }
+        (*to)[i] += weight * offset[i];
+    }
+}

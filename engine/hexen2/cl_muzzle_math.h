@@ -48,17 +48,7 @@
  * the real path tangentially (no kink onto it).  Monotone in between, so it
  * never overshoots the real path.  Exactly 0 at and after duration: the caller
  * then draws the real origin untouched. */
-static inline float MZ_Weight (double age, double duration)
-{
-	double	s;
-
-	if (duration <= 0 || age >= duration)
-		return 0.0f;
-	if (age <= 0)
-		return 1.0f;
-	s = age / duration;
-	return (float)((1.0 - s) * (1.0 - s) * (1.0 + 2.0 * s));
-}
+float MZ_Weight (double age, double duration);
 
 /* Quake's AngleVectors: forward, right and up of a view with these
  * (pitch, yaw, roll) angles, positive pitch looking down. */
@@ -201,20 +191,7 @@ static inline int MZ_FliesOut (const float d[3], double dt, const float fwd[3])
  * new missile for a frame or two before its lerp starts; the slide's weight
  * falls meanwhile and would walk the drawn shot backwards.  cap shrinks with
  * the weight, so the slide still ends exactly on the real origin. */
-static inline void MZ_HoldProgress (const float prev[3], const float u[3], float cap,
-				    float drawn[3])
-{
-	float	behind = (prev[0] - drawn[0]) * u[0] + (prev[1] - drawn[1]) * u[1]
-			+ (prev[2] - drawn[2]) * u[2];
-	int	i;
-
-	if (behind <= 0)
-		return;
-	if (behind > cap)
-		behind = cap;
-	for (i = 0; i < 3; i++)
-		drawn[i] += u[i] * behind;
-}
+void MZ_HoldProgress (const float prev[3], const float u[3], float cap, float drawn[3]);
 
 /* Distance from p to the segment a-b. */
 static inline float MZ_SegmentDist (const float a[3], const float b[3], const float p[3])
@@ -252,11 +229,7 @@ static inline int MZ_IsChild (float parent_dist, float eye_dist)
 }
 
 /* A slide this long is not taken (MZ_MAX_OFFSET). */
-static inline int MZ_OffsetTooLong (const float offset[3])
-{
-	return offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]
-		> MZ_MAX_OFFSET * MZ_MAX_OFFSET;
-}
+int MZ_OffsetTooLong (const float offset[3]);
 
 /* Radius of the sphere about a model's origin that holds its bounds. */
 static inline float MZ_BoundsRadius (const float mins[3], const float maxs[3])
@@ -301,15 +274,7 @@ static inline int MZ_InGunReach (const float shot[3], float shot_radius,
  * HexenWorld shot, fired where the server had us a round trip ago): the
  * slide carries the camera's move since, and only the rest is held to
  * MZ_MAX_OFFSET.  A zero eyeshift is MZ_OffsetTooLong. */
-static inline int MZ_OffsetTooLongShifted (const float offset[3], const float eyeshift[3])
-{
-	float	rest[3];
-	int	i;
-
-	for (i = 0; i < 3; i++)
-		rest[i] = offset[i] - eyeshift[i];
-	return MZ_OffsetTooLong (rest);
-}
+int MZ_OffsetTooLongShifted (const float offset[3], const float eyeshift[3]);
 
 /*
  * The retail view models the muzzle points were measured on, one row per
@@ -594,19 +559,8 @@ void CL_Muzzle_ConsumeAttack (void);
  * (its real origins), moved onto the path it is drawn on: from last frame's
  * drawn origin, when there is one, to where this frame draws it, the real
  * origin plus weight * offset. */
-static inline void MZ_TrailOnSlide (int drawn_valid, const float drawn[3],
-				    const float offset[3], float weight,
-				    float from[3], float to[3])
-{
-	int	i;
-
-	for (i = 0; i < 3; i++)
-	{
-		if (drawn_valid)
-			from[i] = drawn[i];
-		to[i] += weight * offset[i];
-	}
-}
+void MZ_TrailOnSlide (int drawn_valid, const float drawn[3], const float offset[3],
+		      float weight, float from[3], float to[3]);
 
 /* Where a shot first seen at org lies from an eye looking along angles:
  * distance, depth along the view, and the view's forward. */
