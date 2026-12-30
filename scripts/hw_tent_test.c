@@ -1532,9 +1532,11 @@ static void test_effects (void)
 		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
 		{
 			reset_world ();
+			chunk_trail = -1;
 			begin (type);
 			put_bytes (bytes, 255);
-			expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && !impact.calls[0],
+			expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () &&
+					!impact.calls[0] && chunk_trail == -1,
 					"short directional packet has no effects", type);
 		}
 	}
@@ -1546,7 +1548,8 @@ static void test_effects (void)
 	put_byte (0);
 	put_short (-1);
 	run_exact (HWTE_PURIFY1_EFFECT, "negative one is a valid signed distance");
-	expect (live_explosions () == 1 && hwcl_explosions[0].origin[0] == 9,
+	expect (chunk_trail == rt_purify && trail_start[0] == 10 &&
+			live_explosions () == 1 && hwcl_explosions[0].origin[0] == 9,
 			"Purify accepts signed -1", HWTE_PURIFY1_EFFECT);
 
 	for (int stage = 0; stage < 3; ++stage)

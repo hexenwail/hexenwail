@@ -506,7 +506,8 @@ extern int HWCL_TryGibs (const hwcl_directional_t *packet, double now, double dt
 		int (*place)(const void *, int));
 _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE == 62,
 		"cl_tent.rs Purify impact");
-extern int HWCL_TryPurifyImpact (hwcl_directional_t *packet,
+extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(void),
+		int (*short_read)(void), int (*read_ok)(void),
 		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t),
 		int (*sound)(int, vec3_t), int (*flash)(int, const vec3_t));
 extern void HWCL_FlameStep (const vec3_t pos, int yaw, int pitch, vec3_t step,
@@ -1393,14 +1394,10 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_PURIFY1_EFFECT:
-	{
-		hwcl_directional_t d = HWCL_ReadDirectionalEffect (type, HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort);
-		if (msg_badread)
-			return;
-		Host_Propagate (HWCL_TryPurifyImpact (&d, HWCL_TEntDirection, HWCL_PurifyTrail,
+		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,
+				MSG_ReadShort, HWCL_EffectReadOK, HWCL_TEntDirection, HWCL_PurifyTrail,
 				HWCL_TryPlaySound, HWCL_TryLitImpact));
 		return;
-	}
 
 	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:

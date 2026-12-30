@@ -142,8 +142,7 @@ extern "C" fn try_read_shot(
     alloc: extern "C" fn() -> *mut u8,
     emit: extern "C" fn(*mut u8, i32, *mut u8, &ExplosionMotion, i32, f32),
 ) -> i32 {
-    let packet = read_directional_effect(kind, point, byte, short);
-    if read_ok() == 0 { return 0; }
+    let Some(packet) = checked_directional_effect(kind, point, byte, short, read_ok) else { return 0; };
     // The flash belongs to the packet, even if the model load is cancelled.
     if kind == 75 { light(&packet.origin, now); }
     if kind == 69 {
@@ -897,13 +896,26 @@ extern "C" fn read_directional_effect(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryPurifyImpact"]
-extern "C" fn try_purify_impact(
-    packet: &mut DirectionalEffect, direction: DirectionFn,
+fn checked_directional_effect(
+    kind: i32, point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
+    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+) -> Option<DirectionalEffect> {
+    let packet = read_directional_effect(kind, point, byte, short);
+    // Both beam distance and lightning speed can legitimately be -1.
+    (read_ok() != 0).then_some(packet)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryReadPurifyImpact"]
+extern "C" fn try_read_purify_impact(
+    point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
+    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+    direction: DirectionFn,
     trail: extern "C" fn(&mut Vec3, &mut Vec3),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
     flash: extern "C" fn(i32, &Vec3) -> i32,
 ) -> i32 {
+    let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
     trail(&mut packet.origin, &mut end);
