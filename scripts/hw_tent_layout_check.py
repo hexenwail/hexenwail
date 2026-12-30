@@ -28,6 +28,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HC_DIR = os.path.join(ROOT, "gamecode", "hc", "hw")
 INC = os.path.join(ROOT, "engine", "hexen2", "cl_hw_tent.inc")
+RUST = os.path.join(ROOT, "engine", "rust", "src", "cl_tent.rs")
 
 SIZES = {"Coord": 2, "Short": 2, "Entity": 2, "Byte": 1, "Char": 1,
          "Angle": 1, "Long": 4, "Float": 4}
@@ -145,13 +146,11 @@ def writer_sizes():
 
 def reader_sizes():
     text = open(INC, encoding="latin-1").read()
+    names = {int(wire): "TE_" + name for name, wire in re.findall(r"HWTE_(\w+)\s*=\s*(\d+)", text)}
+    rust = open(RUST, encoding="utf-8").read()
     table = {}
-    for m in re.finditer(r"\[HWTE_(\w+)\]\s*=\s*([0-9+ ]+),", text):
-        table["TE_" + m.group(1)] = sum(int(x) for x in m.group(2).split("+"))
-    # the four drawn in the switch, not the table
-    for name, size in (("TE_GUNSHOT", 7), ("TE_BLOOD", 7),
-                       ("TE_LIGHTNINGBLOOD", 6), ("TE_TAREXPLOSION", 6)):
-        table.setdefault(name, size)
+    for wire, expr in re.findall(r"sizes\[(\d+)\]\s*=\s*([0-9+ ]+);", rust):
+        table[names[int(wire)]] = sum(int(x) for x in expr.split("+"))
     return table
 
 
