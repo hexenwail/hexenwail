@@ -250,14 +250,20 @@ mod live {
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
 
-    crate::vm_export!(CL_MultiHWEffect, CL_TryMultiHWEffect, multi_effect());
-    unsafe fn multi_effect() -> VmResult<()> {
+    crate::vm_export!(CL_MultiHWEffect, CL_TryMultiHWEffect, multi_effect() -> i32);
+    unsafe fn multi_effect() -> VmResult<i32> {
+        // SV_ParseMultiEffect only writes raven power. Any other type has
+        // no known extent: return its ID without guessing at a payload.
+        let wire = byte();
+        if wire != 53 {
+            return Ok(wire);
+        }
         // A short volley must not replace even the first live effect.
         let origin = [coord(), coord(), coord()];
         let velocity = [coord(), coord(), coord()];
         let slots = [byte(), byte(), byte()];
         if crate::msg_io::msg_badread != 0 {
-            return Ok(());
+            return Ok(-1);
         }
         let map = crate::cl_parse_h2::renderer_colormap();
         for idx in slots {
@@ -270,7 +276,7 @@ mod live {
             }
         }
         R_ParticleExplosion(&origin);
-        Ok(())
+        Ok(-1)
     }
 
     #[no_mangle]

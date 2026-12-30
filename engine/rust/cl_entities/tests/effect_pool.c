@@ -7,7 +7,7 @@
 
 int CL_TryParseEffect (void);
 int CL_TryParseHWEffect (int type);
-int CL_TryMultiHWEffect (void);
+int CL_TryMultiHWEffect (int *unknown);
 int CL_TryUpdateEffects (void);
 
 viddef_t vid;
@@ -177,8 +177,9 @@ static void hw_star (int index)
 
 static void hw_pool (void)
 {
-	/* After the type byte: origin, velocity, three independent slot IDs. */
-	byte volley[] = {40,0, 48,0, 56,0, 64,0, 0,0, 0,0, 85,86,87, 0xab};
+	int unknown;
+	/* Type, origin, velocity, three independent slot IDs and a sentinel. */
+	byte volley[] = {53, 40,0, 48,0, 56,0, 64,0, 0,0, 0,0, 85,86,87, 0xab};
 	CL_ClearEffects ();
 	cl_numvisedicts = 0;
 	for (int i = 0; i < 85; ++i)
@@ -188,17 +189,26 @@ static void hw_pool (void)
 	hw_star (85);
 	check_type (85, CE_NONE);
 	assert (loads == before && hw_starts == 85);
+	for (int type = 0; type <= 255; ++type) {
+		if (type == 53)
+			continue;
+		byte invalid[] = {type, 0xab};
+		read_record (invalid, sizeof(invalid));
+		assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == type);
+		check_end ();
+		assert (loads == before && blasts == 0 && hw_starts == 85);
+	}
 	/* Three separate raven effects, not a single three-child star: the
 	 * first succeeds, its siblings fail, and the batch still sparks. */
-	for (int cut = 0; cut < 15; ++cut) {
+	for (int cut = 0; cut < 16; ++cut) {
 		read_record (volley, cut);
-		assert (CL_TryMultiHWEffect () == 0 && msg_badread);
+		assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == -1 && msg_badread);
 		assert (loads == before && blasts == 0 && hw_starts == 85);
 		check_type (85, CE_NONE);
 		check_type (0, CE_HW_MISSILESTAR);
 	}
 	read_record (volley, sizeof(volley));
-	assert (CL_TryMultiHWEffect () == 0);
+	assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == -1);
 	check_end ();
 	check_type (85, CE_HW_RAVENPOWER);
 	check_type (86, CE_NONE);
@@ -229,7 +239,7 @@ static void hw_pool (void)
 	check_type (87, CE_HW_MISSILESTAR);
 	assert (cl.Effects[87].ef.Star.entity_index == 0 && hw_starts == 86);
 	read_record (volley, sizeof(volley));
-	assert (CL_TryMultiHWEffect () == 0);
+	assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == -1);
 	check_end ();
 	check_type (85, CE_HW_RAVENPOWER);
 	check_type (86, CE_NONE);

@@ -29,7 +29,6 @@
 /* HW wire IDs for volleys and multieffects. */
 #define CE_HWSHEEPINATOR 44
 #define CE_HWXBOWSHOOT 52
-#define CE_HWRAVENPOWER 53
 
 static qboolean HWCL_ParseEffectPayload (int wire, int packet_size)
 {
@@ -105,22 +104,15 @@ static void HWCL_ReportIgnoredUpdate (int wire_type)
 				wire_type);
 }
 
-static qboolean HWCL_ReadMultiEffectType (void)
+static qboolean HWCL_CheckMultiEffect (int unknown)
 {
 	static byte reported[256];
-	int type = MSG_ReadByte ();
-
-	if (type != CE_HWRAVENPOWER)
-	{
-		/* SV_ParseMultiEffect (engine/rust/src/sv_effect_hw.rs) has a
-		 * PR_RunError default arm, so CE_HWRAVENPOWER is the only type any
-		 * HexenWorld server can put on the wire.  Anything else has no
-		 * knowable payload length, which is the one case left where the
-		 * rest of the packet has to go. */
-		if (!msg_badread && HWCL_EffectReportOnce (reported, type))
-			Con_Printf ("HexenWorld: multieffect type %d is not a HexenWorld type, "
-					"dropping the rest of the packet\n", type);
+	if (msg_badread)
 		return false;
-	}
-	return true;
+	if (unknown < 0)
+		return true;
+	if (HWCL_EffectReportOnce (reported, unknown))
+		Con_Printf ("HexenWorld: multieffect type %d is not a HexenWorld type, "
+				"dropping the rest of the packet\n", unknown);
+	return false;
 }
