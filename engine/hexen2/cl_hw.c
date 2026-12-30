@@ -22,6 +22,7 @@ extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
 extern int CL_ReadLightstyle (int hw);
+extern void HWCL_ReadScore (int service);
 extern int HWCL_TrySound (int service);
 extern int CL_TryDisplay (int service, int hw);
 extern int HWCL_TryPrint (int service);
@@ -1303,12 +1304,9 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TrySound (svc_sound));
 			break;
 		case HW_SVC_UPDATEFRAGS:
-			{
-				int slot = MSG_ReadByte ();
-				int frags = MSG_ReadShort ();
-				if (slot >= 0 && slot < cl.maxclients && cl.scores)
-					cl.scores[slot].frags = frags;
-			}
+		case HW_SVC_UPDATEPING:
+		case HW_SVC_UPDATEENTERTIME:
+			HWCL_ReadScore (command);
 			break;
 		case HW_SVC_STOPSOUND:
 			Host_Propagate (HWCL_TrySound (svc_stopsound));
@@ -1366,18 +1364,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_MIDI_NAME:
 			q_strlcpy (hwcl_server_state.midi_name, MSG_ReadString (),
 					sizeof(hwcl_server_state.midi_name));
-			break;
-		case HW_SVC_UPDATEPING:
-			MSG_ReadByte ();
-			MSG_ReadShort ();
-			break;
-		case HW_SVC_UPDATEENTERTIME:
-			{
-				int slot = MSG_ReadByte ();
-				float entertime = MSG_ReadFloat ();
-				if (slot >= 0 && slot < cl.maxclients && cl.scores)
-					cl.scores[slot].entertime = entertime;
-			}
 			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();
