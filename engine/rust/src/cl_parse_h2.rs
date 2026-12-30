@@ -583,7 +583,7 @@ extern "C" {
     static mut net_message: SizeBufC;
     fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
     fn Host_TryPlayerSkin(slot: i32) -> i32;
-    fn Host_TryPacketPrint(text: *const c_char) -> i32;
+    pub(crate) fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn Host_TryPacketDebug(text: *const c_char) -> i32;
     #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
     fn Host_TryRemoveEfrags(entity: *mut u8) -> i32;
@@ -685,7 +685,7 @@ unsafe fn protocol_hint() -> *const c_char {
 }
 
 extern "C" {
-    fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
+    pub(crate) fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
 }
 
 // Console output can refresh the screen during signon. Keep that exit
@@ -1228,7 +1228,7 @@ unsafe extern "C" fn publish_frame(local: i32, result: &crate::cl_predict_hw::Pr
     // Planning checks the raw server view. Only the published camera can
     // receive the resulting pose, and never while tracking another player.
     let view = *F.viewentity;
-    if result.valid == 0 || local < 0 || crate::cl_entities_hw::HWCL_ViewSlot(view) != local {
+    if result.valid == 0 || local < 0 || crate::cl_entities_hw::view_slot(view) != local {
         return;
     }
     let ent = entity(view);

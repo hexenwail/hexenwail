@@ -114,8 +114,7 @@ pub(crate) fn prediction_candidates(
 
 // Use the raw server view for tracing, prediction and playerinfo. Only
 // the presentation camera may substitute the local player for a bad view.
-#[no_mangle]
-pub extern "C" fn HWCL_ViewSlot(view: c_int) -> c_int {
+pub(crate) fn view_slot(view: c_int) -> c_int {
     if (1..=PLAYERS as c_int).contains(&view) { view - 1 } else { -1 }
 }
 
@@ -128,7 +127,7 @@ pub extern "C" fn HWCL_ViewSlot(view: c_int) -> c_int {
 pub(crate) unsafe fn prediction_target(
     players: &[Entity; PLAYERS], view: c_int, local: c_int,
 ) -> *mut u8 {
-    let slot = HWCL_ViewSlot(view);
+    let slot = view_slot(view);
     if slot < 0 || slot != local || players[slot as usize].active == 0 {
         return core::ptr::null_mut();
     }
@@ -142,7 +141,7 @@ pub(crate) unsafe fn prediction_target(
 /// table is disjoint from the live render entities.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_PublishPlayerView(players: &[Entity; PLAYERS], view: c_int) {
-    let Some(player) = players.get(HWCL_ViewSlot(view) as usize) else { return; };
+    let Some(player) = players.get(view_slot(view) as usize) else { return; };
     if player.active != 0 {
         crate::cl_parse_h2::publish_view_origin(player.origin);
     }

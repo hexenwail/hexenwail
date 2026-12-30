@@ -685,6 +685,41 @@ mod ffi {
         p.error_valid
     }
 
+    // tools/hw_predict_trace.py compares the drawn pose to the raw server
+    // view, not the presentation camera's local-player fallback.
+    #[cfg(feature = "cl_entities_hw")]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_TryPredictionTrace(
+        predictor: *const Predictor, result: *const Prediction,
+        players: *const crate::cl_entities_hw::Entity, view: c_int,
+        now: f64, outgoing: c_int, solids: c_int,
+    ) -> c_int {
+        let slot = crate::cl_entities_hw::view_slot(view);
+        if slot < 0 || unsafe { (*result).valid } == 0 { return 0; }
+
+        // Fixed-point output can take 315 bytes for a double and 45 per
+        // float. Finish formatting before the console can reenter the client.
+        let mut text = core::mem::MaybeUninit::<[core::ffi::c_char; 1024]>::uninit();
+        let out = text.as_mut_ptr().cast();
+        unsafe {
+            let p = &*predictor;
+            let r = &*result;
+            let srv = &(*players.add(slot as usize)).origin;
+            let (path, ran, part, count) = if r.replayed != 0 {
+                (c"replay", r.ran, r.part, solids)
+            } else {
+                (c"single", -1, -1, -1)
+            };
+            crate::cl_parse_h2::q_snprintf(out, 1024,
+                c"hwpred %.4f %s ran %d part %d ack %d out %d org %.3f %.3f %.3f off %.3f %.3f %.3f srv %.3f %.3f %.3f solids %d\n".as_ptr(),
+                now, path.as_ptr(), ran, part, p.ack, outgoing,
+                r.origin[0] as f64, r.origin[1] as f64, r.origin[2] as f64,
+                p.offset[0] as f64, p.offset[1] as f64, p.offset[2] as f64,
+                srv[0] as f64, srv[1] as f64, srv[2] as f64, count);
+        }
+        unsafe { crate::cl_parse_h2::Host_TryPacketPrint(out) }
+    }
+
     #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredStartFrame(

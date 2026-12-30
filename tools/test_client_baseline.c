@@ -1927,6 +1927,30 @@ static void camera_pose (void)
 	cl_entities[1] = saved;
 }
 
+static void prediction_trace (void)
+{
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
+	hwcl_predict_t pred = {.ack = 14, .offset = {-1, 2, 3}};
+	hwcl_pred_result_t result = {.origin = {4, -5, 6}, .ran = 0, .part = 7, .replayed = true};
+	players[31].origin[2] = 12.5f;
+	diagnostic[0] = 0;
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 1, 1.25, 17, 8));
+	result.valid = true;
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, -1, 1.25, 17, 8));
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 33, 1.25, 17, 8));
+	assert (!diagnostic[0]);
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 32, 1.25, 17, 8));
+	assert (!strcmp (diagnostic, "hwpred 1.2500 replay ran 0 part 7 ack 14 out 17 org 4.000 -5.000 6.000 "
+			"off -1.000 2.000 3.000 srv 0.000 0.000 12.500 solids 8\n"));
+	result.replayed = false;
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8));
+	assert (!strcmp (diagnostic, "hwpred 2.0000 single ran -1 part -1 ack 14 out 18 org 4.000 -5.000 6.000 "
+			"off -1.000 2.000 3.000 srv 0.000 0.000 0.000 solids -1\n"));
+	cancel_print = 1;
+	assert (HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8) == 3);
+	cancel_print = 0;
+}
+
 static void player_view_baseline (void)
 {
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
@@ -1955,8 +1979,6 @@ static void player_view_baseline (void)
 	qmodel_t *world = cl.worldmodel, *previous = cl_entities[32].model;
 	cl.worldmodel = cl_entities[32].model = &model;
 	cls.signon = SIGNONS;
-	assert (HWCL_ViewSlot (1) == 0 && HWCL_ViewSlot (32) == 31);
-	assert (HWCL_ViewSlot (-1) == -1 && HWCL_ViewSlot (33) == -1);
 	hwcl_pred_result_t result = {.oldbuttons = 2};
 	hwcl_single_step_t step = {0};
 	players[31].velocity[2] = 63;
@@ -2188,6 +2210,7 @@ int main (void)
 		packet_baselines();
 	}
 	prediction_pose ();
+	prediction_trace ();
 	puts("PASS H2/HW baseline and static fields, activation, rejection and cursors");
 	return 0;
 }

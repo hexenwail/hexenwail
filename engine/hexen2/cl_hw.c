@@ -18,7 +18,6 @@
 _Static_assert (HW_PARTICLE_TYPES == 29 && sizeof(ptype_t) == sizeof(int),
 		"Rust HW particle table layout");
 extern int HWCL_TryPresentation (int service, const ptype_t *map);
-extern int HWCL_ViewSlot (int view);
 extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
 extern int CL_TryBeginSounds (int clear_slots);
@@ -139,6 +138,8 @@ extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 #include "cl_hw_predict.inc"
 
 extern void HWCL_PublishFrame (int local, const hwcl_pred_result_t *result);
+extern int HWCL_TryPredictionTrace (const hwcl_predict_t *pred, const hwcl_pred_result_t *result,
+		const hwcl_entity_state_t *players, int view, double now, int outgoing, int solids);
 extern void HWCL_CommitSingle (entity_t *ent, hwcl_pred_result_t *result, const hwcl_pred_state_t *state);
 typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
 extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
@@ -148,6 +149,7 @@ extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
 		const vec3_t center, float reach, physent_t out[MAX_PHYSENTS - 1]);
 
 static hwcl_predict_t hwcl_pred;
+static int hwcl_pred_collider_count;
 /* 0 is the old single-step prediction, kept for A/B and as the fallback. */
 static cvar_t hw_predict = {"hw_predict", "1", CVAR_ARCHIVE};
 /* Seconds for a prediction correction to fade to 1/e; 0 snaps. */
@@ -179,7 +181,6 @@ extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 extern vec3_t player_mins, player_maxs, player_maxs_crouch;
 
 static void HWCL_PredictFrame (void);
-static void HWCL_PredictTrace (void);
 /* cl_hw_tent_fx.inc, included further down */
 static void HWCL_ClearTempEntities (void);
 static int HWCL_PrecacheTEntSounds (void);
@@ -666,7 +667,9 @@ void HWCL_ApplyState (void)
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
 	HWCL_PublishFrame (hwcl_playernum, &hwcl_result);
-	HWCL_PredictTrace ();
+	if (hw_predict_trace.integer)
+		Host_Propagate (HWCL_TryPredictionTrace (&hwcl_pred, &hwcl_result, hwcl_server_state.players,
+				hwcl_server_state.viewentity, realtime, hwcl_netchan.outgoing_sequence, hwcl_pred_collider_count));
 
 	cl.num_entities = cursor.highest + 1;
 	/* the new packet entities judged, with the whole message in */
@@ -1017,7 +1020,6 @@ void HWCL_Init (void)
  * HWCL_PredictUsercmd keeps that single step for when no replay is possible
  * (no ack yet, the ring overrun, a tracked view, hw_predict 0).
  */
-static int hwcl_pred_collider_count;
 
 /* Only replay passes these colliders. A single step uses the map alone. */
 static physent_t hwcl_pred_colliders[MAX_PHYSENTS - 1];
@@ -1084,32 +1086,6 @@ static void HWCL_PredictFrame (void)
 	HWCL_PredBuildSolids (plan.replay.state.origin, plan.reach);
 	HWCL_PredDraw (&hwcl_pred, &plan, &hwcl_result, realtime, host_tick_remainder,
 			host_frametime, hw_predict_smooth.value, HWCL_PredStepPmove, hwcl_pred_colliders);
-}
-
-/* One line per rendered frame for tools/hw_predict_trace.py: what was drawn,
- * by which path, against the newest server record. */
-static void HWCL_PredictTrace (void)
-{
-	int slot;
-	const hwcl_entity_state_t *srv;
-
-	if (!hw_predict_trace.integer || !hwcl_result.valid)
-		return;
-	slot = HWCL_ViewSlot (hwcl_server_state.viewentity);
-	if (slot < 0)
-		return;
-	srv = &hwcl_server_state.players[slot];
-	Con_Printf ("hwpred %.4f %s ran %d part %d ack %d out %d "
-			"org %.3f %.3f %.3f off %.3f %.3f %.3f srv %.3f %.3f %.3f "
-			"solids %d\n",
-			realtime, hwcl_result.replayed ? "replay" : "single",
-			hwcl_result.replayed ? hwcl_result.ran : -1,
-			hwcl_result.replayed ? hwcl_result.part : -1,
-			hwcl_pred.ack, hwcl_netchan.outgoing_sequence,
-			hwcl_result.origin[0], hwcl_result.origin[1], hwcl_result.origin[2],
-			hwcl_pred.offset[0], hwcl_pred.offset[1], hwcl_pred.offset[2],
-			srv->origin[0], srv->origin[1], srv->origin[2],
-			hwcl_result.replayed ? hwcl_pred_collider_count : -1);
 }
 
 /* The single-step fallback: the last server state advanced by the command
