@@ -22,7 +22,7 @@ records in scripts/check-rust-datagram-pmove.sh.
 So those four functions are the contract, and this script derives the wire
 size of every case arm in them independently -- by walking the MSG_Write*
 calls and summing (coord/short 2, byte/char/angle 1, long/float 4) -- then
-compares the result against what HWCL_ParseEffectPayload and friends read.
+compares the result against the Rust preflight widths and message readers.
 
 Two things it reports that a plain size diff would not:
 
@@ -50,12 +50,6 @@ WRITE_SIZES = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
 
 WRITE_RE = re.compile(r"\bMSG_Write(Coord|Short|Byte|Char|Angle|Long|Float)\s*\(")
 
-# Reader primitives in cl_hw_effects.inc and the bytes each consumes.  The Skip*
-# helpers take a count; the MSG_Read* ones are a single value.
-READ_COUNTED = {"HWCL_SkipCoords": 2, "HWCL_SkipAngles": 1, "HWCL_SkipFloats": 4}
-READ_SINGLE = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
-               "Angle": 1, "Long": 4, "Float": 4}
-READ_COUNTED_RE = re.compile(r"\b(HWCL_Skip(?:Coords|Angles|Floats))\s*\(\s*(\d+)\s*\)")
 READ_SINGLE_RE = re.compile(r"\bMSG_Read(Coord|Short|Byte|Char|Angle|Long|Float)\s*\(")
 
 # Writer arms whose length depends on the data they carry: the five-bolt
@@ -146,16 +140,6 @@ def writer_arm_size(src):
     return size, variable
 
 
-def reader_arm_size(src):
-    """(bytes, variable?) for one reader arm."""
-    variable = bool(re.search(r"\bfor\s*\(|\bif\s*\(|CL_SkipHWVolley", src))
-    size = 0
-    for name, count in READ_COUNTED_RE.findall(src):
-        size += READ_COUNTED[name] * int(count)
-    src_wo = READ_COUNTED_RE.sub("", src)
-    size += sum(READ_SINGLE[k] for k in READ_SINGLE_RE.findall(src_wo))
-    return size, variable
-
 
 def ce_numbers():
     nums = {}
@@ -171,8 +155,7 @@ def arms_to_sizes(arms, variable_ok, what, problems, hand_verified=None):
     hand_verified = hand_verified or {}
     sizes, variable = {}, set()
     for labels, src in arms:
-        size, is_var = (writer_arm_size(src) if what[0] == "w"
-                        else reader_arm_size(src))
+        size, is_var = writer_arm_size(src)
         for label in labels:
             if is_var and label in hand_verified:
                 # Branchy but fixed: pin the sum so a branch that starts
@@ -211,10 +194,17 @@ def main():
     w_start, w_start_var = arms_to_sizes(w_arms, VARIABLE_START,
                                          "write start_effect", problems)
 
+    effects = strip_comments(open(CL_EFFECT, encoding="utf-8").read())
+    fixed = function_body(effects, "fn CL_HWFixedEffectEnd(")
+    widths = {}
+    for patterns, size in re.findall(r"([\d.=\s|]+)=>\s*(\d+),", fixed):
+        for pattern in patterns.split("|"):
+            ends = pattern.strip().split("..=")
+            for wire in range(int(ends[0]), int(ends[-1]) + 1):
+                widths[wire] = int(size)
+    r_start = {name: widths[n] for name, n in nums.items() if n in widths}
     payload = function_body(cl, "static qboolean HWCL_ParseEffectPayload")
-    r_arms, r_default = case_arms(switch_after(payload, ""))
-    r_start, r_start_var = arms_to_sizes(r_arms, VARIABLE_START,
-                                         "read start_effect", problems)
+    r_start_var = set(re.findall(r"\bCE_\w+", payload))
 
     emittable = set(w_start) | w_start_var
     readable = set(r_start) | r_start_var
@@ -283,14 +273,13 @@ def main():
     # less the svc byte, which the client consumes before dispatching
     m_size = m_straight - 1 + 3 * m_loop_once
 
-    effects = strip_comments(open(CL_EFFECT, encoding="utf-8").read())
-
     def rust_payload(signature):
         body = function_body(effects, signature)
         sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
         return sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", body))
 
-    header, _ = reader_arm_size(function_body(cl, "static qboolean HWCL_ReadMultiEffectType"))
+    multi_type = function_body(cl, "static qboolean HWCL_ReadMultiEffectType")
+    header = sum(WRITE_SIZES[k] for k in READ_SINGLE_RE.findall(multi_type))
     r_multi = header + rust_payload("fn multi_effect(")
     if m_size != r_multi:
         problems.append("multieffect: writer puts %d bytes on the wire, "

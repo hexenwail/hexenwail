@@ -31,10 +31,6 @@ typedef int qboolean;
 typedef float vec3_t[3];
 typedef unsigned char byte;
 
-/* The .inc translates HexenWorld wire numbers into the maintained Hexen II
- * client's own CE_* ids, so it needs both tables -- exactly as in the real
- * build, where quakedef.h supplies this one and the .inc redefines the
- * names it needs at HexenWorld's values. */
 #include "../engine/hexen2/effects.h"
 
 /* ------------------------------------------------------------------ */
@@ -78,37 +74,6 @@ float MSG_ReadAngle (void)
 	return MSG_ReadByte () * (360.0f / 256.0f);
 }
 
-static float MSG_ReadFloat (void)
-{
-	/* Like MSG_ReadShort, a truncated float fails without advancing. */
-	if (msg_readcount + 4 > buf_len)
-		msg_badread = true;
-	else
-		msg_readcount += 4;
-	return 0;	/* only the byte count matters here */
-}
-
-static void HWCL_SkipCoords (int count)
-{
-	int i;
-	for (i = 0; i < count; i++)
-		MSG_ReadCoord ();
-}
-
-static void HWCL_SkipAngles (int count)
-{
-	int i;
-	for (i = 0; i < count; i++)
-		MSG_ReadAngle ();
-}
-
-static void HWCL_SkipFloats (int count)
-{
-	int i;
-	for (i = 0; i < count; i++)
-		MSG_ReadFloat ();
-}
-
 /* read_effect replaces the slot on entry, before reading any payload.
  * Observe that boundary and return early: even if the renderer consumes
  * nothing more, the next opcode must follow the complete wire record. */
@@ -136,6 +101,7 @@ static void Con_Printf (const char *fmt, ...) { (void)fmt; printf_calls++; }
  * understands the volley wire format but has no crossbow renderer. */
 static int xbow_renderer = CE_HW_XBOWSHOOT;
 extern int HWCL_TranslateEffectType (int wire);
+extern int CL_HWFixedEffectEnd (int wire, int cursor, int packet_size);
 extern void CL_SkipHWVolley (int sheep);
 static int available_renderer (int wire)
 {
@@ -208,7 +174,7 @@ static void check_start (int kind, const char *what)
 	{
 		msg_readcount = 1;
 		msg_badread = false;
-		expect (!HWCL_ParseStartEffect (), "accepted a truncated start", wire);
+		expect (!HWCL_ParseStartEffect (buf_len), "accepted a truncated start", wire);
 		expect (msg_badread && msg_readcount <= buf_len, "bad truncation cursor", wire);
 		expect (parse_calls == before, "replaced a slot on truncation", wire);
 	}
@@ -216,7 +182,7 @@ static void check_start (int kind, const char *what)
 	put_byte (SENTINEL);
 	msg_readcount = 1;
 	msg_badread = false;
-	run_exact (HWCL_ParseStartEffect (), wire, what);
+	run_exact (HWCL_ParseStartEffect (buf_len), wire, what);
 	if (kind == CE_NONE)
 		expect (parse_calls == before, "dispatched an unsupported effect", wire);
 	else
@@ -327,8 +293,7 @@ static const struct { int type, size; const char *name; } start_spec[] =
 
 static int client_kind (int wire)
 {
-	/* IDs 1..41 agree. Starting at 42, use the client IDs in effects.h,
-	 * not the names redefined by the HW reader for its own wire table. */
+	/* IDs 1..41 agree. The rest use the integrated client's effects.h IDs. */
 	static const int client_ids[] = {
 		63, 64, 65, 66, 67, 68, 69, 70, 15, 13,  /* 42..51 */
 		71, 72, 73, 74, 75, 45, 46, 47, 48, 49,  /* 52..61 */
@@ -405,7 +370,7 @@ static void test_start_unknown (void)
 		put_bytes (8, 1);
 		put_byte (SENTINEL);
 		msg_readcount = 1;
-		expect (!HWCL_ParseStartEffect (), "accepted unknown layout", wire);
+		expect (!HWCL_ParseStartEffect (buf_len), "accepted unknown layout", wire);
 		expect (!msg_badread && msg_readcount == 3, "guessed unknown length", wire);
 		expect (parse_calls == before, "replayed unknown layout", wire);
 		expect (printf_calls == reports + 1, "did not report unknown layout", wire);
