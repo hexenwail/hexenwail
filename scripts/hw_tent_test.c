@@ -2126,6 +2126,41 @@ static void check_impact_angles (void)
 		expect (angles[0] == cases[i].pitch && angles[1] == cases[i].yaw &&
 			angles[2] == 0, "crossbow impact pitch, yaw and roll", HWTE_XBOWHIT);
 	}
+	/* Prime a negative cache entry for just one model at a time. */
+	for (int missing = 0; missing < 3; ++missing)
+	for (int damage = 0; damage <= 1; ++damage)
+	{
+		int arrow = missing != 1, smoke = !damage && missing != 2;
+		reset_world ();
+		if (missing)
+		{
+			models_missing = true;
+			HWCL_TEntModel (missing == 1 ? HWM_ARROWHIT : HWM_WHTSMK1);
+			models_missing = false;
+		}
+		begin (HWTE_XBOWHIT);
+		put_coord3 (10, 20, 30);
+		put_coord3 (3, 4, 5);
+		put_byte (THINGTYPE_WOOD);
+		put_byte (damage);
+		run_exact (HWTE_XBOWHIT, "crossbow hit");
+		expect (live_explosions () == arrow + smoke, "independent bolt and smoke", HWTE_XBOWHIT);
+		if (arrow)
+		{
+			hwcl_explosion_t *bolt = &hwcl_explosions[0];
+			expect (bolt->origin[0] == 7 && bolt->origin[1] == 16 && bolt->origin[2] == 25 &&
+				bolt->angles[0] == 45 && bolt->angles[1] == 53 && bolt->avel[2] >= 200 &&
+				bolt->avel[2] < 700 && bolt->scale == 10 && bolt->abslight == 128 &&
+				bolt->endTime == cl.time + .3, "spinning bolt placement", HWTE_XBOWHIT);
+		}
+		if (smoke)
+		{
+			hwcl_explosion_t *puff = &hwcl_explosions[arrow];
+			expect (puff->origin[0] == 4 && puff->origin[1] == 12 && puff->origin[2] == 20 &&
+				puff->angles[0] == 45 && puff->angles[1] == 53 && puff->velocity[2] == 80 &&
+				puff->endTime == cl.time + .35, "rising bolt smoke", HWTE_XBOWHIT);
+		}
+	}
 }
 
 static void check_debris (void)

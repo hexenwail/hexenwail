@@ -330,6 +330,8 @@ static qboolean HWCL_TEntStream (int type, int ent, int flags, int tag,
 }
 
 extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
+extern void HWCL_InitCrossbowHit (hwcl_explosion_t *ex, double now, const vec3_t pos,
+		const vec3_t direction, const vec3_t angles, int spin);
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -1153,6 +1155,8 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_XBOWHIT:
+	{
+		vec3_t hitangles;
 		HWCL_ReadCoords (pos);
 		HWCL_ReadCoords (vel);
 		chType = MSG_ReadByte ();	/* impact sounds were commented out */
@@ -1166,32 +1170,22 @@ static void HWCL_TEntEffect (int type)
 		else if (!damage)
 			R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		/* generic spinny impact image */
+		HWCL_TEntVecToAngles (vel, hitangles);
 		ex = HWCL_NewExplosion (HWM_ARROWHIT);
 		if (ex)
 		{
-			VectorSubtract (pos, vel, ex->origin);
-			HWCL_TEntVecToAngles (vel, ex->angles);
-			ex->avel[2] = (rand() % 500) + 200;
-			ex->scale = 10;
-			ex->startTime = cl.time;
-			ex->endTime = cl.time + 0.3;
+			HWCL_InitCrossbowHit (ex, cl.time, pos, vel, hitangles, 200 + rand() % 500);
 			ex->exflags = HWEX_ROTATE;
 			ex->flags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
-			ex->abslight = 128;
 		}
 		/* white smoke if invulnerable impact */
 		if (!damage && (ex = HWCL_NewExplosion (HWM_WHTSMK1)) != NULL)
 		{
-			for (i = 0; i < 3; i++)
-				ex->origin[i] = pos[i] - vel[i]*2;
-			ex->velocity[2] = 80.0;
-			HWCL_TEntVecToAngles (vel, ex->angles);
-			ex->startTime = cl.time;
-			ex->endTime = cl.time + 0.35;
+			HWCL_InitCrossbowHit (ex, cl.time, pos, vel, hitangles, 0);
 			ex->flags = DRF_TRANSLUCENT;
 		}
 		return;
+	}
 
 	case HWTE_METEORHIT:
 		if (!HWCL_ReadBlastOrigin (pos))
