@@ -9,7 +9,7 @@
  * CL_AllocExplosion, CL_UpdateExplosions and the think functions after it.
  * Models, sounds, timings, counts and colours are the original's, and so
  * is the order of the rand() draws that feed each effect -- including the
- * ones that pick a model last (HWCL_PlaceDebris, HWCL_BurstSprites).
+ * ones that pick a model last (HWCL_TryPlaceDebris, HWCL_BurstSprites).
  * The exception: a few draws whose result the original computed and never
  * used (an ftemp in the grenade thinks, a teleport flash's avel with no
  * rotate flag) are dropped.  Where this file departs from the original in
@@ -183,14 +183,20 @@ extern void HWCL_ClearTEntModels (void);
 
 /* Resolved on first use and then remembered, found or not: a missing
  * model is one filesystem search per map, not one per explosion. */
+static int HWCL_TryEffectModel (int id, qmodel_t **model)
+{
+	const char *missing = NULL;
+	int status = HWCL_TryTEntModel (id, model, &missing);
+	if (!status && missing)
+		Con_DPrintf ("HexenWorld temp entity model %s not found; "
+				"its effects will not draw\n", missing);
+	return status;
+}
+
 static qmodel_t *HWCL_TEntModel (int id)
 {
 	qmodel_t *model = NULL;
-	const char *missing = NULL;
-	Host_Propagate (HWCL_TryTEntModel (id, &model, &missing));
-	if (missing)
-		Con_DPrintf ("HexenWorld temp entity model %s not found; "
-				"its effects will not draw\n", missing);
+	Host_Propagate (HWCL_TryEffectModel (id, &model));
 	return model;
 }
 
@@ -846,8 +852,8 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* effects                                                             */
 /* ------------------------------------------------------------------ */
 
-extern void HWCL_ReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
-		void (*emit)(vec3_t, vec3_t, int, int, int));
+extern int HWCL_TryReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
+		int (*emit)(const vec3_t, const vec3_t, int, int, int, int));
 
 /* Model offsets are relative to the contiguous debris range in the cache. */
 extern int HWCL_LaunchChunk (hwcl_explosion_t *ex, const vec3_t pos, const vec3_t source, int count,
@@ -855,26 +861,26 @@ extern int HWCL_LaunchChunk (hwcl_explosion_t *ex, const vec3_t pos, const vec3_
 
 /* Both gibs and chunks draw the model last. Missing pieces consume all
  * launch draws but must not evict a live explosion. */
-static void HWCL_PlaceDebris (const hwcl_explosion_t *piece, int model, int material)
+static int HWCL_TryPlaceDebris (const hwcl_explosion_t *piece, int model, int material)
 {
-	qmodel_t *mod = HWCL_TEntModel (HWM_SPLNTER1 + model);
-	if (!mod)
-		return;
+	qmodel_t *mod = NULL;
+	int status = HWCL_TryEffectModel (HWM_SPLNTER1 + model, &mod);
+	if (status || !mod)
+		return status;
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
 	*ex = *piece;
 	ex->model = mod;
 	ex->frameFunc = HWCL_ChunkThink;
 	ex->data = material;
+	return 0;
 }
 
 /* TE_CHUNK (directed) and TE_CHUNK2 (volume based).  For CHUNK2 `vel' is
  * the broken object's size and `pos' its absmin. */
-static void HWCL_TEntChunks (vec3_t pos, vec3_t vel, int chType, int cnt, int scale)
+static int HWCL_EmitChunk (const vec3_t pos, const vec3_t vel, int chType, int cnt, int scale, int index)
 {
-	int i;
-
 #ifdef GLQUAKE
-	if (chType == THINGTYPE_FLESH)
+	if (!index && chType == THINGTYPE_FLESH)
 	{
 		if (scale)
 		{
@@ -885,19 +891,13 @@ static void HWCL_TEntChunks (vec3_t pos, vec3_t vel, int chType, int cnt, int sc
 		else
 			R_AddDecal (pos, DECAL_BLOOD);
 	}
+#else
+	(void)index;
 #endif
-
-	/* Unlike H2's CE_CHUNK (cl_effect.rs), these are independent temporary
-	 * explosions, not children of a persistent effect. Each model found
-	 * can displace an older explosion; a missing piece doesn't undo its
-	 * siblings. A full visedict list skips drawing, not aging or eviction. */
-	for (i = 0; i < cnt; i++)
-	{
-		hwcl_explosion_t t = {0};
-		int model = HWCL_LaunchChunk (&t, pos, vel, cnt, scale, 1.0 / RAND_MAX,
-				chType, cl.time, rand);
-		HWCL_PlaceDebris (&t, model, chType);
-	}
+	hwcl_explosion_t piece = {0};
+	int model = HWCL_LaunchChunk (&piece, pos, vel, cnt, scale, 1.0 / RAND_MAX,
+			chType, cl.time, rand);
+	return HWCL_TryPlaceDebris (&piece, model, chType);
 }
 
 extern void HWCL_BurstBolts (int ent, const vec3_t pos, int (*draw)(void),
@@ -1058,7 +1058,8 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CHUNK:
 	case HWTE_CHUNK2:
-		HWCL_ReadChunks (type == HWTE_CHUNK2, HWCL_ReadTEntPoint, MSG_ReadByte, HWCL_TEntChunks);
+		Host_Propagate (HWCL_TryReadChunks (type == HWTE_CHUNK2, HWCL_ReadTEntPoint,
+				MSG_ReadByte, HWCL_EmitChunk));
 		return;
 
 	case HWTE_XBOWHIT:
@@ -1287,7 +1288,7 @@ static void HWCL_TEntEffect (int type)
 		{
 			hwcl_explosion_t t = {0};
 			int model = HWCL_LaunchGib (&t, d.origin, cl.time, d.yaw, d.pitch, d.force, rand, HWCL_TEntDirection);
-			HWCL_PlaceDebris (&t, model, THINGTYPE_FLESH);
+			Host_Propagate (HWCL_TryPlaceDebris (&t, model, THINGTYPE_FLESH));
 		}
 
 		HWCL_PlayEffectSound (type, d.style, d.origin);

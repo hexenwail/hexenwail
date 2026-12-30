@@ -412,24 +412,28 @@ extern "C" fn launch_impact_chunk(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ReadChunks"]
-extern "C" fn read_chunks(
+#[export_name = "HWCL_TryReadChunks"]
+extern "C" fn try_read_chunks(
     volume: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    emit: extern "C" fn(&mut Vec3, &mut Vec3, i32, i32, i32),
-) {
+    emit: extern "C" fn(&Vec3, &Vec3, i32, i32, i32, i32) -> i32,
+) -> i32 {
     let mut pos = [0.0; 3];
     let mut source = [0.0; 3];
     if point(&mut pos) == 0 || point(&mut source) == 0 {
-        return;
+        return 0;
     }
     let material = byte();
-    if material < 0 { return; }
+    if material < 0 { return 0; }
     // Directed chunks carry a count and use zero scale to request per-piece
     // random sizing. Volume chunks carry only the box and material.
     let (count, scale) = if volume != 0 { chunk_volume(&source) } else { (byte(), 0) };
-    if count > 0 {
-        emit(&mut pos, &mut source, material, count, scale);
+    // Each piece competes independently for a pool slot. Missing models
+    // consume their launch draws; a cancelled load stops the packet.
+    for index in 0..count {
+        let status = emit(&pos, &source, material, count, scale, index);
+        if status != 0 { return status; }
     }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
