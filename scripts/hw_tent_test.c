@@ -4862,9 +4862,16 @@ static void check_impact_angles (void)
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
 	{
-		vec3_t angles;
-		HWCL_TEntVecToAngles (cases[i].velocity, angles);
-		expect (angles[0] == cases[i].pitch && angles[1] == cases[i].yaw &&
+		const float *v = cases[i].velocity;
+		reset_world ();
+		begin (HWTE_XBOWHIT);
+		put_coord3 (1, 2, 3);
+		put_coord3 (v[0], v[1], v[2]);
+		put_byte (THINGTYPE_FLESH);
+		put_byte (1);
+		run_exact (HWTE_XBOWHIT, "crossbow orientation");
+		const float *angles = hwcl_explosions[0].angles;
+		expect (live_explosions () == 1 && angles[0] == cases[i].pitch && angles[1] == cases[i].yaw &&
 			angles[2] == 0, "crossbow impact pitch, yaw and roll", HWTE_XBOWHIT);
 	}
 	for (int bytes = 0; bytes < 14; ++bytes)

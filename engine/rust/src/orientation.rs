@@ -48,20 +48,5 @@ pub(crate) use geometry::angles;
 #[cfg(feature = "pr_exec_live")]
 pub(crate) use geometry::degrees;
 
-#[cfg(any(feature = "cl_entities", test))]
+#[cfg(any(feature = "cl_entities", feature = "cl_hw_serverdata", test))]
 pub(crate) fn whole(a: f64) -> f32 { a as i32 as f32 }
-
-// HW uses libm here, not the fast square-root estimate used by H2 beams.
-/// # Safety
-/// `v` must be readable for three initialized, aligned floats and `out`
-/// exclusively writable for three aligned floats. They may overlap. No
-/// client state or callbacks are involved; neither pointer is retained.
-#[cfg(feature = "cl_entities")]
-#[deny(unsafe_op_in_unsafe_fn)]
-#[no_mangle]
-unsafe extern "C" fn HWCL_TEntVecToAngles(v: *const Vec3, out: *mut Vec3) {
-    // SAFETY: Copy all three input components before any overlapping write.
-    let velocity = unsafe { *v };
-    // SAFETY: The exclusive output receives one complete vector by value.
-    unsafe { *out = angles(velocity, horizontal_root, whole) };
-}

@@ -1684,7 +1684,6 @@ extern "C" fn try_read_hit_layers(
 #[export_name = "HWCL_TryReadCrossbowHit"]
 extern "C" fn try_read_crossbow_hit(
     point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    orient: extern "C" fn(&Vec3, &mut Vec3),
     now: f64, draw: extern "C" fn() -> i32,
     resolve: EffectModel, emit: MotionEmit,
 ) -> i32 {
@@ -1695,8 +1694,9 @@ extern "C" fn try_read_crossbow_hit(
     let damage = byte();
     if material < 0 || damage < 0 { return 0; }
     mark_impact(&pos, 40, damage, material);
-    let mut angles = [0.0; 3];
-    orient(&direction, &mut angles);
+    // HW impacts use libm, not the fast square-root estimate used by H2 beams.
+    use crate::orientation::{angles, horizontal_root, whole};
+    let angles = angles(direction, horizontal_root, whole);
     // A missing bolt still permits smoke on an invulnerable hit.
     for (id, offset) in [(4, 1.0), (5, 2.0)] {
         if id == 5 && damage != 0 { break; }

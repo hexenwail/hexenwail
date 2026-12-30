@@ -624,7 +624,8 @@ pub mod cl_predict_hw;
 mod cl_debris;
 #[cfg(feature = "cl_entities")]
 pub mod cl_entities;
-#[cfg(any(feature = "cl_entities", feature = "pr_exec_live"))]
+#[cfg(any(feature = "cl_entities", feature = "pr_exec_live",
+          all(feature = "cl_parse_h2", feature = "cl_hw_serverdata")))]
 mod orientation;
 #[cfg(all(feature = "engine_storage", feature = "cl_entities", feature = "cl_parse_h2"))]
 mod cl_storage;
