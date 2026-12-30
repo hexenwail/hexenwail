@@ -60,6 +60,33 @@ pub unsafe extern "C" fn HWCL_BuildConnect(
         prefix.as_ptr(), value.as_ptr())
 }
 
+/// Read a connectionless packet after the endpoint and marker checks.
+/// Only a pending connection may start a channel; prints are independent.
+///
+/// # Safety
+/// The packet thread owns the fresh MSG cursor and string scratch space.
+/// Consume any returned text before the next MSG_ReadString.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadReply(connecting: c_int, text: &mut *const c_char) -> c_int {
+    const S2C_CONNECTION: c_int = b'j' as c_int;
+    const A2C_PRINT: c_int = b'n' as c_int;
+
+    *text = core::ptr::null();
+    MSG_ReadLong(); // connectionless marker already identified by HWCL_Frame
+    match MSG_ReadByte() {
+        S2C_CONNECTION => return (connecting != 0) as c_int,
+        A2C_PRINT => {
+            // The decoded datagram itself is not necessarily terminated.
+            let message = MSG_ReadString();
+            if msg_badread == 0 {
+                *text = message;
+            }
+        }
+        _ => {}
+    }
+    0
+}
+
 // Each visitor borrows a pair only until the next field, including when
 // the legacy 511-byte boundary splits one.
 pub(crate) unsafe fn userinfo(mut p: *const c_char,

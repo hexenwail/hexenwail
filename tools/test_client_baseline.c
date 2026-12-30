@@ -1148,6 +1148,32 @@ static void appearance (const char *skin, int playerclass, int top, int bottom)
 	userinfo (0, info);
 }
 
+static void hw_connectionless_replies (void)
+{
+	byte wire[] = {255, 255, 255, 255, 'n', '%', 's', 0, 42};
+	const char *text = NULL;
+	for (int pending = 0; pending <= 1; ++pending) {
+		wire[4] = 'n';
+		packet_begin (wire, sizeof(wire));
+		assert (!HWCL_ReadReply (pending, &text) && text && !strcmp (text, "%s"));
+		assert (MSG_ReadByte () == 42 && !msg_badread);
+		wire[4] = 'j';
+		packet_begin (wire, sizeof(wire));
+		assert (HWCL_ReadReply (pending, &text) == pending);
+		assert (!text && msg_readcount == 5 && !msg_badread);
+	}
+	wire[4] = '?';
+	packet_begin (wire, sizeof(wire));
+	assert (!HWCL_ReadReply (true, &text) && !text && msg_readcount == 5);
+	wire[4] = 'n';
+	for (int cut = 4; cut < 8; ++cut) {
+		text = "stale";
+		packet_begin (wire, cut);
+		assert (!HWCL_ReadReply (true, &text) && !text);
+		assert (msg_badread && msg_readcount == cut);
+	}
+}
+
 static void hw_connect_packet (void)
 {
 	char packet[512], clean[64], long_value[96];
@@ -1301,6 +1327,7 @@ int main (void)
 	hw_skipped_presentation ();
 	hw_hud ();
 	hw_connect_packet ();
+	hw_connectionless_replies ();
 	hw_appearance ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();
