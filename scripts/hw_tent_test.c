@@ -2679,6 +2679,48 @@ static void test_effects (void)
 				"power flame basis uses a true turn", HWTE_POWERFLAME);
 	}
 
+	for (int power = 0; power <= 1; ++power)
+	for (int missing = 0; missing < 4; ++missing)
+	{
+		static const int floor_models[] = {HWM_FIREWAL1, HWM_FIREWAL5, HWM_FIREWAL4};
+		int type = power ? HWTE_POWERFLAME : HWTE_FIREWALL;
+		reset_world ();
+		models_missing = true;
+		if (missing & 1)
+			for (int j = 0; j < 3; ++j) HWCL_TEntModel (floor_models[j]);
+		if (missing & 2) HWCL_TEntModel (HWM_FLAMESTR);
+		models_missing = false;
+		test_leaf.contents = CONTENTS_SOLID;
+		leaf_probes = 0;
+		begin (type);
+		put_coord3 (1, 2, 3);
+		put_byte (0);
+		put_byte (0);
+		put_byte (8);
+		if (power) put_bytes (4, 0);
+		srand (42);
+		run_exact (type, "flame layer model gaps");
+		int next = rand ();
+		srand (42);
+		(void)rand (); /* light */
+		n = 0;
+		for (int layer = 0; layer < 16; ++layer)
+		{
+			int floor = !power && !(layer & 1);
+			int model = floor ? floor_models[rand () % 3] : HWM_FLAMESTR;
+			if (missing & (floor ? 1 : 2)) continue;
+			ex = &hwcl_explosions[n++];
+			int dx = rand () % 8 - 4;
+			expect (ex->model == HWCL_TEntModel (model) &&
+				ex->origin[0] == 1 + (layer / 2) * (power ? 375 : 450) / 8.0 + dx,
+				"flame layers keep model and jitter order", layer);
+			(void)rand ();
+			(void)rand ();
+		}
+		expect (live_explosions () == n && rand () == next && leaf_probes == (power || (missing & 1) ? 0 : 8),
+			"only loaded floor sprites probe and only survivors draw jitter", missing);
+	}
+
 	/* a fire wall over a floorless void stops looking for the floor */
 	reset_world ();
 	begin (HWTE_FIREWALL);

@@ -1236,6 +1236,23 @@ const FLAME_INTERVAL: f64 = 0.3 / 8.0;
 struct FlameLaunch {
     origin: Vec3,
     velocity: Vec3,
+    model: i32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+const FLAME_STREAK: i32 = 72;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_WallPair"]
+extern "C" fn wall_pair(
+    pair: &mut [core::mem::MaybeUninit<FlameLaunch>; 2], center: &Vec3, draw: extern "C" fn() -> i32,
+) {
+    // Raven orders the floor models 1, 5, 4. Only this choice precedes
+    // allocation; each surviving layer draws its own jitter afterwards.
+    let floor = [69, 71, 70][draw() as usize % 3];
+    for (slot, model) in pair.iter_mut().zip([floor, FLAME_STREAK]) {
+        slot.write(FlameLaunch { origin: *center, velocity: [0.0; 3], model });
+    }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1259,7 +1276,7 @@ extern "C" fn flame_pair(
             velocity[i] = (lateral as f64 * 4.0 * right[i] as f64) as f32;
             velocity[i] = (velocity[i] as f64 + vertical as f64 * 4.0 * up[i] as f64) as f32;
         }
-        out.write(FlameLaunch { origin, velocity });
+        out.write(FlameLaunch { origin, velocity, model: FLAME_STREAK });
     }
 }
 
@@ -1300,14 +1317,20 @@ extern "C" fn ground_flame(point: &mut Vec3, empty: extern "C" fn(&mut Vec3) -> 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_PlaceFlame"]
 extern "C" fn place_flame(
-    ex: &mut ExplosionMotion, now: f64, frames: i32, step: i32, ground: i32, rolls: &[i32; 3],
+    ex: &mut ExplosionMotion, launch: &FlameLaunch, now: f64, frames: i32, step: i32,
+    empty: extern "C" fn(&mut Vec3) -> i32, draw: extern "C" fn() -> i32,
 ) {
-    ex.origin[0] += (rolls[0] % 8 - 4) as f32;
-    ex.origin[1] += (rolls[1] % 8 - 4) as f32;
-    ex.origin[2] += (rolls[2] % 6 + if ground != 0 { 21 } else { -3 }) as f32;
-    if ground == 0 {
-        ex.flags |= 128; // DRF_TRANSLUCENT
+    ex.origin = launch.origin;
+    ex.velocity = launch.velocity;
+    let ground = launch.model != FLAME_STREAK;
+    if ground {
+        ground_flame(&mut ex.origin, empty);
+    } else {
+        ex.flags |= TRANSLUCENT;
     }
+    ex.origin[0] += (draw() % 8 - 4) as f32;
+    ex.origin[1] += (draw() % 8 - 4) as f32;
+    ex.origin[2] += (draw() % 6 + if ground { 21 } else { -3 }) as f32;
     ex.start = now + FLAME_INTERVAL * step as f64;
     ex.end = ex.start + frames as f64 * 0.05;
 }
