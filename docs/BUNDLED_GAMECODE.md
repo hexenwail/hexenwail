@@ -707,7 +707,7 @@ point of it.
   instead of pointing at `-portals`. The row, its note and its rotation all
   read one folded value (`menu.c :: M_Game_GamecodeShown()`), so the first
   press never lands on the state already shown.
-- **Savegames.** The variant's field set equals our portals golden (511
+- **Savegames.** The variant's field set equals our portals golden (513
   fields), and its build checks that, so crossing between `1` and `3` keeps
   entity state. The latch still keeps a campaign on the variant it began with.
 - **The audit (#162)** is recorded in `gamecode/README` under "The jsHexen2

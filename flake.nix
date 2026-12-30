@@ -858,7 +858,7 @@
             #
             # portals is checked separately against its own golden rather than
             # against h2: it is a different campaign in its own gamedir with
-            # its own 511-field layout, and no savegame crosses between them.
+            # its own 513-field layout, and no savegame crosses between them.
             # hw and siege are HexenWorld images with no savegames of this
             # kind, so their field sets are not gated here; the freeze gate
             # below pins them along with everything else.
@@ -925,9 +925,9 @@
                   exit 1
                 fi
               done <<'EOF'
-              9717ae320c388f7754f15a388cb8c21c07c6a9952fa8d57401282db2f1955764 gamecode/hc/h2/progs.dat
-              1e04f8baa314a9105ee0ac8f493cfa610dd1b439e828a0e5f2c1b30b72389db5 gamecode/hc/h2/progs2.dat
-              a8435d8acbc069c7f42d05c41054d5ca0cafe81be0abb2a5816da90062b00f29 gamecode/hc/portals/progs.dat
+              fb190ce8fba989f454179f701a424907af78ca81b9585b5f6da925b5bf9d2cca gamecode/hc/h2/progs.dat
+              15b0e967d9544b707360f7ff095d12c35afa9f8ded41ca8b6122d4a3ac9d4fdb gamecode/hc/h2/progs2.dat
+              8792a3ba8d5278c5b65e3e85d711e8e796788e34920d47baf3fb53b6a7cc5924 gamecode/hc/portals/progs.dat
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version
@@ -1173,7 +1173,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "4c5226901b46c62578e024608e3a743ea48a990f";
+            rev = "79d1ddb1d09d8487941782e6b785a566ce8b7a4e";
             compiler = self.packages.${system}.jshexen2-hcc;
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
@@ -1193,7 +1193,7 @@
               owner = "KoMiKoZa";
               repo = "jsHexen2-progs";
               inherit rev;
-              hash = "sha256-o0YXaI6RD3o07cByD/v1LaAMkM8utK55y2u2ImeiAHY=";
+              hash = "sha256-Lfp2EonLVYN/FZs7ApDX2H8DR1CpX6Y87CzkcYRaHys=";
             };
 
             nativeBuildInputs = [ compiler pkgs.python3 ];
@@ -1217,11 +1217,11 @@
             '';
 
             # Two gates.  The field set must be our portals one exactly
-            # (511 fields): a savegame stores entity state by field name, so
+            # (513 fields): a savegame stores entity state by field name, so
             # a variant that moved a field would drop state silently when a
             # player crosses between sv_gamecode 1 and 3 (uhexen2-acew).
-            # Upstream's README promises "no entity fields are added or
-            # reordered"; this holds it to that.
+            # The final two fields are upstream mapper options, appended
+            # in both images without changing the existing offsets.
             #
             # And the bytes are pinned: the sha256 below is the file the
             # #162 audit compared, byte-identical to upstream's own win32
@@ -1233,7 +1233,7 @@
               python3 ${checkSrc}/tools/check_progs_fields.py \
                 --golden ${checkSrc}/gamecode/fieldsets/portals.fields \
                 portals/progs.dat
-              want=9e07847cf6158343d0bffd01e962a6ed27460064d41cd2c31167e5fb146b71a2
+              want=7e5d12ef511115b0565f53ae1231d84cd786e866aebc838ea67501ec1ee57fb8
               got=$(sha256sum portals/progs.dat | cut -d' ' -f1)
               if [ "$got" != "$want" ]; then
                 echo "ERROR: jsHexen2 progs.dat is $got, expected $want." >&2
