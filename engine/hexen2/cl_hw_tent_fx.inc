@@ -751,8 +751,6 @@ static int HWCL_EmitRavenSmoke (int red, const vec3_t pos, const vec3_t velocity
 	return 1;
 }
 extern int HWCL_EmitTrailSprite (int trail, double now, double dt, int (*draw)(void));
-enum { HWPUFF_EMIT = 1, HWPUFF_STOP = 2 };
-extern int HWCL_TeleportPuff (double now, double dt, double end);
 
 _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
 extern void HWCL_PurifySprite (hwcl_explosion_t *ex, double now, int frames);
@@ -803,6 +801,8 @@ extern float HWCL_InitEmitter (hwcl_explosion_t *ex, const vec3_t pos, double no
 extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, int (*draw)(void), double unit, int reused,
 		void (*sincos_rad)(float, float *, float *));
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
+extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt, double end,
+		void (*stop)(hwcl_explosion_t *), int (*emit)(hwcl_explosion_t *));
 extern void HWCL_ReschedulePuff (hwcl_explosion_t *ex, double now);
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
@@ -811,23 +811,33 @@ static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 	R_RocketTrail (ex->oldorg, ex->origin, rt_magicmissile);
 }
 
+static void HWCL_StopPuffs (hwcl_explosion_t *parent)
+{
+	parent->frameFunc = NULL;
+}
+
+static int HWCL_EmitPuff (hwcl_explosion_t *parent)
+{
+	qmodel_t *model = NULL;
+	int status = HWCL_TryEffectModel (HWM_SM_BLUE, &model);
+	if (status || !model)
+		return status;
+	hwcl_explosion_t *puff = HWCL_AllocExplosion ();
+	puff->model = model;
+	VectorCopy (parent->origin, puff->origin);
+	HWCL_LaunchPuff (puff, cl.time, rand, 1.0 / RAND_MAX, puff == parent, q_sincosrad);
+	puff->frameFunc = HWCL_TelPuffMove;
+	return 0;
+}
+
 static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
-	hwcl_explosion_t	*ex2;
-	int	action = HWCL_TeleportPuff (cl.time, host_frametime, ex->endTime);
-
-	if (action & HWPUFF_STOP)
-		ex->frameFunc = NULL;
-
-	if (action & HWPUFF_EMIT)
+	int status = HWCL_TryTeleportPuff (ex, cl.time, host_frametime, ex->endTime,
+			HWCL_StopPuffs, HWCL_EmitPuff);
+	if (status)
 	{
-		ex2 = HWCL_NewExplosion (HWM_SM_BLUE);
-		if (ex2)
-		{
-			VectorCopy (ex->origin, ex2->origin);
-			HWCL_LaunchPuff (ex2, cl.time, rand, 1.0 / RAND_MAX, ex2 == ex, q_sincosrad);
-			ex2->frameFunc = HWCL_TelPuffMove;
-		}
+		Host_Propagate (status);
+		return;
 	}
 
 	/* Allocation can replace the emitter; schedule the surviving slot. */
