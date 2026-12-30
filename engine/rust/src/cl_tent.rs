@@ -689,19 +689,25 @@ extern "C" fn grenade_burst(parent: &mut ExplosionMotion, roll: i32) -> i32 {
     6 + (roll & 2)
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct GrenadePiece {
-    kind: i32,
-    model: i32,
-}
-
 // Plan one piece at a time: only successful allocations consume motion
 // draws, and the allocator can recycle the original parent between rolls.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlanGrenadePiece"]
-extern "C" fn plan_grenade_piece(index: i32, roll: i32) -> GrenadePiece {
-    GrenadePiece { kind: (index + 1) % 3, model: if roll & 1 != 0 { 0 } else { 2 } }
+#[export_name = "HWCL_TryGrenadePieces"]
+extern "C" fn try_grenade_pieces(
+    parent: *mut u8, count: i32, draw: extern "C" fn() -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, *mut u8, i32),
+) -> i32 {
+    for index in 0..count {
+        let id = if draw() & 1 != 0 { 0 } else { 2 };
+        let mut model = core::ptr::null_mut();
+        let status = resolve(id, &mut model);
+        if status != 0 { return status; }
+        if !model.is_null() {
+            emit(parent, model, (index + 1) % 3);
+        }
+    }
+    0
 }
 
 // First-generation pieces cycle through rising, lateral and stationary.
