@@ -1301,7 +1301,8 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_UPDATE_EFFECT:
-			if (!HWCL_ParseUpdateEffect ())
+			HWCL_ReportIgnoredUpdate (CL_UpdateHWEffect ());
+			if (msg_badread)
 				return;
 			break;
 		case HW_SVC_MULTIEFFECT:

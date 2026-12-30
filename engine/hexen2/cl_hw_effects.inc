@@ -26,12 +26,10 @@
  * functions and diffs them against what this file reads.
  */
 
-/* HW wire IDs for the remaining variable and update messages. */
+/* HW wire IDs for volleys and multieffects. */
 #define CE_HWSHEEPINATOR 44
-#define CE_SCARABCHAIN 49
 #define CE_HWXBOWSHOOT 52
 #define CE_HWRAVENPOWER 53
-#define CE_HWDRILLA 54
 
 static qboolean HWCL_ParseEffectPayload (int wire, int packet_size)
 {
@@ -99,30 +97,12 @@ static qboolean HWCL_ParseStartEffect (int packet_size)
 	return true;
 }
 
-static qboolean HWCL_ParseUpdateEffect (void)
+static void HWCL_ReportIgnoredUpdate (int wire_type)
 {
 	static byte reported[256];
-	int idx = MSG_ReadByte ();
-	int wire_type = MSG_ReadByte ();
-
-	switch (wire_type)
-	{
-	case CE_SCARABCHAIN:
-	case CE_HWSHEEPINATOR:
-	case CE_HWXBOWSHOOT:
-	case CE_HWDRILLA:
-		CL_UpdateHWEffect (idx, wire_type);
-		return !msg_badread;
-	default:
-		/* PF_updateeffect (engine/h2shared/pr_cmds.c) has no default arm:
-		 * every other type writes the index and the type
-		 * byte and no payload at all.  So there is nothing left to consume
-		 * and the datagram can carry on being read. */
-		if (HWCL_EffectReportOnce (reported, wire_type))
-			Con_DPrintf ("HexenWorld: update_effect type %d carries no payload, ignored\n",
-					wire_type);
-		return !msg_badread;
-	}
+	if (HWCL_EffectReportOnce (reported, wire_type))
+		Con_DPrintf ("HexenWorld: update_effect type %d carries no payload, ignored\n",
+				wire_type);
 }
 
 static qboolean HWCL_ReadMultiEffectType (void)

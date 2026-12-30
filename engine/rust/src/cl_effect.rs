@@ -325,7 +325,9 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_UpdateHWEffect(idx: i32, wire: i32) {
+    pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
+        let idx = byte();
+        let wire = byte();
         // The wire type determines the tail even for a stale slot or an
         // unavailable renderer. Do not borrow the pool until it is complete.
         let mut command = 0;
@@ -349,13 +351,16 @@ mod live {
                     }
                 }
             }
-            _ => return,
+            // PF_updateeffect sends just the header for all other types.
+            // Return the ID for the client's once-per-type diagnostic.
+            _ => return wire,
         }
         if crate::msg_io::msg_badread != 0 {
-            return;
+            return -1;
         }
         let kind = HWCL_TranslateEffectType(wire);
         apply_update(idx, kind, command, value, &angles, &origin, extra);
+        -1
     }
 
     unsafe fn apply_update(
