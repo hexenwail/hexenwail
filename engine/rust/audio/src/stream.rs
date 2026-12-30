@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
 
-use std::{io::Cursor, ptr};
+#![forbid(unsafe_code)]
+
+use std::io::Cursor;
 use symphonia::core::{
     audio::SampleBuffer,
     codecs::{
@@ -130,7 +132,8 @@ impl Audio {
 
     // The mixer requests bytes, not necessarily a whole packet or even a
     // whole frame. Retain unread samples and never return a partial frame.
-    pub unsafe fn read(&mut self, out: *mut u8, bytes: usize) -> usize {
+    // Emit contiguous chunks at byte offsets within the requested buffer.
+    pub(super) fn read_frames(&mut self, bytes: usize, mut emit: impl FnMut(usize, &[i16])) -> usize {
         let channels = self.channels as usize;
         let samples = bytes / (channels * 2) * channels;
         let mut done = 0;
@@ -139,11 +142,7 @@ impl Audio {
                 break;
             }
             let n = (samples - done).min(self.pcm.len() - self.offset);
-            ptr::copy_nonoverlapping(
-                self.pcm.samples().as_ptr().add(self.offset).cast::<u8>(),
-                out.add(done * 2),
-                n * 2,
-            );
+            emit(done * 2, &self.pcm.samples()[self.offset..self.offset + n]);
             self.offset += n;
             done += n;
         }

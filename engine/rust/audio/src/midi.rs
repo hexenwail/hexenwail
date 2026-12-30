@@ -5,6 +5,8 @@
 // Copyright (C) 1996-1997  Id Software, Inc.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use engine_rs::cvar::CvarC;
 use std::ffi::{c_char, c_void};
 
@@ -35,8 +37,20 @@ extern "C" {
 
 // S_MidiVolume: negative means linked to Music Volume; explicit levels are
 // percentages, not a second gain to apply on top of Music Volume.
-pub(super) unsafe fn volume() -> f32 {
-    let percent = midi_volume.value;
-    let level = if percent < 0.0 { bgmvolume.value } else { percent / 100.0 };
+#[forbid(unsafe_code)]
+fn level(percent: f32, linked: impl FnOnce() -> f32) -> f32 {
+    let level = if percent < 0.0 { linked() } else { percent / 100.0 };
     level.clamp(0.0, 1.0)
+}
+
+/// # Safety
+/// Read on the host thread after sound cvar initialization, with no
+/// concurrent updates to the MIDI or background music volume.
+pub(super) unsafe fn volume() -> f32 {
+    // SAFETY: the host serializes these cvar reads with all setters.
+    let percent = unsafe { midi_volume.value };
+    level(percent, || {
+        // SAFETY: the same host-thread exclusion holds for the linked level.
+        unsafe { bgmvolume.value }
+    })
 }

@@ -4,6 +4,8 @@
 // Copyright (C) 2006-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 use midly::{Format, MetaMessage, Timing, TrackEventKind};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
