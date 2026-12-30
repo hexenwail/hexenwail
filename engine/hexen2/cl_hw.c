@@ -45,7 +45,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_PORT_CLIENT 26901
 #define HW_PORT_SERVER 26950
 #define HW_CLC_MOVE 3
-#define HW_CLC_STRINGCMD 4
 
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
@@ -241,8 +240,7 @@ static void HWCL_ResetPresentation (void)
 
 static void HWCL_StringCmd (const char *command)
 {
-	MSG_WriteByte (&hwcl_netchan.message, HW_CLC_STRINGCMD);
-	MSG_WriteString (&hwcl_netchan.message, command);
+	MSG_WriteStringCmd (&hwcl_netchan.message, command);
 }
 
 extern void HWCL_WriteUsercmd (sizebuf_t *buf, const hwcl_usercmd_t *cmd,
@@ -1798,7 +1796,7 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 
 void HWCL_Disconnect (void)
 {
-	static const byte drop[] = {HW_CLC_STRINGCMD, 'd', 'r', 'o', 'p', 0};
+	static const byte drop[] = {clc_stringcmd, 'd', 'r', 'o', 'p', 0};
 
 	HWCL_CancelDownload ();
 	HWCL_ClearTempEntities ();
@@ -1852,8 +1850,7 @@ static void HWCL_ConnectionlessPacket (void)
 	if (HWCL_ReadReply (hwcl_state == hwcl_connecting, &text))
 	{
 		HWNetchan_Setup (&hwcl_netchan, &hw_net_from);
-		MSG_WriteChar (&hwcl_netchan.message, HW_CLC_STRINGCMD);
-		MSG_WriteString (&hwcl_netchan.message, "new");
+		HWCL_StringCmd ("new");
 		HWNetchan_Transmit (&hwcl_netchan, 0, NULL);
 		hwcl_state = hwcl_connected;
 		hwcl_last_received = realtime;

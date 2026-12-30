@@ -10,6 +10,7 @@ use crate::client_static::{cls, dedicated, MAX_DEMONAME, MAX_DEMOS};
 use crate::cmd::{Cbuf_InsertText, Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_AddCommand};
 use crate::cl_init::{cl_startmenu, cl_startdemos, cl_name, cl_color, cl_playerclass};
 use crate::cl_storage::cl;
+use crate::msg_io::MSG_WriteStringCmd;
 use crate::server_client_h2::{map::MAX_QPATH, sv, PRINT_DEVEL, PRINT_NORMAL};
 use crate::strlcpy::q_strlcpy;
 use crate::vm_callback::{invoke, status, VmResult};
@@ -47,11 +48,7 @@ unsafe fn signon_reply() -> VmResult<()> {
         fn va(fmt: *const c_char, ...) -> *mut c_char;
     }
     let local = cls.demoplayback != 0 || crate::net_dispatch_h2::NET_IsLocalConnection(cls.netcon.cast()) != 0;
-    let command = |text| {
-        let message = &raw mut cls.message;
-        crate::msg_io::MSG_WriteByte(message, 4); // clc_stringcmd
-        crate::msg_io::MSG_WriteString(message, text);
-    };
+    let command = |text| MSG_WriteStringCmd(&raw mut cls.message, text);
     CON_Printf(PRINT_DEVEL, c"CL_SignonReply: %i\n".as_ptr(), cls.signon);
     match cls.signon {
         1 => {
@@ -170,12 +167,11 @@ unsafe fn forward(include_verb: bool) {
     if cls.state != 2 { return refused(); }
     if cls.demoplayback != 0 || (!include_verb && !has_args) { return; }
     let message = &raw mut cls.message;
-    crate::msg_io::MSG_WriteByte(message, 4); // clc_stringcmd
-    if include_verb {
-        crate::sizebuf::SZ_Print(message, verb);
-        if has_args { crate::sizebuf::SZ_Print(message, c" ".as_ptr()); }
+    MSG_WriteStringCmd(message, if include_verb { verb } else { Cmd_Args() });
+    if include_verb && has_args {
+        crate::sizebuf::SZ_Print(message, c" ".as_ptr());
+        crate::sizebuf::SZ_Print(message, Cmd_Args());
     }
-    if has_args { crate::sizebuf::SZ_Print(message, Cmd_Args()); }
 }
 
 crate::vm_export!(Host_Reconnect_f, Host_TryReconnect, reconnect());

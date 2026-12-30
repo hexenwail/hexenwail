@@ -372,6 +372,22 @@ pub unsafe extern "C" fn MSG_WriteString(sb: *mut SizeBufC, s: *const c_char) {
     unsafe { SZ_Write(sb, src.cast(), len) };
 }
 
+/// Both client protocols frame a reliable command as clc_stringcmd and
+/// one NUL-terminated string. Keep the reservations separate: overflow
+/// on the text must restart the buffer exactly as the two writes did.
+///
+/// # Safety
+/// Uphold `MSG_WriteByte` and `MSG_WriteString`'s contracts. The command
+/// must remain valid across diagnostics from either reservation.
+#[no_mangle]
+pub unsafe extern "C" fn MSG_WriteStringCmd(sb: *mut SizeBufC, command: *const c_char) {
+    // SAFETY: the caller supplies the live buffer and disjoint command.
+    unsafe {
+        MSG_WriteByte(sb, 4);
+        MSG_WriteString(sb, command);
+    }
+}
+
 /// # Safety
 /// Uphold `MSG_WriteShort`'s contract.
 #[no_mangle]
