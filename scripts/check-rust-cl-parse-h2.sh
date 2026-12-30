@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 src=engine/rust/cl_parse_h2
-tests=(inventory inventory_pages truncated_item step_interval palette)
+tests=(inventory inventory_pages sparse_inventory_masks truncated_item step_interval palette)
 case $#:${1:-} in
     0:) tests+=(packets packed_channels temporary_effects) ;;
     1:inventory|1:truncated-item) ;;

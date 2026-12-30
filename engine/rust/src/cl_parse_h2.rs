@@ -1154,13 +1154,15 @@ impl Packet {
     }
 }
 
-// Bit 6 is H2's weapon byte but a payload-free teleport flag in HW.
-#[export_name = "CL_ReadAttributes"]
-unsafe extern "C" fn attributes(sc1: i32) {
+// Both clients update the same QC fields before bit 6 diverges: H2 sends
+// a weapon byte, HW signals a teleport lock without consuming a byte.
+unsafe fn inventory_prefix() -> (i32, i32) {
+    let (sc1, sc2) = inventory_masks();
     if sc1 & 1 != 0 { *F.vars[0] = short() as f32; }
     for i in 1..=5 {
         if sc1 & (1 << i) != 0 { *F.vars[i] = byte() as f32; }
     }
+    (sc1, sc2)
 }
 
 unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
@@ -1175,17 +1177,20 @@ unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
     None
 }
 
-#[export_name = "HWCL_ReadInventoryTail"]
-unsafe extern "C" fn hw_inventory_tail(sc1: i32, sc2: i32, movetype: *mut i32, hasted: *mut f32) {
+#[export_name = "HWCL_ReadInventory"]
+unsafe extern "C" fn hw_inventory(movetype: &mut i32, hasted: &mut f32) -> i32 {
+    let (sc1, sc2) = inventory_prefix();
     let mut bit = 7;
     while mana_and_artifacts(sc1, &mut bit).is_some() {}
-    inventory_tail(sc1, sc2, Some((movetype, hasted)));
+    inventory_tail(sc1, sc2, true);
+    // Missing fields must not replace prediction with unrelated view state.
+    if sc1 & (1 << 27) != 0 { *movetype = *F.vars[27] as i32; }
+    if sc1 & (1 << 29) != 0 { *hasted = *F.vars[29]; }
+    sc1
 }
 
-// H2 resumes here after the last item-count callback. HW has no page
-// callbacks and mirrors only transmitted movement fields into prediction.
-unsafe fn inventory_tail(sc1: i32, sc2: i32, prediction: Option<(*mut i32, *mut f32)>) {
-    let hw = prediction.is_some();
+// H2 resumes here after the last item-count callback. HW has no pages.
+unsafe fn inventory_tail(sc1: i32, sc2: i32, hw: bool) {
     for i in 25..32 {
         if sc1 & (1 << i) == 0 { continue; }
         if i == 28 { *F.camera = byte(); continue; }
@@ -1194,10 +1199,6 @@ unsafe fn inventory_tail(sc1: i32, sc2: i32, prediction: Option<(*mut i32, *mut 
             25 | 26 | 31 if !hw => float(),
             _ => byte() as f32,
         };
-        if let Some((movetype, hasted)) = prediction {
-            if i == 27 { *movetype = value as i32; }
-            if i == 29 { *hasted = value; }
-        }
         *F.vars[i] = value;
     }
     if sc2 & 1 != 0 { *F.vars[32] = if hw { byte() as f32 } else { float() }; }
@@ -1228,11 +1229,9 @@ unsafe fn mask(test: i32) -> i32 {
     bits
 }
 
-#[export_name = "CL_ReadInventoryMasks"]
-unsafe extern "C" fn inventory_masks(sc1: *mut i32, sc2: *mut i32) {
+unsafe fn inventory_masks() -> (i32, i32) {
     let groups = byte();
-    sc1.write(mask(groups));
-    sc2.write(mask(groups >> 4));
+    (mask(groups), mask(groups >> 4))
 }
 
 impl Packet {
@@ -1241,7 +1240,7 @@ impl Packet {
         // order. Each artifact count updates the live page before the next
         // one is read. cameramode alone is an int, not a QC float.
         if self.bit == 0 {
-            attributes(self.sc1);
+            (self.sc1, self.sc2) = inventory_prefix();
             if self.sc1 & (1 << 6) != 0 { *F.vars[6] = byte() as f32; }
             self.bit = 7;
         }
@@ -1250,7 +1249,7 @@ impl Packet {
             self.y = count;
             return InventoryCount;
         }
-        inventory_tail(self.sc1, self.sc2, None);
+        inventory_tail(self.sc1, self.sc2, false);
         if cl_protocol > RAVEN_111 {
             if self.sc2 & (1 << 22) != 0 { *F.objectives = long() as u32; }
             if self.sc2 & (1 << 23) != 0 { *F.objectives2 = long() as u32; }
@@ -1630,7 +1629,6 @@ impl Packet {
                 return self.remove();
             }
             UPDATE_INV => {
-                inventory_masks(&mut self.sc1, &mut self.sc2);
                 self.bit = 0;
                 return self.inventory();
             }
@@ -1741,6 +1739,8 @@ unsafe fn packet_error(p: &Packet) -> i32 {
 
 extern "C" {
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
+    fn Sbar_Changed();
+    fn SB_InvChanged();
     fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
     fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
     fn Host_TryLoadingStatus(text: *const c_char) -> i32;
@@ -1766,6 +1766,14 @@ macro_rules! checked {
 macro_rules! invoke {
     ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
 }
+
+#[export_name = "CL_TryInventoryChanged"]
+unsafe extern "C" fn inventory_changed(statusbar: i32, inventory: i32) -> i32 {
+    if statusbar != 0 { invoke!(Sbar_Changed); }
+    if inventory != 0 { invoke!(SB_InvChanged); }
+    0
+}
+
 // The longest field is the 127-byte mod name, plus its label.
 macro_rules! report {
     ($sink:ident, $format:expr, $($arg:expr),+) => {{
@@ -1909,7 +1917,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn IN_ActivateMouse();
         fn CL_SignonReply();
         fn CL_LatchFixAngle();
-        fn Sbar_Changed();
         fn SbarQ_Intermission();
         fn V_ParseDamage();
         fn CL_ParseTEnt();
@@ -1918,7 +1925,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Fog_ParseServerMessage();
         fn CL_DemoKeys_Clear();
         fn D_ShowLoadingSize();
-        fn SB_InvChanged();
         fn CL_StopPlayback();
         fn CL_NextDemo();
         fn SCR_BeginLoadingPlaque();
@@ -1995,10 +2001,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Fog => invoke!(Fog_ParseServerMessage),
             DemoBarrier => invoke!(CL_DemoKeys_Clear),
             Progress => invoke!(D_ShowLoadingSize),
-            InventoryChanged => {
-                if packet.x != 0 { invoke!(Sbar_Changed); }
-                if packet.y != 0 { invoke!(SB_InvChanged); }
-            }
+            InventoryChanged => checked!(inventory_changed(packet.x, packet.y)),
             SkipDemo => {
                 invoke!(CL_StopPlayback);
                 invoke!(CL_NextDemo);
