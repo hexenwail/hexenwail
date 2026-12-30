@@ -30,8 +30,8 @@ typedef struct
  * time is older than the record the replay starts from. */
 typedef struct
 {
-	qboolean	dead;
-	qboolean	crouched;
+	int		dead;
+	int		crouched;
 	qboolean	spectator;
 	int		movetype;
 	float		hasted;
@@ -39,6 +39,9 @@ typedef struct
 	 * the move keys.  See cl_hw.c's HWCL_ParseInventoryUpdate. */
 	qboolean	teleported;
 } hwcl_pred_flags_t;
+
+extern hwcl_pred_flags_t HWCL_PredFlags (const hwcl_pred_flags_t *local,
+		double now, double teleport_until);
 
 typedef struct
 {
