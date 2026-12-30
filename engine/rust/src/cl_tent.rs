@@ -221,6 +221,35 @@ struct ExplosionMotion {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitFlyer"]
+extern "C" fn init_flyer(ex: &mut ExplosionMotion, pos: &Vec3, flight: &Flight, now: f64) {
+    ex.origin = *pos;
+    ex.angles = flight.angles;
+    ex.velocity = flight.velocity;
+    ex.start = now;
+    ex.end = now + flight.duration;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitRainDrop"]
+extern "C" fn init_rain_drop(
+    ex: &mut ExplosionMotion, pos: &Vec3, rain: &RainFlight, now: f64,
+    right: &Vec3, part: i32, health: i32,
+) {
+    init_flyer(ex, pos, &rain.flight, now);
+    ex.effect_flags |= 2; // HWEX_COLLIDE
+    if part == 0 {
+        ex.scale = health;
+    } else {
+        let offset = if part == 1 { 7.0 } else { -7.0 };
+        for (coord, axis) in ex.origin.iter_mut().zip(right) {
+            *coord += offset * axis;
+        }
+        ex.scale = rain.side_scale;
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitShotLayer"]
 extern "C" fn init_shot_layer(ex: &mut ExplosionMotion, ice: i32, outer: i32, reused: i32) {
     const ROTATE: i32 = 1;

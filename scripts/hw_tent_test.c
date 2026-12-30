@@ -319,6 +319,14 @@ static mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *m)
 	return &test_leaf;
 }
 
+static int floor_probes, floor_depth, floor_mismatch;
+static int flame_empty (vec3_t point)
+{
+	if (point[0] != -10 || point[1] != 20 || point[2] != 31.125f - 16 * floor_probes)
+		floor_mismatch = 1;
+	return floor_probes++ < floor_depth;
+}
+
 static int meteor_block, meteor_probes;
 static vec3_t meteor_points[10];
 static int meteor_empty (vec3_t point)
@@ -394,6 +402,7 @@ static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
 static vec3_t last_stream_source, last_stream_dest;
 static vec3_t storm_source[5], storm_dest[5];
+static qmodel_t *stream_layers[4];
 static int storm_refuse = -1;
 static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
@@ -2134,10 +2143,37 @@ static void test_effects (void)
 		expect (!memcmp (meteor.origin, meteor_block && probes ? last : end, sizeof(end)),
 			"meteor keeps last free point only on collision", meteor_block);
 	}
-	expect (HWCL_MeteorBudget (0.05, &last_roll) == 2 && last_roll == -1,
-			"50 ms produces two guaranteed meteors", -1);
-	expect (HWCL_MeteorBudget (0.0625, &last_roll) == 2 && last_roll == 25,
-			"slow frame leaves one inclusive quarter roll", -1);
+	/* Compare the next random value after the entire wave, not just its count. */
+	static const struct { double dt; int whole, threshold; } waves[] = {
+		{0, 0, -1}, {.00625, 0, 25}, {.05, 2, -1}, {.0625, 1, 25}
+	};
+	for (i = 0; i < sizeof(waves) / sizeof(waves[0]); ++i)
+	for (int missing = 0; missing <= 1; ++missing)
+	for (int seed = 0; seed < 128; ++seed)
+	{
+		reset_world ();
+		hwcl_explosion_t emitter = {0};
+		models_missing = missing;
+		host_frametime = waves[i].dt;
+		srand (seed);
+		int count = missing ? 0 : waves[i].whole;
+		for (int j = 0; j < 6 * count; ++j) (void)rand ();
+		int attempt = waves[i].whole > 0;
+		if ((!missing || !attempt) && waves[i].threshold >= 0 && rand () % 100 <= waves[i].threshold)
+		{
+			attempt = 1;
+			if (!missing)
+			{
+				++count;
+				for (int j = 0; j < 6; ++j) (void)rand ();
+			}
+		}
+		int next = rand ();
+		srand (seed);
+		HWCL_MeteorCrushSpawnThink (&emitter);
+		expect (live_explosions () == count && mod_calls == attempt && rand () == next,
+			"meteor wave lookup, fractional roll and launch cursor", seed);
+	}
 	reset_world ();
 	begin (HWTE_METEOR_CRUSH);
 	put_coord3 (0, 0, 0);
@@ -2437,6 +2473,41 @@ static void test_effects (void)
 	test_leaf.contents = CONTENTS_SOLID;
 	expect (run_frame (0.01) == 0 && live_explosions () == 0,
 			"axe removed on hitting solid", HWTE_AXE);
+
+	/* Each possible first solid sample, then a floor beyond the limit. */
+	for (floor_depth = 0; floor_depth <= 256; ++floor_depth)
+	{
+		vec3_t point = {-10, 20, 31.125f};
+		floor_probes = floor_mismatch = 0;
+		HWCL_GroundFlame (point, flame_empty);
+		expect (!floor_mismatch && floor_probes == (floor_depth == 256 ? 256 : floor_depth + 1) &&
+			point[2] == 31.125f - 16 * (floor_depth - 1),
+			"fire wall samples downward and backs up exactly one step", floor_depth);
+	}
+
+	/* Zero pieces isolate the flash draw from the flame sprite draws. */
+	for (int power = 0; power <= 1; ++power)
+	{
+		int type = power ? HWTE_POWERFLAME : HWTE_FIREWALL;
+		reset_world ();
+		cl.time = 12.125;
+		test_dlight = (dlight_t){.decay = 7, .color = {1, 1, 1, 1}};
+		begin (type);
+		put_coord3 (-1, 2, 3);
+		put_byte (0);
+		put_byte (0);
+		put_byte (0);
+		if (power) put_bytes (4, 0);
+		srand (42);
+		int radius = 200 + (rand () & 31);
+		int next = rand ();
+		srand (42);
+		run_exact (type, "flame light");
+		expect (rand () == next && test_dlight.radius == radius && test_dlight.origin[0] == -1 &&
+			test_dlight.die == (float)(cl.time + .001) && test_dlight.decay == 7 &&
+			test_dlight.color[0] == 1 && test_dlight.color[3] == 1,
+			"flame light uses one draw and keeps allocator defaults", type);
+	}
 
 	/* A non-axial ray at a large origin exposes endpoint rounding. */
 	for (r = 0; r < 4; ++r)
@@ -2897,6 +2968,7 @@ static void test_muzzle_hooks (void)
 		put_byte (launches[i].length);
 		memset (&test_dlight, 0, sizeof(test_dlight));
 		run_exact (type, "flyer speed and length");
+		expect (muzzle_ncalls == launches[i].parts, "one muzzle handoff per flight layer", type);
 		if (type == HWTE_LIGHTNINGBALL)
 		{
 			const float color[] = {.2f, .1f, .05f, .7f};
