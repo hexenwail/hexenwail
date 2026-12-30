@@ -1,8 +1,5 @@
-/* Standalone fixtures for engine/hexen2/cl_hw_projectiles.inc.
- * Build through the repository dev shell:
- *   nix develop --command cc -Wall -Wextra -Werror \
- *     -o hw_projectile_test scripts/hw_projectile_test.c
- */
+/* Packed projectile differential fixture. See the HexenWorld packed
+ * projectiles step in .github/workflows/ci.yml for the Rust/C build. */
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,11 +10,11 @@ typedef float vec3_t[3];
 static byte message[8192];
 static int message_size;
 static int msg_readcount;
-static int msg_badread;
+int msg_badread;
 static int checks;
 static int failures;
 
-static int MSG_ReadByte (void)
+int MSG_ReadByte (void)
 {
 	if (msg_readcount + 1 > message_size)
 	{
@@ -28,6 +25,11 @@ static int MSG_ReadByte (void)
 }
 
 #include "../engine/hexen2/cl_hw_projectiles.inc"
+#define HWCL_ParseNails Original_ParseNails
+#define HWCL_ParsePackedMissiles Original_ParsePackedMissiles
+#include "../engine/rust/cl_entities_hw/tests/packed.c"
+#undef HWCL_ParsePackedMissiles
+#undef HWCL_ParseNails
 
 static void check (int condition, const char *format, ...)
 {
@@ -253,6 +255,69 @@ static void test_missile_capacity_overflow_and_truncation (void)
 		"truncated missile packet stopped at %d of %d", msg_readcount, message_size);
 }
 
+/* Compare complete pools (including untouched slots), counts and cursor at
+ * every cut of a two-group packet and on either side of frame capacity. */
+static void compare_readers (int nails, int used, int failed)
+{
+	hwcl_packed_raven_t ravens[HWCL_MAX_PACKED_RAVENS];
+	hwcl_packed_missile_t missiles[HWCL_MAX_PACKED_MISSILES];
+	int pos, bad, nr, nm;
+	const int full = message_size;
+
+	for (int cut = 1; cut <= full; cut++)
+	{
+		message_size = cut;
+		for (int pass = 0; pass < 2; pass++)
+		{
+			msg_readcount = 1;
+			msg_badread = failed;
+			hwcl_num_packed_ravens = hwcl_num_packed_missiles = used;
+			memset (hwcl_packed_ravens, 0x55, sizeof(ravens));
+			memset (hwcl_packed_missiles, 0x55, sizeof(missiles));
+			if (!pass)
+			{
+				if (nails) Original_ParseNails (); else Original_ParsePackedMissiles ();
+				pos = msg_readcount;
+				bad = msg_badread;
+				nr = hwcl_num_packed_ravens;
+				nm = hwcl_num_packed_missiles;
+				memcpy (ravens, hwcl_packed_ravens, sizeof(ravens));
+				memcpy (missiles, hwcl_packed_missiles, sizeof(missiles));
+			}
+			else
+			{
+				if (nails) HWCL_ParseNails (); else HWCL_ParsePackedMissiles ();
+				CHECK (pos == msg_readcount && bad == msg_badread &&
+					nr == hwcl_num_packed_ravens && nm == hwcl_num_packed_missiles &&
+					!memcmp (ravens, hwcl_packed_ravens, sizeof(ravens)) &&
+					!memcmp (missiles, hwcl_packed_missiles, sizeof(missiles)),
+					"wire mismatch nails=%d used=%d failed=%d cut=%d", nails, used, failed, cut);
+			}
+		}
+	}
+}
+
+static void test_wire_cuts (void)
+{
+	for (int nails = 0; nails <= 1; nails++)
+	{
+		reset_message ();
+		put_byte (0xaa);
+		for (int group = 0; group <= nails; group++)
+		{
+			int count = nails ? 19 : 39;
+			put_byte (count);
+			for (int i = 0; i < count * (5 + nails); i++)
+				put_byte (i * 73 + group * 13);
+		}
+		put_byte (0xbb);
+		compare_readers (nails, 0, 0);
+		compare_readers (nails, 31, 0);
+		compare_readers (nails, 32, 0);
+		compare_readers (nails, 3, 1);
+	}
+}
+
 int main (void)
 {
 	test_zero_counts ();
@@ -260,6 +325,7 @@ int main (void)
 	test_raven_capacity_and_overflow ();
 	test_raven_truncation_is_transactional ();
 	test_missile_capacity_overflow_and_truncation ();
+	test_wire_cuts ();
 
 	printf ("hw_projectile_test: %d checks, %d failure(s)\n", checks, failures);
 	return failures != 0;
