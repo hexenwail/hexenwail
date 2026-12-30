@@ -101,6 +101,25 @@ extern "C" fn cube_beam(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BurstBolts"]
+extern "C" fn burst_bolts(
+    entity: i32, origin: &Vec3, draw: extern "C" fn() -> i32,
+    emit: extern "C" fn(i32, i32, &Vec3, &Vec3) -> i32,
+) {
+    for tag in 0..5 {
+        let mut source = *origin;
+        source[0] += (draw() % 30 - 15) as f32;
+        source[1] += (draw() % 30 - 15) as f32;
+        let mut dest = source;
+        dest[0] += (draw() % 80 - 40) as f32;
+        dest[1] += (draw() % 80 - 40) as f32;
+        dest[2] += (64 + draw() % 48) as f32;
+        // A refused stream consumes its own draws, but no later bolts'.
+        if emit(entity, tag, &source, &dest) == 0 { break; }
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_RadialBolt"]
 extern "C" fn radial_bolt(
     origin: &Vec3, yaw: i32, pitch: i32, dest: &mut Vec3,
