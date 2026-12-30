@@ -1051,6 +1051,40 @@ static void test_effects (void)
 			"negative still frame clamps without delaying the effect", -1);
 	expect (!run_frame (0.25) && !ex->model, "expires exactly at end time", -1);
 
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_HANDFX);
+	ex->animation = HWANIM_MISSILE;
+	ex->startTime = cl.time + 0.25;
+	ex->endTime = ex->startTime + 2;
+	ex->scale = 50;
+	ex->abslight = 26;
+	expect (!run_frame (0.125) && ex->abslight == 26, "delayed flash does not fade", -1);
+	expect (run_frame (0.125) && ex->abslight == 13 && ex->scale == 55 && ex->endTime > cl.time,
+			"missile fade truncates after subtraction", -1);
+	expect (run_frame (0.125) && ex->endTime == ex->startTime && !run_frame (0.125),
+			"faded missile draws once before retirement", -1);
+	ex = HWCL_NewExplosion (HWM_TELEPORT);
+	ex->animation = HWANIM_TELEPORT;
+	ex->startTime = cl.time;
+	ex->endTime = cl.time + 2;
+	ex->scale = 25;
+	expect (run_frame (0.125) && ex->scale == 10 && ex->endTime > cl.time,
+			"teleport survives at scale ten", -1);
+	expect (run_frame (0.125) && ex->endTime == ex->startTime, "smaller teleport expires", -1);
+
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_BLAST);
+	ex->startTime = cl.time;
+	ex->endTime = cl.time + 1;
+	ex->animation = HWANIM_SWORD;
+	expect (run_frame (0.25) && ex->scale == 113 && ex->skin == 0, "sword odd skin tick", -1);
+	ex->animation = HWANIM_ZAP;
+	expect (run_frame (0.25) && ex->scale == 251 && ex->skin == 1, "zap even skin tick", -1);
+	ex->animation = HWANIM_FIREBALL;
+	expect (run_frame (0.125) && ex->scale == 157, "fireball grows from elapsed time", -1);
+	ex->animation = HWANIM_SUNBALL;
+	expect (run_frame (0.125) && ex->scale == 9, "sunball truncates before subtraction", -1);
+
 	/* 14. a still frame past the model's end is pinned for the renderer */
 	reset_world ();
 	ex = HWCL_NewExplosion (HWM_AXTAIL);

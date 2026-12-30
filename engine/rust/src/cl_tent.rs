@@ -35,6 +35,12 @@ struct ExplosionMotion {
     acceleration: Vec3,
     angles: Vec3,
     angular_velocity: Vec3,
+    flags: i32,
+    light: i32,
+    effect_flags: i32,
+    skin: i32,
+    scale: i32,
+    animation: i32,
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -54,15 +60,43 @@ extern "C" fn step_explosion(
     }
     // Reserve -1 for a delayed start. C clamps the upper bound against
     // the model selected by the subsequent think callback.
-    if ex.start > now {
-        -1
-    } else if still != 0 {
+    if ex.start > now { return -1; }
+    let frame = if still != 0 {
         (data as i32).max(0)
     } else if ex.end > ex.start && frames > 1 {
         ((frames - 1) as f64 * (now - ex.start) / (ex.end - ex.start)) as i32
     } else {
         0
+    };
+    // HWANIM_* in cl_hw_tent_fx.inc. Flash expiry affects the next
+    // update, not the frame already selected for this draw.
+    const MISSILE: i32 = 1;
+    const TELEPORT: i32 = 2;
+    const SWORD: i32 = 3;
+    const ZAP: i32 = 4;
+    const FIREBALL: i32 = 5;
+    const SUNBALL: i32 = 6;
+    match ex.animation {
+        MISSILE => {
+            const FADE: f64 = 0.05 * 256.0;
+            ex.light = (ex.light as f64 - FADE) as i32;
+            ex.scale += 5;
+            if (ex.light as f64) < FADE { ex.end = ex.start; }
+        }
+        TELEPORT => {
+            ex.scale -= 15;
+            if ex.scale < 10 { ex.end = ex.start; }
+        }
+        SWORD | ZAP => {
+            let rate = if ex.animation == SWORD { 150.0 } else { 150.0 / 0.3 };
+            ex.scale = ((ex.end - now) * rate + 1.0) as i32;
+            ex.skin = 1 - ((now * 20.0) as i32 & 1);
+        }
+        FIREBALL => ex.scale = ((now - ex.start) * 250.0) as i32 + 1,
+        SUNBALL => ex.scale = 121 - ((now - ex.start) / 0.8 * 120.0) as i32,
+        _ => {}
     }
+    frame
 }
 
 /// # Safety

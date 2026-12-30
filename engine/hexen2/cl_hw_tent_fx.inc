@@ -68,6 +68,10 @@
 
 typedef struct hwcl_explosion_s hwcl_explosion_t;
 
+/* Numeric frame updates handled by HWCL_StepExplosion. */
+enum { HWANIM_NONE, HWANIM_MISSILE, HWANIM_TELEPORT, HWANIM_SWORD,
+       HWANIM_ZAP, HWANIM_FIREBALL, HWANIM_SUNBALL };
+
 struct hwcl_explosion_s
 {
 	vec3_t		origin;
@@ -83,6 +87,7 @@ struct hwcl_explosion_s
 	int		exflags;	/* HWEX_* */
 	int		skin;
 	int		scale;
+	int		animation;
 	qmodel_t	*model;		/* NULL: slot is free */
 	void		(*frameFunc) (hwcl_explosion_t *ex);
 	float		data;
@@ -95,7 +100,9 @@ struct hwcl_explosion_s
 _Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
 		offsetof(hwcl_explosion_t, startTime) == 24 && offsetof(hwcl_explosion_t, endTime) == 32 &&
 		offsetof(hwcl_explosion_t, velocity) == 40 && offsetof(hwcl_explosion_t, accel) == 52 &&
-		offsetof(hwcl_explosion_t, angles) == 64 && offsetof(hwcl_explosion_t, avel) == 76,
+		offsetof(hwcl_explosion_t, angles) == 64 && offsetof(hwcl_explosion_t, avel) == 76 &&
+		offsetof(hwcl_explosion_t, abslight) == 92 && offsetof(hwcl_explosion_t, skin) == 100 &&
+		offsetof(hwcl_explosion_t, scale) == 104 && offsetof(hwcl_explosion_t, animation) == 108,
 		"cl_tent.rs ExplosionMotion layout");
 
 static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
@@ -610,52 +617,11 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 	}
 }
 
-static void HWCL_MissileFlashThink (hwcl_explosion_t *ex)
-{
-	ex->abslight -= (0.05*256);
-	ex->scale += 5;
-	if (ex->abslight < (0.05*256))
-		ex->endTime = ex->startTime;	/* remove */
-}
-
-static void HWCL_TeleportFlashThink (hwcl_explosion_t *ex)
-{
-	ex->scale -= 15;
-	if (ex->scale < 10)
-		ex->endTime = ex->startTime;
-}
-
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 {
 	if (!HWCL_TEntEmpty (ex->origin))
 		ex->endTime = ex->startTime;
-}
-
-static void HWCL_SwordFrameFunc (hwcl_explosion_t *ex)
-{
-	ex->scale = (ex->endTime - cl.time)*150 + 1;
-	if (((int)(cl.time * 20.0)) % 2)
-		ex->skin = 0;
-	else	ex->skin = 1;
-}
-
-static void HWCL_ZapFrameFunc (hwcl_explosion_t *ex)
-{
-	ex->scale = (ex->endTime - cl.time)*(150/.3) + 1;
-	if (((int)(cl.time * 20.0)) % 2)
-		ex->skin = 0;
-	else	ex->skin = 1;
-}
-
-static void HWCL_FireBallUpdate (hwcl_explosion_t *ex)
-{
-	ex->scale = (int)(((cl.time - ex->startTime) / 1.0) * 250) + 1;
-}
-
-static void HWCL_SunBallUpdate (hwcl_explosion_t *ex)
-{
-	ex->scale = 121 - (int)(((cl.time - ex->startTime) / .8) * 120);
 }
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
@@ -1480,7 +1446,7 @@ static void HWCL_TEntEffect (int type)
 			return;
 		VectorCopy (pos, ex->origin);
 		VectorCopy (vel, ex->angles);
-		ex->frameFunc = HWCL_MissileFlashThink;
+		ex->animation = HWANIM_MISSILE;
 		ex->startTime = cl.time;
 		ex->endTime = ex->startTime + 2;
 		ex->exflags = HWEX_ROTATE;
@@ -1534,7 +1500,7 @@ static void HWCL_TEntEffect (int type)
 		if (ex)
 		{
 			VectorCopy (pos, ex->origin);
-			ex->frameFunc = HWCL_TeleportFlashThink;
+			ex->animation = HWANIM_TELEPORT;
 			ex->startTime = cl.time;
 			ex->endTime = ex->startTime + 2;
 			/* the original's avel is unused: no HWEX_ROTATE */
@@ -1602,7 +1568,7 @@ static void HWCL_TEntEffect (int type)
 			ex->abslight = 128;
 			ex->skin = 0;
 			ex->scale = 100;
-			ex->frameFunc = HWCL_SwordFrameFunc;
+			ex->animation = HWANIM_SWORD;
 		}
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
@@ -1691,7 +1657,7 @@ static void HWCL_TEntEffect (int type)
 			ex->scale = 1;
 			ex->startTime = cl.time;
 			ex->endTime = ex->startTime + 1.0;
-			ex->frameFunc = HWCL_FireBallUpdate;
+			ex->animation = HWANIM_FIREBALL;
 			ex->exflags = HWEX_ROTATE;
 			ex->avel[0] = 50;
 			ex->avel[1] = 50;
@@ -1712,12 +1678,10 @@ static void HWCL_TEntEffect (int type)
 			if (!ex)
 				continue;
 			VectorCopy (pos, ex->origin);
-			if (i)
-				ex->frameFunc = NULL;	/* the original's sunPowerUpdate was empty */
-			else
+			if (!i)
 			{
 				ex->flags |= DRF_TRANSLUCENT;
-				ex->frameFunc = HWCL_SunBallUpdate;
+				ex->animation = HWANIM_SUNBALL;
 			}
 			ex->flags |= MLS_ABSLIGHT|SCALE_TYPE_UNIFORM|SCALE_ORIGIN_CENTER;
 			ex->abslight = 128;
@@ -2548,7 +2512,7 @@ static void HWCL_TEntChainLightning (int ent, vec3_t *points, int numTargs)
 		ex->abslight = 224;
 		ex->skin = rand() & 1;
 		ex->scale = 150;
-		ex->frameFunc = HWCL_ZapFrameFunc;
+		ex->animation = HWANIM_ZAP;
 	}
 }
 
