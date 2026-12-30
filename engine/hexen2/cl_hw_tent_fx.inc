@@ -96,6 +96,7 @@ struct hwcl_explosion_s
 	 * over from the slot's previous tenant; it also feeds the "drew N
 	 * new" developer trace. */
 	qboolean	drawn;
+	int		trail;		/* H2 trail for HWCL_UpdateShot */
 };
 _Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
 		offsetof(hwcl_explosion_t, startTime) == 24 && offsetof(hwcl_explosion_t, endTime) == 32 &&
@@ -701,13 +702,17 @@ static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 	}
 }
 
-static void HWCL_UpdateBloodRain (hwcl_explosion_t *ex)
-{
-	R_RocketTrail (ex->oldorg, ex->origin, rt_blood);
+_Static_assert (rt_blood == 2 && rt_vorpal == 11 && MLS_ABSLIGHT == 7,
+		"cl_tent.rs projectile trail updates");
+extern float HWCL_SwordFrame (double now);
+extern void HWCL_StepShot (hwcl_explosion_t *ex, int trail, float *data, double now, double dt);
 
-	ex->scale -= host_frametime / .3 * 60;
-	if (ex->scale <= 0)
-		ex->endTime = cl.time - 1;
+static void HWCL_UpdateShot (hwcl_explosion_t *ex)
+{
+	/* Both endpoints include the muzzle slide until this callback returns. */
+	R_RocketTrail (ex->oldorg, ex->origin, ex->trail);
+	if (ex->trail == rt_blood || ex->trail == rt_vorpal)
+		HWCL_StepShot (ex, ex->trail, &ex->data, cl.time, host_frametime);
 }
 
 extern int HWCL_EmitPurifyRing (double dt, int roll);
@@ -739,33 +744,6 @@ static void HWCL_UpdatePurify2 (hwcl_explosion_t *ex)
 		ex2->velocity[2] = 15.0;
 		ex2->flags |= DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER;
 	}
-}
-
-static void HWCL_UpdateSwordShot (hwcl_explosion_t *ex)
-{
-	R_RocketTrail (ex->oldorg, ex->origin, rt_vorpal);
-
-	ex->data = 16 + ((int)(cl.time * 20.0) % 13);
-	ex->flags |= MLS_ABSLIGHT;
-	ex->abslight = 128;
-	if (((int)(cl.time * 20.0)) % 2)
-		ex->skin = 0;
-	else	ex->skin = 1;
-}
-
-static void HWCL_UpdateIceShot (hwcl_explosion_t *ex)
-{
-	R_RocketTrail (ex->oldorg, ex->origin, rt_ice);
-}
-
-static void HWCL_UpdateMeteor (hwcl_explosion_t *ex)
-{
-	R_RocketTrail (ex->oldorg, ex->origin, rt_smoke);
-}
-
-static void HWCL_UpdateAcidBall (hwcl_explosion_t *ex)
-{
-	R_RocketTrail (ex->oldorg, ex->origin, rt_acidball);
 }
 
 static void HWCL_UpdateAcidBlob (hwcl_explosion_t *ex)
@@ -2153,7 +2131,8 @@ static void HWCL_TEntEffect (int type)
 			ex->angles[1] = travelAng*360/6.28;
 			ex->scale = i ? health - 90 : health;
 			VectorCopy (vel, ex->velocity);
-			ex->frameFunc = HWCL_UpdateBloodRain;
+			ex->trail = rt_blood;
+			ex->frameFunc = HWCL_UpdateShot;
 			ex->exflags |= HWEX_COLLIDE;
 			HWCL_TEntMuzzle (type, ex);
 		}
@@ -2233,7 +2212,8 @@ static void HWCL_TEntEffect (int type)
 			ex->angles[0] = travelPitch*360/6.28;
 			ex->angles[1] = travelAng*360/6.28;
 			VectorCopy (vel, ex->velocity);
-			ex->frameFunc = HWCL_UpdateIceShot;
+			ex->trail = rt_ice;
+			ex->frameFunc = HWCL_UpdateShot;
 			ex->scale = 100;
 			/* = not |=: the original dropped HWEX_COLLIDE here, so
 			 * the shot flies through walls until its time is up */
@@ -2290,14 +2270,16 @@ static void HWCL_TEntEffect (int type)
 			ex->scale = 150;
 			break;
 		case HWTE_SWORD_SHOT:
-			ex->frameFunc = HWCL_UpdateSwordShot;
+			ex->trail = rt_vorpal;
+			ex->frameFunc = HWCL_UpdateShot;
 			ex->scale = 100;
 			ex->exflags |= HWEX_STILL_FRAME;
-			ex->data = 16 + ((int)(cl.time * 20.0) % 13);
+			ex->data = HWCL_SwordFrame (cl.time);
 			break;
 		case HWTE_METEOR:
 		case HWTE_MEGAMETEOR:
-			ex->frameFunc = HWCL_UpdateMeteor;
+			ex->trail = rt_smoke;
+			ex->frameFunc = HWCL_UpdateShot;
 			if (type == HWTE_MEGAMETEOR)
 			{
 				ex->scale = 230;
@@ -2311,7 +2293,8 @@ static void HWCL_TEntEffect (int type)
 			ex->avel[2] = 200;
 			break;
 		case HWTE_ACID_BALL_FLY:
-			ex->frameFunc = HWCL_UpdateAcidBall;
+			ex->trail = rt_acidball;
+			ex->frameFunc = HWCL_UpdateShot;
 			break;
 		case HWTE_ACID_BLOB_FLY:
 			ex->frameFunc = HWCL_UpdateAcidBlob;

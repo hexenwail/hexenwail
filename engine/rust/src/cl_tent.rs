@@ -43,6 +43,33 @@ struct ExplosionMotion {
     animation: i32,
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_SwordFrame"]
+extern "C" fn sword_frame(now: f64) -> f32 {
+    (16 + (now * 20.0) as i32 % 13) as f32
+}
+
+// Called after the trail, when this draw's frame has already been selected.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_StepShot"]
+extern "C" fn step_shot(ex: &mut ExplosionMotion, trail: i32, data: &mut f32, now: f64, dt: f64) {
+    const BLOOD: i32 = 2;
+    const VORPAL: i32 = 11;
+    match trail {
+        BLOOD => {
+            ex.scale = (ex.scale as f64 - dt / 0.3 * 60.0) as i32;
+            if ex.scale <= 0 { ex.end = now - 1.0; }
+        }
+        VORPAL => {
+            *data = sword_frame(now);
+            ex.flags |= 7; // MLS_ABSLIGHT
+            ex.light = 128;
+            ex.skin = 1 - ((now * 20.0) as i32 & 1);
+        }
+        _ => {}
+    }
+}
+
 // Called after any collision sound or blood splash, before the trail draws.
 // Return H2 renderer trail numbers, not the original HW wire numbering.
 #[cfg(feature = "cl_hw_serverdata")]
