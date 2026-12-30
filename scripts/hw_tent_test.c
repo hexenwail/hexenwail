@@ -3924,6 +3924,7 @@ static void test_muzzle_hooks (void)
 				!memcmp (velocity, drop->velocity, sizeof(velocity)) &&
 				!memcmp (angles, drop->angles, sizeof(angles)) &&
 				drop->scale == scale - (n ? 90 : 0) && drop->exflags == HWEX_COLLIDE &&
+				drop->trail == rt_blood && drop->frameFunc == HWCL_UpdateShot &&
 				drop->startTime == 12.125 && drop->endTime == 12.125 + 255 * .3 / 240,
 				"rain offsets position without changing trajectory or lifetime", scenario);
 		}

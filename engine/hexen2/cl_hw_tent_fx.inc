@@ -478,7 +478,6 @@ static void HWCL_TEntDirection (float angle, float pitch, float speed,
 	VectorScale (out, speed, out);
 }
 
-typedef struct { vec3_t angles, velocity; double duration; } hwcl_flight_t;
 _Static_assert (HWM_TEMPMETR == 41 && HWM_SUCWP2P == 42 && HWM_AXBLADE == 75 &&
 		HWM_AXTAIL == 76 && HWM_DRGNBALL == 77 && HWM_VORPSHOT == 79 &&
 		HWM_ICESHOT1 == 80 && HWM_ICESHOT2 == 81 && HWM_LBALL == 82,
@@ -488,10 +487,6 @@ _Static_assert (HWTE_AXE == 70 && HWTE_SWORD_SHOT == 72 && HWTE_ICESHOT == 73 &&
 		"cl_tent.rs projectile speeds");
 _Static_assert (HWM_SUCWP1P == 74, "cl_tent.rs blood rain model");
 
-extern void HWCL_InitFlyer (hwcl_explosion_t *ex, const vec3_t pos, const hwcl_flight_t *flight, double now);
-extern void HWCL_InitShotLayer (hwcl_explosion_t *ex, int ice, int outer, int reused);
-
-
 _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
 typedef struct {
@@ -500,10 +495,10 @@ typedef struct {
 } hwcl_directional_t;
 extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void));
-extern int HWCL_TryShot (int type, const hwcl_directional_t *packet,
+extern int HWCL_TryShot (int type, const hwcl_directional_t *packet, double now,
 		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
-		int (*resolve)(int, qmodel_t **),
-		hwcl_explosion_t *(*emit)(int, const vec3_t, const hwcl_flight_t *, qmodel_t *, int, hwcl_explosion_t *));
+		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(void),
+		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float));
 extern int HWCL_TryGibs (const hwcl_directional_t *packet, double now, double dt,
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
 		int (*place)(const void *, int));
@@ -781,7 +776,6 @@ _Static_assert (HWTE_PURIFY2_MISSILE == 71 && HWTE_SWORD_SHOT == 72 && HWTE_METE
 		HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79 && HWTE_ACID_BLOB_FLY == 80 &&
 		rt_smoke == 1 && rt_acidball == 16 && HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 &&
 		HWEX_STILL_FRAME == 4 && DRF_TRANSLUCENT == 128, "cl_tent.rs shot launch styles");
-extern int HWCL_InitShot (hwcl_explosion_t *ex, int type, double now, float *data);
 extern void HWCL_StepShot (hwcl_explosion_t *ex, int trail, float *data, double now, double dt);
 
 static void HWCL_UpdateShot (hwcl_explosion_t *ex)
@@ -1185,39 +1179,18 @@ static void HWCL_EmitFlame (const hwcl_flame_launch_t *launch, int step)
 extern void HWCL_ProjectileLight (dlight_t *light, const vec3_t origin, double now,
 		int (*flame_draw)(void));
 
-static hwcl_explosion_t *HWCL_EmitShot (int type, const vec3_t pos, const hwcl_flight_t *flight,
-		qmodel_t *model, int layer_or_scale, hwcl_explosion_t *core)
+static void HWCL_EmitShot (hwcl_explosion_t *ex, int type, qmodel_t *model,
+		const void *motion, int trail, float data)
 {
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	ex->model = model;
-	HWCL_InitFlyer (ex, pos, flight, cl.time);
-	if (type == HWTE_BLOODRAIN)
-	{
-		ex->scale = layer_or_scale;
-		ex->exflags |= HWEX_COLLIDE;
-		ex->trail = rt_blood;
+	ex->trail = trail;
+	ex->data = data;
+	if (type == HWTE_PURIFY2_MISSILE || type == HWTE_ACID_BLOB_FLY)
+		ex->frameFunc = HWCL_UpdateSpriteShot;
+	else if (trail)
 		ex->frameFunc = HWCL_UpdateShot;
-	}
-	else if (type == HWTE_AXE || type == HWTE_ICESHOT)
-	{
-		int layer = layer_or_scale;
-		HWCL_InitShotLayer (ex, type == HWTE_ICESHOT, layer, ex == core);
-		if (type == HWTE_ICESHOT && !layer)
-		{
-			ex->trail = rt_ice;
-			ex->frameFunc = HWCL_UpdateShot;
-		}
-	}
-	else
-	{
-		ex->trail = HWCL_InitShot (ex, type, cl.time, &ex->data);
-		if (type == HWTE_PURIFY2_MISSILE || type == HWTE_ACID_BLOB_FLY)
-			ex->frameFunc = HWCL_UpdateSpriteShot;
-		else if (ex->trail)
-			ex->frameFunc = HWCL_UpdateShot;
-	}
 	HWCL_TEntMuzzle (type, ex);
-	return ex;
 }
 
 static void HWCL_TEntEffect (int type)
@@ -1513,8 +1486,8 @@ static void HWCL_TEntEffect (int type)
 
 		if (type == HWTE_LIGHTNINGBALL)
 			HWCL_ProjectileLight (CL_AllocDlight (0), d.origin, cl.time, NULL);
-		Host_Propagate (HWCL_TryShot (type, &d, HWCL_TEntDirection, AngleVectors,
-				HWCL_TryEffectModel, HWCL_EmitShot));
+		Host_Propagate (HWCL_TryShot (type, &d, cl.time, HWCL_TEntDirection, AngleVectors,
+				HWCL_TryEffectModel, HWCL_AllocExplosion, HWCL_EmitShot));
 		return;
 	}
 
