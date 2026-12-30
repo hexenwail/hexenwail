@@ -28,7 +28,7 @@ pub(crate) fn record_punch(
     if history[0] == next {
         return false;
     }
-    push_sample(history, next, true, false);
+    *history = [next, history[0]];
     *changed = now;
     true
 }
