@@ -1359,6 +1359,31 @@ static void test_effects (void)
 					HWTE_CHAINLIGHTNING);
 	}
 
+	static const int directional[] = {HWTE_PLAYER_DEATH, HWTE_PURIFY1_EFFECT,
+		HWTE_AXE, HWTE_LIGHTNINGBALL, HWTE_BLOODRAIN};
+	for (size_t j = 0; j < sizeof(directional) / sizeof(directional[0]); ++j)
+	{
+		int type = directional[j];
+		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
+		{
+			reset_world ();
+			begin (type);
+			put_bytes (bytes, 255);
+			expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && !impact.calls[0],
+					"short directional packet has no effects", type);
+		}
+	}
+
+	reset_world ();
+	begin (HWTE_PURIFY1_EFFECT);
+	put_coord3 (10, 20, 30);
+	put_byte (0);
+	put_byte (0);
+	put_short (-1);
+	run_exact (HWTE_PURIFY1_EFFECT, "negative one is a valid signed distance");
+	expect (live_explosions () == 1 && hwcl_explosions[0].origin[0] == 9,
+			"Purify accepts signed -1", HWTE_PURIFY1_EFFECT);
+
 	for (r = 0; r < 2; ++r)
 	{
 		int type = r ? HWTE_PURIFY2_EXPLODE : HWTE_PURIFY1_EFFECT;

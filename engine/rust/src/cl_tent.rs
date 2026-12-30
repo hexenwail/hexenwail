@@ -757,6 +757,49 @@ fn effect_endpoint(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct DirectionalEffect {
+    origin: Vec3,
+    yaw: i32,
+    pitch: i32,
+    force: i32,
+    style: i32,
+    distance: i32,
+    speed: i32,
+    length: i32,
+    health: i32,
+}
+
+// The host checks msg_badread after the complete layout. In particular,
+// -1 is a valid signed distance or lightning speed, not a failure marker.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadDirectionalEffect"]
+extern "C" fn read_directional_effect(
+    kind: i32, point: extern "C" fn(&mut Vec3),
+    byte: extern "C" fn() -> i32, short: extern "C" fn() -> i32,
+) -> DirectionalEffect {
+    let mut origin = [0.0; 3];
+    point(&mut origin);
+    let mut effect = DirectionalEffect {
+        origin, yaw: byte(), pitch: byte(), force: 0, style: 0,
+        distance: 0, speed: 0, length: 0, health: 0,
+    };
+    match kind {
+        57 => {
+            effect.force = byte();
+            effect.style = byte();
+        }
+        58 => effect.distance = short(),
+        _ => {
+            if kind == 75 { effect.speed = short(); }
+            effect.length = byte();
+            if kind == 69 { effect.health = byte(); }
+        }
+    }
+    effect
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_PurifyEndpoint"]
 extern "C" fn purify_endpoint(
     pos: &Vec3, yaw: i32, pitch: i32, distance: i32, out: &mut Vec3, direction: DirectionFn,

@@ -455,6 +455,14 @@ static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_
 	return ex;
 }
 
+_Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
+		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
+typedef struct {
+	vec3_t origin;
+	int yaw, pitch, force, style, distance, speed, length, health;
+} hwcl_directional_t;
+extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(vec3_t),
+		int (*byte_read)(void), int (*short_read)(void));
 extern int HWCL_LaunchGib (hwcl_explosion_t *ex, const vec3_t pos, double now, int angle, int pitch,
 		int force, int (*draw)(void), void (*direction)(float, float, float, vec3_t));
 extern void HWCL_PurifyEndpoint (const vec3_t pos, int yaw, int pitch, int distance,
@@ -1263,48 +1271,38 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_PLAYER_DEATH:
 	{
-		int	angle, pitch, force, style;	/* 0 to 255 */
-
-		HWCL_ReadCoords (pos);
-		angle = MSG_ReadByte ();
-		pitch = MSG_ReadByte ();
-		force = MSG_ReadByte ();
-		style = MSG_ReadByte ();
+		hwcl_directional_t d = HWCL_ReadDirectionalEffect (type, HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort);
 		if (msg_badread)
 			return;
 #ifdef GLQUAKE
-		R_AddDecal (pos, DECAL_BLOOD);
+		R_AddDecal (d.origin, DECAL_BLOOD);
 #endif
 
 		for (i = HWCL_ImpactBudget (host_frametime); i > 0; --i)
 		{
 			hwcl_explosion_t t = {0};
-			int model = HWCL_LaunchGib (&t, pos, cl.time, angle, pitch, force, rand, HWCL_TEntDirection);
+			int model = HWCL_LaunchGib (&t, d.origin, cl.time, d.yaw, d.pitch, d.force, rand, HWCL_TEntDirection);
 			HWCL_PlaceDebris (&t, model, THINGTYPE_FLESH);
 		}
 
-		HWCL_PlayEffectSound (type, style, pos);
+		HWCL_PlayEffectSound (type, d.style, d.origin);
 		return;
 	}
 
 	case HWTE_PURIFY1_EFFECT:
 	{
-		int angle, pitch, dist;
+		hwcl_directional_t d = HWCL_ReadDirectionalEffect (type, HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort);
 		vec3_t endPos = {0};
 
-		HWCL_ReadCoords (pos);
-		angle = MSG_ReadByte ();
-		pitch = MSG_ReadByte ();
-		dist = MSG_ReadShort ();
 		if (msg_badread)
 			return;
-		HWCL_PurifyEndpoint (pos, angle, pitch, dist, endPos, HWCL_TEntDirection);
+		HWCL_PurifyEndpoint (d.origin, d.yaw, d.pitch, d.distance, endPos, HWCL_TEntDirection);
 #ifdef GLQUAKE
 		R_AddDecal (endPos, DECAL_SCORCH);
 #endif
 
-		R_RocketTrail (pos, endPos, rt_purify);
-		HWCL_TEntSound (HWS_PURIFY1_FIRE, pos);
+		R_RocketTrail (d.origin, endPos, rt_purify);
+		HWCL_TEntSound (HWS_PURIFY1_FIRE, d.origin);
 		HWCL_TEntSound (HWS_PURIFY1_HIT, endPos);
 
 		HWCL_LitImpact (HWM_FCIRCLE, endPos);
@@ -1446,26 +1444,19 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
 	{
-		int yaw, pitch, length, wire_speed, health;
-
-		HWCL_ReadCoords (pos);
-		yaw = MSG_ReadByte ();
-		pitch = MSG_ReadByte ();
-		wire_speed = type == HWTE_LIGHTNINGBALL ? MSG_ReadShort () : 0;
-		length = MSG_ReadByte ();
-		health = type == HWTE_BLOODRAIN ? MSG_ReadByte () : 0;
+		hwcl_directional_t d = HWCL_ReadDirectionalEffect (type, HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort);
 		if (msg_badread)
 			return;
 
 		if (type == HWTE_BLOODRAIN)
 		{
-		hwcl_rain_t rain = HWCL_RainFlight (yaw, pitch, length, health, HWCL_TEntDirection, AngleVectors);
-		for (i = 0; i < rain.count; i++)
+			hwcl_rain_t rain = HWCL_RainFlight (d.yaw, d.pitch, d.length, d.health, HWCL_TEntDirection, AngleVectors);
+			for (i = 0; i < rain.count; i++)
 			{
 				ex = HWCL_NewExplosion (HWM_SUCWP1P);
 				if (!ex)
 					break;
-				HWCL_InitRainDrop (ex, pos, &rain, cl.time, i);
+				HWCL_InitRainDrop (ex, d.origin, &rain, cl.time, i);
 				ex->trail = rt_blood;
 				ex->frameFunc = HWCL_UpdateShot;
 				HWCL_TEntMuzzle (type, ex);
@@ -1473,8 +1464,8 @@ static void HWCL_TEntEffect (int type)
 			return;
 		}
 		if (type == HWTE_LIGHTNINGBALL)
-			HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, NULL);
-		hwcl_shot_plan_t shot = HWCL_Flight (type, yaw, pitch, length, wire_speed, HWCL_TEntDirection);
+			HWCL_ProjectileLight (CL_AllocDlight (0), d.origin, cl.time, NULL);
+		hwcl_shot_plan_t shot = HWCL_Flight (type, d.yaw, d.pitch, d.length, d.speed, HWCL_TEntDirection);
 		if (shot.models[1] >= 0)
 		{
 			const int ice = type == HWTE_ICESHOT;
@@ -1482,7 +1473,7 @@ static void HWCL_TEntEffect (int type)
 
 			for (int layer = 0; layer < 2; ++layer)
 			{
-				ex = HWCL_NewFlyer (shot.models[layer], pos, &shot.flight);
+				ex = HWCL_NewFlyer (shot.models[layer], d.origin, &shot.flight);
 				if (!ex)
 				{
 					/* Only the axe tail can fly without its core. */
@@ -1501,7 +1492,7 @@ static void HWCL_TEntEffect (int type)
 			return;
 		}
 
-		ex = HWCL_NewFlyer (shot.models[0], pos, &shot.flight);
+		ex = HWCL_NewFlyer (shot.models[0], d.origin, &shot.flight);
 		if (!ex)
 			return;
 		ex->trail = HWCL_InitShot (ex, type, cl.time, &ex->data);
