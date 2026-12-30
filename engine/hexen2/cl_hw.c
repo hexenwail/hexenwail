@@ -166,7 +166,7 @@ static double hwcl_teleport_until;
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
 static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
 static int hwcl_model_count;
-static qboolean hwcl_packed_models_dirty;
+static int hwcl_packed_models_dirty;
 static int hwcl_sound_count;
 static int hwcl_playernum;
 /* svc_set/clear_view_flags is local presentation state, not part of the
@@ -525,26 +525,16 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 
 #include "cl_hw_tent.inc"
 
-_Static_assert(MAX_MODELS == 2048 && MAX_QPATH == 64, "HWCL_IndexPackedModels table layout");
-extern void HWCL_IndexPackedModels (const char names[][MAX_QPATH], int count, int slots[4]);
+_Static_assert(MAX_MODELS == 2048 && MAX_QPATH == 64, "HWCL_ResolvePackedModels table layout");
+extern void HWCL_ResolvePackedModels (const char names[][MAX_QPATH], int count,
+		qmodel_t *const *precache, int *dirty, int slots[4], qmodel_t **ravens, qmodel_t **missiles);
 
 static void HWCL_PackedModels (qmodel_t **ravens, qmodel_t **missiles)
 {
 	static int slots[4];
-	int i;
 
-	/* A list can arrive in chunks. Cache indices, never model pointers:
-	 * downloads can populate the precache after the list arrives. */
-	if (hwcl_packed_models_dirty)
-	{
-		HWCL_IndexPackedModels (hwcl_model_names, hwcl_model_count, slots);
-		hwcl_packed_models_dirty = false;
-	}
-	for (i = 0; i < 2; i++)
-	{
-		ravens[i] = slots[i] ? cl.model_precache[slots[i]] : NULL;
-		missiles[i] = slots[i + 2] ? cl.model_precache[slots[i + 2]] : NULL;
-	}
+	HWCL_ResolvePackedModels (hwcl_model_names, hwcl_model_count, cl.model_precache,
+			&hwcl_packed_models_dirty, slots, ravens, missiles);
 }
 
 /* cl_muzzle_hw (#574): each server message's pooled flyers go to

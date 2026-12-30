@@ -1560,7 +1560,7 @@ static struct { int demoseeking, demoplayback; } cls;
 static struct {
 	double time, mtime[2];
 	qmodel_t *worldmodel;
-	qmodel_t *model_precache[5];
+	qmodel_t *model_precache[2048];
 	int viewentity, maxclients, intermission, num_entities;
 	struct { float health; } v;
 	entity_t viewent;
@@ -1618,8 +1618,7 @@ static const char hwcl_model_names[2048][MAX_QPATH] = {
 	"", "models/ball.mdl", "models/newmmis.mdl", "models/ravproj.mdl", "models/vindsht1.mdl"
 };
 static int hwcl_model_count = 5;
-static qboolean hwcl_packed_models_dirty = true;
-extern void HWCL_IndexPackedModels (const char names[][MAX_QPATH], int count, int slots[4]);
+static int hwcl_packed_models_dirty = true;
 static int particles;
 static vec3_t particle_at;
 static void R_RunParticleEffect4 (vec3_t org, float radius, int color, int effect, int count)
@@ -3000,6 +2999,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
         if fn == "MZ_Judge_Shot":
             body = body.replace("MZ_Judge_Shot (", "MZ_Judge_Shot_Real (", 1)
         out += body + "\n"
+    out += re.search(r"^extern void HWCL_ResolvePackedModels \([^;]+;\n", hw, re.M).group(0)
     for fn in ("HWCL_PackedModels", "HWCL_PackedMuzzle", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity"):
         out += function_body(hw, fn) + "\n"
     return out

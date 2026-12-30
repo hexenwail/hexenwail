@@ -7,8 +7,7 @@ pub(crate) const CAPACITY: usize = 32;
 
 // MAX_MODELS x MAX_QPATH. Slot zero is reserved; duplicate paths use
 // the first precache entry even if its model has not loaded yet.
-#[export_name = "HWCL_IndexPackedModels"]
-extern "C" fn index_models(names: &[[u8; 64]; 2048], count: i32, slots: &mut [i32; 4]) {
+fn index_models(names: &[[u8; 64]; 2048], count: i32, slots: &mut [i32; 4]) {
     const PATHS: [&[u8]; 4] = [
         b"models/ravproj.mdl", b"models/vindsht1.mdl",
         b"models/ball.mdl", b"models/newmmis.mdl",
@@ -22,6 +21,25 @@ extern "C" fn index_models(names: &[[u8; 64]; 2048], count: i32, slots: &mut [i3
             }
         }
     }
+}
+
+// A chunk changes indices; a download can change pointers without a new chunk.
+#[export_name = "HWCL_ResolvePackedModels"]
+extern "C" fn resolve_models(
+    names: &[[u8; 64]; 2048], count: i32, precache: &[Model; 2048],
+    dirty: &mut i32, slots: &mut [i32; 4],
+    ravens: &mut core::mem::MaybeUninit<[Model; 2]>,
+    missiles: &mut core::mem::MaybeUninit<[Model; 2]>,
+) {
+    if *dirty != 0 {
+        index_models(names, count, slots);
+        *dirty = 0;
+    }
+    let model = |index: i32| {
+        if index == 0 { core::ptr::null_mut() } else { precache[index as usize] }
+    };
+    ravens.write([model(slots[0]), model(slots[1])]);
+    missiles.write([model(slots[2]), model(slots[3])]);
 }
 
 #[repr(C)]

@@ -2091,26 +2091,30 @@ static void precache_lists (void)
 static void packed_models (void)
 {
 	qmodel_t *ravens[2], *missiles[2];
-	qmodel_t *saved = cl.model_precache[2];
+	qmodel_t *saved[7];
+	static qmodel_t loaded[7];
 	int count = hwcl_model_count;
 	static const char names[][MAX_QPATH] = {
 		"models/ball.mdl", "models/ball.mdl.bak", "MODELS/Ball.MDL",
 		"models/ball.mdl", "models/ravproj.mdl", "models/vindsht1.mdl", "models/newmmis.mdl"
 	};
 	static char previous[sizeof(names)];
-	int slots[4];
 
 	memcpy (previous, hwcl_model_names, sizeof(names));
 	memcpy (hwcl_model_names, names, sizeof(names));
-	HWCL_IndexPackedModels (hwcl_model_names, 2, slots);
-	assert (!slots[0] && !slots[1] && !slots[2] && !slots[3]);
-	HWCL_IndexPackedModels (hwcl_model_names, 7, slots);
-	assert (slots[0] == 4 && slots[1] == 5 && slots[2] == 2 && slots[3] == 6);
+	memcpy (saved, cl.model_precache, sizeof(saved));
+	for (int i = 0; i < 7; i++)
+		cl.model_precache[i] = &loaded[i];
+	hwcl_model_count = 2;
+	hwcl_packed_models_dirty = true;
+	HWCL_PackedModels (ravens, missiles);
+	assert (!ravens[0] && !ravens[1] && !missiles[0] && !missiles[1]);
 	hwcl_model_count = 7;
 	hwcl_packed_models_dirty = true;
 	cl.model_precache[2] = NULL;
 	HWCL_PackedModels (ravens, missiles);
-	assert (!missiles[0]);
+	assert (!hwcl_packed_models_dirty && !missiles[0] && missiles[1] == &loaded[6]);
+	assert (ravens[0] == &loaded[4] && ravens[1] == &loaded[5]);
 	cl.model_precache[2] = &model;
 	HWCL_PackedModels (ravens, missiles);
 	assert (missiles[0] == &model);
@@ -2119,7 +2123,7 @@ static void packed_models (void)
 	HWCL_PackedModels (ravens, missiles);
 	assert (!ravens[0] && !ravens[1] && !missiles[0] && !missiles[1]);
 	memcpy (hwcl_model_names, previous, sizeof(names));
-	cl.model_precache[2] = saved;
+	memcpy (cl.model_precache, saved, sizeof(saved));
 	hwcl_model_count = count;
 	hwcl_packed_models_dirty = true;
 }
