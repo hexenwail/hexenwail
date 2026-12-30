@@ -745,8 +745,7 @@ static int HWCL_EmitRavenSmoke (int red, const vec3_t pos, const vec3_t velocity
 	ex->endTime = end;
 	return 1;
 }
-extern int HWCL_EmitPurifyRing (double dt, int roll);
-extern int HWCL_EmitAcidPuff (double now, double dt);
+extern int HWCL_EmitTrailSprite (int trail, double now, double dt, int (*draw)(void));
 enum { HWPUFF_EMIT = 1, HWPUFF_STOP = 2 };
 extern int HWCL_TeleportPuff (double now, double dt, double end);
 
@@ -770,33 +769,23 @@ static void HWCL_LitImpact (int model, const vec3_t pos)
 	HWCL_PurifySprite (ex, cl.time, ex->model->numframes);
 }
 
-_Static_assert (HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
+_Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
 		(DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER) == 128, "cl_tent.rs trail sprites");
 extern void HWCL_InitTrailSprite (hwcl_explosion_t *sprite, double now, int ring);
 
-static void HWCL_TrailSprite (hwcl_explosion_t *shot, int model)
+static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 {
-	hwcl_explosion_t *sprite = HWCL_NewExplosion (model);
+	R_RocketTrail (shot->oldorg, shot->origin, shot->trail);
+	if (!HWCL_EmitTrailSprite (shot->trail, cl.time, host_frametime, rand))
+		return;
+	int ring = shot->trail == rt_purify;
+	hwcl_explosion_t *sprite = HWCL_NewExplosion (ring ? HWM_RING : HWM_MUZZLE1);
 	if (!sprite)
 		return;
 	/* Allocate first: a full pool may have just cleared the shot itself. */
 	VectorCopy (shot->origin, sprite->origin);
 	VectorCopy (shot->angles, sprite->angles);
-	HWCL_InitTrailSprite (sprite, cl.time, model == HWM_RING);
-}
-
-static void HWCL_UpdatePurify2 (hwcl_explosion_t *ex)
-{
-	R_RocketTrail (ex->oldorg, ex->origin, rt_purify);
-	if (HWCL_EmitPurifyRing (host_frametime, rand() % 100))
-		HWCL_TrailSprite (ex, HWM_RING);
-}
-
-static void HWCL_UpdateAcidBlob (hwcl_explosion_t *ex)
-{
-	R_RocketTrail (ex->oldorg, ex->origin, rt_acidball);
-	if (HWCL_EmitAcidPuff (cl.time, host_frametime))
-		HWCL_TrailSprite (ex, HWM_MUZZLE1);
+	HWCL_InitTrailSprite (sprite, cl.time, ring);
 }
 
 extern float HWCL_InitEmitter (hwcl_explosion_t *ex, const vec3_t pos, double now,
@@ -1540,12 +1529,10 @@ static void HWCL_TEntEffect (int type)
 		if (!ex)
 			return;
 		ex->trail = HWCL_InitShot (ex, type, cl.time, &ex->data);
-		if (ex->trail)
+		if (type == HWTE_PURIFY2_MISSILE || type == HWTE_ACID_BLOB_FLY)
+			ex->frameFunc = HWCL_UpdateSpriteShot;
+		else if (ex->trail)
 			ex->frameFunc = HWCL_UpdateShot;
-		else if (type == HWTE_PURIFY2_MISSILE)
-			ex->frameFunc = HWCL_UpdatePurify2;
-		else if (type == HWTE_ACID_BLOB_FLY)
-			ex->frameFunc = HWCL_UpdateAcidBlob;
 		HWCL_TEntMuzzle (type, ex);
 		return;
 	}
