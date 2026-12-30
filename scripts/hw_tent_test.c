@@ -3534,6 +3534,24 @@ static void test_effects (void)
 	expect (stream_calls == 0 && hwcl_tent_allocs == allocs,
 			"no_world_variable_types: no stream or explosion without a world", -1);
 
+	for (int bytes = 0; bytes <= 2; ++bytes)
+	{
+		reset_world ();
+		entities_present = false;
+		stream_calls = 0;
+		host_frametime = .125;
+		float clock = hwcl_ice_sound_time;
+		srand (314);
+		int next = rand ();
+		srand (314);
+		begin (HWTE_ICESTORM);
+		if (bytes == 2) put_short (5);
+		else put_bytes (bytes, 5);
+		expect (HWCL_ParseTempEntity () && msg_badread == (bytes < 2) &&
+				hwcl_ice_sound_time == clock && !impact.calls[0] && !stream_calls && rand () == next,
+				"short or unresolved storm leaves cadence and offsets untouched", bytes);
+	}
+
 	for (int sound = 0; sound <= 1; ++sound)
 	{
 		reset_world ();

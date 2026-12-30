@@ -371,7 +371,7 @@ static void HWCL_TEntMuzzle (int type, hwcl_explosion_t *ex)
 
 /* FindState, range-checked.  Entity 0 is the world, which is never in a
  * packet, so the original never found it either. */
-static qboolean HWCL_TEntEntityOrigin (int ent, vec3_t origin)
+static int HWCL_TEntEntityOrigin (int ent, vec3_t origin)
 {
 	if (ent < 1 || ent >= HWCL_MAX_ENTITIES)
 		return false;
@@ -415,7 +415,8 @@ static qboolean HWCL_TEntStream (int profile, int ent, int tag,
 }
 
 _Static_assert (HWBEAM_STORM == 4, "cl_tent.rs storm profile");
-extern int HWCL_TryStorm (int ent, vec3_t origin, float *clock, double dt,
+extern int HWCL_TryReadStorm (int (*read_short)(void), int (*lookup)(int, vec3_t),
+		float *clock, double dt,
 		int (*sound)(vec3_t), int (*draw)(void), int (*resolve)(int, qmodel_t **),
 		int (*submit)(hwcl_beam_t *, int, int, const vec3_t, const vec3_t, const vec3_t));
 
@@ -1269,10 +1270,8 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_ICESTORM:
-		ent = MSG_ReadShort ();
-		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
-			return;
-		Host_Propagate (HWCL_TryStorm (ent, org, &hwcl_ice_sound_time, host_frametime,
+		Host_Propagate (HWCL_TryReadStorm (MSG_ReadShort, HWCL_TEntEntityOrigin,
+				&hwcl_ice_sound_time, host_frametime,
 				HWCL_StormSound, rand, HWCL_TryEffectModel, HWCL_SubmitBeam));
 		return;
 
