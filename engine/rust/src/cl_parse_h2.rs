@@ -567,8 +567,7 @@ static mut player_models: [Model; 5] = [ptr::null_mut(); 5];
 // An explicit precache index wins even if that model failed to load.
 // Only players with absent or out-of-range indices use the class model.
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_RenderModel"]
-unsafe extern "C" fn render_model(index: i32, player: Option<&Presentation>) -> Model {
+unsafe fn render_model(index: i32, player: Option<&Presentation>) -> Model {
     if (1..MODELS).contains(&index) {
         return *F.models.add(index as usize);
     }
@@ -586,6 +585,8 @@ extern "C" {
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn Host_TryPacketDebug(text: *const c_char) -> i32;
+    #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
+    fn Host_TryRemoveEfrags(entity: *mut u8) -> i32;
     fn Host_TryAddEfrags(entity: *mut u8) -> i32;
     fn Host_TryPlaque(index: i32) -> i32;
     fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
@@ -2360,13 +2361,16 @@ unsafe extern "C" fn next_entity(
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
 #[export_name = "HWCL_TryProjectPacket"]
 unsafe extern "C" fn try_project_packet(
-    ent: *mut u8, model: Model, msgtime: f64, player: *mut Presentation, slot: i32,
-    packet: *const crate::cl_entities_hw::Entity, advance: i32, model_changed: i32,
-    reset_out: *mut i32,
+    ent: *mut u8, msgtime: f64, player: *mut Presentation, slot: i32,
+    packet: *const crate::cl_entities_hw::Entity, advance: i32, reset_out: *mut i32,
 ) -> i32 {
+    let model = render_model((*packet).model, player.as_ref());
+    let model_changed = field!(ent, model, Model) != model;
+    if model_changed { checked!(Host_TryRemoveEfrags(ent)); }
+
     let state = &*packet;
     let base = &mut field!(ent, baseline, Base);
-    let reset = base.flags & BE_ON == 0 || model_changed != 0;
+    let reset = base.flags & BE_ON == 0 || model_changed;
     base.flags = BE_ON;
     hw_baseline_fields(&mut base.values, state);
     base.values.effects = state.effects as u8;
@@ -2388,12 +2392,15 @@ unsafe extern "C" fn try_project_packet(
         bind_palette(ent, colors, colors);
     } else {
         // Alias skin dimensions can change even with identical userinfo.
-        if model_changed != 0 { (*player).dirty = 1; }
+        if model_changed { (*player).dirty = 1; }
         if let Some(score) = score_slot(slot) {
             checked!(publish_palette(ent, player, score, slot));
         }
     }
     apply_packet_fields(ent, &*packet);
+    if model_changed && !model.is_null() && !(*F.world).is_null() {
+        return Host_TryAddEfrags(ent);
+    }
     0
 }
 

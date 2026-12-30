@@ -63,6 +63,13 @@ void R_AddEfrags (entity_t *ent)
 	linked = ent;
 }
 
+int Host_TryRemoveEfrags (entity_t *ent)
+{
+	if (linked == ent)
+		linked = NULL;
+	return 0;
+}
+
 void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
 	print_mask = con_ormask;
@@ -1443,25 +1450,26 @@ static void hw_appearance (void)
 	/* A model can arrive after playerinfo but before userinfo. Defer the
 	 * palette copy until then and don't repeat it for an unchanged slot. */
 	entity_t early = {0};
-	hwcl_entity_state_t packet = {0};
+	hwcl_entity_state_t packet = {.modelindex = 301};
+	qmodel_t *saved = cl.model_precache[301];
+	qmodel_t replacement = {0};
+	cl.model_precache[301] = NULL;
 	qboolean reset;
 	colors[sizeof(colors) - 1] = 73;
-	assert (HWCL_TryProjectPacket (&early, NULL, 1, &hwcl_player_presentation[1], 1,
-			&packet, true, false, &reset) == 0);
+	assert (HWCL_TryProjectPacket (&early, 1, &hwcl_player_presentation[1], 1, &packet, true, &reset) == 0);
 	assert (scores[1].playerclass == 1 && hwcl_player_presentation[1].translation_dirty);
 	assert (early.sourcecolormap == scores[1].translations && early.colormap == early.sourcecolormap);
 	assert (early.colormap[sizeof(colors) - 1] == 0);
-	assert (HWCL_TryProjectPacket (&early, &model, 2, &hwcl_player_presentation[1], 1,
-			&packet, true, true, &reset) == 0);
+	cl.model_precache[301] = &model;
+	assert (HWCL_TryProjectPacket (&early, 2, &hwcl_player_presentation[1], 1, &packet, true, &reset) == 0);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	colors[sizeof(colors) - 1] = 0;
-	assert (HWCL_TryProjectPacket (&early, &model, 3, &hwcl_player_presentation[1], 1,
-			&packet, true, false, &reset) == 0);
+	assert (HWCL_TryProjectPacket (&early, 3, &hwcl_player_presentation[1], 1, &packet, true, &reset) == 0);
 	assert (early.colormap[sizeof(colors) - 1] == 73);
 	cl.scores = NULL;
 	packet.skinnum = 4;
-	assert (HWCL_TryProjectPacket (&early, &model, 4, &hwcl_player_presentation[1], 1,
-			&packet, true, true, &reset) == 0);
+	cl.model_precache[301] = &replacement;
+	assert (HWCL_TryProjectPacket (&early, 4, &hwcl_player_presentation[1], 1, &packet, true, &reset) == 0);
 	assert (early.skinnum == 4);
 	assert (hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	cl.scores = scores;
@@ -1470,20 +1478,21 @@ static void hw_appearance (void)
 	hwcl_player_presentation[1].topcolor = 12;
 	cancel_print = 1;
 	packet.skinnum = 9;
-	assert (HWCL_TryProjectPacket (&early, &model, 5, &hwcl_player_presentation[1], 1,
-			&packet, true, false, &reset) == 3);
+	assert (HWCL_TryProjectPacket (&early, 5, &hwcl_player_presentation[1], 1, &packet, true, &reset) == 3);
 	assert (!reset && early.msgtime == 5 && early.skinnum == 4);
 	cancel_print = 0;
 	assert (hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	hwcl_player_presentation[1].topcolor = 0;
-	assert (HWCL_TryProjectPacket (&early, &model, 6, &hwcl_player_presentation[1], 1,
-			&packet, true, false, &reset) == 0);
+	assert (HWCL_TryProjectPacket (&early, 6, &hwcl_player_presentation[1], 1, &packet, true, &reset) == 0);
 	assert (early.skinnum == 9);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 0);
 	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
 	entity_t local = {0};
-	assert (HWCL_TryProjectPacket (&local, NULL, 7, &hwcl_player_presentation[2], 2,
-			&packet, true, false, &reset) == 0);
+	cl.model_precache[301] = NULL;
+	assert (HWCL_TryProjectPacket (&local, 7, &hwcl_player_presentation[2], 2, &packet, true, &reset) == 0);
+	assert (linked == &early && early.model == &replacement);
+	linked = NULL;
+	cl.model_precache[301] = saved;
 	assert (scores[2].playerclass == 4 && hwcl_player_presentation[2].translation_dirty);
 
 	appearance ("paladin.pcx", 0, -1, 11);
@@ -1699,7 +1708,9 @@ static void packet_baseline (void)
 	};
 	vec3_t *origins = ent.msg_origins, *angles = ent.msg_angles;
 	qboolean reset;
-	assert (!HWCL_TryProjectPacket (&ent, NULL, 12.5, NULL, 39, &state, false, false, &reset));
+	qmodel_t *saved = cl.model_precache[513];
+	cl.model_precache[513] = NULL;
+	assert (!HWCL_TryProjectPacket (&ent, 12.5, NULL, 39, &state, false, &reset));
 	assert (reset);
 	assert (ent.frame == 258 && ent.forcelink && ent.msgtime == 12.5);
 	assert (origins[0][0] == 91 && origins[1][0] == 91 && angles[0][1] == 5 && angles[1][1] == 5);
@@ -1715,20 +1726,21 @@ static void packet_baseline (void)
 	assert (state.frame == 258 && state.effects == 0x10b && state.drawflags == 0x142);
 
 	ent.model = &model;
+	cl.model_precache[513] = &model;
 	model.numframes = 0;
-	assert (!HWCL_TryProjectPacket (&ent, &model, 12.5, NULL, 39, &state, false, false, &reset));
+	assert (!HWCL_TryProjectPacket (&ent, 12.5, NULL, 39, &state, false, &reset));
 	assert (!reset);
 	assert (ent.frame == 258);
 	state.origin[0] = 100;
 	state.angles[1] = 15;
 	model.numframes = 259;
-	assert (!HWCL_TryProjectPacket (&ent, &model, 12.75, NULL, 39, &state, true, false, &reset));
+	assert (!HWCL_TryProjectPacket (&ent, 12.75, NULL, 39, &state, true, &reset));
 	assert (!reset);
 	assert (ent.frame == 258 && ent.forcelink && ent.msgtime == 12.75);
 	assert (origins[0][0] == 100 && origins[1][0] == 91 && angles[0][1] == 15 && angles[1][1] == 5);
 	ent.forcelink = false;
 	model.numframes = 258;
-	assert (!HWCL_TryProjectPacket (&ent, &model, 12.75, NULL, 39, &state, false, false, &reset));
+	assert (!HWCL_TryProjectPacket (&ent, 12.75, NULL, 39, &state, false, &reset));
 	assert (!reset);
 	assert (!ent.forcelink && ent.frame == 0 && ent.baseline.frame == 2 && state.frame == 258);
 	assert (origins[1][0] == 91 && angles[1][1] == 5);
@@ -1739,13 +1751,17 @@ static void packet_baseline (void)
 	state.skinnum = 15;
 	ent.model = NULL;
 	model.numframes = 4;
-	assert (!HWCL_TryProjectPacket (&ent, &model, 13, &hwcl_player_presentation[0], 0,
-			&state, false, true, &reset));
+	assert (!HWCL_TryProjectPacket (&ent, 13, &hwcl_player_presentation[0], 0, &state, false, &reset));
 	assert (reset);
 	assert (ent.skinnum == 15 && ent.colormap == translated && ent.sourcecolormap == translated);
 	assert (ent.frame == 0 && ent.baseline.frame == 255);
 	assert (ent.model == &model && ent.forcelink && ent.msgtime == 13);
 	assert (origins[0][0] == -60 && origins[1][0] == -60 && angles[0][1] == 90 && angles[1][1] == 90);
+	assert (linked == &ent);
+	cl.model_precache[513] = NULL;
+	assert (!HWCL_TryProjectPacket (&ent, 14, NULL, 39, &state, true, &reset));
+	assert (reset && !linked && !ent.model);
+	cl.model_precache[513] = saved;
 }
 
 static void render_model_selection (void)
@@ -1758,17 +1774,41 @@ static void render_model_selection (void)
 	player_models[0] = &model;
 	player_models[MAX_PLAYER_CLASS - 1] = &fallback;
 	cl.model_precache[MAX_MODELS - 1] = &model;
-	assert (HWCL_RenderModel (MAX_MODELS - 1, &player) == &model);
-	assert (HWCL_RenderModel (MAX_MODELS - 1, NULL) == &model);
+	entity_t ent = {0};
+	hwcl_entity_state_t state = {.modelindex = MAX_MODELS - 1};
+	qboolean reset;
+	assert (!HWCL_TryProjectPacket (&ent, 1, &player, 0, &state, true, &reset));
+	assert (ent.model == &model && linked == &ent && reset);
+	assert (!HWCL_TryProjectPacket (&ent, 2, NULL, 39, &state, true, &reset));
+	assert (!reset && ent.model == &model && linked == &ent);
 	cl.model_precache[MAX_MODELS - 1] = NULL;
-	assert (!HWCL_RenderModel (MAX_MODELS - 1, &player));
-	assert (!HWCL_RenderModel (0, NULL) && !HWCL_RenderModel (MAX_MODELS, NULL));
-	assert (HWCL_RenderModel (0, &player) == &fallback);
-	assert (HWCL_RenderModel (MAX_MODELS, &player) == &fallback);
+	assert (!HWCL_TryProjectPacket (&ent, 3, &player, 0, &state, true, &reset));
+	assert (!ent.model && !linked && reset);
+	state.modelindex = 0;
+	assert (!HWCL_TryProjectPacket (&ent, 4, NULL, 39, &state, true, &reset));
+	assert (!ent.model);
+	state.modelindex = MAX_MODELS;
+	assert (!HWCL_TryProjectPacket (&ent, 5, NULL, 39, &state, true, &reset));
+	assert (!ent.model);
+	qmodel_t *world = cl.worldmodel;
+	cl.worldmodel = NULL;
+	assert (!HWCL_TryProjectPacket (&ent, 6, &player, 0, &state, true, &reset));
+	assert (ent.model == &fallback && !linked);
+	state.modelindex = 0;
+	assert (!HWCL_TryProjectPacket (&ent, 7, &player, 0, &state, true, &reset));
+	assert (!reset && ent.model == &fallback);
+	cl.worldmodel = world;
 	player.playerclass = MAX_PLAYER_CLASS + 1;
-	assert (HWCL_RenderModel (-1, &player) == &model);
+	state.modelindex = -1;
+	state.skinnum = 7;
+	cancel_link = 1;
+	assert (HWCL_TryProjectPacket (&ent, 8, &player, 0, &state, true, &reset) == 3);
+	cancel_link = 0;
+	assert (reset && !linked && ent.model == &model && ent.skinnum == 7);
 	player.playerclass = 0;
-	assert (HWCL_RenderModel (0, &player) == &model);
+	state.modelindex = 0;
+	assert (!HWCL_TryProjectPacket (&ent, 9, &player, 0, &state, true, &reset));
+	assert (!reset && ent.model == &model && !linked);
 
 	cl.model_precache[MAX_MODELS - 1] = cached;
 	player_models[0] = first;

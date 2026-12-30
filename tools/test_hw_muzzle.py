@@ -1713,7 +1713,8 @@ extern void CL_Muzzle_ResetClocks (void);
 static qboolean HWCL_Active (void) { return true; }
 static mzslide_t *MZ_Parent (int num) { (void) num; return NULL; }
 static void R_RemoveEfrags (entity_t *ent) { ent->efrag = NULL; }
-static void R_AddEfrags (entity_t *ent) { (void) ent; }
+int Host_TryRemoveEfrags (entity_t *ent) { R_RemoveEfrags (ent); return 0; }
+int Host_TryAddEfrags (entity_t *ent) { ent->efrag = ent; return 0; }
 typedef struct { char skin[64]; int playerclass, topcolor, bottomcolor, translation_dirty; } hwcl_player_presentation_t;
 static hwcl_player_presentation_t hwcl_player_presentation[32];
 static void Host_Propagate (int status) { if (status) abort(); }
@@ -1726,7 +1727,7 @@ int q_snprintf (char *out, size_t size, const char *fmt, ...)
 {
 	(void) out; (void) size; (void) fmt; abort();
 }
-static qmodel_t *ent_models[16];
+static qmodel_t *ent_models[2048];
 """
 ENT_STUBS_2 = r"""
 #include <stddef.h>
@@ -1741,6 +1742,7 @@ typedef struct client_frames2_s client_frames2_t;
 static scoreboard_t *scores;
 const parse_fields_t H2_ParseFields = {
 	.scores = &scores,
+	.models = ent_models, .world = &cl.worldmodel,
 	.stride = sizeof(entity_t),
 	.offsets = {
 		[0] = offsetof(entity_t, baseline), [1] = offsetof(entity_t, forcelink),
@@ -1758,14 +1760,9 @@ const parse_fields_t H2_ParseFields = {
 const cl_parse_renderer_t H2_ParseRenderer = {
 	.colors = &vid.colormap, .numframes = offsetof(qmodel_t, numframes)
 };
-extern int HWCL_TryProjectPacket (entity_t *ent, qmodel_t *model, double msgtime,
+extern int HWCL_TryProjectPacket (entity_t *ent, double msgtime,
 		hwcl_player_presentation_t *player, int slot, const hwcl_entity_state_t *state,
-		qboolean advance, qboolean model_changed, qboolean *reset);
-static qmodel_t *HWCL_RenderModel (int index, const void *player)
-{
-	(void) player;
-	return index > 0 && index < 16 ? ent_models[index] : NULL;
-}
+		qboolean advance, qboolean *reset);
 """
 
 RUNTIME_MAIN = r"""

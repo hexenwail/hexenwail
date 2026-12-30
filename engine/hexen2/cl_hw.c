@@ -132,7 +132,6 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern qmodel_t *HWCL_RenderModel (int index, const hwcl_player_presentation_t *player);
 extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
 		int fallback);
 extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
@@ -614,28 +613,19 @@ static int HWCL_UpdateIdentity (int command)
 #include "cl_hw_effects.inc"
 
 
-extern int HWCL_TryProjectPacket (entity_t *ent, qmodel_t *model, double msgtime,
+extern int HWCL_TryProjectPacket (entity_t *ent, double msgtime,
 		hwcl_player_presentation_t *player, int slot, const hwcl_entity_state_t *state,
-		qboolean advance, qboolean model_changed, qboolean *reset);
+		qboolean advance, qboolean *reset);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		qboolean player, qboolean new_update)
 {
 	entity_t *ent = &cl_entities[entitynum];
 	hwcl_player_presentation_t *presentation = player ? &hwcl_player_presentation[entitynum - 1] : NULL;
-	qmodel_t *model;
-	qboolean model_changed;
 	qboolean reset;
 
-	model = HWCL_RenderModel (state->modelindex, presentation);
-	model_changed = ent->model != model;
-	if (model_changed && ent->efrag)
-		R_RemoveEfrags (ent);
-	Host_Propagate (HWCL_TryProjectPacket (ent, model, cl.mtime[0], presentation,
-			entitynum - 1, state, new_update, model_changed, &reset));
-
-	if (model_changed && model && cl.worldmodel)
-		R_AddEfrags (ent);
+	Host_Propagate (HWCL_TryProjectPacket (ent, cl.mtime[0], presentation,
+			entitynum - 1, state, new_update, &reset));
 	/* cl_muzzle_hw (#574): a slot first seen, or reused for another model,
 	 * holds a new entity, maybe our own shot.  Nothing with the cvar 0. */
 	if (reset && !player)
