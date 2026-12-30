@@ -271,7 +271,7 @@ extern "C" fn try_read_shot<'a>(
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     alloc: extern "C" fn(*mut u8) -> *mut u8,
     update: ExplosionUpdate, update_sprite: ExplosionUpdate,
     emit: extern "C" fn(*mut u8, i32, &ExplosionMotion, i32, f32, Option<ExplosionUpdate>),
@@ -282,28 +282,26 @@ extern "C" fn try_read_shot<'a>(
         crate::cl_entities::projectile_light(alloc_light(0), &packet.origin, now, None);
     }
     if kind == 69 {
-        let mut model = core::ptr::null_mut();
-        let status = resolve(74, &mut model); // HWM_SUCWP1P
-        if status != 0 || model.is_null() { return status; }
-        let flight = launch(packet.yaw, packet.pitch, 800, packet.length as f64 * 0.3 / 240.0, direction);
-        let mut drop = flight.motion(packet.origin, now);
-        drop.scale = packet.health;
-        drop.effect_flags = 2; // HWEX_COLLIDE
-        let rain = |motion: &ExplosionMotion| emit(alloc(model), kind, motion, 2, 0.0, Some(update)); // rt_blood
-        rain(&drop);
-        if packet.health > 90 {
-            // Spread uses a true turn, not the model's 6.28.
-            let spread = |byte| ((flight_radians(byte) * 360.0) as f64 / core::f64::consts::TAU) as f32;
-            let mut angles = [spread(packet.pitch), spread(packet.yaw), 0.0];
-            let mut right = [0.0; 3];
-            basis(&mut angles, &mut [0.0; 3], &mut right, &mut [0.0; 3]);
-            drop.scale -= 90;
-            for offset in [7.0, -7.0] {
-                drop.origin = core::array::from_fn(|i| packet.origin[i] + offset * right[i]);
-                rain(&drop);
+        return with_model(74, resolve, |model| { // HWM_SUCWP1P
+            let flight = launch(packet.yaw, packet.pitch, 800, packet.length as f64 * 0.3 / 240.0, direction);
+            let mut drop = flight.motion(packet.origin, now);
+            drop.scale = packet.health;
+            drop.effect_flags = 2; // HWEX_COLLIDE
+            let rain = |motion: &ExplosionMotion| emit(alloc(model), kind, motion, 2, 0.0, Some(update)); // rt_blood
+            rain(&drop);
+            if packet.health > 90 {
+                // Spread uses a true turn, not the model's 6.28.
+                let spread = |byte| ((flight_radians(byte) * 360.0) as f64 / core::f64::consts::TAU) as f32;
+                let mut angles = [spread(packet.pitch), spread(packet.yaw), 0.0];
+                let mut right = [0.0; 3];
+                basis(&mut angles, &mut [0.0; 3], &mut right, &mut [0.0; 3]);
+                drop.scale -= 90;
+                for offset in [7.0, -7.0] {
+                    drop.origin = core::array::from_fn(|i| packet.origin[i] + offset * right[i]);
+                    rain(&drop);
+                }
             }
-        }
-        return 0;
+        });
     }
     // Only lightning carries a signed speed. Zero is a stationary bolt,
     // not a request for the default speed.
@@ -1204,7 +1202,7 @@ const SMOKE_RING: i32 = 7;
 extern "C" fn try_trail_sprite(
     shot: *mut u8, trail: i32, now: f64, dt: f64,
     start: *mut Vec3, end: *mut Vec3, draw_trail: RocketTrail, draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
     draw_trail(start, end, trail);
@@ -1217,34 +1215,31 @@ extern "C" fn try_trail_sprite(
         puff_tick(now, dt, 2)
     };
     if !spawn { return 0; }
-    let mut model = core::ptr::null_mut();
-    let status = resolve(if ring { 78 } else { 83 }, &mut model);
-    if status != 0 || model.is_null() { return status; }
-
-    // Keep the parent opaque: the pool may recycle it before applying the pose.
-    let mut sprite = ExplosionMotion {
-        start: now,
-        end: now + if ring { 1.2 } else { 0.4 },
-        flags: 128, // DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER
-        ..Default::default()
-    };
-    if ring {
-        sprite.scale = 150;
-        sprite.effect_flags = 4; // HWEX_STILL_FRAME
-        sprite.animation = SMOKE_RING;
-        sprite.velocity[2] = 15.0;
-    }
-    let slot = alloc(shot, model, Some(&mut sprite.origin), Some(&mut sprite.angles), None);
-    sprite.angles[2] += 90.0;
-    emit(slot, &sprite, None, 0.0);
-    0
+    with_model(if ring { 78 } else { 83 }, resolve, |model| {
+        // Keep the parent opaque: the pool may recycle it before applying the pose.
+        let mut sprite = ExplosionMotion {
+            start: now,
+            end: now + if ring { 1.2 } else { 0.4 },
+            flags: 128, // DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER
+            ..Default::default()
+        };
+        if ring {
+            sprite.scale = 150;
+            sprite.effect_flags = 4; // HWEX_STILL_FRAME
+            sprite.animation = SMOKE_RING;
+            sprite.velocity[2] = 15.0;
+        }
+        let slot = alloc(shot, model, Some(&mut sprite.origin), Some(&mut sprite.angles), None);
+        sprite.angles[2] += 90.0;
+        emit(slot, &sprite, None, 0.0);
+    })
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryMeteorWave"]
 extern "C" fn try_meteor_wave(
     emitter: *mut u8, now: f64, dt: f64, draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     update: ExplosionUpdate, alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
     let rate = if dt <= 0.05 { 16.0 } else { 8.0 };
@@ -1254,33 +1249,30 @@ extern "C" fn try_meteor_wave(
     let extra = || fraction > 0.0 && draw() % 100 <= (fraction * 100.0) as i32;
     // A fractional-only wave must win its roll before touching the cache.
     if whole <= 0 && !extra() { return 0; }
-    let mut model = core::ptr::null_mut();
-    let status = resolve(41, &mut model); // HWM_TEMPMETR
-    if status != 0 || model.is_null() { return status; }
-
-    // Finish all six launch draws before rolling for an extra meteor.
-    let mut meteor = ExplosionMotion {
-        start: now,
-        end: now + 2.0,
-        angular_velocity: [800.0; 3],
-        effect_flags: 1, // HWEX_ROTATE
-        ..Default::default()
-    };
-    let mut launch = || {
-        let x = (draw() % 160 - 80) as f32;
-        let y = (draw() % 160 - 80) as f32;
-        for axis in &mut meteor.velocity[..2] { *axis = (draw() % 180 - 90) as f32; }
-        meteor.velocity[2] = (-1600 - draw() % 200) as f32;
-        meteor.scale = 200 + draw() % 120;
-        let mut distance = 0.0;
-        let slot = alloc(emitter, model, Some(&mut meteor.origin), None, Some(&mut distance));
-        meteor.origin[0] += x;
-        meteor.origin[1] += y;
-        emit(slot, &meteor, Some(update), distance);
-    };
-    for _ in 0..whole { launch(); }
-    if whole <= 0 || extra() { launch(); }
-    0
+    with_model(41, resolve, |model| { // HWM_TEMPMETR
+        // Finish all six launch draws before rolling for an extra meteor.
+        let mut meteor = ExplosionMotion {
+            start: now,
+            end: now + 2.0,
+            angular_velocity: [800.0; 3],
+            effect_flags: 1, // HWEX_ROTATE
+            ..Default::default()
+        };
+        let mut launch = || {
+            let x = (draw() % 160 - 80) as f32;
+            let y = (draw() % 160 - 80) as f32;
+            for axis in &mut meteor.velocity[..2] { *axis = (draw() % 180 - 90) as f32; }
+            meteor.velocity[2] = (-1600 - draw() % 200) as f32;
+            meteor.scale = 200 + draw() % 120;
+            let mut distance = 0.0;
+            let slot = alloc(emitter, model, Some(&mut meteor.origin), None, Some(&mut distance));
+            meteor.origin[0] += x;
+            meteor.origin[1] += y;
+            emit(slot, &meteor, Some(update), distance);
+        };
+        for _ in 0..whole { launch(); }
+        if whole <= 0 || extra() { launch(); }
+    })
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1488,7 +1480,7 @@ extern "C" fn try_read_emitter(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     distance: extern "C" fn() -> i32, duration: extern "C" fn() -> f32,
     read_ok: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     meteor_update: ExplosionUpdate, teleport_update: ExplosionUpdate, spawn: SpawnMotion,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
@@ -1499,10 +1491,7 @@ extern "C" fn try_read_emitter(
     // sentinel. Only the protocol reader can distinguish a short packet.
     let parameter = if meteor { distance() as f32 } else { duration() };
     if read_ok() == 0 { return 0; }
-    let mut model = core::ptr::null_mut();
-    let status = resolve(if meteor { 65 } else { 63 }, &mut model);
-    if status != 0 { return status; }
-    if !model.is_null() {
+    let status = with_model(if meteor { 65 } else { 63 }, resolve, |model| {
         let mut emitter = ExplosionMotion { origin: pos, ..Default::default() };
         if meteor {
             // Each child inherits the full distance, not the emitter lifetime.
@@ -1513,8 +1502,8 @@ extern "C" fn try_read_emitter(
             lit_sprite(&mut emitter, now, parameter as f64, 0);
             spawn(model, &emitter, Some(teleport_update), 0.0);
         }
-    }
-    if !meteor { return 0; }
+    });
+    if status != 0 || !meteor { return status; }
     // A missing emitter still sounds; a cancelled load does not.
     sound(4, &mut pos) // HWS_EXPLODE
 }
@@ -1523,7 +1512,7 @@ extern "C" fn try_read_emitter(
 #[export_name = "HWCL_TryTeleportPuff"]
 extern "C" fn try_teleport_puff(
     parent: *mut u8, now: f64, dt: f64, end: f64,
-    stop: extern "C" fn(*mut u8), resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    stop: extern "C" fn(*mut u8), resolve: EffectModel,
     draw: extern "C" fn() -> i32, unit: f64, sincos: extern "C" fn(f32, &mut f32, &mut f32),
     update: ExplosionUpdate, alloc: AllocChild, emit: EmitChild,
     schedule: extern "C" fn(*mut u8, f64),
@@ -1533,16 +1522,14 @@ extern "C" fn try_teleport_puff(
     if end - now <= 1.2 { stop(parent); }
     let mut deadline = end;
     if puff_tick(now, dt, 3) {
-        let mut model = core::ptr::null_mut();
-        let status = resolve(64, &mut model);
-        if status != 0 { return status; }
-        if !model.is_null() {
+        let status = with_model(64, resolve, |model| {
             let mut puff = ExplosionMotion::default();
             let slot = alloc(parent, model, Some(&mut puff.origin), None, None);
             launch_puff(&mut puff, now, draw, unit, slot == parent, sincos);
             if slot == parent { deadline = puff.end; }
             emit(slot, &puff, Some(update), 0.0);
-        }
+        });
+        if status != 0 { return status; }
     }
     let next = now + 0.01;
     if deadline > next { schedule(parent, next); }
