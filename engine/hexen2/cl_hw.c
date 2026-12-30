@@ -16,10 +16,9 @@
 
 extern int HWCL_TryParticles (int service, const unsigned char map[HW_PARTICLE_TYPES]);
 extern int HWCL_TryStatic (void);
-extern void HWCL_ReadStat (int *stats, int compact);
+extern void HWCL_ReadHud (int service, int stats[MAX_CL_STATS]);
 extern void HWCL_ReadView (int service, int *viewentity, int *flags);
 extern int CL_ReadLightstyle (int hw);
-extern void HWCL_ReadScore (int service);
 extern qboolean HWCL_SkipPresentation (int service);
 extern int HWCL_TrySound (int service);
 extern int HWCL_TryDisplay (int service);
@@ -1094,7 +1093,9 @@ static void HWCL_ParseServerMessage (void)
 			return;
 		case HW_SVC_UPDATESTAT:
 		case HW_SVC_UPDATESTATLONG:
-			HWCL_ReadStat (hwcl_server_state.stats, command == HW_SVC_UPDATESTAT);
+		case HW_SVC_UPDATEFRAGS:
+		case HW_SVC_UPDATEENTERTIME:
+			HWCL_ReadHud (command, hwcl_server_state.stats);
 			break;
 		case HW_SVC_SETVIEW:
 		case HW_SVC_SETANGLE:
@@ -1123,10 +1124,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_SOUND_UPDATE_POS:
 		case HW_SVC_PLAYER_SOUND:
 			Host_Propagate (HWCL_TrySound (command));
-			break;
-		case HW_SVC_UPDATEFRAGS:
-		case HW_SVC_UPDATEENTERTIME:
-			HWCL_ReadScore (command);
 			break;
 		case HW_SVC_PARTICLE:
 		case HW_SVC_PARTICLE2:

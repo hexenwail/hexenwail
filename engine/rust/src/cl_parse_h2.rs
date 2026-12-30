@@ -1033,12 +1033,6 @@ unsafe fn read_stat(stats: &mut [i32; 32], index: i32, compact: bool) -> Option<
     stats.get_mut(index as usize).map(|slot| core::mem::replace(slot, value))
 }
 
-#[export_name = "HWCL_ReadStat"]
-unsafe extern "C" fn hw_stat(stats: *mut [i32; 32], compact: i32) {
-    let index = byte();
-    read_stat(&mut *stats, index, compact != 0);
-}
-
 // HW keeps the server camera and additive draw flags separate from the
 // rendered view. Both protocols write the live angles and weapon tint.
 unsafe fn read_view(cmd: i32, entity: *mut i32, flags: *mut i32, hw: bool) -> Action {
@@ -1779,14 +1773,20 @@ unsafe fn read_frags(score: Option<*mut Score>) {
     if let Some(score) = score { (*score).frags = frags; }
 }
 
-#[export_name = "HWCL_ReadScore"]
-unsafe extern "C" fn hw_score(service: i32) {
-    let slot = byte();
+// All four HW records start with a byte index. Only scoreboard records
+// depend on the allocated player slots; stats use the server's HUD array.
+#[export_name = "HWCL_ReadHud"]
+unsafe extern "C" fn hw_hud(service: i32, stats: *mut [i32; 32]) {
+    const UPDATE_STAT_LONG: i32 = 38;
+    let index = byte();
     match service {
-        svc::UPDATE_FRAGS => read_frags(score_slot(slot)),
+        svc::UPDATE_STAT | UPDATE_STAT_LONG => {
+            read_stat(&mut *stats, index, service == svc::UPDATE_STAT);
+        }
+        svc::UPDATE_FRAGS => read_frags(score_slot(index)),
         37 => { // HW_SVC_UPDATEENTERTIME, not H2's updateclass
             let time = float();
-            if let Some(score) = score_slot(slot) { (*score).enter_time = time; }
+            if let Some(score) = score_slot(index) { (*score).enter_time = time; }
         }
         _ => unreachable!(),
     }

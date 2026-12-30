@@ -843,6 +843,7 @@ static void scoreboard_updates (void)
 	static scoreboard_t scores[2];
 	byte wire[6];
 	cl.maxclients = 2;
+	int stats[MAX_CL_STATS] = {0};
 	cl.scores = scores;
 	for (int slot = 0; slot <= 2; slot++) {
 		int n = 0;
@@ -857,14 +858,14 @@ static void scoreboard_updates (void)
 			scores[slot].frags = 0;
 		}
 		packet_begin (wire, n + 1);
-		HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+		HWCL_ReadHud (HW_SVC_UPDATEFRAGS, stats);
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
 		if (slot < 2) assert (scores[slot].frags == -32768 + slot);
 		n = 1;
 		put_float (wire, &n, 13.25f + slot);
 		wire[n] = svc_nop;
 		packet_begin (wire, n + 1);
-		HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+		HWCL_ReadHud (HW_SVC_UPDATEENTERTIME, stats);
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
 	}
 	assert (scores[0].frags == -32768 && scores[1].frags == -32767);
@@ -874,19 +875,31 @@ static void scoreboard_updates (void)
 	/* HW writes the reader's sentinel on a short value, not stale data. */
 	wire[0] = 1;
 	packet_begin (wire, 2);
-	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	HWCL_ReadHud (HW_SVC_UPDATEFRAGS, stats);
 	assert (msg_badread && msg_readcount == 1 && scores[1].frags == -1);
 	packet_begin (wire, 4);
-	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	HWCL_ReadHud (HW_SVC_UPDATEENTERTIME, stats);
 	assert (msg_badread && msg_readcount == 1 && scores[1].entertime == 0);
 
 	cl.scores = NULL;
 	packet_begin (wire, sizeof(wire));
-	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	HWCL_ReadHud (HW_SVC_UPDATEENTERTIME, stats);
 	assert (!msg_badread && MSG_ReadByte () == svc_nop);
 	packet_begin (wire, 3);
-	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	HWCL_ReadHud (HW_SVC_UPDATEFRAGS, stats);
 	assert (!msg_badread && msg_readcount == 3);
+
+	/* Missing scoreboard storage must not swallow the following HUD
+	 * updates, even when the slot and stat have the same index. */
+	byte mixed[] = {HW_SVC_UPDATESTAT, 1, 255,
+			HW_SVC_UPDATEFRAGS, 1, 3, 0,
+			HW_SVC_UPDATEENTERTIME, 1, 0, 0, 0, 0,
+			HW_SVC_UPDATESTATLONG, 2, 0xfe, 0xff, 0xff, 0xff, HW_SVC_NOP};
+	packet_begin (mixed, sizeof(mixed));
+	for (int i = 0; i < 4; ++i)
+		HWCL_ReadHud (MSG_ReadByte (), stats);
+	assert (stats[1] == 255 && stats[2] == -2);
+	assert (!msg_badread && MSG_ReadByte () == HW_SVC_NOP);
 	cl.maxclients = 0;
 }
 
@@ -1088,9 +1101,9 @@ static void hw_hud (void)
 	byte buf[] = {31, 255, 32, 1, 2, 3, 4, 0, 254, 255, 255, 255,
 		      0x81, 4, 32, 192, 224, 0xd3, 0xfe, 0xff, svc_stufftext};
 	packet_begin (buf, sizeof(buf));
-	HWCL_ReadStat (stats, true);
-	HWCL_ReadStat (stats, false); /* discard invalid index and its long */
-	HWCL_ReadStat (stats, false);
+	HWCL_ReadHud (HW_SVC_UPDATESTAT, stats);
+	HWCL_ReadHud (HW_SVC_UPDATESTATLONG, stats); /* discard invalid index and its long */
+	HWCL_ReadHud (HW_SVC_UPDATESTATLONG, stats);
 	assert (stats[31] == 255 && stats[0] == -2);
 	HWCL_ReadView (HW_SVC_SET_VIEW_FLAGS, &entity, &flags);
 	HWCL_ReadView (HW_SVC_CLEAR_VIEW_FLAGS, &entity, &flags);
@@ -1133,11 +1146,11 @@ static void hw_hud (void)
 	assert (!flags && cl.viewent.drawflags == 0x20);
 	buf[0] = 255;
 	packet_begin (buf, 2);
-	HWCL_ReadStat (stats, true);
+	HWCL_ReadHud (HW_SVC_UPDATESTAT, stats);
 	assert (!msg_badread && msg_readcount == 2);
 	buf[0] = 1;
 	packet_begin (buf, 4);
-	HWCL_ReadStat (stats, false);
+	HWCL_ReadHud (HW_SVC_UPDATESTATLONG, stats);
 	assert (msg_badread && stats[1] == -1 && msg_readcount == 1);
 }
 
