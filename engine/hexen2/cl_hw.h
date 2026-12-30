@@ -16,6 +16,13 @@ void M_HW_RememberServer (const char *address);
 extern cvar_t hw_spectator;
 
 void HWCL_Init (void);
+/* Match SignonAction in cl_hw_serverdata.rs. The text is borrowed until
+ * the next MSG_ReadString, or NULL for a truncated record. */
+typedef enum {
+	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS, HWCL_CHANGING, HWCL_RECONNECT
+} hwcl_signon_action_t;
+hwcl_signon_action_t HWCL_ReadSignonCommand (const char **text);
+
 /* Stack storage shared with cl_hw_serverdata.rs. The mount must run
  * between the reads, outside Rust, since it may abort the current frame. */
 typedef struct {

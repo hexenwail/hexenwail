@@ -40,6 +40,38 @@ pub struct ServerData {
     spectator: c_int,
 }
 
+#[repr(C)]
+pub enum SignonAction {
+    Ignore, Forward, Spawn, Skins, Changing, Reconnect,
+}
+
+// HW stufftext is not an H2 console command. The three handshake
+// prefixes carry server arguments; map and download transitions must
+// match the entire line, including its newline.
+fn signon_action(line: &[u8]) -> SignonAction {
+    use SignonAction::*;
+    let starts = |prefix: &[u8]| line.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix));
+    if starts(b"cmd spawn ") { Spawn }
+    else if starts(b"cmd prespawn ") || starts(b"cmd begin") { Forward }
+    else if line.eq_ignore_ascii_case(b"skins\n") { Skins }
+    else if line.eq_ignore_ascii_case(b"changing\n") { Changing }
+    else if line.eq_ignore_ascii_case(b"reconnect\n") { Reconnect }
+    else { Ignore }
+}
+
+// Leave logging, network writes and potentially aborting transitions in C.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: &mut *const c_char) -> SignonAction {
+    let line = MSG_ReadString();
+    if msg_badread != 0 {
+        *text = core::ptr::null();
+        return SignonAction::Ignore;
+    }
+    *text = line;
+    signon_action(core::ffi::CStr::from_ptr(line).to_bytes())
+}
+
 // A long level name is truncated; an oversized game directory is rejected.
 unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N

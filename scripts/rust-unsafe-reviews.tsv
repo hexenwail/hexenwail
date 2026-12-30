@@ -2,7 +2,7 @@
 # Reusing the base revision's rationale does not authorize another change.
 #module (repository relative)	issue: invariant justifying the unsafe change
 engine/rust/src/pmove.rs	#2165: The client thread owns prediction state and the active MSG reader. Signon and live overrides write movevars directly, with no foreign output pointers or callbacks.
-engine/rust/src/cl_hw_serverdata.rs	#2165: The client supplies initialized serverdata across player parsing. Only the bounded player and level fields are written through it; movement state needs no borrowed outputs.
+engine/rust/src/cl_hw_serverdata.rs	#2167: The client lends one writable pointer slot separate from MSG storage. Only a successful read publishes the terminated string; C consumes it before the next string read and runs transitions after Rust returns.
 engine/rust/src/msg_io.rs	#2112: The engine thread serializes scalar reads and keeps the selected descriptor and its initialized cursize bytes stable; the adapter borrows only that extent without callbacks and updates only the cursor or sticky error.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
 engine/rust/src/cl_parse_h2.rs	#2138: The engine thread reads the active MSG cursor, maps scalar HW IDs synchronously, and lends initialized stack vectors only to checked renderer calls. No pointer is retained or abort crosses Rust.
