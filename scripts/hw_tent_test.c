@@ -361,12 +361,17 @@ static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
  * number that would have indexed cl_entities out of range. */
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
 static vec3_t last_stream_dest;
+static vec3_t storm_source[5], storm_dest[5];
 static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
 	(void)type; (void)tag; (void)duration; (void)skin;
-	(void)source;
+	if (attach_origin && tag >= 0 && tag < 5)
+	{
+		VectorCopy (source, storm_source[tag]);
+		VectorCopy (dest, storm_dest[tag]);
+	}
 	if (ent < 0 || ent >= MAX_EDICTS)
 		stream_bad_ent++;
 	if (!models[0])
@@ -1869,6 +1874,14 @@ static void test_effects (void)
 	stream_attached = stream_attach_ok = 0;
 	put_fixed (HWTE_ICESTORM, 2, 5);
 	run_exact (HWTE_ICESTORM, "ice storm");
+	expect (impact.channel < 0, "storm plays immediately after clear", HWTE_ICESTORM);
+	for (int beam = 0; beam < 5; ++beam)
+	{
+		const float *src = storm_source[beam], *dst = storm_dest[beam];
+		expect (src[0] >= -40 && src[0] < 60 && src[1] >= -30 && src[1] < 70 &&
+			src[2] == 30 && dst[0] == src[0] && dst[1] == src[1] && dst[2] == 158,
+			"vertical storm beam around resolved origin", HWTE_ICESTORM);
+	}
 	begin (HWTE_SUNSTAFF_CHEAP);
 	put_short (5);
 	put_byte (0);
@@ -1877,6 +1890,29 @@ static void test_effects (void)
 	run_exact (HWTE_SUNSTAFF_CHEAP, "sunstaff");
 	expect (stream_attached == 6 && stream_attach_ok == 6,
 			"attached_stream_uses_resolved_origin", -1);
+	{
+		/* The initial packet left .01 seconds. A delayed packet must
+		 * carry excess into the next update rather than play twice. */
+		static const double dt[] = {.58, .01, 1.25, 0, 0};
+		static const int plays[] = {0, 1, 1, 1, 0};
+		for (int step = 0; step < 5; ++step)
+		{
+			host_frametime = dt[step];
+			put_fixed (HWTE_ICESTORM, 2, 5);
+			run_exact (HWTE_ICESTORM, "storm cadence");
+			expect ((impact.channel < 0) == plays[step], "storm sound carry", HWTE_ICESTORM);
+		}
+	}
+	reset_world ();
+	models_missing = true;
+	srand (314);
+	(void) rand();
+	(void) rand();
+	int next_draw = rand();
+	srand (314);
+	put_fixed (HWTE_ICESTORM, 2, 5);
+	run_exact (HWTE_ICESTORM, "storm without beam model");
+	expect (rand() == next_draw, "failed stream stops after one offset pair", HWTE_ICESTORM);
 
 	/* 16. level change / disconnect: nothing survives the clear */
 	reset_world ();

@@ -135,6 +135,10 @@ static int	hwcl_tent_allocs;
 static int	hwcl_tent_streams;
 static int	hwcl_tent_linked;
 
+typedef struct { float elapsed, remaining; int play; } hwcl_storm_tick_t;
+extern hwcl_storm_tick_t HWCL_StormTick (float clock, double dt);
+extern void HWCL_StormBeam (const vec3_t org, int x, int y, vec3_t source, vec3_t dest);
+
 static float	hwcl_ice_sound_time = .6;
 static int	hwcl_multigrenade_channel;
 
@@ -1331,30 +1335,31 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_ICESTORM:
+	{
+		hwcl_storm_tick_t tick;
 		ent = MSG_ReadShort ();
 		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
 			return;
-		hwcl_ice_sound_time += host_frametime;
-		if (hwcl_ice_sound_time >= .6)
+		tick = HWCL_StormTick (hwcl_ice_sound_time, host_frametime);
+		hwcl_ice_sound_time = tick.elapsed;
+		if (tick.play)
 		{
 			HWCL_TEntSound (HWS_ICESTORM, org);
-			hwcl_ice_sound_time -= .6;
+			hwcl_ice_sound_time = tick.remaining;
 		}
 		for (i = 0; i < 5; i++)
 		{	/* make some ice beams... */
 			vec3_t	source, dest;
 
-			VectorCopy (org, source);
-			source[0] += (rand() % 100) - 50;
-			source[1] += (rand() % 100) - 50;
-			VectorCopy (source, dest);
-			dest[2] += 128;
+			int x = rand();
+			HWCL_StormBeam (org, x, rand(), source, dest);
 			if (!HWCL_TEntStream (HWTE_STREAM_ICECHUNKS, ent,
 					i + HWCL_STREAM_ATTACHED, i, 0.3, 0,
 					HWM_STICE, -1, -1, -1, source, dest, org))
 				break;
 		}
 		return;
+	}
 
 	case HWTE_HWMISSILEFLASH:
 		HWCL_ReadCoords (pos);
