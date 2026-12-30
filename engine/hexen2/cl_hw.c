@@ -17,7 +17,7 @@
 /* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
 extern int HWCL_TryParticles (int service, int (*map)(int));
 extern int CL_PlayerColorRamp (int color);
-extern void CL_ApplyStaticBaseline (entity_t *ent);
+extern int HWCL_TryStatic (void);
 extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
@@ -663,59 +663,6 @@ static void HWCL_Reconnect (void)
 	hwcl_connect_started = realtime;
 	hwcl_connect_tries = 0;
 	HWCL_SendConnectPacket ();
-}
-
-/*
-=================
-HWCL_ParseStatic
-
-HexenWorld sends a static entity's baseline without the entity number that
-HWCL_ParseBaseline consumes.  It comes in the prespawn reliable stream, before
-"cmd spawn"; failing to consume this record leaves that trailing command in the
-reader and prevents signon from ever completing.
-=================
-*/
-static void HWCL_ParseStatic (void)
-{
-	entity_t *ent;
-	hwcl_entity_state_t state;
-
-	HWCL_ReadBaseline (&state, false);
-
-	if (cl.num_statics >= MAX_STATIC_ENTITIES)
-	{
-		Con_Printf ("Too many HexenWorld static entities\n");
-		return;
-	}
-
-	ent = &cl_static_entities[cl.num_statics++];
-	memset (ent, 0, sizeof(*ent));
-	ent->baseline.modelindex = state.modelindex;
-	ent->baseline.frame = state.frame;
-	ent->baseline.colormap = state.colormap;
-	ent->baseline.skin = state.skinnum;
-	ent->baseline.scale = state.scale;
-	ent->baseline.drawflags = state.drawflags;
-	ent->baseline.abslight = state.abslight;
-	VectorCopy (state.origin, ent->baseline.origin);
-	VectorCopy (state.angles, ent->baseline.angles);
-	ent->baseline.alpha = ENTALPHA_DEFAULT;
-	if (msg_badread)
-		return;
-	if (ent->baseline.modelindex < 0 || ent->baseline.modelindex >= MAX_MODELS)
-	{
-		Con_Printf ("HexenWorld static has bad model index %d\n",
-				ent->baseline.modelindex);
-		return;
-	}
-	Con_DPrintf ("HexenWorld static %d: model %d frame %d scale %d\n",
-			cl.num_statics, ent->baseline.modelindex, ent->baseline.frame,
-			ent->baseline.scale);
-
-	CL_ApplyStaticBaseline (ent);
-	ent->sourcecolormap = vid.colormap;
-	if (ent->model && cl.worldmodel)
-		R_AddEfrags (ent);
 }
 
 static void CL_ReadPlaque (void)
@@ -1407,7 +1354,7 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseDamage ();
 			break;
 		case HW_SVC_SPAWNSTATIC:
-			HWCL_ParseStatic ();
+			Host_Propagate (HWCL_TryStatic ());
 			break;
 		case HW_SVC_SET_VIEW_TINT:
 			cl.viewent.colorshade = MSG_ReadByte ();

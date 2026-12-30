@@ -18,9 +18,12 @@ static byte colors[256];
 static entity_t *linked;
 static jmp_buf bad_model;
 static char diagnostic[256];
+static int cancel_link;
 
 void R_AddEfrags (entity_t *ent)
 {
+	if (cancel_link)
+		Host_EndGame ("static link cancelled");
 	assert(!linked);
 	linked = ent;
 }
@@ -65,7 +68,7 @@ static int h2_packet(int command, int len)
 static void aligned(void);
 static void parse_static(int hw)
 {
-	if (hw) { HWCL_ParseStatic(); aligned(); }
+	if (hw) { assert(!HWCL_TryStatic()); aligned(); }
 	else assert(h2_packet(svc_spawnstatic, net_message.cursize - 1));
 }
 /* Entity 767 (only on HW packet baselines), model 300, distinct high-bit
@@ -122,6 +125,25 @@ static void statics (int hw, int js)
 	cl.num_statics = MAX_STATIC_ENTITIES;
 	parse_static(hw);
 	assert(!linked && cl.num_statics == MAX_STATIC_ENTITIES && strstr(diagnostic, "Too many"));
+
+	if (!hw) return;
+	start(0, 0);
+	cl.worldmodel = NULL;
+	parse_static(1);
+	assert(!linked && cl.num_statics == 1 && ent->model == &model);
+	cl.worldmodel = &model;
+	start(0, 0);
+	cl.model_precache[300] = NULL;
+	parse_static(1);
+	assert(!linked && cl.num_statics == 1 && !ent->model && ent->frame == 255);
+	cl.model_precache[300] = &model;
+
+	start(0, 0);
+	cancel_link = 1;
+	assert(HWCL_TryStatic() == 3);
+	cancel_link = 0;
+	assert(!linked && cl.num_statics == 1 && ent->model == &model);
+	aligned();
 }
 
 static void invalid_model (int js, int index)
@@ -141,7 +163,7 @@ static void invalid_model (int js, int index)
 	if (!js) {
 		MSG_BeginReading();
 		cl.num_statics = 0;
-		HWCL_ParseStatic();
+		assert(!HWCL_TryStatic());
 		aligned();
 		assert(!linked && cl.num_statics == 1 && strstr(diagnostic, "bad model index"));
 	}
@@ -182,7 +204,7 @@ static void packet_baselines (void)
 	assert(state->frame == 255 && state->colormap == -1 && state->abslight == -1);
 	start(0, 0);
 	net_message.cursize -= 2; /* final angle missing */
-	HWCL_ParseStatic();
+	assert(!HWCL_TryStatic());
 	assert(msg_badread && msg_readcount == 16 && !linked && cl.num_statics == 1);
 }
 
