@@ -419,10 +419,10 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 }
 
 static int burst_stop, burst_count;
-static vec3_t burst_source[5], burst_dest[5];
+static vec3_t burst_source[10], burst_dest[10];
 static int capture_bolt (int ent, int tag, const vec3_t source, const vec3_t dest)
 {
-	if (ent != 17 || tag != burst_count || tag >= 5)
+	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10)
 	{
 		burst_count = -1;
 		return 0;
@@ -1205,23 +1205,34 @@ static void test_effects (void)
 				!stream_calls && !live_explosions (), "partial overflow point cancels beam", type);
 	}
 
-	for (burst_stop = 0; burst_stop <= 5; ++burst_stop)
+	for (int bolts = 5; bolts <= 10; bolts += 5)
+	for (burst_stop = 0; burst_stop <= bolts; ++burst_stop)
 	{
 		const vec3_t origin = {1.125f, -62.5f, 75.25f};
-		int count = burst_stop == 5 ? 5 : burst_stop + 1;
+		int count = burst_stop == bolts ? bolts : burst_stop + 1;
 		burst_count = 0;
 		srand (42);
-		HWCL_BurstBolts (17, origin, rand, capture_bolt);
+		HWCL_BurstBolts (17, origin, rand, capture_bolt, bolts == 10 ? HWCL_TEntDirection : NULL);
 		int next = rand ();
 		srand (42);
 		for (n = 0; n < count; ++n)
 		{
 			vec3_t source, dest;
 			VectorCopy (origin, source);
-			for (int j = 0; j < 2; ++j) source[j] += rand () % 30 - 15;
-			VectorCopy (source, dest);
-			for (int j = 0; j < 2; ++j) dest[j] += rand () % 80 - 40;
-			dest[2] += 64 + rand () % 48;
+			if (bolts == 10)
+			{
+				float yaw = (rand() % 628) / 100.0;
+				float pitch = (rand() % 628) / 100.0;
+				HWCL_TEntDirection (yaw, pitch, 75, dest);
+				VectorAdd (dest, source, dest);
+			}
+			else
+			{
+				for (int j = 0; j < 2; ++j) source[j] += rand () % 30 - 15;
+				VectorCopy (source, dest);
+				for (int j = 0; j < 2; ++j) dest[j] += rand () % 80 - 40;
+				dest[2] += 64 + rand () % 48;
+			}
 			expect (!memcmp (source, burst_source[n], sizeof(source)) &&
 				!memcmp (dest, burst_dest[n], sizeof(dest)), "burst endpoints", n);
 		}
