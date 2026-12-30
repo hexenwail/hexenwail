@@ -875,15 +875,11 @@ jobs:
           merge-multiple: true
       - name: Compare project derivations across runners
         run: python3 scripts/nix-ci.py report "$RUNNER_TEMP/reuse" >> "$GITHUB_STEP_SUMMARY"
-      - name: Compare reuse across commits
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/nix-reuse-history.py "$RUNNER_TEMP/reuse" >> "$GITHUB_STEP_SUMMARY"
-      - name: Report WebAssembly and Flatpak cache transfers
+      - name: Compare reuse across commits and report WebAssembly and Flatpak cache transfers
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/ci-transfer.py >> "$GITHUB_STEP_SUMMARY"
+        run: python3 -I scripts/nix-reuse-history.py "$RUNNER_TEMP/reuse" --with-transfers >> "$GITHUB_STEP_SUMMARY"
 
   flatpak:
     needs: plan
