@@ -949,24 +949,29 @@ _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 		HWM_XPSPBLUE == 54 && HWM_SPARK0 == 55 && HWM_AXPLSN_1 == 66 &&
 		HWM_AXPLSN_2 == 67 && HWM_AXPLSN_5 == 68, "cl_tent.rs burst model slots");
 typedef struct { vec3_t origin; float spread; int model, flags; } hwcl_burst_t;
-extern hwcl_burst_t HWCL_PlanBurst (int type, const vec3_t pos, int full, int (*draw)(void));
+extern int HWCL_TryBurstSprites (int type, const vec3_t pos, int count, int full,
+		int (*draw)(void), int (*emit)(int, const vec3_t, hwcl_burst_t *));
 extern void HWCL_InitBlastSprite (hwcl_explosion_t *ex, const hwcl_burst_t *burst,
 		const vec3_t pos, int type, double now, int frames, int (*draw)(void));
 
+static int HWCL_EmitBurstSprite (int type, const vec3_t pos, hwcl_burst_t *burst)
+{
+	qmodel_t *model = NULL;
+	VectorAdd (pos, burst->origin, burst->origin);
+	int status = HWCL_TryEffectModel (burst->model, &model);
+	if (status || !model)
+		return status;
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	/* A recycled meteor becomes its own centre and starts at zero velocity. */
+	const float *centre = pos == ex->origin ? burst->origin : pos;
+	HWCL_InitBlastSprite (ex, burst, centre, type, cl.time, model->numframes, rand);
+	return 0;
+}
+
 static void HWCL_BurstSprites (int type, const vec3_t pos, hwcl_blast_budget_t budget)
 {
-	while (budget.sprites--)
-	{
-		hwcl_burst_t burst = HWCL_PlanBurst (type, pos, budget.full, rand);
-		hwcl_explosion_t *ex = HWCL_NewExplosion (burst.model);
-		if (ex)
-		{
-			/* A recycled meteor becomes its own burst centre. Avoid aliasing
-			 * the writable slot and use its new position for later sprites. */
-			const float *centre = pos == ex->origin ? burst.origin : pos;
-			HWCL_InitBlastSprite (ex, &burst, centre, type, cl.time, ex->model->numframes, rand);
-		}
-	}
+	Host_Propagate (HWCL_TryBurstSprites (type, pos, budget.sprites, budget.full, rand, HWCL_EmitBurstSprite));
 }
 
 static void HWCL_SpellImpact (int type, vec3_t pos)

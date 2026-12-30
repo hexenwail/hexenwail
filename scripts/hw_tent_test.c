@@ -1720,6 +1720,22 @@ static void test_effects (void)
 			(live_explosions () != 0) == !missing, "blast sound independent of models", type);
 	}
 
+	/* Acid balls have a fixed model; other blasts draw their model after jitter. */
+	for (int fixed = 0; fixed <= 1; ++fixed)
+	{
+		int type = fixed ? HWTE_ACIDBALL : HWTE_TIME_BOMB;
+		reset_world ();
+		cancel_model = 3;
+		srand (42);
+		HWCL_BurstSprites (type, vec3_origin, HWCL_BlastBudget (type, .05));
+		cancel_model = 0;
+		int next = rand ();
+		srand (42);
+		for (n = 0; n < 4 - fixed; ++n) (void)rand ();
+		expect (host_status == 3 && !live_explosions () && next == rand (),
+				"cancelled blast stops before lighting and later sprites", type);
+	}
+
 	/* Check the native RNG cursor and sprite fields against Raven's draw order. */
 	static const struct { int type, full, reduced, spread; } blasts[] = {
 		{HWTE_AXE_EXPLODE, 5, 2, 15}, {HWTE_TIME_BOMB, 20, 6, 40},

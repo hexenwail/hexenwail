@@ -1025,8 +1025,11 @@ struct Burst {
 // Jitter precedes model selection. Even a missing model consumes these
 // draws, but never the lighting, scale or delay draws below.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlanBurst"]
-extern "C" fn plan_burst(kind: i32, centre: &Vec3, full: i32, draw: extern "C" fn() -> i32) -> Burst {
+#[export_name = "HWCL_TryBurstSprites"]
+extern "C" fn try_burst_sprites(
+    kind: i32, centre: *const f32, count: i32, full: i32, draw: extern "C" fn() -> i32,
+    emit: extern "C" fn(i32, *const f32, &mut Burst) -> i32,
+) -> i32 {
     let (jitter, spread, models): (i32, f32, &[i32]) = match kind {
         37 | 61 => (5, 12.0, &[1, 1, 2, 0]), // meteor hit or falling meteor
         52 => (3, 15.0, &[54, 54, 54, 54, 55, 55]), // axe
@@ -1036,19 +1039,25 @@ extern "C" fn plan_burst(kind: i32, centre: &Vec3, full: i32, draw: extern "C" f
         64 => (3, 25.0, &[67, 66, 68, 68]),  // acid blob
         _ => unreachable!(),
     };
-    let origin = core::array::from_fn(|axis| {
-        // Falling meteors spray upwards rather than below the impact.
-        let bias = if kind == 61 && axis == 2 { 0 } else { jitter };
-        centre[axis] + (draw() % (2 * jitter) - bias) as f32
-    });
-    let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
-    let flags = match kind {
-        52 if pick < 2 => 7, // only the first two blue axe slots are opaque
-        52 | 53 => TRANSLUCENT | 7,
-        _ if full == 0 => 0,
-        _ => TRANSLUCENT | 7,
-    };
-    Burst { origin, spread, model: models[pick], flags }
+    for _ in 0..count {
+        // Keep the centre opaque: allocation can recycle a falling meteor.
+        // The host adds these offsets to the current centre before allocating.
+        let origin = core::array::from_fn(|axis| {
+            let bias = if kind == 61 && axis == 2 { 0 } else { jitter };
+            (draw() % (2 * jitter) - bias) as f32
+        });
+        let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
+        let flags = match kind {
+            52 if pick < 2 => 7, // only the first two blue axe slots are opaque
+            52 | 53 => TRANSLUCENT | 7,
+            _ if full == 0 => 0,
+            _ => TRANSLUCENT | 7,
+        };
+        let mut burst = Burst { origin, spread, model: models[pick], flags };
+        let status = emit(kind, centre, &mut burst);
+        if status != 0 { return status; }
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
