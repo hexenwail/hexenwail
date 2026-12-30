@@ -1449,6 +1449,41 @@ extern "C" fn try_spell_layers(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryReadSpellImpact"]
+extern "C" fn try_read_spell_impact(
+    kind: i32, beam: &mut i32, source: &mut Vec3, dest: &mut Vec3,
+    short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
+    emit: extern "C" fn(i32, i32, &Vec3) -> i32,
+    sound: extern "C" fn(i32, &mut Vec3) -> i32,
+    origin: extern "C" fn(i32, &mut Vec3) -> i32,
+) -> i32 {
+    *beam = -1;
+    let caster = if kind == 55 {
+        let ent = short();
+        if point(source) == 0 { return 0; }
+        Some(ent)
+    } else {
+        None
+    };
+    if point(dest) == 0 { return 0; }
+    let status = try_spell_layers(kind, dest, emit);
+    if status != 0 { return status; }
+    let status = sound(19, dest);
+    if status != 0 { return status; }
+    // Only the second sound follows the caster. The beam starts at the
+    // packet source and must be created after returning to the host.
+    if let Some(ent) = caster {
+        let mut pos = [0.0; 3];
+        if origin(ent, &mut pos) != 0 {
+            let status = sound(14, &mut pos);
+            if status != 0 { return status; }
+            *beam = ent;
+        }
+    }
+    0
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitSpellLayer"]
 extern "C" fn init_spell_layer(
     ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32, draw: extern "C" fn() -> i32,

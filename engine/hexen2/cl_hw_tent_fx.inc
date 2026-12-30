@@ -1059,10 +1059,14 @@ static int HWCL_FallingMeteorSprites (const vec3_t pos, int count)
 	return HWCL_TryBurstSprites (HWTE_METEOR_CRUSH, pos, count, 1, rand, HWCL_EmitBurstSprite);
 }
 
-static void HWCL_SpellImpact (int type, vec3_t pos)
+_Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
+extern int HWCL_TryReadSpellImpact (int type, int *beam, vec3_t source, vec3_t dest,
+		int (*read_short)(void), int (*point)(vec3_t), int (*emit)(int, int, const vec3_t),
+		int (*sound)(int, vec3_t), int (*origin)(int, vec3_t));
+
+static int HWCL_SpellCaster (int ent, vec3_t origin)
 {
-	HWCL_SpellLayers (type, pos);
-	HWCL_TEntSound (HWS_FIREBALL, pos);
+	return HWCL_TEntEntityOrigin (ent, origin);
 }
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
@@ -1087,7 +1091,7 @@ static void HWCL_BlastImpact (int type, vec3_t pos)
 
 /* For blasts whose final field is their origin. One mark at the centre,
  * independent of how many sprites this frame's budget allows. */
-static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
+static int HWCL_ReadBlastOrigin (vec3_t pos)
 {
 	HWCL_ReadCoords (pos);
 	if (msg_badread)
@@ -1170,7 +1174,7 @@ static hwcl_explosion_t *HWCL_EmitShot (int type, const vec3_t pos, const hwcl_f
 static void HWCL_TEntEffect (int type)
 {
 	hwcl_explosion_t	*ex;
-	vec3_t	pos, vel, org;
+	vec3_t	pos, org;
 	int	i, cnt, ent;
 
 	switch (type)
@@ -1356,30 +1360,30 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_FIREBALL:
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		HWCL_SpellImpact (type, pos);
-		return;
-
 	case HWTE_SUNSTAFF_POWER:
-		ent = MSG_ReadShort ();
-		HWCL_ReadCoords (vel);
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
-			return;
-		HWCL_SpellImpact (type, pos);
-		if (HWCL_TEntEntityOrigin (ent, org))
+	{
+		vec3_t source = {0}, dest = {0};
+		int caster = -1;
+		int status = HWCL_TryReadSpellImpact (type, &caster, source, dest, MSG_ReadShort,
+				type == HWTE_FIREBALL ? HWCL_ReadBlastOrigin : HWCL_ReadTEntPoint,
+				HWCL_EmitSpellLayer, HWCL_TryPlaySound, HWCL_SpellCaster);
+		if (status)
 		{
-			HWCL_TEntSound (HWS_SUNSTAFF, org);
+			Host_Propagate (status);
+			return;
+		}
+		if (caster >= 0)
+		{
 			/* Drawn by Hexen II's SUNSTAFF2 stream renderer
 			 * (cl_stream.rs CL_UpdateTEnts): a straight run of models[0]
 			 * with [2] and [3] at the end.  That LOOKS DIFFERENT from
 			 * HexenWorld, whose renderer twisted two strands of [0]
 			 * and [1] around the beam in a spiral that shrank over its
 			 * 0.8 s life.  Streams stay Hexen II's to draw (#213). */
-			HWCL_TEntStream (HWBEAM_POWER, ent, 0, vel, pos, NULL);
+			HWCL_TEntStream (HWBEAM_POWER, caster, 0, source, dest, NULL);
 		}
 		return;
+	}
 
 	case HWTE_PLAYER_DEATH:
 	{

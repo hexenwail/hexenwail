@@ -3064,6 +3064,27 @@ static void test_effects (void)
 					"cancelled primary leaves overlay cache untouched", overlay);
 	}
 
+	for (int stage = 0; stage < 4; ++stage)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "sun impact sounds", stage);
+		entities_present = true;
+		if (stage == 1) HWCL_TEntModel (HWM_BLAST);
+		host_status = stream_calls = 0;
+		cancel_model = stage < 2 ? 3 : 0;
+		cancel_sample = stage < 2 ? NULL : hwcl_tent_sfx[stage == 2 ? HWS_FIREBALL : HWS_SUNSTAFF];
+		begin (HWTE_SUNSTAFF_POWER);
+		put_short (5);
+		put_coord3 (1, 2, 3);
+		put_coord3 (10, 20, 30);
+		run_exact (HWTE_SUNSTAFF_POWER, "cancel sun impact");
+		expect (host_status == 3 && !stream_calls && live_explosions () == (stage < 2 ? stage : 2) &&
+				impact.sample == (cancel_sample ? cancel_sample->name : NULL),
+				"cancelled layer or sound stops before sun beam", stage);
+		cancel_model = 0;
+		cancel_sample = NULL;
+	}
+
 	/* The sunstaff beam needs an entity; neither impact layer does. */
 	for (r = 0; r < 5; ++r)
 	{
