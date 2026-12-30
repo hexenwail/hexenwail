@@ -278,13 +278,18 @@ static void HWCL_SetMotion (hwcl_explosion_t *slot, const void *motion)
 typedef void (*hwcl_explosion_update_fn)(hwcl_explosion_t *);
 typedef void (*hwcl_spawn_motion_fn)(qmodel_t *, const void *, hwcl_explosion_update_fn, float);
 
+static void HWCL_EmitChild (hwcl_explosion_t *ex, const void *motion, hwcl_explosion_update_fn update, float data)
+{
+	HWCL_SetMotion (ex, motion);
+	ex->frameFunc = update;
+	ex->data = data;
+}
+
 static void HWCL_SpawnMotion (qmodel_t *model, const void *motion, hwcl_explosion_update_fn update, float data)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	HWCL_SetMotion (ex, motion);
 	ex->model = model;
-	ex->frameFunc = update;
-	ex->data = data;
+	HWCL_EmitChild (ex, motion, update, data);
 }
 
 _Static_assert (HWM_HANDFX == 49, "cl_tent.rs missile flash model");
@@ -468,12 +473,12 @@ static int HWCL_TryEffectModelFrames (int id, qmodel_t **model, int *frames)
 	return status;
 }
 
-typedef hwcl_explosion_t *(*hwcl_grenade_alloc_fn)(hwcl_explosion_t *, qmodel_t *, float *, vec3_t);
-typedef void (*hwcl_grenade_emit_fn)(hwcl_explosion_t *, const void *, hwcl_explosion_update_fn, float);
+typedef hwcl_explosion_t *(*hwcl_alloc_child_fn)(hwcl_explosion_t *, qmodel_t *, vec3_t, vec3_t, float *);
+typedef void (*hwcl_emit_child_fn)(hwcl_explosion_t *, const void *, hwcl_explosion_update_fn, float);
 extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
 		int (*draw)(void), int rand_max, int (*resolve)(int, qmodel_t **, int *),
 		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward,
-		hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
+		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
 
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 {
@@ -482,24 +487,19 @@ static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 	ex->frameFunc = NULL;
 }
 
-static hwcl_explosion_t *HWCL_AllocGrenade (hwcl_explosion_t *parent, qmodel_t *model,
-		float *power, vec3_t origin)
+static hwcl_explosion_t *HWCL_AllocChild (hwcl_explosion_t *parent, qmodel_t *model,
+		vec3_t origin, vec3_t angles, float *data)
 {
 	hwcl_explosion_t *slot = HWCL_AllocExplosion ();
 	slot->model = model;
-	/* Allocation may have cleared the parent. Children already have a position. */
-	*power = parent->data;
+	/* Sample only the requested fields, after allocation may have recycled the parent. */
 	if (origin)
 		VectorCopy (parent->origin, origin);
+	if (angles)
+		VectorCopy (parent->angles, angles);
+	if (data)
+		*data = parent->data;
 	return slot;
-}
-
-static void HWCL_EmitGrenade (hwcl_explosion_t *missile, const void *motion,
-		hwcl_explosion_update_fn update, float power)
-{
-	HWCL_SetMotion (missile, motion);
-	missile->data = power;
-	missile->frameFunc = update;
 }
 
 static void HWCL_StopGrenade (hwcl_explosion_t *ex)
@@ -514,7 +514,7 @@ static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 	HWCL_StopGrenade (ex);
 	Host_Propagate (HWCL_TryGrenadePieces (ex, cl.time, rand, RAND_MAX,
 			HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
-			HWCL_AllocGrenade, HWCL_EmitGrenade));
+			HWCL_AllocChild, HWCL_EmitChild));
 }
 
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
@@ -524,7 +524,7 @@ extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, float power, doubl
 		void (*schedule)(hwcl_explosion_t *, double, double, float),
 		void (*read_origin)(hwcl_explosion_t *, vec3_t), int (*resolve)(int, qmodel_t **, int *),
 		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward,
-		hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
+		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
 
 static void HWCL_SetGrenadeSchedule (hwcl_explosion_t *ex, double start, double end, float power)
 {
@@ -544,7 +544,7 @@ static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 	Host_Propagate (HWCL_TryGrenadeFragment (ex, ex->data, cl.time, ex->model->numframes,
 			rising, rand, RAND_MAX, HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin,
 			HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
-			HWCL_AllocGrenade, HWCL_EmitGrenade));
+			HWCL_AllocChild, HWCL_EmitChild));
 }
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
@@ -604,35 +604,15 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 		ex->endTime = ex->startTime;
 }
 
-typedef hwcl_explosion_t *(*hwcl_alloc_child_fn)(hwcl_explosion_t *, qmodel_t *, vec3_t, vec3_t, int);
 extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double now, double dt, int (*draw)(void),
-		int (*resolve)(int, qmodel_t **), hwcl_alloc_child_fn alloc, void (*emit)(hwcl_explosion_t *, const void *));
+		int (*resolve)(int, qmodel_t **), hwcl_explosion_update_fn update,
+		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex);
-static void HWCL_TelPuffMove (hwcl_explosion_t *ex);
-
-static hwcl_explosion_t *HWCL_AllocChild (hwcl_explosion_t *parent, qmodel_t *model,
-		vec3_t origin, vec3_t angles, int meteor)
-{
-	/* Allocation may have cleared the parent itself. Sample it afterwards. */
-	hwcl_explosion_t *child = HWCL_AllocExplosion ();
-	VectorCopy (parent->origin, origin);
-	child->model = model;
-	if (angles) /* Trail sprites inherit the shot pose but have no movement callback. */
-		VectorCopy (parent->angles, angles);
-	else if (meteor)
-	{
-		child->data = parent->data;
-		child->frameFunc = HWCL_MeteorBlastThink;
-	}
-	else
-		child->frameFunc = HWCL_TelPuffMove;
-	return child;
-}
 
 static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryMeteorWave (ex, cl.time, host_frametime, rand,
-			HWCL_TryEffectModel, HWCL_AllocChild, HWCL_SetMotion));
+			HWCL_TryEffectModel, HWCL_MeteorBlastThink, HWCL_AllocChild, HWCL_EmitChild));
 }
 
 _Static_assert (rt_blood == 2 && rt_vorpal == 11 && MLS_ABSLIGHT == 7,
@@ -667,7 +647,7 @@ _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
 extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
 		vec3_t start, vec3_t end, void (*draw_trail)(vec3_t, vec3_t, int),
 		int (*draw)(void), int (*resolve)(int, qmodel_t **),
-		hwcl_alloc_child_fn alloc, void (*emit)(hwcl_explosion_t *, const void *));
+		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
 		(DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER) == 128, "cl_tent.rs trail sprites");
 
@@ -676,7 +656,7 @@ static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 	/* Allocation can recycle the shot after the trail has been drawn. */
 	Host_Propagate (HWCL_TryTrailSprite (shot, shot->trail, cl.time, host_frametime,
 			shot->oldorg, shot->origin, R_RocketTrail, rand, HWCL_TryEffectModel,
-			HWCL_AllocChild, HWCL_SetMotion));
+			HWCL_AllocChild, HWCL_EmitChild));
 }
 
 _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE == 64 && HWM_NULL == 65,
@@ -691,8 +671,8 @@ extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit,
 extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt, double end,
 		void (*stop)(hwcl_explosion_t *), int (*resolve)(int, qmodel_t **),
 		int (*draw)(void), double unit, void (*sincos_rad)(float, float *, float *),
-		hwcl_alloc_child_fn alloc,
-		void (*emit)(hwcl_explosion_t *, const void *), void (*schedule)(hwcl_explosion_t *, double));
+		hwcl_explosion_update_fn update, hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit,
+		void (*schedule)(hwcl_explosion_t *, double));
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
@@ -713,7 +693,7 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryTeleportPuff (ex, cl.time, host_frametime, ex->endTime,
 			HWCL_StopPuffs, HWCL_TryEffectModel, rand, 1.0 / RAND_MAX, q_sincosrad,
-			HWCL_AllocChild, HWCL_SetMotion, HWCL_SchedulePuff));
+			HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff));
 }
 
 /* ------------------------------------------------------------------ */
