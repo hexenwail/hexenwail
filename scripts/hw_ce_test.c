@@ -4,15 +4,16 @@
  *
  * Companion to scripts/hw_tent_test.c, same duty for a different message
  * family: consume every svc_start_effect / svc_update_effect /
- * svc_turn_effect / svc_multieffect payload exactly.  One byte short or
+ * svc_multieffect payload exactly.  One byte short or
  * long and everything after it in the packet -- reliable svc_update_inv
  * included -- is misread or dropped.
  *
  * Each case builds the payload the way the engine's server writes it
- * (SV_SendEffect in engine/rust/src/sv_effect_hw.rs, PF_updateeffect and
- * PF_turneffect in h2shared/pr_cmds.c, SV_ParseMultiEffect in
+ * (SV_SendEffect in engine/rust/src/sv_effect_hw.rs, PF_updateeffect in
+ * h2shared/pr_cmds.c, SV_ParseMultiEffect in
  * sv_effect_hw.rs), appends a sentinel byte, parses, and checks the reader
  * stopped exactly on the sentinel.
+ * The live client archive checks svc_turn_effect in cl_entities/tests/effect_pool.c.
  *
  * scripts/hw_ce_layout_check.py derives the same sizes independently by
  * walking those writers, so the sizes below are a second, hand-written
@@ -137,10 +138,6 @@ static void CL_UpdateHWEffect (int idx, int type, int command, float value,
 	(void)extra;
 	update_calls++; last_update_type = type;
 }
-
-static int turn_calls;
-static void CL_TurnHWEffect (int idx, const vec3_t origin, const vec3_t velocity)
-{ (void)idx; (void)origin; (void)velocity; turn_calls++; }
 
 static int multi_calls;
 static void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
@@ -517,20 +514,8 @@ static void test_update (void)
 }
 
 /* ------------------------------------------------------------------ */
-/* svc_turn_effect and svc_multieffect                                  */
+/* svc_multieffect                                                      */
 /* ------------------------------------------------------------------ */
-
-static void test_turn (void)
-{
-	/* PF_turneffect: index, sv.time float, origin, direction. */
-	reset ();
-	put_byte (3);
-	put_bytes (4, 1);		/* sv.time */
-	put_bytes (6, 1);		/* origin */
-	put_bytes (6, 1);		/* direction */
-	put_byte (SENTINEL);
-	run_exact (HWCL_ParseTurnEffect (), 62, "turn_effect");
-}
 
 static void test_multi (void)
 {
@@ -572,7 +557,6 @@ int main (void)
 	test_start_bolts ();
 	test_start_unknown ();
 	test_update ();
-	test_turn ();
 	test_multi ();
 
 	if (failures)

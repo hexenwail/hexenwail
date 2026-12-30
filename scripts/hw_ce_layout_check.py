@@ -2,7 +2,7 @@
 """Check the HexenWorld client's CE_* effect readers against the writers.
 
 Companion to scripts/hw_tent_layout_check.py, same idea for a different
-message family.  engine/hexen2/cl_hw_effects.inc has to consume every effect payload
+message family. The integrated C and Rust readers must consume every effect payload
 byte for byte or the rest of the datagram -- reliable data included -- is
 misread (GitHub #213).
 
@@ -43,6 +43,7 @@ EFFECTS_H = os.path.join(ROOT, "engine", "hexenworld", "shared", "effects.h")
 SV_EFFECT = os.path.join(ROOT, "engine", "rust", "sv_effect_hw", "tests", "original.c")
 PR_CMDS = os.path.join(ROOT, "engine", "h2shared", "pr_cmds.c")
 CL_HW = os.path.join(ROOT, "engine", "hexen2", "cl_hw_effects.inc")
+CL_EFFECT = os.path.join(ROOT, "engine", "rust", "src", "cl_effect.rs")
 
 WRITE_SIZES = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
                "Angle": 1, "Long": 4, "Float": 4}
@@ -306,8 +307,10 @@ def main():
     turn = function_body(pr, "static void PF_turneffect")
     t_size = sum(WRITE_SIZES[k] for k in WRITE_RE.findall(turn))
     t_size -= 1  # the svc byte itself is not payload
-    parse_turn = function_body(cl, "static qboolean HWCL_ParseTurnEffect")
-    r_turn, _ = reader_arm_size(parse_turn)
+    effects = strip_comments(open(CL_EFFECT, encoding="utf-8").read())
+    parse_turn = function_body(effects, "fn CL_TurnHWEffect(")
+    sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
+    r_turn = sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", parse_turn))
     if t_size != r_turn:
         problems.append("turn_effect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (t_size, r_turn))

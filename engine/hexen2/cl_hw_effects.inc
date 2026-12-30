@@ -416,20 +416,6 @@ static qboolean HWCL_ParseUpdateEffect (void)
 	return true;
 }
 
-static qboolean HWCL_ParseTurnEffect (void)
-{
-	int idx = MSG_ReadByte ();
-	vec3_t origin, velocity;
-
-	(void) MSG_ReadFloat (); /* legacy interpolation timestamp */
-	HWCL_ReadCoords (origin);
-	HWCL_ReadCoords (velocity);
-	if (msg_badread)
-		return false;
-	CL_TurnHWEffect (idx, origin, velocity);
-	return true;
-}
-
 static qboolean HWCL_ParseMultiEffect (void)
 {
 	static byte reported[256];

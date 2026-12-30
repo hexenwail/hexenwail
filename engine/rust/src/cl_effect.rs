@@ -197,27 +197,34 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_TurnHWEffect(idx: i32, origin: &Vec3, velocity: &Vec3) {
-        let Some(e) = (&mut *(&raw mut cl.effects)).get_mut(idx as usize) else {
-            return;
-        };
+    pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
+        let idx = byte();
+        crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        // Consume every field before publishing a move, even on a short read.
+        if crate::msg_io::msg_badread != 0 {
+            return 0;
+        }
+        let e = &mut cl.effects[idx as usize];
         match e.kind {
             40 | 41 | 67 | 68 | 72 => {
                 let m = &mut e.data.missile;
                 let ent = &mut EFFECT_ENTITIES[m.entity as usize];
                 CL_Muzzle_HWEffectMoved(idx, ent);
                 // HW snaps to the raw server position, leaving launch origin intact.
-                ent.origin = *origin;
-                m.velocity = *velocity;
-                m.angle = orientation(*velocity);
+                ent.origin = origin;
+                m.velocity = velocity;
+                m.angle = orientation(velocity);
             }
             63 | 64 => {
                 let star = &mut e.data.star;
-                EFFECT_ENTITIES[star.entities[0] as usize].origin = *origin;
-                star.velocity = *velocity;
+                EFFECT_ENTITIES[star.entities[0] as usize].origin = origin;
+                star.velocity = velocity;
             }
             _ => (),
         }
+        1
     }
 
     unsafe fn redirect(ent: &mut RenderEntity, angles: &Vec3, origin: Vec3, vel: &mut Vec3) {

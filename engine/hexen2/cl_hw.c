@@ -1305,7 +1305,7 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TryParticles (svc_particle4, HWCL_ParticleType));
 			break;
 		case HW_SVC_TURN_EFFECT:
-			if (!HWCL_ParseTurnEffect ())
+			if (!CL_TurnHWEffect ())
 				return;
 			break;
 		case HW_SVC_UPDATE_EFFECT:
