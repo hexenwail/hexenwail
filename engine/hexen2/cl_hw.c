@@ -816,8 +816,8 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 #include "cl_hw_effects.inc"
 
 
-extern qboolean HWCL_ProjectPacketPose (entity_state3_t *base, vec3_t origins[2], vec3_t angles[2],
-		int *frame, int numframes, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
+extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, int numframes, double msgtime,
+		const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 extern void HWCL_ApplyPacketFields (entity_t *ent, const hwcl_entity_state_t *state);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
@@ -832,12 +832,8 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 	model_changed = ent->model != model;
 	if (model_changed && ent->efrag)
 		R_RemoveEfrags (ent);
-	reset = HWCL_ProjectPacketPose (&ent->baseline, ent->msg_origins, ent->msg_angles,
-			&ent->frame, model ? model->numframes : 0, state, new_update, model_changed);
-	if (reset)
-		ent->forcelink = true;
-	ent->msgtime = cl.mtime[0];
-	ent->model = model;
+	reset = HWCL_ProjectPacketPose (ent, model, model ? model->numframes : 0, cl.mtime[0],
+			state, new_update, model_changed);
 	if (player)
 	{
 		int slot = entitynum - 1;

@@ -2221,18 +2221,24 @@ unsafe extern "C" fn next_entity(
 // replace the baseline origin or angles with the incoming packet sample.
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_ProjectPacketPose"]
-extern "C" fn project_packet_pose(
-    base: &mut Base, origins: &mut [Vec3; 2], angles: &mut [Vec3; 2],
-    frame: &mut i32, numframes: i32,
+unsafe extern "C" fn project_packet_pose(
+    ent: *mut u8, model: Model, numframes: i32, msgtime: f64,
     state: &crate::cl_entities_hw::Entity, advance: i32, model_changed: i32,
 ) -> i32 {
+    let base = &mut field!(ent, baseline, Base);
     let reset = base.flags & BE_ON == 0 || model_changed != 0;
     base.flags = BE_ON;
     hw_baseline_fields(&mut base.values, state);
     base.values.effects = state.effects as u8;
     base.values.alpha = state.alpha as u8;
+    let origins = &mut field!(ent, msg_origins, [Vec3; 2]);
+    let angles = &mut field!(ent, msg_angles, [Vec3; 2]);
     crate::cl_clock::push_pose(origins, angles, state.origin, state.angles, advance != 0, reset);
-    *frame = model_frame(state.frame, numframes);
+    // Only relinking consumes a pending snap, not a later packet.
+    if reset { field!(ent, forcelink, i32) = 1; }
+    field!(ent, msgtime, f64) = msgtime;
+    field!(ent, model, Model) = model;
+    field!(ent, frame, i32) = model_frame(state.frame, numframes);
     reset as i32
 }
 
