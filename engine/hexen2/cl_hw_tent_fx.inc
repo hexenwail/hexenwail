@@ -791,7 +791,8 @@ static void HWCL_UpdateAcidBlob (hwcl_explosion_t *ex)
 	}
 }
 
-extern void HWCL_LaunchPuff (vec3_t origin, vec3_t velocity, float cosine, float sine, int reused);
+extern void HWCL_TeleportLinger (hwcl_explosion_t *ex, double now, float duration);
+extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, float cosine, float sine, int reused);
 extern void HWCL_StepPuff (vec3_t velocity, const vec3_t delta, const vec3_t direction, double rise);
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
@@ -824,17 +825,9 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 		{
 			angle = HWCL_FRANDOM() * 3.14159;
 			VectorCopy (ex->origin, ex2->origin);
-			VectorCopy (ex->origin, ex2->angles);
 			q_sincosrad (angle, &sine, &cosine);
-			HWCL_LaunchPuff (ex2->origin, ex2->velocity, cosine, sine, ex2 == ex);
-			ex2->startTime = cl.time;
-			ex2->endTime = ex2->startTime + 3.2;
-			ex2->scale = 100;
-			ex2->data = 0;
-			ex2->skin = 0;
+			HWCL_LaunchPuff (ex2, cl.time, cosine, sine, ex2 == ex);
 			ex2->frameFunc = HWCL_TelPuffMove;
-			ex2->flags |= MLS_ABSLIGHT;
-			ex2->abslight = 128;
 		}
 	}
 
@@ -1593,13 +1586,8 @@ static void HWCL_TEntEffect (int type)
 		if (!ex)
 			return;
 		VectorCopy (pos, ex->origin);
-		ex->startTime = cl.time;
-		ex->flags |= MLS_ABSLIGHT;
-		ex->abslight = 128;
+		HWCL_TeleportLinger (ex, cl.time, duration);
 		ex->frameFunc = HWCL_TelEffectUpdate;
-		ex->skin = 0;
-		ex->scale = 0;
-		ex->endTime = ex->startTime + duration;
 		return;
 	}
 
