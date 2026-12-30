@@ -22,6 +22,7 @@ engine/rust/src/net_udp_socket.rs	#2112: Pass platform-sized handles unchanged a
 engine/rust/src/net_win_h2.rs	#2112: On the network thread, pair each successful Winsock startup with cleanup and use only the installed driver table and live socket handles.
 engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A reservation can restart at offset zero; recompute the print destination after overflow instead of writing before the allocation.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
+engine/rust/src/cl_effect.rs	#2277: The packet thread owns all 256 slots. A successful byte selects one; HW emits the live missile origin synchronously before releasing its entity. Failed HW reads leave the pool untouched.
 engine/rust/src/cl_entities_hw.rs	#2227: The packet thread owns disjoint player, scratch and status storage. Scalar reads do not reenter. A complete local sample points into caller-owned storage consumed synchronously by prediction; failed reads return null.
 engine/rust/src/cl_parse_h2.rs	#2275: The packet thread owns the 32-entry HUD array, separate from MSG and optional scoreboard storage. Bound each destination independently and drain discarded HW values. #2273 text and origins are consumed before scratch reuse.
 engine/rust/src/cl_punch.rs	#2269: Decay borrows disjoint punch, timestamp and history fields only for a synchronous safe update. Time and decayed pitch are copied scalars.

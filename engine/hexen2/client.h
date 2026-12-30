@@ -666,7 +666,7 @@ void CL_ClearEffects (void);
 void CL_EndEffect (void);
 void CL_ParseEffect (void);
 void CL_ParseHWEffect (int type);
-void CL_EndHWEffect (int idx);
+qboolean CL_ParseEndHWEffect (void);
 void CL_UpdateHWEffect (int idx, int type, int command,
 		float value, const vec3_t angles, const vec3_t origin, int extra);
 void CL_TurnHWEffect (int idx, const vec3_t origin, const vec3_t velocity);

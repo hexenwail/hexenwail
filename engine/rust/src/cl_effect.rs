@@ -186,17 +186,6 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_EndHWEffect(idx: i32) {
-        let Some(e) = (&*(&raw const cl.effects)).get(idx as usize) else {
-            return;
-        };
-        if matches!(e.kind, 68 | 72) {
-            R_ParticleExplosion(&EFFECT_ENTITIES[e.data.missile.entity as usize].origin);
-        }
-        free(idx as usize);
-    }
-
-    #[no_mangle]
     pub unsafe extern "C" fn CL_TurnHWEffect(idx: i32, origin: &Vec3, velocity: &Vec3) {
         let Some(e) = (&mut *(&raw mut cl.effects)).get_mut(idx as usize) else {
             return;
@@ -1505,12 +1494,33 @@ mod live {
         cl.active_effects[index / 32] |= 1 << (index % 32);
     }
 
+    unsafe fn end_effect(hw: bool) -> bool {
+        let index = byte();
+        // HW stops on a sticky error even if the slot byte was available.
+        // H2 still releases a readable slot before its next packet check.
+        if index < 0 || (hw && crate::msg_io::msg_badread != 0) {
+            return false;
+        }
+        let index = index as usize;
+        if hw {
+            let effect = &cl.effects[index];
+            if matches!(effect.kind, 68 | 72) {
+                let entity = effect.data.missile.entity as usize;
+                R_ParticleExplosion(&EFFECT_ENTITIES[entity].origin);
+            }
+        }
+        free(index);
+        true
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_ParseEndHWEffect() -> i32 {
+        end_effect(true) as i32
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn CL_EndEffect() {
-        let index = crate::msg_io::MSG_ReadByte();
-        if index >= 0 {
-            free(index as usize);
-        }
+        end_effect(false);
     }
 
     #[no_mangle]
