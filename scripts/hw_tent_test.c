@@ -1959,6 +1959,24 @@ static void test_effects (void)
 				ex->velocity[1] == s * 10 && ex->endTime == cl.time + 0.5 && ex->flags == DRF_TRANSLUCENT,
 				"paired teleport smoke launch", n);
 	}
+	/* The same all-ones short is a valid coordinate and a fallback skin. */
+	reset_world ();
+	begin (HWTE_HWTELEPORT);
+	put_short (-1);
+	put_short (17);
+	put_short (-27);
+	put_short (-1);
+	run_exact (HWTE_HWTELEPORT, "signed fractional teleport");
+	expect (live_explosions () == 17 && hwcl_explosions[0].skin == 0,
+			"signed skin fallback keeps both rings", HWTE_HWTELEPORT);
+	for (n = 0; n < 17; ++n)
+	{
+		ex = &hwcl_explosions[n];
+		expect (ex->origin[0] == -.125f && ex->origin[1] == 2.125f &&
+				ex->origin[2] == -3.375f + (n && !(n & 1) ? 64 : 0),
+				"teleport flash and rings preserve signed eighths", n);
+	}
+
 	/* Stop at playback, flash lookup or smoke lookup, respectively. */
 	for (int stage = 0; stage < 3; ++stage)
 	{

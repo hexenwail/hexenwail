@@ -1370,16 +1370,22 @@ extern "C" fn teleport_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, ski
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryTeleport"]
-extern "C" fn try_teleport(
-    pos: &mut Vec3, now: f64, skin: i32, draw: extern "C" fn() -> i32,
+#[export_name = "HWCL_TryReadTeleport"]
+extern "C" fn try_read_teleport(
+    now: f64, point: extern "C" fn(&mut Vec3) -> i32, short: extern "C" fn() -> i32,
+    read_ok: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     play: extern "C" fn(i32, &mut Vec3) -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     flash: extern "C" fn(*mut u8, &Vec3, f64, i32),
     sincos_deg: extern "C" fn(f32, &mut f32, &mut f32),
     emit: extern "C" fn(*mut u8, &Vec3, &Vec3, f64, f64),
 ) -> i32 {
-    let status = play(effect_sound(49, 0, draw), pos);
+    let mut pos = [0.0; 3];
+    if point(&mut pos) == 0 { return 0; }
+    let skin = short();
+    // A complete -1 skin falls back to skin zero; a short read emits nothing.
+    if read_ok() == 0 { return 0; }
+    let status = play(effect_sound(49, 0, draw), &mut pos);
     if status != 0 { return status; }
 
     // A missing flash does not suppress the rings. Cancellation stops
@@ -1387,7 +1393,7 @@ extern "C" fn try_teleport(
     let mut model = core::ptr::null_mut();
     let status = resolve(50, &mut model);
     if status != 0 { return status; }
-    if !model.is_null() { flash(model, pos, now, skin); }
+    if !model.is_null() { flash(model, &pos, now, skin); }
     let status = resolve(51, &mut model);
     if status != 0 || model.is_null() { return status; }
 
@@ -1397,7 +1403,7 @@ extern "C" fn try_teleport(
         let (mut s, mut c) = (0.0, 0.0);
         sincos_deg((spoke * 45) as f32, &mut s, &mut c);
         let velocity = [c * 10.0, s * 10.0, 0.0];
-        emit(model, pos, &velocity, now, now + 0.5);
+        emit(model, &pos, &velocity, now, now + 0.5);
         emit(model, &upper, &velocity, now, now + 0.5);
     }
     0

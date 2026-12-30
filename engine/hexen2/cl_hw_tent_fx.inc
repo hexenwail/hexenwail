@@ -340,7 +340,8 @@ static void HWCL_EmitTeleportFlash (qmodel_t *model, const vec3_t pos, double no
 }
 
 _Static_assert (HWM_TELEPORT == 50 && HWM_TELESMK2 == 51, "cl_tent.rs teleport models");
-extern int HWCL_TryTeleport (vec3_t pos, double now, int skin, int (*draw)(void),
+extern int HWCL_TryReadTeleport (double now, int (*point)(vec3_t), int (*skin)(void),
+		int (*read_ok)(void), int (*draw)(void),
 		int (*play)(int, vec3_t), int (*resolve)(int, qmodel_t **),
 		void (*flash)(qmodel_t *, const vec3_t, double, int),
 		void (*sincos_deg)(float, float *, float *),
@@ -905,7 +906,7 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* effects                                                             */
 /* ------------------------------------------------------------------ */
 
-static int HWCL_EmitterReadOK (void)
+static int HWCL_EffectReadOK (void)
 {
 	return !msg_badread;
 }
@@ -1165,7 +1166,7 @@ static void HWCL_TEntEffect (int type)
 {
 	hwcl_explosion_t	*ex;
 	vec3_t	pos, vel, org;
-	int	i, cnt, ent;
+	int	i, ent;
 
 	switch (type)
 	{
@@ -1306,11 +1307,8 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_HWTELEPORT:
-		HWCL_ReadCoords (pos);
-		cnt = MSG_ReadShort ();		/* skin# */
-		if (msg_badread)
-			return;
-		Host_Propagate (HWCL_TryTeleport (pos, cl.time, cnt, rand, HWCL_PlayTeleport,
+		Host_Propagate (HWCL_TryReadTeleport (cl.time, HWCL_ReadTEntPoint, MSG_ReadShort,
+				HWCL_EffectReadOK, rand, HWCL_PlayTeleport,
 				HWCL_TryEffectModel, HWCL_EmitTeleportFlash, q_sincosdeg, HWCL_EmitTeleportSmoke));
 		return;
 
@@ -1418,7 +1416,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
 		Host_Propagate (HWCL_TryReadEmitter (type, HWCL_ReadTEntPoint, MSG_ReadLong,
-				MSG_ReadCoord, HWCL_EmitterReadOK, HWCL_SpawnEmitter, HWCL_MeteorSound));
+				MSG_ReadCoord, HWCL_EffectReadOK, HWCL_SpawnEmitter, HWCL_MeteorSound));
 		return;
 
 	case HWTE_LINE_EXPLOSION:
