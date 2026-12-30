@@ -2695,10 +2695,23 @@ static void test_effects (void)
 	{
 		reset_world ();
 		hwcl_explosion_t emitter = {0};
-		meteor_roll = roll;
-		int status = HWCL_TryMeteorWave (&emitter, .0625, draw_meteor, HWCL_TryEffectModel, HWCL_EmitMeteor);
-		expect (!status && live_explosions () == 1 + (roll == 125) && meteor_roll == roll + 1,
-			"meteor threshold is inclusive and consumed once", roll);
+		VectorSet (emitter.origin, 10, -20, 30);
+		meteor_roll = roll - 6; /* first launch precedes the fractional roll */
+		int status = HWCL_TryMeteorWave (&emitter, 3.25, .0625, draw_meteor,
+				HWCL_TryEffectModel, HWCL_EmitMeteor);
+		int count = 1 + (roll == 125);
+		expect (!status && live_explosions () == count && meteor_roll == roll + 1 + 6 * (count - 1),
+			"meteor threshold follows six draws and is inclusive", roll);
+		for (n = 0; n < count; ++n)
+		{
+			int first = roll - 6 + 7 * n;
+			ex = &hwcl_explosions[n];
+			expect (ex->origin[0] == 10 + first - 80 && ex->origin[1] == -20 + first + 1 - 80 &&
+					ex->origin[2] == 30 && ex->velocity[0] == first + 2 - 90 &&
+					ex->velocity[1] == first + 3 - 90 && ex->velocity[2] == -1600 - (first + 4) &&
+					ex->scale == 200 + (first + 5) % 120 && ex->startTime == 3.25 && ex->endTime == 5.25,
+					"meteor launch consumes the wave draw stream in order", n);
+		}
 	}
 	reset_world ();
 	cancel_model = 3;

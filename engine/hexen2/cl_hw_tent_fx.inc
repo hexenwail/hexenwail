@@ -715,9 +715,8 @@ static void HWCL_EmitBonePiece (qmodel_t *model, int id, const void *motion)
 	ex->data = 250;
 }
 
-extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double dt, int (*draw)(void),
-		int (*resolve)(int, qmodel_t **), void (*emit)(hwcl_explosion_t *, qmodel_t *));
-extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, int (*draw)(void));
+extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double now, double dt, int (*draw)(void),
+		int (*resolve)(int, qmodel_t **), void (*emit)(hwcl_explosion_t *, qmodel_t *, const void *));
 extern int HWCL_MeteorImpact (hwcl_explosion_t *ex, float *distance, double dt,
 		int (*empty)(vec3_t));
 static int HWCL_FallingMeteorSprites (const vec3_t pos, int count);
@@ -749,20 +748,26 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 	ex->endTime = cl.time;
 }
 
-static void HWCL_EmitMeteor (hwcl_explosion_t *emitter, qmodel_t *model)
+static void HWCL_EmitMeteor (hwcl_explosion_t *emitter, qmodel_t *model, const void *motion)
 {
-	/* Allocation can recycle the emitter itself. Read it only afterwards. */
+	/* A recycled emitter has zero origin and travel distance. */
 	hwcl_explosion_t *meteor = HWCL_AllocExplosion ();
+	memcpy (meteor, motion, offsetof(hwcl_explosion_t, model));
 	meteor->model = model;
-	VectorCopy (emitter->origin, meteor->origin);
-	HWCL_LaunchMeteor (meteor, cl.time, rand);
 	meteor->frameFunc = HWCL_MeteorBlastThink;
-	meteor->data = emitter->data;
+	if (meteor != emitter)
+	{
+		meteor->origin[0] += emitter->origin[0];
+		meteor->origin[1] += emitter->origin[1];
+		meteor->origin[2] = emitter->origin[2];
+		meteor->data = emitter->data;
+	}
 }
 
 static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 {
-	Host_Propagate (HWCL_TryMeteorWave (ex, host_frametime, rand, HWCL_TryEffectModel, HWCL_EmitMeteor));
+	Host_Propagate (HWCL_TryMeteorWave (ex, cl.time, host_frametime, rand,
+			HWCL_TryEffectModel, HWCL_EmitMeteor));
 }
 
 _Static_assert (rt_blood == 2 && rt_vorpal == 11 && MLS_ABSLIGHT == 7,
