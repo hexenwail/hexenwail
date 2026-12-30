@@ -1563,7 +1563,6 @@ mod live {
         fn CL_Muzzle_EffectTrail(ent: *const RenderEntity, start: *mut Vec3, end: *mut Vec3)
             -> i32;
         fn Mod_PointInLeaf(point: *const Vec3, world: *mut u8) -> *const crate::brush_types::Leaf;
-        fn R_RocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32);
         fn R_RunParticleEffect4(pos: *const Vec3, radius: f32, color: i32, kind: i32, count: i32);
     }
 
@@ -1596,8 +1595,7 @@ mod live {
                 // only the two distinct local endpoints.
                 if unsafe { CL_Muzzle_EffectTrail(ent, &mut old, &mut end) >= 0 } {
                     if e.kind == 73 {
-                        // SAFETY: the trail may write both local vectors.
-                        unsafe { R_RocketTrail(&mut old, &mut end, 12) };
+                        crate::cl_tent::rocket_trail(&mut old, &mut end, 12);
                     } else {
                         // SAFETY: client RNG, synchronous local point read.
                         unsafe { R_RunParticleEffect4(&end, 10.0, 368 + rand() % 16, 3, 3) };
@@ -1937,8 +1935,7 @@ mod live {
             let Some(trail) = ChunkTrails::Hexen2.trail(c.material as i32, moving) else {
                 continue;
             };
-            // SAFETY: local start and live child endpoint are distinct.
-            unsafe { R_RocketTrail(&mut old, &mut ent.origin, trail) };
+            crate::cl_tent::rocket_trail(&mut old, &mut ent.origin, trail);
         }
         true
     }

@@ -383,7 +383,7 @@ _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE =
 		"cl_tent.rs Purify impact");
 extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now,
-		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t, int),
+		void (*direction)(float, float, float, vec3_t),
 		void (*emit)(qmodel_t *, const void *));
 
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
@@ -496,7 +496,7 @@ _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke ==
 		(DRF_TRANSLUCENT | MLS_ABSLIGHT) == 135, "cl_tent.rs chunk presentation");
 extern int HWCL_TryStepChunk (hwcl_explosion_t *ex, int material, int moving,
 		double now, double dt, double gravity, float (*normalize)(vec3_t), int (*draw)(void),
-		hwcl_particle_box_fn splash, void (*trail)(vec3_t, vec3_t, int));
+		hwcl_particle_box_fn splash);
 
 static float HWCL_NormalizeFast (vec3_t velocity)
 {
@@ -507,7 +507,7 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryStepChunk (ex, (int)ex->data, HWCL_TEntEmpty (ex->origin),
 			cl.time, host_frametime, movevars.gravity, HWCL_NormalizeFast, rand,
-			R_RunParticleEffect2, R_RocketTrail));
+			R_RunParticleEffect2));
 }
 
 _Static_assert (HWTE_METEORHIT == 37 && HWTE_ICEHIT == 42 && HWTE_AXE_EXPLODE == 52 &&
@@ -548,13 +548,12 @@ _Static_assert (HWTE_PURIFY2_MISSILE == 71 && HWTE_SWORD_SHOT == 72 && HWTE_METE
 		HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79 && HWTE_ACID_BLOB_FLY == 80 &&
 		rt_smoke == 1 && rt_acidball == 16 && HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 &&
 		HWEX_STILL_FRAME == 4 && DRF_TRANSLUCENT == 128, "cl_tent.rs shot launch styles");
-extern void HWCL_StepShot (hwcl_explosion_t *ex, int trail, float *data, double now, double dt,
-		void (*draw_trail)(vec3_t, vec3_t, int));
+extern void HWCL_StepShot (hwcl_explosion_t *ex, int trail, float *data, double now, double dt);
 
 static void HWCL_UpdateShot (hwcl_explosion_t *ex)
 {
 	/* Both endpoints include the muzzle slide until this callback returns. */
-	HWCL_StepShot (ex, ex->trail, &ex->data, cl.time, host_frametime, R_RocketTrail);
+	HWCL_StepShot (ex, ex->trail, &ex->data, cl.time, host_frametime);
 }
 
 _Static_assert (HWTE_HWRAVENDIE == 38 && HWTE_HWRAVENEXPLODE == 39, "cl_tent.rs raven packets");
@@ -572,7 +571,6 @@ extern int HWCL_TryReadExplosionLine (int (*point)(vec3_t), float (*normalize)(v
 
 _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
 extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
-		vec3_t start, vec3_t end, void (*draw_trail)(vec3_t, vec3_t, int),
 		int (*draw)(void),
 		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
@@ -582,7 +580,7 @@ static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 {
 	/* Allocation can recycle the shot after the trail has been drawn. */
 	Host_Propagate (HWCL_TryTrailSprite (shot, shot->trail, cl.time, host_frametime,
-			shot->oldorg, shot->origin, R_RocketTrail, rand,
+			rand,
 			HWCL_AllocChild, HWCL_EmitChild));
 }
 
@@ -593,8 +591,7 @@ extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int 
 		hwcl_explosion_update_fn meteor, hwcl_explosion_update_fn teleport,
 		hwcl_spawn_motion_fn spawn);
 _Static_assert (rt_magicmissile == 13, "cl_tent.rs teleport puff trail");
-extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t),
-		void (*draw_trail)(vec3_t, vec3_t, int));
+extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
 extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt, double end,
 		void (*stop)(hwcl_explosion_t *),
 		int (*draw)(void), double unit, void (*sincos_rad)(float, float *, float *),
@@ -603,7 +600,7 @@ extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
-	HWCL_StepPuff (ex, rand, 1.0 / RAND_MAX, HWCL_NormalizeFast, R_RocketTrail);
+	HWCL_StepPuff (ex, rand, 1.0 / RAND_MAX, HWCL_NormalizeFast);
 }
 
 static void HWCL_StopPuffs (hwcl_explosion_t *parent)
@@ -664,7 +661,7 @@ typedef hwcl_explosion_t *(*hwcl_burst_alloc_fn)(qmodel_t *, const vec3_t, vec3_
 typedef void (*hwcl_burst_emit_fn)(hwcl_explosion_t *, const void *);
 _Static_assert (rt_fireball == 7, "cl_tent.rs meteor trail");
 extern int HWCL_TryStepMeteor (hwcl_explosion_t *ex, float *distance, double dt,
-		int (*empty)(vec3_t), void (*trail)(vec3_t, vec3_t, int),
+		int (*empty)(vec3_t),
 		double now, int (*draw)(void),
 		hwcl_burst_alloc_fn alloc, hwcl_burst_emit_fn emit,
 		void (*retire)(hwcl_explosion_t *));
@@ -701,7 +698,7 @@ static void HWCL_RetireMeteor (hwcl_explosion_t *ex)
 
 static int HWCL_StepMeteor (hwcl_explosion_t *ex, double dt, int (*empty)(vec3_t))
 {
-	return HWCL_TryStepMeteor (ex, &ex->data, dt, empty, R_RocketTrail, cl.time, rand,
+	return HWCL_TryStepMeteor (ex, &ex->data, dt, empty, cl.time, rand,
 			HWCL_AllocBurst, HWCL_SetMotion, HWCL_RetireMeteor);
 }
 
@@ -847,7 +844,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_PURIFY1_EFFECT:
 		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,
-				MSG_ReadShort, HWCL_EffectReadOK, cl.time, HWCL_TEntDirection, R_RocketTrail,
+				MSG_ReadShort, HWCL_EffectReadOK, cl.time, HWCL_TEntDirection,
 				HWCL_EmitMotion));
 		return;
 

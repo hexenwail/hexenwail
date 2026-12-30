@@ -724,16 +724,23 @@ fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mut f32) -> i
     0
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
-type RocketTrail = extern "C" fn(*mut Vec3, *mut Vec3, i32);
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
+pub(crate) fn rocket_trail(start: &mut Vec3, end: &mut Vec3, kind: i32) {
+    extern "C" {
+        fn R_RocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32);
+    }
+    // SAFETY: the client renderer may advance the distinct writable
+    // endpoints synchronously, but retains neither after drawing.
+    unsafe { R_RocketTrail(start, end, kind) };
+}
 
 // The frame has already been selected; draw before changing the shot.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepShot"]
 extern "C" fn step_shot(
-    ex: &mut ExplosionMotion, trail: i32, data: &mut f32, now: f64, dt: f64, draw_trail: RocketTrail,
+    ex: &mut ExplosionMotion, trail: i32, data: &mut f32, now: f64, dt: f64,
 ) {
-    draw_trail(&mut ex.previous, &mut ex.origin, trail);
+    rocket_trail(&mut ex.previous, &mut ex.origin, trail);
     const BLOOD: i32 = 2;
     const VORPAL: i32 = 11;
     match trail {
@@ -777,7 +784,6 @@ extern "C" fn try_step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
     splash: ParticleBox,
-    trail: RocketTrail,
 ) -> i32 {
     if moving == 0 {
         let status = chunk_impact(ex, material, normalize, random, splash);
@@ -811,9 +817,9 @@ extern "C" fn try_step_chunk(
             smoke[1] += (random() % 7 - 3) as f32;
             smoke[2] += 16.0;
         }
-        trail(&mut smoke, &mut ex.origin, kind);
+        rocket_trail(&mut smoke, &mut ex.origin, kind);
     } else {
-        trail(&mut ex.previous, &mut ex.origin, kind);
+        rocket_trail(&mut ex.previous, &mut ex.origin, kind);
     }
     0
 }
@@ -1092,14 +1098,13 @@ extern "C" fn try_read_purify_impact(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64, direction: DirectionFn,
-    trail: extern "C" fn(&mut Vec3, &mut Vec3, i32),
     emit: MotionEmit,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
     mark_impact(&end, 58, 0, 0);
-    trail(&mut packet.origin, &mut end, 19); // rt_purify
+    rocket_trail(&mut packet.origin, &mut end, 19); // rt_purify
     let status = hw_sound(0, 25, &mut packet.origin);
     if status != 0 { return status; }
     let status = hw_sound(0, 26, &mut end);
@@ -1184,14 +1189,18 @@ fn unit_draw(draw: extern "C" fn() -> i32, unit: f64) -> f64 {
 #[cfg(feature = "cl_hw_serverdata")]
 const SMOKE_RING: i32 = 7;
 
+/// # Safety
+/// The client owns a live shot with an exclusive motion prefix. Trail
+/// drawing must finish before child allocation can recycle that slot.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryTrailSprite"]
-extern "C" fn try_trail_sprite(
-    shot: *mut u8, trail: i32, now: f64, dt: f64,
-    start: *mut Vec3, end: *mut Vec3, draw_trail: RocketTrail, draw: extern "C" fn() -> i32,
+unsafe extern "C" fn try_trail_sprite(
+    shot: *mut ExplosionMotion, trail: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
     alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
-    draw_trail(start, end, trail);
+    // SAFETY: borrow only for drawing, never across lookup or allocation.
+    let motion = unsafe { &mut *shot };
+    rocket_trail(&mut motion.previous, &mut motion.origin, trail);
     let ring = trail == 19;
     let spawn = if ring {
         // Purify draws once even at a guaranteed spawn rate.
@@ -1215,7 +1224,7 @@ extern "C" fn try_trail_sprite(
             sprite.animation = SMOKE_RING;
             sprite.velocity[2] = 15.0;
         }
-        let slot = alloc(shot, model, Some(&mut sprite.origin), Some(&mut sprite.angles), None);
+        let slot = alloc(shot.cast(), model, Some(&mut sprite.origin), Some(&mut sprite.angles), None);
         sprite.angles[2] += 90.0;
         emit(slot, &sprite, None, 0.0);
     })
@@ -1263,10 +1272,10 @@ extern "C" fn try_meteor_wave(
 #[cfg(feature = "cl_hw_serverdata")]
 fn step_meteor_flight(
     ex: &mut ExplosionMotion, distance: &mut f32, dt: f64,
-    empty: extern "C" fn(&mut Vec3) -> i32, trail: RocketTrail,
+    empty: extern "C" fn(&mut Vec3) -> i32,
 ) -> bool {
     // The renderer may advance the starting point used by collision probes.
-    trail(&mut ex.previous, &mut ex.origin, 7); // rt_fireball
+    rocket_trail(&mut ex.previous, &mut ex.origin, 7); // rt_fireball
     *distance = (*distance as f64 - 1600.0 * dt) as f32;
     if *distance <= 0.0 { return true; }
 
@@ -1301,13 +1310,13 @@ type BurstEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 #[export_name = "HWCL_TryStepMeteor"]
 unsafe extern "C" fn try_step_meteor(
     slot: *mut ExplosionMotion, distance: *mut f32, dt: f64,
-    empty: extern "C" fn(&mut Vec3) -> i32, trail: RocketTrail,
+    empty: extern "C" fn(&mut Vec3) -> i32,
     now: f64, draw: extern "C" fn() -> i32,
     alloc: BurstAlloc, emit: BurstEmit,
     retire: extern "C" fn(*mut u8),
 ) -> i32 {
     // SAFETY: these disjoint borrows end before allocation can reuse the meteor.
-    let hit = unsafe { step_meteor_flight(&mut *slot, &mut *distance, dt, empty, trail) };
+    let hit = unsafe { step_meteor_flight(&mut *slot, &mut *distance, dt, empty) };
     if !hit { return 0; }
 
     // Origin is the first field. Keep its live address, not a snapshot:
@@ -2721,7 +2730,7 @@ fn launch_puff(
 #[export_name = "HWCL_StepPuff"]
 extern "C" fn step_puff(
     ex: &mut ExplosionMotion, draw: extern "C" fn() -> i32, unit: f64,
-    normalize: extern "C" fn(&mut Vec3) -> f32, draw_trail: RocketTrail,
+    normalize: extern "C" fn(&mut Vec3) -> f32,
 ) {
     let rise = unit_draw(draw, unit);
     let delta: Vec3 = core::array::from_fn(|i| ex.angles[i] - ex.origin[i]);
@@ -2733,7 +2742,7 @@ extern "C" fn step_puff(
     velocity[1] = -(direction[0] * 320.0) + delta[1];
     velocity[2] = (velocity[2] as f64 + rise) as f32;
     if velocity[2] > 40.0 { velocity[2] = 30.0; }
-    draw_trail(&mut ex.previous, &mut ex.origin, 13); // rt_magicmissile
+    rocket_trail(&mut ex.previous, &mut ex.origin, 13); // rt_magicmissile
 }
 
 extern "C" {

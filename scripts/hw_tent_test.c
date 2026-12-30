@@ -375,11 +375,13 @@ static dlight_t *CL_AllocDlight (int key) { (void)key; return &test_dlight; }
 
 static int chunk_trail;
 static vec3_t trail_start, trail_end;
-static void R_RocketTrail (vec3_t a, vec3_t b, int t)
+static int advance_trail;
+void R_RocketTrail (vec3_t a, vec3_t b, int t)
 {
 	VectorCopy (b, trail_end);
 	chunk_trail = t;
 	VectorCopy (a, trail_start);
+	if (advance_trail) a[0] += 8;
 }
 static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
 {
@@ -807,11 +809,11 @@ static void test_puff_motion (void)
 	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;
 	puff_roll = 2;
-	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast, R_RocketTrail);
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (!puff.velocity[0] && !puff.velocity[1] && puff.velocity[2] == 40,
 			"centred puff keeps vertical speed at forty", -1);
 	puff_roll = 1;
-	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast, R_RocketTrail);
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
 	reset_world ();
 }
@@ -3280,6 +3282,19 @@ static void test_effects (void)
 		expect (!memcmp (meteor.origin, meteor_block && probes ? last : end, sizeof(end)),
 			"meteor keeps last free point only on collision", meteor_block);
 	}
+	/* A blocked first probe must roll back to the renderer-advanced start. */
+	{
+		reset_world ();
+		hwcl_explosion_t meteor = {0};
+		meteor.origin[0] = 48;
+		meteor.data = 160;
+		meteor_block = advance_trail = 1;
+		meteor_probes = 0;
+		int status = HWCL_StepMeteor (&meteor, .05, meteor_empty);
+		advance_trail = 0;
+		expect (!status && meteor_probes == 1 && meteor_points[0][0] == 12 && meteor.origin[0] == 8,
+			"meteor probes and rolls back from the advanced trail start", -1);
+	}
 	/* Compare the next random value after the entire wave, not just its count. */
 	static const struct { double dt; int whole, threshold; } waves[] = {
 		{0, 0, -1}, {.00625, 0, 25}, {.05, 2, -1}, {.0625, 1, 25}
@@ -3444,7 +3459,7 @@ static void test_effects (void)
 		sound_roll = rates[i].roll;
 		int loads = mod_calls;
 		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt,
-				ex->oldorg, ex->origin, R_RocketTrail, draw_sound,
+				draw_sound,
 				HWCL_AllocChild, HWCL_EmitChild);
 		expect (!status && live_explosions () == 1 + rates[i].spawn &&
 				mod_calls == loads + rates[i].spawn &&
