@@ -35,7 +35,7 @@ int HWCL_BuildConnect (char packet[512], int portals, const char *name,
 		int playerclass, int colors, const char *spectator);
 /* True accepts the connection. Otherwise print non-NULL text before the next string read. */
 qboolean HWCL_ReadReply (qboolean connecting, const char **text);
-void HWCL_CleanInfoValue (char dst[64], const char *src);
+sizebuf_t *HWCL_ReliableMessage (void);
 void HWCL_SetInfo (const char *key, const char *value);
 /* Send a console command line to the HexenWorld server.  False when not
  * connected (still handshaking, or no HexenWorld session at all). */

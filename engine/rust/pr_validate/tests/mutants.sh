@@ -55,7 +55,7 @@ done <<'MUTANTS'
 validate@short header@filelen < HEADER_SIZE@filelen <= HEADER_SIZE
 validate@v6 width@6 => (8, 8)@6 => (16, 12)
 validate@string EOF@ || strings.end == len@
-validate@termination@*raw.add(strings.end as usize - 1) != 0@*raw.add(strings.end as usize - 1) == 0
+validate@termination@bytes[strings.end as usize - 1] != 0@bytes[strings.end as usize - 1] == 0
 validate@alignment@lump.start & 3@lump.start & 1
 validate@touching lumps@other.start < lump.end@other.start <= lump.end
 validate@save flag@d.kind & !DEF_SAVEGLOBAL@d.kind

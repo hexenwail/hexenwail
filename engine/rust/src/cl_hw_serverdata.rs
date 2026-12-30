@@ -11,6 +11,7 @@ use crate::msg_io::{msg_badread, MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
 mod info_pair;
 
 extern "C" {
+    fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
@@ -29,12 +30,30 @@ fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) {
 }
 
 /// # Safety
-/// `src` is terminated and disjoint from the 64-byte setinfo buffer.
+/// The client thread owns the netchan. `text` must be a terminated string
+/// disjoint from the reliable queue and stable across overflow diagnostics.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_CleanInfoValue(dst: *mut c_char, src: *const c_char) {
-    // SAFETY: the caller supplies a disjoint fixed-size output and C string.
-    let (out, text) = unsafe { (&mut *dst.cast::<[c_char; 64]>(), core::ffi::CStr::from_ptr(src)) };
-    clean_value(out, text);
+pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
+    let message = HWCL_ReliableMessage();
+    if message.is_null() { return 0; }
+    crate::msg_io::MSG_WriteStringCmd(message, text);
+    1
+}
+
+/// # Safety
+/// The client thread supplies a fixed userinfo key and terminated value.
+/// The queue is used synchronously; no borrow spans a sizebuf diagnostic.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_SetInfo(key: *const c_char, value: *const c_char) {
+    let message = HWCL_ReliableMessage();
+    if message.is_null() { return; }
+    let mut clean = [0; 64];
+    clean_value(clean.as_mut_ptr(), value, clean.len() - 1);
+    // The longest live key is "bottomcolor". Keep the formatted command
+    // off the rotating va buffers used by console diagnostics.
+    let mut line = [0; 96];
+    q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%s\"".as_ptr(), key, clean.as_ptr());
+    crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr());
 }
 
 /// # Safety
@@ -105,9 +124,8 @@ pub unsafe extern "C" fn HWCL_ReadReply(connecting: c_int, text: &mut *const c_c
     const A2C_PRINT: c_int = b'n' as c_int;
 
     *text = core::ptr::null();
-    // SAFETY: HWCL_Frame selected the reader and checked the marker.
-    let reply = unsafe { MSG_ReadLong(); MSG_ReadByte() };
-    match reply {
+    MSG_ReadLong(); // HWCL_ProcessPacket selected the reader at the marker
+    match MSG_ReadByte() {
         S2C_CONNECTION => return (connecting != 0) as c_int,
         A2C_PRINT => {
             // The decoded datagram itself is not necessarily terminated.

@@ -31,6 +31,74 @@ pub extern "C" fn HWCL_TranslateEffectType(wire: i32) -> i32 {
     }
 }
 
+// Fixed HW payloads have no protocol-dependent field widths. Preflight
+// needs only their end offset; replay decodes the fields once. Volleys
+// use the turned mask instead. Zero means truncated, -1 means unknown.
+#[no_mangle]
+pub extern "C" fn CL_HWFixedEffectEnd(wire: i32, cursor: i32, packet_size: i32) -> i32 {
+    let width = match wire {
+        1 => 32, // rain
+        2 | 40 | 42 | 43 | 45 | 47 | 48 | 53 => 18,
+        3 | 54 => 10, // quake, drill
+        4 | 20..=23 | 26 | 27 | 35 | 37 | 39 | 56 | 58 | 70 | 71 | 73 | 74 => 22,
+        5..=19 | 24 | 25 | 28..=34 | 36 | 38 | 50 | 51 | 55 | 57 | 59..=69 | 72 => 6,
+        41 | 46 => 42, // shrapnel, bone ball
+        49 => 9, // scarab chain
+        _ => return -1,
+    };
+    if cursor < 0 || packet_size < cursor || packet_size - cursor < width {
+        return 0;
+    }
+    cursor + width
+}
+
+#[cfg(feature = "engine_storage")]
+use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
+
+// The standalone wire fixture supplies the same scalar readers in C.
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    #[link_name = "MSG_ReadAngle"]
+    fn angle() -> f32;
+    #[link_name = "MSG_ReadByte"]
+    fn byte() -> i32;
+    #[link_name = "MSG_ReadCoord"]
+    fn coord() -> f32;
+}
+
+struct VolleyHeader {
+    origin: [f32; 3],
+    angles: [f32; 3],
+    crossbow: Option<(i32, i32)>,
+    turned: i32,
+    active: i32,
+}
+
+unsafe fn bolt_pose() -> ([f32; 3], [f32; 3]) {
+    ([coord(), coord(), coord()], [angle(), angle(), 0.0])
+}
+
+unsafe fn volley_header(sheep: i32) -> VolleyHeader {
+    let (origin, angles) = bolt_pose();
+    VolleyHeader {
+        origin,
+        angles,
+        crossbow: (sheep == 0).then(|| (byte().min(5), byte())),
+        turned: byte() & 31,
+        active: byte() & 31,
+    }
+}
+
+// Preflight follows the entire five-bit mask, even when the renderer
+// only spawns three bolts or stops early on an allocation failure.
+#[no_mangle]
+pub unsafe extern "C" fn CL_SkipHWVolley(sheep: i32) {
+    let header = volley_header(sheep);
+    for _ in 0..header.turned.count_ones() {
+        bolt_pose();
+    }
+}
+
 type Slots = [u32; 8];
 
 // Choose the lowest unused index, not the most recently released one. Only
@@ -72,8 +140,7 @@ mod live {
     // SAFETY: both entity layouts consist of numbers and nullable pointers.
     static mut EFFECT_ENTITIES: [RenderEntity; ENTITY_COUNT] = unsafe { zeroed() };
     static mut USED: Slots = [0; 8];
-    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
-    use crate::server_client_h2::map::effect_types::{Effect, Xbow};
+    use crate::server_client_h2::map::effect_types::{Chunk, Effect, Xbow};
     type Vec3 = [f32; 3];
 
     struct Volley {
@@ -101,17 +168,16 @@ mod live {
     /// Own the packet cursor and effect RNG. `x` is the newly cleared
     /// crossbow payload, not borrowed by another reader.
     unsafe fn read_volley(x: &mut Xbow, sheep: i32) -> (Volley, &'static core::ffi::CStr) {
-        // SAFETY: MSG checks each fixed field against the active packet.
-        let (origin, angles) = unsafe { ([coord(), coord(), coord()], [angle(), angle(), 0.0]) };
+        let VolleyHeader { origin, angles, crossbow, turned, active } = volley_header(sheep);
         x.angle = angles;
-        if sheep == 0 {
-            // SAFETY: only the crossbow variant carries count and seed.
-            (x.bolts, x.seed) = unsafe { (byte().min(5), byte()) };
+        if let Some((bolts, seed)) = crossbow {
+            x.bolts = bolts;
+            x.seed = seed;
         } else {
             x.bolts = 5;
         }
-        // SAFETY: both masks are one checked byte, including on short reads.
-        (x.turned, x.active) = unsafe { (byte() & 31, byte() & 31) };
+        x.turned = turned;
+        x.active = active;
         let mut right = [0.0; 3];
         // SAFETY: input and outputs are disjoint; up is optional.
         unsafe { AngleVectors(&x.angle, &mut x.velocity, &mut right, ptr::null_mut()) };
@@ -148,11 +214,9 @@ mod live {
         let turned = x.turned & (1 << i) != 0;
         let mut aim = x.velocity;
         if turned {
-            // SAFETY: turned bolts alone carry these five checked fields.
-            let (origin, angles) = unsafe { ([coord(), coord(), coord()], [angle(), angle(), 0.0]) };
+            let (origin, angles) = bolt_pose();
             x.origin[i] = origin;
-            // SAFETY: only forward is requested; both vectors are local.
-            unsafe { AngleVectors(&angles, &mut aim, ptr::null_mut(), ptr::null_mut()) };
+            AngleVectors(&angles, &mut aim, ptr::null_mut(), ptr::null_mut());
         } else {
             x.origin[i] = v.origin;
         }
@@ -300,7 +364,9 @@ mod live {
     /// Own the active MSG cursor and live effect and renderer pools on the
     /// client thread. Consume the entire wire update before borrowing a slot.
     #[no_mangle]
-    pub unsafe extern "C" fn CL_UpdateHWEffect(idx: i32, wire: i32) {
+    pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
+        let idx = byte();
+        let wire = byte();
         // The wire type determines the tail even for a stale slot or an
         // unavailable renderer. Do not borrow the pool until it is complete.
         let mut command = 0;
@@ -331,13 +397,16 @@ mod live {
                     }
                 }
             }
-            _ => return,
+            // PF_updateeffect sends just the header for all other types.
+            // Return the ID for the client's once-per-type diagnostic.
+            _ => return wire,
         }
-        // SAFETY: no intervening packet or callback can reset the error.
-        if unsafe { crate::msg_io::msg_badread } != 0 { return; }
+        if crate::msg_io::msg_badread != 0 {
+            return -1;
+        }
         let kind = HWCL_TranslateEffectType(wire);
-        // SAFETY: both vectors are local and the live slot is checked below.
-        unsafe { apply_update(idx, kind, command, value, &angles, &origin, extra) };
+        apply_update(idx, kind, command, value, &angles, &origin, extra);
+        -1
     }
 
     /// # Safety

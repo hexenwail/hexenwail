@@ -5,6 +5,8 @@
 // Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::{
     edict_h2::{Edict, EntVars},
     net_loop_h2::{QSocket, NET_MAXMESSAGE},
@@ -105,9 +107,12 @@ pub struct ServerStatic {
 
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
+// SAFETY: The server and its map contain only numbers, raw pointers and
+// aggregates of these. Zero is the C startup state, before any map is live.
 pub static mut sv: Server = unsafe { core::mem::zeroed() };
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
+// SAFETY: All counts and flags start at zero and clients starts null.
 pub static mut svs: ServerStatic = unsafe { core::mem::zeroed() };
 
 #[cfg(not(feature = "engine_storage"))]
@@ -225,16 +230,24 @@ extern "C" {
     pub static mut sv_protocol_userset: i32;
 }
 
+/// # Safety
+/// Read only on the host thread while the server's protocol settings are live.
 pub unsafe fn is_js19(protocol: i32) -> bool {
-    protocol == PROTOCOL_RAVEN_112 && svs.js_protocol19 != 0
+    // SAFETY: The host serializes access to the selected protocol dialect.
+    protocol == PROTOCOL_RAVEN_112 && unsafe { svs.js_protocol19 != 0 }
 }
 
+/// # Safety
+/// `msg` must be an initialized, writable sizebuf with live backing storage
+/// and no outstanding references during the message writer's overflow path.
 #[cfg(any(feature = "sv_main_sound", feature = "cl_input"))]
 #[inline]
 pub(crate) unsafe fn write_angle(msg: *mut SizeBufC, angle: f32, js: bool) {
     if js {
-        crate::msg_io::MSG_WriteFloat(msg, angle);
+        // SAFETY: The caller supplies the message and storage for this write.
+        unsafe { crate::msg_io::MSG_WriteFloat(msg, angle) };
     } else {
-        crate::msg_io::MSG_WriteAngle(msg, angle);
+        // SAFETY: Same buffer contract, with the native byte encoding.
+        unsafe { crate::msg_io::MSG_WriteAngle(msg, angle) };
     }
 }

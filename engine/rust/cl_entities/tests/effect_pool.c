@@ -259,7 +259,7 @@ static void hw_updates (void)
 {
 	const int wire[] = {44, 52, 54};
 	byte start[12] = {255, 49};
-	byte chain[] = {0x23, 0x41, 0xab};
+	byte chain[] = {255, 49, 0x23, 0x41, 0xab};
 	CL_ClearEffects ();
 	cl_numvisedicts = 0;
 	start[11] = 0xab;
@@ -267,30 +267,42 @@ static void hw_updates (void)
 	assert (CL_TryParseHWEffect (CE_HW_SCARABCHAIN) == 0);
 	check_end ();
 	check_type (255, CE_HW_SCARABCHAIN);
-	for (int cut = 0; cut < 2; ++cut) {
+	for (int cut = 0; cut < 4; ++cut) {
 		read_record (chain, cut);
-		CL_UpdateHWEffect (255, 49);
-		assert (msg_badread && !msg_readcount && !cl.Effects[255].ef.Chain.owner);
+		assert (CL_UpdateHWEffect () == -1);
+		assert (msg_badread && msg_readcount == (cut < 2 ? cut : 2));
+		assert (!cl.Effects[255].ef.Chain.owner);
 	}
 	read_record (chain, sizeof(chain));
-	CL_UpdateHWEffect (255, 49);
+	assert (CL_UpdateHWEffect () == -1);
 	check_end ();
 	assert (cl.Effects[255].ef.Chain.owner == 0x123 && cl.Effects[255].ef.Chain.material == 4);
 	assert (cl.Effects[255].ef.Chain.state == 1);
 
+	/* Header-only types include zero, known starts, and unknown IDs. */
+	for (int type = 0; type <= 255; ++type) {
+		byte header[] = {255, type, 0xab};
+		if (type == 44 || type == 49 || type == 52 || type == 54)
+			continue;
+		read_record (header, sizeof(header));
+		assert (CL_UpdateHWEffect () == type);
+		check_end ();
+		assert (cl.Effects[255].ef.Chain.owner == 0x123);
+	}
+
 	/* Late packets for a replaced slot must drain without changing it. */
 	for (int t = 0; t < 3; ++t) {
 		for (int cmd = 0; cmd < 256; ++cmd) {
-			byte tail[10] = {cmd};
-			int size = t == 2 ? (cmd ? 9 : 8) : ((cmd & 129) == 128 ? 9 : 3);
-			tail[size] = 0xab;
+			byte record[12] = {255, wire[t], cmd};
+			int size = 2 + (t == 2 ? (cmd ? 9 : 8) : ((cmd & 129) == 128 ? 9 : 3));
+			record[size] = 0xab;
 			for (int cut = 0; cut < size; ++cut) {
-				read_record (tail, cut);
-				CL_UpdateHWEffect (255, wire[t]);
+				read_record (record, cut);
+				assert (CL_UpdateHWEffect () == -1);
 				assert (msg_badread && msg_readcount <= cut);
 			}
-			read_record (tail, size + 1);
-			CL_UpdateHWEffect (255, wire[t]);
+			read_record (record, size + 1);
+			assert (CL_UpdateHWEffect () == -1);
 			check_end ();
 			check_type (255, CE_HW_SCARABCHAIN);
 			assert (cl.Effects[255].ef.Chain.owner == 0x123);

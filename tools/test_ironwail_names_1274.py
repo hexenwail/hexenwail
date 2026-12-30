@@ -473,7 +473,7 @@ def check_fly(t, cc, work):
         cfg = [] if define else ["--cfg", 'feature="h2ded_target"']
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
                         "-O", "-Cpanic=abort", "--cfg", 'feature="sv_main_init"', *cfg, "-o", obj, "-"],
-                       cwd=(ROOT / ADMIN).parent, input=FLY_TYPES + t[ADMIN], text=True, check=True)
+                       cwd=(ROOT / ADMIN).parent, input=t[ADMIN] + "\n" + FLY_TYPES, text=True, check=True)
         errs += ["%s: %s" % (name, e) for e in
                  run_c(cc, work, name, define + FLY_HARNESS, [obj])]
     if 'Cmd_AddCommand(c"fly".as_ptr(), Some(Host_Fly_f));' not in t[HOST]:
@@ -484,13 +484,13 @@ def check_fly(t, cc, work):
 
 
 FLY_MUTANTS = [
-    (ADMIN, "(allow_coop || *sv_globals.coop == 0.0)", "true", "coop allowed"),
-    (ADMIN, "skill.integer <= 2", "skill.integer <= 3", "skill 3 allowed"),
-    (ADMIN, "if on { FLY } else { WALK }", "if on { FLY } else { NOCLIP }", "off goes to noclip"),
-    (ADMIN, "atof(Cmd_Argv(1)) != 0.0", "atoi(Cmd_Argv(1)) != 0", "fly 0.5 read as off"),
-    (ADMIN, "1 => (*sv_player).v.movetype != FLY,", "1 => true,", "no toggle"),
+    (ADMIN, "(allow_coop || coop() == 0.0)", "true", "coop allowed"),
+    (ADMIN, "skill <= 2", "skill <= 3", "skill 3 allowed"),
+    (ADMIN, "if on { FLY } else { WALK }", "if on { FLY } else { super::NOCLIP }", "off goes to noclip"),
+    (ADMIN, "atof(Cmd_Argv(1))", "atoi(Cmd_Argv(1)) as f64", "fly 0.5 read as off"),
+    (ADMIN, "None => *movetype != FLY,", "None => true,", "no toggle"),
     (HOST, 'Cmd_AddCommand(c"fly".as_ptr(), Some(Host_Fly_f));', "", "hosts never register fly"),
-    (ADMIN, "    crate::host_client_commands::forward_to_server();", "    {}", "typed fly not forwarded"),
+    (ADMIN, "unsafe { crate::host_client_commands::forward_to_server() };", "{}", "typed fly not forwarded"),
 ]
 
 ITEMS = (

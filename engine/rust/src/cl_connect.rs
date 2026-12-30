@@ -5,6 +5,8 @@
 // Hexen II connection selection and provisional signon from hexen2/cl_main.c.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use super::*;
 use core::ffi::c_void;
 
@@ -29,35 +31,44 @@ static mut STARTED: f64 = 0.0;
 static mut HOST: [c_char; MAX_QPATH] = [0; MAX_QPATH];
 
 #[cfg(feature = "cl_hw_serverdata")]
-mod protocol {
+mod probe {
     #![forbid(unsafe_code)]
 
-    pub(super) enum Route { World, Hexen, Probe, Local }
+    use core::ffi::CStr;
 
-    pub(super) fn select(name: &[u8]) -> Route {
-        match name.get(..5) {
-            Some(prefix) if prefix.eq_ignore_ascii_case(b"hw://") => Route::World,
-            Some(prefix) if prefix.eq_ignore_ascii_case(b"h2://") => Route::Hexen,
-            _ if name.is_empty() || name.eq_ignore_ascii_case(b"local") => Route::Local,
-            _ => Route::Probe,
-        }
+    pub(super) enum Target<'a> {
+        World(&'a CStr),
+        Hexen(&'a CStr, bool),
     }
 
-    pub(super) fn fallback(pending: i32, force: bool, elapsed: f64) -> bool {
-        pending != 0 && (force || !(elapsed < 5.0))
+    pub(super) fn target(host: &CStr) -> Target<'_> {
+        let name = host.to_bytes();
+        if let Some(prefix) = name.get(..5) {
+            if prefix.eq_ignore_ascii_case(b"hw://") {
+                return Target::World(&host[5..]);
+            }
+            if prefix.eq_ignore_ascii_case(b"h2://") {
+                return Target::Hexen(&host[5..], false);
+            }
+        }
+        Target::Hexen(host, !name.is_empty() && !name.eq_ignore_ascii_case(b"local"))
+    }
+
+    pub(super) fn waiting(force: bool, now: f64, started: f64) -> bool {
+        !force && now - started < 5.0
     }
 }
 
-/// # Safety
-/// Run on the client thread. Both C strings must survive the checked
-/// connection callback, with no outstanding borrows of engine state.
 #[cfg(feature = "cl_hw_serverdata")]
+/// # Safety
+/// The client thread must supply terminated strings stable across the
+/// connection callback and any error recovery.
 unsafe fn world(name: *const c_char, error: *const c_char) -> VmResult<()> {
     let mut connected = 0;
-    // SAFETY: the host consumes the stable address and fills our local result.
+    // SAFETY: the checked bridge writes its result into the local slot.
     status(unsafe { Host_TryHWConnect(name, &mut connected) })?;
     if connected == 0 {
-        // SAFETY: the caller supplies a terminated diagnostic.
+        // SAFETY: the caller supplied a persistent error string.
         return unsafe { crate::vm_callback::host_error(error) };
     }
     Ok(())
@@ -67,99 +78,100 @@ unsafe fn world(name: *const c_char, error: *const c_char) -> VmResult<()> {
 /// The client thread owns the probe and connection. Disconnect and connect
 /// may reenter the client; hold no borrows of its mutable state.
 #[cfg(feature = "cl_hw_serverdata")]
+/// # Safety
+/// Run on the client thread with the connection probe, clock and recovery
+/// target installed and no client borrows crossing disconnect.
 pub(super) unsafe fn fallback(force: bool) -> VmResult<bool> {
-    // SAFETY: the probe and host clock are serialized on this thread.
-    let (pending, elapsed) = unsafe { (cl_auto_h2_pending, realtime - STARTED) };
-    if !protocol::fallback(pending, force, elapsed) { return Ok(false); }
+    // SAFETY: the client thread owns probe state and the frame clock.
+    if unsafe { cl_auto_h2_pending == 0 } || probe::waiting(force, unsafe { realtime }, unsafe { STARTED }) {
+        return Ok(false);
+    }
     // Disconnect may reenter the connection machinery. Consume the probe
     // first and preserve the address across that callback.
-    // SAFETY: HOST was terminated on acceptance and is copied by value.
-    let name = unsafe { HOST };
-    // SAFETY: no probe or client references survive these checked calls.
-    unsafe {
+    // SAFETY: a pending probe has a terminated HOST. Copy it before
+    // exposing the cleared flag to console and disconnect callbacks.
+    let name = unsafe {
+        let name = HOST;
         cl_auto_h2_pending = 0;
         CON_Printf(PRINT_NORMAL, c"Hexen II accepted but sent no signon data; trying HexenWorld...\n".as_ptr());
-        disconnect()?;
-        world(name.as_ptr(), c"Invalid multiplayer server address".as_ptr())?;
-    }
+        name
+    };
+    // SAFETY: only the independent local name survives either callback.
+    unsafe { disconnect() }?;
+    unsafe { world(name.as_ptr(), c"Invalid multiplayer server address".as_ptr()) }?;
     Ok(true)
 }
 
 /// # Safety
-/// Run on the client thread with initialized networking and message storage.
-/// `host` must be a stable C string independent of the client and command
-/// state that disconnect, connect and loading callbacks may replace.
+/// Call on the client thread with initialized network and recovery state.
+/// `host` must be terminated and remain valid through teardown and both
+/// possible connection attempts, independent of current client storage.
 pub(super) unsafe fn establish(host: *const c_char) -> VmResult<()> {
-    // SAFETY: client state is serialized; no borrow survives disconnect.
+    // SAFETY: inspect client state before disconnecting, without retaining
+    // a borrow of the connection being torn down.
     if unsafe { dedicated() || cls.demoplayback != 0 } { return Ok(()); }
-    // SAFETY: the address is independent of the departing client.
-    unsafe { disconnect()? };
+    unsafe { disconnect() }?;
     #[cfg(feature = "cl_hw_serverdata")]
     let (host, auto, previous) = {
-        use protocol::Route;
-        // SAFETY: the caller supplies a stable, terminated address.
-        let route = protocol::select(unsafe { core::ffi::CStr::from_ptr(host) }.to_bytes());
-        let (host, auto) = match route {
-            Route::World => {
-                // SAFETY: the matched five-byte prefix precedes the NUL.
-                return unsafe { world(host.add(5), c"Invalid HexenWorld server address".as_ptr()) };
+        // SAFETY: the caller owns the stable host string. Turn the selected
+        // suffix back into a pointer before entering either network callback.
+        let target = probe::target(unsafe { core::ffi::CStr::from_ptr(host) });
+        let (name, auto) = match target {
+            probe::Target::World(name) => {
+                // SAFETY: a matched scheme leaves a terminated suffix.
+                return unsafe { world(name.as_ptr(), c"Invalid HexenWorld server address".as_ptr()) };
             }
-            Route::Hexen => (host.wrapping_add(5), false),
-            Route::Probe => (host, true),
-            Route::Local => (host, false),
+            probe::Target::Hexen(name, auto) => (name.as_ptr(), auto),
         };
-        // SAFETY: the menu error flag belongs to this client thread.
+        // SAFETY: the client owns the menu's return-on-error flag.
         let previous = unsafe { m_return_onerror };
-        if auto {
-            // SAFETY: suppress menu recovery only during automatic probing.
-            unsafe { m_return_onerror = 0 };
-        }
-        (host, auto, previous)
+        if auto { unsafe { m_return_onerror = 0 }; }
+        (name, auto, previous)
     };
-    // SAFETY: the stable address and raw output slot survive callbacks;
-    // check cancellation before inspecting the published socket.
+    // SAFETY: host survives re-entry, and the bridge writes the persistent
+    // socket slot through a raw pointer without borrowing cls.
     status(unsafe { Host_TryNetConnect(host, &raw mut cls.netcon) })?;
-    // SAFETY: the checked call completed on this thread.
     if unsafe { cls.netcon.is_null() } {
         #[cfg(feature = "cl_hw_serverdata")]
         {
             // A rejection is authoritative. Only silence permits probing HW.
-            // SAFETY: this is the network thread's result from the above call.
+            // SAFETY: the completed attempt published its failure reason.
             if auto && unsafe { net_connect_no_response != 0 } {
-                // SAFETY: no live client references; host remains terminated.
+                // SAFETY: both strings survive the second attempt.
                 unsafe { CON_Printf(PRINT_NORMAL, c"No Hexen II response; trying HexenWorld...\n".as_ptr()) };
                 return unsafe { world(host, c"Invalid multiplayer server address".as_ptr()) };
             }
-            // SAFETY: restore this thread's menu flag on authoritative failure.
+            // SAFETY: restore the flag saved for this client attempt.
             unsafe { m_return_onerror = previous };
         }
-        // SAFETY: static terminated diagnostic, consumed on the host thread.
+        // SAFETY: the error bridge receives a static diagnostic.
         return unsafe { crate::vm_callback::host_error(c"CL_EstablishConnection: connect failed".as_ptr()) };
     }
-    // SAFETY: host still names a valid C string for the single %s.
+    // SAFETY: host remains terminated for the synchronous print.
     unsafe { CON_Printf(PRINT_DEVEL, c"CL_EstablishConnection: connected to %s\n".as_ptr(), host) };
     #[cfg(feature = "cl_hw_serverdata")]
     if auto {
-        // SAFETY: HOST has MAX_QPATH bytes disjoint from the caller's name.
+        // SAFETY: HOST is a separate MAX_QPATH buffer. Publish the pending
+        // probe only after the address and start time have been stored.
         unsafe {
             q_strlcpy((&raw mut HOST).cast(), host, MAX_QPATH);
             STARTED = realtime;
             cl_auto_h2_pending = 1;
         }
     }
-    // SAFETY: successful connection installed a live socket in this client.
-    let socket = unsafe {
+    // SAFETY: a successful attempt installed a live qsocket. Publish the
+    // new signon state before updating the loading screen.
+    let remote = unsafe {
         cls.demonum = -1;
         cls.state = 2;
         cls.signon = 0;
-        cls.netcon
+        crate::net_dispatch_h2::NET_IsLocalConnection(cls.netcon.cast()) == 0
     };
-    // SAFETY: query the just-installed socket before calling the UI.
-    if unsafe { crate::net_dispatch_h2::NET_IsLocalConnection(socket.cast()) } == 0 {
-        // SAFETY: literal format with no substitutions.
+    if remote {
+        // SAFETY: static status with no format arguments.
         unsafe { SCR_SetLoadingStatus(c"Waiting for server info".as_ptr()) };
     }
-    // SAFETY: the initialized outgoing message belongs to this client.
+    // SAFETY: the client owns its initialized reliable message.
     unsafe { crate::msg_io::MSG_WriteByte(&raw mut cls.message, 1) }; // clc_nop
     Ok(())
 }

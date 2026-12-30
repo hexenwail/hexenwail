@@ -6,6 +6,8 @@
 // Copyright (C) 2026 Hexenwail contributors.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use super::*;
 use crate::cl_demo::{advance_time, drain, DemoResult};
 use crate::cl_init::cl_shownet;
@@ -26,24 +28,35 @@ extern "C" {
     fn HWCL_UpdateTempEntities();
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+mod routing {
+    #![forbid(unsafe_code)]
+
+    // A demo has no qsocket, but still needs the complete parse loop.
+    pub(super) fn drain_hexen(has_socket: bool, playback: i32) -> bool {
+        has_socket || playback != 0
+    }
+}
+
 /// # Safety
-/// Run on the host thread with initialized client, network and render state.
-/// Hold no references to that state: callbacks may disconnect or reload it.
+/// Run once per frame on the client thread with the renderer, connection
+/// and recovery target installed. No client borrows may survive callbacks.
 pub(crate) unsafe fn frame() -> DemoResult<()> {
-    // SAFETY: particles run even while disconnected; check state afterwards.
-    unsafe { invoke(R_UpdateParticles)? };
-    // SAFETY: the client thread owns the current connection state.
+    // SAFETY: update the live renderer before inspecting current client state.
+    unsafe { invoke(R_UpdateParticles) }?;
     if unsafe { cls.state != 2 } {
         #[cfg(feature = "cl_hw_serverdata")]
-        // SAFETY: the HW connection flag is owned by the same thread.
-        if unsafe { HWCL_Active() } == 0 { return Ok(()); }
+        // SAFETY: HW owns its connection independently of the H2 state.
+        if unsafe { HWCL_Active() == 0 } { return Ok(()); }
         #[cfg(not(feature = "cl_hw_serverdata"))]
         return Ok(());
     }
     #[cfg(feature = "cl_hw_serverdata")]
-    {
-        // SAFETY: no references into the client survive the checked frame.
-        unsafe { invoke(HWCL_Frame)? };
+    // SAFETY: checked callbacks stop on cancellation. Read the channel and
+    // clock afresh after the frame, and hold no references into either
+    // across time advancement, state application or presentation.
+    unsafe {
+        invoke(HWCL_Frame)?;
         // The frame may have closed the netchan. Never drain its packets
         // through an H2 qsocket, even if the old connection is still set.
         // SAFETY: inspect the post-frame connection on the host thread.
@@ -59,48 +72,44 @@ pub(crate) unsafe fn frame() -> DemoResult<()> {
             // SAFETY: the checked state update completed for this HW frame.
             return Ok(unsafe { present(true)? });
         }
-        // A demo has no qsocket, but still needs the complete parse loop.
-        // SAFETY: re-read this thread's client after the frame callback.
-        if unsafe { cls.netcon.is_null() && cls.demoplayback == 0 } { return Ok(()); }
+        if !routing::drain_hexen(!cls.netcon.is_null(), cls.demoplayback) { return Ok(()); }
     }
-    // SAFETY: H2 has a live socket or demo; no borrows cross parsing.
-    let result = unsafe { drain()? };
+    // SAFETY: the H2 socket or playback source is active. No borrow of
+    // the source crosses packet parsing or a possible protocol fallback.
+    let result = unsafe { drain() }?;
     #[cfg(feature = "cl_hw_serverdata")]
-    // SAFETY: the provisional connection belongs to this thread. Retry
-    // only after parsing has had the chance to observe signon.
-    if unsafe { connection::fallback(result == -1)? } { return Ok(()); }
+    if unsafe { connection::fallback(result == -1) }? { return Ok(()); }
     if result == -1 {
-        // SAFETY: the checked host consumes a static diagnostic.
-        unsafe { crate::vm_callback::host_error(c"CL_ReadFromServer: lost server connection".as_ptr())? };
+        // SAFETY: the recovery bridge consumes a static error message.
+        unsafe { crate::vm_callback::host_error(c"CL_ReadFromServer: lost server connection".as_ptr()) }?;
     }
-    // SAFETY: host-thread cvar and literal format, no arguments.
+    // SAFETY: the frame owns the registered cvar and active renderer.
     if unsafe { cl_shownet.integer != 0 } {
         unsafe { CON_Printf(PRINT_NORMAL, c"\n".as_ptr()) };
     }
-    // SAFETY: H2 parsing completed without cancellation or fallback.
-    Ok(unsafe { present(false)? })
+    Ok(unsafe { present(false) }?)
 }
 
 /// # Safety
-/// The host thread has a parsed frame for the selected protocol and may
-/// reenter the client at any checked presentation callback.
+/// Call on the client thread after applying this protocol's current frame.
+/// Checked effects callbacks may re-enter and replace client state.
 unsafe fn present(world: bool) -> VmResult<()> {
-    // SAFETY: relink owns the current client entities until it returns.
+    // SAFETY: the relink bridge returns cancellation before any effects run.
     status(unsafe { crate::cl_entities::relink_frame() })?;
     #[cfg(feature = "cl_hw_serverdata")]
-    // SAFETY: only an applied HW frame has packed projectiles.
-    if world { unsafe { invoke(HWCL_LinkPackedProjectiles)? }; }
-    // SAFETY: callbacks run in frame order without outstanding borrows;
-    // cancellation must stop the chain before the next consumer.
+    // SAFETY: only a live HW frame has packed projectiles.
+    if world { unsafe { invoke(HWCL_LinkPackedProjectiles) }?; }
+    // SAFETY: each effect callback sees the current frame, with no borrowed
+    // state carried across calls. Stop at the first cancelled callback.
     unsafe {
         invoke(CL_UpdateEffects)?;
         invoke(CL_Muzzle_ApplyEffects)?;
         invoke(CL_UpdateTEnts)?;
     }
     #[cfg(feature = "cl_hw_serverdata")]
-    // SAFETY: only an applied HW frame has HW temporary entities.
-    if world { unsafe { invoke(HWCL_UpdateTempEntities)? }; }
-    // SAFETY: sample the completed frame on the host thread.
+    // SAFETY: HW owns its temporary entities for this frame.
+    if world { unsafe { invoke(HWCL_UpdateTempEntities) }?; }
+    // SAFETY: sample only the completed client frame.
     unsafe { crate::host_stats::sample() };
     Ok(())
 }

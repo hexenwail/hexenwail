@@ -14,9 +14,9 @@ guaranteed.  HWCL_Frame also sent an empty packet every rendered frame, so:
   * a lost move followed by an empty packet that arrived left net_drop at 0
     for the next move, so the lost command never ran.
 
-HWCL_KeepaliveDue (cl_hw.c) now sends the empty packet only before signon,
-when CL_SendCmd sends no moves and it is the only traffic.  This compiles
-HWCL_KeepaliveDue out of cl_hw.c and the clc_move recovery block out of
+The Rust channel sends an empty packet only before signon, when CL_SendCmd
+sends no moves and it is the only traffic. This compiles keepalive_due out
+of net_chan.rs and the clc_move recovery block out of
 hwsv's C replay oracle, verbatim, into a deterministic session -- a client at 60,
 144 and 250 fps sending 72 Hz moves, a lossy link, the server running what
 arrives -- and checks:
@@ -29,12 +29,12 @@ arrives -- and checks:
     of the bug: commands run twice and commands never run;
 
 and pins the wiring: HWCL_Frame sends the empty packet only through
-HWCL_KeepaliveDue, with cls.signon == SIGNONS, and CL_SendCmd sends no move
+HWCL_ChannelFrame, with cls.signon == SIGNONS, and CL_SendCmd sends no move
 before signon, so exactly one of the two streams is on the wire at a time.
 
 Every run also applies a list of mutations to the sources in memory and
 requires each to be caught (the first is the pre-fix code), so a check that
-has gone blind fails here.  Stock python3 and a C compiler; compatibility.yml.
+has gone blind fails here. Requires python3, rustc and a C compiler; compatibility.yml.
 
   python3 tools/test_hw_keepalive_recovery.py
 """
@@ -48,6 +48,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = "engine/hexen2/cl_hw.c"
+CHANNEL = "engine/rust/src/net_chan.rs"
 CLMAIN = "engine/rust/src/cl_input.rs"
 # The sv_user_hw differential gate runs the Rust server against this same oracle.
 SVUSER = "engine/rust/sv_user_hw/tests/sv_user_replay.c"
@@ -56,6 +57,7 @@ PRELUDE = r'''
 #include <stdio.h>
 #include <string.h>
 typedef int qboolean;
+extern int keepalive(int signed_on, int can_packet);
 #define true 1
 #define false 0
 
@@ -90,7 +92,7 @@ typedef struct
 
 /* One second before signon, three after.  CL_SendCmd sends a move per tick
  * once signed on (cl_input.rs returns before signon); HWCL_Frame runs after the
- * frame's ticks and asks HWCL_KeepaliveDue. */
+ * frame's ticks and asks the Rust keepalive policy. */
 static void run (session_t *S)
 {
 	const long long US = 1000000LL, tick = US / 72, frame = US / S->fps;
@@ -133,7 +135,7 @@ static void run (session_t *S)
 			if (S->lose_pair_at && (cmd == S->lose_pair_at || cmd == S->lose_pair_at + 1))
 				pk[n - 1].seq = -pk[n - 1].seq;	/* marked lost */
 		}
-		if (HWCL_KeepaliveDue (true, signed_on, true))
+		if (keepalive(signed_on, true))
 		{
 			pk[n].seq = seq++;
 			pk[n].is_move = 0;
@@ -214,7 +216,7 @@ int main (void)
 
 
 def load():
-    return {p: (ROOT / p).read_text() for p in (CLHW, CLMAIN, SVUSER)}
+    return {p: (ROOT / p).read_text() for p in (CLHW, CLMAIN, CHANNEL, SVUSER)}
 
 
 def function_body(src, name):
@@ -241,13 +243,15 @@ def source_checks(src):
         frame = function_body(clhw, "HWCL_Frame")
     except ValueError as e:
         return [str(e)]
-    if not re.search(r"if \(HWCL_KeepaliveDue \(hwcl_state == hwcl_connected,\n\t+cls\.signon == SIGNONS, "
-                     r"HWNetchan_CanPacket \(&hwcl_netchan\)\)\)\n\t\tHWNetchan_Transmit \(&hwcl_netchan, 0, NULL\);", frame):
-        errs.append("HWCL_Frame must send its empty packet only through HWCL_KeepaliveDue, told whether "
-                    "cls.signon == SIGNONS")
-    if frame.count("HWNetchan_Transmit (&") != 1:
-        errs.append("HWCL_Frame must send exactly one packet kind: the HWCL_KeepaliveDue empty packet")
-    m = re.search(r"if unsafe \{ HWCL_Active\(\) \} != 0 \{\s+if unsafe \{ \*f.signon \} != 4 \{ return 0; \}", src[CLMAIN])
+    if not re.search(r"if \(hwcl_state == hwcl_connected &&\s+HWCL_ChannelFrame "
+                     r"\(&hwcl_netchan, cls.signon == SIGNONS\)\)", frame):
+        errs.append("HWCL_Frame must service only a connected channel with the final signon gate")
+    if "HWNetchan_Transmit" in frame or frame.count("HWCL_ChannelFrame") != 1:
+        errs.append("HWCL_Frame must service the channel once without extra sends")
+    if not re.search(r"if protocol::keepalive_due\(signed_on != 0, HWNetchan_CanPacket\(chan\) != 0\)"
+                     r" \{\s+HWNetchan_Transmit\(chan, 0, core::ptr::null_mut\(\)\);", src[CHANNEL]):
+        errs.append("channel must gate empty sends on signon and rate")
+    m = re.search(r"if HWCL_Active\(\) != 0 \{\s+if \*f.signon != 4 \{ return 0; \}", src[CLMAIN])
     if not m:
         errs.append("CL_SendCmd must send no HexenWorld move before signon (the empty packets carry the "
                     "handshake then)")
@@ -256,15 +260,28 @@ def source_checks(src):
 
 def build_and_run(cc, src, td):
     try:
-        prog = (PRELUDE + function_body(src[CLHW], "HWCL_KeepaliveDue")
-                + recovery_block(src[SVUSER]) + HARNESS)
+        prog = PRELUDE + recovery_block(src[SVUSER]) + HARNESS
     except ValueError as e:
         return ["extraction: %s" % e], ""
+    policy = re.search(r"fn keepalive_due\([^)]*\) -> bool \{.*?\n        \}", src[CHANNEL], re.S)
+    if not policy:
+        return ["missing Rust keepalive policy"], ""
+    obj = Path(td) / "policy.o"
+    rust = policy.group() + '''
+#[no_mangle]
+pub extern "C" fn keepalive(signed_on: i32, can_packet: i32) -> i32 {
+    keepalive_due(signed_on != 0, can_packet != 0) as i32
+}
+'''
+    r = subprocess.run(["rustc", "--crate-type=lib", "--emit=obj", "-O", "-o", str(obj), "-"],
+                       input=rust, capture_output=True, text=True)
+    if r.returncode:
+        return ["Rust policy does not build:\n" + r.stderr], ""
     c = Path(td) / "k.c"
     exe = Path(td) / "k"
     c.write_text(prog)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-Wno-unused-parameter", "-o", str(exe), str(c)], capture_output=True, text=True)
+                        "-Wno-unused-parameter", "-o", str(exe), str(c), str(obj)], capture_output=True, text=True)
     if r.returncode:
         return ["does not build:\n" + r.stderr[-3000:]], ""
     r = subprocess.run([str(exe)], capture_output=True, text=True)
@@ -290,14 +307,14 @@ def sub(src, path, old, new):
 MUTANTS = [
     # the pre-fix behaviour: an empty packet every frame
     ("empty packet every frame (pre-fix)",
-     lambda s: sub(s, CLHW, "return connected && !signed_on && can_packet;", "return connected && can_packet;")),
+     lambda s: sub(s, CHANNEL, "!signed_on && can_packet", "can_packet")),
     ("no empty packet before signon",
-     lambda s: sub(s, CLHW, "return connected && !signed_on && can_packet;", "return 0 && connected && can_packet && signed_on;")),
-    ("HWCL_Frame bypasses HWCL_KeepaliveDue",
-     lambda s: sub(s, CLHW, "if (HWCL_KeepaliveDue (hwcl_state == hwcl_connected,",
-                   "if (hwcl_state == hwcl_connected || HWCL_KeepaliveDue (hwcl_state == hwcl_connected,")),
+     lambda s: sub(s, CHANNEL, "!signed_on && can_packet", "false")),
+    ("channel bypasses keepalive_due",
+     lambda s: sub(s, CHANNEL, "if protocol::keepalive_due(", "if true || protocol::keepalive_due(")),
     ("HWCL_Frame passes the wrong signon test",
-     lambda s: sub(s, CLHW, "\t\t\tcls.signon == SIGNONS, HWNetchan_CanPacket", "\t\t\tcls.signon > 0, HWNetchan_CanPacket")),
+     lambda s: sub(s, CLHW, "HWCL_ChannelFrame (&hwcl_netchan, cls.signon == SIGNONS",
+                   "HWCL_ChannelFrame (&hwcl_netchan, cls.signon > 0")),
     ("CL_SendCmd sends moves before signon",
      lambda s: sub(s, CLMAIN, "if unsafe { *f.signon } != 4 { return 0; }", "")),
     # the harness must see the server's recovery: without it a loss is never recovered

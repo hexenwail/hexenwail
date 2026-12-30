@@ -248,12 +248,20 @@ unsafe fn receive(force: bool) -> DemoResult<c_int> {
     Ok(1)
 }
 
-/// Drain before testing the provisional connection deadline. A signon may
-/// already be waiting after a slow map load; a keepalive is not a signon.
+/// Publish the packet's arrival, not the time a map finished loading.
+/// Both protocols restore this HUD clock after clearing client map state.
 ///
 /// # Safety
-/// Run on the client thread with a live transport and packet storage.
-/// Hold no borrows into state that parsing or a rewind may replace.
+/// The client thread owns the live last_received field. No reference to
+/// the client state may span this write.
+#[no_mangle]
+pub unsafe extern "C" fn CL_MessageReceived(arrival: f64) {
+    // SAFETY: the field is in stationary client storage, not the map hunk.
+    unsafe { *Demo_Fields.last_received = arrival as f32 };
+}
+
+// Drain before testing the provisional connection deadline. A signon may
+// already be waiting after a slow map load; a keepalive is not a signon.
 pub(crate) unsafe fn drain() -> DemoResult<c_int> {
     // SAFETY: this frame owns the clock and any playback continuation.
     unsafe { advance_time()? };
@@ -265,14 +273,14 @@ pub(crate) unsafe fn drain() -> DemoResult<c_int> {
         }
         // Serverinfo may clear cl. Publish the arrival time after parsing,
         // not the later time at which the renderer finished loading.
-        // SAFETY: retain only the arrival timestamp across checked parsing.
-        let received = unsafe { realtime };
-        unsafe { invoke(CL_ParseServerMessage)? };
-        // SAFETY: re-fetch the live client after the callback and snapshot
-        // only its current level. No borrow spans key capture.
-        unsafe {
-            *Demo_Fields.last_received = received as f32;
-            CL_DemoKeyframe();
+        let received = realtime;
+        invoke(CL_ParseServerMessage)?;
+        CL_MessageReceived(received);
+        CL_DemoKeyframe();
+        #[cfg(feature = "cl_entities_hw")]
+        if cls.signon > 0 {
+            extern "C" { static mut cl_auto_h2_pending: c_int; }
+            cl_auto_h2_pending = 0;
         }
         #[cfg(feature = "cl_entities_hw")]
         // SAFETY: the signon and provisional flag belong to this connection.

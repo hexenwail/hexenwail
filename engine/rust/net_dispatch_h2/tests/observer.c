@@ -265,6 +265,16 @@ static void sockets(void)
 			messages(s);
 		}
 		net_messagetimeout.value = 1.5;
+#ifndef GENERATE
+		/* HW passes realtime directly. At this uptime a float clock loses
+		 * the fractional deadline, and a cached limit would miss the edit. */
+		const double start = 16777216.0;
+		CHECK(!NET_MessageTimedOut(start + 1.5, start));
+		CHECK(NET_MessageTimedOut(start + 1.500001, start));
+		net_messagetimeout.value = 2;
+		CHECK(!NET_MessageTimedOut(start + 1.500001, start));
+		net_messagetimeout.value = 1.5;
+#endif
 		receive_result = 0;
 		s->lastMessageTime = now - 1.5;
 		snapshot("at timeout", NET_GetMessage(s), s);

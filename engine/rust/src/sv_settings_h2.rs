@@ -4,6 +4,8 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::cvar::CvarC;
 
 // Host cvars are shared with the console and can change during a callback.
