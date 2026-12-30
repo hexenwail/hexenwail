@@ -276,10 +276,15 @@ static hwcl_explosion_t *HWCL_AllocExplosion (void)
 
 /* Rust supplies only the motion prefix. Allocation owns the slot generation
  * and clears the C callbacks and data before the effect installs them. */
+static void HWCL_SetMotion (hwcl_explosion_t *slot, const void *motion)
+{
+	memcpy (slot, motion, offsetof(hwcl_explosion_t, model));
+}
+
 static hwcl_explosion_t *HWCL_NewMotion (qmodel_t *model, const void *motion)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
+	HWCL_SetMotion (ex, motion);
 	ex->model = model;
 	return ex;
 }
@@ -668,28 +673,28 @@ static void HWCL_EmitBonePiece (qmodel_t *model, int check_space, const void *mo
 	ex->data = 250;
 }
 
+typedef hwcl_explosion_t *(*hwcl_alloc_child_fn)(hwcl_explosion_t *, qmodel_t *, vec3_t, int);
 extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double now, double dt, int (*draw)(void),
-		int (*resolve)(int, qmodel_t **), void (*emit)(hwcl_explosion_t *, qmodel_t *, const void *));
+		int (*resolve)(int, qmodel_t **), hwcl_alloc_child_fn alloc, void (*emit)(hwcl_explosion_t *, const void *));
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex);
+static void HWCL_TelPuffMove (hwcl_explosion_t *ex);
 
-static void HWCL_EmitMeteor (hwcl_explosion_t *emitter, qmodel_t *model, const void *motion)
+static hwcl_explosion_t *HWCL_AllocChild (hwcl_explosion_t *parent, qmodel_t *model, vec3_t origin, int meteor)
 {
-	/* A recycled emitter has zero origin and travel distance. */
-	hwcl_explosion_t *meteor = HWCL_NewMotion (model, motion);
-	meteor->frameFunc = HWCL_MeteorBlastThink;
-	if (meteor != emitter)
-	{
-		meteor->origin[0] += emitter->origin[0];
-		meteor->origin[1] += emitter->origin[1];
-		meteor->origin[2] = emitter->origin[2];
-		meteor->data = emitter->data;
-	}
+	/* Allocation may have cleared the parent itself. Sample it afterwards. */
+	hwcl_explosion_t *child = HWCL_AllocExplosion ();
+	VectorCopy (parent->origin, origin);
+	if (meteor)
+		child->data = parent->data;
+	child->model = model;
+	child->frameFunc = meteor ? HWCL_MeteorBlastThink : HWCL_TelPuffMove;
+	return child;
 }
 
 static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryMeteorWave (ex, cl.time, host_frametime, rand,
-			HWCL_TryEffectModel, HWCL_EmitMeteor));
+			HWCL_TryEffectModel, HWCL_AllocChild, HWCL_SetMotion));
 }
 
 _Static_assert (rt_blood == 2 && rt_vorpal == 11 && MLS_ABSLIGHT == 7,
@@ -780,7 +785,7 @@ extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit,
 extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt, double end,
 		void (*stop)(hwcl_explosion_t *), int (*resolve)(int, qmodel_t **),
 		int (*draw)(void), double unit, void (*sincos_rad)(float, float *, float *),
-		hwcl_explosion_t *(*alloc)(hwcl_explosion_t *, qmodel_t *, vec3_t),
+		hwcl_alloc_child_fn alloc,
 		void (*emit)(hwcl_explosion_t *, const void *), void (*schedule)(hwcl_explosion_t *, double));
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
@@ -793,20 +798,6 @@ static void HWCL_StopPuffs (hwcl_explosion_t *parent)
 	parent->frameFunc = NULL;
 }
 
-static hwcl_explosion_t *HWCL_AllocPuff (hwcl_explosion_t *parent, qmodel_t *model, vec3_t origin)
-{
-	hwcl_explosion_t *puff = HWCL_AllocExplosion ();
-	puff->model = model;
-	VectorCopy (parent->origin, origin);
-	return puff;
-}
-
-static void HWCL_EmitPuff (hwcl_explosion_t *puff, const void *motion)
-{
-	memcpy (puff, motion, offsetof(hwcl_explosion_t, model));
-	puff->frameFunc = HWCL_TelPuffMove;
-}
-
 static void HWCL_SchedulePuff (hwcl_explosion_t *parent, double next)
 {
 	parent->startTime = next;
@@ -816,7 +807,7 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryTeleportPuff (ex, cl.time, host_frametime, ex->endTime,
 			HWCL_StopPuffs, HWCL_TryEffectModel, rand, 1.0 / RAND_MAX, q_sincosrad,
-			HWCL_AllocPuff, HWCL_EmitPuff, HWCL_SchedulePuff));
+			HWCL_AllocChild, HWCL_SetMotion, HWCL_SchedulePuff));
 }
 
 /* ------------------------------------------------------------------ */
@@ -923,11 +914,6 @@ static int HWCL_TryBurstModel (int id, const vec3_t pos, vec3_t centre,
 	return 0;
 }
 
-static void HWCL_EmitBurstSprite (hwcl_explosion_t *slot, const void *motion)
-{
-	memcpy (slot, motion, offsetof(hwcl_explosion_t, model));
-}
-
 _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
 extern int HWCL_TryReadSpellImpact (int type, int *beam, vec3_t source, vec3_t dest,
 		int (*read_short)(void), int (*point)(vec3_t), double now, int (*draw)(void),
@@ -960,7 +946,7 @@ static int HWCL_StepMeteor (hwcl_explosion_t *ex, double dt, int (*empty)(vec3_t
 	if (!count)
 		return 0;
 	return HWCL_TryMeteorBurst (ex, ex->origin, count, cl.time, rand,
-			HWCL_TryBurstModel, HWCL_EmitBurstSprite, HWCL_TryPlaySound, HWCL_RetireMeteor);
+			HWCL_TryBurstModel, HWCL_SetMotion, HWCL_TryPlaySound, HWCL_RetireMeteor);
 }
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
@@ -1205,7 +1191,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACIDBALL:
 		Host_Propagate (HWCL_TryReadBlastImpact (type, cl.time, host_frametime, HWCL_ReadTEntPoint,
 				HWCL_MarkPointImpact, rand, HWCL_TryEffectModel, HWCL_SpriteFrames, HWCL_EmitImpactSprite,
-				HWCL_EmitDebris, HWCL_TryBurstModel, HWCL_EmitBurstSprite, HWCL_TryPlaySound));
+				HWCL_EmitDebris, HWCL_TryBurstModel, HWCL_SetMotion, HWCL_TryPlaySound));
 		return;
 
 	case HWTE_FIREBALL:

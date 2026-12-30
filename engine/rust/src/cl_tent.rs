@@ -1113,11 +1113,14 @@ extern "C" fn try_trail_sprite(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+type AllocChild = extern "C" fn(*mut u8, *mut u8, &mut Vec3, i32) -> *mut u8;
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryMeteorWave"]
 extern "C" fn try_meteor_wave(
     emitter: *mut u8, now: f64, dt: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, *mut u8, &ExplosionMotion),
+    alloc: AllocChild, emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     let rate = if dt <= 0.05 { 16.0 } else { 8.0 };
     let chance = (dt / 0.4 * rate) as f32;
@@ -1130,7 +1133,6 @@ extern "C" fn try_meteor_wave(
     let status = resolve(41, &mut model); // HWM_TEMPMETR
     if status != 0 || model.is_null() { return status; }
 
-    // The pool adds the live emitter position after allocating each slot.
     // Finish all six launch draws before rolling for an extra meteor.
     let mut meteor = ExplosionMotion {
         start: now,
@@ -1140,11 +1142,15 @@ extern "C" fn try_meteor_wave(
         ..Default::default()
     };
     let mut launch = || {
-        for axis in &mut meteor.origin[..2] { *axis = (draw() % 160 - 80) as f32; }
+        let x = (draw() % 160 - 80) as f32;
+        let y = (draw() % 160 - 80) as f32;
         for axis in &mut meteor.velocity[..2] { *axis = (draw() % 180 - 90) as f32; }
         meteor.velocity[2] = (-1600 - draw() % 200) as f32;
         meteor.scale = 200 + draw() % 120;
-        emit(emitter, model, &meteor);
+        let slot = alloc(emitter, model, &mut meteor.origin, 1);
+        meteor.origin[0] += x;
+        meteor.origin[1] += y;
+        emit(slot, &meteor);
     };
     for _ in 0..whole { launch(); }
     if whole <= 0 || extra() { launch(); }
@@ -1382,7 +1388,7 @@ extern "C" fn try_teleport_puff(
     parent: *mut u8, now: f64, dt: f64, end: f64,
     stop: extern "C" fn(*mut u8), resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     draw: extern "C" fn() -> i32, unit: f64, sincos: extern "C" fn(f32, &mut f32, &mut f32),
-    alloc: extern "C" fn(*mut u8, *mut u8, &mut Vec3) -> *mut u8,
+    alloc: AllocChild,
     emit: extern "C" fn(*mut u8, &ExplosionMotion), schedule: extern "C" fn(*mut u8, f64),
 ) -> i32 {
     // Stop future ticks before attempting the final puff. Allocation can
@@ -1395,7 +1401,7 @@ extern "C" fn try_teleport_puff(
         if status != 0 { return status; }
         if !model.is_null() {
             let mut puff = ExplosionMotion::default();
-            let slot = alloc(parent, model, &mut puff.origin);
+            let slot = alloc(parent, model, &mut puff.origin, 0);
             launch_puff(&mut puff, now, draw, unit, slot == parent, sincos);
             if slot == parent { deadline = puff.end; }
             emit(slot, &puff);

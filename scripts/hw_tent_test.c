@@ -755,7 +755,7 @@ static void test_puff_motion (void)
 	VectorSet (parent->origin, 10, 20, 30);
 	puff_roll = 0;
 	int status = HWCL_TryTeleportPuff (parent, 2.4, .1, 5, HWCL_StopPuffs, HWCL_TryEffectModel,
-			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocPuff, HWCL_EmitPuff, HWCL_SchedulePuff);
+			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocChild, HWCL_SetMotion, HWCL_SchedulePuff);
 	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
 			"puff schedules parent and installs orbit update", -1);
 	hwcl_explosion_t puff = hwcl_explosions[1];
@@ -778,7 +778,7 @@ static void test_puff_motion (void)
 	parent = hwcl_explosions;
 	VectorSet (parent->origin, 16, 28, 30);
 	status = HWCL_TryTeleportPuff (parent, 3, .1, 3, HWCL_StopPuffs, HWCL_TryEffectModel,
-			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocPuff, HWCL_EmitPuff, HWCL_SchedulePuff);
+			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocChild, HWCL_SetMotion, HWCL_SchedulePuff);
 	puff = *parent;
 	expect (!status && puff.startTime == 3.01 && puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
@@ -3105,9 +3105,10 @@ static void test_effects (void)
 		reset_world ();
 		hwcl_explosion_t emitter = {0};
 		VectorSet (emitter.origin, 10, -20, 30);
+		emitter.data = 245.5f;
 		meteor_roll = roll - 6; /* first launch precedes the fractional roll */
 		int status = HWCL_TryMeteorWave (&emitter, 3.25, .0625, draw_meteor,
-				HWCL_TryEffectModel, HWCL_EmitMeteor);
+				HWCL_TryEffectModel, HWCL_AllocChild, HWCL_SetMotion);
 		int count = 1 + (roll == 125);
 		expect (!status && live_explosions () == count && meteor_roll == roll + 1 + 6 * (count - 1),
 			"meteor threshold follows six draws and is inclusive", roll);
@@ -3116,6 +3117,7 @@ static void test_effects (void)
 			int first = roll - 6 + 7 * n;
 			ex = &hwcl_explosions[n];
 			expect (ex->origin[0] == 10 + first - 80 && ex->origin[1] == -20 + first + 1 - 80 &&
+					ex->data == emitter.data && ex->frameFunc == HWCL_MeteorBlastThink &&
 					ex->origin[2] == 30 && ex->velocity[0] == first + 2 - 90 &&
 					ex->velocity[1] == first + 3 - 90 && ex->velocity[2] == -1600 - (first + 4) &&
 					ex->scale == 200 + (first + 5) % 120 && ex->startTime == 3.25 && ex->endTime == 5.25,
