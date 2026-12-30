@@ -192,8 +192,8 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryReadCrossbowHit \
                        HWCL_ReadHitVariant HWCL_ProjectileDecal \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
-                       HWCL_TryShot \
-                       HWCL_ReadDirectionalEffect HWCL_TryPurifyImpact HWCL_FlameStep \
+                       HWCL_TryReadShot \
+                       HWCL_ReadDirectionalEffect HWCL_TryReadPurifyImpact HWCL_FlameStep \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_ReadBeam \
                        HWCL_ChunkImpact \
@@ -220,7 +220,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryReadRavenSmoke \
                        HWCL_TEntHexen2Type \
                        CL_EmitImpact HWCL_ReadImpact \
-                       HWCL_InitShot HWCL_StepShot \
+                       HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
                        HWCL_TryReadFlames HWCL_TryEmitFlames \

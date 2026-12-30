@@ -76,7 +76,6 @@ impl ChunkTrails {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
 struct Flight {
     angles: Vec3,
     velocity: Vec3,
@@ -132,29 +131,39 @@ extern "C" fn burst_bolts(
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryShot"]
-extern "C" fn try_shot(
-    kind: i32, packet: &DirectionalEffect,
+#[export_name = "HWCL_TryReadShot"]
+extern "C" fn try_read_shot(
+    kind: i32, now: f64, point: extern "C" fn(&mut Vec3),
+    byte: extern "C" fn() -> i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+    light: extern "C" fn(&Vec3, f64),
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(i32, &Vec3, &Flight, *mut u8, i32, *mut u8) -> *mut u8,
+    alloc: extern "C" fn() -> *mut u8,
+    emit: extern "C" fn(*mut u8, i32, *mut u8, &ExplosionMotion, i32, f32),
 ) -> i32 {
+    let Some(packet) = checked_directional_effect(kind, point, byte, short, read_ok) else { return 0; };
+    // The flash belongs to the packet, even if the model load is cancelled.
+    if kind == 75 { light(&packet.origin, now); }
     if kind == 69 {
         let mut model = core::ptr::null_mut();
         let status = resolve(74, &mut model); // HWM_SUCWP1P
         if status != 0 || model.is_null() { return status; }
         let flight = launch(packet.yaw, packet.pitch, 800, packet.length as f64 * 0.3 / 240.0, direction);
-        emit(kind, &packet.origin, &flight, model, packet.health, core::ptr::null_mut());
+        let mut drop = flight.motion(packet.origin, now);
+        drop.scale = packet.health;
+        drop.effect_flags = 2; // HWEX_COLLIDE
+        emit(alloc(), kind, model, &drop, 2, 0.0); // rt_blood
         if packet.health > 90 {
             // Spread uses a true turn, not the model's 6.28.
             let spread = |byte| ((flight_radians(byte) * 360.0) as f64 / core::f64::consts::TAU) as f32;
             let mut angles = [spread(packet.pitch), spread(packet.yaw), 0.0];
             let mut right = [0.0; 3];
             basis(&mut angles, &mut [0.0; 3], &mut right, &mut [0.0; 3]);
+            drop.scale -= 90;
             for offset in [7.0, -7.0] {
-                let pos = core::array::from_fn(|i| packet.origin[i] + offset * right[i]);
-                emit(kind, &pos, &flight, model, packet.health - 90, core::ptr::null_mut());
+                drop.origin = core::array::from_fn(|i| packet.origin[i] + offset * right[i]);
+                emit(alloc(), kind, model, &drop, 2, 0.0);
             }
         }
         return 0;
@@ -186,8 +195,19 @@ extern "C" fn try_shot(
             if kind == 73 { break; }
             continue;
         }
-        // The pool can recycle the core for its shell. Pass identity only.
-        core = emit(kind, &packet.origin, &flight, model, layer as i32, core);
+        // Allocation can recycle the core for its shell. Compare identity
+        // without borrowing a pool slot across the allocation.
+        let slot = alloc();
+        let mut shot = flight.motion(packet.origin, now);
+        let mut data = 0.0;
+        let trail = if matches!(kind, 70 | 73) {
+            init_shot_layer(&mut shot, kind == 73, layer != 0, slot == core);
+            if kind == 73 && layer == 0 { 8 } else { 0 } // rt_ice
+        } else {
+            init_shot(&mut shot, kind, now, &mut data)
+        };
+        emit(slot, kind, model, &shot, trail, data);
+        core = slot;
     }
     0
 }
@@ -239,31 +259,30 @@ struct ExplosionMotion {
 const _: () = assert!(core::mem::size_of::<ExplosionMotion>() == 112);
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitFlyer"]
-extern "C" fn init_flyer(ex: &mut ExplosionMotion, pos: &Vec3, flight: &Flight, now: f64) {
-    ex.origin = *pos;
-    ex.angles = flight.angles;
-    ex.velocity = flight.velocity;
-    ex.start = now;
-    ex.end = now + flight.duration;
+impl Flight {
+    fn motion(&self, origin: Vec3, now: f64) -> ExplosionMotion {
+        ExplosionMotion {
+            origin, angles: self.angles, velocity: self.velocity,
+            start: now, end: now + self.duration, ..Default::default()
+        }
+    }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitShotLayer"]
-extern "C" fn init_shot_layer(ex: &mut ExplosionMotion, ice: i32, outer: i32, reused: i32) {
+fn init_shot_layer(ex: &mut ExplosionMotion, ice: bool, outer: bool, reused: bool) {
     const ROTATE: i32 = 1;
     const COLLIDE: i32 = 2;
     const STILL_FRAME: i32 = 4;
-    if ice != 0 {
+    if ice {
         // Both ice layers fly through walls. The shell originally copied
         // the core's spin after allocation, zero if it recycled that slot.
         ex.effect_flags = ROTATE;
-        ex.scale = if outer != 0 { 200 } else { 100 };
-        if reused == 0 { ex.angular_velocity = [425.0; 3]; }
+        ex.scale = if outer { 200 } else { 100 };
+        if !reused { ex.angular_velocity = [425.0; 3]; }
     } else {
-        ex.effect_flags = if outer != 0 { COLLIDE | STILL_FRAME } else { COLLIDE };
+        ex.effect_flags = if outer { COLLIDE | STILL_FRAME } else { COLLIDE };
     }
-    if outer != 0 {
+    if outer {
         ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
         ex.light = 128;
     }
@@ -550,8 +569,7 @@ fn sword_frame(now: f64) -> f32 {
 
 // Single-model HW flyers return their H2 trail, or zero for lightning balls.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitShot"]
-extern "C" fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mut f32) -> i32 {
+fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mut f32) -> i32 {
     const ROTATE: i32 = 1;
     const COLLIDE: i32 = 2;
     const STILL_FRAME: i32 = 4;
@@ -914,13 +932,26 @@ extern "C" fn read_directional_effect(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryPurifyImpact"]
-extern "C" fn try_purify_impact(
-    packet: &mut DirectionalEffect, direction: DirectionFn,
+fn checked_directional_effect(
+    kind: i32, point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
+    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+) -> Option<DirectionalEffect> {
+    let packet = read_directional_effect(kind, point, byte, short);
+    // Both beam distance and lightning speed can legitimately be -1.
+    (read_ok() != 0).then_some(packet)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryReadPurifyImpact"]
+extern "C" fn try_read_purify_impact(
+    point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
+    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+    direction: DirectionFn,
     trail: extern "C" fn(&mut Vec3, &mut Vec3),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
     flash: extern "C" fn(i32, &Vec3) -> i32,
 ) -> i32 {
+    let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
     trail(&mut packet.origin, &mut end);

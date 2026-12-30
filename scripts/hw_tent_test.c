@@ -1556,9 +1556,11 @@ static void test_effects (void)
 		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
 		{
 			reset_world ();
+			chunk_trail = -1;
 			begin (type);
 			put_bytes (bytes, 255);
-			expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && !impact.calls[0],
+			expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () &&
+					!impact.calls[0] && chunk_trail == -1,
 					"short directional packet has no effects", type);
 		}
 	}
@@ -1570,7 +1572,8 @@ static void test_effects (void)
 	put_byte (0);
 	put_short (-1);
 	run_exact (HWTE_PURIFY1_EFFECT, "negative one is a valid signed distance");
-	expect (live_explosions () == 1 && hwcl_explosions[0].origin[0] == 9,
+	expect (chunk_trail == rt_purify && trail_start[0] == 10 &&
+			live_explosions () == 1 && hwcl_explosions[0].origin[0] == 9,
 			"Purify accepts signed -1", HWTE_PURIFY1_EFFECT);
 
 	for (int stage = 0; stage < 3; ++stage)
@@ -4119,6 +4122,25 @@ static void test_muzzle_hooks (void)
 	size_t i, k;
 	int n;
 
+	for (int complete = 0; complete <= 1; ++complete)
+	{
+		reset_world ();
+		memset (&test_dlight, 0, sizeof(test_dlight));
+		muzzle_ncalls = host_status = 0;
+		cancel_model = 3;
+		begin (HWTE_LIGHTNINGBALL);
+		put_coord3 (10, 20, 30);
+		put_byte (0);
+		put_byte (0);
+		put_short (-1); /* valid speed, not a read error */
+		if (complete) put_byte (100);
+		(void)HWCL_ParseTempEntity ();
+		cancel_model = 0;
+		expect (msg_badread == !complete && host_status == (complete ? 3 : 0) &&
+				test_dlight.radius == (complete ? 350 : 0) && !muzzle_ncalls && !live_explosions (),
+				"only complete lightning packets light before model cancellation", complete);
+	}
+
 	for (int ice = 0; ice <= 1; ++ice)
 	for (int outer = 0; outer <= 1; ++outer)
 	{
@@ -4264,6 +4286,7 @@ static void test_muzzle_hooks (void)
 				!memcmp (velocity, drop->velocity, sizeof(velocity)) &&
 				!memcmp (angles, drop->angles, sizeof(angles)) &&
 				drop->scale == scale - (n ? 90 : 0) && drop->exflags == HWEX_COLLIDE &&
+				drop->trail == rt_blood && drop->frameFunc == HWCL_UpdateShot &&
 				drop->startTime == 12.125 && drop->endTime == 12.125 + 255 * .3 / 240,
 				"rain offsets position without changing trajectory or lifetime", scenario);
 		}
