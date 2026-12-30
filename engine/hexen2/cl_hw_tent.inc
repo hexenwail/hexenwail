@@ -135,8 +135,9 @@ static int hwte_size_mismatches;
 
 #include "cl_hw_tent_fx.inc"
 
-extern void CL_EmitImpact (vec3_t pos, const char *script, int impacts,
-			   int color, int particles, int blood);
+_Static_assert (HWTE_GUNSHOT == 2 && HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13,
+		"cl_tent.rs impact kinds");
+extern void CL_EmitImpact (vec3_t pos, int kind, unsigned char impacts);
 
 /* Returns false only for a type byte no HexenWorld server sends, where the
  * payload size is unknowable and the caller must drop the rest of the
@@ -161,17 +162,11 @@ static qboolean HWCL_ParseTempEntity (void)
 	{
 	case HWTE_GUNSHOT:
 	case HWTE_BLOOD:
-		count = MSG_ReadByte ();
-		HWCL_ReadCoords (pos);
-		if (!msg_badread)
-			CL_EmitImpact (pos, type == HWTE_GUNSHOT ? "te_gunshot" : "te_blood",
-				       count, type == HWTE_GUNSHOT ? 0 : 73, 20 * count, type == HWTE_BLOOD);
-		return true;
-
 	case HWTE_LIGHTNINGBLOOD:
+		count = type == HWTE_LIGHTNINGBLOOD ? 1 : MSG_ReadByte ();
 		HWCL_ReadCoords (pos);
 		if (!msg_badread)
-			CL_EmitImpact (pos, "te_lightningblood", 1, 225, 50, true);
+			CL_EmitImpact (pos, type, count);
 		return true;
 
 	case HWTE_TAREXPLOSION:

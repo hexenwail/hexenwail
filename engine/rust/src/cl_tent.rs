@@ -784,24 +784,34 @@ extern "C" {
 // A script gets the number of impacts, not the fallback particle count.
 // A zero-count HW impact still reaches the script, but leaves no decal.
 /// # Safety
-/// Run on the renderer thread with a writable position and a terminated
-/// script name valid throughout the synchronous particle calls.
+/// Run on the renderer thread with a writable position valid through all
+/// synchronous particle calls. The script name comes from static storage.
 #[export_name = "CL_EmitImpact"]
-unsafe extern "C" fn emit_impact(
-    pos: *mut Vec3, script: Text, impacts: i32, color: i32, particles: i32, blood: i32,
-) {
+unsafe extern "C" fn emit_impact(pos: *mut Vec3, kind: i32, impacts: u8) {
+    const BLOOD: i32 = 12;
+    const LIGHTNING_BLOOD: i32 = 13;
+    let (script, color, per_hit) = match kind {
+        SPIKE => (c"te_spike", 0, 10),
+        SUPER => (c"te_superspike", 0, 20),
+        GUN => (c"te_gunshot", 0, 20),
+        WIZ => (c"te_wizspike", 20, 30),
+        KNIGHT => (c"te_knightspike", 226, 20),
+        BLOOD => (c"te_blood", 73, 20),
+        LIGHTNING_BLOOD => (c"te_lightningblood", 225, 50),
+        _ => return,
+    };
     #[cfg(not(feature = "platform_web_soft"))]
     if impacts != 0 {
         // SAFETY: the renderer reads the caller's position synchronously.
+        let blood = matches!(kind, BLOOD | LIGHTNING_BLOOD) as i32;
         unsafe { R_AddDecal(&*pos, blood) }; // DECAL_IMPACT = 0, DECAL_BLOOD = 1
     }
-    #[cfg(feature = "platform_web_soft")]
-    let _ = blood;
     // SAFETY: the live renderer accepts a null direction. Script failure
     // leaves the position available for the legacy particle call.
     if unsafe { r_partscript_live } == 0
-        || unsafe { R_PartScript_Effect(script, pos, ptr::null(), impacts as f32, -1) } == 0
+        || unsafe { R_PartScript_Effect(script.as_ptr(), pos, ptr::null(), impacts as f32, -1) } == 0
     {
+        let particles = per_hit * i32::from(impacts);
         // SAFETY: both vectors remain valid until the particle call returns.
         unsafe { R_RunParticleEffect(pos, &raw mut vec3_origin, color, particles) };
     }
@@ -844,8 +854,8 @@ mod live {
         // SAFETY: no callback can touch the packet until decode returns.
         match unsafe { decode(wire, &mut e) } {
             Skip => return Ok(()),
-            // SAFETY: Impact selects a static script and a complete position.
-            Impact => unsafe { emit_impact(&mut e.pos, e.script, 1, e.color, e.count, 0) },
+            // SAFETY: the decoded position is complete; H2 has one impact per packet.
+            Impact => unsafe { emit_impact(&mut e.pos, e.kind, 1) },
             // SAFETY: the renderer consumes the local position synchronously.
             Blob => unsafe { R_BlobExplosion(&mut e.pos) },
             Blast => {
@@ -925,7 +935,6 @@ mod live {
 #[derive(Default)]
 pub struct Effect {
     pub(crate) models: [Option<&'static core::ffi::CStr>; 4],
-    script: Text,
     pub pos: [f32; 3],
     pub dest: [f32; 3],
     pub kind: i32,
@@ -934,8 +943,6 @@ pub struct Effect {
     pub flags: i32,
     pub skin: i32,
     pub duration: f32,
-    color: i32,
-    count: i32,
 }
 
 #[derive(PartialEq, Debug)]
@@ -989,19 +996,11 @@ fn decode_fields(
             if bad_read() {
                 return Skip;
             }
-            let (name, color, count) = match e.kind {
-                EXPLODE => return Blast,
-                TAR => return Blob,
-                WIZ => (c"te_wizspike", 20, 30),
-                KNIGHT => (c"te_knightspike", 226, 20),
-                SPIKE => (c"te_spike", 0, 10),
-                SUPER => (c"te_superspike", 0, 20),
-                _ => (c"te_gunshot", 0, 20),
-            };
-            e.script = name.as_ptr();
-            e.color = color;
-            e.count = count;
-            Impact
+            match e.kind {
+                EXPLODE => Blast,
+                TAR => Blob,
+                _ => Impact,
+            }
         }
         LIGHTNING1 | LIGHTNING2 | LIGHTNING3 => {
             e.entity = short();

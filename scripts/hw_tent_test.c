@@ -502,6 +502,14 @@ static void test_impacts (void)
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
 	{
 		int type = cases[i].type;
+		/* No decal, script or fallback until the final coordinate is complete. */
+		for (int bytes = 0; bytes < (type == 13 ? 6 : 7); ++bytes)
+		{
+			begin (type);
+			put_bytes (bytes, 255);
+			expect (HWCL_ParseTempEntity () && msg_badread && !impact.calls[0],
+					"truncated impact has no renderer side effects", type);
+		}
 		for (int mode = 0; mode < 3; mode++)
 		{
 			char expected[4] = "";
