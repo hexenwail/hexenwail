@@ -691,8 +691,7 @@ mod ffi {
     type TraceLine = core::mem::MaybeUninit<[core::ffi::c_char; 1024]>;
 
     #[cfg(feature = "cl_entities_hw")]
-    #[no_mangle]
-    pub unsafe extern "C" fn HWCL_TryAckTrace(
+    pub(crate) unsafe fn trace_ack(
         predictor: *const Predictor, now: f64, ack: c_int, outgoing: c_int,
     ) -> c_int {
         use crate::cl_parse_h2::{Host_TryPacketPrint, q_snprintf};
@@ -940,4 +939,4 @@ mod ffi {
 }
 
 #[cfg(feature = "cl_entities_hw")]
-pub(crate) use ffi::{HWCL_PredAck, HWCL_PredFlags};
+pub(crate) use ffi::{trace_ack, HWCL_PredAck, HWCL_PredFlags};

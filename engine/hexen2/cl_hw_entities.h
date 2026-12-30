@@ -59,5 +59,4 @@ void HWCL_ReadBaseline (hwcl_entity_state_t (*table)[HWCL_MAX_ENTITIES]);
 struct hwcl_clock_s;
 void HWCL_ReadPacketEntities (hwcl_entity_state_t *entities, const hwcl_entity_state_t *baselines,
                               int *sequence, int incoming, int delta, struct hwcl_clock_s *clock, double now);
-void HWCL_PublishPlayerView (const hwcl_entity_state_t *players, int view);
 #endif

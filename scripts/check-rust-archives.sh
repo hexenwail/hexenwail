@@ -185,11 +185,11 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_CleanInfoValue HWCL_ReadReply HWCL_NextCommand HWCL_ReadStuffText HWCL_ReadPrecacheList \
                        HWCL_DownloadNameIsSafe HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadMeter \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
-                       HWCL_Camera HWCL_ApplyCamera HWCL_ReadPlayer \
+                       HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_IndexPackedModels HWCL_ProjectFlyers HWCL_AdvancePackedFrame HWCL_ProjectPool \
-                       HWCL_PublishPlayerView HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
+                       HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_FindOrigin \
-                       HWCL_TryAckTrace HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
+                       HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \

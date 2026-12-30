@@ -1950,14 +1950,34 @@ static void prediction_trace (void)
 	 * predictor sample. Stale error components must not leak into the log. */
 	pred.error[0] = -1.25f;
 	pred.error[2] = 3.5f;
-	assert (!HWCL_TryAckTrace (&pred, 2.125, 13, 19));
+	byte record[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 42};
+	hwcl_pred_flags_t flags = {0};
+	pred.have_ack = true;
+	packet_begin (record, sizeof(record));
+	assert (!HWCL_TryPlayerInfo (players, 0, &flags, &pred, 13, 0, 2.125, 0, HWCL_PRED_SNAP_DIST, 0, true, 19));
 	assert (!strcmp (diagnostic, "hwpredack 2.1250 ack 13 out 19 err none\n"));
-	pred.error_valid = true;
-	assert (!HWCL_TryAckTrace (&pred, 2.25, 15, 20));
+	pred.count = pred.head = 1;
+	pred.ring[0].sequence = 15;
+	pred.ring[0].predicted = true;
+	pred.ring[0].after.origin[0] = -1.25f;
+	pred.ring[0].after.origin[2] = 3.5f;
+	packet_begin (record, sizeof(record));
+	assert (!HWCL_TryPlayerInfo (players, 0, &flags, &pred, 15, 0, 2.25, 0, HWCL_PRED_SNAP_DIST, 0, true, 20));
 	assert (!strcmp (diagnostic, "hwpredack 2.2500 ack 15 out 20 err -1.250 0.000 3.500\n"));
 	cancel_print = 1;
 	assert (HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8) == 3);
-	assert (HWCL_TryAckTrace (&pred, 2.25, 15, 20) == 3);
+	int old_view = cl.viewentity;
+	cl.viewentity = 7;
+	entity_state3_t saved = cl_entities[7].baseline;
+	cl_entities[7].baseline.origin[0] = 99;
+	packet_begin (record, sizeof(record));
+	assert (HWCL_TryPlayerInfo (players, 0, &flags, &pred, 16, 0, 2.5, 0, HWCL_PRED_SNAP_DIST, 1, true, 21) == 3);
+	assert (pred.ack == 16 && cl_entities[7].baseline.origin[0] == 99);
+	packet_begin (record, sizeof(record));
+	assert (!HWCL_TryPlayerInfo (players, 0, &flags, &pred, 17, 0, 3, 0, HWCL_PRED_SNAP_DIST, 1, false, 22));
+	assert (pred.ack == 17 && cl_entities[7].baseline.origin[0] == 0);
+	cl_entities[7].baseline = saved;
+	cl.viewentity = old_view;
 	cancel_print = 0;
 }
 
@@ -1971,14 +1991,14 @@ static void player_view_baseline (void)
 	cl.viewentity = 7;
 	view->baseline.flags = 0x40;
 	view->baseline.origin[0] = 99;
-	packet_begin (wire, sizeof(wire));
-	assert (!HWCL_ReadPlayer (players, 0, &hwcl_local, &hwcl_pred, 1, 0, 0, 0, HWCL_PRED_SNAP_DIST));
-	assert (MSG_ReadByte () == HW_SVC_NOP && !msg_badread);
-	HWCL_PublishPlayerView (players, 0);
-	HWCL_PublishPlayerView (players, 33);
-	HWCL_PublishPlayerView (players, 1); /* inactive */
-	assert (view->baseline.flags == 0x40 && view->baseline.origin[0] == 99);
-	HWCL_PublishPlayerView (players, 32);
+	const int views[] = {0, 33, 1, 32};
+	for (int i = 0; i < 4; i++) {
+		assert (view->baseline.flags == 0x40 && view->baseline.origin[0] == 99);
+		packet_begin (wire, sizeof(wire));
+		assert (!HWCL_TryPlayerInfo (players, 0, &hwcl_local, &hwcl_pred, 1, 0, 0, 0,
+				HWCL_PRED_SNAP_DIST, views[i], true, 2));
+		assert (MSG_ReadByte () == HW_SVC_NOP && !msg_badread);
+	}
 	assert (view->baseline.flags == (0x40 | BE_ON));
 	assert (view->baseline.origin[0] == 1 && view->baseline.origin[1] == -2
 			&& view->baseline.origin[2] == 3);

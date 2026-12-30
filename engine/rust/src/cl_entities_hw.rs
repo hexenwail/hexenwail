@@ -135,12 +135,8 @@ pub(crate) unsafe fn prediction_target(
 }
 
 /// Refresh after every playerinfo without falling back to the local player.
-///
-/// # Safety
-/// The client thread has initialized the renderer bindings and the player
-/// table is disjoint from the live render entities.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_PublishPlayerView(players: &[Entity; PLAYERS], view: c_int) {
+#[cfg(feature = "cl_predict_hw")]
+unsafe fn publish_player_view(players: &[Entity; PLAYERS], view: c_int) {
     let Some(player) = players.get(view_slot(view) as usize) else { return; };
     if player.active != 0 {
         crate::cl_parse_h2::publish_view_origin(player.origin);
@@ -297,29 +293,46 @@ pub unsafe fn read_player<'a>(
 
 /// # Safety
 /// The client owns the active message reader. Packet data, player slots,
-/// local flags and predictor storage are disjoint for this call.
+/// local flags and predictor storage are disjoint. The player table remains
+/// live across protected console output and is separate from render entities.
 #[cfg(feature = "cl_predict_hw")]
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadPlayer(
+pub unsafe extern "C" fn HWCL_TryPlayerInfo(
+    players: *mut [Entity; PLAYERS], local: c_int, flags: *mut crate::cl_predict_hw::Flags,
+    pred: *mut crate::cl_predict_hw::Predictor, ack: c_int, oldbuttons: c_int,
+    now: f64, teleport_until: f64, snap: f32, view: c_int, trace: c_int, outgoing: c_int,
+) -> c_int {
+    let complete = read_sample(&mut *players, local, &mut *flags, &mut *pred, ack, oldbuttons,
+        now, teleport_until, snap);
+    if complete && trace != 0 {
+        let status = crate::cl_predict_hw::trace_ack(pred, now, ack, outgoing);
+        if status != 0 { return status; }
+    }
+    publish_player_view(&*players, view);
+    0
+}
+
+#[cfg(feature = "cl_predict_hw")]
+unsafe fn read_sample(
     players: &mut [Entity; PLAYERS], local: c_int, flags: &mut crate::cl_predict_hw::Flags,
     pred: &mut crate::cl_predict_hw::Predictor, ack: c_int, oldbuttons: c_int,
     now: f64, teleport_until: f64, snap: f32,
-) -> c_int {
+) -> bool {
     let mut discard = Entity::default();
     let (slot, state) = read_player(players, &mut discard);
     if slot != local {
-        return 0;
+        return false;
     }
     // A short tail still changes the local hull, but cannot advance the ack.
     flags.dead = (state.playerflags >> 9) & 1;
     flags.crouched = (state.playerflags >> 10) & 1;
     if msg_badread != 0 {
-        return 0;
+        return false;
     }
     let snapshot = crate::cl_predict_hw::HWCL_PredFlags(flags, now, teleport_until);
     crate::cl_predict_hw::HWCL_PredAck(
         pred, ack, &state.origin, &state.velocity, &snapshot, oldbuttons, now, snap,
     );
     // Trace every complete local record, even without a measurable error.
-    1
+    true
 }

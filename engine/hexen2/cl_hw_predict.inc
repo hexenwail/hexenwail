@@ -106,10 +106,10 @@ typedef struct
 } hwcl_predict_t;
 
 #ifdef CL_HW_ENTITIES_H
-/* A complete local player record feeds prediction and enables ack tracing. */
-extern int HWCL_ReadPlayer (hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
+/* Refresh the viewed player after each record unless host output cancels. */
+extern int HWCL_TryPlayerInfo (hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
 		hwcl_pred_flags_t *flags, hwcl_predict_t *pred, int ack, int oldbuttons,
-		double now, double teleport_until, float snap);
+		double now, double teleport_until, float snap, int view, int trace, int outgoing);
 #endif
 
 typedef struct
