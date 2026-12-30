@@ -1482,6 +1482,21 @@ static void test_effects (void)
 	for (r = 0; r < 2; ++r)
 	{
 		int type = r ? HWTE_CHAINLIGHTNING : HWTE_SUNSTAFF_CHEAP;
+		/* Every prefix, including a partial chain terminator, must be silent. */
+		for (int bytes = 0; bytes < (r ? 20 : 15); ++bytes)
+		{
+			reset_world ();
+			stream_calls = 0;
+			begin (type);
+			put_short (5);
+			if (!r) put_byte (0);
+			put_coord3 (1, 2, 3);
+			put_coord3 (4, 5, 6);
+			if (r) put_coord3 (0, 0, 0);
+			buf_len = 1 + bytes;
+			expect (HWCL_ParseTempEntity () && msg_badread && msg_readcount <= buf_len &&
+				!stream_calls && !live_explosions (), "truncated variable beam", bytes);
+		}
 		reset_world ();
 		stream_calls = 0;
 		begin (type);
