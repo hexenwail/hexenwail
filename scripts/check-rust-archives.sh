@@ -155,7 +155,7 @@ for target in hexenwail h2ded hwsv; do
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
-                       HWCL_InitEmitter HWCL_LaunchPuff HWCL_StepPuff \
+                       HWCL_InitEmitter HWCL_LaunchPuff HWCL_StepPuff HWCL_ReschedulePuff \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
@@ -188,7 +188,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_BuildSignon \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
-                       HWCL_InitCrossbowHit \
+                       HWCL_InitCrossbowHit HWCL_ProjectileDecal \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_Flight \
                        HWCL_PurifyEndpoint HWCL_FlameStep \
@@ -202,7 +202,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_CubeBeam HWCL_BurstBolts \
                        HWCL_ImpactBudget HWCL_FlameImpact \
-                       HWCL_InitSpellLayer \
+                       HWCL_PlanSpellLayers HWCL_InitSpellLayer \
                        HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportRings \
@@ -232,7 +232,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_FindOrigin \
                        HWCL_PurifySprite HWCL_ExplosionLine HWCL_NextLineModel HWCL_LineSprite \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
-                       HWCL_BoneParticles HWCL_BoneVelocity HWCL_LaunchBonePiece \
+                       HWCL_BoneParticles HWCL_BoneGroup HWCL_LaunchBonePiece \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        HWCL_PlanImpactChunk HWCL_LaunchImpactChunk \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \

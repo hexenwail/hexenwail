@@ -717,11 +717,15 @@ static void reset_world (void)
 static int meteor_roll;
 static int draw_meteor (void) { return meteor_roll++; }
 
+static int puff_roll;
+static int draw_puff (void) { return puff_roll; }
+
 static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
 	VectorSet (puff.origin, 10, 20, 30);
-	HWCL_LaunchPuff (&puff, 2.5, 0, 0, q_sincosrad);
+	puff_roll = 0;
+	HWCL_LaunchPuff (&puff, 2.5, draw_puff, 1.0 / RAND_MAX, 0, q_sincosrad);
 	expect (puff.angles[0] == 10 && puff.angles[1] == 20 && puff.angles[2] == 30 &&
 			puff.startTime == 2.5 && puff.endTime == 2.5 + 3.2 && puff.scale == 100 &&
 			puff.flags == MLS_ABSLIGHT && puff.abslight == 128, "lit puff retains orbit centre", -1);
@@ -734,15 +738,17 @@ static void test_puff_motion (void)
 	expect (puff.velocity[0] == -262 && puff.velocity[1] == 184 &&
 			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile,
 			"puff spirals inward and draws a magic missile trail", -1);
-	HWCL_LaunchPuff (&puff, 3, 0, 1, q_sincosrad);
+	HWCL_LaunchPuff (&puff, 3, draw_puff, 1.0 / RAND_MAX, 1, q_sincosrad);
 	expect (puff.origin[0] == 26 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
 	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;
-	HWCL_StepPuff (&puff, 0.5, HWCL_NormalizeFast);
+	puff_roll = 2;
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (!puff.velocity[0] && !puff.velocity[1] && puff.velocity[2] == 40,
 			"centred puff keeps vertical speed at forty", -1);
-	HWCL_StepPuff (&puff, 0.25, HWCL_NormalizeFast);
+	puff_roll = 1;
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
 }
 
@@ -1095,10 +1101,11 @@ static void test_effects (void)
 	}
 
 	/* A missing model stops its own group after the pre-allocation draws. */
-	for (r = 0; r < 3; ++r)
+	for (r = 0; r < 5; ++r)
 	{
-		int ghosts = r ? 2 : 0, next;
+		int ghosts = r == 0 ? 0 : r == 3 ? 1 : r == 4 ? 255 : 2, next;
 		reset_world ();
+		allocs = hwcl_tent_allocs;
 		models_missing = r == 2;
 		begin (HWTE_HWBONEPOWER);
 		put_byte (ghosts);
@@ -1113,6 +1120,14 @@ static void test_effects (void)
 		{
 			for (n = 0; n < 3 + 6; ++n) (void)rand ();
 			expect (!live_explosions () && rand () == next, "missing ghost and shard draw order", r);
+			continue;
+		}
+		expect (hwcl_tent_allocs - allocs == 21 + ghosts, "bone impact allocation count", r);
+		if (ghosts == 255)
+		{
+			for (n = 0; n < ghosts * 3 + 20 * 13; ++n) (void)rand ();
+			expect (live_explosions () == HWCL_MAX_EXPLOSIONS && rand () == next,
+				"maximum ghost count finishes shards after pool reuse", r);
 			continue;
 		}
 		expect (live_explosions () == 21 + ghosts, "bone impact counts", r);
@@ -1415,7 +1430,9 @@ static void test_effects (void)
 				expect (HWCL_NextLineModel (&line, rand) >= 0, "line continues through both passes", n);
 				if (n != 1)
 				{
-					HWCL_LineSprite (&line, &sprite, 1, 5, 0);
+					puff_roll = RAND_MAX;
+					HWCL_LineSprite (&line, &sprite, 1, 5, draw_puff, 1.0 / RAND_MAX);
+					expect (sprite.endTime == sprite.startTime + 5 * (.025 + .01), "line maximum lifetime", n);
 					expect (!memcmp (sprite.origin, expected, sizeof(expected)) &&
 						sprite.startTime == 1 + (n / (float)count) * .75, "line advances across gaps", n);
 				}
@@ -1465,6 +1482,21 @@ static void test_effects (void)
 	for (r = 0; r < 2; ++r)
 	{
 		int type = r ? HWTE_CHAINLIGHTNING : HWTE_SUNSTAFF_CHEAP;
+		/* Every prefix, including a partial chain terminator, must be silent. */
+		for (int bytes = 0; bytes < (r ? 20 : 15); ++bytes)
+		{
+			reset_world ();
+			stream_calls = 0;
+			begin (type);
+			put_short (5);
+			if (!r) put_byte (0);
+			put_coord3 (1, 2, 3);
+			put_coord3 (4, 5, 6);
+			if (r) put_coord3 (0, 0, 0);
+			buf_len = 1 + bytes;
+			expect (HWCL_ParseTempEntity () && msg_badread && msg_readcount <= buf_len &&
+				!stream_calls && !live_explosions (), "truncated variable beam", bytes);
+		}
 		reset_world ();
 		stream_calls = 0;
 		begin (type);
@@ -1596,7 +1628,7 @@ static void test_effects (void)
 	srand (42);
 	int next_skin = rand ();
 	srand (42);
-	HWCL_SpellLayer (vec3_origin, HWM_VORPSHOK, HWANIM_ZAP);
+	HWCL_SpellLayers (HWTE_CHAINLIGHTNING, vec3_origin);
 	expect (!live_explosions () && rand () == next_skin, "missing shock skips skin draw", -1);
 
 	/* A failed visual pass must not suppress the final impact sound. */
@@ -1910,14 +1942,20 @@ static void test_effects (void)
 	expect (live_explosions () == 4, "slow frame: 4 gibs", -1);
 
 	/* Replay Raven's launch arithmetic independently of model availability. */
-	for (r = 0; r < 4; ++r)
+	for (r = 0; r < 6; ++r)
 	{
 		int force = (r & 1) ? 255 : 0;
 		int pieces = force ? 4 : 12;
 		int next;
 
 		reset_world ();
+		int loaded = 0;
 		models_missing = r >= 2;
+		if (r >= 4)
+		{
+			HWCL_TEntModel (HWM_FLESH2);
+			models_missing = false;
+		}
 		host_frametime = force ? 0.07 : 0.069;
 		begin (HWTE_PLAYER_DEATH);
 		put_coord3 (1, 2, 3);
@@ -1928,7 +1966,6 @@ static void test_effects (void)
 		srand (42);
 		run_exact (HWTE_PLAYER_DEATH, "debris launch");
 		next = rand ();
-		expect (live_explosions () == (models_missing ? 0 : pieces), "debris budget", r);
 		srand (42);
 		for (n = 0; n < pieces; ++n)
 		{
@@ -1939,7 +1976,16 @@ static void test_effects (void)
 				continue;
 			}
 			float power, yaw, tilt;
-			ex = &hwcl_explosions[n];
+			if (r >= 4)
+			{
+				for (int j = 0; j < 13; ++j) (void)rand ();
+				int model = HWM_FLESH1 + rand () % 3;
+				if (model != HWM_FLESH2)
+					expect (hwcl_explosions[loaded++].model == HWCL_TEntModel (model),
+						"missing gib variant leaves no slot gap", n);
+				continue;
+			}
+			ex = &hwcl_explosions[loaded++];
 			org[0] = 1 + rand () % 40 - 20;
 			org[1] = 2 + rand () % 40 - 20;
 			org[2] = 3 + rand () % 40;
@@ -1960,6 +2006,7 @@ static void test_effects (void)
 				ex->data == THINGTYPE_FLESH && ex->startTime == cl.time && ex->endTime == cl.time + 4,
 				"gib model follows launch draws and retains rotating flesh motion", n);
 		}
+		expect (live_explosions () == loaded, "debris budget", r);
 		expect (rand () == next, "debris RNG cursor including missing models", r);
 	}
 
@@ -2577,6 +2624,22 @@ static void test_effects (void)
 		}
 	}
 
+	for (int full = 0; full <= 1; ++full)
+	{
+		reset_world ();
+		cl.time = 1.25;
+		host_frametime = .125;
+		if (full) fill_pool ();
+		ex = full ? hwcl_explosions : HWCL_NewExplosion (HWM_BSPARK);
+		ex->startTime = -100;
+		ex->endTime = cl.time + .01;
+		ex->frameFunc = HWCL_TelEffectUpdate;
+		HWCL_TelEffectUpdate (ex);
+		expect (ex->startTime == (full ? cl.time + .01 : -100) &&
+			ex->frameFunc == (full ? HWCL_TelPuffMove : NULL),
+			"puff reschedule uses post-allocation deadline and excludes equality", full);
+	}
+
 	/* Delayed, expired and non-colliding effects share the same frame step. */
 	for (int mode = 0; mode < 4; ++mode)
 	{
@@ -2652,6 +2715,25 @@ static void test_effects (void)
 	ex->animation = HWANIM_SUNBALL;
 	expect (run_frame (0.125) && ex->scale == 9, "sunball truncates before subtraction", -1);
 
+	for (int zap = 0; zap <= 1; ++zap)
+	for (int missing = 0; missing <= 1; ++missing)
+	{
+		int type = zap ? HWTE_CHAINLIGHTNING : HWTE_SWORD_EXPLOSION;
+		reset_world ();
+		models_missing = missing;
+		srand (42);
+		if (zap && !missing) (void)rand ();
+		int next = rand ();
+		srand (42);
+		HWCL_SpellLayers (type, vec3_origin);
+		expect (live_explosions () == !missing && rand () == next,
+			"only a loaded chain shock draws a skin", type);
+		if (!missing)
+			expect (hwcl_explosions[0].model == HWCL_TEntModel (HWM_VORPSHOK) &&
+				hwcl_explosions[0].animation == (zap ? HWANIM_ZAP : HWANIM_SWORD),
+				"shared shock model uses spell-specific animation", type);
+	}
+
 	/* The sunstaff beam needs an entity; neither impact layer does. */
 	for (r = 0; r < 5; ++r)
 	{
@@ -2708,16 +2790,28 @@ static void test_effects (void)
 	expect (!live_explosions () && impact.sample && !strcmp (impact.sample, "weapons/fbfire.wav"),
 		"sun impact sound survives missing layers and beam source", -1);
 
-	/* 14. a still frame past the model's end is pinned for the renderer */
-	reset_world ();
-	ex = HWCL_NewExplosion (HWM_AXTAIL);
-	ex->startTime = cl.time;
-	ex->endTime = cl.time + 1;
-	ex->exflags = HWEX_STILL_FRAME;
-	ex->data = 50;
-	run_frame (0.01);
-	expect (cl_numvisedicts == 1 && cl_visedicts[0]->frame == 4,
-			"still frame clamped to numframes - 1", -1);
+	/* 14. Pin still frames without confusing negative indices with the
+	 * delayed/retired sentinels. Short models still run their animation. */
+	for (int frames = 0; frames <= 5; ++frames)
+	{
+		qmodel_t model = {"short", frames};
+		reset_world ();
+		ex = HWCL_AllocExplosion ();
+		ex->model = &model;
+		ex->startTime = cl.time;
+		ex->endTime = cl.time + 1;
+		ex->animation = HWANIM_FIREBALL;
+		expect (run_frame (.5) == 1 && cl_visedicts[0]->frame == (frames ? (frames - 1) / 2 : 0) &&
+			cl_visedicts[0]->scale == 126, "short models still animate", frames);
+		ex->exflags = HWEX_STILL_FRAME;
+		for (int index = -2; index <= 6; ++index)
+		{
+			ex->data = index;
+			int expected = !frames || index < 0 ? 0 : index >= frames ? frames - 1 : index;
+			expect (run_frame (.01) == 1 && cl_visedicts[0]->frame == expected,
+				"still frame bounded by model", index);
+		}
+	}
 
 	/* 15. a colliding flyer dies in a wall */
 	reset_world ();
@@ -3082,6 +3176,11 @@ static void test_effects (void)
 		expect (!sound_draws && bone == (variant ? HWS_BONEHIT : HWS_BONEWAL) &&
 			ice == (variant == 1 ? HWS_ICEWALL : variant == 2 ? HWS_ICESHATTER : HWS_ICEFLESH),
 			"fixed impact sounds preserve the random cursor", variant);
+#ifdef GLQUAKE
+		expect (HWCL_ProjectileDecal (HWTE_HWBONEPOWER2, variant, 0) == (variant ? -1 : DECAL_IMPACT) &&
+			HWCL_ProjectileDecal (HWTE_ICEHIT, variant, 0) == (variant == 1 ? DECAL_IMPACT : -1),
+			"only bone and ice wall hits leave impact marks", variant);
+#endif
 		for (sound_roll = 0; sound_roll < 2; ++sound_roll)
 		{
 			sound_draws = 0;
@@ -3479,6 +3578,7 @@ static void check_impact_angles (void)
 	/* Prime a negative cache entry for just one model at a time. */
 	for (int missing = 0; missing < 3; ++missing)
 	for (int damage = 0; damage <= 1; ++damage)
+	for (int flesh = 0; flesh <= 1; ++flesh)
 	{
 		int arrow = missing != 1, smoke = !damage && missing != 2;
 		reset_world ();
@@ -3489,21 +3589,27 @@ static void check_impact_angles (void)
 			models_missing = false;
 		}
 		begin (HWTE_XBOWHIT);
-		put_coord3 (10, 20, 30);
+		put_coord3 (1, 2, 3);
 		put_coord3 (3, 4, 5);
-		put_byte (THINGTYPE_WOOD);
+		put_byte (flesh ? THINGTYPE_FLESH : THINGTYPE_WOOD);
 		put_byte (damage);
 		srand (42);
 		int spin = arrow ? 200 + rand () % 500 : 0;
 		int next = rand ();
 		srand (42);
 		run_exact (HWTE_XBOWHIT, "crossbow hit");
+#ifdef GLQUAKE
+		expect (!strcmp (impact.calls, flesh ? "B" : damage ? "" : "I"),
+			"crossbow flesh overrides impact independently of smoke and model availability", damage);
+#else
+		expect (!impact.calls[0], "software crossbow hit skips decals", damage);
+#endif
 		expect (rand () == next, "only a loaded bolt consumes spin", HWTE_XBOWHIT);
 		expect (live_explosions () == arrow + smoke, "independent bolt and smoke", HWTE_XBOWHIT);
 		if (arrow)
 		{
 			hwcl_explosion_t *bolt = &hwcl_explosions[0];
-			expect (bolt->origin[0] == 7 && bolt->origin[1] == 16 && bolt->origin[2] == 25 &&
+			expect (bolt->origin[0] == -2 && bolt->origin[1] == -2 && bolt->origin[2] == -2 &&
 				bolt->angles[0] == 45 && bolt->angles[1] == 53 && bolt->avel[2] == spin &&
 				bolt->exflags == HWEX_ROTATE && bolt->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT) &&
 				bolt->scale == 10 && bolt->abslight == 128 &&
@@ -3512,7 +3618,7 @@ static void check_impact_angles (void)
 		if (smoke)
 		{
 			hwcl_explosion_t *puff = &hwcl_explosions[arrow];
-			expect (puff->origin[0] == 4 && puff->origin[1] == 12 && puff->origin[2] == 20 &&
+			expect (puff->origin[0] == -5 && puff->origin[1] == -6 && puff->origin[2] == -7 &&
 				puff->angles[0] == 45 && puff->angles[1] == 53 && puff->velocity[2] == 80 &&
 				puff->flags == DRF_TRANSLUCENT && !puff->exflags && !puff->abslight &&
 				puff->endTime == cl.time + .35, "rising bolt smoke", HWTE_XBOWHIT);
@@ -3542,7 +3648,7 @@ static void check_debris (void)
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
 		const vec3_t source = {0};
-		int model = HWCL_LaunchChunk (&piece, source, 1, 0, 1.0 / RAND_MAX,
+		int model = HWCL_LaunchChunk (&piece, vec3_origin, source, 1, 0, 1.0 / RAND_MAX,
 				cases[i].material, 0, draw_debris);
 		expect (debris_draws == 14 && HWM_SPLNTER1 + model == cases[i].model &&
 			piece.skin == cases[i].skin && piece.flags == cases[i].flags,
