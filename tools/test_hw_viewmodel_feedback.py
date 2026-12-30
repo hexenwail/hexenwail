@@ -83,6 +83,7 @@ static lightstyle_t cl_lightstyle[8];
 static int hwcl_view_drawflags;
 double host_frametime;
 extern vec3_t v_punchangles[2];
+void V_ResetPunchAngle(void);
 void V_DecayPunchAngle(void);
 void V_ApplyPunchAngle(vec3_t, float);
 void CL_ShutdownCSProgs(void) {}
@@ -158,15 +159,16 @@ int main(void) {
     V_DecayPunchAngle();
     assert(cl.punchangle[PITCH] == 0 && v_punchangles[0][PITCH] == 0);
 
-    /* A pitch-only HW kick must also retire the other axes of a previous
-       H2 sample, even when both pitch values are identical. */
+    /* Zero elapsed frame time keeps pitch unchanged. The pitch-only HW
+       sample must still blend out yaw and roll from the H2 sample. */
     cl.time = 2;
     cl.punchangle[PITCH] = -2;
     cl.punchangle[YAW] = 6;
     cl.punchangle[ROLL] = -8;
     V_ResetPunchAngle();
     cl.time = 3;
-    V_SetPunchAngle(-2);
+    host_frametime = 0;
+    V_DecayPunchAngle();
     assert(cl.punchtime == 3 && !cl.punchangle[YAW] && !cl.punchangle[ROLL]);
     assert(v_punchangles[1][YAW] == 6 && v_punchangles[1][ROLL] == -8);
     cl.time = 3.05;
