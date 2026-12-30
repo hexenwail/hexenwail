@@ -1585,7 +1585,7 @@ static int HWCL_ChainSegment (int ent, int tag, const vec3_t source, const vec3_
  * after CL_RelinkEntities has reset the visedict list. */
 void HWCL_UpdateTempEntities (void)
 {
-	int	i, f, numframes, fresh = 0, linked = 0;
+	int	i, f, fresh = 0, linked = 0;
 	unsigned int	gen;
 	hwcl_explosion_t	*ex;
 	entity_t	*ent;
@@ -1624,22 +1624,15 @@ void HWCL_UpdateTempEntities (void)
 			VectorCopy (real, ex->origin);
 		}
 
-		/* The frame func may have delayed or removed it -- or, with the
-		 * pool full, allocated this very slot for something new, which
-		 * starts drawing next frame from its own first frame. */
+		/* The selected frame belongs to this generation's model. Think
+		 * callbacks may delay or remove it; replacing the model requires
+		 * a new allocation, which must not inherit the old frame. */
 		if (hwcl_explosion_gen[i] != gen || ex->startTime > cl.time ||
 				!ex->model)
 			continue;
 
 		if (cl_numvisedicts >= MAX_VISEDICTS)
 			continue;
-
-		/* The original's frame numbers can overrun (a still frame past a
-		 * short model, a delayed start); the renderer would complain every
-		 * frame, so pin them. */
-		numframes = ex->model->numframes;
-		if (f >= numframes)
-			f = numframes > 0 ? numframes - 1 : 0;
 
 		/* The one place an explosion entity is written.  Cleared on
 		 * this explosion's first draw, so nothing (alias lerp state

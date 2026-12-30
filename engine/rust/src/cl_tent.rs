@@ -1201,10 +1201,13 @@ extern "C" fn step_explosion(
         }
     }
     if ex.start > now { return DELAYED; }
-    // C clamps against the model selected by the subsequent think callback.
-    let frame = if ex.effect_flags & STILL_FRAME != 0 {
-        (data as i32).max(0)
-    } else if ex.end > ex.start && frames > 1 {
+    // Keep invalid still indices out of the negative lifecycle sentinels.
+    // Animated effects are already inside [start, end) at this point.
+    let frame = if frames <= 1 {
+        0
+    } else if ex.effect_flags & STILL_FRAME != 0 {
+        (data as i32).clamp(0, frames - 1)
+    } else if ex.end > ex.start {
         ((frames - 1) as f64 * (now - ex.start) / (ex.end - ex.start)) as i32
     } else {
         0

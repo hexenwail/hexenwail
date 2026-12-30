@@ -2663,16 +2663,28 @@ static void test_effects (void)
 	expect (!live_explosions () && impact.sample && !strcmp (impact.sample, "weapons/fbfire.wav"),
 		"sun impact sound survives missing layers and beam source", -1);
 
-	/* 14. a still frame past the model's end is pinned for the renderer */
-	reset_world ();
-	ex = HWCL_NewExplosion (HWM_AXTAIL);
-	ex->startTime = cl.time;
-	ex->endTime = cl.time + 1;
-	ex->exflags = HWEX_STILL_FRAME;
-	ex->data = 50;
-	run_frame (0.01);
-	expect (cl_numvisedicts == 1 && cl_visedicts[0]->frame == 4,
-			"still frame clamped to numframes - 1", -1);
+	/* 14. Pin still frames without confusing negative indices with the
+	 * delayed/retired sentinels. Short models still run their animation. */
+	for (int frames = 0; frames <= 5; ++frames)
+	{
+		qmodel_t model = {"short", frames};
+		reset_world ();
+		ex = HWCL_AllocExplosion ();
+		ex->model = &model;
+		ex->startTime = cl.time;
+		ex->endTime = cl.time + 1;
+		ex->animation = HWANIM_FIREBALL;
+		expect (run_frame (.5) == 1 && cl_visedicts[0]->frame == (frames ? (frames - 1) / 2 : 0) &&
+			cl_visedicts[0]->scale == 126, "short models still animate", frames);
+		ex->exflags = HWEX_STILL_FRAME;
+		for (int index = -2; index <= 6; ++index)
+		{
+			ex->data = index;
+			int expected = !frames || index < 0 ? 0 : index >= frames ? frames - 1 : index;
+			expect (run_frame (.01) == 1 && cl_visedicts[0]->frame == expected,
+				"still frame bounded by model", index);
+		}
+	}
 
 	/* 15. a colliding flyer dies in a wall */
 	reset_world ();
