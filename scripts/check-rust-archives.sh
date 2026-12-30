@@ -204,7 +204,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_CubeBeam HWCL_BurstBolts \
                        HWCL_FlameImpacts \
                        HWCL_TrySpellLayers HWCL_InitSpellLayer \
-                       HWCL_ImpactSprite \
+                       HWCL_ImpactSprite HWCL_TryPointImpact \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_MissileFlash HWCL_TeleportFlash HWCL_TryTeleport \
                        HWCL_TryStorm \

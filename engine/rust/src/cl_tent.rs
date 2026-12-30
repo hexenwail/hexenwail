@@ -1239,6 +1239,34 @@ extern "C" fn impact_sprite(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryPointImpact"]
+extern "C" fn try_point_impact(
+    kind: i32, pos: &mut Vec3, sound: &mut i32, point: extern "C" fn(&mut Vec3) -> i32,
+    mark: extern "C" fn(i32, &mut Vec3), lit: extern "C" fn(i32, &Vec3) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &Vec3, i32),
+) -> i32 {
+    *sound = -1;
+    if point(pos) == 0 { return 0; }
+    mark(kind, pos);
+    // A missing sprite still allows sound. Cancellation stops the packet.
+    if kind == 51 {
+        let status = lit(53, pos); // axe spark
+        if status == 0 { *sound = 18; }
+        return status;
+    }
+    let grenade = kind == 33;
+    let mut model = core::ptr::null_mut();
+    let status = resolve(if grenade { 1 } else { 0 }, &mut model);
+    if status != 0 { return status; }
+    if !model.is_null() {
+        emit(model, pos, if grenade { 250 } else { 0 });
+    }
+    if !grenade { *sound = 4; }
+    0
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 const TRANSLUCENT: i32 = 128;
 
 #[cfg(feature = "cl_hw_serverdata")]
