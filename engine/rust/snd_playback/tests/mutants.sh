@@ -6,12 +6,21 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-src=$root/engine/rust/src
+rust=$root/engine/rust
+src=$rust/src
 mkdir -p "$work/engine/rust/src" "$work/engine/rust/snd_playback"
 cd "$work"
 ln -s "$root/common" .
-ln -s "$root/engine/"{hexen2,h2shared} engine/
-cp -r "$src/"{snd_types.rs,snd_playback.rs,snd_playback,strlcpy.rs,strlcat.rs} engine/rust/src/
+ln -s "$root/engine/"{hexen2,h2shared,hexenworld} engine/
+ln -s "$rust"/{Cargo.toml,build.rs,hashindex,snd_playback_target.c,*.h} engine/rust/
+# Cargo builds engine-rs through the replay's parent path dependency.
+# Only the mutation targets need private writable copies.
+for source in "$src"/*; do
+    case ${source##*/} in
+        snd_playback.rs|snd_playback) cp -R "$source" engine/rust/src/ ;;
+        *) ln -s "$source" engine/rust/src/ ;;
+    esac
+done
 cp -r "$here/../"{Cargo.toml,build.rs,tests} engine/rust/snd_playback/
 run=(cargo test --release --offline --quiet --manifest-path engine/rust/snd_playback/Cargo.toml)
 if [[ ${1:-} == -- ]]; then
