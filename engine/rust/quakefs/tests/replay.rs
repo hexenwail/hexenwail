@@ -18,7 +18,8 @@ macro_rules! vm_export {
     ($old:ident, $checked:ident, $body:ident($($arg:ident: $ty:ty),*)) => {
         #[no_mangle]
         pub unsafe extern "C" fn $old($($arg: $ty),*) {
-            $body($($arg),*).unwrap()
+            // SAFETY: Forward the fixture's command ABI arguments unchanged.
+            unsafe { $body($($arg),*) }.unwrap()
         }
     };
 }

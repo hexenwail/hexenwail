@@ -154,8 +154,7 @@ static int hwcl_state = hwcl_connected;
 static int hwcl_protocol = 1;
 static stub_netchan_t hwcl_netchan;
 static hwcl_predict_t hwcl_pred;
-static hwcl_usercmd_t hwcl_cmd_history[3];
-static qboolean hwcl_have_cmd_history;
+static hwcl_move_history_t hwcl_cmd_history;
 static int hwcl_held_impulse;
 static int hwcl_held_buttons;
 
@@ -240,8 +239,7 @@ static void reset (void)
 	hwcl_state = hwcl_connected;
 	hwcl_netchan.outgoing_sequence = 1;
 	HWCL_PredReset (&hwcl_pred);
-	memset (hwcl_cmd_history, 0, sizeof(hwcl_cmd_history));
-	hwcl_have_cmd_history = false;
+	hwcl_cmd_history.ready = false;
 	hwcl_held_impulse = 0;
 	hwcl_held_buttons = 0;
 	can_packet = 1;
@@ -570,13 +568,13 @@ def check(cc, s, inc, td):
 HOLD = "\thwcl_held_buttons |= edges;\n"
 CHOKE = "\tif (!HWNetchan_CanPacket (&hwcl_netchan))\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n\t}\n"
 CLEAR = "\t\thwcl_held_impulse = 0;\n\t\thwcl_held_buttons = 0;\n\t}\n"
-SENT = "\tcurrent.buttons = buttons | hwcl_held_buttons;\n"
+SENT = "\t\t\tbuttons | hwcl_held_buttons, hwcl_held_impulse, cmd->lightlevel, host_frametime);\n"
 CONNECTED = "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n"
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
     ("pre-#659: the sampled buttons go straight into the command", "clhw",
-     SENT, "\tcurrent.buttons = buttons;\n", 1),
+     SENT, SENT.replace("buttons | hwcl_held_buttons", "buttons"), 1),
     ("the level is held, not just the press", "clhw",
      HOLD, "\thwcl_held_buttons |= buttons | edges;\n", 1),
     ("edges carry the level", "buttons",
@@ -591,14 +589,14 @@ MUTANTS = [
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_buttons = 0;\n\t\treturn;\n", 1),
     ("cleared even when the move did not go out", "clhw",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\n",
-     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_buttons = 0;\n\t}\n\n", 1),
+     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n}",
+     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_buttons = 0;\n\t}\n}", 1),
     ("never cleared after a send", "clhw",
      CLEAR, "\t\thwcl_held_impulse = 0;\n\t}\n", 1),
     ("held while not connected", "clhw",
      CONNECTED + "\t/* CL_GetImpulse", HOLD + CONNECTED + "\t/* CL_GetImpulse", 1),
     ("HWCL_Disconnect keeps the held presses", "clhw",
-     "\thwcl_held_buttons = 0;\n\thwcl_local_movetype", "\thwcl_local_movetype", 1),
+     "\thwcl_held_buttons = 0;\n\thwcl_local =", "\thwcl_local =", 1),
     ("HWCL_Changing keeps the held presses", "clhw",
      "\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;", "\tcls.state = ca_connected;", 1),
     ("HWCL_ParseServerData keeps the held presses", "clhw",

@@ -30,6 +30,8 @@
 // The engine crate owns vec3_origin and the software client's sincos_tab.
 // Neither is needed by this standalone math implementation.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int, c_float, c_double, c_uchar};
 
 // --- C surface, declared rather than depended on ----------------------------
@@ -125,6 +127,16 @@ const M_PI: f32 = 3.14159265358979323846_f32;
 // This is the only exported function that takes an `mplane_t *`, so the
 // `MPlane` struct definition matters here.
 
+struct Plane {
+    normal: Vec3,
+    dist: c_float,
+    signbits: Byte,
+}
+
+/// # Safety
+/// Unless `plane` is null, it must have readable, aligned normal, dist and
+/// signbits fields and both bounds must point to three readable, aligned
+/// floats. Invalid signbits require the engine thread and `Sys_Error`.
 #[no_mangle]
 pub unsafe extern "C" fn BoxOnPlaneSide(
     emins: *const f32,
@@ -134,10 +146,25 @@ pub unsafe extern "C" fn BoxOnPlaneSide(
     if plane.is_null() {
         return 0;
     }
-    let p = &*plane;
-    let emins_slice = core::slice::from_raw_parts(emins, 3);
-    let emaxs_slice = core::slice::from_raw_parts(emaxs, 3);
+    // SAFETY: the caller supplies both bounds and the plane fields. Read
+    // only the used fields: C need not initialize type or the padding bytes.
+    let (mins, maxs, p) = unsafe {
+        let p = Plane {
+            normal: (*plane).normal,
+            dist: (*plane).dist,
+            signbits: (*plane).signbits,
+        };
+        (*emins.cast::<Vec3>(), *emaxs.cast::<Vec3>(), p)
+    };
+    match box_side(mins, maxs, p) {
+        Some(sides) => sides,
+        // SAFETY: the caller provides the error handler; no C borrows remain.
+        None => unsafe { BOPS_Error() },
+    }
+}
 
+#[forbid(unsafe_code)]
+fn box_side(emins_slice: Vec3, emaxs_slice: Vec3, p: Plane) -> Option<c_int> {
     // Match mathlib.c exactly.  Its axial fast path is compiled out; callers
     // use the BOX_ON_PLANE_SIDE macro for that case.
     let (dist1, dist2) = match p.signbits {
@@ -173,7 +200,7 @@ pub unsafe extern "C" fn BoxOnPlaneSide(
             p.normal[0] * emins_slice[0] + p.normal[1] * emins_slice[1] + p.normal[2] * emins_slice[2],
             p.normal[0] * emaxs_slice[0] + p.normal[1] * emaxs_slice[1] + p.normal[2] * emaxs_slice[2],
         ),
-        _ => BOPS_Error(),
+        _ => return None,
     };
 
     let mut sides = 0;
@@ -184,7 +211,7 @@ pub unsafe extern "C" fn BoxOnPlaneSide(
         sides |= 2;
     }
 
-    sides
+    Some(sides)
 }
 
 // --- AngleVectors ----------------------------------------------------------
@@ -199,9 +226,14 @@ fn axis_sin_cos(angle: f32) -> (f32, f32) {
     if angle == 0.0 {
         return (angle, 1.0);
     }
+    // SAFETY: both libm functions take a double by value, with no pointers.
     unsafe { (sin(angle as c_double) as c_float, cos(angle as c_double) as c_float) }
 }
 
+/// # Safety
+/// When both `angles` and `forward` are non-null, `angles` must point to
+/// three readable, aligned floats and every non-null output must have room
+/// for three aligned writes. Outputs may alias and are written in C order.
 #[no_mangle]
 pub unsafe extern "C" fn AngleVectors(
     angles: *const f32,
@@ -214,8 +246,28 @@ pub unsafe extern "C" fn AngleVectors(
         return;
     }
 
-    // Create slices for safe indexing
-    let angles_slice = core::slice::from_raw_parts(angles, 3);
+    // SAFETY: read the complete input before any possibly aliasing output.
+    let angles = unsafe { *angles.cast::<Vec3>() };
+    let store = |dst: *mut f32| move |value: Vec3| {
+        // SAFETY: each closure targets a checked non-null output. A raw
+        // write needs no initialized destination or simultaneous borrows.
+        unsafe { dst.cast::<Vec3>().write(value) };
+    };
+    angle_vectors(
+        angles,
+        store(forward),
+        (!right.is_null()).then(|| store(right)),
+        (!up.is_null()).then(|| store(up)),
+    );
+}
+
+#[forbid(unsafe_code)]
+fn angle_vectors(
+    angles_slice: Vec3,
+    forward: impl FnOnce(Vec3),
+    right: Option<impl FnOnce(Vec3)>,
+    up: Option<impl FnOnce(Vec3)>,
+) {
     let yaw = angles_slice[1] * (M_PI * 2.0 / 360.0);
     let pitch = angles_slice[0] * (M_PI * 2.0 / 360.0);
     let roll = angles_slice[2] * (M_PI * 2.0 / 360.0);
@@ -223,29 +275,28 @@ pub unsafe extern "C" fn AngleVectors(
     let (sy, cy) = axis_sin_cos(yaw);
     let (sp, cp) = axis_sin_cos(pitch);
 
-    let forward_slice = core::slice::from_raw_parts_mut(forward, 3);
-    forward_slice[0] = cp * cy;
-    forward_slice[1] = cp * sy;
-    forward_slice[2] = -sp;
+    forward([cp * cy, cp * sy, -sp]);
 
     // Roll rotates the other two axes around forward.
-    if right.is_null() && up.is_null() {
+    if right.is_none() && up.is_none() {
         return;
     }
     let (sr, cr) = axis_sin_cos(roll);
 
-    if !right.is_null() {
-        let right_slice = core::slice::from_raw_parts_mut(right, 3);
-        right_slice[0] = -1.0 * (sr * sp * cy + cr * -sy);
-        right_slice[1] = -1.0 * (sr * sp * sy + cr * cy);
-        right_slice[2] = -1.0 * (sr * cp);
+    if let Some(right) = right {
+        right([
+            -1.0 * (sr * sp * cy + cr * -sy),
+            -1.0 * (sr * sp * sy + cr * cy),
+            -1.0 * (sr * cp),
+        ]);
     }
 
-    if !up.is_null() {
-        let up_slice = core::slice::from_raw_parts_mut(up, 3);
-        up_slice[0] = cr * sp * cy + -sr * -sy;
-        up_slice[1] = cr * sp * sy + -sr * cy;
-        up_slice[2] = cr * cp;
+    if let Some(up) = up {
+        up([
+            cr * sp * cy + -sr * -sy,
+            cr * sp * sy + -sr * cy,
+            cr * cp,
+        ]);
     }
 }
 
@@ -254,6 +305,9 @@ pub unsafe extern "C" fn AngleVectors(
 // `void R_ConcatRotations(float in1[3][3], float in2[3][3], float out[3][3])`
 // Multiplies two 3x3 rotation matrices.
 
+/// # Safety
+/// Unless any pointer is null, both inputs must be readable, aligned 3x3
+/// matrices and `out` must be aligned and writable for a separate matrix.
 #[no_mangle]
 pub unsafe extern "C" fn R_ConcatRotations(
     in1: *const [[c_float; 3]; 3],
@@ -263,10 +317,16 @@ pub unsafe extern "C" fn R_ConcatRotations(
     if in1.is_null() || in2.is_null() || out.is_null() {
         return;
     }
-    let a = &*in1;
-    let b = &*in2;
-    let o = &mut *out;
+    // SAFETY: the input matrices are live, initialized and read-only.
+    let (a, b) = unsafe { (&*in1, &*in2) };
+    let product = rotations(a, b);
+    // SAFETY: the output is writable and need not be initialized.
+    unsafe { out.write(product) };
+}
 
+#[forbid(unsafe_code)]
+fn rotations(a: &[Vec3; 3], b: &[Vec3; 3]) -> [Vec3; 3] {
+    let mut o = [[0.0; 3]; 3];
     for i in 0..3 {
         for j in 0..3 {
             o[i][j] = a[i][0] * b[0][j]
@@ -274,6 +334,7 @@ pub unsafe extern "C" fn R_ConcatRotations(
                     + a[i][2] * b[2][j];
         }
     }
+    o
 }
 
 // --- R_ConcatTransforms ---------------------------------------------------
@@ -281,6 +342,9 @@ pub unsafe extern "C" fn R_ConcatRotations(
 // `void R_ConcatTransforms(float in1[3][4], float in2[3][4], float out[3][4])`
 // Multiplies two 3x4 affine transforms.
 
+/// # Safety
+/// Unless any pointer is null, both inputs must be readable, aligned 3x4
+/// matrices and `out` must be aligned and writable for a separate matrix.
 #[no_mangle]
 pub unsafe extern "C" fn R_ConcatTransforms(
     in1: *const [[c_float; 4]; 3],
@@ -290,10 +354,16 @@ pub unsafe extern "C" fn R_ConcatTransforms(
     if in1.is_null() || in2.is_null() || out.is_null() {
         return;
     }
-    let a = &*in1;
-    let b = &*in2;
-    let o = &mut *out;
+    // SAFETY: the input matrices are live, initialized and read-only.
+    let (a, b) = unsafe { (&*in1, &*in2) };
+    let product = transforms(a, b);
+    // SAFETY: the output is writable and need not be initialized.
+    unsafe { out.write(product) };
+}
 
+#[forbid(unsafe_code)]
+fn transforms(a: &[Vec4; 3], b: &[Vec4; 3]) -> [Vec4; 3] {
+    let mut o = [[0.0; 4]; 3];
     for i in 0..3 {
         for j in 0..4 {
             o[i][j] = a[i][0] * b[0][j]
@@ -302,6 +372,7 @@ pub unsafe extern "C" fn R_ConcatTransforms(
                     + if j == 3 { a[i][3] } else { 0.0 };
         }
     }
+    o
 }
 
 // --- Q_isnan --------------------------------------------------------------
@@ -310,7 +381,12 @@ pub unsafe extern "C" fn R_ConcatTransforms(
 // Returns 1 if x is NaN, 0 otherwise.
 
 #[no_mangle]
-pub unsafe extern "C" fn Q_isnan(x: c_float) -> c_int {
+pub extern "C" fn Q_isnan(x: c_float) -> c_int {
+    is_nan(x)
+}
+
+#[forbid(unsafe_code)]
+fn is_nan(x: c_float) -> c_int {
     let bits: u32 = f32::to_bits(x);
     let exponent = (bits >> 23) & 0xFF;
     let mantissa = bits & 0x7FFFFF;
@@ -327,7 +403,12 @@ pub unsafe extern "C" fn Q_isnan(x: c_float) -> c_int {
 // Wraps an angle into [0, 65536).
 
 #[no_mangle]
-pub unsafe extern "C" fn anglemod(a: c_float) -> c_float {
+pub extern "C" fn anglemod(a: c_float) -> c_float {
+    wrap_angle(a)
+}
+
+#[forbid(unsafe_code)]
+fn wrap_angle(a: c_float) -> c_float {
     // C: a = (360.0/65536) * ((int)(a*(65536/360.0)) & 65535).  The constants
     // are doubles, so `a` is promoted and the whole expression runs in double;
     // doing it in f32 truncates a different integer for some inputs.
@@ -341,7 +422,12 @@ pub unsafe extern "C" fn anglemod(a: c_float) -> c_float {
 // Euclidean algorithm.
 
 #[no_mangle]
-pub unsafe extern "C" fn GreatestCommonDivisor(mut i1: c_int, mut i2: c_int) -> c_int {
+pub extern "C" fn GreatestCommonDivisor(i1: c_int, i2: c_int) -> c_int {
+    gcd(i1, i2)
+}
+
+#[forbid(unsafe_code)]
+fn gcd(mut i1: c_int, mut i2: c_int) -> c_int {
     while i2 != 0 {
         let t = i2;
         i2 = i1 % i2;
@@ -356,7 +442,12 @@ pub unsafe extern "C" fn GreatestCommonDivisor(mut i1: c_int, mut i2: c_int) -> 
 // Returns the nearest multiple of `mul` to `num`.
 
 #[no_mangle]
-pub unsafe extern "C" fn NearestMultiple(num: c_int, mul: c_int) -> c_int {
+pub extern "C" fn NearestMultiple(num: c_int, mul: c_int) -> c_int {
+    nearest_multiple(num, mul)
+}
+
+#[forbid(unsafe_code)]
+fn nearest_multiple(num: c_int, mul: c_int) -> c_int {
     if mul == 0 {
         return 0;
     }
@@ -373,7 +464,12 @@ pub unsafe extern "C" fn NearestMultiple(num: c_int, mul: c_int) -> c_int {
 // Returns floor(log2(val)).
 
 #[no_mangle]
-pub unsafe extern "C" fn Q_log2(mut val: c_int) -> c_int {
+pub extern "C" fn Q_log2(val: c_int) -> c_int {
+    log2(val)
+}
+
+#[forbid(unsafe_code)]
+fn log2(mut val: c_int) -> c_int {
     let mut answer = 0;
     while val > 1 {
         val >>= 1;
@@ -388,7 +484,12 @@ pub unsafe extern "C" fn Q_log2(mut val: c_int) -> c_int {
 // Inverts an 8.24 value to a 16.16 value.
 
 #[no_mangle]
-pub unsafe extern "C" fn Invert24To16(val: Fixed16) -> Fixed16 {
+pub extern "C" fn Invert24To16(val: Fixed16) -> Fixed16 {
+    invert(val)
+}
+
+#[forbid(unsafe_code)]
+fn invert(val: Fixed16) -> Fixed16 {
     if val < 256 {
         return -1;
     }
@@ -400,10 +501,13 @@ pub unsafe extern "C" fn Invert24To16(val: Fixed16) -> Fixed16 {
 // `FUNC_NORETURN void BOPS_Error(void)`
 // Called from BoxOnPlaneSide when signbits are invalid.
 
+/// # Safety
+/// Call on the engine thread with the fatal error handler installed.
 #[no_mangle]
 pub unsafe extern "C" fn BOPS_Error() -> ! {
     let msg = c"BoxOnPlaneSide:  Bad signbits".as_ptr();
-    Sys_Error(msg);
+    // SAFETY: the static string has no format arguments.
+    unsafe { Sys_Error(msg) }
 }
 
 // --- FloorDivMod ----------------------------------------------------------
@@ -411,6 +515,10 @@ pub unsafe extern "C" fn BOPS_Error() -> ! {
 // `void FloorDivMod(double numer, double denom, int *quotient, int *rem)`
 // Returns mathematically correct (floor-based) quotient and remainder.
 
+/// # Safety
+/// Non-null outputs must each be aligned and writable for one int. They
+/// may coincide. A non-positive denominator requires the engine thread and
+/// its non-returning error handler.
 #[no_mangle]
 pub unsafe extern "C" fn FloorDivMod(
     numer: c_double,
@@ -420,29 +528,42 @@ pub unsafe extern "C" fn FloorDivMod(
 ) {
     if denom <= 0.0 {
         let msg = c"FloorDivMod: bad denominator".as_ptr();
-        Sys_Error(msg, denom);
+        // SAFETY: the static format has no conversions and C permits the
+        // original extra variadic double argument.
+        unsafe { Sys_Error(msg, denom) }
     }
 
-    let (q, r) = if numer >= 0.0 {
-        let x = floor(numer / denom);
+    let (q, r) = floor_div_mod(numer, denom);
+    if !quotient.is_null() {
+        // SAFETY: the caller grants write access to this non-null output.
+        unsafe { *quotient = q };
+    }
+    if !rem.is_null() {
+        // SAFETY: rem is writable and the first store has completed.
+        unsafe { *rem = r };
+    }
+}
+
+fn floor_double(value: c_double) -> c_double {
+    // SAFETY: libm floor accepts a double by value with no pointer arguments.
+    unsafe { floor(value) }
+}
+
+#[forbid(unsafe_code)]
+fn floor_div_mod(numer: c_double, denom: c_double) -> (c_int, c_int) {
+    if numer >= 0.0 {
+        let x = floor_double(numer / denom);
         let q = x as c_int;
-        let r = floor(numer - x * denom) as c_int;
+        let r = floor_double(numer - x * denom) as c_int;
         (q, r)
     } else {
-        let x = floor(-numer / denom);
+        let x = floor_double(-numer / denom);
         let mut q = -(x as c_int);
-        let mut r = floor(-numer - x * denom) as c_int;
+        let mut r = floor_double(-numer - x * denom) as c_int;
         if r != 0 {
             q -= 1;
             r = (denom as c_int) - r;
         }
         (q, r)
-    };
-
-    if !quotient.is_null() {
-        *quotient = q;
-    }
-    if !rem.is_null() {
-        *rem = r;
     }
 }

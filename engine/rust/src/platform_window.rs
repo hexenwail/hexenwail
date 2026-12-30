@@ -11,6 +11,8 @@
 //! after Rust returns. The two read-only queries (argv and SDL mode fields)
 //! cannot enter engine callbacks. All objects are main-thread owned.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, CStr};
 
 #[repr(C)]
@@ -24,6 +26,7 @@ const fn size(width: i32, height: i32) -> Size {
     Size { width, height }
 }
 
+#[forbid(unsafe_code)]
 impl Size {
     fn valid(self) -> bool {
         self.width > 0 && self.height > 0
@@ -64,6 +67,7 @@ pub struct Window {
     force: i32,
 }
 
+#[forbid(unsafe_code)]
 impl Window {
     fn list(&self) -> &[Size] {
         &self.modes[..self.count as usize]
@@ -101,14 +105,33 @@ impl Window {
 
 type ReadDisplay = unsafe extern "C" fn(i32, *mut Size, *mut f32);
 
+/// # Safety
+/// `read` must accept this display's index and only fill the two outputs,
+/// without retaining their addresses or calling back into the engine.
+unsafe fn display(read: ReadDisplay, i: i32) -> (Size, f32) {
+    let (mut s, mut rate) = (Size::default(), 0.0);
+    // SAFETY: both locals remain writable for the entire synchronous query.
+    unsafe { read(i, &mut s, &mut rate) };
+    (s, rate)
+}
+
 /// Append one SDL display, before sorting the union. No allocation or copy of
 /// the SDL display table, which may contain many rates for the same size.
+///
+/// # Safety
+/// `w` must be exclusive and still collecting modes. `read` must satisfy
+/// `display` for indices in `0..count`, without accessing `w`.
 #[no_mangle]
 pub unsafe extern "C" fn hw_window_collect(w: &mut Window, count: i32, read: ReadDisplay) {
+    // SAFETY: collect only queries this display's advertised indices.
+    collect(w, count, |i| unsafe { display(read, i) });
+}
+
+#[forbid(unsafe_code)]
+fn collect(w: &mut Window, count: i32, read: impl Fn(i32) -> (Size, f32)) {
     for i in 0..count {
         if w.count as usize == MAX { break; }
-        let (mut s, mut rate) = (Size::default(), 0.0);
-        read(i, &mut s, &mut rate);
+        let (s, _) = read(i);
         if MIN.fits(s) && !w.list().contains(&s) {
             w.modes[w.count as usize] = s;
             w.count += 1;
@@ -116,10 +139,19 @@ pub unsafe extern "C" fn hw_window_collect(w: &mut Window, count: i32, read: Rea
     }
 }
 
+/// # Safety
+/// `w` must be exclusive and `driver` null or a separate, live SDL C string.
 #[no_mangle]
 pub unsafe extern "C" fn hw_window_prepare(w: &mut Window, browser: i32, driver: *const c_char, force: i32) {
+    // SAFETY: a non-null driver is readable through its terminator.
+    let driver = if driver.is_null() { None } else { Some(unsafe { CStr::from_ptr(driver) }) };
+    prepare_modes(w, browser, driver, force);
+}
+
+#[forbid(unsafe_code)]
+fn prepare_modes(w: &mut Window, browser: i32, driver: Option<&CStr>, force: i32) {
     w.browser = browser;
-    w.offscreen = (!driver.is_null() && CStr::from_ptr(driver) == c"offscreen") as i32;
+    w.offscreen = (driver == Some(c"offscreen")) as i32;
     w.force = force;
     w.user = -1;
     w.enumerated = (w.count != 0) as i32;
@@ -155,9 +187,16 @@ pub struct Options {
 
 extern "C" { fn COM_CheckParm(name: *const c_char) -> i32; }
 
+/// # Safety
+/// Call on the main thread with the engine's immutable argv initialized.
 #[no_mangle]
 pub unsafe extern "C" fn hw_window_options(argc: i32) -> Options {
-    let flag = |s: &CStr| COM_CheckParm(s.as_ptr());
+    // SAFETY: flag names are NUL-terminated and COM_CheckParm only reads argv.
+    options(argc, |s| unsafe { COM_CheckParm(s.as_ptr()) })
+}
+
+#[forbid(unsafe_code)]
+fn options(argc: i32, flag: impl Fn(&CStr) -> i32 + Copy) -> Options {
     let value = |i: i32| if i > 0 && i + 1 < argc { i + 1 } else { 0 };
     let library = [c"--gllibrary", c"-gllibrary", c"-g"].into_iter().map(flag).find(|&i| i != 0).unwrap_or(0);
     let fs = if flag(c"-fullscreen") != 0 || flag(c"-f") != 0 { 2 }
@@ -395,13 +434,21 @@ pub extern "C" fn hw_window_vsync(interval: i32, gpu: i32, success: i32) -> i32 
     (interval == -1 && gpu == 0 && success == 0) as i32
 }
 
+/// # Safety
+/// `driver` must be null or a live C string. The returned name may borrow it.
 #[no_mangle]
 pub unsafe extern "C" fn hw_window_driver(driver: *const c_char) -> *const c_char {
     if driver.is_null() { return c"(unknown)".as_ptr(); }
-    match CStr::from_ptr(driver).to_bytes() {
+    // SAFETY: the non-null SDL name remains valid for this lookup.
+    driver_name(unsafe { CStr::from_ptr(driver) }).as_ptr()
+}
+
+#[forbid(unsafe_code)]
+fn driver_name(driver: &CStr) -> &CStr {
+    match driver.to_bytes() {
         b"wayland" => c"Wayland", b"x11" => c"X11", b"windows" => c"Windows",
-        b"cocoa" => c"Cocoa", b"kmsdrm" => c"KMSDRM", _ => return driver,
-    }.as_ptr()
+        b"cocoa" => c"Cocoa", b"kmsdrm" => c"KMSDRM", _ => driver,
+    }
 }
 
 #[repr(C)]
@@ -420,12 +467,19 @@ pub extern "C" fn hw_window_fullscreen(w: &Window, fs: i32, fullscreen: i32) -> 
     }
 }
 
+/// # Safety
+/// `read` must satisfy `display` for all indices in `0..count`.
 #[no_mangle]
 pub unsafe extern "C" fn hw_window_best(mode: Size, want: f32, count: i32, read: ReadDisplay) -> i32 {
+    // SAFETY: best only queries this display's advertised indices.
+    best(mode, want, count, |i| unsafe { display(read, i) })
+}
+
+#[forbid(unsafe_code)]
+fn best(mode: Size, want: f32, count: i32, read: impl Fn(i32) -> (Size, f32)) -> i32 {
     let (mut best, mut delta) = (-1, 0.0);
     for i in 0..count {
-        let (mut s, mut rate) = (Size::default(), 0.0);
-        read(i, &mut s, &mut rate);
+        let (s, rate) = read(i);
         if s != mode { continue; }
         // SDL's first match is highest-refresh. Preserve ties and fractional rates.
         if want <= 0.0 { return i; }
