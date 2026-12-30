@@ -14,6 +14,20 @@ pub(crate) fn push_sample<T: Copy>(history: &mut [T; 2], value: T, advance: bool
     history[0] = value;
 }
 
+// H2 clientdata, HW kick messages and recoil decay feed the same blend.
+// Repeated samples must not restart its interpolation interval.
+#[forbid(unsafe_code)]
+pub(crate) fn record_punch(
+    history: &mut [[f32; 3]; 2], changed: &mut f64, now: f64, next: [f32; 3],
+) -> bool {
+    if history[0] == next {
+        return false;
+    }
+    push_sample(history, next, true, false);
+    *changed = now;
+    true
+}
+
 #[cfg(feature = "cl_entities_hw")]
 mod hw {
     use super::push_sample;

@@ -21,7 +21,8 @@ engine/rust/src/net_udp_socket.rs	#2112: Pass platform-sized handles unchanged a
 engine/rust/src/net_win_h2.rs	#2112: On the network thread, pair each successful Winsock startup with cleanup and use only the installed driver table and live socket handles.
 engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A reservation can restart at offset zero; recompute the print destination after overflow instead of writing before the allocation.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
-engine/rust/src/cl_parse_h2.rs	#2195: The packet thread owns the active MSG cursor. Camera fields use bounded scalar reads with sticky truncation; no pointer escapes and empty notifications consume no bytes.
+engine/rust/src/cl_parse_h2.rs	#2225: The client thread owns disjoint punch history, time and angle fields. Zero-payload HW kicks and H2 clientdata record samples without callbacks or retaining references.
+engine/rust/src/cl_punch.rs	#2225: Frame decay borrows only the two-sample history and the distinct last-change timestamp; both borrows end before updating the live punch angle.
 engine/rust/src/cl_hw_serverdata.rs	#2158: Walk the terminated MSG string once with disjoint 512-byte stack arrays. The visitor cannot retain either field and never reenters MSG.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
