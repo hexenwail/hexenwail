@@ -5,6 +5,8 @@
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 #[cfg(any(feature = "sv_main_init", feature = "sv_ucmd_hw", not(feature = "sv_ccmds_hw")))]
 pub(crate) fn already_dead(health: f32, deadflag: f32, dead_no: f32) -> bool {
     health <= 0.0 && deadflag != dead_no

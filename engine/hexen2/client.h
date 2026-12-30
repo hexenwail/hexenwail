@@ -527,6 +527,9 @@ static inline void R_DlightModelOrigin (const struct entity_s *e, const vec3_t w
 // cl_main
 //
 dlight_t *CL_AllocDlight (int key);
+#ifdef H2W_INTEGRATED
+void HWCL_MuzzleLight (dlight_t *dl, const vec3_t origin, const vec3_t forward, double now);
+#endif
 void	CL_DecayLights (void);
 
 void CL_ClearState (void);
@@ -636,6 +639,7 @@ void CL_SetupIntermission (int n);
 // cl_parse_h2.rs
 //
 void CL_ParseServerMessage (void);
+void CL_MessageReceived (double arrival);
 void CL_PlayMapMusic (void);
 
 extern	int		cl_protocol;	/* protocol version used by the server */
@@ -652,7 +656,6 @@ void V_UpdatePalette (void);
 void V_Register (void);
 void V_ParseDamage (void);
 void V_ResetPunchAngle (void);
-void V_SetPunchAngle (float pitch);
 void V_DecayPunchAngle (void);
 void V_SetContentsColor (int contents);
 
@@ -663,7 +666,7 @@ void CL_ClearEffects (void);
 void CL_EndEffect (void);
 void CL_ParseEffect (void);
 void CL_ParseHWEffect (byte slot, int type);
-void CL_EndHWEffect (int idx);
+qboolean CL_EndHWEffect (void);
 int HWCL_TranslateEffectType (int wire_type);
 int CL_HWEffectEnd (int wire_type, const byte *packet, int cursor, int packet_size);
 int CL_UpdateHWEffect (void); /* ignored wire ID or -1; check msg_badread */

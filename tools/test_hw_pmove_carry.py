@@ -215,6 +215,8 @@ pmtrace_t PM_PlayerMove (vec3_t start, vec3_t end)
 
 # What cl_hw.c's HWCL_PredStepPmove needs from the rest of cl_hw.c.
 CLIENT_STUBS = r'''
+static hwcl_pred_flags_t hwcl_local;
+static double hwcl_teleport_until;
 static physent_t hwcl_pred_physents[MAX_PHYSENTS];
 static int hwcl_pred_numphysents;
 static void HWCL_PredWorldOnly (void)
@@ -291,10 +293,9 @@ static result_t session (const vec3_t start, int upmove, float teleport_left, qb
 	memset (&pmove, 0, sizeof(pmove));
 	VectorCopy (start, sv.origin);
 	sv.teleport_left = teleport_left;
-	memset (&f, 0, sizeof(f));
-	f.hasted = 1;
-	f.movetype = MOVETYPE_WALK;
-	f.teleported = teleported;
+	hwcl_local.movetype = MOVETYPE_WALK;
+	hwcl_teleport_until = teleported ? realtime + teleport_left : realtime;
+	HWCL_LocalPredFlags (&f);
 	memset (&c, 0, sizeof(c));
 	c.forwardmove = 200;
 	c.upmove = upmove;
@@ -434,7 +435,6 @@ def source_checks(src):
 
     cl = src[CLHW]
     try:
-        flags = function_body(cl, "HWCL_LocalPredFlags")
         inv = function_body(cl, "HWCL_ParseInventoryUpdate")
         frame = function_body(cl, "HWCL_Frame")
         for fn in ("HWCL_Disconnect", "HWCL_ParseServerData", "HWCL_Changing"):
@@ -442,14 +442,13 @@ def source_checks(src):
                 errs.append("%s must clear the teleport lock" % fn)
     except ValueError as e:
         return errs + [str(e)]
-    if "flags->teleported = realtime < hwcl_teleport_until;" not in flags:
-        errs.append("HWCL_LocalPredFlags must report the teleport lock")
     if "if (sc1 & (1u << 6))\n\t\thwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;" not in inv:
         errs.append("HWCL_ParseInventoryUpdate must lock on SC1_TELEPORT_TIME (bit 6)")
-    if not re.search(r"\t\treliable_before = hwcl_netchan\.incoming_reliable_sequence;\n"
-                     r"\t\tif \(!HWNetchan_Process \(&hwcl_netchan\)\)\n\t\t\tcontinue;\n"
+    if not re.search(r"int packet = HWCL_ProcessPacket \([^;]+;\s+"
+                     r"if \(packet == HW_PACKET_CONNECTIONLESS\)\s+\{\s+HWCL_ConnectionlessPacket \(\);\s+continue;\s+\}\n"
+                     r"\t\tif \(packet == HW_PACKET_REJECTED\)\n\t\t\tcontinue;\n"
                      r"(?:\t\t/\*.*\n(?:\t\t \*.*\n)*)?"
-                     r"\t\tif \(hwcl_netchan\.incoming_reliable_sequence != reliable_before\)\n"
+                     r"\t\tif \(packet == HW_PACKET_RELIABLE\)\n"
                      r"\t\t\thwcl_teleport_until = 0;\n", frame):
         errs.append("HWCL_Frame must end the teleport lock at each reliable message, before parsing it")
     elif frame.find("hwcl_teleport_until = 0;") > frame.find("HWCL_ParseServerMessage ();"):
@@ -462,7 +461,8 @@ def source_checks(src):
 def build_and_run(cc, src, td):
     try:
         prog = (PRELUDE + pmove_source(src) + WORLD + usercmd_typedef(src[CLHW]) + src[INC]
-                + CLIENT_STUBS + function_body(src[CLHW], "HWCL_PredStepPmove") + HARNESS)
+                + CLIENT_STUBS + function_body(src[CLHW], "HWCL_LocalPredFlags")
+                + function_body(src[CLHW], "HWCL_PredStepPmove") + HARNESS)
     except ValueError as e:
         return ["extraction: %s" % e], ""
     c = Path(td) / "p.c"
@@ -521,11 +521,11 @@ MUTANTS = [
     ("hwsv does not store waterjumptime",
      lambda s: sub(s, SVUSER, "\thost_client->waterjumptime = pmove.waterjumptime;\n", "")),
     ("HWCL_LocalPredFlags never locks",
-     lambda s: sub(s, CLHW, "flags->teleported = realtime < hwcl_teleport_until;", "flags->teleported = false;")),
+     lambda s: sub(s, PRED, "(now < teleport_until) as c_int", "0")),
     ("bit 6 ignored",
      lambda s: sub(s, CLHW, "\tif (sc1 & (1u << 6))\n\t\thwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;\n", "")),
     ("the lock never ends early",
-     lambda s: sub(s, CLHW, "\t\tif (hwcl_netchan.incoming_reliable_sequence != reliable_before)\n\t\t\thwcl_teleport_until = 0;\n", "")),
+     lambda s: sub(s, CLHW, "\t\tif (packet == HW_PACKET_RELIABLE)\n\t\t\thwcl_teleport_until = 0;\n", "")),
     ("changing keeps the lock",
      lambda s: sub(s, CLHW, "\tcl.intermission = 0;\n\thwcl_teleport_until = 0;\n", "\tcl.intermission = 0;\n")),
 ]

@@ -79,6 +79,8 @@
 //     Host_Errors first unless the world and its "*N" entries are all it
 //     holds, which a first map load on h2ded can be.  Filed separately.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::cvar::CvarC;
 use crate::sv_settings_h2::{coop, deathmatch};
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL, PRINT_SAFE};
@@ -240,13 +242,15 @@ extern "C" {
 
 #[cfg(not(feature = "engine_storage"))]
 #[inline(always)]
-unsafe fn facts() -> &'static SvMainSpawnFacts {
-    &*(&raw const SvMainSpawn_TargetFacts)
+fn facts() -> &'static SvMainSpawnFacts {
+    // SAFETY: the harness supplies an immutable descriptor for its linked
+    // target. This borrows the descriptor, not the mutable UI state.
+    unsafe { &*(&raw const SvMainSpawn_TargetFacts) }
 }
 
 #[cfg(feature = "engine_storage")]
 #[inline(always)]
-unsafe fn facts() -> SvMainSpawnFacts {
+fn facts() -> SvMainSpawnFacts {
     #[cfg(not(feature = "h2ded_target"))]
     let loading = {
         extern "C" {
@@ -285,45 +289,71 @@ const fn array_len<T, const N: usize>(_: *const [T; N]) -> usize {
 }
 
 /// `svs.maxclients`, read where the C reads it.
+///
+/// # Safety
+/// The current server thread must own the persistent server state.
 #[inline(always)]
 unsafe fn maxclients() -> c_int {
-    svs.maxclients
+    // SAFETY: caller serializes access to the active client limit.
+    unsafe { svs.maxclients }
 }
 
 /// `&svs.clients[i]`.
+///
+/// # Safety
+/// `i` must be a live client index on the server thread.
 #[inline(always)]
 unsafe fn client(i: c_int) -> *mut ServerClient {
-    svs.clients.offset(i as isize)
+    // SAFETY: the caller checked i against the current array.
+    unsafe { svs.clients.offset(i as isize) }
 }
 
 /// `sv.worldmodel`, read where the C reads it.
+///
+/// # Safety
+/// Call on the server thread. The pointer is only valid until model reset.
 #[inline(always)]
 unsafe fn worldmodel() -> *mut u8 {
-    sv.map.worldmodel.cast()
+    // SAFETY: the current map belongs to the calling thread.
+    unsafe { sv.map.worldmodel.cast() }
 }
 
 /// `current_loading_size += n; D_ShowLoadingSize ();`, client builds only.
+///
+/// # Safety
+/// The host thread must own the initialized loading UI, if present.
 #[inline(always)]
 unsafe fn loading_step(n: c_int) -> crate::vm_callback::VmResult<()> {
     let f = facts();
     if !f.loading.is_null() {
-        let p = (*f.loading).current;
-        *p = (*p).wrapping_add(n);
-        crate::vm_callback::invoke((*f.loading).show)?;
+        // SAFETY: a non-null loading descriptor pairs the writable counter
+        // with its host callback. No counter borrow survives the update.
+        unsafe {
+            let p = (*f.loading).current;
+            *p = (*p).wrapping_add(n);
+            crate::vm_callback::invoke((*f.loading).show)?;
+        }
     }
     Ok(())
 }
 
 /// `total_loading_size = 0; loading_stage = 0;`, client builds only.
+///
+/// # Safety
+/// The caller must have checked that the host has a live loading UI.
 #[inline(always)]
 unsafe fn loading_done() {
     let f = facts();
-    *(*f.loading).total = 0;
-    *(*f.loading).stage = 0;
+    // SAFETY: both counters are writable in the selected client build.
+    unsafe {
+        *(*f.loading).total = 0;
+        *(*f.loading).stage = 0;
+    }
 }
 
 // --- the map checklist -------------------------------------------------------
 
+#[forbid(unsafe_code)]
 #[derive(Clone, Copy)]
 enum MapCheck {
     Failed,
@@ -332,21 +362,32 @@ enum MapCheck {
     NotApplicable,
 }
 
-unsafe fn print_check(safe: c_uint, status: MapCheck, text: *const c_char) {
-    let mark = match status {
+#[forbid(unsafe_code)]
+fn check_mark(status: MapCheck) -> u8 {
+    match status {
         MapCheck::Failed => b' ',
         MapCheck::Partial => b'~',
         MapCheck::Ok => b'x',
         MapCheck::NotApplicable => b'-',
-    };
-    CON_Printf(safe, c"[%c] %s\n".as_ptr(), mark as c_int, text);
+    }
+}
+
+/// # Safety
+/// `text` must be a C string valid through printing. The current map's
+/// warning counter must be writable on return.
+unsafe fn print_check(safe: c_uint, status: MapCheck, text: *const c_char) {
+    let mark = check_mark(status);
+    // SAFETY: the promoted mark and terminated text match the format.
+    unsafe { CON_Printf(safe, c"[%c] %s\n".as_ptr(), mark as c_int, text); }
     if matches!(status, MapCheck::Failed | MapCheck::Partial) {
-        sv.map.mapchecks.warnings += 1;
+        // SAFETY: read the current count after the console callback.
+        unsafe { sv.map.mapchecks.warnings += 1; }
     }
 }
 
 /// SV_MapCheckThresh: FAILED at or below zero, OK at or past the target,
 /// PARTIAL between.
+#[forbid(unsafe_code)]
 fn map_check_thresh(current: c_int, target: c_int) -> MapCheck {
     if current <= 0 {
         return MapCheck::Failed;
@@ -360,16 +401,31 @@ fn map_check_thresh(current: c_int, target: c_int) -> MapCheck {
 /// SV_MapCheckTitle: `in` squeezed onto one line into `out`, which it
 /// always terminates.  `out` must hold at least one byte, as in the C (its
 /// only caller passes 1024).
+///
+/// # Safety
+/// `src` is null or a C string disjoint from the nonempty output buffer.
 unsafe fn map_check_title(out: &mut [u8], mut src: *const c_char) {
-    let outsize = out.len();
-    let mut n = 0usize;
-
     if src.is_null() {
         src = c"".as_ptr();
     }
-    while *src != 0 && n + 1 < outsize {
-        let mut c = *src as u8;
-        src = src.add(1);
+    title_bytes(out, core::iter::from_fn(|| {
+        // SAFETY: src starts at a C string and advances only on non-NUL
+        // bytes. Stop reading as soon as the output has filled.
+        let c = unsafe { *src as u8 };
+        if c == 0 {
+            return None;
+        }
+        src = src.wrapping_add(1);
+        Some(c)
+    }));
+}
+
+#[forbid(unsafe_code)]
+fn title_bytes(out: &mut [u8], mut bytes: impl Iterator<Item = u8>) {
+    let outsize = out.len();
+    let mut n = 0usize;
+    while n + 1 < outsize {
+        let Some(mut c) = bytes.next() else { break; };
         if c < 32 || c == 127 {
             if n == 0 || out[n - 1] == b' ' {
                 continue; // no leading or doubled space
@@ -385,8 +441,22 @@ unsafe fn map_check_title(out: &mut [u8], mut src: *const c_char) {
     out[n] = 0;
 }
 
+#[forbid(unsafe_code)]
+fn has_skill_levels(triggers: c_int, ents: [c_int; 3]) -> bool {
+    // (spawn_mutants.sh EQUIVALENT: comparing [0] with [2] in the second
+    // test is the same predicate -- if [0] != [1] the first test is already
+    // true, and if [0] == [1] the two second tests coincide.)
+    triggers > 0
+        || (ents[0] != ents[1] || ents[1] != ents[2])
+}
+
 /// SV_PrintMapChecklist.  Each check's rationale is at its C original, in
 /// engine/rust/sv_main/tests/sv_main_spawn_h2.c.
+///
+/// # Safety
+/// Run on the server thread with the current map, world model, world edict
+/// and census initialized. The host must keep those objects and their C
+/// strings live through console and filesystem callbacks.
 unsafe fn print_map_checklist() {
     const MIN_DM_SPAWN_POINTS: c_int = 5;
     const MIN_COOP_SPAWN_POINTS: c_int = 3;
@@ -400,24 +470,32 @@ unsafe fn print_map_checklist() {
     macro_rules! check {
         ($status:expr, $fmt:expr $(, $arg:expr)* $(,)?) => {{
             let status = $status;
-            q_snprintf(line.as_mut_ptr(), line.len(), $fmt $(, $arg)*);
-            print_check(safe, status, line.as_ptr());
+            // SAFETY: each call supplies a static format with matching C
+            // arguments. q_snprintf terminates the local buffer before print.
+            unsafe {
+                q_snprintf(line.as_mut_ptr(), line.len(), $fmt $(, $arg)*);
+                print_check(safe, status, line.as_ptr());
+            }
         }};
     }
 
-    // header
-    CON_Printf(safe, c"\n".as_ptr());
-    CON_Printf(safe, c"=====================================\n".as_ptr());
-    CON_Printf(safe, c"\n".as_ptr());
-    CON_Printf(
-        safe,
-        c"Map checklist (%s):\n\n".as_ptr(),
-        COM_SkipPath((&raw mut sv.map.modelname).cast::<c_char>()),
-    );
+    // SAFETY: the model path is a live C string. SkipPath returns a suffix
+    // of that string; each other header line has no format arguments.
+    unsafe {
+        CON_Printf(safe, c"\n".as_ptr());
+        CON_Printf(safe, c"=====================================\n".as_ptr());
+        CON_Printf(safe, c"\n".as_ptr());
+        CON_Printf(
+            safe,
+            c"Map checklist (%s):\n\n".as_ptr(),
+            COM_SkipPath((&raw mut sv.map.modelname).cast::<c_char>()),
+        );
+    }
 
-    // light data
+    // SAFETY: the world model has the selected brush layout.
+    let lit = unsafe { !brush::lightdata(worldmodel()).is_null() };
     check!(
-        if !brush::lightdata(worldmodel()).is_null() {
+        if lit {
             MapCheck::Ok
         } else {
             MapCheck::Failed
@@ -425,17 +503,22 @@ unsafe fn print_map_checklist() {
         c"lightmap data".as_ptr(),
     );
 
-    // vis data
-    if brush::visdata(worldmodel()).is_null() {
+    // SAFETY: re-read the world after printing the light check.
+    if unsafe { brush::visdata(worldmodel()).is_null() } {
         // MAX_QPATH includes the terminating NUL of sv.name.
         let mut pointfile = [0 as c_char; MAX_QPATH + b"maps/.pts".len()];
-        q_snprintf(
-            pointfile.as_mut_ptr(),
-            pointfile.len(),
-            c"maps/%s.pts".as_ptr(),
-            (&raw mut sv.name).cast::<c_char>(),
-        );
-        if FS_FileExists(pointfile.as_ptr(), core::ptr::null_mut()) != 0 {
+        // SAFETY: sv.name is terminated and the bounded destination is
+        // local. The filesystem permits a null path-id output.
+        let exists = unsafe {
+            q_snprintf(
+                pointfile.as_mut_ptr(),
+                pointfile.len(),
+                c"maps/%s.pts".as_ptr(),
+                (&raw mut sv.name).cast::<c_char>(),
+            );
+            FS_FileExists(pointfile.as_ptr(), core::ptr::null_mut()) != 0
+        };
+        if exists {
             check!(
                 MapCheck::Failed,
                 c"vis data (unsealed map? %s exists)".as_ptr(),
@@ -448,23 +531,35 @@ unsafe fn print_map_checklist() {
         check!(MapCheck::Ok, c"vis data".as_ptr());
     }
 
-    // changelevel trigger
-    if sv.map.mapchecks.trigger_changelevel == 0 {
+    // SAFETY: read this check's counters together, without borrowing
+    // census storage through the following print.
+    let (triggers, valid) = unsafe {
+        (sv.map.mapchecks.trigger_changelevel, sv.map.mapchecks.valid_changelevel)
+    };
+    if triggers == 0 {
         check!(MapCheck::Failed, c"trigger_changelevel".as_ptr());
-    } else if sv.map.mapchecks.trigger_changelevel == 1 {
-        if sv.map.mapchecks.valid_changelevel == sv.map.mapchecks.trigger_changelevel {
-            if *(&raw mut sv.map.mapchecks.changespot).cast::<c_char>() != 0 {
+    } else if triggers == 1 {
+        if valid == triggers {
+            // SAFETY: a valid single trigger has terminated map and spot arrays.
+            let (level, spot) = unsafe {
+                (
+                    (&raw mut sv.map.mapchecks.changelevel).cast::<c_char>(),
+                    (&raw mut sv.map.mapchecks.changespot).cast::<c_char>(),
+                )
+            };
+            // SAFETY: the fixed-size spot array has a readable first byte.
+            if unsafe { *spot } != 0 {
                 check!(
                     MapCheck::Ok,
                     c"trigger_changelevel (%s, startspot \"%s\")".as_ptr(),
-                    (&raw mut sv.map.mapchecks.changelevel).cast::<c_char>(),
-                    (&raw mut sv.map.mapchecks.changespot).cast::<c_char>(),
+                    level,
+                    spot,
                 );
             } else {
                 check!(
                     MapCheck::Ok,
                     c"trigger_changelevel (%s)".as_ptr(),
-                    (&raw mut sv.map.mapchecks.changelevel).cast::<c_char>(),
+                    level,
                 );
             }
         } else {
@@ -473,29 +568,33 @@ unsafe fn print_map_checklist() {
                 c"trigger_changelevel (missing \"map\" key)".as_ptr(),
             );
         }
-    } else if sv.map.mapchecks.valid_changelevel == sv.map.mapchecks.trigger_changelevel {
+    } else if valid == triggers {
         check!(
             MapCheck::Ok,
             c"trigger_changelevel (%d)".as_ptr(),
-            sv.map.mapchecks.trigger_changelevel,
+            triggers,
         );
     } else {
         check!(
             MapCheck::Partial,
             c"trigger_changelevel (%d/%d missing \"map\" key)".as_ptr(),
-            sv.map.mapchecks.trigger_changelevel.wrapping_sub(sv.map.mapchecks.valid_changelevel),
-            sv.map.mapchecks.trigger_changelevel,
+            triggers.wrapping_sub(valid),
+            triggers,
         );
     }
 
     // intermission camera: never a warning (see the C)
-    if sv.map.mapchecks.intermission != 0 {
+    // SAFETY: read the new census values after the changelevel callback.
+    let (intermission, dm_spawns) = unsafe {
+        (sv.map.mapchecks.intermission, sv.map.mapchecks.dm_spawns)
+    };
+    if intermission != 0 {
         check!(
             MapCheck::Ok,
             c"info_intermission (%d)".as_ptr(),
-            sv.map.mapchecks.intermission,
+            intermission,
         );
-    } else if sv.map.mapchecks.dm_spawns > 0 {
+    } else if dm_spawns > 0 {
         check!(
             MapCheck::NotApplicable,
             c"info_intermission (none: deathmatch views the round end from info_player_start)"
@@ -509,13 +608,10 @@ unsafe fn print_map_checklist() {
         );
     }
 
-    // skill levels
-    let ents = sv.map.mapchecks.skill_ents;
-    // (spawn_mutants.sh EQUIVALENT: comparing [0] with [2] in the second
-    // test is the same predicate -- if [0] != [1] the first test is already
-    // true, and if [0] == [1] the two second tests coincide.)
-    let skill_levels = sv.map.mapchecks.skill_triggers > 0
-        || (ents[0] != ents[1] || ents[1] != ents[2]);
+    // SAFETY: the census stores counts for all three skill groups.
+    let skill_levels = unsafe {
+        has_skill_levels(sv.map.mapchecks.skill_triggers, sv.map.mapchecks.skill_ents)
+    };
     check!(
         if skill_levels {
             MapCheck::Ok
@@ -525,32 +621,36 @@ unsafe fn print_map_checklist() {
         c"skill spawnflags/triggers".as_ptr(),
     );
 
-    // single player spawn point
+    // SAFETY: each spawn count belongs to the active census. Re-read
+    // between print callbacks rather than snapshotting the whole census.
+    let sp_spawns = unsafe { sv.map.mapchecks.sp_spawns };
     check!(
-        if sv.map.mapchecks.sp_spawns > 0 {
+        if sp_spawns > 0 {
             MapCheck::Ok
         } else {
             MapCheck::Failed
         },
         c"info_player_start (%d)".as_ptr(),
-        sv.map.mapchecks.sp_spawns,
+        sp_spawns,
     );
 
-    // coop spawn points
+    // SAFETY: read the current coop count after the previous print.
+    let coop_spawns = unsafe { sv.map.mapchecks.coop_spawns };
     check!(
-        map_check_thresh(sv.map.mapchecks.coop_spawns, MIN_COOP_SPAWN_POINTS),
+        map_check_thresh(coop_spawns, MIN_COOP_SPAWN_POINTS),
         c"info_player_coop (%d/%d+)".as_ptr(),
-        sv.map.mapchecks.coop_spawns,
+        coop_spawns,
         MIN_COOP_SPAWN_POINTS,
     );
 
-    // deathmatch spawn points
+    // SAFETY: the earlier deathmatch count predates multiple callbacks.
+    let dm_spawns = unsafe { sv.map.mapchecks.dm_spawns };
     check!(
-        map_check_thresh(sv.map.mapchecks.dm_spawns, MIN_DM_SPAWN_POINTS),
+        map_check_thresh(dm_spawns, MIN_DM_SPAWN_POINTS),
         c"info_player_deathmatch (%d/%d+)%s".as_ptr(),
-        sv.map.mapchecks.dm_spawns,
+        dm_spawns,
         MIN_DM_SPAWN_POINTS,
-        if sv.map.mapchecks.dm_spawns != 0 {
+        if dm_spawns != 0 {
             c"".as_ptr()
         } else {
             c" -- deathmatch on this map would hang the spawn search".as_ptr()
@@ -558,16 +658,18 @@ unsafe fn print_map_checklist() {
     );
 
     // music track: worldspawn's MIDI and CD keys (see the C)
-    let midi = (&raw mut sv.map.midi_name).cast::<c_char>();
-    let cd = sv.map.cd_track;
-    if *midi != 0 && cd != 0 {
+    // SAFETY: worldspawn populated the fixed MIDI name and CD byte.
+    let (midi, cd) = unsafe { ((&raw mut sv.map.midi_name).cast::<c_char>(), sv.map.cd_track) };
+    // SAFETY: the embedded array is nonempty, even for an absent name.
+    let has_midi = unsafe { *midi != 0 };
+    if has_midi && cd != 0 {
         check!(
             MapCheck::Ok,
             c"music (MIDI \"%s\", CD track %d)".as_ptr(),
             midi,
             cd as c_int,
         );
-    } else if *midi != 0 {
+    } else if has_midi {
         check!(MapCheck::Ok, c"music (MIDI \"%s\")".as_ptr(), midi);
     } else if cd != 0 {
         check!(MapCheck::Ok, c"music (CD track %d)".as_ptr(), cd as c_int);
@@ -579,7 +681,8 @@ unsafe fn print_map_checklist() {
     }
 
     // map title: strings.txt's entry, or netname (see the C)
-    map_check_title(&mut buf, SV_GetLevelname());
+    // SAFETY: the host returns a live string or null. The title is local.
+    unsafe { map_check_title(&mut buf, SV_GetLevelname()); }
     if buf[0] != 0 {
         check!(
             MapCheck::Ok,
@@ -587,7 +690,8 @@ unsafe fn print_map_checklist() {
             buf.as_ptr().cast::<c_char>(),
         );
     } else {
-        let message = (*sv.map.edicts.cast::<Edict>()).v.message;
+        // SAFETY: the loaded world occupies the first edict slot.
+        let message = unsafe { (*sv.map.edicts.cast::<Edict>()).v.message };
         if cvt_c(message) > 0 {
             check!(
                 MapCheck::Partial,
@@ -609,14 +713,17 @@ unsafe fn print_map_checklist() {
         let mut oddsized: c_int = 0;
 
         let mut i: c_int = 0;
-        while i < brush::numtextures(worldmodel()) {
-            let tex = sky_texture(i);
+        // SAFETY: loading is present only on targets with texture lists.
+        while i < unsafe { brush::numtextures(worldmodel()) } {
+            // SAFETY: i was just checked against this world's list.
+            let tex = unsafe { sky_texture(i) };
             i += 1;
             if tex.is_null() {
                 continue;
             }
             numskies += 1;
-            if !sky_256x128(tex) {
+            // SAFETY: a non-null entry has a live texture header.
+            if !sky_256x128(unsafe { &*tex }) {
                 oddsized += 1;
             }
         }
@@ -633,84 +740,114 @@ unsafe fn print_map_checklist() {
                 numskies,
             );
             let mut i: c_int = 0;
-            while i < brush::numtextures(worldmodel()) {
-                let tex = sky_texture(i);
+            // SAFETY: re-check the current texture list after each print.
+            while i < unsafe { brush::numtextures(worldmodel()) } {
+                // SAFETY: i is within this client's current texture list.
+                let tex = unsafe { sky_texture(i) };
                 i += 1;
                 if tex.is_null() {
                     continue;
                 }
-                let name = (&raw const (*tex).name).cast::<c_char>();
-                if !sky_256x128(tex) {
-                    CON_Printf(
-                        safe,
-                        c"      %s (%u x %u)\n".as_ptr(),
-                        name,
-                        (*tex).width,
-                        (*tex).height,
-                    );
-                } else {
-                    CON_Printf(safe, c"      %s\n".as_ptr(), name);
+                // SAFETY: this live texture has a terminated name and u32
+                // dimensions. No header reference survives a console call.
+                unsafe {
+                    let name = (&raw const (*tex).name).cast::<c_char>();
+                    if !sky_256x128(&*tex) {
+                        CON_Printf(
+                            safe,
+                            c"      %s (%u x %u)\n".as_ptr(),
+                            name,
+                            (*tex).width,
+                            (*tex).height,
+                        );
+                    } else {
+                        CON_Printf(safe, c"      %s\n".as_ptr(), name);
+                    }
                 }
             }
         }
     }
 
-    // footer
-    let warnings = sv.map.mapchecks.warnings;
-    CON_Printf(safe, c"\n".as_ptr());
+    // SAFETY: read the live warning counter after all checks.
+    let warnings = unsafe { sv.map.mapchecks.warnings };
+    // SAFETY: the separator requires no arguments.
+    unsafe { CON_Printf(safe, c"\n".as_ptr()); }
     if warnings != 0 {
-        CON_Printf(
-            safe,
-            c"%d item%s to look at.\n".as_ptr(),
-            warnings,
-            if warnings == 1 {
-                c"".as_ptr()
-            } else {
-                c"s".as_ptr()
-            },
-        );
+        // SAFETY: the signed count and static suffix match the format.
+        unsafe {
+            CON_Printf(
+                safe,
+                c"%d item%s to look at.\n".as_ptr(),
+                warnings,
+                if warnings == 1 {
+                    c"".as_ptr()
+                } else {
+                    c"s".as_ptr()
+                },
+            );
+        }
     } else {
-        CON_Printf(safe, c"Nothing to look at.\n".as_ptr());
+        // SAFETY: this static format requires no arguments.
+        unsafe { CON_Printf(safe, c"Nothing to look at.\n".as_ptr()); }
     }
-    CON_Printf(safe, c"=====================================\n".as_ptr());
-    CON_Printf(safe, c"\n".as_ptr());
+    // SAFETY: both footer formats require no arguments.
+    unsafe {
+        CON_Printf(safe, c"=====================================\n".as_ptr());
+        CON_Printf(safe, c"\n".as_ptr());
+    }
 }
 
 /// `sv.worldmodel->textures[i]` when it is a texture whose name starts
 /// "sky", else NULL: the C's `if (!tex || strncmp (tex->name, "sky", 3) != 0)
 /// continue;`.
+///
+/// # Safety
+/// `i` must index the current client world's texture list. Non-null
+/// entries must have readable texture headers.
 unsafe fn sky_texture(i: c_int) -> *mut TextureHeader {
-    let tex = brush::texture(worldmodel(), i);
-    if tex.is_null() || strncmp((&raw const (*tex).name).cast::<c_char>(), c"sky".as_ptr(), 3) != 0 {
+    // SAFETY: the caller just checked the live count on this client target.
+    let tex = unsafe { brush::texture(worldmodel(), i) };
+    // SAFETY: short-circuit holes before comparing three of the 16 name bytes.
+    if tex.is_null() || unsafe { strncmp((&raw const (*tex).name).cast::<c_char>(), c"sky".as_ptr(), 3) } != 0 {
         return core::ptr::null_mut();
     }
     tex
 }
 
 /// `tex->width == 256 && tex->height == 128`.
-unsafe fn sky_256x128(tex: *mut TextureHeader) -> bool {
-    (*tex).width == 256
-        && (*tex).height == 128
+#[forbid(unsafe_code)]
+fn sky_256x128(tex: &TextureHeader) -> bool {
+    tex.width == 256
+        && tex.height == 128
 }
 
 #[cfg(feature = "engine_storage")]
 static mut LEVEL_MARK: c_int = 0;
 
+/// # Safety
+/// Call on the host thread after permanent hunk allocations, before the
+/// first level, with the zone allocator initialized.
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_MarkLevelMemory() {
-    crate::zone::Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr());
-    LEVEL_MARK = crate::zone::Hunk_LowMark();
+    // SAFETY: the initialized hunk accepts a zero-size named marker.
+    unsafe { crate::zone::Hunk_AllocName(0, c"-HOST_HUNKLEVEL-".as_ptr()); }
+    // SAFETY: the caller owns the hunk and mark; record the post-allocation value.
+    unsafe { LEVEL_MARK = crate::zone::Hunk_LowMark(); }
 }
 
 #[cfg(feature = "engine_storage")]
 crate::vm_export!(Host_ClearMemory, Host_TryClearMemory, clear_memory());
 
+/// # Safety
+/// Run on the host thread with a valid level mark and initialized engine
+/// services. No references into level storage may survive the reset.
 #[cfg(feature = "engine_storage")]
 pub(crate) unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
     use crate::vm_callback::invoke;
     extern "C" { fn Mod_ClearAll(); }
-    CON_Printf(PRINT_DEVEL, c"Clearing memory\n".as_ptr());
+    // SAFETY: static format without arguments.
+    unsafe { CON_Printf(PRINT_DEVEL, c"Clearing memory\n".as_ptr()); }
     #[cfg(not(feature = "h2ded_target"))]
     {
         extern "C" {
@@ -719,411 +856,590 @@ pub(crate) unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
         }
         // Shutdown can run QC. Keep its statements and globals alive until
         // it returns, and never rewind the hunk after a failed callback.
-        invoke(CL_ShutdownCSProgs)?;
-        invoke(D_FlushCaches)?;
+        // SAFETY: the old map is still live for both shutdown callbacks.
+        unsafe {
+            invoke(CL_ShutdownCSProgs)?;
+            invoke(D_FlushCaches)?;
+        }
     }
-    invoke(Mod_ClearAll)?;
+    // SAFETY: model teardown precedes freeing any hunk storage.
+    unsafe { invoke(Mod_ClearAll)?; }
     #[cfg(not(feature = "h2ded_target"))]
-    {
+    // SAFETY: client shutdown has finished and no string borrow is retained.
+    unsafe {
         crate::host_string::Host_ClearStrings();
         crate::cl_string::CL_ClearStrings();
     }
-    crate::zone::Hunk_FreeToLowMark(LEVEL_MARK);
+    // SAFETY: teardown succeeded and the persistent mark precedes this map.
+    unsafe { crate::zone::Hunk_FreeToLowMark(LEVEL_MARK); }
+    // SAFETY: the host owns the persistent signon state and cleared level
+    // records. Zero is their C initialization representation.
+    unsafe {
+        #[cfg(not(feature = "h2ded_target"))]
+        { crate::client_static::cls.signon = 0; }
+        core::ptr::write_bytes(&raw mut sv, 0, 1);
+    }
     #[cfg(not(feature = "h2ded_target"))]
-    { crate::client_static::cls.signon = 0; }
-    core::ptr::write_bytes(&raw mut sv, 0, 1);
-    #[cfg(not(feature = "h2ded_target"))]
-    {
+    // SAFETY: client storage is likewise unborrowed and zero-initializable.
+    unsafe {
         core::ptr::write_bytes(&raw mut crate::cl_storage::cl, 0, 1);
     }
     Ok(())
 }
 
+/// # Safety
+/// The replay host must provide its level reset callback and own all
+/// server and hunk storage affected by that callback.
 #[cfg(not(feature = "engine_storage"))]
 unsafe fn clear_memory() -> crate::vm_callback::VmResult<()> {
-    crate::vm_callback::invoke(Host_ClearMemory)
+    // SAFETY: forward the reset to the isolated host with no live borrows.
+    unsafe { crate::vm_callback::invoke(Host_ClearMemory) }
 }
 
 // --- the spawn ---------------------------------------------------------------
 
+#[forbid(unsafe_code)]
+mod rules {
+    use super::{c_int, cvt_c, MIN_EDICTS, MAX_EDICTS};
+
+    pub(super) fn clamp_skill(current_skill: &mut c_int) {
+        // EQUIVALENT: `< 1` only adds 0, which would be stored as 0 again.
+        if *current_skill < 0 {
+            *current_skill = 0;
+        }
+        if *current_skill > 4 {
+            *current_skill = 4;
+        }
+    }
+
+    pub(super) fn extended_builtins(first: impl Iterator<Item = c_int>) -> bool {
+        let mut needs_114 = false;
+        for first_statement in first {
+            let bi = first_statement.wrapping_neg();
+            // EQUIVALENT: the range implies a negative first_statement
+            // (INT_MIN wraps to itself); scanning on cannot undo a match.
+            if first_statement < 0 && bi >= 107 && bi <= 112 {
+                needs_114 = true;
+                break;
+            }
+        }
+        needs_114
+    }
+
+    pub(super) fn edict_limit(value: f32, js19: bool) -> c_int {
+        let mut limit = cvt_c(value);
+        if limit < MIN_EDICTS {
+            limit = MIN_EDICTS;
+        }
+        if limit > MAX_EDICTS {
+            limit = MAX_EDICTS;
+        }
+        // JS1.9 hard-stops on entity numbers >= 600, even for baselines.
+        if js19 { limit.min(600) } else { limit }
+    }
+}
+
 crate::vm_export!(SV_SpawnServer, SV_TrySpawnServer, spawn_server(server: *const c_char, startspot: *const c_char));
 /// SV_SpawnServer: the start of every level.
+///
+/// # Safety
+/// Call on the host thread with initialized cvars, hunk, persistent clients
+/// and engine services. `server` and any non-null `startspot` must remain
+/// readable C strings through the reset and last use (their contents may
+/// change). Successful loaders must establish the target's VM, model,
+/// edict and client layouts. No level borrows may survive a callback.
 pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_char) -> crate::vm_callback::VmResult<()> {
     let f = facts();
     let normal = PRINT_NORMAL;
     let devel = PRINT_DEVEL;
 
-    // let's not have any servers with no name
-    if *hostname.string == 0 {
-        Cvar_Set(c"hostname".as_ptr(), c"UNNAMED".as_ptr());
+    // SAFETY: hostname is registered with a readable string; both setter
+    // arguments are terminated constants.
+    if unsafe { *hostname.string == 0 } {
+        // SAFETY: host cvar storage is initialized.
+        unsafe { Cvar_Set(c"hostname".as_ptr(), c"UNNAMED".as_ptr()); }
     }
     if !f.loading.is_null() {
-        *(*f.loading).center_time_off = 0.0;
+        // SAFETY: the client loading descriptor supplies this writable float.
+        unsafe { *(*f.loading).center_time_off = 0.0; }
     }
 
-    CON_Printf(devel, c"%s: %s\n".as_ptr(), c"SV_SpawnServer".as_ptr(), server);
+    // SAFETY: server is a C string and both arguments match the format.
+    unsafe { CON_Printf(devel, c"%s: %s\n".as_ptr(), c"SV_SpawnServer".as_ptr(), server); }
 
     // A Host_Error out of SV_Physics skips its reset; a map loaded after it
     // would stamp every entity with that walk's value instead of 0 (#138).
-    sv_physics_walk = 0;
+    // SAFETY: the host owns the physics cursor and persistent server flags.
+    unsafe { sv_physics_walk = 0; }
 
-    if svs.changelevel_issued != 0 {
+    // SAFETY: test the persistent flag before clearing level memory.
+    if unsafe { svs.changelevel_issued } != 0 {
+        // SAFETY: the previous map is still live; propagate cancellation.
         #[cfg(feature = "engine_storage")]
-        crate::host_reentry::save_level(1)?;
+        unsafe { crate::host_reentry::save_level(1)?; }
+        // SAFETY: replay provides the equivalent save callback.
         #[cfg(not(feature = "engine_storage"))]
-        SaveGamestate(1);
+        unsafe { SaveGamestate(1); }
     }
 
-    // tell all connected clients that we are going to a new level
-    if sv.active != 0 {
+    // SAFETY: re-read active after saving; the previous clients are still live.
+    if unsafe { sv.active } != 0 {
+        // SAFETY: reconnect uses the current client array before teardown.
         #[cfg(feature = "sv_main_connect")]
-        crate::sv_main_connect::send_reconnect()?;
+        unsafe { crate::sv_main_connect::send_reconnect()?; }
+        // SAFETY: the replay callback observes the same active clients.
         #[cfg(not(feature = "sv_main_connect"))]
-        SV_SendReconnect();
+        unsafe { SV_SendReconnect(); }
     }
 
     // GL builds: tell D_FlushCaches whether to flush the textures
     if !f.flush_textures.is_null() {
-        *f.flush_textures =
-            (q_strncasecmp(server, (&raw mut sv.name).cast::<c_char>(), 64) != 0) as c_int;
+        // SAFETY: only GL supplies this writable flag. Compare the current
+        // name before reset; server may itself point into that array.
+        unsafe {
+            *f.flush_textures =
+                (q_strncasecmp(server, (&raw mut sv.name).cast::<c_char>(), 64) != 0) as c_int;
+        }
     }
 
-    // make cvars consistant
-    if coop.integer != 0 {
-        Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr());
+    // SAFETY: cvars are registered; any callback runs before the skill read.
+    if unsafe { coop.integer } != 0 {
+        // SAFETY: the setter receives static C strings.
+        unsafe { Cvar_Set(c"deathmatch".as_ptr(), c"0".as_ptr()); }
     }
 
     let current_skill = &raw mut server::current_skill;
-    *current_skill = skill.integer;
-    // (spawn_mutants.sh EQUIVALENT: `< 1` here only adds 0, which the
-    // branch would store as 0 again.)
-    if *current_skill < 0 {
-        *current_skill = 0;
-    }
-    if *current_skill > 4 {
-        *current_skill = 4;
+    // SAFETY: the host owns the skill latch. Its short mutable borrow ends
+    // before the setter runs and the setter sees the clamped global value.
+    unsafe {
+        *current_skill = skill.integer;
+        rules::clamp_skill(&mut *current_skill);
+        Cvar_SetValue(c"skill".as_ptr(), *current_skill as c_float);
     }
 
-    Cvar_SetValue(c"skill".as_ptr(), *current_skill as c_float);
+    // SAFETY: no old level borrow survives host shutdown.
+    unsafe { clear_memory()?; }
 
-    // set up the new server
-    clear_memory()?;
-
-    q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));
+    // SAFETY: use the original caller pointers after reset, with each
+    // destination's actual capacity. The name may now be empty.
+    unsafe {
+        q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));
+    }
     if !startspot.is_null() {
-        q_strlcpy((&raw mut sv.map.startspot).cast::<c_char>(), startspot, array_len(&raw const sv.map.startspot));
+        // SAFETY: the supplied non-null startspot remains a readable C string.
+        unsafe {
+            q_strlcpy((&raw mut sv.map.startspot).cast::<c_char>(), startspot, array_len(&raw const sv.map.startspot));
+        }
     }
 
-    // Set before ED_LoadFromFile runs, which is where the census happens.
-    if map_checks.integer != 0 || developer.integer != 0 {
-        sv.map.mapchecks.active = 1;
+    // SAFETY: the registered cvars control the freshly cleared census.
+    unsafe {
+        if map_checks.integer != 0 || developer.integer != 0 {
+            sv.map.mapchecks.active = 1;
+        }
     }
 
     // load progs to get entity field count
     if !f.loading.is_null() {
-        *(*f.loading).total = 100;
-        *(*f.loading).current = 0;
-        *(*f.loading).stage = 1;
-        crate::vm_callback::invoke((*f.loading).show)?;
+        // SAFETY: the UI descriptor supplies all counters and the display
+        // callback. Publish the initial state before invoking the host.
+        unsafe {
+            *(*f.loading).total = 100;
+            *(*f.loading).current = 0;
+            *(*f.loading).stage = 1;
+            crate::vm_callback::invoke((*f.loading).show)?;
+        }
     }
-    crate::vm_callback::invoke(PR_LoadProgs)?;
+    // SAFETY: progs load against the cleared server. Stop on cancellation.
+    unsafe { crate::vm_callback::invoke(PR_LoadProgs)?; }
 
     // Auto-detect protocol: extended builtins (107-112) need protocol 21
     // (UH2_114), and a .alpha field needs PROTOCOL_HEXENWAIL_1.
-    if sv_protocol_userset == 0 {
-        let mut needs_114 = false;
-        let mut fi: c_int = 0;
-        while fi < (*progs).functions {
-            let first_statement = (*pr_functions.add(fi as usize)).first;
-            let bi = first_statement.wrapping_neg();
-            // (spawn_mutants.sh EQUIVALENT, both kept because the C has
-            // them: `first_statement < 0` is implied by 107 <= bi <= 112,
-            // INT_MIN wrapping to itself; and the break only stops the scan
-            // early, since nothing after the loop reads fi and needs_114
-            // never goes back to false.)
-            if first_statement < 0 && bi >= 107 && bi <= 112 {
-                needs_114 = true;
-                break;
-            }
-            fi += 1;
-        }
+    // SAFETY: the protocol latch is owned by the host.
+    if unsafe { sv_protocol_userset } == 0 {
+        // SAFETY: the loader published the function count and table.
+        // The iterator reads only first_statement and makes no host calls.
+        let needs_114 = unsafe {
+            rules::extended_builtins((0..(*progs).functions).map(|fi| {
+                (*pr_functions.add(fi as usize)).first
+            }))
+        };
         if needs_114 {
-            sv_protocol = PROTOCOL_UH2_114;
-            CON_Printf(
-                normal,
-                c"Progs uses extended builtins \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
-                sv_protocol,
-            );
+            // SAFETY: publish the selected protocol before the diagnostic;
+            // the format consumes one signed protocol number.
+            unsafe {
+                sv_protocol = PROTOCOL_UH2_114;
+                CON_Printf(
+                    normal,
+                    c"Progs uses extended builtins \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
+                    sv_protocol,
+                );
+            }
         }
 
-        if PR_HasField(c"alpha".as_ptr()) != 0 {
-            sv_protocol = PROTOCOL_HEXENWAIL_1;
-            CON_Printf(
-                normal,
-                c"Progs uses .alpha \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
-                sv_protocol,
-            );
+        // SAFETY: query the active field table with a static C string.
+        if unsafe { PR_HasField(c"alpha".as_ptr()) != 0 } {
+            // SAFETY: the host owns the protocol, printed as one signed integer.
+            unsafe {
+                sv_protocol = PROTOCOL_HEXENWAIL_1;
+                CON_Printf(
+                    normal,
+                    c"Progs uses .alpha \xe2\x80\x94 auto-upgraded to protocol %d\n".as_ptr(),
+                    sv_protocol,
+                );
+            }
         }
     }
 
-    loading_step(10)?;
-    crate::vm_callback::invoke(Host_LoadStrings)?;
-    loading_step(5)?;
+    // SAFETY: the host UI (if present) and string loader are initialized.
+    // Each callback can cancel before the next step.
+    unsafe {
+        loading_step(10)?;
+        crate::vm_callback::invoke(Host_LoadStrings)?;
+        loading_step(5)?;
+    }
 
-    // allocate server memory (Host_ClearMemory cleared the whole of sv)
-    sv.map.states = Hunk_AllocName(
-        (maxclients() as usize).wrapping_mul(core::mem::size_of::<ClientState2>()) as c_int,
-        c"states".as_ptr(),
-    ).cast();
+    // SAFETY: the live client limit bounds this hunk allocation. The
+    // allocator returns suitably aligned storage or fails without returning.
+    unsafe {
+        sv.map.states = Hunk_AllocName(
+            (maxclients() as usize).wrapping_mul(core::mem::size_of::<ClientState2>()) as c_int,
+            c"states".as_ptr(),
+        ).cast();
+    }
     // Latch the ceiling for this map before anything can allocate against it.
     let sv_max_edicts = &raw mut server::sv_max_edicts;
-    *sv_max_edicts = cvt_c(crate::sv_settings_h2::max_edicts.value);
-    if *sv_max_edicts < MIN_EDICTS {
-        *sv_max_edicts = MIN_EDICTS;
-    }
-    if *sv_max_edicts > MAX_EDICTS {
-        *sv_max_edicts = MAX_EDICTS;
-    }
-    // The original client hard-stops on entity numbers >= 600, even
-    // for baseline records. Limit allocation, not just visible updates.
-    if is_js19(sv_protocol) {
-        *sv_max_edicts = (*sv_max_edicts).min(600);
+    // SAFETY: read the registered limit and protocol after allocating
+    // states. The loaded progs determine the edict stride.
+    unsafe {
+        *sv_max_edicts = rules::edict_limit(crate::sv_settings_h2::max_edicts.value, is_js19(sv_protocol));
+        sv.map.edicts = Hunk_AllocName(
+            (*sv_max_edicts).wrapping_mul(server::pr_edict_size),
+            c"edicts".as_ptr(),
+        ).cast();
     }
 
-    sv.map.edicts = Hunk_AllocName(
-        (*sv_max_edicts).wrapping_mul(server::pr_edict_size),
-        c"edicts".as_ptr(),
-    ).cast();
+    // SAFETY: each cleared sizebuf gets its own disjoint embedded array
+    // and exact capacity. All names have static storage.
+    unsafe {
+        SZ_Init(
+            (&raw mut sv.map.datagram).cast(),
+            (&raw mut sv.map.datagram_buf).cast(),
+            array_len(&raw const sv.map.datagram_buf) as c_int,
+        );
+        sv.map.datagram.name = c"sv.datagram".as_ptr();
+        SZ_Init(
+            (&raw mut sv.map.reliable_datagram).cast(),
+            (&raw mut sv.map.reliable_datagram_buf).cast(),
+            array_len(&raw const sv.map.reliable_datagram_buf) as c_int,
+        );
+        sv.map.reliable_datagram.name = c"sv.reliable_datagram".as_ptr();
+        // Start the signon list over: buffer 0 is the one being filled.
+        sv.map.num_signon_buffers = 0;
+        SZ_Init((&raw mut sv.map.signon).cast(), (&raw mut sv.map.signon_bufs).cast(), SIGNON_SIZE as c_int);
+        sv.map.signon.name = c"sv.signon".as_ptr();
+    }
 
-    SZ_Init(
-        (&raw mut sv.map.datagram).cast(),
-        (&raw mut sv.map.datagram_buf).cast(),
-        array_len(&raw const sv.map.datagram_buf) as c_int,
-    );
-    sv.map.datagram.name = c"sv.datagram".as_ptr();
-    SZ_Init(
-        (&raw mut sv.map.reliable_datagram).cast(),
-        (&raw mut sv.map.reliable_datagram_buf).cast(),
-        array_len(&raw const sv.map.reliable_datagram_buf) as c_int,
-    );
-    sv.map.reliable_datagram.name = c"sv.reliable_datagram".as_ptr();
-    // Start the signon list over: buffer 0 is the one being filled.
-    sv.map.num_signon_buffers = 0;
-    SZ_Init((&raw mut sv.map.signon).cast(), (&raw mut sv.map.signon_bufs).cast(), SIGNON_SIZE as c_int);
-    sv.map.signon.name = c"sv.signon".as_ptr();
-
-    edicts::reserve_clients(
-        &raw mut sv.map.num_edicts,
-        max_temp_edicts.integer,
-        || maxclients(),
-        |i, ent| {
-            let cl = client(i);
-            (*cl).edict = ent.cast();
-            (*cl).send_all_v = 1;
-        },
-    );
+    // SAFETY: the new array includes client and temporary slots. Re-read
+    // the client pointer after EDICT_NUM, using the live client limit.
+    unsafe {
+        edicts::reserve_clients(
+            &raw mut sv.map.num_edicts,
+            max_temp_edicts.integer,
+            || maxclients(),
+            |i, ent| {
+                let cl = client(i);
+                (*cl).edict = ent.cast();
+                (*cl).send_all_v = 1;
+            },
+        );
+    }
 
     let mut i: c_int = 0;
-    while i < max_temp_edicts.integer {
-        let ent = EDICT_NUM(i.wrapping_add(maxclients()).wrapping_add(1));
-        ED_ClearEdict(ent);
-
-        let ent = ent.cast::<Edict>();
-        (*ent).free = 1;
-        (*ent).freetime = -999.0;
+    // SAFETY: read the live temporary count after each clear callback.
+    while i < unsafe { max_temp_edicts.integer } {
+        // SAFETY: the reserved range follows the world and player slots.
+        // The clear leaves this slot's engine fields writable.
+        unsafe {
+            let ent = EDICT_NUM(i.wrapping_add(maxclients()).wrapping_add(1));
+            ED_ClearEdict(ent);
+            let ent = ent.cast::<Edict>();
+            (*ent).free = 1;
+            (*ent).freetime = -999.0;
+        }
         i += 1;
     }
 
-    sv.map.state = SS_LOADING;
-    sv.paused = 0;
-
-    sv.time = 1.0;
-
-    q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));
-    q_snprintf(
-        (&raw mut sv.map.modelname).cast::<c_char>(),
-        array_len(&raw const sv.map.modelname),
-        c"maps/%s.bsp".as_ptr(),
-        server,
-    );
-
-    let model = (&raw mut sv.map.worldmodel).cast::<*mut u8>();
-    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
-    crate::vm_callback::status(Host_TryLoadModel((&raw mut sv.map.modelname).cast::<c_char>(), model))?;
-    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
-    { *model = Mod_ForName((&raw mut sv.map.modelname).cast::<c_char>(), 0); }
-    if worldmodel().is_null() {
-        CON_Printf(
-            normal,
-            c"Couldn't spawn server %s\n".as_ptr(),
+    // SAFETY: the host owns the new map. Both names are bounded by the
+    // actual destination arrays; re-read the caller string after callbacks.
+    unsafe {
+        sv.map.state = SS_LOADING;
+        sv.paused = 0;
+        sv.time = 1.0;
+        q_strlcpy((&raw mut sv.name).cast::<c_char>(), server, array_len(&raw const sv.name));
+        q_snprintf(
             (&raw mut sv.map.modelname).cast::<c_char>(),
+            array_len(&raw const sv.map.modelname),
+            c"maps/%s.bsp".as_ptr(),
+            server,
         );
-        sv.active = 0;
+    }
+
+    // SAFETY: the model slot is writable and distinct from the terminated path.
+    let model = unsafe { (&raw mut sv.map.worldmodel).cast::<*mut u8>() };
+    // SAFETY: the checked loader publishes into the server's actual model slot.
+    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+    unsafe { crate::vm_callback::status(Host_TryLoadModel((&raw mut sv.map.modelname).cast::<c_char>(), model))?; }
+    // SAFETY: the legacy loader accepts the same path and may return null.
+    #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+    unsafe { *model = Mod_ForName((&raw mut sv.map.modelname).cast::<c_char>(), 0); }
+    // SAFETY: the host still owns the map after the load.
+    if unsafe { worldmodel().is_null() } {
+        // SAFETY: the path is terminated. Mark inactive after printing, as in C.
+        unsafe {
+            CON_Printf(
+                normal,
+                c"Couldn't spawn server %s\n".as_ptr(),
+                (&raw mut sv.map.modelname).cast::<c_char>(),
+            );
+            sv.active = 0;
+        }
         if !f.loading.is_null() {
-            loading_done();
-            // Every caller reaches here through SCR_BeginLoadingPlaque;
-            // returning without ending it left the window painting nothing
-            // (uhexen2-h9zy, the C's note).
-            crate::vm_callback::invoke((*f.loading).end)?;
+            // SAFETY: this build supplies both the loading counters and the
+            // plaque callback. End the plaque even on a missing map.
+            unsafe {
+                loading_done();
+                crate::vm_callback::invoke((*f.loading).end)?;
+            }
         }
         return Ok(());
     }
-    let models = (&raw mut sv.map.models).cast::<*mut u8>();
-    *models.add(1) = worldmodel();
+    // SAFETY: the model array reserves slot one for the loaded world.
+    let models = unsafe {
+        let models = (&raw mut sv.map.models).cast::<*mut u8>();
+        *models.add(1) = worldmodel();
+        models
+    };
 
-    SV_ParseWorldspawnSky();
-    q_strlcpy(
-        (&raw mut sv.map.mod_name).cast::<c_char>(),
-        (&raw const fs_gamedir_nopath).cast(),
-        array_len(&raw const sv.map.mod_name),
-    );
+    // SAFETY: the published world owns the entity text. The filesystem
+    // supplies a terminated game directory and mod_name bounds the copy.
+    unsafe {
+        SV_ParseWorldspawnSky();
+        q_strlcpy(
+            (&raw mut sv.map.mod_name).cast::<c_char>(),
+            (&raw const fs_gamedir_nopath).cast(),
+            array_len(&raw const sv.map.mod_name),
+        );
+    }
 
-    // clear world interaction links
-    SV_ClearWorld();
+    // SAFETY: the new world is live and owns its interaction links.
+    unsafe { SV_ClearWorld(); }
 
-    let model_precache = (&raw mut sv.map.model_precache).cast::<*const c_char>();
-    precache::seed(
-        (&raw mut sv.map.sound_precache).cast(),
-        model_precache,
-        (&raw mut PRECACHE_DUMMY).cast(),
-        (&raw mut sv.map.modelname).cast::<c_char>(),
-    );
-    precache::load_inline(
-        model_precache, models, MAX_MODELS,
-        |i| (&raw const server::localmodels[i]).cast(),
-        || brush::numsubmodels(worldmodel()),
-    );
+    // SAFETY: names, models and localmodels all have MAX_MODELS slots.
+    // The dummy and world name are stable, and each callback re-reads the
+    // current model count before selecting the next bounded local name.
+    unsafe {
+        let model_precache = (&raw mut sv.map.model_precache).cast::<*const c_char>();
+        precache::seed(
+            (&raw mut sv.map.sound_precache).cast(),
+            model_precache,
+            (&raw mut PRECACHE_DUMMY).cast(),
+            (&raw mut sv.map.modelname).cast::<c_char>(),
+        );
+        precache::load_inline(
+            model_precache, models, MAX_MODELS,
+            |i| (&raw const server::localmodels[i]).cast(),
+            || brush::numsubmodels(worldmodel()),
+        );
+    }
 
-    sv.map.num_ex_items = 0;
-    if sv.map.ex_items.is_null() {
-        sv.map.ex_items = Hunk_AllocName(
-            MAX_ITEMS.wrapping_mul(core::mem::size_of::<Item>()) as c_int,
-            c"ex_items".as_ptr(),
-        ).cast();
+    // SAFETY: the server owns the current extended inventory.
+    unsafe { sv.map.num_ex_items = 0; }
+    // SAFETY: a previous callback may already have allocated the array.
+    if unsafe { sv.map.ex_items.is_null() } {
+        // SAFETY: hunk allocation returns space for all items or fails fatally.
+        unsafe {
+            sv.map.ex_items = Hunk_AllocName(
+                MAX_ITEMS.wrapping_mul(core::mem::size_of::<Item>()) as c_int,
+                c"ex_items".as_ptr(),
+            ).cast();
+        }
         let mut i: c_int = 0;
         while i < 15 {
-            sv.map.num_ex_items += 1;
-            let item = sv.map.ex_items.add(i as usize);
-            (*item).id = i + 1;
-            q_strlcpy(
-                (&raw mut (*item).icon).cast(),
-                va(c"gfx/arti%02d.lmp".as_ptr(), i),
-                MAX_QPATH,
-            );
+            // SAFETY: the 15 default items fit MAX_ITEMS. Consume va's
+            // transient string immediately into the fixed-size icon array.
+            unsafe {
+                sv.map.num_ex_items += 1;
+                let item = sv.map.ex_items.add(i as usize);
+                (*item).id = i + 1;
+                q_strlcpy(
+                    (&raw mut (*item).icon).cast(),
+                    va(c"gfx/arti%02d.lmp".as_ptr(), i),
+                    MAX_QPATH,
+                );
+            }
             i += 1;
         }
     }
 
-    if sv.map.ex_inventory_pages.is_null() {
-        sv.map.ex_inventory_pages = Hunk_AllocName(
-            (maxclients().wrapping_mul(INVENTORY_PAGES) as usize)
-                .wrapping_mul(core::mem::size_of::<InventoryPage>()) as c_int,
-            c"ex_pages".as_ptr(),
-        ).cast();
+    // SAFETY: inspect the current page pointer after the icon callbacks.
+    if unsafe { sv.map.ex_inventory_pages.is_null() } {
+        // SAFETY: the live client limit bounds the per-client page allocation.
+        unsafe {
+            sv.map.ex_inventory_pages = Hunk_AllocName(
+                (maxclients().wrapping_mul(INVENTORY_PAGES) as usize)
+                    .wrapping_mul(core::mem::size_of::<InventoryPage>()) as c_int,
+                c"ex_pages".as_ptr(),
+            ).cast();
+        }
     }
 
     // Re-point every client that is still connected: Host_ClearMemory freed
     // the previous array and clients survive a changelevel (uhexen2-rutp).
     let mut i: c_int = 0;
-    while i < maxclients() {
-        if (*client(i)).active != 0 {
-            (*client(i)).ex_inventory = SV_ClientInventoryPage(i);
+    // SAFETY: the persistent client array and its limit are host-owned.
+    while i < unsafe { maxclients() } {
+        // SAFETY: i indexes a live client. Reacquire its pointer after
+        // the page callback, with no borrow spanning that call.
+        unsafe {
+            if (*client(i)).active != 0 {
+                (*client(i)).ex_inventory = SV_ClientInventoryPage(i);
+            }
         }
         i += 1;
     }
 
-    // Only H2 clears all the world entity's progs fields, including extensions.
-    let ent = EDICT_NUM(0).cast::<Edict>();
-    let vars = (&raw mut (*ent).v).cast::<u8>();
-    core::ptr::write_bytes(
-        vars,
-        0,
-        (*progs).entity_fields.wrapping_mul(4) as usize,
-    );
-    edicts::init_world(
-        &raw mut (*ent).free,
-        &raw mut (*ent).v.model,
-        &raw mut (*ent).v.modelindex,
-        &raw mut (*ent).v.solid,
-        &raw mut (*ent).v.movetype,
-        worldmodel().cast::<c_char>(),
-    );
-
-    if coop.integer != 0 {
-        *sv_globals.coop = coop.value;
-    } else {
-        *sv_globals.deathmatch = deathmatch.value;
+    // SAFETY: edict zero is reserved and the VM-sized allocation includes
+    // all entity_fields, including the H2 extensions after the fixed prefix.
+    let ent = unsafe { EDICT_NUM(0).cast::<Edict>() };
+    // SAFETY: clear only the allocated VM tail, not engine-owned fields.
+    unsafe {
+        let vars = (&raw mut (*ent).v).cast::<u8>();
+        core::ptr::write_bytes(
+            vars,
+            0,
+            (*progs).entity_fields.wrapping_mul(4) as usize,
+        );
     }
-    if !sv_globals.randomclass.is_null() {
-        *sv_globals.randomclass = randomclass.value;
+    // SAFETY: the world edict and model are live. Each target layout
+    // starts with the model's persistent name.
+    unsafe {
+        edicts::init_world(
+            &raw mut (*ent).free,
+            &raw mut (*ent).v.model,
+            &raw mut (*ent).v.modelindex,
+            &raw mut (*ent).v.solid,
+            &raw mut (*ent).v.movetype,
+            worldmodel().cast::<c_char>(),
+        );
     }
-    *sv_globals.mapname = PR_SetEngineString((&raw mut sv.name).cast::<c_char>());
-    *sv_globals.startspot = PR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());
-    // serverflags are for cross level information (sigils)
-    *sv_globals.serverflags = svs.serverflags as c_float;
 
-    loading_step(5)?;
-    // SAFETY: the active map owns the entity text through this load. No
-    // model borrow survives entry into spawn functions.
-    unsafe { crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, brush::entities(worldmodel())) }?;
+    // SAFETY: the loaded VM bound the game-mode floats. Only randomclass
+    // may be absent. The branch uses the integer but writes the float.
+    unsafe {
+        if coop.integer != 0 {
+            *sv_globals.coop = coop.value;
+        } else {
+            *sv_globals.deathmatch = deathmatch.value;
+        }
+        if !sv_globals.randomclass.is_null() {
+            *sv_globals.randomclass = randomclass.value;
+        }
+    }
+    // SAFETY: both inputs are terminated in persistent server storage;
+    // resolve each VM destination after registering the corresponding name.
+    unsafe {
+        *sv_globals.mapname = PR_SetEngineString((&raw mut sv.name).cast::<c_char>());
+        *sv_globals.startspot = PR_SetEngineString((&raw mut sv.map.startspot).cast::<c_char>());
+        *sv_globals.serverflags = svs.serverflags as c_float;
+    }
 
-    sv.active = 1;
-    edicts::activate_and_settle(
-        &raw mut sv.map.state,
-        SS_ACTIVE,
-        &raw mut host_frametime,
-        0.1,
-        None,
-        || physics_frame(),
-    )?;
+    // SAFETY: UI state is live if present. The current model owns the
+    // entity text; do not proceed to activation if either callback fails.
+    unsafe {
+        loading_step(5)?;
+        crate::vm_call!(ED_LoadFromFile, ED_TryLoadFromFile, brush::entities(worldmodel()))?;
+    }
 
-    // create a baseline for more efficient communications
-    let error = SvMain_TryCreateBaseline();
+    // SAFETY: the host owns the server state and frame clock through both
+    // physics callbacks; activation closes precaching first.
+    unsafe {
+        sv.active = 1;
+        edicts::activate_and_settle(
+            &raw mut sv.map.state,
+            SS_ACTIVE,
+            &raw mut host_frametime,
+            0.1,
+            None,
+            || physics_frame(),
+        )?;
+    }
+
+    // SAFETY: the world has settled and the signon buffers are initialized.
+    let error = unsafe { SvMain_TryCreateBaseline() };
     if !error.is_null() {
-        return crate::vm_callback::host_error(error);
+        // SAFETY: the baseline provider returned a live diagnostic string.
+        return unsafe { crate::vm_callback::host_error(error) };
     }
 
-    // How much of the signon budget this map actually used (uhexen2-z5wt).
-    let signon_size = (&raw const sv.map.signon_size).cast::<c_int>();
-    let mut total: c_int = 0;
-    let mut i: c_int = 0;
-    while i < sv.map.num_signon_buffers {
-        // A raw read, as the C's: a count past MAX_SIGNON_BUFFERS (which
-        // SV_ReserveSignonSpace never leaves) reads on into signon_bufs,
-        // inside sv either way.
-        total = total.wrapping_add(*signon_size.offset(i as isize));
-        i += 1;
+    // SAFETY: signon reservation bounds the closed buffer count. The
+    // harness also exercises the next slot, still inside the server object.
+    let (total, buffers) = unsafe {
+        let signon_size = (&raw const sv.map.signon_size).cast::<c_int>();
+        let mut total: c_int = 0;
+        let mut i: c_int = 0;
+        while i < sv.map.num_signon_buffers {
+            total = total.wrapping_add(*signon_size.offset(i as isize));
+            i += 1;
+        }
+        total = total.wrapping_add(sv.map.signon.cursize);
+        (total, (sv.map.num_signon_buffers).wrapping_add(1))
+    };
+    // SAFETY: the format takes three signed integers.
+    unsafe {
+        CON_Printf(
+            devel,
+            c"Signon: %d bytes in %d/%d buffers\n".as_ptr(),
+            total,
+            buffers,
+            SIGNON_BUFFERS as c_int,
+        );
     }
-    total = total.wrapping_add(sv.map.signon.cursize);
-    CON_Printf(
-        devel,
-        c"Signon: %d bytes in %d/%d buffers\n".as_ptr(),
-        total,
-        (sv.map.num_signon_buffers).wrapping_add(1),
-        SIGNON_BUFFERS as c_int,
-    );
 
     // send serverinfo to all connected clients
     let mut i: c_int = 0;
-    host_client = svs.clients;
-    while i < maxclients() {
-        if (*host_client).active != 0 {
-            SV_SendServerinfo(host_client);
+    // SAFETY: the cursor starts at the host-owned client array.
+    unsafe { host_client = svs.clients; }
+    // SAFETY: re-read the live count after each serverinfo callback.
+    while i < unsafe { maxclients() } {
+        // SAFETY: the current cursor is in the array. Pass a raw pointer
+        // so the host may mutate the client or redirect the cursor.
+        unsafe {
+            if (*host_client).active != 0 {
+                SV_SendServerinfo(host_client);
+            }
         }
         i += 1;
-        host_client = host_client.add(1);
+        // SAFETY: advance the live cursor, possibly to one past the array.
+        unsafe { host_client = host_client.add(1); }
     }
 
-    svs.changelevel_issued = 0; // now safe to issue another
+    // SAFETY: the server owns the persistent flag and the static format
+    // takes no arguments. Read the checklist flag after printing.
+    unsafe {
+        svs.changelevel_issued = 0;
+        CON_Printf(devel, c"Server spawned.\n".as_ptr());
+    }
 
-    CON_Printf(devel, c"Server spawned.\n".as_ptr());
-
-    if sv.map.mapchecks.active != 0 {
-        print_map_checklist();
+    // SAFETY: the newly spawned map and census remain live for printing.
+    if unsafe { sv.map.mapchecks.active != 0 } {
+        // SAFETY: the completed map has its model and world edict.
+        unsafe { print_map_checklist(); }
     }
 
     if !f.loading.is_null() {
-        loading_done();
+        // SAFETY: client targets expose writable loading counters.
+        unsafe { loading_done(); }
     }
     Ok(())
 }
@@ -1131,23 +1447,38 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
 // --- test hooks for the differential harness ---------------------------------
 
 /// SV_MapCheckThresh, for the harness.
+///
+/// # Safety
+/// No engine state is accessed; the harness may pass any C integers.
 #[no_mangle]
 pub unsafe extern "C" fn SvMainSpawn_TestMapCheckThresh(current: c_int, target: c_int) -> c_int {
     map_check_thresh(current, target) as c_int
 }
 
 /// SV_MapCheckTitle, for the harness; `outsize` must be at least 1.
+///
+/// # Safety
+/// `out` must be exclusively writable for `outsize` bytes. `src` must be
+/// null or a readable C string disjoint from `out`.
 #[no_mangle]
 pub unsafe extern "C" fn SvMainSpawn_TestMapCheckTitle(
     out: *mut c_char,
     outsize: usize,
     src: *const c_char,
 ) {
-    map_check_title(core::slice::from_raw_parts_mut(out.cast::<u8>(), outsize), src);
+    // SAFETY: the harness supplies the output capacity and exclusive buffer.
+    let out = unsafe { core::slice::from_raw_parts_mut(out.cast::<u8>(), outsize) };
+    // SAFETY: the input is disjoint and the harness always reserves a terminator.
+    unsafe { map_check_title(out, src); }
 }
 
 /// SV_PrintMapChecklist, for the harness.
+///
+/// # Safety
+/// The harness must install a complete current world, census, string
+/// tables and console services, as for `print_map_checklist`.
 #[no_mangle]
 pub unsafe extern "C" fn SvMainSpawn_TestPrintMapChecklist() {
-    print_map_checklist();
+    // SAFETY: the harness supplies the same map state as a completed spawn.
+    unsafe { print_map_checklist(); }
 }

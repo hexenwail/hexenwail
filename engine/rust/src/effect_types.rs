@@ -6,6 +6,8 @@
 // this layout. The integrated HW player uses the translated client ids,
 // not the HexenWorld server's distinct EffectT.
 
+#![forbid(unsafe_code)]
+
 type Vec3 = [f32; 3];
 
 #[repr(C)]
