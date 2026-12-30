@@ -34,10 +34,14 @@ mod hw {
         clock.update_time = now;
     }
 
+    #[cfg(feature = "cl_parse_h2")]
     #[no_mangle]
-    extern "C" fn HWCL_ClockServerTime(clock: &mut Clock, server_time: f64, now: f64) {
-        // Siege time is an offset, never a correction to the client clock.
-        clock.server_time_offset = server_time - now;
+    unsafe extern "C" fn HWCL_ReadServerTime(clock: &mut Clock, now: f64) {
+        // The packet thread owns MSG. Preserve the original zero sample
+        // on a short float; the caller checks the sticky packet error.
+        let server_time = unsafe { crate::msg_io::MSG_ReadFloat() };
+        // Siege resync changes only the offset, never the entity timebase.
+        clock.server_time_offset = f64::from(server_time) - now;
     }
 
     #[no_mangle]
