@@ -412,6 +412,7 @@ static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 	if (storm_refuse >= 0 && tag == storm_refuse)
 		return false;
 	stream_calls++;
+	memcpy (stream_layers, models, sizeof(stream_layers));
 	VectorCopy (source, last_stream_source);
 	VectorCopy (dest, last_stream_dest);
 	/* an attached stream must be offset from where the lookup put the
@@ -867,6 +868,22 @@ static void test_effects (void)
 	size_t i, b;
 	int n, r, allocs, calls;
 	hwcl_explosion_t *ex;
+
+	reset_world ();
+	for (int type = HWTE_STREAM_SUNSTAFF1; type <= HWTE_STREAM_ICECHUNKS; ++type)
+	{
+		vec3_t start = {1, 2, 3}, end = {4, 5, 6};
+		const int primary[] = {HWM_STSUNSF1, HWM_STSUNSF2, HWM_STLGHTNG, HWM_STCLRBM, HWM_STICE};
+		expect (HWCL_TEntStream (type, 5, 0, 0, .5, 0, start, end, NULL) &&
+			stream_layers[0] == HWCL_TEntModel (primary[type - HWTE_STREAM_SUNSTAFF1]),
+			"generated stream primary model", type);
+		if (type <= HWTE_STREAM_SUNSTAFF2)
+			expect (stream_layers[1] == HWCL_TEntModel (type == HWTE_STREAM_SUNSTAFF1 ? HWM_STSUNSF2 : HWM_STSUNSF1) &&
+				stream_layers[2] == HWCL_TEntModel (HWM_STSUNSF3) && stream_layers[3] == HWCL_TEntModel (HWM_STSUNSF4),
+				"generated sunstaff swaps only its first two layers", type);
+		else
+			expect (!stream_layers[1] && !stream_layers[2] && !stream_layers[3], "single-layer stream", type);
+	}
 
 	/* 8. every fixed type still reads exactly its table size through its
 	 * effect: with models, without them, and with no entity found */

@@ -1253,6 +1253,32 @@ const ICE_STREAM: &core::ffi::CStr = c"models/stice.mdl";
 const LIGHTNING_STREAM: &core::ffi::CStr = c"models/stlghtng.mdl";
 const COLOR_STREAM: &core::ffi::CStr = c"models/stclrbm.mdl";
 
+// Each shared layer has a wire model path and a HW map-cache slot.
+// The generated powered sunstaff swaps the first two layers; wire type
+// 27 instead uses a fifth model and leaves its second layer empty.
+fn stream_layers(kind: i32) -> &'static [(i32, &'static core::ffi::CStr)] {
+    const SUN: [(i32, &core::ffi::CStr); 4] = [
+        (57, SUNSTAFF_MODELS[0]), (58, SUNSTAFF_MODELS[1]),
+        (59, SUNSTAFF_MODELS[2]), (60, SUNSTAFF_MODELS[3]),
+    ];
+    match kind {
+        26 | 27 => &SUN,
+        28 => &[(85, LIGHTNING_STREAM)],
+        29 => &[(86, COLOR_STREAM)],
+        30 => &[(84, ICE_STREAM)],
+        _ => &[],
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_StreamModels"]
+extern "C" fn stream_models(kind: i32, ids: &mut [i32; 4]) -> i32 {
+    let layers = stream_layers(kind);
+    for (id, &(slot, _)) in ids.iter_mut().zip(layers) { *id = slot; }
+    if kind == 27 { ids.swap(0, 1); }
+    layers.len() as i32
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchGib"]
 extern "C" fn launch_gib(
@@ -1859,25 +1885,21 @@ fn decode_fields(
             }
             e.pos = point();
             e.dest = point();
-            e.models[0] = Some(match e.kind {
-                SMALL_LIGHTNING => c"models/stltng2.mdl",
-                CHAIN => c"models/stchain.mdl",
-                26 | 27 => {
-                    e.models[2] = Some(SUNSTAFF_MODELS[2]);
-                    e.models[3] = Some(SUNSTAFF_MODELS[3]);
-                    if e.kind == 26 {
-                        e.models[1] = Some(SUNSTAFF_MODELS[1]);
-                        SUNSTAFF_MODELS[0]
-                    } else {
-                        SUNSTAFF_MODELS[4]
+            match e.kind {
+                SMALL_LIGHTNING => e.models[0] = Some(c"models/stltng2.mdl"),
+                CHAIN => e.models[0] = Some(c"models/stchain.mdl"),
+                31 => e.models[0] = Some(c"models/stmedgaz.mdl"),
+                FAMINE => e.models[0] = Some(c"models/fambeam.mdl"),
+                kind => {
+                    for (model, &(_, path)) in e.models.iter_mut().zip(stream_layers(kind)) {
+                        *model = Some(path);
+                    }
+                    if kind == 27 {
+                        e.models[0] = Some(SUNSTAFF_MODELS[4]);
+                        e.models[1] = None;
                     }
                 }
-                28 => LIGHTNING_STREAM,
-                29 => COLOR_STREAM,
-                30 => ICE_STREAM,
-                31 => c"models/stmedgaz.mdl",
-                _ => c"models/fambeam.mdl",
-            });
+            }
             Stream
         }
         33 => {

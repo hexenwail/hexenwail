@@ -346,21 +346,25 @@ static qboolean HWCL_TEntEntityOrigin (int ent, vec3_t origin)
 	return HWCL_EntityStateOrigin (ent, origin);
 }
 
-/* NewStream + fill, as the original did inline.  Model ids, -1 for none. */
+_Static_assert (HWM_STSUNSF1 == 57 && HWM_STSUNSF2 == 58 && HWM_STSUNSF3 == 59 &&
+		HWM_STSUNSF4 == 60 && HWM_STICE == 84 && HWM_STLGHTNG == 85 && HWM_STCLRBM == 86,
+		"cl_tent.rs generated stream layers");
+extern int HWCL_StreamModels (int type, int ids[4]);
+
 /* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
  * only with HWCL_STREAM_ATTACHED, NULL otherwise. */
 static qboolean HWCL_TEntStream (int type, int ent, int flags, int tag,
-		float duration, int skin, int m0, int m1, int m2, int m3,
+		float duration, int skin,
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
-	qmodel_t	*models[4];
+	qmodel_t *models[4] = {NULL};
+	int ids[4] = {0};
 
 	if (ent < 0 || ent >= HWCL_MAX_ENTITIES)
 		return false;
-	models[0] = HWCL_TEntModel (m0);
-	models[1] = HWCL_TEntModel (m1);
-	models[2] = HWCL_TEntModel (m2);
-	models[3] = HWCL_TEntModel (m3);
+	int count = HWCL_StreamModels (type, ids);
+	for (int i = 0; i < count; ++i)
+		models[i] = HWCL_TEntModel (ids[i]);
 	if (!CL_CreateStream (type, ent, flags, tag, duration, skin, models,
 			source, dest, attach_origin))
 		return false;
@@ -1363,8 +1367,7 @@ static void HWCL_TEntEffect (int type)
 			 * and [1] around the beam in a spiral that shrank over its
 			 * 0.8 s life.  Streams stay Hexen II's to draw (#213). */
 			HWCL_TEntStream (HWTE_STREAM_SUNSTAFF2, ent, 0, 0, 0.8, 0,
-					HWM_STSUNSF2, HWM_STSUNSF1, HWM_STSUNSF3,
-					HWM_STSUNSF4, vel, pos, NULL);
+				vel, pos, NULL);
 		}
 		return;
 
@@ -1726,7 +1729,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_TEntSound (HWS_SUNHIT, dest);
 		R_SunStaffTrail (dest, source);
 		HWCL_TEntStream (HWTE_STREAM_COLORBEAM, ent, 0, 0, 0.1, rand() % 5,
-				HWM_STCLRBM, -1, -1, -1, source, dest, NULL);
+				source, dest, NULL);
 		return;
 	}
 
