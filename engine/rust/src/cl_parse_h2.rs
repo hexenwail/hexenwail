@@ -1290,8 +1290,7 @@ impl Packet {
             if bits & (2 << i) != 0 { v.origin[i] = coord(); }
             if bits & mask != 0 { v.angles[i] = angle(); }
         }
-        crate::cl_clock::push_sample(origins, v.origin, true, self.force != 0);
-        crate::cl_clock::push_sample(angles, v.angles, true, self.force != 0);
+        crate::cl_clock::push_pose(origins, angles, v.origin, v.angles, true, self.force != 0);
         let flags = &mut field!(e, lerpflags, i32);
         let time = field!(e, msgtime, f64);
         // jsHexen2's deadline precedes scale. 100's alpha follows it.

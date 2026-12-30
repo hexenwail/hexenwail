@@ -3,15 +3,20 @@
 // Entity sample history and the HexenWorld receipt clock (#308, #567).
 
 #[forbid(unsafe_code)]
-pub(crate) fn push_sample<T: Copy>(history: &mut [T; 2], value: T, advance: bool, reset: bool) {
-    // A new slot must never interpolate from its previous occupant. HW also
-    // refreshes the current sample on frames without a new packet.
+pub(crate) fn push_pose<T: Copy>(
+    origins: &mut [T; 2], angles: &mut [T; 2], origin: T, angle: T, advance: bool, reset: bool,
+) {
+    // Both channels must interpolate from the same packet. A new slot
+    // never interpolates from its previous occupant, even on a refresh.
     if reset {
-        history[1] = value;
+        origins[1] = origin;
+        angles[1] = angle;
     } else if advance {
-        history[1] = history[0];
+        origins[1] = origins[0];
+        angles[1] = angles[0];
     }
-    history[0] = value;
+    origins[0] = origin;
+    angles[0] = angle;
 }
 
 // H2 clientdata, HW kick messages and recoil decay feed the same blend.
@@ -23,14 +28,14 @@ pub(crate) fn record_punch(
     if history[0] == next {
         return false;
     }
-    push_sample(history, next, true, false);
+    *history = [next, history[0]];
     *changed = now;
     true
 }
 
 #[cfg(feature = "cl_entities_hw")]
 mod hw {
-    use super::push_sample;
+    use super::push_pose;
     type Vec3 = [f32; 3];
 
     #[repr(C)]
@@ -69,8 +74,11 @@ mod hw {
     }
 
     #[no_mangle]
-    extern "C" fn HWCL_ClockPushSample(history: &mut [Vec3; 2], value: &Vec3, advance: i32, reset: i32) {
-        push_sample(history, *value, advance != 0, reset != 0);
+    extern "C" fn HWCL_ClockPushPose(
+        origins: &mut [Vec3; 2], angles: &mut [Vec3; 2],
+        origin: &Vec3, angle: &Vec3, advance: i32, reset: i32,
+    ) {
+        push_pose(origins, angles, *origin, *angle, advance != 0, reset != 0);
     }
 
     #[no_mangle]

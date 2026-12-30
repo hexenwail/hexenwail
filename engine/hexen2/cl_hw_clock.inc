@@ -32,6 +32,6 @@ typedef struct
 extern void HWCL_ClockEntityUpdate (hwcl_clock_t *clock, double now);
 extern void HWCL_ReadServerTime (hwcl_clock_t *clock, double now);
 extern qboolean HWCL_ClockLatch (hwcl_clock_t *clock, double mtime[2]);
-extern void HWCL_ClockPushSample (vec3_t history[2], const vec3_t value,
-		qboolean new_update, qboolean reset);
+extern void HWCL_ClockPushPose (vec3_t origins[2], vec3_t angles[2],
+		const vec3_t origin, const vec3_t angle, qboolean new_update, qboolean reset);
 extern float HWCL_ClockLerpFrac (double now, const double mtime[2], qboolean nolerp);
