@@ -361,7 +361,7 @@ static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
 /* cl_tent.c's CL_CreateStream: records every call, and flags any entity
  * number that would have indexed cl_entities out of range. */
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
-static vec3_t last_stream_dest;
+static vec3_t last_stream_source, last_stream_dest;
 static vec3_t storm_source[5], storm_dest[5];
 static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
