@@ -1273,13 +1273,33 @@ fn init_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryReadMissileFlash"]
+extern "C" fn try_read_missile_flash(
+    point: extern "C" fn(&mut Vec3) -> i32, coord: extern "C" fn(&mut f32) -> i32,
+    draw: extern "C" fn() -> i32, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &Vec3, &Vec3),
+) -> i32 {
+    let mut pos = [0.0; 3];
+    let mut angles = [0.0; 3];
+    // Pitch and yaw use signed coordinates, not byte angles.
+    if point(&mut pos) == 0 || coord(&mut angles[0]) == 0 || coord(&mut angles[1]) == 0 {
+        return 0;
+    }
+    // Even a failed load consumes roll, but only a live flash draws spin and scale.
+    angles[2] = (draw() % 360) as f32;
+    let mut model = core::ptr::null_mut();
+    let status = resolve(49, &mut model);
+    if status == 0 && !model.is_null() { emit(model, &pos, &angles); }
+    status
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_MissileFlash"]
 extern "C" fn missile_flash(
-    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, pitch: f32, yaw: f32,
-    roll: i32, draw: extern "C" fn() -> i32,
+    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, angles: &Vec3, draw: extern "C" fn() -> i32,
 ) {
     init_flash(ex, pos, now, MISSILE);
-    ex.angles = [pitch, yaw, (roll % 360) as f32];
+    ex.angles = *angles;
     // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
     spinning_flash(ex, (draw() & 0x7fff) as f32 * 360.0 + 360.0);
     ex.scale = 80 + draw() % 40;

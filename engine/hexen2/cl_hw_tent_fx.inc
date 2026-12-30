@@ -106,7 +106,7 @@ _Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
 
 _Static_assert (HWANIM_MISSILE == 1 && HWANIM_TELEPORT == 2, "cl_tent.rs flash kinds");
 extern void HWCL_MissileFlash (hwcl_explosion_t *ex, const vec3_t pos, double now,
-		float pitch, float yaw, int roll, int (*draw)(void));
+		const vec3_t angles, int (*draw)(void));
 extern void HWCL_TeleportFlash (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		int skin, int skin_count);
 
@@ -308,6 +308,24 @@ static hwcl_explosion_t *HWCL_NewExplosion (int model)
 	ex = HWCL_AllocExplosion ();
 	ex->model = mod;
 	return ex;
+}
+
+_Static_assert (HWM_HANDFX == 49, "cl_tent.rs missile flash model");
+extern int HWCL_TryReadMissileFlash (int (*point)(vec3_t), int (*coord)(float *),
+		int (*draw)(void), int (*resolve)(int, qmodel_t **),
+		void (*emit)(qmodel_t *, const vec3_t, const vec3_t));
+
+static int HWCL_ReadTEntCoord (float *value)
+{
+	*value = MSG_ReadCoord ();
+	return !msg_badread;
+}
+
+static void HWCL_EmitMissileFlash (qmodel_t *model, const vec3_t pos, const vec3_t angles)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_MissileFlash (ex, pos, cl.time, angles, rand);
 }
 
 /* Resolve the model before entering Rust: emission only touches the pool. */
@@ -1193,19 +1211,9 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_HWMISSILEFLASH:
-	{
-		HWCL_ReadCoords (pos);
-		float pitch = MSG_ReadCoord ();
-		float yaw = MSG_ReadCoord ();
-		if (msg_badread)
-			return;
-		/* Only the roll is consumed when the model is missing. */
-		int roll = rand ();
-		ex = HWCL_NewExplosion (HWM_HANDFX);
-		if (ex)
-			HWCL_MissileFlash (ex, pos, cl.time, pitch, yaw, roll, rand);
+		Host_Propagate (HWCL_TryReadMissileFlash (HWCL_ReadTEntPoint, HWCL_ReadTEntCoord,
+				rand, HWCL_TryEffectModel, HWCL_EmitMissileFlash));
 		return;
-	}
 
 	case HWTE_LIGHTNING_HAMMER:
 		ent = MSG_ReadShort ();
