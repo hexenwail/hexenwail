@@ -71,13 +71,9 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_SPAWNBASELINE 22
 #define HW_SVC_TEMP_ENTITY 23
 #define HW_SVC_CENTERPRINT 26
-#define HW_SVC_KILLEDMONSTER 27
-#define HW_SVC_FOUNDSECRET 28
 #define HW_SVC_SPAWNSTATICSOUND 29
-#define HW_SVC_INTERMISSION 30
 #define HW_SVC_FINALE 31
 #define HW_SVC_CDTRACK 32
-#define HW_SVC_SELLSCREEN 33
 #define HW_SVC_SMALLKICK 34
 #define HW_SVC_BIGKICK 35
 #define HW_SVC_UPDATEENTERTIME 37
@@ -1217,10 +1213,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_FINALE:
 			Host_Propagate (CL_TryDisplay (svc_centerprint, true));
 			break;
-		case HW_SVC_KILLEDMONSTER:
-		case HW_SVC_FOUNDSECRET:
-		case HW_SVC_SELLSCREEN:
-			break;
 		case HW_SVC_SMALLKICK:
 			V_SetPunchAngle (-2);
 			break;
@@ -1229,10 +1221,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_SPAWNSTATICSOUND:
 			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
-			break;
-		case HW_SVC_INTERMISSION:
-			HWCL_SkipCoords (3);
-			HWCL_SkipAngles (3);
 			break;
 		case HW_SVC_CDTRACK:
 			hwcl_server_state.cdtrack = MSG_ReadByte ();
