@@ -168,7 +168,6 @@ static int hwcl_view_drawflags;
  * svc_serverdata so a reconnect can be seen happening. */
 static unsigned int hwcl_players_seen;
 
-extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 /* pmove.c's player box, for other players in the prediction's physents */
 extern vec3_t player_mins, player_maxs, player_maxs_crouch;
 
@@ -208,7 +207,7 @@ static void HWCL_LoadStrings (void)
 /* Returns false when the world model (index 1) did not load. */
 static qboolean HWCL_LoadModels (void)
 {
-	int i, missing;
+	int missing;
 
 	Host_Propagate (HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count, &missing));
 	if (missing == 1)
@@ -219,20 +218,6 @@ static qboolean HWCL_LoadModels (void)
 			"Siege additionally needs siege/maps/siege.bsp and its mod assets.",
 			hwcl_model_names[missing],
 			fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
-
-	/* Every time, not only when the slot is NULL.  A local game before the
-	 * connect leaves these pointing at slots CL_ParseServerInfo reserved
-	 * with Mod_FindName.  Mod_ClearAll wipes, name and all, every slot that
-	 * is not a cache-held alias model: one reserved and never loaded (the
-	 * Demoness's, when the local progs did not precache her), or one held on
-	 * the hunk (an enhanced-model substitute).  The stale pointer then
-	 * reached Mod_Extradata the first time a Demoness was drawn:
-	 * "Mod_LoadModel:  not found" and the client died (#689).  Mod_ForName
-	 * returns a loaded slot at once, and NULL for a model that is not
-	 * there (succubus.mdl without the mission pack), which every user of
-	 * player_models[] already allows for. */
-	for (i = 0; i < MAX_PLAYER_CLASS; i++)
-		player_models[i] = Mod_ForName (game_classes[i].model, false);
 
 	if (!cl.model_precache[1])
 		return false;

@@ -282,7 +282,10 @@ lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
 #if !defined(TEST_WIRE) && !defined(TEST_BASELINE) && !defined(TEST_MUSIC)
 cvar_t precache, bgmtype;
 #endif
-const game_class_t game_classes[MAX_PLAYER_CLASS] = {{.model="player.mdl"}};
+const game_class_t game_classes[MAX_PLAYER_CLASS] = {
+	{.model="player.mdl"}, {.model="crusader.mdl"}, {.model="necro.mdl"},
+	{.model="assassin.mdl"}, {.model="missing"}
+};
 qboolean Game_ClassAvailable(int n) { EV("%d", n); return n == 1; }
 qboolean Game_HasPortals(void) { EV("%d", cl_protocol); return cl_protocol >= 19; }
 int quake_mode, poll_result;

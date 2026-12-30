@@ -3067,6 +3067,9 @@ extern "C" {
     fn SB_InvChanged();
     fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
     fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
+    fn Game_ClassAvailable(class: i32) -> i32;
+    fn CL_ClassModel(index: i32) -> *const c_char;
+    fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
     fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
     fn Host_TryLoadingStatus(text: *const c_char) -> i32;
     fn SCR_LoadingTick();
@@ -3403,6 +3406,30 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, miss
         // SAFETY: Resolve the bounded destination after loading succeeded.
         unsafe { *F.models.add(index as usize) = model };
     }
+    // SAFETY: The model list is complete and the host owns the class paths.
+    unsafe { refresh_player_models(true) }
+}
+
+/// # Safety
+/// Run on the client thread with the class table and model cache installed.
+unsafe fn refresh_player_models(hw: bool) -> i32 {
+    for i in 0..5 {
+        // SAFETY: Five fixed slots match the zero-based class paths. No
+        // reference to the bank survives a checked host callback.
+        let slot = unsafe { &raw mut player_models[i] };
+        if hw {
+            // Mod_ClearAll can invalidate even non-null H2 reservations (#689).
+            // Reload every class, allowing a missing mission-pack model to clear it.
+            // SAFETY: The class path is static; the host writes only this slot.
+            checked!(unsafe { Host_TryLoadModel(CL_ClassModel(i as i32), slot) });
+        } else if unsafe { Game_ClassAvailable(i as i32 + 1) } != 0 {
+            // SAFETY: H2 reserves only locally available classes (one-based IDs).
+            checked!(unsafe { Host_TryFindModel(CL_ClassModel(i as i32), slot) });
+        } else {
+            // SAFETY: The unavailable class has no model for this map.
+            unsafe { *slot = ptr::null_mut() };
+        }
+    }
     0
 }
 
@@ -3460,13 +3487,10 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn BGM_Resume();
         fn CL_SetupIntermission(index: i32);
         fn GL_PostProcess_ResetWaterwarpPreview();
-        fn Game_ClassAvailable(class: i32) -> i32;
-        fn CL_ClassModel(index: i32) -> *const c_char;
         fn Host_TryPollMessage(result: *mut i32) -> i32;
         fn Host_TrySendNop() -> i32;
         fn Sys_DoubleTime() -> f64;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
-        fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
         fn Cbuf_AddText(text: *const c_char);
         fn SbarQ_Finale(text: *const c_char);
         fn SbarQ_FinaleQuakeMaps(text: *const c_char);
@@ -3685,18 +3709,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             WorldName => report!(Host_TryPacketMap, c"World model: %s\n", packet.s),
             Report => report!(Host_TryPacketMap, c"Precache: %d/%d models, %d/%d sounds\n",
                 packet.models - 1, MODELS - 1, packet.sounds - 1, packet.x - 1),
-            PlayerModels => {
-                for i in 0..5 {
-                    // SAFETY: The five class-model slots have fixed addresses.
-                    let slot = unsafe { &raw mut player_models[i] };
-                    // SAFETY: Class availability expects one-based indices 1..=5.
-                    if unsafe { Game_ClassAvailable(i as i32 + 1) } != 0 {
-                        // SAFETY: The matching zero-based class path is terminated and
-                        // the checked callback fills only this fixed model slot.
-                        checked!(unsafe { Host_TryFindModel(CL_ClassModel(i as i32), slot) });
-                    } else { unsafe { *slot = ptr::null_mut(); } }
-                }
-            }
+            // SAFETY: H2 signon owns the class slots and the active model cache.
+            PlayerModels => checked!(unsafe { refresh_player_models(false) }),
             FinishInfo => {
                 // SAFETY: All server-info actions have released their client borrows.
                 unsafe { CL_RecalcView(); }

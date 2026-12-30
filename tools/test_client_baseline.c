@@ -7,6 +7,8 @@
 #include <assert.h>
 #include <setjmp.h>
 
+extern qmodel_t *player_models[MAX_PLAYER_CLASS];
+
 #define HW_SVC_NOP 1
 #define HW_SVC_SOUND 6
 #define HW_SVC_PRINT 8
@@ -2373,7 +2375,6 @@ static void packed_poses (void)
 
 static void hw_model_list (void)
 {
-	extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count, int *missing);
 	extern const char *cancel_precache;
 	static const char no_world[][MAX_QPATH] = {"", "missing", "*1"};
 	static const char names[][MAX_QPATH] = {"", "maps/start.bsp", "", "player.mdl", "missing", "*2"};
@@ -2389,7 +2390,19 @@ static void hw_model_list (void)
 	cancel_precache = NULL;
 	assert (!HWCL_TryLoadModels (names, 6, &missing) && missing == 4);
 	assert (!strcmp (cl.model_precache[3]->name, "player.mdl") && !cl.model_precache[5]);
+	/* HW must replace local reservations even for classes unavailable in H2. */
+	for (int i = 0; i < MAX_PLAYER_CLASS; ++i)
+		player_models[i] = &model;
+	cancel_precache = "necro.mdl";
+	assert (HWCL_TryLoadModels (names, 4, &missing) == 3 && !missing);
+	assert (player_models[0] == cl.model_precache[3]);
+	assert (!strcmp (player_models[1]->name, "crusader.mdl"));
+	assert (player_models[2] == &model && player_models[4] == &model);
+	cancel_precache = NULL;
 	assert (!HWCL_TryLoadModels (names, 4, &missing) && !missing);
+	assert (player_models[2] && player_models[2] != &model);
+	assert (!strcmp (player_models[3]->name, "assassin.mdl"));
+	assert (!player_models[4]);
 	assert (!HWCL_TryLoadModels (names, 1, &missing) && !missing);
 	assert (!cl.model_precache[1] && !cl.model_precache[3]);
 }
