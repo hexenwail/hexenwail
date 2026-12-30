@@ -10,7 +10,7 @@
  *
  *     HWCL_Frame       parse whatever arrived: HWCL_ClockEntityUpdate
  *     CL_AdvanceTime   cl.time += host_frametime
- *     HWCL_ApplyState  HWCL_ClockLatch, then HWCL_ClockPushSample per entity
+ *     HWCL_ApplyState  HWCL_ClockLatch, then HWCL_ClockPushPose per entity
  *     CL_RelinkEntities  forcelink: origin = [0]
  *                        else:      origin = [1] + HWCL_LerpPoint () * ([0] - [1])
  *
@@ -85,6 +85,7 @@ typedef struct
 	double		mtime[2];
 	hwcl_clock_t	clock;
 	vec3_t		msg_origins[2];
+	vec3_t		msg_angles[2];
 	qboolean	was_on;
 	int		ent_model;	/* ent->model */
 	qboolean	forcelink;	/* this frame's CopyEntity set it */
@@ -92,6 +93,7 @@ typedef struct
 	float		drawn;		/* x drawn this frame */
 	/* newest state the parser has, as HWCL_ParsePacketEntities leaves it */
 	vec3_t		server_state;
+	vec3_t		server_angles;
 	int		state_model;
 	qboolean	have_state;
 	/* server: a queue of updates in flight */
@@ -157,14 +159,15 @@ static void client_frame (session_t *s, double frametime)
 		qboolean reset = !s->was_on || s->ent_model != s->state_model;
 
 		s->forcelink = reset;
-		HWCL_ClockPushSample (s->msg_origins, s->server_state,
-				s->was_on && new_update, reset);
+		HWCL_ClockPushPose (s->msg_origins, s->msg_angles, s->server_state,
+				s->server_angles, new_update, reset);
 		s->was_on = true;
 		s->ent_model = s->state_model;
 	}
 	else if (s->was_on)
 	{	/* HWCL_ClearEntity: memset */
 		memset (s->msg_origins, 0, sizeof(s->msg_origins));
+		memset (s->msg_angles, 0, sizeof(s->msg_angles));
 		s->ent_model = 0;
 		s->was_on = false;
 	}
@@ -496,11 +499,13 @@ static void compare_original (void)
 	hwcl_clock_t a = {0}, b = {0};
 	double ta[2] = {0}, tb[2] = {0};
 	vec3_t ha[2] = {{0}}, hb[2] = {{0}};
+	vec3_t aa[2] = {{0}}, ab[2] = {{0}};
 	double now = 0;
 
 	for (int i = 0; i < 512; ++i)
 	{
 		vec3_t value = {i, -i, i * 0.25f};
+		vec3_t angles = {i % 90, (i * 17) % 360, -i * 0.5f};
 		now += i % 17 == 0 ? 0.5 : (i % 5) * 0.007;
 		Original_ServerTime (&a, 40 - i, now);
 		HWCL_ClockServerTime (&b, 40 - i, now);
@@ -515,8 +520,10 @@ static void compare_original (void)
 			a.update_pending == b.update_pending && a.update_time == b.update_time &&
 			a.server_time_offset == b.server_time_offset, "clock at frame %d", i);
 		Original_Push (ha, value, advance, i % 7 == 0);
-		HWCL_ClockPushSample (hb, value, actual, i % 7 == 0);
-		CHECK (!memcmp (ha, hb, sizeof(ha)), "history at frame %d", i);
+		Original_Push (aa, angles, advance, i % 7 == 0);
+		HWCL_ClockPushPose (hb, ab, value, angles, actual, i % 7 == 0);
+		CHECK (!memcmp (ha, hb, sizeof(ha)), "origin history at frame %d", i);
+		CHECK (!memcmp (aa, ab, sizeof(aa)), "angle history at frame %d", i);
 		for (int j = -1; j <= 12; ++j)
 		{
 			double draw = now + j * 0.01;

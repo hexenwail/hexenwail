@@ -914,8 +914,8 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 	ent->baseline.abslight = state->abslight;
 	ent->baseline.alpha = (byte)state->alpha;
 
-	HWCL_ClockPushSample (ent->msg_origins, state->origin, was_on && new_update, reset);
-	HWCL_ClockPushSample (ent->msg_angles, state->angles, was_on && new_update, reset);
+	HWCL_ClockPushPose (ent->msg_origins, ent->msg_angles, state->origin, state->angles,
+			new_update, reset);
 	ent->msgtime = cl.mtime[0];
 	ent->model = model;
 	ent->frame = HWCL_ClampModelFrame (model, state->frame);
