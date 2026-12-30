@@ -351,16 +351,6 @@ static int HWCL_SubmitBeam (int type, int ent, int flags, int tag, float duratio
 	return true;
 }
 
-/* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
- * only with HWCL_STREAM_ATTACHED, NULL otherwise. */
-static int HWCL_TryStream (int profile, int ent, int tag, const vec3_t source,
-		const vec3_t dest, const vec3_t attach_origin, int *created)
-{
-	return HWCL_TryBeam (profile, ent, tag, source, dest, attach_origin, created, rand,
-			ent >= 0 && ent < HWCL_MAX_ENTITIES ? HWCL_TryEffectModel : NULL, HWCL_SubmitBeam);
-}
-
-typedef int (*hwcl_try_stream_fn)(int, int, int, const vec3_t, const vec3_t, const vec3_t, int *);
 _Static_assert (HWBEAM_POWER == 1 && HWBEAM_CUBE == 3, "cl_tent.rs sunstaff profiles");
 
 _Static_assert (HWBEAM_STORM == 4, "cl_tent.rs storm profile");
@@ -382,7 +372,8 @@ _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
 extern int HWCL_TryReadCubeBeam (int (*read_short)(void), int (*read_ok)(void), int (*lookup)(int, vec3_t),
-		int (*play)(int, vec3_t), void (*trail)(vec3_t, vec3_t), hwcl_try_stream_fn stream);
+		int (*play)(int, vec3_t), void (*trail)(vec3_t, vec3_t), int entity_limit,
+		int (*draw)(void), int (*resolve)(int, qmodel_t **), hwcl_submit_beam_fn submit);
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -702,7 +693,8 @@ extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (
 
 static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
 {
-	return HWCL_TryStream (HWBEAM_BURST, ent, tag, source, dest, NULL, created);
+	return HWCL_TryBeam (HWBEAM_BURST, ent, tag, source, dest, NULL, created, rand,
+			ent >= 0 && ent < HWCL_MAX_ENTITIES ? HWCL_TryEffectModel : NULL, HWCL_SubmitBeam);
 }
 
 _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
@@ -740,7 +732,7 @@ extern int HWCL_TryReadSpellImpact (int type,
 		int (*read_short)(void), int (*point)(vec3_t),
 		double now, int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *),
-		int (*sound)(int, vec3_t), int (*origin)(int, vec3_t), hwcl_try_stream_fn stream);
+		int (*sound)(int, vec3_t), int (*origin)(int, vec3_t), hwcl_submit_beam_fn submit);
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
@@ -895,7 +887,7 @@ static void HWCL_TEntEffect (int type)
 		Host_Propagate (HWCL_TryReadSpellImpact (type, MSG_ReadShort,
 				HWCL_ReadTEntPoint,
 				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitMotion, HWCL_TryPlaySound,
-				HWCL_TEntEntityOrigin, HWCL_TryStream));
+				HWCL_TEntEntityOrigin, HWCL_SubmitBeam));
 		return;
 
 	case HWTE_PLAYER_DEATH:
@@ -953,7 +945,8 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CUBEBEAM:
 		Host_Propagate (HWCL_TryReadCubeBeam (MSG_ReadShort, HWCL_EffectReadOK, HWCL_TEntEntityOrigin,
-				HWCL_TryPlaySound, R_SunStaffTrail, HWCL_TryStream));
+				HWCL_TryPlaySound, R_SunStaffTrail, HWCL_MAX_ENTITIES,
+				rand, HWCL_TryEffectModel, HWCL_SubmitBeam));
 		return;
 
 	}
