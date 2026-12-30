@@ -11,6 +11,24 @@
 // In contrast, HW temporary debris in cl_hw_tent_fx.inc can evict a live
 // explosion per piece. Neither policy applies to keyed streams (cl_stream.rs).
 
+// HW and H2 agree through CE_BONESHRAPNEL. The integrated client appends
+// HW-only renderers after the H2 expansion effects. The two aliases reuse
+// existing H2 renderers; the later expansion ranges skip H2's CE_CHUNK.
+#[no_mangle]
+pub extern "C" fn HWCL_TranslateEffectType(wire: i32) -> i32 {
+    match wire {
+        1..=41 => wire,
+        42..=49 => wire + 21,
+        50 => 15, // small explosion
+        51 => 13, // split flash uses the small blue flash
+        52..=56 => wire + 19,
+        57..=66 => wire - 12,
+        67..=73 => wire - 11,
+        74 => 42, // flame stream
+        _ => 0,
+    }
+}
+
 type Slots = [u32; 8];
 
 // Choose the lowest unused index, not the most recently released one. Only
@@ -229,7 +247,7 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_UpdateHWEffect(idx: i32, wire: i32, kind: i32) {
+    pub unsafe extern "C" fn CL_UpdateHWEffect(idx: i32, wire: i32) {
         // The wire type determines the tail even for a stale slot or an
         // unavailable renderer. Do not borrow the pool until it is complete.
         let mut command = 0;
@@ -255,9 +273,10 @@ mod live {
             }
             _ => return,
         }
-        if crate::msg_io::msg_badread != 0 || kind == 0 {
+        if crate::msg_io::msg_badread != 0 {
             return;
         }
+        let kind = HWCL_TranslateEffectType(wire);
         apply_update(idx, kind, command, value, &angles, &origin, extra);
     }
 

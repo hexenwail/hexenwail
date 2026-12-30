@@ -81,28 +81,6 @@
 #define CE_HWDRILLA 54
 #define CE_DEATHBUBBLES 55
 
-/* Maintained Hexen II client IDs; never confuse these with HW wire values. */
-enum
-{
-	HWCL_H2_BLDRN_EXPL = 45,
-	HWCL_H2_ACID_MUZZFL,
-	HWCL_H2_ACID_HIT,
-	HWCL_H2_FIREWALL_SMALL,
-	HWCL_H2_FIREWALL_MEDIUM,
-	HWCL_H2_FIREWALL_LARGE,
-	HWCL_H2_LBALL_EXPL,
-	HWCL_H2_ACID_SPLAT,
-	HWCL_H2_ACID_EXPL,
-	HWCL_H2_FBOOM,
-	HWCL_H2_BOMB = 56,
-	HWCL_H2_BRN_BOUNCE,
-	HWCL_H2_LSHOCK,
-	HWCL_H2_FLAMEWALL,
-	HWCL_H2_FLAMEWALL2,
-	HWCL_H2_FLOOR_EXPLOSION3,
-	HWCL_H2_ONFIRE,
-	HWCL_H2_FLAMESTREAM = 42
-};
 static void HWCL_SkipXbowBolts (int turned)
 {
 	int i;
@@ -114,49 +92,6 @@ static void HWCL_SkipXbowBolts (int turned)
 			HWCL_SkipCoords (3);
 			HWCL_SkipAngles (2);
 		}
-	}
-}
-
-static int HWCL_TranslateEffectType (int type)
-{
-	if (type >= 1 && type <= 41)
-		return type;
-	switch (type)
-	{
-	case CE_HWMISSILESTAR: return CE_HW_MISSILESTAR;
-	case CE_HWEIDOLONSTAR: return CE_HW_EIDOLONSTAR;
-	case CE_HWSHEEPINATOR: return CE_HW_SHEEPINATOR;
-	case CE_TRIPMINE: return CE_HW_TRIPMINE;
-	case CE_HWBONEBALL: return CE_HW_BONEBALL;
-	case CE_HWRAVENSTAFF: return CE_HW_RAVENSTAFF;
-	case CE_TRIPMINESTILL: return CE_HW_TRIPMINESTILL;
-	case CE_SCARABCHAIN: return CE_HW_SCARABCHAIN;
-	case CE_SM_EXPLOSION2: return CE_SM_EXPLOSION;
-	case CE_HWSPLITFLASH: return CE_SM_BLUE_FLASH;
-	case CE_HWXBOWSHOOT: return CE_HW_XBOWSHOOT;
-	case CE_HWRAVENPOWER: return CE_HW_RAVENPOWER;
-	case CE_HWDRILLA: return CE_HW_DRILLA;
-	case CE_DEATHBUBBLES: return CE_HW_DEATHBUBBLES;
-	case CE_RIPPLE: return CE_HW_RIPPLE;
-	case CE_BLDRN_EXPL: return HWCL_H2_BLDRN_EXPL;
-	case CE_ACID_MUZZFL: return HWCL_H2_ACID_MUZZFL;
-	case CE_ACID_HIT: return HWCL_H2_ACID_HIT;
-	case CE_FIREWALL_SMALL: return HWCL_H2_FIREWALL_SMALL;
-	case CE_FIREWALL_MEDIUM: return HWCL_H2_FIREWALL_MEDIUM;
-	case CE_FIREWALL_LARGE: return HWCL_H2_FIREWALL_LARGE;
-	case CE_LBALL_EXPL: return HWCL_H2_LBALL_EXPL;
-	case CE_ACID_SPLAT: return HWCL_H2_ACID_SPLAT;
-	case CE_ACID_EXPL: return HWCL_H2_ACID_EXPL;
-	case CE_FBOOM: return HWCL_H2_FBOOM;
-	case CE_BOMB: return HWCL_H2_BOMB;
-	case CE_BRN_BOUNCE: return HWCL_H2_BRN_BOUNCE;
-	case CE_LSHOCK: return HWCL_H2_LSHOCK;
-	case CE_FLAMEWALL: return HWCL_H2_FLAMEWALL;
-	case CE_FLAMEWALL2: return HWCL_H2_FLAMEWALL2;
-	case CE_FLOOR_EXPLOSION3: return HWCL_H2_FLOOR_EXPLOSION3;
-	case CE_ONFIRE: return HWCL_H2_ONFIRE;
-	case CE_FLAMESTREAM: return HWCL_H2_FLAMESTREAM;
-	default: return CE_NONE;
 	}
 }
 
@@ -363,7 +298,6 @@ static qboolean HWCL_ParseUpdateEffect (void)
 	static byte reported[256];
 	int idx = MSG_ReadByte ();
 	int wire_type = MSG_ReadByte ();
-	int type = HWCL_TranslateEffectType (wire_type);
 
 	switch (wire_type)
 	{
@@ -371,7 +305,7 @@ static qboolean HWCL_ParseUpdateEffect (void)
 	case CE_HWSHEEPINATOR:
 	case CE_HWXBOWSHOOT:
 	case CE_HWDRILLA:
-		CL_UpdateHWEffect (idx, wire_type, type);
+		CL_UpdateHWEffect (idx, wire_type);
 		return !msg_badread;
 	default:
 		/* PF_updateeffect (engine/h2shared/pr_cmds.c) has no default arm:

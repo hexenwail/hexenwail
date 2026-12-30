@@ -28,7 +28,7 @@ engine/rust/src/cl_hw_serverdata.rs	#2245: The packet thread owns the MSG cursor
 engine/rust/src/cl_clock.rs	#2223: The HW packet thread owns the selected MSG reader and a disjoint clock. The scalar float read invokes no callbacks; only the Siege offset is written, even on short input.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
-engine/rust/src/cl_effect.rs	#2205: The packet thread reads update fields into local values before borrowing the pool. A sticky read error blocks publication, and a checked live slot must match the translated type before accessing its union.
+engine/rust/src/cl_effect.rs	#2207: The packet thread decodes a complete update before accessing the pool. The renderer kind is derived from the wire ID, not supplied separately, and must match the checked live slot before union access.
 engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
 engine/rust/src/cl_entities.rs	#2241: On the client thread, pool allocation selects one live light slot. Flash initialization mutates only that slot from copied origin and live forward values; jitter takes no pointer and cannot reenter the pool.
 engine/rust/src/cl_entities_hw.rs	#2227: The packet thread owns disjoint player, scratch and status storage. Scalar reads do not reenter. A complete local sample points into caller-owned storage consumed synchronously by prediction; failed reads return null.
