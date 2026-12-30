@@ -578,17 +578,31 @@ extern "C" fn grenade_channel(next: &mut i32, channels: i32, roll: i32) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+fn stop_grenade(ex: &mut ExplosionMotion) {
+    ex.velocity = [0.0; 3];
+    ex.acceleration = [0.0; 3];
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_GrenadeBurst"]
-extern "C" fn grenade_burst(
-    parent: *mut ExplosionMotion, draw: extern "C" fn() -> i32,
-    spawn: extern "C" fn(*mut ExplosionMotion, i32, i32),
-) {
-    // Keep the parent opaque: a spawn can recycle its slot. Each successful
-    // spawn consumes its motion draws before the next model selection.
-    let count = 6 + (draw() & 2);
-    for index in 1..=count {
-        spawn(parent, index % 3, draw() & 1);
-    }
+extern "C" fn grenade_burst(parent: &mut ExplosionMotion, roll: i32) -> i32 {
+    stop_grenade(parent);
+    6 + (roll & 2)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct GrenadePiece {
+    kind: i32,
+    model: i32,
+}
+
+// Plan one piece at a time: only successful allocations consume motion
+// draws, and the allocator can recycle the original parent between rolls.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PlanGrenadePiece"]
+extern "C" fn plan_grenade_piece(index: i32, roll: i32) -> GrenadePiece {
+    GrenadePiece { kind: (index + 1) % 3, model: if roll & 1 != 0 { 0 } else { 2 } }
 }
 
 // First-generation pieces cycle through rising, lateral and stationary.
@@ -629,8 +643,7 @@ extern "C" fn schedule_grenade_piece(
     // Raven's integer division only yields one at RAND_MAX.
     let delay_roll = (rising == 0 && draw() == rand_max) as i32;
     let duration_roll = (draw() == rand_max) as i32;
-    ex.velocity = [0.0; 3];
-    ex.acceleration = [0.0; 3];
+    stop_grenade(ex);
     if *power < 70.0 { *power = 70.0; }
     let strength = (*power - 69.0) as f64;
     let jitter = if rising != 0 {

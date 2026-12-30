@@ -1984,25 +1984,33 @@ static void test_effects (void)
 	}
 
 	/* Replay the launch draws independently, including failed allocations. */
-	for (r = 0; r < 2; ++r)
+	for (r = 0; r < 4; ++r)
 	{
 		reset_world ();
 		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
 		ex->data = 250;
 		VectorSet (ex->origin, 10, 20, 30);
-		models_missing = r;
+		VectorSet (ex->velocity, 7, -8, 9);
+		VectorSet (ex->accel, -4, 5, -6);
+		models_missing = true;
+		if (r & 1) HWCL_TEntModel (HWM_GEN_EXPL);
+		if (r & 2) HWCL_TEntModel (HWM_BG_EXPLD);
+		models_missing = false;
 		srand (83);
 		HWCL_MultiGrenadeThink (ex);
 		int next = rand();
 		srand (83);
 		int count = (rand() & 2) + 6;
-		expect (live_explosions () == (r ? 1 : count + 1), "grenade launch count", r);
+		int loaded = 0;
+		expect (!memcmp (ex->velocity, vec3_origin, sizeof(vec3_t)) &&
+			!memcmp (ex->accel, vec3_origin, sizeof(vec3_t)) &&
+			ex->frameFunc == HWCL_MultiGrenadeExplodeSound, "burst stops parent before spawning", r);
 		for (n = 1; n <= count; ++n)
 		{
 			int kind = n % 3;
 			int model = (rand() & 1) ? HWM_GEN_EXPL : HWM_BG_EXPLD;
-			if (r) continue;
-			hwcl_explosion_t *piece = &hwcl_explosions[n];
+			if (r & (model == HWM_GEN_EXPL ? 1 : 2)) continue;
+			hwcl_explosion_t *piece = &hwcl_explosions[++loaded];
 			expect (piece->model == HWCL_TEntModel (model), "grenade model draw order", n);
 			double start = cl.time;
 			if (!kind)
@@ -2026,6 +2034,7 @@ static void test_effects (void)
 			expect (piece->startTime == start && piece->endTime == start + .5 + jitter &&
 				piece->data == (float)(250 * (.7 + boost)), "grenade clocks and strength", n);
 		}
+		expect (live_explosions () == loaded + 1, "grenade launch count", r);
 		expect (rand() == next, "grenade launch draw cursor", r);
 	}
 	for (n = 0; n < 3; ++n)
