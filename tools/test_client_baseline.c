@@ -795,24 +795,26 @@ static void plaques (void)
 
 static void hw_skipped_presentation (void)
 {
-	/* Wire IDs and widths from HexenWorld shared/protocol.h. Zero means
-	 * the fallback must leave dispatch (and the entire payload) alone. */
+	/* Wire widths from HexenWorld shared/protocol.h. Three recognized
+	 * notifications have no payload; unknown services must not be claimed. */
 	static const byte widths[256] = {
+		[30] = 9,
 		[36] = 3, [69] = 3, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
 		[79] = 2, [80] = 2, [81] = 2, [82] = 2, [83] = 1
 	};
 	for (int service = 0; service < 256; service++) {
 		int n = widths[service];
-		byte wire[] = {31, 0xff, 0x80, 0x42, 0};
+		int handled = n != 0 || service == 27 || service == 28 || service == 33;
+		byte wire[10] = {31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
 		wire[n] = svc_nop;
 		packet_begin (wire, n + 1);
-		assert (!!HWCL_SkipPresentation (service) == (n != 0));
+		assert (!!HWCL_SkipPresentation (service) == handled);
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
 		for (int cut = 0; cut < n; cut++) {
 			packet_begin (wire, cut);
 			assert (HWCL_SkipPresentation (service));
-			/* Only ping ends with a short. DM info still reads its
-			 * trailing byte after an incomplete short. */
+			/* Ping ends with a short. DM info and intermission still
+			 * read trailing bytes after an incomplete short. */
 			int consumed = service == 36 && cut == 2 ? 1 : cut;
 			assert (msg_badread && msg_readcount == consumed);
 		}

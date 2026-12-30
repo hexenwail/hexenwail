@@ -1745,12 +1745,19 @@ unsafe extern "C" fn hw_score(service: i32) {
     }
 }
 
-// HW-only services without a maintained client presentation. A failed
+// Services without a maintained presentation in the HW client. A failed
 // short leaves the cursor in place; a subsequent byte may still consume
 // the last octet. Preserve field reads rather than skipping a byte count.
 #[export_name = "HWCL_SkipPresentation"]
 unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
     match service {
+        27 | 28 | 33 => {} // killedmonster, foundsecret, sellscreen
+        30 => {
+            // HW intermission carries a camera pose, not H2's episode
+            // number. Angles are always bytes, independent of H2 protocol.
+            coords();
+            for _ in 0..3 { MSG_ReadAngle(); }
+        }
         36 => { byte(); short(); }          // updateping: slot, ping
         69 => { byte(); byte(); byte(); }   // targetupdate: angle, pitch, distance
         75 => { byte(); short(); byte(); }  // updatedminfo
