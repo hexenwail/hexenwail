@@ -284,15 +284,9 @@ static hwcl_explosion_t *HWCL_NewMotion (qmodel_t *model, const void *motion)
 }
 
 _Static_assert (HWM_HANDFX == 49, "cl_tent.rs missile flash model");
-extern int HWCL_TryReadMissileFlash (double now, int (*point)(vec3_t), int (*coord)(float *),
-		int (*draw)(void), int (*resolve)(int, qmodel_t **),
+extern int HWCL_TryReadMissileFlash (double now, int (*point)(vec3_t), float (*coord)(void),
+		int (*read_ok)(void), int (*draw)(void), int (*resolve)(int, qmodel_t **),
 		void (*emit)(qmodel_t *, const void *));
-
-static int HWCL_ReadTEntCoord (float *value)
-{
-	*value = MSG_ReadCoord ();
-	return !msg_badread;
-}
 
 static void HWCL_EmitMotion (qmodel_t *model, const void *motion)
 {
@@ -920,8 +914,8 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_HWMISSILEFLASH:
-		Host_Propagate (HWCL_TryReadMissileFlash (cl.time, HWCL_ReadTEntPoint, HWCL_ReadTEntCoord,
-				rand, HWCL_TryEffectModel, HWCL_EmitMotion));
+		Host_Propagate (HWCL_TryReadMissileFlash (cl.time, HWCL_ReadTEntPoint, MSG_ReadCoord,
+				HWCL_EffectReadOK, rand, HWCL_TryEffectModel, HWCL_EmitMotion));
 		return;
 
 	case HWTE_LIGHTNING_HAMMER:
