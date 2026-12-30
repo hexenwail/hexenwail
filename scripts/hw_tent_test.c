@@ -400,7 +400,13 @@ static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 static void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
 { (void)o; (void)c; (void)r; (void)n; }
 static int sun_trails;
-static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; ++sun_trails; }
+static vec3_t sun_start, sun_end;
+static void R_SunStaffTrail (vec3_t a, vec3_t b)
+{
+	VectorCopy (a, sun_start);
+	VectorCopy (b, sun_end);
+	++sun_trails;
+}
 
 /* cl_tent.c's CL_CreateStream: records every call, and flags any entity
  * number that would have indexed cl_entities out of range. */
@@ -990,8 +996,9 @@ static void test_effects (void)
 		int skin = type == HWTE_STREAM_COLORBEAM ? rand () % 5 : 0;
 		int next = rand ();
 		srand (42);
-		expect (HWCL_TEntStream (beams[i].profile, 5, beams[i].tag, start, end,
-			(beams[i].flags & 16) ? start : NULL) &&
+		int created;
+		expect (!HWCL_TryStream (beams[i].profile, 5, beams[i].tag, start, end,
+			(beams[i].flags & 16) ? start : NULL, &created) && created &&
 			stream_layers[0] == HWCL_TEntModel (primary[type - HWTE_STREAM_SUNSTAFF1]),
 			"generated stream primary model", type);
 		expect (last_stream_type == type && last_stream_tag == beams[i].tag &&
@@ -1011,11 +1018,11 @@ static void test_effects (void)
 		reset_world ();
 		stream_calls = 0;
 		cancel_model = 3;
-		host_status = 0;
-		int created = HWCL_TEntStream (power ? HWBEAM_POWER : HWBEAM_SUN, 5, 1,
-				vec3_origin, vec3_origin, NULL);
+		int created;
+		int status = HWCL_TryStream (power ? HWBEAM_POWER : HWBEAM_SUN, 5, 1,
+				vec3_origin, vec3_origin, NULL, &created);
 		cancel_model = 0;
-		expect (!created && !stream_calls && host_status == 3,
+		expect (!created && !stream_calls && status == 3,
 				"cancelled layer never publishes a beam", power);
 		expect (!HWCL_TEntModel (power ? HWM_STSUNSF2 : HWM_STSUNSF1) &&
 				HWCL_TEntModel (power ? HWM_STSUNSF1 : HWM_STSUNSF2) &&
@@ -1544,6 +1551,8 @@ static void test_effects (void)
 				"cube needs one endpoint for trail and stream", HWTE_CUBEBEAM);
 		if (mask)
 			expect (last_stream_source[2] == ((mask & 1) ? 30 : 40) &&
+				!memcmp (sun_start, last_stream_dest, sizeof(sun_start)) &&
+				!memcmp (sun_end, last_stream_source, sizeof(sun_end)) &&
 				last_stream_dest[2] == ((mask & 2) ? 60 : 40), "cube fallback heights", HWTE_CUBEBEAM);
 	}
 	for (int missing = 0; missing < 2; ++missing)

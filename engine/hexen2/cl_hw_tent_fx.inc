@@ -363,15 +363,8 @@ static int HWCL_TryStream (int profile, int ent, int tag, const vec3_t source,
 	return 0;
 }
 
-static qboolean HWCL_TEntStream (int profile, int ent, int tag,
-		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
-{
-	int created;
-	int status = HWCL_TryStream (profile, ent, tag, source, dest, attach_origin, &created);
-	if (status)
-		Host_Propagate (status);
-	return created;
-}
+typedef int (*hwcl_try_stream_fn)(int, int, int, const vec3_t, const vec3_t, const vec3_t, int *);
+_Static_assert (HWBEAM_POWER == 1 && HWBEAM_CUBE == 3, "cl_tent.rs sunstaff profiles");
 
 _Static_assert (HWBEAM_STORM == 4, "cl_tent.rs storm profile");
 extern int HWCL_TryReadStorm (int (*read_short)(void), int (*lookup)(int, vec3_t),
@@ -401,14 +394,7 @@ static void HWCL_AddProjectileDecal (const vec3_t pos, int type, int variant, in
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
 extern int HWCL_TryReadCubeBeam (int (*read_short)(void), int (*read_ok)(void), int (*lookup)(int, vec3_t),
-		int (*play)(int, vec3_t), int (*emit)(int, vec3_t, vec3_t));
-
-static int HWCL_EmitCubeBeam (int ent, vec3_t source, vec3_t dest)
-{
-	int created;
-	R_SunStaffTrail (dest, source);
-	return HWCL_TryStream (HWBEAM_CUBE, ent, 0, source, dest, NULL, &created);
-}
+		int (*play)(int, vec3_t), void (*trail)(vec3_t, vec3_t), hwcl_try_stream_fn stream);
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -827,15 +813,10 @@ static hwcl_explosion_t *HWCL_AllocBurst (qmodel_t *model, const vec3_t pos, vec
 }
 
 _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
-extern int HWCL_TryReadSpellImpact (int type, int *beam, vec3_t source, vec3_t dest,
+extern int HWCL_TryReadSpellImpact (int type,
 		int (*read_short)(void), int (*point)(vec3_t), double now, int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *),
-		int (*sound)(int, vec3_t), int (*origin)(int, vec3_t));
-
-static int HWCL_SpellCaster (int ent, vec3_t origin)
-{
-	return HWCL_TEntEntityOrigin (ent, origin);
-}
+		int (*sound)(int, vec3_t), int (*origin)(int, vec3_t), hwcl_try_stream_fn stream);
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
@@ -1079,29 +1060,11 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_FIREBALL:
 	case HWTE_SUNSTAFF_POWER:
-	{
-		vec3_t source = {0}, dest = {0};
-		int caster = -1;
-		int status = HWCL_TryReadSpellImpact (type, &caster, source, dest, MSG_ReadShort,
+		Host_Propagate (HWCL_TryReadSpellImpact (type, MSG_ReadShort,
 				type == HWTE_FIREBALL ? HWCL_ReadBlastOrigin : HWCL_ReadTEntPoint,
-				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitMotion, HWCL_TryPlaySound, HWCL_SpellCaster);
-		if (status)
-		{
-			Host_Propagate (status);
-			return;
-		}
-		if (caster >= 0)
-		{
-			/* Drawn by Hexen II's SUNSTAFF2 stream renderer
-			 * (cl_stream.rs CL_UpdateTEnts): a straight run of models[0]
-			 * with [2] and [3] at the end.  That LOOKS DIFFERENT from
-			 * HexenWorld, whose renderer twisted two strands of [0]
-			 * and [1] around the beam in a spiral that shrank over its
-			 * 0.8 s life.  Streams stay Hexen II's to draw (#213). */
-			HWCL_TEntStream (HWBEAM_POWER, caster, 0, source, dest, NULL);
-		}
+				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitMotion, HWCL_TryPlaySound,
+				HWCL_TEntEntityOrigin, HWCL_TryStream));
 		return;
-	}
 
 	case HWTE_PLAYER_DEATH:
 		Host_Propagate (HWCL_TryReadGibs (HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort,
@@ -1162,7 +1125,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CUBEBEAM:
 		Host_Propagate (HWCL_TryReadCubeBeam (MSG_ReadShort, HWCL_EffectReadOK, HWCL_TEntEntityOrigin,
-				HWCL_TryPlaySound, HWCL_EmitCubeBeam));
+				HWCL_TryPlaySound, R_SunStaffTrail, HWCL_TryStream));
 		return;
 
 	}
