@@ -23,7 +23,7 @@ engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A 
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
 engine/rust/src/cl_parse_h2.rs	#2237: The client thread provides disjoint two-sample origin and angle histories. The pose update advances or resets both together without calling out or retaining either borrow.
 engine/rust/src/cl_punch.rs	#2225: Frame decay borrows only the two-sample history and the distinct last-change timestamp; both borrows end before updating the live punch angle.
-engine/rust/src/cl_hw_serverdata.rs	#2243: Incoming MSG strings and outgoing cvars are terminated and disjoint from stack outputs. The #2158 visitor never reenters MSG. Filtering reserves the last byte for NUL; the fixed connect format and bounded fields fit the 512-byte packet.
+engine/rust/src/cl_hw_serverdata.rs	#2245: The packet thread owns the MSG cursor; reply text points to MSG scratch consumed before another string read. The #2158 visitor never reenters MSG. #2243 filters terminated cvars into disjoint NUL-reserved buffers; bounded fields fit the 512-byte packet.
 engine/rust/src/cl_clock.rs	#2223: The HW packet thread owns the selected MSG reader and a disjoint clock. The scalar float read invokes no callbacks; only the Siege offset is written, even on short input.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
