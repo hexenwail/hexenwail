@@ -697,6 +697,9 @@ static void reset_world (void)
 	host_frametime = 0.01;
 }
 
+static int meteor_roll;
+static int draw_meteor (void) { return meteor_roll++; }
+
 static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
@@ -2069,8 +2072,24 @@ static void test_effects (void)
 			expect (!impact.calls[0], "silent chunk collision", speed);
 	}
 
+	for (int roll = 125; roll <= 126; ++roll)
+	{
+		hwcl_meteor_wave_t wave = HWCL_MeteorWave (.0625);
+		meteor_roll = roll;
+		expect (HWCL_NextMeteor (&wave, draw_meteor) && meteor_roll == roll &&
+			HWCL_NextMeteor (&wave, draw_meteor) == (roll == 125) &&
+			!HWCL_NextMeteor (&wave, draw_meteor) && meteor_roll == roll + 1,
+			"meteor threshold is inclusive and consumed once", roll);
+	}
 	reset_world ();
-	int last_roll;
+	cancel_model = 3;
+	host_frametime = .05;
+	hwcl_explosion_t cancelled_emitter = {0};
+	HWCL_MeteorCrushSpawnThink (&cancelled_emitter);
+	expect (host_status == 3 && !live_explosions (), "cancelled meteor lookup stops the wave", -1);
+	cancel_model = 0;
+
+	reset_world ();
 	/* Block each tenth in turn. Zero means clear, eleven means the
 	 * distance ran out and no BSP lookup should occur. */
 	for (meteor_block = 0; meteor_block <= 11; ++meteor_block)
