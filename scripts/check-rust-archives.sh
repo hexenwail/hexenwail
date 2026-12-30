@@ -171,7 +171,7 @@ for target in hexenwail h2ded hwsv; do
                        cl_name cl_color cl_playerclass cl_nolerp cl_shownet freelook sensitivity mwheelthreshold r_lerpmove r_dlight_profiles \
                        CL_InitInput CL_FixedSpeedChanged CL_GetButtonBits CL_GetImpulse CL_BaseMove CL_AdjustAngles CL_ClampPitch CL_MouseAccel CL_MouseLookActive \
                        V_ResetPitchDrift V_StartPitchDrift V_StopPitchDrift  v_centermove v_centerspeed v_centerrollspeed \
-                       V_ResetPunchAngle V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
+                       HWCL_TryPresentation V_ResetPunchAngle V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
                        cl_bob cl_bobcycle cl_bobup v_gunkick r_viewmodel_quake V_RenderView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
                        v_bloodscreen r_bloodscreen r_bloodscreen_alpha r_bloodscreen_time crosshair crosshaircolor cl_crossx cl_crossy \
                        CL_Muzzle_Tips V_GunFovScale V_GunOffset cl_gun_fovscale cl_gun_x cl_gun_y cl_gun_z \

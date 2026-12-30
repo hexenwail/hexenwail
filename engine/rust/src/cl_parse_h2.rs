@@ -1032,13 +1032,13 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 
 // Only HW remaps effect IDs and suppresses the renderer on a short read.
 // H2 reports badread on the next packet step, after the renderer call.
-type ParticleMap = &'static [i32; 29];
+type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
 
 // Return -1 without touching MSG for an unknown HW service. Otherwise
 // return the protected callback's status for propagation back in C.
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_TryPresentation"]
-unsafe extern "C" fn hw_presentation(command: i32, map: ParticleMap) -> i32 {
+unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap) -> i32 {
     // SAFETY: Each supported opcode selects its own reader and protected callbacks.
     unsafe {
         let particle = match command {
@@ -1065,7 +1065,7 @@ unsafe extern "C" fn hw_presentation(command: i32, map: ParticleMap) -> i32 {
 /// # Safety
 /// Run on the client thread with the selected MSG reader. Supply only
 /// particle opcodes and a live effect map for HW.
-unsafe fn particles(command: i32, hw: Option<ParticleMap>) -> i32 {
+unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
     extern "C" {
         fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
         fn Host_TryParticle2(org: *mut f32, min: *mut f32, max: *mut f32, color: i32, effect: i32, count: i32) -> i32;
@@ -1347,7 +1347,7 @@ unsafe fn hw_print(service: i32) -> i32 {
 // fatal before reading the map; HW still attempts the string read.
 /// # Safety
 /// Own the selected MSG reader and the disjoint 256-style client table.
-pub(super) unsafe fn read_lightstyle(hw: bool) -> bool {
+pub(crate) unsafe fn read_lightstyle(hw: bool) -> bool {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let index = wire.byte();
@@ -1360,10 +1360,10 @@ pub(super) unsafe fn read_lightstyle(hw: bool) -> bool {
     true
 }
 
-fn particle_tail(wire: &reader::Wire, hw: Option<ParticleMap>) -> (i32, i32, i32) {
+fn particle_tail(wire: &reader::Wire, hw: Option<&ParticleMap>) -> (i32, i32, i32) {
     let (color, count, effect) = (wire.short(), wire.byte(), wire.byte());
     // Unknown HW IDs fall back to pt_static, not unrelated H2 physics.
-    (color, count, hw.map_or(effect, |map| map.get(effect as usize).copied().unwrap_or(map[0])))
+    (color, count, hw.map_or(effect, |map| i32::from(*map.get(effect as usize).unwrap_or(&map[0]))))
 }
 
 // Retain Raven's two-stage wrapping: adding and subtracting a turn even
@@ -1382,16 +1382,6 @@ fn normalized(mut a: f32) -> f32 {
 fn read_stat(wire: &reader::Wire, stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
     let value = if compact { wire.byte() } else { wire.long() };
     stats.get_mut(index as usize).map(|slot| core::mem::replace(slot, value))
-}
-
-/// # Safety
-/// Own the MSG reader and pass exclusive storage for 32 disjoint stat values.
-#[cfg(feature = "cl_hw_serverdata")]
-pub(super) unsafe fn hw_stat(stats: &mut [i32; 32], compact: bool) {
-    // SAFETY: The caller owns the selected MSG reader on this thread.
-    let wire = unsafe { reader::Wire::current() };
-    let index = wire.byte();
-    read_stat(&wire, stats, index, compact);
 }
 
 // HW keeps the server camera and additive draw flags separate from the
@@ -2688,17 +2678,22 @@ unsafe fn read_frags(score: Option<*mut Score>) {
 }
 
 /// # Safety
-/// Own the HW message and live scoreboard, with a supported score opcode.
+/// Own the HW message, 32 disjoint HUD stats and any live scoreboard.
+/// Only scoreboard records depend on the allocated player slots.
 #[cfg(feature = "cl_hw_serverdata")]
-pub(super) unsafe fn hw_score(service: i32) {
-    // SAFETY: Read the slot from the selected reader.
-    let slot = unsafe { byte() };
+pub(super) unsafe fn hw_hud(service: i32, stats: &mut [i32; 32]) {
+    const UPDATE_STAT_LONG: i32 = 38;
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    let slot = wire.byte();
     match service {
+        svc::UPDATE_STAT | UPDATE_STAT_LONG => {
+            read_stat(&wire, stats, slot, service == svc::UPDATE_STAT);
+        }
         // SAFETY: Resolve the checked slot immediately before the non-reentrant read.
         svc::UPDATE_FRAGS => unsafe { read_frags(score_slot(slot)) },
         37 => { // HW_SVC_UPDATEENTERTIME, not H2's updateclass
-            // SAFETY: Read the enter time before checking the slot.
-            let time = unsafe { float() };
+            let time = wire.float();
             // SAFETY: Only a checked live score is updated; no callback intervenes.
             unsafe { if let Some(score) = score_slot(slot) { (*score).enter_time = time; } }
         }

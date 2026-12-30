@@ -1619,7 +1619,6 @@ static const char hwcl_model_names[2048][MAX_QPATH] = {
 };
 static int hwcl_model_count = 5;
 static qboolean hwcl_packed_models_dirty = true;
-extern void HWCL_IndexPackedModels (const char names[][MAX_QPATH], int count, int slots[4]);
 static int particles;
 static vec3_t particle_at;
 static void R_RunParticleEffect4 (vec3_t org, float radius, int color, int effect, int count)
@@ -2870,12 +2869,36 @@ static void PacketEntities (void)
 	judge_real = 0;
 }
 
+static void CheckPackedPool (void)
+{
+	hwcl_packed_missile_t missiles[32] = {0};
+	hwcl_packed_raven_t ravens[32] = {0};
+	qmodel_t *mm[] = {&ball_model, &star_model}, *rm[] = {NULL, &ravenshot_model};
+	mz_hwpooled_t out[65] = {0};
+	out[0].type = out[64].type = -1;
+	HWCL_ProjectPool (out, missiles, 0, mm, ravens, 0, rm);
+	if (out[0].type != -1)
+		exit (1);
+	missiles[0].type = 1;
+	missiles[31].type = 15;
+	missiles[31].origin[2] = -10;
+	ravens[31].model = 1;
+	ravens[31].origin[0] = 12;
+	HWCL_ProjectPool (out, missiles, 32, mm, ravens, 32, rm);
+	if (out[0].nails || out[0].model != &ball_model || out[31].type != 15 ||
+		out[31].model != &star_model || out[31].origin[2] != -10 ||
+		!out[32].nails || out[32].model || out[63].type != 1 ||
+		out[63].model != &ravenshot_model || out[63].origin[0] != 12 || out[64].type != -1)
+		exit (1);
+}
+
 int main (void)
 {
 	mzslide_t	*a, *b, *f1, *f2;
 	int		n, i;
 	vec3_t		from, to;
 
+	CheckPackedPool ();
 	/* the gate */
 	cl_muzzle_hw.integer = 0;
 	Xbow (1, 3);

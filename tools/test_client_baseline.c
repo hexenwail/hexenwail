@@ -859,8 +859,8 @@ static void hw_skipped_presentation (void)
 	/* Wire widths from HexenWorld shared/protocol.h. Three recognized
 	 * notifications have no payload; unknown services must not be claimed. */
 	static const byte widths[256] = {
-		[30] = 9,
-		[36] = 3, [69] = 3, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
+		[30] = 9, [32] = 1, [36] = 3, [44] = 1, [65] = 5, /* four bytes plus NUL */
+		[69] = 3, [72] = 4, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
 		[79] = 2, [80] = 2, [81] = 2, [82] = 2, [83] = 1
 	};
 	for (int service = 0; service < 256; service++) {
@@ -868,9 +868,8 @@ static void hw_skipped_presentation (void)
 		int handled = n != 0 || service == 27 || service == 28 || service == 33;
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
-		case 1: case 3: case 5: case 10: case 12: case 14: case 32: case 34: case 35:
-		case 37: case 38: case 44: case 49: case 50: case 53: case 56: case 57:
-		case 65: case 72:
+		case 1: case 3: case 5: case 10: case 12: case 14: case 34: case 35:
+		case 37: case 38: case 49: case 50: case 53: case 56: case 57:
 			continue;
 		}
 		byte wire[12] = {service, 31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
@@ -887,12 +886,21 @@ static void hw_skipped_presentation (void)
 		for (int cut = 0; cut < n; cut++) {
 			packet_begin (wire, cut + 1);
 			assert (HWCL_NextServerCommand (cut + 1) == -1);
-			/* Ping ends with a short. DM info and intermission still
-			 * read trailing bytes after an incomplete short. */
-			int consumed = service == 36 && cut == 2 ? 1 : cut;
+			/* PIV is a single long. Ping ends with a short; other records
+			 * still read trailing bytes after an incomplete short. */
+			int consumed = service == 72 ? 0 : (service == 36 && cut == 2 ? 1 : cut);
 			assert (msg_badread && msg_readcount == consumed + 1);
 		}
 	}
+	/* Two MIDI strings, one empty and one longer than MAX_QPATH. */
+	byte names[MAX_QPATH + 8];
+	memset (names, 'x', sizeof(names));
+	names[0] = names[2] = 65;
+	names[1] = names[sizeof(names) - 2] = 0;
+	names[sizeof(names) - 1] = HW_SVC_STUFFTEXT;
+	packet_begin (names, sizeof(names));
+	assert (HWCL_NextServerCommand (sizeof(names)) == HW_SVC_STUFFTEXT);
+	assert (!msg_badread && msg_readcount == sizeof(names));
 }
 
 static void scoreboard_updates (void)
@@ -951,6 +959,13 @@ static void scoreboard_updates (void)
 	packet_begin (wire, sizeof(wire));
 	assert (HWCL_NextServerCommand (sizeof(wire)) == -1);
 	assert (!msg_badread && msg_readcount == sizeof(wire));
+	/* The absence of a scoreboard must not suppress HUD updates. */
+	byte mixed[] = {3, 1, 255, 14, 1, 3, 0, 37, 1, 0, 0, 0, 0,
+			38, 2, 0xfe, 0xff, 0xff, 0xff, HW_SVC_STUFFTEXT};
+	packet_begin (mixed, sizeof(mixed));
+	assert (HWCL_NextServerCommand (sizeof(mixed)) == HW_SVC_STUFFTEXT);
+	assert (hwcl_server_state.stats[1] == 255 && hwcl_server_state.stats[2] == -2);
+	assert (!msg_badread && msg_readcount == sizeof(mixed));
 	cl.maxclients = 0;
 }
 
@@ -962,6 +977,7 @@ static void display_messages (void)
 	byte name[] = {3, 1, svc_nop};
 	static scoreboard_t scores[2];
 
+	int intermission = cl.intermission;
 	const int screen[] = {HW_SVC_CENTERPRINT, HW_SVC_FINALE};
 	for (size_t i = 0; i < sizeof(screen) / sizeof(screen[0]); ++i) {
 		centered[0] = 0;
@@ -969,6 +985,7 @@ static void display_messages (void)
 		assert (!HWCL_TryPresentation (screen[i], hw_to_h2_particle_map));
 		assert (!strcmp (centered, "a\nb") && MSG_ReadByte () == svc_nop);
 		assert (!msg_badread && !talk_count);
+		assert (cl.intermission == intermission);
 	}
 	packet_begin (center, sizeof(center));
 	centered[0] = 0;
@@ -1204,6 +1221,59 @@ static void damage_messages (void)
 	assert (HWCL_TryPresentation (svc_damage, hw_to_h2_particle_map) == 3);
 	cancel_damage = 0;
 	assert (MSG_ReadByte () == HW_SVC_STUFFTEXT && !msg_badread);
+}
+
+static void hw_score_packets (void)
+{
+	static scoreboard_t scores[3];
+	byte buf[] = {14, 1, 0xfe, 0xff, 14, 2, 1, 0, 36, 1, 90, 0,
+		37, 255, 0, 0, 0, 0, 37, 1, 0, 0, 0x20, 0x40, HW_SVC_STUFFTEXT};
+	packet_begin (buf, sizeof(buf));
+	cl.scores = scores;
+	cl.maxclients = 2;
+	assert (HWCL_NextServerCommand (sizeof(buf)) == HW_SVC_STUFFTEXT && !msg_badread);
+	cl.scores = NULL;
+	cl.maxclients = 0;
+	assert (scores[1].frags == -2 && scores[1].entertime == 2.5f);
+	assert (!scores[0].frags && !scores[2].frags);
+}
+
+static void lightstyle_packet (void)
+{
+	byte buf[] = {12, 255, '2', 'a', 'z', 0, 12, 0, 0, HW_SVC_STUFFTEXT};
+	lightstyle_t *last = &cl_lightstyle[255];
+	packet_begin (buf, sizeof(buf));
+	assert (HWCL_NextServerCommand (sizeof(buf)) == HW_SVC_STUFFTEXT && !msg_badread);
+	assert (last->length == 3 && !strcmp (last->map, "2az"));
+	assert (last->average == 'm' && last->peak == 'z');
+	assert (!cl_lightstyle[0].length && cl_lightstyle[0].average == 'l' &&
+		cl_lightstyle[0].peak == 'l');
+	packet_begin (buf, 1);
+	assert (HWCL_NextServerCommand (1) == -1 && msg_badread && msg_readcount == 1);
+	assert (!strcmp (last->map, "2az"));
+	packet_begin (buf, 4);
+	assert (HWCL_NextServerCommand (4) == -1);
+	assert (msg_badread && msg_readcount == 4 && !strcmp (last->map, "2a"));
+}
+
+static void hw_viewmodel_packets (void)
+{
+	byte wire[] = {53, 231, 56, 64, 56, 128, 57, 64, 53};
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {{.drawflags = 13}};
+	packet_begin (wire, sizeof(wire));
+	for (int n = 2; n <= 8; n += 2) {
+		assert (HWCL_NextServerCommand (n) == -1 && msg_readcount == n);
+		HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, hwcl_view_drawflags);
+		assert (cl.viewent.colorshade == 231 && !msg_badread);
+		if (n == 4) {
+			assert (cl.viewent.drawflags == (13 | 64));
+			players[0].drawflags = 8;
+		}
+		if (n == 6) assert (cl.viewent.drawflags == (8 | 64 | 128));
+		if (n == 8) assert (cl.viewent.drawflags == (8 | 128));
+	}
+	assert (HWCL_NextServerCommand (sizeof(wire)) == -1 && msg_badread && msg_readcount == 9);
+	hwcl_view_drawflags = 0;
 }
 
 static void hw_hud (void)
@@ -2076,14 +2146,14 @@ static void packed_models (void)
 		"models/ball.mdl", "models/ravproj.mdl", "models/vindsht1.mdl", "models/newmmis.mdl"
 	};
 	static char previous[sizeof(names)];
-	int slots[4];
+	hwcl_packed_models_t slots;
 
 	memcpy (previous, hwcl_model_names, sizeof(names));
 	memcpy (hwcl_model_names, names, sizeof(names));
-	HWCL_IndexPackedModels (hwcl_model_names, 2, slots);
-	assert (!slots[0] && !slots[1] && !slots[2] && !slots[3]);
-	HWCL_IndexPackedModels (hwcl_model_names, 7, slots);
-	assert (slots[0] == 4 && slots[1] == 5 && slots[2] == 2 && slots[3] == 6);
+	slots = HWCL_IndexPackedModels (hwcl_model_names, 2);
+	assert (!slots.raven && !slots.ravenshot && !slots.ball && !slots.star);
+	slots = HWCL_IndexPackedModels (hwcl_model_names, 7);
+	assert (slots.raven == 4 && slots.ravenshot == 5 && slots.ball == 2 && slots.star == 6);
 	hwcl_model_count = 7;
 	hwcl_packed_models_dirty = true;
 	cl.model_precache[2] = NULL;
@@ -2177,6 +2247,9 @@ int main (void)
 	packed_poses ();
 	lightstyles ();
 	scoreboard_updates ();
+	hw_score_packets ();
+	lightstyle_packet ();
+	hw_viewmodel_packets ();
 	hw_skipped_presentation ();
 	hw_hud ();
 	damage_messages ();

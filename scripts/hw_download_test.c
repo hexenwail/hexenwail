@@ -9,12 +9,12 @@
  * block or a percent byte that overflowed.  Those are the paths here.
  *
  * The .inc is textually included, so the file-static functions are reachable
- * without publishing them. Packet reads use the production Rust MSG reader.
- * The FS/Sys stubs use a real temp directory so the rename,
- * unlink and already-exists paths exercise the real syscalls.
+ * without publishing them. The shipping MSG and download readers consume
+ * each packet. FS/Sys stubs use a real temp directory for rename, unlink
+ * and already-exists paths.
  *
  * Build and run:
- *     nix develop -c bash scripts/check-hw-download.sh
+ *     nix develop -c bash scripts/check-rust-hw-movevars.sh
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -48,14 +48,8 @@ typedef int qboolean;
 
 typedef unsigned char byte;
 
-typedef struct
-{
-	int	allowoverflow, overflowed;
-	byte	*data;
-	int	maxsize;
-	int	cursize;
-	const char *name;
-} sizebuf_t;
+#include "../engine/h2shared/sizebuf.h"
+#include "../engine/h2shared/msg_io.h"
 
 /* ------------------------------------------------------------------ */
 /* recorded side effects                                               */
@@ -343,16 +337,9 @@ static int Sys_FileType (const char *path)
 	return S_ISDIR(st.st_mode) ? FS_ENT_DIRECTORY : FS_ENT_FILE;
 }
 
-/* ------------------------------------------------------------------ */
-/* Production MSG state, with a separate selected HW packet. */
-/* ------------------------------------------------------------------ */
-
-static sizebuf_t	hw_net_message;
 sizebuf_t net_message;
-extern int msg_readcount;
-extern qboolean msg_badread;
-extern void MSG_BeginReadingFrom (sizebuf_t *message);
-static byte		msg_buffer[70000];
+static byte msg_buffer[70000];
+static sizebuf_t hw_net_message = { .data = msg_buffer, .maxsize = sizeof(msg_buffer) };
 
 /* ------------------------------------------------------------------ */
 /* precache tables the walk reads                                      */
@@ -417,7 +404,6 @@ static void begin_download (const char *name)
 	hwcl_download_number = 1;
 	q_strlcpy (hwcl_download_name, name, sizeof(hwcl_download_name));
 	q_snprintf (hwcl_download_tempname, sizeof(hwcl_download_tempname), "%s.tmp", name);
-	hwcl_download_bytes = 0;
 	/* One entry, already "present", so the walk that follows a finished or
 	 * abandoned file terminates instead of asking for more. */
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
@@ -427,7 +413,6 @@ static void begin_download (const char *name)
 /* Feed one svc_download body: size, percent, then payload bytes. */
 static void feed_block (int size, int percent, const byte *payload, int payload_len)
 {
-	hw_net_message.data = msg_buffer;
 	msg_buffer[0] = (byte)(size & 0xff);
 	msg_buffer[1] = (byte)((size >> 8) & 0xff);
 	msg_buffer[2] = (byte)percent;
@@ -436,6 +421,10 @@ static void feed_block (int size, int percent, const byte *payload, int payload_
 	hw_net_message.cursize = 3 + payload_len;
 	MSG_BeginReadingFrom (&hw_net_message);
 	HWCL_ParseDownload ();
+	int length = (short)size;
+	int consumed = length > 0 && length <= payload_len ? length : 0;
+	CHECK (!msg_badread && msg_readcount == 3 + consumed,
+		"block length %d, payload %d left cursor %d", length, payload_len, msg_readcount);
 }
 
 static char *tmppath (const char *name)
@@ -510,6 +499,7 @@ static void test_name_safety (void)
 		"maps/LPT9.bsp", "maps/Lpt3.mdl",
 		"maps/con .bsp", "maps/COM1  .bsp",
 		"con/x.bsp", "nul/sub/x.bsp",	/* device as a directory component */
+		"sound/misc/LpT9  .old/talk.wav",
 		NULL
 	};
 	static const char *const accept[] = {
@@ -525,6 +515,9 @@ static void test_name_safety (void)
 		"maps/nula.bsp",
 		"maps/a.b.c.bsp",
 		"maps/x-y_z.bsp",
+		"maps/m\200ge.bsp",	/* legacy names are bytes, not UTF-8 */
+		"sound/misc/.alt.wav",
+		"maps/lpt0.bsp",
 		NAME_LONGEST_OK,
 		NULL
 	};
@@ -611,6 +604,7 @@ static void test_packet_overrun (void)
 	rec_reset ();
 	begin_download ("maps/lie.bsp");
 	feed_block (4096, 50, payload, sizeof(payload));
+	CHECK (!msg_badread && msg_readcount == 3, "overrun consumed the partial payload");
 	CHECK (console_said ("overruns its packet"), "packet overrun was not reported");
 	CHECK (rec_disconnects == 1, "packet overrun did not drop the connection");
 	CHECK (msg_readcount == 3, "an overrun advanced past the header");
@@ -676,14 +670,12 @@ static void test_unsolicited (void)
 	/* A truncated header is a bad read, not a parse. */
 	rec_reset ();
 	begin_download ("maps/x.bsp");
-	hw_net_message.data = msg_buffer;
-	for (int n = 0; n < 3; n++)
+	for (int cut = 0; cut < 3; ++cut)
 	{
-		hw_net_message.cursize = n;
+		hw_net_message.cursize = cut;
 		MSG_BeginReadingFrom (&hw_net_message);
 		HWCL_ParseDownload ();
-		CHECK (msg_badread && msg_readcount == n,
-			"%d-byte header: badread %d, cursor %d", n, msg_badread, msg_readcount);
+		CHECK (msg_badread && msg_readcount == cut, "short header cursor at %d", cut);
 	}
 	CHECK (!exists ("maps/x.bsp.tmp"), "a truncated header opened a file");
 }
@@ -778,9 +770,11 @@ static void test_progress_display (void)
 	CHECK (!console_said ("185%"), "overflowed percent was shown to the user");
 	CHECK (console_said ("25% 48 B\r"),
 		"overflowed percent hid the trustworthy byte progress: %s", rec_console);
+	feed_block (sizeof(payload), 12, payload, sizeof(payload));
+	CHECK (console_said ("25% 64 B\r"), "regressing progress rewound the display");
 
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
-	CHECK (console_said ("[==========] 100% 64 B complete\n"),
+	CHECK (console_said ("[==========] 100% 80 B complete\n"),
 		"completion did not finish the inline line: %s", rec_console);
 	CHECK (!rec_progress_active, "completion left progress active");
 	unlink (tmppath ("maps/progress.bsp"));
@@ -1089,12 +1083,33 @@ static void test_walk_requests (void)
 	rec_reset ();
 	HWCL_CancelDownload ();
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
-	q_strlcpy (hwcl_sound_names[1], "misc/talk.wav", MAX_QPATH);
-	hwcl_sound_count = 2;
+	q_strlcpy (hwcl_sound_names[0], "reserved.wav", MAX_QPATH);
+	q_strlcpy (hwcl_sound_names[1], NAME_LONGEST_OK, MAX_QPATH);
+	q_strlcpy (hwcl_sound_names[3], "misc/talk.wav", MAX_QPATH);
+	q_strlcpy (hwcl_sound_names[5], "misc/last.wav", MAX_QPATH);
+	hwcl_sound_count = 6;
 	stub_fs_fileexists = 0;
 	HWCL_SoundNextDownload ();
+	CHECK (console_said ("Refusing to download unsafe path sound/"),
+		"an overlong prefixed sound was not rejected");
 	CHECK (sent_cmd ("download sound/misc/talk.wav"),
 		"the sound walk did not prefix the path");
+	rec_reset ();
+	feed_block (-1, 0, NULL, 0);
+	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download sound/misc/last.wav"),
+		"a refused sound did not resume at the next populated slot");
+	rec_reset ();
+	feed_block (-1, 0, NULL, 0);
+	CHECK (rec_loadsounds_calls == 1 && sent_cmd ("modellist 7 0"),
+		"the last refusal did not advance to the model list");
+
+	/* Restart the walk with a different list and advance explicitly. */
+	rec_reset ();
+	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
+	q_strlcpy (hwcl_sound_names[1], "misc/talk.wav", MAX_QPATH);
+	hwcl_sound_count = 2;
+	HWCL_SoundNextDownload ();
+	CHECK (sent_cmd ("download sound/misc/talk.wav"), "a new sound list did not restart at one");
 
 	/* Resume across a gap and a path that only exceeds MAX_QPATH after
 	 * prefixing. Never request a truncated version of that sound. */

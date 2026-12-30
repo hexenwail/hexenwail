@@ -48,7 +48,7 @@ for PlayerMove, and checks:
   * the decay: time constant 0 snaps, tau seconds leaves 1/e.
 
 The C/Rust gate also compares complete frame and callback traces against
-the original implementation. Needs python3, rustc and a C compiler.
+the original implementation. Needs python3, Cargo and a C compiler.
 """
 from pathlib import Path
 import shutil
@@ -56,25 +56,26 @@ import subprocess
 import sys
 import tempfile
 
-from hw_prediction_fixture import prediction_lib
+from hw_prediction_fixture import GC
 
 ROOT = Path(__file__).resolve().parents[1]
-INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
 
 PRELUDE = r'''
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-typedef int qboolean;
-#define true 1
-#define false 0
-typedef float vec_t;
-typedef vec_t vec3_t[3];
-#define VectorCopy(a,b)		((b)[0] = (a)[0], (b)[1] = (a)[1], (b)[2] = (a)[2])
-#define VectorSubtract(a,b,c)	((c)[0] = (a)[0] - (b)[0], (c)[1] = (a)[1] - (b)[1], (c)[2] = (a)[2] - (b)[2])
-#define VectorClear(a)		((a)[0] = (a)[1] = (a)[2] = 0)
-#define VectorLength(a)		sqrt ((a)[0] * (a)[0] + (a)[1] * (a)[1] + (a)[2] * (a)[2])
+#include "quakedef.h"
+#include "cl_hw_entities.h"
+#include "cl_hw_predict.inc"
+#include "cl_parse_h2/tests/fields.h"
+
+/* A signed-on client viewing an active local player. */
+static int signon_stage = SIGNONS;
+static qmodel_t world_model, player_model;
+static qmodel_t *world_ptr = &world_model;
+static entity_t visible[MAX_EDICTS] = {[1] = {.model = &player_model}};
+static const hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {{.active = true}};
+const parse_fields_t H2_ParseFields = {
+	.signon = &signon_stage, .world = &world_ptr, .entities = visible,
+	.stride = sizeof(entity_t), .offsets = {[7] = offsetof(entity_t, model)}
+};
 '''
 
 HARNESS = r'''
@@ -329,7 +330,7 @@ static void run_session (session_t *S)
 		/* HWCL_ApplyState: what the client knows of the world, then the replay */
 		cl_world.solids = cl_solids;
 		cl_world.pick = pick;
-		plan = HWCL_PredStartFrame (&pr, true, S->replay, &result);
+		plan = HWCL_PredStartFrame (&pr, players, 1, 0, S->replay, &result);
 		cl_world.n = S->client_ignores_door || !plan.reach ? 0 :
 			HWCL_PredSelectSolids (cl_solids, n_cl, plan.replay.state.origin, plan.reach, 8, pick);
 		HWCL_PredDraw (&pr, &plan, &result, now / (double)US, accum / (double)US,
@@ -687,13 +688,18 @@ def main():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
-    src = PRELUDE + INC.read_text() + HARNESS
     with tempfile.TemporaryDirectory() as td:
         c = Path(td) / "h.c"
-        c.write_text(src)
+        c.write_text(PRELUDE + HARNESS)
+        subprocess.run(["cargo", "build", "--offline", "--release", "--manifest-path",
+                        ROOT / "engine/rust/Cargo.toml", "--target-dir", td,
+                        "--features", "cl_predict_hw,cl_entities_hw"], check=True)
         exe = Path(td) / "h"
-        r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                            "-o", str(exe), str(c), *prediction_lib(td), "-lm"],
+        includes = ["-I" + str(ROOT / d) for d in ("engine/hexen2", "engine/h2shared",
+                                                    "engine/rust", "common")]
+        r = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                            "-DGLQUAKE", "-DH2W_INTEGRATED", *includes,
+                            "-o", str(exe), str(c), str(Path(td) / "release/libengine_rs.a"), GC, "-lm"],
                            capture_output=True, text=True)
         if r.returncode:
             sys.exit("FAIL: cl_hw_predict.inc does not build against the harness:\n" + r.stderr[-4000:])

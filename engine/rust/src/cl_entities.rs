@@ -1281,8 +1281,7 @@ unsafe fn relink(
             unsafe { alias_flash(frame.renderer, actor.index, false) };
         }
         if actor.muzzle != 0 {
-            // SAFETY: the current entity supplies the three initialized angles.
-            actor.forward = muzzle_forward(unsafe { ent.angle() });
+            actor.forward = muzzle_forward(ent.angle());
         }
         // SAFETY: flags are read from the current live actor.
         let flags = unsafe { R_GetEntityModelFlags(ent.base) };

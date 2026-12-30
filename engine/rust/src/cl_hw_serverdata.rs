@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int};
+use core::ffi::{c_char, c_int, c_long};
 
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
@@ -17,32 +17,32 @@ extern "C" {
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
-fn download_component(component: &[u8]) -> bool {
-    // Windows strips trailing spaces and dots, and recognizes devices
-    // even with spaces before an extension. Apply the same rules everywhere.
-    if matches!(component.last(), None | Some(b'.' | b' ')) { return false; }
-    let mut stem = component.split(|&b| b == b'.').next().unwrap_or_default();
-    while let Some(shorter) = stem.strip_suffix(b" ") { stem = shorter; }
+// Windows strips trailing spaces and dots and recognizes devices even
+// with spaces before an extension. Check directories as well as the leaf.
+fn download_component(part: &[u8]) -> bool {
+    if matches!(part.last(), None | Some(b'.' | b' ')) { return false; }
+    let stem = part.split(|&c| c == b'.').next().unwrap().trim_ascii_end();
     match stem {
-        [_, _, _] => ![b"con", b"prn", b"aux", b"nul"].iter()
-            .any(|device| stem.eq_ignore_ascii_case(*device)),
-        [prefix @ .., b'1'..=b'9'] if prefix.len() == 3 =>
+        [prefix @ .., b'1'..=b'9'] =>
             !prefix.eq_ignore_ascii_case(b"com") && !prefix.eq_ignore_ascii_case(b"lpt"),
-        _ => true,
+        _ => ![b"con", b"prn", b"aux", b"nul"].iter().any(|&s| stem.eq_ignore_ascii_case(s)),
     }
 }
 
+fn download_name(name: &[u8]) -> bool {
+    // Require a subdirectory: the gamedir root holds config.cfg and paks.
+    name.len() < 64 && name.contains(&b'/') && !name.starts_with(b".") &&
+        !name.windows(2).any(|pair| pair == b"..") &&
+        !name.iter().any(|&c| c.is_ascii_control() || b"\\:<>\"|?*".contains(&c)) &&
+        name.split(|&c| c == b'/').all(download_component)
+}
+
 /// # Safety
-/// The caller supplies a terminated precache or skin path for this call.
+/// Supply a readable, terminated file name for this call.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
-    // SAFETY: name is terminated and valid through this call.
-    let path = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
-    // Require a subdirectory: never write beside the gamedir's config or paks.
-    (path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
-        && !path.windows(2).any(|pair| pair == b"..")
-        && !path.iter().any(|&b| b < 32 || b == 127 || b"\\:<>\"|?*".contains(&b))
-        && path.split(|&b| b == b'/').all(download_component)) as c_int
+    // SAFETY: validation borrows the terminated name without calling the host.
+    download_name(unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes()) as c_int
 }
 
 /// # Safety
@@ -113,7 +113,7 @@ pub struct DownloadPacket {
 /// The packet thread owns MSG and supplies the selected buffer's cursize.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_DownloadBlock(
-    requested: c_int, packet_size: c_int, received: core::ffi::c_long, limit: core::ffi::c_long,
+    requested: c_int, packet_size: c_int, received: c_long, limit: c_long,
 ) -> DownloadPacket {
     use DownloadBlock::*;
     // Read both fields even on a short packet to preserve MSG's sticky error
@@ -133,7 +133,7 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
         unsafe { msg_readcount += size; }
         if requested == 0 { Ignore }
         else if size == 0 { Empty }
-        else if received > limit - core::ffi::c_long::from(size) { Limit }
+        else if received > limit - c_long::from(size) { Limit }
         // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
         else if percent == 100 { Complete }
         else { More }
@@ -272,17 +272,13 @@ pub unsafe extern "C" fn HWCL_NextCommand(
         while msg_badread == 0 && msg_readcount < packet_size {
             match MSG_ReadByte() {
                 1 => {} // svc_nop
-                command @ (3 | 38) => {
-                    // Unlike H2, HW consumes the value even for an invalid slot.
-                    parse::hw_stat(stats, command == 3);
-                }
+                command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, stats),
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
                     if parse::hw_view(command, entity, flags) {
                         return -2;
                     }
                 }
                 12 => { parse::read_lightstyle(true); }
-                command @ (14 | 37) => parse::hw_score(command),
                 32 => settings.cdtrack = MSG_ReadByte(),
                 44 => settings.chokecount = MSG_ReadByte(),
                 command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),

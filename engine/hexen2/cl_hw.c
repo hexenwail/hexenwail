@@ -14,10 +14,9 @@
 #include "../hexenworld/shared/pmove.h"
 #include "hw_particle_mapping.h"
 
-/* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
-_Static_assert (HW_PARTICLE_TYPES == 29 && sizeof(ptype_t) == sizeof(int),
-		"Rust HW particle table layout");
-extern int HWCL_TryPresentation (int service, const ptype_t *map);
+/* The Rust dispatcher maps HW wire IDs to the shared H2 readers. */
+_Static_assert (HW_PARTICLE_TYPES == 29, "Rust HW particle table layout");
+extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
 extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
@@ -466,28 +465,12 @@ static void HWCL_Reconnect (void)
 	HWCL_Handshake (true);
 }
 
-static void HWCL_SkipCoords (int count)
-{
-	int i;
-
-	for (i = 0; i < count; i++)
-		MSG_ReadCoord ();
-}
-
 static void HWCL_ReadCoords (vec3_t coords)
 {
 	int i;
 
 	for (i = 0; i < 3; i++)
 		coords[i] = MSG_ReadCoord ();
-}
-
-static void HWCL_SkipAngles (int count)
-{
-	int i;
-
-	for (i = 0; i < count; i++)
-		MSG_ReadAngle ();
 }
 
 #include "cl_hw_projectiles.inc"
@@ -506,26 +489,23 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 
 #include "cl_hw_tent.inc"
 
-_Static_assert(MAX_MODELS == 2048 && MAX_QPATH == 64, "HWCL_IndexPackedModels table layout");
-extern void HWCL_IndexPackedModels (const char names[][MAX_QPATH], int count, int slots[4]);
+_Static_assert(MAX_QPATH == 64, "HWCL_IndexPackedModels table layout");
 
 static void HWCL_PackedModels (qmodel_t **ravens, qmodel_t **missiles)
 {
-	static int slots[4];
-	int i;
+	static hwcl_packed_models_t slots;
 
 	/* A list can arrive in chunks. Cache indices, never model pointers:
 	 * downloads can populate the precache after the list arrives. */
 	if (hwcl_packed_models_dirty)
 	{
-		HWCL_IndexPackedModels (hwcl_model_names, hwcl_model_count, slots);
+		slots = HWCL_IndexPackedModels (hwcl_model_names, hwcl_model_count);
 		hwcl_packed_models_dirty = false;
 	}
-	for (i = 0; i < 2; i++)
-	{
-		ravens[i] = slots[i] ? cl.model_precache[slots[i]] : NULL;
-		missiles[i] = slots[i + 2] ? cl.model_precache[slots[i + 2]] : NULL;
-	}
+	ravens[0] = slots.raven ? cl.model_precache[slots.raven] : NULL;
+	ravens[1] = slots.ravenshot ? cl.model_precache[slots.ravenshot] : NULL;
+	missiles[0] = slots.ball ? cl.model_precache[slots.ball] : NULL;
+	missiles[1] = slots.star ? cl.model_precache[slots.star] : NULL;
 }
 
 /* cl_muzzle_hw (#574): each server message's pooled flyers go to

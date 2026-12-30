@@ -1502,7 +1502,8 @@ if(BUILD_TESTING)
     target_compile_definitions(version_cvar_test PRIVATE
         VERSION_TEST_ENGINE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME version_cvar COMMAND version_cvar_test)
-    # HW wire particle types (#309). test_client_baseline exercises the packet readers.
+    # HexenWorld wire particle types (issue #309): the map is header-only;
+    # test_client_baseline.c replays all 256 IDs through each wire reader.
     add_executable(hw_particle_map_test tests/hw_particle_map_test.c)
     target_include_directories(hw_particle_map_test PRIVATE hexen2)
     target_compile_definitions(hw_particle_map_test PRIVATE

@@ -20,6 +20,29 @@ static int read_sample(int local, int ack, double now)
 	return HWCL_ReadPlayer(players, local, &flags, &pred, ack, 2, now, 5, HWCL_PRED_SNAP_DIST);
 }
 
+static void test_event_origins(void)
+{
+	vec3_t origin;
+	/* A player slot shadows the same numbered packet entity even when inactive. */
+	entities[1].active = entities[0].active = 1;
+	players[0].active = 0;
+	assert(!HWCL_FindOrigin(players, entities, 1, -1, NULL, origin));
+	players[0].active = players[31].active = 1;
+	entities[33].active = entities[767].active = 1;
+	players[0].origin[0] = 1;
+	players[31].origin[0] = 32;
+	entities[33].origin[0] = 33;
+	entities[767].origin[0] = 767;
+	assert(HWCL_FindOrigin(players, entities, 1, -1, NULL, origin) && origin[0] == 1);
+	assert(HWCL_FindOrigin(players, entities, 32, -1, NULL, origin) && origin[0] == 32);
+	assert(HWCL_FindOrigin(players, entities, 33, -1, NULL, origin) && origin[0] == 33);
+	assert(HWCL_FindOrigin(players, entities, 767, -1, NULL, origin) && origin[0] == 767);
+	assert(!HWCL_FindOrigin(players, entities, 34, -1, NULL, origin));
+	assert(!HWCL_FindOrigin(players, entities, -1, -1, NULL, origin));
+	assert(!HWCL_FindOrigin(players, entities, 0, -1, NULL, origin));
+	assert(!HWCL_FindOrigin(players, entities, 768, -1, NULL, origin));
+}
+
 static void camera_views(void)
 {
 	hwcl_camera_t camera = HWCL_Camera(0, 31, 0, 1, 1);
@@ -116,6 +139,7 @@ int main(void)
 	HWCL_ParseNails();
 	assert(msg_badread && msg_readcount == sizeof(wire));
 	assert(hwcl_num_packed_ravens == 1 && hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
+	test_event_origins();
 	for (int cut = 0; cut < 4; ++cut) {
 		net_message.cursize = cut;
 		MSG_BeginReading();
