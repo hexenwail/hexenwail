@@ -798,6 +798,11 @@ static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 	HWCL_InitTrailSprite (sprite, cl.time, ring);
 }
 
+_Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_NULL == 65,
+		"cl_tent.rs emitter models");
+extern int HWCL_TryReadEmitter (int type, int (*point)(vec3_t), int (*distance)(void),
+		float (*duration)(void), int (*read_ok)(void),
+		int (*spawn)(int, const vec3_t, float), int (*explode)(vec3_t));
 extern float HWCL_InitEmitter (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		int meteor, float parameter);
 extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, int (*draw)(void), double unit, int reused,
@@ -837,6 +842,30 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* ------------------------------------------------------------------ */
 /* effects                                                             */
 /* ------------------------------------------------------------------ */
+
+static int HWCL_EmitterReadOK (void)
+{
+	return !msg_badread;
+}
+
+static int HWCL_SpawnEmitter (int id, const vec3_t pos, float parameter)
+{
+	qmodel_t *model = NULL;
+	int status = HWCL_TryEffectModel (id, &model);
+	if (status || !model)
+		return status;
+	int meteor = id == HWM_NULL;
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	ex->data = HWCL_InitEmitter (ex, pos, cl.time, meteor, parameter);
+	ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
+	return 0;
+}
+
+static int HWCL_MeteorSound (vec3_t pos)
+{
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[HWS_EXPLODE], pos);
+}
 
 extern int HWCL_TryReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
 		int (*emit)(const vec3_t, const vec3_t, int, int, int, int));
@@ -1338,25 +1367,9 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
-	{
-		const int meteor = type == HWTE_METEOR_CRUSH;
-		float parameter;
-
-		HWCL_ReadCoords (pos);
-		/* Signed maximum distance for meteors, coordinate duration for puffs. */
-		parameter = meteor ? (float)MSG_ReadLong () : MSG_ReadCoord ();
-		if (msg_badread)
-			return;
-		ex = HWCL_NewExplosion (meteor ? HWM_NULL : HWM_BSPARK);
-		if (ex)
-		{
-			ex->data = HWCL_InitEmitter (ex, pos, cl.time, meteor, parameter);
-			ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
-		}
-		if (meteor)
-			HWCL_TEntSound (HWS_EXPLODE, pos);
+		Host_Propagate (HWCL_TryReadEmitter (type, HWCL_ReadTEntPoint, MSG_ReadLong,
+				MSG_ReadCoord, HWCL_EmitterReadOK, HWCL_SpawnEmitter, HWCL_MeteorSound));
 		return;
-	}
 
 	case HWTE_LINE_EXPLOSION:
 	{

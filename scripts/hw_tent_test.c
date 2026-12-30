@@ -2686,6 +2686,37 @@ static void test_effects (void)
 		run_frame (0);
 		expect (ex->skin == n, "ring changes skin at each 300 ms boundary", n);
 	}
+	for (int meteor = 0; meteor <= 1; ++meteor)
+	{
+		int type = meteor ? HWTE_METEOR_CRUSH : HWTE_TELEPORT_LINGER;
+		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
+		{
+			reset_world ();
+			begin (type);
+			put_bytes (bytes, 255);
+			expect (HWCL_ParseTempEntity () && msg_badread && !mod_calls &&
+					!live_explosions () && !impact.calls[0], "short emitter packet has no effects", bytes);
+		}
+		for (int stage = 0; stage <= meteor; ++stage)
+		{
+			reset_world ();
+			expect (!HWCL_PrecacheTEntSounds (), "emitter cancellation sound bank", type);
+			begin (type);
+			put_coord3 (1, 2, 3);
+			put_short (-1);
+			if (meteor) put_short (-1);
+			host_status = 0;
+			cancel_model = stage ? 0 : 3;
+			cancel_sound = stage ? 3 : 0;
+			run_exact (type, "cancel emitter with signed parameter");
+			cancel_model = cancel_sound = 0;
+			expect (host_status == 3 && live_explosions () == stage &&
+					!strcmp (impact.calls, stage ? "a" : ""), "emitter load precedes sound", type);
+			if (stage)
+				expect (hwcl_explosions[0].data == -1, "signed distance survives mixer exit", type);
+		}
+	}
+
 	for (int missing = 0; missing <= 1; ++missing)
 	{
 		reset_world ();
