@@ -1142,6 +1142,41 @@ static void test_effects (void)
 		expect (rand () == next, "line draws duration only for loaded models", r);
 	}
 
+	/* Reversed, diagonal ray. Skip a model mid-pass and compare the
+	 * accumulated float positions on both sides of the midpoint. */
+	{
+		vec3_t start = {321, 172, -49}, end = {-90, 15, 63}, mid, step, expected;
+		hwcl_line_t line = HWCL_ExplosionLine (start, end, HWCL_NormalizeLine);
+		VectorAdd (start, end, mid);
+		VectorScale (mid, .5, mid);
+		VectorSubtract (mid, start, step);
+		int count = (int)(VectorNormalizeFast (step) * .025);
+		VectorScale (step, 40, step);
+		expect (line.count == count, "line half-length", -1);
+		for (int pass = 0; pass < 2; ++pass)
+		{
+			VectorCopy (mid, expected);
+			for (n = 0; n < count; ++n)
+			{
+				hwcl_explosion_t sprite = {0};
+				HWCL_LineSprite (&line, pass * count + n, n == 1 ? NULL : &sprite, 1, 5, 0);
+				if (n != 1)
+					expect (!memcmp (sprite.origin, expected, sizeof(expected)), "line advances across gaps", n);
+				VectorAdd (expected, step, expected);
+			}
+			VectorScale (step, -1, step);
+		}
+	}
+	for (int length = 0; length <= 80; length += 80)
+	{
+		reset_world ();
+		begin (HWTE_LINE_EXPLOSION);
+		put_coord3 (0, 0, 0);
+		put_coord3 (length, 0, 0);
+		run_exact (HWTE_LINE_EXPLOSION, "line length boundary");
+		expect (live_explosions () == (length ? 2 : 0), "first full mirrored pair", length);
+	}
+
 	/* a reflect count far past the original's four-point array */
 	reset_world ();
 	stream_calls = 0;

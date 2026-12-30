@@ -732,8 +732,16 @@ extern int HWCL_TeleportPuff (double now, double dt, double end);
 
 _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
 extern void HWCL_PurifySprite (hwcl_explosion_t *ex, double now, int frames);
-extern void HWCL_LineSprite (hwcl_explosion_t *ex, double now, int frames,
-		int index, int count, double roll);
+typedef struct { vec3_t midpoint, step, position; int count; } hwcl_line_t;
+extern hwcl_line_t HWCL_ExplosionLine (const vec3_t start, const vec3_t end,
+		float (*normalize)(vec3_t));
+extern void HWCL_LineSprite (hwcl_line_t *line, int index, hwcl_explosion_t *ex,
+		double now, int frames, double roll);
+
+static float HWCL_NormalizeLine (vec3_t step)
+{
+	return VectorNormalizeFast (step);
+}
 
 static void HWCL_PurifyImpact (int model, const vec3_t pos)
 {
@@ -1605,38 +1613,20 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_LINE_EXPLOSION:
 	{
-		int	distance, pass;
-		vec3_t	endPos, midPos, curPos, distVec;
+		static const int models[] = { HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD };
+		vec3_t endPos;
+		hwcl_line_t line;
 
 		HWCL_ReadCoords (pos);
 		HWCL_ReadCoords (endPos);
 		if (msg_badread)
 			return;
-		VectorAdd (pos, endPos, midPos);
-		VectorScale (midPos, 0.5, midPos);
-		VectorSubtract (midPos, pos, distVec);
-		distance = (int)(VectorNormalizeFast (distVec) * 0.025);
-		if (distance <= 0)
-			return;
-		VectorScale (distVec, 40, distVec);
-		/* out from the middle one way, then the other */
-		for (pass = 0; pass < 2; pass++)
+		line = HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeLine);
+		for (i = 0; i < 2 * line.count; i++)
 		{
-			VectorCopy (midPos, curPos);
-			for (i = 0; i < distance; i++)
-			{
-				static const int	models[3] = {
-					HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD
-				};
-				ex = HWCL_NewExplosion (models[rand() % 3]);
-				if (ex)
-				{
-					VectorCopy (curPos, ex->origin);
-					HWCL_LineSprite (ex, cl.time, ex->model->numframes, i, distance, HWCL_FRANDOM());
-				}
-				VectorAdd (curPos, distVec, curPos);
-			}
-			VectorScale (distVec, -1, distVec);
+			ex = HWCL_NewExplosion (models[rand() % 3]);
+			HWCL_LineSprite (&line, i, ex, cl.time, ex ? ex->model->numframes : 0,
+					ex ? HWCL_FRANDOM() : 0);
 		}
 		return;
 	}
