@@ -133,9 +133,59 @@ pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
 
 // Ramp zero means no translation. HW receives untrusted integer userinfo;
 // H2 keeps the original nibbles for diagnostics before selecting ramps.
-#[export_name = "CL_PlayerColorRamp"]
-extern "C" fn color_ramp(color: i32) -> i32 {
+fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
+}
+
+#[repr(C)]
+struct Appearance {
+    skin: [u8; 64],
+    class: i32,
+    top: i32,
+    bottom: i32,
+    dirty: i32,
+}
+
+// Userinfo names may include legacy subdirectories. Strip only the final
+// component's extension; download validation is a separate filesystem rule.
+fn skin_name(name: &[u8]) -> &[u8] {
+    if name.is_empty() || name.len() >= 64 || name[0] == b'.' ||
+        name.windows(2).any(|pair| pair == b"..") ||
+        name.iter().any(|&c| c.is_ascii_control() || b"\\:<>\"|?*".contains(&c))
+    {
+        return b"base";
+    }
+    let stem = match name.iter().rposition(|&c| c == b'/' || c == b'.') {
+        Some(i) if name[i] == b'.' => &name[..i],
+        _ => name,
+    };
+    if stem.ends_with(b"/") { b"base" } else { stem }
+}
+
+impl Appearance {
+    fn update(&mut self, name: &[u8], class: i32, top: i32, bottom: i32) {
+        let skin = skin_name(name);
+        let (top, bottom) = (color_ramp(top), color_ramp(bottom));
+        if self.class == class && self.top == top && self.bottom == bottom &&
+            self.skin[skin.len()] == 0 && &self.skin[..skin.len()] == skin
+        {
+            return; // A download may already have requested a translation.
+        }
+        self.skin[..skin.len()].copy_from_slice(skin);
+        self.skin[skin.len()] = 0;
+        self.class = class;
+        self.top = top;
+        self.bottom = bottom;
+        self.dirty = 1;
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn HWCL_UpdateAppearance(
+    player: &mut Appearance, skin: *const c_char, class: i32, top: i32, bottom: i32,
+) {
+    // HWCL_InfoValue returns a terminated string valid until the next lookup.
+    player.update(CStr::from_ptr(skin).to_bytes(), class, top, bottom);
 }
 
 mod palette {

@@ -16,7 +16,6 @@
 
 /* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
 extern int HWCL_TryParticles (int service, int (*map)(int));
-extern int CL_PlayerColorRamp (int color);
 extern void CL_ApplyStaticBaseline (entity_t *ent);
 extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadScore (scoreboard_t *scores, int count, int enter_time);
@@ -199,71 +198,16 @@ static int HWCL_ClampPlayerClass (int playerclass)
 	return playerclass;
 }
 
-static void HWCL_NormalizeSkinName (char *dst, const char *src)
-{
-	char *extension;
-	char *slash;
-	size_t i;
+_Static_assert (MAX_QPATH == 64 && sizeof(hwcl_player_presentation_t) == 80,
+		"cl_parse_h2.rs HW presentation layout");
+extern void HWCL_UpdateAppearance (hwcl_player_presentation_t *presentation,
+		const char *skin, int playerclass, int topcolor, int bottomcolor);
 
-	if (!src || !src[0] || src[0] == '.' || strstr (src, "..") ||
-			strchr (src, '\\'))
-	{
-		q_strlcpy (dst, "base", MAX_QPATH);
-		return;
-	}
-
-	for (i = 0; src[i] && i < MAX_QPATH - 1; i++)
-	{
-		unsigned char c = (unsigned char)src[i];
-
-		if (c < 0x20 || c == 0x7f || strchr (":<>\"|?*", c))
-		{
-			q_strlcpy (dst, "base", MAX_QPATH);
-			return;
-		}
-		dst[i] = c;
-	}
-	dst[i] = 0;
-	if (src[i] || dst[i - 1] == '/')
-	{
-		q_strlcpy (dst, "base", MAX_QPATH);
-		return;
-	}
-
-	/* Userinfo carries a skin basename, not a PCX pathname.  Retaining a
-	 * subdirectory is compatible with legacy servers, while the download path
-	 * validator remains the authority before anything reaches the filesystem. */
-	slash = strrchr (dst, '/');
-	extension = strrchr (dst, '.');
-	if (extension && (!slash || extension > slash))
-		*extension = 0;
-	if (!dst[0] || (slash && slash[1] == 0))
-		q_strlcpy (dst, "base", MAX_QPATH);
-}
-
-/* Returns true when a renderer translation must be rebuilt. */
-static qboolean HWCL_SetPlayerPresentation (int slot, const char *skin,
+static void HWCL_SetPlayerPresentation (int slot, const char *skin,
 		int playerclass, int topcolor, int bottomcolor)
 {
-	hwcl_player_presentation_t *presentation = &hwcl_player_presentation[slot];
-	char normalized_skin[MAX_QPATH];
-
-	HWCL_NormalizeSkinName (normalized_skin, skin);
-	playerclass = HWCL_ClampPlayerClass (playerclass);
-	topcolor = CL_PlayerColorRamp (topcolor);
-	bottomcolor = CL_PlayerColorRamp (bottomcolor);
-	if (!strcmp (presentation->skin, normalized_skin) &&
-			presentation->playerclass == playerclass &&
-			presentation->topcolor == topcolor &&
-			presentation->bottomcolor == bottomcolor)
-		return false;
-
-	q_strlcpy (presentation->skin, normalized_skin, sizeof(presentation->skin));
-	presentation->playerclass = playerclass;
-	presentation->topcolor = topcolor;
-	presentation->bottomcolor = bottomcolor;
-	presentation->translation_dirty = true;
-	return true;
+	HWCL_UpdateAppearance (&hwcl_player_presentation[slot], skin,
+			HWCL_ClampPlayerClass (playerclass), topcolor, bottomcolor);
 }
 
 typedef struct
@@ -931,27 +875,17 @@ static void HWCL_SetPlayerClass (int slot, int playerclass)
 
 static void HWCL_UpdatePlayerPresentation (int slot, const char *userinfo)
 {
-	hwcl_player_presentation_t *presentation;
-	char skin[512];
 	int playerclass, topcolor, bottomcolor;
 
 	if (slot < 0 || slot >= HWCL_MAX_CLIENTS)
 		return;
-	/* HWCL_InfoValue owns one scratch buffer, so copy/convert each value before
-	 * asking for the next one. */
-	q_strlcpy (skin, HWCL_InfoValue (userinfo, "skin"), sizeof(skin));
+	/* Read skin last: the next info lookup reuses its storage. */
 	playerclass = atoi (HWCL_InfoValue (userinfo, "playerclass"));
 	topcolor = atoi (HWCL_InfoValue (userinfo, "topcolor"));
 	bottomcolor = atoi (HWCL_InfoValue (userinfo, "bottomcolor"));
-	HWCL_SetPlayerPresentation (slot, skin, playerclass, topcolor, bottomcolor);
-	presentation = &hwcl_player_presentation[slot];
-	hwcl_server_state.playerclass[slot] = presentation->playerclass;
-	if (cl.scores)
-	{
-		cl.scores[slot].colors = (presentation->topcolor << 4) |
-			presentation->bottomcolor;
-		cl.scores[slot].playerclass = (float)presentation->playerclass;
-	}
+	HWCL_SetPlayerPresentation (slot, HWCL_InfoValue (userinfo, "skin"),
+			playerclass, topcolor, bottomcolor);
+	hwcl_server_state.playerclass[slot] = hwcl_player_presentation[slot].playerclass;
 	/* A userinfo update can arrive after the player's first playerinfo. */
 	HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1]);
 }

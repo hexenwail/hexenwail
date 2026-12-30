@@ -866,13 +866,37 @@ static void hw_hud (void)
 static void hw_appearance (void)
 {
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
-	assert (HWCL_SetPlayerPresentation (0, "paladin", 0, -1, 11));
+	char limit[MAX_QPATH + 1];
+	const char *bad[] = {"", ".hidden", "a/../b", "dir/", "dir/.pcx", "a\\b", "a:b", "x\177", "x\n"};
+	size_t i;
+	HWCL_SetPlayerPresentation (0, "paladin.pcx", 0, -1, 11);
+	assert (p->translation_dirty && !strcmp (p->skin, "paladin"));
 	assert (p->playerclass == 1 && p->topcolor == 0 && p->bottomcolor == 0);
 	p->translation_dirty = false;
-	assert (!HWCL_SetPlayerPresentation (0, "paladin", 1, 0, 0));
+	HWCL_SetPlayerPresentation (0, "paladin", 1, 0, 0);
 	assert (!p->translation_dirty);
-	assert (HWCL_SetPlayerPresentation (0, "paladin", 1, 10, 1));
+	HWCL_SetPlayerPresentation (0, "paladin", 1, 10, 1);
 	assert (p->translation_dirty && p->topcolor == 10 && p->bottomcolor == 1);
+	HWCL_SetPlayerPresentation (0, "paladin.pcx", 1, 10, 1);
+	assert (p->translation_dirty);
+	p->translation_dirty = false;
+	HWCL_SetPlayerPresentation (0, "team.red/blue.v2.pcx", 1, 10, 1);
+	assert (p->translation_dirty && !strcmp (p->skin, "team.red/blue.v2"));
+	HWCL_SetPlayerPresentation (0, "team.red/blue", 1, 10, 1);
+	assert (!strcmp (p->skin, "team.red/blue"));
+	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+	{
+		HWCL_SetPlayerPresentation (0, bad[i], MAX_PLAYER_CLASS + 1, 0, 0);
+		assert (!strcmp (p->skin, "base") && p->playerclass == 1);
+	}
+	memset (limit, 'x', MAX_QPATH);
+	limit[MAX_QPATH - 1] = 0;
+	HWCL_SetPlayerPresentation (0, limit, 1, 0, 0);
+	assert (!strcmp (p->skin, limit));
+	limit[MAX_QPATH - 1] = 'x';
+	limit[MAX_QPATH] = 0;
+	HWCL_SetPlayerPresentation (0, limit, 1, 0, 0);
+	assert (!strcmp (p->skin, "base"));
 }
 
 int main (void)
