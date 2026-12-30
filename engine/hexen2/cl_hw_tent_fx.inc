@@ -1015,9 +1015,12 @@ extern void HWCL_GroundFlame (vec3_t point, int (*empty)(vec3_t));
 extern int HWCL_ImpactBudget (double dt);
 extern void HWCL_FlameImpact (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		int frames, int (*random_draw)(void));
-extern void HWCL_PlaceFlame (hwcl_explosion_t *ex, double now, int frames,
-		int step, int ground, const int rolls[3]);
-typedef struct { vec3_t origin, velocity; } hwcl_flame_launch_t;
+_Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
+		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
+typedef struct { vec3_t origin, velocity; int model; } hwcl_flame_launch_t;
+extern void HWCL_PlaceFlame (hwcl_explosion_t *ex, const hwcl_flame_launch_t *launch,
+		double now, int frames, int step, int (*empty)(vec3_t), int (*draw)(void));
+extern void HWCL_WallPair (hwcl_flame_launch_t pair[2], const vec3_t center, int (*draw)(void));
 extern void HWCL_FlamePair (hwcl_flame_launch_t pair[2], const vec3_t center,
 		const vec3_t right, const vec3_t up, int server_time, int step,
 		void (*sincos_rad)(float, float *, float *));
@@ -1457,32 +1460,17 @@ static void HWCL_TEntEffect (int type)
 
 		for (i = 0; i < fireCounts; i++)
 		{
-			static const int	models[3] = {
-				HWM_FIREWAL1, HWM_FIREWAL5, HWM_FIREWAL4
-			};
 			hwcl_flame_launch_t pair[2];
 			if (power)
 				HWCL_FlamePair (pair, curPos, right, up, svTime, i, q_sincosrad);
-			/* Wall: floor flame then streak. Power: two mirrored streaks. */
+			else
+				HWCL_WallPair (pair, curPos, rand);
 			for (int layer = 0; layer < 2; ++layer)
 			{
-				int ground = !power && layer == 0;
-				int rolls[3];
-				ex = HWCL_NewExplosion (ground ? models[rand() % 3] : HWM_FLAMESTR);
-				if (!ex)
-					continue;
-				if (power)
-				{
-					VectorCopy (pair[layer].origin, ex->origin);
-					VectorCopy (pair[layer].velocity, ex->velocity);
-				}
-				else
-					VectorCopy (curPos, ex->origin);
-				if (ground)
-					HWCL_GroundFlame (ex->origin, HWCL_FlameEmpty);
-				for (int j = 0; j < 3; j++)
-					rolls[j] = rand();
-				HWCL_PlaceFlame (ex, cl.time, ex->model->numframes, i, ground, rolls);
+				ex = HWCL_NewExplosion (pair[layer].model);
+				if (ex)
+					HWCL_PlaceFlame (ex, &pair[layer], cl.time, ex->model->numframes,
+							i, HWCL_FlameEmpty, rand);
 			}
 			VectorAdd (curPos, posAdd, curPos);
 		}
