@@ -1133,6 +1133,32 @@ static void appearance (const char *skin, int playerclass, int top, int bottom)
 	userinfo (0, info);
 }
 
+static void hw_connect_packet (void)
+{
+	char packet[512], clean[64], long_value[96];
+	const char expected[] = "\377\377\377\377connect 1 \"\\name\\A\200B\\playerclass\\5"
+		"\\topcolor\\10\\bottomcolor\\2\\*cap\\A\"\n";
+	const char *off[] = {"", "0"};
+	for (int i = 0; i < 2; ++i) {
+		int n = HWCL_BuildConnect (packet, 1, "A\\\200\"B", 5, 0x1a2, off[i]);
+		assert (n == sizeof(expected) - 1 && !memcmp (packet, expected, sizeof(expected)));
+	}
+	HWCL_BuildConnect (packet, 0, "p", -1, 0, "\\\"");
+	assert (!strcmp (packet, "\377\377\377\377connect 0 \"\\name\\p\\playerclass\\-1"
+		"\\topcolor\\0\\bottomcolor\\0\\spectator\\\\*cap\\A\"\n"));
+	memset (long_value, 'x', sizeof(long_value));
+	long_value[0] = '\\';
+	long_value[1] = '"';
+	long_value[sizeof(long_value) - 1] = 0;
+	HWCL_BuildConnect (packet, 0, long_value, 1, 0, long_value);
+	const char *name = strstr (packet, "\\name\\");
+	const char *spec = strstr (packet, "\\spectator\\");
+	assert (name && strspn (name + 6, "x") == 31);
+	assert (spec && strspn (spec + 11, "x") == 47);
+	HWCL_CleanInfoValue (clean, long_value);
+	assert (strspn (clean, "x") == 63 && !clean[63]);
+}
+
 static void hw_appearance (void)
 {
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
@@ -1259,6 +1285,7 @@ int main (void)
 	scoreboard_updates ();
 	hw_skipped_presentation ();
 	hw_hud ();
+	hw_connect_packet ();
 	hw_appearance ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();

@@ -1361,47 +1361,13 @@ static void HWCL_InitNet (void)
 	hwcl_net_initialized = true;
 }
 
-/* Userinfo values ride inside a backslash-delimited info string, and setinfo
- * values inside a quoted string command, so neither may carry '\' or '"'. */
-static void HWCL_CleanInfoValue (char *dst, const char *src, size_t size)
-{
-	size_t i = 0;
-
-	for ( ; *src && i < size - 1; src++)
-	{
-		if (*src == '\\' || *src == '"')
-			continue;
-		dst[i++] = *src;
-	}
-	dst[i] = 0;
-}
-
 static void HWCL_SendConnectPacket (void)
 {
 	char data[512];
-	char name[32];
-	char value[48];
-	char spectator[64];
-	int portals;
+	int length = HWCL_BuildConnect (data, Game_HasPortals (), cl_name.string,
+			(int)cl_playerclass.value, cl_color.integer, hw_spectator.string);
 
-	portals = Game_HasPortals ();
-	HWCL_CleanInfoValue (name, cl_name.string, sizeof(name));
-	spectator[0] = 0;
-	if (hw_spectator.string[0] && strcmp (hw_spectator.string, "0"))
-	{
-		HWCL_CleanInfoValue (value, hw_spectator.string, sizeof(value));
-		q_snprintf (spectator, sizeof(spectator), "\\spectator\\%s", value);
-	}
-	/* topcolor/bottomcolor are what svc_updateuserinfo hands every other
-	 * client for this player's scoreboard colours. */
-	q_snprintf (data, sizeof(data),
-			"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d"
-			"\\topcolor\\%d\\bottomcolor\\%d%s\\*cap\\A\"\n",
-			255, 255, 255, 255, portals, name,
-			(int)cl_playerclass.value,
-			(cl_color.integer >> 4) & 15, cl_color.integer & 15,
-			spectator);
-	HWNET_SendPacket (strlen(data), data, &hwcl_server);
+	HWNET_SendPacket (length, data, &hwcl_server);
 	hwcl_connect_time = realtime;
 	Con_Printf ("Connecting to HexenWorld server %s...\n",
 			HWNET_AdrToString (&hwcl_server));
@@ -1485,7 +1451,7 @@ void HWCL_SetInfo (const char *key, const char *value)
 
 	if (hwcl_state != hwcl_connected)
 		return;
-	HWCL_CleanInfoValue (clean, value, sizeof(clean));
+	HWCL_CleanInfoValue (clean, value);
 	HWCL_StringCmd (va ("setinfo \"%s\" \"%s\"", key, clean));
 }
 
