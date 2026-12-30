@@ -52,6 +52,15 @@ void CL_Muzzle_NewHWEffect (int index)
 	hw_starts++;
 }
 
+static int moves;
+static entity_t *raven;
+void CL_Muzzle_HWEffectMoved (int idx, const entity_t *ent)
+{
+	assert (idx == 85 && ent == raven);
+	assert (ent->origin[0] == 5);
+	moves++;
+}
+
 void R_ParticleExplosion (vec3_t pos)
 {
 	blasts++;
@@ -214,6 +223,25 @@ static void hw_pool (void)
 	check_type (85, CE_HW_RAVENPOWER);
 	check_type (86, CE_NONE);
 	check_type (87, CE_HW_RAVENPOWER);
+
+	/* PF_turneffect: slot, legacy float time, signed origin and velocity. */
+	byte turn[] = {85, 0,0,128,63, 8,0, 240,255, 24,0, 32,0, 0,0, 248,255, 0xab};
+	raven = CL_EffectMissileEntity (85, 0);
+	for (int cut = 0; cut < 17; cut++) {
+		read_record (turn, cut);
+		assert (!CL_TurnHWEffect () && msg_badread);
+		assert (!moves && raven->origin[0] == 5 && cl.Effects[85].ef.Missile.velocity[0] == 8);
+	}
+	read_record (turn, sizeof(turn));
+	assert (CL_TurnHWEffect ());
+	check_end ();
+	assert (moves == 1 && raven->origin[0] == 1 && raven->origin[1] == -2 && raven->origin[2] == 3);
+	assert (cl.Effects[85].ef.Missile.origin[0] == 5);
+	assert (cl.Effects[85].ef.Missile.velocity[0] == 4 && cl.Effects[85].ef.Missile.velocity[2] == -1);
+	turn[0] = 86; /* vacant slots still consume the full record */
+	read_record (turn, sizeof(turn));
+	assert (CL_TurnHWEffect () && moves == 1);
+	check_end ();
 }
 
 /* The production archive owns main. Wrap only the executable entry point. */
