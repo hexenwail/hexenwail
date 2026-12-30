@@ -366,23 +366,23 @@ enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM
 _Static_assert (HWTE_STREAM_SUNSTAFF1 == 26 && HWTE_STREAM_SUNSTAFF2 == 27 &&
 		HWTE_STREAM_LIGHTNING == 28 && HWTE_STREAM_COLORBEAM == 29 &&
 		HWTE_STREAM_ICECHUNKS == 30 && HWCL_STREAM_ATTACHED == 16, "cl_tent.rs beam profiles");
-typedef struct { int type, flags, skin; float duration; int count, ids[4]; } hwcl_beam_t;
-extern hwcl_beam_t HWCL_PlanBeam (int profile, int tag, int (*draw)(void));
+typedef struct { int type, flags, skin; float duration; int status; qmodel_t *models[4]; } hwcl_beam_t;
+extern hwcl_beam_t HWCL_ResolveBeam (int profile, int tag, int (*draw)(void),
+		int (*resolve)(int, qmodel_t **));
 
 /* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
  * only with HWCL_STREAM_ATTACHED, NULL otherwise. */
 static qboolean HWCL_TEntStream (int profile, int ent, int tag,
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
-	qmodel_t *models[4] = {NULL};
-	/* Cube skin is drawn even when the source key is rejected. */
-	hwcl_beam_t beam = HWCL_PlanBeam (profile, tag, rand);
-
-	if (ent < 0 || ent >= HWCL_MAX_ENTITIES)
+	const int valid = ent >= 0 && ent < HWCL_MAX_ENTITIES;
+	hwcl_beam_t beam = HWCL_ResolveBeam (profile, tag, rand, valid ? HWCL_TryEffectModel : NULL);
+	if (!valid || beam.status)
+	{
+		Host_Propagate (beam.status);
 		return false;
-	for (int i = 0; i < beam.count; ++i)
-		models[i] = HWCL_TEntModel (beam.ids[i]);
-	if (!CL_CreateStream (beam.type, ent, beam.flags, tag, beam.duration, beam.skin, models,
+	}
+	if (!CL_CreateStream (beam.type, ent, beam.flags, tag, beam.duration, beam.skin, beam.models,
 			source, dest, attach_origin))
 		return false;
 	hwcl_tent_streams++;

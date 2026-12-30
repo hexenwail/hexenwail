@@ -209,7 +209,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_StormTick HWCL_StormBeams \
                        HWCL_GroundFlame HWCL_EffectSound HWCL_ProjectileLight \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
-                       HWCL_PlanBeam \
+                       HWCL_ResolveBeam \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
                        HWCL_InitFlyer HWCL_InitRainDrop HWCL_InitGrenadeChild \
                        HWCL_LaunchGrenadePiece HWCL_ScheduleGrenadePiece HWCL_TryGrenadeChildren \

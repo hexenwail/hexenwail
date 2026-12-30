@@ -964,6 +964,24 @@ static void test_effects (void)
 			expect (!stream_layers[1] && !stream_layers[2] && !stream_layers[3], "single-layer stream", type);
 	}
 
+	/* A powered beam must look up model 2 first, not just swap after loading. */
+	for (int power = 0; power <= 1; ++power)
+	{
+		reset_world ();
+		stream_calls = 0;
+		cancel_model = 3;
+		host_status = 0;
+		int created = HWCL_TEntStream (power ? HWBEAM_POWER : HWBEAM_SUN, 5, 1,
+				vec3_origin, vec3_origin, NULL);
+		cancel_model = 0;
+		expect (!created && !stream_calls && host_status == 3,
+				"cancelled layer never publishes a beam", power);
+		expect (!HWCL_TEntModel (power ? HWM_STSUNSF2 : HWM_STSUNSF1) &&
+				HWCL_TEntModel (power ? HWM_STSUNSF1 : HWM_STSUNSF2) &&
+				HWCL_TEntModel (HWM_STSUNSF3) && HWCL_TEntModel (HWM_STSUNSF4),
+				"beam cancellation stops at first model in draw order", power);
+	}
+
 	/* 8. every fixed type still reads exactly its table size through its
 	 * effect: with models, without them, and with no entity found */
 	for (r = 0; r < 3; r++)
