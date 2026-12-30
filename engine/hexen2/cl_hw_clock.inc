@@ -18,7 +18,7 @@
  * holds there -- never extrapolates -- if the next update is late.
  */
 
-typedef struct
+typedef struct hwcl_clock_s
 {
 	qboolean	update_pending;	/* an entity update arrived since the last latch */
 	double		update_time;	/* cl.time when it arrived */
@@ -29,7 +29,6 @@ typedef struct
 	double		server_time_offset;
 } hwcl_clock_t;
 
-extern void HWCL_ClockEntityUpdate (hwcl_clock_t *clock, double now);
 extern void HWCL_ReadServerTime (hwcl_clock_t *clock, double now);
 extern qboolean HWCL_ClockLatch (hwcl_clock_t *clock, double mtime[2]);
 extern void HWCL_ClockPushPose (vec3_t origins[2], vec3_t angles[2],

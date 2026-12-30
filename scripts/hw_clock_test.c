@@ -8,7 +8,7 @@
  * the .inc through the engine's own per-frame order for a HexenWorld
  * session --
  *
- *     HWCL_Frame       parse whatever arrived: HWCL_ClockEntityUpdate
+ *     HWCL_Frame       parse whatever arrived: HWCL_ReadPacketEntities
  *     CL_AdvanceTime   cl.time += host_frametime
  *     HWCL_ApplyState  HWCL_ClockLatch, then the shared pose history per entity
  *     CL_RelinkEntities  forcelink: origin = [0]
@@ -35,6 +35,7 @@
 sizebuf_t net_message;
 
 #include "../engine/hexen2/cl_hw_clock.inc"
+#include "../engine/hexen2/cl_hw_entities.h"
 
 #define HWCL_ClockEntityUpdate Original_Update
 #define HWCL_ClockServerTime Original_ServerTime
@@ -66,6 +67,19 @@ static void check (int condition, const char *format, ...)
 }
 
 #define CHECK(condition, ...) check ((condition), __VA_ARGS__)
+
+/* A complete empty delta stamps the clock without clearing the entity table. */
+static void entity_update (hwcl_clock_t *clock, double now)
+{
+	static hwcl_entity_state_t entities[HWCL_MAX_ENTITIES], baselines[HWCL_MAX_ENTITIES];
+	static byte packet[] = {1, 0, 0};
+	int sequence = 1;
+	net_message.data = packet;
+	net_message.cursize = sizeof(packet);
+	MSG_BeginReading ();
+	HWCL_ReadPacketEntities (entities, baselines, &sequence, 2, 1, clock, now);
+	CHECK (sequence == 2 && !msg_badread, "empty entity delta rejected");
+}
 
 static void server_time (hwcl_clock_t *clock, float sample, double now)
 {
@@ -155,7 +169,7 @@ static void client_frame (session_t *s, double frametime)
 			s->server_state[0] = s->x[s->delivered];
 			s->state_model = s->model[s->delivered];
 		}
-		HWCL_ClockEntityUpdate (&s->clock, s->cl_time);
+		entity_update (&s->clock, s->cl_time);
 		s->delivered++;
 	}
 
@@ -474,8 +488,8 @@ static void test_latch_once_per_frame (void)
 	CHECK (!HWCL_ClockLatch (&clock, mtime) && mtime[0] == 3.0 && mtime[1] == 2.9,
 		"latch without an update moved mtime to %.3f/%.3f", mtime[0], mtime[1]);
 
-	HWCL_ClockEntityUpdate (&clock, 3.1);
-	HWCL_ClockEntityUpdate (&clock, 3.1);
+	entity_update (&clock, 3.1);
+	entity_update (&clock, 3.1);
 	CHECK (HWCL_ClockLatch (&clock, mtime), "latch missed a pending update");
 	CHECK (mtime[0] == 3.1 && mtime[1] == 3.0,
 		"two updates in one frame gave mtime %.3f/%.3f, want 3.100/3.000",
@@ -523,7 +537,7 @@ static void compare_original (void)
 		for (int j = 0; j < i % 3; ++j)
 		{
 			Original_Update (&a, now + j * 0.001);
-			HWCL_ClockEntityUpdate (&b, now + j * 0.001);
+			entity_update (&b, now + j * 0.001);
 		}
 		int advance = Original_Latch (&a, ta);
 		int actual = HWCL_ClockLatch (&b, tb);

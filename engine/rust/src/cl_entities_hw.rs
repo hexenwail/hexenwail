@@ -5,6 +5,7 @@
 use core::ffi::c_int;
 use core::mem::MaybeUninit;
 
+pub use crate::cl_clock::Clock;
 use crate::cl_parse_h2::baseline_fields;
 use crate::msg_io::{
     msg_badread, MSG_ReadAngle, MSG_ReadByte as byte, MSG_ReadCoord, MSG_ReadLong,
@@ -212,10 +213,9 @@ unsafe fn delta_fields(to: &mut Entity, word: c_int) {
 /// merge but still carries a new clock sample for preceding player records.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPacketEntities(
-    entities: *mut [Entity; ENTITIES], baselines: *const [Entity; ENTITIES],
-    sequence: *mut c_int, incoming: c_int, delta: c_int,
-) -> c_int {
-    let entities = &mut *entities;
+    entities: &mut [Entity; ENTITIES], baselines: &[Entity; ENTITIES],
+    sequence: &mut c_int, incoming: c_int, delta: c_int, clock: &mut Clock, now: f64,
+) {
     let apply = if delta != 0 {
         let source = byte();
         *sequence >= 0 && source == (*sequence & 255)
@@ -226,20 +226,21 @@ pub unsafe extern "C" fn HWCL_ReadPacketEntities(
     let mut discard = Entity::default();
     loop {
         let word = short() & 0xffff;
-        if msg_badread != 0 { return 0; }
+        if msg_badread != 0 { return; }
         if word == 0 { break; }
         let id = (word & 511) as usize;
         let to = if apply { &mut entities[id] } else { &mut discard };
         if word & (1 << 14) != 0 {
             to.active = 0;
         } else {
-            if delta == 0 { *to = (*baselines)[id]; }
+            if delta == 0 { *to = baselines[id]; }
             delta_fields(to, word);
-            if msg_badread != 0 { return 0; }
+            if msg_badread != 0 { return; }
         }
     }
     if apply { *sequence = incoming; }
-    1
+    clock.pending = 1;
+    clock.update_time = now;
 }
 
 /// Decode into the selected persistent slot, or the caller's scratch state

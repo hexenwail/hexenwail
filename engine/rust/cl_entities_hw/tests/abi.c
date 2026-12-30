@@ -97,7 +97,9 @@ int main(void)
 	net_message.cursize = sizeof(wire);
 	MSG_BeginReading();
 	HWCL_ReadBaseline(&baselines);
-	assert(HWCL_ReadPacketEntities(entities, baselines, &sequence, 17, 0) == 1);
+	hwcl_clock_t clock = {0, 0, 17.0};
+	HWCL_ReadPacketEntities(entities, baselines, &sequence, 17, 0, &clock, 3.5);
+	assert(clock.update_pending && clock.update_time == 3.5 && clock.server_time_offset == 17.0);
 	assert(sequence == 17 && entities[511].active && entities[511].modelindex == 300);
 	assert(entities[511].origin[1] == -4 && entities[511].angles[2] == -45);
 	assert(read_sample(31, 9, 6));
@@ -114,7 +116,6 @@ int main(void)
 	HWCL_ParseNails();
 	assert(msg_badread && msg_readcount == sizeof(wire));
 	assert(hwcl_num_packed_ravens == 1 && hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
-	hwcl_clock_t clock = {1, 3.5, 17.0};
 	for (int cut = 0; cut < 4; ++cut) {
 		net_message.cursize = cut;
 		MSG_BeginReading();

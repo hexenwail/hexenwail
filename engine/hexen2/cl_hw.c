@@ -425,11 +425,9 @@ static void HWCL_ParseServerData (void)
 
 static void HWCL_ParsePacketEntities (qboolean delta)
 {
-	/* Even a stale delta follows fresh player updates. A truncated frame
-	 * is the only case that should not advance the clock. */
-	if (HWCL_ReadPacketEntities (hwcl_server_state.entities, hwcl_server_state.baselines,
-				     &hwcl_entity_sequence, hwcl_netchan.incoming_sequence, delta))
-		HWCL_ClockEntityUpdate (&hwcl_server_state.clock, cl.time);
+	HWCL_ReadPacketEntities (hwcl_server_state.entities, hwcl_server_state.baselines,
+			&hwcl_entity_sequence, hwcl_netchan.incoming_sequence, delta,
+			&hwcl_server_state.clock, cl.time);
 }
 
 /*
