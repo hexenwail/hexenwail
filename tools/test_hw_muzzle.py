@@ -2971,7 +2971,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
         raise ValueError("mz_hwpooled_t (cl_muzzle.h) or hwcl_packed_serial (cl_hw.c) not found")
     out = "".join(re.findall(r"^#define (?:HWCL_MAX_EXPLOSIONS|HWEX_\w+)\b.*\n", fx, re.M))
     out += proj + t2.group(0) + t3.group(0)
-    out += "".join(re.findall(r"^extern int HWCL_(?:AdvancePackedFrame|Project(?:Raven|Missile|Pool)) \([^;]+;\n", hw, re.M))
+    out += "".join(re.findall(r"^extern int HWCL_(?:AdvancePackedFrame|Project(?:Flyers|Pool)) \([^;]+;\n", hw, re.M))
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
@@ -3532,11 +3532,12 @@ MUTANTS = [
      "host_frametime, hwcl_packed_serial, &hwcl_packed_handed)",
      "host_frametime, ++hwcl_packed_serial, &hwcl_packed_handed)", 1),
     ("the ravens slid as the missiles' entries", "clhw",
-     "CL_Muzzle_HWPoolSlide (hwcl_num_packed_missiles + i, ent);", "CL_Muzzle_HWPoolSlide (i, ent);", 1),
+     "CL_Muzzle_HWPoolSlide (entry, ent);",
+     "CL_Muzzle_HWPoolSlide (entry < hwcl_num_packed_missiles ? entry : entry - hwcl_num_packed_missiles, ent);", 1),
     ("no slide for the packed missiles", "clhw",
-     "\t\tCL_Muzzle_HWPoolSlide (i, ent);\n", "", 1),
+     "CL_Muzzle_HWPoolSlide (entry, ent);", "if (entry >= hwcl_num_packed_missiles) CL_Muzzle_HWPoolSlide (entry, ent);", 1),
     ("particles at the decoded origin", "clhw",
-     "\t\t\tR_RunParticleEffect4 (ent->origin, 7,", "\t\t\tR_RunParticleEffect4 (hwcl_packed_missiles[i].origin, 7,", 1),
+     "\t\t\tR_RunParticleEffect4 (ent->origin, 7,", "\t\t\tR_RunParticleEffect4 (hwcl_packed_missiles[entry].origin, 7,", 1),
     ("no new pool per message", "clhw",
      "\thwcl_num_packed_missiles = 0;\n\thwcl_packed_serial++;\n", "\thwcl_num_packed_missiles = 0;\n", 1),
     ("the missiles handed over as nails", "clhw",

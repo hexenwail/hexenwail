@@ -3,7 +3,7 @@
 // HexenWorld packed projectile readers from cl_hw_projectiles.inc.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-const CAPACITY: usize = 32;
+pub(crate) const CAPACITY: usize = 32;
 
 #[repr(C)]
 pub(crate) struct Raven {

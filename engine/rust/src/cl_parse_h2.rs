@@ -1289,32 +1289,44 @@ unsafe fn packed_pose(e: *mut u8, model: Model, colors: *mut u8, origin: Vec3) {
 }
 
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_ProjectRaven"]
-unsafe extern "C" fn project_raven(
-    e: *mut u8, raven: &crate::cl_packed_hw::Raven, models: &[Model; 2], colors: *mut u8,
-) -> i32 {
-    let model = raven.render_model(models);
-    if model.is_null() { return 0; }
-    packed_pose(e, model, colors, raven.origin);
-    field!(e, frame, i32) = raven.frame;
-    field!(e, angles, Vec3) = raven.angles;
-    1
-}
+use crate::cl_packed_hw::{Missile, Raven, CAPACITY as PACKED};
 
+// Draw ravens first, but keep the missile-first tracking indices even
+// across missing models. Only initialized slots are handed back to C.
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_ProjectMissile"]
-unsafe extern "C" fn project_missile(
-    e: *mut u8, missile: &crate::cl_packed_hw::Missile, models: &[Model; 2],
+#[export_name = "HWCL_ProjectFlyers"]
+unsafe extern "C" fn project_flyers(
+    entities: *mut u8, entries: &mut [core::mem::MaybeUninit<u8>; PACKED * 2], available: i32,
+    ravens: &[Raven; PACKED], raven_count: i32, raven_models: &[Model; 2],
+    missiles: &[Missile; PACKED], missile_count: i32, missile_models: &[Model; 2],
     colors: *mut u8, spin: &Vec3, drawflags: i32,
 ) -> i32 {
-    let star = missile.is_star();
-    let model = missile.render_model(models);
-    if model.is_null() { return 0; }
-    packed_pose(e, model, colors, missile.origin);
-    field!(e, scale, i32) = if star { 50 } else { 10 };
-    field!(e, drawflags, i32) = drawflags;
-    if star { field!(e, angles, Vec3) = *spin; }
-    1
+    let mut n = 0;
+    for (i, raven) in ravens[..raven_count as usize].iter().enumerate() {
+        if n == available as usize { return n as i32; }
+        let model = raven.render_model(raven_models);
+        if model.is_null() { continue; }
+        let e = entities.add(n * F.stride);
+        packed_pose(e, model, colors, raven.origin);
+        field!(e, frame, i32) = raven.frame;
+        field!(e, angles, Vec3) = raven.angles;
+        entries[n].write((missile_count as usize + i) as u8);
+        n += 1;
+    }
+    for (i, missile) in missiles[..missile_count as usize].iter().enumerate() {
+        if n == available as usize { break; }
+        let model = missile.render_model(missile_models);
+        if model.is_null() { continue; }
+        let e = entities.add(n * F.stride);
+        packed_pose(e, model, colors, missile.origin);
+        let star = missile.is_star();
+        field!(e, scale, i32) = if star { 50 } else { 10 };
+        field!(e, drawflags, i32) = drawflags;
+        if star { field!(e, angles, Vec3) = *spin; }
+        entries[n].write(i as u8);
+        n += 1;
+    }
+    n as i32
 }
 
 // Both clients have consumed the record and accepted the model. H2 keeps

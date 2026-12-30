@@ -595,10 +595,10 @@ static void HWCL_SkipFloats (int count)
 
 #include "cl_hw_projectiles.inc"
 
-extern int HWCL_ProjectRaven (entity_t *ent, const hwcl_packed_raven_t *raven,
-		qmodel_t *const models[2], byte *colors);
-extern int HWCL_ProjectMissile (entity_t *ent, const hwcl_packed_missile_t *missile,
-		qmodel_t *const models[2], byte *colors, const vec3_t spin, int drawflags);
+extern int HWCL_ProjectFlyers (entity_t *entities, byte *entries, int available,
+		const hwcl_packed_raven_t *ravens, int raven_count, qmodel_t *const raven_models[2],
+		const hwcl_packed_missile_t *missiles, int missile_count, qmodel_t *const missile_models[2],
+		byte *colors, const vec3_t spin, int drawflags);
 
 /* The original HexenWorld client's FindState, for the temp entities that
  * name an entity: where is entity n in the latest packet?  Players are
@@ -669,9 +669,8 @@ void HWCL_LinkPackedProjectiles (void)
 	static vec3_t missilestar_angles;
 	qmodel_t *raven_models[2];
 	qmodel_t *missile_models[2];
-	entity_t *ent;
-	int entity_count = 0;
-	int i;
+	byte entries[HWCL_MAX_PACKED_RAVENS + HWCL_MAX_PACKED_MISSILES];
+	int i, entity_count;
 
 	raven_models[HWCL_RAVEN_MODEL] = HWCL_PrecacheModelNamed ("models/ravproj.mdl");
 	raven_models[HWCL_RAVEN2_MODEL] = HWCL_PrecacheModelNamed ("models/vindsht1.mdl");
@@ -681,29 +680,17 @@ void HWCL_LinkPackedProjectiles (void)
 	if (HWCL_AdvancePackedFrame (missilestar_angles, host_frametime, hwcl_packed_serial, &hwcl_packed_handed))
 		HWCL_PackedMuzzle (raven_models, missile_models);
 
-	for (i = 0; i < hwcl_num_packed_ravens; i++)
+	entity_count = HWCL_ProjectFlyers (entities, entries, MAX_VISEDICTS - cl_numvisedicts,
+			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models,
+			hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
+			vid.colormap, missilestar_angles, SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER);
+	for (i = 0; i < entity_count; i++)
 	{
-		if (cl_numvisedicts == MAX_VISEDICTS)
-			break;
-		ent = &entities[entity_count];
-		if (!HWCL_ProjectRaven (ent, &hwcl_packed_ravens[i], raven_models, vid.colormap))
-			continue;
-		entity_count++;
-		CL_Muzzle_HWPoolSlide (hwcl_num_packed_missiles + i, ent);
-		cl_visedicts[cl_numvisedicts++] = ent;
-	}
+		entity_t *ent = &entities[i];
+		int entry = entries[i];
 
-	for (i = 0; i < hwcl_num_packed_missiles; i++)
-	{
-		if (cl_numvisedicts == MAX_VISEDICTS)
-			break;
-		ent = &entities[entity_count];
-		if (!HWCL_ProjectMissile (ent, &hwcl_packed_missiles[i], missile_models,
-				vid.colormap, missilestar_angles, SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER))
-			continue;
-		entity_count++;
-		CL_Muzzle_HWPoolSlide (i, ent);
-		if (rand() % 10 < 3)
+		CL_Muzzle_HWPoolSlide (entry, ent);
+		if (entry < hwcl_num_packed_missiles && rand() % 10 < 3)
 		{
 			/* The legacy client passed the not-yet-filled temporary entity's
 			 * stale origin here.  Particles belong at the drawn projectile:
