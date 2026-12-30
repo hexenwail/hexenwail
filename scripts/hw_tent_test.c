@@ -567,10 +567,12 @@ static void test_impacts (void)
 		const char *script, *decal;
 	} cases[] = {
 		{2, 0, 0, 0, "te_gunshot", ""},
+		{2, 1, 0, 20, "te_gunshot", "I"},
 		{2, 3, 0, 60, "te_gunshot", "I"},
 		{2, 255, 0, 5100, "te_gunshot", "I"},
 		{12, 0, 73, 0, "te_blood", ""},
 		{12, 3, 73, 60, "te_blood", "B"},
+		{12, 128, 73, 2560, "te_blood", "B"},
 		{12, 255, 73, 5100, "te_blood", "B"},
 		{13, 1, 225, 50, "te_lightningblood", "B"},
 	};
