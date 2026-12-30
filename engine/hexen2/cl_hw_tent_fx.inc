@@ -539,10 +539,30 @@ _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 typedef struct { vec3_t origin; int model, boost; } hwcl_grenade_child_t;
 extern int HWCL_ScheduleGrenadePiece (hwcl_explosion_t *ex, float *power, double now,
 		int frames, int rising, int (*draw)(void), int rand_max);
-extern hwcl_grenade_child_t HWCL_PlanGrenadeChild (const vec3_t origin, int rising,
-		int (*draw)(void), int rand_max);
+extern int HWCL_TryGrenadeChildren (hwcl_explosion_t *parent, int count, int rising,
+		int (*draw)(void), int rand_max, void (*read_origin)(hwcl_explosion_t *, vec3_t),
+		int (*emit)(hwcl_explosion_t *, const hwcl_grenade_child_t *, int));
 extern float HWCL_InitGrenadeChild (hwcl_explosion_t *ex, const hwcl_grenade_child_t *child,
 		double now, int frames, float power, int rising);
+
+static void HWCL_GrenadeOrigin (hwcl_explosion_t *parent, vec3_t origin)
+{
+	VectorCopy (parent->origin, origin);
+}
+
+static int HWCL_EmitGrenadeChild (hwcl_explosion_t *parent, const hwcl_grenade_child_t *child, int rising)
+{
+	qmodel_t *model = NULL;
+	int status = HWCL_TryEffectModel (child->model, &model);
+	if (status || !model)
+		return status;
+	hwcl_explosion_t *missile = HWCL_AllocExplosion ();
+	missile->model = model;
+	missile->frameFunc = rising ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink;
+	/* Allocation can reuse the parent: read its power only now. */
+	missile->data = HWCL_InitGrenadeChild (missile, child, cl.time, model->numframes, parent->data, rising);
+	return 0;
+}
 
 static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 {
@@ -551,17 +571,9 @@ static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
 	count = HWCL_ScheduleGrenadePiece (ex, &ex->data, cl.time, ex->model->numframes,
 			rising, rand, RAND_MAX);
-	while (count--)
-	{
-		hwcl_grenade_child_t child = HWCL_PlanGrenadeChild (ex->origin, rising, rand, RAND_MAX);
-		hwcl_explosion_t *missile = HWCL_NewExplosion (child.model);
-		if (!missile)
-			continue;
-		missile->frameFunc = rising ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink;
-		/* Allocation can reuse ex: read its power only now. */
-		missile->data = HWCL_InitGrenadeChild (missile, &child, cl.time,
-				missile->model->numframes, ex->data, rising);
-	}
+	if (count)
+		Host_Propagate (HWCL_TryGrenadeChildren (ex, count, rising, rand, RAND_MAX,
+				HWCL_GrenadeOrigin, HWCL_EmitGrenadeChild));
 }
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
