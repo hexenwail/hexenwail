@@ -12,4 +12,4 @@ autotests = false
 doctest = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sizebuf", "cl_entities_hw"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("sizebuf", "cl_entities_hw", "sys_unix_server", "h2ded_target", "hwsv_target"))'] }
