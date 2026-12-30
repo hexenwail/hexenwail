@@ -74,17 +74,17 @@ fn build_pool(
     missiles: &[Missile], missile_models: &[Model; 2],
     ravens: &[Raven], raven_models: &[Model; 2],
 ) {
-    let (first, rest) = out.split_at_mut(missiles.len());
-    for (slot, m) in first.iter_mut().zip(missiles) {
+    let mut slots = out.iter_mut();
+    for (m, slot) in missiles.iter().zip(&mut slots) {
         slot.write(Pooled {
             origin: m.origin, nails: 0, kind: m.kind,
             model: missile_models[usize::from(m.kind != 1)],
         });
     }
-    for (slot, r) in rest.iter_mut().zip(ravens) {
+    for (r, slot) in ravens.iter().zip(slots) {
         slot.write(Pooled {
             origin: r.origin, nails: 1, kind: r.model,
-            model: raven_models[r.model as usize],
+            model: raven_models[usize::from(r.model == 1)],
         });
     }
 }
