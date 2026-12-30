@@ -380,7 +380,7 @@ extern "C" fn try_read_bone_hit(
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     mark: extern "C" fn(i32, &mut Vec3),
     particles: extern "C" fn(&mut Vec3, BoneParticles),
-    now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    now: f64, resolve: FramedModel,
     emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
@@ -405,32 +405,27 @@ extern "C" fn try_read_bone_hit(
     }
 
     // The flash is independent of both debris groups.
-    let mut flash = core::ptr::null_mut();
-    let mut frames = 0;
-    let status = resolve(1, &mut flash, &mut frames);
-    if status != 0 { return status; }
-    if !flash.is_null() {
+    let status = with_framed_model(1, resolve, |flash, frames| {
         let mut piece = ExplosionMotion::default();
         impact_sprite(&mut piece, &pos, Some(&direction), now, frames);
         emit(flash, 0, &piece);
-    }
+    });
+    if status != 0 { return status; }
     for (id, count) in [(GHOST_MODEL, count), (47, 20)] {
         let ghost = id == GHOST_MODEL;
-        let mut model = core::ptr::null_mut();
-        let mut piece = ExplosionMotion::default();
-        for index in 0..count {
-            // Draw before lookup: a missing group consumes one velocity,
-            // an empty group none. Finish each shard before the next draw.
-            let velocity = bone_velocity(ghost, draw);
-            if index == 0 {
-                let status = resolve(id, &mut model, &mut frames);
-                if status != 0 { return status; }
-                if model.is_null() { break; }
+        // A missing group consumes one velocity, an empty group none.
+        if count <= 0 { continue; }
+        let mut velocity = bone_velocity(ghost, draw);
+        let status = with_framed_model(id, resolve, |model, frames| {
+            let mut piece = ExplosionMotion::default();
+            for index in 0..count {
+                if index != 0 { velocity = bone_velocity(ghost, draw); }
+                launch_bone_piece(&mut piece, &pos, &direction, now, frames, ghost, &velocity, draw);
+                // Only shards retire when they leave open space.
+                emit(model, (!ghost) as i32, &piece);
             }
-            launch_bone_piece(&mut piece, &pos, &direction, now, frames, ghost, &velocity, draw);
-            // Only shards retire when they leave open space.
-            emit(model, (!ghost) as i32, &piece);
-        }
+        });
+        if status != 0 { return status; }
     }
     sound(1, 7, &mut pos) // HWS_BONEPHIT
 }
@@ -750,10 +745,10 @@ type FramedModel = extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32;
 #[cfg(feature = "cl_hw_serverdata")]
 type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, i32, f32);
 
-// A missing model skips one piece; cancellation stops the entire burst.
-// Neither may evict a live slot.
+// A missing model skips this layer; cancellation stops the effect.
+// Keep effect-specific draws that precede lookup outside the closure.
 #[cfg(feature = "cl_hw_serverdata")]
-fn with_grenade_model(id: i32, resolve: FramedModel, launch: impl FnOnce(*mut u8, i32)) -> i32 {
+fn with_framed_model(id: i32, resolve: FramedModel, launch: impl FnOnce(*mut u8, i32)) -> i32 {
     let mut model = core::ptr::null_mut();
     let mut frames = 0;
     let status = resolve(id, &mut model, &mut frames);
@@ -772,7 +767,7 @@ extern "C" fn try_grenade_pieces(
     let count = 6 + (draw() & 2);
     for index in 0..count {
         let id = if draw() & 1 != 0 { 0 } else { 2 };
-        let status = with_grenade_model(id, resolve, |model, frames| {
+        let status = with_framed_model(id, resolve, |model, frames| {
             let mut piece = ExplosionMotion::default();
             let mut power = 0.0;
             let slot = alloc(parent, model, &mut power, Some(&mut piece.origin));
@@ -886,7 +881,7 @@ extern "C" fn try_grenade_fragment(
         let mut origin = [0.0; 3];
         read_origin(parent, &mut origin);
         let child = plan_grenade_child(&origin, rising, draw, rand_max);
-        let status = with_grenade_model(child.model, resolve, |model, frames| {
+        let status = with_framed_model(child.model, resolve, |model, frames| {
             let mut power = 0.0;
             let slot = alloc(parent, model, &mut power, None);
             let mut piece = ExplosionMotion::default();
@@ -1039,7 +1034,7 @@ fn try_lit_impact(
 extern "C" fn try_read_explosion_line(
     point: extern "C" fn(&mut Vec3) -> i32, normalize: extern "C" fn(&mut Vec3) -> f32,
     now: f64, draw: extern "C" fn() -> i32, unit: f64,
-    resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    resolve: FramedModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     let mut start = [0.0; 3];
@@ -1057,18 +1052,15 @@ extern "C" fn try_read_explosion_line(
             let model = [0, 2, 1][draw() as usize % 3]; // generic, big, small
             // Only loaded models consume a duration draw, before the next
             // model choice. Round the delay fraction to float on both passes.
-            let mut loaded = core::ptr::null_mut();
-            let mut frames = 0;
-            let status = resolve(model, &mut loaded, &mut frames);
-            if status != 0 { return status; }
-            if !loaded.is_null() {
+            let status = with_framed_model(model, resolve, |loaded, frames| {
                 let ratio = (offset as f32 / count as f32) as f64;
                 let scale = 200 - (150.0 * ratio) as i32;
                 let lifetime = frames as f64 * (0.025 + unit_draw(draw, unit) * 0.01);
                 sprite.origin = position;
                 lit_sprite(&mut sprite, now + ratio * 0.75, lifetime, scale);
                 emit(loaded, &sprite);
-            }
+            });
+            if status != 0 { return status; }
             // Missing models still advance. Scaling by offset instead of
             // accumulating in float changes diagonal positions.
             for i in 0..3 { position[i] += delta[i]; }
@@ -2000,7 +1992,7 @@ extern "C" fn try_read_flames(
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     light: extern "C" fn(&Vec3), draw: extern "C" fn() -> i32,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
-    now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    now: f64, resolve: FramedModel,
     empty: extern "C" fn(&mut Vec3) -> i32, emit: extern "C" fn(*mut u8, &ExplosionMotion),
 ) -> i32 {
     let mut origin = [0.0; 3];
@@ -2031,14 +2023,12 @@ extern "C" fn try_read_flames(
         // Draw jitter only for loaded layers, before the
         // next floor model draw. Accumulate each step at float precision.
         for launch in &pair {
-            let mut model = core::ptr::null_mut();
-            let mut frames = 0;
-            let status = resolve(launch.model, &mut model, &mut frames);
+            let status = with_framed_model(launch.model, resolve, |model, frames| {
+                let mut motion = ExplosionMotion::default();
+                place_flame(&mut motion, launch, now, frames, step, empty, draw);
+                emit(model, &motion);
+            });
             if status != 0 { return status; }
-            if model.is_null() { continue; }
-            let mut motion = ExplosionMotion::default();
-            place_flame(&mut motion, launch, now, frames, step, empty, draw);
-            emit(model, &motion);
         }
         for i in 0..3 {
             center[i] += delta[i];
@@ -2057,19 +2047,15 @@ fn impact_budget(dt: f64) -> i32 {
 #[export_name = "HWCL_TryReadFlameImpact"]
 extern "C" fn try_read_flame_impact(
     now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    resolve: FramedModel,
     draw: extern "C" fn() -> i32,
     emit: extern "C" fn(*mut u8, &Vec3, f64, f64),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return 0; }
-    let mut model = core::ptr::null_mut();
-    let mut frames = 0;
-    let status = resolve(73, &mut model, &mut frames);
-    if status != 0 { return status; }
     // A missing model skips all sprite draws, but not the impact sound.
-    if !model.is_null() {
+    let status = with_framed_model(73, resolve, |model, frames| {
         let end = now + frames as f64 * 0.05;
         for _ in 0..impact_budget(dt) {
             let origin = pos.map(|centre| centre + (draw() % 32 - 16) as f32);
@@ -2077,7 +2063,8 @@ extern "C" fn try_read_flame_impact(
             draw();
             emit(model, &origin, now, end);
         }
-    }
+    });
+    if status != 0 { return status; }
     sound(29, &mut pos)
 }
 

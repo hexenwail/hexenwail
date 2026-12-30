@@ -1888,7 +1888,7 @@ static void test_effects (void)
 		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
 		int status = HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
-				1.0, draw_puff, 1.0 / RAND_MAX, HWCL_TryLineModel, HWCL_EmitLineSprite);
+				1.0, draw_puff, 1.0 / RAND_MAX, HWCL_TryEffectModelFrames, HWCL_EmitMotion);
 		expect (!status && live_explosions () == 2, "line lifetime pair", high);
 		for (n = 0; n < 2; ++n)
 		{
@@ -2017,7 +2017,7 @@ static void test_effects (void)
 		srand (42);
 		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_FinishBlastOrigin,
 				HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound, capture_bolt, HWCL_TEntDirection,
-				cl.time, HWCL_TryEffectModel, HWCL_EmitSpellLayer);
+				cl.time, HWCL_TryEffectModel, HWCL_EmitMotion);
 		int next = rand ();
 		srand (42);
 		(void)rand (); /* sound variant */
@@ -4030,7 +4030,7 @@ static void test_effects (void)
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
 				!HWCL_TryReadFlames (1, HWCL_ReadTEntPoint, MSG_ReadByte, HWCL_ReadFlameTime,
 					HWCL_TEntDirection, spiral_vectors, HWCL_FlameLight, rand, q_sincosrad,
-					1.25, HWCL_TryFlameModel, HWCL_TEntEmpty, capture_flame) &&
+					1.25, HWCL_TryEffectModelFrames, HWCL_TEntEmpty, capture_flame) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
 		expect (flame_count == 510, "maximum flame path", clock);

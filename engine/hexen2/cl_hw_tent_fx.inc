@@ -734,21 +734,6 @@ extern int HWCL_TryReadExplosionLine (int (*point)(vec3_t), float (*normalize)(v
 		double now, int (*draw)(void), double unit, int (*resolve)(int, qmodel_t **, int *),
 		void (*emit)(qmodel_t *, const void *));
 
-static int HWCL_TryLineModel (int id, qmodel_t **model, int *frames)
-{
-	int status = HWCL_TryEffectModel (id, model);
-	if (!status && *model)
-		*frames = (*model)->numframes;
-	return status;
-}
-
-static void HWCL_EmitLineSprite (qmodel_t *model, const void *motion)
-{
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	ex->model = model;
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
-}
-
 _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
 extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
 		vec3_t start, vec3_t end, void (*draw_trail)(vec3_t, vec3_t, int),
@@ -871,11 +856,6 @@ _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 _Static_assert (HWTE_SWORD_EXPLOSION == 50 && HWTE_FIREBALL == 54 &&
 		HWTE_SUNSTAFF_POWER == 55 && HWTE_CHAINLIGHTNING == 81 && HWM_VORPSHOK == 52 &&
 		HWM_BLAST == 56 && HWM_STSUNSF3 == 59, "cl_tent.rs spell models");
-static void HWCL_EmitSpellLayer (qmodel_t *model, const void *motion)
-{
-	HWCL_NewMotion (model, motion);
-}
-
 _Static_assert (HWTE_METEOR_CRUSH == 61, "cl_tent.rs falling meteor burst");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 		HWM_XPSPBLUE == 54 && HWM_SPARK0 == 55 && HWM_AXPLSN_1 == 66 &&
@@ -1045,21 +1025,6 @@ static int HWCL_ReadFlameTime (int *phase)
 	return !msg_badread;
 }
 
-static int HWCL_TryFlameModel (int id, qmodel_t **model, int *frames)
-{
-	int status = HWCL_TryEffectModel (id, model);
-	if (!status && *model)
-		*frames = (*model)->numframes;
-	return status;
-}
-
-static void HWCL_EmitFlame (qmodel_t *model, const void *motion)
-{
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	ex->model = model;
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
-}
-
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
  * The caller holds this to hwte_fixed_size[] byte for byte. */
@@ -1165,7 +1130,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_LIGHTNINGEXPLODE:
 		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
 				HWCL_FinishBlastOrigin, HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound,
-				HWCL_EmitBurstBolt, HWCL_TEntDirection, cl.time, HWCL_TryEffectModel, HWCL_EmitSpellLayer));
+				HWCL_EmitBurstBolt, HWCL_TEntDirection, cl.time, HWCL_TryEffectModel, HWCL_EmitMotion));
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -1193,7 +1158,7 @@ static void HWCL_TEntEffect (int type)
 		int caster = -1;
 		int status = HWCL_TryReadSpellImpact (type, &caster, source, dest, MSG_ReadShort,
 				type == HWTE_FIREBALL ? HWCL_ReadBlastOrigin : HWCL_ReadTEntPoint,
-				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitSpellLayer, HWCL_TryPlaySound, HWCL_SpellCaster);
+				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitMotion, HWCL_TryPlaySound, HWCL_SpellCaster);
 		if (status)
 		{
 			Host_Propagate (status);
@@ -1237,15 +1202,15 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_LINE_EXPLOSION:
 		Host_Propagate (HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
-				cl.time, rand, 1.0 / RAND_MAX, HWCL_TryLineModel, HWCL_EmitLineSprite));
+				cl.time, rand, 1.0 / RAND_MAX, HWCL_TryEffectModelFrames, HWCL_EmitMotion));
 		return;
 
 	case HWTE_FIREWALL:
 	case HWTE_POWERFLAME:
 		Host_Propagate (HWCL_TryReadFlames (type == HWTE_POWERFLAME, HWCL_ReadTEntPoint,
 				MSG_ReadByte, HWCL_ReadFlameTime, HWCL_TEntDirection, AngleVectors,
-				HWCL_FlameLight, rand, q_sincosrad, cl.time, HWCL_TryFlameModel,
-				HWCL_TEntEmpty, HWCL_EmitFlame));
+				HWCL_FlameLight, rand, q_sincosrad, cl.time, HWCL_TryEffectModelFrames,
+				HWCL_TEntEmpty, HWCL_EmitMotion));
 		return;
 
 	case HWTE_FIREWALL_IMPACT:
