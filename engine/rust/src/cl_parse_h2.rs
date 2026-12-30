@@ -63,8 +63,7 @@ enum Action {
     Music, Intermission, QuakeIntermission, Finale, MapsFinale, BadFinale,
     BadSell, Damage, Temp, StartEffect, EndEffect, Fog,
     Sky, ModName, Plaque, Sound, BadSoundEntity, BadSoundIndex,
-    StaticSound, BadStaticSound, UpdateSound, BadUpdateEntity, StopSound, Particle,
-    Particle2, Particle3, Particle4, Explosion, Rain, Static,
+    StaticSound, BadStaticSound, UpdateSound, BadUpdateEntity, StopSound, Particles, Static,
     FullStatics, DemoBarrier, BadBaseline, BadEntity, BadModel, Truncated,
     Unsupported, Skin, NewEntity, Removed, BadRemoval, InventoryCount,
     InventoryChanged, BeginInfo, WrongProtocol, BadClients, Scores, Title,
@@ -591,23 +590,69 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 }
 unsafe fn coords() -> Vec3 { [coord(), coord(), coord()] }
 
-#[export_name = "CL_ReadParticleExplosion"]
-unsafe extern "C" fn explosion(origin: *mut Vec3, color: *mut i32, radius: *mut i32, count: *mut i32) {
-    origin.write(coords());
-    color.write(short());
-    radius.write(short());
-    count.write(short());
+// Only HW remaps effect IDs and suppresses the renderer on a short read.
+// H2 reports badread on the next packet step, after the renderer call.
+type ParticleMap = extern "C" fn(i32) -> i32;
+
+#[export_name = "HWCL_TryParticles"]
+unsafe extern "C" fn hw_particles(command: i32, map: ParticleMap) -> i32 {
+    particles(command, Some(map))
 }
 
-#[export_name = "CL_ReadRainEffect"]
-unsafe extern "C" fn rain(origin: *mut Vec3, size: *mut Vec3, x: *mut i32, y: *mut i32,
-                         color: *mut i32, count: *mut i32, js19: i32) {
-    origin.write(coords());
-    size.write(coords());
-    x.write(wire_angle(js19 != 0) as i32);
-    y.write(wire_angle(js19 != 0) as i32);
-    color.write(short());
-    count.write(short());
+unsafe fn particles(command: i32, hw: Option<ParticleMap>) -> i32 {
+    extern "C" {
+        fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
+        fn Host_TryParticle2(org: *mut f32, min: *mut f32, max: *mut f32, color: i32, effect: i32, count: i32) -> i32;
+        fn Host_TryParticle3(org: *mut f32, bounds: *mut f32, color: i32, effect: i32, count: i32) -> i32;
+        fn Host_TryParticle4(org: *mut f32, radius: f32, color: i32, effect: i32, count: i32) -> i32;
+        fn Host_TryExplosion(org: *mut f32, color: i32, radius: i32, count: i32) -> i32;
+        fn Host_TryRain(org: *mut f32, size: *mut f32, x: i32, y: i32, z: i32, color: i32, count: i32) -> i32;
+    }
+    macro_rules! render {
+        ($call:expr) => {
+            if hw.is_some() && msg_badread != 0 { 0 } else { $call }
+        };
+    }
+    let mut origin = coords();
+    let org = origin.as_mut_ptr();
+    match command {
+        svc::PARTICLE => {
+            let mut dir: Vec3 = core::array::from_fn(|_| signed() as f32 / 16.0);
+            let count = match byte() { 255 => 1024, n => n };
+            let color = byte();
+            render!(Host_TryParticle(org, dir.as_mut_ptr(), color, count))
+        }
+        svc::PARTICLE2 => {
+            let mut min = [float(), float(), float()];
+            let mut max = [float(), float(), float()];
+            let (color, count, effect) = particle_tail(hw);
+            render!(Host_TryParticle2(org, min.as_mut_ptr(), max.as_mut_ptr(), color, effect, count))
+        }
+        svc::PARTICLE3 => {
+            let mut bounds: Vec3 = core::array::from_fn(|_| byte() as f32);
+            let (color, count, effect) = particle_tail(hw);
+            render!(Host_TryParticle3(org, bounds.as_mut_ptr(), color, effect, count))
+        }
+        svc::PARTICLE4 => {
+            let radius = byte() as f32;
+            let (color, count, effect) = particle_tail(hw);
+            render!(Host_TryParticle4(org, radius, color, effect, count))
+        }
+        svc::EXPLOSION => {
+            let (color, radius, count) = (short(), short(), short());
+            render!(Host_TryExplosion(org, color, radius, count))
+        }
+        svc::RAIN_EFFECT => {
+            let mut size = coords();
+            let js19 = hw.is_none() && js();
+            let x = wire_angle(js19) as i32;
+            let y = wire_angle(js19) as i32;
+            let (color, count) = (short(), short());
+            // Neither protocol sends Z; zero selects the renderer's random fall speed.
+            render!(Host_TryRain(org, size.as_mut_ptr(), x, y, 0, color, count))
+        }
+        _ => unreachable!(),
+    }
 }
 
 fn packed_sound_key(word: i32) -> (i32, i32) {
@@ -655,45 +700,9 @@ unsafe extern "C" fn plaque_index() -> i32 {
     if id > 0 && id <= host_string_count { id - 1 } else { -1 }
 }
 
-// Both clients consume the same payload. HW maps the effect after reading it.
-#[export_name = "CL_ReadParticleEffect"]
-unsafe extern "C" fn particle(origin: *mut Vec3, direction: *mut Vec3, color: *mut i32) -> i32 {
-    origin.write(coords());
-    direction.write(core::array::from_fn(|_| signed() as f32 / 16.0));
-    let count = byte();
-    color.write(byte());
-    if count == 255 { 1024 } else { count }
-}
-
-unsafe fn particle_tail(color: *mut i32, count: *mut i32, effect: *mut i32) {
-    color.write(short());
-    count.write(byte());
-    effect.write(byte());
-}
-
-#[export_name = "CL_ReadParticleEffect2"]
-unsafe extern "C" fn particle2(origin: *mut Vec3, min: *mut Vec3, max: *mut Vec3,
-                               color: *mut i32, count: *mut i32, effect: *mut i32) {
-    origin.write(coords());
-    min.write([float(), float(), float()]);
-    max.write([float(), float(), float()]);
-    particle_tail(color, count, effect);
-}
-
-#[export_name = "CL_ReadParticleEffect3"]
-unsafe extern "C" fn particle3(origin: *mut Vec3, bounds: *mut Vec3,
-                               color: *mut i32, count: *mut i32, effect: *mut i32) {
-    origin.write(coords());
-    bounds.write(core::array::from_fn(|_| byte() as f32));
-    particle_tail(color, count, effect);
-}
-
-#[export_name = "CL_ReadParticleEffect4"]
-unsafe extern "C" fn particle4(origin: *mut Vec3, radius: *mut f32,
-                               color: *mut i32, count: *mut i32, effect: *mut i32) {
-    origin.write(coords());
-    radius.write(byte() as f32);
-    particle_tail(color, count, effect);
+unsafe fn particle_tail(hw: Option<ParticleMap>) -> (i32, i32, i32) {
+    let (color, count, effect) = (short(), byte(), byte());
+    (color, count, hw.map_or(effect, |map| map(effect)))
 }
 
 // Retain Raven's two-stage wrapping: adding and subtracting a turn even
@@ -1243,37 +1252,6 @@ impl Packet {
             UpdateSound
         }
     }
-
-    unsafe fn particles(&mut self) -> Action {
-        match self.cmd {
-            svc::PARTICLE => {
-                self.y = particle(&mut self.origin, &mut self.a, &mut self.x);
-                Particle
-            }
-            svc::PARTICLE2 => {
-                particle2(&mut self.origin, &mut self.a, &mut self.b, &mut self.x, &mut self.y, &mut self.z);
-                Particle2
-            }
-            svc::PARTICLE3 => {
-                particle3(&mut self.origin, &mut self.a, &mut self.x, &mut self.y, &mut self.z);
-                Particle3
-            }
-            svc::PARTICLE4 => {
-                particle4(&mut self.origin, &mut self.a[0], &mut self.x, &mut self.y, &mut self.z);
-                Particle4
-            }
-            svc::EXPLOSION => {
-                explosion(&mut self.origin, &mut self.x, &mut self.y, &mut self.z);
-                Explosion
-            }
-            svc::RAIN_EFFECT => {
-                rain(&mut self.origin, &mut self.a, &mut self.x, &mut self.y,
-                     &mut self.z, &mut self.w, js() as i32);
-                Rain
-            }
-            _ => unreachable!(),
-        }
-    }
 }
 
 unsafe fn packet() -> &'static [u8] {
@@ -1551,7 +1529,7 @@ impl Packet {
             SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE => return self.sound(),
             UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
             KING_OF_HILL => sv_kingofhill = short() - 1,
-            PARTICLE | PARTICLE2 | PARTICLE3 | PARTICLE4 | RAIN_EFFECT | EXPLOSION => return self.particles(),
+            PARTICLE | PARTICLE2 | PARTICLE3 | PARTICLE4 | RAIN_EFFECT | EXPLOSION => return Particles,
             SPAWN_BASELINE | SPAWN_STATIC => return self.spawn(self.cmd == SPAWN_BASELINE),
             TEMP_ENTITY => return Temp,
             SET_PAUSE => { *F.paused = byte(); return Pause; }
@@ -1833,12 +1811,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Host_TryPollMessage(result: *mut i32) -> i32;
         fn Host_TrySendNop() -> i32;
         fn Sys_DoubleTime() -> f64;
-        fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
-        fn Host_TryParticle2(org: *mut f32, min: *mut f32, max: *mut f32, color: i32, effect: i32, count: i32) -> i32;
-        fn Host_TryParticle3(org: *mut f32, bounds: *mut f32, color: i32, effect: i32, count: i32) -> i32;
-        fn Host_TryParticle4(org: *mut f32, radius: f32, color: i32, effect: i32, count: i32) -> i32;
-        fn Host_TryExplosion(org: *mut f32, color: i32, radius: i32, count: i32) -> i32;
-        fn Host_TryRain(org: *mut f32, size: *mut f32, x: i32, y: i32, z: i32, color: i32, count: i32) -> i32;
         fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
         fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
         fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
@@ -1904,18 +1876,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BadSlot | BadFinale | BadSell | BadSoundEntity | BadUpdateEntity | BadBaseline |
             BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
             InvalidMessage | ReliableMessage | NotNop => return packet_error(&packet),
-            Particle => checked!(Host_TryParticle(
-                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.x, packet.y)),
-            Particle2 => checked!(Host_TryParticle2(
-                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.b.as_mut_ptr(), packet.x, packet.z, packet.y)),
-            Particle3 => checked!(Host_TryParticle3(
-                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.x, packet.z, packet.y)),
-            Particle4 => checked!(Host_TryParticle4(
-                packet.origin.as_mut_ptr(), packet.a[0], packet.x, packet.z, packet.y)),
-            Explosion => checked!(Host_TryExplosion(
-                packet.origin.as_mut_ptr(), packet.x, packet.y, packet.z)),
-            Rain => checked!(Host_TryRain(
-                packet.origin.as_mut_ptr(), packet.a.as_mut_ptr(), packet.x, packet.y, 0, packet.z, packet.w)),
+            Particles => checked!(particles(packet.cmd, None)),
             Sound => checked!(Host_TrySound(
                 packet.x, packet.y, *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.a[0], packet.a[1])),
             StaticSound => checked!(Host_TryStaticSound(
