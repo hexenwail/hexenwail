@@ -216,32 +216,33 @@ extern "C" fn init_shot_layer(ex: &mut ExplosionMotion, ice: i32, outer: i32, re
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_BoneGhost"]
-extern "C" fn bone_ghost(
-    ex: &mut ExplosionMotion, direction: &Vec3, now: f64, frames: i32, rolls: &[i32; 3],
+#[export_name = "HWCL_LaunchBonePiece"]
+extern "C" fn launch_bone_piece(
+    ex: &mut ExplosionMotion, direction: Option<&Vec3>, now: f64, frames: i32, rolls: &[i32; 13],
 ) {
-    for i in 0..3 {
-        let offset = (rolls[i] % 40 - 20) as f32;
-        ex.origin[i] = (ex.origin[i] + offset) - 8.0 * direction[i];
-        ex.velocity[i] = offset;
-    }
-    ex.velocity[2] += 30.0;
-    ex.flags = 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
-    ex.light = 128;
     ex.start = now;
-    ex.end = now + frames as f64 * 0.1;
-}
+    if let Some(direction) = direction {
+        for i in 0..3 {
+            let offset = (rolls[i] % 40 - 20) as f32;
+            ex.origin[i] = (ex.origin[i] + offset) - 8.0 * direction[i];
+            ex.velocity[i] = offset;
+        }
+        ex.velocity[2] += 30.0;
+        ex.flags = 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+        ex.light = 128;
+        ex.end = now + frames as f64 * 0.1;
+        return;
+    }
 
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_BoneShard"]
-extern "C" fn bone_shard(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 13]) {
+    // Shards stay at the impact point (Raven's integer 1/700 was zero).
+    // ROTATE | COLLIDE went into draw flags, not motion flags: no spin.
+    ex.flags = 3;
     for i in 0..3 {
         let speed = (300 + rolls[2 * i] % 400) as f32;
         ex.velocity[i] = if rolls[2 * i + 1] & 1 != 0 { -speed } else { speed };
         ex.angles[i] = (rolls[7 + i] % 700) as f32;
         ex.angular_velocity[i] = (rolls[10 + i] % 700) as f32;
     }
-    ex.start = now;
     // Keep Hexenwail's bounded lifetime, not Raven's overflowing rand() * 50.
     ex.end = now + (rolls[6] % 50) as f64 / 100.0;
 }

@@ -601,15 +601,40 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter)
 	}
 }
 
-extern void HWCL_BoneGhost (hwcl_explosion_t *ex, const vec3_t direction,
-		double now, int frames, const int rolls[3]);
-extern void HWCL_BoneShard (hwcl_explosion_t *ex, double now, const int rolls[13]);
+extern void HWCL_LaunchBonePiece (hwcl_explosion_t *ex, const vec3_t direction,
+		double now, int frames, const int rolls[13]);
 
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 {
 	if (!HWCL_TEntEmpty (ex->origin))
 		ex->endTime = ex->startTime;
+}
+
+static void HWCL_BonePieces (const vec3_t pos, const vec3_t direction, int count)
+{
+	const int model = direction ? HWM_GHOST : HWM_BONESHRD;
+	const int before = direction ? 3 : 6;
+	int rolls[13] = {0};
+
+	for (int i = 0; i < count; ++i)
+	{
+		/* Only shard lifetime, orientation and spin follow model lookup. */
+		for (int j = 0; j < before; ++j)
+			rolls[j] = rand();
+		hwcl_explosion_t *ex = HWCL_NewExplosion (model);
+		if (!ex)
+			break;
+		if (!direction)
+		{
+			for (int j = 6; j < 13; ++j)
+				rolls[j] = rand();
+			ex->frameFunc = HWCL_CheckSpaceThink;
+		}
+		VectorCopy (pos, ex->origin);
+		HWCL_LaunchBonePiece (ex, direction, cl.time, ex->model->numframes, rolls);
+		ex->data = 250;
+	}
 }
 
 extern int HWCL_MeteorBudget (double dt, int *last_roll);
@@ -1176,37 +1201,8 @@ static void HWCL_TEntEffect (int type)
 		ex = HWCL_NewImpactSprite (HWM_SM_EXPLD, pos, movedir);
 		if (ex)
 			ex->data = 250;
-		for (cnt2 = 0; cnt2 < cnt; cnt2++)
-		{
-			int rolls[3];
-			for (int j = 0; j < 3; ++j)
-				rolls[j] = rand();
-			ex = HWCL_NewExplosion (HWM_GHOST);
-			if (!ex)
-				break;
-			VectorCopy (pos, ex->origin);
-			HWCL_BoneGhost (ex, movedir, cl.time, ex->model->numframes, rolls);
-			ex->data = 250;
-		}
-		for (cnt2 = 0; cnt2 < 20; cnt2++)
-		{
-			/* Velocity draws precede model lookup, lifetime and spin follow it. */
-			int rolls[13];
-			for (int j = 0; j < 6; ++j)
-				rolls[j] = rand();
-			ex = HWCL_NewExplosion (HWM_BONESHRD);
-			if (!ex)
-				break;
-			/* the original's VectorMA (pos, 1/700, ...) is integer 0 */
-			VectorCopy (pos, ex->origin);
-			for (int j = 6; j < 13; ++j)
-				rolls[j] = rand();
-			HWCL_BoneShard (ex, cl.time, rolls);
-			ex->data = 250;
-			/* Raven wrote drawflags, not exflags: MLS style 3, no spin. */
-			ex->flags |= HWEX_ROTATE|HWEX_COLLIDE;
-			ex->frameFunc = HWCL_CheckSpaceThink;
-		}
+		HWCL_BonePieces (pos, movedir, cnt);
+		HWCL_BonePieces (pos, NULL, 20);
 		HWCL_TEntSoundChan (1, HWS_BONEPHIT, pos);
 		return;
 	}
