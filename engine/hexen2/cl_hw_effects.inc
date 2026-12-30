@@ -348,7 +348,10 @@ static qboolean HWCL_ParseStartEffect (void)
 					wire_type);
 		return true;
 	}
-	/* Validation above is deliberately complete before replacing the slot. */
+	/* Rust replaces the slot as soon as it re-reads the header. Do not
+	 * dispatch a partial record. Its replay may also stop short: the wire
+	 * carries all five turned bits, even for a three-bolt volley, and an
+	 * allocation failure can stop the loop before its last optional block. */
 	msg_readcount = start;
 	CL_ParseHWEffect (type);
 	msg_readcount = end;

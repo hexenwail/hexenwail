@@ -62,7 +62,6 @@ static int MSG_ReadShort (void)
 	if (msg_readcount + 2 > buf_len)
 	{
 		msg_badread = true;
-		msg_readcount = buf_len;
 		return -1;
 	}
 	v = (short)(buf[msg_readcount] | (buf[msg_readcount + 1] << 8));
@@ -82,13 +81,12 @@ static float MSG_ReadAngle (void)
 
 static float MSG_ReadFloat (void)
 {
-	int i;
-	float f = 0;
-
-	/* only the byte count matters here */
-	for (i = 0; i < 4; i++)
-		MSG_ReadByte ();
-	return f;
+	/* Like MSG_ReadShort, a truncated float fails without advancing. */
+	if (msg_readcount + 4 > buf_len)
+		msg_badread = true;
+	else
+		msg_readcount += 4;
+	return 0;	/* only the byte count matters here */
 }
 
 static void HWCL_SkipCoords (int count)
@@ -119,12 +117,17 @@ static void HWCL_SkipFloats (int count)
 		MSG_ReadFloat ();
 }
 
-/* The real CL_ParseHWEffect re-reads the message from the rewound cursor;
- * HWCL_ParseStartEffect forces the cursor back to the end of the payload
- * afterwards, so for byte accounting all that matters is that it ran. */
-static int parse_calls, last_parse_type;
+/* read_effect replaces the slot on entry, before reading any payload.
+ * Observe that boundary and return early: even if the renderer consumes
+ * nothing more, the next opcode must follow the complete wire record. */
+static int parse_calls, last_parse_type, last_slot, last_wire;
 static void CL_ParseHWEffect (int type)
-{ parse_calls++; last_parse_type = type; }
+{
+	parse_calls++;
+	last_slot = MSG_ReadByte ();
+	last_wire = MSG_ReadByte ();
+	last_parse_type = type;
+}
 
 static int update_calls, last_update_type;
 static void CL_UpdateHWEffect (int idx, int type, int command, float value,
@@ -148,6 +151,11 @@ static int dprintf_calls, printf_calls;
 static void Con_DPrintf (const char *fmt, ...) { (void)fmt; dprintf_calls++; }
 static void Con_Printf (const char *fmt, ...) { (void)fmt; printf_calls++; }
 
+/* All current layouts have translations. Also exercise a client that
+ * understands the volley wire format but has no crossbow renderer. */
+static int xbow_renderer = CE_HW_XBOWSHOOT;
+#undef CE_HW_XBOWSHOOT
+#define CE_HW_XBOWSHOOT xbow_renderer
 #include "../engine/hexen2/cl_hw_effects.inc"
 
 /* ------------------------------------------------------------------ */
@@ -194,9 +202,45 @@ static void run_exact (qboolean ok, int type, const char *what)
 /* svc_start_effect                                                     */
 /* ------------------------------------------------------------------ */
 
-/* Payload sizes after the index and type bytes, transcribed from
- * SV_SendEffect (engine/rust/src/sv_effect_hw.rs).  -1 marks the two
- * bolt-loop types, which are driven separately below. */
+/* Enter just after svc_start_effect, not at packet offset zero. */
+static void start_header (int wire)
+{
+	reset ();
+	put_byte (54);
+	put_byte (3);
+	put_byte (wire);
+}
+
+static void check_start (int kind, const char *what)
+{
+	int wire = buf[2], end = buf_len, before = parse_calls;
+
+	/* Include both header cuts and every cut inside optional bolt blocks.
+	 * No partial record may reach the slot-replacing callback. */
+	for (buf_len = 1; buf_len < end; buf_len++)
+	{
+		msg_readcount = 1;
+		msg_badread = false;
+		expect (!HWCL_ParseStartEffect (), "accepted a truncated start", wire);
+		expect (msg_badread && msg_readcount <= buf_len, "bad truncation cursor", wire);
+		expect (parse_calls == before, "replaced a slot on truncation", wire);
+	}
+
+	put_byte (SENTINEL);
+	msg_readcount = 1;
+	msg_badread = false;
+	run_exact (HWCL_ParseStartEffect (), wire, what);
+	if (kind == CE_NONE)
+		expect (parse_calls == before, "dispatched an unsupported effect", wire);
+	else
+	{
+		expect (parse_calls == before + 1, "expected one replay", wire);
+		expect (last_slot == 3 && last_wire == wire, "wrong replay header", wire);
+		expect (last_parse_type == kind, "wrong client effect type", wire);
+	}
+	buf_len = end;
+}
+
 /* Payload sizes in bytes after the index and type bytes, read off the
  * payload switch of SV_SendEffect (engine/rust/src/sv_effect_hw.rs),
  * with the type numbers from engine/hexenworld/shared/effects.h.  On the
@@ -261,6 +305,8 @@ static const struct { int type, size; const char *name; } start_spec[] =
 	{ 67,  6, "CE_BOMB" },
 	{ 68,  6, "CE_BRN_BOUNCE" },
 	{ 69,  6, "CE_LSHOCK" },
+	/* Client compatibility layout; hwsv does not emit type 72. */
+	{ 72,  6, "CE_FLOOR_EXPLOSION3" },
 	/* flash: origin only */
 	{ 10,  6, "CE_WHITE_FLASH" },
 	{ 12,  6, "CE_BLUE_FLASH" },
@@ -292,19 +338,29 @@ static const struct { int type, size; const char *name; } start_spec[] =
 	{ 45, 18, "CE_TRIPMINE" },
 };
 
+static int client_kind (int wire)
+{
+	/* IDs 1..41 agree. Starting at 42, use the client IDs in effects.h,
+	 * not the names redefined by the HW reader for its own wire table. */
+	static const int client_ids[] = {
+		63, 64, 65, 66, 67, 68, 69, 70, 15, 13,  /* 42..51 */
+		71, 72, 73, 74, 75, 45, 46, 47, 48, 49,  /* 52..61 */
+		50, 51, 52, 53, 54, 56, 57, 58, 59, 60,  /* 62..71 */
+		61, 62, 42                                /* 72..74 */
+	};
+	return wire <= 41 ? wire : client_ids[wire - 42];
+}
+
 static void test_start_fixed (void)
 {
 	size_t i;
 
 	for (i = 0; i < sizeof(start_spec) / sizeof(start_spec[0]); i++)
 	{
-		reset ();
-		put_byte (3);				/* effect slot index */
-		put_byte (start_spec[i].type);
+		int wire = start_spec[i].type;
+		start_header (wire);
 		put_bytes (start_spec[i].size, 1);
-		put_byte (SENTINEL);
-		run_exact (HWCL_ParseStartEffect (), start_spec[i].type,
-				start_spec[i].name);
+		check_start (client_kind (wire), start_spec[i].name);
 	}
 }
 
@@ -313,29 +369,35 @@ static void test_start_fixed (void)
  * turnedbolts. */
 static void test_start_bolts (void)
 {
-	int turned, extra_header;
+	int turned;
 	int type, k, n;
 
 	for (k = 0; k < 2; k++)
 	{
 		type = k ? 52 : 44;
-		/* CE_HWXBOWSHOOT writes bolts and randseed first */
-		extra_header = k ? 2 : 0;
-		for (turned = 0; turned < 32; turned++)
+		for (turned = 0; turned < 256; turned++)
 		{
-			reset ();
-			put_byte (3);
-			put_byte (type);
+			start_header (type);
 			put_bytes (6, 1);		/* origin[5] */
 			put_bytes (2, 1);		/* angle[0..1] */
-			put_bytes (extra_header, 1);
+			if (type == 52)
+			{
+				put_byte (3);	/* turns 3 and 4 still carry blocks */
+				put_byte (17);	/* randseed */
+			}
 			put_byte (turned);		/* turnedbolts */
-			put_byte (0x1f);		/* activebolts */
+			put_byte (7);			/* activebolts, independent of turns */
 			for (n = 0; n < 5; n++)
 				if (turned & (1 << n))
 					put_bytes (8, 1);
-			put_byte (SENTINEL);
-			run_exact (HWCL_ParseStartEffect (), type,
+			if (type == 52 && turned == 0x10)
+			{
+				int saved = xbow_renderer;
+				xbow_renderer = CE_NONE;
+				check_start (CE_NONE, "unsupported crossbow");
+				xbow_renderer = saved;
+			}
+			check_start (client_kind (type),
 					k ? "CE_HWXBOWSHOOT bolts" : "CE_HWSHEEPINATOR bolts");
 		}
 	}
@@ -345,24 +407,21 @@ static void test_start_bolts (void)
  * to refuse rather than misread the rest of the packet. */
 static void test_start_unknown (void)
 {
-	int before = printf_calls;
+	int wire;
 
-	reset ();
-	put_byte (3);
-	put_byte (200);				/* no such effect */
-	put_bytes (8, 1);
-	put_byte (SENTINEL);
-	checks++;
-	if (HWCL_ParseStartEffect ())
+	for (wire = 0; wire < 256; wire++)
 	{
-		failures++;
-		printf ("FAIL: start_effect accepted unknown type 200\n");
-	}
-	checks++;
-	if (printf_calls == before)
-	{
-		failures++;
-		printf ("FAIL: start_effect did not report unknown type 200\n");
+		int before = parse_calls, reports = printf_calls;
+		if (wire >= 1 && wire <= 74)
+			continue;
+		start_header (wire);
+		put_bytes (8, 1);
+		put_byte (SENTINEL);
+		msg_readcount = 1;
+		expect (!HWCL_ParseStartEffect (), "accepted unknown layout", wire);
+		expect (!msg_badread && msg_readcount == 3, "guessed unknown length", wire);
+		expect (parse_calls == before, "replayed unknown layout", wire);
+		expect (printf_calls == reports + 1, "did not report unknown layout", wire);
 	}
 }
 
@@ -507,35 +566,6 @@ static void test_multi (void)
 	}
 }
 
-/* ------------------------------------------------------------------ */
-/* truncation: a short packet must be refused, never over-read          */
-/* ------------------------------------------------------------------ */
-
-static void test_truncation (void)
-{
-	size_t i;
-	int n;
-
-	for (i = 0; i < sizeof(start_spec) / sizeof(start_spec[0]); i++)
-	{
-		for (n = 0; n < start_spec[i].size; n++)
-		{
-			reset ();
-			put_byte (3);
-			put_byte (start_spec[i].type);
-			put_bytes (n, 1);	/* one or more bytes short */
-			(void) HWCL_ParseStartEffect ();
-			checks++;
-			if (msg_readcount > buf_len)
-			{
-				failures++;
-				printf ("FAIL: %s read past the end of a truncated packet\n",
-						start_spec[i].name);
-			}
-		}
-	}
-}
-
 int main (void)
 {
 	test_start_fixed ();
@@ -544,7 +574,6 @@ int main (void)
 	test_update ();
 	test_turn ();
 	test_multi ();
-	test_truncation ();
 
 	if (failures)
 	{
