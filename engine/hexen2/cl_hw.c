@@ -70,7 +70,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_CENTERPRINT 26
 #define HW_SVC_SPAWNSTATICSOUND 29
 #define HW_SVC_FINALE 31
-#define HW_SVC_CDTRACK 32
 #define HW_SVC_SMALLKICK 34
 #define HW_SVC_BIGKICK 35
 #define HW_SVC_UPDATEENTERTIME 37
@@ -139,7 +138,6 @@ static struct
 	int viewentity;
 	int stats[MAX_CL_STATS];
 	int playerlevel[HWCL_MAX_CLIENTS];
-	char midi_name[MAX_QPATH];
 	hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS];
@@ -1097,13 +1095,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_SPAWNSTATICSOUND:
 			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
-			break;
-		case HW_SVC_CDTRACK:
-			hwcl_server_state.cdtrack = MSG_ReadByte ();
-			break;
-		case HW_SVC_MIDI_NAME:
-			q_strlcpy (hwcl_server_state.midi_name, MSG_ReadString (),
-					sizeof(hwcl_server_state.midi_name));
 			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();

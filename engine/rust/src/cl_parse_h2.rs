@@ -2430,11 +2430,13 @@ unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
             wire.coords();
             for _ in 0..3 { wire.angle_byte(); }
         }
+        32 | 44 | 83 => { wire.byte(); } // CD track, choke count, skipped player
         36 => { wire.byte(); wire.short(); }          // updateping: slot, ping
+        65 => { wire.string(); } // MIDI name
         69 => { wire.byte(); wire.byte(); wire.byte(); }   // targetupdate: angle, pitch, distance
+        72 => { wire.long(); } // players-in-view mask
         75 => { wire.byte(); wire.short(); wire.byte(); }  // updatedminfo
         76..=82 => { wire.byte(); wire.byte(); }      // siege info/team/losses, key and doc flags
-        83 => { wire.byte(); }                   // playerskipped
         _ => return 0,
     }
     1
