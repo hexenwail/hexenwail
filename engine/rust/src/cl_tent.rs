@@ -30,23 +30,82 @@ const LAVA_SPLASH: i32 = 10;
 const TELEPORT_SPLASH: i32 = 11;
 use crate::stream_kind as stream;
 
+// Payload bytes after the HW type. Shared H2 layouts and variable beams
+// bypass this table. Coordinates and shorts occupy two bytes, longs four.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "hwte_fixed_size"]
+static HW_FIXED_SIZE: [u8; 82] = {
+    let mut sizes = [0; 82];
+    sizes[2] = 1 + 6; // GUNSHOT: count, pos
+    sizes[4] = 6; // TAREXPLOSION: pos
+    sizes[12] = 1 + 6; // BLOOD: count, pos
+    sizes[13] = 6; // LIGHTNINGBLOOD: pos
+    sizes[33] = 6; // BIGGRENADE: pos
+    sizes[34] = 6 + 6 + 1 + 1; // CHUNK: pos, vel, type, count
+    sizes[35] = 1 + 6 + 6; // HWBONEPOWER: count, pos, movedir
+    sizes[36] = 1 + 6; // HWBONEPOWER2: hit, pos
+    sizes[37] = 6; // METEORHIT
+    sizes[38] = 6; // HWRAVENDIE
+    sizes[39] = 6; // HWRAVENEXPLODE
+    sizes[40] = 6 + 6 + 1 + 1; // XBOWHIT: pos, vel, type, damage
+    sizes[41] = 6 + 6 + 1; // CHUNK2: pos, volume, type
+    sizes[42] = 6 + 1; // ICEHIT: pos, person-or-wall
+    sizes[43] = 2; // ICESTORM: entity
+    sizes[44] = 6 + 4; // HWMISSILEFLASH: pos, two angle coords
+    sizes[46] = 2; // LIGHTNING_HAMMER: entity
+    sizes[47] = 6; // DRILLA_EXPLODE
+    sizes[49] = 6 + 2; // HWTELEPORT: pos, skin
+    sizes[50] = 6 + 2; // SWORD_EXPLOSION: pos, entity
+    sizes[51] = 6; // AXE_BOUNCE
+    sizes[52] = 6; // AXE_EXPLODE
+    sizes[53] = 6; // TIME_BOMB
+    sizes[54] = 6; // FIREBALL
+    sizes[55] = 2 + 6 + 6; // SUNSTAFF_POWER: entity, vel, pos
+    sizes[56] = 6; // PURIFY2_EXPLODE
+    sizes[57] = 6 + 4; // PLAYER_DEATH: pos, angle pitch force style
+    sizes[58] = 6 + 1 + 1 + 2; // PURIFY1_EFFECT: pos, angle, pitch, dist
+    sizes[59] = 6 + 2; // TELEPORT_LINGER: pos, duration coord
+    sizes[60] = 6 + 6; // LINE_EXPLOSION: start, end
+    sizes[61] = 6 + 4; // METEOR_CRUSH: pos, long max distance
+    sizes[63] = 6; // ACIDBALL
+    sizes[64] = 6; // ACIDBLOB
+    sizes[65] = 6 + 3; // FIREWALL: pos, angle, pitch, count
+    sizes[66] = 6; // FIREWALL_IMPACT
+    sizes[67] = 6 + 1; // HWBONERIC: pos, count
+    sizes[68] = 6 + 3 + 4; // POWERFLAME: pos, angle pitch count, long time
+    sizes[69] = 6 + 4; // BLOODRAIN: pos, angle pitch length health
+    sizes[70] = 6 + 3; // AXE: pos, angle, pitch, trail
+    sizes[71] = 6 + 3; // PURIFY2_MISSILE
+    sizes[72] = 6 + 3; // SWORD_SHOT
+    sizes[73] = 6 + 3; // ICESHOT
+    sizes[74] = 6 + 3; // METEOR
+    sizes[75] = 6 + 1 + 1 + 2 + 1; // LIGHTNINGBALL: pos, ang, pitch, speed, trail
+    sizes[76] = 6 + 3; // MEGAMETEOR
+    sizes[77] = 2 + 2; // CUBEBEAM: two entities
+    sizes[78] = 2 + 6; // LIGHTNINGEXPLODE: entity, pos
+    sizes[79] = 6 + 3; // ACID_BALL_FLY
+    sizes[80] = 6 + 3; // ACID_BLOB_FLY
+    sizes
+};
+
 // Only identical payloads can enter the H2 decoder. In particular HW gunshot
 // carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TEntRoute"]
 extern "C" fn tent_route(wire: i32) -> i32 {
-    // Negative routes select HW readers in cl_hw_tent.inc. Leave unknown
-    // IDs to the fixed-size table, which rejects entries with no layout.
+    // Negative routes select HW readers in cl_hw_tent.inc.
     const TABLE: i32 = -1;
     const IMPACT: i32 = -2;
     const BEAM: i32 = -3;
+    const UNKNOWN: i32 = -4;
     match wire {
         SPIKE | SUPER | EXPLODE | WIZ | KNIGHT | LIGHTNING1 | LIGHTNING2 | LIGHTNING3
         | LAVA_SPLASH | TELEPORT_SPLASH | stream::CHAIN..=stream::FAMINE => wire,
         62 => stream::SMALL,
         GUN | TAR | BLOOD | LIGHTNING_BLOOD => IMPACT,
         45 | 81 => BEAM,
-        _ => TABLE,
+        _ if HW_FIXED_SIZE.get(wire as usize).copied().unwrap_or(0) != 0 => TABLE,
+        _ => UNKNOWN,
     }
 }
 

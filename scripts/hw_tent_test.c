@@ -5194,7 +5194,14 @@ int main (void)
 	/* Exercise every byte, including H2-only pulse and Quake aliases. */
 	for (int wire = 0; wire <= 255; ++wire)
 	{
-		int expected = HWTE_ROUTE_TABLE;
+		int expected = HWTE_ROUTE_UNKNOWN, size = 0;
+		for (size_t j = 0; j < sizeof(spec) / sizeof(spec[0]); ++j)
+			if (spec[j].type == wire)
+			{
+				expected = HWTE_ROUTE_TABLE;
+				size = spec[j].size;
+				break;
+			}
 		switch (wire)
 		{
 		case HWTE_SPIKE: case HWTE_SUPERSPIKE: case HWTE_EXPLOSION:
@@ -5217,6 +5224,9 @@ int main (void)
 			break;
 		}
 		expect (HWCL_TEntRoute (wire) == expected, "HW payload route and H2 remap", wire);
+		if (wire < HWTE_COUNT)
+			expect (hwte_fixed_size[wire] == (expected >= 0 ? 0 : size),
+					"HW fixed payload size matches writer", wire);
 	}
 	begin (HWTE_STREAM_LIGHTNING_SMALL);
 	put_bytes (16, 1);

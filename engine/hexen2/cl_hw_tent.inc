@@ -63,66 +63,12 @@ enum
 	HWTE_COUNT
 };
 
-/* Fixed payload sizes in bytes after the type byte, for every type whose
- * layout does not depend on its own contents.  0 means "not fixed": either
- * handled explicitly below or not a HexenWorld temp entity at all.  On the
- * wire a coord and a short are 2 bytes, a long 4. */
-static const unsigned char hwte_fixed_size[HWTE_COUNT] =
-{
-	[HWTE_TAREXPLOSION]	= 6,		/* pos */
-	[HWTE_GUNSHOT]		= 1 + 6,	/* count, pos */
-	[HWTE_BLOOD]		= 1 + 6,	/* count, pos */
-	[HWTE_LIGHTNINGBLOOD]	= 6,		/* pos */
-	[HWTE_BIGGRENADE]	= 6,		/* pos */
-	[HWTE_CHUNK]		= 6 + 6 + 1 + 1,	/* pos, vel, type, count */
-	[HWTE_CHUNK2]		= 6 + 6 + 1,	/* pos, volume, type */
-	[HWTE_HWBONEPOWER]	= 1 + 6 + 6,	/* count, pos, movedir */
-	[HWTE_HWBONEPOWER2]	= 1 + 6,	/* hit, pos */
-	[HWTE_METEORHIT]	= 6,
-	[HWTE_HWRAVENDIE]	= 6,
-	[HWTE_HWRAVENEXPLODE]	= 6,
-	[HWTE_XBOWHIT]		= 6 + 6 + 1 + 1,	/* pos, vel, type, damage */
-	[HWTE_ICEHIT]		= 6 + 1,	/* pos, person-or-wall */
-	[HWTE_ICESTORM]		= 2,		/* entity */
-	[HWTE_HWMISSILEFLASH]	= 6 + 4,	/* pos, two angle coords */
-	[HWTE_LIGHTNING_HAMMER]	= 2,		/* entity */
-	[HWTE_DRILLA_EXPLODE]	= 6,
-	[HWTE_HWTELEPORT]	= 6 + 2,	/* pos, skin */
-	[HWTE_SWORD_EXPLOSION]	= 6 + 2,	/* pos, entity */
-	[HWTE_AXE_BOUNCE]	= 6,
-	[HWTE_AXE_EXPLODE]	= 6,
-	[HWTE_TIME_BOMB]	= 6,
-	[HWTE_FIREBALL]		= 6,
-	[HWTE_SUNSTAFF_POWER]	= 2 + 6 + 6,	/* entity, vel, pos */
-	[HWTE_PURIFY2_EXPLODE]	= 6,
-	[HWTE_PLAYER_DEATH]	= 6 + 4,	/* pos, angle pitch force style */
-	[HWTE_PURIFY1_EFFECT]	= 6 + 1 + 1 + 2,	/* pos, angle, pitch, dist */
-	[HWTE_TELEPORT_LINGER]	= 6 + 2,	/* pos, duration coord */
-	[HWTE_LINE_EXPLOSION]	= 6 + 6,	/* start, end */
-	[HWTE_METEOR_CRUSH]	= 6 + 4,	/* pos, long max distance */
-	[HWTE_ACIDBALL]		= 6,
-	[HWTE_ACIDBLOB]		= 6,
-	[HWTE_FIREWALL]		= 6 + 3,	/* pos, angle, pitch, count */
-	[HWTE_FIREWALL_IMPACT]	= 6,
-	[HWTE_HWBONERIC]	= 6 + 1,	/* pos, count */
-	[HWTE_POWERFLAME]	= 6 + 3 + 4,	/* pos, angle pitch count, long time */
-	[HWTE_BLOODRAIN]	= 6 + 4,	/* pos, angle pitch length health */
-	[HWTE_AXE]		= 6 + 3,	/* pos, angle, pitch, trail */
-	[HWTE_PURIFY2_MISSILE]	= 6 + 3,
-	[HWTE_SWORD_SHOT]	= 6 + 3,
-	[HWTE_ICESHOT]		= 6 + 3,
-	[HWTE_METEOR]		= 6 + 3,
-	[HWTE_LIGHTNINGBALL]	= 6 + 1 + 1 + 2 + 1,	/* pos, ang, pitch, speed, trail */
-	[HWTE_MEGAMETEOR]	= 6 + 3,
-	[HWTE_CUBEBEAM]		= 2 + 2,	/* two entities */
-	[HWTE_LIGHTNINGEXPLODE]	= 2 + 6,	/* entity, pos */
-	[HWTE_ACID_BALL_FLY]	= 6 + 3,
-	[HWTE_ACID_BLOB_FLY]	= 6 + 3,
-};
+_Static_assert (HWTE_COUNT == 82, "cl_tent.rs fixed payload table");
+extern const unsigned char hwte_fixed_size[HWTE_COUNT];
 
-/* Nonnegative routes are ready for CL_ParseTEntType. The table route
- * still needs a known payload size before the packet can be consumed. */
-enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3 };
+/* Nonnegative routes are ready for CL_ParseTEntType. Only the table
+ * route guarantees a nonzero size and an in-range HW index. */
+enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3, HWTE_ROUTE_UNKNOWN = -4 };
 extern int HWCL_TEntRoute (int type);
 
 static void HWCL_SkipBytes (int count)
@@ -184,9 +130,9 @@ static qboolean HWCL_ParseTempEntity (void)
 				cl.time, HWCL_EmitMotion));
 		return true;
 
-	default:
-		if (type >= 0 && type < HWTE_COUNT && hwte_fixed_size[type])
+	case HWTE_ROUTE_TABLE:
 		{
+			const int size = hwte_fixed_size[type];
 			/* No world yet: svc_serverdata cleared it and the model
 			 * list has not loaded.  Effects trace against the world
 			 * (TE_FIREWALL finds the floor), and Mod_PointInLeaf
@@ -195,7 +141,7 @@ static qboolean HWCL_ParseTempEntity (void)
 			 * and drop. */
 			if (!cl.worldmodel)
 			{
-				HWCL_SkipBytes (hwte_fixed_size[type]);
+				HWCL_SkipBytes (size);
 				return true;
 			}
 			start = msg_readcount;
@@ -203,15 +149,14 @@ static qboolean HWCL_ParseTempEntity (void)
 			streams = hwcl_tent_streams;
 			HWCL_TEntEffect (type);
 			count = msg_readcount - start;
-			if (count != hwte_fixed_size[type] && !msg_badread)
+			if (count != size && !msg_badread)
 			{
 				hwte_size_mismatches++;
 				Con_DPrintf ("HexenWorld temp entity %d read %d bytes, "
-						"expected %d\n", type, count,
-						hwte_fixed_size[type]);
+						"expected %d\n", type, count, size);
 			}
-			if (count < hwte_fixed_size[type])
-				HWCL_SkipBytes (hwte_fixed_size[type] - count);
+			if (count < size)
+				HWCL_SkipBytes (size - count);
 			/* developer 2: this is one line per temp entity, which
 			 * is dozens a second under weapon fire */
 			if (developer.integer >= 2)
@@ -220,6 +165,7 @@ static qboolean HWCL_ParseTempEntity (void)
 						hwcl_tent_streams - streams);
 			return true;
 		}
+	default:
 		Con_DPrintf ("HexenWorld temp entity %d is not a HexenWorld type\n", type);
 		return false;
 	}
