@@ -143,6 +143,11 @@ function(engine_rs_archive variant)
         endif()
     endif()
     set(_cargo_env ${CMAKE_COMMAND} -E env ${_rust_export_env} CARGO_TARGET_DIR=${_rust_target_dir})
+    # Keep the dedicated archives within their stripped release budgets.
+    # Leave the client, test archives and standalone Cargo profiles unchanged.
+    if(variant STREQUAL "h2ded" OR variant STREQUAL "hwsv")
+        list(APPEND _cargo_env CARGO_PROFILE_RELEASE_OPT_LEVEL=s)
+    endif()
     set(_cargo_args --release --locked ${_cargo_config} --manifest-path ${_manifest} ${_rust_target_args})
     set(_cargo_build ${CARGO_EXECUTABLE} build ${_cargo_args} --no-default-features --features ${_cargo_features})
     if(RUST_ARCHIVE_ONLY AND RUST_DEPS_ONLY)

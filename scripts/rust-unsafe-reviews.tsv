@@ -48,3 +48,18 @@ engine/rust/src/snd_playback/midi.rs	#2107: The registered driver and current ha
 engine/rust/src/snd_playback/music.rs	#2107: Keep selection strings terminated and readable; respect the declared output capacity.
 engine/rust/src/snd_playback/music_client.rs	#2107: Read into aligned scratch space and consume only bytes returned by the codec before close.
 engine/rust/src/snd_playback/silent.rs	#2107: Borrow initialized cvars and engine-owned arguments only for the current dispatch.
+engine/rust/src/lib.rs	#2109: VM exports forward the body’s host and pointer contract. Checked callers keep the output slot valid through callbacks; cancellation publishes nothing.
+engine/rust/src/movement.rs	#2109: Math adapters take numeric values by copy and do not retain caller storage.
+engine/rust/src/pmove.rs	#2109: The active movement context owns the player state and bounded collision lists; release temporary borrows before tracing.
+engine/rust/src/pmovetst.rs	#2109: Each test uses the current player hulls and live physical entities; trace outputs must remain writable for the call.
+engine/rust/src/sv_move.rs	#2109: Monster movement reads live edicts and copies vectors before callbacks that can relink or free entities.
+engine/rust/src/sv_phys.rs	#2109: Physics uses current server storage; callbacks may change either participant, and traces must not borrow temporary vectors.
+engine/rust/src/sv_phys_move.rs	#2109: Frame traversal uses the host edict layout and must re-read mutable state after think and movement callbacks.
+engine/rust/src/sv_phys_push.rs	#2109: Bound saved pusher state to the host edict capacity and avoid exclusive borrows across collision and rollback callbacks.
+engine/rust/src/sv_phys_walk.rs	#2109: Walking uses copied trial state and live edicts; client and touch callbacks can invalidate earlier field borrows.
+engine/rust/src/sv_pursuit.rs	#2109: Pursuit decisions use the current enemy and actor slots; movement callbacks can change both before the next attempt.
+engine/rust/src/world_area.rs	#2109: The server owns the fixed area tree; rebuilding invalidates all previous node links.
+engine/rust/src/world_hull.rs	#2109: The selected hull must outlive the trace; the server serializes reuse of the scratch box hull.
+engine/rust/src/world_link.rs	#2109: Area links point into the current world and edict arena; trigger callbacks may remove or relink entries.
+engine/rust/src/world_move.rs	#2109: Collision candidates use live arena slots and model hulls; separate query storage from writable trace results.
+engine/rust/src/world_trace.rs	#2109: Hull clipnodes and planes belong to the current model. Trace inputs stay readable and output storage stays writable through traversal.
