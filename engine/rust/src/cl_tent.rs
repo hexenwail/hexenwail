@@ -1040,13 +1040,18 @@ extern "C" fn launch_meteor(ex: &mut ExplosionMotion, now: f64, draw: extern "C"
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_MeteorImpact"]
-extern "C" fn meteor_impact(
-    ex: &mut ExplosionMotion, distance: &mut f32, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
-) -> i32 {
-    *distance = (*distance as f64 - 1600.0 * dt) as f32;
+#[repr(C)]
+struct MeteorFlight {
+    origin: Vec3,
+    previous: Vec3,
+    distance: f32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn meteor_impact(ex: &mut MeteorFlight, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32) -> i32 {
+    ex.distance = (ex.distance as f64 - 1600.0 * dt) as f32;
     let bursts = if dt <= 0.05 { 12 } else { 5 };
-    if *distance <= 0.0 { return bursts; }
+    if ex.distance <= 0.0 { return bursts; }
 
     let mut last = ex.previous;
     for step in 1..=10 {
@@ -1077,16 +1082,26 @@ struct Burst {
 // Allocation can recycle the meteor itself. Pass the live centre through
 // both callbacks without borrowing the slot across sprite emission.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryMeteorBurst"]
-extern "C" fn try_meteor_burst(
-    centre: *mut f32, count: i32, draw: extern "C" fn() -> i32,
+#[export_name = "HWCL_TryMeteorStep"]
+extern "C" fn try_meteor_step(
+    slot: *mut u8, flight: &mut MeteorFlight, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
+    commit: extern "C" fn(*mut u8, &MeteorFlight) -> *mut f32, draw: extern "C" fn() -> i32,
     emit: extern "C" fn(i32, *const f32, &mut Burst) -> i32,
     sound: extern "C" fn(i32, *mut f32) -> i32,
+    retire: extern "C" fn(*mut u8),
 ) -> i32 {
+    let count = meteor_impact(flight, dt, empty);
+    let centre = commit(slot, flight);
+    if count == 0 { return 0; }
     let status = try_burst_sprites(61, centre, count, 1, draw, emit);
     if status != 0 { return status; }
     let id = effect_sound(61, 0, draw);
-    if id < 0 { 0 } else { sound(id, centre) }
+    if id >= 0 {
+        let status = sound(id, centre);
+        if status != 0 { return status; }
+    }
+    retire(slot);
+    0
 }
 
 // Jitter precedes model selection. Even a missing model consumes these
