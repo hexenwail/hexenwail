@@ -175,6 +175,35 @@ extern "C" fn step_explosion(
     frame
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_SpiralFlame"]
+extern "C" fn spiral_flame(
+    ex: &mut ExplosionMotion, right: &Vec3, up: &Vec3, lateral: f32, vertical: f32,
+) {
+    for i in 0..3 {
+        // Keep the two VectorMA roundings, including the double 4.0 multiplier.
+        ex.origin[i] += lateral * right[i];
+        ex.origin[i] += vertical * up[i];
+        ex.velocity[i] = (ex.velocity[i] as f64 + lateral as f64 * 4.0 * right[i] as f64) as f32;
+        ex.velocity[i] = (ex.velocity[i] as f64 + vertical as f64 * 4.0 * up[i] as f64) as f32;
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PlaceFlame"]
+extern "C" fn place_flame(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, step: i32, ground: i32, rolls: &[i32; 3],
+) {
+    ex.origin[0] += (rolls[0] % 8 - 4) as f32;
+    ex.origin[1] += (rolls[1] % 8 - 4) as f32;
+    ex.origin[2] += (rolls[2] % 6 + if ground != 0 { 21 } else { -3 }) as f32;
+    if ground == 0 {
+        ex.flags |= 128; // DRF_TRANSLUCENT
+    }
+    ex.start = now + 0.3 / 8.0 * step as f64;
+    ex.end = ex.start + frames as f64 * 0.05;
+}
+
 /// # Safety
 /// The client exclusively owns count > 0 C explosion records and a disjoint
 /// generation array of the same length. Offsets select aligned, initialized
