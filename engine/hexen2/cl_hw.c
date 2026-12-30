@@ -614,27 +614,25 @@ static int HWCL_UpdateIdentity (int command)
 #include "cl_hw_effects.inc"
 
 
-extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, double msgtime,
-		qboolean player, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
-extern int HWCL_TryPlayerAppearance (entity_t *ent, hwcl_player_presentation_t *players,
-		int slot, qboolean model_changed, const hwcl_entity_state_t *state);
+extern int HWCL_TryProjectPacket (entity_t *ent, qmodel_t *model, double msgtime,
+		hwcl_player_presentation_t *player, int slot, const hwcl_entity_state_t *state,
+		qboolean advance, qboolean model_changed, qboolean *reset);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		qboolean player, qboolean new_update)
 {
 	entity_t *ent = &cl_entities[entitynum];
+	hwcl_player_presentation_t *presentation = player ? &hwcl_player_presentation[entitynum - 1] : NULL;
 	qmodel_t *model;
 	qboolean model_changed;
 	qboolean reset;
 
-	model = HWCL_RenderModel (state->modelindex, player ? &hwcl_player_presentation[entitynum - 1] : NULL);
+	model = HWCL_RenderModel (state->modelindex, presentation);
 	model_changed = ent->model != model;
 	if (model_changed && ent->efrag)
 		R_RemoveEfrags (ent);
-	reset = HWCL_ProjectPacketPose (ent, model, cl.mtime[0], player, state, new_update, model_changed);
-	if (player)
-		Host_Propagate (HWCL_TryPlayerAppearance (ent, hwcl_player_presentation,
-				entitynum - 1, model_changed, state));
+	Host_Propagate (HWCL_TryProjectPacket (ent, model, cl.mtime[0], presentation,
+			entitynum - 1, state, new_update, model_changed, &reset));
 
 	if (model_changed && model && cl.worldmodel)
 		R_AddEfrags (ent);

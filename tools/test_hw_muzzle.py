@@ -125,7 +125,7 @@ message untouched; the ravens never slid; the cvar off mid-slide; two
 shots' missiles that could have swapped both dropped.
 
 For the packet entities it compiles cl_hw.c's HWCL_CopyEntity and
-HWCL_ClearEntity (hwcl_entity_state_t and HWCL_ProjectPacketPose as the
+HWCL_ClearEntity (hwcl_entity_state_t and HWCL_TryProjectPacket as the
 files have them) and cl_muzzle.c's CL_Muzzle_NewHWEntity,
 CL_Muzzle_HWEntities, CL_Muzzle_BeginFrame, CL_Muzzle_Apply and
 CL_Muzzle_Clear, drives them as HWCL_ApplyState and the relink do, and
@@ -1714,8 +1714,8 @@ static qboolean HWCL_Active (void) { return true; }
 static mzslide_t *MZ_Parent (int num) { (void) num; return NULL; }
 static void R_RemoveEfrags (entity_t *ent) { ent->efrag = NULL; }
 static void R_AddEfrags (entity_t *ent) { (void) ent; }
-typedef struct { char skin[64]; int playerclass, topcolor, bottomcolor, translation_dirty; } presentation_t;
-static presentation_t hwcl_player_presentation[32];
+typedef struct { char skin[64]; int playerclass, topcolor, bottomcolor, translation_dirty; } hwcl_player_presentation_t;
+static hwcl_player_presentation_t hwcl_player_presentation[32];
 static void Host_Propagate (int status) { if (status) abort(); }
 /* This replay runs before scoreboard allocation. No translation callback
  * may run until a scoreboard exists. */
@@ -1754,14 +1754,13 @@ const parse_fields_t H2_ParseFields = {
 		[17] = offsetof(entity_t, abslight), [18] = offsetof(entity_t, alpha),
 	}
 };
-extern int HWCL_TryPlayerAppearance (entity_t *ent, presentation_t *players,
-		int slot, qboolean changed, const hwcl_entity_state_t *state);
 #include "cl_parse_renderer.h"
 const cl_parse_renderer_t H2_ParseRenderer = {
 	.colors = &vid.colormap, .numframes = offsetof(qmodel_t, numframes)
 };
-extern qboolean HWCL_ProjectPacketPose (entity_t *ent, qmodel_t *model, double msgtime,
-		qboolean player, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
+extern int HWCL_TryProjectPacket (entity_t *ent, qmodel_t *model, double msgtime,
+		hwcl_player_presentation_t *player, int slot, const hwcl_entity_state_t *state,
+		qboolean advance, qboolean model_changed, qboolean *reset);
 static qmodel_t *HWCL_RenderModel (int index, const void *player)
 {
 	(void) player;

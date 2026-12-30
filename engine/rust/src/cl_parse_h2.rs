@@ -1179,25 +1179,6 @@ unsafe fn bind_palette(e: *mut u8, source: *mut u8, visible: *mut u8) {
     field!(e, colormap, *mut u8) = visible;
 }
 
-#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
-#[export_name = "HWCL_TryPlayerAppearance"]
-unsafe extern "C" fn try_player_appearance(
-    ent: *mut u8, players: *mut [Presentation; 32], slot: i32, model_changed: i32,
-    state: *const crate::cl_entities_hw::Entity,
-) -> i32 {
-    let Some(player) = (&mut *players).get_mut(slot as usize) else { return 0 };
-    // Alias skin dimensions can change even with identical userinfo.
-    if model_changed != 0 { player.dirty = 1; }
-    if let Some(score) = score_slot(slot) {
-        let status = publish_palette(ent, player, score, slot);
-        if status != 0 { return status; }
-    }
-    // Translation sees the previous skin. Borrow the packet only after
-    // the renderer returns, even when no scoreboard has arrived yet.
-    apply_packet_fields(ent, &*state);
-    0
-}
-
 #[cfg(feature = "cl_hw_serverdata")]
 unsafe fn publish_palette(ent: *mut u8, player: *mut Presentation, score: *mut Score, slot: i32) -> i32 {
     project_player(&mut *player, &mut *score, 1);
@@ -2376,12 +2357,14 @@ unsafe extern "C" fn next_entity(
 
 // Dynamic poses belong to the interpolation and prediction paths. Do not
 // replace the baseline origin or angles with the incoming packet sample.
-#[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_ProjectPacketPose"]
-unsafe extern "C" fn project_packet_pose(
-    ent: *mut u8, model: Model, msgtime: f64, player: i32,
-    state: &crate::cl_entities_hw::Entity, advance: i32, model_changed: i32,
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
+#[export_name = "HWCL_TryProjectPacket"]
+unsafe extern "C" fn try_project_packet(
+    ent: *mut u8, model: Model, msgtime: f64, player: *mut Presentation, slot: i32,
+    packet: *const crate::cl_entities_hw::Entity, advance: i32, model_changed: i32,
+    reset_out: *mut i32,
 ) -> i32 {
+    let state = &*packet;
     let base = &mut field!(ent, baseline, Base);
     let reset = base.flags & BE_ON == 0 || model_changed != 0;
     base.flags = BE_ON;
@@ -2396,13 +2379,22 @@ unsafe extern "C" fn project_packet_pose(
     field!(ent, msgtime, f64) = msgtime;
     field!(ent, model, Model) = model;
     field!(ent, frame, i32) = model_frame(model, state.frame);
-    // Only players need a translation callback between pose and paint.
-    if player == 0 {
+    *reset_out = reset as i32;
+
+    // Translation sees the new model and pose, but the previous skin.
+    // End packet and pose borrows before entering the renderer.
+    if player.is_null() {
         let colors = *H2_ParseRenderer.colors;
         bind_palette(ent, colors, colors);
-        apply_packet_fields(ent, state);
+    } else {
+        // Alias skin dimensions can change even with identical userinfo.
+        if model_changed != 0 { (*player).dirty = 1; }
+        if let Some(score) = score_slot(slot) {
+            checked!(publish_palette(ent, player, score, slot));
+        }
     }
-    reset as i32
+    apply_packet_fields(ent, &*packet);
+    0
 }
 
 #[cfg(feature = "cl_entities_hw")]

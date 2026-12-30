@@ -1444,20 +1444,24 @@ static void hw_appearance (void)
 	 * palette copy until then and don't repeat it for an unchanged slot. */
 	entity_t early = {0};
 	hwcl_entity_state_t packet = {0};
+	qboolean reset;
 	colors[sizeof(colors) - 1] = 73;
-	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 0);
+	assert (HWCL_TryProjectPacket (&early, NULL, 1, &hwcl_player_presentation[1], 1,
+			&packet, true, false, &reset) == 0);
 	assert (scores[1].playerclass == 1 && hwcl_player_presentation[1].translation_dirty);
 	assert (early.sourcecolormap == scores[1].translations && early.colormap == early.sourcecolormap);
 	assert (early.colormap[sizeof(colors) - 1] == 0);
-	early.model = &model;
-	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 0);
+	assert (HWCL_TryProjectPacket (&early, &model, 2, &hwcl_player_presentation[1], 1,
+			&packet, true, true, &reset) == 0);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	colors[sizeof(colors) - 1] = 0;
-	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 0);
+	assert (HWCL_TryProjectPacket (&early, &model, 3, &hwcl_player_presentation[1], 1,
+			&packet, true, false, &reset) == 0);
 	assert (early.colormap[sizeof(colors) - 1] == 73);
 	cl.scores = NULL;
 	packet.skinnum = 4;
-	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, true, &packet) == 0);
+	assert (HWCL_TryProjectPacket (&early, &model, 4, &hwcl_player_presentation[1], 1,
+			&packet, true, true, &reset) == 0);
 	assert (early.skinnum == 4);
 	assert (hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	cl.scores = scores;
@@ -1466,16 +1470,20 @@ static void hw_appearance (void)
 	hwcl_player_presentation[1].topcolor = 12;
 	cancel_print = 1;
 	packet.skinnum = 9;
-	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 3);
-	assert (early.skinnum == 4);
+	assert (HWCL_TryProjectPacket (&early, &model, 5, &hwcl_player_presentation[1], 1,
+			&packet, true, false, &reset) == 3);
+	assert (!reset && early.msgtime == 5 && early.skinnum == 4);
 	cancel_print = 0;
 	assert (hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	hwcl_player_presentation[1].topcolor = 0;
-	assert (HWCL_TryPlayerAppearance (&early, hwcl_player_presentation, 1, false, &packet) == 0);
+	assert (HWCL_TryProjectPacket (&early, &model, 6, &hwcl_player_presentation[1], 1,
+			&packet, true, false, &reset) == 0);
 	assert (early.skinnum == 9);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 0);
 	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
-	assert (HWCL_TryPlayerAppearance (&cl_entities[3], hwcl_player_presentation, 2, false, &packet) == 0);
+	entity_t local = {0};
+	assert (HWCL_TryProjectPacket (&local, NULL, 7, &hwcl_player_presentation[2], 2,
+			&packet, true, false, &reset) == 0);
 	assert (scores[2].playerclass == 4 && hwcl_player_presentation[2].translation_dirty);
 
 	appearance ("paladin.pcx", 0, -1, 11);
@@ -1690,7 +1698,9 @@ static void packet_baseline (void)
 		.alpha = -1, .origin = {91, 92, 93}, .angles = {4, 5, 6}
 	};
 	vec3_t *origins = ent.msg_origins, *angles = ent.msg_angles;
-	assert (HWCL_ProjectPacketPose (&ent, NULL, 12.5, false, &state, false, false));
+	qboolean reset;
+	assert (!HWCL_TryProjectPacket (&ent, NULL, 12.5, NULL, 39, &state, false, false, &reset));
+	assert (reset);
 	assert (ent.frame == 258 && ent.forcelink && ent.msgtime == 12.5);
 	assert (origins[0][0] == 91 && origins[1][0] == 91 && angles[0][1] == 5 && angles[1][1] == 5);
 	assert (ent.baseline.flags == BE_ON && ent.baseline.modelindex == 513 && ent.baseline.frame == 2);
@@ -1706,17 +1716,20 @@ static void packet_baseline (void)
 
 	ent.model = &model;
 	model.numframes = 0;
-	assert (!HWCL_ProjectPacketPose (&ent, &model, 12.5, false, &state, false, false));
+	assert (!HWCL_TryProjectPacket (&ent, &model, 12.5, NULL, 39, &state, false, false, &reset));
+	assert (!reset);
 	assert (ent.frame == 258);
 	state.origin[0] = 100;
 	state.angles[1] = 15;
 	model.numframes = 259;
-	assert (!HWCL_ProjectPacketPose (&ent, &model, 12.75, false, &state, true, false));
+	assert (!HWCL_TryProjectPacket (&ent, &model, 12.75, NULL, 39, &state, true, false, &reset));
+	assert (!reset);
 	assert (ent.frame == 258 && ent.forcelink && ent.msgtime == 12.75);
 	assert (origins[0][0] == 100 && origins[1][0] == 91 && angles[0][1] == 15 && angles[1][1] == 5);
 	ent.forcelink = false;
 	model.numframes = 258;
-	assert (!HWCL_ProjectPacketPose (&ent, &model, 12.75, false, &state, false, false));
+	assert (!HWCL_TryProjectPacket (&ent, &model, 12.75, NULL, 39, &state, false, false, &reset));
+	assert (!reset);
 	assert (!ent.forcelink && ent.frame == 0 && ent.baseline.frame == 2 && state.frame == 258);
 	assert (origins[1][0] == 91 && angles[1][1] == 5);
 	state.origin[0] = -60;
@@ -1726,9 +1739,9 @@ static void packet_baseline (void)
 	state.skinnum = 15;
 	ent.model = NULL;
 	model.numframes = 4;
-	assert (HWCL_ProjectPacketPose (&ent, &model, 13, true, &state, false, true));
-	assert (ent.skinnum == 9 && ent.colormap == translated && ent.sourcecolormap == translated);
-	assert (!HWCL_TryPlayerAppearance (&ent, hwcl_player_presentation, 0, true, &state));
+	assert (!HWCL_TryProjectPacket (&ent, &model, 13, &hwcl_player_presentation[0], 0,
+			&state, false, true, &reset));
+	assert (reset);
 	assert (ent.skinnum == 15 && ent.colormap == translated && ent.sourcecolormap == translated);
 	assert (ent.frame == 0 && ent.baseline.frame == 255);
 	assert (ent.model == &model && ent.forcelink && ent.msgtime == 13);
