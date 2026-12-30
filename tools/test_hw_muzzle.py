@@ -170,6 +170,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "math": "engine/hexen2/cl_muzzle_math.h",
     "muzzle": "engine/hexen2/cl_muzzle.c",
+    "ring": "engine/rust/src/cl_muzzle.rs",
+    "init": "engine/rust/src/cl_init.rs",
     "effect": "engine/rust/src/cl_effect.rs",
     "clmain": "engine/rust/src/cl_receive.rs",
     "hostvm": "engine/hexen2/host_vm.inc",
@@ -760,7 +762,7 @@ static const int	entkinds[NENT] = {MZ_ENT_HAMMER, MZ_ENT_GRENADE, MZ_ENT_GRENADE
 					  MZ_ENT_SUPERRAVEN, MZ_ENT_SCARAB};
 static const float	entspawn[NENT][3] = {{2, 0, -6}, {8, 8, -6}, {8, 8, -6}, {10, 0, -6}, {12, 0, -6}};
 static const float	entvel[NENT][3] = {{800, 0, 0}, {500, 0, 200}, {1000, 0, 200}, {600, 0, 0}, {600, 0, 0}};
-/* each gun's muzzle (cl_muzzle.c mz_points), forward, right, up */
+/* each gun's muzzle (cl_muzzle.rs tips), forward, right, up */
 static const float	entmuzzle[NENT][3] = {{22, 2, -6}, {11, 19, -3}, {11, 19, -3}, {18, 0, -7}, {33, 0, -12}};
 
 /* Where shot e is, flown `t` seconds from a shooter's eye looking along
@@ -1075,16 +1077,53 @@ int main (void)
 
 	/* the round trip estimate */
 	{
-		double	s = -1;
-
-		for (i = 0; i < 60; i++)
-			s = MZ_HW_RttSample (s, 0.15);
-		Check (s > 0.149 && s < 0.151, "settles on a steady round trip");
-		s = MZ_HW_RttSample (-1, 0.08);
-		Check (s == 0.08, "the first sample is the estimate");
-		Check (MZ_HW_RttSample (0.1, -0.5) == 0.1, "a negative sample is ignored");
-		s = MZ_HW_RttSample (0.1, 0.9);
-		Check (s > 0.1 && s < 0.25, "one slow packet moves it a little");
+        extern void acknowledge(int ack, _Bool enabled, double now);
+        extern double mz_hw_rtt;
+        float zero[3] = {0};
+        packet_now = 0.5;
+        CL_Muzzle_HWSent(1);
+        Check(!MZ_HW_Sent(mz_hw_ring, 1), "disabled send records no camera");
+        packet_enabled = 1;
+        CL_Muzzle_HWSent(1);
+        packet_now = 1;
+        packet_origin[0] = 41;
+        packet_angles[2] = -17;
+        CL_Muzzle_HWSent(1);
+        packet_origin[0] = packet_angles[2] = 0;
+        const mz_hwsent_t *camera = MZ_HW_Sent(mz_hw_ring, 1);
+        Check(camera && camera->time == 1 && camera->eye[0] == 41 && camera->angles[2] == -17,
+              "repeated sequence snapshots the latest camera and send time");
+        acknowledge(1, 0, 1.125);
+        Check(mz_hw_lastack == -1 && mz_hw_rtt == -1, "disabled ack is ignored");
+        acknowledge(1, 1, 1.125);
+        Check(mz_hw_rtt == 0.125, "the first sample is the estimate");
+        Check(CL_Muzzle_PoolClock(1.125) == 1, "pool time uses exact command time");
+        acknowledge(1, 1, 2);
+        Check(mz_hw_rtt == 0.125, "duplicate ack is ignored");
+        acknowledge(1 + MZ_HW_RING, 1, 2);
+        Check(mz_hw_lastack == 1 + MZ_HW_RING && mz_hw_rtt == 0.125, "missing exact packet advances ack only");
+        const float *eye = zero, *angles = zero;
+        CL_Muzzle_FiringEye(&eye, &angles);
+        Check(eye == zero && angles == zero && CL_Muzzle_PoolClock(2) == 1.875, "expired ack keeps current camera");
+        acknowledge(2, 1, 2);
+        CL_Muzzle_FiringEye(&eye, &angles);
+        Check(eye[0] == 41 && angles[2] == -17 && CL_Muzzle_PoolClock(3) == 2.875,
+              "camera falls back to earlier packet but pool time must match exactly");
+        CL_Muzzle_ResetClocks();
+        Check(CL_Muzzle_PoolClock(4) == 4, "reset drops both offset and packet history");
+        MZ_HW_Record(mz_hw_ring, 1, 1, zero, zero);
+        acknowledge(1, 1, 1.125);
+        MZ_HW_Record(mz_hw_ring, 66, 3, zero, zero);
+        acknowledge(66, 1, 2.5);
+        Check(mz_hw_rtt == 0.125, "a negative sample is ignored");
+        MZ_HW_Record(mz_hw_ring, 67, 4, zero, zero);
+        acknowledge(67, 1, 4.625);
+        Check(mz_hw_rtt == 0.1875, "one slow packet moves it by one eighth");
+        for (i = 68; i < 128; i++) {
+            MZ_HW_Record(mz_hw_ring, i, i, zero, zero);
+            acknowledge(i, 1, i + 0.15);
+        }
+        Check(mz_hw_rtt > 0.149 && mz_hw_rtt < 0.151, "settles on a steady round trip");
 		Check (MZ_HW_Rtt (-1) == 0 && MZ_HW_Rtt (9) == MZ_HW_MAX_RTT && MZ_HW_Rtt (0.2) == 0.2,
 		       "MZ_HW_Rtt clamps");
 	}
@@ -1673,9 +1712,9 @@ ENT_STUBS = r"""
 #define MAX_EDICTS 64
 #define BE_ON 1
 static entity_t cl_entities[MAX_EDICTS];
-static qmodel_t *mz_life_model[MAX_EDICTS];
-static double mz_life_time[MAX_EDICTS];
-static qboolean mz_removed[MAX_EDICTS];
+extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
+extern void CL_Muzzle_ResetHistory (void);
+extern void CL_Muzzle_ResetClocks (void);
 static qboolean HWCL_Active (void) { return true; }
 static mzslide_t *MZ_Parent (int num) { (void) num; return NULL; }
 static void R_RemoveEfrags (entity_t *ent) { ent->efrag = NULL; }
@@ -2901,7 +2940,7 @@ def runtime_source(mz, fx, hw, mzh, proj, clock):
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
-    out += "".join(re.findall(r"^static\s+(?:int|double|vec3_t|mz_hwsent_t)\s+mz_(?:hw_\w+|attacktime)\b.*\n",
+    out += "".join(re.findall(r"^(?:static|extern)\s+(?:int|double|vec3_t)\s+mz_hw_\w+\b.*\n|^extern double mz_attacktime,.*\n",
                               mz, re.M))
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
@@ -2949,7 +2988,7 @@ def first_statement(body):
     return ""
 
 
-HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved", "CL_Muzzle_HWSent", "CL_Muzzle_HWAck",
+HW_ENTRIES = ("CL_Muzzle_NewHWEffect", "CL_Muzzle_HWEffectMoved",
               "CL_Muzzle_EffectTrail", "CL_Muzzle_NewHWTEnt", "CL_Muzzle_HWTEntSlide",
               "CL_Muzzle_HWPool", "CL_Muzzle_HWPoolSlide", "CL_Muzzle_NewHWEntity", "CL_Muzzle_HWEntities")
 
@@ -2967,10 +3006,11 @@ def source_checks(s):
     errs = []
     mz, ef, cm, hw = s["muzzle"], s["effect"], s["clmain"], s["clhw"]
     try:
-        if 'cvar_t\tcl_muzzle_hw = {"cl_muzzle_hw", "0", CVAR_ARCHIVE};' not in mz:
-            errs.append('cl_muzzle_hw must be {"cl_muzzle_hw", "0", CVAR_ARCHIVE}: off by default, archived')
-        if "Cvar_RegisterVariable (&cl_muzzle_hw);" not in function_body(mz, "CL_Muzzle_Init"):
-            errs.append("CL_Muzzle_Init must register cl_muzzle_hw")
+        if 'cl_muzzle_hw: CvarC = CvarC::new(c"cl_muzzle_hw", c"0", CVAR_ARCHIVE);' not in s["init"]:
+            errs.append("cl_muzzle_hw must be off by default and archived")
+        init = s["init"].split("unsafe fn init() {", 1)[-1].split("\n}", 1)[0]
+        if "Cvar_RegisterVariable(&raw mut cl_muzzle_hw);" not in init:
+            errs.append("client init must register cl_muzzle_hw")
         for fn in HW_ENTRIES:
             first = first_statement(function_body(mz, fn))
             if not first.startswith("if (!cl_muzzle_hw.integer"):
@@ -2988,13 +3028,7 @@ def source_checks(s):
                      "if (c.hexenworld && !c.follower)\n\t\tmz_hw_consumed = mz_attacktime;"):
             if need not in judge:
                 errs.append("MZ_Judge_Shot lacks %r" % need)
-        if "mz_hw_rtt = MZ_HW_RttSample (mz_hw_rtt, realtime - s->time);" not in function_body(mz, "CL_Muzzle_HWAck") \
-                or "!(s = MZ_HW_Sent (mz_hw_ring, ack))" not in function_body(mz, "CL_Muzzle_HWAck"):
-            errs.append("CL_Muzzle_HWAck must feed the measured round trip to MZ_HW_RttSample")
-        if "MZ_HW_Record (mz_hw_ring, sequence, realtime, r_refdef.vieworg, r_refdef.viewangles);" \
-                not in function_body(mz, "CL_Muzzle_HWSent"):
-            errs.append("CL_Muzzle_HWSent must record the camera with the sequence")
-        for need in ("MZ_HW_FiringEye (mz_hw_ring, mz_hw_lastack)", "eye = s->eye;", "angles = s->angles;",
+        for need in ("CL_Muzzle_FiringEye (&eye, &angles);",
                      "MZ_ShotFromEye (org, eye, angles, &c.eye_dist, &c.front, d);",
                      "VectorSubtract (r_refdef.vieworg, eye, m->eyeshift);",
                      "MZ_AngleVectors (angles, fwd, right, up);",
@@ -3018,7 +3052,7 @@ def source_checks(s):
         if ef.count("CL_Muzzle_HWEffectMoved(idx, ent);") != 3:
             errs.append("cl_effect.rs: turns, drill and bolt updates must each drop a slide the server moves")
         hwb = cm[cm.index("if HWCL_Active() != 0 {"):cm.index("return Ok(present(true)?);")]
-        if "CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());" not in hwb:
+        if "crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);" not in hwb:
             errs.append("CL_ReadFromServer must report the HexenWorld ack to cl_muzzle")
         if not re.search(r"invoke\(CL_UpdateEffects\)\?;\s+invoke\(CL_Muzzle_ApplyEffects\)\?;", cm):
             errs.append("CL_ReadFromServer's HexenWorld branch must run CL_Muzzle_ApplyEffects after CL_UpdateEffects")
@@ -3073,15 +3107,42 @@ def source_checks(s):
     return errs
 
 
+CAMERA = r"""
+#define MZ_HW_RING		64
+
+typedef struct
+{
+	int	seq;		/* netchan outgoing sequence; < 0 empty */
+	double	time;		/* realtime it went out */
+	float	eye[3];		/* the camera then */
+	float	angles[3];
+} mz_hwsent_t;
+
+void MZ_HW_RingClear (mz_hwsent_t *ring);
+void MZ_HW_Record (mz_hwsent_t *ring, int seq, double time, const float eye[3], const float angles[3]);
+const mz_hwsent_t *MZ_HW_Sent (const mz_hwsent_t *ring, int seq);
+const mz_hwsent_t *MZ_HW_FiringEye (const mz_hwsent_t *ring, int ack);
+extern mz_hwsent_t mz_hw_ring[MZ_HW_RING];
+extern int mz_hw_lastack;
+void CL_Muzzle_FiringEye(const float **eye, const float **angles);
+double CL_Muzzle_PoolClock(double now);
+void CL_Muzzle_ResetClocks(void);
+static float packet_origin[3], packet_angles[3];
+float *const V_ViewOrigin = packet_origin, *const V_ViewAngles = packet_angles;
+int packet_enabled;
+double packet_now;
+void CL_Muzzle_HWSent(int sequence);
+"""
+
 def run_fixture(cc, s, td):
     inc = Path(td) / "inc"
     inc.mkdir(exist_ok=True)
     (inc / "cl_muzzle_math.h").write_text(s["math"])
     c = Path(td) / "t.c"
     exe = Path(td) / "t"
-    c.write_text(HARNESS)
+    c.write_text(CAMERA + HARNESS)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3102,9 +3163,9 @@ def run_runtime(cc, s, td):
     (inc / "cl_muzzle_math.h").write_text(s["math"])
     c = Path(td) / "r.c"
     exe = Path(td) / "r"
-    c.write_text(RUNTIME_PRELUDE + body + RUNTIME_MAIN)
+    c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3118,6 +3179,21 @@ def check(cc, s, td):
     errs = source_checks(s)
     if errs:
         return "\n".join(errs)
+    # Only the Rust mutants change this object. Rebuild after them too.
+    source = Path(td) / "muzzle.rs"
+    if not source.exists() or source.read_text() != s["ring"]:
+        source.write_text(s["ring"])
+        # Link the same slot history as production, sized for ENT_STUBS.
+        size = re.search(r"#define MAX_EDICTS (\d+)", ENT_STUBS)[1]
+        layout = "mod server_client_h2 { pub mod map { pub const MAX_EDICTS: i32 = " + size + "; } }\n"
+        layout += "mod cl_storage { pub struct Client { pub time: f64 } #[allow(non_upper_case_globals)] pub static mut cl: Client = Client { time: 0.0 }; }\n"
+        layout += 'mod host_frame { extern "C" { #[link_name="packet_now"] pub static realtime: f64; } }\n'
+        layout += 'mod cl_init { #[repr(C)] pub struct Cvar { pub integer:i32 } extern "C" { #[link_name="packet_enabled"] pub static cl_muzzle_hw:Cvar; } }\n'
+        layout += '#[no_mangle] pub unsafe extern "C" fn acknowledge(ack:i32, enabled:bool, now:f64) { engine::acknowledge(ack,enabled,now); }\n'
+        subprocess.run(["rustc", "--cfg=test", "--edition=2021", "--crate-type=lib", "--emit=obj", '--cfg=feature="cl_hw_serverdata"',
+                        "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
+                       input=layout + "mod engine {\n" + s["ring"] + "\n}",
+                       text=True, check=True)
     return run_fixture(cc, s, td) or run_runtime(cc, s, td)
 
 
@@ -3176,20 +3252,24 @@ MUTANTS = [
      "\tdouble\twindow = MZ_HW_Window (c->rtt);\n", 1),
     ("a taken time from before a clock restart blocks", "math",
      "\tif (consumed > now)\n", "\tif (consumed > now + 1e9)\n", 1),
-    ("the round trip ignores new samples", "math",
-     "\treturn srtt + MZ_HW_RTT_GAIN * (sample - srtt);\n", "\treturn srtt;\n", 1),
-    ("negative round trips count", "math",
-     "\tif (sample < 0)\n\t\treturn srtt;\n", "", 1),
+    ("the round trip ignores new samples", "ring",
+     "mz_hw_rtt + 0.125 * (sample - mz_hw_rtt)", "mz_hw_rtt", 1),
+    ("negative round trips count", "ring",
+     "if sample < 0.0 {", "if false {", 1),
+    ("acknowledge while disabled", "ring", "!enabled || ack ==", "ack ==", 1),
+    ("duplicate ack biases RTT", "ring", "!enabled || ack == mz_hw_lastack", "!enabled", 1),
     # wiring
-    ("cl_muzzle_hw on by default", "muzzle",
-     '{"cl_muzzle_hw", "0", CVAR_ARCHIVE}', '{"cl_muzzle_hw", "1", CVAR_ARCHIVE}', 1),
-    ("cl_muzzle_hw not registered", "muzzle",
-     "\tCvar_RegisterVariable (&cl_muzzle_hw);\n", "", 1),
+    ("cl_muzzle_hw on by default", "init",
+     'c"cl_muzzle_hw", c"0", CVAR_ARCHIVE', 'c"cl_muzzle_hw", c"1", CVAR_ARCHIVE', 1),
+    ("cl_muzzle_hw not registered", "init",
+     "    Cvar_RegisterVariable(&raw mut cl_muzzle_hw);\n", "", 1),
     ("CL_Muzzle_NewHWEffect runs with the cvar 0", "muzzle",
      "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\ttype = cl.Effects[idx].type;\n",
      "\ttype = cl.Effects[idx].type;\n", 1),
-    ("CL_Muzzle_HWSent records with the cvar 0", "muzzle",
-     "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\tMZ_HW_Record", "\tMZ_HW_Record", 1),
+    ("CL_Muzzle_HWSent records with the cvar 0", "ring",
+     "if crate::cl_init::cl_muzzle_hw.integer == 0 {", "if false {", 1),
+    ("the packet stores the origin instead of angles", "ring",
+     "        V_ViewAngles,", "        V_ViewOrigin,", 1),
     # the audit's runtime mutants, cl_muzzle.c
     ("the cvar-off put-back restores nothing", "muzzle",
      "\t\t    m->drawn_valid && VectorCompare (m->ent->origin, m->drawn))\n\t\t\tVectorCopy (m->real, m->ent->origin);\n\t}\n}",
@@ -3208,16 +3288,14 @@ MUTANTS = [
     ("a slide not yet judged trails from the eye", "muzzle",
      "\tif (m->state == MZ_PENDING)\n\t\treturn -1;\n", "", 1),
     ("the HexenWorld shot is judged from the camera now", "muzzle",
-     "\t\t\t\teye = s->eye;\n", "", 1),
-    # the firing eye, cl_muzzle_math.h
-    ("the firing eye ignores the ack (the camera now)", "math",
-     "\t\tif (s->seq < 0 || s->seq > ack || ack - s->seq >= MZ_HW_RING)\n",
-     "\t\tif (s->seq < 0 || ack < 0)\n", 1),
-    ("the firing eye is the oldest acknowledged", "math",
-     "\t\tif (!best || s->seq > best->seq)\n", "\t\tif (!best || s->seq < best->seq)\n", 1),
-    ("an exact sequence matches any slot", "math",
-     "\treturn (seq >= 0 && s->seq == seq) ? s : 0;\n",
-     "\treturn (seq >= 0) ? s : 0;\n", 1),
+     "\t\tCL_Muzzle_FiringEye (&eye, &angles);\n", "", 1),
+    # the firing eye, cl_muzzle.rs
+    ("the firing eye ignores the ack (the camera now)", "ring",
+     "MZ_HW_Sent(ring, ack - age)", "MZ_HW_Sent(ring, ack + 1 - age)", 1),
+    ("the firing eye is the oldest acknowledged", "ring",
+     "for age in 0..RING as i32 {", "for age in (0..RING as i32).rev() {", 1),
+    ("an exact sequence matches any slot", "ring",
+     "seq >= 0 && (*slot).seq == seq", "seq >= 0", 1),
     ("the slide length counts the eye shift", "math",
      "\t\trest[i] = offset[i] - eyeshift[i];\n\treturn MZ_OffsetTooLong (rest);\n",
      "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n\treturn MZ_OffsetTooLong (rest);\n", 1),
@@ -3239,7 +3317,7 @@ MUTANTS = [
     ("no slide in the HexenWorld frame", "clmain",
      "    invoke(CL_Muzzle_ApplyEffects)?;\n", "", 1),
     ("no ack fed in", "clmain",
-     "            CL_Muzzle_HWAck(HWCL_IncomingAcknowledged());\n", "", 1),
+     "            crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);\n", "", 1),
     # slice 2: the temp-entity flyers, cl_muzzle_math.h
     ("the axe blade pairs with the vorpal sword", "math",
      '\tcase MZ_TE_AXE:\n\t\treturn "models/axe.mdl";\n', '\tcase MZ_TE_AXE:\n\t\treturn "models/vorpal.mdl";\n', 1),
@@ -3422,10 +3500,9 @@ MUTANTS = [
      "\t\tpooled[n].nails = 0;\n", "\t\tpooled[n].nails = 1;\n", 1),
     # the audit: timing, the speed clamp, contested tracks
     ("the pool timed on the client's clock", "muzzle",
-     "MZ_HW_PoolClock (s ? s->time : -1, realtime, &mz_pool_offset)",
-     "MZ_HW_PoolClock (s ? -1 : -1, realtime, &mz_pool_offset)", 1),
-    ("the pool clock jumps on a ring miss", "math",
-     "\treturn now - *offset;\n", "\treturn now + 0 * *offset;\n", 1),
+     "CL_Muzzle_PoolClock (realtime)", "realtime", 1),
+    ("the pool clock jumps on a ring miss", "ring",
+     "now - POOL_OFFSET", "now", 1),
     ("drop the speed clamp", "math",
      "\t\t\t\tsample[k] = len2 > cap * cap ? d[k] * cap / (float)sqrt (len2) : d[k];\n",
      "\t\t\t\tsample[k] = d[k] + 0 * cap * len2;\n", 1),

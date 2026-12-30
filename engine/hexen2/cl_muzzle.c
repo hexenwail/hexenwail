@@ -18,7 +18,7 @@
  * frame's lerp (CL_Muzzle_BeginFrame), so previousorigin, currentorigin and
  * msg_origins never see the offset.
  *
- * Copyright (C) 2026  Hexenwail contributors
+ * Copyright (C) 2026  Hexenwail contributors.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -45,69 +45,16 @@
 extern cvar_t	r_drawviewmodel, r_drawentities;
 #endif
 
-/* 0 draws your shots from the eye, as vanilla does; 1 from the weapon. */
-cvar_t	cl_muzzle = {"cl_muzzle", "1", CVAR_ARCHIVE};
-/* Seconds the drawn shot takes to slide from the muzzle onto its real path. */
-cvar_t	cl_muzzle_time = {"cl_muzzle_time", "0.1", CVAR_ARCHIVE};
-/* 1 prints every accept and reject decision, and the real and drawn origin of
- * every sliding shot on every frame.  The in-engine tests read these lines.
- * 2 does the same and, FOR TESTING ONLY, judges a local game as if its server
- * were remote, so the remote-server rules can be exercised without one. */
-cvar_t	cl_muzzle_debug = {"cl_muzzle_debug", "0", CVAR_NONE};
-/* 1 lets cl_muzzle draw your own shots from the weapon in HexenWorld too, for
- * the shots it can attribute there (cl_muzzle_math.h, #574).  0 leaves
- * HexenWorld exactly as without it. */
-cvar_t	cl_muzzle_hw = {"cl_muzzle_hw", "0", CVAR_ARCHIVE};
+extern cvar_t cl_muzzle, cl_muzzle_time, cl_muzzle_debug, cl_muzzle_hw;
 
 COMPILE_TIME_ASSERT (mz_ce_boneshard, MZ_CE_BONESHARD == CE_BONESHARD);
 COMPILE_TIME_ASSERT (mz_ce_boneball, MZ_CE_HW_BONEBALL == CE_HW_BONEBALL);
 COMPILE_TIME_ASSERT (mz_ce_xbowshoot, MZ_CE_HW_XBOWSHOOT == CE_HW_XBOWSHOOT);
 COMPILE_TIME_ASSERT (mz_ce_drilla, MZ_CE_HW_DRILLA == CE_HW_DRILLA);
 
-/*
- * Muzzle points, keyed by view model: the retail model's tip in its fire
- * frame, in view space (forward, right, up from the model's origin; the .mdl's
- * +y is left, so right = -y).  They are the values the reverted gamecode
- * handed MuzzleFix (git show 64a986f66:gamecode/hc/h2/<file>.hc, which has
- * #583's spellbook casting hand, and 726f30d61:gamecode/hc/portals/<file>.hc
- * for the Demoness), read off the meshes by tools/muzzle_sheet.py.  Portals'
- * pak3 replaces several of the shared models, but their fire-frame tips are
- * unchanged (726f30d61).  A model with several entries fires from several
- * places; the one nearest the new missile is used.  A model with none gets no
- * slide: the melee weapons, the sunstaff's beam.  Nor does a mod's own mesh
- * under one of these names: the points are used only on the mesh they were
- * read off (mz_meshes, cl_muzzle_math.h), so a mod's gun shoots from the eye.
- */
-typedef struct
-{
-	const char	*model;
-	float		tip[3];
-} mzpoint_t;
-
-static const mzpoint_t mz_points[] =
-{
-	{"models/v_assgr.mdl",	{11, 19, -3}},		/* assgren.hc throw5 */
-	{"models/axe.mdl",	{43, -4, -15}},		/* axe.hc 1stAxe15, tomed blade */
-	{"models/spllbook.mdl",	{23, 7, -4}},		/* magicmis.hc mfire5, casting hand */
-	{"models/spllbook.mdl",	{23, 11, -4}},		/* boner.hc fire3, casting hand */
-	{"models/crossbow.mdl",	{34, 0, -11}},		/* crossbow.hc shoot2..shoot4 */
-	{"models/icestaff.mdl",	{27, 0, -9}},		/* icemace.hc fire1a..fire5a */
-	{"models/icestaff.mdl",	{20, 0, -10}},		/* icemace.hc power1 */
-	{"models/meteor.mdl",	{18, 0, -8}},		/* meteor.hc Shoot1 */
-	{"models/purifier.mdl",	{27, 0, -11}},		/* purifier.hc power2 */
-	{"models/purifier.mdl",	{38, 8, -10}},		/* purifier.hc 1Rshot1 */
-	{"models/purifier.mdl",	{38, -8, -10}},		/* purifier.hc 1Lshot1 */
-	{"models/ravenstf.mdl",	{18, 0, -7}},		/* ravenstf.hc fire1, fire3 */
-	{"models/scarabst.mdl",	{33, 0, -12}},		/* setstaff.hc scarab2 */
-	{"models/scarabst.mdl",	{30, 0, -12}},		/* setstaff.hc build15 */
-	{"models/vorpal.mdl",	{14, 10, -1}},		/* vorpal.hc 3rdSwd9 */
-	{"models/warhamer.mdl",	{22, 2, -6}},		/* warhamer.hc Throw7 */
-	{"models/sucwp1.mdl",	{33, -14, -15}},	/* portals bldrain.hc fire7, left hand */
-	{"models/sucwp2.mdl",	{33, -15, -15}},	/* portals acidorb.hc acidon141, left hand */
-	{"models/sucwp3.mdl",	{33, -18, -10}},	/* portals flameorb.hc fireon52, left hand */
-	{"models/sucwp4.mdl",	{25, 0, -10}}		/* portals lightwp.hc fidle1, between the hands */
-};
-#define MZ_NUMPOINTS	(int)(sizeof(mz_points) / sizeof(mz_points[0]))
+/* Model-local points live in Rust; the renderer still verifies the mesh
+ * before applying them so replacements shoot from the eye. */
+extern int CL_Muzzle_Tips (const char *name, const float (**tips)[3]);
 #define MZ_MAXPERMODEL	4
 
 /* A new missile seldom lives in this pool more than cl_muzzle_time; a
@@ -163,24 +110,17 @@ typedef struct
 
 static mzslide_t	mz_slides[MZ_MAX_SLIDES];
 static int		mz_count;
-static double		mz_attacktime = -1;
-/* Per slot: the model it was last judged with and when, so one entity is
- * judged once however often the wire resends it (MZ_SAME_LIFE); and whether
- * svc_clear_edicts removed it since its last update. */
-static qmodel_t		*mz_life_model[MAX_EDICTS];
-static double		mz_life_time[MAX_EDICTS];
-static qboolean		mz_removed[MAX_EDICTS];
-/* HexenWorld, cl_muzzle_hw: the attack time the last slid shot took
- * (MZ_HW_AttackFresh), and the round trip measured off the netchan, each
- * outgoing sequence's send time against the ack that comes back for it. */
-static double		mz_hw_consumed = -1;
-static double		mz_hw_rtt = -1;
-static mz_hwsent_t	mz_hw_ring[MZ_HW_RING];	/* and the camera, MZ_HW_FiringEye */
-static int		mz_hw_lastack = -1;
+extern double mz_attacktime, mz_hw_consumed, mz_hw_rtt, mz_hw_tetime, mz_hw_pmtime;
+extern int mz_hw_tetype, mz_hw_pmtype;
+extern void CL_Muzzle_ResetClocks (void);
+extern int CL_Muzzle_SameLife (int num, const qmodel_t *model, double now);
+extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
+extern void CL_Muzzle_ResetHistory (void);
+extern void CL_Muzzle_ResetRemoved (void);
+extern void CL_Muzzle_FiringEye (const float **eye, const float **angles);
+extern double CL_Muzzle_PoolClock (double now);
 /* The temp-entity shot the last part started, for MZ_HW_TEntJoins. */
 static int		mz_hw_tegroup;
-static int		mz_hw_tetype = -1;
-static double		mz_hw_tetime = -1;
 static vec3_t		mz_hw_teorg;
 /* The pooled flyers (cl_hw_projectiles.inc): one track per missile, followed
  * from one server message's pool to the next (MZ_HW_PoolUpdate); the
@@ -191,10 +131,7 @@ static mz_track_t	mz_pool[MZ_HW_POOL_TRACKS];
 static int		mz_pool_nextid;
 static int		mz_pool_of[MZ_HW_POOL_ENTRIES];
 static int		mz_pool_n;
-static double		mz_pool_offset;	/* MZ_HW_PoolClock's */
 static entity_t		mz_pool_ents[MZ_HW_POOL_TRACKS];
-static int		mz_hw_pmtype = -1;
-static double		mz_hw_pmtime = -1;
 static vec3_t		mz_hw_pmorg;
 
 
@@ -347,7 +284,7 @@ static qboolean MZ_GunPoint (const float *tip, vec3_t out)
 	return true;
 }
 
-/* The gun in view is the retail mesh mz_points was measured on (mz_meshes).
+/* The gun in view is the retail mesh the tips were measured on (mz_meshes).
  * False for a mod's mesh under the same name, and for anything not a .mdl
  * (an r_enhancedmodels substitute). */
 static qboolean MZ_GunIsRetail (void)
@@ -369,38 +306,29 @@ static qboolean MZ_GunIsRetail (void)
 /* The gun in view has muzzle entries by name, but is not the mesh they fit. */
 static qboolean MZ_GunIsForeign (void)
 {
-	int	i;
-
-	if (!cl.viewent.model || MZ_GunIsRetail ())
-		return false;
-	for (i = 0; i < MZ_NUMPOINTS; i++)
-		if (!strcmp (mz_points[i].model, cl.viewent.model->name))
-			return true;
-	return false;
+	return cl.viewent.model && !MZ_GunIsRetail () &&
+		CL_Muzzle_Tips (cl.viewent.model->name, NULL) != 0;
 }
 
 /* The muzzle of the gun in view nearest org, or false for a gun with none. */
 static qboolean MZ_Muzzle (const vec3_t org, vec3_t muzzle, int *which, const float **tip)
 {
 	float		world[MZ_MAXPERMODEL][3], view[MZ_MAXPERMODEL][3];
-	const float	*tips[MZ_MAXPERMODEL];
+	const float (*tips)[3];
 	vec3_t		fwd, right, up, target;
 	int		i, n;
 
 	if (!cl.viewent.model || !MZ_GunIsRetail ())
 		return false;
-	MZ_AngleVectors (r_refdef.viewangles, fwd, right, up);
-	for (i = n = 0; i < MZ_NUMPOINTS && n < MZ_MAXPERMODEL; i++)
-	{
-		if (strcmp (mz_points[i].model, cl.viewent.model->name))
-			continue;
-		tips[n] = mz_points[i].tip;
-		MZ_GunPoint (tips[n], world[n]);
-		MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, world[n], view[n]);
-		n++;
-	}
-	if (!n)
+	n = CL_Muzzle_Tips (cl.viewent.model->name, &tips);
+	if (!n || n > MZ_MAXPERMODEL)
 		return false;
+	MZ_AngleVectors (r_refdef.viewangles, fwd, right, up);
+	for (i = 0; i < n; i++)
+	{
+		MZ_GunPoint (tips[i], world[i]);
+		MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, world[i], view[i]);
+	}
 	MZ_WorldToLocal (r_refdef.vieworg, fwd, right, up, org, target);
 	*which = MZ_Nearest ((const float (*)[3]) view, n, target);
 	*tip = tips[*which];
@@ -655,15 +583,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 		c.lead_accepted = m->follower && MZ_VolleyLead (m) != NULL;
 		c.rtt = mz_hw_rtt;
 		/* the eye the server fired from, not the camera now */
-		{
-			const mz_hwsent_t	*s = MZ_HW_FiringEye (mz_hw_ring, mz_hw_lastack);
-
-			if (s)
-			{
-				eye = s->eye;
-				angles = s->angles;
-			}
-		}
+		CL_Muzzle_FiringEye (&eye, &angles);
 	}
 	VectorSubtract (r_refdef.vieworg, eye, m->eyeshift);
 	VectorAdd (org, m->eyeshift, aim);	/* where it lies in the view now */
@@ -909,18 +829,11 @@ static qboolean MZ_Slide (mzslide_t *m, float *trailstart)
 }
 
 
-void CL_Muzzle_Attack (void)
-{
-	mz_attacktime = cl.time;
-}
-
 void CL_Muzzle_NewEntity (int num)
 {
 	entity_t	*ent = &cl_entities[num];
 	mzslide_t	*m, *parent;
-	qboolean	same_life = ent->model == mz_life_model[num] &&
-				    cl.time >= mz_life_time[num] &&
-				    cl.time - mz_life_time[num] < MZ_SAME_LIFE;
+	qboolean	same_life = CL_Muzzle_SameLife (num, ent->model, cl.time);
 
 	if ((m = MZ_Find (ent)) != NULL)
 	{
@@ -942,8 +855,7 @@ void CL_Muzzle_NewEntity (int num)
 			Con_Printf ("cl_muzzle: ent %d resent, judged already (%s)\n", num, ent->model->name);
 		return;
 	}
-	mz_life_model[num] = ent->model;
-	mz_life_time[num] = cl.time;
+	CL_Muzzle_Remember (num, ent->model, cl.time);
 
 	if (!(m = MZ_Alloc (ent, num, -1)))
 	{
@@ -1126,38 +1038,11 @@ qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent,
 	return true;
 }
 
-void CL_Muzzle_HWSent (int sequence)
+void MZ_HW_Reset (void)
 {
-	if (!cl_muzzle_hw.integer)
-		return;
-	MZ_HW_Record (mz_hw_ring, sequence, realtime, r_refdef.vieworg, r_refdef.viewangles);
-}
-
-void CL_Muzzle_HWAck (int ack)
-{
-	const mz_hwsent_t	*s;
-
-	if (!cl_muzzle_hw.integer || ack == mz_hw_lastack)
-		return;
-	mz_hw_lastack = ack;
-	if (!(s = MZ_HW_Sent (mz_hw_ring, ack)))
-		return;		/* sent before the cvar went on, or long overwritten */
-	mz_hw_rtt = MZ_HW_RttSample (mz_hw_rtt, realtime - s->time);
-}
-
-static void MZ_HW_Reset (void)
-{
-	mz_hw_consumed = -1;
-	mz_hw_rtt = -1;
-	mz_hw_lastack = -1;
-	mz_hw_tetype = -1;
-	mz_hw_tetime = -1;
-	mz_hw_pmtype = -1;
-	mz_hw_pmtime = -1;
+	CL_Muzzle_ResetClocks ();
 	memset (mz_pool, 0, sizeof(mz_pool));
 	mz_pool_n = 0;
-	mz_pool_offset = 0;
-	MZ_HW_RingClear (mz_hw_ring);
 }
 
 /* The explosion slot still holds the temp entity m was made for: not hit a
@@ -1286,13 +1171,9 @@ void CL_Muzzle_HWPool (const mz_hwpooled_t *pooled, int count)
 		VectorCopy (pooled[i].origin, orgs[i]);
 		kinds[i] = MZ_HW_PoolKind (pooled[i].nails, pooled[i].type);
 	}
-	{
-		const mz_hwsent_t	*s = MZ_HW_Sent (mz_hw_ring, mz_hw_lastack);
-
-		MZ_HW_PoolUpdate (mz_pool, MZ_HW_POOL_TRACKS, &mz_pool_nextid,
-				  (const float (*)[3]) orgs, kinds, count,
-				  MZ_HW_PoolClock (s ? s->time : -1, realtime, &mz_pool_offset), mz_pool_of);
-	}
+	MZ_HW_PoolUpdate (mz_pool, MZ_HW_POOL_TRACKS, &mz_pool_nextid,
+			  (const float (*)[3]) orgs, kinds, count,
+			  CL_Muzzle_PoolClock (realtime), mz_pool_of);
 	mz_pool_n = count;
 
 	/* the slides on the tracks: gone with theirs, dropped when another
@@ -1612,8 +1493,7 @@ void CL_Muzzle_BeginFrame (void)
 			continue;
 		if ((parent = MZ_Parent (k)) != NULL && (m = MZ_Alloc (ent, k, -1)) != NULL)
 		{
-			mz_life_model[k] = ent->model;
-			mz_life_time[k] = cl.time;
+			CL_Muzzle_Remember (k, ent->model, cl.time);
 			MZ_Attach (m, parent, "attached to");
 		}
 	}
@@ -1748,31 +1628,11 @@ void CL_Muzzle_ApplyEffects (void)
 	}
 }
 
-void CL_Muzzle_Removed (int num)
-{
-	if (num > 0 && num < MAX_EDICTS)
-		mz_removed[num] = true;
-}
-
-qboolean CL_Muzzle_TakeRemoved (int num)
-{
-	qboolean	r;
-
-	if (num <= 0 || num >= MAX_EDICTS)
-		return false;
-	r = mz_removed[num];
-	mz_removed[num] = false;
-	return r;
-}
-
 void CL_Muzzle_Clear (void)
 {
 	memset (mz_slides, 0, sizeof(mz_slides));
-	memset (mz_life_model, 0, sizeof(mz_life_model));
-	memset (mz_life_time, 0, sizeof(mz_life_time));
-	memset (mz_removed, 0, sizeof(mz_removed));
+	CL_Muzzle_ResetHistory ();
 	mz_count = 0;
-	mz_attacktime = -1;
 	MZ_HW_Reset ();
 }
 
@@ -1788,19 +1648,10 @@ void CL_Muzzle_AfterRestore (void)
 {
 	int	i;
 
-	memset (mz_removed, 0, sizeof(mz_removed));
+	CL_Muzzle_ResetRemoved ();
 	for (i = 0; i < MZ_MAX_SLIDES; i++)
 	{
 		if (mz_slides[i].state == MZ_PENDING)
 			MZ_Free (&mz_slides[i]);
 	}
-}
-
-void CL_Muzzle_Init (void)
-{
-	Cvar_RegisterVariable (&cl_muzzle);
-	Cvar_RegisterVariable (&cl_muzzle_time);
-	Cvar_RegisterVariable (&cl_muzzle_debug);
-	Cvar_RegisterVariable (&cl_muzzle_hw);
-	MZ_HW_Reset ();
 }

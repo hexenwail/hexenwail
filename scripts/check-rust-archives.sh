@@ -152,8 +152,8 @@ for target in hexenwail h2ded hwsv; do
             for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_PredMoveByte HWCL_PredAngle16 \
                        CL_TryNewTranslation cl_protocol LastServerMessageSize player_models \
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
-                       CL_CreateStream CL_TryWireStream CL_ClearTEnts CL_UpdateTEnts \
-                       CL_DecodeTEnt CL_TEntSound cl_tent_sounds cl_truelightning \
+                       CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
+                       CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
@@ -166,6 +166,17 @@ for target in hexenwail h2ded hwsv; do
                        cl cl_efrags cl_entities cl_static_entities cl_lightstyle cl_dlights cl_numvisedicts cl_visedicts \
                        cl_name cl_color cl_playerclass cl_nolerp cl_shownet freelook sensitivity mwheelthreshold r_lerpmove r_dlight_profiles \
                        CL_InitInput CL_FixedSpeedChanged CL_GetButtonBits CL_GetImpulse CL_BaseMove CL_AdjustAngles CL_ClampPitch CL_MouseAccel CL_MouseLookActive \
+                       V_ResetPitchDrift V_StartPitchDrift V_StopPitchDrift  v_centermove v_centerspeed v_centerrollspeed \
+                       V_ResetPunchAngle V_SetPunchAngle V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
+                       cl_bob cl_bobcycle cl_bobup v_gunkick r_viewmodel_quake V_RenderView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
+                       v_bloodscreen r_bloodscreen r_bloodscreen_alpha r_bloodscreen_time crosshair crosshaircolor cl_crossx cl_crossy \
+                       CL_Muzzle_Tips V_GunFovScale V_GunOffset cl_gun_fovscale cl_gun_x cl_gun_y cl_gun_z \
+                       CL_Muzzle_SameLife CL_Muzzle_Remember CL_Muzzle_ResetHistory CL_Muzzle_ResetRemoved CL_Muzzle_Removed CL_Muzzle_TakeRemoved \
+                       cl_muzzle cl_muzzle_time cl_muzzle_debug cl_muzzle_hw \
+                       CL_Muzzle_Attack CL_Muzzle_ResetClocks mz_attacktime mz_hw_consumed mz_hw_rtt mz_hw_tetype mz_hw_tetime mz_hw_pmtype mz_hw_pmtime \
+                       CL_Muzzle_HWSent CL_Muzzle_FiringEye CL_Muzzle_PoolClock \
+                       V_Init cshift_empty V_UpdateColorShifts V_SetContentsColor V_UpdatePalette V_CalcBlend \
+                       V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_ReadPlayer HWCL_ReadPacketEntities HWCL_ReadBaseline \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
@@ -216,6 +227,8 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" Host_NextTick 0
         check_count "$file" Host_DriveTicks 0
         check_count "$file" Host_TryRenderFrame "$wad"
+        check_count "$archive" cl_rollspeed "$h2"
+        check_count "$archive" cl_rollangle "$h2"
         for sym in Host_Frame serverprofile host_framerate host_timescale Host_FilterTime; do
             check_count "$file" "$sym" "$h2"
         done
@@ -541,7 +554,7 @@ for target in hexenwail h2ded hwsv; do
            -o -name 'net_udp_hw_target.c.o' -o -name 'net_chan_target.c.o' \
            -o -name 'r_lightstyles.c.o' -o -name 'r_dlightmark.c.o' -o -name 'snd_wave.c.o' -o -name 'snd_mp3tag.c.o' -o -name 'snd_mp3.c.o' \
            -o -name 'snd_flac.c.o' -o -name 'snd_umx.c.o' -o -name 'snd_codec.c.o' \
-           -o -name 'cl_tent.c.o' -o -name 'pr_csqc.c.o' \
+           -o -name 'view.c.o' -o -name 'cl_tent.c.o' -o -name 'pr_csqc.c.o' \
            -o -name 'cl_csqc.c.o' -o -name 'cl_parse.c.o' -o -name 'cl_demo_target.c.o' \
            -o -name 'snd_mix.c.o' -o -name 'snd_sys.c.o' -o -name 'cl_inlude.c.o' -o -name 'cl_main.c.o' \
            -o -name 'snd_dma.c.o' -o -name 'bgmusic.c.o' \

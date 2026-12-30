@@ -492,7 +492,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -Icommon -o brush_render_state_test \
+            -Iengine/h2shared -Icommon -Wl,--gc-sections -o brush_render_state_test \
             engine/tests/brush_render_state_test.c "$RENDER_LIB" -lm
           ./brush_render_state_test
 
@@ -623,7 +623,7 @@ jobs:
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=address,undefined,float-cast-overflow \
             -fno-sanitize-recover=all -o soft_alias_light_test engine/tests/soft_alias_light_test.c \
-            engine/hexen2/r_alias.c engine/hexen2/r_soft_web.c engine/hexen2/view.c \
+            engine/hexen2/r_alias.c engine/hexen2/r_soft_web.c \
             engine/h2shared/r_aclip.c engine/h2shared/d_polyse.c engine/h2shared/mathlib.c "$RENDER_LIB" -lm
           ./soft_alias_light_test
 
@@ -649,7 +649,7 @@ jobs:
           nix develop --command cc -std=gnu11 -DWEBSOFT -DWEBQUAKE -DNO_SPLASHES \
             -Iengine/hexen2 -Iengine/h2shared -Icommon -ffunction-sections \
             -fdata-sections -Wl,--gc-sections -fsanitize=undefined,float-cast-overflow \
-            -fno-sanitize-recover=all -o soft_palette_test engine/tests/soft_palette_test.c -lm
+            -fno-sanitize-recover=all -o soft_palette_test engine/tests/soft_palette_test.c "$RENDER_LIB" -lm
           ./soft_palette_test
 
       - name: Clip software crosshairs at the framebuffer edges
@@ -682,7 +682,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -o draw_charset_test \
+            -Iengine/h2shared -Wl,--gc-sections -o draw_charset_test \
             engine/tests/draw_charset_test.c "$RENDER_LIB" -lm
           ./draw_charset_test
 
@@ -706,7 +706,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -o texteff_test \
+            -Iengine/h2shared -Wl,--gc-sections -o texteff_test \
             engine/tests/texteff_test.c "$RENDER_LIB" -lm
           ./texteff_test
 
@@ -716,7 +716,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -Icommon -o envmap_test \
+            -Iengine/h2shared -Icommon -Wl,--gc-sections -o envmap_test \
             engine/tests/envmap_test.c "$RENDER_LIB" -lm
           ./envmap_test
 
@@ -732,7 +732,7 @@ jobs:
         run: |
           set -euo pipefail
           nix develop --command cc -Wall -Wextra -Werror \
-            -Iengine/h2shared -o waterreflect_test \
+            -Iengine/h2shared -Wl,--gc-sections -o waterreflect_test \
             engine/tests/waterreflect_test.c "$RENDER_LIB" -lm
           ./waterreflect_test
 

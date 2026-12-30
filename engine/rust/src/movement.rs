@@ -122,12 +122,17 @@ pub(super) fn set_model_facing(angles: &mut Vec3, pitch: f32, yaw: f32) {
 // facing for the side vector; HW uses the facing from the current command.
 #[cfg(any(feature = "sv_user_h2", feature = "sv_user_hw"))]
 pub(super) fn model_roll(angles: Vec3, velocity: Vec3, angle: f32, speed: f32) -> f32 {
+    view_roll(angles, velocity, angle, speed) * 4.0
+}
+
+#[cfg(any(feature = "sv_user_h2", feature = "sv_user_hw"))]
+pub(super) fn view_roll(angles: Vec3, velocity: Vec3, angle: f32, speed: f32) -> f32 {
     let mut forward = [0.0; 3];
     let mut right = [0.0; 3];
     unsafe { AngleVectors(angles.as_ptr(), forward.as_mut_ptr(), right.as_mut_ptr(), core::ptr::null_mut()) };
     let side = dot(velocity, right);
     let amount = if side.abs() < speed { side.abs() * angle / speed } else { angle };
-    (if side < 0.0 { -amount } else { amount }) * 4.0
+    if side < 0.0 { -amount } else { amount }
 }
 
 #[cfg(any(feature = "sv_user_h2", feature = "pmove", feature = "sv_phys", feature = "chase"))]

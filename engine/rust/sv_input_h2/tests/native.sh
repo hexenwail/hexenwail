@@ -9,7 +9,7 @@ flags=(-I"$engine/hexen2" -I"$engine/h2shared" -I"$engine/../common"
        -ffunction-sections -fdata-sections)
 features=sv_input_h2
 case $variant in
-    client) flags+=(-DGLQUAKE "$engine/hexen2/view.c") ;;
+    client) flags+=(-DGLQUAKE) ;;
     h2ded) flags+=(-DSERVERONLY); features+=,h2ded_target ;;
     *) echo 'set VARIANT=client or h2ded' >&2; exit 2 ;;
 esac

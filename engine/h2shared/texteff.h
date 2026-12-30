@@ -6,7 +6,7 @@
  * behaviour follow jeank's jsHexen2 1.21.01 gl_scr_effect.c.  #808, #904.
  *
  * Pure logic, no engine state: the GL side (gl_texteff.c) and the client's
- * damage hook (view.c, which the software web build compiles too) share it,
+ * damage hook (cl_view.rs, which the software web build compiles too) share it,
  * and engine/tests/texteff_test.c gate-tests it without SDL or a renderer.
  * Image decoding is the caller's, through a callback, so nothing here links
  * against img_load.c.

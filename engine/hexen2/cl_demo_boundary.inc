@@ -13,25 +13,23 @@ _Static_assert(key_game == 0 && K_LEFTARROW == 130 && K_RIGHTARROW == 131 &&
 
 _Static_assert(CMD_LINE_SIZE == 1024 && src_command == 1, "demo commands");
 
+typedef struct {
+	int result, cancelled;
+	const char *fatal;
+} demo_outcome_t;
+
 extern demo_outcome_t Demo_Poll(void);
 extern demo_outcome_t Demo_Seek(void);
 extern int Demo_StopPlayback(void);
 
 /* The caller can unwind a host frame or terminate only after Rust returns. */
-int Demo_Finish(demo_outcome_t out)
+static int Demo_Finish(demo_outcome_t out)
 {
-	switch (out.status) {
-	case 0: return out.result;
-	case 1: Host_Propagate(1); return 0;
-	case 2: Sys_Error("Demo message > MAX_MSGLEN");
-	case 3: Sys_Error("DemoKey_Decode: out of memory");
-	case 4: Sys_Error("DemoKey_Decode: corrupt keyframe");
-	case 5: Sys_Error("DemoKey_Decode: keyframe decoded to %lu of %lu bytes",
-	                  (unsigned long)out.used, (unsigned long)out.expected);
-	case 6: Sys_Error("CL_DemoKey_Restore: keyframe read %lu of %lu bytes",
-	                  (unsigned long)out.used, (unsigned long)out.expected);
-	default: Sys_Error("Invalid demo outcome");
-	}
+	if (out.fatal)
+		Sys_Error("%s", out.fatal);
+	if (out.cancelled)
+		Host_Propagate(1);
+	return out.result;
 }
 
 int CL_GetMessage(void) { return Demo_Finish(Demo_Poll()); }

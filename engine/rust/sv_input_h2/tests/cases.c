@@ -16,6 +16,10 @@ void SV_RunClients(void);
 #else
 extern cvar_t cl_rollspeed, cl_rollangle;
 #endif
+#ifndef SERVERONLY
+cvar_t cl_rollspeed = {"cl_rollspeed", "200", CVAR_NONE};
+cvar_t cl_rollangle = {"cl_rollangle", "2.0", CVAR_ARCHIVE};
+#endif
 
 static int cases;
 #define CHECK(x) do { if (!(x)) { \

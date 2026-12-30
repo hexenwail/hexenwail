@@ -22,6 +22,7 @@
 
 #include "quakedef.h"
 #include "cl_muzzle.h"
+#include "oracle.h"
 #include <stddef.h>
 
 static void CL_FinishTimeDemo (void);

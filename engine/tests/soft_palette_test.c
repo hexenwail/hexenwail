@@ -1,10 +1,18 @@
 /* Test the software view's submitted palette, including live changes (#12). */
 #include <assert.h>
 #include <limits.h>
-#include "view.c"
+#include "quakedef.h"
+#include "view_fields.inc"
+
+refdef_t r_refdef;
+extern void V_UpdateColorShifts (void);
+extern cvar_t V_SoftBlend, V_SoftPercent;
 
 client_static_t cls;
 client_state_t cl;
+extern cshift_t cshift_empty;
+extern cvar_t gl_cshiftpercent_contents, gl_cshiftpercent_damage;
+extern cvar_t gl_cshiftpercent_bonus, gl_cshiftpercent_powerup;
 viddef_t vid;
 double host_frametime;
 static byte base[768], displayed[768];
@@ -96,7 +104,7 @@ static void CheckContrast (void)
 	Cvar_SetQuick (&v_gamma, "0.5");
 	V_UpdatePalette ();
 	assert (displayed[0] == 158 && displayed[1] == 180 && displayed[2] == 211);
-	Cvar_SetQuick (&gl_cshiftpercent, "50");
+	Cvar_SetQuick (&V_SoftPercent, "50");
 	V_UpdatePalette ();
 	for (i = 0; i < 768; i++)
 	{
@@ -105,11 +113,11 @@ static void CheckContrast (void)
 		double gain = v * 1.5;
 		assert (displayed[i] == (gain >= 255 ? 255 : (int)(255 * sqrt ((gain + 0.5) / 255.5) + 0.5)));
 	}
-	Cvar_SetQuick (&gl_polyblend, "0");
+	Cvar_SetQuick (&V_SoftBlend, "0");
 	V_UpdatePalette ();
 	assert (displayed[0] == 11 && displayed[1] == 187 && displayed[2] == 255);
-	Cvar_SetQuick (&gl_polyblend, "1");
-	Cvar_SetQuick (&gl_cshiftpercent, "100");
+	Cvar_SetQuick (&V_SoftBlend, "1");
+	Cvar_SetQuick (&V_SoftPercent, "100");
 	Cvar_SetQuick (&v_contrast, "1");
 	V_UpdatePalette ();
 	for (i = 0; i < 768; i++)
@@ -128,6 +136,31 @@ static void CheckContrast (void)
 	Cvar_SetQuick (&v_contrast, "1");
 }
 
+static void CheckPowerups (void)
+{
+	static const int flags[] = { IT_QUAD, IT_SUIT, IT_INVISIBILITY, IT_INVULNERABILITY };
+	static const cshift_t expected[] = {
+		{{0, 0, 255}, 30}, {{0, 255, 0}, 20}, {{100, 100, 100}, 100}, {{255, 255, 0}, 30}
+	};
+	cl.stats[STAT_QUAKEHUD] = 1;
+	cl.v.artifact_active = ARTFLAG_FROZEN | ARTFLAG_DIVINE_INTERVENTION;
+	cl.items = IT_QUAD | IT_SUIT | IT_INVISIBILITY | IT_INVULNERABILITY;
+	for (int i = 0; i < 4; i++)
+	{
+		V_UpdateColorShifts ();
+		assert (!memcmp (&cl.cshifts[CSHIFT_POWERUP], &expected[i], sizeof(cshift_t)));
+		assert (!cl.cshifts[CSHIFT_BONUS].percent);
+		cl.items &= ~flags[i];
+	}
+	V_UpdateColorShifts ();
+	assert (!cl.cshifts[CSHIFT_POWERUP].percent);
+	cl.stats[STAT_QUAKEHUD] = 0;
+	V_UpdateColorShifts ();
+	assert (cl.cshifts[CSHIFT_POWERUP].percent == 65 && cl.cshifts[CSHIFT_BONUS].percent == 256);
+	cl.v.artifact_active = 0;
+	memset (cl.cshifts, 0, sizeof(cl.cshifts));
+}
+
 int main (void)
 {
 	int i;
@@ -135,8 +168,9 @@ int main (void)
 		base[i] = i * 91;
 	v_gamma.value = v_contrast.value = 1;
 	cls.state = ca_active;
-	gl_polyblend.integer = 1;
-	gl_cshiftpercent.value = 100;
+	CheckPowerups ();
+	V_SoftBlend.integer = 1;
+	V_SoftPercent.value = 100;
 	gl_cshiftpercent_contents.value = gl_cshiftpercent_damage.value = 100;
 	gl_cshiftpercent_bonus.value = gl_cshiftpercent_powerup.value = 100;
 
@@ -148,23 +182,23 @@ int main (void)
 	Check (64, 0, 0, 0, 0, 0);
 	Cvar_SetQuick (&gl_cshiftpercent_contents, "100");
 	cl.cshifts[CSHIFT_DAMAGE] = (cshift_t){{255, 0, 0}, 120};
-	V_BonusFlash_f ();
+	cl.cshifts[CSHIFT_BONUS] = (cshift_t){{215, 186, 69}, 50};
 	cl.v.artifact_active = ARTFLAG_FROZEN;
 	cl.cshifts[CSHIFT_INTERVENTION] = (cshift_t){{255, 255, 255}, 48};
 	Check (128, 120, 50, 65, 0, 48);
 	Cvar_SetQuick (&gl_cshiftpercent_damage, "50");
 	Check (128, 60, 50, 65, 0, 48);
-	Cvar_SetQuick (&gl_cshiftpercent, "50");
+	Cvar_SetQuick (&V_SoftPercent, "50");
 	CheckBlend (128, 60, 50, 65, 0, 48, 128);
 	CheckUnchanged ();
-	Cvar_SetQuick (&gl_polyblend, "0");
+	Cvar_SetQuick (&V_SoftBlend, "0");
 	Check (0, 0, 0, 0, 0, 0);
 	CheckUnchanged ();
-	Cvar_SetQuick (&gl_polyblend, "1");
+	Cvar_SetQuick (&V_SoftBlend, "1");
 	CheckBlend (128, 60, 50, 65, 0, 48, 128);
-	Cvar_SetQuick (&gl_cshiftpercent, "0");
+	Cvar_SetQuick (&V_SoftPercent, "0");
 	Check (0, 0, 0, 0, 0, 0);
-	Cvar_SetQuick (&gl_cshiftpercent, "100");
+	Cvar_SetQuick (&V_SoftPercent, "100");
 	Check (128, 60, 50, 65, 0, 48);
 	Cvar_SetQuick (&gl_cshiftpercent_bonus, "-10");
 	Check (128, 60, 0, 65, 0, 48);
@@ -178,11 +212,11 @@ int main (void)
 	Cvar_SetQuick (&gl_cshiftpercent_damage, "100");
 	Cvar_SetQuick (&gl_cshiftpercent_bonus, "100");
 	Check (128, 60, 10, 13, 0, 48);
-	Cvar_SetQuick (&gl_polyblend, "0");
+	Cvar_SetQuick (&V_SoftBlend, "0");
 	Check (0, 0, 0, 0, 0, 0);
 	host_frametime = 0.1;
 	CheckUnchanged ();
-	Cvar_SetQuick (&gl_polyblend, "1");
+	Cvar_SetQuick (&V_SoftBlend, "1");
 	host_frametime = 0;
 	Check (128, 15, 0, 13, 0, 48);
 	host_frametime = 1;
@@ -192,15 +226,15 @@ int main (void)
 	host_frametime = 0;
 	Cvar_SetQuick (&gl_cshiftpercent_powerup, "50");
 	Check (128, 0, 0, 0, 128, 48);
-	Cvar_SetQuick (&gl_cshiftpercent, "50");
+	Cvar_SetQuick (&V_SoftPercent, "50");
 	CheckBlend (128, 0, 0, 0, 128, 48, 128);
-	Cvar_SetQuick (&gl_cshiftpercent, "-1");
+	Cvar_SetQuick (&V_SoftPercent, "-1");
 	Check (0, 0, 0, 0, 0, 0);
-	Cvar_SetQuick (&gl_cshiftpercent, "3e38");
+	Cvar_SetQuick (&V_SoftPercent, "3e38");
 	Check (128, 0, 0, 0, 128, 48);
-	Cvar_SetQuick (&gl_cshiftpercent, "nan");
+	Cvar_SetQuick (&V_SoftPercent, "nan");
 	Check (0, 0, 0, 0, 0, 0);
-	Cvar_SetQuick (&gl_cshiftpercent, "100");
+	Cvar_SetQuick (&V_SoftPercent, "100");
 	Cvar_SetQuick (&gl_cshiftpercent_powerup, "0");
 	Check (128, 0, 0, 0, 0, 48);
 

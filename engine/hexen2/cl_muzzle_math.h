@@ -1,9 +1,8 @@
 /*
  * cl_muzzle_math.h -- the arithmetic and the rules behind cl_muzzle.c
  *
- * Header-only and dependency-free, so
- * engine/tests/cl_muzzle_test.c can pin every decision cl_muzzle.c makes
- * without linking the client.  Vectors are plain float[3].
+ * The arithmetic is standalone for engine/tests/cl_muzzle_test.c. The
+ * packet history API links to cl_muzzle.rs. Vectors are plain float[3].
  */
 #ifndef H2_CL_MUZZLE_MATH_H
 #define H2_CL_MUZZLE_MATH_H
@@ -41,13 +40,6 @@
  * and nearer it than the eye, is that shot's child (the raven staff's split
  * ravens leave from the raven in flight) and takes over its slide. */
 #define MZ_INHERIT_RANGE	32.0f
-/* The server keeps a freed edict out of use this long (ED_Alloc), so the same
- * slot coming back with the same model sooner is the same entity, resent.
- * Not quite always: ED_Alloc reuses at once a slot that was freed in the
- * first 2 s of a map (freetime < 2, pr_edict.c).  A same-model shot there carries on the old slide, at
- * worst a 40-unit offset for cl_muzzle_time, which is cosmetic and rare
- * enough not to be worth another mechanism. */
-#define MZ_SAME_LIFE		0.5
 
 /* Weight of the offset, age seconds into a slide of duration seconds.
  * Smoothstep, 1 - s^2 (3 - 2s) = (1 - s)^2 (1 + 2s): its slope is zero at both
@@ -332,7 +324,7 @@ static inline int MZ_OffsetTooLongShifted (const float offset[3], const float ey
  *
  * Written by `tools/muzzle_fingerprints.py --emit <basedir>` from the retail
  * paks; `--check` holds them to the paks bit for bit, and its no-data mode
- * (lint) to mz_points in cl_muzzle.c, one row per model there.
+ * (lint) to the tips in cl_muzzle.rs, one row per model there.
  */
 typedef struct
 {
@@ -512,7 +504,7 @@ static inline int MZ_HW_PoolSplits (int kind)
  * MZ_HW_POOL_LOST (a screenshot, a map's first draw) sees no update in
  * between, and its missiles are still where they were headed.  Past
  * MZ_HW_POOL_STALE a track is gone however it went.  `now` is the time the
- * server sent the message, not when the client read it (MZ_HW_PoolClock):
+ * server sent the message, not when the client read it (CL_Muzzle_PoolClock):
  * a speed sampled on the client's clock is off by however much the
  * network bunched or delayed the messages.
  */
@@ -762,23 +754,6 @@ static inline void MZ_HW_PoolUpdate (mz_track_t *tracks, int ntracks, int *nexti
 	}
 }
 
-/* The clock a pool update is timed on: when the client sent the command
- * the message answers (sent, from the MZ_HW_RING entry for the message's
- * ack; < 0 when the ring has none), which hwsv answers at once, so two
- * messages' times are as far apart as the server sent them, whatever the
- * network did on the way back.  With no entry, the client's clock less the
- * offset last seen between the two (*offset, kept here), so the clock
- * never jumps. */
-static inline double MZ_HW_PoolClock (double sent, double now, double *offset)
-{
-	if (sent >= 0)
-	{
-		*offset = now - sent;
-		return sent;
-	}
-	return now - *offset;
-}
-
 /* How far off the view axis a pooled shot lies, eye_dist from the eye and
  * front along the view: the distance from the eye of the point it would
  * have left from, had it flown straight out along the view. */
@@ -855,8 +830,6 @@ static inline int MZ_HW_EntKind (const char *model)
 /* Longest round trip the attack window stretches for.  A ping above this is
  * a stall or a spike, and a shot that late reads as an echo, not our press. */
 #define MZ_HW_MAX_RTT		0.5
-/* Weight of a new round-trip sample in the running estimate. */
-#define MZ_HW_RTT_GAIN		0.125
 
 /* The view model that fires this effect, temp entity, pooled flyer or
  * packet entity, or NULL for one no gun fires (HexenWorld's gamecode:
@@ -1006,17 +979,6 @@ static inline double MZ_HW_Window (double rtt)
 	return MZ_ATTACK_WINDOW + MZ_HW_Rtt (rtt);
 }
 
-/* The running round-trip estimate after one more sample; srtt < 0 is none
- * yet.  A negative sample (a clock step) is ignored. */
-static inline double MZ_HW_RttSample (double srtt, double sample)
-{
-	if (sample < 0)
-		return srtt;
-	if (srtt < 0)
-		return sample;
-	return srtt + MZ_HW_RTT_GAIN * (sample - srtt);
-}
-
 /* Does this effect fire once per attack, so that a second one off the same
  * attack is not ours?  The crossbow's volley, the scarab staff's drill (on
  * the release) and the tomed bone ball do.  The bone shards spell does not:
@@ -1045,78 +1007,6 @@ static inline int MZ_HW_AttackFresh (double attacktime, double consumed, double 
 	if (consumed > now)
 		consumed = -1;
 	return attacktime > consumed;
-}
-
-/*
- * The eye a HexenWorld shot left from.  The server fires from where it has
- * us after running our command, which prediction drew a round trip ago, not
- * from the camera now: moving at 300 u/s on a 100 ms trip, that is 60 units
- * back.  So each packet's sequence is recorded with the camera as it went
- * out, and a shot is judged from the eye of the newest command the server
- * had acknowledged when it sent the shot (the packet's ack, read just before
- * the shot is judged).  The round trip is measured off the same ring.
- */
-#define MZ_HW_RING		64
-
-typedef struct
-{
-	int	seq;		/* netchan outgoing sequence; < 0 empty */
-	double	time;		/* realtime it went out */
-	float	eye[3];		/* the camera then */
-	float	angles[3];
-} mz_hwsent_t;
-
-static inline void MZ_HW_RingClear (mz_hwsent_t *ring)
-{
-	int	i;
-
-	for (i = 0; i < MZ_HW_RING; i++)
-		ring[i].seq = -1;
-}
-
-/* A choked tick stamps its sequence again when the packet really goes out,
- * and the later stamp stands. */
-static inline void MZ_HW_Record (mz_hwsent_t *ring, int seq, double time,
-				 const float eye[3], const float angles[3])
-{
-	mz_hwsent_t	*s = &ring[seq & (MZ_HW_RING - 1)];
-	int		i;
-
-	s->seq = seq;
-	s->time = time;
-	for (i = 0; i < 3; i++)
-	{
-		s->eye[i] = eye[i];
-		s->angles[i] = angles[i];
-	}
-}
-
-/* The entry for exactly this sequence, or NULL. */
-static inline const mz_hwsent_t *MZ_HW_Sent (const mz_hwsent_t *ring, int seq)
-{
-	const mz_hwsent_t	*s = &ring[seq & (MZ_HW_RING - 1)];
-
-	return (seq >= 0 && s->seq == seq) ? s : 0;
-}
-
-/* The camera of the newest recorded packet the server had acknowledged
- * (sequence <= ack), or NULL for none: then the caller has only the camera
- * now. */
-static inline const mz_hwsent_t *MZ_HW_FiringEye (const mz_hwsent_t *ring, int ack)
-{
-	const mz_hwsent_t	*best = 0;
-	int			i;
-
-	for (i = 0; i < MZ_HW_RING; i++)
-	{
-		const mz_hwsent_t	*s = &ring[i];
-
-		if (s->seq < 0 || s->seq > ack || ack - s->seq >= MZ_HW_RING)
-			continue;
-		if (!best || s->seq > best->seq)
-			best = s;
-	}
-	return best;
 }
 
 /* A sliding effect's trail or particles, drawn this frame from `from` to `to`

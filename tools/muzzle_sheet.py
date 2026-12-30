@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Draw every cl_muzzle muzzle point on its view model (GitHub #567).
 
-Reads each `{"models/<model>.mdl", {F, R, U}}, /* [portals] <file>.hc <frame>`
-row of mz_points in engine/hexen2/cl_muzzle.c, loads that view model from the
+Reads the annotated firing points in engine/rust/src/cl_muzzle.rs,
+loads each view model from the
 retail paks, projects the named frame the way the engine draws a view model (camera
 at the model origin, +X forward, fov 90 on 4:3) and marks the muzzle point in
 red.  Writes one SVG contact sheet.  Standard library only; open the SVG in a
@@ -23,9 +23,9 @@ import re
 import struct
 import sys
 
+from muzzle_fingerprints import point_rows
+
 ROOT = Path(__file__).resolve().parents[1]
-ROW = re.compile(r'\{"models/(\w+)\.mdl",\s*\{(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+)\}\},?'
-                 r"\s*/\*\s*(portals\s+)?(\w+\.hc)\s+(\w+)")
 CELL_W, CELL_H, FOCAL, COLS = 400, 300, 200.0, 4
 
 
@@ -104,18 +104,13 @@ def project(v):
 
 def sites():
     out = []
-    src = ROOT / "engine/hexen2/cl_muzzle.c"
-    for n, line in enumerate(src.read_text(encoding="latin-1").splitlines(), 1):
-        m = ROW.search(line)
-        if not m:
-            continue
-        model, fwd, right, up, portals, hc, frame = m.groups()
+    for n, model, fwd, right, up, portals, hc, frame in point_rows():
         # the weapon file's $frame list, for models that store other names
         text = (ROOT / "gamecode/hc" / ("portals" if portals else "h2") / hc).read_text(encoding="latin-1")
         declared = [w.lower() for line in re.findall(r"^\$frame\b(.*)$", text, re.M)
                     for w in line.split("//")[0].split()]
         index = declared.index(frame.lower()) if frame.lower() in declared else None
-        out.append((f"cl_muzzle.c:{n} {hc}", (float(fwd), float(right), float(up)),
+        out.append((f"cl_muzzle.rs:{n} {hc}", (float(fwd), float(right), float(up)),
                     model.lower(), frame.lower(), index))
     return out
 

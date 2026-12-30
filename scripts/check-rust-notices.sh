@@ -161,7 +161,7 @@ derived_map() {
 	engine/rust/src/cl_hw_serverdata.rs     engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
-	engine/rust/src/cl_demo.rs              engine/hexen2/cl_demo.c
+	engine/rust/src/cl_demo.rs              engine/rust/cl_demo/tests/cl_demo.c
 	engine/rust/src/cl_demo.rs              engine/rust/cl_entities/tests/cl_main.c
 	engine/rust/src/cl_input.rs             engine/hexen2/cl_input.notice
 	engine/rust/src/cl_input.rs             engine/rust/cl_entities/tests/cl_main.c
@@ -171,6 +171,13 @@ derived_map() {
 	engine/rust/src/client_static.rs        engine/hexen2/client.h
 	engine/rust/src/cl_storage.rs           engine/hexen2/render.h
 	engine/rust/src/cl_storage.rs           engine/hexen2/client.h
+	engine/rust/src/cl_view.rs              engine/hexen2/view.notice
+	engine/rust/src/cl_view.rs              engine/h2shared/mathlib.h
+	engine/rust/src/cl_punch.rs             engine/hexen2/view.notice
+	engine/rust/src/cl_gun.rs               engine/hexen2/view.notice
+	engine/rust/src/cl_muzzle.rs            engine/hexen2/cl_muzzle.c
+	engine/rust/src/cl_init.rs              engine/hexen2/cl_muzzle.c
+	engine/rust/src/cl_palette.rs           engine/hexen2/view.notice
 	engine/rust/src/cl_effect.rs            engine/hexen2/cl_effect.notice
 	engine/rust/src/cl_effect.rs            engine/hexen2/effects.h
 	engine/rust/src/effect_seed.rs          engine/hexen2/cl_effect.notice

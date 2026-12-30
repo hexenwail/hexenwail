@@ -208,6 +208,9 @@ impl Stream {
 pub(crate) use draw::REWIND;
 
 #[cfg(feature = "engine_storage")]
+pub(crate) use draw::{beam, wire_stream};
+
+#[cfg(feature = "engine_storage")]
 mod draw {
     use super::*;
     use crate::cl_storage::{cl, cl_entities, cl_numvisedicts, cl_visedicts, RenderEntity};
@@ -255,23 +258,55 @@ mod draw {
         ))
     }
 
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_TryWireStream(e: &crate::cl_tent::Effect) -> i32 {
+    pub(crate) unsafe fn beam(e: &crate::cl_tent::Effect) {
+        // The model name is the first field of both GL and software models.
+        // Quake bolts must be precached; never load a missing one on demand.
+        let name = core::ffi::CStr::from_ptr(e.models[0]);
+        let models = &*(&raw const cl.models);
+        let Some(&model) = models[1..]
+            .iter()
+            .find(|&&m| !m.is_null() && core::ffi::CStr::from_ptr(m.cast()) == name)
+        else {
+            return;
+        };
+        let flags = if e.entity == cl.view_entity {
+            ATTACHED
+        } else {
+            0
+        };
+        CL_CreateStream(
+            e.kind,
+            e.entity,
+            flags,
+            0,
+            0.2,
+            0,
+            &[model, ptr::null_mut(), ptr::null_mut(), ptr::null_mut()],
+            &e.pos,
+            &e.dest,
+            ptr::null(),
+        );
+    }
+
+    pub(crate) unsafe fn wire_stream(
+        e: &crate::cl_tent::Effect,
+    ) -> crate::vm_callback::VmResult<()> {
         extern "C" {
             fn Sys_Error(fmt: *const core::ffi::c_char, ...) -> !;
         }
         // Both endpoints have already been consumed, even on rejection.
         if !valid(e.entity) {
-            CON_Printf(2, c"ParseStream: entity %d out of range\n".as_ptr(), e.entity);
-            return 0;
+            CON_Printf(
+                2,
+                c"ParseStream: entity %d out of range\n".as_ptr(),
+                e.entity,
+            );
+            return Ok(());
         }
         let mut models = [ptr::null_mut(); 4];
         for (slot, name) in models.iter_mut().zip(e.models) {
             if !name.is_null() {
-                let Ok(model) = crate::cl_effect::required_model(name) else {
-                    return 1;
-                };
-                *slot = model;
+                *slot = crate::cl_effect::required_model(name)?;
             }
         }
         if models[0].is_null() {
@@ -291,7 +326,7 @@ mod draw {
             cl.time,
             0,
         ));
-        0
+        Ok(())
     }
 
     const ABSOLUTE: i32 = 7;

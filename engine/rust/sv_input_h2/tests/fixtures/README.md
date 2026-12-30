@@ -10,8 +10,8 @@ Omit --check to regenerate. The C-only audit compiles tests/original.c
 unchanged with h2shared/{msg_io,sizebuf,common}.c. The private Cargo tests
 run a native child linked to the production sv_input_h2 archive (including
 Rust msg_io and sizebuf), never the C input implementation. Both use the
-real COM_CheckParm, sv_user.c target facts and roll cvars; the listen build
-links view.c. The gate passes VARIANT, VM_CALLBACKS, RUST_LIB and OUT to
+real COM_CheckParm and sv_user.c target facts. The listen fixture supplies
+its roll controls. The gate passes VARIANT, VM_CALLBACKS, RUST_LIB and OUT to
 tests/replay.sh. Standalone Cargo defaults to client with VM callbacks;
 h2ded selects SERVERONLY and h2ded_target. With callbacks enabled, the replay
 also cancels ClientConnect and ClientDisconnect, checks exact stopping points

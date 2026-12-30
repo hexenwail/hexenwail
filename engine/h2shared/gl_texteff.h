@@ -19,7 +19,7 @@
  *   crosshair  cross00..NN, chosen by crosshair_image (-1, the default, is
  *              the built-in crosshair)
  *   blood      blood00..NN, full-screen or view-only overlay on damage
- *              (r_bloodscreen, off by default; its cvars are view.c's,
+ *              (r_bloodscreen, off by default; its cvars are cl_view.rs's,
  *              since the damage hook is there)
  *
  * Texture lifetime.  The images are late textures, never statics: loading a
