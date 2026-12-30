@@ -927,6 +927,50 @@ static void test_effects (void)
 	expect (stream_calls == 8, "chain: 9 targets kept, 8 bolts",
 			HWTE_CHAINLIGHTNING);
 
+	/* Check the native RNG cursor and sprite fields against Raven's draw order. */
+	static const struct { int type, full, reduced, spread; } blasts[] = {
+		{HWTE_AXE_EXPLODE, 5, 2, 15}, {HWTE_TIME_BOMB, 20, 6, 40},
+		{HWTE_METEORHIT, 11, 3, 12}, {HWTE_PURIFY2_EXPLODE, 12, 12, 12}
+	};
+	for (i = 0; i < sizeof(blasts) / sizeof(blasts[0]); ++i)
+	for (r = 0; r < 2; ++r)
+	{
+		int type = blasts[i].type, rapid = blasts[i].spread == 12;
+		int count = r ? blasts[i].reduced : blasts[i].full;
+		int chunks = type == HWTE_METEORHIT ? (r ? 4 : 8) : 0;
+		int first = chunks + (type == HWTE_PURIFY2_EXPLODE);
+		int next;
+
+		reset_world ();
+		host_frametime = r ? 0.07 : 0.069;
+		begin (type);
+		put_coord3 (10, 20, 30);
+		srand (42);
+		run_exact (type, "weighted blast");
+		next = rand ();
+		expect (live_explosions () == first + count, "blast detail budget", type);
+		srand (42);
+		for (n = 0; n < chunks * 10; ++n) (void)rand ();
+		for (n = 0; n < count; ++n)
+		{
+			int flags = rapid && r ? 0 : MLS_ABSLIGHT | DRF_TRANSLUCENT;
+			int pick, light, scale;
+			double start;
+			ex = &hwcl_explosions[first + n];
+			for (int j = 0; j < 3; ++j) (void)rand ();
+			pick = rand ();
+			if (type == HWTE_AXE_EXPLODE && pick % 6 < 2) flags = MLS_ABSLIGHT;
+			light = 160 + rand () % (rapid ? 64 : 24);
+			scale = 80 + rand () % 40;
+			start = cl.time + (rand () % 50) / 200.0;
+			expect (ex->flags == flags && ex->abslight == light && ex->scale == scale &&
+					ex->velocity[0] == (ex->origin[0] - 10) * blasts[i].spread &&
+					ex->startTime == start && ex->endTime == start + (rapid ? 0.2 : 0.25),
+					"blast lighting, spread and animation", type);
+		}
+		expect (rand () == next, "blast RNG cursor", type);
+	}
+
 	/* 11. teleport skins: the wire value is held to the model skin range */
 	{
 		static const struct { int wire, want; } skins[] = {

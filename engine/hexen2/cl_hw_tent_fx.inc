@@ -906,6 +906,62 @@ static hwcl_explosion_t *HWCL_TEntBurstPiece (const int *models, int count,
 	return ex;
 }
 
+extern void HWCL_InitBlastSprite (hwcl_explosion_t *ex, double now, int frames,
+		int flags, int rapid, const int rolls[3]);
+
+static void HWCL_BlastSprites (int type, vec3_t pos)
+{
+	static const int axe[] = {HWM_XPSPBLUE, HWM_XPSPBLUE, HWM_XPSPBLUE,
+			HWM_XPSPBLUE, HWM_SPARK0, HWM_SPARK0};
+	static const int bomb[] = {HWM_SM_EXPLD, HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_GEN_EXPL};
+	static const int rapid[] = {HWM_SM_EXPLD, HWM_SM_EXPLD, HWM_BG_EXPLD, HWM_GEN_EXPL};
+	const int full = host_frametime < 0.07;
+	const int *models;
+	int count, jitter, spread;
+
+	switch (type)
+	{
+	case HWTE_AXE_EXPLODE:
+		models = axe;
+		count = full ? 5 : 2;
+		jitter = 3;
+		spread = 15;
+		break;
+	case HWTE_TIME_BOMB:
+		models = bomb;
+		count = full ? 20 : 6;
+		jitter = 3;
+		spread = 40;
+		break;
+	case HWTE_METEORHIT:
+	case HWTE_PURIFY2_EXPLODE:
+		models = rapid;
+		/* Purify overwrote its frame-rate adjustment: always all 12. */
+		count = type == HWTE_METEORHIT ? (full ? 11 : 3) : 12;
+		jitter = type == HWTE_METEORHIT ? 5 : 10;
+		spread = 12;
+		break;
+	default:
+		return;
+	}
+	while (count--)
+	{
+		int pick, rolls[3], flags = MLS_ABSLIGHT | DRF_TRANSLUCENT;
+		hwcl_explosion_t *ex = HWCL_TEntBurstPiece (models, models == axe ? 6 : 4,
+				pos, jitter, spread, &pick);
+		if (!ex)
+			continue;
+		/* Only the first two blue axe slots are opaque. */
+		if (models == axe && pick < 2)
+			flags = MLS_ABSLIGHT;
+		if (models == rapid && !full)
+			flags = 0;
+		for (int j = 0; j < 3; j++)
+			rolls[j] = rand();
+		HWCL_InitBlastSprite (ex, cl.time, ex->model->numframes, flags, models == rapid, rolls);
+	}
+}
+
 /* For blasts whose final field is their origin. One mark at the centre,
  * independent of how many sprites this frame's budget allows. */
 static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
@@ -1081,24 +1137,7 @@ static void HWCL_TEntEffect (int type)
 			ex->startTime = cl.time;
 			ex->endTime = ex->startTime + 4.0;
 		}
-		/* make the actual explosion */
-		i = (host_frametime < .07) ? 0 : 8;
-		for ( ; i < 11; i++)
-		{
-			static const int	models[4] = {
-				HWM_SM_EXPLD, HWM_SM_EXPLD, HWM_BG_EXPLD, HWM_GEN_EXPL
-			};
-			ex = HWCL_TEntBurstPiece (models, 4, pos, 5, 12, NULL);
-			if (!ex)
-				continue;
-			if (host_frametime < .07)
-				ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
-			ex->abslight = 160 + (rand() % 64);
-			ex->skin = 0;
-			ex->scale = 80 + (rand() % 40);
-			ex->startTime = cl.time + ((rand() % 50) / 200.0);
-			ex->endTime = ex->startTime + ex->model->numframes * 0.04;
-		}
+		HWCL_BlastSprites (type, pos);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 
@@ -1491,52 +1530,10 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_AXE_EXPLODE:
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		i = (host_frametime < .07) ? 0 : 3;	/* based on framerate */
-		for ( ; i < 5; i++)
-		{
-			/* 0,1 xpspblue; 2,3 xpspblue see-through; 4,5 spark0
-			 * see-through */
-			static const int	models[6] = {
-				HWM_XPSPBLUE, HWM_XPSPBLUE, HWM_XPSPBLUE,
-				HWM_XPSPBLUE, HWM_SPARK0, HWM_SPARK0
-			};
-
-			ex = HWCL_TEntBurstPiece (models, 6, pos, 3, 15, &rnd);
-			if (!ex)
-				continue;
-			if (rnd >= 2)
-				ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
-			ex->flags |= MLS_ABSLIGHT;
-			ex->abslight = 160 + (rand() % 24);
-			ex->skin = 0;
-			ex->scale = 80 + (rand() % 40);
-			ex->startTime = cl.time + ((rand() % 50) / 200.0);
-			ex->endTime = ex->startTime + ex->model->numframes * 0.05;
-		}
-		HWCL_TEntSound (HWS_EXPLODE, pos);
-		return;
-
 	case HWTE_TIME_BOMB:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		i = (host_frametime < .07) ? 0 : 14;	/* based on framerate */
-		for ( ; i < 20; i++)
-		{
-			static const int	models[4] = {
-				HWM_SM_EXPLD, HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_GEN_EXPL
-			};
-			ex = HWCL_TEntBurstPiece (models, 4, pos, 3, 40, NULL);
-			if (!ex)
-				continue;
-			ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
-			ex->abslight = 160 + (rand() % 24);
-			ex->skin = 0;
-			ex->scale = 80 + (rand() % 40);
-			ex->startTime = cl.time + ((rand() % 50) / 200.0);
-			ex->endTime = ex->startTime + ex->model->numframes * 0.05;
-		}
+		HWCL_BlastSprites (type, pos);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 
@@ -1620,24 +1617,7 @@ static void HWCL_TEntEffect (int type)
 			ex->scale = 100;
 			ex->endTime = ex->startTime + ex->model->numframes * 0.05;
 		}
-		/* the original computed a framerate-based start and then
-		 * overwrote it: always all 12 */
-		for (i = 0; i < 12; i++)
-		{
-			static const int	models[4] = {
-				HWM_SM_EXPLD, HWM_SM_EXPLD, HWM_BG_EXPLD, HWM_GEN_EXPL
-			};
-			ex = HWCL_TEntBurstPiece (models, 4, pos, 10, 12, NULL);
-			if (!ex)
-				continue;
-			if (host_frametime < 0.07)
-				ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
-			ex->abslight = 160 + (rand() % 64);
-			ex->skin = 0;
-			ex->scale = 80 + (rand() % 40);
-			ex->startTime = cl.time + ((rand() % 50) / 200.0);
-			ex->endTime = ex->startTime + ex->model->numframes * 0.04;
-		}
+		HWCL_BlastSprites (type, pos);
 		HWCL_TEntSound (HWS_PURIFY2, pos);
 		return;
 
