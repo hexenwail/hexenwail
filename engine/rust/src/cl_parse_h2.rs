@@ -180,14 +180,29 @@ struct Presentation {
     dirty: i32,
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+use crate::cl_hw_serverdata::{DownloadList, Retirement, Transfer};
+
+// A final block makes the skin retryable even if a local file won the rename.
+// Refusal only advances the walk; cancellation drops the walk altogether.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_RetireDownload"]
+extern "C" fn retire_download(file: &mut Transfer, why: Retirement, players: &mut [Presentation; 32]) {
+    if let Some(slot) = file.retire(why) {
+        players[slot].dirty = 1;
+    }
+}
+
 // Skin slots are zero-based. Return the complete path for the same length
 // and component checks as model and sound downloads, never a truncated name.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_NextSkinFile"]
 extern "C" fn next_skin_file(
     scores: Option<&[Score; 32]>, players: &[Presentation; 32],
-    cursor: &mut i32, path: &mut [u8; 74],
+    file: &mut Transfer, path: &mut [u8; 74],
 ) -> i32 {
+    file.list = DownloadList::Skin;
+    let cursor = &mut file.cursor;
     let Some(scores) = scores else { return 0 };
     while let Some(score) = scores.get(*cursor as usize) {
         let slot = *cursor as usize;
