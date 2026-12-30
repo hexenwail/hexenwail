@@ -391,6 +391,13 @@ fn insert_rank(
     true
 }
 
+#[repr(C)]
+pub struct SingleStep {
+    state: State,
+    flags: Flags,
+    cmd: Command,
+}
+
 // Only fixed-layout POD crosses the boundary. There are no borrowed pointers
 // in a predictor or replay. The opaque model pointers in C's candidate list
 // are only passed back; Rust never accesses the engine's qmodel_t.
@@ -712,10 +719,19 @@ mod ffi {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn HWCL_PredSingleSeed(
-        origin: &Vec3, velocity: &Vec3, oldbuttons: c_int, out: *mut State,
-    ) {
-        out.write(State { origin: *origin, velocity: *velocity, oldbuttons, ..State::default() });
+    pub extern "C" fn HWCL_PrepareSingle(
+        origin: &Vec3, velocity: &Vec3, oldbuttons: c_int,
+        local: &Flags, now: f64, teleport_until: f64,
+        angles: &Vec3, forward: f32, side: f32, up: f32,
+        buttons: c_int, impulse: c_int, light: c_int, seconds: f64,
+    ) -> SingleStep {
+        // The fallback runs against the world alone, using this tick's raw
+        // input, not the pending presses or quantized move used for replay.
+        SingleStep {
+            state: State { origin: *origin, velocity: *velocity, oldbuttons, ..State::default() },
+            flags: HWCL_PredFlags(local, now, teleport_until),
+            cmd: HWCL_BuildMove(angles, forward, side, up, buttons, impulse, light, seconds),
+        }
     }
 
     #[no_mangle]

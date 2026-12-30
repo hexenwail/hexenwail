@@ -341,23 +341,27 @@ static void run_session (session_t *S)
 		else
 		{
 			/* HWCL_PredictUsercmd: the single step, world only */
-			hwcl_pred_state_t s, ref;
+			hwcl_pred_state_t ref;
+			hwcl_single_step_t step;
 			int oldbuttons_before = legacy_oldbuttons;
 			if (S->replay && ran < 0)
 				S->fallbacks++;
 			if (S->replay && ran >= 0)
 				S->clamped_frames++;
-			HWCL_PredSingle (record.origin, record.velocity, legacy_oldbuttons, &flags, &last, fake_step, NULL, &s);
-			legacy_oldbuttons = s.oldbuttons;
-			drawn_x = s.origin[0];
+			step = HWCL_PrepareSingle (record.origin, record.velocity, legacy_oldbuttons,
+					&flags, 0, 0, last.angles, last.forwardmove, last.sidemove, last.upmove,
+					last.buttons, last.impulse, last.lightlevel, last.msec / 1000.0);
+			fake_step (&step.state, &step.flags, &step.cmd, NULL);
+			legacy_oldbuttons = step.state.oldbuttons;
+			drawn_x = step.state.origin[0];
 			/* the pre-#650 HWCL_PredictUsercmd, written out */
 			memset (&ref, 0, sizeof(ref));
 			VectorCopy (record.origin, ref.origin);
 			VectorCopy (record.velocity, ref.velocity);
 			ref.oldbuttons = oldbuttons_before;
 			fake_step (&ref, &flags, &last, NULL);
-			if (fabs (ref.origin[0] - s.origin[0]) > S->single_mismatch)
-				S->single_mismatch = fabs (ref.origin[0] - s.origin[0]);
+			if (fabs (ref.origin[0] - drawn_x) > S->single_mismatch)
+				S->single_mismatch = fabs (ref.origin[0] - drawn_x);
 		}
 		if (fabs (pr.offset[0]) > S->max_offset)
 			S->max_offset = fabs (pr.offset[0]);

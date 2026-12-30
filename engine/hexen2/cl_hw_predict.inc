@@ -182,8 +182,17 @@ extern qboolean HWCL_PredResume (hwcl_predict_t *p, hwcl_pred_replay_t *r);
 /* 1: run cmd and resume; 0: draw state; -1: use single-step fallback. */
 extern int HWCL_PredDrawStep (hwcl_predict_t *p, hwcl_pred_replay_t *r,
 		double now, double remainder, double dt, double tau);
-extern void HWCL_PredSingleSeed (const vec3_t origin, const vec3_t velocity,
-		int oldbuttons, hwcl_pred_state_t *out);
+typedef struct
+{
+	hwcl_pred_state_t state;
+	hwcl_pred_flags_t flags;
+	hwcl_usercmd_t cmd;
+} hwcl_single_step_t;
+
+extern hwcl_single_step_t HWCL_PrepareSingle (const vec3_t origin, const vec3_t velocity,
+		int oldbuttons, const hwcl_pred_flags_t *local, double now, double teleport_until,
+		const vec3_t angles, float forward, float side, float up,
+		int buttons, int impulse, int light, double seconds);
 extern float HWCL_PredReach (const hwcl_predict_t *p);
 extern int HWCL_PredSelectSolids (const hwcl_pred_solid_t *in, int n,
 		const vec3_t center, float reach, int max, int *out);
@@ -203,13 +212,4 @@ static inline void HWCL_PredSteps (hwcl_predict_t *p, hwcl_pred_replay_t *r,
 {
 	while (HWCL_PredResume (p, r))
 		step (&r->state, &p->ack_flags, &r->cmd, ctx);
-}
-
-static inline void HWCL_PredSingle (const vec3_t origin, const vec3_t velocity,
-		int oldbuttons, const hwcl_pred_flags_t *flags,
-		const hwcl_usercmd_t *cmd, hwcl_pred_step_t step, void *ctx,
-		hwcl_pred_state_t *out)
-{
-	HWCL_PredSingleSeed (origin, velocity, oldbuttons, out);
-	step (out, flags, cmd, ctx);
 }

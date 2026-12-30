@@ -22,6 +22,11 @@ hwcl_pred_flags_t HWCL_PredFlags (const hwcl_pred_flags_t *local, double now, do
 	return flags;
 }
 
+static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
+{
+	*flags = HWCL_PredFlags (&hwcl_local, realtime, hwcl_teleport_until);
+}
+
 /* Keep the original slot check and native command casts independent of
  * the Rust target and movement adapters used by the shipping client. */
 static int HWCL_LocalPlayerSlot (void)

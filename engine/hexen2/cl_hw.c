@@ -1005,11 +1005,6 @@ static int HWCL_ParseInventoryUpdate (void)
 	return CL_TryInventoryChanged (true, true);
 }
 
-static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
-{
-	*flags = HWCL_PredFlags (&hwcl_local, realtime, hwcl_teleport_until);
-}
-
 static void HWCL_ParsePlayerInfo (void)
 {
 	if (!HWCL_ReadPlayer (hwcl_server_state.players, hwcl_playernum, &hwcl_local,
@@ -1541,9 +1536,7 @@ static void HWCL_PredictTrace (void)
 void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 {
 	const hwcl_entity_state_t *state;
-	hwcl_pred_state_t pstate;
-	hwcl_pred_flags_t flags;
-	hwcl_usercmd_t ucmd;
+	hwcl_single_step_t step;
 	entity_t *ent;
 
 	if (hwcl_result.replayed)
@@ -1555,15 +1548,12 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 	state = &hwcl_server_state.players[hwcl_playernum];
 
 	HWCL_PmoveReady ();
-	HWCL_LocalPredFlags (&flags);
-
-	ucmd = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
+	step = HWCL_PrepareSingle (state->origin, state->velocity, hwcl_result.oldbuttons,
+			&hwcl_local, realtime, hwcl_teleport_until, cl.viewangles,
+			cmd->forwardmove, cmd->sidemove, cmd->upmove,
 			buttons, impulse, cmd->lightlevel, host_frametime);
-
-	HWCL_PredSingle (state->origin, state->velocity, hwcl_result.oldbuttons,
-			&flags, &ucmd, HWCL_PredStepPmove, NULL, &pstate);
-
-	HWCL_PredCommit (&hwcl_result, &pstate, -1, 0);
+	HWCL_PredStepPmove (&step.state, &step.flags, &step.cmd, NULL);
+	HWCL_PredCommit (&hwcl_result, &step.state, -1, 0);
 	HWCL_PublishPrediction (ent, hwcl_result.origin, hwcl_result.velocity,
 			hwcl_result.onground, false);
 }

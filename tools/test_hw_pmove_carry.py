@@ -35,7 +35,7 @@ a server that runs commands as SV_RunCmd does, and checks:
     and to walk through the lock;
 
 and pins the wiring: the C oracle's SV_RunCmd loads and stores client_t's waterjumptime and
-sets no pmove field the model above does not, HWCL_LocalPredFlags reads the
+sets no pmove field the model above does not, HWCL_PredFlags reads the
 lock, the Rust inventory reader sets it from bit 6, HWCL_Frame ends it at a
 reliable message, and disconnect, svc_serverdata and "changing" clear it.
 
@@ -291,7 +291,7 @@ static result_t session (const vec3_t start, int upmove, float teleport_left, qb
 	sv.teleport_left = teleport_left;
 	hwcl_local.movetype = MOVETYPE_WALK;
 	hwcl_teleport_until = teleported ? realtime + teleport_left : realtime;
-	HWCL_LocalPredFlags (&f);
+	f = HWCL_PredFlags (&hwcl_local, realtime, hwcl_teleport_until);
 	memset (&c, 0, sizeof(c));
 	c.forwardmove = 200;
 	c.upmove = upmove;
@@ -449,7 +449,7 @@ def source_checks(src):
 def build_and_run(cc, src, td):
     try:
         prog = (PRELUDE + pmove_source(src) + WORLD + src[INC]
-                + CLIENT_STUBS + function_body(src[CLHW], "HWCL_LocalPredFlags")
+                + CLIENT_STUBS
                 + function_body(src[CLHW], "HWCL_PredStepPmove") + HARNESS)
     except ValueError as e:
         return ["extraction: %s" % e], ""
@@ -508,7 +508,7 @@ MUTANTS = [
      lambda s: sub(s, SVUSER, "\tpmove.waterjumptime = host_client->waterjumptime;\n", "")),
     ("hwsv does not store waterjumptime",
      lambda s: sub(s, SVUSER, "\thost_client->waterjumptime = pmove.waterjumptime;\n", "")),
-    ("HWCL_LocalPredFlags never locks",
+    ("HWCL_PredFlags never locks",
      lambda s: sub(s, PRED, "(now < teleport_until) as c_int", "0")),
     ("bit 6 ignored",
      lambda s: sub(s, PARSER, "*teleport_until = now + 2.0;", "")),

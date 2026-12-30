@@ -162,7 +162,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_PredResetLevel HWCL_PrepareMovePacket HWCL_PredDelivery \
                        HWCL_PredFlags HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredFrameReady HWCL_PredCommit HWCL_PredBegin HWCL_PredResume HWCL_PredDrawStep \
-                       HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBuildPhysents \
+                       HWCL_PrepareSingle HWCL_PredReach HWCL_PredBuildPhysents \
                        HWCL_PredSelectSolids h2_mod_find h2_mod_clear \
                        CL_VisEdictsForRender CL_AllocDlight CL_DecayLights CL_SetLightstyle CL_PlayMapMusic \
                        CL_BuildMove CL_LatchFixAngle CL_RestoreFixAngle \

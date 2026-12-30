@@ -269,8 +269,18 @@ fn correction_and_clamp() {
     assert_eq!(r.state.origin[0], 11.);
     HWCL_PredAck(&mut p, 1, &[76., 0., 0.], &ZERO, &WALK, 0, 2., 64.);
     assert_eq!(p.offset, ZERO);
-    let mut seed = r.state;
-    unsafe { HWCL_PredSingleSeed(&[4., 5., 6.], &ZERO, 2, &mut seed) };
+}
+
+#[test]
+fn fallback_uses_current_flags_and_unquantized_input() {
+    let step = HWCL_PrepareSingle(
+        &[4., 5., 6.], &ZERO, 2, &WALK, 10., 10., &ZERO,
+        513.75, -7.875, 0., 3, 17, 231, 0.014,
+    );
+    assert_eq!(step.flags.teleported, 0);
+    assert_eq!((step.cmd.forward, step.cmd.side, step.cmd.msec), (513, -7, 14));
+    assert_eq!((step.cmd.buttons, step.cmd.impulse, step.cmd.light), (3, 17, 231));
+    let seed = step.state;
     assert_eq!(seed.origin, [4., 5., 6.]);
     assert_eq!((seed.velocity, seed.oldbuttons, seed.onground, seed.waterjumptime), (ZERO, 2, 0, 0.));
 }
