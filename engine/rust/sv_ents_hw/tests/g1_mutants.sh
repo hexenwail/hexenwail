@@ -45,13 +45,13 @@ mutants=(
 	'WALK|distance added|s/- \*plane.add\(3\);/+ *plane.add(3);/'
 	'WALK|dot product grouped right|s/\(\*org \* \*plane \+ \*org.add\(1\) \* \*plane.add\(1\) \+ \*org.add\(2\) \* \*plane.add\(2\)\)/(*org * *plane + (*org.add(1) * *plane.add(1) + *org.add(2) * *plane.add(2)))/'
 	# SV_FatPVS
-	'KILL|fatbytes rounds to 8 leafs|s/wrapping_add\(31\) >> 3/wrapping_add(7) >> 3/'
-	'KILL|fatbytes in 16-bit units|s/wrapping_add\(31\) >> 3/wrapping_add(31) >> 4/'
+	'WALK|fatbytes rounds to 8 leafs|s/wrapping_add\(31\) >> 3/wrapping_add(7) >> 3/'
+	'WALK|fatbytes in 16-bit units|s/wrapping_add\(31\) >> 3/wrapping_add(31) >> 4/'
 	'WALK|one byte short cleared|s/\Qfat.fill(0);\E/fat[1..].fill(0);/'
 	'WALK|first row flag lost on return|s/return true;/return false;/'
-	'KILL|the guard one byte loose|s/if n as usize > visibility::CAPACITY \{/if n as usize > visibility::CAPACITY + 1 {/'
-	'KILL|the guard one byte tight|s/if n as usize > visibility::CAPACITY \{/if n as usize >= visibility::CAPACITY {/'
-	'KILL|the guard message|s/fat PVS bytes, more than/fat PVS bytes, over/'
+	'WALK|the guard one byte loose|s/if n as usize > CAPACITY \{/if n as usize > CAPACITY + 1 {/'
+	'WALK|the guard one byte tight|s/if n as usize > CAPACITY \{/if n as usize >= CAPACITY {/'
+	'WALK|the guard message|s/fat PVS bytes, more than/fat PVS bytes, over/'
 	# the lists
 	'KILL|raven2s not cleared|s/\n    \*\(&raw mut NUMRAVEN2S\) = 0;\n/\n/'
 	'KILL|missiles not cleared|s/\n    \*\(&raw mut NUMMISSILES\) = 0;\n/\n/'

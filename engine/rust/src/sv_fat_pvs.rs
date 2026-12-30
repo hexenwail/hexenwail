@@ -5,20 +5,46 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
-use core::ffi::c_int;
+use core::ffi::{c_char, c_int};
 
-use super::Mod_LeafPVS;
+use super::{Mod_LeafPVS, PR_GetString, FAT_PVS};
 use crate::world_hull::facts;
 
 // MAX_MAP_LEAFS from bspfile.h; each server owns a separate scratch row.
 pub(super) const CAPACITY: usize = 65535 / 8;
 
-// The host has sized its own buffer and resolved the world for this packet.
-pub(super) unsafe fn fill(org: *const f32, world: *mut u8, solid: c_int, fat: &mut [u8]) {
+pub(super) unsafe fn eye(origin: *const f32, view_ofs: *const f32) -> [f32; 3] {
+    core::array::from_fn(|i| *origin.add(i) + *view_ofs.add(i))
+}
+
+// PR_GetString can report a VM error. Never look up an unmodelled entity.
+pub(super) unsafe fn has_model(modelindex: f32, model: impl FnOnce() -> c_int) -> bool {
+    modelindex != 0.0 && *PR_GetString(model()) != 0
+}
+
+pub(super) unsafe fn build(
+    org: *const f32,
+    world: *mut u8,
+    numleafs: c_int,
+    solid: c_int,
+    error: unsafe extern "C" fn(*const c_char, ...) -> !,
+) -> *mut u8 {
+    // Both engines use +31, not +7. Reject oversized or negative row sizes
+    // before borrowing the active prefix; the replay checks the untouched tail.
+    let n = numleafs.wrapping_add(31) >> 3;
+    if n as usize > CAPACITY {
+        error(
+            c"SV_FatPVS: %i fat PVS bytes, more than the %i there is room for".as_ptr(),
+            n,
+            CAPACITY as c_int,
+        );
+    }
+    let fat = core::slice::from_raw_parts_mut((&raw mut FAT_PVS).cast(), n as usize);
     let root = *world.add(facts().model_nodes).cast::<*mut u8>();
     if !walk(org, world, solid, root, fat, false) {
         fat.fill(0); // only solid leaves
     }
+    fat.as_mut_ptr()
 }
 
 unsafe fn walk(

@@ -576,26 +576,14 @@ pub static mut sv_alpha_field_ofs: c_int = -1;
 #[cfg_attr(not(feature = "engine_storage"), export_name = "hw_replay_pvs")]
 static mut FAT_PVS: [u8; visibility::CAPACITY] = [0; visibility::CAPACITY];
 
-
 /// SV_FatPVS: the inclusive OR of the PVS of every leaf within 8 units of
 /// `org`.
 #[no_mangle]
 pub unsafe extern "C" fn SV_FatPVS(org: *const f32) -> *mut u8 {
     let world = World_SvWorldModel();
-    let n = (*world.add(hf().model_numleafs).cast::<c_int>()).wrapping_add(31) >> 3;
-    // The one departure (see the header): the C wrote past its buffer here.
-    // A negative count, which no world has, would have been a memset of
-    // ~2^64 bytes; it stops here too.
-    if n as usize > visibility::CAPACITY {
-        SV_Error(
-            c"SV_FatPVS: %i fat PVS bytes, more than the %i there is room for".as_ptr(),
-            n,
-            visibility::CAPACITY as c_int,
-        );
-    }
-    let fat = core::slice::from_raw_parts_mut((&raw mut FAT_PVS).cast(), n as usize);
-    visibility::fill(org, world, hf().contents_solid, fat);
-    fat.as_mut_ptr()
+    let h = hf();
+    let numleafs = *world.add(h.model_numleafs).cast::<c_int>();
+    visibility::build(org, world, numleafs, h.contents_solid, SV_Error)
 }
 
 // --- the packed missiles and ravens -------------------------------------------
@@ -1376,7 +1364,7 @@ unsafe fn add_to_frame(pack: *mut PacketEntitiesHw, e: c_int, ent: *mut u8, pvs:
 
     // ignore ents without visible models
     let modelindex = vf(ent, w.v_modelindex);
-    if modelindex == 0.0 || *PR_GetString(vi(ent, h.v_model)) == 0 {
+    if !visibility::has_model(modelindex, || vi(ent, h.v_model)) {
         return;
     }
 
@@ -1452,7 +1440,7 @@ pub unsafe extern "C" fn SV_WriteEntitiesToClient(client: *mut u8, msg: *mut Siz
 
     // find the client's PVS
     let clent = *client.add(h.client_edict).cast::<*mut u8>();
-    let org: [f32; 3] = core::array::from_fn(|i| vf3(clent, w.v_origin, i) + vf3(clent, w.v_view_ofs, i));
+    let org = visibility::eye(vp(clent, w.v_origin), vp(clent, w.v_view_ofs));
     let pvs = SV_FatPVS(org.as_ptr());
 
     // send over the players in the PVS
