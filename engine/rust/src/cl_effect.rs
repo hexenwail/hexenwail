@@ -1863,6 +1863,7 @@ mod live {
         // HWTE_CHUNK pieces expire individually at their absolute deadline.
         c.time = 12.0;
         c.scale = 30.0 + 2.5 * c.count as f32;
+        let sizing = crate::cl_debris::ChunkScale::Directed(c.scale as f64);
         let requested = (c.count as usize).min(c.entities.len());
         // Count only acquired slots. A partial allocation must not release
         // entity zero through the untouched tail of the array.
@@ -1882,9 +1883,9 @@ mod live {
             ent.origin = c.origin;
             c.velocity[i] = crate::cl_debris::directed_velocity(c.source_velocity, random);
             ent.angles = crate::cl_debris::angles(random);
-            ent.scale = (c.scale + (random() % 40) as f32) as i32;
             let material = c.material;
-            let debris = crate::cl_debris::select(material as i32, random() % 100);
+            let (scale, debris) = sizing.roll(material as i32, random);
+            ent.scale = scale;
             // SAFETY: no borrow of either table survives the checked load.
             let model = unsafe { required_model(debris.name()) }?;
             let ent = unsafe { &mut EFFECT_ENTITIES[slot as usize] };

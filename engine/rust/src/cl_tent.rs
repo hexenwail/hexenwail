@@ -568,7 +568,7 @@ fn try_impact_chunks(
 ) -> i32 {
     // These three materials have fixed models. Unlike directed chunks,
     // no percentile is drawn, even if the group loads successfully.
-    let debris = crate::cl_debris::select_hw(material, 0);
+    let debris = crate::cl_debris::select(material, 0);
     with_model(DEBRIS_MODEL_BASE + debris.model, resolve, |model| {
         let (spread, lift, spin, scale) = match material {
             ICE => (500, -50, 1, if shatter { 65 } else { 35 }),
@@ -613,10 +613,15 @@ extern "C" fn try_read_chunks(
     }
     let material = byte();
     if material < 0 { return 0; }
-    // Directed chunks carry a count and use zero scale to request per-piece
-    // random sizing. Volume chunks carry only the box and material.
+    use crate::cl_debris::ChunkScale;
     let volume = kind == 41; // HWTE_CHUNK2
-    let (count, scale) = if volume { chunk_volume(&source) } else { (byte(), 0) };
+    let (count, sizing) = if volume {
+        let (count, scale) = chunk_volume(&source);
+        (count, ChunkScale::Volume(scale))
+    } else {
+        let count = byte();
+        (count, ChunkScale::hw_directed(count))
+    };
     if count <= 0 { return 0; }
     #[cfg(not(feature = "platform_web_soft"))]
     if material == FLESH {
@@ -629,7 +634,7 @@ extern "C" fn try_read_chunks(
     }
     for _ in 0..count {
         let mut piece = ExplosionMotion::default();
-        let model = launch_chunk(&mut piece, &pos, &source, count, scale, unit, material, now, draw);
+        let model = launch_chunk(&mut piece, &pos, &source, sizing, unit, material, now, draw);
         let status = try_place_debris(&piece, model, material, resolve, emit);
         if status != 0 { return status; }
     }
@@ -649,10 +654,10 @@ fn chunk_volume(size: &Vec3) -> (i32, i32) {
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 fn launch_chunk(
-    ex: &mut ExplosionMotion, pos: &Vec3, source: &Vec3, count: i32, volume_scale: i32, unit: f64,
+    ex: &mut ExplosionMotion, pos: &Vec3, source: &Vec3, sizing: crate::cl_debris::ChunkScale, unit: f64,
     material: i32, now: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    let volume = volume_scale != 0;
+    let volume = matches!(sizing, crate::cl_debris::ChunkScale::Volume(_));
     if volume {
         for i in 0..3 {
             ex.origin[i] = (pos[i] as f64 + draw() as f64 * unit * source[i] as f64) as f32;
@@ -666,10 +671,8 @@ fn launch_chunk(
         ex.velocity = crate::cl_debris::directed_velocity(*source, || draw());
     }
     debris_motion(ex, now, volume, if material == METEOR { 4 } else { 1 }, draw);
-    ex.scale = if volume { volume_scale } else {
-        (30.0 + 100.0 * (count as f64 / 40.0) + (draw() % 40) as f64) as i32
-    };
-    let debris = crate::cl_debris::select_hw(material, draw() % 100);
+    let (scale, debris) = sizing.roll(crate::cl_debris::hw_material(material), || draw());
+    ex.scale = scale;
     ex.skin = debris.skin;
     ex.flags |= debris.flags;
     debris.model
