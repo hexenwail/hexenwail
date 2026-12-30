@@ -629,17 +629,6 @@ static void HWCL_UpdateIdentity (int command)
 		HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1], false);
 }
 
-extern void HWCL_ApplyWeaponFields (entity_t *view, const hwcl_entity_state_t *state,
-		qmodel_t *model, int numframes, int viewflags);
-
-static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
-{
-	qmodel_t *model = HWCL_RenderModel (hwcl_server_state.stats[STAT_WEAPON], NULL);
-
-	HWCL_ApplyWeaponFields (&cl.viewent, state, model,
-			model ? model->numframes : 0, hwcl_view_drawflags);
-}
-
 /* CE_* wire numbers and the effect readers. */
 #include "cl_hw_effects.inc"
 
@@ -719,9 +708,8 @@ void HWCL_ApplyState (void)
 	}
 
 	camera = HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
-			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead);
-	if (camera.slot >= 0)
-		HWCL_ApplyViewModel (&hwcl_server_state.players[camera.slot]);
+			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead,
+			&cl.viewent, hwcl_server_state.stats[STAT_WEAPON], hwcl_view_drawflags);
 
 	/* _Host_Frame calls CL_SendCmd -- and so HWCL_PredictUsercmd -- before
 	 * CL_ReadFromServer, so the HWCL_CopyEntity pass above has just written

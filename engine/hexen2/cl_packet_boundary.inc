@@ -29,12 +29,13 @@ _Static_assert(COLOR_R == 0 && COLOR_G == 1 && COLOR_B == 2 && COLOR_A == 3 &&
 const struct {
 	byte *const *colors;
 	byte *global;
-	size_t name, path, sync, flags, glow;
+	size_t name, path, numframes, sync, flags, glow;
 	int rand_max;
 	byte *const *translation;
 	const int *offsets;
 } H2_ParseRenderer = {
 	&vid.colormap, globalcolormap, offsetof(qmodel_t, name), offsetof(qmodel_t, path_id),
+	offsetof(qmodel_t, numframes),
 	offsetof(qmodel_t, synctype), offsetof(qmodel_t, ex_flags), offsetof(qmodel_t, glow_settings), RAND_MAX,
 #ifdef GLQUAKE
 	NULL, NULL

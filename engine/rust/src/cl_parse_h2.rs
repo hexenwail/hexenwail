@@ -101,7 +101,7 @@ unsafe fn score_slot(slot: i32) -> Option<*mut Score> {
 struct Renderer {
     colors: *const *mut u8,
     global: *mut u8,
-    name: usize, path: usize, sync: usize, flags: usize, glow: usize,
+    name: usize, path: usize, numframes: usize, sync: usize, flags: usize, glow: usize,
     rand_max: i32,
     translation: *const *mut u8,
     offsets: *const [i32; 5],
@@ -1239,6 +1239,7 @@ unsafe extern "C" fn publish_prediction(
 unsafe extern "C" fn apply_camera(
     players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
     view: i32, local: i32, spectator: i32, crouched: i32, dead: i32,
+    weapon: *mut u8, model_index: i32, viewflags: i32,
 ) -> crate::cl_entities_hw::Camera {
     let camera = crate::cl_entities_hw::HWCL_Camera(view, local, spectator, crouched, dead);
     *F.viewentity = camera.entity;
@@ -1246,6 +1247,7 @@ unsafe extern "C" fn apply_camera(
         *F.live_velocity = player.velocity;
         (*F.stats)[STAT_WEAPONFRAME] = player.weaponframe;
         *F.viewheight = camera.height as f32;
+        apply_weapon_fields(weapon, player, model_index, viewflags);
     }
     camera
 }
@@ -1307,10 +1309,11 @@ fn model_frame(frame: i32, count: i32) -> i32 {
 }
 
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_ApplyWeaponFields"]
-unsafe extern "C" fn apply_weapon_fields(
-    view: *mut u8, player: &crate::cl_entities_hw::Entity, model: Model, numframes: i32, viewflags: i32,
+unsafe fn apply_weapon_fields(
+    view: *mut u8, player: &crate::cl_entities_hw::Entity, model_index: i32, viewflags: i32,
 ) {
+    let model = render_model(model_index, None);
+    let numframes = if model.is_null() { 0 } else { *model.add(H2_ParseRenderer.numframes).cast::<i32>() };
     set_pose_model(&mut field!(view, model, Model), &mut field!(view, lerpflags, i32), model);
     // Siege may deliver a new weapon before the matching weapon frame.
     // View-only flags survive player updates but never enter the packet state.

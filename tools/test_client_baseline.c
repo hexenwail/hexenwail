@@ -1732,74 +1732,75 @@ static void render_model_selection (void)
 static void weapon_pose (void)
 {
 	qmodel_t weapon = {0};
-	hwcl_entity_state_t state = {.weaponframe = 7, .effects = 0x10b, .scale = 12,
-			.drawflags = 13, .abslight = 14};
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {
+		{.weaponframe = 7, .effects = 0x10b, .scale = 12, .drawflags = 13, .abslight = 14}
+	};
 	entity_t saved = cl.viewent;
 	qmodel_t *previous = cl.model_precache[3];
-	int index = hwcl_server_state.stats[STAT_WEAPON], flags = hwcl_view_drawflags;
+	int index = 3, flags = 0;
 
 	cl.viewent = (entity_t){.model = &model};
 	cl.model_precache[3] = &weapon;
-	hwcl_server_state.stats[STAT_WEAPON] = 3;
-	hwcl_view_drawflags = 0;
-	HWCL_ApplyViewModel (&state);
+	HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, index, flags);
 	assert (cl.viewent.model == &weapon && cl.viewent.frame == 7);
 	assert (cl.viewent.effects == 0x10b && cl.viewent.scale == 12);
 	assert (cl.viewent.drawflags == 13 && cl.viewent.abslight == 14);
 	assert (cl.viewent.lerpflags & LERP_RESETANIM);
 	cl.viewent.lerpflags = 1;
-	HWCL_ApplyViewModel (&state);
+	HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, index, flags);
 	assert (cl.viewent.lerpflags == 1);
-	hwcl_server_state.stats[STAT_WEAPON] = 0;
-	HWCL_ApplyViewModel (&state);
+	index = 0;
+	HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, index, flags);
 	assert (!cl.viewent.model && cl.viewent.lerpflags == (1 | LERP_RESETANIM));
 	cl.viewent.lerpflags = 1;
-	HWCL_ApplyViewModel (&state);
+	HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, index, flags);
 	assert (!cl.viewent.model && cl.viewent.lerpflags == 1);
-	hwcl_server_state.stats[STAT_WEAPON] = 3;
+	index = 3;
 
 	/* The new model can arrive before its matching weapon frame. */
 	weapon.numframes = 4;
-	hwcl_view_drawflags = 64;
-	HWCL_ApplyViewModel (&state);
-	assert (cl.viewent.frame == 0 && state.weaponframe == 7);
-	assert (cl.viewent.drawflags == (13 | 64) && state.drawflags == 13);
-	state.drawflags = 8;
-	state.weaponframe = 3;
-	HWCL_ApplyViewModel (&state);
+	flags = 64;
+	HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, index, flags);
+	assert (cl.viewent.frame == 0 && players[0].weaponframe == 7);
+	assert (cl.viewent.drawflags == (13 | 64) && players[0].drawflags == 13);
+	players[0].drawflags = 8;
+	players[0].weaponframe = 3;
+	HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, index, flags);
 	assert (cl.viewent.drawflags == (8 | 64) && cl.viewent.frame == 3);
-	hwcl_view_drawflags = 0;
-	HWCL_ApplyViewModel (&state);
+	flags = 0;
+	HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, index, flags);
 	assert (cl.viewent.drawflags == 8);
-	state.weaponframe = -1;
-	HWCL_ApplyViewModel (&state);
+	players[0].weaponframe = -1;
+	HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, index, flags);
 	assert (cl.viewent.frame == 0);
-	hwcl_server_state.stats[STAT_WEAPON] = MAX_MODELS;
-	HWCL_ApplyViewModel (&state);
+	index = MAX_MODELS;
+	HWCL_ApplyCamera (players, 1, 0, false, false, false, &cl.viewent, index, flags);
 	assert (!cl.viewent.model && cl.viewent.frame == -1);
 
 	cl.viewent = saved;
 	cl.model_precache[3] = previous;
-	hwcl_server_state.stats[STAT_WEAPON] = index;
-	hwcl_view_drawflags = flags;
 }
 
 static void camera_pose (void)
 {
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
+	entity_t weapon = {0};
 	players[31].velocity[1] = 123;
 	players[31].weaponframe = 9;
 	players[0].velocity[1] = -60;
 	players[0].weaponframe = 17;
 
 	/* Track the last player, then a nonplayer, then fall back to local. */
-	hwcl_camera_t camera = HWCL_ApplyCamera (players, 32, 0, true, true, false);
+	hwcl_camera_t camera = HWCL_ApplyCamera (players, 32, 0, true, true, false, &weapon, 0, 64);
+	assert (weapon.frame == 9 && weapon.drawflags == 64);
 	assert (camera.slot == 31 && cl.viewentity == 32 && cl.viewheight == 50);
 	assert (cl.velocity[1] == 123 && cl.stats[STAT_WEAPONFRAME] == 9);
-	camera = HWCL_ApplyCamera (players, 33, 0, false, false, true);
+	camera = HWCL_ApplyCamera (players, 33, 0, false, false, true, &weapon, 0, 0);
+	assert (weapon.frame == 9 && weapon.drawflags == 64);
 	assert (camera.slot == -1 && cl.viewentity == 33 && cl.viewheight == 50);
 	assert (cl.velocity[1] == 123 && cl.stats[STAT_WEAPONFRAME] == 9);
-	camera = HWCL_ApplyCamera (players, 0, 0, false, true, true);
+	camera = HWCL_ApplyCamera (players, 0, 0, false, true, true, &weapon, 0, 0);
+	assert (weapon.frame == 17 && !weapon.drawflags);
 	assert (camera.slot == 0 && cl.viewentity == 1 && cl.viewheight == 24);
 	assert (cl.velocity[1] == -60 && cl.stats[STAT_WEAPONFRAME] == 17);
 }
