@@ -69,23 +69,32 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
     core::ptr::null()
 }
 
-#[repr(C)]
-pub struct DownloadMeter {
-    percent: c_int,
-    bar: [u8; 11],
-}
-
-// Legacy hwsv arithmetic can wrap mid-file. Keep the last high-water
-// mark rather than clamping an overflowed report to apparent completion.
+/// # Safety
+/// The client owns two disjoint 64-byte outputs and a terminated name.
+/// A non-null terminal status is terminated and leaves the plaque untouched.
 #[no_mangle]
-pub extern "C" fn HWCL_DownloadMeter(previous: c_int, reported: c_int) -> DownloadMeter {
+pub unsafe extern "C" fn HWCL_DownloadProgress(
+    previous: c_int, reported: c_int, bytes: core::ffi::c_long,
+    name: *const c_char, status: *const c_char, line: *mut c_char, plaque: *mut c_char,
+) -> c_int {
+    // Legacy hwsv arithmetic can wrap mid-file. Don't turn overflow into 100%.
     let percent = if reported <= 100 { previous.max(reported) } else { previous };
     let mut bar = *b"          \0";
     for (i, cell) in bar[..10].iter_mut().enumerate() {
         if percent < (i as c_int + 1) * 10 { break; }
         *cell = b'=';
     }
-    DownloadMeter { percent, bar }
+    // Put numbers first so only the filename is clipped by the loading plaque.
+    if status.is_null() {
+        q_snprintf(line, 64, b"[%s] %3d%% %ld B\0".as_ptr().cast(),
+                   bar.as_ptr(), percent, bytes);
+        q_snprintf(plaque, 64, b"Downloading %d%% (%ld KB) %s\0".as_ptr().cast(),
+                   percent, bytes / 1024, name);
+    } else {
+        q_snprintf(line, 64, b"[%s] %3d%% %ld B %s\0".as_ptr().cast(),
+                   bar.as_ptr(), percent, bytes, status);
+    }
+    percent
 }
 
 // Matches hwcl_block_t. Even ignored and over-limit payloads must be consumed.

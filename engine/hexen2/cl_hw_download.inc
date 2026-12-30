@@ -40,13 +40,9 @@ static char hwcl_download_name[MAX_QPATH];
 static char hwcl_download_tempname[MAX_QPATH + 4];
 static long hwcl_download_bytes;
 static int hwcl_download_percent;
-typedef struct
-{
-	int percent;
-	char bar[11];
-} hwcl_meter_t;
 
-extern hwcl_meter_t HWCL_DownloadMeter (int previous, int reported);
+extern int HWCL_DownloadProgress (int previous, int reported, long bytes,
+		const char *name, const char *status, char line[64], char plaque[64]);
 
 static void HWCL_RequestNextDownload (void);
 
@@ -56,28 +52,22 @@ static void HWCL_RequestNextDownload (void);
  * limit. */
 static void HWCL_PrintDownloadProgress (int percent, const char *status)
 {
-	hwcl_meter_t meter = HWCL_DownloadMeter (hwcl_download_percent, percent);
+	char line[64], plaque[64];
 
-	hwcl_download_percent = meter.percent;
+	hwcl_download_percent = HWCL_DownloadProgress (hwcl_download_percent, percent,
+			hwcl_download_bytes, hwcl_download_name, status, line, plaque);
 
 	if (status)
 	{
 		/* A one-block file has no intermediate line to replace, but its
 		 * successful completion is still useful confirmation. */
-		if (!CON_EndProgress ("[%s] %3d%% %ld B %s", meter.bar,
-				meter.percent, hwcl_download_bytes, status) &&
-				percent == 100)
-			Con_Printf ("[%s] %3d%% %ld B %s\n", meter.bar,
-					meter.percent, hwcl_download_bytes, status);
+		if (!CON_EndProgress ("%s", line) && percent == 100)
+			Con_Printf ("%s\n", line);
 	}
 	else
 	{
-		CON_Progressf ("[%s] %3d%% %ld B", meter.bar,
-				meter.percent, hwcl_download_bytes);
-		/* Numbers first: a long name is what gets cut, not the progress. */
-		SCR_SetLoadingStatus ("Downloading %d%% (%ld KB) %s",
-				meter.percent, hwcl_download_bytes / 1024,
-				hwcl_download_name);
+		CON_Progressf ("%s", line);
+		SCR_SetLoadingStatus ("%s", plaque);
 	}
 }
 

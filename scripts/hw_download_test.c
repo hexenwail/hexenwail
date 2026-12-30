@@ -793,6 +793,7 @@ static void test_progress_display (void)
 	feed_block (sizeof(payload), 40, payload, sizeof(payload));
 	CHECK (!strncmp (rec_status, "Downloading 40% (0 KB) maps/", 28),
 		"a long name pushed the progress off the plaque: '%s'", rec_status);
+	CHECK (strlen (rec_status) == sizeof(rec_status) - 1, "plaque clipped the filename early");
 	HWCL_CancelDownload ();
 
 	rec_reset ();
@@ -897,6 +898,8 @@ static void test_percent_guard (void)
 	begin_download ("maps/pct.bsp");
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
 	CHECK (exists ("maps/pct.bsp"), "percent 100 did not complete the file");
+	CHECK (console_said ("[==========] 100% 16 B complete\n"),
+		"one-block completion was not printed: %s", rec_console);
 	CHECK (!exists ("maps/pct.bsp.tmp"), "percent 100 left the temp file");
 	CHECK (filesize ("maps/pct.bsp") == (long) sizeof(payload),
 		"completed file is %ld bytes, expected %d",
