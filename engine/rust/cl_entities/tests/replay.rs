@@ -13,11 +13,22 @@ mod texteff;
 mod orientation;
 #[path = "../../src/cl_stream.rs"]
 mod cl_stream;
+#[path = "../../src/cl_debris.rs"]
+mod cl_debris;
 #[path = "../../src/cl_effect.rs"]
 mod cl_effect;
 include!("../../src/cl_entities.rs");
 
 use std::mem::{offset_of, size_of, zeroed};
+
+#[test]
+fn debris_rotation_draws() {
+    let mut rolls = [359, 360, 721, 0, 425, 849, 850, 849, 424].into_iter();
+    let mut draw = || rolls.next().unwrap();
+    assert_eq!(cl_debris::angles(&mut draw), [359.0, 0.0, 1.0]);
+    assert_eq!(cl_debris::directed_spin(1, &mut draw), [-425.0, 0.0, 424.0]);
+    assert_eq!(cl_debris::directed_spin(4, draw), [-1700.0, 1696.0, -4.0]);
+}
 
 const TARGETS: [(&str, bool); 3] = [
     (include_str!("fixtures/gl.txt"), true),

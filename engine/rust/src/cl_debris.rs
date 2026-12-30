@@ -41,6 +41,16 @@ pub(crate) fn directed_velocity(source: [f32; 3], mut random: impl FnMut() -> i3
     velocity
 }
 
+// HW draws these back to back. H2 draws angles per child, then samples
+// three shared spins only after the last successful model load.
+pub(crate) fn angles(mut random: impl FnMut() -> i32) -> [f32; 3] {
+    core::array::from_fn(|_| (random() % 360) as f32)
+}
+
+pub(crate) fn directed_spin(multiplier: i32, mut random: impl FnMut() -> i32) -> [f32; 3] {
+    core::array::from_fn(|_| ((random() % 850 - 425) * multiplier) as f32)
+}
+
 // Both callers supply rand() % 100 at the original point in their draw order.
 // Round to float *before* comparing with double literals, notably .42 and .84.
 pub(crate) fn select(material: i32, hundredth: i32) -> Debris {

@@ -456,11 +456,12 @@ extern "C" fn launch_chunk(
 fn debris_motion(
     ex: &mut ExplosionMotion, now: f64, volume: bool, multiplier: i32, draw: extern "C" fn() -> i32,
 ) {
-    for angle in &mut ex.angles { *angle = (draw() % 360) as f32; }
-    for spin in &mut ex.angular_velocity {
-        let speed = if volume { draw() % 1200 } else { draw() % 850 - 425 };
-        *spin = (speed * multiplier) as f32;
-    }
+    ex.angles = crate::cl_debris::angles(|| draw());
+    ex.angular_velocity = if volume {
+        core::array::from_fn(|_| ((draw() % 1200) * multiplier) as f32)
+    } else {
+        crate::cl_debris::directed_spin(multiplier, || draw())
+    };
     ex.effect_flags = if volume { 0 } else { 1 }; // HWEX_ROTATE
     ex.start = now;
     ex.end = now + 4.0;
