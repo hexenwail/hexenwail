@@ -125,7 +125,7 @@ def check_rs(raw):
         f.append("Rust: the marker is not looked up under the basedir")
     if "let mut head = [0u8; MAGIC.len()];" not in fn or "got == head.len() && head == *MAGIC" not in fn:
         f.append("Rust: the marker's whole magic line is not compared")
-    if not re.search(r'#\[cfg\(target_os = "emscripten"\)\]\s*unsafe fn fs_test_data_opt_in\(\) -> bool \{\s*false\s*\}', t):
+    if not re.search(r'#\[cfg\(target_os = "emscripten"\)\]\s*fn fs_test_data_opt_in\(\) -> bool \{\s*false\s*\}', t):
         f.append("Rust: the emscripten fs_test_data_opt_in is not a bare false")
     init = c_block(t, "pub unsafe extern \"C\" fn FS_Init()")
     if init is None:
@@ -180,8 +180,8 @@ def mutants(src):
         ("Rust: drop the gameflags test", RS, " || gameflags != 0 {", " {"),
         ("Rust: change the magic", RS, 'b"HEXENWAIL SYNTHETIC TEST DATA 1\\n"', 'b"HEXENWAIL SYNTHETIC\\n"'),
         ("Rust: marker under the userdir", RS, "        MAKEPATH_BASEDIR,\n        &mut err,", "        MAKEPATH_USERDIR,\n        &mut err,"),
-        ("Rust: browser build keeps it", RS, '#[cfg(target_os = "emscripten")]\nunsafe fn fs_test_data_opt_in() -> bool {\n    false\n}',
-         '#[cfg(target_os = "emscripten")]\nunsafe fn fs_test_data_opt_in() -> bool {\n    true\n}'),
+        ("Rust: browser build keeps it", RS, '#[cfg(target_os = "emscripten")]\nfn fs_test_data_opt_in() -> bool {\n    false\n}',
+         '#[cfg(target_os = "emscripten")]\nfn fs_test_data_opt_in() -> bool {\n    true\n}'),
         ("Rust: grant a gameflag", RS, '            c"*** TEST DATA MODE', '            c"x".as_ptr(),\n        );\n        gameflags |= GAME_DEMO;\n        CON_Printf(\n            PRINT_TERMONLY,\n            c"*** TEST DATA MODE'),
         ("Rust: short magic compare", RS, "got == head.len() && head == *MAGIC", "got > 0"),
         ("generator: other magic", GEN, 'MAGIC = b"HEXENWAIL SYNTHETIC TEST DATA 1\\n"', 'MAGIC = b"HEXENWAIL TEST DATA\\n"'),
