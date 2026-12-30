@@ -173,15 +173,15 @@ pub(crate) fn direction(v: &mut Vec3) -> f32 {
 
 impl Orientation {
     fn angles(&mut self, v: Vec3) -> Vec3 {
-        use crate::cl_orientation::{angles, Precision};
+        use crate::orientation::{angles, whole};
         // Vertical vectors need no trig and must not evict the cached beam.
         if v[0] == 0.0 && v[1] == 0.0 {
-            return angles(v, fast_sqrt, Precision::Whole);
+            return angles(v, fast_sqrt, whole);
         }
         let delta = v.map(f32::to_bits);
         if self.delta != delta {
             self.delta = delta;
-            [self.pitch, self.yaw, _] = angles(v, fast_sqrt, Precision::Whole);
+            [self.pitch, self.yaw, _] = angles(v, fast_sqrt, whole);
         }
         [self.pitch, self.yaw, 0.0]
     }
@@ -486,14 +486,13 @@ mod tests {
     use super::*;
     #[test]
     fn effect_angle_precision() {
-        use crate::cl_orientation::{angles, Precision};
         let mut stream = Orientation::default();
         assert_eq!(stream.angles([0.0; 3]), [270.0, 0.0, 0.0]);
         // H2's fast root of 25 is 5.125, not the 5 used by HW impacts.
         assert_eq!(stream.angles([3.0, 4.0, 5.0]), [44.0, 53.0, 0.0]);
         let v = [100.0, -1.0, 0.0];
         assert_eq!(stream.angles(v), [0.0; 3]);
-        let projectile = angles(v, fast_sqrt, Precision::Fractional);
+        let projectile = crate::orientation::angles(v, fast_sqrt, |a| a as f32);
         assert!((projectile[1] - 359.42706).abs() < 0.0001);
     }
 

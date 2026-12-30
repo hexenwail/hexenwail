@@ -161,6 +161,8 @@ derived_map() {
 	engine/rust/src/sv_redirect_hw.rs       engine/rust/sv_redirect_hw/tests/original.c
 	engine/rust/src/cl_hw_serverdata.rs     engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/cl_entities_hw.rs       engine/rust/cl_entities_hw/tests/original.c
+	engine/rust/src/cl_packed_hw.rs         engine/rust/cl_entities_hw/tests/packed.c
+	engine/rust/src/cl_clock.rs             engine/rust/cl_entities_hw/tests/clock.c
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_demo.rs              engine/rust/cl_demo/tests/cl_demo.c
 	engine/rust/src/cl_demo.rs              engine/rust/cl_entities/tests/cl_main.c
@@ -185,8 +187,9 @@ derived_map() {
 	engine/rust/src/cl_effect.rs            engine/hexen2/effects.h
 	engine/rust/src/effect_seed.rs          engine/hexen2/cl_effect.notice
 	engine/rust/src/effect_seed.rs          engine/rust/sv_effect_hw/tests/original.c
-	engine/rust/src/cl_orientation.rs       engine/hexen2/cl_effect.notice
-	engine/rust/src/cl_orientation.rs       engine/hexen2/cl_tent.notice
+	engine/rust/src/orientation.rs          engine/hexen2/cl_effect.notice
+	engine/rust/src/orientation.rs          engine/hexen2/cl_tent.notice
+	engine/rust/src/orientation.rs          engine/h2shared/pr_cmds.c
 	engine/rust/src/cl_stream.rs            engine/hexen2/cl_tent.notice
 	engine/rust/src/cl_tent.rs              engine/hexen2/cl_tent.notice
 	engine/rust/src/cl_init.rs              engine/hexen2/cl_tent.notice

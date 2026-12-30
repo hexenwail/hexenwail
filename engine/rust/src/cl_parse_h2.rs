@@ -972,14 +972,12 @@ impl Packet {
         field!(e, effects, i32) = read!(1 << 17, effects);
         let origins = &mut field!(e, msg_origins, [Vec3; 2]);
         let angles = &mut field!(e, msg_angles, [Vec3; 2]);
-        origins[1] = origins[0];
-        angles[1] = angles[0];
         for (i, mask) in [256, 16, 512].into_iter().enumerate() {
             if bits & (2 << i) != 0 { v.origin[i] = coord(); }
             if bits & mask != 0 { v.angles[i] = angle(); }
         }
-        origins[0] = v.origin;
-        angles[0] = v.angles;
+        crate::cl_clock::push_sample(origins, v.origin, true, self.force != 0);
+        crate::cl_clock::push_sample(angles, v.angles, true, self.force != 0);
         let flags = &mut field!(e, lerpflags, i32);
         let time = field!(e, msgtime, f64);
         // jsHexen2's deadline precedes scale. 100's alpha follows it.
@@ -1005,8 +1003,6 @@ impl Packet {
         self.entities += 1;
         self.bytes += msg_readcount - self.pos;
         if self.force != 0 {
-            origins[1] = v.origin;
-            angles[1] = v.angles;
             field!(e, origin, Vec3) = v.origin;
             field!(e, angles, Vec3) = v.angles;
             field!(e, forcelink, i32) = 1;

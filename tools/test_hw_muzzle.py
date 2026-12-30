@@ -1601,8 +1601,9 @@ static void Con_Printf (const char *fmt, ...) { (void) fmt; }
 #include <stdlib.h>
 typedef unsigned char byte;
 static byte wire[1024];
-static int wire_len, wire_pos, msg_badread;
-static int MSG_ReadByte (void)
+static int wire_len, wire_pos;
+int msg_badread;
+int MSG_ReadByte (void)
 {
 	if (wire_pos >= wire_len)
 	{
@@ -2945,7 +2946,7 @@ def runtime_source(mz, fx, hw, mzh, proj, clock):
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
     out += ENT_STUBS + (ROOT / "engine/hexen2/cl_hw_entities.h").read_text() + ENT_STUBS_2
-    out += function_body(clock, "HWCL_ClockPushSample") + "\n"
+    out += clock + "\n"
     out += function_body(hw, "HWCL_ClampModelFrame") + "\n"
     out += function_body(hw, "HWCL_TEntLive") + "\n"
     out += "static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org);\n"
@@ -3164,8 +3165,19 @@ def run_runtime(cc, s, td):
     c = Path(td) / "r.c"
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
+    packed = Path(td) / "packed.o"
+    if not packed.exists():
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+                        "-O", "-Cpanic=abort", "-o", str(packed),
+                        str(ROOT / "engine/rust/src/cl_packed_hw.rs")], check=True)
+    clock = Path(td) / "clock.o"
+    if not clock.exists():
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
+                        '--cfg=feature="cl_entities_hw"', "-O", "-Cpanic=abort", "-o", str(clock),
+                        str(ROOT / "engine/rust/src/cl_clock.rs")], check=True)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"),
+                        str(packed), str(clock), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]

@@ -281,7 +281,6 @@ extern "C" {
     fn strcat(dst: *mut c_char, src: *const c_char) -> *mut c_char;
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
     fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
-    fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
     // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
@@ -472,65 +471,47 @@ pub unsafe extern "C" fn Cbuf_InsertText(text: *const c_char) {
     }
 }
 
-/// `Cbuf_Execute` -- drains one command at a time, leaving the rest for the
-/// next frame when Cmd_Wait_f was reached.
+mod command_line {
+    #![forbid(unsafe_code)]
+    use super::LINE_LEN;
+
+    // Consume the entire command even when only its prefix fits in line.
+    // Quotes protect semicolons but never a physical line break.
+    pub(super) fn take(text: &mut [u8], line: &mut [u8; LINE_LEN]) -> usize {
+        let mut quoted = false;
+        let end = text.iter().position(|&ch| {
+            if ch == b'"' {
+                quoted = !quoted;
+            }
+            ch == b'\n' || (ch == b';' && !quoted)
+        }).unwrap_or(text.len());
+        let copied = end.min(LINE_LEN - 1);
+        line[..copied].copy_from_slice(&text[..copied]);
+        line[copied] = 0;
+        let consumed = (end + 1).min(text.len());
+        text.copy_within(consumed.., 0);
+        text.len() - consumed
+    }
+}
+
+/// # Safety
+/// Run on the engine thread. A nonempty CMD_TEXT owns cursize initialized
+/// bytes. Dispatch can prepend commands or recursively drain the queue, so
+/// release the borrow and commit the remaining length before every call.
+#[deny(unsafe_op_in_unsafe_fn)]
 pub(crate) unsafe fn execute_buffer() -> VmResult<()> {
-    let mut line = [0 as c_char; LINE_LEN];
-    let text_buf = &raw mut CMD_TEXT;
-
-    while (*text_buf).cursize != 0 {
-        // find a \n or ; line break
-        let text = (*text_buf).data as *mut c_char;
-        let mut quotes: c_int = 0;
-        let mut i: c_int = 0;
-
-        while i < (*text_buf).cursize {
-            let ch = *text.offset(i as isize);
-            if ch == b'"' as c_char {
-                quotes += 1;
-            }
-            if (quotes & 1) == 0 && ch == b';' as c_char {
-                break; // don't break if inside a quoted string
-            }
-            if ch == b'\n' as c_char {
-                break;
-            }
-            i += 1;
+    let mut line = [0u8; LINE_LEN];
+    loop {
+        let buf = unsafe { &mut *(&raw mut CMD_TEXT) };
+        if buf.cursize == 0 {
+            break;
         }
+        let text = unsafe { core::slice::from_raw_parts_mut(buf.data, buf.cursize as usize) };
+        buf.cursize = command_line::take(text, &mut line) as c_int;
+        unsafe { execute_string(line.as_ptr().cast(), SRC_COMMAND) }?;
 
-        let linep = line.as_mut_ptr();
-        if i > (LINE_LEN as c_int) - 1 {
-            memcpy(
-                linep.cast::<c_void>(),
-                text.cast::<c_void>(),
-                LINE_LEN - 1,
-            );
-            *linep.offset((LINE_LEN as isize) - 1) = 0;
-        } else {
-            memcpy(linep.cast::<c_void>(), text.cast::<c_void>(), i as usize);
-            *linep.offset(i as isize) = 0;
-        }
-
-        // delete the text from the command buffer and move the rest down:
-        // commands (exec, alias) can insert data at the beginning
-        if i == (*text_buf).cursize {
-            (*text_buf).cursize = 0;
-        } else {
-            i += 1;
-            (*text_buf).cursize -= i;
-            memmove(
-                text.cast::<c_void>(),
-                text.offset(i as isize).cast::<c_void>(),
-                (*text_buf).cursize as usize,
-            );
-        }
-
-        execute_string(linep, SRC_COMMAND)?;
-
-        if CMD_WAIT != 0 {
-            // skip out while text still remains in buffer, leaving it for next
-            // frame
-            CMD_WAIT = 0;
+        if unsafe { CMD_WAIT } != 0 {
+            unsafe { CMD_WAIT = 0 };
             break;
         }
     }

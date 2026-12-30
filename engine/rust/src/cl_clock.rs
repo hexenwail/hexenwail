@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Hexenwail contributors.
+// Entity sample history and the HexenWorld receipt clock (#308, #567).
+
+#[forbid(unsafe_code)]
+pub(crate) fn push_sample<T: Copy>(history: &mut [T; 2], value: T, advance: bool, reset: bool) {
+    // A new slot must never interpolate from its previous occupant. HW also
+    // refreshes the current sample on frames without a new packet.
+    if reset {
+        history[1] = value;
+    } else if advance {
+        history[1] = history[0];
+    }
+    history[0] = value;
+}
+
+#[cfg(feature = "cl_entities_hw")]
+mod hw {
+    use super::push_sample;
+    type Vec3 = [f32; 3];
+
+    #[repr(C)]
+    struct Clock {
+        pending: i32,
+        update_time: f64,
+        server_time_offset: f64,
+    }
+
+    // C supplies disjoint initialized client fields for each call. No
+    // pointer is retained and no engine callback runs during these borrows.
+    #[no_mangle]
+    extern "C" fn HWCL_ClockEntityUpdate(clock: &mut Clock, now: f64) {
+        clock.pending = 1;
+        clock.update_time = now;
+    }
+
+    #[no_mangle]
+    extern "C" fn HWCL_ClockServerTime(clock: &mut Clock, server_time: f64, now: f64) {
+        // Siege time is an offset, never a correction to the client clock.
+        clock.server_time_offset = server_time - now;
+    }
+
+    #[no_mangle]
+    extern "C" fn HWCL_ClockLatch(clock: &mut Clock, times: &mut [f64; 2]) -> i32 {
+        if clock.pending == 0 {
+            return 0;
+        }
+        clock.pending = 0;
+        *times = [clock.update_time, times[0]];
+        1
+    }
+
+    #[no_mangle]
+    extern "C" fn HWCL_ClockPushSample(history: &mut [Vec3; 2], value: &Vec3, advance: i32, reset: i32) {
+        push_sample(history, *value, advance != 0, reset != 0);
+    }
+
+    #[no_mangle]
+    extern "C" fn HWCL_ClockLerpFrac(now: f64, times: &[f64; 2], disabled: i32) -> f32 {
+        // Draw one update behind. Unlike H2, never extrapolate or write
+        // either clock back, even when the next packet arrives late.
+        let mut interval = times[0] - times[1];
+        if disabled != 0 || interval <= 0.0 {
+            return 1.0;
+        }
+        if interval > 0.1 {
+            interval = 0.1;
+        }
+        ((now - times[0]) / interval).clamp(0.0, 1.0) as f32
+    }
+}
