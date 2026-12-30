@@ -2056,35 +2056,45 @@ static void precache_lists (void)
 	byte full[] = {2, 0, 0, 0, 'z', 0, 0, 0, 0, 0, 0, svc_nop};
 	byte invalid[][4] = {{3, 0, 0, 0}, {255, 255, 255, 255}, {255, 255, 255, 127}};
 	byte longname[MAX_QPATH + 5];
-	int next = -1;
+	char reply[40];
+	int dirty = 0;
 
 	packet_begin (legacy, sizeof(legacy));
-	assert (HWCL_ReadPrecacheList (names, 3, false, &next) == 3);
-	assert (!next && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
+	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, reply) == 3);
+	assert (!*reply && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
 	packet_begin (chunk, sizeof(chunk));
-	assert (HWCL_ReadPrecacheList (names, 3, true, &next) == 3);
-	assert (next == 9 && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, NULL, 7, reply));
+	assert (!strcmp(reply, "soundlist 7 9") && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	packet_begin (chunk, sizeof(chunk));
+	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 42, reply));
+	assert (dirty && !strcmp(reply, "modellist 42 9") && MSG_ReadByte () == svc_nop);
+	dirty = 0;
 	packet_begin (full, sizeof(full));
-	assert (HWCL_ReadPrecacheList (names, 3, true, &next) == 3);
-	assert (!next && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, reply) == 3);
+	assert (dirty && !*reply && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	dirty = 0;
 	for (int i = 0; i < 3; i++)
 	{
 		packet_begin (invalid[i], 4);
-		assert (HWCL_ReadPrecacheList (names, 3, true, &next) == -1);
+		assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, reply) == -1);
+		assert (!dirty && !*reply);
 	}
-	next = 23;
 	for (int len = 4; len < 11; len++)
 	{
 		packet_begin (chunk, len);
-		assert (!HWCL_ReadPrecacheList (names, 3, true, &next));
-		assert (msg_badread && next == 23);
+		dirty = 0;
+		reply[0] = 'x';
+		assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, reply));
+		assert (msg_badread && dirty && !*reply);
 	}
 	memset (longname, 'p', sizeof(longname));
 	longname[MAX_QPATH + 2] = longname[MAX_QPATH + 3] = 0;
 	longname[MAX_QPATH + 4] = svc_nop;
 	packet_begin (longname, sizeof(longname));
-	assert (HWCL_ReadPrecacheList (names, 3, false, &next) == 2);
+	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, reply) == 2);
 	assert (strlen(names[1]) == MAX_QPATH - 1 && MSG_ReadByte () == svc_nop);
+	packet_begin (longname, sizeof(longname));
+	assert (HWCL_ReadPrecacheList (names, 3, false, 3, NULL, 7, reply) == 3);
 	assert (!strcmp(names[0], "reserved") && !strcmp(names[3], "guard"));
 }
 

@@ -308,44 +308,36 @@ static void HWCL_FinishSignon (void)
 
 #include "cl_hw_download.inc"
 
-extern int HWCL_ReadPrecacheList (char names[][MAX_QPATH], int limit, int chunked, int *next);
+extern int HWCL_ReadPrecacheList (char names[][MAX_QPATH], int limit, int chunked,
+		int count, int *models_dirty, int server, char reply[40]);
 
 static void HWCL_ParsePrecacheList (qboolean models)
 {
-	int next = 0;
-	int index = HWCL_ReadPrecacheList (models ? hwcl_model_names : hwcl_sound_names,
-			models ? MAX_MODELS : MAX_SOUNDS, hwcl_protocol >= HW_PROTOCOL_VERSION_EXT, &next);
+	char reply[40];
+	int *count = models ? &hwcl_model_count : &hwcl_sound_count;
+	int completed = HWCL_ReadPrecacheList (models ? hwcl_model_names : hwcl_sound_names,
+			models ? MAX_MODELS : MAX_SOUNDS, hwcl_protocol >= HW_PROTOCOL_VERSION_EXT,
+			*count, models ? &hwcl_packed_models_dirty : NULL, hwcl_servercount, reply);
 
-	if (index < 0)
+	if (completed < 0)
 	{
 		Con_Printf ("HexenWorld %s list offset out of range.\n", models ? "model" : "sound");
 		HWCL_Disconnect ();
 		return;
 	}
-	if (models)
-		hwcl_packed_models_dirty = true;
-	if (!index)
-		return;
-	if (next)
+	if (!completed)
 	{
-		HWCL_StringCmd (va ("%slist %d %d", models ? "model" : "sound",
-				hwcl_servercount, next));
+		if (*reply)
+			HWCL_StringCmd (reply);
 		return;
 	}
 
 	HWCL_CancelDownload ();
+	*count = completed;
 	if (models)
-	{
-		if (index > hwcl_model_count)
-			hwcl_model_count = index;
 		HWCL_ModelNextDownload ();
-	}
 	else
-	{
-		if (index > hwcl_sound_count)
-			hwcl_sound_count = index;
 		HWCL_SoundNextDownload ();
-	}
 }
 
 static void HWCL_ParseServerData (void)

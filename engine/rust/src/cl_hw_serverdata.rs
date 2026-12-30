@@ -359,16 +359,22 @@ unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N
 }
 
-/// Return the exclusive end index, zero on short input, or -1 for an
-/// invalid chunk offset. Only a complete chunk publishes its continuation.
-/// `names` holds `limit` writable MAX_QPATH rows, separate from MSG scratch.
+/// Return the final high-water count, zero while incomplete, or -1 for a
+/// bad offset. Only a complete non-final chunk produces a signon reply.
+/// # Safety
+/// The packet thread owns limit writable MAX_QPATH rows, a separate 40-byte
+/// reply and, for models only, an exclusive cache invalidation flag.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPrecacheList(
-    names: *mut [c_char; 64], limit: c_int, chunked: c_int, next: &mut c_int,
+    names: *mut [c_char; 64], limit: c_int, chunked: c_int, count: c_int,
+    models_dirty: *mut c_int, server: c_int, reply: *mut c_char,
 ) -> c_int {
+    *reply = 0;
     let offset = if chunked != 0 { MSG_ReadLong() } else { 0 };
     // Validate before converting the zero-based offset to a one-based slot.
     if !(0..limit).contains(&offset) { return -1; }
+    // A short record can still replace names before the read fails.
+    if !models_dirty.is_null() { *models_dirty = 1; }
     let mut index = offset + 1;
     loop {
         let name = MSG_ReadString();
@@ -382,8 +388,12 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     }
     let continuation = if chunked != 0 { MSG_ReadLong() } else { 0 };
     if msg_badread != 0 { return 0; }
-    *next = continuation;
-    index
+    if continuation != 0 {
+        let format = if models_dirty.is_null() { b"soundlist %d %d\0" } else { b"modellist %d %d\0" };
+        q_snprintf(reply, 40, format.as_ptr().cast(), server, continuation);
+        return 0;
+    }
+    count.max(index)
 }
 
 /// Stop before reading the player: FS_HWGamedir can reject the directory
