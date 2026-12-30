@@ -525,6 +525,9 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 
 #include "../engine/hexen2/cl_hw_tent.inc"
 
+extern int HWCL_TryPrecacheTEntSounds (void);
+extern sfx_t *hwcl_tent_sfx[HWS_COUNT];
+
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
 /* ------------------------------------------------------------------ */
@@ -652,7 +655,7 @@ static void test_impacts (void)
 
 	/* HW tar has a scorch (unlike H2 tar), then a blob and a sound from
 	 * the HW cache. Its negative sound entity cycles, even for a miss. */
-	expect (!HWCL_PrecacheTEntSounds (), "HW sound bank loaded", 4);
+	expect (!HWCL_TryPrecacheTEntSounds (), "HW sound bank loaded", 4);
 	for (int bytes = 0; bytes < 6; ++bytes)
 	{
 		begin (HWTE_TAREXPLOSION);
@@ -1058,7 +1061,7 @@ static void test_effects (void)
 	{
 		int type = r ? HWTE_HWRAVENDIE : HWTE_HWRAVENEXPLODE;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "raven sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "raven sound bank", type);
 		for (int bytes = 0; bytes < 6; ++bytes)
 		{
 			begin (type);
@@ -1101,7 +1104,7 @@ static void test_effects (void)
 		if (!dying && stage == 1) continue; /* no red layer */
 		int type = dying ? HWTE_HWRAVENDIE : HWTE_HWRAVENEXPLODE;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "raven cancellation bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "raven cancellation bank", type);
 		if (stage == 1) HWCL_TEntModel (HWM_WHTSMK1);
 		host_status = 0;
 		cancel_model = stage < 2 ? 3 : 0;
@@ -1207,7 +1210,7 @@ static void test_effects (void)
 	{
 		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "hit playback sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "hit playback sound bank", type);
 		cl.time = 23.625;
 		int frames = ice ? 9 : 3;
 		HWCL_TEntModel (ice ? HWM_ICEHIT : HWM_WHTSMK1)->numframes = frames;
@@ -1235,7 +1238,7 @@ static void test_effects (void)
 	{
 		int type = stage ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "hit cancellation sound bank", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "hit cancellation sound bank", stage);
 		if (stage == 2)
 			HWCL_TEntModel (HWM_SHARD);
 		begin (type);
@@ -1272,7 +1275,7 @@ static void test_effects (void)
 		for (int cancel = 0; cancel <= 1; ++cancel)
 		{
 			reset_world ();
-			expect (!HWCL_PrecacheTEntSounds (), "point impact sounds", type);
+			expect (!HWCL_TryPrecacheTEntSounds (), "point impact sounds", type);
 			host_status = 0;
 			models_missing = !cancel;
 			cancel_model = cancel ? 3 : 0;
@@ -1297,7 +1300,7 @@ static void test_effects (void)
 	{
 		int type = point_types[i];
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "point playback bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "point playback bank", type);
 		begin (type);
 		put_coord3 (1, 2, 3);
 		host_status = 0;
@@ -1391,7 +1394,7 @@ static void test_effects (void)
 	}
 
 	reset_world ();
-	expect (!HWCL_PrecacheTEntSounds (), "bone power sound bank", -1);
+	expect (!HWCL_TryPrecacheTEntSounds (), "bone power sound bank", -1);
 	begin (HWTE_HWBONEPOWER);
 	put_byte (2);
 	put_coord3 (1, 2, 3);
@@ -1562,7 +1565,7 @@ static void test_effects (void)
 	for (int second = 0; second <= 1; ++second)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "cube sound bank", second);
+		expect (!HWCL_TryPrecacheTEntSounds (), "cube sound bank", second);
 		sun_trails = stream_calls = host_status = 0;
 		begin (HWTE_CUBEBEAM);
 		put_short (5);
@@ -1815,7 +1818,7 @@ static void test_effects (void)
 	for (int stage = 0; stage < 3; ++stage)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "Purify sound bank", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "Purify sound bank", stage);
 		host_status = chunk_trail = mod_calls = 0;
 		cancel_sample = stage == 2 ? NULL : hwcl_tent_sfx[stage ? HWS_PURIFY1_HIT : HWS_PURIFY1_FIRE];
 		cancel_model = stage == 2 ? 3 : 0;
@@ -2128,7 +2131,7 @@ static void test_effects (void)
 	{
 		int type = radial ? HWTE_LIGHTNINGEXPLODE : HWTE_LIGHTNING_HAMMER;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "lightning sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "lightning sound bank", type);
 		put_fixed (type, hwte_fixed_size[type], 5);
 		srand (42);
 		const char *sample = (rand () & 1) ? "crusader/lghtn1.wav" : "crusader/lghtn2.wav";
@@ -2181,7 +2184,7 @@ static void test_effects (void)
 		int type = variant == 0 ? HWTE_LIGHTNING_HAMMER :
 				variant == 1 ? HWTE_SWORD_EXPLOSION : HWTE_LIGHTNINGEXPLODE;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "burst cancellation sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "burst cancellation sound bank", type);
 		stream_calls = host_status = 0;
 		put_fixed (type, hwte_fixed_size[type], 5);
 		srand (42);
@@ -2274,7 +2277,7 @@ static void test_effects (void)
 	{
 		int type = blast_sounds[i].type;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "blast sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "blast sound bank", type);
 		models_missing = missing;
 		begin (type);
 		put_coord3 (1, 2, 3);
@@ -2309,7 +2312,7 @@ static void test_effects (void)
 	{
 		int type = stage == 0 ? HWTE_PURIFY2_EXPLODE : stage == 1 ? HWTE_METEORHIT : HWTE_ACIDBLOB;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "blast cancellation sound bank", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "blast cancellation sound bank", stage);
 		if (stage == 2)
 		{
 			HWCL_TEntModel (HWM_AXPLSN_1);
@@ -2522,7 +2525,7 @@ static void test_effects (void)
 	for (int stage = 0; stage < 3; ++stage)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "teleport cancellation sound bank", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "teleport cancellation sound bank", stage);
 		if (stage == 2)
 			HWCL_TEntModel (HWM_TELEPORT);
 		begin (HWTE_HWTELEPORT);
@@ -2550,7 +2553,7 @@ static void test_effects (void)
 	for (int missing = 1; missing <= 3; ++missing)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "teleport sound bank", missing);
+		expect (!HWCL_TryPrecacheTEntSounds (), "teleport sound bank", missing);
 		models_missing = true;
 		if (missing & 1) HWCL_TEntModel (HWM_TELEPORT);
 		if (missing & 2) HWCL_TEntModel (HWM_TELESMK2);
@@ -2679,7 +2682,7 @@ static void test_effects (void)
 	{
 		int type = death ? HWTE_PLAYER_DEATH : HWTE_FIREWALL_IMPACT;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "impact sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "impact sound bank", type);
 		begin (type);
 		put_coord3 (1, 2, 3);
 		if (death) put_bytes (4, 0);
@@ -2705,7 +2708,7 @@ static void test_effects (void)
 	for (int style = 0; style <= 3; ++style)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "death variants", style);
+		expect (!HWCL_TryPrecacheTEntSounds (), "death variants", style);
 		host_frametime = .1;
 		begin (HWTE_PLAYER_DEATH);
 		put_coord3 (1, 2, 3);
@@ -2806,7 +2809,7 @@ static void test_effects (void)
 
 	/* A silent callback consumes its roll, not the next sound channel. */
 	reset_world ();
-	expect (!HWCL_PrecacheTEntSounds (), "grenade sound bank", -1);
+	expect (!HWCL_TryPrecacheTEntSounds (), "grenade sound bank", -1);
 	vec3_t grenade_pos = {10, 20, 30};
 	for (int first = -1; first <= MAX_DYNAMIC_CHANNELS; ++first)
 	{
@@ -3167,7 +3170,7 @@ static void test_effects (void)
 	{
 		int draw, next;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "chunk sound bank", material);
+		expect (!HWCL_TryPrecacheTEntSounds (), "chunk sound bank", material);
 		test_leaf.contents = CONTENTS_SOLID;
 		ex = HWCL_NewExplosion (HWM_FLESH1);
 		ex->data = material == 0 ? THINGTYPE_FLESH : material == 1 ? THINGTYPE_ACID : THINGTYPE_GREENFLESH;
@@ -3516,7 +3519,7 @@ static void test_effects (void)
 		for (int stage = 0; stage <= meteor; ++stage)
 		{
 			reset_world ();
-			expect (!HWCL_PrecacheTEntSounds (), "emitter cancellation sound bank", type);
+			expect (!HWCL_TryPrecacheTEntSounds (), "emitter cancellation sound bank", type);
 			begin (type);
 			put_coord3 (1, 2, 3);
 			put_short (-1);
@@ -3537,7 +3540,7 @@ static void test_effects (void)
 	{
 		reset_world ();
 		cl.time = 123.625;
-		expect (!HWCL_PrecacheTEntSounds (), "meteor emitter sound bank", missing);
+		expect (!HWCL_TryPrecacheTEntSounds (), "meteor emitter sound bank", missing);
 		models_missing = missing;
 		begin (HWTE_METEOR_CRUSH);
 		put_coord3 (-6, 9, 12);
@@ -3776,7 +3779,7 @@ static void test_effects (void)
 	for (int stage = 0; stage < 4; ++stage)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "sun impact sounds", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "sun impact sounds", stage);
 		entities_present = true;
 		if (stage == 1) HWCL_TEntModel (HWM_BLAST);
 		host_status = stream_calls = 0;
@@ -3842,7 +3845,7 @@ static void test_effects (void)
 	}
 
 	reset_world ();
-	expect (!HWCL_PrecacheTEntSounds (), "spell impact sound bank", -1);
+	expect (!HWCL_TryPrecacheTEntSounds (), "spell impact sound bank", -1);
 	models_missing = true;
 	entities_present = false;
 	begin (HWTE_SUNSTAFF_POWER);
@@ -4188,7 +4191,7 @@ static void test_effects (void)
 	{
 		int count = r == 2 ? 0 : r ? 4 : 12, next;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "firewall impact sound bank", r);
+		expect (!HWCL_TryPrecacheTEntSounds (), "firewall impact sound bank", r);
 		host_status = 0;
 		cancel_sound = cancel ? 3 : 0;
 		models_missing = r == 2;
@@ -4314,7 +4317,7 @@ static void test_effects (void)
 	 * streams take their offset from the origin just looked up, not from
 	 * cl_entities, which is not relinked until after the parse */
 	reset_world ();
-	expect (!HWCL_PrecacheTEntSounds (), "storm sound bank", HWTE_ICESTORM);
+	expect (!HWCL_TryPrecacheTEntSounds (), "storm sound bank", HWTE_ICESTORM);
 	stream_attached = stream_attach_ok = 0;
 	put_fixed (HWTE_ICESTORM, 2, 5);
 	run_exact (HWTE_ICESTORM, "ice storm");
@@ -4414,19 +4417,19 @@ static void test_effects (void)
 	reset_world ();
 	sfx_count = 0;
 	cancel_at = 3;
-	expect (HWCL_PrecacheTEntSounds () && sfx_count == 2,
+	expect (HWCL_TryPrecacheTEntSounds () && sfx_count == 2,
 			"cancelled ricochet stops before later sounds", -1);
 	HWCL_ClearTempEntities ();
 	sfx_count = 0;
 	cancel_at = HWS_TELEPORT4 + 1;
-	expect (HWCL_PrecacheTEntSounds () == 1 && sfx_count == HWS_TELEPORT4 &&
+	expect (HWCL_TryPrecacheTEntSounds () == 1 && sfx_count == HWS_TELEPORT4 &&
 			!strcmp (hwcl_tent_sfx[HWS_TELEPORT3]->name, "misc/teleprt3.wav") &&
 			!hwcl_tent_sfx[HWS_TELEPORT4] && !hwcl_tent_sfx[HWS_TELEPORT5],
 			"late cancellation stops the HW-only bank at the failed slot", -1);
 	sfx_count = 0;
 	cancel_at = 0;
 	missing_at = sfx_count + 2;
-	expect (!HWCL_PrecacheTEntSounds () && sfx_count == HWS_COUNT &&
+	expect (!HWCL_TryPrecacheTEntSounds () && sfx_count == HWS_COUNT &&
 			!strcmp (hwcl_tent_sfx[HWS_TELEPORT5]->name, "misc/teleprt5.wav") &&
 			!strcmp (hwcl_tent_sfx[HWS_RIC1]->name, "weapons/ric1.wav") &&
 			!hwcl_tent_sfx[HWS_RIC2] &&
@@ -4489,7 +4492,7 @@ static void test_effects (void)
 		r += hwcl_tent_sfx[n] != NULL;
 	expect (r == 0, "clear drops every sound handle", -1);
 	expect (run_frame (0.01) == 0, "nothing drawn after the clear", -1);
-	expect (!HWCL_PrecacheTEntSounds () && hwcl_tent_sfx[HWS_RIC2] &&
+	expect (!HWCL_TryPrecacheTEntSounds () && hwcl_tent_sfx[HWS_RIC2] &&
 			!strcmp (hwcl_tent_sfx[HWS_RIC2]->name, "weapons/ric2.wav"),
 			"next map retries a missing ricochet", -1);
 

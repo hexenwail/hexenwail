@@ -2469,8 +2469,11 @@ mod hw_models {
     /// Clear on the client thread before the next map reuses model handles.
     #[export_name = "HWCL_ClearTEntMapState"]
     unsafe extern "C" fn clear() {
-        // SAFETY: No effect lookup holds a borrow into the cache.
-        unsafe { CACHE = [None; PATHS.len()] };
+        // SAFETY: No model lookup or sound load is active during a map clear.
+        unsafe {
+            CACHE = [None; PATHS.len()];
+            super::HW_SOUNDS = [ptr::null_mut(); super::HW_SOUND_COUNT];
+        }
         super::storm_clock::reset();
     }
 
@@ -2516,11 +2519,19 @@ unsafe fn play_effect(ent: i32, channel: i32, sample: Sound, pos: *mut f32) -> i
     unsafe { Host_TrySound(ent, channel, sample, pos, 1.0, 1.0) }
 }
 
-/// # Safety
-/// As for play_effect, called only by the client thread.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryTEntSound"]
-unsafe extern "C" fn hw_sound(channel: i32, sample: Sound, pos: *mut f32) -> i32 {
+const HW_SOUND_COUNT: usize = 4 + HW_EFFECTS.len();
+
+// Only the isolated replay host inspects individual slots directly.
+#[cfg(feature = "cl_hw_serverdata")]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_tent_sfx")]
+static mut HW_SOUNDS: [Sound; HW_SOUND_COUNT] = [ptr::null_mut(); HW_SOUND_COUNT];
+
+/// # Safety
+/// The client thread supplies a valid HWS slot and a live position for play_effect.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TrySoundChan"]
+unsafe extern "C" fn hw_sound(channel: i32, id: i32, pos: *mut f32) -> i32 {
     // Raven decrements before use, including misses. The sequence survives
     // map changes and advances even if playback cancels the current frame.
     static mut LAST: i32 = -1;
@@ -2528,7 +2539,7 @@ unsafe extern "C" fn hw_sound(channel: i32, sample: Sound, pos: *mut f32) -> i32
     // entering the mixer, without holding a reference across the callback.
     unsafe {
         LAST = if LAST == -20 { -1 } else { LAST - 1 };
-        play_effect(LAST, channel, sample, pos)
+        play_effect(LAST, channel, HW_SOUNDS[id as usize], pos)
     }
 }
 
@@ -2567,10 +2578,11 @@ unsafe fn load_bank(out: *mut Sound, names: &[&'static core::ffi::CStr]) -> i32 
 }
 
 /// # Safety
-/// The client supplies HWS_COUNT writable slots, independent of the H2 bank.
+/// The client thread owns the HW bank and the checked mixer is available.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryPrecacheTEntSounds"]
-unsafe extern "C" fn hw_precache(out: *mut Sound) -> i32 {
+unsafe extern "C" fn hw_precache() -> i32 {
+    let out = (&raw mut HW_SOUNDS).cast::<Sound>();
     // HW skips tink and never inherits the private Quake overrides.
     // SAFETY: The first four slots hold the shared native impacts.
     let status = unsafe { load_bank(out, &NAMES[1..5]) };

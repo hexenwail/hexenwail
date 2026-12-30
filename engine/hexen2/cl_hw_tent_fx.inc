@@ -204,19 +204,7 @@ enum
 
 _Static_assert (HWS_EXPLODE == 4 && HWS_ICESTORM == 13 && HWS_DROPFIZZLE == 28 &&
 		HWS_COUNT == 35, "cl_tent.rs sound bank layout");
-static sfx_t	*hwcl_tent_sfx[HWS_COUNT];
-
-extern int HWCL_TryPrecacheTEntSounds (sfx_t *out[HWS_COUNT]);
-static int HWCL_PrecacheTEntSounds (void)
-{
-	return HWCL_TryPrecacheTEntSounds (hwcl_tent_sfx);
-}
-
-extern int HWCL_TryTEntSound (int channel, sfx_t *sample, vec3_t pos);
-static int HWCL_TrySoundChan (int channel, int id, vec3_t pos)
-{
-	return HWCL_TryTEntSound (channel, hwcl_tent_sfx[id], pos);
-}
+extern int HWCL_TrySoundChan (int channel, int id, vec3_t pos);
 
 static int HWCL_TryPlaySound (int id, vec3_t pos)
 {
@@ -253,7 +241,6 @@ static void HWCL_ClearTempEntities (void)
 	memset (hwcl_explosions, 0, sizeof(hwcl_explosions));
 	memset (hwcl_explosion_ents, 0, sizeof(hwcl_explosion_ents));
 	HWCL_ClearTEntMapState ();
-	memset (hwcl_tent_sfx, 0, sizeof(hwcl_tent_sfx));
 }
 
 /* Only the simulation slot is recycled. Its linked entity stays live. */
