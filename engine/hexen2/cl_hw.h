@@ -24,7 +24,8 @@ typedef enum {
 hwcl_signon_action_t HWCL_ReadSignonCommand (const char **text);
 /* -1 invalid offset, 0 incomplete, otherwise one past the last entry.
  * Publish the count only after the final chunk (*next == 0). */
-int HWCL_ReadPrecacheList (int chunked, char names[][MAX_QPATH], int limit, int *next);
+int HWCL_ReadPrecacheList (char names[][MAX_QPATH], int limit, int chunked,
+		int count, int *models_dirty, int server, char reply[40]);
 
 /* Stack storage shared with cl_hw_serverdata.rs. The mount must run
  * between the reads, outside Rust, since it may abort the current frame. */

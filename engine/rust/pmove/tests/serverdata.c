@@ -163,14 +163,14 @@ static int precache_lists (void)
 	char names[5][MAX_QPATH] = {"reserved", "keep", "", "", "guard"};
 	byte wire[] = {1,0,0,0, 'a',0, 'b',0, 'c',0, 0, 3,0,0,0, 1};
 	sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire) };
-	int next = -1;
+	char reply[40];
 	/* A completed name survives a later truncation. The short offset is
 	 * rejected, whereas an incomplete string or trailer stops the chunk. */
 	for (int cut = 0; cut < 15; ++cut) {
 		names[2][0] = names[3][0] = 0;
 		buf.cursize = cut;
 		MSG_BeginReadingFrom (&buf);
-		int end = HWCL_ReadPrecacheList (1, names, 4, &next);
+		int end = HWCL_ReadPrecacheList (names, 4, 1, 1, NULL, 7, reply);
 		int cursor = cut < 4 ? 0 : cut > 11 ? 11 : cut;
 		if (end != (cut < 4 ? -1 : 0) || !msg_badread || msg_readcount != cursor ||
 		    strcmp (names[2], cut >= 6 ? "a" : "") || strcmp (names[3], cut >= 8 ? "b" : ""))
@@ -178,21 +178,21 @@ static int precache_lists (void)
 	}
 	buf.cursize = sizeof(wire);
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_ReadPrecacheList (1, names, 4, &next) != 4 || next != 3 ||
+	if (HWCL_ReadPrecacheList (names, 4, 1, 1, NULL, 7, reply) || strcmp (reply, "soundlist 7 3") ||
 	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[1], "keep") ||
 	    strcmp (names[2], "a") || strcmp (names[3], "b"))
 		return 1;
 	wire[0] = 3;
 	wire[11] = 0;
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_ReadPrecacheList (1, names, 4, &next) != 4 || next ||
+	if (HWCL_ReadPrecacheList (names, 4, 1, 1, NULL, 7, reply) != 4 || *reply ||
 	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[4], "guard"))
 		return 1;
 	const unsigned offsets[] = {4, 0x7fffffff, 0x80000000, 0xffffffff};
 	for (size_t i = 0; i < sizeof(offsets)/sizeof(offsets[0]); ++i) {
 		for (int j = 0; j < 4; ++j) wire[j] = offsets[i] >> (8 * j);
 		MSG_BeginReadingFrom (&buf);
-		if (HWCL_ReadPrecacheList (1, names, 4, &next) != -1 ||
+		if (HWCL_ReadPrecacheList (names, 4, 1, 1, NULL, 7, reply) != -1 ||
 		    msg_badread || msg_readcount != 4)
 			return 1;
 	}
@@ -204,9 +204,9 @@ static int precache_lists (void)
 	classic[MAX_QPATH + 4] = 1;
 	buf.data = classic;
 	buf.maxsize = buf.cursize = sizeof(classic);
-	next = -1;
+	reply[0] = 'x';
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_ReadPrecacheList (0, names, 4, &next) != 2 || next ||
+	if (HWCL_ReadPrecacheList (names, 4, 0, 1, NULL, 7, reply) != 2 || *reply ||
 	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[0], "reserved") ||
 	    memcmp (names[1], classic, MAX_QPATH - 1) || names[1][MAX_QPATH - 1])
 		return 1;

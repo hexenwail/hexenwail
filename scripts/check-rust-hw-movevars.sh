@@ -26,7 +26,7 @@ build sv_user_hw,cl_hw_serverdata,sv_phys,world_trace_hw,engine_storage
 cc -std=gnu11 -O2 -Wall -Werror -DH2W -DSERVERONLY \
     -Iengine/hexenworld/server -Iengine/hexenworld/shared -Iengine/h2shared -Icommon \
     "$tests/movevars.c" "$archive" "$gc" -lm -o "$work/snapshot"
-cc "${client[@]}" "$tests/serverdata.c" "$archive" "$gc" -lm -o "$work/serverdata"
+cc "${client[@]}" "$tests/serverdata.c" common/qsnprint.c "$archive" "$gc" -lm -o "$work/serverdata"
 bash scripts/check-hw-download.sh
 rustc --edition 2021 --test -O "$tests/movevars.rs" -o "$work/check"
 OUT="$work" "$work/check"

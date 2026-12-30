@@ -304,8 +304,7 @@ static void HWCL_FinishSignon (void)
 	Con_Printf ("HexenWorld signon complete: %s.\n", cl.mapname);
 }
 
-extern int HWCL_ReadPrecacheList (char names[][MAX_QPATH], int limit, int chunked,
-		int count, int *models_dirty, int server, char reply[40]);
+_Static_assert (MAX_QPATH == 64, "Rust precache name width");
 
 static void HWCL_ParsePrecacheList (qboolean models)
 {
@@ -317,7 +316,7 @@ static void HWCL_ParsePrecacheList (qboolean models)
 
 	if (completed < 0)
 	{
-		Con_Printf ("HexenWorld %s list offset out of range.\n", kind);
+		Con_Printf ("HexenWorld %s list offset out of range.\n", models ? "model" : "sound");
 		HWCL_Disconnect ();
 		return;
 	}

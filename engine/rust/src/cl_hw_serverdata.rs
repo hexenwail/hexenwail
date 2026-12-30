@@ -3,7 +3,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_long};
+use core::ffi::{c_char, c_int};
 
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
@@ -34,7 +34,8 @@ fn download_component(part: &[u8]) -> bool {
 /// Supply a readable, terminated file name for this call.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_DownloadNameLength(name: *const c_char) -> usize {
-    let path = core::ffi::CStr::from_ptr(name).to_bytes();
+    // SAFETY: the caller supplies a terminated path for this call.
+    let path = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
     // Require a subdirectory: never write beside the gamedir's config or paks.
     if path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
         && !path.windows(2).any(|pair| pair == b"..")
@@ -75,12 +76,16 @@ pub unsafe extern "C" fn HWCL_BuildDownloadRequest(
     const SUFFIX: &[u8] = b".tmp\0";
     file.bytes = 0;
     file.percent = 0;
-    copy(name, file.name.as_mut_ptr(), len + 1);
-    let temp = file.tempname.as_mut_ptr();
-    copy(name, temp, len);
-    copy(SUFFIX.as_ptr().cast(), temp.add(len), SUFFIX.len());
-    copy(PREFIX.as_ptr().cast(), command, PREFIX.len());
-    copy(name, command.add(PREFIX.len()), len + 1);
+    // SAFETY: validation bounds len to 63; the disjoint buffers have room
+    // for the name, suffix or prefix and the terminating NUL.
+    unsafe {
+        copy(name, file.name.as_mut_ptr(), len + 1);
+        let temp = file.tempname.as_mut_ptr();
+        copy(name, temp, len);
+        copy(SUFFIX.as_ptr().cast(), temp.add(len), SUFFIX.len());
+        copy(PREFIX.as_ptr().cast(), command, PREFIX.len());
+        copy(name, command.add(PREFIX.len()), len + 1);
+    }
 }
 
 /// # Safety
@@ -131,14 +136,16 @@ pub unsafe extern "C" fn HWCL_DownloadProgress(
         *cell = b'=';
     }
     // Put numbers first so only the filename is clipped by the loading plaque.
-    if status.is_null() {
-        q_snprintf(line, 64, b"[%s] %3d%% %ld B\0".as_ptr().cast(),
-                   bar.as_ptr(), percent, bytes);
-        q_snprintf(plaque, 64, b"Downloading %d%% (%ld KB) %s\0".as_ptr().cast(),
-                   percent, bytes / 1024, file.name.as_ptr());
-    } else {
-        q_snprintf(line, 64, b"[%s] %3d%% %ld B %s\0".as_ptr().cast(),
-                   bar.as_ptr(), percent, bytes, status);
+    // SAFETY: both destinations hold 64 bytes and all %s inputs are terminated.
+    unsafe {
+        if status.is_null() {
+            q_snprintf(line, 64, c"[%s] %3d%% %ld B".as_ptr(), bar.as_ptr(), percent, bytes);
+            q_snprintf(plaque, 64, c"Downloading %d%% (%ld KB) %s".as_ptr(),
+                       percent, bytes / 1024, file.name.as_ptr());
+        } else {
+            q_snprintf(line, 64, c"[%s] %3d%% %ld B %s".as_ptr(),
+                       bar.as_ptr(), percent, bytes, status);
+        }
     }
 }
 
@@ -179,7 +186,8 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
     } else if size > packet_size - payload {
         Overrun
     } else {
-        msg_readcount += size;
+        // SAFETY: the payload fits within the selected packet.
+        unsafe { msg_readcount += size; }
         if !requested { Ignore }
         else if size == 0 { Empty }
         else if total > limit - core::ffi::c_long::from(size) { Limit }
@@ -421,6 +429,44 @@ pub enum SignonAction {
     Ignore, Forward, Spawn, Skins, Changing, Reconnect,
 }
 
+#[forbid(unsafe_code)]
+fn signon_action(line: &[u8]) -> SignonAction {
+    use SignonAction::*;
+    let starts = |prefix: &[u8]| line.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix));
+    if starts(b"cmd spawn ") { Spawn }
+    else if starts(b"cmd prespawn ") || starts(b"cmd begin") { Forward }
+    else if line.eq_ignore_ascii_case(b"skins\n") { Skins }
+    else if line.eq_ignore_ascii_case(b"changing\n") { Changing }
+    else if line.eq_ignore_ascii_case(b"reconnect\n") { Reconnect }
+    else { Ignore }
+}
+
+/// # Safety
+/// The client thread owns the active reader and its string scratch space.
+/// `text` must point to a writable output slot disjoint from the reader.
+/// Consume any returned string before the next MSG_ReadString.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: *mut *const c_char) -> SignonAction {
+    // SAFETY: read one command and check the same cursor before another read.
+    let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
+    if failed != 0 {
+        unsafe { *text = core::ptr::null() };
+        return SignonAction::Ignore;
+    }
+    // SAFETY: the output slot is disjoint from the terminated scratch string.
+    unsafe { *text = line };
+    signon_action(unsafe { core::ffi::CStr::from_ptr(line) }.to_bytes())
+}
+
+/// # Safety
+/// Own the active message reader and provide a writable array disjoint from
+/// its string scratch. Consume the scratch before reading another string.
+unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
+    // SAFETY: MSG_ReadString terminates its scratch even on a short read.
+    unsafe { crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N }
+}
+
 #[repr(i32)]
 pub enum SignonStep {
     SoundList, ModelList, Prespawn, Begin,
@@ -439,7 +485,8 @@ pub unsafe extern "C" fn HWCL_BuildSignon(
         SignonStep::Prespawn => b"prespawn %d %d\0",
         SignonStep::Begin => b"begin %d\0",
     };
-    q_snprintf(reply, 40, format.as_ptr().cast(), server, offset);
+    // SAFETY: the 40-byte output holds the selected format and two integers.
+    unsafe { q_snprintf(reply, 40, format.as_ptr().cast(), server, offset) };
 }
 
 /// Return the final high-water count, zero while incomplete, or -1 for a
@@ -452,12 +499,14 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     names: *mut [c_char; 64], limit: c_int, chunked: c_int, count: c_int,
     models_dirty: *mut c_int, server: c_int, reply: *mut c_char,
 ) -> c_int {
-    *reply = 0;
-    let offset = if chunked != 0 { MSG_ReadLong() } else { 0 };
+    // SAFETY: the packet thread owns the cursor and the separate reply buffer.
+    unsafe { *reply = 0 };
+    let read_offset = || if chunked != 0 { unsafe { MSG_ReadLong() } } else { 0 };
+    let offset = read_offset();
     // Validate before converting the zero-based offset to a one-based slot.
     if !(0..limit).contains(&offset) { return -1; }
     // A short record can still replace names before the read fails.
-    if !models_dirty.is_null() { *models_dirty = 1; }
+    if let Some(dirty) = unsafe { models_dirty.as_mut() } { *dirty = 1; }
     let mut index = offset + 1;
     loop {
         // SAFETY: the terminated scratch stays live until the next string read.
@@ -470,11 +519,11 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
             index += 1;
         }
     }
-    let continuation = if chunked != 0 { MSG_ReadLong() } else { 0 };
-    if msg_badread != 0 { return 0; }
+    let continuation = read_offset();
+    if unsafe { msg_badread } != 0 { return 0; }
     if continuation != 0 {
         let step = if models_dirty.is_null() { SignonStep::SoundList } else { SignonStep::ModelList };
-        HWCL_BuildSignon(reply, step, server, continuation);
+        unsafe { HWCL_BuildSignon(reply, step, server, continuation) };
         return 0;
     }
     count.max(index)
