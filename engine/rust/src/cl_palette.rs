@@ -3,6 +3,7 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 // Palette sources shared by the GL and software clients (hexen2/view.c).
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use crate::cvar::{CvarC, CVAR_ARCHIVE, CVAR_CHANGED};
 
@@ -41,44 +42,63 @@ fn controls() -> [*mut CvarC; 4] {
     ]
 }
 
+/// # Safety
+/// Read the cvars only on the engine thread.
 unsafe fn scales() -> [f32; 5] {
     // Raven's intervention slot has no per-source control.
-    let [a, b, c, d] = controls().map(|p| (*p).value);
+    // SAFETY: controls returns only addresses of permanent cvars.
+    let [a, b, c, d] = controls().map(|p| unsafe { (*p).value });
     [a, b, c, d, 100.0]
 }
 
-unsafe fn take_changed(var: *mut CvarC) -> bool {
-    let changed = (*var).flags & CVAR_CHANGED != 0;
-    (*var).flags &= !CVAR_CHANGED;
+#[forbid(unsafe_code)]
+fn take_changed(var: &mut CvarC) -> bool {
+    let changed = var.flags & CVAR_CHANGED != 0;
+    var.flags &= !CVAR_CHANGED;
     changed
 }
 
+/// # Safety
+/// The engine thread must have exclusive access to the gamma tables.
 #[no_mangle]
 pub unsafe extern "C" fn V_InitGamma(gl: i32) {
-    gamma_table(gl != 0, 1.0, 1.0);
+    // SAFETY: Startup owns the tables before any palette submission.
+    unsafe { gamma_table(gl != 0, 1.0, 1.0) };
 }
 
 // Bit 0 requests a palette upload, bit 1 a surface cache flush.
+/// # Safety
+/// Run on the engine thread with registered gamma controls and live tables.
 unsafe fn update_gamma(gl: i32) -> i32 {
     extern "C" {
         fn Cvar_SetQuick(var: *mut CvarC, value: *const core::ffi::c_char);
     }
     let gl = gl != 0;
-    if v_gamma.flags & CVAR_CHANGED == 0 && (gl || v_contrast.flags & CVAR_CHANGED == 0) {
+    // SAFETY: Snapshot scalar fields only; setting a cvar may reenter.
+    let dirty = unsafe {
+        v_gamma.flags & CVAR_CHANGED != 0 || (!gl && v_contrast.flags & CVAR_CHANGED != 0)
+    };
+    if !dirty {
         return 0;
     }
-    let g = f64::from(v_gamma.value);
+    // SAFETY: The engine thread owns the gamma cvar.
+    let g = f64::from(unsafe { v_gamma.value });
     if g < 1.0 / 3.0 || g > 1.0 || (!gl && g.is_nan()) {
-        Cvar_SetQuick(&raw mut v_gamma, c"1".as_ptr());
+        // SAFETY: Registered cvar and static value; no borrows cross the callback.
+        unsafe { Cvar_SetQuick(&raw mut v_gamma, c"1".as_ptr()) };
     }
-    let flush = take_changed(&raw mut v_gamma);
+    // SAFETY: Consume the current value and flag after any callback returns.
+    let (flush, gamma) = unsafe { (take_changed(&mut *(&raw mut v_gamma)), v_gamma.value) };
     let contrast = if gl {
         1.0
     } else {
-        take_changed(&raw mut v_contrast);
-        v_contrast.value
+        // SAFETY: Software owns the separate contrast control.
+        let contrast = unsafe { &mut *(&raw mut v_contrast) };
+        take_changed(contrast);
+        contrast.value
     };
-    gamma_table(gl, v_gamma.value, contrast);
+    // SAFETY: No cvar reference survives into the table rebuild.
+    unsafe { gamma_table(gl, gamma, contrast) };
     1 | ((flush as i32) << 1)
 }
 
@@ -89,12 +109,21 @@ const POWERUP: usize = 3;
 #[no_mangle]
 pub(crate) static mut cshift_empty: Shift = [130, 80, 50, 0];
 
+/// # Safety
+/// Run on the engine thread with the client shift array initialized.
 #[no_mangle]
 pub unsafe extern "C" fn V_SetContentsColor(contents: i32) {
-    let out = &mut (*V_Shifts)[0];
-    let water = r_watercolor.value;
-    *out = match contents {
-        -1 | -2 => cshift_empty,
+    // SAFETY: Snapshot engine-owned settings; slot zero is the contents tint.
+    let (water, empty) = unsafe { (r_watercolor.value, cshift_empty) };
+    let tint = contents_tint(contents, water, empty);
+    // SAFETY: The client owns all five slots for the duration of this call.
+    unsafe { (*V_Shifts)[0] = tint };
+}
+
+#[forbid(unsafe_code)]
+fn contents_tint(contents: i32, water: f32, empty: Shift) -> Shift {
+    match contents {
+        -1 | -2 => empty,
         -5 => [255, 80, 0, 150],
         -4 => [0, 25, 5, 150],
         _ => match water as i32 {
@@ -103,9 +132,10 @@ pub unsafe extern "C" fn V_SetContentsColor(contents: i32) {
             3 => [1, 1, 1, 1],
             _ => [130, 80, 50, 128],
         },
-    };
+    }
 }
 
+#[forbid(unsafe_code)]
 fn powerup(quake: bool, items: i32, artifacts: i32) -> Option<Shift> {
     const INVISIBLE: Shift = [100, 100, 100, 100];
     const INVULNERABLE: Shift = [255, 255, 0, 30];
@@ -141,6 +171,7 @@ fn powerup(quake: bool, items: i32, artifacts: i32) -> Option<Shift> {
     None
 }
 
+#[forbid(unsafe_code)]
 fn update_shifts(
     shifts: &mut [Shift; 5],
     active: i32,
@@ -167,16 +198,31 @@ fn update_shifts(
     }
 }
 
+fn pow(base: f64, exponent: f64) -> f64 {
+    extern "C" { fn pow(base: f64, exponent: f64) -> f64; }
+    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
+    unsafe { pow(base, exponent) }
+}
+
+/// # Safety
+/// The engine thread must own both tables exclusively.
 unsafe fn gamma_table(gl: bool, gamma: f32, contrast: f32) {
-    let table = &mut *(&raw mut gammatable);
-    let ramps = if gl {
-        &raw mut RAMPS
-    } else {
-        core::ptr::null_mut()
-    };
-    extern "C" {
-        fn pow(base: f64, exponent: f64) -> f64;
+    // SAFETY: These are distinct, permanent arrays, not accessed by libm.
+    let table = unsafe { &mut *(&raw mut gammatable) };
+    build_gamma(table, gamma, contrast);
+    if gl {
+        // SAFETY: The GL ramps are updated only on this thread.
+        let ramps = unsafe { &mut *(&raw mut RAMPS) };
+        for (i, &value) in table.iter().enumerate() {
+            for row in &mut *ramps {
+                row[i] = u16::from(value) << 8;
+            }
+        }
     }
+}
+
+#[forbid(unsafe_code)]
+fn build_gamma(table: &mut [u8; 256], gamma: f32, contrast: f32) {
     // GL applies contrast in its final shader. Software applies it before
     // gamma, including the original half-step for non-identity curves.
     let gain = f64::from(contrast.max(1.0).min(2.0));
@@ -191,20 +237,22 @@ unsafe fn gamma_table(gl: bool, gamma: f32, contrast: f32) {
         };
         *entry = (value + 0.5) as u8;
     }
-    if let Some(ramps) = ramps.as_mut() {
-        for (i, &value) in table.iter().enumerate() {
-            for row in &mut *ramps {
-                row[i] = u16::from(value) << 8;
-            }
-        }
-    }
 }
 
+/// # Safety
+/// The engine thread must own the initialized client shifts and blend output.
 #[no_mangle]
 pub unsafe extern "C" fn V_CalcBlend() {
-    let shifts = &mut *V_Shifts;
-    let scale = &scales();
-    let out = &mut *(&raw mut v_blend);
+    // SAFETY: Scalar controls and the shift array are distinct. No callbacks
+    // run while the grayscale marker is consumed.
+    let (shifts, scale) = unsafe { (&mut *V_Shifts, scales()) };
+    let blend = calc_blend(shifts, &scale);
+    // SAFETY: The engine thread publishes the completed blend to GL.
+    unsafe { v_blend = blend };
+}
+
+#[forbid(unsafe_code)]
+fn calc_blend(shifts: &mut [Shift; 5], scale: &[f32; 5]) -> [f32; 4] {
     let mut rgb = [0.0f32; 3];
     let mut alpha = 0.0;
     for (s, &strength) in shifts.iter_mut().zip(scale) {
@@ -223,12 +271,15 @@ pub unsafe extern "C" fn V_CalcBlend() {
             rgb[i] = rgb[i] * (1.0 - fraction) + s[i] as f32 * fraction;
         }
     }
+    let mut out = [0.0; 4];
     for i in 0..3 {
         out[i] = (f64::from(rgb[i]) / 255.0) as f32;
     }
     out[3] = alpha.clamp(0.0, 1.0);
+    out
 }
 
+#[forbid(unsafe_code)]
 fn shifts_changed(
     shifts: &[Shift; 5],
     previous: &mut [Shift; 5],
@@ -248,91 +299,110 @@ fn shifts_changed(
     dirty
 }
 
-unsafe fn mix_palette(
-    base: &[u8; 768],
-    out: *mut u8,
+type Palette = [[u8; 3]; 256];
+
+#[forbid(unsafe_code)]
+fn mix_palette(
+    base: &Palette,
     shifts: &[Shift; 5],
     scale: &[f32; 5],
     master: f64,
     gamma: &[u8; 256],
-) {
-    // Only write the uninitialized destination on the first active shift.
-    // Subsequent shifts read it in place, rounding after every source.
-    let mut src = base.as_ptr();
-    if master > 0.0 {
-        for (s, &strength) in shifts.iter().zip(scale) {
-            let gray = s[3] > 10000;
-            let amount = if gray { 256.0 } else { f64::from(s[3]) };
-            let weight = ((amount * (f64::from(strength) / 100.0)) as u32).min(256);
-            if weight == 0 {
-                continue;
-            }
-            let keep = 256 - weight;
-            let tint = [
-                s[0] as u32 * weight,
-                s[1] as u32 * weight,
-                s[2] as u32 * weight,
-            ];
-            for i in (0..768).step_by(3) {
-                let rgb = src.add(i).cast::<[u8; 3]>().read().map(u32::from);
-                let target = if gray {
-                    [((76 * rgb[0] + 141 * rgb[1] + 38 * rgb[2]) >> 8) * weight; 3]
-                } else {
-                    tint
-                };
-                for j in 0..3 {
-                    out.add(i + j)
-                        .write(((rgb[j] * keep + target[j]) >> 8) as u8);
-                }
-            }
-            src = out;
+) -> Palette {
+    let mut active = shifts.iter().zip(scale).filter_map(|(s, &strength)| {
+        let gray = s[3] > 10000;
+        let amount = if gray { 256.0 } else { f64::from(s[3]) };
+        let weight = ((amount * (f64::from(strength) / 100.0)) as u32).min(256);
+        if weight == 0 {
+            return None;
         }
-    }
-    // Fade the combined palette, including grayscale, before applying gamma.
-    for (i, &initial) in base.iter().enumerate() {
-        let shifted = *src.add(i);
+        let keep = 256 - weight;
+        let tint = [s[0], s[1], s[2]].map(|v| v as u32 * weight);
+        Some(move |pixel: [u8; 3]| -> [u8; 3] {
+            let rgb = pixel.map(u32::from);
+            let target = if gray {
+                [((76 * rgb[0] + 141 * rgb[1] + 38 * rgb[2]) >> 8) * weight; 3]
+            } else {
+                tint
+            };
+            core::array::from_fn(|j| ((rgb[j] * keep + target[j]) >> 8) as u8)
+        })
+    });
+    // Preserve the fractional master fade's rounding even if no individual
+    // source is active. Gamma always applies to the result of that fade.
+    let finish = |shifted: u8, initial: u8| {
         let index = if master > 0.0 && master < 100.0 {
             ((f64::from(initial) * (100.0 - master) + f64::from(shifted) * master) / 100.0) as u8
         } else {
             shifted
         };
-        out.add(i).write(gamma[index as usize]);
+        gamma[index as usize]
+    };
+    // Initialize from the first active shift, then round in place after each source.
+    let Some(first) = (master > 0.0).then(|| active.next()).flatten() else {
+        return core::array::from_fn(|i| base[i].map(|v| finish(v, v)));
+    };
+    let mut out: Palette = core::array::from_fn(|i| first(base[i]));
+    for shift in active {
+        for pixel in &mut out {
+            *pixel = shift(*pixel);
+        }
     }
+    // Fade the combined palette, including grayscale, before applying gamma.
+    for (pixel, original) in out.iter_mut().zip(base) {
+        for (shifted, &initial) in pixel.iter_mut().zip(original) {
+            *shifted = finish(*shifted, initial);
+        }
+    }
+    out
 }
 
-unsafe fn software_palette(
+#[forbid(unsafe_code)]
+fn software_update(
     shifts: &[Shift; 5],
     previous: &mut [Shift; 5],
     blend: &mut CvarC,
     percent: &mut CvarC,
-    base: *const [u8; 768],
-    out: *mut u8,
-    force: i32,
-) -> i32 {
+    changed: u32,
+    force: bool,
+) -> Option<f64> {
     let master = if blend.integer != 0 {
         f64::from(percent.value).max(0.0).min(100.0)
     } else {
         0.0
     };
     let master_changed = take_changed(blend) | take_changed(percent);
+    let dirty = shifts_changed(shifts, previous, master, master_changed, changed);
+    (dirty || force).then_some(master)
+}
+
+/// # Safety
+/// Run on the software renderer's thread with distinct current/previous
+/// shift arrays, registered cvars and a live 256-color base palette.
+unsafe fn software_palette(force: bool) {
     let mut changed = 0;
     for (i, control) in controls().into_iter().enumerate() {
-        if take_changed(control) {
+        // SAFETY: Each pointer names a distinct engine-owned control.
+        if take_changed(unsafe { &mut *control }) {
             changed |= 1 << i;
         }
     }
-    if !shifts_changed(shifts, previous, master, master_changed, changed) && force == 0 {
-        return 0;
-    }
-    mix_palette(
-        &*base,
-        out,
-        previous,
-        &scales(),
-        master,
-        &*(&raw const gammatable),
-    );
-    1
+    // SAFETY: The client owns the two distinct shift arrays and master
+    // controls; no callbacks run during cache updates or mixing.
+    let (shifts, previous, blend, percent) = unsafe {
+        (&*V_Shifts, &mut *V_PreviousShifts,
+         &mut *(&raw mut V_SoftBlend), &mut *(&raw mut V_SoftPercent))
+    };
+    let Some(master) = software_update(shifts, previous, blend, percent, changed, force) else {
+        return;
+    };
+    // SAFETY: The base palette contains 256 RGB triples. The gamma table
+    // and scales are separate from the shift cache and read only here.
+    let (base, gamma, scale) = unsafe { (&*host_basepal, &*(&raw const gammatable), scales()) };
+    let out = mix_palette(base, previous, &scale, master, gamma);
+    // SAFETY: The driver consumes all 768 stack bytes synchronously. No
+    // references to engine state remain live across the submission.
+    unsafe { VID_ShiftPalette(out.as_ptr().cast()) };
 }
 
 // GL registers its master controls in gl_rmain.c. The software renderer
@@ -352,47 +422,44 @@ extern "C" {
     static V_Artifacts: *const f32;
     static V_Connection: *const i32;
     static host_frametime: f64;
-    static host_basepal: *const [u8; 768];
+    static host_basepal: *const Palette;
     fn VID_ShiftPalette(palette: *const u8);
 }
 
+/// # Safety
+/// Run on the engine thread with initialized, disjoint view field bindings.
 #[no_mangle]
 pub unsafe extern "C" fn V_UpdateColorShifts() {
-    update_shifts(
-        &mut *V_Shifts,
-        (*V_Connection == 2) as i32,
-        *V_QuakeHUD,
-        *V_Items,
-        *V_Artifacts,
-        host_frametime,
-    );
+    // SAFETY: The bindings point into distinct live client fields. No
+    // engine call can change them while the shift array is borrowed.
+    let (shifts, active, quake, items, artifacts, dt) = unsafe {
+        (&mut *V_Shifts, *V_Connection == 2, *V_QuakeHUD, *V_Items, *V_Artifacts, host_frametime)
+    };
+    update_shifts(shifts, active as i32, quake, items, artifacts, dt);
 }
 
+/// # Safety
+/// Run on the engine thread with view state, cvars and video initialized.
+/// Software additionally needs the base palette and previous-shift cache.
 #[no_mangle]
 pub unsafe extern "C" fn V_UpdatePalette() {
-    V_UpdateColorShifts();
-    let gamma = update_gamma(V_GL);
+    // SAFETY: The live view bindings and renderer tag belong to this frame.
+    unsafe { V_UpdateColorShifts() };
+    // SAFETY: V_GL is the renderer's immutable build flag.
+    let gl = unsafe { V_GL };
+    // SAFETY: No client borrows cross the cvar reset callback.
+    let gamma = unsafe { update_gamma(gl) };
     if gamma & 2 != 0 {
-        *V_RecalcRefdef = 1;
+        // SAFETY: The engine thread owns the live video flag.
+        unsafe { *V_RecalcRefdef = 1 };
     }
-    if V_GL != 0 {
+    if gl != 0 {
         if gamma != 0 {
-            VID_ShiftPalette(core::ptr::null());
+            // SAFETY: GL uses the global ramps, not a supplied byte palette.
+            unsafe { VID_ShiftPalette(core::ptr::null()) };
         }
     } else {
-        let mut palette = core::mem::MaybeUninit::<[u8; 768]>::uninit();
-        let out = palette.as_mut_ptr().cast();
-        if software_palette(
-            &*V_Shifts,
-            &mut *V_PreviousShifts,
-            &mut *(&raw mut V_SoftBlend),
-            &mut *(&raw mut V_SoftPercent),
-            host_basepal,
-            out,
-            gamma,
-        ) != 0
-        {
-            VID_ShiftPalette(out);
-        }
+        // SAFETY: The software renderer has live palette and shift storage.
+        unsafe { software_palette(gamma != 0) };
     }
 }

@@ -73,6 +73,7 @@ static int h2_packet(int command, int len)
 	packet[0] = command;
 	memcpy(packet + 1, old.data, len);
 	net_message.data = packet;
+	net_message.maxsize = sizeof(packet);
 	net_message.cursize = len + 1;
 	int failed = setjmp(bad_model);
 	if (!failed) CL_ParseServerMessage();

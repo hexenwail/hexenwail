@@ -54,11 +54,19 @@ extern "C" {
     fn CL_Muzzle_AfterRestore();
 }
 
-unsafe fn clock(time: f64, mtime: f64) -> Clock {
+/// # Safety
+/// The host thread owns the live demo fields and frame clock.
+unsafe fn clock() -> Clock {
+    // SAFETY: copy only scalars from the live client before any callbacks.
+    let (time, mtime, now, frame) = unsafe {
+        (*Demo_Fields.time, *Demo_Fields.mtime, realtime, host_framecount)
+    };
+    // SAFETY: the same thread owns the persistent playback state.
+    let client = unsafe { &*(&raw const cls) };
     Clock {
-        time, mtime, realtime, speed: cls.demospeed, start_time: cls.td_starttime,
-        frame: host_framecount, last_frame: cls.td_lastframe, start_frame: cls.td_startframe,
-        signon: cls.signon, playback: cls.demoplayback, timedemo: cls.timedemo,
+        time, mtime, realtime: now, speed: client.demospeed, start_time: client.td_starttime,
+        frame, last_frame: client.td_lastframe, start_frame: client.td_startframe,
+        signon: client.signon, playback: client.demoplayback, timedemo: client.timedemo,
     }
 }
 
@@ -80,6 +88,7 @@ struct Clock {
     timedemo: c_int,
 }
 
+#[forbid(unsafe_code)]
 impl Clock {
     fn due(&mut self) -> bool {
         if self.signon != SIGNONS {
@@ -103,6 +112,7 @@ impl Clock {
 
 /// Always return the target time, but don't advance past the backstop on a
 /// rewind: the seek continuation will publish the actual time after restore.
+#[forbid(unsafe_code)]
 fn advance(
     c: &mut Clock,
     delta: f64,
@@ -130,30 +140,48 @@ fn advance(
     (c.speed < 0.0 && c.signon == SIGNONS && c.timedemo == 0) as c_int
 }
 
-// Keep the rewind target separate: the client time is committed by the
-// seek continuation after it restores a keyframe.
+/// Keep the rewind target separate: the client time is committed by the
+/// seek continuation after it restores a keyframe.
+///
+/// # Safety
+/// Run on the host thread with live client and input state. Playback owns
+/// its handle and current-level history; seeking may reenter the parser.
 pub(crate) unsafe fn advance_time() -> DemoResult<()> {
-    let mut clock = clock(*Demo_Fields.time, *Demo_Fields.mtime);
-    *Demo_Fields.oldtime = *Demo_Fields.time;
-    let (direction, slow) = if cls.demoplayback != 0 && Key_GetDest() == 0 {
-        (Key_IsDown(131) - Key_IsDown(130), (Key_IsDown(134) != 0 || Key_IsDown(133) != 0) as c_int)
+    // SAFETY: snapshot the clock and publish oldtime on the host thread.
+    let mut clock = unsafe { clock() };
+    unsafe { *Demo_Fields.oldtime = clock.time };
+    // SAFETY: input queries read this frame's keyboard state.
+    let (direction, slow) = if clock.playback != 0 && unsafe { Key_GetDest() == 0 } {
+        // SAFETY: these are the engine's fixed arrow and modifier key codes.
+        unsafe { (Key_IsDown(131) - Key_IsDown(130), (Key_IsDown(134) != 0 || Key_IsDown(133) != 0) as c_int) }
     } else {
         (0, 0)
     };
-    let rewind = advance(&mut clock, host_frametime, cls.basedemospeed, cls.demopaused, direction, slow);
-    cls.demospeed = clock.speed;
-    if rewind != 0 { return seek(clock.time, true); }
-    *Demo_Fields.time = clock.time;
+    // SAFETY: copy the host frame and persistent demo controls by value.
+    let (delta, base, paused) = unsafe { (host_frametime, cls.basedemospeed, cls.demopaused) };
+    let rewind = advance(&mut clock, delta, base, paused, direction, slow);
+    // SAFETY: no references to client storage cross a possible seek.
+    unsafe { cls.demospeed = clock.speed };
+    if rewind != 0 {
+        // SAFETY: advance requests rewind only for signed-on playback.
+        return unsafe { seek(clock.time, true) };
+    }
+    // SAFETY: publish the new time in the same live client.
+    unsafe { *Demo_Fields.time = clock.time };
     Ok(())
 }
 
-// A short item only overwrites bytes actually read. Seed the first word
-// from the old view and carry the previous word through subsequent reads.
+/// A short item only overwrites bytes actually read. Seed the first word
+/// from the old view and carry the previous word through subsequent reads.
+///
+/// # Safety
+/// `file` must be an exclusively held open member disjoint from `views`.
 unsafe fn read_angles(file: *mut crate::quakefs::FSHandleC, views: &mut [[f32; 3]; 2]) {
     views[1] = views[0];
     let mut word = views[0][0].to_bits().to_le();
     for angle in &mut views[0] {
-        FS_fread((&raw mut word).cast(), 4, 1, file);
+        // SAFETY: one four-byte item fits the local word, separate from file.
+        unsafe { FS_fread((&raw mut word).cast(), 4, 1, file) };
         *angle = f32::from_bits(u32::from_le(word));
     }
 }
@@ -161,86 +189,141 @@ unsafe fn read_angles(file: *mut crate::quakefs::FSHandleC, views: &mut [[f32; 3
 // The diagnostic count spans playbacks, as in CL_ReadDemoMessage.
 static mut MESSAGES: c_int = 0;
 
+/// # Safety
+/// The host thread owns the message buffer and a live socket or demo
+/// handle. Forced reads require playback. Recording owns a writable file.
 unsafe fn receive(force: bool) -> DemoResult<c_int> {
-    if !force && cls.demoplayback == 0 {
+    // SAFETY: client transport selection is serialized by the host.
+    if !force && unsafe { cls.demoplayback == 0 } {
         loop {
-            let result = NET_GetMessage(cls.netcon);
+            // SAFETY: the live transport fills the engine's message buffer.
+            let result = unsafe { NET_GetMessage(cls.netcon) };
             if result != 1 && result != 2 { return Ok(result); }
-            if net_message.cursize == 1 && *net_message.data == SVC_NOP {
-                CON_Printf(0, c"<-- server to client keepalive\n".as_ptr());
+            // SAFETY: successful transport initialized cursize bytes. Read
+            // the first only when it is the entire message.
+            if unsafe { net_message.cursize == 1 && *net_message.data == SVC_NOP } {
+                // SAFETY: static format without substitutions.
+                unsafe { CON_Printf(0, c"<-- server to client keepalive\n".as_ptr()) };
                 continue;
             }
-            if cls.demorecording != 0 { write_packet(); }
+            // SAFETY: the recording flag denotes an open file; the just-read
+            // packet remains valid until the next transport operation.
+            if unsafe { cls.demorecording != 0 } { unsafe { write_packet() }; }
             return Ok(result);
         }
     }
-    let mut clock = clock(*Demo_Fields.time, *Demo_Fields.mtime);
+    // SAFETY: playback has live client clocks on this thread.
+    let mut clock = unsafe { clock() };
     if !force && !clock.due() { return Ok(0); }
-    cls.td_lastframe = clock.last_frame;
-    cls.td_starttime = clock.start_time;
-    let file = &raw mut cls.demofh;
-    if FS_fread((&raw mut net_message.cursize).cast(), 4, 1, file) != 1 {
-        CON_Printf(2, c"CL_GetDemoMessage: EOF reached after %d messages\n".as_ptr(), MESSAGES);
-        stop_playback()?;
+    // SAFETY: publish timedemo progress before attempting the file read.
+    let file = unsafe {
+        cls.td_lastframe = clock.last_frame;
+        cls.td_starttime = clock.start_time;
+        &raw mut cls.demofh
+    };
+    // SAFETY: the length slot holds one four-byte item and is disjoint
+    // from the open playback member. Preserve partial-item reads.
+    if unsafe { FS_fread((&raw mut net_message.cursize).cast(), 4, 1, file) } != 1 {
+        // SAFETY: the counter is a C int; no client borrow crosses stop.
+        unsafe { CON_Printf(2, c"CL_GetDemoMessage: EOF reached after %d messages\n".as_ptr(), MESSAGES) };
+        unsafe { stop_playback()? };
         return Ok(0);
     }
-    read_angles(file, &mut *Demo_Fields.views);
-    net_message.cursize = c_int::from_le(net_message.cursize);
-    let limit = 32768; // MAX_MSGLEN, checked by the target layout
-    let length = net_message.cursize;
+    // SAFETY: the permanent view history and playback file are disjoint.
+    unsafe { read_angles(file, &mut *Demo_Fields.views) };
+    // SAFETY: the live buffer owns its length and capacity fields.
+    let (length, limit) = unsafe {
+        net_message.cursize = c_int::from_le(net_message.cursize);
+        (net_message.cursize, net_message.maxsize.min(32768)) // MAX_MSGLEN
+    };
     if !(0..=limit).contains(&length) { return Err(Failure::BadLength); }
-    if FS_fread(net_message.data.cast(), length as usize, 1, file) != 1 {
-        stop_playback()?;
+    // SAFETY: length is nonnegative and fits the disjoint packet buffer.
+    if unsafe { FS_fread(net_message.data.cast(), length as usize, 1, file) } != 1 {
+        // SAFETY: the member is still open and no read borrows survive.
+        unsafe { stop_playback()? };
         return Ok(0);
     }
-    MESSAGES = MESSAGES.wrapping_add(1);
+    // SAFETY: only the host thread increments the process-wide counter.
+    unsafe { MESSAGES = MESSAGES.wrapping_add(1) };
     Ok(1)
 }
 
-// Drain before testing the provisional connection deadline. A signon may
-// already be waiting after a slow map load; a keepalive is not a signon.
+/// Drain before testing the provisional connection deadline. A signon may
+/// already be waiting after a slow map load; a keepalive is not a signon.
+///
+/// # Safety
+/// Run on the client thread with a live transport and packet storage.
+/// Hold no borrows into state that parsing or a rewind may replace.
 pub(crate) unsafe fn drain() -> DemoResult<c_int> {
-    advance_time()?;
+    // SAFETY: this frame owns the clock and any playback continuation.
+    unsafe { advance_time()? };
     loop {
-        match receive(false)? {
+        // SAFETY: consult the current transport after every parsed packet.
+        match unsafe { receive(false)? } {
             result @ (-1 | 0) => return Ok(result),
             _ => (),
         }
         // Serverinfo may clear cl. Publish the arrival time after parsing,
         // not the later time at which the renderer finished loading.
-        let received = realtime;
-        invoke(CL_ParseServerMessage)?;
-        *Demo_Fields.last_received = received as f32;
-        CL_DemoKeyframe();
-        #[cfg(feature = "cl_entities_hw")]
-        if cls.signon > 0 {
-            extern "C" { static mut cl_auto_h2_pending: c_int; }
-            cl_auto_h2_pending = 0;
+        // SAFETY: retain only the arrival timestamp across checked parsing.
+        let received = unsafe { realtime };
+        unsafe { invoke(CL_ParseServerMessage)? };
+        // SAFETY: re-fetch the live client after the callback and snapshot
+        // only its current level. No borrow spans key capture.
+        unsafe {
+            *Demo_Fields.last_received = received as f32;
+            CL_DemoKeyframe();
         }
-        if cls.state != CONNECTED { return Ok(0); }
+        #[cfg(feature = "cl_entities_hw")]
+        // SAFETY: the signon and provisional flag belong to this connection.
+        if unsafe { cls.signon > 0 } {
+            extern "C" { static mut cl_auto_h2_pending: c_int; }
+            unsafe { cl_auto_h2_pending = 0 };
+        }
+        // SAFETY: parsing may have closed this thread's transport.
+        if unsafe { cls.state != CONNECTED } { return Ok(0); }
     }
 }
 
+#[forbid(unsafe_code)]
+fn header(len: c_int, angles: [f32; 3]) -> [[u8; 4]; 4] {
+    let [x, y, z] = angles.map(|angle| angle.to_le_bytes());
+    [len.to_le_bytes(), x, y, z]
+}
+
+/// # Safety
+/// `out` has 16 writable bytes and `angles` names three readable floats.
 unsafe fn write_header(out: *mut u8, len: c_int, angles: *const [f32; 3]) {
-    let words = out.cast::<[u8; 4]>();
-    words.write(len.to_le_bytes());
-    for (i, angle) in (*angles).iter().enumerate() {
-        words.add(i + 1).write(angle.to_le_bytes());
+    // SAFETY: read the three angles by value before publishing any bytes.
+    let words = header(len, unsafe { *angles });
+    // SAFETY: four byte arrays occupy exactly 16 bytes with alignment one.
+    unsafe { out.cast::<[[u8; 4]; 4]>().write(words) };
+}
+
+/// # Safety
+/// The host owns an open recording stream and an initialized message
+/// whose nonnegative length is within its data allocation.
+unsafe fn write_packet() {
+    // SAFETY: the packet and output stream are stable through these writes.
+    let (len, data, file) = unsafe { (net_message.cursize, net_message.data, cls.demofile) };
+    let mut header = MaybeUninit::<[u8; 16]>::uninit();
+    // SAFETY: the header has 16 bytes and the client has three live angles.
+    unsafe { write_header(header.as_mut_ptr().cast(), len, Demo_Fields.angles) };
+    // SAFETY: both input ranges are initialized and disjoint from the FILE.
+    unsafe {
+        fwrite(header.as_ptr().cast(), 16, 1, file);
+        fwrite(data.cast(), len as usize, 1, file);
+        fflush(file);
     }
 }
 
-unsafe fn write_packet() {
-    let net = &raw const net_message;
-    let mut header = MaybeUninit::<[u8; 16]>::uninit();
-    write_header(header.as_mut_ptr().cast(), (*net).cursize, Demo_Fields.angles);
-    fwrite(header.as_ptr().cast(), 16, 1, cls.demofile);
-    fwrite((*net).data.cast(), (*net).cursize as usize, 1, cls.demofile);
-    fflush(cls.demofile);
-}
-
+/// # Safety
+/// The client thread exclusively owns the open demo handle.
 unsafe fn close_playback() {
-    FS_fclose(&raw mut cls.demofh);
-    cls.demofh = core::mem::zeroed();
+    // SAFETY: release the member before resetting its scalar/pointer fields.
+    unsafe { FS_fclose(&raw mut cls.demofh) };
+    // SAFETY: the C handle uses the all-zero closed representation.
+    unsafe { cls.demofh = core::mem::zeroed() };
 }
 
 // -------------------------------------------------------------------------
@@ -249,7 +332,6 @@ unsafe fn close_playback() {
 // by server time and by the file position *after* the corresponding packet.
 // Keys and the reusable decode workspace are private to the main thread.
 
-#[derive(Clone, Copy)]
 struct Buffer {
     data: *mut u8,
     size: usize,
@@ -264,11 +346,27 @@ extern "C" {
 impl Buffer {
     const EMPTY: Self = Self { data: ptr::null_mut(), size: 0, cap: 0 };
 
+    fn release(&mut self) {
+        let old = core::mem::replace(self, Self::EMPTY);
+        // SAFETY: buffers are not Copy. Each owns one realloc allocation or null.
+        unsafe { free(old.data.cast()) };
+    }
+
+    fn bytes(&self) -> &[u8] {
+        if self.size == 0 { return &[]; }
+        // SAFETY: reserve bounds capacity by isize::MAX; writers commit
+        // size only after initializing the entire prefix.
+        unsafe { slice::from_raw_parts(self.data, self.size) }
+    }
+
     // All three buffers (snapshot, compressed key, decode scratch) grow
     // geometrically. On failure the original allocation is still owned.
     fn reserve(&mut self, need: usize) -> Result<(), usize> {
         if need <= self.cap { return Ok(()); }
         let cap = need.max(65536).checked_next_power_of_two().ok_or(need)?;
+        if cap > isize::MAX as usize { return Err(need); }
+        // SAFETY: exclusive ownership of a realloc allocation or null;
+        // cap is nonzero and a failure leaves the old allocation intact.
         let data = unsafe { realloc(self.data.cast(), cap) };
         if data.is_null() { return Err(cap); }
         self.data = data.cast();
@@ -278,10 +376,10 @@ impl Buffer {
 
     fn append(&mut self, zeros: usize, literal: &[u8]) -> bool {
         let end = self.size.saturating_add(8).saturating_add(literal.len());
+        if self.reserve(end).is_err() { return false; }
+        // SAFETY: the reservation covers the two unaligned counts and the
+        // literal, which comes from a separate snapshot allocation.
         unsafe {
-            if self.reserve(end).is_err() {
-                return false;
-            }
             let out = self.data.add(self.size);
             // Private in-process representation, not part of the .dem file.
             out.cast::<u32>().write_unaligned(zeros as u32);
@@ -292,6 +390,7 @@ impl Buffer {
         true
     }
 
+    #[forbid(unsafe_code)]
     fn encode(&mut self, mut raw: &[u8]) -> bool {
         while !raw.is_empty() {
             let zeros = raw.iter().position(|&b| b != 0).unwrap_or(raw.len());
@@ -318,6 +417,7 @@ impl Buffer {
     }
 }
 
+#[forbid(unsafe_code)]
 fn decode(mut packed: &[u8], mut raw: &mut [MaybeUninit<u8>]) -> Option<usize> {
     let size = raw.len();
     while !packed.is_empty() {
@@ -328,16 +428,15 @@ fn decode(mut packed: &[u8], mut raw: &mut [MaybeUninit<u8>]) -> Option<usize> {
         let (dst, tail) = tail.split_at_mut_checked(n)?;
         let (src, rest) = rest.split_at_checked(n)?;
         gap.fill(MaybeUninit::new(0));
-        // Both slices have just been split to exactly n bytes, and the
-        // compressed key and decode workspace are separate allocations.
-        unsafe { ptr::copy_nonoverlapping(src.as_ptr(), dst.as_mut_ptr().cast(), n) };
+        for (out, &byte) in dst.iter_mut().zip(src) {
+            out.write(byte);
+        }
         packed = rest;
         raw = tail;
     }
     Some(size - raw.len())
 }
 
-#[derive(Clone, Copy)]
 struct Key {
     time: f64,
     offset: c_long,
@@ -363,8 +462,8 @@ static mut HISTORY: History = History {
 
 impl History {
     fn clear(&mut self) {
-        for key in &self.keys[..self.count] {
-            unsafe { free(key.packed.data.cast()) };
+        for key in &mut self.keys[..self.count] {
+            key.packed.release();
         }
         self.count = 0;
         self.interval = 1.0;
@@ -374,8 +473,8 @@ impl History {
         if self.count == MAX_KEYS {
             // Preserve the very first key (rewind backstop) and every even key.
             for i in 0..MAX_KEYS / 2 {
-                unsafe { free(self.keys[2 * i + 1].packed.data.cast()) };
-                self.keys[i] = self.keys[2 * i];
+                self.keys[2 * i + 1].packed.release();
+                self.keys.swap(i, 2 * i);
             }
             self.count /= 2;
             self.interval *= 2.0;
@@ -390,15 +489,13 @@ impl History {
         let key = keys.iter().rev().find(|k| k.time <= target).unwrap_or(first);
         if target < first.time { target = first.time; }
         self.scratch.reserve(key.raw_size).map_err(|_| Failure::NoMemory)?;
-        unsafe {
-            let packed = slice::from_raw_parts(key.packed.data, key.packed.size);
-            let raw = slice::from_raw_parts_mut(self.scratch.data.cast(), key.raw_size);
-            let used = decode(packed, raw).ok_or(Failure::Corrupt)?;
-            if used != key.raw_size { return Err(Failure::ShortDecode(used, key.raw_size)); }
-            // Only publish the initialized prefix, borrowed until restoration.
-            let raw = slice::from_raw_parts(self.scratch.data, used);
-            Ok(Some(Restore { target, offset: key.offset, raw }))
-        }
+        // SAFETY: every key has a nonempty image and reserve obtained that
+        // many bytes. Only MaybeUninit is exposed until decode completes.
+        let raw = unsafe { slice::from_raw_parts_mut(self.scratch.data.cast(), key.raw_size) };
+        let used = decode(key.packed.bytes(), raw).ok_or(Failure::Corrupt)?;
+        if used != key.raw_size { return Err(Failure::ShortDecode(used, key.raw_size)); }
+        self.scratch.size = used;
+        Ok(Some(Restore { target, offset: key.offset, raw: self.scratch.bytes() }))
     }
 }
 
@@ -408,17 +505,29 @@ struct Restore<'a> {
     raw: &'a [u8],
 }
 
+/// # Safety
+/// Run on the host thread with no outstanding key or snapshot borrows.
 #[no_mangle]
 pub unsafe extern "C" fn CL_DemoKeys_Clear() {
-    (*(&raw mut HISTORY)).clear();
+    // SAFETY: the host exclusively owns history; clear calls only free.
+    unsafe { (*(&raw mut HISTORY)).clear() };
 }
 
+/// # Safety
+/// Run on the client thread after parsing. The level's snapshot regions
+/// must be byte-readable, including layout gaps; all live prefixes and
+/// the scoreboard must stay allocated until the next history clear.
 #[no_mangle]
 pub unsafe extern "C" fn CL_DemoKeyframe() {
-    let h = &mut *(&raw mut HISTORY);
-    let mtime = *Demo_Fields.mtime;
-    if cls.demoplayback == 0 || cls.timedemo != 0 || cls.signon != SIGNONS
-        || (cls.demospeed <= 0.0 && cls.demoseeking == 0)
+    // SAFETY: the client thread owns history and all playback controls.
+    // No parser or command callbacks run while history is borrowed.
+    let h = unsafe { &mut *(&raw mut HISTORY) };
+    // SAFETY: snapshot the current level's clock and playback controls.
+    let (mtime, playing, timed, signon, speed, seeking) = unsafe {
+        (*Demo_Fields.mtime, cls.demoplayback, cls.timedemo, cls.signon, cls.demospeed, cls.demoseeking)
+    };
+    if playing == 0 || timed != 0 || signon != SIGNONS
+        || (speed <= 0.0 && seeking == 0)
         || (h.count != 0 && mtime < h.keys[h.count - 1].time + h.interval)
     {
         return;
@@ -426,29 +535,35 @@ pub unsafe extern "C" fn CL_DemoKeyframe() {
     // Capture and restore never overlap. Reuse the decoder allocation
     // instead of allocating and freeing an entire world image per key.
     h.scratch.size = 0;
-    Snapshot::Save(&mut h.scratch).visit();
+    // SAFETY: the live regions are independent of private history scratch.
+    if unsafe { Snapshot::Save(&mut h.scratch).visit() }.is_err() {
+        // SAFETY: invalid live counts cannot be encoded; fatal literal only.
+        unsafe { Sys_Error(c"DemoState_Put: invalid snapshot region".as_ptr()) };
+    }
     let raw_size = h.scratch.size;
     let mut packed = Buffer::EMPTY;
-    if !packed.encode(slice::from_raw_parts(h.scratch.data, raw_size)) {
-        free(packed.data.cast());
-        Sys_Error(c"DemoKey_Encode: out of memory".as_ptr());
+    if !packed.encode(h.scratch.bytes()) {
+        packed.release();
+        // SAFETY: fatal literal with no format arguments.
+        unsafe { Sys_Error(c"DemoKey_Encode: out of memory".as_ptr()) };
     }
-    h.push(Key { time: mtime, offset: FS_ftell(&raw mut cls.demofh), packed, raw_size });
+    // SAFETY: active playback owns the open member; tell cannot parse.
+    let offset = unsafe { FS_ftell(&raw mut cls.demofh) };
+    h.push(Key { time: mtime, offset, packed, raw_size });
 }
 
+/// # Safety
+/// `src` names `len` byte-readable bytes outside the snapshot allocation.
 unsafe fn put(buf: &mut Buffer, src: *const u8, len: usize) {
     if len == 0 { return; }
     let end = buf.size.saturating_add(len);
     if let Err(cap) = buf.reserve(end) {
-        Sys_Error(c"DemoState_Put: out of memory (%lu bytes)".as_ptr(), cap as core::ffi::c_ulong);
+        // SAFETY: the diagnostic expects exactly one C unsigned long.
+        unsafe { Sys_Error(c"DemoState_Put: out of memory (%lu bytes)".as_ptr(), cap as core::ffi::c_ulong) };
     }
-    ptr::copy_nonoverlapping(src, buf.data.add(buf.size), len);
+    // SAFETY: reserve made room for the disjoint source before the copy.
+    unsafe { ptr::copy_nonoverlapping(src, buf.data.add(buf.size), len) };
     buf.size = end;
-}
-
-unsafe fn get(cur: &mut *const u8, dst: *mut u8, len: usize) {
-    ptr::copy_nonoverlapping(*cur, dst, len);
-    *cur = (*cur).add(len);
 }
 
 // -------------------------------------------------------------------------
@@ -477,44 +592,100 @@ struct DeltaFrame {
     states: *mut u8,
 }
 
-enum Snapshot<'a> {
+enum Snapshot<'a, 'image> {
     Save(&'a mut Buffer),
-    Restore(&'a mut *const u8),
+    Restore(&'a mut &'image [u8]),
 }
 
-impl Snapshot<'_> {
-    unsafe fn transfer(&mut self, region: Region) {
-        match self {
-            Self::Save(buf) => put(buf, region.data, region.size),
-            Self::Restore(cursor) => get(cursor, region.data, region.size),
-        }
-    }
+#[forbid(unsafe_code)]
+fn counted(data: *mut u8, count: c_int, limit: usize, stride: usize) -> DemoResult<Region> {
+    let n = count as usize;
+    if n > limit { return Err(Failure::Corrupt); }
+    let size = n.checked_mul(stride).ok_or(Failure::Corrupt)?;
+    Ok(Region { data, size })
+}
 
-    // Never store the unused tails of the three delta bases. On restore
-    // each count and the scoreboard pointer must be read from the restored
-    // client, not from the level state being replaced.
-    unsafe fn visit(mut self) {
-        let f = &Demo_Fields;
-        self.transfer(f.prefix);
-        for frame in &f.frames {
-            self.transfer(Region { data: frame.count.cast(), size: core::mem::size_of::<c_int>() });
-            self.transfer(Region { data: frame.states, size: *frame.count as usize * f.state_size });
-        }
-        self.transfer(f.tail);
-        if !(*f.scores).is_null() && *f.maxclients > 0 {
-            self.transfer(Region { data: *f.scores, size: *f.maxclients as usize * f.score_size });
-        }
-        self.transfer(Region { data: f.entities, size: *f.num_entities as usize * f.entity_size });
-        self.transfer(f.styles);
-        self.transfer(f.lights);
-        for regions in [&CL_TEnts_Regions[..], &CL_Effects_Regions, &CL_Muzzle_Regions, &V_Regions] {
-            for &region in regions {
-                self.transfer(region);
+impl Snapshot<'_, '_> {
+    /// # Safety
+    /// The region is disjoint from history storage and valid for reading
+    /// (saving) or writing (restoring) its entire declared extent.
+    unsafe fn transfer(&mut self, region: Region) -> DemoResult<()> {
+        if region.size == 0 { return Ok(()); }
+        match self {
+            // SAFETY: the live region is byte-readable and outside scratch.
+            Self::Save(buf) => unsafe { put(buf, region.data, region.size) },
+            Self::Restore(cursor) => {
+                let (source, rest) = (**cursor).split_at_checked(region.size).ok_or(Failure::Corrupt)?;
+                // SAFETY: the split proves the source extent before copying
+                // to the disjoint destination, even on a layout mismatch.
+                unsafe { ptr::copy_nonoverlapping(source.as_ptr(), region.data, region.size) };
+                **cursor = rest;
             }
         }
-        if matches!(self, Self::Restore(_)) {
-            CL_Muzzle_AfterRestore();
+        Ok(())
+    }
+
+    /// Never store the unused tails of the three delta bases. On restore
+    /// read each count and scoreboard pointer from the restored client.
+    ///
+    /// # Safety
+    /// The client thread owns all snapshot regions, separate from history.
+    /// Restore only this level's private images, never external demo bytes.
+    unsafe fn visit(mut self) -> DemoResult<()> {
+        #[cfg(feature = "engine_storage")]
+        let (states_limit, entities_limit, clients_limit) = {
+            use crate::server_client_h2::{map::{MAX_CLIENT_STATES, MAX_EDICTS}, MAX_CLIENTS};
+            (MAX_CLIENT_STATES * 2, MAX_EDICTS as usize, MAX_CLIENTS)
+        };
+        #[cfg(not(feature = "engine_storage"))]
+        let (states_limit, entities_limit, clients_limit) = (8192 * 2, 32000, 16);
+        #[cfg(feature = "engine_storage")]
+        let f = &Demo_Fields;
+        #[cfg(not(feature = "engine_storage"))]
+        // SAFETY: the immutable descriptor addresses the permanent client.
+        let f = unsafe { &Demo_Fields };
+        // SAFETY: prefix excludes the embedded variable-length frame data.
+        unsafe { self.transfer(f.prefix)? };
+        for frame in &f.frames {
+            // SAFETY: each descriptor names one live, aligned count slot.
+            let count = unsafe {
+                self.transfer(Region { data: frame.count.cast(), size: core::mem::size_of::<c_int>() })?;
+                *frame.count
+            };
+            let states = counted(frame.states, count, states_limit, f.state_size)?;
+            // SAFETY: each delta base holds twice MAX_CLIENT_STATES entries.
+            unsafe { self.transfer(states)? };
         }
+        // SAFETY: tail starts after all three frames. Fetch live pointers
+        // only after restoring their containing fields.
+        let (scores, clients, entities) = unsafe {
+            self.transfer(f.tail)?;
+            (*f.scores, *f.maxclients, *f.num_entities)
+        };
+        if !scores.is_null() && clients > 0 {
+            let scores = counted(scores, clients, clients_limit, f.score_size)?;
+            // SAFETY: the level retains the scoreboard allocated at signon.
+            unsafe { self.transfer(scores)? };
+        }
+        let entities = counted(f.entities, entities, entities_limit, f.entity_size)?;
+        // SAFETY: bounded entity prefix and the two fixed client arrays.
+        unsafe {
+            self.transfer(entities)?;
+            self.transfer(f.styles)?;
+            self.transfer(f.lights)?;
+        }
+        // SAFETY: immutable descriptors supplied by the engine or the
+        // layout-matched replay adapter, separate from the regions they name.
+        let groups: [&[Region]; 4] = unsafe {
+            [&CL_TEnts_Regions, &CL_Effects_Regions, &CL_Muzzle_Regions, &V_Regions]
+        };
+        for regions in groups {
+            for &region in regions {
+                // SAFETY: these fixed regions live for the whole level.
+                unsafe { self.transfer(region)? };
+            }
+        }
+        Ok(())
     }
 }
 
@@ -545,16 +716,21 @@ struct Fields {
 // Derive the live snapshot from the same storage used by the parser and
 // renderer. The isolated replay instead supplies the target C layout.
 #[cfg(feature = "engine_storage")]
+// SAFETY: these are raw addresses in permanent client storage. TAIL is
+// the byte offset immediately after the three embedded frames.
 const Demo_Fields: Fields = unsafe {
     use crate::cl_storage::{cl, cl_dlights, cl_entities, cl_lightstyle, ClientState, RenderEntity};
     use crate::cl_parse_h2::{Frame, Score, State};
     use core::mem::{offset_of, size_of};
     const PREFIX: usize = offset_of!(ClientState, frames);
     const TAIL: usize = PREFIX + size_of::<[Frame; 3]>();
-    const unsafe fn delta(i: usize) -> DeltaFrame {
-        DeltaFrame {
-            count: &raw mut cl.frames[i].count,
-            states: (&raw mut cl.frames[i].states).cast(),
+    const fn delta(i: usize) -> DeltaFrame {
+        // SAFETY: i is a checked frame index. Form only raw field pointers.
+        unsafe {
+            DeltaFrame {
+                count: &raw mut cl.frames[i].count,
+                states: (&raw mut cl.frames[i].states).cast(),
+            }
         }
     }
     let base = (&raw mut cl).cast::<u8>();
@@ -622,8 +798,11 @@ pub struct Outcome {
     fatal: *const c_char,
 }
 
-// C consumes this result immediately, before another va() call can reuse
-// the diagnostic. Neither fatal nor recoverable exits cross a Rust frame.
+/// C consumes this result immediately, before another va() call can reuse
+/// the diagnostic. Neither fatal nor recoverable exits cross a Rust frame.
+///
+/// # Safety
+/// Run on the host thread with exclusive access to the va scratch ring.
 pub(crate) unsafe fn outcome(result: DemoResult<c_int>) -> Outcome {
     use core::ffi::c_ulong;
     let mut out = Outcome { result: 0, cancelled: 0, fatal: core::ptr::null() };
@@ -634,12 +813,14 @@ pub(crate) unsafe fn outcome(result: DemoResult<c_int>) -> Outcome {
         Err(Failure::NoMemory) => out.fatal = c"DemoKey_Decode: out of memory".as_ptr(),
         Err(Failure::Corrupt) => out.fatal = c"DemoKey_Decode: corrupt keyframe".as_ptr(),
         Err(Failure::ShortDecode(n, expected)) => {
-            out.fatal = va(c"DemoKey_Decode: keyframe decoded to %lu of %lu bytes".as_ptr(),
-                           n as c_ulong, expected as c_ulong);
+            // SAFETY: the two %lu fields consume exactly two C unsigned longs.
+            out.fatal = unsafe { va(c"DemoKey_Decode: keyframe decoded to %lu of %lu bytes".as_ptr(),
+                                    n as c_ulong, expected as c_ulong) };
         }
         Err(Failure::Layout(n, expected)) => {
-            out.fatal = va(c"CL_DemoKey_Restore: keyframe read %lu of %lu bytes".as_ptr(),
-                           n as c_ulong, expected as c_ulong);
+            // SAFETY: the same two-unsigned-long diagnostic contract.
+            out.fatal = unsafe { va(c"CL_DemoKey_Restore: keyframe read %lu of %lu bytes".as_ptr(),
+                                    n as c_ulong, expected as c_ulong) };
         }
     }
     out
@@ -647,270 +828,464 @@ pub(crate) unsafe fn outcome(result: DemoResult<c_int>) -> Outcome {
 
 // The command runner observes cancellation after the callback returns.
 // Only seek and packet reads can also report fatal demo format errors.
+/// # Safety
+/// Dispatch on the host thread with live command tokens, filesystem and
+/// client state. A map command may reenter the client.
 #[no_mangle]
 pub unsafe extern "C" fn CL_Record_f() {
-    if cmd_source == SRC_COMMAND { let _ = record(); }
+    // SAFETY: only the local command dispatcher can initiate recording.
+    if unsafe { cmd_source == SRC_COMMAND } { let _ = unsafe { record() }; }
 }
 
+/// # Safety
+/// Dispatch on the client thread with initialized commands and filesystem;
+/// disconnect may replace command tokens and client state.
 #[no_mangle]
 pub unsafe extern "C" fn CL_PlayDemo_f() {
-    if cmd_source == SRC_COMMAND { let _ = play(false); }
+    // SAFETY: local command dispatch owns the playback transition.
+    if unsafe { cmd_source == SRC_COMMAND } { let _ = unsafe { play(false) }; }
 }
 
+/// # Safety
+/// Same client-thread, command and filesystem requirements as CL_PlayDemo_f.
 #[no_mangle]
 pub unsafe extern "C" fn CL_TimeDemo_f() {
-    if cmd_source == SRC_COMMAND { let _ = play(true); }
+    // SAFETY: local command dispatch owns the timed playback transition.
+    if unsafe { cmd_source == SRC_COMMAND } { let _ = unsafe { play(true) }; }
 }
 
+/// # Safety
+/// Run on the client thread with no outstanding demo or history borrows.
 #[no_mangle]
 pub unsafe extern "C" fn Demo_StopPlayback() -> c_int {
-    stop_playback().is_err() as c_int
+    // SAFETY: caller owns the client and permits menu reentry.
+    unsafe { stop_playback() }.is_err() as c_int
 }
 
+/// # Safety
+/// The host owns a live transport and packet storage. Consume any fatal
+/// diagnostic before reusing the host formatting scratch.
 #[no_mangle]
-pub unsafe extern "C" fn Demo_Poll() -> Outcome { outcome(receive(false)) }
+pub unsafe extern "C" fn Demo_Poll() -> Outcome {
+    // SAFETY: poll the current transport without holding client borrows.
+    let result = unsafe { receive(false) };
+    // SAFETY: the C boundary consumes the diagnostic immediately.
+    unsafe { outcome(result) }
+}
 
+/// # Safety
+/// Dispatch on the client thread with live command tokens and playback
+/// state. Permit parser reentry and immediately consume the diagnostic.
 #[no_mangle]
 pub unsafe extern "C" fn Demo_Seek() -> Outcome {
-    if cls.demoplayback == 0 || cls.signon != SIGNONS || cls.timedemo != 0 {
-        CON_Printf(0, c"demoseek: not playing a demo\n".as_ptr());
-    } else if Cmd_Argc() != 2 {
-        CON_Printf(0, c"demo time %.3f\n".as_ptr(), *Demo_Fields.time);
+    // SAFETY: the host owns all playback flags and command tokens.
+    let enabled = unsafe { cls.demoplayback != 0 && cls.signon == SIGNONS && cls.timedemo == 0 };
+    let result = if !enabled {
+        // SAFETY: literal diagnostic without substitutions.
+        unsafe { CON_Printf(0, c"demoseek: not playing a demo\n".as_ptr()) };
+        Ok(0)
+    } else if unsafe { Cmd_Argc() } != 2 {
+        // SAFETY: the current time is a C double matching %.3f.
+        unsafe { CON_Printf(0, c"demo time %.3f\n".as_ptr(), *Demo_Fields.time) };
+        Ok(0)
     } else {
-        let target = atof(Cmd_Argv(1));
-        return outcome(seek(target, target < *Demo_Fields.time).map(|()| 0));
-    }
-    outcome(Ok(0))
+        // SAFETY: argument one is a live C string. Only scalars survive
+        // into seek, which may replace both the level and command tokens.
+        let (target, now) = unsafe { (atof(Cmd_Argv(1)), *Demo_Fields.time) };
+        // SAFETY: signed-on, non-timed playback owns the seek continuation.
+        unsafe { seek(target, target < now) }.map(|()| 0)
+    };
+    // SAFETY: the C boundary consumes the diagnostic immediately.
+    unsafe { outcome(result) }
 }
 
+/// # Safety
+/// Dispatch on the client thread with the packet buffer and any recording
+/// stream exclusively owned by the command.
 #[no_mangle]
 pub unsafe extern "C" fn CL_Stop_f() {
-    if cmd_source == SRC_COMMAND { stop(); }
+    // SAFETY: only local command dispatch may close a recording.
+    if unsafe { cmd_source == SRC_COMMAND } { unsafe { stop() }; }
 }
 
+/// # Safety
+/// The client owns the initialized packet writer and any recording stream.
 unsafe fn stop() {
-    if cls.demorecording == 0 {
-        CON_Printf(0, c"Not recording a demo.\n".as_ptr());
+    // SAFETY: the host thread owns the recording flag.
+    if unsafe { cls.demorecording == 0 } {
+        // SAFETY: static format without arguments.
+        unsafe { CON_Printf(0, c"Not recording a demo.\n".as_ptr()) };
         return;
     }
-    intro_playing = 0;
-    crate::sizebuf::SZ_Clear(&raw mut net_message);
-    crate::msg_io::MSG_WriteByte(&raw mut net_message, 2); // svc_disconnect
-    write_packet();
-    fclose(cls.demofile);
-    cls.demofile = ptr::null_mut();
-    cls.demorecording = 0;
-    CON_Printf(0, c"Completed demo\n".as_ptr());
+    // SAFETY: reset the live buffer and emit a one-byte disconnect packet.
+    unsafe {
+        intro_playing = 0;
+        crate::sizebuf::SZ_Clear(&raw mut net_message);
+        crate::msg_io::MSG_WriteByte(&raw mut net_message, 2); // svc_disconnect
+        write_packet();
+    }
+    // SAFETY: recording owns this open FILE; invalidate it before reporting.
+    unsafe {
+        fclose(cls.demofile);
+        cls.demofile = ptr::null_mut();
+        cls.demorecording = 0;
+    }
+    // SAFETY: static format without arguments.
+    unsafe { CON_Printf(0, c"Completed demo\n".as_ptr()) };
 }
 
+#[forbid(unsafe_code)]
+fn invalid_record_name(name: &[u8]) -> bool {
+    name.starts_with(b".") || name.windows(2).any(|pair| pair == b"..")
+}
+
+/// # Safety
+/// The local command dispatcher owns the client, filesystem and tokens.
+/// Executing map may invalidate those tokens or abort the host frame.
 unsafe fn record() -> crate::vm_callback::VmResult<()> {
-    if cls.demorecording != 0 { stop(); }
-    let argc = Cmd_Argc();
+    // SAFETY: an active recording owns the stream and packet buffer.
+    if unsafe { cls.demorecording != 0 } { unsafe { stop() }; }
+    // SAFETY: host-thread command dispatch has live arguments.
+    let argc = unsafe { Cmd_Argc() };
     if !(2..=4).contains(&argc) {
-        CON_Printf(0, c"record <demoname> [<map> [cd track]]\n".as_ptr());
+        // SAFETY: literal usage message.
+        unsafe { CON_Printf(0, c"record <demoname> [<map> [cd track]]\n".as_ptr()) };
         return Ok(());
     }
-    let arg = Cmd_Argv(1);
-    let name = CStr::from_ptr(arg).to_bytes();
-    if name.starts_with(b".") || name.windows(2).any(|pair| pair == b"..") {
-        CON_Printf(0, c"Invalid demo name.\n".as_ptr());
+    // SAFETY: argc guarantees a terminated first argument. Do not retain
+    // a token borrow over command execution.
+    let arg = unsafe { Cmd_Argv(1) };
+    if invalid_record_name(unsafe { CStr::from_ptr(arg) }.to_bytes()) {
+        // SAFETY: static diagnostic without arguments.
+        unsafe { CON_Printf(0, c"Invalid demo name.\n".as_ptr()) };
         return Ok(());
     }
-    if argc == 2 && cls.state == CONNECTED {
-        CON_Printf(0, c"Can not record - already connected to server\nClient demo recording must be started before connecting\n".as_ptr());
+    // SAFETY: inspect the current connection before starting any map.
+    if argc == 2 && unsafe { cls.state == CONNECTED } {
+        // SAFETY: static diagnostic without arguments.
+        unsafe { CON_Printf(0, c"Can not record - already connected to server\nClient demo recording must be started before connecting\n".as_ptr()) };
         return Ok(());
     }
     let track = if argc == 4 {
-        let track = atoi(Cmd_Argv(3));
-        // Raven printed the previous setting, not the requested track.
-        CON_Printf(0, c"Forcing CD track to %i\n".as_ptr(), cls.forcetrack);
+        // SAFETY: argc guarantees argument three. Raven printed the previous
+        // setting, a C int, not the requested track.
+        let track = unsafe { atoi(Cmd_Argv(3)) };
+        unsafe { CON_Printf(0, c"Forcing CD track to %i\n".as_ptr(), cls.forcetrack) };
         track
     } else { -1 };
     // map replaces the command tokens. Finish resolving the path first.
     let mut path = MaybeUninit::<Path>::uninit();
     let dst = path.as_mut_ptr().cast();
-    FS_MakePath_BUF(MAKEPATH_USERDIR, ptr::null_mut(), dst, PATH_MAX, arg);
+    // SAFETY: PATH_MAX local bytes disjoint from the still-live name.
+    unsafe { FS_MakePath_BUF(MAKEPATH_USERDIR, ptr::null_mut(), dst, PATH_MAX, arg) };
     if argc > 2 {
-        execute_string(va(c"map %s".as_ptr(), Cmd_Argv(2)), SRC_COMMAND)?;
-        if cls.state != CONNECTED { return Ok(()); }
+        // SAFETY: format the available map token before checked execution.
+        // Only the independent path buffer survives command reentry.
+        unsafe { execute_string(va(c"map %s".as_ptr(), Cmd_Argv(2)), SRC_COMMAND)? };
+        // SAFETY: re-read connection state after the map command.
+        if unsafe { cls.state != CONNECTED } { return Ok(()); }
     }
-    COM_AddExtension(dst, c".dem".as_ptr(), PATH_MAX);
-    CON_Printf(0, c"recording to %s.\n".as_ptr(), dst);
-    cls.demofile = Sys_fopen(dst, c"wb".as_ptr());
-    if cls.demofile.is_null() {
-        CON_Printf(0, c"ERROR: couldn't create %s\n".as_ptr(), dst);
+    // SAFETY: the resolved path is terminated in a PATH_MAX stack buffer.
+    let file = unsafe {
+        COM_AddExtension(dst, c".dem".as_ptr(), PATH_MAX);
+        CON_Printf(0, c"recording to %s.\n".as_ptr(), dst);
+        Sys_fopen(dst, c"wb".as_ptr())
+    };
+    // SAFETY: the host owns the recording slot.
+    unsafe { cls.demofile = file };
+    if file.is_null() {
+        // SAFETY: the local path still supplies the single %s.
+        unsafe { CON_Printf(0, c"ERROR: couldn't create %s\n".as_ptr(), dst) };
     } else {
-        cls.forcetrack = track;
-        fprintf(cls.demofile, c"%i\n".as_ptr(), track);
-        cls.demorecording = 1;
+        // SAFETY: the newly opened stream accepts the C int header.
+        unsafe {
+            cls.forcetrack = track;
+            fprintf(file, c"%i\n".as_ptr(), track);
+            cls.demorecording = 1;
+        }
     }
     Ok(())
 }
 
 // fscanf("%i\n") would consume whitespace from the packet length. The
 // header permits an optional minus, decimal digits and exactly one LF.
-unsafe fn read_track() -> bool {
-    let file = &raw mut cls.demofh;
-    let mut ch = FS_fgetc(file);
+#[forbid(unsafe_code)]
+fn read_track(mut next: impl FnMut() -> c_int) -> (c_int, bool) {
+    let mut ch = next();
     let negative = ch == 45;
-    if negative { ch = FS_fgetc(file); }
+    if negative { ch = next(); }
     let digits = (48..=57).contains(&ch);
     let mut track = 0i32;
     while (48..=57).contains(&ch) {
         track = track.wrapping_mul(10).wrapping_add(ch - 48);
-        ch = FS_fgetc(file);
+        ch = next();
     }
-    cls.forcetrack = if negative { track.wrapping_neg() } else { track };
-    digits && ch == 10
+    let signed = if negative { track.wrapping_neg() } else { track };
+    (signed, digits && ch == 10)
 }
 
+/// # Safety
+/// The client thread owns a terminated demo stem and the command queue.
 unsafe fn hook(suffix: &CStr) {
-    let stem = (&raw const cls.demopath).cast::<c_char>();
-    if *stem == 0 { return; }
+    // SAFETY: the client's fixed stem is initialized and terminated.
+    let stem = unsafe { (&raw const cls.demopath).cast::<c_char>() };
+    if unsafe { *stem } == 0 { return; }
     let mut command = MaybeUninit::<[c_char; COMMAND_SIZE + 1]>::uninit();
     let out = command.as_mut_ptr().cast();
-    q_snprintf(out, COMMAND_SIZE + 1, c"exec \"%s%s.cfg\"\n".as_ptr(), stem, suffix.as_ptr());
-    Cbuf_InsertText(out);
+    // SAFETY: two live C strings and a correctly sized output buffer.
+    unsafe { q_snprintf(out, COMMAND_SIZE + 1, c"exec \"%s%s.cfg\"\n".as_ptr(), stem, suffix.as_ptr()) };
+    // SAFETY: snprintf terminated the text; insertion copies it synchronously.
+    unsafe { Cbuf_InsertText(out) };
 }
 
-unsafe fn copy_name(dst: *mut u8, src: &[u8]) {
-    ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len());
-    *dst.add(src.len()) = 0;
+#[forbid(unsafe_code)]
+fn copy_name(dst: &mut [c_char], src: &[u8]) {
+    let (name, tail) = dst.split_at_mut(src.len());
+    for (out, &byte) in name.iter_mut().zip(src) { *out = byte as c_char; }
+    tail[0] = 0;
 }
 
+/// # Safety
+/// `path` names a writable PATH_MAX-byte terminated stack path separate
+/// from the host-owned client and command buffer.
 unsafe fn label_demo(path: *mut c_char) {
-    COM_StripExtension(path, path, PATH_MAX);
-    let label = CStr::from_ptr(COM_SkipPath(path)).to_bytes();
-    let dst = (&raw mut cls.demofilename).cast::<u8>();
+    // SAFETY: strip in place; SkipPath returns a terminated suffix of path.
+    unsafe { COM_StripExtension(path, path, PATH_MAX) };
+    let label = unsafe { CStr::from_ptr(COM_SkipPath(path)) }.to_bytes();
+    // SAFETY: the host owns both fixed slots; release before queue insertion.
+    let dst = unsafe { &mut *(&raw mut cls.demofilename) };
     if label.len() >= DEMO_LABEL_SIZE {
-        ptr::copy_nonoverlapping(label.as_ptr(), dst, DEMO_LABEL_SIZE - 4);
-        copy_name(dst.add(DEMO_LABEL_SIZE - 4), b"...");
+        copy_name(dst, &label[..DEMO_LABEL_SIZE - 4]);
+        copy_name(&mut dst[DEMO_LABEL_SIZE - 4..], b"...");
     } else {
         copy_name(dst, label);
     }
-    let stem = CStr::from_ptr(path).to_bytes();
-    let dst = (&raw mut cls.demopath).cast::<u8>();
+    // SAFETY: the stack path remains terminated and disjoint from the stem.
+    let stem = unsafe { CStr::from_ptr(path) }.to_bytes();
+    let dst = unsafe { &mut *(&raw mut cls.demopath) };
     if stem.len() >= DEMO_STEM_SIZE {
-        *dst = 0;
-        CON_Printf(0, c"Demo path too long for start/end configs\n".as_ptr());
+        dst[0] = 0;
+        // SAFETY: no client borrows survive the console call.
+        unsafe { CON_Printf(0, c"Demo path too long for start/end configs\n".as_ptr()) };
     } else {
         copy_name(dst, stem);
-        hook(c"start");
+        // SAFETY: the completed stem is terminated before queue insertion.
+        unsafe { hook(c"start") };
     }
 }
 
+#[forbid(unsafe_code)]
+fn invalid_play_name(name: &[u8]) -> bool {
+    let extension = if name.ends_with(b".dem") { 0 } else { 4 };
+    name.iter().any(|b| matches!(*b, b'"' | b'\r' | b'\n')) || name.len() + extension >= PATH_MAX
+}
+
+/// # Safety
+/// Local command dispatch owns the client, filesystem and input state.
+/// Disconnect may invalidate client state and replace the current tokens.
 unsafe fn play(timed: bool) -> crate::vm_callback::VmResult<()> {
-    if Cmd_Argc() != 2 {
+    // SAFETY: command dispatch owns the argument list.
+    if unsafe { Cmd_Argc() } != 2 {
         let usage = if timed { c"timedemo <demoname> : gets demo speeds\n" }
                     else { c"playdemo <demoname> : plays a demo\n" };
-        CON_Printf(0, usage.as_ptr());
+        // SAFETY: both usage strings are literal formats without arguments.
+        unsafe { CON_Printf(0, usage.as_ptr()) };
         return Ok(());
     }
-    let arg = Cmd_Argv(1);
-    if timed { CON_Printf(2, c"CL_TimeDemo_f: Starting timedemo '%s'\n".as_ptr(), arg); }
-    let name = CStr::from_ptr(arg).to_bytes();
-    let extension = if name.ends_with(b".dem") { 0 } else { 4 };
-    if name.iter().any(|b| matches!(*b, b'"' | b'\r' | b'\n')) || name.len() + extension >= PATH_MAX {
+    // SAFETY: the sole command argument is a live C string until disconnect.
+    let arg = unsafe { Cmd_Argv(1) };
+    if timed {
+        // SAFETY: the token supplies the single %s.
+        unsafe { CON_Printf(2, c"CL_TimeDemo_f: Starting timedemo '%s'\n".as_ptr(), arg) };
+    }
+    // SAFETY: borrow the token only for validation and copying.
+    let name = unsafe { CStr::from_ptr(arg) }.to_bytes();
+    if invalid_play_name(name) {
         // Invalid names leave an existing playback running. A timedemo can
         // therefore still time that playback, as in the original client.
-        CON_Printf(0, c"Invalid or overlong demo name\n".as_ptr());
+        // SAFETY: literal diagnostic without arguments.
+        unsafe { CON_Printf(0, c"Invalid or overlong demo name\n".as_ptr()) };
     } else {
         let mut path = MaybeUninit::<Path>::uninit();
         let dst = path.as_mut_ptr().cast::<c_char>();
-        copy_name(dst.cast(), name);
+        // SAFETY: validation reserved room for the name and its NUL. Copy
+        // both into independent stack storage before checked disconnect.
+        unsafe { ptr::copy_nonoverlapping(arg, dst, name.len() + 1) };
         #[cfg(feature = "engine_storage")]
-        crate::host_client_commands::disconnect()?;
+        // SAFETY: no token or client references survive disconnect.
+        unsafe { crate::host_client_commands::disconnect()? };
         #[cfg(not(feature = "engine_storage"))]
-        invoke(CL_Disconnect)?;
-        let name = CStr::from_ptr(dst).to_bytes();
-        intro_playing = (crate::quakefs::gameflags & GAME_PORTALS != 0 && name.eq_ignore_ascii_case(b"t9")) as c_int;
-        COM_AddExtension(dst, c".dem".as_ptr(), PATH_MAX);
-        CON_Printf(2, c"CL_PlayDemo_f: Opening demo '%s' (intro=%d)\n".as_ptr(), dst, intro_playing);
-        CON_Printf(0, c"Playing demo from %s.\n".as_ptr(), dst);
-        if FS_OpenFileHandle(dst, &raw mut cls.demofh, ptr::null_mut()) < 0 {
-            CON_Printf(0, c"ERROR: couldn't open %s\n".as_ptr(), dst);
-            cls.demonum = -1;
+        // SAFETY: the replay adapter supplies the same checked transition.
+        unsafe { invoke(CL_Disconnect)? };
+        // SAFETY: use only the independent stack copy after disconnect.
+        let name = unsafe { CStr::from_ptr(dst) }.to_bytes();
+        // SAFETY: the client owns the current game flags and intro marker.
+        let portals = unsafe { crate::quakefs::gameflags & GAME_PORTALS != 0 };
+        let intro = (portals && name.eq_ignore_ascii_case(b"t9")) as c_int;
+        // SAFETY: the terminated path has PATH_MAX bytes. The diagnostics
+        // consume that path and a C int, not borrowed command tokens.
+        unsafe {
+            intro_playing = intro;
+            COM_AddExtension(dst, c".dem".as_ptr(), PATH_MAX);
+            CON_Printf(2, c"CL_PlayDemo_f: Opening demo '%s' (intro=%d)\n".as_ptr(), dst, intro);
+            CON_Printf(0, c"Playing demo from %s.\n".as_ptr(), dst);
+        }
+        // SAFETY: disconnect released the old handle and dst is terminated.
+        let file = unsafe { &raw mut cls.demofh };
+        if unsafe { FS_OpenFileHandle(dst, file, ptr::null_mut()) } < 0 {
+            // SAFETY: report the stack path and cancel the host's demo loop.
+            unsafe {
+                CON_Printf(0, c"ERROR: couldn't open %s\n".as_ptr(), dst);
+                cls.demonum = -1;
+            }
             return Ok(());
         }
-        CON_Printf(2, c"CL_PlayDemo_f: Demo file opened successfully\n".as_ptr());
-        if !read_track() {
-            cls.demonum = -1;
-            close_playback();
-            CON_Printf(0, c"ERROR: demo \"%s\" is invalid\n".as_ptr(), dst);
+        // SAFETY: the host exclusively owns the newly opened member. Each
+        // get consumes a byte or returns EOF, which terminates the parser.
+        unsafe { CON_Printf(2, c"CL_PlayDemo_f: Demo file opened successfully\n".as_ptr()) };
+        let (track, valid) = read_track(|| unsafe { FS_fgetc(file) });
+        // SAFETY: even malformed headers update the client's forced track.
+        unsafe { cls.forcetrack = track };
+        if !valid {
+            // SAFETY: the member remains open, and the stack path is live.
+            unsafe {
+                cls.demonum = -1;
+                close_playback();
+                CON_Printf(0, c"ERROR: demo \"%s\" is invalid\n".as_ptr(), dst);
+            }
             return Ok(());
         }
-        cls.demoplayback = 1;
-        cls.state = CONNECTED;
+        // SAFETY: publish a validated playback handle on the host thread.
+        unsafe {
+            cls.demoplayback = 1;
+            cls.state = CONNECTED;
+            cls.demopaused = 0;
+            cls.demospeed = 1.0;
+            if cls.basedemospeed == 0.0 { cls.basedemospeed = 1.0; }
+        }
+        // SAFETY: both diagnostics consume C ints. Labeling takes the
+        // terminated stack path and releases client slots before queuing.
+        unsafe {
+            CON_Printf(2, c"CL_PlayDemo_f: CD track = %d\n".as_ptr(), cls.forcetrack);
+            CON_Printf(2, c"CL_PlayDemo_f: Demo playback started, state=%d\n".as_ptr(), cls.state);
+            label_demo(dst);
+            Key_SetDest(0);
+        }
+    }
+    // SAFETY: inspect the active client even if validation retained a demo.
+    if timed && unsafe { cls.demoplayback != 0 } {
+        // SAFETY: initialize host-owned timing fields and print a C int.
+        unsafe {
+            cls.timedemo = 1;
+            cls.td_startframe = host_framecount;
+            cls.td_lastframe = -1;
+            CON_Printf(2, c"CL_TimeDemo_f: Timedemo initialized (startframe=%d)\n".as_ptr(), cls.td_startframe);
+        }
+    }
+    Ok(())
+}
+
+/// # Safety
+/// The host thread owns the active demo handle, command queue and history.
+/// The menu callback may reenter the client; hold no outstanding borrows.
+pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
+    // SAFETY: only active playback owns a handle to close.
+    if unsafe { cls.demoplayback == 0 } { return Ok(()); }
+    // SAFETY: the timedemo flag is a C int and input is host-owned.
+    unsafe { CON_Printf(2, c"CL_StopPlayback: Stopping demo playback (timedemo=%d)\n".as_ptr(), cls.timedemo) };
+    if unsafe { intro_playing != 0 } {
+        // SAFETY: no references into client state cross the checked menu.
+        unsafe { invoke(M_ToggleMenu_f)? };
+    } else {
+        // SAFETY: return input to the game on the client thread.
+        unsafe { Key_SetDest(0) };
+    }
+    // SAFETY: retire the playback handle and its per-level history before
+    // inserting the end hook. No references were kept across the callback.
+    unsafe {
+        intro_playing = 0;
+        close_playback();
+        cls.demoplayback = 0;
+        cls.state = DISCONNECTED;
+        cls.signon = 0;
         cls.demopaused = 0;
         cls.demospeed = 1.0;
-        if cls.basedemospeed == 0.0 { cls.basedemospeed = 1.0; }
-        CON_Printf(2, c"CL_PlayDemo_f: CD track = %d\n".as_ptr(), cls.forcetrack);
-        CON_Printf(2, c"CL_PlayDemo_f: Demo playback started, state=%d\n".as_ptr(), cls.state);
-        label_demo(dst);
-        Key_SetDest(0);
+        CL_DemoKeys_Clear();
     }
-    if timed && cls.demoplayback != 0 {
-        cls.timedemo = 1;
-        cls.td_startframe = host_framecount;
-        cls.td_lastframe = -1;
-        CON_Printf(2, c"CL_TimeDemo_f: Timedemo initialized (startframe=%d)\n".as_ptr(), cls.td_startframe);
-    }
-    Ok(())
-}
-
-pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
-    if cls.demoplayback == 0 { return Ok(()); }
-    CON_Printf(2, c"CL_StopPlayback: Stopping demo playback (timedemo=%d)\n".as_ptr(), cls.timedemo);
-    if intro_playing != 0 { invoke(M_ToggleMenu_f)?; } else { Key_SetDest(0); }
-    intro_playing = 0;
-    close_playback();
-    cls.demoplayback = 0;
-    cls.state = DISCONNECTED;
-    cls.signon = 0;
-    cls.demopaused = 0;
-    cls.demospeed = 1.0;
-    CL_DemoKeys_Clear();
-    hook(c"end");
-    cls.demopath[0] = 0;
-    cls.demofilename[0] = 0;
-    if cls.timedemo != 0 {
-        CON_Printf(2, c"CL_FinishTimeDemo: Finishing timedemo\n".as_ptr());
-        cls.timedemo = 0;
-        let frames = host_framecount.wrapping_sub(cls.td_startframe).wrapping_sub(1);
-        let mut elapsed = (realtime - f64::from(cls.td_starttime)) as f32;
+    // SAFETY: consume the terminated stem before clearing both names.
+    let timed = unsafe {
+        hook(c"end");
+        cls.demopath[0] = 0;
+        cls.demofilename[0] = 0;
+        cls.timedemo != 0
+    };
+    if timed {
+        // SAFETY: finish and snapshot host-owned timing fields by value.
+        let (frame, start_frame, now, start_time) = unsafe {
+            CON_Printf(2, c"CL_FinishTimeDemo: Finishing timedemo\n".as_ptr());
+            cls.timedemo = 0;
+            (host_framecount, cls.td_startframe, realtime, cls.td_starttime)
+        };
+        let frames = frame.wrapping_sub(start_frame).wrapping_sub(1);
+        let mut elapsed = (now - f64::from(start_time)) as f32;
         if elapsed == 0.0 { elapsed = 1.0; }
         let fps = frames as f32 / elapsed;
-        CON_Printf(0, c"%i frames %5.1f seconds %5.1f fps\n".as_ptr(), frames, elapsed as f64, fps as f64);
+        // SAFETY: one C int and two promoted doubles match the format.
+        unsafe { CON_Printf(0, c"%i frames %5.1f seconds %5.1f fps\n".as_ptr(), frames, elapsed as f64, fps as f64) };
     }
     Ok(())
 }
 
+/// # Safety
+/// The client thread owns signed-on playback and current-level history.
+/// The parser may replace all client state, stop playback or abort the frame.
 unsafe fn seek(mut target: f64, backward: bool) -> DemoResult<()> {
     if backward {
-        let Some(key) = (*(&raw mut HISTORY)).rewind(target)? else { return Ok(()) };
+        // SAFETY: the client owns history until snapshot transfer returns.
+        let Some(key) = (unsafe { (*(&raw mut HISTORY)).rewind(target)? }) else { return Ok(()) };
         target = key.target;
-        let mut cursor = key.raw.as_ptr();
-        Snapshot::Restore(&mut cursor).visit();
-        let used = cursor.offset_from(key.raw.as_ptr()) as usize;
-        if used != key.raw.len() { return Err(Failure::Layout(used, key.raw.len())); }
-        FS_fseek(&raw mut cls.demofh, key.offset, 0);
+        let offset = key.offset;
+        let expected = key.raw.len();
+        let mut remaining = key.raw;
+        // SAFETY: only a private image of this live level can be restored.
+        unsafe { Snapshot::Restore(&mut remaining).visit()? };
+        let used = expected - remaining.len();
+        // SAFETY: restoration released all history borrows before the hook.
+        unsafe { CL_Muzzle_AfterRestore() };
+        if used != expected { return Err(Failure::Layout(used, expected)); }
+        // SAFETY: offset came from this same open playback member.
+        unsafe { FS_fseek(&raw mut cls.demofh, offset, 0) };
     }
-    cls.demoseeking = 1;
-    snd_mute_starts += 1;
-    *Demo_Fields.time = target;
-    while *Demo_Fields.time > *Demo_Fields.mtime && cls.demoplayback != 0 && cls.state == CONNECTED {
-        if receive(true)? == 0 { break; }
-        // A parse can replace the level, stop playback or abort the host.
-        // Never retain a reference into HISTORY across this callback.
-        invoke(CL_ParseServerMessage)?;
-        if !backward { CL_DemoKeyframe(); }
-    }
-    snd_mute_starts -= 1;
-    cls.demoseeking = 0;
-    if backward || cls.demoplayback != 0 {
+    // SAFETY: host-owned seek flags, nested sound counter and client clock.
+    unsafe {
+        cls.demoseeking = 1;
+        snd_mute_starts += 1;
         *Demo_Fields.time = target;
-        *Demo_Fields.oldtime = target;
-        R_ClearParticles();
+    }
+    // SAFETY: re-read the permanent client fields after every callback.
+    while unsafe { *Demo_Fields.time > *Demo_Fields.mtime && cls.demoplayback != 0 && cls.state == CONNECTED } {
+        // SAFETY: force a packet only while the playback handle is active.
+        if unsafe { receive(true)? } == 0 { break; }
+        // SAFETY: no references into history or the packet survive parsing.
+        unsafe { invoke(CL_ParseServerMessage)? };
+        if !backward {
+            // SAFETY: capture the parser's current level, not the prior one.
+            unsafe { CL_DemoKeyframe() };
+        }
+    }
+    // SAFETY: normal completion balances this host's nested mute and seek.
+    let playing = unsafe {
+        snd_mute_starts -= 1;
+        cls.demoseeking = 0;
+        cls.demoplayback != 0
+    };
+    if backward || playing {
+        // SAFETY: publish both clocks before clearing host-owned particles.
+        unsafe {
+            *Demo_Fields.time = target;
+            *Demo_Fields.oldtime = target;
+            R_ClearParticles();
+        }
     }
     Ok(())
 }

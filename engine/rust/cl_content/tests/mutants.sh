@@ -64,16 +64,16 @@ core@interval zero@if *t <= 0.0@if *t < 0.0
 alias@scale factor@1.0 / 11.0@1.0 / 10.0
 alias@software ST shift@{ 16 } else { 0 }@{ 15 } else { 0 }
 alias@Raven ST index@i32::from(*index) >= limit@i32::from(*index) > limit
-alias@GL pose budget@MAX_FRAMES - self.poses@MAX_FRAMES
+alias@GL pose budget@MAX_FRAMES - self.reader.poses@MAX_FRAMES
 alias@pose name@frame.name[..15].copy_from_slice(&name[..15])@frame.name[..14].copy_from_slice(&name[..14])
 brush@plane sign bits@signbits |= 1 << axis@signbits |= 2 << axis
-brush@vis case@p[..n].eq_ignore_ascii_case(CStr::from_ptr(name).to_bytes())@p[..n] == *CStr::from_ptr(name).to_bytes()
+brush@vis case@p[..n].eq_ignore_ascii_case(name.to_bytes())@p[..n] == *name.to_bytes()
 brush@ambiguous stride@if !plausible(80) && plausible(64)@if plausible(80) && plausible(64)
 brush@Quake hull@j.min(1)@j.min(2)
 brush@model padding@vec3(p, 0).map(|x| x - 1.0)@vec3(p, 0).map(|x| x - 2.0)
 texture@count equality@n <= (len - 4) / 4@n < (len - 4) / 4
 texture@palette tie@distance < best@distance <= best
-texture@WAL sky@mip.sky = (*out).sky;@mip.sky = 0;
+texture@WAL sky@mip.sky = out.sky;@mip.sky = 0;
 texture@alternate cycle@alternate: frames[1 - cycle][0]@alternate: frames[cycle][0]
 texture@light minimum@v.max(8) as f32@v.max(7) as f32
 MUTANTS

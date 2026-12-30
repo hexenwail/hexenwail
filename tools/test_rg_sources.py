@@ -2499,18 +2499,19 @@ def check_points(root):
     # The fixtures' gate, noclip's.
     cm = "engine/rust/src/cl_fixture.rs"
     fixture = strip_c_comments((root / cm).read_text())
-    g = re.search(r'fn CL_TestFixtureAllowed\(\) -> i32 \{\s*if (.*?)\{[^{}]*return 0;\s*\}\s*1\s*\}', fixture, re.S)
+    g = re.search(r'fn CL_TestFixtureAllowed\(\) -> i32 \{\s*if unsafe \{([^{}]*)\} \{'
+                  r'\s*unsafe \{[^{}]*\};\s*return 0;\s*\}\s*1\s*\}', fixture, re.S)
     terms = {re.sub(r"\s+", "", t) for t in g.group(1).split("||")} if g else set()
-    want = {"cls.state!=2", "(*F.world).is_null()", "sv.active==0", "*sv_globals.deathmatch!=0.0",
+    want = {"cls.state!=2", "cl.world.is_null()", "sv.active==0", "*sv_globals.deathmatch!=0.0",
             "*sv_globals.coop!=0.0", "skill.integer>2"}
     if terms != want:
         fail("%s: fixture gate must require a connected local single-player game, skill <= 2" % cm)
     for rel, name, first in ((rp, "R_TestParticles_f", r"\bAllocParticle\s*\(|\bAngleVectors\s*\("),
-                             (cm, "test_entity", r"F\.(?:statics|num_statics)\b|\bHost_TryLoadModel\(|\bFS_OpenFileHandle\(")):
+                             (cm, "test_entity", r"\b(?:next_slot|Host_TryLoadModel|FS_OpenFileHandle)\(|\b(?:cl_static_entities|cl\.num_statics)\b")):
         if rel == cm:
             body = re.search(r"fn test_entity\(\) (\{.*?^\})", fixture, re.S | re.M)
             b = body.group(1) if body else ""
-            gate = re.search(r"if CL_TestFixtureAllowed\(\) == 0 \{ return; \}", b)
+            gate = re.search(r"if unsafe \{ CL_TestFixtureAllowed\(\) \} == 0 \{ return; \}", b)
         else:
             b = body_named(root, rel, name)
             if b is None:

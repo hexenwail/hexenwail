@@ -247,7 +247,7 @@ def source_checks(src):
                     "cls.signon == SIGNONS")
     if frame.count("HWNetchan_Transmit (&") != 1:
         errs.append("HWCL_Frame must send exactly one packet kind: the HWCL_KeepaliveDue empty packet")
-    m = re.search(r"if HWCL_Active\(\) != 0 \{\s+if \*f.signon != 4 \{ return 0; \}", src[CLMAIN])
+    m = re.search(r"if unsafe \{ HWCL_Active\(\) \} != 0 \{\s+if unsafe \{ \*f.signon \} != 4 \{ return 0; \}", src[CLMAIN])
     if not m:
         errs.append("CL_SendCmd must send no HexenWorld move before signon (the empty packets carry the "
                     "handshake then)")
@@ -299,7 +299,7 @@ MUTANTS = [
     ("HWCL_Frame passes the wrong signon test",
      lambda s: sub(s, CLHW, "\t\t\tcls.signon == SIGNONS, HWNetchan_CanPacket", "\t\t\tcls.signon > 0, HWNetchan_CanPacket")),
     ("CL_SendCmd sends moves before signon",
-     lambda s: sub(s, CLMAIN, "if *f.signon != 4 { return 0; }", "")),
+     lambda s: sub(s, CLMAIN, "if unsafe { *f.signon } != 4 { return 0; }", "")),
     # the harness must see the server's recovery: without it a loss is never recovered
     ("hwsv stops recovering from oldcmd",
      lambda s: sub(s, SVUSER, "\t\t\t\tif (net_drop > 0)\n\t\t\t\t\tSV_RunCmd (&oldcmd);\n", "")),
