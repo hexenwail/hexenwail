@@ -141,6 +141,7 @@ typedef struct
 {
 	hwcl_backups_t backups;
 	qboolean ready;
+	int presses, impulse;
 } hwcl_move_history_t;
 
 /* Opcode, two backups and the current command with light level. */
@@ -159,11 +160,13 @@ extern void HWCL_PredFinishMove (hwcl_pred_state_t *state, const playermove_t *m
 #endif
 extern void HWCL_PredReset (hwcl_predict_t *p);
 extern void HWCL_PredResetLevel (hwcl_predict_t *p, hwcl_pred_result_t *result,
-		hwcl_move_history_t *history, int *impulse, int *buttons, double *teleport_until);
+		hwcl_move_history_t *history, double *teleport_until);
 extern void HWCL_PredRecord (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd);
 extern void HWCL_PredChoke (hwcl_predict_t *p);
+extern qboolean HWCL_PredSample (hwcl_predict_t *p, hwcl_move_history_t *history,
+		int edges, int impulse, qboolean can_packet);
 extern void HWCL_PredDelivery (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd,
-		qboolean delivered, int *held_impulse, int *held_buttons);
+		qboolean delivered, hwcl_move_history_t *history);
 extern qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,
 		const vec3_t origin, const vec3_t velocity, const hwcl_pred_flags_t *flags,
 		int oldbuttons, double now, float snap_dist);

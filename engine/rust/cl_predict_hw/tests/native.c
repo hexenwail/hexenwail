@@ -39,7 +39,7 @@ static void wire_boundaries (void)
 	};
 	byte bytes[HWCL_MOVE_BYTES] = {0};
 	sizebuf_t buf = {.data = bytes, .maxsize = sizeof(bytes)};
-	hwcl_move_history_t history = {{empty, tiny}, true};
+	hwcl_move_history_t history = {.backups = {empty, tiny}, .ready = true};
 	buf.cursize = HWCL_MovePacket (&history, &full, bytes);
 	CHECK (buf.cursize == sizeof(expected) && !memcmp (bytes, expected, sizeof(expected)));
 
@@ -77,7 +77,7 @@ static void roundtrip (void)
 		CHECK (move.upmove == rs.upmove && move.light_level == (byte)rs.lightlevel);
 		CHECK (move.msec == (byte)rs.msec && move.buttons == (byte)rs.buttons);
 		CHECK (move.impulse == (byte)rs.impulse);
-		hwcl_move_history_t history = {{cmd, cmd}, true};
+		hwcl_move_history_t history = {.backups = {cmd, cmd}, .ready = true};
 		buf.cursize = HWCL_MovePacket (&history, &cmd, bytes);
 		if (i == 2)
 			CHECK (buf.cursize == sizeof(bytes));
@@ -299,13 +299,12 @@ static void prediction_level_reset (void)
 	hwcl_result.oldbuttons = 2;
 	hwcl_local.dead = hwcl_local.crouched = 1;
 	hwcl_local.hasted = 2;
-	hwcl_held_buttons = 3;
-	hwcl_held_impulse = 8;
+	CHECK (!HWCL_PredSample (&hwcl_pred, &hwcl_cmd_history, 3, 8, false));
 	hwcl_teleport_until = 100;
 	HWCL_ResetPrediction (true);
 	CHECK (!hwcl_pred.count && !hwcl_pred.have_ack && !hwcl_pred.choked);
 	CHECK (!hwcl_result.valid && !hwcl_result.replayed && !hwcl_result.oldbuttons);
-	CHECK (!hwcl_held_buttons && !hwcl_held_impulse && !hwcl_teleport_until);
+	CHECK (!hwcl_cmd_history.presses && !hwcl_cmd_history.impulse && !hwcl_teleport_until);
 	CHECK (hwcl_local.spectator && !hwcl_local.dead && !hwcl_local.crouched);
 	CHECK (hwcl_local.movetype == MOVETYPE_WALK && hwcl_local.hasted == 1);
 

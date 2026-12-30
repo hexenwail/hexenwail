@@ -75,7 +75,6 @@ static struct { vec3_t viewangles; } cl;
 static double host_frametime = 1.0 / 72;
 static hwcl_move_history_t hwcl_cmd_history;
 static hwcl_predict_t hwcl_pred;
-static int hwcl_held_impulse, hwcl_held_buttons;
 
 /* the netchan: per tick, 'o' sends, 'x' crowds the move out, 'c' chokes */
 typedef struct { int outgoing_sequence; } netchan_t;

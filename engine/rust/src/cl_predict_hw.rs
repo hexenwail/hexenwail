@@ -47,6 +47,8 @@ pub struct Backups {
 pub struct MoveHistory {
     backups: Backups,
     ready: c_int,
+    presses: c_int,
+    impulse: c_int,
 }
 
 #[repr(C)]
@@ -534,15 +536,15 @@ mod ffi {
     #[no_mangle]
     pub extern "C" fn HWCL_PredResetLevel(
         p: &mut Predictor, result: &mut Prediction, history: &mut MoveHistory,
-        impulse: &mut c_int, buttons: &mut c_int, teleport_until: &mut f64,
+        teleport_until: &mut f64,
     ) {
         // SAFETY: exclusive predictor storage; all fields admit zero.
         unsafe { HWCL_PredReset(p) };
         *result = Prediction::default();
         // The first packet seeds both backups before reading either one.
         history.ready = 0;
-        *impulse = 0;
-        *buttons = 0;
+        history.presses = 0;
+        history.impulse = 0;
         *teleport_until = 0.0;
     }
 
@@ -561,21 +563,38 @@ mod ffi {
         p.record(sequence, *cmd);
     }
 
+    // Sampling consumes presses and impulses even on a choked tick. Retain
+    // every press edge (not button levels) and the latest nonzero impulse.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PredSample(
+        p: &mut Predictor, history: &mut MoveHistory, edges: c_int,
+        impulse: c_int, can_packet: c_int,
+    ) -> c_int {
+        history.presses |= edges;
+        if impulse != 0 {
+            history.impulse = impulse;
+        }
+        if can_packet == 0 {
+            HWCL_PredChoke(p);
+        }
+        can_packet
+    }
+
     // A reliable payload can spend the sequence without carrying the move.
     // Release held input only when the move goes on the wire, and record
     // the values the server will decode rather than the raw input.
     #[no_mangle]
     pub extern "C" fn HWCL_PredDelivery(
         p: &mut Predictor, sequence: c_int, cmd: &Command, delivered: c_int,
-        held_impulse: &mut c_int, held_buttons: &mut c_int,
+        history: &mut MoveHistory,
     ) {
         if delivered == 0 {
             HWCL_PredChoke(p);
             return;
         }
         p.record(sequence, cmd.wire());
-        *held_impulse = 0;
-        *held_buttons = 0;
+        history.impulse = 0;
+        history.presses = 0;
     }
 
     #[no_mangle]

@@ -197,10 +197,6 @@ static cvar_t hw_predict_smooth = {"hw_predict_smooth", "0.1", CVAR_ARCHIVE};
 static cvar_t hw_predict_trace = {"hw_predict_trace", "0", CVAR_NONE};
 
 static hwcl_move_history_t hwcl_cmd_history;
-/* An impulse waiting for a move packet to carry it: see HWCL_SendCmd. */
-static int hwcl_held_impulse;
-/* Attack/jump presses (CL_GetButtonBits edges) waiting the same way. */
-static int hwcl_held_buttons;
 static qboolean hwcl_pmove_ready;
 static hwcl_pred_result_t hwcl_result;
 static hwcl_pred_flags_t hwcl_local = {.movetype = MOVETYPE_WALK, .hasted = 1.0f};
@@ -230,8 +226,7 @@ static int HWCL_PrecacheTEntSounds (void);
 
 static void HWCL_ResetPrediction (int spectator)
 {
-	HWCL_PredResetLevel (&hwcl_pred, &hwcl_result, &hwcl_cmd_history,
-			&hwcl_held_impulse, &hwcl_held_buttons, &hwcl_teleport_until);
+	HWCL_PredResetLevel (&hwcl_pred, &hwcl_result, &hwcl_cmd_history, &hwcl_teleport_until);
 	hwcl_local = (hwcl_pred_flags_t){
 		.spectator = spectator, .movetype = MOVETYPE_WALK, .hasted = 1.0f
 	};
@@ -1587,32 +1582,20 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 
 	if (hwcl_state != hwcl_connected || hwcl_protocol == 0)
 		return;
-	/* CL_GetImpulse has already cleared in_impulse, so an impulse sampled on
-	 * a tick the netchan chokes would be lost: hold it until a packet
-	 * carrying it leaves (GitHub #570).  A newer impulse replaces it, as two
-	 * in one frame always did. */
-	if (impulse)
-		hwcl_held_impulse = impulse;
-	/* The same for a press: an attack or jump tapped inside a choked window
-	 * is up again by the next sample (GitHub #659).  Only the press is held;
-	 * buttons is the level and stays this tick's. */
-	hwcl_held_buttons |= edges;
-	if (!HWNetchan_CanPacket (&hwcl_netchan))
-	{
-		HWCL_PredChoke (&hwcl_pred);
+	if (!HWCL_PredSample (&hwcl_pred, &hwcl_cmd_history, edges, impulse,
+			HWNetchan_CanPacket (&hwcl_netchan)))
 		return;
-	}
 
 	current = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
-			buttons | hwcl_held_buttons, hwcl_held_impulse, cmd->lightlevel, host_frametime);
+			buttons | hwcl_cmd_history.presses, hwcl_cmd_history.impulse,
+			cmd->lightlevel, host_frametime);
 
 	/* Backup history counts packet attempts, even when reliable data
 	 * crowds the move out. Only the prediction ring requires delivery. */
 	length = HWCL_MovePacket (&hwcl_cmd_history, &current, data);
 	sequence = hwcl_netchan.outgoing_sequence;
 	delivered = HWNetchan_Transmit (&hwcl_netchan, length, data);
-	HWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered,
-			&hwcl_held_impulse, &hwcl_held_buttons);
+	HWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered, &hwcl_cmd_history);
 }
 
 void HWCL_Disconnect (void)

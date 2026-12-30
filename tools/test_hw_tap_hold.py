@@ -10,8 +10,8 @@ inside a choked window was up again by the next sample and never reached
 the server.  Same class as #570 (an impulse sampled on a choked tick).
 
 CL_GetButtonBits now also reports which bits a press set (`edges`), and
-HWCL_SendCmd keeps those in hwcl_held_buttons until a packet carrying them
-has left (HWNetchan_Transmit returned true), as hwcl_held_impulse does.
+The move history retains these presses alongside the pending impulse until
+a packet carrying them has left (HWNetchan_Transmit returned true).
 Only the press is held: the level in `buttons` is this tick's, so a key
 released inside the window goes out released.  CL_Muzzle_Attack still fires
 from CL_GetButtonBits, at the sample, so a held-over bit does not fire it
@@ -153,8 +153,6 @@ static int hwcl_protocol = 1;
 static stub_netchan_t hwcl_netchan;
 static hwcl_predict_t hwcl_pred;
 static hwcl_move_history_t hwcl_cmd_history;
-static int hwcl_held_impulse;
-static int hwcl_held_buttons;
 
 static int can_packet = 1;	/* HWNetchan_CanPacket */
 static int refuse = 0;		/* overflow: nothing sent, sequence kept */
@@ -226,9 +224,7 @@ static void reset (void)
 	hwcl_state = hwcl_connected;
 	hwcl_netchan.outgoing_sequence = 1;
 	HWCL_PredReset (&hwcl_pred);
-	hwcl_cmd_history.ready = false;
-	hwcl_held_impulse = 0;
-	hwcl_held_buttons = 0;
+	hwcl_cmd_history = (hwcl_move_history_t){0};
 	can_packet = 1;
 	refuse = 0;
 	crowd = 0;
@@ -493,8 +489,6 @@ def function_body(src, name):
 
 def source_checks(s):
     errs = []
-    if "\nstatic int hwcl_held_buttons;\n" not in s["clhw"]:
-        errs.append("cl_hw.c must declare static int hwcl_held_buttons")
     try:
         for fn in ("HWCL_Disconnect", "HWCL_Changing", "HWCL_ParseServerData"):
             body = function_body(s["clhw"], fn)
@@ -544,18 +538,17 @@ def check(cc, s, inc, td):
     return run_fixture(cc, s, inc, td)
 
 
-HOLD = "\thwcl_held_buttons |= edges;\n"
-CHOKE = "\tif (!HWNetchan_CanPacket (&hwcl_netchan))\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n\t}\n"
-CLEAR = "\t\t\t&hwcl_held_impulse, &hwcl_held_buttons);\n"
-SENT = "\t\t\tbuttons | hwcl_held_buttons, hwcl_held_impulse, cmd->lightlevel, host_frametime);\n"
+SAMPLE = "&hwcl_cmd_history, edges, impulse,"
+CLEAR = "\tHWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered, &hwcl_cmd_history);\n"
+SENT = "\t\t\tcmd->lightlevel, host_frametime);\n"
 CONNECTED = "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n"
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
     ("pre-#659: the sampled buttons go straight into the command", "clhw",
-     SENT, SENT.replace("buttons | hwcl_held_buttons", "buttons"), 1),
+     "buttons | hwcl_cmd_history.presses", "buttons", 1),
     ("the level is held, not just the press", "clhw",
-     HOLD, "\thwcl_held_buttons |= buttons | edges;\n", 1),
+     SAMPLE, SAMPLE.replace("edges", "buttons | edges"), 1),
     ("edges carry the level", "buttons",
      "ATTACK.state & PRESS != 0", "ATTACK.state & (DOWN | PRESS) != 0", 1),
     ("jump presses are not reported", "buttons",
@@ -563,23 +556,23 @@ MUTANTS = [
     ("the press bit is left set until sent (fires the muzzle again)", "buttons",
      "ATTACK.state &= !PRESS;", "", 1),
     ("the muzzle fires for a held-over bit", "clhw",
-     SENT, SENT + "\tif (hwcl_held_buttons & 1)\n\t\tCL_Muzzle_Attack ();\n", 1),
+     SENT, SENT + "\tif (hwcl_cmd_history.presses & 1)\n\t\tCL_Muzzle_Attack ();\n", 1),
     ("the choke drops the held presses", "clhw",
-     "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
-     "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_buttons = 0;\n\t\treturn;\n", 1),
+     "HWNetchan_CanPacket (&hwcl_netchan)))\n\t\treturn;",
+     "HWNetchan_CanPacket (&hwcl_netchan))) { hwcl_cmd_history.presses = 0; return; }", 1),
     ("cleared even when the move did not go out", "clhw",
-     CLEAR, CLEAR + "\thwcl_held_buttons = 0;\n", 1),
+     CLEAR, CLEAR + "\thwcl_cmd_history.presses = 0;\n", 1),
     ("never cleared after a send", "clhw",
-     CLEAR, "\t\t\t&hwcl_held_impulse, &buttons);\n", 1),
+     CLEAR, "\tint saved = hwcl_cmd_history.presses;\n" + CLEAR + "\thwcl_cmd_history.presses = saved;\n", 1),
     ("held while not connected", "clhw",
-     CONNECTED + "\t/* CL_GetImpulse", HOLD + CONNECTED + "\t/* CL_GetImpulse", 1),
+     CONNECTED, "\thwcl_cmd_history.presses |= edges;\n" + CONNECTED, 1),
     *RESET_MUTANTS,
     ("CL_SendCmd drops the edges", "clmain",
      "Host_TryHWMove(cmd, buttons, edges, impulse)", "Host_TryHWMove(cmd, buttons, 0, impulse)", 1),
 ]
 
 CONTROLS = [
-    ("a comment in HWCL_SendCmd", "clhw", CHOKE, "\t/* control */\n" + CHOKE, 1),
+    ("a comment in HWCL_SendCmd", "clhw", CONNECTED, "\t/* control */\n" + CONNECTED, 1),
 ]
 
 

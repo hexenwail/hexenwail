@@ -9,7 +9,7 @@ netchan chokes at its fixed 2500 bytes/s, and HWCL_Frame spends some of that
 on an empty packet every rendered frame, so a single `impulse` from a cfg
 or a bind could do nothing until repeated.
 
-HWCL_SendCmd now keeps a sampled impulse in hwcl_held_impulse and clears it
+HWCL_SendCmd keeps a sampled impulse in the move history and clears it
 only once a packet carrying it has left (HWNetchan_Transmit returned true).
 This compiles the real HWCL_SendCmd out of cl_hw.c, with the real
 cl_hw_predict.inc for the command ring, against a stub netchan that records
@@ -88,8 +88,6 @@ static int hwcl_protocol = 1;
 static stub_netchan_t hwcl_netchan;
 static hwcl_predict_t hwcl_pred;
 static hwcl_move_history_t hwcl_cmd_history;
-static int hwcl_held_impulse;
-static int hwcl_held_buttons;
 
 static int can_packet = 1;	/* HWNetchan_CanPacket */
 static int refuse = 0;		/* HWNetchan_Transmit refuses (overflow) */
@@ -134,8 +132,7 @@ static void reset (void)
 	hwcl_state = hwcl_connected;
 	hwcl_netchan.outgoing_sequence = 1;
 	HWCL_PredReset (&hwcl_pred);
-	hwcl_cmd_history.ready = false;
-	hwcl_held_impulse = 0;
+	hwcl_cmd_history = (hwcl_move_history_t){0};
 	can_packet = 1;
 	refuse = 0;
 	crowd = 0;
@@ -303,8 +300,6 @@ def function_body(src, name):
 
 def source_checks(clhw, clmain):
     errs = []
-    if "\nstatic int hwcl_held_impulse;\n" not in clhw:
-        errs.append("cl_hw.c must declare static int hwcl_held_impulse")
     try:
         for fn in ("HWCL_Disconnect", "HWCL_Changing", "HWCL_ParseServerData"):
             body = function_body(clhw, fn)
@@ -347,28 +342,25 @@ def check(cc, clhw, clmain, inc, td, mutant=None):
     return run_fixture(cc, clhw, inc, td, mutant)
 
 
-HOLD = "\tif (impulse)\n\t\thwcl_held_impulse = impulse;\n"
-CHOKE = "\tif (!HWNetchan_CanPacket (&hwcl_netchan))\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n\t}\n"
-CLEAR = "\t\t\t&hwcl_held_impulse, &hwcl_held_buttons);\n"
+CONNECTED = "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n"
+CLEAR = "\tHWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered, &hwcl_cmd_history);\n"
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
     ("pre-#570: the sampled impulse goes straight into the command", "clhw",
-     "buttons | hwcl_held_buttons, hwcl_held_impulse,", "buttons | hwcl_held_buttons, impulse,", 1),
-    ("the choke drops the held impulse", "clhw",
-     "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
-     "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t\treturn;\n", 1),
+     "hwcl_cmd_history.presses, hwcl_cmd_history.impulse,", "hwcl_cmd_history.presses, impulse,", 1),
+    ("the choke drops the held impulse", "pred",
+     "if can_packet == 0 {", "if can_packet == 0 { history.impulse = 0;", 1),
     ("cleared even when the netchan refused the packet", "pred",
-     "if delivered == 0 {", "if delivered == 0 { *held_impulse = 0;", 1),
+     "if delivered == 0 {", "if delivered == 0 { history.impulse = 0;", 1),
     ("cleared when the sequence moved, though the move was crowded out (#652)", "clhw",
-     CLEAR, CLEAR + "\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_held_impulse = 0;\n", 1),
+     CLEAR, CLEAR + "\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_cmd_history.impulse = 0;\n", 1),
     ("never cleared after a send", "pred",
-     "*held_impulse = 0;", "", 1),
-    ("a tick sampling 0 overwrites the held impulse", "clhw",
-     HOLD, "\thwcl_held_impulse = impulse;\n", 1),
+     "history.impulse = 0;\n        history.presses", "history.presses", 1),
+    ("a tick sampling 0 overwrites the held impulse", "pred",
+     "if impulse != 0 {\n            history.impulse", "{\n            history.impulse", 1),
     ("held while not connected", "clhw",
-     "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n" + "\t/*",
-     HOLD + "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n" + "\t/*", 1),
+     CONNECTED, "\tif (impulse) hwcl_cmd_history.impulse = impulse;\n" + CONNECTED, 1),
     ("the backup command keeps the impulse", "pred",
      "Command { impulse: 0, ..*current }", "*current", 1),
     *RESET_MUTANTS,
@@ -377,7 +369,7 @@ MUTANTS = [
 ]
 
 CONTROLS = [
-    ("a comment in HWCL_SendCmd", "clhw", CHOKE, "\t/* control */\n" + CHOKE, 1),
+    ("a comment in HWCL_SendCmd", "clhw", CONNECTED, "\t/* control */\n" + CONNECTED, 1),
 ]
 
 
