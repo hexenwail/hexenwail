@@ -88,21 +88,32 @@ extern "C" {
 ///
 /// # Safety
 /// The engine thread must own the message reader and movement settings.
-/// For a present record both output pointers must be aligned and writable.
 #[cfg(feature = "cl_hw_serverdata")]
-pub(super) unsafe fn read_movevars(present: bool, maxspeed: *mut f32, entgravity: *mut f32) {
+pub(super) unsafe fn read_movevars(present: bool) {
     use crate::msg_io::MSG_ReadFloat;
 
     // SAFETY: the parser owns a live message cursor for each ordered read.
     let vars = prediction::serverdata(present, || unsafe { MSG_ReadFloat() });
-    // SAFETY: signon owns the prediction settings and, when present, the two
-    // aligned per-player output slots. Protocol 24 leaves those slots alone.
+    // SAFETY: signon owns the prediction settings during the reset.
     unsafe { movevars = vars };
-    if present {
-        // SAFETY: the caller grants writes to both overrides in this case.
-        unsafe {
-            *maxspeed = movevars.maxspeed;
-            *entgravity = movevars.entgravity;
+}
+
+/// Apply a live override. A truncated float still writes zero and sets msg_badread.
+///
+/// # Safety
+/// The client thread owns the message reader and prediction settings and
+/// dispatches only HW_SVC_MAXSPEED or HW_SVC_ENTGRAVITY here.
+#[cfg(feature = "cl_hw_serverdata")]
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadMoveVar(service: c_int) {
+    use crate::msg_io::MSG_ReadFloat;
+
+    // SAFETY: the caller grants exclusive access to the cursor and movevars.
+    unsafe {
+        match service {
+            49 => movevars.maxspeed = MSG_ReadFloat(),
+            50 => movevars.entgravity = MSG_ReadFloat(),
+            _ => unreachable!(),
         }
     }
 }

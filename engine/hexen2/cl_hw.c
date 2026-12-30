@@ -145,8 +145,6 @@ static struct
 	int chokecount;
 	int piv;
 	int playerlevel[HWCL_MAX_CLIENTS];
-	float maxspeed;
-	float entgravity;
 	char midi_name[MAX_QPATH];
 	hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
@@ -448,8 +446,7 @@ static void HWCL_ParseServerData (void)
 	if (!FS_HWGamedir (data.gamedir))
 		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
 	Con_Printf ("HexenWorld server set the gamedir to %s\n", data.gamedir);
-	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol,
-				    &hwcl_server_state.maxspeed, &hwcl_server_state.entgravity))
+	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol))
 		return;
 
 	CL_ClearState ();
@@ -1132,7 +1129,7 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TryStatic ());
 			break;
 		case HW_SVC_START_EFFECT:
-			if (!HWCL_ParseStartEffect (hw_net_message.cursize))
+			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
 				return;
 			break;
 		case HW_SVC_END_EFFECT:
@@ -1180,12 +1177,8 @@ static void HWCL_ParseServerMessage (void)
 			hwcl_server_state.chokecount = MSG_ReadByte ();
 			break;
 		case HW_SVC_MAXSPEED:
-			hwcl_server_state.maxspeed = MSG_ReadFloat ();
-			movevars.maxspeed = hwcl_server_state.maxspeed;
-			break;
 		case HW_SVC_ENTGRAVITY:
-			hwcl_server_state.entgravity = MSG_ReadFloat ();
-			movevars.entgravity = hwcl_server_state.entgravity;
+			HWCL_ReadMoveVar (command);
 			break;
 		case HW_SVC_PLAQUE:
 			Host_Propagate (CL_TryDisplay (svc_plaque, true));
@@ -1215,10 +1208,7 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_MULTIEFFECT:
-			if (!HWCL_ReadMultiEffectType ())
-				return;
-			CL_MultiHWEffect ();
-			if (msg_badread)
+			if (!HWCL_CheckMultiEffect (CL_MultiHWEffect ()))
 				return;
 			break;
 		case HW_SVC_RAINEFFECT:

@@ -31,11 +31,18 @@ pub extern "C" fn HWCL_TranslateEffectType(wire: i32) -> i32 {
     }
 }
 
-// Fixed HW payloads have no protocol-dependent field widths. Preflight
-// needs only their end offset; replay decodes the fields once. Volleys
-// use the turned mask instead. Zero means truncated, -1 means unknown.
+// Preflight without advancing MSG. Zero means truncated, -1 means unknown.
+// HW field widths are independent of the H2 protocol selected for playback.
+/// # Safety
+/// `packet` must remain readable for `packet_size` bytes during this call.
 #[no_mangle]
-pub extern "C" fn CL_HWFixedEffectEnd(wire: i32, cursor: i32, packet_size: i32) -> i32 {
+pub unsafe extern "C" fn CL_HWEffectEnd(
+    wire: i32, packet: *const u8, cursor: i32, packet_size: i32,
+) -> i32 {
+    if cursor < 0 || packet_size < cursor {
+        return 0;
+    }
+    let remaining = packet_size - cursor;
     let width = match wire {
         1 => 32, // rain
         2 | 40 | 42 | 43 | 45 | 47 | 48 | 53 => 18,
@@ -44,70 +51,24 @@ pub extern "C" fn CL_HWFixedEffectEnd(wire: i32, cursor: i32, packet_size: i32) 
         5..=19 | 24 | 25 | 28..=34 | 36 | 38 | 50 | 51 | 55 | 57 | 59..=69 | 72 => 6,
         41 | 46 => 42, // shrapnel, bone ball
         49 => 9, // scarab chain
+        44 | 52 => {
+            // Eight-byte pose, optional crossbow count and seed, then
+            // turned and active masks. Even a three-bolt shot can carry
+            // all five optional poses; high mask bits add no poses.
+            let header = if wire == 44 { 10 } else { 12 };
+            if remaining < header {
+                return 0;
+            }
+            // SAFETY: the complete header fits in the caller's packet.
+            let turned = unsafe { *packet.add((cursor + header - 2) as usize) };
+            header + 8 * (turned & 31).count_ones() as i32
+        }
         _ => return -1,
     };
-    if cursor < 0 || packet_size < cursor || packet_size - cursor < width {
+    if remaining < width {
         return 0;
     }
     cursor + width
-}
-
-#[cfg(feature = "engine_storage")]
-use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
-
-// The standalone wire fixture supplies the same scalar readers in C.
-#[cfg(not(feature = "engine_storage"))]
-extern "C" {
-    #[link_name = "MSG_ReadAngle"]
-    fn angle() -> f32;
-    #[link_name = "MSG_ReadByte"]
-    fn byte() -> i32;
-    #[link_name = "MSG_ReadCoord"]
-    fn coord() -> f32;
-}
-
-struct VolleyHeader {
-    origin: [f32; 3],
-    angles: [f32; 3],
-    crossbow: Option<(i32, i32)>,
-    turned: i32,
-    active: i32,
-}
-
-unsafe fn bolt_pose() -> ([f32; 3], [f32; 3]) {
-    // SAFETY: the caller owns the active MSG cursor. Each field is bounded.
-    unsafe { ([coord(), coord(), coord()], [angle(), angle(), 0.0]) }
-}
-
-unsafe fn volley_header(sheep: i32) -> VolleyHeader {
-    // SAFETY: consume the active packet in wire order. Only the crossbow
-    // carries count and seed; both variants end with two five-bit masks.
-    unsafe {
-        let (origin, angles) = bolt_pose();
-        VolleyHeader {
-            origin,
-            angles,
-            crossbow: (sheep == 0).then(|| (byte().min(5), byte())),
-            turned: byte() & 31,
-            active: byte() & 31,
-        }
-    }
-}
-
-/// Preflight follows the entire five-bit mask, even when the renderer
-/// only spawns three bolts or stops early on an allocation failure.
-///
-/// # Safety
-/// The packet thread must own the selected MSG cursor at the start of
-/// the volley and check the sticky error before replay.
-#[no_mangle]
-pub unsafe extern "C" fn CL_SkipHWVolley(sheep: i32) {
-    // SAFETY: the caller selected the volley reader at the header.
-    let header = unsafe { volley_header(sheep) };
-    for _ in 0..header.turned.count_ones() {
-        // SAFETY: each set bit adds one pose on the same bounded cursor.
-        unsafe { bolt_pose() };
-    }
 }
 
 type Slots = [u32; 8];
@@ -144,6 +105,7 @@ pub(crate) use live::required_model;
 mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
+    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
 
@@ -175,21 +137,21 @@ mod live {
         fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
     }
 
-    /// # Safety
-    /// Own the packet cursor and effect RNG. `x` is the newly cleared
-    /// crossbow payload, not borrowed by another reader.
+    unsafe fn bolt_pose() -> (Vec3, Vec3) {
+        ([coord(), coord(), coord()], [angle(), angle(), 0.0])
+    }
+
     unsafe fn read_volley(x: &mut Xbow, sheep: i32) -> (Volley, &'static core::ffi::CStr) {
-        // SAFETY: replay starts at the same header as volley preflight.
-        let VolleyHeader { origin, angles, crossbow, turned, active } = unsafe { volley_header(sheep) };
+        let (origin, angles) = bolt_pose();
         x.angle = angles;
-        if let Some((bolts, seed)) = crossbow {
-            x.bolts = bolts;
-            x.seed = seed;
+        if sheep == 0 {
+            x.bolts = byte().min(5);
+            x.seed = byte();
         } else {
             x.bolts = 5;
         }
-        x.turned = turned;
-        x.active = active;
+        x.turned = byte() & 31;
+        x.active = byte() & 31;
         let mut right = [0.0; 3];
         // SAFETY: input and outputs are disjoint; up is optional.
         unsafe { AngleVectors(&x.angle, &mut x.velocity, &mut right, ptr::null_mut()) };
@@ -281,22 +243,20 @@ mod live {
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
 
-    crate::vm_export!(CL_MultiHWEffect, CL_TryMultiHWEffect, multi_effect());
-    /// # Safety
-    /// Own the live client packet and effect pools. Host model loads must
-    /// report cancellation through the checked boundary.
-    unsafe fn multi_effect() -> VmResult<()> {
+    crate::vm_export!(CL_MultiHWEffect, CL_TryMultiHWEffect, multi_effect() -> i32);
+    unsafe fn multi_effect() -> VmResult<i32> {
+        // SV_ParseMultiEffect only writes raven power. Any other type has
+        // no known extent: return its ID without guessing at a payload.
+        let wire = byte();
+        if wire != 53 {
+            return Ok(wire);
+        }
         // A short volley must not replace even the first live effect.
-        // SAFETY: the packet stays live for these nine checked reads;
-        // no effect is touched until the sticky error flag has been read.
-        let (origin, velocity, slots, bad) = unsafe {
-            let origin = [coord(), coord(), coord()];
-            let velocity = [coord(), coord(), coord()];
-            let slots = [byte(), byte(), byte()];
-            (origin, velocity, slots, crate::msg_io::msg_badread)
-        };
-        if bad != 0 {
-            return Ok(());
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        let slots = [byte(), byte(), byte()];
+        if crate::msg_io::msg_badread != 0 {
+            return Ok(-1);
         }
         // SAFETY: the current renderer owns a live palette.
         let map = unsafe { crate::cl_parse_h2::renderer_colormap() };
@@ -313,9 +273,8 @@ mod live {
                 unsafe { free(idx as usize) };
             }
         }
-        // SAFETY: the renderer consumes the local position synchronously.
-        unsafe { R_ParticleExplosion(&origin) };
-        Ok(())
+        R_ParticleExplosion(&origin);
+        Ok(-1)
     }
 
     /// # Safety
@@ -511,38 +470,14 @@ mod live {
 
     // Read the fixed payload before renderer/model work. Volley messages are
     // interleaved with allocation, so their decoder remains per bolt.
-    /// # Safety
-    /// Own the current packet and effect table. Protocol and JS flags must
-    /// describe this connection. No callback can replace a slot mid-read.
-    unsafe fn read_effect(
-        override_type: i32,
-        hw: i32,
-        protocol: i32,
-        js: i32,
-        skin: &mut f32,
-    ) -> i32 {
+    unsafe fn read_effect(index: i32, kind: i32, hw: i32) -> f32 {
         use crate::msg_io::{MSG_ReadFloat as float, MSG_ReadShort as short};
-        // SAFETY: MSG bounds each primitive on the client's active packet.
-        // No host work runs between header and payload reads.
-        let byte = || unsafe { byte() };
-        let short = || unsafe { short() };
-        let float = || unsafe { float() };
-        let point = || unsafe { [coord(), coord(), coord()] };
+        let (protocol, js) = crate::cl_parse_h2::effect_protocol();
+        let mut skin = 0.0;
+        start_effect(index, kind);
+        let d = &mut cl.effects[index as usize].data;
+        let point = || [coord(), coord(), coord()];
         let vector = || [float(), float(), float()];
-        let index = byte();
-        let wire = byte();
-        if index < 0 {
-            return -1;
-        }
-        let kind = if override_type >= 0 {
-            override_type
-        } else {
-            wire
-        };
-        // SAFETY: a nonnegative byte selects one of 256 slots. Replacement
-        // clears its entire numeric union before the kind-specific writes.
-        unsafe { start_effect(index, kind) };
-        let d = unsafe { &mut cl.effects[index as usize].data };
         match kind {
             1 | 43 => {
                 // SAFETY: rain and snow share the cleared rain arm.
@@ -609,7 +544,7 @@ mod live {
                 t.origin = point();
                 if kind == 39 {
                     t.velocity[0] = vector();
-                    *skin = float();
+                    skin = float();
                 }
                 t.framelength = 0.05;
             }
@@ -675,7 +610,7 @@ mod live {
             }
             _ => (), // Volley continuation or unknown type reported by the host.
         }
-        index
+        skin
     }
 
     #[cfg(not(feature = "platform_web_soft"))]
@@ -823,41 +758,29 @@ mod live {
     crate::vm_export!(
         CL_ParseHWEffect,
         CL_TryParseHWEffect,
-        parse_hw_effect(kind: i32)
+        parse_hw_effect(slot: u8, kind: i32)
     );
 
     /// # Safety
     /// Own the H2 message cursor and client/renderer state as in `begin_effect`.
     unsafe fn parse_effect() -> VmResult<()> {
-        // SAFETY: H2 takes the effect kind directly from this packet.
-        unsafe { begin_effect(-1, 0) }
-    }
-
-    /// # Safety
-    /// Own the HW message cursor and client/renderer state as in `begin_effect`.
-    unsafe fn parse_hw_effect(kind: i32) -> VmResult<()> {
-        // SAFETY: the host supplies the translated HW kind.
-        unsafe { begin_effect(kind, 1) }
-    }
-
-    /// # Safety
-    /// Own the client packet, world and renderer state. Model callbacks
-    /// may query the published pools but must not replace an in-flight effect.
-    unsafe fn begin_effect(override_type: i32, hw: i32) -> VmResult<()> {
-        // SAFETY: protocol flags and the current palette are live for parsing.
-        let (protocol, js) = unsafe { crate::cl_parse_h2::effect_protocol() };
-        let map = unsafe { crate::cl_parse_h2::renderer_colormap() };
-        let mut skin = 0.0;
-        // SAFETY: consume from the owned packet using its negotiated flags.
-        let idx = unsafe { read_effect(override_type, hw, protocol, js, &mut skin) };
+        let idx = byte();
+        let kind = byte();
         if idx < 0 {
             return Ok(());
         }
-        // SAFETY: read_effect returned a nonnegative wire byte.
-        let kind = unsafe { cl.effects[idx as usize].kind };
+        begin_effect(idx, kind, 0)
+    }
+
+    unsafe fn parse_hw_effect(slot: u8, kind: i32) -> VmResult<()> {
+        begin_effect(i32::from(slot), kind, 1)
+    }
+
+    unsafe fn begin_effect(idx: i32, kind: i32, hw: i32) -> VmResult<()> {
+        let map = crate::cl_parse_h2::renderer_colormap();
+        let skin = read_effect(idx, kind, hw);
         if !(1..=75).contains(&kind) {
-            // SAFETY: the checked host receives a static diagnostic.
-            return unsafe { crate::vm_callback::host_error(c"CL_ParseEffectInternal: bad type".as_ptr()) };
+            return crate::vm_callback::host_error(c"CL_ParseEffectInternal: bad type".as_ptr());
         }
         // SAFETY: read_effect initialized the arm for this validated kind.
         let started = unsafe { init_effect(idx, hw, skin, map) }?;

@@ -235,20 +235,12 @@ pub unsafe extern "C" fn HWCL_ReadServerHeader(
 /// `data` must be writable and disjoint from the reader and movement state.
 /// Protocols >= 25 also require two aligned writable float outputs.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadServerPlayer(
-    data: *mut ServerData,
-    protocol: c_int,
-    maxspeed: *mut f32,
-    entgravity: *mut f32,
-) -> c_int {
-    // SAFETY: the caller owns the resumed cursor and writable level name.
-    let slot = unsafe { MSG_ReadByte() };
-    unsafe { read_name(&raw mut (*data).levelname) };
+pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
+    let slot = MSG_ReadByte();
+    read_name(&raw mut (*data).levelname);
     // Even on badread the original finishes the state reset / partial reads.
-    // SAFETY: the protocol determines whether the float outputs are used.
-    unsafe { crate::pmove::read_movevars(protocol >= 25, maxspeed, entgravity) };
-    // SAFETY: this is the same reader's error flag after all ordered reads.
-    if unsafe { msg_badread != 0 } {
+    crate::pmove::read_movevars(protocol >= 25);
+    if msg_badread != 0 {
         return 0;
     }
     // SAFETY: publish the remaining fields only after a complete read.

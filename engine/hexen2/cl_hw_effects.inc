@@ -26,28 +26,6 @@
  * functions and diffs them against what this file reads.
  */
 
-/* HW wire IDs for volleys and multieffects. */
-#define CE_HWSHEEPINATOR 44
-#define CE_HWXBOWSHOOT 52
-#define CE_HWRAVENPOWER 53
-
-static qboolean HWCL_ParseEffectPayload (int wire, int packet_size)
-{
-	if (wire == CE_HWSHEEPINATOR || wire == CE_HWXBOWSHOOT)
-		CL_SkipHWVolley (wire == CE_HWSHEEPINATOR);
-	else
-	{
-		int end = CL_HWFixedEffectEnd (wire, msg_readcount, packet_size);
-		if (end < 0)
-			return false;	/* unknown layout */
-		if (end == 0)
-			msg_badread = true;
-		else
-			msg_readcount = end;
-	}
-	return !msg_badread;
-}
-
 /* These report from a network path that can repeat every frame, so each
  * distinct type is announced once per session and then stays quiet. */
 static qboolean HWCL_EffectReportOnce (byte *seen, int type)
@@ -58,41 +36,39 @@ static qboolean HWCL_EffectReportOnce (byte *seen, int type)
 	return true;
 }
 
-static qboolean HWCL_ParseStartEffect (int packet_size)
+static qboolean HWCL_ParseStartEffect (const byte *packet, int packet_size)
 {
 	static byte reported[256];
-	int start = msg_readcount;
 	int idx = MSG_ReadByte ();
 	int wire_type = MSG_ReadByte ();
-	int type = HWCL_TranslateEffectType (wire_type);
-	int end;
+	int type, end;
 
-	(void) idx;
-	/* Consume the payload before deciding whether it can be drawn.  Its
-	 * length follows from the wire type alone, so an effect this client has
-	 * no renderer for still leaves the read cursor where the server stopped
-	 * writing, and the rest of the datagram survives (GitHub #213). */
-	if (!HWCL_ParseEffectPayload (wire_type, packet_size))
+	if (msg_badread)
+		return false;
+	end = CL_HWEffectEnd (wire_type, packet, msg_readcount, packet_size);
+	if (!end)
 	{
-		if (!msg_badread && HWCL_EffectReportOnce (reported, wire_type))
+		msg_badread = true;
+		return false;
+	}
+	if (end < 0)
+	{
+		if (HWCL_EffectReportOnce (reported, wire_type))
 			Con_Printf ("HexenWorld: no payload layout for start_effect type %d, "
 					"dropping the rest of the packet\n", wire_type);
 		return false;
 	}
-	end = msg_readcount;
+	type = HWCL_TranslateEffectType (wire_type);
 	if (type == CE_NONE)
 	{
 		if (HWCL_EffectReportOnce (reported, wire_type))
 			Con_DPrintf ("HexenWorld: start_effect type %d consumed but not drawn\n",
 					wire_type);
-		return true;
 	}
-	/* Rust replaces the slot as soon as it re-reads the header. Do not
-	 * dispatch a partial record. Its replay may also stop short: the wire
-	 * carries all five turned bits, even for a three-bolt volley, and an
-	 * allocation failure can stop the loop before its last optional block. */
-	msg_readcount = start;
-	CL_ParseHWEffect (type);
+	else
+		CL_ParseHWEffect ((byte)idx, type);
+	/* Unsupported effects and partially allocated volleys still occupy
+	 * the complete wire record (#213). */
 	msg_readcount = end;
 	return true;
 }
@@ -105,22 +81,15 @@ static void HWCL_ReportIgnoredUpdate (int wire_type)
 				wire_type);
 }
 
-static qboolean HWCL_ReadMultiEffectType (void)
+static qboolean HWCL_CheckMultiEffect (int unknown)
 {
 	static byte reported[256];
-	int type = MSG_ReadByte ();
-
-	if (type != CE_HWRAVENPOWER)
-	{
-		/* SV_ParseMultiEffect (engine/rust/src/sv_effect_hw.rs) has a
-		 * PR_RunError default arm, so CE_HWRAVENPOWER is the only type any
-		 * HexenWorld server can put on the wire.  Anything else has no
-		 * knowable payload length, which is the one case left where the
-		 * rest of the packet has to go. */
-		if (!msg_badread && HWCL_EffectReportOnce (reported, type))
-			Con_Printf ("HexenWorld: multieffect type %d is not a HexenWorld type, "
-					"dropping the rest of the packet\n", type);
+	if (msg_badread)
 		return false;
-	}
-	return true;
+	if (unknown < 0)
+		return true;
+	if (HWCL_EffectReportOnce (reported, unknown))
+		Con_Printf ("HexenWorld: multieffect type %d is not a HexenWorld type, "
+				"dropping the rest of the packet\n", unknown);
+	return false;
 }
