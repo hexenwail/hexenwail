@@ -359,6 +359,27 @@ unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N
 }
 
+#[repr(i32)]
+pub enum SignonStep {
+    SoundList, ModelList, Prespawn, Begin,
+}
+
+/// # Safety
+/// The caller supplies an exclusive 40-byte buffer and a local signon step,
+/// never a wire opcode. Even two signed 32-bit fields fit with the terminator.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_BuildSignon(
+    reply: *mut c_char, step: SignonStep, server: c_int, offset: c_int,
+) {
+    let format: &[u8] = match step {
+        SignonStep::SoundList => b"soundlist %d %d\0",
+        SignonStep::ModelList => b"modellist %d %d\0",
+        SignonStep::Prespawn => b"prespawn %d %d\0",
+        SignonStep::Begin => b"begin %d\0",
+    };
+    q_snprintf(reply, 40, format.as_ptr().cast(), server, offset);
+}
+
 /// Return the final high-water count, zero while incomplete, or -1 for a
 /// bad offset. Only a complete non-final chunk produces a signon reply.
 /// # Safety
@@ -389,8 +410,8 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     let continuation = if chunked != 0 { MSG_ReadLong() } else { 0 };
     if msg_badread != 0 { return 0; }
     if continuation != 0 {
-        let format = if models_dirty.is_null() { b"soundlist %d %d\0" } else { b"modellist %d %d\0" };
-        q_snprintf(reply, 40, format.as_ptr().cast(), server, continuation);
+        let step = if models_dirty.is_null() { SignonStep::SoundList } else { SignonStep::ModelList };
+        HWCL_BuildSignon(reply, step, server, continuation);
         return 0;
     }
     count.max(index)

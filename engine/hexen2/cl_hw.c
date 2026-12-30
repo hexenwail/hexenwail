@@ -294,9 +294,12 @@ static void HWCL_LoadSounds (void)
 	Host_Propagate (HWCL_PrecacheTEntSounds ());
 }
 
+static void HWCL_FinishSignon (void);
+#include "cl_hw_download.inc"
+
 static void HWCL_FinishSignon (void)
 {
-	HWCL_StringCmd (va ("begin %d", hwcl_servercount));
+	HWCL_SendSignon (HWCL_BEGIN);
 	if (!cl.worldmodel)
 		Host_Error ("HexenWorld signon without a world map");
 	cls.signon = SIGNONS;
@@ -305,8 +308,6 @@ static void HWCL_FinishSignon (void)
 	SCR_EndLoadingPlaque ();
 	Con_Printf ("HexenWorld signon complete: %s.\n", cl.mapname);
 }
-
-#include "cl_hw_download.inc"
 
 extern int HWCL_ReadPrecacheList (char names[][MAX_QPATH], int limit, int chunked,
 		int count, int *models_dirty, int server, char reply[40]);
@@ -410,7 +411,7 @@ static void HWCL_ParseServerData (void)
 			hwcl_protocol, data.gamedir, data.levelname, data.player,
 			data.spectator ? ", spectator" : "");
 	SCR_SetLoadingStatus ("Receiving sound list");
-	HWCL_StringCmd (va ("soundlist %d 0", hwcl_servercount));
+	HWCL_SendSignon (HWCL_SOUNDLIST);
 }
 
 static void HWCL_ParsePacketEntities (qboolean delta)

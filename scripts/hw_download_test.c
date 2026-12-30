@@ -147,7 +147,7 @@ static size_t q_strlcpy (char *dst, const char *src, size_t siz)
 	return len;
 }
 
-static int q_snprintf (char *str, size_t size, const char *fmt, ...)
+int q_snprintf (char *str, size_t size, const char *fmt, ...)
 {
 	va_list	ap;
 	int	n;

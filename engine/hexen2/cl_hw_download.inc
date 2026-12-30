@@ -186,6 +186,20 @@ static qboolean HWCL_StartNextPrecacheFile (hwcl_dltype_t type)
 	return false;
 }
 
+typedef enum {
+	HWCL_SOUNDLIST, HWCL_MODELLIST, HWCL_PRESPAWN, HWCL_BEGIN
+} hwcl_signon_step_t;
+
+extern void HWCL_BuildSignon (char reply[40], hwcl_signon_step_t step, int server, int offset);
+
+static void HWCL_SendSignon (hwcl_signon_step_t step)
+{
+	char reply[40];
+
+	HWCL_BuildSignon (reply, step, hwcl_servercount, 0);
+	HWCL_StringCmd (reply);
+}
+
 static void HWCL_SoundNextDownload (void)
 {
 	if (HWCL_StartNextPrecacheFile (hwcl_dl_sound))
@@ -194,7 +208,7 @@ static void HWCL_SoundNextDownload (void)
 	HWCL_CancelDownload ();
 	HWCL_LoadSounds ();
 	SCR_SetLoadingStatus ("Receiving model list");
-	HWCL_StringCmd (va ("modellist %d 0", hwcl_servercount));
+	HWCL_SendSignon (HWCL_MODELLIST);
 }
 
 static void HWCL_ModelNextDownload (void)
@@ -217,7 +231,7 @@ static void HWCL_ModelNextDownload (void)
 	}
 	Con_Printf ("HexenWorld precache lists received; requesting signon.\n");
 	SCR_SetLoadingStatus ("Receiving world state");
-	HWCL_StringCmd (va ("prespawn %d 0", hwcl_servercount));
+	HWCL_SendSignon (HWCL_PRESPAWN);
 }
 
 extern int HWCL_NextSkinFile (const scoreboard_t *scores, const hwcl_player_presentation_t *players,

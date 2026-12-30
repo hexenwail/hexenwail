@@ -2059,6 +2059,15 @@ static void precache_lists (void)
 	char reply[40];
 	int dirty = 0;
 
+	HWCL_BuildSignon (reply, HWCL_SOUNDLIST, 7, 0);
+	assert (!strcmp (reply, "soundlist 7 0"));
+	HWCL_BuildSignon (reply, HWCL_MODELLIST, -2147483647 - 1, -2147483647 - 1);
+	assert (!strcmp (reply, "modellist -2147483648 -2147483648"));
+	HWCL_BuildSignon (reply, HWCL_PRESPAWN, 7, 0);
+	assert (!strcmp (reply, "prespawn 7 0"));
+	HWCL_BuildSignon (reply, HWCL_BEGIN, 7, 0);
+	assert (!strcmp (reply, "begin 7"));
+
 	packet_begin (legacy, sizeof(legacy));
 	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, reply) == 3);
 	assert (!*reply && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
