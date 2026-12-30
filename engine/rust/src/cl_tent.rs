@@ -1144,11 +1144,16 @@ extern "C" fn try_meteor_wave(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_MeteorImpact"]
-extern "C" fn meteor_impact(
-    ex: &mut ExplosionMotion, distance: &mut f32, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
-) -> i32 {
-    *distance = (*distance as f64 - 1600.0 * dt) as f32;
+#[repr(C)]
+struct MeteorFlight {
+    origin: Vec3,
+    previous: Vec3,
+    distance: f32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn meteor_impact(ex: &mut MeteorFlight, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32) -> i32 {
+    ex.distance = (ex.distance as f64 - 1600.0 * dt) as f32;
     let bursts = if dt <= 0.05 { 12 } else { 5 };
     if ex.distance <= 0.0 { return bursts; }
 
@@ -1177,13 +1182,17 @@ type BurstEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 // Allocation can recycle the meteor itself. Pass the live centre through
 // both callbacks without borrowing the slot across sprite emission.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryMeteorBurst"]
-extern "C" fn try_meteor_burst(
-    centre: *mut f32, count: i32, now: f64, draw: extern "C" fn() -> i32,
+#[export_name = "HWCL_TryMeteorStep"]
+extern "C" fn try_meteor_step(
+    slot: *mut u8, flight: &mut MeteorFlight, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
+    commit: extern "C" fn(*mut u8, &MeteorFlight) -> *mut f32, now: f64, draw: extern "C" fn() -> i32,
     resolve: BurstModel, emit: BurstEmit,
     sound: extern "C" fn(i32, *mut f32) -> i32,
     retire: extern "C" fn(*mut u8),
 ) -> i32 {
+    let count = meteor_impact(flight, dt, empty);
+    let centre = commit(slot, flight);
+    if count == 0 { return 0; }
     let status = try_burst_sprites(61, centre, count, 1, now, draw, resolve, emit);
     if status != 0 { return status; }
     let id = effect_sound(61, 0, draw);

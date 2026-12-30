@@ -215,7 +215,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
                        HWCL_TryGrenadeSound HWCL_TryGrenadePieces \
-                       HWCL_TryMeteorWave HWCL_MeteorImpact \
+                       HWCL_TryMeteorWave HWCL_TryMeteorStep \
                        HWCL_TryReadRavenSmoke \
                        HWCL_TEntHexen2Type \
                        CL_EmitImpact HWCL_ReadImpact \
@@ -224,7 +224,6 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
                        HWCL_TryReadFlames \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
-                       HWCL_TryMeteorBurst \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_TryReadGibs \
                        HWCL_FindOrigin \
