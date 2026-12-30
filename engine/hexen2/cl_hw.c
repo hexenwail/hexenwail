@@ -22,6 +22,7 @@ extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
 extern int CL_ReadLightstyle (int hw);
 extern void HWCL_ReadScore (int service);
+extern qboolean HWCL_SkipPresentation (int service);
 extern int HWCL_TrySound (int service);
 extern int CL_TryDisplay (int service, int hw);
 extern int HWCL_TryPrint (int service);
@@ -80,7 +81,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_SELLSCREEN 33
 #define HW_SVC_SMALLKICK 34
 #define HW_SVC_BIGKICK 35
-#define HW_SVC_UPDATEPING 36
 #define HW_SVC_UPDATEENTERTIME 37
 #define HW_SVC_UPDATESTATLONG 38
 #define HW_SVC_MUZZLEFLASH 39
@@ -113,21 +113,11 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_RAINEFFECT 66
 #define HW_SVC_PACKMISSILE 67
 #define HW_SVC_INDEXED_PRINT 68
-#define HW_SVC_TARGETUPDATE 69
 #define HW_SVC_NAME_PRINT 70
 #define HW_SVC_SOUND_UPDATE_POS 71
 #define HW_SVC_UPDATE_PIV 72
 #define HW_SVC_PLAYER_SOUND 73
 #define HW_SVC_UPDATEPCLASS 74
-#define HW_SVC_UPDATEDMINFO 75
-#define HW_SVC_UPDATESIEGEINFO 76
-#define HW_SVC_UPDATESIEGETEAM 77
-#define HW_SVC_UPDATESIEGELOSSES 78
-#define HW_SVC_HASKEY 79
-#define HW_SVC_NONEHASKEY 80
-#define HW_SVC_ISDOC 81
-#define HW_SVC_NODOC 82
-#define HW_SVC_PLAYERSKIPPED 83
 typedef enum
 {
 	hwcl_disconnected,
@@ -1201,7 +1191,6 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TrySound (svc_sound));
 			break;
 		case HW_SVC_UPDATEFRAGS:
-		case HW_SVC_UPDATEPING:
 		case HW_SVC_UPDATEENTERTIME:
 			HWCL_ReadScore (command);
 			break;
@@ -1347,11 +1336,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_PACKMISSILE:
 			HWCL_ParsePackedMissiles ();
 			break;
-		case HW_SVC_TARGETUPDATE:
-			MSG_ReadByte ();
-			MSG_ReadByte ();
-			MSG_ReadByte ();
-			break;
 		case HW_SVC_SOUND_UPDATE_POS:
 			Host_Propagate (HWCL_TrySound (svc_sound_update_pos));
 			break;
@@ -1360,30 +1344,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_PLAYER_SOUND:
 			Host_Propagate (HWCL_TrySound (HW_SVC_PLAYER_SOUND));
-			break;
-		case HW_SVC_HASKEY:
-		case HW_SVC_NONEHASKEY:
-		case HW_SVC_ISDOC:
-		case HW_SVC_NODOC:
-			MSG_ReadByte ();
-			MSG_ReadByte ();
-			break;
-		case HW_SVC_PLAYERSKIPPED:
-			MSG_ReadByte ();
-			break;
-		case HW_SVC_UPDATEDMINFO:
-			MSG_ReadByte ();
-			MSG_ReadShort ();
-			MSG_ReadByte ();
-			break;
-		case HW_SVC_UPDATESIEGEINFO:
-			MSG_ReadByte ();
-			MSG_ReadByte ();
-			break;
-		case HW_SVC_UPDATESIEGETEAM:
-		case HW_SVC_UPDATESIEGELOSSES:
-			MSG_ReadByte ();
-			MSG_ReadByte ();
 			break;
 		case HW_SVC_SOUNDLIST:
 			HWCL_ParsePrecacheList (false);
@@ -1429,9 +1389,9 @@ static void HWCL_ParseServerMessage (void)
 			}
 			break;
 		default:
-			/* Do not desynchronise the reader by guessing unknown message sizes.
-			 * Baselines, entities, and presentation messages are parsed by the
-			 * next client-state adapter layer. */
+			if (HWCL_SkipPresentation (command))
+				break;
+			/* Never guess the size of an unknown record. */
 			Con_DPrintf ("HexenWorld server message %d awaits state adapter.\n",
 					command);
 			return;

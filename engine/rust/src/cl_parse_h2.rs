@@ -1713,13 +1713,28 @@ unsafe extern "C" fn hw_score(service: i32) {
     let slot = byte();
     match service {
         svc::UPDATE_FRAGS => read_frags(score_slot(slot)),
-        36 => { short(); } // HW_SVC_UPDATEPING: no ping column in H2
         37 => { // HW_SVC_UPDATEENTERTIME, not H2's updateclass
             let time = float();
             if let Some(score) = score_slot(slot) { (*score).enter_time = time; }
         }
         _ => unreachable!(),
     }
+}
+
+// HW-only services without a maintained client presentation. A failed
+// short leaves the cursor in place; a subsequent byte may still consume
+// the last octet. Preserve field reads rather than skipping a byte count.
+#[export_name = "HWCL_SkipPresentation"]
+unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
+    match service {
+        36 => { byte(); short(); }          // updateping: slot, ping
+        69 => { byte(); byte(); byte(); }   // targetupdate: angle, pitch, distance
+        75 => { byte(); short(); byte(); }  // updatedminfo
+        76..=82 => { byte(); byte(); }      // siege info/team/losses, key and doc flags
+        83 => { byte(); }                   // playerskipped
+        _ => return 0,
+    }
+    1
 }
 
 impl Packet {
