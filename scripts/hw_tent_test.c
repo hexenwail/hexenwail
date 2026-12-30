@@ -166,9 +166,11 @@ void R_BlobExplosion (vec3_t o) { record ('b', o); }
 
 static int verbose;
 static int model_warnings;
-static void Con_DPrintf (const char *fmt, ...)
+#define Con_DPrintf(...) CON_Printf (2, __VA_ARGS__)
+void CON_Printf (unsigned flags, const char *fmt, ...)
 {
 	va_list ap;
+	(void)flags;
 	if (strstr (fmt, "temp entity model")) model_warnings++;
 	if (!verbose)
 		return;
@@ -771,7 +773,7 @@ static void test_puff_motion (void)
 	hwcl_explosion_t *parent = HWCL_NewExplosion (HWM_BSPARK);
 	VectorSet (parent->origin, 10, 20, 30);
 	puff_roll = 0;
-	int status = HWCL_TryTeleportPuff (parent, 2.4, .1, 5, HWCL_StopPuffs, HWCL_TryEffectModel,
+	int status = HWCL_TryTeleportPuff (parent, 2.4, .1, 5, HWCL_StopPuffs,
 			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
 	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
 			"puff schedules parent and installs orbit update", -1);
@@ -794,7 +796,7 @@ static void test_puff_motion (void)
 	fill_pool ();
 	parent = hwcl_explosions;
 	VectorSet (parent->origin, 16, 28, 30);
-	status = HWCL_TryTeleportPuff (parent, 3, .1, 3, HWCL_StopPuffs, HWCL_TryEffectModel,
+	status = HWCL_TryTeleportPuff (parent, 3, .1, 3, HWCL_StopPuffs,
 			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
 	puff = *parent;
 	expect (!status && puff.startTime == 3.01 && puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
@@ -1005,7 +1007,7 @@ static void test_effects (void)
 		int created;
 		expect (!HWCL_TryBeam (beams[i].profile, 5, beams[i].tag, start, end,
 			(beams[i].flags & 16) ? start : NULL, &created, rand,
-			HWCL_TryEffectModel, HWCL_SubmitBeam) && created &&
+			1, HWCL_SubmitBeam) && created &&
 			stream_layers[0] == HWCL_TEntModel (primary[type - HWTE_STREAM_SUNSTAFF1]),
 			"generated stream primary model", type);
 		expect (last_stream_type == type && last_stream_tag == beams[i].tag &&
@@ -1027,7 +1029,7 @@ static void test_effects (void)
 		cancel_model = 3;
 		int created;
 		int status = HWCL_TryBeam (power ? HWBEAM_POWER : HWBEAM_SUN, 5, 1,
-				vec3_origin, vec3_origin, NULL, &created, rand, HWCL_TryEffectModel, HWCL_SubmitBeam);
+				vec3_origin, vec3_origin, NULL, &created, rand, 1, HWCL_SubmitBeam);
 		cancel_model = 0;
 		expect (!created && !stream_calls && status == 3,
 				"cancelled layer never publishes a beam", power);
@@ -2100,7 +2102,7 @@ static void test_effects (void)
 		srand (42);
 		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
 				HWCL_TEntEntityOrigin, rand, capture_bolt, HWCL_TEntDirection,
-				cl.time, HWCL_TryEffectModel, HWCL_EmitMotion);
+				cl.time, HWCL_EmitMotion);
 		int next = rand ();
 		srand (42);
 		(void)rand (); /* sound variant */
@@ -3218,7 +3220,7 @@ static void test_effects (void)
 		emitter.data = 245.5f;
 		meteor_roll = roll - 6; /* first launch precedes the fractional roll */
 		int status = HWCL_TryMeteorWave (&emitter, 3.25, .0625, draw_meteor,
-				HWCL_TryEffectModel, HWCL_MeteorBlastThink, HWCL_AllocChild, HWCL_EmitChild);
+				HWCL_MeteorBlastThink, HWCL_AllocChild, HWCL_EmitChild);
 		int count = 1 + (roll == 125);
 		expect (!status && live_explosions () == count && meteor_roll == roll + 1 + 6 * (count - 1),
 			"meteor threshold follows six draws and is inclusive", roll);
@@ -3440,7 +3442,7 @@ static void test_effects (void)
 		int loads = mod_calls;
 		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt,
 				ex->oldorg, ex->origin, R_RocketTrail, draw_sound,
-				HWCL_TryEffectModel, HWCL_AllocChild, HWCL_EmitChild);
+				HWCL_AllocChild, HWCL_EmitChild);
 		expect (!status && live_explosions () == 1 + rates[i].spawn &&
 				mod_calls == loads + rates[i].spawn &&
 				(!rates[i].spawn || hwcl_explosions[1].model == HWCL_TEntModel (HWM_RING)),
@@ -5018,7 +5020,7 @@ static void check_debris (void)
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
 		int status = HWCL_TryReadChunks (HWTE_CHUNK, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
-				1.0 / RAND_MAX, draw_debris, HWCL_TryEffectModel, HWCL_EmitDebris);
+				1.0 / RAND_MAX, draw_debris, HWCL_EmitDebris);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
 			piece->skin == cases[i].skin && piece->flags == cases[i].flags &&
