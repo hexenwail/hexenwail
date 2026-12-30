@@ -163,7 +163,8 @@ enum
 	HWM_COUNT
 };
 
-_Static_assert (HWM_COUNT == 87, "cl_tent.rs effect model layout");
+_Static_assert (HWM_SPLNTER1 == 7 && HWM_GHOST == 46 && HWM_COUNT == 87,
+		"cl_tent.rs effect model layout");
 extern int HWCL_TryTEntModel (int id, qmodel_t **out, const char **missing);
 extern void HWCL_ClearTEntModels (void);
 
