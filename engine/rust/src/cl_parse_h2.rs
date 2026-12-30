@@ -1033,7 +1033,7 @@ unsafe fn hw_print(service: i32) -> i32 {
 
 // The full byte range names valid styles. H2 treats a missing index as
 // fatal before reading the map; HW still attempts the string read.
-pub(super) unsafe fn read_lightstyle(hw: bool) -> bool {
+pub(crate) unsafe fn read_lightstyle(hw: bool) -> bool {
     let index = byte();
     if index < 0 && !hw { return false; }
     let map = string();
@@ -1062,7 +1062,7 @@ fn normalized(mut a: f32) -> f32 {
 }
 // H2 rejects a bad index before reading its value. HW discards the
 // complete record instead, so the next command stays aligned.
-pub(super) unsafe fn read_stat(stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
+pub(crate) unsafe fn read_stat(stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
     let value = if compact { byte() } else { long() };
     stats.get_mut(index as usize).map(|slot| core::mem::replace(slot, value))
 }
