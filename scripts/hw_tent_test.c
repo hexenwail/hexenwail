@@ -1826,7 +1826,10 @@ static void test_effects (void)
 			for (int j = 0; j < 3; ++j)
 				expect (ex->avel[j] == rand () % 850 - 425, "debris spin", r);
 			expect (ex->scale == 80 + rand () % 40, "debris scale", r);
-			(void)rand (); /* model */
+			expect (ex->model == HWCL_TEntModel (HWM_FLESH1 + rand () % 3) &&
+				ex->exflags == HWEX_ROTATE && ex->frameFunc == HWCL_ChunkThink &&
+				ex->data == THINGTYPE_FLESH && ex->startTime == cl.time && ex->endTime == cl.time + 4,
+				"gib model follows launch draws and retains rotating flesh motion", n);
 		}
 		expect (rand () == next, "debris RNG cursor including missing models", r);
 	}
@@ -3267,6 +3270,9 @@ static void check_impact_angles (void)
 	}
 }
 
+static int debris_draws, debris_percentile;
+static int draw_debris (void) { return ++debris_draws == 14 ? debris_percentile : 0; }
+
 static void check_debris (void)
 {
 	/* 0.42 and 0.84 round below their double thresholds. */
@@ -3283,11 +3289,12 @@ static void check_debris (void)
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
 	{
 		hwcl_explosion_t piece = {0};
-		const int rolls[13] = {0};
+		debris_draws = 0;
+		debris_percentile = cases[i].roll;
 		const vec3_t source = {0};
 		int model = HWCL_LaunchChunk (&piece, source, 1, 0, 1.0 / RAND_MAX,
-				rolls, cases[i].material, cases[i].roll, 0);
-		expect (HWM_SPLNTER1 + model == cases[i].model &&
+				cases[i].material, 0, draw_debris);
+		expect (debris_draws == 14 && HWM_SPLNTER1 + model == cases[i].model &&
 			piece.skin == cases[i].skin && piece.flags == cases[i].flags,
 			"chunk model, skin and draw flags", cases[i].material);
 	}
