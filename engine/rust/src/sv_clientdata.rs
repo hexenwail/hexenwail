@@ -5,8 +5,28 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
-use crate::sizebuf::SizeBufC;
+use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_center::center_axis;
+
+/// Append as one write so the destination's overflow policy applies to the
+/// whole record. The source remains staged for subsequent recipients.
+pub(crate) unsafe fn append(dst: *mut SizeBufC, src: *const SizeBufC) {
+    SZ_Write(dst, (*src).data.cast(), (*src).cursize);
+}
+
+/// HW stages each spawned client's datagram immediately after its reliable
+/// bytes. Do not split these into two passes: overflow order is observable.
+pub(crate) unsafe fn distribute<T>(
+    reliable: *mut SizeBufC,
+    recipients: impl Iterator<Item = (T, *mut SizeBufC)>,
+    after_reliable: impl Fn(T),
+) {
+    for (client, msg) in recipients {
+        append(msg, reliable);
+        after_reliable(client);
+    }
+    SZ_Clear(reliable);
+}
 
 /// Compare before integer conversion: fractional and NaN scores stay dirty.
 /// HW can change host_client during a write, so resolve its fields afresh
