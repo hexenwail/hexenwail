@@ -21,7 +21,7 @@ mutants=(
 	'comment only|s/Every other stat/Each other stat/'
 	'missing models use zero|s/\Q*slot = -1;\E/*slot = 0;/'
 	'swap damage saved for taken|s/\Qf.damage, save, take,\E/f.damage, take, save,/'
-	'leave fixangle set|s/\Q*fixangle = 0.0;\E/*fixangle = 1.0;/'
+	'leave fixangle set|s/            fixangle,\n/            \&mut (*fixangle).clone(),\n/'
 	'NaN target distance not clamped|s/if dist < 255\.0/if !(dist >= 255.0)/'
 	'disable spectator tracking|s/track > 0/track > 32/'
 	'stat 255 sent long|s/\.\.=255/..255/'

@@ -818,6 +818,27 @@ static void directed(int rust, struct observation *pair)
 	VectorClear(EDICT(0)->v.origin);
 	VectorClear(EDICT(0)->v.mins);
 	VectorClear(EDICT(0)->v.maxs);
+
+	phase = "directed setangle";
+	cl->edict->v.angles[0] = 90;
+	cl->edict->v.angles[1] = -45;
+	cl->edict->v.angles[2] = 180;
+	for (int capacity = 3; capacity <= 4; ++capacity) {
+		const byte expected[] = {svc_setangle, 64, 224, 128};
+		byte data[4];
+		sizebuf_t msg;
+		init_buffer(&msg, data, capacity, 0, "setangle");
+		cl->edict->v.fixangle = -1;
+		CALL(SV_WriteClientdataToMessage, cl, &msg);
+		CHECK(!cl->edict->v.fixangle);
+		CHECK(msg.overflowed == (capacity == 3));
+		CHECK(msg.cursize == (capacity == 3 ? 1 : 4));
+		CHECK(!memcmp(data, expected + (capacity == 3 ? 3 : 0), msg.cursize));
+		SZ_Clear(&msg);
+		CALL(SV_WriteClientdataToMessage, cl, &msg);
+		CHECK(!msg.cursize);
+	}
+	VectorClear(cl->edict->v.angles);
 	obs = NULL;
 }
 
