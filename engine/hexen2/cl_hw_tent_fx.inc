@@ -542,7 +542,7 @@ _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke ==
 extern int HWCL_ChunkImpact (hwcl_explosion_t *ex, int material,
 		float (*normalize)(vec3_t), int (*random_draw)(void));
 extern int HWCL_StepChunk (hwcl_explosion_t *ex, int material, int moving,
-		double now, double dt, double gravity);
+		double now, double dt, double gravity, vec3_t smoke, int (*random_draw)(void));
 
 static float HWCL_ImpactSpeed (vec3_t velocity)
 {
@@ -551,7 +551,7 @@ static float HWCL_ImpactSpeed (vec3_t velocity)
 
 static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
-	vec3_t	oldorg;
+	vec3_t smoke = {0};
 	int trail, moving = HWCL_TEntEmpty (ex->origin);
 
 	if (!moving)
@@ -567,20 +567,10 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 			HWCL_TEntSound (HWS_DROPFIZZLE, ex->origin);
 	}
 
-	trail = HWCL_StepChunk (ex, (int)ex->data, moving, cl.time, host_frametime, movevars.gravity);
-	if (trail == rt_smoke)
-	{
-		VectorCopy (ex->oldorg, oldorg);
-		if (!moving)
-		{	/* resting meteors still give off smoke */
-			oldorg[0] += (rand() % 7) - 3;
-			oldorg[1] += (rand() % 7) - 3;
-			oldorg[2] += 16;
-		}
-		R_RocketTrail (oldorg, ex->origin, rt_smoke);
-	}
-	else if (trail >= 0)
-		R_RocketTrail (ex->oldorg, ex->origin, trail);
+	trail = HWCL_StepChunk (ex, (int)ex->data, moving, cl.time, host_frametime,
+			movevars.gravity, smoke, rand);
+	if (trail >= 0)
+		R_RocketTrail (trail == rt_smoke ? smoke : ex->oldorg, ex->origin, trail);
 }
 
 extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, double now, int ice,
