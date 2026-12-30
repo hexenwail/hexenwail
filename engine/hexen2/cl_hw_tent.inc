@@ -130,7 +130,7 @@ static void HWCL_SkipBytes (int count)
 }
 
 /* Keep the active protocol's coordinate reader and MSG cursor in C. */
-static int HWCL_ReadBeamPoint (vec3_t point)
+static int HWCL_ReadTEntPoint (vec3_t point)
 {
 	HWCL_ReadCoords (point);
 	return !msg_badread;
@@ -151,6 +151,7 @@ static int hwte_size_mismatches;
 _Static_assert (HWTE_GUNSHOT == 2 && HWTE_TAREXPLOSION == 4 &&
 		HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13,
 		"cl_tent.rs impact kinds");
+extern int HWCL_ReadImpact (int kind, vec3_t pos, int (*read_byte)(void), int (*read_point)(vec3_t));
 extern void CL_EmitImpact (vec3_t pos, int kind, unsigned char impacts);
 
 /* Returns false only for a type byte no HexenWorld server sends, where the
@@ -158,7 +159,6 @@ extern void CL_EmitImpact (vec3_t pos, int kind, unsigned char impacts);
  * packet rather than misread it. */
 static qboolean HWCL_ParseTempEntity (void)
 {
-	vec3_t	pos;
 	int	type, h2type, count, ent, start, allocs, streams;
 
 	type = MSG_ReadByte ();
@@ -178,9 +178,10 @@ static qboolean HWCL_ParseTempEntity (void)
 	case HWTE_BLOOD:
 	case HWTE_LIGHTNINGBLOOD:
 	case HWTE_TAREXPLOSION:
-		count = (type == HWTE_GUNSHOT || type == HWTE_BLOOD) ? MSG_ReadByte () : 1;
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
+	{
+		vec3_t pos = {0};
+		count = HWCL_ReadImpact (type, pos, MSG_ReadByte, HWCL_ReadTEntPoint);
+		if (count < 0)
 			return true;
 #ifdef GLQUAKE
 		if (type == HWTE_TAREXPLOSION)
@@ -190,12 +191,13 @@ static qboolean HWCL_ParseTempEntity (void)
 		if (type == HWTE_TAREXPLOSION)
 			HWCL_TEntSound (HWS_R_EXP3, pos);
 		return true;
+	}
 
 	case HWTE_SUNSTAFF_CHEAP:
 	case HWTE_CHAINLIGHTNING:
 		ent = MSG_ReadShort ();
 		if (!msg_badread)
-			HWCL_ReadBeam (type, ent, MSG_ReadByte, HWCL_ReadBeamPoint,
+			HWCL_ReadBeam (type, ent, MSG_ReadByte, HWCL_ReadTEntPoint,
 					cl.worldmodel ? HWCL_SunSegment : NULL, cl.worldmodel ? HWCL_ChainSegment : NULL);
 		return true;
 

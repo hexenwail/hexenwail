@@ -19,6 +19,8 @@ const SUPER: i32 = 1;
 const GUN: i32 = 2;
 const EXPLODE: i32 = 3;
 const TAR: i32 = 4;
+const BLOOD: i32 = 12;
+const LIGHTNING_BLOOD: i32 = 13;
 const WIZ: i32 = 7;
 const KNIGHT: i32 = 8;
 const LIGHTNING1: i32 = 5;
@@ -1945,8 +1947,6 @@ extern "C" {
 /// synchronous particle calls. The script name comes from static storage.
 #[export_name = "CL_EmitImpact"]
 unsafe extern "C" fn emit_impact(pos: *mut Vec3, kind: i32, impacts: u8) {
-    const BLOOD: i32 = 12;
-    const LIGHTNING_BLOOD: i32 = 13;
     if kind == TAR {
         // SAFETY: both readers supply a complete writable local position.
         // Only HW adds a scorch, before dispatch; each host owns its sound.
@@ -2175,6 +2175,28 @@ pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
     )
 }
 
+// Both protocols require a complete point before any renderer or mixer
+// call. Only HW gunshot and blood carry a count, and zero is valid.
+#[forbid(unsafe_code)]
+fn read_impact(
+    kind: i32, pos: &mut Vec3, hw_byte: Option<extern "C" fn() -> i32>,
+    point: impl FnOnce(&mut Vec3) -> bool,
+) -> Option<u8> {
+    let count = match (kind, hw_byte) {
+        (GUN | BLOOD, Some(byte)) => u8::try_from(byte()).ok()?,
+        _ => 1,
+    };
+    point(pos).then_some(count)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadImpact"]
+extern "C" fn hw_read_impact(
+    kind: i32, pos: &mut Vec3, byte: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
+) -> i32 {
+    read_impact(kind, pos, Some(byte), |out| point(out) != 0).map_or(-1, i32::from)
+}
+
 #[forbid(unsafe_code)]
 fn decode_fields(
     wire: i32,
@@ -2192,10 +2214,11 @@ fn decode_fields(
     e.quake = quake as i32;
     match e.kind {
         SPIKE | SUPER | GUN | WIZ | KNIGHT | EXPLODE | TAR => {
-            e.pos = point();
-            if bad_read() {
-                return Skip;
-            }
+            let count = read_impact(e.kind, &mut e.pos, None, |out| {
+                *out = point();
+                !bad_read()
+            });
+            if count.is_none() { return Skip; }
             if e.kind == EXPLODE { Blast } else { Impact }
         }
         LIGHTNING1 | LIGHTNING2 | LIGHTNING3 => {

@@ -220,7 +220,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_InitShotLayer \
                        HWCL_RavenSmoke \
                        HWCL_TEntHexen2Type \
-                       CL_EmitImpact \
+                       CL_EmitImpact HWCL_ReadImpact \
                        HWCL_InitShot HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
