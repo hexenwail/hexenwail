@@ -4108,7 +4108,7 @@ static void test_effects (void)
 		put_short ((unsigned)times[clock] >> 16);
 		srand (42);
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
-				!HWCL_TryReadFlames (1, HWCL_ReadTEntPoint, MSG_ReadByte, HWCL_ReadFlameTime,
+				!HWCL_TryReadFlames (HWTE_POWERFLAME, HWCL_ReadTEntPoint, MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK,
 					HWCL_TEntDirection, spiral_vectors, CL_AllocDlight, rand, q_sincosrad,
 					1.25, HWCL_TryEffectModelFrames, HWCL_TEntEmpty, capture_flame) &&
 				!msg_badread && msg_readcount == buf_len,

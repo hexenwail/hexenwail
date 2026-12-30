@@ -193,8 +193,6 @@ fn try_lightning_burst(
 
 #[cfg(feature = "cl_hw_serverdata")]
 type ExplosionUpdate = extern "C" fn(*mut u8);
-#[cfg(feature = "cl_hw_serverdata")]
-type ProjectileLight = extern "C" fn(&Vec3, f64, Option<extern "C" fn() -> i32>);
 
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
@@ -2037,8 +2035,8 @@ fn flame_pair(
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[export_name = "HWCL_TryReadFlames"]
 extern "C" fn try_read_flames<'a>(
-    power: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    time: extern "C" fn(&mut i32) -> i32, direction: DirectionFn,
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    long: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32, direction: DirectionFn,
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light, draw: extern "C" fn() -> i32,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),

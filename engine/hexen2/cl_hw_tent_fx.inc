@@ -414,7 +414,6 @@ _Static_assert (HWM_SUCWP1P == 74, "cl_tent.rs blood rain model");
 _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
 typedef void (*hwcl_explosion_update_fn)(hwcl_explosion_t *);
-typedef void (*hwcl_projectile_light_fn)(const vec3_t, double, int (*)(void));
 extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
 		dlight_t *(*alloc_light)(int),
@@ -859,8 +858,8 @@ extern int HWCL_TryReadHitLayers (int type, double now, double dt, int (*point)(
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
-extern int HWCL_TryReadFlames (int power, int (*point)(vec3_t), int (*byte_read)(void),
-		int (*time_read)(int *), void (*direction)(float, float, float, vec3_t),
+extern int HWCL_TryReadFlames (int type, int (*point)(vec3_t), int (*byte_read)(void),
+		int (*read_long)(void), int (*read_ok)(void), void (*direction)(float, float, float, vec3_t),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*alloc_light)(int),
 		int (*draw)(void), void (*sincos_rad)(float, float *, float *),
 		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
@@ -994,8 +993,8 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_FIREWALL:
 	case HWTE_POWERFLAME:
-		Host_Propagate (HWCL_TryReadFlames (type == HWTE_POWERFLAME, HWCL_ReadTEntPoint,
-				MSG_ReadByte, HWCL_ReadFlameTime, HWCL_TEntDirection, AngleVectors,
+		Host_Propagate (HWCL_TryReadFlames (type, HWCL_ReadTEntPoint,
+				MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK, HWCL_TEntDirection, AngleVectors,
 				CL_AllocDlight, rand, q_sincosrad, cl.time, HWCL_TryEffectModelFrames,
 				HWCL_TEntEmpty, HWCL_EmitMotion));
 		return;
