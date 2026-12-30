@@ -669,9 +669,8 @@ static void HWCL_EmitBonePiece (qmodel_t *model, int id, const vec3_t pos,
 	ex->data = 250;
 }
 
-typedef struct { int whole, threshold; } hwcl_meteor_wave_t;
-extern hwcl_meteor_wave_t HWCL_MeteorWave (double dt);
-extern int HWCL_NextMeteor (hwcl_meteor_wave_t *wave, int (*draw)(void));
+extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double dt, int (*draw)(void),
+		int (*resolve)(int, qmodel_t **), void (*emit)(hwcl_explosion_t *, qmodel_t *));
 extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, int (*draw)(void));
 extern int HWCL_MeteorImpact (hwcl_explosion_t *ex, float *distance, double dt,
 		int (*empty)(vec3_t));
@@ -699,27 +698,20 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 	ex->endTime = cl.time;
 }
 
+static void HWCL_EmitMeteor (hwcl_explosion_t *emitter, qmodel_t *model)
+{
+	/* Allocation can recycle the emitter itself. Read it only afterwards. */
+	hwcl_explosion_t *meteor = HWCL_AllocExplosion ();
+	meteor->model = model;
+	VectorCopy (emitter->origin, meteor->origin);
+	HWCL_LaunchMeteor (meteor, cl.time, rand);
+	meteor->frameFunc = HWCL_MeteorBlastThink;
+	meteor->data = emitter->data;
+}
+
 static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 {
-	hwcl_meteor_wave_t wave = HWCL_MeteorWave (host_frametime);
-	qmodel_t *model = NULL;
-	while (HWCL_NextMeteor (&wave, rand))
-	{
-		hwcl_explosion_t *ex2;
-		/* A rejected fractional-only wave must not touch the model cache. */
-		if (!model)
-		{
-			model = HWCL_TEntModel (HWM_TEMPMETR);
-			if (!model)
-				return;
-		}
-		ex2 = HWCL_AllocExplosion ();
-		ex2->model = model;
-		VectorCopy (ex->origin, ex2->origin);
-		HWCL_LaunchMeteor (ex2, cl.time, rand);
-		ex2->frameFunc = HWCL_MeteorBlastThink;
-		ex2->data = ex->data;
-	}
+	Host_Propagate (HWCL_TryMeteorWave (ex, host_frametime, rand, HWCL_TryEffectModel, HWCL_EmitMeteor));
 }
 
 _Static_assert (rt_blood == 2 && rt_vorpal == 11 && MLS_ABSLIGHT == 7,

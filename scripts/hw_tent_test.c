@@ -2409,11 +2409,11 @@ static void test_effects (void)
 
 	for (int roll = 125; roll <= 126; ++roll)
 	{
-		hwcl_meteor_wave_t wave = HWCL_MeteorWave (.0625);
+		reset_world ();
+		hwcl_explosion_t emitter = {0};
 		meteor_roll = roll;
-		expect (HWCL_NextMeteor (&wave, draw_meteor) && meteor_roll == roll &&
-			HWCL_NextMeteor (&wave, draw_meteor) == (roll == 125) &&
-			!HWCL_NextMeteor (&wave, draw_meteor) && meteor_roll == roll + 1,
+		int status = HWCL_TryMeteorWave (&emitter, .0625, draw_meteor, HWCL_TryEffectModel, HWCL_EmitMeteor);
+		expect (!status && live_explosions () == 1 + (roll == 125) && meteor_roll == roll + 1,
 			"meteor threshold is inclusive and consumed once", roll);
 	}
 	reset_world ();
@@ -2483,6 +2483,27 @@ static void test_effects (void)
 		expect (live_explosions () == count && mod_calls == attempt && rand () == next,
 			"meteor wave lookup, fractional roll and launch cursor", seed);
 	}
+	/* When the emitter is oldest, its first child replaces it. The
+	 * second launch must use the recycled position, not a saved copy. */
+	reset_world ();
+	for (n = 0; n < HWCL_MAX_EXPLOSIONS; ++n)
+	{
+		ex = HWCL_NewExplosion (HWM_NULL);
+		ex->startTime = cl.time - (n ? 1 : 2);
+		ex->endTime = cl.time + 1;
+	}
+	ex = hwcl_explosions;
+	ex->origin[2] = 77;
+	ex->data = 160;
+	host_frametime = .05;
+	srand (42);
+	HWCL_MeteorCrushSpawnThink (ex);
+	srand (42);
+	for (n = 0; n < 6; ++n) (void)rand ();
+	expect (ex->frameFunc == HWCL_MeteorBlastThink && !ex->data &&
+		hwcl_explosions[1].origin[0] == ex->origin[0] + (rand () % 160 - 80) &&
+		!hwcl_explosions[1].origin[2] && !hwcl_explosions[1].data,
+		"meteor wave follows recycled emitter", -1);
 	reset_world ();
 	begin (HWTE_METEOR_CRUSH);
 	put_coord3 (0, 0, 0);

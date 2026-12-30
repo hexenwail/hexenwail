@@ -216,7 +216,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_StepChunk HWCL_EmitTrailSprite HWCL_TeleportPuff \
                        HWCL_InitTrailSprite \
                        HWCL_GrenadeChannel HWCL_GrenadeBurst HWCL_PlanGrenadePiece \
-                       HWCL_MeteorWave HWCL_NextMeteor HWCL_LaunchMeteor HWCL_MeteorImpact \
+                       HWCL_TryMeteorWave HWCL_LaunchMeteor HWCL_MeteorImpact \
                        HWCL_InitShotLayer \
                        HWCL_RavenSmoke \
                        HWCL_TEntHexen2Type \
