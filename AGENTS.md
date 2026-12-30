@@ -34,11 +34,26 @@ So: **do the work in a worktree.**
 git twig new -b worktree-<slug> .worktrees/<slug> origin/master
 cd .worktrees/<slug>
 # ... edit, build, commit ...
-git twig remove .worktrees/<slug>   # once the branch has landed
+cd ../..
+git worktree remove .worktrees/<slug>   # required once landed and clean
 ```
 
 `.worktrees/<slug>` on a `worktree-<slug>` branch is the convention
 already in use here.
+
+Remove your checkout before ending the session once landed. Never force
+removal. Lock a checkout you need to keep between sessions with
+`git worktree lock --reason "..." .worktrees/<slug>` and unlock when done.
+Keep disposable builds and Nix scratch outside the checkout: run them via
+`bash scripts/with-scratch.sh bash -c 'cd "$TMPDIR"; ...'` (save the
+source path first if needed). Do not put persistent outputs in `$TMPDIR`.
+
+On Linux, run `bash scripts/install-worktree-gc.sh` from the main checkout
+to install or refresh the daily user timer. Preview with
+`python3 scripts/worktree-gc.py`. It warns at 5 GiB in the user journal,
+collects abandoned managed scratch after 24 hours and removes clean,
+unlocked, merged topic checkouts after 48 hours of inactivity. It never
+deletes branches. Disable with `systemctl --user disable --now hexenwail-gc.timer`.
 
 **`git twig`** ([leostera/git-twig](https://github.com/leostera/git-twig))
 takes `git worktree add`'s arguments and makes an ordinary worktree, but
