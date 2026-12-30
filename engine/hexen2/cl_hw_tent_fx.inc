@@ -1013,6 +1013,46 @@ static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
 	return true;
 }
 
+extern void HWCL_AcidBurst (hwcl_explosion_t *ex, double now, int frames,
+		int full, int light, int scale, int delay);
+extern void HWCL_AcidChunk (hwcl_explosion_t *ex, double now, const int rolls[10]);
+
+static void HWCL_AcidImpact (vec3_t pos, int blob)
+{
+	/* A ball uses just the first model, without a model-selection draw. */
+	static const int models[] = {HWM_AXPLSN_2, HWM_AXPLSN_1, HWM_AXPLSN_5, HWM_AXPLSN_5};
+	int full = host_frametime < 0.07;
+	int bursts = blob ? (full ? 12 : 5) : (full ? 5 : 3);
+	int chunks = blob ? (full ? 8 : 4) : 0;
+
+	while (bursts--)
+	{
+		int light, scale, delay;
+		hwcl_explosion_t *ex = HWCL_TEntBurstPiece (models, blob ? 4 : 1, pos, 3, blob ? 25 : 6, NULL);
+		if (!ex)
+			continue;
+		light = blob ? 1 : 160 + rand() % 24;
+		scale = rand() % 40;
+		delay = rand() % 50;
+		HWCL_AcidBurst (ex, cl.time, ex->model->numframes, full, light, scale, delay);
+	}
+	while (chunks--)
+	{
+		int rolls[10];
+		hwcl_explosion_t *ex = HWCL_NewExplosion (HWM_SUCWP2P);
+		if (!ex)
+			break;
+		for (int j = 0; j < 10; ++j)
+			rolls[j] = rand();
+		VectorCopy (pos, ex->origin);
+		HWCL_AcidChunk (ex, cl.time, rolls);
+		ex->frameFunc = HWCL_ChunkThink;
+		ex->exflags = HWEX_ROTATE;
+		ex->data = THINGTYPE_ACID;
+	}
+	HWCL_TEntSound (HWS_ACIDHIT, pos);
+}
+
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
  * The caller holds this to hwte_fixed_size[] byte for byte. */
@@ -1893,72 +1933,13 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		i = (host_frametime < 0.07) ? 0 : 2;
-		for ( ; i < 5; i++)
-		{
-			static const int	model = HWM_AXPLSN_2;
-
-			ex = HWCL_TEntBurstPiece (&model, 1, pos, 3, 6, NULL);
-			if (!ex)
-				continue;
-			if (host_frametime < 0.07)
-				ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
-			ex->abslight = 160 + (rand() % 24);
-			ex->skin = 0;
-			ex->scale = 80 + (rand() % 40);
-			ex->startTime = cl.time + ((rand() % 50) / 200.0);
-			ex->endTime = ex->startTime + ex->model->numframes * 0.05;
-		}
-		HWCL_TEntSound (HWS_ACIDHIT, pos);
+		HWCL_AcidImpact (pos, false);
 		return;
 
 	case HWTE_ACIDBLOB:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		i = (host_frametime < 0.07) ? 0 : 7;
-		for ( ; i < 12; i++)
-		{
-			static const int	models[4] = {
-				HWM_AXPLSN_2, HWM_AXPLSN_1, HWM_AXPLSN_5, HWM_AXPLSN_5
-			};
-			ex = HWCL_TEntBurstPiece (models, 4, pos, 3, 25, NULL);
-			if (!ex)
-				continue;
-			if (host_frametime < 0.07)
-				ex->flags |= MLS_ABSLIGHT|DRF_TRANSLUCENT;
-			ex->abslight = 1;
-			ex->skin = 0;
-			ex->scale = 80 + (rand() % 40);
-			ex->startTime = cl.time + ((rand() % 50) / 200.0);
-			ex->endTime = ex->startTime + ex->model->numframes * 0.05;
-		}
-		/* always make 8 meteors */
-		i = (host_frametime < 0.07) ? 0 : 4;
-		for ( ; i < 8; i++)
-		{
-			ex = HWCL_NewExplosion (HWM_SUCWP2P);
-			if (!ex)
-				break;
-			VectorCopy (pos, ex->origin);
-			ex->frameFunc = HWCL_ChunkThink;
-			ex->velocity[0] = (rand() % 500) - 250;
-			ex->velocity[1] = (rand() % 500) - 250;
-			ex->velocity[2] = (rand() % 200) + 200;
-			ex->angles[0] = rand() % 360;
-			ex->angles[1] = rand() % 360;
-			ex->angles[2] = rand() % 360;
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = (rand() % 850) - 425;
-			ex->avel[1] = (rand() % 850) - 425;
-			ex->avel[2] = (rand() % 850) - 425;
-			ex->scale = 45 + (rand() % 10);
-			ex->data = THINGTYPE_ACID;
-			ex->skin = 0;
-			VectorScale (ex->avel, 4.0, ex->avel);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + 4.0;
-		}
-		HWCL_TEntSound (HWS_ACIDHIT, pos);
+		HWCL_AcidImpact (pos, true);
 		return;
 
 	case HWTE_FIREWALL:
