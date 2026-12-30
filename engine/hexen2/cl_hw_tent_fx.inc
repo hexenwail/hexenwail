@@ -461,19 +461,14 @@ _Static_assert (HWM_SUCWP1P == 74, "cl_tent.rs blood rain model");
 
 _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
-typedef struct {
-	vec3_t origin;
-	int yaw, pitch, force, style, distance, speed, length, health;
-} hwcl_directional_t;
-extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(vec3_t),
-		int (*byte_read)(void), int (*short_read)(void));
 extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
 		void (*light)(const vec3_t, double),
 		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
 		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(void),
 		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float));
-extern int HWCL_TryGibs (hwcl_directional_t *packet, double now, double dt,
+extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
+		int (*short_read)(void), int (*read_ok)(void), double now, double dt, void (*blood)(const vec3_t),
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
 		int (*place)(const void *, int), int (*sound)(int, vec3_t));
 _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE == 62,
@@ -483,8 +478,6 @@ extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(voi
 		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t),
 		int (*sound)(int, vec3_t), int (*resolve)(int, qmodel_t **), int (*frames)(qmodel_t *),
 		void (*emit)(qmodel_t *, const void *, int));
-extern void HWCL_FlameStep (const vec3_t pos, int yaw, int pitch, vec3_t step,
-		vec3_t spiral, void (*direction)(float, float, float, vec3_t));
 
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
  * from svc_serverdata until the model list loads -- a window a temp entity
@@ -642,9 +635,6 @@ _Static_assert (HWS_EXPLODE == 4 && HWS_PURIFY2 == 20 && HWS_ACIDHIT == 27,
 
 _Static_assert (THINGTYPE_ICE == 18 && THINGTYPE_ACID == 21 && THINGTYPE_METEOR == 22,
 		"cl_tent.rs impact materials");
-extern int HWCL_TryImpactChunks (const vec3_t pos, int material, int shatter, int count,
-		double now, int (*draw)(void), int (*resolve)(int, qmodel_t **),
-		void (*emit)(qmodel_t *, const void *, int));
 
 static void HWCL_EmitDebris (qmodel_t *model, const void *motion, int material)
 {
@@ -686,8 +676,6 @@ static void HWCL_EmitBonePiece (qmodel_t *model, int check_space, const void *mo
 
 extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double now, double dt, int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), void (*emit)(hwcl_explosion_t *, qmodel_t *, const void *));
-extern int HWCL_MeteorImpact (hwcl_explosion_t *ex, float *distance, double dt,
-		int (*empty)(vec3_t));
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex);
 
 static int HWCL_MeteorEmpty (vec3_t point)
@@ -910,9 +898,6 @@ _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 _Static_assert (HWTE_SWORD_EXPLOSION == 50 && HWTE_FIREBALL == 54 &&
 		HWTE_SUNSTAFF_POWER == 55 && HWTE_CHAINLIGHTNING == 81 && HWM_VORPSHOK == 52 &&
 		HWM_BLAST == 56 && HWM_STSUNSF3 == 59, "cl_tent.rs spell models");
-extern int HWCL_TrySpellLayers (int type, const vec3_t pos, double now, int (*draw)(void),
-		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *));
-
 static void HWCL_EmitSpellLayer (qmodel_t *model, const void *motion)
 {
 	HWCL_NewMotion (model, motion);
@@ -924,8 +909,12 @@ _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 		HWM_AXPLSN_2 == 67 && HWM_AXPLSN_5 == 68, "cl_tent.rs burst model slots");
 typedef int (*hwcl_burst_model_fn)(int, const vec3_t, vec3_t, hwcl_explosion_t **, int *, int *);
 typedef void (*hwcl_burst_emit_fn)(hwcl_explosion_t *, const void *);
-extern int HWCL_TryMeteorBurst (vec3_t pos, int count, double now, int (*draw)(void),
-		hwcl_burst_model_fn resolve, hwcl_burst_emit_fn emit, int (*sound)(int, vec3_t));
+/* The burst may recycle its source slot. Keep the flight snapshot separate. */
+typedef struct { vec3_t origin, previous; float distance; } hwcl_meteor_flight_t;
+extern int HWCL_TryMeteorStep (hwcl_explosion_t *ex, hwcl_meteor_flight_t *flight, double dt,
+		int (*empty)(vec3_t), float *(*commit)(hwcl_explosion_t *, const hwcl_meteor_flight_t *),
+		double now, int (*draw)(void), hwcl_burst_model_fn resolve, hwcl_burst_emit_fn emit,
+		int (*sound)(int, vec3_t), void (*retire)(hwcl_explosion_t *));
 
 static int HWCL_TryBurstModel (int id, const vec3_t pos, vec3_t centre,
 		hwcl_explosion_t **slot, int *frames, int *recycled)
@@ -968,22 +957,33 @@ extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point
 		void (*chunk)(qmodel_t *, const void *, int),
 		hwcl_burst_model_fn sprite_model, hwcl_burst_emit_fn sprite, int (*sound)(int, vec3_t));
 
- static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
+static float *HWCL_CommitMeteor (hwcl_explosion_t *ex, const hwcl_meteor_flight_t *flight)
 {
-	R_RocketTrail (ex->oldorg, ex->origin, rt_fireball);
-	int count = HWCL_MeteorImpact (ex, &ex->data, host_frametime, HWCL_MeteorEmpty);
-	if (!count)
-		return;
+	ex->data = flight->distance;
+	VectorCopy (flight->origin, ex->origin);
+	return ex->origin;
+}
 
-	int status = HWCL_TryMeteorBurst (ex->origin, count, cl.time, rand,
-			HWCL_TryBurstModel, HWCL_EmitBurstSprite, HWCL_TryPlaySound);
-	if (status)
-	{
-		Host_Propagate (status);
-		return;
-	}
+static void HWCL_RetireMeteor (hwcl_explosion_t *ex)
+{
 	ex->model = NULL;
 	ex->endTime = cl.time;
+}
+
+static int HWCL_StepMeteor (hwcl_explosion_t *ex, double dt, int (*empty)(vec3_t))
+{
+	hwcl_meteor_flight_t flight;
+	VectorCopy (ex->origin, flight.origin);
+	VectorCopy (ex->oldorg, flight.previous);
+	flight.distance = ex->data;
+	return HWCL_TryMeteorStep (ex, &flight, dt, empty, HWCL_CommitMeteor, cl.time, rand,
+			HWCL_TryBurstModel, HWCL_EmitBurstSprite, HWCL_TryPlaySound, HWCL_RetireMeteor);
+}
+
+static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
+{
+	R_RocketTrail (ex->oldorg, ex->origin, rt_fireball);
+	Host_Propagate (HWCL_StepMeteor (ex, host_frametime, HWCL_MeteorEmpty));
 }
 
 static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
@@ -1079,11 +1079,6 @@ static void HWCL_EmitHitSprite (qmodel_t *model, const vec3_t pos, double start,
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
-typedef struct { vec3_t right, up; int server_time; } hwcl_flame_basis_t;
-extern int HWCL_TryEmitFlames (const vec3_t origin, const vec3_t delta, int count,
-		const hwcl_flame_basis_t *basis, int (*draw)(void), void (*sincos_rad)(float, float *, float *),
-		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
-		void (*emit)(qmodel_t *, const void *));
 extern int HWCL_TryReadFlames (int power, int (*point)(vec3_t), int (*byte_read)(void),
 		int (*time_read)(int *), void (*direction)(float, float, float, vec3_t),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), void (*light)(const vec3_t),
@@ -1265,18 +1260,15 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_PLAYER_DEATH:
-	{
-		hwcl_directional_t d = HWCL_ReadDirectionalEffect (type, HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort);
-		if (msg_badread)
-			return;
+		Host_Propagate (HWCL_TryReadGibs (HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort,
+				HWCL_EffectReadOK, cl.time, host_frametime,
 #ifdef GLQUAKE
-		R_AddDecal (d.origin, DECAL_BLOOD);
+				HWCL_ChunkBlood,
+#else
+				NULL,
 #endif
-
-		Host_Propagate (HWCL_TryGibs (&d, cl.time, host_frametime, rand, HWCL_TEntDirection,
-				HWCL_PlaceGib, HWCL_TryPlaySound));
+				rand, HWCL_TEntDirection, HWCL_PlaceGib, HWCL_TryPlaySound));
 		return;
-	}
 
 	case HWTE_PURIFY1_EFFECT:
 		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,

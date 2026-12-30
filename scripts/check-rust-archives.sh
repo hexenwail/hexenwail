@@ -193,7 +193,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryReadHitLayers HWCL_ProjectileDecal \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_TryReadShot \
-                       HWCL_ReadDirectionalEffect HWCL_TryReadPurifyImpact HWCL_FlameStep \
+                       HWCL_TryReadPurifyImpact HWCL_FlameStep \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_TryReadBeam \
                        HWCL_TryStepChunk \
@@ -203,7 +203,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_TryReadCubeBeam HWCL_TryReadLightningBurst \
                        HWCL_TryReadFlameImpact \
-                       HWCL_TrySpellLayers HWCL_TryReadSpellImpact \
+                       HWCL_TryReadSpellImpact \
                        HWCL_TryPointImpact \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryReadMissileFlash HWCL_TryReadTeleport \
@@ -215,24 +215,22 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
                        HWCL_TryGrenadeSound HWCL_TryGrenadePieces \
-                       HWCL_TryMeteorWave HWCL_MeteorImpact \
+                       HWCL_TryMeteorWave HWCL_TryMeteorStep \
                        HWCL_TryReadRavenSmoke \
                        HWCL_TEntHexen2Type \
                        CL_EmitImpact HWCL_ReadImpact \
                        HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
-                       HWCL_TryReadFlames HWCL_TryEmitFlames \
+                       HWCL_TryReadFlames \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
-                       HWCL_TryMeteorBurst \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
-                       HWCL_TryGibs \
+                       HWCL_TryReadGibs \
                        HWCL_FindOrigin \
                        HWCL_TryReadExplosionLine \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
                        HWCL_TryReadBoneHit \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
-                       HWCL_TryImpactChunks \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \
                        RenderVis_WalkSoft RenderVis_CullBox h2_rs_bind_pipeline h2_rs_brush h2_rs_sprite_alpha \
