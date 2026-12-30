@@ -1497,7 +1497,7 @@ fn read_hit_variant(
 #[export_name = "HWCL_TryReadHitLayers"]
 extern "C" fn try_read_hit_layers(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>, draw: extern "C" fn() -> i32,
+    draw: extern "C" fn() -> i32,
     particles: extern "C" fn(&mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
@@ -1509,7 +1509,11 @@ extern "C" fn try_read_hit_layers(
     let mut pos = [0.0; 3];
     let variant = read_hit_variant(kind, &mut pos, point, byte);
     if variant < 0 { return 0; }
-    if let Some(mark) = decal { mark(&pos, kind, variant, 0); }
+    // Bone and ice encode wall hits differently.
+    #[cfg(not(feature = "platform_web_soft"))]
+    if matches!((kind, variant), (36, 0) | (42, 1)) {
+        add_decal(&pos, 0);
+    }
     let id = match kind {
         36 => 5, // bone smoke
         42 => {
@@ -1534,23 +1538,10 @@ extern "C" fn try_read_hit_layers(
     status
 }
 
-// Bone and ice encode a wall hit differently. Crossbow flesh takes
-// precedence over the no-damage mark, but does not suppress its smoke.
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ProjectileDecal"]
-extern "C" fn projectile_decal(kind: i32, variant: i32, material: i32) -> i32 {
-    match (kind, variant, material) {
-        (40, _, 4) => 1, // blood
-        (36 | 40, 0, _) | (42, 1, _) => 0, // impact
-        _ => -1,
-    }
-}
-
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadCrossbowHit"]
 extern "C" fn try_read_crossbow_hit(
     point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>,
     orient: extern "C" fn(&Vec3, &mut Vec3),
     now: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
@@ -1562,7 +1553,11 @@ extern "C" fn try_read_crossbow_hit(
     let material = byte();
     let damage = byte();
     if material < 0 || damage < 0 { return 0; }
-    if let Some(mark) = decal { mark(&pos, 40, damage, material); }
+    // Flesh takes precedence over a no-damage mark without suppressing smoke.
+    #[cfg(not(feature = "platform_web_soft"))]
+    if material == FLESH || damage == 0 {
+        add_decal(&pos, (material == FLESH) as i32);
+    }
     let mut angles = [0.0; 3];
     orient(&direction, &mut angles);
     // A missing bolt still permits smoke on an invulnerable hit.
@@ -2588,6 +2583,12 @@ extern "C" {
     fn R_AddDecal(origin: &Vec3, kind: i32);
 }
 
+#[cfg(not(feature = "platform_web_soft"))]
+fn add_decal(pos: &Vec3, kind: i32) {
+    // SAFETY: the renderer reads the position synchronously on the client thread.
+    unsafe { R_AddDecal(pos, kind) }; // impact = 0, blood = 1, scorch = 2
+}
+
 // A script gets the number of impacts, not the fallback particle count.
 // A zero-count HW impact still reaches the script, but leaves no decal.
 /// # Safety
@@ -2613,9 +2614,8 @@ unsafe extern "C" fn emit_impact(pos: *mut Vec3, kind: i32, impacts: u8) {
     };
     #[cfg(not(feature = "platform_web_soft"))]
     if impacts != 0 {
-        // SAFETY: the renderer reads the caller's position synchronously.
-        let blood = matches!(kind, BLOOD | LIGHTNING_BLOOD) as i32;
-        unsafe { R_AddDecal(&*pos, blood) }; // DECAL_IMPACT = 0, DECAL_BLOOD = 1
+        // SAFETY: both readers supply a complete local position.
+        add_decal(unsafe { &*pos }, matches!(kind, BLOOD | LIGHTNING_BLOOD) as i32);
     }
     // SAFETY: the live renderer accepts a null direction. Script failure
     // leaves the position available for the legacy particle call.
@@ -2668,8 +2668,7 @@ mod live {
             Impact => unsafe { emit_impact(&mut e.pos, e.kind, 1) },
             Blast => {
                 #[cfg(not(feature = "platform_web_soft"))]
-                // SAFETY: the decal uses only the local decoded position.
-                unsafe { R_AddDecal(&e.pos, 2) };
+                add_decal(&e.pos, 2);
                 // SAFETY: client particle and light pools are live; neither
                 // call retains the packet or a reference to the local effect.
                 unsafe {

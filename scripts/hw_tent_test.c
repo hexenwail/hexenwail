@@ -1150,6 +1150,24 @@ static void test_effects (void)
 	}
 
 	for (int ice = 0; ice <= 1; ++ice)
+	for (int variant = 0; variant <= 255; ++variant)
+	{
+		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
+		reset_world ();
+		begin (type);
+		if (!ice) put_byte (variant);
+		put_coord3 (1, 2, 3);
+		if (ice) put_byte (variant);
+		run_exact (type, "projectile decal variant");
+#ifdef GLQUAKE
+		expect ((impact.calls[0] == 'I') == (variant == ice),
+				"only wall hits mark before other effects", variant);
+#else
+		expect (!strchr (impact.calls, 'I'), "software skips projectile marks", variant);
+#endif
+	}
+
+	for (int ice = 0; ice <= 1; ++ice)
 	{
 		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
 		reset_world ();
@@ -4316,11 +4334,6 @@ static void test_effects (void)
 		expect (!sound_draws && bone == (variant ? HWS_BONEHIT : HWS_BONEWAL) &&
 			ice == (variant == 1 ? HWS_ICEWALL : variant == 2 ? HWS_ICESHATTER : HWS_ICEFLESH),
 			"fixed impact sounds preserve the random cursor", variant);
-#ifdef GLQUAKE
-		expect (HWCL_ProjectileDecal (HWTE_HWBONEPOWER2, variant, 0) == (variant ? -1 : DECAL_IMPACT) &&
-			HWCL_ProjectileDecal (HWTE_ICEHIT, variant, 0) == (variant == 1 ? DECAL_IMPACT : -1),
-			"only bone and ice wall hits leave impact marks", variant);
-#endif
 		for (sound_roll = 0; sound_roll < 2; ++sound_roll)
 		{
 			sound_draws = 0;

@@ -394,20 +394,13 @@ _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
 _Static_assert (HWM_ARROWHIT == 4 && HWM_WHTSMK1 == 5, "cl_tent.rs crossbow layers");
 extern int HWCL_TryReadCrossbowHit (int (*point)(vec3_t), int (*byte_read)(void),
-		void (*decal)(const vec3_t, int, int, int), void (*orient)(const vec3_t, vec3_t),
+		void (*orient)(const vec3_t, vec3_t),
 		double now, int (*draw)(void), int (*resolve)(int, qmodel_t **),
 		void (*emit)(qmodel_t *, const void *));
 
 #ifdef GLQUAKE
 _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 &&
 		DECAL_BLOOD == 1, "cl_tent.rs projectile decals");
-extern int HWCL_ProjectileDecal (int type, int variant, int material);
-static void HWCL_AddProjectileDecal (const vec3_t pos, int type, int variant, int material)
-{
-	int decal = HWCL_ProjectileDecal (type, variant, material);
-	if (decal >= 0)
-		R_AddDecal (pos, decal);
-}
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
 extern int HWCL_TryReadCubeBeam (int (*pair)(int *, int *), int (*lookup)(int, vec3_t),
@@ -1041,7 +1034,7 @@ extern int HWCL_TryReadFlameImpact (double now, double dt, int (*point)(vec3_t),
 
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
 extern int HWCL_TryReadHitLayers (int type, double now, double dt, int (*point)(vec3_t), int (*byte_read)(void),
-		void (*decal)(const vec3_t, int, int, int), int (*draw)(void),
+		int (*draw)(void),
 		void (*particles)(vec3_t), int (*resolve)(int, qmodel_t **),
 		void (*chunk)(qmodel_t *, const void *, int),
 		int (*frames)(qmodel_t *), void (*sprite)(qmodel_t *, const vec3_t, double, double),
@@ -1151,11 +1144,6 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_XBOWHIT:
 		Host_Propagate (HWCL_TryReadCrossbowHit (HWCL_ReadTEntPoint, MSG_ReadByte,
-#ifdef GLQUAKE
-				HWCL_AddProjectileDecal,
-#else
-				NULL,
-#endif
 				HWCL_TEntVecToAngles, cl.time, rand, HWCL_TryEffectModel, HWCL_EmitMotion));
 		return;
 
@@ -1175,11 +1163,6 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWBONEPOWER2:
 	case HWTE_ICEHIT:
 		Host_Propagate (HWCL_TryReadHitLayers (type, cl.time, host_frametime, HWCL_ReadTEntPoint, MSG_ReadByte,
-#ifdef GLQUAKE
-				HWCL_AddProjectileDecal,
-#else
-				NULL,
-#endif
 				rand, HWCL_IceParticles, HWCL_TryEffectModel, HWCL_EmitDebris,
 				HWCL_SpriteFrames, HWCL_EmitHitSprite, HWCL_TrySoundChan, HWCL_EmitBoneParticles));
 		return;
