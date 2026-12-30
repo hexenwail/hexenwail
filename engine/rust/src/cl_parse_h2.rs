@@ -1429,14 +1429,21 @@ unsafe fn client_data() {
         if bits & (32 << i) != 0 { velocity[0][i] = (wire.signed() * 16) as f32; }
     }
     // SAFETY: the client owns disjoint history and timestamp storage.
-    crate::cl_clock::record_punch(
-        &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
-    );
-    *F.ground = (bits & 1024 != 0) as i32;
-    *F.water = (bits & 2048 != 0) as i32;
-    if bits & 4096 != 0 { (*F.stats)[5] = byte(); }
-    if bits & 8192 != 0 { (*F.stats)[4] = byte(); }
-    if bits & 16384 != 0 { (*F.stats)[2] = short(); }
+    unsafe {
+        crate::cl_clock::record_punch(
+            &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
+        );
+    }
+    // SAFETY: The motion bits update only the corresponding client scalars.
+    unsafe {
+        *F.ground = (bits & 1024 != 0) as i32;
+        *F.water = (bits & 2048 != 0) as i32;
+    }
+    // SAFETY: The fixed stats array is exclusive during these scalar reads.
+    let stats = unsafe { &mut *F.stats };
+    if bits & 4096 != 0 { stats[5] = wire.byte(); }
+    if bits & 8192 != 0 { stats[4] = wire.byte(); }
+    if bits & 16384 != 0 { stats[2] = wire.short(); }
 }
 
 // Entity updates. Model changes can enter the renderer before the frame

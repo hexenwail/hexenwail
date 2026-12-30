@@ -200,6 +200,7 @@ pub enum SignonAction {
 // HW stufftext is not an H2 console command. The three handshake
 // prefixes carry server arguments; map and download transitions must
 // match the entire line, including its newline.
+#[forbid(unsafe_code)]
 fn signon_action(line: &[u8]) -> SignonAction {
     use SignonAction::*;
     let starts = |prefix: &[u8]| line.get(..prefix.len())
@@ -212,19 +213,29 @@ fn signon_action(line: &[u8]) -> SignonAction {
     else { Ignore }
 }
 
-// Leave logging, network writes and potentially aborting transitions in C.
+/// Leave logging, network writes and potentially aborting transitions in C.
+///
+/// # Safety
+/// Own the active MSG reader. `text` must be disjoint from MSG storage;
+/// consume the returned scratch string before the next string read.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: &mut *const c_char) -> SignonAction {
-    let line = MSG_ReadString();
-    if msg_badread != 0 {
+    // SAFETY: inspect the same bounded reader's error before publishing text.
+    let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
+    if failed != 0 {
         *text = core::ptr::null();
         return SignonAction::Ignore;
     }
     *text = line;
-    signon_action(core::ffi::CStr::from_ptr(line).to_bytes())
+    // SAFETY: a successful read supplied a terminated line stable during classification.
+    signon_action(unsafe { core::ffi::CStr::from_ptr(line) }.to_bytes())
 }
 
-// A long level name is truncated; an oversized game directory is rejected.
+/// A long level name is truncated; an oversized game directory is rejected.
+///
+/// # Safety
+/// Own the active message reader and provide a writable array disjoint from
+/// its string scratch. Consume the scratch before reading another string.
 unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     // SAFETY: MSG_ReadString terminates its scratch even on a short read,
     // and the destination array has exactly N bytes.

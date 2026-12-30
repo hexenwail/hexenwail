@@ -85,26 +85,29 @@ extern "C" {
     fn MSG_ReadByte() -> i32;
 }
 
-// The active MSG buffer must be the packet supplied here. Do not borrow
-// its bytes across renderer callbacks or replace a slot on a short packet.
+/// # Safety
+/// Own the active MSG cursor. `packet` and `size` must describe its readable
+/// buffer and callbacks must not replace it or start another packet.
 unsafe fn dispatch_start<E>(
     packet: *const u8,
     size: i32,
     translate: impl FnOnce(i32) -> i32,
     render: impl FnOnce(i32, i32) -> Result<(), E>,
 ) -> Result<HWStartResult, E> {
-    let slot = MSG_ReadByte();
-    let wire = MSG_ReadByte();
+    // SAFETY: the selected MSG reader checks both bytes on the same packet.
+    let (slot, wire, bad) = unsafe { (MSG_ReadByte(), MSG_ReadByte(), msg_badread) };
     let handled = HWStartResult { wire: -1, known_layout: 1 };
-    if msg_badread != 0 {
+    if bad != 0 {
         return Ok(handled);
     }
-    let end = hw_effect_end(wire, packet, msg_readcount, size);
+    // SAFETY: no intervening callback can change the active buffer or cursor.
+    let end = unsafe { hw_effect_end(wire, packet, msg_readcount, size) };
     if end < 0 {
         return Ok(HWStartResult { wire, known_layout: 0 });
     }
     if end == 0 {
-        msg_badread = 1;
+        // SAFETY: report truncation on this packet before touching the pool.
+        unsafe { msg_badread = 1 };
         return Ok(handled);
     }
     let kind = translate(wire);
@@ -113,11 +116,16 @@ unsafe fn dispatch_start<E>(
     }
     // Unsupported renderers and partially allocated volleys still occupy
     // the complete wire record (#213).
-    msg_readcount = end;
+    // SAFETY: preflight bounded end and no cancelled callback reaches here.
+    unsafe { msg_readcount = end };
     Ok(if kind == 0 { HWStartResult { wire, known_layout: 1 } } else { handled })
 }
 
-// Standalone wire fixture: use its renderer and MSG cursor, not the live pool.
+/// Standalone wire fixture: use its renderer and MSG cursor, not the live pool.
+///
+/// # Safety
+/// The fixture must supply its current MSG buffer and extent, and keep
+/// the packet live through both synchronous callbacks.
 #[cfg(all(not(feature = "engine_storage"), not(test)))]
 #[no_mangle]
 pub unsafe extern "C" fn CL_ParseHWEffect(packet: *const u8, size: i32) -> HWStartResult {
@@ -125,10 +133,13 @@ pub unsafe extern "C" fn CL_ParseHWEffect(packet: *const u8, size: i32) -> HWSta
         fn available_renderer(wire: i32) -> i32;
         fn observe_start(slot: i32, kind: i32);
     }
-    let Ok(result) = dispatch_start(packet, size, |wire| available_renderer(wire), |slot, kind| {
-        observe_start(slot, kind);
-        Ok::<_, core::convert::Infallible>(())
-    });
+    // SAFETY: the fixture owns the reader and both callbacks consume scalars.
+    let Ok(result) = unsafe {
+        dispatch_start(packet, size, |wire| available_renderer(wire), |slot, kind| {
+            observe_start(slot, kind);
+            Ok::<_, core::convert::Infallible>(())
+        })
+    };
     result
 }
 
@@ -860,10 +871,17 @@ mod live {
         unsafe { begin_effect(idx, kind, 0) }
     }
 
+    /// # Safety
+    /// Own the HW message cursor and client/renderer state as in `begin_effect`.
+    /// Supply the active packet and its readable extent.
     unsafe fn parse_hw_effect(packet: *const u8, size: i32) -> VmResult<HWStartResult> {
-        dispatch_start(packet, size, |wire| HWCL_TranslateEffectType(wire), |slot, kind| {
-            begin_effect(slot, kind, 1)
-        })
+        // SAFETY: dispatch bounds the payload and supplies a byte-sized slot
+        // without retaining a packet borrow across the checked renderer.
+        unsafe {
+            dispatch_start(packet, size, |wire| HWCL_TranslateEffectType(wire), |slot, kind| {
+                begin_effect(slot, kind, 1)
+            })
+        }
     }
 
     /// # Safety

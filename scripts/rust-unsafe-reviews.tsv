@@ -21,9 +21,6 @@ engine/rust/src/net_udp_socket.rs	#2112: Pass platform-sized handles unchanged a
 engine/rust/src/net_win_h2.rs	#2112: On the network thread, pair each successful Winsock startup with cleanup and use only the installed driver table and live socket handles.
 engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A reservation can restart at offset zero; recompute the print destination after overflow instead of writing before the allocation.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
-engine/rust/src/cl_parse_h2.rs	#2279: The packet thread copies the origin before borrowing the bounded live view baseline. No callbacks or retained references. #2237: Origin and angle histories are disjoint.
-engine/rust/src/cl_punch.rs	#2225: Frame decay borrows only the two-sample history and the distinct last-change timestamp; both borrows end before updating the live punch angle.
-engine/rust/src/cl_hw_serverdata.rs	#2167: The client lends one writable pointer slot separate from MSG storage. Only a successful read publishes the terminated string; C consumes it before the next string read and runs transitions after Rust returns. #2165: Player parsing writes only bounded serverdata fields. #2251: Stack commands remain disjoint from the connected client's queue.
 engine/rust/src/cl_clock.rs	#2223: The HW packet thread owns the selected MSG reader and a disjoint clock. The scalar float read invokes no callbacks; only the Siege offset is written, even on short input.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/cl_connect.rs	#2113: Use only a live client connection and terminated address while connecting. Recheck state after callbacks that may change the connection.
@@ -71,7 +68,6 @@ engine/rust/src/pr_persist.rs	#2113: Keep the save record and stream live while 
 engine/rust/src/pr_strings.rs	#2113: VM handles resolve against the loaded program or current host storage. Copy ephemeral text before a callback can recycle its backing buffer.
 engine/rust/src/pr_validate.rs	#2113: Only inspect the loaded image within its declared extents and publish validation outputs into caller-provided live storage.
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
-engine/rust/src/cl_effect.rs	#2221: The packet thread passes the active MSG data and extent. Preflight bounds the mask load, retains no packet borrow through rendering and commits the record end only after successful callbacks. The checked result is a writable C pair of ints.
 engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
 engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
 engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Bound directory and member access by the owning allocation and end borrows before host callbacks.
@@ -93,12 +89,12 @@ engine/rust/src/cl_content/brush.rs	#2111: Use the loaded model’s lump counts 
 engine/rust/src/cl_content/texture.rs	#2111: Texture and light buffers belong to the active model load; validate input lengths before reading and respect output capacities.
 engine/rust/src/cl_demo.rs	#2111: The playback thread consumes complete records and releases borrows before callbacks or seeks. #2265: Only the scalar arrival survives parsing; publish it to stationary client storage after map resets.
 engine/rust/src/cl_diagnostics.rs	#2111: Read live client state only during command dispatch and copy diagnostic values before printing or tracing.
-engine/rust/src/cl_effect.rs	#2111: Check complete updates and sticky errors before borrowing a live slot, match the kind before union access and release child borrows before callbacks. #2219: Validate the cursor and complete volley header against the active packet before reading the mask; preflight neither retains the pointer nor advances MSG.
+engine/rust/src/cl_effect.rs	#2111: Check complete updates and sticky errors before borrowing a live slot, match the kind before union access and release child borrows before callbacks. #2221: Preflight bounds the mask load in the active MSG packet, retains no borrow across rendering and commits the end only on success. The checked result is a writable C pair of ints.
 engine/rust/src/cl_entities.rs	#2111: The client owns the frame entity arrays. Use current limits and copy interpolation and trail inputs before callbacks can relink entities.
 engine/rust/src/cl_entities_hw.rs	#2111: Decode with the active HW reader, validate entity and player indices and write only into the supplied frame capacity.
 engine/rust/src/cl_fixture.rs	#2111: Use the live client’s model and entity slots during fixture dispatch and release all borrows before linking efrags.
 engine/rust/src/cl_gun.rs	#2111: Copy the live view and cvar inputs before writing weapon offsets to caller-owned vector storage.
-engine/rust/src/cl_hw_serverdata.rs	#2111: Consume MSG scratch before reuse and filter terminated cvars into disjoint bounded fields. #2165: The client owns writable serverdata and movement state; no movement pointers survive signon. #2251: Only the connected client lends its reliable queue; stack commands stay disjoint through diagnostics.
+engine/rust/src/cl_hw_serverdata.rs	#2111: Filter terminated cvars into bounded fields. #2167: Publish only successful MSG reads to a disjoint pointer slot; C consumes scratch before reuse and transitions after Rust returns. #2165: Player parsing owns bounded serverdata and movement state. #2251: Stack commands stay disjoint from the connected client's queue.
 engine/rust/src/cl_inlude.rs	#2111: Use the installed string table only while live and propagate load failure before publishing intermission state.
 engine/rust/src/cl_input.rs	#2111: Use the current client connection only on the sending thread and release packet borrows before network or VM callbacks.
 engine/rust/src/cl_motion.rs	#2111: Sample registered inputs on the client thread; apply motion and fix-angle updates to the active command and view only.
