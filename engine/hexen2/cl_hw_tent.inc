@@ -155,6 +155,9 @@ static int hwte_size_mismatches;
 
 #include "cl_hw_tent_fx.inc"
 
+extern void CL_EmitImpact (vec3_t pos, const char *script, int impacts,
+			   int color, int particles, int blood);
+
 /* Returns false only for a type byte no HexenWorld server sends, where the
  * payload size is unknowable and the caller must drop the rest of the
  * packet rather than misread it. */
@@ -181,30 +184,14 @@ static qboolean HWCL_ParseTempEntity (void)
 		count = MSG_ReadByte ();
 		HWCL_ReadCoords (pos);
 		if (!msg_badread)
-		{
-#ifdef GLQUAKE
-			if (count)
-				R_AddDecal (pos, type == HWTE_GUNSHOT ? DECAL_IMPACT : DECAL_BLOOD);
-#endif
-			if (!(r_partscript_live &&
-			      R_PartScript_Effect (type == HWTE_GUNSHOT ? "te_gunshot" : "te_blood",
-						   pos, NULL, count, -1)))
-				R_RunParticleEffect (pos, vec3_origin,
-						type == HWTE_GUNSHOT ? 0 : 73, 20 * count);
-		}
+			CL_EmitImpact (pos, type == HWTE_GUNSHOT ? "te_gunshot" : "te_blood",
+				       count, type == HWTE_GUNSHOT ? 0 : 73, 20 * count, type == HWTE_BLOOD);
 		return true;
 
 	case HWTE_LIGHTNINGBLOOD:
 		HWCL_ReadCoords (pos);
 		if (!msg_badread)
-		{
-#ifdef GLQUAKE
-			R_AddDecal (pos, DECAL_BLOOD);
-#endif
-			if (!(r_partscript_live &&
-			      R_PartScript_Effect ("te_lightningblood", pos, NULL, 1, -1)))
-				R_RunParticleEffect (pos, vec3_origin, 225, 50);
-		}
+			CL_EmitImpact (pos, "te_lightningblood", 1, 225, 50, true);
 		return true;
 
 	case HWTE_TAREXPLOSION:

@@ -43,7 +43,7 @@ typedef unsigned char byte;
 static unsigned char	buf[4096];
 static int		buf_len, msg_readcount;
 static qboolean		msg_badread;
-static vec3_t		vec3_origin;
+vec3_t			vec3_origin;
 
 static int MSG_ReadByte (void)
 {
@@ -124,11 +124,19 @@ static void CL_ParseTEntType (int type)
 }
 
 static int particle_calls, blob_calls;
-static qboolean r_partscript_live;
+int r_partscript_live;
+static int impact_decals, last_decal, last_color, last_particles, script_calls;
+void R_AddDecal (const vec3_t pos, int kind)
+{
+	(void)pos;
+	impact_decals++;
+	last_decal = kind;
+}
 static int scripted_gunshots;
-static qboolean R_PartScript_Effect (const char *name, const vec3_t org,
+qboolean R_PartScript_Effect (const char *name, const vec3_t org,
 				     const vec3_t dir, float count, int color)
 {
+	script_calls++;
 	if (strcmp (name, "te_gunshot") || dir || color != -1 ||
 	    org[0] != 1 || org[1] != 2 || org[2] != 3)
 		return false;
@@ -136,8 +144,13 @@ static qboolean R_PartScript_Effect (const char *name, const vec3_t org,
 	return true;
 }
 
-static void R_RunParticleEffect (vec3_t o, vec3_t d, int c, int n)
-{ (void)o; (void)d; (void)c; (void)n; particle_calls++; }
+void R_RunParticleEffect (vec3_t o, vec3_t d, int c, int n)
+{
+	(void)o; (void)d;
+	last_color = c;
+	last_particles = n;
+	particle_calls++;
+}
 static void R_BlobExplosion (vec3_t o) { (void)o; blob_calls++; }
 
 static int verbose;
@@ -1141,7 +1154,8 @@ int main (void)
 	r = particle_calls;
 	run_exact (HWTE_GUNSHOT, "gunshot");
 	expect (h2_calls == n, "HW gunshot (count byte) not sent to Hexen II", 2);
-	expect (particle_calls == r + 1, "gunshot draws particles", 2);
+	expect (particle_calls == r + 1 && last_color == 0 && last_particles == 60 &&
+		last_decal == 0, "gunshot uses impact decal and scaled particles", 2);
 	expect (!scripted_gunshots, "disabled scripts skip the effect", HWTE_GUNSHOT);
 
 	r_partscript_live = true;
@@ -1156,8 +1170,24 @@ int main (void)
 	put_byte (3);
 	put_coord3 (1, 2, 3);
 	run_exact (HWTE_BLOOD, "unscripted blood");
-	expect (scripted_gunshots == 3 && particle_calls == r + 2,
+	expect (scripted_gunshots == 3 && particle_calls == r + 2 &&
+		last_color == 73 && last_particles == 60 && last_decal == 1,
 		"missing script falls back to built-in particles", HWTE_BLOOD);
+
+	begin (HWTE_LIGHTNINGBLOOD);
+	put_coord3 (1, 2, 3);
+	run_exact (HWTE_LIGHTNINGBLOOD, "lightning blood");
+	expect (particle_calls == r + 3 && last_color == 225 && last_particles == 50 &&
+		last_decal == 1, "lightning blood has fixed particle count", HWTE_LIGHTNINGBLOOD);
+
+	n = impact_decals;
+	r = script_calls;
+	begin (HWTE_GUNSHOT);
+	put_byte (0);
+	put_coord3 (1, 2, 3);
+	run_exact (HWTE_GUNSHOT, "zero gunshot");
+	expect (impact_decals == n && script_calls == r + 1,
+		"zero impacts still call the script without a decal", HWTE_GUNSHOT);
 	r_partscript_live = false;
 
 	begin (HWTE_TAREXPLOSION);
