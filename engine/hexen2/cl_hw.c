@@ -1166,6 +1166,8 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_SET_VIEW_TINT:
 		case HW_SVC_SET_VIEW_FLAGS:
 		case HW_SVC_CLEAR_VIEW_FLAGS:
+		case HW_SVC_SMALLKICK:
+		case HW_SVC_BIGKICK:
 			HWCL_ReadView (command, &hwcl_server_state.viewentity, &hwcl_view_drawflags);
 			break;
 		case HW_SVC_SERVERDATA:
@@ -1209,12 +1211,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_CENTERPRINT:
 		case HW_SVC_FINALE:
 			Host_Propagate (CL_TryDisplay (svc_centerprint, true));
-			break;
-		case HW_SVC_SMALLKICK:
-			V_SetPunchAngle (-2);
-			break;
-		case HW_SVC_BIGKICK:
-			V_SetPunchAngle (-4);
 			break;
 		case HW_SVC_SPAWNSTATICSOUND:
 			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
