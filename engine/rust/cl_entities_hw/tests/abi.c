@@ -11,6 +11,23 @@ sizebuf_t net_message;
 static hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES], entities[HWCL_MAX_ENTITIES];
 static hwcl_entity_state_t players[HWCL_MAX_CLIENTS], discard;
 
+static void test_event_origins(void)
+{
+	/* A player slot shadows the same numbered packet entity even when inactive. */
+	entities[1].active = entities[0].active = 1;
+	assert(!HWCL_EventOrigin(players, entities, 1));
+	players[0].active = players[31].active = 1;
+	entities[33].active = entities[767].active = 1;
+	assert(HWCL_EventOrigin(players, entities, 1) == players[0].origin);
+	assert(HWCL_EventOrigin(players, entities, 32) == players[31].origin);
+	assert(HWCL_EventOrigin(players, entities, 33) == entities[33].origin);
+	assert(HWCL_EventOrigin(players, entities, 767) == entities[767].origin);
+	assert(!HWCL_EventOrigin(players, entities, 34));
+	assert(!HWCL_EventOrigin(players, entities, -1));
+	assert(!HWCL_EventOrigin(players, entities, 0));
+	assert(!HWCL_EventOrigin(players, entities, 768));
+}
+
 int main(void)
 {
 	byte wire[] = {
@@ -42,5 +59,6 @@ int main(void)
 	HWCL_ParseNails();
 	assert(msg_badread && msg_readcount == sizeof(wire));
 	assert(hwcl_num_packed_ravens == 1 && hwcl_packed_ravens[0].model == HWCL_RAVEN2_MODEL);
+	test_event_origins();
 	return 0;
 }

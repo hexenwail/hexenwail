@@ -1,6 +1,7 @@
 # Latest explicit boundary review per module (#2097). See CONTRIBUTING.md.
 # Reusing the base revision's rationale does not authorize another change.
 #module (repository relative)	issue: invariant justifying the unsafe change
+engine/rust/src/cl_entities_hw.rs	#2183: The client owns both initialized packet tables. Event lookup bounds the ID and returns a read-only origin pointer consumed before the next packet update.
 engine/rust/src/pmove.rs	#2165: The client thread owns prediction state and the active MSG reader. Signon and live overrides write movevars directly, with no foreign output pointers or callbacks.
 engine/rust/src/cl_hw_serverdata.rs	#2177: The engine thread supplies a static table of initialized 64-byte names with count bounded by the precache reader. Scanning returns only an index; no borrow crosses file checks or download callbacks.
 engine/rust/src/msg_io.rs	#2112: The engine thread serializes scalar reads and keeps the selected descriptor and its initialized cursize bytes stable; the adapter borrows only that extent without callbacks and updates only the cursor or sticky error.

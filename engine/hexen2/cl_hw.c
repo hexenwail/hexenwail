@@ -775,22 +775,15 @@ static void HWCL_SkipFloats (int count)
  * answering with, so it is "not found" here.  The caller range-checks n. */
 static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 {
-	const hwcl_entity_state_t *state;
+	const float *source;
 
-	if (ent <= HWCL_MAX_CLIENTS)
-	{
-		if (ent == hwcl_playernum + 1 && hwcl_predicted_valid)
-		{
-			VectorCopy (hwcl_predicted_origin, origin);
-			return true;
-		}
-		state = &hwcl_server_state.players[ent - 1];
-	}
+	if (ent <= HWCL_MAX_CLIENTS && ent == hwcl_playernum + 1 && hwcl_predicted_valid)
+		source = hwcl_predicted_origin;
 	else
-		state = &hwcl_server_state.entities[ent];
-	if (!state->active)
+		source = HWCL_EventOrigin (hwcl_server_state.players, hwcl_server_state.entities, ent);
+	if (!source)
 		return false;
-	VectorCopy (state->origin, origin);
+	VectorCopy (source, origin);
 	return true;
 }
 
@@ -970,17 +963,15 @@ static void HWCL_ParseDamage (void)
 
 static void HWCL_ParseMuzzleFlash (void)
 {
-	const hwcl_entity_state_t *state;
+	const float *origin;
 	vec3_t forward, right, up;
 	dlight_t *dl;
 	int entitynum = MSG_ReadShort ();
 
-	if (msg_badread || entitynum < 1 || entitynum >= HWCL_MAX_ENTITIES)
+	if (msg_badread)
 		return;
-	state = entitynum <= HWCL_MAX_CLIENTS ?
-		&hwcl_server_state.players[entitynum - 1] :
-		&hwcl_server_state.entities[entitynum];
-	if (!state->active)
+	origin = HWCL_EventOrigin (hwcl_server_state.players, hwcl_server_state.entities, entitynum);
+	if (!origin)
 		return;
 
 	/* svc_muzzleflash is an event, not a persistent entity effect.  Do not
@@ -990,7 +981,7 @@ static void HWCL_ParseMuzzleFlash (void)
 	R_AliasMuzzleFlash (entitynum, true);
 #endif
 	dl = CL_AllocDlight (entitynum);
-	VectorCopy (state->origin, dl->origin);
+	VectorCopy (origin, dl->origin);
 	if (entitynum == cl.viewentity)
 		AngleVectors (cl.viewangles, forward, right, up);
 	else
