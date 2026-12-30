@@ -229,7 +229,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_TryGibs \
                        HWCL_FindOrigin \
-                       HWCL_PurifySprite HWCL_ExplosionLine HWCL_LineSprite \
+                       HWCL_ExplosionLine HWCL_LineSprite \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
                        HWCL_BoneParticles HWCL_TryReadBoneHit \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \

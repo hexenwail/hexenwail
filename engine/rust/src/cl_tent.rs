@@ -909,10 +909,11 @@ extern "C" fn read_directional_effect(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryPurifyImpact"]
 extern "C" fn try_purify_impact(
-    packet: &mut DirectionalEffect, direction: DirectionFn,
+    packet: &mut DirectionalEffect, now: f64, direction: DirectionFn,
     trail: extern "C" fn(&mut Vec3, &mut Vec3),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
-    flash: extern "C" fn(i32, &Vec3) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     let mut end = [0.0; 3];
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
@@ -921,7 +922,7 @@ extern "C" fn try_purify_impact(
     if status != 0 { return status; }
     let status = sound(26, &mut end);
     if status != 0 { return status; }
-    flash(62, &end)
+    try_lit_impact(62, &end, now, resolve, frames, emit)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -943,9 +944,18 @@ extern "C" fn flame_step(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PurifySprite"]
-extern "C" fn purify_sprite(ex: &mut ExplosionMotion, now: f64, frames: i32) {
-    lit_sprite(ex, now, frames as f64 * 0.05, 100);
+fn try_lit_impact(
+    id: i32, pos: &Vec3, now: f64,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
+) -> i32 {
+    let mut model = core::ptr::null_mut();
+    let status = resolve(id, &mut model);
+    if status != 0 || model.is_null() { return status; }
+    let mut sprite = ExplosionMotion { origin: *pos, ..Default::default() };
+    lit_sprite(&mut sprite, now, frames(model) as f64 * 0.05, 100);
+    emit(model, &sprite, 0);
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1317,10 +1327,14 @@ extern "C" fn try_point_impact(
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
+    if kind == 51 {
+        let status = try_lit_impact(53, &pos, now, resolve, frames, emit);
+        if status != 0 { return status; }
+        return sound(0, 18, &mut pos);
+    }
     let (id, sample, grenade_size) = match kind {
         33 => (1, None, 250),
         47 => (0, Some(4), 0),
-        51 => (53, Some(18), 0),
         _ => unreachable!(),
     };
     // A missing sprite still allows sound. Cancellation stops the packet.
@@ -1329,12 +1343,7 @@ extern "C" fn try_point_impact(
     if status != 0 { return status; }
     if !model.is_null() {
         let mut sprite = ExplosionMotion::default();
-        if kind == 51 {
-            sprite.origin = pos;
-            purify_sprite(&mut sprite, now, frames(model));
-        } else {
-            impact_sprite(&mut sprite, &pos, None, now, frames(model));
-        }
+        impact_sprite(&mut sprite, &pos, None, now, frames(model));
         emit(model, &sprite, grenade_size);
     }
     sample.map_or(0, |id| sound(0, id, &mut pos))
@@ -1590,10 +1599,10 @@ extern "C" fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadBlastImpact"]
 extern "C" fn try_read_blast_impact(
-    kind: i32, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
+    kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     mark: extern "C" fn(i32, &mut Vec3), draw: extern "C" fn() -> i32,
-    lit: extern "C" fn(i32, &Vec3) -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     chunk: extern "C" fn(*mut u8, &Vec3, i32, &ImpactChunk),
     sprite: extern "C" fn(i32, *const f32, &mut Burst) -> i32,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
@@ -1601,7 +1610,7 @@ extern "C" fn try_read_blast_impact(
     let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
     let budget = blast_budget(kind, dt);
     if kind == 56 {
-        let status = lit(61, &pos); // Purify's central flash precedes the burst.
+        let status = try_lit_impact(61, &pos, now, resolve, frames, emit);
         if status != 0 { return status; }
     }
     if budget.before != 0 {

@@ -1596,6 +1596,9 @@ static void test_effects (void)
 	{
 		int type = r ? HWTE_PURIFY2_EXPLODE : HWTE_PURIFY1_EFFECT;
 		reset_world ();
+		cl.time = 18.375;
+		int frames = r ? 9 : 3;
+		HWCL_TEntModel (r ? HWM_XPLOD29 : HWM_FCIRCLE)->numframes = frames;
 		begin (type);
 		put_coord3 (10, 20, 30);
 		if (!r)
@@ -1609,7 +1612,7 @@ static void test_effects (void)
 		expect (ex->model == HWCL_TEntModel (r ? HWM_XPLOD29 : HWM_FCIRCLE) &&
 				ex->origin[0] == (r ? 10 : -70) && ex->flags == MLS_ABSLIGHT &&
 				ex->abslight == 128 && ex->scale == 100 && ex->startTime == cl.time &&
-				ex->endTime == cl.time + 0.25, "Purify lights the signed endpoint or blast centre", type);
+				ex->endTime == cl.time + frames * .05, "Purify lights the signed endpoint or blast centre", type);
 	}
 
 	for (r = 0; r < 3; ++r)
