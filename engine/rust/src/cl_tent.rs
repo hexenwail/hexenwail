@@ -779,6 +779,49 @@ fn effect_endpoint(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct DirectionalEffect {
+    origin: Vec3,
+    yaw: i32,
+    pitch: i32,
+    force: i32,
+    style: i32,
+    distance: i32,
+    speed: i32,
+    length: i32,
+    health: i32,
+}
+
+// The host checks msg_badread after the complete layout. In particular,
+// -1 is a valid signed distance or lightning speed, not a failure marker.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadDirectionalEffect"]
+extern "C" fn read_directional_effect(
+    kind: i32, point: extern "C" fn(&mut Vec3),
+    byte: extern "C" fn() -> i32, short: extern "C" fn() -> i32,
+) -> DirectionalEffect {
+    let mut origin = [0.0; 3];
+    point(&mut origin);
+    let mut effect = DirectionalEffect {
+        origin, yaw: byte(), pitch: byte(), force: 0, style: 0,
+        distance: 0, speed: 0, length: 0, health: 0,
+    };
+    match kind {
+        57 => {
+            effect.force = byte();
+            effect.style = byte();
+        }
+        58 => effect.distance = short(),
+        _ => {
+            if kind == 75 { effect.speed = short(); }
+            effect.length = byte();
+            if kind == 69 { effect.health = byte(); }
+        }
+    }
+    effect
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_PurifyEndpoint"]
 extern "C" fn purify_endpoint(
     pos: &Vec3, yaw: i32, pitch: i32, distance: i32, out: &mut Vec3, direction: DirectionFn,
@@ -811,41 +854,28 @@ extern "C" fn purify_sprite(ex: &mut ExplosionMotion, now: f64, frames: i32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct ExplosionLine {
-    midpoint: Vec3,
-    step: Vec3,
-    position: Vec3,
-    count: i32,
-    next: i32,
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_ExplosionLine"]
 extern "C" fn explosion_line(
     start: &Vec3, end: &Vec3, normalize: extern "C" fn(&mut Vec3) -> f32,
-) -> ExplosionLine {
+    draw: extern "C" fn() -> i32, emit: extern "C" fn(i32, &Vec3, f32),
+) {
     let midpoint: Vec3 = core::array::from_fn(|i| (start[i] + end[i]) * 0.5);
     let mut step = core::array::from_fn(|i| midpoint[i] - start[i]);
     // The engine uses separate fast reciprocal and length approximations.
     let count = (normalize(&mut step) as f64 * 0.025) as i32;
-    ExplosionLine { midpoint, step: step.map(|v| v * 40.0), position: midpoint, count, next: 0 }
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_NextLineModel"]
-extern "C" fn next_line_model(line: &mut ExplosionLine, draw: extern "C" fn() -> i32) -> i32 {
-    if line.next >= 2 * line.count { return -1; }
-    if line.next == line.count {
-        line.position = line.midpoint;
-        line.step = line.step.map(|v| -v);
-    } else if line.next != 0 {
-        // Advance even across missing models. Multiplying by the index
-        // instead of accumulating in float changes diagonal positions.
-        for i in 0..3 { line.position[i] += line.step[i]; }
+    let step = step.map(|v| v * 40.0);
+    for delta in [step, step.map(|v| -v)] {
+        let mut position = midpoint;
+        for offset in 0..count {
+            let model = [0, 2, 1][draw() as usize % 3]; // generic, big, small
+            // Only loaded models consume a duration draw, before the next
+            // model choice. Round the delay fraction to float on both passes.
+            emit(model, &position, offset as f32 / count as f32);
+            // Missing models still advance. Scaling by offset instead of
+            // accumulating in float changes diagonal positions.
+            for i in 0..3 { position[i] += delta[i]; }
+        }
     }
-    line.next += 1;
-    [0, 2, 1][draw() as usize % 3] // generic, big, small
 }
 
 // Multiply by the host's rounded reciprocal, not a fresh division.
@@ -857,15 +887,11 @@ fn unit_draw(draw: extern "C" fn() -> i32, unit: f64) -> f64 {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LineSprite"]
 extern "C" fn line_sprite(
-    line: &ExplosionLine, ex: &mut ExplosionMotion, now: f64, frames: i32,
+    position: &Vec3, ratio: f32, ex: &mut ExplosionMotion, now: f64, frames: i32,
     draw: extern "C" fn() -> i32, unit: f64,
 ) {
-    ex.origin = line.position;
-    // Both halves begin at index zero. Round the ratio to float before
-    // promoting for the original double-precision delay and scale math.
-    let index = line.next - 1;
-    let offset = if index < line.count { index } else { index - line.count };
-    let ratio = (offset as f32 / line.count as f32) as f64;
+    ex.origin = *position;
+    let ratio = ratio as f64;
     let scale = 200 - (150.0 * ratio) as i32;
     let lifetime = frames as f64 * (0.025 + unit_draw(draw, unit) * 0.01);
     lit_sprite(ex, now + ratio * 0.75, lifetime, scale);
@@ -1124,6 +1150,23 @@ fn spinning_flash(ex: &mut ExplosionMotion, spin: f32) {
     ex.flags = TRANSLUCENT | 7; // MLS_ABSLIGHT
     ex.angular_velocity[2] = spin;
     ex.light = 128;
+}
+
+// Bone sends its hit byte first; ice sends it after the position.
+// Keep all 256 variants distinct from MSG_ReadByte's failure sentinel.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadHitVariant"]
+extern "C" fn read_hit_variant(
+    kind: i32, pos: &mut Vec3, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+) -> i32 {
+    match kind {
+        36 => {
+            let hit = byte();
+            if hit < 0 || point(pos) == 0 { -1 } else { hit }
+        }
+        42 if point(pos) != 0 => byte(),
+        _ => -1,
+    }
 }
 
 // Bone and ice encode a wall hit differently. Crossbow flesh takes
@@ -1396,29 +1439,31 @@ struct FlameLaunch {
 const FLAME_STREAK: i32 = 72;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_WallPair"]
-extern "C" fn wall_pair(
-    pair: &mut [core::mem::MaybeUninit<FlameLaunch>; 2], center: &Vec3, draw: extern "C" fn() -> i32,
-) {
+fn wall_pair(center: Vec3, draw: extern "C" fn() -> i32) -> [FlameLaunch; 2] {
     // Raven orders the floor models 1, 5, 4. Only this choice precedes
     // allocation; each surviving layer draws its own jitter afterwards.
     let floor = [69, 71, 70][draw() as usize % 3];
-    for (slot, model) in pair.iter_mut().zip([floor, FLAME_STREAK]) {
-        slot.write(FlameLaunch { origin: *center, velocity: [0.0; 3], model });
-    }
+    [floor, FLAME_STREAK].map(|model| FlameLaunch { origin: center, velocity: [0.0; 3], model })
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_FlamePair"]
-extern "C" fn flame_pair(
-    pair: &mut [core::mem::MaybeUninit<FlameLaunch>; 2], center: &Vec3, right: &Vec3, up: &Vec3,
+#[repr(C)]
+struct FlameBasis {
+    right: Vec3,
+    up: Vec3,
+    server_time: i32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn flame_pair(
+    center: &Vec3, right: &Vec3, up: &Vec3,
     server_time: i32, step: i32, sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
-) {
+) -> [FlameLaunch; 2] {
     // Raven rounds the signed clock to float before adding the step in double.
     let phase = (server_time as f32 as f64 + step as f64 * FLAME_INTERVAL) * 8.0;
     let (mut s, mut c) = (0.0, 0.0);
     sincos_rad(phase as f32, &mut s, &mut c);
-    for (out, sign) in pair.iter_mut().zip([1.0, -1.0]) {
+    [1.0, -1.0].map(|sign| {
         let (lateral, vertical) = (sign * (c * 10.0), sign * (s * 10.0));
         let mut origin = *center;
         let mut velocity = [0.0; 3];
@@ -1429,7 +1474,31 @@ extern "C" fn flame_pair(
             velocity[i] = (lateral as f64 * 4.0 * right[i] as f64) as f32;
             velocity[i] = (velocity[i] as f64 + vertical as f64 * 4.0 * up[i] as f64) as f32;
         }
-        out.write(FlameLaunch { origin, velocity, model: FLAME_STREAK });
+        FlameLaunch { origin, velocity, model: FLAME_STREAK }
+    })
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_EmitFlames"]
+extern "C" fn emit_flames(
+    origin: &Vec3, delta: &Vec3, count: i32, basis: Option<&FlameBasis>,
+    draw: extern "C" fn() -> i32, sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
+    emit: extern "C" fn(&FlameLaunch, i32),
+) {
+    let mut center = *origin;
+    for step in 0..count {
+        let pair = match basis {
+            Some(b) => flame_pair(&center, &b.right, &b.up, b.server_time, step, sincos_rad),
+            None => wall_pair(center, draw),
+        };
+        // Host placement draws jitter only for loaded layers, before the
+        // next floor model draw. Accumulate each step at float precision.
+        for launch in &pair {
+            emit(launch, step);
+        }
+        for i in 0..3 {
+            center[i] += delta[i];
+        }
     }
 }
 

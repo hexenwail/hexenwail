@@ -722,6 +722,27 @@ static int draw_meteor (void) { return meteor_roll++; }
 static int puff_roll;
 static int draw_puff (void) { return puff_roll; }
 
+static vec3_t line_mid, line_step, line_expected;
+static int line_count, line_half;
+static void capture_line_sprite (int model, const vec3_t position, float ratio)
+{
+	int n = line_count++ % line_half;
+	expect (model >= 0, "line model", n);
+	if (!n)
+		VectorCopy (line_mid, line_expected);
+	if (n != 1)
+	{
+		hwcl_explosion_t sprite = {0};
+		HWCL_LineSprite (position, ratio, &sprite, 1, 5, draw_puff, 1.0 / RAND_MAX);
+		expect (sprite.endTime == sprite.startTime + 5 * (.025 + .01), "line maximum lifetime", n);
+		expect (!memcmp (sprite.origin, line_expected, sizeof(line_expected)) &&
+			sprite.startTime == 1 + (n / (float)line_half) * .75, "line advances across gaps", n);
+	}
+	VectorAdd (line_expected, line_step, line_expected);
+	if (line_count == line_half)
+		VectorScale (line_step, -1, line_step);
+}
+
 static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
@@ -885,6 +906,15 @@ static void put_gibs (void)
 	put_bytes (4, 10);	/* angle, pitch, force, style */
 }
 
+static hwcl_flame_launch_t flame_path[510];
+static int flame_count;
+static void capture_flame (const hwcl_flame_launch_t *launch, int step)
+{
+	expect (step == flame_count / 2 && flame_count < 510, "flame layer order", step);
+	if (flame_count < 510)
+		flame_path[flame_count++] = *launch;
+}
+
 static int sound_roll, sound_draws;
 static int draw_sound (void) { ++sound_draws; return sound_roll; }
 
@@ -1032,6 +1062,20 @@ static void test_effects (void)
 	}
 	expect (live_explosions () == HWCL_MAX_EXPLOSIONS,
 			"overflow reuses, never grows", -1);
+
+	for (int ice = 0; ice <= 1; ++ice)
+	for (int bytes = 0; bytes < 7; ++bytes)
+	{
+		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
+		reset_world ();
+		begin (type);
+		if (!ice) put_byte (0);
+		put_coord3 (1, 2, 3);
+		if (ice) put_byte (1);
+		buf_len = 1 + bytes;
+		expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && !impact.calls[0],
+				"short bone and ice hits have no audiovisual effects", type);
+	}
 
 	static const struct { int type, model; } impacts[] = {
 		{HWTE_DRILLA_EXPLODE, HWM_GEN_EXPL}, {HWTE_BIGGRENADE, HWM_SM_EXPLD},
@@ -1361,6 +1405,31 @@ static void test_effects (void)
 					HWTE_CHAINLIGHTNING);
 	}
 
+	static const int directional[] = {HWTE_PLAYER_DEATH, HWTE_PURIFY1_EFFECT,
+		HWTE_AXE, HWTE_LIGHTNINGBALL, HWTE_BLOODRAIN};
+	for (size_t j = 0; j < sizeof(directional) / sizeof(directional[0]); ++j)
+	{
+		int type = directional[j];
+		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
+		{
+			reset_world ();
+			begin (type);
+			put_bytes (bytes, 255);
+			expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && !impact.calls[0],
+					"short directional packet has no effects", type);
+		}
+	}
+
+	reset_world ();
+	begin (HWTE_PURIFY1_EFFECT);
+	put_coord3 (10, 20, 30);
+	put_byte (0);
+	put_byte (0);
+	put_short (-1);
+	run_exact (HWTE_PURIFY1_EFFECT, "negative one is a valid signed distance");
+	expect (live_explosions () == 1 && hwcl_explosions[0].origin[0] == 9,
+			"Purify accepts signed -1", HWTE_PURIFY1_EFFECT);
+
 	for (r = 0; r < 2; ++r)
 	{
 		int type = r ? HWTE_PURIFY2_EXPLODE : HWTE_PURIFY1_EFFECT;
@@ -1415,34 +1484,16 @@ static void test_effects (void)
 	/* Reversed, diagonal ray. Skip a model mid-pass and compare the
 	 * accumulated float positions on both sides of the midpoint. */
 	{
-		vec3_t start = {321, 172, -49}, end = {-90, 15, 63}, mid, step, expected;
-		hwcl_line_t line = HWCL_ExplosionLine (start, end, HWCL_NormalizeFast);
-		VectorAdd (start, end, mid);
-		VectorScale (mid, .5, mid);
-		VectorSubtract (mid, start, step);
-		int count = (int)(VectorNormalizeFast (step) * .025);
-		VectorScale (step, 40, step);
-		expect (line.count == count, "line half-length", -1);
-		for (int pass = 0; pass < 2; ++pass)
-		{
-			VectorCopy (mid, expected);
-			for (n = 0; n < count; ++n)
-			{
-				hwcl_explosion_t sprite = {0};
-				expect (HWCL_NextLineModel (&line, rand) >= 0, "line continues through both passes", n);
-				if (n != 1)
-				{
-					puff_roll = RAND_MAX;
-					HWCL_LineSprite (&line, &sprite, 1, 5, draw_puff, 1.0 / RAND_MAX);
-					expect (sprite.endTime == sprite.startTime + 5 * (.025 + .01), "line maximum lifetime", n);
-					expect (!memcmp (sprite.origin, expected, sizeof(expected)) &&
-						sprite.startTime == 1 + (n / (float)count) * .75, "line advances across gaps", n);
-				}
-				VectorAdd (expected, step, expected);
-			}
-			VectorScale (step, -1, step);
-		}
-		expect (HWCL_NextLineModel (&line, rand) == -1, "line ends after mirrored pass", -1);
+		vec3_t start = {321, 172, -49}, end = {-90, 15, 63};
+		VectorAdd (start, end, line_mid);
+		VectorScale (line_mid, .5, line_mid);
+		VectorSubtract (line_mid, start, line_step);
+		line_half = (int)(VectorNormalizeFast (line_step) * .025);
+		VectorScale (line_step, 40, line_step);
+		line_count = 0;
+		puff_roll = RAND_MAX;
+		HWCL_ExplosionLine (start, end, HWCL_NormalizeFast, rand, capture_line_sprite);
+		expect (line_count == 2 * line_half, "line ends after mirrored pass", -1);
 	}
 	for (int length = 0; length <= 80; length += 80)
 	{
@@ -2962,24 +3013,29 @@ static void test_effects (void)
 	for (int clock = 0; clock < 3; ++clock)
 	{
 		static const int times[] = {-13, 9, 16777217};
-		const vec3_t center = {10.25f, -3.5f, 1}, right = {.3f, -.4f, .5f}, up = {.7f, .2f, -.3f};
+		vec3_t center = {10.25f, -3.5f, 1};
+		const vec3_t delta = {.1f, -.3f, .7f};
+		const hwcl_flame_basis_t basis = {{.3f, -.4f, .5f}, {.7f, .2f, -.3f}, times[clock]};
+		flame_count = 0;
+		HWCL_EmitFlames (center, delta, 255, &basis, rand, q_sincosrad, capture_flame);
+		expect (flame_count == 510, "maximum flame path", clock);
 		for (int step = 0; step < 255; ++step)
 		{
-			hwcl_flame_launch_t pair[2];
+			const hwcl_flame_launch_t *pair = &flame_path[2 * step];
 			float s, c;
-			HWCL_FlamePair (pair, center, right, up, times[clock], step, q_sincosrad);
 			q_sincosrad (((float)times[clock] + step * .3 / 8.0) * 8, &s, &c);
 			for (int layer = 0; layer < 2; ++layer)
 			{
 				float x = c * (layer ? -10 : 10), y = s * (layer ? -10 : 10);
 				vec3_t origin, velocity = {0};
-				VectorMA (center, x, right, origin);
-				VectorMA (origin, y, up, origin);
-				VectorMA (velocity, x * 4.0, right, velocity);
-				VectorMA (velocity, y * 4.0, up, velocity);
+				VectorMA (center, x, basis.right, origin);
+				VectorMA (origin, y, basis.up, origin);
+				VectorMA (velocity, x * 4.0, basis.right, velocity);
+				VectorMA (velocity, y * 4.0, basis.up, velocity);
 				expect (!memcmp (origin, pair[layer].origin, sizeof(origin)) &&
 					!memcmp (velocity, pair[layer].velocity, sizeof(velocity)), "power flame phase and rounding", step);
 			}
+			VectorAdd (center, delta, center);
 		}
 	}
 

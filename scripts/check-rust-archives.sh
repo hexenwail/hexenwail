@@ -188,10 +188,10 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_BuildSignon \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
-                       HWCL_InitCrossbowHit HWCL_ProjectileDecal \
+                       HWCL_InitCrossbowHit HWCL_ReadHitVariant HWCL_ProjectileDecal \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_Flight \
-                       HWCL_PurifyEndpoint HWCL_FlameStep \
+                       HWCL_ReadDirectionalEffect HWCL_PurifyEndpoint HWCL_FlameStep \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_ReadBeam \
                        HWCL_RainFlight \
@@ -224,13 +224,13 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_InitShot HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
-                       HWCL_PlaceFlame HWCL_FlamePair HWCL_WallPair \
+                       HWCL_PlaceFlame HWCL_EmitFlames \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
                        HWCL_PlanBurst HWCL_InitBlastSprite \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_LaunchGib \
                        HWCL_FindOrigin \
-                       HWCL_PurifySprite HWCL_ExplosionLine HWCL_NextLineModel HWCL_LineSprite \
+                       HWCL_PurifySprite HWCL_ExplosionLine HWCL_LineSprite \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
                        HWCL_BoneParticles HWCL_BoneGroup HWCL_LaunchBonePiece \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
