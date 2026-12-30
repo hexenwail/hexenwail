@@ -1067,23 +1067,31 @@ const MISSILE: i32 = 1;
 const TELEPORT: i32 = 2;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_MissileFlash"]
-extern "C" fn missile_flash(ex: &mut ExplosionMotion, now: f64, spin: i32, scale: i32) {
-    ex.animation = MISSILE;
+fn init_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32) {
+    ex.origin = *pos;
+    ex.animation = animation;
     ex.start = now;
     ex.end = now + 2.0;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MissileFlash"]
+extern "C" fn missile_flash(
+    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, pitch: f32, yaw: f32,
+    roll: i32, draw: extern "C" fn() -> i32,
+) {
+    init_flash(ex, pos, now, MISSILE);
+    ex.angles = [pitch, yaw, (roll % 360) as f32];
     // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
-    spinning_flash(ex, (spin & 0x7fff) as f32 * 360.0 + 360.0);
-    ex.scale = 80 + scale % 40;
+    spinning_flash(ex, (draw() & 0x7fff) as f32 * 360.0 + 360.0);
+    ex.scale = 80 + draw() % 40;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TeleportFlash"]
-extern "C" fn teleport_flash(ex: &mut ExplosionMotion, now: f64, skin: i32, skin_count: i32) {
-    ex.animation = TELEPORT;
+extern "C" fn teleport_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, skin: i32, skin_count: i32) {
+    init_flash(ex, pos, now, TELEPORT);
     ex.flags = TRANSLUCENT | 8; // SCALE_TYPE_XYONLY
-    ex.start = now;
-    ex.end = now + 2.0;
     // Out-of-range wire skins must not reach the renderer's external skin lookup.
     ex.skin = if (0..skin_count).contains(&skin) { skin } else { 0 };
     ex.scale = 100;

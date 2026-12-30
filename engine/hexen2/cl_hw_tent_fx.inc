@@ -107,8 +107,10 @@ _Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
 		"cl_tent.rs ExplosionMotion layout");
 
 _Static_assert (HWANIM_MISSILE == 1 && HWANIM_TELEPORT == 2, "cl_tent.rs flash kinds");
-extern void HWCL_MissileFlash (hwcl_explosion_t *ex, double now, int spin, int scale);
-extern void HWCL_TeleportFlash (hwcl_explosion_t *ex, double now, int skin, int skin_count);
+extern void HWCL_MissileFlash (hwcl_explosion_t *ex, const vec3_t pos, double now,
+		float pitch, float yaw, int roll, int (*draw)(void));
+extern void HWCL_TeleportFlash (hwcl_explosion_t *ex, const vec3_t pos, double now,
+		int skin, int skin_count);
 
 static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* One per slot, handed to the renderer by pointer.  The invariant that
@@ -1041,7 +1043,7 @@ static void HWCL_TEntEffect (int type)
 {
 	hwcl_explosion_t	*ex;
 	vec3_t	pos, vel, org;
-	int	i, cnt, cnt2, rnd, chType, damage, ent;
+	int	i, cnt, cnt2, chType, damage, ent;
 
 	switch (type)
 	{
@@ -1192,21 +1194,19 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_HWMISSILEFLASH:
+	{
 		HWCL_ReadCoords (pos);
-		vel[0] = MSG_ReadCoord ();	/* angles */
-		vel[1] = MSG_ReadCoord ();
+		float pitch = MSG_ReadCoord ();
+		float yaw = MSG_ReadCoord ();
 		if (msg_badread)
 			return;
-		vel[2] = rand() % 360;
+		/* Only the roll is consumed when the model is missing. */
+		int roll = rand ();
 		ex = HWCL_NewExplosion (HWM_HANDFX);
-		if (!ex)
-			return;
-		VectorCopy (pos, ex->origin);
-		VectorCopy (vel, ex->angles);
-		/* Draw spin before scale, and neither on a missing model. */
-		rnd = rand();
-		HWCL_MissileFlash (ex, cl.time, rnd, rand());
+		if (ex)
+			HWCL_MissileFlash (ex, pos, cl.time, pitch, yaw, roll, rand);
 		return;
+	}
 
 	case HWTE_LIGHTNING_HAMMER:
 		ent = MSG_ReadShort ();
@@ -1227,10 +1227,7 @@ static void HWCL_TEntEffect (int type)
 
 		ex = HWCL_NewExplosion (HWM_TELEPORT);
 		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			HWCL_TeleportFlash (ex, cl.time, cnt, HWCL_MAX_MODEL_SKIN);
-		}
+			HWCL_TeleportFlash (ex, pos, cl.time, cnt, HWCL_MAX_MODEL_SKIN);
 		smoke = HWCL_TEntModel (HWM_TELESMK2);
 		if (smoke)
 			HWCL_TeleportRings (smoke, pos, cl.time, q_sincosdeg, HWCL_EmitTeleportSmoke);

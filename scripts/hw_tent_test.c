@@ -1586,6 +1586,22 @@ static void test_effects (void)
 
 	for (r = 0; r < 2; ++r)
 	{
+		int type = r ? HWTE_HWTELEPORT : HWTE_HWMISSILEFLASH;
+		reset_world ();
+		for (int bytes = 0; bytes < (r ? 8 : 10); ++bytes)
+		{
+			begin (type);
+			put_bytes (bytes, 255);
+			srand (42);
+			int next = rand ();
+			srand (42);
+			expect (HWCL_ParseTempEntity () && msg_badread && !mod_calls && !impact.calls[0] &&
+				!live_explosions () && rand () == next, "partial flash has no side effects", bytes);
+		}
+	}
+
+	for (r = 0; r < 2; ++r)
+	{
 		int roll, spin, scale;
 		reset_world ();
 		models_missing = r;
@@ -1609,6 +1625,9 @@ static void test_effects (void)
 			continue;
 		}
 		ex = hwcl_explosions;
+		expect (ex->origin[0] == 1 && ex->origin[1] == 2 && ex->origin[2] == 3 &&
+			ex->startTime == cl.time && ex->endTime == cl.time + 2 && ex->animation == HWANIM_MISSILE,
+			"missile flash origin and animation clock", r);
 		expect (ex->angles[0] == -10 && ex->angles[1] == 20 && ex->angles[2] == roll &&
 			ex->flags == (MLS_ABSLIGHT | DRF_TRANSLUCENT) && ex->abslight == 128 &&
 				ex->avel[2] == spin && ex->exflags == HWEX_ROTATE && ex->scale == scale && rand () == n,
@@ -1638,6 +1657,7 @@ static void test_effects (void)
 	}
 	ex = hwcl_explosions;
 	expect (live_explosions () == 17 && ex->scale == 100 && !ex->exflags &&
+		ex->origin[0] == 1 && ex->origin[1] == 2 && ex->origin[2] == 3 && ex->startTime == cl.time &&
 		ex->flags == (SCALE_TYPE_XYONLY | DRF_TRANSLUCENT) &&
 			ex->animation == HWANIM_TELEPORT && ex->endTime == cl.time + 2,
 			"stationary teleport flash and two smoke rings", -1);
