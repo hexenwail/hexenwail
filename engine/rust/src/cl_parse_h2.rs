@@ -1113,6 +1113,17 @@ pub(crate) const MAX_STATICS: i32 = 2048;
 pub(crate) mod fixture;
 
 unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
+
+// The renderer may still be displaying a different entity from the
+// server's camera until the next frame applies the new view.
+pub(crate) unsafe fn publish_view_origin(origin: Vec3) {
+    let view = *F.viewentity;
+    if !(0..EDICTS).contains(&view) { return; }
+    let base = &mut field!(entity(view), baseline, Base);
+    base.values.origin = origin;
+    base.flags |= 1; // BE_ON
+}
+
 unsafe fn ensure(n: i32) -> *mut u8 {
     if *F.num_entities <= n {
         let colors = *H2_ParseRenderer.colors;

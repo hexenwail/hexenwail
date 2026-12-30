@@ -22,7 +22,7 @@ engine/rust/src/net_udp_socket.rs	#2112: Pass platform-sized handles unchanged a
 engine/rust/src/net_win_h2.rs	#2112: On the network thread, pair each successful Winsock startup with cleanup and use only the installed driver table and live socket handles.
 engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A reservation can restart at offset zero; recompute the print destination after overflow instead of writing before the allocation.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
-engine/rust/src/cl_parse_h2.rs	#2237: The client thread provides disjoint two-sample origin and angle histories. The pose update advances or resets both together without calling out or retaining either borrow.
+engine/rust/src/cl_parse_h2.rs	#2279: The packet thread copies the origin before borrowing the bounded live view baseline. No callbacks or retained references. #2237: Origin and angle histories are disjoint.
 engine/rust/src/cl_punch.rs	#2225: Frame decay borrows only the two-sample history and the distinct last-change timestamp; both borrows end before updating the live punch angle.
 engine/rust/src/cl_hw_serverdata.rs	#2245: The packet thread owns the MSG cursor; reply text points to MSG scratch consumed before another string read. The #2158 visitor never reenters MSG. #2243 filters terminated cvars into disjoint NUL-reserved buffers; bounded fields fit the 512-byte packet.
 engine/rust/src/cl_clock.rs	#2223: The HW packet thread owns the selected MSG reader and a disjoint clock. The scalar float read invokes no callbacks; only the Siege offset is written, even on short input.
@@ -31,7 +31,7 @@ engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan
 engine/rust/src/cl_effect.rs	#2207: The packet thread decodes a complete update before accessing the pool. The renderer kind is derived from the wire ID, not supplied separately, and must match the checked live slot before union access.
 engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
 engine/rust/src/cl_entities.rs	#2241: On the client thread, pool allocation selects one live light slot. Flash initialization mutates only that slot from copied origin and live forward values; jitter takes no pointer and cannot reenter the pool.
-engine/rust/src/cl_entities_hw.rs	#2227: The packet thread owns disjoint player, scratch and status storage. Scalar reads do not reenter. A complete local sample points into caller-owned storage consumed synchronously by prediction; failed reads return null.
+engine/rust/src/cl_entities_hw.rs	#2279: The packet thread lends 32 players disjoint from live render entities. Select only active slots and copy the origin. #2227: Scratch and status storage are separate; prediction consumes complete samples synchronously.
 engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
 engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Bound directory and member access by the owning allocation and end borrows before host callbacks.
 engine/rust/src/quakestore.rs	#2108: Use terminated paths during platform queries and bound reads by the opened file; do not retain temporary discovery buffers.

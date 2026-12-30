@@ -34,6 +34,20 @@ pub struct Entity {
 const ENTITIES: usize = 768;
 const PLAYERS: usize = 32;
 
+/// Refresh after every playerinfo without falling back to the local player.
+///
+/// # Safety
+/// The client thread has initialized the renderer bindings and the player
+/// table is disjoint from the live render entities.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_PublishPlayerView(players: &[Entity; PLAYERS], view: c_int) {
+    if !(1..=PLAYERS as c_int).contains(&view) { return; }
+    let player = &players[view as usize - 1];
+    if player.active != 0 {
+        crate::cl_parse_h2::publish_view_origin(player.origin);
+    }
+}
+
 #[repr(C)]
 pub struct Camera {
     entity: c_int,
