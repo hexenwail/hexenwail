@@ -2223,26 +2223,30 @@ static void precache_lists (void)
 static void packed_models (void)
 {
 	qmodel_t *ravens[2], *missiles[2];
-	qmodel_t *saved = cl.model_precache[2];
+	qmodel_t *saved[7];
+	static qmodel_t loaded[7];
 	int count = hwcl_model_count;
 	static const char names[][MAX_QPATH] = {
 		"models/ball.mdl", "models/ball.mdl.bak", "MODELS/Ball.MDL",
 		"models/ball.mdl", "models/ravproj.mdl", "models/vindsht1.mdl", "models/newmmis.mdl"
 	};
 	static char previous[sizeof(names)];
-	hwcl_packed_models_t slots;
 
 	memcpy (previous, hwcl_model_names, sizeof(names));
 	memcpy (hwcl_model_names, names, sizeof(names));
-	slots = HWCL_IndexPackedModels (hwcl_model_names, 2);
-	assert (!slots.raven && !slots.ravenshot && !slots.ball && !slots.star);
-	slots = HWCL_IndexPackedModels (hwcl_model_names, 7);
-	assert (slots.raven == 4 && slots.ravenshot == 5 && slots.ball == 2 && slots.star == 6);
+	memcpy (saved, cl.model_precache, sizeof(saved));
+	for (int i = 0; i < 7; i++)
+		cl.model_precache[i] = &loaded[i];
+	hwcl_model_count = 2;
+	hwcl_packed_models_dirty = true;
+	HWCL_PackedModels (ravens, missiles);
+	assert (!ravens[0] && !ravens[1] && !missiles[0] && !missiles[1]);
 	hwcl_model_count = 7;
 	hwcl_packed_models_dirty = true;
 	cl.model_precache[2] = NULL;
 	HWCL_PackedModels (ravens, missiles);
-	assert (!missiles[0]);
+	assert (!hwcl_packed_models_dirty && !missiles[0] && missiles[1] == &loaded[6]);
+	assert (ravens[0] == &loaded[4] && ravens[1] == &loaded[5]);
 	cl.model_precache[2] = &model;
 	HWCL_PackedModels (ravens, missiles);
 	assert (missiles[0] == &model);
@@ -2251,7 +2255,7 @@ static void packed_models (void)
 	HWCL_PackedModels (ravens, missiles);
 	assert (!ravens[0] && !ravens[1] && !missiles[0] && !missiles[1]);
 	memcpy (hwcl_model_names, previous, sizeof(names));
-	cl.model_precache[2] = saved;
+	memcpy (cl.model_precache, saved, sizeof(saved));
 	hwcl_model_count = count;
 	hwcl_packed_models_dirty = true;
 }
@@ -2275,30 +2279,34 @@ static void packed_poses (void)
 	unsigned int serial = ~0u;
 	int raven_count = 7, missile_count = 32;
 
-	assert (!HWCL_AdvancePackedFrame (angles, 0.125, 0, &handed));
+#define PREPARE(dt, seq, nm, nr) HWCL_PreparePackedFrame (angles, dt, seq, &handed, \
+		pool, missiles, nm, models, ravens, nr, raven_models)
+	assert (PREPARE (0.125, 0, 0, 0) == -1);
 	assert (angles[0] == 7 && angles[1] == 37.5f && angles[2] == 50);
-	assert (HWCL_AdvancePackedFrame (angles, 0.125, ~0u, &handed));
-	assert (!HWCL_AdvancePackedFrame (angles, 0.125, ~0u, &handed));
+	assert (PREPARE (0.125, serial, missile_count, raven_count) == 39);
+	pool[0].type = 17;
+	assert (PREPARE (0.125, serial, missile_count, raven_count) == -1);
+	assert (pool[0].type == 17);
 	assert (angles[1] == 112.5f && angles[2] == 150);
 	HWCL_BeginPackedMessage (&raven_count, &missile_count, &serial);
 	assert (!raven_count && !missile_count && serial == 0);
-	assert (HWCL_AdvancePackedFrame (angles, 0, serial, &handed));
-	assert (!HWCL_AdvancePackedFrame (angles, 0, serial, &handed));
+	assert (PREPARE (0, serial, missile_count, raven_count) == 0);
+	assert (PREPARE (0, serial, missile_count, raven_count) == -1);
 	assert (handed == 0 && angles[1] == 112.5f && angles[2] == 150);
 	HWCL_BeginPackedMessage (&raven_count, &missile_count, &serial);
-	assert (HWCL_AdvancePackedFrame (angles, 0, serial, &handed));
+	assert (PREPARE (0, serial, 0, 0) == 0);
 
-	assert (!HWCL_ProjectPool (pool, missiles, 0, models, ravens, 0, raven_models));
 	missiles[0] = missile;
 	missiles[31].type = 1;
 	ravens[0] = raven;
 	ravens[31].origin[2] = 99;
-	assert (HWCL_ProjectPool (pool, missiles, 32, models, ravens, 32, raven_models) == 64);
+	assert (PREPARE (0, ++serial, 32, 32) == 64);
 	assert (!pool[0].nails && pool[0].type == 15 && !pool[0].model && pool[0].origin[1] == 11);
 	assert (!pool[31].nails && pool[31].model == &model && pool[31].type == 1);
 	assert (pool[32].nails && pool[32].type == 1 && pool[32].model == &model && pool[32].origin[0] == 1);
 	assert (pool[63].nails && pool[63].model == &second && pool[63].origin[2] == 99);
-	assert (HWCL_ProjectPool (pool, missiles, 1, models, ravens, 1, raven_models) == 2);
+	assert (PREPARE (0, ++serial, 1, 1) == 2);
+#undef PREPARE
 	assert (!pool[0].model && pool[1].nails && pool[1].model == &model);
 
 	ents[0].frame = 41;
