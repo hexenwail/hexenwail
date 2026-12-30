@@ -1503,6 +1503,7 @@ static void test_effects (void)
 	{
 		vec3_t pos = {10, 20, 30};
 		reset_world ();
+		cl.time = 12.75;
 		models_missing = mode == 1;
 		cancel_model = mode == 2 ? 3 : 0;
 		host_status = 0;
@@ -1521,6 +1522,9 @@ static void test_effects (void)
 				ex = &hwcl_explosions[n];
 				expect (ex->model == HWCL_TEntModel (groups[i].model) && ex->data == groups[i].material &&
 					!memcmp (ex->origin, pos, sizeof(pos)), "impact group launch pose", n);
+				expect (ex->startTime == cl.time && ex->endTime == cl.time +
+						(groups[i].material == THINGTYPE_ICE ? 2 : 4) && ex->frameFunc == HWCL_ChunkThink,
+						"impact debris uses the launch clock and chunk physics", n);
 			}
 		cancel_model = 0;
 	}

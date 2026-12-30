@@ -386,23 +386,12 @@ fn launch_bone_piece(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct ImpactChunk {
-    flags: i32,
-    spread: i32,
-    lift: i32,
-    spin: i32,
-    scale: i32,
-    ice: bool,
-    shatter: bool,
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryImpactChunks"]
 extern "C" fn try_impact_chunks(
     pos: &Vec3, material: i32, shatter: i32, count: i32,
+    now: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &Vec3, i32, &ImpactChunk),
+    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     if count == 0 { return 0; }
     // These three materials have fixed models. Unlike directed chunks,
@@ -417,12 +406,24 @@ extern "C" fn try_impact_chunks(
         METEOR => (200, 150, 4, 45),
         _ => unreachable!(),
     };
-    let plan = ImpactChunk {
-        flags: debris.flags, spread, lift, spin, scale,
-        ice: material == ICE, shatter: shatter != 0,
+    // Placement copies the motion; only the randomized fields change per piece.
+    let mut piece = ExplosionMotion {
+        origin: *pos,
+        flags: debris.flags,
+        light: if material == ICE { 128 } else { 0 },
+        ..Default::default()
     };
     for _ in 0..count {
-        emit(model, pos, material, &plan);
+        piece.velocity[0] = (draw() % (2 * spread) - spread) as f32;
+        piece.velocity[1] = (draw() % (2 * spread) - spread) as f32;
+        piece.velocity[2] = (draw() % 200 + lift) as f32;
+        debris_motion(&mut piece, now, false, spin, draw);
+        piece.scale = scale + draw() % 10;
+        if material == ICE {
+            piece.end = now + 2.0;
+            if shatter != 0 { piece.end += 3.0; }
+        }
+        emit(model, &piece, material);
     }
     0
 }
@@ -1607,7 +1608,7 @@ extern "C" fn try_read_blast_impact(
     mark: extern "C" fn(i32, &mut Vec3), draw: extern "C" fn() -> i32,
     lit: extern "C" fn(i32, &Vec3) -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    chunk: extern "C" fn(*mut u8, &Vec3, i32, &ImpactChunk),
+    chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sprite: extern "C" fn(i32, *const f32, &mut Burst) -> i32,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {

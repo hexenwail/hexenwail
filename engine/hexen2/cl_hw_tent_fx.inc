@@ -690,19 +690,15 @@ extern hwcl_blast_budget_t HWCL_BlastBudget (int type, double dt);
 
 _Static_assert (THINGTYPE_ICE == 18 && THINGTYPE_ACID == 21 && THINGTYPE_METEOR == 22,
 		"cl_tent.rs impact materials");
-typedef struct hwcl_impact_chunk_s hwcl_impact_chunk_t;
 extern int HWCL_TryImpactChunks (const vec3_t pos, int material, int shatter, int count,
-		int (*resolve)(int, qmodel_t **),
-		void (*emit)(qmodel_t *, const vec3_t, int, const hwcl_impact_chunk_t *));
-extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, const vec3_t pos, double now,
-		const hwcl_impact_chunk_t *plan, int (*draw)(void));
+		double now, int (*draw)(void), int (*resolve)(int, qmodel_t **),
+		void (*emit)(qmodel_t *, const void *, int));
 
-static void HWCL_EmitImpactChunk (qmodel_t *model, const vec3_t pos, int material,
-		const hwcl_impact_chunk_t *plan)
+static void HWCL_EmitDebris (qmodel_t *model, const void *motion, int material)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
 	ex->model = model;
-	HWCL_LaunchImpactChunk (ex, pos, cl.time, plan, rand);
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	ex->frameFunc = HWCL_ChunkThink;
 	ex->data = material;
 }
@@ -710,7 +706,7 @@ static void HWCL_EmitImpactChunk (qmodel_t *model, const vec3_t pos, int materia
 static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int count)
 {
 	Host_Propagate (HWCL_TryImpactChunks (pos, material, shatter, count,
-			HWCL_TryEffectModel, HWCL_EmitImpactChunk));
+			cl.time, rand, HWCL_TryEffectModel, HWCL_EmitDebris));
 }
 
 _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
@@ -1075,7 +1071,7 @@ _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double dt, int (*point)(vec3_t),
 		void (*mark)(int, vec3_t), int (*draw)(void),
 		int (*lit)(int, const vec3_t), int (*resolve)(int, qmodel_t **),
-		void (*chunk)(qmodel_t *, const vec3_t, int, const hwcl_impact_chunk_t *),
+		void (*chunk)(qmodel_t *, const void *, int),
 		int (*sprite)(int, const vec3_t, hwcl_burst_t *), int (*sound)(int, vec3_t));
 
 static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
