@@ -958,6 +958,28 @@ static void test_effects (void)
 			expect (ex->frameFunc == HWCL_MultiGrenadeThink && ex->data == 250, "grenade keeps think", type);
 	}
 
+	/* A miss terminates only that group, not the other model's launch. */
+	for (int missing_ghost = 0; missing_ghost <= 1; ++missing_ghost)
+	{
+		reset_world ();
+		models_missing = true;
+		HWCL_TEntModel (missing_ghost ? HWM_GHOST : HWM_BONESHRD);
+		models_missing = false;
+		begin (HWTE_HWBONEPOWER);
+		put_byte (2);
+		put_coord3 (10, 20, 30);
+		put_coord3 (0, 0, 0);
+		srand (42);
+		run_exact (HWTE_HWBONEPOWER, "one missing bone model");
+		int next = rand ();
+		srand (42);
+		int draws = 1 + (missing_ghost ? 3 + 20 * 13 : 2 * 3 + 6);
+		for (n = 0; n < draws; ++n) (void)rand ();
+		expect (next == rand () && live_explosions () == (missing_ghost ? 21 : 3) &&
+			hwcl_explosions[1].model == HWCL_TEntModel (missing_ghost ? HWM_BONESHRD : HWM_GHOST),
+			"bone groups fail independently and preserve draw order", missing_ghost);
+	}
+
 	/* A missing model stops its own group after the pre-allocation draws. */
 	for (r = 0; r < 3; ++r)
 	{
@@ -1002,6 +1024,7 @@ static void test_effects (void)
 				expect (ex->velocity[j] == (rand () % 2 ? -speed : speed), "shard velocity", n);
 			}
 			expect (ex->endTime == cl.time + (rand () % 50) / 100.0 &&
+				ex->origin[0] == 10 && ex->origin[1] == 20 && ex->origin[2] == 30 &&
 					ex->flags == (HWEX_ROTATE | HWEX_COLLIDE) && !ex->exflags &&
 					ex->frameFunc == HWCL_CheckSpaceThink, "unspun shard lifetime and collision", n);
 			for (int j = 0; j < 3; ++j)
