@@ -15,11 +15,10 @@
 #include "hw_particle_mapping.h"
 
 /* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
-extern int HWCL_TryParticles (int service, int (*map)(int));
+extern int HWCL_TrySoundOrParticles (int service, int (*map)(int));
 extern int HWCL_TryStatic (void);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
-extern int HWCL_TrySound (int service);
 extern int CL_TryDisplay (int service, int hw);
 extern int HWCL_TryPrint (int service);
 extern void HWCL_ReadInventory (int *movetype, float *hasted, double now, double *teleport_until);
@@ -885,13 +884,17 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
 			break;
 		case HW_SVC_SOUND:
-			Host_Propagate (HWCL_TrySound (svc_sound));
-			break;
 		case HW_SVC_STOPSOUND:
-			Host_Propagate (HWCL_TrySound (svc_stopsound));
-			break;
 		case HW_SVC_PARTICLE:
-			Host_Propagate (HWCL_TryParticles (svc_particle, HWCL_ParticleType));
+		case HW_SVC_SPAWNSTATICSOUND:
+		case HW_SVC_PARTICLE_EXPLOSION:
+		case HW_SVC_PARTICLE2:
+		case HW_SVC_PARTICLE3:
+		case HW_SVC_PARTICLE4:
+		case HW_SVC_RAINEFFECT:
+		case HW_SVC_SOUND_UPDATE_POS:
+		case HW_SVC_PLAYER_SOUND:
+			Host_Propagate (HWCL_TrySoundOrParticles (command, HWCL_ParticleType));
 			break;
 		case HW_SVC_DAMAGE:
 			HWCL_ParseDamage ();
@@ -910,9 +913,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_CENTERPRINT:
 		case HW_SVC_FINALE:
 			Host_Propagate (CL_TryDisplay (svc_centerprint, true));
-			break;
-		case HW_SVC_SPAWNSTATICSOUND:
-			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
 			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();
@@ -940,20 +940,8 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_PLAQUE:
 			Host_Propagate (CL_TryDisplay (svc_plaque, true));
 			break;
-		case HW_SVC_PARTICLE_EXPLOSION:
-			Host_Propagate (HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
-			break;
 		case HW_SVC_UPDATE_INV:
 			Host_Propagate (HWCL_ParseInventoryUpdate ());
-			break;
-		case HW_SVC_PARTICLE2:
-			Host_Propagate (HWCL_TryParticles (svc_particle2, HWCL_ParticleType));
-			break;
-		case HW_SVC_PARTICLE3:
-			Host_Propagate (HWCL_TryParticles (svc_particle3, HWCL_ParticleType));
-			break;
-		case HW_SVC_PARTICLE4:
-			Host_Propagate (HWCL_TryParticles (svc_particle4, HWCL_ParticleType));
 			break;
 		case HW_SVC_TURN_EFFECT:
 			if (!CL_TurnHWEffect ())
@@ -970,21 +958,12 @@ static void HWCL_ParseServerMessage (void)
 			if (msg_badread)
 				return;
 			break;
-		case HW_SVC_RAINEFFECT:
-			Host_Propagate (HWCL_TryParticles (svc_raineffect, HWCL_ParticleType));
-			break;
 		case HW_SVC_TEMP_ENTITY:
 			if (!HWCL_ParseTempEntity ())
 				return;
 			break;
 		case HW_SVC_PACKMISSILE:
 			HWCL_ParsePackedMissiles ();
-			break;
-		case HW_SVC_SOUND_UPDATE_POS:
-			Host_Propagate (HWCL_TrySound (svc_sound_update_pos));
-			break;
-		case HW_SVC_PLAYER_SOUND:
-			Host_Propagate (HWCL_TrySound (HW_SVC_PLAYER_SOUND));
 			break;
 		case HW_SVC_SOUNDLIST:
 			HWCL_ParsePrecacheList (false);

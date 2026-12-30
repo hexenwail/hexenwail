@@ -376,17 +376,17 @@ static void test_hw_sound_channel (void)
 		memset (snd_channels, 0, sizeof(snd_channels));
 		cl.sound_precache[5] = NULL;
 		packet_begin (buf, n);
-		assert (!HWCL_TrySound (svc_sound));
+		assert (!HWCL_TrySoundOrParticles (HW_SVC_SOUND, HWCL_ParticleType));
 		assert (!ch->sfx && msg_readcount == n);
 		cl.sound_precache[5] = &test_sfx;
 		for (int cut = 0; cut < n; cut++)
 		{
 			packet_begin (buf, cut);
-			assert (!HWCL_TrySound (svc_sound));
+			assert (!HWCL_TrySoundOrParticles (HW_SVC_SOUND, HWCL_ParticleType));
 			assert (msg_badread && !ch->sfx && msg_readcount <= cut);
 		}
 		packet_begin (buf, n + 1);
-		assert (!HWCL_TrySound (svc_sound));
+		assert (!HWCL_TrySoundOrParticles (HW_SVC_SOUND, HWCL_ParticleType));
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_stufftext);
 		assert (ch->sfx == &test_sfx && ch->end == 512 && ch->origin[2] == 3);
 		assert (ch->master_vol == ((flags & 2) ? 128 : 255));
@@ -398,15 +398,15 @@ static void test_hw_sound_channel (void)
 		for (int cut = 0; cut < n; cut++)
 		{
 			packet_begin (buf, cut);
-			assert (!HWCL_TrySound (svc_sound_update_pos));
+			assert (!HWCL_TrySoundOrParticles (HW_SVC_SOUND_UPDATE_POS, HWCL_ParticleType));
 			assert (msg_badread && ch->origin[2] == 3);
 		}
 		packet_begin (buf, n + 1);
-		assert (!HWCL_TrySound (svc_sound_update_pos));
+		assert (!HWCL_TrySoundOrParticles (HW_SVC_SOUND_UPDATE_POS, HWCL_ParticleType));
 		assert (!msg_badread && MSG_ReadByte () == svc_stufftext);
 		assert (!memcmp (ch->origin, moved, sizeof(moved)));
 		packet_begin (buf, n);
-		assert (!HWCL_TrySound (svc_stopsound));
+		assert (!HWCL_TrySoundOrParticles (HW_SVC_STOPSOUND, HWCL_ParticleType));
 		assert (!msg_badread && msg_readcount == 2);
 		assert (!ch->sfx && !ch->end);
 	}
@@ -416,7 +416,7 @@ static void test_hw_sound_channel (void)
 		byte packet[] = {0x63, 0xc9, 0, 128, 2, 13, 0, 235, 255, 41, 0};
 		cl.sound_precache[2] = &test_sfx;
 		packet_begin (packet, sizeof(packet));
-		assert (!HWCL_TrySound (svc_sound));
+		assert (!HWCL_TrySoundOrParticles (HW_SVC_SOUND, HWCL_ParticleType));
 		assert (ch->sfx && ch->entnum == 300 && ch->entchannel == 3);
 		S_UpdateSoundPos (300, 3, moved);
 		assert (!memcmp (ch->origin, moved, sizeof(moved)));
@@ -449,11 +449,11 @@ static void test_hw_sound_channel (void)
 		for (int cut = 0; cut < n; cut++)
 		{
 			packet_begin (buf, cut);
-			assert (!HWCL_TrySound (HW_SVC_PLAYER_SOUND));
+			assert (!HWCL_TrySoundOrParticles (HW_SVC_PLAYER_SOUND, HWCL_ParticleType));
 			assert (msg_badread && msg_readcount <= cut && !ch->sfx);
 		}
 		packet_begin (buf, n + 1);
-		assert (!HWCL_TrySound (HW_SVC_PLAYER_SOUND));
+		assert (!HWCL_TrySoundOrParticles (HW_SVC_PLAYER_SOUND, HWCL_ParticleType));
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_stufftext);
 		assert (!!ch->sfx == cases[i].audible);
 		if (!cases[i].audible) continue;
@@ -469,7 +469,7 @@ static void test_hw_sound_channel (void)
 static int parse_static_sound (int hw)
 {
 	if (!hw) return h2_packet(svc_spawnstaticsound, net_message.cursize);
-	assert (!HWCL_TrySound (svc_spawnstaticsound));
+	assert (!HWCL_TrySoundOrParticles (HW_SVC_SPAWNSTATICSOUND, HWCL_ParticleType));
 	return !msg_badread;
 }
 
@@ -536,11 +536,11 @@ static void test_static_sound_units (void)
 	cl.sound_precache[5] = NULL;
 	n = 6; buf[n++] = 5; buf[n++] = 128; buf[n++] = 64;
 	packet_begin (buf, n);
-	assert (!HWCL_TrySound (svc_spawnstaticsound));
+	assert (!HWCL_TrySoundOrParticles (HW_SVC_SPAWNSTATICSOUND, HWCL_ParticleType));
 	assert (sound_calls == 0);
 	buf[6] = 0;
 	packet_begin (buf, n);
-	assert (!HWCL_TrySound (svc_spawnstaticsound));
+	assert (!HWCL_TrySoundOrParticles (HW_SVC_SPAWNSTATICSOUND, HWCL_ParticleType));
 	assert (sound_calls == 0);
 
 	/* Recovery must leave the following command for the caller. */
@@ -549,7 +549,7 @@ static void test_static_sound_units (void)
 	buf[n] = HW_SVC_NOP;
 	packet_begin (buf, n + 1);
 	cancel_static_sound = 1;
-	assert (HWCL_TrySound (svc_spawnstaticsound) == 3);
+	assert (HWCL_TrySoundOrParticles (HW_SVC_SPAWNSTATICSOUND, HWCL_ParticleType) == 3);
 	cancel_static_sound = 0;
 	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == HW_SVC_NOP);
 	cl.sound_precache[5] = NULL;
@@ -571,7 +571,7 @@ static void put_vec (byte *buf, int *n, int x, int y, int z)
 static int parse_explosion (int hw)
 {
 	if (!hw) return h2_packet(svc_particle_explosion, net_message.cursize);
-	assert (!HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
+	assert (!HWCL_TrySoundOrParticles (HW_SVC_PARTICLE_EXPLOSION, HWCL_ParticleType));
 	return !msg_badread;
 }
 
@@ -580,7 +580,7 @@ static int parse_rain (int hw, int js)
 	cl_protocol = PROTOCOL_RAVEN_112;
 	svs.js_protocol19 = js;
 	if (!hw) return h2_packet(svc_raineffect, net_message.cursize);
-	assert (!HWCL_TryParticles (svc_raineffect, HWCL_ParticleType));
+	assert (!HWCL_TrySoundOrParticles (HW_SVC_RAINEFFECT, HWCL_ParticleType));
 	return !msg_badread;
 }
 
@@ -604,8 +604,9 @@ static void put_coords (byte *buf, int *n)
 static int parse_particle (int hw, int variant)
 {
 	static const int commands[] = {0, svc_particle, svc_particle2, svc_particle3, svc_particle4};
+	static const int hw_commands[] = {0, HW_SVC_PARTICLE, HW_SVC_PARTICLE2, HW_SVC_PARTICLE3, HW_SVC_PARTICLE4};
 	if (!hw) return h2_packet(commands[variant], net_message.cursize);
-	assert (!HWCL_TryParticles (commands[variant], HWCL_ParticleType));
+	assert (!HWCL_TrySoundOrParticles (hw_commands[variant], HWCL_ParticleType));
 	return !msg_badread;
 }
 
@@ -705,7 +706,7 @@ static void particles (void)
 	buf[n] = HW_SVC_NOP;
 	packet_begin (buf, n + 1);
 	cancel_particle = 1;
-	assert (HWCL_TryParticles (svc_particle, HWCL_ParticleType) == 3);
+	assert (HWCL_TrySoundOrParticles (HW_SVC_PARTICLE, HWCL_ParticleType) == 3);
 	cancel_particle = 0;
 	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == HW_SVC_NOP);
 	const int v1[] = {2, 2, 2, 1, 1, 1, 1, 1};

@@ -778,9 +778,22 @@ unsafe fn coords() -> Vec3 { [coord(), coord(), coord()] }
 // H2 reports badread on the next packet step, after the renderer call.
 type ParticleMap = extern "C" fn(i32) -> i32;
 
-#[export_name = "HWCL_TryParticles"]
-unsafe extern "C" fn hw_particles(command: i32, map: ParticleMap) -> i32 {
-    particles(command, Some(map))
+// Translate HW wire numbers only here. H2's update-sound opcode is a
+// view tint in HW, and its particle2 opcode is a small kick.
+#[export_name = "HWCL_TrySoundOrParticles"]
+unsafe extern "C" fn hw_sound_or_particles(command: i32, map: ParticleMap) -> i32 {
+    let particle = match command {
+        svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND | 73 => return hw_sound(command),
+        71 => return hw_sound(svc::UPDATE_SOUND),
+        svc::PARTICLE => svc::PARTICLE,
+        52 => svc::EXPLOSION,
+        59 => svc::PARTICLE2,
+        60 => svc::PARTICLE3,
+        61 => svc::PARTICLE4,
+        66 => svc::RAIN_EFFECT,
+        _ => unreachable!(),
+    };
+    particles(particle, Some(map))
 }
 
 unsafe fn particles(command: i32, hw: Option<ParticleMap>) -> i32 {
@@ -940,8 +953,7 @@ impl SoundMessage {
     }
 }
 
-#[export_name = "HWCL_TrySound"]
-unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
+unsafe fn hw_sound(cmd: i32) -> i32 {
     const PLAYER_SOUND: i32 = 73;
     if cmd == PLAYER_SOUND {
         // An unseen player can still be heard. Unlike svc_sound, the slot
