@@ -309,18 +309,26 @@ pub mod vm_callback {
 macro_rules! vm_export {
     ($old:ident, $checked:ident, $body:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?) => {
         #[cfg(not(all(feature = "pr_exec_live", feature = "vm_callbacks")))]
+        /// # Safety
+        #[doc = concat!("Call on the engine thread with the live state and pointer guarantees required by `", stringify!($body), "`.")]
+        /// The host must not unwind or jump through this Rust frame.
         #[no_mangle]
         pub unsafe extern "C" fn $old($($arg: $ty),*) $(-> $ret)? {
-            match $body($($arg),*) {
+            // SAFETY: the legacy entry forwards the caller's arguments unchanged.
+            match unsafe { $body($($arg),*) } {
                 Ok(value) => value,
                 Err(_) => panic!("failed callback reached legacy wrapper"),
             }
         }
 
         #[cfg(feature = "vm_callbacks")]
+        /// # Safety
+        #[doc = concat!("Uphold `", stringify!($body), "`'s engine state and pointer requirements through all callbacks.")]
+        /// If present, `out` must remain aligned and writable for one result until return.
         #[no_mangle]
         pub unsafe extern "C" fn $checked($($arg: $ty,)* $(out: *mut $ret)?) -> core::ffi::c_int {
-            match $body($($arg),*) {
+            // SAFETY: the checked entry has the same input contract as the body.
+            match unsafe { $body($($arg),*) } {
                 Err(_) => 1,
                 Ok(value) => {
                     $crate::vm_export!(@publish value $(, out, $ret)?);
@@ -330,7 +338,11 @@ macro_rules! vm_export {
         }
     };
     (@publish $value:ident) => { let () = $value; };
-    (@publish $value:ident, $out:ident, $ret:ty) => { $out.write($value); };
+    (@publish $value:ident, $out:ident, $ret:ty) => {
+        // SAFETY: the caller provides a live output slot even after callbacks.
+        // Publish only on success, without reading its previous contents.
+        unsafe { $out.write($value) };
+    };
 }
 
 // world.c's area linking: the area nodes, link/unlink, the touch and leaf
