@@ -222,7 +222,7 @@ static void HWCL_ClearTempEntities (void)
 }
 
 /* Only the simulation slot is recycled. Its linked entity stays live. */
-static hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
+hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
 {
 	int idx = HWCL_AllocExplosionSlot (hwcl_explosions, hwcl_explosion_gen,
 			HWCL_MAX_EXPLOSIONS, sizeof(hwcl_explosion_t),
@@ -346,7 +346,6 @@ extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
 		dlight_t *(*alloc_light)(int),
 		void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
-		hwcl_explosion_t *(*alloc)(qmodel_t *),
 		hwcl_explosion_update_fn update, hwcl_explosion_update_fn update_sprite,
 		void (*emit)(hwcl_explosion_t *, int, const void *, int, float, hwcl_explosion_update_fn));
 extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
@@ -382,12 +381,11 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 extern int HWCL_TryGrenadeSound (int *next, int channels, vec3_t origin,
 		int (*draw)(void));
 
-typedef hwcl_explosion_t *(*hwcl_alloc_child_fn)(hwcl_explosion_t *, qmodel_t *, vec3_t, vec3_t, float *);
 typedef void (*hwcl_emit_child_fn)(hwcl_explosion_t *, const void *, hwcl_explosion_update_fn, float);
-extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
+extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, const float *power, double now,
 		int (*draw)(void), int rand_max,
 		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward,
-		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
+		hwcl_emit_child_fn emit);
 
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 {
@@ -396,26 +394,11 @@ static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 	ex->frameFunc = NULL;
 }
 
-static hwcl_explosion_t *HWCL_AllocChild (hwcl_explosion_t *parent, qmodel_t *model,
-		vec3_t origin, vec3_t angles, float *data)
-{
-	hwcl_explosion_t *slot = HWCL_AllocExplosion (model);
-	/* Sample only the requested fields, after allocation may have recycled the parent. */
-	if (origin)
-		VectorCopy (parent->origin, origin);
-	if (angles)
-		VectorCopy (parent->angles, angles);
-	if (data)
-		*data = parent->data;
-	return slot;
-}
-
 static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-	Host_Propagate (HWCL_TryGrenadePieces (ex, cl.time, rand, RAND_MAX,
-			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
-			HWCL_AllocChild, HWCL_EmitChild));
+	Host_Propagate (HWCL_TryGrenadePieces (ex, &ex->data, cl.time, rand, RAND_MAX,
+			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think, HWCL_EmitChild));
 }
 
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
@@ -423,15 +406,14 @@ _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, float *power, double now,
 		int frames, int rising, int (*draw)(void), int rand_max,
 		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward,
-		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
+		hwcl_emit_child_fn emit);
 
 static int HWCL_StepGrenadeFragment (hwcl_explosion_t *ex, double now, int frames,
 		int rising, int (*draw)(void))
 {
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
 	return HWCL_TryGrenadeFragment (ex, &ex->data, now, frames, rising, draw, RAND_MAX,
-			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
-			HWCL_AllocChild, HWCL_EmitChild);
+			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think, HWCL_EmitChild);
 }
 
 static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
@@ -485,15 +467,14 @@ extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		double now,
 		hwcl_spawn_motion_fn spawn);
 
-extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double now, double dt, int (*draw)(void),
-		hwcl_explosion_update_fn update,
-		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
+extern int HWCL_TryMeteorWave (const hwcl_explosion_t *emitter, const float *distance,
+		double now, double dt, int (*draw)(void), hwcl_explosion_update_fn update, hwcl_emit_child_fn emit);
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex);
 
 static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 {
-	Host_Propagate (HWCL_TryMeteorWave (ex, cl.time, host_frametime, rand,
-			HWCL_MeteorBlastThink, HWCL_AllocChild, HWCL_EmitChild));
+	Host_Propagate (HWCL_TryMeteorWave (ex, &ex->data, cl.time, host_frametime, rand,
+			HWCL_MeteorBlastThink, HWCL_EmitChild));
 }
 
 _Static_assert (rt_blood == 2 && rt_vorpal == 11 && MLS_ABSLIGHT == 7,
@@ -525,8 +506,7 @@ extern int HWCL_TryReadExplosionLine (int (*point)(vec3_t), float (*normalize)(v
 
 _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
 extern int HWCL_TryTrailSprite (hwcl_explosion_t *shot, int trail, double now, double dt,
-		int (*draw)(void),
-		hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit);
+		int (*draw)(void), hwcl_emit_child_fn emit);
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
 		(DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER) == 128, "cl_tent.rs trail sprites");
 
@@ -534,8 +514,7 @@ static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 {
 	/* Allocation can recycle the shot after the trail has been drawn. */
 	Host_Propagate (HWCL_TryTrailSprite (shot, shot->trail, cl.time, host_frametime,
-			rand,
-			HWCL_AllocChild, HWCL_EmitChild));
+			rand, HWCL_EmitChild));
 }
 
 _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE == 64 && HWM_NULL == 65,
@@ -548,7 +527,7 @@ _Static_assert (rt_magicmissile == 13, "cl_tent.rs teleport puff trail");
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
 extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, hwcl_explosion_update_fn *frame,
 		double now, double dt, int (*draw)(void), double unit,
-		hwcl_explosion_update_fn update, hwcl_explosion_t *(*alloc)(qmodel_t *), hwcl_emit_child_fn emit);
+		hwcl_explosion_update_fn update, hwcl_emit_child_fn emit);
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
@@ -558,7 +537,7 @@ static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryTeleportPuff (ex, &ex->frameFunc, cl.time, host_frametime,
-			rand, 1.0 / RAND_MAX, HWCL_TelPuffMove, HWCL_AllocExplosion, HWCL_EmitChild));
+			rand, 1.0 / RAND_MAX, HWCL_TelPuffMove, HWCL_EmitChild));
 }
 
 /* ------------------------------------------------------------------ */
@@ -816,7 +795,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_LIGHTNINGBALL:
 		Host_Propagate (HWCL_TryReadShot (type, cl.time, HWCL_ReadCoords, MSG_ReadByte,
 				MSG_ReadShort, HWCL_EffectReadOK, CL_AllocDlight, AngleVectors,
-				HWCL_AllocExplosion, HWCL_UpdateShot,
+				HWCL_UpdateShot,
 				HWCL_UpdateSpriteShot, HWCL_EmitShot));
 		return;
 
