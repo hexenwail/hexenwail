@@ -30,16 +30,82 @@ const LAVA_SPLASH: i32 = 10;
 const TELEPORT_SPLASH: i32 = 11;
 use crate::stream_kind as stream;
 
+// Payload bytes after the HW type. Shared H2 layouts and variable beams
+// bypass this table. Coordinates and shorts occupy two bytes, longs four.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "hwte_fixed_size"]
+static HW_FIXED_SIZE: [u8; 82] = {
+    let mut sizes = [0; 82];
+    sizes[2] = 1 + 6; // GUNSHOT: count, pos
+    sizes[4] = 6; // TAREXPLOSION: pos
+    sizes[12] = 1 + 6; // BLOOD: count, pos
+    sizes[13] = 6; // LIGHTNINGBLOOD: pos
+    sizes[33] = 6; // BIGGRENADE: pos
+    sizes[34] = 6 + 6 + 1 + 1; // CHUNK: pos, vel, type, count
+    sizes[35] = 1 + 6 + 6; // HWBONEPOWER: count, pos, movedir
+    sizes[36] = 1 + 6; // HWBONEPOWER2: hit, pos
+    sizes[37] = 6; // METEORHIT
+    sizes[38] = 6; // HWRAVENDIE
+    sizes[39] = 6; // HWRAVENEXPLODE
+    sizes[40] = 6 + 6 + 1 + 1; // XBOWHIT: pos, vel, type, damage
+    sizes[41] = 6 + 6 + 1; // CHUNK2: pos, volume, type
+    sizes[42] = 6 + 1; // ICEHIT: pos, person-or-wall
+    sizes[43] = 2; // ICESTORM: entity
+    sizes[44] = 6 + 4; // HWMISSILEFLASH: pos, two angle coords
+    sizes[46] = 2; // LIGHTNING_HAMMER: entity
+    sizes[47] = 6; // DRILLA_EXPLODE
+    sizes[49] = 6 + 2; // HWTELEPORT: pos, skin
+    sizes[50] = 6 + 2; // SWORD_EXPLOSION: pos, entity
+    sizes[51] = 6; // AXE_BOUNCE
+    sizes[52] = 6; // AXE_EXPLODE
+    sizes[53] = 6; // TIME_BOMB
+    sizes[54] = 6; // FIREBALL
+    sizes[55] = 2 + 6 + 6; // SUNSTAFF_POWER: entity, vel, pos
+    sizes[56] = 6; // PURIFY2_EXPLODE
+    sizes[57] = 6 + 4; // PLAYER_DEATH: pos, angle pitch force style
+    sizes[58] = 6 + 1 + 1 + 2; // PURIFY1_EFFECT: pos, angle, pitch, dist
+    sizes[59] = 6 + 2; // TELEPORT_LINGER: pos, duration coord
+    sizes[60] = 6 + 6; // LINE_EXPLOSION: start, end
+    sizes[61] = 6 + 4; // METEOR_CRUSH: pos, long max distance
+    sizes[63] = 6; // ACIDBALL
+    sizes[64] = 6; // ACIDBLOB
+    sizes[65] = 6 + 3; // FIREWALL: pos, angle, pitch, count
+    sizes[66] = 6; // FIREWALL_IMPACT
+    sizes[67] = 6 + 1; // HWBONERIC: pos, count
+    sizes[68] = 6 + 3 + 4; // POWERFLAME: pos, angle pitch count, long time
+    sizes[69] = 6 + 4; // BLOODRAIN: pos, angle pitch length health
+    sizes[70] = 6 + 3; // AXE: pos, angle, pitch, trail
+    sizes[71] = 6 + 3; // PURIFY2_MISSILE
+    sizes[72] = 6 + 3; // SWORD_SHOT
+    sizes[73] = 6 + 3; // ICESHOT
+    sizes[74] = 6 + 3; // METEOR
+    sizes[75] = 6 + 1 + 1 + 2 + 1; // LIGHTNINGBALL: pos, ang, pitch, speed, trail
+    sizes[76] = 6 + 3; // MEGAMETEOR
+    sizes[77] = 2 + 2; // CUBEBEAM: two entities
+    sizes[78] = 2 + 6; // LIGHTNINGEXPLODE: entity, pos
+    sizes[79] = 6 + 3; // ACID_BALL_FLY
+    sizes[80] = 6 + 3; // ACID_BLOB_FLY
+    sizes
+};
+
 // Only identical payloads can enter the H2 decoder. In particular HW gunshot
 // carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TEntHexen2Type"]
-extern "C" fn hexen2_type(wire: i32) -> i32 {
+#[export_name = "HWCL_TEntRoute"]
+extern "C" fn tent_route(wire: i32) -> i32 {
+    // Negative routes select HW readers in cl_hw_tent.inc.
+    const TABLE: i32 = -1;
+    const IMPACT: i32 = -2;
+    const BEAM: i32 = -3;
+    const UNKNOWN: i32 = -4;
     match wire {
         SPIKE | SUPER | EXPLODE | WIZ | KNIGHT | LIGHTNING1 | LIGHTNING2 | LIGHTNING3
         | LAVA_SPLASH | TELEPORT_SPLASH | stream::CHAIN..=stream::FAMINE => wire,
         62 => stream::SMALL,
-        _ => -1,
+        GUN | TAR | BLOOD | LIGHTNING_BLOOD => IMPACT,
+        45 | 81 => BEAM,
+        _ if HW_FIXED_SIZE.get(wire as usize).copied().unwrap_or(0) != 0 => TABLE,
+        _ => UNKNOWN,
     }
 }
 
@@ -192,6 +258,8 @@ fn try_lightning_burst(
 
 #[cfg(feature = "cl_hw_serverdata")]
 type ExplosionUpdate = extern "C" fn(*mut u8);
+#[cfg(feature = "cl_hw_serverdata")]
+type SpawnMotion = extern "C" fn(*mut u8, &ExplosionMotion, Option<ExplosionUpdate>, f32);
 
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
@@ -399,7 +467,7 @@ extern "C" fn try_read_bone_hit(
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     particles: ParticleRadius,
     now: f64, resolve: FramedModel,
-    emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
+    check_space: ExplosionUpdate, spawn: SpawnMotion,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     // Power leads with a ghost count. Ricochet ends with a particle count.
@@ -426,21 +494,22 @@ extern "C" fn try_read_bone_hit(
     let status = with_framed_model(1, resolve, |flash, frames| {
         let mut piece = ExplosionMotion::default();
         impact_sprite(&mut piece, &pos, Some(&direction), now, frames);
-        emit(flash, 0, &piece);
+        spawn(flash, &piece, None, 250.0);
     });
     if status != 0 { return status; }
     for (id, count) in [(GHOST_MODEL, count), (47, 20)] {
         let ghost = id == GHOST_MODEL;
         // A missing group consumes one velocity, an empty group none.
         if count <= 0 { continue; }
+        // Only shards retire when they leave open space.
+        let update = (!ghost).then_some(check_space);
         let mut velocity = bone_velocity(ghost, draw);
         let status = with_framed_model(id, resolve, |model, frames| {
             let mut piece = ExplosionMotion::default();
             for index in 0..count {
                 if index != 0 { velocity = bone_velocity(ghost, draw); }
                 launch_bone_piece(&mut piece, &pos, &direction, now, frames, ghost, &velocity, draw);
-                // Only shards retire when they leave open space.
-                emit(model, (!ghost) as i32, &piece);
+                spawn(model, &piece, update, 250.0);
             }
         });
         if status != 0 { return status; }
@@ -482,54 +551,49 @@ const DEBRIS_MODEL_BASE: i32 = 7; // HWM_SPLNTER1
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_place_debris(
     piece: &ExplosionMotion, offset: i32, material: i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
-    let mut model = core::ptr::null_mut();
-    let status = resolve(DEBRIS_MODEL_BASE + offset, &mut model);
-    if status == 0 && !model.is_null() { emit(model, piece, material); }
-    status
+    with_model(DEBRIS_MODEL_BASE + offset, resolve, |model| emit(model, piece, material))
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_impact_chunks(
     pos: &Vec3, material: i32, shatter: bool, count: i32,
     now: f64, draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     // These three materials have fixed models. Unlike directed chunks,
     // no percentile is drawn, even if the group loads successfully.
     let debris = crate::cl_debris::select_hw(material, 0);
-    let mut model = core::ptr::null_mut();
-    let status = resolve(DEBRIS_MODEL_BASE + debris.model, &mut model);
-    if status != 0 || model.is_null() { return status; }
-    let (spread, lift, spin, scale) = match material {
-        ICE => (500, -50, 1, if shatter { 65 } else { 35 }),
-        ACID => (250, 200, 4, 45),
-        METEOR => (200, 150, 4, 45),
-        _ => unreachable!(),
-    };
-    // Placement copies the motion; only the randomized fields change per piece.
-    let mut piece = ExplosionMotion {
-        origin: *pos,
-        flags: debris.flags,
-        light: if material == ICE { 128 } else { 0 },
-        ..Default::default()
-    };
-    for _ in 0..count {
-        piece.velocity[0] = (draw() % (2 * spread) - spread) as f32;
-        piece.velocity[1] = (draw() % (2 * spread) - spread) as f32;
-        piece.velocity[2] = (draw() % 200 + lift) as f32;
-        debris_motion(&mut piece, now, false, spin, draw);
-        piece.scale = scale + draw() % 10;
-        if material == ICE {
-            piece.end = now + 2.0;
-            if shatter { piece.end += 3.0; }
+    with_model(DEBRIS_MODEL_BASE + debris.model, resolve, |model| {
+        let (spread, lift, spin, scale) = match material {
+            ICE => (500, -50, 1, if shatter { 65 } else { 35 }),
+            ACID => (250, 200, 4, 45),
+            METEOR => (200, 150, 4, 45),
+            _ => unreachable!(),
+        };
+        // Placement copies the motion; only the randomized fields change per piece.
+        let mut piece = ExplosionMotion {
+            origin: *pos,
+            flags: debris.flags,
+            light: if material == ICE { 128 } else { 0 },
+            ..Default::default()
+        };
+        for _ in 0..count {
+            piece.velocity[0] = (draw() % (2 * spread) - spread) as f32;
+            piece.velocity[1] = (draw() % (2 * spread) - spread) as f32;
+            piece.velocity[2] = (draw() % 200 + lift) as f32;
+            debris_motion(&mut piece, now, false, spin, draw);
+            piece.scale = scale + draw() % 10;
+            if material == ICE {
+                piece.end = now + 2.0;
+                if shatter { piece.end += 3.0; }
+            }
+            emit(model, &piece, material);
         }
-        emit(model, &piece, material);
-    }
-    0
+    })
 }
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
@@ -773,13 +837,15 @@ extern "C" fn try_grenade_sound(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type GrenadeAlloc = extern "C" fn(*mut u8, *mut u8, &mut f32, Option<&mut Vec3>) -> *mut u8;
+type AllocChild = extern "C" fn(
+    *mut u8, *mut u8, Option<&mut Vec3>, Option<&mut Vec3>, Option<&mut f32>,
+) -> *mut u8;
 #[cfg(feature = "cl_hw_serverdata")]
 type FramedModel = extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32;
 #[cfg(feature = "cl_hw_serverdata")]
 type MotionEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 #[cfg(feature = "cl_hw_serverdata")]
-type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, Option<ExplosionUpdate>, f32);
+type EmitChild = extern "C" fn(*mut u8, &ExplosionMotion, Option<ExplosionUpdate>, f32);
 
 #[cfg(feature = "cl_hw_serverdata")]
 type EffectModel = extern "C" fn(i32, &mut *mut u8) -> i32;
@@ -810,7 +876,7 @@ fn with_framed_model(id: i32, resolve: FramedModel, launch: impl FnOnce(*mut u8,
 extern "C" fn try_grenade_pieces(
     parent: *mut u8, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
     resolve: FramedModel, lateral: ExplosionUpdate, upward: ExplosionUpdate,
-    alloc: GrenadeAlloc, emit: GrenadeEmit,
+    alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
     let count = 6 + (draw() & 2);
     for index in 0..count {
@@ -818,7 +884,7 @@ extern "C" fn try_grenade_pieces(
         let status = with_framed_model(id, resolve, |model, frames| {
             let mut piece = ExplosionMotion::default();
             let mut power = 0.0;
-            let slot = alloc(parent, model, &mut power, Some(&mut piece.origin));
+            let slot = alloc(parent, model, Some(&mut piece.origin), None, Some(&mut power));
             let kind = (index + 1) % 3;
             let power = launch_grenade_piece(&mut piece, now, frames, kind, power, draw, rand_max);
             let update = match kind {
@@ -926,7 +992,7 @@ extern "C" fn try_grenade_fragment(
     schedule: extern "C" fn(*mut u8, f64, f64, f32),
     read_origin: extern "C" fn(*mut u8, &mut Vec3),
     resolve: FramedModel, lateral: ExplosionUpdate, upward: ExplosionUpdate,
-    alloc: GrenadeAlloc, emit: GrenadeEmit,
+    alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
     let count = schedule_grenade_piece(parent, schedule, power, now, frames, rising, draw, rand_max);
     let update = if rising != 0 { upward } else { lateral };
@@ -938,7 +1004,7 @@ extern "C" fn try_grenade_fragment(
         let child = plan_grenade_child(&origin, rising, draw, rand_max);
         let status = with_framed_model(child.model, resolve, |model, frames| {
             let mut power = 0.0;
-            let slot = alloc(parent, model, &mut power, None);
+            let slot = alloc(parent, model, None, None, Some(&mut power));
             let mut piece = ExplosionMotion::default();
             let power = init_grenade_child(&mut piece, &child, now, frames, power, rising);
             emit(slot, &piece, Some(update), power);
@@ -1138,7 +1204,7 @@ extern "C" fn try_trail_sprite(
     shot: *mut u8, trail: i32, now: f64, dt: f64,
     start: *mut Vec3, end: *mut Vec3, draw_trail: RocketTrail, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    alloc: AllocChild, emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
     draw_trail(start, end, trail);
     let ring = trail == 19;
@@ -1167,21 +1233,18 @@ extern "C" fn try_trail_sprite(
         sprite.animation = SMOKE_RING;
         sprite.velocity[2] = 15.0;
     }
-    let slot = alloc(shot, model, &mut sprite.origin, Some(&mut sprite.angles), 0);
+    let slot = alloc(shot, model, Some(&mut sprite.origin), Some(&mut sprite.angles), None);
     sprite.angles[2] += 90.0;
-    emit(slot, &sprite);
+    emit(slot, &sprite, None, 0.0);
     0
 }
-
-#[cfg(feature = "cl_hw_serverdata")]
-type AllocChild = extern "C" fn(*mut u8, *mut u8, &mut Vec3, Option<&mut Vec3>, i32) -> *mut u8;
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryMeteorWave"]
 extern "C" fn try_meteor_wave(
     emitter: *mut u8, now: f64, dt: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    alloc: AllocChild, emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    update: ExplosionUpdate, alloc: AllocChild, emit: EmitChild,
 ) -> i32 {
     let rate = if dt <= 0.05 { 16.0 } else { 8.0 };
     let chance = (dt / 0.4 * rate) as f32;
@@ -1208,10 +1271,11 @@ extern "C" fn try_meteor_wave(
         for axis in &mut meteor.velocity[..2] { *axis = (draw() % 180 - 90) as f32; }
         meteor.velocity[2] = (-1600 - draw() % 200) as f32;
         meteor.scale = 200 + draw() % 120;
-        let slot = alloc(emitter, model, &mut meteor.origin, None, 1);
+        let mut distance = 0.0;
+        let slot = alloc(emitter, model, Some(&mut meteor.origin), None, Some(&mut distance));
         meteor.origin[0] += x;
         meteor.origin[1] += y;
-        emit(slot, &meteor);
+        emit(slot, &meteor, Some(update), distance);
     };
     for _ in 0..whole { launch(); }
     if whole <= 0 || extra() { launch(); }
@@ -1368,32 +1432,30 @@ fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadRavenSmoke"]
 extern "C" fn try_read_raven_smoke(
-    dying: i32, now: f64, lifetime: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: MotionEmit,
+    kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
+    resolve: EffectModel, emit: MotionEmit,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut origin = [0.0; 3];
     if point(&mut origin) == 0 { return 0; }
+    let dying = kind == 38; // HWTE_HWRAVENDIE
     let mut white = core::ptr::null_mut();
     let status = resolve(5, &mut white);
     if status != 0 { return status; }
     let mut puff = ExplosionMotion {
-        origin, start: now, end: now + lifetime, ..Default::default()
+        origin, start: now, end: now + 0.5, ..Default::default()
     };
-    if dying != 0 {
+    if dying {
         // Resolve red only after the first puff: cancellation keeps it.
         if !white.is_null() {
             puff.velocity = [0.0, 8.0, -10.0];
             emit(white, &puff);
         }
-        let mut red = core::ptr::null_mut();
-        let status = resolve(6, &mut red);
-        if status != 0 { return status; }
-        if !red.is_null() {
+        let status = with_model(6, resolve, |red| {
             puff.velocity = [0.0, 0.0, -10.0];
             emit(red, &puff);
-        }
+        });
+        if status != 0 { return status; }
         if !white.is_null() {
             puff.velocity = [0.0, -8.0, -10.0];
             emit(white, &puff);
@@ -1405,11 +1467,8 @@ extern "C" fn try_read_raven_smoke(
             emit(white, &puff);
         }
     }
-    sound(1, if dying != 0 { 8 } else { 9 }, &mut origin)
+    sound(1, if dying { 8 } else { 9 }, &mut origin)
 }
-
-#[cfg(feature = "cl_hw_serverdata")]
-type SpawnEmitter = extern "C" fn(*mut u8, &ExplosionMotion, ExplosionUpdate, f32);
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadEmitter"]
@@ -1418,7 +1477,7 @@ extern "C" fn try_read_emitter(
     distance: extern "C" fn() -> i32, duration: extern "C" fn() -> f32,
     read_ok: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    meteor_update: ExplosionUpdate, teleport_update: ExplosionUpdate, spawn: SpawnEmitter,
+    meteor_update: ExplosionUpdate, teleport_update: ExplosionUpdate, spawn: SpawnMotion,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -1437,10 +1496,10 @@ extern "C" fn try_read_emitter(
             // Each child inherits the full distance, not the emitter lifetime.
             emitter.start = now;
             emitter.end = now + 0.4;
-            spawn(model, &emitter, meteor_update, parameter);
+            spawn(model, &emitter, Some(meteor_update), parameter);
         } else {
             lit_sprite(&mut emitter, now, parameter as f64, 0);
-            spawn(model, &emitter, teleport_update, 0.0);
+            spawn(model, &emitter, Some(teleport_update), 0.0);
         }
     }
     if !meteor { return 0; }
@@ -1454,8 +1513,8 @@ extern "C" fn try_teleport_puff(
     parent: *mut u8, now: f64, dt: f64, end: f64,
     stop: extern "C" fn(*mut u8), resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     draw: extern "C" fn() -> i32, unit: f64, sincos: extern "C" fn(f32, &mut f32, &mut f32),
-    alloc: AllocChild,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion), schedule: extern "C" fn(*mut u8, f64),
+    update: ExplosionUpdate, alloc: AllocChild, emit: EmitChild,
+    schedule: extern "C" fn(*mut u8, f64),
 ) -> i32 {
     // Stop future ticks before attempting the final puff. Allocation can
     // replace the parent, so never clear its callback after emission.
@@ -1467,10 +1526,10 @@ extern "C" fn try_teleport_puff(
         if status != 0 { return status; }
         if !model.is_null() {
             let mut puff = ExplosionMotion::default();
-            let slot = alloc(parent, model, &mut puff.origin, None, 0);
+            let slot = alloc(parent, model, Some(&mut puff.origin), None, None);
             launch_puff(&mut puff, now, draw, unit, slot == parent, sincos);
             if slot == parent { deadline = puff.end; }
-            emit(slot, &puff);
+            emit(slot, &puff, Some(update), 0.0);
         }
     }
     let next = now + 0.01;
@@ -1520,7 +1579,7 @@ extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     particles: extern "C" fn(*mut Vec3, *mut Vec3, i32, i32),
     resolve: FramedModel,
-    emit: MotionEmit, grenade_update: ExplosionUpdate, spawn: SpawnEmitter,
+    emit: MotionEmit, grenade_update: ExplosionUpdate, spawn: SpawnMotion,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
@@ -1543,7 +1602,7 @@ extern "C" fn try_point_impact(
     let status = with_framed_model(id, resolve, |model, frames| {
         let mut sprite = ExplosionMotion::default();
         impact_sprite(&mut sprite, &pos, None, now, frames);
-        if kind == 33 { spawn(model, &sprite, grenade_update, 250.0); }
+        if kind == 33 { spawn(model, &sprite, Some(grenade_update), 250.0); }
         else { emit(model, &sprite); }
     });
     if status != 0 { return status; }

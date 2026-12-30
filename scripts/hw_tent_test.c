@@ -185,7 +185,6 @@ static void Con_DPrintf (const char *fmt, ...)
 #define SCALE_TYPE_UNIFORM	0
 #define SCALE_TYPE_XYONLY	8
 #define SCALE_ORIGIN_CENTER	0
-#define HX_FRAME_TIME		0.05
 #define CONTENTS_EMPTY		-1
 #define CONTENTS_SOLID		-2
 /* Above the pool size on purpose: with every slot linkable, a think
@@ -772,7 +771,7 @@ static void test_puff_motion (void)
 	VectorSet (parent->origin, 10, 20, 30);
 	puff_roll = 0;
 	int status = HWCL_TryTeleportPuff (parent, 2.4, .1, 5, HWCL_StopPuffs, HWCL_TryEffectModel,
-			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocChild, HWCL_SetMotion, HWCL_SchedulePuff);
+			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
 	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
 			"puff schedules parent and installs orbit update", -1);
 	hwcl_explosion_t puff = hwcl_explosions[1];
@@ -795,7 +794,7 @@ static void test_puff_motion (void)
 	parent = hwcl_explosions;
 	VectorSet (parent->origin, 16, 28, 30);
 	status = HWCL_TryTeleportPuff (parent, 3, .1, 3, HWCL_StopPuffs, HWCL_TryEffectModel,
-			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocChild, HWCL_SetMotion, HWCL_SchedulePuff);
+			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
 	puff = *parent;
 	expect (!status && puff.startTime == 3.01 && puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
@@ -972,7 +971,7 @@ static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 	return HWCL_TryGrenadeFragment (ex, ex->data, 100, frames, rising, grenade_draw, RAND_MAX,
 			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin, HWCL_TryEffectModelFrames,
 			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
-			HWCL_AllocGrenade, HWCL_EmitGrenade);
+			HWCL_AllocChild, HWCL_EmitChild);
 }
 
 static void test_effects (void)
@@ -1469,7 +1468,8 @@ static void test_effects (void)
 		expect (live_explosions () == 21 + ghosts, "bone impact counts", r);
 		ex = hwcl_explosions;
 		expect (ex->origin[0] == 4 && ex->origin[1] == 32 && ex->origin[2] == 12 &&
-			!ex->frameFunc && ex->endTime == cl.time + .5, "bone flash backs up six direction units", r);
+			ex->data == 250 && !ex->frameFunc && ex->endTime == cl.time + .5,
+			"bone flash backs up six direction units", r);
 		for (n = 0; n < ghosts; ++n)
 		{
 			int x = rand () % 40 - 20;
@@ -1478,7 +1478,8 @@ static void test_effects (void)
 			ex = &hwcl_explosions[1 + n];
 			expect (ex->origin[0] == 2 + x && ex->origin[1] == 36 + y && ex->origin[2] == 6 + z &&
 					ex->velocity[2] == z + 30 && ex->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT) &&
-					!ex->frameFunc && ex->startTime == cl.time && ex->endTime == cl.time + (r == 1 ? 1.0 : 0.5),
+					ex->data == 250 && !ex->frameFunc && ex->startTime == cl.time &&
+					ex->endTime == cl.time + (r == 1 ? 1.0 : 0.5),
 					"ghost offset, rise and independent model duration", n);
 		}
 		for (n = 0; n < 20; ++n)
@@ -1492,7 +1493,8 @@ static void test_effects (void)
 			expect (ex->endTime == cl.time + (rand () % 50) / 100.0 &&
 				ex->origin[0] == 10 && ex->origin[1] == 20 && ex->origin[2] == 30 &&
 					ex->flags == (HWEX_ROTATE | HWEX_COLLIDE) && !ex->exflags &&
-					ex->frameFunc == HWCL_CheckSpaceThink, "unspun shard lifetime and collision", n);
+					ex->data == 250 && ex->frameFunc == HWCL_CheckSpaceThink,
+					"unspun shard lifetime and collision", n);
 			for (int j = 0; j < 3; ++j)
 				expect (ex->angles[j] == rand () % 700, "shard orientation", n);
 			for (int j = 0; j < 3; ++j)
@@ -2897,7 +2899,7 @@ static void test_effects (void)
 		int count = r ? 8 : 6;
 		expect (!HWCL_TryGrenadePieces (ex, 10, r ? max_grenade_draw : zero_grenade_draw,
 				RAND_MAX, HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink,
-				HWCL_MultiGrenadePiece2Think, HWCL_AllocGrenade, HWCL_EmitGrenade) &&
+				HWCL_MultiGrenadePiece2Think, HWCL_AllocChild, HWCL_EmitChild) &&
 				live_explosions () == count + 1, "full grenade burst size", r);
 		for (n = 1; n <= count; ++n)
 		{
@@ -3200,7 +3202,7 @@ static void test_effects (void)
 		emitter.data = 245.5f;
 		meteor_roll = roll - 6; /* first launch precedes the fractional roll */
 		int status = HWCL_TryMeteorWave (&emitter, 3.25, .0625, draw_meteor,
-				HWCL_TryEffectModel, HWCL_AllocChild, HWCL_SetMotion);
+				HWCL_TryEffectModel, HWCL_MeteorBlastThink, HWCL_AllocChild, HWCL_EmitChild);
 		int count = 1 + (roll == 125);
 		expect (!status && live_explosions () == count && meteor_roll == roll + 1 + 6 * (count - 1),
 			"meteor threshold follows six draws and is inclusive", roll);
@@ -3422,7 +3424,7 @@ static void test_effects (void)
 		int loads = mod_calls;
 		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt,
 				ex->oldorg, ex->origin, R_RocketTrail, draw_sound,
-				HWCL_TryEffectModel, HWCL_AllocChild, HWCL_SetMotion);
+				HWCL_TryEffectModel, HWCL_AllocChild, HWCL_EmitChild);
 		expect (!status && live_explosions () == 1 + rates[i].spawn &&
 				mod_calls == loads + rates[i].spawn &&
 				(!rates[i].spawn || hwcl_explosions[1].model == HWCL_TEntModel (HWM_RING)),
@@ -5193,11 +5195,18 @@ int main (void)
 		}
 	}
 
-	/* 6. routing to the Hexen II renderer */
+	/* 6. shared payloads, HW impacts, variable beams and table lookups */
 	/* Exercise every byte, including H2-only pulse and Quake aliases. */
 	for (int wire = 0; wire <= 255; ++wire)
 	{
-		int expected = -1;
+		int expected = HWTE_ROUTE_UNKNOWN, size = 0;
+		for (size_t j = 0; j < sizeof(spec) / sizeof(spec[0]); ++j)
+			if (spec[j].type == wire)
+			{
+				expected = HWTE_ROUTE_TABLE;
+				size = spec[j].size;
+				break;
+			}
 		switch (wire)
 		{
 		case HWTE_SPIKE: case HWTE_SUPERSPIKE: case HWTE_EXPLOSION:
@@ -5212,8 +5221,17 @@ int main (void)
 		case HWTE_STREAM_LIGHTNING_SMALL:
 			expected = 24;
 			break;
+		case HWTE_GUNSHOT: case HWTE_TAREXPLOSION: case HWTE_BLOOD: case HWTE_LIGHTNINGBLOOD:
+			expected = HWTE_ROUTE_IMPACT;
+			break;
+		case HWTE_SUNSTAFF_CHEAP: case HWTE_CHAINLIGHTNING:
+			expected = HWTE_ROUTE_BEAM;
+			break;
 		}
-		expect (HWCL_TEntHexen2Type (wire) == expected, "HW to H2 payload compatibility", wire);
+		expect (HWCL_TEntRoute (wire) == expected, "HW payload route and H2 remap", wire);
+		if (wire < HWTE_COUNT)
+			expect (hwte_fixed_size[wire] == (expected >= 0 ? 0 : size),
+					"HW fixed payload size matches writer", wire);
 	}
 	begin (HWTE_STREAM_LIGHTNING_SMALL);
 	put_bytes (16, 1);
