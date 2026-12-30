@@ -201,6 +201,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_AcidBurst HWCL_AcidChunk \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
+                       HWCL_PlaceFlame HWCL_SpiralFlame \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_FindOrigin \

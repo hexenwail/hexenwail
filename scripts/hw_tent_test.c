@@ -1343,6 +1343,40 @@ static void test_effects (void)
 	put_byte (8);
 	run_exact (HWTE_FIREWALL, "fire wall over a void");
 	expect (live_explosions () == 16, "fire wall: 8 flames, 8 streaks", -1);
+	ex = hwcl_explosions;
+	expect (ex[0].origin[2] >= -4056 && ex[0].origin[2] <= -4051 && !ex[0].flags &&
+			ex[1].origin[2] >= 0 && ex[1].origin[2] <= 5 && ex[1].flags == DRF_TRANSLUCENT,
+			"only the ground flame follows the capped floor probe", -1);
+	expect (ex[2].origin[0] >= 53.25 && ex[2].origin[0] <= 60.25 &&
+			ex[2].startTime == cl.time + 0.0375 && ex[3].startTime == ex[2].startTime,
+			"wall pair advances 450/8 units per tick", -1);
+
+	reset_world ();
+	begin (HWTE_POWERFLAME);
+	put_coord3 (1, 2, 3);
+	put_byte (0);
+	put_byte (0);
+	put_byte (2);
+	put_bytes (4, 0);
+	run_exact (HWTE_POWERFLAME, "power flame at phase zero");
+	expect (live_explosions () == 4 && ex[0].velocity[1] == -40 && ex[1].velocity[1] == 40 &&
+			ex[0].flags == DRF_TRANSLUCENT && ex[1].flags == DRF_TRANSLUCENT,
+			"power flame launches mirrored streaks", -1);
+	expect (ex[2].velocity[2] > 0 && ex[2].velocity[2] == -ex[3].velocity[2] &&
+			ex[2].origin[0] >= 43.875 && ex[2].origin[0] <= 50.875 &&
+			ex[2].startTime == cl.time + 0.0375 && ex[2].endTime == ex[2].startTime + 0.25,
+			"power flame rotates and advances 375/8 units per tick", -1);
+
+	for (r = 0; r < 2; ++r)
+	{
+		reset_world ();
+		host_frametime = r ? 0.07 : 0.069;
+		begin (HWTE_FIREWALL_IMPACT);
+		put_coord3 (1, 2, 3);
+		run_exact (HWTE_FIREWALL_IMPACT, "fire wall impact");
+		expect (live_explosions () == (r ? 4 : 12) && ex[0].startTime == cl.time,
+				"impact budget changes at 70 ms without stagger", -1);
+	}
 
 	/* 20. firewall_without_world: a fire wall between svc_serverdata and
 	 * the model list must not trace a NULL world (Mod_PointInLeaf

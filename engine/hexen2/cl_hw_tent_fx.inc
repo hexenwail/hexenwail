@@ -1849,24 +1849,36 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_FIREWALL:
+	case HWTE_POWERFLAME:
 	{
-		float	travelAng, travelPitch;
-		int	fireCounts, steps;
-		vec3_t	endPos, curPos, posAdd;
+		const int power = type == HWTE_POWERFLAME;
+		float travelAng, travelPitch, svTime = 0;
+		int fireCounts;
+		vec3_t endPos, curPos, posAdd, right, up;
 
 		HWCL_ReadCoords (pos);
 		travelAng = MSG_ReadByte ()*6.28/256.0;
 		travelPitch = MSG_ReadByte ()*6.28/256.0;
 		fireCounts = MSG_ReadByte ();
+		if (power)
+			svTime = MSG_ReadLong ();
 		if (msg_badread)
 			return;
+		if (power)
+		{
+			vec3_t angles, forward;
+			angles[0] = travelPitch*360/(2*M_PI);
+			angles[1] = travelAng*360/(2*M_PI);
+			angles[2] = 0;
+			AngleVectors (angles, forward, right, up);
+		}
 
 		dl = CL_AllocDlight (0);
 		VectorCopy (pos, dl->origin);
 		dl->radius = 200 + (rand() & 31);
 		dl->die = cl.time + 0.001;
 
-		HWCL_TEntDirection (travelAng, travelPitch, 450, endPos);
+		HWCL_TEntDirection (travelAng, travelPitch, power ? 375 : 450, endPos);
 		VectorAdd (endPos, pos, endPos);
 		VectorCopy (pos, curPos);
 		VectorSubtract (endPos, pos, posAdd);
@@ -1877,33 +1889,33 @@ static void HWCL_TEntEffect (int type)
 			static const int	models[3] = {
 				HWM_FIREWAL1, HWM_FIREWAL5, HWM_FIREWAL4
 			};
-			ex = HWCL_NewExplosion (models[rand() % 3]);
-			if (ex)
+			if (power)
 			{
-				VectorCopy (curPos, ex->origin);
-				ex->startTime = cl.time + .3/8.0 * i;
-				ex->endTime = ex->startTime + ex->model->numframes * 0.05;
-				/* Down to the floor, then back up one step.  The
-				 * original looped until it left empty space; the cap
-				 * is so a wall cast off a ledge into a void cannot
-				 * spin here forever. */
-				for (steps = 0; steps < 256 && HWCL_TEntEmpty (ex->origin); steps++)
-					ex->origin[2] -= 16;
-				ex->origin[2] += 16;
-				ex->origin[0] += (rand() % 8) - 4;
-				ex->origin[1] += (rand() % 8) - 4;
-				ex->origin[2] += (rand() % 6) + 21;
+				q_sincosrad ((svTime + (i*.3/8.0))*8, &sinval, &cosval);
+				sinval *= 10;
+				cosval *= 10;
 			}
-			ex = HWCL_NewExplosion (HWM_FLAMESTR);
-			if (ex)
+			/* Wall: floor flame then streak. Power: two mirrored streaks. */
+			for (int side = 1; side >= -1; side -= 2)
 			{
+				int ground = !power && side == 1;
+				int rolls[3];
+				ex = HWCL_NewExplosion (ground ? models[rand() % 3] : HWM_FLAMESTR);
+				if (!ex)
+					continue;
 				VectorCopy (curPos, ex->origin);
-				ex->origin[0] += (rand() % 8) - 4;
-				ex->origin[1] += (rand() % 8) - 4;
-				ex->origin[2] += (rand() % 6) - 3;
-				ex->startTime = cl.time + .3/8.0 * i;
-				ex->endTime = ex->startTime + ex->model->numframes * 0.05;
-				ex->flags |= DRF_TRANSLUCENT;
+				if (ground)
+				{
+					/* Stop after 4096 units over a floorless void. */
+					for (int steps = 0; steps < 256 && HWCL_TEntEmpty (ex->origin); steps++)
+						ex->origin[2] -= 16;
+					ex->origin[2] += 16;
+				}
+				else if (power)
+					HWCL_SpiralFlame (ex, right, up, side * cosval, side * sinval);
+				for (int j = 0; j < 3; j++)
+					rolls[j] = rand();
+				HWCL_PlaceFlame (ex, cl.time, ex->model->numframes, i, ground, rolls);
 			}
 			VectorAdd (curPos, posAdd, curPos);
 		}
@@ -1946,64 +1958,6 @@ static void HWCL_TEntEffect (int type)
 		else if (rnd > 87)
 			HWCL_TEntSound (HWS_RIC3, pos);
 		return;
-
-	case HWTE_POWERFLAME:
-	{
-		float	travelAng, travelPitch, svTime;
-		int	fireCounts, side;
-		vec3_t	endPos, curPos, posAdd, angles, forward, right, up;
-
-		HWCL_ReadCoords (pos);
-		travelAng = MSG_ReadByte ()*6.28/256.0;
-		travelPitch = MSG_ReadByte ()*6.28/256.0;
-		fireCounts = MSG_ReadByte ();
-		svTime = MSG_ReadLong ();
-		if (msg_badread)
-			return;
-
-		angles[0] = travelPitch*360/(2*M_PI);
-		angles[1] = travelAng*360/(2*M_PI);
-		angles[2] = 0;
-		AngleVectors (angles, forward, right, up);
-
-		dl = CL_AllocDlight (0);
-		VectorCopy (pos, dl->origin);
-		dl->radius = 200 + (rand() & 31);
-		dl->die = cl.time + 0.001;
-
-		HWCL_TEntDirection (travelAng, travelPitch, 375, endPos);
-		VectorAdd (endPos, pos, endPos);
-		VectorCopy (pos, curPos);
-		VectorSubtract (endPos, pos, posAdd);
-		VectorScale (posAdd, .125, posAdd);
-
-		for (i = 0; i < fireCounts; i++)
-		{
-			q_sincosrad ((svTime + (i*.3/8.0))*8, &sinval, &cosval);
-			sinval *= 10;
-			cosval *= 10;
-			/* a flame on each side of the line, mirrored */
-			for (side = 1; side >= -1; side -= 2)
-			{
-				ex = HWCL_NewExplosion (HWM_FLAMESTR);
-				if (!ex)
-					continue;
-				VectorCopy (curPos, ex->origin);
-				VectorMA (ex->origin, side * cosval, right, ex->origin);
-				VectorMA (ex->origin, side * sinval, up, ex->origin);
-				ex->origin[0] += (rand() % 8) - 4;
-				ex->origin[1] += (rand() % 8) - 4;
-				ex->origin[2] += (rand() % 6) - 3;
-				ex->startTime = cl.time + .3/8.0 * i;
-				ex->endTime = ex->startTime + ex->model->numframes * 0.05;
-				ex->flags |= DRF_TRANSLUCENT;
-				VectorMA (ex->velocity, side * cosval * 4.0, right, ex->velocity);
-				VectorMA (ex->velocity, side * sinval * 4.0, up, ex->velocity);
-			}
-			VectorAdd (curPos, posAdd, curPos);
-		}
-		return;
-	}
 
 	case HWTE_BLOODRAIN:
 	{
