@@ -1852,7 +1852,7 @@ void HWCL_Frame (void)
 
 	while (HWNET_GetPacket ())
 	{
-		int reliable_before;
+		int packet;
 
 		if (hw_net_message.cursize >= 4 &&
 		    hw_net_message.data[0] == 255 && hw_net_message.data[1] == 255 &&
@@ -1862,15 +1862,14 @@ void HWCL_Frame (void)
 			continue;
 		}
 
-		if (hwcl_state != hwcl_connected ||
-		    !HWNET_CompareAdr (&hw_net_from, &hwcl_netchan.remote_address))
+		if (hwcl_state != hwcl_connected)
 			continue;
-		reliable_before = hwcl_netchan.incoming_reliable_sequence;
-		if (!HWNetchan_Process (&hwcl_netchan))
+		packet = HWCL_ProcessPacket (&hwcl_netchan);
+		if (packet == HW_PACKET_REJECTED)
 			continue;
 		/* A reliable message, parsed first: no SC1_TELEPORT_TIME in it
 		 * means the lock is off (HWCL_ParseInventoryUpdate). */
-		if (hwcl_netchan.incoming_reliable_sequence != reliable_before)
+		if (packet == HW_PACKET_RELIABLE)
 			hwcl_teleport_until = 0;
 
 		hwcl_last_received = realtime;

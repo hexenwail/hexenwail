@@ -139,6 +139,8 @@ qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);
 void HWCL_RequestSignon (netchan_t *chan, const netadr_t *peer);
 /* True if a fatal send overflow was cleared for disconnect. */
 qboolean HWCL_ChannelFrame (netchan_t *chan, qboolean signed_on);
+enum { HW_PACKET_REJECTED, HW_PACKET_UNRELIABLE, HW_PACKET_RELIABLE };
+int HWCL_ProcessPacket (netchan_t *chan);
 void HWCL_SendDrop (netchan_t *chan);
 #endif
 void Netchan_OutOfBand (const netadr_t *adr, int length, byte *data);

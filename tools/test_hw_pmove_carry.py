@@ -444,10 +444,10 @@ def source_checks(src):
         return errs + [str(e)]
     if "if (sc1 & (1u << 6))\n\t\thwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;" not in inv:
         errs.append("HWCL_ParseInventoryUpdate must lock on SC1_TELEPORT_TIME (bit 6)")
-    if not re.search(r"\t\treliable_before = hwcl_netchan\.incoming_reliable_sequence;\n"
-                     r"\t\tif \(!HWNetchan_Process \(&hwcl_netchan\)\)\n\t\t\tcontinue;\n"
+    if not re.search(r"\t\tpacket = HWCL_ProcessPacket \(&hwcl_netchan\);\n"
+                     r"\t\tif \(packet == HW_PACKET_REJECTED\)\n\t\t\tcontinue;\n"
                      r"(?:\t\t/\*.*\n(?:\t\t \*.*\n)*)?"
-                     r"\t\tif \(hwcl_netchan\.incoming_reliable_sequence != reliable_before\)\n"
+                     r"\t\tif \(packet == HW_PACKET_RELIABLE\)\n"
                      r"\t\t\thwcl_teleport_until = 0;\n", frame):
         errs.append("HWCL_Frame must end the teleport lock at each reliable message, before parsing it")
     elif frame.find("hwcl_teleport_until = 0;") > frame.find("HWCL_ParseServerMessage ();"):
@@ -524,7 +524,7 @@ MUTANTS = [
     ("bit 6 ignored",
      lambda s: sub(s, CLHW, "\tif (sc1 & (1u << 6))\n\t\thwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;\n", "")),
     ("the lock never ends early",
-     lambda s: sub(s, CLHW, "\t\tif (hwcl_netchan.incoming_reliable_sequence != reliable_before)\n\t\t\thwcl_teleport_until = 0;\n", "")),
+     lambda s: sub(s, CLHW, "\t\tif (packet == HW_PACKET_RELIABLE)\n\t\t\thwcl_teleport_until = 0;\n", "")),
     ("changing keeps the lock",
      lambda s: sub(s, CLHW, "\tcl.intermission = 0;\n\thwcl_teleport_until = 0;\n", "\tcl.intermission = 0;\n")),
 ]
