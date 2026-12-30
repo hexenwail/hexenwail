@@ -6,17 +6,17 @@
 const CAPACITY: usize = 32;
 
 #[repr(C)]
-struct Raven {
-    origin: [f32; 3],
-    angles: [f32; 3],
-    frame: i32,
-    model: i32,
+pub(crate) struct Raven {
+    pub(crate) origin: [f32; 3],
+    pub(crate) angles: [f32; 3],
+    pub(crate) frame: i32,
+    pub(crate) model: i32,
 }
 
 #[repr(C)]
-struct Missile {
-    origin: [f32; 3],
-    kind: i32,
+pub(crate) struct Missile {
+    pub(crate) origin: [f32; 3],
+    pub(crate) kind: i32,
 }
 
 mod wire {

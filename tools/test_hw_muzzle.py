@@ -1736,10 +1736,12 @@ typedef struct ex_inventory_page_s ex_inventory_page_t;
 typedef struct client_frames2_s client_frames2_t;
 #include "fields.h"
 const parse_fields_t H2_ParseFields = {
+	.stride = sizeof(entity_t),
 	.offsets = {
 		[0] = offsetof(entity_t, baseline), [1] = offsetof(entity_t, forcelink),
 		[2] = offsetof(entity_t, msgtime), [3] = offsetof(entity_t, msg_origins),
 		[4] = offsetof(entity_t, msg_angles), [7] = offsetof(entity_t, model),
+		[5] = offsetof(entity_t, origin), [6] = offsetof(entity_t, angles),
 		[8] = offsetof(entity_t, frame),
 		[10] = offsetof(entity_t, colormap), [11] = offsetof(entity_t, sourcecolormap),
 		[13] = offsetof(entity_t, effects), [14] = offsetof(entity_t, skinnum),
@@ -2967,6 +2969,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
         raise ValueError("mz_hwpooled_t (cl_muzzle.h) or hwcl_packed_serial (cl_hw.c) not found")
     out = "".join(re.findall(r"^#define (?:HWCL_MAX_EXPLOSIONS|HWEX_\w+)\b.*\n", fx, re.M))
     out += proj + t2.group(0) + t3.group(0)
+    out += "".join(re.findall(r"^extern int HWCL_Project(?:Raven|Missile) \([^;]+;\n", hw, re.M))
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"

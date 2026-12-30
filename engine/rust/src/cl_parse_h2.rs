@@ -1279,6 +1279,45 @@ unsafe extern "C" fn apply_packet_fields(e: *mut u8, state: &crate::cl_entities_
     field!(e, alpha, u8) = state.alpha as u8;
 }
 
+// Packed flyers reuse temporary slots, not persistent packet baselines.
+#[cfg(feature = "cl_entities_hw")]
+unsafe fn packed_pose(e: *mut u8, model: Model, colors: *mut u8, origin: Vec3) {
+    ptr::write_bytes(e, 0, F.stride);
+    field!(e, model, Model) = model;
+    field!(e, colormap, *mut u8) = colors;
+    field!(e, origin, Vec3) = origin;
+}
+
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_ProjectRaven"]
+unsafe extern "C" fn project_raven(
+    e: *mut u8, raven: &crate::cl_packed_hw::Raven, models: &[Model; 2], colors: *mut u8,
+) -> i32 {
+    let model = models[raven.model as usize];
+    if model.is_null() { return 0; }
+    packed_pose(e, model, colors, raven.origin);
+    field!(e, frame, i32) = raven.frame;
+    field!(e, angles, Vec3) = raven.angles;
+    1
+}
+
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_ProjectMissile"]
+unsafe extern "C" fn project_missile(
+    e: *mut u8, missile: &crate::cl_packed_hw::Missile, models: &[Model; 2],
+    colors: *mut u8, spin: &Vec3, drawflags: i32,
+) -> i32 {
+    // Only type 1 is the ice-mace ball. All other types use the spinning star.
+    let star = missile.kind != 1;
+    let model = models[star as usize];
+    if model.is_null() { return 0; }
+    packed_pose(e, model, colors, missile.origin);
+    field!(e, scale, i32) = if star { 50 } else { 10 };
+    field!(e, drawflags, i32) = drawflags;
+    if star { field!(e, angles, Vec3) = *spin; }
+    1
+}
+
 // Both clients have consumed the record and accepted the model. H2 keeps
 // alpha and effects across reuse; HW has already cleared the whole slot.
 unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {

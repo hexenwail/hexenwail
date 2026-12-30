@@ -1639,12 +1639,38 @@ static void player_view_baseline (void)
 	cl.viewentity = old_view;
 }
 
+static void packed_poses (void)
+{
+	static qmodel_t second;
+	qmodel_t *models[2] = {&model, NULL};
+	entity_t ent = {.frame = 41};
+	hwcl_packed_raven_t raven = {{1, 2, 3}, {4, 5, 6}, 7, 1};
+	hwcl_packed_missile_t missile = {{10, 11, 12}, 15};
+	vec3_t spin = {0, 32, 64};
+	int flags = SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER;
+
+	assert (!HWCL_ProjectRaven (&ent, &raven, models, colors));
+	assert (!HWCL_ProjectMissile (&ent, &missile, models, colors, spin, flags));
+	assert (ent.frame == 41);
+	models[1] = &second;
+	assert (HWCL_ProjectRaven (&ent, &raven, models, colors));
+	assert (ent.model == &second && ent.frame == 7 && ent.colormap == colors);
+	assert (ent.origin[2] == 3 && ent.angles[1] == 5);
+	assert (HWCL_ProjectMissile (&ent, &missile, models, colors, spin, flags));
+	assert (ent.model == &second && ent.scale == 50 && ent.drawflags == flags);
+	assert (!ent.frame && ent.origin[1] == 11 && ent.angles[2] == 64);
+	missile.type = 1;
+	assert (HWCL_ProjectMissile (&ent, &missile, models, colors, spin, flags));
+	assert (ent.model == &model && ent.scale == 10 && !ent.angles[1] && !ent.angles[2]);
+}
+
 int main (void)
 {
 	const int h2[] = {18, 19, 20, 21, 100};
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
+	packed_poses ();
 	lightstyles ();
 	scoreboard_updates ();
 	hw_skipped_presentation ();

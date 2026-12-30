@@ -595,6 +595,11 @@ static void HWCL_SkipFloats (int count)
 
 #include "cl_hw_projectiles.inc"
 
+extern int HWCL_ProjectRaven (entity_t *ent, const hwcl_packed_raven_t *raven,
+		qmodel_t *const models[2], byte *colors);
+extern int HWCL_ProjectMissile (entity_t *ent, const hwcl_packed_missile_t *missile,
+		qmodel_t *const models[2], byte *colors, const vec3_t spin, int drawflags);
+
 /* The original HexenWorld client's FindState, for the temp entities that
  * name an entity: where is entity n in the latest packet?  Players are
  * 1..HWCL_MAX_CLIENTS, and the local one is wherever prediction put it, as
@@ -675,7 +680,7 @@ void HWCL_LinkPackedProjectiles (void)
 	qmodel_t *missile_models[2];
 	entity_t *ent;
 	int entity_count = 0;
-	int i, model;
+	int i;
 
 	raven_models[HWCL_RAVEN_MODEL] = HWCL_PrecacheModelNamed ("models/ravproj.mdl");
 	raven_models[HWCL_RAVEN2_MODEL] = HWCL_PrecacheModelNamed ("models/vindsht1.mdl");
@@ -688,40 +693,25 @@ void HWCL_LinkPackedProjectiles (void)
 
 	for (i = 0; i < hwcl_num_packed_ravens; i++)
 	{
-		model = hwcl_packed_ravens[i].model;
-		if (!raven_models[model])
-			continue;
 		if (cl_numvisedicts == MAX_VISEDICTS)
 			break;
-		ent = &entities[entity_count++];
-		memset (ent, 0, sizeof(*ent));
-		ent->model = raven_models[model];
-		ent->colormap = vid.colormap;
-		ent->frame = hwcl_packed_ravens[i].frame;
-		VectorCopy (hwcl_packed_ravens[i].origin, ent->origin);
-		VectorCopy (hwcl_packed_ravens[i].angles, ent->angles);
+		ent = &entities[entity_count];
+		if (!HWCL_ProjectRaven (ent, &hwcl_packed_ravens[i], raven_models, vid.colormap))
+			continue;
+		entity_count++;
 		CL_Muzzle_HWPoolSlide (hwcl_num_packed_missiles + i, ent);
 		cl_visedicts[cl_numvisedicts++] = ent;
 	}
 
 	for (i = 0; i < hwcl_num_packed_missiles; i++)
 	{
-		/* Type 1 is the ice-mace ball; every other server type historically
-		 * uses the spinning missile star. */
-		model = hwcl_packed_missiles[i].type == 1 ? 0 : 1;
-		if (!missile_models[model])
-			continue;
 		if (cl_numvisedicts == MAX_VISEDICTS)
 			break;
-		ent = &entities[entity_count++];
-		memset (ent, 0, sizeof(*ent));
-		ent->model = missile_models[model];
-		ent->colormap = vid.colormap;
-		ent->scale = model == 0 ? 10 : 50;
-		ent->drawflags = SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER;
-		VectorCopy (hwcl_packed_missiles[i].origin, ent->origin);
-		if (model == 1)
-			VectorCopy (missilestar_angles, ent->angles);
+		ent = &entities[entity_count];
+		if (!HWCL_ProjectMissile (ent, &hwcl_packed_missiles[i], missile_models,
+				vid.colormap, missilestar_angles, SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER))
+			continue;
+		entity_count++;
 		CL_Muzzle_HWPoolSlide (i, ent);
 		if (rand() % 10 < 3)
 		{
