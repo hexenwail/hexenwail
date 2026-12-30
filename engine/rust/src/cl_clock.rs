@@ -17,6 +17,17 @@ pub(crate) fn push_punch(
     true
 }
 
+// HW kick messages and local decay both supply pitch only.
+#[forbid(unsafe_code)]
+pub(crate) fn set_pitch(
+    history: &mut [[f32; 3]; 2], punch: &mut [f32; 3], changed_at: &mut f64, now: f64, pitch: f32,
+) {
+    let next = [pitch, 0.0, 0.0];
+    if push_punch(history, next, changed_at, now) {
+        *punch = next;
+    }
+}
+
 #[forbid(unsafe_code)]
 pub(crate) fn push_pose<T: Copy>(
     origins: &mut [T; 2], angles: &mut [T; 2], origin: T, angle: T, advance: bool, reset: bool,

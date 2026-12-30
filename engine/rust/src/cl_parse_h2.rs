@@ -1039,6 +1039,15 @@ extern "C" { fn CL_LatchFixAngle(); }
 unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
     let cmd = match service {
         svc::SET_VIEW | svc::SET_ANGLE => service,
+        34 | 35 => {
+            // Small/big kick have no payload. The three fields are disjoint
+            // and no client borrow survives the synchronous history update.
+            crate::cl_clock::set_pitch(
+                &mut *(&raw mut v_punchangles), &mut *F.punch, &mut *F.punchtime,
+                *F.time, if service == 34 { -2.0 } else { -4.0 },
+            );
+            return;
+        }
         53 => svc::SET_VIEW_TINT,
         56 => svc::SET_VIEW_FLAGS,
         57 => svc::CLEAR_VIEW_FLAGS,

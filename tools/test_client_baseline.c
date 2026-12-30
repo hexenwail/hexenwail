@@ -1079,6 +1079,18 @@ static void hw_hud (void)
 	assert (cl.viewent.colorshade == 0xd3);
 	HWCL_ReadView (HW_SVC_SETVIEW, &entity, &flags);
 	assert (entity == -2 && cl.viewentity == 7 && view_latches == latches + 1);
+	/* Both kicks are payload-free. Repeating a kick must not restart
+	 * interpolation or consume the next service. */
+	cl.time = 3;
+	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
+	assert (cl.punchangle[PITCH] == -4 && cl.punchtime == 3);
+	cl.time = 4;
+	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
+	assert (cl.punchtime == 3);
+	HWCL_ReadView (HW_SVC_SMALLKICK, &entity, &flags);
+	assert (cl.punchangle[PITCH] == -2 && cl.punchtime == 4);
+	assert (v_punchangles[1][PITCH] == -4 && v_punchangles[0][PITCH] == -2);
+	assert (view_latches == latches + 1 && entity == -2 && flags == 0x181);
 	aligned ();
 	for (int cut = 0; cut < 3; cut++) {
 		packet_begin (buf + 14, cut);
