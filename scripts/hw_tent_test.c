@@ -3809,6 +3809,41 @@ static void check_impact_angles (void)
 		expect (angles[0] == cases[i].pitch && angles[1] == cases[i].yaw &&
 			angles[2] == 0, "crossbow impact pitch, yaw and roll", HWTE_XBOWHIT);
 	}
+	for (int bytes = 0; bytes < 14; ++bytes)
+	{
+		reset_world ();
+		begin (HWTE_XBOWHIT);
+		put_bytes (bytes, 0);
+		expect (HWCL_ParseTempEntity () && msg_badread && !impact.calls[0] &&
+				!mod_calls && !live_explosions (), "short crossbow hit has no effects", bytes);
+	}
+	for (int smoke = 0; smoke <= 1; ++smoke)
+	{
+		reset_world ();
+		if (smoke)
+			HWCL_TEntModel (HWM_ARROWHIT);
+		begin (HWTE_XBOWHIT);
+		put_coord3 (1, 2, 3);
+		put_coord3 (3, 4, 5);
+		put_byte (THINGTYPE_FLESH);
+		put_byte (0);
+		srand (42);
+		if (smoke) (void)rand ();
+		int next = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_model = 3;
+		run_exact (HWTE_XBOWHIT, "cancel crossbow layer");
+		cancel_model = 0;
+		expect (host_status == 3 && live_explosions () == smoke && rand () == next,
+				"cancel preserves only a completed bolt and its spin", smoke);
+#ifdef GLQUAKE
+		expect (!strcmp (impact.calls, "B"), "blood decal precedes cancelled load", smoke);
+#endif
+		if (!smoke)
+			expect (HWCL_TEntModel (HWM_WHTSMK1) != NULL, "cancelled bolt leaves smoke uncached", smoke);
+	}
+
 	/* Prime a negative cache entry for just one model at a time. */
 	for (int missing = 0; missing < 3; ++missing)
 	for (int damage = 0; damage <= 1; ++damage)
