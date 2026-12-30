@@ -618,38 +618,37 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex)
 
 _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke == 18 &&
 		(DRF_TRANSLUCENT | MLS_ABSLIGHT) == 135, "cl_tent.rs chunk presentation");
-extern int HWCL_ChunkImpact (hwcl_explosion_t *ex, int material,
-		float (*normalize)(vec3_t), int (*random_draw)(void));
-extern int HWCL_StepChunk (hwcl_explosion_t *ex, int material, int moving,
-		double now, double dt, double gravity, vec3_t smoke, int (*random_draw)(void));
+extern int HWCL_TryStepChunk (hwcl_explosion_t *ex, int material, int moving,
+		double now, double dt, double gravity, float (*normalize)(vec3_t), int (*draw)(void),
+		void (*splash)(vec3_t, int), int (*fizzle)(vec3_t), void (*trail)(vec3_t, vec3_t, int));
 
 static float HWCL_NormalizeFast (vec3_t velocity)
 {
 	return VectorNormalizeFast (velocity);
 }
 
+static void HWCL_ChunkSplash (vec3_t pos, int color)
+{
+	vec3_t dmin = {-40, -40, 10};
+	vec3_t dmax = {40, 40, 40};
+	R_RunParticleEffect2 (pos, dmin, dmax, color, pt_darken, 20);
+}
+
+static int HWCL_ChunkFizzle (vec3_t pos)
+{
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[HWS_DROPFIZZLE], pos);
+}
+
+static void HWCL_ChunkTrail (vec3_t start, vec3_t end, int trail)
+{
+	R_RocketTrail (start, end, trail);
+}
+
 static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
-	vec3_t smoke = {0};
-	int trail, moving = HWCL_TEntEmpty (ex->origin);
-
-	if (!moving)
-	{
-		int hit = HWCL_ChunkImpact (ex, (int)ex->data, HWCL_NormalizeFast, rand);
-		if (hit > 0)
-		{
-			vec3_t dmin = {-40, -40, 10};
-			vec3_t dmax = {40, 40, 40};
-			R_RunParticleEffect2 (ex->origin, dmin, dmax, hit, pt_darken, 20);
-		}
-		else if (hit < 0)
-			HWCL_TEntSound (HWS_DROPFIZZLE, ex->origin);
-	}
-
-	trail = HWCL_StepChunk (ex, (int)ex->data, moving, cl.time, host_frametime,
-			movevars.gravity, smoke, rand);
-	if (trail >= 0)
-		R_RocketTrail (trail == rt_smoke ? smoke : ex->oldorg, ex->origin, trail);
+	Host_Propagate (HWCL_TryStepChunk (ex, (int)ex->data, HWCL_TEntEmpty (ex->origin),
+			cl.time, host_frametime, movevars.gravity, HWCL_NormalizeFast, rand,
+			HWCL_ChunkSplash, HWCL_ChunkFizzle, HWCL_ChunkTrail));
 }
 
 _Static_assert (HWTE_METEORHIT == 37 && HWTE_ICEHIT == 42 && HWTE_AXE_EXPLODE == 52 &&
