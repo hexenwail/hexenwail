@@ -213,9 +213,7 @@ static qboolean hwcl_predicted_valid;
 static vec3_t hwcl_predicted_origin;
 static vec3_t hwcl_predicted_velocity;
 static qboolean hwcl_predicted_onground;
-static int hwcl_local_movetype = MOVETYPE_WALK;
-static float hwcl_local_hasted = 1.0f;
-static int hwcl_local_dead, hwcl_local_crouched;
+static hwcl_pred_flags_t hwcl_local = {.movetype = MOVETYPE_WALK, .hasted = 1.0f};
 /* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
 static double hwcl_teleport_until;
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
@@ -223,9 +221,6 @@ static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
 static int hwcl_model_count;
 static int hwcl_sound_count;
 static int hwcl_playernum;
-/* Bit 128 of the svc_serverdata player number.  hwsv decides spectator mode
- * at connect and never changes it, and runs PlayerMove with it set. */
-static qboolean hwcl_spectator;
 /* svc_set/clear_view_flags is local presentation state, not part of the
  * authoritative player record that supplies the rest of the viewmodel. */
 static int hwcl_view_drawflags;
@@ -487,7 +482,7 @@ static void HWCL_ParseServerData (void)
 	hwcl_model_count = 1;
 	hwcl_sound_count = 1;
 	hwcl_playernum = data.player;
-	hwcl_spectator = data.spectator;
+	hwcl_local.spectator = data.spectator;
 	hwcl_teleport_until = 0;
 	q_strlcpy (cl.levelname, data.levelname, sizeof(cl.levelname));
 	q_strlcpy (cl.mod_name, data.gamedir, sizeof(cl.mod_name));
@@ -1027,8 +1022,8 @@ void HWCL_ApplyState (void)
 		 * not H2's SU_VIEWHEIGHT. Match the original HW client's camera.
 		 * Spectators have no PF_DEAD/PF_CROUCH player payload, and always use
 		 * the normal eye height. */
-		cl.viewheight = hwcl_spectator ? 50 :
-			(hwcl_local_crouched ? 24 : (hwcl_local_dead ? 8 : 50));
+		cl.viewheight = hwcl_local.spectator ? 50 :
+			(hwcl_local.crouched ? 24 : (hwcl_local.dead ? 8 : 50));
 	}
 
 	/* _Host_Frame calls CL_SendCmd -- and so HWCL_PredictUsercmd -- before
@@ -1065,7 +1060,7 @@ float HWCL_LerpPoint (void)
 
 static int HWCL_ParseInventoryUpdate (void)
 {
-	int sc1 = HWCL_ReadInventory (&hwcl_local_movetype, &hwcl_local_hasted);
+	int sc1 = HWCL_ReadInventory (&hwcl_local.movetype, &hwcl_local.hasted);
 
 	/* Bit 6 is SC1_TELEPORT_TIME, with no payload.  hwsv queues it on the
 	 * reliable stream every frame the player's .teleport_time is ahead, and
@@ -1083,20 +1078,14 @@ static int HWCL_ParseInventoryUpdate (void)
 
 static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
 {
-	flags->dead = hwcl_local_dead;
-	flags->crouched = hwcl_local_crouched;
-	flags->spectator = hwcl_spectator;
-	flags->movetype = hwcl_local_movetype;
-	/* hasted multiplies maxspeed, so it is 1 and never 0 when unset. */
-	flags->hasted = (hwcl_local_hasted > 0) ? hwcl_local_hasted : 1.0f;
-	flags->teleported = realtime < hwcl_teleport_until;
+	*flags = HWCL_PredFlags (&hwcl_local, realtime, hwcl_teleport_until);
 }
 
 static void HWCL_ParsePlayerInfo (void)
 {
 	hwcl_entity_state_t discard = {0};
 	const hwcl_entity_state_t *state = HWCL_ReadPlayer (hwcl_server_state.players,
-			&discard, hwcl_playernum, &hwcl_local_dead, &hwcl_local_crouched);
+			&discard, hwcl_playernum, &hwcl_local.dead, &hwcl_local.crouched);
 	if (state)
 	{
 		hwcl_pred_flags_t pflags;
@@ -1499,7 +1488,7 @@ qboolean HWCL_ViewModelVisible (void)
 {
 	/* The original HW view hides a dead player's weapon, but spectators keep
 	 * their normal first-person presentation and eye height. */
-	return !hwcl_local_dead;
+	return !hwcl_local.dead;
 }
 
 /* Userinfo changed while connected -- name, playerclass, colours -- goes to
@@ -1915,12 +1904,8 @@ void HWCL_Disconnect (void)
 	HWCL_PredReset (&hwcl_pred);
 	hwcl_held_impulse = 0;
 	hwcl_held_buttons = 0;
-	hwcl_local_movetype = MOVETYPE_WALK;
-	hwcl_local_hasted = 1.0f;
-	hwcl_local_dead = false;
-	hwcl_local_crouched = false;
+	hwcl_local = (hwcl_pred_flags_t){.movetype = MOVETYPE_WALK, .hasted = 1.0f};
 	hwcl_teleport_until = 0;
-	hwcl_spectator = false;
 	memset (hwcl_cmd_history, 0, sizeof(hwcl_cmd_history));
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	cls.signon = 0;

@@ -598,7 +598,7 @@ MUTANTS = [
     ("held while not connected", "clhw",
      CONNECTED + "\t/* CL_GetImpulse", HOLD + CONNECTED + "\t/* CL_GetImpulse", 1),
     ("HWCL_Disconnect keeps the held presses", "clhw",
-     "\thwcl_held_buttons = 0;\n\thwcl_local_movetype", "\thwcl_local_movetype", 1),
+     "\thwcl_held_buttons = 0;\n\thwcl_local =", "\thwcl_local =", 1),
     ("HWCL_Changing keeps the held presses", "clhw",
      "\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;", "\tcls.state = ca_connected;", 1),
     ("HWCL_ParseServerData keeps the held presses", "clhw",

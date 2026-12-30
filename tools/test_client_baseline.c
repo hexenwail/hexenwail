@@ -977,8 +977,8 @@ static void hw_inventory (void)
 	assert (cl.v.cnt_torch == 3 && cl.v.cnt_invincibility == 4);
 	assert (cl.ex_inventory->item_cnt[0] == 99 && cl.v.artifact_active == 7);
 	assert (cl.v.artifact_low == 201 && cl.v.cameramode == 33 && cl.v.inventory == 77);
-	assert (cl.v.movetype == 5 && hwcl_local_movetype == 5);
-	assert (cl.v.hasted == 1.5f && hwcl_local_hasted == 1.5f && cl.v.rings_active == 192);
+	assert (cl.v.movetype == 5 && hwcl_local.movetype == 5);
+	assert (cl.v.hasted == 1.5f && hwcl_local.hasted == 1.5f && cl.v.rings_active == 192);
 	assert (cl.v.rings_low == 9 && cl.v.armor_amulet == 11 && cl.v.ring_regeneration == 12);
 	assert (cl.v.max_health == 320 && cl.v.max_mana == 88 && cl.v.flags == 1024);
 	packet_begin (buf, n - 1);
@@ -993,7 +993,7 @@ static void hw_inventory (void)
 	assert (!HWCL_ParseInventoryUpdate ());
 	assert (hwcl_teleport_until == 44.5);
 	assert (!msg_badread && msg_readcount == 1);
-	assert (hwcl_local_movetype == 5 && hwcl_local_hasted == 1.5f);
+	assert (hwcl_local.movetype == 5 && hwcl_local.hasted == 1.5f);
 
 	/* A failed status-bar callback must not enter the inventory callback. */
 	buf[1] = svc_nop;

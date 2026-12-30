@@ -66,8 +66,22 @@ static void roundtrip (void)
 	}
 }
 
+static void prediction_flags (void)
+{
+	hwcl_pred_flags_t local = {.dead = 1, .crouched = 1, .spectator = true, .movetype = 5};
+	hwcl_pred_flags_t ack = HWCL_PredFlags (&local, 9.999, 10);
+	CHECK (ack.teleported && ack.hasted == 1 && local.hasted == 0 && !local.teleported);
+	CHECK (ack.dead && ack.crouched && ack.spectator && ack.movetype == 5);
+	local.hasted = 1.5f;
+	hwcl_pred_flags_t step = HWCL_PredFlags (&local, 10, 10);
+	CHECK (!step.teleported && step.hasted == 1.5f && ack.teleported && ack.hasted == 1);
+	local.hasted = -2;
+	CHECK (HWCL_PredFlags (&local, 11, 10).hasted == 1 && local.hasted == -2);
+}
+
 int main (void)
 {
+	prediction_flags ();
 	wire_boundaries ();
 	roundtrip ();
 	exercise ("Rust");

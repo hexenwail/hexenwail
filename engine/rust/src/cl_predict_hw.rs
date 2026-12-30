@@ -337,6 +337,17 @@ fn select(solids: &[Solid], center: Vec3, reach: f32, out: &mut [MaybeUninit<c_i
 mod ffi {
     use super::*;
 
+    // Normalize only the snapshot. The inventory retains the wire value,
+    // and a later prediction step may be past the teleport deadline.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PredFlags(local: &Flags, now: f64, teleport_until: f64) -> Flags {
+        Flags {
+            hasted: if local.hasted > 0.0 { local.hasted } else { 1.0 },
+            teleported: (now < teleport_until) as c_int,
+            ..*local
+        }
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredReset(p: *mut Predictor) {
         p.write_bytes(0, 1);
