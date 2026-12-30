@@ -780,8 +780,19 @@ type MotionEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 #[cfg(feature = "cl_hw_serverdata")]
 type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, Option<ExplosionUpdate>, f32);
 
+#[cfg(feature = "cl_hw_serverdata")]
+type EffectModel = extern "C" fn(i32, &mut *mut u8) -> i32;
+
 // A missing model skips this layer; cancellation stops the effect.
 // Keep effect-specific draws that precede lookup outside the closure.
+#[cfg(feature = "cl_hw_serverdata")]
+fn with_model(id: i32, resolve: EffectModel, launch: impl FnOnce(*mut u8)) -> i32 {
+    let mut model = core::ptr::null_mut();
+    let status = resolve(id, &mut model);
+    if status == 0 && !model.is_null() { launch(model); }
+    status
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 fn with_framed_model(id: i32, resolve: FramedModel, launch: impl FnOnce(*mut u8, i32)) -> i32 {
     let mut model = core::ptr::null_mut();
@@ -1612,8 +1623,7 @@ extern "C" fn try_read_crossbow_hit(
     point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     orient: extern "C" fn(&Vec3, &mut Vec3),
     now: f64, draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    resolve: EffectModel, emit: MotionEmit,
 ) -> i32 {
     let mut pos = [0.0; 3];
     let mut direction = [0.0; 3];
@@ -1627,25 +1637,23 @@ extern "C" fn try_read_crossbow_hit(
     // A missing bolt still permits smoke on an invulnerable hit.
     for (id, offset) in [(4, 1.0), (5, 2.0)] {
         if id == 5 && damage != 0 { break; }
-        let mut model = core::ptr::null_mut();
-        let status = resolve(id, &mut model);
+        let status = with_model(id, resolve, |model| {
+            let mut layer = ExplosionMotion {
+                origin: core::array::from_fn(|i| pos[i] - direction[i] * offset),
+                angles, start: now, ..Default::default()
+            };
+            if id == 4 {
+                spinning_flash(&mut layer, (200 + draw() % 500) as f32);
+                layer.scale = 10;
+                layer.end = now + 0.3;
+            } else {
+                layer.flags = TRANSLUCENT;
+                layer.velocity[2] = 80.0;
+                layer.end = now + 0.35;
+            }
+            emit(model, &layer);
+        });
         if status != 0 { return status; }
-        if model.is_null() { continue; }
-
-        let mut layer = ExplosionMotion {
-            origin: core::array::from_fn(|i| pos[i] - direction[i] * offset),
-            angles, start: now, ..Default::default()
-        };
-        if id == 4 {
-            spinning_flash(&mut layer, (200 + draw() % 500) as f32);
-            layer.scale = 10;
-            layer.end = now + 0.3;
-        } else {
-            layer.flags = TRANSLUCENT;
-            layer.velocity[2] = 80.0;
-            layer.end = now + 0.35;
-        }
-        emit(model, &layer);
     }
     0
 }
@@ -1666,28 +1674,28 @@ fn init_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32) {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadMissileFlash"]
 extern "C" fn try_read_missile_flash(
-    now: f64, point: extern "C" fn(&mut Vec3) -> i32, coord: extern "C" fn(&mut f32) -> i32,
-    draw: extern "C" fn() -> i32, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    now: f64, point: extern "C" fn(&mut Vec3) -> i32, coord: extern "C" fn() -> f32,
+    read_ok: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
+    resolve: EffectModel, emit: MotionEmit,
 ) -> i32 {
     let mut pos = [0.0; 3];
-    let mut angles = [0.0; 3];
+    if point(&mut pos) == 0 { return 0; }
     // Pitch and yaw use signed coordinates, not byte angles.
-    if point(&mut pos) == 0 || coord(&mut angles[0]) == 0 || coord(&mut angles[1]) == 0 {
-        return 0;
+    let mut angles = [0.0; 3];
+    for angle in &mut angles[..2] {
+        *angle = coord();
+        if read_ok() == 0 { return 0; }
     }
     // Even a failed load consumes roll, but only a live flash draws spin and scale.
     angles[2] = (draw() % 360) as f32;
-    let mut model = core::ptr::null_mut();
-    let status = resolve(49, &mut model);
-    if status != 0 || model.is_null() { return status; }
-    let mut flash = ExplosionMotion { angles, ..Default::default() };
-    init_flash(&mut flash, &pos, now, MISSILE);
-    // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
-    spinning_flash(&mut flash, (draw() & 0x7fff) as f32 * 360.0 + 360.0);
-    flash.scale = 80 + draw() % 40;
-    emit(model, &flash);
-    0
+    with_model(49, resolve, |model| {
+        let mut flash = ExplosionMotion { angles, ..Default::default() };
+        init_flash(&mut flash, &pos, now, MISSILE);
+        // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
+        spinning_flash(&mut flash, (draw() & 0x7fff) as f32 * 360.0 + 360.0);
+        flash.scale = 80 + draw() % 40;
+        emit(model, &flash);
+    })
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1696,9 +1704,9 @@ extern "C" fn try_read_teleport(
     now: f64, skin_count: i32, point: extern "C" fn(&mut Vec3) -> i32, short: extern "C" fn() -> i32,
     read_ok: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     play: extern "C" fn(i32, &mut Vec3) -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    resolve: EffectModel,
     sincos_deg: extern "C" fn(f32, &mut f32, &mut f32),
-    emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    emit: MotionEmit,
 ) -> i32 {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return 0; }
@@ -1710,10 +1718,7 @@ extern "C" fn try_read_teleport(
 
     // A missing flash does not suppress the rings. Cancellation stops
     // before the next lookup, leaving any completed flash in the pool.
-    let mut model = core::ptr::null_mut();
-    let status = resolve(50, &mut model);
-    if status != 0 { return status; }
-    if !model.is_null() {
+    let status = with_model(50, resolve, |model| {
         let mut flash = ExplosionMotion::default();
         init_flash(&mut flash, &pos, now, TELEPORT);
         flash.flags = TRANSLUCENT | 8; // SCALE_TYPE_XYONLY
@@ -1721,25 +1726,24 @@ extern "C" fn try_read_teleport(
         flash.skin = if (0..skin_count).contains(&skin) { skin } else { 0 };
         flash.scale = 100;
         emit(model, &flash);
-    }
-    let status = resolve(51, &mut model);
-    if status != 0 || model.is_null() { return status; }
-
-    let mut smoke = ExplosionMotion {
-        origin: pos, start: now, end: now + 0.5, flags: TRANSLUCENT, ..Default::default()
-    };
-    let upper = pos[2] + 64.0;
-    // Allocation order matters when the explosion pool recycles a slot.
-    for spoke in 0..8 {
-        let (mut s, mut c) = (0.0, 0.0);
-        sincos_deg((spoke * 45) as f32, &mut s, &mut c);
-        smoke.velocity = [c * 10.0, s * 10.0, 0.0];
-        smoke.origin[2] = pos[2];
-        emit(model, &smoke);
-        smoke.origin[2] = upper;
-        emit(model, &smoke);
-    }
-    0
+    });
+    if status != 0 { return status; }
+    with_model(51, resolve, |model| {
+        let mut smoke = ExplosionMotion {
+            origin: pos, start: now, end: now + 0.5, flags: TRANSLUCENT, ..Default::default()
+        };
+        let upper = pos[2] + 64.0;
+        // Allocation order matters when the explosion pool recycles a slot.
+        for spoke in 0..8 {
+            let (mut s, mut c) = (0.0, 0.0);
+            sincos_deg((spoke * 45) as f32, &mut s, &mut c);
+            smoke.velocity = [c * 10.0, s * 10.0, 0.0];
+            smoke.origin[2] = pos[2];
+            emit(model, &smoke);
+            smoke.origin[2] = upper;
+            emit(model, &smoke);
+        }
+    })
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1757,8 +1761,7 @@ const SUNBALL_LIFE: f64 = 0.8;
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_spell_layers(
     kind: i32, pos: &Vec3, now: f64, draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion),
+    resolve: EffectModel, emit: MotionEmit,
 ) -> i32 {
     const SHOCK: i32 = 52;
     const BLAST: i32 = 56;
@@ -1771,15 +1774,11 @@ fn try_spell_layers(
     };
     // A missing primary is not an error: the sunstaff overlay can still
     // load. A cancelled lookup must unwind to the host before any retry.
-    let layer = |id, animation| {
-        let mut handle = core::ptr::null_mut();
-        let status = resolve(id, &mut handle);
-        if status != 0 || handle.is_null() { return status; }
+    let layer = |id, animation| with_model(id, resolve, |handle| {
         let mut motion = ExplosionMotion::default();
         init_spell_layer(&mut motion, pos, now, animation, draw);
         emit(handle, &motion);
-        0
-    };
+    });
     let status = layer(model, animation);
     if status == 0 && animation == SUNBALL {
         return layer(59, 0);
