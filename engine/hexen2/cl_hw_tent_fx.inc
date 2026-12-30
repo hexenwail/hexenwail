@@ -584,6 +584,10 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 		R_RocketTrail (ex->oldorg, ex->origin, trail);
 }
 
+extern void HWCL_BoneGhost (hwcl_explosion_t *ex, const vec3_t direction,
+		double now, int frames, const int rolls[3]);
+extern void HWCL_BoneShard (hwcl_explosion_t *ex, double now, const int rolls[13]);
+
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 {
@@ -1158,7 +1162,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWBONEPOWER:
 	{
-		vec3_t	movedir, offset;
+		vec3_t movedir;
 
 		cnt = MSG_ReadByte ();
 		HWCL_ReadCoords (pos);
@@ -1181,57 +1185,33 @@ static void HWCL_TEntEffect (int type)
 		}
 		for (cnt2 = 0; cnt2 < cnt; cnt2++)
 		{
-			offset[0] = (rand() % 40) - 20;
-			offset[1] = (rand() % 40) - 20;
-			offset[2] = (rand() % 40) - 20;
+			int rolls[3];
+			for (int j = 0; j < 3; ++j)
+				rolls[j] = rand();
 			ex = HWCL_NewExplosion (HWM_GHOST);
 			if (!ex)
 				break;
-			VectorAdd (pos, offset, ex->origin);
-			VectorMA (ex->origin, -8, movedir, ex->origin);
-			VectorCopy (offset, ex->velocity);
-			ex->velocity[2] += 30;
+			VectorCopy (pos, ex->origin);
+			HWCL_BoneGhost (ex, movedir, cl.time, ex->model->numframes, rolls);
 			ex->data = 250;
-			ex->abslight = 128;
-			ex->flags = DRF_TRANSLUCENT | MLS_ABSLIGHT;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + ex->model->numframes * 0.1;
 		}
 		for (cnt2 = 0; cnt2 < 20; cnt2++)
 		{
-			/* want faster velocity to hide the fact that these
-			 * aren't in the real location */
-			offset[0] = (rand() % 400) + 300;
-			if (rand() % 2)
-				offset[0] = -offset[0];
-			offset[1] = (rand() % 400) + 300;
-			if (rand() % 2)
-				offset[1] = -offset[1];
-			offset[2] = (rand() % 400) + 300;
-			if (rand() % 2)
-				offset[2] = -offset[2];
+			/* Velocity draws precede model lookup, lifetime and spin follow it. */
+			int rolls[13];
+			for (int j = 0; j < 6; ++j)
+				rolls[j] = rand();
 			ex = HWCL_NewExplosion (HWM_BONESHRD);
 			if (!ex)
 				break;
 			/* the original's VectorMA (pos, 1/700, ...) is integer 0 */
 			VectorCopy (pos, ex->origin);
-			VectorCopy (offset, ex->velocity);
+			for (int j = 6; j < 13; ++j)
+				rolls[j] = rand();
+			HWCL_BoneShard (ex, cl.time, rolls);
 			ex->data = 250;
-			ex->startTime = cl.time;
-			/* The original's (rand() * 50) / 100 is rand()/2 seconds --
-			 * hours, and signed overflow where RAND_MAX is 2^31-1.  The
-			 * shards die on the first wall anyway (CheckSpaceThink); half
-			 * a second at most is the evident intent. */
-			ex->endTime = ex->startTime + (rand() % 50) / 100.0;
-			/* Faithfully into drawflags, not exflags, as the original
-			 * did: HW drew these shards unspun with MLS style 3. */
+			/* Raven wrote drawflags, not exflags: MLS style 3, no spin. */
 			ex->flags |= HWEX_ROTATE|HWEX_COLLIDE;
-			ex->angles[0] = rand() % 700;
-			ex->angles[1] = rand() % 700;
-			ex->angles[2] = rand() % 700;
-			ex->avel[0] = rand() % 700;
-			ex->avel[1] = rand() % 700;
-			ex->avel[2] = rand() % 700;
 			ex->frameFunc = HWCL_CheckSpaceThink;
 		}
 		HWCL_TEntSoundChan (1, HWS_BONEPHIT, pos);
