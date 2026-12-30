@@ -1720,6 +1720,24 @@ static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent) { (void) slot
 static qmodel_t *ent_models[16];
 """
 ENT_STUBS_2 = r"""
+#include <stddef.h>
+/* Only the offset table is used by packet paint. */
+#define MAX_LIGHTSTYLES 64
+typedef int lightstyle_t;
+typedef struct sfx_s sfx_t;
+typedef struct scoreboard_s scoreboard_t;
+typedef struct ex_item_s ex_item_t;
+typedef struct ex_inventory_page_s ex_inventory_page_t;
+typedef struct client_frames2_s client_frames2_t;
+#include "fields.h"
+const parse_fields_t H2_ParseFields = {
+	.offsets = {
+		[13] = offsetof(entity_t, effects), [14] = offsetof(entity_t, skinnum),
+		[15] = offsetof(entity_t, scale), [16] = offsetof(entity_t, drawflags),
+		[17] = offsetof(entity_t, abslight), [18] = offsetof(entity_t, alpha),
+	}
+};
+extern void HWCL_ApplyPacketFields (entity_t *ent, const hwcl_entity_state_t *state);
 extern qboolean HWCL_ProjectPacketPose (void *base, vec3_t origins[2], vec3_t angles[2],
 		int *frame, int numframes, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 static qmodel_t *HWCL_RenderModel (int index, const void *player)
@@ -3161,6 +3179,7 @@ def run_runtime(cc, s, td):
     inc = Path(td) / "inc"
     inc.mkdir(exist_ok=True)
     (inc / "cl_muzzle_math.h").write_text(s["math"])
+    (inc / "fields.h").write_text((ROOT / "engine/rust/cl_parse_h2/tests/fields.h").read_text())
     c = Path(td) / "r.c"
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)

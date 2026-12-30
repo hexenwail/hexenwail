@@ -1444,6 +1444,7 @@ static void packet_baseline (void)
 		.alpha = -1, .origin = {91, 92, 93}, .angles = {4, 5, 6}
 	};
 	vec3_t origins[2] = {{0}}, angles[2] = {{0}};
+	entity_t ent = {.frame = 3, .colormap = vid.colormap};
 	int frame;
 	assert (HWCL_ProjectPacketPose (&base, origins, angles, &frame, 0, &state, false, false));
 	assert (frame == 258);
@@ -1452,6 +1453,10 @@ static void packet_baseline (void)
 	assert (base.colormap == 7 && base.skin == 9 && base.effects == 11);
 	assert (base.scale == 101 && base.drawflags == 0x42 && base.abslight == 77 && base.alpha == 255);
 	assert (base.origin[0] == 12 && base.origin[2] == 14 && base.angles[1] == 2);
+	HWCL_ApplyPacketFields (&ent, &state);
+	assert (ent.frame == 3 && ent.colormap == vid.colormap && ent.skinnum == 9);
+	assert (ent.effects == 0x10b && ent.drawflags == 0x142 && ent.alpha == 255);
+	assert (ent.scale == 101 && ent.abslight == 77);
 	assert (state.frame == 258 && state.effects == 0x10b && state.drawflags == 0x142);
 
 	state.origin[0] = 100;

@@ -818,6 +818,7 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 
 extern qboolean HWCL_ProjectPacketPose (entity_state3_t *base, vec3_t origins[2], vec3_t angles[2],
 		int *frame, int numframes, const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
+extern void HWCL_ApplyPacketFields (entity_t *ent, const hwcl_entity_state_t *state);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		qboolean player, qboolean new_update)
@@ -852,12 +853,7 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		ent->colormap = vid.colormap;
 		ent->sourcecolormap = vid.colormap;
 	}
-	ent->skinnum = state->skinnum;
-	ent->effects = state->effects;
-	ent->scale = state->scale;
-	ent->drawflags = state->drawflags;
-	ent->abslight = state->abslight;
-	ent->alpha = (byte)state->alpha;
+	HWCL_ApplyPacketFields (ent, state);
 
 	if (model_changed && model && cl.worldmodel)
 		R_AddEfrags (ent);

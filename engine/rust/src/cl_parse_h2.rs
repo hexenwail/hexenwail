@@ -1222,9 +1222,8 @@ unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
 }
 
 unsafe fn apply_render_fields(
-    e: *mut u8, frame: i32, effects: i32, scale: i32, drawflags: i32, abslight: i32,
+    e: *mut u8, effects: i32, scale: i32, drawflags: i32, abslight: i32,
 ) {
-    field!(e, frame, i32) = frame;
     field!(e, effects, i32) = effects;
     field!(e, scale, i32) = scale;
     field!(e, drawflags, i32) = drawflags;
@@ -1243,9 +1242,19 @@ unsafe extern "C" fn apply_weapon_fields(
     view: *mut u8, player: &crate::cl_entities_hw::Entity, numframes: i32, viewflags: i32,
 ) {
     // View-only flags survive player updates but never enter the packet state.
-    let frame = model_frame(player.weaponframe, numframes);
-    apply_render_fields(view, frame, player.effects, player.scale,
+    field!(view, frame, i32) = model_frame(player.weaponframe, numframes);
+    apply_render_fields(view, player.effects, player.scale,
                         player.drawflags | viewflags, player.abslight);
+}
+
+// The clamped frame is already visible to player translation. Publish the
+// remaining fields afterwards, from the full packet rather than its byte baseline.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_ApplyPacketFields"]
+unsafe extern "C" fn apply_packet_fields(e: *mut u8, state: &crate::cl_entities_hw::Entity) {
+    field!(e, skinnum, i32) = state.skin;
+    apply_render_fields(e, state.effects, state.scale, state.drawflags, state.abslight);
+    field!(e, alpha, u8) = state.alpha as u8;
 }
 
 // Both clients have consumed the record and accepted the model. H2 keeps
@@ -1255,7 +1264,8 @@ unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {
     field!(e, model, Model) = *F.models.add(b.model as usize);
     field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
     field!(e, skinnum, i32) = b.skin as i32;
-    apply_render_fields(e, b.frame as i32, b.effects as i32, b.scale as i32,
+    field!(e, frame, i32) = b.frame as i32;
+    apply_render_fields(e, b.effects as i32, b.scale as i32,
                         b.drawflags as i32, b.abslight as i32);
     field!(e, alpha, u8) = b.alpha;
     field!(e, origin, Vec3) = b.origin;
