@@ -157,6 +157,45 @@ static int live_overrides (void)
 	}
 	return 0;
 }
+
+static int signon_commands (void)
+{
+	static const struct {
+		const char *line;
+		hwcl_signon_action_t action;
+	} cases[] = {
+		{"cmd prespawn 17 2\n", HWCL_FORWARD}, {"CmD SpAwN 17\n", HWCL_SPAWN},
+		{"cmd begin", HWCL_FORWARD}, {"CMD BEGIN 17\n", HWCL_FORWARD},
+		{"SKINS\n", HWCL_SKINS}, {"Changing\n", HWCL_CHANGING},
+		{"reconnect\n", HWCL_RECONNECT}, {"skins", HWCL_IGNORE},
+		{"changing\nextra", HWCL_IGNORE}, {"reconnect\r\n", HWCL_IGNORE},
+		{"cmd spawn", HWCL_IGNORE}, {"cmd prespawn", HWCL_IGNORE},
+		{"cmd echo hello\n", HWCL_IGNORE}, {"", HWCL_IGNORE}
+	};
+	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
+		byte wire[64];
+		int n = strlen (cases[i].line) + 1;
+		memcpy (wire, cases[i].line, n);
+		wire[n] = 1;
+		sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = n + 1 };
+		const char *text = NULL;
+		MSG_BeginReadingFrom (&buf);
+		if (HWCL_ReadSignonCommand (&text) != cases[i].action || !text ||
+		    strcmp (text, cases[i].line) || msg_badread || msg_readcount != n ||
+		    MSG_ReadByte () != 1)
+			return 1;
+		/* Even a complete prefix is not actionable without its NUL. */
+		for (int cut = 0; cut < n; ++cut) {
+			buf.cursize = cut;
+			text = cases[i].line;
+			MSG_BeginReadingFrom (&buf);
+			if (HWCL_ReadSignonCommand (&text) != HWCL_IGNORE || text ||
+			    !msg_badread || msg_readcount != cut)
+				return 1;
+		}
+	}
+	return 0;
+}
 #endif
 
 int main (void)
@@ -215,5 +254,11 @@ int main (void)
 			checkpoint (protocols[i], (int)j, buf.cursize + 1);
 		}
 	}
+#ifndef ORIGINAL
+	if (signon_commands ()) {
+		fprintf (stderr, "HW signon command routing or cursor mismatch\n");
+		return 1;
+	}
+#endif
 	return 0;
 }

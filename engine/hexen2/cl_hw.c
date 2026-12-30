@@ -1240,36 +1240,30 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseBaseline ();
 			break;
 		case HW_SVC_STUFFTEXT:
-			text = MSG_ReadString ();
-			if (!msg_badread)
 			{
-				Con_DPrintf ("HexenWorld server command: %s", text);
-				/* This is a server-directed signon request, not console text: the
-				 * Hexen II command buffer uses a different transport.  Restrict it
-				 * to the three documented handshake commands. */
-				if (!q_strncasecmp (text, "cmd prespawn ", 13) ||
-					!q_strncasecmp (text, "cmd spawn ", 10) ||
-					!q_strncasecmp (text, "cmd begin", 9))
+				const char *line;
+				hwcl_signon_action_t action = HWCL_ReadSignonCommand (&line);
+				if (line)
+					Con_DPrintf ("HexenWorld server command: %s", line);
+				switch (action)
 				{
-					if (!q_strncasecmp (text, "cmd spawn ", 10))
+				case HWCL_SPAWN:
+				case HWCL_FORWARD:
+					if (action == HWCL_SPAWN)
 						SCR_SetLoadingStatus ("Spawning");
-					HWCL_StringCmd (text + 4);
-				}
-				else if (!q_strcasecmp (text, "skins\n"))
-				{
-					/* This is the legacy skin-download phase.  It uses the same
-					 * bounded, path-validated transfer as models and sounds. */
+					HWCL_StringCmd (line + 4); /* strip "cmd " */
+					break;
+				case HWCL_SKINS:
 					HWCL_SkinNextDownload ();
-				}
-				else if (!q_strcasecmp (text, "changing\n"))
-				{
-					/* Broadcast before the new level is spawned. */
+					break;
+				case HWCL_CHANGING:
 					HWCL_Changing ();
-				}
-				else if (!q_strcasecmp (text, "reconnect\n"))
-				{
-					/* Broadcast after the new level is spawned; re-enter signon. */
+					break;
+				case HWCL_RECONNECT:
 					HWCL_Reconnect ();
+					break;
+				case HWCL_IGNORE:
+					break;
 				}
 			}
 			break;
