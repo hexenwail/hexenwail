@@ -55,7 +55,7 @@ let
     (root + /common/anorms.h)
     (files h2 "(cl_.*|client|console|game_rules|gl_.*|host_vm|keys|menu.*|mod_package|particle.*|r_part.*|render.*|sbar.*|view)\\.(c|h|inc)|r_.*\\.inc")
     (files shared "(gl_.*|image|img_.*|in_sdl|md[35]mesh|mod_placeholder|partscript|pr_csqc|r_dlightvis|r_rtlights_parse|sys_sdl)\\.c")
-    (fs.difference (files shared ".*\\.h|(cl_|scr_).*\\.inc")
+    (fs.difference (files shared ".*\\.h|(cl_|scr_).*\\.inc|view_fields\\.inc")
       (files shared "(SDLMain|conchars_yellow|d_.*|model|r_local|r_shared|resource|rg_.*|sincos|soft_web|sv_model|web_canvas|winquake)\\.h"))
     (files rust "(render_.*|snd_.*)\\.[ch]")
     (fs.fileFilter (f: f.hasExt "glsl" || f.hasExt "inc" || f.name == "variants.txt") (engine + /shaders))
