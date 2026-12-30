@@ -9,6 +9,8 @@
 pub mod brush_types;
 #[path = "../../src/texteff.rs"]
 mod texteff;
+#[path = "../../src/cl_orientation.rs"]
+mod cl_orientation;
 #[path = "../../src/cl_stream.rs"]
 mod cl_stream;
 #[path = "../../src/cl_effect.rs"]
