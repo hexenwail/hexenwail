@@ -772,7 +772,7 @@ static void check_plaque (int index, const char *expected)
 
 	packet_begin (packet, sizeof(packet));
 	plaque_message = "stale";
-	assert (!CL_TryDisplay (svc_plaque, true));
+	assert (!HWCL_TryPrint (HW_SVC_PLAQUE));
 	assert (!strcmp (plaque_message, expected));
 	assert (!msg_badread && msg_readcount == 2 && MSG_ReadByte () == 0x5a);
 	plaque_message = "stale";
@@ -791,7 +791,7 @@ static void plaques (void)
 	byte truncated[1] = {(byte) 1};
 	packet_begin (truncated, sizeof(truncated));
 	plaque_message = "stale";
-	assert (!CL_TryDisplay (svc_plaque, true));
+	assert (!HWCL_TryPrint (HW_SVC_PLAQUE));
 	assert (!strcmp (plaque_message, "") && msg_badread && msg_readcount == 0);
 	plaque_message = "stale";
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
@@ -901,9 +901,14 @@ static void display_messages (void)
 	byte name[] = {3, 1, svc_nop};
 	static scoreboard_t scores[2];
 
-	packet_begin (center, sizeof(center));
-	assert (!CL_TryDisplay (svc_centerprint, true));
-	assert (!strcmp (centered, "a\nb") && MSG_ReadByte () == svc_nop);
+	const int screen[] = {HW_SVC_CENTERPRINT, HW_SVC_FINALE};
+	for (size_t i = 0; i < sizeof(screen) / sizeof(screen[0]); ++i) {
+		centered[0] = 0;
+		packet_begin (center, sizeof(center));
+		assert (!HWCL_TryPrint (screen[i]));
+		assert (!strcmp (centered, "a\nb") && MSG_ReadByte () == svc_nop);
+		assert (!msg_badread && !talk_count);
+	}
 	packet_begin (center, sizeof(center));
 	centered[0] = 0;
 	assert (h2_packet (svc_centerprint, 4) && !strcmp (centered, "a\nb"));

@@ -981,14 +981,13 @@ unsafe fn string_index() -> i32 {
     if id > 0 && id <= host_string_count { id - 1 } else { -1 }
 }
 
-#[export_name = "CL_TryDisplay"]
-unsafe extern "C" fn display(service: i32, hw: i32) -> i32 {
+unsafe fn display(service: i32, hw: bool) -> i32 {
     if service == svc::PLAQUE {
         // Unlike indexed console text, an invalid ID clears the old plaque.
         return Host_TryPlaque(string_index());
     }
     let mut text = string();
-    if hw == 0 {
+    if !hw {
         if *F.seeking != 0 { return 0; }
         if (*F.stats)[STAT_QUAKEHUD] != 0 {
             let buf = &mut *(&raw mut CENTER);
@@ -1007,6 +1006,13 @@ unsafe extern "C" fn display(service: i32, hw: i32) -> i32 {
 unsafe extern "C" fn hw_print(service: i32) -> i32 {
     extern "C" {
         fn Host_TryHWPrint(level: i32, text: *const c_char, index: i32) -> i32;
+    }
+    // Screen messages have no print level. HW finale is a centerprint,
+    // not H2's intermission transition, and HW plaque uses opcode 51.
+    match service {
+        svc::CENTER_PRINT | svc::FINALE => return display(svc::CENTER_PRINT, true),
+        51 => return display(svc::PLAQUE, true),
+        _ => {}
     }
     let level = byte();
     let (text, index) = match service {
@@ -2536,7 +2542,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 invoke!(IN_ActivateMouse);
             }
             LoadSound => checked!(load_sound(packet.s, packet.index, packet.sounds - 1)),
-            Display => checked!(display(packet.cmd, 0)),
+            Display => checked!(display(packet.cmd, false)),
             Stuff => checked!(Host_TryText(Cbuf_AddText, packet.s)),
             Finale => checked!(Host_TryText(SbarQ_Finale, packet.s)),
             MapsFinale => checked!(Host_TryText(SbarQ_FinaleQuakeMaps, packet.s)),

@@ -19,7 +19,6 @@ extern int HWCL_TrySoundOrParticles (int service, int (*map)(int));
 extern int HWCL_TryStatic (void);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
-extern int CL_TryDisplay (int service, int hw);
 extern int HWCL_TryPrint (int service);
 extern void HWCL_ReadInventory (int *movetype, float *hasted, double now, double *teleport_until);
 extern int CL_TryInventoryChanged (int statusbar, int inventory);
@@ -871,6 +870,9 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_PRINT:
 		case HW_SVC_INDEXED_PRINT:
 		case HW_SVC_NAME_PRINT:
+		case HW_SVC_CENTERPRINT:
+		case HW_SVC_FINALE:
+		case HW_SVC_PLAQUE:
 			Host_Propagate (HWCL_TryPrint (command));
 			break;
 		case HW_SVC_DISCONNECT:
@@ -910,10 +912,6 @@ static void HWCL_ParseServerMessage (void)
 			if (!CL_EndHWEffect ())
 				return;
 			break;
-		case HW_SVC_CENTERPRINT:
-		case HW_SVC_FINALE:
-			Host_Propagate (CL_TryDisplay (svc_centerprint, true));
-			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();
 			break;
@@ -936,9 +934,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_DELTAPACKETENTITIES:
 			HWCL_ParsePacketEntities (true);
-			break;
-		case HW_SVC_PLAQUE:
-			Host_Propagate (CL_TryDisplay (svc_plaque, true));
 			break;
 		case HW_SVC_UPDATE_INV:
 			Host_Propagate (HWCL_ParseInventoryUpdate ());
