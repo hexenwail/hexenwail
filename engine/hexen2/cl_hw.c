@@ -600,31 +600,11 @@ extern int HWCL_ProjectFlyers (entity_t *entities, byte *entries, int available,
 		const hwcl_packed_missile_t *missiles, int missile_count, qmodel_t *const missile_models[2],
 		byte *colors, const vec3_t spin, int drawflags);
 
-/* The original HexenWorld client's FindState, for the temp entities that
- * name an entity: where is entity n in the latest packet?  Players are
- * 1..HWCL_MAX_CLIENTS, and the local one is wherever prediction put it, as
- * FindState returned cl.simorg.  One difference: FindState answered for any
- * player slot, active or not; an empty slot has no position worth
- * answering with, so it is "not found" here.  The caller range-checks n. */
+/* Temporary effects follow the predicted local player, not the last server sample. */
 static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 {
-	const hwcl_entity_state_t *state;
-
-	if (ent <= HWCL_MAX_CLIENTS)
-	{
-		if (ent == hwcl_playernum + 1 && hwcl_result.valid)
-		{
-			VectorCopy (hwcl_result.origin, origin);
-			return true;
-		}
-		state = &hwcl_server_state.players[ent - 1];
-	}
-	else
-		state = &hwcl_server_state.entities[ent];
-	if (!state->active)
-		return false;
-	VectorCopy (state->origin, origin);
-	return true;
+	return HWCL_FindOrigin (hwcl_server_state.players, hwcl_server_state.entities,
+			ent, hwcl_playernum, hwcl_result.valid ? hwcl_result.origin : NULL, origin);
 }
 
 #include "cl_hw_tent.inc"

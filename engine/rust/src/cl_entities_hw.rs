@@ -34,6 +34,35 @@ pub struct Entity {
 pub(crate) const ENTITIES: usize = 768;
 pub(crate) const PLAYERS: usize = 32;
 
+// One-based player numbers shadow the low packet slots, even when inactive.
+pub(crate) fn packet_slot<'a>(
+    players: &'a [Entity; PLAYERS], entities: &'a [Entity; ENTITIES], number: usize,
+) -> (&'a Entity, bool) {
+    match players.get(number - 1) {
+        Some(player) => (player, true),
+        None => (&entities[number], false),
+    }
+}
+
+#[export_name = "HWCL_FindOrigin"]
+extern "C" fn find_origin(
+    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES], number: i32,
+    local: i32, predicted: Option<&[f32; 3]>, out: &mut core::mem::MaybeUninit<[f32; 3]>,
+) -> i32 {
+    if !(1..ENTITIES as i32).contains(&number) { return 0; }
+    let (state, player) = packet_slot(players, entities, number as usize);
+    // Local prediction can precede the first active player record.
+    if player && number - 1 == local {
+        if let Some(origin) = predicted {
+            out.write(*origin);
+            return 1;
+        }
+    }
+    if state.active == 0 { return 0; }
+    out.write(state.origin);
+    1
+}
+
 #[cfg(feature = "cl_predict_hw")]
 pub(crate) type BrushLookup =
     extern "C" fn(c_int, &mut [f32; 3], &mut [f32; 3], &mut f32) -> *const core::ffi::c_void;

@@ -2265,21 +2265,19 @@ unsafe extern "C" fn next_entity(
 ) -> i32 {
     const _: () = assert!(crate::cl_entities_hw::PLAYERS == u32::BITS as usize);
     for number in (cursor.number as usize).saturating_add(1)..entities.len() {
-        // One-based player numbers shadow the low packet entity slots.
-        let player = players.get(number - 1);
-        let state = player.unwrap_or(&entities[number]);
+        let (state, player) = crate::cl_entities_hw::packet_slot(players, entities, number);
         let active = state.active != 0;
         if !active && field!(entity(number as i32), baseline, Base).flags & BE_ON == 0 {
             continue;
         }
         cursor.number = number as i32;
-        cursor.player = player.is_some() as i32;
+        cursor.player = player as i32;
         cursor.announce = 0;
         cursor.state = ptr::null();
         if active {
             cursor.highest = cursor.number;
             cursor.state = state;
-            if player.is_some() {
+            if player {
                 let bit = 1u32 << (number - 1);
                 cursor.announce = (*seen & bit == 0) as i32;
                 *seen |= bit;

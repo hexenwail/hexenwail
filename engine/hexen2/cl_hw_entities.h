@@ -49,6 +49,8 @@ typedef struct
 
 int HWCL_NextEntity (const hwcl_entity_state_t *players, const hwcl_entity_state_t *entities,
                      hwcl_entity_cursor_t *cursor, unsigned int *seen);
+int HWCL_FindOrigin (const hwcl_entity_state_t *players, const hwcl_entity_state_t *entities,
+                     int number, int local, const vec3_t predicted, vec3_t out);
 
 /* Numbered: a complete table; otherwise a single static. */
 void HWCL_ReadBaseline (hwcl_entity_state_t *out, int numbered);

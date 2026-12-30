@@ -1400,10 +1400,26 @@ static void packet_walk (void)
 	const int last = HWCL_MAX_ENTITIES - 1;
 	hwcl_entity_cursor_t cursor = {0};
 	unsigned int seen = 0;
+	vec3_t predicted = {7, 8, 9}, out = {0};
 
 	entities[0].active = entities[2].active = true;
 	players[0].active = players[31].active = true;
 	entities[33].active = entities[last].active = true;
+	players[0].origin[0] = 11;
+	players[31].origin[0] = 32;
+	entities[33].origin[0] = 33;
+	entities[last].origin[0] = 77;
+	assert (HWCL_FindOrigin (players, entities, 1, 0, NULL, out) && out[0] == 11);
+	assert (HWCL_FindOrigin (players, entities, 1, 0, predicted, out) && out[0] == 7);
+	assert (HWCL_FindOrigin (players, entities, 2, 1, predicted, out) && out[2] == 9);
+	assert (!HWCL_FindOrigin (players, entities, 2, 0, predicted, out) && out[2] == 9);
+	assert (HWCL_FindOrigin (players, entities, 32, 0, predicted, out) && out[0] == 32);
+	assert (HWCL_FindOrigin (players, entities, 33, 0, predicted, out) && out[0] == 33);
+	assert (HWCL_FindOrigin (players, entities, last, 0, predicted, out) && out[0] == 77);
+	assert (!HWCL_FindOrigin (players, entities, 34, 0, NULL, out));
+	assert (!HWCL_FindOrigin (players, entities, 0, -1, predicted, out));
+	assert (!HWCL_FindOrigin (players, entities, -1, 0, NULL, out));
+	assert (!HWCL_FindOrigin (players, entities, last + 1, 0, NULL, out) && out[0] == 77);
 	cl_entities[2].baseline.flags = BE_ON;
 	cl_entities[34].baseline.flags = 0x40;
 	cl_entities[35].baseline.flags = BE_ON;
