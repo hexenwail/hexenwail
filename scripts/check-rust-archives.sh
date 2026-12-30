@@ -199,6 +199,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ChunkVolume HWCL_DirectedChunk HWCL_VolumeChunk \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_CubeBeam HWCL_RadialBolt \
+                       HWCL_ProjectileLight \
                        HWCL_InitSpellBall \
                        HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \

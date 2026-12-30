@@ -255,7 +255,13 @@ static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 typedef struct { const char *name; int numframes; } qmodel_t;
 typedef struct { const char *name; } sfx_t;
 typedef struct { int contents; } mleaf_t;
-typedef struct { vec3_t origin; float radius, die, decay, color[4]; } dlight_t;
+typedef struct {
+	vec3_t origin;
+	float radius, die, decay, minlight;
+	int key;
+	qboolean dark;
+	float color[4];
+} dlight_t;
 typedef struct
 {
 	vec3_t origin, angles;
@@ -2060,6 +2066,30 @@ static void test_effects (void)
 	expect (run_frame (0.01) == 0 && live_explosions () == 0,
 			"axe removed on hitting solid", HWTE_AXE);
 
+	/* Zero pieces isolate the flash draw from the flame sprite draws. */
+	for (int power = 0; power <= 1; ++power)
+	{
+		int type = power ? HWTE_POWERFLAME : HWTE_FIREWALL;
+		reset_world ();
+		cl.time = 12.125;
+		test_dlight = (dlight_t){.decay = 7, .color = {1, 1, 1, 1}};
+		begin (type);
+		put_coord3 (-1, 2, 3);
+		put_byte (0);
+		put_byte (0);
+		put_byte (0);
+		if (power) put_bytes (4, 0);
+		srand (42);
+		int radius = 200 + (rand () & 31);
+		int next = rand ();
+		srand (42);
+		run_exact (type, "flame light");
+		expect (rand () == next && test_dlight.radius == radius && test_dlight.origin[0] == -1 &&
+			test_dlight.die == (float)(cl.time + .001) && test_dlight.decay == 7 &&
+			test_dlight.color[0] == 1 && test_dlight.color[3] == 1,
+			"flame light uses one draw and keeps allocator defaults", type);
+	}
+
 	/* a fire wall over a floorless void stops looking for the floor */
 	reset_world ();
 	begin (HWTE_FIREWALL);
@@ -2406,7 +2436,15 @@ static void test_muzzle_hooks (void)
 		if (type == HWTE_LIGHTNINGBALL)
 			put_short (launches[i].speed);
 		put_byte (launches[i].length);
+		memset (&test_dlight, 0, sizeof(test_dlight));
 		run_exact (type, "flyer speed and length");
+		if (type == HWTE_LIGHTNINGBALL)
+		{
+			const float color[] = {.2f, .1f, .05f, .7f};
+			expect (test_dlight.origin[0] == 40 && test_dlight.origin[1] == 50 && test_dlight.origin[2] == 60 &&
+				test_dlight.radius == 350 && test_dlight.decay == 300 && test_dlight.die == (float)(cl.time + .5) &&
+				!memcmp (test_dlight.color, color, sizeof(color)), "lightning flash outlives a zero-length shot", type);
+		}
 		for (n = 0; n < launches[i].parts; ++n)
 		{
 			hwcl_explosion_t *ex = &hwcl_explosions[n];
