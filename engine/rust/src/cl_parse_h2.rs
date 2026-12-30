@@ -1208,18 +1208,35 @@ unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
     Ok(())
 }
 
+unsafe fn apply_render_fields(
+    e: *mut u8, frame: i32, effects: i32, scale: i32, drawflags: i32, abslight: i32,
+) {
+    field!(e, frame, i32) = frame;
+    field!(e, effects, i32) = effects;
+    field!(e, scale, i32) = scale;
+    field!(e, drawflags, i32) = drawflags;
+    field!(e, abslight, i32) = abslight;
+}
+
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_ApplyWeaponFields"]
+unsafe extern "C" fn apply_weapon_fields(
+    view: *mut u8, player: &crate::cl_entities_hw::Entity, frame: i32, viewflags: i32,
+) {
+    // View-only flags survive player updates but never enter the packet state.
+    apply_render_fields(view, frame, player.effects, player.scale,
+                        player.drawflags | viewflags, player.abslight);
+}
+
 // Both clients have consumed the record and accepted the model. H2 keeps
 // alpha and effects across reuse; HW has already cleared the whole slot.
 unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {
     let b = &field!(e, baseline, Base).values;
     field!(e, model, Model) = *F.models.add(b.model as usize);
-    field!(e, frame, i32) = b.frame as i32;
     field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
     field!(e, skinnum, i32) = b.skin as i32;
-    field!(e, scale, i32) = b.scale as i32;
-    field!(e, effects, i32) = b.effects as i32;
-    field!(e, drawflags, i32) = b.drawflags as i32;
-    field!(e, abslight, i32) = b.abslight as i32;
+    apply_render_fields(e, b.frame as i32, b.effects as i32, b.scale as i32,
+                        b.drawflags as i32, b.abslight as i32);
     field!(e, alpha, u8) = b.alpha;
     field!(e, origin, Vec3) = b.origin;
     field!(e, angles, Vec3) = b.angles;

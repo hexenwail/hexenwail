@@ -1388,6 +1388,53 @@ static void prediction_pose (void)
 	assert (!memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)) && cl.mvelocity[0][0] == 88);
 }
 
+static void weapon_pose (void)
+{
+	qmodel_t weapon = {0};
+	hwcl_entity_state_t state = {.weaponframe = 7, .effects = 0x10b, .scale = 12,
+			.drawflags = 13, .abslight = 14};
+	entity_t saved = cl.viewent;
+	qmodel_t *previous = cl.model_precache[3];
+	int index = hwcl_server_state.stats[STAT_WEAPON], flags = hwcl_view_drawflags;
+
+	cl.viewent = (entity_t){.model = &model};
+	cl.model_precache[3] = &weapon;
+	hwcl_server_state.stats[STAT_WEAPON] = 3;
+	hwcl_view_drawflags = 0;
+	HWCL_ApplyViewModel (&state);
+	assert (cl.viewent.model == &weapon && cl.viewent.frame == 7);
+	assert (cl.viewent.effects == 0x10b && cl.viewent.scale == 12);
+	assert (cl.viewent.drawflags == 13 && cl.viewent.abslight == 14);
+	assert (cl.viewent.lerpflags & LERP_RESETANIM);
+	cl.viewent.lerpflags = 1;
+	HWCL_ApplyViewModel (&state);
+	assert (cl.viewent.lerpflags == 1);
+	R_SetViewModel (&cl.viewent, NULL);
+	assert (!cl.viewent.model && cl.viewent.lerpflags == (1 | LERP_RESETANIM));
+
+	/* The new model can arrive before its matching weapon frame. */
+	weapon.numframes = 4;
+	hwcl_view_drawflags = 64;
+	HWCL_ApplyViewModel (&state);
+	assert (cl.viewent.frame == 0 && state.weaponframe == 7);
+	assert (cl.viewent.drawflags == (13 | 64) && state.drawflags == 13);
+	state.drawflags = 8;
+	state.weaponframe = 3;
+	HWCL_ApplyViewModel (&state);
+	assert (cl.viewent.drawflags == (8 | 64) && cl.viewent.frame == 3);
+	hwcl_view_drawflags = 0;
+	HWCL_ApplyViewModel (&state);
+	assert (cl.viewent.drawflags == 8);
+	hwcl_server_state.stats[STAT_WEAPON] = MAX_MODELS;
+	HWCL_ApplyViewModel (&state);
+	assert (!cl.viewent.model);
+
+	cl.viewent = saved;
+	cl.model_precache[3] = previous;
+	hwcl_server_state.stats[STAT_WEAPON] = index;
+	hwcl_view_drawflags = flags;
+}
+
 static void camera_pose (void)
 {
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
@@ -1481,6 +1528,7 @@ int main (void)
 	plaques ();
 	display_messages ();
 	hw_inventory ();
+	weapon_pose ();
 	camera_pose ();
 	player_view_baseline ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {

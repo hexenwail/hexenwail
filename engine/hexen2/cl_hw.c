@@ -804,6 +804,9 @@ static int HWCL_ClampModelFrame (qmodel_t *model, int frame)
 	return frame;
 }
 
+extern void HWCL_ApplyWeaponFields (entity_t *view, const hwcl_entity_state_t *state,
+		int frame, int viewflags);
+
 static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 {
 	int modelindex = hwcl_server_state.stats[STAT_WEAPON];
@@ -816,11 +819,8 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 	 * reliable/unreliable paths.  Siege in particular can momentarily pair
 	 * models/crossbow.mdl with paladin weapon frames in the 40s/50s; clamp here
 	 * so the renderer does not emit a "no such frame" line every draw. */
-	cl.viewent.frame = HWCL_ClampModelFrame (model, state->weaponframe);
-	cl.viewent.effects = state->effects;
-	cl.viewent.scale = state->scale;
-	cl.viewent.drawflags = state->drawflags | hwcl_view_drawflags;
-	cl.viewent.abslight = state->abslight;
+	HWCL_ApplyWeaponFields (&cl.viewent, state,
+			HWCL_ClampModelFrame (model, state->weaponframe), hwcl_view_drawflags);
 }
 
 /* CE_* wire numbers and the effect readers. */
