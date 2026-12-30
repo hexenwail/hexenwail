@@ -2306,6 +2306,24 @@ static void test_effects (void)
 			cursor == wanted + 1, "grenade reserves a channel before playback", first);
 	}
 
+	/* A cancelled first lookup consumes the count and model rolls only. */
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+	VectorSet (ex->velocity, 1, 2, 3);
+	srand (83);
+	(void)rand ();
+	(void)rand ();
+	int after_model = rand ();
+	srand (83);
+	host_status = 0;
+	cancel_model = 3;
+	HWCL_MultiGrenadeThink (ex);
+	cancel_model = 0;
+	expect (host_status == 3 && live_explosions () == 1 && rand () == after_model &&
+			ex->frameFunc == HWCL_MultiGrenadeExplodeSound &&
+			!memcmp (ex->velocity, vec3_origin, sizeof(vec3_t)),
+			"cancelled grenade stops parent without launching later pieces", -1);
+
 	/* Replay the launch draws independently, including failed allocations. */
 	for (r = 0; r < 4; ++r)
 	{
