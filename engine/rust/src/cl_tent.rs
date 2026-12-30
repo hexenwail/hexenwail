@@ -857,13 +857,6 @@ extern "C" fn meteor_impact(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn burst_velocity(ex: &mut ExplosionMotion, centre: &Vec3, spread: f32) {
-    for i in 0..3 {
-        ex.velocity[i] = (ex.origin[i] - centre[i]) * spread;
-    }
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[repr(C)]
 struct Burst {
     origin: Vec3,
@@ -878,7 +871,7 @@ struct Burst {
 #[export_name = "HWCL_PlanBurst"]
 extern "C" fn plan_burst(kind: i32, centre: &Vec3, full: i32, draw: extern "C" fn() -> i32) -> Burst {
     let (jitter, spread, models): (i32, f32, &[i32]) = match kind {
-        37 => (5, 12.0, &[1, 1, 2, 0]),     // meteor
+        37 | 61 => (5, 12.0, &[1, 1, 2, 0]), // meteor hit or falling meteor
         52 => (3, 15.0, &[54, 54, 54, 54, 55, 55]), // axe
         53 => (3, 40.0, &[1, 0, 2, 0]),      // time bomb
         56 => (10, 12.0, &[1, 1, 2, 0]),     // Purify
@@ -886,7 +879,11 @@ extern "C" fn plan_burst(kind: i32, centre: &Vec3, full: i32, draw: extern "C" f
         64 => (3, 25.0, &[67, 66, 68, 68]),  // acid blob
         _ => unreachable!(),
     };
-    let origin = centre.map(|v| v + (draw() % (2 * jitter) - jitter) as f32);
+    let origin = core::array::from_fn(|axis| {
+        // Falling meteors spray upwards rather than below the impact.
+        let bias = if kind == 61 && axis == 2 { 0 } else { jitter };
+        centre[axis] + (draw() % (2 * jitter) - bias) as f32
+    });
     let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
     let flags = match kind {
         52 if pick < 2 => 7, // only the first two blue axe slots are opaque
@@ -895,28 +892,6 @@ extern "C" fn plan_burst(kind: i32, centre: &Vec3, full: i32, draw: extern "C" f
         _ => TRANSLUCENT | 7,
     };
     Burst { origin, spread, model: models[pick], flags }
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-fn burst_sprite(
-    ex: &mut ExplosionMotion, now: f64, frames: i32, interval: f64, light: i32, scale: i32, delay: i32,
-) {
-    ex.light = light;
-    ex.skin = 0;
-    ex.scale = 80 + scale;
-    ex.start = now + delay as f64 / 200.0;
-    ex.end = ex.start + frames as f64 * interval;
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_MeteorBurst"]
-extern "C" fn meteor_burst(
-    ex: &mut ExplosionMotion, centre: &Vec3, now: f64, frames: i32,
-    light: i32, scale: i32, delay: i32,
-) {
-    burst_velocity(ex, centre, 12.0);
-    ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
-    burst_sprite(ex, now, frames, 0.03, 160 + light, scale, delay);
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1368,14 +1343,21 @@ extern "C" fn init_blast_sprite(
     draw: extern "C" fn() -> i32,
 ) {
     ex.origin = burst.origin;
-    burst_velocity(ex, centre, burst.spread);
+    for i in 0..3 {
+        ex.velocity[i] = (ex.origin[i] - centre[i]) * burst.spread;
+    }
     ex.flags |= burst.flags;
-    let (light, interval) = match kind {
-        37 | 56 => (160 + draw() % 64, 0.04),
-        64 => (1, 0.05), // acid blobs skip the brightness roll
-        _ => (160 + draw() % 24, 0.05),
+    let (light, interval, delays) = match kind {
+        37 | 56 => (160 + draw() % 64, 0.04, 50),
+        61 => (160 + draw() % 64, 0.03, 30),
+        64 => (1, 0.05, 50), // acid blobs skip the brightness roll
+        _ => (160 + draw() % 24, 0.05, 50),
     };
-    burst_sprite(ex, now, frames, interval, light, draw() % 40, draw() % 50);
+    ex.light = light;
+    ex.skin = 0;
+    ex.scale = 80 + draw() % 40;
+    ex.start = now + (draw() % delays) as f64 / 200.0;
+    ex.end = ex.start + frames as f64 * interval;
 }
 
 // Private Quake copies are cached first. The last two have no Hexen II

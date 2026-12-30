@@ -677,8 +677,7 @@ extern int HWCL_NextMeteor (hwcl_meteor_wave_t *wave, int (*draw)(void));
 extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, int (*draw)(void));
 extern int HWCL_MeteorImpact (hwcl_explosion_t *ex, float *distance, double dt,
 		int (*empty)(vec3_t));
-extern void HWCL_MeteorBurst (hwcl_explosion_t *ex, const vec3_t centre, double now,
-		int frames, int light, int scale, int delay);
+static void HWCL_BurstSprites (int type, const vec3_t pos, hwcl_blast_budget_t budget);
 
 static int HWCL_MeteorEmpty (vec3_t point)
 {
@@ -687,40 +686,15 @@ static int HWCL_MeteorEmpty (vec3_t point)
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 {
-	int	i, maxI;
-	hwcl_explosion_t	*ex2;
-	vec3_t oldPos;
+	hwcl_blast_budget_t budget = {0, 0, 1};
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_fireball);
 
-	maxI = HWCL_MeteorImpact (ex, &ex->data, host_frametime, HWCL_MeteorEmpty);
-	if (!maxI)
+	budget.sprites = HWCL_MeteorImpact (ex, &ex->data, host_frametime, HWCL_MeteorEmpty);
+	if (!budget.sprites)
 		return;
 
-	for (i = 0; i < maxI; i++)
-	{
-		static const int	models[4] = {
-			HWM_SM_EXPLD, HWM_SM_EXPLD, HWM_BG_EXPLD, HWM_GEN_EXPL
-		};
-		vec3_t	org;
-
-		VectorCopy (ex->origin, org);
-		org[0] += (rand() % 10) - 5;
-		org[1] += (rand() % 10) - 5;
-		org[2] += (rand() % 10);
-
-		ex2 = HWCL_NewExplosion (models[rand() % 4]);
-		if (!ex2)
-			continue;
-		VectorCopy (org, ex2->origin);
-		/* A full pool can reuse the meteor itself. Snapshot the centre
-		 * after publishing the burst origin, before borrowing the slot. */
-		VectorCopy (ex->origin, oldPos);
-		int light = rand() % 64;
-		int scale = rand() % 40;
-		int delay = rand() % 30;
-		HWCL_MeteorBurst (ex2, oldPos, cl.time, ex2->model->numframes, light, scale, delay);
-	}
+	HWCL_BurstSprites (HWTE_METEOR_CRUSH, ex->origin, budget);
 	if (rand() & 1)
 		HWCL_TEntSound (HWS_EXPLODE, ex->origin);
 
@@ -956,6 +930,7 @@ static void HWCL_SpellLayer (const vec3_t pos, int model, int animation)
 		HWCL_InitSpellLayer (ex, pos, cl.time, animation, rand);
 }
 
+_Static_assert (HWTE_METEOR_CRUSH == 61, "cl_tent.rs falling meteor burst");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 		HWM_XPSPBLUE == 54 && HWM_SPARK0 == 55 && HWM_AXPLSN_1 == 66 &&
 		HWM_AXPLSN_2 == 67 && HWM_AXPLSN_5 == 68, "cl_tent.rs burst model slots");
@@ -971,7 +946,12 @@ static void HWCL_BurstSprites (int type, const vec3_t pos, hwcl_blast_budget_t b
 		hwcl_burst_t burst = HWCL_PlanBurst (type, pos, budget.full, rand);
 		hwcl_explosion_t *ex = HWCL_NewExplosion (burst.model);
 		if (ex)
-			HWCL_InitBlastSprite (ex, &burst, pos, type, cl.time, ex->model->numframes, rand);
+		{
+			/* A recycled meteor becomes its own burst centre. Avoid aliasing
+			 * the writable slot and use its new position for later sprites. */
+			const float *centre = pos == ex->origin ? burst.origin : pos;
+			HWCL_InitBlastSprite (ex, &burst, centre, type, cl.time, ex->model->numframes, rand);
+		}
 	}
 }
 
