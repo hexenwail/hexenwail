@@ -49,6 +49,7 @@ int HWCL_BuildConnect (char packet[512], int portals, const char *name,
 qboolean HWCL_ReadReply (qboolean connecting, const char **text);
 sizebuf_t *HWCL_ReliableMessage (void);
 void HWCL_SetInfo (const char *key, const char *value);
+void HWCL_SetInfoNumber (const char *key, int value);
 /* Send a console command line to the HexenWorld server.  False when not
  * connected (still handshaking, or no HexenWorld session at all). */
 qboolean HWCL_ForwardCommand (const char *text);
