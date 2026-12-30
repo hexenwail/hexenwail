@@ -109,7 +109,6 @@ _Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
 _Static_assert (HWANIM_MISSILE == 1 && HWANIM_TELEPORT == 2, "cl_tent.rs flash kinds");
 extern void HWCL_MissileFlash (hwcl_explosion_t *ex, double now, int spin, int scale);
 extern void HWCL_TeleportFlash (hwcl_explosion_t *ex, double now, int skin, int skin_count);
-extern void HWCL_TeleportSmoke (hwcl_explosion_t *ex, double now, float x, float y, int layer);
 
 static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* One per slot, handed to the renderer by pointer.  The invariant that
@@ -283,6 +282,23 @@ static hwcl_explosion_t *HWCL_NewExplosion (int model)
 	ex->model = mod;
 	return ex;
 }
+
+/* Resolve the model before entering Rust: emission only touches the pool. */
+static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
+		const vec3_t velocity, double start, double end)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	VectorCopy (origin, ex->origin);
+	VectorCopy (velocity, ex->velocity);
+	ex->startTime = start;
+	ex->endTime = end;
+	ex->flags = DRF_TRANSLUCENT;
+}
+
+extern void HWCL_TeleportRings (qmodel_t *model, const vec3_t pos, double now,
+		void (*sincos_deg)(float, float *, float *),
+		void (*emit)(qmodel_t *, const vec3_t, const vec3_t, double, double));
 
 extern void HWCL_ImpactSprite (hwcl_explosion_t *ex, const vec3_t pos,
 		const vec3_t direction, double now, int frames);
@@ -1308,7 +1324,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWTELEPORT:
 	{
-		float	dir;
+		qmodel_t *smoke;
 
 		HWCL_ReadCoords (pos);
 		cnt = MSG_ReadShort ();		/* skin# */
@@ -1322,18 +1338,9 @@ static void HWCL_TEntEffect (int type)
 			VectorCopy (pos, ex->origin);
 			HWCL_TeleportFlash (ex, cl.time, cnt, HWCL_MAX_MODEL_SKIN);
 		}
-		for (dir = 0; dir < 360; dir += 45)
-		{
-			q_sincosdeg (dir, &sinval, &cosval);
-			for (i = 0; i < 2; i++)
-			{
-				ex = HWCL_NewExplosion (HWM_TELESMK2);
-				if (!ex)
-					break;
-				VectorCopy (pos, ex->origin);
-				HWCL_TeleportSmoke (ex, cl.time, cosval, sinval, i);
-			}
-		}
+		smoke = HWCL_TEntModel (HWM_TELESMK2);
+		if (smoke)
+			HWCL_TeleportRings (smoke, pos, cl.time, q_sincosdeg, HWCL_EmitTeleportSmoke);
 		return;
 	}
 

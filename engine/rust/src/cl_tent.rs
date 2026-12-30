@@ -898,13 +898,21 @@ extern "C" fn teleport_flash(ex: &mut ExplosionMotion, now: f64, skin: i32, skin
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TeleportSmoke"]
-extern "C" fn teleport_smoke(ex: &mut ExplosionMotion, now: f64, x: f32, y: f32, layer: i32) {
-    ex.flags = TRANSLUCENT;
-    ex.origin[2] += 64.0 * layer as f32;
-    ex.velocity = [x * 10.0, y * 10.0, 0.0];
-    ex.start = now;
-    ex.end = now + 0.5;
+#[export_name = "HWCL_TeleportRings"]
+extern "C" fn teleport_rings(
+    model: *mut u8, pos: &Vec3, now: f64,
+    sincos_deg: extern "C" fn(f32, &mut f32, &mut f32),
+    emit: extern "C" fn(*mut u8, &Vec3, &Vec3, f64, f64),
+) {
+    let upper = [pos[0], pos[1], pos[2] + 64.0];
+    // Allocation order matters when the explosion pool recycles a slot.
+    for spoke in 0..8 {
+        let (mut s, mut c) = (0.0, 0.0);
+        sincos_deg((spoke * 45) as f32, &mut s, &mut c);
+        let velocity = [c * 10.0, s * 10.0, 0.0];
+        emit(model, pos, &velocity, now, now + 0.5);
+        emit(model, &upper, &velocity, now, now + 0.5);
+    }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

@@ -1515,9 +1515,28 @@ static void test_effects (void)
 		float s, c;
 		q_sincosdeg ((n / 2) * 45, &s, &c);
 		ex = &hwcl_explosions[1 + n];
+		expect (ex->model == HWCL_TEntModel (HWM_TELESMK2) && ex->origin[0] == 1 &&
+			ex->origin[1] == 2 && ex->velocity[2] == 0 && ex->startTime == cl.time,
+			"teleport ring model, center and start", n);
 		expect (ex->origin[2] == 3 + 64 * (n % 2) && ex->velocity[0] == c * 10 &&
 				ex->velocity[1] == s * 10 && ex->endTime == cl.time + 0.5 && ex->flags == DRF_TRANSLUCENT,
 				"paired teleport smoke launch", n);
+	}
+	for (int missing = 1; missing <= 3; ++missing)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "teleport sound bank", missing);
+		models_missing = true;
+		if (missing & 1) HWCL_TEntModel (HWM_TELEPORT);
+		if (missing & 2) HWCL_TEntModel (HWM_TELESMK2);
+		models_missing = false;
+		begin (HWTE_HWTELEPORT);
+		put_coord3 (1, 2, 3);
+		put_short (7);
+		run_exact (HWTE_HWTELEPORT, "independent teleport assets");
+		expect (live_explosions () == ((missing & 1) ? 0 : 1) + ((missing & 2) ? 0 : 16) &&
+			impact.sample && !strncmp (impact.sample, "misc/teleprt", 12),
+			"missing flash or smoke suppresses only that effect", missing);
 	}
 
 	reset_world ();
