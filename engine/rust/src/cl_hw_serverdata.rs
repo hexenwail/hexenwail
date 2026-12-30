@@ -10,6 +10,7 @@ use crate::msg_io::{msg_badread, MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
 mod info_pair;
 
 extern "C" {
+    fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
@@ -28,10 +29,30 @@ unsafe fn clean_value(mut dst: *mut c_char, mut src: *const c_char, mut remainin
 }
 
 /// # Safety
-/// `src` is terminated and disjoint from the 64-byte setinfo buffer.
+/// The client thread owns the netchan. `text` must be a terminated string
+/// disjoint from the reliable queue and stable across overflow diagnostics.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_CleanInfoValue(dst: *mut c_char, src: *const c_char) {
-    clean_value(dst, src, 63);
+pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
+    let message = HWCL_ReliableMessage();
+    if message.is_null() { return 0; }
+    crate::msg_io::MSG_WriteStringCmd(message, text);
+    1
+}
+
+/// # Safety
+/// The client thread supplies a fixed userinfo key and terminated value.
+/// The queue is used synchronously; no borrow spans a sizebuf diagnostic.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_SetInfo(key: *const c_char, value: *const c_char) {
+    let message = HWCL_ReliableMessage();
+    if message.is_null() { return; }
+    let mut clean = [0; 64];
+    clean_value(clean.as_mut_ptr(), value, clean.len() - 1);
+    // The longest live key is "bottomcolor". Keep the formatted command
+    // off the rotating va buffers used by console diagnostics.
+    let mut line = [0; 96];
+    q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%s\"".as_ptr(), key, clean.as_ptr());
+    crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr());
 }
 
 /// # Safety

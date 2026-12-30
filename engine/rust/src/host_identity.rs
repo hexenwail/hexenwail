@@ -65,9 +65,11 @@ extern "C" {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+use crate::cl_hw_serverdata::HWCL_SetInfo;
+
+#[cfg(feature = "cl_hw_serverdata")]
 extern "C" {
     fn HWCL_Active() -> i32;
-    fn HWCL_SetInfo(key: *const c_char, value: *const c_char);
     fn q_snprintf(text: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
 }
 

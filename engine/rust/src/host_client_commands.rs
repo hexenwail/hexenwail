@@ -26,8 +26,6 @@ pub(crate) mod receive;
 extern "C" {
     #[cfg(feature = "cl_hw_serverdata")]
     fn HWCL_Active() -> i32;
-    #[cfg(feature = "cl_hw_serverdata")]
-    fn HWCL_ForwardCommand(text: *const c_char) -> i32;
     fn Key_SetDest(dest: i32);
     fn R_ClearParticles();
     fn SCR_BeginLoadingPlaque();
@@ -301,7 +299,7 @@ unsafe fn forward(include_verb: bool) {
             }
         }
         // SAFETY: HW consumes the local text before returning.
-        if unsafe { HWCL_ForwardCommand(line.as_ptr()) } == 0 { refused(); }
+        if unsafe { crate::cl_hw_serverdata::HWCL_ForwardCommand(line.as_ptr()) } == 0 { refused(); }
         return;
     }
     // SAFETY: the client thread owns the current connection and demo flags.
