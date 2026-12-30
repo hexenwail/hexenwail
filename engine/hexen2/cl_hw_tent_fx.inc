@@ -841,11 +841,9 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* ------------------------------------------------------------------ */
 
 /* Model offsets are relative to the contiguous debris range in the cache. */
-typedef struct { int model, skin, flags; } hwcl_debris_t;
-extern hwcl_debris_t HWCL_SelectDebris (int material, int hundredth);
 extern int HWCL_ChunkVolume (const vec3_t size, int *scale);
-extern void HWCL_DirectedChunk (hwcl_explosion_t *ex, const vec3_t source, int count, const int rolls[13]);
-extern void HWCL_VolumeChunk (hwcl_explosion_t *ex, const vec3_t size, int scale, double unit, const int rolls[12]);
+extern int HWCL_LaunchChunk (hwcl_explosion_t *ex, const vec3_t source, int count,
+		int volume_scale, double unit, const int rolls[13], int material, int hundredth, double now);
 
 /* TE_CHUNK (directed) and TE_CHUNK2 (volume based).  For CHUNK2 `vel' is
  * the broken object's size and `pos' its absmin. */
@@ -877,36 +875,18 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 	 * siblings. A full visedict list skips drawing, not aging or eviction. */
 	for (i = 0; i < cnt; i++)
 	{
-		hwcl_explosion_t t = {0}, *ex;
-		hwcl_debris_t debris;
+		hwcl_explosion_t t = {0};
 		int rolls[13];
 
 		VectorCopy (pos, t.origin);
 		t.frameFunc = HWCL_ChunkThink;
 		for (int j = 0; j < 12; ++j)
 			rolls[j] = rand();
-		if (type == HWTE_CHUNK)
-		{
-			rolls[12] = rand();
-			HWCL_DirectedChunk (&t, vel, cnt, rolls);
-			t.exflags = HWEX_ROTATE;
-		}
-		else
-			/* Volume chunks have angular velocity but never rotate. */
-			HWCL_VolumeChunk (&t, vel, scale, 1.0 / RAND_MAX, rolls);
+		rolls[12] = type == HWTE_CHUNK ? rand() : 0;
 		t.data = chType;
-
-		debris = HWCL_SelectDebris (chType, rand() % 100);
-		ex = HWCL_PlaceExplosion (&t, HWM_SPLNTER1 + debris.model);
-		if (!ex)
-			continue;
-		ex->skin = debris.skin;
-		ex->flags |= debris.flags;
-		if (chType == THINGTYPE_METEOR)
-			VectorScale (ex->avel, 4.0, ex->avel);
-
-		ex->startTime = cl.time;
-		ex->endTime = ex->startTime + 4.0;
+		int model = HWCL_LaunchChunk (&t, vel, cnt, scale, 1.0 / RAND_MAX,
+				rolls, chType, rand() % 100, cl.time);
+		HWCL_PlaceExplosion (&t, HWM_SPLNTER1 + model);
 	}
 }
 
