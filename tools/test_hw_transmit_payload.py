@@ -113,7 +113,8 @@ int main (void)
 	for (i = 0; ticks[i]; i++)
 	{
 		mode = ticks[i];
-		u.forwardmove = (float)(4 * (i + 1));	/* the move's id, as the server decodes it */
+		/* The server drops the low two bits; the ring must do so too. */
+		u.forwardmove = (float)(4 * (i + 1) + 3);
 		HWCL_SendCmd (&u, 0, 0, 0);
 		if (mode != 'o')
 			choked_after_x += hwcl_pred.choked;
@@ -191,12 +192,6 @@ def source_checks(src):
         errs.append("net_chan.c: the C reference must return what the port returns")
     if "qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);" not in src[NET_H]:
         errs.append("net.h: Netchan_Transmit must be declared qboolean")
-    send = function_body(src[CLHW], "HWCL_SendCmd")
-    if not re.search(r"\tif \(HWNetchan_Transmit \(&hwcl_netchan, length, data\)\)\n\t\{\n"
-                     r"(?:.*\n)*?\t\tHWCL_PredRecord \(&hwcl_pred, sequence, &sent\);\n(?:.*\n)*?\t\}\n"
-                     r"\telse\n\t\tHWCL_PredChoke \(&hwcl_pred\);\n", send):
-        errs.append("HWCL_SendCmd must record the move only when Transmit says it went out, and mark the "
-                    "tick choked otherwise")
     return errs
 
 
@@ -233,16 +228,15 @@ def sub(src, path, old, new):
     return out
 
 
-PRE_FIX_SEND = """	HWNetchan_Transmit (&hwcl_netchan, length, data);
-	if (hwcl_netchan.outgoing_sequence != sequence)
-	{"""
+TRANSMIT = "\tdelivered = HWNetchan_Transmit (&hwcl_netchan, length, data);\n"
 
 MUTANTS = [
     ("the pre-fix HWCL_SendCmd: recorded whenever the sequence advanced",
-     lambda s: sub(sub(s, CLHW, "\tif (HWNetchan_Transmit (&hwcl_netchan, length, data))\n\t{", PRE_FIX_SEND),
-                   CLHW, "\t}\n\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n", "\t}\n")),
+     lambda s: sub(s, CLHW, TRANSMIT, TRANSMIT + "\tdelivered = hwcl_netchan.outgoing_sequence != sequence;\n")),
     ("a crowded tick is not marked choked",
-     lambda s: sub(s, CLHW, "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n", "")),
+     lambda s: sub(s, CLHW, TRANSMIT, TRANSMIT + "\tif (!delivered) return;\n")),
+    ("prediction records the next sequence instead of the transmitted one",
+     lambda s: sub(s, CLHW, TRANSMIT, TRANSMIT + "\tsequence = hwcl_netchan.outgoing_sequence;\n")),
     ("the Rust module reports every payload sent",
      lambda s: sub(s, RS, "        sent_unreliable as c_int\n", "        1\n")),
     ("the Rust module reports an overflowed channel as sent",

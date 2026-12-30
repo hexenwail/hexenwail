@@ -162,6 +162,8 @@ extern void HWCL_PredResetLevel (hwcl_predict_t *p, hwcl_pred_result_t *result,
 		hwcl_move_history_t *history, int *impulse, int *buttons, double *teleport_until);
 extern void HWCL_PredRecord (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd);
 extern void HWCL_PredChoke (hwcl_predict_t *p);
+extern void HWCL_PredDelivery (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd,
+		qboolean delivered, int *held_impulse, int *held_buttons);
 extern qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,
 		const vec3_t origin, const vec3_t velocity, const hwcl_pred_flags_t *flags,
 		int oldbuttons, double now, float snap_dist);

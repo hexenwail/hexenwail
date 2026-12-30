@@ -349,7 +349,7 @@ def check(cc, clhw, clmain, inc, td, mutant=None):
 
 HOLD = "\tif (impulse)\n\t\thwcl_held_impulse = impulse;\n"
 CHOKE = "\tif (!HWNetchan_CanPacket (&hwcl_netchan))\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n\t}\n"
-CLEAR = "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t\thwcl_held_impulse = 0;\n"
+CLEAR = "\t\t\t&hwcl_held_impulse, &hwcl_held_buttons);\n"
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
@@ -358,14 +358,12 @@ MUTANTS = [
     ("the choke drops the held impulse", "clhw",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t\treturn;\n", 1),
-    ("cleared even when the netchan refused the packet", "clhw",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n}",
-     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t}\n}", 1),
+    ("cleared even when the netchan refused the packet", "pred",
+     "if delivered == 0 {", "if delivered == 0 { *held_impulse = 0;", 1),
     ("cleared when the sequence moved, though the move was crowded out (#652)", "clhw",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n}",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_held_impulse = 0;\n}", 1),
-    ("never cleared after a send", "clhw",
-     CLEAR, "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n", 1),
+     CLEAR, CLEAR + "\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_held_impulse = 0;\n", 1),
+    ("never cleared after a send", "pred",
+     "*held_impulse = 0;", "", 1),
     ("a tick sampling 0 overwrites the held impulse", "clhw",
      HOLD, "\thwcl_held_impulse = impulse;\n", 1),
     ("held while not connected", "clhw",

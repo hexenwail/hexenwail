@@ -546,7 +546,7 @@ def check(cc, s, inc, td):
 
 HOLD = "\thwcl_held_buttons |= edges;\n"
 CHOKE = "\tif (!HWNetchan_CanPacket (&hwcl_netchan))\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n\t}\n"
-CLEAR = "\t\thwcl_held_impulse = 0;\n\t\thwcl_held_buttons = 0;\n\t}\n"
+CLEAR = "\t\t\t&hwcl_held_impulse, &hwcl_held_buttons);\n"
 SENT = "\t\t\tbuttons | hwcl_held_buttons, hwcl_held_impulse, cmd->lightlevel, host_frametime);\n"
 CONNECTED = "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n"
 
@@ -568,10 +568,9 @@ MUTANTS = [
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_buttons = 0;\n\t\treturn;\n", 1),
     ("cleared even when the move did not go out", "clhw",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n}",
-     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_buttons = 0;\n\t}\n}", 1),
+     CLEAR, CLEAR + "\thwcl_held_buttons = 0;\n", 1),
     ("never cleared after a send", "clhw",
-     CLEAR, "\t\thwcl_held_impulse = 0;\n\t}\n", 1),
+     CLEAR, "\t\t\t&hwcl_held_impulse, &buttons);\n", 1),
     ("held while not connected", "clhw",
      CONNECTED + "\t/* CL_GetImpulse", HOLD + CONNECTED + "\t/* CL_GetImpulse", 1),
     *RESET_MUTANTS,

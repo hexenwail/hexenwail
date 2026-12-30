@@ -1583,6 +1583,7 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 	byte data[HWCL_MOVE_BYTES] = {0};
 	int length;
 	int sequence;
+	qboolean delivered;
 
 	if (hwcl_state != hwcl_connected || hwcl_protocol == 0)
 		return;
@@ -1609,21 +1610,9 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 	 * crowds the move out. Only the prediction ring requires delivery. */
 	length = HWCL_MovePacket (&hwcl_cmd_history, &current, data);
 	sequence = hwcl_netchan.outgoing_sequence;
-	/* Only a command that left is one the server will run, and it runs
-	 * what MSG_ReadUsercmd decodes, not what we had.  A reliable message
-	 * that fills the packet leaves the move out but still spends the
-	 * sequence (GitHub #652): for the ring that tick was choked. */
-	if (HWNetchan_Transmit (&hwcl_netchan, length, data))
-	{
-		hwcl_usercmd_t sent;
-
-		HWCL_PredWireCmd (&current, &sent);
-		HWCL_PredRecord (&hwcl_pred, sequence, &sent);
-		hwcl_held_impulse = 0;
-		hwcl_held_buttons = 0;
-	}
-	else
-		HWCL_PredChoke (&hwcl_pred);
+	delivered = HWNetchan_Transmit (&hwcl_netchan, length, data);
+	HWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered,
+			&hwcl_held_impulse, &hwcl_held_buttons);
 }
 
 void HWCL_Disconnect (void)

@@ -561,6 +561,23 @@ mod ffi {
         p.record(sequence, *cmd);
     }
 
+    // A reliable payload can spend the sequence without carrying the move.
+    // Release held input only when the move goes on the wire, and record
+    // the values the server will decode rather than the raw input.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PredDelivery(
+        p: &mut Predictor, sequence: c_int, cmd: &Command, delivered: c_int,
+        held_impulse: &mut c_int, held_buttons: &mut c_int,
+    ) {
+        if delivered == 0 {
+            HWCL_PredChoke(p);
+            return;
+        }
+        p.record(sequence, cmd.wire());
+        *held_impulse = 0;
+        *held_buttons = 0;
+    }
+
     #[no_mangle]
     pub extern "C" fn HWCL_PredAck(
         p: &mut Predictor, ack: c_int, origin: &Vec3, velocity: &Vec3, flags: &Flags,
