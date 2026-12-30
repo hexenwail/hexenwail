@@ -1124,6 +1124,22 @@ static void test_effects (void)
 			strstr (impact.calls, power ? "pA" : "Ap"), "bone particle count, palette and sound order", type);
 	}
 
+	/* A cancelled lookup stops both groups, unlike an absent model. */
+	for (int ghosts = 0; ghosts <= 1; ++ghosts)
+	{
+		reset_world ();
+		cancel_model = 3;
+		srand (42);
+		int status = HWCL_TryBonePieces (vec3_origin, vec3_origin, ghosts, rand,
+				HWCL_TryEffectModel, HWCL_EmitBonePiece);
+		cancel_model = 0;
+		int next = rand ();
+		srand (42);
+		for (n = 0; n < (ghosts ? 3 : 6); ++n) (void)rand ();
+		expect (status == 3 && !live_explosions () && next == rand (),
+				"cancelled bone lookup stops after first velocity", ghosts);
+	}
+
 	/* A miss terminates only that group, not the other model's launch. */
 	for (int missing_ghost = 0; missing_ghost <= 1; ++missing_ghost)
 	{
