@@ -1388,6 +1388,39 @@ static void prediction_pose (void)
 	assert (!memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)) && cl.mvelocity[0][0] == 88);
 }
 
+static void packet_walk (void)
+{
+	static hwcl_entity_state_t players[HWCL_MAX_CLIENTS], entities[HWCL_MAX_ENTITIES];
+	const int last = HWCL_MAX_ENTITIES - 1;
+	hwcl_entity_action_t action;
+
+	entities[0].active = entities[2].active = true;
+	players[0].active = players[31].active = true;
+	entities[33].active = entities[last].active = true;
+	cl_entities[2].baseline.flags = BE_ON;
+	cl_entities[34].baseline.flags = 0x40;
+	cl_entities[35].baseline.flags = BE_ON;
+	action = HWCL_NextEntity (players, entities, 0);
+	assert (action.number == 1 && action.state == &players[0]);
+	action = HWCL_NextEntity (players, entities, action.number);
+	assert (action.number == 2 && !action.state);
+	cl_entities[2].baseline.flags = 0;
+	action = HWCL_NextEntity (players, entities, action.number);
+	assert (action.number == 32 && action.state == &players[31]);
+	action = HWCL_NextEntity (players, entities, action.number);
+	assert (action.number == 33 && action.state == &entities[33]);
+	action = HWCL_NextEntity (players, entities, action.number);
+	assert (action.number == 35 && !action.state);
+	cl_entities[34].baseline.flags = cl_entities[35].baseline.flags = 0;
+	action = HWCL_NextEntity (players, entities, action.number);
+	assert (action.number == last && action.state == &entities[last]);
+	assert (!HWCL_NextEntity (players, entities, last).number);
+	assert (HWCL_NextEntity (players, entities, 1).number == 32);
+	players[0].active = players[31].active = false;
+	entities[33].active = entities[last].active = false;
+	assert (!HWCL_NextEntity (players, entities, 0).number);
+}
+
 static void packet_baseline (void)
 {
 	entity_state3_t base = {.flags = 0x40, .origin = {12, 13, 14}, .angles = {1, 2, 3}};
@@ -1584,6 +1617,7 @@ int main (void)
 	plaques ();
 	display_messages ();
 	hw_inventory ();
+	packet_walk ();
 	packet_baseline ();
 	render_model_selection ();
 	weapon_pose ();

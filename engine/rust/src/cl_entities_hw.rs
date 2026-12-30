@@ -14,7 +14,7 @@ use crate::msg_io::{
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
 pub struct Entity {
-    active: c_int,
+    pub(crate) active: c_int,
     pub(crate) model: c_int,
     pub(crate) frame: c_int,
     pub(crate) colormap: c_int,

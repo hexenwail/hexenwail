@@ -887,7 +887,7 @@ static void HWCL_ClearEntity (int entitynum)
 
 void HWCL_ApplyState (void)
 {
-	const hwcl_entity_state_t *state;
+	hwcl_entity_action_t action;
 	int i;
 	int highest = 0;
 	hwcl_camera_t camera;
@@ -906,28 +906,27 @@ void HWCL_ApplyState (void)
 	for (i = 0; i < MAX_CL_STATS; i++)
 		cl.stats[i] = hwcl_server_state.stats[i];
 
-	for (i = 1; i < HWCL_MAX_ENTITIES; i++)
+	for (i = 0; ; i = action.number)
 	{
-		if (i <= HWCL_MAX_CLIENTS)
+		action = HWCL_NextEntity (hwcl_server_state.players, hwcl_server_state.entities, i);
+		if (!action.number)
+			break;
+		if (!action.state)
 		{
-			int slot = i - 1;
-			state = &hwcl_server_state.players[slot];
-			if (state->active && !hwcl_players_seen[slot])
+			HWCL_ClearEntity (action.number);
+			continue;
+		}
+		if (action.number <= HWCL_MAX_CLIENTS)
+		{
+			int slot = action.number - 1;
+			if (!hwcl_players_seen[slot])
 			{
 				hwcl_players_seen[slot] = true;
 				Con_DPrintf ("HexenWorld player %d spawned.\n", slot);
 			}
 		}
-		else
-			state = &hwcl_server_state.entities[i];
-
-		if (state->active)
-		{
-			HWCL_CopyEntity (i, state, i <= HWCL_MAX_CLIENTS, new_update);
-			highest = i;
-		}
-		else if (cl_entities[i].baseline.flags & BE_ON)
-			HWCL_ClearEntity (i);
+		HWCL_CopyEntity (action.number, action.state, action.number <= HWCL_MAX_CLIENTS, new_update);
+		highest = action.number;
 	}
 
 	camera = HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
@@ -945,8 +944,6 @@ void HWCL_ApplyState (void)
 	HWCL_PredictTrace ();
 
 	cl.num_entities = highest + 1;
-	if (cl.num_entities < 1)
-		cl.num_entities = 1;
 	/* the new packet entities judged, with the whole message in */
 	CL_Muzzle_HWEntities ();
 }

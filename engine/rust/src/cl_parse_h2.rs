@@ -2151,6 +2151,39 @@ fn hw_baseline_fields(b: &mut Values, state: &crate::cl_entities_hw::Entity) {
     b.abslight = state.abslight as u8;
 }
 
+#[cfg(feature = "cl_entities_hw")]
+const BE_ON: u8 = 1;
+
+#[cfg(feature = "cl_entities_hw")]
+#[repr(C)]
+struct EntityAction {
+    state: *const crate::cl_entities_hw::Entity,
+    number: i32,
+}
+
+// Yield before renderer and console callbacks. C owns the packet tables
+// throughout the pass and consumes each selected record before resuming.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_NextEntity"]
+unsafe extern "C" fn next_entity(
+    players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    entities: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
+    after: i32,
+) -> EntityAction {
+    for number in (after as usize).saturating_add(1)..entities.len() {
+        // One-based player numbers shadow the low packet entity slots.
+        let state = players.get(number - 1).unwrap_or(&entities[number]);
+        let number = number as i32;
+        if state.active != 0 {
+            return EntityAction { state, number };
+        }
+        if field!(entity(number), baseline, Base).flags & BE_ON != 0 {
+            return EntityAction { state: ptr::null(), number };
+        }
+    }
+    EntityAction { state: ptr::null(), number: 0 }
+}
+
 // Dynamic poses belong to the interpolation and prediction paths. Do not
 // replace the baseline origin or angles with the incoming packet sample.
 #[cfg(feature = "cl_entities_hw")]
@@ -2159,7 +2192,6 @@ extern "C" fn project_packet_pose(
     base: &mut Base, origins: &mut [Vec3; 2], angles: &mut [Vec3; 2],
     state: &crate::cl_entities_hw::Entity, advance: i32, model_changed: i32,
 ) -> i32 {
-    const BE_ON: u8 = 1;
     let reset = base.flags & BE_ON == 0 || model_changed != 0;
     base.flags = BE_ON;
     hw_baseline_fields(&mut base.values, state);

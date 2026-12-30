@@ -185,7 +185,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_CleanInfoValue HWCL_ReadReply \
                        HWCL_ProjectPlayer HWCL_RenderModel HWCL_MuzzleLight \
                        HWCL_Camera HWCL_ApplyCamera HWCL_ApplyWeaponFields HWCL_ReadPlayer \
-                       HWCL_PublishPlayerView HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_ProjectPacketPose \
+                       HWCL_PublishPlayerView HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_ProjectPacketPose HWCL_NextEntity \
                        HWCL_ViewSlot HWCL_PredictionTarget HWCL_PublishPrediction \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
