@@ -20,7 +20,7 @@
  * change or disconnect leaves nothing behind.
  *
  * Build and run:
- *     cc -Wall -Wextra -o /tmp/hwtenttest scripts/hw_tent_test.c -lm && /tmp/hwtenttest
+ *     nix develop --command bash scripts/check-hw-tent.sh
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -1042,11 +1042,34 @@ static void test_muzzle_hooks (void)
 	}
 }
 
+static void check_debris (void)
+{
+	/* 0.42 and 0.84 round below their double thresholds. */
+	static const struct { int material, roll, model, skin, flags; } cases[] = {
+		{THINGTYPE_WOOD_LEAF, 42, HWM_SPLNTER2, 0, 0},
+		{THINGTYPE_WOOD_LEAF, 43, HWM_LEAFCHK2, 0, 0},
+		{THINGTYPE_METAL_CLOTH, 84, HWM_CLTHCHK3, 0, 0},
+		{THINGTYPE_METAL_CLOTH, 85, HWM_METLCHK4, 0, 0},
+		{THINGTYPE_WEBS, 80, HWM_SHARD5, 3, DRF_TRANSLUCENT},
+		{THINGTYPE_ICE, 0, HWM_SHARD, 0, DRF_TRANSLUCENT | MLS_ABSLIGHT},
+		{24, 99, HWM_SCHUNK4, 0, 0}, /* H2 bone, unknown in HW */
+		{25, 99, HWM_SCHUNK4, 1, 0}, /* HW dirt */
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+	{
+		hwcl_debris_t d = HWCL_SelectDebris (cases[i].material, cases[i].roll);
+		expect (HWM_SPLNTER1 + d.model == cases[i].model &&
+			d.skin == cases[i].skin && d.flags == cases[i].flags,
+			"chunk model, skin and draw flags", cases[i].material);
+	}
+}
+
 int main (void)
 {
 	size_t i;
 	int r, n;
 
+	check_debris ();
 	/* 1. every fixed layout, filled with 0x01 so no short reads as zero */
 	for (i = 0; i < sizeof(spec) / sizeof(spec[0]); i++)
 	{

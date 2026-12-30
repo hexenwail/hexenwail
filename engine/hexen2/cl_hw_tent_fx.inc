@@ -41,10 +41,6 @@
  * never asks for a HW-only asset.
  */
 
-#ifndef THINGTYPE_DIRT
-#define THINGTYPE_DIRT		25	/* HexenWorld only */
-#endif
-
 /* The original's MAX_EXPLOSIONS.  Fixed, with its overflow rule: when every
  * slot is live, the one that started longest ago is reused. */
 #define HWCL_MAX_EXPLOSIONS	128
@@ -1071,132 +1067,9 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* effects                                                             */
 /* ------------------------------------------------------------------ */
 
-/* THINGTYPE -> chunk model, with the skin and drawflags some of them
- * carry.  `final' is the original's (rand() % 100) * .01. */
-static int HWCL_ChunkModel (int chType, float final, int *skin, int *flags)
-{
-	switch (chType)
-	{
-	case THINGTYPE_GLASS:
-	case THINGTYPE_REDGLASS:
-	case THINGTYPE_CLEARGLASS:
-	case THINGTYPE_WEBS:
-		if (chType == THINGTYPE_CLEARGLASS)
-		{
-			*skin = 1;
-			*flags |= DRF_TRANSLUCENT;
-		}
-		else if (chType == THINGTYPE_REDGLASS)
-			*skin = 2;
-		else if (chType == THINGTYPE_WEBS)
-		{
-			*skin = 3;
-			*flags |= DRF_TRANSLUCENT;
-		}
-		if (final < 0.20)	return HWM_SHARD1;
-		if (final < 0.40)	return HWM_SHARD2;
-		if (final < 0.60)	return HWM_SHARD3;
-		if (final < 0.80)	return HWM_SHARD4;
-		return HWM_SHARD5;
-	case THINGTYPE_WOOD:
-		if (final < 0.25)	return HWM_SPLNTER1;
-		if (final < 0.50)	return HWM_SPLNTER2;
-		if (final < 0.75)	return HWM_SPLNTER3;
-		return HWM_SPLNTER4;
-	case THINGTYPE_METAL:
-		if (final < 0.25)	return HWM_METLCHK1;
-		if (final < 0.50)	return HWM_METLCHK2;
-		if (final < 0.75)	return HWM_METLCHK3;
-		return HWM_METLCHK4;
-	case THINGTYPE_FLESH:
-		if (final < 0.33)	return HWM_FLESH1;
-		if (final < 0.66)	return HWM_FLESH2;
-		return HWM_FLESH3;
-	case THINGTYPE_BROWNSTONE:
-	case THINGTYPE_DIRT:
-		*skin = 1;
-		if (final < 0.25)	return HWM_SCHUNK1;
-		if (final < 0.50)	return HWM_SCHUNK2;
-		if (final < 0.75)	return HWM_SCHUNK3;
-		return HWM_SCHUNK4;
-	case THINGTYPE_CLAY:
-		if (final < 0.25)	return HWM_CLSHARD1;
-		if (final < 0.50)	return HWM_CLSHARD2;
-		if (final < 0.75)	return HWM_CLSHARD3;
-		return HWM_CLSHARD4;
-	case THINGTYPE_LEAVES:
-		if (final < 0.33)	return HWM_LEAFCHK1;
-		if (final < 0.66)	return HWM_LEAFCHK2;
-		return HWM_LEAFCHK3;
-	case THINGTYPE_HAY:
-		if (final < 0.33)	return HWM_HAY1;
-		if (final < 0.66)	return HWM_HAY2;
-		return HWM_HAY3;
-	case THINGTYPE_CLOTH:
-		if (final < 0.33)	return HWM_CLTHCHK1;
-		if (final < 0.66)	return HWM_CLTHCHK2;
-		return HWM_CLTHCHK3;
-	case THINGTYPE_WOOD_LEAF:
-		if (final < 0.14)	return HWM_SPLNTER1;
-		if (final < 0.28)	return HWM_LEAFCHK1;
-		if (final < 0.42)	return HWM_SPLNTER2;
-		if (final < 0.56)	return HWM_LEAFCHK2;
-		if (final < 0.70)	return HWM_SPLNTER3;
-		if (final < 0.84)	return HWM_LEAFCHK3;
-		return HWM_SPLNTER4;
-	case THINGTYPE_WOOD_METAL:
-		if (final < 0.125)	return HWM_SPLNTER1;
-		if (final < 0.25)	return HWM_METLCHK1;
-		if (final < 0.375)	return HWM_SPLNTER2;
-		if (final < 0.50)	return HWM_METLCHK2;
-		if (final < 0.625)	return HWM_SPLNTER3;
-		if (final < 0.75)	return HWM_METLCHK3;
-		if (final < 0.875)	return HWM_SPLNTER4;
-		return HWM_METLCHK4;
-	case THINGTYPE_WOOD_STONE:
-		if (final < 0.125)	return HWM_SPLNTER1;
-		if (final < 0.25)	return HWM_SCHUNK1;
-		if (final < 0.375)	return HWM_SPLNTER2;
-		if (final < 0.50)	return HWM_SCHUNK2;
-		if (final < 0.625)	return HWM_SPLNTER3;
-		if (final < 0.75)	return HWM_SCHUNK3;
-		if (final < 0.875)	return HWM_SPLNTER4;
-		return HWM_SCHUNK4;
-	case THINGTYPE_METAL_STONE:
-		if (final < 0.125)	return HWM_METLCHK1;
-		if (final < 0.25)	return HWM_SCHUNK1;
-		if (final < 0.375)	return HWM_METLCHK2;
-		if (final < 0.50)	return HWM_SCHUNK2;
-		if (final < 0.625)	return HWM_METLCHK3;
-		if (final < 0.75)	return HWM_SCHUNK3;
-		if (final < 0.875)	return HWM_METLCHK4;
-		return HWM_SCHUNK4;
-	case THINGTYPE_METAL_CLOTH:
-		if (final < 0.14)	return HWM_METLCHK1;
-		if (final < 0.28)	return HWM_CLTHCHK1;
-		if (final < 0.42)	return HWM_METLCHK2;
-		if (final < 0.56)	return HWM_CLTHCHK2;
-		if (final < 0.70)	return HWM_METLCHK3;
-		if (final < 0.84)	return HWM_CLTHCHK3;
-		return HWM_METLCHK4;
-	case THINGTYPE_ICE:
-		*flags |= DRF_TRANSLUCENT|MLS_ABSLIGHT;
-		return HWM_SHARD;
-	case THINGTYPE_METEOR:
-		return HWM_TEMPMETR;
-	case THINGTYPE_ACID:
-		return HWM_SUCWP2P;
-	case THINGTYPE_GREENFLESH:	/* spider guts */
-		if (final < 0.33)	return HWM_SFLESH1;
-		if (final < 0.66)	return HWM_SFLESH2;
-		return HWM_SFLESH3;
-	default:	/* THINGTYPE_GREYSTONE */
-		if (final < 0.25)	return HWM_SCHUNK1;
-		if (final < 0.50)	return HWM_SCHUNK2;
-		if (final < 0.75)	return HWM_SCHUNK3;
-		return HWM_SCHUNK4;
-	}
-}
+/* Model offsets are relative to the contiguous debris range in the cache. */
+typedef struct { int model, skin, flags; } hwcl_debris_t;
+extern hwcl_debris_t HWCL_SelectDebris (int material, int hundredth);
 
 /* TE_CHUNK (directed) and TE_CHUNK2 (volume based).  For CHUNK2 `vel' is
  * the broken object's size and `pos' its absmin. */
@@ -1247,7 +1120,7 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 	for (i = 0; i < cnt; i++)
 	{
 		hwcl_explosion_t	t, *ex = &t;
-		int	skin = 0, flags = 0, model;
+		hwcl_debris_t debris;
 
 		memset (&t, 0, sizeof(t));
 		ex->frameFunc = HWCL_ChunkThink;
@@ -1291,12 +1164,12 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 		}
 		ex->data = chType;
 
-		model = HWCL_ChunkModel (chType, (rand() % 100) * .01, &skin, &flags);
-		ex = HWCL_PlaceExplosion (&t, model);
+		debris = HWCL_SelectDebris (chType, rand() % 100);
+		ex = HWCL_PlaceExplosion (&t, HWM_SPLNTER1 + debris.model);
 		if (!ex)
 			continue;
-		ex->skin = skin;
-		ex->flags |= flags;
+		ex->skin = debris.skin;
+		ex->flags |= debris.flags;
 		if (chType == THINGTYPE_METEOR)
 			VectorScale (ex->avel, 4.0, ex->avel);
 

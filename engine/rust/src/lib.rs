@@ -572,6 +572,8 @@ pub mod cl_tent;
 #[cfg(feature = "cl_predict_hw")]
 pub mod cl_predict_hw;
 #[cfg(feature = "cl_entities")]
+mod cl_debris;
+#[cfg(feature = "cl_entities")]
 pub mod cl_entities;
 #[cfg(all(feature = "engine_storage", feature = "cl_entities", feature = "cl_parse_h2"))]
 mod cl_storage;

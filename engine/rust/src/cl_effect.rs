@@ -1308,106 +1308,6 @@ mod live {
         crate::cl_stream::effect_stream(index as i32, tag, cl.time, c.origin, ent.origin)
     }
 
-    fn debris_model(material: u8, roll: f64) -> &'static core::ffi::CStr {
-        // The original rounded the random hundredth to float before comparing
-        // it with double literals. Preserve the uneven mixed-material splits.
-        let third = if roll < 0.33 {
-            0
-        } else if roll < 0.66 {
-            1
-        } else {
-            2
-        };
-        let quarter = (roll * 4.0) as usize;
-        const WOOD: [&core::ffi::CStr; 4] = [
-            c"models/splnter1.mdl",
-            c"models/splnter2.mdl",
-            c"models/splnter3.mdl",
-            c"models/splnter4.mdl",
-        ];
-        const METAL: [&core::ffi::CStr; 4] = [
-            c"models/metlchk1.mdl",
-            c"models/metlchk2.mdl",
-            c"models/metlchk3.mdl",
-            c"models/metlchk4.mdl",
-        ];
-        const STONE: [&core::ffi::CStr; 4] = [
-            c"models/schunk1.mdl",
-            c"models/schunk2.mdl",
-            c"models/schunk3.mdl",
-            c"models/schunk4.mdl",
-        ];
-        const LEAVES: [&core::ffi::CStr; 3] = [
-            c"models/leafchk1.mdl",
-            c"models/leafchk2.mdl",
-            c"models/leafchk3.mdl",
-        ];
-        const CLOTH: [&core::ffi::CStr; 3] = [
-            c"models/clthchk1.mdl",
-            c"models/clthchk2.mdl",
-            c"models/clthchk3.mdl",
-        ];
-        match material {
-            2 => WOOD[quarter],
-            3 => METAL[quarter],
-            4 => [
-                c"models/flesh1.mdl",
-                c"models/flesh2.mdl",
-                c"models/flesh3.mdl",
-            ][third],
-            6 | 24 => [
-                c"models/clshard1.mdl",
-                c"models/clshard2.mdl",
-                c"models/clshard3.mdl",
-                c"models/clshard4.mdl",
-            ][quarter],
-            7 => LEAVES[third],
-            8 => [c"models/hay1.mdl", c"models/hay2.mdl", c"models/hay3.mdl"][third],
-            10 => CLOTH[third],
-            11 | 15 => {
-                let i = [0.14, 0.28, 0.42, 0.56, 0.70, 0.84].partition_point(|&p| roll >= p);
-                let (a, b) = if material == 11 {
-                    (&WOOD, &LEAVES)
-                } else {
-                    (&METAL, &CLOTH)
-                };
-                if i % 2 == 0 {
-                    a[i / 2]
-                } else {
-                    b[i / 2]
-                }
-            }
-            12..=14 => {
-                let (a, b) = match material {
-                    12 => (&WOOD, &METAL),
-                    13 => (&WOOD, &STONE),
-                    _ => (&METAL, &STONE),
-                };
-                if (roll * 8.0) as usize % 2 == 0 {
-                    a[quarter]
-                } else {
-                    b[quarter]
-                }
-            }
-            16 | 17 | 19 | 20 => [
-                c"models/shard1.mdl",
-                c"models/shard2.mdl",
-                c"models/shard3.mdl",
-                c"models/shard4.mdl",
-                c"models/shard5.mdl",
-            ][(roll * 5.0) as usize],
-            18 => c"models/shard.mdl",
-            21 => c"models/sucwp2p.mdl",
-            22 => c"models/tempmetr.mdl",
-            23 => [
-                c"models/sflesh1.mdl",
-                c"models/sflesh2.mdl",
-                c"models/sflesh3.mdl",
-            ][third],
-            _ => STONE[quarter],
-        }
-    }
-
     unsafe fn start_chunks(c: &mut Chunk, map: *mut u8) -> VmResult<bool> {
         extern "C" {
             fn rand() -> i32;
@@ -1436,21 +1336,13 @@ mod live {
             }
             ent.angles = core::array::from_fn(|_| (rand() % 360) as f32);
             ent.scale = (c.scale + (rand() % 40) as f32) as i32;
-            let roll = ((rand() % 100) as f64 * 0.01) as f32;
-            ent.model = required_model(debris_model(c.material, roll as f64).as_ptr())?;
-            match c.material {
-                9 | 24 => ent.skin = 1,
-                16 | 19 => {
-                    ent.skin = if c.material == 16 { 3 } else { 1 };
-                    ent.drawflags = 128;
-                }
-                20 => ent.skin = 2,
-                18 => {
-                    ent.frame = rand() % 2;
-                    ent.drawflags = 128 | 7;
-                    ent.absolute_light = 127;
-                }
-                _ => (),
+            let debris = crate::cl_debris::select(c.material as i32, rand() % 100);
+            ent.model = required_model(debris.name().as_ptr())?;
+            ent.skin = debris.skin;
+            ent.drawflags = debris.flags;
+            if c.material == 18 {
+                ent.frame = rand() % 2;
+                ent.absolute_light = 127;
             }
         }
         for spin in &mut c.angular {
