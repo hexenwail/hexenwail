@@ -110,7 +110,7 @@ static void test_zero_counts (void)
 	put_byte (0);
 	put_byte (0);
 	put_byte (0x7e);
-	HWCL_ParseNails ();
+	HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 	CHECK (!msg_badread, "zero-count ravens marked bad");
 	CHECK (hwcl_num_packed_ravens == 0, "zero-count ravens stored %d",
 		hwcl_num_packed_ravens);
@@ -120,7 +120,7 @@ static void test_zero_counts (void)
 	reset_message ();
 	put_byte (0);
 	put_byte (0x6d);
-	HWCL_ParsePackedMissiles ();
+	HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 	CHECK (!msg_badread, "zero-count missiles marked bad");
 	CHECK (hwcl_num_packed_missiles == 0, "zero-count missiles stored %d",
 		hwcl_num_packed_missiles);
@@ -136,7 +136,7 @@ static void test_both_raven_groups (void)
 	put_byte (1);
 	put_raven (400, -502, 604, 45, 270, 0, HWCL_RAVEN2_MODEL);
 	put_byte (0x55);
-	HWCL_ParseNails ();
+	HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 
 	CHECK (!msg_badread, "mixed raven groups marked bad");
 	CHECK (hwcl_num_packed_ravens == 2, "mixed raven groups stored %d",
@@ -169,7 +169,7 @@ static void test_raven_capacity_and_overflow (void)
 		put_raven (i * 2, 0, 0, 0, 0, i & 7, HWCL_RAVEN_MODEL);
 	put_byte (0);
 	put_byte (0x44);
-	HWCL_ParseNails ();
+	HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 	CHECK (hwcl_num_packed_ravens == HWCL_MAX_PACKED_RAVENS,
 		"maximum raven packet stored %d", hwcl_num_packed_ravens);
 	CHECK (MSG_ReadByte () == 0x44, "maximum raven packet consumed the next opcode");
@@ -182,7 +182,7 @@ static void test_raven_capacity_and_overflow (void)
 	put_raven (100, 200, 300, 0, 0, 0, HWCL_RAVEN2_MODEL);
 	put_raven (102, 202, 302, 0, 0, 0, HWCL_RAVEN2_MODEL);
 	put_byte (0x43);
-	HWCL_ParseNails ();
+	HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 	CHECK (hwcl_num_packed_ravens == HWCL_MAX_PACKED_RAVENS,
 		"overflow raven packet stored %d", hwcl_num_packed_ravens);
 	CHECK (MSG_ReadByte () == 0x43,
@@ -200,7 +200,7 @@ static void test_raven_truncation_is_transactional (void)
 	put_byte (3);
 	put_byte (4);
 	put_byte (5); /* one byte short */
-	HWCL_ParseNails ();
+	HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 	CHECK (msg_badread, "truncated raven packet was accepted");
 	CHECK (hwcl_num_packed_ravens == 0,
 		"truncated raven packet committed %d records", hwcl_num_packed_ravens);
@@ -217,7 +217,7 @@ static void test_missile_capacity_overflow_and_truncation (void)
 	for (i = 0; i < HWCL_MAX_PACKED_MISSILES; i++)
 		put_missile (i * 2, -i * 2, 100, i == 0 ? 1 : 2);
 	put_byte (0x32);
-	HWCL_ParsePackedMissiles ();
+	HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 	CHECK (hwcl_num_packed_missiles == HWCL_MAX_PACKED_MISSILES,
 		"maximum missile packet stored %d", hwcl_num_packed_missiles);
 	CHECK (hwcl_packed_missiles[0].type == 1 &&
@@ -234,7 +234,7 @@ static void test_missile_capacity_overflow_and_truncation (void)
 	for (i = 0; i < HWCL_MAX_PACKED_MISSILES + 1; i++)
 		put_missile (i * 2, 0, 0, 2);
 	put_byte (0x31);
-	HWCL_ParsePackedMissiles ();
+	HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 	CHECK (hwcl_num_packed_missiles == HWCL_MAX_PACKED_MISSILES,
 		"overflow missile packet stored %d", hwcl_num_packed_missiles);
 	CHECK (MSG_ReadByte () == 0x31,
@@ -247,7 +247,7 @@ static void test_missile_capacity_overflow_and_truncation (void)
 	put_byte (2);
 	put_byte (3);
 	put_byte (4); /* one byte short */
-	HWCL_ParsePackedMissiles ();
+	HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 	CHECK (msg_badread, "truncated missile packet was accepted");
 	CHECK (hwcl_num_packed_missiles == 0,
 		"truncated missile packet committed %d records", hwcl_num_packed_missiles);
@@ -286,7 +286,10 @@ static void compare_readers (int nails, int used, int failed)
 			}
 			else
 			{
-				if (nails) HWCL_ParseNails (); else HWCL_ParsePackedMissiles ();
+				if (nails)
+					HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
+				else
+					HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 				CHECK (pos == msg_readcount && bad == msg_badread &&
 					nr == hwcl_num_packed_ravens && nm == hwcl_num_packed_missiles &&
 					!memcmp (ravens, hwcl_packed_ravens, sizeof(ravens)) &&

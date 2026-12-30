@@ -2107,13 +2107,6 @@ static void TempEntities (void)
  * cl_hw.c's HWCL_LinkPackedProjectiles and cl_muzzle.c's tracker */
 static qmodel_t spllbook_model = {"models/spllbook.mdl", 118}, icestaff_model = {"models/icestaff.mdl", 50},
 	ravenstf_model = {"models/ravenstf.mdl", 17};
-/* a server message: HWCL_ParseServerMessage starts a new pool */
-static void Msg (void)
-{
-	hwcl_num_packed_ravens = 0;
-	hwcl_num_packed_missiles = 0;
-	hwcl_packed_serial++;
-}
 static void PutOrigin (byte *b, const float *o)
 {
 	int x = (int)(o[0] + 4096) >> 1, y = (int)(o[1] + 4096) >> 1, z = (int)(o[2] + 4096) >> 1;
@@ -2139,7 +2132,7 @@ static void SendMissiles (int n, const float (*o)[3], const int *type)
 	}
 	net_message.cursize = wire_len;
 	MSG_BeginReading ();
-	HWCL_ParsePackedMissiles ();
+	HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 }
 /* svc_nails, overloaded for the ravens (SV_EmitRavenUpdate) */
 static void SendNails (int n0, const float (*o0)[3], int n1, const float (*o1)[3])
@@ -2161,7 +2154,7 @@ static void SendNails (int n0, const float (*o0)[3], int n1, const float (*o1)[3
 	}
 	net_message.cursize = wire_len;
 	MSG_BeginReading ();
-	HWCL_ParseNails ();
+	HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 }
 static void Missile (float x, float y, float z, int type)
 {
@@ -3005,6 +2998,10 @@ def runtime_source(mz, fx, hw, mzh, proj):
         raise ValueError("mz_hwpooled_t (cl_muzzle.h) or hwcl_packed_serial (cl_hw.c) not found")
     out = "".join(re.findall(r"^#define (?:HWCL_MAX_EXPLOSIONS|HWEX_\w+)\b.*\n", fx, re.M))
     out += proj + t2.group(0) + t3.group(0)
+    # Run the real per-message setup, including in serial mutations.
+    message = function_body(hw, "HWCL_ParseServerMessage")
+    setup = message.split("int command;", 1)[1].split("while ((command = HWCL_NextServerCommand", 1)[0]
+    out += "static void Msg (void)\n{\n" + setup + "}\n"
     out += "".join(re.findall(r"^extern int HWCL_(?:AdvancePackedFrame|Project(?:Flyers|Pool)) \([^;]+;\n", hw, re.M))
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
@@ -3150,9 +3147,6 @@ def source_checks(s):
         if '#include "cl_muzzle.h"' not in hw:
             errs.append("cl_hw.c must include cl_muzzle.h for the temp-entity hooks")
         # slice 3: the pooled flyers
-        if "\thwcl_num_packed_ravens = 0;\n\thwcl_num_packed_missiles = 0;\n\thwcl_packed_serial++;\n" \
-                not in function_body(hw, "HWCL_ParseServerMessage"):
-            errs.append("HWCL_ParseServerMessage must start a new pool serial where it empties the pools")
         link = function_body(hw, "HWCL_LinkPackedProjectiles")
         if link.find("HWCL_PackedMuzzle (raven_models, missile_models);") < 0 or \
                 link.find("HWCL_PackedMuzzle (raven_models, missile_models);") > link.find("for (i = 0;"):
@@ -3574,7 +3568,8 @@ MUTANTS = [
     ("particles at the decoded origin", "clhw",
      "\t\t\tR_RunParticleEffect4 (ent->origin, 7,", "\t\t\tR_RunParticleEffect4 (hwcl_packed_missiles[entry].origin, 7,", 1),
     ("no new pool per message", "clhw",
-     "\thwcl_num_packed_missiles = 0;\n\thwcl_packed_serial++;\n", "\thwcl_num_packed_missiles = 0;\n", 1),
+     "&hwcl_num_packed_missiles, &hwcl_packed_serial);",
+     "&hwcl_num_packed_missiles, &(unsigned int){0});", 1),
     ("the missiles handed over as nails", "clhw",
      "\tCL_Muzzle_HWPool (pooled, n);",
      "\tfor (int i = 0; i < hwcl_num_packed_missiles; i++) pooled[i].nails = 1;\n\tCL_Muzzle_HWPool (pooled, n);", 1),
