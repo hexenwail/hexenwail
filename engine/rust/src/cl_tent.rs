@@ -129,21 +129,16 @@ extern "C" fn burst_bolts(
     }
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct ShotPlan {
-    flight: Flight,
-    models: [i32; 2], // primary and optional outer layer (-1 if absent)
-}
-
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_Flight"]
-extern "C" fn flight(
-    kind: i32, yaw: i32, pitch: i32, length: i32, wire_speed: i32,
+#[export_name = "HWCL_TryShot"]
+extern "C" fn try_shot(
+    kind: i32, packet: &DirectionalEffect,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
-) -> ShotPlan {
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(i32, &Vec3, &Flight, *mut u8, i32, *mut u8) -> *mut u8,
+) -> i32 {
     // Only lightning carries a signed speed. Zero is a stationary bolt,
     // not a request for the default speed.
     let (speed, seconds, models) = match kind {
@@ -152,14 +147,29 @@ extern "C" fn flight(
         72 => (1200, 0.3, [79, -1]), // sword
         73 => (1200, 0.3, [80, 81]), // ice core and shell
         74 => (1000, 0.3, [41, -1]), // meteor
-        75 => (wire_speed, 0.2, [82, -1]), // lightning
+        75 => (packet.speed, 0.2, [82, -1]), // lightning
         76 => (1600, 0.3, [41, -1]), // mega meteor
         79 => (850, 0.3, [42, -1]),  // acid ball
         80 => (1000, 0.3, [42, -1]), // acid blob
         _ => unreachable!(),
     };
-    let duration = (length as f64 * 0.01) as f32 as f64 * seconds;
-    ShotPlan { flight: launch(yaw, pitch, speed, duration, direction), models }
+    let duration = (packet.length as f64 * 0.01) as f32 as f64 * seconds;
+    let flight = launch(packet.yaw, packet.pitch, speed, duration, direction);
+    let mut core = core::ptr::null_mut();
+    for (layer, id) in models.into_iter().enumerate() {
+        if id < 0 { break; }
+        let mut model = core::ptr::null_mut();
+        let status = resolve(id, &mut model);
+        if status != 0 { return status; }
+        if model.is_null() {
+            // Only the axe tail can fly without its core.
+            if kind == 73 { break; }
+            continue;
+        }
+        // The pool can recycle the core for its shell. Pass identity only.
+        core = emit(kind, &packet.origin, &flight, model, layer as i32, core);
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

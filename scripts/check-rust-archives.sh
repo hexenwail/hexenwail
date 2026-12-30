@@ -190,7 +190,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_InitCrossbowHit HWCL_ReadHitVariant HWCL_ProjectileDecal \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
-                       HWCL_Flight \
+                       HWCL_TryShot \
                        HWCL_ReadDirectionalEffect HWCL_PurifyEndpoint HWCL_FlameStep \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_ReadBeam \

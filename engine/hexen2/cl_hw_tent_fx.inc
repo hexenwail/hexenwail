@@ -433,7 +433,6 @@ static void HWCL_TEntDirection (float angle, float pitch, float speed,
 }
 
 typedef struct { vec3_t angles, velocity; double duration; } hwcl_flight_t;
-typedef struct { hwcl_flight_t flight; int models[2]; } hwcl_shot_plan_t;
 _Static_assert (HWM_TEMPMETR == 41 && HWM_SUCWP2P == 42 && HWM_AXBLADE == 75 &&
 		HWM_AXTAIL == 76 && HWM_DRGNBALL == 77 && HWM_VORPSHOT == 79 &&
 		HWM_ICESHOT1 == 80 && HWM_ICESHOT2 == 81 && HWM_LBALL == 82,
@@ -441,8 +440,6 @@ _Static_assert (HWM_TEMPMETR == 41 && HWM_SUCWP2P == 42 && HWM_AXBLADE == 75 &&
 _Static_assert (HWTE_AXE == 70 && HWTE_SWORD_SHOT == 72 && HWTE_ICESHOT == 73 &&
 		HWTE_LIGHTNINGBALL == 75 && HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79,
 		"cl_tent.rs projectile speeds");
-extern hwcl_shot_plan_t HWCL_Flight (int type, int yaw, int pitch, int length, int wire_speed,
-		void (*direction)(float, float, float, vec3_t));
 typedef struct { hwcl_flight_t flight; vec3_t right; int count, scale, side_scale; } hwcl_rain_t;
 extern hwcl_rain_t HWCL_RainFlight (int yaw, int pitch, int length, int health,
 		void (*direction)(float, float, float, vec3_t),
@@ -454,13 +451,6 @@ extern void HWCL_InitRainDrop (hwcl_explosion_t *ex, const vec3_t pos, const hwc
 _Static_assert (HWEX_COLLIDE == 2, "cl_tent.rs rain collision");
 extern void HWCL_InitShotLayer (hwcl_explosion_t *ex, int ice, int outer, int reused);
 
-static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_flight_t *flight)
-{
-	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
-	if (ex)
-		HWCL_InitFlyer (ex, pos, flight, cl.time);
-	return ex;
-}
 
 _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
@@ -470,6 +460,9 @@ typedef struct {
 } hwcl_directional_t;
 extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void));
+extern int HWCL_TryShot (int type, const hwcl_directional_t *packet,
+		void (*direction)(float, float, float, vec3_t), int (*resolve)(int, qmodel_t **),
+		hwcl_explosion_t *(*emit)(int, const vec3_t, const hwcl_flight_t *, qmodel_t *, int, hwcl_explosion_t *));
 extern int HWCL_LaunchGib (hwcl_explosion_t *ex, const vec3_t pos, double now, int angle, int pitch,
 		int force, int (*draw)(void), void (*direction)(float, float, float, vec3_t));
 extern void HWCL_PurifyEndpoint (const vec3_t pos, int yaw, int pitch, int distance,
@@ -1036,6 +1029,33 @@ static void HWCL_EmitFlame (const hwcl_flame_launch_t *launch, int step)
 extern void HWCL_ProjectileLight (dlight_t *light, const vec3_t origin, double now,
 		int (*flame_draw)(void));
 
+static hwcl_explosion_t *HWCL_EmitShot (int type, const vec3_t pos, const hwcl_flight_t *flight,
+		qmodel_t *model, int layer, hwcl_explosion_t *core)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_InitFlyer (ex, pos, flight, cl.time);
+	if (type == HWTE_AXE || type == HWTE_ICESHOT)
+	{
+		HWCL_InitShotLayer (ex, type == HWTE_ICESHOT, layer, ex == core);
+		if (type == HWTE_ICESHOT && !layer)
+		{
+			ex->trail = rt_ice;
+			ex->frameFunc = HWCL_UpdateShot;
+		}
+	}
+	else
+	{
+		ex->trail = HWCL_InitShot (ex, type, cl.time, &ex->data);
+		if (type == HWTE_PURIFY2_MISSILE || type == HWTE_ACID_BLOB_FLY)
+			ex->frameFunc = HWCL_UpdateSpriteShot;
+		else if (ex->trail)
+			ex->frameFunc = HWCL_UpdateShot;
+	}
+	HWCL_TEntMuzzle (type, ex);
+	return ex;
+}
+
 static void HWCL_TEntEffect (int type)
 {
 	hwcl_explosion_t	*ex;
@@ -1451,42 +1471,7 @@ static void HWCL_TEntEffect (int type)
 		}
 		if (type == HWTE_LIGHTNINGBALL)
 			HWCL_ProjectileLight (CL_AllocDlight (0), d.origin, cl.time, NULL);
-		hwcl_shot_plan_t shot = HWCL_Flight (type, d.yaw, d.pitch, d.length, d.speed, HWCL_TEntDirection);
-		if (shot.models[1] >= 0)
-		{
-			const int ice = type == HWTE_ICESHOT;
-			hwcl_explosion_t *core = NULL;
-
-			for (int layer = 0; layer < 2; ++layer)
-			{
-				ex = HWCL_NewFlyer (shot.models[layer], d.origin, &shot.flight);
-				if (!ex)
-				{
-					/* Only the axe tail can fly without its core. */
-					if (ice) break;
-					continue;
-				}
-				HWCL_InitShotLayer (ex, ice, layer, ex == core);
-				if (ice && !layer)
-				{
-					core = ex;
-					ex->trail = rt_ice;
-					ex->frameFunc = HWCL_UpdateShot;
-				}
-				HWCL_TEntMuzzle (type, ex);
-			}
-			return;
-		}
-
-		ex = HWCL_NewFlyer (shot.models[0], d.origin, &shot.flight);
-		if (!ex)
-			return;
-		ex->trail = HWCL_InitShot (ex, type, cl.time, &ex->data);
-		if (type == HWTE_PURIFY2_MISSILE || type == HWTE_ACID_BLOB_FLY)
-			ex->frameFunc = HWCL_UpdateSpriteShot;
-		else if (ex->trail)
-			ex->frameFunc = HWCL_UpdateShot;
-		HWCL_TEntMuzzle (type, ex);
+		Host_Propagate (HWCL_TryShot (type, &d, HWCL_TEntDirection, HWCL_TryEffectModel, HWCL_EmitShot));
 		return;
 	}
 
