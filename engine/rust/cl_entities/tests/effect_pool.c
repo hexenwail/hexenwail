@@ -243,11 +243,56 @@ static void hw_pool (void)
 	check_end ();
 }
 
+static void hw_updates (void)
+{
+	const int wire[] = {44, 52, 54};
+	const int kind[] = {CE_HW_SHEEPINATOR, CE_HW_XBOWSHOOT, CE_HW_DRILLA};
+	byte start[12] = {255, 49};
+	byte chain[] = {0x23, 0x41, 0xab};
+	CL_ClearEffects ();
+	cl_numvisedicts = 0;
+	start[11] = 0xab;
+	read_record (start, sizeof(start));
+	assert (CL_TryParseHWEffect (CE_HW_SCARABCHAIN) == 0);
+	check_end ();
+	check_type (255, CE_HW_SCARABCHAIN);
+	for (int cut = 0; cut < 2; ++cut) {
+		read_record (chain, cut);
+		CL_UpdateHWEffect (255, 49, CE_HW_SCARABCHAIN);
+		assert (msg_badread && !msg_readcount && !cl.Effects[255].ef.Chain.owner);
+	}
+	read_record (chain, sizeof(chain));
+	CL_UpdateHWEffect (255, 49, CE_HW_SCARABCHAIN);
+	check_end ();
+	assert (cl.Effects[255].ef.Chain.owner == 0x123 && cl.Effects[255].ef.Chain.material == 4);
+	assert (cl.Effects[255].ef.Chain.state == 1);
+
+	/* Late packets for a replaced slot must drain without changing it. */
+	for (int t = 0; t < 3; ++t) {
+		for (int cmd = 0; cmd < 256; ++cmd) {
+			byte tail[10] = {cmd};
+			int size = t == 2 ? (cmd ? 9 : 8) : ((cmd & 129) == 128 ? 9 : 3);
+			tail[size] = 0xab;
+			for (int cut = 0; cut < size; ++cut) {
+				read_record (tail, cut);
+				CL_UpdateHWEffect (255, wire[t], kind[t]);
+				assert (msg_badread && msg_readcount <= cut);
+			}
+			read_record (tail, size + 1);
+			CL_UpdateHWEffect (255, wire[t], kind[t]);
+			check_end ();
+			check_type (255, CE_HW_SCARABCHAIN);
+			assert (cl.Effects[255].ef.Chain.owner == 0x123);
+		}
+	}
+}
+
 /* The production archive owns main. Wrap only the executable entry point. */
 int __wrap_main (void)
 {
 	h2_pool ();
 	hw_pool ();
+	hw_updates ();
 	puts ("PASS: persistent H2 and HW effect pools");
 	return 0;
 }

@@ -240,14 +240,40 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_UpdateHWEffect(
-        idx: i32,
-        kind: i32,
-        command: i32,
-        value: f32,
-        angles: &Vec3,
-        origin: &Vec3,
-        extra: i32,
+    pub unsafe extern "C" fn CL_UpdateHWEffect(idx: i32, wire: i32, kind: i32) {
+        // The wire type determines the tail even for a stale slot or an
+        // unavailable renderer. Do not borrow the pool until it is complete.
+        let mut command = 0;
+        let mut extra = 0;
+        let mut value = 0.0;
+        let mut angles = [0.0; 3];
+        let mut origin = [0.0; 3];
+        match wire {
+            49 => extra = crate::msg_io::MSG_ReadShort(), // scarab chain
+            44 | 52 | 54 => {
+                command = byte();
+                if wire == 54 && command == 0 {
+                    origin = [coord(), coord(), coord()];
+                    extra = byte();
+                } else if wire != 54 && command & 1 != 0 {
+                    value = coord();
+                } else {
+                    angles = [-angle(), angle(), 0.0];
+                    if wire == 54 || command & 128 != 0 {
+                        origin = [coord(), coord(), coord()];
+                    }
+                }
+            }
+            _ => return,
+        }
+        if crate::msg_io::msg_badread != 0 || kind == 0 {
+            return;
+        }
+        apply_update(idx, kind, command, value, &angles, &origin, extra);
+    }
+
+    unsafe fn apply_update(
+        idx: i32, kind: i32, command: i32, value: f32, angles: &Vec3, origin: &Vec3, extra: i32,
     ) {
         let Some(e) = (&mut *(&raw mut cl.effects)).get_mut(idx as usize) else {
             return;

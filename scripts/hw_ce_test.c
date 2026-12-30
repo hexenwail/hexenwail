@@ -3,15 +3,15 @@
  * (engine/hexen2/cl_hw_effects.inc).  GitHub #213.
  *
  * Companion to scripts/hw_tent_test.c, same duty for a different message
- * family: consume each start/update payload and multieffect type
- * exactly. One byte short or
+ * family: consume start payloads and update/multieffect headers exactly.
+ * One byte short or
  * long and everything after it in the packet -- reliable svc_update_inv
  * included -- is misread or dropped.
  *
  * Each case builds the payload the way the engine's server writes it
  * (SV_SendEffect in engine/rust/src/sv_effect_hw.rs and PF_updateeffect
  * in h2shared/pr_cmds.c), appends a sentinel and checks the cursor.
- * cl_entities/tests/effect_pool.c replays turn and multieffect payloads
+ * cl_entities/tests/effect_pool.c replays update, turn and multieffect payloads
  * against the live Rust client archive.
  *
  * scripts/hw_ce_layout_check.py derives the same sizes independently by
@@ -96,13 +96,6 @@ static void HWCL_SkipCoords (int count)
 		MSG_ReadCoord ();
 }
 
-static void HWCL_ReadCoords (vec3_t coords)
-{
-	int i;
-	for (i = 0; i < 3; i++)
-		coords[i] = MSG_ReadCoord ();
-}
-
 static void HWCL_SkipAngles (int count)
 {
 	int i;
@@ -129,13 +122,12 @@ static void CL_ParseHWEffect (int type)
 	last_parse_type = type;
 }
 
-static int update_calls, last_update_type;
-static void CL_UpdateHWEffect (int idx, int type, int command, float value,
-		vec3_t angles, vec3_t origin, int extra)
+static int update_slot, update_wire, update_type;
+static void CL_UpdateHWEffect (int idx, int wire, int type)
 {
-	(void)idx; (void)command; (void)value; (void)angles; (void)origin;
-	(void)extra;
-	update_calls++; last_update_type = type;
+	update_slot = idx;
+	update_wire = wire;
+	update_type = type;
 }
 
 static int dprintf_calls, printf_calls;
@@ -166,7 +158,6 @@ static void reset (void)
 }
 
 static void put_byte (int b) { buf[buf_len++] = (unsigned char)b; }
-static void put_short (int s) { put_byte (s & 255); put_byte ((s >> 8) & 255); }
 static void put_bytes (int n, int v) { while (n-- > 0) put_byte (v); }
 
 static void expect (int cond, const char *what, int type)
@@ -422,54 +413,16 @@ static void test_start_unknown (void)
 
 static void test_update (void)
 {
-	int cmd, before;
-
-	/* CE_SCARABCHAIN (49): one short. */
-	reset ();
-	put_byte (3); put_byte (49);
-	put_short (17);
-	put_byte (SENTINEL);
-	run_exact (HWCL_ParseUpdateEffect (), 49, "update CE_SCARABCHAIN");
-
-	/* CE_HWSHEEPINATOR (44) / CE_HWXBOWSHOOT (52) / CE_HWDRILLA (54):
-	 * a command byte then a command-dependent tail. */
-	for (cmd = 0; cmd < 256; cmd++)
+	int before;
+	const int types[] = {49, 44, 52, 54};
+	const int translated[] = {70, 65, 71, 73};
+	for (int i = 0; i < 4; i++)
 	{
-		int t, types[2];
-		types[0] = 44; types[1] = 52;
-		for (t = 0; t < 2; t++)
-		{
-			reset ();
-			put_byte (3); put_byte (types[t]);
-			put_byte (cmd);
-			if (cmd & 1)
-				put_bytes (2, 1);		/* one coord */
-			else
-			{
-				put_bytes (2, 1);		/* two angles */
-				if (cmd & 128)
-					put_bytes (6, 1);	/* origin */
-			}
-			put_byte (SENTINEL);
-			run_exact (HWCL_ParseUpdateEffect (), types[t],
-					"update xbow/sheep command");
-		}
-
 		reset ();
-		put_byte (3); put_byte (54);
-		put_byte (cmd);
-		if (cmd == 0)
-		{
-			put_bytes (6, 1);			/* origin */
-			put_byte (1);			/* count */
-		}
-		else
-		{
-			put_bytes (2, 1);			/* two angles */
-			put_bytes (6, 1);			/* origin */
-		}
-		put_byte (SENTINEL);
-		run_exact (HWCL_ParseUpdateEffect (), 54, "update CE_HWDRILLA command");
+		put_byte (3); put_byte (types[i]); put_byte (SENTINEL);
+		run_exact (HWCL_ParseUpdateEffect (), types[i], "update header");
+		expect (update_slot == 3 && update_wire == types[i] && update_type == translated[i],
+			"update dispatch", types[i]);
 	}
 
 	/* Every other type: PF_updateeffect writes no payload at all, so the
