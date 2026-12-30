@@ -136,8 +136,8 @@ static int HWCL_ReadBeamPoint (vec3_t point)
 	return !msg_badread;
 }
 
-extern int HWCL_ReadReflections (vec3_t points[4], unsigned char reflections, int (*read_point)(vec3_t));
-extern int HWCL_ReadChain (vec3_t points[9], int (*read_point)(vec3_t));
+typedef int (*hwcl_segment_fn)(int, int, const vec3_t, const vec3_t, vec3_t);
+extern void HWCL_ReadBeam (int ent, int reflections, int (*read_point)(vec3_t), hwcl_segment_fn emit);
 
 /* An effect that read more or fewer bytes than hwte_fixed_size[] says.  A
  * bug in this file if it is ever non-zero; hw_tent_test.c asserts it. */
@@ -188,31 +188,13 @@ static qboolean HWCL_ParseTempEntity (void)
 		return true;
 
 	case HWTE_SUNSTAFF_CHEAP:
-	{
-		vec3_t	points[4];
-
-		ent = MSG_ReadShort ();
-		count = MSG_ReadByte ();
-		if (!msg_badread)
-		{
-			int beams = HWCL_ReadReflections (points, count, HWCL_ReadBeamPoint);
-			if (beams > 0 && cl.worldmodel)
-				HWCL_TEntSunstaffCheap (ent, points, beams);
-		}
-		return true;
-	}
-
 	case HWTE_CHAINLIGHTNING:
 	{
-		vec3_t points[9];
-
+		hwcl_segment_fn emit = type == HWTE_CHAINLIGHTNING ? HWCL_ChainSegment : HWCL_SunSegment;
 		ent = MSG_ReadShort ();
+		count = type == HWTE_CHAINLIGHTNING ? -1 : MSG_ReadByte ();
 		if (!msg_badread)
-		{
-			int targets = HWCL_ReadChain (points, HWCL_ReadBeamPoint);
-			if (targets > 1 && cl.worldmodel)
-				HWCL_TEntChainLightning (ent, points, targets);
-		}
+			HWCL_ReadBeam (ent, count, HWCL_ReadBeamPoint, cl.worldmodel ? emit : NULL);
 		return true;
 	}
 

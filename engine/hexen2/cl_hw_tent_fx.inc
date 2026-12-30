@@ -1872,39 +1872,23 @@ static void HWCL_TEntEffect (int type)
 	}
 }
 
-/* TE_SUNSTAFF_CHEAP, after the reader has consumed it: points[0..n] are
- * the beam's start and each reflection, attached at the start to ent. */
-static void HWCL_TEntSunstaffCheap (int ent, vec3_t points[4], int beams)
+static int HWCL_SunSegment (int ent, int tag, const vec3_t source, const vec3_t dest, vec3_t org)
 {
-	vec3_t	org;
-	int	i;
-
-	if (!HWCL_TEntEntityOrigin (ent, org))
-		return;
-	for (i = 0; i < beams; i++)
-	{
-		if (!HWCL_TEntStream (HWTE_STREAM_SUNSTAFF1, ent,
-				i ? i : HWCL_STREAM_ATTACHED, i, 0.5, 0,
-				HWM_STSUNSF1, HWM_STSUNSF2, HWM_STSUNSF3,
-				HWM_STSUNSF4, points[i], points[i + 1], org))
-			return;
-	}
+	if (!tag && !HWCL_TEntEntityOrigin (ent, org))
+		return 0;
+	return HWCL_TEntStream (HWTE_STREAM_SUNSTAFF1, ent,
+			tag ? tag : HWCL_STREAM_ATTACHED, tag, 0.5, 0,
+			HWM_STSUNSF1, HWM_STSUNSF2, HWM_STSUNSF3, HWM_STSUNSF4, source, dest, org);
 }
 
-/* TE_CHAINLIGHTNING: a bolt between each pair of points, and a shock at
- * every point it reaches. */
-static void HWCL_TEntChainLightning (int ent, vec3_t *points, int numTargs)
+static int HWCL_ChainSegment (int ent, int tag, const vec3_t source, const vec3_t dest, vec3_t org)
 {
-	int	i;
-
-	for (i = 0; i < numTargs - 1; i++)
-	{
-		if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, i, i, 0.3, 0,
-				HWM_STLGHTNG, -1, -1, -1, points[i], points[i + 1],
-				NULL))
-			return;
-		HWCL_Shock (points[i + 1], HWANIM_ZAP);
-	}
+	(void)org;
+	if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, tag, tag, 0.3, 0,
+			HWM_STLGHTNG, -1, -1, -1, source, dest, NULL))
+		return 0;
+	HWCL_Shock (dest, HWANIM_ZAP);
+	return 1;
 }
 
 /* ------------------------------------------------------------------ */
