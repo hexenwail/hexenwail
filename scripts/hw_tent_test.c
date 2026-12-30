@@ -2539,13 +2539,13 @@ static void test_effects (void)
 	}
 
 	sound_roll = 199;
-	expect (HWCL_EmitTrailSprite (rt_purify, 0, .05, draw_sound) &&
-		!HWCL_EmitTrailSprite (rt_purify, 0, .051, draw_sound),
+	expect (HWCL_TrailSpriteModel (rt_purify, 0, .05, draw_sound) == HWM_RING &&
+		HWCL_TrailSpriteModel (rt_purify, 0, .051, draw_sound) < 0,
 			"purify switches rate above 50 ms", -1);
 	sound_roll = 179;
-	expect (HWCL_EmitTrailSprite (rt_purify, 0, .1, draw_sound), "purify below cutoff", -1);
+	expect (HWCL_TrailSpriteModel (rt_purify, 0, .1, draw_sound) == HWM_RING, "purify below cutoff", -1);
 	sound_roll = 180;
-	expect (!HWCL_EmitTrailSprite (rt_purify, 0, .1, draw_sound),
+	expect (HWCL_TrailSpriteModel (rt_purify, 0, .1, draw_sound) < 0,
 			"purify probability excludes the upper endpoint", -1);
 	for (int ring = 0; ring <= 1; ++ring)
 	for (int mode = 0; mode < 3; ++mode)
@@ -2634,7 +2634,7 @@ static void test_effects (void)
 	host_frametime = 0.25;
 	ex->trail = rt_acidball;
 	HWCL_UpdateSpriteShot (ex);
-	expect (live_explosions () == 1, "acid does not replay skipped even ticks", -1);
+	expect (live_explosions () == 1 && mod_calls == 1, "skipped acid tick avoids a model lookup", -1);
 	cl.time = 1.25;
 	host_frametime = 0.125;
 	HWCL_UpdateSpriteShot (ex);

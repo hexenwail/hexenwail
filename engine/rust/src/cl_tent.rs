@@ -901,13 +901,24 @@ extern "C" fn line_sprite(
 const SMOKE_RING: i32 = 7;
 
 #[cfg(feature = "cl_hw_serverdata")]
+const RING_MODEL: i32 = 78;
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitTrailSprite"]
-extern "C" fn init_trail_sprite(ex: &mut ExplosionMotion, now: f64, ring: i32) {
+extern "C" fn init_trail_sprite(
+    ex: &mut ExplosionMotion, shot: Option<&ExplosionMotion>, now: f64, model: i32,
+) {
+    // None means allocation recycled the shot. Keep the cleared slot's pose.
+    if let Some(shot) = shot {
+        ex.origin = shot.origin;
+        ex.angles = shot.angles;
+    }
+    let ring = model == RING_MODEL;
     ex.start = now;
-    ex.end = now + if ring != 0 { 1.2 } else { 0.4 };
+    ex.end = now + if ring { 1.2 } else { 0.4 };
     ex.angles[2] += 90.0;
     ex.flags |= 128; // DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER
-    if ring != 0 {
+    if ring {
         ex.scale = 150;
         ex.effect_flags |= 4; // HWEX_STILL_FRAME
         ex.animation = SMOKE_RING;
@@ -916,12 +927,12 @@ extern "C" fn init_trail_sprite(ex: &mut ExplosionMotion, now: f64, ring: i32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_EmitTrailSprite"]
-extern "C" fn emit_trail_sprite(trail: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32) -> i32 {
-    if trail == 16 { return puff_tick(now, dt, 2) as i32; }
+#[export_name = "HWCL_TrailSpriteModel"]
+extern "C" fn trail_sprite_model(trail: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32) -> i32 {
+    if trail == 16 { return if puff_tick(now, dt, 2) { 83 } else { -1 }; }
     // Purify draws once after the trail, even at a guaranteed spawn rate.
     let rate = if dt <= 0.05 { 20.0 } else { 8.0 };
-    ((draw() % 100) as f64 / 100.0 < rate * dt) as i32
+    if (draw() % 100) as f64 / 100.0 < rate * dt { RING_MODEL } else { -1 }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

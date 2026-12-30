@@ -758,7 +758,6 @@ static int HWCL_EmitRavenSmoke (int red, const vec3_t pos, const vec3_t velocity
 	ex->endTime = end;
 	return 1;
 }
-extern int HWCL_EmitTrailSprite (int trail, double now, double dt, int (*draw)(void));
 enum { HWPUFF_EMIT = 1, HWPUFF_STOP = 2 };
 extern int HWCL_TeleportPuff (double now, double dt, double end);
 
@@ -787,23 +786,21 @@ static void HWCL_LitImpact (int model, const vec3_t pos)
 	HWCL_PurifySprite (ex, cl.time, ex->model->numframes);
 }
 
+_Static_assert (rt_acidball == 16 && HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
 _Static_assert (rt_purify == 19 && HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
 		(DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER) == 128, "cl_tent.rs trail sprites");
-extern void HWCL_InitTrailSprite (hwcl_explosion_t *sprite, double now, int ring);
+extern int HWCL_TrailSpriteModel (int trail, double now, double dt, int (*draw)(void));
+extern void HWCL_InitTrailSprite (hwcl_explosion_t *sprite, const hwcl_explosion_t *shot, double now, int model);
 
 static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 {
 	R_RocketTrail (shot->oldorg, shot->origin, shot->trail);
-	if (!HWCL_EmitTrailSprite (shot->trail, cl.time, host_frametime, rand))
+	int model = HWCL_TrailSpriteModel (shot->trail, cl.time, host_frametime, rand);
+	if (model < 0)
 		return;
-	int ring = shot->trail == rt_purify;
-	hwcl_explosion_t *sprite = HWCL_NewExplosion (ring ? HWM_RING : HWM_MUZZLE1);
-	if (!sprite)
-		return;
-	/* Allocate first: a full pool may have just cleared the shot itself. */
-	VectorCopy (shot->origin, sprite->origin);
-	VectorCopy (shot->angles, sprite->angles);
-	HWCL_InitTrailSprite (sprite, cl.time, ring);
+	hwcl_explosion_t *sprite = HWCL_NewExplosion (model);
+	if (sprite)
+		HWCL_InitTrailSprite (sprite, sprite == shot ? NULL : shot, cl.time, model);
 }
 
 extern float HWCL_InitEmitter (hwcl_explosion_t *ex, const vec3_t pos, double now,
