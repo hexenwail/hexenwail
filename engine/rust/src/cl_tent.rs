@@ -1094,38 +1094,32 @@ extern "C" fn try_burst_sprites(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct StormTick {
-    elapsed: f32,
-    remaining: f32,
-    play: i32,
-}
-
-// Round before testing the threshold. Consume at most one interval, and
-// let the caller commit the remainder only after playback returns.
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_StormTick"]
-extern "C" fn storm_tick(clock: f32, dt: f64) -> StormTick {
-    let elapsed = (clock as f64 + dt) as f32;
-    let play = elapsed as f64 >= 0.6;
-    let remaining = if play { (elapsed as f64 - 0.6) as f32 } else { elapsed };
-    StormTick { elapsed, remaining, play: play as i32 }
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_StormBeams"]
-extern "C" fn storm_beams(
-    entity: i32, origin: &Vec3, draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &Vec3) -> i32,
-) {
+#[export_name = "HWCL_TryStorm"]
+extern "C" fn try_storm(
+    entity: i32, origin: &mut Vec3, clock: &mut f32, dt: f64,
+    sound: extern "C" fn(&mut Vec3) -> i32, draw: extern "C" fn() -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    submit: extern "C" fn(&mut BeamPlan, i32, i32, &Vec3, &Vec3, &Vec3) -> i32,
+) -> i32 {
+    // Round before testing. A cancelled sound leaves the interval due;
+    // a cancelled beam must not replay a sound that already started.
+    *clock = (*clock as f64 + dt) as f32;
+    if *clock as f64 >= 0.6 {
+        let status = sound(origin);
+        if status != 0 { return status; }
+        *clock = (*clock as f64 - 0.6) as f32;
+    }
     for tag in 0..5 {
         // Draw only the attempted offset pair, even when allocation fails.
         let x = origin[0] + (draw() % 100 - 50) as f32;
         let y = origin[1] + (draw() % 100 - 50) as f32;
         let source = [x, y, origin[2]];
         let dest = [x, y, origin[2] + 128.0];
-        if emit(entity, tag, &source, &dest, origin) == 0 { break; }
+        let mut beam = resolve_beam(4, tag, draw, Some(resolve));
+        if beam.status != 0 { return beam.status; }
+        if submit(&mut beam, entity, tag, &source, &dest, origin) == 0 { break; }
     }
+    0
 }
 
 // Only the tick we land on can emit. Do not replay skipped tenths.
