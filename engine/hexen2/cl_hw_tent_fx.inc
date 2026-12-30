@@ -903,9 +903,6 @@ _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 _Static_assert (HWTE_SWORD_EXPLOSION == 50 && HWTE_FIREBALL == 54 &&
 		HWTE_SUNSTAFF_POWER == 55 && HWTE_CHAINLIGHTNING == 81 && HWM_VORPSHOK == 52 &&
 		HWM_BLAST == 56 && HWM_STSUNSF3 == 59, "cl_tent.rs spell models");
-extern int HWCL_TrySpellLayers (int type, const vec3_t pos, double now, int (*draw)(void),
-		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *));
-
 static void HWCL_EmitSpellLayer (qmodel_t *model, const void *motion)
 {
 	HWCL_NewMotion (model, motion);

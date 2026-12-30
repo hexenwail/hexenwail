@@ -1689,8 +1689,7 @@ const SUNBALL: i32 = 6;
 const SUNBALL_LIFE: f64 = 0.8;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TrySpellLayers"]
-extern "C" fn try_spell_layers(
+fn try_spell_layers(
     kind: i32, pos: &Vec3, now: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion),
