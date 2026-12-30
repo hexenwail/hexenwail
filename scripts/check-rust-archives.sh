@@ -202,14 +202,13 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_CubeBeam HWCL_BurstBolts \
                        HWCL_ImpactBudget HWCL_FlameImpact \
-                       HWCL_InitSpellBall \
+                       HWCL_InitSpellLayer \
                        HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportRings \
                        HWCL_StormTick HWCL_StormBeams \
                        HWCL_GroundFlame HWCL_EffectSound HWCL_ProjectileLight \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
-                       HWCL_InitShock \
                        HWCL_StreamModels \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
                        HWCL_InitFlyer HWCL_InitRainDrop HWCL_InitGrenadeChild \
