@@ -1486,6 +1486,30 @@ pub unsafe extern "C" fn CL_ReadLightstyle() -> i32 {
     1
 }
 
+// H2 rejects invalid slots before the payload. HW must drain the record
+// even without a destination; ping has the same wire shape as frags.
+unsafe fn read_frags(score: Option<&mut Score>) {
+    let value = short();
+    if let Some(score) = score { score.frags = value; }
+}
+
+#[no_mangle]
+unsafe extern "C" fn HWCL_ReadScore(scores: *mut Score, count: i32, enter_time: i32) {
+    let slot = byte();
+    // A non-null table contains count initialized slots owned by this client.
+    let score = if !scores.is_null() && (0..count).contains(&slot) {
+        Some(&mut *scores.add(slot as usize))
+    } else {
+        None
+    };
+    if enter_time != 0 {
+        let value = float();
+        if let Some(score) = score { score.enter_time = value; }
+    } else {
+        read_frags(score);
+    }
+}
+
 impl Packet {
     unsafe fn score(&mut self) -> Action {
         self.x = byte();
@@ -1493,7 +1517,7 @@ impl Packet {
         let score = &mut *(*F.scores).add(self.x as usize);
         match self.cmd {
             svc::UPDATE_NAME => { q_strlcpy(score.name.as_mut_ptr(), string(), score.name.len()); }
-            svc::UPDATE_FRAGS => score.frags = short(),
+            svc::UPDATE_FRAGS => read_frags(Some(score)),
             _ => {
                 let value = byte();
                 if self.cmd == svc::UPDATE_CLASS { score.player_class = value as f32; }

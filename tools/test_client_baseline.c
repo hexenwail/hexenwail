@@ -781,6 +781,37 @@ static void hw_inventory (void)
 	assert (hwcl_local_movetype == 5 && hwcl_local_hasted == 1.5f);
 }
 
+static void hw_score_packets (void)
+{
+	static scoreboard_t scores[3];
+	byte buf[] = {
+		1, 0xfe, 0xff,       /* last valid slot, -2 frags */
+		2, 1, 0,             /* outside the advertised table */
+		1, 90, 0,            /* ping, not a new frag count */
+		255, 0, 0, 0, 0,     /* invalid enter time slot */
+		1, 0, 0, 0x20, 0x40, /* 2.5 seconds */
+		0, 0, 0, 0, 0,       /* no scoreboard */
+		svc_stufftext
+	};
+	packet_begin (buf, sizeof(buf));
+	HWCL_ReadScore (scores, 2, false);
+	HWCL_ReadScore (scores, 2, false);
+	HWCL_ReadScore (NULL, 0, false);
+	HWCL_ReadScore (scores, 2, true);
+	HWCL_ReadScore (scores, 2, true);
+	HWCL_ReadScore (NULL, 2, true);
+	assert (scores[1].frags == -2 && scores[1].entertime == 2.5f);
+	assert (!scores[0].frags && !scores[2].frags);
+	aligned ();
+
+	packet_begin (buf, 2);
+	HWCL_ReadScore (scores, 2, false);
+	assert (msg_badread && msg_readcount == 1 && scores[1].frags == -1);
+	packet_begin (buf, 4);
+	HWCL_ReadScore (scores, 2, true);
+	assert (msg_badread && msg_readcount == 1);
+}
+
 static void lightstyle_packet (void)
 {
 	byte buf[] = {255, '2', 'a', 'z', 0, 0, 0, svc_stufftext};
@@ -851,6 +882,7 @@ int main (void)
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
 	hw_hud ();
+	hw_score_packets ();
 	lightstyle_packet ();
 	hw_appearance ();
 	test_static_sound_units ();

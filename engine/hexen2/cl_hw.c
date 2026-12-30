@@ -19,6 +19,7 @@ extern int HWCL_TryParticles (int service, int (*map)(int));
 extern int CL_PlayerColorRamp (int color);
 extern void CL_ApplyStaticBaseline (entity_t *ent);
 extern void HWCL_ReadStat (int *stats, int compact);
+extern void HWCL_ReadScore (scoreboard_t *scores, int count, int enter_time);
 extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
 extern byte CL_ReadViewTint (void);
@@ -1361,12 +1362,8 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseSound ();
 			break;
 		case HW_SVC_UPDATEFRAGS:
-			{
-				int slot = MSG_ReadByte ();
-				int frags = MSG_ReadShort ();
-				if (slot >= 0 && slot < cl.maxclients && cl.scores)
-					cl.scores[slot].frags = frags;
-			}
+		case HW_SVC_UPDATEENTERTIME:
+			HWCL_ReadScore (cl.scores, cl.maxclients, command == HW_SVC_UPDATEENTERTIME);
 			break;
 		case HW_SVC_STOPSOUND:
 			HWCL_ParseStopSound ();
@@ -1428,16 +1425,8 @@ static void HWCL_ParseServerMessage (void)
 					sizeof(hwcl_server_state.midi_name));
 			break;
 		case HW_SVC_UPDATEPING:
-			MSG_ReadByte ();
-			MSG_ReadShort ();
-			break;
-		case HW_SVC_UPDATEENTERTIME:
-			{
-				int slot = MSG_ReadByte ();
-				float entertime = MSG_ReadFloat ();
-				if (slot >= 0 && slot < cl.maxclients && cl.scores)
-					cl.scores[slot].entertime = entertime;
-			}
+			/* No ping column: consume a slot and short without storing it. */
+			HWCL_ReadScore (NULL, 0, false);
 			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();
