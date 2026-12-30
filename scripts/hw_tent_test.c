@@ -1241,6 +1241,24 @@ static void test_effects (void)
 		}
 	}
 
+	/* Unlike directed chunks, an impact group needs its model before
+	 * the first draw. Empty groups must not try to load it at all. */
+	for (int mode = 0; mode < 3; ++mode)
+	{
+		vec3_t pos = {10, 20, 30};
+		reset_world ();
+		models_missing = mode == 1;
+		cancel_model = mode == 2 ? 3 : 0;
+		host_status = 0;
+		srand (17);
+		int next = rand ();
+		srand (17);
+		HWCL_ImpactChunks (pos, THINGTYPE_ICE, false, mode ? 9 : 0);
+		expect (!live_explosions () && rand () == next && mod_calls == (mode == 1) &&
+			host_status == cancel_model, "empty or unavailable impact group skips all draws", mode);
+		cancel_model = 0;
+	}
+
 	/* SUNSTAFF_CHEAP and CHAINLIGHTNING carry an entity too */
 	for (b = 0; b < sizeof(bad_ents) / sizeof(bad_ents[0]); b++)
 	{
