@@ -452,21 +452,13 @@ static inline int MZ_RetailMesh (const char *model, int numtris, int numframes,
 #define MZ_NAIL_RAVEN		MZ_HW_POOL (16)
 #define MZ_NAIL_RAVENSHOT	MZ_HW_POOL (17)
 
-static inline int MZ_HW_PoolKind (int nails, int type)
-{
-	if (nails)
-		return MZ_HW_POOL (16 + (type & 1));
-	return MZ_HW_POOL (type & 15);
-}
+int MZ_HW_PoolKind (int nails, int type);
 
 /* Does a pooled shot of this kind split in flight?  Only the raven staff's:
  * 0.05 s out it becomes three, and each of those two more 0.2 to 0.3 s on,
  * all from its real origin (ravenstf.hc, split, missle_straight1).  A new
  * entry beside any other kind's sliding shot is another shot. */
-static inline int MZ_HW_PoolSplits (int kind)
-{
-	return kind == MZ_NAIL_RAVENSHOT;
-}
+int MZ_HW_PoolSplits (int kind);
 
 /* A pooled shot is first seen where the server has flown it, not where it
  * was fired: hwsv runs a new missile one 0.05 s tick at once (SV_RunNewmis),
@@ -483,39 +475,9 @@ static inline int MZ_HW_PoolSplits (int kind)
  * have hit them (a player's hull is 32 wide and 56 tall). */
 #define MZ_HW_POOL_BODY		32.0f
 
-/*
- * A pooled entry carries no id and no lifetime, so a slide follows it from
- * one message to the next by nearest neighbour: each track predicts where
- * its missile is now from its last position and velocity, and takes the
- * nearest entry of its kind inside its gate.  hwsv moves a missile only on
- * a physics frame (sv_mintic 0.03 to sv_maxtic 0.1 s), so between two
- * messages it may have moved nothing or a whole tick: the gate runs from
- * MZ_HW_POOL_SLACK behind the last position to a tick past the prediction,
- * and allows MZ_HW_POOL_TURN of sideways drift per unit flown (gravity on
- * the blizzard ball, the tomed magic missile homing) plus the slack, which
- * also covers the wire's 2-unit grid.  An entry no track takes is a new
- * missile.  A track missing from an update, and not seen for
- * MZ_HW_POOL_LOST, is gone, and its slide with it: a new entry after that is
- * a new shot.  Only missing counts: a client frame that stalls past
- * MZ_HW_POOL_LOST (a screenshot, a map's first draw) sees no update in
- * between, and its missiles are still where they were headed.  Past
- * MZ_HW_POOL_STALE a track is gone however it went.  `now` is the time the
- * server sent the message, not when the client read it (CL_Muzzle_PoolClock):
- * a speed sampled on the client's clock is off by however much the
- * network bunched or delayed the messages.
- */
+/* Entries have no wire IDs. Rust matches them to tracks by predicted position. */
 #define MZ_HW_POOL_TRACKS	64	/* both pools, 32 each (sv_ents.c MAX_MISSILES) */
 #define MZ_HW_POOL_ENTRIES	64
-#define MZ_HW_POOL_SLACK	16.0f
-#define MZ_HW_POOL_TURN		0.25f
-#define MZ_HW_POOL_MAXSPEED	1500.0f
-#define MZ_HW_POOL_TIC		0.1
-#define MZ_HW_POOL_LOST		0.1
-#define MZ_HW_POOL_STALE	1.0
-/* Two tracks whose entries, swapped, cost no more than this over the
- * matching taken could have been swapped: a missile of another shot
- * crossing ours.  Their slides drop (MZ_HW_PoolUpdate's ambiguous). */
-#define MZ_HW_POOL_MARGIN	8.0f
 
 typedef struct
 {
@@ -534,250 +496,12 @@ typedef struct
 	double	movetime;	/* last seen somewhere new */
 } mz_track_t;
 
-/* What matching track t to an entry at e costs (the distance from where t
- * should be now), or -1 for an entry outside its gate. */
-static inline float MZ_HW_TrackCost (const mz_track_t *t, const float e[3], double now)
-{
-	double	dtm = now - t->movetime;
-	float	d[3], err[3], speed, along, side2;
-	int	i;
-
-	if (dtm < 0)
-		dtm = 0;
-	for (i = 0; i < 3; i++)
-		d[i] = e[i] - t->org[i];
-	if (!t->hasvel)
-	{
-		float	reach = MZ_HW_POOL_SLACK + MZ_HW_POOL_MAXSPEED * (float)(dtm + MZ_HW_POOL_TIC);
-		float	dist2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-
-		return dist2 > reach * reach ? -1.0f : (float)sqrt (dist2);
-	}
-	speed = (float)sqrt (t->vel[0] * t->vel[0] + t->vel[1] * t->vel[1] + t->vel[2] * t->vel[2]);
-	if (speed <= 0)
-		return -1.0f;
-	along = (d[0] * t->vel[0] + d[1] * t->vel[1] + d[2] * t->vel[2]) / speed;
-	side2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - along * along;
-	/* as far ahead as a track with no speed reaches: a speed sampled
-	 * across a late message is too low */
-	if (along < -MZ_HW_POOL_SLACK ||
-	    along > MZ_HW_POOL_MAXSPEED * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)
-		return -1.0f;
-	{
-		float	side = MZ_HW_POOL_SLACK + MZ_HW_POOL_TURN * (along > 0 ? along : 0);
-
-		if (side2 > side * side)
-			return -1.0f;
-	}
-	for (i = 0; i < 3; i++)
-		err[i] = d[i] - t->vel[i] * (float)dtm;
-	return (float)sqrt (err[0] * err[0] + err[1] * err[1] + err[2] * err[2]);
-}
-
-/* Each entry's track: the cheapest track and entry pair first, then the
- * cheapest of the rest, each track and entry taken once, kinds never
- * mixed.  assign[i] is entry i's track, or -1 for none. */
-static inline void MZ_HW_PoolMatch (const mz_track_t *tracks, int ntracks,
-				    const float (*orgs)[3], const int *kinds, int count,
-				    double now, int *assign)
-{
-	int	used[MZ_HW_POOL_TRACKS];
-	int	i, k;
-
-	for (i = 0; i < count; i++)
-		assign[i] = -1;
-	for (k = 0; k < ntracks && k < MZ_HW_POOL_TRACKS; k++)
-		used[k] = !tracks[k].live;
-	for (;;)
-	{
-		int	bi = -1, bk = -1;
-		float	best = 0;
-
-		for (k = 0; k < ntracks && k < MZ_HW_POOL_TRACKS; k++)
-		{
-			if (used[k])
-				continue;
-			for (i = 0; i < count; i++)
-			{
-				float	cost;
-
-				if (assign[i] >= 0 || kinds[i] != tracks[k].kind)
-					continue;
-				cost = MZ_HW_TrackCost (&tracks[k], orgs[i], now);
-				if (cost >= 0 && (bi < 0 || cost < best))
-				{
-					bi = i;
-					bk = k;
-					best = cost;
-				}
-			}
-		}
-		if (bi < 0)
-			return;
-		assign[bi] = bk;
-		used[bk] = 1;
-	}
-}
-
-/*
- * One pool update: tracks gone (MZ_HW_POOL_LOST) are retired, the rest
- * matched (MZ_HW_PoolMatch), a matched track moved on and its velocity
- * refreshed when it has moved, two matched tracks of different shots that
- * could have been swapped marked ambiguous, and each entry no track took
- * made a new track, if one is free.  assign[i] is entry i's track
- * afterwards, -1 for none.  *nextid numbers the new tracks.
- */
-static inline void MZ_HW_PoolUpdate (mz_track_t *tracks, int ntracks, int *nextid,
+void MZ_HW_PoolUpdate (mz_track_t *tracks, int ntracks, int *nextid,
 				     const float (*orgs)[3], const int *kinds, int count,
-				     double now, int *assign)
-{
-	int	i, j, k;
+				     double now, int *assign);
 
-	if (ntracks > MZ_HW_POOL_TRACKS)
-		ntracks = MZ_HW_POOL_TRACKS;
-	for (k = 0; k < ntracks; k++)
-	{
-		tracks[k].isnew = 0;
-		tracks[k].ambiguous = 0;
-		if (tracks[k].live && ((tracks[k].misses && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||
-					!(now - tracks[k].time <= MZ_HW_POOL_STALE)))
-			tracks[k].live = 0;
-	}
-	MZ_HW_PoolMatch (tracks, ntracks, orgs, kinds, count, now, assign);
-
-	/* could two of them have been swapped? */
-	for (i = 0; i < count; i++)
-	for (j = i + 1; j < count; j++)
-	{
-		const mz_track_t	*a, *b;
-		float			aa, bb, ab, ba;
-
-		if (assign[i] < 0 || assign[j] < 0)
-			continue;
-		a = &tracks[assign[i]];
-		b = &tracks[assign[j]];
-		if (a->kind != b->kind || (a->group && a->group == b->group))
-			continue;	/* one shot's missiles share one slide */
-		ab = MZ_HW_TrackCost (a, orgs[j], now);
-		ba = MZ_HW_TrackCost (b, orgs[i], now);
-		if (ab < 0 || ba < 0)
-			continue;
-		aa = MZ_HW_TrackCost (a, orgs[i], now);
-		bb = MZ_HW_TrackCost (b, orgs[j], now);
-		if (ab + ba <= aa + bb + MZ_HW_POOL_MARGIN)
-		{
-			tracks[assign[i]].ambiguous = 1;
-			tracks[assign[j]].ambiguous = 1;
-		}
-	}
-	/* could an entry no track took have been this track's?  Not for a kind
-	 * that splits: its new shots start on it and carry on its slide */
-	for (i = 0; i < count; i++)
-	for (j = 0; j < count; j++)
-	{
-		const mz_track_t	*a;
-		float			aj;
-
-		if (assign[i] < 0 || assign[j] >= 0)
-			continue;
-		a = &tracks[assign[i]];
-		if (a->kind != kinds[j] || MZ_HW_PoolSplits (a->kind))
-			continue;
-		aj = MZ_HW_TrackCost (a, orgs[j], now);
-		if (aj >= 0 && aj <= MZ_HW_TrackCost (a, orgs[i], now) + MZ_HW_POOL_MARGIN)
-			tracks[assign[i]].ambiguous = 1;
-	}
-
-	for (k = 0; k < ntracks; k++)
-		tracks[k].misses++;
-	for (i = 0; i < count; i++)
-	{
-		mz_track_t	*t;
-		float		d[3];
-		double		dtm;
-
-		if (assign[i] < 0)
-			continue;
-		t = &tracks[assign[i]];
-		t->misses = 0;
-		dtm = now - t->movetime;
-		for (k = 0; k < 3; k++)
-		{
-			d[k] = orgs[i][k] - t->org[k];
-			t->prev[k] = t->org[k];
-			t->org[k] = orgs[i][k];
-		}
-		t->time = now;
-		if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 0.25f && dtm > 0.005)
-		{
-			float	sample[3], len2, cap = MZ_HW_POOL_MAXSPEED * (float)dtm;
-
-			/* no faster than the fastest flyer: two messages a tick apart
-			 * on the server can still come in a few ms apart */
-			len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-			for (k = 0; k < 3; k++)
-				sample[k] = len2 > cap * cap ? d[k] * cap / (float)sqrt (len2) : d[k];
-			for (k = 0; k < 3; k++)
-			{
-				sample[k] = (float)(sample[k] / dtm);
-				t->vel[k] = t->hasvel ? t->vel[k] + 0.5f * (sample[k] - t->vel[k]) : sample[k];
-			}
-			t->hasvel = 1;
-			t->movetime = now;
-		}
-	}
-
-	for (i = 0; i < count; i++)
-	{
-		mz_track_t	*t;
-
-		if (assign[i] >= 0)
-			continue;
-		for (k = 0; k < ntracks && tracks[k].live; k++)
-			;
-		if (k == ntracks)
-			continue;	/* full: drawn as stock */
-		t = &tracks[k];
-		memset (t, 0, sizeof(*t));
-		t->live = 1;
-		t->isnew = 1;
-		t->kind = kinds[i];
-		t->id = ++*nextid;
-		for (j = 0; j < 3; j++)
-			t->org[j] = t->prev[j] = orgs[i][j];
-		t->time = t->movetime = now;
-		assign[i] = k;
-	}
-}
-
-/* How far off the view axis a pooled shot lies, eye_dist from the eye and
- * front along the view: the distance from the eye of the point it would
- * have left from, had it flown straight out along the view. */
-static inline float MZ_HW_OffAxis (float eye_dist, float front)
-{
-	float	side2 = eye_dist * eye_dist - front * front;
-
-	return side2 > 0 ? (float)sqrt (side2) : 0.0f;
-}
-
-/* A pooled shot's slide is mostly along the view: from the muzzle up to
- * MZ_HW_POOL_AHEAD back to where the server has flown it, which only makes
- * it leave the gun faster for cl_muzzle_time.  Only its sideways part, and
- * anything ahead of the shot, is held to MZ_MAX_OFFSET, after the camera's
- * move since it was fired (eyeshift). */
-static inline int MZ_HW_PoolOffsetTooLong (const float offset[3], const float eyeshift[3],
-					   const float fwd[3])
-{
-	float	rest[3], along, side2;
-	int	i;
-
-	for (i = 0; i < 3; i++)
-		rest[i] = offset[i] - eyeshift[i];
-	along = rest[0] * fwd[0] + rest[1] * fwd[1] + rest[2] * fwd[2];
-	side2 = rest[0] * rest[0] + rest[1] * rest[1] + rest[2] * rest[2] - along * along;
-	return side2 > MZ_MAX_OFFSET * MZ_MAX_OFFSET || along > MZ_MAX_OFFSET ||
-	       along < -(MZ_HW_POOL_AHEAD + MZ_MAX_OFFSET);
-}
+float MZ_HW_OffAxis (float eye_dist, float front);
+int MZ_HW_PoolOffsetTooLong (const float offset[3], const float eyeshift[3], const float fwd[3]);
 
 /*
  * The packet entities: shots hwsv sends as ordinary entities, each with a
@@ -806,22 +530,7 @@ static inline int MZ_HW_PoolOffsetTooLong (const float offset[3], const float ey
 #define MZ_ENT_SCARABWINGS	MZ_HW_ENT (5)
 
 /* The kind of packet entity drawn with this model, or 0 for none. */
-static inline int MZ_HW_EntKind (const char *model)
-{
-	if (!model)
-		return 0;
-	if (!strcmp (model, "models/hamthrow.mdl"))
-		return MZ_ENT_HAMMER;
-	if (!strcmp (model, "models/assgren.mdl"))
-		return MZ_ENT_GRENADE;
-	if (!strcmp (model, "models/birdmsl2.mdl"))
-		return MZ_ENT_SUPERRAVEN;
-	if (!strcmp (model, "models/scrbpbdy.mdl"))
-		return MZ_ENT_SCARAB;
-	if (!strcmp (model, "models/scrbpwng.mdl"))
-		return MZ_ENT_SCARABWINGS;
-	return 0;
-}
+int MZ_HW_EntKind (const char *model);
 
 /* Longest round trip the attack window stretches for.  A ping above this is
  * a stall or a spike, and a shot that late reads as an echo, not our press. */
@@ -835,52 +544,7 @@ static inline int MZ_HW_EntKind (const char *model)
  * warhamer.hc tomed (warhammer_throw), assgren.hc, ravenstf.hc and
  * setstaff.hc tomed.  The ravens, MZ_NAIL_RAVEN, leave from a missile half a
  * second out; the scarab's wings ride their ball). */
-static inline const char *MZ_HW_EffectGun (int efftype)
-{
-	switch (efftype)
-	{
-	case MZ_CE_BONESHARD:
-	case MZ_CE_HW_BONEBALL:
-		return "models/spllbook.mdl";
-	case MZ_CE_HW_XBOWSHOOT:
-		return "models/crossbow.mdl";
-	case MZ_CE_HW_DRILLA:
-		return "models/scarabst.mdl";
-	case MZ_TE_AXE:
-		return "models/axe.mdl";
-	case MZ_TE_SWORD_SHOT:
-		return "models/vorpal.mdl";
-	case MZ_TE_PURIFY2_MISSILE:
-		return "models/purifier.mdl";
-	case MZ_TE_ICESHOT:
-		return "models/icestaff.mdl";
-	case MZ_TE_METEOR:
-	case MZ_TE_MEGAMETEOR:
-		return "models/meteor.mdl";
-	case MZ_TE_BLOODRAIN:
-		return "models/sucwp1.mdl";
-	case MZ_TE_ACID_BALL_FLY:
-	case MZ_TE_ACID_BLOB_FLY:
-		return "models/sucwp2.mdl";
-	case MZ_TE_LIGHTNINGBALL:
-		return "models/sucwp4.mdl";
-	case MZ_PM_MAGICMISSILE:
-		return "models/spllbook.mdl";
-	case MZ_PM_BLIZZARD:
-		return "models/icestaff.mdl";
-	case MZ_NAIL_RAVENSHOT:
-		return "models/ravenstf.mdl";
-	case MZ_ENT_HAMMER:
-		return "models/warhamer.mdl";
-	case MZ_ENT_GRENADE:
-		return "models/v_assgr.mdl";
-	case MZ_ENT_SUPERRAVEN:
-		return "models/ravenstf.mdl";
-	case MZ_ENT_SCARAB:
-		return "models/scarabst.mdl";
-	}
-	return 0;
-}
+const char *MZ_HW_EffectGun (int efftype);
 
 int MZ_HW_JoinsWithin (int kind, double time, const float org[3],
                        int lastkind, double lasttime, const float lastorg[3], float range);
@@ -899,32 +563,14 @@ static inline int MZ_HW_EntAttaches (int kind, double time, const float org[3],
 }
 
 /* The gun in view fires this effect. */
-static inline int MZ_HW_GunMatches (int efftype, const char *viewmodel)
-{
-	const char	*a = MZ_HW_EffectGun (efftype), *b = viewmodel;
-
-	if (!a || !b)
-		return 0;
-	while (*a && *a == *b)
-		a++, b++;
-	return !*a && !*b;
-}
+int MZ_HW_GunMatches (int efftype, const char *viewmodel);
 
 /* Which of an effect's missiles slide, one bit each.  A single-missile
  * effect is bit 0.  The crossbow sends its 3 bolts, or 5 tomed, in one
  * effect (crossbow.hc, crossbow_fire); a bolt the effect already turned or
  * stopped is not leaving the gun.  Any other bolt count is not a retail
  * volley, and none of it slides. */
-static inline int MZ_HW_VolleyMask (int efftype, int bolts, int turnedbolts, int activebolts)
-{
-	if (efftype == MZ_CE_HW_XBOWSHOOT)
-	{
-		if (bolts != 3 && bolts != 5)
-			return 0;
-		return ((1 << bolts) - 1) & ~turnedbolts & activebolts;
-	}
-	return MZ_HW_EffectGun (efftype) ? 1 : 0;
-}
+int MZ_HW_VolleyMask (int efftype, int bolts, int turnedbolts, int activebolts);
 
 /* The round trip as far as the attack window goes: unknown is none, and a
  * spike is clamped. */
@@ -1035,7 +681,7 @@ typedef struct
 	/* HexenWorld only; all 0 elsewhere, where none of them is read */
 	int	hexenworld;	/* a HexenWorld session */
 	int	hw_enabled;	/* cl_muzzle_hw */
-	int	efftype;	/* the effect's CE_ type */
+	int	once_per_attack;	/* MZ_HW_OncePerAttack */
 	int	gun_matches;	/* MZ_HW_GunMatches */
 	int	attack_fresh;	/* MZ_HW_AttackFresh */
 	int	follower;	/* a volley's later bolt */
@@ -1195,7 +841,7 @@ static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
 			if (!c->lead_accepted)
 				return MZ_R_NOLEAD;
 		}
-		else if (!c->attack_fresh && MZ_HW_OncePerAttack (c->efftype))
+		else if (!c->attack_fresh && c->once_per_attack)
 			return MZ_R_LATCHED;
 	}
 	return MZ_ACCEPT;

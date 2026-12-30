@@ -6,6 +6,328 @@ use core::ffi::{c_char, CStr};
 
 use crate::server_client_h2::map::MAX_EDICTS;
 
+// Both packet pools hold at most 32 missiles. The wire carries neither IDs
+// nor lifetimes. Match by prediction before changing any track positions.
+const TRACKS: usize = 64;
+const MAX_SPEED: f32 = 1500.0;
+const SLACK: f32 = 16.0;
+const MARGIN: f32 = 8.0;
+const POOL_BASE: i32 = 512;
+const RAVEN_SHOT: i32 = POOL_BASE + 17;
+type Point = [f32; 3];
+
+// CE effects use their wire IDs. Temp entities, packed flyers and packet
+// entities occupy separate ranges even where their low bytes coincide.
+const BONE_SHARD: i32 = 40;
+const CROSSBOW: i32 = 71;
+const ENTITY_BASE: i32 = 768;
+const HAMMER: i32 = ENTITY_BASE + 1;
+const GRENADE: i32 = ENTITY_BASE + 2;
+const SUPER_RAVEN: i32 = ENTITY_BASE + 3;
+const SCARAB: i32 = ENTITY_BASE + 4;
+const WINGS: i32 = ENTITY_BASE + 5;
+const BLIZZARD: i32 = POOL_BASE + 1;
+const MAGIC_MISSILE: i32 = POOL_BASE + 2;
+
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_EntKind(model: *const c_char) -> i32 {
+    if model.is_null() {
+        return 0;
+    }
+    match CStr::from_ptr(model).to_bytes() {
+        b"models/hamthrow.mdl" => HAMMER,
+        b"models/assgren.mdl" => GRENADE,
+        b"models/birdmsl2.mdl" => SUPER_RAVEN,
+        b"models/scrbpbdy.mdl" => SCARAB,
+        b"models/scrbpwng.mdl" => WINGS,
+        _ => 0,
+    }
+}
+
+// Secondary ravens split from a missile in flight; scarab wings ride the
+// ball. Neither is a new shot from a weapon.
+fn gun(kind: i32) -> Option<&'static CStr> {
+    Some(match kind {
+        BONE_SHARD | 67 | MAGIC_MISSILE => c"models/spllbook.mdl",
+        CROSSBOW => c"models/crossbow.mdl",
+        73 | SCARAB => c"models/scarabst.mdl",
+        325 => c"models/sucwp1.mdl",
+        326 => c"models/axe.mdl",
+        327 => c"models/purifier.mdl",
+        328 => c"models/vorpal.mdl",
+        329 | BLIZZARD => c"models/icestaff.mdl",
+        330 | 332 => c"models/meteor.mdl",
+        331 => c"models/sucwp4.mdl",
+        335 | 336 => c"models/sucwp2.mdl",
+        RAVEN_SHOT | SUPER_RAVEN => c"models/ravenstf.mdl",
+        HAMMER => c"models/warhamer.mdl",
+        GRENADE => c"models/v_assgr.mdl",
+        _ => return None,
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_HW_EffectGun(kind: i32) -> *const c_char {
+    gun(kind).map_or(core::ptr::null(), CStr::as_ptr)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_GunMatches(kind: i32, model: *const c_char) -> i32 {
+    (!model.is_null() && gun(kind).is_some_and(|name| CStr::from_ptr(model) == name)) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_HW_VolleyMask(kind: i32, bolts: i32, turned: i32, active: i32) -> i32 {
+    if kind != CROSSBOW {
+        return gun(kind).is_some() as i32;
+    }
+    if bolts != 3 && bolts != 5 {
+        return 0;
+    }
+    ((1 << bolts) - 1) & !turned & active
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Track {
+    live: i32,
+    kind: i32,
+    id: i32,
+    group: i32,
+    hasvel: i32,
+    isnew: i32,
+    ambiguous: i32,
+    misses: i32,
+    org: Point,
+    prev: Point,
+    vel: Point,
+    time: f64,
+    movetime: f64,
+}
+
+fn dot(a: Point, b: Point) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn root(x: f32) -> f32 {
+    extern "C" {
+        fn sqrt(x: f64) -> f64;
+    }
+    unsafe { sqrt(x as f64) as f32 }
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_HW_PoolKind(nails: i32, packed: i32) -> i32 {
+    if nails != 0 {
+        POOL_BASE + 16 + (packed & 1)
+    } else {
+        POOL_BASE + (packed & 15)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_HW_OffAxis(eye_distance: f32, front: f32) -> f32 {
+    let side2 = eye_distance * eye_distance - front * front;
+    if side2 > 0.0 {
+        root(side2)
+    } else {
+        0.0
+    }
+}
+
+// The server has already advanced the missile. Only backward travel along
+// the view gets that extra allowance; remove camera motion on every axis.
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_PoolOffsetTooLong(
+    offset: *const Point,
+    eye_shift: *const Point,
+    forward: *const Point,
+) -> i32 {
+    const MAX_OFFSET: f32 = 40.0;
+    const AHEAD: f32 = 208.0;
+    let rest = core::array::from_fn(|i| (*offset)[i] - (*eye_shift)[i]);
+    let along = dot(rest, *forward);
+    let side2 = dot(rest, rest) - along * along;
+    (side2 > MAX_OFFSET * MAX_OFFSET || along > MAX_OFFSET || along < -(AHEAD + MAX_OFFSET)) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_HW_PoolSplits(kind: i32) -> i32 {
+    (kind == RAVEN_SHOT) as i32
+}
+
+impl Track {
+    fn cost(&self, entry: Point, now: f64) -> f32 {
+        let dt = (now - self.movetime).max(0.0);
+        let d = core::array::from_fn(|i| entry[i] - self.org[i]);
+        let dist2 = dot(d, d);
+        // Allow a whole extra server tick. A late message can underestimate speed.
+        let ticks = (dt + 0.1) as f32;
+        if self.hasvel == 0 {
+            let reach = SLACK + MAX_SPEED * ticks;
+            return if dist2 > reach * reach {
+                -1.0
+            } else {
+                root(dist2)
+            };
+        }
+        let speed = root(dot(self.vel, self.vel));
+        if speed <= 0.0 {
+            return -1.0;
+        }
+        let along = dot(d, self.vel) / speed;
+        if along < -SLACK || along > MAX_SPEED * ticks + SLACK {
+            return -1.0;
+        }
+        let side = SLACK + 0.25 * along.max(0.0);
+        if dist2 - along * along > side * side {
+            return -1.0;
+        }
+        let error = core::array::from_fn(|i| d[i] - self.vel[i] * dt as f32);
+        root(dot(error, error))
+    }
+
+    fn advance(&mut self, entry: Point, now: f64) {
+        self.misses = 0;
+        let dt = now - self.movetime;
+        let delta = core::array::from_fn(|i| entry[i] - self.org[i]);
+        self.prev = self.org;
+        self.org = entry;
+        self.time = now;
+        let len2 = dot(delta, delta);
+        if len2 > 0.25 && dt > 0.005 {
+            let cap = MAX_SPEED * dt as f32;
+            let length = if len2 > cap * cap { root(len2) } else { 0.0 };
+            for (v, d) in self.vel.iter_mut().zip(delta) {
+                let step = if length > 0.0 { d * cap / length } else { d };
+                let sample = (step as f64 / dt) as f32;
+                *v = if self.hasvel != 0 {
+                    *v + 0.5 * (sample - *v)
+                } else {
+                    sample
+                };
+            }
+            self.hasvel = 1;
+            self.movetime = now;
+        }
+    }
+}
+
+// Greedy minimum cost, breaking ties by track and then packet order. Cache
+// each winning cost for the ambiguity checks below.
+fn match_pool(tracks: &mut [Track], orgs: &[Point], kinds: &[i32], now: f64, assign: &mut [i32]) {
+    let mut used = 0u64;
+    let mut costs = [0.0; TRACKS];
+    assign.fill(-1);
+    loop {
+        let mut best = None;
+        for (k, t) in tracks.iter().enumerate() {
+            if t.live == 0 || used & (1 << k) != 0 {
+                continue;
+            }
+            for (i, &entry) in orgs.iter().enumerate() {
+                if assign[i] >= 0 || kinds[i] != t.kind {
+                    continue;
+                }
+                let cost = t.cost(entry, now);
+                if cost >= 0.0 && best.is_none_or(|(_, _, prev)| cost < prev) {
+                    best = Some((k, i, cost));
+                }
+            }
+        }
+        let Some((k, i, cost)) = best else {
+            break;
+        };
+        used |= 1 << k;
+        assign[i] = k as i32;
+        costs[i] = cost;
+    }
+    for (i, &slot) in assign.iter().enumerate() {
+        if slot < 0 {
+            continue;
+        }
+        let k = slot as usize;
+        for (j, &other) in assign.iter().enumerate() {
+            let a = &tracks[k];
+            if other < 0 {
+                // A raven shot can split in flight. Its children do not contest it.
+                if a.kind != kinds[j] || MZ_HW_PoolSplits(a.kind) != 0 {
+                    continue;
+                }
+                let alt = a.cost(orgs[j], now);
+                if alt >= 0.0 && alt <= costs[i] + MARGIN {
+                    tracks[k].ambiguous = 1;
+                }
+            } else if j > i {
+                let b = &tracks[other as usize];
+                if a.kind != b.kind || (a.group != 0 && a.group == b.group) {
+                    continue;
+                }
+                let ab = a.cost(orgs[j], now);
+                let ba = b.cost(orgs[i], now);
+                if ab >= 0.0 && ba >= 0.0 && ab + ba <= costs[i] + costs[j] + MARGIN {
+                    tracks[k].ambiguous = 1;
+                    tracks[other as usize].ambiguous = 1;
+                }
+            }
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn MZ_HW_PoolUpdate(
+    tracks: *mut Track,
+    ntracks: i32,
+    next_id: *mut i32,
+    orgs: *const Point,
+    kinds: *const i32,
+    count: i32,
+    now: f64,
+    assign: *mut i32,
+) {
+    let tracks = core::slice::from_raw_parts_mut(tracks, ntracks.clamp(0, TRACKS as i32) as usize);
+    let count = count.clamp(0, TRACKS as i32) as usize;
+    let orgs = core::slice::from_raw_parts(orgs, count);
+    let kinds = core::slice::from_raw_parts(kinds, count);
+    let assign = core::slice::from_raw_parts_mut(assign, count);
+    for t in tracks.iter_mut() {
+        t.isnew = 0;
+        t.ambiguous = 0;
+        // Distinguish a missed update from a slow client frame.
+        let age = now - t.time;
+        if t.live != 0 && ((t.misses != 0 && !(age <= 0.1)) || !(age <= 1.0)) {
+            t.live = 0;
+        }
+        t.misses = t.misses.wrapping_add(1);
+    }
+    match_pool(tracks, orgs, kinds, now, assign);
+    let mut free = 0;
+    for (i, slot) in assign.iter_mut().enumerate() {
+        if *slot >= 0 {
+            tracks[*slot as usize].advance(orgs[i], now);
+            continue;
+        }
+        while free < tracks.len() && tracks[free].live != 0 {
+            free += 1;
+        }
+        if free == tracks.len() {
+            continue;
+        }
+        *next_id = (*next_id).wrapping_add(1);
+        tracks[free] = Track {
+            live: 1,
+            kind: kinds[i],
+            id: *next_id,
+            isnew: 1,
+            org: orgs[i],
+            prev: orgs[i],
+            time: now,
+            movetime: now,
+            ..Track::default()
+        };
+        *slot = free as i32;
+    }
+}
+
 const RING: usize = 64;
 #[repr(C)]
 #[derive(Clone, Copy)]
