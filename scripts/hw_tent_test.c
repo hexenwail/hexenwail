@@ -411,10 +411,11 @@ void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
 }
 static int sun_trails;
 static vec3_t sun_start, sun_end;
-static void R_SunStaffTrail (vec3_t a, vec3_t b)
+void R_SunStaffTrail (vec3_t a, vec3_t b)
 {
 	VectorCopy (a, sun_start);
 	VectorCopy (b, sun_end);
+	if (advance_trail) a[2] -= 2;
 	++sun_trails;
 }
 
@@ -1627,6 +1628,17 @@ static void test_effects (void)
 				!memcmp (sun_end, last_stream_source, sizeof(sun_end)) &&
 				last_stream_dest[2] == ((mask & 2) ? 60 : 40), "cube fallback heights", HWTE_CUBEBEAM);
 	}
+	reset_world ();
+	stream_calls = sun_trails = 0;
+	begin (HWTE_CUBEBEAM);
+	put_short (5);
+	put_short (5);
+	advance_trail = 1;
+	run_exact (HWTE_CUBEBEAM, "cube reversed particle walk");
+	advance_trail = 0;
+	expect (sun_trails == 1 && stream_calls == 1 && sun_start[2] == 60 && sun_end[2] == 30 &&
+			last_stream_source[2] == 30 && last_stream_dest[2] == 58,
+			"cube installs the renderer-advanced destination", HWTE_CUBEBEAM);
 	for (int missing = 0; missing < 2; ++missing)
 	{
 		vec3_t expected, origin = {10, -30, 25};

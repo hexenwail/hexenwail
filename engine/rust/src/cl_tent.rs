@@ -148,12 +148,22 @@ struct Flight {
     duration: f64,
 }
 
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
+pub(crate) fn sunstaff_trail(source: &mut Vec3, dest: &Vec3) {
+    extern "C" {
+        fn R_SunStaffTrail(source: *mut Vec3, dest: *const Vec3);
+    }
+    // SAFETY: the renderer advances the first endpoint in place and only
+    // reads the distinct second endpoint. Neither borrow escapes the call.
+    unsafe { R_SunStaffTrail(source, dest) };
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadCubeBeam"]
 extern "C" fn try_read_cube_beam(
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     lookup: extern "C" fn(i32, &mut Vec3) -> i32,
-    trail: extern "C" fn(&mut Vec3, &mut Vec3), entity_limit: i32,
+    entity_limit: i32,
     draw: extern "C" fn() -> i32, submit: SubmitBeam,
 ) -> i32 {
     let cube_id = short();
@@ -176,7 +186,8 @@ extern "C" fn try_read_cube_beam(
     if status != 0 { return status; }
     let status = hw_sound(0, 15, dest);
     if status != 0 { return status; }
-    trail(dest, source);
+    // Cube particles walk backwards, advancing the destination installed below.
+    sunstaff_trail(dest, source);
     // A visible target still gets sound and trail for an invalid source.
     // Let try_beam consume the skin draw even when lookup is forbidden.
     let valid = (0..entity_limit).contains(&cube_id);

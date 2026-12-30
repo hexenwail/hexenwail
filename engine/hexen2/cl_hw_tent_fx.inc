@@ -334,8 +334,7 @@ _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
 extern int HWCL_TryReadCubeBeam (int (*read_short)(void), int (*read_ok)(void), int (*lookup)(int, vec3_t),
-		void (*trail)(vec3_t, vec3_t), int entity_limit,
-		int (*draw)(void), hwcl_submit_beam_fn submit);
+		int entity_limit, int (*draw)(void), hwcl_submit_beam_fn submit);
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -881,8 +880,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CUBEBEAM:
 		Host_Propagate (HWCL_TryReadCubeBeam (MSG_ReadShort, HWCL_EffectReadOK, HWCL_TEntEntityOrigin,
-				R_SunStaffTrail, HWCL_MAX_ENTITIES,
-				rand, HWCL_SubmitBeam));
+				HWCL_MAX_ENTITIES, rand, HWCL_SubmitBeam));
 		return;
 
 	}

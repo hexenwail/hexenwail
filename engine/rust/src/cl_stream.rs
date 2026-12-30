@@ -401,7 +401,6 @@ mod draw {
         fn rand() -> i32;
         fn sqrt(v: f64) -> f64;
         fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
-        fn R_SunStaffTrail(source: *mut Vec3, dest: *mut Vec3);
     }
 
     const CAPACITY: usize = 128;
@@ -553,10 +552,7 @@ mod draw {
         if matches!(s.kind, SUNSTAFF1 | SUNSTAFF2) {
             if s.last_trail as f64 + 0.2 < now {
                 s.last_trail = now as f32;
-                // The particle walk advances the actual source, not a copy.
-                // SAFETY: disjoint writable vectors are borrowed only for
-                // this synchronous, non-reentrant particle walk.
-                unsafe { R_SunStaffTrail(&mut s.source, &mut s.dest) };
+                crate::cl_tent::sunstaff_trail(&mut s.source, &s.dest);
             }
             for (index, scale) in [(2, 80), (3, 150)] {
                 // SAFETY: both staff cap models were checked at install;
