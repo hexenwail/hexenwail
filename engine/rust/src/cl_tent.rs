@@ -1217,24 +1217,29 @@ extern "C" fn try_read_emitter(
 extern "C" fn try_teleport_puff(
     parent: *mut u8, now: f64, dt: f64, end: f64,
     stop: extern "C" fn(*mut u8), resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, *mut u8),
+    draw: extern "C" fn() -> i32, unit: f64, sincos: extern "C" fn(f32, &mut f32, &mut f32),
+    alloc: extern "C" fn(*mut u8, *mut u8, &mut Vec3) -> *mut u8,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion), schedule: extern "C" fn(*mut u8, f64),
 ) -> i32 {
     // Stop future ticks before attempting the final puff. Allocation can
     // replace the parent, so never clear its callback after emission.
     if end - now <= 1.2 { stop(parent); }
-    if !puff_tick(now, dt, 3) { return 0; }
-    let mut model = core::ptr::null_mut();
-    let status = resolve(64, &mut model);
-    if status != 0 { return status; }
-    if !model.is_null() { emit(parent, model); }
-    0
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ReschedulePuff"]
-extern "C" fn reschedule_puff(ex: &mut ExplosionMotion, now: f64) {
+    let mut deadline = end;
+    if puff_tick(now, dt, 3) {
+        let mut model = core::ptr::null_mut();
+        let status = resolve(64, &mut model);
+        if status != 0 { return status; }
+        if !model.is_null() {
+            let mut puff = ExplosionMotion::default();
+            let slot = alloc(parent, model, &mut puff.origin);
+            launch_puff(&mut puff, now, draw, unit, slot == parent, sincos);
+            if slot == parent { deadline = puff.end; }
+            emit(slot, &puff);
+        }
+    }
     let next = now + 0.01;
-    if ex.end > next { ex.start = next; }
+    if deadline > next { schedule(parent, next); }
+    0
 }
 
 // Native ten-Hz impact sprites. Only bone power backs the flash up
@@ -2176,9 +2181,8 @@ type Vec3 = [f32; 3];
 // HW teleport puffs start ten units from their centre. Derive the tangent
 // from the rounded world coordinates, not the original sine and cosine.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_LaunchPuff"]
-extern "C" fn launch_puff(
-    ex: &mut ExplosionMotion, now: f64, draw: extern "C" fn() -> i32, unit: f64, reused: i32,
+fn launch_puff(
+    ex: &mut ExplosionMotion, now: f64, draw: extern "C" fn() -> i32, unit: f64, reused: bool,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
 ) {
     // Raven samples a half-turn and rounds only the final angle to float.
@@ -2192,7 +2196,7 @@ extern "C" fn launch_puff(
     origin[1] += sine * 10.0;
     // A full pool can replace the emitter itself. Its origin then moves
     // with the puff, leaving zero displacement for the initial tangent.
-    ex.velocity = if reused != 0 {
+    ex.velocity = if reused {
         [0.0, -0.0, 20.0]
     } else {
         [(y - origin[1]) * 20.0, -(x - origin[0]) * 20.0, 20.0]

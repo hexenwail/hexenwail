@@ -743,14 +743,21 @@ static void capture_line_sprite (int model, const vec3_t position, float ratio)
 		VectorScale (line_step, -1, line_step);
 }
 
+static void fill_pool (void);
+
 static void test_puff_motion (void)
 {
-	hwcl_explosion_t puff = {0};
-	VectorSet (puff.origin, 10, 20, 30);
+	reset_world ();
+	hwcl_explosion_t *parent = HWCL_NewExplosion (HWM_BSPARK);
+	VectorSet (parent->origin, 10, 20, 30);
 	puff_roll = 0;
-	HWCL_LaunchPuff (&puff, 2.5, draw_puff, 1.0 / RAND_MAX, 0, q_sincosrad);
+	int status = HWCL_TryTeleportPuff (parent, 2.4, .1, 5, HWCL_StopPuffs, HWCL_TryEffectModel,
+			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocPuff, HWCL_EmitPuff, HWCL_SchedulePuff);
+	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
+			"puff schedules parent and installs orbit update", -1);
+	hwcl_explosion_t puff = hwcl_explosions[1];
 	expect (puff.angles[0] == 10 && puff.angles[1] == 20 && puff.angles[2] == 30 &&
-			puff.startTime == 2.5 && puff.endTime == 2.5 + 3.2 && puff.scale == 100 &&
+			puff.startTime == 2.4 && puff.endTime == 2.4 + 3.2 && puff.scale == 100 &&
 			puff.flags == MLS_ABSLIGHT && puff.abslight == 128, "lit puff retains orbit centre", -1);
 	expect (puff.origin[0] == 20 && puff.origin[1] == 20 && puff.origin[2] == 30 &&
 			!puff.velocity[0] && puff.velocity[1] == 200 && puff.velocity[2] == 20,
@@ -761,8 +768,14 @@ static void test_puff_motion (void)
 	expect (puff.velocity[0] == -262 && puff.velocity[1] == 184 &&
 			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile,
 			"puff spirals inward and draws a magic missile trail", -1);
-	HWCL_LaunchPuff (&puff, 3, draw_puff, 1.0 / RAND_MAX, 1, q_sincosrad);
-	expect (puff.origin[0] == 26 && !puff.velocity[0] && !puff.velocity[1] &&
+	reset_world ();
+	fill_pool ();
+	parent = hwcl_explosions;
+	VectorSet (parent->origin, 16, 28, 30);
+	status = HWCL_TryTeleportPuff (parent, 3, .1, 3, HWCL_StopPuffs, HWCL_TryEffectModel,
+			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocPuff, HWCL_EmitPuff, HWCL_SchedulePuff);
+	puff = *parent;
+	expect (!status && puff.startTime == 3.01 && puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
 	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;
@@ -773,6 +786,7 @@ static void test_puff_motion (void)
 	puff_roll = 1;
 	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
+	reset_world ();
 }
 
 /* Exercise the wire reader, not just the vector helper. HW uses a 6.28

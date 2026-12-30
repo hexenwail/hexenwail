@@ -854,13 +854,12 @@ extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int 
 		float (*duration)(void), int (*read_ok)(void),
 		int (*resolve)(int, qmodel_t **), void (*spawn)(qmodel_t *, int, const void *, float),
 		int (*explode)(vec3_t));
-extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, int (*draw)(void), double unit, int reused,
-		void (*sincos_rad)(float, float *, float *));
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
 extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt, double end,
 		void (*stop)(hwcl_explosion_t *), int (*resolve)(int, qmodel_t **),
-		void (*emit)(hwcl_explosion_t *, qmodel_t *));
-extern void HWCL_ReschedulePuff (hwcl_explosion_t *ex, double now);
+		int (*draw)(void), double unit, void (*sincos_rad)(float, float *, float *),
+		hwcl_explosion_t *(*alloc)(hwcl_explosion_t *, qmodel_t *, vec3_t),
+		void (*emit)(hwcl_explosion_t *, const void *), void (*schedule)(hwcl_explosion_t *, double));
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
@@ -873,27 +872,30 @@ static void HWCL_StopPuffs (hwcl_explosion_t *parent)
 	parent->frameFunc = NULL;
 }
 
-static void HWCL_EmitPuff (hwcl_explosion_t *parent, qmodel_t *model)
+static hwcl_explosion_t *HWCL_AllocPuff (hwcl_explosion_t *parent, qmodel_t *model, vec3_t origin)
 {
 	hwcl_explosion_t *puff = HWCL_AllocExplosion ();
 	puff->model = model;
-	VectorCopy (parent->origin, puff->origin);
-	HWCL_LaunchPuff (puff, cl.time, rand, 1.0 / RAND_MAX, puff == parent, q_sincosrad);
+	VectorCopy (parent->origin, origin);
+	return puff;
+}
+
+static void HWCL_EmitPuff (hwcl_explosion_t *puff, const void *motion)
+{
+	memcpy (puff, motion, offsetof(hwcl_explosion_t, model));
 	puff->frameFunc = HWCL_TelPuffMove;
+}
+
+static void HWCL_SchedulePuff (hwcl_explosion_t *parent, double next)
+{
+	parent->startTime = next;
 }
 
 static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
-	int status = HWCL_TryTeleportPuff (ex, cl.time, host_frametime, ex->endTime,
-			HWCL_StopPuffs, HWCL_TryEffectModel, HWCL_EmitPuff);
-	if (status)
-	{
-		Host_Propagate (status);
-		return;
-	}
-
-	/* Allocation can replace the emitter; schedule the surviving slot. */
-	HWCL_ReschedulePuff (ex, cl.time);
+	Host_Propagate (HWCL_TryTeleportPuff (ex, cl.time, host_frametime, ex->endTime,
+			HWCL_StopPuffs, HWCL_TryEffectModel, rand, 1.0 / RAND_MAX, q_sincosrad,
+			HWCL_AllocPuff, HWCL_EmitPuff, HWCL_SchedulePuff));
 }
 
 /* ------------------------------------------------------------------ */
