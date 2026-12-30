@@ -925,34 +925,32 @@ extern "C" fn emit_trail_sprite(trail: i32, now: f64, dt: f64, draw: extern "C" 
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct MeteorWave {
-    whole: i32,
-    threshold: i32,
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_MeteorWave"]
-extern "C" fn meteor_wave(dt: f64) -> MeteorWave {
+#[export_name = "HWCL_TryMeteorWave"]
+extern "C" fn try_meteor_wave(
+    emitter: *mut u8, dt: f64, draw: extern "C" fn() -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, *mut u8),
+) -> i32 {
     let rate = if dt <= 0.05 { 16.0 } else { 8.0 };
     let chance = (dt / 0.4 * rate) as f32;
     let whole = chance as i32;
     let fraction = chance - whole as f32;
-    let threshold = if fraction > 0.0 { (fraction * 100.0) as i32 } else { -1 };
-    MeteorWave { whole, threshold }
-}
+    let extra = || fraction > 0.0 && draw() % 100 <= (fraction * 100.0) as i32;
+    // A fractional-only wave must win its roll before touching the cache.
+    if whole <= 0 && !extra() { return 0; }
+    let mut model = core::ptr::null_mut();
+    let status = resolve(41, &mut model); // HWM_TEMPMETR
+    if status != 0 || model.is_null() { return status; }
 
-// Leave model loading and its error exit outside Rust. The optional roll
-// follows all guaranteed launches, including their six draws apiece.
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_NextMeteor"]
-extern "C" fn next_meteor(wave: &mut MeteorWave, draw: extern "C" fn() -> i32) -> i32 {
-    if wave.whole > 0 {
-        wave.whole -= 1;
-        return 1;
+    // The opaque emitter may be recycled by any allocation. Each guaranteed
+    // launch consumes six draws before the optional final roll.
+    for _ in 0..whole {
+        emit(emitter, model);
     }
-    let threshold = core::mem::replace(&mut wave.threshold, -1);
-    (threshold >= 0 && draw() % 100 <= threshold) as i32
+    if whole <= 0 || extra() {
+        emit(emitter, model);
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
