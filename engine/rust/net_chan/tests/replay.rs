@@ -279,23 +279,47 @@ unsafe fn scenario(name: &str) {
                 net_from = addr;
                 net_from.port += 1;
                 msg_io::msg_readcount = 3;
-                assert_eq!(HWCL_ProcessPacket(c), 0);
+                let server = net_from;
+                assert_eq!(HWCL_ProcessPacket(c, &server), 0);
                 assert_eq!({ msg_io::msg_readcount }, 3);
                 assert_eq!(c.incoming_sequence, 6);
                 net_from = addr;
-                assert_eq!(HWCL_ProcessPacket(c), 2);
+                assert_eq!(HWCL_ProcessPacket(std::ptr::null_mut(), &addr), 0);
+                assert_eq!(HWCL_ProcessPacket(c, &server), 2);
                 assert_eq!(msg_io::MSG_ReadByte(), 42);
-                assert_eq!(HWCL_ProcessPacket(c), 0); // duplicate reliable
+                assert_eq!(HWCL_ProcessPacket(c, &server), 0); // duplicate reliable
                 assert_eq!(c.incoming_reliable_sequence, 1);
                 data[0] = 8;
                 data[3] = 0;
                 data[7] = 128; // an ACK alone is not a reliable payload
-                assert_eq!(HWCL_ProcessPacket(c), 1);
+                assert_eq!(HWCL_ProcessPacket(c, &server), 1);
                 assert_eq!(c.incoming_reliable_sequence, 1);
                 data[0] = 9;
                 data[3] = 128;
-                assert_eq!(HWCL_ProcessPacket(c), 2);
+                assert_eq!(HWCL_ProcessPacket(c, &server), 2);
                 assert_eq!(c.incoming_reliable_sequence, 0);
+
+                // A live channel's peer does not authorize a reply on behalf
+                // of a different handshake endpoint.
+                data[..4].fill(255);
+                data[4] = b'j';
+                msg_io::msg_readcount = 3;
+                assert_eq!(HWCL_ProcessPacket(c, &server), 0);
+                assert_eq!({ msg_io::msg_readcount }, 3);
+                net_from = server;
+                for len in 0..4 {
+                    net_message.cursize = len;
+                    assert_eq!(HWCL_ProcessPacket(std::ptr::null_mut(), &server), 0);
+                    assert_eq!({ msg_io::msg_readcount }, 3);
+                }
+                net_message.cursize = 4;
+                assert_eq!(HWCL_ProcessPacket(std::ptr::null_mut(), &server), 3);
+                assert_eq!({ msg_io::msg_readcount }, 0);
+                net_message.cursize = 5;
+                assert_eq!(HWCL_ProcessPacket(c, &server), 3);
+                assert_eq!(msg_io::MSG_ReadLong(), -1);
+                assert_eq!(msg_io::MSG_ReadByte(), b'j' as i32);
+                assert_eq!(c.incoming_sequence, 9);
             }
         }
         "overflow" => {
