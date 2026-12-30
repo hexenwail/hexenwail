@@ -182,6 +182,11 @@ fn temporary_effects() {
             assert_eq!(decode(id, &mut e), Stream);
             assert_eq!((e.entity, e.flags, e.duration), (-1, 19, 0.25));
             assert_eq!(e.skin, if id == 29 { 70 } else { 0 });
+            if id == 26 || id == 27 {
+                let first = if id == 26 { c"models/stsunsf1.mdl" } else { c"models/stsunsf5.mdl" };
+                assert_eq!(e.models, [Some(first), (id == 26).then_some(c"models/stsunsf2.mdl"),
+                    Some(c"models/stsunsf3.mdl"), Some(c"models/stsunsf4.mdl")]);
+            }
             assert_eq!(byte(), 0x5a);
         }
         let mut ids = [0u8; 12];

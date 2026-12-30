@@ -207,6 +207,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_BoneRicochet \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
                        HWCL_InitShock \
+                       HWCL_StreamModels \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
                        HWCL_LaunchGrenadePiece HWCL_ScheduleGrenadePiece \
                        HWCL_StepChunk HWCL_EmitPurifyRing HWCL_EmitAcidPuff HWCL_TeleportPuff \
