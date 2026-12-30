@@ -1818,7 +1818,7 @@ void HWCL_Frame (void)
 	if (hwcl_state == hwcl_connecting)
 		HWCL_Handshake (false);
 	else if (hwcl_state == hwcl_connected &&
-	    realtime - hwcl_last_received > Cvar_VariableValue ("net_messagetimeout"))
+	    NET_MessageTimedOut (realtime, hwcl_last_received))
 		Host_Error ("HexenWorld server connection timed out");
 
 	while (HWNET_GetPacket ())
