@@ -64,6 +64,18 @@ extern "C" fn find_origin(
     1
 }
 
+// Even local flashes originate at the active network pose, never prediction.
+#[export_name = "HWCL_ReadMuzzleFlash"]
+unsafe extern "C" fn read_muzzle_flash(
+    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES], origin: &mut MaybeUninit<[f32; 3]>,
+) -> i32 {
+    let number = short();
+    if msg_badread != 0 || find_origin(players, entities, number, -1, None, origin) == 0 {
+        return 0;
+    }
+    number
+}
+
 #[cfg(feature = "cl_predict_hw")]
 pub(crate) type BrushLookup =
     extern "C" fn(c_int, &mut [f32; 3], &mut [f32; 3], &mut f32) -> *const core::ffi::c_void;

@@ -51,6 +51,8 @@ int HWCL_NextEntity (const hwcl_entity_state_t *players, const hwcl_entity_state
                      hwcl_entity_cursor_t *cursor, unsigned int *seen);
 int HWCL_FindOrigin (const hwcl_entity_state_t *players, const hwcl_entity_state_t *entities,
                      int number, int local, const vec3_t predicted, vec3_t out);
+int HWCL_ReadMuzzleFlash (const hwcl_entity_state_t *players, const hwcl_entity_state_t *entities,
+                          vec3_t origin);
 
 void HWCL_ReadBaseline (hwcl_entity_state_t (*table)[HWCL_MAX_ENTITIES]);
 struct hwcl_clock_s;

@@ -188,7 +188,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_Camera HWCL_ApplyCamera HWCL_ApplyWeaponFields HWCL_ApplyPacketFields HWCL_ReadPlayer \
                        HWCL_IndexPackedModels HWCL_ProjectFlyers HWCL_AdvancePackedFrame HWCL_ProjectPool \
                        HWCL_PublishPlayerView HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_ProjectPacketPose HWCL_NextEntity \
-                       HWCL_FindOrigin \
+                       HWCL_FindOrigin HWCL_ReadMuzzleFlash \
                        HWCL_ViewSlot HWCL_PredictionTarget HWCL_PublishPrediction \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
