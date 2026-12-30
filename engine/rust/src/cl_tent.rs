@@ -1069,6 +1069,20 @@ unsafe fn precache() -> crate::vm_callback::VmResult<()> {
     crate::vm_callback::status(unsafe { load_bank(&raw mut SOUNDS[7], &NAMES[..5]) })
 }
 
+// The HW bank starts with the three native ricochets, without H2's tink.
+// Silence skips playback entirely; a missing selected sample still reserves
+// its sound entity. Draw only after the renderer has emitted the particles.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BoneRicochet"]
+extern "C" fn bone_ricochet(roll: i32) -> i32 {
+    match roll % 100 {
+        96..=99 => 0,
+        92..=95 => 1,
+        88..=91 => 2,
+        _ => -1,
+    }
+}
+
 #[forbid(unsafe_code)]
 pub(crate) fn sound(
     bank: &[Sound; 12],

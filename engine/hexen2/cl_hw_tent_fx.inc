@@ -229,6 +229,14 @@ static void HWCL_TEntSound (int id, vec3_t pos)
 	HWCL_TEntSoundChan (0, id, pos);
 }
 
+_Static_assert (HWS_RIC1 == 0 && HWS_RIC2 == 1 && HWS_RIC3 == 2, "HW ricochet bank");
+extern int HWCL_BoneRicochet (int roll);
+
+static void HWCL_BoneParticles (vec3_t pos, int radius, int count)
+{
+	R_RunParticleEffect4 (pos, radius, 368 + (rand() % 16), pt_grav, count);
+}
+
 /* ------------------------------------------------------------------ */
 /* pool                                                                */
 /* ------------------------------------------------------------------ */
@@ -1211,7 +1219,7 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_SCORCH);
 #endif
-		R_RunParticleEffect4 (pos, 50, 368 + (rand() % 16), pt_grav, 10);
+		HWCL_BoneParticles (pos, 50, 10);
 
 		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
 		if (ex)
@@ -1274,7 +1282,7 @@ static void HWCL_TEntEffect (int type)
 			ex->endTime = ex->startTime + ex->model->numframes * 0.1;
 		}
 		HWCL_TEntSoundChan (1, cnt2 ? HWS_BONEHIT : HWS_BONEWAL, pos);
-		R_RunParticleEffect4 (pos, 3, 368 + (rand() % 16), pt_grav, 7);
+		HWCL_BoneParticles (pos, 3, 7);
 		return;
 
 	case HWTE_HWRAVENDIE:
@@ -1773,14 +1781,10 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		R_RunParticleEffect4 (pos, 3, 368 + (rand() % 16), pt_grav, cnt);
-		rnd = rand() % 100;
-		if (rnd > 95)
-			HWCL_TEntSound (HWS_RIC1, pos);
-		else if (rnd > 91)
-			HWCL_TEntSound (HWS_RIC2, pos);
-		else if (rnd > 87)
-			HWCL_TEntSound (HWS_RIC3, pos);
+		HWCL_BoneParticles (pos, 3, cnt);
+		rnd = HWCL_BoneRicochet (rand());
+		if (rnd >= 0)
+			HWCL_TEntSound (rnd, pos);
 		return;
 
 	case HWTE_BLOODRAIN:
