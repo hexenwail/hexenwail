@@ -37,7 +37,7 @@ mutants=(
     'baseline last slot|index < ENTITIES|index < ENTITIES - 1'
     'baseline model width|let model = short();|let model = byte();'
     'baseline static|let model = short();|short(); let model = short();'
-    'entity layout|alpha: c_int,\n    effects: c_int,|effects: c_int,\n    alpha: c_int,'
+    'entity layout|pub(crate) alpha: c_int,\n    pub(crate) effects: c_int,|pub(crate) effects: c_int,\n    pub(crate) alpha: c_int,'
     'entity number mask|word & 511|word & 3'
     'baseline inheritance|*to = (*baselines)[id];|*to = Entity::default();'
     'byte model|{ short() } else { byte() }|{ short() } else { short() }'
@@ -69,8 +69,8 @@ for mutant in "${mutants[@]}"; do
     edit=${mutant#*|}
     before=${edit%|*}
     after=${edit##*|}
-    BEFORE=${before//\\n/$'\n'} AFTER=${after//\\n/$'\n'} perl -0pe \
-        's/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g == 1 or die "Missing or ambiguous mutation site\n"' \
+    NAME="$name" BEFORE=${before//\\n/$'\n'} AFTER=${after//\\n/$'\n'} perl -0pe \
+        's/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g == 1 or die "Missing or ambiguous mutation site: $ENV{NAME}\n"' \
         "$work/orig" >"$source_file"
     rc=0
     "${kill_cmd[@]}" >"$work/log" 2>&1 || rc=$?
