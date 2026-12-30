@@ -984,7 +984,11 @@ unsafe fn pings_f() {
 unsafe fn kill_f() -> VmResult<()> {
     let f = facts();
     let p = player();
-    if *at::<c_float>(p, f.v_health) <= 0.0 && *at::<c_float>(p, f.v_deadflag) != f.dead_no as c_float {
+    if crate::player_commands::already_dead(
+        *at::<c_float>(p, f.v_health),
+        *at::<c_float>(p, f.v_deadflag),
+        f.dead_no as f32,
+    ) {
         SV_ClientPrintf(host(), f.print_high, c"Can't suicide -- already dead!\n".as_ptr());
         return Ok(());
     }

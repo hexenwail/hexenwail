@@ -307,6 +307,9 @@ derived_map() {
 	engine/rust/src/client_print.rs       engine/hexen2/cl_cmd.notice
 	engine/rust/src/host_commands.rs     engine/hexen2/server/host_cmd.notice
 	engine/rust/src/host_cheats.rs       engine/hexen2/host_admin.notice
+	engine/rust/src/player_commands.rs   engine/hexen2/host_admin.notice
+	engine/rust/src/player_commands.rs   engine/rust/sv_ccmds_hw/tests/original.c
+	engine/rust/src/player_commands.rs   engine/rust/sv_ucmd_hw/tests/original.c
 	engine/rust/src/host_rules.rs        engine/hexen2/host_admin.notice
 	engine/rust/src/host_chat.rs         engine/hexen2/host_admin.notice
 	engine/rust/src/host_kill.rs         engine/hexen2/host_admin.notice

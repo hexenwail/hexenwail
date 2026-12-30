@@ -7,6 +7,10 @@
 
 use core::ffi::c_char;
 
+// The command replay compiles this file as its crate root.
+#[cfg(not(feature = "engine_storage"))]
+mod player_commands;
+
 #[cfg(feature = "engine_storage")]
 #[no_mangle]
 pub unsafe extern "C" fn Host_Kill_f() {
@@ -41,7 +45,7 @@ pub unsafe extern "C" fn client_kill(
     extern "C" {
         fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     }
-    if health <= 0.0 && deadflag != 0.0 {
+    if crate::player_commands::already_dead(health, deadflag, 0.0) {
         SV_ClientPrintf(0, c"Can't suicide -- already dead!\n".as_ptr());
         return;
     }

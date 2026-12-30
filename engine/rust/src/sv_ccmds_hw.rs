@@ -117,6 +117,7 @@ use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
 use crate::c_cast::{cvt_c, cvt_c_f64};
+use crate::player_commands::cheats::{self, Give};
 use crate::vm_callback::{execute, VmResult};
 
 /// sv_ccmds_hw_target.c's `sv_ccmds_hw_facts_t`, field for field.
@@ -493,8 +494,7 @@ unsafe extern "C" fn god_f() {
     }
 
     let flags = at::<c_float>(player(), f.v_flags);
-    *flags = (cvt_c(*flags) ^ f.fl_godmode) as c_float;
-    if cvt_c(*at::<c_float>(player(), f.v_flags)) & f.fl_godmode == 0 {
+    if !cheats::toggle_flag(&mut *flags, f.fl_godmode, cvt_c) {
         SV_ClientPrintf(host(), f.print_high, c"godmode OFF\n".as_ptr());
     } else {
         SV_ClientPrintf(host(), f.print_high, c"godmode ON\n".as_ptr());
@@ -509,11 +509,9 @@ unsafe extern "C" fn noclip_f() {
     }
 
     let movetype = at::<c_float>(player(), f.v_movetype);
-    if *movetype != f.movetype_noclip as c_float {
-        *movetype = f.movetype_noclip as c_float;
+    if cheats::noclip(&mut *movetype, f.movetype_noclip as f32, f.movetype_walk as f32) {
         SV_ClientPrintf(host(), f.print_high, c"noclip ON\n".as_ptr());
     } else {
-        *movetype = f.movetype_walk as c_float;
         SV_ClientPrintf(host(), f.print_high, c"noclip OFF\n".as_ptr());
     }
 }
@@ -528,14 +526,13 @@ unsafe extern "C" fn give_f() {
     let t = Cmd_Argv(2);
     let v = atoi(Cmd_Argv(3));
 
-    match *t as u8 {
-        c @ b'2'..=b'9' => {
+    match cheats::give(*t as u8, f.it_shotgun) {
+        Give::Item(mask) => {
             let items = at::<c_float>(player(), f.v_items);
-            *items = (cvt_c(*items) | f.it_shotgun << (c - b'2')) as c_float;
+            *items = (cvt_c(*items) | mask) as c_float;
         }
-        // s, n, r and c set Quake's ammo, commented out by Raven
-        b'h' => *at::<c_float>(player(), f.v_health) = v as c_float,
-        _ => {}
+        Give::Health => *at::<c_float>(player(), f.v_health) = v as c_float,
+        Give::Ignore => {}
     }
 }
 

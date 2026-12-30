@@ -9,6 +9,7 @@ use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
 use crate::host_rules::skill;
 use crate::player_h2::sv_player;
 use crate::server_client_h2::sv_globals;
+use crate::player_commands::cheats::{self, Give};
 use core::ffi::c_char;
 
 const WALK: f32 = 3.0;
@@ -46,9 +47,8 @@ unsafe fn report(fmt: *const c_char, on: bool) {
 }
 
 unsafe fn toggle_flag(mask: i32, fmt: *const c_char) {
-    let flags = (*sv_player).v.flags as i32 ^ mask;
-    (*sv_player).v.flags = flags as f32;
-    report(fmt, (*sv_player).v.flags as i32 & mask != 0);
+    let on = cheats::toggle_flag(&mut (*sv_player).v.flags, mask, |v| v as i32);
+    report(fmt, on);
 }
 
 #[no_mangle]
@@ -68,8 +68,7 @@ pub unsafe extern "C" fn Host_Notarget_f() {
 #[no_mangle]
 pub unsafe extern "C" fn Host_Noclip_f() {
     if allowed(false) {
-        let on = (*sv_player).v.movetype != NOCLIP;
-        (*sv_player).v.movetype = if on { NOCLIP } else { WALK };
+        let on = cheats::noclip(&mut (*sv_player).v.movetype, NOCLIP, WALK);
         report(c"noclip %s\n".as_ptr(), on);
     }
 }
@@ -100,11 +99,9 @@ pub unsafe extern "C" fn Host_Give_f() {
     if !allowed(true) {
         return;
     }
-    match *Cmd_Argv(1) as u8 {
-        item @ b'2'..=b'9' => {
-            (*sv_player).v.items = ((*sv_player).v.items as i32 | (1 << (item - b'2'))) as f32;
-        }
-        b'h' => (*sv_player).v.health = atoi(Cmd_Argv(2)) as f32,
-        _ => {}
+    match cheats::give(*Cmd_Argv(1) as u8, 1) {
+        Give::Item(mask) => (*sv_player).v.items = ((*sv_player).v.items as i32 | mask) as f32,
+        Give::Health => (*sv_player).v.health = atoi(Cmd_Argv(2)) as f32,
+        Give::Ignore => {}
     }
 }

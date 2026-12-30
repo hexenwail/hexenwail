@@ -380,6 +380,7 @@ FINISH_MUTANTS = [
 # Link the production callbacks against the same small player/command fixture
 # as the C checks. Keep its field layout independent of the full engine ABI.
 FLY_TYPES = r'''
+mod player_commands;
 mod host_client_commands {
     extern "C" { #[link_name = "Cmd_ForwardToServer"] pub fn forward_to_server(); }
 }
@@ -483,8 +484,8 @@ def check_fly(t, cc, work):
         obj = str(Path(work) / (name + ".o"))
         cfg = [] if define else ["--cfg", 'feature="h2ded_target"']
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
-                        "-O", "-Cpanic=abort", *cfg, "-o", obj, "-"],
-                       input=FLY_TYPES + t[ADMIN], text=True, check=True)
+                        "-O", "-Cpanic=abort", "--cfg", 'feature="sv_main_init"', *cfg, "-o", obj, "-"],
+                       cwd=(ROOT / ADMIN).parent, input=FLY_TYPES + t[ADMIN], text=True, check=True)
         errs += ["%s: %s" % (name, e) for e in
                  run_c(cc, work, name, define + FLY_HARNESS, [obj])]
     if 'Cmd_AddCommand(c"fly".as_ptr(), Some(Host_Fly_f));' not in t[HOST]:
