@@ -41,7 +41,7 @@ static unsigned char	buf[4096];
 static int		buf_len, msg_readcount;
 static qboolean		msg_badread;
 
-int MSG_ReadByte (void)
+static int MSG_ReadByte (void)
 {
 	if (msg_readcount + 1 > buf_len)
 	{
@@ -49,29 +49,6 @@ int MSG_ReadByte (void)
 		return -1;
 	}
 	return buf[msg_readcount++];
-}
-
-static int MSG_ReadShort (void)
-{
-	int v;
-	if (msg_readcount + 2 > buf_len)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	v = (short)(buf[msg_readcount] | (buf[msg_readcount + 1] << 8));
-	msg_readcount += 2;
-	return v;
-}
-
-float MSG_ReadCoord (void)
-{
-	return MSG_ReadShort () * (1.0f / 8.0f);
-}
-
-float MSG_ReadAngle (void)
-{
-	return MSG_ReadByte () * (360.0f / 256.0f);
 }
 
 /* read_effect replaces the slot on entry, before reading any payload.
@@ -94,8 +71,7 @@ static void Con_Printf (const char *fmt, ...) { (void)fmt; printf_calls++; }
  * understands the volley wire format but has no crossbow renderer. */
 static int xbow_renderer = CE_HW_XBOWSHOOT;
 extern int HWCL_TranslateEffectType (int wire);
-extern int CL_HWFixedEffectEnd (int wire, int cursor, int packet_size);
-extern void CL_SkipHWVolley (int sheep);
+extern int CL_HWEffectEnd (int wire, const byte *packet, int cursor, int packet_size);
 static int available_renderer (int wire)
 {
 	int kind = HWCL_TranslateEffectType (wire);
@@ -167,15 +143,16 @@ static void check_start (int kind, const char *what)
 	{
 		msg_readcount = 1;
 		msg_badread = false;
-		expect (!HWCL_ParseStartEffect (buf_len), "accepted a truncated start", wire);
-		expect (msg_badread && msg_readcount <= buf_len, "bad truncation cursor", wire);
+		expect (!HWCL_ParseStartEffect (buf, buf_len), "accepted a truncated start", wire);
+		expect (msg_badread && msg_readcount == (buf_len < 3 ? buf_len : 3),
+			"preflight consumed a partial payload", wire);
 		expect (parse_calls == before, "replaced a slot on truncation", wire);
 	}
 
 	put_byte (SENTINEL);
 	msg_readcount = 1;
 	msg_badread = false;
-	run_exact (HWCL_ParseStartEffect (buf_len), wire, what);
+	run_exact (HWCL_ParseStartEffect (buf, buf_len), wire, what);
 	if (kind == CE_NONE)
 		expect (parse_calls == before, "dispatched an unsupported effect", wire);
 	else
@@ -363,7 +340,7 @@ static void test_start_unknown (void)
 		put_bytes (8, 1);
 		put_byte (SENTINEL);
 		msg_readcount = 1;
-		expect (!HWCL_ParseStartEffect (buf_len), "accepted unknown layout", wire);
+		expect (!HWCL_ParseStartEffect (buf, buf_len), "accepted unknown layout", wire);
 		expect (!msg_badread && msg_readcount == 3, "guessed unknown length", wire);
 		expect (parse_calls == before, "replayed unknown layout", wire);
 		expect (printf_calls == reports + 1, "did not report unknown layout", wire);

@@ -665,8 +665,7 @@ void CL_ParseEffect (void);
 void CL_ParseHWEffect (byte slot, int type);
 void CL_EndHWEffect (int idx);
 int HWCL_TranslateEffectType (int wire_type);
-int CL_HWFixedEffectEnd (int wire_type, int cursor, int packet_size);
-void CL_SkipHWVolley (int sheep);
+int CL_HWEffectEnd (int wire_type, const byte *packet, int cursor, int packet_size);
 int CL_UpdateHWEffect (void); /* ignored wire ID or -1; check msg_badread */
 qboolean CL_TurnHWEffect (void);
 int CL_MultiHWEffect (void); /* unknown wire ID or -1; check msg_badread */
