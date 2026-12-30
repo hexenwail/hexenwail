@@ -207,6 +207,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_InitShock \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
                        HWCL_ScheduleGrenadePiece \
+                       HWCL_InitGrenadeChild \
                        HWCL_StepChunk HWCL_EmitPurifyRing HWCL_EmitAcidPuff HWCL_TeleportPuff \
                        HWCL_MeteorBudget HWCL_LaunchMeteor HWCL_MeteorImpact HWCL_MeteorBurst \
                        HWCL_RavenSmoke \
