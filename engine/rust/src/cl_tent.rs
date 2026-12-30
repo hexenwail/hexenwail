@@ -1236,6 +1236,29 @@ extern "C" fn projectile_decal(kind: i32, variant: i32, material: i32) -> i32 {
     }
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryReadCrossbowHit"]
+extern "C" fn try_read_crossbow_hit(
+    point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>,
+    orient: extern "C" fn(&Vec3, &mut Vec3),
+    emit: extern "C" fn(i32, &Vec3, &Vec3, &Vec3) -> i32,
+) -> i32 {
+    let mut pos = [0.0; 3];
+    let mut direction = [0.0; 3];
+    if point(&mut pos) == 0 || point(&mut direction) == 0 { return 0; }
+    let material = byte();
+    let damage = byte();
+    if material < 0 || damage < 0 { return 0; }
+    if let Some(mark) = decal { mark(&pos, 40, damage, material); }
+    let mut angles = [0.0; 3];
+    orient(&direction, &mut angles);
+    // A missing bolt still permits smoke on an invulnerable hit.
+    let status = emit(4, &pos, &direction, &angles);
+    if status != 0 || damage != 0 { return status; }
+    emit(5, &pos, &direction, &angles)
+}
+
 // Only the bolt consumes a spin draw. The optional smoke starts twice
 // as far back and rises instead of spinning.
 #[cfg(feature = "cl_hw_serverdata")]

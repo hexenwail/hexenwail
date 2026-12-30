@@ -400,6 +400,23 @@ _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
 extern void HWCL_InitCrossbowHit (hwcl_explosion_t *ex, double now, const vec3_t pos,
 		const vec3_t direction, const vec3_t angles, int (*spin_draw)(void));
+_Static_assert (HWM_ARROWHIT == 4 && HWM_WHTSMK1 == 5, "cl_tent.rs crossbow layers");
+extern int HWCL_TryReadCrossbowHit (int (*point)(vec3_t), int (*byte_read)(void),
+		void (*decal)(const vec3_t, int, int, int), void (*orient)(const vec3_t, vec3_t),
+		int (*emit)(int, const vec3_t, const vec3_t, const vec3_t));
+
+static int HWCL_EmitCrossbowHit (int id, const vec3_t pos, const vec3_t direction, const vec3_t angles)
+{
+	qmodel_t *model = NULL;
+	int status = HWCL_TryEffectModel (id, &model);
+	if (status || !model)
+		return status;
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_InitCrossbowHit (ex, cl.time, pos, direction, angles, id == HWM_ARROWHIT ? rand : NULL);
+	return 0;
+}
+
 extern int HWCL_ReadHitVariant (int type, vec3_t pos, int (*point)(vec3_t), int (*byte_read)(void));
 #ifdef GLQUAKE
 _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 &&
@@ -1054,7 +1071,7 @@ static void HWCL_TEntEffect (int type)
 {
 	hwcl_explosion_t	*ex;
 	vec3_t	pos, vel, org;
-	int	i, cnt, damage, ent;
+	int	i, cnt, ent;
 
 	switch (type)
 	{
@@ -1084,30 +1101,14 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_XBOWHIT:
-	{
-		vec3_t hitangles;
-		HWCL_ReadCoords (pos);
-		HWCL_ReadCoords (vel);
+		Host_Propagate (HWCL_TryReadCrossbowHit (HWCL_ReadTEntPoint, MSG_ReadByte,
 #ifdef GLQUAKE
-		int chType = MSG_ReadByte ();
+				HWCL_AddProjectileDecal,
 #else
-		MSG_ReadByte ();	/* material is only used for decals */
+				NULL,
 #endif
-		damage = MSG_ReadByte ();
-		if (msg_badread)
-			return;
-#ifdef GLQUAKE
-		HWCL_AddProjectileDecal (pos, type, damage, chType);
-#endif
-		HWCL_TEntVecToAngles (vel, hitangles);
-		ex = HWCL_NewExplosion (HWM_ARROWHIT);
-		if (ex)
-			HWCL_InitCrossbowHit (ex, cl.time, pos, vel, hitangles, rand);
-		/* white smoke if invulnerable impact */
-		if (!damage && (ex = HWCL_NewExplosion (HWM_WHTSMK1)) != NULL)
-			HWCL_InitCrossbowHit (ex, cl.time, pos, vel, hitangles, NULL);
+				HWCL_TEntVecToAngles, HWCL_EmitCrossbowHit));
 		return;
-	}
 
 	case HWTE_HWBONEPOWER:
 	{
