@@ -535,7 +535,7 @@ fn try_impact_chunks(
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[export_name = "HWCL_TryReadChunks"]
 extern "C" fn try_read_chunks(
-    volume: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     now: f64, unit: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
@@ -549,15 +549,16 @@ extern "C" fn try_read_chunks(
     if material < 0 { return 0; }
     // Directed chunks carry a count and use zero scale to request per-piece
     // random sizing. Volume chunks carry only the box and material.
-    let (count, scale) = if volume != 0 { chunk_volume(&source) } else { (byte(), 0) };
+    let volume = kind == 41; // HWTE_CHUNK2
+    let (count, scale) = if volume { chunk_volume(&source) } else { (byte(), 0) };
     if count <= 0 { return 0; }
     #[cfg(not(feature = "platform_web_soft"))]
     if material == FLESH {
         // Volume packets give the box minimum and size, not a hit point.
-        if volume != 0 {
-            add_decal(&core::array::from_fn(|i| pos[i] + 0.5 * source[i]), 1);
+        if volume {
+            mark_impact(&core::array::from_fn(|i| pos[i] + 0.5 * source[i]), kind, 0, material);
         } else {
-            add_decal(&pos, 1);
+            mark_impact(&pos, kind, 0, material);
         }
     }
     for _ in 0..count {
@@ -1024,7 +1025,7 @@ extern "C" fn try_read_purify_impact(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64, direction: DirectionFn,
-    trail: extern "C" fn(&mut Vec3, &mut Vec3),
+    trail: extern "C" fn(&mut Vec3, &mut Vec3, i32),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
     resolve: FramedModel,
     emit: MotionEmit,
@@ -1032,9 +1033,8 @@ extern "C" fn try_read_purify_impact(
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
-    #[cfg(not(feature = "platform_web_soft"))]
-    add_decal(&end, 2);
-    trail(&mut packet.origin, &mut end);
+    mark_impact(&end, 58, 0, 0);
+    trail(&mut packet.origin, &mut end, 19); // rt_purify
     let status = sound(25, &mut packet.origin);
     if status != 0 { return status; }
     let status = sound(26, &mut end);
@@ -1484,7 +1484,7 @@ fn mark_impact(_pos: &Vec3, _kind: i32, _variant: i32, _material: i32) {
     // precedence over the no-damage mark without suppressing smoke.
     #[cfg(not(feature = "platform_web_soft"))]
     add_decal(_pos, match (_kind, _variant, _material) {
-        (40, _, FLESH) => 1, // blood
+        (34 | 40 | 41 | 57, _, FLESH) => 1, // blood
         (36 | 40, 0, _) | (42, 1, _) | (51 | 63 | 67, _, _) => 0, // impact
         (36 | 40 | 42, _, _) => return,
         _ => 2, // scorch
@@ -2291,8 +2291,7 @@ extern "C" fn try_read_gibs(
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
-    #[cfg(not(feature = "platform_web_soft"))]
-    add_decal(&packet.origin, 1);
+    mark_impact(&packet.origin, 57, 0, FLESH);
     let mut piece = ExplosionMotion::default();
     for _ in 0..impact_budget(dt) {
         let model = launch_gib(&mut piece, &packet, now, draw, direction);
