@@ -4,6 +4,17 @@
 #include <limits.h>
 #include "cl_hw.c"
 #include "session.h"
+#include "../../cl_parse_h2/tests/fields.h"
+
+const parse_fields_t H2_ParseFields = {
+	.signon = &cls.signon, .world = &cl.worldmodel,
+	.live_velocity = &cl.velocity, .ground = &cl.onground, .mtime = cl.mtime,
+	.entities = cl_entities, .stride = sizeof(entity_t),
+	.offsets = {
+		[0] = offsetof(entity_t, baseline), [2] = offsetof(entity_t, msgtime),
+		[3] = offsetof(entity_t, msg_origins), [7] = offsetof(entity_t, model),
+	}
+};
 
 /* msg_io's default buffer is H2's, not the integrated transport alias. */
 #undef net_message
@@ -51,6 +62,12 @@ static void roundtrip (void)
 		hwcl_usercmd_t rs;
 		hw_usercmd_t decoded;
 		HWCL_PredWireCmd (&cmd, &rs);
+		hw_usercmd_t move = HWCL_PmoveCmd (&rs);
+		CHECK (!memcmp (move.angles, rs.angles, sizeof(vec3_t)));
+		CHECK (move.forwardmove == rs.forwardmove && move.sidemove == rs.sidemove);
+		CHECK (move.upmove == rs.upmove && move.light_level == (byte)rs.lightlevel);
+		CHECK (move.msec == (byte)rs.msec && move.buttons == (byte)rs.buttons);
+		CHECK (move.impulse == (byte)rs.impulse);
 		for (int full = 0; full <= 1; full++) {
 			buf.cursize = 0;
 			HWCL_WriteUsercmd (&buf, &cmd, full);
@@ -89,8 +106,27 @@ static void raw_move (void)
 	CHECK (raw.buttons == 3 && raw.impulse == 17 && raw.lightlevel == 231 && raw.msec == 14);
 	HWCL_PredWireCmd (&raw, &wire);
 	CHECK (wire.forwardmove == 508 && wire.sidemove == -4 && wire.upmove == 0);
+	hw_usercmd_t move = HWCL_PmoveCmd (&raw);
+	CHECK (move.forwardmove == 513 && move.sidemove == -7);
+	CHECK (!memcmp (move.angles, angles, sizeof(angles)));
+	raw.forwardmove = 32768;
+	raw.sidemove = -32769;
+	raw.upmove = 65535;
+	raw.buttons = -1;
+	raw.msec = 257;
+	raw.impulse = 258;
+	raw.lightlevel = 259;
+	move = HWCL_PmoveCmd (&raw);
+	CHECK (move.forwardmove == -32768 && move.sidemove == 32767 && move.upmove == -1);
+	CHECK (move.buttons == 255 && move.msec == 1 && move.impulse == 2 && move.light_level == 3);
 	CHECK (HWCL_BuildMove (angles, 0, 0, 0, 0, 0, 0, 0).msec == 1);
 	CHECK (HWCL_BuildMove (angles, 0, 0, 0, 0, 0, 0, 0.3).msec == 255);
+}
+
+static entity_t *target (void)
+{
+	return HWCL_PredictionTarget (hwcl_server_state.players,
+			hwcl_server_state.viewentity, hwcl_playernum);
 }
 
 static void prediction_target (void)
@@ -100,16 +136,16 @@ static void prediction_target (void)
 	cl.worldmodel = &world;
 	hwcl_server_state.viewentity = HWCL_MAX_CLIENTS;
 	hwcl_server_state.players[hwcl_playernum].active = true;
-	CHECK (!HWCL_PredictionTarget ());
+	CHECK (!target ());
 	cl_entities[HWCL_MAX_CLIENTS].model = &decoration;
-	CHECK (HWCL_PredictionTarget () == &cl_entities[HWCL_MAX_CLIENTS]);
+	CHECK (target () == &cl_entities[HWCL_MAX_CLIENTS]);
 	hwcl_server_state.viewentity = 1;
-	CHECK (!HWCL_PredictionTarget ());
+	CHECK (!target ());
 	hwcl_server_state.viewentity = 0;
-	CHECK (!HWCL_PredictionTarget ());
+	CHECK (!target ());
 	hwcl_server_state.viewentity = HWCL_MAX_CLIENTS;
 	hwcl_server_state.players[hwcl_playernum].active = false;
-	CHECK (!HWCL_PredictionTarget ());
+	CHECK (!target ());
 	cl_entities[HWCL_MAX_CLIENTS].model = NULL;
 }
 

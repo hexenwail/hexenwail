@@ -1561,7 +1561,8 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 	VectorCopy (state->origin, pmove.origin);
 	VectorCopy (state->velocity, pmove.velocity);
 	/* SV_RunCmd: pmove.angles is v_angle, which is the command's angles. */
-	VectorCopy (cmd->angles, pmove.angles);
+	pmove.cmd = HWCL_PmoveCmd (cmd);
+	VectorCopy (pmove.cmd.angles, pmove.angles);
 	pmove.oldbuttons = state->oldbuttons;
 	pmove.dead = flags->dead;
 	pmove.crouched = flags->crouched;
@@ -1578,15 +1579,6 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 	pmove.numphysent = hwcl_pred_numphysents;
 	memcpy (pmove.physents, hwcl_pred_physents,
 			hwcl_pred_numphysents * sizeof(physent_t));
-
-	pmove.cmd.msec = (byte)cmd->msec;
-	VectorCopy (cmd->angles, pmove.cmd.angles);
-	pmove.cmd.forwardmove = (short)cmd->forwardmove;
-	pmove.cmd.sidemove = (short)cmd->sidemove;
-	pmove.cmd.upmove = (short)cmd->upmove;
-	pmove.cmd.buttons = (byte)cmd->buttons;
-	pmove.cmd.impulse = (byte)cmd->impulse;
-	pmove.cmd.light_level = (byte)cmd->lightlevel;
 
 	PlayerMove ();
 

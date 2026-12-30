@@ -369,6 +369,22 @@ mod ffi {
         }
     }
 
+    // Replay commands are already decoded. Single steps need raw input,
+    // narrowed to the native HW fields without wire quantization.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PmoveCmd(cmd: &Command) -> crate::msg_io::UsercmdC {
+        crate::msg_io::UsercmdC {
+            msec: cmd.msec as u8,
+            angles: cmd.angles,
+            forwardmove: cmd.forward as i16,
+            sidemove: cmd.side as i16,
+            upmove: cmd.up as i16,
+            buttons: cmd.buttons as u8,
+            impulse: cmd.impulse as u8,
+            light_level: cmd.light as u8,
+        }
+    }
+
     // Normalize only the snapshot. The inventory retains the wire value,
     // and a later prediction step may be past the teleport deadline.
     #[no_mangle]

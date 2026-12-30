@@ -48,45 +48,8 @@ void Replay_PlayMapMusic(const char *name, byte track, qboolean loop)
 #else
 #define PARSE_GL 0
 #endif
-const struct {
-	const qboolean *js;
-	const int *shownet, *lerpmove;
-	const qboolean *playback, *seeking;
-	int *signon;
-	const qboolean *recording;
-	const int *forced;
-	const char *const *music_type;
-	const qboolean *active;
-	const int *precache;
-	int gl;
-	lightstyle_t (*styles)[MAX_LIGHTSTYLES];
-	int *stats;
-	vec3_t *viewangles, *velocity, *live_velocity, *punch;
-	double *punchtime, *time, *mtime;
-	float *viewheight, *crouch, *pitch, *roll;
-	qboolean *ground, *water, *paused;
-	int *viewentity, *drawflags;
-	byte *tint;
-	int *track, *looptrack;
-	char *midi, *mod_name, *level, *map_name;
-	int *maxclients, *gametype, *num_entities, *num_statics;
-	qmodel_t **models, **world;
-	sfx_t **samples;
-	scoreboard_t **scores;
-	ex_item_t **items;
-	int *num_items;
-	ex_inventory_page_t *pages;
-	int *next_page;
-	char (*puzzles)[10];
-	unsigned *objectives, *objectives2;
-	int *camera;
-	float *vars[46];
-	byte *current_frame, *last_frame, *reference, *sequence, *last_sequence, *build;
-	client_frames2_t *frames;
-	short *removals, *num_remove;
-	entity_t *entities, *statics;
-	size_t stride, offsets[23];
-} H2_ParseFields = {
+#include "fields.h"
+const parse_fields_t H2_ParseFields = {
 	&svs.js_protocol19, &cl_shownet.integer, &r_lerpmove.integer, &cls.demoplayback,
 	&cls.demoseeking, &cls.signon, &cls.demorecording, &cls.forcetrack, &bgmtype.string, &sv.active, &precache.integer, PARSE_GL,
 	&cl_lightstyle,
