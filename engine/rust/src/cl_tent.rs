@@ -22,6 +22,49 @@ const TAR: i32 = 4;
 const WIZ: i32 = 7;
 const KNIGHT: i32 = 8;
 
+// Numeric prefix of hwcl_explosion_t. The model, callbacks and renderer
+// state stay in C and are not borrowed during the motion step.
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct ExplosionMotion {
+    origin: Vec3,
+    previous: Vec3,
+    start: f64,
+    end: f64,
+    velocity: Vec3,
+    acceleration: Vec3,
+    angles: Vec3,
+    angular_velocity: Vec3,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_StepExplosion"]
+extern "C" fn step_explosion(
+    ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, rotate: i32, still: i32, data: f32,
+) -> i32 {
+    ex.previous = ex.origin;
+    for i in 0..3 {
+        // VectorMA promotes to double through host_frametime and rounds
+        // only on assignment. Position uses the pre-acceleration velocity.
+        ex.origin[i] = (ex.origin[i] as f64 + dt * ex.velocity[i] as f64) as f32;
+        ex.velocity[i] = (ex.velocity[i] as f64 + dt * ex.acceleration[i] as f64) as f32;
+        if rotate != 0 {
+            ex.angles[i] = (ex.angles[i] as f64 + dt * ex.angular_velocity[i] as f64) as f32;
+        }
+    }
+    // Reserve -1 for a delayed start. C clamps the upper bound against
+    // the model selected by the subsequent think callback.
+    if ex.start > now {
+        -1
+    } else if still != 0 {
+        (data as i32).max(0)
+    } else if ex.end > ex.start && frames > 1 {
+        ((frames - 1) as f64 * (now - ex.start) / (ex.end - ex.start)) as i32
+    } else {
+        0
+    }
+}
+
 /// # Safety
 /// The client exclusively owns count > 0 C explosion records and a disjoint
 /// generation array of the same length. Offsets select aligned, initialized

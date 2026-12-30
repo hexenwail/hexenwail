@@ -1028,6 +1028,29 @@ static void test_effects (void)
 		expect (visedicts_intact (), "think_reuses_own_slot: visedicts intact", -1);
 	}
 
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_AXTAIL);
+	ex->startTime = cl.time + 0.5;
+	ex->endTime = ex->startTime + 1;
+	ex->origin[0] = 1;
+	ex->velocity[0] = 4;
+	ex->accel[0] = -8;
+	ex->avel[2] = 20;
+	expect (!run_frame (0.25) && ex->oldorg[0] == 1 && ex->origin[0] == 2 &&
+			ex->velocity[0] == 2 && ex->angles[2] == 0,
+			"delayed effect moves before accelerating, without implicit rotation", -1);
+	ex->exflags = HWEX_ROTATE;
+	expect (run_frame (0.25) == 1 && ex->oldorg[0] == 2 && ex->origin[0] == 2.5 &&
+			cl_visedicts[0]->angles[2] == 5 && cl_visedicts[0]->frame == 0,
+			"first visible step rotates and starts at frame zero", -1);
+	expect (run_frame (0.5) == 1 && cl_visedicts[0]->frame == 2,
+			"half lifetime selects the middle frame", -1);
+	ex->exflags = HWEX_STILL_FRAME;
+	ex->data = -2;
+	expect (run_frame (0.25) == 1 && cl_visedicts[0]->frame == 0,
+			"negative still frame clamps without delaying the effect", -1);
+	expect (!run_frame (0.25) && !ex->model, "expires exactly at end time", -1);
+
 	/* 14. a still frame past the model's end is pinned for the renderer */
 	reset_world ();
 	ex = HWCL_NewExplosion (HWM_AXTAIL);

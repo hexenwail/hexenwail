@@ -92,6 +92,11 @@ struct hwcl_explosion_s
 	 * new" developer trace. */
 	qboolean	drawn;
 };
+_Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
+		offsetof(hwcl_explosion_t, startTime) == 24 && offsetof(hwcl_explosion_t, endTime) == 32 &&
+		offsetof(hwcl_explosion_t, velocity) == 40 && offsetof(hwcl_explosion_t, accel) == 52 &&
+		offsetof(hwcl_explosion_t, angles) == 64 && offsetof(hwcl_explosion_t, avel) == 76,
+		"cl_tent.rs ExplosionMotion layout");
 
 static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* One per slot, handed to the renderer by pointer.  The invariant that
@@ -109,6 +114,8 @@ static entity_t		hwcl_explosion_ents[HWCL_MAX_EXPLOSIONS];
 static unsigned int	hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
 extern int HWCL_AllocExplosionSlot (void *pool, unsigned int *generations, int count,
 		size_t stride, size_t model_offset, size_t start_offset, double now);
+extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt,
+		int frames, int rotate, int still, float data);
 
 /* Running totals, read by the developer trace and by hw_tent_test.c. */
 static int	hwcl_tent_allocs;
@@ -2581,25 +2588,10 @@ void HWCL_UpdateTempEntities (void)
 			continue;
 		}
 
-		VectorCopy (ex->origin, ex->oldorg);
-
-		/* set the current frame so i finish anim at endTime */
-		if (ex->exflags & HWEX_STILL_FRAME)
-			f = (int)ex->data;
-		else if (ex->endTime > ex->startTime)
-			f = (ex->model->numframes - 1) * (cl.time - ex->startTime) /
-					(ex->endTime - ex->startTime);
-		else
-			f = 0;
-
-		VectorMA (ex->origin, host_frametime, ex->velocity, ex->origin);
-		VectorMA (ex->velocity, host_frametime, ex->accel, ex->velocity);
-		if (ex->exflags & HWEX_ROTATE)
-			VectorMA (ex->angles, host_frametime, ex->avel, ex->angles);
-
-		/* startTime in the future delays showing and thinking; it
-		 * still moves */
-		if (ex->startTime > cl.time)
+		/* A delayed effect moves but does not draw or think yet. */
+		f = HWCL_StepExplosion (ex, cl.time, host_frametime, ex->model->numframes,
+				ex->exflags & HWEX_ROTATE, ex->exflags & HWEX_STILL_FRAME, ex->data);
+		if (f < 0)
 			continue;
 
 		gen = hwcl_explosion_gen[i];
@@ -2631,9 +2623,7 @@ void HWCL_UpdateTempEntities (void)
 		 * frame, so pin them. */
 		numframes = ex->model->numframes;
 		if (f >= numframes)
-			f = numframes - 1;
-		if (f < 0)
-			f = 0;
+			f = numframes > 0 ? numframes - 1 : 0;
 
 		/* The one place an explosion entity is written.  Cleared on
 		 * this explosion's first draw, so nothing (alias lerp state
