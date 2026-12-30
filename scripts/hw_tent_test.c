@@ -25,6 +25,7 @@
  */
 
 #include <math.h>
+#include <stddef.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +44,7 @@ typedef unsigned char byte;
 static unsigned char	buf[4096];
 static int		buf_len, msg_readcount;
 static qboolean		msg_badread;
-vec3_t			vec3_origin;
+extern vec3_t		vec3_origin;
 
 static int MSG_ReadByte (void)
 {
@@ -164,9 +165,11 @@ void R_RunParticleEffect (vec3_t o, vec3_t d, int c, int n)
 static void R_BlobExplosion (vec3_t o) { record ('b', o); }
 
 static int verbose;
+static int model_warnings;
 static void Con_DPrintf (const char *fmt, ...)
 {
 	va_list ap;
+	if (strstr (fmt, "temp entity model")) model_warnings++;
 	if (!verbose)
 		return;
 	va_start (ap, fmt);
@@ -286,6 +289,13 @@ static qmodel_t *Mod_ForName (const char *name, qboolean crash)
 	mod_pool[mod_pool_used].numframes = 5;
 	return &mod_pool[mod_pool_used++];
 }
+static int cancel_model;
+int Host_TryLoadModel (const char *name, qmodel_t **out)
+{
+	if (cancel_model) return cancel_model;
+	*out = Mod_ForName (name, false);
+	return 0;
+}
 
 /* The engine's Mod_PointInLeaf Sys_Errors on a NULL model, so any call
  * with one is a crash in the client; counted, and asserted zero. */
@@ -317,17 +327,28 @@ int Host_TryPrecacheSound (const char *name, sfx_t **out)
 		*out = NULL;
 	return 0;
 }
-static void S_StartSound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
+static int cancel_sound, host_status, sound_channel;
+static void Host_Propagate (int status) { host_status = status; }
+int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 {
 	record (!ch && v == 1 && a == 1 ? 'a' : '!', o);
 	impact.sample = sfx ? sfx->name : NULL;
 	impact.channel = e;
+	sound_channel = ch;
+	return cancel_sound;
 }
 
 static dlight_t test_dlight;
 static dlight_t *CL_AllocDlight (int key) { (void)key; return &test_dlight; }
 
-static void R_RocketTrail (vec3_t a, vec3_t b, int t) { (void)a; (void)b; (void)t; }
+static int chunk_trail;
+static float trail_start_z;
+static void R_RocketTrail (vec3_t a, vec3_t b, int t)
+{
+	(void)b;
+	chunk_trail = t;
+	trail_start_z = a[2];
+}
 static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
 { (void)o; (void)a; (void)b; (void)c; (void)e; (void)n; }
 static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
@@ -535,6 +556,17 @@ static void test_impacts (void)
 			"tar sound rotates through temp entities", 4);
 		prev = impact.channel;
 	}
+	vec3_t origin = {1, 2, 3};
+	cancel_sound = 3;
+	HWCL_TEntSoundChan (1, HWS_BONEPHIT, origin);
+	expect (host_status == 3 && sound_channel == 1 &&
+		impact.channel == (prev == -20 ? -1 : prev - 1),
+		"mixer exit propagates after reserving the explicit channel", 4);
+	prev = impact.channel;
+	cancel_sound = 0;
+	HWCL_TEntSound (HWS_EXPLODE, origin);
+	expect (!host_status && !sound_channel && impact.channel == (prev == -20 ? -1 : prev - 1),
+		"playback resumes on the next entity after cancellation", 4);
 
 	/* Stop before a partial short, like MSG_ReadShort in msg_io.rs. */
 	static const int types[] = {2, 4, 12, 13};
@@ -758,8 +790,11 @@ static void test_effects (void)
 	}
 	expect (live_explosions () == HWCL_MAX_EXPLOSIONS, "pool fills", -1);
 	hwcl_explosions[57].startTime = 10;	/* the oldest */
+	hwcl_explosions[58].startTime = 10;
+	hwcl_explosion_gen[57] = ~0u;
 	ex = HWCL_AllocExplosion ();
-	expect (ex == &hwcl_explosions[57], "full pool reuses the oldest start", -1);
+	expect (ex == &hwcl_explosions[57] && !hwcl_explosion_gen[57],
+			"oldest tie reuses the first slot and wraps its generation", -1);
 	expect (!ex->model && !ex->frameFunc && ex->startTime == 0,
 			"a reused slot comes back zeroed", -1);
 	ex->model = &worldmodel;
@@ -886,6 +921,19 @@ static void test_effects (void)
 		}
 	}
 
+	reset_world ();
+	expect (!HWCL_TEntModel (-1) && !HWCL_TEntModel (HWM_COUNT) && !mod_calls,
+			"invalid effect IDs do not load models", -1);
+	cancel_model = 3;
+	model_warnings = 0;
+	expect (!HWCL_TEntModel (HWM_GEN_EXPL) && host_status == 3 && !model_warnings,
+			"cancelled model load propagates without a missing asset warning", -1);
+	cancel_model = 0;
+	HWCL_ClearTempEntities ();
+	models_missing = true;
+	expect (!HWCL_TEntModel (HWM_GEN_EXPL) && !HWCL_TEntModel (HWM_GEN_EXPL) &&
+			mod_calls == 1 && model_warnings == 1, "one warning per missing effect model", -1);
+
 	/* 12. a missing model: no explosion, no entity, and one lookup */
 	reset_world ();
 	models_missing = true;
@@ -986,6 +1034,144 @@ static void test_effects (void)
 				"think_reuses_own_slot: the reused slot waits a frame", -1);
 		expect (visedicts_intact (), "think_reuses_own_slot: visedicts intact", -1);
 	}
+
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_TEMPMETR);
+	ex->data = THINGTYPE_METEOR;
+	ex->scale = 100;
+	host_frametime = 0.125;
+	ex->endTime = cl.time + 5 * host_frametime;
+	HWCL_ChunkThink (ex);
+	expect (ex->scale == 100 && ex->velocity[2] == -100 && chunk_trail == rt_smoke,
+			"meteor unchanged at five-frame boundary", -1);
+	cl.time += 0.0625;
+	HWCL_ChunkThink (ex);
+	expect (ex->abslight == 200 && ex->scale == 140 && ex->angles[0] == 20 &&
+			ex->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT), "meteor enters fade", -1);
+	cl.time += 0.0625;
+	test_leaf.contents = CONTENTS_SOLID;
+	ex->oldorg[2] = 7;
+	ex->avel[0] = 42;
+	HWCL_ChunkThink (ex);
+	expect (ex->abslight == 165 && ex->origin[2] == 7 && !ex->avel[0] &&
+			ex->velocity[2] == -100 && trail_start_z == 23 && ex->oldorg[2] == 7,
+			"resting meteor emits raised smoke at four-frame boundary", -1);
+	ex->data = THINGTYPE_ICE;
+	chunk_trail = -1;
+	HWCL_ChunkThink (ex);
+	expect (ex->velocity[2] == -50 && chunk_trail == -1, "resting ice has half gravity without a trail", -1);
+	test_leaf.contents = CONTENTS_EMPTY;
+	ex->scale = 99;
+	host_frametime = 0.01;
+	ex->velocity[2] = 0.1f;
+	HWCL_ChunkThink (ex);
+	expect (ex->velocity[2] == (float)((float)(0.1f - 8.0) + 4.0) && chunk_trail == rt_ice &&
+			ex->scale == 99, "ice gravity rounds between assignments", -1);
+	ex->endTime = cl.time + 0.02;
+	ex->data = THINGTYPE_FLESH;
+	HWCL_ChunkThink (ex);
+	expect (chunk_trail == rt_blood && ex->scale == 79, "flesh shrinks and bleeds", -1);
+	ex->data = THINGTYPE_ACID;
+	HWCL_ChunkThink (ex);
+	expect (chunk_trail == rt_grensmoke, "acid uses grenade smoke", -1);
+	chunk_trail = -1;
+	ex->data = THINGTYPE_GREENFLESH;
+	HWCL_ChunkThink (ex);
+	expect (chunk_trail == rt_grensmoke, "green flesh uses grenade smoke", -1);
+
+	expect (HWCL_EmitPurifyRing (0.05, 99) && !HWCL_EmitPurifyRing (0.051, 99),
+			"purify switches rate above 50 ms", -1);
+	expect (HWCL_EmitPurifyRing (0.1, 79) && !HWCL_EmitPurifyRing (0.1, 80),
+			"purify probability excludes the upper endpoint", -1);
+	reset_world ();
+	cl.time = 0;
+	host_frametime = 0.05;
+	ex = HWCL_NewExplosion (HWM_BLAST);
+	ex->endTime = 2;
+	HWCL_UpdatePurify2 (ex);
+	expect (live_explosions () == 2, "purify emits a ring at full probability", -1);
+	ex = &hwcl_explosions[1];
+	for (n = 0; n < 4; n++)
+	{
+		cl.time = (n * 3) / 10.0;
+		run_frame (0);
+		expect (ex->skin == n, "ring changes skin at each 300 ms boundary", n);
+	}
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_BLAST);
+	cl.time = 1.125;
+	host_frametime = 0.25;
+	HWCL_UpdateAcidBlob (ex);
+	expect (live_explosions () == 1, "acid does not replay skipped even ticks", -1);
+	cl.time = 1.25;
+	host_frametime = 0.125;
+	HWCL_UpdateAcidBlob (ex);
+	host_frametime = 0.01;
+	HWCL_UpdateAcidBlob (ex);
+	expect (live_explosions () == 2, "acid emits only once within an even tick", -1);
+	ex->frameFunc = HWCL_TelEffectUpdate;
+	ex->endTime = cl.time + 1;
+	host_frametime = 0.125;
+	HWCL_TelEffectUpdate (ex);
+	expect (!ex->frameFunc && live_explosions () == 3,
+			"teleport may emit on its final callback", -1);
+
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_AXTAIL);
+	ex->startTime = cl.time + 0.5;
+	ex->endTime = ex->startTime + 1;
+	ex->origin[0] = 1;
+	ex->velocity[0] = 4;
+	ex->accel[0] = -8;
+	ex->avel[2] = 20;
+	expect (!run_frame (0.25) && ex->oldorg[0] == 1 && ex->origin[0] == 2 &&
+			ex->velocity[0] == 2 && ex->angles[2] == 0,
+			"delayed effect moves before accelerating, without implicit rotation", -1);
+	ex->exflags = HWEX_ROTATE;
+	expect (run_frame (0.25) == 1 && ex->oldorg[0] == 2 && ex->origin[0] == 2.5 &&
+			cl_visedicts[0]->angles[2] == 5 && cl_visedicts[0]->frame == 0,
+			"first visible step rotates and starts at frame zero", -1);
+	expect (run_frame (0.5) == 1 && cl_visedicts[0]->frame == 2,
+			"half lifetime selects the middle frame", -1);
+	ex->exflags = HWEX_STILL_FRAME;
+	ex->data = -2;
+	expect (run_frame (0.25) == 1 && cl_visedicts[0]->frame == 0,
+			"negative still frame clamps without delaying the effect", -1);
+	expect (!run_frame (0.25) && !ex->model, "expires exactly at end time", -1);
+
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_HANDFX);
+	ex->animation = HWANIM_MISSILE;
+	ex->startTime = cl.time + 0.25;
+	ex->endTime = ex->startTime + 2;
+	ex->scale = 50;
+	ex->abslight = 26;
+	expect (!run_frame (0.125) && ex->abslight == 26, "delayed flash does not fade", -1);
+	expect (run_frame (0.125) && ex->abslight == 13 && ex->scale == 55 && ex->endTime > cl.time,
+			"missile fade truncates after subtraction", -1);
+	expect (run_frame (0.125) && ex->endTime == ex->startTime && !run_frame (0.125),
+			"faded missile draws once before retirement", -1);
+	ex = HWCL_NewExplosion (HWM_TELEPORT);
+	ex->animation = HWANIM_TELEPORT;
+	ex->startTime = cl.time;
+	ex->endTime = cl.time + 2;
+	ex->scale = 25;
+	expect (run_frame (0.125) && ex->scale == 10 && ex->endTime > cl.time,
+			"teleport survives at scale ten", -1);
+	expect (run_frame (0.125) && ex->endTime == ex->startTime, "smaller teleport expires", -1);
+
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_BLAST);
+	ex->startTime = cl.time;
+	ex->endTime = cl.time + 1;
+	ex->animation = HWANIM_SWORD;
+	expect (run_frame (0.25) && ex->scale == 113 && ex->skin == 0, "sword odd skin tick", -1);
+	ex->animation = HWANIM_ZAP;
+	expect (run_frame (0.25) && ex->scale == 251 && ex->skin == 1, "zap even skin tick", -1);
+	ex->animation = HWANIM_FIREBALL;
+	expect (run_frame (0.125) && ex->scale == 157, "fireball grows from elapsed time", -1);
+	ex->animation = HWANIM_SUNBALL;
+	expect (run_frame (0.125) && ex->scale == 9, "sunball truncates before subtraction", -1);
 
 	/* 14. a still frame past the model's end is pinned for the renderer */
 	reset_world ();
@@ -1090,9 +1276,17 @@ static void test_effects (void)
 	expect (HWCL_PrecacheTEntSounds () && sfx_count == 2,
 			"cancelled ricochet stops before later sounds", -1);
 	HWCL_ClearTempEntities ();
+	sfx_count = 0;
+	cancel_at = HWS_TELEPORT4 + 1;
+	expect (HWCL_PrecacheTEntSounds () == 1 && sfx_count == HWS_TELEPORT4 &&
+			!strcmp (hwcl_tent_sfx[HWS_TELEPORT3]->name, "misc/teleprt3.wav") &&
+			!hwcl_tent_sfx[HWS_TELEPORT4] && !hwcl_tent_sfx[HWS_TELEPORT5],
+			"late cancellation stops the HW-only bank at the failed slot", -1);
+	sfx_count = 0;
 	cancel_at = 0;
 	missing_at = sfx_count + 2;
-	expect (!HWCL_PrecacheTEntSounds () && sfx_count == 2 + HWS_COUNT &&
+	expect (!HWCL_PrecacheTEntSounds () && sfx_count == HWS_COUNT &&
+			!strcmp (hwcl_tent_sfx[HWS_TELEPORT5]->name, "misc/teleprt5.wav") &&
 			!strcmp (hwcl_tent_sfx[HWS_RIC1]->name, "weapons/ric1.wav") &&
 			!hwcl_tent_sfx[HWS_RIC2] &&
 			!strcmp (hwcl_tent_sfx[HWS_RIC3]->name, "weapons/ric3.wav") &&
@@ -1105,9 +1299,16 @@ static void test_effects (void)
 	expect (live_explosions () > 0, "time bomb made explosions", -1);
 	HWCL_ClearTempEntities ();
 	expect (live_explosions () == 0, "clear empties the pool", -1);
-	for (n = 0, r = 0; n < HWM_COUNT; n++)
-		r += hwcl_tent_models[n] != NULL || hwcl_tent_model_tried[n];
-	expect (r == 0, "clear forgets every model lookup", -1);
+	calls = mod_calls;
+	for (n = 0; n < HWM_COUNT; n++)
+	{
+		qmodel_t *loaded = HWCL_TEntModel (n);
+		expect (loaded && HWCL_TEntModel (n) == loaded, "warm lookup reuses the model", n);
+	}
+	expect (mod_calls == calls + HWM_COUNT, "clear forgets every model lookup", -1);
+	expect (!strcmp (HWCL_TEntModel (HWM_GEN_EXPL)->name, "models/gen_expl.spr") &&
+			!strcmp (HWCL_TEntModel (HWM_STCLRBM)->name, "models/stclrbm.mdl"),
+			"effect model table endpoints", -1);
 	for (n = 0, r = 0; n < HWS_COUNT; n++)
 		r += hwcl_tent_sfx[n] != NULL;
 	expect (r == 0, "clear drops every sound handle", -1);

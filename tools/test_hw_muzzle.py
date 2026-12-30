@@ -1577,6 +1577,7 @@ static struct { vec3_t vieworg, viewangles; } r_refdef;
 static vec3_t vec3_origin;
 #define VectorAdd(a, b, c) ((c)[0] = (a)[0] + (b)[0], (c)[1] = (a)[1] + (b)[1], (c)[2] = (a)[2] + (b)[2])
 typedef struct { struct { vec3_t velocity; } v; } edict_t;
+#include <stddef.h>
 /* what HWCL_UpdateTempEntities needs (cl_hw_tent_fx.inc) */
 static double realtime = 50, host_frametime = 0.01;
 static struct { unsigned char *colormap; } vid;
@@ -1728,7 +1729,6 @@ int q_snprintf (char *out, size_t size, const char *fmt, ...)
 static qmodel_t *ent_models[2048];
 """
 ENT_STUBS_2 = r"""
-#include <stddef.h>
 #define MAX_LIGHTSTYLES 64
 typedef int lightstyle_t;
 typedef struct sfx_s sfx_t;

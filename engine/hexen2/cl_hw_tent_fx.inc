@@ -68,6 +68,10 @@
 
 typedef struct hwcl_explosion_s hwcl_explosion_t;
 
+/* Numeric frame updates handled by HWCL_StepExplosion. */
+enum { HWANIM_NONE, HWANIM_MISSILE, HWANIM_TELEPORT, HWANIM_SWORD,
+       HWANIM_ZAP, HWANIM_FIREBALL, HWANIM_SUNBALL, HWANIM_SMOKE_RING };
+
 struct hwcl_explosion_s
 {
 	vec3_t		origin;
@@ -83,6 +87,7 @@ struct hwcl_explosion_s
 	int		exflags;	/* HWEX_* */
 	int		skin;
 	int		scale;
+	int		animation;
 	qmodel_t	*model;		/* NULL: slot is free */
 	void		(*frameFunc) (hwcl_explosion_t *ex);
 	float		data;
@@ -92,6 +97,13 @@ struct hwcl_explosion_s
 	 * new" developer trace. */
 	qboolean	drawn;
 };
+_Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
+		offsetof(hwcl_explosion_t, startTime) == 24 && offsetof(hwcl_explosion_t, endTime) == 32 &&
+		offsetof(hwcl_explosion_t, velocity) == 40 && offsetof(hwcl_explosion_t, accel) == 52 &&
+		offsetof(hwcl_explosion_t, angles) == 64 && offsetof(hwcl_explosion_t, avel) == 76 &&
+		offsetof(hwcl_explosion_t, abslight) == 92 && offsetof(hwcl_explosion_t, skin) == 100 &&
+		offsetof(hwcl_explosion_t, scale) == 104 && offsetof(hwcl_explosion_t, animation) == 108,
+		"cl_tent.rs ExplosionMotion layout");
 
 static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* One per slot, handed to the renderer by pointer.  The invariant that
@@ -107,6 +119,10 @@ static entity_t		hwcl_explosion_ents[HWCL_MAX_EXPLOSIONS];
 /* Bumped by every allocation of the slot, so the update can tell that a
  * think function reused the very slot it is running in. */
 static unsigned int	hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
+extern int HWCL_AllocExplosionSlot (void *pool, unsigned int *generations, int count,
+		size_t stride, size_t model_offset, size_t start_offset, double now);
+extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt,
+		int frames, int rotate, int still, float data);
 
 /* Running totals, read by the developer trace and by hw_tent_test.c. */
 static int	hwcl_tent_allocs;
@@ -147,65 +163,21 @@ enum
 	HWM_COUNT
 };
 
-static const char *const hwcl_tent_model_names[HWM_COUNT] =
-{
-	"models/gen_expl.spr", "models/sm_expld.spr", "models/bg_expld.spr",
-	"models/fl_expld.spr",
-	"models/arrowhit.mdl", "models/whtsmk1.spr", "models/redsmk1.spr",
-	"models/splnter1.mdl", "models/splnter2.mdl", "models/splnter3.mdl",
-	"models/splnter4.mdl",
-	"models/shard1.mdl", "models/shard2.mdl", "models/shard3.mdl",
-	"models/shard4.mdl", "models/shard5.mdl",
-	"models/metlchk1.mdl", "models/metlchk2.mdl", "models/metlchk3.mdl",
-	"models/metlchk4.mdl",
-	"models/flesh1.mdl", "models/flesh2.mdl", "models/flesh3.mdl",
-	"models/schunk1.mdl", "models/schunk2.mdl", "models/schunk3.mdl",
-	"models/schunk4.mdl",
-	"models/clshard1.mdl", "models/clshard2.mdl", "models/clshard3.mdl",
-	"models/clshard4.mdl",
-	"models/leafchk1.mdl", "models/leafchk2.mdl", "models/leafchk3.mdl",
-	"models/hay1.mdl", "models/hay2.mdl", "models/hay3.mdl",
-	"models/clthchk1.mdl", "models/clthchk2.mdl", "models/clthchk3.mdl",
-	"models/shard.mdl", "models/tempmetr.mdl", "models/sucwp2p.mdl",
-	"models/sflesh1.mdl", "models/sflesh2.mdl", "models/sflesh3.mdl",
-	"models/ghost.spr", "models/boneshrd.mdl", "models/icehit.spr",
-	"models/handfx.mdl",
-	"models/teleport.mdl", "models/telesmk2.spr", "models/vorpshok.mdl",
-	"models/spark.spr", "models/xpspblue.spr",
-	"models/spark0.spr", "models/blast.mdl", "models/stsunsf1.mdl",
-	"models/stsunsf2.mdl", "models/stsunsf3.mdl",
-	"models/stsunsf4.mdl", "models/xplod29.spr", "models/fcircle.spr",
-	"models/bspark.spr", "models/sm_blue.spr",
-	"models/null.spr", "models/axplsn_1.spr", "models/axplsn_2.spr",
-	"models/axplsn_5.spr",
-	"models/firewal1.spr", "models/firewal4.spr", "models/firewal5.spr",
-	"models/flamestr.spr", "models/fboom.spr",
-	"models/sucwp1p.mdl", "models/axblade.mdl", "models/axtail.mdl",
-	"models/drgnball.mdl", "models/ring.mdl",
-	"models/vorpshot.mdl", "models/iceshot1.mdl", "models/iceshot2.mdl",
-	"models/lball.mdl", "models/muzzle1.spr",
-	"models/stice.mdl", "models/stlghtng.mdl", "models/stclrbm.mdl"
-};
-
-static qmodel_t	*hwcl_tent_models[HWM_COUNT];
-static qboolean	hwcl_tent_model_tried[HWM_COUNT];
+_Static_assert (HWM_COUNT == 87, "cl_tent.rs effect model layout");
+extern int HWCL_TryTEntModel (int id, qmodel_t **out, const char **missing);
+extern void HWCL_ClearTEntModels (void);
 
 /* Resolved on first use and then remembered, found or not: a missing
  * model is one filesystem search per map, not one per explosion. */
 static qmodel_t *HWCL_TEntModel (int id)
 {
-	if (id < 0 || id >= HWM_COUNT)
-		return NULL;
-	if (!hwcl_tent_model_tried[id])
-	{
-		hwcl_tent_model_tried[id] = true;
-		hwcl_tent_models[id] = Mod_ForName (hwcl_tent_model_names[id], false);
-		if (!hwcl_tent_models[id])
-			Con_DPrintf ("HexenWorld temp entity model %s not found; "
-					"its effects will not draw\n",
-					hwcl_tent_model_names[id]);
-	}
-	return hwcl_tent_models[id];
+	qmodel_t *model = NULL;
+	const char *missing = NULL;
+	Host_Propagate (HWCL_TryTEntModel (id, &model, &missing));
+	if (missing)
+		Con_DPrintf ("HexenWorld temp entity model %s not found; "
+				"its effects will not draw\n", missing);
+	return model;
 }
 
 /* ------------------------------------------------------------------ */
@@ -226,63 +198,19 @@ enum
 	HWS_COUNT
 };
 
-/* The original's CL_InitTEnts list, less the ones no temp entity plays
- * (tink1 is Hexen II's, and cl_tent.rs already has it; hammersound and
- * buzzbee belong to the entity-effect updaters).  Its swordExplode and
- * axeExplode were both weapons/explode.wav and are HWS_EXPLODE here. */
-static const char *const hwcl_tent_sound_names[HWS_COUNT - HWS_EXPLODE] =
-{
-	"weapons/explode.wav",
-	"necro/bonenhit.wav", "necro/bonenwal.wav", "necro/bonephit.wav",
-	"raven/death.wav", "raven/ravengo.wav",
-	"crusader/icehit.wav", "crusader/icewall.wav", "misc/icestatx.wav",
-	"crusader/blizzard.wav",
-	"crusader/sunhum.wav", "crusader/sunhit.wav", "crusader/lghtn1.wav",
-	"crusader/lghtn2.wav",
-	"paladin/axric1.wav", "weapons/fbfire.wav", "weapons/exphuge.wav",
-	"player/telefrag.wav",
-	"player/megagib.wav", "player/gib1.wav", "player/gib2.wav",
-	"paladin/purfire.wav", "weapons/expsmall.wav",
-	"succubus/acidhit.wav", "succubus/dropfizz.wav", "succubus/flamend.wav",
-	"misc/teleprt1.wav", "misc/teleprt2.wav", "misc/teleprt3.wav",
-	"misc/teleprt4.wav", "misc/teleprt5.wav"
-};
-
+_Static_assert (HWS_EXPLODE == 4 && HWS_COUNT == 35, "cl_tent.rs sound bank layout");
 static sfx_t	*hwcl_tent_sfx[HWS_COUNT];
 
-/* HWCL_TryLoadSounds has rebuilt H2's sound bank. Acquire HW's four native
- * impact slots independently, never the Quake overrides. */
-extern int CL_TryPrecacheImpactSounds (sfx_t *out[4]);
+extern int HWCL_TryPrecacheTEntSounds (sfx_t *out[HWS_COUNT]);
 static int HWCL_PrecacheTEntSounds (void)
 {
-	int	i;
-
-	int status = CL_TryPrecacheImpactSounds (hwcl_tent_sfx);
-	if (status)
-		return status;
-	for (i = HWS_EXPLODE; i < HWS_COUNT; i++)
-		hwcl_tent_sfx[i] = S_PrecacheSound (hwcl_tent_sound_names[i - HWS_EXPLODE]);
-	return 0;
+	return HWCL_TryPrecacheTEntSounds (hwcl_tent_sfx);
 }
 
-/* The original's TempSoundChannel: cycle -1..-20 so no two temp sounds
- * share an entity number. */
-static int HWCL_TempSoundChannel (void)
-{
-	static int	last = -1;
-
-	last--;
-	if (last < -20)
-		last = -1;
-	return last;
-}
-
-/* A NULL handle (not precached yet, or cleared) is a no-op in
- * S_StartSound. */
+extern int HWCL_TryTEntSound (int channel, sfx_t *sample, vec3_t pos);
 static void HWCL_TEntSoundChan (int entchannel, int id, vec3_t pos)
 {
-	S_StartSound (HWCL_TempSoundChannel (), entchannel, hwcl_tent_sfx[id],
-			pos, 1, 1);
+	Host_Propagate (HWCL_TryTEntSound (entchannel, hwcl_tent_sfx[id], pos));
 }
 
 static void HWCL_TEntSound (int id, vec3_t pos)
@@ -302,43 +230,17 @@ static void HWCL_ClearTempEntities (void)
 {
 	memset (hwcl_explosions, 0, sizeof(hwcl_explosions));
 	memset (hwcl_explosion_ents, 0, sizeof(hwcl_explosion_ents));
-	memset (hwcl_tent_models, 0, sizeof(hwcl_tent_models));
-	memset (hwcl_tent_model_tried, 0, sizeof(hwcl_tent_model_tried));
+	HWCL_ClearTEntModels ();
 	memset (hwcl_tent_sfx, 0, sizeof(hwcl_tent_sfx));
 	hwcl_ice_sound_time = .6;
 }
 
-/* CL_AllocExplosion: the first free slot, else the one that started
- * longest ago -- and, if every slot starts in the future, slot 0, as the
- * original did.  The slot comes back zeroed. */
+/* Only the simulation slot is recycled. Its linked entity stays live. */
 static hwcl_explosion_t *HWCL_AllocExplosion (void)
 {
-	int	i, idx;
-	double	time;
-
-	for (i = 0; i < HWCL_MAX_EXPLOSIONS; i++)
-	{
-		if (!hwcl_explosions[i].model)
-			break;
-	}
-	if (i < HWCL_MAX_EXPLOSIONS)
-		idx = i;
-	else
-	{
-		idx = 0;
-		time = cl.time;
-		for (i = 0; i < HWCL_MAX_EXPLOSIONS; i++)
-		{
-			if (hwcl_explosions[i].startTime < time)
-			{
-				time = hwcl_explosions[i].startTime;
-				idx = i;
-			}
-		}
-	}
-
-	memset (&hwcl_explosions[idx], 0, sizeof(hwcl_explosion_t));
-	hwcl_explosion_gen[idx]++;
+	int idx = HWCL_AllocExplosionSlot (hwcl_explosions, hwcl_explosion_gen,
+			HWCL_MAX_EXPLOSIONS, sizeof(hwcl_explosion_t),
+			offsetof(hwcl_explosion_t, model), offsetof(hwcl_explosion_t, startTime), cl.time);
 	hwcl_tent_allocs++;
 	return &hwcl_explosions[idx];
 }
@@ -630,10 +532,15 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex)
 	}
 }
 
+_Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke == 18 &&
+		(DRF_TRANSLUCENT | MLS_ABSLIGHT) == 135, "cl_tent.rs chunk presentation");
+extern int HWCL_StepChunk (hwcl_explosion_t *ex, int material, int moving,
+		double now, double dt, double gravity);
+
 static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
 	vec3_t	oldorg;
-	int	moving = 1;
+	int	trail, moving = 1;
 
 	if (!HWCL_TEntEmpty (ex->origin))
 	{	/* collided with world */
@@ -658,51 +565,12 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 			}
 		}
 
-		VectorClear (ex->velocity);
-		VectorClear (ex->avel);
 		moving = 0;
 	}
 
-	if (cl.time + host_frametime * 5 > ex->endTime)
-	{	/* chunk leaves in 5 frames about */
-		switch ((int)ex->data)
-		{
-		case THINGTYPE_METEOR:
-			if (cl.time + host_frametime * 4 < ex->endTime)
-				ex->abslight = 200;	/* just crossed the threshold */
-			else	ex->abslight -= 35;
-			ex->flags |= DRF_TRANSLUCENT|MLS_ABSLIGHT;
-			ex->scale *= 1.4;
-			ex->angles[0] += 20;
-			break;
-		default:
-			ex->scale *= .8;
-			break;
-		}
-	}
-
-	ex->velocity[2] -= host_frametime * movevars.gravity;
-
-	/* The original passed HW trail numbers 16 and 1 raw; in HW's numbering
-	 * those were grenade smoke and smoke.  Hexen II numbers its trails
-	 * differently, so they are named here. */
-	switch ((int)ex->data)
+	trail = HWCL_StepChunk (ex, (int)ex->data, moving, cl.time, host_frametime, movevars.gravity);
+	if (trail == rt_smoke)
 	{
-	case THINGTYPE_FLESH:
-		if (moving)
-			R_RocketTrail (ex->oldorg, ex->origin, rt_blood);
-		break;
-	case THINGTYPE_ICE:
-		ex->velocity[2] += host_frametime * movevars.gravity * 0.5;	/* lower gravity for ice */
-		if (moving)
-			R_RocketTrail (ex->oldorg, ex->origin, rt_ice);
-		break;
-	case THINGTYPE_ACID:
-	case THINGTYPE_GREENFLESH:
-		if (moving)
-			R_RocketTrail (ex->oldorg, ex->origin, rt_grensmoke);
-		break;
-	case THINGTYPE_METEOR:
 		VectorCopy (ex->oldorg, oldorg);
 		if (!moving)
 		{	/* resting meteors still give off smoke */
@@ -711,23 +579,9 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 			oldorg[2] += 16;
 		}
 		R_RocketTrail (oldorg, ex->origin, rt_smoke);
-		break;
 	}
-}
-
-static void HWCL_MissileFlashThink (hwcl_explosion_t *ex)
-{
-	ex->abslight -= (0.05*256);
-	ex->scale += 5;
-	if (ex->abslight < (0.05*256))
-		ex->endTime = ex->startTime;	/* remove */
-}
-
-static void HWCL_TeleportFlashThink (hwcl_explosion_t *ex)
-{
-	ex->scale -= 15;
-	if (ex->scale < 10)
-		ex->endTime = ex->startTime;
+	else if (trail >= 0)
+		R_RocketTrail (ex->oldorg, ex->origin, trail);
 }
 
 /* remove tent if not in open air */
@@ -735,32 +589,6 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 {
 	if (!HWCL_TEntEmpty (ex->origin))
 		ex->endTime = ex->startTime;
-}
-
-static void HWCL_SwordFrameFunc (hwcl_explosion_t *ex)
-{
-	ex->scale = (ex->endTime - cl.time)*150 + 1;
-	if (((int)(cl.time * 20.0)) % 2)
-		ex->skin = 0;
-	else	ex->skin = 1;
-}
-
-static void HWCL_ZapFrameFunc (hwcl_explosion_t *ex)
-{
-	ex->scale = (ex->endTime - cl.time)*(150/.3) + 1;
-	if (((int)(cl.time * 20.0)) % 2)
-		ex->skin = 0;
-	else	ex->skin = 1;
-}
-
-static void HWCL_FireBallUpdate (hwcl_explosion_t *ex)
-{
-	ex->scale = (int)(((cl.time - ex->startTime) / 1.0) * 250) + 1;
-}
-
-static void HWCL_SunBallUpdate (hwcl_explosion_t *ex)
-{
-	ex->scale = 121 - (int)(((cl.time - ex->startTime) / .8) * 120);
 }
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
@@ -882,30 +710,18 @@ static void HWCL_UpdateBloodRain (hwcl_explosion_t *ex)
 		ex->endTime = cl.time - 1;
 }
 
-static void HWCL_SmokeRingFrameFunc (hwcl_explosion_t *ex)
-{
-	if (cl.time - ex->startTime < .3)
-		ex->skin = 0;
-	else if (cl.time - ex->startTime < .6)
-		ex->skin = 1;
-	else if (cl.time - ex->startTime < .9)
-		ex->skin = 2;
-	else
-		ex->skin = 3;
-}
+extern int HWCL_EmitPurifyRing (double dt, int roll);
+extern int HWCL_EmitAcidPuff (double now, double dt);
+enum { HWPUFF_EMIT = 1, HWPUFF_STOP = 2 };
+extern int HWCL_TeleportPuff (double now, double dt, double end);
 
 static void HWCL_UpdatePurify2 (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*ex2;
-	int	numSprites;
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_purify);
 
-	if (host_frametime <= 0.05)
-		numSprites = 20;
-	else	numSprites = 8;
-
-	if ((rand() % 100) / 100.0 < numSprites * host_frametime)
+	if (HWCL_EmitPurifyRing (host_frametime, rand() % 100))
 	{
 		ex2 = HWCL_NewExplosion (HWM_RING);
 		if (!ex2)
@@ -919,7 +735,7 @@ static void HWCL_UpdatePurify2 (hwcl_explosion_t *ex)
 		ex2->exflags |= HWEX_STILL_FRAME;
 		ex2->data = 0;
 		ex2->skin = 0;
-		ex2->frameFunc = HWCL_SmokeRingFrameFunc;
+		ex2->animation = HWANIM_SMOKE_RING;
 		ex2->velocity[2] = 15.0;
 		ex2->flags |= DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER;
 	}
@@ -955,13 +771,10 @@ static void HWCL_UpdateAcidBall (hwcl_explosion_t *ex)
 static void HWCL_UpdateAcidBlob (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*ex2;
-	int	testVal, testVal2;
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_acidball);
 
-	testVal = (int)(cl.time * 10.0);
-	testVal2 = (int)((cl.time - host_frametime)*10.0);
-	if (testVal != testVal2 && !(testVal % 2))
+	if (HWCL_EmitAcidPuff (cl.time, host_frametime))
 	{
 		ex2 = HWCL_NewExplosion (HWM_MUZZLE1);
 		if (!ex2)
@@ -1003,15 +816,13 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*ex2;
 	float	angle;
-	int	testVal, testVal2;
+	int	action = HWCL_TeleportPuff (cl.time, host_frametime, ex->endTime);
 	vec3_t	tvec;
 
-	if (ex->endTime - cl.time <= 1.2)
+	if (action & HWPUFF_STOP)
 		ex->frameFunc = NULL;
 
-	testVal = (int)(cl.time * 10.0);
-	testVal2 = (int)((cl.time - host_frametime)*10.0);
-	if (testVal != testVal2 && !(testVal % 3))
+	if (action & HWPUFF_EMIT)
 	{
 		ex2 = HWCL_NewExplosion (HWM_SM_BLUE);
 		if (ex2)
@@ -1585,7 +1396,7 @@ static void HWCL_TEntEffect (int type)
 			return;
 		VectorCopy (pos, ex->origin);
 		VectorCopy (vel, ex->angles);
-		ex->frameFunc = HWCL_MissileFlashThink;
+		ex->animation = HWANIM_MISSILE;
 		ex->startTime = cl.time;
 		ex->endTime = ex->startTime + 2;
 		ex->exflags = HWEX_ROTATE;
@@ -1639,7 +1450,7 @@ static void HWCL_TEntEffect (int type)
 		if (ex)
 		{
 			VectorCopy (pos, ex->origin);
-			ex->frameFunc = HWCL_TeleportFlashThink;
+			ex->animation = HWANIM_TELEPORT;
 			ex->startTime = cl.time;
 			ex->endTime = ex->startTime + 2;
 			/* the original's avel is unused: no HWEX_ROTATE */
@@ -1707,7 +1518,7 @@ static void HWCL_TEntEffect (int type)
 			ex->abslight = 128;
 			ex->skin = 0;
 			ex->scale = 100;
-			ex->frameFunc = HWCL_SwordFrameFunc;
+			ex->animation = HWANIM_SWORD;
 		}
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
@@ -1796,7 +1607,7 @@ static void HWCL_TEntEffect (int type)
 			ex->scale = 1;
 			ex->startTime = cl.time;
 			ex->endTime = ex->startTime + 1.0;
-			ex->frameFunc = HWCL_FireBallUpdate;
+			ex->animation = HWANIM_FIREBALL;
 			ex->exflags = HWEX_ROTATE;
 			ex->avel[0] = 50;
 			ex->avel[1] = 50;
@@ -1817,12 +1628,10 @@ static void HWCL_TEntEffect (int type)
 			if (!ex)
 				continue;
 			VectorCopy (pos, ex->origin);
-			if (i)
-				ex->frameFunc = NULL;	/* the original's sunPowerUpdate was empty */
-			else
+			if (!i)
 			{
 				ex->flags |= DRF_TRANSLUCENT;
-				ex->frameFunc = HWCL_SunBallUpdate;
+				ex->animation = HWANIM_SUNBALL;
 			}
 			ex->flags |= MLS_ABSLIGHT|SCALE_TYPE_UNIFORM|SCALE_ORIGIN_CENTER;
 			ex->abslight = 128;
@@ -2653,7 +2462,7 @@ static void HWCL_TEntChainLightning (int ent, vec3_t *points, int numTargs)
 		ex->abslight = 224;
 		ex->skin = rand() & 1;
 		ex->scale = 150;
-		ex->frameFunc = HWCL_ZapFrameFunc;
+		ex->animation = HWANIM_ZAP;
 	}
 }
 
@@ -2693,25 +2502,10 @@ void HWCL_UpdateTempEntities (void)
 			continue;
 		}
 
-		VectorCopy (ex->origin, ex->oldorg);
-
-		/* set the current frame so i finish anim at endTime */
-		if (ex->exflags & HWEX_STILL_FRAME)
-			f = (int)ex->data;
-		else if (ex->endTime > ex->startTime)
-			f = (ex->model->numframes - 1) * (cl.time - ex->startTime) /
-					(ex->endTime - ex->startTime);
-		else
-			f = 0;
-
-		VectorMA (ex->origin, host_frametime, ex->velocity, ex->origin);
-		VectorMA (ex->velocity, host_frametime, ex->accel, ex->velocity);
-		if (ex->exflags & HWEX_ROTATE)
-			VectorMA (ex->angles, host_frametime, ex->avel, ex->angles);
-
-		/* startTime in the future delays showing and thinking; it
-		 * still moves */
-		if (ex->startTime > cl.time)
+		/* A delayed effect moves but does not draw or think yet. */
+		f = HWCL_StepExplosion (ex, cl.time, host_frametime, ex->model->numframes,
+				ex->exflags & HWEX_ROTATE, ex->exflags & HWEX_STILL_FRAME, ex->data);
+		if (f < 0)
 			continue;
 
 		gen = hwcl_explosion_gen[i];
@@ -2743,9 +2537,7 @@ void HWCL_UpdateTempEntities (void)
 		 * frame, so pin them. */
 		numframes = ex->model->numframes;
 		if (f >= numframes)
-			f = numframes - 1;
-		if (f < 0)
-			f = 0;
+			f = numframes > 0 ? numframes - 1 : 0;
 
 		/* The one place an explosion entity is written.  Cleared on
 		 * this explosion's first draw, so nothing (alias lerp state

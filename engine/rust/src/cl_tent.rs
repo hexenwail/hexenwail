@@ -22,6 +22,196 @@ const TAR: i32 = 4;
 const WIZ: i32 = 7;
 const KNIGHT: i32 = 8;
 
+// Numeric prefix of hwcl_explosion_t. The model, callbacks and renderer
+// state stay in C and are not borrowed during the motion step.
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct ExplosionMotion {
+    origin: Vec3,
+    previous: Vec3,
+    start: f64,
+    end: f64,
+    velocity: Vec3,
+    acceleration: Vec3,
+    angles: Vec3,
+    angular_velocity: Vec3,
+    flags: i32,
+    light: i32,
+    effect_flags: i32,
+    skin: i32,
+    scale: i32,
+    animation: i32,
+}
+
+// Called after any collision sound or blood splash, before the trail draws.
+// Return H2 renderer trail numbers, not the original HW wire numbering.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_StepChunk"]
+extern "C" fn step_chunk(
+    ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
+) -> i32 {
+    const FLESH: i32 = 4;
+    const ICE: i32 = 18;
+    const ACID: i32 = 21;
+    const METEOR: i32 = 22;
+    const GREEN_FLESH: i32 = 23;
+    if moving == 0 {
+        ex.velocity = [0.0; 3];
+        ex.angular_velocity = [0.0; 3];
+    }
+    if now + dt * 5.0 > ex.end {
+        if material == METEOR {
+            ex.light = if now + dt * 4.0 < ex.end { 200 } else { ex.light - 35 };
+            ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+            ex.scale = (ex.scale as f64 * 1.4) as i32;
+            ex.angles[0] += 20.0;
+        } else {
+            ex.scale = (ex.scale as f64 * 0.8) as i32;
+        }
+    }
+    let fall = dt * gravity;
+    ex.velocity[2] = (ex.velocity[2] as f64 - fall) as f32;
+    if material == ICE {
+        // Preserve the intermediate float rounding of the two C assignments.
+        ex.velocity[2] = (ex.velocity[2] as f64 + fall * 0.5) as f32;
+    }
+    match material {
+        METEOR => 1, // Smoke even at rest; the host jitters its origin.
+        _ if moving == 0 => -1,
+        FLESH => 2,
+        ICE => 8,
+        ACID | GREEN_FLESH => 18,
+        _ => -1,
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_EmitPurifyRing"]
+extern "C" fn emit_purify_ring(dt: f64, roll: i32) -> i32 {
+    // The host draws once after the trail, even at a guaranteed spawn rate.
+    let rate = if dt <= 0.05 { 20.0 } else { 8.0 };
+    (roll as f64 / 100.0 < rate * dt) as i32
+}
+
+// Only the tick we land on can emit. Do not replay skipped tenths.
+#[cfg(feature = "cl_hw_serverdata")]
+fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
+    let tick = (now * 10.0) as i32;
+    tick != ((now - dt) * 10.0) as i32 && tick % period == 0
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_EmitAcidPuff"]
+extern "C" fn emit_acid_puff(now: f64, dt: f64) -> i32 {
+    puff_tick(now, dt, 2) as i32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TeleportPuff"]
+extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
+    // HWPUFF_STOP disables future calls, not the current tick's emission.
+    const STOP: i32 = 2;
+    puff_tick(now, dt, 3) as i32 | if end - now <= 1.2 { STOP } else { 0 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_StepExplosion"]
+extern "C" fn step_explosion(
+    ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, rotate: i32, still: i32, data: f32,
+) -> i32 {
+    ex.previous = ex.origin;
+    for i in 0..3 {
+        // VectorMA promotes to double through host_frametime and rounds
+        // only on assignment. Position uses the pre-acceleration velocity.
+        ex.origin[i] = (ex.origin[i] as f64 + dt * ex.velocity[i] as f64) as f32;
+        ex.velocity[i] = (ex.velocity[i] as f64 + dt * ex.acceleration[i] as f64) as f32;
+        if rotate != 0 {
+            ex.angles[i] = (ex.angles[i] as f64 + dt * ex.angular_velocity[i] as f64) as f32;
+        }
+    }
+    // Reserve -1 for a delayed start. C clamps the upper bound against
+    // the model selected by the subsequent think callback.
+    if ex.start > now { return -1; }
+    let frame = if still != 0 {
+        (data as i32).max(0)
+    } else if ex.end > ex.start && frames > 1 {
+        ((frames - 1) as f64 * (now - ex.start) / (ex.end - ex.start)) as i32
+    } else {
+        0
+    };
+    // HWANIM_* in cl_hw_tent_fx.inc. Flash expiry affects the next
+    // update, not the frame already selected for this draw.
+    const MISSILE: i32 = 1;
+    const TELEPORT: i32 = 2;
+    const SWORD: i32 = 3;
+    const ZAP: i32 = 4;
+    const FIREBALL: i32 = 5;
+    const SUNBALL: i32 = 6;
+    const SMOKE_RING: i32 = 7;
+    match ex.animation {
+        MISSILE => {
+            const FADE: f64 = 0.05 * 256.0;
+            ex.light = (ex.light as f64 - FADE) as i32;
+            ex.scale += 5;
+            if (ex.light as f64) < FADE { ex.end = ex.start; }
+        }
+        TELEPORT => {
+            ex.scale -= 15;
+            if ex.scale < 10 { ex.end = ex.start; }
+        }
+        SWORD | ZAP => {
+            let rate = if ex.animation == SWORD { 150.0 } else { 150.0 / 0.3 };
+            ex.scale = ((ex.end - now) * rate + 1.0) as i32;
+            ex.skin = 1 - ((now * 20.0) as i32 & 1);
+        }
+        FIREBALL => ex.scale = ((now - ex.start) * 250.0) as i32 + 1,
+        SUNBALL => ex.scale = 121 - ((now - ex.start) / 0.8 * 120.0) as i32,
+        SMOKE_RING => {
+            let age = now - ex.start;
+            ex.skin = [0.3, 0.6, 0.9].partition_point(|&threshold| age >= threshold) as i32;
+        }
+        _ => {}
+    }
+    frame
+}
+
+/// # Safety
+/// The client exclusively owns count > 0 C explosion records and a disjoint
+/// generation array of the same length. Offsets select aligned, initialized
+/// model pointers and start times. Renderer entities are separate storage.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_AllocExplosionSlot"]
+unsafe extern "C" fn alloc_explosion_slot(
+    pool: *mut u8, generations: *mut u32, count: i32, stride: usize,
+    model_offset: usize, start_offset: usize, now: f64,
+) -> i32 {
+    let mut chosen = 0;
+    let mut oldest = now;
+    for i in 0..count as usize {
+        // SAFETY: The caller supplies the native record stride and field offsets.
+        let slot = unsafe { pool.add(i * stride) };
+        if unsafe { slot.add(model_offset).cast::<*mut u8>().read() }.is_null() {
+            chosen = i;
+            break;
+        }
+        // Strict comparison keeps the first tie and defaults to slot zero
+        // when every occupied slot starts at or after the current time.
+        let start = unsafe { slot.add(start_offset).cast::<f64>().read() };
+        if start < oldest {
+            oldest = start;
+            chosen = i;
+        }
+    }
+    // SAFETY: The selected record and counter exist even on a full pool.
+    // Zero is the C reset representation, including the think callback.
+    unsafe {
+        ptr::write_bytes(pool.add(chosen * stride), 0, stride);
+        let generation = generations.add(chosen);
+        *generation = (*generation).wrapping_add(1);
+    }
+    chosen as i32
+}
+
 // Private Quake copies are cached first. The last two have no Hexen II
 // fallback. Rebuild all slots after every clear of the engine sound table.
 const NAMES: [&core::ffi::CStr; 7] = [
@@ -34,26 +224,168 @@ const NAMES: [&core::ffi::CStr; 7] = [
     c"hknight/hit.wav",
 ];
 
-extern "C" {
-    fn Host_TryPrecacheSound(name: Text, out: *mut Sound) -> i32;
+#[cfg(feature = "cl_hw_serverdata")]
+mod hw_models {
+    use super::{ptr, Text};
+    type Model = *mut u8;
+    extern "C" {
+        fn Host_TryLoadModel(name: Text, out: *mut Model) -> i32;
+    }
+
+    // HWM_GEN_EXPL through HWM_STCLRBM, in the effect reader's enum order.
+    const PATHS: [&core::ffi::CStr; 87] = [
+        c"models/gen_expl.spr", c"models/sm_expld.spr", c"models/bg_expld.spr",
+        c"models/fl_expld.spr",
+        c"models/arrowhit.mdl", c"models/whtsmk1.spr", c"models/redsmk1.spr",
+        c"models/splnter1.mdl", c"models/splnter2.mdl", c"models/splnter3.mdl",
+        c"models/splnter4.mdl",
+        c"models/shard1.mdl", c"models/shard2.mdl", c"models/shard3.mdl",
+        c"models/shard4.mdl", c"models/shard5.mdl",
+        c"models/metlchk1.mdl", c"models/metlchk2.mdl", c"models/metlchk3.mdl",
+        c"models/metlchk4.mdl",
+        c"models/flesh1.mdl", c"models/flesh2.mdl", c"models/flesh3.mdl",
+        c"models/schunk1.mdl", c"models/schunk2.mdl", c"models/schunk3.mdl",
+        c"models/schunk4.mdl",
+        c"models/clshard1.mdl", c"models/clshard2.mdl", c"models/clshard3.mdl",
+        c"models/clshard4.mdl",
+        c"models/leafchk1.mdl", c"models/leafchk2.mdl", c"models/leafchk3.mdl",
+        c"models/hay1.mdl", c"models/hay2.mdl", c"models/hay3.mdl",
+        c"models/clthchk1.mdl", c"models/clthchk2.mdl", c"models/clthchk3.mdl",
+        c"models/shard.mdl", c"models/tempmetr.mdl", c"models/sucwp2p.mdl",
+        c"models/sflesh1.mdl", c"models/sflesh2.mdl", c"models/sflesh3.mdl",
+        c"models/ghost.spr", c"models/boneshrd.mdl", c"models/icehit.spr",
+        c"models/handfx.mdl",
+        c"models/teleport.mdl", c"models/telesmk2.spr", c"models/vorpshok.mdl",
+        c"models/spark.spr", c"models/xpspblue.spr",
+        c"models/spark0.spr", c"models/blast.mdl", c"models/stsunsf1.mdl",
+        c"models/stsunsf2.mdl", c"models/stsunsf3.mdl",
+        c"models/stsunsf4.mdl", c"models/xplod29.spr", c"models/fcircle.spr",
+        c"models/bspark.spr", c"models/sm_blue.spr",
+        c"models/null.spr", c"models/axplsn_1.spr", c"models/axplsn_2.spr",
+        c"models/axplsn_5.spr",
+        c"models/firewal1.spr", c"models/firewal4.spr", c"models/firewal5.spr",
+        c"models/flamestr.spr", c"models/fboom.spr",
+        c"models/sucwp1p.mdl", c"models/axblade.mdl", c"models/axtail.mdl",
+        c"models/drgnball.mdl", c"models/ring.mdl",
+        c"models/vorpshot.mdl", c"models/iceshot1.mdl", c"models/iceshot2.mdl",
+        c"models/lball.mdl", c"models/muzzle1.spr",
+        c"models/stice.mdl", c"models/stlghtng.mdl", c"models/stclrbm.mdl",
+    ];
+
+    // None is untried; Some(null) suppresses repeated searches and warnings.
+    static mut CACHE: [Option<Model>; PATHS.len()] = [None; PATHS.len()];
+
+    /// # Safety
+    /// Clear on the client thread before the next map reuses model handles.
+    #[export_name = "HWCL_ClearTEntModels"]
+    unsafe extern "C" fn clear() {
+        // SAFETY: No effect lookup holds a borrow into the cache.
+        unsafe { CACHE = [None; PATHS.len()] };
+    }
+
+    /// # Safety
+    /// The client thread supplies disjoint, null-initialized outputs. The
+    /// mixer-independent model loader writes synchronously or returns an exit.
+    #[export_name = "HWCL_TryTEntModel"]
+    unsafe extern "C" fn lookup(id: i32, out: *mut Model, missing: *mut Text) -> i32 {
+        let i = id as usize;
+        let Some(path) = PATHS.get(i) else { return 0 };
+        // SAFETY: PATHS and CACHE have identical bounds. Copy the entry
+        // before calling the host, which can itself run loading callbacks.
+        if let Some(model) = unsafe { CACHE[i] } {
+            unsafe { *out = model };
+            return 0;
+        }
+        // SAFETY: Mark attempted before dispatch to prevent recursive loads.
+        // The static path and caller's output survive the checked callback.
+        unsafe { CACHE[i] = Some(ptr::null_mut()) };
+        let status = unsafe { Host_TryLoadModel(path.as_ptr(), out) };
+        if status != 0 { return status; }
+        // SAFETY: Publish only after a normal return. Report a miss once.
+        unsafe {
+            CACHE[i] = Some(*out);
+            if (*out).is_null() { *missing = path.as_ptr(); }
+        }
+        0
+    }
 }
 
-// Both hosts acquire ric1..3 and r_exp3, in order, after a sound-table
-// reset. Keep separate handles: HW clears its bank on disconnect, and a
-// second precache may retry a sample that failed to load.
+extern "C" {
+    fn Host_TryPrecacheSound(name: Text, out: *mut Sound) -> i32;
+    fn Host_TrySound(ent: i32, channel: i32, sound: Sound, org: *mut f32,
+                     volume: f32, attenuation: f32) -> i32;
+}
+
 /// # Safety
-/// Call on the mixer-owning client thread with four consecutive writable
-/// sound slots. The host must return cancellation without unwinding.
-#[no_mangle]
-unsafe extern "C" fn CL_TryPrecacheImpactSounds(out: *mut Sound) -> i32 {
-    for (i, name) in NAMES[1..5].iter().enumerate() {
-        // SAFETY: four static names, one synchronous write per output slot.
+/// The client mixer accepts a live or null sample and synchronously consumes
+/// the three position coordinates. No host exit may unwind through Rust.
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
+unsafe fn play_effect(ent: i32, channel: i32, sample: Sound, pos: *mut f32) -> i32 {
+    // SAFETY: Both protocols use full volume and normal attenuation.
+    unsafe { Host_TrySound(ent, channel, sample, pos, 1.0, 1.0) }
+}
+
+/// # Safety
+/// As for play_effect, called only by the client thread.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryTEntSound"]
+unsafe extern "C" fn hw_sound(channel: i32, sample: Sound, pos: *mut f32) -> i32 {
+    // Raven decrements before use, including misses. The sequence survives
+    // map changes and advances even if playback cancels the current frame.
+    static mut LAST: i32 = -1;
+    // SAFETY: The client thread owns the cursor. Finish updating it before
+    // entering the mixer, without holding a reference across the callback.
+    unsafe {
+        LAST = if LAST == -20 { -1 } else { LAST - 1 };
+        play_effect(LAST, channel, sample, pos)
+    }
+}
+
+// HW slots after the four native impacts, in HWS_EXPLODE..HWS_COUNT order.
+// The sword and axe explosions share weapons/explode.wav.
+#[cfg(feature = "cl_hw_serverdata")]
+const HW_EFFECTS: [&core::ffi::CStr; 31] = [
+    c"weapons/explode.wav",
+    c"necro/bonenhit.wav", c"necro/bonenwal.wav", c"necro/bonephit.wav",
+    c"raven/death.wav", c"raven/ravengo.wav",
+    c"crusader/icehit.wav", c"crusader/icewall.wav", c"misc/icestatx.wav",
+    c"crusader/blizzard.wav",
+    c"crusader/sunhum.wav", c"crusader/sunhit.wav", c"crusader/lghtn1.wav",
+    c"crusader/lghtn2.wav",
+    c"paladin/axric1.wav", c"weapons/fbfire.wav", c"weapons/exphuge.wav",
+    c"player/telefrag.wav",
+    c"player/megagib.wav", c"player/gib1.wav", c"player/gib2.wav",
+    c"paladin/purfire.wav", c"weapons/expsmall.wav",
+    c"succubus/acidhit.wav", c"succubus/dropfizz.wav", c"succubus/flamend.wav",
+    c"misc/teleprt1.wav", c"misc/teleprt2.wav", c"misc/teleprt3.wav",
+    c"misc/teleprt4.wav", c"misc/teleprt5.wav",
+];
+
+/// # Safety
+/// The mixer thread owns one writable slot per static name. The host
+/// returns cancellation without unwinding or retaining the output pointer.
+unsafe fn load_bank(out: *mut Sound, names: &[&'static core::ffi::CStr]) -> i32 {
+    for (i, name) in names.iter().enumerate() {
+        // SAFETY: No bank borrow spans a callback. Publish in slot order.
         let status = unsafe { Host_TryPrecacheSound(name.as_ptr(), out.add(i)) };
         if status != 0 {
             return status;
         }
     }
     0
+}
+
+/// # Safety
+/// The client supplies HWS_COUNT writable slots, independent of the H2 bank.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryPrecacheTEntSounds"]
+unsafe extern "C" fn hw_precache(out: *mut Sound) -> i32 {
+    // HW skips tink and never inherits the private Quake overrides.
+    // SAFETY: The first four slots hold the shared native impacts.
+    let status = unsafe { load_bank(out, &NAMES[1..5]) };
+    if status != 0 { return status; }
+    // SAFETY: The remaining 31 slots follow the C effect enum.
+    unsafe { load_bank(out.add(4), &HW_EFFECTS) }
 }
 
 #[cfg(feature = "engine_storage")]
@@ -93,11 +425,8 @@ unsafe fn precache() -> crate::vm_callback::VmResult<()> {
             })?;
         }
     }
-    // SAFETY: slot seven holds tink; the remaining four are contiguous.
-    crate::vm_callback::status(unsafe {
-        Host_TryPrecacheSound(NAMES[0].as_ptr(), &raw mut SOUNDS[7])
-    })?;
-    crate::vm_callback::status(unsafe { CL_TryPrecacheImpactSounds(&raw mut SOUNDS[8]) })
+    // SAFETY: Slots 7..12 hold tink followed by the four native impacts.
+    crate::vm_callback::status(unsafe { load_bank(&raw mut SOUNDS[7], &NAMES[..5]) })
 }
 
 #[forbid(unsafe_code)]
@@ -177,14 +506,6 @@ mod live {
         fn R_LavaSplash(org: *mut Vec3);
         fn R_TeleportSplash(org: *mut Vec3);
         fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const [f32; 10]) -> i32;
-        fn Host_TrySound(
-            ent: i32,
-            channel: i32,
-            sound: Sound,
-            org: *mut f32,
-            volume: f32,
-            attenuation: f32,
-        ) -> i32;
         fn rand() -> i32;
     }
     crate::vm_export!(CL_ParseTEnt, CL_TryParseTEnt, parse());
@@ -280,7 +601,7 @@ mod live {
         if !sample.is_null() {
             // SAFETY: a nonnull cache entry and the local position remain
             // live through this checked mixer call.
-            status(unsafe { Host_TrySound(-1, 0, sample, e.pos.as_mut_ptr(), 1.0, 1.0) })?;
+            status(unsafe { play_effect(-1, 0, sample, e.pos.as_mut_ptr()) })?;
         }
         Ok(())
     }
