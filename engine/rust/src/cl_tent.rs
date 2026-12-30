@@ -28,9 +28,7 @@ const LIGHTNING2: i32 = 6;
 const LIGHTNING3: i32 = 9;
 const LAVA_SPLASH: i32 = 10;
 const TELEPORT_SPLASH: i32 = 11;
-const SMALL_LIGHTNING: i32 = 24;
-const CHAIN: i32 = 25;
-const FAMINE: i32 = 32;
+use crate::stream_kind as stream;
 
 // Only identical payloads can enter the H2 decoder. In particular HW gunshot
 // carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
@@ -39,8 +37,8 @@ const FAMINE: i32 = 32;
 extern "C" fn hexen2_type(wire: i32) -> i32 {
     match wire {
         SPIKE | SUPER | EXPLODE | WIZ | KNIGHT | LIGHTNING1 | LIGHTNING2 | LIGHTNING3
-        | LAVA_SPLASH | TELEPORT_SPLASH | CHAIN..=FAMINE => wire,
-        62 => SMALL_LIGHTNING,
+        | LAVA_SPLASH | TELEPORT_SPLASH | stream::CHAIN..=stream::FAMINE => wire,
+        62 => stream::SMALL,
         _ => -1,
     }
 }
@@ -1560,10 +1558,10 @@ fn stream_layers(kind: i32) -> &'static [(i32, &'static core::ffi::CStr)] {
         (59, SUNSTAFF_MODELS[2]), (60, SUNSTAFF_MODELS[3]),
     ];
     match kind {
-        26 | 27 => &SUN,
-        28 => &[(85, LIGHTNING_STREAM)],
-        29 => &[(86, COLOR_STREAM)],
-        30 => &[(84, ICE_STREAM)],
+        stream::SUNSTAFF1 | stream::SUNSTAFF2 => &SUN,
+        stream::LIGHTNING => &[(85, LIGHTNING_STREAM)],
+        stream::COLOR => &[(86, COLOR_STREAM)],
+        stream::ICE => &[(84, ICE_STREAM)],
         _ => &[],
     }
 }
@@ -1585,19 +1583,19 @@ struct BeamPlan {
 #[export_name = "HWCL_PlanBeam"]
 extern "C" fn plan_beam(profile: i32, tag: i32, draw: extern "C" fn() -> i32) -> BeamPlan {
     let (kind, duration, attached, skin) = match profile {
-        0 => (26, 0.5, tag == 0, 0), // first sunstaff segment follows the caster
-        1 => (27, 0.8, false, 0),    // powered sunstaff
-        2 => (28, 0.5, false, 0),    // lightning burst
-        3 => (29, 0.1, false, draw() % 5), // cube
-        4 => (30, 0.3, true, 0),     // ice storm
-        5 => (28, 0.3, false, 0),    // chain lightning
+        0 => (stream::SUNSTAFF1, 0.5, tag == 0, 0), // only the first segment follows the caster
+        1 => (stream::SUNSTAFF2, 0.8, false, 0),
+        2 => (stream::LIGHTNING, 0.5, false, 0), // burst
+        3 => (stream::COLOR, 0.1, false, draw() % 5),
+        4 => (stream::ICE, 0.3, true, 0),
+        5 => (stream::LIGHTNING, 0.3, false, 0), // chain lightning
         _ => unreachable!(),
     };
-    let flags = tag + if attached { 16 } else { 0 };
+    let flags = tag + if attached { stream::ATTACHED } else { 0 };
     let layers = stream_layers(kind);
     let mut ids = [0; 4];
     for (id, &(slot, _)) in ids.iter_mut().zip(layers) { *id = slot; }
-    if kind == 27 { ids.swap(0, 1); }
+    if kind == stream::SUNSTAFF2 { ids.swap(0, 1); }
     BeamPlan { kind, flags, skin, duration, count: layers.len() as i32, ids }
 }
 
@@ -2240,27 +2238,26 @@ fn decode_fields(
                 Teleport
             }
         }
-        SMALL_LIGHTNING | CHAIN..=FAMINE => {
+        stream::SMALL..=stream::FAMINE => {
             e.entity = short();
             e.flags = byte();
             e.duration = (byte() as f64 * 0.05) as f32;
-            if e.kind == 29 {
+            if e.kind == stream::COLOR {
                 e.skin = byte();
             }
             e.pos = point();
             e.dest = point();
             match e.kind {
-                SMALL_LIGHTNING => e.models[0] = Some(c"models/stltng2.mdl"),
-                CHAIN => e.models[0] = Some(c"models/stchain.mdl"),
-                31 => e.models[0] = Some(c"models/stmedgaz.mdl"),
-                FAMINE => e.models[0] = Some(c"models/fambeam.mdl"),
+                stream::SMALL => e.models[0] = Some(c"models/stltng2.mdl"),
+                stream::CHAIN => e.models[0] = Some(stream::CHAIN_MODEL),
+                stream::GAZE => e.models[0] = Some(c"models/stmedgaz.mdl"),
+                stream::FAMINE => e.models[0] = Some(c"models/fambeam.mdl"),
+                stream::SUNSTAFF2 => e.models = [
+                    Some(SUNSTAFF_MODELS[4]), None, Some(SUNSTAFF_MODELS[2]), Some(SUNSTAFF_MODELS[3]),
+                ],
                 kind => {
                     for (model, &(_, path)) in e.models.iter_mut().zip(stream_layers(kind)) {
                         *model = Some(path);
-                    }
-                    if kind == 27 {
-                        e.models[0] = Some(SUNSTAFF_MODELS[4]);
-                        e.models[1] = None;
                     }
                 }
             }
