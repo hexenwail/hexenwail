@@ -6,6 +6,44 @@
 const CAPACITY: usize = 32;
 
 #[repr(C)]
+#[derive(Default)]
+struct PackedModels {
+    raven: i32,
+    ravenshot: i32,
+    ball: i32,
+    star: i32,
+}
+
+// Match the server's names, not renderer substitutions. Keep the first
+// matching slot just as the old per-frame name searches did.
+fn index_models(names: &[[u8; 64]]) -> PackedModels {
+    let mut slots = PackedModels::default();
+    for (i, field) in names.iter().enumerate().skip(1) {
+        let name = field.split(|&c| c == 0).next().unwrap_or_default();
+        let slot = if name.eq_ignore_ascii_case(b"models/ravproj.mdl") {
+            &mut slots.raven
+        } else if name.eq_ignore_ascii_case(b"models/vindsht1.mdl") {
+            &mut slots.ravenshot
+        } else if name.eq_ignore_ascii_case(b"models/ball.mdl") {
+            &mut slots.ball
+        } else if name.eq_ignore_ascii_case(b"models/newmmis.mdl") {
+            &mut slots.star
+        } else {
+            continue;
+        };
+        if *slot == 0 { *slot = i as i32; }
+    }
+    slots
+}
+
+#[no_mangle]
+unsafe extern "C" fn HWCL_IndexPackedModels(names: *const [u8; 64], count: i32) -> PackedModels {
+    // The client owns a zero-initialized name table, with count bounded
+    // by the precache reader. No reference survives model installation.
+    index_models(unsafe { core::slice::from_raw_parts(names, count as usize) })
+}
+
+#[repr(C)]
 struct Raven {
     origin: [f32; 3],
     angles: [f32; 3],
@@ -17,6 +55,56 @@ struct Raven {
 struct Missile {
     origin: [f32; 3],
     kind: i32,
+}
+
+type Model = *mut core::ffi::c_void;
+
+#[repr(C)]
+struct Pooled {
+    origin: [f32; 3],
+    nails: i32,
+    kind: i32,
+    model: Model,
+}
+
+// Slide indices refer to the original message, including missing models.
+// Missiles come first even though the renderer draws ravens first.
+fn build_pool(
+    out: &mut [core::mem::MaybeUninit<Pooled>],
+    missiles: &[Missile], missile_models: &[Model; 2],
+    ravens: &[Raven], raven_models: &[Model; 2],
+) {
+    let mut slots = out.iter_mut();
+    for (m, slot) in missiles.iter().zip(&mut slots) {
+        slot.write(Pooled {
+            origin: m.origin, nails: 0, kind: m.kind,
+            model: missile_models[usize::from(m.kind != 1)],
+        });
+    }
+    for (r, slot) in ravens.iter().zip(slots) {
+        slot.write(Pooled {
+            origin: r.origin, nails: 1, kind: r.model,
+            model: raven_models[usize::from(r.model == 1)],
+        });
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn HWCL_BuildMuzzlePool(
+    out: *mut core::mem::MaybeUninit<Pooled>,
+    missiles: *const Missile, nm: i32, missile_models: *const [Model; 2],
+    ravens: *const Raven, nr: i32, raven_models: *const [Model; 2],
+) {
+    // The decoder bounds each initialized prefix at CAPACITY and raven
+    // groups at 0/1. C supplies distinct stack output for both prefixes
+    // and two pairs of opaque model pointers. No callback or retention.
+    unsafe {
+        build_pool(
+            core::slice::from_raw_parts_mut(out, (nm + nr) as usize),
+            core::slice::from_raw_parts(missiles, nm as usize), &*missile_models,
+            core::slice::from_raw_parts(ravens, nr as usize), &*raven_models,
+        );
+    }
 }
 
 mod wire {

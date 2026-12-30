@@ -9,12 +9,12 @@
  * block or a percent byte that overflowed.  Those are the paths here.
  *
  * The .inc is textually included, so the file-static functions are reachable
- * without publishing them.  Every engine symbol it references is stubbed
- * below; the FS/Sys stubs are backed by a real temp directory so the rename,
- * unlink and already-exists paths exercise the real syscalls.
+ * without publishing them. The shipping MSG and download readers consume
+ * each packet. FS/Sys stubs use a real temp directory for rename, unlink
+ * and already-exists paths.
  *
  * Build and run:
- *     nix develop -c sh -c 'cc -Wall -Wextra -o /tmp/hwdltest scripts/hw_download_test.c && /tmp/hwdltest'
+ *     nix develop -c bash scripts/check-rust-hw-movevars.sh
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -48,11 +48,8 @@ typedef int qboolean;
 
 typedef unsigned char byte;
 
-typedef struct
-{
-	byte	*data;
-	int	cursize;
-} sizebuf_t;
+#include "../engine/h2shared/sizebuf.h"
+#include "../engine/h2shared/msg_io.h"
 
 /* ------------------------------------------------------------------ */
 /* recorded side effects                                               */
@@ -153,11 +150,6 @@ static int q_snprintf (char *str, size_t size, const char *fmt, ...)
 	n = vsnprintf (str, size, fmt, ap);
 	va_end (ap);
 	return n;
-}
-
-static int q_strncasecmp (const char *s1, const char *s2, size_t n)
-{
-	return strncasecmp (s1, s2, n);
 }
 
 static char *va (const char *fmt, ...)
@@ -345,43 +337,9 @@ static int Sys_FileType (const char *path)
 	return S_ISDIR(st.st_mode) ? FS_ENT_DIRECTORY : FS_ENT_FILE;
 }
 
-/* ------------------------------------------------------------------ */
-/* message stubs                                                       */
-/* ------------------------------------------------------------------ */
-
-static sizebuf_t	hw_net_message;
-static int		msg_readcount;
-static qboolean		msg_badread;
-static byte		msg_buffer[70000];
-
-static int MSG_ReadShort (void)
-{
-	int c;
-
-	if (msg_readcount + 2 > hw_net_message.cursize)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	c = (short)(hw_net_message.data[msg_readcount]
-			+ (hw_net_message.data[msg_readcount + 1] << 8));
-	msg_readcount += 2;
-	return c;
-}
-
-static int MSG_ReadByte (void)
-{
-	int c;
-
-	if (msg_readcount + 1 > hw_net_message.cursize)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	c = hw_net_message.data[msg_readcount];
-	msg_readcount++;
-	return c;
-}
+sizebuf_t net_message;
+static byte msg_buffer[70000];
+static sizebuf_t hw_net_message = { .data = msg_buffer, .maxsize = sizeof(msg_buffer) };
 
 /* ------------------------------------------------------------------ */
 /* precache tables the walk reads                                      */
@@ -436,7 +394,6 @@ static void begin_download (const char *name)
 	hwcl_download_number = 1;
 	q_strlcpy (hwcl_download_name, name, sizeof(hwcl_download_name));
 	q_snprintf (hwcl_download_tempname, sizeof(hwcl_download_tempname), "%s.tmp", name);
-	hwcl_download_bytes = 0;
 	/* One entry, already "present", so the walk that follows a finished or
 	 * abandoned file terminates instead of asking for more. */
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
@@ -446,16 +403,18 @@ static void begin_download (const char *name)
 /* Feed one svc_download body: size, percent, then payload bytes. */
 static void feed_block (int size, int percent, const byte *payload, int payload_len)
 {
-	hw_net_message.data = msg_buffer;
 	msg_buffer[0] = (byte)(size & 0xff);
 	msg_buffer[1] = (byte)((size >> 8) & 0xff);
 	msg_buffer[2] = (byte)percent;
 	if (payload_len > 0)
 		memcpy (msg_buffer + 3, payload, payload_len);
 	hw_net_message.cursize = 3 + payload_len;
-	msg_readcount = 0;
-	msg_badread = false;
+	MSG_BeginReadingFrom (&hw_net_message);
 	HWCL_ParseDownload ();
+	int length = (short)size;
+	int consumed = length > 0 && length <= payload_len ? length : 0;
+	CHECK (!msg_badread && msg_readcount == 3 + consumed,
+		"block length %d, payload %d left cursor %d", length, payload_len, msg_readcount);
 }
 
 static char *tmppath (const char *name)
@@ -530,6 +489,7 @@ static void test_name_safety (void)
 		"maps/LPT9.bsp", "maps/Lpt3.mdl",
 		"maps/con .bsp", "maps/COM1  .bsp",
 		"con/x.bsp", "nul/sub/x.bsp",	/* device as a directory component */
+		"sound/misc/LpT9  .old/talk.wav",
 		NULL
 	};
 	static const char *const accept[] = {
@@ -545,6 +505,9 @@ static void test_name_safety (void)
 		"maps/nula.bsp",
 		"maps/a.b.c.bsp",
 		"maps/x-y_z.bsp",
+		"maps/m\200ge.bsp",	/* legacy names are bytes, not UTF-8 */
+		"sound/misc/.alt.wav",
+		"maps/lpt0.bsp",
 		NAME_LONGEST_OK,
 		NULL
 	};
@@ -631,6 +594,7 @@ static void test_packet_overrun (void)
 	rec_reset ();
 	begin_download ("maps/lie.bsp");
 	feed_block (4096, 50, payload, sizeof(payload));
+	CHECK (!msg_badread && msg_readcount == 3, "overrun consumed the partial payload");
 	CHECK (console_said ("overruns its packet"), "packet overrun was not reported");
 	CHECK (rec_disconnects == 1, "packet overrun did not drop the connection");
 	CHECK (!exists ("maps/lie.bsp.tmp"), "packet overrun wrote a temp file");
@@ -694,12 +658,13 @@ static void test_unsolicited (void)
 	/* A truncated header is a bad read, not a parse. */
 	rec_reset ();
 	begin_download ("maps/x.bsp");
-	hw_net_message.data = msg_buffer;
-	hw_net_message.cursize = 1;	/* one byte: not even the short */
-	msg_readcount = 0;
-	msg_badread = false;
-	HWCL_ParseDownload ();
-	CHECK (msg_badread, "a truncated header did not set msg_badread");
+	for (int cut = 0; cut < 3; ++cut)
+	{
+		hw_net_message.cursize = cut;
+		MSG_BeginReadingFrom (&hw_net_message);
+		HWCL_ParseDownload ();
+		CHECK (msg_badread && msg_readcount == cut, "short header cursor at %d", cut);
+	}
 	CHECK (!exists ("maps/x.bsp.tmp"), "a truncated header opened a file");
 }
 
@@ -720,11 +685,11 @@ static void test_size_cap (void)
 	rec_reset ();
 	begin_download ("maps/cap.bsp");
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
-	hwcl_download_bytes = HWCL_DOWNLOAD_MAX_BYTES - (long) sizeof(payload);
+	hwcl_progress.bytes = HWCL_DOWNLOAD_MAX_BYTES - (long) sizeof(payload);
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
 	CHECK (!console_said ("exceeds the"), "a block landing exactly on the cap was refused");
-	CHECK (hwcl_download_bytes == HWCL_DOWNLOAD_MAX_BYTES,
-		"byte counter is %ld, expected %ld", hwcl_download_bytes,
+	CHECK (hwcl_progress.bytes == HWCL_DOWNLOAD_MAX_BYTES,
+		"byte counter is %ld, expected %ld", hwcl_progress.bytes,
 		HWCL_DOWNLOAD_MAX_BYTES);
 
 	/* One byte past it is not. */
@@ -737,16 +702,14 @@ static void test_size_cap (void)
 	CHECK (rec_loadmodels_calls == 1, "passing the cap did not resume the walk");
 	CHECK (rec_disconnects == 0, "passing the cap dropped the connection");
 
-	/* The running total is a long on purpose.  Counted in an int, a server
-	 * that kept feeding blocks would wrap the sum negative right here and
-	 * sail straight past the cap. */
-	CHECK (sizeof(hwcl_download_bytes) >= sizeof(long),
-		"the byte counter is %d bytes, too narrow to hold the sum safely",
-		(int) sizeof(hwcl_download_bytes));
+	/* Check addition at the native long boundary as well as INT_MAX. */
+	hwcl_progress_t full = { LONG_MAX, 50 };
+	CHECK (HWCL_NextDownloadProgress (full, 1, 100, HWCL_DOWNLOAD_MAX_BYTES).bytes < 0,
+		"a wrapped total was accepted");
 	rec_reset ();
 	begin_download ("maps/cap2.bsp");
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
-	hwcl_download_bytes = (long) INT_MAX;
+	hwcl_progress.bytes = (long) INT_MAX;
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
 	CHECK (console_said ("exceeds the"), "a block at INT_MAX slipped under the cap");
 	CHECK (!exists ("maps/cap2.bsp"), "a block at INT_MAX renamed a partial file");
@@ -785,9 +748,11 @@ static void test_progress_display (void)
 	CHECK (!console_said ("185%"), "overflowed percent was shown to the user");
 	CHECK (console_said ("25% 48 B\r"),
 		"overflowed percent hid the trustworthy byte progress: %s", rec_console);
+	feed_block (sizeof(payload), 12, payload, sizeof(payload));
+	CHECK (console_said ("25% 64 B\r"), "regressing progress rewound the display");
 
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
-	CHECK (console_said ("[==========] 100% 64 B complete\n"),
+	CHECK (console_said ("[==========] 100% 80 B complete\n"),
 		"completion did not finish the inline line: %s", rec_console);
 	CHECK (!rec_progress_active, "completion left progress active");
 	unlink (tmppath ("maps/progress.bsp"));
@@ -994,7 +959,7 @@ static void test_missing_world (void)
 	hwcl_model_count = 2;
 	stub_fs_fileexists = 1;		/* pretend it is on disk, so no request */
 	stub_loadmodels_result = false;	/* but it will not load */
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (console_said ("could not be found or downloaded"),
 		"a missing world was not reported");
 	CHECK (console_said ("maps/nosuch.bsp"), "the report did not name the map");
@@ -1009,7 +974,7 @@ static void test_missing_world (void)
 	stub_fs_fileexists = 1;
 	stub_loadmodels_result = true;
 	hwcl_model_count = 2;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (rec_disconnects == 0, "a loadable world disconnected");
 	CHECK (sent_cmd ("prespawn 7 0"), "a loadable world did not ask to spawn");
 	CHECK (!strcmp (rec_status, "Receiving world state"),
@@ -1031,7 +996,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[3], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 4;
 	stub_fs_fileexists = 0;		/* nothing on disk */
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download maps/world.bsp"),
 		"the walk did not request the first missing model");
 	CHECK (!strcmp (rec_status, "Downloading maps/world.bsp"),
@@ -1050,7 +1015,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[4], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 5;
 	stub_fs_fileexists = 0;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download models/thing.mdl"),
 		"the walk did not step over the inline brush models");
 	CHECK (!sent_cmd ("download *"), "the walk requested an inline brush model");
@@ -1070,7 +1035,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[2], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 3;
 	stub_fs_fileexists = 0;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download maps/world.bsp"), "the walk did not start at index 1");
 	rec_reset ();
 	hwcl_download_name[0] = 0;
@@ -1084,17 +1049,30 @@ static void test_walk_requests (void)
 	rec_reset ();
 	HWCL_CancelDownload ();
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
-	q_strlcpy (hwcl_sound_names[1], "misc/talk.wav", MAX_QPATH);
-	hwcl_sound_count = 2;
+	q_strlcpy (hwcl_sound_names[0], "reserved.wav", MAX_QPATH);
+	q_strlcpy (hwcl_sound_names[1], NAME_LONGEST_OK, MAX_QPATH);
+	q_strlcpy (hwcl_sound_names[3], "misc/talk.wav", MAX_QPATH);
+	q_strlcpy (hwcl_sound_names[5], "misc/last.wav", MAX_QPATH);
+	hwcl_sound_count = 6;
 	stub_fs_fileexists = 0;
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
+	CHECK (console_said ("Refusing to download unsafe path sound/"),
+		"an overlong prefixed sound was not rejected");
 	CHECK (sent_cmd ("download sound/misc/talk.wav"),
 		"the sound walk did not prefix the path");
+	rec_reset ();
+	feed_block (-1, 0, NULL, 0);
+	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download sound/misc/last.wav"),
+		"a refused sound did not resume at the next populated slot");
+	rec_reset ();
+	feed_block (-1, 0, NULL, 0);
+	CHECK (rec_loadsounds_calls == 1 && sent_cmd ("modellist 7 0"),
+		"the last refusal did not advance to the model list");
 
 	rec_reset ();
 	HWCL_CancelDownload ();
 	stub_fs_fileexists = 1;		/* all present */
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
 	CHECK (rec_loadsounds_calls == 1, "a complete sound list did not load");
 	CHECK (sent_cmd ("modellist 7 0"), "a complete sound list did not ask for models");
 }

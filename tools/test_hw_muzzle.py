@@ -180,6 +180,7 @@ FILES = {
     "tent": "engine/hexen2/cl_hw_tent.inc",
     "muzzleh": "engine/hexen2/cl_muzzle.h",
     "proj": "engine/hexen2/cl_hw_projectiles.inc",
+    "packed": "engine/rust/src/cl_packed_hw.rs",
     "clock": "engine/hexen2/cl_hw_clock.inc",
 }
 
@@ -1562,6 +1563,7 @@ static struct { int demoseeking, demoplayback; } cls;
 static struct {
 	double time, mtime[2];
 	qmodel_t *worldmodel;
+	qmodel_t *model_precache[5];
 	int viewentity, maxclients, intermission, num_entities;
 	struct { float health; } v;
 	entity_t viewent;
@@ -1617,15 +1619,6 @@ int MSG_ReadByte (void)
 enum { pt_grav = 2 };
 static qmodel_t ball_model = {"models/ball.mdl", 1}, star_model = {"models/newmmis.mdl", 1},
 	raven_model = {"models/ravproj.mdl", 1}, ravenshot_model = {"models/vindsht1.mdl", 1};
-static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
-{
-	qmodel_t *all[4] = {&ball_model, &star_model, &raven_model, &ravenshot_model};
-	int i;
-	for (i = 0; i < 4; i++)
-		if (!strcmp (all[i]->name, name))
-			return all[i];
-	return NULL;
-}
 static int particles;
 static vec3_t particle_at;
 static void R_RunParticleEffect4 (vec3_t org, float radius, int color, int effect, int count)
@@ -2826,11 +2819,42 @@ static void PacketEntities (void)
 	judge_real = 0;
 }
 
+static void CheckPackedPool (void)
+{
+	hwcl_packed_missile_t missiles[32] = {0};
+	hwcl_packed_raven_t ravens[32] = {0};
+	qmodel_t *mm[] = {&ball_model, &star_model}, *rm[] = {NULL, &ravenshot_model};
+	mz_hwpooled_t out[65] = {0};
+	out[0].type = out[64].type = -1;
+	HWCL_BuildMuzzlePool (out, missiles, 0, mm, ravens, 0, rm);
+	if (out[0].type != -1)
+		exit (1);
+	missiles[0].type = 1;
+	missiles[31].type = 15;
+	missiles[31].origin[2] = -10;
+	ravens[31].model = 1;
+	ravens[31].origin[0] = 12;
+	HWCL_BuildMuzzlePool (out, missiles, 32, mm, ravens, 32, rm);
+	if (out[0].nails || out[0].model != &ball_model || out[31].type != 15 ||
+		out[31].model != &star_model || out[31].origin[2] != -10 ||
+		!out[32].nails || out[32].model || out[63].type != 1 ||
+		out[63].model != &ravenshot_model || out[63].origin[0] != 12 || out[64].type != -1)
+		exit (1);
+}
+
 int main (void)
 {
 	mzslide_t	*a, *b, *f1, *f2;
 	int		n, i;
 	vec3_t		from, to;
+	const char names[][64] = {"", "models/ball.mdl", "models/newmmis.mdl",
+		"models/ravproj.mdl", "models/vindsht1.mdl"};
+	cl.model_precache[1] = &ball_model;
+	cl.model_precache[2] = &star_model;
+	cl.model_precache[3] = &raven_model;
+	cl.model_precache[4] = &ravenshot_model;
+	hwcl_packed_models = HWCL_IndexPackedModels (names, 5);
+	CheckPackedPool ();
 
 	/* the gate */
 	cl_muzzle_hw.integer = 0;
@@ -2933,11 +2957,12 @@ def runtime_source(mz, fx, hw, mzh, proj, clock):
     if not t1:
         raise ValueError("hwcl_explosion_t and its pool not found in cl_hw_tent_fx.inc")
     t2 = re.search(r"^typedef struct\n\{\n\tvec3_t\t\torigin;\n\tint\t\tnails;.*?^\} mz_hwpooled_t;\n", mzh, re.S | re.M)
-    t3 = re.search(r"^static unsigned int hwcl_packed_serial, hwcl_packed_handed;\n", hw, re.M)
+    t3 = re.search(r"^static unsigned int hwcl_packed_serial, hwcl_packed_handed;\nextern void HWCL_BuildMuzzlePool \([^;]+;\n", hw, re.M)
     if not t2 or not t3:
         raise ValueError("mz_hwpooled_t (cl_muzzle.h) or hwcl_packed_serial (cl_hw.c) not found")
     out = "".join(re.findall(r"^#define (?:HWCL_MAX_EXPLOSIONS|HWEX_\w+)\b.*\n", fx, re.M))
     out += proj + t2.group(0) + t3.group(0)
+    out += "static hwcl_packed_models_t hwcl_packed_models;\n"
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
@@ -3166,10 +3191,12 @@ def run_runtime(cc, s, td):
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
     packed = Path(td) / "packed.o"
-    if not packed.exists():
+    source = Path(td) / "packed.rs"
+    if not source.exists() or source.read_text() != s["packed"]:
+        source.write_text(s["packed"])
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
                         "-O", "-Cpanic=abort", "-o", str(packed),
-                        str(ROOT / "engine/rust/src/cl_packed_hw.rs")], check=True)
+                        str(source)], check=True)
     clock = Path(td) / "clock.o"
     if not clock.exists():
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj",
@@ -3508,8 +3535,8 @@ MUTANTS = [
      "\t\t\tR_RunParticleEffect4 (ent->origin, 7,", "\t\t\tR_RunParticleEffect4 (hwcl_packed_missiles[i].origin, 7,", 1),
     ("no new pool per message", "clhw",
      "\thwcl_num_packed_missiles = 0;\n\thwcl_packed_serial++;\n", "\thwcl_num_packed_missiles = 0;\n", 1),
-    ("the missiles handed over as nails", "clhw",
-     "\t\tpooled[n].nails = 0;\n", "\t\tpooled[n].nails = 1;\n", 1),
+    ("the missiles handed over as nails", "packed",
+     "origin: m.origin, nails: 0,", "origin: m.origin, nails: 1,", 1),
     # the audit: timing, the speed clamp, contested tracks
     ("the pool timed on the client's clock", "muzzle",
      "CL_Muzzle_PoolClock (realtime)", "realtime", 1),

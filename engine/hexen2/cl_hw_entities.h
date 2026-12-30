@@ -45,4 +45,7 @@ int HWCL_ReadPacketEntities (hwcl_entity_state_t *entities, const hwcl_entity_st
 const hwcl_entity_state_t *HWCL_ReadPlayer (hwcl_entity_state_t *players,
 		hwcl_entity_state_t *discard, int local, int *dead, int *crouched);
 void HWCL_PublishPlayerView (const hwcl_entity_state_t *players, int view);
+/* Active packet origin, or NULL. Borrowed until the next state update. */
+const float *HWCL_EventOrigin (const hwcl_entity_state_t *players,
+                               const hwcl_entity_state_t *entities, int number);
 #endif

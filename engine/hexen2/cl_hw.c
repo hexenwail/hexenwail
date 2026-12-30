@@ -198,10 +198,13 @@ static qboolean hwcl_predicted_onground;
 static hwcl_pred_flags_t hwcl_local = {.movetype = MOVETYPE_WALK, .hasted = 1.0f};
 /* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
 static double hwcl_teleport_until;
+#include "cl_hw_projectiles.inc"
+
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
 static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
 static int hwcl_model_count;
 static int hwcl_sound_count;
+static hwcl_packed_models_t hwcl_packed_models;
 static int hwcl_playernum;
 /* svc_set/clear_view_flags is local presentation state, not part of the
  * authoritative player record that supplies the rest of the viewmodel. */
@@ -301,6 +304,7 @@ static qboolean HWCL_LoadModels (void)
 	if (!cl.model_precache[1])
 		return false;
 
+	hwcl_packed_models = HWCL_IndexPackedModels (hwcl_model_names, hwcl_model_count);
 	CL_InstallWorld ();
 	COM_FileBase (hwcl_model_names[1], cl.mapname, sizeof(cl.mapname));
 	Host_Propagate (CL_TryBuildWorld ());
@@ -364,10 +368,7 @@ static void HWCL_ParsePrecacheList (qboolean models)
 	HWCL_CancelDownload ();
 	if (end > *count)
 		*count = end;
-	if (models)
-		HWCL_ModelNextDownload ();
-	else
-		HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (models ? hwcl_dl_model : hwcl_dl_sound);
 }
 
 static void HWCL_ParseServerData (void)
@@ -414,6 +415,7 @@ static void HWCL_ParseServerData (void)
 	HWCL_ClearTempEntities ();
 	cls.signon = 0;
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
+	hwcl_packed_models = (hwcl_packed_models_t){0};
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
 	memset (hwcl_players_seen, 0, sizeof(hwcl_players_seen));
 	/* A new level: no command in the ring was run against this map. */
@@ -536,8 +538,6 @@ static void HWCL_SkipAngles (int count)
 		MSG_ReadAngle ();
 }
 
-#include "cl_hw_projectiles.inc"
-
 /* The original HexenWorld client's FindState, for the temp entities that
  * name an entity: where is entity n in the latest packet?  Players are
  * 1..HWCL_MAX_CLIENTS, and the local one is wherever prediction put it, as
@@ -546,68 +546,41 @@ static void HWCL_SkipAngles (int count)
  * answering with, so it is "not found" here.  The caller range-checks n. */
 static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 {
-	const hwcl_entity_state_t *state;
+	const float *source;
 
-	if (ent <= HWCL_MAX_CLIENTS)
-	{
-		if (ent == hwcl_playernum + 1 && hwcl_predicted_valid)
-		{
-			VectorCopy (hwcl_predicted_origin, origin);
-			return true;
-		}
-		state = &hwcl_server_state.players[ent - 1];
-	}
+	if (ent <= HWCL_MAX_CLIENTS && ent == hwcl_playernum + 1 && hwcl_predicted_valid)
+		source = hwcl_predicted_origin;
 	else
-		state = &hwcl_server_state.entities[ent];
-	if (!state->active)
+		source = HWCL_EventOrigin (hwcl_server_state.players, hwcl_server_state.entities, ent);
+	if (!source)
 		return false;
-	VectorCopy (state->origin, origin);
+	VectorCopy (source, origin);
 	return true;
 }
 
 #include "cl_hw_tent.inc"
 
-static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
-{
-	int i;
-
-	for (i = 1; i < hwcl_model_count; i++)
-	{
-		if (!q_strcasecmp (hwcl_model_names[i], name))
-			return cl.model_precache[i];
-	}
-	return NULL;
-}
 
 /* cl_muzzle_hw (#574): each server message's pooled flyers go to
  * cl_muzzle.c once, missiles first, which follows each from one message to
  * the next and may draw our own new one from the gun.  Nothing happens with
  * the cvar 0. */
 static unsigned int hwcl_packed_serial, hwcl_packed_handed;
+extern void HWCL_BuildMuzzlePool (mz_hwpooled_t *out,
+		const hwcl_packed_missile_t *missiles, int num_missiles, qmodel_t *const *missile_models,
+		const hwcl_packed_raven_t *ravens, int num_ravens, qmodel_t *const *raven_models);
 
 static void HWCL_PackedMuzzle (qmodel_t *const *raven_models, qmodel_t *const *missile_models)
 {
 	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
-	int i, n = 0;
 
 	if (hwcl_packed_handed == hwcl_packed_serial)
 		return;
 	hwcl_packed_handed = hwcl_packed_serial;
-	for (i = 0; i < hwcl_num_packed_missiles; i++, n++)
-	{
-		VectorCopy (hwcl_packed_missiles[i].origin, pooled[n].origin);
-		pooled[n].nails = 0;
-		pooled[n].type = hwcl_packed_missiles[i].type;
-		pooled[n].model = missile_models[hwcl_packed_missiles[i].type == 1 ? 0 : 1];
-	}
-	for (i = 0; i < hwcl_num_packed_ravens; i++, n++)
-	{
-		VectorCopy (hwcl_packed_ravens[i].origin, pooled[n].origin);
-		pooled[n].nails = 1;
-		pooled[n].type = hwcl_packed_ravens[i].model;
-		pooled[n].model = raven_models[hwcl_packed_ravens[i].model];
-	}
-	CL_Muzzle_HWPool (pooled, n);
+	HWCL_BuildMuzzlePool (pooled,
+			hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
+			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models);
+	CL_Muzzle_HWPool (pooled, hwcl_num_packed_missiles + hwcl_num_packed_ravens);
 }
 
 void HWCL_LinkPackedProjectiles (void)
@@ -620,10 +593,10 @@ void HWCL_LinkPackedProjectiles (void)
 	int entity_count = 0;
 	int i, model;
 
-	raven_models[HWCL_RAVEN_MODEL] = HWCL_PrecacheModelNamed ("models/ravproj.mdl");
-	raven_models[HWCL_RAVEN2_MODEL] = HWCL_PrecacheModelNamed ("models/vindsht1.mdl");
-	missile_models[0] = HWCL_PrecacheModelNamed ("models/ball.mdl");
-	missile_models[1] = HWCL_PrecacheModelNamed ("models/newmmis.mdl");
+	raven_models[HWCL_RAVEN_MODEL] = cl.model_precache[hwcl_packed_models.raven];
+	raven_models[HWCL_RAVEN2_MODEL] = cl.model_precache[hwcl_packed_models.ravenshot];
+	missile_models[0] = cl.model_precache[hwcl_packed_models.ball];
+	missile_models[1] = cl.model_precache[hwcl_packed_models.star];
 
 	missilestar_angles[1] += host_frametime * 300.0f;
 	missilestar_angles[2] += host_frametime * 400.0f;
@@ -714,17 +687,15 @@ static void HWCL_ParseDamage (void)
 
 static void HWCL_ParseMuzzleFlash (void)
 {
-	const hwcl_entity_state_t *state;
+	const float *origin;
 	vec3_t forward, right, up;
 	dlight_t *dl;
 	int entitynum = MSG_ReadShort ();
 
-	if (msg_badread || entitynum < 1 || entitynum >= HWCL_MAX_ENTITIES)
+	if (msg_badread)
 		return;
-	state = entitynum <= HWCL_MAX_CLIENTS ?
-		&hwcl_server_state.players[entitynum - 1] :
-		&hwcl_server_state.entities[entitynum];
-	if (!state->active)
+	origin = HWCL_EventOrigin (hwcl_server_state.players, hwcl_server_state.entities, entitynum);
+	if (!origin)
 		return;
 
 	/* svc_muzzleflash is an event, not a persistent entity effect.  Do not
@@ -738,7 +709,7 @@ static void HWCL_ParseMuzzleFlash (void)
 		AngleVectors (cl.viewangles, forward, right, up);
 	else
 		AngleVectors (cl_entities[entitynum].angles, forward, right, up);
-	HWCL_MuzzleLight (dl, state->origin, forward, cl.time);
+	HWCL_MuzzleLight (dl, origin, forward, cl.time);
 }
 
 static int HWCL_ClampModelFrame (qmodel_t *model, int frame)
@@ -1008,7 +979,6 @@ static void HWCL_ParsePlayerInfo (void)
 static void HWCL_ParseServerMessage (void)
 {
 	int command;
-	const char *text;
 
 	/* These compact records describe only the current network update.  Keep
 	 * them out of cl_entities and replace the presentation set atomically per

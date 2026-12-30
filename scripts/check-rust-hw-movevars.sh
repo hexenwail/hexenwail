@@ -27,5 +27,8 @@ cc -std=gnu11 -O2 -Wall -Werror -DH2W -DSERVERONLY \
     -Iengine/hexenworld/server -Iengine/hexenworld/shared -Iengine/h2shared -Icommon \
     "$tests/movevars.c" "$archive" "$gc" -lm -o "$work/snapshot"
 cc "${client[@]}" "$tests/serverdata.c" "$archive" "$gc" -lm -o "$work/serverdata"
+cc -std=gnu11 -O2 -Wall -Wextra -Werror scripts/hw_download_test.c \
+    "$archive" "$gc" -lm -o "$work/download"
+"$work/download"
 rustc --edition 2021 --test -O "$tests/movevars.rs" -o "$work/check"
 OUT="$work" "$work/check"

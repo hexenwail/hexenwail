@@ -3,9 +3,10 @@
 // Copyright (C) 2026 Hexenwail contributors.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int};
+use core::ffi::{c_char, c_int, c_long};
 
-use crate::msg_io::{msg_badread, MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
+use crate::msg_io::{msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString};
+use crate::sizebuf::SizeBufC;
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -241,6 +242,103 @@ unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     // SAFETY: MSG_ReadString terminates its scratch even on a short read,
     // and the destination array has exactly N bytes.
     unsafe { crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N }
+}
+
+// Windows strips trailing spaces and dots and recognizes devices even
+// with spaces before an extension. Check directories as well as the leaf.
+fn download_component(part: &[u8]) -> bool {
+    if matches!(part.last(), None | Some(b'.' | b' ')) { return false; }
+    let stem = part.split(|&c| c == b'.').next().unwrap().trim_ascii_end();
+    match stem {
+        [prefix @ .., b'1'..=b'9'] =>
+            !prefix.eq_ignore_ascii_case(b"com") && !prefix.eq_ignore_ascii_case(b"lpt"),
+        _ => ![b"con", b"prn", b"aux", b"nul"].iter().any(|&s| stem.eq_ignore_ascii_case(s)),
+    }
+}
+
+fn download_name(name: &[u8]) -> bool {
+    // Require a subdirectory: the gamedir root holds config.cfg and paks.
+    name.len() < 64 && name.contains(&b'/') && !name.starts_with(b".") &&
+        !name.windows(2).any(|pair| pair == b"..") &&
+        !name.iter().any(|&c| c.is_ascii_control() || b"\\:<>\"|?*".contains(&c)) &&
+        name.split(|&c| c == b'/').all(download_component)
+}
+
+/// # Safety
+/// Supply a readable, terminated file name for this call.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
+    // SAFETY: validation borrows the terminated name without calling the host.
+    download_name(unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes()) as c_int
+}
+
+#[repr(C)]
+pub struct DownloadProgress {
+    bytes: c_long,
+    percent: c_int,
+}
+
+// Plan the update before writing. The host commits the byte count only
+// after fwrite and publishes 100% only after a successful rename.
+#[no_mangle]
+pub extern "C" fn HWCL_NextDownloadProgress(
+    current: DownloadProgress, size: c_int, percent: c_int, limit: c_long,
+) -> DownloadProgress {
+    // c_long is only 32 bits on Windows and wasm.
+    let bytes = current.bytes.checked_add(c_long::from(size))
+        .filter(|&total| total <= limit).unwrap_or(-1);
+    // Old hwsv overflows downloadcount * 100 past ~21 MB. Only exactly
+    // 100 completes a transfer; regressions must not rewind the display.
+    let percent = if percent <= 100 { current.percent.max(percent) } else { current.percent };
+    DownloadProgress { bytes, percent }
+}
+
+/// Consume a valid payload exactly once, even when the host will discard
+/// it. An overrun is a disconnect, not a scalar badread: leave the cursor
+/// just past the header and return no payload for the positive size.
+///
+/// # Safety
+/// Own the selected MSG reader and pass its current packet, disjoint from
+/// both outputs. Consume the returned payload before reusing the packet.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadDownload(
+    packet: &SizeBufC, size: &mut c_int, percent: &mut c_int,
+) -> *const u8 {
+    // SAFETY: the packet thread owns the cursor. Read both header fields
+    // before checking the sticky error, even on a truncated short.
+    let (failed, start) = unsafe {
+        *size = MSG_ReadShort();
+        *percent = MSG_ReadByte();
+        (msg_badread, msg_readcount)
+    };
+    if failed != 0 || *size <= 0 || *size > packet.cursize - start {
+        return core::ptr::null();
+    }
+    // SAFETY: the whole positive payload is within the selected packet.
+    unsafe {
+        msg_readcount = start + *size;
+        packet.data.add(start as usize)
+    }
+}
+
+// Both lists reserve slot zero. Inline brush models live in the map and
+// have no standalone file. Return an index, not a borrow across host I/O.
+fn next_precache(names: &[[c_char; 64]], start: usize, models: bool) -> Option<usize> {
+    (start.max(1)..names.len()).find(|&i| {
+        let first = names[i][0];
+        first != 0 && !(models && first == b'*' as c_char)
+    })
+}
+
+/// # Safety
+/// Supply the initialized precache table with at least `count` slots.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_NextPrecache(
+    names: *const [c_char; 64], count: c_int, start: c_int, models: c_int,
+) -> c_int {
+    // SAFETY: the precache list reader bounds count by the table capacity.
+    let names = unsafe { core::slice::from_raw_parts(names, count as usize) };
+    next_precache(names, start as usize, models != 0).unwrap_or(0) as c_int
 }
 
 /// The server sends zero-based chunk offsets, but slot zero is reserved.
