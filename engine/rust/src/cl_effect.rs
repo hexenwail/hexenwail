@@ -1881,7 +1881,7 @@ mod live {
             let ent = unsafe { &mut EFFECT_ENTITIES[slot as usize] };
             ent.origin = c.origin;
             c.velocity[i] = crate::cl_debris::directed_velocity(c.source_velocity, random);
-            ent.angles = core::array::from_fn(|_| (random() % 360) as f32);
+            ent.angles = crate::cl_debris::angles(random);
             ent.scale = (c.scale + (random() % 40) as f32) as i32;
             let material = c.material;
             let debris = crate::cl_debris::select(material as i32, random() % 100);
@@ -1899,7 +1899,7 @@ mod live {
         // SAFETY: the payload remains live after the last model callback.
         let c = unsafe { &mut cl.effects[index].data.chunk };
         for spin in &mut c.angular {
-            *spin = core::array::from_fn(|_| (random() % 850 - 425) as f32);
+            *spin = crate::cl_debris::directed_spin(1, random);
         }
         Ok(true)
     }
