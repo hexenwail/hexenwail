@@ -673,8 +673,14 @@ static void test_impacts (void)
 			"tar sound rotates through temp entities", 4);
 		prev = impact.channel;
 	}
-	vec3_t origin = {1, 2, 3};
 	cancel_sound = 3;
+	begin (HWTE_TAREXPLOSION);
+	put_coord3 (1, 2, 3);
+	run_exact (HWTE_TAREXPLOSION, "cancel tar playback");
+	expect (host_status == 3 && strstr (impact.calls, "ba") && !sound_channel,
+		"tar cancellation propagates after blob emission", HWTE_TAREXPLOSION);
+	prev = impact.channel;
+	vec3_t origin = {1, 2, 3};
 	Host_Propagate (HWCL_TrySoundChan (1, HWS_BONEPHIT, origin));
 	expect (host_status == 3 && sound_channel == 1 &&
 		impact.channel == (prev == -20 ? -1 : prev - 1),

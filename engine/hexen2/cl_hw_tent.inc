@@ -146,10 +146,10 @@ static int hwte_size_mismatches;
 #include "cl_hw_tent_fx.inc"
 
 _Static_assert (HWTE_GUNSHOT == 2 && HWTE_TAREXPLOSION == 4 &&
-		HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13,
+		HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13 && HWS_R_EXP3 == 3,
 		"cl_tent.rs impact kinds");
-extern int HWCL_ReadImpact (int kind, vec3_t pos, int (*read_byte)(void), int (*read_point)(vec3_t));
-extern void CL_EmitImpact (vec3_t pos, int kind, unsigned char impacts);
+extern int HWCL_TryReadImpact (int kind, int (*read_byte)(void), int (*read_point)(vec3_t),
+		int (*sound)(int, vec3_t));
 
 /* Returns false only for a type byte no HexenWorld server sends, where the
  * payload size is unknowable and the caller must drop the rest of the
@@ -175,20 +175,8 @@ static qboolean HWCL_ParseTempEntity (void)
 	case HWTE_BLOOD:
 	case HWTE_LIGHTNINGBLOOD:
 	case HWTE_TAREXPLOSION:
-	{
-		vec3_t pos = {0};
-		count = HWCL_ReadImpact (type, pos, MSG_ReadByte, HWCL_ReadTEntPoint);
-		if (count < 0)
-			return true;
-#ifdef GLQUAKE
-		if (type == HWTE_TAREXPLOSION)
-			R_AddDecal (pos, DECAL_SCORCH);
-#endif
-		CL_EmitImpact (pos, type, count);
-		if (type == HWTE_TAREXPLOSION)
-			Host_Propagate (HWCL_TryPlaySound (HWS_R_EXP3, pos));
+		Host_Propagate (HWCL_TryReadImpact (type, MSG_ReadByte, HWCL_ReadTEntPoint, HWCL_TryPlaySound));
 		return true;
-	}
 
 	case HWTE_SUNSTAFF_CHEAP:
 	case HWTE_CHAINLIGHTNING:

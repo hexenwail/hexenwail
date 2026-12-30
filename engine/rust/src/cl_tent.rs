@@ -2667,8 +2667,7 @@ extern "C" {
 /// # Safety
 /// Run on the renderer thread with a writable position valid through all
 /// synchronous particle calls. The script name comes from static storage.
-#[export_name = "CL_EmitImpact"]
-unsafe extern "C" fn emit_impact(pos: *mut Vec3, kind: i32, impacts: u8) {
+unsafe fn emit_impact(pos: &mut Vec3, kind: i32, impacts: u8) {
     if kind == TAR {
         // SAFETY: both readers supply a complete writable local position.
         // Only HW adds a scorch, before dispatch; each host owns its sound.
@@ -2689,7 +2688,7 @@ unsafe extern "C" fn emit_impact(pos: *mut Vec3, kind: i32, impacts: u8) {
     if impacts != 0 {
         // SAFETY: the renderer reads the caller's position synchronously.
         let blood = matches!(kind, BLOOD | LIGHTNING_BLOOD) as i32;
-        unsafe { R_AddDecal(&*pos, blood) }; // DECAL_IMPACT = 0, DECAL_BLOOD = 1
+        unsafe { R_AddDecal(pos, blood) }; // DECAL_IMPACT = 0, DECAL_BLOOD = 1
     }
     // SAFETY: the live renderer accepts a null direction. Script failure
     // leaves the position available for the legacy particle call.
@@ -2926,12 +2925,27 @@ fn read_impact(
     point(pos).then_some(count)
 }
 
+/// # Safety
+/// Call on the renderer thread with live particle and decal pools. The
+/// point reader and mixer must not retain the local position.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ReadImpact"]
-extern "C" fn hw_read_impact(
-    kind: i32, pos: &mut Vec3, byte: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
+#[export_name = "HWCL_TryReadImpact"]
+unsafe extern "C" fn try_read_impact(
+    kind: i32, byte: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
+    sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
-    read_impact(kind, pos, Some(byte), |out| point(out) != 0).map_or(-1, i32::from)
+    let mut pos = [0.0; 3];
+    let Some(count) = read_impact(kind, &mut pos, Some(byte), |out| point(out) != 0) else {
+        return 0;
+    };
+    // SAFETY: the client parser runs on the renderer thread. Both calls
+    // finish with the decoded local position before playback can cancel.
+    unsafe {
+        #[cfg(not(feature = "platform_web_soft"))]
+        if kind == TAR { R_AddDecal(&pos, 2); }
+        emit_impact(&mut pos, kind, count);
+    }
+    if kind == TAR { sound(3, &mut pos) } else { 0 } // HWS_R_EXP3
 }
 
 #[forbid(unsafe_code)]
