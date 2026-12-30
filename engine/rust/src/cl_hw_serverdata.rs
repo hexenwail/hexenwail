@@ -4,7 +4,9 @@
 
 use core::ffi::{c_char, c_int};
 
-use crate::msg_io::{msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString};
+use crate::msg_io::{
+    msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadFloat, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
+};
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -200,6 +202,41 @@ pub extern "C" fn HWCL_HandshakeStep(state: &mut Handshake, now: f64, start: c_i
         return 0;
     }
     state.attempts
+}
+
+#[repr(C)]
+pub struct ServerSettings {
+    cdtrack: c_int,
+    chokecount: c_int,
+    piv: c_int,
+    maxspeed: f32,
+    entgravity: f32,
+    midi_name: [c_char; 64],
+}
+
+/// # Safety
+/// The packet thread owns MSG, the server snapshot and live prediction
+/// settings. The outer parser checks badread after applying scalar results.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadSetting(command: c_int, settings: &mut ServerSettings) {
+    use crate::pmove::movevars;
+    match command {
+        32 => settings.cdtrack = MSG_ReadByte(),
+        44 => settings.chokecount = MSG_ReadByte(),
+        49 => {
+            settings.maxspeed = MSG_ReadFloat();
+            movevars.maxspeed = settings.maxspeed;
+        }
+        50 => {
+            settings.entgravity = MSG_ReadFloat();
+            movevars.entgravity = settings.entgravity;
+        }
+        65 => {
+            crate::strlcpy::q_strlcpy(settings.midi_name.as_mut_ptr(), MSG_ReadString(), settings.midi_name.len());
+        }
+        72 => settings.piv = MSG_ReadLong(),
+        _ => {}
+    }
 }
 
 #[repr(i32)]

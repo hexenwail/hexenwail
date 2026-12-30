@@ -8,6 +8,7 @@
 #include <setjmp.h>
 
 client_state_t cl;
+movevars_t movevars;
 server_static_t svs;
 entity_t cl_static_entities[MAX_STATIC_ENTITIES];
 viddef_t vid;
@@ -1212,6 +1213,39 @@ static void hw_connectionless_replies (void)
 	}
 }
 
+static void hw_server_settings (void)
+{
+	hwcl_settings_t settings = {0};
+	byte wire[] = {255, 128, 0, 0, 0, 128, 0, 0, 160, 67, 0, 0, 0, 63, 42};
+	byte name[82];
+	float speed = movevars.maxspeed, gravity = movevars.entgravity;
+	packet_begin (wire, sizeof(wire));
+	HWCL_ReadSetting (HW_SVC_CDTRACK, &settings);
+	HWCL_ReadSetting (HW_SVC_CHOKECOUNT, &settings);
+	HWCL_ReadSetting (HW_SVC_UPDATE_PIV, &settings);
+	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
+	HWCL_ReadSetting (HW_SVC_MAXSPEED, &settings);
+	assert (settings.maxspeed == 320 && movevars.maxspeed == 320 && movevars.entgravity == gravity);
+	HWCL_ReadSetting (HW_SVC_ENTGRAVITY, &settings);
+	assert (settings.entgravity == 0.5f && movevars.entgravity == 0.5f && movevars.maxspeed == 320);
+	assert (MSG_ReadByte () == 42 && !msg_badread);
+
+	memset (name, 'a', 80);
+	name[80] = 0;
+	name[81] = 42;
+	packet_begin (name, sizeof(name));
+	HWCL_ReadSetting (HW_SVC_MIDI_NAME, &settings);
+	assert (strlen (settings.midi_name) == MAX_QPATH - 1);
+	assert (!memcmp (settings.midi_name, name, MAX_QPATH - 1));
+	assert (MSG_ReadByte () == 42 && !msg_badread);
+	packet_begin (wire, 3);
+	HWCL_ReadSetting (HW_SVC_MAXSPEED, &settings);
+	assert (msg_badread && !msg_readcount && !settings.maxspeed && !movevars.maxspeed);
+	assert (settings.entgravity == 0.5f && movevars.entgravity == 0.5f);
+	movevars.maxspeed = speed;
+	movevars.entgravity = gravity;
+}
+
 static void hw_stufftext (void)
 {
 	static const struct { const char *line; hwcl_text_t action; } cases[] = {
@@ -1840,6 +1874,7 @@ int main (void)
 	hw_connect_packet ();
 	hw_connectionless_replies ();
 	hw_stufftext ();
+	hw_server_settings ();
 	hw_appearance ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();

@@ -139,18 +139,23 @@ static int hwcl_entity_sequence = -1;
  * Hexen II connection. */
 #include "cl_hw_clock.inc"
 
+typedef struct
+{
+	int cdtrack, chokecount, piv;
+	float maxspeed, entgravity;
+	char midi_name[MAX_QPATH];
+} hwcl_settings_t;
+
+_Static_assert (sizeof(hwcl_settings_t) == 84, "Rust HW server settings layout");
+extern void HWCL_ReadSetting (int command, hwcl_settings_t *settings);
+
 static struct
 {
 	hwcl_clock_t clock;
 	int viewentity;
 	int stats[MAX_CL_STATS];
-	int cdtrack;
-	int chokecount;
-	int piv;
+	hwcl_settings_t settings;
 	int playerlevel[HWCL_MAX_CLIENTS];
-	float maxspeed;
-	float entgravity;
-	char midi_name[MAX_QPATH];
 	hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS];
@@ -417,7 +422,7 @@ static void HWCL_ParseServerData (void)
 		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
 	Con_Printf ("HexenWorld server set the gamedir to %s\n", data.gamedir);
 	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol,
-				    &hwcl_server_state.maxspeed, &hwcl_server_state.entgravity))
+				    &hwcl_server_state.settings.maxspeed, &hwcl_server_state.settings.entgravity))
 		return;
 
 	CL_ClearState ();
@@ -943,11 +948,12 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
 			break;
 		case HW_SVC_CDTRACK:
-			hwcl_server_state.cdtrack = MSG_ReadByte ();
-			break;
 		case HW_SVC_MIDI_NAME:
-			q_strlcpy (hwcl_server_state.midi_name, MSG_ReadString (),
-					sizeof(hwcl_server_state.midi_name));
+		case HW_SVC_CHOKECOUNT:
+		case HW_SVC_MAXSPEED:
+		case HW_SVC_ENTGRAVITY:
+		case HW_SVC_UPDATE_PIV:
+			HWCL_ReadSetting (command, &hwcl_server_state.settings);
 			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();
@@ -971,17 +977,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_DELTAPACKETENTITIES:
 			HWCL_ParsePacketEntities (true);
-			break;
-		case HW_SVC_CHOKECOUNT:
-			hwcl_server_state.chokecount = MSG_ReadByte ();
-			break;
-		case HW_SVC_MAXSPEED:
-			hwcl_server_state.maxspeed = MSG_ReadFloat ();
-			movevars.maxspeed = hwcl_server_state.maxspeed;
-			break;
-		case HW_SVC_ENTGRAVITY:
-			hwcl_server_state.entgravity = MSG_ReadFloat ();
-			movevars.entgravity = hwcl_server_state.entgravity;
 			break;
 		case HW_SVC_PLAQUE:
 			Host_Propagate (CL_TryDisplay (svc_plaque, true));
@@ -1028,9 +1023,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_SOUND_UPDATE_POS:
 			Host_Propagate (HWCL_TrySound (svc_sound_update_pos));
-			break;
-		case HW_SVC_UPDATE_PIV:
-			hwcl_server_state.piv = MSG_ReadLong ();
 			break;
 		case HW_SVC_PLAYER_SOUND:
 			Host_Propagate (HWCL_TrySound (HW_SVC_PLAYER_SOUND));
