@@ -780,6 +780,41 @@ static void test_effects (void)
 	}
 	expect (hwte_size_mismatches == 0, "no effect read off its table size", -1);
 
+	/* Cache a miss for one colour only. Surviving puffs keep their slots
+	 * in the fan, and the sound still plays even without any sprites. */
+	for (r = 0; r < 2; ++r)
+	for (int missing = 0; missing < 3; ++missing)
+	{
+		int type = r ? HWTE_HWRAVENDIE : HWTE_HWRAVENEXPLODE;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "raven sound bank", type);
+		if (missing)
+		{
+			models_missing = true;
+			HWCL_TEntModel (missing == 1 ? HWM_WHTSMK1 : HWM_REDSMK1);
+			models_missing = false;
+		}
+		begin (type);
+		put_coord3 (10, 20, 30);
+		run_exact (type, "raven smoke");
+		expect (sound_channel == 1 && impact.sample &&
+				!strcmp (impact.sample, r ? "raven/death.wav" : "raven/ravengo.wav"),
+				"raven variant plays its channel-one sound", type);
+		n = 0;
+		for (int puff = 0; puff < 3; ++puff)
+		{
+			int red = r && puff == 1;
+			if (missing == (red ? 2 : 1))
+				continue;
+			ex = &hwcl_explosions[n++];
+			expect (ex->model == HWCL_TEntModel (red ? HWM_REDSMK1 : HWM_WHTSMK1) &&
+					ex->origin[2] == (r ? 30 : 30 - 5 * puff) && ex->velocity[2] == (r ? -10 : 8) &&
+					ex->velocity[1] == (r ? 8 - 8 * puff : 0) && ex->startTime == cl.time &&
+					ex->endTime == cl.time + 0.5, "raven fan or rising stack", type);
+		}
+		expect (live_explosions () == n, "only available smoke colours spawn", type);
+	}
+
 	/* 9. the pool: fixed size, free slots first, then the oldest start */
 	reset_world ();
 	for (n = 0; n < HWCL_MAX_EXPLOSIONS; n++)

@@ -710,6 +710,7 @@ static void HWCL_UpdateBloodRain (hwcl_explosion_t *ex)
 		ex->endTime = cl.time - 1;
 }
 
+extern void HWCL_RavenSmoke (hwcl_explosion_t *ex, double now, double lifetime, int dying, int puff);
 extern int HWCL_EmitPurifyRing (double dt, int roll);
 extern int HWCL_EmitAcidPuff (double now, double dt);
 enum { HWPUFF_EMIT = 1, HWPUFF_STOP = 2 };
@@ -1259,40 +1260,28 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_HWRAVENDIE:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
-			return;
-		for (i = 0; i < 3; i++)
-		{
-			ex = HWCL_NewExplosion (i == 1 ? HWM_REDSMK1 : HWM_WHTSMK1);
-			if (!ex)
-				continue;
-			VectorCopy (pos, ex->origin);
-			ex->velocity[1] = (i == 0) ? 8 : (i == 2) ? -8 : 0;
-			ex->velocity[2] = -10;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + HX_FRAME_TIME * 10;
-		}
-		HWCL_TEntSoundChan (1, HWS_RAVENDIE, pos);
-		return;
-
 	case HWTE_HWRAVENEXPLODE:
+	{
+		const int dying = type == HWTE_HWRAVENDIE;
 		HWCL_ReadCoords (pos);
 		if (msg_badread)
 			return;
 		for (i = 0; i < 3; i++)
 		{
-			ex = HWCL_NewExplosion (HWM_WHTSMK1);
+			ex = HWCL_NewExplosion (dying && i == 1 ? HWM_REDSMK1 : HWM_WHTSMK1);
 			if (!ex)
+			{
+				/* Only the death fan can still use a different model. */
+				if (dying)
+					continue;
 				break;
+			}
 			VectorCopy (pos, ex->origin);
-			ex->origin[2] -= 5 * i;
-			ex->velocity[2] = 8;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + HX_FRAME_TIME * 10;
+			HWCL_RavenSmoke (ex, cl.time, HX_FRAME_TIME * 10, dying, i);
 		}
-		HWCL_TEntSoundChan (1, HWS_RAVENGO, pos);
+		HWCL_TEntSoundChan (1, dying ? HWS_RAVENDIE : HWS_RAVENGO, pos);
 		return;
+	}
 
 	case HWTE_ICEHIT:
 		HWCL_ReadCoords (pos);
