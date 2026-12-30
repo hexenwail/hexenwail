@@ -226,29 +226,24 @@ static void HWCL_ModelNextDownload (void)
 	HWCL_StringCmd (va ("prespawn %d 0", hwcl_servercount));
 }
 
+extern int HWCL_NextSkinFile (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
+		int *cursor, char *path);
+
 /* svc_stufftext "skins" follows the model list during signon.  Keep skin
  * fetches in the existing download walker: HWCL_CheckOrDownloadFile remains
  * the single path validator, size limiter, and atomic-rename implementation. */
 static void HWCL_SkinNextDownload (void)
 {
-	const char *skin;
+	char path[MAX_QPATH + sizeof("skins/.pcx") - 1] = {0};
 
 	if (hwcl_download_number == 0)
 		Con_Printf ("Checking HexenWorld player skins...\n");
 	SCR_SetLoadingStatus ("Checking player skins");
 	hwcl_download_type = hwcl_dl_skin;
-	for ( ; hwcl_download_number < HWCL_MAX_CLIENTS; hwcl_download_number++)
+	while (HWCL_NextSkinFile (cl.scores, hwcl_player_presentation, &hwcl_download_number, path))
 	{
-		if (!cl.scores || !cl.scores[hwcl_download_number].name[0])
-			continue;
-		skin = hwcl_player_presentation[hwcl_download_number].skin;
-		if (!skin[0])
-			skin = "base";
-		if (!HWCL_CheckOrDownloadFile (va ("skins/%s.pcx", skin)))
-		{
-			hwcl_download_number++; /* resume after this player */
+		if (!HWCL_CheckOrDownloadFile (path))
 			return;
-		}
 	}
 
 	HWCL_CancelDownload ();

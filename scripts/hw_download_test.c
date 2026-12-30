@@ -390,13 +390,23 @@ static int	hwcl_servercount = 7;
 
 /* Minimal HW player-presentation surface used by the skin download phase. */
 #define HWCL_MAX_CLIENTS 32
-typedef struct { char name[32]; } test_scoreboard_t;
-typedef struct { test_scoreboard_t *scores; } test_client_state_t;
-typedef struct { char skin[MAX_QPATH]; qboolean translation_dirty; }
-	test_presentation_t;
-static test_scoreboard_t test_scores[HWCL_MAX_CLIENTS];
+/* Match the engine records consumed by the Rust skin cursor. */
+typedef struct {
+	char name[32];
+	float entertime;
+	int frags, colors;
+	byte translations[64 * 256];
+	float playerclass;
+} scoreboard_t;
+typedef struct { scoreboard_t *scores; } test_client_state_t;
+typedef struct {
+	char skin[MAX_QPATH];
+	int playerclass, topcolor, bottomcolor;
+	qboolean translation_dirty;
+} hwcl_player_presentation_t;
+static scoreboard_t test_scores[HWCL_MAX_CLIENTS];
 static test_client_state_t cl = { test_scores };
-static test_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
+static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 static void HWCL_FinishSignon (void)
 {
@@ -1128,6 +1138,24 @@ static void test_skin_walk (void)
 	HWCL_SkinNextDownload ();
 	CHECK (sent_cmd ("download skins/custom.pcx"),
 		"the skin walk did not request the userinfo skin");
+
+	rec_reset ();
+	q_strlcpy (test_scores[3].name, "long skin", sizeof(test_scores[3].name));
+	memset (hwcl_player_presentation[3].skin, 'x', MAX_QPATH - 1);
+	q_strlcpy (test_scores[31].name, "default skin", sizeof(test_scores[31].name));
+	HWCL_RequestNextDownload ();
+	CHECK (console_said ("Refusing to download unsafe path"), "overlong skin was truncated");
+	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download skins/base.pcx"),
+		"skin walk did not resume at the final player's default skin");
+	CHECK (hwcl_download_number == 32, "skin cursor lost the final player");
+	rec_reset ();
+	HWCL_RequestNextDownload ();
+	CHECK (rec_signon_finishes == 1 && !rec_stringcmd_count, "skin walk restarted at the end");
+	rec_reset ();
+	cl.scores = NULL;
+	HWCL_SkinNextDownload ();
+	CHECK (rec_signon_finishes == 1 && !rec_stringcmd_count, "absent scores stalled signon");
+	cl.scores = test_scores;
 
 	rec_reset ();
 	HWCL_CancelDownload ();

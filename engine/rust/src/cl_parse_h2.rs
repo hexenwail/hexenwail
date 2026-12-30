@@ -157,6 +157,34 @@ struct Presentation {
     dirty: i32,
 }
 
+// Skin slots are zero-based. Return the complete path for the same length
+// and component checks as model and sound downloads, never a truncated name.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_NextSkinFile"]
+extern "C" fn next_skin_file(
+    scores: Option<&[Score; 32]>, players: &[Presentation; 32],
+    cursor: &mut i32, path: &mut [u8; 74],
+) -> i32 {
+    let Some(scores) = scores else { return 0 };
+    while let Some(score) = scores.get(*cursor as usize) {
+        let slot = *cursor as usize;
+        *cursor += 1;
+        if score.name[0] == 0 { continue; }
+        let skin = &players[slot].skin;
+        let name = match skin.iter().position(|&b| b == 0) {
+            Some(0) => b"base".as_slice(),
+            Some(len) => &skin[..len],
+            None => continue,
+        };
+        let end = 6 + name.len();
+        path[..6].copy_from_slice(b"skins/");
+        path[6..end].copy_from_slice(name);
+        path[end..end + 5].copy_from_slice(b".pcx\0");
+        return 1;
+    }
+    0
+}
+
 // Userinfo names a skin, not a file. Keep legacy directories and remove
 // only the last component's extension. Download validation is separate.
 fn skin_name(name: &[u8]) -> &[u8] {
