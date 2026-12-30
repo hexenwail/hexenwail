@@ -113,11 +113,13 @@ static void event(const char *name, const char *fmt, ...)
 	(void) name; (void) fmt;
 #endif
 }
+#ifndef TEST_BASELINE
 int Host_TryPacketPrint(const char *text)
 {
 	Con_Printf("%s", text);
 	return 0;
 }
+#endif
 #define EV(...) event(__func__, __VA_ARGS__)
 #define RECORD(name) void name(void) { EV("%d:%d", cls.signon, current_loading_size); }
 
@@ -155,6 +157,9 @@ extern int CL_TryParseServerMessage(void);
     default: abort(); \
     } \
 } while (0)
+#ifdef TEST_BASELINE
+int Host_TryPacketPrint(const char *text) { REPLAY_CALL(Con_Printf("%s", text)); }
+#endif
 int Cmd_TryInvoke(xcommand_t callback) { REPLAY_CALL(callback()); }
 int Host_TryText(void (*callback)(const char *), const char *text) { REPLAY_CALL(callback(text)); }
 int Host_TryIndex(void (*callback)(int), int index) { REPLAY_CALL(callback(index)); }

@@ -115,8 +115,7 @@ unsafe fn sync_base(model: Model) -> f32 {
 }
 
 // Both H2 score updates and the HexenWorld presentation path use this.
-#[no_mangle]
-pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
+unsafe fn try_new_translation(slot: i32) -> i32 {
     let Some(score) = score_slot(slot) else {
         return Host_PacketError(Disposition::Fatal, c"CL_NewTranslation: slot > cl.maxclients".as_ptr());
     };
@@ -1179,18 +1178,24 @@ unsafe fn bind_palette(e: *mut u8, source: *mut u8, visible: *mut u8) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_BindPlayerPalette"]
-unsafe extern "C" fn bind_player_palette(
-    ent: *mut u8, player: &mut Presentation, score: *mut Score, model_changed: i32,
+#[export_name = "HWCL_TryPlayerPalette"]
+unsafe extern "C" fn try_player_palette(
+    ent: *mut u8, players: *mut [Presentation; 32], slot: i32, model_changed: i32,
 ) -> i32 {
+    let Some(player) = (&mut *players).get_mut(slot as usize) else { return 0 };
     // Alias skin dimensions can change even with identical userinfo.
     if model_changed != 0 { player.dirty = 1; }
-    if score.is_null() { return 0; }
+    let Some(score) = score_slot(slot) else { return 0 };
     project_player(player, &mut *score, 1);
     let colors = (&raw mut (*score).translations).cast();
     bind_palette(ent, colors, colors);
-    // C clears the request only after the renderer callback returns.
-    (player.dirty != 0 && !field!(ent, model, Model).is_null()) as i32
+    if player.dirty == 0 || field!(ent, model, Model).is_null() { return 0; }
+
+    // End the presentation borrow before the protected renderer callback.
+    // A cancelled translation must still be pending for the next update.
+    let status = try_new_translation(slot);
+    if status == 0 { (*players)[slot as usize].dirty = 0; }
+    status
 }
 
 pub(crate) const MAX_STATICS: i32 = 2048;
@@ -2573,7 +2578,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Sky => checked!(Host_TryText(Sky_LoadSkyBox, packet.s)),
             TouchModel => checked!(Host_TryText(Mod_TouchModel, packet.s)),
             TouchSound => checked!(Host_TryText(S_TouchSound, packet.s)),
-            Translate => checked!(CL_TryNewTranslation(packet.x)),
+            Translate => checked!(try_new_translation(packet.x)),
             NewEntity => checked!(Host_TryIndex(CL_Muzzle_NewEntity, packet.num)),
             Removed => checked!(Host_TryIndex(CL_Muzzle_Removed, packet.num)),
             Static => checked!(activate_static(F.statics.add(packet.x as usize * F.stride), false)),

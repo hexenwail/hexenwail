@@ -135,8 +135,8 @@ _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS ==
 extern qmodel_t *HWCL_RenderModel (int index, const hwcl_player_presentation_t *player);
 extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
 		int fallback);
-extern qboolean HWCL_BindPlayerPalette (entity_t *ent, hwcl_player_presentation_t *player,
-		scoreboard_t *score, qboolean model_changed);
+extern int HWCL_TryPlayerPalette (entity_t *ent, hwcl_player_presentation_t *players,
+		int slot, qboolean model_changed);
 extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
@@ -609,16 +609,7 @@ void HWCL_LinkPackedProjectiles (void)
 
 static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent, qboolean model_changed)
 {
-	hwcl_player_presentation_t *presentation;
-
-	if (slot < 0 || slot >= HWCL_MAX_CLIENTS)
-		return;
-	presentation = &hwcl_player_presentation[slot];
-	if (HWCL_BindPlayerPalette (ent, presentation, cl.scores ? &cl.scores[slot] : NULL, model_changed))
-	{
-		CL_NewTranslation (slot);
-		presentation->translation_dirty = false;
-	}
+	Host_Propagate (HWCL_TryPlayerPalette (ent, hwcl_player_presentation, slot, model_changed));
 }
 
 static void HWCL_UpdateIdentity (int command)

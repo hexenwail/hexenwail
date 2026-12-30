@@ -1267,10 +1267,9 @@ static void hw_hud (void)
 }
 
 /* The standalone replay links the checked parser, not host_vm.inc. */
-void CL_NewTranslation (int slot)
+void Host_Propagate (int status)
 {
-	extern int CL_TryNewTranslation (int);
-	assert (CL_TryNewTranslation (slot) == 0);
+	assert (status == 0);
 }
 
 static void userinfo (int slot, const char *info)
@@ -1459,6 +1458,14 @@ static void hw_appearance (void)
 	HWCL_ApplyPlayerPresentation (1, &early, true);
 	assert (hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	cl.scores = scores;
+	/* Interrupt the invalid-color diagnostic after binding. A later
+	 * update must retry the translation even without a model change. */
+	hwcl_player_presentation[1].topcolor = 12;
+	cancel_print = 1;
+	assert (HWCL_TryPlayerPalette (&early, hwcl_player_presentation, 1, false) == 3);
+	cancel_print = 0;
+	assert (hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
+	hwcl_player_presentation[1].topcolor = 0;
 	HWCL_ApplyPlayerPresentation (1, &early, false);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 0);
 	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
