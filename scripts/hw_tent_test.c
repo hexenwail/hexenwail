@@ -360,7 +360,14 @@ static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e
 	}
 }
 static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
-{ (void)o; (void)r; (void)c; (void)e; (void)n; }
+{
+	if (e == pt_grav && r == 3)
+	{
+		record ('p', o);
+		impact.color = c;
+		impact.particles = n;
+	}
+}
 static void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
 { (void)o; (void)c; (void)r; (void)n; }
 static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
@@ -2018,6 +2025,32 @@ static void test_effects (void)
 			!strcmp (hwcl_tent_sfx[HWS_EXPLODE]->name, "weapons/explode.wav"),
 			"missing ricochet leaves a hole without shifting HW sounds", -1);
 	missing_at = 0;
+	for (int roll = 0; roll < 100; ++roll)
+	{
+		int slot = roll > 95 ? HWS_RIC1 : roll > 91 ? HWS_RIC2 : roll > 87 ? HWS_RIC3 : -1;
+		expect (HWCL_BoneRicochet (roll + 100) == slot, "bone ricochet percentile", roll);
+	}
+	for (int seed = 0; seed < 256; ++seed)
+	{
+		srand (seed);
+		int color = 368 + rand() % 16;
+		int roll = rand() % 100;
+		int next = rand();
+		const char *sample = roll > 95 ? "weapons/ric1.wav" :
+			roll > 91 ? NULL : roll > 87 ? "weapons/ric3.wav" : NULL;
+		begin (HWTE_HWBONERIC);
+		put_coord3 (1, 2, 3);
+		put_byte (seed);
+		srand (seed);
+		run_exact (HWTE_HWBONERIC, "bone ricochet packet");
+		expect (impact.particles == seed && impact.color == color && rand() == next,
+			"bone particle count, colour and random cursor", seed);
+		expect ((impact.channel < 0) == (roll > 87) &&
+			(sample ? impact.sample && !strcmp (sample, impact.sample) : !impact.sample),
+			"missing ricochet reserves a channel but silence does not", seed);
+		expect (strstr (impact.calls, roll > 87 ? "pa" : "p") != NULL,
+			"bone particles precede sound", seed);
+	}
 	begin (HWTE_TIME_BOMB);
 	put_coord3 (1, 2, 3);
 	run_exact (HWTE_TIME_BOMB, "time bomb");
