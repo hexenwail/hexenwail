@@ -269,7 +269,7 @@ fn correction_and_clamp() {
 
 #[test]
 fn fallback_uses_current_flags_and_unquantized_input() {
-    let step = HWCL_PrepareSingle(
+    let step = prepare_single(
         &[4., 5., 6.], &ZERO, 2, &WALK, 10., 10., &ZERO,
         513.75, -7.875, 0., 3, 17, 231, 0.014,
     );

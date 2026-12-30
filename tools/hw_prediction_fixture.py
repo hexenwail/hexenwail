@@ -48,8 +48,8 @@ static void read_move (byte *data, int len, wire_cmd_t cmds[3])
 '''
 
 
-def prediction_lib(work, mutant=None):
-    out = Path(work) / ('mutant.a' if mutant is not None else 'predict.a')
+def prediction_lib(work, mutant=None, *, entities=False):
+    out = Path(work) / ('entities.a' if entities else 'mutant.a' if mutant is not None else 'predict.a')
     if mutant is None and out.exists():
         return out, GC
     root = SRC / 'lib.rs'
@@ -64,5 +64,6 @@ def prediction_lib(work, mutant=None):
     subprocess.run([os.environ.get('RUSTC', 'rustc'), '--edition=2021',
                     '--cfg=feature="msg_io"', '--cfg=feature="sizebuf"',
                     '--crate-type=staticlib', '-O', '-Cpanic=abort',
+                    *(['--cfg=feature="cl_entities_hw"', '--cfg=feature="cl_parse_h2"'] if entities else []),
                     '--cfg=feature="cl_predict_hw"', '-o', out, root], check=True)
     return out, GC

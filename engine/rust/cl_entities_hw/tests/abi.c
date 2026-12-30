@@ -8,6 +8,30 @@
 #include "cl_hw_projectiles.inc"
 #include "cl_hw_clock.inc"
 #include <assert.h>
+#include <stdarg.h>
+#include "../../cl_parse_h2/tests/fields.h"
+
+static int view = 1;
+static entity_t rendered[2];
+const parse_fields_t H2_ParseFields = {
+	.viewentity = &view, .entities = rendered, .stride = sizeof(entity_t),
+	.offsets = {[0] = offsetof(entity_t, baseline)}
+};
+static int traced;
+int Host_TryPacketPrint(const char *text)
+{
+	assert(!strncmp(text, "hwpredack ", 10));
+	traced++;
+	return 0;
+}
+int q_snprintf(char *out, size_t size, const char *fmt, ...)
+{
+	va_list args;
+	va_start(args, fmt);
+	int n = vsnprintf(out, size, fmt, args);
+	va_end(args);
+	return n;
+}
 
 sizebuf_t net_message;
 static hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES], entities[HWCL_MAX_ENTITIES];
@@ -17,7 +41,10 @@ static hwcl_pred_flags_t flags;
 
 static int read_sample(int local, int ack, double now)
 {
-	return HWCL_ReadPlayer(players, local, &flags, &pred, ack, 2, now, 5, HWCL_PRED_SNAP_DIST);
+	traced = 0;
+	assert(!HWCL_TryPlayerInfo(players, local, &flags, &pred, ack, 2, now, 5,
+			HWCL_PRED_SNAP_DIST, 1, true, 12));
+	return traced;
 }
 
 static void test_event_origins(void)

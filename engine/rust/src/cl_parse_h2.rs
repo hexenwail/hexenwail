@@ -633,7 +633,7 @@ extern "C" {
     static mut net_message: SizeBufC;
     fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
     fn Host_TryPlayerSkin(slot: i32) -> i32;
-    fn Host_TryPacketPrint(text: *const c_char) -> i32;
+    pub(crate) fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn Host_TryPacketDebug(text: *const c_char) -> i32;
     #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
     fn Host_TryRemoveEfrags(entity: *mut u8) -> i32;
@@ -928,7 +928,7 @@ unsafe fn protocol_hint() -> *const c_char {
 }
 
 extern "C" {
-    fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
+    pub(crate) fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
 }
 
 // Console output can refresh the screen during signon. Keep that exit
@@ -1587,17 +1587,20 @@ unsafe extern "C" fn commit_single(
     }
 }
 
-#[cfg(feature = "cl_predict_hw")]
+#[cfg(all(feature = "cl_predict_hw", feature = "cl_entities_hw"))]
 #[export_name = "HWCL_PublishFrame"]
-unsafe extern "C" fn publish_frame(
-    ent: *mut u8, result: &crate::cl_predict_hw::Prediction,
-) {
-    if result.valid == 0 {
+unsafe extern "C" fn publish_frame(local: i32, result: &crate::cl_predict_hw::Prediction) {
+    // Planning checks the raw server view. Only the published camera can
+    // receive the resulting pose, and never while tracking another player.
+    // SAFETY: the client thread owns the initialized camera binding.
+    let view = unsafe { *F.viewentity };
+    if result.valid == 0 || local < 0 || crate::cl_entities_hw::view_slot(view) != local {
         return;
     }
-    // Reapplying even a single step must not interpolate back to the server sample.
-    // SAFETY: Reapply the committed pose to this same exclusive entity.
+    // SAFETY: view_slot maps this local player to one live entity in 1..=32.
+    // Reapply both samples so the renderer cannot interpolate back to the server pose.
     unsafe {
+        let ent = entity(view);
         field!(ent, msg_origins, [Vec3; 2])[1] = result.origin;
         publish_prediction(ent, result);
     }
@@ -1622,7 +1625,7 @@ unsafe extern "C" fn apply_camera(
     players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
     view: i32, local: i32, spectator: i32, crouched: i32, dead: i32,
     weapon: *mut u8, viewflags: i32,
-) -> crate::cl_entities_hw::Camera {
+) {
     let camera = crate::cl_entities_hw::HWCL_Camera(view, local, spectator, crouched, dead);
     // SAFETY: Client motion, stats and weapon are disjoint from the packet table.
     unsafe {
@@ -1634,7 +1637,6 @@ unsafe extern "C" fn apply_camera(
             apply_weapon_fields(weapon, player, (*F.stats)[STAT_WEAPON], viewflags);
         }
     }
-    camera
 }
 
 /// # Safety

@@ -709,6 +709,76 @@ mod ffi {
         p.error_valid
     }
 
+    // Both trace records use the console's fixed-point formatting. Reserve
+    // room for up to 315 bytes per double and 45 per float, even at extremes.
+    #[cfg(feature = "cl_entities_hw")]
+    type TraceLine = core::mem::MaybeUninit<[core::ffi::c_char; 1024]>;
+
+    #[cfg(feature = "cl_entities_hw")]
+    pub(crate) unsafe fn trace_ack(
+        predictor: *const Predictor, now: f64, ack: c_int, outgoing: c_int,
+    ) -> c_int {
+        use crate::cl_parse_h2::{Host_TryPacketPrint, q_snprintf};
+        let mut text = TraceLine::uninit();
+        let out = text.as_mut_ptr().cast();
+        // Report the packet's acknowledgement, not the last accepted one.
+        // SAFETY: read only the live snapshot. q_snprintf receives promoted
+        // arguments and terminates this stack buffer before synchronous output.
+        unsafe {
+            if (*predictor).error_valid != 0 {
+                let [x, y, z] = (*predictor).error;
+                q_snprintf(out, core::mem::size_of::<TraceLine>(),
+                    c"hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n".as_ptr(),
+                    now, ack, outgoing, x as f64, y as f64, z as f64);
+            } else {
+                q_snprintf(out, core::mem::size_of::<TraceLine>(),
+                    c"hwpredack %.4f ack %d out %d err none\n".as_ptr(), now, ack, outgoing);
+            }
+            Host_TryPacketPrint(out)
+        }
+    }
+
+    // tools/hw_predict_trace.py compares the drawn pose to the raw server
+    // view, not the presentation camera's local-player fallback.
+    /// # Safety
+    /// The client owns the initialized predictor, result and 32 player slots.
+    /// No borrows of those buffers may survive the protected console callback.
+    #[cfg(feature = "cl_entities_hw")]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_TryPredictionTrace(
+        predictor: *const Predictor, result: *const Prediction,
+        players: *const crate::cl_entities_hw::Entity, view: c_int,
+        now: f64, outgoing: c_int, solids: c_int,
+    ) -> c_int {
+        let slot = crate::cl_entities_hw::view_slot(view);
+        // SAFETY: the current result is readable before console output.
+        if slot < 0 || unsafe { (*result).valid } == 0 { return 0; }
+
+        // Finish formatting before the console can reenter the client.
+        let mut text = TraceLine::uninit();
+        let out = text.as_mut_ptr().cast();
+        // SAFETY: view_slot bounded the index to 0..32. The formatter writes
+        // only to the disjoint stack buffer, with C-promoted numeric arguments.
+        unsafe {
+            let p = &*predictor;
+            let r = &*result;
+            let srv = &(*players.add(slot as usize)).origin;
+            let (path, ran, part, count) = if r.replayed != 0 {
+                (c"replay", r.ran, r.part, solids)
+            } else {
+                (c"single", -1, -1, -1)
+            };
+            crate::cl_parse_h2::q_snprintf(out, core::mem::size_of::<TraceLine>(),
+                c"hwpred %.4f %s ran %d part %d ack %d out %d org %.3f %.3f %.3f off %.3f %.3f %.3f srv %.3f %.3f %.3f solids %d\n".as_ptr(),
+                now, path.as_ptr(), ran, part, p.ack, outgoing,
+                r.origin[0] as f64, r.origin[1] as f64, r.origin[2] as f64,
+                p.offset[0] as f64, p.offset[1] as f64, p.offset[2] as f64,
+                srv[0] as f64, srv[1] as f64, srv[2] as f64, count);
+        }
+        // SAFETY: the terminated trace lives through the synchronous callback.
+        unsafe { crate::cl_parse_h2::Host_TryPacketPrint(out) }
+    }
+
     #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredStartFrame(
@@ -717,7 +787,7 @@ mod ffi {
     ) -> FramePlan {
         // Use the raw server view, never the presentation camera fallback.
         // Even with replay disabled, a visible single step remains valid.
-        let target = unsafe { crate::cl_entities_hw::HWCL_PredictionTarget(players, view, local) };
+        let target = unsafe { crate::cl_entities_hw::prediction_target(players, view, local) };
         start_frame(p, !target.is_null(), enabled != 0, result)
     }
 
@@ -804,8 +874,29 @@ mod ffi {
         0
     }
 
+    /// # Safety
+    /// The client owns the current render bindings. Use a returned entity
+    /// only on this map; the disjoint step is initialized only on success.
+    #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
-    pub extern "C" fn HWCL_PrepareSingle(
+    pub unsafe extern "C" fn HWCL_PrepareSingle(
+        players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+        view: c_int, slot: c_int, result: &Prediction, local: &Flags, now: f64, teleport_until: f64,
+        angles: &Vec3, forward: f32, side: f32, up: f32,
+        buttons: c_int, impulse: c_int, light: c_int, seconds: f64,
+        step: &mut core::mem::MaybeUninit<SingleStep>,
+    ) -> *mut u8 {
+        if result.replayed != 0 { return core::ptr::null_mut(); }
+        // SAFETY: consult the live camera and model before selecting a player.
+        let target = unsafe { crate::cl_entities_hw::prediction_target(players, view, slot) };
+        if target.is_null() { return target; }
+        let player = &players[slot as usize];
+        step.write(prepare_single(&player.origin, &player.velocity, result.oldbuttons,
+            local, now, teleport_until, angles, forward, side, up, buttons, impulse, light, seconds));
+        target
+    }
+
+    pub(super) fn prepare_single(
         origin: &Vec3, velocity: &Vec3, oldbuttons: c_int,
         local: &Flags, now: f64, teleport_until: f64,
         angles: &Vec3, forward: f32, side: f32, up: f32,
@@ -896,4 +987,4 @@ mod ffi {
 }
 
 #[cfg(feature = "cl_entities_hw")]
-pub(crate) use ffi::{HWCL_PredAck, HWCL_PredFlags};
+pub(crate) use ffi::{trace_ack, HWCL_PredAck, HWCL_PredFlags};

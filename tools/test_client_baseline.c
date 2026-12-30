@@ -1734,39 +1734,45 @@ static void hw_appearance (void)
 
 static void prediction_pose (void)
 {
-	entity_t ent = {0};
+	int saved_view = cl.viewentity;
+	entity_t *ent = &cl_entities[HWCL_MAX_CLIENTS];
+	entity_t saved = *ent;
+	*ent = (entity_t){0};
+	cl.viewentity = HWCL_MAX_CLIENTS;
 	hwcl_pred_result_t pose = {.replayed = true, .ran = 3, .part = 7};
 	hwcl_pred_state_t step = {.origin = {1, -2, 3}, .velocity = {7, 8, 9}, .onground = true, .oldbuttons = 2};
 	vec3_t frame = {4, 5, -6};
-	ent.msg_origins[1][0] = 42;
-	ent.baseline.flags = 0x40;
+	ent->msg_origins[1][0] = 42;
+	ent->baseline.flags = 0x40;
 	cl.mtime[0] = 12.5;
 	cl.mvelocity[0][0] = 88;
 	cl.velocity[0] = 19;
 	cl.onground = false;
-	HWCL_PublishFrame (&ent, &pose);
-	assert (!ent.msg_origins[0][0] && ent.msg_origins[1][0] == 42 && !ent.baseline.origin[0]);
+	HWCL_PublishFrame (HWCL_MAX_CLIENTS - 1, &pose);
+	assert (!ent->msg_origins[0][0] && ent->msg_origins[1][0] == 42 && !ent->baseline.origin[0]);
 	assert (cl.velocity[0] == 19 && !cl.onground);
 
-	HWCL_CommitSingle (&ent, &pose, &step);
+	HWCL_CommitSingle (ent, &pose, &step);
 	assert (pose.valid && !pose.replayed && pose.oldbuttons == 2 && pose.ran == 3 && pose.part == 7);
 	assert (!memcmp (pose.origin, step.origin, sizeof(vec3_t)));
 	assert (!memcmp (pose.velocity, step.velocity, sizeof(vec3_t)));
-	assert (ent.msgtime == 12.5 && ent.msg_origins[1][0] == 42);
-	assert (!memcmp (ent.msg_origins[0], pose.origin, sizeof(vec3_t)));
-	assert (!memcmp (ent.baseline.origin, pose.origin, sizeof(vec3_t)));
+	assert (ent->msgtime == 12.5 && ent->msg_origins[1][0] == 42);
+	assert (!memcmp (ent->msg_origins[0], pose.origin, sizeof(vec3_t)));
+	assert (!memcmp (ent->baseline.origin, pose.origin, sizeof(vec3_t)));
 	assert (cl.onground && !memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)));
 
 	cl.mtime[0] = 13;
 	VectorCopy (frame, pose.origin);
 	pose.velocity[0] = -10;
 	pose.onground = false;
-	HWCL_PublishFrame (&ent, &pose);
-	assert (ent.msgtime == 12.5 && ent.baseline.flags == 0x40);
-	assert (!memcmp (ent.msg_origins[0], frame, sizeof(frame)));
-	assert (!memcmp (ent.msg_origins[1], frame, sizeof(frame)));
-	assert (!memcmp (ent.baseline.origin, frame, sizeof(frame)) && !cl.onground);
+	HWCL_PublishFrame (HWCL_MAX_CLIENTS - 1, &pose);
+	assert (ent->msgtime == 12.5 && ent->baseline.flags == 0x40);
+	assert (!memcmp (ent->msg_origins[0], frame, sizeof(frame)));
+	assert (!memcmp (ent->msg_origins[1], frame, sizeof(frame)));
+	assert (!memcmp (ent->baseline.origin, frame, sizeof(frame)) && !cl.onground);
 	assert (!memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)) && cl.mvelocity[0][0] == 88);
+	*ent = saved;
+	cl.viewentity = saved_view;
 }
 
 static void packet_walk (void)
@@ -2024,24 +2030,86 @@ static void camera_pose (void)
 {
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
 	entity_t weapon = {0};
+	hwcl_pred_result_t pose = {.valid = true, .velocity = {0, 81, 0}, .origin = {42, 0, 0}};
+	entity_t saved = cl_entities[1];
 	players[31].velocity[1] = 123;
 	players[31].weaponframe = 9;
 	players[0].velocity[1] = -60;
 	players[0].weaponframe = 17;
 
 	/* Track the last player, then a nonplayer, then fall back to local. */
-	hwcl_camera_t camera = HWCL_ApplyCamera (players, 32, 0, true, true, false, &weapon, 64);
+	HWCL_ApplyCamera (players, 32, 0, true, true, false, &weapon, 64);
+	HWCL_PublishFrame (0, &pose);
 	assert (weapon.frame == 9 && weapon.drawflags == 64);
-	assert (camera.slot == 31 && cl.viewentity == 32 && cl.viewheight == 50);
+	assert (cl.viewentity == 32 && cl.viewheight == 50);
 	assert (cl.velocity[1] == 123 && cl.stats[STAT_WEAPONFRAME] == 9);
-	camera = HWCL_ApplyCamera (players, 33, 0, false, false, true, &weapon, 0);
+	HWCL_ApplyCamera (players, 33, 0, false, false, true, &weapon, 0);
+	HWCL_PublishFrame (0, &pose);
+	HWCL_PublishFrame (-1, &pose);
 	assert (weapon.frame == 9 && weapon.drawflags == 64);
-	assert (camera.slot == -1 && cl.viewentity == 33 && cl.viewheight == 50);
+	assert (cl.viewentity == 33 && cl.viewheight == 50);
 	assert (cl.velocity[1] == 123 && cl.stats[STAT_WEAPONFRAME] == 9);
-	camera = HWCL_ApplyCamera (players, 0, 0, false, true, true, &weapon, 0);
+	HWCL_ApplyCamera (players, 0, 0, false, true, true, &weapon, 0);
 	assert (weapon.frame == 17 && !weapon.drawflags);
-	assert (camera.slot == 0 && cl.viewentity == 1 && cl.viewheight == 24);
+	assert (cl.viewentity == 1 && cl.viewheight == 24);
 	assert (cl.velocity[1] == -60 && cl.stats[STAT_WEAPONFRAME] == 17);
+	HWCL_PublishFrame (0, &pose);
+	assert (cl.velocity[1] == 81 && cl_entities[1].baseline.origin[0] == 42);
+	cl_entities[1] = saved;
+}
+
+static void prediction_trace (void)
+{
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
+	hwcl_predict_t pred = {.ack = 14, .offset = {-1, 2, 3}};
+	hwcl_pred_result_t result = {.origin = {4, -5, 6}, .ran = 0, .part = 7, .replayed = true};
+	players[31].origin[2] = 12.5f;
+	diagnostic[0] = 0;
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 1, 1.25, 17, 8));
+	result.valid = true;
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, -1, 1.25, 17, 8));
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 33, 1.25, 17, 8));
+	assert (!diagnostic[0]);
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 32, 1.25, 17, 8));
+	assert (!strcmp (diagnostic, "hwpred 1.2500 replay ran 0 part 7 ack 14 out 17 org 4.000 -5.000 6.000 "
+			"off -1.000 2.000 3.000 srv 0.000 0.000 12.500 solids 8\n"));
+	result.replayed = false;
+	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8));
+	assert (!strcmp (diagnostic, "hwpred 2.0000 single ran -1 part -1 ack 14 out 18 org 4.000 -5.000 6.000 "
+			"off -1.000 2.000 3.000 srv 0.000 0.000 0.000 solids -1\n"));
+	/* A packet may acknowledge a different command than the last accepted
+	 * predictor sample. Stale error components must not leak into the log. */
+	pred.error[0] = -1.25f;
+	pred.error[2] = 3.5f;
+	byte record[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 42};
+	hwcl_pred_flags_t flags = {0};
+	pred.have_ack = true;
+	packet_begin (record, sizeof(record));
+	assert (!HWCL_TryPlayerInfo (players, 0, &flags, &pred, 13, 0, 2.125, 0, HWCL_PRED_SNAP_DIST, 0, true, 19));
+	assert (!strcmp (diagnostic, "hwpredack 2.1250 ack 13 out 19 err none\n"));
+	pred.count = pred.head = 1;
+	pred.ring[0].sequence = 15;
+	pred.ring[0].predicted = true;
+	pred.ring[0].after.origin[0] = -1.25f;
+	pred.ring[0].after.origin[2] = 3.5f;
+	packet_begin (record, sizeof(record));
+	assert (!HWCL_TryPlayerInfo (players, 0, &flags, &pred, 15, 0, 2.25, 0, HWCL_PRED_SNAP_DIST, 0, true, 20));
+	assert (!strcmp (diagnostic, "hwpredack 2.2500 ack 15 out 20 err -1.250 0.000 3.500\n"));
+	cancel_print = 1;
+	assert (HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8) == 3);
+	int old_view = cl.viewentity;
+	cl.viewentity = 7;
+	entity_state3_t saved = cl_entities[7].baseline;
+	cl_entities[7].baseline.origin[0] = 99;
+	packet_begin (record, sizeof(record));
+	assert (HWCL_TryPlayerInfo (players, 0, &flags, &pred, 16, 0, 2.5, 0, HWCL_PRED_SNAP_DIST, 1, true, 21) == 3);
+	assert (pred.ack == 16 && cl_entities[7].baseline.origin[0] == 99);
+	packet_begin (record, sizeof(record));
+	assert (!HWCL_TryPlayerInfo (players, 0, &flags, &pred, 17, 0, 3, 0, HWCL_PRED_SNAP_DIST, 1, false, 22));
+	assert (pred.ack == 17 && cl_entities[7].baseline.origin[0] == 0);
+	cl_entities[7].baseline = saved;
+	cl.viewentity = old_view;
+	cancel_print = 0;
 }
 
 static void player_view_baseline (void)
@@ -2054,14 +2122,14 @@ static void player_view_baseline (void)
 	cl.viewentity = 7;
 	view->baseline.flags = 0x40;
 	view->baseline.origin[0] = 99;
-	packet_begin (wire, sizeof(wire));
-	assert (!HWCL_ReadPlayer (players, 0, &hwcl_local, &hwcl_pred, 1, 0, 0, 0, HWCL_PRED_SNAP_DIST));
-	assert (MSG_ReadByte () == HW_SVC_NOP && !msg_badread);
-	HWCL_PublishPlayerView (players, 0);
-	HWCL_PublishPlayerView (players, 33);
-	HWCL_PublishPlayerView (players, 1); /* inactive */
-	assert (view->baseline.flags == 0x40 && view->baseline.origin[0] == 99);
-	HWCL_PublishPlayerView (players, 32);
+	const int views[] = {0, 33, 1, 32};
+	for (int i = 0; i < 4; i++) {
+		assert (view->baseline.flags == 0x40 && view->baseline.origin[0] == 99);
+		packet_begin (wire, sizeof(wire));
+		assert (!HWCL_TryPlayerInfo (players, 0, &hwcl_local, &hwcl_pred, 1, 0, 0, 0,
+				HWCL_PRED_SNAP_DIST, views[i], true, 2));
+		assert (MSG_ReadByte () == HW_SVC_NOP && !msg_badread);
+	}
 	assert (view->baseline.flags == (0x40 | BE_ON));
 	assert (view->baseline.origin[0] == 1 && view->baseline.origin[1] == -2
 			&& view->baseline.origin[2] == 3);
@@ -2072,23 +2140,38 @@ static void player_view_baseline (void)
 	qmodel_t *world = cl.worldmodel, *previous = cl_entities[32].model;
 	cl.worldmodel = cl_entities[32].model = &model;
 	cls.signon = SIGNONS;
-	assert (HWCL_ViewSlot (1) == 0 && HWCL_ViewSlot (32) == 31);
-	assert (HWCL_ViewSlot (-1) == -1 && HWCL_ViewSlot (33) == -1);
-	assert (!HWCL_PredictionTarget (players, 0, -1));
-	assert (!HWCL_PredictionTarget (players, 33, 32));
-	assert (!HWCL_PredictionTarget (players, 32, 0));
-	assert (HWCL_PredictionTarget (players, 32, 31) == &cl_entities[32]);
+	hwcl_pred_result_t result = {.oldbuttons = 2};
+	hwcl_single_step_t step = {0};
+	players[31].velocity[2] = 63;
+	assert (!HWCL_PrepareSingle (players, 0, -1, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
+	assert (!HWCL_PrepareSingle (players, 33, 32, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
+	assert (!HWCL_PrepareSingle (players, 32, 0, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
+	assert (HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step) == &cl_entities[32]);
+	assert (step.state.velocity[2] == 63 && step.state.oldbuttons == 2 && step.cmd.forwardmove == 513);
+	result.replayed = true;
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			0, 0, 0, 0, 0, 0, 0.01, &step));
+	assert (step.cmd.forwardmove == 513);
+	result.replayed = false;
 	players[31].active = false;
-	assert (!HWCL_PredictionTarget (players, 32, 31));
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
 	players[31].active = true;
 	cls.signon = SIGNONS - 1;
-	assert (!HWCL_PredictionTarget (players, 32, 31));
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
 	cls.signon = SIGNONS;
 	cl.worldmodel = NULL;
-	assert (!HWCL_PredictionTarget (players, 32, 31));
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
 	cl.worldmodel = &model;
 	cl_entities[32].model = NULL;
-	assert (!HWCL_PredictionTarget (players, 32, 31));
+	assert (!HWCL_PrepareSingle (players, 32, 31, &result, &hwcl_local, 0, 0, cl.viewangles,
+			513, 0, 0, 0, 0, 0, 0.01, &step));
 	cl_entities[32].model = previous;
 	cl.worldmodel = world;
 	cls.signon = signon;
@@ -2292,6 +2375,7 @@ int main (void)
 		packet_baselines();
 	}
 	prediction_pose ();
+	prediction_trace ();
 	puts("PASS H2/HW baseline and static fields, activation, rejection and cursors");
 	return 0;
 }
