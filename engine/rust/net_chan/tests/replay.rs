@@ -280,6 +280,19 @@ unsafe fn scenario(name: &str) {
             assert!(WIRE.with(|w| w.take()).is_none());
             assert_eq!(c.fatal_error, 1);
             state(c);
+            #[cfg(not(feature = "c-oracle"))]
+            {
+                use channel::imp::{HWCL_ChannelFrame, HWCL_SendDrop};
+                SWEEP.with(|s| s.set(true));
+                assert_eq!(HWCL_ChannelFrame(c, 1), 1);
+                assert_eq!((c.message.overflowed, c.message.cursize, c.fatal_error), (0, 0, 0));
+                assert_eq!(HWCL_ChannelFrame(c, 1), 0);
+                BURST.with(|b| b.replace(Some(Vec::new())));
+                HWCL_SendDrop(c);
+                let packets = BURST.with(|b| b.take().unwrap());
+                assert_eq!(packets.len(), 3);
+                assert!(packets.iter().all(|packet| &packet[8..] == b"\x04drop\0"));
+            }
         }
         "rate" => {
             for _ in 0..4 {
@@ -288,6 +301,19 @@ unsafe fn scenario(name: &str) {
             }
             realtime += 1000.;
             state(c);
+            #[cfg(not(feature = "c-oracle"))]
+            {
+                use channel::imp::HWCL_ChannelFrame;
+                SWEEP.with(|s| s.set(true));
+                enqueue(c, b"\x04new\0");
+                c.cleartime = realtime + 100.;
+                assert_eq!(HWCL_ChannelFrame(c, 0), 0);
+                c.cleartime = realtime;
+                assert_eq!(HWCL_ChannelFrame(c, 1), 0);
+                assert!(WIRE.with(|w| w.borrow().is_none()));
+                assert_eq!(HWCL_ChannelFrame(c, 0), 0);
+                assert_eq!(&wire()[8..], b"\x04new\0");
+            }
         }
         "crowded" => {
             rx(p, &tx(c, b"", true));
