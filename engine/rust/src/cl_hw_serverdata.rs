@@ -78,6 +78,31 @@ unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N
 }
 
+// Windows strips trailing spaces and dots and recognizes devices even
+// with spaces before an extension. Check directories as well as the leaf.
+fn download_component(part: &[u8]) -> bool {
+    if matches!(part.last(), None | Some(b'.' | b' ')) { return false; }
+    let stem = part.split(|&c| c == b'.').next().unwrap().trim_ascii_end();
+    match stem {
+        [prefix @ .., b'1'..=b'9'] =>
+            !prefix.eq_ignore_ascii_case(b"com") && !prefix.eq_ignore_ascii_case(b"lpt"),
+        _ => ![b"con", b"prn", b"aux", b"nul"].iter().any(|&s| stem.eq_ignore_ascii_case(s)),
+    }
+}
+
+fn download_name(name: &[u8]) -> bool {
+    // Require a subdirectory: the gamedir root holds config.cfg and paks.
+    name.len() < 64 && name.contains(&b'/') && !name.starts_with(b".") &&
+        !name.windows(2).any(|pair| pair == b"..") &&
+        !name.iter().any(|&c| c.is_ascii_control() || b"\\:<>\"|?*".contains(&c)) &&
+        name.split(|&c| c == b'/').all(download_component)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
+    download_name(core::ffi::CStr::from_ptr(name).to_bytes()) as c_int
+}
+
 // Consume a valid payload exactly once, even when the host will discard
 // it. An overrun is a disconnect, not a scalar badread: leave the cursor
 // just past the header and return no payload for the positive size.

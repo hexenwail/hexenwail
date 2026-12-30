@@ -152,11 +152,6 @@ static int q_snprintf (char *str, size_t size, const char *fmt, ...)
 	return n;
 }
 
-static int q_strncasecmp (const char *s1, const char *s2, size_t n)
-{
-	return strncasecmp (s1, s2, n);
-}
-
 static char *va (const char *fmt, ...)
 {
 	static char	buf[4][1024];
@@ -495,6 +490,7 @@ static void test_name_safety (void)
 		"maps/LPT9.bsp", "maps/Lpt3.mdl",
 		"maps/con .bsp", "maps/COM1  .bsp",
 		"con/x.bsp", "nul/sub/x.bsp",	/* device as a directory component */
+		"sound/misc/LpT9  .old/talk.wav",
 		NULL
 	};
 	static const char *const accept[] = {
@@ -510,6 +506,9 @@ static void test_name_safety (void)
 		"maps/nula.bsp",
 		"maps/a.b.c.bsp",
 		"maps/x-y_z.bsp",
+		"maps/m\200ge.bsp",	/* legacy names are bytes, not UTF-8 */
+		"sound/misc/.alt.wav",
+		"maps/lpt0.bsp",
 		NAME_LONGEST_OK,
 		NULL
 	};
