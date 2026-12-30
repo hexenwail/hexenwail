@@ -9,12 +9,12 @@
  * block or a percent byte that overflowed.  Those are the paths here.
  *
  * The .inc is textually included, so the file-static functions are reachable
- * without publishing them.  Every engine symbol it references is stubbed
- * below; the FS/Sys stubs are backed by a real temp directory so the rename,
- * unlink and already-exists paths exercise the real syscalls.
+ * without publishing them. The shipping MSG and download readers consume
+ * each packet. FS/Sys stubs use a real temp directory for rename, unlink
+ * and already-exists paths.
  *
  * Build and run:
- *     nix develop -c sh -c 'cc -Wall -Wextra -o /tmp/hwdltest scripts/hw_download_test.c && /tmp/hwdltest'
+ *     nix develop -c bash scripts/check-rust-hw-movevars.sh
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -48,11 +48,8 @@ typedef int qboolean;
 
 typedef unsigned char byte;
 
-typedef struct
-{
-	byte	*data;
-	int	cursize;
-} sizebuf_t;
+#include "../engine/h2shared/sizebuf.h"
+#include "../engine/h2shared/msg_io.h"
 
 /* ------------------------------------------------------------------ */
 /* recorded side effects                                               */
@@ -345,43 +342,9 @@ static int Sys_FileType (const char *path)
 	return S_ISDIR(st.st_mode) ? FS_ENT_DIRECTORY : FS_ENT_FILE;
 }
 
-/* ------------------------------------------------------------------ */
-/* message stubs                                                       */
-/* ------------------------------------------------------------------ */
-
-static sizebuf_t	hw_net_message;
-static int		msg_readcount;
-static qboolean		msg_badread;
-static byte		msg_buffer[70000];
-
-static int MSG_ReadShort (void)
-{
-	int c;
-
-	if (msg_readcount + 2 > hw_net_message.cursize)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	c = (short)(hw_net_message.data[msg_readcount]
-			+ (hw_net_message.data[msg_readcount + 1] << 8));
-	msg_readcount += 2;
-	return c;
-}
-
-static int MSG_ReadByte (void)
-{
-	int c;
-
-	if (msg_readcount + 1 > hw_net_message.cursize)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	c = hw_net_message.data[msg_readcount];
-	msg_readcount++;
-	return c;
-}
+sizebuf_t net_message;
+static byte msg_buffer[70000];
+static sizebuf_t hw_net_message = { .data = msg_buffer, .maxsize = sizeof(msg_buffer) };
 
 /* ------------------------------------------------------------------ */
 /* precache tables the walk reads                                      */
@@ -446,16 +409,18 @@ static void begin_download (const char *name)
 /* Feed one svc_download body: size, percent, then payload bytes. */
 static void feed_block (int size, int percent, const byte *payload, int payload_len)
 {
-	hw_net_message.data = msg_buffer;
 	msg_buffer[0] = (byte)(size & 0xff);
 	msg_buffer[1] = (byte)((size >> 8) & 0xff);
 	msg_buffer[2] = (byte)percent;
 	if (payload_len > 0)
 		memcpy (msg_buffer + 3, payload, payload_len);
 	hw_net_message.cursize = 3 + payload_len;
-	msg_readcount = 0;
-	msg_badread = false;
+	MSG_BeginReadingFrom (&hw_net_message);
 	HWCL_ParseDownload ();
+	int length = (short)size;
+	int consumed = length > 0 && length <= payload_len ? length : 0;
+	CHECK (!msg_badread && msg_readcount == 3 + consumed,
+		"block length %d, payload %d left cursor %d", length, payload_len, msg_readcount);
 }
 
 static char *tmppath (const char *name)
@@ -631,6 +596,7 @@ static void test_packet_overrun (void)
 	rec_reset ();
 	begin_download ("maps/lie.bsp");
 	feed_block (4096, 50, payload, sizeof(payload));
+	CHECK (!msg_badread && msg_readcount == 3, "overrun consumed the partial payload");
 	CHECK (console_said ("overruns its packet"), "packet overrun was not reported");
 	CHECK (rec_disconnects == 1, "packet overrun did not drop the connection");
 	CHECK (!exists ("maps/lie.bsp.tmp"), "packet overrun wrote a temp file");
@@ -694,12 +660,13 @@ static void test_unsolicited (void)
 	/* A truncated header is a bad read, not a parse. */
 	rec_reset ();
 	begin_download ("maps/x.bsp");
-	hw_net_message.data = msg_buffer;
-	hw_net_message.cursize = 1;	/* one byte: not even the short */
-	msg_readcount = 0;
-	msg_badread = false;
-	HWCL_ParseDownload ();
-	CHECK (msg_badread, "a truncated header did not set msg_badread");
+	for (int cut = 0; cut < 3; ++cut)
+	{
+		hw_net_message.cursize = cut;
+		MSG_BeginReadingFrom (&hw_net_message);
+		HWCL_ParseDownload ();
+		CHECK (msg_badread && msg_readcount == cut, "short header cursor at %d", cut);
+	}
 	CHECK (!exists ("maps/x.bsp.tmp"), "a truncated header opened a file");
 }
 

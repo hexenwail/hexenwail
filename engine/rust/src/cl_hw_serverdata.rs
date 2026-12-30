@@ -4,7 +4,8 @@
 
 use core::ffi::{c_char, c_int};
 
-use crate::msg_io::{msg_badread, MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
+use crate::msg_io::{msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString};
+use crate::sizebuf::SizeBufC;
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -75,6 +76,22 @@ pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: &mut *const c_char) -> Sig
 // A long level name is truncated; an oversized game directory is rejected.
 unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N
+}
+
+// Consume a valid payload exactly once, even when the host will discard
+// it. An overrun is a disconnect, not a scalar badread: leave the cursor
+// just past the header and return no payload for the positive size.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadDownload(
+    packet: &SizeBufC, size: &mut c_int, percent: &mut c_int,
+) -> *const u8 {
+    *size = MSG_ReadShort();
+    *percent = MSG_ReadByte();
+    if msg_badread != 0 || *size <= 0 { return core::ptr::null(); }
+    let start = msg_readcount;
+    if *size > packet.cursize - start { return core::ptr::null(); }
+    msg_readcount = start + *size;
+    packet.data.add(start as usize)
 }
 
 // The server sends zero-based chunk offsets, but slot zero is reserved.

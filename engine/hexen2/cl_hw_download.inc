@@ -1,8 +1,7 @@
 /*
- * HexenWorld signon file downloads.  Kept in its own translation unit so the
- * wire-facing half can be driven by scripts/hw_download_test.c, which supplies
- * its own stubs for the engine symbols below -- every path here parses data a
- * remote server chose, and a cooperative server never exercises the rejections.
+ * HexenWorld signon file downloads. scripts/hw_download_test.c exercises
+ * this host code with the production Rust packet reader and a temporary
+ * filesystem, including rejections a cooperative server never triggers.
  *
  * Textually included by cl_hw.c rather than
  * linked separately: the precache name tables and HWCL_LoadModels it calls are
@@ -334,15 +333,15 @@ static void HWCL_RequestNextDownload (void)
 	}
 }
 
+/* The packet remains live through fwrite. No network read may intervene. */
+extern const byte *HWCL_ReadDownload (const sizebuf_t *packet, int *size, int *percent);
+
 static void HWCL_ParseDownload (void)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
-	int size;
-	int percent;
-
-	size = MSG_ReadShort ();
-	percent = MSG_ReadByte ();
+	int size = 0, percent = 0;
+	const byte *payload = HWCL_ReadDownload (&hw_net_message, &size, &percent);
 	if (msg_badread)
 	{
 		HWCL_EndDownloadProgress ("failed");
@@ -362,7 +361,7 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	if (size > hw_net_message.cursize - msg_readcount)
+	if (size > 0 && !payload)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("HexenWorld download block overruns its packet.\n");
@@ -372,10 +371,7 @@ static void HWCL_ParseDownload (void)
 
 	/* Unsolicited block: consume it and write nothing. */
 	if (hwcl_download_type == hwcl_dl_none || !hwcl_download_name[0])
-	{
-		msg_readcount += size;
 		return;
-	}
 
 	/* hwsv only sends an empty block for an empty file, and an empty file
 	 * is no usable model, sound or map. */
@@ -395,7 +391,6 @@ static void HWCL_ParseDownload (void)
 				FS_CreatePath (path) != 0 ||
 				!(hwcl_download = fopen (path, "wb")))
 		{
-			msg_readcount += size;
 			HWCL_EndDownloadProgress ("failed");
 			Con_Printf ("Unable to open %s for writing.\n",
 					hwcl_download_tempname);
@@ -407,7 +402,6 @@ static void HWCL_ParseDownload (void)
 
 	if (hwcl_download_bytes + size > HWCL_DOWNLOAD_MAX_BYTES)
 	{
-		msg_readcount += size;
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("%s exceeds the %ld MB download limit; abandoned.\n",
 				hwcl_download_name, HWCL_DOWNLOAD_MAX_BYTES / (1024L * 1024L));
@@ -416,17 +410,14 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	if (fwrite (hw_net_message.data + msg_readcount, 1, size, hwcl_download)
-			!= (size_t)size)
+	if (fwrite (payload, 1, size, hwcl_download) != (size_t)size)
 	{
-		msg_readcount += size;
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Write error while downloading %s.\n", hwcl_download_name);
 		HWCL_AbandonCurrentDownload ();
 		HWCL_RequestNextDownload ();
 		return;
 	}
-	msg_readcount += size;
 	hwcl_download_bytes += size;
 
 	/* Exactly 100, as the original client tested.  hwsv computes percent as
