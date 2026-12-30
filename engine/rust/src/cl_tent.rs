@@ -1793,7 +1793,7 @@ fn try_spell_layers(
 extern "C" fn try_read_spell_impact(
     kind: i32,
     short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
-    now: f64, draw: extern "C" fn() -> i32,
+    mark: ImpactMark, now: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: MotionEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
@@ -2095,7 +2095,7 @@ fn impact_budget(dt: f64) -> i32 {
 #[export_name = "HWCL_TryReadFlameImpact"]
 extern "C" fn try_read_flame_impact(
     now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    resolve: FramedModel,
+    mark: ImpactMark, resolve: FramedModel,
     draw: extern "C" fn() -> i32,
     emit: MotionEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,

@@ -790,7 +790,8 @@ static hwcl_explosion_t *HWCL_AllocBurst (qmodel_t *model, const vec3_t pos, vec
 
 _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
 extern int HWCL_TryReadSpellImpact (int type,
-		int (*read_short)(void), int (*point)(vec3_t), double now, int (*draw)(void),
+		int (*read_short)(void), int (*point)(vec3_t), void (*mark)(const vec3_t, int),
+		double now, int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *),
 		int (*sound)(int, vec3_t), int (*origin)(int, vec3_t), hwcl_try_stream_fn stream);
 
@@ -842,9 +843,10 @@ static void HWCL_EmitBigGrenade (qmodel_t *model, const void *motion, int power)
 	ex->data = power;
 }
 
-_Static_assert (HWM_FBOOM == 73 && HWS_FLAMEEND == 29, "cl_tent.rs firewall impact");
+_Static_assert (HWTE_FIREWALL_IMPACT == 66 && HWM_FBOOM == 73 && HWS_FLAMEEND == 29,
+		"cl_tent.rs firewall impact");
 extern int HWCL_TryReadFlameImpact (double now, double dt, int (*point)(vec3_t),
-		int (*resolve)(int, qmodel_t **, int *), int (*draw)(void),
+		void (*mark)(const vec3_t, int), int (*resolve)(int, qmodel_t **, int *), int (*draw)(void),
 		void (*emit)(qmodel_t *, const void *), int (*sound)(int, vec3_t));
 
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
