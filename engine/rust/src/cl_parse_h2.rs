@@ -733,14 +733,23 @@ unsafe fn coords() -> Vec3 { [coord(), coord(), coord()] }
 
 // Only HW remaps effect IDs and suppresses the renderer on a short read.
 // H2 reports badread on the next packet step, after the renderer call.
-type ParticleMap = extern "C" fn(i32) -> i32;
+type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in HW wire order
 
 #[export_name = "HWCL_TryParticles"]
-unsafe extern "C" fn hw_particles(command: i32, map: ParticleMap) -> i32 {
+unsafe extern "C" fn hw_particles(service: i32, map: &ParticleMap) -> i32 {
+    let command = match service {
+        18 => svc::PARTICLE,
+        52 => svc::EXPLOSION,
+        59 => svc::PARTICLE2,
+        60 => svc::PARTICLE3,
+        61 => svc::PARTICLE4,
+        66 => svc::RAIN_EFFECT,
+        _ => unreachable!(),
+    };
     particles(command, Some(map))
 }
 
-unsafe fn particles(command: i32, hw: Option<ParticleMap>) -> i32 {
+unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
     extern "C" {
         fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
         fn Host_TryParticle2(org: *mut f32, min: *mut f32, max: *mut f32, color: i32, effect: i32, count: i32) -> i32;
@@ -983,9 +992,11 @@ unsafe extern "C" fn read_lightstyle(hw: i32) -> i32 {
     1
 }
 
-unsafe fn particle_tail(hw: Option<ParticleMap>) -> (i32, i32, i32) {
+unsafe fn particle_tail(hw: Option<&ParticleMap>) -> (i32, i32, i32) {
     let (color, count, effect) = (short(), byte(), byte());
-    (color, count, hw.map_or(effect, |map| map(effect)))
+    // Unknown HW IDs use the first entry (pt_static), not H2 physics.
+    let mapped = hw.map_or(effect, |map| i32::from(*map.get(effect as usize).unwrap_or(&map[0])));
+    (color, count, mapped)
 }
 
 // Retain Raven's two-stage wrapping: adding and subtracting a turn even

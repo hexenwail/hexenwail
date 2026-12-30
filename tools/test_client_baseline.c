@@ -568,7 +568,7 @@ static void put_vec (byte *buf, int *n, int x, int y, int z)
 static int parse_explosion (int hw)
 {
 	if (!hw) return h2_packet(svc_particle_explosion, net_message.cursize);
-	assert (!HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
+	assert (!HWCL_TryParticles (HW_SVC_PARTICLE_EXPLOSION, hw_to_h2_particle_map));
 	return !msg_badread;
 }
 
@@ -577,7 +577,7 @@ static int parse_rain (int hw, int js)
 	cl_protocol = PROTOCOL_RAVEN_112;
 	svs.js_protocol19 = js;
 	if (!hw) return h2_packet(svc_raineffect, net_message.cursize);
-	assert (!HWCL_TryParticles (svc_raineffect, HWCL_ParticleType));
+	assert (!HWCL_TryParticles (HW_SVC_RAINEFFECT, hw_to_h2_particle_map));
 	return !msg_badread;
 }
 
@@ -602,8 +602,21 @@ static int parse_particle (int hw, int variant)
 {
 	static const int commands[] = {0, svc_particle, svc_particle2, svc_particle3, svc_particle4};
 	if (!hw) return h2_packet(commands[variant], net_message.cursize);
-	assert (!HWCL_TryParticles (commands[variant], HWCL_ParticleType));
+	static const int wire[] = {0, HW_SVC_PARTICLE, HW_SVC_PARTICLE2, HW_SVC_PARTICLE3, HW_SVC_PARTICLE4};
+	assert (!HWCL_TryParticles (wire[variant], hw_to_h2_particle_map));
 	return !msg_badread;
+}
+
+static void particle_types (int variant, byte *buf, int len)
+{
+	byte saved = buf[len - 1];
+	for (int effect = 0; effect <= 255; ++effect) {
+		buf[len - 1] = effect;
+		packet_begin (buf, len);
+		assert (parse_particle (1, variant) && msg_readcount == len);
+		assert (fx.calls == 1 && fx.effect == HW_H2ParticleMap (effect));
+	}
+	buf[len - 1] = saved;
 }
 
 static void particle_truncation (int variant, byte *buf, int len,
@@ -702,7 +715,7 @@ static void particles (void)
 	buf[n] = HW_SVC_NOP;
 	packet_begin (buf, n + 1);
 	cancel_particle = 1;
-	assert (HWCL_TryParticles (svc_particle, HWCL_ParticleType) == 3);
+	assert (HWCL_TryParticles (HW_SVC_PARTICLE, hw_to_h2_particle_map) == 3);
 	cancel_particle = 0;
 	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == HW_SVC_NOP);
 	const int v1[] = {2, 2, 2, 1, 1, 1, 1, 1};
@@ -723,7 +736,9 @@ static void particles (void)
 		assert (fx.color == 0x1234 && fx.count == 17);
 		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
 	}
-	packet_begin (buf, n); buf[n - 1] = 255;
+	particle_types (2, buf, n);
+	buf[n - 1] = 255;
+	packet_begin (buf, n);
 	assert (parse_particle (0, 2));
 	assert (fx.effect == (ptype_t) 255);
 	packet_begin (buf, n); assert (parse_particle (1, 2));
@@ -744,6 +759,7 @@ static void particles (void)
 		assert (fx.color == -123 && fx.count == 9);
 		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
 	}
+	particle_types (3, buf, n);
 	const int v3[] = {2, 2, 2, 1, 1, 1, 2, 1, 1};
 	particle_truncation (3, buf, n, v3, sizeof(v3) / sizeof(*v3));
 
@@ -757,6 +773,7 @@ static void particles (void)
 		assert (fx.radius == 64 && fx.color == 321 && fx.count == 33);
 		assert (fx.effect == (hw ? HW_H2ParticleMap (28) : (ptype_t) 28));
 	}
+	particle_types (4, buf, n);
 	const int v4[] = {2, 2, 2, 1, 2, 1, 1};
 	particle_truncation (4, buf, n, v4, sizeof(v4) / sizeof(*v4));
 }

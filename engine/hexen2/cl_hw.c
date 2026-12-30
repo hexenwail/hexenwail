@@ -14,8 +14,7 @@
 #include "../hexenworld/shared/pmove.h"
 #include "hw_particle_mapping.h"
 
-/* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
-extern int HWCL_TryParticles (int service, int (*map)(int));
+extern int HWCL_TryParticles (int service, const unsigned char map[HW_PARTICLE_TYPES]);
 extern int HWCL_TryStatic (void);
 extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadView (int service, int *viewentity, int *flags);
@@ -563,11 +562,6 @@ static void HWCL_Reconnect (void)
 	HWCL_Handshake (true);
 }
 
-
-static int HWCL_ParticleType (int effect)
-{
-	return HW_H2ParticleMap (effect);
-}
 
 static void HWCL_SkipCoords (int count)
 {
@@ -1134,7 +1128,12 @@ static void HWCL_ParseServerMessage (void)
 			Host_Propagate (HWCL_TrySound (svc_stopsound));
 			break;
 		case HW_SVC_PARTICLE:
-			Host_Propagate (HWCL_TryParticles (svc_particle, HWCL_ParticleType));
+		case HW_SVC_PARTICLE2:
+		case HW_SVC_PARTICLE3:
+		case HW_SVC_PARTICLE4:
+		case HW_SVC_PARTICLE_EXPLOSION:
+		case HW_SVC_RAINEFFECT:
+			Host_Propagate (HWCL_TryParticles (command, hw_to_h2_particle_map));
 			break;
 		case HW_SVC_DAMAGE:
 			HWCL_ParseDamage ();
@@ -1214,20 +1213,8 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_PLAQUE:
 			Host_Propagate (CL_TryDisplay (svc_plaque, true));
 			break;
-		case HW_SVC_PARTICLE_EXPLOSION:
-			Host_Propagate (HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
-			break;
 		case HW_SVC_UPDATE_INV:
 			Host_Propagate (HWCL_ParseInventoryUpdate ());
-			break;
-		case HW_SVC_PARTICLE2:
-			Host_Propagate (HWCL_TryParticles (svc_particle2, HWCL_ParticleType));
-			break;
-		case HW_SVC_PARTICLE3:
-			Host_Propagate (HWCL_TryParticles (svc_particle3, HWCL_ParticleType));
-			break;
-		case HW_SVC_PARTICLE4:
-			Host_Propagate (HWCL_TryParticles (svc_particle4, HWCL_ParticleType));
 			break;
 		case HW_SVC_TURN_EFFECT:
 			if (!HWCL_ParseTurnEffect ())
@@ -1240,9 +1227,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_MULTIEFFECT:
 			if (!HWCL_ParseMultiEffect ())
 				return;
-			break;
-		case HW_SVC_RAINEFFECT:
-			Host_Propagate (HWCL_TryParticles (svc_raineffect, HWCL_ParticleType));
 			break;
 		case HW_SVC_TEMP_ENTITY:
 			if (!HWCL_ParseTempEntity ())
