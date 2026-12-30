@@ -226,6 +226,19 @@ impl Presentation {
     }
 }
 
+// Signon supplies the requested local class. A remote playerinfo can
+// precede userinfo, in which case the caller supplies the paladin fallback.
+// Leave dirty set until the renderer has actually rebuilt the translation.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ProjectPlayer"]
+extern "C" fn project_player(player: &mut Presentation, score: &mut Score, fallback: i32) {
+    if player.class == 0 {
+        player.set_class(fallback);
+    }
+    score.colors = (player.top << 4) | player.bottom;
+    score.player_class = player.class as f32;
+}
+
 impl Score {
     unsafe fn set_name(&mut self, name: *const c_char) {
         q_strlcpy(self.name.as_mut_ptr(), name, self.name.len());
