@@ -106,6 +106,11 @@ _Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
 		offsetof(hwcl_explosion_t, scale) == 104 && offsetof(hwcl_explosion_t, animation) == 108,
 		"cl_tent.rs ExplosionMotion layout");
 
+_Static_assert (HWANIM_MISSILE == 1 && HWANIM_TELEPORT == 2, "cl_tent.rs flash kinds");
+extern void HWCL_MissileFlash (hwcl_explosion_t *ex, double now, int spin, int scale);
+extern void HWCL_TeleportFlash (hwcl_explosion_t *ex, double now, int skin, int skin_count);
+extern void HWCL_TeleportSmoke (hwcl_explosion_t *ex, double now, float x, float y, int layer);
+
 static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* One per slot, handed to the renderer by pointer.  The invariant that
  * keeps this safe: an entity is written ONLY by HWCL_UpdateTempEntities,
@@ -1368,17 +1373,11 @@ static void HWCL_TEntEffect (int type)
 			return;
 		VectorCopy (pos, ex->origin);
 		VectorCopy (vel, ex->angles);
-		ex->animation = HWANIM_MISSILE;
-		ex->startTime = cl.time;
-		ex->endTime = ex->startTime + 2;
+		/* Draw spin before scale, and neither on a missing model. */
+		rnd = rand();
+		HWCL_MissileFlash (ex, cl.time, rnd, rand());
 		ex->exflags = HWEX_ROTATE;
-		/* The original's (rand() * 360) + 360 is a spin in the millions of
-		 * degrees a second with a 15-bit RAND_MAX, and signed overflow
-		 * with a 31-bit one.  Same huge random spin, bounded to 15 bits. */
-		ex->avel[2] = (float)(rand() & 0x7fff) * 360 + 360;
 		ex->flags = MLS_ABSLIGHT|DRF_TRANSLUCENT;
-		ex->abslight = 128;
-		ex->scale = 80 + (rand() % 40);
 		return;
 
 	case HWTE_LIGHTNING_HAMMER:
@@ -1396,41 +1395,25 @@ static void HWCL_TEntEffect (int type)
 		cnt = MSG_ReadShort ();		/* skin# */
 		if (msg_badread)
 			return;
-		/* gamecode sends 0 or 1; anything outside the model skin range
-		 * would reach the renderer's gfx/skin*.lmp path or its
-		 * Sys_Error, so it draws the default skin instead */
-		if (cnt < 0 || cnt >= HWCL_MAX_MODEL_SKIN)
-			cnt = 0;
 		HWCL_TEntSound (HWS_TELEPORT1 + rand() % 5, pos);
 
 		ex = HWCL_NewExplosion (HWM_TELEPORT);
 		if (ex)
 		{
 			VectorCopy (pos, ex->origin);
-			ex->animation = HWANIM_TELEPORT;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + 2;
-			/* the original's avel is unused: no HWEX_ROTATE */
+			HWCL_TeleportFlash (ex, cl.time, cnt, HWCL_MAX_MODEL_SKIN);
 			ex->flags = SCALE_TYPE_XYONLY | DRF_TRANSLUCENT;
-			ex->skin = cnt;
-			ex->scale = 100;
 		}
 		for (dir = 0; dir < 360; dir += 45)
 		{
 			q_sincosdeg (dir, &sinval, &cosval);
-			sinval *= 10;
-			cosval *= 10;
 			for (i = 0; i < 2; i++)
 			{
 				ex = HWCL_NewExplosion (HWM_TELESMK2);
 				if (!ex)
 					break;
 				VectorCopy (pos, ex->origin);
-				ex->origin[2] += 64 * i;
-				ex->startTime = cl.time;
-				ex->endTime = ex->startTime + .5;
-				ex->velocity[0] = cosval;
-				ex->velocity[1] = sinval;
+				HWCL_TeleportSmoke (ex, cl.time, cosval, sinval, i);
 				ex->flags = DRF_TRANSLUCENT;
 			}
 		}

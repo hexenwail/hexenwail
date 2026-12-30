@@ -1187,6 +1187,38 @@ static void test_effects (void)
 		expect (rand () == next, "blast RNG cursor", type);
 	}
 
+	for (r = 0; r < 2; ++r)
+	{
+		int roll, spin, scale;
+		reset_world ();
+		models_missing = r;
+		begin (HWTE_HWMISSILEFLASH);
+		put_coord3 (1, 2, 3);
+		put_short (-80);
+		put_short (160);
+		srand (42);
+		roll = rand () % 360;
+		spin = (rand () & 0x7fff) * 360 + 360;
+		scale = 80 + rand () % 40;
+		n = rand ();
+		srand (42);
+		run_exact (HWTE_HWMISSILEFLASH, "missile flash");
+		if (r)
+		{
+			int next = rand ();
+			srand (42);
+			(void)rand ();
+			expect (!live_explosions () && next == rand (), "missing flash consumes only roll", -1);
+			continue;
+		}
+		ex = hwcl_explosions;
+		expect (ex->angles[0] == -10 && ex->angles[1] == 20 && ex->angles[2] == roll &&
+				ex->avel[2] == spin && ex->exflags == HWEX_ROTATE && ex->scale == scale && rand () == n,
+				"missile preserves wire angles and bounded spin", -1);
+		expect (run_frame (0.01) == 1 && ex->scale == scale + 5 && ex->abslight == 115,
+				"missile starts fading on its first draw", -1);
+	}
+
 	/* 11. teleport skins: the wire value is held to the model skin range */
 	{
 		static const struct { int wire, want; } skins[] = {
@@ -1205,6 +1237,19 @@ static void test_effects (void)
 					hwcl_explosions[0].skin == skins[i].want,
 					"teleport skin clamped", skins[i].wire);
 		}
+	}
+	ex = hwcl_explosions;
+	expect (live_explosions () == 17 && ex->scale == 100 && !ex->exflags &&
+			ex->animation == HWANIM_TELEPORT && ex->endTime == cl.time + 2,
+			"stationary teleport flash and two smoke rings", -1);
+	for (n = 0; n < 16; ++n)
+	{
+		float s, c;
+		q_sincosdeg ((n / 2) * 45, &s, &c);
+		ex = &hwcl_explosions[1 + n];
+		expect (ex->origin[2] == 3 + 64 * (n % 2) && ex->velocity[0] == c * 10 &&
+				ex->velocity[1] == s * 10 && ex->endTime == cl.time + 0.5 && ex->flags == DRF_TRANSLUCENT,
+				"paired teleport smoke launch", n);
 	}
 
 	reset_world ();
