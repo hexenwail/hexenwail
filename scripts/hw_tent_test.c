@@ -61,7 +61,6 @@ static int MSG_ReadShort (void)
 	if (msg_readcount + 2 > buf_len)
 	{
 		msg_badread = true;
-		msg_readcount = buf_len;
 		return -1;
 	}
 	v = (short)(buf[msg_readcount] | (buf[msg_readcount + 1] << 8));
@@ -123,35 +122,46 @@ static void CL_ParseTEntType (int type)
 		MSG_ReadByte ();
 }
 
-static int particle_calls, blob_calls;
+/* A trace distinguishes a missing call from one left over from the last
+ * packet and records the order in which the renderer and mixer see it. */
+static struct {
+	char calls[8];
+	const char *script, *sample;
+	float count;
+	int color, particles, channel;
+} impact;
+static void record (char call, const vec3_t pos)
+{
+	size_t n = strlen (impact.calls);
+	if (n < sizeof(impact.calls) - 1)
+		impact.calls[n] = pos[0] == 1 && pos[1] == 2 && pos[2] == 3 ? call : '!';
+}
+
 int r_partscript_live;
-static int impact_decals, last_decal, last_color, last_particles, script_calls;
+static qboolean script_found;
+#ifdef GLQUAKE
+enum { DECAL_IMPACT, DECAL_BLOOD, DECAL_SCORCH };
 void R_AddDecal (const vec3_t pos, int kind)
 {
-	(void)pos;
-	impact_decals++;
-	last_decal = kind;
+	record (kind == 0 ? 'I' : kind == 1 ? 'B' : kind == 2 ? 'S' : '!', pos);
 }
-static int scripted_gunshots;
+#endif
 qboolean R_PartScript_Effect (const char *name, const vec3_t org,
 				     const vec3_t dir, float count, int color)
 {
-	script_calls++;
-	if (strcmp (name, "te_gunshot") || dir || color != -1 ||
-	    org[0] != 1 || org[1] != 2 || org[2] != 3)
-		return false;
-	scripted_gunshots += (int)count;
-	return true;
+	record (!dir && color == -1 ? 's' : '!', org);
+	impact.script = name;
+	impact.count = count;
+	return script_found;
 }
 
 void R_RunParticleEffect (vec3_t o, vec3_t d, int c, int n)
 {
-	(void)o; (void)d;
-	last_color = c;
-	last_particles = n;
-	particle_calls++;
+	record (d == vec3_origin ? 'p' : '!', o);
+	impact.color = c;
+	impact.particles = n;
 }
-static void R_BlobExplosion (vec3_t o) { (void)o; blob_calls++; }
+static void R_BlobExplosion (vec3_t o) { record ('b', o); }
 
 static int verbose;
 static void Con_DPrintf (const char *fmt, ...)
@@ -290,7 +300,7 @@ static mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *m)
 }
 
 static sfx_t test_sfx[64];
-static int sfx_count, sound_calls;
+static int sfx_count;
 static sfx_t *S_PrecacheSound (const char *name)
 {
 	sfx_t *sfx = &test_sfx[sfx_count++ & 63];
@@ -298,7 +308,11 @@ static sfx_t *S_PrecacheSound (const char *name)
 	return sfx;
 }
 static void S_StartSound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
-{ (void)e; (void)ch; (void)sfx; (void)o; (void)v; (void)a; sound_calls++; }
+{
+	record (!ch && v == 1 && a == 1 ? 'a' : '!', o);
+	impact.sample = sfx ? sfx->name : NULL;
+	impact.channel = e;
+}
 
 static dlight_t test_dlight;
 static dlight_t *CL_AllocDlight (int key) { (void)key; return &test_dlight; }
@@ -400,6 +414,7 @@ static int failures, checks;
 
 static void begin (int type)
 {
+	memset (&impact, 0, sizeof(impact));
 	memset (buf, 0, sizeof(buf));
 	buf_len = 0;
 	msg_readcount = 0;
@@ -434,6 +449,100 @@ static void run_exact (int type, const char *what)
 	expect (!msg_badread, "no bad read", type);
 	expect (msg_readcount == buf_len - 1 && buf[msg_readcount] == SENTINEL,
 			"stopped exactly on the sentinel", type);
+}
+
+static void test_impacts (void)
+{
+	/* H2 has no count byte. HW has one even when the count is zero;
+	 * lightning blood instead has a fixed script and particle count. */
+	static const struct {
+		int type, count, color, particles;
+		const char *script, *decal;
+	} cases[] = {
+		{2, 0, 0, 0, "te_gunshot", ""},
+		{2, 3, 0, 60, "te_gunshot", "I"},
+		{2, 255, 0, 5100, "te_gunshot", "I"},
+		{12, 0, 73, 0, "te_blood", ""},
+		{12, 3, 73, 60, "te_blood", "B"},
+		{12, 255, 73, 5100, "te_blood", "B"},
+		{13, 1, 225, 50, "te_lightningblood", "B"},
+	};
+	int prev = 0;
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+	{
+		int type = cases[i].type;
+		for (int mode = 0; mode < 3; mode++)
+		{
+			char expected[4] = "";
+			int before = h2_calls;
+			r_partscript_live = mode != 0;
+			script_found = mode == 2;
+			begin (type);
+			if (type != 13)
+				put_byte (cases[i].count);
+			put_coord3 (1, 2, 3);
+			run_exact (type, cases[i].script);
+			expect (h2_calls == before, "HW impact uses its own layout", type);
+#ifdef GLQUAKE
+			strcpy (expected, cases[i].decal);
+#endif
+			if (mode != 0)
+			{
+				strcat (expected, "s");
+				expect (impact.script && !strcmp (impact.script, cases[i].script) &&
+					impact.count == cases[i].count, "script name and impact count", type);
+			}
+			if (mode != 2)
+			{
+				strcat (expected, "p");
+				expect (impact.color == cases[i].color && impact.particles == cases[i].particles,
+					"fallback color and particle count", type);
+			}
+			expect (!strcmp (impact.calls, expected), "decal, script and fallback order", type);
+		}
+	}
+
+	/* HW tar has a scorch (unlike H2 tar), then a blob and a sound from
+	 * the HW cache. Its negative sound entity cycles, even for a miss. */
+	HWCL_PrecacheTEntSounds ();
+	for (int i = 0; i < 21; i++)
+	{
+		if (i == 20)
+			HWCL_ClearTempEntities ();
+		begin (4);
+		put_coord3 (1, 2, 3);
+		run_exact (4, "tar explosion");
+#ifdef GLQUAKE
+		expect (!strcmp (impact.calls, "Sba"), "tar scorch, blob and sound", 4);
+#else
+		expect (!strcmp (impact.calls, "ba"), "tar blob and sound", 4);
+#endif
+		expect (i == 20 ? !impact.sample :
+			impact.sample && !strcmp (impact.sample, "weapons/r_exp3.wav"),
+			"tar uses only the current HW precache", 4);
+		expect (impact.channel < 0 && impact.channel >= -20 &&
+			(!prev || impact.channel == (prev == -20 ? -1 : prev - 1)),
+			"tar sound rotates through temp entities", 4);
+		prev = impact.channel;
+	}
+
+	/* Stop before a partial short, like MSG_ReadShort in msg_io.rs. */
+	static const int types[] = {2, 4, 12, 13};
+	for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
+	{
+		int type = types[i], counted = type == 2 || type == 12;
+		for (int len = 0; len < 6 + counted; len++)
+		{
+			int prefix = counted && len > 0;
+			begin (type);
+			put_bytes (len, 1);
+			expect (HWCL_ParseTempEntity () && msg_badread &&
+				msg_readcount == 1 + prefix + ((len - prefix) & ~1),
+				"short impact stops after last complete field", type);
+			expect (!impact.calls[0], "short impact emits nothing", type);
+		}
+	}
+	r_partscript_live = script_found = false;
 }
 
 /* Writer-derived payload sizes (bytes after the type byte), from the
@@ -1147,54 +1256,7 @@ int main (void)
 	run_exact (HWTE_BIGGRENADE, "big grenade");
 	expect (h2_calls == n, "HW 33 is NOT Hexen II's TE_LIGHT_PULSE", 33);
 
-	begin (HWTE_GUNSHOT);
-	put_byte (3);
-	put_coord3 (1, 2, 3);
-	n = h2_calls;
-	r = particle_calls;
-	run_exact (HWTE_GUNSHOT, "gunshot");
-	expect (h2_calls == n, "HW gunshot (count byte) not sent to Hexen II", 2);
-	expect (particle_calls == r + 1 && last_color == 0 && last_particles == 60 &&
-		last_decal == 0, "gunshot uses impact decal and scaled particles", 2);
-	expect (!scripted_gunshots, "disabled scripts skip the effect", HWTE_GUNSHOT);
-
-	r_partscript_live = true;
-	begin (HWTE_GUNSHOT);
-	put_byte (3);
-	put_coord3 (1, 2, 3);
-	run_exact (HWTE_GUNSHOT, "scripted gunshot");
-	expect (scripted_gunshots == 3 && particle_calls == r + 1,
-		"script gets the wire count without duplicate particles", HWTE_GUNSHOT);
-
-	begin (HWTE_BLOOD);
-	put_byte (3);
-	put_coord3 (1, 2, 3);
-	run_exact (HWTE_BLOOD, "unscripted blood");
-	expect (scripted_gunshots == 3 && particle_calls == r + 2 &&
-		last_color == 73 && last_particles == 60 && last_decal == 1,
-		"missing script falls back to built-in particles", HWTE_BLOOD);
-
-	begin (HWTE_LIGHTNINGBLOOD);
-	put_coord3 (1, 2, 3);
-	run_exact (HWTE_LIGHTNINGBLOOD, "lightning blood");
-	expect (particle_calls == r + 3 && last_color == 225 && last_particles == 50 &&
-		last_decal == 1, "lightning blood has fixed particle count", HWTE_LIGHTNINGBLOOD);
-
-	n = impact_decals;
-	r = script_calls;
-	begin (HWTE_GUNSHOT);
-	put_byte (0);
-	put_coord3 (1, 2, 3);
-	run_exact (HWTE_GUNSHOT, "zero gunshot");
-	expect (impact_decals == n && script_calls == r + 1,
-		"zero impacts still call the script without a decal", HWTE_GUNSHOT);
-	r_partscript_live = false;
-
-	begin (HWTE_TAREXPLOSION);
-	put_coord3 (1, 2, 3);
-	r = blob_calls;
-	run_exact (HWTE_TAREXPLOSION, "tar explosion");
-	expect (blob_calls == r + 1, "tar explosion draws a blob", 4);
+	test_impacts ();
 
 	/* 7. packet survival: a reliable temp entity followed by the
 	 * svc_update_inv that clears the rook -- the #211 chain */
