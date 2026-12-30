@@ -1562,10 +1562,26 @@ static void test_effects (void)
 			VectorScale (step, -1, step);
 		}
 		expect (live_explosions () == emitted, "line ends after mirrored pass", -1);
-		hwcl_explosion_t sprite = {0};
-		puff_roll = RAND_MAX;
-		HWCL_LineSprite (mid, 0, &sprite, 1, 5, draw_puff, 1.0 / RAND_MAX);
-		expect (sprite.endTime == sprite.startTime + 5 * (.025 + .01), "line maximum lifetime", -1);
+	}
+	for (int high = 0; high <= 1; ++high)
+	{
+		reset_world ();
+		begin (HWTE_LINE_EXPLOSION);
+		put_coord3 (0, 0, 0);
+		put_coord3 (80, 0, 0);
+		(void)MSG_ReadByte ();
+		puff_roll = high ? RAND_MAX : 0;
+		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
+		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
+		int status = HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
+				1.0, draw_puff, 1.0 / RAND_MAX, HWCL_TryLineModel, HWCL_EmitLineSprite);
+		expect (!status && live_explosions () == 2, "line lifetime pair", high);
+		for (n = 0; n < 2; ++n)
+		{
+			ex = &hwcl_explosions[n];
+			expect (ex->startTime == 1 && ex->endTime == 1 + 7 * (.025 + high * .01),
+					"line duration endpoints use the resolved model", high);
+		}
 	}
 	for (int length = 0; length <= 80; length += 80)
 	{
