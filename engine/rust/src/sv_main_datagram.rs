@@ -64,13 +64,14 @@
 use crate::sv_settings_h2::{info_mask, info_mask2, sv_datagram_dropped, sv_maxdatagram};
 use crate::server_client_h2::{host_client, sv, sv_protocol, svs, ServerClient};
 use crate::edict_h2::Edict;
-use core::ffi::{c_char, c_int, c_uint, c_void};
+use core::ffi::{c_char, c_int, c_uint};
 
 use crate::msg_io::{
     MSG_WriteByte, MSG_WriteChar, MSG_WriteFloat,
     MSG_WriteLong, MSG_WriteShort, MSG_WriteString,
 };
-use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write, SizeBufC};
+use crate::sizebuf::{SZ_Clear, SZ_Init, SizeBufC};
+use crate::sv_clientdata;
 use crate::sv_main_ents::{SV_CleanupEnts, SV_PrepareClientEntities};
 use crate::server_client_h2::{PROTOCOL_RAVEN_111, PROTOCOL_UH2_114};
 use crate::net_loop_h2::{MAX_DATAGRAM_OLD, NET_MAXMESSAGE};
@@ -535,20 +536,12 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> crate::vm_callback:
 
     msg.maxsize = wire;
 
-    // copy the server datagram if there is space
-    if msg.cursize + (*sv_datagram).cursize < msg.maxsize {
-        SZ_Write(
-            &mut msg,
-            (*sv_datagram).data as *const c_void,
-            (*sv_datagram).cursize,
-        );
-    }
-    if msg.cursize + (*client_datagram).cursize < msg.maxsize {
-        SZ_Write(
-            &mut msg,
-            (*client_datagram).data as *const c_void,
-            (*client_datagram).cursize,
-        );
+    // H2 requires a spare byte, and the client record may fit even if
+    // the server record did not.
+    for source in [sv_datagram, client_datagram] {
+        if msg.cursize + (*source).cursize < msg.maxsize {
+            sv_clientdata::append(&mut msg, source);
+        }
     }
     SZ_Clear(client_datagram);
 
@@ -567,6 +560,12 @@ unsafe fn send_client_datagram(client: *mut ServerClient) -> crate::vm_callback:
 unsafe fn update_to_reliable_messages() {
     let maxclients = svs.maxclients;
     let clients = svs.clients;
+    let recipients = || {
+        (0..maxclients).filter_map(|j| {
+            let client = clients.add(j as usize);
+            ((*client).active != 0).then_some((client, &raw mut (*client).message))
+        })
+    };
 
     // check for changes to be sent over the reliable streams
     let mut i: c_int = 0;
@@ -574,39 +573,18 @@ unsafe fn update_to_reliable_messages() {
         let hc = clients.add(i as usize);
         host_client = hc;
         let ent = (*hc).edict;
-        // int != float: the int widens, as C's usual arithmetic
-        // conversions do it.
-        if (*hc).old_frags as f32 != (*ent).v.frags {
-            let mut j: c_int = 0;
-            while j < maxclients {
-                let client = clients.add(j as usize);
-                if (*client).active != 0 {
-                    let cmsg = &raw mut (*client).message;
-                    MSG_WriteByte(cmsg, SVC_UPDATEFRAGS);
-                    MSG_WriteByte(cmsg, i);
-                    MSG_WriteShort(cmsg, cvt_c((*ent).v.frags));
-                }
-                j += 1;
-            }
-            (*hc).old_frags = cvt_c((*ent).v.frags);
-        }
+        sv_clientdata::update_frags(
+            SVC_UPDATEFRAGS,
+            i,
+            || &raw mut (*hc).old_frags,
+            || (*ent).v.frags,
+            recipients().map(|(_, msg)| msg),
+            |_| {},
+        );
         i += 1;
     }
 
-    let mut j: c_int = 0;
-    while j < maxclients {
-        let client = clients.add(j as usize);
-        if (*client).active != 0 {
-            let rel = &raw mut sv.map.reliable_datagram;
-            SZ_Write(
-                &raw mut (*client).message,
-                (*rel).data as *const c_void,
-                (*rel).cursize,
-            );
-        }
-        j += 1;
-    }
-    SZ_Clear(&raw mut sv.map.reliable_datagram);
+    sv_clientdata::distribute(&raw mut sv.map.reliable_datagram, recipients(), |_| {});
 }
 
 /// SV_SendNop: a nop keepalive that neither trashes nor sends the

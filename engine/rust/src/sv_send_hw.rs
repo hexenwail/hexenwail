@@ -44,8 +44,9 @@ use core::ffi::{c_char, c_int, c_uint};
 use core::mem::MaybeUninit;
 
 use crate::c_cast::cvt_c;
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort};
-use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init, SZ_Write};
+use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong};
+use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
+use crate::sv_clientdata;
 use crate::vm_callback::VmResult;
 
 type Vec3 = [f32; 3];
@@ -366,7 +367,7 @@ unsafe fn send_client_datagram(cl: *mut u8) -> VmResult<()> {
     if (*datagram).overflowed != 0 {
         CON_Printf(f.normal, c"WARNING: datagram overflowed for %s\n".as_ptr(), name);
     } else {
-        SZ_Write(msg, (*datagram).data.cast(), (*datagram).cursize);
+        sv_clientdata::append(msg, datagram);
     }
     SZ_Clear(datagram);
 
@@ -449,6 +450,12 @@ unsafe fn update_piv() {
 unsafe fn update_to_reliable_messages() {
     let f = facts();
     let hc = f.host_client;
+    let recipients = || {
+        (0..MAX_CLIENTS).filter_map(|j| {
+            let cl = client(j);
+            (state(cl) >= f.connected as c_uint).then(|| (cl, message(cl)))
+        })
+    };
 
     let check_piv = *f.time - *f.next_piv >= 1.0;
     if check_piv {
@@ -465,16 +472,13 @@ unsafe fn update_to_reliable_messages() {
                 SV_FullClientUpdate(*hc, f.reliable);
             }
 
-            if *at::<c_int>(*hc, f.old_frags) as f32 != *at::<f32>(edict_of(*hc), f.frags) {
-                for j in 0..MAX_CLIENTS {
-                    let cl = client(j);
-                    if state(cl) < f.connected as c_uint {
-                        continue;
-                    }
-                    let msg = message(cl);
-                    MSG_WriteByte(msg, f.dminfo);
-                    MSG_WriteByte(msg, i as c_int);
-                    MSG_WriteShort(msg, cvt_c(*at::<f32>(edict_of(*hc), f.frags)));
+            sv_clientdata::update_frags(
+                f.dminfo,
+                i as c_int,
+                || at::<c_int>(*hc, f.old_frags),
+                || *at::<f32>(edict_of(*hc), f.frags),
+                recipients().map(|(_, msg)| msg),
+                |msg| {
                     let class = (*at::<c_int>(*hc, f.playerclass)).wrapping_shl(5);
                     MSG_WriteByte(msg, class | (cvt_c(*at::<f32>(edict_of(*hc), f.level)) & 31));
 
@@ -483,9 +487,8 @@ unsafe fn update_to_reliable_messages() {
                         MSG_WriteByte(msg, cvt_c(**f.def_losses));
                         MSG_WriteByte(msg, cvt_c(**f.att_losses));
                     }
-                }
-                *at::<c_int>(*hc, f.old_frags) = cvt_c(*at::<f32>(edict_of(*hc), f.frags));
-            }
+                },
+            );
 
             SV_WriteInventory(*hc, edict_of(*hc), message(*hc));
 
@@ -512,20 +515,11 @@ unsafe fn update_to_reliable_messages() {
         SZ_Clear(f.datagram);
     }
 
-    // Reliables go to all connected or spawned clients, datagrams only to spawned.
-    for j in 0..MAX_CLIENTS {
-        let cl = client(j);
-        if state(cl) < f.connected as c_uint {
-            continue;
+    sv_clientdata::distribute(f.reliable, recipients(), |cl| {
+        if state(cl) == f.spawned as c_uint {
+            sv_clientdata::append(at(cl, f.client_datagram), f.datagram);
         }
-        SZ_Write(message(cl), (*f.reliable).data.cast(), (*f.reliable).cursize);
-        if state(cl) != f.spawned as c_uint {
-            continue;
-        }
-        SZ_Write(at(cl, f.client_datagram), (*f.datagram).data.cast(), (*f.datagram).cursize);
-    }
-
-    SZ_Clear(f.reliable);
+    });
     SZ_Clear(f.datagram);
 }
 
