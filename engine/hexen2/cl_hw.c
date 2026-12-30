@@ -137,7 +137,7 @@ extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t
 		int fallback);
 extern int HWCL_TryPlayerPalette (entity_t *ent, hwcl_player_presentation_t *players,
 		int slot, qboolean model_changed);
-extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
+extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
 #include "cl_hw_predict.inc"
@@ -612,12 +612,9 @@ static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent, qboolean mode
 	Host_Propagate (HWCL_TryPlayerPalette (ent, hwcl_player_presentation, slot, model_changed));
 }
 
-static void HWCL_UpdateIdentity (int command)
+static int HWCL_UpdateIdentity (int command)
 {
-	int slot = HWCL_ReadIdentity (command, hwcl_player_presentation,
-			hwcl_server_state.playerlevel);
-	if (slot >= 0)
-		HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1], false);
+	return HWCL_TryIdentity (command, hwcl_player_presentation, hwcl_server_state.playerlevel);
 }
 
 /* CE_* wire numbers and the effect readers. */
@@ -792,7 +789,7 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_UPDATEUSERINFO:
 		case HW_SVC_UPDATEPCLASS:
-			HWCL_UpdateIdentity (command);
+			Host_Propagate (HWCL_UpdateIdentity (command));
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ParseDownload ();

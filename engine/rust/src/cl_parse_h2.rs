@@ -271,31 +271,33 @@ impl Score {
     }
 }
 
-// Drain even rejected records. C applies the palette after return so
-// renderer callbacks never cross a live Rust borrow.
+// Drain even rejected records. Only a valid scoreboard slot can publish
+// its palette to the corresponding one-based player entity.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ReadIdentity"]
-unsafe extern "C" fn hw_identity(service: i32, players: &mut [Presentation; 32],
-                                levels: &mut [i32; 32]) -> i32 {
+#[export_name = "HWCL_TryIdentity"]
+unsafe extern "C" fn hw_identity(service: i32, players: *mut [Presentation; 32],
+                                levels: *mut [i32; 32]) -> i32 {
     let slot = byte();
-    let player = players.get_mut(slot as usize);
-    let score = score_slot(slot);
-    match service {
+    let player = (&mut *players).get_mut(slot as usize);
+    let binding = player.zip(score_slot(slot));
+    let (player, score) = match service {
         40 => { // HW_SVC_UPDATEUSERINFO
             long(); // userid
             let info = string();
-            let (Some(p), Some(score)) = (player, score) else { return -1; };
+            let Some((p, score)) = binding else { return 0 };
             p.userinfo(&mut *score, info);
+            (p, score)
         }
         74 => { // HW_SVC_UPDATEPCLASS
             let packed = byte();
-            let (Some(p), Some(_)) = (player, score) else { return -1; };
+            let Some((p, score)) = binding else { return 0 };
             p.set_class((packed >> 5) & 7);
-            levels[slot as usize] = packed & 31;
+            (*levels)[slot as usize] = packed & 31;
+            (p, score)
         }
         _ => unreachable!(),
-    }
-    slot
+    };
+    publish_palette(entity(slot + 1), player, score, slot)
 }
 
 mod palette {
@@ -1186,15 +1188,20 @@ unsafe extern "C" fn try_player_palette(
     // Alias skin dimensions can change even with identical userinfo.
     if model_changed != 0 { player.dirty = 1; }
     let Some(score) = score_slot(slot) else { return 0 };
-    project_player(player, &mut *score, 1);
+    publish_palette(ent, player, score, slot)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+unsafe fn publish_palette(ent: *mut u8, player: *mut Presentation, score: *mut Score, slot: i32) -> i32 {
+    project_player(&mut *player, &mut *score, 1);
     let colors = (&raw mut (*score).translations).cast();
     bind_palette(ent, colors, colors);
-    if player.dirty == 0 || field!(ent, model, Model).is_null() { return 0; }
+    if (*player).dirty == 0 || field!(ent, model, Model).is_null() { return 0; }
 
     // End the presentation borrow before the protected renderer callback.
     // A cancelled translation must still be pending for the next update.
     let status = try_new_translation(slot);
-    if status == 0 { (*players)[slot as usize].dirty = 0; }
+    if status == 0 { (*player).dirty = 0; }
     status
 }
 

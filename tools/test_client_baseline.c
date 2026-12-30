@@ -1280,7 +1280,7 @@ static void userinfo (int slot, const char *info)
 	memcpy (wire + 5, info, n - 5);
 	wire[n] = svc_nop;
 	packet_begin (wire, n + 1);
-	HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO);
+	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO));
 	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
 }
 
@@ -1524,17 +1524,29 @@ static void hw_appearance (void)
 	p->translation_dirty = false;
 	byte packed[] = {31, (3 << 5) | 31, svc_nop};
 	packet_begin (packed, sizeof(packed));
-	HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
 	assert (!msg_badread && MSG_ReadByte () == svc_nop && !p->translation_dirty);
 	assert (hwcl_server_state.playerlevel[31] == 31);
 	packed[1] = 5 << 5;
 	packet_begin (packed, 2);
-	HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
 	assert (p->translation_dirty && scores[31].playerclass == 5);
 	assert (!hwcl_server_state.playerlevel[31] && scores[31].colors == 0xa2);
 	assert (!strcmp (p->skin, "mage") && !strcmp (scores[31].name, "one"));
+	/* A duplicate class record must finish a deferred palette once the
+	 * model arrives, on entity 32 rather than zero-based slot 31. */
+	cl_entities[32].model = &model;
+	/* Both color ramps are active; any index in the last grade can win. */
+	memset (colors + sizeof(colors) - 256, 81, 256);
+	packet_begin (packed, sizeof(packed));
+	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
+	assert (!p->translation_dirty && cl_entities[32].colormap == scores[31].translations);
+	assert (cl_entities[32].colormap[sizeof(colors) - 1] == 81);
+	assert (MSG_ReadByte () == svc_nop && !msg_badread);
+	cl_entities[32].model = NULL;
+	memset (colors + sizeof(colors) - 256, 0, 256);
 	packet_begin (packed, 1);
-	HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
 	assert (msg_badread && msg_readcount == 1 && scores[31].playerclass == 1);
 	assert (hwcl_server_state.playerlevel[31] == 31);
 	userinfo (31, "name\\12345678901234567890123456789012345");
@@ -1547,14 +1559,14 @@ static void hw_appearance (void)
 	assert (!scores[31].name[0]);
 	byte partial[] = {31, 0, 0, 0, 0, 'n', 'a', 'm', 'e', '\\', 'x'};
 	packet_begin (partial, sizeof(partial));
-	HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO);
+	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO));
 	assert (msg_badread && !strcmp (scores[31].name, "x"));
 	userinfo (32, "name\\outside");
 	cl.maxclients = 31;
 	for (int i = 0; i < 2; i++) {
 		userinfo (31, "name\\ignored");
 		packet_begin (packed, sizeof(packed));
-		HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+		assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
 		assert (!msg_badread && MSG_ReadByte () == svc_nop);
 		assert (hwcl_server_state.playerlevel[31] == 31 && !strcmp (scores[31].name, "x"));
 		cl.scores = NULL;
