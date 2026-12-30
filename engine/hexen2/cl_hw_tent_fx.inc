@@ -435,101 +435,66 @@ static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 	}
 }
 
-static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
+extern int HWCL_ScheduleGrenadePiece (hwcl_explosion_t *ex, float *power, double now,
+		int frames, int rising, int delay_roll, int duration_roll);
+
+static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 {
-	hwcl_explosion_t	*missile;
-	int	attack_counter, number_explosions;
-	float	ftemp;
+	/* Keep integer division and draw order: only RAND_MAX produces one. */
+	int delay = rising ? 0 : rand() / RAND_MAX;
+	int duration = rand() / RAND_MAX;
+	int count;
 
-	VectorSet (ex->velocity, 0, 0, 0);
-	VectorSet (ex->accel, 0, 0, 0);
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-
-	if (ex->data < 70)
-		ex->data = 70;
-
-	ftemp = (rand() / RAND_MAX * 0.2) - 0.1;
-	ex->startTime = cl.time + ((1 - (ex->data - 69) / 180.0) + ftemp - 0.3) * 1.25;
-	if (ex->startTime < cl.time)
-		ex->startTime = cl.time;
-	ftemp = (rand() / RAND_MAX * 0.4) - 0.4;
-	ex->endTime = ex->startTime + ex->model->numframes * 0.1 + ftemp;
-
-	if (ex->model->numframes > 14)
-	{
-		ex->startTime -= 0.4;
-		ex->endTime -= 0.4;
-	}
-
-	if (ex->data <= 71)
+	if (!HWCL_ScheduleGrenadePiece (ex, &ex->data, cl.time, ex->model->numframes,
+			rising, delay, duration))
 		return;
 
-	attack_counter = 0;
-	number_explosions = (rand() & 3) + 2;
-	while (attack_counter < number_explosions)
+	count = 2 + (rising ? rand() % 3 : (rand() & 3));
+	while (count--)
 	{
-		vec3_t	org;
+		hwcl_explosion_t *missile;
+		vec3_t org;
+		float roll;
+		int model;
 
-		attack_counter += 1;
 		VectorCopy (ex->origin, org);
-		org[0] += (rand() % 100) - 50;
-		org[1] += (rand() % 100) - 50;
-		org[2] += (rand() % 10 ) - 4;
-		ftemp = (rand() / RAND_MAX * 0.2);
-
-		missile = HWCL_NewExplosion ((rand() & 7) ? HWM_BG_EXPLD : HWM_FL_EXPLD);
+		if (rising)
+		{
+			org[0] += (rand() % 30) - 15;
+			org[1] += (rand() % 30) - 15;
+			roll = rand() / RAND_MAX;
+			org[2] += roll * 7 + 30;
+			model = (rand() & 1) ? HWM_GEN_EXPL : HWM_BG_EXPLD;
+		}
+		else
+		{
+			org[0] += (rand() % 100) - 50;
+			org[1] += (rand() % 100) - 50;
+			org[2] += (rand() % 10) - 4;
+			roll = rand() / RAND_MAX * 0.2;
+			model = (rand() & 7) ? HWM_BG_EXPLD : HWM_FL_EXPLD;
+		}
+		missile = HWCL_NewExplosion (model);
 		if (!missile)
 			continue;
-		missile->frameFunc = HWCL_MultiGrenadePieceThink;
+		missile->frameFunc = rising ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink;
 		VectorCopy (org, missile->origin);
-		missile->data = ex->data * (0.7 + ftemp);
+		/* Allocation can reuse ex: read its power after allocating, as Raven did. */
+		missile->data = rising ? ex->data - roll * 10 - 20 : ex->data * (0.7 + roll);
 		missile->startTime = cl.time + 0.01;
 		missile->endTime = missile->startTime + missile->model->numframes * 0.1;
 	}
 }
 
+static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
+{
+	HWCL_GrenadePieces (ex, false);
+}
+
 static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex)
 {
-	hwcl_explosion_t	*missile;
-	int	attack_counter, number_explosions;
-	float	ftemp;
-
-	VectorSet (ex->velocity, 0, 0, 0);
-	VectorSet (ex->accel, 0, 0, 0);
-	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-
-	if (ex->data < 70)
-		ex->data = 70;
-
-	ex->startTime = cl.time + (((1 - (ex->data - 69) / 200.0)) * 1.5) - 0.2;
-	ftemp = (rand() / RAND_MAX * 0.4) - 0.2;
-	ex->endTime = ex->startTime + ex->model->numframes * 0.1 + ftemp;
-
-	if (ex->data <= 71)
-		return;
-
-	attack_counter = 0;
-	number_explosions = (rand() % 3) + 2;
-	while (attack_counter < number_explosions)
-	{
-		vec3_t	org;
-
-		attack_counter += 1;
-		VectorCopy (ex->origin, org);
-		org[0] += (rand() % 30) - 15;
-		org[1] += (rand() % 30) - 15;
-		ftemp = rand() / RAND_MAX;
-		org[2] += (ftemp * 7) + 30;
-
-		missile = HWCL_NewExplosion ((rand() & 1) ? HWM_GEN_EXPL : HWM_BG_EXPLD);
-		if (!missile)
-			continue;
-		missile->frameFunc = HWCL_MultiGrenadePiece2Think;
-		VectorCopy (org, missile->origin);
-		missile->data = ex->data - ftemp * 10 - 20;
-		missile->startTime = cl.time + 0.01;
-		missile->endTime = missile->startTime + missile->model->numframes * 0.1;
-	}
+	HWCL_GrenadePieces (ex, true);
 }
 
 _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke == 18 &&
