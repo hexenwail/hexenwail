@@ -21,9 +21,7 @@ extern void CL_ApplyStaticBaseline (entity_t *ent);
 extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
-extern int CL_ReadStaticSound (vec3_t origin, int *volume, int *attenuation, int byte_index);
-extern int HWCL_ReadSoundStart (int *entity, int *channel, vec3_t origin, int *volume, float *attenuation);
-extern void HWCL_ReadSoundKey (int *entity, int *channel, vec3_t origin);
+extern int HWCL_TrySound (int service);
 extern int CL_ReadPlaqueIndex (void);
 extern void CL_ReadInventoryMasks (int *sc1, int *sc2);
 extern void CL_ReadAttributes (int sc1);
@@ -667,37 +665,6 @@ static void HWCL_Reconnect (void)
 	HWCL_SendConnectPacket ();
 }
 
-static void HWCL_ParseSound (void)
-{
-	int entity, channel, volume;
-	float attenuation;
-	vec3_t origin;
-	int sound_num = HWCL_ReadSoundStart (&entity, &channel, origin, &volume, &attenuation);
-
-	if (!msg_badread && sound_num > 0 && sound_num < MAX_SOUNDS &&
-			cl.sound_precache[sound_num])
-	{
-		S_StartSound (entity, channel, cl.sound_precache[sound_num],
-				origin, volume / 255.0f, attenuation);
-	}
-}
-
-static void HWCL_ParseSoundPosition (void)
-{
-	int entity, channel;
-	vec3_t origin;
-	HWCL_ReadSoundKey (&entity, &channel, origin);
-	if (!msg_badread)
-		S_UpdateSoundPos (entity, channel, origin);
-}
-
-static void HWCL_ParseStopSound (void)
-{
-	int entity, channel;
-	HWCL_ReadSoundKey (&entity, &channel, NULL);
-	S_StopSound (entity, channel);
-}
-
 /*
 =================
 HWCL_ParseStatic
@@ -755,18 +722,6 @@ static void CL_ReadPlaque (void)
 {
 	int index = CL_ReadPlaqueIndex ();
 	SCR_SetPlaqueMessage (index >= 0 ? Host_GetString (index) : "");
-}
-
-static void HWCL_ParseStaticSound (void)
-{
-	vec3_t origin;
-	int volume, attenuation;
-	int sound = CL_ReadStaticSound (origin, &volume, &attenuation, true);
-
-	if (!msg_badread && sound > 0 && sound < MAX_SOUNDS && cl.sound_precache[sound])
-		/* PF_ambientsound encodes both bytes in S_StaticSound's units:
-		 * volume is already 0..255 and attenuation is 64ths. */
-		S_StaticSound (cl.sound_precache[sound], origin, volume, attenuation);
 }
 
 
@@ -1432,7 +1387,7 @@ static void HWCL_ParseServerMessage (void)
 			}
 			break;
 		case HW_SVC_SOUND:
-			HWCL_ParseSound ();
+			Host_Propagate (HWCL_TrySound (svc_sound));
 			break;
 		case HW_SVC_UPDATEFRAGS:
 			{
@@ -1443,7 +1398,7 @@ static void HWCL_ParseServerMessage (void)
 			}
 			break;
 		case HW_SVC_STOPSOUND:
-			HWCL_ParseStopSound ();
+			Host_Propagate (HWCL_TrySound (svc_stopsound));
 			break;
 		case HW_SVC_PARTICLE:
 			Host_Propagate (HWCL_TryParticles (svc_particle, HWCL_ParticleType));
@@ -1485,7 +1440,7 @@ static void HWCL_ParseServerMessage (void)
 			V_SetPunchAngle (-4);
 			break;
 		case HW_SVC_SPAWNSTATICSOUND:
-			HWCL_ParseStaticSound ();
+			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
 			break;
 		case HW_SVC_INTERMISSION:
 			HWCL_SkipCoords (3);
@@ -1629,7 +1584,7 @@ static void HWCL_ParseServerMessage (void)
 				HWCL_Print (level, cl.scores[command].name);
 			break;
 		case HW_SVC_SOUND_UPDATE_POS:
-			HWCL_ParseSoundPosition ();
+			Host_Propagate (HWCL_TrySound (svc_sound_update_pos));
 			break;
 		case HW_SVC_UPDATE_PIV:
 			hwcl_server_state.piv = MSG_ReadLong ();

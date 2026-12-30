@@ -192,8 +192,8 @@ struct Packet {
     oldmodel: Model, state: *mut State, values: Values,
     sc1: i32, sc2: i32, sc3: i32, bit: i32,
     models: i32, sounds: i32, index: i32, loading_sounds: i32,
-    x: i32, y: i32, z: i32, w: i32,
-    origin: Vec3, a: Vec3, b: Vec3,
+    x: i32, y: i32, z: i32,
+    sound: SoundMessage,
     s: *const c_char, clock: f64,
 }
 
@@ -665,33 +665,102 @@ unsafe fn sound_options(volume: bool, attenuation: bool, units: f32) -> (i32, f3
     (volume, attenuation)
 }
 
-// Only HW starts embed option bits in the key. Stops and moves use
-// the original signed short; H2 instead treats all 16 bits as unsigned.
-#[export_name = "HWCL_ReadSoundStart"]
-unsafe extern "C" fn hw_sound_start(entity: *mut i32, channel: *mut i32, origin: *mut Vec3,
-                                    volume: *mut i32, attenuation: *mut f32) -> i32 {
-    let word = short();
-    (*entity, *channel) = packed_sound_key(word & 0x3fff);
-    (*volume, *attenuation) = sound_options(word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
-    let index = byte();
-    origin.write(coords());
-    index
+#[derive(Default)]
+struct SoundMessage {
+    entity: i32,
+    channel: i32,
+    index: i32,
+    origin: Vec3,
+    volume: f32,
+    attenuation: f32,
 }
 
-#[export_name = "HWCL_ReadSoundKey"]
-unsafe extern "C" fn hw_sound_key(entity: *mut i32, channel: *mut i32, origin: *mut Vec3) {
-    (*entity, *channel) = packed_sound_key(short());
-    if !origin.is_null() { origin.write(coords()); }
+impl SoundMessage {
+    unsafe fn read(&mut self, cmd: i32, hw: bool) -> Action {
+        if cmd == svc::SPAWN_STATIC_SOUND {
+            self.origin = coords();
+            self.index = if hw || cl_protocol == RAVEN_111 { byte() } else { short() };
+            // Ambient volume and attenuation arrive in mixer units (255 and 64).
+            self.volume = byte() as f32;
+            self.attenuation = byte() as f32;
+            return if (0..SOUNDS).contains(&self.index) { StaticSound } else { BadStaticSound };
+        }
+
+        let starting = cmd == svc::SOUND;
+        let mut index_base = 0;
+        if hw {
+            // Only HW starts embed flags. Stops and moves use the signed short.
+            let mut word = short();
+            if starting {
+                let (volume, attenuation) = sound_options(word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
+                self.volume = volume as f32 / 255.0;
+                self.attenuation = attenuation;
+                word &= 0x3fff;
+            }
+            (self.entity, self.channel) = packed_sound_key(word);
+        } else {
+            let mask = if starting { byte() } else { 0 };
+            if starting {
+                let (volume, attenuation) = sound_options(mask & 1 != 0, mask & 2 != 0, 64.0);
+                self.volume = (volume as f64 / 255.0) as f32;
+                self.attenuation = attenuation;
+                index_base = (mask & 12) << 6;
+            }
+            // H2 packed channels use all 16 bits (edict numbers 4096..8191).
+            let word = short() as u16 as i32;
+            if mask & 16 != 0 || matches!(cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
+                self.entity = word;
+                self.channel = byte();
+            } else {
+                (self.entity, self.channel) = packed_sound_key(word);
+            }
+        }
+        if matches!(cmd, svc::STOP_SOUND | svc::STOP_LARGE) {
+            self.channel &= 7;
+            return StopSound;
+        }
+        if starting {
+            self.index = byte() + index_base;
+            if !hw && self.entity >= EDICTS { return BadSoundEntity; }
+            self.origin = coords();
+            if !hw && !(0..SOUNDS).contains(&self.index) { return BadSoundIndex; }
+            Sound
+        } else {
+            if !hw && self.entity >= EDICTS { return BadUpdateEntity; }
+            self.origin = coords();
+            UpdateSound
+        }
+    }
+
+    unsafe fn play(&mut self, action: Action, hw: bool) -> i32 {
+        extern "C" {
+            fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+            fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+            fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
+            fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
+        }
+        // HW stops historically dispatch even after a short key. H2 checks
+        // badread in the next packet step and accepts null precache slots.
+        if action == StopSound { return Host_TryStopSound(self.entity, self.channel); }
+        if hw && msg_badread != 0 { return 0; }
+        let org = self.origin.as_mut_ptr();
+        if action == UpdateSound { return Host_TryUpdateSound(self.entity, self.channel, org); }
+        if hw && !(1..SOUNDS).contains(&self.index) { return 0; }
+        let sample = *F.samples.add(self.index as usize);
+        if hw && sample.is_null() { return 0; }
+        if action == StaticSound {
+            Host_TryStaticSound(sample, org, self.volume, self.attenuation)
+        } else {
+            Host_TrySound(self.entity, self.channel, sample, org, self.volume, self.attenuation)
+        }
+    }
 }
 
-#[export_name = "CL_ReadStaticSound"]
-unsafe extern "C" fn static_sound(origin: *mut Vec3, volume: *mut i32, attenuation: *mut i32,
-                                 byte_index: i32) -> i32 {
-    origin.write(coords());
-    let index = if byte_index != 0 { byte() } else { short() };
-    volume.write(byte());
-    attenuation.write(byte());
-    index
+#[export_name = "HWCL_TrySound"]
+unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
+    let mut sound = SoundMessage::default();
+    let action = sound.read(cmd, true);
+    sound.play(action, true)
 }
 
 #[export_name = "CL_ReadPlaqueIndex"]
@@ -1218,40 +1287,6 @@ impl Packet {
         self.y = (self.sc1 & 0x01ff_fc00 != 0 || self.sc3 != 0) as i32;
         InventoryChanged
     }
-
-    unsafe fn sound(&mut self) -> Action {
-        if self.cmd == svc::SPAWN_STATIC_SOUND {
-            self.z = static_sound(&mut self.origin, &mut self.x, &mut self.y, (cl_protocol == RAVEN_111) as i32);
-            return if (0..SOUNDS).contains(&self.z) { StaticSound } else { BadStaticSound };
-        }
-        let starting = self.cmd == svc::SOUND;
-        let mask = if starting { byte() } else { 0 };
-        if starting {
-            let (volume, attenuation) = sound_options(mask & 1 != 0, mask & 2 != 0, 64.0);
-            self.a[0] = (volume as f64 / 255.0) as f32;
-            self.a[1] = attenuation;
-        }
-        // Packed channels use all 16 bits (edict numbers 4096..8191).
-        let word = short() as u16 as i32;
-        if mask & 16 != 0 || matches!(self.cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
-            self.x = word;
-            self.y = byte();
-        } else {
-            (self.x, self.y) = packed_sound_key(word);
-        }
-        if matches!(self.cmd, svc::STOP_SOUND | svc::STOP_LARGE) { self.y &= 7; return StopSound; }
-        if starting {
-            self.z = byte() + ((mask & 12) << 6);
-            if self.x >= EDICTS { return BadSoundEntity; }
-            self.origin = coords();
-            if !(0..SOUNDS).contains(&self.z) { return BadSoundIndex; }
-            Sound
-        } else {
-            if self.x >= EDICTS { return BadUpdateEntity; }
-            self.origin = coords();
-            UpdateSound
-        }
-    }
 }
 
 unsafe fn packet() -> &'static [u8] {
@@ -1526,7 +1561,8 @@ impl Packet {
                 self.s = string();
                 return Style;
             }
-            SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE => return self.sound(),
+            SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE =>
+                return self.sound.read(self.cmd, false),
             UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
             KING_OF_HILL => sv_kingofhill = short() - 1,
             PARTICLE | PARTICLE2 | PARTICLE3 | PARTICLE4 | RAIN_EFFECT | EXPLOSION => return Particles,
@@ -1682,8 +1718,8 @@ unsafe fn packet_error(p: &Packet) -> i32 {
         BadSlot => drop_packet!(c"CL_ParseServerMessage: %s > MAX_CLIENTS", service_name(p.cmd)),
         BadFinale => drop_packet!(c"CL_ParseServerMessage: svc_finale from Hexen II gamecode"),
         BadSell => drop_packet!(c"CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode"),
-        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.x),
-        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.x),
+        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.sound.entity),
+        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.sound.entity),
         BadBaseline => drop_packet!(c"CL_ParseBaseline: bad modelindex %i%s", p.y, protocol_hint()),
         BadEntity => drop_packet!(c"CL_EntityNum: %i is an invalid number%s", p.num, protocol_hint()),
         BadModel => drop_packet!(c"CL_ParseUpdate: bad modnum%s", protocol_hint()),
@@ -1811,10 +1847,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Host_TryPollMessage(result: *mut i32) -> i32;
         fn Host_TrySendNop() -> i32;
         fn Sys_DoubleTime() -> f64;
-        fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
-        fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
-        fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
-        fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
         fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
         fn Host_TryAddEfrags(entity: *mut u8) -> i32;
@@ -1877,14 +1909,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
             InvalidMessage | ReliableMessage | NotNop => return packet_error(&packet),
             Particles => checked!(particles(packet.cmd, None)),
-            Sound => checked!(Host_TrySound(
-                packet.x, packet.y, *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.a[0], packet.a[1])),
-            StaticSound => checked!(Host_TryStaticSound(
-                *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.x as f32, packet.y as f32)),
-            StopSound => checked!(Host_TryStopSound(
-                packet.x, packet.y)),
-            UpdateSound => checked!(Host_TryUpdateSound(
-                packet.x, packet.y, packet.origin.as_mut_ptr())),
+            Sound | StaticSound | StopSound | UpdateSound => checked!(packet.sound.play(action, false)),
             Scores | AllocateItems => {
                 let (bytes, name) = if action == Scores {
                     (*F.maxclients as usize * core::mem::size_of::<Score>(), c"scores")
@@ -1978,8 +2003,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             }
             ModName => report!(Host_TryPacketDebug, c"Server gamedir: %s\n", F.mod_name),
             Plaque => checked!(Host_TryPlaque(packet.x)),
-            BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.z),
-            BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.z),
+            BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.sound.index),
+            BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.sound.index),
             Skin => checked!(Host_TryPlayerSkin(packet.num - 1)),
             InventoryCount => checked!(Host_TryInventoryCount(packet.x, packet.y)),
             BeginInfo => {
