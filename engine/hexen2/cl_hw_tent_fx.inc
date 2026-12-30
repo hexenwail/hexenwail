@@ -280,6 +280,17 @@ static hwcl_explosion_t *HWCL_NewExplosion (int model)
 	return ex;
 }
 
+extern void HWCL_ImpactSprite (hwcl_explosion_t *ex, const vec3_t pos,
+		const vec3_t direction, double now, int frames);
+
+static hwcl_explosion_t *HWCL_NewImpactSprite (int model, const vec3_t pos, const vec3_t direction)
+{
+	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
+	if (ex)
+		HWCL_ImpactSprite (ex, pos, direction, cl.time, ex->model->numframes);
+	return ex;
+}
+
 /* For effects the original filled in first and gave a model last, with a
  * rand() draw: build the explosion in `t', draw the model, and only then
  * take a pool slot -- so the draws keep the original's order and a
@@ -737,7 +748,7 @@ extern void HWCL_PurifySprite (hwcl_explosion_t *ex, double now, int frames);
 extern void HWCL_LineSprite (hwcl_explosion_t *ex, double now, int frames,
 		int index, int count, double roll);
 
-static void HWCL_PurifyImpact (int model, const vec3_t pos)
+static void HWCL_LitImpact (int model, const vec3_t pos)
 {
 	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
 	if (!ex)
@@ -1130,13 +1141,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_DRILLA_EXPLODE:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		ex = HWCL_NewExplosion (HWM_GEN_EXPL);
-		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + ex->model->numframes * 0.1;
-		}
+		HWCL_NewImpactSprite (HWM_GEN_EXPL, pos, NULL);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 
@@ -1144,14 +1149,11 @@ static void HWCL_TEntEffect (int type)
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
 		R_RunParticleEffect (pos, pos, 225, 1024);
-		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+		ex = HWCL_NewImpactSprite (HWM_SM_EXPLD, pos, NULL);
 		if (ex)
 		{
-			VectorCopy (pos, ex->origin);
 			ex->frameFunc = HWCL_MultiGrenadeThink;
 			ex->data = 250;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + ex->model->numframes * 0.1;
 		}
 		return;
 
@@ -1221,15 +1223,9 @@ static void HWCL_TEntEffect (int type)
 #endif
 		HWCL_BoneParticles (pos, 50, 10);
 
-		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+		ex = HWCL_NewImpactSprite (HWM_SM_EXPLD, pos, movedir);
 		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			VectorMA (ex->origin, -6, movedir, ex->origin);
 			ex->data = 250;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + ex->model->numframes * 0.1;
-		}
 		for (cnt2 = 0; cnt2 < cnt; cnt2++)
 		{
 			int rolls[3];
@@ -1274,13 +1270,7 @@ static void HWCL_TEntEffect (int type)
 		if (!cnt2)
 			R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		ex = HWCL_NewExplosion (HWM_WHTSMK1);	/* white smoke */
-		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + ex->model->numframes * 0.1;
-		}
+		HWCL_NewImpactSprite (HWM_WHTSMK1, pos, NULL);
 		HWCL_TEntSoundChan (1, cnt2 ? HWS_BONEHIT : HWS_BONEWAL, pos);
 		HWCL_BoneParticles (pos, 3, 7);
 		return;
@@ -1328,13 +1318,7 @@ static void HWCL_TEntEffect (int type)
 			R_RunParticleEffect2 (pos, dmin, dmax, 145, pt_explode, 14);
 		}
 		/* make the actual explosion */
-		ex = HWCL_NewExplosion (HWM_ICEHIT);
-		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + ex->model->numframes * 0.1;
-		}
+		HWCL_NewImpactSprite (HWM_ICEHIT, pos, NULL);
 		if (cnt2 == 1)
 			HWCL_TEntSound (HWS_ICEWALL, pos);	/* hit a wall */
 		else if (cnt2 == 2)
@@ -1449,17 +1433,7 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		ex = HWCL_NewExplosion (HWM_SPARK);
-		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			ex->startTime = cl.time;
-			ex->flags |= MLS_ABSLIGHT;
-			ex->abslight = 128;
-			ex->skin = 0;
-			ex->scale = 100;
-			ex->endTime = ex->startTime + ex->model->numframes * 0.05;
-		}
+		HWCL_LitImpact (HWM_SPARK, pos);
 		HWCL_TEntSound (HWS_AXEBOUNCE, pos);
 		return;
 
@@ -1502,7 +1476,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_PURIFY2_EXPLODE:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		HWCL_PurifyImpact (HWM_XPLOD29, pos);
+		HWCL_LitImpact (HWM_XPLOD29, pos);
 		HWCL_BlastSprites (type, pos);
 		HWCL_TEntSound (HWS_PURIFY2, pos);
 		return;
@@ -1579,7 +1553,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_TEntSound (HWS_PURIFY1_FIRE, pos);
 		HWCL_TEntSound (HWS_PURIFY1_HIT, endPos);
 
-		HWCL_PurifyImpact (HWM_FCIRCLE, endPos);
+		HWCL_LitImpact (HWM_FCIRCLE, endPos);
 		return;
 	}
 

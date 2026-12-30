@@ -548,6 +548,21 @@ extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
     puff_tick(now, dt, 3) as i32 | if end - now <= 1.2 { STOP } else { 0 }
 }
 
+// Native ten-Hz impact sprites. Only bone power backs the flash up
+// along the incoming direction; its other effects keep the hit point.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ImpactSprite"]
+extern "C" fn impact_sprite(
+    ex: &mut ExplosionMotion, pos: &Vec3, direction: Option<&Vec3>, now: f64, frames: i32,
+) {
+    ex.origin = match direction {
+        Some(dir) => core::array::from_fn(|i| pos[i] - 6.0 * dir[i]),
+        None => *pos,
+    };
+    ex.start = now;
+    ex.end = now + frames as f64 * 0.1;
+}
+
 // A bolt spins at 200..699 degrees/s. Zero selects the optional smoke
 // sprite, which starts twice as far back and rises instead of spinning.
 #[cfg(feature = "cl_hw_serverdata")]
