@@ -4,6 +4,7 @@
 engine/rust/src/cl_orientation.rs	#2115: HW passes a readable velocity and writable three-float angles; libm takes only double values and retains no pointers.
 engine/rust/src/cl_parse_h2.rs	#2111: The engine thread borrows disjoint 64-grade score and renderer maps only during translation, with twelve rows per selected class and no callbacks.
 engine/rust/src/cl_tent.rs	#2115: Both callers supply four writable sound slots; static names outlive synchronous host callbacks and cancellation stops before advancing.
+engine/rust/src/cmd.rs	#2114: Command extraction exclusively borrows the initialized queue prefix on the engine thread; only a terminated local copy crosses reentrant dispatch.
 engine/rust/audio/src/effects.rs	#2107: Render only into the allocated cache span; lookup callbacks may invalidate earlier cache pointers.
 engine/rust/audio/src/ffmpeg.rs	#2107: AVIO callbacks borrow the open stream until teardown; conversion must respect the PCM capacity.
 engine/rust/audio/src/fluid.rs	#2107: The synth outlives its font and player operations; detach the player before destroying the synth.
