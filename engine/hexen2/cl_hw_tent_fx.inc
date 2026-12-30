@@ -476,15 +476,9 @@ _Static_assert (HWM_TEMPMETR == 41 && HWM_SUCWP2P == 42 && HWM_AXBLADE == 75 &&
 _Static_assert (HWTE_AXE == 70 && HWTE_SWORD_SHOT == 72 && HWTE_ICESHOT == 73 &&
 		HWTE_LIGHTNINGBALL == 75 && HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79,
 		"cl_tent.rs projectile speeds");
-typedef struct { hwcl_flight_t flight; vec3_t right; int count, scale, side_scale; } hwcl_rain_t;
-extern hwcl_rain_t HWCL_RainFlight (int yaw, int pitch, int length, int health,
-		void (*direction)(float, float, float, vec3_t),
-		void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t));
+_Static_assert (HWM_SUCWP1P == 74, "cl_tent.rs blood rain model");
 
 extern void HWCL_InitFlyer (hwcl_explosion_t *ex, const vec3_t pos, const hwcl_flight_t *flight, double now);
-extern void HWCL_InitRainDrop (hwcl_explosion_t *ex, const vec3_t pos, const hwcl_rain_t *rain,
-		double now, int part);
-_Static_assert (HWEX_COLLIDE == 2, "cl_tent.rs rain collision");
 extern void HWCL_InitShotLayer (hwcl_explosion_t *ex, int ice, int outer, int reused);
 
 
@@ -497,7 +491,8 @@ typedef struct {
 extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void));
 extern int HWCL_TryShot (int type, const hwcl_directional_t *packet,
-		void (*direction)(float, float, float, vec3_t), int (*resolve)(int, qmodel_t **),
+		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
+		int (*resolve)(int, qmodel_t **),
 		hwcl_explosion_t *(*emit)(int, const vec3_t, const hwcl_flight_t *, qmodel_t *, int, hwcl_explosion_t *));
 extern int HWCL_TryGibs (const hwcl_directional_t *packet, double now, double dt,
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
@@ -1135,13 +1130,21 @@ extern void HWCL_ProjectileLight (dlight_t *light, const vec3_t origin, double n
 		int (*flame_draw)(void));
 
 static hwcl_explosion_t *HWCL_EmitShot (int type, const vec3_t pos, const hwcl_flight_t *flight,
-		qmodel_t *model, int layer, hwcl_explosion_t *core)
+		qmodel_t *model, int layer_or_scale, hwcl_explosion_t *core)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
 	ex->model = model;
 	HWCL_InitFlyer (ex, pos, flight, cl.time);
-	if (type == HWTE_AXE || type == HWTE_ICESHOT)
+	if (type == HWTE_BLOODRAIN)
 	{
+		ex->scale = layer_or_scale;
+		ex->exflags |= HWEX_COLLIDE;
+		ex->trail = rt_blood;
+		ex->frameFunc = HWCL_UpdateShot;
+	}
+	else if (type == HWTE_AXE || type == HWTE_ICESHOT)
+	{
+		int layer = layer_or_scale;
 		HWCL_InitShotLayer (ex, type == HWTE_ICESHOT, layer, ex == core);
 		if (type == HWTE_ICESHOT && !layer)
 		{
@@ -1504,24 +1507,10 @@ static void HWCL_TEntEffect (int type)
 		if (msg_badread)
 			return;
 
-		if (type == HWTE_BLOODRAIN)
-		{
-			hwcl_rain_t rain = HWCL_RainFlight (d.yaw, d.pitch, d.length, d.health, HWCL_TEntDirection, AngleVectors);
-			for (i = 0; i < rain.count; i++)
-			{
-				ex = HWCL_NewExplosion (HWM_SUCWP1P);
-				if (!ex)
-					break;
-				HWCL_InitRainDrop (ex, d.origin, &rain, cl.time, i);
-				ex->trail = rt_blood;
-				ex->frameFunc = HWCL_UpdateShot;
-				HWCL_TEntMuzzle (type, ex);
-			}
-			return;
-		}
 		if (type == HWTE_LIGHTNINGBALL)
 			HWCL_ProjectileLight (CL_AllocDlight (0), d.origin, cl.time, NULL);
-		Host_Propagate (HWCL_TryShot (type, &d, HWCL_TEntDirection, HWCL_TryEffectModel, HWCL_EmitShot));
+		Host_Propagate (HWCL_TryShot (type, &d, HWCL_TEntDirection, AngleVectors,
+				HWCL_TryEffectModel, HWCL_EmitShot));
 		return;
 	}
 
