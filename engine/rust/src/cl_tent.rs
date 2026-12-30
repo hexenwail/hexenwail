@@ -719,8 +719,7 @@ struct GrenadeChild {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlanGrenadeChild"]
-extern "C" fn plan_grenade_child(
+fn plan_grenade_child(
     origin: &Vec3, rising: i32, draw: extern "C" fn() -> i32, rand_max: i32,
 ) -> GrenadeChild {
     let mut origin = *origin;
@@ -734,6 +733,25 @@ extern "C" fn plan_grenade_child(
         if draw() & 1 != 0 { 0 } else { 2 }
     } else if draw() & 7 != 0 { 2 } else { 3 };
     GrenadeChild { origin, model, boost }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryGrenadeChildren"]
+extern "C" fn try_grenade_children(
+    parent: *mut u8, count: i32, rising: i32, draw: extern "C" fn() -> i32, rand_max: i32,
+    read_origin: extern "C" fn(*mut u8, &mut Vec3),
+    emit: extern "C" fn(*mut u8, &GrenadeChild, i32) -> i32,
+) -> i32 {
+    // A child can replace its own parent. Never retain a pool reference
+    // across allocation or reuse the previous child's starting point.
+    for _ in 0..count {
+        let mut origin = [0.0; 3];
+        read_origin(parent, &mut origin);
+        let child = plan_grenade_child(&origin, rising, draw, rand_max);
+        let status = emit(parent, &child, rising);
+        if status != 0 { return status; }
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

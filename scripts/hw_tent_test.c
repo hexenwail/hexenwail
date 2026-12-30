@@ -2198,21 +2198,27 @@ static void test_effects (void)
 		grenade_rolls[1] = 299;
 		grenade_rolls[2] = 9;
 		grenade_rolls[3 - r] = RAND_MAX;
-		vec3_t origin = {10, 20, 30};
-		hwcl_explosion_t child = {0};
-		hwcl_grenade_child_t plan;
+		reset_world ();
+		cl.time = 100;
+		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+		VectorSet (ex->origin, 10, 20, 30);
+		ex->data = 250;
 		for (int pick = 0; pick < 8; ++pick)
 		{
 			grenade_cursor = 0;
 			grenade_rolls[4 - r] = pick;
-			plan = HWCL_PlanGrenadeChild (origin, r, grenade_draw, RAND_MAX);
 			int model = r ? (pick & 1 ? HWM_GEN_EXPL : HWM_BG_EXPLD) : (pick ? HWM_BG_EXPLD : HWM_FL_EXPLD);
-			expect (grenade_cursor == 5 - r && plan.model == model, "fragment model weights and draw count", pick);
+			qmodel_t *expected = HWCL_TEntModel (model);
+			expected->numframes = 7;
+			int status = HWCL_TryGrenadeChildren (ex, 1, r, grenade_draw, RAND_MAX,
+					HWCL_GrenadeOrigin, HWCL_EmitGrenadeChild);
+			expect (!status && grenade_cursor == 5 - r && hwcl_explosions[1 + pick].model == expected,
+					"fragment model weights and draw count", pick);
 		}
-		float power = HWCL_InitGrenadeChild (&child, &plan, 100, 7, 250, r);
-		expect (child.origin[0] == (r ? -5 : -40) && child.origin[1] == (r ? 34 : 69) &&
-			child.origin[2] == (r ? 67 : 35) && power == (r ? 220 : 225) &&
-			child.startTime == 100.01 && child.endTime == 100.01 + 7 * .1,
+		const hwcl_explosion_t *child = &hwcl_explosions[8];
+		expect (child->origin[0] == (r ? -5 : -40) && child->origin[1] == (r ? 34 : 69) &&
+			child->origin[2] == (r ? 67 : 35) && child->data == (r ? 220 : 225) &&
+			child->startTime == 100.01 && child->endTime == 100.01 + 7 * .1,
 			"recursive fragment maximum roll and model clock", r);
 
 		reset_world ();
@@ -2222,6 +2228,19 @@ static void test_effects (void)
 		srand (42);
 		HWCL_GrenadePieces (ex, r);
 		expect (live_explosions () == 1 && rand () == next, "missing children consume all placement draws", r);
+
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+		ex->data = 72;
+		cancel_model = 3;
+		srand (42);
+		HWCL_GrenadePieces (ex, r);
+		cancel_model = 0;
+		int after_cancel = rand ();
+		srand (42);
+		for (n = 0; n < (3 - r) + (5 - r); ++n) (void)rand ();
+		expect (host_status == 3 && live_explosions () == 1 && after_cancel == rand (),
+				"cancelled child lookup stops after one placement", r);
 
 		reset_world ();
 		fill_pool ();
