@@ -925,6 +925,54 @@ static void hw_inventory (void)
 	assert (hud_order == 1 && !msg_badread && MSG_ReadByte () == svc_nop);
 }
 
+static void lightstyles (void)
+{
+	byte record[MAX_STYLESTRING + 16];
+	for (int hw = 0; hw <= 1; hw++)
+	{
+		for (int i = 0; i < MAX_LIGHTSTYLES; i++)
+		{
+			lightstyle_t *style = &cl_lightstyle[i];
+			record[0] = i;
+			memcpy (record + 1, "2azz", 5);
+			record[6] = svc_nop;
+			memset (style, 0, sizeof(*style));
+			packet_begin (record, 7);
+			if (hw) {
+				assert (CL_ReadLightstyle (true));
+				assert (!msg_badread && MSG_ReadByte () == svc_nop);
+			} else {
+				assert (h2_packet (svc_lightstyle, 6));
+			}
+			assert (style->length == 4 && !strcmp (style->map, "2azz"));
+			assert (style->average == 'q' && style->peak == 'z');
+		}
+
+		/* Discard excess frames, not the following command. */
+		record[0] = 255;
+		memset (record + 1, 'm', MAX_STYLESTRING - 1);
+		memset (record + MAX_STYLESTRING, 'z', 8);
+		record[MAX_STYLESTRING + 8] = 0;
+		record[MAX_STYLESTRING + 9] = svc_nop;
+		packet_begin (record, MAX_STYLESTRING + 10);
+		if (hw) {
+			assert (CL_ReadLightstyle (true));
+			assert (!msg_badread && MSG_ReadByte () == svc_nop);
+		} else {
+			assert (h2_packet (svc_lightstyle, MAX_STYLESTRING + 9));
+		}
+		assert (cl_lightstyle[255].length == MAX_STYLESTRING - 1);
+		assert (!cl_lightstyle[255].map[MAX_STYLESTRING - 1]);
+		assert (cl_lightstyle[255].average == 'm' && cl_lightstyle[255].peak == 'm');
+	}
+	packet_begin (record, 0);
+	assert (!CL_ReadLightstyle (true) && msg_badread && !msg_readcount);
+	assert (cl_lightstyle[255].length == MAX_STYLESTRING - 1);
+	packet_begin (record, 1);
+	assert (CL_ReadLightstyle (true) && msg_badread && msg_readcount == 1);
+	assert (!cl_lightstyle[255].length && cl_lightstyle[255].peak == 'l');
+}
+
 static void hw_hud (void)
 {
 	int stats[MAX_CL_STATS] = {0};
@@ -971,6 +1019,7 @@ int main (void)
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
+	lightstyles ();
 	hw_hud ();
 	hw_appearance ();
 	test_static_sound_units ();

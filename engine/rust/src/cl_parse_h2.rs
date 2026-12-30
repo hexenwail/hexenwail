@@ -58,7 +58,7 @@ mod svc { pub const NOP: i32 = 1; pub const DISCONNECT: i32 = 2;
 enum Action {
     Done, PacketStart, Show, End, BadRead, Unknown,
     Disconnect, Protocol, BadVersion, Signon, BadSignon, BadStat,
-    Stat, BadStyle, Style, Pause, Print, Banner,
+    Stat, BadStyle, Pause, Print, Banner,
     Display, Stuff, Latch, ScoreStart, BadSlot, Translate,
     Music, Intermission, QuakeIntermission, Finale, MapsFinale, BadFinale,
     BadSell, Damage, Temp, StartEffect, EndEffect, Fog,
@@ -204,6 +204,7 @@ struct Fields {
     playback: *const i32, seeking: *const i32, signon: *mut i32,
     recording: *const i32, forced: *const i32, music_type: *const *const c_char,
     active: *const i32, precache: *const i32, gl: i32,
+    styles: *mut [crate::brush_types::Style; 256],
     stats: *mut [i32; 32], viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
     punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
     viewheight: *mut f32, crouch: *mut f32, pitch: *mut f32, roll: *mut f32,
@@ -288,6 +289,7 @@ const F: Fields = unsafe {
         active: &raw const sv.active,
         precache: &raw const precache.integer,
         gl: (!cfg!(feature = "platform_web_soft")) as i32,
+        styles: &raw mut crate::cl_storage::cl_lightstyle,
         stats: &raw mut cl.stats,
         viewangles: &raw mut cl.view_angles,
         velocity: &raw mut cl.msg_velocity,
@@ -835,6 +837,18 @@ unsafe extern "C" fn hw_print(service: i32) -> i32 {
     };
     if msg_badread != 0 { return 0; }
     Host_TryHWPrint(level, text, index)
+}
+
+// The full byte range names valid styles. H2 treats a missing index as
+// fatal before reading the map; HW still attempts the string read.
+#[export_name = "CL_ReadLightstyle"]
+unsafe extern "C" fn read_lightstyle(hw: i32) -> i32 {
+    let index = byte();
+    if index < 0 && hw == 0 { return 0; }
+    let map = string();
+    let Some(style) = (&mut *F.styles).get_mut(index as usize) else { return 0; };
+    crate::brush_types::CL_SetLightstyle(style, map);
+    1
 }
 
 unsafe fn particle_tail(hw: Option<ParticleMap>) -> (i32, i32, i32) {
@@ -1612,12 +1626,7 @@ impl Packet {
                 return Latch;
             }
             SET_VIEW => { let n = short(); if (0..EDICTS).contains(&n) { *F.viewentity = n; } }
-            LIGHT_STYLE => {
-                self.x = byte();
-                if self.x < 0 { return BadStyle; }
-                self.s = string();
-                return Style;
-            }
+            LIGHT_STYLE => if read_lightstyle(0) == 0 { return BadStyle; },
             SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE =>
                 return self.sound.read(self.cmd, false),
             UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
@@ -1924,7 +1933,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Host_TryServerBanner(text: *const c_char, local: i32) -> i32;
         fn Host_TryStatChanged(stat: i32, old: i32, new: i32) -> i32;
         fn Host_TryInventoryCount(id: i32, count: i32) -> i32;
-        fn CL_PacketStyle(index: i32, map: *const c_char);
         fn CL_RecalcView();
         fn CL_PacketPause(paused: i32);
         fn CDAudio_Pause();
@@ -2069,7 +2077,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 report!(Host_TryPacketMap, c"Server protocol: %i%s\n", cl_protocol, suffix.as_ptr());
             }
             Stat => checked!(Host_TryStatChanged(packet.x, packet.y, (*F.stats)[packet.x as usize])),
-            Style => CL_PacketStyle(packet.x, packet.s),
             Pause => {
                 let paused = *F.paused != 0;
                 if paused {

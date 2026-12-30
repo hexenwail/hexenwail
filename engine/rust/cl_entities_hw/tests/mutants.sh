@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
 mkdir -p "$work/rust/src"
 cd "$work/rust"
-cp "$rust"/src/{cl_entities_hw,cl_parse_h2,msg_io,sizebuf}.rs src/
+cp "$rust"/src/{brush_types,cl_entities_hw,cl_parse_h2,msg_io,sizebuf}.rs src/
 source_file=src/cl_entities_hw.rs
 cp "$source_file" "$work/orig"
 
