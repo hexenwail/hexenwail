@@ -983,7 +983,7 @@ extern "C" fn try_read_purify_impact(
     now: f64, direction: DirectionFn,
     trail: extern "C" fn(&mut Vec3, &mut Vec3),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    resolve: FramedModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
@@ -994,7 +994,7 @@ extern "C" fn try_read_purify_impact(
     if status != 0 { return status; }
     let status = sound(26, &mut end);
     if status != 0 { return status; }
-    try_lit_impact(62, &end, now, resolve, frames, emit)
+    try_lit_impact(62, &end, now, resolve, emit)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1017,16 +1017,14 @@ fn flame_step(
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_lit_impact(
     id: i32, pos: &Vec3, now: f64,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    resolve: FramedModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
-    let mut model = core::ptr::null_mut();
-    let status = resolve(id, &mut model);
-    if status != 0 || model.is_null() { return status; }
-    let mut sprite = ExplosionMotion { origin: *pos, ..Default::default() };
-    lit_sprite(&mut sprite, now, frames(model) as f64 * 0.05, 100);
-    emit(model, &sprite, 0);
-    0
+    with_framed_model(id, resolve, |model, frames| {
+        let mut sprite = ExplosionMotion { origin: *pos, ..Default::default() };
+        lit_sprite(&mut sprite, now, frames as f64 * 0.05, 100);
+        emit(model, &sprite, 0);
+    })
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1430,12 +1428,7 @@ fn impact_sprite(
         None => *pos,
     };
     ex.start = now;
-    ex.end = impact_end(now, frames);
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-fn impact_end(now: f64, frames: i32) -> f64 {
-    now + frames as f64 * 0.1
+    ex.end = now + frames as f64 * 0.1;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1454,13 +1447,13 @@ fn read_marked_impact(
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     mark: extern "C" fn(i32, &mut Vec3),
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    resolve: FramedModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
     if kind == 51 {
-        let status = try_lit_impact(53, &pos, now, resolve, frames, emit);
+        let status = try_lit_impact(53, &pos, now, resolve, emit);
         if status != 0 { return status; }
         return sound(0, 18, &mut pos);
     }
@@ -1470,14 +1463,12 @@ extern "C" fn try_point_impact(
         _ => unreachable!(),
     };
     // A missing sprite still allows sound. Cancellation stops the packet.
-    let mut model = core::ptr::null_mut();
-    let status = resolve(id, &mut model);
-    if status != 0 { return status; }
-    if !model.is_null() {
+    let status = with_framed_model(id, resolve, |model, frames| {
         let mut sprite = ExplosionMotion::default();
-        impact_sprite(&mut sprite, &pos, None, now, frames(model));
+        impact_sprite(&mut sprite, &pos, None, now, frames);
         emit(model, &sprite, grenade_size);
-    }
+    });
+    if status != 0 { return status; }
     sample.map_or(0, |id| sound(0, id, &mut pos))
 }
 
@@ -1516,8 +1507,7 @@ extern "C" fn try_read_hit_layers(
     particles: extern "C" fn(&mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
-    frames: extern "C" fn(*mut u8) -> i32,
-    sprite: extern "C" fn(*mut u8, &Vec3, f64, f64),
+    resolve_sprite: FramedModel, sprite: extern "C" fn(*mut u8, &ExplosionMotion),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
     bone: extern "C" fn(&mut Vec3, BoneParticles),
 ) -> i32 {
@@ -1539,10 +1529,12 @@ extern "C" fn try_read_hit_layers(
         }
         _ => unreachable!(),
     };
-    let mut model = core::ptr::null_mut();
-    let status = resolve(id, &mut model);
+    let status = with_framed_model(id, resolve_sprite, |model, frames| {
+        let mut motion = ExplosionMotion::default();
+        impact_sprite(&mut motion, &pos, None, now, frames);
+        sprite(model, &motion);
+    });
     if status != 0 { return status; }
-    if !model.is_null() { sprite(model, &pos, now, impact_end(now, frames(model))); }
     // Secondary bone hits draw their palette only after channel 1 playback.
     let status = sound((kind == 36) as i32, effect_sound(kind, variant, || draw()), &mut pos);
     if status == 0 && kind == 36 { bone(&mut pos, bone_particles(kind, 0, draw())); }
@@ -1839,7 +1831,7 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     mark: extern "C" fn(i32, &mut Vec3), draw: extern "C" fn() -> i32,
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32, resolve_sprite: FramedModel,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sprite_model: BurstModel, sprite: BurstEmit,
@@ -1848,7 +1840,7 @@ extern "C" fn try_read_blast_impact(
     let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
     let budget = blast_budget(kind, dt);
     if kind == 56 {
-        let status = try_lit_impact(61, &pos, now, resolve, frames, emit);
+        let status = try_lit_impact(61, &pos, now, resolve_sprite, emit);
         if status != 0 { return status; }
     }
     if budget.before != 0 {
@@ -2049,19 +2041,21 @@ extern "C" fn try_read_flame_impact(
     now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     resolve: FramedModel,
     draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(*mut u8, &Vec3, f64, f64),
+    emit: extern "C" fn(*mut u8, &ExplosionMotion),
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return 0; }
     // A missing model skips all sprite draws, but not the impact sound.
     let status = with_framed_model(73, resolve, |model, frames| {
-        let end = now + frames as f64 * 0.05;
+        let mut sprite = ExplosionMotion {
+            start: now, end: now + frames as f64 * 0.05, ..Default::default()
+        };
         for _ in 0..impact_budget(dt) {
-            let origin = pos.map(|centre| centre + (draw() % 32 - 16) as f32);
+            sprite.origin = pos.map(|centre| centre + (draw() % 32 - 16) as f32);
             // Integer (rand() % 150) / 200 consumed a draw but never staggered sprites.
             draw();
-            emit(model, &origin, now, end);
+            emit(model, &sprite);
         }
     });
     if status != 0 { return status; }
