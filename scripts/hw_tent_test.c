@@ -2855,6 +2855,8 @@ static void test_effects (void)
 		ex = mode == 2 ? hwcl_explosions : HWCL_NewExplosion (HWM_BLAST);
 		VectorSet (ex->origin, 10, -20, 30);
 		VectorSet (ex->angles, 15, 25, -35);
+		VectorSet (ex->velocity, 12, 13, 14);
+		ex->skin = 3;
 		models_missing = mode == 1;
 		cl.time = 100.225; /* cross the even 100.2 tick in 50 ms */
 		host_frametime = .05;
@@ -2876,7 +2878,10 @@ static void test_effects (void)
 		if (mode == 1 || mode == 3) continue;
 		hwcl_explosion_t *sprite = &hwcl_explosions[mode == 0];
 		expect (sprite->model == HWCL_TEntModel (ring ? HWM_RING : HWM_MUZZLE1) &&
-			sprite->origin[1] == (mode ? 0 : -20) && sprite->angles[0] == (mode ? 0 : 15) &&
+			sprite->origin[0] == (mode ? 0 : 10) && sprite->origin[1] == (mode ? 0 : -20) &&
+			sprite->origin[2] == (mode ? 0 : 30) && sprite->angles[0] == (mode ? 0 : 15) &&
+			sprite->angles[1] == (mode ? 0 : 25) && !sprite->skin &&
+			!sprite->velocity[0] && !sprite->velocity[1] &&
 			sprite->angles[2] == (mode ? 90 : 55) && sprite->flags == DRF_TRANSLUCENT &&
 			sprite->startTime == cl.time && sprite->endTime == cl.time + (ring ? 1.2 : .4),
 			"trail sprite inherits post-allocation pose and rolls ninety degrees", ring);
