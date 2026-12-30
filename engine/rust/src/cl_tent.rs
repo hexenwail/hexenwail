@@ -125,6 +125,105 @@ struct ExplosionMotion {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BoneGhost"]
+extern "C" fn bone_ghost(
+    ex: &mut ExplosionMotion, direction: &Vec3, now: f64, frames: i32, rolls: &[i32; 3],
+) {
+    for i in 0..3 {
+        let offset = (rolls[i] % 40 - 20) as f32;
+        ex.origin[i] = (ex.origin[i] + offset) - 8.0 * direction[i];
+        ex.velocity[i] = offset;
+    }
+    ex.velocity[2] += 30.0;
+    ex.flags = 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+    ex.light = 128;
+    ex.start = now;
+    ex.end = now + frames as f64 * 0.1;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BoneShard"]
+extern "C" fn bone_shard(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 13]) {
+    for i in 0..3 {
+        let speed = (300 + rolls[2 * i] % 400) as f32;
+        ex.velocity[i] = if rolls[2 * i + 1] & 1 != 0 { -speed } else { speed };
+        ex.angles[i] = (rolls[7 + i] % 700) as f32;
+        ex.angular_velocity[i] = (rolls[10 + i] % 700) as f32;
+    }
+    ex.start = now;
+    // Keep Hexenwail's bounded lifetime, not Raven's overflowing rand() * 50.
+    ex.end = now + (rolls[6] % 50) as f64 / 100.0;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LaunchImpactChunk"]
+extern "C" fn launch_impact_chunk(
+    ex: &mut ExplosionMotion, now: f64, ice: i32, shatter: i32, rolls: &[i32; 10],
+) {
+    // Both effects draw velocity, orientation, spin, then scale in that order.
+    let (spread, lift, spin) = if ice != 0 { (500, -50, 1) } else { (200, 150, 4) };
+    ex.velocity[0] = (rolls[0] % (2 * spread) - spread) as f32;
+    ex.velocity[1] = (rolls[1] % (2 * spread) - spread) as f32;
+    ex.velocity[2] = (rolls[2] % 200 + lift) as f32;
+    for i in 0..3 {
+        ex.angles[i] = (rolls[3 + i] % 360) as f32;
+        ex.angular_velocity[i] = ((rolls[6 + i] % 850 - 425) * spin) as f32;
+    }
+    ex.skin = 0;
+    ex.start = now;
+    if ice != 0 {
+        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+        ex.light = 128;
+        ex.scale = (if shatter != 0 { 65 } else { 35 }) + rolls[9] % 10;
+        ex.end = now + 2.0;
+        if shatter != 0 { ex.end += 3.0; }
+    } else {
+        ex.scale = 45 + rolls[9] % 10;
+        ex.end = now + 4.0;
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ChunkVolume"]
+extern "C" fn chunk_volume(size: &Vec3, scale: &mut i32) -> i32 {
+    let volume = size[0] * size[1] * size[2];
+    *scale = if volume < 5000.0 { 20 } else if volume < 50000.0 { 45 }
+        else if volume < 500000.0 { 50 } else if volume < 1000000.0 { 75 } else { 100 };
+    // Truncate before tripling: a box smaller than 8192 emits nothing.
+    let pieces = (volume / 8192.0) as i32;
+    if volume < 50000.0 { pieces.max(0) * 3 } else { pieces.min(30) }
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+#[export_name = "HWCL_DirectedChunk"]
+extern "C" fn directed_chunk(ex: &mut ExplosionMotion, source: &Vec3, count: i32, rolls: &[i32; 13]) {
+    let mut cursor = 0;
+    ex.velocity = crate::cl_debris::directed_velocity(*source, || {
+        let roll = rolls[cursor];
+        cursor += 1;
+        roll
+    });
+    for i in 0..3 {
+        ex.angles[i] = (rolls[6 + i] % 360) as f32;
+        ex.angular_velocity[i] = (rolls[9 + i] % 850 - 425) as f32;
+    }
+    ex.scale = (30.0 + 100.0 * (count as f64 / 40.0) + (rolls[12] % 40) as f64) as i32;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_VolumeChunk"]
+extern "C" fn volume_chunk(ex: &mut ExplosionMotion, size: &Vec3, scale: i32, unit: f64, rolls: &[i32; 12]) {
+    for i in 0..3 {
+        ex.origin[i] = (ex.origin[i] as f64 + rolls[i] as f64 * unit * size[i] as f64) as f32;
+        let spread = if i == 2 { 490.0 } else { 420.0 };
+        ex.velocity[i] = (-210.0 + rolls[3 + i] as f64 * unit * spread) as f32;
+        ex.angles[i] = (rolls[6 + i] % 360) as f32;
+        ex.angular_velocity[i] = (rolls[9 + i] % 1200) as f32;
+    }
+    ex.scale = scale;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_SwordFrame"]
 extern "C" fn sword_frame(now: f64) -> f32 {
     (16 + (now * 20.0) as i32 % 13) as f32
@@ -333,6 +432,82 @@ extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+const MISSILE: i32 = 1;
+#[cfg(feature = "cl_hw_serverdata")]
+const TELEPORT: i32 = 2;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MissileFlash"]
+extern "C" fn missile_flash(ex: &mut ExplosionMotion, now: f64, spin: i32, scale: i32) {
+    ex.animation = MISSILE;
+    ex.start = now;
+    ex.end = now + 2.0;
+    // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
+    ex.angular_velocity[2] = (spin & 0x7fff) as f32 * 360.0 + 360.0;
+    ex.light = 128;
+    ex.scale = 80 + scale % 40;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TeleportFlash"]
+extern "C" fn teleport_flash(ex: &mut ExplosionMotion, now: f64, skin: i32, skin_count: i32) {
+    ex.animation = TELEPORT;
+    ex.start = now;
+    ex.end = now + 2.0;
+    // Out-of-range wire skins must not reach the renderer's external skin lookup.
+    ex.skin = if (0..skin_count).contains(&skin) { skin } else { 0 };
+    ex.scale = 100;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TeleportSmoke"]
+extern "C" fn teleport_smoke(ex: &mut ExplosionMotion, now: f64, x: f32, y: f32, layer: i32) {
+    ex.origin[2] += 64.0 * layer as f32;
+    ex.velocity = [x * 10.0, y * 10.0, 0.0];
+    ex.start = now;
+    ex.end = now + 0.5;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+const SWORD: i32 = 3;
+#[cfg(feature = "cl_hw_serverdata")]
+const ZAP: i32 = 4;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitShock"]
+extern "C" fn init_shock(ex: &mut ExplosionMotion, now: f64, animation: i32, skin: i32) {
+    let chain = animation == ZAP;
+    ex.animation = animation;
+    ex.start = now;
+    ex.end = now + if chain { 0.3 } else { 1.0 };
+    ex.flags |= 7; // MLS_ABSLIGHT
+    ex.light = if chain { 224 } else { 128 };
+    ex.skin = skin;
+    ex.scale = if chain { 150 } else { 100 };
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+const FIREBALL: i32 = 5;
+#[cfg(feature = "cl_hw_serverdata")]
+const SUNBALL: i32 = 6;
+#[cfg(feature = "cl_hw_serverdata")]
+const SUNBALL_LIFE: f64 = 0.8;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitSpellBall"]
+extern "C" fn init_spell_ball(ex: &mut ExplosionMotion, now: f64, animation: i32) {
+    // The unanimated sunstaff overlay has the same initial size and lifetime.
+    let fire = animation == FIREBALL;
+    ex.animation = animation;
+    ex.angular_velocity = [50.0; 3];
+    ex.light = 128;
+    ex.skin = 0;
+    ex.scale = if fire { 1 } else { 200 };
+    ex.start = now;
+    ex.end = now + if fire { 1.0 } else { SUNBALL_LIFE };
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_AcidBurst"]
 extern "C" fn acid_burst(
     ex: &mut ExplosionMotion, now: f64, frames: i32, full: i32,
@@ -394,10 +569,6 @@ extern "C" fn step_explosion(
     };
     // HWANIM_* in cl_hw_tent_fx.inc. Flash expiry affects the next
     // update, not the frame already selected for this draw.
-    const MISSILE: i32 = 1;
-    const TELEPORT: i32 = 2;
-    const FIREBALL: i32 = 5;
-    const SUNBALL: i32 = 6;
     const SMOKE_RING: i32 = 7;
     match ex.animation {
         MISSILE => {
