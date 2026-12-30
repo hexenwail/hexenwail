@@ -51,7 +51,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
 #define HW_PROTOCOL_VERSION_EXT 26
-#define HW_SVC_NOP 1
 #define HW_SVC_DISCONNECT 2
 #define HW_SVC_UPDATESTAT 3
 #define HW_SVC_SETVIEW 5
@@ -72,7 +71,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_CENTERPRINT 26
 #define HW_SVC_SPAWNSTATICSOUND 29
 #define HW_SVC_FINALE 31
-#define HW_SVC_CDTRACK 32
 #define HW_SVC_SMALLKICK 34
 #define HW_SVC_BIGKICK 35
 #define HW_SVC_UPDATEENTERTIME 37
@@ -82,13 +80,10 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_DOWNLOAD 41
 #define HW_SVC_PLAYERINFO 42
 #define HW_SVC_NAILS 43
-#define HW_SVC_CHOKECOUNT 44
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_PACKETENTITIES 47
 #define HW_SVC_DELTAPACKETENTITIES 48
-#define HW_SVC_MAXSPEED 49
-#define HW_SVC_ENTGRAVITY 50
 #define HW_SVC_PLAQUE 51
 #define HW_SVC_PARTICLE_EXPLOSION 52
 #define HW_SVC_SET_VIEW_TINT 53
@@ -103,13 +98,11 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
-#define HW_SVC_MIDI_NAME 65
 #define HW_SVC_RAINEFFECT 66
 #define HW_SVC_PACKMISSILE 67
 #define HW_SVC_INDEXED_PRINT 68
 #define HW_SVC_NAME_PRINT 70
 #define HW_SVC_SOUND_UPDATE_POS 71
-#define HW_SVC_UPDATE_PIV 72
 #define HW_SVC_PLAYER_SOUND 73
 #define HW_SVC_UPDATEPCLASS 74
 typedef enum
@@ -147,7 +140,7 @@ typedef struct
 } hwcl_settings_t;
 
 _Static_assert (sizeof(hwcl_settings_t) == 84, "Rust HW server settings layout");
-extern void HWCL_ReadSetting (int command, hwcl_settings_t *settings);
+extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings);
 
 static struct
 {
@@ -875,13 +868,10 @@ static void HWCL_ParseServerMessage (void)
 	hwcl_num_packed_missiles = 0;
 	hwcl_packed_serial++;
 
-	while (msg_readcount < hw_net_message.cursize)
+	while ((command = HWCL_NextCommand (hw_net_message.cursize, &hwcl_server_state.settings)) >= 0)
 	{
-		command = MSG_ReadByte ();
 		switch (command)
 		{
-		case HW_SVC_NOP:
-			break;
 		case HW_SVC_PRINT:
 		case HW_SVC_INDEXED_PRINT:
 		case HW_SVC_NAME_PRINT:
@@ -946,14 +936,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_SPAWNSTATICSOUND:
 			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
-			break;
-		case HW_SVC_CDTRACK:
-		case HW_SVC_MIDI_NAME:
-		case HW_SVC_CHOKECOUNT:
-		case HW_SVC_MAXSPEED:
-		case HW_SVC_ENTGRAVITY:
-		case HW_SVC_UPDATE_PIV:
-			HWCL_ReadSetting (command, &hwcl_server_state.settings);
 			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();
@@ -1078,12 +1060,9 @@ static void HWCL_ParseServerMessage (void)
 		 * download block); the rest of this packet belongs to it. */
 		if (hwcl_state == hwcl_disconnected)
 			return;
-		if (msg_badread)
-		{
-			Con_Printf ("Malformed HexenWorld server message.\n");
-			return;
-		}
 	}
+	if (msg_badread)
+		Con_Printf ("Malformed HexenWorld server message.\n");
 }
 
 static void HWCL_InitNet (void)

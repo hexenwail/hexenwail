@@ -7,6 +7,8 @@
 #include <assert.h>
 #include <setjmp.h>
 
+#define HW_SVC_NOP 1
+
 client_state_t cl;
 movevars_t movevars;
 server_static_t svs;
@@ -1216,31 +1218,37 @@ static void hw_connectionless_replies (void)
 static void hw_server_settings (void)
 {
 	hwcl_settings_t settings = {0};
-	byte wire[] = {255, 128, 0, 0, 0, 128, 0, 0, 160, 67, 0, 0, 0, 63, 42};
-	byte name[82];
+	/* NOP, track, choke, PIV and speed; yield for a view payload, then
+	 * resume with gravity and a trailing NOP. */
+	byte wire[] = {HW_SVC_NOP, 32, 255, 44, 128, 72, 0, 0, 0, 128, 49, 0, 0, 160, 67,
+			HW_SVC_SETVIEW, 42, 0, 50, 0, 0, 0, 63, HW_SVC_NOP};
+	byte name[84];
+	byte short_speed[] = {49, 32, 7, 1};
 	float speed = movevars.maxspeed, gravity = movevars.entgravity;
 	packet_begin (wire, sizeof(wire));
-	HWCL_ReadSetting (HW_SVC_CDTRACK, &settings);
-	HWCL_ReadSetting (HW_SVC_CHOKECOUNT, &settings);
-	HWCL_ReadSetting (HW_SVC_UPDATE_PIV, &settings);
+	assert (HWCL_NextCommand (sizeof(wire), &settings) == HW_SVC_SETVIEW);
 	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
-	HWCL_ReadSetting (HW_SVC_MAXSPEED, &settings);
 	assert (settings.maxspeed == 320 && movevars.maxspeed == 320 && movevars.entgravity == gravity);
-	HWCL_ReadSetting (HW_SVC_ENTGRAVITY, &settings);
+	assert (MSG_ReadShort () == 42);
+	assert (HWCL_NextCommand (sizeof(wire), &settings) == -1);
 	assert (settings.entgravity == 0.5f && movevars.entgravity == 0.5f && movevars.maxspeed == 320);
-	assert (MSG_ReadByte () == 42 && !msg_badread);
+	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
-	memset (name, 'a', 80);
-	name[80] = 0;
-	name[81] = 42;
+	name[0] = 65;
+	memset (name + 1, 'a', 80);
+	name[81] = 0;
+	name[82] = 255; /* unknown command is not EOF */
+	name[83] = 42;
 	packet_begin (name, sizeof(name));
-	HWCL_ReadSetting (HW_SVC_MIDI_NAME, &settings);
+	assert (HWCL_NextCommand (sizeof(name), &settings) == 255);
 	assert (strlen (settings.midi_name) == MAX_QPATH - 1);
-	assert (!memcmp (settings.midi_name, name, MAX_QPATH - 1));
+	assert (!memcmp (settings.midi_name, name + 1, MAX_QPATH - 1));
 	assert (MSG_ReadByte () == 42 && !msg_badread);
-	packet_begin (wire, 3);
-	HWCL_ReadSetting (HW_SVC_MAXSPEED, &settings);
-	assert (msg_badread && !msg_readcount && !settings.maxspeed && !movevars.maxspeed);
+	packet_begin (short_speed, sizeof(short_speed));
+	assert (HWCL_NextCommand (sizeof(short_speed), &settings) == -1);
+	assert (msg_badread && msg_readcount == 1 && !settings.maxspeed && !movevars.maxspeed);
+	assert (HWCL_NextCommand (sizeof(short_speed), &settings) == -1);
+	assert (msg_readcount == 1 && settings.cdtrack == 255);
 	assert (settings.entgravity == 0.5f && movevars.entgravity == 0.5f);
 	movevars.maxspeed = speed;
 	movevars.entgravity = gravity;

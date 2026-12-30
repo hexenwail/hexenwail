@@ -182,7 +182,7 @@ for target in hexenwail h2ded hwsv; do
                        V_Init cshift_empty V_UpdateColorShifts V_SetContentsColor V_UpdatePalette V_CalcBlend \
                        V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
-                       HWCL_HandshakeStep HWCL_BuildConnect HWCL_CleanInfoValue HWCL_ReadReply HWCL_ReadSetting HWCL_ReadStuffText HWCL_ReadPrecacheList \
+                       HWCL_HandshakeStep HWCL_BuildConnect HWCL_CleanInfoValue HWCL_ReadReply HWCL_NextCommand HWCL_ReadStuffText HWCL_ReadPrecacheList \
                        HWCL_DownloadNameIsSafe HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadMeter \
                        HWCL_ProjectPlayer HWCL_BindPlayerPalette HWCL_RenderModel HWCL_MuzzleLight \
                        HWCL_Camera HWCL_ApplyCamera HWCL_ApplyWeaponFields HWCL_ApplyPacketFields HWCL_ReadPlayer \

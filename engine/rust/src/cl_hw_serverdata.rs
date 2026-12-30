@@ -214,29 +214,38 @@ pub struct ServerSettings {
     midi_name: [c_char; 64],
 }
 
+/// Consume runs of callback-free HW records. Return the next opcode with
+/// its payload untouched, or -1 at EOF or on a sticky MSG error.
+///
 /// # Safety
-/// The packet thread owns MSG, the server snapshot and live prediction
-/// settings. The outer parser checks badread after applying scalar results.
+/// The packet thread owns MSG, the snapshot and live prediction settings.
+/// `packet_size` is the selected message's cursize.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadSetting(command: c_int, settings: &mut ServerSettings) {
+pub unsafe extern "C" fn HWCL_NextCommand(packet_size: c_int, settings: &mut ServerSettings) -> c_int {
     use crate::pmove::movevars;
-    match command {
-        32 => settings.cdtrack = MSG_ReadByte(),
-        44 => settings.chokecount = MSG_ReadByte(),
-        49 => {
-            settings.maxspeed = MSG_ReadFloat();
-            movevars.maxspeed = settings.maxspeed;
+    while msg_badread == 0 && msg_readcount < packet_size {
+        match MSG_ReadByte() {
+            1 => {} // svc_nop
+            32 => settings.cdtrack = MSG_ReadByte(),
+            44 => settings.chokecount = MSG_ReadByte(),
+            49 => {
+                settings.maxspeed = MSG_ReadFloat();
+                movevars.maxspeed = settings.maxspeed;
+            }
+            50 => {
+                settings.entgravity = MSG_ReadFloat();
+                movevars.entgravity = settings.entgravity;
+            }
+            65 => {
+                crate::strlcpy::q_strlcpy(
+                    settings.midi_name.as_mut_ptr(), MSG_ReadString(), settings.midi_name.len(),
+                );
+            }
+            72 => settings.piv = MSG_ReadLong(),
+            command => return command,
         }
-        50 => {
-            settings.entgravity = MSG_ReadFloat();
-            movevars.entgravity = settings.entgravity;
-        }
-        65 => {
-            crate::strlcpy::q_strlcpy(settings.midi_name.as_mut_ptr(), MSG_ReadString(), settings.midi_name.len());
-        }
-        72 => settings.piv = MSG_ReadLong(),
-        _ => {}
     }
+    -1
 }
 
 #[repr(i32)]
