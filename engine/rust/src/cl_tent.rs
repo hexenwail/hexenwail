@@ -1436,12 +1436,36 @@ fn stream_layers(kind: i32) -> &'static [(i32, &'static core::ffi::CStr)] {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_StreamModels"]
-extern "C" fn stream_models(kind: i32, ids: &mut [i32; 4]) -> i32 {
+#[repr(C)]
+struct BeamPlan {
+    kind: i32,
+    flags: i32,
+    skin: i32,
+    duration: f32,
+    count: i32,
+    ids: [i32; 4],
+}
+
+// Generated beams use the same models as wire streams, but chain and
+// burst lightning have different lifetimes despite sharing a stream type.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PlanBeam"]
+extern "C" fn plan_beam(profile: i32, tag: i32, draw: extern "C" fn() -> i32) -> BeamPlan {
+    let (kind, duration, attached, skin) = match profile {
+        0 => (26, 0.5, tag == 0, 0), // first sunstaff segment follows the caster
+        1 => (27, 0.8, false, 0),    // powered sunstaff
+        2 => (28, 0.5, false, 0),    // lightning burst
+        3 => (29, 0.1, false, draw() % 5), // cube
+        4 => (30, 0.3, true, 0),     // ice storm
+        5 => (28, 0.3, false, 0),    // chain lightning
+        _ => unreachable!(),
+    };
+    let flags = tag + if attached { 16 } else { 0 };
     let layers = stream_layers(kind);
+    let mut ids = [0; 4];
     for (id, &(slot, _)) in ids.iter_mut().zip(layers) { *id = slot; }
     if kind == 27 { ids.swap(0, 1); }
-    layers.len() as i32
+    BeamPlan { kind, flags, skin, duration, count: layers.len() as i32, ids }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
