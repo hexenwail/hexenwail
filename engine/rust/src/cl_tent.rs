@@ -36,6 +36,33 @@ const NAMES: [&core::ffi::CStr; 7] = [
 
 extern "C" {
     fn Host_TryPrecacheSound(name: Text, out: *mut Sound) -> i32;
+    fn Host_TrySound(ent: i32, channel: i32, sound: Sound, org: *mut f32,
+                     volume: f32, attenuation: f32) -> i32;
+}
+
+/// # Safety
+/// The client mixer accepts a live or null sample and synchronously consumes
+/// the three position coordinates. No host exit may unwind through Rust.
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
+unsafe fn play_effect(ent: i32, channel: i32, sample: Sound, pos: *mut f32) -> i32 {
+    // SAFETY: Both protocols use full volume and normal attenuation.
+    unsafe { Host_TrySound(ent, channel, sample, pos, 1.0, 1.0) }
+}
+
+/// # Safety
+/// As for play_effect, called only by the client thread.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryTEntSound"]
+unsafe extern "C" fn hw_sound(channel: i32, sample: Sound, pos: *mut f32) -> i32 {
+    // Raven decrements before use, including misses. The sequence survives
+    // map changes and advances even if playback cancels the current frame.
+    static mut LAST: i32 = -1;
+    // SAFETY: The client thread owns the cursor. Finish updating it before
+    // entering the mixer, without holding a reference across the callback.
+    unsafe {
+        LAST = if LAST == -20 { -1 } else { LAST - 1 };
+        play_effect(LAST, channel, sample, pos)
+    }
 }
 
 // HW slots after the four native impacts, in HWS_EXPLODE..HWS_COUNT order.
@@ -203,14 +230,6 @@ mod live {
         fn R_LavaSplash(org: *mut Vec3);
         fn R_TeleportSplash(org: *mut Vec3);
         fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const [f32; 10]) -> i32;
-        fn Host_TrySound(
-            ent: i32,
-            channel: i32,
-            sound: Sound,
-            org: *mut f32,
-            volume: f32,
-            attenuation: f32,
-        ) -> i32;
         fn rand() -> i32;
     }
     crate::vm_export!(CL_ParseTEnt, CL_TryParseTEnt, parse());
@@ -306,7 +325,7 @@ mod live {
         if !sample.is_null() {
             // SAFETY: a nonnull cache entry and the local position remain
             // live through this checked mixer call.
-            status(unsafe { Host_TrySound(-1, 0, sample, e.pos.as_mut_ptr(), 1.0, 1.0) })?;
+            status(unsafe { play_effect(-1, 0, sample, e.pos.as_mut_ptr()) })?;
         }
         Ok(())
     }

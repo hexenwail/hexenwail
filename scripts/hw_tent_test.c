@@ -317,11 +317,15 @@ int Host_TryPrecacheSound (const char *name, sfx_t **out)
 		*out = NULL;
 	return 0;
 }
-static void S_StartSound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
+static int cancel_sound, sound_status, sound_channel;
+static void Host_Propagate (int status) { sound_status = status; }
+int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 {
 	record (!ch && v == 1 && a == 1 ? 'a' : '!', o);
 	impact.sample = sfx ? sfx->name : NULL;
 	impact.channel = e;
+	sound_channel = ch;
+	return cancel_sound;
 }
 
 static dlight_t test_dlight;
@@ -535,6 +539,17 @@ static void test_impacts (void)
 			"tar sound rotates through temp entities", 4);
 		prev = impact.channel;
 	}
+	vec3_t origin = {1, 2, 3};
+	cancel_sound = 3;
+	HWCL_TEntSoundChan (1, HWS_BONEPHIT, origin);
+	expect (sound_status == 3 && sound_channel == 1 &&
+		impact.channel == (prev == -20 ? -1 : prev - 1),
+		"mixer exit propagates after reserving the explicit channel", 4);
+	prev = impact.channel;
+	cancel_sound = 0;
+	HWCL_TEntSound (HWS_EXPLODE, origin);
+	expect (!sound_status && !sound_channel && impact.channel == (prev == -20 ? -1 : prev - 1),
+		"playback resumes on the next entity after cancellation", 4);
 
 	/* Stop before a partial short, like MSG_ReadShort in msg_io.rs. */
 	static const int types[] = {2, 4, 12, 13};

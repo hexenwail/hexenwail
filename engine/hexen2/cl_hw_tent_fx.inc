@@ -235,24 +235,10 @@ static int HWCL_PrecacheTEntSounds (void)
 	return HWCL_TryPrecacheTEntSounds (hwcl_tent_sfx);
 }
 
-/* The original's TempSoundChannel: cycle -1..-20 so no two temp sounds
- * share an entity number. */
-static int HWCL_TempSoundChannel (void)
-{
-	static int	last = -1;
-
-	last--;
-	if (last < -20)
-		last = -1;
-	return last;
-}
-
-/* A NULL handle (not precached yet, or cleared) is a no-op in
- * S_StartSound. */
+extern int HWCL_TryTEntSound (int channel, sfx_t *sample, vec3_t pos);
 static void HWCL_TEntSoundChan (int entchannel, int id, vec3_t pos)
 {
-	S_StartSound (HWCL_TempSoundChannel (), entchannel, hwcl_tent_sfx[id],
-			pos, 1, 1);
+	Host_Propagate (HWCL_TryTEntSound (entchannel, hwcl_tent_sfx[id], pos));
 }
 
 static void HWCL_TEntSound (int id, vec3_t pos)
