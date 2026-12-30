@@ -26,6 +26,16 @@ pub(crate) struct Debris {
     pub flags: i32,
 }
 
+// VectorScale evaluated the random multiplier once per axis in both engines.
+// Round each product to float before adding the next three jitter draws.
+pub(crate) fn directed_velocity(source: [f32; 3], mut random: impl FnMut() -> i32) -> [f32; 3] {
+    let mut velocity = source.map(|v| (v as f64 * (0.8 + (random() % 4) as f64 / 10.0)) as f32);
+    for v in &mut velocity {
+        *v += (random() % 140 - 70) as f32;
+    }
+    velocity
+}
+
 // Both callers supply rand() % 100 at the original point in their draw order.
 // Round to float *before* comparing with double literals, notably .42 and .84.
 pub(crate) fn select(material: i32, hundredth: i32) -> Debris {

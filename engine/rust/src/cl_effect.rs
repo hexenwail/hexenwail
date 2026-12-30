@@ -1879,13 +1879,7 @@ mod live {
             c.count += 1;
             let ent = unsafe { &mut EFFECT_ENTITIES[slot as usize] };
             ent.origin = c.origin;
-            // VectorScale drew three multipliers before the three jitters.
-            c.velocity[i] = c
-                .source_velocity
-                .map(|v| (v as f64 * (0.8 + (random() % 4) as f64 / 10.0)) as f32);
-            for v in &mut c.velocity[i] {
-                *v += ((random() % 140) - 70) as f32;
-            }
+            c.velocity[i] = crate::cl_debris::directed_velocity(c.source_velocity, random);
             ent.angles = core::array::from_fn(|_| (random() % 360) as f32);
             ent.scale = (c.scale + (random() % 40) as f32) as i32;
             let material = c.material;

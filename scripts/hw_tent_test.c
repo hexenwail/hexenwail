@@ -1474,6 +1474,56 @@ static void check_debris (void)
 
 static void check_chunk_pool (void)
 {
+	static const struct { int x, y, z, count, scale; } boxes[] = {
+		{16, 16, 31, 0, 0}, {16, 16, 32, 3, 45}, {49, 20, 50, 15, 45},
+		{50, 20, 50, 6, 50}, {64, 64, 64, 30, 50}, {100, 100, 50, 30, 75},
+		{100, 100, 100, 30, 100}
+	};
+	for (size_t b = 0; b < sizeof(boxes) / sizeof(boxes[0]); ++b)
+	{
+		reset_world ();
+		begin (HWTE_CHUNK2);
+		put_coord3 (-10, 20, 30);
+		put_coord3 (boxes[b].x, boxes[b].y, boxes[b].z);
+		put_byte (THINGTYPE_WOOD);
+		srand (42);
+		run_exact (HWTE_CHUNK2, "volume debris");
+		expect (live_explosions () == boxes[b].count, "volume count and cap", b);
+		srand (42);
+		for (int i = 0; i < boxes[b].count; ++i)
+		{
+			hwcl_explosion_t *ex = &hwcl_explosions[i];
+			int rolls[13];
+			for (int j = 0; j < 13; ++j) rolls[j] = rand ();
+			expect (ex->origin[0] == (float)(-10 + rolls[0] * (1.0 / RAND_MAX) * boxes[b].x) &&
+					ex->velocity[2] == (float)(-210 + rolls[5] * (1.0 / RAND_MAX) * 490) &&
+					ex->angles[1] == rolls[7] % 360 && ex->avel[2] == rolls[11] % 1200 &&
+					ex->scale == boxes[b].scale && !ex->exflags, "volume placement without rotation", b);
+		}
+	}
+
+	reset_world ();
+	begin (HWTE_CHUNK);
+	put_coord3 (1, 2, 3);
+	put_coord3 (123, -57, 89);
+	put_byte (THINGTYPE_WOOD);
+	put_byte (3);
+	srand (42);
+	run_exact (HWTE_CHUNK, "directed debris");
+	srand (42);
+	for (int i = 0; i < 3; ++i)
+	{
+		vec3_t v = {123, -57, 89};
+		hwcl_explosion_t *ex = &hwcl_explosions[i];
+		VectorScale (v, .80 + (rand () % 4) / 10.0, v);
+		for (int j = 0; j < 3; ++j) v[j] += rand () % 140 - 70;
+		expect (!memcmp (v, ex->velocity, sizeof(v)) && ex->exflags == HWEX_ROTATE,
+				"directed debris draws three multipliers before jitter", i);
+		for (int j = 0; j < 6; ++j) (void)rand ();
+		expect (ex->scale == 37 + rand () % 40, "directed scale uses packet count", i);
+		(void)rand (); /* model */
+	}
+
 	reset_world ();
 	fill_pool ();
 	/* Three tied oldest tenants: two pieces displace the first two even

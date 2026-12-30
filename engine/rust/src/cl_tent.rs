@@ -43,6 +43,46 @@ struct ExplosionMotion {
     animation: i32,
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ChunkVolume"]
+extern "C" fn chunk_volume(size: &Vec3, scale: &mut i32) -> i32 {
+    let volume = size[0] * size[1] * size[2];
+    *scale = if volume < 5000.0 { 20 } else if volume < 50000.0 { 45 }
+        else if volume < 500000.0 { 50 } else if volume < 1000000.0 { 75 } else { 100 };
+    // Truncate before tripling: a box smaller than 8192 emits nothing.
+    let pieces = (volume / 8192.0) as i32;
+    if volume < 50000.0 { pieces.max(0) * 3 } else { pieces.min(30) }
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+#[export_name = "HWCL_DirectedChunk"]
+extern "C" fn directed_chunk(ex: &mut ExplosionMotion, source: &Vec3, count: i32, rolls: &[i32; 13]) {
+    let mut cursor = 0;
+    ex.velocity = crate::cl_debris::directed_velocity(*source, || {
+        let roll = rolls[cursor];
+        cursor += 1;
+        roll
+    });
+    for i in 0..3 {
+        ex.angles[i] = (rolls[6 + i] % 360) as f32;
+        ex.angular_velocity[i] = (rolls[9 + i] % 850 - 425) as f32;
+    }
+    ex.scale = (30.0 + 100.0 * (count as f64 / 40.0) + (rolls[12] % 40) as f64) as i32;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_VolumeChunk"]
+extern "C" fn volume_chunk(ex: &mut ExplosionMotion, size: &Vec3, scale: i32, unit: f64, rolls: &[i32; 12]) {
+    for i in 0..3 {
+        ex.origin[i] = (ex.origin[i] as f64 + rolls[i] as f64 * unit * size[i] as f64) as f32;
+        let spread = if i == 2 { 490.0 } else { 420.0 };
+        ex.velocity[i] = (-210.0 + rolls[3 + i] as f64 * unit * spread) as f32;
+        ex.angles[i] = (rolls[6 + i] % 360) as f32;
+        ex.angular_velocity[i] = (rolls[9 + i] % 1200) as f32;
+    }
+    ex.scale = scale;
+}
+
 // Called after any collision sound or blood splash, before the trail draws.
 // Return H2 renderer trail numbers, not the original HW wire numbering.
 #[cfg(feature = "cl_hw_serverdata")]

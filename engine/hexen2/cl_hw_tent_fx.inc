@@ -861,38 +861,19 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* Model offsets are relative to the contiguous debris range in the cache. */
 typedef struct { int model, skin, flags; } hwcl_debris_t;
 extern hwcl_debris_t HWCL_SelectDebris (int material, int hundredth);
+extern int HWCL_ChunkVolume (const vec3_t size, int *scale);
+extern void HWCL_DirectedChunk (hwcl_explosion_t *ex, const vec3_t source, int count, const int rolls[13]);
+extern void HWCL_VolumeChunk (hwcl_explosion_t *ex, const vec3_t size, int scale, double unit, const int rolls[12]);
 
 /* TE_CHUNK (directed) and TE_CHUNK2 (volume based).  For CHUNK2 `vel' is
  * the broken object's size and `pos' its absmin. */
 static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 		int cnt)
 {
-	float	scale = 1.0, volume;
-	int	i;
+	int i, scale = 0;
 
 	if (type == HWTE_CHUNK2)
-	{
-		volume = vel[0] * vel[1] * vel[2];
-		cnt = volume / 8192;
-		if (volume < 5000)
-		{
-			scale = .20;
-			cnt *= 3;	/* because so few pieces come out of a small object */
-		}
-		else if (volume < 50000)
-		{
-			scale = .45;
-			cnt *= 3;
-		}
-		else if (volume < 500000)
-			scale = .50;
-		else if (volume < 1000000)
-			scale = .75;
-		else
-			scale = 1;
-		if (cnt > 30)
-			cnt = 30;
-	}
+		cnt = HWCL_ChunkVolume (vel, &scale);
 
 #ifdef GLQUAKE
 	if (chType == THINGTYPE_FLESH && cnt > 0)
@@ -914,50 +895,24 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 	 * siblings. A full visedict list skips drawing, not aging or eviction. */
 	for (i = 0; i < cnt; i++)
 	{
-		hwcl_explosion_t	t, *ex = &t;
+		hwcl_explosion_t t = {0}, *ex;
 		hwcl_debris_t debris;
+		int rolls[13];
 
-		memset (&t, 0, sizeof(t));
-		ex->frameFunc = HWCL_ChunkThink;
-
+		VectorCopy (pos, t.origin);
+		t.frameFunc = HWCL_ChunkThink;
+		for (int j = 0; j < 12; ++j)
+			rolls[j] = rand();
 		if (type == HWTE_CHUNK)
 		{
-			VectorCopy (pos, ex->origin);
-			VectorCopy (vel, ex->velocity);
-			VectorScale (ex->velocity, .80 + ((rand() % 4) / 10.0), ex->velocity);
-			ex->velocity[0] += (rand() % 140) - 70;
-			ex->velocity[1] += (rand() % 140) - 70;
-			ex->velocity[2] += (rand() % 140) - 70;
-			ex->angles[0] = rand() % 360;
-			ex->angles[1] = rand() % 360;
-			ex->angles[2] = rand() % 360;
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = (rand() % 850) - 425;
-			ex->avel[1] = (rand() % 850) - 425;
-			ex->avel[2] = (rand() % 850) - 425;
-			ex->scale = 30 + 100 * (cnt / 40.0) + (rand() % 40);
+			rolls[12] = rand();
+			HWCL_DirectedChunk (&t, vel, cnt, rolls);
+			t.exflags = HWEX_ROTATE;
 		}
 		else
-		{
-			/* origin is really absmin here */
-			VectorCopy (pos, ex->origin);
-			ex->origin[0] += HWCL_FRANDOM() * vel[0];
-			ex->origin[1] += HWCL_FRANDOM() * vel[1];
-			ex->origin[2] += HWCL_FRANDOM() * vel[2];
-			ex->velocity[0] = -210 + HWCL_FRANDOM() * 420;
-			ex->velocity[1] = -210 + HWCL_FRANDOM() * 420;
-			ex->velocity[2] = -210 + HWCL_FRANDOM() * 490;
-			ex->scale = scale*100;
-			ex->angles[0] = rand() % 360;
-			ex->angles[1] = rand() % 360;
-			ex->angles[2] = rand() % 360;
-			/* no HWEX_ROTATE for volume chunks: the original set avel
-			 * without it, so they never spun */
-			ex->avel[0] = rand() % 1200;
-			ex->avel[1] = rand() % 1200;
-			ex->avel[2] = rand() % 1200;
-		}
-		ex->data = chType;
+			/* Volume chunks have angular velocity but never rotate. */
+			HWCL_VolumeChunk (&t, vel, scale, 1.0 / RAND_MAX, rolls);
+		t.data = chType;
 
 		debris = HWCL_SelectDebris (chType, rand() % 100);
 		ex = HWCL_PlaceExplosion (&t, HWM_SPLNTER1 + debris.model);
