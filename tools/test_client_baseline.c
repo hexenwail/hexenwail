@@ -1750,8 +1750,13 @@ static void weapon_pose (void)
 	cl.viewent.lerpflags = 1;
 	HWCL_ApplyViewModel (&state);
 	assert (cl.viewent.lerpflags == 1);
-	R_SetViewModel (&cl.viewent, NULL);
+	hwcl_server_state.stats[STAT_WEAPON] = 0;
+	HWCL_ApplyViewModel (&state);
 	assert (!cl.viewent.model && cl.viewent.lerpflags == (1 | LERP_RESETANIM));
+	cl.viewent.lerpflags = 1;
+	HWCL_ApplyViewModel (&state);
+	assert (!cl.viewent.model && cl.viewent.lerpflags == 1);
+	hwcl_server_state.stats[STAT_WEAPON] = 3;
 
 	/* The new model can arrive before its matching weapon frame. */
 	weapon.numframes = 4;

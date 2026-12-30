@@ -532,7 +532,6 @@ unsafe fn position_view(eye: &mut [f32; 3], angles: &mut [f32; 3]) {
 }
 
 unsafe fn finish_weapon(eye: &mut [f32; 3], visible: bool, normal: *mut u8, shaded: *mut u8) {
-    const RESET_ANIM: i32 = 1 << 2;
     const POWER_MODE: i32 = 2;
     let player = &crate::cl_storage::cl_entities[cl.view_entity as usize];
     let model = if visible {
@@ -545,11 +544,7 @@ unsafe fn finish_weapon(eye: &mut [f32; 3], visible: bool, normal: *mut u8, shad
         core::ptr::null_mut()
     };
     let view = &mut *(&raw mut cl.view_model);
-    // The previous pose is local to its model. Never interpolate across a swap.
-    if view.model != model {
-        view.lerp_flags |= RESET_ANIM;
-    }
-    view.model = model;
+    crate::cl_parse_h2::set_pose_model(&mut view.model, &mut view.lerp_flags, model);
     view.frame = cl.stats[5];
     view.colormap = if view.color_shade == 0 {
         normal

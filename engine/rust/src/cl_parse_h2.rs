@@ -1160,6 +1160,14 @@ const RESETMOVE: i32 = 2;
 const RESETANIM: i32 = 4;
 const FINISH: i32 = 16;
 
+// Alias poses belong to one model. Repeated samples must not restart the blend.
+pub(crate) fn set_pose_model(current: &mut Model, flags: &mut i32, next: Model) {
+    if *current != next {
+        *flags |= RESETANIM;
+        *current = next;
+    }
+}
+
 macro_rules! field {
     ($ent:expr, $name:ident, $ty:ty) => { *($ent).add(F.$name).cast::<$ty>() };
 }
@@ -1301,8 +1309,10 @@ fn model_frame(frame: i32, count: i32) -> i32 {
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_ApplyWeaponFields"]
 unsafe extern "C" fn apply_weapon_fields(
-    view: *mut u8, player: &crate::cl_entities_hw::Entity, numframes: i32, viewflags: i32,
+    view: *mut u8, player: &crate::cl_entities_hw::Entity, model: Model, numframes: i32, viewflags: i32,
 ) {
+    set_pose_model(&mut field!(view, model, Model), &mut field!(view, lerpflags, i32), model);
+    // Siege may deliver a new weapon before the matching weapon frame.
     // View-only flags survive player updates but never enter the packet state.
     field!(view, frame, i32) = model_frame(player.weaponframe, numframes);
     apply_render_fields(view, player.effects, player.scale,
@@ -1601,8 +1611,7 @@ impl Packet {
             if !(0..EDICTS).contains(&self.num) { return BadEntity; }
             let e = ensure(self.num);
             let model = *F.models.add(state.values.model as usize);
-            if field!(e, model, Model) != model { field!(e, lerpflags, i32) |= RESETANIM; }
-            field!(e, model, Model) = model;
+            set_pose_model(&mut field!(e, model, Model), &mut field!(e, lerpflags, i32), model);
             field!(e, baseline, Base).flags |= 1;
         }
         Done

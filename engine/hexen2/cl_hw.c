@@ -630,18 +630,13 @@ static void HWCL_UpdateIdentity (int command)
 }
 
 extern void HWCL_ApplyWeaponFields (entity_t *view, const hwcl_entity_state_t *state,
-		int numframes, int viewflags);
+		qmodel_t *model, int numframes, int viewflags);
 
 static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 {
 	qmodel_t *model = HWCL_RenderModel (hwcl_server_state.stats[STAT_WEAPON], NULL);
 
-	R_SetViewModel (&cl.viewent, model);
-	/* HexenWorld mods can change the weapon model and weaponframe on separate
-	 * reliable/unreliable paths.  Siege in particular can momentarily pair
-	 * models/crossbow.mdl with paladin weapon frames in the 40s/50s; clamp here
-	 * so the renderer does not emit a "no such frame" line every draw. */
-	HWCL_ApplyWeaponFields (&cl.viewent, state,
+	HWCL_ApplyWeaponFields (&cl.viewent, state, model,
 			model ? model->numframes : 0, hwcl_view_drawflags);
 }
 
