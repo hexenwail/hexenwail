@@ -109,7 +109,6 @@ _Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
 _Static_assert (HWANIM_MISSILE == 1 && HWANIM_TELEPORT == 2, "cl_tent.rs flash kinds");
 extern void HWCL_MissileFlash (hwcl_explosion_t *ex, double now, int spin, int scale);
 extern void HWCL_TeleportFlash (hwcl_explosion_t *ex, double now, int skin, int skin_count);
-extern void HWCL_TeleportSmoke (hwcl_explosion_t *ex, double now, float x, float y, int layer);
 
 static hwcl_explosion_t	hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* One per slot, handed to the renderer by pointer.  The invariant that
@@ -234,11 +233,29 @@ static void HWCL_TEntSound (int id, vec3_t pos)
 }
 
 _Static_assert (HWS_RIC1 == 0 && HWS_RIC2 == 1 && HWS_RIC3 == 2, "HW ricochet bank");
-extern int HWCL_BoneRicochet (int roll);
+_Static_assert (HWTE_HWBONEPOWER2 == 36 && HWTE_ICEHIT == 42 && HWTE_HWTELEPORT == 49 &&
+		HWTE_PLAYER_DEATH == 57 && HWTE_HWBONERIC == 67, "cl_tent.rs sound variants");
+_Static_assert (HWS_BONEHIT == 5 && HWS_BONEWAL == 6 && HWS_ICEFLESH == 10 && HWS_ICEWALL == 11 &&
+		HWS_ICESHATTER == 12 && HWS_TELEFRAG == 21 && HWS_BIG_GIB == 22 && HWS_GIB1 == 23 &&
+		HWS_GIB2 == 24 && HWS_TELEPORT1 == 30, "cl_tent.rs sound slots");
+extern int HWCL_EffectSound (int type, int variant, int (*draw)(void));
 
-static void HWCL_BoneParticles (vec3_t pos, int radius, int count)
+static void HWCL_PlayEffectSound (int type, int variant, vec3_t pos)
 {
-	R_RunParticleEffect4 (pos, radius, 368 + (rand() % 16), pt_grav, count);
+	int id = HWCL_EffectSound (type, variant, rand);
+	if (id >= 0)
+		HWCL_TEntSoundChan (type == HWTE_HWBONEPOWER2 ? 1 : 0, id, pos);
+}
+
+_Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONERIC == 67,
+		"cl_tent.rs bone impacts");
+typedef struct { int radius, color, count; } hwcl_bone_particles_t;
+extern hwcl_bone_particles_t HWCL_BoneParticles (int type, int count, int roll);
+
+static void HWCL_EmitBoneParticles (vec3_t pos, int type, int count)
+{
+	hwcl_bone_particles_t p = HWCL_BoneParticles (type, count, rand());
+	R_RunParticleEffect4 (pos, p.radius, p.color, pt_grav, p.count);
 }
 
 /* ------------------------------------------------------------------ */
@@ -283,6 +300,23 @@ static hwcl_explosion_t *HWCL_NewExplosion (int model)
 	ex->model = mod;
 	return ex;
 }
+
+/* Resolve the model before entering Rust: emission only touches the pool. */
+static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
+		const vec3_t velocity, double start, double end)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	VectorCopy (origin, ex->origin);
+	VectorCopy (velocity, ex->velocity);
+	ex->startTime = start;
+	ex->endTime = end;
+	ex->flags = DRF_TRANSLUCENT;
+}
+
+extern void HWCL_TeleportRings (qmodel_t *model, const vec3_t pos, double now,
+		void (*sincos_deg)(float, float *, float *),
+		void (*emit)(qmodel_t *, const vec3_t, const vec3_t, double, double));
 
 extern void HWCL_ImpactSprite (hwcl_explosion_t *ex, const vec3_t pos,
 		const vec3_t direction, double now, int frames);
@@ -334,21 +368,25 @@ static qboolean HWCL_TEntEntityOrigin (int ent, vec3_t origin)
 	return HWCL_EntityStateOrigin (ent, origin);
 }
 
-/* NewStream + fill, as the original did inline.  Model ids, -1 for none. */
+_Static_assert (HWM_STSUNSF1 == 57 && HWM_STSUNSF2 == 58 && HWM_STSUNSF3 == 59 &&
+		HWM_STSUNSF4 == 60 && HWM_STICE == 84 && HWM_STLGHTNG == 85 && HWM_STCLRBM == 86,
+		"cl_tent.rs generated stream layers");
+extern int HWCL_StreamModels (int type, int ids[4]);
+
 /* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
  * only with HWCL_STREAM_ATTACHED, NULL otherwise. */
 static qboolean HWCL_TEntStream (int type, int ent, int flags, int tag,
-		float duration, int skin, int m0, int m1, int m2, int m3,
+		float duration, int skin,
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
-	qmodel_t	*models[4];
+	qmodel_t *models[4] = {NULL};
+	int ids[4] = {0};
 
 	if (ent < 0 || ent >= HWCL_MAX_ENTITIES)
 		return false;
-	models[0] = HWCL_TEntModel (m0);
-	models[1] = HWCL_TEntModel (m1);
-	models[2] = HWCL_TEntModel (m2);
-	models[3] = HWCL_TEntModel (m3);
+	int count = HWCL_StreamModels (type, ids);
+	for (int i = 0; i < count; ++i)
+		models[i] = HWCL_TEntModel (ids[i]);
 	if (!CL_CreateStream (type, ent, flags, tag, duration, skin, models,
 			source, dest, attach_origin))
 		return false;
@@ -360,7 +398,7 @@ static int HWCL_EmitStormBeam (int ent, int tag, const vec3_t source,
 		const vec3_t dest, const vec3_t org)
 {
 	return HWCL_TEntStream (HWTE_STREAM_ICECHUNKS, ent, tag + HWCL_STREAM_ATTACHED,
-			tag, 0.3, 0, HWM_STICE, -1, -1, -1, source, dest, org);
+			tag, 0.3, 0, source, dest, org);
 }
 
 extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
@@ -369,8 +407,6 @@ _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 
 extern void HWCL_InitCrossbowHit (hwcl_explosion_t *ex, double now, const vec3_t pos,
 		const vec3_t direction, const vec3_t angles, int (*spin_draw)(void));
 extern int HWCL_CubeBeam (const vec3_t cube, const vec3_t target, vec3_t source, vec3_t dest);
-extern void HWCL_RadialBolt (const vec3_t origin, int yaw, int pitch, vec3_t dest,
-		void (*direction)(float, float, float, vec3_t));
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -391,25 +427,26 @@ static void HWCL_TEntDirection (float angle, float pitch, float speed,
 }
 
 typedef struct { vec3_t angles, velocity; double duration; } hwcl_flight_t;
-extern hwcl_flight_t HWCL_Flight (int yaw, int pitch, int length, int speed, double seconds,
+_Static_assert (HWTE_AXE == 70 && HWTE_SWORD_SHOT == 72 && HWTE_ICESHOT == 73 &&
+		HWTE_LIGHTNINGBALL == 75 && HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79,
+		"cl_tent.rs projectile speeds");
+extern hwcl_flight_t HWCL_Flight (int type, int yaw, int pitch, int length, int wire_speed,
 		void (*direction)(float, float, float, vec3_t));
 typedef struct { hwcl_flight_t flight; vec3_t spread; int side_scale; } hwcl_rain_t;
 extern hwcl_rain_t HWCL_RainFlight (int yaw, int pitch, int length, int health,
 		void (*direction)(float, float, float, vec3_t));
 
+extern void HWCL_InitFlyer (hwcl_explosion_t *ex, const vec3_t pos, const hwcl_flight_t *flight, double now);
+extern void HWCL_InitRainDrop (hwcl_explosion_t *ex, const vec3_t pos, const hwcl_rain_t *rain,
+		double now, const vec3_t right, int part, int health);
+_Static_assert (HWEX_COLLIDE == 2, "cl_tent.rs rain collision");
 extern void HWCL_InitShotLayer (hwcl_explosion_t *ex, int ice, int outer, int reused);
 
 static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_flight_t *flight)
 {
 	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
 	if (ex)
-	{
-		VectorCopy (pos, ex->origin);
-		VectorCopy (flight->angles, ex->angles);
-		VectorCopy (flight->velocity, ex->velocity);
-		ex->startTime = cl.time;
-		ex->endTime = cl.time + flight->duration;
-	}
+		HWCL_InitFlyer (ex, pos, flight, cl.time);
 	return ex;
 }
 
@@ -480,6 +517,8 @@ static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 
 extern int HWCL_ScheduleGrenadePiece (hwcl_explosion_t *ex, float *power, double now,
 		int frames, int rising, int delay_roll, int duration_roll);
+extern float HWCL_InitGrenadeChild (hwcl_explosion_t *ex, const vec3_t origin, double now,
+		int frames, float power, int rising, const int rolls[4]);
 
 static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 {
@@ -498,35 +537,24 @@ static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 	{
 		hwcl_explosion_t *missile;
 		vec3_t org;
-		float roll;
-		int model;
+		int model, rolls[4];
 
 		VectorCopy (ex->origin, org);
+		rolls[0] = rand();
+		rolls[1] = rand();
+		rolls[2] = rising ? 0 : rand();
+		rolls[3] = rand() / RAND_MAX;
 		if (rising)
-		{
-			org[0] += (rand() % 30) - 15;
-			org[1] += (rand() % 30) - 15;
-			roll = rand() / RAND_MAX;
-			org[2] += roll * 7 + 30;
 			model = (rand() & 1) ? HWM_GEN_EXPL : HWM_BG_EXPLD;
-		}
 		else
-		{
-			org[0] += (rand() % 100) - 50;
-			org[1] += (rand() % 100) - 50;
-			org[2] += (rand() % 10) - 4;
-			roll = rand() / RAND_MAX * 0.2;
 			model = (rand() & 7) ? HWM_BG_EXPLD : HWM_FL_EXPLD;
-		}
 		missile = HWCL_NewExplosion (model);
 		if (!missile)
 			continue;
 		missile->frameFunc = rising ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink;
-		VectorCopy (org, missile->origin);
-		/* Allocation can reuse ex: read its power after allocating, as Raven did. */
-		missile->data = rising ? ex->data - roll * 10 - 20 : ex->data * (0.7 + roll);
-		missile->startTime = cl.time + 0.01;
-		missile->endTime = missile->startTime + missile->model->numframes * 0.1;
+		/* Allocation can reuse ex: read its power only now. */
+		missile->data = HWCL_InitGrenadeChild (missile, org, cl.time,
+				missile->model->numframes, ex->data, rising, rolls);
 	}
 }
 
@@ -547,7 +575,7 @@ extern int HWCL_ChunkImpact (hwcl_explosion_t *ex, int material,
 extern int HWCL_StepChunk (hwcl_explosion_t *ex, int material, int moving,
 		double now, double dt, double gravity, vec3_t smoke, int (*random_draw)(void));
 
-static float HWCL_ImpactSpeed (vec3_t velocity)
+static float HWCL_NormalizeFast (vec3_t velocity)
 {
 	return VectorNormalizeFast (velocity);
 }
@@ -559,7 +587,7 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 
 	if (!moving)
 	{
-		int hit = HWCL_ChunkImpact (ex, (int)ex->data, HWCL_ImpactSpeed, rand);
+		int hit = HWCL_ChunkImpact (ex, (int)ex->data, HWCL_NormalizeFast, rand);
 		if (hit > 0)
 		{
 			vec3_t dmin = {-40, -40, 10};
@@ -582,31 +610,35 @@ _Static_assert (HWTE_METEORHIT == 37 && HWTE_ICEHIT == 42 && HWTE_AXE_EXPLODE ==
 typedef struct { int sprites, chunks, full; } hwcl_blast_budget_t;
 extern hwcl_blast_budget_t HWCL_BlastBudget (int type, double dt);
 
-extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, double now, int ice,
+_Static_assert (THINGTYPE_ICE == 18 && THINGTYPE_ACID == 21 && THINGTYPE_METEOR == 22,
+		"cl_tent.rs impact materials");
+extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, double now, int material,
 		int shatter, const int rolls[10]);
 
 static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int count)
 {
 	const int ice = material == THINGTYPE_ICE;
+	const int model = ice ? HWM_SHARD : material == THINGTYPE_ACID ? HWM_SUCWP2P : HWM_TEMPMETR;
 
 	for (int i = 0; i < count; ++i)
 	{
 		int rolls[10];
-		hwcl_explosion_t *ex = HWCL_NewExplosion (ice ? HWM_SHARD : HWM_TEMPMETR);
+		hwcl_explosion_t *ex = HWCL_NewExplosion (model);
 		if (!ex)
 			break;
 		for (int j = 0; j < 10; ++j)
 			rolls[j] = rand();
 		VectorCopy (pos, ex->origin);
-		HWCL_LaunchImpactChunk (ex, cl.time, ice, shatter, rolls);
+		HWCL_LaunchImpactChunk (ex, cl.time, material, shatter, rolls);
 		ex->frameFunc = HWCL_ChunkThink;
 		ex->exflags = HWEX_ROTATE;
 		ex->data = material;
 	}
 }
 
+extern void HWCL_BoneVelocity (vec3_t velocity, int ghost, int (*draw)(void));
 extern void HWCL_LaunchBonePiece (hwcl_explosion_t *ex, const vec3_t direction,
-		double now, int frames, const int rolls[13]);
+		double now, int frames, const vec3_t velocity, int (*draw)(void));
 
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
@@ -617,32 +649,32 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 
 static void HWCL_BonePieces (const vec3_t pos, const vec3_t direction, int count)
 {
-	const int model = direction ? HWM_GHOST : HWM_BONESHRD;
-	const int before = direction ? 3 : 6;
-	int rolls[13] = {0};
+	qmodel_t *model = NULL;
 
 	for (int i = 0; i < count; ++i)
 	{
-		/* Only shard lifetime, orientation and spin follow model lookup. */
-		for (int j = 0; j < before; ++j)
-			rolls[j] = rand();
-		hwcl_explosion_t *ex = HWCL_NewExplosion (model);
-		if (!ex)
-			break;
-		if (!direction)
+		vec3_t velocity = {0};
+		HWCL_BoneVelocity (velocity, direction != NULL, rand);
+		if (!model)
 		{
-			for (int j = 6; j < 13; ++j)
-				rolls[j] = rand();
-			ex->frameFunc = HWCL_CheckSpaceThink;
+			model = HWCL_TEntModel (direction ? HWM_GHOST : HWM_BONESHRD);
+			if (!model)
+				return;
 		}
+		hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+		ex->model = model;
+		if (!direction)
+			ex->frameFunc = HWCL_CheckSpaceThink;
 		VectorCopy (pos, ex->origin);
-		HWCL_LaunchBonePiece (ex, direction, cl.time, ex->model->numframes, rolls);
+		HWCL_LaunchBonePiece (ex, direction, cl.time, model->numframes, velocity, rand);
 		ex->data = 250;
 	}
 }
 
-extern int HWCL_MeteorBudget (double dt, int *last_roll);
-extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, const int rolls[6]);
+typedef struct { int whole, threshold; } hwcl_meteor_wave_t;
+extern hwcl_meteor_wave_t HWCL_MeteorWave (double dt);
+extern int HWCL_NextMeteor (hwcl_meteor_wave_t *wave, int (*draw)(void));
+extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, int (*draw)(void));
 extern int HWCL_MeteorImpact (hwcl_explosion_t *ex, float *distance, double dt,
 		int (*empty)(vec3_t));
 extern void HWCL_MeteorBurst (hwcl_explosion_t *ex, const vec3_t centre, double now,
@@ -698,23 +730,23 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 
 static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 {
-	int last_roll, count = HWCL_MeteorBudget (host_frametime, &last_roll);
-	while (count-- > 0)
+	hwcl_meteor_wave_t wave = HWCL_MeteorWave (host_frametime);
+	qmodel_t *model = NULL;
+	while (HWCL_NextMeteor (&wave, rand))
 	{
 		hwcl_explosion_t *ex2;
-		int rolls[6];
-		/* Only the fractional last meteor consumes a probability draw. */
-		if (!count && last_roll >= 0 && rand() % 100 > last_roll)
-			return;
-		ex2 = HWCL_NewExplosion (HWM_TEMPMETR);
-		if (!ex2)
-			return;
+		/* A rejected fractional-only wave must not touch the model cache. */
+		if (!model)
+		{
+			model = HWCL_TEntModel (HWM_TEMPMETR);
+			if (!model)
+				return;
+		}
+		ex2 = HWCL_AllocExplosion ();
+		ex2->model = model;
 		VectorCopy (ex->origin, ex2->origin);
-		for (int i = 0; i < 6; ++i)
-			rolls[i] = rand();
-		HWCL_LaunchMeteor (ex2, cl.time, rolls);
+		HWCL_LaunchMeteor (ex2, cl.time, rand);
 		ex2->frameFunc = HWCL_MeteorBlastThink;
-		ex2->exflags = HWEX_ROTATE;
 		ex2->data = ex->data;
 	}
 }
@@ -764,11 +796,6 @@ extern hwcl_line_t HWCL_ExplosionLine (const vec3_t start, const vec3_t end,
 extern void HWCL_LineSprite (hwcl_line_t *line, int index, hwcl_explosion_t *ex,
 		double now, int frames, double roll);
 
-static float HWCL_NormalizeLine (vec3_t step)
-{
-	return VectorNormalizeFast (step);
-}
-
 static void HWCL_LitImpact (int model, const vec3_t pos)
 {
 	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
@@ -807,29 +834,22 @@ static void HWCL_UpdateAcidBlob (hwcl_explosion_t *ex)
 		HWCL_TrailSprite (ex, HWM_MUZZLE1);
 }
 
-extern void HWCL_TeleportLinger (hwcl_explosion_t *ex, double now, float duration);
-extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, float cosine, float sine, int reused);
-extern void HWCL_StepPuff (vec3_t velocity, const vec3_t delta, const vec3_t direction, double rise);
+extern float HWCL_InitEmitter (hwcl_explosion_t *ex, const vec3_t pos, double now,
+		int meteor, float parameter);
+extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, double unit, int reused,
+		void (*sincos_rad)(float, float *, float *));
+extern void HWCL_StepPuff (hwcl_explosion_t *ex, double rise, float (*normalize)(vec3_t));
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
-	vec3_t delta, direction;
-
-	/* angles holds the swirl centre. Keep the native fast normalization. */
-	VectorSubtract (ex->angles, ex->origin, delta);
-	VectorCopy (delta, direction);
-	VectorNormalizeFast (direction);
-	HWCL_StepPuff (ex->velocity, delta, direction, HWCL_FRANDOM ());
-
+	HWCL_StepPuff (ex, HWCL_FRANDOM (), HWCL_NormalizeFast);
 	R_RocketTrail (ex->oldorg, ex->origin, rt_magicmissile);
 }
 
 static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*ex2;
-	float	angle;
 	int	action = HWCL_TeleportPuff (cl.time, host_frametime, ex->endTime);
-	float	sine, cosine;
 
 	if (action & HWPUFF_STOP)
 		ex->frameFunc = NULL;
@@ -839,10 +859,8 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 		ex2 = HWCL_NewExplosion (HWM_SM_BLUE);
 		if (ex2)
 		{
-			angle = HWCL_FRANDOM() * 3.14159;
 			VectorCopy (ex->origin, ex2->origin);
-			q_sincosrad (angle, &sine, &cosine);
-			HWCL_LaunchPuff (ex2, cl.time, cosine, sine, ex2 == ex);
+			HWCL_LaunchPuff (ex2, cl.time, HWCL_FRANDOM (), ex2 == ex, q_sincosrad);
 			ex2->frameFunc = HWCL_TelPuffMove;
 		}
 	}
@@ -856,11 +874,9 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* ------------------------------------------------------------------ */
 
 /* Model offsets are relative to the contiguous debris range in the cache. */
-typedef struct { int model, skin, flags; } hwcl_debris_t;
-extern hwcl_debris_t HWCL_SelectDebris (int material, int hundredth);
 extern int HWCL_ChunkVolume (const vec3_t size, int *scale);
-extern void HWCL_DirectedChunk (hwcl_explosion_t *ex, const vec3_t source, int count, const int rolls[13]);
-extern void HWCL_VolumeChunk (hwcl_explosion_t *ex, const vec3_t size, int scale, double unit, const int rolls[12]);
+extern int HWCL_LaunchChunk (hwcl_explosion_t *ex, const vec3_t source, int count,
+		int volume_scale, double unit, const int rolls[13], int material, int hundredth, double now);
 
 /* TE_CHUNK (directed) and TE_CHUNK2 (volume based).  For CHUNK2 `vel' is
  * the broken object's size and `pos' its absmin. */
@@ -892,56 +908,35 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 	 * siblings. A full visedict list skips drawing, not aging or eviction. */
 	for (i = 0; i < cnt; i++)
 	{
-		hwcl_explosion_t t = {0}, *ex;
-		hwcl_debris_t debris;
+		hwcl_explosion_t t = {0};
 		int rolls[13];
 
 		VectorCopy (pos, t.origin);
 		t.frameFunc = HWCL_ChunkThink;
 		for (int j = 0; j < 12; ++j)
 			rolls[j] = rand();
-		if (type == HWTE_CHUNK)
-		{
-			rolls[12] = rand();
-			HWCL_DirectedChunk (&t, vel, cnt, rolls);
-			t.exflags = HWEX_ROTATE;
-		}
-		else
-			/* Volume chunks have angular velocity but never rotate. */
-			HWCL_VolumeChunk (&t, vel, scale, 1.0 / RAND_MAX, rolls);
+		rolls[12] = type == HWTE_CHUNK ? rand() : 0;
 		t.data = chType;
-
-		debris = HWCL_SelectDebris (chType, rand() % 100);
-		ex = HWCL_PlaceExplosion (&t, HWM_SPLNTER1 + debris.model);
-		if (!ex)
-			continue;
-		ex->skin = debris.skin;
-		ex->flags |= debris.flags;
-		if (chType == THINGTYPE_METEOR)
-			VectorScale (ex->avel, 4.0, ex->avel);
-
-		ex->startTime = cl.time;
-		ex->endTime = ex->startTime + 4.0;
+		int model = HWCL_LaunchChunk (&t, vel, cnt, scale, 1.0 / RAND_MAX,
+				rolls, chType, rand() % 100, cl.time);
+		HWCL_PlaceExplosion (&t, HWM_SPLNTER1 + model);
 	}
 }
 
-static void HWCL_LightningBurst (int ent, vec3_t pos)
+extern void HWCL_BurstBolts (int ent, const vec3_t pos, int (*draw)(void),
+		int (*emit)(int, int, const vec3_t, const vec3_t),
+		void (*radial)(float, float, float, vec3_t));
+
+static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest)
+{
+	return HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, tag, tag, 0.5, 0,
+			source, dest, NULL);
+}
+
+static void HWCL_LightningBurst (int ent, vec3_t pos, qboolean radial)
 {
 	HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
-	for (int i = 0; i < 5; i++)
-	{
-		vec3_t source, dest;
-		VectorCopy (pos, source);
-		source[0] += (rand() % 30) - 15;
-		source[1] += (rand() % 30) - 15;
-		VectorCopy (source, dest);
-		dest[0] += (rand() % 80) - 40;
-		dest[1] += (rand() % 80) - 40;
-		dest[2] += 64 + (rand() % 48);
-		if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, i, i, 0.5, 0,
-				HWM_STLGHTNG, -1, -1, -1, source, dest, NULL))
-			break;
-	}
+	HWCL_BurstBolts (ent, pos, rand, HWCL_EmitBurstBolt, radial ? HWCL_TEntDirection : NULL);
 }
 
 _Static_assert (HWANIM_SWORD == 3 && HWANIM_ZAP == 4 && MLS_ABSLIGHT == 7,
@@ -1072,17 +1067,25 @@ static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
 	return true;
 }
 
+static int HWCL_FlameEmpty (vec3_t point)
+{
+	return HWCL_TEntEmpty (point);
+}
+
+extern void HWCL_GroundFlame (vec3_t point, int (*empty)(vec3_t));
+
 extern int HWCL_ImpactBudget (double dt);
 extern void HWCL_FlameImpact (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		int frames, int (*random_draw)(void));
 extern void HWCL_PlaceFlame (hwcl_explosion_t *ex, double now, int frames,
 		int step, int ground, const int rolls[3]);
-extern void HWCL_SpiralFlame (hwcl_explosion_t *ex, const vec3_t right, const vec3_t up,
-		float lateral, float vertical);
+typedef struct { vec3_t origin, velocity; } hwcl_flame_launch_t;
+extern void HWCL_FlamePair (hwcl_flame_launch_t pair[2], const vec3_t center,
+		const vec3_t right, const vec3_t up, int server_time, int step,
+		void (*sincos_rad)(float, float *, float *));
 
 extern void HWCL_AcidBurst (hwcl_explosion_t *ex, double now, int frames,
 		int full, int light, int scale, int delay);
-extern void HWCL_AcidChunk (hwcl_explosion_t *ex, double now, const int rolls[10]);
 
 static void HWCL_AcidImpact (vec3_t pos, int type)
 {
@@ -1102,32 +1105,20 @@ static void HWCL_AcidImpact (vec3_t pos, int type)
 		delay = rand() % 50;
 		HWCL_AcidBurst (ex, cl.time, ex->model->numframes, budget.full, light, scale, delay);
 	}
-	while (budget.chunks--)
-	{
-		int rolls[10];
-		hwcl_explosion_t *ex = HWCL_NewExplosion (HWM_SUCWP2P);
-		if (!ex)
-			break;
-		for (int j = 0; j < 10; ++j)
-			rolls[j] = rand();
-		VectorCopy (pos, ex->origin);
-		HWCL_AcidChunk (ex, cl.time, rolls);
-		ex->frameFunc = HWCL_ChunkThink;
-		ex->exflags = HWEX_ROTATE;
-		ex->data = THINGTYPE_ACID;
-	}
+	HWCL_ImpactChunks (pos, THINGTYPE_ACID, false, budget.chunks);
 	HWCL_TEntSound (HWS_ACIDHIT, pos);
 }
 
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
  * The caller holds this to hwte_fixed_size[] byte for byte. */
+extern void HWCL_ProjectileLight (dlight_t *light, const vec3_t origin, double now,
+		int (*flame_draw)(void));
+
 static void HWCL_TEntEffect (int type)
 {
 	hwcl_explosion_t	*ex;
-	dlight_t	*dl;
 	vec3_t	pos, vel, org;
-	float	sinval, cosval;
 	int	i, cnt, cnt2, rnd, chType, damage, ent;
 
 	switch (type)
@@ -1200,7 +1191,7 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_SCORCH);
 #endif
-		HWCL_BoneParticles (pos, 50, 10);
+		HWCL_EmitBoneParticles (pos, type, cnt);
 
 		ex = HWCL_NewImpactSprite (HWM_SM_EXPLD, pos, movedir);
 		if (ex)
@@ -1221,8 +1212,8 @@ static void HWCL_TEntEffect (int type)
 			R_AddDecal (pos, DECAL_IMPACT);
 #endif
 		HWCL_NewImpactSprite (HWM_WHTSMK1, pos, NULL);
-		HWCL_TEntSoundChan (1, cnt2 ? HWS_BONEHIT : HWS_BONEWAL, pos);
-		HWCL_BoneParticles (pos, 3, 7);
+		HWCL_PlayEffectSound (type, cnt2, pos);
+		HWCL_EmitBoneParticles (pos, type, 0);
 		return;
 
 	case HWTE_HWRAVENDIE:
@@ -1258,11 +1249,7 @@ static void HWCL_TEntEffect (int type)
 		}
 		/* make the actual explosion */
 		HWCL_NewImpactSprite (HWM_ICEHIT, pos, NULL);
-		if (cnt2 == 1)
-			HWCL_TEntSound (HWS_ICEWALL, pos);	/* hit a wall */
-		else if (cnt2 == 2)
-			HWCL_TEntSound (HWS_ICESHATTER, pos);
-		else	HWCL_TEntSound (HWS_ICEFLESH, pos);	/* hit a person */
+		HWCL_PlayEffectSound (type, cnt2, pos);
 		return;
 
 	case HWTE_ICESTORM:
@@ -1303,18 +1290,18 @@ static void HWCL_TEntEffect (int type)
 		ent = MSG_ReadShort ();
 		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
 			return;
-		HWCL_LightningBurst (ent, org);
+		HWCL_LightningBurst (ent, org, false);
 		return;
 
 	case HWTE_HWTELEPORT:
 	{
-		float	dir;
+		qmodel_t *smoke;
 
 		HWCL_ReadCoords (pos);
 		cnt = MSG_ReadShort ();		/* skin# */
 		if (msg_badread)
 			return;
-		HWCL_TEntSound (HWS_TELEPORT1 + rand() % 5, pos);
+		HWCL_PlayEffectSound (type, 0, pos);
 
 		ex = HWCL_NewExplosion (HWM_TELEPORT);
 		if (ex)
@@ -1322,18 +1309,9 @@ static void HWCL_TEntEffect (int type)
 			VectorCopy (pos, ex->origin);
 			HWCL_TeleportFlash (ex, cl.time, cnt, HWCL_MAX_MODEL_SKIN);
 		}
-		for (dir = 0; dir < 360; dir += 45)
-		{
-			q_sincosdeg (dir, &sinval, &cosval);
-			for (i = 0; i < 2; i++)
-			{
-				ex = HWCL_NewExplosion (HWM_TELESMK2);
-				if (!ex)
-					break;
-				VectorCopy (pos, ex->origin);
-				HWCL_TeleportSmoke (ex, cl.time, cosval, sinval, i);
-			}
-		}
+		smoke = HWCL_TEntModel (HWM_TELESMK2);
+		if (smoke)
+			HWCL_TeleportRings (smoke, pos, cl.time, q_sincosdeg, HWCL_EmitTeleportSmoke);
 		return;
 	}
 
@@ -1346,7 +1324,7 @@ static void HWCL_TEntEffect (int type)
 		R_AddDecal (pos, DECAL_SCORCH);
 #endif
 		if (HWCL_TEntEntityOrigin (ent, org))
-			HWCL_LightningBurst (ent, pos);
+			HWCL_LightningBurst (ent, pos, false);
 		HWCL_Shock (pos, HWANIM_SWORD);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
@@ -1394,8 +1372,7 @@ static void HWCL_TEntEffect (int type)
 			 * and [1] around the beam in a spiral that shrank over its
 			 * 0.8 s life.  Streams stay Hexen II's to draw (#213). */
 			HWCL_TEntStream (HWTE_STREAM_SUNSTAFF2, ent, 0, 0, 0.8, 0,
-					HWM_STSUNSF2, HWM_STSUNSF1, HWM_STSUNSF3,
-					HWM_STSUNSF4, vel, pos, NULL);
+				vel, pos, NULL);
 		}
 		return;
 
@@ -1442,18 +1419,7 @@ static void HWCL_TEntEffect (int type)
 			HWCL_PlaceExplosion (&t, models[rand() % 3]);
 		}
 
-		switch (style)
-		{
-		case 0:
-			HWCL_TEntSound (HWS_BIG_GIB, pos);
-			break;
-		case 1:
-			HWCL_TEntSound ((rand() % 2) ? HWS_GIB1 : HWS_GIB2, pos);
-			break;
-		case 2:
-			HWCL_TEntSound (HWS_TELEFRAG, pos);
-			break;
-		}
+		HWCL_PlayEffectSound (type, style, pos);
 		return;
 	}
 
@@ -1481,20 +1447,25 @@ static void HWCL_TEntEffect (int type)
 		return;
 	}
 
+	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
 	{
-		float	duration;
+		const int meteor = type == HWTE_METEOR_CRUSH;
+		float parameter;
 
 		HWCL_ReadCoords (pos);
-		duration = MSG_ReadCoord ();
+		/* Signed maximum distance for meteors, coordinate duration for puffs. */
+		parameter = meteor ? (float)MSG_ReadLong () : MSG_ReadCoord ();
 		if (msg_badread)
 			return;
-		ex = HWCL_NewExplosion (HWM_BSPARK);
-		if (!ex)
-			return;
-		VectorCopy (pos, ex->origin);
-		HWCL_TeleportLinger (ex, cl.time, duration);
-		ex->frameFunc = HWCL_TelEffectUpdate;
+		ex = HWCL_NewExplosion (meteor ? HWM_NULL : HWM_BSPARK);
+		if (ex)
+		{
+			ex->data = HWCL_InitEmitter (ex, pos, cl.time, meteor, parameter);
+			ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
+		}
+		if (meteor)
+			HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 	}
 
@@ -1508,34 +1479,13 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (endPos);
 		if (msg_badread)
 			return;
-		line = HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeLine);
+		line = HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeFast);
 		for (i = 0; i < 2 * line.count; i++)
 		{
 			ex = HWCL_NewExplosion (models[rand() % 3]);
 			HWCL_LineSprite (&line, i, ex, cl.time, ex ? ex->model->numframes : 0,
 					ex ? HWCL_FRANDOM() : 0);
 		}
-		return;
-	}
-
-	case HWTE_METEOR_CRUSH:
-	{
-		float	maxDist;
-
-		HWCL_ReadCoords (pos);
-		maxDist = MSG_ReadLong ();
-		if (msg_badread)
-			return;
-		ex = HWCL_NewExplosion (HWM_NULL);
-		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + 0.4;
-			ex->frameFunc = HWCL_MeteorCrushSpawnThink;
-			ex->data = maxDist;
-		}
-		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 	}
 
@@ -1559,7 +1509,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_POWERFLAME:
 	{
 		const int power = type == HWTE_POWERFLAME;
-		float svTime = 0;
+		int svTime = 0;
 		int travelAng, travelPitch, fireCounts;
 		vec3_t angles = {0}, curPos, posAdd = {0}, right, up;
 
@@ -1579,10 +1529,7 @@ static void HWCL_TEntEffect (int type)
 			AngleVectors (angles, forward, right, up);
 		}
 
-		dl = CL_AllocDlight (0);
-		VectorCopy (pos, dl->origin);
-		dl->radius = 200 + (rand() & 31);
-		dl->die = cl.time + 0.001;
+		HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, rand);
 
 		VectorCopy (pos, curPos);
 
@@ -1591,30 +1538,26 @@ static void HWCL_TEntEffect (int type)
 			static const int	models[3] = {
 				HWM_FIREWAL1, HWM_FIREWAL5, HWM_FIREWAL4
 			};
+			hwcl_flame_launch_t pair[2];
 			if (power)
-			{
-				q_sincosrad ((svTime + (i*.3/8.0))*8, &sinval, &cosval);
-				sinval *= 10;
-				cosval *= 10;
-			}
+				HWCL_FlamePair (pair, curPos, right, up, svTime, i, q_sincosrad);
 			/* Wall: floor flame then streak. Power: two mirrored streaks. */
-			for (int side = 1; side >= -1; side -= 2)
+			for (int layer = 0; layer < 2; ++layer)
 			{
-				int ground = !power && side == 1;
+				int ground = !power && layer == 0;
 				int rolls[3];
 				ex = HWCL_NewExplosion (ground ? models[rand() % 3] : HWM_FLAMESTR);
 				if (!ex)
 					continue;
-				VectorCopy (curPos, ex->origin);
-				if (ground)
+				if (power)
 				{
-					/* Stop after 4096 units over a floorless void. */
-					for (int steps = 0; steps < 256 && HWCL_TEntEmpty (ex->origin); steps++)
-						ex->origin[2] -= 16;
-					ex->origin[2] += 16;
+					VectorCopy (pair[layer].origin, ex->origin);
+					VectorCopy (pair[layer].velocity, ex->velocity);
 				}
-				else if (power)
-					HWCL_SpiralFlame (ex, right, up, side * cosval, side * sinval);
+				else
+					VectorCopy (curPos, ex->origin);
+				if (ground)
+					HWCL_GroundFlame (ex->origin, HWCL_FlameEmpty);
 				for (int j = 0; j < 3; j++)
 					rolls[j] = rand();
 				HWCL_PlaceFlame (ex, cl.time, ex->model->numframes, i, ground, rolls);
@@ -1645,10 +1588,8 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		R_AddDecal (pos, DECAL_IMPACT);
 #endif
-		HWCL_BoneParticles (pos, 3, cnt);
-		rnd = HWCL_BoneRicochet (rand());
-		if (rnd >= 0)
-			HWCL_TEntSound (rnd, pos);
+		HWCL_EmitBoneParticles (pos, type, cnt);
+		HWCL_PlayEffectSound (type, 0, pos);
 		return;
 
 	case HWTE_BLOODRAIN:
@@ -1662,61 +1603,40 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
 	{
-		int yaw, pitch, length, speed, health, model;
+		int yaw, pitch, length, wire_speed, health, model;
 		hwcl_flight_t flight;
 
 		HWCL_ReadCoords (pos);
 		yaw = MSG_ReadByte ();
 		pitch = MSG_ReadByte ();
-		speed = type == HWTE_LIGHTNINGBALL ? MSG_ReadShort () : 1000;
+		wire_speed = type == HWTE_LIGHTNINGBALL ? MSG_ReadShort () : 0;
 		length = MSG_ReadByte ();
 		health = type == HWTE_BLOODRAIN ? MSG_ReadByte () : 0;
 		if (msg_badread)
 			return;
 
-		switch (type)
-		{
-		case HWTE_BLOODRAIN:
+		if (type == HWTE_BLOODRAIN)
 		{
 			hwcl_rain_t rain = HWCL_RainFlight (yaw, pitch, length, health, HWCL_TEntDirection);
-			vec3_t forward, right, up;
+			vec3_t forward, right = {0}, up;
 
 			if (rain.side_scale)
 				AngleVectors (rain.spread, forward, right, up);
 			for (i = 0; i < (rain.side_scale ? 3 : 1); i++)
 			{
-				ex = HWCL_NewFlyer (HWM_SUCWP1P, pos, &rain.flight);
+				ex = HWCL_NewExplosion (HWM_SUCWP1P);
 				if (!ex)
 					break;
-				if (i)
-					VectorMA (pos, i == 1 ? 7 : -7, right, ex->origin);
-				ex->scale = i ? rain.side_scale : health;
+				HWCL_InitRainDrop (ex, pos, &rain, cl.time, right, i, health);
 				ex->trail = rt_blood;
 				ex->frameFunc = HWCL_UpdateShot;
-				ex->exflags |= HWEX_COLLIDE;
 				HWCL_TEntMuzzle (type, ex);
 			}
 			return;
 		}
-		case HWTE_AXE:			speed = 1100; break;
-		case HWTE_SWORD_SHOT:
-		case HWTE_ICESHOT:		speed = 1200; break;
-		case HWTE_MEGAMETEOR:		speed = 1600; break;
-		case HWTE_ACID_BALL_FLY:	speed = 850; break;
-		case HWTE_LIGHTNINGBALL:
-			dl = CL_AllocDlight (0);
-			VectorCopy (pos, dl->origin);
-			dl->radius = 350;
-			dl->die = cl.time + 0.5;
-			dl->decay = 300;
-			dl->color[0] = 0.2;
-			dl->color[1] = 0.1;
-			dl->color[2] = 0.05;
-			dl->color[3] = 0.7;
-			break;
-		}
-		flight = HWCL_Flight (yaw, pitch, length, speed,
-				type == HWTE_LIGHTNINGBALL ? 0.2 : 0.3, HWCL_TEntDirection);
+		if (type == HWTE_LIGHTNINGBALL)
+			HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, NULL);
+		flight = HWCL_Flight (type, yaw, pitch, length, wire_speed, HWCL_TEntDirection);
 
 		switch (type)
 		{
@@ -1789,7 +1709,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_TEntSound (HWS_SUNHIT, dest);
 		R_SunStaffTrail (dest, source);
 		HWCL_TEntStream (HWTE_STREAM_COLORBEAM, ent, 0, 0, 0.1, rand() % 5,
-				HWM_STCLRBM, -1, -1, -1, source, dest, NULL);
+				source, dest, NULL);
 		return;
 	}
 
@@ -1797,17 +1717,7 @@ static void HWCL_TEntEffect (int type)
 		ent = MSG_ReadShort ();		/* the original looked it up and ignored it */
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
-		for (i = 0; i < 10; i++)
-		{	/* make some lightning */
-			vec3_t dest = {0};
-			int yaw = rand();
-
-			HWCL_RadialBolt (pos, yaw, rand(), dest, HWCL_TEntDirection);
-			if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, i, i, 0.5, 0,
-					HWM_STLGHTNG, -1, -1, -1, pos, dest, NULL))
-				break;
-		}
+		HWCL_LightningBurst (ent, pos, true);
 		return;
 	}
 }
@@ -1818,14 +1728,14 @@ static int HWCL_SunSegment (int ent, int tag, const vec3_t source, const vec3_t 
 		return 0;
 	return HWCL_TEntStream (HWTE_STREAM_SUNSTAFF1, ent,
 			tag ? tag : HWCL_STREAM_ATTACHED, tag, 0.5, 0,
-			HWM_STSUNSF1, HWM_STSUNSF2, HWM_STSUNSF3, HWM_STSUNSF4, source, dest, org);
+			source, dest, org);
 }
 
 static int HWCL_ChainSegment (int ent, int tag, const vec3_t source, const vec3_t dest, vec3_t org)
 {
 	(void)org;
 	if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, tag, tag, 0.3, 0,
-			HWM_STLGHTNG, -1, -1, -1, source, dest, NULL))
+			source, dest, NULL))
 		return 0;
 	HWCL_Shock (dest, HWANIM_ZAP);
 	return 1;

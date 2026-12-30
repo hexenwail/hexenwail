@@ -19,7 +19,6 @@ const METEOR: i32 = 34;
 const ACID: i32 = 35;
 const GREEN_FLESH: i32 = 36;
 
-#[repr(C)]
 pub(crate) struct Debris {
     pub model: i32,
     pub skin: i32,
@@ -83,8 +82,7 @@ pub(crate) fn select(material: i32, hundredth: i32) -> Debris {
     Debris { model, skin, flags }
 }
 
-#[no_mangle]
-pub(crate) extern "C" fn HWCL_SelectDebris(material: i32, hundredth: i32) -> Debris {
+pub(crate) fn select_hw(material: i32, hundredth: i32) -> Debris {
     // HW dirt is brown stone; H2 bone is not a recognized HW material.
     select(match material { 25 => 9, 24 => 1, other => other }, hundredth)
 }

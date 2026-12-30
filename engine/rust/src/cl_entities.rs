@@ -603,6 +603,31 @@ pub struct Light {
     key: i32, dark: i32, color: [f32; 4],
 }
 
+impl Light {
+    fn temporary(&mut self, origin: Vec3, now: f64, radius: f32, color: Option<[f32; 4]>) {
+        self.origin = origin;
+        self.radius = radius;
+        self.die = (now + 0.5) as f32;
+        self.decay = 300.0;
+        if let Some(color) = color { self.color = color; }
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ProjectileLight"]
+extern "C" fn projectile_light(
+    light: &mut Light, origin: &Vec3, now: f64, flame_draw: Option<extern "C" fn() -> i32>,
+) {
+    if let Some(draw) = flame_draw {
+        // Both flame variants keep the allocator's color and decay.
+        light.origin = *origin;
+        light.radius = (200 + (draw() & 31)) as f32;
+        light.die = (now + 0.001) as f32;
+    } else {
+        light.temporary(*origin, now, 350.0, Some([0.2, 0.1, 0.05, 0.7]));
+    }
+}
+
 /// # Safety
 /// The client thread must own the current level and light pool exclusively.
 #[cfg(feature = "engine_storage")]
@@ -610,12 +635,8 @@ pub(crate) unsafe fn temporary_light(origin: Vec3, radius: f32, color: Option<[f
     // SAFETY: allocation always returns an exclusive slot (or the discard
     // light). No callback runs before its initialization is complete.
     let light = unsafe { &mut *presentation::CL_AllocDlight(0) };
-    light.origin = origin;
-    light.radius = radius;
     // SAFETY: the client clock is live and disjoint from the chosen light.
-    light.die = (unsafe { crate::cl_storage::cl.time } + 0.5) as f32;
-    light.decay = 300.0;
-    if let Some(color) = color { light.color = color; }
+    light.temporary(origin, unsafe { crate::cl_storage::cl.time }, radius, color);
 }
 
 /// # Safety

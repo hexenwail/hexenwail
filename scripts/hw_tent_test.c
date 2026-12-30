@@ -255,7 +255,13 @@ static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 typedef struct { const char *name; int numframes; } qmodel_t;
 typedef struct { const char *name; } sfx_t;
 typedef struct { int contents; } mleaf_t;
-typedef struct { vec3_t origin; float radius, die, decay, color[4]; } dlight_t;
+typedef struct {
+	vec3_t origin;
+	float radius, die, decay, minlight;
+	int key;
+	qboolean dark;
+	float color[4];
+} dlight_t;
 typedef struct
 {
 	vec3_t origin, angles;
@@ -313,6 +319,14 @@ static mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *m)
 	return &test_leaf;
 }
 
+static int floor_probes, floor_depth, floor_mismatch;
+static int flame_empty (vec3_t point)
+{
+	if (point[0] != -10 || point[1] != 20 || point[2] != 31.125f - 16 * floor_probes)
+		floor_mismatch = 1;
+	return floor_probes++ < floor_depth;
+}
+
 static int meteor_block, meteor_probes;
 static vec3_t meteor_points[10];
 static int meteor_empty (vec3_t point)
@@ -343,7 +357,7 @@ static int cancel_sound, host_status, sound_channel;
 static void Host_Propagate (int status) { host_status = status; }
 int Host_TrySound (int e, int ch, sfx_t *sfx, vec3_t o, float v, float a)
 {
-	record (!ch && v == 1 && a == 1 ? 'a' : '!', o);
+	record (v == 1 && a == 1 && ch == 1 ? 'A' : !ch && v == 1 && a == 1 ? 'a' : '!', o);
 	impact.sample = sfx ? sfx->name : NULL;
 	impact.channel = e;
 	sound_channel = ch;
@@ -372,7 +386,7 @@ static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e
 }
 static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 {
-	if (e == pt_grav && r == 3)
+	if (e == pt_grav && (r == 3 || r == 50))
 	{
 		record ('p', o);
 		impact.color = c;
@@ -388,6 +402,7 @@ static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
 static vec3_t last_stream_source, last_stream_dest;
 static vec3_t storm_source[5], storm_dest[5];
+static qmodel_t *stream_layers[4];
 static int storm_refuse = -1;
 static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
@@ -406,6 +421,7 @@ static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 	if (storm_refuse >= 0 && tag == storm_refuse)
 		return false;
 	stream_calls++;
+	memcpy (stream_layers, models, sizeof(stream_layers));
 	VectorCopy (source, last_stream_source);
 	VectorCopy (dest, last_stream_dest);
 	/* an attached stream must be offset from where the lookup put the
@@ -437,6 +453,21 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 		return false;
 	VectorSet (origin, 10, 20, 30);
 	return true;
+}
+
+static int burst_stop, burst_count;
+static vec3_t burst_source[10], burst_dest[10];
+static int capture_bolt (int ent, int tag, const vec3_t source, const vec3_t dest)
+{
+	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10)
+	{
+		burst_count = -1;
+		return 0;
+	}
+	VectorCopy (source, burst_source[tag]);
+	VectorCopy (dest, burst_dest[tag]);
+	++burst_count;
+	return tag != burst_stop;
 }
 
 /* Snapshot every entity as it is linked; test 18 proves none of them is
@@ -675,31 +706,35 @@ static void reset_world (void)
 	host_frametime = 0.01;
 }
 
+static int meteor_roll;
+static int draw_meteor (void) { return meteor_roll++; }
+
 static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
 	VectorSet (puff.origin, 10, 20, 30);
-	HWCL_LaunchPuff (&puff, 2.5, 0.6f, 0.8f, 0);
+	HWCL_LaunchPuff (&puff, 2.5, 0, 0, q_sincosrad);
 	expect (puff.angles[0] == 10 && puff.angles[1] == 20 && puff.angles[2] == 30 &&
 			puff.startTime == 2.5 && puff.endTime == 2.5 + 3.2 && puff.scale == 100 &&
 			puff.flags == MLS_ABSLIGHT && puff.abslight == 128, "lit puff retains orbit centre", -1);
-	expect (puff.origin[0] == 16 && puff.origin[1] == 28 && puff.origin[2] == 30 &&
-			puff.velocity[0] == -160 && puff.velocity[1] == 120 && puff.velocity[2] == 20,
+	expect (puff.origin[0] == 20 && puff.origin[1] == 20 && puff.origin[2] == 30 &&
+			!puff.velocity[0] && puff.velocity[1] == 200 && puff.velocity[2] == 20,
 			"puff launches tangent to its orbit", -1);
+	VectorSet (puff.origin, 16, 28, 30);
 	chunk_trail = -1;
 	HWCL_TelPuffMove (&puff);
 	expect (puff.velocity[0] == -262 && puff.velocity[1] == 184 &&
 			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile,
 			"puff spirals inward and draws a magic missile trail", -1);
-	HWCL_LaunchPuff (&puff, 3, 0, 1, 1);
-	expect (puff.origin[1] == 38 && !puff.velocity[0] && !puff.velocity[1] &&
+	HWCL_LaunchPuff (&puff, 3, 0, 1, q_sincosrad);
+	expect (puff.origin[0] == 26 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
-	vec3_t zero = {0};
+	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;
-	HWCL_StepPuff (puff.velocity, zero, zero, 0.5);
+	HWCL_StepPuff (&puff, 0.5, HWCL_NormalizeFast);
 	expect (!puff.velocity[0] && !puff.velocity[1] && puff.velocity[2] == 40,
 			"centred puff keeps vertical speed at forty", -1);
-	HWCL_StepPuff (puff.velocity, zero, zero, 0.25);
+	HWCL_StepPuff (&puff, 0.25, HWCL_NormalizeFast);
 	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
 }
 
@@ -834,6 +869,9 @@ static void put_gibs (void)
 	put_bytes (4, 10);	/* angle, pitch, force, style */
 }
 
+static int sound_roll, sound_draws;
+static int draw_sound (void) { ++sound_draws; return sound_roll; }
+
 static int max_grenade_draw (void) { return RAND_MAX; }
 
 static void test_effects (void)
@@ -843,6 +881,22 @@ static void test_effects (void)
 	size_t i, b;
 	int n, r, allocs, calls;
 	hwcl_explosion_t *ex;
+
+	reset_world ();
+	for (int type = HWTE_STREAM_SUNSTAFF1; type <= HWTE_STREAM_ICECHUNKS; ++type)
+	{
+		vec3_t start = {1, 2, 3}, end = {4, 5, 6};
+		const int primary[] = {HWM_STSUNSF1, HWM_STSUNSF2, HWM_STLGHTNG, HWM_STCLRBM, HWM_STICE};
+		expect (HWCL_TEntStream (type, 5, 0, 0, .5, 0, start, end, NULL) &&
+			stream_layers[0] == HWCL_TEntModel (primary[type - HWTE_STREAM_SUNSTAFF1]),
+			"generated stream primary model", type);
+		if (type <= HWTE_STREAM_SUNSTAFF2)
+			expect (stream_layers[1] == HWCL_TEntModel (type == HWTE_STREAM_SUNSTAFF1 ? HWM_STSUNSF2 : HWM_STSUNSF1) &&
+				stream_layers[2] == HWCL_TEntModel (HWM_STSUNSF3) && stream_layers[3] == HWCL_TEntModel (HWM_STSUNSF4),
+				"generated sunstaff swaps only its first two layers", type);
+		else
+			expect (!stream_layers[1] && !stream_layers[2] && !stream_layers[3], "single-layer stream", type);
+	}
 
 	/* 8. every fixed type still reads exactly its table size through its
 	 * effect: with models, without them, and with no entity found */
@@ -972,6 +1026,22 @@ static void test_effects (void)
 			ex->flags == (lit ? MLS_ABSLIGHT : 0), "impact uses model clock and lighting", type);
 		if (type == HWTE_BIGGRENADE)
 			expect (ex->frameFunc == HWCL_MultiGrenadeThink && ex->data == 250, "grenade keeps think", type);
+	}
+
+	for (int power = 0; power <= 1; ++power)
+	{
+		int type = power ? HWTE_HWBONEPOWER : HWTE_HWBONEPOWER2;
+		reset_world ();
+		models_missing = true;
+		begin (type);
+		put_byte (255);
+		put_coord3 (1, 2, 3);
+		if (power) put_coord3 (1, 0, 0);
+		srand (19);
+		run_exact (type, "bone particles without sprites");
+		srand (19);
+		expect (impact.color == 368 + rand () % 16 && impact.particles == (power ? 10 : 7) &&
+			strstr (impact.calls, power ? "pA" : "Ap"), "bone particle count, palette and sound order", type);
 	}
 
 	/* A miss terminates only that group, not the other model's launch. */
@@ -1251,7 +1321,7 @@ static void test_effects (void)
 	 * accumulated float positions on both sides of the midpoint. */
 	{
 		vec3_t start = {321, 172, -49}, end = {-90, 15, 63}, mid, step, expected;
-		hwcl_line_t line = HWCL_ExplosionLine (start, end, HWCL_NormalizeLine);
+		hwcl_line_t line = HWCL_ExplosionLine (start, end, HWCL_NormalizeFast);
 		VectorAdd (start, end, mid);
 		VectorScale (mid, .5, mid);
 		VectorSubtract (mid, start, step);
@@ -1338,6 +1408,40 @@ static void test_effects (void)
 				!stream_calls && !live_explosions (), "partial overflow point cancels beam", type);
 	}
 
+	for (int bolts = 5; bolts <= 10; bolts += 5)
+	for (burst_stop = 0; burst_stop <= bolts; ++burst_stop)
+	{
+		const vec3_t origin = {1.125f, -62.5f, 75.25f};
+		int count = burst_stop == bolts ? bolts : burst_stop + 1;
+		burst_count = 0;
+		srand (42);
+		HWCL_BurstBolts (17, origin, rand, capture_bolt, bolts == 10 ? HWCL_TEntDirection : NULL);
+		int next = rand ();
+		srand (42);
+		for (n = 0; n < count; ++n)
+		{
+			vec3_t source, dest;
+			VectorCopy (origin, source);
+			if (bolts == 10)
+			{
+				float yaw = (rand() % 628) / 100.0;
+				float pitch = (rand() % 628) / 100.0;
+				HWCL_TEntDirection (yaw, pitch, 75, dest);
+				VectorAdd (dest, source, dest);
+			}
+			else
+			{
+				for (int j = 0; j < 2; ++j) source[j] += rand () % 30 - 15;
+				VectorCopy (source, dest);
+				for (int j = 0; j < 2; ++j) dest[j] += rand () % 80 - 40;
+				dest[2] += 64 + rand () % 48;
+			}
+			expect (!memcmp (source, burst_source[n], sizeof(source)) &&
+				!memcmp (dest, burst_dest[n], sizeof(dest)), "burst endpoints", n);
+		}
+		expect (burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
+	}
+
 	/* Hammer bolts use the entity origin; a sword still flashes without it. */
 	for (r = 0; r < 2; ++r)
 	for (int mode = 0; mode < 3; ++mode)
@@ -1356,6 +1460,8 @@ static void test_effects (void)
 		for (n = 0; n < draws; ++n) (void)rand ();
 		expect (stream_calls == (mode ? 0 : 5) && rand () == next,
 				"burst stops drawing on the first refused bolt", type);
+		if (!mode)
+			expect (last_stream_source[2] == (r ? 3 : 30), "sword uses packet, hammer uses entity", type);
 		expect (live_explosions () == (r && !models_missing), "only sword adds a shock", type);
 		if (r && !models_missing)
 		{
@@ -1515,9 +1621,28 @@ static void test_effects (void)
 		float s, c;
 		q_sincosdeg ((n / 2) * 45, &s, &c);
 		ex = &hwcl_explosions[1 + n];
+		expect (ex->model == HWCL_TEntModel (HWM_TELESMK2) && ex->origin[0] == 1 &&
+			ex->origin[1] == 2 && ex->velocity[2] == 0 && ex->startTime == cl.time,
+			"teleport ring model, center and start", n);
 		expect (ex->origin[2] == 3 + 64 * (n % 2) && ex->velocity[0] == c * 10 &&
 				ex->velocity[1] == s * 10 && ex->endTime == cl.time + 0.5 && ex->flags == DRF_TRANSLUCENT,
 				"paired teleport smoke launch", n);
+	}
+	for (int missing = 1; missing <= 3; ++missing)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "teleport sound bank", missing);
+		models_missing = true;
+		if (missing & 1) HWCL_TEntModel (HWM_TELEPORT);
+		if (missing & 2) HWCL_TEntModel (HWM_TELESMK2);
+		models_missing = false;
+		begin (HWTE_HWTELEPORT);
+		put_coord3 (1, 2, 3);
+		put_short (7);
+		run_exact (HWTE_HWTELEPORT, "independent teleport assets");
+		expect (live_explosions () == ((missing & 1) ? 0 : 1) + ((missing & 2) ? 0 : 16) &&
+			impact.sample && !strncmp (impact.sample, "misc/teleprt", 12),
+			"missing flash or smoke suppresses only that effect", missing);
 	}
 
 	reset_world ();
@@ -1577,12 +1702,24 @@ static void test_effects (void)
 					ex->velocity[0] == (ex->origin[0] - 10) * (blob ? 25 : 6) &&
 					ex->endTime == ex->startTime + 0.25, "acid burst lighting, spread and duration", type);
 		}
+		srand (42);
+		for (int j = 0; j < bursts * 6; ++j) (void)rand ();
 		for (; n < bursts + chunks; ++n)
 		{
 			ex = &hwcl_explosions[n];
+			int rolls[10];
+			for (int j = 0; j < 10; ++j) rolls[j] = rand ();
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				int velocity = axis == 2 ? rolls[axis] % 200 + 200 : rolls[axis] % 500 - 250;
+				expect (ex->origin[axis] == (axis + 1) * 10 && ex->velocity[axis] == velocity &&
+					ex->angles[axis] == rolls[3 + axis] % 360 &&
+					ex->avel[axis] == (rolls[6 + axis] % 850 - 425) * 4,
+					"acid debris follows sprite draws with its own spread and lift", axis);
+			}
 			expect (ex->frameFunc == HWCL_ChunkThink && ex->data == THINGTYPE_ACID &&
-					ex->velocity[2] >= 200 && ex->velocity[2] < 400 && ex->exflags == HWEX_ROTATE &&
-					ex->scale >= 45 && ex->scale < 55 && ex->endTime == cl.time + 4,
+				ex->model == HWCL_TEntModel (HWM_SUCWP2P) && ex->exflags == HWEX_ROTATE &&
+				ex->scale == 45 + rolls[9] % 10 && ex->endTime == cl.time + 4,
 					"blob ejects rotating acid chunks", type);
 		}
 	}
@@ -1774,6 +1911,36 @@ static void test_effects (void)
 		expect (live_explosions () == children + 1 && rand () == next &&
 				hwcl_explosions[1].frameFunc == (r ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink),
 				"recursive fragments preserve family and random stream", r);
+
+		/* Only a maximum draw gives a nonzero integer quotient. */
+		const int rolls[4] = {0, 299, 9, 1};
+		vec3_t origin = {10, 20, 30};
+		hwcl_explosion_t child = {0};
+		float power = HWCL_InitGrenadeChild (&child, origin, 100, 7, 250, r, rolls);
+		expect (child.origin[0] == (r ? -5 : -40) && child.origin[1] == (r ? 34 : 69) &&
+			child.origin[2] == (r ? 67 : 35) && power == (r ? 220 : 225) &&
+			child.startTime == 100.01 && child.endTime == 100.01 + 7 * .1,
+			"recursive fragment maximum roll and model clock", r);
+
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+		ex->data = 72;
+		models_missing = true;
+		srand (42);
+		HWCL_GrenadePieces (ex, r);
+		expect (live_explosions () == 1 && rand () == next, "missing children consume all placement draws", r);
+
+		reset_world ();
+		fill_pool ();
+		for (n = 0; n < HWCL_MAX_EXPLOSIONS; ++n)
+			hwcl_explosions[n].startTime = cl.time + 1;
+		ex = hwcl_explosions; /* slot zero is reused when no start predates now */
+		ex->data = 72;
+		ex->origin[2] = 1000;
+		srand (42);
+		HWCL_GrenadePieces (ex, r);
+		expect (ex->origin[2] >= 980 && ex->data == (r ? -20 : 0),
+			"reused parent preserves origin but reads reset power", r);
 	}
 
 	/* 18. pool_full_think_reuses_linked_slot: with every slot live, a
@@ -1931,8 +2098,24 @@ static void test_effects (void)
 			expect (!impact.calls[0], "silent chunk collision", speed);
 	}
 
+	for (int roll = 125; roll <= 126; ++roll)
+	{
+		hwcl_meteor_wave_t wave = HWCL_MeteorWave (.0625);
+		meteor_roll = roll;
+		expect (HWCL_NextMeteor (&wave, draw_meteor) && meteor_roll == roll &&
+			HWCL_NextMeteor (&wave, draw_meteor) == (roll == 125) &&
+			!HWCL_NextMeteor (&wave, draw_meteor) && meteor_roll == roll + 1,
+			"meteor threshold is inclusive and consumed once", roll);
+	}
 	reset_world ();
-	int last_roll;
+	cancel_model = 3;
+	host_frametime = .05;
+	hwcl_explosion_t cancelled_emitter = {0};
+	HWCL_MeteorCrushSpawnThink (&cancelled_emitter);
+	expect (host_status == 3 && !live_explosions (), "cancelled meteor lookup stops the wave", -1);
+	cancel_model = 0;
+
+	reset_world ();
 	/* Block each tenth in turn. Zero means clear, eleven means the
 	 * distance ran out and no BSP lookup should occur. */
 	for (meteor_block = 0; meteor_block <= 11; ++meteor_block)
@@ -1960,14 +2143,48 @@ static void test_effects (void)
 		expect (!memcmp (meteor.origin, meteor_block && probes ? last : end, sizeof(end)),
 			"meteor keeps last free point only on collision", meteor_block);
 	}
-	expect (HWCL_MeteorBudget (0.05, &last_roll) == 2 && last_roll == -1,
-			"50 ms produces two guaranteed meteors", -1);
-	expect (HWCL_MeteorBudget (0.0625, &last_roll) == 2 && last_roll == 25,
-			"slow frame leaves one inclusive quarter roll", -1);
-	ex = HWCL_NewExplosion (HWM_NULL);
-	ex->data = 160;
+	/* Compare the next random value after the entire wave, not just its count. */
+	static const struct { double dt; int whole, threshold; } waves[] = {
+		{0, 0, -1}, {.00625, 0, 25}, {.05, 2, -1}, {.0625, 1, 25}
+	};
+	for (i = 0; i < sizeof(waves) / sizeof(waves[0]); ++i)
+	for (int missing = 0; missing <= 1; ++missing)
+	for (int seed = 0; seed < 128; ++seed)
+	{
+		reset_world ();
+		hwcl_explosion_t emitter = {0};
+		models_missing = missing;
+		host_frametime = waves[i].dt;
+		srand (seed);
+		int count = missing ? 0 : waves[i].whole;
+		for (int j = 0; j < 6 * count; ++j) (void)rand ();
+		int attempt = waves[i].whole > 0;
+		if ((!missing || !attempt) && waves[i].threshold >= 0 && rand () % 100 <= waves[i].threshold)
+		{
+			attempt = 1;
+			if (!missing)
+			{
+				++count;
+				for (int j = 0; j < 6; ++j) (void)rand ();
+			}
+		}
+		int next = rand ();
+		srand (seed);
+		HWCL_MeteorCrushSpawnThink (&emitter);
+		expect (live_explosions () == count && mod_calls == attempt && rand () == next,
+			"meteor wave lookup, fractional roll and launch cursor", seed);
+	}
+	reset_world ();
+	begin (HWTE_METEOR_CRUSH);
+	put_coord3 (0, 0, 0);
+	put_short (160);
+	put_short (0);
+	run_exact (HWTE_METEOR_CRUSH, "meteor emitter packet");
+	ex = hwcl_explosions;
+	expect (ex->frameFunc == HWCL_MeteorCrushSpawnThink, "meteor emitter callback", -1);
 	host_frametime = 0.05;
-	HWCL_MeteorCrushSpawnThink (ex);
+	if (ex->frameFunc)
+		ex->frameFunc (ex);
 	expect (live_explosions () == 3, "meteor pair launched", -1);
 	ex = &hwcl_explosions[1];
 	expect (ex->velocity[2] <= -1600 && ex->velocity[2] >= -1799 && ex->avel[1] == 800 &&
@@ -2036,6 +2253,24 @@ static void test_effects (void)
 		run_frame (0);
 		expect (ex->skin == n, "ring changes skin at each 300 ms boundary", n);
 	}
+	for (int missing = 0; missing <= 1; ++missing)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "meteor emitter sound bank", missing);
+		models_missing = missing;
+		begin (HWTE_METEOR_CRUSH);
+		put_coord3 (-6, 9, 12);
+		put_short (1);
+		put_short (-2);
+		run_exact (HWTE_METEOR_CRUSH, "signed meteor distance");
+		ex = hwcl_explosions;
+		expect (live_explosions () == !missing && impact.sample && !strcmp (impact.sample, "weapons/explode.wav"),
+			"meteor sound survives missing emitter", missing);
+		if (!missing)
+			expect (ex->origin[0] == -6 && ex->origin[1] == 9 && ex->origin[2] == 12 &&
+				ex->data == -131071 && !ex->flags && ex->startTime == cl.time && ex->endTime == cl.time + .4,
+				"unlit meteor emitter keeps signed long and fixed lifetime", missing);
+	}
 	for (int ticks = -1; ticks <= 1; ++ticks)
 	{
 		reset_world ();
@@ -2068,6 +2303,35 @@ static void test_effects (void)
 	HWCL_TelEffectUpdate (ex);
 	expect (!ex->frameFunc && live_explosions () == 3,
 			"teleport may emit on its final callback", -1);
+	for (int missing = 0; missing <= 1; ++missing)
+	for (int seed = 0; seed < 32; ++seed)
+	{
+		reset_world ();
+		cl.time = 1.25;
+		host_frametime = .125;
+		ex = HWCL_NewExplosion (HWM_BSPARK);
+		VectorSet (ex->origin, 10, 20, 30);
+		ex->endTime = cl.time + 1;
+		ex->frameFunc = HWCL_TelEffectUpdate;
+		models_missing = missing;
+		srand (seed);
+		float s, c;
+		if (!missing)
+			q_sincosrad (rand () * (1.0 / RAND_MAX) * 3.14159, &s, &c);
+		int next = rand ();
+		srand (seed);
+		HWCL_TelEffectUpdate (ex);
+		expect (!ex->frameFunc && ex->startTime == cl.time + .01 && rand () == next &&
+			live_explosions () == 2 - missing, "final puff draw requires a model", seed);
+		if (!missing)
+		{
+			hwcl_explosion_t *child = &hwcl_explosions[1];
+			float x = 10 + c * 10, y = 20 + s * 10;
+			expect (child->origin[0] == x && child->origin[1] == y &&
+				child->velocity[0] == (20 - y) * 20 && child->velocity[1] == -(10 - x) * 20,
+				"half-turn puff angle and tangent use rounded offsets", seed);
+		}
+	}
 
 	/* Delayed, expired and non-colliding effects share the same frame step. */
 	for (int mode = 0; mode < 4; ++mode)
@@ -2210,6 +2474,41 @@ static void test_effects (void)
 	expect (run_frame (0.01) == 0 && live_explosions () == 0,
 			"axe removed on hitting solid", HWTE_AXE);
 
+	/* Each possible first solid sample, then a floor beyond the limit. */
+	for (floor_depth = 0; floor_depth <= 256; ++floor_depth)
+	{
+		vec3_t point = {-10, 20, 31.125f};
+		floor_probes = floor_mismatch = 0;
+		HWCL_GroundFlame (point, flame_empty);
+		expect (!floor_mismatch && floor_probes == (floor_depth == 256 ? 256 : floor_depth + 1) &&
+			point[2] == 31.125f - 16 * (floor_depth - 1),
+			"fire wall samples downward and backs up exactly one step", floor_depth);
+	}
+
+	/* Zero pieces isolate the flash draw from the flame sprite draws. */
+	for (int power = 0; power <= 1; ++power)
+	{
+		int type = power ? HWTE_POWERFLAME : HWTE_FIREWALL;
+		reset_world ();
+		cl.time = 12.125;
+		test_dlight = (dlight_t){.decay = 7, .color = {1, 1, 1, 1}};
+		begin (type);
+		put_coord3 (-1, 2, 3);
+		put_byte (0);
+		put_byte (0);
+		put_byte (0);
+		if (power) put_bytes (4, 0);
+		srand (42);
+		int radius = 200 + (rand () & 31);
+		int next = rand ();
+		srand (42);
+		run_exact (type, "flame light");
+		expect (rand () == next && test_dlight.radius == radius && test_dlight.origin[0] == -1 &&
+			test_dlight.die == (float)(cl.time + .001) && test_dlight.decay == 7 &&
+			test_dlight.color[0] == 1 && test_dlight.color[3] == 1,
+			"flame light uses one draw and keeps allocator defaults", type);
+	}
+
 	/* A non-axial ray at a large origin exposes endpoint rounding. */
 	for (r = 0; r < 4; ++r)
 	{
@@ -2264,6 +2563,29 @@ static void test_effects (void)
 			ex[2].origin[0] >= 43.875 && ex[2].origin[0] <= 50.875 &&
 			ex[2].startTime == cl.time + 0.0375 && ex[2].endTime == ex[2].startTime + 0.25,
 			"power flame rotates and advances 375/8 units per tick", -1);
+	for (int clock = 0; clock < 3; ++clock)
+	{
+		static const int times[] = {-13, 9, 16777217};
+		const vec3_t center = {10.25f, -3.5f, 1}, right = {.3f, -.4f, .5f}, up = {.7f, .2f, -.3f};
+		for (int step = 0; step < 255; ++step)
+		{
+			hwcl_flame_launch_t pair[2];
+			float s, c;
+			HWCL_FlamePair (pair, center, right, up, times[clock], step, q_sincosrad);
+			q_sincosrad (((float)times[clock] + step * .3 / 8.0) * 8, &s, &c);
+			for (int layer = 0; layer < 2; ++layer)
+			{
+				float x = c * (layer ? -10 : 10), y = s * (layer ? -10 : 10);
+				vec3_t origin, velocity = {0};
+				VectorMA (center, x, right, origin);
+				VectorMA (origin, y, up, origin);
+				VectorMA (velocity, x * 4.0, right, velocity);
+				VectorMA (velocity, y * 4.0, up, velocity);
+				expect (!memcmp (origin, pair[layer].origin, sizeof(origin)) &&
+					!memcmp (velocity, pair[layer].velocity, sizeof(velocity)), "power flame phase and rounding", step);
+			}
+		}
+	}
 
 	for (r = 0; r < 3; ++r)
 	{
@@ -2433,7 +2755,33 @@ static void test_effects (void)
 	for (int roll = 0; roll < 100; ++roll)
 	{
 		int slot = roll > 95 ? HWS_RIC1 : roll > 91 ? HWS_RIC2 : roll > 87 ? HWS_RIC3 : -1;
-		expect (HWCL_BoneRicochet (roll + 100) == slot, "bone ricochet percentile", roll);
+		sound_roll = roll + 100;
+		sound_draws = 0;
+		expect (HWCL_EffectSound (HWTE_HWBONERIC, 0, draw_sound) == slot && sound_draws == 1,
+			"bone ricochet percentile", roll);
+	}
+	for (int variant = 0; variant <= 255; ++variant)
+	{
+		sound_draws = 0;
+		int bone = HWCL_EffectSound (HWTE_HWBONEPOWER2, variant, draw_sound);
+		int ice = HWCL_EffectSound (HWTE_ICEHIT, variant, draw_sound);
+		expect (!sound_draws && bone == (variant ? HWS_BONEHIT : HWS_BONEWAL) &&
+			ice == (variant == 1 ? HWS_ICEWALL : variant == 2 ? HWS_ICESHATTER : HWS_ICEFLESH),
+			"fixed impact sounds preserve the random cursor", variant);
+		for (sound_roll = 0; sound_roll < 2; ++sound_roll)
+		{
+			sound_draws = 0;
+			int death = HWCL_EffectSound (HWTE_PLAYER_DEATH, variant, draw_sound);
+			int wanted = variant == 0 ? HWS_BIG_GIB : variant == 1 ? (sound_roll ? HWS_GIB1 : HWS_GIB2) :
+				variant == 2 ? HWS_TELEFRAG : -1;
+			expect (death == wanted && sound_draws == (variant == 1), "death style and draw count", variant);
+		}
+	}
+	for (sound_roll = 5; sound_roll < 10; ++sound_roll)
+	{
+		sound_draws = 0;
+		int slot = HWCL_EffectSound (HWTE_HWTELEPORT, 0, draw_sound);
+		expect (slot == HWS_TELEPORT1 + sound_roll - 5 && sound_draws == 1, "teleport sound cycle", sound_roll);
 	}
 	for (int seed = 0; seed < 256; ++seed)
 	{
@@ -2599,6 +2947,9 @@ static void test_muzzle_hooks (void)
 	/* Lightning alone carries signed speed and uses a shorter trail clock. */
 	static const struct { int type, speed, length, parts; } launches[] = {
 		{HWTE_LIGHTNINGBALL, -32768, 255, 1}, {HWTE_LIGHTNINGBALL, 32767, 0, 1},
+		{HWTE_LIGHTNINGBALL, 0, 127, 1}, {HWTE_SWORD_SHOT, 1200, 201, 1},
+		{HWTE_PURIFY2_MISSILE, 1000, 37, 1}, {HWTE_METEOR, 1000, 99, 1},
+		{HWTE_ACID_BLOB_FLY, 1000, 254, 1},
 		{HWTE_AXE, 1100, 255, 2}, {HWTE_ICESHOT, 1200, 1, 2},
 		{HWTE_MEGAMETEOR, 1600, 1, 1}, {HWTE_ACID_BALL_FLY, 850, 255, 1}
 	};
@@ -2615,13 +2966,43 @@ static void test_muzzle_hooks (void)
 		if (type == HWTE_LIGHTNINGBALL)
 			put_short (launches[i].speed);
 		put_byte (launches[i].length);
+		memset (&test_dlight, 0, sizeof(test_dlight));
 		run_exact (type, "flyer speed and length");
+		expect (muzzle_ncalls == launches[i].parts, "one muzzle handoff per flight layer", type);
+		if (type == HWTE_LIGHTNINGBALL)
+		{
+			const float color[] = {.2f, .1f, .05f, .7f};
+			expect (test_dlight.origin[0] == 40 && test_dlight.origin[1] == 50 && test_dlight.origin[2] == 60 &&
+				test_dlight.radius == 350 && test_dlight.decay == 300 && test_dlight.die == (float)(cl.time + .5) &&
+				!memcmp (test_dlight.color, color, sizeof(color)), "lightning flash outlives a zero-length shot", type);
+		}
 		for (n = 0; n < launches[i].parts; ++n)
 		{
 			hwcl_explosion_t *ex = &hwcl_explosions[n];
 			expect (ex->model && ex->velocity[0] == launches[i].speed &&
+					muzzle_calls[n].velocity[0] == launches[i].speed &&
 					ex->endTime == cl.time + length * (type == HWTE_LIGHTNINGBALL ? .2 : .3),
 					"each part uses packet speed and rounded duration", type);
+		}
+	}
+
+	/* The replay AngleVectors stub returns an axis-aligned right vector.
+	 * Exercise all components, including a fractional launch time. */
+	{
+		const vec3_t pos = {10, -20, 30}, right = {.25f, -.5f, .75f};
+		hwcl_rain_t rain = HWCL_RainFlight (17, 91, 255, 91, HWCL_TEntDirection);
+		for (n = 0; n < 3; ++n)
+		{
+			hwcl_explosion_t drop = {0};
+			vec3_t expected;
+			VectorMA (pos, n == 0 ? 0 : n == 1 ? 7 : -7, right, expected);
+			HWCL_InitRainDrop (&drop, pos, &rain, 12.125, right, n, 91);
+			expect (!memcmp (expected, drop.origin, sizeof(expected)) &&
+				!memcmp (rain.flight.velocity, drop.velocity, sizeof(vec3_t)) &&
+				!memcmp (rain.flight.angles, drop.angles, sizeof(vec3_t)) &&
+				drop.scale == (n ? 1 : 91) && drop.exflags == HWEX_COLLIDE &&
+				drop.startTime == 12.125 && drop.endTime == 12.125 + 255 * .3 / 240,
+				"rain offsets position without changing trajectory or lifetime", n);
 		}
 	}
 
@@ -2816,9 +3197,13 @@ static void check_debris (void)
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
 	{
-		hwcl_debris_t d = HWCL_SelectDebris (cases[i].material, cases[i].roll);
-		expect (HWM_SPLNTER1 + d.model == cases[i].model &&
-			d.skin == cases[i].skin && d.flags == cases[i].flags,
+		hwcl_explosion_t piece = {0};
+		const int rolls[13] = {0};
+		const vec3_t source = {0};
+		int model = HWCL_LaunchChunk (&piece, source, 1, 0, 1.0 / RAND_MAX,
+				rolls, cases[i].material, cases[i].roll, 0);
+		expect (HWM_SPLNTER1 + model == cases[i].model &&
+			piece.skin == cases[i].skin && piece.flags == cases[i].flags,
 			"chunk model, skin and draw flags", cases[i].material);
 	}
 }
@@ -2830,6 +3215,26 @@ static void check_chunk_pool (void)
 		{50, 20, 50, 6, 50}, {64, 64, 64, 30, 50}, {100, 100, 50, 30, 75},
 		{100, 100, 100, 30, 100}
 	};
+	for (int volume = 0; volume <= 1; ++volume)
+	for (int missing = 0; missing <= 1; ++missing)
+	{
+		vec3_t pos = {1, 2, 3}, source = {16, 16, 32};
+		int rolls[14], next;
+		reset_world ();
+		models_missing = missing;
+		srand (42);
+		for (int j = 0; j < 3 * (14 - volume); ++j) rolls[j % (14 - volume)] = rand ();
+		next = rand ();
+		srand (42);
+		HWCL_TEntChunks (volume ? HWTE_CHUNK2 : HWTE_CHUNK, pos, source, THINGTYPE_METEOR, 3);
+		expect (rand () == next && live_explosions () == (missing ? 0 : 3),
+			"missing meteor models still consume each piece's draws", volume);
+		if (missing) continue;
+		hwcl_explosion_t *last = &hwcl_explosions[2];
+		expect (last->avel[0] == 4 * (volume ? rolls[9] % 1200 : rolls[9] % 850 - 425) &&
+			last->exflags == (volume ? 0 : HWEX_ROTATE) && last->startTime == cl.time &&
+			last->endTime == cl.time + 4, "meteor spin and four-second lifetime", volume);
+	}
 	for (size_t b = 0; b < sizeof(boxes) / sizeof(boxes[0]); ++b)
 	{
 		reset_world ();

@@ -155,7 +155,7 @@ for target in hexenwail h2ded hwsv; do
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
-                       HWCL_TeleportLinger HWCL_LaunchPuff HWCL_StepPuff \
+                       HWCL_InitEmitter HWCL_LaunchPuff HWCL_StepPuff \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
@@ -198,33 +198,35 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ChunkImpact \
                        HWCL_RetireDownload \
                        HWCL_BlastBudget \
-                       HWCL_ChunkVolume HWCL_DirectedChunk HWCL_VolumeChunk \
+                       HWCL_ChunkVolume HWCL_LaunchChunk \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
-                       HWCL_CubeBeam HWCL_RadialBolt \
+                       HWCL_CubeBeam HWCL_BurstBolts \
                        HWCL_ImpactBudget HWCL_FlameImpact \
                        HWCL_InitSpellBall \
                        HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
-                       HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportSmoke \
+                       HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportRings \
                        HWCL_StormTick HWCL_StormBeams \
-                       HWCL_BoneRicochet \
+                       HWCL_GroundFlame HWCL_EffectSound HWCL_ProjectileLight \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
                        HWCL_InitShock \
+                       HWCL_StreamModels \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
+                       HWCL_InitFlyer HWCL_InitRainDrop HWCL_InitGrenadeChild \
                        HWCL_LaunchGrenadePiece HWCL_ScheduleGrenadePiece \
                        HWCL_StepChunk HWCL_EmitPurifyRing HWCL_EmitAcidPuff HWCL_TeleportPuff \
                        HWCL_InitTrailSprite \
                        HWCL_GrenadeChannel HWCL_GrenadeBurst \
-                       HWCL_MeteorBudget HWCL_LaunchMeteor HWCL_MeteorImpact HWCL_MeteorBurst \
+                       HWCL_MeteorWave HWCL_NextMeteor HWCL_LaunchMeteor HWCL_MeteorImpact HWCL_MeteorBurst \
                        HWCL_InitShotLayer \
                        HWCL_RavenSmoke \
                        HWCL_TEntHexen2Type \
                        CL_EmitImpact \
                        HWCL_InitShot HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
-                       HWCL_AcidBurst HWCL_AcidChunk \
+                       HWCL_AcidBurst \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
-                       HWCL_PlaceFlame HWCL_SpiralFlame \
+                       HWCL_PlaceFlame HWCL_FlamePair \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
                        HWCL_PlaceBurst HWCL_InitBlastSprite \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
@@ -232,7 +234,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_FindOrigin \
                        HWCL_PurifySprite HWCL_ExplosionLine HWCL_LineSprite \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
-                       HWCL_LaunchBonePiece \
+                       HWCL_BoneParticles HWCL_BoneVelocity HWCL_LaunchBonePiece \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        HWCL_LaunchImpactChunk \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
