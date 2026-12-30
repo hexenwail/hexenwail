@@ -201,7 +201,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryReadChunks HWCL_LaunchChunk \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_CubeBeam HWCL_BurstBolts \
-                       HWCL_ImpactBudget HWCL_FlameImpact \
+                       HWCL_TryFlameImpacts HWCL_FlameImpact \
                        HWCL_TrySpellLayers HWCL_InitSpellLayer \
                        HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
@@ -228,7 +228,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
                        HWCL_TryBurstSprites HWCL_InitBlastSprite \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
-                       HWCL_LaunchGib \
+                       HWCL_TryLaunchGibs \
                        HWCL_FindOrigin \
                        HWCL_PurifySprite HWCL_ExplosionLine HWCL_LineSprite \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \

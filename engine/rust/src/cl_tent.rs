@@ -1553,9 +1553,23 @@ extern "C" fn emit_flames(
 
 // Player gibs and fire wall impacts share Raven's 70 ms cutoff.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ImpactBudget"]
-extern "C" fn impact_budget(dt: f64) -> i32 {
+fn impact_budget(dt: f64) -> i32 {
     if dt < 0.07 { 12 } else { 4 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryFlameImpacts"]
+extern "C" fn try_flame_impacts(
+    pos: &Vec3, dt: f64, resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &Vec3),
+) -> i32 {
+    let mut model = core::ptr::null_mut();
+    let status = resolve(73, &mut model); // HWM_FBOOM
+    if status != 0 || model.is_null() { return status; }
+    for _ in 0..impact_budget(dt) {
+        emit(model, pos);
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1752,8 +1766,24 @@ extern "C" fn resolve_beam(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_LaunchGib"]
-extern "C" fn launch_gib(
+#[export_name = "HWCL_TryLaunchGibs"]
+extern "C" fn try_launch_gibs(
+    packet: &DirectionalEffect, dt: f64, now: f64, piece: &mut ExplosionMotion,
+    draw: extern "C" fn() -> i32, direction: DirectionFn,
+    place: extern "C" fn(&ExplosionMotion, i32, i32) -> i32,
+) -> i32 {
+    // C supplies a zeroed full explosion. Placement copies it without
+    // modifying the scratch; each launch replaces all randomized fields.
+    for _ in 0..impact_budget(dt) {
+        let model = launch_gib(piece, &packet.origin, now, packet.yaw, packet.pitch, packet.force, draw, direction);
+        let status = place(piece, model, FLESH);
+        if status != 0 { return status; }
+    }
+    0
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn launch_gib(
     ex: &mut ExplosionMotion, pos: &Vec3, now: f64, angle: i32, pitch: i32, force: i32,
     draw: extern "C" fn() -> i32, direction: DirectionFn,
 ) -> i32 {

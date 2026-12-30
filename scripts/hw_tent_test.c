@@ -2044,6 +2044,28 @@ static void test_effects (void)
 	run_exact (HWTE_PLAYER_DEATH, "gibs, slow frame");
 	expect (live_explosions () == 4, "slow frame: 4 gibs", -1);
 
+	/* Gib models are chosen last; the firewall uses one fixed model. */
+	for (int fire = 0; fire <= 1; ++fire)
+	{
+		int type = fire ? HWTE_FIREWALL_IMPACT : HWTE_PLAYER_DEATH;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "impact cancellation sounds", type);
+		begin (type);
+		put_coord3 (1, 2, 3);
+		if (!fire) put_bytes (4, 0);
+		srand (42);
+		if (!fire)
+			for (n = 0; n < 14; ++n) (void)rand ();
+		int next = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_model = 3;
+		run_exact (type, "cancel budgeted impact");
+		cancel_model = 0;
+		expect (host_status == 3 && !live_explosions () && !impact.sample && rand () == next,
+				"cancelled impact skips later pieces and sound", type);
+	}
+
 	/* Replay Raven's launch arithmetic independently of model availability. */
 	for (r = 0; r < 6; ++r)
 	{

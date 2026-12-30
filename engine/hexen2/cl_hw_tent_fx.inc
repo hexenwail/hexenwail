@@ -463,8 +463,9 @@ extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(ve
 extern int HWCL_TryShot (int type, const hwcl_directional_t *packet,
 		void (*direction)(float, float, float, vec3_t), int (*resolve)(int, qmodel_t **),
 		hwcl_explosion_t *(*emit)(int, const vec3_t, const hwcl_flight_t *, qmodel_t *, int, hwcl_explosion_t *));
-extern int HWCL_LaunchGib (hwcl_explosion_t *ex, const vec3_t pos, double now, int angle, int pitch,
-		int force, int (*draw)(void), void (*direction)(float, float, float, vec3_t));
+extern int HWCL_TryLaunchGibs (const hwcl_directional_t *packet, double dt, double now,
+		hwcl_explosion_t *piece, int (*draw)(void), void (*direction)(float, float, float, vec3_t),
+		int (*place)(const hwcl_explosion_t *, int, int));
 extern void HWCL_PurifyEndpoint (const vec3_t pos, int yaw, int pitch, int distance,
 		vec3_t out, void (*direction)(float, float, float, vec3_t));
 extern void HWCL_FlameStep (const vec3_t pos, int yaw, int pitch, vec3_t step,
@@ -997,9 +998,19 @@ static int HWCL_FlameEmpty (vec3_t point)
 
 extern void HWCL_GroundFlame (vec3_t point, int (*empty)(vec3_t));
 
-extern int HWCL_ImpactBudget (double dt);
+_Static_assert (HWM_FBOOM == 73, "cl_tent.rs firewall impact model");
+extern int HWCL_TryFlameImpacts (const vec3_t pos, double dt, int (*resolve)(int, qmodel_t **),
+		void (*emit)(qmodel_t *, const vec3_t));
 extern void HWCL_FlameImpact (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		int frames, int (*random_draw)(void));
+
+static void HWCL_EmitFlameImpact (qmodel_t *model, const vec3_t pos)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_FlameImpact (ex, pos, cl.time, model->numframes, rand);
+}
+
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
 typedef struct { vec3_t origin, velocity; int model; } hwcl_flame_launch_t;
@@ -1305,11 +1316,13 @@ static void HWCL_TEntEffect (int type)
 		R_AddDecal (d.origin, DECAL_BLOOD);
 #endif
 
-		for (i = HWCL_ImpactBudget (host_frametime); i > 0; --i)
+		hwcl_explosion_t piece = {0};
+		int status = HWCL_TryLaunchGibs (&d, host_frametime, cl.time, &piece,
+				rand, HWCL_TEntDirection, HWCL_TryPlaceDebris);
+		if (status)
 		{
-			hwcl_explosion_t t = {0};
-			int model = HWCL_LaunchGib (&t, d.origin, cl.time, d.yaw, d.pitch, d.force, rand, HWCL_TEntDirection);
-			Host_Propagate (HWCL_TryPlaceDebris (&t, model, THINGTYPE_FLESH));
+			Host_Propagate (status);
+			return;
 		}
 
 		HWCL_PlayEffectSound (type, d.style, d.origin);
@@ -1410,17 +1423,18 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_FIREWALL_IMPACT:
+	{
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		for (i = HWCL_ImpactBudget (host_frametime); i > 0; --i)
+		int status = HWCL_TryFlameImpacts (pos, host_frametime, HWCL_TryEffectModel, HWCL_EmitFlameImpact);
+		if (status)
 		{
-			ex = HWCL_NewExplosion (HWM_FBOOM);
-			if (!ex)
-				break;
-			HWCL_FlameImpact (ex, pos, cl.time, ex->model->numframes, rand);
+			Host_Propagate (status);
+			return;
 		}
 		HWCL_TEntSound (HWS_FLAMEEND, pos);
 		return;
+	}
 
 	case HWTE_HWBONERIC:
 		HWCL_ReadCoords (pos);
