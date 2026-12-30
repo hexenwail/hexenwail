@@ -33,8 +33,7 @@ pub extern "C" fn HWCL_TranslateEffectType(wire: i32) -> i32 {
 // HW field widths are independent of the H2 protocol selected for playback.
 /// # Safety
 /// `packet` must remain readable for `packet_size` bytes during this call.
-#[no_mangle]
-pub unsafe extern "C" fn CL_HWEffectEnd(
+unsafe fn hw_effect_end(
     wire: i32, packet: *const u8, cursor: i32, packet_size: i32,
 ) -> i32 {
     if cursor < 0 || packet_size < cursor {
@@ -67,6 +66,68 @@ pub unsafe extern "C" fn CL_HWEffectEnd(
         return 0;
     }
     cursor + width
+}
+
+#[repr(C)]
+pub struct HWStartResult {
+    wire: i32,
+    known_layout: i32,
+}
+
+#[cfg(feature = "engine_storage")]
+use crate::msg_io::{msg_badread, msg_readcount, MSG_ReadByte};
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    static mut msg_badread: i32;
+    static mut msg_readcount: i32;
+    fn MSG_ReadByte() -> i32;
+}
+
+// The active MSG buffer must be the packet supplied here. Do not borrow
+// its bytes across renderer callbacks or replace a slot on a short packet.
+unsafe fn dispatch_start<E>(
+    packet: *const u8,
+    size: i32,
+    translate: impl FnOnce(i32) -> i32,
+    render: impl FnOnce(i32, i32) -> Result<(), E>,
+) -> Result<HWStartResult, E> {
+    let slot = MSG_ReadByte();
+    let wire = MSG_ReadByte();
+    let handled = HWStartResult { wire: -1, known_layout: 1 };
+    if msg_badread != 0 {
+        return Ok(handled);
+    }
+    let end = hw_effect_end(wire, packet, msg_readcount, size);
+    if end < 0 {
+        return Ok(HWStartResult { wire, known_layout: 0 });
+    }
+    if end == 0 {
+        msg_badread = 1;
+        return Ok(handled);
+    }
+    let kind = translate(wire);
+    if kind != 0 {
+        render(slot, kind)?;
+    }
+    // Unsupported renderers and partially allocated volleys still occupy
+    // the complete wire record (#213).
+    msg_readcount = end;
+    Ok(if kind == 0 { HWStartResult { wire, known_layout: 1 } } else { handled })
+}
+
+// Standalone wire fixture: use its renderer and MSG cursor, not the live pool.
+#[cfg(all(not(feature = "engine_storage"), not(test)))]
+#[no_mangle]
+pub unsafe extern "C" fn CL_ParseHWEffect(packet: *const u8, size: i32) -> HWStartResult {
+    extern "C" {
+        fn available_renderer(wire: i32) -> i32;
+        fn observe_start(slot: i32, kind: i32);
+    }
+    let Ok(result) = dispatch_start(packet, size, |wire| available_renderer(wire), |slot, kind| {
+        observe_start(slot, kind);
+        Ok::<_, core::convert::Infallible>(())
+    });
+    result
 }
 
 type Slots = [u32; 8];
@@ -641,7 +702,7 @@ mod live {
     crate::vm_export!(
         CL_ParseHWEffect,
         CL_TryParseHWEffect,
-        parse_hw_effect(slot: u8, kind: i32)
+        parse_hw_effect(packet: *const u8, size: i32) -> HWStartResult
     );
 
     unsafe fn parse_effect() -> VmResult<()> {
@@ -653,8 +714,10 @@ mod live {
         begin_effect(idx, kind, 0)
     }
 
-    unsafe fn parse_hw_effect(slot: u8, kind: i32) -> VmResult<()> {
-        begin_effect(i32::from(slot), kind, 1)
+    unsafe fn parse_hw_effect(packet: *const u8, size: i32) -> VmResult<HWStartResult> {
+        dispatch_start(packet, size, |wire| HWCL_TranslateEffectType(wire), |slot, kind| {
+            begin_effect(slot, kind, 1)
+        })
     }
 
     unsafe fn begin_effect(idx: i32, kind: i32, hw: i32) -> VmResult<()> {

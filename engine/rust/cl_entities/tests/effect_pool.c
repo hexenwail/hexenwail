@@ -6,7 +6,7 @@
 #include <assert.h>
 
 int CL_TryParseEffect (void);
-int CL_TryParseHWEffect (byte slot, int type);
+int CL_TryParseHWEffect (const byte *packet, int size, hw_start_result_t *result);
 int CL_TryMultiHWEffect (int *unknown);
 int CL_TryUpdateEffects (void);
 
@@ -168,10 +168,12 @@ static void h2_pool (void)
 
 static void hw_star (int index)
 {
-	byte record[19] = {0}; /* HW missile star: point and velocity */
-	record[18] = 0xab;
+	hw_start_result_t result;
+	byte record[21] = {index, 42}; /* HW missile star: point and velocity */
+	record[20] = 0xab;
 	read_record (record, sizeof(record));
-	assert (CL_TryParseHWEffect (index, CE_HW_MISSILESTAR) == 0);
+	assert (CL_TryParseHWEffect (record, sizeof(record), &result) == 0);
+	assert (result.known_layout && result.wire == -1);
 	check_end ();
 }
 
@@ -256,15 +258,29 @@ static void hw_pool (void)
 static void hw_updates (void)
 {
 	const int wire[] = {44, 52, 54};
-	byte start[10] = {8, 0, 16, 0, 24, 0, 0, 0, 7, 0xab};
+	hw_start_result_t result;
+	byte start[] = {255, 49, 8, 0, 16, 0, 24, 0, 0, 0, 7, 0xab};
 	byte chain[] = {255, 49, 0x23, 0x41, 0xab};
 	CL_ClearEffects ();
 	cl_numvisedicts = 0;
 	read_record (start, sizeof(start));
-	assert (CL_TryParseHWEffect (255, CE_HW_SCARABCHAIN) == 0);
+	assert (CL_TryParseHWEffect (start, sizeof(start), &result) == 0);
+	assert (result.known_layout && result.wire == -1);
 	check_end ();
 	check_type (255, CE_HW_SCARABCHAIN);
 	assert (cl.Effects[255].ef.Chain.origin[0] == 1 && cl.Effects[255].ef.Chain.tag == 7);
+	for (int cut = 0; cut < 11; ++cut) {
+		read_record (start, cut);
+		assert (CL_TryParseHWEffect (start, cut, &result) == 0 && msg_badread);
+		assert (msg_readcount == (cut < 2 ? cut : 2));
+		assert (cl.Effects[255].ef.Chain.tag == 7);
+	}
+	byte unknown[] = {255, 200, 0xab};
+	read_record (unknown, sizeof(unknown));
+	assert (CL_TryParseHWEffect (unknown, sizeof(unknown), &result) == 0);
+	assert (!result.known_layout && result.wire == 200);
+	check_end ();
+	assert (cl.Effects[255].ef.Chain.tag == 7);
 	for (int cut = 0; cut < 4; ++cut) {
 		read_record (chain, cut);
 		assert (CL_UpdateHWEffect () == -1);
@@ -306,6 +322,13 @@ static void hw_updates (void)
 			assert (cl.Effects[255].ef.Chain.owner == 0x123);
 		}
 	}
+	/* Three rendered bolts, but the fifth turned bit adds an unused pose. */
+	byte volley[23] = {1, 52, [10] = 3, 17, 16, 7, [22] = 0xab};
+	read_record (volley, sizeof(volley));
+	assert (CL_TryParseHWEffect (volley, sizeof(volley), &result) == 0);
+	assert (result.known_layout && result.wire == -1);
+	check_end ();
+	check_type (1, CE_HW_XBOWSHOOT);
 }
 
 /* The production archive owns main. Wrap only the executable entry point. */

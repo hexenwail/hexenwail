@@ -662,10 +662,9 @@ void V_SetContentsColor (int contents);
 void CL_ClearEffects (void);
 void CL_EndEffect (void);
 void CL_ParseEffect (void);
-void CL_ParseHWEffect (byte slot, int type);
+typedef struct { int wire, known_layout; } hw_start_result_t;
+hw_start_result_t CL_ParseHWEffect (const byte *packet, int size);
 void CL_EndHWEffect (int idx);
-int HWCL_TranslateEffectType (int wire_type);
-int CL_HWEffectEnd (int wire_type, const byte *packet, int cursor, int packet_size);
 int CL_UpdateHWEffect (void); /* ignored wire ID or -1; check msg_badread */
 qboolean CL_TurnHWEffect (void);
 int CL_MultiHWEffect (void); /* unknown wire ID or -1; check msg_badread */

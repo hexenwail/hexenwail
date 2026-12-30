@@ -192,7 +192,7 @@ def main():
                                          "write start_effect", problems)
 
     effects = strip_comments(open(CL_EFFECT, encoding="utf-8").read())
-    fixed = function_body(effects, "fn CL_HWEffectEnd(")
+    fixed = function_body(effects, "fn hw_effect_end(")
     widths = {}
     for patterns, size in re.findall(r"([\d.=\s|]+)=>\s*(\d+),", fixed):
         for pattern in patterns.split("|"):
@@ -208,7 +208,7 @@ def main():
     readable = set(r_start) | r_start_var
     for label in sorted(emittable - readable):
         problems.append("start_effect: server can send %s but "
-                        "CL_HWEffectEnd has no case for it" % label)
+                        "hw_effect_end has no case for it" % label)
     for label in sorted(emittable & readable):
         if label in w_start_var or label in r_start_var:
             if not (label in w_start_var and label in r_start_var):
