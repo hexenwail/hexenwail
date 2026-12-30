@@ -795,8 +795,10 @@ static void test_puff_motion (void)
 	hwcl_explosion_t *parent = HWCL_NewExplosion (HWM_BSPARK);
 	VectorSet (parent->origin, 10, 20, 30);
 	puff_roll = 0;
-	int status = HWCL_TryTeleportPuff (parent, 2.4, .1, 5, HWCL_StopPuffs,
-			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
+	parent->endTime = 5;
+	parent->frameFunc = HWCL_TelEffectUpdate;
+	int status = HWCL_TryTeleportPuff (parent, &parent->frameFunc, 2.4, .1,
+			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove, HWCL_AllocExplosion, HWCL_EmitChild);
 	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
 			"puff schedules parent and installs orbit update", -1);
 	hwcl_explosion_t puff = hwcl_explosions[1];
@@ -818,10 +820,13 @@ static void test_puff_motion (void)
 	fill_pool ();
 	parent = hwcl_explosions;
 	VectorSet (parent->origin, 16, 28, 30);
-	status = HWCL_TryTeleportPuff (parent, 3, .1, 3, HWCL_StopPuffs,
-			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
+	parent->endTime = 3;
+	parent->frameFunc = HWCL_TelEffectUpdate;
+	status = HWCL_TryTeleportPuff (parent, &parent->frameFunc, 3, .1,
+			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove, HWCL_AllocExplosion, HWCL_EmitChild);
 	puff = *parent;
-	expect (!status && puff.startTime == 3.01 && puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
+	expect (!status && puff.frameFunc == HWCL_TelPuffMove && puff.startTime == 3.01 &&
+			puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
 	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;

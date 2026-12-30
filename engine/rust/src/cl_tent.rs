@@ -1568,31 +1568,38 @@ extern "C" fn try_read_emitter(
     hw_sound(0, 4, &mut pos) // HWS_EXPLODE
 }
 
+/// # Safety
+/// Parent and frame address the motion prefix and callback field of one
+/// live pool slot. Allocation can replace its contents but not its address.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryTeleportPuff"]
-extern "C" fn try_teleport_puff(
-    parent: *mut u8, now: f64, dt: f64, end: f64,
-    stop: extern "C" fn(*mut u8),
-    draw: extern "C" fn() -> i32, unit: f64,
-    update: ExplosionUpdate, alloc: AllocChild, emit: EmitChild,
-    schedule: extern "C" fn(*mut u8, f64),
+unsafe extern "C" fn try_teleport_puff(
+    parent: *mut ExplosionMotion, frame: *mut Option<ExplosionUpdate>,
+    now: f64, dt: f64, draw: extern "C" fn() -> i32, unit: f64,
+    update: ExplosionUpdate, alloc: extern "C" fn(*mut u8) -> *mut u8, emit: EmitChild,
 ) -> i32 {
-    // Stop future ticks before attempting the final puff. Allocation can
-    // replace the parent, so never clear its callback after emission.
-    if end - now <= 1.2 { stop(parent); }
-    let mut deadline = end;
+    // SAFETY: retire the emitter before lookup can cancel or allocation
+    // can install a new callback in this slot. Neither pointer is borrowed.
+    unsafe {
+        if (*parent).end - now <= 1.2 { *frame = None; }
+    }
     if puff_tick(now, dt, 3) {
         let status = with_model(64, |model| {
-            let mut puff = ExplosionMotion::default();
-            let slot = alloc(parent, model, Some(&mut puff.origin), None, None);
-            launch_puff(&mut puff, now, draw, unit, slot == parent);
-            if slot == parent { deadline = puff.end; }
+            let slot = alloc(model);
+            // SAFETY: sample the current occupant after allocation. Reusing
+            // the parent clears its origin and cancels the launch tangent.
+            let origin = unsafe { (*parent).origin };
+            let mut puff = ExplosionMotion { origin, ..Default::default() };
+            launch_puff(&mut puff, now, draw, unit, slot == parent.cast());
             emit(slot, &puff, Some(update), 0.0);
         });
         if status != 0 { return status; }
     }
     let next = now + 0.01;
-    if deadline > next { schedule(parent, next); }
+    // SAFETY: publication is complete. The deadline belongs to whichever
+    // effect now occupies this stable slot, including the puff itself.
+    let current = unsafe { &mut *parent };
+    if current.end > next { current.start = next; }
     0
 }
 

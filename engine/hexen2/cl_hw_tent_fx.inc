@@ -546,32 +546,19 @@ extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int 
 		hwcl_spawn_motion_fn spawn);
 _Static_assert (rt_magicmissile == 13, "cl_tent.rs teleport puff trail");
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
-extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt, double end,
-		void (*stop)(hwcl_explosion_t *),
-		int (*draw)(void), double unit,
-		hwcl_explosion_update_fn update, hwcl_alloc_child_fn alloc, hwcl_emit_child_fn emit,
-		void (*schedule)(hwcl_explosion_t *, double));
+extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, hwcl_explosion_update_fn *frame,
+		double now, double dt, int (*draw)(void), double unit,
+		hwcl_explosion_update_fn update, hwcl_explosion_t *(*alloc)(qmodel_t *), hwcl_emit_child_fn emit);
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
 	HWCL_StepPuff (ex, rand, 1.0 / RAND_MAX, HWCL_NormalizeFast);
 }
 
-static void HWCL_StopPuffs (hwcl_explosion_t *parent)
-{
-	parent->frameFunc = NULL;
-}
-
-static void HWCL_SchedulePuff (hwcl_explosion_t *parent, double next)
-{
-	parent->startTime = next;
-}
-
 static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
-	Host_Propagate (HWCL_TryTeleportPuff (ex, cl.time, host_frametime, ex->endTime,
-			HWCL_StopPuffs, rand, 1.0 / RAND_MAX,
-			HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff));
+	Host_Propagate (HWCL_TryTeleportPuff (ex, &ex->frameFunc, cl.time, host_frametime,
+			rand, 1.0 / RAND_MAX, HWCL_TelPuffMove, HWCL_AllocExplosion, HWCL_EmitChild));
 }
 
 /* ------------------------------------------------------------------ */
