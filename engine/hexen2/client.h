@@ -528,7 +528,7 @@ static inline void R_DlightModelOrigin (const struct entity_s *e, const vec3_t w
 //
 dlight_t *CL_AllocDlight (int key);
 #ifdef H2W_INTEGRATED
-void HWCL_MuzzleLight (dlight_t *dl, const vec3_t origin, const vec3_t angles, double now);
+void HWCL_MuzzleLight (int key, const vec3_t origin);
 #endif
 void	CL_DecayLights (void);
 

@@ -517,7 +517,16 @@ static void hw_muzzle_light(void)
 	const vec3_t origin = {13, -2, 40};
 	vec3_t angles = {-53.125f, 231.75f, 17}, forward, right, up;
 	const float tint[] = {0.2f, 0.1f, 0.05f, 0.7f};
-	dlight_t light = {.key = 31};
+	cl.time = 12.5;
+	cl.viewentity = 31;
+	cl.num_entities = 33;
+	VectorCopy(angles, cl.viewangles);
+	VectorClear(cl_entities[31].angles);
+	memset(cl_dlights, 0, sizeof(cl_dlights));
+	dlight_t *light = &cl_dlights[7];
+	light->key = 31;
+	light->die = 15;
+	light->decay = 10;
 	vec3_t expected;
 	AngleVectors(angles, forward, right, up);
 	VectorMA(origin, 18, forward, expected);
@@ -525,11 +534,32 @@ static void hw_muzzle_light(void)
 	int radius = 200 + (rand() & 31);
 	int next = rand();
 	srand(73);
-	HWCL_MuzzleLight(&light, origin, angles, 12.5);
-	assert(light.key == 31 && light.radius == radius && rand() == next);
-	assert(light.minlight == 32 && light.die == 12.6f);
-	assert(!memcmp(light.origin, expected, sizeof(expected)));
-	assert(!memcmp(light.color, tint, sizeof(tint)));
+	HWCL_MuzzleLight(31, origin);
+	assert(light->key == 31 && light->radius == radius && rand() == next);
+	assert(light->minlight == 32 && light->die == 12.6f && !light->decay);
+	assert(!memcmp(light->origin, expected, sizeof(expected)));
+	assert(!memcmp(light->color, tint, sizeof(tint)));
+
+	/* A full pool rejects the distant owner even for a nearby packet
+	 * origin. Once a slot expires, use the remote pose, not viewangles. */
+	VectorClear(r_origin);
+	VectorClear(cl_entities[32].angles);
+	VectorClear(cl_entities[32].origin);
+	cl_entities[32].origin[0] = 900;
+	for (int i = 0; i < MAX_DLIGHTS; ++i) {
+		cl_dlights[i].die = 15;
+		cl_dlights[i].origin[0] = 1500;
+	}
+	srand(73);
+	HWCL_MuzzleLight(32, origin);
+	assert(rand() == next);
+	for (int i = 0; i < MAX_DLIGHTS; ++i)
+		assert(cl_dlights[i].key != 32);
+	cl_dlights[3].die = 0;
+	HWCL_MuzzleLight(32, origin);
+	light = &cl_dlights[3];
+	assert(light->key == 32 && light->origin[0] == origin[0] + 18);
+	assert(light->origin[1] == origin[1] && light->origin[2] == origin[2]);
 }
 #endif
 

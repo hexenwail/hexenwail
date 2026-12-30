@@ -623,6 +623,21 @@ mod presentation {
         alloc_light(&light_pool(), key, &cl_entity_layout, (&raw mut cl_entities).cast(), *INPUTS.count)
     }
 
+    // HWCL_ReadMuzzleFlash validated the packet slot. It may precede
+    // publication into cl.num_entities, so keep the allocator's owner test
+    // separate from the packet origin used to position the light.
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_MuzzleLight(key: i32, origin: &Vec3) {
+        let forward = if key == *INPUTS.view {
+            muzzle_forward(&*INPUTS.angles)
+        } else {
+            let base = (&raw mut cl_entities).cast();
+            muzzle_forward(cl_entity_layout.slot(base, key as usize).angle())
+        };
+        // Unlike H2, this event has no vertical offset or intensity setting.
+        (*CL_AllocDlight(key)).muzzle(*origin, &forward, *INPUTS.time, 1.0, [0.2, 0.1, 0.05]);
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn CL_DecayLights() {
         decay(&mut *(&raw mut cl_dlights), *INPUTS.time, host_frametime as f32);
@@ -880,13 +895,6 @@ fn muzzle_forward(angles: &Vec3) -> Vec3 {
     // Both math backends accept null for the unused right and up axes.
     unsafe { AngleVectors(angles, &mut forward, ptr::null_mut(), ptr::null_mut()) };
     forward
-}
-
-// HW sends a one-shot event, not an entity effect. Use the packet origin
-// directly, without H2's vertical offset or flash intensity setting.
-#[no_mangle]
-pub extern "C" fn HWCL_MuzzleLight(dl: &mut Light, origin: &Vec3, angles: &Vec3, now: f64) {
-    dl.muzzle(*origin, &muzzle_forward(angles), now, 1.0, [0.2, 0.1, 0.05]);
 }
 
 // Keep the light pool and its scratch state out of the common unlit path.

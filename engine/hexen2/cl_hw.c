@@ -632,7 +632,6 @@ static void HWCL_UpdateIdentity (int command)
 static void HWCL_ParseMuzzleFlash (void)
 {
 	vec3_t origin;
-	dlight_t *dl;
 	int entitynum = HWCL_ReadMuzzleFlash (hwcl_server_state.players,
 			hwcl_server_state.entities, origin);
 
@@ -645,10 +644,7 @@ static void HWCL_ParseMuzzleFlash (void)
 #ifdef GLQUAKE
 	R_AliasMuzzleFlash (entitynum, true);
 #endif
-	dl = CL_AllocDlight (entitynum);
-	HWCL_MuzzleLight (dl, origin,
-			entitynum == cl.viewentity ? cl.viewangles : cl_entities[entitynum].angles,
-			cl.time);
+	HWCL_MuzzleLight (entitynum, origin);
 }
 
 extern void HWCL_ApplyWeaponFields (entity_t *view, const hwcl_entity_state_t *state,
