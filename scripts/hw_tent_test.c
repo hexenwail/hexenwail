@@ -2309,6 +2309,23 @@ static void test_muzzle_hooks (void)
 			int slot = muzzle_calls[k].slot;
 			hwcl_explosion_t *ex = &hwcl_explosions[slot];
 
+			if (type == HWTE_METEOR || type == HWTE_MEGAMETEOR)
+			{
+				int mega = type == HWTE_MEGAMETEOR;
+				expect (ex->exflags == HWEX_ROTATE && ex->scale == (mega ? 230 : 100) &&
+					ex->flags == (mega ? DRF_TRANSLUCENT : 0) && ex->avel[0] == 200 &&
+					ex->avel[1] == 200 && ex->avel[2] == 200, "meteors rotate without collision", type);
+			}
+			else if (type == HWTE_PURIFY2_MISSILE || type == HWTE_ACID_BLOB_FLY)
+			{
+				int blob = type == HWTE_ACID_BLOB_FLY;
+				expect (ex->exflags == HWEX_COLLIDE && ex->scale == (blob ? 230 : 150) &&
+					ex->frameFunc == (blob ? HWCL_UpdateAcidBlob : HWCL_UpdatePurify2),
+					"colliding shot retains emitter callback", type);
+			}
+			else if (type == HWTE_LIGHTNINGBALL)
+				expect (ex->exflags == HWEX_COLLIDE && !ex->frameFunc, "lightning ball has no trail", type);
+
 			if (muzzle_calls[k].type != type || slot < 0 || slot >= HWCL_MAX_EXPLOSIONS ||
 			    !ex->model || muzzle_calls[k].gen != hwcl_explosion_gen[slot] ||
 			    muzzle_calls[k].ent != &hwcl_explosion_ents[slot] ||

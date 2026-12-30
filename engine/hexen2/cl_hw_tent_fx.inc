@@ -696,7 +696,11 @@ static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 
 _Static_assert (rt_blood == 2 && rt_vorpal == 11 && MLS_ABSLIGHT == 7,
 		"cl_tent.rs projectile trail updates");
-extern float HWCL_SwordFrame (double now);
+_Static_assert (HWTE_PURIFY2_MISSILE == 71 && HWTE_SWORD_SHOT == 72 && HWTE_METEOR == 74 &&
+		HWTE_MEGAMETEOR == 76 && HWTE_ACID_BALL_FLY == 79 && HWTE_ACID_BLOB_FLY == 80 &&
+		rt_smoke == 1 && rt_acidball == 16 && HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 &&
+		HWEX_STILL_FRAME == 4 && DRF_TRANSLUCENT == 128, "cl_tent.rs shot launch styles");
+extern int HWCL_InitShot (hwcl_explosion_t *ex, int type, double now, float *data);
 extern void HWCL_StepShot (hwcl_explosion_t *ex, int trail, float *data, double now, double dt);
 
 static void HWCL_UpdateShot (hwcl_explosion_t *ex)
@@ -1740,7 +1744,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
 	{
-		int yaw, pitch, length, speed, health;
+		int yaw, pitch, length, speed, health, model;
 		hwcl_flight_t flight;
 		hwcl_explosion_t	*ex2;
 
@@ -1845,61 +1849,24 @@ static void HWCL_TEntEffect (int type)
 			HWCL_TEntMuzzle (type, ex);
 			return;
 
-		default:
-			break;
+		case HWTE_LIGHTNINGBALL: model = HWM_LBALL; break;
+		case HWTE_PURIFY2_MISSILE: model = HWM_DRGNBALL; break;
+		case HWTE_SWORD_SHOT: model = HWM_VORPSHOT; break;
+		case HWTE_METEOR:
+		case HWTE_MEGAMETEOR: model = HWM_TEMPMETR; break;
+		default: model = HWM_SUCWP2P; break; /* acid */
 		}
 
-		/* the single-model flyers */
-		switch (type)
-		{
-		case HWTE_LIGHTNINGBALL:	ex = HWCL_NewFlyer (HWM_LBALL, pos, &flight); break;
-		case HWTE_PURIFY2_MISSILE:	ex = HWCL_NewFlyer (HWM_DRGNBALL, pos, &flight); break;
-		case HWTE_SWORD_SHOT:	ex = HWCL_NewFlyer (HWM_VORPSHOT, pos, &flight); break;
-		case HWTE_METEOR:
-		case HWTE_MEGAMETEOR:	ex = HWCL_NewFlyer (HWM_TEMPMETR, pos, &flight); break;
-		default:			ex = HWCL_NewFlyer (HWM_SUCWP2P, pos, &flight); break; /* acid */
-		}
+		ex = HWCL_NewFlyer (model, pos, &flight);
 		if (!ex)
 			return;
-		ex->exflags |= HWEX_COLLIDE;
-		switch (type)
-		{
-		case HWTE_PURIFY2_MISSILE:
+		ex->trail = HWCL_InitShot (ex, type, cl.time, &ex->data);
+		if (ex->trail)
+			ex->frameFunc = HWCL_UpdateShot;
+		else if (type == HWTE_PURIFY2_MISSILE)
 			ex->frameFunc = HWCL_UpdatePurify2;
-			ex->scale = 150;
-			break;
-		case HWTE_SWORD_SHOT:
-			ex->trail = rt_vorpal;
-			ex->frameFunc = HWCL_UpdateShot;
-			ex->scale = 100;
-			ex->exflags |= HWEX_STILL_FRAME;
-			ex->data = HWCL_SwordFrame (cl.time);
-			break;
-		case HWTE_METEOR:
-		case HWTE_MEGAMETEOR:
-			ex->trail = rt_smoke;
-			ex->frameFunc = HWCL_UpdateShot;
-			if (type == HWTE_MEGAMETEOR)
-			{
-				ex->scale = 230;
-				ex->flags |= DRF_TRANSLUCENT;
-			}
-			else	ex->scale = 100;
-			/* = not |=, dropping HWEX_COLLIDE, as the original did */
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = 200;
-			ex->avel[1] = 200;
-			ex->avel[2] = 200;
-			break;
-		case HWTE_ACID_BALL_FLY:
-			ex->trail = rt_acidball;
-			ex->frameFunc = HWCL_UpdateShot;
-			break;
-		case HWTE_ACID_BLOB_FLY:
+		else if (type == HWTE_ACID_BLOB_FLY)
 			ex->frameFunc = HWCL_UpdateAcidBlob;
-			ex->scale = 230;
-			break;
-		}
 		HWCL_TEntMuzzle (type, ex);
 		return;
 	}

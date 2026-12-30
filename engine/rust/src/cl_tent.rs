@@ -294,9 +294,40 @@ extern "C" fn volume_chunk(ex: &mut ExplosionMotion, size: &Vec3, scale: i32, un
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_SwordFrame"]
-extern "C" fn sword_frame(now: f64) -> f32 {
+fn sword_frame(now: f64) -> f32 {
     (16 + (now * 20.0) as i32 % 13) as f32
+}
+
+// Single-model HW flyers return an H2 trail, or zero for a native
+// callback (Purify and acid blob) or no callback (lightning ball).
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitShot"]
+extern "C" fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mut f32) -> i32 {
+    const ROTATE: i32 = 1;
+    const COLLIDE: i32 = 2;
+    const STILL_FRAME: i32 = 4;
+    ex.effect_flags = COLLIDE;
+    match kind {
+        71 => ex.scale = 150, // Purify
+        72 => {
+            ex.scale = 100;
+            ex.effect_flags |= STILL_FRAME;
+            *data = sword_frame(now);
+            return 11; // vorpal
+        }
+        74 | 76 => {
+            // Raven replaced COLLIDE rather than adding rotation to it.
+            ex.effect_flags = ROTATE;
+            ex.angular_velocity = [200.0; 3];
+            ex.scale = if kind == 76 { 230 } else { 100 };
+            if kind == 76 { ex.flags |= 128; } // translucent mega meteor
+            return 1; // smoke
+        }
+        79 => return 16, // acid ball
+        80 => ex.scale = 230, // acid blob
+        _ => {} // lightning ball
+    }
+    0
 }
 
 // Called after the trail, when this draw's frame has already been selected.
