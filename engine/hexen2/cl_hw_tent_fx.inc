@@ -890,23 +890,19 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 	}
 }
 
+extern void HWCL_BurstBolts (int ent, const vec3_t pos, int (*draw)(void),
+		int (*emit)(int, int, const vec3_t, const vec3_t));
+
+static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest)
+{
+	return HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, tag, tag, 0.5, 0,
+			HWM_STLGHTNG, -1, -1, -1, source, dest, NULL);
+}
+
 static void HWCL_LightningBurst (int ent, vec3_t pos)
 {
 	HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
-	for (int i = 0; i < 5; i++)
-	{
-		vec3_t source, dest;
-		VectorCopy (pos, source);
-		source[0] += (rand() % 30) - 15;
-		source[1] += (rand() % 30) - 15;
-		VectorCopy (source, dest);
-		dest[0] += (rand() % 80) - 40;
-		dest[1] += (rand() % 80) - 40;
-		dest[2] += 64 + (rand() % 48);
-		if (!HWCL_TEntStream (HWTE_STREAM_LIGHTNING, ent, i, i, 0.5, 0,
-				HWM_STLGHTNG, -1, -1, -1, source, dest, NULL))
-			break;
-	}
+	HWCL_BurstBolts (ent, pos, rand, HWCL_EmitBurstBolt);
 }
 
 _Static_assert (HWANIM_SWORD == 3 && HWANIM_ZAP == 4 && MLS_ABSLIGHT == 7,
