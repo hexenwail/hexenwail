@@ -46,6 +46,8 @@ mutate() {
 				# Override just one visit, not both uses of the shared row.
 				src=sv_ents_hw.rs
 				visitor=${kind,,}; bit=${sub%%|*}; action=${sub#*|}
+				# Keep Perl's $& and Rust's $rest literal for the substitution.
+				# shellcheck disable=SC2016
 				sub='s@macro_rules! '"$visitor"' \{@$&\n            ('"$bit"', \$(\$rest:tt)*) => { '"$action"' };@'
 				kind=KILL ;;
 			*) src=sv_ents_hw.rs ;;

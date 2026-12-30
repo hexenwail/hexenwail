@@ -26,7 +26,10 @@ for mutant in "$@"; do
 		ents) change='s/1\.\.sv.map.num_edicts/2..sv.map.num_edicts/' ;;
 		datagram) change='s/sv_datagram_dropped = 0/sv_datagram_dropped = 1/' ;;
 		datagram-mask) file=src/sv_artifacts.rs; change='s/presence(sc2) << 4/presence(sc2) << 3/' ;;
-		datagram-page) change='s/INV_UpdateExItem(ex, \$id, n, 0);/INV_UpdateExItem(ex, $id, n + 1, 0);/' ;;
+		datagram-page)
+			# $id is a literal Rust macro metavariable, not a shell variable.
+			# shellcheck disable=SC2016
+			change='s/INV_UpdateExItem(ex, \$id, n, 0);/INV_UpdateExItem(ex, $id, n + 1, 0);/' ;;
 		connect) change='s@Raven/H2/1.11@Raven/H2/1.10@' ;;
 		*) exit 2 ;;
 	esac
