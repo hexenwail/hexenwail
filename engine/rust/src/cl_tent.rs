@@ -56,7 +56,7 @@ pub(crate) enum ChunkTrails {
 
 impl ChunkTrails {
     // Both clients draw with H2 renderer IDs. Only meteor smoke survives
-    // contact; HW additionally jitters the start of that trail in C.
+    // contact; only HW raises and jitters the resting trail's start.
     pub(crate) fn trail(self, material: i32, moving: bool) -> Option<i32> {
         match material {
             METEOR => Some(1), // smoke
@@ -399,6 +399,7 @@ extern "C" fn chunk_impact(
 #[export_name = "HWCL_StepChunk"]
 extern "C" fn step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
+    smoke: &mut Vec3, random: extern "C" fn() -> i32,
 ) -> i32 {
     if moving == 0 {
         ex.velocity = [0.0; 3];
@@ -419,6 +420,16 @@ extern "C" fn step_chunk(
     if material == ICE {
         // Preserve the intermediate float rounding of the two C assignments.
         ex.velocity[2] = (ex.velocity[2] as f64 + fall * 0.5) as f32;
+    }
+    if material == METEOR {
+        // The renderer can advance the trail start. Never let smoke move
+        // the saved position used for collision rollback.
+        *smoke = ex.previous;
+        if moving == 0 {
+            smoke[0] += (random() % 7 - 3) as f32;
+            smoke[1] += (random() % 7 - 3) as f32;
+            smoke[2] += 16.0;
+        }
     }
     ChunkTrails::HexenWorld.trail(material, moving != 0).unwrap_or(-1)
 }

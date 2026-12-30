@@ -354,12 +354,12 @@ static dlight_t test_dlight;
 static dlight_t *CL_AllocDlight (int key) { (void)key; return &test_dlight; }
 
 static int chunk_trail;
-static float trail_start_z;
+static vec3_t trail_start;
 static void R_RocketTrail (vec3_t a, vec3_t b, int t)
 {
 	(void)b;
 	chunk_trail = t;
-	trail_start_z = a[2];
+	VectorCopy (a, trail_start);
 }
 static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
 {
@@ -1778,7 +1778,7 @@ static void test_effects (void)
 	ex->avel[0] = 42;
 	HWCL_ChunkThink (ex);
 	expect (ex->abslight == 165 && ex->origin[2] == 7 && !ex->avel[0] &&
-			ex->velocity[2] == -100 && trail_start_z == 23 && ex->oldorg[2] == 7,
+			ex->velocity[2] == -100 && trail_start[2] == 23 && ex->oldorg[2] == 7,
 			"resting meteor emits raised smoke at four-frame boundary", -1);
 	ex->data = THINGTYPE_ICE;
 	chunk_trail = -1;
@@ -1802,6 +1802,33 @@ static void test_effects (void)
 	ex->data = THINGTYPE_GREENFLESH;
 	HWCL_ChunkThink (ex);
 	expect (chunk_trail == rt_grensmoke, "green flesh uses grenade smoke", -1);
+
+	for (int resting = 0; resting <= 1; ++resting)
+	for (int seed = 1; seed <= 8; ++seed)
+	{
+		const vec3_t start = {12.5f, -21.25f, 7};
+		vec3_t expected;
+		reset_world ();
+		test_leaf.contents = resting ? CONTENTS_SOLID : CONTENTS_EMPTY;
+		ex = HWCL_NewExplosion (HWM_TEMPMETR);
+		ex->data = THINGTYPE_METEOR;
+		VectorCopy (start, ex->oldorg);
+		VectorCopy (start, expected);
+		srand (seed);
+		if (resting)
+		{
+			expected[0] += rand() % 7 - 3;
+			expected[1] += rand() % 7 - 3;
+			expected[2] += 16;
+		}
+		int next = rand();
+		srand (seed);
+		chunk_trail = -1;
+		HWCL_ChunkThink (ex);
+		expect (chunk_trail == rt_smoke && !memcmp (trail_start, expected, sizeof(expected)) &&
+			!memcmp (ex->oldorg, start, sizeof(start)) && rand() == next,
+			"only resting meteor smoke draws jitter, without moving the rollback point", seed);
+	}
 
 	/* Only fast red flesh and acid consume a collision draw. Both
 	 * effects must see the previous position, before gravity resumes. */
