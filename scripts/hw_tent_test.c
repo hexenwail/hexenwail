@@ -2102,10 +2102,17 @@ static void test_effects (void)
 			"50 ms produces two guaranteed meteors", -1);
 	expect (HWCL_MeteorBudget (0.0625, &last_roll) == 2 && last_roll == 25,
 			"slow frame leaves one inclusive quarter roll", -1);
-	ex = HWCL_NewExplosion (HWM_NULL);
-	ex->data = 160;
+	reset_world ();
+	begin (HWTE_METEOR_CRUSH);
+	put_coord3 (0, 0, 0);
+	put_short (160);
+	put_short (0);
+	run_exact (HWTE_METEOR_CRUSH, "meteor emitter packet");
+	ex = hwcl_explosions;
+	expect (ex->frameFunc == HWCL_MeteorCrushSpawnThink, "meteor emitter callback", -1);
 	host_frametime = 0.05;
-	HWCL_MeteorCrushSpawnThink (ex);
+	if (ex->frameFunc)
+		ex->frameFunc (ex);
 	expect (live_explosions () == 3, "meteor pair launched", -1);
 	ex = &hwcl_explosions[1];
 	expect (ex->velocity[2] <= -1600 && ex->velocity[2] >= -1799 && ex->avel[1] == 800 &&
@@ -2173,6 +2180,24 @@ static void test_effects (void)
 		cl.time = (n * 3) / 10.0;
 		run_frame (0);
 		expect (ex->skin == n, "ring changes skin at each 300 ms boundary", n);
+	}
+	for (int missing = 0; missing <= 1; ++missing)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "meteor emitter sound bank", missing);
+		models_missing = missing;
+		begin (HWTE_METEOR_CRUSH);
+		put_coord3 (-6, 9, 12);
+		put_short (1);
+		put_short (-2);
+		run_exact (HWTE_METEOR_CRUSH, "signed meteor distance");
+		ex = hwcl_explosions;
+		expect (live_explosions () == !missing && impact.sample && !strcmp (impact.sample, "weapons/explode.wav"),
+			"meteor sound survives missing emitter", missing);
+		if (!missing)
+			expect (ex->origin[0] == -6 && ex->origin[1] == 9 && ex->origin[2] == 12 &&
+				ex->data == -131071 && !ex->flags && ex->startTime == cl.time && ex->endTime == cl.time + .4,
+				"unlit meteor emitter keeps signed long and fixed lifetime", missing);
 	}
 	for (int ticks = -1; ticks <= 1; ++ticks)
 	{
