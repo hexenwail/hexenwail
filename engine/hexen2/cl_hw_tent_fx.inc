@@ -252,7 +252,7 @@ static void HWCL_PlayEffectSound (int type, int variant, vec3_t pos)
 {
 	int id = HWCL_EffectSound (type, variant, rand);
 	if (id >= 0)
-		HWCL_TEntSoundChan (type == HWTE_HWBONEPOWER2 ? 1 : 0, id, pos);
+		HWCL_TEntSound (id, pos);
 }
 
 _Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONERIC == 67 && HWS_BONEPHIT == 7,
@@ -1287,13 +1287,11 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWBONEPOWER2:
 	case HWTE_ICEHIT:
-	{
-		vec3_t hit = {0};
-		int variant = HWCL_ReadHitVariant (type, hit, HWCL_ReadTEntPoint, MSG_ReadByte);
-		if (variant < 0)
-			return;
+		Host_Propagate (HWCL_TryReadHitLayers (type, cl.time, host_frametime, HWCL_ReadTEntPoint, MSG_ReadByte,
 #ifdef GLQUAKE
-		HWCL_AddProjectileDecal (hit, type, variant, 0);
+				HWCL_AddProjectileDecal,
+#else
+				NULL,
 #endif
 		if (type == HWTE_HWBONEPOWER2)
 		{
@@ -1315,7 +1313,6 @@ static void HWCL_TEntEffect (int type)
 		HWCL_NewImpactSprite (HWM_ICEHIT, hit, NULL);
 		HWCL_PlayEffectSound (type, variant, hit);
 		return;
-	}
 
 	case HWTE_ICESTORM:
 		Host_Propagate (HWCL_TryReadStorm (MSG_ReadShort, HWCL_TEntEntityOrigin,

@@ -1432,7 +1432,12 @@ extern "C" fn impact_sprite(
         None => *pos,
     };
     ex.start = now;
-    ex.end = now + frames as f64 * 0.1;
+    ex.end = impact_end(now, frames);
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn impact_end(now: f64, frames: i32) -> f64 {
+    now + frames as f64 * 0.1
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1493,8 +1498,7 @@ fn spinning_flash(ex: &mut ExplosionMotion, spin: f32) {
 // Bone sends its hit byte first; ice sends it after the position.
 // Keep all 256 variants distinct from MSG_ReadByte's failure sentinel.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ReadHitVariant"]
-extern "C" fn read_hit_variant(
+fn read_hit_variant(
     kind: i32, pos: &mut Vec3, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
 ) -> i32 {
     match kind {
@@ -1505,6 +1509,47 @@ extern "C" fn read_hit_variant(
         42 if point(pos) != 0 => byte(),
         _ => -1,
     }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryReadHitLayers"]
+extern "C" fn try_read_hit_layers(
+    kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>, draw: extern "C" fn() -> i32,
+    particles: extern "C" fn(&mut Vec3),
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    chunk: extern "C" fn(*mut u8, &Vec3, i32, &ImpactChunk),
+    frames: extern "C" fn(*mut u8) -> i32,
+    sprite: extern "C" fn(*mut u8, &Vec3, f64, f64),
+    sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
+    bone: extern "C" fn(&mut Vec3, BoneParticles),
+) -> i32 {
+    let mut pos = [0.0; 3];
+    let variant = read_hit_variant(kind, &mut pos, point, byte);
+    if variant < 0 { return 0; }
+    if let Some(mark) = decal { mark(&pos, kind, variant, 0); }
+    let id = match kind {
+        36 => 5, // bone smoke
+        42 => {
+            if variant == 0 {
+                particles(&mut pos);
+            } else {
+                let count = blast_budget(kind, dt).before;
+                let status = try_impact_chunks(&pos, ICE, (variant == 2) as i32, count, resolve, chunk);
+                if status != 0 { return status; }
+            }
+            48 // ice flash, even when the shard model is missing
+        }
+        _ => unreachable!(),
+    };
+    let mut model = core::ptr::null_mut();
+    let status = resolve(id, &mut model);
+    if status != 0 { return status; }
+    if !model.is_null() { sprite(model, &pos, now, impact_end(now, frames(model))); }
+    // Secondary bone hits draw their palette only after channel 1 playback.
+    let status = sound((kind == 36) as i32, effect_sound(kind, variant, draw), &mut pos);
+    if status == 0 && kind == 36 { bone(&mut pos, bone_particles(kind, 0, draw())); }
+    status
 }
 
 // Bone and ice encode a wall hit differently. Crossbow flesh takes
