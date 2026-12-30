@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
+// Copyright (C) 2026 Hexenwail contributors.
+// Chunk materials from cl_effect.c and the integrated HW temp-entity reader.
+
+// Relative to HWM_SPLNTER1 in the HW model cache. H2 loads by name instead.
+const WOOD: i32 = 0;
+const GLASS: i32 = 4;
+const METAL: i32 = 9;
+const FLESH: i32 = 13;
+const STONE: i32 = 16;
+const CLAY: i32 = 20;
+const LEAVES: i32 = 24;
+const HAY: i32 = 27;
+const CLOTH: i32 = 30;
+const ICE: i32 = 33;
+const METEOR: i32 = 34;
+const ACID: i32 = 35;
+const GREEN_FLESH: i32 = 36;
+
+#[repr(C)]
+pub(crate) struct Debris {
+    pub model: i32,
+    pub skin: i32,
+    pub flags: i32,
+}
+
+// Both callers supply rand() % 100 at the original point in their draw order.
+// Round to float *before* comparing with double literals, notably .42 and .84.
+pub(crate) fn select(material: i32, hundredth: i32) -> Debris {
+    const TRANSLUCENT: i32 = 128;
+    const ABS_LIGHT: i32 = 7;
+    let roll = (hundredth as f64 * 0.01) as f32 as f64;
+    let quarter = hundredth / 25;
+    let third = if roll < 0.33 { 0 } else if roll < 0.66 { 1 } else { 2 };
+    let model = match material {
+        2 => WOOD + quarter,
+        3 => METAL + quarter,
+        4 => FLESH + third,
+        6 | 24 => CLAY + quarter,
+        7 => LEAVES + third,
+        8 => HAY + third,
+        10 => CLOTH + third,
+        11 | 15 => {
+            let i = [0.14, 0.28, 0.42, 0.56, 0.70, 0.84].partition_point(|&p| roll >= p) as i32;
+            let (a, b) = if material == 11 { (WOOD, LEAVES) } else { (METAL, CLOTH) };
+            (if i % 2 == 0 { a } else { b }) + i / 2
+        }
+        12..=14 => {
+            let (a, b) = match material {
+                12 => (WOOD, METAL),
+                13 => (WOOD, STONE),
+                _ => (METAL, STONE),
+            };
+            (if (roll * 8.0) as i32 % 2 == 0 { a } else { b }) + quarter
+        }
+        16 | 17 | 19 | 20 => GLASS + (roll * 5.0) as i32,
+        18 => ICE,
+        21 => ACID,
+        22 => METEOR,
+        23 => GREEN_FLESH + third,
+        _ => STONE + quarter,
+    };
+    let (skin, flags) = match material {
+        9 | 24 => (1, 0),
+        16 => (3, TRANSLUCENT),
+        18 => (0, TRANSLUCENT | ABS_LIGHT),
+        19 => (1, TRANSLUCENT),
+        20 => (2, 0),
+        _ => (0, 0),
+    };
+    Debris { model, skin, flags }
+}
+
+#[no_mangle]
+pub(crate) extern "C" fn HWCL_SelectDebris(material: i32, hundredth: i32) -> Debris {
+    // HW dirt is brown stone; H2 bone is not a recognized HW material.
+    select(match material { 25 => 9, 24 => 1, other => other }, hundredth)
+}
+
+impl Debris {
+    #[cfg(feature = "engine_storage")]
+    pub(crate) fn name(&self) -> &'static core::ffi::CStr {
+        const NAMES: [&core::ffi::CStr; 39] = [
+            c"models/splnter1.mdl", c"models/splnter2.mdl", c"models/splnter3.mdl", c"models/splnter4.mdl",
+            c"models/shard1.mdl", c"models/shard2.mdl", c"models/shard3.mdl", c"models/shard4.mdl", c"models/shard5.mdl",
+            c"models/metlchk1.mdl", c"models/metlchk2.mdl", c"models/metlchk3.mdl", c"models/metlchk4.mdl",
+            c"models/flesh1.mdl", c"models/flesh2.mdl", c"models/flesh3.mdl",
+            c"models/schunk1.mdl", c"models/schunk2.mdl", c"models/schunk3.mdl", c"models/schunk4.mdl",
+            c"models/clshard1.mdl", c"models/clshard2.mdl", c"models/clshard3.mdl", c"models/clshard4.mdl",
+            c"models/leafchk1.mdl", c"models/leafchk2.mdl", c"models/leafchk3.mdl",
+            c"models/hay1.mdl", c"models/hay2.mdl", c"models/hay3.mdl",
+            c"models/clthchk1.mdl", c"models/clthchk2.mdl", c"models/clthchk3.mdl",
+            c"models/shard.mdl", c"models/tempmetr.mdl", c"models/sucwp2p.mdl",
+            c"models/sflesh1.mdl", c"models/sflesh2.mdl", c"models/sflesh3.mdl",
+        ];
+        NAMES[self.model as usize]
+    }
+}
