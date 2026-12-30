@@ -176,7 +176,9 @@ fn flight_radians(byte: i32) -> f32 {
 #[repr(C)]
 struct RainFlight {
     flight: Flight,
-    spread: Vec3,
+    right: Vec3,
+    count: i32,
+    scale: i32,
     side_scale: i32,
 }
 
@@ -185,18 +187,19 @@ struct RainFlight {
 extern "C" fn rain_flight(
     yaw: i32, pitch: i32, length: i32, health: i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+    basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
 ) -> RainFlight {
-    // Spread uses a true turn, not the model's 6.28. Both conversions
-    // start with the same rounded radians and float multiplication.
-    let spread = |byte: i32| {
-        let rad = flight_radians(byte);
-        ((rad * 360.0) as f64 / core::f64::consts::TAU) as f32
-    };
-    RainFlight {
-        flight: launch(yaw, pitch, 800, length as f64 * 0.3 / 240.0, direction),
-        spread: [spread(pitch), spread(yaw), 0.0],
-        side_scale: (health - 90).max(0),
+    let flight = launch(yaw, pitch, 800, length as f64 * 0.3 / 240.0, direction);
+    let side_scale = (health - 90).max(0);
+    let mut right = [0.0; 3];
+    if side_scale > 0 {
+        // Spread uses a true turn, not the model's 6.28. Both conversions
+        // start with the same rounded radians and float multiplication.
+        let spread = |byte| ((flight_radians(byte) * 360.0) as f64 / core::f64::consts::TAU) as f32;
+        let mut angles = [spread(pitch), spread(yaw), 0.0];
+        basis(&mut angles, &mut [0.0; 3], &mut right, &mut [0.0; 3]);
     }
+    RainFlight { flight, right, count: if side_scale > 0 { 3 } else { 1 }, scale: health, side_scale }
 }
 
 // Numeric prefix of hwcl_explosion_t. The model, callbacks and renderer
@@ -234,15 +237,15 @@ extern "C" fn init_flyer(ex: &mut ExplosionMotion, pos: &Vec3, flight: &Flight, 
 #[export_name = "HWCL_InitRainDrop"]
 extern "C" fn init_rain_drop(
     ex: &mut ExplosionMotion, pos: &Vec3, rain: &RainFlight, now: f64,
-    right: &Vec3, part: i32, health: i32,
+    part: i32,
 ) {
     init_flyer(ex, pos, &rain.flight, now);
     ex.effect_flags |= 2; // HWEX_COLLIDE
     if part == 0 {
-        ex.scale = health;
+        ex.scale = rain.scale;
     } else {
         let offset = if part == 1 { 7.0 } else { -7.0 };
-        for (coord, axis) in ex.origin.iter_mut().zip(right) {
+        for (coord, axis) in ex.origin.iter_mut().zip(&rain.right) {
             *coord += offset * axis;
         }
         ex.scale = rain.side_scale;
