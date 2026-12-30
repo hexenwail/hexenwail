@@ -167,7 +167,6 @@ static struct
 	int cdtrack;
 	int chokecount;
 	int piv;
-	int playerclass[HWCL_MAX_CLIENTS];
 	int playerlevel[HWCL_MAX_CLIENTS];
 	float maxspeed;
 	float entgravity;
@@ -190,11 +189,11 @@ typedef struct
 
 static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
-_Static_assert (MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
+_Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
 extern int HWCL_ClampPlayerClass (int playerclass);
-extern qboolean HWCL_SetPlayerPresentation (hwcl_player_presentation_t *presentation,
-		const char *skin, int playerclass, int topcolor, int bottomcolor);
+extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
+		int *levels);
 
 typedef struct
 {
@@ -255,7 +254,6 @@ extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 /* pmove.c's player box, for other players in the prediction's physents */
 extern vec3_t player_mins, player_maxs, player_maxs_crouch;
 
-static void HWCL_SetPlayerClass (int slot, int playerclass);
 static void HWCL_PredictFrame (void);
 static void HWCL_PredictTrace (void);
 /* cl_hw_tent_fx.inc, included further down */
@@ -519,7 +517,12 @@ static void HWCL_ParseServerData (void)
 	cl.viewentity = hwcl_playernum + 1;
 	hwcl_server_state.viewentity = cl.viewentity;
 	if (hwcl_playernum >= 0 && hwcl_playernum < HWCL_MAX_CLIENTS)
-		HWCL_SetPlayerClass (hwcl_playernum, (int)cl_playerclass.value);
+	{
+		int playerclass = HWCL_ClampPlayerClass ((int)cl_playerclass.value);
+		hwcl_player_presentation[hwcl_playernum].playerclass = playerclass;
+		hwcl_player_presentation[hwcl_playernum].translation_dirty = true;
+		cl.scores[hwcl_playernum].playerclass = (float)playerclass;
+	}
 
 	Con_Printf ("HexenWorld protocol %d, game %s, level %s (player %d%s).\n",
 			hwcl_protocol, data.gamedir, data.levelname, data.player,
@@ -806,48 +809,12 @@ static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent)
 	}
 }
 
-static void HWCL_SetPlayerClass (int slot, int playerclass)
+static void HWCL_UpdateIdentity (int command)
 {
-	hwcl_player_presentation_t *presentation;
-
-	if (slot < 0 || slot >= HWCL_MAX_CLIENTS)
-		return;
-	presentation = &hwcl_player_presentation[slot];
-	playerclass = HWCL_ClampPlayerClass (playerclass);
-	if (presentation->playerclass != playerclass)
-	{
-		presentation->playerclass = playerclass;
-		presentation->translation_dirty = true;
-	}
-	hwcl_server_state.playerclass[slot] = playerclass;
-	if (cl.scores)
-		cl.scores[slot].playerclass = (float)playerclass;
-}
-
-static void HWCL_UpdatePlayerPresentation (int slot, const char *userinfo)
-{
-	hwcl_player_presentation_t *presentation;
-	int playerclass, topcolor, bottomcolor;
-
-	if (slot < 0 || slot >= HWCL_MAX_CLIENTS)
-		return;
-	/* HWCL_InfoValue reuses one buffer. Borrow the skin last, after all
-	 * numeric conversions, so no intermediate skin copy is needed. */
-	playerclass = atoi (HWCL_InfoValue (userinfo, "playerclass"));
-	topcolor = atoi (HWCL_InfoValue (userinfo, "topcolor"));
-	bottomcolor = atoi (HWCL_InfoValue (userinfo, "bottomcolor"));
-	presentation = &hwcl_player_presentation[slot];
-	HWCL_SetPlayerPresentation (presentation, HWCL_InfoValue (userinfo, "skin"),
-			playerclass, topcolor, bottomcolor);
-	hwcl_server_state.playerclass[slot] = presentation->playerclass;
-	if (cl.scores)
-	{
-		cl.scores[slot].colors = (presentation->topcolor << 4) |
-			presentation->bottomcolor;
-		cl.scores[slot].playerclass = (float)presentation->playerclass;
-	}
-	/* A userinfo update can arrive after the player's first playerinfo. */
-	HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1]);
+	int slot = HWCL_ReadIdentity (command, hwcl_player_presentation,
+			hwcl_server_state.playerlevel);
+	if (slot >= 0)
+		HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1]);
 }
 
 static void HWCL_ParseDamage (void)
@@ -1299,20 +1266,8 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseMuzzleFlash ();
 			break;
 		case HW_SVC_UPDATEUSERINFO:
-			{
-				int slot = MSG_ReadByte ();
-				int uid = MSG_ReadLong ();
-				const char *userinfo = MSG_ReadString ();
-				const char *name;
-				(void)uid;
-				if (slot >= 0 && slot < cl.maxclients && cl.scores)
-				{
-					name = HWCL_InfoValue (userinfo, "name");
-					q_strlcpy (cl.scores[slot].name, name,
-							sizeof(cl.scores[slot].name));
-					HWCL_UpdatePlayerPresentation (slot, userinfo);
-				}
-			}
+		case HW_SVC_UPDATEPCLASS:
+			HWCL_UpdateIdentity (command);
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ParseDownload ();
@@ -1405,18 +1360,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_PLAYER_SOUND:
 			Host_Propagate (HWCL_TrySound (HW_SVC_PLAYER_SOUND));
-			break;
-		case HW_SVC_UPDATEPCLASS:
-			{
-				int slot = MSG_ReadByte ();
-				int packed = MSG_ReadByte ();
-				if (slot >= 0 && slot < HWCL_MAX_CLIENTS && cl.scores)
-				{
-					HWCL_SetPlayerClass (slot, (packed >> 5) & 7);
-					hwcl_server_state.playerlevel[slot] = packed & 31;
-					HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1]);
-				}
-			}
 			break;
 		case HW_SVC_HASKEY:
 		case HW_SVC_NONEHASKEY:
