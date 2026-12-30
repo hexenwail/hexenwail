@@ -7,6 +7,8 @@
 #include <assert.h>
 #include <setjmp.h>
 
+extern qmodel_t *player_models[MAX_PLAYER_CLASS];
+
 #define HW_SVC_NOP 1
 #define HW_SVC_SOUND 6
 #define HW_SVC_PRINT 8
@@ -2371,6 +2373,50 @@ static void packed_poses (void)
 	assert (ents[0].model == &model && ents[0].scale == 10 && !ents[0].angles[1] && !ents[0].angles[2]);
 }
 
+static void hw_model_list (void)
+{
+	extern const char *cancel_precache;
+	extern int world_builds, cancel_world;
+	static const char sparse[][MAX_QPATH] = {"", "", "player.mdl"};
+	static const char no_world[][MAX_QPATH] = {"", "missing", "*1"};
+	static const char names[][MAX_QPATH] = {"", "maps/start.bsp", "", "player.mdl", "missing", "*2"};
+	int missing;
+
+	cl.model_precache[MAX_MODELS - 1] = &model;
+	cancel_precache = no_world[2];
+	assert (!HWCL_TryLoadModels (no_world, 3, &missing) && missing == 1);
+	assert (!cl.model_precache[1] && !cl.model_precache[MAX_MODELS - 1]);
+	cancel_precache = names[3];
+	assert (HWCL_TryLoadModels (names, 6, &missing) == 3);
+	assert (cl.model_precache[1] && !cl.model_precache[2] && !cl.model_precache[3]);
+	cancel_precache = NULL;
+	assert (!HWCL_TryLoadModels (names, 6, &missing) && missing == 4);
+	assert (!strcmp (cl.model_precache[3]->name, "player.mdl") && !cl.model_precache[5]);
+	/* HW must replace local reservations even for classes unavailable in H2. */
+	for (int i = 0; i < MAX_PLAYER_CLASS; ++i)
+		player_models[i] = &model;
+	cancel_precache = "necro.mdl";
+	assert (HWCL_TryLoadModels (names, 4, &missing) == 3 && !missing);
+	assert (player_models[0] == cl.model_precache[3]);
+	assert (!strcmp (player_models[1]->name, "crusader.mdl"));
+	assert (player_models[2] == &model && player_models[4] == &model);
+	cancel_precache = NULL;
+	assert (!world_builds);
+	cancel_world = 1;
+	assert (HWCL_TryLoadModels (names, 4, &missing) == 3 && !missing);
+	assert (world_builds == 1);
+	cancel_world = 0;
+	assert (!HWCL_TryLoadModels (names, 4, &missing) && !missing);
+	assert (player_models[2] && player_models[2] != &model);
+	assert (!strcmp (player_models[3]->name, "assassin.mdl"));
+	assert (!player_models[4]);
+	assert (world_builds == 2);
+	assert (!HWCL_TryLoadModels (sparse, 3, &missing) && missing == 1);
+	assert (!HWCL_TryLoadModels (names, 1, &missing) && missing == 1);
+	assert (world_builds == 2);
+	assert (!cl.model_precache[1] && !cl.model_precache[3]);
+}
+
 static void hw_sound_list (void)
 {
 	extern const char *cancel_precache;
@@ -2396,6 +2442,7 @@ int main (void)
 	const int h2[] = {18, 19, 20, 21, 100};
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
+	hw_model_list ();
 	cl.worldmodel = cl.model_precache[300] = &model;
 	precache_lists ();
 	hw_sound_list ();

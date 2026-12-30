@@ -20,11 +20,7 @@ extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES])
 extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
 extern int HWCL_TryLoadSounds (const char names[][MAX_QPATH], int count);
-extern int CL_TryLoadWorld (const char *map, const char *name, qmodel_t **out);
-extern int CL_TryModelStatus (int index, int total);
-extern int Host_TryLoadModel (const char *name, qmodel_t **model);
-extern void CL_InstallWorld (void);
-extern int CL_TryBuildWorld (void);
+extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count, int *missing);
 
 _Static_assert(MAX_QPATH == 64 && sizeof(hwcl_serverdata_t) == 1096,
 		"cl_hw_serverdata.rs wire scratch layout");
@@ -170,7 +166,6 @@ static int hwcl_view_drawflags;
  * svc_serverdata so a reconnect can be seen happening. */
 static unsigned int hwcl_players_seen;
 
-extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 /* pmove.c's player box, for other players in the prediction's physents */
 extern vec3_t player_mins, player_maxs, player_maxs_crouch;
 
@@ -210,62 +205,18 @@ static void HWCL_LoadStrings (void)
 /* Returns false when the world model (index 1) did not load. */
 static qboolean HWCL_LoadModels (void)
 {
-	qmodel_t *model;
-	char mapname[MAX_QPATH];
-	int i;
+	int missing;
 
-	memset (cl.model_precache, 0, sizeof(cl.model_precache));
-	for (i = 1; i < hwcl_model_count; i++)
-	{
-		if (!hwcl_model_names[i][0])
-			continue;
-		if (i == 1)
-		{
-			COM_FileBase (hwcl_model_names[1], mapname, sizeof(mapname));
-			Host_Propagate (CL_TryLoadWorld (mapname, hwcl_model_names[i], &model));
-		}
-		else
-		{
-			Host_Propagate (CL_TryModelStatus (i, hwcl_model_count - 1));
-			Host_Propagate (Host_TryLoadModel (hwcl_model_names[i], &model));
-		}
-		/* Index 1 is the world: the caller reports that one and disconnects,
-		 * because by here a download has already been attempted for it.
-		 * Stop at once: the "*N" brush models right after it are submodels
-		 * of that BSP, so without it index 2 always fails, and failing it
-		 * here would Host_Error with a generic missing-model message before
-		 * the caller could say the map could not be downloaded. */
-		if (!model && i == 1)
-			return false;
-		if (!model)
-			Host_Error ("HexenWorld missing model: %s\n"
-				"Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n"
-				"Siege additionally needs siege/maps/siege.bsp and its mod assets.",
-				hwcl_model_names[i],
-				fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
-		cl.model_precache[i] = model;
-	}
+	Host_Propagate (HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count, &missing));
+	if (missing == 1)
+		return false; /* The download caller reports a missing map. */
+	if (missing)
+		Host_Error ("HexenWorld missing model: %s\n"
+			"Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n"
+			"Siege additionally needs siege/maps/siege.bsp and its mod assets.",
+			hwcl_model_names[missing],
+			fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
 
-	/* Every time, not only when the slot is NULL.  A local game before the
-	 * connect leaves these pointing at slots CL_ParseServerInfo reserved
-	 * with Mod_FindName.  Mod_ClearAll wipes, name and all, every slot that
-	 * is not a cache-held alias model: one reserved and never loaded (the
-	 * Demoness's, when the local progs did not precache her), or one held on
-	 * the hunk (an enhanced-model substitute).  The stale pointer then
-	 * reached Mod_Extradata the first time a Demoness was drawn:
-	 * "Mod_LoadModel:  not found" and the client died (#689).  Mod_ForName
-	 * returns a loaded slot at once, and NULL for a model that is not
-	 * there (succubus.mdl without the mission pack), which every user of
-	 * player_models[] already allows for. */
-	for (i = 0; i < MAX_PLAYER_CLASS; i++)
-		player_models[i] = Mod_ForName (game_classes[i].model, false);
-
-	if (!cl.model_precache[1])
-		return false;
-
-	CL_InstallWorld ();
-	COM_FileBase (hwcl_model_names[1], cl.mapname, sizeof(cl.mapname));
-	Host_Propagate (CL_TryBuildWorld ());
 	HWCL_LoadStrings ();
 	return true;
 }

@@ -3066,6 +3066,10 @@ extern "C" {
     fn Sbar_Changed();
     fn SB_InvChanged();
     fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
+    fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
+    fn Game_ClassAvailable(class: i32) -> i32;
+    fn CL_ClassModel(index: i32) -> *const c_char;
+    fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
     fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
     fn Host_TryLoadingStatus(text: *const c_char) -> i32;
     fn SCR_LoadingTick();
@@ -3352,8 +3356,7 @@ unsafe extern "C" fn hw_load_sounds(names: *const [c_char; 64], count: i32) -> i
 /// # Safety
 /// Supply two terminated paths and a disjoint writable model output, all
 /// stable through the synchronous engine-thread loading callbacks.
-#[export_name = "CL_TryLoadWorld"]
-unsafe extern "C" fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -> i32 {
+unsafe fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -> i32 {
     report!(Host_TryLoadingStatus, c"Loading map %s", map);
     invoke!(SCR_LoadingTick);
     // SAFETY: The host consumes the supplied name and publishes to the live output.
@@ -3362,17 +3365,91 @@ unsafe extern "C" fn load_world(map: *const c_char, name: *const c_char, out: *m
 
 /// # Safety
 /// Run on the client thread with synchronous loading-status callbacks.
-#[export_name = "CL_TryModelStatus"]
-unsafe extern "C" fn model_status(index: i32, total: i32) -> i32 {
+unsafe fn model_status(index: i32, total: i32) -> i32 {
     report!(Host_TryLoadingStatus, c"Precaching models %d/%d", index, total);
     // SAFETY: The status call returned before the synchronous loading tick.
     unsafe { Cmd_TryInvoke(SCR_LoadingTick) }
 }
 
 /// # Safety
+/// The client owns the MODELS slots and a separate missing-index output.
+/// The finalized list has count <= MODELS stable, terminated MAX_QPATH rows.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryLoadModels"]
+unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, missing: *mut i32) -> i32 {
+    // SAFETY: Clear stale map handles, including slots beyond the new list.
+    unsafe {
+        ptr::write_bytes(F.models, 0, MODELS as usize);
+        *missing = 0;
+    }
+    for index in 1..count {
+        // SAFETY: The list reader bounds count. Empty rows retain their indices.
+        let name = unsafe { names.add(index as usize).cast::<c_char>() };
+        if unsafe { *name } == 0 { continue; }
+        let mut model = ptr::null_mut();
+        if index == 1 {
+            let mut map = [0; 64];
+            // SAFETY: The basename and model outputs are disjoint stack locals.
+            unsafe { COM_FileBase(name, map.as_mut_ptr(), map.len()) };
+            checked!(unsafe { load_world(map.as_ptr(), name, &mut model) });
+        } else {
+            // SAFETY: No client borrow spans either synchronous callback.
+            checked!(unsafe { model_status(index, count - 1) });
+            checked!(unsafe { Host_TryLoadModel(name, &mut model) });
+        }
+        if model.is_null() {
+            // Stop before a missing BSP's inline models obscure the map error.
+            // SAFETY: The caller reads this slot only after a normal return.
+            unsafe { *missing = index };
+            return 0;
+        }
+        // SAFETY: Resolve the bounded destination after loading succeeded.
+        unsafe { *F.models.add(index as usize) = model };
+    }
+    // SAFETY: The model list is complete and the host owns the class paths.
+    checked!(unsafe { refresh_player_models(true) });
+    // An empty or sparse list may have skipped slot one altogether. Report
+    // the same map download failure as a BSP that could not be opened.
+    // SAFETY: The fixed precache has a world slot even for an empty list.
+    if unsafe { *F.models.add(1) }.is_null() {
+        unsafe { *missing = 1 };
+        return 0;
+    }
+    // SAFETY: Only a loaded row one reaches here. Publish both world pointers
+    // and the final map name before the renderer can observe the new map.
+    unsafe {
+        install_world();
+        set_map_name(names.add(1).cast());
+        build_world()
+    }
+}
+
+/// # Safety
+/// Run on the client thread with the class table and model cache installed.
+unsafe fn refresh_player_models(hw: bool) -> i32 {
+    for i in 0..5 {
+        // SAFETY: Five fixed slots match the zero-based class paths. No
+        // reference to the bank survives a checked host callback.
+        let slot = unsafe { &raw mut player_models[i] };
+        if hw {
+            // Mod_ClearAll can invalidate even non-null H2 reservations (#689).
+            // Reload every class, allowing a missing mission-pack model to clear it.
+            // SAFETY: The class path is static; the host writes only this slot.
+            checked!(unsafe { Host_TryLoadModel(CL_ClassModel(i as i32), slot) });
+        } else if unsafe { Game_ClassAvailable(i as i32 + 1) } != 0 {
+            // SAFETY: H2 reserves only locally available classes (one-based IDs).
+            checked!(unsafe { Host_TryFindModel(CL_ClassModel(i as i32), slot) });
+        } else {
+            // SAFETY: The unavailable class has no model for this map.
+            unsafe { *slot = ptr::null_mut() };
+        }
+    }
+    0
+}
+
+/// # Safety
 /// Own the model precache, world pointer and entity pool on the client thread.
-#[export_name = "CL_InstallWorld"]
-unsafe extern "C" fn install_world() {
+unsafe fn install_world() {
     // SAFETY: Slot one is the world; entity zero is the fixed world entity.
     let world = unsafe { *F.models.add(1) };
     // SAFETY: Both outputs are independent fields of the active client layout.
@@ -3383,9 +3460,15 @@ unsafe extern "C" fn install_world() {
 }
 
 /// # Safety
+/// Supply a terminated world path separate from the live client map name.
+unsafe fn set_map_name(path: *const c_char) {
+    // SAFETY: Both client layouts expose the 40-byte cl.mapname field.
+    unsafe { COM_FileBase(path, F.map_name, 40) };
+}
+
+/// # Safety
 /// Run on the client thread after installing the world and renderer callbacks.
-#[export_name = "CL_TryBuildWorld"]
-unsafe extern "C" fn build_world() -> i32 {
+unsafe fn build_world() -> i32 {
     // SAFETY: The host consumes a static status string.
     checked!(unsafe { Host_TryLoadingStatus(c"Building world".as_ptr()) });
     invoke!(SCR_LoadingTick);
@@ -3423,13 +3506,10 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn BGM_Resume();
         fn CL_SetupIntermission(index: i32);
         fn GL_PostProcess_ResetWaterwarpPreview();
-        fn Game_ClassAvailable(class: i32) -> i32;
-        fn CL_ClassModel(index: i32) -> *const c_char;
         fn Host_TryPollMessage(result: *mut i32) -> i32;
         fn Host_TrySendNop() -> i32;
         fn Sys_DoubleTime() -> f64;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
-        fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
         fn Cbuf_AddText(text: *const c_char);
         fn SbarQ_Finale(text: *const c_char);
         fn SbarQ_FinaleQuakeMaps(text: *const c_char);
@@ -3440,7 +3520,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn CL_Muzzle_NewEntity(index: i32);
         fn CL_Muzzle_Removed(index: i32);
         fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
-        fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
         fn Host_LoadStrings();
         fn CL_LoadPuzzleStrings();
         fn CL_LoadInfoStrings();
@@ -3510,7 +3589,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 }
             }
             // SAFETY: The terminated world path and 40-byte map name are disjoint.
-            FileBase => unsafe { COM_FileBase(packet.s, F.map_name, 40) },
+            FileBase => unsafe { set_map_name(packet.s) },
             // SAFETY: Status consumes two scalar counts on the loading thread.
             ModelStatus => checked!(unsafe { model_status(packet.index, packet.models - 1) }),
             BuildWorld => {
@@ -3649,18 +3728,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             WorldName => report!(Host_TryPacketMap, c"World model: %s\n", packet.s),
             Report => report!(Host_TryPacketMap, c"Precache: %d/%d models, %d/%d sounds\n",
                 packet.models - 1, MODELS - 1, packet.sounds - 1, packet.x - 1),
-            PlayerModels => {
-                for i in 0..5 {
-                    // SAFETY: The five class-model slots have fixed addresses.
-                    let slot = unsafe { &raw mut player_models[i] };
-                    // SAFETY: Class availability expects one-based indices 1..=5.
-                    if unsafe { Game_ClassAvailable(i as i32 + 1) } != 0 {
-                        // SAFETY: The matching zero-based class path is terminated and
-                        // the checked callback fills only this fixed model slot.
-                        checked!(unsafe { Host_TryFindModel(CL_ClassModel(i as i32), slot) });
-                    } else { unsafe { *slot = ptr::null_mut(); } }
-                }
-            }
+            // SAFETY: H2 signon owns the class slots and the active model cache.
+            PlayerModels => checked!(unsafe { refresh_player_models(false) }),
             FinishInfo => {
                 // SAFETY: All server-info actions have released their client borrows.
                 unsafe { CL_RecalcView(); }

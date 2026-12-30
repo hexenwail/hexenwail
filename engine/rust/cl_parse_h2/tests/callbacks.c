@@ -282,7 +282,10 @@ lightstyle_t cl_lightstyle[MAX_LIGHTSTYLES];
 #if !defined(TEST_WIRE) && !defined(TEST_BASELINE) && !defined(TEST_MUSIC)
 cvar_t precache, bgmtype;
 #endif
-const game_class_t game_classes[MAX_PLAYER_CLASS] = {{.model="player.mdl"}};
+const game_class_t game_classes[MAX_PLAYER_CLASS] = {
+	{.model="player.mdl"}, {.model="crusader.mdl"}, {.model="necro.mdl"},
+	{.model="assassin.mdl"}, {.model="missing"}
+};
 qboolean Game_ClassAvailable(int n) { EV("%d", n); return n == 1; }
 qboolean Game_HasPortals(void) { EV("%d", cl_protocol); return cl_protocol >= 19; }
 int quake_mode, poll_result;
@@ -327,11 +330,18 @@ qmodel_t *Mod_FindName(const char *s)
 	models[i].path_id = i;
 	return &models[i];
 }
-qmodel_t *Mod_ForName(const char *s, qboolean crash) { EV("%s %d", s, crash); return Mod_FindName(s); }
 #ifdef TEST_BASELINE
 const char *cancel_precache;
 int sound_finishes;
 #endif
+qmodel_t *Mod_ForName(const char *s, qboolean crash)
+{
+	EV("%s %d", s, crash);
+#ifdef TEST_BASELINE
+	if (cancel_precache && !strcmp(cancel_precache, s)) Host_EndGame("precache cancelled");
+#endif
+	return Mod_FindName(s);
+}
 sfx_t *S_PrecacheSound(const char *s)
 {
 	static sfx_t sample;
@@ -400,7 +410,20 @@ RECORD(GL_PostProcess_ResetWaterwarpPreview)
 RECORD(Host_LoadStrings)
 RECORD(Hunk_Check)
 RECORD(IN_ActivateMouse)
+#ifdef TEST_BASELINE
+int world_builds, cancel_world;
+void R_NewMap(void)
+{
+	assert(cl.worldmodel && cl.worldmodel == cl.model_precache[1]);
+	assert(cl_entities[0].model == cl.worldmodel);
+	/* Replay COM_FileBase copies the supplied path verbatim. */
+	assert(!strcmp(cl.mapname, cl.worldmodel->name));
+	world_builds++;
+	if (cancel_world) Host_EndGame("world build cancelled");
+}
+#else
 RECORD(R_NewMap)
+#endif
 #ifndef TEST_BASELINE
 RECORD(SB_InvChanged)
 #endif
