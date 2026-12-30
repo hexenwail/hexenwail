@@ -499,6 +499,10 @@ typedef struct {
 	vec3_t origin;
 	int yaw, pitch, force, style, distance, speed, length, health;
 } hwcl_directional_t;
+extern void HWCL_EmitRain (const hwcl_directional_t *packet, qmodel_t *model,
+		void (*direction)(float, float, float, vec3_t),
+		void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
+		void (*emit)(qmodel_t *, const vec3_t, const hwcl_flight_t *, int));
 extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void));
 extern int HWCL_TryShot (int type, const hwcl_directional_t *packet,
@@ -1151,6 +1155,18 @@ static void HWCL_EmitFlame (const hwcl_flame_launch_t *launch, int step)
 	hwcl_explosion_t *ex = HWCL_NewExplosion (launch->model);
 	if (ex)
 		HWCL_PlaceFlame (ex, launch, cl.time, ex->model->numframes, step, HWCL_FlameEmpty, rand);
+}
+
+static void HWCL_EmitRainDrop (qmodel_t *model, const vec3_t pos, const hwcl_flight_t *flight, int scale)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_InitFlyer (ex, pos, flight, cl.time);
+	ex->exflags |= HWEX_COLLIDE;
+	ex->scale = scale;
+	ex->trail = rt_blood;
+	ex->frameFunc = HWCL_UpdateShot;
+	HWCL_TEntMuzzle (HWTE_BLOODRAIN, ex);
 }
 
 /* Everything with a fixed payload.  Reads exactly the fields the original

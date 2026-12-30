@@ -255,6 +255,12 @@ static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 	VectorSet (f, 1, 0, 0); VectorCopy (basis_right, r); VectorSet (u, 0, 0, 1);
 }
 
+static void diagonal_basis (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
+{
+	AngleVectors (angles, f, r, u);
+	VectorSet (r, .25f, -.5f, .75f);
+}
+
 typedef struct { const char *name; int numframes; } qmodel_t;
 typedef struct { const char *name; } sfx_t;
 typedef struct { int contents; } mleaf_t;
@@ -4014,6 +4020,21 @@ static void test_muzzle_hooks (void)
 		}
 	}
 	VectorSet (basis_right, 0, -1, 0);
+
+	for (int cancel = 0; cancel <= 1; ++cancel)
+	{
+		reset_world ();
+		muzzle_ncalls = 0;
+		models_missing = !cancel;
+		cancel_model = cancel ? 3 : 0;
+		begin (HWTE_BLOODRAIN);
+		put_coord3 (1, 2, 3);
+		put_bytes (4, 255);
+		run_exact (HWTE_BLOODRAIN, "unavailable rain model");
+		expect (!live_explosions () && !muzzle_ncalls && host_status == cancel_model,
+				"unavailable rain model suppresses all drops", cancel);
+		cancel_model = 0;
+	}
 
 	for (i = 0; i < sizeof(flyers) / sizeof(flyers[0]); i++)
 	{
