@@ -878,6 +878,55 @@ static void test_effects (void)
 					HWTE_CHAINLIGHTNING);
 	}
 
+	for (r = 0; r < 2; ++r)
+	{
+		int type = r ? HWTE_PURIFY2_EXPLODE : HWTE_PURIFY1_EFFECT;
+		reset_world ();
+		begin (type);
+		put_coord3 (10, 20, 30);
+		if (!r)
+		{
+			put_byte (0);
+			put_byte (0);
+			put_short (-80);
+		}
+		run_exact (type, "Purify impact");
+		ex = hwcl_explosions;
+		expect (ex->model == HWCL_TEntModel (r ? HWM_XPLOD29 : HWM_FCIRCLE) &&
+				ex->origin[0] == (r ? 10 : -70) && ex->flags == MLS_ABSLIGHT &&
+				ex->abslight == 128 && ex->scale == 100 && ex->startTime == cl.time &&
+				ex->endTime == cl.time + 0.25, "Purify lights the signed endpoint or blast centre", type);
+	}
+
+	for (r = 0; r < 3; ++r)
+	{
+		int next;
+		reset_world ();
+		models_missing = r == 2;
+		begin (HWTE_LINE_EXPLOSION);
+		put_coord3 (0, 0, 0);
+		put_coord3 (r ? 240 : 79, 0, 0);
+		srand (42);
+		run_exact (HWTE_LINE_EXPLOSION, "mirrored explosion");
+		next = rand ();
+		expect (live_explosions () == (r == 1 ? 6 : 0), "line needs a full step and a model", r);
+		srand (42);
+		for (n = 0; r && n < 6; ++n)
+		{
+			double start, end, ratio = (n % 3) / 3.0f;
+			(void)rand (); /* model */
+			if (models_missing)
+				continue;
+			start = cl.time + ratio * 0.75;
+			end = start + 5 * (0.025 + rand () * (1.0 / RAND_MAX) * 0.01);
+			ex = &hwcl_explosions[n];
+			expect (ex->origin[0] == 120 + (n % 3) * (n < 3 ? 40 : -40) &&
+					ex->scale == 200 - (int)(150 * ratio) && ex->startTime == start &&
+					ex->endTime == end && ex->abslight == 128, "line restarts at midpoint", n);
+		}
+		expect (rand () == next, "line draws duration only for loaded models", r);
+	}
+
 	/* a reflect count far past the original's four-point array */
 	reset_world ();
 	stream_calls = 0;
