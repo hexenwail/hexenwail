@@ -94,21 +94,20 @@ extern "C" fn begin_message(ravens: &mut i32, missiles: &mut i32, serial: &mut u
 
 // Spin follows render time, but muzzle tracking consumes each message once,
 // including empty messages that retire the previous pool.
-#[export_name = "HWCL_AdvancePackedFrame"]
-extern "C" fn advance_frame(spin: &mut [f32; 3], dt: f64, serial: u32, handed: &mut u32) -> i32 {
-    spin[1] = (f64::from(spin[1]) + dt * 300.0) as f32;
-    spin[2] = (f64::from(spin[2]) + dt * 400.0) as f32;
-    (core::mem::replace(handed, serial) != serial) as i32
-}
-
-// Slide indices follow message order, not draw order. Missing models
-// still occupy their original slots even though rendering skips them.
-#[export_name = "HWCL_ProjectPool"]
-extern "C" fn project_pool(
+// Return -1 only for an already handed-off message; zero is a fresh empty pool.
+#[export_name = "HWCL_PreparePackedFrame"]
+extern "C" fn prepare_frame(
+    spin: &mut [f32; 3], dt: f64, serial: u32, handed: &mut u32,
     out: &mut [core::mem::MaybeUninit<Pooled>; CAPACITY * 2],
     missiles: &[Missile; CAPACITY], missile_count: i32, missile_models: &[Model; 2],
     ravens: &[Raven; CAPACITY], raven_count: i32, raven_models: &[Model; 2],
 ) -> i32 {
+    spin[1] = (f64::from(spin[1]) + dt * 300.0) as f32;
+    spin[2] = (f64::from(spin[2]) + dt * 400.0) as f32;
+    if *handed == serial { return -1; }
+    *handed = serial;
+
+    // Tracking is missile-first, including missing models skipped at draw time.
     let mut n = 0;
     for missile in &missiles[..missile_count as usize] {
         out[n].write(Pooled {

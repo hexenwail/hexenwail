@@ -543,21 +543,10 @@ static void HWCL_PackedModels (qmodel_t **ravens, qmodel_t **missiles)
  * the cvar 0. */
 static unsigned int hwcl_packed_serial, hwcl_packed_handed;
 
-extern int HWCL_AdvancePackedFrame (vec3_t spin, double dt, unsigned int serial, unsigned int *handed);
-extern int HWCL_ProjectPool (mz_hwpooled_t *out,
+extern int HWCL_PreparePackedFrame (vec3_t spin, double dt, unsigned int serial,
+		unsigned int *handed, mz_hwpooled_t *out,
 		const hwcl_packed_missile_t *missiles, int missile_count, qmodel_t *const missile_models[2],
 		const hwcl_packed_raven_t *ravens, int raven_count, qmodel_t *const raven_models[2]);
-
-static void HWCL_PackedMuzzle (qmodel_t *const *raven_models, qmodel_t *const *missile_models)
-{
-	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
-	int n;
-
-	n = HWCL_ProjectPool (pooled,
-			hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
-			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models);
-	CL_Muzzle_HWPool (pooled, n);
-}
 
 void HWCL_LinkPackedProjectiles (void)
 {
@@ -566,12 +555,16 @@ void HWCL_LinkPackedProjectiles (void)
 	qmodel_t *raven_models[2];
 	qmodel_t *missile_models[2];
 	byte entries[HWCL_MAX_PACKED_RAVENS + HWCL_MAX_PACKED_MISSILES];
-	int i, entity_count;
+	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
+	int i, n, entity_count;
 
 	HWCL_PackedModels (raven_models, missile_models);
 
-	if (HWCL_AdvancePackedFrame (missilestar_angles, host_frametime, hwcl_packed_serial, &hwcl_packed_handed))
-		HWCL_PackedMuzzle (raven_models, missile_models);
+	n = HWCL_PreparePackedFrame (missilestar_angles, host_frametime, hwcl_packed_serial, &hwcl_packed_handed,
+			pooled, hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
+			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models);
+	if (n >= 0)
+		CL_Muzzle_HWPool (pooled, n);
 
 	entity_count = HWCL_ProjectFlyers (entities, entries, MAX_VISEDICTS - cl_numvisedicts,
 			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models,
