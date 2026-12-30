@@ -313,21 +313,20 @@ static mleaf_t test_leaf = { CONTENTS_EMPTY };
 static int null_leaf_calls;
 static int leaf_probes;
 static vec3_t last_probe;
+static int floor_depth = -1, floor_mismatch;
 static mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *m)
 {
+	if (floor_depth >= 0)
+	{
+		if (p[0] != -10 || p[1] != 20 || p[2] != 31.125f - 16 * leaf_probes)
+			floor_mismatch = 1;
+		test_leaf.contents = leaf_probes < floor_depth ? CONTENTS_EMPTY : CONTENTS_SOLID;
+	}
 	leaf_probes++;
 	VectorCopy (p, last_probe);
 	if (!m)
 		null_leaf_calls++;
 	return &test_leaf;
-}
-
-static int floor_probes, floor_depth, floor_mismatch;
-static int flame_empty (vec3_t point)
-{
-	if (point[0] != -10 || point[1] != 20 || point[2] != 31.125f - 16 * floor_probes)
-		floor_mismatch = 1;
-	return floor_probes++ < floor_depth;
 }
 
 static int meteor_block, meteor_probes;
@@ -3760,13 +3759,29 @@ static void test_effects (void)
 	/* Each possible first solid sample, then a floor beyond the limit. */
 	for (floor_depth = 0; floor_depth <= 256; ++floor_depth)
 	{
-		vec3_t point = {-10, 20, 31.125f};
-		floor_probes = floor_mismatch = 0;
-		HWCL_GroundFlame (point, flame_empty);
-		expect (!floor_mismatch && floor_probes == (floor_depth == 256 ? 256 : floor_depth + 1) &&
-			point[2] == 31.125f - 16 * (floor_depth - 1),
+		reset_world ();
+		leaf_probes = floor_mismatch = 0;
+		begin (HWTE_FIREWALL);
+		put_short (-10 * 8);
+		put_short (20 * 8);
+		put_short (249); /* 31.125 */
+		put_bytes (2, 0);
+		put_byte (1);
+		srand (42);
+		run_exact (HWTE_FIREWALL, "grounded flame pair");
+		srand (42);
+		/* Light, floor model, then x/y jitter before the floor z draw. */
+		for (n = 0; n < 4; ++n) (void)rand ();
+		float floor_z = 31.125f - 16 * (floor_depth - 1) + (rand () % 6 + 21);
+		(void)rand ();
+		(void)rand ();
+		float streak_z = 31.125f + (rand () % 6 - 3);
+		expect (!floor_mismatch && leaf_probes == (floor_depth == 256 ? 256 : floor_depth + 1) &&
+			live_explosions () == 2 && hwcl_explosions[0].origin[2] == floor_z &&
+			hwcl_explosions[1].origin[2] == streak_z,
 			"fire wall samples downward and backs up exactly one step", floor_depth);
 	}
+	floor_depth = -1;
 
 	for (int power = 0; power <= 1; ++power)
 	for (int bytes = 0; bytes < (power ? 13 : 9); ++bytes)
@@ -3987,7 +4002,7 @@ static void test_effects (void)
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
 				!HWCL_TryReadFlames (1, HWCL_ReadTEntPoint, MSG_ReadByte, HWCL_ReadFlameTime,
 					HWCL_TEntDirection, spiral_vectors, HWCL_FlameLight, rand, q_sincosrad,
-					1.25, HWCL_TryFlameModel, HWCL_FlameEmpty, capture_flame) &&
+					1.25, HWCL_TryFlameModel, HWCL_TEntEmpty, capture_flame) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
 		expect (flame_count == 510, "maximum flame path", clock);

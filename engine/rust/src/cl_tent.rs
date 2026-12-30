@@ -2059,8 +2059,7 @@ extern "C" fn try_read_flame_impact(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_GroundFlame"]
-extern "C" fn ground_flame(point: &mut Vec3, empty: extern "C" fn(&mut Vec3) -> i32) {
+fn ground_flame(point: &mut Vec3, empty: extern "C" fn(&mut Vec3) -> i32) {
     // Limit the descent to 4096 units over a void. Raven backs up one
     // step even if the first probe was solid or the search hit its cap.
     for _ in 0..256 {
