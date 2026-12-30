@@ -56,5 +56,7 @@ check_port sv_multicast_hw hwsv
 check_port sv_send_hw hwsv-plain hwsv
 check_port sv_spawn_hw hwsv
 check_port sv_effect_hw hwsv
+rustc --edition=2021 --test "$crate/src/chat_tail.rs" -o "$work/chat_tail"
+"$work/chat_tail"
 check_port sv_ucmd_hw hwsv
 check_port sv_ccmds_hw hwsv

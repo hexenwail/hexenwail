@@ -1069,35 +1069,6 @@ void HWCL_LinkPackedProjectiles (void)
 	}
 }
 
-static const char *HWCL_InfoValue (const char *info, const char *key)
-{
-	static char value[512];
-	char current[512];
-	const char *p = info;
-	int i;
-
-	if (*p == '\\')
-		p++;
-	while (*p)
-	{
-		i = 0;
-		while (*p && *p != '\\' && i < (int)sizeof(current) - 1)
-			current[i++] = *p++;
-		current[i] = 0;
-		if (*p == '\\')
-			p++;
-		i = 0;
-		while (*p && *p != '\\' && i < (int)sizeof(value) - 1)
-			value[i++] = *p++;
-		value[i] = 0;
-		if (!strcmp (current, key))
-			return value;
-		if (*p == '\\')
-			p++;
-	}
-	return "";
-}
-
 static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent)
 {
 	hwcl_player_presentation_t *presentation;

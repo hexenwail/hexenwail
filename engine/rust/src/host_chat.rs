@@ -33,11 +33,7 @@ unsafe fn dedicated() -> bool {
 // Preserve the raw argument tail (including the addressee for tell).
 // Only public messages carry the leading color byte.
 unsafe fn format_chat(text: &mut [c_char; 64], tell: bool) {
-    let mut tail = Cmd_Args();
-    let mut quoted = *tail == b'"' as c_char;
-    if quoted {
-        tail = tail.add(1);
-    }
+    let (tail, quoted) = crate::chat_tail::open(Cmd_Args());
     let (fmt, name) = if tell {
         (c"%s: %s", (*host_client).name.as_ptr())
     } else if cmd_source == SRC_COMMAND {
@@ -50,14 +46,7 @@ unsafe fn format_chat(text: &mut [c_char; 64], tell: bool) {
     if len == text.len() - 1 {
         len -= 1;
     } else {
-        while len != 0 {
-            match text[len - 1] as u8 {
-                b'\r' | b'\n' => (),
-                b'"' if quoted => quoted = false,
-                _ => break,
-            }
-            len -= 1;
-        }
+        len = crate::chat_tail::end(&text[..len], quoted, true);
     }
     text[len] = b'\n' as c_char;
     text[len + 1] = 0;

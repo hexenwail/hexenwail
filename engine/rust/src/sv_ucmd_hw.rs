@@ -888,12 +888,7 @@ unsafe fn say(team: bool) {
         *at::<c_double>(hc, f.whensaid).wrapping_offset(*head as isize) = *f.realtime;
     }
 
-    let mut p = Cmd_Args();
-    let mut quoted = false;
-    if *p == b'"' as c_char {
-        p = p.add(1);
-        quoted = true;
-    }
+    let (p, quoted) = crate::chat_tail::open(Cmd_Args());
 
     let mut speaknum: c_int = -1;
     if *p == b'`' as c_char && int_of(host(), f.spectator) == 0 && *f.allowtaunts_integer != 0 {
@@ -907,18 +902,11 @@ unsafe fn say(team: bool) {
     }
 
     if speaknum == -1 {
-        q_strlcat(text_p, p, size);
-        if quoted {
-            // remove trailing quotes
-            let j = strlen(text_p).wrapping_sub(1);
-            let last = text_p.wrapping_add(j);
-            if *last == b'"' as c_char {
-                *last = 0;
-            }
-        }
-        q_strlcat(text_p, c"\n".as_ptr(), size);
+        crate::chat_tail::append(&mut text, p, quoted);
+        q_strlcat(text.as_mut_ptr(), c"\n".as_ptr(), size);
     }
 
+    let text_p = text.as_ptr();
     CON_Printf(PRINT_TERMONLY, c"%s".as_ptr(), text_p);
 
     for j in 0..f.max_clients {

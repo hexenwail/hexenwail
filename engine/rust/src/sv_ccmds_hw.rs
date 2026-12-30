@@ -268,12 +268,6 @@ extern "C" {
     fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
     fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, siz: usize, path: *const c_char) -> *mut c_char;
 }
-#[cfg(feature = "strlcat")]
-use crate::strlcat::q_strlcat;
-#[cfg(not(feature = "strlcat"))]
-extern "C" {
-    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-}
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
@@ -812,7 +806,6 @@ unsafe extern "C" fn status_f() {
 unsafe extern "C" fn consay_f() {
     let f = facts();
     let mut text: [c_char; SAY_SIZE] = [0; SAY_SIZE];
-    let mut quoted = false;
 
     if Cmd_Argc() < 2 {
         return;
@@ -824,20 +817,8 @@ unsafe extern "C" fn consay_f() {
         q_strlcpy(text.as_mut_ptr(), c"ServerAdmin: ".as_ptr(), SAY_SIZE);
     }
 
-    let mut p = Cmd_Args();
-
-    if *p == b'"' as c_char {
-        p = p.add(1);
-        quoted = true;
-    }
-
-    q_strlcat(text.as_mut_ptr(), p, SAY_SIZE);
-    let last = strlen(text.as_ptr()) - 1;
-    // #1180: only a closing quote; the cut at 1023 bytes may have taken it
-    if quoted && text[last] == b'"' as c_char {
-        // remove trailing quotes
-        text[last] = 0;
-    }
+    let (tail, quoted) = crate::chat_tail::open(Cmd_Args());
+    crate::chat_tail::append(&mut text, tail, quoted);
 
     for j in 0..f.max_clients {
         let cl = client(j);

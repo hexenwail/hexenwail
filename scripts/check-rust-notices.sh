@@ -98,6 +98,7 @@ derived_map() {
 	engine/rust/src/cvar.rs               engine/h2shared/cvar.c
 	engine/rust/src/huffman.rs            engine/hexenworld/shared/huffman.c
 	engine/rust/src/info_str.rs           engine/hexenworld/shared/info_str.c
+	engine/rust/src/info_pair.rs          engine/hexenworld/shared/info_str.c
 	engine/rust/src/link_ops.rs           engine/h2shared/link_ops.c
 	engine/rust/src/msg_io.rs             engine/h2shared/msg_io.c
 	engine/rust/src/net_chan.rs              engine/hexenworld/shared/net_chan.c
@@ -312,6 +313,11 @@ derived_map() {
 	engine/rust/src/player_commands.rs   engine/rust/sv_ucmd_hw/tests/original.c
 	engine/rust/src/host_rules.rs        engine/hexen2/host_admin.notice
 	engine/rust/src/host_chat.rs         engine/hexen2/host_admin.notice
+	engine/rust/src/chat_tail.rs         engine/hexen2/host_admin.notice
+	engine/rust/src/chat_tail.rs         engine/hexen2/host_cmd.notice
+	engine/rust/src/chat_tail.rs         engine/hexen2/server/host_cmd.notice
+	engine/rust/src/chat_tail.rs         engine/rust/sv_ucmd_hw/tests/original.c
+	engine/rust/src/chat_tail.rs         engine/rust/sv_ccmds_hw/tests/original.c
 	engine/rust/src/host_kill.rs         engine/hexen2/host_admin.notice
 	engine/rust/src/host_map.rs          engine/hexen2/host_cmd.notice
 	engine/rust/src/host_map.rs          engine/hexen2/server/host_cmd.notice
