@@ -39,38 +39,19 @@ static qboolean HWCL_EffectReportOnce (byte *seen, int type)
 static qboolean HWCL_ParseStartEffect (const byte *packet, int packet_size)
 {
 	static byte reported[256];
-	int idx = MSG_ReadByte ();
-	int wire_type = MSG_ReadByte ();
-	int type, end;
-
+	hw_start_result_t result = CL_ParseHWEffect (packet, packet_size);
 	if (msg_badread)
 		return false;
-	end = CL_HWEffectEnd (wire_type, packet, msg_readcount, packet_size);
-	if (!end)
+	if (HWCL_EffectReportOnce (reported, result.wire))
 	{
-		msg_badread = true;
-		return false;
-	}
-	if (end < 0)
-	{
-		if (HWCL_EffectReportOnce (reported, wire_type))
-			Con_Printf ("HexenWorld: no payload layout for start_effect type %d, "
-					"dropping the rest of the packet\n", wire_type);
-		return false;
-	}
-	type = HWCL_TranslateEffectType (wire_type);
-	if (type == CE_NONE)
-	{
-		if (HWCL_EffectReportOnce (reported, wire_type))
+		if (result.known_layout)
 			Con_DPrintf ("HexenWorld: start_effect type %d consumed but not drawn\n",
-					wire_type);
+					result.wire);
+		else
+			Con_Printf ("HexenWorld: no payload layout for start_effect type %d, "
+					"dropping the rest of the packet\n", result.wire);
 	}
-	else
-		CL_ParseHWEffect ((byte)idx, type);
-	/* Unsupported effects and partially allocated volleys still occupy
-	 * the complete wire record (#213). */
-	msg_readcount = end;
-	return true;
+	return result.known_layout;
 }
 
 static void HWCL_ReportIgnoredUpdate (int wire_type)

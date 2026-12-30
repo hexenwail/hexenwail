@@ -38,10 +38,11 @@ typedef unsigned char byte;
 /* ------------------------------------------------------------------ */
 
 static unsigned char	buf[4096];
-static int		buf_len, msg_readcount;
-static qboolean		msg_badread;
+static int buf_len;
+int msg_readcount;
+qboolean msg_badread;
 
-static int MSG_ReadByte (void)
+int MSG_ReadByte (void)
 {
 	if (msg_readcount + 1 > buf_len)
 	{
@@ -55,7 +56,7 @@ static int MSG_ReadByte (void)
  * Observe that boundary and return early: even if the renderer consumes
  * nothing more, the next opcode must follow the complete wire record. */
 static int parse_calls, last_parse_type, last_slot, payload_offset;
-static void CL_ParseHWEffect (byte slot, int type)
+void observe_start (int slot, int type)
 {
 	parse_calls++;
 	last_slot = slot;
@@ -71,15 +72,14 @@ static void Con_Printf (const char *fmt, ...) { (void)fmt; printf_calls++; }
  * understands the volley wire format but has no crossbow renderer. */
 static int xbow_renderer = CE_HW_XBOWSHOOT;
 extern int HWCL_TranslateEffectType (int wire);
-extern int CL_HWEffectEnd (int wire, const byte *packet, int cursor, int packet_size);
-static int available_renderer (int wire)
+typedef struct { int wire, known_layout; } hw_start_result_t;
+extern hw_start_result_t CL_ParseHWEffect (const byte *packet, int size);
+int available_renderer (int wire)
 {
 	int kind = HWCL_TranslateEffectType (wire);
 	return kind == CE_HW_XBOWSHOOT ? xbow_renderer : kind;
 }
-#define HWCL_TranslateEffectType available_renderer
 #include "../engine/hexen2/cl_hw_effects.inc"
-#undef HWCL_TranslateEffectType
 
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
