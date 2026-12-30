@@ -9,7 +9,7 @@
  * CL_AllocExplosion, CL_UpdateExplosions and the think functions after it.
  * Models, sounds, timings, counts and colours are the original's, and so
  * is the order of the rand() draws that feed each effect -- including the
- * ones that pick a model last (HWCL_TryPlaceDebris, HWCL_EmitBurstSprite).
+ * ones that pick a model last (HWCL_TryPlaceDebris, HWCL_TryBurstModel).
  * The exception: a few draws whose result the original computed and never
  * used (an ftemp in the grenade thinks, a teleport flash's avel with no
  * rotate flag) are dropped.  Where this file departs from the original in
@@ -743,7 +743,7 @@ extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double now, double dt,
 		int (*resolve)(int, qmodel_t **), void (*emit)(hwcl_explosion_t *, qmodel_t *, const void *));
 extern int HWCL_MeteorImpact (hwcl_explosion_t *ex, float *distance, double dt,
 		int (*empty)(vec3_t));
-static int HWCL_FallingMeteorSprites (const vec3_t pos, int count);
+static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex);
 
 static int HWCL_MeteorEmpty (vec3_t point)
 {
@@ -1034,30 +1034,31 @@ _Static_assert (HWTE_METEOR_CRUSH == 61, "cl_tent.rs falling meteor burst");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 		HWM_XPSPBLUE == 54 && HWM_SPARK0 == 55 && HWM_AXPLSN_1 == 66 &&
 		HWM_AXPLSN_2 == 67 && HWM_AXPLSN_5 == 68, "cl_tent.rs burst model slots");
-typedef struct { vec3_t origin; float spread; int model, flags; } hwcl_burst_t;
-extern int HWCL_TryBurstSprites (int type, const vec3_t pos, int count, int full,
-		int (*draw)(void), int (*emit)(int, const vec3_t, hwcl_burst_t *));
-extern void HWCL_InitBlastSprite (hwcl_explosion_t *ex, const hwcl_burst_t *burst,
-		const vec3_t pos, int type, double now, int frames, int (*draw)(void));
+typedef int (*hwcl_burst_model_fn)(int, const vec3_t, vec3_t, hwcl_explosion_t **, int *, int *);
+typedef void (*hwcl_burst_emit_fn)(hwcl_explosion_t *, const void *);
+extern int HWCL_TryMeteorBurst (vec3_t pos, int count, double now, int (*draw)(void),
+		hwcl_burst_model_fn resolve, hwcl_burst_emit_fn emit, int (*sound)(int, vec3_t));
 
-static int HWCL_EmitBurstSprite (int type, const vec3_t pos, hwcl_burst_t *burst)
+static int HWCL_TryBurstModel (int id, const vec3_t pos, vec3_t centre,
+		hwcl_explosion_t **slot, int *frames, int *recycled)
 {
 	qmodel_t *model = NULL;
-	VectorAdd (pos, burst->origin, burst->origin);
-	int status = HWCL_TryEffectModel (burst->model, &model);
+	int status = HWCL_TryEffectModel (id, &model);
 	if (status || !model)
 		return status;
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	ex->model = model;
-	/* A recycled meteor becomes its own centre and starts at zero velocity. */
-	const float *centre = pos == ex->origin ? burst->origin : pos;
-	HWCL_InitBlastSprite (ex, burst, centre, type, cl.time, model->numframes, rand);
+
+	/* Save the live centre before allocation can clear the falling meteor. */
+	VectorCopy (pos, centre);
+	*slot = HWCL_AllocExplosion ();
+	(*slot)->model = model;
+	*frames = model->numframes;
+	*recycled = pos == (*slot)->origin;
 	return 0;
 }
 
-static int HWCL_FallingMeteorSprites (const vec3_t pos, int count)
+static void HWCL_EmitBurstSprite (hwcl_explosion_t *slot, const void *motion)
 {
-	return HWCL_TryBurstSprites (HWTE_METEOR_CRUSH, pos, count, 1, rand, HWCL_EmitBurstSprite);
+	memcpy (slot, motion, offsetof(hwcl_explosion_t, model));
 }
 
 static void HWCL_SpellImpact (int type, vec3_t pos)

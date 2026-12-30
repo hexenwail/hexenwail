@@ -1111,21 +1111,31 @@ extern "C" fn meteor_impact(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct Burst {
-    origin: Vec3,
-    spread: f32,
-    model: i32,
-    flags: i32,
+type BurstModel = extern "C" fn(i32, *const f32, &mut Vec3, &mut *mut u8, &mut i32, &mut i32) -> i32;
+#[cfg(feature = "cl_hw_serverdata")]
+type BurstEmit = extern "C" fn(*mut u8, &ExplosionMotion);
+
+// Allocation can recycle the meteor itself. Pass the live centre through
+// both callbacks without borrowing the slot across sprite emission.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryMeteorBurst"]
+extern "C" fn try_meteor_burst(
+    centre: *mut f32, count: i32, now: f64, draw: extern "C" fn() -> i32,
+    resolve: BurstModel, emit: BurstEmit,
+    sound: extern "C" fn(i32, *mut f32) -> i32,
+) -> i32 {
+    let status = try_burst_sprites(61, centre, count, 1, now, draw, resolve, emit);
+    if status != 0 { return status; }
+    let id = effect_sound(61, 0, draw);
+    if id < 0 { 0 } else { sound(id, centre) }
 }
 
 // Jitter precedes model selection. Even a missing model consumes these
 // draws, but never the lighting, scale or delay draws below.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryBurstSprites"]
-extern "C" fn try_burst_sprites(
-    kind: i32, centre: *const f32, count: i32, full: i32, draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(i32, *const f32, &mut Burst) -> i32,
+fn try_burst_sprites(
+    kind: i32, centre: *const f32, count: i32, full: i32, now: f64,
+    draw: extern "C" fn() -> i32, resolve: BurstModel, emit: BurstEmit,
 ) -> i32 {
     let (jitter, spread, models): (i32, f32, &[i32]) = match kind {
         37 | 61 => (5, 12.0, &[1, 1, 2, 0]), // meteor hit or falling meteor
@@ -1136,23 +1146,35 @@ extern "C" fn try_burst_sprites(
         64 => (3, 25.0, &[67, 66, 68, 68]),  // acid blob
         _ => unreachable!(),
     };
+    let mut sprite = ExplosionMotion::default();
     for _ in 0..count {
         // Keep the centre opaque: allocation can recycle a falling meteor.
-        // The host adds these offsets to the current centre before allocating.
-        let origin = core::array::from_fn(|axis| {
+        sprite.origin = core::array::from_fn(|axis| {
             let bias = if kind == 61 && axis == 2 { 0 } else { jitter };
             (draw() % (2 * jitter) - bias) as f32
         });
         let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
-        let flags = match kind {
+        let mut slot = core::ptr::null_mut();
+        let mut base = [0.0; 3];
+        let (mut frames, mut recycled) = (0, 0);
+        let status = resolve(models[pick], centre, &mut base, &mut slot, &mut frames, &mut recycled);
+        if status != 0 { return status; }
+        if slot.is_null() { continue; }
+        // Derive spread from rounded world coordinates. A recycled meteor
+        // becomes its own centre, so its first sprite has no displacement.
+        for (axis, coordinate) in base.into_iter().enumerate() {
+            sprite.origin[axis] += coordinate;
+            sprite.velocity[axis] = if recycled != 0 { 0.0 }
+                else { (sprite.origin[axis] - coordinate) * spread };
+        }
+        sprite.flags = match kind {
             52 if pick < 2 => 7, // only the first two blue axe slots are opaque
             52 | 53 => TRANSLUCENT | 7,
             _ if full == 0 => 0,
             _ => TRANSLUCENT | 7,
         };
-        let mut burst = Burst { origin, spread, model: models[pick], flags };
-        let status = emit(kind, centre, &mut burst);
-        if status != 0 { return status; }
+        init_blast_sprite(&mut sprite, kind, now, frames, draw);
+        emit(slot, &sprite);
     }
     0
 }
@@ -1637,7 +1659,7 @@ extern "C" fn try_read_blast_impact(
         let status = try_impact_chunks(&pos, METEOR, 0, budget.before, resolve, chunk);
         if status != 0 { return status; }
     }
-    let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, draw, sprite);
+    let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, now, draw, sprite_model, sprite);
     if status != 0 { return status; }
     if budget.after != 0 {
         let status = try_impact_chunks(&pos, ACID, 0, budget.after, resolve, chunk);
@@ -1939,16 +1961,10 @@ unsafe extern "C" fn alloc_explosion_slot(
 // Meteor and Purify share the brighter, faster sprite animation. Draws
 // arrive only after C has successfully loaded the selected model.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitBlastSprite"]
-extern "C" fn init_blast_sprite(
-    ex: &mut ExplosionMotion, burst: &Burst, centre: &Vec3, kind: i32, now: f64, frames: i32,
+fn init_blast_sprite(
+    ex: &mut ExplosionMotion, kind: i32, now: f64, frames: i32,
     draw: extern "C" fn() -> i32,
 ) {
-    ex.origin = burst.origin;
-    for i in 0..3 {
-        ex.velocity[i] = (ex.origin[i] - centre[i]) * burst.spread;
-    }
-    ex.flags |= burst.flags;
     let (light, interval, delays) = match kind {
         37 | 56 => (160 + draw() % 64, 0.04, 50),
         61 => (160 + draw() % 64, 0.03, 30),
