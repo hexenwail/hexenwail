@@ -9,6 +9,57 @@ use crate::msg_io::{msg_badread, MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
 #[path = "info_pair.rs"]
 mod info_pair;
 
+extern "C" {
+    fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
+}
+
+// Keep legacy high bytes. The limits count emitted bytes, not skipped
+// userinfo separators and quotes.
+unsafe fn clean_value(mut dst: *mut c_char, mut src: *const c_char, mut remaining: usize) {
+    while remaining != 0 && *src != 0 {
+        if *src != b'\\' as c_char && *src != b'"' as c_char {
+            dst.write(*src);
+            dst = dst.add(1);
+            remaining -= 1;
+        }
+        src = src.add(1);
+    }
+    dst.write(0);
+}
+
+/// # Safety
+/// `src` is terminated and disjoint from the 64-byte setinfo buffer.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_CleanInfoValue(dst: *mut c_char, src: *const c_char) {
+    clean_value(dst, src, 63);
+}
+
+/// # Safety
+/// The client supplies a writable 512-byte packet and two disjoint-from-output
+/// terminated cvar strings. No formatted field borrows the packet itself.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_BuildConnect(
+    packet: *mut c_char, portals: c_int, name: *const c_char, class: c_int,
+    colors: c_int, spectator: *const c_char,
+) -> c_int {
+    let mut player = [0; 32];
+    let mut value = [0; 48];
+    clean_value(player.as_mut_ptr(), name, player.len() - 1);
+    // Check the raw cvar: a nonempty password may filter down to empty.
+    let prefix = if *spectator == 0 || (*spectator == b'0' as c_char && *spectator.add(1) == 0) {
+        c""
+    } else {
+        clean_value(value.as_mut_ptr(), spectator, value.len() - 1);
+        c"\\spectator\\"
+    };
+    // Even with two signed decimal integers and both maximum-length
+    // strings the packet fits. The trailing NUL is not sent.
+    q_snprintf(packet, 512,
+        c"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d%s%s\\*cap\\A\"\n".as_ptr(),
+        255, 255, 255, 255, portals, player.as_ptr(), class, (colors >> 4) & 15, colors & 15,
+        prefix.as_ptr(), value.as_ptr())
+}
+
 // Each visitor borrows a pair only until the next field, including when
 // the legacy 511-byte boundary splits one.
 pub(crate) unsafe fn userinfo(mut p: *const c_char,
