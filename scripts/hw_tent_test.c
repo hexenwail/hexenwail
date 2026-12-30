@@ -2047,7 +2047,8 @@ static void test_effects (void)
 		int count = burst_stop == bolts ? bolts : burst_stop + 1;
 		burst_count = 0;
 		srand (42);
-		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_FinishBlastOrigin,
+		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
+				HWCL_EffectReadOK, HWCL_AddProjectileDecal,
 				HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound, capture_bolt, HWCL_TEntDirection,
 				cl.time, HWCL_TryEffectModel, HWCL_EmitMotion);
 		int next = rand ();
@@ -2104,6 +2105,29 @@ static void test_effects (void)
 					!impact.calls[0] && !live_explosions (), "short lightning packet has no effects", type);
 		}
 	}
+
+#ifdef GLQUAKE
+	/* Only world impacts scorch, before audio or model callbacks can cancel. */
+	static const int scorch_cases[] = {HWTE_LIGHTNING_HAMMER, HWTE_SWORD_EXPLOSION,
+		HWTE_LIGHTNINGEXPLODE, HWTE_FIREBALL, HWTE_SUNSTAFF_POWER, HWTE_FIREWALL_IMPACT};
+	for (i = 0; i < sizeof(scorch_cases) / sizeof(scorch_cases[0]); ++i)
+	{
+		int type = scorch_cases[i];
+		reset_world ();
+		begin (type);
+		if (type == HWTE_SWORD_EXPLOSION) put_coord3 (1, 2, 3);
+		if (type != HWTE_FIREBALL && type != HWTE_FIREWALL_IMPACT) put_short (5);
+		if (type == HWTE_SUNSTAFF_POWER) put_coord3 (1, 2, 3);
+		if (type != HWTE_LIGHTNING_HAMMER && type != HWTE_SWORD_EXPLOSION)
+			put_coord3 (1, 2, 3);
+		run_exact (type, "blast mark order");
+		if (type == HWTE_LIGHTNING_HAMMER || type == HWTE_SUNSTAFF_POWER)
+			expect (!strchr (impact.calls, 'S'), "no scorch on caster beams", type);
+		else
+			expect (impact.calls[0] == 'S' && !strchr (impact.calls + 1, 'S'),
+					"one scorch before blast effects", type);
+	}
+#endif
 
 	for (int variant = 0; variant < 3; ++variant)
 	for (int model = 0; model <= 1; ++model)

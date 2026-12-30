@@ -121,7 +121,7 @@ extern "C" fn try_read_cube_beam(
 #[export_name = "HWCL_TryReadLightningBurst"]
 extern "C" fn try_read_lightning_burst(
     kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
-    finish: extern "C" fn(*mut f32) -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    read_ok: extern "C" fn() -> i32, mark: ImpactMark, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
     draw: extern "C" fn() -> i32, play: extern "C" fn(i32, &mut Vec3) -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
@@ -133,7 +133,8 @@ extern "C" fn try_read_lightning_burst(
     if kind == 50 { point(&mut pos); }
     let entity = short();
     if kind == 78 { point(&mut pos); }
-    if finish(if kind == 46 { core::ptr::null_mut() } else { pos.as_mut_ptr() }) == 0 { return 0; }
+    if read_ok() == 0 { return 0; }
+    if kind != 46 { mark_impact(mark, &pos, kind, 0, 0); }
 
     // Sword needs a visible caster only for its bolts, never for the shock.
     let visible = match kind {
@@ -1792,7 +1793,7 @@ fn try_spell_layers(
 extern "C" fn try_read_spell_impact(
     kind: i32,
     short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
-    now: f64, draw: extern "C" fn() -> i32,
+    mark: ImpactMark, now: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: MotionEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
@@ -1807,6 +1808,7 @@ extern "C" fn try_read_spell_impact(
         None
     };
     if point(dest) == 0 { return 0; }
+    if caster.is_none() { mark_impact(mark, dest, kind, 0, 0); }
     let status = try_spell_layers(kind, dest, now, draw, resolve, emit);
     if status != 0 { return status; }
     let status = sound(19, dest);
@@ -2092,13 +2094,12 @@ fn impact_budget(dt: f64) -> i32 {
 #[export_name = "HWCL_TryReadFlameImpact"]
 extern "C" fn try_read_flame_impact(
     now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    resolve: FramedModel,
+    mark: ImpactMark, resolve: FramedModel,
     draw: extern "C" fn() -> i32,
     emit: MotionEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
-    let mut pos = [0.0; 3];
-    if point(&mut pos) == 0 { return 0; }
+    let Some(mut pos) = read_marked_impact(66, point, mark) else { return 0; };
     // A missing model skips all sprite draws, but not the impact sound.
     let status = with_framed_model(73, resolve, |model, frames| {
         let mut sprite = ExplosionMotion {

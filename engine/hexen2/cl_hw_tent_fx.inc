@@ -769,7 +769,7 @@ static void HWCL_ChunkBlood (const vec3_t pos)
 #endif
 
 extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
-		int (*finish)(vec3_t), int (*lookup)(int, vec3_t), int (*draw)(void),
+		int (*read_ok)(void), void (*mark)(const vec3_t, int), int (*lookup)(int, vec3_t), int (*draw)(void),
 		int (*play)(int, vec3_t), int (*emit)(int, int, const vec3_t, const vec3_t, int *),
 		void (*direction)(float, float, float, vec3_t), double now,
 		int (*resolve)(int, qmodel_t **), void (*layer)(qmodel_t *, const void *));
@@ -813,7 +813,8 @@ static hwcl_explosion_t *HWCL_AllocBurst (qmodel_t *model, const vec3_t pos, vec
 
 _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
 extern int HWCL_TryReadSpellImpact (int type,
-		int (*read_short)(void), int (*point)(vec3_t), double now, int (*draw)(void),
+		int (*read_short)(void), int (*point)(vec3_t), void (*mark)(const vec3_t, int),
+		double now, int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *),
 		int (*sound)(int, vec3_t), int (*origin)(int, vec3_t), hwcl_try_stream_fn stream);
 
@@ -854,26 +855,6 @@ static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
 	R_RocketTrail (start, end, rt_purify);
 }
 
-/* Only complete packets leave a scorch. Hammer has no impact point. */
-static int HWCL_FinishBlastOrigin (vec3_t pos)
-{
-	if (msg_badread)
-		return false;
-#ifdef GLQUAKE
-	if (pos)
-		R_AddDecal (pos, DECAL_SCORCH);
-#else
-	(void)pos;
-#endif
-	return true;
-}
-
-static int HWCL_ReadBlastOrigin (vec3_t pos)
-{
-	HWCL_ReadCoords (pos);
-	return HWCL_FinishBlastOrigin (pos);
-}
-
 _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
 extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t),
@@ -893,9 +874,10 @@ static void HWCL_EmitBigGrenade (qmodel_t *model, const void *motion, int power)
 	ex->data = power;
 }
 
-_Static_assert (HWM_FBOOM == 73 && HWS_FLAMEEND == 29, "cl_tent.rs firewall impact");
+_Static_assert (HWTE_FIREWALL_IMPACT == 66 && HWM_FBOOM == 73 && HWS_FLAMEEND == 29,
+		"cl_tent.rs firewall impact");
 extern int HWCL_TryReadFlameImpact (double now, double dt, int (*point)(vec3_t),
-		int (*resolve)(int, qmodel_t **, int *), int (*draw)(void),
+		void (*mark)(const vec3_t, int), int (*resolve)(int, qmodel_t **, int *), int (*draw)(void),
 		void (*emit)(qmodel_t *, const void *), int (*sound)(int, vec3_t));
 
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
@@ -1013,7 +995,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_SWORD_EXPLOSION:
 	case HWTE_LIGHTNINGEXPLODE:
 		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
-				HWCL_FinishBlastOrigin, HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound,
+				HWCL_EffectReadOK, HWCL_AddProjectileDecal, HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound,
 				HWCL_EmitBurstBolt, HWCL_TEntDirection, cl.time, HWCL_TryEffectModel, HWCL_EmitMotion));
 		return;
 
@@ -1037,8 +1019,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_FIREBALL:
 	case HWTE_SUNSTAFF_POWER:
-		Host_Propagate (HWCL_TryReadSpellImpact (type, MSG_ReadShort,
-				type == HWTE_FIREBALL ? HWCL_ReadBlastOrigin : HWCL_ReadTEntPoint,
+		Host_Propagate (HWCL_TryReadSpellImpact (type, MSG_ReadShort, HWCL_ReadTEntPoint, HWCL_AddProjectileDecal,
 				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitMotion, HWCL_TryPlaySound,
 				HWCL_TEntEntityOrigin, HWCL_TryStream));
 		return;
@@ -1080,8 +1061,8 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_FIREWALL_IMPACT:
-		Host_Propagate (HWCL_TryReadFlameImpact (cl.time, host_frametime, HWCL_ReadBlastOrigin,
-				HWCL_TryEffectModelFrames, rand, HWCL_EmitMotion, HWCL_TryPlaySound));
+		Host_Propagate (HWCL_TryReadFlameImpact (cl.time, host_frametime, HWCL_ReadTEntPoint,
+				HWCL_AddProjectileDecal, HWCL_TryEffectModelFrames, rand, HWCL_EmitMotion, HWCL_TryPlaySound));
 		return;
 
 	case HWTE_BLOODRAIN:
