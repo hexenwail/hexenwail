@@ -793,6 +793,32 @@ static void plaques (void)
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
 }
 
+static void hw_skipped_presentation (void)
+{
+	/* Wire IDs and widths from HexenWorld shared/protocol.h. Zero means
+	 * the fallback must leave dispatch (and the entire payload) alone. */
+	static const byte widths[256] = {
+		[36] = 3, [69] = 3, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
+		[79] = 2, [80] = 2, [81] = 2, [82] = 2, [83] = 1
+	};
+	for (int service = 0; service < 256; service++) {
+		int n = widths[service];
+		byte wire[] = {31, 0xff, 0x80, 0x42, 0};
+		wire[n] = svc_nop;
+		packet_begin (wire, n + 1);
+		assert (!!HWCL_SkipPresentation (service) == (n != 0));
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+		for (int cut = 0; cut < n; cut++) {
+			packet_begin (wire, cut);
+			assert (HWCL_SkipPresentation (service));
+			/* Only ping ends with a short. DM info still reads its
+			 * trailing byte after an incomplete short. */
+			int consumed = service == 36 && cut == 2 ? 1 : cut;
+			assert (msg_badread && msg_readcount == consumed);
+		}
+	}
+}
+
 static void scoreboard_updates (void)
 {
 	static scoreboard_t scores[2];
@@ -815,10 +841,6 @@ static void scoreboard_updates (void)
 		HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
 		if (slot < 2) assert (scores[slot].frags == -32768 + slot);
-		wire[1] = wire[2] = 0;
-		packet_begin (wire, n + 1);
-		HWCL_ReadScore (HW_SVC_UPDATEPING);
-		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
 		n = 1;
 		put_float (wire, &n, 13.25f + slot);
 		wire[n] = svc_nop;
@@ -1189,6 +1211,7 @@ int main (void)
 	cl.worldmodel = cl.model_precache[300] = &model;
 	lightstyles ();
 	scoreboard_updates ();
+	hw_skipped_presentation ();
 	hw_hud ();
 	hw_appearance ();
 	test_static_sound_units ();
