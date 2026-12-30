@@ -257,7 +257,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" NET_Shutdown "$h2"
         for sym in SetNetTime NET_InitSocketPool NET_NewQSocket NET_FreeQSocket \
                    NET_QSocketGetTime NET_QSocketGetAddressString NET_Poll SchedulePollProcedure \
-                   NET_CheckNewConnections NET_Close NET_GetMessage NET_SendMessage \
+                   NET_CheckNewConnections NET_Close NET_MessageTimedOut NET_GetMessage NET_SendMessage \
                    NET_MaxUnreliableMessage NET_IsLocalConnection NET_SendUnreliableMessage \
                    NET_CanSendMessage NET_SendToAll; do
             check_count "$file" "$sym" "$h2"

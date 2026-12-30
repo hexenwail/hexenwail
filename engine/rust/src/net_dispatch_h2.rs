@@ -274,13 +274,12 @@ mod protocol {
     }
 
     pub(super) fn receive(
-        index: c_int, result: c_int, timing: impl FnOnce() -> (f64, f64, f64),
+        index: c_int, result: c_int, timed_out: impl FnOnce() -> bool,
     ) -> Receive {
         if is_loop(index) {
             Receive::Ignore
         } else if result == 0 {
-            let (now, last_message_time, timeout) = timing();
-            if now - last_message_time > timeout { Receive::Timeout } else { Receive::Ignore }
+            if timed_out() { Receive::Timeout } else { Receive::Ignore }
         } else if result > 0 {
             Receive::Delivered
         } else {
@@ -322,6 +321,18 @@ mod protocol {
 
 use protocol::{Action, Receive, Stage};
 
+/// H2 sockets use net_time; the integrated HW client uses realtime.
+/// Compare elapsed times in the caller's clock domain, including at long uptimes.
+///
+/// # Safety
+/// Read the registered timeout on the engine thread, outside cvar mutation.
+#[no_mangle]
+pub unsafe extern "C" fn NET_MessageTimedOut(now: f64, last_message_time: f64) -> c_int {
+    // SAFETY: registration and cvar changes refresh the cached numeric value.
+    let timeout = unsafe { net_messagetimeout.value as f64 };
+    (now - last_message_time > timeout) as c_int
+}
+
 /// # Safety
 /// Run on the initialized engine thread. `sock` must be null or a live pool
 /// node with a valid driver while connected. Its storage must outlive the
@@ -340,7 +351,7 @@ pub unsafe extern "C" fn NET_GetMessage(sock: *mut QSocket) -> c_int {
     let action = protocol::receive(index, result, || {
         // SAFETY: consult the live clock, socket and timeout only on a
         // remote driver's zero result, never on error or after a close.
-        unsafe { (net_time, (*sock).last_message_time, net_messagetimeout.value as f64) }
+        unsafe { NET_MessageTimedOut(net_time, (*sock).last_message_time) != 0 }
     });
     match action {
         Receive::Ignore => (),
