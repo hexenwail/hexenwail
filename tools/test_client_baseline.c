@@ -373,17 +373,17 @@ static void test_hw_sound_channel (void)
 		memset (snd_channels, 0, sizeof(snd_channels));
 		cl.sound_precache[5] = NULL;
 		packet_begin (buf, n);
-		assert (!HWCL_TrySound (svc_sound));
+		assert (!HWCL_TrySound (HW_SVC_SOUND));
 		assert (!ch->sfx && msg_readcount == n);
 		cl.sound_precache[5] = &test_sfx;
 		for (int cut = 0; cut < n; cut++)
 		{
 			packet_begin (buf, cut);
-			assert (!HWCL_TrySound (svc_sound));
+			assert (!HWCL_TrySound (HW_SVC_SOUND));
 			assert (msg_badread && !ch->sfx && msg_readcount <= cut);
 		}
 		packet_begin (buf, n + 1);
-		assert (!HWCL_TrySound (svc_sound));
+		assert (!HWCL_TrySound (HW_SVC_SOUND));
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_stufftext);
 		assert (ch->sfx == &test_sfx && ch->end == 512 && ch->origin[2] == 3);
 		assert (ch->master_vol == ((flags & 2) ? 128 : 255));
@@ -395,15 +395,15 @@ static void test_hw_sound_channel (void)
 		for (int cut = 0; cut < n; cut++)
 		{
 			packet_begin (buf, cut);
-			assert (!HWCL_TrySound (svc_sound_update_pos));
+			assert (!HWCL_TrySound (HW_SVC_SOUND_UPDATE_POS));
 			assert (msg_badread && ch->origin[2] == 3);
 		}
 		packet_begin (buf, n + 1);
-		assert (!HWCL_TrySound (svc_sound_update_pos));
+		assert (!HWCL_TrySound (HW_SVC_SOUND_UPDATE_POS));
 		assert (!msg_badread && MSG_ReadByte () == svc_stufftext);
 		assert (!memcmp (ch->origin, moved, sizeof(moved)));
 		packet_begin (buf, n);
-		assert (!HWCL_TrySound (svc_stopsound));
+		assert (!HWCL_TrySound (HW_SVC_STOPSOUND));
 		assert (!msg_badread && msg_readcount == 2);
 		assert (!ch->sfx && !ch->end);
 	}
@@ -413,7 +413,7 @@ static void test_hw_sound_channel (void)
 		byte packet[] = {0x63, 0xc9, 0, 128, 2, 13, 0, 235, 255, 41, 0};
 		cl.sound_precache[2] = &test_sfx;
 		packet_begin (packet, sizeof(packet));
-		assert (!HWCL_TrySound (svc_sound));
+		assert (!HWCL_TrySound (HW_SVC_SOUND));
 		assert (ch->sfx && ch->entnum == 300 && ch->entchannel == 3);
 		S_UpdateSoundPos (300, 3, moved);
 		assert (!memcmp (ch->origin, moved, sizeof(moved)));
@@ -466,7 +466,7 @@ static void test_hw_sound_channel (void)
 static int parse_static_sound (int hw)
 {
 	if (!hw) return h2_packet(svc_spawnstaticsound, net_message.cursize);
-	assert (!HWCL_TrySound (svc_spawnstaticsound));
+	assert (!HWCL_TrySound (HW_SVC_SPAWNSTATICSOUND));
 	return !msg_badread;
 }
 
@@ -533,11 +533,11 @@ static void test_static_sound_units (void)
 	cl.sound_precache[5] = NULL;
 	n = 6; buf[n++] = 5; buf[n++] = 128; buf[n++] = 64;
 	packet_begin (buf, n);
-	assert (!HWCL_TrySound (svc_spawnstaticsound));
+	assert (!HWCL_TrySound (HW_SVC_SPAWNSTATICSOUND));
 	assert (sound_calls == 0);
 	buf[6] = 0;
 	packet_begin (buf, n);
-	assert (!HWCL_TrySound (svc_spawnstaticsound));
+	assert (!HWCL_TrySound (HW_SVC_SPAWNSTATICSOUND));
 	assert (sound_calls == 0);
 
 	/* Recovery must leave the following command for the caller. */
@@ -546,7 +546,7 @@ static void test_static_sound_units (void)
 	buf[n] = HW_SVC_NOP;
 	packet_begin (buf, n + 1);
 	cancel_static_sound = 1;
-	assert (HWCL_TrySound (svc_spawnstaticsound) == 3);
+	assert (HWCL_TrySound (HW_SVC_SPAWNSTATICSOUND) == 3);
 	cancel_static_sound = 0;
 	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == HW_SVC_NOP);
 	cl.sound_precache[5] = NULL;
@@ -785,7 +785,7 @@ static void check_plaque (int index, const char *expected)
 
 	packet_begin (packet, sizeof(packet));
 	plaque_message = "stale";
-	assert (!CL_TryDisplay (svc_plaque, true));
+	assert (!HWCL_TryDisplay (HW_SVC_PLAQUE));
 	assert (!strcmp (plaque_message, expected));
 	assert (!msg_badread && msg_readcount == 2 && MSG_ReadByte () == 0x5a);
 	plaque_message = "stale";
@@ -804,7 +804,7 @@ static void plaques (void)
 	byte truncated[1] = {(byte) 1};
 	packet_begin (truncated, sizeof(truncated));
 	plaque_message = "stale";
-	assert (!CL_TryDisplay (svc_plaque, true));
+	assert (!HWCL_TryDisplay (HW_SVC_PLAQUE));
 	assert (!strcmp (plaque_message, "") && msg_badread && msg_readcount == 0);
 	plaque_message = "stale";
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
@@ -899,7 +899,13 @@ static void display_messages (void)
 	static scoreboard_t scores[2];
 
 	packet_begin (center, sizeof(center));
-	assert (!CL_TryDisplay (svc_centerprint, true));
+	assert (!HWCL_TryDisplay (HW_SVC_CENTERPRINT));
+	assert (!strcmp (centered, "a\nb") && MSG_ReadByte () == svc_nop);
+	packet_begin (center, sizeof(center));
+	centered[0] = 0;
+	int intermission = cl.intermission;
+	assert (!HWCL_TryDisplay (HW_SVC_FINALE));
+	assert (cl.intermission == intermission);
 	assert (!strcmp (centered, "a\nb") && MSG_ReadByte () == svc_nop);
 	packet_begin (center, sizeof(center));
 	centered[0] = 0;

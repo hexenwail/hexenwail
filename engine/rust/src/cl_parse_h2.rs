@@ -907,9 +907,10 @@ impl SoundMessage {
 }
 
 #[export_name = "HWCL_TrySound"]
-unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
+unsafe extern "C" fn hw_sound(service: i32) -> i32 {
+    const UPDATE_POS: i32 = 71;
     const PLAYER_SOUND: i32 = 73;
-    if cmd == PLAYER_SOUND {
+    if service == PLAYER_SOUND {
         // An unseen player can still be heard. Unlike svc_sound, the slot
         // precedes the origin and a signed sample short ends the record.
         let slot = byte();
@@ -924,6 +925,11 @@ unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
         if !(0..*F.maxclients).contains(&slot) { return 0; }
         return sound.play(Sound, true);
     }
+    let cmd = match service {
+        svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND => service,
+        UPDATE_POS => svc::UPDATE_SOUND,
+        _ => unreachable!(),
+    };
     let mut sound = SoundMessage::default();
     let action = sound.read(cmd, true);
     sound.play(action, true)
@@ -935,14 +941,24 @@ unsafe fn string_index() -> i32 {
     if id > 0 && id <= host_string_count { id - 1 } else { -1 }
 }
 
-#[export_name = "CL_TryDisplay"]
-unsafe extern "C" fn display(service: i32, hw: i32) -> i32 {
+#[export_name = "HWCL_TryDisplay"]
+unsafe extern "C" fn hw_display(service: i32) -> i32 {
+    // HW finale is a center print, not the H2 intermission transition.
+    let cmd = match service {
+        svc::CENTER_PRINT | svc::FINALE => svc::CENTER_PRINT,
+        51 => svc::PLAQUE,
+        _ => unreachable!(),
+    };
+    display(cmd, true)
+}
+
+unsafe fn display(service: i32, hw: bool) -> i32 {
     if service == svc::PLAQUE {
         // Unlike indexed console text, an invalid ID clears the old plaque.
         return Host_TryPlaque(string_index());
     }
     let mut text = string();
-    if hw == 0 {
+    if !hw {
         if *F.seeking != 0 { return 0; }
         if (*F.stats)[STAT_QUAKEHUD] != 0 {
             let buf = &mut *(&raw mut CENTER);
@@ -2239,7 +2255,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 invoke!(IN_ActivateMouse);
             }
             LoadSound => checked!(load_sound(packet.s, packet.index, packet.sounds - 1)),
-            Display => checked!(display(packet.cmd, 0)),
+            Display => checked!(display(packet.cmd, false)),
             Stuff => checked!(Host_TryText(Cbuf_AddText, packet.s)),
             Finale => checked!(Host_TryText(SbarQ_Finale, packet.s)),
             MapsFinale => checked!(Host_TryText(SbarQ_FinaleQuakeMaps, packet.s)),

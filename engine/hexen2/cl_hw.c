@@ -22,7 +22,7 @@ extern int CL_ReadLightstyle (int hw);
 extern void HWCL_ReadScore (int service);
 extern qboolean HWCL_SkipPresentation (int service);
 extern int HWCL_TrySound (int service);
-extern int CL_TryDisplay (int service, int hw);
+extern int HWCL_TryDisplay (int service);
 extern int HWCL_TryPrint (int service);
 extern int HWCL_ReadInventory (int *movetype, float *hasted);
 extern int CL_TryInventoryChanged (int statusbar, int inventory);
@@ -1118,14 +1118,15 @@ static void HWCL_ParseServerMessage (void)
 			CL_ReadLightstyle (true);
 			break;
 		case HW_SVC_SOUND:
-			Host_Propagate (HWCL_TrySound (svc_sound));
+		case HW_SVC_STOPSOUND:
+		case HW_SVC_SPAWNSTATICSOUND:
+		case HW_SVC_SOUND_UPDATE_POS:
+		case HW_SVC_PLAYER_SOUND:
+			Host_Propagate (HWCL_TrySound (command));
 			break;
 		case HW_SVC_UPDATEFRAGS:
 		case HW_SVC_UPDATEENTERTIME:
 			HWCL_ReadScore (command);
-			break;
-		case HW_SVC_STOPSOUND:
-			Host_Propagate (HWCL_TrySound (svc_stopsound));
 			break;
 		case HW_SVC_PARTICLE:
 		case HW_SVC_PARTICLE2:
@@ -1153,10 +1154,8 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_CENTERPRINT:
 		case HW_SVC_FINALE:
-			Host_Propagate (CL_TryDisplay (svc_centerprint, true));
-			break;
-		case HW_SVC_SPAWNSTATICSOUND:
-			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
+		case HW_SVC_PLAQUE:
+			Host_Propagate (HWCL_TryDisplay (command));
 			break;
 		case HW_SVC_CDTRACK:
 			hwcl_server_state.cdtrack = MSG_ReadByte ();
@@ -1210,9 +1209,6 @@ static void HWCL_ParseServerMessage (void)
 			hwcl_server_state.entgravity = MSG_ReadFloat ();
 			movevars.entgravity = hwcl_server_state.entgravity;
 			break;
-		case HW_SVC_PLAQUE:
-			Host_Propagate (CL_TryDisplay (svc_plaque, true));
-			break;
 		case HW_SVC_UPDATE_INV:
 			Host_Propagate (HWCL_ParseInventoryUpdate ());
 			break;
@@ -1235,14 +1231,8 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_PACKMISSILE:
 			HWCL_ParsePackedMissiles ();
 			break;
-		case HW_SVC_SOUND_UPDATE_POS:
-			Host_Propagate (HWCL_TrySound (svc_sound_update_pos));
-			break;
 		case HW_SVC_UPDATE_PIV:
 			hwcl_server_state.piv = MSG_ReadLong ();
-			break;
-		case HW_SVC_PLAYER_SOUND:
-			Host_Propagate (HWCL_TrySound (HW_SVC_PLAYER_SOUND));
 			break;
 		case HW_SVC_SOUNDLIST:
 			HWCL_ParsePrecacheList (false);
