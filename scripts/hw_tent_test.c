@@ -1609,32 +1609,48 @@ static void test_effects (void)
 		}
 	}
 
-	/* Unlike directed chunks, an impact group needs its model before
-	 * the first draw. Empty groups must not try to load it at all. */
-	static const struct { int material, model; } groups[] = {
-		{THINGTYPE_ICE, HWM_SHARD}, {THINGTYPE_ACID, HWM_SUCWP2P}, {THINGTYPE_METEOR, HWM_TEMPMETR}
+	/* Cache sprite misses so only the chunk lookup can fail. Skipped
+	 * sprites still draw their offsets and, for variable models, a pick. */
+	static const struct { int type, material, model, sprite_draws; } groups[] = {
+		{HWTE_ICEHIT, THINGTYPE_ICE, HWM_SHARD, 0},
+		{HWTE_ACIDBLOB, THINGTYPE_ACID, HWM_SUCWP2P, 5 * 4},
+		{HWTE_METEORHIT, THINGTYPE_METEOR, HWM_TEMPMETR, 3 * 4}
 	};
 	for (i = 0; i < sizeof(groups) / sizeof(groups[0]); ++i)
-	for (int mode = 0; mode < 4; ++mode)
+	for (int mode = 1; mode <= 3; ++mode)
 	{
 		vec3_t pos = {10, 20, 30};
 		reset_world ();
 		cl.time = 12.75;
+		host_frametime = .07;
+		int type = groups[i].type;
+		models_missing = true;
+		HWCL_TEntModel (HWM_ICEHIT);
+		HWCL_TEntModel (HWM_AXPLSN_1);
+		HWCL_TEntModel (HWM_AXPLSN_2);
+		HWCL_TEntModel (HWM_AXPLSN_5);
+		HWCL_TEntModel (HWM_SM_EXPLD);
+		HWCL_TEntModel (HWM_BG_EXPLD);
+		HWCL_TEntModel (HWM_GEN_EXPL);
+		int cached = mod_calls;
+		begin (type);
+		put_coord3 (10, 20, 30);
+		if (type == HWTE_ICEHIT) put_byte (1);
 		models_missing = mode == 1;
 		cancel_model = mode == 2 ? 3 : 0;
 		host_status = 0;
 		srand (17);
-		if (mode == 3)
-			for (n = 0; n < 30; ++n) (void)rand (); /* three chunks, no model draw */
+		int draws = cancel_model && type == HWTE_METEORHIT ? 0 : groups[i].sprite_draws;
+		if (mode == 3) draws += 4 * 10;
+		for (n = 0; n < draws; ++n) (void)rand ();
 		int next = rand ();
 		srand (17);
-		int status = HWCL_TryImpactChunks (pos, groups[i].material, false, mode ? 3 : 0,
-				cl.time, rand, HWCL_TryEffectModel, HWCL_EmitDebris);
-		expect (live_explosions () == (mode == 3 ? 3 : 0) && rand () == next &&
-			mod_calls == (mode == 1 || mode == 3) && status == cancel_model,
+		run_exact (type, "impact chunk lookup");
+		expect (live_explosions () == (mode == 3 ? 4 : 0) && rand () == next &&
+			mod_calls == cached + !cancel_model && host_status == cancel_model,
 			"impact group model lookup and draw count", mode);
 		if (mode == 3)
-			for (n = 0; n < 3; ++n)
+			for (n = 0; n < 4; ++n)
 			{
 				ex = &hwcl_explosions[n];
 				expect (ex->model == HWCL_TEntModel (groups[i].model) && ex->data == groups[i].material &&
@@ -1645,6 +1661,17 @@ static void test_effects (void)
 			}
 		cancel_model = 0;
 	}
+
+	/* Acid balls use the burst pass but never request blob debris. */
+	reset_world ();
+	HWCL_TEntModel (HWM_AXPLSN_2);
+	host_status = 0;
+	cancel_model = 3;
+	begin (HWTE_ACIDBALL);
+	put_coord3 (10, 20, 30);
+	run_exact (HWTE_ACIDBALL, "acid ball without chunks");
+	cancel_model = 0;
+	expect (!host_status && mod_calls == 1, "empty chunk pass skips model lookup", HWTE_ACIDBALL);
 
 	/* SUNSTAFF_CHEAP and CHAINLIGHTNING carry an entity too */
 	for (b = 0; b < sizeof(bad_ents) / sizeof(bad_ents[0]); b++)
