@@ -3,7 +3,7 @@
  * (engine/hexen2/cl_hw_effects.inc).  GitHub #213.
  *
  * Companion to scripts/hw_tent_test.c, same duty for a different message
- * family: consume start payloads and update/multieffect headers exactly.
+ * family: consume start payloads and multieffect headers exactly.
  * One byte short or
  * long and everything after it in the packet -- reliable svc_update_inv
  * included -- is misread or dropped.
@@ -84,13 +84,6 @@ static void CL_ParseHWEffect (int type)
 	last_slot = MSG_ReadByte ();
 	last_wire = MSG_ReadByte ();
 	last_parse_type = type;
-}
-
-static int update_slot, update_wire;
-static void CL_UpdateHWEffect (int idx, int wire)
-{
-	update_slot = idx;
-	update_wire = wire;
 }
 
 static int dprintf_calls, printf_calls;
@@ -383,50 +376,14 @@ static void test_start_unknown (void)
 
 static void test_update (void)
 {
-	int before;
-	const int types[] = {49, 44, 52, 54};
-	for (int i = 0; i < 4; i++)
-	{
-		reset ();
-		put_byte (3); put_byte (types[i]); put_byte (SENTINEL);
-		run_exact (HWCL_ParseUpdateEffect (), types[i], "update header");
-		expect (update_slot == 3 && update_wire == types[i],
-			"update dispatch", types[i]);
-	}
-
-	/* Every other type: PF_updateeffect writes no payload at all, so the
-	 * reader must consume nothing more and keep going.  This is the arm
-	 * that used to drop the rest of the packet. */
-	before = dprintf_calls;
-	reset ();
-	put_byte (3); put_byte (16);		/* CE_SM_EXPLOSION, no update payload */
-	put_byte (SENTINEL);
-	run_exact (HWCL_ParseUpdateEffect (), 16, "update with no payload");
-	checks++;
-	if (dprintf_calls == before)
-	{
-		failures++;
-		printf ("FAIL: update_effect did not report payload-less type 16\n");
-	}
-
-	/* ...including a type number that is not an effect at all. */
-	reset ();
-	put_byte (3); put_byte (200);
-	put_byte (SENTINEL);
-	run_exact (HWCL_ParseUpdateEffect (), 200, "update with unknown type");
-
-	/* The report fires once per type, not once per packet. */
-	before = dprintf_calls;
-	reset ();
-	put_byte (3); put_byte (16);
-	put_byte (SENTINEL);
-	(void) HWCL_ParseUpdateEffect ();
-	checks++;
-	if (dprintf_calls != before)
-	{
-		failures++;
-		printf ("FAIL: update_effect re-reported a type it had already reported\n");
-	}
+	int before = dprintf_calls;
+	HWCL_ReportIgnoredUpdate (-1);
+	expect (dprintf_calls == before, "reported a handled update", -1);
+	HWCL_ReportIgnoredUpdate (16);
+	HWCL_ReportIgnoredUpdate (16);
+	expect (dprintf_calls == before + 1, "expected one report per type", 16);
+	HWCL_ReportIgnoredUpdate (200);
+	expect (dprintf_calls == before + 2, "missing unknown update report", 200);
 }
 
 /* ------------------------------------------------------------------ */

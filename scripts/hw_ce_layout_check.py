@@ -234,15 +234,13 @@ def main():
             "update_effect: PF_updateeffect grew a default arm; the client's "
             "'unknown type carries no payload' assumption no longer holds")
 
-    parse_upd = function_body(cl, "static qboolean HWCL_ParseUpdateEffect")
-    pu_arms, pu_default = case_arms(switch_after(parse_upd, ""))
-    handled = {label for labels, _ in pu_arms for label in labels}
-    if not pu_default:
-        problems.append("update_effect: the reader lost its default arm, so "
-                        "an unknown type would fall through unhandled")
-    if handled != set(u_write) | u_write_var:
-        problems.append("update_effect: server/client payload types differ: %s" %
-                        sorted(handled ^ (set(u_write) | u_write_var)))
+    parse_upd = function_body(effects, "fn CL_UpdateHWEffect(")
+    arms = re.findall(r"^\s*([\d |]+)=>", parse_upd, re.M)
+    handled = {int(n) for arm in arms for n in arm.split("|")}
+    expected = {nums[label] for label in set(u_write) | u_write_var}
+    if handled != expected:
+        problems.append("update_effect: server/client payload IDs differ: %s" %
+                        sorted(handled ^ expected))
     # The live client replay checks the corresponding reader widths for
     # every command. Reject any writer change that invalidates those cases.
     if u_write != HAND_VERIFIED_UPDATE or u_write_var != VARIABLE_UPDATE:
