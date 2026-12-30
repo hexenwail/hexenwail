@@ -783,20 +783,27 @@ static void HWCL_UpdateShot (hwcl_explosion_t *ex)
 		HWCL_StepShot (ex, ex->trail, &ex->data, cl.time, host_frametime);
 }
 
-extern void HWCL_RavenSmoke (const vec3_t pos, double now, double lifetime, int dying,
-		int (*emit)(int, const vec3_t, const vec3_t, double, double));
+_Static_assert (HWM_WHTSMK1 == 5 && HWM_REDSMK1 == 6 && HWS_RAVENDIE == 8 && HWS_RAVENGO == 9,
+		"cl_tent.rs raven smoke and sounds");
+extern int HWCL_TryReadRavenSmoke (int dying, double now, double lifetime, int (*point)(vec3_t),
+		int (*resolve)(int, qmodel_t **),
+		void (*emit)(qmodel_t *, const vec3_t, const vec3_t, double, double),
+		int (*sound)(int, vec3_t));
 
-static int HWCL_EmitRavenSmoke (int red, const vec3_t pos, const vec3_t velocity,
+static int HWCL_RavenSound (int id, vec3_t pos)
+{
+	return HWCL_TryTEntSound (1, hwcl_tent_sfx[id], pos);
+}
+
+static void HWCL_EmitRavenSmoke (qmodel_t *model, const vec3_t pos, const vec3_t velocity,
 		double start, double end)
 {
-	hwcl_explosion_t *ex = HWCL_NewExplosion (red ? HWM_REDSMK1 : HWM_WHTSMK1);
-	if (!ex)
-		return 0;
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
 	VectorCopy (pos, ex->origin);
 	VectorCopy (velocity, ex->velocity);
 	ex->startTime = start;
 	ex->endTime = end;
-	return 1;
 }
 extern int HWCL_EmitTrailSprite (int trail, double now, double dt, int (*draw)(void));
 
@@ -1224,15 +1231,9 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_HWRAVENDIE:
 	case HWTE_HWRAVENEXPLODE:
-	{
-		const int dying = type == HWTE_HWRAVENDIE;
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
-			return;
-		HWCL_RavenSmoke (pos, cl.time, HX_FRAME_TIME * 10, dying, HWCL_EmitRavenSmoke);
-		HWCL_TEntSoundChan (1, dying ? HWS_RAVENDIE : HWS_RAVENGO, pos);
+		Host_Propagate (HWCL_TryReadRavenSmoke (type == HWTE_HWRAVENDIE, cl.time, HX_FRAME_TIME * 10,
+				HWCL_ReadTEntPoint, HWCL_TryEffectModel, HWCL_EmitRavenSmoke, HWCL_RavenSound));
 		return;
-	}
 
 	case HWTE_HWBONEPOWER2:
 	case HWTE_ICEHIT:
