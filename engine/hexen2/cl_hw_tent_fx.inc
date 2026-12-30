@@ -978,7 +978,7 @@ static int HWCL_StepMeteor (hwcl_explosion_t *ex, double dt, int (*empty)(vec3_t
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 {
 	R_RocketTrail (ex->oldorg, ex->origin, rt_fireball);
-	Host_Propagate (HWCL_StepMeteor (ex, host_frametime, HWCL_MeteorEmpty));
+	Host_Propagate (HWCL_StepMeteor (ex, host_frametime, HWCL_TEntEmpty));
 }
 
 static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
