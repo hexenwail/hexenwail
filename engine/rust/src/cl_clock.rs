@@ -59,7 +59,11 @@ mod hw {
     }
 
     #[no_mangle]
-    extern "C" fn HWCL_ClockLatch(clock: &mut Clock, times: &mut [f64; 2]) -> i32 {
+    extern "C" fn HWCL_LatchFrame(
+        clock: &mut Clock, times: &mut [f64; 2], server_stats: &[i32; 32], stats: &mut [i32; 32],
+    ) -> i32 {
+        // Reliable stat changes need not coincide with an entity update.
+        *stats = *server_stats;
         if clock.pending == 0 {
             return 0;
         }

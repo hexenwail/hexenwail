@@ -101,7 +101,7 @@ typedef struct
 } hwcl_settings_t;
 
 _Static_assert (sizeof(hwcl_settings_t) == 84, "Rust HW server settings layout");
-_Static_assert (MAX_CL_STATS == 32, "Rust HW stat count");
+_Static_assert (MAX_CL_STATS == 32 && STAT_WEAPON == 2 && STAT_WEAPONFRAME == 5, "Rust HW stat layout");
 extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings, int *stats,
 		int *entity, int *flags);
 
@@ -635,7 +635,6 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 void HWCL_ApplyState (void)
 {
 	hwcl_entity_cursor_t cursor = {0};
-	int i;
 	hwcl_camera_t camera;
 	qboolean new_update;
 
@@ -647,10 +646,8 @@ void HWCL_ApplyState (void)
 	/* cl.time is advanced by CL_AdvanceTime only; cl.mtime moves here, once
 	 * per received entity update, and HWCL_LerpPoint reads both without
 	 * writing either back.  See cl_hw_clock.inc.  #308. */
-	new_update = HWCL_ClockLatch (&hwcl_server_state.clock, cl.mtime);
-
-	for (i = 0; i < MAX_CL_STATS; i++)
-		cl.stats[i] = hwcl_server_state.stats[i];
+	new_update = HWCL_LatchFrame (&hwcl_server_state.clock, cl.mtime,
+			hwcl_server_state.stats, cl.stats);
 
 	while (HWCL_NextEntity (hwcl_server_state.players, hwcl_server_state.entities,
 			&cursor, &hwcl_players_seen))
@@ -662,7 +659,7 @@ void HWCL_ApplyState (void)
 
 	camera = HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
 			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead,
-			&cl.viewent, hwcl_server_state.stats[STAT_WEAPON], hwcl_view_drawflags);
+			&cl.viewent, hwcl_view_drawflags);
 
 	/* _Host_Frame calls CL_SendCmd -- and so HWCL_PredictUsercmd -- before
 	 * CL_ReadFromServer, so the HWCL_CopyEntity pass above has just written

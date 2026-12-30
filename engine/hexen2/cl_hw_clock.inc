@@ -30,7 +30,8 @@ typedef struct hwcl_clock_s
 } hwcl_clock_t;
 
 extern void HWCL_ReadServerTime (hwcl_clock_t *clock, double now);
-extern qboolean HWCL_ClockLatch (hwcl_clock_t *clock, double mtime[2]);
+extern qboolean HWCL_LatchFrame (hwcl_clock_t *clock, double mtime[2],
+		const int server_stats[32], int stats[32]);
 extern void HWCL_ClockPushPose (vec3_t origins[2], vec3_t angles[2],
 		const vec3_t origin, const vec3_t angle, qboolean new_update, qboolean reset);
 extern float HWCL_ClockLerpFrac (double now, const double mtime[2], qboolean nolerp);

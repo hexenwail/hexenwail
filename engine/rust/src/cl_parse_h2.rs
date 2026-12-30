@@ -1124,6 +1124,7 @@ unsafe fn set_angles(dest: &mut Vec3, interpolate: bool, js19: bool) {
     }
 }
 
+const STAT_WEAPON: usize = 2;
 const STAT_WEAPONFRAME: usize = 5;
 
 unsafe fn client_data() {
@@ -1148,7 +1149,7 @@ unsafe fn client_data() {
     *F.water = (bits & 2048 != 0) as i32;
     if bits & 4096 != 0 { (*F.stats)[STAT_WEAPONFRAME] = byte(); }
     if bits & 8192 != 0 { (*F.stats)[4] = byte(); }
-    if bits & 16384 != 0 { (*F.stats)[2] = short(); }
+    if bits & 16384 != 0 { (*F.stats)[STAT_WEAPON] = short(); }
 }
 
 // Entity updates. Model changes can enter the renderer before the frame
@@ -1240,7 +1241,7 @@ unsafe extern "C" fn publish_prediction(
 unsafe extern "C" fn apply_camera(
     players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
     view: i32, local: i32, spectator: i32, crouched: i32, dead: i32,
-    weapon: *mut u8, model_index: i32, viewflags: i32,
+    weapon: *mut u8, viewflags: i32,
 ) -> crate::cl_entities_hw::Camera {
     let camera = crate::cl_entities_hw::HWCL_Camera(view, local, spectator, crouched, dead);
     *F.viewentity = camera.entity;
@@ -1248,7 +1249,7 @@ unsafe extern "C" fn apply_camera(
         *F.live_velocity = player.velocity;
         (*F.stats)[STAT_WEAPONFRAME] = player.weaponframe;
         *F.viewheight = camera.height as f32;
-        apply_weapon_fields(weapon, player, model_index, viewflags);
+        apply_weapon_fields(weapon, player, (*F.stats)[STAT_WEAPON], viewflags);
     }
     camera
 }

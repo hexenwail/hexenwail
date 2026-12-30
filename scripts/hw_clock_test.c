@@ -10,7 +10,7 @@
  *
  *     HWCL_Frame       parse whatever arrived: HWCL_ReadPacketEntities
  *     CL_AdvanceTime   cl.time += host_frametime
- *     HWCL_ApplyState  HWCL_ClockLatch, then the shared pose history per entity
+ *     HWCL_ApplyState  HWCL_LatchFrame, then the shared pose history per entity
  *     CL_RelinkEntities  forcelink: origin = [0]
  *                        else:      origin = [1] + HWCL_LerpPoint () * ([0] - [1])
  *
@@ -177,7 +177,7 @@ static void client_frame (session_t *s, double frametime)
 	s->cl_time += frametime;
 
 	/* HWCL_ApplyState */
-	new_update = HWCL_ClockLatch (&s->clock, s->mtime);
+	new_update = HWCL_LatchFrame (&s->clock, s->mtime, (int[32]){0}, (int[32]){0});
 	s->forcelink = false;
 	if (s->have_state)
 	{	/* HWCL_CopyEntity */
@@ -483,19 +483,26 @@ static void test_latch_once_per_frame (void)
 {
 	hwcl_clock_t clock;
 	double mtime[2] = { 3.0, 2.9 };
+	int source[32], stats[32] = {0};
+	for (int i = 0; i < 32; i++) source[i] = i - 17;
 
 	memset (&clock, 0, sizeof(clock));
-	CHECK (!HWCL_ClockLatch (&clock, mtime) && mtime[0] == 3.0 && mtime[1] == 2.9,
+	CHECK (!HWCL_LatchFrame (&clock, mtime, source, stats) && mtime[0] == 3.0 && mtime[1] == 2.9,
 		"latch without an update moved mtime to %.3f/%.3f", mtime[0], mtime[1]);
+	CHECK (!memcmp (source, stats, sizeof(stats)), "idle frame lost stat changes");
 
 	entity_update (&clock, 3.1);
 	entity_update (&clock, 3.1);
-	CHECK (HWCL_ClockLatch (&clock, mtime), "latch missed a pending update");
+	source[2] = 401;
+	CHECK (HWCL_LatchFrame (&clock, mtime, source, stats), "latch missed a pending update");
+	CHECK (stats[2] == 401, "pending frame lost weapon change");
 	CHECK (mtime[0] == 3.1 && mtime[1] == 3.0,
 		"two updates in one frame gave mtime %.3f/%.3f, want 3.100/3.000",
 		mtime[0], mtime[1]);
-	CHECK (!HWCL_ClockLatch (&clock, mtime) && mtime[1] == 3.0,
+	stats[5] = 7; /* camera override belongs to the previous frame */
+	CHECK (!HWCL_LatchFrame (&clock, mtime, source, stats) && mtime[1] == 3.0,
 		"a latched update latched twice");
+	CHECK (stats[5] == -12 && source[5] == -12, "camera override leaked into server stats");
 }
 
 static void test_lerp_frac_edges (void)
@@ -540,7 +547,7 @@ static void compare_original (void)
 			entity_update (&b, now + j * 0.001);
 		}
 		int advance = Original_Latch (&a, ta);
-		int actual = HWCL_ClockLatch (&b, tb);
+		int actual = HWCL_LatchFrame (&b, tb, (int[32]){0}, (int[32]){0});
 		CHECK (advance == actual && !memcmp (ta, tb, sizeof(ta)) &&
 			a.update_pending == b.update_pending && a.update_time == b.update_time &&
 			a.server_time_offset == b.server_time_offset, "clock at frame %d", i);
