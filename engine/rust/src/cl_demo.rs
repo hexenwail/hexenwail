@@ -197,6 +197,18 @@ unsafe fn receive(force: bool) -> DemoResult<c_int> {
     Ok(1)
 }
 
+/// Publish the packet's arrival, not the time a map finished loading.
+/// Both protocols restore this HUD clock after clearing client map state.
+///
+/// # Safety
+/// The client thread owns the live last_received field. No reference to
+/// the client state may span this write.
+#[no_mangle]
+pub unsafe extern "C" fn CL_MessageReceived(arrival: f64) {
+    // SAFETY: the field is in stationary client storage, not the map hunk.
+    unsafe { *Demo_Fields.last_received = arrival as f32 };
+}
+
 // Drain before testing the provisional connection deadline. A signon may
 // already be waiting after a slow map load; a keepalive is not a signon.
 pub(crate) unsafe fn drain() -> DemoResult<c_int> {
@@ -210,7 +222,7 @@ pub(crate) unsafe fn drain() -> DemoResult<c_int> {
         // not the later time at which the renderer finished loading.
         let received = realtime;
         invoke(CL_ParseServerMessage)?;
-        *Demo_Fields.last_received = received as f32;
+        CL_MessageReceived(received);
         CL_DemoKeyframe();
         #[cfg(feature = "cl_entities_hw")]
         if cls.signon > 0 {

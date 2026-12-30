@@ -13,7 +13,7 @@ ln -s "$rust"/../{h2shared,hexen2,hexenworld} engine/
 ln -s "$rust/sv_main" engine/rust/
 cp -r "$rust/$port/tests" "engine/rust/$port/"
 mkdir engine/rust/src
-ln -s "$rust"/src/{c_cast,cvar,info_str,msg_io,sizebuf,pr_builtins,strlcpy}.rs engine/rust/src/
+ln -s "$rust"/src/{c_cast,cvar,info_pair,info_str,msg_io,orientation,sizebuf,pr_builtins,strlcpy}.rs engine/rust/src/
 source_rs=engine/rust/src/$port.rs
 cp "$rust/src/$port.rs" "$source_rs"
 if [[ ${1:-} == -- ]]; then
@@ -54,6 +54,6 @@ mutant plaque-opcode 's/MSG_WriteByte(buf, 51)/MSG_WriteByte(buf, 50)/'
 mutant rain-height 's/\*max.add(2)/\*max.add(1)/'
 mutant explosion-radius 's/cvt_c(radius)/cvt_c(radius + 1.0)/'
 mutant gasp-threshold 's/< now + 9.0/<= now + 9.0/'
-mutant drown-cap 's/\*w.dmg = 10.0;/*w.dmg = 9.0;/'
+mutant drown-cap 's/\*fields.dmg = 10.0;/*fields.dmg = 9.0;/'
 mutant lava-delay 's/exposed { 0.2 }/exposed { 0.3 }/'
 mutant drag 's/-0.8 \* w.level/-0.7 * w.level/'

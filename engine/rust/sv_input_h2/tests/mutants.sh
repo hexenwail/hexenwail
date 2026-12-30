@@ -54,7 +54,7 @@ for VARIANT in client h2ded; do
     mutant impulse 's/if impulse != 0/if impulse >= 0/'
     mutant inventory 's/\.v\.inventory =/.v.impulse =/'
     mutant cursor 's/if cmd == -1/if cmd == -1 || cmd == 0/'
-    mutant pause 's/if sv.paused == 0/if sv.paused != 0/'
+    mutant pause 's/sv.paused == 0/sv.paused != 0/'
     mutant protocol 's/sv_protocol_userset = 1/sv_protocol_userset = 0/'
     mutant connect 's/execute_string(text, SRC_CLIENT)?;/let _ = execute_string(text, SRC_CLIENT);/'
     mutant disconnect 's/drop_client(0)?;/let _ = drop_client(0);/'

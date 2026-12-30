@@ -4,6 +4,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 const OFS_RETURN: usize = 1;
 pub(super) const OP_RAND0: u16 = 92;
 const OP_RAND1: u16 = 93;

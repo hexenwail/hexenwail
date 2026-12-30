@@ -4,6 +4,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use super::{run, Outcome, Statement};
 use core::slice;
 
@@ -78,7 +80,7 @@ impl Image {
     fn in_quake(&self) -> bool {
         #[cfg(feature = "pr_exec_live")]
         {
-            self.current >= unsafe { self.functions.add(self.quake_first as usize) }
+            self.current >= self.functions.wrapping_add(self.quake_first as usize)
         }
         #[cfg(not(feature = "pr_exec_live"))]
         {
@@ -88,9 +90,11 @@ impl Image {
 
     #[inline(always)]
     pub(super) fn entity(&mut self, g: &mut [f32], st: &Statement) -> Result<(), i32> {
-        // The current function belongs to the active image, even when its
-        // caller belongs to a suspended image on the same stack.
+        // SAFETY: the current function belongs to the active array, even
+        // when its caller belongs to a suspended image on the same stack.
         let function = unsafe { self.current.offset_from(self.functions) } as i32;
+        // SAFETY: the descriptor, if present, is exclusively lent for this
+        // poll and its variable storage is disjoint from the VM globals.
         let ed = unsafe { self.edicts.as_mut() }.ok_or(2)?;
         super::entities::execute(
             g,
@@ -118,15 +122,18 @@ pub(super) const CALL_HOOK: i32 = 14;
 
 // Scalar and vector frames are common. Avoid an out-of-line memcpy for
 // these short transfers between the disjoint locals stack and globals.
+///
+/// # Safety
+/// `src` and `dst` cover `words` aligned, disjoint VM slots. The source
+/// is initialized and the destination is exclusively writable.
 #[inline(always)]
 unsafe fn copy_locals(dst: *mut f32, src: *const f32, words: usize) {
-    unsafe {
-        match words {
-            1 => *dst = *src,
-            2 => dst.copy_from_nonoverlapping(src, 2),
-            3 => dst.copy_from_nonoverlapping(src, 3),
-            _ => dst.copy_from_nonoverlapping(src, words),
-        }
+    // SAFETY: every arm transfers exactly the supplied disjoint span.
+    match words {
+        1 => unsafe { *dst = *src },
+        2 => unsafe { dst.copy_from_nonoverlapping(src, 2) },
+        3 => unsafe { dst.copy_from_nonoverlapping(src, 3) },
+        _ => unsafe { dst.copy_from_nonoverlapping(src, words) },
     }
 }
 
@@ -140,6 +147,8 @@ pub(super) enum Call {
 impl Image {
     #[inline(always)]
     fn enter(&mut self, g: &mut [f32], function: *mut Function) -> Result<i32, i32> {
+        // SAFETY: the incoming depth is below 64. As in C, publish the
+        // caller before incrementing and reporting a full stack.
         unsafe {
             (*self.storage)
                 .stack
@@ -153,12 +162,16 @@ impl Image {
         if self.depth >= 64 {
             return Err(STACK_FULL);
         }
+        // SAFETY: start and resolve pass only range-checked functions
+        // from the current binding. Neither can yield during entry.
         let f = unsafe { &*function };
         if f.locals > 2048 - self.used {
             return Err(LOCALS_FULL);
         }
-        let mut dest = f.start as usize;
+        let dest = f.start as usize;
         if f.locals != 0 {
+            // SAFETY: the loader checked the globals span and the capacity
+            // check above reserves the same number of disjoint stack words.
             unsafe {
                 copy_locals(
                     (*self.storage).locals.add(self.used as usize),
@@ -168,38 +181,20 @@ impl Image {
             }
             self.used += f.locals;
         }
-        // HCC marks variadic functions with -1: no fixed parameters to copy.
-        for i in 0..f.num_params {
-            let i = i as usize;
-            let width = f.widths[i] as usize;
-            // The loader validates the packed span and fixed argument
-            // block. Copy in word order: source and destination can alias.
-            unsafe {
-                let words = g.as_mut_ptr();
-                let src = words.add(OFS_PARM0 + 3 * i);
-                let dst = words.add(dest);
-                if width != 0 {
-                    *dst = *src;
-                    if width >= 2 {
-                        *dst.add(1) = *src.add(1);
-                        if width == 3 {
-                            *dst.add(2) = *src.add(2);
-                        }
-                    }
-                }
-            }
-            dest += width;
-        }
+        transfer::parameters(g, f);
         self.current = function;
         Ok(f.first)
     }
 
     #[inline(always)]
     pub(super) fn leave(&mut self, g: &mut [f32], source: usize) -> i32 {
-        unsafe { copy_triple(g.as_mut_ptr(), OFS_RETURN, source) };
+        transfer::triple(g, OFS_RETURN, source);
+        // SAFETY: only an entered bytecode frame executes a RETURN.
         let f = unsafe { &*self.current };
         if f.locals != 0 {
             self.used -= f.locals;
+            // SAFETY: restore exactly the span saved by this frame, after
+            // nested frames have unwound and the binding has been restored.
             unsafe {
                 copy_locals(
                     g.as_mut_ptr().add(f.start as usize),
@@ -209,6 +204,7 @@ impl Image {
             }
         }
         self.depth -= 1;
+        // SAFETY: this matching entry initialized the saved caller slot.
         let caller = unsafe { &*(*self.storage).stack.add(self.depth as usize) };
         self.current = caller.function;
         caller.statement + 1
@@ -217,6 +213,8 @@ impl Image {
     #[inline(always)]
     pub(super) fn checkpoint(&mut self, invocation: &mut Invocation, pc: i32, steps: i32) {
         self.statement = pc;
+        // SAFETY: the active function has an exclusive profile counter
+        // during this poll. Do not retain it across a CALL or a yield.
         unsafe {
             let f = &mut *self.current;
             f.profile = f.profile.wrapping_add(steps - invocation.steps);
@@ -228,15 +226,12 @@ impl Image {
     pub(super) fn call(&mut self, g: &mut [f32], st: &Statement) -> Result<Call, (i32, i32)> {
         self.argc = i32::from(st.op - 51);
         if self.argc != 0 && !self.in_quake() {
-            let words = g.as_mut_ptr();
-            unsafe {
-                if self.argc >= 2 {
-                    copy_triple(words, OFS_PARM0 + 3, st.c as usize);
-                }
-                copy_triple(words, OFS_PARM0, st.b as usize);
+            if self.argc >= 2 {
+                transfer::triple(g, OFS_PARM0 + 3, st.c as usize);
             }
+            transfer::triple(g, OFS_PARM0, st.b as usize);
         }
-        let n = unsafe { *g.get_unchecked(st.a as usize) }.to_bits() as i32;
+        let n = g[st.a as usize].to_bits() as i32;
         if n <= 0 || n >= self.num_functions {
             return Err((BAD_CALL, n));
         }
@@ -249,7 +244,9 @@ impl Image {
 
     #[inline(always)]
     fn resolve(&mut self, g: &mut [f32], n: i32) -> Result<Call, (i32, i32)> {
-        let f = unsafe { self.functions.add(n as usize) };
+        let f = self.functions.wrapping_add(n as usize);
+        // SAFETY: CALL and redirected hook targets are both checked against
+        // the current function count before resolution.
         let first = unsafe { (*f).first };
         if first < 0 {
             let id = first.wrapping_neg();
@@ -257,6 +254,8 @@ impl Image {
                 return Err((BAD_BUILTIN, id));
             }
             if !self.leaves.is_null() {
+                // SAFETY: id is in range and the non-null table is bound to
+                // this image; absent or non-leaf entries are null.
                 if let Some(leaf) = unsafe { *self.leaves.add(id as usize) } {
                     return Ok(Call::Leaf(leaf));
                 }
@@ -281,6 +280,7 @@ impl Invocation {
                 self.phase = 0;
                 return (self.charge, self.charge + 1);
             }
+            // SAFETY: only the host between polls may change the trace flag.
             if unsafe { pr_trace } != 0 {
                 return (self.steps, self.steps);
             }
@@ -301,12 +301,33 @@ impl Invocation {
     }
 }
 
-// CALL and RETURN have validated three-word spans. Copy forward, not
-// memmove: a later lane can read a word just written by an earlier one.
-#[inline(always)]
-unsafe fn copy_triple(words: *mut f32, dst: usize, src: usize) {
-    for i in 0..3 {
-        unsafe { *words.add(dst + i) = *words.add(src + i) };
+mod transfer {
+    #![forbid(unsafe_code)]
+    use super::{Function, OFS_PARM0};
+
+    // Copy forward, not memmove: a later lane can read a word just written
+    // by an earlier one. CALL and RETURN spans are validated by the loader.
+    #[inline(always)]
+    pub(super) fn triple(g: &mut [f32], dst: usize, src: usize) {
+        for i in 0..3 {
+            g[dst + i] = g[src + i];
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn parameters(g: &mut [f32], f: &Function) {
+        let mut dest = f.start as usize;
+        // HCC marks variadic functions with -1: no fixed parameters to copy.
+        for i in 0..f.num_params {
+            let i = i as usize;
+            let width = f.widths[i] as usize;
+            let src = OFS_PARM0 + 3 * i;
+            // The packed destination can overlap the fixed argument block.
+            for lane in 0..width {
+                g[dest + lane] = g[src + lane];
+            }
+            dest += width;
+        }
     }
 }
 
@@ -327,6 +348,8 @@ pub unsafe extern "C" fn VM_PollBuiltin(
     if n.wrapping_sub(1) as u32 >= (count as u32).saturating_sub(1) {
         return 0;
     }
+    // SAFETY: the unsigned range check above excludes zero, negative and
+    // out-of-range function numbers before reading the loaded record.
     let id = unsafe { (*functions.add(n as usize)).first.wrapping_neg() };
     if id.wrapping_sub(1) as u32 >= (builtins as u32).saturating_sub(1) {
         return 0;
@@ -350,12 +373,19 @@ pub unsafe extern "C" fn VM_PollBuiltin(
 /// A non-null leaves table has num_builtins entries for this exact binding.
 /// Leaves must return normally, never reenter or switch images, and access
 /// VM words only via the supplied pointer, without retaining it.
+/// Lookup, RNG and optional coverage leaves must return without reentry or
+/// accessing mutable VM words. Successful string lookups stay terminated
+/// and valid until the comparison completes. Nonlocal exits belong to C.
 #[cfg_attr(not(feature = "pr_exec_live"), export_name = "VM_Poll")]
 #[cfg_attr(feature = "pr_exec_live", inline(always))]
 pub unsafe extern "C" fn poll_image(image: &mut Image, inv: &mut Invocation, entry: i32) -> Outcome {
+    // SAFETY: storage is stable and describes the actual initialized globals
+    // tail. The loaded statement array is separate and remains read-only.
     let words = image.num_globals as usize + unsafe { (*image.storage).tail_slack as usize };
     let g = unsafe { slice::from_raw_parts_mut(image.words, words) };
     let code = unsafe { slice::from_raw_parts(image.code, image.num_statements as usize) };
+    // SAFETY: both views are from this poll's validated image; neither
+    // escapes to an aborting builtin or survives a host reentry.
     unsafe { poll(image, g, code, image.v6 != 0, inv, entry) }
 }
 
@@ -421,11 +451,14 @@ pub unsafe extern "C" fn VM_PollNative(
         #[cfg(feature = "pr_exec_live")]
         hooks,
     };
-    let dispatch = |vm: &mut Native<'_>, inv: &mut Invocation| unsafe {
+    let dispatch = |vm: &mut Native<'_>, inv: &mut Invocation| {
         let words = program.globals as usize + host.storage.tail_slack as usize;
-        let g = slice::from_raw_parts_mut(pr_globals, words);
-        let code = slice::from_raw_parts(pr_statements, program.statements as usize);
-        poll(vm, g, code, is_progs_v6 != 0, inv, entry)
+        // SAFETY: refresh from the driver's current binding on every poll.
+        // No reentrant or non-returning callback runs while these views live.
+        let g = unsafe { slice::from_raw_parts_mut(pr_globals, words) };
+        let code = unsafe { slice::from_raw_parts(pr_statements, program.statements as usize) };
+        // SAFETY: the image version and checked spans refer to that binding.
+        unsafe { poll(vm, g, code, is_progs_v6 != 0, inv, entry) }
     };
     let out = if leaves.is_null() {
         dispatch(&mut vm, inv)
@@ -433,6 +466,8 @@ pub unsafe extern "C" fn VM_PollNative(
         // Keep the context local across audited leaves.
         vm.with_frame(|image| {
             image.leaves = leaves;
+            // SAFETY: the current context has the same validated image and
+            // the host supplies only audited leaves for this binding.
             unsafe { poll_image(image, inv, entry) }
         })
     };
@@ -442,6 +477,7 @@ pub unsafe extern "C" fn VM_PollNative(
         0 | BUILTIN | TRACE | super::BAD_STRING => {}
         #[cfg(feature = "pr_exec_live")]
         CALL_HOOK => inv.phase = CALL_HOOK,
+        // SAFETY: this driver owns the statement register until return.
         _ => unsafe { pr_xstatement = out.pc },
     }
     Action {
@@ -481,8 +517,10 @@ impl Context for Native<'_> {
     fn with_frame<T>(&mut self, op: impl FnOnce(&mut Image) -> T) -> T {
         let host = self.host;
         let program = self.program;
-        unsafe {
-            let mut image = Image {
+        // SAFETY: the driver owns the registers and counters during this
+        // poll. Import values only, never references to mutable C statics.
+        let mut image = unsafe {
+            Image {
                 words: pr_globals,
                 code: pr_statements,
                 functions: pr_functions,
@@ -510,18 +548,26 @@ impl Context for Native<'_> {
                 #[cfg(feature = "pr_exec_live")]
                 edicts: self.edicts,
                 leaves: core::ptr::null(),
-            };
-            let out = op(&mut image);
+            }
+        };
+        let out = op(&mut image);
+        // SAFETY: op has returned without reentry. Publish to the same
+        // binding and stack counters before passing control back to C.
+        unsafe {
             pr_xfunction = image.current;
             pr_xstatement = image.statement;
             pr_argc = image.argc;
             *host.depth = image.depth;
             *host.used = image.used;
-            out
         }
+        out
     }
 }
 
+/// # Safety
+/// `ctx`, `g` and `code` are the same validated binding, with exclusive
+/// stack and globals access as for poll_image. The host must restore that
+/// binding and supply a fresh view before resuming after a yield.
 #[inline(always)]
 unsafe fn poll(
     ctx: &mut impl Context,
@@ -552,6 +598,8 @@ unsafe fn poll(
             });
             match result {
                 Ok(Call::Enter(next)) => inv.pc = next,
+                // SAFETY: only the image's audited non-reentrant leaves can
+                // receive this pointer; they neither retain it nor abort.
                 Ok(Call::Leaf(leaf)) => unsafe { leaf(g.as_mut_ptr()) },
                 Err((status, detail)) => {
                     return Outcome {
@@ -564,6 +612,8 @@ unsafe fn poll(
             }
         }
     }
+    // SAFETY: entry and hook resolution preserve the validated dispatch
+    // context. Builtins and other host actions yield before running in C.
     unsafe { run(g, code, v6, inv, Some(ctx)) }
 }
 
@@ -584,7 +634,8 @@ fn start(
     if entry <= 0 || entry >= image.num_functions {
         return Err(fail(BAD_ENTRY, entry));
     }
-    let f = unsafe { image.functions.add(entry as usize) };
+    let f = image.functions.wrapping_add(entry as usize);
+    // SAFETY: the entry check selects a loaded function in this binding.
     let first = unsafe { (*f).first };
     if first < 0 {
         return Err(fail(BUILTIN_ENTRY, first.wrapping_neg()));
@@ -602,6 +653,7 @@ fn start(
     let st = &code[pc as usize];
     if (51..=59).contains(&st.op) {
         #[cfg(feature = "pr_exec_coverage")]
+        // SAFETY: the observer takes only an opcode and cannot reenter.
         unsafe {
             super::VM_Observed(st.op)
         };
@@ -609,6 +661,7 @@ fn start(
         inv.pc = pc + 1;
         match image.call(g, st) {
             Ok(Call::Enter(next)) => inv.pc = next,
+            // SAFETY: only returning, non-reentrant leaves run within entry.
             Ok(Call::Leaf(leaf)) => unsafe { leaf(g.as_mut_ptr()) },
             Err((status, detail)) => {
                 return Err(Outcome {

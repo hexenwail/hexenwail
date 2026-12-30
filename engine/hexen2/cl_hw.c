@@ -44,10 +44,7 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 
 #define HW_PORT_CLIENT 26901
 #define HW_PORT_SERVER 26950
-#define HW_S2C_CONNECTION 'j'
-#define HW_A2C_PRINT 'n'
 #define HW_CLC_MOVE 3
-#define HW_CLC_STRINGCMD 4
 
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
@@ -71,13 +68,9 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_SPAWNBASELINE 22
 #define HW_SVC_TEMP_ENTITY 23
 #define HW_SVC_CENTERPRINT 26
-#define HW_SVC_KILLEDMONSTER 27
-#define HW_SVC_FOUNDSECRET 28
 #define HW_SVC_SPAWNSTATICSOUND 29
-#define HW_SVC_INTERMISSION 30
 #define HW_SVC_FINALE 31
 #define HW_SVC_CDTRACK 32
-#define HW_SVC_SELLSCREEN 33
 #define HW_SVC_SMALLKICK 34
 #define HW_SVC_BIGKICK 35
 #define HW_SVC_UPDATEENTERTIME 37
@@ -131,12 +124,8 @@ static netadr_t hwcl_server;
 /* The address as given to HWCL_Connect, for the menu's recent-server list. */
 static char hwcl_server_name[HW_ADDRESS_MAX + 1];
 static netchan_t hwcl_netchan;
-static double hwcl_connect_time;
-static double hwcl_connect_started;
-static int hwcl_connect_tries;	/* connect packets sent; the loading plaque shows retries */
+static hwcl_handshake_t hwcl_handshake;
 static double hwcl_last_received;
-#define HWCL_CONNECT_TIMEOUT 15.0
-static qboolean hwcl_received_packet;
 static int hwcl_protocol;
 static int hwcl_servercount;
 static int hwcl_entity_sequence = -1;
@@ -156,8 +145,6 @@ static struct
 	int chokecount;
 	int piv;
 	int playerlevel[HWCL_MAX_CLIENTS];
-	float maxspeed;
-	float entgravity;
 	char midi_name[MAX_QPATH];
 	hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
@@ -180,6 +167,8 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
 extern int HWCL_ClampPlayerClass (int playerclass);
+extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
+		int fallback);
 extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
@@ -205,8 +194,7 @@ static cvar_t hw_predict_smooth = {"hw_predict_smooth", "0.1", CVAR_ARCHIVE};
 /* One console line per frame and per ack: tools/hw_predict_trace.py reads them. */
 static cvar_t hw_predict_trace = {"hw_predict_trace", "0", CVAR_NONE};
 
-static hwcl_usercmd_t hwcl_cmd_history[3];
-static qboolean hwcl_have_cmd_history;
+static hwcl_move_history_t hwcl_cmd_history;
 /* An impulse waiting for a move packet to carry it: see HWCL_SendCmd. */
 static int hwcl_held_impulse;
 /* Attack/jump presses (CL_GetButtonBits edges) waiting the same way. */
@@ -217,10 +205,7 @@ static qboolean hwcl_predicted_valid;
 static vec3_t hwcl_predicted_origin;
 static vec3_t hwcl_predicted_velocity;
 static qboolean hwcl_predicted_onground;
-static int hwcl_local_movetype = MOVETYPE_WALK;
-static float hwcl_local_hasted = 1.0f;
-static qboolean hwcl_local_dead;
-static qboolean hwcl_local_crouched;
+static hwcl_pred_flags_t hwcl_local = {.movetype = MOVETYPE_WALK, .hasted = 1.0f};
 /* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
 static double hwcl_teleport_until;
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
@@ -228,9 +213,6 @@ static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
 static int hwcl_model_count;
 static int hwcl_sound_count;
 static int hwcl_playernum;
-/* Bit 128 of the svc_serverdata player number.  hwsv decides spectator mode
- * at connect and never changes it, and runs PlayerMove with it set. */
-static qboolean hwcl_spectator;
 /* svc_set/clear_view_flags is local presentation state, not part of the
  * authoritative player record that supplies the rest of the viewmodel. */
 static int hwcl_view_drawflags;
@@ -255,8 +237,7 @@ static void HWCL_ResetPresentation (void)
 
 static void HWCL_StringCmd (const char *command)
 {
-	MSG_WriteByte (&hwcl_netchan.message, HW_CLC_STRINGCMD);
-	MSG_WriteString (&hwcl_netchan.message, command);
+	MSG_WriteStringCmd (&hwcl_netchan.message, command);
 }
 
 extern void HWCL_WriteUsercmd (sizebuf_t *buf, const hwcl_usercmd_t *cmd,
@@ -465,8 +446,7 @@ static void HWCL_ParseServerData (void)
 	if (!FS_HWGamedir (data.gamedir))
 		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
 	Con_Printf ("HexenWorld server set the gamedir to %s\n", data.gamedir);
-	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol,
-				    &hwcl_server_state.maxspeed, &hwcl_server_state.entgravity))
+	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol))
 		return;
 
 	CL_ClearState ();
@@ -474,7 +454,7 @@ static void HWCL_ParseServerData (void)
 	Con_Diagf (MAP, "HexenWorld protocol: %d\n", hwcl_protocol);
 	/* Serverdata resets the map, not the connection. Keep SCR_DrawNet's
 	 * clock on the accepted packet until the next one arrives. */
-	cl.last_received_message = hwcl_last_received;
+	CL_MessageReceived (hwcl_last_received);
 	/* The table lived on the hunk CL_ClearState just freed; HWCL_LoadModels
 	 * loads the new map's.  Until then an indexed print shows nothing
 	 * rather than reading freed memory. */
@@ -492,7 +472,7 @@ static void HWCL_ParseServerData (void)
 	hwcl_model_count = 1;
 	hwcl_sound_count = 1;
 	hwcl_playernum = data.player;
-	hwcl_spectator = data.spectator;
+	hwcl_local.spectator = data.spectator;
 	hwcl_teleport_until = 0;
 	q_strlcpy (cl.levelname, data.levelname, sizeof(cl.levelname));
 	q_strlcpy (cl.mod_name, data.gamedir, sizeof(cl.mod_name));
@@ -505,12 +485,8 @@ static void HWCL_ParseServerData (void)
 	cl.viewentity = hwcl_playernum + 1;
 	hwcl_server_state.viewentity = cl.viewentity;
 	if (hwcl_playernum >= 0 && hwcl_playernum < HWCL_MAX_CLIENTS)
-	{
-		int playerclass = HWCL_ClampPlayerClass ((int)cl_playerclass.value);
-		hwcl_player_presentation[hwcl_playernum].playerclass = playerclass;
-		hwcl_player_presentation[hwcl_playernum].translation_dirty = true;
-		cl.scores[hwcl_playernum].playerclass = (float)playerclass;
-	}
+		HWCL_ProjectPlayer (&hwcl_player_presentation[hwcl_playernum],
+				&cl.scores[hwcl_playernum], (int)cl_playerclass.value);
 
 	Con_Printf ("HexenWorld protocol %d, game %s, level %s (player %d%s).\n",
 			hwcl_protocol, data.gamedir, data.levelname, data.player,
@@ -544,7 +520,7 @@ command namespace, so handle them here.  "reconnect" re-arms the signon dance
 by sending the same clc_stringcmd "new" the connect handshake used.
 =================
 */
-static void HWCL_SendConnectPacket (void);	/* defined below, with HWCL_Connect */
+static void HWCL_Handshake (qboolean start);
 
 static void HWCL_Changing (void)
 {
@@ -571,22 +547,17 @@ static void HWCL_Reconnect (void)
 {
 	HWCL_CancelDownload ();
 	S_StopAllSounds (true);
+	Con_Printf ("reconnecting...\n");
 
 	if (hwcl_state == hwcl_connected)
 	{
-		Con_Printf ("reconnecting...\n");
-		HWCL_StringCmd ("new");
+		HWCL_RequestSignon (&hwcl_netchan, NULL);
 		return;
 	}
 
 	/* No live connection: redo the whole handshake from the stored address. */
-	Con_Printf ("reconnecting...\n");
 	HWCL_Disconnect ();
-	hwcl_state = hwcl_connecting;
-	cls.state = ca_connected;
-	hwcl_connect_started = realtime;
-	hwcl_connect_tries = 0;
-	HWCL_SendConnectPacket ();
+	HWCL_Handshake (true);
 }
 
 
@@ -768,17 +739,7 @@ static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent)
 	if (slot < 0 || slot >= HWCL_MAX_CLIENTS || !cl.scores)
 		return;
 	presentation = &hwcl_player_presentation[slot];
-	/* A playerinfo may precede that slot's userinfo on a lossy signon.  Give
-	 * the renderer a translated paladin fallback instead of an uninitialised
-	 * player texture until the authoritative metadata arrives. */
-	if (!presentation->playerclass)
-	{
-		presentation->playerclass = 1;
-		presentation->translation_dirty = true;
-	}
-	cl.scores[slot].colors = (presentation->topcolor << 4) |
-		presentation->bottomcolor;
-	cl.scores[slot].playerclass = (float)presentation->playerclass;
+	HWCL_ProjectPlayer (presentation, &cl.scores[slot], 1);
 	/* The software renderer consumes this palette translation; GL uses the
 	 * distinct pointer as the cue to bind playertextures[slot]. */
 	ent->colormap = ent->sourcecolormap = cl.scores[slot].translations;
@@ -827,19 +788,11 @@ static void HWCL_ParseMuzzleFlash (void)
 	R_AliasMuzzleFlash (entitynum, true);
 #endif
 	dl = CL_AllocDlight (entitynum);
-	VectorCopy (state->origin, dl->origin);
 	if (entitynum == cl.viewentity)
 		AngleVectors (cl.viewangles, forward, right, up);
 	else
 		AngleVectors (cl_entities[entitynum].angles, forward, right, up);
-	VectorMA (dl->origin, 18, forward, dl->origin);
-	dl->radius = 200 + (rand () & 31);
-	dl->minlight = 32;
-	dl->die = cl.time + 0.1;
-	dl->color[0] = 0.2;
-	dl->color[1] = 0.1;
-	dl->color[2] = 0.05;
-	dl->color[3] = 0.7;
+	HWCL_MuzzleLight (dl, state->origin, forward, cl.time);
 }
 
 static int HWCL_ClampModelFrame (qmodel_t *model, int frame)
@@ -917,8 +870,8 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 	ent->baseline.abslight = state->abslight;
 	ent->baseline.alpha = (byte)state->alpha;
 
-	HWCL_ClockPushSample (ent->msg_origins, state->origin, was_on && new_update, reset);
-	HWCL_ClockPushSample (ent->msg_angles, state->angles, was_on && new_update, reset);
+	HWCL_ClockPushPose (ent->msg_origins, ent->msg_angles, state->origin, state->angles,
+			new_update, reset);
 	ent->msgtime = cl.mtime[0];
 	ent->model = model;
 	ent->frame = HWCL_ClampModelFrame (model, state->frame);
@@ -966,7 +919,7 @@ void HWCL_ApplyState (void)
 	const hwcl_entity_state_t *state;
 	int i;
 	int highest = 0;
-	int viewentity;
+	hwcl_camera_t camera;
 	qboolean new_update;
 
 	/* Legacy HW kicks are one-shot svc events, so reproduce the original
@@ -1006,26 +959,20 @@ void HWCL_ApplyState (void)
 			HWCL_ClearEntity (i);
 	}
 
-	viewentity = hwcl_server_state.viewentity;
-	if (viewentity < 1 || viewentity >= HWCL_MAX_ENTITIES)
-		viewentity = hwcl_playernum + 1;
-	cl.viewentity = viewentity;
-	if (viewentity <= HWCL_MAX_CLIENTS)
+	camera = HWCL_Camera (hwcl_server_state.viewentity, hwcl_playernum,
+			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead);
+	cl.viewentity = camera.entity;
+	if (camera.slot >= 0)
 	{
-		state = &hwcl_server_state.players[viewentity - 1];
+		state = &hwcl_server_state.players[camera.slot];
 		VectorCopy (state->velocity, cl.velocity);
 		cl.stats[STAT_WEAPONFRAME] = state->weaponframe;
 		/* Keep all viewmodel state separate from player-origin prediction:
-		 * prediction owns only cl_entities[viewentity]'s position and velocity,
+		 * prediction owns only the view entity's position and velocity,
 		 * while these values always come from the last authoritative player
 		 * record.  This lets weapon animation continue while movement predicts. */
 		HWCL_ApplyViewModel (state);
-		/* HW origins are feet, and view height is implied by player flags,
-		 * not H2's SU_VIEWHEIGHT. Match the original HW client's camera.
-		 * Spectators have no PF_DEAD/PF_CROUCH player payload, and always use
-		 * the normal eye height. */
-		cl.viewheight = hwcl_spectator ? 50 :
-			(hwcl_local_crouched ? 24 : (hwcl_local_dead ? 8 : 50));
+		cl.viewheight = camera.height;
 	}
 
 	/* _Host_Frame calls CL_SendCmd -- and so HWCL_PredictUsercmd -- before
@@ -1033,9 +980,9 @@ void HWCL_ApplyState (void)
 	 * the server's origin over the predicted one.  Re-apply it here, last,
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
-	if (hwcl_predicted_valid && viewentity == hwcl_playernum + 1)
+	if (hwcl_predicted_valid && camera.slot == hwcl_playernum)
 	{
-		entity_t *pent = &cl_entities[viewentity];
+		entity_t *pent = &cl_entities[camera.entity];
 
 		/* Both ends: the predicted origin is already this frame's answer,
 		 * and lerping it against the last server update would drag the
@@ -1062,7 +1009,7 @@ float HWCL_LerpPoint (void)
 
 static int HWCL_ParseInventoryUpdate (void)
 {
-	int sc1 = HWCL_ReadInventory (&hwcl_local_movetype, &hwcl_local_hasted);
+	int sc1 = HWCL_ReadInventory (&hwcl_local.movetype, &hwcl_local.hasted);
 
 	/* Bit 6 is SC1_TELEPORT_TIME, with no payload.  hwsv queues it on the
 	 * reliable stream every frame the player's .teleport_time is ahead, and
@@ -1080,28 +1027,15 @@ static int HWCL_ParseInventoryUpdate (void)
 
 static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
 {
-	flags->dead = hwcl_local_dead;
-	flags->crouched = hwcl_local_crouched;
-	flags->spectator = hwcl_spectator;
-	flags->movetype = hwcl_local_movetype;
-	/* hasted multiplies maxspeed, so it is 1 and never 0 when unset. */
-	flags->hasted = (hwcl_local_hasted > 0) ? hwcl_local_hasted : 1.0f;
-	flags->teleported = realtime < hwcl_teleport_until;
+	*flags = HWCL_PredFlags (&hwcl_local, realtime, hwcl_teleport_until);
 }
 
 static void HWCL_ParsePlayerInfo (void)
 {
 	hwcl_entity_state_t discard = {0};
-	int playernum = HWCL_ReadPlayer (hwcl_server_state.players, &discard);
-	hwcl_entity_state_t *state = playernum >= 0 && playernum < HWCL_MAX_CLIENTS ?
-		&hwcl_server_state.players[playernum] : &discard;
-	if (playernum == hwcl_playernum)
-	{
-		hwcl_local_dead = (state->playerflags & (1 << 9)) != 0;
-		hwcl_local_crouched = (state->playerflags & (1 << 10)) != 0;
-	}
-
-	if (playernum == hwcl_playernum && !msg_badread)
+	const hwcl_entity_state_t *state = HWCL_ReadPlayer (hwcl_server_state.players,
+			&discard, hwcl_playernum, &hwcl_local.dead, &hwcl_local.crouched);
+	if (state)
 	{
 		hwcl_pred_flags_t pflags;
 
@@ -1162,16 +1096,15 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_SET_VIEW_TINT:
 		case HW_SVC_SET_VIEW_FLAGS:
 		case HW_SVC_CLEAR_VIEW_FLAGS:
+		case HW_SVC_SMALLKICK:
+		case HW_SVC_BIGKICK:
 			HWCL_ReadView (command, &hwcl_server_state.viewentity, &hwcl_view_drawflags);
 			break;
 		case HW_SVC_SERVERDATA:
 			HWCL_ParseServerData ();
 			break;
 		case HW_SVC_TIME:
-			/* A resync of the Siege timer, not of the clock: moving
-			 * cl.mtime here is what froze cl.time at T+0.1.  #308. */
-			HWCL_ClockServerTime (&hwcl_server_state.clock,
-					MSG_ReadFloat (), cl.time);
+			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
 			break;
 		case HW_SVC_LIGHTSTYLE:
 			CL_ReadLightstyle (true);
@@ -1200,31 +1133,15 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_END_EFFECT:
-			command = MSG_ReadByte ();
-			if (msg_badread)
+			if (!CL_EndHWEffect ())
 				return;
-			CL_EndHWEffect (command);
 			break;
 		case HW_SVC_CENTERPRINT:
 		case HW_SVC_FINALE:
 			Host_Propagate (CL_TryDisplay (svc_centerprint, true));
 			break;
-		case HW_SVC_KILLEDMONSTER:
-		case HW_SVC_FOUNDSECRET:
-		case HW_SVC_SELLSCREEN:
-			break;
-		case HW_SVC_SMALLKICK:
-			V_SetPunchAngle (-2);
-			break;
-		case HW_SVC_BIGKICK:
-			V_SetPunchAngle (-4);
-			break;
 		case HW_SVC_SPAWNSTATICSOUND:
 			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
-			break;
-		case HW_SVC_INTERMISSION:
-			HWCL_SkipCoords (3);
-			HWCL_SkipAngles (3);
 			break;
 		case HW_SVC_CDTRACK:
 			hwcl_server_state.cdtrack = MSG_ReadByte ();
@@ -1244,19 +1161,8 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseDownload ();
 			break;
 		case HW_SVC_PLAYERINFO:
-			{
-				int slot = hwcl_server_state.viewentity - 1;
-				HWCL_ParsePlayerInfo ();
-				if (slot >= 0 && slot < HWCL_MAX_CLIENTS &&
-					hwcl_server_state.players[slot].active)
-				{
-					entity_t *ent = &cl_entities[cl.viewentity];
-					const hwcl_entity_state_t *state =
-						&hwcl_server_state.players[slot];
-					VectorCopy (state->origin, ent->baseline.origin);
-					ent->baseline.flags |= BE_ON;
-				}
-			}
+			HWCL_ParsePlayerInfo ();
+			HWCL_PublishPlayerView (hwcl_server_state.players, hwcl_server_state.viewentity);
 			break;
 		case HW_SVC_NAILS:
 			HWCL_ParseNails ();
@@ -1271,12 +1177,8 @@ static void HWCL_ParseServerMessage (void)
 			hwcl_server_state.chokecount = MSG_ReadByte ();
 			break;
 		case HW_SVC_MAXSPEED:
-			hwcl_server_state.maxspeed = MSG_ReadFloat ();
-			movevars.maxspeed = hwcl_server_state.maxspeed;
-			break;
 		case HW_SVC_ENTGRAVITY:
-			hwcl_server_state.entgravity = MSG_ReadFloat ();
-			movevars.entgravity = hwcl_server_state.entgravity;
+			HWCL_ReadMoveVar (command);
 			break;
 		case HW_SVC_PLAQUE:
 			Host_Propagate (CL_TryDisplay (svc_plaque, true));
@@ -1412,53 +1314,31 @@ static void HWCL_InitNet (void)
 	hwcl_net_initialized = true;
 }
 
-/* Userinfo values ride inside a backslash-delimited info string, and setinfo
- * values inside a quoted string command, so neither may carry '\' or '"'. */
-static void HWCL_CleanInfoValue (char *dst, const char *src, size_t size)
-{
-	size_t i = 0;
-
-	for ( ; *src && i < size - 1; src++)
-	{
-		if (*src == '\\' || *src == '"')
-			continue;
-		dst[i++] = *src;
-	}
-	dst[i] = 0;
-}
-
-static void HWCL_SendConnectPacket (void)
+static void HWCL_Handshake (qboolean start)
 {
 	char data[512];
-	char name[32];
-	char value[48];
-	char spectator[64];
-	int portals;
+	int length, attempt;
 
-	portals = Game_HasPortals ();
-	HWCL_CleanInfoValue (name, cl_name.string, sizeof(name));
-	spectator[0] = 0;
-	if (hw_spectator.string[0] && strcmp (hw_spectator.string, "0"))
+	if (start)
 	{
-		HWCL_CleanInfoValue (value, hw_spectator.string, sizeof(value));
-		q_snprintf (spectator, sizeof(spectator), "\\spectator\\%s", value);
+		cls.state = ca_connected;
+		hwcl_state = hwcl_connecting;
 	}
-	/* topcolor/bottomcolor are what svc_updateuserinfo hands every other
-	 * client for this player's scoreboard colours. */
-	q_snprintf (data, sizeof(data),
-			"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d"
-			"\\topcolor\\%d\\bottomcolor\\%d%s\\*cap\\A\"\n",
-			255, 255, 255, 255, portals, name,
-			(int)cl_playerclass.value,
-			(cl_color.integer >> 4) & 15, cl_color.integer & 15,
-			spectator);
-	HWNET_SendPacket (strlen(data), data, &hwcl_server);
-	hwcl_connect_time = realtime;
+	attempt = HWCL_HandshakeStep (&hwcl_handshake, realtime, start);
+	if (attempt < 0)
+		Host_Error ("No HexenWorld response after 15 seconds; check server address, port and firewall");
+	if (!attempt)
+		return;
+
+	length = HWCL_BuildConnect (data, Game_HasPortals (), cl_name.string,
+			(int)cl_playerclass.value, cl_color.integer, hw_spectator.string);
+
+	HWNET_SendPacket (length, data, &hwcl_server);
 	Con_Printf ("Connecting to HexenWorld server %s...\n",
 			HWNET_AdrToString (&hwcl_server));
-	if (hwcl_connect_tries++)
+	if (attempt > 1)
 		SCR_SetLoadingRetry ("Connecting to %s... (retry %d)",
-				HWNET_AdrToString (&hwcl_server), hwcl_connect_tries - 1);
+				HWNET_AdrToString (&hwcl_server), attempt - 1);
 	else
 		SCR_SetLoadingStatus ("Connecting to %s...",
 				HWNET_AdrToString (&hwcl_server));
@@ -1484,12 +1364,8 @@ qboolean HWCL_Connect (const char *host)
 	 * rather than reading freed memory. */
 	Host_ClearStrings ();
 	HWCL_ResetPresentation ();
-	cls.state = ca_connected;
-	hwcl_state = hwcl_connecting;
 	cls.demonum = -1;
-	hwcl_connect_started = realtime;
-	hwcl_connect_tries = 0;
-	HWCL_SendConnectPacket ();
+	HWCL_Handshake (true);
 	return true;
 }
 
@@ -1521,36 +1397,14 @@ qboolean HWCL_ViewModelVisible (void)
 {
 	/* The original HW view hides a dead player's weapon, but spectators keep
 	 * their normal first-person presentation and eye height. */
-	return !hwcl_local_dead;
+	return !hwcl_local.dead;
 }
 
-/* Userinfo changed while connected -- name, playerclass, colours -- goes to
- * hwsv as setinfo, which is how the original client relayed its
- * CVAR_USERINFO cvars.  The Hexen II path would forward the name/color/
- * playerclass command itself into cls.message, which nothing sends while
- * HexenWorld owns the connection.  Before the netchan is up there is nothing
- * to send to: the next connect packet reads the cvars afresh. */
-void HWCL_SetInfo (const char *key, const char *value)
+/* During the handshake the next connect packet reads fresh cvars. There
+ * is no reliable channel yet, and cls.message belongs to Hexen II. */
+sizebuf_t *HWCL_ReliableMessage (void)
 {
-	char clean[64];
-
-	if (hwcl_state != hwcl_connected)
-		return;
-	HWCL_CleanInfoValue (clean, value, sizeof(clean));
-	HWCL_StringCmd (va ("setinfo \"%s\" \"%s\"", key, clean));
-}
-
-/* Cmd_ForwardToServer's HexenWorld arm: the command line goes out as a
- * clc_stringcmd on the reliable netchan stream, which is what hwsv's
- * SV_ExecuteClientMessage reads "say", "kill" and the rest from.  The
- * Hexen II path writes cls.message instead, and nothing sends that while
- * HexenWorld owns the connection.  GitHub #212. */
-qboolean HWCL_ForwardCommand (const char *text)
-{
-	if (hwcl_state != hwcl_connected)
-		return false;
-	HWCL_StringCmd (text);
-	return true;
+	return hwcl_state == hwcl_connected ? &hwcl_netchan.message : NULL;
 }
 
 void HWCL_Init (void)
@@ -1567,6 +1421,19 @@ static int HWCL_LocalPlayerSlot (void)
 	if (viewentity < 1 || viewentity > HWCL_MAX_CLIENTS)
 		return -1;
 	return viewentity - 1;
+}
+
+/* A tracked player's model can be visible without being ours to move. */
+static entity_t *HWCL_PredictionTarget (void)
+{
+	int slot = HWCL_LocalPlayerSlot ();
+	entity_t *ent;
+
+	if (slot < 0 || slot != hwcl_playernum || !cl.worldmodel ||
+			cls.signon != SIGNONS || !hwcl_server_state.players[slot].active)
+		return NULL;
+	ent = &cl_entities[slot + 1];
+	return ent->model ? ent : NULL;
 }
 
 /*
@@ -1719,10 +1586,7 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 static void HWCL_PredictFrame (void)
 {
 	hwcl_pred_replay_t replay;
-	int slot = HWCL_LocalPlayerSlot ();
-	qboolean visible = slot >= 0 && slot == hwcl_playernum && cl.worldmodel &&
-			cls.signon == SIGNONS && hwcl_server_state.players[slot].active &&
-			cl_entities[hwcl_server_state.viewentity].model;
+	qboolean visible = HWCL_PredictionTarget () != NULL;
 	int ran;
 
 	hwcl_pred_replay_ok = false;
@@ -1786,34 +1650,20 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 	hwcl_pred_flags_t flags;
 	hwcl_usercmd_t ucmd;
 	entity_t *ent;
-	int slot;
 
 	if (hwcl_pred_replay_ok)
 		return;
-	slot = HWCL_LocalPlayerSlot ();
-	if (slot < 0 || slot != hwcl_playernum || !cl.worldmodel ||
-			cls.signon != SIGNONS)
+	ent = HWCL_PredictionTarget ();
+	if (!ent)
 		return;
-	state = &hwcl_server_state.players[slot];
-	if (!state->active)
-		return;
-	ent = &cl_entities[hwcl_server_state.viewentity];
-	if (!ent->model)
-		return;
+	state = &hwcl_server_state.players[hwcl_playernum];
 
 	HWCL_PmoveReady ();
 	HWCL_PredWorldOnly ();
 	HWCL_LocalPredFlags (&flags);
 
-	memset (&ucmd, 0, sizeof(ucmd));
-	VectorCopy (cl.viewangles, ucmd.angles);
-	ucmd.forwardmove = (int)cmd->forwardmove;
-	ucmd.sidemove = (int)cmd->sidemove;
-	ucmd.upmove = (int)cmd->upmove;
-	ucmd.buttons = buttons;
-	ucmd.impulse = impulse;
-	ucmd.lightlevel = cmd->lightlevel;
-	ucmd.msec = HWCL_FrameMsec (host_frametime);
+	ucmd = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
+			buttons, impulse, cmd->lightlevel, host_frametime);
 
 	HWCL_PredSingle (state->origin, state->velocity, hwcl_pmove_oldbuttons,
 			&flags, &ucmd, HWCL_PredStepPmove, NULL, &pstate);
@@ -1839,11 +1689,9 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 {
 	hwcl_usercmd_t current;
-	hwcl_usercmd_t oldest;
-	hwcl_usercmd_t oldcmd;
+	hwcl_backups_t backups;
 	sizebuf_t buf;
 	byte data[128];
-	int i;
 	int sequence;
 
 	if (hwcl_state != hwcl_connected || hwcl_protocol == 0)
@@ -1864,40 +1712,17 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 		return;
 	}
 
-	memset (&current, 0, sizeof(current));
-	VectorCopy (cl.viewangles, current.angles);
-	current.forwardmove = (int)cmd->forwardmove;
-	current.sidemove = (int)cmd->sidemove;
-	current.upmove = (int)cmd->upmove;
-	current.buttons = buttons | hwcl_held_buttons;
-	current.impulse = hwcl_held_impulse;
-	current.lightlevel = cmd->lightlevel;
-	current.msec = HWCL_FrameMsec (host_frametime);
+	current = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
+			buttons | hwcl_held_buttons, hwcl_held_impulse, cmd->lightlevel, host_frametime);
 
-	if (!hwcl_have_cmd_history)
-	{
-		hwcl_cmd_history[0] = current;
-		hwcl_cmd_history[1] = current;
-		hwcl_cmd_history[2] = current;
-		hwcl_have_cmd_history = true;
-	}
-
-	/* history[2] is the previous frame's command and history[1] the one
-	 * before it -- SV_ReadClientMessage replays oldest at net_drop > 1 and
-	 * oldcmd at net_drop > 0, so these must be cmd[n-2] and cmd[n-1].
-	 * Reading [0]/[1] here skipped the most recent backup, which is exactly
-	 * the command a single dropped packet needs to recover. */
-	oldest = hwcl_cmd_history[1];
-	oldcmd = hwcl_cmd_history[2];
-	/* Impulses are one-shot commands.  Replaying them from the two backup
-	 * commands would fire a weapon or select an item multiple times. */
-	oldest.impulse = 0;
-	oldcmd.impulse = 0;
+	/* Backup history counts packet attempts, even when reliable data
+	 * crowds the move out. Only the prediction ring requires delivery. */
+	backups = HWCL_MoveBackups (&hwcl_cmd_history, &current);
 
 	SZ_Init (&buf, data, sizeof(data));
 	MSG_WriteByte (&buf, HW_CLC_MOVE);
-	HWCL_WriteUsercmd (&buf, &oldest, false);
-	HWCL_WriteUsercmd (&buf, &oldcmd, false);
+	HWCL_WriteUsercmd (&buf, &backups.oldest, false);
+	HWCL_WriteUsercmd (&buf, &backups.previous, false);
 	HWCL_WriteUsercmd (&buf, &current, true);
 	sequence = hwcl_netchan.outgoing_sequence;
 	/* Only a command that left is one the server will run, and it runs
@@ -1915,43 +1740,28 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 	}
 	else
 		HWCL_PredChoke (&hwcl_pred);
-
-	for (i = 0; i < 2; i++)
-		hwcl_cmd_history[i] = hwcl_cmd_history[i + 1];
-	hwcl_cmd_history[2] = current;
 }
 
 void HWCL_Disconnect (void)
 {
-	static const byte drop[] = {HW_CLC_STRINGCMD, 'd', 'r', 'o', 'p', 0};
-
 	HWCL_CancelDownload ();
 	HWCL_ClearTempEntities ();
 	hwcl_protocol = 0;
 	hwcl_servercount = 0;
 	hwcl_entity_sequence = -1;
-	hwcl_have_cmd_history = false;
 	hwcl_pmove_oldbuttons = 0;
 	hwcl_predicted_valid = false;
 	hwcl_pred_replay_ok = false;
 	HWCL_PredReset (&hwcl_pred);
 	hwcl_held_impulse = 0;
 	hwcl_held_buttons = 0;
-	hwcl_local_movetype = MOVETYPE_WALK;
-	hwcl_local_hasted = 1.0f;
-	hwcl_local_dead = false;
-	hwcl_local_crouched = false;
+	hwcl_local = (hwcl_pred_flags_t){.movetype = MOVETYPE_WALK, .hasted = 1.0f};
 	hwcl_teleport_until = 0;
-	hwcl_spectator = false;
-	memset (hwcl_cmd_history, 0, sizeof(hwcl_cmd_history));
+	hwcl_cmd_history.ready = false;
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	cls.signon = 0;
 	if (hwcl_state == hwcl_connected)
-	{
-		HWNetchan_Transmit (&hwcl_netchan, sizeof(drop), (byte *)drop);
-		HWNetchan_Transmit (&hwcl_netchan, sizeof(drop), (byte *)drop);
-		HWNetchan_Transmit (&hwcl_netchan, sizeof(drop), (byte *)drop);
-	}
+		HWCL_SendDrop (&hwcl_netchan);
 	/* CL_Disconnect calls this unconditionally, so only touch cls.state when
 	 * HexenWorld actually owned the connection.  Clearing it for a plain
 	 * Hexen II session skips CL_Disconnect's own ca_connected block, which is
@@ -1968,29 +1778,15 @@ void HWCL_Disconnect (void)
 		SCR_EndLoadingPlaque ();
 	}
 	hwcl_state = hwcl_disconnected;
-	hwcl_received_packet = false;
 }
 
 static void HWCL_ConnectionlessPacket (void)
 {
-	int command;
+	const char *text = NULL;
 
-	/* Do not accept an unsolicited handshake/print from another endpoint. */
-	if (!HWNET_CompareAdr (&hw_net_from, &hwcl_server))
-		return;
-	MSG_BeginReadingFrom (&hw_net_message);
-	MSG_ReadLong (); /* connectionless -1 marker */
-	command = MSG_ReadByte ();
-
-	if (command == HW_S2C_CONNECTION)
+	if (HWCL_ReadReply (hwcl_state == hwcl_connecting, &text))
 	{
-		if (hwcl_state != hwcl_connecting)
-			return;
-
-		HWNetchan_Setup (&hwcl_netchan, &hw_net_from);
-		MSG_WriteChar (&hwcl_netchan.message, HW_CLC_STRINGCMD);
-		MSG_WriteString (&hwcl_netchan.message, "new");
-		HWNetchan_Transmit (&hwcl_netchan, 0, NULL);
+		HWCL_RequestSignon (&hwcl_netchan, &hw_net_from);
 		hwcl_state = hwcl_connected;
 		hwcl_last_received = realtime;
 		Con_Printf ("HexenWorld connection accepted.\n");
@@ -1998,38 +1794,9 @@ static void HWCL_ConnectionlessPacket (void)
 		/* Recorded only once a server has answered, so a mistyped or dead
 		 * address never reaches the menu's list. */
 		M_HW_RememberServer (hwcl_server_name);
-		return;
 	}
-
-	if (command == HW_A2C_PRINT)
-	{
-		/* NET_GetPacket sets cursize from the Huffman decode and never
-		 * terminates the buffer, so the payload must be read through the
-		 * bounds-checked reader rather than as a bare C string. */
-		const char *text = MSG_ReadString ();
-		if (!msg_badread)
-			Con_Printf ("%s", text);
-	}
-}
-
-/* HWCL_Frame's empty packet, which drives acknowledgements and reliable
- * retransmission when no move goes out.  Before signon it is the only traffic:
- * sequence zero is rejected by the historical receiver, so the queued "new"
- * command must advance to sequence one on the following frame.
- *
- * Once signed on, CL_SendCmd sends a move every tick and each one carries the
- * same header, so an empty packet adds nothing but a sequence number.  And
- * that number does harm: hwsv's SV_ExecuteClientMessage counts net_drop in
- * packets and recovers a lost move from the next move's backups by that
- * count.  A lost empty packet made it re-run oldcmd, a command it had already
- * run; a lost move followed by an empty packet that arrived left net_drop at 0
- * for the next move, so the lost command never ran.  With moves alone on the
- * wire the count is in moves again, as QuakeWorld's protocol assumes, which
- * fixes this against every HexenWorld server.  GitHub #652. */
-static qboolean HWCL_KeepaliveDue (qboolean connected, qboolean signed_on,
-		qboolean can_packet)
-{
-	return connected && !signed_on && can_packet;
+	else if (text)
+		Con_Printf ("%s", text);
 }
 
 void HWCL_Frame (void)
@@ -2037,73 +1804,40 @@ void HWCL_Frame (void)
 	if (!hwcl_net_initialized || hwcl_state == hwcl_disconnected)
 		return;
 
-	if (hwcl_state == hwcl_connecting &&
-	    realtime - hwcl_connect_started > HWCL_CONNECT_TIMEOUT)
-		Host_Error ("No HexenWorld response after 15 seconds; check server address, port and firewall");
-	if (hwcl_state == hwcl_connected &&
-	    realtime - hwcl_last_received > Cvar_VariableValue ("net_messagetimeout"))
+	if (hwcl_state == hwcl_connecting)
+		HWCL_Handshake (false);
+	else if (hwcl_state == hwcl_connected &&
+	    NET_MessageTimedOut (realtime, hwcl_last_received))
 		Host_Error ("HexenWorld server connection timed out");
-	if (hwcl_state == hwcl_connecting && realtime - hwcl_connect_time > 5.0)
-	{
-		/* No answer yet: resend.  The plaque stays up and its status line
-		 * counts the retry (GitHub #571). */
-		HWCL_SendConnectPacket ();
-	}
 
 	while (HWNET_GetPacket ())
 	{
-		int reliable_before;
-
-		if (hw_net_message.cursize >= 4 &&
-		    hw_net_message.data[0] == 255 && hw_net_message.data[1] == 255 &&
-		    hw_net_message.data[2] == 255 && hw_net_message.data[3] == 255)
+		int packet = HWCL_ProcessPacket (hwcl_state == hwcl_connected ? &hwcl_netchan : NULL,
+						&hwcl_server);
+		if (packet == HW_PACKET_CONNECTIONLESS)
 		{
 			HWCL_ConnectionlessPacket ();
 			continue;
 		}
-
-		if (hwcl_state != hwcl_connected ||
-		    !HWNET_CompareAdr (&hw_net_from, &hwcl_netchan.remote_address))
-			continue;
-		reliable_before = hwcl_netchan.incoming_reliable_sequence;
-		if (!HWNetchan_Process (&hwcl_netchan))
+		if (packet == HW_PACKET_REJECTED)
 			continue;
 		/* A reliable message, parsed first: no SC1_TELEPORT_TIME in it
 		 * means the lock is off (HWCL_ParseInventoryUpdate). */
-		if (hwcl_netchan.incoming_reliable_sequence != reliable_before)
+		if (packet == HW_PACKET_RELIABLE)
 			hwcl_teleport_until = 0;
 
 		hwcl_last_received = realtime;
-		/* SCR_DrawNet reads this, and only CL_ReadFromServer's qsocket loop
-		 * used to set it, so a live HexenWorld session showed the
-		 * disconnected-net icon the whole time.  GitHub #211. */
-		cl.last_received_message = realtime;
-		if (!hwcl_received_packet)
-		{
+		CL_MessageReceived (hwcl_last_received);
+		if (hwcl_netchan.good_count == 1)
 			Con_Printf ("HexenWorld netchan established (%d payload bytes).\n",
 					hw_net_message.cursize - msg_readcount);
-			hwcl_received_packet = true;
-		}
 		HWCL_ParseServerMessage ();
 	}
 
-	if (HWCL_KeepaliveDue (hwcl_state == hwcl_connected,
-			cls.signon == SIGNONS, HWNetchan_CanPacket (&hwcl_netchan)))
-		HWNetchan_Transmit (&hwcl_netchan, 0, NULL);
-
-	/* More reliable data queued in one round trip than the netchan holds
-	 * (HWNET_MAX_MSGLEN): an exec or paste of many forwarded commands can do
-	 * it since #212.  HWNetchan_Transmit then refuses every packet, moves
-	 * included, and the session would sit dead until the server timed it
-	 * out.  Drop the overflowed buffer so HWCL_Disconnect's "drop" can
-	 * still go out, and say why. */
-	if (hwcl_state == hwcl_connected && hwcl_netchan.fatal_error)
-	{
-		SZ_Clear (&hwcl_netchan.message);
-		hwcl_netchan.fatal_error = false;
+	if (hwcl_state == hwcl_connected &&
+	    HWCL_ChannelFrame (&hwcl_netchan, cls.signon == SIGNONS))
 		Host_Error ("HexenWorld: too many commands queued for the server "
 				"(outgoing message overflow)");
-	}
 }
 
 void HWCL_Shutdown (void)

@@ -34,6 +34,47 @@ pub struct Entity {
 const ENTITIES: usize = 768;
 const PLAYERS: usize = 32;
 
+/// Refresh after every playerinfo without falling back to the local player.
+///
+/// # Safety
+/// The client thread has initialized the renderer bindings and the player
+/// table is disjoint from the live render entities.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_PublishPlayerView(players: &[Entity; PLAYERS], view: c_int) {
+    if !(1..=PLAYERS as c_int).contains(&view) { return; }
+    let player = &players[view as usize - 1];
+    if player.active != 0 {
+        crate::cl_parse_h2::publish_view_origin(player.origin);
+    }
+}
+
+#[repr(C)]
+pub struct Camera {
+    entity: c_int,
+    slot: c_int,
+    height: c_int,
+}
+
+// Only presentation falls back to the local player. Prediction must use
+// the original server view, even if the fallback draws that same player.
+#[no_mangle]
+pub extern "C" fn HWCL_Camera(
+    view: c_int, local: c_int, spectator: c_int, crouched: c_int, dead: c_int,
+) -> Camera {
+    let entity = if (1..ENTITIES as c_int).contains(&view) { view } else { local + 1 };
+    if entity > PLAYERS as c_int {
+        return Camera { entity, slot: -1, height: 0 };
+    }
+    // HW origins are feet. Spectators have no stance payload, and
+    // crouching takes precedence over death when both flags are set.
+    let height = match (spectator != 0, crouched != 0, dead != 0) {
+        (false, true, _) => 24,
+        (false, false, true) => 8,
+        _ => 50,
+    };
+    Camera { entity, slot: entity - 1, height }
+}
+
 /// A static is an unnumbered baseline. Invalid signon slots still consume
 /// the whole record, unlike the H2 model-index rejection path.
 #[no_mangle]
@@ -110,10 +151,18 @@ pub unsafe extern "C" fn HWCL_ReadPacketEntities(
     1
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadPlayer(players: *mut [Entity; PLAYERS], discard: *mut Entity) -> c_int {
+/// Decode into the selected persistent slot, or the caller's scratch state
+/// when the slot is outside the player table.
+///
+/// # Safety
+/// The caller owns the active MSG reader and its packet is disjoint from
+/// both output buffers. Scalar reads do not reenter the player decoder.
+pub unsafe fn read_player<'a>(
+    players: &'a mut [Entity; PLAYERS],
+    discard: &'a mut Entity,
+) -> (c_int, &'a Entity) {
     let slot = byte();
-    let state = (&mut *players).get_mut(slot as usize).unwrap_or(&mut *discard);
+    let state = players.get_mut(slot as usize).unwrap_or(discard);
     let flags = short() & 0xffff;
     state.active = 1;
     state.playerflags = flags;
@@ -138,5 +187,28 @@ pub unsafe extern "C" fn HWCL_ReadPlayer(players: *mut [Entity; PLAYERS], discar
     state.scale = if flags & (1 << 13) != 0 { byte() } else { 0 };
     state.abslight = if flags & (1 << 14) != 0 { byte() } else { 0 };
     if flags & (1 << 15) != 0 { short(); }
-    slot
+    (slot, state)
+}
+
+/// # Safety
+/// The packet thread supplies disjoint live player, scratch and status
+/// storage. The returned prediction sample borrows the table or scratch
+/// only until the next player read.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadPlayer(
+    players: &mut [Entity; PLAYERS],
+    discard: &mut Entity,
+    local: c_int,
+    dead: &mut c_int,
+    crouched: &mut c_int,
+) -> *const Entity {
+    let (slot, state) = read_player(players, discard);
+    if slot != local {
+        return core::ptr::null();
+    }
+    // PF_DEAD and PF_CROUCH are header bits. A short tail still changes
+    // the local hull/input flags, but must never acknowledge a command.
+    *dead = (state.playerflags >> 9) & 1;
+    *crouched = (state.playerflags >> 10) & 1;
+    if msg_badread != 0 { core::ptr::null() } else { state }
 }

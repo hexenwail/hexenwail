@@ -12,7 +12,7 @@ modules=(cvar info_str msg_io sizebuf)
 flags=(-DSERVERONLY -DGLQUAKE)
 case $mode in
     audit) ;;
-    replay) modules+=(c_cast pr_builtins pr_network); flags+=(-DPR_EXEC_LIVE) ;;
+    replay) modules+=(c_cast orientation pr_builtins pr_network); flags+=(-DPR_EXEC_LIVE) ;;
     *) exit 2 ;;
 esac
 {
