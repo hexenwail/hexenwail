@@ -577,24 +577,27 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 		R_RocketTrail (ex->oldorg, ex->origin, trail);
 }
 
-extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, double now, int ice,
+_Static_assert (THINGTYPE_ICE == 18 && THINGTYPE_ACID == 21 && THINGTYPE_METEOR == 22,
+		"cl_tent.rs impact materials");
+extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, double now, int material,
 		int shatter, const int rolls[10]);
 
 static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter)
 {
 	const int ice = material == THINGTYPE_ICE;
+	const int model = ice ? HWM_SHARD : material == THINGTYPE_ACID ? HWM_SUCWP2P : HWM_TEMPMETR;
 	const int count = host_frametime < 0.07 ? (ice ? 9 : 8) : 4;
 
 	for (int i = 0; i < count; ++i)
 	{
 		int rolls[10];
-		hwcl_explosion_t *ex = HWCL_NewExplosion (ice ? HWM_SHARD : HWM_TEMPMETR);
+		hwcl_explosion_t *ex = HWCL_NewExplosion (model);
 		if (!ex)
 			break;
 		for (int j = 0; j < 10; ++j)
 			rolls[j] = rand();
 		VectorCopy (pos, ex->origin);
-		HWCL_LaunchImpactChunk (ex, cl.time, ice, shatter, rolls);
+		HWCL_LaunchImpactChunk (ex, cl.time, material, shatter, rolls);
 		ex->frameFunc = HWCL_ChunkThink;
 		ex->exflags = HWEX_ROTATE;
 		ex->data = material;
@@ -1037,7 +1040,6 @@ extern void HWCL_SpiralFlame (hwcl_explosion_t *ex, const vec3_t right, const ve
 
 extern void HWCL_AcidBurst (hwcl_explosion_t *ex, double now, int frames,
 		int full, int light, int scale, int delay);
-extern void HWCL_AcidChunk (hwcl_explosion_t *ex, double now, const int rolls[10]);
 
 static void HWCL_AcidImpact (vec3_t pos, int blob)
 {
@@ -1045,7 +1047,6 @@ static void HWCL_AcidImpact (vec3_t pos, int blob)
 	static const int models[] = {HWM_AXPLSN_2, HWM_AXPLSN_1, HWM_AXPLSN_5, HWM_AXPLSN_5};
 	int full = host_frametime < 0.07;
 	int bursts = blob ? (full ? 12 : 5) : (full ? 5 : 3);
-	int chunks = blob ? (full ? 8 : 4) : 0;
 
 	while (bursts--)
 	{
@@ -1058,20 +1059,8 @@ static void HWCL_AcidImpact (vec3_t pos, int blob)
 		delay = rand() % 50;
 		HWCL_AcidBurst (ex, cl.time, ex->model->numframes, full, light, scale, delay);
 	}
-	while (chunks--)
-	{
-		int rolls[10];
-		hwcl_explosion_t *ex = HWCL_NewExplosion (HWM_SUCWP2P);
-		if (!ex)
-			break;
-		for (int j = 0; j < 10; ++j)
-			rolls[j] = rand();
-		VectorCopy (pos, ex->origin);
-		HWCL_AcidChunk (ex, cl.time, rolls);
-		ex->frameFunc = HWCL_ChunkThink;
-		ex->exflags = HWEX_ROTATE;
-		ex->data = THINGTYPE_ACID;
-	}
+	if (blob)
+		HWCL_ImpactChunks (pos, THINGTYPE_ACID, false);
 	HWCL_TEntSound (HWS_ACIDHIT, pos);
 }
 
