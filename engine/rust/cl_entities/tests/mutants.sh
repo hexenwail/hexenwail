@@ -21,7 +21,7 @@ export CARGO_TARGET_DIR=$work/target
 replay() {
     local status=0 renderer
     cargo test --offline --release --manifest-path cl_entities/Cargo.toml --no-run || return 2
-    cargo build --offline --release --features cl_entities,hashindex,strlcpy,mathlib || return 2
+    cargo build --offline --release --features cl_entities,cl_entities_hw,hashindex,strlcpy,mathlib || return 2
     for renderer in gl gles software; do
         cc "$work/$renderer.o" "$CARGO_TARGET_DIR/release/libengine_rs.a" \
             -Wl,--gc-sections -lm -o "$work/$renderer" || return 2

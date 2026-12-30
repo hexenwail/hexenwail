@@ -1616,29 +1616,6 @@ static void packet_walk (void)
 	assert (!HWCL_FindOrigin (players, entities, 0, -1, predicted, out));
 	assert (!HWCL_FindOrigin (players, entities, -1, 0, NULL, out));
 	assert (!HWCL_FindOrigin (players, entities, last + 1, 0, NULL, out) && out[0] == 77);
-
-	/* Inactive player 2 hides active entity 2. A rejected event must leave
-	 * both the output and the next service untouched. */
-	static const struct { int number, x; } flashes[] = {
-		{-1, 0}, {0, 0}, {1, 11}, {2, 0}, {32, 32}, {33, 33}, {34, 0},
-		{HWCL_MAX_ENTITIES - 1, 77}, {HWCL_MAX_ENTITIES, 0}
-	};
-	for (unsigned i = 0; i < sizeof(flashes) / sizeof(*flashes); i++) {
-		int number = flashes[i].number;
-		byte wire[] = {(byte)number, (byte)((unsigned)number >> 8), svc_nop};
-		out[0] = -1;
-		packet_begin (wire, sizeof(wire));
-		assert (HWCL_ReadMuzzleFlash (players, entities, out) == (flashes[i].x ? number : 0));
-		assert (out[0] == (flashes[i].x ? flashes[i].x : -1));
-		assert (MSG_ReadByte () == svc_nop && !msg_badread);
-	}
-	byte truncated[] = {1};
-	for (int cut = 0; cut < 2; cut++) {
-		packet_begin (truncated, cut);
-		out[0] = -1;
-		assert (!HWCL_ReadMuzzleFlash (players, entities, out));
-		assert (msg_badread && out[0] == -1);
-	}
 	cl_entities[2].baseline.flags = BE_ON;
 	cl_entities[34].baseline.flags = 0x40;
 	cl_entities[35].baseline.flags = BE_ON;

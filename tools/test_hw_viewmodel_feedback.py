@@ -24,8 +24,6 @@ def main():
     hw = (ROOT / "engine/hexen2/cl_hw.c").read_text()
     view = (ROOT / "engine/rust/src/cl_view.rs").read_text()
 
-    # test_client_baseline.c exercises kick, tint and flag messages on the wire.
-    assert "case HW_SVC_MUZZLEFLASH:\n\t\t\tHWCL_ParseMuzzleFlash ();" in hw
     # Other connection cleanup may run between clearing client state and
     # resetting local presentation (for example, clearing the HW string table).
     # Keep the invariant about both connection paths without requiring the two

@@ -629,18 +629,6 @@ static void HWCL_UpdateIdentity (int command)
 		HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1], false);
 }
 
-static void HWCL_ParseMuzzleFlash (void)
-{
-	vec3_t origin;
-	int entitynum = HWCL_ReadMuzzleFlash (hwcl_server_state.players,
-			hwcl_server_state.entities, origin);
-
-	if (!entitynum)
-		return;
-
-	HWCL_PresentMuzzleFlash (entitynum, origin);
-}
-
 extern void HWCL_ApplyWeaponFields (entity_t *view, const hwcl_entity_state_t *state,
 		int numframes, int viewflags);
 
@@ -827,7 +815,7 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_MUZZLEFLASH:
-			HWCL_ParseMuzzleFlash ();
+			HWCL_ParseMuzzleFlash (hwcl_server_state.players, hwcl_server_state.entities);
 			break;
 		case HW_SVC_UPDATEUSERINFO:
 		case HW_SVC_UPDATEPCLASS:

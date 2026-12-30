@@ -50,30 +50,32 @@ extern "C" fn find_origin(
     players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES], number: i32,
     local: i32, predicted: Option<&[f32; 3]>, out: &mut core::mem::MaybeUninit<[f32; 3]>,
 ) -> i32 {
-    if !(1..ENTITIES as i32).contains(&number) { return 0; }
-    let (state, player) = packet_slot(players, entities, number as usize);
-    // Local prediction can precede the first active player record.
-    if player && number - 1 == local {
-        if let Some(origin) = predicted {
-            out.write(*origin);
-            return 1;
-        }
-    }
-    if state.active == 0 { return 0; }
-    out.write(state.origin);
+    let Some(origin) = packet_origin(players, entities, number, local, predicted) else { return 0 };
+    out.write(origin);
     1
 }
 
-// Even local flashes originate at the active network pose, never prediction.
-#[export_name = "HWCL_ReadMuzzleFlash"]
-unsafe extern "C" fn read_muzzle_flash(
-    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES], origin: &mut MaybeUninit<[f32; 3]>,
-) -> i32 {
-    let number = short();
-    if msg_badread != 0 || find_origin(players, entities, number, -1, None, origin) == 0 {
-        return 0;
+fn packet_origin(
+    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES], number: i32,
+    local: i32, predicted: Option<&[f32; 3]>,
+) -> Option<[f32; 3]> {
+    if !(1..ENTITIES as i32).contains(&number) { return None; }
+    let (state, player) = packet_slot(players, entities, number as usize);
+    // Local prediction can precede the first active player record.
+    if player && number - 1 == local {
+        if let Some(origin) = predicted { return Some(*origin); }
     }
-    number
+    (state.active != 0).then_some(state.origin)
+}
+
+// Even local flashes originate at the active network pose, never prediction.
+#[cfg(feature = "cl_entities")]
+pub(crate) unsafe fn read_muzzle_flash(
+    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES],
+) -> Option<(i32, [f32; 3])> {
+    let number = short();
+    if msg_badread != 0 { return None; }
+    Some((number, packet_origin(players, entities, number, -1, None)?))
 }
 
 #[cfg(feature = "cl_predict_hw")]

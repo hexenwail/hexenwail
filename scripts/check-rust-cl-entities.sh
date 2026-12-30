@@ -17,7 +17,7 @@ for test in relink_frames light_pool model_registry movement_windows alpha_modes
 done
 
 cargo build --release --offline --quiet --manifest-path engine/rust/Cargo.toml \
-    --features cl_entities,cl_inlude,hashindex,strlcpy,mathlib --target-dir "$work"
+    --features cl_entities,cl_entities_hw,cl_inlude,hashindex,strlcpy,mathlib --target-dir "$work"
 build_adapters "$work"
 for renderer in gl gles software; do
     target "$renderer"

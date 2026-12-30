@@ -184,11 +184,11 @@ for target in hexenwail h2ded hwsv; do
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_CleanInfoValue HWCL_ReadReply HWCL_NextCommand HWCL_ReadStuffText HWCL_ReadPrecacheList \
                        HWCL_DownloadNameIsSafe HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadMeter \
-                       HWCL_ProjectPlayer HWCL_BindPlayerPalette HWCL_RenderModel HWCL_PresentMuzzleFlash \
+                       HWCL_ProjectPlayer HWCL_BindPlayerPalette HWCL_RenderModel HWCL_ParseMuzzleFlash \
                        HWCL_Camera HWCL_ApplyCamera HWCL_ApplyWeaponFields HWCL_ApplyPacketFields HWCL_ReadPlayer \
                        HWCL_IndexPackedModels HWCL_ProjectFlyers HWCL_AdvancePackedFrame HWCL_ProjectPool \
                        HWCL_PublishPlayerView HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_ProjectPacketPose HWCL_NextEntity \
-                       HWCL_FindOrigin HWCL_ReadMuzzleFlash \
+                       HWCL_FindOrigin \
                        HWCL_ViewSlot HWCL_PredictionTarget HWCL_PublishPrediction \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \

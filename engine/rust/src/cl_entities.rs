@@ -631,11 +631,15 @@ mod presentation {
         alloc_light(&light_pool(), key, &cl_entity_layout, (&raw mut cl_entities).cast(), *INPUTS.count)
     }
 
-    // HWCL_ReadMuzzleFlash validated the packet slot. It may precede
-    // publication into cl.num_entities, so keep the allocator's owner test
-    // separate from the packet origin used to position the light.
+    #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
-    pub unsafe extern "C" fn HWCL_PresentMuzzleFlash(key: i32, origin: &Vec3) {
+    pub unsafe extern "C" fn HWCL_ParseMuzzleFlash(
+        players: *const [crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+        entities: *const [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
+    ) {
+        // Copy the network pose and release the tables before renderer callbacks.
+        let Some((key, origin)) = crate::cl_entities_hw::read_muzzle_flash(&*players, &*entities)
+            else { return };
         // HW sends one-shot events, not H2's retained EF_MUZZLEFLASH.
         // Notify before borrowing the light pool, even if it rejects the shot.
         alias_flash(CL_RenderLayout.renderer, key, true);
@@ -646,7 +650,7 @@ mod presentation {
             muzzle_forward(cl_entity_layout.slot(base, key as usize).angle())
         };
         // Unlike H2, this event has no vertical offset or intensity setting.
-        (*CL_AllocDlight(key)).muzzle(*origin, &forward, *INPUTS.time, 1.0, [0.2, 0.1, 0.05]);
+        (*CL_AllocDlight(key)).muzzle(origin, &forward, *INPUTS.time, 1.0, [0.2, 0.1, 0.05]);
     }
 
     #[no_mangle]
