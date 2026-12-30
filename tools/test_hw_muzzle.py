@@ -281,7 +281,7 @@ static mz_candidate_t Shot (int type, const char *gun, double attack_age,
 	c.attack_age = attack_age;
 	c.hexenworld = 1;
 	c.hw_enabled = 1;
-	c.efftype = type;
+	c.once_per_attack = MZ_HW_OncePerAttack (type);
 	c.gun_matches = MZ_HW_GunMatches (type, gun);
 	c.attack_fresh = MZ_HW_AttackFresh (attack_age < 0 ? -1 : now - attack_age,
 					    consumed_age < 0 ? -1 : now - consumed_age, now);
@@ -642,7 +642,7 @@ static void Tracking (void)
 		a = assigned[0];
 		Pool1 (8.0 + t1, 50, 0, 0, MZ_PM_MAGICMISSILE);
 		sp = (float)sqrt (tracks[a].vel[0] * tracks[a].vel[0] + tracks[a].vel[1] * tracks[a].vel[1]);
-		Check (sp <= MZ_HW_POOL_MAXSPEED + 1, "a sampled speed is never past the fastest flyer's");
+		Check (sp <= 1500.0f + 1, "a sampled speed is never past the fastest flyer's");
 		o[0][0] = 350; o[0][1] = 0; o[0][2] = 0;	/* theirs, head-on */
 		o[1][0] = 100; o[1][1] = 0; o[1][2] = 0;	/* ours */
 		Pool (8.0 + t2, 2, (const float (*)[3]) o, mm);
@@ -1252,6 +1252,20 @@ int main (void)
 	Expect (MZ_Judge (&c), MZ_R_WRONGGUN, "TE_FIREWALL");
 	c = Shot (MZ_HW_TENT (68), "models/sucwp3.mdl", 0.15, -1, 0.05);
 	Expect (MZ_Judge (&c), MZ_R_WRONGGUN, "TE_POWERFLAME");
+        {
+            int group, first;
+            float origin[3] = {0}, edge[3] = {0};
+            for (int pooled = 0; pooled <= 1; pooled++) {
+                CL_Muzzle_ResetClocks();
+                Check(!CL_Muzzle_Volley(pooled, 1, 3, origin, &first), "first part leads");
+                edge[0] = pooled ? 64 : 16;
+                Check(CL_Muzzle_Volley(pooled, 1, 3, edge, &group) && group == first,
+                      "inclusive volley radius keeps the group");
+                edge[0] += 1;
+                Check(!CL_Muzzle_Volley(pooled, 1, 3, edge, &group) && group != first,
+                      "followers cannot extend the lead radius");
+            }
+        }
 	Check (!MZ_HW_OncePerAttack (MZ_HW_TENT (65)) && !MZ_HW_OncePerAttack (MZ_CE_BONESHARD),
 	       "no latch for what no gun fires, nor the bone shard spray");
 	/* which parts make one shot */
@@ -1390,6 +1404,10 @@ int main (void)
 			const float	back[3] = {-180, -10, -12}, side[3] = {-150, 45, 0}, ahead[3] = {50, 0, 0};
 			const float	toofar[3] = {-(MZ_HW_POOL_AHEAD + MZ_MAX_OFFSET + 5), 0, 0};
 			const float	strafed[3] = {-100, 45, 0};
+			const float	limit[3] = {-(MZ_HW_POOL_AHEAD + MZ_MAX_OFFSET), MZ_MAX_OFFSET, 0};
+			const float	front_limit[3] = {MZ_MAX_OFFSET, 0, 0};
+			Check (!MZ_HW_PoolOffsetTooLong (limit, none, fwd), "inclusive backward and side limits");
+			Check (!MZ_HW_PoolOffsetTooLong (front_limit, none, fwd), "inclusive forward limit");
 
 			Check (!MZ_HW_PoolOffsetTooLong (back, none, fwd), "180 back along the view: taken");
 			Check (MZ_HW_PoolOffsetTooLong (side, none, fwd), "45 across: too long");
@@ -1833,8 +1851,7 @@ static void TReset (void)
 	memset (mz_slides, 0, sizeof(mz_slides));
 	mz_count = 0;
 	memset (hwcl_explosions, 0, sizeof(hwcl_explosions));
-	mz_hw_tetype = -1;
-	mz_hw_tetime = -1;
+	CL_Muzzle_ResetClocks ();
 	cl.worldmodel = &world_model;
 	cl_muzzle_hw.integer = 1;
 	judge_accept = 1;
@@ -2176,8 +2193,7 @@ static void PReset (qmodel_t *gun)
 	mz_count = 0;
 	memset (mz_pool, 0, sizeof(mz_pool));
 	mz_pool_n = 0;
-	mz_hw_pmtype = -1;
-	mz_hw_pmtime = -1;
+	CL_Muzzle_ResetClocks ();
 	cl_muzzle_hw.integer = 1;
 	judge_real = 1;
 	other_on = 0;
@@ -3024,7 +3040,7 @@ def source_checks(s):
         for need in ("c.hexenworld = true;", "c.hw_enabled = cl_muzzle_hw.integer != 0;",
                      "MZ_HW_GunMatches (m->efftype, cl.viewent.model->name)",
                      "MZ_HW_AttackFresh (mz_attacktime, mz_hw_consumed, cl.time)",
-                     "c.rtt = mz_hw_rtt;", "c.efftype = m->efftype;", "c.lead_accepted = m->follower && MZ_VolleyLead (m) != NULL;",
+                     "c.rtt = mz_hw_rtt;", "c.once_per_attack = MZ_HW_OncePerAttack (m->efftype);", "c.lead_accepted = m->follower && MZ_VolleyLead (m) != NULL;",
                      "if (c.hexenworld && !c.follower)\n\t\tmz_hw_consumed = mz_attacktime;"):
             if need not in judge:
                 errs.append("MZ_Judge_Shot lacks %r" % need)
@@ -3127,6 +3143,10 @@ extern int mz_hw_lastack;
 void CL_Muzzle_FiringEye(const float **eye, const float **angles);
 double CL_Muzzle_PoolClock(double now);
 void CL_Muzzle_ResetClocks(void);
+int CL_Muzzle_Volley(int pooled, int kind, double time, const float *origin, int *group);
+#define MZ_HW_POOL_GROUP 64.0f
+#define MZ_HW_TEntJoins(a,b,c,d,e,f) MZ_HW_JoinsWithin(a,b,c,d,e,f,MZ_HW_GROUP_RANGE)
+#define MZ_HW_PoolJoins(a,b,c,d,e,f) MZ_HW_JoinsWithin(a,b,c,d,e,f,MZ_HW_POOL_GROUP)
 static float packet_origin[3], packet_angles[3];
 float *const V_ViewOrigin = packet_origin, *const V_ViewAngles = packet_angles;
 int packet_enabled;
@@ -3142,7 +3162,7 @@ def run_fixture(cc, s, td):
     exe = Path(td) / "t"
     c.write_text(CAMERA + HARNESS)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.a"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3165,7 +3185,7 @@ def run_runtime(cc, s, td):
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.o"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.a"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3190,8 +3210,8 @@ def check(cc, s, td):
         layout += 'mod host_frame { extern "C" { #[link_name="packet_now"] pub static realtime: f64; } }\n'
         layout += 'mod cl_init { #[repr(C)] pub struct Cvar { pub integer:i32 } extern "C" { #[link_name="packet_enabled"] pub static cl_muzzle_hw:Cvar; } }\n'
         layout += '#[no_mangle] pub unsafe extern "C" fn acknowledge(ack:i32, enabled:bool, now:f64) { engine::acknowledge(ack,enabled,now); }\n'
-        subprocess.run(["rustc", "--cfg=test", "--edition=2021", "--crate-type=lib", "--emit=obj", '--cfg=feature="cl_hw_serverdata"',
-                        "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.o"), "-"],
+        subprocess.run(["rustc", "--cfg=test", "--edition=2021", "--crate-type=staticlib", '--cfg=feature="cl_hw_serverdata"',
+                        "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.a"), "-"],
                        input=layout + "mod engine {\n" + s["ring"] + "\n}",
                        text=True, check=True)
     return run_fixture(cc, s, td) or run_runtime(cc, s, td)
@@ -3208,10 +3228,10 @@ MUTANTS = [
     ("drop the nearer-entity test", "math",
      "\tif (c->other_dist >= 0 && c->other_dist < c->eye_dist)\n\t\treturn MZ_R_THEIRS;\n", "", 1),
     ("drop the once-per-attack latch", "math",
-     "\t\telse if (!c->attack_fresh && MZ_HW_OncePerAttack (c->efftype))\n",
-     "\t\telse if (0 && !c->attack_fresh && MZ_HW_OncePerAttack (c->efftype))\n", 1),
+     "\t\telse if (!c->attack_fresh && c->once_per_attack)\n",
+     "\t\telse if (0 && !c->attack_fresh && c->once_per_attack)\n", 1),
     ("the latch ignores the weapon (the bone shard spray is latched)", "math",
-     "\t\telse if (!c->attack_fresh && MZ_HW_OncePerAttack (c->efftype))\n",
+     "\t\telse if (!c->attack_fresh && c->once_per_attack)\n",
      "\t\telse if (!c->attack_fresh)\n", 1),
     ("the bone shards spell fires once per attack", "math",
      "\treturn efftype == MZ_CE_HW_XBOWSHOOT || efftype == MZ_CE_HW_DRILLA ||\n",
@@ -3225,18 +3245,16 @@ MUTANTS = [
      "\tif (c->hexenworld && !c->hw_enabled)\n", "\tif (0 && c->hexenworld && !c->hw_enabled)\n", 1),
     ("drop the weapon pairing", "math",
      "\tif (c->hexenworld && !c->gun_matches)\n", "\tif (0 && c->hexenworld && !c->gun_matches)\n", 1),
-    ("the crossbow fires from the spellbook", "math",
-     '\t\treturn "models/crossbow.mdl";\n', '\t\treturn "models/spllbook.mdl";\n', 1),
-    ("a name prefix pairs", "math",
-     "\treturn !*a && !*b;\n", "\treturn !*a;\n", 1),
-    ("turned bolts slide", "math",
-     "\t\treturn ((1 << bolts) - 1) & ~turnedbolts & activebolts;\n",
-     "\t\treturn ((1 << bolts) - 1) & ~(turnedbolts & 0) & activebolts;\n", 1),
-    ("stopped bolts slide", "math",
-     "\t\treturn ((1 << bolts) - 1) & ~turnedbolts & activebolts;\n",
-     "\t\treturn ((1 << bolts) - 1) & ~turnedbolts & (activebolts | 31);\n", 1),
-    ("any bolt count is a volley", "math",
-     "\t\tif (bolts != 3 && bolts != 5)\n\t\t\treturn 0;\n", "", 1),
+    ("the crossbow fires from the spellbook", "ring",
+     'c"models/crossbow.mdl"', 'c"models/spllbook.mdl"', 1),
+    ("a name prefix pairs", "ring",
+     'CStr::from_ptr(model) == name', 'CStr::from_ptr(model).to_bytes().starts_with(name.to_bytes())', 1),
+    ("turned bolts slide", "ring",
+     '& !turned & active', '& active', 1),
+    ("stopped bolts slide", "ring",
+     '& !turned & active', '& !turned', 1),
+    ("any bolt count is a volley", "ring",
+     'bolts != 3 && bolts != 5', 'false', 1),
     ("followers slide without their lead", "math",
      "\t\t\tif (!c->lead_accepted)\n", "\t\t\tif (0 && !c->lead_accepted)\n", 1),
     ("followers are latched like leads", "math",
@@ -3319,34 +3337,30 @@ MUTANTS = [
     ("no ack fed in", "clmain",
      "            crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);\n", "", 1),
     # slice 2: the temp-entity flyers, cl_muzzle_math.h
-    ("the axe blade pairs with the vorpal sword", "math",
-     '\tcase MZ_TE_AXE:\n\t\treturn "models/axe.mdl";\n', '\tcase MZ_TE_AXE:\n\t\treturn "models/vorpal.mdl";\n', 1),
-    ("the meteors pair with the ice staff", "math",
-     '\tcase MZ_TE_MEGAMETEOR:\n\t\treturn "models/meteor.mdl";\n',
-     '\tcase MZ_TE_MEGAMETEOR:\n\t\treturn "models/icestaff.mdl";\n', 1),
-    ("the acid orbs pair with the blood rain's hand", "math",
-     '\tcase MZ_TE_ACID_BLOB_FLY:\n\t\treturn "models/sucwp2.mdl";\n',
-     '\tcase MZ_TE_ACID_BLOB_FLY:\n\t\treturn "models/sucwp1.mdl";\n', 1),
-    ("the lightning ball pairs with no gun", "math",
-     '\tcase MZ_TE_LIGHTNINGBALL:\n\t\treturn "models/sucwp4.mdl";\n', "", 1),
-    ("the ice shard pairs with the scarab staff (CE 73's gun)", "math",
-     '\tcase MZ_TE_ICESHOT:\n\t\treturn "models/icestaff.mdl";\n',
-     '\tcase MZ_TE_ICESHOT:\n\t\treturn "models/scarabst.mdl";\n', 1),
+    ("the axe blade pairs with the vorpal sword", "ring",
+     'c"models/axe.mdl"', 'c"models/vorpal.mdl"', 1),
+    ("the meteors pair with the ice staff", "ring",
+     'c"models/meteor.mdl"', 'c"models/icestaff.mdl"', 1),
+    ("the acid orbs pair with the blood rain's hand", "ring",
+     'c"models/sucwp2.mdl"', 'c"models/sucwp1.mdl"', 1),
+    ("the lightning ball pairs with no gun", "ring",
+     '331 => c"models/sucwp4.mdl",', '', 1),
+    ("the ice shard pairs with the scarab staff (CE 73's gun)", "ring",
+     '329 | BLIZZARD =>', '329 => c"models/scarabst.mdl", BLIZZARD =>', 1),
     ("drop the latch for the temp entities", "math",
      "\t       (efftype > MZ_HW_TENT (0) && MZ_HW_EffectGun (efftype));\n",
      "\t       (0 && MZ_HW_EffectGun (efftype));\n", 1),
-    ("a temp-entity part of another type joins the shot", "math",
-     "\tif (efftype != lasttype || time != lasttime)\n", "\tif ((efftype != lasttype && 0) || time != lasttime)\n", 1),
-    ("a temp-entity part of a later frame joins the shot", "math",
-     "\tif (efftype != lasttype || time != lasttime)\n", "\tif (efftype != lasttype || (time != lasttime && 0))\n", 1),
-    ("a temp-entity part anywhere joins the shot", "math",
-     "\treturn d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= range * range;\n",
-     "\treturn d[0] * 0 + 1 + 0 * range;\n", 1),
+    ("a temp-entity part of another type joins the shot", "ring",
+     "kind != last_kind || time != last_time", "time != last_time", 1),
+    ("a temp-entity part of a later frame joins the shot", "ring",
+     "kind != last_kind || time != last_time", "kind != last_kind", 1),
+    ("a temp-entity part anywhere joins the shot", "ring",
+     "<= range * range", "<= f32::INFINITY", 1),
     # slice 2, cl_muzzle.c
     ("a temp-entity follower takes any shot's lead", "muzzle",
      "(l->tent >= 0 && m->tent >= 0 && l->group == m->group)", "(l->tent >= 0 && m->tent >= 0)", 1),
     ("a temp-entity part never follows", "muzzle",
-     "\tm->follower = follower;\n", "\tm->follower = 0;\n", 1),
+     "\tm->follower = follower;\n", "\tm->follower = follower && 0;\n", 1),
     ("skip the update-drop: a retired flyer's slide lives on", "muzzle",
      "\tif (m->tent >= 0)\n\t\treturn !MZ_TEntLive (m);\n", "", 1),
     ("wrong slot reuse: the slide ignores the allocation", "muzzle",
@@ -3395,43 +3409,40 @@ MUTANTS = [
     ("the hand-over passes the wrong allocation", "tentfx",
      "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],", "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot] + 1,", 1),
     # slice 3: the pooled flyers, cl_muzzle_math.h
-    ("flip the type guess: type 1 the magic missile", "math",
-     "\treturn MZ_HW_POOL (type & 15);\n", "\treturn MZ_HW_POOL (type == 1 ? 2 : type == 2 ? 1 : type & 15);\n", 1),
-    ("the blizzard ball pairs with the spellbook", "math",
-     '\tcase MZ_PM_BLIZZARD:\n\t\treturn "models/icestaff.mdl";\n', '\tcase MZ_PM_BLIZZARD:\n\t\treturn "models/spllbook.mdl";\n', 1),
-    ("the ravens pair with the raven staff", "math",
-     "\tcase MZ_NAIL_RAVENSHOT:\n", "\tcase MZ_NAIL_RAVEN:\n\tcase MZ_NAIL_RAVENSHOT:\n", 1),
-    ("the nails groups swapped", "math",
-     "\t\treturn MZ_HW_POOL (16 + (type & 1));\n", "\t\treturn MZ_HW_POOL (17 - (type & 1));\n", 1),
-    ("drop the continuity check: no gate along the path", "math",
-     "\tif (along < -MZ_HW_POOL_SLACK ||\n\t    along > MZ_HW_POOL_MAXSPEED * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)\n\t\treturn -1.0f;\n",
-     "", 1),
-    ("drop the continuity check: no gate across the path", "math",
-     "\t\tif (side2 > side * side)\n\t\t\treturn -1.0f;\n", "\t\tif (side2 > side * side && 0)\n\t\t\treturn -1.0f;\n", 1),
-    ("drop the continuity check: a new track takes anything", "math",
-     "\t\treturn dist2 > reach * reach ? -1.0f : (float)sqrt (dist2);\n", "\t\treturn (float)sqrt (dist2) + 0 * reach;\n", 1),
-    ("swap on crossing: the prediction ignores the velocity", "math",
-     "\t\terr[i] = d[i] - t->vel[i] * (float)dtm;\n", "\t\terr[i] = d[i];\n", 1),
-    ("kinds mix in the matching", "math",
-     "\t\t\t\tif (assign[i] >= 0 || kinds[i] != tracks[k].kind)\n", "\t\t\t\tif (assign[i] >= 0 || (kinds[i] != tracks[k].kind && 0))\n", 1),
-    ("skip free: a missing track lives on", "math",
-     "\t\tif (tracks[k].live && ((tracks[k].misses && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n",
-     "\t\tif (tracks[k].live && ((0 && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n", 1),
-    ("a stall retires every track", "math",
-     "\t\tif (tracks[k].live && ((tracks[k].misses && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n",
-     "\t\tif (tracks[k].live && ((1 && !(now - tracks[k].time <= MZ_HW_POOL_LOST)) ||\n", 1),
-    ("a found track still counts as missing", "math",
-     "\t\tt->misses = 0;\n", "", 1),
-    ("an ancient track lives on", "math",
-     "\t\t\t\t\t!(now - tracks[k].time <= MZ_HW_POOL_STALE)))\n", "\t\t\t\t\t0))\n", 1),
-    ("the speed never learnt", "math",
-     "\t\t\tt->hasvel = 1;\n", "", 1),
-    ("never ambiguous", "math",
-     "\t\tif (ab + ba <= aa + bb + MZ_HW_POOL_MARGIN)\n", "\t\tif (ab + ba <= aa + bb + MZ_HW_POOL_MARGIN && 0)\n", 1),
-    ("one volley's missiles ambiguous with each other", "math",
-     "\t\tif (a->kind != b->kind || (a->group && a->group == b->group))\n", "\t\tif (a->kind != b->kind)\n", 1),
-    ("a new track reuses an id", "math",
-     "\t\tt->id = ++*nextid;\n", "\t\tt->id = 1 + 0 * ++*nextid;\n", 1),
+    ("flip the type guess: type 1 the magic missile", "ring",
+     'POOL_BASE + (packed & 15)', 'POOL_BASE + match packed { 1 => 2, 2 => 1, _ => packed & 15 }', 1),
+    ("the blizzard ball pairs with the spellbook", "ring",
+     '329 | BLIZZARD =>', 'BLIZZARD => c"models/spllbook.mdl", 329 =>', 1),
+    ("the ravens pair with the raven staff", "ring",
+     'RAVEN_SHOT | SUPER_RAVEN', '528 | RAVEN_SHOT | SUPER_RAVEN', 1),
+    ("the nails groups swapped", "ring",
+     '16 + (packed & 1)', '17 - (packed & 1)', 1),
+    ("drop the continuity check: no gate along the path", "ring",
+     'along < -SLACK || along > MAX_SPEED * ticks + SLACK', 'false', 1),
+    ("drop the continuity check: no gate across the path", "ring",
+     'dist2 - along * along > side * side', 'false', 1),
+    ("drop the continuity check: a new track takes anything", "ring",
+     'dist2 > reach * reach', 'false', 1),
+    ("swap on crossing: the prediction ignores the velocity", "ring",
+     'd[i] - self.vel[i] * dt as f32', 'd[i]', 1),
+    ("kinds mix in the matching", "ring",
+     ' || kinds[i] != t.kind', '', 1),
+    ("skip free: a missing track lives on", "ring",
+     't.misses != 0 &&', 'false &&', 1),
+    ("a stall retires every track", "ring",
+     't.misses != 0 &&', 'true &&', 1),
+    ("a found track still counts as missing", "ring",
+     'self.misses = 0;', '', 1),
+    ("an ancient track lives on", "ring",
+     '!(age <= 1.0)', 'false', 1),
+    ("the speed never learnt", "ring",
+     'self.hasvel = 1;', '', 1),
+    ("never ambiguous", "ring",
+     'ab + ba <= costs[i] + costs[j] + MARGIN', 'false', 1),
+    ("one volley's missiles ambiguous with each other", "ring",
+     ' || (a.group != 0 && a.group == b.group)', '', 1),
+    ("a new track reuses an id", "ring",
+     'id: *next_id,', 'id: 1,', 1),
     ("drop the off-axis test", "math",
      "\t    (c->eye_dist > MZ_HW_POOL_LATERAL || c->front > MZ_HW_POOL_AHEAD))\n",
      "\t    (c->front > MZ_HW_POOL_AHEAD))\n", 1),
@@ -3443,17 +3454,16 @@ MUTANTS = [
      "\tif (0 && c->hexenworld && c->pooled && c->other_dist >= 0 && c->other_dist < MZ_HW_POOL_BODY)\n", 1),
     ("the pooled rules reach every HexenWorld shot", "math",
      "\tif (c->hexenworld && c->pooled &&\n", "\tif (c->hexenworld &&\n", 1),
-    ("a pooled slide sideways is not held", "math",
-     "\treturn side2 > MZ_MAX_OFFSET * MZ_MAX_OFFSET || along > MZ_MAX_OFFSET ||\n",
-     "\treturn (side2 > MZ_MAX_OFFSET * MZ_MAX_OFFSET && 0) || along > MZ_MAX_OFFSET ||\n", 1),
-    ("a pooled slide ignores the eye shift", "math",
-     "\t\trest[i] = offset[i] - eyeshift[i];\n\talong", "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n\talong", 1),
-    ("a pooled volley joins within a temp entity's range", "math",
-     "lastorg, MZ_HW_POOL_GROUP);", "lastorg, MZ_HW_GROUP_RANGE);", 1),
-    ("every pooled kind splits", "math",
-     "\treturn kind == MZ_NAIL_RAVENSHOT;\n", "\treturn kind >= MZ_HW_POOL (0);\n", 1),
-    ("the raven shot never splits", "math",
-     "\treturn kind == MZ_NAIL_RAVENSHOT;\n", "\treturn 0 && kind;\n", 1),
+    ("a pooled slide sideways is not held", "ring",
+     'side2 > MAX_OFFSET * MAX_OFFSET', 'false', 1),
+    ("a pooled slide ignores the eye shift", "ring",
+     '(*offset)[i] - (*eye_shift)[i]', '(*offset)[i]', 1),
+    ("a pooled volley joins within a temp entity's range", "ring",
+     "if pooled != 0 { 64.0 } else { 16.0 }", "16.0", 1),
+    ("every pooled kind splits", "ring",
+     'kind == RAVEN_SHOT', 'kind >= 512', 1),
+    ("the raven shot never splits", "ring",
+     'kind == RAVEN_SHOT', 'false', 1),
     # slice 3, cl_muzzle.c
     ("CL_Muzzle_HWPool runs with the cvar 0", "muzzle",
      "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\tif (count > MZ_HW_POOL_ENTRIES)\n",
@@ -3469,7 +3479,8 @@ MUTANTS = [
     ("split shots do not inherit", "muzzle",
      "\tif ((parent = MZ_PoolParent (m, t->org)) != NULL)\n", "\tif (0 && (parent = MZ_PoolParent (m, t->org)) != NULL)\n", 1),
     ("a pooled volley never follows", "muzzle",
-     "\tm->follower = MZ_HW_PoolJoins (", "\tm->follower = 0 && MZ_HW_PoolJoins (", 1),
+     "m->follower = CL_Muzzle_Volley (1, t->kind, realtime, t->org, &m->group);",
+     "m->follower = CL_Muzzle_Volley (1, t->kind, realtime, t->org, &m->group) && 0;", 1),
     ("a pooled follower takes any shot's lead", "muzzle",
      "(l->pool >= 0 && m->pool >= 0 && l->group == m->group)", "(l->pool >= 0 && m->pool >= 0)", 1),
     ("a pooled shot judged off the eye, not the view axis", "muzzle",
@@ -3503,40 +3514,36 @@ MUTANTS = [
      "CL_Muzzle_PoolClock (realtime)", "realtime", 1),
     ("the pool clock jumps on a ring miss", "ring",
      "now - POOL_OFFSET", "now", 1),
-    ("drop the speed clamp", "math",
-     "\t\t\t\tsample[k] = len2 > cap * cap ? d[k] * cap / (float)sqrt (len2) : d[k];\n",
-     "\t\t\t\tsample[k] = d[k] + 0 * cap * len2;\n", 1),
-    ("the gate trusts the sampled speed", "math",
-     "\t    along > MZ_HW_POOL_MAXSPEED * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)\n",
-     "\t    along > speed * (float)(dtm + MZ_HW_POOL_TIC) + MZ_HW_POOL_SLACK)\n", 1),
-    ("drop the unmatched-entry ambiguity", "math",
-     "\t\tif (aj >= 0 && aj <= MZ_HW_TrackCost (a, orgs[i], now) + MZ_HW_POOL_MARGIN)\n",
-     "\t\tif (aj >= 0 && 0)\n", 1),
-    ("a raven shot's split contests its track", "math",
-     "\t\tif (a->kind != kinds[j] || MZ_HW_PoolSplits (a->kind))\n", "\t\tif (a->kind != kinds[j])\n", 1),
-    ("drop the speed smoothing", "math",
-     "\t\t\t\tt->vel[k] = t->hasvel ? t->vel[k] + 0.5f * (sample[k] - t->vel[k]) : sample[k];\n",
-     "\t\t\t\tt->vel[k] = sample[k];\n", 1),
+    ("drop the speed clamp", "ring",
+     'len2 > cap * cap', 'false', 1),
+    ("the gate trusts the sampled speed", "ring",
+     'along > MAX_SPEED * ticks + SLACK', 'along > speed * ticks + SLACK', 1),
+    ("drop the unmatched-entry ambiguity", "ring",
+     'alt <= costs[i] + MARGIN', 'false', 1),
+    ("a raven shot's split contests its track", "ring",
+     ' || MZ_HW_PoolSplits(a.kind) != 0', '', 1),
+    ("drop the speed smoothing", "ring",
+     '*v + 0.5 * (sample - *v)', 'sample', 1),
     ("a split shot takes another kind's slide", "muzzle",
      " ||\n\t\t    l->efftype != self->efftype)\n", ")\n", 1),
     # slice 4: the packet entities, cl_muzzle_math.h
-    ("the grenade pairs with the crossbow", "math",
-     '\tcase MZ_ENT_GRENADE:\n\t\treturn "models/v_assgr.mdl";\n', '\tcase MZ_ENT_GRENADE:\n\t\treturn "models/crossbow.mdl";\n', 1),
-    ("the warhammer throw pairs with the axe", "math",
-     '\tcase MZ_ENT_HAMMER:\n\t\treturn "models/warhamer.mdl";\n', '\tcase MZ_ENT_HAMMER:\n\t\treturn "models/axe.mdl";\n', 1),
-    ("the tomed raven staff's shot pairs with the spellbook", "math",
-     '\tcase MZ_ENT_SUPERRAVEN:\n\t\treturn "models/ravenstf.mdl";\n', '\tcase MZ_ENT_SUPERRAVEN:\n\t\treturn "models/spllbook.mdl";\n', 1),
-    ("the scarab ball pairs with the grenades", "math",
-     '\tcase MZ_ENT_SCARAB:\n\t\treturn "models/scarabst.mdl";\n', '\tcase MZ_ENT_SCARAB:\n\t\treturn "models/v_assgr.mdl";\n', 1),
-    ("the scarab's wings slide on their own", "math",
-     '\tcase MZ_ENT_SCARAB:\n\t\treturn "models/scarabst.mdl";\n', '\tcase MZ_ENT_SCARAB:\n\tcase MZ_ENT_SCARABWINGS:\n\t\treturn "models/scarabst.mdl";\n', 1),
+    ("the grenade pairs with the crossbow", "ring",
+     'c"models/v_assgr.mdl"', 'c"models/crossbow.mdl"', 1),
+    ("the warhammer throw pairs with the axe", "ring",
+     'c"models/warhamer.mdl"', 'c"models/axe.mdl"', 1),
+    ("the tomed raven staff's shot pairs with the spellbook", "ring",
+     'RAVEN_SHOT | SUPER_RAVEN =>', 'SUPER_RAVEN => c"models/spllbook.mdl", RAVEN_SHOT =>', 1),
+    ("the scarab ball pairs with the grenades", "ring",
+     '73 | SCARAB =>', 'SCARAB => c"models/v_assgr.mdl", 73 =>', 1),
+    ("the scarab's wings slide on their own", "ring",
+     '73 | SCARAB =>', '73 | SCARAB | WINGS =>', 1),
     ("drop the latch for the packet entities", "math",
      "\t       (efftype > MZ_HW_TENT (0) && MZ_HW_EffectGun (efftype));\n",
      "\t       (efftype > MZ_HW_TENT (0) && efftype < MZ_HW_ENT (0) && MZ_HW_EffectGun (efftype));\n", 1),
     ("the wings ride any ball", "math",
      "parentorg,\n\t\t\t\t  MZ_HW_GROUP_RANGE);", "parentorg,\n\t\t\t\t  1e9f);", 1),
-    ("the grenade model is not a shot", "math",
-     '\tif (!strcmp (model, "models/assgren.mdl"))\n\t\treturn MZ_ENT_GRENADE;\n', "", 1),
+    ("the grenade model is not a shot", "ring",
+     'b"models/assgren.mdl" => GRENADE,', '', 1),
     # slice 4, cl_muzzle.c
     ("CL_Muzzle_NewHWEntity runs with the cvar 0", "muzzle",
      "\tif (!cl_muzzle_hw.integer || num <= 0 || num >= MAX_EDICTS)\n", "\tif (num <= 0 || num >= MAX_EDICTS)\n", 1),

@@ -173,8 +173,11 @@ for target in hexenwail h2ded hwsv; do
                        CL_Muzzle_Tips V_GunFovScale V_GunOffset cl_gun_fovscale cl_gun_x cl_gun_y cl_gun_z \
                        CL_Muzzle_SameLife CL_Muzzle_Remember CL_Muzzle_ResetHistory CL_Muzzle_ResetRemoved CL_Muzzle_Removed CL_Muzzle_TakeRemoved \
                        cl_muzzle cl_muzzle_time cl_muzzle_debug cl_muzzle_hw \
-                       CL_Muzzle_Attack CL_Muzzle_ResetClocks mz_attacktime mz_hw_consumed mz_hw_rtt mz_hw_tetype mz_hw_tetime mz_hw_pmtype mz_hw_pmtime \
+                       CL_Muzzle_Attack CL_Muzzle_ResetClocks mz_attacktime mz_hw_consumed mz_hw_rtt CL_Muzzle_Volley MZ_HW_JoinsWithin \
                        CL_Muzzle_HWSent CL_Muzzle_FiringEye CL_Muzzle_PoolClock \
+                       MZ_HW_PoolUpdate MZ_HW_PoolSplits \
+                       MZ_HW_PoolKind MZ_HW_OffAxis MZ_HW_PoolOffsetTooLong \
+                       MZ_HW_GunMatches MZ_HW_EffectGun MZ_HW_EntKind MZ_HW_VolleyMask \
                        V_Init cshift_empty V_UpdateColorShifts V_SetContentsColor V_UpdatePalette V_CalcBlend \
                        V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
