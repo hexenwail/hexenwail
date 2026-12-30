@@ -1469,6 +1469,19 @@ static void test_effects (void)
 		expect (burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
 	}
 
+	for (int radial = 0; radial <= 1; ++radial)
+	{
+		int type = radial ? HWTE_LIGHTNINGEXPLODE : HWTE_LIGHTNING_HAMMER;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "lightning sound bank", type);
+		put_fixed (type, hwte_fixed_size[type], 5);
+		srand (42);
+		const char *sample = (rand () & 1) ? "crusader/lghtn1.wav" : "crusader/lghtn2.wav";
+		srand (42);
+		run_exact (type, "lightning sound before bolts");
+		expect (impact.sample && !strcmp (impact.sample, sample), "first draw selects lightning", type);
+	}
+
 	/* Hammer bolts use the entity origin; a sword still flashes without it. */
 	for (r = 0; r < 2; ++r)
 	for (int mode = 0; mode < 3; ++mode)
@@ -2942,6 +2955,20 @@ static void test_effects (void)
 			!strcmp (hwcl_tent_sfx[HWS_EXPLODE]->name, "weapons/explode.wav"),
 			"missing ricochet leaves a hole without shifting HW sounds", -1);
 	missing_at = 0;
+	for (int odd = 0; odd <= 1; ++odd)
+	{
+		static const int bursts[] = {HWTE_LIGHTNING_HAMMER, HWTE_SWORD_EXPLOSION,
+			HWTE_LIGHTNINGEXPLODE, HWTE_METEOR_CRUSH};
+		for (size_t j = 0; j < sizeof(bursts) / sizeof(bursts[0]); ++j)
+		{
+			int slot = bursts[j] == HWTE_METEOR_CRUSH ? (odd ? HWS_EXPLODE : -1) :
+				(odd ? HWS_LIGHTNING1 : HWS_LIGHTNING2);
+			sound_roll = 42 + odd;
+			sound_draws = 0;
+			expect (HWCL_EffectSound (bursts[j], 0, draw_sound) == slot && sound_draws == 1,
+				"burst sound consumes one draw even on silence", bursts[j]);
+		}
+	}
 	for (int roll = 0; roll < 100; ++roll)
 	{
 		int slot = roll > 95 ? HWS_RIC1 : roll > 91 ? HWS_RIC2 : roll > 87 ? HWS_RIC3 : -1;
