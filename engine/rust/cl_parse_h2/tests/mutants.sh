@@ -64,7 +64,7 @@ page capacity@next < F.pages.add(8) { (*page).next@next < F.pages.add(7) { (*pag
 inventory callback order@return Some((i - 9, value));@return Some((25 - i, value));
 model glow@H2_ParseGlow(i, flags,@H2_ParseGlow(i, flags ^ 1,
 keepalive interval@time - LAST_NOP < 5.0@time - LAST_NOP < 50.0
-packed sound channel@self.y = word & 7;@self.y = word & 3;
+packed sound channel@(word >> 3, word & 7)@(word >> 3, word & 3)
 js angle wrapping@value % 360.0@value % 180.0
 static alpha@field!(e, alpha, u8) = b.alpha;@field!(e, alpha, u8) = b.alpha ^ 1;
 entity extension bit@self.bits & BIT20 != 0 && cl_protocol@self.bits & BIT20 == 0 && cl_protocol

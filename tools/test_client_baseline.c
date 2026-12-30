@@ -341,9 +341,23 @@ static void test_hw_sound_channel (void)
 		assert (ch->sfx == &test_sfx && ch->end == 512 && ch->origin[2] == 3);
 		assert (ch->master_vol == ((flags & 2) ? 128 : 255));
 		assert (ch->dist_mult == ((flags & 1) ? 0.0005f : 0.001f));
-		S_UpdateSoundPos (ent, chan, moved);
+		n = 0;
+		put_short (buf, &n, (ent << 3) | chan);
+		for (int i = 1; i <= 3; i++) put_short (buf, &n, 80*i);
+		buf[n] = svc_stufftext;
+		for (int cut = 0; cut < n; cut++)
+		{
+			packet_begin (buf, cut);
+			HWCL_ParseSoundPosition ();
+			assert (msg_badread && ch->origin[2] == 3);
+		}
+		packet_begin (buf, n + 1);
+		HWCL_ParseSoundPosition ();
+		assert (!msg_badread && MSG_ReadByte () == svc_stufftext);
 		assert (!memcmp (ch->origin, moved, sizeof(moved)));
-		S_StopSound (ent, chan);
+		packet_begin (buf, n);
+		HWCL_ParseStopSound ();
+		assert (!msg_badread && msg_readcount == 2);
 		assert (!ch->sfx && !ch->end);
 	}
 
