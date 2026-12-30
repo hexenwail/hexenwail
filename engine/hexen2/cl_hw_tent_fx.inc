@@ -1592,12 +1592,7 @@ static void HWCL_TEntEffect (int type)
 					continue;
 				VectorCopy (curPos, ex->origin);
 				if (ground)
-				{
-					/* Stop after 4096 units over a floorless void. */
-					for (int steps = 0; steps < 256 && HWCL_TEntEmpty (ex->origin); steps++)
-						ex->origin[2] -= 16;
-					ex->origin[2] += 16;
-				}
+					HWCL_GroundFlame (ex->origin, HWCL_FlameEmpty);
 				else if (power)
 					HWCL_SpiralFlame (ex, right, up, side * cosval, side * sinval);
 				for (int j = 0; j < 3; j++)
