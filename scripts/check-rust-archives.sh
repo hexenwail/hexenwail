@@ -156,7 +156,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
                        HWCL_TryReadEmitter \
-                       HWCL_InitEmitter HWCL_LaunchPuff HWCL_StepPuff HWCL_ReschedulePuff \
+                       HWCL_StepPuff \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
@@ -190,50 +190,49 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_TryReadCrossbowHit \
-                       HWCL_ReadHitVariant HWCL_ProjectileDecal \
+                       HWCL_TryReadHitLayers HWCL_ProjectileDecal \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
-                       HWCL_TryShot \
-                       HWCL_ReadDirectionalEffect HWCL_TryPurifyImpact HWCL_FlameStep \
+                       HWCL_TryReadShot \
+                       HWCL_ReadDirectionalEffect HWCL_TryReadPurifyImpact HWCL_FlameStep \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
-                       HWCL_ReadBeam \
-                       HWCL_ChunkImpact \
+                       HWCL_TryReadBeam \
+                       HWCL_TryStepChunk \
                        HWCL_RetireDownload \
-                       HWCL_BlastBudget HWCL_TryReadBlastImpact \
+                       HWCL_TryReadBlastImpact \
                        HWCL_TryReadChunks \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
-                       HWCL_CubeBeam HWCL_BurstBolts \
+                       HWCL_TryReadCubeBeam HWCL_TryReadLightningBurst \
                        HWCL_TryReadFlameImpact \
-                       HWCL_TrySpellLayers HWCL_InitSpellLayer \
-                       HWCL_ImpactSprite HWCL_TryPointImpact \
+                       HWCL_TrySpellLayers HWCL_TryReadSpellImpact \
+                       HWCL_TryPointImpact \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
-                       HWCL_MissileFlash HWCL_TeleportFlash HWCL_TryTeleport \
+                       HWCL_TryReadMissileFlash HWCL_TryReadTeleport \
                        HWCL_TryReadStorm \
                        HWCL_GroundFlame HWCL_EffectSound HWCL_ProjectileLight \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
                        HWCL_ResolveBeam \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
-                       HWCL_InitFlyer HWCL_ScheduleGrenadePiece HWCL_TryGrenadeChildren \
-                       HWCL_StepChunk HWCL_TryTrailSprite HWCL_TryTeleportPuff \
+                       HWCL_TryGrenadeFragment \
+                       HWCL_TryTrailSprite HWCL_TryTeleportPuff \
                        HWCL_GrenadeChannel HWCL_GrenadeBurst HWCL_TryGrenadePieces \
                        HWCL_TryMeteorWave HWCL_MeteorImpact \
-                       HWCL_InitShotLayer \
                        HWCL_TryReadRavenSmoke \
                        HWCL_TEntHexen2Type \
                        CL_EmitImpact HWCL_ReadImpact \
-                       HWCL_InitShot HWCL_StepShot \
+                       HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
-                       HWCL_PlaceFlame HWCL_EmitFlames \
+                       HWCL_TryReadFlames HWCL_TryEmitFlames \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
-                       HWCL_TryBurstSprites HWCL_InitBlastSprite \
+                       HWCL_TryMeteorBurst \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_TryGibs \
                        HWCL_FindOrigin \
-                       HWCL_PurifySprite HWCL_ExplosionLine HWCL_LineSprite \
+                       HWCL_TryReadExplosionLine \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
-                       HWCL_BoneParticles HWCL_TryReadBoneHit \
+                       HWCL_TryReadBoneHit \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
-                       HWCL_TryImpactChunks HWCL_LaunchImpactChunk \
+                       HWCL_TryImpactChunks \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \
                        RenderVis_WalkSoft RenderVis_CullBox h2_rs_bind_pipeline h2_rs_brush h2_rs_sprite_alpha \
