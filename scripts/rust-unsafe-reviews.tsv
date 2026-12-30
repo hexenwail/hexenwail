@@ -1,6 +1,7 @@
 # Latest explicit boundary review per module (#2097). See CONTRIBUTING.md.
 # Reusing the base revision's rationale does not authorize another change.
 #module (repository relative)	issue: invariant justifying the unsafe change
+engine/rust/src/host_client_commands.rs	#2249: The client thread owns cls.message and the active command arguments. Signon and forwarding pass disjoint terminated strings to the synchronous writer; no message borrow crosses a diagnostic callback.
 engine/rust/src/huffman.rs	#2112: Input spans cover the specified packet and the caller supplies room for the result. Traverse initialized codec tables and bound each decoded write by the output limit.
 engine/rust/src/info_pair.rs	#2112: Read only through the next field delimiter or NUL. When the input aliases the rotating scratch slot, forward writes must not overwrite unread bytes.
 engine/rust/src/info_str.rs	#2112: Host strings are terminated and mutations fit the supplied capacity. Copy overlapping tails in place and keep rotating result buffers independent of the source walk.
