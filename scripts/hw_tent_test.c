@@ -1917,6 +1917,35 @@ static void test_effects (void)
 				ex->velocity[1] == s * 10 && ex->endTime == cl.time + 0.5 && ex->flags == DRF_TRANSLUCENT,
 				"paired teleport smoke launch", n);
 	}
+	/* Stop at playback, flash lookup or smoke lookup, respectively. */
+	for (int stage = 0; stage < 3; ++stage)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "teleport cancellation sound bank", stage);
+		if (stage == 2)
+			HWCL_TEntModel (HWM_TELEPORT);
+		begin (HWTE_HWTELEPORT);
+		put_coord3 (1, 2, 3);
+		put_short (7);
+		srand (42);
+		(void)rand ();
+		int next = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_sound = stage == 0 ? 3 : 0;
+		cancel_model = stage == 0 ? 0 : 3;
+		run_exact (HWTE_HWTELEPORT, "cancel teleport");
+		cancel_sound = cancel_model = 0;
+		expect (host_status == 3 && impact.sample && sound_channel == 0 && rand () == next &&
+				live_explosions () == (stage == 2), "teleport cancellation preserves prior effects", stage);
+		if (!stage)
+			expect (!mod_calls, "cancelled playback avoids both model loads", stage);
+		if (stage == 1)
+			expect (HWCL_TEntModel (HWM_TELESMK2) != NULL, "cancelled flash leaves smoke uncached", stage);
+		if (stage == 2)
+			expect (hwcl_explosions[0].skin == 7, "cancelled smoke preserves flash skin", stage);
+	}
+
 	for (int missing = 1; missing <= 3; ++missing)
 	{
 		reset_world ();
