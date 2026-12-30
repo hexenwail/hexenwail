@@ -374,52 +374,44 @@ extern "C" fn chunk_volume(size: &Vec3, scale: &mut i32) -> i32 {
 #[export_name = "HWCL_LaunchChunk"]
 extern "C" fn launch_chunk(
     ex: &mut ExplosionMotion, source: &Vec3, count: i32, volume_scale: i32, unit: f64,
-    rolls: &[i32; 13], material: i32, hundredth: i32, now: f64,
+    material: i32, now: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    // Volume scale is always positive for CHUNK2. Its pieces carry
-    // angular velocity but, unlike directed chunks, never rotate.
-    if volume_scale == 0 {
-        directed_chunk(ex, source, count, rolls);
-        ex.effect_flags = 1; // HWEX_ROTATE
+    let volume = volume_scale != 0;
+    if volume {
+        for i in 0..3 {
+            ex.origin[i] = (ex.origin[i] as f64 + draw() as f64 * unit * source[i] as f64) as f32;
+        }
+        for i in 0..3 {
+            let spread = if i == 2 { 490.0 } else { 420.0 };
+            ex.velocity[i] = (-210.0 + draw() as f64 * unit * spread) as f32;
+        }
     } else {
-        volume_chunk(ex, source, volume_scale, unit, rolls);
+        ex.velocity = crate::cl_debris::directed_velocity(*source, || draw());
     }
-    let debris = crate::cl_debris::select_hw(material, hundredth);
+    debris_motion(ex, now, volume, draw);
+    ex.scale = if volume { volume_scale } else {
+        (30.0 + 100.0 * (count as f64 / 40.0) + (draw() % 40) as f64) as i32
+    };
+    let debris = crate::cl_debris::select_hw(material, draw() % 100);
     ex.skin = debris.skin;
     ex.flags |= debris.flags;
     if material == METEOR {
         for spin in &mut ex.angular_velocity { *spin *= 4.0; }
     }
-    ex.start = now;
-    ex.end = now + 4.0;
     debris.model
 }
 
-#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-fn directed_chunk(ex: &mut ExplosionMotion, source: &Vec3, count: i32, rolls: &[i32; 13]) {
-    let mut cursor = 0;
-    ex.velocity = crate::cl_debris::directed_velocity(*source, || {
-        let roll = rolls[cursor];
-        cursor += 1;
-        roll
-    });
-    for i in 0..3 {
-        ex.angles[i] = (rolls[6 + i] % 360) as f32;
-        ex.angular_velocity[i] = (rolls[9 + i] % 850 - 425) as f32;
+// All three families draw every angle before any spin, then scale and
+// model (even on a cache miss). Volume chunks carry spin but never rotate.
+#[cfg(feature = "cl_hw_serverdata")]
+fn debris_motion(ex: &mut ExplosionMotion, now: f64, volume: bool, draw: extern "C" fn() -> i32) {
+    for angle in &mut ex.angles { *angle = (draw() % 360) as f32; }
+    for spin in &mut ex.angular_velocity {
+        *spin = if volume { draw() % 1200 } else { draw() % 850 - 425 } as f32;
     }
-    ex.scale = (30.0 + 100.0 * (count as f64 / 40.0) + (rolls[12] % 40) as f64) as i32;
-}
-
-#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-fn volume_chunk(ex: &mut ExplosionMotion, size: &Vec3, scale: i32, unit: f64, rolls: &[i32; 13]) {
-    for i in 0..3 {
-        ex.origin[i] = (ex.origin[i] as f64 + rolls[i] as f64 * unit * size[i] as f64) as f32;
-        let spread = if i == 2 { 490.0 } else { 420.0 };
-        ex.velocity[i] = (-210.0 + rolls[3 + i] as f64 * unit * spread) as f32;
-        ex.angles[i] = (rolls[6 + i] % 360) as f32;
-        ex.angular_velocity[i] = (rolls[9 + i] % 1200) as f32;
-    }
-    ex.scale = scale;
+    ex.effect_flags = if volume { 0 } else { 1 }; // HWEX_ROTATE
+    ex.start = now;
+    ex.end = now + 4.0;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1429,22 +1421,20 @@ extern "C" fn stream_models(kind: i32, ids: &mut [i32; 4]) -> i32 {
 #[export_name = "HWCL_LaunchGib"]
 extern "C" fn launch_gib(
     ex: &mut ExplosionMotion, now: f64, angle: i32, pitch: i32, force: i32,
-    rolls: &[i32; 13], direction: extern "C" fn(f32, f32, f32, &mut Vec3),
-) {
+    draw: extern "C" fn() -> i32, direction: DirectionFn,
+) -> i32 {
     for i in 0..3 {
-        ex.origin[i] += (rolls[i] % 40 - if i == 2 { 0 } else { 20 }) as f32;
-        ex.angles[i] = (rolls[6 + i] % 360) as f32;
-        ex.angular_velocity[i] = (rolls[9 + i] % 850 - 425) as f32;
+        ex.origin[i] += (draw() % 40 - if i == 2 { 0 } else { 20 }) as f32;
     }
     // Raven rounds power before multiplying by force, and encodes a turn
     // as 6.28. Use the same engine trigonometry as the other projectiles.
-    let power = (3.5 + (rolls[3] % 100) as f64 / 100.0) as f32 * force as f32;
-    let yaw = angle as f64 * 6.28 / 256.0 + (rolls[4] % 100) as f64 / 50.0 - 1.0;
-    let tilt = pitch as f64 * 6.28 / 256.0 + (rolls[5] % 100) as f64 / 100.0 - 0.5;
+    let power = (3.5 + (draw() % 100) as f64 / 100.0) as f32 * force as f32;
+    let yaw = angle as f64 * 6.28 / 256.0 + (draw() % 100) as f64 / 50.0 - 1.0;
+    let tilt = pitch as f64 * 6.28 / 256.0 + (draw() % 100) as f64 / 100.0 - 0.5;
     direction(yaw as f32, tilt as f32, power, &mut ex.velocity);
-    ex.scale = 80 + rolls[12] % 40;
-    ex.start = now;
-    ex.end = now + 4.0;
+    debris_motion(ex, now, false, draw);
+    ex.scale = 80 + draw() % 40;
+    draw() % 3 // equal flesh variants, unlike the chunk percentile table
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
