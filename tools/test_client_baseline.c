@@ -1141,7 +1141,15 @@ static void reliable_commands (void)
 	SZ_Init (message, data, sizeof(expected));
 	data[sizeof(expected)] = 0xa5;
 	HWCL_StringCmd ("new");
-	HWCL_StringCmd ("say \"two  words\"");
+	hwcl_state = hwcl_disconnected;
+	assert (!HWCL_ForwardCommand ("kill"));
+	HWCL_SetInfo ("name", "offline");
+	hwcl_state = hwcl_connecting;
+	assert (!HWCL_ForwardCommand ("kill"));
+	HWCL_SetInfo ("name", "pending");
+	assert (message->cursize == 5);
+	hwcl_state = hwcl_connected;
+	assert (HWCL_ForwardCommand ("say \"two  words\""));
 	MSG_WriteStringCmd (message, "spawn ");
 	SZ_Print (message, "1 2");
 	assert (!message->overflowed && message->cursize == sizeof(expected));
@@ -1154,6 +1162,7 @@ static void reliable_commands (void)
 	HWCL_StringCmd ("new");
 	assert (message->overflowed && message->cursize == 4 && !memcmp (data, "new", 4));
 	assert (data[sizeof(expected)] == 0xa5);
+	hwcl_state = hwcl_disconnected;
 	memset (message, 0, sizeof(*message));
 }
 
@@ -1205,7 +1214,7 @@ static void hw_connectionless_replies (void)
 
 static void hw_connect_packet (void)
 {
-	char packet[512], clean[64], long_value[96];
+	char packet[512], long_value[96];
 	const char expected[] = "\377\377\377\377connect 1 \"\\name\\A\200B\\playerclass\\5"
 		"\\topcolor\\10\\bottomcolor\\2\\*cap\\A\"\n";
 	const char *off[] = {"", "0"};
@@ -1225,8 +1234,18 @@ static void hw_connect_packet (void)
 	const char *spec = strstr (packet, "\\spectator\\");
 	assert (name && strspn (name + 6, "x") == 31);
 	assert (spec && strspn (spec + 11, "x") == 47);
-	HWCL_CleanInfoValue (clean, long_value);
-	assert (strspn (clean, "x") == 63 && !clean[63]);
+	byte data[160];
+	sizebuf_t *message = &hwcl_netchan.message;
+	SZ_Init (message, data, sizeof(data));
+	hwcl_state = hwcl_connected;
+	HWCL_SetInfo ("name", "A\\\200\"B");
+	HWCL_SetInfo ("bottomcolor", long_value);
+	static const byte live[] = "\004setinfo \"name\" \"A\200B\"\0"
+		"\004setinfo \"bottomcolor\" \""
+		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"";
+	assert (message->cursize == sizeof(live) && !memcmp (data, live, sizeof(live)));
+	hwcl_state = hwcl_disconnected;
+	memset (message, 0, sizeof(*message));
 }
 
 static void hw_appearance (void)

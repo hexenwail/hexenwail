@@ -24,8 +24,6 @@ pub(crate) mod receive;
 extern "C" {
     #[cfg(feature = "cl_hw_serverdata")]
     fn HWCL_Active() -> i32;
-    #[cfg(feature = "cl_hw_serverdata")]
-    fn HWCL_ForwardCommand(text: *const c_char) -> i32;
     fn Key_SetDest(dest: i32);
     fn R_ClearParticles();
     fn SCR_BeginLoadingPlaque();
@@ -161,7 +159,7 @@ unsafe fn forward(include_verb: bool) {
         } else {
             q_strlcpy(line.as_mut_ptr(), if include_verb { verb } else { Cmd_Args() }, line.len());
         }
-        if HWCL_ForwardCommand(line.as_ptr()) == 0 { refused(); }
+        if crate::cl_hw_serverdata::HWCL_ForwardCommand(line.as_ptr()) == 0 { refused(); }
         return;
     }
     if cls.state != 2 { return refused(); }
