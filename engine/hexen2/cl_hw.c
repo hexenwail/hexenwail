@@ -1561,7 +1561,7 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 	VectorCopy (state->origin, pmove.origin);
 	VectorCopy (state->velocity, pmove.velocity);
 	/* SV_RunCmd: pmove.angles is v_angle, which is the command's angles. */
-	pmove.cmd = HWCL_PmoveCmd (cmd);
+	HWCL_PmoveCmd (cmd, &pmove.cmd);
 	VectorCopy (pmove.cmd.angles, pmove.angles);
 	pmove.oldbuttons = state->oldbuttons;
 	pmove.dead = flags->dead;

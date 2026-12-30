@@ -13,6 +13,26 @@ hwcl_pred_flags_t HWCL_PredFlags (const hwcl_pred_flags_t *local, double now, do
 	return flags;
 }
 
+/* Keep the original slot check and native command casts independent of
+ * the Rust target and movement adapters used by the shipping client. */
+static int HWCL_LocalPlayerSlot (void)
+{
+	int view = hwcl_server_state.viewentity;
+	return view >= 1 && view <= HWCL_MAX_CLIENTS ? view - 1 : -1;
+}
+
+void HWCL_PmoveCmd (const hwcl_usercmd_t *cmd, hw_usercmd_t *move)
+{
+	move->msec = (byte)cmd->msec;
+	VectorCopy (cmd->angles, move->angles);
+	move->forwardmove = (short)cmd->forwardmove;
+	move->sidemove = (short)cmd->sidemove;
+	move->upmove = (short)cmd->upmove;
+	move->buttons = (byte)cmd->buttons;
+	move->impulse = (byte)cmd->impulse;
+	move->light_level = (byte)cmd->lightlevel;
+}
+
 #include "reference.inc"
 
 #define HWCL_PredReset C_HWCL_PredReset

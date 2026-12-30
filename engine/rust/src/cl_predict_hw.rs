@@ -372,17 +372,16 @@ mod ffi {
     // Replay commands are already decoded. Single steps need raw input,
     // narrowed to the native HW fields without wire quantization.
     #[no_mangle]
-    pub extern "C" fn HWCL_PmoveCmd(cmd: &Command) -> crate::msg_io::UsercmdC {
-        crate::msg_io::UsercmdC {
-            msec: cmd.msec as u8,
-            angles: cmd.angles,
-            forwardmove: cmd.forward as i16,
-            sidemove: cmd.side as i16,
-            upmove: cmd.up as i16,
-            buttons: cmd.buttons as u8,
-            impulse: cmd.impulse as u8,
-            light_level: cmd.light as u8,
-        }
+    pub extern "C" fn HWCL_PmoveCmd(cmd: &Command, out: &mut crate::msg_io::UsercmdC) {
+        // Preserve the zeroed padding in PlayerMove's input buffer.
+        out.msec = cmd.msec as u8;
+        out.angles = cmd.angles;
+        out.forwardmove = cmd.forward as i16;
+        out.sidemove = cmd.side as i16;
+        out.upmove = cmd.up as i16;
+        out.buttons = cmd.buttons as u8;
+        out.impulse = cmd.impulse as u8;
+        out.light_level = cmd.light as u8;
     }
 
     // Normalize only the snapshot. The inventory retains the wire value,

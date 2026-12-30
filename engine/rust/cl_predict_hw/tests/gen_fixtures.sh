@@ -11,7 +11,7 @@ case $(uname -s) in
     *) gc=-Wl,--gc-sections ;;
 esac
 # Take the native layouts from cl_hw.c and namespace the preserved functions.
-# Keep its unchanged world and PlayerMove adapters under their original names.
+# gen_fixtures.c supplies the original slot and movement command conversions.
 sed -E '/^typedef struct$/,/^} hwcl_/d; /^typedef void /,/ctx\);/d;
     s/(HWCL_Pred[a-zA-Z]+|HWCL_FrameMsec)/C_\1/g;
     s/C_(HWCL_PredStepPmove|HWCL_PredWorldOnly)/\1/g' \
