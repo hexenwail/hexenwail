@@ -265,8 +265,32 @@ extern "C" fn chunk_volume(size: &Vec3, scale: &mut i32) -> i32 {
 }
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_DirectedChunk"]
-extern "C" fn directed_chunk(ex: &mut ExplosionMotion, source: &Vec3, count: i32, rolls: &[i32; 13]) {
+#[export_name = "HWCL_LaunchChunk"]
+extern "C" fn launch_chunk(
+    ex: &mut ExplosionMotion, source: &Vec3, count: i32, volume_scale: i32, unit: f64,
+    rolls: &[i32; 13], material: i32, hundredth: i32, now: f64,
+) -> i32 {
+    // Volume scale is always positive for CHUNK2. Its pieces carry
+    // angular velocity but, unlike directed chunks, never rotate.
+    if volume_scale == 0 {
+        directed_chunk(ex, source, count, rolls);
+        ex.effect_flags = 1; // HWEX_ROTATE
+    } else {
+        volume_chunk(ex, source, volume_scale, unit, rolls);
+    }
+    let debris = crate::cl_debris::select_hw(material, hundredth);
+    ex.skin = debris.skin;
+    ex.flags |= debris.flags;
+    if material == METEOR {
+        for spin in &mut ex.angular_velocity { *spin *= 4.0; }
+    }
+    ex.start = now;
+    ex.end = now + 4.0;
+    debris.model
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+fn directed_chunk(ex: &mut ExplosionMotion, source: &Vec3, count: i32, rolls: &[i32; 13]) {
     let mut cursor = 0;
     ex.velocity = crate::cl_debris::directed_velocity(*source, || {
         let roll = rolls[cursor];
@@ -280,9 +304,8 @@ extern "C" fn directed_chunk(ex: &mut ExplosionMotion, source: &Vec3, count: i32
     ex.scale = (30.0 + 100.0 * (count as f64 / 40.0) + (rolls[12] % 40) as f64) as i32;
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_VolumeChunk"]
-extern "C" fn volume_chunk(ex: &mut ExplosionMotion, size: &Vec3, scale: i32, unit: f64, rolls: &[i32; 12]) {
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+fn volume_chunk(ex: &mut ExplosionMotion, size: &Vec3, scale: i32, unit: f64, rolls: &[i32; 13]) {
     for i in 0..3 {
         ex.origin[i] = (ex.origin[i] as f64 + rolls[i] as f64 * unit * size[i] as f64) as f32;
         let spread = if i == 2 { 490.0 } else { 420.0 };

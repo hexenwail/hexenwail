@@ -2309,9 +2309,13 @@ static void check_debris (void)
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
 	{
-		hwcl_debris_t d = HWCL_SelectDebris (cases[i].material, cases[i].roll);
-		expect (HWM_SPLNTER1 + d.model == cases[i].model &&
-			d.skin == cases[i].skin && d.flags == cases[i].flags,
+		hwcl_explosion_t piece = {0};
+		const int rolls[13] = {0};
+		const vec3_t source = {0};
+		int model = HWCL_LaunchChunk (&piece, source, 1, 0, 1.0 / RAND_MAX,
+				rolls, cases[i].material, cases[i].roll, 0);
+		expect (HWM_SPLNTER1 + model == cases[i].model &&
+			piece.skin == cases[i].skin && piece.flags == cases[i].flags,
 			"chunk model, skin and draw flags", cases[i].material);
 	}
 }
@@ -2323,6 +2327,26 @@ static void check_chunk_pool (void)
 		{50, 20, 50, 6, 50}, {64, 64, 64, 30, 50}, {100, 100, 50, 30, 75},
 		{100, 100, 100, 30, 100}
 	};
+	for (int volume = 0; volume <= 1; ++volume)
+	for (int missing = 0; missing <= 1; ++missing)
+	{
+		vec3_t pos = {1, 2, 3}, source = {16, 16, 32};
+		int rolls[14], next;
+		reset_world ();
+		models_missing = missing;
+		srand (42);
+		for (int j = 0; j < 3 * (14 - volume); ++j) rolls[j % (14 - volume)] = rand ();
+		next = rand ();
+		srand (42);
+		HWCL_TEntChunks (volume ? HWTE_CHUNK2 : HWTE_CHUNK, pos, source, THINGTYPE_METEOR, 3);
+		expect (rand () == next && live_explosions () == (missing ? 0 : 3),
+			"missing meteor models still consume each piece's draws", volume);
+		if (missing) continue;
+		hwcl_explosion_t *last = &hwcl_explosions[2];
+		expect (last->avel[0] == 4 * (volume ? rolls[9] % 1200 : rolls[9] % 850 - 425) &&
+			last->exflags == (volume ? 0 : HWEX_ROTATE) && last->startTime == cl.time &&
+			last->endTime == cl.time + 4, "meteor spin and four-second lifetime", volume);
+	}
 	for (size_t b = 0; b < sizeof(boxes) / sizeof(boxes[0]); ++b)
 	{
 		reset_world ();
