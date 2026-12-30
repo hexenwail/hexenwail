@@ -403,13 +403,7 @@ static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_
 {
 	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
 	if (ex)
-	{
-		VectorCopy (pos, ex->origin);
-		VectorCopy (flight->angles, ex->angles);
-		VectorCopy (flight->velocity, ex->velocity);
-		ex->startTime = cl.time;
-		ex->endTime = cl.time + flight->duration;
-	}
+		HWCL_InitFlyer (ex, pos, flight, cl.time);
 	return ex;
 }
 
@@ -1670,21 +1664,18 @@ static void HWCL_TEntEffect (int type)
 		case HWTE_BLOODRAIN:
 		{
 			hwcl_rain_t rain = HWCL_RainFlight (yaw, pitch, length, health, HWCL_TEntDirection);
-			vec3_t forward, right, up;
+			vec3_t forward, right = {0}, up;
 
 			if (rain.side_scale)
 				AngleVectors (rain.spread, forward, right, up);
 			for (i = 0; i < (rain.side_scale ? 3 : 1); i++)
 			{
-				ex = HWCL_NewFlyer (HWM_SUCWP1P, pos, &rain.flight);
+				ex = HWCL_NewExplosion (HWM_SUCWP1P);
 				if (!ex)
 					break;
-				if (i)
-					VectorMA (pos, i == 1 ? 7 : -7, right, ex->origin);
-				ex->scale = i ? rain.side_scale : health;
+				HWCL_InitRainDrop (ex, pos, &rain, cl.time, right, i, health);
 				ex->trail = rt_blood;
 				ex->frameFunc = HWCL_UpdateShot;
-				ex->exflags |= HWEX_COLLIDE;
 				HWCL_TEntMuzzle (type, ex);
 			}
 			return;
