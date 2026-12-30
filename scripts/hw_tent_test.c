@@ -3144,7 +3144,10 @@ static void test_effects (void)
 		VectorCopy (start, last);
 		meteor.data = meteor_block == 11 ? 80 : 160;
 		meteor_probes = 0;
+		chunk_trail = -1;
 		int status = HWCL_StepMeteor (&meteor, .05, meteor_empty);
+		expect (chunk_trail == rt_fireball && !memcmp (trail_start, start, sizeof(start)) &&
+			!memcmp (trail_end, end, sizeof(end)), "meteor trails before collision rollback", meteor_block);
 		int probes = meteor_block == 11 ? 0 : meteor_block ? meteor_block : 10;
 		expect (!status && meteor_probes == probes && live_explosions () == (meteor_block ? 12 : 0) &&
 			meteor.data == (meteor_block == 11 ? 0 : 80),

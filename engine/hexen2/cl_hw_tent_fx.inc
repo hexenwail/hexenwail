@@ -899,10 +899,10 @@ _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 		HWM_AXPLSN_2 == 67 && HWM_AXPLSN_5 == 68, "cl_tent.rs burst model slots");
 typedef int (*hwcl_burst_model_fn)(int, const vec3_t, vec3_t, hwcl_explosion_t **, int *, int *);
 typedef void (*hwcl_burst_emit_fn)(hwcl_explosion_t *, const void *);
-/* The burst may recycle its source slot. Keep the flight snapshot separate. */
-typedef struct { vec3_t origin, previous; float distance; } hwcl_meteor_flight_t;
-extern int HWCL_TryMeteorStep (hwcl_explosion_t *ex, hwcl_meteor_flight_t *flight, double dt,
-		int (*empty)(vec3_t), float *(*commit)(hwcl_explosion_t *, const hwcl_meteor_flight_t *),
+_Static_assert (rt_fireball == 7, "cl_tent.rs meteor trail");
+extern int HWCL_StepMeteorFlight (hwcl_explosion_t *ex, float *distance, double dt,
+		int (*empty)(vec3_t), void (*trail)(vec3_t, vec3_t, int));
+extern int HWCL_TryMeteorBurst (hwcl_explosion_t *ex, vec3_t centre, int count,
 		double now, int (*draw)(void), hwcl_burst_model_fn resolve, hwcl_burst_emit_fn emit,
 		int (*sound)(int, vec3_t), void (*retire)(hwcl_explosion_t *));
 
@@ -947,13 +947,6 @@ extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point
 		void (*chunk)(qmodel_t *, const void *, int),
 		hwcl_burst_model_fn sprite_model, hwcl_burst_emit_fn sprite, int (*sound)(int, vec3_t));
 
-static float *HWCL_CommitMeteor (hwcl_explosion_t *ex, const hwcl_meteor_flight_t *flight)
-{
-	ex->data = flight->distance;
-	VectorCopy (flight->origin, ex->origin);
-	return ex->origin;
-}
-
 static void HWCL_RetireMeteor (hwcl_explosion_t *ex)
 {
 	ex->model = NULL;
@@ -962,17 +955,16 @@ static void HWCL_RetireMeteor (hwcl_explosion_t *ex)
 
 static int HWCL_StepMeteor (hwcl_explosion_t *ex, double dt, int (*empty)(vec3_t))
 {
-	hwcl_meteor_flight_t flight;
-	VectorCopy (ex->origin, flight.origin);
-	VectorCopy (ex->oldorg, flight.previous);
-	flight.distance = ex->data;
-	return HWCL_TryMeteorStep (ex, &flight, dt, empty, HWCL_CommitMeteor, cl.time, rand,
+	/* End the motion borrow before a burst can recycle this slot. */
+	int count = HWCL_StepMeteorFlight (ex, &ex->data, dt, empty, R_RocketTrail);
+	if (!count)
+		return 0;
+	return HWCL_TryMeteorBurst (ex, ex->origin, count, cl.time, rand,
 			HWCL_TryBurstModel, HWCL_EmitBurstSprite, HWCL_TryPlaySound, HWCL_RetireMeteor);
 }
 
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 {
-	R_RocketTrail (ex->oldorg, ex->origin, rt_fireball);
 	Host_Propagate (HWCL_StepMeteor (ex, host_frametime, HWCL_TEntEmpty));
 }
 
