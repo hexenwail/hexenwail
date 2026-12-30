@@ -430,7 +430,7 @@ _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE =
 		"cl_tent.rs Purify impact");
 extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now,
-		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t),
+		void (*direction)(float, float, float, vec3_t), void (*trail)(vec3_t, vec3_t, int),
 		int (*sound)(int, vec3_t), int (*resolve)(int, qmodel_t **, int *),
 		void (*emit)(qmodel_t *, const void *));
 
@@ -741,7 +741,8 @@ static void HWCL_SpawnEmitter (qmodel_t *model, int meteor, const void *motion, 
 	ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
 }
 
-extern int HWCL_TryReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
+_Static_assert (HWTE_CHUNK == 34 && HWTE_CHUNK2 == 41, "cl_tent.rs chunk packets");
+extern int HWCL_TryReadChunks (int type, int (*point)(vec3_t), int (*byte_read)(void),
 		double now, double unit, int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const void *, int));
 
@@ -824,11 +825,6 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 	Host_Propagate (HWCL_StepMeteor (ex, host_frametime, HWCL_TEntEmpty));
 }
 
-static void HWCL_PurifyTrail (vec3_t start, vec3_t end)
-{
-	R_RocketTrail (start, end, rt_purify);
-}
-
 _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
 extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t),
@@ -895,7 +891,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CHUNK:
 	case HWTE_CHUNK2:
-		Host_Propagate (HWCL_TryReadChunks (type == HWTE_CHUNK2, HWCL_ReadTEntPoint,
+		Host_Propagate (HWCL_TryReadChunks (type, HWCL_ReadTEntPoint,
 				MSG_ReadByte, cl.time, 1.0 / RAND_MAX, rand,
 				HWCL_TryEffectModel, HWCL_EmitDebris));
 		return;
@@ -978,7 +974,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_PURIFY1_EFFECT:
 		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,
-				MSG_ReadShort, HWCL_EffectReadOK, cl.time, HWCL_TEntDirection, HWCL_PurifyTrail,
+				MSG_ReadShort, HWCL_EffectReadOK, cl.time, HWCL_TEntDirection, R_RocketTrail,
 				HWCL_TryPlaySound, HWCL_TryEffectModelFrames, HWCL_EmitMotion));
 		return;
 

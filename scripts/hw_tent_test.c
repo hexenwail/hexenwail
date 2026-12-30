@@ -1786,14 +1786,17 @@ static void test_effects (void)
 
 	reset_world ();
 	begin (HWTE_PURIFY1_EFFECT);
-	put_coord3 (10, 20, 30);
+	put_coord3 (2, 2, 3);
 	put_byte (0);
 	put_byte (0);
 	put_short (-1);
 	run_exact (HWTE_PURIFY1_EFFECT, "negative one is a valid signed distance");
-	expect (chunk_trail == rt_purify && trail_start[0] == 10 &&
-			live_explosions () == 1 && hwcl_explosions[0].origin[0] == 9,
+	expect (chunk_trail == rt_purify && trail_start[0] == 2 && trail_end[0] == 1 &&
+			live_explosions () == 1 && hwcl_explosions[0].origin[0] == 1,
 			"Purify accepts signed -1", HWTE_PURIFY1_EFFECT);
+#ifdef GLQUAKE
+	expect (impact.calls[0] == 'S', "Purify scorches the endpoint before sound", HWTE_PURIFY1_EFFECT);
+#endif
 
 	for (int stage = 0; stage < 3; ++stage)
 	{
@@ -4976,7 +4979,7 @@ static void check_debris (void)
 		(void)MSG_ReadByte ();
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
-		int status = HWCL_TryReadChunks (0, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
+		int status = HWCL_TryReadChunks (HWTE_CHUNK, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
 				1.0 / RAND_MAX, draw_debris, HWCL_TryEffectModel, HWCL_EmitDebris);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
