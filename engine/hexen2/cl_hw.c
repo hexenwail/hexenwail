@@ -174,6 +174,8 @@ _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS ==
 extern qmodel_t *HWCL_RenderModel (int index, const hwcl_player_presentation_t *player);
 extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
 		int fallback);
+extern qboolean HWCL_BindPlayerPalette (entity_t *ent, hwcl_player_presentation_t *player,
+		scoreboard_t *score, qboolean model_changed);
 extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
@@ -733,18 +735,14 @@ void HWCL_LinkPackedProjectiles (void)
 	}
 }
 
-static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent)
+static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent, qboolean model_changed)
 {
 	hwcl_player_presentation_t *presentation;
 
-	if (slot < 0 || slot >= HWCL_MAX_CLIENTS || !cl.scores)
+	if (slot < 0 || slot >= HWCL_MAX_CLIENTS)
 		return;
 	presentation = &hwcl_player_presentation[slot];
-	HWCL_ProjectPlayer (presentation, &cl.scores[slot], 1);
-	/* The software renderer consumes this palette translation; GL uses the
-	 * distinct pointer as the cue to bind playertextures[slot]. */
-	ent->colormap = ent->sourcecolormap = cl.scores[slot].translations;
-	if (presentation->translation_dirty && ent->model)
+	if (HWCL_BindPlayerPalette (ent, presentation, cl.scores ? &cl.scores[slot] : NULL, model_changed))
 	{
 		CL_NewTranslation (slot);
 		presentation->translation_dirty = false;
@@ -756,7 +754,7 @@ static void HWCL_UpdateIdentity (int command)
 	int slot = HWCL_ReadIdentity (command, hwcl_player_presentation,
 			hwcl_server_state.playerlevel);
 	if (slot >= 0)
-		HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1]);
+		HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1], false);
 }
 
 static void HWCL_ParseDamage (void)
@@ -835,15 +833,7 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 	reset = HWCL_ProjectPacketPose (ent, model, model ? model->numframes : 0, cl.mtime[0],
 			state, new_update, model_changed);
 	if (player)
-	{
-		int slot = entitynum - 1;
-
-		/* A different model changes the alias-skin dimensions used to build
-		 * the GL translation, even when userinfo did not change. */
-		if (model_changed)
-			hwcl_player_presentation[slot].translation_dirty = true;
-		HWCL_ApplyPlayerPresentation (slot, ent);
-	}
+		HWCL_ApplyPlayerPresentation (entitynum - 1, ent, model_changed);
 	else
 	{
 		ent->colormap = vid.colormap;

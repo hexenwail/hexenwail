@@ -1123,6 +1123,28 @@ const FINISH: i32 = 16;
 macro_rules! field {
     ($ent:expr, $name:ident, $ty:ty) => { *($ent).add(F.$name).cast::<$ty>() };
 }
+
+// Software reads the palette; GL uses its address to select the player texture.
+unsafe fn bind_palette(e: *mut u8, source: *mut u8, visible: *mut u8) {
+    field!(e, sourcecolormap, *mut u8) = source;
+    field!(e, colormap, *mut u8) = visible;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BindPlayerPalette"]
+unsafe extern "C" fn bind_player_palette(
+    ent: *mut u8, player: &mut Presentation, score: *mut Score, model_changed: i32,
+) -> i32 {
+    // Alias skin dimensions can change even with identical userinfo.
+    if model_changed != 0 { player.dirty = 1; }
+    if score.is_null() { return 0; }
+    project_player(player, &mut *score, 1);
+    let colors = (&raw mut (*score).translations).cast();
+    bind_palette(ent, colors, colors);
+    // C clears the request only after the renderer callback returns.
+    (player.dirty != 0 && !field!(ent, model, Model).is_null()) as i32
+}
+
 pub(crate) const MAX_STATICS: i32 = 2048;
 
 #[cfg(feature = "engine_storage")]
@@ -1402,9 +1424,8 @@ impl Packet {
             let score = (*F.scores).add((slot - 1) as usize);
             (&raw mut (*score).translations).cast()
         };
-        field!(e, sourcecolormap, *mut u8) = colors;
         field!(e, colorshade, u8) = shade as u8;
-        field!(e, colormap, *mut u8) = if shade == 0 { colors } else { H2_ParseRenderer.global };
+        bind_palette(e, colors, if shade == 0 { colors } else { H2_ParseRenderer.global });
         field!(e, skinnum, i32) = read!(1 << 16, skin);
         field!(e, drawflags, i32) = read!(1 << 16, drawflags);
         field!(e, effects, i32) = read!(1 << 17, effects);

@@ -1716,7 +1716,12 @@ static mzslide_t *MZ_Parent (int num) { (void) num; return NULL; }
 static void R_RemoveEfrags (entity_t *ent) { ent->efrag = NULL; }
 static void R_AddEfrags (entity_t *ent) { (void) ent; }
 static struct { qboolean translation_dirty; } hwcl_player_presentation[32];
-static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent) { (void) slot; ent->colormap = vid.colormap; }
+static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent, qboolean changed)
+{
+	(void) slot;
+	(void) changed;
+	ent->colormap = vid.colormap;
+}
 static qmodel_t *ent_models[16];
 """
 ENT_STUBS_2 = r"""

@@ -1249,18 +1249,24 @@ static void hw_appearance (void)
 	 * palette copy until then and don't repeat it for an unchanged slot. */
 	entity_t early = {0};
 	colors[sizeof(colors) - 1] = 73;
-	HWCL_ApplyPlayerPresentation (1, &early);
+	HWCL_ApplyPlayerPresentation (1, &early, false);
 	assert (scores[1].playerclass == 1 && hwcl_player_presentation[1].translation_dirty);
 	assert (early.sourcecolormap == scores[1].translations && early.colormap == early.sourcecolormap);
 	assert (early.colormap[sizeof(colors) - 1] == 0);
 	early.model = &model;
-	HWCL_ApplyPlayerPresentation (1, &early);
+	HWCL_ApplyPlayerPresentation (1, &early, false);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
 	colors[sizeof(colors) - 1] = 0;
-	HWCL_ApplyPlayerPresentation (1, &early);
+	HWCL_ApplyPlayerPresentation (1, &early, false);
 	assert (early.colormap[sizeof(colors) - 1] == 73);
+	cl.scores = NULL;
+	HWCL_ApplyPlayerPresentation (1, &early, true);
+	assert (hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
+	cl.scores = scores;
+	HWCL_ApplyPlayerPresentation (1, &early, false);
+	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 0);
 	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
-	HWCL_ApplyPlayerPresentation (2, &cl_entities[3]);
+	HWCL_ApplyPlayerPresentation (2, &cl_entities[3], false);
 	assert (scores[2].playerclass == 4 && hwcl_player_presentation[2].translation_dirty);
 
 	appearance ("paladin.pcx", 0, -1, 11);
