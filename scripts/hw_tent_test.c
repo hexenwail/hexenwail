@@ -380,8 +380,11 @@ static void R_RocketTrail (vec3_t a, vec3_t b, int t)
 }
 static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
 {
-	(void)a; (void)b;
-	if (e == pt_darken && n == 20)
+	if (e == pt_explode && c == 145 && n == 14 &&
+		a[0] == -10 && a[1] == -10 && a[2] == -10 && b[0] == 10 && b[1] == 10 && b[2] == 10)
+		record ('e', o);
+	if (e == pt_darken && n == 20 &&
+		a[0] == -40 && a[1] == -40 && a[2] == 10 && b[0] == 40 && b[1] == 40 && b[2] == 40)
 	{
 		record ('b', o);
 		impact.color = c;
@@ -398,7 +401,9 @@ static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 	}
 }
 static void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
-{ (void)o; (void)c; (void)r; (void)n; }
+{
+	record (c == 14 && r == 10 && n == 10 ? 'c' : '!', o);
+}
 static int sun_trails;
 static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; ++sun_trails; }
 
@@ -1159,6 +1164,9 @@ static void test_effects (void)
 		put_coord3 (1, 2, 3);
 		if (ice) put_byte (variant);
 		run_exact (type, "projectile decal variant");
+		if (ice)
+			expect (variant ? !strpbrk (impact.calls, "ce") : !strncmp (impact.calls, "ce", 2),
+					"only ice flesh hits launch a colored blast then a particle box", variant);
 #ifdef GLQUAKE
 		expect ((impact.calls[0] == 'I') == (variant == ice),
 				"only wall hits mark before other effects", variant);

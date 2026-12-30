@@ -347,17 +347,18 @@ fn init_shot_layer(ex: &mut ExplosionMotion, ice: bool, outer: bool, reused: boo
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct BoneParticles { radius: i32, color: i32, count: i32 }
+type ParticleBox = extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, i32, i32, i32);
+#[cfg(feature = "cl_hw_serverdata")]
+type ParticleRadius = extern "C" fn(&mut Vec3, f32, i32, i32, i32);
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn bone_particles(kind: i32, count: i32, roll: i32) -> BoneParticles {
+fn bone_particles(pos: &mut Vec3, kind: i32, count: i32, roll: i32, emit: ParticleRadius) {
     let (radius, count) = match kind {
         35 => (50, 10), // power: wire count controls ghosts, not particles
         36 => (3, 7),
         _ => (3, count), // ricochet
     };
-    BoneParticles { radius, color: 368 + roll % 16, count }
+    emit(pos, radius as f32, 368 + roll % 16, 1, count); // pt_grav
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -380,7 +381,7 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    particles: extern "C" fn(&mut Vec3, BoneParticles),
+    particles: ParticleRadius,
     now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
     emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
@@ -398,7 +399,7 @@ extern "C" fn try_read_bone_hit(
         if count < 0 { return 0; }
     }
     mark_point_impact(kind, &pos);
-    particles(&mut pos, bone_particles(kind, count, draw()));
+    bone_particles(&mut pos, kind, count, draw(), particles);
     if !power {
         // The ricochet roll follows the particle palette draw.
         let id = effect_sound(kind, 0, draw);
@@ -662,13 +663,14 @@ extern "C" fn step_shot(ex: &mut ExplosionMotion, trail: i32, data: &mut f32, no
 fn chunk_impact(
     ex: &mut ExplosionMotion, material: i32,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: extern "C" fn(&mut Vec3, i32), fizzle: extern "C" fn(&mut Vec3) -> i32,
+    splash: ParticleBox, fizzle: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
     ex.origin = ex.previous;
     if matches!(material, FLESH | ACID) && normalize(&mut ex.velocity) > 100.0 {
         let roll = random();
         if material == FLESH {
-            splash(&mut ex.origin, 136 + roll % 5);
+            splash(&mut ex.origin, &mut [-40.0, -40.0, 10.0], &mut [40.0; 3],
+                   136 + roll % 5, 25, 20); // pt_darken
         } else if roll % 3 == 0 {
             return fizzle(&mut ex.origin);
         }
@@ -681,7 +683,7 @@ fn chunk_impact(
 extern "C" fn try_step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: extern "C" fn(&mut Vec3, i32), fizzle: extern "C" fn(&mut Vec3) -> i32,
+    splash: ParticleBox, fizzle: extern "C" fn(&mut Vec3) -> i32,
     trail: extern "C" fn(&mut Vec3, &mut Vec3, i32),
 ) -> i32 {
     if moving == 0 {
@@ -1511,13 +1513,13 @@ fn read_hit_variant(
 extern "C" fn try_read_hit_layers(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     draw: extern "C" fn() -> i32,
-    particles: extern "C" fn(&mut Vec3),
+    blast: extern "C" fn(&mut Vec3, i32, i32, i32), particles: ParticleBox,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     frames: extern "C" fn(*mut u8) -> i32,
     sprite: extern "C" fn(*mut u8, &Vec3, f64, f64),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
-    bone: extern "C" fn(&mut Vec3, BoneParticles),
+    bone: ParticleRadius,
 ) -> i32 {
     let mut pos = [0.0; 3];
     let variant = read_hit_variant(kind, &mut pos, point, byte);
@@ -1531,7 +1533,8 @@ extern "C" fn try_read_hit_layers(
         36 => 5, // bone smoke
         42 => {
             if variant == 0 {
-                particles(&mut pos);
+                blast(&mut pos, 14, 10, 10);
+                particles(&mut pos, &mut [-10.0; 3], &mut [10.0; 3], 145, 5, 14); // pt_explode
             } else {
                 let count = blast_budget(kind, dt).before;
                 let status = try_impact_chunks(&pos, ICE, variant == 2, count, now, draw, resolve, chunk);
@@ -1547,7 +1550,7 @@ extern "C" fn try_read_hit_layers(
     if !model.is_null() { sprite(model, &pos, now, impact_end(now, frames(model))); }
     // Secondary bone hits draw their palette only after channel 1 playback.
     let status = sound((kind == 36) as i32, effect_sound(kind, variant, draw), &mut pos);
-    if status == 0 && kind == 36 { bone(&mut pos, bone_particles(kind, 0, draw())); }
+    if status == 0 && kind == 36 { bone_particles(&mut pos, kind, 0, draw(), bone); }
     status
 }
 

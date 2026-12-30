@@ -241,12 +241,10 @@ extern int HWCL_EffectSound (int type, int variant, int (*draw)(void));
 
 _Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONERIC == 67 && HWS_BONEPHIT == 7,
 		"cl_tent.rs bone impacts");
-typedef struct { int radius, color, count; } hwcl_bone_particles_t;
-
-static void HWCL_EmitBoneParticles (vec3_t pos, hwcl_bone_particles_t p)
-{
-	R_RunParticleEffect4 (pos, p.radius, p.color, pt_grav, p.count);
-}
+_Static_assert (pt_grav == 1 && pt_explode == 5 && pt_darken == 25 && sizeof(ptype_t) == sizeof(int),
+		"cl_tent.rs renderer particle types");
+typedef void (*hwcl_particle_box_fn)(vec3_t, vec3_t, vec3_t, int, ptype_t, int);
+typedef void (*hwcl_particle_radius_fn)(vec3_t, float, int, ptype_t, int);
 
 /* ------------------------------------------------------------------ */
 /* pool                                                                */
@@ -589,18 +587,11 @@ _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke ==
 		(DRF_TRANSLUCENT | MLS_ABSLIGHT) == 135, "cl_tent.rs chunk presentation");
 extern int HWCL_TryStepChunk (hwcl_explosion_t *ex, int material, int moving,
 		double now, double dt, double gravity, float (*normalize)(vec3_t), int (*draw)(void),
-		void (*splash)(vec3_t, int), int (*fizzle)(vec3_t), void (*trail)(vec3_t, vec3_t, int));
+		hwcl_particle_box_fn splash, int (*fizzle)(vec3_t), void (*trail)(vec3_t, vec3_t, int));
 
 static float HWCL_NormalizeFast (vec3_t velocity)
 {
 	return VectorNormalizeFast (velocity);
-}
-
-static void HWCL_ChunkSplash (vec3_t pos, int color)
-{
-	vec3_t dmin = {-40, -40, 10};
-	vec3_t dmax = {40, 40, 40};
-	R_RunParticleEffect2 (pos, dmin, dmax, color, pt_darken, 20);
 }
 
 static int HWCL_ChunkFizzle (vec3_t pos)
@@ -617,7 +608,7 @@ static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryStepChunk (ex, (int)ex->data, HWCL_TEntEmpty (ex->origin),
 			cl.time, host_frametime, movevars.gravity, HWCL_NormalizeFast, rand,
-			HWCL_ChunkSplash, HWCL_ChunkFizzle, HWCL_ChunkTrail));
+			R_RunParticleEffect2, HWCL_ChunkFizzle, HWCL_ChunkTrail));
 }
 
 _Static_assert (HWTE_METEORHIT == 37 && HWTE_ICEHIT == 42 && HWTE_AXE_EXPLODE == 52 &&
@@ -639,7 +630,7 @@ static void HWCL_EmitDebris (qmodel_t *model, const void *motion, int material)
 _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
 extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		int (*byte_read)(void), int (*draw)(void),
-		void (*particles)(vec3_t, hwcl_bone_particles_t),
+		hwcl_particle_radius_fn particles,
 		double now, int (*resolve)(int, qmodel_t **, int *),
 		void (*emit)(qmodel_t *, int check_space, const void *),
 		int (*sound)(int, int, vec3_t));
@@ -996,19 +987,11 @@ extern int HWCL_TryReadFlameImpact (double now, double dt, int (*point)(vec3_t),
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
 extern int HWCL_TryReadHitLayers (int type, double now, double dt, int (*point)(vec3_t), int (*byte_read)(void),
 		int (*draw)(void),
-		void (*particles)(vec3_t), int (*resolve)(int, qmodel_t **),
+		void (*blast)(vec3_t, int, int, int), hwcl_particle_box_fn particles, int (*resolve)(int, qmodel_t **),
 		void (*chunk)(qmodel_t *, const void *, int),
 		int (*frames)(qmodel_t *), void (*sprite)(qmodel_t *, const vec3_t, double, double),
 		int (*sound)(int, int, vec3_t),
-		void (*bone)(vec3_t, hwcl_bone_particles_t));
-
-static void HWCL_IceParticles (vec3_t pos)
-{
-	vec3_t dmin = {-10, -10, -10};
-	vec3_t dmax = {10, 10, 10};
-	R_ColoredParticleExplosion (pos, 14, 10, 10);
-	R_RunParticleEffect2 (pos, dmin, dmax, 145, pt_explode, 14);
-}
+		hwcl_particle_radius_fn bone);
 
 static void HWCL_EmitHitSprite (qmodel_t *model, const vec3_t pos, double start, double end)
 {
@@ -1106,7 +1089,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWBONEPOWER:
 	case HWTE_HWBONERIC:
 		Host_Propagate (HWCL_TryReadBoneHit (type, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, HWCL_EmitBoneParticles, cl.time,
+				rand, R_RunParticleEffect4, cl.time,
 				HWCL_TryEffectModelFrames, HWCL_EmitBonePiece, HWCL_TrySoundChan));
 		return;
 
@@ -1119,8 +1102,8 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWBONEPOWER2:
 	case HWTE_ICEHIT:
 		Host_Propagate (HWCL_TryReadHitLayers (type, cl.time, host_frametime, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, HWCL_IceParticles, HWCL_TryEffectModel, HWCL_EmitDebris,
-				HWCL_SpriteFrames, HWCL_EmitHitSprite, HWCL_TrySoundChan, HWCL_EmitBoneParticles));
+				rand, R_ColoredParticleExplosion, R_RunParticleEffect2, HWCL_TryEffectModel, HWCL_EmitDebris,
+				HWCL_SpriteFrames, HWCL_EmitHitSprite, HWCL_TrySoundChan, R_RunParticleEffect4));
 		return;
 
 	case HWTE_ICESTORM:
