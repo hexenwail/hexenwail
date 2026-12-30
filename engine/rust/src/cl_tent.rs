@@ -1467,7 +1467,13 @@ type Vec3 = [f32; 3];
 // from the rounded world coordinates, not the original sine and cosine.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchPuff"]
-extern "C" fn launch_puff(ex: &mut ExplosionMotion, now: f64, cosine: f32, sine: f32, reused: i32) {
+extern "C" fn launch_puff(
+    ex: &mut ExplosionMotion, now: f64, unit: f64, reused: i32,
+    sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
+) {
+    // Raven samples a half-turn and rounds only the final angle to float.
+    let (mut sine, mut cosine) = (0.0, 0.0);
+    sincos_rad((unit * 3.14159) as f32, &mut sine, &mut cosine);
     lit_sprite(ex, now, 3.2, 100);
     ex.angles = ex.origin; // orbit centre before applying the launch offset
     let origin = &mut ex.origin;
@@ -1483,8 +1489,13 @@ extern "C" fn launch_puff(ex: &mut ExplosionMotion, now: f64, cosine: f32, sine:
     };
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepPuff"]
-extern "C" fn step_puff(velocity: &mut Vec3, delta: &Vec3, direction: &Vec3, rise: f64) {
+extern "C" fn step_puff(ex: &mut ExplosionMotion, rise: f64, normalize: extern "C" fn(&mut Vec3) -> f32) {
+    let delta: Vec3 = core::array::from_fn(|i| ex.angles[i] - ex.origin[i]);
+    let mut direction = delta;
+    normalize(&mut direction);
+    let velocity = &mut ex.velocity;
     // Add inward drift to the tangent so the orbit does not spread out.
     velocity[0] = direction[1] * 320.0 + delta[0];
     velocity[1] = -(direction[0] * 320.0) + delta[1];

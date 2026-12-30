@@ -679,27 +679,28 @@ static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
 	VectorSet (puff.origin, 10, 20, 30);
-	HWCL_LaunchPuff (&puff, 2.5, 0.6f, 0.8f, 0);
+	HWCL_LaunchPuff (&puff, 2.5, 0, 0, q_sincosrad);
 	expect (puff.angles[0] == 10 && puff.angles[1] == 20 && puff.angles[2] == 30 &&
 			puff.startTime == 2.5 && puff.endTime == 2.5 + 3.2 && puff.scale == 100 &&
 			puff.flags == MLS_ABSLIGHT && puff.abslight == 128, "lit puff retains orbit centre", -1);
-	expect (puff.origin[0] == 16 && puff.origin[1] == 28 && puff.origin[2] == 30 &&
-			puff.velocity[0] == -160 && puff.velocity[1] == 120 && puff.velocity[2] == 20,
+	expect (puff.origin[0] == 20 && puff.origin[1] == 20 && puff.origin[2] == 30 &&
+			!puff.velocity[0] && puff.velocity[1] == 200 && puff.velocity[2] == 20,
 			"puff launches tangent to its orbit", -1);
+	VectorSet (puff.origin, 16, 28, 30);
 	chunk_trail = -1;
 	HWCL_TelPuffMove (&puff);
 	expect (puff.velocity[0] == -262 && puff.velocity[1] == 184 &&
 			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile,
 			"puff spirals inward and draws a magic missile trail", -1);
-	HWCL_LaunchPuff (&puff, 3, 0, 1, 1);
-	expect (puff.origin[1] == 38 && !puff.velocity[0] && !puff.velocity[1] &&
+	HWCL_LaunchPuff (&puff, 3, 0, 1, q_sincosrad);
+	expect (puff.origin[0] == 26 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
-	vec3_t zero = {0};
+	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;
-	HWCL_StepPuff (puff.velocity, zero, zero, 0.5);
+	HWCL_StepPuff (&puff, 0.5, HWCL_NormalizeFast);
 	expect (!puff.velocity[0] && !puff.velocity[1] && puff.velocity[2] == 40,
 			"centred puff keeps vertical speed at forty", -1);
-	HWCL_StepPuff (puff.velocity, zero, zero, 0.25);
+	HWCL_StepPuff (&puff, 0.25, HWCL_NormalizeFast);
 	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
 }
 
@@ -1251,7 +1252,7 @@ static void test_effects (void)
 	 * accumulated float positions on both sides of the midpoint. */
 	{
 		vec3_t start = {321, 172, -49}, end = {-90, 15, 63}, mid, step, expected;
-		hwcl_line_t line = HWCL_ExplosionLine (start, end, HWCL_NormalizeLine);
+		hwcl_line_t line = HWCL_ExplosionLine (start, end, HWCL_NormalizeFast);
 		VectorAdd (start, end, mid);
 		VectorScale (mid, .5, mid);
 		VectorSubtract (mid, start, step);
@@ -2068,6 +2069,35 @@ static void test_effects (void)
 	HWCL_TelEffectUpdate (ex);
 	expect (!ex->frameFunc && live_explosions () == 3,
 			"teleport may emit on its final callback", -1);
+	for (int missing = 0; missing <= 1; ++missing)
+	for (int seed = 0; seed < 32; ++seed)
+	{
+		reset_world ();
+		cl.time = 1.25;
+		host_frametime = .125;
+		ex = HWCL_NewExplosion (HWM_BSPARK);
+		VectorSet (ex->origin, 10, 20, 30);
+		ex->endTime = cl.time + 1;
+		ex->frameFunc = HWCL_TelEffectUpdate;
+		models_missing = missing;
+		srand (seed);
+		float s, c;
+		if (!missing)
+			q_sincosrad (rand () * (1.0 / RAND_MAX) * 3.14159, &s, &c);
+		int next = rand ();
+		srand (seed);
+		HWCL_TelEffectUpdate (ex);
+		expect (!ex->frameFunc && ex->startTime == cl.time + .01 && rand () == next &&
+			live_explosions () == 2 - missing, "final puff draw requires a model", seed);
+		if (!missing)
+		{
+			hwcl_explosion_t *child = &hwcl_explosions[1];
+			float x = 10 + c * 10, y = 20 + s * 10;
+			expect (child->origin[0] == x && child->origin[1] == y &&
+				child->velocity[0] == (20 - y) * 20 && child->velocity[1] == -(10 - x) * 20,
+				"half-turn puff angle and tangent use rounded offsets", seed);
+		}
+	}
 
 	/* Delayed, expired and non-colliding effects share the same frame step. */
 	for (int mode = 0; mode < 4; ++mode)
