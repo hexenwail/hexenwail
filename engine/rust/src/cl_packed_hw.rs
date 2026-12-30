@@ -200,12 +200,24 @@ unsafe fn parse<T, const N: usize>(
     *used = wire::append(pool, *used, groups, failed, || u8::try_from(unsafe { MSG_ReadByte() }).ok(), decode);
 }
 
+/// # Safety
+/// Own the selected MSG reader on the client thread as for `MSG_ReadChar`
+/// through both raven groups. Supply an exclusive initialized 32-raven pool
+/// and separate count in 0..=32, disjoint from the reader and packet.
 #[no_mangle]
 unsafe extern "C" fn HWCL_ReadPackedRavens(pool: &mut [Raven; CAPACITY], used: &mut i32) {
+    // SAFETY: Both groups use the same exclusive cursor; byte reads cannot
+    // reenter the client or access the borrowed pool and count.
     unsafe { parse(pool, used, 2, wire::raven) }
 }
 
+/// # Safety
+/// Own the selected MSG reader on the client thread as for `MSG_ReadChar`
+/// through the missile group. Supply an exclusive initialized 32-missile
+/// pool and separate count in 0..=32, disjoint from the reader and packet.
 #[no_mangle]
 unsafe extern "C" fn HWCL_ReadPackedMissiles(pool: &mut [Missile; CAPACITY], used: &mut i32) {
+    // SAFETY: The bounded byte reader drains this group synchronously
+    // without callbacks or access to the borrowed pool and count.
     unsafe { parse(pool, used, 1, wire::missile) }
 }

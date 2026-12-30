@@ -173,6 +173,12 @@ safe edit inside an unsafe region may need review: the check compares syntax,
 not Rust types. The engine and audio crate roots must both keep
 `#![forbid(unsafe_op_in_unsafe_fn)]`; a review cannot waive that rule.
 
+Document the caller's obligations under `/// # Safety` on each visible
+`unsafe fn` (including restricted visibility) and on private functions
+exported via `no_mangle` or `export_name`. Explain the required lifetimes,
+access and thread constraints. A local `// SAFETY:` comment explains why a
+particular operation is valid; it does not replace the caller contract.
+
 This checks tracked production source and build scripts before feature and
 target selection, not test, replay or example code, macro expansions or
 generated output. For compiler diagnostics across the release profiles and
