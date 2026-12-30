@@ -3,17 +3,16 @@
  * (engine/hexen2/cl_hw_effects.inc).  GitHub #213.
  *
  * Companion to scripts/hw_tent_test.c, same duty for a different message
- * family: consume every svc_start_effect / svc_update_effect /
- * svc_multieffect payload exactly.  One byte short or
+ * family: consume each start/update payload and multieffect type
+ * exactly. One byte short or
  * long and everything after it in the packet -- reliable svc_update_inv
  * included -- is misread or dropped.
  *
  * Each case builds the payload the way the engine's server writes it
- * (SV_SendEffect in engine/rust/src/sv_effect_hw.rs, PF_updateeffect in
- * h2shared/pr_cmds.c, SV_ParseMultiEffect in
- * sv_effect_hw.rs), appends a sentinel byte, parses, and checks the reader
- * stopped exactly on the sentinel.
- * The live client archive checks svc_turn_effect in cl_entities/tests/effect_pool.c.
+ * (SV_SendEffect in engine/rust/src/sv_effect_hw.rs and PF_updateeffect
+ * in h2shared/pr_cmds.c), appends a sentinel and checks the cursor.
+ * cl_entities/tests/effect_pool.c replays turn and multieffect payloads
+ * against the live Rust client archive.
  *
  * scripts/hw_ce_layout_check.py derives the same sizes independently by
  * walking those writers, so the sizes below are a second, hand-written
@@ -138,11 +137,6 @@ static void CL_UpdateHWEffect (int idx, int type, int command, float value,
 	(void)extra;
 	update_calls++; last_update_type = type;
 }
-
-static int multi_calls;
-static void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
-		const int *slots)
-{ (void)origin; (void)velocity; (void)slots; multi_calls++; }
 
 static int dprintf_calls, printf_calls;
 static void Con_DPrintf (const char *fmt, ...) { (void)fmt; dprintf_calls++; }
@@ -521,14 +515,11 @@ static void test_multi (void)
 {
 	int before;
 
-	/* SV_ParseMultiEffect: type, origin, velocity, three slot indices. */
+	/* Type dispatch leaves the entire raven payload to Rust. */
 	reset ();
 	put_byte (53);			/* CE_HWRAVENPOWER */
-	put_bytes (6, 1);		/* origin */
-	put_bytes (6, 1);		/* velocity */
-	put_bytes (3, 7);		/* three effect slots */
 	put_byte (SENTINEL);
-	run_exact (HWCL_ParseMultiEffect (), 53, "multieffect CE_HWRAVENPOWER");
+	run_exact (HWCL_ReadMultiEffectType (), 53, "multieffect type");
 
 	/* Any other type is unreachable from a real server and has no knowable
 	 * length, so the reader must refuse loudly rather than guess. */
@@ -538,7 +529,7 @@ static void test_multi (void)
 	put_bytes (8, 1);
 	put_byte (SENTINEL);
 	checks++;
-	if (HWCL_ParseMultiEffect ())
+	if (HWCL_ReadMultiEffectType ())
 	{
 		failures++;
 		printf ("FAIL: multieffect accepted a non-CE_HWRAVENPOWER type\n");

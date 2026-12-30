@@ -1313,7 +1313,10 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_MULTIEFFECT:
-			if (!HWCL_ParseMultiEffect ())
+			if (!HWCL_ReadMultiEffectType ())
+				return;
+			CL_MultiHWEffect ();
+			if (msg_badread)
 				return;
 			break;
 		case HW_SVC_RAINEFFECT:
