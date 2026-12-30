@@ -6,8 +6,8 @@
 #include <assert.h>
 
 int CL_TryParseEffect (void);
-int CL_TryParseHWEffect (int type);
-int CL_TryMultiHWEffect (void);
+int CL_TryParseHWEffect (const byte *packet, int size, hw_start_result_t *result);
+int CL_TryMultiHWEffect (int *unknown);
 int CL_TryUpdateEffects (void);
 
 viddef_t vid;
@@ -168,17 +168,20 @@ static void h2_pool (void)
 
 static void hw_star (int index)
 {
+	hw_start_result_t result;
 	byte record[21] = {index, 42}; /* HW missile star: point and velocity */
 	record[20] = 0xab;
 	read_record (record, sizeof(record));
-	assert (CL_TryParseHWEffect (CE_HW_MISSILESTAR) == 0);
+	assert (CL_TryParseHWEffect (record, sizeof(record), &result) == 0);
+	assert (result.known_layout && result.wire == -1);
 	check_end ();
 }
 
 static void hw_pool (void)
 {
-	/* After the type byte: origin, velocity, three independent slot IDs. */
-	byte volley[] = {40,0, 48,0, 56,0, 64,0, 0,0, 0,0, 85,86,87, 0xab};
+	int unknown;
+	/* Type, origin, velocity, three independent slot IDs and a sentinel. */
+	byte volley[] = {53, 40,0, 48,0, 56,0, 64,0, 0,0, 0,0, 85,86,87, 0xab};
 	CL_ClearEffects ();
 	cl_numvisedicts = 0;
 	for (int i = 0; i < 85; ++i)
@@ -188,17 +191,26 @@ static void hw_pool (void)
 	hw_star (85);
 	check_type (85, CE_NONE);
 	assert (loads == before && hw_starts == 85);
+	for (int type = 0; type <= 255; ++type) {
+		if (type == 53)
+			continue;
+		byte invalid[] = {type, 0xab};
+		read_record (invalid, sizeof(invalid));
+		assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == type);
+		check_end ();
+		assert (loads == before && blasts == 0 && hw_starts == 85);
+	}
 	/* Three separate raven effects, not a single three-child star: the
 	 * first succeeds, its siblings fail, and the batch still sparks. */
-	for (int cut = 0; cut < 15; ++cut) {
+	for (int cut = 0; cut < 16; ++cut) {
 		read_record (volley, cut);
-		assert (CL_TryMultiHWEffect () == 0 && msg_badread);
+		assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == -1 && msg_badread);
 		assert (loads == before && blasts == 0 && hw_starts == 85);
 		check_type (85, CE_NONE);
 		check_type (0, CE_HW_MISSILESTAR);
 	}
 	read_record (volley, sizeof(volley));
-	assert (CL_TryMultiHWEffect () == 0);
+	assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == -1);
 	check_end ();
 	check_type (85, CE_HW_RAVENPOWER);
 	check_type (86, CE_NONE);
@@ -229,7 +241,7 @@ static void hw_pool (void)
 	check_type (87, CE_HW_MISSILESTAR);
 	assert (cl.Effects[87].ef.Star.entity_index == 0 && hw_starts == 86);
 	read_record (volley, sizeof(volley));
-	assert (CL_TryMultiHWEffect () == 0);
+	assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == -1);
 	check_end ();
 	check_type (85, CE_HW_RAVENPOWER);
 	check_type (86, CE_NONE);
@@ -258,15 +270,29 @@ static void hw_pool (void)
 static void hw_updates (void)
 {
 	const int wire[] = {44, 52, 54};
-	byte start[12] = {255, 49};
+	hw_start_result_t result;
+	byte start[] = {255, 49, 8, 0, 16, 0, 24, 0, 0, 0, 7, 0xab};
 	byte chain[] = {255, 49, 0x23, 0x41, 0xab};
 	CL_ClearEffects ();
 	cl_numvisedicts = 0;
-	start[11] = 0xab;
 	read_record (start, sizeof(start));
-	assert (CL_TryParseHWEffect (CE_HW_SCARABCHAIN) == 0);
+	assert (CL_TryParseHWEffect (start, sizeof(start), &result) == 0);
+	assert (result.known_layout && result.wire == -1);
 	check_end ();
 	check_type (255, CE_HW_SCARABCHAIN);
+	assert (cl.Effects[255].ef.Chain.origin[0] == 1 && cl.Effects[255].ef.Chain.tag == 7);
+	for (int cut = 0; cut < 11; ++cut) {
+		read_record (start, cut);
+		assert (CL_TryParseHWEffect (start, cut, &result) == 0 && msg_badread);
+		assert (msg_readcount == (cut < 2 ? cut : 2));
+		assert (cl.Effects[255].ef.Chain.tag == 7);
+	}
+	byte unknown[] = {255, 200, 0xab};
+	read_record (unknown, sizeof(unknown));
+	assert (CL_TryParseHWEffect (unknown, sizeof(unknown), &result) == 0);
+	assert (!result.known_layout && result.wire == 200);
+	check_end ();
+	assert (cl.Effects[255].ef.Chain.tag == 7);
 	for (int cut = 0; cut < 4; ++cut) {
 		read_record (chain, cut);
 		assert (CL_UpdateHWEffect () == -1);
@@ -308,6 +334,13 @@ static void hw_updates (void)
 			assert (cl.Effects[255].ef.Chain.owner == 0x123);
 		}
 	}
+	/* Three rendered bolts, but the fifth turned bit adds an unused pose. */
+	byte volley[23] = {1, 52, [10] = 3, 17, 16, 7, [22] = 0xab};
+	read_record (volley, sizeof(volley));
+	assert (CL_TryParseHWEffect (volley, sizeof(volley), &result) == 0);
+	assert (result.known_layout && result.wire == -1);
+	check_end ();
+	check_type (1, CE_HW_XBOWSHOOT);
 }
 
 /* The production archive owns main. Wrap only the executable entry point. */

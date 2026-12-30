@@ -103,7 +103,13 @@ static int check (sizebuf_t *buf)
 	if (result == 1) {
 		if (msg_badread) return 1;
 		header_bytes = msg_readcount;
-		ready = HWCL_ReadServerPlayer (&data, protocol, &speed, &gravity);
+		ready = HWCL_ReadServerPlayer (&data, protocol);
+		/* The frozen C digest includes two redundant copies only for
+		 * protocols that actually carried a movevars snapshot. */
+		if (protocol >= 25) {
+			speed = movevars.maxspeed;
+			gravity = movevars.entgravity;
+		}
 		if (ready) { player = data.player; spectator = data.spectator; }
 	}
 #endif
@@ -118,6 +124,79 @@ static int check (sizebuf_t *buf)
 	feed (&gravity, sizeof(gravity));
 	return 0;
 }
+
+#ifndef ORIGINAL
+static int live_overrides (void)
+{
+	byte wire[] = {0, 0, 0xa0, 0x43, 0, 0, 0, 0x3f, 1};
+	sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = sizeof(wire) };
+	movevars_t expected = movevars;
+	MSG_BeginReadingFrom (&buf);
+	HWCL_ReadMoveVar (49);
+	expected.maxspeed = 320;
+	if (msg_badread || msg_readcount != 4 || memcmp (&movevars, &expected, sizeof(expected)))
+		return 1;
+	HWCL_ReadMoveVar (50);
+	expected.entgravity = 0.5f;
+	if (msg_badread || msg_readcount != 8 || memcmp (&movevars, &expected, sizeof(expected)) ||
+	    MSG_ReadByte () != 1)
+		return 1;
+
+	for (int service = 49; service <= 50; ++service) {
+		for (int cut = 0; cut < 4; ++cut) {
+			movevars = expected;
+			movevars_t partial = expected;
+			if (service == 49) partial.maxspeed = 0;
+			else partial.entgravity = 0;
+			buf.cursize = cut;
+			MSG_BeginReadingFrom (&buf);
+			HWCL_ReadMoveVar (service);
+			if (!msg_badread || msg_readcount || memcmp (&movevars, &partial, sizeof(partial)))
+				return 1;
+		}
+	}
+	return 0;
+}
+
+static int signon_commands (void)
+{
+	static const struct {
+		const char *line;
+		hwcl_signon_action_t action;
+	} cases[] = {
+		{"cmd prespawn 17 2\n", HWCL_FORWARD}, {"CmD SpAwN 17\n", HWCL_SPAWN},
+		{"cmd begin", HWCL_FORWARD}, {"CMD BEGIN 17\n", HWCL_FORWARD},
+		{"SKINS\n", HWCL_SKINS}, {"Changing\n", HWCL_CHANGING},
+		{"reconnect\n", HWCL_RECONNECT}, {"skins", HWCL_IGNORE},
+		{"changing\nextra", HWCL_IGNORE}, {"reconnect\r\n", HWCL_IGNORE},
+		{"cmd spawn", HWCL_IGNORE}, {"cmd prespawn", HWCL_IGNORE},
+		{"cmd echo hello\n", HWCL_IGNORE}, {"", HWCL_IGNORE}
+	};
+	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
+		byte wire[64];
+		int n = strlen (cases[i].line) + 1;
+		memcpy (wire, cases[i].line, n);
+		wire[n] = 1;
+		sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = n + 1 };
+		const char *text = NULL;
+		MSG_BeginReadingFrom (&buf);
+		if (HWCL_ReadSignonCommand (&text) != cases[i].action || !text ||
+		    strcmp (text, cases[i].line) || msg_badread || msg_readcount != n ||
+		    MSG_ReadByte () != 1)
+			return 1;
+		/* Even a complete prefix is not actionable without its NUL. */
+		for (int cut = 0; cut < n; ++cut) {
+			buf.cursize = cut;
+			text = cases[i].line;
+			MSG_BeginReadingFrom (&buf);
+			if (HWCL_ReadSignonCommand (&text) != HWCL_IGNORE || text ||
+			    !msg_badread || msg_readcount != cut)
+				return 1;
+		}
+	}
+	return 0;
+}
+#endif
 
 int main (void)
 {
@@ -138,6 +217,12 @@ int main (void)
 	}
 
 	checkpoint (25, -1, 1);
+#ifndef ORIGINAL
+	if (live_overrides ()) {
+		fprintf (stderr, "HW live movevar state or cursor mismatch\n");
+		return 1;
+	}
+#endif
 	/* Distinct little-endian words include a NaN and signed zero. */
 	const byte movement[] = {
 		0,0,0x48,0x44, 0,0,0xc8,0x42, 0,0,0xa0,0x43, 0,0,0xfa,0x43,
@@ -169,5 +254,11 @@ int main (void)
 			checkpoint (protocols[i], (int)j, buf.cursize + 1);
 		}
 	}
+#ifndef ORIGINAL
+	if (signon_commands ()) {
+		fprintf (stderr, "HW signon command routing or cursor mismatch\n");
+		return 1;
+	}
+#endif
 	return 0;
 }

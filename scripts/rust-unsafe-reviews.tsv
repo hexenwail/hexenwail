@@ -89,12 +89,12 @@ engine/rust/src/cl_content/brush.rs	#2111: Use the loaded model’s lump counts 
 engine/rust/src/cl_content/texture.rs	#2111: Texture and light buffers belong to the active model load; validate input lengths before reading and respect output capacities.
 engine/rust/src/cl_demo.rs	#2111: Consume complete records from the client-owned stream. Copy arrival time by value; release map and message borrows before parsing, seeking or resetting state.
 engine/rust/src/cl_diagnostics.rs	#2111: Read live client state only during command dispatch and copy diagnostic values before printing or tracing.
-engine/rust/src/cl_effect.rs	#2111: Consume the complete update before borrowing a checked live effect slot. Match its renderer kind before reading union fields and release child borrows before callbacks.
+engine/rust/src/cl_effect.rs	#2111: Bound wire preflight by the active MSG extent and commit the end only after successful callbacks. Consume the complete update before borrowing a checked live effect slot. Match its renderer kind before reading union fields and release child borrows before callbacks.
 engine/rust/src/cl_entities.rs	#2111: The client owns the frame entity arrays. Use current limits and copy interpolation and trail inputs before callbacks can relink entities.
 engine/rust/src/cl_entities_hw.rs	#2111: Decode with the active HW reader, validate entity and player indices and write only into the supplied frame capacity.
 engine/rust/src/cl_fixture.rs	#2111: Use the live client’s model and entity slots during fixture dispatch and release all borrows before linking efrags.
 engine/rust/src/cl_gun.rs	#2111: Copy the live view and cvar inputs before writing weapon offsets to caller-owned vector storage.
-engine/rust/src/cl_hw_serverdata.rs	#2111: Consume MSG scratch before reuse. Filter terminated cvars into bounded connect fields; keep queued commands disjoint from the live connection's writable buffer through diagnostics.
+engine/rust/src/cl_hw_serverdata.rs	#2111: Publish only a successfully read string into a disjoint output slot and consume MSG scratch before reuse. Filter terminated cvars into bounded connect fields; keep queued commands disjoint from the live connection's writable buffer through diagnostics.
 engine/rust/src/cl_inlude.rs	#2111: Use the installed string table only while live and propagate load failure before publishing intermission state.
 engine/rust/src/cl_input.rs	#2111: Use the current client connection only on the sending thread and release packet borrows before network or VM callbacks.
 engine/rust/src/cl_motion.rs	#2111: Sample registered inputs on the client thread; apply motion and fix-angle updates to the active command and view only.
@@ -158,7 +158,7 @@ engine/rust/src/snd_playback/music.rs	#2107: Keep selection strings terminated a
 engine/rust/src/snd_playback/music_client.rs	#2107: Read into aligned scratch space and consume only bytes returned by the codec before close.
 engine/rust/src/snd_playback/silent.rs	#2107: Borrow initialized cvars and engine-owned arguments only for the current dispatch.
 engine/rust/src/movement.rs	#2109: Math adapters take numeric values by copy and do not retain caller storage.
-engine/rust/src/pmove.rs	#2109: The active movement context owns the player state and bounded collision lists; release temporary borrows before tracing.
+engine/rust/src/pmove.rs	#2165: The client thread owns the MSG cursor and prediction state. Signon and live overrides write movevars without foreign output pointers or callbacks. #2109: The active movement context owns the player state and bounded collision lists; release temporary borrows before tracing.
 engine/rust/src/pmovetst.rs	#2109: Each test uses the current player hulls and live physical entities; trace outputs must remain writable for the call.
 engine/rust/src/sv_move.rs	#2109: Monster movement reads live edicts and copies vectors before callbacks that can relink or free entities.
 engine/rust/src/sv_phys.rs	#2109: Physics uses current server storage; callbacks may change either participant, and traces must not borrow temporary vectors.

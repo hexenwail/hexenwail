@@ -190,6 +190,48 @@ pub struct ServerData {
     spectator: c_int,
 }
 
+#[repr(C)]
+pub enum SignonAction {
+    Ignore, Forward, Spawn, Skins, Changing, Reconnect,
+}
+
+// HW stufftext is not an H2 console command. The three handshake
+// prefixes carry server arguments; map and download transitions must
+// match the entire line, including its newline.
+#[forbid(unsafe_code)]
+fn signon_action(line: &[u8]) -> SignonAction {
+    use SignonAction::*;
+    let starts = |prefix: &[u8]| line.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix));
+    if starts(b"cmd spawn ") { Spawn }
+    else if starts(b"cmd prespawn ") || starts(b"cmd begin") { Forward }
+    else if line.eq_ignore_ascii_case(b"skins\n") { Skins }
+    else if line.eq_ignore_ascii_case(b"changing\n") { Changing }
+    else if line.eq_ignore_ascii_case(b"reconnect\n") { Reconnect }
+    else { Ignore }
+}
+
+/// Leave logging, network writes and potentially aborting transitions in C.
+///
+/// # Safety
+/// The client thread owns the active reader and its string scratch space.
+/// `text` must point to a writable output slot disjoint from the reader.
+/// Consume any returned string before the next MSG_ReadString.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: *mut *const c_char) -> SignonAction {
+    // SAFETY: read one command and check the same cursor before another read.
+    let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
+    if failed != 0 {
+        // SAFETY: initialize the caller's output even on a truncated command.
+        unsafe { *text = core::ptr::null() };
+        return SignonAction::Ignore;
+    }
+    // SAFETY: the output slot is disjoint from the terminated scratch string,
+    // which is not reused during classification.
+    unsafe { *text = line };
+    signon_action(unsafe { core::ffi::CStr::from_ptr(line) }.to_bytes())
+}
+
 /// A long level name is truncated; an oversized game directory is rejected.
 ///
 /// # Safety
@@ -231,20 +273,15 @@ pub unsafe extern "C" fn HWCL_ReadServerHeader(
 /// # Safety
 /// Resume signon on the client thread after mounting the game directory.
 /// `data` must be writable and disjoint from the reader and movement state.
-/// Protocols >= 25 also require two aligned writable float outputs.
+/// The client must retain exclusive access to the reader and movement settings.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadServerPlayer(
-    data: *mut ServerData,
-    protocol: c_int,
-    maxspeed: *mut f32,
-    entgravity: *mut f32,
-) -> c_int {
+pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
     // SAFETY: the caller owns the resumed cursor and writable level name.
     let slot = unsafe { MSG_ReadByte() };
     unsafe { read_name(&raw mut (*data).levelname) };
     // Even on badread the original finishes the state reset / partial reads.
-    // SAFETY: the protocol determines whether the float outputs are used.
-    unsafe { crate::pmove::read_movevars(protocol >= 25, maxspeed, entgravity) };
+    // SAFETY: signon owns both the active reader and the prediction settings.
+    unsafe { crate::pmove::read_movevars(protocol >= 25) };
     // SAFETY: this is the same reader's error flag after all ordered reads.
     if unsafe { msg_badread != 0 } {
         return 0;
