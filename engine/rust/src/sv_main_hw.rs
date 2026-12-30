@@ -1312,8 +1312,9 @@ const NEWNAME: usize = 80;
 const INFO_BUF: usize = 512;
 
 #[inline(always)]
-unsafe fn f() -> &'static SvMainHwFacts {
-    &*(&raw const SvMainHw_TargetFacts)
+fn f() -> &'static SvMainHwFacts {
+    // SAFETY: sv_main_hw_target.c defines this ABI-matched table as static-duration const data.
+    unsafe { &SvMainHw_TargetFacts }
 }
 
 #[cfg(feature = "quakefs")]
@@ -1646,12 +1647,12 @@ pub static mut filterban: CvarC = CvarC {
 };
 
 #[inline(always)]
-unsafe fn ipfilters() -> *mut IpFilter {
+fn ipfilters() -> *mut IpFilter {
     (&raw mut IPFILTERS).cast::<IpFilter>()
 }
 
 #[inline(always)]
-unsafe fn print_normal() -> c_uint {
+fn print_normal() -> c_uint {
     f().print_normal as c_uint
 }
 
@@ -1864,32 +1865,37 @@ const LOG_DATA: usize = 4096;
 const REMAINING: usize = 1024;
 
 #[inline(always)]
-unsafe fn net_from() -> *const NetAdrC {
-    SvMainHw_NetFrom().cast::<NetAdrC>()
+fn net_from() -> *const NetAdrC {
+    // SAFETY: the C shim only takes the address of the global net_from.
+    unsafe { SvMainHw_NetFrom() }.cast()
 }
 
 #[inline(always)]
-unsafe fn logsequence() -> *mut c_int {
-    SvMainHw_Svs().add(f().svs_logsequence).cast::<c_int>()
+fn logsequence() -> *mut c_int {
+    // SAFETY: the shim returns &svs and the target supplies offsetof(server_static_t, logsequence).
+    unsafe { SvMainHw_Svs().add(f().svs_logsequence) }.cast()
 }
 
 #[inline(always)]
-unsafe fn logtime() -> *mut f64 {
-    SvMainHw_Svs().add(f().svs_logtime).cast::<f64>()
+fn logtime() -> *mut f64 {
+    // SAFETY: the shim returns &svs and the target supplies offsetof(server_static_t, logtime).
+    unsafe { SvMainHw_Svs().add(f().svs_logtime) }.cast()
 }
 
 /// `&svs.log[n & 1]'.
 #[inline(always)]
-unsafe fn log_sizebuf(n: c_int) -> *mut SizeBufC {
+fn log_sizebuf(n: c_int) -> *mut SizeBufC {
     let h = f();
-    SvMainHw_Svs().add(h.svs_log + (n & 1) as usize * h.sizebuf_size).cast::<SizeBufC>()
+    // SAFETY: the target gives the offset and stride of svs.log; masking selects slot 0 or 1.
+    unsafe { SvMainHw_Svs().add(h.svs_log + (n & 1) as usize * h.sizebuf_size) }.cast()
 }
 
 /// `svs.log_buf[n & 1]'.
 #[inline(always)]
-unsafe fn log_buf(n: c_int) -> *const c_char {
+fn log_buf(n: c_int) -> *const c_char {
     let h = f();
-    SvMainHw_Svs().add(h.svs_log_buf + (n & 1) as usize * h.log_buf_size).cast::<c_char>()
+    // SAFETY: the target gives the offset and stride of svs.log_buf; both masked slots exist.
+    unsafe { SvMainHw_Svs().add(h.svs_log_buf + (n & 1) as usize * h.log_buf_size) }.cast()
 }
 
 /// `c[0] == ch && (c[1] == 0 || c[1] == '\n')', c[0] read as the C's char
@@ -2655,8 +2661,9 @@ const HEARTBEAT_SECONDS: c_int = 300;
 
 /// `&svs.last_heartbeat`.
 #[inline(always)]
-unsafe fn last_heartbeat() -> *mut f64 {
-    SvMainHw_Svs().add(f().svs_last_heartbeat).cast::<f64>()
+fn last_heartbeat() -> *mut f64 {
+    // SAFETY: the shim returns &svs and the target supplies the offset of its last_heartbeat field.
+    unsafe { SvMainHw_Svs().add(f().svs_last_heartbeat) }.cast()
 }
 
 /// `&master_adr[i]`.
@@ -2803,8 +2810,9 @@ pub unsafe extern "C" fn SV_InitNet() {
 // --- slice I2: the server init -------------------------------------------------
 
 #[inline(always)]
-unsafe fn fi() -> &'static SvMainHwInitFacts {
-    &*(&raw const SvMainHw_InitFacts)
+fn fi() -> &'static SvMainHwInitFacts {
+    // SAFETY: the C table is const for the program lifetime. Its raw pointees remain mutable.
+    unsafe { &SvMainHw_InitFacts }
 }
 
 /// SV_Callback_Serverinfo: a serverinfo cvar changed; mirror it in svs.info
@@ -3074,13 +3082,13 @@ unsafe fn init() -> VmResult<()> {
 
 /// The filter list, all MAX_IPFILTERS slots, for the harness to seed and read.
 #[no_mangle]
-pub unsafe extern "C" fn SvMainHw_TestIpFilters() -> *mut IpFilter {
+pub extern "C" fn SvMainHw_TestIpFilters() -> *mut IpFilter {
     ipfilters()
 }
 
 /// The filter count, for the harness to seed and read.
 #[no_mangle]
-pub unsafe extern "C" fn SvMainHw_TestNumIpFilters() -> *mut c_int {
+pub extern "C" fn SvMainHw_TestNumIpFilters() -> *mut c_int {
     &raw mut NUMIPFILTERS
 }
 
