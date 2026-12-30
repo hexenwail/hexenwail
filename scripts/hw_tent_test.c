@@ -4502,6 +4502,7 @@ static void test_muzzle_hooks (void)
 			hwcl_explosion_t *first = hwcl_explosions;
 			expect (first->model == HWCL_TEntModel (core) && !first->flags &&
 				first->exflags == (ice ? HWEX_ROTATE : HWEX_COLLIDE) &&
+				first->frameFunc == (ice ? HWCL_UpdateShot : NULL) &&
 				(!ice || (first->scale == 100 && first->avel[0] == 425 && first->trail == rt_ice)),
 				"shot core motion and trail", type);
 		}
@@ -4644,6 +4645,7 @@ static void test_muzzle_hooks (void)
 				expect (ex->frameFunc == HWCL_UpdateShot, "acid balls never emit blob puffs", type);
 			if (type == HWTE_METEOR || type == HWTE_MEGAMETEOR)
 			{
+				expect (ex->frameFunc == HWCL_UpdateShot, "meteor keeps its smoke trail update", type);
 				int mega = type == HWTE_MEGAMETEOR;
 				expect (ex->exflags == HWEX_ROTATE && ex->scale == (mega ? 230 : 100) &&
 					ex->flags == (mega ? DRF_TRANSLUCENT : 0) && ex->avel[0] == 200 &&

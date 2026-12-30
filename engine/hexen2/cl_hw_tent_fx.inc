@@ -465,12 +465,14 @@ _Static_assert (HWM_SUCWP1P == 74, "cl_tent.rs blood rain model");
 
 _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
+typedef void (*hwcl_shot_update_fn)(hwcl_explosion_t *);
 extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
 		void (*light)(const vec3_t, double),
 		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
 		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(void),
-		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float));
+		hwcl_shot_update_fn update, hwcl_shot_update_fn update_sprite,
+		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float, hwcl_shot_update_fn));
 extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
 		int (*short_read)(void), int (*read_ok)(void), double now, double dt, void (*blood)(const vec3_t),
 		int (*draw)(void), void (*direction)(float, float, float, vec3_t),
@@ -1005,16 +1007,13 @@ static void HWCL_LightLightningBall (const vec3_t pos, double now)
 }
 
 static void HWCL_EmitShot (hwcl_explosion_t *ex, int type, qmodel_t *model,
-		const void *motion, int trail, float data)
+		const void *motion, int trail, float data, hwcl_shot_update_fn update)
 {
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
+	HWCL_SetMotion (ex, motion);
 	ex->model = model;
 	ex->trail = trail;
 	ex->data = data;
-	if (type == HWTE_PURIFY2_MISSILE || type == HWTE_ACID_BLOB_FLY)
-		ex->frameFunc = HWCL_UpdateSpriteShot;
-	else if (trail)
-		ex->frameFunc = HWCL_UpdateShot;
+	ex->frameFunc = update;
 	HWCL_TEntMuzzle (type, ex);
 }
 
@@ -1193,7 +1192,8 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_LIGHTNINGBALL:
 		Host_Propagate (HWCL_TryReadShot (type, cl.time, HWCL_ReadCoords, MSG_ReadByte,
 				MSG_ReadShort, HWCL_EffectReadOK, HWCL_LightLightningBall, HWCL_TEntDirection, AngleVectors,
-				HWCL_TryEffectModel, HWCL_AllocExplosion, HWCL_EmitShot));
+				HWCL_TryEffectModel, HWCL_AllocExplosion, HWCL_UpdateShot,
+				HWCL_UpdateSpriteShot, HWCL_EmitShot));
 		return;
 
 	case HWTE_CUBEBEAM:

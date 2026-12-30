@@ -184,6 +184,9 @@ fn try_lightning_burst(
     0
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+type ShotUpdate = extern "C" fn(*mut u8);
+
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
 #[cfg(feature = "cl_hw_serverdata")]
@@ -196,7 +199,8 @@ extern "C" fn try_read_shot(
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     alloc: extern "C" fn() -> *mut u8,
-    emit: extern "C" fn(*mut u8, i32, *mut u8, &ExplosionMotion, i32, f32),
+    update: ShotUpdate, update_sprite: ShotUpdate,
+    emit: extern "C" fn(*mut u8, i32, *mut u8, &ExplosionMotion, i32, f32, Option<ShotUpdate>),
 ) -> i32 {
     let Some(packet) = checked_directional_effect(kind, point, byte, short, read_ok) else { return 0; };
     // The flash belongs to the packet, even if the model load is cancelled.
@@ -209,7 +213,7 @@ extern "C" fn try_read_shot(
         let mut drop = flight.motion(packet.origin, now);
         drop.scale = packet.health;
         drop.effect_flags = 2; // HWEX_COLLIDE
-        emit(alloc(), kind, model, &drop, 2, 0.0); // rt_blood
+        emit(alloc(), kind, model, &drop, 2, 0.0, Some(update)); // rt_blood
         if packet.health > 90 {
             // Spread uses a true turn, not the model's 6.28.
             let spread = |byte| ((flight_radians(byte) * 360.0) as f64 / core::f64::consts::TAU) as f32;
@@ -219,7 +223,7 @@ extern "C" fn try_read_shot(
             drop.scale -= 90;
             for offset in [7.0, -7.0] {
                 drop.origin = core::array::from_fn(|i| packet.origin[i] + offset * right[i]);
-                emit(alloc(), kind, model, &drop, 2, 0.0);
+                emit(alloc(), kind, model, &drop, 2, 0.0, Some(update));
             }
         }
         return 0;
@@ -262,7 +266,13 @@ extern "C" fn try_read_shot(
         } else {
             init_shot(&mut shot, kind, now, &mut data)
         };
-        emit(slot, kind, model, &shot, trail, data);
+        // Acid balls and blobs share a trail, but only blobs shed sprites.
+        let think = match kind {
+            71 | 80 => Some(update_sprite),
+            _ if trail != 0 => Some(update),
+            _ => None,
+        };
+        emit(slot, kind, model, &shot, trail, data, think);
         core = slot;
     }
     0
