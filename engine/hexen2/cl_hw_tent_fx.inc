@@ -415,11 +415,12 @@ static int HWCL_SubmitBeam (hwcl_beam_t *beam, int ent, int tag,
 
 /* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
  * only with HWCL_STREAM_ATTACHED, NULL otherwise. */
-static qboolean HWCL_TEntStream (int profile, int ent, int tag,
-		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
+static int HWCL_TryTEntStream (int profile, int ent, int tag,
+		const vec3_t source, const vec3_t dest, const vec3_t attach_origin, qboolean *created)
 {
 	const int valid = ent >= 0 && ent < HWCL_MAX_ENTITIES;
 	hwcl_beam_t beam = HWCL_ResolveBeam (profile, tag, rand, valid ? HWCL_TryEffectModel : NULL);
+	*created = false;
 	if (!valid || beam.status)
 	{
 		Host_Propagate (beam.status);
@@ -465,7 +466,28 @@ static void HWCL_AddProjectileDecal (const vec3_t pos, int type, int variant, in
 		R_AddDecal (pos, decal);
 }
 #endif
-extern int HWCL_CubeBeam (const vec3_t cube, const vec3_t target, vec3_t source, vec3_t dest);
+_Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
+extern int HWCL_TryReadCubeBeam (int (*pair)(int *, int *), int (*lookup)(int, vec3_t),
+		int (*play)(int, vec3_t), int (*emit)(int, vec3_t, vec3_t));
+
+static int HWCL_ReadCubePair (int *cube, int *target)
+{
+	*cube = MSG_ReadShort ();
+	*target = MSG_ReadShort ();
+	return !msg_badread;
+}
+
+static int HWCL_EmitCubeBeam (int ent, vec3_t source, vec3_t dest)
+{
+	qboolean created;
+	R_SunStaffTrail (dest, source);
+	return HWCL_TryTEntStream (HWBEAM_CUBE, ent, 0, source, dest, NULL, &created);
+}
+
+static int HWCL_CubeSound (int id, vec3_t pos)
+{
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
+}
 
 /* The byte-encoded direction every flying temp entity carries: angle and
  * pitch as 0..255 over a full turn (6.28, not 2*pi, as the gamecode
@@ -1451,25 +1473,9 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_CUBEBEAM:
-	{
-		int	ent2;
-		qboolean	have1, have2;
-		vec3_t org2, source = {0}, dest = {0};
-
-		ent = MSG_ReadShort ();
-		ent2 = MSG_ReadShort ();
-		if (msg_badread)
-			return;
-		have1 = HWCL_TEntEntityOrigin (ent, org);
-		have2 = HWCL_TEntEntityOrigin (ent2, org2);
-		if (!HWCL_CubeBeam (have1 ? org : NULL, have2 ? org2 : NULL, source, dest))
-			return;
-		HWCL_TEntSound (HWS_SUNSTAFF, source);
-		HWCL_TEntSound (HWS_SUNHIT, dest);
-		R_SunStaffTrail (dest, source);
-		HWCL_TEntStream (HWBEAM_CUBE, ent, 0, source, dest, NULL);
+		Host_Propagate (HWCL_TryReadCubeBeam (HWCL_ReadCubePair, HWCL_TEntEntityOrigin,
+				HWCL_CubeSound, HWCL_EmitCubeBeam));
 		return;
-	}
 
 	case HWTE_LIGHTNINGEXPLODE:
 		ent = MSG_ReadShort ();		/* the original looked it up and ignored it */

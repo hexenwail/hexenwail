@@ -83,20 +83,33 @@ struct Flight {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_CubeBeam"]
-extern "C" fn cube_beam(
-    cube: Option<&Vec3>, target: Option<&Vec3>, source: &mut Vec3, dest: &mut Vec3,
+#[export_name = "HWCL_TryReadCubeBeam"]
+extern "C" fn try_read_cube_beam(
+    pair: extern "C" fn(&mut i32, &mut i32) -> i32,
+    lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    play: extern "C" fn(i32, &mut Vec3) -> i32,
+    emit: extern "C" fn(i32, &mut Vec3, &mut Vec3) -> i32,
 ) -> i32 {
+    let (mut cube_id, mut target_id) = (0, 0);
+    if pair(&mut cube_id, &mut target_id) == 0 { return 0; }
+    let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
+    let cube = lookup(cube_id, source) != 0;
+    let target = lookup(target_id, dest) != 0;
     // Only a visible endpoint supplies coordinates. With one endpoint
     // missing, Raven draws a short vertical beam at the other.
-    let Some(origin) = cube.or(target) else { return 0 };
-    *source = *origin;
-    if cube.is_none() {
+    if !cube && !target { return 0; }
+    if !cube {
+        *source = *dest;
         source[2] += 10.0;
     }
-    *dest = *target.unwrap_or(origin);
-    dest[2] += if target.is_some() { 30.0 } else { 10.0 };
-    1
+    if !target { *dest = *source; }
+    dest[2] += if target { 30.0 } else { 10.0 };
+
+    let status = play(14, source);
+    if status != 0 { return status; }
+    let status = play(15, dest);
+    if status != 0 { return status; }
+    emit(cube_id, source, dest)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
