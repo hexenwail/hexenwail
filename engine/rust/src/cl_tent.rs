@@ -1175,18 +1175,6 @@ extern "C" fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_AcidBurst"]
-extern "C" fn acid_burst(
-    ex: &mut ExplosionMotion, now: f64, frames: i32, full: i32,
-    light: i32, scale: i32, delay: i32,
-) {
-    if full != 0 {
-        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
-    }
-    burst_sprite(ex, now, frames, 0.05, light, scale, delay);
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
     ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, data: f32,

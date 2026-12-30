@@ -1035,24 +1035,11 @@ extern void HWCL_FlamePair (hwcl_flame_launch_t pair[2], const vec3_t center,
 		const vec3_t right, const vec3_t up, int server_time, int step,
 		void (*sincos_rad)(float, float *, float *));
 
-extern void HWCL_AcidBurst (hwcl_explosion_t *ex, double now, int frames,
-		int full, int light, int scale, int delay);
-
 static void HWCL_AcidImpact (vec3_t pos, int type)
 {
 	hwcl_blast_budget_t budget = HWCL_BlastBudget (type, host_frametime);
 
-	while (budget.sprites--)
-	{
-		int light, scale, delay;
-		hwcl_explosion_t *ex = HWCL_TEntBurstPiece (models, blob ? 4 : 1, pos, 3, blob ? 25 : 6, NULL);
-		if (!ex)
-			continue;
-		light = blob ? 1 : 160 + rand() % 24;
-		scale = rand() % 40;
-		delay = rand() % 50;
-		HWCL_AcidBurst (ex, cl.time, ex->model->numframes, budget.full, light, scale, delay);
-	}
+	HWCL_BurstSprites (type, pos, budget);
 	HWCL_ImpactChunks (pos, THINGTYPE_ACID, false, budget.chunks);
 	HWCL_TEntSound (HWS_ACIDHIT, pos);
 }
@@ -1428,7 +1415,7 @@ static void HWCL_TEntEffect (int type)
 		if (msg_badread)
 			return;
 		line = HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeFast);
-		for (i = 0; i < 2 * line.count; i++)
+		while ((model = HWCL_NextLineModel (&line, rand)) >= 0)
 		{
 			ex = HWCL_NewExplosion (model);
 			if (ex)
