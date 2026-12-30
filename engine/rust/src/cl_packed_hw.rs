@@ -57,6 +57,56 @@ struct Missile {
     kind: i32,
 }
 
+type Model = *mut core::ffi::c_void;
+
+#[repr(C)]
+struct Pooled {
+    origin: [f32; 3],
+    nails: i32,
+    kind: i32,
+    model: Model,
+}
+
+// Slide indices refer to the original message, including missing models.
+// Missiles come first even though the renderer draws ravens first.
+fn build_pool(
+    out: &mut [core::mem::MaybeUninit<Pooled>],
+    missiles: &[Missile], missile_models: &[Model; 2],
+    ravens: &[Raven], raven_models: &[Model; 2],
+) {
+    let (first, rest) = out.split_at_mut(missiles.len());
+    for (slot, m) in first.iter_mut().zip(missiles) {
+        slot.write(Pooled {
+            origin: m.origin, nails: 0, kind: m.kind,
+            model: missile_models[usize::from(m.kind != 1)],
+        });
+    }
+    for (slot, r) in rest.iter_mut().zip(ravens) {
+        slot.write(Pooled {
+            origin: r.origin, nails: 1, kind: r.model,
+            model: raven_models[r.model as usize],
+        });
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn HWCL_BuildMuzzlePool(
+    out: *mut core::mem::MaybeUninit<Pooled>,
+    missiles: *const Missile, nm: i32, missile_models: *const [Model; 2],
+    ravens: *const Raven, nr: i32, raven_models: *const [Model; 2],
+) {
+    // The decoder bounds each initialized prefix at CAPACITY and raven
+    // groups at 0/1. C supplies distinct stack output for both prefixes
+    // and two pairs of opaque model pointers. No callback or retention.
+    unsafe {
+        build_pool(
+            core::slice::from_raw_parts_mut(out, (nm + nr) as usize),
+            core::slice::from_raw_parts(missiles, nm as usize), &*missile_models,
+            core::slice::from_raw_parts(ravens, nr as usize), &*raven_models,
+        );
+    }
+}
+
 mod wire {
     #![forbid(unsafe_code)]
     use super::{Missile, Raven, CAPACITY};

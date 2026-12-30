@@ -802,30 +802,21 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
  * the next and may draw our own new one from the gun.  Nothing happens with
  * the cvar 0. */
 static unsigned int hwcl_packed_serial, hwcl_packed_handed;
+extern void HWCL_BuildMuzzlePool (mz_hwpooled_t *out,
+		const hwcl_packed_missile_t *missiles, int num_missiles, qmodel_t *const *missile_models,
+		const hwcl_packed_raven_t *ravens, int num_ravens, qmodel_t *const *raven_models);
 
 static void HWCL_PackedMuzzle (qmodel_t *const *raven_models, qmodel_t *const *missile_models)
 {
 	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
-	int i, n = 0;
 
 	if (hwcl_packed_handed == hwcl_packed_serial)
 		return;
 	hwcl_packed_handed = hwcl_packed_serial;
-	for (i = 0; i < hwcl_num_packed_missiles; i++, n++)
-	{
-		VectorCopy (hwcl_packed_missiles[i].origin, pooled[n].origin);
-		pooled[n].nails = 0;
-		pooled[n].type = hwcl_packed_missiles[i].type;
-		pooled[n].model = missile_models[hwcl_packed_missiles[i].type == 1 ? 0 : 1];
-	}
-	for (i = 0; i < hwcl_num_packed_ravens; i++, n++)
-	{
-		VectorCopy (hwcl_packed_ravens[i].origin, pooled[n].origin);
-		pooled[n].nails = 1;
-		pooled[n].type = hwcl_packed_ravens[i].model;
-		pooled[n].model = raven_models[hwcl_packed_ravens[i].model];
-	}
-	CL_Muzzle_HWPool (pooled, n);
+	HWCL_BuildMuzzlePool (pooled,
+			hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
+			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models);
+	CL_Muzzle_HWPool (pooled, hwcl_num_packed_missiles + hwcl_num_packed_ravens);
 }
 
 void HWCL_LinkPackedProjectiles (void)
