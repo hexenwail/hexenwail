@@ -1466,23 +1466,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_FIREBALL:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		ex = HWCL_NewExplosion (HWM_BLAST);
-		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			ex->flags |= MLS_ABSLIGHT|SCALE_TYPE_UNIFORM|SCALE_ORIGIN_CENTER;
-			ex->abslight = 128;
-			ex->skin = 0;
-			ex->scale = 1;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + 1.0;
-			ex->animation = HWANIM_FIREBALL;
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = 50;
-			ex->avel[1] = 50;
-			ex->avel[2] = 50;
-		}
-		HWCL_TEntSound (HWS_FIREBALL, pos);
+		HWCL_SpellImpact (pos, false);
 		return;
 
 	case HWTE_SUNSTAFF_POWER:
@@ -1491,29 +1475,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (pos);
 		if (msg_badread)
 			return;
-		for (i = 0; i < 2; i++)
-		{
-			ex = HWCL_NewExplosion (i ? HWM_STSUNSF3 : HWM_BLAST);
-			if (!ex)
-				continue;
-			VectorCopy (pos, ex->origin);
-			if (!i)
-			{
-				ex->flags |= DRF_TRANSLUCENT;
-				ex->animation = HWANIM_SUNBALL;
-			}
-			ex->flags |= MLS_ABSLIGHT|SCALE_TYPE_UNIFORM|SCALE_ORIGIN_CENTER;
-			ex->abslight = 128;
-			ex->skin = 0;
-			ex->scale = 200;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + .8;
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = 50;
-			ex->avel[1] = 50;
-			ex->avel[2] = 50;
-		}
-		HWCL_TEntSound (HWS_FIREBALL, pos);
+		HWCL_SpellImpact (pos, true);
 		if (HWCL_TEntEntityOrigin (ent, org))
 		{
 			HWCL_TEntSound (HWS_SUNSTAFF, org);

@@ -347,7 +347,7 @@ extern "C" fn step_explosion(
             ex.skin = 1 - ((now * 20.0) as i32 & 1);
         }
         FIREBALL => ex.scale = ((now - ex.start) * 250.0) as i32 + 1,
-        SUNBALL => ex.scale = 121 - ((now - ex.start) / 0.8 * 120.0) as i32,
+        SUNBALL => ex.scale = 121 - ((now - ex.start) / SUNBALL_LIFE * 120.0) as i32,
         SMOKE_RING => {
             let age = now - ex.start;
             ex.skin = [0.3, 0.6, 0.9].partition_point(|&threshold| age >= threshold) as i32;
