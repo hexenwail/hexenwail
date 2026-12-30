@@ -1142,20 +1142,37 @@ static void test_effects (void)
 			strstr (impact.calls, power ? "pA" : "Ap"), "bone particle count, palette and sound order", type);
 	}
 
-	/* A cancelled lookup stops both groups, unlike an absent model. */
-	for (int ghosts = 0; ghosts <= 1; ++ghosts)
+	for (int power = 0; power <= 1; ++power)
+	for (int bytes = 0; bytes < (power ? 13 : 7); ++bytes)
 	{
 		reset_world ();
+		begin (power ? HWTE_HWBONEPOWER : HWTE_HWBONERIC);
+		put_bytes (bytes, 1);
+		expect (HWCL_ParseTempEntity () && msg_badread && !impact.calls[0] &&
+				!mod_calls && !live_explosions (), "short bone packet has no effects", bytes);
+	}
+
+	/* Cancel the flash, first ghost or first shard, respectively. */
+	for (int stage = 0; stage < 3; ++stage)
+	{
+		reset_world ();
+		if (stage) HWCL_TEntModel (HWM_SM_EXPLD);
+		begin (HWTE_HWBONEPOWER);
+		put_byte (stage == 1);
+		put_coord3 (1, 2, 3);
+		put_coord3 (0, 0, 0);
+		host_status = 0;
 		cancel_model = 3;
 		srand (42);
-		int status = HWCL_TryBonePieces (vec3_origin, vec3_origin, ghosts, rand,
-				HWCL_TryEffectModel, HWCL_EmitBonePiece);
+		run_exact (HWTE_HWBONEPOWER, "cancel bone model");
 		cancel_model = 0;
 		int next = rand ();
 		srand (42);
-		for (n = 0; n < (ghosts ? 3 : 6); ++n) (void)rand ();
-		expect (status == 3 && !live_explosions () && next == rand (),
-				"cancelled bone lookup stops after first velocity", ghosts);
+		int draws = 1 + (stage == 0 ? 0 : stage == 1 ? 3 : 6);
+		for (n = 0; n < draws; ++n) (void)rand ();
+		expect (host_status == 3 && live_explosions () == (stage != 0) && next == rand () &&
+				impact.particles == 10 && !strchr (impact.calls, 'A'),
+				"cancelled bone load keeps earlier effects and skips sound", stage);
 	}
 
 	/* A miss terminates only that group, not the other model's launch. */
