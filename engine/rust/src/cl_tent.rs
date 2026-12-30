@@ -327,8 +327,6 @@ extern "C" fn step_explosion(
     // update, not the frame already selected for this draw.
     const MISSILE: i32 = 1;
     const TELEPORT: i32 = 2;
-    const SWORD: i32 = 3;
-    const ZAP: i32 = 4;
     const FIREBALL: i32 = 5;
     const SUNBALL: i32 = 6;
     const SMOKE_RING: i32 = 7;
