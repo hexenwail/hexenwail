@@ -883,19 +883,18 @@ static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 			rand, HWCL_TryEffectModel, HWCL_EmitTrailSprite));
 }
 
-_Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_NULL == 65,
+_Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE == 64 && HWM_NULL == 65,
 		"cl_tent.rs emitter models");
-extern int HWCL_TryReadEmitter (int type, int (*point)(vec3_t), int (*distance)(void),
+extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int (*distance)(void),
 		float (*duration)(void), int (*read_ok)(void),
-		int (*spawn)(int, const vec3_t, float), int (*explode)(vec3_t));
-extern float HWCL_InitEmitter (hwcl_explosion_t *ex, const vec3_t pos, double now,
-		int meteor, float parameter);
-extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, int (*draw)(void), double unit, int reused,
-		void (*sincos_rad)(float, float *, float *));
+		int (*resolve)(int, qmodel_t **), void (*spawn)(qmodel_t *, int, const void *, float),
+		int (*explode)(vec3_t));
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
 extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent, double now, double dt, double end,
-		void (*stop)(hwcl_explosion_t *), int (*emit)(hwcl_explosion_t *));
-extern void HWCL_ReschedulePuff (hwcl_explosion_t *ex, double now);
+		void (*stop)(hwcl_explosion_t *), int (*resolve)(int, qmodel_t **),
+		int (*draw)(void), double unit, void (*sincos_rad)(float, float *, float *),
+		hwcl_explosion_t *(*alloc)(hwcl_explosion_t *, qmodel_t *, vec3_t),
+		void (*emit)(hwcl_explosion_t *, const void *), void (*schedule)(hwcl_explosion_t *, double));
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
@@ -908,32 +907,30 @@ static void HWCL_StopPuffs (hwcl_explosion_t *parent)
 	parent->frameFunc = NULL;
 }
 
-static int HWCL_EmitPuff (hwcl_explosion_t *parent)
+static hwcl_explosion_t *HWCL_AllocPuff (hwcl_explosion_t *parent, qmodel_t *model, vec3_t origin)
 {
-	qmodel_t *model = NULL;
-	int status = HWCL_TryEffectModel (HWM_SM_BLUE, &model);
-	if (status || !model)
-		return status;
 	hwcl_explosion_t *puff = HWCL_AllocExplosion ();
 	puff->model = model;
-	VectorCopy (parent->origin, puff->origin);
-	HWCL_LaunchPuff (puff, cl.time, rand, 1.0 / RAND_MAX, puff == parent, q_sincosrad);
+	VectorCopy (parent->origin, origin);
+	return puff;
+}
+
+static void HWCL_EmitPuff (hwcl_explosion_t *puff, const void *motion)
+{
+	memcpy (puff, motion, offsetof(hwcl_explosion_t, model));
 	puff->frameFunc = HWCL_TelPuffMove;
-	return 0;
+}
+
+static void HWCL_SchedulePuff (hwcl_explosion_t *parent, double next)
+{
+	parent->startTime = next;
 }
 
 static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
-	int status = HWCL_TryTeleportPuff (ex, cl.time, host_frametime, ex->endTime,
-			HWCL_StopPuffs, HWCL_EmitPuff);
-	if (status)
-	{
-		Host_Propagate (status);
-		return;
-	}
-
-	/* Allocation can replace the emitter; schedule the surviving slot. */
-	HWCL_ReschedulePuff (ex, cl.time);
+	Host_Propagate (HWCL_TryTeleportPuff (ex, cl.time, host_frametime, ex->endTime,
+			HWCL_StopPuffs, HWCL_TryEffectModel, rand, 1.0 / RAND_MAX, q_sincosrad,
+			HWCL_AllocPuff, HWCL_EmitPuff, HWCL_SchedulePuff));
 }
 
 /* ------------------------------------------------------------------ */
@@ -945,18 +942,13 @@ static int HWCL_EmitterReadOK (void)
 	return !msg_badread;
 }
 
-static int HWCL_SpawnEmitter (int id, const vec3_t pos, float parameter)
+static void HWCL_SpawnEmitter (qmodel_t *model, int meteor, const void *motion, float distance)
 {
-	qmodel_t *model = NULL;
-	int status = HWCL_TryEffectModel (id, &model);
-	if (status || !model)
-		return status;
-	int meteor = id == HWM_NULL;
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	ex->model = model;
-	ex->data = HWCL_InitEmitter (ex, pos, cl.time, meteor, parameter);
+	ex->data = distance;
 	ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
-	return 0;
 }
 
 static int HWCL_MeteorSound (vec3_t pos)
@@ -1443,8 +1435,8 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
-		Host_Propagate (HWCL_TryReadEmitter (type, HWCL_ReadTEntPoint, MSG_ReadLong,
-				MSG_ReadCoord, HWCL_EmitterReadOK, HWCL_SpawnEmitter, HWCL_MeteorSound));
+		Host_Propagate (HWCL_TryReadEmitter (type, cl.time, HWCL_ReadTEntPoint, MSG_ReadLong,
+				MSG_ReadCoord, HWCL_EmitterReadOK, HWCL_TryEffectModel, HWCL_SpawnEmitter, HWCL_MeteorSound));
 		return;
 
 	case HWTE_LINE_EXPLOSION:

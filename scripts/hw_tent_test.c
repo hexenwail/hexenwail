@@ -732,12 +732,17 @@ static int draw_puff (void) { return puff_roll; }
 
 static void test_puff_motion (void)
 {
-	hwcl_explosion_t puff = {0};
-	VectorSet (puff.origin, 10, 20, 30);
+	reset_world ();
+	hwcl_explosion_t *parent = HWCL_NewExplosion (HWM_BSPARK);
+	VectorSet (parent->origin, 10, 20, 30);
 	puff_roll = 0;
-	HWCL_LaunchPuff (&puff, 2.5, draw_puff, 1.0 / RAND_MAX, 0, q_sincosrad);
+	int status = HWCL_TryTeleportPuff (parent, 2.4, .1, 5, HWCL_StopPuffs, HWCL_TryEffectModel,
+			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocPuff, HWCL_EmitPuff, HWCL_SchedulePuff);
+	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
+			"puff schedules parent and installs orbit update", -1);
+	hwcl_explosion_t puff = hwcl_explosions[1];
 	expect (puff.angles[0] == 10 && puff.angles[1] == 20 && puff.angles[2] == 30 &&
-			puff.startTime == 2.5 && puff.endTime == 2.5 + 3.2 && puff.scale == 100 &&
+			puff.startTime == 2.4 && puff.endTime == 2.4 + 3.2 && puff.scale == 100 &&
 			puff.flags == MLS_ABSLIGHT && puff.abslight == 128, "lit puff retains orbit centre", -1);
 	expect (puff.origin[0] == 20 && puff.origin[1] == 20 && puff.origin[2] == 30 &&
 			!puff.velocity[0] && puff.velocity[1] == 200 && puff.velocity[2] == 20,
@@ -748,8 +753,14 @@ static void test_puff_motion (void)
 	expect (puff.velocity[0] == -262 && puff.velocity[1] == 184 &&
 			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile,
 			"puff spirals inward and draws a magic missile trail", -1);
-	HWCL_LaunchPuff (&puff, 3, draw_puff, 1.0 / RAND_MAX, 1, q_sincosrad);
-	expect (puff.origin[0] == 26 && !puff.velocity[0] && !puff.velocity[1] &&
+	reset_world ();
+	fill_pool ();
+	parent = hwcl_explosions;
+	VectorSet (parent->origin, 16, 28, 30);
+	status = HWCL_TryTeleportPuff (parent, 3, .1, 3, HWCL_StopPuffs, HWCL_TryEffectModel,
+			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_AllocPuff, HWCL_EmitPuff, HWCL_SchedulePuff);
+	puff = *parent;
+	expect (!status && puff.startTime == 3.01 && puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
 	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;
@@ -760,6 +771,7 @@ static void test_puff_motion (void)
 	puff_roll = 1;
 	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
+	reset_world ();
 }
 
 /* Exercise the wire reader, not just the vector helper. HW uses a 6.28
@@ -3095,6 +3107,7 @@ static void test_effects (void)
 	for (int missing = 0; missing <= 1; ++missing)
 	{
 		reset_world ();
+		cl.time = 123.625;
 		expect (!HWCL_PrecacheTEntSounds (), "meteor emitter sound bank", missing);
 		models_missing = missing;
 		begin (HWTE_METEOR_CRUSH);
@@ -3110,9 +3123,19 @@ static void test_effects (void)
 				ex->data == -131071 && !ex->flags && ex->startTime == cl.time && ex->endTime == cl.time + .4,
 				"unlit meteor emitter keeps signed long and fixed lifetime", missing);
 	}
+	reset_world ();
+	models_missing = true;
+	begin (HWTE_TELEPORT_LINGER);
+	put_coord3 (10, -20, 30);
+	put_short (16);
+	run_exact (HWTE_TELEPORT_LINGER, "missing teleport linger model");
+	expect (mod_calls == 1 && !live_explosions () && !impact.calls[0],
+			"missing teleport emitter neither allocates nor plays meteor sound", -1);
+
 	for (int ticks = -1; ticks <= 1; ++ticks)
 	{
 		reset_world ();
+		cl.time = 123.625;
 		begin (HWTE_TELEPORT_LINGER);
 		put_coord3 (10, -20, 30);
 		put_short (ticks);
@@ -3120,7 +3143,7 @@ static void test_effects (void)
 		ex = hwcl_explosions;
 		expect (ex->model && ex->frameFunc == HWCL_TelEffectUpdate && ex->origin[1] == -20 &&
 			ex->startTime == cl.time && ex->endTime == cl.time + ticks / 8.0 &&
-			ex->flags == MLS_ABSLIGHT && ex->abslight == 128 && !ex->scale,
+			ex->flags == MLS_ABSLIGHT && ex->abslight == 128 && !ex->scale && !ex->data,
 			"invisible emitter keeps signed coordinate deadline", HWTE_TELEPORT_LINGER);
 	}
 
