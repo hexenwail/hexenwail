@@ -1282,6 +1282,7 @@ int main (void)
 	run_exact (HWTE_BIGGRENADE, "big grenade");
 	expect (h2_calls == n, "HW 33 is NOT Hexen II's TE_LIGHT_PULSE", 33);
 
+	check_chunk_pool ();
 	test_impacts ();
 
 	/* 7. packet survival: a reliable temp entity followed by the
@@ -1295,7 +1296,6 @@ int main (void)
 
 	test_effects ();
 	test_muzzle_hooks ();
-	check_chunk_pool ();
 
 	printf ("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS",
 			checks, failures);
