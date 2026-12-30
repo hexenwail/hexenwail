@@ -956,47 +956,52 @@ extern "C" fn purify_sprite(ex: &mut ExplosionMotion, now: f64, frames: i32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ExplosionLine"]
-extern "C" fn explosion_line(
-    start: &Vec3, end: &Vec3, normalize: extern "C" fn(&mut Vec3) -> f32,
-    draw: extern "C" fn() -> i32, emit: extern "C" fn(i32, &Vec3, f32),
-) {
+#[export_name = "HWCL_TryReadExplosionLine"]
+extern "C" fn try_read_explosion_line(
+    point: extern "C" fn(&mut Vec3) -> i32, normalize: extern "C" fn(&mut Vec3) -> f32,
+    now: f64, draw: extern "C" fn() -> i32, unit: f64,
+    resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    emit: extern "C" fn(*mut u8, &ExplosionMotion),
+) -> i32 {
+    let mut start = [0.0; 3];
+    let mut end = [0.0; 3];
+    if point(&mut start) == 0 || point(&mut end) == 0 { return 0; }
     let midpoint: Vec3 = core::array::from_fn(|i| (start[i] + end[i]) * 0.5);
     let mut step = core::array::from_fn(|i| midpoint[i] - start[i]);
     // The engine uses separate fast reciprocal and length approximations.
     let count = (normalize(&mut step) as f64 * 0.025) as i32;
     let step = step.map(|v| v * 40.0);
+    let mut sprite = ExplosionMotion::default();
     for delta in [step, step.map(|v| -v)] {
         let mut position = midpoint;
         for offset in 0..count {
             let model = [0, 2, 1][draw() as usize % 3]; // generic, big, small
             // Only loaded models consume a duration draw, before the next
             // model choice. Round the delay fraction to float on both passes.
-            emit(model, &position, offset as f32 / count as f32);
+            let mut loaded = core::ptr::null_mut();
+            let mut frames = 0;
+            let status = resolve(model, &mut loaded, &mut frames);
+            if status != 0 { return status; }
+            if !loaded.is_null() {
+                let ratio = (offset as f32 / count as f32) as f64;
+                let scale = 200 - (150.0 * ratio) as i32;
+                let lifetime = frames as f64 * (0.025 + unit_draw(draw, unit) * 0.01);
+                sprite.origin = position;
+                lit_sprite(&mut sprite, now + ratio * 0.75, lifetime, scale);
+                emit(loaded, &sprite);
+            }
             // Missing models still advance. Scaling by offset instead of
             // accumulating in float changes diagonal positions.
             for i in 0..3 { position[i] += delta[i]; }
         }
     }
+    0
 }
 
 // Multiply by the host's rounded reciprocal, not a fresh division.
 #[cfg(feature = "cl_hw_serverdata")]
 fn unit_draw(draw: extern "C" fn() -> i32, unit: f64) -> f64 {
     draw() as f64 * unit
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_LineSprite"]
-extern "C" fn line_sprite(
-    position: &Vec3, ratio: f32, ex: &mut ExplosionMotion, now: f64, frames: i32,
-    draw: extern "C" fn() -> i32, unit: f64,
-) {
-    ex.origin = *position;
-    let ratio = ratio as f64;
-    let scale = 200 - (150.0 * ratio) as i32;
-    let lifetime = frames as f64 * (0.025 + unit_draw(draw, unit) * 0.01);
-    lit_sprite(ex, now + ratio * 0.75, lifetime, scale);
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

@@ -730,27 +730,6 @@ static int draw_meteor (void) { return meteor_roll++; }
 static int puff_roll;
 static int draw_puff (void) { return puff_roll; }
 
-static vec3_t line_mid, line_step, line_expected;
-static int line_count, line_half;
-static void capture_line_sprite (int model, const vec3_t position, float ratio)
-{
-	int n = line_count++ % line_half;
-	expect (model >= 0, "line model", n);
-	if (!n)
-		VectorCopy (line_mid, line_expected);
-	if (n != 1)
-	{
-		hwcl_explosion_t sprite = {0};
-		HWCL_LineSprite (position, ratio, &sprite, 1, 5, draw_puff, 1.0 / RAND_MAX);
-		expect (sprite.endTime == sprite.startTime + 5 * (.025 + .01), "line maximum lifetime", n);
-		expect (!memcmp (sprite.origin, line_expected, sizeof(line_expected)) &&
-			sprite.startTime == 1 + (n / (float)line_half) * .75, "line advances across gaps", n);
-	}
-	VectorAdd (line_expected, line_step, line_expected);
-	if (line_count == line_half)
-		VectorScale (line_step, -1, line_step);
-}
-
 static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
@@ -1623,6 +1602,35 @@ static void test_effects (void)
 				ex->endTime == cl.time + 0.25, "Purify lights the signed endpoint or blast centre", type);
 	}
 
+	for (int bytes = 0; bytes < 12; ++bytes)
+	{
+		reset_world ();
+		begin (HWTE_LINE_EXPLOSION);
+		put_coord3 (-240, 0, 0);
+		put_coord3 (240, 0, 0);
+		buf_len = 1 + bytes;
+		srand (42);
+		int next = rand ();
+		srand (42);
+		expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && rand () == next,
+				"short line consumes no model draws", bytes);
+	}
+
+	reset_world ();
+	begin (HWTE_LINE_EXPLOSION);
+	put_coord3 (-240, 0, 0);
+	put_coord3 (240, 0, 0);
+	srand (42);
+	(void)rand ();
+	int after_choice = rand ();
+	srand (42);
+	host_status = 0;
+	cancel_model = 3;
+	run_exact (HWTE_LINE_EXPLOSION, "cancel mirrored explosion");
+	cancel_model = 0;
+	expect (host_status == 3 && !live_explosions () && rand () == after_choice,
+			"cancelled line skips duration and remaining passes", -1);
+
 	for (r = 0; r < 3; ++r)
 	{
 		int next;
@@ -1658,15 +1666,61 @@ static void test_effects (void)
 	 * accumulated float positions on both sides of the midpoint. */
 	{
 		vec3_t start = {321, 172, -49}, end = {-90, 15, 63};
-		VectorAdd (start, end, line_mid);
-		VectorScale (line_mid, .5, line_mid);
-		VectorSubtract (line_mid, start, line_step);
-		line_half = (int)(VectorNormalizeFast (line_step) * .025);
-		VectorScale (line_step, 40, line_step);
-		line_count = 0;
-		puff_roll = RAND_MAX;
-		HWCL_ExplosionLine (start, end, HWCL_NormalizeFast, rand, capture_line_sprite);
-		expect (line_count == 2 * line_half, "line ends after mirrored pass", -1);
+		vec3_t mid, step, expected;
+		VectorAdd (start, end, mid);
+		VectorScale (mid, .5, mid);
+		VectorSubtract (mid, start, step);
+		int half = (int)(VectorNormalizeFast (step) * .025);
+		VectorScale (step, 40, step);
+		reset_world ();
+		models_missing = true;
+		HWCL_TEntModel (HWM_BG_EXPLD);
+		models_missing = false;
+		begin (HWTE_LINE_EXPLOSION);
+		put_coord3 (321, 172, -49);
+		put_coord3 (-90, 15, 63);
+		srand (42);
+		run_exact (HWTE_LINE_EXPLOSION, "diagonal line with missing model");
+		srand (42);
+		int emitted = 0;
+		for (int pass = 0; pass < 2; ++pass)
+		{
+			VectorCopy (mid, expected);
+			for (n = 0; n < half; ++n)
+			{
+				if (rand () % 3 != 1)
+				{
+					(void)rand ();
+					ex = &hwcl_explosions[emitted++];
+					expect (!memcmp (ex->origin, expected, sizeof(expected)) &&
+							ex->startTime == cl.time + (n / (float)half) * .75,
+							"line advances across gaps", n);
+				}
+				VectorAdd (expected, step, expected);
+			}
+			VectorScale (step, -1, step);
+		}
+		expect (live_explosions () == emitted, "line ends after mirrored pass", -1);
+	}
+	for (int high = 0; high <= 1; ++high)
+	{
+		reset_world ();
+		begin (HWTE_LINE_EXPLOSION);
+		put_coord3 (0, 0, 0);
+		put_coord3 (80, 0, 0);
+		(void)MSG_ReadByte ();
+		puff_roll = high ? RAND_MAX : 0;
+		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
+		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
+		int status = HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
+				1.0, draw_puff, 1.0 / RAND_MAX, HWCL_TryLineModel, HWCL_EmitLineSprite);
+		expect (!status && live_explosions () == 2, "line lifetime pair", high);
+		for (n = 0; n < 2; ++n)
+		{
+			ex = &hwcl_explosions[n];
+			expect (ex->startTime == 1 && ex->endTime == 1 + 7 * (.025 + high * .01),
+					"line duration endpoints use the resolved model", high);
+		}
 	}
 	for (int length = 0; length <= 80; length += 80)
 	{

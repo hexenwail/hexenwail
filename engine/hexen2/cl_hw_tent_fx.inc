@@ -824,16 +824,23 @@ _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
 extern void HWCL_PurifySprite (hwcl_explosion_t *ex, double now, int frames);
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2,
 		"cl_tent.rs line explosion model slots");
-extern void HWCL_ExplosionLine (const vec3_t start, const vec3_t end,
-		float (*normalize)(vec3_t), int (*draw)(void), void (*emit)(int, const vec3_t, float));
-extern void HWCL_LineSprite (const vec3_t position, float ratio, hwcl_explosion_t *ex,
-		double now, int frames, int (*draw)(void), double unit);
+extern int HWCL_TryReadExplosionLine (int (*point)(vec3_t), float (*normalize)(vec3_t),
+		double now, int (*draw)(void), double unit, int (*resolve)(int, qmodel_t **, int *),
+		void (*emit)(qmodel_t *, const void *));
 
-static void HWCL_EmitLineSprite (int model, const vec3_t position, float ratio)
+static int HWCL_TryLineModel (int id, qmodel_t **model, int *frames)
 {
-	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
-	if (ex)
-		HWCL_LineSprite (position, ratio, ex, cl.time, ex->model->numframes, rand, 1.0 / RAND_MAX);
+	int status = HWCL_TryEffectModel (id, model);
+	if (!status && *model)
+		*frames = (*model)->numframes;
+	return status;
+}
+
+static void HWCL_EmitLineSprite (qmodel_t *model, const void *motion)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 }
 
 static int HWCL_TryLitImpact (int id, const vec3_t pos)
@@ -1441,16 +1448,9 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_LINE_EXPLOSION:
-	{
-		vec3_t endPos;
-
-		HWCL_ReadCoords (pos);
-		HWCL_ReadCoords (endPos);
-		if (msg_badread)
-			return;
-		HWCL_ExplosionLine (pos, endPos, HWCL_NormalizeFast, rand, HWCL_EmitLineSprite);
+		Host_Propagate (HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
+				cl.time, rand, 1.0 / RAND_MAX, HWCL_TryLineModel, HWCL_EmitLineSprite));
 		return;
-	}
 
 	case HWTE_FIREWALL:
 	case HWTE_POWERFLAME:
