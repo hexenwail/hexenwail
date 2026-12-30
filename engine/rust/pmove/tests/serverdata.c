@@ -254,5 +254,11 @@ int main (void)
 			checkpoint (protocols[i], (int)j, buf.cursize + 1);
 		}
 	}
+#ifndef ORIGINAL
+	if (signon_commands ()) {
+		fprintf (stderr, "HW signon command routing or cursor mismatch\n");
+		return 1;
+	}
+#endif
 	return 0;
 }
