@@ -8,7 +8,8 @@ server, sharing `h2shared` with Hexen II.
 HexenWorld protocol/transport. There is no standalone `hwcl` or `glhwcl`;
 HexenWorld client networking is a protocol mode of Hexenwail itself. The master
 server and helper tools (`hwmaster`, `hwmquery`, `hwrcon`, `hwterm`) are built
-from `hw_utils/` by `nix build .#utils`.
+from `utils/rust/` by `nix build .#utils`. `hw_utils/` retains the standalone
+build wrappers, tool manuals and third-party patches.
 
 ## Building
 
