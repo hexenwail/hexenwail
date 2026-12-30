@@ -439,11 +439,13 @@ extern "C" fn launch_impact_chunk(
     }
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[export_name = "HWCL_TryReadChunks"]
 extern "C" fn try_read_chunks(
     volume: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    emit: extern "C" fn(&Vec3, &Vec3, i32, i32, i32, i32) -> i32,
+    now: f64, unit: f64, draw: extern "C" fn() -> i32,
+    blood: Option<extern "C" fn(&Vec3)>,
+    place: extern "C" fn(&ExplosionMotion, i32, i32) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
     let mut source = [0.0; 3];
@@ -455,16 +457,29 @@ extern "C" fn try_read_chunks(
     // Directed chunks carry a count and use zero scale to request per-piece
     // random sizing. Volume chunks carry only the box and material.
     let (count, scale) = if volume != 0 { chunk_volume(&source) } else { (byte(), 0) };
+    if count <= 0 { return 0; }
+    if material == FLESH {
+        if let Some(mark) = blood {
+            // Volume packets give the box minimum and size, not a hit point.
+            if volume != 0 {
+                mark(&core::array::from_fn(|i| pos[i] + 0.5 * source[i]));
+            } else {
+                mark(&pos);
+            }
+        }
+    }
     // Each piece competes independently for a pool slot. Missing models
     // consume their launch draws; a cancelled load stops the packet.
-    for index in 0..count {
-        let status = emit(&pos, &source, material, count, scale, index);
+    for _ in 0..count {
+        let mut piece = ExplosionMotion::default();
+        let model = launch_chunk(&mut piece, &pos, &source, count, scale, unit, material, now, draw);
+        let status = place(&piece, model, material);
         if status != 0 { return status; }
     }
     0
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 fn chunk_volume(size: &Vec3) -> (i32, i32) {
     let volume = size[0] * size[1] * size[2];
     let scale = if volume < 5000.0 { 20 } else if volume < 50000.0 { 45 }
@@ -476,8 +491,7 @@ fn chunk_volume(size: &Vec3) -> (i32, i32) {
 }
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_LaunchChunk"]
-extern "C" fn launch_chunk(
+fn launch_chunk(
     ex: &mut ExplosionMotion, pos: &Vec3, source: &Vec3, count: i32, volume_scale: i32, unit: f64,
     material: i32, now: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {

@@ -4184,14 +4184,19 @@ static void check_debris (void)
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
 	{
-		hwcl_explosion_t piece = {0};
+		reset_world ();
+		begin (HWTE_CHUNK);
+		put_bytes (12, 0);
+		put_byte (cases[i].material);
+		put_byte (1);
+		(void)MSG_ReadByte ();
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
-		const vec3_t source = {0};
-		int model = HWCL_LaunchChunk (&piece, vec3_origin, source, 1, 0, 1.0 / RAND_MAX,
-				cases[i].material, 0, draw_debris);
-		expect (debris_draws == 14 && HWM_SPLNTER1 + model == cases[i].model &&
-			piece.skin == cases[i].skin && piece.flags == cases[i].flags,
+		int status = HWCL_TryReadChunks (0, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
+				1.0 / RAND_MAX, draw_debris, NULL, HWCL_TryPlaceDebris);
+		hwcl_explosion_t *piece = hwcl_explosions;
+		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
+			piece->skin == cases[i].skin && piece->flags == cases[i].flags,
 			"chunk model, skin and draw flags", cases[i].material);
 	}
 }
@@ -4215,6 +4220,25 @@ static void check_chunk_pool (void)
 		buf_len = 1 + bytes;
 		expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () && !impact.calls[0],
 				"truncated chunks emit neither debris nor decal", bytes);
+	}
+	for (int volume = 0; volume <= 1; ++volume)
+	for (int empty = 0; empty <= 1; ++empty)
+	{
+		int type = volume ? HWTE_CHUNK2 : HWTE_CHUNK;
+		reset_world ();
+		begin (type);
+		/* Centre the nonempty box on the directed hit at (1, 2, 3). */
+		if (volume) put_coord3 (-7, -6, -13);
+		else put_coord3 (1, 2, 3);
+		put_coord3 (16, 16, empty ? 31 : 32);
+		put_byte (THINGTYPE_FLESH);
+		if (!volume) put_byte (empty ? 0 : 3);
+		run_exact (type, "flesh chunk decal");
+#ifdef GLQUAKE
+		expect (!strcmp (impact.calls, empty ? "" : "B"), "one blood mark per nonempty packet", type);
+#else
+		expect (!impact.calls[0], "software chunks skip decals", type);
+#endif
 	}
 	for (int volume = 0; volume <= 1; ++volume)
 	for (int mode = 0; mode < 3; ++mode)
