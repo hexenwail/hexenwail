@@ -595,15 +595,6 @@ unsafe fn hash_generate_key_string(
     hash & (*hi).hash_mask
 }
 
-/// `Hash_GenerateKeyInt`.  quakefs.c has no call site for this one -- the C
-/// callers that do are elsewhere -- but the header's inline is reproduced with
-/// the other three so the set stays together.
-#[inline]
-#[allow(dead_code)]
-unsafe fn hash_generate_key_int(hi: *mut HashIndexC, n: c_int) -> c_int {
-    n & (*hi).hash_mask
-}
-
 //============================================================================
 // miniz, which stays C
 //============================================================================
@@ -1199,7 +1190,7 @@ unsafe fn fs_open_file_internal(
 /// `FS_LastFileSource` -- the OS path of the entry that satisfied the most
 /// recent lookup, empty after a failed one.
 #[no_mangle]
-pub unsafe extern "C" fn FS_LastFileSource() -> *const c_char {
+pub extern "C" fn FS_LastFileSource() -> *const c_char {
     (&raw const FS_LASTFILE_SOURCE).cast::<c_char>()
 }
 
@@ -3106,13 +3097,13 @@ pub unsafe extern "C" fn FS_GetUserbase() -> *const c_char {
 
 /// `FS_GetGamedir`
 #[no_mangle]
-pub unsafe extern "C" fn FS_GetGamedir() -> *const c_char {
+pub extern "C" fn FS_GetGamedir() -> *const c_char {
     (&raw const FS_GAMEDIR).cast::<c_char>()
 }
 
 /// `FS_GetUserdir`
 #[no_mangle]
-pub unsafe extern "C" fn FS_GetUserdir() -> *const c_char {
+pub extern "C" fn FS_GetUserdir() -> *const c_char {
     (&raw const FS_USERDIR).cast::<c_char>()
 }
 
@@ -3884,32 +3875,26 @@ pub unsafe extern "C" fn FS_MapListName(i: c_int) -> *const c_char {
 
 /// `FS_MapTitle_Quoted` -- walk to a quoted value, stopping at '}' so the
 /// scan cannot leave worldspawn for the next entity.
-unsafe fn fs_map_title_quoted(
-    mut p: *const c_char,
-    out: *mut c_char,
-    outsize: usize,
-) -> *const c_char {
-    let mut n: usize = 0;
+fn fs_map_title_quoted(input: &[u8]) -> Option<(&[u8], &[u8])> {
+    let start = input.iter().position(|&b| b == b'"' || b == b'}')?;
+    let quoted = input[start..].strip_prefix(b"\"")?;
+    let end = quoted.iter().position(|&b| b == b'"')?;
+    Some((&quoted[..end], &quoted[end + 1..]))
+}
 
-    while *p != 0 && *p != b'"' as c_char && *p != b'}' as c_char {
-        p = p.add(1);
-    }
-    if *p != b'"' as c_char {
-        return core::ptr::null();
-    }
-    p = p.add(1);
-    while *p != 0 && *p != b'"' as c_char {
-        if n + 1 < outsize {
-            *out.add(n) = *p;
-            n += 1;
+fn fs_map_title(entities: &[u8]) -> Option<&[u8]> {
+    let text = entities.split(|&b| b == 0).next()?;
+    let start = text.iter().position(|&b| b == b'{')?;
+    let mut rest = &text[start + 1..];
+    loop {
+        let (key, tail) = fs_map_title_quoted(rest)?;
+        let (value, tail) = fs_map_title_quoted(tail)?;
+        if key.eq_ignore_ascii_case(b"message") {
+            // Preserve the original 256-byte title buffer's payload limit.
+            return Some(&value[..value.len().min(255)]);
         }
-        p = p.add(1);
+        rest = tail;
     }
-    if *p != b'"' as c_char {
-        return core::ptr::null();
-    }
-    *out.add(n) = 0;
-    p.add(1)
 }
 
 /// `FS_GetMapTitle` -- the worldspawn "message" key of maps/<name>.bsp, which
@@ -3921,9 +3906,7 @@ pub unsafe extern "C" fn FS_GetMapTitle(
     outsize: usize,
 ) -> c_int {
     let mut path = [0 as c_char; MAX_QPATH];
-    let mut buf = [0 as c_char; 8192];
-    let mut key = [0 as c_char; 64];
-    let mut val = [0 as c_char; 256];
+    let mut buf = [0u8; 8192];
 
     if out.is_null() || outsize == 0 {
         return 0;
@@ -3978,36 +3961,15 @@ pub unsafe extern "C" fn FS_GetMapTitle(
     }
     let got = FS_fread(buf.as_mut_ptr().cast::<c_void>(), 1, len as usize, &mut fh);
     FS_fclose(&mut fh);
-    if got == 0 {
+    let Some(title) = fs_map_title(&buf[..got]) else {
         return 0;
-    }
-    buf[got] = 0;
-
-    let mut p = buf.as_ptr();
-    while *p != 0 && *p != b'{' as c_char {
-        p = p.add(1);
-    }
-    if *p == 0 {
-        return 0;
-    }
-    p = p.add(1);
-
-    loop {
-        p = fs_map_title_quoted(p, key.as_mut_ptr(), 64);
-        if p.is_null() {
-            break;
-        }
-        p = fs_map_title_quoted(p, val.as_mut_ptr(), 256);
-        if p.is_null() {
-            break;
-        }
-        if q_strcasecmp(key.as_ptr(), c"message".as_ptr()) == 0 {
-            q_strlcpy(out, val.as_ptr(), outsize);
-            return if *out != 0 { 1 } else { 0 };
-        }
-    }
-
-    0
+    };
+    let n = title.len().min(outsize - 1);
+    // The caller supplies outsize writable bytes; only borrow the prefix we fill.
+    let dest = core::slice::from_raw_parts_mut(out.cast::<u8>(), n + 1);
+    dest[..n].copy_from_slice(&title[..n]);
+    dest[n] = 0;
+    (n != 0) as c_int
 }
 
 /// `FS_RandMap_f` -- pick one of the installed maps and start it.
@@ -4807,7 +4769,7 @@ pub unsafe extern "C" fn FS_QuakeRegistered() -> c_int {
 /// `FS_QuakePak` -- the pak0 the mounted Quake PAKs came from, "" when none
 /// is mounted.  localization.rs reads QuakeEX.kpf from beside its id1 (#1291).
 #[no_mangle]
-pub unsafe extern "C" fn FS_QuakePak() -> *const c_char {
+pub extern "C" fn FS_QuakePak() -> *const c_char {
     (&raw const FS_QUAKE_PAK).cast::<c_char>()
 }
 
@@ -5197,7 +5159,7 @@ fn fs_quake_rerelease_supports(mode: c_int) -> bool {
 /// rerelease's id1, so the menu can tell which modes a FS_QUAKE_PROBE_RERELEASE
 /// leaves usable.
 #[no_mangle]
-pub unsafe extern "C" fn FS_QuakeRereleaseSupports(mode: c_int) -> c_int {
+pub extern "C" fn FS_QuakeRereleaseSupports(mode: c_int) -> c_int {
     fs_quake_rerelease_supports(mode) as c_int
 }
 
@@ -5600,7 +5562,7 @@ unsafe fn fs_test_data_opt_in() -> bool {
     got == head.len() && head == *MAGIC
 }
 #[cfg(target_os = "emscripten")]
-unsafe fn fs_test_data_opt_in() -> bool {
+fn fs_test_data_opt_in() -> bool {
     false
 }
 
