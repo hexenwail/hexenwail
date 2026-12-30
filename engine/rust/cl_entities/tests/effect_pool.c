@@ -1,0 +1,214 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Exercise the client archive, including its real message cursor, effect
+ * union, ownership bits and visedict list. No private pool access. */
+#include "quakedef.h"
+#include "cl_muzzle.h"
+#include <assert.h>
+
+int CL_TryParseEffect (void);
+int CL_TryParseHWEffect (int type);
+int CL_TryMultiHWEffect (const vec3_t origin, const vec3_t velocity, const int slots[3]);
+int CL_TryUpdateEffects (void);
+
+viddef_t vid;
+byte globalcolormap[VID_GRADES * 256];
+#ifndef GLQUAKE
+byte *playerTranslation;
+/* The Rust archive provides this table only on the actual wasm target. */
+const float sincos_tab[SINCOS_SIZE] = {
+#include "sincos.h"
+};
+#endif
+
+/* Use the host's H2_ParseRenderer layout, not a second description of it. */
+#define HOST_CALLBACK(call) do { call; return 0; } while (0)
+#include "cl_packet_boundary.inc"
+
+vec3_t r_origin;
+cvar_t gl_missile_glows;
+static qmodel_t model;
+static int loads, hw_starts, blasts;
+static vec3_t blast;
+
+int Host_TryRequiredModel (const char *name, qmodel_t **out)
+{
+	assert (name && *name);
+	loads++;
+	*out = &model;
+	return 0;
+}
+
+mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *world)
+{
+	static mleaf_t leaf;
+	assert (world == &model);
+	leaf.contents = CONTENTS_EMPTY;
+	return &leaf;
+}
+
+void CL_Muzzle_NewHWEffect (int index)
+{
+	assert (cl.Effects[index].type != CE_NONE);
+	hw_starts++;
+}
+
+void R_ParticleExplosion (vec3_t pos)
+{
+	blasts++;
+	VectorCopy (pos, blast);
+}
+
+/* No other renderer or host events are expected in these records. */
+void Host_RecordError (const char *s) { abort (); }
+void Sys_Error (const char *fmt, ...) { abort (); }
+void CON_Printf (unsigned flags, const char *fmt, ...) { abort (); }
+void CL_Muzzle_NewEffect (int index, entity_t *ent) { abort (); }
+int CL_Muzzle_EffectTrail (const entity_t *ent, vec3_t from, vec3_t to) { abort (); }
+#ifdef GLQUAKE
+void R_AddDecal (const vec3_t pos, decal_kind_t kind) { abort (); }
+#endif
+void R_RocketTrail (vec3_t from, vec3_t to, int type) { abort (); }
+void R_RunQuakeEffect (vec3_t p, float r) { abort (); }
+void R_RunParticleEffect2 (vec3_t p, vec3_t a, vec3_t b, int c, ptype_t t, int n) { abort (); }
+void R_RunParticleEffect4 (vec3_t p, float r, int c, ptype_t t, int n) { abort (); }
+void R_RainEffect (vec3_t p, vec3_t s, int x, int y, int z, int c, int n) { abort (); }
+void R_SnowEffect (vec3_t p, vec3_t s, int f, vec3_t dir, int n) { abort (); }
+void RiderParticle (int count, vec3_t org) { abort (); }
+void GravityWellParticle (int count, vec3_t org, int color) { abort (); }
+
+static void read_record (byte *bytes, int len)
+{
+	static sizebuf_t message;
+	SZ_Init (&message, bytes, len);
+	message.cursize = len;
+	MSG_BeginReadingFrom (&message);
+}
+
+static void check_end (void)
+{
+	assert (MSG_ReadByte () == 0xab && !msg_badread);
+}
+
+static void check_type (int index, int type)
+{
+	assert (cl.Effects[index].type == type);
+	assert (!!(cl.active_effects[index / 32] & (1u << (index % 32))) == (type != CE_NONE));
+}
+
+static void chunks (int index, int count)
+{
+	byte record[] = {index, CE_CHUNK, 8,0, 16,0, 24,0, THINGTYPE_WOOD, 0,0, 0,0, 0,0, count, 0xab};
+	read_record (record, sizeof(record));
+	assert (CL_TryParseEffect () == 0);
+	check_end ();
+}
+
+static void h2_pool (void)
+{
+	byte end[] = {15, 0xab};
+	CL_ClearEffects ();
+	cl.worldmodel = &model;
+	cl_numvisedicts = 0;
+	for (int i = 0; i < 15; ++i)
+		chunks (i, 16);
+	chunks (15, 15);
+	/* The one remaining entity is acquired and then rolled back. The
+	 * untouched tail must not free slot zero out from under effect 0. */
+	int before = loads;
+	chunks (32, 3);
+	check_type (32, CE_NONE);
+	assert (loads == before + 1);
+	chunks (32, 1);
+	check_type (32, CE_CHUNK);
+	assert (cl.Effects[32].ef.Chunk.entity_index[0] == 255);
+	chunks (33, 1);
+	check_type (33, CE_NONE);
+	assert (loads == before + 2);
+	/* Replacement releases its old child before trying the new group.
+	 * Failure leaves the wire index vacant, not restored or half live. */
+	chunks (32, 2);
+	check_type (32, CE_NONE);
+	chunks (32, 1);
+	check_type (32, CE_CHUNK);
+
+	read_record (end, sizeof(end));
+	CL_EndEffect ();
+	check_end ();
+	check_type (15, CE_NONE);
+	chunks (15, 15);
+	check_type (15, CE_CHUNK);
+	/* A chunk lives through time_amount == 0 and is freed as a group
+	 * on the first tick below zero, even if the visible list is full. */
+	host_frametime = 12;
+	assert (CL_TryUpdateEffects () == 0 && cl_numvisedicts == 256);
+	assert (cl_visedicts[0] != cl_visedicts[255]);
+	cl_numvisedicts = MAX_VISEDICTS;
+	host_frametime = 0.125;
+	assert (CL_TryUpdateEffects () == 0 && cl_numvisedicts == MAX_VISEDICTS);
+	check_type (0, CE_NONE);
+	check_type (32, CE_NONE);
+	before = loads;
+	chunks (0, 1);
+	check_type (0, CE_NONE);
+	assert (loads == before);
+	cl_numvisedicts = 0;
+	chunks (0, 255);
+	check_type (0, CE_CHUNK);
+	assert (loads == before + 16 && cl.Effects[0].ef.Chunk.entity_index[0] == 0);
+}
+
+static void hw_star (int index)
+{
+	byte record[21] = {index, 42}; /* HW missile star: point and velocity */
+	record[20] = 0xab;
+	read_record (record, sizeof(record));
+	assert (CL_TryParseHWEffect (CE_HW_MISSILESTAR) == 0);
+	check_end ();
+}
+
+static void hw_pool (void)
+{
+	const int slots[] = {85, 86, 87};
+	const vec3_t start = {5, 6, 7}, velocity = {8, 0, 0};
+	CL_ClearEffects ();
+	cl_numvisedicts = 0;
+	for (int i = 0; i < 85; ++i)
+		hw_star (i);
+	assert (hw_starts == 85);
+	int before = loads;
+	hw_star (85);
+	check_type (85, CE_NONE);
+	assert (loads == before && hw_starts == 85);
+	/* Three separate raven effects, not a single three-child star: the
+	 * first succeeds, its siblings fail, and the batch still sparks. */
+	assert (CL_TryMultiHWEffect (start, velocity, slots) == 0);
+	check_type (85, CE_HW_RAVENPOWER);
+	check_type (86, CE_NONE);
+	check_type (87, CE_NONE);
+	assert (cl.Effects[85].ef.Missile.entity_index == 255);
+	assert (loads == before + 1 && blasts == 1 && blast[0] == 5);
+	host_frametime = 0.25;
+	assert (CL_TryUpdateEffects () == 0 && cl_numvisedicts == 256);
+	assert (cl_visedicts[255] == CL_EffectMissileEntity (85, 0));
+	CL_EndHWEffect (85);
+	CL_EndHWEffect (85);
+	check_type (85, CE_NONE);
+	assert (!CL_EffectMissileEntity (85, 0) && blasts == 2 && blast[0] == 7);
+	CL_EndHWEffect (0);
+	hw_star (87);
+	check_type (87, CE_HW_MISSILESTAR);
+	assert (cl.Effects[87].ef.Star.entity_index == 0 && hw_starts == 86);
+	assert (CL_TryMultiHWEffect (start, velocity, slots) == 0);
+	check_type (85, CE_HW_RAVENPOWER);
+	check_type (86, CE_NONE);
+	check_type (87, CE_HW_RAVENPOWER);
+}
+
+/* The production archive owns main. Wrap only the executable entry point. */
+int __wrap_main (void)
+{
+	h2_pool ();
+	hw_pool ();
+	puts ("PASS: persistent H2 and HW effect pools");
+	return 0;
+}

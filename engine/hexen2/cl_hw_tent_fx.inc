@@ -1117,6 +1117,10 @@ static void HWCL_TEntChunks (int type, vec3_t pos, vec3_t vel, int chType,
 	}
 #endif
 
+	/* Unlike H2's CE_CHUNK (cl_effect.rs), these are independent temporary
+	 * explosions, not children of a persistent effect. Each model found
+	 * can displace an older explosion; a missing piece doesn't undo its
+	 * siblings. A full visedict list skips drawing, not aging or eviction. */
 	for (i = 0; i < cnt; i++)
 	{
 		hwcl_explosion_t	t, *ex = &t;

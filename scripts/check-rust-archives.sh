@@ -581,4 +581,12 @@ for variant in client h2ded hwsv; do
         echo "FAIL: no isolated Cargo output for $variant" >&2; exit 1;
     }
 done
+# The small entity replay library doesn't include live client storage.
+# Exercise persistent ownership and expiry against the actual client archive.
+cc -std=gnu11 -O2 -Werror -UNDEBUG -ffunction-sections -fdata-sections -DGLQUAKE -DH2W_INTEGRATED \
+    -I"$root/engine/hexen2" -I"$root/engine/h2shared" -I"$root/common" \
+    "$root/engine/rust/cl_entities/tests/effect_pool.c" "$build/rust/client/libengine_rs.a" \
+    -Wl,--gc-sections,--wrap=main -lm -o "$work/effect-pool"
+"$work/effect-pool"
+
 echo "PASS: one target-specific Rust staticlib per binary; no duplicate-runtime workaround"
