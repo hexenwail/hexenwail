@@ -902,6 +902,37 @@ static void test_effects (void)
 	expect (live_explosions () == HWCL_MAX_EXPLOSIONS,
 			"overflow reuses, never grows", -1);
 
+	static const struct { int type, model; } impacts[] = {
+		{HWTE_DRILLA_EXPLODE, HWM_GEN_EXPL}, {HWTE_BIGGRENADE, HWM_SM_EXPLD},
+		{HWTE_HWBONEPOWER2, HWM_WHTSMK1}, {HWTE_ICEHIT, HWM_ICEHIT},
+		{HWTE_AXE_BOUNCE, HWM_SPARK}
+	};
+	for (i = 0; i < sizeof(impacts) / sizeof(impacts[0]); ++i)
+	for (r = 0; r < 2; ++r)
+	{
+		int type = impacts[i].type, lit = type == HWTE_AXE_BOUNCE;
+		reset_world ();
+		models_missing = r;
+		if (!r)
+			HWCL_TEntModel (impacts[i].model)->numframes = 7;
+		begin (type);
+		if (type == HWTE_HWBONEPOWER2)
+			put_byte (1);
+		put_coord3 (1, 2, 3);
+		if (type == HWTE_ICEHIT)
+			put_byte (0);
+		run_exact (type, "impact sprite");
+		expect (live_explosions () == !r, "missing impact consumes no slot", type);
+		if (r)
+			continue;
+		ex = hwcl_explosions;
+		expect (ex->origin[0] == 1 && ex->origin[1] == 2 && ex->origin[2] == 3 &&
+			ex->startTime == cl.time && ex->endTime == cl.time + 7 * (lit ? .05 : .1) &&
+			ex->flags == (lit ? MLS_ABSLIGHT : 0), "impact uses model clock and lighting", type);
+		if (type == HWTE_BIGGRENADE)
+			expect (ex->frameFunc == HWCL_MultiGrenadeThink && ex->data == 250, "grenade keeps think", type);
+	}
+
 	/* A missing model stops its own group after the pre-allocation draws. */
 	for (r = 0; r < 3; ++r)
 	{
@@ -924,6 +955,9 @@ static void test_effects (void)
 			continue;
 		}
 		expect (live_explosions () == 21 + ghosts, "bone impact counts", r);
+		ex = hwcl_explosions;
+		expect (ex->origin[0] == 4 && ex->origin[1] == 32 && ex->origin[2] == 12 &&
+			ex->endTime == cl.time + .5, "bone flash backs up six direction units", r);
 		for (n = 0; n < ghosts; ++n)
 		{
 			int x = rand () % 40 - 20;

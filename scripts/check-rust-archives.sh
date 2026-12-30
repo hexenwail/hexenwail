@@ -200,6 +200,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_CubeBeam HWCL_RadialBolt \
                        HWCL_InitSpellBall \
+                       HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportSmoke \
                        HWCL_StormTick HWCL_StormBeam \
