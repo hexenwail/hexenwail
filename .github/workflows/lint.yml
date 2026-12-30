@@ -15,6 +15,28 @@ permissions:
   contents: read
 
 jobs:
+  rust-unsafe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - uses: cachix/install-nix-action@v31
+      - name: Check Rust unsafe boundaries by subsystem
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # The PR merge's first parent is the actual base, even on a stack.
+          # Compare the whole push on master, not just the last commit.
+          base=HEAD^1
+          if [[ "$GITHUB_REF" == refs/heads/master && "$GITHUB_EVENT_NAME" == push ]]; then
+            base="$BEFORE"
+            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base"
+          fi
+          nix shell --impure --file scripts/rust-unsafe.nix -c python3 scripts/test_rust_unsafe_ratchet.py
+          nix shell --impure --file scripts/rust-unsafe.nix -c python3 scripts/rust-unsafe-ratchet.py "$base"
+
   lint:
     runs-on: ubuntu-latest
     # Observed runtime is well under a minute to a few minutes; this is a
@@ -41,7 +63,7 @@ jobs:
             scripts/quit-smoke.sh scripts/package-release.sh \
             scripts/nix-gl-env.sh scripts/check-nix-gl-env.sh scripts/portable-gl-smoke.sh \
             scripts/check-rust.sh scripts/check-rust-abi.sh \
-            scripts/check-rust-notices.sh scripts/lib/rust-gate.sh \
+            scripts/check-rust-notices.sh scripts/lib/rust-gate.sh scripts/rust-unsafe-inventory.sh \
             scripts/check-rust-crc.sh scripts/check-rust-strlcpy.sh \
             scripts/check-rust-huffman.sh scripts/check-rust-mathlib.sh \
             scripts/check-rust-strlcat.sh \

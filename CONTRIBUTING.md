@@ -130,6 +130,36 @@ These do not block PRs or releases. Run the relevant tests locally when
 changing a feature; the workflow lists each command. For new tests, check
 observable behaviour, not the spelling or placement of source code.
 
+### Rust unsafe boundaries
+
+Run the [#2097](https://github.com/hexenwail/hexenwail/issues/2097) check
+from the repository root, with new Rust files tracked:
+
+```bash
+nix shell --impure --file scripts/rust-unsafe.nix -c python3 scripts/rust-unsafe-ratchet.py origin/master
+```
+
+Use your target branch instead for stacked work. The baseline is the actual
+base revision, not a permanent allowance. CI prints before/after totals for
+the eight migration issues (#2107–2114) and checks individual modules. A
+removal cannot buy another unsafe site, even in the same subsystem. New
+modules start at zero. Legacy unsafe is migration debt, not a safety finding.
+
+Keep new logic safe. If a boundary must change, add or replace **one row
+per affected module** in [the review table](scripts/rust-unsafe-reviews.tsv):
+repository-relative path, a tab, then `#issue: invariant`. Explain why the
+operation belongs there and how its caller upholds the contract. Review that
+change alongside the code. Old rationales cannot authorize new growth.
+Wrapping unchanged operations inside an unsafe function for
+`unsafe_op_in_unsafe_fn` is reported separately; adding an operation while
+wrapping it still needs review. Even a safe edit inside an unsafe region may
+need review: the check compares syntax, not Rust types.
+
+This checks tracked production source and build scripts before feature and
+target selection, not test, replay or example code, macro expansions or
+generated output. For compiler diagnostics across the release profiles and
+generated code, run `nix develop -c scripts/rust-unsafe-inventory.sh /tmp/rust-inventory`.
+
 ### Reading CI cache results
 
 The `nix-reuse` summary separates Cachix downloads, other substitutes,
