@@ -360,18 +360,18 @@ static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; }
 /* cl_tent.c's CL_CreateStream: records every call, and flags any entity
  * number that would have indexed cl_entities out of range. */
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
-static vec3_t last_stream_dest;
+static vec3_t last_stream_source, last_stream_dest;
 static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
 	(void)type; (void)tag; (void)duration; (void)skin;
-	(void)source;
 	if (ent < 0 || ent >= MAX_EDICTS)
 		stream_bad_ent++;
 	if (!models[0])
 		return false;
 	stream_calls++;
+	VectorCopy (source, last_stream_source);
 	VectorCopy (dest, last_stream_dest);
 	/* an attached stream must be offset from where the lookup put the
 	 * entity (10 20 30 below), not from cl_entities */
@@ -972,6 +972,48 @@ static void test_effects (void)
 			run_exact (types[t], "good entity");
 			expect (stream_calls > 0, "a present entity makes its streams", types[t]);
 		}
+	}
+
+	/* Entity zero is a valid stream key but has no resolved origin. */
+	for (int mask = 0; mask < 4; ++mask)
+	{
+		reset_world ();
+		stream_calls = 0;
+		begin (HWTE_CUBEBEAM);
+		put_short ((mask & 1) ? 5 : 0);
+		put_short ((mask & 2) ? 5 : 0);
+		run_exact (HWTE_CUBEBEAM, "cube endpoint visibility");
+		expect (stream_calls == (mask != 0), "cube needs one endpoint", HWTE_CUBEBEAM);
+		if (mask)
+			expect (last_stream_source[2] == ((mask & 1) ? 30 : 40) &&
+				last_stream_dest[2] == ((mask & 2) ? 60 : 40), "cube fallback heights", HWTE_CUBEBEAM);
+	}
+	for (int missing = 0; missing < 2; ++missing)
+	{
+		vec3_t expected, origin = {10, -30, 25};
+		reset_world ();
+		models_missing = missing;
+		stream_calls = 0;
+		srand (712);
+		(void) rand(); /* sound */
+		for (int bolt = 0; bolt < (missing ? 1 : 10); ++bolt)
+		{
+			float yaw = (rand() % 628) / 100.0;
+			float pitch = (rand() % 628) / 100.0;
+			HWCL_TEntDirection (yaw, pitch, 75, expected);
+			VectorAdd (expected, origin, expected);
+		}
+		int next = rand();
+		srand (712);
+		begin (HWTE_LIGHTNINGEXPLODE);
+		put_short (5);
+		put_coord3 (10, -30, 25);
+		run_exact (HWTE_LIGHTNINGEXPLODE, "radial bolts");
+		expect (stream_calls == (missing ? 0 : 10) && rand() == next,
+			"radial draw count stops on failure", HWTE_LIGHTNINGEXPLODE);
+		if (!missing)
+			expect (!memcmp (expected, last_stream_dest, sizeof(expected)),
+				"radial endpoint rounding", HWTE_LIGHTNINGEXPLODE);
 	}
 
 	/* Replay the original ten draws per chunk before the impact sprites. */
