@@ -242,6 +242,7 @@ pub unsafe extern "C" fn HWCL_NextCommand(
                     return -2;
                 }
             }
+            command @ (14 | 37) => crate::cl_parse_h2::hw_score(command),
             32 => settings.cdtrack = MSG_ReadByte(),
             44 => settings.chokecount = MSG_ReadByte(),
             49 => {
@@ -258,6 +259,7 @@ pub unsafe extern "C" fn HWCL_NextCommand(
                 );
             }
             72 => settings.piv = MSG_ReadLong(),
+            command if crate::cl_parse_h2::hw_skip_presentation(command) => {}
             command => return command,
         }
     }

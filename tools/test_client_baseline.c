@@ -808,18 +808,27 @@ static void hw_skipped_presentation (void)
 	for (int service = 0; service < 256; service++) {
 		int n = widths[service];
 		int handled = n != 0 || service == 27 || service == 28 || service == 33;
-		byte wire[10] = {31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
-		wire[n] = svc_nop;
-		packet_begin (wire, n + 1);
-		assert (!!HWCL_SkipPresentation (service) == handled);
-		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+		/* Other batched services have their own stateful packet tests. */
+		switch (service) {
+		case 1: case 3: case 5: case 10: case 14: case 32: case 34: case 35:
+		case 37: case 38: case 44: case 49: case 50: case 53: case 56: case 57:
+		case 65: case 72:
+			continue;
+		}
+		byte wire[12] = {service, 31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
+		wire[n + 1] = HW_SVC_STUFFTEXT;
+		wire[n + 2] = 42;
+		packet_begin (wire, n + 3);
+		assert (HWCL_NextServerCommand (n + 3) == (handled ? HW_SVC_STUFFTEXT : service));
+		assert (!msg_badread && msg_readcount == (handled ? n + 2 : 1));
+		assert (MSG_ReadByte () == (handled ? 42 : HW_SVC_STUFFTEXT));
 		for (int cut = 0; cut < n; cut++) {
-			packet_begin (wire, cut);
-			assert (HWCL_SkipPresentation (service));
+			packet_begin (wire, cut + 1);
+			assert (HWCL_NextServerCommand (cut + 1) == -1);
 			/* Ping ends with a short. DM info and intermission still
 			 * read trailing bytes after an incomplete short. */
 			int consumed = service == 36 && cut == 2 ? 1 : cut;
-			assert (msg_badread && msg_readcount == consumed);
+			assert (msg_badread && msg_readcount == consumed + 1);
 		}
 	}
 }
@@ -827,7 +836,7 @@ static void hw_skipped_presentation (void)
 static void scoreboard_updates (void)
 {
 	static scoreboard_t scores[2];
-	byte wire[6];
+	byte wire[4 + 4 + 6]; /* frags, ping, enter time */
 	cl.maxclients = 2;
 	cl.scores = scores;
 	for (int slot = 0; slot <= 2; slot++) {
@@ -842,37 +851,44 @@ static void scoreboard_updates (void)
 			assert (scores[slot].frags == -32768 + slot);
 			scores[slot].frags = 0;
 		}
-		packet_begin (wire, n + 1);
-		HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
-		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
-		if (slot < 2) assert (scores[slot].frags == -32768 + slot);
-		n = 1;
+		/* HW consumes both records even for an out-of-range player.
+		 * A ping between them must not disturb the next slot or time. */
+		n = 0;
+		wire[n++] = 14;
+		wire[n++] = slot;
+		put_short (wire, &n, -32768 + slot);
+		wire[n++] = 36;
+		wire[n++] = slot;
+		put_short (wire, &n, 37);
+		wire[n++] = 37;
+		wire[n++] = slot;
 		put_float (wire, &n, 13.25f + slot);
-		wire[n] = svc_nop;
-		packet_begin (wire, n + 1);
-		HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
-		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+		packet_begin (wire, n);
+		assert (HWCL_NextServerCommand (n) == -1);
+		assert (!msg_badread && msg_readcount == n);
+		if (slot < 2) assert (scores[slot].frags == -32768 + slot);
 	}
 	assert (scores[0].frags == -32768 && scores[1].frags == -32767);
 	assert (scores[0].entertime == 13.25f && scores[1].entertime == 14.25f);
 	assert (!scores[0].playerclass && !scores[1].playerclass);
 
 	/* HW writes the reader's sentinel on a short value, not stale data. */
-	wire[0] = 1;
-	packet_begin (wire, 2);
-	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
-	assert (msg_badread && msg_readcount == 1 && scores[1].frags == -1);
-	packet_begin (wire, 4);
-	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
-	assert (msg_badread && msg_readcount == 1 && scores[1].entertime == 0);
+	wire[0] = 14;
+	wire[1] = 1;
+	packet_begin (wire, 3);
+	assert (HWCL_NextServerCommand (3) == -1);
+	assert (msg_badread && msg_readcount == 2 && scores[1].frags == -1);
+	wire[0] = 37;
+	packet_begin (wire, 5);
+	assert (HWCL_NextServerCommand (5) == -1);
+	assert (msg_badread && msg_readcount == 2 && scores[1].entertime == 0);
 
 	cl.scores = NULL;
+	wire[0] = 14;
+	wire[9] = 1;
 	packet_begin (wire, sizeof(wire));
-	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
-	assert (!msg_badread && MSG_ReadByte () == svc_nop);
-	packet_begin (wire, 3);
-	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
-	assert (!msg_badread && msg_readcount == 3);
+	assert (HWCL_NextServerCommand (sizeof(wire)) == -1);
+	assert (!msg_badread && msg_readcount == sizeof(wire));
 	cl.maxclients = 0;
 }
 

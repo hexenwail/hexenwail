@@ -20,8 +20,6 @@ extern int HWCL_TryStatic (void);
 extern int HWCL_ViewSlot (int view);
 extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
 extern int CL_ReadLightstyle (int hw);
-extern void HWCL_ReadScore (int service);
-extern qboolean HWCL_SkipPresentation (int service);
 extern int HWCL_TrySound (int service);
 extern int CL_TryDisplay (int service, int hw);
 extern int HWCL_TryPrint (int service);
@@ -56,7 +54,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_STUFFTEXT 9
 #define HW_SVC_SERVERDATA 11
 #define HW_SVC_LIGHTSTYLE 12
-#define HW_SVC_UPDATEFRAGS 14
 #define HW_SVC_STOPSOUND 16
 #define HW_SVC_PARTICLE 18
 #define HW_SVC_DAMAGE 19
@@ -66,7 +63,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_CENTERPRINT 26
 #define HW_SVC_SPAWNSTATICSOUND 29
 #define HW_SVC_FINALE 31
-#define HW_SVC_UPDATEENTERTIME 37
 #define HW_SVC_MUZZLEFLASH 39
 #define HW_SVC_UPDATEUSERINFO 40
 #define HW_SVC_DOWNLOAD 41
@@ -896,10 +892,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_SOUND:
 			Host_Propagate (HWCL_TrySound (svc_sound));
 			break;
-		case HW_SVC_UPDATEFRAGS:
-		case HW_SVC_UPDATEENTERTIME:
-			HWCL_ReadScore (command);
-			break;
 		case HW_SVC_STOPSOUND:
 			Host_Propagate (HWCL_TrySound (svc_stopsound));
 			break;
@@ -1039,8 +1031,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		}
 		default:
-			if (HWCL_SkipPresentation (command))
-				break;
 			/* Never guess the size of an unknown record. */
 			Con_DPrintf ("HexenWorld server message %d awaits state adapter.\n",
 					command);
