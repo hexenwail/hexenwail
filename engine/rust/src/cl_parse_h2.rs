@@ -2154,12 +2154,19 @@ fn hw_baseline_fields(b: &mut Values, state: &crate::cl_entities_hw::Entity) {
 // Dynamic poses belong to the interpolation and prediction paths. Do not
 // replace the baseline origin or angles with the incoming packet sample.
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_ProjectBaseline"]
-extern "C" fn project_baseline(base: &mut Base, state: &crate::cl_entities_hw::Entity) {
-    base.flags = 1; // BE_ON
+#[export_name = "HWCL_ProjectPacketPose"]
+extern "C" fn project_packet_pose(
+    base: &mut Base, origins: &mut [Vec3; 2], angles: &mut [Vec3; 2],
+    state: &crate::cl_entities_hw::Entity, advance: i32, model_changed: i32,
+) -> i32 {
+    const BE_ON: u8 = 1;
+    let reset = base.flags & BE_ON == 0 || model_changed != 0;
+    base.flags = BE_ON;
     hw_baseline_fields(&mut base.values, state);
     base.values.effects = state.effects as u8;
     base.values.alpha = state.alpha as u8;
+    crate::cl_clock::push_pose(origins, angles, state.origin, state.angles, advance != 0, reset);
+    reset as i32
 }
 
 #[cfg(feature = "cl_entities_hw")]

@@ -1396,12 +1396,25 @@ static void packet_baseline (void)
 		.effects = 0x10b, .scale = 101, .drawflags = 0x142, .abslight = 77,
 		.alpha = -1, .origin = {91, 92, 93}, .angles = {4, 5, 6}
 	};
-	HWCL_ProjectBaseline (&base, &state);
+	vec3_t origins[2] = {{0}}, angles[2] = {{0}};
+	assert (HWCL_ProjectPacketPose (&base, origins, angles, &state, false, false));
+	assert (origins[0][0] == 91 && origins[1][0] == 91 && angles[0][1] == 5 && angles[1][1] == 5);
 	assert (base.flags == BE_ON && base.modelindex == 513 && base.frame == 2);
 	assert (base.colormap == 7 && base.skin == 9 && base.effects == 11);
 	assert (base.scale == 101 && base.drawflags == 0x42 && base.abslight == 77 && base.alpha == 255);
 	assert (base.origin[0] == 12 && base.origin[2] == 14 && base.angles[1] == 2);
 	assert (state.frame == 258 && state.effects == 0x10b && state.drawflags == 0x142);
+
+	state.origin[0] = 100;
+	state.angles[1] = 15;
+	assert (!HWCL_ProjectPacketPose (&base, origins, angles, &state, true, false));
+	assert (origins[0][0] == 100 && origins[1][0] == 91 && angles[0][1] == 15 && angles[1][1] == 5);
+	assert (!HWCL_ProjectPacketPose (&base, origins, angles, &state, false, false));
+	assert (origins[1][0] == 91 && angles[1][1] == 5);
+	state.origin[0] = -60;
+	state.angles[1] = 90;
+	assert (HWCL_ProjectPacketPose (&base, origins, angles, &state, false, true));
+	assert (origins[0][0] == -60 && origins[1][0] == -60 && angles[0][1] == 90 && angles[1][1] == 90);
 }
 
 static void render_model_selection (void)

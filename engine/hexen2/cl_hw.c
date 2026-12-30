@@ -824,30 +824,25 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 #include "cl_hw_effects.inc"
 
 
-extern void HWCL_ProjectBaseline (entity_state3_t *base, const hwcl_entity_state_t *state);
+extern qboolean HWCL_ProjectPacketPose (entity_state3_t *base, vec3_t origins[2], vec3_t angles[2],
+		const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		qboolean player, qboolean new_update)
 {
 	entity_t *ent = &cl_entities[entitynum];
 	qmodel_t *model;
-	qboolean was_on;
 	qboolean model_changed;
 	qboolean reset;
 
 	model = HWCL_RenderModel (state->modelindex, player ? &hwcl_player_presentation[entitynum - 1] : NULL);
-	was_on = (ent->baseline.flags & BE_ON) != 0;
 	model_changed = ent->model != model;
 	if (model_changed && ent->efrag)
 		R_RemoveEfrags (ent);
-	reset = !was_on || model_changed;
+	reset = HWCL_ProjectPacketPose (&ent->baseline, ent->msg_origins, ent->msg_angles,
+			state, new_update, model_changed);
 	if (reset)
 		ent->forcelink = true;
-
-	HWCL_ProjectBaseline (&ent->baseline, state);
-
-	HWCL_ClockPushPose (ent->msg_origins, ent->msg_angles, state->origin, state->angles,
-			new_update, reset);
 	ent->msgtime = cl.mtime[0];
 	ent->model = model;
 	ent->frame = HWCL_ClampModelFrame (model, state->frame);

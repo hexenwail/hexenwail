@@ -10,7 +10,7 @@
  *
  *     HWCL_Frame       parse whatever arrived: HWCL_ClockEntityUpdate
  *     CL_AdvanceTime   cl.time += host_frametime
- *     HWCL_ApplyState  HWCL_ClockLatch, then HWCL_ClockPushPose per entity
+ *     HWCL_ApplyState  HWCL_ClockLatch, then the shared pose history per entity
  *     CL_RelinkEntities  forcelink: origin = [0]
  *                        else:      origin = [1] + HWCL_LerpPoint () * ([0] - [1])
  *

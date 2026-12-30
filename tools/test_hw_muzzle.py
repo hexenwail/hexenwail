@@ -125,7 +125,7 @@ message untouched; the ravens never slid; the cvar off mid-slide; two
 shots' missiles that could have swapped both dropped.
 
 For the packet entities it compiles cl_hw.c's HWCL_CopyEntity and
-HWCL_ClearEntity (hwcl_entity_state_t and HWCL_ClockPushPose as the
+HWCL_ClearEntity (hwcl_entity_state_t and HWCL_ProjectPacketPose as the
 files have them) and cl_muzzle.c's CL_Muzzle_NewHWEntity,
 CL_Muzzle_HWEntities, CL_Muzzle_BeginFrame, CL_Muzzle_Apply and
 CL_Muzzle_Clear, drives them as HWCL_ApplyState and the relink do, and
@@ -180,7 +180,6 @@ FILES = {
     "tent": "engine/hexen2/cl_hw_tent.inc",
     "muzzleh": "engine/hexen2/cl_muzzle.h",
     "proj": "engine/hexen2/cl_hw_projectiles.inc",
-    "clock": "engine/hexen2/cl_hw_clock.inc",
 }
 
 HARNESS = r'''
@@ -1703,9 +1702,8 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 
 # slice 4: what cl_hw.c's HWCL_CopyEntity and HWCL_ClearEntity and
 # cl_muzzle.c's CL_Muzzle_BeginFrame and CL_Muzzle_Clear need, after the
-# slide types.  hwcl_entity_state_t comes from cl_hw_entities.h, its helpers from
-# cl_hw.c and cl_hw_clock.inc; the model lookup and the player paint are
-# stubbed.
+# slide types. The engine archive projects packet poses; only the model
+# lookup and player paint are stubbed here.
 ENT_STUBS = r"""
 #define MAX_EDICTS 64
 #define BE_ON 1
@@ -1722,7 +1720,8 @@ static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent) { (void) slot
 static qmodel_t *ent_models[16];
 """
 ENT_STUBS_2 = r"""
-extern void HWCL_ProjectBaseline (void *base, const hwcl_entity_state_t *state);
+extern qboolean HWCL_ProjectPacketPose (void *base, vec3_t origins[2], vec3_t angles[2],
+		const hwcl_entity_state_t *state, qboolean advance, qboolean model_changed);
 static qmodel_t *HWCL_RenderModel (int index, const void *player)
 {
 	(void) player;
@@ -2922,7 +2921,7 @@ TENT_FUNCS = ("HWCL_AllocExplosion", "HWCL_TEntMuzzle", "HWCL_UpdateTempEntities
 JUDGE_FUNCS = ("MZ_EffectVelocity", "MZ_Inheritor", "MZ_Attach", "MZ_PrintHW", "MZ_Judge_Shot")
 
 
-def runtime_source(mz, fx, hw, mzh, proj, clock):
+def runtime_source(mz, fx, hw, mzh, proj):
     """cl_muzzle.c's slide types and slot functions, the explosion pool and
     update of cl_hw_tent_fx.inc, and cl_hw_projectiles.inc with cl_hw.c's
     HWCL_LinkPackedProjectiles, as the files have them."""
@@ -2948,7 +2947,6 @@ def runtime_source(mz, fx, hw, mzh, proj, clock):
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
     out += ENT_STUBS + (ROOT / "engine/hexen2/cl_hw_entities.h").read_text() + ENT_STUBS_2
-    out += clock + "\n"
     out += function_body(hw, "HWCL_ClampModelFrame") + "\n"
     out += function_body(hw, "HWCL_TEntLive") + "\n"
     out += "static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org);\n"
@@ -3158,7 +3156,7 @@ def run_fixture(cc, s, td):
 def run_runtime(cc, s, td):
     """cl_muzzle.c's own slot code, compiled against stubs."""
     try:
-        body = runtime_source(s["muzzle"], s["tentfx"], s["clhw"], s["muzzleh"], s["proj"], s["clock"])
+        body = runtime_source(s["muzzle"], s["tentfx"], s["clhw"], s["muzzleh"], s["proj"])
     except ValueError as e:
         return str(e)
     inc = Path(td) / "inc"
@@ -3582,7 +3580,7 @@ MUTANTS = [
      "\t\t\t\tVectorCopy (seen, m->seen);\n", "\t\t\t\t(void) seen;\n", 1),
     # slice 4, cl_hw.c
     ("a model change is not a new entity", "clhw",
-     "\tif (reset && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", "\tif (!was_on && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", 1),
+     "state, new_update, model_changed);", "state, new_update, false);", 1),
     ("a player's slot is judged as a shot", "clhw",
      "\tif (reset && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", "\tif (reset)\n\t\tCL_Muzzle_NewHWEntity (entitynum);", 1),
     ("no packet entity handed over", "clhw",
