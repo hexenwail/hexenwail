@@ -183,14 +183,20 @@ extern void HWCL_ClearTEntModels (void);
 
 /* Resolved on first use and then remembered, found or not: a missing
  * model is one filesystem search per map, not one per explosion. */
+static int HWCL_TryEffectModel (int id, qmodel_t **model)
+{
+	const char *missing = NULL;
+	int status = HWCL_TryTEntModel (id, model, &missing);
+	if (!status && missing)
+		Con_DPrintf ("HexenWorld temp entity model %s not found; "
+				"its effects will not draw\n", missing);
+	return status;
+}
+
 static qmodel_t *HWCL_TEntModel (int id)
 {
 	qmodel_t *model = NULL;
-	const char *missing = NULL;
-	Host_Propagate (HWCL_TryTEntModel (id, &model, &missing));
-	if (missing)
-		Con_DPrintf ("HexenWorld temp entity model %s not found; "
-				"its effects will not draw\n", missing);
+	Host_Propagate (HWCL_TryEffectModel (id, &model));
 	return model;
 }
 
@@ -614,28 +620,27 @@ extern hwcl_blast_budget_t HWCL_BlastBudget (int type, double dt);
 
 _Static_assert (THINGTYPE_ICE == 18 && THINGTYPE_ACID == 21 && THINGTYPE_METEOR == 22,
 		"cl_tent.rs impact materials");
-typedef struct { int model, flags, spread, lift, spin, scale, ice, shatter; } hwcl_impact_chunk_t;
-extern hwcl_impact_chunk_t HWCL_PlanImpactChunk (int material, int shatter);
+typedef struct hwcl_impact_chunk_s hwcl_impact_chunk_t;
+extern int HWCL_TryImpactChunks (const vec3_t pos, int material, int shatter, int count,
+		int (*resolve)(int, qmodel_t **),
+		void (*emit)(qmodel_t *, const vec3_t, int, const hwcl_impact_chunk_t *));
 extern void HWCL_LaunchImpactChunk (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		const hwcl_impact_chunk_t *plan, int (*draw)(void));
 
+static void HWCL_EmitImpactChunk (qmodel_t *model, const vec3_t pos, int material,
+		const hwcl_impact_chunk_t *plan)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_LaunchImpactChunk (ex, pos, cl.time, plan, rand);
+	ex->frameFunc = HWCL_ChunkThink;
+	ex->data = material;
+}
+
 static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int count)
 {
-	if (!count)
-		return;
-	hwcl_impact_chunk_t plan = HWCL_PlanImpactChunk (material, shatter);
-	qmodel_t *model = HWCL_TEntModel (HWM_SPLNTER1 + plan.model);
-	if (!model)
-		return;
-
-	for (int i = 0; i < count; ++i)
-	{
-		hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-		ex->model = model;
-		HWCL_LaunchImpactChunk (ex, pos, cl.time, &plan, rand);
-		ex->frameFunc = HWCL_ChunkThink;
-		ex->data = material;
-	}
+	Host_Propagate (HWCL_TryImpactChunks (pos, material, shatter, count,
+			HWCL_TryEffectModel, HWCL_EmitImpactChunk));
 }
 
 _Static_assert (HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");

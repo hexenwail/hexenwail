@@ -234,7 +234,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
                        HWCL_BoneParticles HWCL_BoneGroup HWCL_LaunchBonePiece \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
-                       HWCL_PlanImpactChunk HWCL_LaunchImpactChunk \
+                       HWCL_TryImpactChunks HWCL_LaunchImpactChunk \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \
                        RenderVis_WalkSoft RenderVis_CullBox h2_rs_bind_pipeline h2_rs_brush h2_rs_sprite_alpha \

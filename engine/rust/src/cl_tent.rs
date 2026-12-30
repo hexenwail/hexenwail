@@ -365,30 +365,43 @@ extern "C" fn launch_bone_piece(
 #[cfg(feature = "cl_hw_serverdata")]
 #[repr(C)]
 struct ImpactChunk {
-    model: i32,
     flags: i32,
     spread: i32,
     lift: i32,
     spin: i32,
     scale: i32,
-    ice: i32,
-    shatter: i32,
+    ice: bool,
+    shatter: bool,
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_PlanImpactChunk"]
-extern "C" fn plan_impact_chunk(material: i32, shatter: i32) -> ImpactChunk {
+#[export_name = "HWCL_TryImpactChunks"]
+extern "C" fn try_impact_chunks(
+    pos: &Vec3, material: i32, shatter: i32, count: i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, &Vec3, i32, &ImpactChunk),
+) -> i32 {
+    if count == 0 { return 0; }
     // These three materials have fixed models. Unlike directed chunks,
     // no percentile is drawn, even if the group loads successfully.
     let debris = crate::cl_debris::select_hw(material, 0);
+    let mut model = core::ptr::null_mut();
+    let status = resolve(7 + debris.model, &mut model); // HWM_SPLNTER1 + debris offset
+    if status != 0 || model.is_null() { return status; }
     let (spread, lift, spin, scale) = match material {
         ICE => (500, -50, 1, if shatter != 0 { 65 } else { 35 }),
         ACID => (250, 200, 4, 45),
         METEOR => (200, 150, 4, 45),
         _ => unreachable!(),
     };
-    ImpactChunk { model: debris.model, flags: debris.flags, spread, lift, spin, scale,
-        ice: (material == ICE) as i32, shatter }
+    let plan = ImpactChunk {
+        flags: debris.flags, spread, lift, spin, scale,
+        ice: material == ICE, shatter: shatter != 0,
+    };
+    for _ in 0..count {
+        emit(model, pos, material, &plan);
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -404,10 +417,10 @@ extern "C" fn launch_impact_chunk(
     ex.skin = 0;
     ex.flags |= plan.flags;
     ex.scale = plan.scale + draw() % 10;
-    if plan.ice != 0 {
+    if plan.ice {
         ex.light = 128;
         ex.end = now + 2.0;
-        if plan.shatter != 0 { ex.end += 3.0; }
+        if plan.shatter { ex.end += 3.0; }
     }
 }
 
