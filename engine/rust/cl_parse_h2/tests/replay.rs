@@ -214,6 +214,25 @@ unsafe fn begin(bytes: &mut [u8]) -> Packet {
 }
 
 #[test]
+fn truncated_lightstyle() {
+    isolated("truncated_lightstyle", || unsafe {
+        let mut wire = [svc::LIGHT_STYLE as u8, 255, b'a', b'z'];
+        let mut packet = begin(&mut wire[..1]);
+        assert!(advance(&mut packet) == BadStyle);
+        assert_eq!((msg_readcount, msg_badread), (1, 1));
+
+        // A missing terminator is a packet error, not a bad index. Both
+        // clients still apply the received frames before reporting it.
+        let mut packet = begin(&mut wire);
+        assert!(advance(&mut packet) == BadRead);
+        assert_eq!((msg_readcount, msg_badread), (4, 1));
+        let style = &(*F.styles)[255];
+        assert_eq!(style.len, 2);
+        assert_eq!((style.average as u8, style.peak as u8), (b'm', b'z'));
+    });
+}
+
+#[test]
 fn sparse_inventory_masks() {
     isolated("sparse_inventory_masks", || unsafe {
         for groups in 0..=u8::MAX {

@@ -102,7 +102,6 @@ int Host_TryPlayerSkin (int slot)
 	Sys_Error ("Unexpected player skin action: %d", slot);
 #endif
 }
-void CL_PacketStyle (int index, const char *map) { CL_SetLightstyle (&cl_lightstyle[index], map); }
 void CL_RecalcView (void) { vid.recalc_refdef = true; }
 void CL_PacketPause (int paused) { VID_HandlePause (paused); }
 const char *CL_ClassModel (int index) { return game_classes[index].model; }

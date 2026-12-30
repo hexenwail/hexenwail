@@ -21,7 +21,7 @@ engine/rust/src/net_udp_socket.rs	#2112: Pass platform-sized handles unchanged a
 engine/rust/src/net_win_h2.rs	#2112: On the network thread, pair each successful Winsock startup with cleanup and use only the installed driver table and live socket handles.
 engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A reservation can restart at offset zero; recompute the print destination after overflow instead of writing before the allocation.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
-engine/rust/src/cl_parse_h2.rs	#2149: The engine thread drains the player sound record before checking the slot against the live client count. Shared playback checks the signed sample index and lends the stack origin only through the checked mixer call.
+engine/rust/src/cl_parse_h2.rs	#2151: Production and replay bind the same 256-entry style array. A checked slot borrows the terminated MSG string only until the synchronous style update completes, without any callback or intervening read.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/pr_builtins.rs	#2113: Read aligned VM vector slots by value before writing any output, including aliased bounds; no borrow crosses a callback.
 engine/rust/src/cl_tent.rs	#2115: Both callers supply four writable sound slots; static names outlive synchronous host callbacks and cancellation stops before advancing.

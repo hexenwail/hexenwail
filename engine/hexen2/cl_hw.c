@@ -21,6 +21,7 @@ extern int HWCL_TryStatic (void);
 extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
+extern int CL_ReadLightstyle (int hw);
 extern int HWCL_TrySound (int service);
 extern int CL_TryDisplay (int service, int hw);
 extern int HWCL_TryPrint (int service);
@@ -1296,12 +1297,7 @@ static void HWCL_ParseServerMessage (void)
 			CL_LatchFixAngle ();
 			break;
 		case HW_SVC_LIGHTSTYLE:
-			{
-				int style = MSG_ReadByte ();
-				const char *map = MSG_ReadString ();
-				if (style >= 0 && style < MAX_LIGHTSTYLES)
-					CL_SetLightstyle (&cl_lightstyle[style], map);
-			}
+			CL_ReadLightstyle (true);
 			break;
 		case HW_SVC_SOUND:
 			Host_Propagate (HWCL_TrySound (svc_sound));

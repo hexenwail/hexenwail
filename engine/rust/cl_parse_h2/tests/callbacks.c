@@ -59,6 +59,7 @@ const struct {
 	const qboolean *active;
 	const int *precache;
 	int gl;
+	lightstyle_t (*styles)[MAX_LIGHTSTYLES];
 	int *stats;
 	vec3_t *viewangles, *velocity, *punch;
 	double *punchtime, *time, *mtime;
@@ -88,6 +89,7 @@ const struct {
 } H2_ParseFields = {
 	&svs.js_protocol19, &cl_shownet.integer, &r_lerpmove.integer, &cls.demoplayback,
 	&cls.demoseeking, &cls.signon, &cls.demorecording, &cls.forcetrack, &bgmtype.string, &sv.active, &precache.integer, PARSE_GL,
+	&cl_lightstyle,
 	cl.stats, &cl.viewangles, cl.mvelocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
 	&cl.viewheight, &cl.crouch, &cl.idealpitch, &cl.idealroll,
 	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
