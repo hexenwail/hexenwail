@@ -2767,6 +2767,27 @@ static void test_effects (void)
 		}
 	}
 
+	for (int final = 0; final <= 1; ++final)
+	{
+		reset_world ();
+		cl.time = 1.25;
+		host_frametime = .125;
+		ex = HWCL_NewExplosion (HWM_BSPARK);
+		ex->startTime = -10;
+		ex->endTime = cl.time + (final ? 1 : 2);
+		ex->frameFunc = HWCL_TelEffectUpdate;
+		srand (42);
+		int first = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_model = 3;
+		HWCL_TelEffectUpdate (ex);
+		cancel_model = 0;
+		expect (host_status == 3 && rand () == first && live_explosions () == 1 &&
+				ex->startTime == -10 && ex->frameFunc == (final ? NULL : HWCL_TelEffectUpdate),
+				"cancelled puff preserves retirement but skips launch and reschedule", final);
+	}
+
 	for (int full = 0; full <= 1; ++full)
 	{
 		reset_world ();

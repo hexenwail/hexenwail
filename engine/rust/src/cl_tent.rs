@@ -1167,11 +1167,15 @@ extern "C" fn init_emitter(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TeleportPuff"]
-extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
-    // HWPUFF_STOP disables future calls, not the current tick's emission.
-    const STOP: i32 = 2;
-    puff_tick(now, dt, 3) as i32 | if end - now <= 1.2 { STOP } else { 0 }
+#[export_name = "HWCL_TryTeleportPuff"]
+extern "C" fn try_teleport_puff(
+    parent: *mut u8, now: f64, dt: f64, end: f64,
+    stop: extern "C" fn(*mut u8), emit: extern "C" fn(*mut u8) -> i32,
+) -> i32 {
+    // Stop future ticks before attempting the final puff. Allocation can
+    // replace the parent, so never clear its callback after emission.
+    if end - now <= 1.2 { stop(parent); }
+    if puff_tick(now, dt, 3) { emit(parent) } else { 0 }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
