@@ -404,106 +404,115 @@ pub unsafe extern "C" fn MSG_BeginReading() {
     MSG_BeginReadingFrom(&raw mut net_message);
 }
 
-// Returns -1 and sets msg_badread if no more characters are available.
-#[no_mangle]
-pub unsafe extern "C" fn MSG_ReadChar() -> c_int {
-    let msg = MSG_READBUF;
-
-    if msg_readcount + 1 > (*msg).cursize {
-        msg_badread = 1;
-        return -1;
+#[forbid(unsafe_code)]
+mod scalar {
+    // The cursor can be rewritten by C. Check it before doing any arithmetic;
+    // a short field consumes nothing, so a narrower read can still succeed.
+    pub(super) fn take<const N: usize>(packet: &[u8], cursor: i32) -> Option<([u8; N], i32)> {
+        let start = usize::try_from(cursor).ok()?;
+        let bytes = packet.get(start..)?.first_chunk::<N>()?;
+        Some((*bytes, i32::try_from(start + N).ok()?))
     }
 
-    let c = *(*msg).data.add(msg_readcount as usize) as i8 as c_int;
-    msg_readcount += 1;
-
-    c
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn MSG_ReadByte() -> c_int {
-    let msg = MSG_READBUF;
-
-    if msg_readcount + 1 > (*msg).cursize {
-        msg_badread = 1;
-        return -1;
+    pub(super) fn signed_byte(bytes: Option<[u8; 1]>) -> i32 {
+        bytes.map_or(-1, |[b]| b as i8 as i32)
     }
 
-    let c = *(*msg).data.add(msg_readcount as usize) as c_int;
-    msg_readcount += 1;
-
-    c
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn MSG_ReadShort() -> c_int {
-    let msg = MSG_READBUF;
-
-    if msg_readcount + 2 > (*msg).cursize {
-        msg_badread = 1;
-        return -1;
+    pub(super) fn byte(bytes: Option<[u8; 1]>) -> i32 {
+        bytes.map_or(-1, |[b]| b as i32)
     }
 
-    // C builds the value in int and then casts to short, so the result is
-    // sign-extended; the byte arithmetic below is the same two's-complement
-    // wrap, spelled in u16 to avoid an overflow.
-    let data = (*msg).data;
-    let i = msg_readcount as usize;
-    let c = (u16::from(*data.add(i)) | (u16::from(*data.add(i + 1)) << 8)) as i16 as c_int;
-
-    msg_readcount += 2;
-
-    c
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn MSG_ReadLong() -> c_int {
-    let msg = MSG_READBUF;
-
-    if msg_readcount + 4 > (*msg).cursize {
-        msg_badread = 1;
-        return -1;
+    pub(super) fn short(bytes: Option<[u8; 2]>) -> i32 {
+        bytes.map_or(-1, |b| i16::from_le_bytes(b) as i32)
     }
 
-    // C sums four int terms whose top one overflows the sign bit for byte
-    // values above 127, which GCC and Clang both wrap.  Going through u32 is
-    // that same wrap without the overflow.
-    let data = (*msg).data;
-    let i = msg_readcount as usize;
-    let c = (u32::from(*data.add(i))
-        | (u32::from(*data.add(i + 1)) << 8)
-        | (u32::from(*data.add(i + 2)) << 16)
-        | (u32::from(*data.add(i + 3)) << 24)) as c_int;
-
-    msg_readcount += 4;
-
-    c
-}
-
-/// Bounds-checked like every sibling reader: a truncated float read sets
-/// msg_badread and returns 0 rather than taking the four bytes past the end
-/// of the message.  It used to have no check at all (r37 audit, bug 19).
-#[no_mangle]
-pub unsafe extern "C" fn MSG_ReadFloat() -> c_float {
-    let msg = MSG_READBUF;
-
-    if msg_readcount + 4 > (*msg).cursize {
-        msg_badread = 1;
-        return 0.0;
+    pub(super) fn long(bytes: Option<[u8; 4]>) -> i32 {
+        bytes.map_or(-1, i32::from_le_bytes)
     }
 
-    let data = (*msg).data;
-    let i = msg_readcount as usize;
-
-    let mut b = [0u8; 4];
-    b[0] = *data.add(i);
-    b[1] = *data.add(i + 1);
-    b[2] = *data.add(i + 2);
-    b[3] = *data.add(i + 3);
-    msg_readcount += 4;
-
-    c_float::from_bits(u32::from_le_bytes(b))
+    pub(super) fn float(bytes: Option<[u8; 4]>) -> f32 {
+        bytes.map_or(0.0, f32::from_le_bytes)
+    }
 }
+
+#[deny(unsafe_op_in_unsafe_fn)]
+mod scalar_readers {
+    use super::{c_float, c_int, msg_badread, msg_readcount, scalar, MSG_READBUF};
+
+    /// # Safety
+    /// The caller must uphold `MSG_ReadChar`'s message and reader-state contract.
+    #[inline]
+    unsafe fn next<const N: usize>() -> Option<[u8; N]> {
+        // SAFETY: the engine thread owns the reader state and the selected
+        // descriptor stays live and stable for this call.
+        let (data, len, cursor) = unsafe {
+            let msg = MSG_READBUF;
+            ((*msg).data, (*msg).cursize, msg_readcount)
+        };
+        let packet = if len > 0 {
+            // SAFETY: the caller supplies one initialized, immutable extent.
+            // Positive c_int lengths fit isize; an empty buffer may be null.
+            unsafe { core::slice::from_raw_parts(data, len as usize) }
+        } else {
+            &[]
+        };
+        let Some((bytes, end)) = scalar::take(packet, cursor) else {
+            // SAFETY: exclusive reader state; no callback can intervene.
+            unsafe { msg_badread = 1 };
+            return None;
+        };
+        // SAFETY: same exclusive access. Success never clears a prior error.
+        unsafe { msg_readcount = end };
+        Some(bytes)
+    }
+
+    /// # Safety
+    /// Call on the engine thread with exclusive, non-reentrant access to the
+    /// reader globals. The selected `SizeBufC` must be live, aligned and stable
+    /// for the call. For positive `cursize`, `data` must cover that many
+    /// initialized bytes in one allocation, readable and unchanged for the call.
+    #[no_mangle]
+    pub unsafe extern "C" fn MSG_ReadChar() -> c_int {
+        // SAFETY: the caller provides the selected message and reader state.
+        scalar::signed_byte(unsafe { next() })
+    }
+
+    /// # Safety
+    /// The caller must uphold `MSG_ReadChar`'s message and reader-state contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn MSG_ReadByte() -> c_int {
+        // SAFETY: same contract as MSG_ReadChar.
+        scalar::byte(unsafe { next() })
+    }
+
+    /// # Safety
+    /// The caller must uphold `MSG_ReadChar`'s message and reader-state contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn MSG_ReadShort() -> c_int {
+        // SAFETY: same contract as MSG_ReadChar.
+        scalar::short(unsafe { next() })
+    }
+
+    /// # Safety
+    /// The caller must uphold `MSG_ReadChar`'s message and reader-state contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn MSG_ReadLong() -> c_int {
+        // SAFETY: same contract as MSG_ReadChar.
+        scalar::long(unsafe { next() })
+    }
+
+    /// A truncated float sets msg_badread and returns positive zero.
+    ///
+    /// # Safety
+    /// The caller must uphold `MSG_ReadChar`'s message and reader-state contract.
+    #[no_mangle]
+    pub unsafe extern "C" fn MSG_ReadFloat() -> c_float {
+        // SAFETY: same contract as MSG_ReadChar.
+        scalar::float(unsafe { next() })
+    }
+}
+
+pub use scalar_readers::{MSG_ReadByte, MSG_ReadChar, MSG_ReadFloat, MSG_ReadLong, MSG_ReadShort};
 
 /// The two string readers each own a 2048-byte static buffer, exactly as the C
 /// does -- so they do not clobber one another -- and the returned pointer is

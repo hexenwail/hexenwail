@@ -65,7 +65,7 @@ if ! cargo test --release --offline --manifest-path "$crate/msg_io/Cargo.toml" >
 	cat "$replay_log" >&2
 	exit 1
 fi
-for t in packets_from_c signed_wire_grid all_usercmd_masks string_buffers_and_caps; do
+for t in packets_from_c scalar_truncation signed_wire_grid all_usercmd_masks string_buffers_and_caps; do
 	grep -Fxq "test $t ... ok" "$replay_log" || {
 		echo "FAIL: $t did not run and pass" >&2
 		cat "$replay_log" >&2
@@ -77,7 +77,7 @@ if [ "$records" -lt 300 ]; then
 	echo "FAIL: msg_io fixture has $records records, below the 300 floor" >&2
 	exit 1
 fi
-echo "  4/4 tests ok ($records records; per-operation floors in replay.rs)"
+echo "  5/5 tests ok ($records records; per-operation floors in replay.rs)"
 
 echo
 echo "== 2b. re-derive the shared and HexenWorld packets from both C builds =="
