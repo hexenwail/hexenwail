@@ -155,6 +155,7 @@ for target in hexenwail h2ded hwsv; do
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
+                       HWCL_LaunchPuff HWCL_StepPuff \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
@@ -188,20 +189,39 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
+                       HWCL_Flight \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
+                       HWCL_ReadReflections HWCL_ReadChain \
                        HWCL_RetireDownload \
+                       HWCL_ChunkVolume HWCL_DirectedChunk HWCL_VolumeChunk \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
+                       HWCL_InitSpellBall \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
+                       HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportSmoke \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
+                       HWCL_InitShock \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
+                       HWCL_ScheduleGrenadePiece \
                        HWCL_StepChunk HWCL_EmitPurifyRing HWCL_EmitAcidPuff HWCL_TeleportPuff \
+                       HWCL_MeteorBudget HWCL_LaunchMeteor HWCL_MeteorImpact HWCL_MeteorBurst \
+                       HWCL_RavenSmoke \
+                       HWCL_TEntHexen2Type \
+                       CL_EmitImpact \
+                       HWCL_SwordFrame HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
+                       HWCL_AcidBurst HWCL_AcidChunk \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
+                       HWCL_PlaceFlame HWCL_SpiralFlame \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
+                       HWCL_InitBlastSprite \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
+                       HWCL_LaunchGib \
                        HWCL_FindOrigin \
+                       HWCL_PurifySprite HWCL_LineSprite \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
+                       HWCL_BoneGhost HWCL_BoneShard \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
+                       HWCL_LaunchImpactChunk \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \
                        RenderVis_WalkSoft RenderVis_CullBox h2_rs_bind_pipeline h2_rs_brush h2_rs_sprite_alpha \

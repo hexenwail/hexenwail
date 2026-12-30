@@ -63,10 +63,6 @@ enum
 	HWTE_COUNT
 };
 
-/* The Hexen II client's number for its own TE_STREAM_LIGHTNING_SMALL
- * (cl_tent.rs). */
-#define HWTE_H2_STREAM_LIGHTNING_SMALL	24
-
 /* Fixed payload sizes in bytes after the type byte, for every type whose
  * layout does not depend on its own contents.  0 means "not fixed": either
  * handled explicitly below or not a HexenWorld temp entity at all.  On the
@@ -124,24 +120,8 @@ static const unsigned char hwte_fixed_size[HWTE_COUNT] =
 	[HWTE_ACID_BLOB_FLY]	= 6 + 3,
 };
 
-/* Types the Hexen II renderer already handles with the same payload. */
-static int HWCL_TEntHexen2Type (int type)
-{
-	switch (type)
-	{
-	case HWTE_SPIKE: case HWTE_SUPERSPIKE: case HWTE_EXPLOSION:
-	case HWTE_LIGHTNING1: case HWTE_LIGHTNING2: case HWTE_LIGHTNING3:
-	case HWTE_WIZSPIKE: case HWTE_KNIGHTSPIKE:
-	case HWTE_LAVASPLASH: case HWTE_TELEPORT:
-		return type;
-	case HWTE_STREAM_LIGHTNING_SMALL:
-		return HWTE_H2_STREAM_LIGHTNING_SMALL;
-	default:
-		if (type >= HWTE_STREAM_CHAIN && type <= HWTE_STREAM_FAMINE)
-			return type;
-		return -1;
-	}
-}
+/* cl_tent.rs owns the shared payload IDs and the small-lightning remap. */
+extern int HWCL_TEntHexen2Type (int type);
 
 static void HWCL_SkipBytes (int count)
 {
@@ -149,14 +129,25 @@ static void HWCL_SkipBytes (int count)
 		MSG_ReadByte ();
 }
 
+/* Keep the active protocol's coordinate reader and MSG cursor in C. */
+static int HWCL_ReadBeamPoint (vec3_t point)
+{
+	HWCL_ReadCoords (point);
+	return !msg_badread;
+}
+
+extern int HWCL_ReadReflections (vec3_t points[4], unsigned char reflections, int (*read_point)(vec3_t));
+extern int HWCL_ReadChain (vec3_t points[9], int (*read_point)(vec3_t));
+
 /* An effect that read more or fewer bytes than hwte_fixed_size[] says.  A
  * bug in this file if it is ever non-zero; hw_tent_test.c asserts it. */
 static int hwte_size_mismatches;
 
 #include "cl_hw_tent_fx.inc"
 
-extern void CL_EmitImpact (vec3_t pos, const char *script, int impacts,
-			   int color, int particles, int blood);
+_Static_assert (HWTE_GUNSHOT == 2 && HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13,
+		"cl_tent.rs impact kinds");
+extern void CL_EmitImpact (vec3_t pos, int kind, unsigned char impacts);
 
 /* Returns false only for a type byte no HexenWorld server sends, where the
  * payload size is unknowable and the caller must drop the rest of the
@@ -164,7 +155,7 @@ extern void CL_EmitImpact (vec3_t pos, const char *script, int impacts,
 static qboolean HWCL_ParseTempEntity (void)
 {
 	vec3_t	pos;
-	int	type, h2type, count, i, ent, start, allocs, streams;
+	int	type, h2type, count, ent, start, allocs, streams;
 
 	type = MSG_ReadByte ();
 	if (msg_badread)
@@ -181,17 +172,11 @@ static qboolean HWCL_ParseTempEntity (void)
 	{
 	case HWTE_GUNSHOT:
 	case HWTE_BLOOD:
-		count = MSG_ReadByte ();
-		HWCL_ReadCoords (pos);
-		if (!msg_badread)
-			CL_EmitImpact (pos, type == HWTE_GUNSHOT ? "te_gunshot" : "te_blood",
-				       count, type == HWTE_GUNSHOT ? 0 : 73, 20 * count, type == HWTE_BLOOD);
-		return true;
-
 	case HWTE_LIGHTNINGBLOOD:
+		count = type == HWTE_LIGHTNINGBLOOD ? 1 : MSG_ReadByte ();
 		HWCL_ReadCoords (pos);
 		if (!msg_badread)
-			CL_EmitImpact (pos, "te_lightningblood", 1, 225, 50, true);
+			CL_EmitImpact (pos, type, count);
 		return true;
 
 	case HWTE_TAREXPLOSION:
@@ -204,52 +189,30 @@ static qboolean HWCL_ParseTempEntity (void)
 
 	case HWTE_SUNSTAFF_CHEAP:
 	{
-		/* entity, reflect count, then 2 + reflect_count points.  The
-		 * original client read these as coords when it found the entity
-		 * and as shorts when it did not -- the same 2 bytes either way.
-		 * It kept them as whole units (a short), and had room for four:
-		 * a reflect count over 2 overran its array.  Every point is
-		 * still consumed here; only the first four are kept, which is
-		 * as many beams as the original could draw without the overrun. */
 		vec3_t	points[4];
 
 		ent = MSG_ReadShort ();
 		count = MSG_ReadByte ();
-		for (i = 0; i < 2 + count && !msg_badread; i++)
+		if (!msg_badread)
 		{
-			HWCL_ReadCoords (pos);
-			if (i < 4)
-			{
-				points[i][0] = (short)pos[0];
-				points[i][1] = (short)pos[1];
-				points[i][2] = (short)pos[2];
-			}
+			int beams = HWCL_ReadReflections (points, count, HWCL_ReadBeamPoint);
+			if (beams > 0 && cl.worldmodel)
+				HWCL_TEntSunstaffCheap (ent, points, beams);
 		}
-		if (!msg_badread && cl.worldmodel)
-			HWCL_TEntSunstaffCheap (ent, points, (count < 2 ? count : 2) + 1);
 		return true;
 	}
 
 	case HWTE_CHAINLIGHTNING:
 	{
-		/* entity, then points until an all-zero one, which ends the list
-		 * and is itself on the wire (lightwp.hc writes 0 0 0 last).  The
-		 * original kept at most 9 targets, the rest read and dropped. */
-		vec3_t	points[10];
-		int	numTargs = 0;
+		vec3_t points[9];
 
 		ent = MSG_ReadShort ();
-		for (i = 0; !msg_badread; i++)
+		if (!msg_badread)
 		{
-			HWCL_ReadCoords (pos);
-			if (!pos[0] && !pos[1] && !pos[2])
-				break;
-			VectorCopy (pos, points[numTargs]);
-			if (numTargs < 9)
-				numTargs++;
+			int targets = HWCL_ReadChain (points, HWCL_ReadBeamPoint);
+			if (targets > 1 && cl.worldmodel)
+				HWCL_TEntChainLightning (ent, points, targets);
 		}
-		if (!msg_badread && cl.worldmodel)
-			HWCL_TEntChainLightning (ent, points, numTargs);
 		return true;
 	}
 

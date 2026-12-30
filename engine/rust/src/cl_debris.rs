@@ -26,6 +26,16 @@ pub(crate) struct Debris {
     pub flags: i32,
 }
 
+// VectorScale evaluated the random multiplier once per axis in both engines.
+// Round each product to float before adding the next three jitter draws.
+pub(crate) fn directed_velocity(source: [f32; 3], mut random: impl FnMut() -> i32) -> [f32; 3] {
+    let mut velocity = source.map(|v| (v as f64 * (0.8 + (random() % 4) as f64 / 10.0)) as f32);
+    for v in &mut velocity {
+        *v += (random() % 140 - 70) as f32;
+    }
+    velocity
+}
+
 // Both callers supply rand() % 100 at the original point in their draw order.
 // Round to float *before* comparing with double literals, notably .42 and .84.
 pub(crate) fn select(material: i32, hundredth: i32) -> Debris {
@@ -79,22 +89,24 @@ pub(crate) extern "C" fn HWCL_SelectDebris(material: i32, hundredth: i32) -> Deb
     select(match material { 25 => 9, 24 => 1, other => other }, hundredth)
 }
 
+// Contiguous in the HW model cache; H2 resolves the same entries by name.
+pub(crate) const MODELS: [&core::ffi::CStr; 39] = [
+    c"models/splnter1.mdl", c"models/splnter2.mdl", c"models/splnter3.mdl", c"models/splnter4.mdl",
+    c"models/shard1.mdl", c"models/shard2.mdl", c"models/shard3.mdl", c"models/shard4.mdl", c"models/shard5.mdl",
+    c"models/metlchk1.mdl", c"models/metlchk2.mdl", c"models/metlchk3.mdl", c"models/metlchk4.mdl",
+    c"models/flesh1.mdl", c"models/flesh2.mdl", c"models/flesh3.mdl",
+    c"models/schunk1.mdl", c"models/schunk2.mdl", c"models/schunk3.mdl", c"models/schunk4.mdl",
+    c"models/clshard1.mdl", c"models/clshard2.mdl", c"models/clshard3.mdl", c"models/clshard4.mdl",
+    c"models/leafchk1.mdl", c"models/leafchk2.mdl", c"models/leafchk3.mdl",
+    c"models/hay1.mdl", c"models/hay2.mdl", c"models/hay3.mdl",
+    c"models/clthchk1.mdl", c"models/clthchk2.mdl", c"models/clthchk3.mdl",
+    c"models/shard.mdl", c"models/tempmetr.mdl", c"models/sucwp2p.mdl",
+    c"models/sflesh1.mdl", c"models/sflesh2.mdl", c"models/sflesh3.mdl",
+];
+
 impl Debris {
     #[cfg(feature = "engine_storage")]
     pub(crate) fn name(&self) -> &'static core::ffi::CStr {
-        const NAMES: [&core::ffi::CStr; 39] = [
-            c"models/splnter1.mdl", c"models/splnter2.mdl", c"models/splnter3.mdl", c"models/splnter4.mdl",
-            c"models/shard1.mdl", c"models/shard2.mdl", c"models/shard3.mdl", c"models/shard4.mdl", c"models/shard5.mdl",
-            c"models/metlchk1.mdl", c"models/metlchk2.mdl", c"models/metlchk3.mdl", c"models/metlchk4.mdl",
-            c"models/flesh1.mdl", c"models/flesh2.mdl", c"models/flesh3.mdl",
-            c"models/schunk1.mdl", c"models/schunk2.mdl", c"models/schunk3.mdl", c"models/schunk4.mdl",
-            c"models/clshard1.mdl", c"models/clshard2.mdl", c"models/clshard3.mdl", c"models/clshard4.mdl",
-            c"models/leafchk1.mdl", c"models/leafchk2.mdl", c"models/leafchk3.mdl",
-            c"models/hay1.mdl", c"models/hay2.mdl", c"models/hay3.mdl",
-            c"models/clthchk1.mdl", c"models/clthchk2.mdl", c"models/clthchk3.mdl",
-            c"models/shard.mdl", c"models/tempmetr.mdl", c"models/sucwp2p.mdl",
-            c"models/sflesh1.mdl", c"models/sflesh2.mdl", c"models/sflesh3.mdl",
-        ];
-        NAMES[self.model as usize]
+        MODELS[self.model as usize]
     }
 }

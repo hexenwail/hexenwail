@@ -21,6 +21,87 @@ const EXPLODE: i32 = 3;
 const TAR: i32 = 4;
 const WIZ: i32 = 7;
 const KNIGHT: i32 = 8;
+const LIGHTNING1: i32 = 5;
+const LIGHTNING2: i32 = 6;
+const LIGHTNING3: i32 = 9;
+const LAVA_SPLASH: i32 = 10;
+const TELEPORT_SPLASH: i32 = 11;
+const SMALL_LIGHTNING: i32 = 24;
+const CHAIN: i32 = 25;
+const FAMINE: i32 = 32;
+
+// Only identical payloads can enter the H2 decoder. In particular HW gunshot
+// carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TEntHexen2Type"]
+extern "C" fn hexen2_type(wire: i32) -> i32 {
+    match wire {
+        SPIKE | SUPER | EXPLODE | WIZ | KNIGHT | LIGHTNING1 | LIGHTNING2 | LIGHTNING3
+        | LAVA_SPLASH | TELEPORT_SPLASH | CHAIN..=FAMINE => wire,
+        62 => SMALL_LIGHTNING,
+        _ => -1,
+    }
+}
+
+const FLESH: i32 = 4;
+const ICE: i32 = 18;
+const ACID: i32 = 21;
+const METEOR: i32 = 22;
+const GREEN_FLESH: i32 = 23;
+
+pub(crate) enum ChunkTrails {
+    Hexen2,
+    HexenWorld,
+}
+
+impl ChunkTrails {
+    // Both clients draw with H2 renderer IDs. Only meteor smoke survives
+    // contact; HW additionally jitters the start of that trail in C.
+    pub(crate) fn trail(self, material: i32, moving: bool) -> Option<i32> {
+        match material {
+            METEOR => Some(1), // smoke
+            _ if !moving => None,
+            ICE => Some(8),
+            FLESH => Some(match self {
+                Self::Hexen2 => 17,    // bloodshot
+                Self::HexenWorld => 2, // blood
+            }),
+            ACID | GREEN_FLESH => Some(match self {
+                Self::Hexen2 => 16,     // acid ball
+                Self::HexenWorld => 18, // grenade smoke
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct Flight {
+    angles: Vec3,
+    velocity: Vec3,
+    duration: f64,
+}
+
+// Compute once per packet, including for the two-model axe and ice shots.
+// Keep the float roundings before the degree conversion and duration scale.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_Flight"]
+extern "C" fn flight(
+    yaw: i32, pitch: i32, length: i32, speed: i32, seconds: f64,
+    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+) -> Flight {
+    let radians = |byte: i32| (byte as f64 * 6.28 / 256.0) as f32;
+    let degrees = |rad: f32| ((rad * 360.0) as f64 / 6.28) as f32;
+    let (yaw, pitch) = (radians(yaw), radians(pitch));
+    let mut velocity = [0.0; 3];
+    direction(yaw, pitch, speed as f32, &mut velocity);
+    Flight {
+        angles: [degrees(pitch), degrees(yaw), 0.0],
+        velocity,
+        duration: (length as f64 * 0.01) as f32 as f64 * seconds,
+    }
+}
 
 // Numeric prefix of hwcl_explosion_t. The model, callbacks and renderer
 // state stay in C and are not borrowed during the motion step.
@@ -43,6 +124,132 @@ struct ExplosionMotion {
     animation: i32,
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BoneGhost"]
+extern "C" fn bone_ghost(
+    ex: &mut ExplosionMotion, direction: &Vec3, now: f64, frames: i32, rolls: &[i32; 3],
+) {
+    for i in 0..3 {
+        let offset = (rolls[i] % 40 - 20) as f32;
+        ex.origin[i] = (ex.origin[i] + offset) - 8.0 * direction[i];
+        ex.velocity[i] = offset;
+    }
+    ex.velocity[2] += 30.0;
+    ex.flags = 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+    ex.light = 128;
+    ex.start = now;
+    ex.end = now + frames as f64 * 0.1;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BoneShard"]
+extern "C" fn bone_shard(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 13]) {
+    for i in 0..3 {
+        let speed = (300 + rolls[2 * i] % 400) as f32;
+        ex.velocity[i] = if rolls[2 * i + 1] & 1 != 0 { -speed } else { speed };
+        ex.angles[i] = (rolls[7 + i] % 700) as f32;
+        ex.angular_velocity[i] = (rolls[10 + i] % 700) as f32;
+    }
+    ex.start = now;
+    // Keep Hexenwail's bounded lifetime, not Raven's overflowing rand() * 50.
+    ex.end = now + (rolls[6] % 50) as f64 / 100.0;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LaunchImpactChunk"]
+extern "C" fn launch_impact_chunk(
+    ex: &mut ExplosionMotion, now: f64, ice: i32, shatter: i32, rolls: &[i32; 10],
+) {
+    // Both effects draw velocity, orientation, spin, then scale in that order.
+    let (spread, lift, spin) = if ice != 0 { (500, -50, 1) } else { (200, 150, 4) };
+    ex.velocity[0] = (rolls[0] % (2 * spread) - spread) as f32;
+    ex.velocity[1] = (rolls[1] % (2 * spread) - spread) as f32;
+    ex.velocity[2] = (rolls[2] % 200 + lift) as f32;
+    for i in 0..3 {
+        ex.angles[i] = (rolls[3 + i] % 360) as f32;
+        ex.angular_velocity[i] = ((rolls[6 + i] % 850 - 425) * spin) as f32;
+    }
+    ex.skin = 0;
+    ex.start = now;
+    if ice != 0 {
+        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+        ex.light = 128;
+        ex.scale = (if shatter != 0 { 65 } else { 35 }) + rolls[9] % 10;
+        ex.end = now + 2.0;
+        if shatter != 0 { ex.end += 3.0; }
+    } else {
+        ex.scale = 45 + rolls[9] % 10;
+        ex.end = now + 4.0;
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ChunkVolume"]
+extern "C" fn chunk_volume(size: &Vec3, scale: &mut i32) -> i32 {
+    let volume = size[0] * size[1] * size[2];
+    *scale = if volume < 5000.0 { 20 } else if volume < 50000.0 { 45 }
+        else if volume < 500000.0 { 50 } else if volume < 1000000.0 { 75 } else { 100 };
+    // Truncate before tripling: a box smaller than 8192 emits nothing.
+    let pieces = (volume / 8192.0) as i32;
+    if volume < 50000.0 { pieces.max(0) * 3 } else { pieces.min(30) }
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+#[export_name = "HWCL_DirectedChunk"]
+extern "C" fn directed_chunk(ex: &mut ExplosionMotion, source: &Vec3, count: i32, rolls: &[i32; 13]) {
+    let mut cursor = 0;
+    ex.velocity = crate::cl_debris::directed_velocity(*source, || {
+        let roll = rolls[cursor];
+        cursor += 1;
+        roll
+    });
+    for i in 0..3 {
+        ex.angles[i] = (rolls[6 + i] % 360) as f32;
+        ex.angular_velocity[i] = (rolls[9 + i] % 850 - 425) as f32;
+    }
+    ex.scale = (30.0 + 100.0 * (count as f64 / 40.0) + (rolls[12] % 40) as f64) as i32;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_VolumeChunk"]
+extern "C" fn volume_chunk(ex: &mut ExplosionMotion, size: &Vec3, scale: i32, unit: f64, rolls: &[i32; 12]) {
+    for i in 0..3 {
+        ex.origin[i] = (ex.origin[i] as f64 + rolls[i] as f64 * unit * size[i] as f64) as f32;
+        let spread = if i == 2 { 490.0 } else { 420.0 };
+        ex.velocity[i] = (-210.0 + rolls[3 + i] as f64 * unit * spread) as f32;
+        ex.angles[i] = (rolls[6 + i] % 360) as f32;
+        ex.angular_velocity[i] = (rolls[9 + i] % 1200) as f32;
+    }
+    ex.scale = scale;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_SwordFrame"]
+extern "C" fn sword_frame(now: f64) -> f32 {
+    (16 + (now * 20.0) as i32 % 13) as f32
+}
+
+// Called after the trail, when this draw's frame has already been selected.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_StepShot"]
+extern "C" fn step_shot(ex: &mut ExplosionMotion, trail: i32, data: &mut f32, now: f64, dt: f64) {
+    const BLOOD: i32 = 2;
+    const VORPAL: i32 = 11;
+    match trail {
+        BLOOD => {
+            ex.scale = (ex.scale as f64 - dt / 0.3 * 60.0) as i32;
+            if ex.scale <= 0 { ex.end = now - 1.0; }
+        }
+        VORPAL => {
+            *data = sword_frame(now);
+            ex.flags |= 7; // MLS_ABSLIGHT
+            ex.light = 128;
+            ex.skin = 1 - ((now * 20.0) as i32 & 1);
+        }
+        _ => {}
+    }
+}
+
 // Called after any collision sound or blood splash, before the trail draws.
 // Return H2 renderer trail numbers, not the original HW wire numbering.
 #[cfg(feature = "cl_hw_serverdata")]
@@ -50,11 +257,6 @@ struct ExplosionMotion {
 extern "C" fn step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
 ) -> i32 {
-    const FLESH: i32 = 4;
-    const ICE: i32 = 18;
-    const ACID: i32 = 21;
-    const METEOR: i32 = 22;
-    const GREEN_FLESH: i32 = 23;
     if moving == 0 {
         ex.velocity = [0.0; 3];
         ex.angular_velocity = [0.0; 3];
@@ -75,14 +277,64 @@ extern "C" fn step_chunk(
         // Preserve the intermediate float rounding of the two C assignments.
         ex.velocity[2] = (ex.velocity[2] as f64 + fall * 0.5) as f32;
     }
-    match material {
-        METEOR => 1, // Smoke even at rest; the host jitters its origin.
-        _ if moving == 0 => -1,
-        FLESH => 2,
-        ICE => 8,
-        ACID | GREEN_FLESH => 18,
-        _ => -1,
+    ChunkTrails::HexenWorld.trail(material, moving != 0).unwrap_or(-1)
+}
+
+// The caller supplies the original integer rand()/RAND_MAX draws. Raven
+// stored each jitter in a float before adding it to the double clock.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ScheduleGrenadePiece"]
+extern "C" fn schedule_grenade_piece(
+    ex: &mut ExplosionMotion, power: &mut f32, now: f64, frames: i32,
+    rising: i32, delay_roll: i32, duration_roll: i32,
+) -> i32 {
+    ex.velocity = [0.0; 3];
+    ex.acceleration = [0.0; 3];
+    if *power < 70.0 { *power = 70.0; }
+    let strength = (*power - 69.0) as f64;
+    let jitter = if rising != 0 {
+        ex.start = now + (1.0 - strength / 200.0) * 1.5 - 0.2;
+        (duration_roll as f64 * 0.4 - 0.2) as f32
+    } else {
+        let delay = (delay_roll as f64 * 0.2 - 0.1) as f32;
+        ex.start = now + (1.0 - strength / 180.0 + delay as f64 - 0.3) * 1.25;
+        if ex.start < now { ex.start = now; }
+        (duration_roll as f64 * 0.4 - 0.4) as f32
+    };
+    ex.end = ex.start + frames as f64 * 0.1 + jitter as f64;
+    if rising == 0 && frames > 14 {
+        ex.start -= 0.4;
+        ex.end -= 0.4;
     }
+    (*power > 71.0) as i32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn lit_sprite(ex: &mut ExplosionMotion, start: f64, frames: i32, interval: f64, scale: i32) {
+    ex.flags |= 7; // MLS_ABSLIGHT
+    ex.light = 128;
+    ex.skin = 0;
+    ex.scale = scale;
+    ex.start = start;
+    ex.end = start + frames as f64 * interval;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PurifySprite"]
+extern "C" fn purify_sprite(ex: &mut ExplosionMotion, now: f64, frames: i32) {
+    lit_sprite(ex, now, frames, 0.05, 100);
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LineSprite"]
+extern "C" fn line_sprite(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, index: i32, count: i32, roll: f64,
+) {
+    // Both halves begin at index zero. Round the ratio to float before
+    // promoting for the original double-precision delay and scale math.
+    let ratio = (index as f32 / count as f32) as f64;
+    let scale = 200 - (150.0 * ratio) as i32;
+    lit_sprite(ex, now + ratio * 0.75, frames, 0.025 + roll * 0.01, scale);
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -91,6 +343,56 @@ extern "C" fn emit_purify_ring(dt: f64, roll: i32) -> i32 {
     // The host draws once after the trail, even at a guaranteed spawn rate.
     let rate = if dt <= 0.05 { 20.0 } else { 8.0 };
     (roll as f64 / 100.0 < rate * dt) as i32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MeteorBudget"]
+extern "C" fn meteor_budget(dt: f64, last_roll: &mut i32) -> i32 {
+    let rate = if dt <= 0.05 { 16.0 } else { 8.0 };
+    let chance = (dt / 0.4 * rate) as f32;
+    let whole = chance as i32;
+    let fraction = chance - whole as f32;
+    // The original rejects only rolls strictly above the float threshold.
+    *last_roll = if fraction > 0.0 { (fraction * 100.0) as i32 } else { -1 };
+    whole + (fraction > 0.0) as i32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LaunchMeteor"]
+extern "C" fn launch_meteor(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 6]) {
+    for i in 0..2 {
+        ex.origin[i] += (rolls[i] % 160 - 80) as f32;
+        ex.velocity[i] = (rolls[i + 2] % 180 - 90) as f32;
+    }
+    ex.start = now;
+    ex.end = now + 2.0;
+    ex.angular_velocity = [800.0; 3];
+    ex.velocity[2] = (-1600 - rolls[4] % 200) as f32;
+    ex.scale = 200 + rolls[5] % 120;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MeteorImpact"]
+extern "C" fn meteor_impact(distance: &mut f32, dt: f64) -> i32 {
+    *distance = (*distance as f64 - 1600.0 * dt) as f32;
+    if dt <= 0.05 { 12 } else { 5 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MeteorBurst"]
+extern "C" fn meteor_burst(
+    ex: &mut ExplosionMotion, centre: &Vec3, now: f64, frames: i32,
+    light: i32, scale: i32, delay: i32,
+) {
+    for i in 0..3 {
+        ex.velocity[i] = (ex.origin[i] - centre[i]) * 12.0;
+    }
+    ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+    ex.light = 160 + light;
+    ex.skin = 0;
+    ex.scale = 80 + scale;
+    ex.start = now + delay as f64 / 200.0;
+    ex.end = ex.start + frames as f64 * 0.03;
 }
 
 // Only the tick we land on can emit. Do not replay skipped tenths.
@@ -107,11 +409,137 @@ extern "C" fn emit_acid_puff(now: f64, dt: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_RavenSmoke"]
+extern "C" fn raven_smoke(ex: &mut ExplosionMotion, now: f64, lifetime: f64, dying: i32, puff: i32) {
+    // Use the original puff index even if a sibling model failed to load.
+    if dying != 0 {
+        ex.velocity[1] = (1.0 - puff as f32) * 8.0;
+        ex.velocity[2] = -10.0;
+    } else {
+        ex.origin[2] -= 5.0 * puff as f32;
+        ex.velocity[2] = 8.0;
+    }
+    ex.start = now;
+    ex.end = now + lifetime;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TeleportPuff"]
 extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
     // HWPUFF_STOP disables future calls, not the current tick's emission.
     const STOP: i32 = 2;
     puff_tick(now, dt, 3) as i32 | if end - now <= 1.2 { STOP } else { 0 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+const MISSILE: i32 = 1;
+#[cfg(feature = "cl_hw_serverdata")]
+const TELEPORT: i32 = 2;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MissileFlash"]
+extern "C" fn missile_flash(ex: &mut ExplosionMotion, now: f64, spin: i32, scale: i32) {
+    ex.animation = MISSILE;
+    ex.start = now;
+    ex.end = now + 2.0;
+    // Preserve the original 15-bit spin range even on 31-bit rand() hosts.
+    ex.angular_velocity[2] = (spin & 0x7fff) as f32 * 360.0 + 360.0;
+    ex.light = 128;
+    ex.scale = 80 + scale % 40;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TeleportFlash"]
+extern "C" fn teleport_flash(ex: &mut ExplosionMotion, now: f64, skin: i32, skin_count: i32) {
+    ex.animation = TELEPORT;
+    ex.start = now;
+    ex.end = now + 2.0;
+    // Out-of-range wire skins must not reach the renderer's external skin lookup.
+    ex.skin = if (0..skin_count).contains(&skin) { skin } else { 0 };
+    ex.scale = 100;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TeleportSmoke"]
+extern "C" fn teleport_smoke(ex: &mut ExplosionMotion, now: f64, x: f32, y: f32, layer: i32) {
+    ex.origin[2] += 64.0 * layer as f32;
+    ex.velocity = [x * 10.0, y * 10.0, 0.0];
+    ex.start = now;
+    ex.end = now + 0.5;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+const SWORD: i32 = 3;
+#[cfg(feature = "cl_hw_serverdata")]
+const ZAP: i32 = 4;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitShock"]
+extern "C" fn init_shock(ex: &mut ExplosionMotion, now: f64, animation: i32, skin: i32) {
+    let chain = animation == ZAP;
+    ex.animation = animation;
+    ex.start = now;
+    ex.end = now + if chain { 0.3 } else { 1.0 };
+    ex.flags |= 7; // MLS_ABSLIGHT
+    ex.light = if chain { 224 } else { 128 };
+    ex.skin = skin;
+    ex.scale = if chain { 150 } else { 100 };
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+const FIREBALL: i32 = 5;
+#[cfg(feature = "cl_hw_serverdata")]
+const SUNBALL: i32 = 6;
+#[cfg(feature = "cl_hw_serverdata")]
+const SUNBALL_LIFE: f64 = 0.8;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitSpellBall"]
+extern "C" fn init_spell_ball(ex: &mut ExplosionMotion, now: f64, animation: i32) {
+    // The unanimated sunstaff overlay has the same initial size and lifetime.
+    let fire = animation == FIREBALL;
+    ex.animation = animation;
+    ex.angular_velocity = [50.0; 3];
+    ex.light = 128;
+    ex.skin = 0;
+    ex.scale = if fire { 1 } else { 200 };
+    ex.start = now;
+    ex.end = now + if fire { 1.0 } else { SUNBALL_LIFE };
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_AcidBurst"]
+extern "C" fn acid_burst(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, full: i32,
+    light: i32, scale: i32, delay: i32,
+) {
+    if full != 0 {
+        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+    }
+    ex.light = light;
+    ex.skin = 0;
+    ex.scale = 80 + scale;
+    ex.start = now + delay as f64 / 200.0;
+    ex.end = ex.start + frames as f64 * 0.05;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_AcidChunk"]
+extern "C" fn acid_chunk(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 10]) {
+    // Raven draws all three velocities before the angles, then the spin.
+    ex.velocity = [
+        (rolls[0] % 500 - 250) as f32,
+        (rolls[1] % 500 - 250) as f32,
+        (rolls[2] % 200 + 200) as f32,
+    ];
+    for i in 0..3 {
+        ex.angles[i] = (rolls[3 + i] % 360) as f32;
+        ex.angular_velocity[i] = ((rolls[6 + i] % 850 - 425) * 4) as f32;
+    }
+    ex.scale = 45 + rolls[9] % 10;
+    ex.skin = 0;
+    ex.start = now;
+    ex.end = now + 4.0;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -141,12 +569,6 @@ extern "C" fn step_explosion(
     };
     // HWANIM_* in cl_hw_tent_fx.inc. Flash expiry affects the next
     // update, not the frame already selected for this draw.
-    const MISSILE: i32 = 1;
-    const TELEPORT: i32 = 2;
-    const SWORD: i32 = 3;
-    const ZAP: i32 = 4;
-    const FIREBALL: i32 = 5;
-    const SUNBALL: i32 = 6;
     const SMOKE_RING: i32 = 7;
     match ex.animation {
         MISSILE => {
@@ -165,7 +587,7 @@ extern "C" fn step_explosion(
             ex.skin = 1 - ((now * 20.0) as i32 & 1);
         }
         FIREBALL => ex.scale = ((now - ex.start) * 250.0) as i32 + 1,
-        SUNBALL => ex.scale = 121 - ((now - ex.start) / 0.8 * 120.0) as i32,
+        SUNBALL => ex.scale = 121 - ((now - ex.start) / SUNBALL_LIFE * 120.0) as i32,
         SMOKE_RING => {
             let age = now - ex.start;
             ex.skin = [0.3, 0.6, 0.9].partition_point(|&threshold| age >= threshold) as i32;
@@ -173,6 +595,35 @@ extern "C" fn step_explosion(
         _ => {}
     }
     frame
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_SpiralFlame"]
+extern "C" fn spiral_flame(
+    ex: &mut ExplosionMotion, right: &Vec3, up: &Vec3, lateral: f32, vertical: f32,
+) {
+    for i in 0..3 {
+        // Keep the two VectorMA roundings, including the double 4.0 multiplier.
+        ex.origin[i] += lateral * right[i];
+        ex.origin[i] += vertical * up[i];
+        ex.velocity[i] = (ex.velocity[i] as f64 + lateral as f64 * 4.0 * right[i] as f64) as f32;
+        ex.velocity[i] = (ex.velocity[i] as f64 + vertical as f64 * 4.0 * up[i] as f64) as f32;
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PlaceFlame"]
+extern "C" fn place_flame(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, step: i32, ground: i32, rolls: &[i32; 3],
+) {
+    ex.origin[0] += (rolls[0] % 8 - 4) as f32;
+    ex.origin[1] += (rolls[1] % 8 - 4) as f32;
+    ex.origin[2] += (rolls[2] % 6 + if ground != 0 { 21 } else { -3 }) as f32;
+    if ground == 0 {
+        ex.flags |= 128; // DRF_TRANSLUCENT
+    }
+    ex.start = now + 0.3 / 8.0 * step as f64;
+    ex.end = ex.start + frames as f64 * 0.05;
 }
 
 /// # Safety
@@ -212,6 +663,22 @@ unsafe extern "C" fn alloc_explosion_slot(
     chosen as i32
 }
 
+// Meteor and Purify share the brighter, faster sprite animation. Draws
+// arrive only after C has successfully loaded the selected model.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitBlastSprite"]
+extern "C" fn init_blast_sprite(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, flags: i32, rapid: i32, rolls: &[i32; 3],
+) {
+    let (lights, interval) = if rapid != 0 { (64, 0.04) } else { (24, 0.05) };
+    ex.flags |= flags;
+    ex.light = 160 + rolls[0] % lights;
+    ex.skin = 0;
+    ex.scale = 80 + rolls[1] % 40;
+    ex.start = now + (rolls[2] % 50) as f64 / 200.0;
+    ex.end = ex.start + frames as f64 * interval;
+}
+
 // Private Quake copies are cached first. The last two have no Hexen II
 // fallback. Rebuild all slots after every clear of the engine sound table.
 const NAMES: [&core::ffi::CStr; 7] = [
@@ -224,42 +691,59 @@ const NAMES: [&core::ffi::CStr; 7] = [
     c"hknight/hit.wav",
 ];
 
+const SUNSTAFF_MODELS: [&core::ffi::CStr; 5] = [
+    c"models/stsunsf1.mdl", c"models/stsunsf2.mdl", c"models/stsunsf3.mdl",
+    c"models/stsunsf4.mdl", c"models/stsunsf5.mdl",
+];
+const ICE_STREAM: &core::ffi::CStr = c"models/stice.mdl";
+const LIGHTNING_STREAM: &core::ffi::CStr = c"models/stlghtng.mdl";
+const COLOR_STREAM: &core::ffi::CStr = c"models/stclrbm.mdl";
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LaunchGib"]
+extern "C" fn launch_gib(
+    ex: &mut ExplosionMotion, now: f64, angle: i32, pitch: i32, force: i32,
+    rolls: &[i32; 13], direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+) {
+    for i in 0..3 {
+        ex.origin[i] += (rolls[i] % 40 - if i == 2 { 0 } else { 20 }) as f32;
+        ex.angles[i] = (rolls[6 + i] % 360) as f32;
+        ex.angular_velocity[i] = (rolls[9 + i] % 850 - 425) as f32;
+    }
+    // Raven rounds power before multiplying by force, and encodes a turn
+    // as 6.28. Use the same engine trigonometry as the other projectiles.
+    let power = (3.5 + (rolls[3] % 100) as f64 / 100.0) as f32 * force as f32;
+    let yaw = angle as f64 * 6.28 / 256.0 + (rolls[4] % 100) as f64 / 50.0 - 1.0;
+    let tilt = pitch as f64 * 6.28 / 256.0 + (rolls[5] % 100) as f64 / 100.0 - 0.5;
+    direction(yaw as f32, tilt as f32, power, &mut ex.velocity);
+    ex.scale = 80 + rolls[12] % 40;
+    ex.start = now;
+    ex.end = now + 4.0;
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 mod hw_models {
-    use super::{ptr, Text};
+    use super::{ptr, Text, COLOR_STREAM, ICE_STREAM, LIGHTNING_STREAM, SUNSTAFF_MODELS};
+    use crate::cl_debris::MODELS as DEBRIS;
     type Model = *mut u8;
     extern "C" {
         fn Host_TryLoadModel(name: Text, out: *mut Model) -> i32;
     }
 
     // HWM_GEN_EXPL through HWM_STCLRBM, in the effect reader's enum order.
-    const PATHS: [&core::ffi::CStr; 87] = [
+    const BEFORE: [&core::ffi::CStr; 7] = [
         c"models/gen_expl.spr", c"models/sm_expld.spr", c"models/bg_expld.spr",
         c"models/fl_expld.spr",
         c"models/arrowhit.mdl", c"models/whtsmk1.spr", c"models/redsmk1.spr",
-        c"models/splnter1.mdl", c"models/splnter2.mdl", c"models/splnter3.mdl",
-        c"models/splnter4.mdl",
-        c"models/shard1.mdl", c"models/shard2.mdl", c"models/shard3.mdl",
-        c"models/shard4.mdl", c"models/shard5.mdl",
-        c"models/metlchk1.mdl", c"models/metlchk2.mdl", c"models/metlchk3.mdl",
-        c"models/metlchk4.mdl",
-        c"models/flesh1.mdl", c"models/flesh2.mdl", c"models/flesh3.mdl",
-        c"models/schunk1.mdl", c"models/schunk2.mdl", c"models/schunk3.mdl",
-        c"models/schunk4.mdl",
-        c"models/clshard1.mdl", c"models/clshard2.mdl", c"models/clshard3.mdl",
-        c"models/clshard4.mdl",
-        c"models/leafchk1.mdl", c"models/leafchk2.mdl", c"models/leafchk3.mdl",
-        c"models/hay1.mdl", c"models/hay2.mdl", c"models/hay3.mdl",
-        c"models/clthchk1.mdl", c"models/clthchk2.mdl", c"models/clthchk3.mdl",
-        c"models/shard.mdl", c"models/tempmetr.mdl", c"models/sucwp2p.mdl",
-        c"models/sflesh1.mdl", c"models/sflesh2.mdl", c"models/sflesh3.mdl",
+    ];
+    const AFTER: [&core::ffi::CStr; 41] = [
         c"models/ghost.spr", c"models/boneshrd.mdl", c"models/icehit.spr",
         c"models/handfx.mdl",
         c"models/teleport.mdl", c"models/telesmk2.spr", c"models/vorpshok.mdl",
         c"models/spark.spr", c"models/xpspblue.spr",
-        c"models/spark0.spr", c"models/blast.mdl", c"models/stsunsf1.mdl",
-        c"models/stsunsf2.mdl", c"models/stsunsf3.mdl",
-        c"models/stsunsf4.mdl", c"models/xplod29.spr", c"models/fcircle.spr",
+        c"models/spark0.spr", c"models/blast.mdl",
+        SUNSTAFF_MODELS[0], SUNSTAFF_MODELS[1], SUNSTAFF_MODELS[2], SUNSTAFF_MODELS[3],
+        c"models/xplod29.spr", c"models/fcircle.spr",
         c"models/bspark.spr", c"models/sm_blue.spr",
         c"models/null.spr", c"models/axplsn_1.spr", c"models/axplsn_2.spr",
         c"models/axplsn_5.spr",
@@ -269,8 +753,25 @@ mod hw_models {
         c"models/drgnball.mdl", c"models/ring.mdl",
         c"models/vorpshot.mdl", c"models/iceshot1.mdl", c"models/iceshot2.mdl",
         c"models/lball.mdl", c"models/muzzle1.spr",
-        c"models/stice.mdl", c"models/stlghtng.mdl", c"models/stclrbm.mdl",
+        ICE_STREAM, LIGHTNING_STREAM, COLOR_STREAM,
     ];
+    // Assemble once at compile time, keeping lookup a single indexed load.
+    const PATHS: [&core::ffi::CStr; 87] = {
+        assert!(BEFORE.len() + DEBRIS.len() + AFTER.len() == 87);
+        let mut paths = [BEFORE[0]; 87];
+        let mut i = 0;
+        while i < paths.len() {
+            paths[i] = if i < BEFORE.len() {
+                BEFORE[i]
+            } else if i < BEFORE.len() + DEBRIS.len() {
+                DEBRIS[i - BEFORE.len()]
+            } else {
+                AFTER[i - BEFORE.len() - DEBRIS.len()]
+            };
+            i += 1;
+        }
+        paths
+    };
 
     // None is untried; Some(null) suppresses repeated searches and warnings.
     static mut CACHE: [Option<Model>; PATHS.len()] = [None; PATHS.len()];
@@ -457,6 +958,31 @@ pub(crate) fn sound(
 
 type Vec3 = [f32; 3];
 
+// HW teleport puffs start ten units from their centre. Derive the tangent
+// from the rounded world coordinates, not the original sine and cosine.
+#[export_name = "HWCL_LaunchPuff"]
+extern "C" fn launch_puff(origin: &mut Vec3, velocity: &mut Vec3, cosine: f32, sine: f32, reused: i32) {
+    let [x, y, _] = *origin;
+    origin[0] += cosine * 10.0;
+    origin[1] += sine * 10.0;
+    // A full pool can replace the emitter itself. Its origin then moves
+    // with the puff, leaving zero displacement for the initial tangent.
+    *velocity = if reused != 0 {
+        [0.0, -0.0, 20.0]
+    } else {
+        [(y - origin[1]) * 20.0, -(x - origin[0]) * 20.0, 20.0]
+    };
+}
+
+#[export_name = "HWCL_StepPuff"]
+extern "C" fn step_puff(velocity: &mut Vec3, delta: &Vec3, direction: &Vec3, rise: f64) {
+    // Add inward drift to the tangent so the orbit does not spread out.
+    velocity[0] = direction[1] * 320.0 + delta[0];
+    velocity[1] = -(direction[0] * 320.0) + delta[1];
+    velocity[2] = (velocity[2] as f64 + rise) as f32;
+    if velocity[2] > 40.0 { velocity[2] = 30.0; }
+}
+
 extern "C" {
     static mut vec3_origin: Vec3;
     static mut r_partscript_live: i32;
@@ -469,24 +995,34 @@ extern "C" {
 // A script gets the number of impacts, not the fallback particle count.
 // A zero-count HW impact still reaches the script, but leaves no decal.
 /// # Safety
-/// Run on the renderer thread with a writable position and a terminated
-/// script name valid throughout the synchronous particle calls.
+/// Run on the renderer thread with a writable position valid through all
+/// synchronous particle calls. The script name comes from static storage.
 #[export_name = "CL_EmitImpact"]
-unsafe extern "C" fn emit_impact(
-    pos: *mut Vec3, script: Text, impacts: i32, color: i32, particles: i32, blood: i32,
-) {
+unsafe extern "C" fn emit_impact(pos: *mut Vec3, kind: i32, impacts: u8) {
+    const BLOOD: i32 = 12;
+    const LIGHTNING_BLOOD: i32 = 13;
+    let (script, color, per_hit) = match kind {
+        SPIKE => (c"te_spike", 0, 10),
+        SUPER => (c"te_superspike", 0, 20),
+        GUN => (c"te_gunshot", 0, 20),
+        WIZ => (c"te_wizspike", 20, 30),
+        KNIGHT => (c"te_knightspike", 226, 20),
+        BLOOD => (c"te_blood", 73, 20),
+        LIGHTNING_BLOOD => (c"te_lightningblood", 225, 50),
+        _ => return,
+    };
     #[cfg(not(feature = "platform_web_soft"))]
     if impacts != 0 {
         // SAFETY: the renderer reads the caller's position synchronously.
+        let blood = matches!(kind, BLOOD | LIGHTNING_BLOOD) as i32;
         unsafe { R_AddDecal(&*pos, blood) }; // DECAL_IMPACT = 0, DECAL_BLOOD = 1
     }
-    #[cfg(feature = "platform_web_soft")]
-    let _ = blood;
     // SAFETY: the live renderer accepts a null direction. Script failure
     // leaves the position available for the legacy particle call.
     if unsafe { r_partscript_live } == 0
-        || unsafe { R_PartScript_Effect(script, pos, ptr::null(), impacts as f32, -1) } == 0
+        || unsafe { R_PartScript_Effect(script.as_ptr(), pos, ptr::null(), impacts as f32, -1) } == 0
     {
+        let particles = per_hit * i32::from(impacts);
         // SAFETY: both vectors remain valid until the particle call returns.
         unsafe { R_RunParticleEffect(pos, &raw mut vec3_origin, color, particles) };
     }
@@ -529,8 +1065,8 @@ mod live {
         // SAFETY: no callback can touch the packet until decode returns.
         match unsafe { decode(wire, &mut e) } {
             Skip => return Ok(()),
-            // SAFETY: Impact selects a static script and a complete position.
-            Impact => unsafe { emit_impact(&mut e.pos, e.script, 1, e.color, e.count, 0) },
+            // SAFETY: the decoded position is complete; H2 has one impact per packet.
+            Impact => unsafe { emit_impact(&mut e.pos, e.kind, 1) },
             // SAFETY: the renderer consumes the local position synchronously.
             Blob => unsafe { R_BlobExplosion(&mut e.pos) },
             Blast => {
@@ -610,7 +1146,6 @@ mod live {
 #[derive(Default)]
 pub struct Effect {
     pub(crate) models: [Option<&'static core::ffi::CStr>; 4],
-    script: Text,
     pub pos: [f32; 3],
     pub dest: [f32; 3],
     pub kind: i32,
@@ -619,8 +1154,6 @@ pub struct Effect {
     pub flags: i32,
     pub skin: i32,
     pub duration: f32,
-    color: i32,
-    count: i32,
 }
 
 #[derive(PartialEq, Debug)]
@@ -635,6 +1168,43 @@ pub enum Action {
     Teleport,
     Pulse,
     Unknown,
+}
+
+// Consume the entire wire list even when the renderer cannot use more points.
+// Publish only a complete prefix: a truncated tail invalidates the whole beam.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadReflections"]
+extern "C" fn read_reflections(
+    points: &mut [core::mem::MaybeUninit<Vec3>; 4], reflections: u8,
+    read_point: extern "C" fn(&mut Vec3) -> i32,
+) -> i32 {
+    let count = 2 + usize::from(reflections);
+    let mut point = [0.0; 3];
+    for i in 0..count {
+        if read_point(&mut point) == 0 { return 0; }
+        if let Some(slot) = points.get_mut(i) {
+            // Raven stored sunstaff points in whole units, unlike chains.
+            slot.write(point.map(|v| v as i16 as f32));
+        }
+    }
+    (count.min(points.len()) - 1) as i32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadChain"]
+extern "C" fn read_chain(
+    points: &mut [core::mem::MaybeUninit<Vec3>; 9], read_point: extern "C" fn(&mut Vec3) -> i32,
+) -> i32 {
+    let mut kept = 0;
+    let mut point = [0.0; 3];
+    loop {
+        if read_point(&mut point) == 0 { return 0; }
+        if point == [0.0; 3] { return kept as i32; }
+        if let Some(slot) = points.get_mut(kept) {
+            slot.write(point);
+            kept += 1;
+        }
+    }
 }
 
 /// # Safety
@@ -674,40 +1244,32 @@ fn decode_fields(
             if bad_read() {
                 return Skip;
             }
-            let (name, color, count) = match e.kind {
-                EXPLODE => return Blast,
-                TAR => return Blob,
-                WIZ => (c"te_wizspike", 20, 30),
-                KNIGHT => (c"te_knightspike", 226, 20),
-                SPIKE => (c"te_spike", 0, 10),
-                SUPER => (c"te_superspike", 0, 20),
-                _ => (c"te_gunshot", 0, 20),
-            };
-            e.script = name.as_ptr();
-            e.color = color;
-            e.count = count;
-            Impact
+            match e.kind {
+                EXPLODE => Blast,
+                TAR => Blob,
+                _ => Impact,
+            }
         }
-        5 | 6 | 9 => {
+        LIGHTNING1 | LIGHTNING2 | LIGHTNING3 => {
             e.entity = short();
             e.pos = point();
             e.dest = point();
             e.models[0] = Some(match e.kind {
-                5 => c"progs/bolt.mdl",
-                6 => c"progs/bolt2.mdl",
+                LIGHTNING1 => c"progs/bolt.mdl",
+                LIGHTNING2 => c"progs/bolt2.mdl",
                 _ => c"progs/bolt3.mdl",
             });
             Beam
         }
-        10 | 11 => {
+        LAVA_SPLASH | TELEPORT_SPLASH => {
             e.pos = point();
-            if e.kind == 10 {
+            if e.kind == LAVA_SPLASH {
                 Lava
             } else {
                 Teleport
             }
         }
-        24..=32 => {
+        SMALL_LIGHTNING | CHAIN..=FAMINE => {
             e.entity = short();
             e.flags = byte();
             e.duration = (byte() as f64 * 0.05) as f32;
@@ -717,21 +1279,21 @@ fn decode_fields(
             e.pos = point();
             e.dest = point();
             e.models[0] = Some(match e.kind {
-                24 => c"models/stltng2.mdl",
-                25 => c"models/stchain.mdl",
+                SMALL_LIGHTNING => c"models/stltng2.mdl",
+                CHAIN => c"models/stchain.mdl",
                 26 | 27 => {
-                    e.models[2] = Some(c"models/stsunsf3.mdl");
-                    e.models[3] = Some(c"models/stsunsf4.mdl");
+                    e.models[2] = Some(SUNSTAFF_MODELS[2]);
+                    e.models[3] = Some(SUNSTAFF_MODELS[3]);
                     if e.kind == 26 {
-                        e.models[1] = Some(c"models/stsunsf2.mdl");
-                        c"models/stsunsf1.mdl"
+                        e.models[1] = Some(SUNSTAFF_MODELS[1]);
+                        SUNSTAFF_MODELS[0]
                     } else {
-                        c"models/stsunsf5.mdl"
+                        SUNSTAFF_MODELS[4]
                     }
                 }
-                28 => c"models/stlghtng.mdl",
-                29 => c"models/stclrbm.mdl",
-                30 => c"models/stice.mdl",
+                28 => LIGHTNING_STREAM,
+                29 => COLOR_STREAM,
+                30 => ICE_STREAM,
                 31 => c"models/stmedgaz.mdl",
                 _ => c"models/fambeam.mdl",
             });

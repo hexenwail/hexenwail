@@ -180,6 +180,7 @@ pub(crate) use live::required_model;
 mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
+    use crate::cl_tent::ChunkTrails;
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
@@ -1879,13 +1880,7 @@ mod live {
             c.count += 1;
             let ent = unsafe { &mut EFFECT_ENTITIES[slot as usize] };
             ent.origin = c.origin;
-            // VectorScale drew three multipliers before the three jitters.
-            c.velocity[i] = c
-                .source_velocity
-                .map(|v| (v as f64 * (0.8 + (random() % 4) as f64 / 10.0)) as f32);
-            for v in &mut c.velocity[i] {
-                *v += ((random() % 140) - 70) as f32;
-            }
+            c.velocity[i] = crate::cl_debris::directed_velocity(c.source_velocity, random);
             ent.angles = core::array::from_fn(|_| (random() % 360) as f32);
             ent.scale = (c.scale + (random() % 40) as f32) as i32;
             let material = c.material;
@@ -1939,12 +1934,8 @@ mod live {
             // this pass, including the trail's endpoint adjustment.
             unsafe { link_entity(ent) };
             c.velocity[i][2] -= dt * 500.0;
-            let trail = match c.material {
-                4 if moving => 17,       // flesh: bloodshot
-                18 if moving => 8,       // ice
-                21 | 23 if moving => 16, // acid or green flesh
-                22 => 1,                 // meteors smoke even on contact
-                _ => continue,
+            let Some(trail) = ChunkTrails::Hexen2.trail(c.material as i32, moving) else {
+                continue;
             };
             // SAFETY: local start and live child endpoint are distinct.
             unsafe { R_RocketTrail(&mut old, &mut ent.origin, trail) };
