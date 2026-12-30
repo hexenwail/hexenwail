@@ -331,16 +331,18 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadBoneHit"]
 extern "C" fn try_read_bone_hit(
-    kind: i32, pos: &mut Vec3, point: extern "C" fn(&mut Vec3) -> i32,
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     impact: extern "C" fn(i32, &mut Vec3, i32),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     emit: extern "C" fn(*mut u8, i32, &Vec3, &Vec3, &Vec3),
+    sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     // Power leads with a ghost count. Ricochet ends with a particle count.
     let power = kind == 35;
+    let mut pos = [0.0; 3];
     let mut count = if power { byte() } else { 0 };
-    if count < 0 || point(pos) == 0 { return 0; }
+    if count < 0 || point(&mut pos) == 0 { return 0; }
     let mut direction = [0.0; 3];
     if power {
         if point(&mut direction) == 0 { return 0; }
@@ -348,14 +350,18 @@ extern "C" fn try_read_bone_hit(
         count = byte();
         if count < 0 { return 0; }
     }
-    impact(kind, pos, count);
-    if !power { return 0; }
+    impact(kind, &mut pos, count);
+    if !power {
+        // The ricochet roll follows the particle palette draw.
+        let id = effect_sound(kind, 0, draw);
+        return if id < 0 { 0 } else { sound(0, id, &mut pos) };
+    }
 
     // The flash is independent of both debris groups.
     let mut flash = core::ptr::null_mut();
     let status = resolve(1, &mut flash);
     if status != 0 { return status; }
-    if !flash.is_null() { emit(flash, 1, pos, &direction, &[0.0; 3]); }
+    if !flash.is_null() { emit(flash, 1, &pos, &direction, &[0.0; 3]); }
     for (id, count) in [(GHOST_MODEL, count), (47, 20)] {
         let mut model = core::ptr::null_mut();
         for index in 0..count {
@@ -367,10 +373,10 @@ extern "C" fn try_read_bone_hit(
                 if status != 0 { return status; }
                 if model.is_null() { break; }
             }
-            emit(model, id, pos, &direction, &velocity);
+            emit(model, id, &pos, &direction, &velocity);
         }
     }
-    0
+    sound(1, 7, &mut pos) // HWS_BONEPHIT
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

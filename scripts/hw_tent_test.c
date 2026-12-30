@@ -1175,6 +1175,20 @@ static void test_effects (void)
 				"cancelled bone load keeps earlier effects and skips sound", stage);
 	}
 
+	reset_world ();
+	expect (!HWCL_PrecacheTEntSounds (), "bone power sound bank", -1);
+	begin (HWTE_HWBONEPOWER);
+	put_byte (2);
+	put_coord3 (1, 2, 3);
+	put_coord3 (0, 0, 0);
+	host_status = 0;
+	cancel_sound = 3;
+	run_exact (HWTE_HWBONEPOWER, "cancel bone power sound");
+	cancel_sound = 0;
+	expect (host_status == 3 && live_explosions () == 23 && sound_channel == 1 &&
+			impact.sample == hwcl_tent_sfx[HWS_BONEPHIT]->name && strstr (impact.calls, "pA"),
+			"cancelled bone sound keeps flash, ghosts and shards", -1);
+
 	/* A miss terminates only that group, not the other model's launch. */
 	for (int missing_ghost = 0; missing_ghost <= 1; ++missing_ghost)
 	{
@@ -3521,7 +3535,12 @@ static void test_effects (void)
 		put_coord3 (1, 2, 3);
 		put_byte (seed);
 		srand (seed);
+		host_status = 0;
+		cancel_sound = seed & 1 ? 3 : 0;
 		run_exact (HWTE_HWBONERIC, "bone ricochet packet");
+		expect (host_status == (roll > 87 ? cancel_sound : 0),
+				"silent rolls skip playback cancellation", seed);
+		cancel_sound = 0;
 		expect (impact.particles == seed && impact.color == color && rand() == next,
 			"bone particle count, colour and random cursor", seed);
 		expect ((impact.channel < 0) == (roll > 87) &&
