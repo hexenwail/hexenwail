@@ -1918,6 +1918,15 @@ static void test_effects (void)
 	expect (!strcmp (HWCL_TEntModel (HWM_GEN_EXPL)->name, "models/gen_expl.spr") &&
 			!strcmp (HWCL_TEntModel (HWM_STCLRBM)->name, "models/stclrbm.mdl"),
 			"effect model table endpoints", -1);
+	expect (!strcmp (HWCL_TEntModel (HWM_SPLNTER1)->name, "models/splnter1.mdl") &&
+			!strcmp (HWCL_TEntModel (HWM_SFLESH3)->name, "models/sflesh3.mdl") &&
+			!strcmp (HWCL_TEntModel (HWM_GHOST)->name, "models/ghost.spr"),
+			"debris range ends before ghost", -1);
+	expect (!strcmp (HWCL_TEntModel (HWM_STSUNSF1)->name, "models/stsunsf1.mdl") &&
+			!strcmp (HWCL_TEntModel (HWM_STSUNSF4)->name, "models/stsunsf4.mdl") &&
+			!strcmp (HWCL_TEntModel (HWM_STICE)->name, "models/stice.mdl") &&
+			!strcmp (HWCL_TEntModel (HWM_STLGHTNG)->name, "models/stlghtng.mdl"),
+			"stream models retain HW cache slots", -1);
 	for (n = 0, r = 0; n < HWS_COUNT; n++)
 		r += hwcl_tent_sfx[n] != NULL;
 	expect (r == 0, "clear drops every sound handle", -1);

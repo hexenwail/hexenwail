@@ -520,6 +520,14 @@ const NAMES: [&core::ffi::CStr; 7] = [
     c"hknight/hit.wav",
 ];
 
+const SUNSTAFF_MODELS: [&core::ffi::CStr; 5] = [
+    c"models/stsunsf1.mdl", c"models/stsunsf2.mdl", c"models/stsunsf3.mdl",
+    c"models/stsunsf4.mdl", c"models/stsunsf5.mdl",
+];
+const ICE_STREAM: &core::ffi::CStr = c"models/stice.mdl";
+const LIGHTNING_STREAM: &core::ffi::CStr = c"models/stlghtng.mdl";
+const COLOR_STREAM: &core::ffi::CStr = c"models/stclrbm.mdl";
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchGib"]
 extern "C" fn launch_gib(
@@ -544,40 +552,27 @@ extern "C" fn launch_gib(
 
 #[cfg(feature = "cl_hw_serverdata")]
 mod hw_models {
-    use super::{ptr, Text};
+    use super::{ptr, Text, COLOR_STREAM, ICE_STREAM, LIGHTNING_STREAM, SUNSTAFF_MODELS};
+    use crate::cl_debris::MODELS as DEBRIS;
     type Model = *mut u8;
     extern "C" {
         fn Host_TryLoadModel(name: Text, out: *mut Model) -> i32;
     }
 
     // HWM_GEN_EXPL through HWM_STCLRBM, in the effect reader's enum order.
-    const PATHS: [&core::ffi::CStr; 87] = [
+    const BEFORE: [&core::ffi::CStr; 7] = [
         c"models/gen_expl.spr", c"models/sm_expld.spr", c"models/bg_expld.spr",
         c"models/fl_expld.spr",
         c"models/arrowhit.mdl", c"models/whtsmk1.spr", c"models/redsmk1.spr",
-        c"models/splnter1.mdl", c"models/splnter2.mdl", c"models/splnter3.mdl",
-        c"models/splnter4.mdl",
-        c"models/shard1.mdl", c"models/shard2.mdl", c"models/shard3.mdl",
-        c"models/shard4.mdl", c"models/shard5.mdl",
-        c"models/metlchk1.mdl", c"models/metlchk2.mdl", c"models/metlchk3.mdl",
-        c"models/metlchk4.mdl",
-        c"models/flesh1.mdl", c"models/flesh2.mdl", c"models/flesh3.mdl",
-        c"models/schunk1.mdl", c"models/schunk2.mdl", c"models/schunk3.mdl",
-        c"models/schunk4.mdl",
-        c"models/clshard1.mdl", c"models/clshard2.mdl", c"models/clshard3.mdl",
-        c"models/clshard4.mdl",
-        c"models/leafchk1.mdl", c"models/leafchk2.mdl", c"models/leafchk3.mdl",
-        c"models/hay1.mdl", c"models/hay2.mdl", c"models/hay3.mdl",
-        c"models/clthchk1.mdl", c"models/clthchk2.mdl", c"models/clthchk3.mdl",
-        c"models/shard.mdl", c"models/tempmetr.mdl", c"models/sucwp2p.mdl",
-        c"models/sflesh1.mdl", c"models/sflesh2.mdl", c"models/sflesh3.mdl",
+    ];
+    const AFTER: [&core::ffi::CStr; 41] = [
         c"models/ghost.spr", c"models/boneshrd.mdl", c"models/icehit.spr",
         c"models/handfx.mdl",
         c"models/teleport.mdl", c"models/telesmk2.spr", c"models/vorpshok.mdl",
         c"models/spark.spr", c"models/xpspblue.spr",
-        c"models/spark0.spr", c"models/blast.mdl", c"models/stsunsf1.mdl",
-        c"models/stsunsf2.mdl", c"models/stsunsf3.mdl",
-        c"models/stsunsf4.mdl", c"models/xplod29.spr", c"models/fcircle.spr",
+        c"models/spark0.spr", c"models/blast.mdl",
+        SUNSTAFF_MODELS[0], SUNSTAFF_MODELS[1], SUNSTAFF_MODELS[2], SUNSTAFF_MODELS[3],
+        c"models/xplod29.spr", c"models/fcircle.spr",
         c"models/bspark.spr", c"models/sm_blue.spr",
         c"models/null.spr", c"models/axplsn_1.spr", c"models/axplsn_2.spr",
         c"models/axplsn_5.spr",
@@ -587,8 +582,25 @@ mod hw_models {
         c"models/drgnball.mdl", c"models/ring.mdl",
         c"models/vorpshot.mdl", c"models/iceshot1.mdl", c"models/iceshot2.mdl",
         c"models/lball.mdl", c"models/muzzle1.spr",
-        c"models/stice.mdl", c"models/stlghtng.mdl", c"models/stclrbm.mdl",
+        ICE_STREAM, LIGHTNING_STREAM, COLOR_STREAM,
     ];
+    // Assemble once at compile time, keeping lookup a single indexed load.
+    const PATHS: [&core::ffi::CStr; 87] = {
+        assert!(BEFORE.len() + DEBRIS.len() + AFTER.len() == 87);
+        let mut paths = [BEFORE[0]; 87];
+        let mut i = 0;
+        while i < paths.len() {
+            paths[i] = if i < BEFORE.len() {
+                BEFORE[i]
+            } else if i < BEFORE.len() + DEBRIS.len() {
+                DEBRIS[i - BEFORE.len()]
+            } else {
+                AFTER[i - BEFORE.len() - DEBRIS.len()]
+            };
+            i += 1;
+        }
+        paths
+    };
 
     // None is untried; Some(null) suppresses repeated searches and warnings.
     static mut CACHE: [Option<Model>; PATHS.len()] = [None; PATHS.len()];
@@ -1099,18 +1111,18 @@ fn decode_fields(
                 SMALL_LIGHTNING => c"models/stltng2.mdl",
                 CHAIN => c"models/stchain.mdl",
                 26 | 27 => {
-                    e.models[2] = Some(c"models/stsunsf3.mdl");
-                    e.models[3] = Some(c"models/stsunsf4.mdl");
+                    e.models[2] = Some(SUNSTAFF_MODELS[2]);
+                    e.models[3] = Some(SUNSTAFF_MODELS[3]);
                     if e.kind == 26 {
-                        e.models[1] = Some(c"models/stsunsf2.mdl");
-                        c"models/stsunsf1.mdl"
+                        e.models[1] = Some(SUNSTAFF_MODELS[1]);
+                        SUNSTAFF_MODELS[0]
                     } else {
-                        c"models/stsunsf5.mdl"
+                        SUNSTAFF_MODELS[4]
                     }
                 }
-                28 => c"models/stlghtng.mdl",
-                29 => c"models/stclrbm.mdl",
-                30 => c"models/stice.mdl",
+                28 => LIGHTNING_STREAM,
+                29 => COLOR_STREAM,
+                30 => ICE_STREAM,
                 31 => c"models/stmedgaz.mdl",
                 _ => c"models/fambeam.mdl",
             });
