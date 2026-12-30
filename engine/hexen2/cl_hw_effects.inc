@@ -60,13 +60,12 @@ static qboolean HWCL_EffectReportOnce (byte *seen, int type)
 static qboolean HWCL_ParseStartEffect (int packet_size)
 {
 	static byte reported[256];
-	int start = msg_readcount;
 	int idx = MSG_ReadByte ();
 	int wire_type = MSG_ReadByte ();
+	int payload = msg_readcount;
 	int type = HWCL_TranslateEffectType (wire_type);
 	int end;
 
-	(void) idx;
 	/* Consume the payload before deciding whether it can be drawn.  Its
 	 * length follows from the wire type alone, so an effect this client has
 	 * no renderer for still leaves the read cursor where the server stopped
@@ -86,12 +85,11 @@ static qboolean HWCL_ParseStartEffect (int packet_size)
 					wire_type);
 		return true;
 	}
-	/* Rust replaces the slot as soon as it re-reads the header. Do not
-	 * dispatch a partial record. Its replay may also stop short: the wire
-	 * carries all five turned bits, even for a three-bolt volley, and an
-	 * allocation failure can stop the loop before its last optional block. */
-	msg_readcount = start;
-	CL_ParseHWEffect (type);
+	/* Rust replaces the slot on entry. Replay only the validated payload.
+	 * Rendering may stop short: the wire carries five turned bits even for
+	 * a three-bolt volley, and allocation can fail before the last bolt. */
+	msg_readcount = payload;
+	CL_ParseHWEffect ((byte)idx, type);
 	msg_readcount = end;
 	return true;
 }

@@ -435,24 +435,10 @@ mod live {
 
     // Read the fixed payload before renderer/model work. Volley messages are
     // interleaved with allocation, so their decoder remains per bolt.
-    unsafe fn read_effect(
-        override_type: i32,
-        hw: i32,
-        protocol: i32,
-        js: i32,
-        skin: &mut f32,
-    ) -> i32 {
+    unsafe fn read_effect(index: i32, kind: i32, hw: i32) -> f32 {
         use crate::msg_io::{MSG_ReadFloat as float, MSG_ReadShort as short};
-        let index = byte();
-        let wire = byte();
-        if index < 0 {
-            return -1;
-        }
-        let kind = if override_type >= 0 {
-            override_type
-        } else {
-            wire
-        };
+        let (protocol, js) = crate::cl_parse_h2::effect_protocol();
+        let mut skin = 0.0;
         start_effect(index, kind);
         let d = &mut cl.effects[index as usize].data;
         let point = || [coord(), coord(), coord()];
@@ -511,7 +497,7 @@ mod live {
                 t.origin = point();
                 if kind == 39 {
                     t.velocity[0] = vector();
-                    *skin = float();
+                    skin = float();
                 }
                 t.framelength = 0.05;
             }
@@ -566,7 +552,7 @@ mod live {
             }
             _ => (), // Volley continuation or unknown type reported by the host.
         }
-        index
+        skin
     }
 
     #[cfg(not(feature = "platform_web_soft"))]
@@ -678,25 +664,26 @@ mod live {
     crate::vm_export!(
         CL_ParseHWEffect,
         CL_TryParseHWEffect,
-        parse_hw_effect(kind: i32)
+        parse_hw_effect(slot: u8, kind: i32)
     );
 
     unsafe fn parse_effect() -> VmResult<()> {
-        begin_effect(-1, 0)
-    }
-    unsafe fn parse_hw_effect(kind: i32) -> VmResult<()> {
-        begin_effect(kind, 1)
-    }
-
-    unsafe fn begin_effect(override_type: i32, hw: i32) -> VmResult<()> {
-        let (protocol, js) = crate::cl_parse_h2::effect_protocol();
-        let map = crate::cl_parse_h2::renderer_colormap();
-        let mut skin = 0.0;
-        let idx = read_effect(override_type, hw, protocol, js, &mut skin);
+        let idx = byte();
+        let kind = byte();
         if idx < 0 {
             return Ok(());
         }
-        if !(1..=75).contains(&cl.effects[idx as usize].kind) {
+        begin_effect(idx, kind, 0)
+    }
+
+    unsafe fn parse_hw_effect(slot: u8, kind: i32) -> VmResult<()> {
+        begin_effect(i32::from(slot), kind, 1)
+    }
+
+    unsafe fn begin_effect(idx: i32, kind: i32, hw: i32) -> VmResult<()> {
+        let map = crate::cl_parse_h2::renderer_colormap();
+        let skin = read_effect(idx, kind, hw);
+        if !(1..=75).contains(&kind) {
             return crate::vm_callback::host_error(c"CL_ParseEffectInternal: bad type".as_ptr());
         }
         match init_effect(idx, hw, skin, map)? {
