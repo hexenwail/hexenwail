@@ -22,6 +22,7 @@ extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
 extern byte CL_ReadViewTint (void);
+extern int CL_ReadLightstyle (void);
 extern int CL_ReadStaticSound (vec3_t origin, int *volume, int *attenuation, int byte_index);
 extern int HWCL_ReadSoundStart (int *entity, int *channel, vec3_t origin, int *volume, float *attenuation);
 extern void HWCL_ReadSoundKey (int *entity, int *channel, vec3_t origin);
@@ -1354,12 +1355,7 @@ static void HWCL_ParseServerMessage (void)
 			CL_LatchFixAngle ();
 			break;
 		case HW_SVC_LIGHTSTYLE:
-			{
-				int style = MSG_ReadByte ();
-				const char *map = MSG_ReadString ();
-				if (style >= 0 && style < MAX_LIGHTSTYLES)
-					CL_SetLightstyle (&cl_lightstyle[style], map);
-			}
+			CL_ReadLightstyle ();
 			break;
 		case HW_SVC_SOUND:
 			HWCL_ParseSound ();

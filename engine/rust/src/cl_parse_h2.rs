@@ -58,7 +58,7 @@ mod svc { pub const NOP: i32 = 1; pub const DISCONNECT: i32 = 2;
 enum Action {
     Done, PacketStart, Show, End, BadRead, Unknown,
     Disconnect, Protocol, BadVersion, Signon, BadSignon, BadStat,
-    Stat, BadStyle, Style, Pause, Print, Banner,
+    Stat, BadStyle, Pause, Print, Banner,
     Center, Stuff, Latch, ScoreStart, BadSlot, Translate,
     Music, Intermission, QuakeIntermission, Finale, MapsFinale, BadFinale,
     BadSell, Damage, Temp, StartEffect, EndEffect, Fog,
@@ -1468,6 +1468,24 @@ impl Packet {
     }
 }
 
+// Both protocols use a byte index into 256 styles. A missing index is a
+// fatal BadStyle in H2; HW leaves the sticky read error to its packet loop.
+#[no_mangle]
+pub unsafe extern "C" fn CL_ReadLightstyle() -> i32 {
+    #[cfg(feature = "engine_storage")]
+    use crate::cl_storage::cl_lightstyle;
+    #[cfg(not(feature = "engine_storage"))]
+    extern "C" {
+        static mut cl_lightstyle: [crate::brush_types::Style; 256];
+    }
+
+    let index = byte();
+    if index < 0 { return 0; }
+    let map = string();
+    crate::brush_types::CL_SetLightstyle(&mut cl_lightstyle[index as usize], map);
+    1
+}
+
 impl Packet {
     unsafe fn score(&mut self) -> Action {
         self.x = byte();
@@ -1526,10 +1544,7 @@ impl Packet {
             }
             SET_VIEW => { let n = short(); if (0..EDICTS).contains(&n) { *F.viewentity = n; } }
             LIGHT_STYLE => {
-                self.x = byte();
-                if self.x < 0 { return BadStyle; }
-                self.s = string();
-                return Style;
+                if CL_ReadLightstyle() == 0 { return BadStyle; }
             }
             SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE => return self.sound(),
             UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
@@ -1800,7 +1815,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Host_TryStatChanged(stat: i32, old: i32, new: i32) -> i32;
         fn Host_TryInventoryCount(id: i32, count: i32) -> i32;
         fn Host_TryPlaque(index: i32) -> i32;
-        fn CL_PacketStyle(index: i32, map: *const c_char);
         fn CL_RecalcView();
         fn CL_PacketPause(paused: i32);
         fn CDAudio_Pause();
@@ -1964,7 +1978,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 report!(Host_TryPacketMap, c"Server protocol: %i%s\n", cl_protocol, suffix.as_ptr());
             }
             Stat => checked!(Host_TryStatChanged(packet.x, packet.y, (*F.stats)[packet.x as usize])),
-            Style => CL_PacketStyle(packet.x, packet.s),
             Pause => {
                 let paused = *F.paused != 0;
                 if paused {

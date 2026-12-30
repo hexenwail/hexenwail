@@ -6,7 +6,7 @@ engine/rust/src/pmove.rs	#2165: The client thread owns prediction state and the 
 engine/rust/src/cl_hw_serverdata.rs	#2177: The engine thread supplies a static table of initialized 64-byte names with count bounded by the precache reader. Scanning returns only an index; no borrow crosses file checks or download callbacks.
 engine/rust/src/msg_io.rs	#2112: The engine thread serializes scalar reads and keeps the selected descriptor and its initialized cursize bytes stable; the adapter borrows only that extent without callbacks and updates only the cursor or sticky error.
 engine/rust/src/cl_packed_hw.rs	#2181: The client lends two bounded decoded prefixes and two model pointer pairs, distinct from stack output sized for both pools. Each entry is initialized once; opaque pointers are copied without dereference or retention.
-engine/rust/src/cl_parse_h2.rs	#2185: Both clients read one tint byte from the engine thread's active MSG cursor. Only the scalar shade crosses the boundary; truncation leaves the reader's sticky error set.
+engine/rust/src/cl_parse_h2.rs	#2189: The packet thread owns 256 initialized styles. A successful byte selects one slot; the setter consumes the terminated MSG string immediately without another read or callback.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/pr_builtins.rs	#2113: Read aligned VM vector slots by value before writing any output, including aliased bounds; no borrow crosses a callback.
 engine/rust/src/cl_tent.rs	#2115: Both callers supply four writable sound slots; static names outlive synchronous host callbacks and cancellation stops before advancing.

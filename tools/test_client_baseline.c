@@ -781,6 +781,29 @@ static void hw_inventory (void)
 	assert (hwcl_local_movetype == 5 && hwcl_local_hasted == 1.5f);
 }
 
+static void lightstyle_packet (void)
+{
+	byte buf[] = {255, '2', 'a', 'z', 0, 0, 0, svc_stufftext};
+	lightstyle_t *last = &cl_lightstyle[255];
+
+	packet_begin (buf, sizeof(buf));
+	assert (CL_ReadLightstyle ());
+	assert (last->length == 3 && !strcmp (last->map, "2az"));
+	assert (last->average == 'm' && last->peak == 'z');
+	assert (CL_ReadLightstyle ());
+	assert (!cl_lightstyle[0].length && cl_lightstyle[0].average == 'l' &&
+		cl_lightstyle[0].peak == 'l');
+	aligned ();
+
+	packet_begin (buf, 0);
+	assert (!CL_ReadLightstyle () && msg_badread && !msg_readcount);
+	assert (!strcmp (last->map, "2az"));
+	/* MSG_ReadString returns the terminated prefix and marks the short read. */
+	packet_begin (buf, 3);
+	CL_ReadLightstyle ();
+	assert (msg_badread && msg_readcount == 3 && !strcmp (last->map, "2a"));
+}
+
 static void hw_hud (void)
 {
 	int stats[MAX_CL_STATS] = {0};
@@ -828,6 +851,7 @@ int main (void)
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
 	hw_hud ();
+	lightstyle_packet ();
 	hw_appearance ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();
