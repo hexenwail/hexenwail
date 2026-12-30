@@ -240,6 +240,9 @@ _Static_assert (HWTE_HWBONEPOWER2 == 36 && HWTE_ICEHIT == 42 && HWTE_HWTELEPORT 
 _Static_assert (HWS_BONEHIT == 5 && HWS_BONEWAL == 6 && HWS_ICEFLESH == 10 && HWS_ICEWALL == 11 &&
 		HWS_ICESHATTER == 12 && HWS_TELEFRAG == 21 && HWS_BIG_GIB == 22 && HWS_GIB1 == 23 &&
 		HWS_GIB2 == 24 && HWS_TELEPORT1 == 30, "cl_tent.rs sound slots");
+_Static_assert (HWTE_LIGHTNING_HAMMER == 46 && HWTE_SWORD_EXPLOSION == 50 &&
+		HWTE_LIGHTNINGEXPLODE == 78 && HWS_LIGHTNING1 == 16 && HWS_LIGHTNING2 == 17,
+		"cl_tent.rs lightning sounds");
 extern int HWCL_EffectSound (int type, int variant, int (*draw)(void));
 
 static void HWCL_PlayEffectSound (int type, int variant, vec3_t pos)
@@ -686,8 +689,7 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 		return;
 
 	HWCL_BurstSprites (HWTE_METEOR_CRUSH, ex->origin, budget);
-	if (rand() & 1)
-		HWCL_TEntSound (HWS_EXPLODE, ex->origin);
+	HWCL_PlayEffectSound (HWTE_METEOR_CRUSH, 0, ex->origin);
 
 	ex->model = NULL;
 	ex->endTime = cl.time;
@@ -885,10 +887,11 @@ static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3
 	return HWCL_TEntStream (HWBEAM_BURST, ent, tag, source, dest, NULL);
 }
 
-static void HWCL_LightningBurst (int ent, vec3_t pos, qboolean radial)
+static void HWCL_LightningBurst (int type, int ent, vec3_t pos)
 {
-	HWCL_TEntSound ((rand() & 1) ? HWS_LIGHTNING1 : HWS_LIGHTNING2, pos);
-	HWCL_BurstBolts (ent, pos, rand, HWCL_EmitBurstBolt, radial ? HWCL_TEntDirection : NULL);
+	HWCL_PlayEffectSound (type, 0, pos);
+	HWCL_BurstBolts (ent, pos, rand, HWCL_EmitBurstBolt,
+			type == HWTE_LIGHTNINGEXPLODE ? HWCL_TEntDirection : NULL);
 }
 
 _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
@@ -1168,7 +1171,7 @@ static void HWCL_TEntEffect (int type)
 		ent = MSG_ReadShort ();
 		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
 			return;
-		HWCL_LightningBurst (ent, org, false);
+		HWCL_LightningBurst (type, ent, org);
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -1199,7 +1202,7 @@ static void HWCL_TEntEffect (int type)
 		R_AddDecal (pos, DECAL_SCORCH);
 #endif
 		if (HWCL_TEntEntityOrigin (ent, org))
-			HWCL_LightningBurst (ent, pos, false);
+			HWCL_LightningBurst (type, ent, pos);
 		HWCL_SpellLayer (pos, HWM_VORPSHOK, HWANIM_SWORD);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
@@ -1563,7 +1566,7 @@ static void HWCL_TEntEffect (int type)
 		ent = MSG_ReadShort ();		/* the original looked it up and ignored it */
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		HWCL_LightningBurst (ent, pos, true);
+		HWCL_LightningBurst (type, ent, pos);
 		return;
 	}
 }

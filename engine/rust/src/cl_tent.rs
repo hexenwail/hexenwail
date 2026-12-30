@@ -1704,6 +1704,7 @@ extern "C" fn effect_sound(kind: i32, variant: i32, draw: extern "C" fn() -> i32
     match kind {
         36 => if variant != 0 { 5 } else { 6 }, // bone hit or wall
         42 => match variant { 1 => 11, 2 => 12, _ => 10 }, // wall, shatter, flesh
+        46 | 50 | 78 => if draw() & 1 != 0 { 16 } else { 17 }, // lightning before bolts
         49 => 30 + draw() % 5, // teleport
         57 => match variant {
             0 => 22, // mega gib
@@ -1711,6 +1712,7 @@ extern "C" fn effect_sound(kind: i32, variant: i32, draw: extern "C" fn() -> i32
             2 => 21, // telefrag
             _ => -1,
         },
+        61 => if draw() & 1 != 0 { 4 } else { -1 }, // falling meteor after sprites
         // HW starts with the three ricochets, without H2's tink.
         67 => match draw() % 100 {
             96..=99 => 0,
