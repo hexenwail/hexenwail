@@ -247,8 +247,10 @@ jobs:
       - name: Unit test HexenWorld client clock
         run: |
           set -euo pipefail
+          nix develop --command rustc --edition=2021 --crate-type=lib --emit=obj \
+            --cfg 'feature="cl_entities_hw"' -O -Cpanic=abort -o clock.o engine/rust/src/cl_clock.rs
           nix develop --command cc -Wall -Wextra -Werror \
-            -o hw_clock_test scripts/hw_clock_test.c -lm
+            -o hw_clock_test scripts/hw_clock_test.c clock.o -lm
           ./hw_clock_test
 
       - name: Unit test BSP submodel layouts (Hexen II / Quake)
