@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
-// Entity sample history and the HexenWorld receipt clock (#308, #567).
+// Client sample histories and the HexenWorld receipt clock (#308, #567).
 
 #[forbid(unsafe_code)]
 pub(crate) fn push_pose<T: Copy>(

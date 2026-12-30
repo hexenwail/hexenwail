@@ -45,8 +45,11 @@ fn decay(punch: &mut Vec3, history: &mut [Vec3; 2], changed: &mut f64, now: f64,
     if punch[0] < 0.0 {
         let pitch = (f64::from(punch[0]) + 10.0 * dt) as f32;
         let next = [if pitch > 0.0 { 0.0 } else { pitch }, 0.0, 0.0];
-        if crate::cl_clock::record_punch(history, changed, now, next) {
-            *punch = next;
+        // SAFETY: the client owns both fields and the update cannot reenter.
+        if crate::cl_clock::record_punch(
+            &mut *(&raw mut v_punchangles), &mut *(&raw mut cl.punch_time), cl.time, next,
+        ) {
+            cl.punch = next;
         }
     }
 }

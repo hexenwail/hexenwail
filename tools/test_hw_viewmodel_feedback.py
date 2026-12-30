@@ -83,6 +83,7 @@ static lightstyle_t cl_lightstyle[8];
 static int hwcl_view_drawflags;
 double host_frametime;
 extern vec3_t v_punchangles[2];
+void V_ResetPunchAngle(void);
 void V_DecayPunchAngle(void);
 void V_ApplyPunchAngle(vec3_t, float);
 void CL_ShutdownCSProgs(void) {}
@@ -157,6 +158,23 @@ int main(void) {
     host_frametime = 1.0f;
     V_DecayPunchAngle();
     assert(cl.punchangle[PITCH] == 0 && v_punchangles[0][PITCH] == 0);
+
+    /* Zero elapsed frame time keeps pitch unchanged. The pitch-only HW
+       sample must still blend out yaw and roll from the H2 sample. */
+    cl.time = 2;
+    cl.punchangle[PITCH] = -2;
+    cl.punchangle[YAW] = 6;
+    cl.punchangle[ROLL] = -8;
+    V_ResetPunchAngle();
+    cl.time = 3;
+    host_frametime = 0;
+    V_DecayPunchAngle();
+    assert(cl.punchtime == 3 && !cl.punchangle[YAW] && !cl.punchangle[ROLL]);
+    assert(v_punchangles[1][YAW] == 6 && v_punchangles[1][ROLL] == -8);
+    cl.time = 3.05;
+    VectorClear(angles);
+    V_ApplyPunchAngle(angles, 2);
+    assert(angles[PITCH] == -2 && angles[YAW] == 3 && angles[ROLL] == -4);
 
     /* CL_ClearState is the shared level/connection boundary.  It must rebase
        global punch history after clearing cl, without relying on HW wrappers. */

@@ -68,6 +68,7 @@ engine/rust/src/pr_persist.rs	#2113: Keep the save record and stream live while 
 engine/rust/src/pr_strings.rs	#2113: VM handles resolve against the loaded program or current host storage. Copy ephemeral text before a callback can recycle its backing buffer.
 engine/rust/src/pr_validate.rs	#2113: Only inspect the loaded image within its declared extents and publish validation outputs into caller-provided live storage.
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
+engine/rust/src/cl_effect.rs	#2221: The packet thread passes the active MSG data and extent. Preflight bounds the mask load, retains no packet borrow through rendering and commits the record end only after successful callbacks. The checked result is a writable C pair of ints.
 engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
 engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
 engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Bound directory and member access by the owning allocation and end borrows before host callbacks.
