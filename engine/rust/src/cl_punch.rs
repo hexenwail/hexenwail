@@ -16,23 +16,17 @@ pub unsafe extern "C" fn V_ResetPunchAngle() {
     cl.punch_time = cl.time;
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn V_SetPunchAngle(pitch: f32) {
-    let next = [pitch, 0.0, 0.0];
-    // SAFETY: the client owns both fields and the update cannot reenter.
-    if crate::cl_clock::push_punch(
-        &mut *(&raw mut v_punchangles), next, &mut *(&raw mut cl.punch_time), cl.time,
-    ) {
-        cl.punch = next;
-    }
-}
-
 // HexenWorld transmits one-shot kicks, not a maintained punch angle.
 #[no_mangle]
 pub unsafe extern "C" fn V_DecayPunchAngle() {
     if cl.punch[0] < 0.0 {
         let pitch = (f64::from(cl.punch[0]) + 10.0 * host_frametime) as f32;
-        V_SetPunchAngle(if pitch > 0.0 { 0.0 } else { pitch });
+        let next = [if pitch > 0.0 { 0.0 } else { pitch }, 0.0, 0.0];
+        if crate::cl_clock::record_punch(
+            &mut *(&raw mut v_punchangles), &mut *(&raw mut cl.punch_time), cl.time, next,
+        ) {
+            cl.punch = next;
+        }
     }
 }
 

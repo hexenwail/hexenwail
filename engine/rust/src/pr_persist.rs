@@ -9,9 +9,11 @@
 //! allocation, diagnostics and file I/O, including errors half-way through
 //! writing a key/value pair.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::pr_image::Definition as Def;
 use core::ffi::{c_char, CStr};
-use core::ptr;
+use core::{ptr, slice};
 
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
@@ -54,6 +56,12 @@ pub extern "C" fn VM_SaveImageKey(mode: i32) -> *const c_char {
 
 /// Yield the next saved definition. A null name means the handle must be
 /// reported by PR_GetString in C. Check names even on zero-valued fields.
+///
+/// # Safety
+/// `defs` is the current validated table of `count` entries. `next` is a
+/// nonnegative cursor and `name` a separate output. The field spans in
+/// `words` must be readable. VM_TryString must return normally with null
+/// or a stable terminated name, without mutating the table or the words.
 #[no_mangle]
 pub unsafe extern "C" fn VM_NextSave(
     defs: *const Def,
@@ -63,21 +71,29 @@ pub unsafe extern "C" fn VM_NextSave(
     globals: i32,
     name: *mut *const c_char,
 ) -> *const Def {
+    // SAFETY: the host lends a separate cursor for this iteration.
+    let next = unsafe { &mut *next };
     while *next < count {
-        let def = &*defs.add(*next as usize);
+        // SAFETY: the nonnegative cursor is still inside the loaded table.
+        let def = unsafe { &*defs.add(*next as usize) };
         *next += 1;
-        let kind = def.kind & !SAVE;
-        if globals != 0 && (def.kind & SAVE == 0 || !matches!(kind, STRING | FLOAT | ENTITY)) {
+        if !codec::eligible(def, globals) {
             continue;
         }
-        *name = VM_TryString(def.name);
-        if globals == 0 && !(*name).is_null() {
-            if matches!(CStr::from_ptr(*name).to_bytes(), [.., b'_', b'x'..=b'z']) {
+        // SAFETY: this returning leaf does not abort on a bad handle.
+        let text = unsafe { VM_TryString(def.name) };
+        // SAFETY: publish even a failed lookup before yielding to C.
+        unsafe { name.write(text) };
+        if globals == 0 && !text.is_null() {
+            // SAFETY: a successful lookup remains terminated for this call.
+            let key = unsafe { CStr::from_ptr(text) };
+            if matches!(key.to_bytes(), [.., b'_', b'x'..=b'z']) {
                 continue;
             }
-            // Test the bits, not float equality: negative zero is archived.
-            let v = words.add(def.ofs as usize);
-            if *v == 0 && (kind != VECTOR || (*v.add(1) == 0 && *v.add(2) == 0)) {
+            let width = if def.kind & !SAVE == VECTOR { 3 } else { 1 };
+            // SAFETY: only borrow the validated span for this field.
+            let v = unsafe { slice::from_raw_parts(words.add(def.ofs as usize), width) };
+            if codec::zero(v) {
                 continue;
             }
         }
@@ -87,6 +103,11 @@ pub unsafe extern "C" fn VM_NextSave(
 }
 
 /// Keep the original 512-byte output limit and libc's %f rounding.
+///
+/// # Safety
+/// `dst` is a separate writable buffer of `size` bytes. Supply a terminated
+/// `text` for string, field and function values and readable `words` for
+/// function and float values (three consecutive words for vectors).
 #[no_mangle]
 pub unsafe extern "C" fn VM_FormatSave(
     dst: *mut c_char,
@@ -97,28 +118,36 @@ pub unsafe extern "C" fn VM_FormatSave(
     entity: i32,
     quake_first: i32,
 ) {
-    let number = |i| f32::from_bits(*words.add(i) as u32) as f64;
+    // SAFETY: the numeric arms below read just their declared word spans.
+    let number = |i| f32::from_bits(unsafe { *words.add(i) } as u32) as f64;
     match kind as u16 {
-        FUNCTION if quake_first >= 0 && *words >= quake_first => {
-            q_snprintf(dst, size, c"qc.%s".as_ptr(), text);
+        FUNCTION if quake_first >= 0 && unsafe { *words } >= quake_first => {
+            // SAFETY: function names are terminated, and dst is disjoint.
+            unsafe { q_snprintf(dst, size, c"qc.%s".as_ptr(), text) };
         }
         STRING | FIELD | FUNCTION => {
-            q_snprintf(dst, size, c"%s".as_ptr(), text);
+            // SAFETY: text is the host-resolved name, not a format string.
+            unsafe { q_snprintf(dst, size, c"%s".as_ptr(), text) };
         }
         ENTITY => {
-            q_snprintf(dst, size, c"%i".as_ptr(), entity);
+            // SAFETY: %i takes the supplied C int; size bounds dst.
+            unsafe { q_snprintf(dst, size, c"%i".as_ptr(), entity) };
         }
         VOID => {
-            q_strlcpy(dst, c"void".as_ptr(), size);
+            // SAFETY: the literal cannot overlap the writable destination.
+            unsafe { q_strlcpy(dst, c"void".as_ptr(), size) };
         }
         FLOAT => {
-            q_snprintf(dst, size, c"%f".as_ptr(), number(0));
+            // SAFETY: %f takes a promoted double; size bounds dst.
+            unsafe { q_snprintf(dst, size, c"%f".as_ptr(), number(0)) };
         }
         VECTOR => {
-            q_snprintf(dst, size, c"%f %f %f".as_ptr(), number(0), number(1), number(2));
+            // SAFETY: the format consumes three promoted doubles.
+            unsafe { q_snprintf(dst, size, c"%f %f %f".as_ptr(), number(0), number(1), number(2)) };
         }
         _ => {
-            q_snprintf(dst, size, c"bad type %i".as_ptr(), kind);
+            // SAFETY: %i takes the supplied C int; size bounds dst.
+            unsafe { q_snprintf(dst, size, c"bad type %i".as_ptr(), kind) };
         }
     }
 }
@@ -151,8 +180,57 @@ pub struct Dictionary {
     key: [c_char; 256],
 }
 
+fn terminated(buf: &[c_char]) -> &CStr {
+    // SAFETY: c_char and u8 have identical layout and all byte values are valid.
+    let bytes = unsafe { slice::from_raw_parts(buf.as_ptr().cast(), buf.len()) };
+    CStr::from_bytes_until_nul(bytes).expect("terminated dictionary buffer")
+}
+
+fn copy(dst: &mut [c_char], text: &CStr) -> usize {
+    // SAFETY: the output slice bounds the copy and cannot alias the input.
+    unsafe { q_strlcpy(dst.as_mut_ptr(), text.as_ptr(), dst.len()) }.min(dst.len() - 1)
+}
+
+fn decimal(value: &CStr) -> f32 {
+    // SAFETY: atof only reads the supplied terminated token.
+    unsafe { atof(value.as_ptr()) as f32 }
+}
+
+fn checksum(crc: u32, cross: u32, expected: &mut [c_char; 32]) -> &CStr {
+    // SAFETY: two unsigned C ints match the format and fit with ':' and NUL.
+    unsafe { q_snprintf(expected.as_mut_ptr(), expected.len(), c"%u:%u".as_ptr(), crc, cross) };
+    terminated(expected)
+}
+
+mod codec {
+    #![forbid(unsafe_code)]
+    use super::*;
+
+    pub(super) fn eligible(def: &Def, globals: i32) -> bool {
+        let kind = def.kind & !SAVE;
+        !(globals != 0 && (def.kind & SAVE == 0 || !matches!(kind, STRING | FLOAT | ENTITY)))
+    }
+
+    pub(super) fn zero(v: &[i32]) -> bool {
+        // Test bits, not float equality: negative zero is archived.
+        v[0] == 0 && (v.len() == 1 || (v[1] == 0 && v[2] == 0))
+    }
+
+    pub(super) enum Target {
+        Midi,
+        Cd,
+        Worldtype,
+        Message,
+        Sounds,
+    }
+
+}
+
+use codec::Target;
+
+#[forbid(unsafe_code)]
 impl Dictionary {
-    unsafe fn image(&mut self, value: *const c_char, required: i32) {
+    fn image(&mut self, value: &CStr, required: i32) {
         if self.mode != required {
             self.error = if required == CROSS {
                 c"This save is from the Quake crossover mode (Mods > Quake, or -quakecross)"
@@ -162,8 +240,7 @@ impl Dictionary {
             return;
         }
         let mut expected = [0; 32];
-        q_snprintf(expected.as_mut_ptr(), expected.len(), c"%u:%u".as_ptr(), self.crc, self.cross_crc);
-        if CStr::from_ptr(value) != CStr::from_ptr(expected.as_ptr()) {
+        if value != checksum(self.crc, self.cross_crc, &mut expected) {
             self.error = if required == CROSS {
                 c"Crossover save requires matching Hexen II and Quake gamecode"
             } else {
@@ -173,35 +250,35 @@ impl Dictionary {
         self.image_seen = 1;
     }
 
-    unsafe fn entity_key(&mut self, value: *const c_char) -> bool {
-        let key = CStr::from_ptr(self.key.as_ptr()).to_bytes();
+    fn entity_key(&mut self, mut write: impl FnMut(Target)) -> bool {
+        let key = terminated(&self.key).to_bytes();
         if key.starts_with(b"_") {
             return false;
         }
         if key.eq_ignore_ascii_case(b"MIDI") {
-            q_strlcpy(self.midi, value, self.midi_size);
+            write(Target::Midi);
             return false;
         }
         if key.eq_ignore_ascii_case(b"CD") {
-            *self.cd = atoi(value) as u8;
+            write(Target::Cd);
             return false;
         }
         // A Quake map's music belongs to the map, in every game mode. The
         // sounds key still goes to the progs unless we're translating it.
         if self.world != 0 && self.quake_map != 0 {
             match key {
-                b"sounds" => *self.cd = atoi(value) as u8,
-                b"worldtype" => *self.worldtype = atoi(value),
+                b"sounds" => write(Target::Cd),
+                b"worldtype" => write(Target::Worldtype),
                 _ => {}
             }
         }
         if key == b"message" && (self.active != 0 || (self.fixture != 0 && self.mode == CROSS)) {
-            q_strlcpy(self.message, value, self.message_size);
+            write(Target::Message);
         }
         if self.active != 0 {
             match key {
                 b"sounds" => {
-                    *self.sounds = atoi(value);
+                    write(Target::Sounds);
                     return false;
                 }
                 b"message" | b"worldtype" => return false,
@@ -220,6 +297,69 @@ impl Dictionary {
         true
     }
 
+    fn set_key(&mut self, token: &CStr) {
+        if self.globals != 0 {
+            copy(&mut self.key[..64], token);
+            return;
+        }
+        // Apply aliases before trimming, exactly as QuakeEd did.
+        let key = token.to_bytes();
+        self.angle = (key == b"angle") as i32;
+        let src = match key {
+            b"angle" => c"angles",
+            b"light" => c"light_lev",
+            _ => token,
+        };
+        let mut len = copy(&mut self.key, src);
+        while len > 0 && self.key[len - 1] == b' ' as c_char {
+            len -= 1;
+            self.key[len] = 0;
+        }
+    }
+}
+
+mod values {
+    #![forbid(unsafe_code)]
+    use super::*;
+
+    pub(super) fn unescape(dst: &mut [c_char], src: &[c_char]) {
+        let mut bytes = src.iter().copied();
+        for out in dst {
+            let Some(mut ch) = bytes.next() else { break };
+            if ch == b'\\' as c_char && bytes.next() == Some(b'n' as c_char) {
+                ch = b'\n' as c_char;
+            }
+            *out = ch;
+        }
+    }
+
+    pub(super) fn vector(dst: &mut [f32; 3], value: &CStr) -> Store {
+        // One literal space separates components. Empty components count;
+        // neither collapsing whitespace nor splitting on tabs is equivalent.
+        let mut buf = [0; 128];
+        let len = copy(&mut buf, value);
+        let mut start = 0;
+        for i in 0..3 {
+            if start > len {
+                dst[i..].fill(0.0);
+                return Store::ShortVector;
+            }
+            let mut end = start;
+            while end < len && buf[end] != b' ' as c_char {
+                end += 1;
+            }
+            buf[end] = 0;
+            dst[i] = decimal(terminated(&buf[start..=end]));
+            start = end + 1;
+        }
+        Store::Done
+    }
+}
+
+impl Dictionary {
+    /// # Safety
+    /// The host grants exclusive parser and dictionary output access as for
+    /// VM_NextPair. Only returning leaves run before the next yield.
     unsafe fn next(&mut self) -> bool {
         let token = (&raw mut com_token).cast::<c_char>();
         let globals = self.globals != 0;
@@ -229,8 +369,11 @@ impl Dictionary {
             c"ED_ParseEdict: EOF without closing brace"
         };
         loop {
-            self.data = COM_Parse(self.data);
-            if *token == b'}' as c_char {
+            // SAFETY: the current cursor is in the terminated input. No
+            // reference to the previous com_token survives this call.
+            self.data = unsafe { COM_Parse(self.data) };
+            // SAFETY: COM_Parse initializes the token's first byte even at EOF.
+            if unsafe { *token } == b'}' as c_char {
                 if globals && self.image_seen == 0 {
                     self.error = match self.mode {
                         CROSS => c"Not a crossover save; load it outside the Quake crossover mode".as_ptr(),
@@ -244,29 +387,17 @@ impl Dictionary {
                 self.error = eof.as_ptr();
                 return false;
             }
-            if globals {
-                q_strlcpy(self.key.as_mut_ptr(), token, 64);
-            } else {
-                // Apply aliases before trimming, exactly as QuakeEd did.
-                let key = CStr::from_ptr(token).to_bytes();
-                self.angle = (key == b"angle") as i32;
-                let src = match key {
-                    b"angle" => c"angles".as_ptr(),
-                    b"light" => c"light_lev".as_ptr(),
-                    _ => token,
-                };
-                let mut len = q_strlcpy(self.key.as_mut_ptr(), src, self.key.len()).min(self.key.len() - 1);
-                while len > 0 && self.key[len - 1] == b' ' as c_char {
-                    len -= 1;
-                    self.key[len] = 0;
-                }
-            }
-            self.data = COM_Parse(self.data);
+            // SAFETY: the successful key parse left a terminated token;
+            // set_key copies it before COM_Parse overwrites the buffer.
+            self.set_key(unsafe { CStr::from_ptr(token) });
+            // SAFETY: data is the non-null continuation of the key parse.
+            self.data = unsafe { COM_Parse(self.data) };
             if self.data.is_null() {
                 self.error = eof.as_ptr();
                 return false;
             }
-            if *token == b'}' as c_char {
+            // SAFETY: a successful parse initializes at least the first byte.
+            if unsafe { *token } == b'}' as c_char {
                 self.error = if globals {
                     c"ED_ParseGlobals: closing brace without data"
                 } else {
@@ -276,7 +407,21 @@ impl Dictionary {
             }
             self.init = 1;
             if !globals {
-                if self.entity_key(token) {
+                let (midi, midi_size, cd) = (self.midi, self.midi_size, self.cd);
+                let (message, message_size) = (self.message, self.message_size);
+                let (worldtype, sounds) = (self.worldtype, self.sounds);
+                if self.entity_key(|target| {
+                    // SAFETY: entity keys select only bound outputs. HW never
+                    // selects crossover targets. The token is separate and
+                    // terminated; the copy sizes come from the host arrays.
+                    match target {
+                        Target::Midi => unsafe { q_strlcpy(midi, token, midi_size); },
+                        Target::Cd => unsafe { *cd = atoi(token) as u8 },
+                        Target::Worldtype => unsafe { *worldtype = atoi(token) },
+                        Target::Message => unsafe { q_strlcpy(message, token, message_size); },
+                        Target::Sounds => unsafe { *sounds = atoi(token) },
+                    }
+                }) {
                     return true;
                 }
                 continue;
@@ -284,11 +429,14 @@ impl Dictionary {
             if self.mode == HW {
                 return true;
             }
-            match CStr::from_ptr(self.key.as_ptr()).to_bytes() {
-                b"qc.program" => self.image(token, CROSS),
-                b"qc.player" => self.image(token, PLAYER),
+            let required = match terminated(&self.key).to_bytes() {
+                b"qc.program" => CROSS,
+                b"qc.player" => PLAYER,
                 _ => return true,
-            }
+            };
+            // SAFETY: only image markers need the full terminated token.
+            // Consume it here, before the next COM_Parse.
+            self.image(unsafe { CStr::from_ptr(token) }, required);
             if !self.error.is_null() {
                 return false;
             }
@@ -296,28 +444,31 @@ impl Dictionary {
     }
 }
 
+/// # Safety
+/// `dict` is exclusive with a terminated map/save cursor. Entity dictionaries
+/// provide separate MIDI and CD outputs, plus message, sounds and worldtype
+/// for the modes that use them. The engine serializes access to com_token;
+/// COM_Parse and the conversion leaves must return normally without reentry.
 #[no_mangle]
 pub unsafe extern "C" fn VM_NextPair(dict: *mut Dictionary) -> i32 {
-    (*dict).next() as i32
+    // SAFETY: the exclusive dictionary and token are released before C
+    // performs lookups, allocations, or diagnostics that can abort the parse.
+    let dict = unsafe { &mut *dict };
+    unsafe { dict.next() as i32 }
 }
 
 /// PR_AllocString provides strlen + 1 zeroed bytes. A trailing backslash
 /// consumes the terminator; other unknown escapes discard the escaped byte.
+///
+/// # Safety
+/// `src` contains `len` bytes including the terminator, and `dst` is a
+/// separate zeroed allocation of the same length.
 #[no_mangle]
-pub unsafe extern "C" fn VM_Unescape(mut dst: *mut c_char, src: *const c_char, len: usize) {
-    let mut i = 0;
-    while i < len {
-        let mut ch = *src.add(i);
-        i += 1;
-        if ch == b'\\' as c_char && i < len {
-            if *src.add(i) == b'n' as c_char {
-                ch = b'\n' as c_char;
-            }
-            i += 1;
-        }
-        *dst = ch;
-        dst = dst.add(1);
-    }
+pub unsafe extern "C" fn VM_Unescape(dst: *mut c_char, src: *const c_char, len: usize) {
+    // SAFETY: the host provides disjoint input and output of equal length.
+    let src = unsafe { slice::from_raw_parts(src, len) };
+    let dst = unsafe { slice::from_raw_parts_mut(dst, len) };
+    values::unescape(dst, src);
 }
 
 // The host completes only operations which can error or need engine storage.
@@ -332,6 +483,10 @@ pub enum Store {
     ShortVector,
 }
 
+/// # Safety
+/// `dict` and `def` describe the current parsed pair; com_token is exclusive
+/// and terminated. `dst` is the validated writable field (three initialized
+/// words for vectors), and `number` is a separate output for entity indices.
 #[no_mangle]
 pub unsafe extern "C" fn VM_ParseValue(
     dict: *const Dictionary,
@@ -340,41 +495,35 @@ pub unsafe extern "C" fn VM_ParseValue(
     number: *mut i32,
 ) -> Store {
     let value = (&raw mut com_token).cast::<c_char>();
-    if (*dict).angle != 0 {
+    // SAFETY: the parsed dictionary and definition are live for this call.
+    let (dict, def) = unsafe { (&*dict, &*def) };
+    if dict.angle != 0 {
         let mut angle = [0; 32];
-        q_strlcpy(angle.as_mut_ptr(), value, angle.len());
-        q_snprintf(value, 1024, c"0 %s 0".as_ptr(), angle.as_ptr());
+        // SAFETY: snapshot the token into a separate, bounded, terminated
+        // buffer before rewriting com_token using that copy as the %s source.
+        unsafe { q_strlcpy(angle.as_mut_ptr(), value, angle.len()) };
+        unsafe { q_snprintf(value, 1024, c"0 %s 0".as_ptr(), angle.as_ptr()) };
     }
-    match (*def).kind & !SAVE {
+    match def.kind & !SAVE {
         STRING => return Store::String,
-        FLOAT => *dst.cast::<f32>() = atof(value) as f32,
+        // SAFETY: atof reads the terminated token and dst is the float slot.
+        FLOAT => unsafe { *dst.cast::<f32>() = atof(value) as f32 },
         VECTOR => {
-            // One literal space separates components. Empty components count;
-            // neither collapsing whitespace nor splitting on tabs is equivalent.
-            let mut buf = [0; 128];
-            let len = q_strlcpy(buf.as_mut_ptr(), value, buf.len()).min(buf.len() - 1);
-            let mut start = 0;
-            for i in 0..3 {
-                if start > len {
-                    ptr::write_bytes(dst.add(i), 0, 3 - i);
-                    return Store::ShortVector;
-                }
-                let mut end = start;
-                while end < len && buf[end] != b' ' as c_char {
-                    end += 1;
-                }
-                buf[end] = 0;
-                *dst.cast::<f32>().add(i) = atof(buf.as_ptr().add(start)) as f32;
-                start = end + 1;
-            }
+            // SAFETY: the vector spans three initialized words separate
+            // from com_token, which is no longer modified during this call.
+            let lanes = unsafe { &mut *dst.cast::<[f32; 3]>() };
+            let token = unsafe { CStr::from_ptr(value) };
+            return values::vector(lanes, token);
         }
         ENTITY => {
-            *number = atoi(value);
+            // SAFETY: number is writable and atoi reads the current token.
+            unsafe { *number = atoi(value) };
             return Store::Entity;
         }
         FIELD => return Store::Field,
         FUNCTION => {
-            if (*dict).mode > 0 && CStr::from_ptr(value).to_bytes().starts_with(b"qc.") {
+            // SAFETY: the current token remains terminated until we return.
+            if dict.mode > 0 && unsafe { CStr::from_ptr(value) }.to_bytes().starts_with(b"qc.") {
                 return Store::QuakeFunction;
             }
             return Store::Function;

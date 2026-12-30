@@ -37,7 +37,10 @@ client_t *host_client;
 qboolean isDedicated;
 int net_activeconnections;
 static jmp_buf host_abort;
+#include "modal.inc"
+#define PR_EXEC_LIVE 1
 #include "host.inc"
+#undef PR_EXEC_LIVE
 
 /* The loaded-image oracle names its interpreter C_PR_ExecuteProgram. */
 void run_disconnect(func_t fn, const char *name) __asm__("PR_ExecuteProgram");
@@ -47,7 +50,7 @@ static struct image client_image;
 static const char *server_slots[] = { "server" };
 static func_t disconnect_fn = 2;
 static int self;
-static enum { BAD_ENTRY, BAD_BUILTIN, BAD_SHUTDOWN, BAD_SERVER } failure;
+static enum { BAD_ENTRY, BAD_BUILTIN, BAD_SHUTDOWN, BAD_SERVER, BAD_MODAL } failure;
 static enum { OUTER, FAILING, TEARDOWN, DROPPED, RECOVERED } stage;
 enum { callee = 40, local = 60 };
 
@@ -80,7 +83,7 @@ static void at_failure(void)
 		CHECK(localstack_used == 2 && pr_numknownstrings == 1 && pr_knownstrings);
 		client_slots = pr_knownstrings; /* ftos grew the live table after the switch */
 		CHECK(!strcmp(PR_GetString(-1), "33"));
-		if (failure == BAD_BUILTIN) {
+		if (failure == BAD_BUILTIN || failure == BAD_MODAL) {
 			CHECK(!pr_depth && strstr(diagnostic, "client.hc"));
 			CHECK(strstr(diagnostic, "unimplemented CSQC builtin\nProgram error"));
 			message = strstr(diagnostic, "Program error");
@@ -128,6 +131,18 @@ void SZ_Clear(sizebuf_t *sb) { (void)sb; abort(); }
 void MSG_WriteString(sizebuf_t *sb, const char *s) { (void)sb; (void)s; abort(); }
 void MSG_WriteShort(sizebuf_t *sb, int n) { (void)sb; (void)n; abort(); }
 
+/* The modal redraw enters the same failing HUD as BAD_BUILTIN. A non-jumping
+ * command failure can also be pending by the time the event pump returns. */
+int SCR_ModalMessage(const char *text, float timeout)
+{
+	CHECK(!strcmp(text, "Load last save? (y/n)") && timeout == 0);
+	if (failure == BAD_MODAL)
+		CSQC_DrawHud();
+	else if (stage == FAILING)
+		Host_RecordError("cancelled event");
+	return 1;
+}
+
 static void server_builtin(void)
 {
 	if (stage == OUTER) {
@@ -135,6 +150,15 @@ static void server_builtin(void)
 		stage = FAILING;
 		pr_trace = true;
 		if (failure == BAD_SERVER) Host_Error("server builtin");
+		if (failure == BAD_MODAL) {
+			int answer = -1;
+			CHECK(Host_TryModalMessage("Load last save? (y/n)", 0, &answer));
+			CHECK(answer == -1 && !host_callback && host_failure == HOST_ERROR);
+			CHECK(stage == FAILING && strstr(host_diagnostic, "Program error"));
+			/* Only the caller, after checking cancellation, may recover. */
+			host_failure = HOST_OK;
+			Host_Error("%s", host_diagnostic);
+		}
 		if (failure == BAD_SHUTDOWN) CL_ShutdownCSProgs();
 		else CSQC_DrawHud();
 		abort();
@@ -208,7 +232,15 @@ static void setup(void)
 
 int main(void)
 {
-	for (failure = BAD_ENTRY; failure <= BAD_SERVER; ++failure) {
+	int answer = -1;
+	CHECK(!Host_TryModalMessage("Load last save? (y/n)", 0, &answer) && answer == 1);
+	stage = FAILING;
+	answer = -1;
+	CHECK(Host_TryModalMessage("Load last save? (y/n)", 0, &answer));
+	CHECK(answer == -1 && !host_callback && host_failure == HOST_ERROR);
+	CHECK(!strcmp(host_diagnostic, "cancelled event"));
+	host_failure = HOST_OK;
+	for (failure = BAD_ENTRY; failure <= BAD_MODAL; ++failure) {
 		setup();
 		if (!setjmp(host_abort)) {
 			run_vm(1);

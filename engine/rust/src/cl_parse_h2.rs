@@ -1039,6 +1039,16 @@ extern "C" { fn CL_LatchFixAngle(); }
 unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
     let cmd = match service {
         svc::SET_VIEW | svc::SET_ANGLE => service,
+        34 | 35 => {
+            // HW small/big kicks carry no payload and are not fixangles.
+            let next = [if service == 34 { -2.0 } else { -4.0 }, 0.0, 0.0];
+            if crate::cl_clock::record_punch(
+                &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, next,
+            ) {
+                *F.punch = next;
+            }
+            return;
+        }
         53 => svc::SET_VIEW_TINT,
         56 => svc::SET_VIEW_FLAGS,
         57 => svc::CLEAR_VIEW_FLAGS,
@@ -1072,9 +1082,8 @@ unsafe fn client_data() {
         if bits & (4 << i) != 0 { (*F.punch)[i] = signed() as f32; }
         if bits & (32 << i) != 0 { velocity[0][i] = (signed() * 16) as f32; }
     }
-    // SAFETY: the client owns disjoint history and timestamp storage.
-    crate::cl_clock::push_punch(
-        &mut *(&raw mut v_punchangles), *F.punch, &mut *F.punchtime, *F.time,
+    crate::cl_clock::record_punch(
+        &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
     );
     *F.ground = (bits & 1024 != 0) as i32;
     *F.water = (bits & 2048 != 0) as i32;
@@ -1104,6 +1113,17 @@ pub(crate) const MAX_STATICS: i32 = 2048;
 pub(crate) mod fixture;
 
 unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
+
+// The renderer may still be displaying a different entity from the
+// server's camera until the next frame applies the new view.
+pub(crate) unsafe fn publish_view_origin(origin: Vec3) {
+    let view = *F.viewentity;
+    if !(0..EDICTS).contains(&view) { return; }
+    let base = &mut field!(entity(view), baseline, Base);
+    base.values.origin = origin;
+    base.flags |= 1; // BE_ON
+}
+
 unsafe fn ensure(n: i32) -> *mut u8 {
     if *F.num_entities <= n {
         let colors = *H2_ParseRenderer.colors;

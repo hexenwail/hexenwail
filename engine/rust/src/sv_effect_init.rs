@@ -7,15 +7,11 @@
 // Copyright (C) 2026 Hexenwail contributors.
 //
 // Each server supplies its own QuakeC parameter offsets and expiry arithmetic.
-// It selects the effect, then publishes the type and return value only after
-// the parameters have been accepted.
+// It publishes the type and return value only after accepting the parameters.
 
-use core::ffi::{c_double, c_float, c_int};
-use core::ptr;
+#![deny(unsafe_op_in_unsafe_fn)]
 
-use super::wire::{at, Vec3};
-use super::{expire_in, facts, parm, slot};
-use crate::c_cast::cvt_c;
+use super::*;
 
 /// Returned to sv_effect_target.h, never delivered from a Rust effect frame.
 #[must_use]
@@ -28,95 +24,143 @@ pub enum EffectStatus {
     BadMulti,
 }
 
-/// HW multieffects write the index to the message before clearing the slot.
-pub(super) unsafe fn free_slot(kind: usize, expire_time: usize) -> Option<c_int> {
-    let f = facts();
-    for idx in 0..f.max_effects {
-        let e = slot(idx);
-        let expire = *at::<c_float>(e, expire_time);
-        if *at::<c_int>(e, kind) == 0 || (expire != 0.0 && expire as c_double <= *f.time) {
-            return Some(idx);
-        }
+/// Keep the address of pr_globals, not a borrow or a snapshot of VM memory.
+#[derive(Clone, Copy)]
+pub(super) struct Params(*const *mut c_float);
+
+impl Params {
+    /// # Safety
+    /// On the server thread, the current VM provides all eight initialized
+    /// three-word argument slots and a writable return slot throughout use.
+    pub(super) unsafe fn new() -> Self {
+        Self(facts().globals)
     }
-    None
+
+    #[inline(always)]
+    fn parm(self, n: usize) -> *mut c_float {
+        let offset = parm_offset(n);
+        // SAFETY: the target's eight offsets index the VM guaranteed by new.
+        unsafe { (*self.0).add(offset) }
+    }
+
+    pub(super) fn float(self, n: usize) -> c_float {
+        // SAFETY: the first argument word is initialized and float-aligned.
+        unsafe { *self.parm(n) }
+    }
+
+    #[cfg(feature = "sv_effect_hw")]
+    pub(super) fn int(self, n: usize) -> c_int {
+        // SAFETY: QC integers occupy the same aligned 32-bit word as floats.
+        unsafe { *self.parm(n).cast::<c_int>() }
+    }
+
+    pub(super) fn vector(self, n: usize) -> Vec3 {
+        // SAFETY: each parameter reserves three contiguous float words.
+        unsafe { *self.parm(n).cast::<Vec3>() }
+    }
+
+    pub(super) fn result(self, value: c_float) {
+        let offset = return_offset();
+        // SAFETY: OFS_RETURN is writable in the current globals, reloaded here.
+        unsafe { *(*self.0).add(offset) = value }
+    }
 }
 
-pub(super) unsafe fn start(kind: usize, expire_time: usize) -> Option<(c_int, *mut u8)> {
-    let idx = free_slot(kind, expire_time)?;
-    let e = slot(idx);
-    ptr::write_bytes(e, 0, facts().effect_size);
-    Some((idx, e))
+fn now() -> c_double {
+    // SAFETY: the target points at the server's static clock. Only the
+    // serialized effect adapters use this module; no borrow escapes the read.
+    unsafe { *facts().time }
 }
 
-#[inline(always)]
-pub(super) unsafe fn copy_parm_vec(n: usize, e: *mut u8, member: usize) {
-    *at::<Vec3>(e, member) = *parm(n).cast::<Vec3>();
-}
+pub(super) use parse::*;
 
-pub(super) unsafe fn rain(e: *mut u8) {
-    let f = facts();
-    copy_parm_vec(1, e, f.rain_min_org);
-    copy_parm_vec(2, e, f.rain_max_org);
-    copy_parm_vec(3, e, f.rain_e_size);
-    copy_parm_vec(4, e, f.rain_dir);
-    *at::<c_int>(e, f.rain_color) = cvt_c(*parm(5));
-    *at::<c_int>(e, f.rain_count) = cvt_c(*parm(6));
-    *at::<c_float>(e, f.rain_wait) = *parm(7);
-    *at::<c_float>(e, f.rain_next_time) = 0.0;
-}
+#[forbid(unsafe_code)]
+mod parse {
+    use super::*;
 
-pub(super) unsafe fn fountain(e: *mut u8) {
-    let f = facts();
-    copy_parm_vec(1, e, f.fountain_pos);
-    copy_parm_vec(2, e, f.fountain_angle);
-    copy_parm_vec(3, e, f.fountain_movedir);
-    *at::<c_int>(e, f.fountain_color) = cvt_c(*parm(4));
-    *at::<c_int>(e, f.fountain_cnt) = cvt_c(*parm(5));
-}
+    /// HW multieffects write the index to the message before clearing the slot.
+    pub(in super::super) fn free_slot(table: Table) -> Option<(c_int, Effect)> {
+        let f = facts();
+        table.iter().find(|&(_, e)| {
+            let expire = e.get(f.expire_time);
+            e.get(f.kind) == 0 || (expire != 0.0 && expire as c_double <= now())
+        })
+    }
 
-pub(super) unsafe fn quake(e: *mut u8) {
-    let f = facts();
-    copy_parm_vec(1, e, f.quake_origin);
-    *at::<c_float>(e, f.quake_radius) = *parm(2);
-}
+    pub(in super::super) fn start(table: Table) -> Option<(c_int, Effect)> {
+        let (idx, e) = free_slot(table)?;
+        e.clear();
+        Some((idx, e))
+    }
 
-pub(super) unsafe fn motion(e: *mut u8, origin: usize, velocity: usize) {
-    copy_parm_vec(1, e, origin);
-    copy_parm_vec(2, e, velocity);
-}
+    pub(in super::super) fn expire_in(e: Effect, seconds: c_double) {
+        e.set(facts().expire_time, expiration(now(), seconds));
+    }
 
-pub(super) unsafe fn smoke(e: *mut u8) {
-    let f = facts();
-    motion(e, f.smoke_origin, f.smoke_velocity);
-    *at::<c_float>(e, f.smoke_framelength) = *parm(3);
-    // The frame is already zero from start().
-    expire_in(e, 1.0);
-}
+    pub(in super::super) fn motion(p: Params, e: Effect, origin: Field<Vec3>, velocity: Field<Vec3>) {
+        e.set(origin, p.vector(1));
+        e.set(velocity, p.vector(2));
+    }
 
-pub(super) unsafe fn smoke_mp(e: *mut u8) {
-    let f = facts();
-    motion(e, f.smoke_origin, f.smoke_velocity);
-    *at::<c_float>(e, f.smoke_framelength) = 0.05;
-    *at::<c_float>(e, f.smoke_frame) = *parm(3);
-    expire_in(e, 1.0);
-}
-
-pub(super) unsafe fn puff(e: *mut u8, origin: usize) {
-    copy_parm_vec(1, e, origin);
-    expire_in(e, 1.0);
-}
-
-pub(super) unsafe fn body(e: *mut u8, origin: usize, velocity: usize, skin: usize) {
-    motion(e, origin, velocity);
-    *at::<c_float>(e, skin) = *parm(3);
-    expire_in(e, 1.0);
-}
-
-pub(super) unsafe fn spinning_missile(e: *mut u8) {
-    let f = facts();
-    motion(e, f.missile_origin, f.missile_velocity);
-    copy_parm_vec(3, e, f.missile_angle);
-    // Stock spin is the velocity (PARM2), not PARM4 (#1201).
-    copy_parm_vec(2, e, f.missile_avelocity);
-    expire_in(e, 10.0);
+    pub(in super::super) fn fill(p: Params, e: Effect, kind: c_int, variant: impl FnOnce() -> bool) -> bool {
+        let f = facts();
+        match kind {
+            CE_RAIN => {
+                e.set(f.rain_min_org, p.vector(1));
+                e.set(f.rain_max_org, p.vector(2));
+                e.set(f.rain_e_size, p.vector(3));
+                e.set(f.rain_dir, p.vector(4));
+                e.set(f.rain_color, cvt_c(p.float(5)));
+                e.set(f.rain_count, cvt_c(p.float(6)));
+                e.set(f.rain_wait, p.float(7));
+                e.set(f.rain_next_time, 0.0);
+            }
+            CE_FOUNTAIN => {
+                e.set(f.fountain_pos, p.vector(1));
+                e.set(f.fountain_angle, p.vector(2));
+                e.set(f.fountain_movedir, p.vector(3));
+                e.set(f.fountain_color, cvt_c(p.float(4)));
+                e.set(f.fountain_cnt, cvt_c(p.float(5)));
+            }
+            CE_QUAKE => {
+                e.set(f.quake_origin, p.vector(1));
+                e.set(f.quake_radius, p.float(2));
+            }
+            smoke_qc!() => {
+                motion(p, e, f.smoke_origin, f.smoke_velocity);
+                e.set(f.smoke_framelength, p.float(3));
+                expire_in(e, 1.0);
+            }
+            smoke_mp!() => {
+                motion(p, e, f.smoke_origin, f.smoke_velocity);
+                e.set(f.smoke_framelength, 0.05);
+                e.set(f.smoke_frame, p.float(3));
+                expire_in(e, 1.0);
+            }
+            explosion!() | flash!() | CE_TELEPORTERPUFFS => {
+                let origin = match kind {
+                    explosion!() => f.smoke_origin,
+                    flash!() => f.flash_origin,
+                    _ => f.teleporter_origin,
+                };
+                e.set(origin, p.vector(1));
+                expire_in(e, 1.0);
+            }
+            CE_RIDER_DEATH => e.set(f.rd_origin, p.vector(1)),
+            CE_TELEPORTERBODY => {
+                motion(p, e, f.teleporter_origin, f.teleporter_velocity);
+                e.set(f.teleporter_skinnum, p.float(3));
+                expire_in(e, 1.0);
+            }
+            CE_BONESHRAPNEL | OTHER_SPINNING_MISSILE => {
+                motion(p, e, f.missile_origin, f.missile_velocity);
+                e.set(f.missile_angle, p.vector(3));
+                // Stock spin is the velocity (PARM2), not PARM4 (#1201).
+                e.set(f.missile_avelocity, p.vector(2));
+                expire_in(e, 10.0);
+            }
+            _ => return variant(),
+        }
+        true
+    }
 }

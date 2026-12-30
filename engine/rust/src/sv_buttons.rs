@@ -4,6 +4,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 use core::ffi::c_int;
 
 pub(super) struct Buttons(pub c_int);

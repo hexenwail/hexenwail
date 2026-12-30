@@ -21,7 +21,7 @@
  * of whatever the slot held before.  The reset condition itself
  * (!was_on || model_changed) is mirrored here, not shared.
  *
- * Build and run: see the HexenWorld client clock step in ci.yml.
+ * Build and run: scripts/check-rust-cl-entities-hw.sh.
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -30,12 +30,9 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef int qboolean;
-#define true	1
-#define false	0
-typedef float vec_t;
-typedef vec_t vec3_t[3];
-#define VectorCopy(a,b)	((b)[0] = (a)[0], (b)[1] = (a)[1], (b)[2] = (a)[2])
+#include "quakedef.h"
+
+sizebuf_t net_message;
 
 #include "../engine/hexen2/cl_hw_clock.inc"
 
@@ -69,6 +66,20 @@ static void check (int condition, const char *format, ...)
 }
 
 #define CHECK(condition, ...) check ((condition), __VA_ARGS__)
+
+static void server_time (hwcl_clock_t *clock, float sample, double now)
+{
+	static byte packet[5] = {0, 0, 0, 0, 0xab};
+	uint32_t bits;
+	memcpy (&bits, &sample, sizeof(bits));
+	for (int i = 0; i < 4; ++i)
+		packet[i] = (byte)(bits >> (8 * i));
+	net_message.data = packet;
+	net_message.cursize = sizeof(packet);
+	MSG_BeginReading ();
+	HWCL_ReadServerTime (clock, now);
+	CHECK (MSG_ReadByte () == 0xab && !msg_badread, "svc_time crossed packet boundary");
+}
 
 /* ------------------------------------------------------------------ */
 /* a HexenWorld session in miniature                                   */
@@ -428,7 +439,7 @@ static void test_svc_time_is_not_a_clock_step (void)
 		server_send (&s, (float)(SPEED * t), t + 0.03);
 
 	client_frame (&s, 1.0 / 60.0);
-	HWCL_ClockServerTime (&s.clock, 1234.5, s.cl_time);	/* at connect */
+	server_time (&s.clock, 1234.5f, s.cl_time);	/* at connect */
 	CHECK (fabs (s.clock.server_time_offset - (1234.5 - s.cl_time)) < 1e-9,
 		"svc_time offset %.4f, want %.4f", s.clock.server_time_offset,
 		1234.5 - s.cl_time);
@@ -438,7 +449,7 @@ static void test_svc_time_is_not_a_clock_step (void)
 	before_time = s.cl_time;
 	before_m0 = s.mtime[0];
 	before_m1 = s.mtime[1];
-	HWCL_ClockServerTime (&s.clock, 0.25, s.cl_time);	/* behind: a resync */
+	server_time (&s.clock, 0.25f, s.cl_time);	/* behind: a resync */
 	CHECK (s.cl_time == before_time && s.mtime[0] == before_m0 &&
 			s.mtime[1] == before_m1,
 		"svc_time moved the clock: time %.4f->%.4f mtime0 %.4f->%.4f",
@@ -508,7 +519,7 @@ static void compare_original (void)
 		vec3_t angles = {i % 90, (i * 17) % 360, -i * 0.5f};
 		now += i % 17 == 0 ? 0.5 : (i % 5) * 0.007;
 		Original_ServerTime (&a, 40 - i, now);
-		HWCL_ClockServerTime (&b, 40 - i, now);
+		server_time (&b, 40 - i, now);
 		for (int j = 0; j < i % 3; ++j)
 		{
 			Original_Update (&a, now + j * 0.001);

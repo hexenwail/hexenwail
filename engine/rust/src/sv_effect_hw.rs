@@ -23,7 +23,7 @@
 // returns, including a failed send inside a parse.  The dedicated server's
 // clc_get_effect handler (sv_ucmd_hw.rs) calls that same SV_SendEffect
 // adapter; an error terminates hwsv rather than jumping back into the host.
-// The adapter likewise owns savegame SV_Error. NUM_FOR_EDICT and EDICT_NUM
+// The adapter likewise owns savegame fclose and SV_Error. NUM_FOR_EDICT and EDICT_NUM
 // still use the engine's extern "C" calls.
 //
 // C SEMANTICS KEPT
@@ -135,24 +135,21 @@
 //     an index, rather than whatever lies beyond the array.  The counter
 //     still advances as in the C.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
-#[path = "sv_effect_init.rs"]
-mod init;
 #[path = "sv_effect_kinds.rs"]
 mod kinds;
 #[path = "sv_effect_wire.rs"]
 mod wire;
 
-use self::init::{copy_parm_vec, EffectStatus};
+use self::init::{EffectStatus, Params};
 use self::kinds::*;
 use crate::c_cast::cvt_c;
-use self::wire::{at, coords, vec3, Vec3};
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
+use self::wire::{Effect, Field, Message, Table, Vec3};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
-
-const VEC3: usize = core::mem::size_of::<Vec3>();
 
 /// sv_effect_hw_target.c's SvEffectHw_TargetFacts, field for field.
 #[repr(C)]
@@ -166,54 +163,54 @@ struct TargetFacts {
     globals: *const *mut c_float,
     ce_scale: *const c_float,
     origin: usize,
-    kind: usize,
-    expire_time: usize,
-    client_list: usize,
-    rain_e_size: usize,
-    rain_dir: usize,
-    rain_min_org: usize,
-    rain_max_org: usize,
-    rain_next_time: usize,
-    rain_wait: usize,
-    rain_color: usize,
-    rain_count: usize,
-    fountain_pos: usize,
-    fountain_angle: usize,
-    fountain_movedir: usize,
-    fountain_color: usize,
-    fountain_cnt: usize,
-    quake_origin: usize,
-    quake_radius: usize,
-    smoke_origin: usize,
-    smoke_velocity: usize,
-    smoke_framelength: usize,
-    smoke_frame: usize,
-    chain_origin: usize,
-    chain_velocity: usize,
-    chain_owner: usize,
-    chain_state: usize,
-    chain_material: usize,
-    chain_tag: usize,
-    flash_origin: usize,
-    rd_origin: usize,
-    teleporter_origin: usize,
-    teleporter_velocity: usize,
-    teleporter_skinnum: usize,
-    missile_angle: usize,
-    missile_origin: usize,
-    missile_avelocity: usize,
-    missile_velocity: usize,
-    missile_speed: usize,
-    xbow_origin: usize,
-    xbow_angle: usize,
-    xbow_vel: usize,
-    xbow_activebolts: usize,
-    xbow_turnedbolts: usize,
-    xbow_bolts: usize,
-    xbow_randseed: usize,
-    bubble_offset: usize,
-    bubble_owner: usize,
-    bubble_count: usize,
+    kind: Field<c_int>,
+    expire_time: Field<c_float>,
+    client_list: Field<c_uint>,
+    rain_e_size: Field<Vec3>,
+    rain_dir: Field<Vec3>,
+    rain_min_org: Field<Vec3>,
+    rain_max_org: Field<Vec3>,
+    rain_next_time: Field<c_float>,
+    rain_wait: Field<c_float>,
+    rain_color: Field<c_int>,
+    rain_count: Field<c_int>,
+    fountain_pos: Field<Vec3>,
+    fountain_angle: Field<Vec3>,
+    fountain_movedir: Field<Vec3>,
+    fountain_color: Field<c_int>,
+    fountain_cnt: Field<c_int>,
+    quake_origin: Field<Vec3>,
+    quake_radius: Field<c_float>,
+    smoke_origin: Field<Vec3>,
+    smoke_velocity: Field<Vec3>,
+    smoke_framelength: Field<c_float>,
+    smoke_frame: Field<c_float>,
+    chain_origin: Field<Vec3>,
+    chain_velocity: Field<Vec3>,
+    chain_owner: Field<c_int>,
+    chain_state: Field<c_int>,
+    chain_material: Field<c_int>,
+    chain_tag: Field<c_int>,
+    flash_origin: Field<Vec3>,
+    rd_origin: Field<Vec3>,
+    teleporter_origin: Field<Vec3>,
+    teleporter_velocity: Field<Vec3>,
+    teleporter_skinnum: Field<c_float>,
+    missile_angle: Field<Vec3>,
+    missile_origin: Field<Vec3>,
+    missile_avelocity: Field<Vec3>,
+    missile_velocity: Field<Vec3>,
+    missile_speed: Field<c_float>,
+    xbow_origin: Field<[Vec3; 6]>,
+    xbow_angle: Field<Vec3>,
+    xbow_vel: Field<[Vec3; 5]>,
+    xbow_activebolts: Field<c_int>,
+    xbow_turnedbolts: Field<c_int>,
+    xbow_bolts: Field<c_int>,
+    xbow_randseed: Field<c_int>,
+    bubble_offset: Field<Vec3>,
+    bubble_owner: Field<c_int>,
+    bubble_count: Field<c_int>,
     max_effects: c_int,
     start_effect: c_int,
     multieffect: c_int,
@@ -330,385 +327,447 @@ static mut MULTI_EFFECT_ID_COUNT: c_int = 0;
 static mut FLOOR_EXPLOSION3_WARNED: bool = false;
 
 #[inline(always)]
-unsafe fn facts() -> &'static TargetFacts {
-    &*ptr::addr_of!(SvEffectHw_TargetFacts)
+fn facts() -> &'static TargetFacts {
+    // SAFETY: the matching target exports this immutable repr(C) table for
+    // the process lifetime. Its pointers do not borrow any mutable storage.
+    unsafe { &SvEffectHw_TargetFacts }
 }
 
 #[inline(always)]
-unsafe fn parm(n: usize) -> *mut c_float {
+fn parm_offset(n: usize) -> usize {
     const OFFSETS: [usize; 8] = [
         OFS_PARM0, OFS_PARM1, OFS_PARM2, OFS_PARM3, OFS_PARM4, OFS_PARM5, OFS_PARM6, OFS_PARM7,
     ];
-    (*facts().globals).add(OFFSETS[n])
+    OFFSETS[n]
 }
 
-#[inline(always)]
-unsafe fn slot(idx: c_int) -> *mut u8 {
-    let f = facts();
-    f.effects.offset(idx as isize * f.effect_size as isize)
+fn return_offset() -> usize {
+    OFS_RETURN
 }
 
-#[inline(always)]
-unsafe fn g_float(ofs: usize) -> c_float {
-    *(*facts().globals).add(ofs)
-}
-
-#[inline(always)]
-unsafe fn g_int(ofs: usize) -> c_int {
-    *(*facts().globals).add(ofs).cast::<c_int>()
-}
-
-#[inline(always)]
-unsafe fn g_vector(ofs: usize) -> Vec3 {
-    *(*facts().globals).add(ofs).cast::<Vec3>()
-}
-
-/// G_EDICTNUM: the global holds a byte offset into the edicts.
-#[inline(always)]
-unsafe fn g_edictnum(ofs: usize) -> c_int {
-    NUM_FOR_EDICT((*facts().edicts).wrapping_offset(g_int(ofs) as isize))
-}
-
-unsafe fn expire_in(e: *mut u8, seconds: c_double) {
-    let f = facts();
-    let mut t = (*f.time + seconds) as c_float;
-    // #1156: a float at or below sv.time would free the slot at once.
-    if t as c_double <= *f.time {
-        t = next_up(t);
-    }
-    *at::<c_float>(e, f.expire_time) = t;
-}
-
-/// C's nextafterf(x, INFINITY); f32::next_up is newer than the crate's MSRV.
-fn next_up(x: f32) -> f32 {
-    if x.is_nan() || x == f32::INFINITY {
-        return x;
-    }
-    if x == 0.0 {
-        return f32::from_bits(1);
-    }
-    let bits = x.to_bits();
-    f32::from_bits(if x > 0.0 { bits + 1 } else { bits - 1 })
-}
-
-/// The crossbow bolts that have turned, each after the volley's own fields.
-unsafe fn turned_bolts(msg: *mut SizeBufC, e: *mut u8) {
-    let f = facts();
-    let turned = *at::<c_int>(e, f.xbow_turnedbolts);
-    for i in 0..5 {
-        if (1 << i) & turned != 0 {
-            coords(msg, vec3(e, f.xbow_origin + i * VEC3));
-            let vel = vec3(e, f.xbow_vel + i * VEC3);
-            MSG_WriteAngle(msg, vel[0]);
-            MSG_WriteAngle(msg, vel[1]);
-        }
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn SvEffect_Send(sb: *mut SizeBufC, idx: c_int) -> EffectStatus {
-    let f = facts();
-    let e = slot(idx);
-    let mut do_test = *f.ce_scale > 0.0;
-    let mut test: Vec3 = [0.0; 3];
-
-    match *at::<c_int>(e, f.kind) {
-        CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => test = vec3(e, f.xbow_origin + 5 * VEC3),
-        CE_SCARABCHAIN | CE_TRIPMINE => test = vec3(e, f.chain_origin),
-        CE_TRIPMINESTILL | CE_RAIN | CE_FOUNTAIN | CE_RIDER_DEATH => do_test = false,
-        CE_QUAKE => test = vec3(e, f.quake_origin),
-        smoke!() | explosion!() | CE_FLOOR_EXPLOSION3 | flash!() => test = vec3(e, f.smoke_origin),
-        CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => test = vec3(e, f.teleporter_origin),
-        CE_DEATHBUBBLES => {
-            let owner = *at::<c_int>(e, f.bubble_owner);
-            if owner < 0 || owner >= *f.num_edicts {
-                return EffectStatus::Ok;
-            }
-            // #1156: the owner's own origin (see FIXED in the header).
-            test = vec3(EDICT_NUM(owner), f.origin);
-        }
-        CE_HWDRILLA | CE_BONESHRAPNEL | CE_HWBONEBALL | missile!() => test = vec3(e, f.missile_origin),
-        _ => return EffectStatus::BadSend,
-    }
-
-    let msg = f.multicast;
-    let kind = *at::<c_int>(e, f.kind);
-    wire::header(msg, f.start_effect, idx, kind);
-
-    match kind {
-        CE_RAIN => wire::rain(msg, e),
-        CE_FOUNTAIN => wire::fountain(msg, e, |angle| MSG_WriteAngle(msg, angle)),
-        CE_QUAKE => wire::quake(msg, e),
-        smoke!() => wire::smoke(msg, e),
-        explosion!() | flash!() => coords(msg, vec3(e, f.smoke_origin)),
-        CE_RIDER_DEATH => coords(msg, vec3(e, f.rd_origin)),
-        CE_TELEPORTERPUFFS => coords(msg, vec3(e, f.teleporter_origin)),
-        CE_TELEPORTERBODY => {
-            wire::motion(msg, e, f.teleporter_origin, f.teleporter_velocity);
-            MSG_WriteFloat(msg, *at::<c_float>(e, f.teleporter_skinnum));
-        }
-        CE_BONESHRAPNEL | CE_HWBONEBALL => wire::spinning_missile(msg, e),
-        missile!() => wire::motion(msg, e, f.missile_origin, f.missile_velocity),
-        CE_HWDRILLA => {
-            coords(msg, vec3(e, f.missile_origin));
-            let angle = vec3(e, f.missile_angle);
-            MSG_WriteAngle(msg, angle[0]);
-            MSG_WriteAngle(msg, angle[1]);
-            MSG_WriteShort(msg, cvt_c(*at::<c_float>(e, f.missile_speed)));
-        }
-        CE_DEATHBUBBLES => {
-            MSG_WriteShort(msg, *at::<c_int>(e, f.bubble_owner));
-            for value in vec3(e, f.bubble_offset) {
-                MSG_WriteByte(msg, cvt_c(value));
-            }
-            MSG_WriteByte(msg, *at::<c_int>(e, f.bubble_count));
-        }
-        CE_SCARABCHAIN => {
-            coords(msg, vec3(e, f.chain_origin));
-            let owner = *at::<c_int>(e, f.chain_owner);
-            MSG_WriteShort(msg, owner.wrapping_add(*at::<c_int>(e, f.chain_material)));
-            MSG_WriteByte(msg, *at::<c_int>(e, f.chain_tag));
-        }
-        CE_TRIPMINESTILL | CE_TRIPMINE => wire::motion(msg, e, f.chain_origin, f.chain_velocity),
-        CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
-            coords(msg, vec3(e, f.xbow_origin + 5 * VEC3));
-            let angle = vec3(e, f.xbow_angle);
-            MSG_WriteAngle(msg, angle[0]);
-            MSG_WriteAngle(msg, angle[1]);
-            if kind == CE_HWXBOWSHOOT {
-                MSG_WriteByte(msg, *at::<c_int>(e, f.xbow_bolts));
-                MSG_WriteByte(msg, *at::<c_int>(e, f.xbow_randseed));
-            }
-            MSG_WriteByte(msg, *at::<c_int>(e, f.xbow_turnedbolts));
-            MSG_WriteByte(msg, *at::<c_int>(e, f.xbow_activebolts));
-            turned_bolts(msg, e);
-        }
-        _ => return EffectStatus::BadSend,
-    }
-
-    if !sb.is_null() {
-        SZ_Write(sb, (*msg).data as *const c_void, (*msg).cursize);
-        SZ_Clear(msg);
-    } else {
-        SV_Multicast(test.as_ptr(), if do_test { f.pvs_r } else { f.all_r });
-        *at::<c_uint>(e, f.client_list) = clients_multicast;
-    }
-    EffectStatus::Ok
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
-    let f = facts();
-    let effect = cvt_c(g_float(OFS_PARM0)) as u8;
-
-    // #1156: no HexenWorld payload, and a stock client would Host_Error on
-    // it; dropped rather than fatal (see FIXED above).
-    if effect as c_int == CE_FLOOR_EXPLOSION3 {
-        if !FLOOR_EXPLOSION3_WARNED {
-            FLOOR_EXPLOSION3_WARNED = true;
-            CON_Printf(
-                PRINT_DEVEL,
-                c"%s: CE_FLOOR_EXPLOSION3 has no HexenWorld encoding, dropped\n".as_ptr(),
-                c"SV_ParseEffect".as_ptr(),
-            );
-        }
-        *(*f.globals).add(OFS_RETURN) = -1.0;
-        return EffectStatus::Ok;
-    }
-
-    let Some((idx, e)) = init::start(f.kind, f.expire_time) else {
-        return EffectStatus::Full;
-    };
-    match effect as c_int {
-        CE_RAIN => init::rain(e),
-        CE_FOUNTAIN => init::fountain(e),
-        CE_QUAKE => init::quake(e),
-        smoke_qc!() => init::smoke(e),
-        smoke_mp!() => init::smoke_mp(e),
-        explosion!() => init::puff(e, f.smoke_origin),
-        flash!() => init::puff(e, f.flash_origin),
-        CE_RIDER_DEATH => copy_parm_vec(1, e, f.rd_origin),
-        CE_TELEPORTERPUFFS => init::puff(e, f.teleporter_origin),
-        CE_TELEPORTERBODY => {
-            init::body(e, f.teleporter_origin, f.teleporter_velocity, f.teleporter_skinnum)
-        }
-        CE_BONESHRAPNEL | CE_HWBONEBALL => init::spinning_missile(e),
-        missile!() => {
-            init::motion(e, f.missile_origin, f.missile_velocity);
-            expire_in(e, 10.0);
-        }
-        CE_DEATHBUBBLES => {
-            *at::<Vec3>(e, f.bubble_offset) = g_vector(OFS_PARM2);
-            *at::<c_int>(e, f.bubble_owner) = g_edictnum(OFS_PARM1);
-            *at::<c_int>(e, f.bubble_count) = cvt_c(g_float(OFS_PARM3));
-            expire_in(e, 30.0);
-        }
-        CE_HWDRILLA => {
-            *at::<Vec3>(e, f.missile_origin) = g_vector(OFS_PARM1);
-            *at::<Vec3>(e, f.missile_angle) = g_vector(OFS_PARM2);
-            *at::<c_float>(e, f.missile_speed) = g_float(OFS_PARM3);
-            expire_in(e, 10.0);
-        }
-        CE_TRIPMINESTILL | CE_TRIPMINE => {
-            *at::<Vec3>(e, f.chain_origin) = g_vector(OFS_PARM1);
-            *at::<Vec3>(e, f.chain_velocity) = g_vector(OFS_PARM2);
-            expire_in(e, if effect as c_int == CE_TRIPMINESTILL { 70.0 } else { 10.0 });
-        }
-        CE_SCARABCHAIN => {
-            *at::<Vec3>(e, f.chain_origin) = g_vector(OFS_PARM1);
-            *at::<c_int>(e, f.chain_owner) = g_edictnum(OFS_PARM2);
-            *at::<c_int>(e, f.chain_material) = g_int(OFS_PARM3);
-            *at::<c_int>(e, f.chain_tag) = g_int(OFS_PARM4);
-            *at::<c_int>(e, f.chain_state) = 0;
-            expire_in(e, 15.0);
-        }
-        CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
-            let origin = g_vector(OFS_PARM1);
-            for i in 0..6 {
-                *at::<Vec3>(e, f.xbow_origin + i * VEC3) = origin;
-            }
-            *at::<Vec3>(e, f.xbow_angle) = g_vector(OFS_PARM2);
-            if effect as c_int == CE_HWSHEEPINATOR {
-                *at::<c_int>(e, f.xbow_bolts) = 5;
-                *at::<c_int>(e, f.xbow_activebolts) = 31;
-                *at::<c_int>(e, f.xbow_randseed) = 0;
-                *at::<c_int>(e, f.xbow_turnedbolts) = 0;
-                expire_in(e, 7.0);
-            } else {
-                let bolts = cvt_c(g_float(OFS_PARM3));
-                *at::<c_int>(e, f.xbow_bolts) = bolts;
-                *at::<c_int>(e, f.xbow_randseed) = cvt_c(g_float(OFS_PARM4));
-                *at::<c_int>(e, f.xbow_turnedbolts) = 0;
-                *at::<c_int>(e, f.xbow_activebolts) = if bolts == 3 { 7 } else { 31 };
-                expire_in(e, 15.0);
-            }
-        }
-        _ => return EffectStatus::BadParse,
-    }
-
-    // #1156: stored once the type is known, so a bad one claims no slot.
-    *at::<c_int>(e, f.kind) = effect as c_int;
-    *(*f.globals).add(OFS_RETURN) = idx as c_float;
-
-    SvEffect_Send(sb, idx)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn SV_setseed(seed: c_int) {
-    RANDOMSEED = seed as c_uint;
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn SV_seedrand() -> c_float {
-    crate::effect_seed::scaled(&mut *(&raw mut RANDOMSEED), 1.0)
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus {
-    let f = facts();
-    MULTI_EFFECT_ID_COUNT = 0;
-    let effect = cvt_c(g_float(OFS_PARM0)) as u8;
-    if effect as c_int != CE_HWRAVENPOWER {
-        return EffectStatus::BadMulti;
-    }
-    // Three effect ids are set aside for the one message.
-    MSG_WriteByte(sb, f.multieffect);
-    MSG_WriteByte(sb, effect as c_int);
-    let origin = g_vector(OFS_PARM1);
-    coords(sb, origin);
-    let velocity = g_vector(OFS_PARM2);
-    coords(sb, velocity);
-    for count in 0..3 {
-        let Some(idx) = init::free_slot(f.kind, f.expire_time) else {
-            return EffectStatus::Full;
-        };
-        MSG_WriteByte(sb, idx);
-        let e = slot(idx);
-        // #1156: cleared, so nothing of the slot's last effect carries over.
-        ptr::write_bytes(e, 0, f.effect_size);
-        *at::<c_int>(e, f.kind) = CE_HWRAVENPOWER;
-        *at::<Vec3>(e, f.missile_origin) = origin;
-        *at::<Vec3>(e, f.missile_velocity) = velocity;
-        expire_in(e, 10.0);
-        (*ptr::addr_of_mut!(MULTI_EFFECT_IDS))[count] = idx as c_float;
-    }
-    EffectStatus::Ok
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn SV_GetMultiEffectId() -> c_float {
-    MULTI_EFFECT_ID_COUNT = MULTI_EFFECT_ID_COUNT.wrapping_add(1);
-    let ids = &*ptr::addr_of!(MULTI_EFFECT_IDS);
-    // DEPARTURE (header): the C reads past the array here.
-    match usize::try_from(MULTI_EFFECT_ID_COUNT.wrapping_sub(1)) {
-        Ok(i) if i < ids.len() => ids[i],
-        _ => -1.0,
-    }
-}
-
+#[path = "sv_effect_init.rs"]
+mod init;
 #[path = "sv_effect_save.rs"]
 mod save;
 
 use self::save::{floats, FileResult, Saved};
+use self::logic::{expiration, variant_fields};
 
 const OTHER_SPINNING_MISSILE: c_int = CE_HWBONEBALL;
 
-unsafe fn teleporter_offsets() -> (usize, usize, usize) {
-    let f = facts();
-    (f.teleporter_origin, f.teleporter_velocity, f.teleporter_skinnum)
-}
+#[forbid(unsafe_code)]
+mod logic {
+    use super::*;
 
-unsafe fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
-    let f = facts();
-    match kind {
-        missile!() => {
-            floats(visit, f.missile_origin, 3);
-            floats(visit, f.missile_velocity, 3);
+    pub(super) fn expiration(now: c_double, seconds: c_double) -> c_float {
+        let mut t = (now + seconds) as c_float;
+        // #1156: a float at or below sv.time would free the slot at once.
+        if t as c_double <= now {
+            t = next_up(t);
         }
-        CE_DEATHBUBBLES => {
-            floats(visit, f.bubble_offset, 3);
-            visit(Saved::Int(f.bubble_owner));
-            visit(Saved::Int(f.bubble_count));
-        }
-        CE_HWDRILLA => {
-            floats(visit, f.missile_origin, 3);
-            floats(visit, f.missile_angle, 3);
-            visit(Saved::Float(f.missile_speed));
-        }
-        CE_SCARABCHAIN => {
-            floats(visit, f.chain_origin, 3);
-            visit(Saved::Int(f.chain_owner));
-            visit(Saved::Int(f.chain_material));
-            visit(Saved::Int(f.chain_tag));
-        }
-        CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
-            floats(visit, f.xbow_origin + 5 * VEC3, 3);
-            floats(visit, f.xbow_angle, 3);
-            visit(Saved::Int(f.xbow_bolts));
-            visit(Saved::Int(f.xbow_activebolts));
-            visit(Saved::Int(f.xbow_turnedbolts));
-        }
-        CE_TRIPMINESTILL | CE_TRIPMINE => {
-            floats(visit, f.chain_origin, 3);
-            floats(visit, f.chain_velocity, 3);
-        }
-        _ => return false,
+        t
     }
-    true
+
+    /// C's nextafterf(x, INFINITY); f32::next_up is newer than the crate's MSRV.
+    fn next_up(x: f32) -> f32 {
+        if x.is_nan() || x == f32::INFINITY {
+            return x;
+        }
+        if x == 0.0 {
+            return f32::from_bits(1);
+        }
+        let bits = x.to_bits();
+        f32::from_bits(if x > 0.0 { bits + 1 } else { bits - 1 })
+    }
+
+    pub(super) fn visibility(e: Effect, scale: c_float, num_edicts: impl FnOnce() -> c_int,
+                             owner_origin: impl FnOnce(c_int) -> Vec3) -> Result<Option<(Vec3, c_int)>, EffectStatus> {
+        let f = facts();
+        let mut do_test = scale > 0.0;
+        let mut test = [0.0; 3];
+        match e.get(f.kind) {
+            CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => test = e.get(f.xbow_origin.element(5)),
+            CE_SCARABCHAIN | CE_TRIPMINE => test = e.get(f.chain_origin),
+            CE_TRIPMINESTILL | CE_RAIN | CE_FOUNTAIN | CE_RIDER_DEATH => do_test = false,
+            CE_QUAKE => test = e.get(f.quake_origin),
+            smoke!() | explosion!() | CE_FLOOR_EXPLOSION3 | flash!() => test = e.get(f.smoke_origin),
+            CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => test = e.get(f.teleporter_origin),
+            CE_DEATHBUBBLES => {
+                let owner = e.get(f.bubble_owner);
+                if owner < 0 || owner >= num_edicts() {
+                    return Ok(None); // no recipients, no header
+                }
+                test = owner_origin(owner);
+            }
+            CE_HWDRILLA | CE_BONESHRAPNEL | CE_HWBONEBALL | missile!() => test = e.get(f.missile_origin),
+            _ => return Err(EffectStatus::BadSend),
+        }
+        Ok(Some((test, if do_test { f.pvs_r } else { f.all_r })))
+    }
+
+    fn turned_bolts(msg: Message, e: Effect) {
+        let f = facts();
+        let turned = e.get(f.xbow_turnedbolts);
+        for i in 0..5 {
+            if (1 << i) & turned != 0 {
+                msg.coords(e.get(f.xbow_origin.element(i)));
+                let vel = e.get(f.xbow_vel.element(i));
+                msg.angle(vel[0]);
+                msg.angle(vel[1]);
+            }
+        }
+    }
+
+    pub(super) fn encode(msg: Message, idx: c_int, e: Effect) -> EffectStatus {
+        let f = facts();
+        let kind = e.get(f.kind);
+        msg.header(f.start_effect, idx, kind);
+
+        match kind {
+            CE_RAIN => msg.rain(e),
+            CE_FOUNTAIN => msg.fountain(e, |angle| msg.angle(angle)),
+            CE_QUAKE => msg.quake(e),
+            smoke!() => msg.smoke(e),
+            explosion!() | flash!() => msg.coords(e.get(f.smoke_origin)),
+            CE_RIDER_DEATH => msg.coords(e.get(f.rd_origin)),
+            CE_TELEPORTERPUFFS => msg.coords(e.get(f.teleporter_origin)),
+            CE_TELEPORTERBODY => {
+                msg.motion(e, f.teleporter_origin, f.teleporter_velocity);
+                msg.float(e.get(f.teleporter_skinnum));
+            }
+            CE_BONESHRAPNEL | CE_HWBONEBALL => msg.spinning_missile(e),
+            missile!() => msg.motion(e, f.missile_origin, f.missile_velocity),
+            CE_HWDRILLA => {
+                msg.coords(e.get(f.missile_origin));
+                let angle = e.get(f.missile_angle);
+                msg.angle(angle[0]);
+                msg.angle(angle[1]);
+                msg.short(cvt_c(e.get(f.missile_speed)));
+            }
+            CE_DEATHBUBBLES => {
+                msg.short(e.get(f.bubble_owner));
+                for value in e.get(f.bubble_offset) {
+                    msg.byte(cvt_c(value));
+                }
+                msg.byte(e.get(f.bubble_count));
+            }
+            CE_SCARABCHAIN => {
+                msg.coords(e.get(f.chain_origin));
+                let owner = e.get(f.chain_owner);
+                msg.short(owner.wrapping_add(e.get(f.chain_material)));
+                msg.byte(e.get(f.chain_tag));
+            }
+            CE_TRIPMINESTILL | CE_TRIPMINE => msg.motion(e, f.chain_origin, f.chain_velocity),
+            CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
+                msg.coords(e.get(f.xbow_origin.element(5)));
+                let angle = e.get(f.xbow_angle);
+                msg.angle(angle[0]);
+                msg.angle(angle[1]);
+                if kind == CE_HWXBOWSHOOT {
+                    msg.byte(e.get(f.xbow_bolts));
+                    msg.byte(e.get(f.xbow_randseed));
+                }
+                msg.byte(e.get(f.xbow_turnedbolts));
+                msg.byte(e.get(f.xbow_activebolts));
+                turned_bolts(msg, e);
+            }
+            _ => return EffectStatus::BadSend,
+        }
+
+        EffectStatus::Ok
+    }
+
+    pub(super) fn fill(p: Params, e: Effect, kind: c_int, owner: impl FnOnce() -> c_int) -> bool {
+        let f = facts();
+        match kind {
+            missile!() => {
+                init::motion(p, e, f.missile_origin, f.missile_velocity);
+                init::expire_in(e, 10.0);
+            }
+            CE_DEATHBUBBLES => {
+                e.set(f.bubble_offset, p.vector(2));
+                e.set(f.bubble_owner, owner());
+                e.set(f.bubble_count, cvt_c(p.float(3)));
+                init::expire_in(e, 30.0);
+            }
+            CE_HWDRILLA => {
+                e.set(f.missile_origin, p.vector(1));
+                e.set(f.missile_angle, p.vector(2));
+                e.set(f.missile_speed, p.float(3));
+                init::expire_in(e, 10.0);
+            }
+            CE_TRIPMINESTILL | CE_TRIPMINE => {
+                e.set(f.chain_origin, p.vector(1));
+                e.set(f.chain_velocity, p.vector(2));
+                init::expire_in(e, if kind == CE_TRIPMINESTILL { 70.0 } else { 10.0 });
+            }
+            CE_SCARABCHAIN => {
+                e.set(f.chain_origin, p.vector(1));
+                e.set(f.chain_owner, owner());
+                e.set(f.chain_material, p.int(3));
+                e.set(f.chain_tag, p.int(4));
+                e.set(f.chain_state, 0);
+                init::expire_in(e, 15.0);
+            }
+            CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
+                let origin = p.vector(1);
+                for i in 0..6 {
+                    e.set(f.xbow_origin.element(i), origin);
+                }
+                e.set(f.xbow_angle, p.vector(2));
+                if kind == CE_HWSHEEPINATOR {
+                    e.set(f.xbow_bolts, 5);
+                    e.set(f.xbow_activebolts, 31);
+                    e.set(f.xbow_randseed, 0);
+                    e.set(f.xbow_turnedbolts, 0);
+                    init::expire_in(e, 7.0);
+                } else {
+                    let bolts = cvt_c(p.float(3));
+                    e.set(f.xbow_bolts, bolts);
+                    e.set(f.xbow_randseed, cvt_c(p.float(4)));
+                    e.set(f.xbow_turnedbolts, 0);
+                    e.set(f.xbow_activebolts, if bolts == 3 { 7 } else { 31 });
+                    init::expire_in(e, 15.0);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn next_id(ids: &[c_float; 10], count: c_int) -> c_float {
+        // DEPARTURE (header): the C reads past the array here.
+        match usize::try_from(count.wrapping_sub(1)) {
+            Ok(i) if i < ids.len() => ids[i],
+            _ => -1.0,
+        }
+    }
+
+    pub(super) fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
+        let f = facts();
+        match kind {
+            missile!() => {
+                floats(visit, f.missile_origin);
+                floats(visit, f.missile_velocity);
+            }
+            CE_DEATHBUBBLES => {
+                floats(visit, f.bubble_offset);
+                visit(Saved::Int(f.bubble_owner));
+                visit(Saved::Int(f.bubble_count));
+            }
+            CE_HWDRILLA => {
+                floats(visit, f.missile_origin);
+                floats(visit, f.missile_angle);
+                visit(Saved::Float(f.missile_speed));
+            }
+            CE_SCARABCHAIN => {
+                floats(visit, f.chain_origin);
+                visit(Saved::Int(f.chain_owner));
+                visit(Saved::Int(f.chain_material));
+                visit(Saved::Int(f.chain_tag));
+            }
+            CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => {
+                floats(visit, f.xbow_origin.element(5));
+                floats(visit, f.xbow_angle);
+                visit(Saved::Int(f.xbow_bolts));
+                visit(Saved::Int(f.xbow_activebolts));
+                visit(Saved::Int(f.xbow_turnedbolts));
+            }
+            CE_TRIPMINESTILL | CE_TRIPMINE => {
+                floats(visit, f.chain_origin);
+                floats(visit, f.chain_velocity);
+            }
+            _ => return false,
+        }
+        true
+    }
 }
 
+/// # Safety
+/// The server thread owns the initialized effect and edict tables, multicast
+/// buffer and recipient mask. idx is in 0..MAX_EFFECTS. A non-null sb must
+/// remain a writable engine sizebuf separate from the multicast storage.
+#[no_mangle]
+pub unsafe extern "C" fn SvEffect_Send(sb: *mut SizeBufC, idx: c_int) -> EffectStatus {
+    let f = facts();
+    // SAFETY: the caller supplies a valid index and serialized server state.
+    let e = unsafe { Table::new().slot(idx) };
+    // SAFETY: the target points at the server cvar's live float value.
+    let scale = unsafe { *f.ce_scale };
+    let visibility = logic::visibility(e, scale,
+        // SAFETY: the server maintains the count for its live edict table.
+        || unsafe { *f.num_edicts },
+        |owner| {
+            // SAFETY: visibility checked this edict NUMBER against num_edicts.
+            // Copy its origin at the target's aligned v.origin offset (#1156).
+            unsafe { *EDICT_NUM(owner).add(f.origin).cast::<Vec3>() }
+        },
+    );
+    let (test, to) = match visibility {
+        Ok(Some(target)) => target,
+        Ok(None) => return EffectStatus::Ok,
+        Err(status) => return status,
+    };
+    let msg = f.multicast;
+    // SAFETY: the staging buffer is live for every individual MSG write.
+    let status = logic::encode(unsafe { Message::new(msg) }, idx, e);
+    if !matches!(status, EffectStatus::Ok) {
+        return status;
+    }
+    if !sb.is_null() {
+        // SAFETY: the encoded staging bytes are initialized and disjoint
+        // from sb. Only clear them after SZ_Write has consumed the bytes.
+        unsafe {
+            SZ_Write(sb, (*msg).data as *const c_void, (*msg).cursize);
+            SZ_Clear(msg);
+        }
+    } else {
+        // SAFETY: test is a full vec3 for the synchronous multicast. Read
+        // its resulting mask only after the call returns, without a borrow.
+        unsafe { SV_Multicast(test.as_ptr(), to) };
+        // SAFETY: the server thread alone updates this mask.
+        e.set(f.client_list, unsafe { clients_multicast });
+    }
+    EffectStatus::Ok
+}
+
+/// # Safety
+/// As for SvEffect_Send, with initialized QC parameters, a writable return
+/// word and valid program edict offsets for bubble or chain owners.
+#[no_mangle]
+pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
+    let f = facts();
+    // SAFETY: the caller supplies the current VM and serialized effects.
+    let (p, table) = unsafe { (Params::new(), Table::new()) };
+    let effect = cvt_c(p.float(0)) as u8;
+
+    // #1156: no HexenWorld payload. Drop before scanning for a free slot.
+    if effect as c_int == CE_FLOOR_EXPLOSION3 {
+        // SAFETY: server-thread-only flag. Publish before reentering console.
+        if !unsafe { FLOOR_EXPLOSION3_WARNED } {
+            // SAFETY: serialized flag write; %s names a static C string.
+            unsafe {
+                FLOOR_EXPLOSION3_WARNED = true;
+                CON_Printf(
+                    PRINT_DEVEL,
+                    c"%s: CE_FLOOR_EXPLOSION3 has no HexenWorld encoding, dropped\n".as_ptr(),
+                    c"SV_ParseEffect".as_ptr(),
+                );
+            }
+        }
+        p.result(-1.0);
+        return EffectStatus::Ok;
+    }
+
+    let Some((idx, e)) = init::start(table) else {
+        return EffectStatus::Full;
+    };
+    let owner = || {
+        let offset = p.int(if effect as c_int == CE_DEATHBUBBLES { 1 } else { 2 });
+        // SAFETY: the owner parameter is a byte offset in the current edicts;
+        // NUM_FOR_EDICT is called only for the two owner-bearing effects.
+        unsafe { NUM_FOR_EDICT((*f.edicts).wrapping_offset(offset as isize)) }
+    };
+    if !init::fill(p, e, effect as c_int, || logic::fill(p, e, effect as c_int, owner)) {
+        return EffectStatus::BadParse;
+    }
+    // #1156: a bad type claims no slot and sets no return value.
+    e.set(f.kind, effect as c_int);
+    p.result(idx as c_float);
+    // SAFETY: start selected an in-range slot; the caller supplies the buffers.
+    unsafe { SvEffect_Send(sb, idx) }
+}
+
+/// # Safety
+/// Serialize seed access on the HW server thread.
+#[no_mangle]
+pub unsafe extern "C" fn SV_setseed(seed: c_int) {
+    let value = seed as c_uint;
+    // SAFETY: serialized seed store, no reference retained.
+    unsafe { RANDOMSEED = value };
+}
+
+/// # Safety
+/// Serialize seed access on the HW server thread.
+#[no_mangle]
+pub unsafe extern "C" fn SV_seedrand() -> c_float {
+    // SAFETY: the seed is exclusively accessed for the callback-free step.
+    let seed = unsafe { &mut *ptr::addr_of_mut!(RANDOMSEED) };
+    crate::effect_seed::scaled(seed, 1.0)
+}
+
+/// # Safety
+/// The server thread owns the initialized QC argument slots, effect table
+/// and ID state. sb remains writable through each MSG callback.
+#[no_mangle]
+pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus {
+    let f = facts();
+    // SAFETY: the caller supplies exclusive ID state and the live VM.
+    unsafe { MULTI_EFFECT_ID_COUNT = 0 };
+    // SAFETY: QC slots and the table remain live through the writes below.
+    let (p, table) = unsafe { (Params::new(), Table::new()) };
+    let effect = cvt_c(p.float(0)) as u8;
+    if effect as c_int != CE_HWRAVENPOWER {
+        return EffectStatus::BadMulti;
+    }
+    // SAFETY: the caller supplies this message's writable buffer.
+    let msg = unsafe { Message::new(sb) };
+    msg.byte(f.multieffect);
+    msg.byte(effect as c_int);
+    let origin = p.vector(1);
+    msg.coords(origin);
+    let velocity = p.vector(2);
+    msg.coords(velocity);
+    for count in 0..3 {
+        let Some((idx, e)) = init::free_slot(table) else {
+            return EffectStatus::Full;
+        };
+        msg.byte(idx);
+        // #1156: cleared, so nothing of the slot's last effect carries over.
+        e.clear();
+        e.set(f.kind, CE_HWRAVENPOWER);
+        e.set(f.missile_origin, origin);
+        e.set(f.missile_velocity, velocity);
+        init::expire_in(e, 10.0);
+        // SAFETY: count is one of the first three of ten server-owned IDs.
+        unsafe { (*ptr::addr_of_mut!(MULTI_EFFECT_IDS))[count] = idx as c_float };
+    }
+    EffectStatus::Ok
+}
+
+/// # Safety
+/// The server thread serializes access to the multieffect IDs and cursor.
+#[no_mangle]
+pub unsafe extern "C" fn SV_GetMultiEffectId() -> c_float {
+    // SAFETY: advance the serialized cursor, with no callback during the
+    // subsequent shared read of the separate ID array.
+    let (count, ids) = unsafe {
+        MULTI_EFFECT_ID_COUNT = MULTI_EFFECT_ID_COUNT.wrapping_add(1);
+        (MULTI_EFFECT_ID_COUNT, &*ptr::addr_of!(MULTI_EFFECT_IDS))
+    };
+    logic::next_id(ids, count)
+}
+
+/// # Safety
+/// The server thread provides an initialized effect table and a writable
+/// FILE that stays open for the operation.
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_Save(fh: *mut File) -> FileResult {
-    let f = facts();
-    save::write(fh, f.kind, f.expire_time, false)
+    // SAFETY: the caller owns the writable stream and the live table.
+    let (output, table) = unsafe { (save::Output::new(fh), Table::new()) };
+    save::write(output, table, false)
 }
 
-unsafe fn load_smoke_frame(fh: *mut File, e: *mut u8) -> c_int {
-    save::load_line_tail(fh, e, save::Tail::Smoke)
+fn load_smoke_frame(input: &mut save::Input, e: Effect) -> c_int {
+    save::load_line_tail(input, e, save::Tail::Smoke)
 }
 
+/// # Safety
+/// The server thread has exclusive use of the writable effect table and a
+/// readable FILE that stays open for the operation.
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_Load(fh: *mut File) -> FileResult {
-    let f = facts();
-    save::read(fh, f.kind, f.expire_time)
+    // SAFETY: the caller supplies the open stream and serialized table.
+    let (input, table) = unsafe { (save::Input::new(fh), Table::new()) };
+    save::read(input, table)
 }
