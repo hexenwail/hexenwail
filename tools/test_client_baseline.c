@@ -237,8 +237,12 @@ static struct {
 	float radius;
 } fx;
 
+static int cancel_particle;
+
 void R_RunParticleEffect (vec3_t org, vec3_t dir, int color, int count)
 {
+	if (cancel_particle)
+		Host_EndGame ("particle cancelled");
 	fx.calls++; fx.kind = 1; fx.color = color; fx.count = count;
 	memcpy (fx.a, org, sizeof (vec3_t)); memcpy (fx.b, dir, sizeof (vec3_t));
 }
@@ -471,7 +475,7 @@ static void put_vec (byte *buf, int *n, int x, int y, int z)
 static int parse_explosion (int hw)
 {
 	if (!hw) return h2_packet(svc_particle_explosion, net_message.cursize);
-	HWCL_ParseParticleExplosion ();
+	assert (!HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
 	return !msg_badread;
 }
 
@@ -480,7 +484,7 @@ static int parse_rain (int hw, int js)
 	cl_protocol = PROTOCOL_RAVEN_112;
 	svs.js_protocol19 = js;
 	if (!hw) return h2_packet(svc_raineffect, net_message.cursize);
-	HWCL_ParseRainEffect ();
+	assert (!HWCL_TryParticles (svc_raineffect, HWCL_ParticleType));
 	return !msg_badread;
 }
 
@@ -505,10 +509,7 @@ static int parse_particle (int hw, int variant)
 {
 	static const int commands[] = {0, svc_particle, svc_particle2, svc_particle3, svc_particle4};
 	if (!hw) return h2_packet(commands[variant], net_message.cursize);
-	if (variant == 1) HWCL_ParseParticle ();
-	else if (variant == 2) HWCL_ParseParticle2 ();
-	else if (variant == 3) HWCL_ParseParticle3 ();
-	else HWCL_ParseParticle4 ();
+	assert (!HWCL_TryParticles (commands[variant], HWCL_ParticleType));
 	return !msg_badread;
 }
 
@@ -603,6 +604,14 @@ static void particles (void)
 		assert (fx.b[0] == -1 && fx.b[1] == 0 && fx.b[2] == 1);
 		assert (fx.color == 7 && fx.count == 1024);
 	}
+	/* A renderer abort must return through Rust to the HW packet loop,
+	 * without consuming the next service or reporting a short read. */
+	buf[n] = HW_SVC_NOP;
+	packet_begin (buf, n + 1);
+	cancel_particle = 1;
+	assert (HWCL_TryParticles (svc_particle, HWCL_ParticleType) == 3);
+	cancel_particle = 0;
+	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == HW_SVC_NOP);
 	const int v1[] = {2, 2, 2, 1, 1, 1, 1, 1};
 	particle_truncation (1, buf, n, v1, sizeof(v1) / sizeof(*v1));
 
@@ -624,7 +633,7 @@ static void particles (void)
 	packet_begin (buf, n); buf[n - 1] = 255;
 	assert (parse_particle (0, 2));
 	assert (fx.effect == (ptype_t) 255);
-	packet_begin (buf, n); HWCL_ParseParticle2 ();
+	packet_begin (buf, n); assert (parse_particle (1, 2));
 	assert (fx.effect == HW_H2ParticleMap (255) && fx.effect == pt_static);
 	buf[n - 1] = 28;
 	const int v2[] = {2, 2, 2, 4, 4, 4, 4, 4, 4, 2, 1, 1};

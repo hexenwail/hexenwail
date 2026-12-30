@@ -14,10 +14,8 @@
 #include "../hexenworld/shared/pmove.h"
 #include "hw_particle_mapping.h"
 
-/* Shared Rust payload readers. HW owns type translation and bad-read policy. */
-extern void CL_ReadParticleExplosion (vec3_t origin, int *color, int *radius, int *counter);
-extern void CL_ReadRainEffect (vec3_t origin, vec3_t size, int *x_dir, int *y_dir,
-		int *color, int *count, int js19);
+/* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
+extern int HWCL_TryParticles (int service, int (*map)(int));
 extern int CL_PlayerColorRamp (int color);
 extern void CL_ApplyStaticBaseline (entity_t *ent);
 extern void HWCL_ReadStat (int *stats, int compact);
@@ -30,11 +28,6 @@ extern int CL_ReadPlaqueIndex (void);
 extern void CL_ReadInventoryMasks (int *sc1, int *sc2);
 extern void CL_ReadAttributes (int sc1);
 extern void HWCL_ReadInventoryTail (int sc1, int sc2, int *movetype, float *hasted);
-extern int CL_ReadParticleEffect (vec3_t origin, vec3_t direction, int *color);
-extern void CL_ReadParticleEffect2 (vec3_t origin, vec3_t dmin, vec3_t dmax,
-		int *color, int *count, int *effect);
-extern void CL_ReadParticleEffect3 (vec3_t origin, vec3_t box, int *color, int *count, int *effect);
-extern void CL_ReadParticleEffect4 (vec3_t origin, float *radius, int *color, int *count, int *effect);
 
 extern int CL_TryBeginSounds (int clear_slots);
 extern int CL_TryLoadSound (const char *name, int index, int total);
@@ -777,14 +770,9 @@ static void HWCL_ParseStaticSound (void)
 }
 
 
-static void HWCL_ParseParticleExplosion (void)
+static int HWCL_ParticleType (int effect)
 {
-	vec3_t origin;
-	int color, radius, counter;
-
-	CL_ReadParticleExplosion (origin, &color, &radius, &counter);
-	if (!msg_badread)
-		R_ColoredParticleExplosion (origin, color, radius, counter);
+	return HW_H2ParticleMap (effect);
 }
 
 static void HWCL_SkipCoords (int count)
@@ -817,64 +805,6 @@ static void HWCL_SkipFloats (int count)
 
 	for (i = 0; i < count; i++)
 		MSG_ReadFloat ();
-}
-
-static void HWCL_ParseParticle (void)
-{
-	vec3_t origin, direction;
-	int count, color;
-
-	count = CL_ReadParticleEffect (origin, direction, &color);
-	if (!msg_badread)
-		R_RunParticleEffect (origin, direction, color, count);
-}
-
-static void HWCL_ParseParticle2 (void)
-{
-	vec3_t origin, dmin, dmax;
-	int color, count, effect;
-
-	CL_ReadParticleEffect2 (origin, dmin, dmax, &color, &count, &effect);
-	effect = HW_H2ParticleMap (effect);
-	if (!msg_badread)
-		R_RunParticleEffect2 (origin, dmin, dmax, color, effect, count);
-}
-
-static void HWCL_ParseParticle3 (void)
-{
-	vec3_t origin, box;
-	int color, count, effect;
-
-	CL_ReadParticleEffect3 (origin, box, &color, &count, &effect);
-	effect = HW_H2ParticleMap (effect);
-	if (!msg_badread)
-		R_RunParticleEffect3 (origin, box, color, effect, count);
-}
-
-static void HWCL_ParseParticle4 (void)
-{
-	vec3_t origin;
-	float radius;
-	int color, count, effect;
-
-	CL_ReadParticleEffect4 (origin, &radius, &color, &count, &effect);
-	effect = HW_H2ParticleMap (effect);
-	if (!msg_badread)
-		R_RunParticleEffect4 (origin, radius, color, effect, count);
-}
-
-static void HWCL_ParseRainEffect (void)
-{
-	vec3_t origin, size;
-	int x_dir, y_dir, color, count;
-
-	CL_ReadRainEffect (origin, size, &x_dir, &y_dir, &color, &count, false);
-	if (!msg_badread)
-	{
-		/* HexenWorld's svc_raineffect has no Z direction.  Zero retains the
-		 * maintained renderer's stock random 256-955 unit fall speed. */
-		R_RainEffect (origin, size, x_dir, y_dir, 0, color, count);
-	}
 }
 
 #include "cl_hw_projectiles.inc"
@@ -1516,7 +1446,7 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseStopSound ();
 			break;
 		case HW_SVC_PARTICLE:
-			HWCL_ParseParticle ();
+			Host_Propagate (HWCL_TryParticles (svc_particle, HWCL_ParticleType));
 			break;
 		case HW_SVC_DAMAGE:
 			HWCL_ParseDamage ();
@@ -1644,19 +1574,19 @@ static void HWCL_ParseServerMessage (void)
 			CL_ReadPlaque ();
 			break;
 		case HW_SVC_PARTICLE_EXPLOSION:
-			HWCL_ParseParticleExplosion ();
+			Host_Propagate (HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
 			break;
 		case HW_SVC_UPDATE_INV:
 			HWCL_ParseInventoryUpdate ();
 			break;
 		case HW_SVC_PARTICLE2:
-			HWCL_ParseParticle2 ();
+			Host_Propagate (HWCL_TryParticles (svc_particle2, HWCL_ParticleType));
 			break;
 		case HW_SVC_PARTICLE3:
-			HWCL_ParseParticle3 ();
+			Host_Propagate (HWCL_TryParticles (svc_particle3, HWCL_ParticleType));
 			break;
 		case HW_SVC_PARTICLE4:
-			HWCL_ParseParticle4 ();
+			Host_Propagate (HWCL_TryParticles (svc_particle4, HWCL_ParticleType));
 			break;
 		case HW_SVC_TURN_EFFECT:
 			if (!HWCL_ParseTurnEffect ())
@@ -1671,7 +1601,7 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_RAINEFFECT:
-			HWCL_ParseRainEffect ();
+			Host_Propagate (HWCL_TryParticles (svc_raineffect, HWCL_ParticleType));
 			break;
 		case HW_SVC_TEMP_ENTITY:
 			if (!HWCL_ParseTempEntity ())
