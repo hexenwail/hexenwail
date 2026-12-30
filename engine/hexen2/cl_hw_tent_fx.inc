@@ -1168,7 +1168,7 @@ static void HWCL_TEntEffect (int type)
 {
 	hwcl_explosion_t	*ex;
 	vec3_t	pos, vel, org;
-	int	i, cnt, ent;
+	int	cnt, ent;
 
 	switch (type)
 	{
