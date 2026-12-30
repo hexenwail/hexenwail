@@ -114,6 +114,28 @@ extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
     puff_tick(now, dt, 3) as i32 | if end - now <= 1.2 { STOP } else { 0 }
 }
 
+// A bolt spins at 200..699 degrees/s. Zero selects the optional smoke
+// sprite, which starts twice as far back and rises instead of spinning.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitCrossbowHit"]
+extern "C" fn crossbow_hit(
+    ex: &mut ExplosionMotion, now: f64, pos: &Vec3, direction: &Vec3, angles: &Vec3, spin: i32,
+) {
+    let smoke = spin == 0;
+    let offset = if smoke { 2.0 } else { 1.0 };
+    ex.origin = core::array::from_fn(|i| pos[i] - direction[i] * offset);
+    ex.angles = *angles;
+    ex.start = now;
+    ex.end = now + if smoke { 0.35 } else { 0.3 };
+    if smoke {
+        ex.velocity[2] = 80.0;
+    } else {
+        ex.angular_velocity[2] = spin as f32;
+        ex.scale = 10;
+        ex.light = 128;
+    }
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
