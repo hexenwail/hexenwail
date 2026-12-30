@@ -685,6 +685,34 @@ mod ffi {
         p.error_valid
     }
 
+    // Both trace records use the console's fixed-point formatting. Reserve
+    // room for up to 315 bytes per double and 45 per float, even at extremes.
+    #[cfg(feature = "cl_entities_hw")]
+    type TraceLine = core::mem::MaybeUninit<[core::ffi::c_char; 1024]>;
+
+    #[cfg(feature = "cl_entities_hw")]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_TryAckTrace(
+        predictor: *const Predictor, now: f64, ack: c_int, outgoing: c_int,
+    ) -> c_int {
+        use crate::cl_parse_h2::{Host_TryPacketPrint, q_snprintf};
+        let mut text = TraceLine::uninit();
+        let out = text.as_mut_ptr().cast();
+        // Report the packet's acknowledgement, not the last accepted one.
+        unsafe {
+            if (*predictor).error_valid != 0 {
+                let [x, y, z] = (*predictor).error;
+                q_snprintf(out, core::mem::size_of::<TraceLine>(),
+                    c"hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n".as_ptr(),
+                    now, ack, outgoing, x as f64, y as f64, z as f64);
+            } else {
+                q_snprintf(out, core::mem::size_of::<TraceLine>(),
+                    c"hwpredack %.4f ack %d out %d err none\n".as_ptr(), now, ack, outgoing);
+            }
+            Host_TryPacketPrint(out)
+        }
+    }
+
     // tools/hw_predict_trace.py compares the drawn pose to the raw server
     // view, not the presentation camera's local-player fallback.
     #[cfg(feature = "cl_entities_hw")]
@@ -697,9 +725,8 @@ mod ffi {
         let slot = crate::cl_entities_hw::view_slot(view);
         if slot < 0 || unsafe { (*result).valid } == 0 { return 0; }
 
-        // Fixed-point output can take 315 bytes for a double and 45 per
-        // float. Finish formatting before the console can reenter the client.
-        let mut text = core::mem::MaybeUninit::<[core::ffi::c_char; 1024]>::uninit();
+        // Finish formatting before the console can reenter the client.
+        let mut text = TraceLine::uninit();
         let out = text.as_mut_ptr().cast();
         unsafe {
             let p = &*predictor;
@@ -710,7 +737,7 @@ mod ffi {
             } else {
                 (c"single", -1, -1, -1)
             };
-            crate::cl_parse_h2::q_snprintf(out, 1024,
+            crate::cl_parse_h2::q_snprintf(out, core::mem::size_of::<TraceLine>(),
                 c"hwpred %.4f %s ran %d part %d ack %d out %d org %.3f %.3f %.3f off %.3f %.3f %.3f srv %.3f %.3f %.3f solids %d\n".as_ptr(),
                 now, path.as_ptr(), ran, part, p.ack, outgoing,
                 r.origin[0] as f64, r.origin[1] as f64, r.origin[2] as f64,

@@ -140,6 +140,7 @@ extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 extern void HWCL_PublishFrame (int local, const hwcl_pred_result_t *result);
 extern int HWCL_TryPredictionTrace (const hwcl_predict_t *pred, const hwcl_pred_result_t *result,
 		const hwcl_entity_state_t *players, int view, double now, int outgoing, int solids);
+extern int HWCL_TryAckTrace (const hwcl_predict_t *pred, double now, int ack, int outgoing);
 extern void HWCL_CommitSingle (entity_t *ent, hwcl_pred_result_t *result, const hwcl_pred_state_t *state);
 typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
 extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
@@ -692,15 +693,8 @@ static void HWCL_ParsePlayerInfo (void)
 			&hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
 			realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST) || !hw_predict_trace.integer)
 		return;
-	if (hwcl_pred.error_valid)
-		Con_Printf ("hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n",
-				realtime, hwcl_netchan.incoming_acknowledged,
-				hwcl_netchan.outgoing_sequence,
-				hwcl_pred.error[0], hwcl_pred.error[1], hwcl_pred.error[2]);
-	else
-		Con_Printf ("hwpredack %.4f ack %d out %d err none\n",
-				realtime, hwcl_netchan.incoming_acknowledged,
-				hwcl_netchan.outgoing_sequence);
+	Host_Propagate (HWCL_TryAckTrace (&hwcl_pred, realtime,
+			hwcl_netchan.incoming_acknowledged, hwcl_netchan.outgoing_sequence));
 }
 
 /* Latch even a partial fixangle before the outer loop reports badread.

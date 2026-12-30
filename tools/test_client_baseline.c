@@ -1946,8 +1946,18 @@ static void prediction_trace (void)
 	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8));
 	assert (!strcmp (diagnostic, "hwpred 2.0000 single ran -1 part -1 ack 14 out 18 org 4.000 -5.000 6.000 "
 			"off -1.000 2.000 3.000 srv 0.000 0.000 0.000 solids -1\n"));
+	/* A packet may acknowledge a different command than the last accepted
+	 * predictor sample. Stale error components must not leak into the log. */
+	pred.error[0] = -1.25f;
+	pred.error[2] = 3.5f;
+	assert (!HWCL_TryAckTrace (&pred, 2.125, 13, 19));
+	assert (!strcmp (diagnostic, "hwpredack 2.1250 ack 13 out 19 err none\n"));
+	pred.error_valid = true;
+	assert (!HWCL_TryAckTrace (&pred, 2.25, 15, 20));
+	assert (!strcmp (diagnostic, "hwpredack 2.2500 ack 15 out 20 err -1.250 0.000 3.500\n"));
 	cancel_print = 1;
 	assert (HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8) == 3);
+	assert (HWCL_TryAckTrace (&pred, 2.25, 15, 20) == 3);
 	cancel_print = 0;
 }
 
