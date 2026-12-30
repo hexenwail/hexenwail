@@ -1178,11 +1178,11 @@ extern "C" fn raven_smoke(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadEmitter"]
 extern "C" fn try_read_emitter(
-    kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
+    kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     distance: extern "C" fn() -> i32, duration: extern "C" fn() -> f32,
     read_ok: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    spawn: extern "C" fn(*mut u8, i32, &Vec3, f32),
+    spawn: extern "C" fn(*mut u8, i32, &ExplosionMotion, f32),
     explode: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -1195,26 +1195,21 @@ extern "C" fn try_read_emitter(
     let mut model = core::ptr::null_mut();
     let status = resolve(if meteor { 65 } else { 63 }, &mut model);
     if status != 0 { return status; }
-    if !model.is_null() { spawn(model, meteor as i32, &pos, parameter); }
+    if !model.is_null() {
+        let mut emitter = ExplosionMotion { origin: pos, ..Default::default() };
+        if meteor {
+            // Each child inherits the full distance, not the emitter lifetime.
+            emitter.start = now;
+            emitter.end = now + 0.4;
+            spawn(model, 1, &emitter, parameter);
+        } else {
+            lit_sprite(&mut emitter, now, parameter as f64, 0);
+            spawn(model, 0, &emitter, 0.0);
+        }
+    }
     if !meteor { return 0; }
     // A missing emitter still sounds; a cancelled load does not.
     explode(&mut pos)
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_InitEmitter"]
-extern "C" fn init_emitter(
-    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, meteor: i32, parameter: f32,
-) -> f32 {
-    ex.origin = *pos;
-    if meteor != 0 {
-        ex.start = now;
-        ex.end = now + 0.4;
-        parameter // each child inherits the full travel distance
-    } else {
-        lit_sprite(ex, now, parameter as f64, 0);
-        0.0
-    }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

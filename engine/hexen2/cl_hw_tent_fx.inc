@@ -850,12 +850,10 @@ static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 
 _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE == 64 && HWM_NULL == 65,
 		"cl_tent.rs emitter models");
-extern int HWCL_TryReadEmitter (int type, int (*point)(vec3_t), int (*distance)(void),
+extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int (*distance)(void),
 		float (*duration)(void), int (*read_ok)(void),
-		int (*resolve)(int, qmodel_t **), void (*spawn)(qmodel_t *, int, const vec3_t, float),
+		int (*resolve)(int, qmodel_t **), void (*spawn)(qmodel_t *, int, const void *, float),
 		int (*explode)(vec3_t));
-extern float HWCL_InitEmitter (hwcl_explosion_t *ex, const vec3_t pos, double now,
-		int meteor, float parameter);
 extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, int (*draw)(void), double unit, int reused,
 		void (*sincos_rad)(float, float *, float *));
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
@@ -907,11 +905,12 @@ static int HWCL_EmitterReadOK (void)
 	return !msg_badread;
 }
 
-static void HWCL_SpawnEmitter (qmodel_t *model, int meteor, const vec3_t pos, float parameter)
+static void HWCL_SpawnEmitter (qmodel_t *model, int meteor, const void *motion, float distance)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	ex->model = model;
-	ex->data = HWCL_InitEmitter (ex, pos, cl.time, meteor, parameter);
+	ex->data = distance;
 	ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
 }
 
@@ -1408,7 +1407,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
-		Host_Propagate (HWCL_TryReadEmitter (type, HWCL_ReadTEntPoint, MSG_ReadLong,
+		Host_Propagate (HWCL_TryReadEmitter (type, cl.time, HWCL_ReadTEntPoint, MSG_ReadLong,
 				MSG_ReadCoord, HWCL_EmitterReadOK, HWCL_TryEffectModel, HWCL_SpawnEmitter, HWCL_MeteorSound));
 		return;
 

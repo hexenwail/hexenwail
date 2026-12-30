@@ -156,7 +156,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
                        HWCL_TryReadEmitter \
-                       HWCL_InitEmitter HWCL_LaunchPuff HWCL_StepPuff HWCL_ReschedulePuff \
+                       HWCL_LaunchPuff HWCL_StepPuff HWCL_ReschedulePuff \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \

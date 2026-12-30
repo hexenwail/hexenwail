@@ -2818,6 +2818,7 @@ static void test_effects (void)
 	for (int missing = 0; missing <= 1; ++missing)
 	{
 		reset_world ();
+		cl.time = 123.625;
 		expect (!HWCL_PrecacheTEntSounds (), "meteor emitter sound bank", missing);
 		models_missing = missing;
 		begin (HWTE_METEOR_CRUSH);
@@ -2845,6 +2846,7 @@ static void test_effects (void)
 	for (int ticks = -1; ticks <= 1; ++ticks)
 	{
 		reset_world ();
+		cl.time = 123.625;
 		begin (HWTE_TELEPORT_LINGER);
 		put_coord3 (10, -20, 30);
 		put_short (ticks);
@@ -2852,7 +2854,7 @@ static void test_effects (void)
 		ex = hwcl_explosions;
 		expect (ex->model && ex->frameFunc == HWCL_TelEffectUpdate && ex->origin[1] == -20 &&
 			ex->startTime == cl.time && ex->endTime == cl.time + ticks / 8.0 &&
-			ex->flags == MLS_ABSLIGHT && ex->abslight == 128 && !ex->scale,
+			ex->flags == MLS_ABSLIGHT && ex->abslight == 128 && !ex->scale && !ex->data,
 			"invisible emitter keeps signed coordinate deadline", HWTE_TELEPORT_LINGER);
 	}
 
