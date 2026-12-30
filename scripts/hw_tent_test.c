@@ -3365,6 +3365,29 @@ static void test_effects (void)
 	expect (stream_calls == 0 && hwcl_tent_allocs == allocs,
 			"no_world_variable_types: no stream or explosion without a world", -1);
 
+	for (int sound = 0; sound <= 1; ++sound)
+	{
+		reset_world ();
+		host_status = stream_calls = 0;
+		cancel_sound = sound ? 3 : 0;
+		cancel_model = sound ? 0 : 3;
+		srand (314);
+		if (!sound) { (void)rand (); (void)rand (); }
+		int next = rand ();
+		srand (314);
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "cancel storm");
+		cancel_sound = cancel_model = 0;
+		expect (host_status == 3 && !stream_calls && rand () == next,
+				"storm cancellation stops before later offsets", sound);
+		host_frametime = 0;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "resume storm");
+		/* An interrupted model lookup stays unavailable until map clear. */
+		expect ((impact.channel < 0) == sound && stream_calls == (sound ? 5 : 0),
+				"only a cancelled sound remains due", sound);
+	}
+
 	/* 21. attached_stream_uses_resolved_origin: an ice storm's attached
 	 * streams take their offset from the origin just looked up, not from
 	 * cl_entities, which is not relinked until after the parse */

@@ -138,11 +138,6 @@ static int	hwcl_tent_allocs;
 static int	hwcl_tent_streams;
 static int	hwcl_tent_linked;
 
-typedef struct { float elapsed, remaining; int play; } hwcl_storm_tick_t;
-extern hwcl_storm_tick_t HWCL_StormTick (float clock, double dt);
-extern void HWCL_StormBeams (int ent, const vec3_t org, int (*draw)(void),
-		int (*emit)(int, int, const vec3_t, const vec3_t, const vec3_t));
-
 static float	hwcl_ice_sound_time = .6;
 static int	hwcl_multigrenade_channel;
 
@@ -389,6 +384,16 @@ typedef struct { int type, flags, skin; float duration; int status; qmodel_t *mo
 extern hwcl_beam_t HWCL_ResolveBeam (int profile, int tag, int (*draw)(void),
 		int (*resolve)(int, qmodel_t **));
 
+static int HWCL_SubmitBeam (hwcl_beam_t *beam, int ent, int tag,
+		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
+{
+	if (!CL_CreateStream (beam->type, ent, beam->flags, tag, beam->duration, beam->skin,
+			beam->models, source, dest, attach_origin))
+		return false;
+	hwcl_tent_streams++;
+	return true;
+}
+
 /* attach_origin is where ent is now, from HWCL_TEntEntityOrigin; needed
  * only with HWCL_STREAM_ATTACHED, NULL otherwise. */
 static qboolean HWCL_TEntStream (int profile, int ent, int tag,
@@ -401,17 +406,17 @@ static qboolean HWCL_TEntStream (int profile, int ent, int tag,
 		Host_Propagate (beam.status);
 		return false;
 	}
-	if (!CL_CreateStream (beam.type, ent, beam.flags, tag, beam.duration, beam.skin, beam.models,
-			source, dest, attach_origin))
-		return false;
-	hwcl_tent_streams++;
-	return true;
+	return HWCL_SubmitBeam (&beam, ent, tag, source, dest, attach_origin) != 0;
 }
 
-static int HWCL_EmitStormBeam (int ent, int tag, const vec3_t source,
-		const vec3_t dest, const vec3_t org)
+_Static_assert (HWBEAM_STORM == 4, "cl_tent.rs storm profile");
+extern int HWCL_TryStorm (int ent, vec3_t origin, float *clock, double dt,
+		int (*sound)(vec3_t), int (*draw)(void), int (*resolve)(int, qmodel_t **),
+		int (*submit)(hwcl_beam_t *, int, int, const vec3_t, const vec3_t, const vec3_t));
+
+static int HWCL_StormSound (vec3_t org)
 {
-	return HWCL_TEntStream (HWBEAM_STORM, ent, tag, source, dest, org);
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[HWS_ICESTORM], org);
 }
 
 extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
@@ -1267,21 +1272,12 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_ICESTORM:
-	{
-		hwcl_storm_tick_t tick;
 		ent = MSG_ReadShort ();
 		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
 			return;
-		tick = HWCL_StormTick (hwcl_ice_sound_time, host_frametime);
-		hwcl_ice_sound_time = tick.elapsed;
-		if (tick.play)
-		{
-			HWCL_TEntSound (HWS_ICESTORM, org);
-			hwcl_ice_sound_time = tick.remaining;
-		}
-		HWCL_StormBeams (ent, org, rand, HWCL_EmitStormBeam);
+		Host_Propagate (HWCL_TryStorm (ent, org, &hwcl_ice_sound_time, host_frametime,
+				HWCL_StormSound, rand, HWCL_TryEffectModel, HWCL_SubmitBeam));
 		return;
-	}
 
 	case HWTE_HWMISSILEFLASH:
 	{
