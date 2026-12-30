@@ -323,16 +323,22 @@ static void test_wire_cuts (void)
 
 static void test_packed_models (void)
 {
-	char names[][64] = {
+	extern void HWCL_ResolvePackedModels (const char names[][64], int count,
+			void *const *precache, int *dirty, int slots[4], void **ravens, void **missiles);
+	static void *precache[2048];
+	void *ravens[2], *missiles[2];
+	int slots[4] = {0}, dirty = 1;
+	static const char names[2048][64] = {
 		"models/ball.mdl", "maps/world.bsp", "models/ball.mdl.old",
 		"MODELS/Ball.MDL", "", "models/ravproj.mdl", "models/newmmis.mdl",
 		"models/ball.mdl", "models/vindsht1.mdl"
 	};
-	hwcl_packed_models_t slots = HWCL_IndexPackedModels (names, 9);
-	check (slots.ball == 3 && slots.raven == 5 && slots.star == 6 && slots.ravenshot == 8,
+	HWCL_ResolvePackedModels (names, 9, precache, &dirty, slots, ravens, missiles);
+	check (!dirty && slots[2] == 3 && slots[0] == 5 && slots[3] == 6 && slots[1] == 8,
 		"packed models: first match, case or slot order");
-	slots = HWCL_IndexPackedModels (names, 3);
-	check (!slots.ball && !slots.raven && !slots.star && !slots.ravenshot,
+	dirty = 1;
+	HWCL_ResolvePackedModels (names, 3, precache, &dirty, slots, ravens, missiles);
+	check (!slots[0] && !slots[1] && !slots[2] && !slots[3],
 		"packed models: reserved, partial or previous map match");
 }
 

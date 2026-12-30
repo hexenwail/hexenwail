@@ -2868,17 +2868,19 @@ static void CheckPackedPool (void)
 	hwcl_packed_raven_t ravens[32] = {0};
 	qmodel_t *mm[] = {&ball_model, &star_model}, *rm[] = {NULL, &ravenshot_model};
 	mz_hwpooled_t out[65] = {0};
+	vec3_t spin = {0};
+	unsigned int handed = 0;
 	out[0].type = out[64].type = -1;
-	HWCL_ProjectPool (out, missiles, 0, mm, ravens, 0, rm);
-	if (out[0].type != -1)
+	if (HWCL_PreparePackedFrame (spin, 0, 1, &handed, out, missiles, 0, mm, ravens, 0, rm) != 0 ||
+		out[0].type != -1)
 		exit (1);
 	missiles[0].type = 1;
 	missiles[31].type = 15;
 	missiles[31].origin[2] = -10;
 	ravens[31].model = 1;
 	ravens[31].origin[0] = 12;
-	HWCL_ProjectPool (out, missiles, 32, mm, ravens, 32, rm);
-	if (out[0].nails || out[0].model != &ball_model || out[31].type != 15 ||
+	if (HWCL_PreparePackedFrame (spin, 0, 2, &handed, out, missiles, 32, mm, ravens, 32, rm) != 64 ||
+		out[0].nails || out[0].model != &ball_model || out[31].type != 15 ||
 		out[31].model != &star_model || out[31].origin[2] != -10 ||
 		!out[32].nails || out[32].model || out[63].type != 1 ||
 		out[63].model != &ravenshot_model || out[63].origin[0] != 12 || out[64].type != -1)

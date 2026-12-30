@@ -21,14 +21,6 @@ fn index_models(names: &[[u8; 64]; 2048], count: i32, slots: &mut [i32; 4]) {
             }
         }
     }
-    slots
-}
-
-#[no_mangle]
-unsafe extern "C" fn HWCL_IndexPackedModels(names: *const [u8; 64], count: i32) -> PackedModels {
-    // The client owns a zero-initialized name table, with count bounded
-    // by the precache reader. No reference survives model installation.
-    index_models(unsafe { core::slice::from_raw_parts(names, count as usize) })
 }
 
 // A chunk changes indices; a download can change pointers without a new chunk.

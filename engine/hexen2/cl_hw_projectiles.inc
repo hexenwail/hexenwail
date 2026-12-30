@@ -3,12 +3,6 @@
 #define HWCL_MAX_PACKED_RAVENS 32
 #define HWCL_MAX_PACKED_MISSILES 32
 
-/* One-based precache slots, not model pointers: slot zero is NULL. */
-typedef struct {
-	int raven, ravenshot, ball, star;
-} hwcl_packed_models_t;
-extern hwcl_packed_models_t HWCL_IndexPackedModels (const char names[][64], int count);
-
 typedef struct
 {
 	vec3_t origin;
