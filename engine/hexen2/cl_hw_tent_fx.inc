@@ -435,62 +435,32 @@ static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 	ex->frameFunc = NULL;
 }
 
-/* The integer divisions (rand() / RAND_MAX * 0.5 is almost always 0) are
- * the original's, kept: they are what its grenades looked like. */
+extern float HWCL_LaunchGrenadePiece (hwcl_explosion_t *ex, double now, int frames,
+		int kind, float power, int (*random_draw)(void), int rand_max);
+
 static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*missile;
-	int	attack_counter, number_explosions;
-	float	ftemp;
+	int number_explosions;
 
 	VectorSet (ex->velocity, 0, 0, 0);
 	VectorSet (ex->accel, 0, 0, 0);
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
 
-	attack_counter = 0;
 	number_explosions = (rand() & 2) + 6;
-	while (attack_counter < number_explosions)
+	for (int i = 1; i <= number_explosions; ++i)
 	{
-		attack_counter++;
+		const int kind = i % 3;
 		missile = HWCL_NewExplosion ((rand() & 1) ? HWM_GEN_EXPL : HWM_BG_EXPLD);
 		if (!missile)
 			continue;
 		VectorCopy (ex->origin, missile->origin);
-
-		switch (attack_counter % 3)
-		{
-		case 2:
-			missile->frameFunc = HWCL_MultiGrenadePieceThink;
-			missile->velocity[0] = (rand() % 600) - 300;
-			missile->velocity[1] = (rand() % 600) - 300;
-			missile->velocity[2] = 0;
-			missile->startTime = cl.time;
-			ftemp = (rand() / RAND_MAX * 0.3) - 0.15;
-			missile->endTime = missile->startTime + missile->model->numframes * 0.1 + ftemp;
-			break;
-		case 1:
+		if (kind == 1)
 			missile->frameFunc = HWCL_MultiGrenadePiece2Think;
-			missile->velocity[0] = (rand() % 80 ) - 40;
-			missile->velocity[1] = (rand() % 80 ) - 40;
-			missile->velocity[2] = (rand() % 150) + 150;
-			missile->startTime = cl.time;
-			ftemp = (rand() / RAND_MAX  * 0.3) - 0.15;
-			missile->endTime = missile->startTime + missile->model->numframes * 0.1 + ftemp;
-			break;
-		default:	/* some extra explosions for at first */
-			missile->frameFunc = NULL;
-			missile->origin[0] += (rand() % 50) - 25;
-			missile->origin[1] += (rand() % 50) - 25;
-			missile->origin[2] += (rand() % 50) - 25;
-			ftemp = (rand() / RAND_MAX * 0.2);
-			missile->startTime = cl.time + ftemp;
-			ftemp = (rand() / RAND_MAX * 0.2) - 0.1;
-			missile->endTime = missile->startTime + missile->model->numframes * 0.1 + ftemp;
-			break;
-		}
-
-		ftemp = (rand() / RAND_MAX * 0.2);
-		missile->data = ex->data * (0.7 + ftemp);
+		else if (kind == 2)
+			missile->frameFunc = HWCL_MultiGrenadePieceThink;
+		missile->data = HWCL_LaunchGrenadePiece (missile, cl.time, missile->model->numframes,
+				kind, ex->data, rand, RAND_MAX);
 	}
 }
 
