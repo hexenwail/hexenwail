@@ -669,8 +669,10 @@ static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
 	VectorSet (puff.origin, 10, 20, 30);
-	VectorCopy (puff.origin, puff.angles);
-	HWCL_LaunchPuff (puff.origin, puff.velocity, 0.6f, 0.8f, 0);
+	HWCL_LaunchPuff (&puff, 2.5, 0.6f, 0.8f, 0);
+	expect (puff.angles[0] == 10 && puff.angles[1] == 20 && puff.angles[2] == 30 &&
+			puff.startTime == 2.5 && puff.endTime == 2.5 + 3.2 && puff.scale == 100 &&
+			puff.flags == MLS_ABSLIGHT && puff.abslight == 128, "lit puff retains orbit centre", -1);
 	expect (puff.origin[0] == 16 && puff.origin[1] == 28 && puff.origin[2] == 30 &&
 			puff.velocity[0] == -160 && puff.velocity[1] == 120 && puff.velocity[2] == 20,
 			"puff launches tangent to its orbit", -1);
@@ -679,7 +681,7 @@ static void test_puff_motion (void)
 	expect (puff.velocity[0] == -262 && puff.velocity[1] == 184 &&
 			puff.velocity[2] >= 20 && puff.velocity[2] <= 21 && chunk_trail == rt_magicmissile,
 			"puff spirals inward and draws a magic missile trail", -1);
-	HWCL_LaunchPuff (puff.origin, puff.velocity, 0, 1, 1);
+	HWCL_LaunchPuff (&puff, 3, 0, 1, 1);
 	expect (puff.origin[1] == 38 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
 	vec3_t zero = {0};
@@ -1900,6 +1902,20 @@ static void test_effects (void)
 		run_frame (0);
 		expect (ex->skin == n, "ring changes skin at each 300 ms boundary", n);
 	}
+	for (int ticks = -1; ticks <= 1; ++ticks)
+	{
+		reset_world ();
+		begin (HWTE_TELEPORT_LINGER);
+		put_coord3 (10, -20, 30);
+		put_short (ticks);
+		run_exact (HWTE_TELEPORT_LINGER, "signed teleport duration");
+		ex = hwcl_explosions;
+		expect (ex->model && ex->frameFunc == HWCL_TelEffectUpdate && ex->origin[1] == -20 &&
+			ex->startTime == cl.time && ex->endTime == cl.time + ticks / 8.0 &&
+			ex->flags == MLS_ABSLIGHT && ex->abslight == 128 && !ex->scale,
+			"invisible emitter keeps signed coordinate deadline", HWTE_TELEPORT_LINGER);
+	}
+
 	reset_world ();
 	ex = HWCL_NewExplosion (HWM_BLAST);
 	cl.time = 1.125;

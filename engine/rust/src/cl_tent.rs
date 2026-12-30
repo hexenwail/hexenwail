@@ -480,13 +480,13 @@ extern "C" fn schedule_grenade_piece(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn lit_sprite(ex: &mut ExplosionMotion, start: f64, frames: i32, interval: f64, scale: i32) {
+fn lit_sprite(ex: &mut ExplosionMotion, start: f64, lifetime: f64, scale: i32) {
     ex.flags |= 7; // MLS_ABSLIGHT
     ex.light = 128;
     ex.skin = 0;
     ex.scale = scale;
     ex.start = start;
-    ex.end = start + frames as f64 * interval;
+    ex.end = start + lifetime;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -534,7 +534,7 @@ extern "C" fn flame_step(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_PurifySprite"]
 extern "C" fn purify_sprite(ex: &mut ExplosionMotion, now: f64, frames: i32) {
-    lit_sprite(ex, now, frames, 0.05, 100);
+    lit_sprite(ex, now, frames as f64 * 0.05, 100);
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -546,7 +546,8 @@ extern "C" fn line_sprite(
     // promoting for the original double-precision delay and scale math.
     let ratio = (index as f32 / count as f32) as f64;
     let scale = 200 - (150.0 * ratio) as i32;
-    lit_sprite(ex, now + ratio * 0.75, frames, 0.025 + roll * 0.01, scale);
+    let lifetime = frames as f64 * (0.025 + roll * 0.01);
+    lit_sprite(ex, now + ratio * 0.75, lifetime, scale);
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -719,6 +720,12 @@ extern "C" fn raven_smoke(ex: &mut ExplosionMotion, now: f64, lifetime: f64, dyi
     }
     ex.start = now;
     ex.end = now + lifetime;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TeleportLinger"]
+extern "C" fn teleport_linger(ex: &mut ExplosionMotion, now: f64, duration: f32) {
+    lit_sprite(ex, now, duration as f64, 0);
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1311,14 +1318,18 @@ type Vec3 = [f32; 3];
 
 // HW teleport puffs start ten units from their centre. Derive the tangent
 // from the rounded world coordinates, not the original sine and cosine.
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchPuff"]
-extern "C" fn launch_puff(origin: &mut Vec3, velocity: &mut Vec3, cosine: f32, sine: f32, reused: i32) {
+extern "C" fn launch_puff(ex: &mut ExplosionMotion, now: f64, cosine: f32, sine: f32, reused: i32) {
+    lit_sprite(ex, now, 3.2, 100);
+    ex.angles = ex.origin; // orbit centre before applying the launch offset
+    let origin = &mut ex.origin;
     let [x, y, _] = *origin;
     origin[0] += cosine * 10.0;
     origin[1] += sine * 10.0;
     // A full pool can replace the emitter itself. Its origin then moves
     // with the puff, leaving zero displacement for the initial tangent.
-    *velocity = if reused != 0 {
+    ex.velocity = if reused != 0 {
         [0.0, -0.0, 20.0]
     } else {
         [(y - origin[1]) * 20.0, -(x - origin[0]) * 20.0, 20.0]
