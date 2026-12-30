@@ -318,8 +318,24 @@ static void test_wire_cuts (void)
 	}
 }
 
+static void test_packed_models (void)
+{
+	char names[][64] = {
+		"models/ball.mdl", "maps/world.bsp", "models/ball.mdl.old",
+		"MODELS/Ball.MDL", "", "models/ravproj.mdl", "models/newmmis.mdl",
+		"models/ball.mdl", "models/vindsht1.mdl"
+	};
+	hwcl_packed_models_t slots = HWCL_IndexPackedModels (names, 9);
+	check (slots.ball == 3 && slots.raven == 5 && slots.star == 6 && slots.ravenshot == 8,
+		"packed models: first match, case or slot order");
+	slots = HWCL_IndexPackedModels (names, 3);
+	check (!slots.ball && !slots.raven && !slots.star && !slots.ravenshot,
+		"packed models: reserved, partial or previous map match");
+}
+
 int main (void)
 {
+	test_packed_models ();
 	test_zero_counts ();
 	test_both_raven_groups ();
 	test_raven_capacity_and_overflow ();

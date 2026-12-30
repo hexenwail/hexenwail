@@ -14,17 +14,12 @@
 #include "../hexenworld/shared/pmove.h"
 #include "hw_particle_mapping.h"
 
-extern int HWCL_TryParticles (int service, const unsigned char map[HW_PARTICLE_TYPES]);
-extern int HWCL_TryStatic (void);
-extern void HWCL_ReadHud (int service, int stats[MAX_CL_STATS]);
-extern void HWCL_ReadView (int service, int *viewentity, int *flags);
-extern int CL_ReadLightstyle (int hw);
-extern qboolean HWCL_SkipPresentation (int service);
-extern int HWCL_TrySound (int service);
-extern int HWCL_TryDisplay (int service);
-extern int HWCL_TryPrint (int service);
-extern int HWCL_ReadInventory (int *movetype, float *hasted);
-extern int CL_TryInventoryChanged (int statusbar, int inventory);
+/* The Rust dispatcher maps HW wire IDs to the shared H2 readers. */
+_Static_assert (HW_PARTICLE_TYPES == 29, "Rust HW particle table layout");
+extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
+extern int HWCL_ViewSlot (int view);
+extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
+extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
 extern int CL_TryBeginSounds (int clear_slots);
 extern int CL_TryLoadSound (const char *name, int index, int total);
@@ -42,36 +37,16 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 
 #define HW_PORT_CLIENT 26901
 #define HW_PORT_SERVER 26950
-#define HW_CLC_MOVE 3
 
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
 #define HW_PROTOCOL_VERSION_EXT 26
-#define HW_SVC_NOP 1
 #define HW_SVC_DISCONNECT 2
-#define HW_SVC_UPDATESTAT 3
-#define HW_SVC_SETVIEW 5
-#define HW_SVC_SOUND 6
 #define HW_SVC_TIME 7
-#define HW_SVC_PRINT 8
 #define HW_SVC_STUFFTEXT 9
-#define HW_SVC_SETANGLE 10
 #define HW_SVC_SERVERDATA 11
-#define HW_SVC_LIGHTSTYLE 12
-#define HW_SVC_UPDATEFRAGS 14
-#define HW_SVC_STOPSOUND 16
-#define HW_SVC_PARTICLE 18
-#define HW_SVC_DAMAGE 19
-#define HW_SVC_SPAWNSTATIC 20
 #define HW_SVC_SPAWNBASELINE 22
 #define HW_SVC_TEMP_ENTITY 23
-#define HW_SVC_CENTERPRINT 26
-#define HW_SVC_SPAWNSTATICSOUND 29
-#define HW_SVC_FINALE 31
-#define HW_SVC_SMALLKICK 34
-#define HW_SVC_BIGKICK 35
-#define HW_SVC_UPDATEENTERTIME 37
-#define HW_SVC_UPDATESTATLONG 38
 #define HW_SVC_MUZZLEFLASH 39
 #define HW_SVC_UPDATEUSERINFO 40
 #define HW_SVC_DOWNLOAD 41
@@ -81,28 +56,13 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_PACKETENTITIES 47
 #define HW_SVC_DELTAPACKETENTITIES 48
-#define HW_SVC_MAXSPEED 49
-#define HW_SVC_ENTGRAVITY 50
-#define HW_SVC_PLAQUE 51
-#define HW_SVC_PARTICLE_EXPLOSION 52
-#define HW_SVC_SET_VIEW_TINT 53
 #define HW_SVC_START_EFFECT 54
 #define HW_SVC_END_EFFECT 55
-#define HW_SVC_SET_VIEW_FLAGS 56
-#define HW_SVC_CLEAR_VIEW_FLAGS 57
 #define HW_SVC_UPDATE_INV 58
-#define HW_SVC_PARTICLE2 59
-#define HW_SVC_PARTICLE3 60
-#define HW_SVC_PARTICLE4 61
 #define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
-#define HW_SVC_RAINEFFECT 66
 #define HW_SVC_PACKMISSILE 67
-#define HW_SVC_INDEXED_PRINT 68
-#define HW_SVC_NAME_PRINT 70
-#define HW_SVC_SOUND_UPDATE_POS 71
-#define HW_SVC_PLAYER_SOUND 73
 #define HW_SVC_UPDATEPCLASS 74
 typedef enum
 {
@@ -130,11 +90,23 @@ static int hwcl_entity_sequence = -1;
  * Hexen II connection. */
 #include "cl_hw_clock.inc"
 
+typedef struct
+{
+	int cdtrack, chokecount, piv;
+	char midi_name[MAX_QPATH];
+} hwcl_settings_t;
+
+_Static_assert (sizeof(hwcl_settings_t) == 76, "Rust HW server settings layout");
+_Static_assert (MAX_CL_STATS == 32 && STAT_WEAPON == 2 && STAT_WEAPONFRAME == 5, "Rust HW stat layout");
+extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings, int *stats,
+		int *entity, int *flags);
+
 static struct
 {
 	hwcl_clock_t clock;
 	int viewentity;
 	int stats[MAX_CL_STATS];
+	hwcl_settings_t settings;
 	int playerlevel[HWCL_MAX_CLIENTS];
 	hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
@@ -156,25 +128,21 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern int HWCL_ClampPlayerClass (int playerclass);
 extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
 		int fallback);
-extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
+extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
-typedef struct
-{
-	vec3_t angles;
-	int forwardmove;
-	int sidemove;
-	int upmove;
-	int buttons;
-	int impulse;
-	int msec;
-	int lightlevel;
-} hwcl_usercmd_t;
-
 #include "cl_hw_predict.inc"
+
+extern void HWCL_PublishFrame (entity_t *ent, const hwcl_pred_result_t *result);
+extern void HWCL_CommitSingle (entity_t *ent, hwcl_pred_result_t *result, const hwcl_pred_state_t *state);
+typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
+extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
+		const hwcl_entity_state_t entities[HWCL_MAX_ENTITIES], hwcl_brush_lookup_t lookup,
+		const hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
+		const vec3_t mins, const vec3_t maxs, const vec3_t crouch,
+		const vec3_t center, float reach, physent_t out[MAX_PHYSENTS - 1]);
 
 static hwcl_predict_t hwcl_pred;
 /* 0 is the old single-step prediction, kept for A/B and as the fallback. */
@@ -185,22 +153,15 @@ static cvar_t hw_predict_smooth = {"hw_predict_smooth", "0.1", CVAR_ARCHIVE};
 static cvar_t hw_predict_trace = {"hw_predict_trace", "0", CVAR_NONE};
 
 static hwcl_move_history_t hwcl_cmd_history;
-/* An impulse waiting for a move packet to carry it: see HWCL_SendCmd. */
-static int hwcl_held_impulse;
-/* Attack/jump presses (CL_GetButtonBits edges) waiting the same way. */
-static int hwcl_held_buttons;
 static qboolean hwcl_pmove_ready;
-static int hwcl_pmove_oldbuttons;
-static qboolean hwcl_predicted_valid;
-static vec3_t hwcl_predicted_origin;
-static vec3_t hwcl_predicted_velocity;
-static qboolean hwcl_predicted_onground;
+static hwcl_pred_result_t hwcl_result;
 static hwcl_pred_flags_t hwcl_local = {.movetype = MOVETYPE_WALK, .hasted = 1.0f};
 /* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
 static double hwcl_teleport_until;
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
 static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
 static int hwcl_model_count;
+static qboolean hwcl_packed_models_dirty;
 static int hwcl_sound_count;
 static int hwcl_playernum;
 /* svc_set/clear_view_flags is local presentation state, not part of the
@@ -208,7 +169,7 @@ static int hwcl_playernum;
 static int hwcl_view_drawflags;
 /* Players whose spawn we have already announced this signon.  Cleared on every
  * svc_serverdata so a reconnect can be seen happening. */
-static qboolean hwcl_players_seen[HWCL_MAX_CLIENTS];
+static unsigned int hwcl_players_seen;
 
 extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 /* pmove.c's player box, for other players in the prediction's physents */
@@ -220,6 +181,14 @@ static void HWCL_PredictTrace (void);
 static void HWCL_ClearTempEntities (void);
 static int HWCL_PrecacheTEntSounds (void);
 
+static void HWCL_ResetPrediction (int spectator)
+{
+	HWCL_PredResetLevel (&hwcl_pred, &hwcl_result, &hwcl_cmd_history, &hwcl_teleport_until);
+	hwcl_local = (hwcl_pred_flags_t){
+		.spectator = spectator, .movetype = MOVETYPE_WALK, .hasted = 1.0f
+	};
+}
+
 static void HWCL_ResetPresentation (void)
 {
 	hwcl_view_drawflags = 0;
@@ -229,9 +198,6 @@ static void HWCL_StringCmd (const char *command)
 {
 	MSG_WriteStringCmd (&hwcl_netchan.message, command);
 }
-
-extern void HWCL_WriteUsercmd (sizebuf_t *buf, const hwcl_usercmd_t *cmd,
-		qboolean long_msg);
 
 /* HexenWorld's strings.txt for indexed prints (obituaries, pickups, "joined
  * the game") and plaques.  Host_LoadHWStrings picks the table, never data1's
@@ -353,6 +319,8 @@ static void HWCL_ParsePrecacheList (qboolean models)
 		HWCL_Disconnect ();
 		return;
 	}
+	if (models)
+		hwcl_packed_models_dirty = true;
 	if (!end)
 		return;
 	if (next)
@@ -414,17 +382,13 @@ static void HWCL_ParseServerData (void)
 	HWCL_ClearTempEntities ();
 	cls.signon = 0;
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
+	hwcl_packed_models_dirty = true;
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
-	memset (hwcl_players_seen, 0, sizeof(hwcl_players_seen));
-	/* A new level: no command in the ring was run against this map. */
-	HWCL_PredReset (&hwcl_pred);
-	hwcl_held_impulse = 0;
-	hwcl_held_buttons = 0;
+	hwcl_players_seen = 0;
+	HWCL_ResetPrediction (data.spectator);
 	hwcl_model_count = 1;
 	hwcl_sound_count = 1;
 	hwcl_playernum = data.player;
-	hwcl_local.spectator = data.spectator;
-	hwcl_teleport_until = 0;
 	q_strlcpy (cl.levelname, data.levelname, sizeof(cl.levelname));
 	q_strlcpy (cl.mod_name, data.gamedir, sizeof(cl.mod_name));
 	cl.maxclients = HWCL_MAX_CLIENTS;
@@ -446,18 +410,11 @@ static void HWCL_ParseServerData (void)
 	HWCL_StringCmd (va ("soundlist %d 0", hwcl_servercount));
 }
 
-static void HWCL_ParseBaseline (void)
-{
-	HWCL_ReadBaseline (hwcl_server_state.baselines, true);
-}
-
 static void HWCL_ParsePacketEntities (qboolean delta)
 {
-	/* Even a stale delta follows fresh player updates. A truncated frame
-	 * is the only case that should not advance the clock. */
-	if (HWCL_ReadPacketEntities (hwcl_server_state.entities, hwcl_server_state.baselines,
-				     &hwcl_entity_sequence, hwcl_netchan.incoming_sequence, delta))
-		HWCL_ClockEntityUpdate (&hwcl_server_state.clock, cl.time);
+	HWCL_ReadPacketEntities (hwcl_server_state.entities, hwcl_server_state.baselines,
+			&hwcl_entity_sequence, hwcl_netchan.incoming_sequence, delta,
+			&hwcl_server_state.clock, cl.time);
 }
 
 /*
@@ -484,12 +441,9 @@ static void HWCL_Changing (void)
 	HWCL_CancelDownload ();
 	S_StopAllSounds (true);
 	cl.intermission = 0;
-	hwcl_teleport_until = 0;
 	cls.signon = 0;
 	cl.worldmodel = NULL;
-	HWCL_PredReset (&hwcl_pred);
-	hwcl_held_impulse = 0;
-	hwcl_held_buttons = 0;
+	HWCL_ResetPrediction (hwcl_local.spectator);
 	cls.state = ca_connected;	/* not active anymore, but not disconnected */
 	Con_Printf ("\nChanging map...\n");
 }
@@ -511,15 +465,6 @@ static void HWCL_Reconnect (void)
 	HWCL_Handshake (true);
 }
 
-
-static void HWCL_SkipCoords (int count)
-{
-	int i;
-
-	for (i = 0; i < count; i++)
-		MSG_ReadCoord ();
-}
-
 static void HWCL_ReadCoords (vec3_t coords)
 {
 	int i;
@@ -528,55 +473,39 @@ static void HWCL_ReadCoords (vec3_t coords)
 		coords[i] = MSG_ReadCoord ();
 }
 
-static void HWCL_SkipAngles (int count)
-{
-	int i;
-
-	for (i = 0; i < count; i++)
-		MSG_ReadAngle ();
-}
-
 #include "cl_hw_projectiles.inc"
 
-/* The original HexenWorld client's FindState, for the temp entities that
- * name an entity: where is entity n in the latest packet?  Players are
- * 1..HWCL_MAX_CLIENTS, and the local one is wherever prediction put it, as
- * FindState returned cl.simorg.  One difference: FindState answered for any
- * player slot, active or not; an empty slot has no position worth
- * answering with, so it is "not found" here.  The caller range-checks n. */
+extern int HWCL_ProjectFlyers (entity_t *entities, byte *entries, int available,
+		const hwcl_packed_raven_t *ravens, int raven_count, qmodel_t *const raven_models[2],
+		const hwcl_packed_missile_t *missiles, int missile_count, qmodel_t *const missile_models[2],
+		byte *colors, const vec3_t spin, int drawflags);
+
+/* Temporary effects follow the predicted local player, not the last server sample. */
 static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 {
-	const hwcl_entity_state_t *state;
-
-	if (ent <= HWCL_MAX_CLIENTS)
-	{
-		if (ent == hwcl_playernum + 1 && hwcl_predicted_valid)
-		{
-			VectorCopy (hwcl_predicted_origin, origin);
-			return true;
-		}
-		state = &hwcl_server_state.players[ent - 1];
-	}
-	else
-		state = &hwcl_server_state.entities[ent];
-	if (!state->active)
-		return false;
-	VectorCopy (state->origin, origin);
-	return true;
+	return HWCL_FindOrigin (hwcl_server_state.players, hwcl_server_state.entities,
+			ent, hwcl_playernum, hwcl_result.valid ? hwcl_result.origin : NULL, origin);
 }
 
 #include "cl_hw_tent.inc"
 
-static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
-{
-	int i;
+_Static_assert(MAX_QPATH == 64, "HWCL_IndexPackedModels table layout");
 
-	for (i = 1; i < hwcl_model_count; i++)
+static void HWCL_PackedModels (qmodel_t **ravens, qmodel_t **missiles)
+{
+	static hwcl_packed_models_t slots;
+
+	/* A list can arrive in chunks. Cache indices, never model pointers:
+	 * downloads can populate the precache after the list arrives. */
+	if (hwcl_packed_models_dirty)
 	{
-		if (!q_strcasecmp (hwcl_model_names[i], name))
-			return cl.model_precache[i];
+		slots = HWCL_IndexPackedModels (hwcl_model_names, hwcl_model_count);
+		hwcl_packed_models_dirty = false;
 	}
-	return NULL;
+	ravens[0] = slots.raven ? cl.model_precache[slots.raven] : NULL;
+	ravens[1] = slots.ravenshot ? cl.model_precache[slots.ravenshot] : NULL;
+	missiles[0] = slots.ball ? cl.model_precache[slots.ball] : NULL;
+	missiles[1] = slots.star ? cl.model_precache[slots.star] : NULL;
 }
 
 /* cl_muzzle_hw (#574): each server message's pooled flyers go to
@@ -585,28 +514,19 @@ static qmodel_t *HWCL_PrecacheModelNamed (const char *name)
  * the cvar 0. */
 static unsigned int hwcl_packed_serial, hwcl_packed_handed;
 
+extern int HWCL_AdvancePackedFrame (vec3_t spin, double dt, unsigned int serial, unsigned int *handed);
+extern int HWCL_ProjectPool (mz_hwpooled_t *out,
+		const hwcl_packed_missile_t *missiles, int missile_count, qmodel_t *const missile_models[2],
+		const hwcl_packed_raven_t *ravens, int raven_count, qmodel_t *const raven_models[2]);
+
 static void HWCL_PackedMuzzle (qmodel_t *const *raven_models, qmodel_t *const *missile_models)
 {
 	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
-	int i, n = 0;
+	int n;
 
-	if (hwcl_packed_handed == hwcl_packed_serial)
-		return;
-	hwcl_packed_handed = hwcl_packed_serial;
-	for (i = 0; i < hwcl_num_packed_missiles; i++, n++)
-	{
-		VectorCopy (hwcl_packed_missiles[i].origin, pooled[n].origin);
-		pooled[n].nails = 0;
-		pooled[n].type = hwcl_packed_missiles[i].type;
-		pooled[n].model = missile_models[hwcl_packed_missiles[i].type == 1 ? 0 : 1];
-	}
-	for (i = 0; i < hwcl_num_packed_ravens; i++, n++)
-	{
-		VectorCopy (hwcl_packed_ravens[i].origin, pooled[n].origin);
-		pooled[n].nails = 1;
-		pooled[n].type = hwcl_packed_ravens[i].model;
-		pooled[n].model = raven_models[hwcl_packed_ravens[i].model];
-	}
+	n = HWCL_ProjectPool (pooled,
+			hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
+			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models);
 	CL_Muzzle_HWPool (pooled, n);
 }
 
@@ -616,57 +536,25 @@ void HWCL_LinkPackedProjectiles (void)
 	static vec3_t missilestar_angles;
 	qmodel_t *raven_models[2];
 	qmodel_t *missile_models[2];
-	entity_t *ent;
-	int entity_count = 0;
-	int i, model;
+	byte entries[HWCL_MAX_PACKED_RAVENS + HWCL_MAX_PACKED_MISSILES];
+	int i, entity_count;
 
-	raven_models[HWCL_RAVEN_MODEL] = HWCL_PrecacheModelNamed ("models/ravproj.mdl");
-	raven_models[HWCL_RAVEN2_MODEL] = HWCL_PrecacheModelNamed ("models/vindsht1.mdl");
-	missile_models[0] = HWCL_PrecacheModelNamed ("models/ball.mdl");
-	missile_models[1] = HWCL_PrecacheModelNamed ("models/newmmis.mdl");
+	HWCL_PackedModels (raven_models, missile_models);
 
-	missilestar_angles[1] += host_frametime * 300.0f;
-	missilestar_angles[2] += host_frametime * 400.0f;
-	HWCL_PackedMuzzle (raven_models, missile_models);
+	if (HWCL_AdvancePackedFrame (missilestar_angles, host_frametime, hwcl_packed_serial, &hwcl_packed_handed))
+		HWCL_PackedMuzzle (raven_models, missile_models);
 
-	for (i = 0; i < hwcl_num_packed_ravens; i++)
+	entity_count = HWCL_ProjectFlyers (entities, entries, MAX_VISEDICTS - cl_numvisedicts,
+			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models,
+			hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
+			vid.colormap, missilestar_angles, SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER);
+	for (i = 0; i < entity_count; i++)
 	{
-		model = hwcl_packed_ravens[i].model;
-		if (!raven_models[model])
-			continue;
-		if (cl_numvisedicts == MAX_VISEDICTS)
-			break;
-		ent = &entities[entity_count++];
-		memset (ent, 0, sizeof(*ent));
-		ent->model = raven_models[model];
-		ent->colormap = vid.colormap;
-		ent->frame = hwcl_packed_ravens[i].frame;
-		VectorCopy (hwcl_packed_ravens[i].origin, ent->origin);
-		VectorCopy (hwcl_packed_ravens[i].angles, ent->angles);
-		CL_Muzzle_HWPoolSlide (hwcl_num_packed_missiles + i, ent);
-		cl_visedicts[cl_numvisedicts++] = ent;
-	}
+		entity_t *ent = &entities[i];
+		int entry = entries[i];
 
-	for (i = 0; i < hwcl_num_packed_missiles; i++)
-	{
-		/* Type 1 is the ice-mace ball; every other server type historically
-		 * uses the spinning missile star. */
-		model = hwcl_packed_missiles[i].type == 1 ? 0 : 1;
-		if (!missile_models[model])
-			continue;
-		if (cl_numvisedicts == MAX_VISEDICTS)
-			break;
-		ent = &entities[entity_count++];
-		memset (ent, 0, sizeof(*ent));
-		ent->model = missile_models[model];
-		ent->colormap = vid.colormap;
-		ent->scale = model == 0 ? 10 : 50;
-		ent->drawflags = SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER;
-		VectorCopy (hwcl_packed_missiles[i].origin, ent->origin);
-		if (model == 1)
-			VectorCopy (missilestar_angles, ent->angles);
-		CL_Muzzle_HWPoolSlide (i, ent);
-		if (rand() % 10 < 3)
+		CL_Muzzle_HWPoolSlide (entry, ent);
+		if (entry < hwcl_num_packed_missiles && rand() % 10 < 3)
 		{
 			/* The legacy client passed the not-yet-filled temporary entity's
 			 * stale origin here.  Particles belong at the drawn projectile:
@@ -678,193 +566,37 @@ void HWCL_LinkPackedProjectiles (void)
 	}
 }
 
-static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent)
+static int HWCL_UpdateIdentity (int command)
 {
-	hwcl_player_presentation_t *presentation;
-
-	if (slot < 0 || slot >= HWCL_MAX_CLIENTS || !cl.scores)
-		return;
-	presentation = &hwcl_player_presentation[slot];
-	HWCL_ProjectPlayer (presentation, &cl.scores[slot], 1);
-	/* The software renderer consumes this palette translation; GL uses the
-	 * distinct pointer as the cue to bind playertextures[slot]. */
-	ent->colormap = ent->sourcecolormap = cl.scores[slot].translations;
-	if (presentation->translation_dirty && ent->model)
-	{
-		CL_NewTranslation (slot);
-		presentation->translation_dirty = false;
-	}
-}
-
-static void HWCL_UpdateIdentity (int command)
-{
-	int slot = HWCL_ReadIdentity (command, hwcl_player_presentation,
-			hwcl_server_state.playerlevel);
-	if (slot >= 0)
-		HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1]);
-}
-
-static void HWCL_ParseDamage (void)
-{
-	/* HexenWorld's svc_damage payload is the maintained parser's armor,
-	 * blood, and inflictor-origin shape.  Keeping it on that path also
-	 * retains the HUD flash, view kick, and controller feedback. */
-	V_ParseDamage ();
-}
-
-static void HWCL_ParseMuzzleFlash (void)
-{
-	const hwcl_entity_state_t *state;
-	vec3_t forward, right, up;
-	dlight_t *dl;
-	int entitynum = MSG_ReadShort ();
-
-	if (msg_badread || entitynum < 1 || entitynum >= HWCL_MAX_ENTITIES)
-		return;
-	state = entitynum <= HWCL_MAX_CLIENTS ?
-		&hwcl_server_state.players[entitynum - 1] :
-		&hwcl_server_state.entities[entitynum];
-	if (!state->active)
-		return;
-
-	/* svc_muzzleflash is an event, not a persistent entity effect.  Do not
-	 * put EF_MUZZLEFLASH in the retained state: the next player update may
-	 * omit it, or a packet gap could leave the light on indefinitely. */
-#ifdef GLQUAKE
-	R_AliasMuzzleFlash (entitynum, true);
-#endif
-	dl = CL_AllocDlight (entitynum);
-	if (entitynum == cl.viewentity)
-		AngleVectors (cl.viewangles, forward, right, up);
-	else
-		AngleVectors (cl_entities[entitynum].angles, forward, right, up);
-	HWCL_MuzzleLight (dl, state->origin, forward, cl.time);
-}
-
-static int HWCL_ClampModelFrame (qmodel_t *model, int frame)
-{
-	if (model && model->numframes > 0 &&
-			(frame < 0 || frame >= model->numframes))
-		return 0;
-	return frame;
-}
-
-static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
-{
-	int modelindex = hwcl_server_state.stats[STAT_WEAPON];
-	qmodel_t *model = NULL;
-
-	if (modelindex > 0 && modelindex < MAX_MODELS)
-		model = cl.model_precache[modelindex];
-	R_SetViewModel (&cl.viewent, model);
-	/* HexenWorld mods can change the weapon model and weaponframe on separate
-	 * reliable/unreliable paths.  Siege in particular can momentarily pair
-	 * models/crossbow.mdl with paladin weapon frames in the 40s/50s; clamp here
-	 * so the renderer does not emit a "no such frame" line every draw. */
-	cl.viewent.frame = HWCL_ClampModelFrame (model, state->weaponframe);
-	cl.viewent.effects = state->effects;
-	cl.viewent.scale = state->scale;
-	cl.viewent.drawflags = state->drawflags | hwcl_view_drawflags;
-	cl.viewent.abslight = state->abslight;
+	return HWCL_TryIdentity (command, hwcl_player_presentation, hwcl_server_state.playerlevel);
 }
 
 /* CE_* wire numbers and the effect readers. */
 #include "cl_hw_effects.inc"
 
 
-static qmodel_t *HWCL_ModelForEntity (const hwcl_entity_state_t *state,
-		qboolean player)
-{
-	int playerclass;
-
-	if (state->modelindex > 0 && state->modelindex < MAX_MODELS)
-		return cl.model_precache[state->modelindex];
-	if (!player)
-		return NULL;
-
-	playerclass = HWCL_ClampPlayerClass (
-		hwcl_player_presentation[state - hwcl_server_state.players].playerclass);
-	return player_models[playerclass - 1];
-}
+extern int HWCL_TryProjectPacket (entity_t *ent, double msgtime,
+		hwcl_player_presentation_t *player, int slot, const hwcl_entity_state_t *state,
+		qboolean advance, qboolean *reset);
 
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		qboolean player, qboolean new_update)
 {
 	entity_t *ent = &cl_entities[entitynum];
-	qmodel_t *model;
-	qboolean was_on;
-	qboolean model_changed;
+	hwcl_player_presentation_t *presentation = player ? &hwcl_player_presentation[entitynum - 1] : NULL;
 	qboolean reset;
 
-	model = HWCL_ModelForEntity (state, player);
-	was_on = (ent->baseline.flags & BE_ON) != 0;
-	model_changed = ent->model != model;
-	if (model_changed && ent->efrag)
-		R_RemoveEfrags (ent);
-	reset = !was_on || model_changed;
-	if (reset)
-		ent->forcelink = true;
-
-	ent->baseline.flags = BE_ON;
-	ent->baseline.modelindex = state->modelindex;
-	ent->baseline.frame = state->frame;
-	ent->baseline.colormap = state->colormap;
-	ent->baseline.skin = state->skinnum;
-	ent->baseline.effects = state->effects;
-	ent->baseline.scale = state->scale;
-	ent->baseline.drawflags = state->drawflags;
-	ent->baseline.abslight = state->abslight;
-	ent->baseline.alpha = (byte)state->alpha;
-
-	HWCL_ClockPushPose (ent->msg_origins, ent->msg_angles, state->origin, state->angles,
-			new_update, reset);
-	ent->msgtime = cl.mtime[0];
-	ent->model = model;
-	ent->frame = HWCL_ClampModelFrame (model, state->frame);
-	if (player)
-	{
-		int slot = entitynum - 1;
-
-		/* A different model changes the alias-skin dimensions used to build
-		 * the GL translation, even when userinfo did not change. */
-		if (model_changed)
-			hwcl_player_presentation[slot].translation_dirty = true;
-		HWCL_ApplyPlayerPresentation (slot, ent);
-	}
-	else
-	{
-		ent->colormap = vid.colormap;
-		ent->sourcecolormap = vid.colormap;
-	}
-	ent->skinnum = state->skinnum;
-	ent->effects = state->effects;
-	ent->scale = state->scale;
-	ent->drawflags = state->drawflags;
-	ent->abslight = state->abslight;
-	ent->alpha = (byte)state->alpha;
-
-	if (model_changed && model && cl.worldmodel)
-		R_AddEfrags (ent);
+	Host_Propagate (HWCL_TryProjectPacket (ent, cl.mtime[0], presentation,
+			entitynum - 1, state, new_update, &reset));
 	/* cl_muzzle_hw (#574): a slot first seen, or reused for another model,
 	 * holds a new entity, maybe our own shot.  Nothing with the cvar 0. */
 	if (reset && !player)
 		CL_Muzzle_NewHWEntity (entitynum);
 }
 
-static void HWCL_ClearEntity (int entitynum)
-{
-	entity_t *ent = &cl_entities[entitynum];
-
-	if (ent->efrag)
-		R_RemoveEfrags (ent);
-	memset (ent, 0, sizeof(*ent));
-}
-
 void HWCL_ApplyState (void)
 {
-	const hwcl_entity_state_t *state;
-	int i;
-	int highest = 0;
+	hwcl_entity_cursor_t cursor = {0};
 	hwcl_camera_t camera;
 	qboolean new_update;
 
@@ -876,74 +608,31 @@ void HWCL_ApplyState (void)
 	/* cl.time is advanced by CL_AdvanceTime only; cl.mtime moves here, once
 	 * per received entity update, and HWCL_LerpPoint reads both without
 	 * writing either back.  See cl_hw_clock.inc.  #308. */
-	new_update = HWCL_ClockLatch (&hwcl_server_state.clock, cl.mtime);
+	new_update = HWCL_LatchFrame (&hwcl_server_state.clock, cl.mtime,
+			hwcl_server_state.stats, cl.stats);
 
-	for (i = 0; i < MAX_CL_STATS; i++)
-		cl.stats[i] = hwcl_server_state.stats[i];
-
-	for (i = 1; i < HWCL_MAX_ENTITIES; i++)
+	while (HWCL_NextEntity (hwcl_server_state.players, hwcl_server_state.entities,
+			&cursor, &hwcl_players_seen))
 	{
-		if (i <= HWCL_MAX_CLIENTS)
-		{
-			int slot = i - 1;
-			state = &hwcl_server_state.players[slot];
-			if (state->active && !hwcl_players_seen[slot])
-			{
-				hwcl_players_seen[slot] = true;
-				Con_DPrintf ("HexenWorld player %d spawned.\n", slot);
-			}
-		}
-		else
-			state = &hwcl_server_state.entities[i];
-
-		if (state->active)
-		{
-			HWCL_CopyEntity (i, state, i <= HWCL_MAX_CLIENTS, new_update);
-			highest = i;
-		}
-		else if (cl_entities[i].baseline.flags & BE_ON)
-			HWCL_ClearEntity (i);
+		if (cursor.announce)
+			Con_DPrintf ("HexenWorld player %d spawned.\n", cursor.number - 1);
+		HWCL_CopyEntity (cursor.number, cursor.state, cursor.player, new_update);
 	}
 
-	camera = HWCL_Camera (hwcl_server_state.viewentity, hwcl_playernum,
-			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead);
-	cl.viewentity = camera.entity;
-	if (camera.slot >= 0)
-	{
-		state = &hwcl_server_state.players[camera.slot];
-		VectorCopy (state->velocity, cl.velocity);
-		cl.stats[STAT_WEAPONFRAME] = state->weaponframe;
-		/* Keep all viewmodel state separate from player-origin prediction:
-		 * prediction owns only the view entity's position and velocity,
-		 * while these values always come from the last authoritative player
-		 * record.  This lets weapon animation continue while movement predicts. */
-		HWCL_ApplyViewModel (state);
-		cl.viewheight = camera.height;
-	}
+	camera = HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
+			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead,
+			&cl.viewent, hwcl_view_drawflags);
 
 	/* _Host_Frame calls CL_SendCmd -- and so HWCL_PredictUsercmd -- before
 	 * CL_ReadFromServer, so the HWCL_CopyEntity pass above has just written
 	 * the server's origin over the predicted one.  Re-apply it here, last,
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
-	if (hwcl_predicted_valid && camera.slot == hwcl_playernum)
-	{
-		entity_t *pent = &cl_entities[camera.entity];
-
-		/* Both ends: the predicted origin is already this frame's answer,
-		 * and lerping it against the last server update would drag the
-		 * camera back by up to one update interval. */
-		VectorCopy (hwcl_predicted_origin, pent->msg_origins[0]);
-		VectorCopy (hwcl_predicted_origin, pent->msg_origins[1]);
-		VectorCopy (hwcl_predicted_origin, pent->baseline.origin);
-		VectorCopy (hwcl_predicted_velocity, cl.velocity);
-		cl.onground = hwcl_predicted_onground;
-	}
+	if (camera.slot == hwcl_playernum)
+		HWCL_PublishFrame (&cl_entities[camera.entity], &hwcl_result);
 	HWCL_PredictTrace ();
 
-	cl.num_entities = highest + 1;
-	if (cl.num_entities < 1)
-		cl.num_entities = 1;
+	cl.num_entities = cursor.highest + 1;
 	/* the new packet entities judged, with the whole message in */
 	CL_Muzzle_HWEntities ();
 }
@@ -955,60 +644,41 @@ float HWCL_LerpPoint (void)
 
 static int HWCL_ParseInventoryUpdate (void)
 {
-	int sc1 = HWCL_ReadInventory (&hwcl_local.movetype, &hwcl_local.hasted);
-
-	/* Bit 6 is SC1_TELEPORT_TIME, with no payload.  hwsv queues it on the
-	 * reliable stream every frame the player's .teleport_time is ahead, and
-	 * while it is PM_AirMove ignores the move keys (after a teleporter, a
-	 * water jump, a freeze).  The value itself is never sent, so this holds
-	 * the lock for 2 s, as Raven's client did, and HWCL_Frame ends it early
-	 * at the first reliable message that comes without the bit: one built
-	 * while the lock was on always has it.  The reliable part leads the
-	 * packet, so the svc_playerinfo after it acks with this settled.
-	 * GitHub #652. */
-	if (sc1 & (1u << 6))
-		hwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;
-	return CL_TryInventoryChanged (true, true);
-}
-
-static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
-{
-	*flags = HWCL_PredFlags (&hwcl_local, realtime, hwcl_teleport_until);
+	return HWCL_TryInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
 }
 
 static void HWCL_ParsePlayerInfo (void)
 {
-	hwcl_entity_state_t discard = {0};
-	const hwcl_entity_state_t *state = HWCL_ReadPlayer (hwcl_server_state.players,
-			&discard, hwcl_playernum, &hwcl_local.dead, &hwcl_local.crouched);
-	if (state)
-	{
-		hwcl_pred_flags_t pflags;
+	if (!HWCL_ReadPlayer (hwcl_server_state.players, hwcl_playernum, &hwcl_local,
+			&hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
+			realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST) || !hw_predict_trace.integer)
+		return;
+	if (hwcl_pred.error_valid)
+		Con_Printf ("hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n",
+				realtime, hwcl_netchan.incoming_acknowledged,
+				hwcl_netchan.outgoing_sequence,
+				hwcl_pred.error[0], hwcl_pred.error[1], hwcl_pred.error[2]);
+	else
+		Con_Printf ("hwpredack %.4f ack %d out %d err none\n",
+				realtime, hwcl_netchan.incoming_acknowledged,
+				hwcl_netchan.outgoing_sequence);
+}
 
-		HWCL_LocalPredFlags (&pflags);
-		HWCL_PredAck (&hwcl_pred, hwcl_netchan.incoming_acknowledged,
-				state->origin, state->velocity, &pflags,
-				hwcl_pmove_oldbuttons, realtime, HWCL_PRED_SNAP_DIST);
-		if (hw_predict_trace.integer)
-		{
-			if (hwcl_pred.error_valid)
-				Con_Printf ("hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n",
-						realtime, hwcl_netchan.incoming_acknowledged,
-						hwcl_netchan.outgoing_sequence,
-						hwcl_pred.error[0], hwcl_pred.error[1],
-						hwcl_pred.error[2]);
-			else
-				Con_Printf ("hwpredack %.4f ack %d out %d err none\n",
-						realtime, hwcl_netchan.incoming_acknowledged,
-						hwcl_netchan.outgoing_sequence);
-		}
-	}
+/* Latch even a partial fixangle before the outer loop reports badread.
+ * No Rust borrow of the client survives this callback. */
+static int HWCL_NextServerCommand (int size)
+{
+	int command;
+
+	while ((command = HWCL_NextCommand (size, &hwcl_server_state.settings,
+			hwcl_server_state.stats, &hwcl_server_state.viewentity, &hwcl_view_drawflags)) == -2)
+		CL_LatchFixAngle ();
+	return command;
 }
 
 static void HWCL_ParseServerMessage (void)
 {
 	int command;
-	const char *text;
 
 	/* These compact records describe only the current network update.  Keep
 	 * them out of cl_entities and replace the presentation set atomically per
@@ -1017,66 +687,19 @@ static void HWCL_ParseServerMessage (void)
 	hwcl_num_packed_missiles = 0;
 	hwcl_packed_serial++;
 
-	while (msg_readcount < hw_net_message.cursize)
+	while ((command = HWCL_NextServerCommand (hw_net_message.cursize)) >= 0)
 	{
-		command = MSG_ReadByte ();
 		switch (command)
 		{
-		case HW_SVC_NOP:
-			break;
-		case HW_SVC_PRINT:
-		case HW_SVC_INDEXED_PRINT:
-		case HW_SVC_NAME_PRINT:
-			Host_Propagate (HWCL_TryPrint (command));
-			break;
 		case HW_SVC_DISCONNECT:
 			Con_Printf ("HexenWorld server disconnected.\n");
 			HWCL_Disconnect ();
 			return;
-		case HW_SVC_UPDATESTAT:
-		case HW_SVC_UPDATESTATLONG:
-		case HW_SVC_UPDATEFRAGS:
-		case HW_SVC_UPDATEENTERTIME:
-			HWCL_ReadHud (command, hwcl_server_state.stats);
-			break;
-		case HW_SVC_SETVIEW:
-		case HW_SVC_SETANGLE:
-		case HW_SVC_SET_VIEW_TINT:
-		case HW_SVC_SET_VIEW_FLAGS:
-		case HW_SVC_CLEAR_VIEW_FLAGS:
-		case HW_SVC_SMALLKICK:
-		case HW_SVC_BIGKICK:
-			HWCL_ReadView (command, &hwcl_server_state.viewentity, &hwcl_view_drawflags);
-			break;
 		case HW_SVC_SERVERDATA:
 			HWCL_ParseServerData ();
 			break;
 		case HW_SVC_TIME:
 			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
-			break;
-		case HW_SVC_LIGHTSTYLE:
-			CL_ReadLightstyle (true);
-			break;
-		case HW_SVC_SOUND:
-		case HW_SVC_STOPSOUND:
-		case HW_SVC_SPAWNSTATICSOUND:
-		case HW_SVC_SOUND_UPDATE_POS:
-		case HW_SVC_PLAYER_SOUND:
-			Host_Propagate (HWCL_TrySound (command));
-			break;
-		case HW_SVC_PARTICLE:
-		case HW_SVC_PARTICLE2:
-		case HW_SVC_PARTICLE3:
-		case HW_SVC_PARTICLE4:
-		case HW_SVC_PARTICLE_EXPLOSION:
-		case HW_SVC_RAINEFFECT:
-			Host_Propagate (HWCL_TryParticles (command, hw_to_h2_particle_map));
-			break;
-		case HW_SVC_DAMAGE:
-			HWCL_ParseDamage ();
-			break;
-		case HW_SVC_SPAWNSTATIC:
-			Host_Propagate (HWCL_TryStatic ());
 			break;
 		case HW_SVC_START_EFFECT:
 			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
@@ -1086,17 +709,12 @@ static void HWCL_ParseServerMessage (void)
 			if (!CL_EndHWEffect ())
 				return;
 			break;
-		case HW_SVC_CENTERPRINT:
-		case HW_SVC_FINALE:
-		case HW_SVC_PLAQUE:
-			Host_Propagate (HWCL_TryDisplay (command));
-			break;
 		case HW_SVC_MUZZLEFLASH:
-			HWCL_ParseMuzzleFlash ();
+			HWCL_ParseMuzzleFlash (hwcl_server_state.players, hwcl_server_state.entities);
 			break;
 		case HW_SVC_UPDATEUSERINFO:
 		case HW_SVC_UPDATEPCLASS:
-			HWCL_UpdateIdentity (command);
+			Host_Propagate (HWCL_UpdateIdentity (command));
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ParseDownload ();
@@ -1113,10 +731,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_DELTAPACKETENTITIES:
 			HWCL_ParsePacketEntities (true);
-			break;
-		case HW_SVC_MAXSPEED:
-		case HW_SVC_ENTGRAVITY:
-			HWCL_ReadMoveVar (command);
 			break;
 		case HW_SVC_UPDATE_INV:
 			Host_Propagate (HWCL_ParseInventoryUpdate ());
@@ -1148,7 +762,7 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParsePrecacheList (true);
 			break;
 		case HW_SVC_SPAWNBASELINE:
-			HWCL_ParseBaseline ();
+			HWCL_ReadBaseline (&hwcl_server_state.baselines);
 			break;
 		case HW_SVC_STUFFTEXT:
 			{
@@ -1179,23 +793,26 @@ static void HWCL_ParseServerMessage (void)
 			}
 			break;
 		default:
-			if (HWCL_SkipPresentation (command))
+		{
+			int status = HWCL_TryPresentation (command, hw_to_h2_particle_map);
+			if (status != -1)
+			{
+				Host_Propagate (status);
 				break;
+			}
 			/* Never guess the size of an unknown record. */
 			Con_DPrintf ("HexenWorld server message %d awaits state adapter.\n",
 					command);
 			return;
 		}
+		}
 		/* A handler may have dropped the connection (missing world, bad
 		 * download block); the rest of this packet belongs to it. */
 		if (hwcl_state == hwcl_disconnected)
 			return;
-		if (msg_badread)
-		{
-			Con_Printf ("Malformed HexenWorld server message.\n");
-			return;
-		}
 	}
+	if (msg_badread)
+		Con_Printf ("Malformed HexenWorld server message.\n");
 }
 
 static void HWCL_InitNet (void)
@@ -1320,27 +937,6 @@ void HWCL_Init (void)
 	Cvar_RegisterVariable (&hw_predict_trace);
 }
 
-static int HWCL_LocalPlayerSlot (void)
-{
-	int viewentity = hwcl_server_state.viewentity;
-	if (viewentity < 1 || viewentity > HWCL_MAX_CLIENTS)
-		return -1;
-	return viewentity - 1;
-}
-
-/* A tracked player's model can be visible without being ours to move. */
-static entity_t *HWCL_PredictionTarget (void)
-{
-	int slot = HWCL_LocalPlayerSlot ();
-	entity_t *ent;
-
-	if (slot < 0 || slot != hwcl_playernum || !cl.worldmodel ||
-			cls.signon != SIGNONS || !hwcl_server_state.players[slot].active)
-		return NULL;
-	ent = &cl_entities[slot + 1];
-	return ent->model ? ent : NULL;
-}
-
 /*
  * Local movement prediction.
  *
@@ -1359,15 +955,10 @@ static entity_t *HWCL_PredictionTarget (void)
  * HWCL_PredictUsercmd keeps that single step for when no replay is possible
  * (no ack yet, the ring overrun, a tracked view, hw_predict 0).
  */
-static qboolean hwcl_pred_replay_ok;
-static int hwcl_pred_trace_ran;		/* commands the last replay ran */
-static int hwcl_pred_trace_part;	/* msec of its partial step */
-static int hwcl_pred_trace_solids;	/* physents besides the world */
+static int hwcl_pred_collider_count;
 
-/* The replay's world: [0] the map, then the solids HWCL_PredBuildSolids
- * picked this frame.  Copied into pmove for every command. */
-static physent_t hwcl_pred_physents[MAX_PHYSENTS];
-static int hwcl_pred_numphysents;
+/* Only replay passes these colliders. A single step uses the map alone. */
+static physent_t hwcl_pred_colliders[MAX_PHYSENTS - 1];
 
 static void HWCL_PmoveReady (void)
 {
@@ -1378,11 +969,20 @@ static void HWCL_PmoveReady (void)
 	}
 }
 
-static void HWCL_PredWorldOnly (void)
+/* Read only the renderer's precache. No loading or Host_Error across Rust. */
+static const void *HWCL_InlineBrush (int index, vec3_t mins, vec3_t maxs, float *radius)
 {
-	memset (&hwcl_pred_physents[0], 0, sizeof(hwcl_pred_physents[0]));
-	hwcl_pred_physents[0].model = cl.worldmodel;
-	hwcl_pred_numphysents = 1;
+	const qmodel_t *m;
+
+	if (index <= 0 || index >= MAX_MODELS)
+		return NULL;
+	m = cl.model_precache[index];
+	if (!m || m->type != mod_brush || m->name[0] != '*')
+		return NULL;
+	VectorCopy (m->mins, mins);
+	VectorCopy (m->maxs, maxs);
+	*radius = m->radius;
+	return m;
 }
 
 /* What hwsv's AddLinksToPmove would hand PlayerMove, from what the client
@@ -1391,156 +991,63 @@ static void HWCL_PredWorldOnly (void)
  * CL_SetSolidEntities) and the other living players as boxes. */
 static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 {
-	static hwcl_pred_solid_t cand[HWCL_MAX_ENTITIES];
-	static int pick[MAX_PHYSENTS];
-	int n = 0;
-	int picked;
-	int i;
-
-	HWCL_PredWorldOnly ();
-
-	for (i = HWCL_MAX_CLIENTS + 1; i < HWCL_MAX_ENTITIES; i++)
-	{
-		const hwcl_entity_state_t *e = &hwcl_server_state.entities[i];
-		qmodel_t *m;
-
-		if (!e->active || e->modelindex <= 0 || e->modelindex >= MAX_MODELS)
-			continue;
-		m = cl.model_precache[e->modelindex];
-		if (!m || m->type != mod_brush || m->name[0] != '*')
-			continue;
-		HWCL_PredBrush (&cand[n++], i, m, e->origin, e->angles,
-				m->radius, m->mins, m->maxs);
-	}
-	for (i = 0; i < HWCL_MAX_CLIENTS; i++)
-	{
-		const hwcl_entity_state_t *e = &hwcl_server_state.players[i];
-
-		if (e->active)
-			n += HWCL_PredPlayer (&cand[n], i, hwcl_playernum,
-					e->playerflags, e->origin, player_mins,
-					player_maxs, player_maxs_crouch);
-	}
-
-	picked = HWCL_PredSelectSolids (cand, n, center, reach,
-			MAX_PHYSENTS - 1, pick);
-	for (i = 0; i < picked; i++)
-	{
-		const hwcl_pred_solid_t *c = &cand[pick[i]];
-		physent_t *pe = &hwcl_pred_physents[hwcl_pred_numphysents++];
-
-		memset (pe, 0, sizeof(*pe));
-		pe->model = (qmodel_t *)c->model;
-		VectorCopy (c->origin, pe->origin);
-		VectorCopy (c->angles, pe->angles);
-		VectorCopy (c->mins, pe->mins);
-		VectorCopy (c->maxs, pe->maxs);
-		pe->info = c->info;
-	}
-	hwcl_pred_trace_solids = picked;
+	static hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1];
+	hwcl_pred_collider_count = HWCL_PredBuildPhysents (scratch,
+			hwcl_server_state.entities, HWCL_InlineBrush, hwcl_server_state.players,
+			hwcl_playernum, player_mins, player_maxs, player_maxs_crouch,
+			center, reach, hwcl_pred_colliders);
 }
 
 static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 		const hwcl_pred_flags_t *flags, const hwcl_usercmd_t *cmd,
 		void *ctx)
 {
-	(void) ctx;
-
-	memset (&pmove, 0, sizeof(pmove));
-	VectorCopy (state->origin, pmove.origin);
-	VectorCopy (state->velocity, pmove.velocity);
-	/* SV_RunCmd: pmove.angles is v_angle, which is the command's angles. */
-	VectorCopy (cmd->angles, pmove.angles);
-	pmove.oldbuttons = state->oldbuttons;
-	pmove.dead = flags->dead;
-	pmove.crouched = flags->crouched;
-	pmove.movetype = flags->movetype;
-	pmove.hasted = flags->hasted;
-	pmove.spectator = flags->spectator;
-	pmove.waterjumptime = state->waterjumptime;
-	/* PM_AirMove compares it with realtime; any time ahead locks.  As a
-	 * float it must outlast its own rounding. */
-	pmove.teleport_time = flags->teleported ? (float)(realtime + 10.0) : 0;
-
-	if (hwcl_pred_numphysents < 1)
-		HWCL_PredWorldOnly ();
-	pmove.numphysent = hwcl_pred_numphysents;
-	memcpy (pmove.physents, hwcl_pred_physents,
-			hwcl_pred_numphysents * sizeof(physent_t));
-
-	pmove.cmd.msec = (byte)cmd->msec;
-	VectorCopy (cmd->angles, pmove.cmd.angles);
-	pmove.cmd.forwardmove = (short)cmd->forwardmove;
-	pmove.cmd.sidemove = (short)cmd->sidemove;
-	pmove.cmd.upmove = (short)cmd->upmove;
-	pmove.cmd.buttons = (byte)cmd->buttons;
-	pmove.cmd.impulse = (byte)cmd->impulse;
-	pmove.cmd.light_level = (byte)cmd->lightlevel;
-
+	HWCL_PredPrepareMove (&pmove, state, flags, cmd, realtime,
+			cl.worldmodel, ctx, hwcl_pred_collider_count);
 	PlayerMove ();
-
-	VectorCopy (pmove.origin, state->origin);
-	VectorCopy (pmove.velocity, state->velocity);
-	state->oldbuttons = pmove.oldbuttons;
-	state->waterjumptime = pmove.waterjumptime;
-	state->onground = (onground != -1);
+	HWCL_PredFinishMove (state, &pmove, onground);
 }
 
 /* Called from HWCL_ApplyState, every rendered frame, after the packets that
  * arrived this frame were parsed. */
 static void HWCL_PredictFrame (void)
 {
-	hwcl_pred_replay_t replay;
-	qboolean visible = HWCL_PredictionTarget () != NULL;
-	int ran;
+	hwcl_frame_plan_t plan = HWCL_PredStartFrame (&hwcl_pred, hwcl_server_state.players,
+			hwcl_server_state.viewentity, hwcl_playernum, hw_predict.integer, &hwcl_result);
 
-	hwcl_pred_replay_ok = false;
-	if (!HWCL_PredFrameReady (&hwcl_pred, visible, hw_predict.integer, &hwcl_predicted_valid))
+	if (!plan.reach)
 		return;
 
 	HWCL_PmoveReady ();
-	HWCL_PredBuildSolids (hwcl_pred.ack_state.origin,
-			HWCL_PredReach (&hwcl_pred));
-	ran = HWCL_PredBegin (&hwcl_pred, &replay);
-	if (ran < 0)
-		return;
-	HWCL_PredSteps (&hwcl_pred, &replay, HWCL_PredStepPmove, NULL);
-	if (!HWCL_PredStartDraw (&hwcl_pred, &replay, realtime, host_tick_remainder))
-		return;
-	HWCL_PredSteps (&hwcl_pred, &replay, HWCL_PredStepPmove, NULL);
-	HWCL_PredFinishDraw (&hwcl_pred, &replay, host_frametime, hw_predict_smooth.value);
-
-	VectorCopy (replay.state.origin, hwcl_predicted_origin);
-	VectorCopy (replay.state.velocity, hwcl_predicted_velocity);
-	hwcl_predicted_onground = replay.state.onground;
-	hwcl_predicted_valid = true;
-	hwcl_pred_replay_ok = true;
-	hwcl_pred_trace_ran = ran;
-	hwcl_pred_trace_part = hwcl_pred.held_partial_msec;
+	HWCL_PredBuildSolids (plan.replay.state.origin, plan.reach);
+	HWCL_PredDraw (&hwcl_pred, &plan, &hwcl_result, realtime, host_tick_remainder,
+			host_frametime, hw_predict_smooth.value, HWCL_PredStepPmove, hwcl_pred_colliders);
 }
 
 /* One line per rendered frame for tools/hw_predict_trace.py: what was drawn,
  * by which path, against the newest server record. */
 static void HWCL_PredictTrace (void)
 {
-	int slot = HWCL_LocalPlayerSlot ();
+	int slot;
 	const hwcl_entity_state_t *srv;
 
-	if (!hw_predict_trace.integer || slot < 0 || !hwcl_predicted_valid)
+	if (!hw_predict_trace.integer || !hwcl_result.valid)
+		return;
+	slot = HWCL_ViewSlot (hwcl_server_state.viewentity);
+	if (slot < 0)
 		return;
 	srv = &hwcl_server_state.players[slot];
 	Con_Printf ("hwpred %.4f %s ran %d part %d ack %d out %d "
 			"org %.3f %.3f %.3f off %.3f %.3f %.3f srv %.3f %.3f %.3f "
 			"solids %d\n",
-			realtime, hwcl_pred_replay_ok ? "replay" : "single",
-			hwcl_pred_replay_ok ? hwcl_pred_trace_ran : -1,
-			hwcl_pred_replay_ok ? hwcl_pred_trace_part : -1,
+			realtime, hwcl_result.replayed ? "replay" : "single",
+			hwcl_result.replayed ? hwcl_result.ran : -1,
+			hwcl_result.replayed ? hwcl_result.part : -1,
 			hwcl_pred.ack, hwcl_netchan.outgoing_sequence,
-			hwcl_predicted_origin[0], hwcl_predicted_origin[1],
-			hwcl_predicted_origin[2],
+			hwcl_result.origin[0], hwcl_result.origin[1], hwcl_result.origin[2],
 			hwcl_pred.offset[0], hwcl_pred.offset[1], hwcl_pred.offset[2],
 			srv->origin[0], srv->origin[1], srv->origin[2],
-			hwcl_pred_replay_ok ? hwcl_pred_trace_solids : -1);
+			hwcl_result.replayed ? hwcl_pred_collider_count : -1);
 }
 
 /* The single-step fallback: the last server state advanced by the command
@@ -1551,40 +1058,24 @@ static void HWCL_PredictTrace (void)
 void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 {
 	const hwcl_entity_state_t *state;
-	hwcl_pred_state_t pstate;
-	hwcl_pred_flags_t flags;
-	hwcl_usercmd_t ucmd;
+	hwcl_single_step_t step;
 	entity_t *ent;
 
-	if (hwcl_pred_replay_ok)
+	if (hwcl_result.replayed)
 		return;
-	ent = HWCL_PredictionTarget ();
+	ent = HWCL_PredictionTarget (hwcl_server_state.players,
+			hwcl_server_state.viewentity, hwcl_playernum);
 	if (!ent)
 		return;
 	state = &hwcl_server_state.players[hwcl_playernum];
 
 	HWCL_PmoveReady ();
-	HWCL_PredWorldOnly ();
-	HWCL_LocalPredFlags (&flags);
-
-	ucmd = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
+	step = HWCL_PrepareSingle (state->origin, state->velocity, hwcl_result.oldbuttons,
+			&hwcl_local, realtime, hwcl_teleport_until, cl.viewangles,
+			cmd->forwardmove, cmd->sidemove, cmd->upmove,
 			buttons, impulse, cmd->lightlevel, host_frametime);
-
-	HWCL_PredSingle (state->origin, state->velocity, hwcl_pmove_oldbuttons,
-			&flags, &ucmd, HWCL_PredStepPmove, NULL, &pstate);
-
-	hwcl_pmove_oldbuttons = pstate.oldbuttons;
-
-	VectorCopy (pstate.origin, hwcl_predicted_origin);
-	VectorCopy (pstate.velocity, hwcl_predicted_velocity);
-	hwcl_predicted_onground = pstate.onground;
-	hwcl_predicted_valid = true;
-
-	cl.onground = hwcl_predicted_onground;
-	VectorCopy (hwcl_predicted_velocity, cl.velocity);
-	VectorCopy (hwcl_predicted_origin, ent->msg_origins[0]);
-	VectorCopy (hwcl_predicted_origin, ent->baseline.origin);
-	ent->msgtime = cl.mtime[0];
+	HWCL_PredStepPmove (&step.state, &step.flags, &step.cmd, NULL);
+	HWCL_CommitSingle (ent, &hwcl_result, &step.state);
 }
 
 /* buttons and impulse are sampled by the caller and passed in: CL_GetButtonBits
@@ -1593,58 +1084,24 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
  * the bits of buttons that a press since the last sample set. */
 void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 {
-	hwcl_usercmd_t current;
-	hwcl_backups_t backups;
-	sizebuf_t buf;
-	byte data[128];
+	hwcl_usercmd_t current = {0};
+	byte data[HWCL_MOVE_BYTES] = {0};
+	int length;
 	int sequence;
+	qboolean delivered;
 
 	if (hwcl_state != hwcl_connected || hwcl_protocol == 0)
 		return;
-	/* CL_GetImpulse has already cleared in_impulse, so an impulse sampled on
-	 * a tick the netchan chokes would be lost: hold it until a packet
-	 * carrying it leaves (GitHub #570).  A newer impulse replaces it, as two
-	 * in one frame always did. */
-	if (impulse)
-		hwcl_held_impulse = impulse;
-	/* The same for a press: an attack or jump tapped inside a choked window
-	 * is up again by the next sample (GitHub #659).  Only the press is held;
-	 * buttons is the level and stays this tick's. */
-	hwcl_held_buttons |= edges;
-	if (!HWNetchan_CanPacket (&hwcl_netchan))
-	{
-		HWCL_PredChoke (&hwcl_pred);
+	length = HWCL_PrepareMovePacket (&hwcl_pred, &hwcl_cmd_history, edges, impulse,
+			HWNetchan_CanPacket (&hwcl_netchan), cl.viewangles,
+			cmd->forwardmove, cmd->sidemove, cmd->upmove, buttons,
+			cmd->lightlevel, host_frametime, &current, data);
+	if (!length)
 		return;
-	}
 
-	current = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
-			buttons | hwcl_held_buttons, hwcl_held_impulse, cmd->lightlevel, host_frametime);
-
-	/* Backup history counts packet attempts, even when reliable data
-	 * crowds the move out. Only the prediction ring requires delivery. */
-	backups = HWCL_MoveBackups (&hwcl_cmd_history, &current);
-
-	SZ_Init (&buf, data, sizeof(data));
-	MSG_WriteByte (&buf, HW_CLC_MOVE);
-	HWCL_WriteUsercmd (&buf, &backups.oldest, false);
-	HWCL_WriteUsercmd (&buf, &backups.previous, false);
-	HWCL_WriteUsercmd (&buf, &current, true);
 	sequence = hwcl_netchan.outgoing_sequence;
-	/* Only a command that left is one the server will run, and it runs
-	 * what MSG_ReadUsercmd decodes, not what we had.  A reliable message
-	 * that fills the packet leaves the move out but still spends the
-	 * sequence (GitHub #652): for the ring that tick was choked. */
-	if (HWNetchan_Transmit (&hwcl_netchan, buf.cursize, buf.data))
-	{
-		hwcl_usercmd_t sent;
-
-		HWCL_PredWireCmd (&current, &sent);
-		HWCL_PredRecord (&hwcl_pred, sequence, &sent);
-		hwcl_held_impulse = 0;
-		hwcl_held_buttons = 0;
-	}
-	else
-		HWCL_PredChoke (&hwcl_pred);
+	delivered = HWNetchan_Transmit (&hwcl_netchan, length, data);
+	HWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered, &hwcl_cmd_history);
 }
 
 void HWCL_Disconnect (void)
@@ -1654,15 +1111,7 @@ void HWCL_Disconnect (void)
 	hwcl_protocol = 0;
 	hwcl_servercount = 0;
 	hwcl_entity_sequence = -1;
-	hwcl_pmove_oldbuttons = 0;
-	hwcl_predicted_valid = false;
-	hwcl_pred_replay_ok = false;
-	HWCL_PredReset (&hwcl_pred);
-	hwcl_held_impulse = 0;
-	hwcl_held_buttons = 0;
-	hwcl_local = (hwcl_pred_flags_t){.movetype = MOVETYPE_WALK, .hasted = 1.0f};
-	hwcl_teleport_until = 0;
-	hwcl_cmd_history.ready = false;
+	HWCL_ResetPrediction (false);
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	cls.signon = 0;
 	if (hwcl_state == hwcl_connected)
@@ -1726,10 +1175,7 @@ void HWCL_Frame (void)
 		}
 		if (packet == HW_PACKET_REJECTED)
 			continue;
-		/* A reliable message, parsed first: no SC1_TELEPORT_TIME in it
-		 * means the lock is off (HWCL_ParseInventoryUpdate). */
-		if (packet == HW_PACKET_RELIABLE)
-			hwcl_teleport_until = 0;
+		HWCL_PredPacket (&hwcl_teleport_until, packet == HW_PACKET_RELIABLE);
 
 		hwcl_last_received = realtime;
 		CL_MessageReceived (hwcl_last_received);

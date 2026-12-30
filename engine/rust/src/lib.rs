@@ -12,6 +12,7 @@
 // holds the map from each module to its C original; a new port is added there.
 
 #![no_std]
+#![forbid(unsafe_op_in_unsafe_fn)]
 
 #[cfg(feature = "audio_runtime")]
 extern crate std;
@@ -612,17 +613,14 @@ mod cl_packed_hw;
 #[cfg(any(feature = "cl_parse_h2", all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target"))))]
 mod cl_clock;
 #[cfg(feature = "cl_parse_h2")]
-#[deny(unsafe_op_in_unsafe_fn)]
 pub mod cl_parse_h2;
 #[cfg(feature = "cl_parse_h2")]
 pub mod cl_tent;
 #[cfg(feature = "cl_predict_hw")]
-#[deny(unsafe_op_in_unsafe_fn)]
 pub mod cl_predict_hw;
 #[cfg(feature = "cl_entities")]
 mod cl_debris;
 #[cfg(feature = "cl_entities")]
-#[deny(unsafe_op_in_unsafe_fn)]
 pub mod cl_entities;
 #[cfg(any(feature = "cl_entities", feature = "pr_exec_live"))]
 mod orientation;
@@ -636,7 +634,6 @@ mod cl_effect;
 pub mod client_static;
 
 #[cfg(feature = "cl_demo")]
-#[deny(unsafe_op_in_unsafe_fn)]
 pub mod cl_demo;
 #[cfg(feature = "cl_input")]
 mod cl_input;
@@ -673,17 +670,14 @@ pub mod brush_types;
 #[cfg(any(feature = "snd_mix", feature = "snd_playback"))]
 pub mod snd_types;
 #[cfg(feature = "render_frame")]
-#[deny(unsafe_op_in_unsafe_fn)]
 pub mod render_frame;
 #[cfg(any(feature = "render_frame", all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target"))))]
 mod cl_palette;
 #[cfg(any(feature = "render_frame", all(feature = "engine_storage", feature = "sv_main_init", not(feature = "h2ded_target"))))]
 mod cl_gun;
 #[cfg(feature = "render_vis")]
-#[deny(unsafe_op_in_unsafe_fn)]
 pub mod render_vis;
 #[cfg(feature = "render_state")]
-#[deny(unsafe_op_in_unsafe_fn)]
 pub mod render_state;
 #[cfg(any(feature = "snd_mix", feature = "playback_client"))]
 pub mod snd_mix;
@@ -777,6 +771,8 @@ pub mod net_chan;
 #[cfg(feature = "net_dgrm_h2")]
 pub mod net_dgrm_h2;
 
+#[cfg(any(feature = "pmovetst", feature = "cl_predict_hw"))]
+mod physent;
 #[cfg(feature = "pmovetst")]
 pub mod pmovetst;
 #[cfg(feature = "pmove")]

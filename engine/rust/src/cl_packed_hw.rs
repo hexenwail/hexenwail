@@ -3,20 +3,120 @@
 // HexenWorld packed projectile readers from cl_hw_projectiles.inc.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-const CAPACITY: usize = 32;
+pub(crate) const CAPACITY: usize = 32;
 
 #[repr(C)]
-struct Raven {
-    origin: [f32; 3],
-    angles: [f32; 3],
-    frame: i32,
-    model: i32,
+#[derive(Default)]
+struct PackedModels {
+    raven: i32,
+    ravenshot: i32,
+    ball: i32,
+    star: i32,
+}
+
+// Match the server's names, not renderer substitutions. Keep the first
+// matching slot just as the old per-frame name searches did.
+fn index_models(names: &[[u8; 64]]) -> PackedModels {
+    let mut slots = PackedModels::default();
+    for (i, field) in names.iter().enumerate().skip(1) {
+        let name = field.split(|&c| c == 0).next().unwrap_or_default();
+        let slot = if name.eq_ignore_ascii_case(b"models/ravproj.mdl") {
+            &mut slots.raven
+        } else if name.eq_ignore_ascii_case(b"models/vindsht1.mdl") {
+            &mut slots.ravenshot
+        } else if name.eq_ignore_ascii_case(b"models/ball.mdl") {
+            &mut slots.ball
+        } else if name.eq_ignore_ascii_case(b"models/newmmis.mdl") {
+            &mut slots.star
+        } else {
+            continue;
+        };
+        if *slot == 0 { *slot = i as i32; }
+    }
+    slots
+}
+
+#[no_mangle]
+unsafe extern "C" fn HWCL_IndexPackedModels(names: *const [u8; 64], count: i32) -> PackedModels {
+    // The client owns a zero-initialized name table, with count bounded
+    // by the precache reader. No reference survives model installation.
+    index_models(unsafe { core::slice::from_raw_parts(names, count as usize) })
 }
 
 #[repr(C)]
-struct Missile {
+pub(crate) struct Raven {
+    pub(crate) origin: [f32; 3],
+    pub(crate) angles: [f32; 3],
+    pub(crate) frame: i32,
+    pub(crate) model: i32,
+}
+
+#[repr(C)]
+pub(crate) struct Missile {
+    pub(crate) origin: [f32; 3],
+    pub(crate) kind: i32,
+}
+
+type Model = *mut u8;
+
+impl Raven {
+    pub(crate) fn render_model(&self, models: &[Model; 2]) -> Model {
+        models[self.model as usize]
+    }
+}
+
+impl Missile {
+    pub(crate) fn is_star(&self) -> bool {
+        // Only type 1 is the ice-mace ball.
+        self.kind != 1
+    }
+
+    pub(crate) fn render_model(&self, models: &[Model; 2]) -> Model {
+        models[self.is_star() as usize]
+    }
+}
+
+#[repr(C)]
+struct Pooled {
     origin: [f32; 3],
+    nails: i32,
     kind: i32,
+    model: Model,
+}
+
+// Spin follows render time, but muzzle tracking consumes each message once,
+// including empty messages that retire the previous pool.
+#[export_name = "HWCL_AdvancePackedFrame"]
+extern "C" fn advance_frame(spin: &mut [f32; 3], dt: f64, serial: u32, handed: &mut u32) -> i32 {
+    spin[1] = (f64::from(spin[1]) + dt * 300.0) as f32;
+    spin[2] = (f64::from(spin[2]) + dt * 400.0) as f32;
+    (core::mem::replace(handed, serial) != serial) as i32
+}
+
+// Slide indices follow message order, not draw order. Missing models
+// still occupy their original slots even though rendering skips them.
+#[export_name = "HWCL_ProjectPool"]
+extern "C" fn project_pool(
+    out: &mut [core::mem::MaybeUninit<Pooled>; CAPACITY * 2],
+    missiles: &[Missile; CAPACITY], missile_count: i32, missile_models: &[Model; 2],
+    ravens: &[Raven; CAPACITY], raven_count: i32, raven_models: &[Model; 2],
+) -> i32 {
+    let mut n = 0;
+    for missile in &missiles[..missile_count as usize] {
+        out[n].write(Pooled {
+            origin: missile.origin, nails: 0, kind: missile.kind,
+            model: missile.render_model(missile_models),
+        });
+        n += 1;
+    }
+    for raven in &ravens[..raven_count as usize] {
+        out[n].write(Pooled {
+            origin: raven.origin, nails: 1, kind: raven.model,
+            model: raven.render_model(raven_models),
+        });
+        n += 1;
+    }
+    n as i32
 }
 
 mod wire {

@@ -12,7 +12,7 @@ use core::mem::MaybeUninit;
 type Vec3 = [f32; 3];
 const RING: usize = 128;
 const MAX_SOLIDS: usize = 256;
-// HWCL_PredBuildSolids uses one candidate array for players and brushes.
+// Candidate input cannot exceed the HW packet table.
 const MAX_CANDIDATES: c_int = 768;
 
 extern "C" {
@@ -56,6 +56,8 @@ pub struct Backups {
 pub struct MoveHistory {
     backups: Backups,
     ready: c_int,
+    presses: c_int,
+    impulse: c_int,
 }
 
 #[repr(C)]
@@ -69,10 +71,41 @@ pub struct State {
 }
 
 #[repr(C)]
+#[derive(Default)]
+pub struct Prediction {
+    pub(crate) origin: Vec3,
+    pub(crate) velocity: Vec3,
+    pub(crate) onground: c_int,
+    oldbuttons: c_int,
+    pub(crate) valid: c_int,
+    replayed: c_int,
+    ran: c_int,
+    part: c_int,
+}
+
+impl Prediction {
+    // A replay with zero unacknowledged commands is still a replay.
+    // Only single steps update buttons; replay owns its command ring.
+    pub(crate) fn commit(&mut self, state: &State, replay: Option<(c_int, c_int)>) {
+        self.origin = state.origin;
+        self.velocity = state.velocity;
+        self.onground = state.onground;
+        self.valid = 1;
+        self.replayed = replay.is_some() as c_int;
+        if let Some((ran, part)) = replay {
+            self.ran = ran;
+            self.part = part;
+        } else {
+            self.oldbuttons = state.oldbuttons;
+        }
+    }
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Flags {
-    dead: c_int,
-    crouched: c_int,
+    pub(crate) dead: c_int,
+    pub(crate) crouched: c_int,
     spectator: c_int,
     movetype: c_int,
     hasted: f32,
@@ -218,6 +251,40 @@ pub struct Replay {
     pieces: c_int,
 }
 
+#[repr(C)]
+pub struct FramePlan {
+    replay: Replay,
+    reach: f32,
+    commands: c_int,
+}
+
+#[forbid(unsafe_code)]
+impl Predictor {
+    fn replay_cursor(&self, count: c_int) -> Replay {
+        let incomplete = self.have_ack == 0 || (count == self.count && self.overflowed != 0);
+        Replay {
+            state: self.ack_state,
+            cmd: Command::default(),
+            remaining: if incomplete { -1 } else { count },
+            pieces: 0,
+        }
+    }
+
+    // AddLinksToPmove's 256-unit box plus 1000 units/s of unacked input.
+    // The same ring boundary determines where replay starts.
+    fn replay_window(&self) -> (c_int, f32) {
+        let mut msec = 0;
+        for age in 0..self.count {
+            let entry = &self.ring[self.index(age)];
+            if self.have_ack != 0 && entry.sequence <= self.ack {
+                return (age, 256.0 + msec as f32);
+            }
+            msec += entry.cmd.msec;
+        }
+        (self.count, 256.0 + msec as f32)
+    }
+}
+
 #[forbid(unsafe_code)]
 impl Replay {
     fn command(&mut self, mut cmd: Command) {
@@ -300,6 +367,7 @@ impl Command {
 }
 
 #[repr(C)]
+#[derive(Default, Clone, Copy)]
 pub struct Solid {
     info: c_int,
     model: *const c_void,
@@ -313,6 +381,40 @@ pub struct Solid {
 
 #[forbid(unsafe_code)]
 impl Solid {
+    pub(crate) fn set_brush(
+        &mut self, info: c_int, model: *const c_void, origin: &Vec3, angles: &Vec3,
+        radius: f32, mins: Vec3, maxs: Vec3,
+    ) {
+        self.info = info;
+        self.model = model;
+        self.origin = *origin;
+        self.angles = *angles;
+        self.mins = [0.0; 3];
+        self.maxs = [0.0; 3];
+        if *angles != [0.0; 3] {
+            self.bounds([-radius; 3], [radius; 3]);
+        } else {
+            self.bounds(mins, maxs);
+        }
+    }
+
+    pub(crate) fn set_player(
+        &mut self, slot: c_int, local: c_int, flags: c_int, origin: &Vec3,
+        mins: &Vec3, maxs: &Vec3, crouch: &Vec3,
+    ) -> bool {
+        if slot == local || flags & (1 << 9) != 0 {
+            return false;
+        }
+        self.info = slot + 1;
+        self.model = core::ptr::null();
+        self.origin = *origin;
+        self.angles = [0.0; 3];
+        self.mins = *mins;
+        self.maxs = if flags & (1 << 10) != 0 { *crouch } else { *maxs };
+        self.bounds(self.mins, self.maxs);
+        true
+    }
+
     fn bounds(&mut self, mins: Vec3, maxs: Vec3) {
         for k in 0..3 {
             self.absmin[k] = self.origin[k] + mins[k];
@@ -335,27 +437,31 @@ impl Solid {
 }
 
 #[forbid(unsafe_code)]
-fn select(solids: &[Solid], center: Vec3, reach: f32, out: &mut [MaybeUninit<c_int>]) -> usize {
-    let mut dist = [0.0; MAX_SOLIDS];
-    let mut count = 0;
-    for (i, solid) in solids.iter().enumerate() {
-        let Some(d) = solid.distance(center, reach) else { continue };
-        // Stable nearest-first order, including ties at the capacity limit.
-        let mut j = count;
-        while j > 0 && dist[j - 1] > d {
-            if j < out.len() {
-                dist[j] = dist[j - 1];
-                out[j] = out[j - 1];
-            }
-            j -= 1;
+// Shift only ranks, never the collision boxes. Equal distances keep their
+// input order, including when a later candidate would tie the last slot.
+fn insert_rank(
+    ranks: &mut [(f32, c_int)], count: &mut usize, distance: f32, index: c_int,
+) -> bool {
+    let mut pos = *count;
+    while pos > 0 && ranks[pos - 1].0 > distance {
+        if pos < ranks.len() {
+            ranks[pos] = ranks[pos - 1];
         }
-        if j < out.len() {
-            dist[j] = d;
-            out[j].write(i as c_int);
-            count = (count + 1).min(out.len());
-        }
+        pos -= 1;
     }
-    count
+    if pos == ranks.len() {
+        return false;
+    }
+    ranks[pos] = (distance, index);
+    *count = (*count + 1).min(ranks.len());
+    true
+}
+
+#[repr(C)]
+pub struct SingleStep {
+    state: State,
+    flags: Flags,
+    cmd: Command,
 }
 
 // Only fixed-layout POD crosses the boundary. There are no borrowed pointers
@@ -383,6 +489,75 @@ mod ffi {
         }
     }
 
+    // Replay commands are already decoded. Single steps need raw input,
+    // narrowed to the native HW fields without wire quantization.
+    fn pmove_cmd(cmd: &Command, out: &mut crate::msg_io::UsercmdC) {
+        // Preserve the zeroed padding in PlayerMove's input buffer.
+        out.msec = cmd.msec as u8;
+        out.angles = cmd.angles;
+        out.forwardmove = cmd.forward as i16;
+        out.sidemove = cmd.side as i16;
+        out.upmove = cmd.up as i16;
+        out.buttons = cmd.buttons as u8;
+        out.impulse = cmd.impulse as u8;
+        out.light_level = cmd.light as u8;
+    }
+
+    // C calls PlayerMove between transfers. Host_Error may abandon the step,
+    // so initialize the entire buffer here rather than cleaning up on return.
+    #[no_mangle]
+    pub(crate) extern "C" fn HWCL_PredPrepareMove(
+        pm: &mut crate::physent::PlayerMoveState, state: &State, flags: &Flags,
+        cmd: &Command, now: f64, world: *const c_void,
+        colliders: Option<&[crate::physent::Physent; crate::physent::MAX_PHYSENTS - 1]>,
+        count: c_int,
+    ) {
+        // SAFETY: pm is exclusive and contains only numbers and nullable raw
+        // pointers. Clear in place to include native padding in the input.
+        unsafe { core::ptr::write_bytes(pm, 0, 1) };
+        pm.origin = state.origin;
+        pm.velocity = state.velocity;
+        pm.angles = cmd.angles;
+        pmove_cmd(cmd, &mut pm.cmd);
+        pm.oldbuttons = state.oldbuttons;
+        pm.dead = flags.dead;
+        pm.crouched = flags.crouched;
+        pm.movetype = flags.movetype;
+        pm.hasted = flags.hasted;
+        pm.spectator = flags.spectator;
+        pm.waterjumptime = state.waterjumptime;
+        // PM_AirMove compares with realtime; leave room for float rounding.
+        pm.teleport_time = if flags.teleported != 0 { (now + 10.0) as f32 } else { 0.0 };
+        // The cleared first slot needs only its model. A fallback tick
+        // has no collider list, even if the last replay filled every slot.
+        pm.physents[0].model = world.cast();
+        pm.numphysent = 1;
+        if let Some(solids) = colliders {
+            pm.physents[1..][..count as usize].copy_from_slice(&solids[..count as usize]);
+            pm.numphysent += count;
+        }
+    }
+
+    #[no_mangle]
+    pub(crate) extern "C" fn HWCL_PredFinishMove(
+        state: &mut State, pm: &crate::physent::PlayerMoveState, ground: c_int,
+    ) {
+        state.origin = pm.origin;
+        state.velocity = pm.velocity;
+        state.oldbuttons = pm.oldbuttons;
+        state.waterjumptime = pm.waterjumptime;
+        state.onground = (ground != -1) as c_int;
+    }
+
+    // hwsv repeats SC1_TELEPORT_TIME in each reliable update while locked.
+    // Clear before parsing: inventory may renew it before playerinfo acks.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PredPacket(until: &mut f64, reliable: c_int) {
+        if reliable != 0 {
+            *until = 0.0;
+        }
+    }
+
     // Normalize only the snapshot. The inventory retains the wire value,
     // and a later prediction step may be past the teleport deadline.
     #[no_mangle]
@@ -397,16 +572,36 @@ mod ffi {
     // The server replays n-2 then n-1 on loss. Seed both from the first
     // move and never repeat a one-shot impulse in either backup.
     #[no_mangle]
-    pub extern "C" fn HWCL_MoveBackups(history: &mut MoveHistory, current: &Command) -> Backups {
+    pub extern "C" fn HWCL_MovePacket(
+        history: &mut MoveHistory, current: &Command, data: &mut [u8; 41],
+    ) -> c_int {
         let next = Command { impulse: 0, ..*current };
-        let backups = if history.ready != 0 {
-            history.backups
-        } else {
+        if history.ready == 0 {
+            history.backups = Backups { oldest: next, previous: next };
             history.ready = 1;
-            Backups { oldest: next, previous: next }
-        };
-        history.backups = Backups { oldest: backups.previous, previous: next };
-        backups
+        }
+        // clc_move, two short commands (13 bytes max), one with light (14).
+        data[0] = 3;
+        let mut len = 1;
+        let backups = &mut history.backups;
+        for (cmd, light) in [
+            (&backups.oldest, None), (&backups.previous, None), (current, Some(current.light)),
+        ] {
+            crate::msg_io::wire::command(
+                cmd.angles,
+                [cmd.forward, cmd.side, cmd.up],
+                [cmd.buttons, cmd.impulse, cmd.msec],
+                light,
+                move_byte,
+                |field| {
+                    data[len..len + field.len()].copy_from_slice(field);
+                    len += field.len();
+                },
+            );
+        }
+        backups.oldest = backups.previous;
+        backups.previous = next;
+        len as c_int
     }
 
     /// # Safety
@@ -418,23 +613,23 @@ mod ffi {
     }
 
     #[no_mangle]
-    pub extern "C" fn HWCL_PredChoke(p: &mut Predictor) {
-        p.choked = 1;
+    pub extern "C" fn HWCL_PredResetLevel(
+        p: &mut Predictor, result: &mut Prediction, history: &mut MoveHistory,
+        teleport_until: &mut f64,
+    ) {
+        // SAFETY: exclusive predictor storage; all fields admit zero.
+        unsafe { HWCL_PredReset(p) };
+        *result = Prediction::default();
+        // The first packet seeds both backups before reading either one.
+        history.ready = 0;
+        history.presses = 0;
+        history.impulse = 0;
+        *teleport_until = 0.0;
     }
 
-    /// # Safety
-    /// Supply a live, exclusive MSG output buffer disjoint from `cmd`, valid
-    /// for successive byte/short reservations per `MSG_WriteChar`.
     #[no_mangle]
-    pub unsafe extern "C" fn HWCL_WriteUsercmd(
-        buf: *mut crate::sizebuf::SizeBufC, cmd: &Command, long_msg: c_int,
-    ) {
-        let movement = [cmd.forward, cmd.side, cmd.up];
-        let controls = [cmd.buttons, cmd.impulse, cmd.msec];
-        let light = (long_msg != 0).then_some(cmd.light);
-        // SAFETY: the caller owns the output; move_byte is pure and no
-        // command field aliases the descriptor or its backing store.
-        unsafe { crate::msg_io::write_hw_usercmd(buf, &cmd.angles, movement, controls, light, move_byte) };
+    pub extern "C" fn HWCL_PredChoke(p: &mut Predictor) {
+        p.choked = 1;
     }
 
     /// # Safety
@@ -451,6 +646,48 @@ mod ffi {
     #[no_mangle]
     pub extern "C" fn HWCL_PredRecord(p: &mut Predictor, sequence: c_int, cmd: &Command) {
         p.record(sequence, *cmd);
+    }
+
+    // Sampling consumes presses and impulses even on a choked tick. Retain
+    // every press edge (not button levels) and the latest nonzero impulse.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PrepareMovePacket(
+        p: &mut Predictor, history: &mut MoveHistory, edges: c_int,
+        impulse: c_int, can_packet: c_int, angles: &Vec3,
+        forward: f32, side: f32, up: f32, buttons: c_int, light: c_int, seconds: f64,
+        current: &mut Command, data: &mut [u8; 41],
+    ) -> c_int {
+        history.presses |= edges;
+        if impulse != 0 {
+            history.impulse = impulse;
+        }
+        if can_packet == 0 {
+            HWCL_PredChoke(p);
+            return 0;
+        }
+        *current = HWCL_BuildMove(
+            angles, forward, side, up, buttons | history.presses, history.impulse, light, seconds,
+        );
+        // Backups count attempts even if reliable traffic crowds this move
+        // out. Only the prediction ring waits for confirmed transmission.
+        HWCL_MovePacket(history, current, data)
+    }
+
+    // A reliable payload can spend the sequence without carrying the move.
+    // Release held input only when the move goes on the wire, and record
+    // the values the server will decode rather than the raw input.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PredDelivery(
+        p: &mut Predictor, sequence: c_int, cmd: &Command, delivered: c_int,
+        history: &mut MoveHistory,
+    ) {
+        if delivered == 0 {
+            HWCL_PredChoke(p);
+            return;
+        }
+        p.record(sequence, cmd.wire());
+        history.impulse = 0;
+        history.presses = 0;
     }
 
     #[no_mangle]
@@ -472,18 +709,32 @@ mod ffi {
         p.error_valid
     }
 
+    #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
-    pub extern "C" fn HWCL_PredFrameReady(
-        p: &mut Predictor, visible: c_int, enabled: c_int, valid: &mut c_int,
-    ) -> c_int {
-        if visible == 0 {
-            *valid = 0;
+    pub unsafe extern "C" fn HWCL_PredStartFrame(
+        p: &mut Predictor, players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+        view: c_int, local: c_int, enabled: c_int, result: &mut Prediction,
+    ) -> FramePlan {
+        // Use the raw server view, never the presentation camera fallback.
+        // Even with replay disabled, a visible single step remains valid.
+        let target = unsafe { crate::cl_entities_hw::HWCL_PredictionTarget(players, view, local) };
+        start_frame(p, !target.is_null(), enabled != 0, result)
+    }
+
+    pub(super) fn start_frame(
+        p: &mut Predictor, visible: bool, enabled: bool, result: &mut Prediction,
+    ) -> FramePlan {
+        result.replayed = 0;
+        if !visible {
+            result.valid = 0;
         }
-        if visible == 0 || enabled == 0 {
+        if !visible || !enabled {
             p.offset = [0.0; 3];
-            return 0;
+            return FramePlan { replay: p.replay_cursor(0), reach: 0.0, commands: -1 };
         }
-        1
+        let (count, reach) = p.replay_window();
+        let replay = p.replay_cursor(count);
+        FramePlan { commands: replay.remaining, replay, reach }
     }
 
     /// # Safety
@@ -491,21 +742,12 @@ mod ffi {
     /// disjoint from `p`. Resume it only against this predictor.
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredBegin(p: &Predictor, replay: *mut Replay) -> c_int {
-        if p.have_ack == 0 {
-            return -1;
+        let cursor = p.replay_cursor(p.unacked(p.ack));
+        let remaining = cursor.remaining;
+        if remaining >= 0 {
+            // SAFETY: initialize the caller's entire cursor only on success.
+            unsafe { replay.write(cursor) };
         }
-        let remaining = p.unacked(p.ack);
-        if remaining == p.count && p.overflowed != 0 {
-            return -1;
-        }
-        let cursor = Replay {
-            state: p.ack_state,
-            cmd: Command::default(),
-            remaining,
-            pieces: 0,
-        };
-        // SAFETY: initialize the caller's entire cursor only on success.
-        unsafe { replay.write(cursor) };
         remaining
     }
 
@@ -515,87 +757,110 @@ mod ffi {
     }
 
     #[no_mangle]
-    pub extern "C" fn HWCL_PredStartDraw(
+    pub extern "C" fn HWCL_PredDrawStep(
         p: &mut Predictor, replay: &mut Replay, now: f64, remainder: f64,
+        dt: f64, tau: f64,
     ) -> c_int {
-        // The replay must have run even during stand-down: each subsequent
-        // ack needs its prediction in order to decide whether to extend it.
-        if now < p.clamp_until {
-            p.offset = [0.0; 3];
-            return 0;
+        // Yield one movement call at a time. PlayerMove can abandon this
+        // frame via Host_Error, so Rust must return before C runs it.
+        if replay.next(p) {
+            return 1;
         }
-        replay.partial(p, remainder);
-        1
-    }
-
-    #[no_mangle]
-    pub extern "C" fn HWCL_PredFinishDraw(p: &mut Predictor, replay: &mut Replay, dt: f64, tau: f64) {
+        if replay.remaining >= 0 {
+            // Even during stand-down, complete the ring predictions first:
+            // the next ack needs them to decide whether to extend the clamp.
+            if now < p.clamp_until {
+                p.offset = [0.0; 3];
+                return -1;
+            }
+            replay.partial(p, remainder);
+            if replay.next(p) {
+                return 1;
+            }
+        }
         p.decay(dt, tau);
         for k in 0..3 {
             replay.state.origin[k] += p.offset[k];
         }
+        0
     }
 
-    /// # Safety
-    /// `out` must be aligned and exclusively writable for one State,
-    /// disjoint from the input vectors.
+    // Only a movement callback returns control to the caller mid-frame.
+    // The cursor counts down (and goes negative for partial movement), so
+    // retain the original command count until the last callback completes.
     #[no_mangle]
-    pub unsafe extern "C" fn HWCL_PredSingleSeed(
-        origin: &Vec3, velocity: &Vec3, oldbuttons: c_int, out: *mut State,
-    ) {
-        let seed = State { origin: *origin, velocity: *velocity, oldbuttons, ..State::default() };
-        // SAFETY: the caller provides unaliased storage for the whole seed.
-        unsafe { out.write(seed) };
+    pub extern "C" fn HWCL_PredAdvanceFrame(
+        p: &mut Predictor, plan: &mut FramePlan, result: &mut Prediction,
+        now: f64, remainder: f64, dt: f64, tau: f64,
+    ) -> c_int {
+        if plan.commands < 0 {
+            return 0;
+        }
+        match HWCL_PredDrawStep(p, &mut plan.replay, now, remainder, dt, tau) {
+            1 => return 1,
+            0 => result.commit(&plan.replay.state, Some((plan.commands, p.held_partial_msec))),
+            _ => {} // Clamped: leave the last committed pose intact.
+        }
+        0
+    }
+
+    #[no_mangle]
+    pub extern "C" fn HWCL_PrepareSingle(
+        origin: &Vec3, velocity: &Vec3, oldbuttons: c_int,
+        local: &Flags, now: f64, teleport_until: f64,
+        angles: &Vec3, forward: f32, side: f32, up: f32,
+        buttons: c_int, impulse: c_int, light: c_int, seconds: f64,
+    ) -> SingleStep {
+        // The fallback runs against the world alone, using this tick's raw
+        // input, not the pending presses or quantized move used for replay.
+        SingleStep {
+            state: State { origin: *origin, velocity: *velocity, oldbuttons, ..State::default() },
+            flags: HWCL_PredFlags(local, now, teleport_until),
+            cmd: HWCL_BuildMove(angles, forward, side, up, buttons, impulse, light, seconds),
+        }
     }
 
     #[no_mangle]
     pub extern "C" fn HWCL_PredReach(p: &Predictor) -> f32 {
-        // AddLinksToPmove's 256-unit box plus 1000 units/s of unacked input.
-        let mut msec = 0;
-        for age in 0..p.count {
-            let entry = &p.ring[p.index(age)];
-            if p.have_ack != 0 && entry.sequence <= p.ack {
-                break;
-            }
-            msec += entry.cmd.msec;
-        }
-        256.0 + msec as f32
+        p.replay_window().1
     }
 
+    #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
-    pub extern "C" fn HWCL_PredBrush(
-        out: &mut Solid, info: c_int, model: *const c_void, origin: &Vec3, angles: &Vec3,
-        radius: f32, mins: &Vec3, maxs: &Vec3,
-    ) {
-        out.info = info;
-        out.model = model;
-        out.origin = *origin;
-        out.angles = *angles;
-        out.mins = [0.0; 3];
-        out.maxs = [0.0; 3];
-        if *angles != [0.0; 3] {
-            out.bounds([-radius; 3], [radius; 3]);
-        } else {
-            out.bounds(*mins, *maxs);
-        }
-    }
-
-    #[no_mangle]
-    pub extern "C" fn HWCL_PredPlayer(
-        out: &mut Solid, slot: c_int, local: c_int, flags: c_int, origin: &Vec3,
+    pub(crate) extern "C" fn HWCL_PredBuildPhysents(
+        scratch: &mut [Solid; crate::physent::MAX_PHYSENTS - 1],
+        entities: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
+        lookup: crate::cl_entities_hw::BrushLookup,
+        players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS], local: c_int,
         mins: &Vec3, maxs: &Vec3, crouch: &Vec3,
+        center: &Vec3, reach: f32,
+        out: &mut [crate::physent::Physent; crate::physent::MAX_PHYSENTS - 1],
     ) -> c_int {
-        if slot == local || flags & (1 << 9) != 0 {
-            return 0;
+        const CAP: usize = crate::physent::MAX_PHYSENTS - 1;
+        let mut ranks = [(0.0, 0); CAP];
+        let mut count = 0;
+        crate::cl_entities_hw::prediction_candidates(
+            entities, lookup, players, local, mins, maxs, crouch, |solid| {
+                let Some(d) = solid.distance(*center, reach) else { return };
+                // Once full, reuse the evicted box's slot only if this
+                // candidate actually beats the farthest retained one.
+                let slot = if count == CAP { ranks[CAP - 1].1 } else { count as c_int };
+                if insert_rank(&mut ranks, &mut count, d, slot) {
+                    scratch[slot as usize] = *solid;
+                }
+            },
+        );
+        for (dst, &(_, slot)) in out.iter_mut().zip(&ranks[..count]) {
+            let src = &scratch[slot as usize];
+            // The static output starts zeroed. Field writes preserve padding.
+            dst.origin = src.origin;
+            dst.model = src.model.cast();
+            dst.mins = src.mins;
+            dst.maxs = src.maxs;
+            dst.angles = src.angles;
+            dst.info = src.info;
         }
-        out.info = slot + 1;
-        out.model = core::ptr::null();
-        out.origin = *origin;
-        out.angles = [0.0; 3];
-        out.mins = *mins;
-        out.maxs = if flags & (1 << 10) != 0 { *crouch } else { *maxs };
-        out.bounds(out.mins, out.maxs);
-        1
+        count as c_int
     }
 
     /// # Safety
@@ -612,9 +877,23 @@ mod ffi {
         // SAFETY: the checked candidate prefix is initialized and read-only.
         let solids = unsafe { core::slice::from_raw_parts(solids, n as usize) };
         let cap = (max as usize).min(MAX_SOLIDS).min(solids.len());
-        // SAFETY: cap fits both the caller's scratch storage and our distance
+        // C supplies scratch space, not necessarily initialized indices.
+        // SAFETY: cap fits both the caller's scratch storage and our rank
         // array. The indices can be uninitialized until selected.
         let out = unsafe { core::slice::from_raw_parts_mut(out.cast::<MaybeUninit<c_int>>(), cap) };
-        select(solids, *center, reach, out) as c_int
+        let mut ranks = [(0.0, 0); MAX_SOLIDS];
+        let mut count = 0;
+        for (i, solid) in solids.iter().enumerate() {
+            if let Some(d) = solid.distance(*center, reach) {
+                insert_rank(&mut ranks[..cap], &mut count, d, i as c_int);
+            }
+        }
+        for (dst, &(_, index)) in out.iter_mut().zip(&ranks[..count]) {
+            dst.write(index);
+        }
+        count as c_int
     }
 }
+
+#[cfg(feature = "cl_entities_hw")]
+pub(crate) use ffi::{HWCL_PredAck, HWCL_PredFlags};

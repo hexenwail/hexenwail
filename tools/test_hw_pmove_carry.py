@@ -35,8 +35,8 @@ a server that runs commands as SV_RunCmd does, and checks:
     and to walk through the lock;
 
 and pins the wiring: the C oracle's SV_RunCmd loads and stores client_t's waterjumptime and
-sets no pmove field the model above does not, HWCL_LocalPredFlags reads the
-lock, HWCL_ParseInventoryUpdate sets it from bit 6, HWCL_Frame ends it at a
+sets no pmove field the model above does not, HWCL_PredFlags reads the
+lock, the Rust inventory reader sets it from bit 6, HWCL_Frame ends it at a
 reliable message, and disconnect, svc_serverdata and "changing" clear it.
 
 Every run also applies a list of mutations to the sources in memory and
@@ -59,6 +59,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLHW = "engine/hexen2/cl_hw.c"
 INC = "engine/hexen2/cl_hw_predict.inc"
 PRED = "engine/rust/src/cl_predict_hw.rs"
+PARSER = "engine/rust/src/cl_parse_h2.rs"
 PRED_SOURCE = (ROOT / PRED).read_text()
 PMOVE_C = "engine/hexenworld/shared/pmove.c"
 PMOVE_H = "engine/hexenworld/shared/pmove.h"
@@ -217,13 +218,8 @@ pmtrace_t PM_PlayerMove (vec3_t start, vec3_t end)
 CLIENT_STUBS = r'''
 static hwcl_pred_flags_t hwcl_local;
 static double hwcl_teleport_until;
-static physent_t hwcl_pred_physents[MAX_PHYSENTS];
-static int hwcl_pred_numphysents;
-static void HWCL_PredWorldOnly (void)
-{
-	memset (&hwcl_pred_physents[0], 0, sizeof(hwcl_pred_physents[0]));
-	hwcl_pred_numphysents = 1;
-}
+static struct { void *worldmodel; } cl;
+static int hwcl_pred_collider_count;
 '''
 
 HARNESS = r'''
@@ -295,7 +291,7 @@ static result_t session (const vec3_t start, int upmove, float teleport_left, qb
 	sv.teleport_left = teleport_left;
 	hwcl_local.movetype = MOVETYPE_WALK;
 	hwcl_teleport_until = teleported ? realtime + teleport_left : realtime;
-	HWCL_LocalPredFlags (&f);
+	f = HWCL_PredFlags (&hwcl_local, realtime, hwcl_teleport_until);
 	memset (&c, 0, sizeof(c));
 	c.forwardmove = 200;
 	c.upmove = upmove;
@@ -339,6 +335,11 @@ int main (void)
 	vec3_t pool = {40, 0, -60}, ledge = {200, 0, 20};
 	result_t w, t, u;
 	float ledge_x;
+	double until = 12.5;
+	HWCL_PredPacket (&until, 0);
+	CHECK (until == 12.5, "unreliable packet cleared the lock");
+	HWCL_PredPacket (&until, 1);
+	CHECK (until == 0, "reliable packet kept the lock");
 
 	movevars.gravity = 800; movevars.stopspeed = 100; movevars.maxspeed = 320;
 	movevars.spectatormaxspeed = 500; movevars.accelerate = 10; movevars.airaccelerate = 0.7f;
@@ -377,7 +378,7 @@ int main (void)
 
 def load():
     return {PRED: PRED_SOURCE, **{p: (ROOT / p).read_text()
-                                 for p in (CLHW, INC, PMOVE_C, PMOVE_H, SVUSER, SERVER_H)}}
+                                 for p in (CLHW, INC, PARSER, PMOVE_C, PMOVE_H, SVUSER, SERVER_H)}}
 
 
 def function_body(src, name):
@@ -388,13 +389,6 @@ def function_body(src, name):
         raise ValueError("%s not found" % name)
     end = src.index("\n}\n", m.end())
     return src[m.start():end + 3]
-
-
-def usercmd_typedef(src):
-    m = re.search(r"^typedef struct\n\{\n\tvec3_t angles;\n.*?^\} hwcl_usercmd_t;", src, re.S | re.M)
-    if not m:
-        raise ValueError("hwcl_usercmd_t typedef not found in cl_hw.c")
-    return m.group(0) + "\n"
 
 
 def pmove_source(src):
@@ -435,33 +429,28 @@ def source_checks(src):
 
     cl = src[CLHW]
     try:
-        inv = function_body(cl, "HWCL_ParseInventoryUpdate")
         frame = function_body(cl, "HWCL_Frame")
         for fn in ("HWCL_Disconnect", "HWCL_ParseServerData", "HWCL_Changing"):
-            if "hwcl_teleport_until = 0;" not in function_body(cl, fn):
+            if "HWCL_ResetPrediction (" not in function_body(cl, fn):
                 errs.append("%s must clear the teleport lock" % fn)
     except ValueError as e:
         return errs + [str(e)]
-    if "if (sc1 & (1u << 6))\n\t\thwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;" not in inv:
-        errs.append("HWCL_ParseInventoryUpdate must lock on SC1_TELEPORT_TIME (bit 6)")
+    if "if sc1 & (1 << 6) != 0 { *teleport_until = now + 2.0; }" not in src[PARSER]:
+        errs.append("SC1_TELEPORT_TIME must renew the two-second prediction lock")
     if not re.search(r"int packet = HWCL_ProcessPacket \([^;]+;\s+"
                      r"if \(packet == HW_PACKET_CONNECTIONLESS\)\s+\{\s+HWCL_ConnectionlessPacket \(\);\s+continue;\s+\}\n"
                      r"\t\tif \(packet == HW_PACKET_REJECTED\)\n\t\t\tcontinue;\n"
-                     r"(?:\t\t/\*.*\n(?:\t\t \*.*\n)*)?"
-                     r"\t\tif \(packet == HW_PACKET_RELIABLE\)\n"
-                     r"\t\t\thwcl_teleport_until = 0;\n", frame):
+                     r"\t\tHWCL_PredPacket \(&hwcl_teleport_until, packet == HW_PACKET_RELIABLE\);\n", frame):
         errs.append("HWCL_Frame must end the teleport lock at each reliable message, before parsing it")
-    elif frame.find("hwcl_teleport_until = 0;") > frame.find("HWCL_ParseServerMessage ();"):
+    elif frame.find("HWCL_PredPacket (") > frame.find("HWCL_ParseServerMessage ();"):
         errs.append("HWCL_Frame must end the lock before HWCL_ParseServerMessage")
-    if not re.search(r"#define HWCL_PRED_TELEPORT_HOLD\s+2\.0\b", src[INC]):
-        errs.append("HWCL_PRED_TELEPORT_HOLD must be Raven's 2 seconds")
     return errs
 
 
 def build_and_run(cc, src, td):
     try:
-        prog = (PRELUDE + pmove_source(src) + WORLD + usercmd_typedef(src[CLHW]) + src[INC]
-                + CLIENT_STUBS + function_body(src[CLHW], "HWCL_LocalPredFlags")
+        prog = (PRELUDE + pmove_source(src) + WORLD + src[INC]
+                + CLIENT_STUBS
                 + function_body(src[CLHW], "HWCL_PredStepPmove") + HARNESS)
     except ValueError as e:
         return ["extraction: %s" % e], ""
@@ -502,32 +491,34 @@ def chain(*muts):
     return apply
 
 
-STEP_LOAD = "\tpmove.waterjumptime = state->waterjumptime;\n"
-STEP_STORE = "\tstate->waterjumptime = pmove.waterjumptime;\n"
-STEP_TELE = "\tpmove.teleport_time = flags->teleported ? (float)(realtime + 10.0) : 0;\n"
+STEP_LOAD = "pm.waterjumptime = state.waterjumptime;"
+STEP_STORE = "state.waterjumptime = pm.waterjumptime;"
+STEP_TELE = "pm.teleport_time = if flags.teleported != 0 { (now + 10.0) as f32 } else { 0.0 };"
 
 MUTANTS = [
     ("the pre-fix step: waterjumptime and teleport_time memset to 0",
-     chain(lambda s: sub(s, CLHW, STEP_LOAD, ""), lambda s: sub(s, CLHW, STEP_STORE, ""),
-           lambda s: sub(s, CLHW, STEP_TELE, ""))),
-    ("the step does not load waterjumptime", lambda s: sub(s, CLHW, STEP_LOAD, "")),
-    ("the step does not store waterjumptime", lambda s: sub(s, CLHW, STEP_STORE, "")),
-    ("the step ignores the teleport lock", lambda s: sub(s, CLHW, STEP_TELE, "")),
-    ("the lock's time is behind", lambda s: sub(s, CLHW, "(float)(realtime + 10.0) : 0;", "(float)(realtime - 10.0) : 0;")),
+     chain(lambda s: sub(s, PRED, STEP_LOAD, ""), lambda s: sub(s, PRED, STEP_STORE, ""),
+           lambda s: sub(s, PRED, STEP_TELE, ""))),
+    ("the step does not load waterjumptime", lambda s: sub(s, PRED, STEP_LOAD, "")),
+    ("the step does not store waterjumptime", lambda s: sub(s, PRED, STEP_STORE, "")),
+    ("the step ignores the teleport lock", lambda s: sub(s, PRED, STEP_TELE, "")),
+    ("the lock's time is behind", lambda s: sub(s, PRED, "(now + 10.0) as f32", "(now - 10.0) as f32")),
     ("the ack seeds waterjumptime 0", lambda s: sub(s, PRED, "self.ack_state = last.after;",
         "self.ack_state = last.after; self.ack_state.waterjumptime = 0.0;")),
     ("hwsv keeps waterjumptime in the global pmove",
      lambda s: sub(s, SVUSER, "\tpmove.waterjumptime = host_client->waterjumptime;\n", "")),
     ("hwsv does not store waterjumptime",
      lambda s: sub(s, SVUSER, "\thost_client->waterjumptime = pmove.waterjumptime;\n", "")),
-    ("HWCL_LocalPredFlags never locks",
+    ("HWCL_PredFlags never locks",
      lambda s: sub(s, PRED, "(now < teleport_until) as c_int", "0")),
     ("bit 6 ignored",
-     lambda s: sub(s, CLHW, "\tif (sc1 & (1u << 6))\n\t\thwcl_teleport_until = realtime + HWCL_PRED_TELEPORT_HOLD;\n", "")),
+     lambda s: sub(s, PARSER, "*teleport_until = now + 2.0;", "")),
     ("the lock never ends early",
-     lambda s: sub(s, CLHW, "\t\tif (packet == HW_PACKET_RELIABLE)\n\t\t\thwcl_teleport_until = 0;\n", "")),
+     lambda s: sub(s, PRED, "*until = 0.0;", "")),
+    ("unreliable packets clear the lock",
+     lambda s: sub(s, PRED, "if reliable != 0 {", "if reliable == 0 {")),
     ("changing keeps the lock",
-     lambda s: sub(s, CLHW, "\tcl.intermission = 0;\n\thwcl_teleport_until = 0;\n", "\tcl.intermission = 0;\n")),
+     lambda s: sub(s, CLHW, "\tHWCL_ResetPrediction (hwcl_local.spectator);\n", "")),
 ]
 
 

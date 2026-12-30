@@ -451,7 +451,7 @@ case "$SCEN" in
     key grave; sleep 3
     shot 20-chase-default-colors
     key grave; sleep 1
-    typ "color 3 6"       # -> Host_Color_f -> svc_updatecolors -> CL_NewTranslation
+    typ "color 3 6"       # -> Host_Color_f -> svc_updatecolors -> try_new_translation
     key grave; sleep 3    #    -> R_TranslatePlayerSkin (gl_rmisc.c:465 clamp)
     shot 21-chase-after-color-3-6
     key grave; sleep 1

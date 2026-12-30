@@ -662,6 +662,15 @@ impl Pool {
 
 
 #[cfg(feature = "cl_entities")]
+unsafe fn alias_flash(renderer: i32, index: i32, event: bool) {
+    extern "C" {
+        fn CL_AliasFlash(index: i32, event: i32);
+    }
+    // SAFETY: a GL client owns the live entity slot through this synchronous hook.
+    if renderer == 0 { unsafe { CL_AliasFlash(index, event.into()); } }
+}
+
+#[cfg(feature = "cl_entities")]
 mod presentation {
     use super::*;
     #[cfg(feature = "engine_storage")]
@@ -752,6 +761,33 @@ mod presentation {
         // SAFETY: the host supplies matching layout, entity storage and
         // current live prefix, disjoint from the exclusive light pool.
         unsafe { alloc_light(&light_pool(), key, &cl_entity_layout, (&raw mut cl_entities).cast(), *INPUTS.count) }
+    }
+
+    /// # Safety
+    /// Own the client MSG cursor and renderer pools. Both packet tables must
+    /// remain initialized until the event pose is copied.
+    #[cfg(feature = "cl_entities_hw")]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_ParseMuzzleFlash(
+        players: *const [crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+        entities: *const [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
+    ) {
+        // SAFETY: copy the network pose and release the tables before renderer callbacks.
+        let Some((key, origin)) = (unsafe { crate::cl_entities_hw::read_muzzle_flash(&*players, &*entities) })
+            else { return };
+        // HW sends one-shot events, not H2's retained EF_MUZZLEFLASH.
+        // SAFETY: key was checked against the packet table. Notify GL before
+        // borrowing the render pose or allocating from the exclusive light pool.
+        unsafe {
+            alias_flash(CL_RenderLayout.renderer, key, true);
+            let forward = if key == *INPUTS.view {
+                muzzle_forward(&*INPUTS.angles)
+            } else {
+                let base = (&raw mut cl_entities).cast();
+                muzzle_forward(cl_entity_layout.slot(base, key as usize).angle())
+            };
+            (*CL_AllocDlight(key)).muzzle(origin, &forward, *INPUTS.time, 1.0, [0.2, 0.1, 0.05]);
+        }
     }
 
     /// # Safety
@@ -1076,11 +1112,14 @@ impl Light {
     }
 }
 
-// HW sends a one-shot event, not an entity effect. Use the packet origin
-// directly, without H2's vertical offset or flash intensity setting.
-#[no_mangle]
-pub extern "C" fn HWCL_MuzzleLight(dl: &mut Light, origin: &Vec3, forward: &Vec3, now: f64) {
-    dl.muzzle(*origin, forward, now, 1.0, [0.2, 0.1, 0.05]);
+fn muzzle_forward(angles: &Vec3) -> Vec3 {
+    extern "C" {
+        fn AngleVectors(angles: *const Vec3, forward: *mut Vec3, right: *mut Vec3, up: *mut Vec3);
+    }
+    let mut forward = [0.0; 3];
+    // Both math backends accept null for the unused right and up axes.
+    unsafe { AngleVectors(angles, &mut forward, ptr::null_mut(), ptr::null_mut()) };
+    forward
 }
 
 // Keep the light pool and its scratch state out of the common unlit path.
@@ -1207,8 +1246,6 @@ unsafe fn relink(
         fn CL_QuakeLights(index: i32, clients: i32) -> i32;
         fn R_DarkFieldParticles(ent: *mut u8);
         fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const Glow) -> i32;
-        fn CL_AliasFlash(index: i32);
-        fn AngleVectors(angles: *const Vec3, forward: *mut Vec3, right: *mut Vec3, up: *mut Vec3);
         fn R_GetEntityModelFlags(ent: *mut u8) -> i32;
         fn Host_TryRocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32) -> i32;
     }
@@ -1239,16 +1276,12 @@ unsafe fn relink(
         // SAFETY: the renderer writes a pointer to its model/override glow
         // array or the static null-glow settings, live through submission.
         let pimp = unsafe { R_GetPimpFlags(ent.base, &mut glow) };
-        if actor.alias_flash != 0 && frame.renderer == 0 {
+        if actor.alias_flash != 0 {
             // SAFETY: the GL flash hook receives the selected live index.
-            unsafe { CL_AliasFlash(actor.index) };
+            unsafe { alias_flash(frame.renderer, actor.index, false) };
         }
         if actor.muzzle != 0 {
-            let mut right = [0.0; 3];
-            let mut up = [0.0; 3];
-            // SAFETY: AngleVectors reads one angle and writes three disjoint
-            // vectors synchronously; it cannot reenter entity rendering.
-            unsafe { AngleVectors(ent.angle(), &raw mut actor.forward, &mut right, &mut up) };
+            actor.forward = muzzle_forward(ent.angle());
         }
         // SAFETY: flags are read from the current live actor.
         let flags = unsafe { R_GetEntityModelFlags(ent.base) };

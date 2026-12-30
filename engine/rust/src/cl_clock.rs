@@ -46,26 +46,21 @@ pub(crate) fn set_pitch(
     }
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct Clock {
+    pub pending: i32,
+    pub update_time: f64,
+    pub server_time_offset: f64,
+}
+
 #[cfg(feature = "cl_entities_hw")]
 mod hw {
-    use super::push_pose;
+    use super::{push_pose, Clock};
     type Vec3 = [f32; 3];
-
-    #[repr(C)]
-    struct Clock {
-        pending: i32,
-        update_time: f64,
-        server_time_offset: f64,
-    }
 
     // C supplies disjoint initialized client fields for each call. No
     // pointer is retained and no engine callback runs during these borrows.
-    #[no_mangle]
-    extern "C" fn HWCL_ClockEntityUpdate(clock: &mut Clock, now: f64) {
-        clock.pending = 1;
-        clock.update_time = now;
-    }
-
     #[cfg(feature = "cl_parse_h2")]
     #[no_mangle]
     unsafe extern "C" fn HWCL_ReadServerTime(clock: &mut Clock, now: f64) {
@@ -77,7 +72,11 @@ mod hw {
     }
 
     #[no_mangle]
-    extern "C" fn HWCL_ClockLatch(clock: &mut Clock, times: &mut [f64; 2]) -> i32 {
+    extern "C" fn HWCL_LatchFrame(
+        clock: &mut Clock, times: &mut [f64; 2], server_stats: &[i32; 32], stats: &mut [i32; 32],
+    ) -> i32 {
+        // Reliable stat changes need not coincide with an entity update.
+        *stats = *server_stats;
         if clock.pending == 0 {
             return 0;
         }

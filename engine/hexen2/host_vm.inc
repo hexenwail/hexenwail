@@ -96,6 +96,12 @@ int Host_TryUpdateEffects (sizebuf_t *msg)
 {
 	HOST_CALLBACK (SV_UpdateEffects (msg));
 }
+int Host_TryRemoveEfrags (entity_t *entity)
+{
+	if (!entity->efrag)
+		return 0;
+	HOST_CALLBACK (R_RemoveEfrags (entity));
+}
 int Host_TryAddEfrags (entity_t *entity) { HOST_CALLBACK (R_AddEfrags (entity)); }
 int Host_TryNetConnect (const char *name, struct qsocket_s **socket)
 {
@@ -220,7 +226,6 @@ HOST_RESULT (hw_start_result_t, CL_ParseHWEffect, CL_TryParseHWEffect,
 	(const byte *packet, int size), (const byte *, int, hw_start_result_t *), (packet, size, &result))
 HOST_RESULT (int, CL_MultiHWEffect, CL_TryMultiHWEffect, (void), (int *), (&result))
 HOST_VOID (CL_UpdateEffects, CL_TryUpdateEffects, (void), ())
-HOST_VOID (CL_NewTranslation, CL_TryNewTranslation, (int slot), (slot))
 HOST_VOID (CL_SignonReply, CL_TrySignonReply, (void), ())
 HOST_VOID (CL_SetupIntermission, CL_TrySetupIntermission, (int num), (num))
 HOST_VOID (Host_ClearMemory, Host_TryClearMemory, (void), ())

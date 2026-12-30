@@ -43,6 +43,7 @@ enum { mod_brush, mod_alias, mod_sprite };
 typedef struct { int type; } model_t;
 typedef struct { int drawflags; uint8_t alpha; model_t *model; } relink_entity_t;
 #include "cl_hw_entities.h"
+#include "cl_hw_clock.inc"
 #include "sizebuf.h"
 sizebuf_t net_message;
 extern void MSG_BeginReading(void);
@@ -60,7 +61,9 @@ int main(void) {
     net_message.data = update;
     net_message.cursize = sizeof(update);
     MSG_BeginReading();
-    assert(HWCL_ReadPacketEntities(entities, baselines, &sequence, 2, 0));
+    hwcl_clock_t clock = {0};
+    HWCL_ReadPacketEntities(entities, baselines, &sequence, 2, 0, &clock, 1.0);
+    assert(clock.update_pending && clock.update_time == 1.0);
     assert(entities[7].alpha == 0x80 && sequence == 2);
     assert(!msg_badread && msg_readcount == sizeof(update));
 

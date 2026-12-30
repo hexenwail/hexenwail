@@ -742,7 +742,6 @@ fn position_view(
 fn finish_weapon(
     state: &mut ClientState, visible: bool, normal: *mut u8, shaded: *mut u8, drawflags: i32,
 ) {
-    const RESET_ANIM: i32 = 1 << 2;
     const POWER_MODE: i32 = 2;
     let model = if visible {
         state.models
@@ -753,11 +752,7 @@ fn finish_weapon(
         core::ptr::null_mut()
     };
     let view = &mut state.view_model;
-    // The previous pose is local to its model. Never interpolate across a swap.
-    if view.model != model {
-        view.lerp_flags |= RESET_ANIM;
-    }
-    view.model = model;
+    crate::cl_parse_h2::set_pose_model(&mut view.model, &mut view.lerp_flags, model);
     view.frame = state.stats[5];
     view.colormap = if view.color_shade == 0 {
         normal

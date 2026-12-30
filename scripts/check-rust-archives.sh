@@ -150,27 +150,29 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" Sys_DateTimeString 1
             check_count "$file" LauncherEnv_Restore "$wad"
             check_count "$file" LauncherEnv_Reapply "$wad"
-            for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_WriteUsercmd \
-                       CL_TryNewTranslation cl_protocol LastServerMessageSize player_models \
+            for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_MovePacket \
+                       cl_protocol LastServerMessageSize player_models \
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
-                       HWCL_BuildMove HWCL_MoveBackups \
+                       HWCL_BuildMove HWCL_PredPrepareMove HWCL_PredFinishMove \
+                       HWCL_TryInventory HWCL_PredPacket \
+                       HWCL_PredResetLevel HWCL_PrepareMovePacket HWCL_PredDelivery \
                        HWCL_PredFlags HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
-                       HWCL_PredFrameReady HWCL_PredBegin HWCL_PredResume HWCL_PredStartDraw \
-                       HWCL_PredFinishDraw HWCL_PredSingleSeed HWCL_PredReach HWCL_PredBrush \
-                       HWCL_PredPlayer HWCL_PredSelectSolids h2_mod_find h2_mod_clear \
+                       HWCL_PredStartFrame HWCL_PredAdvanceFrame \
+                       HWCL_PredBegin HWCL_PredResume HWCL_PredDrawStep \
+                       HWCL_PrepareSingle HWCL_PredReach HWCL_PredBuildPhysents \
+                       HWCL_PredSelectSolids h2_mod_find h2_mod_clear \
                        CL_VisEdictsForRender CL_AllocDlight CL_DecayLights CL_SetLightstyle CL_PlayMapMusic \
                        CL_BuildMove CL_LatchFixAngle CL_RestoreFixAngle \
                        cl cl_efrags cl_entities cl_static_entities cl_lightstyle cl_dlights cl_numvisedicts cl_visedicts \
                        cl_name cl_color cl_playerclass cl_nolerp cl_shownet freelook sensitivity mwheelthreshold r_lerpmove r_dlight_profiles \
                        CL_InitInput CL_FixedSpeedChanged CL_GetButtonBits CL_GetImpulse CL_BaseMove CL_AdjustAngles CL_ClampPitch CL_MouseAccel CL_MouseLookActive \
                        V_ResetPitchDrift V_StartPitchDrift V_StopPitchDrift  v_centermove v_centerspeed v_centerrollspeed \
-                       HWCL_TryParticles HWCL_TrySound HWCL_TryDisplay HWCL_ReadHud \
-                       V_ResetPunchAngle HWCL_ReadView V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
+                       HWCL_TryPresentation V_ResetPunchAngle V_DecayPunchAngle V_ApplyPunchAngle v_punchangles \
                        cl_bob cl_bobcycle cl_bobup v_gunkick r_viewmodel_quake V_RenderView V_ParseDamage v_kicktime v_kickroll v_kickpitch \
                        v_bloodscreen r_bloodscreen r_bloodscreen_alpha r_bloodscreen_time crosshair crosshaircolor cl_crossx cl_crossy \
                        CL_Muzzle_Tips V_GunFovScale V_GunOffset cl_gun_fovscale cl_gun_x cl_gun_y cl_gun_z \
@@ -184,8 +186,14 @@ for target in hexenwail h2ded hwsv; do
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
-                       HWCL_ProjectPlayer HWCL_MuzzleLight \
-                       HWCL_Camera HWCL_ReadPlayer HWCL_PublishPlayerView HWCL_ReadPacketEntities HWCL_ReadBaseline \
+                       HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ReadPrecacheList HWCL_ReadMoveVar \
+                       HWCL_DownloadNameIsSafe HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadMeter \
+                       HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
+                       HWCL_Camera HWCL_ApplyCamera HWCL_ReadPlayer \
+                       HWCL_IndexPackedModels HWCL_ProjectFlyers HWCL_AdvancePackedFrame HWCL_ProjectPool \
+                       HWCL_PublishPlayerView HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
+                       HWCL_FindOrigin \
+                       HWCL_ViewSlot HWCL_PredictionTarget HWCL_CommitSingle HWCL_PublishFrame \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \

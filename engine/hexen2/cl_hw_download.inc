@@ -24,7 +24,6 @@
 /* hwsv serves one 1024-byte block per request and never states a total, so
  * without a ceiling a hostile server could fill the disk. */
 #define HWCL_DOWNLOAD_MAX_BYTES	(64L * 1024L * 1024L)
-#define HWCL_DOWNLOAD_BAR_WIDTH	10
 
 typedef enum
 {
@@ -41,6 +40,13 @@ static char hwcl_download_name[MAX_QPATH];
 static char hwcl_download_tempname[MAX_QPATH + 4];
 static long hwcl_download_bytes;
 static int hwcl_download_percent;
+typedef struct
+{
+	int percent;
+	char bar[11];
+} hwcl_meter_t;
+
+extern hwcl_meter_t HWCL_DownloadMeter (int previous, int reported);
 
 static void HWCL_RequestNextDownload (void);
 
@@ -50,39 +56,27 @@ static void HWCL_RequestNextDownload (void);
  * limit. */
 static void HWCL_PrintDownloadProgress (int percent, const char *status)
 {
-	char bar[HWCL_DOWNLOAD_BAR_WIDTH + 1];
-	int fill, i;
+	hwcl_meter_t meter = HWCL_DownloadMeter (hwcl_download_percent, percent);
 
-	if (percent == 100)
-		hwcl_download_percent = 100;
-	else if (percent >= 0 && percent < 100 &&
-			percent > hwcl_download_percent)
-		hwcl_download_percent = percent;
-	/* hwsv's percentage arithmetic overflows on files larger than ~21 MB.
-	 * Ignore its out-of-range intermediate values; the byte count still moves
-	 * on every block and percent 100 remains the protocol's completion marker. */
-	fill = hwcl_download_percent * HWCL_DOWNLOAD_BAR_WIDTH / 100;
-	for (i = 0; i < HWCL_DOWNLOAD_BAR_WIDTH; i++)
-		bar[i] = (i < fill) ? '=' : ' ';
-	bar[HWCL_DOWNLOAD_BAR_WIDTH] = 0;
+	hwcl_download_percent = meter.percent;
 
 	if (status)
 	{
 		/* A one-block file has no intermediate line to replace, but its
 		 * successful completion is still useful confirmation. */
-		if (!CON_EndProgress ("[%s] %3d%% %ld B %s", bar,
-				hwcl_download_percent, hwcl_download_bytes, status) &&
+		if (!CON_EndProgress ("[%s] %3d%% %ld B %s", meter.bar,
+				meter.percent, hwcl_download_bytes, status) &&
 				percent == 100)
-			Con_Printf ("[%s] %3d%% %ld B %s\n", bar,
-					hwcl_download_percent, hwcl_download_bytes, status);
+			Con_Printf ("[%s] %3d%% %ld B %s\n", meter.bar,
+					meter.percent, hwcl_download_bytes, status);
 	}
 	else
 	{
-		CON_Progressf ("[%s] %3d%% %ld B", bar,
-				hwcl_download_percent, hwcl_download_bytes);
+		CON_Progressf ("[%s] %3d%% %ld B", meter.bar,
+				meter.percent, hwcl_download_bytes);
 		/* Numbers first: a long name is what gets cut, not the progress. */
 		SCR_SetLoadingStatus ("Downloading %d%% (%ld KB) %s",
-				hwcl_download_percent, hwcl_download_bytes / 1024,
+				meter.percent, hwcl_download_bytes / 1024,
 				hwcl_download_name);
 	}
 }
@@ -98,61 +92,7 @@ static void HWCL_ResetDownloadProgress (void)
 }
 
 /* The name comes off the wire and becomes a path under the userdir. */
-static qboolean HWCL_DownloadNameIsSafe (const char *name)
-{
-	static const char *const devices[] = { "con", "prn", "aux", "nul" };
-	const unsigned char *p;
-	const char *comp, *end;
-	size_t len, baselen;
-	int i;
-
-	if (!name[0] || strlen (name) >= MAX_QPATH)
-		return false;
-	if (strstr (name, "..") || name[0] == '/' || name[0] == '.')
-		return false;
-	/* '\\' is refused anywhere, not just leading: it is a separator on
-	 * Windows.  The rest are invalid in Windows file names. */
-	for (p = (const unsigned char *)name; *p; p++)
-	{
-		if (*p < 0x20 || *p == 0x7f || strchr ("\\:<>\"|?*", *p))
-			return false;
-	}
-	/* hwsv demands a subdirectory too; a bare name would land in the
-	 * gamedir root beside config.cfg and the paks. */
-	if (!strchr (name, '/'))
-		return false;
-
-	for (comp = name; ; comp = end + 1)
-	{
-		end = strchr (comp, '/');
-		len = end ? (size_t)(end - comp) : strlen (comp);
-		/* Windows silently strips a trailing '.' or ' ', so the name we
-		 * checked would not be the file that gets opened. */
-		if (len == 0 || comp[len - 1] == '.' || comp[len - 1] == ' ')
-			return false;
-		/* Device names open the device whatever the extension ("nul.bsp"),
-		 * and Windows ignores spaces before that extension. */
-		for (baselen = 0; baselen < len && comp[baselen] != '.'; baselen++)
-			;
-		while (baselen > 0 && comp[baselen - 1] == ' ')
-			baselen--;
-		if (baselen == 3)
-		{
-			for (i = 0; i < (int)(sizeof(devices) / sizeof(devices[0])); i++)
-			{
-				if (!q_strncasecmp (comp, devices[i], 3))
-					return false;
-			}
-		}
-		else if (baselen == 4 && comp[3] >= '1' && comp[3] <= '9' &&
-				(!q_strncasecmp (comp, "com", 3) ||
-				 !q_strncasecmp (comp, "lpt", 3)))
-			return false;
-		if (!end)
-			break;
-	}
-	return true;
-}
+extern qboolean HWCL_DownloadNameIsSafe (const char *name);
 
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 {
@@ -226,22 +166,30 @@ static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 	return false;
 }
 
+extern const char *HWCL_NextPrecacheFile (const char names[][MAX_QPATH], int count,
+		int models, int *cursor, char *sound);
+
+/* Yield to the filesystem only after the cursor has advanced past the file. */
+static qboolean HWCL_StartNextPrecacheFile (hwcl_dltype_t type)
+{
+	char sound[MAX_QPATH + sizeof("sound/") - 1];
+	const char *name;
+	qboolean models = type == hwcl_dl_model;
+
+	hwcl_download_type = type;
+	while ((name = HWCL_NextPrecacheFile (models ? hwcl_model_names : hwcl_sound_names,
+			models ? hwcl_model_count : hwcl_sound_count, models, &hwcl_download_number, sound)))
+	{
+		if (!HWCL_CheckOrDownloadFile (name))
+			return true;
+	}
+	return false;
+}
+
 static void HWCL_SoundNextDownload (void)
 {
-	if (hwcl_download_number == 0)
-		hwcl_download_number = 1;
-	hwcl_download_type = hwcl_dl_sound;
-	for ( ; hwcl_download_number < hwcl_sound_count; hwcl_download_number++)
-	{
-		if (!hwcl_sound_names[hwcl_download_number][0])
-			continue;
-		if (!HWCL_CheckOrDownloadFile (va ("sound/%s",
-				hwcl_sound_names[hwcl_download_number])))
-		{
-			hwcl_download_number++;	/* resume after this one */
-			return;
-		}
-	}
+	if (HWCL_StartNextPrecacheFile (hwcl_dl_sound))
+		return;
 
 	HWCL_CancelDownload ();
 	HWCL_LoadSounds ();
@@ -251,22 +199,8 @@ static void HWCL_SoundNextDownload (void)
 
 static void HWCL_ModelNextDownload (void)
 {
-	const char *name;
-
-	if (hwcl_download_number == 0)
-		hwcl_download_number = 1;
-	hwcl_download_type = hwcl_dl_model;
-	for ( ; hwcl_download_number < hwcl_model_count; hwcl_download_number++)
-	{
-		name = hwcl_model_names[hwcl_download_number];
-		if (!name[0] || name[0] == '*')
-			continue;	/* empty slot or inline brush model */
-		if (!HWCL_CheckOrDownloadFile (name))
-		{
-			hwcl_download_number++;
-			return;
-		}
-	}
+	if (HWCL_StartNextPrecacheFile (hwcl_dl_model))
+		return;
 
 	HWCL_CancelDownload ();
 	if (!HWCL_LoadModels ())
@@ -286,29 +220,24 @@ static void HWCL_ModelNextDownload (void)
 	HWCL_StringCmd (va ("prespawn %d 0", hwcl_servercount));
 }
 
+extern int HWCL_NextSkinFile (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
+		int *cursor, char *path);
+
 /* svc_stufftext "skins" follows the model list during signon.  Keep skin
  * fetches in the existing download walker: HWCL_CheckOrDownloadFile remains
  * the single path validator, size limiter, and atomic-rename implementation. */
 static void HWCL_SkinNextDownload (void)
 {
-	const char *skin;
+	char path[MAX_QPATH + sizeof("skins/.pcx") - 1] = {0};
 
 	if (hwcl_download_number == 0)
 		Con_Printf ("Checking HexenWorld player skins...\n");
 	SCR_SetLoadingStatus ("Checking player skins");
 	hwcl_download_type = hwcl_dl_skin;
-	for ( ; hwcl_download_number < HWCL_MAX_CLIENTS; hwcl_download_number++)
+	while (HWCL_NextSkinFile (cl.scores, hwcl_player_presentation, &hwcl_download_number, path))
 	{
-		if (!cl.scores || !cl.scores[hwcl_download_number].name[0])
-			continue;
-		skin = hwcl_player_presentation[hwcl_download_number].skin;
-		if (!skin[0])
-			skin = "base";
-		if (!HWCL_CheckOrDownloadFile (va ("skins/%s.pcx", skin)))
-		{
-			hwcl_download_number++; /* resume after this player */
+		if (!HWCL_CheckOrDownloadFile (path))
 			return;
-		}
 	}
 
 	HWCL_CancelDownload ();
@@ -334,27 +263,40 @@ static void HWCL_RequestNextDownload (void)
 	}
 }
 
+typedef enum
+{
+	HWCL_BLOCK_IGNORE, HWCL_BLOCK_REFUSED, HWCL_BLOCK_OVERRUN, HWCL_BLOCK_EMPTY,
+	HWCL_BLOCK_LIMIT, HWCL_BLOCK_MORE, HWCL_BLOCK_COMPLETE
+} hwcl_block_t;
+
+typedef struct
+{
+	hwcl_block_t kind;
+	int size, percent, payload;
+} hwcl_download_packet_t;
+
+extern hwcl_download_packet_t HWCL_DownloadBlock (int requested, int packet_size,
+		long received, long limit);
+
 static void HWCL_ParseDownload (void)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
-	int size;
-	int percent;
+	hwcl_download_packet_t packet = HWCL_DownloadBlock (
+			hwcl_download_type != hwcl_dl_none && hwcl_download_name[0],
+			hw_net_message.cursize, hwcl_download_bytes, HWCL_DOWNLOAD_MAX_BYTES);
+	hwcl_block_t block = packet.kind;
 
-	size = MSG_ReadShort ();
-	percent = MSG_ReadByte ();
 	if (msg_badread)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		return;
 	}
 
-	if (size < 0)
+	if (block == HWCL_BLOCK_IGNORE)
+		return;
+	if (block == HWCL_BLOCK_REFUSED)
 	{
-		/* -1: hwsv refused or lacks the file (maps inside a pak always
-		 * are).  No payload follows. */
-		if (hwcl_download_type == hwcl_dl_none || !hwcl_download_name[0])
-			return;
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Server cannot send %s.\n", hwcl_download_name);
 		HWCL_AbandonCurrentDownload ();
@@ -362,7 +304,7 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	if (size > hw_net_message.cursize - msg_readcount)
+	if (block == HWCL_BLOCK_OVERRUN)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("HexenWorld download block overruns its packet.\n");
@@ -370,16 +312,7 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	/* Unsolicited block: consume it and write nothing. */
-	if (hwcl_download_type == hwcl_dl_none || !hwcl_download_name[0])
-	{
-		msg_readcount += size;
-		return;
-	}
-
-	/* hwsv only sends an empty block for an empty file, and an empty file
-	 * is no usable model, sound or map. */
-	if (size == 0)
+	if (block == HWCL_BLOCK_EMPTY)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Server sent an empty %s; skipping it.\n",
@@ -395,7 +328,6 @@ static void HWCL_ParseDownload (void)
 				FS_CreatePath (path) != 0 ||
 				!(hwcl_download = fopen (path, "wb")))
 		{
-			msg_readcount += size;
 			HWCL_EndDownloadProgress ("failed");
 			Con_Printf ("Unable to open %s for writing.\n",
 					hwcl_download_tempname);
@@ -405,9 +337,8 @@ static void HWCL_ParseDownload (void)
 		}
 	}
 
-	if (hwcl_download_bytes + size > HWCL_DOWNLOAD_MAX_BYTES)
+	if (block == HWCL_BLOCK_LIMIT)
 	{
-		msg_readcount += size;
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("%s exceeds the %ld MB download limit; abandoned.\n",
 				hwcl_download_name, HWCL_DOWNLOAD_MAX_BYTES / (1024L * 1024L));
@@ -416,26 +347,20 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	if (fwrite (hw_net_message.data + msg_readcount, 1, size, hwcl_download)
-			!= (size_t)size)
+	if (fwrite (hw_net_message.data + packet.payload, 1, packet.size, hwcl_download)
+			!= (size_t)packet.size)
 	{
-		msg_readcount += size;
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Write error while downloading %s.\n", hwcl_download_name);
 		HWCL_AbandonCurrentDownload ();
 		HWCL_RequestNextDownload ();
 		return;
 	}
-	msg_readcount += size;
-	hwcl_download_bytes += size;
+	hwcl_download_bytes += packet.size;
 
-	/* Exactly 100, as the original client tested.  hwsv computes percent as
-	 * int downloadcount*100/size, which overflows past ~21.4 MB and sends
-	 * values like 185 mid-file; treating >= 100 as done renamed a truncated
-	 * file into place. */
-	if (percent != 100)
+	if (block == HWCL_BLOCK_MORE)
 	{
-		HWCL_PrintDownloadProgress (percent, NULL);
+		HWCL_PrintDownloadProgress (packet.percent, NULL);
 		HWCL_StringCmd ("nextdl");
 		return;
 	}

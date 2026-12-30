@@ -9,7 +9,7 @@ netchan chokes at its fixed 2500 bytes/s, and HWCL_Frame spends some of that
 on an empty packet every rendered frame, so a single `impulse` from a cfg
 or a bind could do nothing until repeated.
 
-HWCL_SendCmd now keeps a sampled impulse in hwcl_held_impulse and clears it
+HWCL_SendCmd keeps a sampled impulse in the move history and clears it
 only once a packet carrying it has left (HWNetchan_Transmit returned true).
 This compiles the real HWCL_SendCmd out of cl_hw.c, with the real
 cl_hw_predict.inc for the command ring, against a stub netchan that records
@@ -50,7 +50,7 @@ import argparse
 import sys
 import tempfile
 
-from hw_prediction_fixture import prediction_lib
+from hw_prediction_fixture import MOVE_READER, RESET_MUTANTS, prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
@@ -75,14 +75,11 @@ typedef vec_t vec3_t[3];
 #define VectorLength(a)		sqrt ((a)[0] * (a)[0] + (a)[1] * (a)[1] + (a)[2] * (a)[2])
 '''
 
-# What HWCL_SendCmd reaches outside itself, stubbed.  The netchan records the
-# usercmds HWCL_WriteUsercmd wrote for each packet that leaves.
-STUBS = r'''
+# The netchan records decoded commands for each packet that leaves.
+STUBS = MOVE_READER + r'''
 typedef struct { vec3_t viewangles; float forwardmove, sidemove, upmove; byte lightlevel; } usercmd_t;
-typedef struct { byte *data; int maxsize; int cursize; } sizebuf_t;
 typedef struct { int outgoing_sequence; } stub_netchan_t;
 enum { hwcl_disconnected, hwcl_connecting, hwcl_connected };
-#define HW_CLC_MOVE 3
 
 static struct { vec3_t viewangles; } cl;
 static double host_frametime = 1.0 / 72;
@@ -91,35 +88,22 @@ static int hwcl_protocol = 1;
 static stub_netchan_t hwcl_netchan;
 static hwcl_predict_t hwcl_pred;
 static hwcl_move_history_t hwcl_cmd_history;
-static int hwcl_held_impulse;
-static int hwcl_held_buttons;
 
 static int can_packet = 1;	/* HWNetchan_CanPacket */
 static int refuse = 0;		/* HWNetchan_Transmit refuses (overflow) */
 static int crowd = 0;		/* the reliable part crowds the move out */
 #define MAXPK 64
-static int pending[3], npending;
 static int pk_impulse[MAXPK][3], pk_seq[MAXPK], npk;
 
 static qboolean HWNetchan_CanPacket (const stub_netchan_t *c) { (void)c; return can_packet; }
-static void SZ_Init (sizebuf_t *b, byte *d, int n) { b->data = d; b->maxsize = n; b->cursize = 0; }
-static void MSG_WriteByte (sizebuf_t *b, int v) { if (b->cursize < b->maxsize) b->data[b->cursize++] = (byte)v; }
-static void HWCL_WriteUsercmd (sizebuf_t *b, const hwcl_usercmd_t *cmd, qboolean last)
-{
-	(void)b; (void)last;
-	/* the increment inside the test: GCC 16's -Warray-bounds takes an
-	 * unbounded npending++ to wrap to INT_MIN and fails the -Werror build */
-	if (npending < 3)
-		pending[npending++] = cmd->impulse;
-}
 /* As net_chan.c: overflow sends nothing and leaves the sequence; a reliable
  * part that leaves no room spends the sequence without the move. */
 static qboolean HWNetchan_Transmit (stub_netchan_t *c, int len, byte *data)
 {
 	int i;
 
-	(void)len; (void)data;
-	npending = 0;
+	wire_cmd_t cmds[3];
+	read_move (data, len, cmds);
 	if (refuse)
 		return false;
 	if (crowd)
@@ -130,7 +114,7 @@ static qboolean HWNetchan_Transmit (stub_netchan_t *c, int len, byte *data)
 	if (npk < MAXPK)
 	{
 		for (i = 0; i < 3; i++)
-			pk_impulse[npk][i] = pending[i];
+			pk_impulse[npk][i] = cmds[i].impulse;
 		pk_seq[npk] = c->outgoing_sequence;
 		npk++;
 	}
@@ -148,12 +132,10 @@ static void reset (void)
 	hwcl_state = hwcl_connected;
 	hwcl_netchan.outgoing_sequence = 1;
 	HWCL_PredReset (&hwcl_pred);
-	hwcl_cmd_history.ready = false;
-	hwcl_held_impulse = 0;
+	hwcl_cmd_history = (hwcl_move_history_t){0};
 	can_packet = 1;
 	refuse = 0;
 	crowd = 0;
-	npending = 0;
 	npk = 0;
 }
 
@@ -316,21 +298,12 @@ def function_body(src, name):
     return src[m.start():end + 3]
 
 
-def usercmd_typedef(src):
-    m = re.search(r"^typedef struct\n\{\n\tvec3_t angles;\n.*?^\} hwcl_usercmd_t;", src, re.S | re.M)
-    if not m:
-        raise ValueError("hwcl_usercmd_t typedef not found in cl_hw.c")
-    return m.group(0) + "\n"
-
-
 def source_checks(clhw, clmain):
     errs = []
-    if "\nstatic int hwcl_held_impulse;\n" not in clhw:
-        errs.append("cl_hw.c must declare static int hwcl_held_impulse")
     try:
         for fn in ("HWCL_Disconnect", "HWCL_Changing", "HWCL_ParseServerData"):
             body = function_body(clhw, fn)
-            if not re.search(r"HWCL_PredReset \(&hwcl_pred\);\n\thwcl_held_impulse = 0;\n", body):
+            if "HWCL_ResetPrediction (" not in body:
                 errs.append("%s must drop the held impulse with the ring" % fn)
         send = clmain.partition('fn CL_SendCmd()')[2]
         if send.count("CL_GetImpulse()") != 1 or "let impulse = unsafe { CL_GetImpulse() };" not in send:
@@ -345,7 +318,7 @@ def source_checks(clhw, clmain):
 def run_fixture(cc, clhw, inc, td, mutant):
     """Returns None on pass, else the failure text."""
     try:
-        src = PRELUDE + usercmd_typedef(clhw) + inc + STUBS + function_body(clhw, "HWCL_SendCmd") + HARNESS
+        src = PRELUDE + inc + STUBS + function_body(clhw, "HWCL_SendCmd") + HARNESS
     except ValueError as e:
         return str(e)
     c = Path(td) / "h.c"
@@ -369,47 +342,34 @@ def check(cc, clhw, clmain, inc, td, mutant=None):
     return run_fixture(cc, clhw, inc, td, mutant)
 
 
-HOLD = "\tif (impulse)\n\t\thwcl_held_impulse = impulse;\n"
-CHOKE = "\tif (!HWNetchan_CanPacket (&hwcl_netchan))\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n\t}\n"
-CLEAR = "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t\thwcl_held_impulse = 0;\n"
+CONNECTED = "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n"
+CLEAR = "\tHWCL_PredDelivery (&hwcl_pred, sequence, &current, delivered, &hwcl_cmd_history);\n"
 
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
-    ("pre-#570: the sampled impulse goes straight into the command", "clhw",
-     "buttons | hwcl_held_buttons, hwcl_held_impulse,", "buttons | hwcl_held_buttons, impulse,", 1),
-    ("the choke drops the held impulse", "clhw",
-     "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
-     "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t\treturn;\n", 1),
-    ("cleared even when the netchan refused the packet", "clhw",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n}",
-     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t}\n}", 1),
+    ("pre-#570: the sampled impulse goes straight into the command", "pred",
+     "history.presses, history.impulse, light", "history.presses, impulse, light", 1),
+    ("the choke drops the held impulse", "pred",
+     "if can_packet == 0 {", "if can_packet == 0 { history.impulse = 0;", 1),
+    ("cleared even when the netchan refused the packet", "pred",
+     "if delivered == 0 {", "if delivered == 0 { history.impulse = 0;", 1),
     ("cleared when the sequence moved, though the move was crowded out (#652)", "clhw",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n}",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_held_impulse = 0;\n}", 1),
-    ("never cleared after a send", "clhw",
-     CLEAR, "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n", 1),
-    ("a tick sampling 0 overwrites the held impulse", "clhw",
-     HOLD, "\thwcl_held_impulse = impulse;\n", 1),
+     CLEAR, CLEAR + "\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_cmd_history.impulse = 0;\n", 1),
+    ("never cleared after a send", "pred",
+     "history.impulse = 0;\n        history.presses", "history.presses", 1),
+    ("a tick sampling 0 overwrites the held impulse", "pred",
+     "if impulse != 0 {\n            history.impulse", "{\n            history.impulse", 1),
     ("held while not connected", "clhw",
-     "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n" + "\t/*",
-     HOLD + "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n" + "\t/*", 1),
+     CONNECTED, "\tif (impulse) hwcl_cmd_history.impulse = impulse;\n" + CONNECTED, 1),
     ("the backup command keeps the impulse", "pred",
      "Command { impulse: 0, ..*current }", "*current", 1),
-    ("HWCL_Disconnect keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\thwcl_local =",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\thwcl_local =", 1),
-    ("HWCL_Changing keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;", 1),
-    ("HWCL_ParseServerData keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;", 1),
+    *RESET_MUTANTS,
     ("CL_SendCmd samples the impulse twice", "clmain",
      "Host_TryHWMove(cmd, buttons, edges, impulse)", "Host_TryHWMove(cmd, buttons, edges, CL_GetImpulse())", 1),
 ]
 
 CONTROLS = [
-    ("a comment in HWCL_SendCmd", "clhw", CHOKE, "\t/* control */\n" + CHOKE, 1),
+    ("a comment in HWCL_SendCmd", "clhw", CONNECTED, "\t/* control */\n" + CONNECTED, 1),
 ]
 
 

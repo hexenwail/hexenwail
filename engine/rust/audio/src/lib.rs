@@ -3,7 +3,7 @@
 // Copyright (C) 2025  uHexen2 contributors
 // Copyright (C) 2026 Hexenwail contributors.
 
-#![deny(unsafe_op_in_unsafe_fn)]
+#![forbid(unsafe_op_in_unsafe_fn)]
 
 // Keep a single archive and a single panic runtime in a sound-enabled client.
 use core::ffi::{c_char, c_int, c_void};

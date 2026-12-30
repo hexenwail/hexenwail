@@ -19,7 +19,7 @@
 //    adds MSG_WriteStringCmd to send commands to either server.
 //
 //    Those functions are additive. The integrated HexenWorld client shares
-//    the wire encoder through HWCL_WriteUsercmd in cl_predict_hw.rs, not
+//    the wire encoder through HWCL_MovePacket in cl_predict_hw.rs, not
 //    the server's MSG_WriteUsercmd ABI: its raw inputs are full-width ints.
 //
 // 2. MSG_WriteUsercmd / MSG_ReadUsercmd therefore take the *HexenWorld*
@@ -167,7 +167,7 @@ const CM_MSEC: c_int = 1 << 7;
 //============================================================================
 
 #[forbid(unsafe_code)]
-mod wire {
+pub(crate) mod wire {
     use super::*;
 
     pub(super) fn char_byte(c: c_int) -> u8 {
@@ -231,7 +231,7 @@ mod wire {
     // Presence precedes rounding, clamping and narrowing. Even a move of -1
     // or a client impulse of 256 needs its zero byte on the wire. Emit each
     // field separately: combining reservations changes overflow behaviour.
-    pub(super) fn command(
+    pub(crate) fn command(
         angles: [c_float; 3],
         [forward, side, up]: [c_int; 3],
         [buttons, impulse, msec]: [c_int; 3],
@@ -439,22 +439,7 @@ pub unsafe extern "C" fn MSG_WriteUsercmd(
         )
     };
     // The server doesn't clamp. Signed division by four truncates toward zero.
-    // SAFETY: the fields are local and the caller provides the output buffer.
-    unsafe { write_hw_usercmd(buf, &angles, movement, controls, light, |value| value / 4) };
-}
-
-/// # Safety
-/// Uphold `MSG_WriteChar`'s contract for successive byte and short fields.
-/// `move_byte` must leave the buffer valid for subsequent reservations.
-pub(crate) unsafe fn write_hw_usercmd(
-    buf: *mut SizeBufC,
-    angles: &[c_float; 3],
-    movement: [c_int; 3],
-    controls: [c_int; 3],
-    light: Option<c_int>,
-    move_byte: impl Fn(c_int) -> c_int,
-) {
-    wire::command(*angles, movement, controls, light, move_byte, |field| {
+    wire::command(angles, movement, controls, light, |value| value / 4, |field| {
         // SAFETY: the encoder emits disjoint local fields of one or two bytes.
         unsafe { put(buf, field) };
     });

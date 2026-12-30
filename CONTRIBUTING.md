@@ -150,10 +150,12 @@ per affected module** in [the review table](scripts/rust-unsafe-reviews.tsv):
 repository-relative path, a tab, then `#issue: invariant`. Explain why the
 operation belongs there and how its caller upholds the contract. Review that
 change alongside the code. Old rationales cannot authorize new growth.
-Wrapping unchanged operations inside an unsafe function for
-`unsafe_op_in_unsafe_fn` is reported separately; adding an operation while
-wrapping it still needs review. Even a safe edit inside an unsafe region may
-need review: the check compares syntax, not Rust types.
+Every production module with a boundary needs a review, even when unchanged.
+Remove the row when the last boundary goes away. Changes to explicit `unsafe`
+blocks, including their placement inside `unsafe fn`, need review too. Even a
+safe edit inside an unsafe region may need review: the check compares syntax,
+not Rust types. The engine and audio crate roots must both keep
+`#![forbid(unsafe_op_in_unsafe_fn)]`; a review cannot waive that rule.
 
 This checks tracked production source and build scripts before feature and
 target selection, not test, replay or example code, macro expansions or

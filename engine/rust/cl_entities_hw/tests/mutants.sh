@@ -36,8 +36,8 @@ fi
 mutants=(
     'baseline last slot|index < ENTITIES|index < ENTITIES - 1'
     'baseline model width|let model = unsafe { short() };|let model = unsafe { byte() };'
-    'baseline static|if numbered != 0|if true'
-    'entity layout|alpha: c_int,\n    effects: c_int,|effects: c_int,\n    alpha: c_int,'
+    'baseline static|let model = unsafe { short() };|let model = unsafe { short(); short() };'
+    'entity layout|pub(crate) alpha: c_int,\n    pub(crate) effects: c_int,|pub(crate) effects: c_int,\n    pub(crate) alpha: c_int,'
     'entity number mask|word & 511|word & 3'
     'baseline inheritance|*to = baselines[id];|*to = Entity::default();'
     'byte model|{ msg.short() } else { msg.byte() }|{ msg.short() } else { msg.short() }'
@@ -49,8 +49,8 @@ mutants=(
     'remove|to.active = 0;|to.active = 1;'
     'stale source|source == (*sequence & 255)|true'
     'sequence wrap|source == (*sequence & 255)|source == *sequence'
-    'stale stamp|if apply { *sequence = incoming; }|if apply { *sequence = incoming; } else { return 0; }'
-    'partial packet|delta_fields(msg, to, word);|delta_fields(msg, to, word); if msg.failed() { return 1; }'
+    'stale stamp|if apply { *sequence = incoming; }|if apply { *sequence = incoming; } else { return false; }'
+    'partial packet|delta_fields(msg, to, word);|delta_fields(msg, to, word); if msg.failed() { return true; }'
     'player slot|.get_mut(slot as usize)|.get_mut((slot & 31) as usize)'
     'player flags|let flags = msg.short() & 0xffff;|let flags = msg.short();'
     'player msec|if flags & 1 != 0|if flags & 2 != 0'
@@ -69,8 +69,8 @@ for mutant in "${mutants[@]}"; do
     edit=${mutant#*|}
     before=${edit%|*}
     after=${edit##*|}
-    BEFORE=${before//\\n/$'\n'} AFTER=${after//\\n/$'\n'} perl -0pe \
-        's/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g == 1 or die "Missing or ambiguous mutation site\n"' \
+    NAME="$name" BEFORE=${before//\\n/$'\n'} AFTER=${after//\\n/$'\n'} perl -0pe \
+        's/\Q$ENV{BEFORE}\E/$ENV{AFTER}/g == 1 or die "Missing or ambiguous mutation site: $ENV{NAME}\n"' \
         "$work/orig" >"$source_file"
     rc=0
     "${kill_cmd[@]}" >"$work/log" 2>&1 || rc=$?

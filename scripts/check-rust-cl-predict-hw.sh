@@ -25,7 +25,7 @@ case $(uname -s) in
     *) gc=-Wl,--gc-sections ;;
 esac
 cargo build --offline --quiet --release --manifest-path engine/rust/Cargo.toml \
-    --target-dir "$work/target" --features cl_predict_hw
+    --target-dir "$work/target" --features cl_predict_hw,cl_entities_hw
 lib=$work/target/release/libengine_rs.a
 
 cc -std=gnu11 -O2 -ffp-contract=off -Wall -Werror -DGLQUAKE -DH2W_INTEGRATED \
