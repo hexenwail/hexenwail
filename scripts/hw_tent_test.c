@@ -883,6 +883,15 @@ static void put_gibs (void)
 	put_bytes (4, 10);	/* angle, pitch, force, style */
 }
 
+static hwcl_flame_launch_t flame_path[510];
+static int flame_count;
+static void capture_flame (const hwcl_flame_launch_t *launch, int step)
+{
+	expect (step == flame_count / 2 && flame_count < 510, "flame layer order", step);
+	if (flame_count < 510)
+		flame_path[flame_count++] = *launch;
+}
+
 static int sound_roll, sound_draws;
 static int draw_sound (void) { ++sound_draws; return sound_roll; }
 
@@ -2960,24 +2969,29 @@ static void test_effects (void)
 	for (int clock = 0; clock < 3; ++clock)
 	{
 		static const int times[] = {-13, 9, 16777217};
-		const vec3_t center = {10.25f, -3.5f, 1}, right = {.3f, -.4f, .5f}, up = {.7f, .2f, -.3f};
+		vec3_t center = {10.25f, -3.5f, 1};
+		const vec3_t delta = {.1f, -.3f, .7f};
+		const hwcl_flame_basis_t basis = {{.3f, -.4f, .5f}, {.7f, .2f, -.3f}, times[clock]};
+		flame_count = 0;
+		HWCL_EmitFlames (center, delta, 255, &basis, rand, q_sincosrad, capture_flame);
+		expect (flame_count == 510, "maximum flame path", clock);
 		for (int step = 0; step < 255; ++step)
 		{
-			hwcl_flame_launch_t pair[2];
+			const hwcl_flame_launch_t *pair = &flame_path[2 * step];
 			float s, c;
-			HWCL_FlamePair (pair, center, right, up, times[clock], step, q_sincosrad);
 			q_sincosrad (((float)times[clock] + step * .3 / 8.0) * 8, &s, &c);
 			for (int layer = 0; layer < 2; ++layer)
 			{
 				float x = c * (layer ? -10 : 10), y = s * (layer ? -10 : 10);
 				vec3_t origin, velocity = {0};
-				VectorMA (center, x, right, origin);
-				VectorMA (origin, y, up, origin);
-				VectorMA (velocity, x * 4.0, right, velocity);
-				VectorMA (velocity, y * 4.0, up, velocity);
+				VectorMA (center, x, basis.right, origin);
+				VectorMA (origin, y, basis.up, origin);
+				VectorMA (velocity, x * 4.0, basis.right, velocity);
+				VectorMA (velocity, y * 4.0, basis.up, velocity);
 				expect (!memcmp (origin, pair[layer].origin, sizeof(origin)) &&
 					!memcmp (velocity, pair[layer].velocity, sizeof(velocity)), "power flame phase and rounding", step);
 			}
+			VectorAdd (center, delta, center);
 		}
 	}
 
