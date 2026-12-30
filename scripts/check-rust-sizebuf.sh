@@ -58,7 +58,7 @@ if ! cargo test --release --offline --manifest-path "$crate/sizebuf/Cargo.toml" 
 	cat "$replay_log" >&2
 	exit 1
 fi
-for test_name in replay_c_fixtures reservation_and_copy_grid; do
+for test_name in replay_c_fixtures reservation_and_copy_grid print_restart_preserves_guard_and_retained_suffix; do
 	grep -q "^test $test_name \.\.\. ok\$" "$replay_log" || {
 		echo "FAIL: $test_name did not run and pass" >&2
 		cat "$replay_log" >&2
@@ -70,7 +70,7 @@ if [ "$records" -lt 100 ]; then
 	echo "FAIL: too few sizebuf records ($records)" >&2
 	exit 1
 fi
-echo "  replay_c_fixtures ok ($records records); reservation_and_copy_grid ok"
+echo "  replay_c_fixtures ok ($records records); reservation grid and print restart guard ok"
 
 echo
 echo "== 2b. fixture still matches engine/h2shared/sizebuf.c =="

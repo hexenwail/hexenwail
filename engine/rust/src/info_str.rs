@@ -43,20 +43,22 @@
 //    archive now contains this module, while the client and h2ded archives do
 //    not. A future hwsv-only port need not inherit this indirection.
 //
-// The rest is deliberately literal: statement order, the parse loops, the
-// in-place rewrite boundaries (Info_RemoveKey's memmove, Info_RemovePrefixedKeys
-// restarting from `start`), the filter-then-check order of the setters (#687)
+// The parse order, the in-place rewrite boundaries (Info_RemoveKey's overlapping
+// copy, Info_RemovePrefixedKeys restarting from the beginning), the
+// filter-then-check order of the setters (#687)
 // and the `> 13` retention are the contract, and the
 // replay compares them across successive calls and against the caller's own
 // buffer, not just against a return value.
 
-use core::ffi::{c_char, c_int, c_uint, c_void};
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use core::ffi::{c_char, c_int, c_uint, CStr};
+use core::{mem::MaybeUninit, slice};
 
 #[path = "info_pair.rs"]
 mod info_pair;
 
-/// C's `pkey[512]` and `value[512]` in the parse loops, and the width of one
-/// Info_ValueForKey rotation slot (`static char value[4][512]`).
+/// Scratch width for lookup and printing, including the NUL.
 const MAX_INFO_VALUE: usize = info_pair::WIDTH;
 
 /// The `> 63` length rejection: keys and values must be < 64 characters.
@@ -80,11 +82,7 @@ extern "C" {
     /// site here passes _PRINT_NORMAL, exactly as the macro expands.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 
-    fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
-    fn strlen(s: *const c_char) -> usize;
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
-    fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
-    fn memset(dst: *mut c_void, value: c_int, n: usize) -> *mut c_void;
 }
 
 //============================================================================
@@ -133,13 +131,18 @@ use crate::cvar::CvarC;
 /// Read once per Info_SetValueForStarKey / Info_SetValueForKey call rather than
 /// per filtered byte as the C does: the filter calls nothing that could set a
 /// cvar, so the value cannot change inside it.
+///
+/// # Safety
+/// Run on the engine thread with the cvar table stable during lookup.
 pub(crate) unsafe fn sv_highchars_integer() -> c_int {
-    let var = Cvar_FindVar(c"sv_highchars".as_ptr());
+    // SAFETY: static terminated name; the caller serializes the cvar table.
+    let var = unsafe { Cvar_FindVar(c"sv_highchars".as_ptr()) };
 
     if var.is_null() {
         0
     } else {
-        (*var).integer
+        // SAFETY: a hit is a registered cvar, still live on this thread.
+        unsafe { (*var).integer }
     }
 }
 
@@ -165,6 +168,11 @@ const EMPTY: *const c_char = c"".as_ptr();
 //============================================================================
 
 /// `Info_ValueForKey`
+///
+/// # Safety
+/// `s` and `key` must be readable C strings. Serialize access to the four
+/// result slots; do not keep references into a slot across its reuse. A hit
+/// borrows the slot until the fourth following lookup, including misses.
 #[no_mangle]
 pub unsafe extern "C" fn Info_ValueForKey(
     s: *const c_char,
@@ -175,28 +183,38 @@ pub unsafe extern "C" fn Info_ValueForKey(
 
     // The rotation is unconditional and happens before any parsing, so a miss
     // still consumes a slot.
-    INFO_VALUE_INDEX = (INFO_VALUE_INDEX + 1) % 4;
+    // SAFETY: lookups are serialized. Use a raw pointer, not a borrow of the
+    // array: callers may still hold pointers into any of the four slots.
+    let value = unsafe {
+        INFO_VALUE_INDEX = (INFO_VALUE_INDEX + 1) % 4;
+        (&raw mut INFO_VALUE[INFO_VALUE_INDEX]).cast::<c_char>()
+    };
 
-    if *s == BACKSLASH {
-        s = s.add(1);
+    // SAFETY: `s` starts a C string. Only skip a non-NUL separator.
+    if unsafe { *s } == BACKSLASH {
+        s = s.wrapping_add(1);
     }
 
     loop {
-        let value = (&raw mut INFO_VALUE[INFO_VALUE_INDEX]).cast::<c_char>();
-
-        let Some(end) = info_pair::read::<false>(s, &mut pkey, value) else {
+        // SAFETY: each iteration starts at or before NUL. The local key and
+        // rotating slot have WIDTH bytes. For input in that slot, the value
+        // is copied forward from after the key, behind the read cursor.
+        let Some(end) = (unsafe { info_pair::read::<false>(s, &mut pkey, value) }) else {
             return EMPTY;
         };
         s = end;
 
-        if strcmp(key, pkey.as_ptr()) == 0 {
+        // SAFETY: read terminated pkey. Compare now, after any slot write,
+        // rather than keeping a borrow of the caller's key across it.
+        if unsafe { strcmp(key, pkey.as_ptr()) } == 0 {
             return value;
         }
 
-        if *s == 0 {
+        // SAFETY: a successful server read ends on NUL or a separator.
+        if unsafe { *s } == 0 {
             return EMPTY;
         }
-        s = s.add(1);
+        s = s.wrapping_add(1);
     }
 }
 
@@ -205,111 +223,46 @@ pub unsafe extern "C" fn Info_ValueForKey(
 //============================================================================
 
 /// `Info_RemoveKey` -- rewrites the caller's buffer in place.
+///
+/// # Safety
+/// `s` must be an exclusively writable C string and `key` a readable one.
+/// The two raw pointers may overlap; `key` is consumed before mutation.
 #[no_mangle]
 pub unsafe extern "C" fn Info_RemoveKey(s: *mut c_char, key: *const c_char) {
-    let mut pkey = [0 as c_char; MAX_INFO_VALUE];
-    let mut value = [0 as c_char; MAX_INFO_VALUE];
-    let mut s = s;
-
-    if !strstr(key, c"\\".as_ptr()).is_null() {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Can't use a key with a \\\n".as_ptr(),
-        );
+    // SAFETY: the caller supplies a terminated key, read only until the
+    // search ends. In particular, it can be a suffix of the info string.
+    let key = unsafe { CStr::from_ptr(key) }.to_bytes();
+    if key.contains(&b'\\') {
+        // SAFETY: literal format takes no arguments.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Can't use a key with a \\\n".as_ptr()) };
         return;
     }
 
-    loop {
-        // Where this pair begins: the separator that precedes it, or the
-        // pair's own first byte when it is the first pair in the string.  The
-        // memmove below starts here, which is why removing a pair also removes
-        // the separator before it.
-        let start = s;
-        if *s == BACKSLASH {
-            s = s.add(1);
-        }
-
-        let mut o = pkey.as_mut_ptr();
-        while *s != BACKSLASH {
-            if *s == 0 {
-                return;
-            }
-            *o = *s;
-            o = o.add(1);
-            s = s.add(1);
-        }
-        *o = 0;
-        s = s.add(1);
-
-        let mut o = value.as_mut_ptr();
-        while *s != BACKSLASH && *s != 0 {
-            *o = *s;
-            o = o.add(1);
-            s = s.add(1);
-        }
-        *o = 0;
-
-        if strcmp(key, pkey.as_ptr()) == 0 {
-            // memmove from the separator that preceded the pair (or from the
-            // pair itself at the start of the string), NUL included.  This is
-            // the whole in-place mutation boundary: everything after the
-            // removed pair shifts left, and nothing else in the buffer moves.
-            memmove(
-                start.cast::<c_void>(),
-                s.cast::<c_void>(),
-                strlen(s) + 1,
-            );
-            return;
-        }
-
-        if *s == 0 {
-            return;
-        }
-    }
+    // SAFETY: read only through the caller's NUL, before mutating `s`.
+    let info = unsafe { CStr::from_ptr(s) };
+    let Some((start, end)) = text::find(info.to_bytes(), key) else {
+        return;
+    };
+    let size = info.to_bytes_with_nul().len();
+    // SAFETY: both shared borrows have ended. Only the initialized string
+    // including its NUL is needed; the caller grants exclusive write access.
+    let buf = unsafe { slice::from_raw_parts_mut(s.cast::<u8>(), size) };
+    text::remove(buf, start, end);
 }
 
 /// `Info_RemovePrefixedKeys` -- rewrites the caller's buffer in place, possibly
-/// several times: after each removal the walk restarts from `start`.
+/// several times: after each removal the walk restarts from the beginning.
+///
+/// # Safety
+/// `start` must point to an exclusively writable C string.
 #[no_mangle]
 pub unsafe extern "C" fn Info_RemovePrefixedKeys(start: *mut c_char, prefix: c_char) {
-    let mut pkey = [0 as c_char; MAX_INFO_VALUE];
-    let mut value = [0 as c_char; MAX_INFO_VALUE];
-    let mut s = start;
-
-    loop {
-        if *s == BACKSLASH {
-            s = s.add(1);
-        }
-
-        let mut o = pkey.as_mut_ptr();
-        while *s != BACKSLASH {
-            if *s == 0 {
-                return;
-            }
-            *o = *s;
-            o = o.add(1);
-            s = s.add(1);
-        }
-        *o = 0;
-        s = s.add(1);
-
-        let mut o = value.as_mut_ptr();
-        while *s != BACKSLASH && *s != 0 {
-            *o = *s;
-            o = o.add(1);
-            s = s.add(1);
-        }
-        *o = 0;
-
-        if pkey[0] == prefix {
-            Info_RemoveKey(start, pkey.as_ptr());
-            s = start;
-        }
-
-        if *s == 0 {
-            return;
-        }
-    }
+    // SAFETY: measure just the initialized string, then borrow it exclusively
+    // through the terminator. No engine calls occur during compaction.
+    let size = unsafe { CStr::from_ptr(start) }.to_bytes_with_nul().len();
+    // SAFETY: the preceding read has ended and all `size` bytes are writable.
+    let buf = unsafe { slice::from_raw_parts_mut(start.cast::<u8>(), size) };
+    text::remove_prefixed(buf, prefix as u8);
 }
 
 //============================================================================
@@ -324,58 +277,143 @@ const FILTER_BUF: usize = 64;
 const FOUND_BACKSLASH: c_int = 1;
 const FOUND_QUOTE: c_int = 2;
 
-/// `Info_FilterChar`, SERVERONLY variant: the byte to store for `c`, or -1 when
-/// it is dropped.  With sv_highchars set (the default) a byte is kept when it
-/// is > 13, i.e. 14..255 through; with it clear the high bit is stripped and
-/// anything below 32 or above 127 is dropped, which leaves 14..127.
-fn filter_char(highchars: c_int, c: c_int) -> c_int {
-    let mut c = c;
+mod text {
+    #![forbid(unsafe_code)]
 
-    if highchars == 0 {
-        c &= 127;
-        if c < 32 || c > 127 {
-            return -1;
+    use super::{
+        c_char, c_int, CStr, MaybeUninit, FILTER_BUF, FOUND_BACKSLASH, FOUND_QUOTE,
+        MAX_INFO_VALUE, MAX_KEYVALUE,
+    };
+
+    // `start` is the separator before the pair, or zero for a bare first
+    // key. Leave the next separator for the next iteration. A dangling key
+    // is not a pair, but a key followed by an empty value is.
+    fn pair(s: &[u8], start: usize) -> Option<(&[u8], usize)> {
+        let fields = &s[start..];
+        let fields = fields.strip_prefix(b"\\").unwrap_or(fields);
+        let split = fields.iter().position(|&c| c == b'\\')?;
+        let rest = &fields[split + 1..];
+        let value_len = rest.iter().position(|&c| c == b'\\').unwrap_or(rest.len());
+        Some((&fields[..split], s.len() - rest.len() + value_len))
+    }
+
+    pub(super) fn find(s: &[u8], key: &[u8]) -> Option<(usize, usize)> {
+        let mut start = 0;
+        while let Some((pkey, end)) = pair(s, start) {
+            if pkey == key {
+                return Some((start, end));
+            }
+            start = end;
+        }
+        None
+    }
+
+    // Move the suffix including its NUL over the pair and its opening
+    // separator. Do not touch the bytes left behind after the new NUL.
+    pub(super) fn remove(buf: &mut [u8], start: usize, end: usize) {
+        buf.copy_within(end.., start);
+    }
+
+    pub(super) fn remove_prefixed(buf: &mut [u8], prefix: u8) {
+        let mut len = buf.len() - 1;
+        let mut start = 0;
+        while start < len {
+            let Some((pkey, end)) = pair(&buf[..len], start) else { break };
+            if pkey.first().copied().unwrap_or(0) == prefix {
+                remove(&mut buf[..=len], start, end);
+                len -= end - start;
+                start = 0;
+            } else {
+                start = end;
+            }
         }
     }
 
-    if c > 13 {
-        c
-    } else {
-        -1
+    // SERVERONLY: keep bytes above 13, or only 32..=127 after stripping the
+    // high bit when sv_highchars is clear.
+    pub(super) fn filter_char(highchars: c_int, mut c: c_int) -> c_int {
+        if highchars == 0 {
+            c &= 127;
+            if c < 32 || c > 127 {
+                return -1;
+            }
+        }
+        if c > 13 {
+            c
+        } else {
+            -1
+        }
     }
-}
 
-/// `Info_FilterString`: filters all of `src`, stores at most 63 bytes and a
-/// NUL in `out`, ORs FOUND_* into `found` for every filtered byte, and returns
-/// the full filtered length, so an overlong or rejected string is still
-/// measured and scanned to its end.
-unsafe fn filter_string(
-    highchars: c_int,
-    src: *const c_char,
-    out: &mut [u8; FILTER_BUF],
-    found: &mut c_int,
-) -> usize {
-    let mut len = 0;
-    let mut p = src;
-
-    while *p != 0 {
-        let c = filter_char(highchars, *p as u8 as c_int);
-        p = p.add(1);
-        if c < 0 {
-            continue;
+    // Store at most 63 bytes but count and check *every* filtered byte.
+    fn filter_string(
+        highchars: c_int,
+        src: &[u8],
+        out: &mut [u8; FILTER_BUF],
+        found: &mut c_int,
+    ) -> usize {
+        let mut len = 0;
+        for &byte in src {
+            let c = filter_char(highchars, byte as c_int);
+            if c < 0 {
+                continue;
+            }
+            if c == b'\\' as c_int {
+                *found |= FOUND_BACKSLASH;
+            } else if c == b'"' as c_int {
+                *found |= FOUND_QUOTE;
+            }
+            if len < FILTER_BUF - 1 {
+                out[len] = c as u8;
+            }
+            len += 1;
         }
-        if c == b'\\' as c_int {
-            *found |= FOUND_BACKSLASH;
-        } else if c == b'"' as c_int {
-            *found |= FOUND_QUOTE;
-        }
-        if len < FILTER_BUF - 1 {
-            out[len] = c as u8;
-        }
-        len += 1;
+        out[len.min(FILTER_BUF - 1)] = 0;
+        len
     }
-    out[len.min(FILTER_BUF - 1)] = 0;
-    len
+
+    pub(super) fn filter_pair(
+        highchars: c_int,
+        key: &[u8],
+        value: &[u8],
+        fkey: &mut [u8; FILTER_BUF],
+        fvalue: &mut [u8; FILTER_BUF],
+    ) -> Result<(usize, usize), &'static CStr> {
+        let mut found = 0;
+        let keylen = filter_string(highchars, key, fkey, &mut found);
+        let valuelen = filter_string(highchars, value, fvalue, &mut found);
+        if found & FOUND_BACKSLASH != 0 {
+            return Err(c"Can't use keys or values with a \\\n");
+        }
+        if found & FOUND_QUOTE != 0 {
+            return Err(c"Can't use keys or values with a \"\n");
+        }
+        if keylen > MAX_KEYVALUE || valuelen > MAX_KEYVALUE {
+            return Err(c"Keys and values must be < 64 characters.\n");
+        }
+        Ok((keylen, valuelen))
+    }
+
+    // Spare capacity in the caller's buffer need not be initialized.
+    pub(super) fn append(out: &mut [MaybeUninit<u8>], key: &[u8], value: &[u8]) {
+        let mut i = 0;
+        for field in [key, value] {
+            out[i].write(b'\\');
+            i += 1;
+            for &byte in field {
+                out[i].write(byte);
+                i += 1;
+            }
+        }
+        out[i].write(0);
+    }
+
+    pub(super) fn pad(key: &mut [c_char; MAX_INFO_VALUE], len: usize) {
+        if len < 20 {
+            key[len..20].fill(b' ' as c_char);
+            key[20] = 0;
+        }
+    }
 }
 
 /// `Info_SetValueForStarKey` -- the SERVERONLY variant, which is the one hwsv
@@ -390,6 +428,11 @@ unsafe fn filter_string(
 /// deletes the key, as "" does.  A key that filters to "" is handled exactly
 /// as the key "" is: stored as `\\value`, which reads back and removes as the
 /// key "".
+///
+/// # Safety
+/// Run on the engine thread. `s` must be an exclusively writable C string
+/// with space for at least `maxsize` bytes. `key` and `value` must be readable
+/// C strings through filtering; either may point into `s`.
 #[no_mangle]
 pub unsafe extern "C" fn Info_SetValueForStarKey(
     s: *mut c_char,
@@ -397,77 +440,62 @@ pub unsafe extern "C" fn Info_SetValueForStarKey(
     value: *const c_char,
     maxsize: usize,
 ) {
-    // Read once per call rather than per filtered byte as the C does: nothing
-    // between here and the append can set a cvar, so the value cannot change.
-    let highchars = sv_highchars_integer();
+    // SAFETY: the engine thread owns the cvar registry.
+    let highchars = unsafe { sv_highchars_integer() };
     let mut fkey = [0u8; FILTER_BUF];
     let mut fvalue = [0u8; FILTER_BUF];
-    let mut found: c_int = 0;
 
-    let keylen = filter_string(highchars, key, &mut fkey, &mut found);
-    let valuelen = filter_string(highchars, value, &mut fvalue, &mut found);
+    // SAFETY: both inputs are C strings. Finish reading both into local
+    // scratch before any removal, even when either input aliases `s`.
+    let filtered = text::filter_pair(
+        highchars,
+        unsafe { CStr::from_ptr(key) }.to_bytes(),
+        unsafe { CStr::from_ptr(value) }.to_bytes(),
+        &mut fkey,
+        &mut fvalue,
+    );
+    let (keylen, valuelen) = match filtered {
+        Ok(lengths) => lengths,
+        Err(message) => {
+            // SAFETY: all validation errors are literal formats without `%`.
+            unsafe { CON_Printf(PRINT_NORMAL, message.as_ptr()) };
+            return;
+        }
+    };
 
-    if found & FOUND_BACKSLASH != 0 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Can't use keys or values with a \\\n".as_ptr(),
-        );
-        return;
-    }
-
-    if found & FOUND_QUOTE != 0 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Can't use keys or values with a \"\n".as_ptr(),
-        );
-        return;
-    }
-
-    if keylen > MAX_KEYVALUE || valuelen > MAX_KEYVALUE {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Keys and values must be < 64 characters.\n".as_ptr(),
-        );
-        return;
-    }
-
-    // The removal happens before the empty-value early return: setting a key to
-    // "" (or to bytes that all filter away) deletes it.
-    Info_RemoveKey(s, fkey.as_ptr().cast::<c_char>());
+    // SAFETY: the local key is terminated and the caller grants write access
+    // to `s`. Remove first: a value that filters to "" deletes the old pair.
+    unsafe { Info_RemoveKey(s, fkey.as_ptr().cast::<c_char>()) };
     if fvalue[0] == 0 {
         return;
     }
 
-    // >= maxsize, not > maxsize, for the null termination; +1 for each of key
-    // and value for the added `\` characters.  All size_t in the C, so the sum
-    // is computed unsigned here too.
-    if keylen + 1 + valuelen + 1 + strlen(s) >= maxsize {
-        CON_Printf(PRINT_NORMAL, c"Info string length exceeded\n".as_ptr());
+    // SAFETY: removal leaves `s` terminated, possibly at a new position.
+    let len = unsafe { CStr::from_ptr(s) }.to_bytes().len();
+    // The two filtered lengths are <= 63 and a CStr length is < isize::MAX.
+    let added = keylen + 1 + valuelen + 1;
+    if added + len >= maxsize {
+        // SAFETY: literal format takes no arguments.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Info string length exceeded\n".as_ptr()) };
         return;
     }
 
-    // C: `sprintf (s + strlen(s), "\\%s\\%s", fkey, fvalue)`.  Append, do not
-    // overwrite.
-    let mut d = s.add(strlen(s)).cast::<u8>();
-    *d = b'\\';
-    d = d.add(1);
-    for &b in &fkey[..keylen] {
-        *d = b;
-        d = d.add(1);
-    }
-    *d = b'\\';
-    d = d.add(1);
-    for &b in &fvalue[..valuelen] {
-        *d = b;
-        d = d.add(1);
-    }
-    *d = 0;
+    // SAFETY: the check reserves both separators and a new NUL. Only the
+    // suffix starting at the old NUL is borrowed, and it may be uninitialized.
+    let out = unsafe {
+        slice::from_raw_parts_mut(s.add(len).cast::<MaybeUninit<u8>>(), added + 1)
+    };
+    text::append(out, &fkey[..keylen], &fvalue[..valuelen]);
 }
 
 /// `Info_SetValueForKey`.  The `*` test reads the first byte the key will be
 /// stored with (#687): now that the filtered key also removes the old pair, a
 /// dropped byte in front of the `*` (or 0xaa with sv_highchars 0) would
 /// otherwise let a client's setinfo overwrite a server-owned `*` key.
+///
+/// # Safety
+/// Same engine-thread, C string, capacity and overlap requirements as
+/// [`Info_SetValueForStarKey`].
 #[no_mangle]
 pub unsafe extern "C" fn Info_SetValueForKey(
     s: *mut c_char,
@@ -475,73 +503,72 @@ pub unsafe extern "C" fn Info_SetValueForKey(
     value: *const c_char,
     maxsize: usize,
 ) {
-    let highchars = sv_highchars_integer();
+    // SAFETY: the engine thread owns the cvar registry.
+    let highchars = unsafe { sv_highchars_integer() };
     let mut k = key;
     let mut c: c_int = -1;
 
-    while *k != 0 && c < 0 {
-        c = filter_char(highchars, *k as u8 as c_int);
-        k = k.add(1);
+    while c < 0 {
+        // SAFETY: advance only past a non-NUL byte of the caller's key.
+        let byte = unsafe { *k };
+        if byte == 0 {
+            break;
+        }
+        c = text::filter_char(highchars, byte as u8 as c_int);
+        k = k.wrapping_add(1);
     }
     if c == b'*' as c_int {
-        CON_Printf(PRINT_NORMAL, c"Can't set * keys\n".as_ptr());
+        // SAFETY: literal format takes no arguments.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Can't set * keys\n".as_ptr()) };
         return;
     }
 
-    Info_SetValueForStarKey(s, key, value, maxsize);
+    // SAFETY: the caller provides the same buffers and engine-thread access.
+    unsafe { Info_SetValueForStarKey(s, key, value, maxsize) };
 }
 
 /// `Info_Print`
+///
+/// # Safety
+/// Run on the engine thread. `s` must remain a readable C string, including
+/// after each console callback returns.
 #[no_mangle]
 pub unsafe extern "C" fn Info_Print(s: *const c_char) {
-    let mut key = [0 as c_char; MAX_INFO_VALUE];
-    let mut value = [0 as c_char; MAX_INFO_VALUE];
+    let mut field = [0 as c_char; MAX_INFO_VALUE];
     let mut s = s;
-
-    if *s == BACKSLASH {
-        s = s.add(1);
+    // SAFETY: `s` starts a C string. Skip only a non-NUL separator.
+    if unsafe { *s } == BACKSLASH {
+        s = s.wrapping_add(1);
     }
 
-    while *s != 0 {
-        let mut o = key.as_mut_ptr();
-        while *s != 0 && *s != BACKSLASH {
-            *o = *s;
-            o = o.add(1);
-            s = s.add(1);
+    // SAFETY: each step advances to a delimiter or just past a separator.
+    while unsafe { *s } != 0 {
+        // SAFETY: the input is terminated and separate from local scratch.
+        let (len, boundary) = unsafe { info_pair::field(s, &mut field) };
+        if boundary != 0 && boundary != BACKSLASH {
+            return;
         }
+        s = s.wrapping_add(len);
+        text::pad(&mut field, len);
+        // SAFETY: field is terminated after padding. Only local scratch is
+        // passed to the console; no reference into `s` crosses the callback.
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), field.as_ptr()) };
 
-        let l = o.offset_from(key.as_ptr());
-        if l < 20 {
-            // Pad the key to 20 columns, then terminate at key[20] rather than
-            // at o -- the C writes the terminator there in both branches.
-            memset(
-                o.cast::<c_void>(),
-                b' ' as c_int,
-                (20 - l) as usize,
-            );
-            key[20] = 0;
-        } else {
-            *o = 0;
-        }
-        CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), key.as_ptr());
-
-        if *s == 0 {
-            CON_Printf(PRINT_NORMAL, c"MISSING VALUE\n".as_ptr());
+        // SAFETY: the caller keeps this cursor readable across console output.
+        if unsafe { *s } == 0 {
+            // SAFETY: literal format takes no arguments.
+            unsafe { CON_Printf(PRINT_NORMAL, c"MISSING VALUE\n".as_ptr()) };
             return;
         }
 
-        let mut o = value.as_mut_ptr();
-        s = s.add(1);
-        while *s != 0 && *s != BACKSLASH {
-            *o = *s;
-            o = o.add(1);
-            s = s.add(1);
+        s = s.wrapping_add(1);
+        // SAFETY: just skipped a non-NUL byte; scratch is still disjoint.
+        let (len, boundary) = unsafe { info_pair::field(s, &mut field) };
+        if boundary != 0 && boundary != BACKSLASH {
+            return;
         }
-        *o = 0;
-
-        if *s != 0 {
-            s = s.add(1);
-        }
-        CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), value.as_ptr());
+        s = s.wrapping_add(len + usize::from(boundary == BACKSLASH));
+        // SAFETY: the just-read value is a terminated local string for `%s`.
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s\n".as_ptr(), field.as_ptr()) };
     }
 }

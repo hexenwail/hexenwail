@@ -6,6 +6,8 @@
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int};
 
 extern "C" {
@@ -19,6 +21,7 @@ pub(crate) struct Endpoint {
     pub port: u16,
 }
 
+#[forbid(unsafe_code)]
 impl Endpoint {
     /// Hexen II distinguishes a port mismatch from a different host.
     /// HexenWorld only needs to know whether the result is zero.
@@ -29,15 +32,21 @@ impl Endpoint {
             (self.port != other.port) as c_int
         }
     }
+}
 
+impl Endpoint {
     /// Each API owns a separate static result; the caller supplies its buffer.
+    ///
+    /// # Safety
+    /// `dst` must be writable for N bytes without aliasing `self` or a live
+    /// result borrow. The next call on that buffer overwrites the result.
     pub unsafe fn format<const N: usize>(&self, dst: *mut [c_char; N]) -> *const c_char {
         const { assert!(N >= 22) }; // 255.255.255.255:65535 and the terminator
         let [a, b, c, d] = self.ip.map(c_int::from);
-        q_snprintf(
-            dst.cast(), N, c"%i.%i.%i.%i:%i".as_ptr(),
-            a, b, c, d, u16::from_be(self.port) as c_int,
-        );
+        let port = c_int::from(u16::from_be(self.port));
+        // SAFETY: N covers the longest endpoint, and all five %i arguments
+        // are promoted C ints. q_snprintf retains neither pointer.
+        unsafe { q_snprintf(dst.cast(), N, c"%i.%i.%i.%i:%i".as_ptr(), a, b, c, d, port) };
         dst.cast()
     }
 }

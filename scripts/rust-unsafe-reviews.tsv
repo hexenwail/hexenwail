@@ -1,7 +1,25 @@
 # Latest explicit boundary review per module (#2097). See CONTRIBUTING.md.
 # Reusing the base revision's rationale does not authorize another change.
 #module (repository relative)	issue: invariant justifying the unsafe change
-engine/rust/src/msg_io.rs	#2112: The engine thread serializes scalar reads and keeps the selected descriptor and its initialized cursize bytes stable; the adapter borrows only that extent without callbacks and updates only the cursor or sticky error.
+engine/rust/src/huffman.rs	#2112: Input spans cover the specified packet and the caller supplies room for the result. Traverse initialized codec tables and bound each decoded write by the output limit.
+engine/rust/src/info_pair.rs	#2112: Read only through the next field delimiter or NUL. When the input aliases the rotating scratch slot, forward writes must not overwrite unread bytes.
+engine/rust/src/info_str.rs	#2112: Host strings are terminated and mutations fit the supplied capacity. Copy overlapping tails in place and keep rotating result buffers independent of the source walk.
+engine/rust/src/msg_io.rs	#2112: The engine owns the active message and cursor. Read only initialized bytes, preserve sticky failures, and write only into space reserved for each field.
+engine/rust/src/net_chan.rs	#2112: Caller supplies a live channel with initialized queues; bound the header and both payloads by the current packet buffer and release views before transmission.
+engine/rust/src/net_dgrm_control.rs	#2112: Parse only the received control message and end access to global packet state before invoking a driver or building the reply.
+engine/rust/src/net_dgrm_control/client.rs	#2112: Copy reply fields out of the active message before polling again; driver callbacks may replace message and address state.
+engine/rust/src/net_dgrm_h2.rs	#2112: Read only bytes received from the driver. Validate fragment and queue lengths against the backing storage before copying or advancing sequence state.
+engine/rust/src/net_dispatch_h2.rs	#2112: Dispatch through the selected initialized driver for a live socket. Its callbacks can recycle sockets, so no exclusive borrow crosses dispatch.
+engine/rust/src/net_ipv4.rs	#2112: The address formatter receives N writable bytes disjoint from its input and passes the actual capacity and promoted octets to the synchronous formatter.
+engine/rust/src/net_lifecycle_h2.rs	#2112: Initialize drivers on the host thread and never retain socket list borrows across polling, connection or shutdown callbacks.
+engine/rust/src/net_loop_h2.rs	#2112: Linked local sockets own their queues until disconnect. Include the full four-byte header and aligned padding in capacity checks before writing.
+engine/rust/src/net_main_h2.rs	#2112: The host serializes updates to the active and free socket lists; poll nodes must remain live until removal before callback dispatch.
+engine/rust/src/net_state_h2.rs	#2112: Engine-owned network configuration and socket state are accessed on the host thread and names refer to terminated storage.
+engine/rust/src/net_udp_h2.rs	#2112: A live H2 socket and its address belong to the driver; only initialized address bytes and the reported packet length may be read.
+engine/rust/src/net_udp_hw.rs	#2112: The HW driver owns the sockets and receive buffer. Publish sender and packet state only for a completed read and never keep a borrow across network callbacks.
+engine/rust/src/net_udp_socket.rs	#2112: Pass platform-sized handles unchanged and provide address and packet spans for the duration of each synchronous socket call.
+engine/rust/src/net_win_h2.rs	#2112: On the network thread, pair each successful Winsock startup with cleanup and use only the installed driver table and live socket handles.
+engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A reservation can restart at offset zero; recompute the print destination after overflow instead of writing before the allocation.
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
 engine/rust/src/cl_parse_h2.rs	#2136: On the engine thread, distinct origin and angle histories each borrow two initialized samples; the shared update retains no pointer and runs no callback.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.

@@ -253,7 +253,7 @@ MUTANTS = [
     ("the Rust module reports every payload sent",
      lambda s: sub(s, RS, "        sent_unreliable as c_int\n", "        1\n")),
     ("the Rust module reports an overflowed channel as sent",
-     lambda s: sub(s, RS, "            );\n            return 0;\n        }", "            );\n            return 1;\n        }")),
+     lambda s: sub(s, RS, "            }\n            return 0;\n        }", "            }\n            return 1;\n        }")),
     ("the C reference returns nothing",
      lambda s: sub(s, NETCHAN_C, "\treturn sent_unreliable;\n}", "}")),
     ("net.h declares it void",
