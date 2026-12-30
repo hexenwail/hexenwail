@@ -1388,6 +1388,33 @@ static void prediction_pose (void)
 	assert (!memcmp (cl.velocity, pose.velocity, sizeof(vec3_t)) && cl.mvelocity[0][0] == 88);
 }
 
+static void render_model_selection (void)
+{
+	hwcl_player_presentation_t player = {.playerclass = MAX_PLAYER_CLASS};
+	qmodel_t *first = player_models[0], *last = player_models[MAX_PLAYER_CLASS - 1];
+	qmodel_t *cached = cl.model_precache[MAX_MODELS - 1];
+	qmodel_t fallback = {0};
+
+	player_models[0] = &model;
+	player_models[MAX_PLAYER_CLASS - 1] = &fallback;
+	cl.model_precache[MAX_MODELS - 1] = &model;
+	assert (HWCL_RenderModel (MAX_MODELS - 1, &player) == &model);
+	assert (HWCL_RenderModel (MAX_MODELS - 1, NULL) == &model);
+	cl.model_precache[MAX_MODELS - 1] = NULL;
+	assert (!HWCL_RenderModel (MAX_MODELS - 1, &player));
+	assert (!HWCL_RenderModel (0, NULL) && !HWCL_RenderModel (MAX_MODELS, NULL));
+	assert (HWCL_RenderModel (0, &player) == &fallback);
+	assert (HWCL_RenderModel (MAX_MODELS, &player) == &fallback);
+	player.playerclass = MAX_PLAYER_CLASS + 1;
+	assert (HWCL_RenderModel (-1, &player) == &model);
+	player.playerclass = 0;
+	assert (HWCL_RenderModel (0, &player) == &model);
+
+	cl.model_precache[MAX_MODELS - 1] = cached;
+	player_models[0] = first;
+	player_models[MAX_PLAYER_CLASS - 1] = last;
+}
+
 static void weapon_pose (void)
 {
 	qmodel_t weapon = {0};
@@ -1528,6 +1555,7 @@ int main (void)
 	plaques ();
 	display_messages ();
 	hw_inventory ();
+	render_model_selection ();
 	weapon_pose ();
 	camera_pose ();
 	player_view_baseline ();

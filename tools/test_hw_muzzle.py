@@ -1725,10 +1725,10 @@ static void HWCL_ApplyPlayerPresentation (int slot, entity_t *ent) { (void) slot
 static qmodel_t *ent_models[16];
 """
 ENT_STUBS_2 = r"""
-static qmodel_t *HWCL_ModelForEntity (const hwcl_entity_state_t *state, qboolean player)
+static qmodel_t *HWCL_RenderModel (int index, const void *player)
 {
 	(void) player;
-	return state->modelindex > 0 && state->modelindex < 16 ? ent_models[state->modelindex] : NULL;
+	return index > 0 && index < 16 ? ent_models[index] : NULL;
 }
 """
 

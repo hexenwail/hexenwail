@@ -144,8 +144,7 @@ fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
 }
 
-#[export_name = "HWCL_ClampPlayerClass"]
-extern "C" fn player_class(class: i32) -> i32 {
+fn player_class(class: i32) -> i32 {
     if (1..=5).contains(&class) { class } else { 1 }
 }
 
@@ -535,6 +534,20 @@ static mut cl_protocol: i32 = 0;
 static mut LastServerMessageSize: i32 = 0;
 #[no_mangle]
 static mut player_models: [Model; 5] = [ptr::null_mut(); 5];
+
+// An explicit precache index wins even if that model failed to load.
+// Only players with absent or out-of-range indices use the class model.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_RenderModel"]
+unsafe extern "C" fn render_model(index: i32, player: Option<&Presentation>) -> Model {
+    if (1..MODELS).contains(&index) {
+        return *F.models.add(index as usize);
+    }
+    match player {
+        Some(p) => player_models[(player_class(p.class) - 1) as usize],
+        None => ptr::null_mut(),
+    }
+}
 
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]

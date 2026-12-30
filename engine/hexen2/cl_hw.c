@@ -171,7 +171,7 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern int HWCL_ClampPlayerClass (int playerclass);
+extern qmodel_t *HWCL_RenderModel (int index, const hwcl_player_presentation_t *player);
 extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
 		int fallback);
 extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
@@ -809,11 +809,8 @@ extern void HWCL_ApplyWeaponFields (entity_t *view, const hwcl_entity_state_t *s
 
 static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 {
-	int modelindex = hwcl_server_state.stats[STAT_WEAPON];
-	qmodel_t *model = NULL;
+	qmodel_t *model = HWCL_RenderModel (hwcl_server_state.stats[STAT_WEAPON], NULL);
 
-	if (modelindex > 0 && modelindex < MAX_MODELS)
-		model = cl.model_precache[modelindex];
 	R_SetViewModel (&cl.viewent, model);
 	/* HexenWorld mods can change the weapon model and weaponframe on separate
 	 * reliable/unreliable paths.  Siege in particular can momentarily pair
@@ -827,21 +824,6 @@ static void HWCL_ApplyViewModel (const hwcl_entity_state_t *state)
 #include "cl_hw_effects.inc"
 
 
-static qmodel_t *HWCL_ModelForEntity (const hwcl_entity_state_t *state,
-		qboolean player)
-{
-	int playerclass;
-
-	if (state->modelindex > 0 && state->modelindex < MAX_MODELS)
-		return cl.model_precache[state->modelindex];
-	if (!player)
-		return NULL;
-
-	playerclass = HWCL_ClampPlayerClass (
-		hwcl_player_presentation[state - hwcl_server_state.players].playerclass);
-	return player_models[playerclass - 1];
-}
-
 static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 		qboolean player, qboolean new_update)
 {
@@ -851,7 +833,7 @@ static void HWCL_CopyEntity (int entitynum, const hwcl_entity_state_t *state,
 	qboolean model_changed;
 	qboolean reset;
 
-	model = HWCL_ModelForEntity (state, player);
+	model = HWCL_RenderModel (state->modelindex, player ? &hwcl_player_presentation[entitynum - 1] : NULL);
 	was_on = (ent->baseline.flags & BE_ON) != 0;
 	model_changed = ent->model != model;
 	if (model_changed && ent->efrag)
