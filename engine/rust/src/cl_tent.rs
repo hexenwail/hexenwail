@@ -1181,7 +1181,8 @@ extern "C" fn try_read_emitter(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     distance: extern "C" fn() -> i32, duration: extern "C" fn() -> f32,
     read_ok: extern "C" fn() -> i32,
-    spawn: extern "C" fn(i32, &Vec3, f32) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    spawn: extern "C" fn(*mut u8, i32, &Vec3, f32),
     explode: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -1191,8 +1192,11 @@ extern "C" fn try_read_emitter(
     // sentinel. Only the protocol reader can distinguish a short packet.
     let parameter = if meteor { distance() as f32 } else { duration() };
     if read_ok() == 0 { return 0; }
-    let status = spawn(if meteor { 65 } else { 63 }, &pos, parameter);
-    if status != 0 || !meteor { return status; }
+    let mut model = core::ptr::null_mut();
+    let status = resolve(if meteor { 65 } else { 63 }, &mut model);
+    if status != 0 { return status; }
+    if !model.is_null() { spawn(model, meteor as i32, &pos, parameter); }
+    if !meteor { return 0; }
     // A missing emitter still sounds; a cancelled load does not.
     explode(&mut pos)
 }
@@ -1217,12 +1221,18 @@ extern "C" fn init_emitter(
 #[export_name = "HWCL_TryTeleportPuff"]
 extern "C" fn try_teleport_puff(
     parent: *mut u8, now: f64, dt: f64, end: f64,
-    stop: extern "C" fn(*mut u8), emit: extern "C" fn(*mut u8) -> i32,
+    stop: extern "C" fn(*mut u8), resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, *mut u8),
 ) -> i32 {
     // Stop future ticks before attempting the final puff. Allocation can
     // replace the parent, so never clear its callback after emission.
     if end - now <= 1.2 { stop(parent); }
-    if puff_tick(now, dt, 3) { emit(parent) } else { 0 }
+    if !puff_tick(now, dt, 3) { return 0; }
+    let mut model = core::ptr::null_mut();
+    let status = resolve(64, &mut model);
+    if status != 0 { return status; }
+    if !model.is_null() { emit(parent, model); }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

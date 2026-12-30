@@ -2833,6 +2833,15 @@ static void test_effects (void)
 				ex->data == -131071 && !ex->flags && ex->startTime == cl.time && ex->endTime == cl.time + .4,
 				"unlit meteor emitter keeps signed long and fixed lifetime", missing);
 	}
+	reset_world ();
+	models_missing = true;
+	begin (HWTE_TELEPORT_LINGER);
+	put_coord3 (10, -20, 30);
+	put_short (16);
+	run_exact (HWTE_TELEPORT_LINGER, "missing teleport linger model");
+	expect (mod_calls == 1 && !live_explosions () && !impact.calls[0],
+			"missing teleport emitter neither allocates nor plays meteor sound", -1);
+
 	for (int ticks = -1; ticks <= 1; ++ticks)
 	{
 		reset_world ();
