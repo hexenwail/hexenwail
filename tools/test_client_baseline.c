@@ -1655,6 +1655,46 @@ static void player_view_baseline (void)
 	cl.viewentity = old_view;
 }
 
+static void precache_lists (void)
+{
+	char names[4][MAX_QPATH] = {"reserved", "", "", "guard"};
+	byte legacy[] = {'a', 0, 'b', 0, 'c', 0, 0, svc_nop};
+	byte chunk[] = {1, 0, 0, 0, 'x', 0, 0, 9, 0, 0, 0, svc_nop};
+	byte full[] = {2, 0, 0, 0, 'z', 0, 0, 0, 0, 0, 0, svc_nop};
+	byte invalid[][4] = {{3, 0, 0, 0}, {255, 255, 255, 255}, {255, 255, 255, 127}};
+	byte longname[MAX_QPATH + 5];
+	int next = -1;
+
+	packet_begin (legacy, sizeof(legacy));
+	assert (HWCL_ReadPrecacheList (names, 3, false, &next) == 3);
+	assert (!next && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
+	packet_begin (chunk, sizeof(chunk));
+	assert (HWCL_ReadPrecacheList (names, 3, true, &next) == 3);
+	assert (next == 9 && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	packet_begin (full, sizeof(full));
+	assert (HWCL_ReadPrecacheList (names, 3, true, &next) == 3);
+	assert (!next && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	for (int i = 0; i < 3; i++)
+	{
+		packet_begin (invalid[i], 4);
+		assert (HWCL_ReadPrecacheList (names, 3, true, &next) == -1);
+	}
+	next = 23;
+	for (int len = 4; len < 11; len++)
+	{
+		packet_begin (chunk, len);
+		assert (!HWCL_ReadPrecacheList (names, 3, true, &next));
+		assert (msg_badread && next == 23);
+	}
+	memset (longname, 'p', sizeof(longname));
+	longname[MAX_QPATH + 2] = longname[MAX_QPATH + 3] = 0;
+	longname[MAX_QPATH + 4] = svc_nop;
+	packet_begin (longname, sizeof(longname));
+	assert (HWCL_ReadPrecacheList (names, 3, false, &next) == 2);
+	assert (strlen(names[1]) == MAX_QPATH - 1 && MSG_ReadByte () == svc_nop);
+	assert (!strcmp(names[0], "reserved") && !strcmp(names[3], "guard"));
+}
+
 static void packed_models (void)
 {
 	qmodel_t *ravens[2], *missiles[2];
@@ -1708,7 +1748,6 @@ static void packed_poses (void)
 	unsigned int handed = 0;
 	vec3_t angles = {7, 0, 0};
 
-	packed_models ();
 
 	assert (!HWCL_AdvancePackedFrame (angles, 0.125, 0, &handed));
 	assert (angles[0] == 7 && angles[1] == 37.5f && angles[2] == 50);
@@ -1762,6 +1801,8 @@ int main (void)
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
+	precache_lists ();
+	packed_models ();
 	packed_poses ();
 	lightstyles ();
 	scoreboard_updates ();
