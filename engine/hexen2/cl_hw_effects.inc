@@ -81,20 +81,6 @@
 #define CE_HWDRILLA 54
 #define CE_DEATHBUBBLES 55
 
-static void HWCL_SkipXbowBolts (int turned)
-{
-	int i;
-
-	for (i = 0; i < 5; i++)
-	{
-		if (turned & (1 << i))
-		{
-			HWCL_SkipCoords (3);
-			HWCL_SkipAngles (2);
-		}
-	}
-}
-
 static qboolean HWCL_ParseEffectPayload (int type)
 {
 	switch (type)
@@ -219,24 +205,8 @@ static qboolean HWCL_ParseEffectPayload (int type)
 		HWCL_SkipFloats (3);
 		break;
 	case CE_HWSHEEPINATOR:
-		HWCL_SkipCoords (3);
-		HWCL_SkipAngles (2);
-		{
-			int turned = MSG_ReadByte ();
-			MSG_ReadByte ();
-			HWCL_SkipXbowBolts (turned);
-		}
-		break;
 	case CE_HWXBOWSHOOT:
-		HWCL_SkipCoords (3);
-		HWCL_SkipAngles (2);
-		MSG_ReadByte ();
-		MSG_ReadByte ();
-		{
-			int turned = MSG_ReadByte ();
-			MSG_ReadByte ();
-			HWCL_SkipXbowBolts (turned);
-		}
+		CL_SkipHWVolley (type == CE_HWSHEEPINATOR);
 		break;
 	default:
 		return false;

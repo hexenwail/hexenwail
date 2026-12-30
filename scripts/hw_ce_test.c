@@ -45,7 +45,7 @@ static unsigned char	buf[4096];
 static int		buf_len, msg_readcount;
 static qboolean		msg_badread;
 
-static int MSG_ReadByte (void)
+int MSG_ReadByte (void)
 {
 	if (msg_readcount + 1 > buf_len)
 	{
@@ -68,12 +68,12 @@ static int MSG_ReadShort (void)
 	return v;
 }
 
-static float MSG_ReadCoord (void)
+float MSG_ReadCoord (void)
 {
 	return MSG_ReadShort () * (1.0f / 8.0f);
 }
 
-static float MSG_ReadAngle (void)
+float MSG_ReadAngle (void)
 {
 	return MSG_ReadByte () * (360.0f / 256.0f);
 }
@@ -136,6 +136,7 @@ static void Con_Printf (const char *fmt, ...) { (void)fmt; printf_calls++; }
  * understands the volley wire format but has no crossbow renderer. */
 static int xbow_renderer = CE_HW_XBOWSHOOT;
 extern int HWCL_TranslateEffectType (int wire);
+extern void CL_SkipHWVolley (int sheep);
 static int available_renderer (int wire)
 {
 	int kind = HWCL_TranslateEffectType (wire);
