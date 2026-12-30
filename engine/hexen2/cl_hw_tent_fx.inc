@@ -578,6 +578,20 @@ static void HWCL_EmitGrenade (hwcl_explosion_t *missile, const void *motion, int
 		missile->frameFunc = HWCL_MultiGrenadePieceThink;
 }
 
+static void HWCL_EmitGrenadePiece (hwcl_explosion_t *parent, qmodel_t *model, int kind)
+{
+	hwcl_explosion_t *missile = HWCL_AllocExplosion ();
+	missile->model = model;
+	/* Allocation may have replaced the parent. Read its state only now. */
+	VectorCopy (parent->origin, missile->origin);
+	if (kind == 1)
+		missile->frameFunc = HWCL_MultiGrenadePiece2Think;
+	else if (kind == 2)
+		missile->frameFunc = HWCL_MultiGrenadePieceThink;
+	missile->data = HWCL_LaunchGrenadePiece (missile, cl.time, model->numframes,
+			kind, parent->data, rand, RAND_MAX);
+}
+
 static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
