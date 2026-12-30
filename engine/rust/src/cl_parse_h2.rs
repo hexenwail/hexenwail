@@ -405,6 +405,8 @@ extern "C" {
     fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     fn Host_TryPacketPrint(text: *const c_char) -> i32;
+    fn Host_TryPacketDebug(text: *const c_char) -> i32;
+    fn Host_TryAddEfrags(entity: *mut u8) -> i32;
     static mut sv_kingofhill: i32;
     static mut v_punchangles: [Vec3; 2];
     static mut intro_playing: i32;
@@ -898,10 +900,9 @@ unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
     Ok(())
 }
 
-// Both hosts have already accepted the model and populated the baseline.
-// HW clears the slot first; H2 may retain alpha and effects across reuse.
-#[export_name = "CL_ApplyStaticBaseline"]
-unsafe extern "C" fn apply_static(e: *mut u8) {
+// Both clients have consumed the record and accepted the model. H2 keeps
+// alpha and effects across reuse; HW has already cleared the whole slot.
+unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {
     let b = &field!(e, baseline, Base).values;
     field!(e, model, Model) = *F.models.add(b.model as usize);
     field!(e, frame, i32) = b.frame as i32;
@@ -914,6 +915,11 @@ unsafe extern "C" fn apply_static(e: *mut u8) {
     field!(e, alpha, u8) = b.alpha;
     field!(e, origin, Vec3) = b.origin;
     field!(e, angles, Vec3) = b.angles;
+    if hw {
+        field!(e, sourcecolormap, *mut u8) = *H2_ParseRenderer.colors;
+        if field!(e, model, Model).is_null() || (*F.world).is_null() { return 0; }
+    }
+    Host_TryAddEfrags(e)
 }
 
 impl Packet {
@@ -942,7 +948,6 @@ impl Packet {
             return BadBaseline;
         }
         if numbered { return Done; }
-        apply_static(e);
         Static
     }
 
@@ -1771,6 +1776,39 @@ macro_rules! report {
     }};
 }
 
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_TryStatic"]
+unsafe extern "C" fn hw_static() -> i32 {
+    use crate::cl_entities_hw::{Entity, HWCL_ReadBaseline};
+
+    // Drain the unnumbered prespawn record even on overflow or a bad model:
+    // the reliable stream can carry "cmd spawn" immediately after it.
+    let mut state = Entity::default();
+    HWCL_ReadBaseline(&mut state, 0);
+    let slot = *F.num_statics;
+    if slot >= MAX_STATICS {
+        return Host_TryPacketPrint(c"Too many HexenWorld static entities\n".as_ptr());
+    }
+
+    *F.num_statics = slot + 1;
+    let e = F.statics.add(slot as usize * F.stride);
+    ptr::write_bytes(e, 0, F.stride);
+    field!(e, baseline, Base).values = Values {
+        model: state.model as i16, frame: state.frame as u8, colormap: state.colormap as u8,
+        skin: state.skin as u8, scale: state.scale as u8, drawflags: state.drawflags as u8,
+        abslight: state.abslight as u8, origin: state.origin, angles: state.angles,
+        ..Values::default()
+    };
+    if msg_badread != 0 { return 0; }
+    if !(0..MODELS).contains(&state.model) {
+        report!(Host_TryPacketPrint, c"HexenWorld static has bad model index %d\n", state.model);
+        return 0;
+    }
+    report!(Host_TryPacketDebug, c"HexenWorld static %d: model %d frame %d scale %d\n",
+            slot + 1, state.model, state.frame, state.scale);
+    activate_static(e, true)
+}
+
 #[export_name = "CL_TryBeginSounds"]
 unsafe extern "C" fn begin_sounds(clear_slots: i32) -> i32 {
     invoke!(S_ClearPrecache);
@@ -1824,7 +1862,6 @@ unsafe extern "C" fn build_world() -> i32 {
 pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     extern "C" {
         fn Host_TryPacketMap(text: *const c_char) -> i32;
-        fn Host_TryPacketDebug(text: *const c_char) -> i32;
         fn Host_TryPacketTrace(text: *const c_char) -> i32;
         fn Host_TryResetMapReport() -> i32;
         fn Host_TryServerBanner(text: *const c_char, local: i32) -> i32;
@@ -1849,7 +1886,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Sys_DoubleTime() -> f64;
         fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
-        fn Host_TryAddEfrags(entity: *mut u8) -> i32;
         fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
         fn SCR_CenterPrint(text: *const c_char);
         fn Cbuf_AddText(text: *const c_char);
@@ -1943,7 +1979,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Translate => checked!(CL_TryNewTranslation(packet.x)),
             NewEntity => checked!(Host_TryIndex(CL_Muzzle_NewEntity, packet.num)),
             Removed => checked!(Host_TryIndex(CL_Muzzle_Removed, packet.num)),
-            Static => checked!(Host_TryAddEfrags(F.statics.add(packet.x as usize * F.stride))),
+            Static => checked!(activate_static(F.statics.add(packet.x as usize * F.stride), false)),
             LoadWorld => checked!(load_world(F.map_name, packet.s, F.models.add(1))),
             LoadModel => checked!(Host_TryLoadModel(packet.s, F.models.add(packet.index as usize))),
             FindModel => checked!(Host_TryFindModel(packet.s, F.models.add(packet.index as usize))),
