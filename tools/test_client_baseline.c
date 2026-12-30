@@ -110,6 +110,7 @@ static void statics (int hw, int js)
 	parse_static(hw);
 	assert(cl.num_statics == 1 && linked == ent && ent->model == &model);
 	assert(b->modelindex == 300 && b->colormap == 213 && ent->colormap == colors);
+	if (hw) assert(ent->sourcecolormap == colors);
 	assert(b->frame == 255 && ent->frame == 255 && b->skin == 19 && ent->skinnum == 19);
 	assert(b->scale == 170 && ent->scale == 170 && b->drawflags == 128 && ent->drawflags == 128);
 	assert(b->abslight == 97 && ent->abslight == 97);
@@ -771,12 +772,54 @@ static void hw_inventory (void)
 	assert (hwcl_local_movetype == 5 && hwcl_local_hasted == 1.5f);
 }
 
+static void hw_hud (void)
+{
+	int stats[MAX_CL_STATS] = {0};
+	int flags = 0x104;
+	vec3_t angles;
+	byte buf[] = {31, 255, 32, 1, 2, 3, 4, 0, 254, 255, 255, 255,
+		      0x81, 4, 32, 192, 224, svc_stufftext};
+	packet_begin (buf, sizeof(buf));
+	HWCL_ReadStat (stats, true);
+	HWCL_ReadStat (stats, false); /* discard invalid index and its long */
+	HWCL_ReadStat (stats, false);
+	assert (stats[31] == 255 && stats[0] == -2);
+	CL_ReadViewFlags (&flags, false);
+	CL_ReadViewFlags (&flags, true);
+	assert (flags == 0x181);
+	HWCL_ReadViewAngles (angles);
+	assert (angles[0] == 45 && angles[1] == -90 && angles[2] == -45);
+	aligned ();
+	buf[0] = 255;
+	packet_begin (buf, 2);
+	HWCL_ReadStat (stats, true);
+	assert (!msg_badread && msg_readcount == 2);
+	buf[0] = 1;
+	packet_begin (buf, 4);
+	HWCL_ReadStat (stats, false);
+	assert (msg_badread && stats[1] == -1 && msg_readcount == 1);
+}
+
+static void hw_appearance (void)
+{
+	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
+	assert (HWCL_SetPlayerPresentation (0, "paladin", 0, -1, 11));
+	assert (p->playerclass == 1 && p->topcolor == 0 && p->bottomcolor == 0);
+	p->translation_dirty = false;
+	assert (!HWCL_SetPlayerPresentation (0, "paladin", 1, 0, 0));
+	assert (!p->translation_dirty);
+	assert (HWCL_SetPlayerPresentation (0, "paladin", 1, 10, 1));
+	assert (p->translation_dirty && p->topcolor == 10 && p->bottomcolor == 1);
+}
+
 int main (void)
 {
 	const int h2[] = {18, 19, 20, 21, 100};
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
+	hw_hud ();
+	hw_appearance ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();
 	world_fx ();
