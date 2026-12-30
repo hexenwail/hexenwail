@@ -575,13 +575,13 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 	for (int i = 0; i < count; ++i)
 	{
 		int rolls[10];
-		hwcl_explosion_t *ex = HWCL_NewExplosion (ice ? HWM_SHARD : HWM_TEMPMETR);
+		hwcl_explosion_t *ex = HWCL_NewExplosion (model);
 		if (!ex)
 			break;
 		for (int j = 0; j < 10; ++j)
 			rolls[j] = rand();
 		VectorCopy (pos, ex->origin);
-		HWCL_LaunchImpactChunk (ex, cl.time, ice, shatter, rolls);
+		HWCL_LaunchImpactChunk (ex, cl.time, material, shatter, rolls);
 		ex->frameFunc = HWCL_ChunkThink;
 		ex->exflags = HWEX_ROTATE;
 		ex->data = material;
@@ -1042,7 +1042,6 @@ extern void HWCL_SpiralFlame (hwcl_explosion_t *ex, const vec3_t right, const ve
 
 extern void HWCL_AcidBurst (hwcl_explosion_t *ex, double now, int frames,
 		int full, int light, int scale, int delay);
-extern void HWCL_AcidChunk (hwcl_explosion_t *ex, double now, const int rolls[10]);
 
 static void HWCL_AcidImpact (vec3_t pos, int type)
 {

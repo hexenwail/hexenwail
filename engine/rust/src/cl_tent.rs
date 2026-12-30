@@ -266,10 +266,14 @@ extern "C" fn launch_bone_piece(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchImpactChunk"]
 extern "C" fn launch_impact_chunk(
-    ex: &mut ExplosionMotion, now: f64, ice: i32, shatter: i32, rolls: &[i32; 10],
+    ex: &mut ExplosionMotion, now: f64, material: i32, shatter: i32, rolls: &[i32; 10],
 ) {
-    // Both effects draw velocity, orientation, spin, then scale in that order.
-    let (spread, lift, spin) = if ice != 0 { (500, -50, 1) } else { (200, 150, 4) };
+    // All three draw velocity, orientation, spin, then scale.
+    let (spread, lift, spin) = match material {
+        ICE => (500, -50, 1),
+        ACID => (250, 200, 4),
+        _ => (200, 150, 4), // meteor
+    };
     ex.velocity[0] = (rolls[0] % (2 * spread) - spread) as f32;
     ex.velocity[1] = (rolls[1] % (2 * spread) - spread) as f32;
     ex.velocity[2] = (rolls[2] % 200 + lift) as f32;
@@ -279,7 +283,7 @@ extern "C" fn launch_impact_chunk(
     }
     ex.skin = 0;
     ex.start = now;
-    if ice != 0 {
+    if material == ICE {
         ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
         ex.light = 128;
         ex.scale = (if shatter != 0 { 65 } else { 35 }) + rolls[9] % 10;
@@ -1050,25 +1054,6 @@ extern "C" fn acid_burst(
         ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
     }
     burst_sprite(ex, now, frames, 0.05, light, scale, delay);
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_AcidChunk"]
-extern "C" fn acid_chunk(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 10]) {
-    // Raven draws all three velocities before the angles, then the spin.
-    ex.velocity = [
-        (rolls[0] % 500 - 250) as f32,
-        (rolls[1] % 500 - 250) as f32,
-        (rolls[2] % 200 + 200) as f32,
-    ];
-    for i in 0..3 {
-        ex.angles[i] = (rolls[3 + i] % 360) as f32;
-        ex.angular_velocity[i] = ((rolls[6 + i] % 850 - 425) * 4) as f32;
-    }
-    ex.scale = 45 + rolls[9] % 10;
-    ex.skin = 0;
-    ex.start = now;
-    ex.end = now + 4.0;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

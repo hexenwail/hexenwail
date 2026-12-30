@@ -1634,12 +1634,24 @@ static void test_effects (void)
 					ex->velocity[0] == (ex->origin[0] - 10) * (blob ? 25 : 6) &&
 					ex->endTime == ex->startTime + 0.25, "acid burst lighting, spread and duration", type);
 		}
+		srand (42);
+		for (int j = 0; j < bursts * 6; ++j) (void)rand ();
 		for (; n < bursts + chunks; ++n)
 		{
 			ex = &hwcl_explosions[n];
+			int rolls[10];
+			for (int j = 0; j < 10; ++j) rolls[j] = rand ();
+			for (int axis = 0; axis < 3; ++axis)
+			{
+				int velocity = axis == 2 ? rolls[axis] % 200 + 200 : rolls[axis] % 500 - 250;
+				expect (ex->origin[axis] == (axis + 1) * 10 && ex->velocity[axis] == velocity &&
+					ex->angles[axis] == rolls[3 + axis] % 360 &&
+					ex->avel[axis] == (rolls[6 + axis] % 850 - 425) * 4,
+					"acid debris follows sprite draws with its own spread and lift", axis);
+			}
 			expect (ex->frameFunc == HWCL_ChunkThink && ex->data == THINGTYPE_ACID &&
-					ex->velocity[2] >= 200 && ex->velocity[2] < 400 && ex->exflags == HWEX_ROTATE &&
-					ex->scale >= 45 && ex->scale < 55 && ex->endTime == cl.time + 4,
+				ex->model == HWCL_TEntModel (HWM_SUCWP2P) && ex->exflags == HWEX_ROTATE &&
+				ex->scale == 45 + rolls[9] % 10 && ex->endTime == cl.time + 4,
 					"blob ejects rotating acid chunks", type);
 		}
 	}
