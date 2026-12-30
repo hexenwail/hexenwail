@@ -260,8 +260,12 @@ pub unsafe extern "C" fn CL_MessageReceived(arrival: f64) {
     unsafe { *Demo_Fields.last_received = arrival as f32 };
 }
 
-// Drain before testing the provisional connection deadline. A signon may
-// already be waiting after a slow map load; a keepalive is not a signon.
+/// Drain before testing the provisional connection deadline. A signon may
+/// already be waiting after a slow map load; a keepalive is not a signon.
+///
+/// # Safety
+/// Run on the client thread with a live transport and packet storage.
+/// Hold no borrows into state that parsing or a rewind may replace.
 pub(crate) unsafe fn drain() -> DemoResult<c_int> {
     // SAFETY: this frame owns the clock and any playback continuation.
     unsafe { advance_time()? };
@@ -273,14 +277,14 @@ pub(crate) unsafe fn drain() -> DemoResult<c_int> {
         }
         // Serverinfo may clear cl. Publish the arrival time after parsing,
         // not the later time at which the renderer finished loading.
-        let received = realtime;
-        invoke(CL_ParseServerMessage)?;
-        CL_MessageReceived(received);
-        CL_DemoKeyframe();
-        #[cfg(feature = "cl_entities_hw")]
-        if cls.signon > 0 {
-            extern "C" { static mut cl_auto_h2_pending: c_int; }
-            cl_auto_h2_pending = 0;
+        // SAFETY: retain only the arrival timestamp across checked parsing.
+        let received = unsafe { realtime };
+        unsafe { invoke(CL_ParseServerMessage)? };
+        // SAFETY: publish to the live client after parsing. No borrow spans
+        // the keyframe capture.
+        unsafe {
+            CL_MessageReceived(received);
+            CL_DemoKeyframe();
         }
         #[cfg(feature = "cl_entities_hw")]
         // SAFETY: the signon and provisional flag belong to this connection.

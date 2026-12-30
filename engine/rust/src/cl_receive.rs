@@ -4,7 +4,6 @@
 // Copyright (C) 2001 contributors of the Anvil of Thyrion project
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
-#![deny(unsafe_op_in_unsafe_fn)]
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -59,18 +58,11 @@ pub(crate) unsafe fn frame() -> DemoResult<()> {
         invoke(HWCL_Frame)?;
         // The frame may have closed the netchan. Never drain its packets
         // through an H2 qsocket, even if the old connection is still set.
-        // SAFETY: inspect the post-frame connection on the host thread.
-        if unsafe { HWCL_Active() } != 0 {
-            // SAFETY: the active channel, muzzle ring, cvar and clock all
-            // belong to this frame. Read the ack before advancing time.
-            unsafe {
-                crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);
-            }
-            // SAFETY: no client references span the clock or state callbacks.
-            unsafe { advance_time()? };
-            unsafe { invoke(HWCL_ApplyState)? };
-            // SAFETY: the checked state update completed for this HW frame.
-            return Ok(unsafe { present(true)? });
+        if HWCL_Active() != 0 {
+            crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);
+            advance_time()?;
+            invoke(HWCL_ApplyState)?;
+            return Ok(present(true)?);
         }
         if !routing::drain_hexen(!cls.netcon.is_null(), cls.demoplayback) { return Ok(()); }
     }

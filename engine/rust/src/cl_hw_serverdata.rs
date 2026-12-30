@@ -34,9 +34,11 @@ fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) {
 /// disjoint from the reliable queue and stable across overflow diagnostics.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
-    let message = HWCL_ReliableMessage();
+    // SAFETY: only the connected client lends its reliable queue.
+    let message = unsafe { HWCL_ReliableMessage() };
     if message.is_null() { return 0; }
-    crate::msg_io::MSG_WriteStringCmd(message, text);
+    // SAFETY: text stays valid and disjoint through the synchronous write.
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, text) };
     1
 }
 
@@ -45,15 +47,21 @@ pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
 /// The queue is used synchronously; no borrow spans a sizebuf diagnostic.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_SetInfo(key: *const c_char, value: *const c_char) {
-    let message = HWCL_ReliableMessage();
+    // SAFETY: only the connected client lends its reliable queue.
+    let message = unsafe { HWCL_ReliableMessage() };
     if message.is_null() { return; }
     let mut clean = [0; 64];
-    clean_value(clean.as_mut_ptr(), value, clean.len() - 1);
+    // SAFETY: the caller supplies a terminated cvar, separate from clean.
+    clean_value(&mut clean, unsafe { core::ffi::CStr::from_ptr(value) });
     // The longest live key is "bottomcolor". Keep the formatted command
     // off the rotating va buffers used by console diagnostics.
     let mut line = [0; 96];
-    q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%s\"".as_ptr(), key, clean.as_ptr());
-    crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr());
+    // SAFETY: both fields are terminated, and the stack command remains
+    // disjoint from the queue even if the write triggers diagnostics.
+    unsafe {
+        q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%s\"".as_ptr(), key, clean.as_ptr());
+        crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr());
+    }
 }
 
 /// # Safety
@@ -124,8 +132,9 @@ pub unsafe extern "C" fn HWCL_ReadReply(connecting: c_int, text: &mut *const c_c
     const A2C_PRINT: c_int = b'n' as c_int;
 
     *text = core::ptr::null();
-    MSG_ReadLong(); // HWCL_ProcessPacket selected the reader at the marker
-    match MSG_ReadByte() {
+    // SAFETY: HWCL_ProcessPacket selected the reader at the checked marker.
+    let reply = unsafe { MSG_ReadLong(); MSG_ReadByte() };
+    match reply {
         S2C_CONNECTION => return (connecting != 0) as c_int,
         A2C_PRINT => {
             // The decoded datagram itself is not necessarily terminated.

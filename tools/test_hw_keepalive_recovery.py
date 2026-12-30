@@ -251,7 +251,7 @@ def source_checks(src):
     if not re.search(r"if protocol::keepalive_due\(signed_on != 0, HWNetchan_CanPacket\(chan\) != 0\)"
                      r" \{\s+HWNetchan_Transmit\(chan, 0, core::ptr::null_mut\(\)\);", src[CHANNEL]):
         errs.append("channel must gate empty sends on signon and rate")
-    m = re.search(r"if HWCL_Active\(\) != 0 \{\s+if \*f.signon != 4 \{ return 0; \}", src[CLMAIN])
+    m = re.search(r"if unsafe \{ HWCL_Active\(\) \} != 0 \{\s+if unsafe \{ \*f.signon \} != 4 \{ return 0; \}", src[CLMAIN])
     if not m:
         errs.append("CL_SendCmd must send no HexenWorld move before signon (the empty packets carry the "
                     "handshake then)")

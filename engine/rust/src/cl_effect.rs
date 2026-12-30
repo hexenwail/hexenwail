@@ -75,27 +75,38 @@ struct VolleyHeader {
 }
 
 unsafe fn bolt_pose() -> ([f32; 3], [f32; 3]) {
-    ([coord(), coord(), coord()], [angle(), angle(), 0.0])
+    // SAFETY: the caller owns the active MSG cursor. Each field is bounded.
+    unsafe { ([coord(), coord(), coord()], [angle(), angle(), 0.0]) }
 }
 
 unsafe fn volley_header(sheep: i32) -> VolleyHeader {
-    let (origin, angles) = bolt_pose();
-    VolleyHeader {
-        origin,
-        angles,
-        crossbow: (sheep == 0).then(|| (byte().min(5), byte())),
-        turned: byte() & 31,
-        active: byte() & 31,
+    // SAFETY: consume the active packet in wire order. Only the crossbow
+    // carries count and seed; both variants end with two five-bit masks.
+    unsafe {
+        let (origin, angles) = bolt_pose();
+        VolleyHeader {
+            origin,
+            angles,
+            crossbow: (sheep == 0).then(|| (byte().min(5), byte())),
+            turned: byte() & 31,
+            active: byte() & 31,
+        }
     }
 }
 
-// Preflight follows the entire five-bit mask, even when the renderer
-// only spawns three bolts or stops early on an allocation failure.
+/// Preflight follows the entire five-bit mask, even when the renderer
+/// only spawns three bolts or stops early on an allocation failure.
+///
+/// # Safety
+/// The packet thread must own the selected MSG cursor at the start of
+/// the volley and check the sticky error before replay.
 #[no_mangle]
 pub unsafe extern "C" fn CL_SkipHWVolley(sheep: i32) {
-    let header = volley_header(sheep);
+    // SAFETY: the caller selected the volley reader at the header.
+    let header = unsafe { volley_header(sheep) };
     for _ in 0..header.turned.count_ones() {
-        bolt_pose();
+        // SAFETY: each set bit adds one pose on the same bounded cursor.
+        unsafe { bolt_pose() };
     }
 }
 
@@ -140,7 +151,7 @@ mod live {
     // SAFETY: both entity layouts consist of numbers and nullable pointers.
     static mut EFFECT_ENTITIES: [RenderEntity; ENTITY_COUNT] = unsafe { zeroed() };
     static mut USED: Slots = [0; 8];
-    use crate::server_client_h2::map::effect_types::{Chunk, Effect, Xbow};
+    use crate::server_client_h2::map::effect_types::{Effect, Xbow};
     type Vec3 = [f32; 3];
 
     struct Volley {
@@ -168,7 +179,8 @@ mod live {
     /// Own the packet cursor and effect RNG. `x` is the newly cleared
     /// crossbow payload, not borrowed by another reader.
     unsafe fn read_volley(x: &mut Xbow, sheep: i32) -> (Volley, &'static core::ffi::CStr) {
-        let VolleyHeader { origin, angles, crossbow, turned, active } = volley_header(sheep);
+        // SAFETY: replay starts at the same header as volley preflight.
+        let VolleyHeader { origin, angles, crossbow, turned, active } = unsafe { volley_header(sheep) };
         x.angle = angles;
         if let Some((bolts, seed)) = crossbow {
             x.bolts = bolts;
@@ -214,9 +226,11 @@ mod live {
         let turned = x.turned & (1 << i) != 0;
         let mut aim = x.velocity;
         if turned {
-            let (origin, angles) = bolt_pose();
+            // SAFETY: only turned bolts carry a pose on the active cursor.
+            let (origin, angles) = unsafe { bolt_pose() };
             x.origin[i] = origin;
-            AngleVectors(&angles, &mut aim, ptr::null_mut(), ptr::null_mut());
+            // SAFETY: only forward is requested; both vectors are local.
+            unsafe { AngleVectors(&angles, &mut aim, ptr::null_mut(), ptr::null_mut()) };
         } else {
             x.origin[i] = v.origin;
         }
@@ -365,8 +379,6 @@ mod live {
     /// client thread. Consume the entire wire update before borrowing a slot.
     #[no_mangle]
     pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
-        let idx = byte();
-        let wire = byte();
         // The wire type determines the tail even for a stale slot or an
         // unavailable renderer. Do not borrow the pool until it is complete.
         let mut command = 0;
@@ -379,6 +391,8 @@ mod live {
         let read_byte = || unsafe { byte() };
         let read_coord = || unsafe { coord() };
         let read_origin = || [read_coord(), read_coord(), read_coord()];
+        let idx = read_byte();
+        let wire = read_byte();
         match wire {
             // SAFETY: the scarab payload is a single MSG short.
             49 => extra = unsafe { crate::msg_io::MSG_ReadShort() },
@@ -401,11 +415,13 @@ mod live {
             // Return the ID for the client's once-per-type diagnostic.
             _ => return wire,
         }
-        if crate::msg_io::msg_badread != 0 {
+        // SAFETY: no intervening packet or callback can reset the error.
+        if unsafe { crate::msg_io::msg_badread } != 0 {
             return -1;
         }
         let kind = HWCL_TranslateEffectType(wire);
-        apply_update(idx, kind, command, value, &angles, &origin, extra);
+        // SAFETY: both vectors are local and the live slot is checked below.
+        unsafe { apply_update(idx, kind, command, value, &angles, &origin, extra) };
         -1
     }
 

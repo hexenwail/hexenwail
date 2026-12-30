@@ -3,7 +3,6 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 // Hexen II connection selection and provisional signon from hexen2/cl_main.c.
-#![deny(unsafe_op_in_unsafe_fn)]
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -74,9 +73,6 @@ unsafe fn world(name: *const c_char, error: *const c_char) -> VmResult<()> {
     Ok(())
 }
 
-/// # Safety
-/// The client thread owns the probe and connection. Disconnect and connect
-/// may reenter the client; hold no borrows of its mutable state.
 #[cfg(feature = "cl_hw_serverdata")]
 /// # Safety
 /// Run on the client thread with the connection probe, clock and recovery
