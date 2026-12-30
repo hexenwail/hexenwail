@@ -371,6 +371,33 @@ extern "C" fn step_chunk(
     ChunkTrails::HexenWorld.trail(material, moving != 0).unwrap_or(-1)
 }
 
+// First-generation pieces cycle through rising, lateral and stationary.
+// Raven used integer rand()/RAND_MAX: only the maximum draw yields one.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_LaunchGrenadePiece"]
+extern "C" fn launch_grenade_piece(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, kind: i32, power: f32,
+    random: extern "C" fn() -> i32, rand_max: i32,
+) -> f32 {
+    let unit = || if random() == rand_max { 1.0_f64 } else { 0.0 };
+    ex.start = now;
+    let jitter = if kind == 0 {
+        for coord in &mut ex.origin {
+            *coord += (random() % 50 - 25) as f32;
+        }
+        ex.start += (unit() * 0.2) as f32 as f64;
+        (unit() * 0.2 - 0.1) as f32
+    } else {
+        let range = if kind == 1 { 80 } else { 600 };
+        let horizontal = || (random() % range - range / 2) as f32;
+        ex.velocity = [horizontal(), horizontal(), if kind == 1 { (random() % 150 + 150) as f32 } else { 0.0 }];
+        (unit() * 0.3 - 0.15) as f32
+    };
+    ex.end = ex.start + frames as f64 * 0.1 + jitter as f64;
+    let boost = (unit() * 0.2) as f32;
+    (power as f64 * (0.7 + boost as f64)) as f32
+}
+
 // The caller supplies the original integer rand()/RAND_MAX draws. Raven
 // stored each jitter in a float before adding it to the double clock.
 #[cfg(feature = "cl_hw_serverdata")]

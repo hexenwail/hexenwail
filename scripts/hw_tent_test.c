@@ -804,6 +804,8 @@ static void put_gibs (void)
 	put_bytes (4, 10);	/* angle, pitch, force, style */
 }
 
+static int max_grenade_draw (void) { return RAND_MAX; }
+
 static void test_effects (void)
 {
 	static const int bad_ents[] = {-1, -32768, 0, HWCL_MAX_ENTITIES,
@@ -1497,6 +1499,59 @@ static void test_effects (void)
 	cl_numvisedicts = MAX_VISEDICTS - 10;
 	HWCL_UpdateTempEntities ();
 	expect (cl_numvisedicts == MAX_VISEDICTS, "visedicts capped, not overrun", -1);
+
+	/* Replay the launch draws independently, including failed allocations. */
+	for (r = 0; r < 2; ++r)
+	{
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+		ex->data = 250;
+		VectorSet (ex->origin, 10, 20, 30);
+		models_missing = r;
+		srand (83);
+		HWCL_MultiGrenadeThink (ex);
+		int next = rand();
+		srand (83);
+		int count = (rand() & 2) + 6;
+		expect (live_explosions () == (r ? 1 : count + 1), "grenade launch count", r);
+		for (n = 1; n <= count; ++n)
+		{
+			int kind = n % 3;
+			(void)rand(); /* model */
+			if (r) continue;
+			hwcl_explosion_t *piece = &hwcl_explosions[n];
+			double start = cl.time;
+			if (!kind)
+			{
+				for (int axis = 0; axis < 3; ++axis)
+					expect (piece->origin[axis] == ex->origin[axis] + (rand() % 50 - 25), "grenade jitter", n);
+				start += (float)(rand() / RAND_MAX * .2);
+				expect (!piece->frameFunc, "stationary burst does not recurse", n);
+			}
+			else
+			{
+				int range = kind == 1 ? 80 : 600;
+				for (int axis = 0; axis < 2; ++axis)
+					expect (piece->velocity[axis] == rand() % range - range / 2, "grenade spread", n);
+				expect (piece->velocity[2] == (kind == 1 ? rand() % 150 + 150 : 0) &&
+					piece->frameFunc == (kind == 1 ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink),
+					"grenade branch velocity and callback", n);
+			}
+			float jitter = rand() / RAND_MAX * (kind ? .3 : .2) - (kind ? .15 : .1);
+			float boost = rand() / RAND_MAX * .2;
+			expect (piece->startTime == start && piece->endTime == start + .5 + jitter &&
+				piece->data == (float)(250 * (.7 + boost)), "grenade clocks and strength", n);
+		}
+		expect (rand() == next, "grenade launch draw cursor", r);
+	}
+	for (n = 0; n < 3; ++n)
+	{
+		hwcl_explosion_t piece = {0};
+		float power = HWCL_LaunchGrenadePiece (&piece, 10, 5, n, 250, max_grenade_draw, RAND_MAX);
+		expect (piece.startTime == 10.0 + (n ? 0 : .2f) &&
+			piece.endTime == piece.startTime + .5 + (n ? .15f : .1f) && power == 225,
+			"maximum grenade rolls survive integer division", n);
+	}
 
 	/* Fragment schedules use integer random quotients and float jitter. */
 	reset_world ();
