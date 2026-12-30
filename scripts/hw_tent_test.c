@@ -920,6 +920,7 @@ static void capture_flame (const hwcl_flame_launch_t *launch, int step)
 static int sound_roll, sound_draws;
 static int draw_sound (void) { ++sound_draws; return sound_roll; }
 
+static int zero_grenade_draw (void) { return 0; }
 static int max_grenade_draw (void) { return RAND_MAX; }
 static int grenade_rolls[3 + 5 * 5], grenade_cursor;
 static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
@@ -2436,17 +2437,23 @@ static void test_effects (void)
 		expect (live_explosions () == loaded + 1, "grenade launch count", r);
 		expect (rand() == next, "grenade launch draw cursor", r);
 	}
-	reset_world ();
-	ex = HWCL_NewExplosion (HWM_GEN_EXPL);
-	ex->data = 250;
-	expect (!HWCL_TryGrenadePieces (ex, 3, 10, max_grenade_draw, RAND_MAX,
-			HWCL_AllocGrenade, HWCL_EmitGrenade), "maximum grenade burst", -1);
-	for (n = 0; n < 3; ++n)
+	for (r = 0; r < 2; ++r)
 	{
-		const hwcl_explosion_t *piece = &hwcl_explosions[n + 1];
-		expect (piece->startTime == 10.0 + (n == 2 ? .2f : 0) &&
-			piece->endTime == piece->startTime + .5 + (n == 2 ? .1f : .15f) && piece->data == 225,
-			"maximum grenade rolls survive integer division", n);
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_GEN_EXPL);
+		ex->data = 250;
+		int count = r ? 8 : 6;
+		expect (!HWCL_TryGrenadePieces (ex, 10, r ? max_grenade_draw : zero_grenade_draw,
+				RAND_MAX, HWCL_AllocGrenade, HWCL_EmitGrenade) &&
+				live_explosions () == count + 1, "full grenade burst size", r);
+		for (n = 1; n <= count; ++n)
+		{
+			const hwcl_explosion_t *piece = &hwcl_explosions[n];
+			float jitter = n % 3 ? .15f : .1f;
+			expect (piece->startTime == 10.0 + (r && !(n % 3) ? .2f : 0) &&
+				piece->endTime == piece->startTime + .5 + (r ? jitter : -jitter) &&
+				piece->data == (r ? 225 : 175), "grenade roll extremes across cycles", n);
+		}
 	}
 
 	/* Fragment schedules use integer random quotients and float jitter. */

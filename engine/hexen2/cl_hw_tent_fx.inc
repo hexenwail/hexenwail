@@ -537,10 +537,9 @@ static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex);
 static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 
 extern int HWCL_GrenadeChannel (int *next, int channels, int roll);
-extern int HWCL_GrenadeBurst (hwcl_explosion_t *parent, int roll);
 typedef int (*hwcl_grenade_alloc_fn)(hwcl_explosion_t *, int, hwcl_explosion_t **, int *, float *, vec3_t);
 typedef void (*hwcl_grenade_emit_fn)(hwcl_explosion_t *, const void *, int, float);
-extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, int count, double now,
+extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
 		int (*draw)(void), int rand_max, hwcl_grenade_alloc_fn alloc, hwcl_grenade_emit_fn emit);
 
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
@@ -578,11 +577,17 @@ static void HWCL_EmitGrenade (hwcl_explosion_t *missile, const void *motion, int
 		missile->frameFunc = HWCL_MultiGrenadePieceThink;
 }
 
-static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
+static void HWCL_StopGrenade (hwcl_explosion_t *ex)
 {
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-	int count = HWCL_GrenadeBurst (ex, rand ());
-	Host_Propagate (HWCL_TryGrenadePieces (ex, count, cl.time, rand, RAND_MAX,
+	VectorClear (ex->velocity);
+	VectorClear (ex->accel);
+}
+
+static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
+{
+	HWCL_StopGrenade (ex);
+	Host_Propagate (HWCL_TryGrenadePieces (ex, cl.time, rand, RAND_MAX,
 			HWCL_AllocGrenade, HWCL_EmitGrenade));
 }
 
@@ -596,9 +601,7 @@ extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, float power, doubl
 
 static void HWCL_SetGrenadeSchedule (hwcl_explosion_t *ex, double start, double end, float power)
 {
-	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-	VectorClear (ex->velocity);
-	VectorClear (ex->accel);
+	HWCL_StopGrenade (ex);
 	ex->startTime = start;
 	ex->endTime = end;
 	ex->data = power;

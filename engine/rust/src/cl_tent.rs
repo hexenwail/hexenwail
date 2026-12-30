@@ -676,19 +676,6 @@ extern "C" fn grenade_channel(next: &mut i32, channels: i32, roll: i32) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn stop_grenade(ex: &mut ExplosionMotion) {
-    ex.velocity = [0.0; 3];
-    ex.acceleration = [0.0; 3];
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_GrenadeBurst"]
-extern "C" fn grenade_burst(parent: &mut ExplosionMotion, roll: i32) -> i32 {
-    stop_grenade(parent);
-    6 + (roll & 2)
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 type GrenadeAlloc = extern "C" fn(*mut u8, i32, &mut *mut u8, &mut i32, &mut f32, Option<&mut Vec3>) -> i32;
 #[cfg(feature = "cl_hw_serverdata")]
 type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, i32, f32);
@@ -698,9 +685,10 @@ type GrenadeEmit = extern "C" fn(*mut u8, &ExplosionMotion, i32, f32);
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadePieces"]
 extern "C" fn try_grenade_pieces(
-    parent: *mut u8, count: i32, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
+    parent: *mut u8, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
     alloc: GrenadeAlloc, emit: GrenadeEmit,
 ) -> i32 {
+    let count = 6 + (draw() & 2);
     for index in 0..count {
         let id = if draw() & 1 != 0 { 0 } else { 2 };
         let (mut slot, mut frames, mut power) = (core::ptr::null_mut(), 0, 0.0);
