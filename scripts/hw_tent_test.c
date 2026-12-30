@@ -1006,6 +1006,46 @@ static void test_effects (void)
 	HWCL_UpdateTempEntities ();
 	expect (cl_numvisedicts == MAX_VISEDICTS, "visedicts capped, not overrun", -1);
 
+	/* Fragment schedules use integer random quotients and float jitter. */
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_GEN_EXPL);
+	ex->velocity[0] = ex->accel[2] = 12;
+	expect (!HWCL_ScheduleGrenadePiece (ex, &ex->data, 100, 14, 0, 1, 0) &&
+			ex->data == 70 && !ex->velocity[0] && !ex->accel[2] &&
+			ex->startTime == 100 + (1 - 1 / 180.0 + 0.1f - 0.3) * 1.25 &&
+			ex->endTime == ex->startTime + 14 * 0.1 - 0.4f, "terminal fragment schedule", -1);
+	ex->data = 250;
+	expect (HWCL_ScheduleGrenadePiece (ex, &ex->data, 100, 15, 0, 0, 1) &&
+			ex->startTime == 99.6 && ex->endTime == 101.1,
+			"long fragment shifts both clocks after clamping", -1);
+	expect (HWCL_ScheduleGrenadePiece (ex, &ex->data, 100, 15, 1, 0, 1) &&
+			ex->startTime < 100 && ex->endTime == ex->startTime + 1.5 + 0.2f,
+			"rising fragment neither clamps nor shifts", -1);
+	for (r = 0; r < 2; r++)
+	{
+		int next, children;
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_GEN_EXPL);
+		ex->data = 71;
+		srand (42);
+		for (n = 0; n < 2 - r; n++) (void)rand ();
+		next = rand ();
+		srand (42);
+		HWCL_GrenadePieces (ex, r);
+		expect (live_explosions () == 1 && rand () == next, "power 71 stops before child rolls", r);
+		ex->data = 72;
+		srand (42);
+		for (n = 0; n < 2 - r; n++) (void)rand ();
+		children = 2 + (r ? rand () % 3 : (rand () & 3));
+		for (n = 0; n < children * (5 - r); n++) (void)rand ();
+		next = rand ();
+		srand (42);
+		HWCL_GrenadePieces (ex, r);
+		expect (live_explosions () == children + 1 && rand () == next &&
+				hwcl_explosions[1].frameFunc == (r ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink),
+				"recursive fragments preserve family and random stream", r);
+	}
+
 	/* 18. pool_full_think_reuses_linked_slot: with every slot live, a
 	 * spawning think in a high slot reuses the oldest -- low -- slots,
 	 * which this frame has already linked.  Their entities must be left
