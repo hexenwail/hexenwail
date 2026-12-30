@@ -148,7 +148,7 @@ def writer_arm_size(src):
 
 def reader_arm_size(src):
     """(bytes, variable?) for one reader arm."""
-    variable = bool(re.search(r"\bfor\s*\(|\bif\s*\(|HWCL_SkipXbowBolts", src))
+    variable = bool(re.search(r"\bfor\s*\(|\bif\s*\(|CL_SkipHWVolley", src))
     size = 0
     for name, count in READ_COUNTED_RE.findall(src):
         size += READ_COUNTED[name] * int(count)

@@ -29,6 +29,53 @@ pub extern "C" fn HWCL_TranslateEffectType(wire: i32) -> i32 {
     }
 }
 
+#[cfg(feature = "engine_storage")]
+use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
+
+// The standalone wire fixture supplies the same scalar readers in C.
+#[cfg(not(feature = "engine_storage"))]
+extern "C" {
+    #[link_name = "MSG_ReadAngle"]
+    fn angle() -> f32;
+    #[link_name = "MSG_ReadByte"]
+    fn byte() -> i32;
+    #[link_name = "MSG_ReadCoord"]
+    fn coord() -> f32;
+}
+
+struct VolleyHeader {
+    origin: [f32; 3],
+    angles: [f32; 3],
+    crossbow: Option<(i32, i32)>,
+    turned: i32,
+    active: i32,
+}
+
+unsafe fn bolt_pose() -> ([f32; 3], [f32; 3]) {
+    ([coord(), coord(), coord()], [angle(), angle(), 0.0])
+}
+
+unsafe fn volley_header(sheep: i32) -> VolleyHeader {
+    let (origin, angles) = bolt_pose();
+    VolleyHeader {
+        origin,
+        angles,
+        crossbow: (sheep == 0).then(|| (byte().min(5), byte())),
+        turned: byte() & 31,
+        active: byte() & 31,
+    }
+}
+
+// Preflight follows the entire five-bit mask, even when the renderer
+// only spawns three bolts or stops early on an allocation failure.
+#[no_mangle]
+pub unsafe extern "C" fn CL_SkipHWVolley(sheep: i32) {
+    let header = volley_header(sheep);
+    for _ in 0..header.turned.count_ones() {
+        bolt_pose();
+    }
+}
+
 type Slots = [u32; 8];
 
 // Choose the lowest unused index, not the most recently released one. Only
@@ -66,7 +113,6 @@ mod live {
 
     static mut EFFECT_ENTITIES: [RenderEntity; 256] = unsafe { zeroed() };
     static mut USED: Slots = [0; 8];
-    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
     use crate::server_client_h2::map::effect_types::{Chunk, Effect, Xbow};
     type Vec3 = [f32; 3];
 
@@ -92,16 +138,16 @@ mod live {
     }
 
     unsafe fn read_volley(x: &mut Xbow, sheep: i32) -> (Volley, &'static core::ffi::CStr) {
-        let origin = [coord(), coord(), coord()];
-        x.angle = [angle(), angle(), 0.0];
-        if sheep == 0 {
-            x.bolts = byte().min(5);
-            x.seed = byte();
+        let VolleyHeader { origin, angles, crossbow, turned, active } = volley_header(sheep);
+        x.angle = angles;
+        if let Some((bolts, seed)) = crossbow {
+            x.bolts = bolts;
+            x.seed = seed;
         } else {
             x.bolts = 5;
         }
-        x.turned = byte() & 31;
-        x.active = byte() & 31;
+        x.turned = turned;
+        x.active = active;
         let mut right = [0.0; 3];
         AngleVectors(&x.angle, &mut x.velocity, &mut right, ptr::null_mut());
         crate::cl_stream::direction(&mut x.velocity);
@@ -129,8 +175,8 @@ mod live {
         let turned = x.turned & (1 << i) != 0;
         let mut aim = x.velocity;
         if turned {
-            x.origin[i] = [coord(), coord(), coord()];
-            let angles = [angle(), angle(), 0.0];
+            let (origin, angles) = bolt_pose();
+            x.origin[i] = origin;
             AngleVectors(&angles, &mut aim, ptr::null_mut(), ptr::null_mut());
         } else {
             x.origin[i] = v.origin;
