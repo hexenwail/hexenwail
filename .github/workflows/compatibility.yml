@@ -54,9 +54,6 @@ jobs:
       - name: HexenWorld crowded-out move
         run: python3 tools/test_hw_transmit_payload.py --no-mutants
 
-      - name: HexenWorld prediction replay
-        run: python3 tools/test_hw_predict_replay.py
-
       - name: HexenWorld impulse hold
         run: python3 tools/test_hw_impulse_hold.py --no-mutants
 
@@ -75,6 +72,10 @@ jobs:
         run: python3 tools/test_rg_descriptor_budget.py
 
       - uses: ./.github/actions/setup-nix
+
+      # The integrated prediction fixture includes GL/gl.h via quakedef.h.
+      - name: HexenWorld prediction replay
+        run: nix develop .#rust-harness -c python3 tools/test_hw_predict_replay.py
 
       - name: Demos read svc_update_inv as recorded
         run: nix develop .#rust-harness -c python3 tools/test_demo_update_inv_tail.py
