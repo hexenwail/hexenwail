@@ -1677,8 +1677,11 @@ static void test_effects (void)
 			chunk_trail = -1;
 			begin (type);
 			put_bytes (bytes, 255);
+			srand (42);
+			int next = rand ();
+			srand (42);
 			expect (HWCL_ParseTempEntity () && msg_badread && !live_explosions () &&
-					!impact.calls[0] && chunk_trail == -1,
+					!impact.calls[0] && chunk_trail == -1 && rand () == next,
 					"short directional packet has no effects", type);
 		}
 	}

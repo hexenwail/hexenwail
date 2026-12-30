@@ -922,7 +922,6 @@ fn effect_endpoint(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
 struct DirectionalEffect {
     origin: Vec3,
     yaw: i32,
@@ -938,11 +937,10 @@ struct DirectionalEffect {
 // The host checks msg_badread after the complete layout. In particular,
 // -1 is a valid signed distance or lightning speed, not a failure marker.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ReadDirectionalEffect"]
-extern "C" fn read_directional_effect(
-    kind: i32, point: extern "C" fn(&mut Vec3),
-    byte: extern "C" fn() -> i32, short: extern "C" fn() -> i32,
-) -> DirectionalEffect {
+fn checked_directional_effect(
+    kind: i32, point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
+    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+) -> Option<DirectionalEffect> {
     let mut origin = [0.0; 3];
     point(&mut origin);
     let mut effect = DirectionalEffect {
@@ -961,17 +959,7 @@ extern "C" fn read_directional_effect(
             if kind == 69 { effect.health = byte(); }
         }
     }
-    effect
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-fn checked_directional_effect(
-    kind: i32, point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
-    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-) -> Option<DirectionalEffect> {
-    let packet = read_directional_effect(kind, point, byte, short);
-    // Both beam distance and lightning speed can legitimately be -1.
-    (read_ok() != 0).then_some(packet)
+    (read_ok() != 0).then_some(effect)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -2243,15 +2231,19 @@ extern "C" fn resolve_beam(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryGibs"]
-extern "C" fn try_gibs(
-    packet: &mut DirectionalEffect, now: f64, dt: f64, draw: extern "C" fn() -> i32,
+#[export_name = "HWCL_TryReadGibs"]
+extern "C" fn try_read_gibs(
+    point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
+    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+    now: f64, dt: f64, blood: Option<extern "C" fn(&Vec3)>, draw: extern "C" fn() -> i32,
     direction: DirectionFn, place: extern "C" fn(&ExplosionMotion, i32) -> i32,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
+    let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
+    if let Some(mark) = blood { mark(&packet.origin); }
     let mut piece = ExplosionMotion::default();
     for _ in 0..impact_budget(dt) {
-        let model = launch_gib(&mut piece, packet, now, draw, direction);
+        let model = launch_gib(&mut piece, &packet, now, draw, direction);
         let status = place(&piece, model);
         if status != 0 { return status; }
     }
