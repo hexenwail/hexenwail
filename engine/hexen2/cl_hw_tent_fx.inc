@@ -205,8 +205,6 @@ _Static_assert (HWTE_HWBONEPOWER == 35 && HWTE_HWBONEPOWER2 == 36 && HWTE_HWBONE
 		"cl_tent.rs bone impacts");
 _Static_assert (pt_grav == 1 && pt_explode == 5 && pt_darken == 25 && sizeof(ptype_t) == sizeof(int),
 		"cl_tent.rs renderer particle types");
-typedef void (*hwcl_particle_box_fn)(vec3_t, vec3_t, vec3_t, int, ptype_t, int);
-typedef void (*hwcl_particle_radius_fn)(vec3_t, float, int, ptype_t, int);
 
 /* ------------------------------------------------------------------ */
 /* pool                                                                */
@@ -495,8 +493,7 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex)
 _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke == 18 &&
 		(DRF_TRANSLUCENT | MLS_ABSLIGHT) == 135, "cl_tent.rs chunk presentation");
 extern int HWCL_TryStepChunk (hwcl_explosion_t *ex, int material, int moving,
-		double now, double dt, double gravity, float (*normalize)(vec3_t), int (*draw)(void),
-		hwcl_particle_box_fn splash);
+		double now, double dt, double gravity, float (*normalize)(vec3_t), int (*draw)(void));
 
 static float HWCL_NormalizeFast (vec3_t velocity)
 {
@@ -506,8 +503,7 @@ static float HWCL_NormalizeFast (vec3_t velocity)
 static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryStepChunk (ex, (int)ex->data, HWCL_TEntEmpty (ex->origin),
-			cl.time, host_frametime, movevars.gravity, HWCL_NormalizeFast, rand,
-			R_RunParticleEffect2));
+			cl.time, host_frametime, movevars.gravity, HWCL_NormalizeFast, rand));
 }
 
 _Static_assert (HWTE_METEORHIT == 37 && HWTE_ICEHIT == 42 && HWTE_AXE_EXPLODE == 52 &&
@@ -527,7 +523,6 @@ static void HWCL_EmitDebris (qmodel_t *model, const void *motion, int material)
 _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
 extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		int (*byte_read)(void), int (*draw)(void),
-		hwcl_particle_radius_fn particles,
 		double now,
 		hwcl_spawn_motion_fn spawn);
 
@@ -710,7 +705,6 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
 extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t),
-		void (*particles)(vec3_t, vec3_t, int, int),
 		void (*emit)(qmodel_t *, const void *), hwcl_explosion_update_fn grenade, hwcl_spawn_motion_fn spawn);
 
 _Static_assert (HWTE_FIREWALL_IMPACT == 66 && HWM_FBOOM == 73 && HWS_FLAMEEND == 29,
@@ -722,10 +716,8 @@ extern int HWCL_TryReadFlameImpact (double now, double dt, int (*point)(vec3_t),
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
 extern int HWCL_TryReadHitLayers (int type, double now, double dt, int (*point)(vec3_t), int (*byte_read)(void),
 		int (*draw)(void),
-		void (*blast)(vec3_t, int, int, int), hwcl_particle_box_fn particles,
 		void (*chunk)(qmodel_t *, const void *, int),
-		void (*sprite)(qmodel_t *, const void *),
-		hwcl_particle_radius_fn bone);
+		void (*sprite)(qmodel_t *, const void *));
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
@@ -755,7 +747,6 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_BIGGRENADE:
 	case HWTE_AXE_BOUNCE:
 		Host_Propagate (HWCL_TryPointImpact (type, cl.time, HWCL_ReadTEntPoint,
-				R_RunParticleEffect,
 				HWCL_EmitMotion, HWCL_MultiGrenadeThink, HWCL_SpawnMotion));
 		return;
 
@@ -774,7 +765,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWBONEPOWER:
 	case HWTE_HWBONERIC:
 		Host_Propagate (HWCL_TryReadBoneHit (type, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, R_RunParticleEffect4, cl.time,
+				rand, cl.time,
 				HWCL_SpawnMotion));
 		return;
 
@@ -787,8 +778,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWBONEPOWER2:
 	case HWTE_ICEHIT:
 		Host_Propagate (HWCL_TryReadHitLayers (type, cl.time, host_frametime, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, R_ColoredParticleExplosion, R_RunParticleEffect2, HWCL_EmitDebris,
-				HWCL_EmitMotion, R_RunParticleEffect4));
+				rand, HWCL_EmitDebris, HWCL_EmitMotion));
 		return;
 
 	case HWTE_ICESTORM:

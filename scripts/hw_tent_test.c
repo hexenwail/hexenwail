@@ -383,7 +383,7 @@ void R_RocketTrail (vec3_t a, vec3_t b, int t)
 	VectorCopy (a, trail_start);
 	if (advance_trail) a[0] += 8;
 }
-static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
+void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
 {
 	if (e == pt_explode && c == 145 && n == 14 &&
 		a[0] == -10 && a[1] == -10 && a[2] == -10 && b[0] == 10 && b[1] == 10 && b[2] == 10)
@@ -395,7 +395,7 @@ static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e
 		impact.color = c;
 	}
 }
-static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
+void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 {
 	if (e == pt_grav && (r == 3 || r == 50))
 	{
@@ -405,7 +405,7 @@ static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 		impact.particles = n;
 	}
 }
-static void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
+void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
 {
 	record (c == 14 && r == 10 && n == 10 ? 'c' : '!', o);
 }

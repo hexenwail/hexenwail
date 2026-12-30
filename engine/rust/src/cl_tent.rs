@@ -427,19 +427,26 @@ fn init_shot_layer(ex: &mut ExplosionMotion, ice: bool, outer: bool, reused: boo
     }
 }
 
-#[cfg(feature = "cl_hw_serverdata")]
-type ParticleBox = extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, i32, i32, i32);
-#[cfg(feature = "cl_hw_serverdata")]
-type ParticleRadius = extern "C" fn(&mut Vec3, f32, i32, i32, i32);
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
+pub(crate) fn particle_box(pos: &Vec3, min: &Vec3, max: &Vec3, color: i32, kind: i32, count: i32) {
+    // SAFETY: the client renderer reads all three vectors synchronously.
+    unsafe { R_RunParticleEffect2(pos, min, max, color, kind, count) };
+}
+
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
+pub(crate) fn particle_radius(pos: &Vec3, radius: f32, color: i32, kind: i32, count: i32) {
+    // SAFETY: the client renderer reads the live position only for this call.
+    unsafe { R_RunParticleEffect4(pos, radius, color, kind, count) };
+}
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn bone_particles(pos: &mut Vec3, kind: i32, count: i32, roll: i32, emit: ParticleRadius) {
+fn bone_particles(pos: &Vec3, kind: i32, count: i32, roll: i32) {
     let (radius, count) = match kind {
         35 => (50, 10), // power: wire count controls ghosts, not particles
         36 => (3, 7),
         _ => (3, count), // ricochet
     };
-    emit(pos, radius as f32, 368 + roll % 16, 1, count); // pt_grav
+    particle_radius(pos, radius as f32, 368 + roll % 16, 1, count); // pt_grav
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -465,7 +472,6 @@ const BONE_SHARD: i32 = 8;
 extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    particles: ParticleRadius,
     now: f64,
     spawn: SpawnMotion,
 ) -> i32 {
@@ -482,7 +488,7 @@ extern "C" fn try_read_bone_hit(
         if count < 0 { return 0; }
     }
     mark_impact(&pos, kind, 0, 0);
-    bone_particles(&mut pos, kind, count, draw(), particles);
+    bone_particles(&pos, kind, count, draw());
     if !power {
         // The ricochet roll follows the particle palette draw.
         let id = effect_sound(kind, 0, || draw());
@@ -763,14 +769,13 @@ extern "C" fn step_shot(
 fn chunk_impact(
     ex: &mut ExplosionMotion, material: i32,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: ParticleBox,
 ) -> i32 {
     ex.origin = ex.previous;
     if matches!(material, FLESH | ACID) && normalize(&mut ex.velocity) > 100.0 {
         let roll = random();
         if material == FLESH {
-            splash(&mut ex.origin, &mut [-40.0, -40.0, 10.0], &mut [40.0; 3],
-                   136 + roll % 5, 25, 20); // pt_darken
+            particle_box(&ex.origin, &[-40.0, -40.0, 10.0], &[40.0; 3],
+                         136 + roll % 5, 25, 20); // pt_darken
         } else if roll % 3 == 0 {
             return hw_sound(0, 28, &mut ex.origin); // HWS_DROPFIZZLE
         }
@@ -783,10 +788,9 @@ fn chunk_impact(
 extern "C" fn try_step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: ParticleBox,
 ) -> i32 {
     if moving == 0 {
-        let status = chunk_impact(ex, material, normalize, random, splash);
+        let status = chunk_impact(ex, material, normalize, random);
         if status != 0 { return status; }
         ex.velocity = [0.0; 3];
         ex.angular_velocity = [0.0; 3];
@@ -1588,14 +1592,14 @@ fn read_marked_impact(kind: i32, point: extern "C" fn(&mut Vec3) -> i32) -> Opti
 #[export_name = "HWCL_TryPointImpact"]
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    particles: extern "C" fn(*mut Vec3, *mut Vec3, i32, i32),
     emit: MotionEmit, grenade_update: ExplosionUpdate, spawn: SpawnMotion,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     if kind == 33 {
         // Raven uses the grenade origin as both position and direction.
         let origin = &raw mut pos;
-        particles(origin, origin, 225, 1024);
+        // SAFETY: both arguments read the same live local vector synchronously.
+        unsafe { R_RunParticleEffect(origin, origin, 225, 1024) };
     }
     if kind == 51 {
         let status = try_lit_impact(53, &pos, now, emit);
@@ -1650,10 +1654,8 @@ fn read_hit_variant(
 extern "C" fn try_read_hit_layers(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     draw: extern "C" fn() -> i32,
-    blast: extern "C" fn(&mut Vec3, i32, i32, i32), particles: ParticleBox,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sprite: MotionEmit,
-    bone: ParticleRadius,
 ) -> i32 {
     let mut pos = [0.0; 3];
     let variant = read_hit_variant(kind, &mut pos, point, byte);
@@ -1663,8 +1665,9 @@ extern "C" fn try_read_hit_layers(
         36 => 5, // bone smoke
         42 => {
             if variant == 0 {
-                blast(&mut pos, 14, 10, 10);
-                particles(&mut pos, &mut [-10.0; 3], &mut [10.0; 3], 145, 5, 14); // pt_explode
+                // SAFETY: the renderer reads the decoded position synchronously.
+                unsafe { R_ColoredParticleExplosion(&pos, 14, 10, 10) };
+                particle_box(&pos, &[-10.0; 3], &[10.0; 3], 145, 5, 14); // pt_explode
             } else {
                 let count = blast_budget(kind, dt).before;
                 let status = try_impact_chunks(&pos, ICE, variant == 2, count, now, draw, chunk);
@@ -1682,7 +1685,7 @@ extern "C" fn try_read_hit_layers(
     if status != 0 { return status; }
     // Secondary bone hits draw their palette only after channel 1 playback.
     let status = hw_sound((kind == 36) as i32, effect_sound(kind, variant, || draw()), &mut pos);
-    if status == 0 && kind == 36 { bone_particles(&mut pos, kind, 0, draw(), bone); }
+    if status == 0 && kind == 36 { bone_particles(&pos, kind, 0, draw()); }
     status
 }
 
@@ -2750,6 +2753,10 @@ extern "C" {
     static mut r_partscript_live: i32;
     fn R_BlobExplosion(org: *mut Vec3);
     fn R_RunParticleEffect(org: *mut Vec3, dir: *mut Vec3, color: i32, count: i32);
+    fn R_RunParticleEffect2(pos: &Vec3, min: &Vec3, max: &Vec3, color: i32, kind: i32, count: i32);
+    fn R_RunParticleEffect4(pos: &Vec3, radius: f32, color: i32, kind: i32, count: i32);
+    #[cfg(feature = "cl_hw_serverdata")]
+    fn R_ColoredParticleExplosion(pos: &Vec3, color: i32, radius: i32, count: i32);
     fn R_PartScript_Effect(name: Text, pos: *const Vec3, dir: *const Vec3, count: f32, color: i32) -> i32;
     #[cfg(not(feature = "platform_web_soft"))]
     fn R_AddDecal(origin: &Vec3, kind: i32);
