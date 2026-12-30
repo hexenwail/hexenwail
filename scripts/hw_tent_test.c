@@ -1596,7 +1596,7 @@ static void test_effects (void)
 	srand (42);
 	int next_skin = rand ();
 	srand (42);
-	HWCL_SpellLayer (vec3_origin, HWM_VORPSHOK, HWANIM_ZAP);
+	HWCL_SpellLayers (HWTE_CHAINLIGHTNING, vec3_origin);
 	expect (!live_explosions () && rand () == next_skin, "missing shock skips skin draw", -1);
 
 	/* A failed visual pass must not suppress the final impact sound. */
@@ -2651,6 +2651,25 @@ static void test_effects (void)
 	expect (run_frame (0.125) && ex->scale == 157, "fireball grows from elapsed time", -1);
 	ex->animation = HWANIM_SUNBALL;
 	expect (run_frame (0.125) && ex->scale == 9, "sunball truncates before subtraction", -1);
+
+	for (int zap = 0; zap <= 1; ++zap)
+	for (int missing = 0; missing <= 1; ++missing)
+	{
+		int type = zap ? HWTE_CHAINLIGHTNING : HWTE_SWORD_EXPLOSION;
+		reset_world ();
+		models_missing = missing;
+		srand (42);
+		if (zap && !missing) (void)rand ();
+		int next = rand ();
+		srand (42);
+		HWCL_SpellLayers (type, vec3_origin);
+		expect (live_explosions () == !missing && rand () == next,
+			"only a loaded chain shock draws a skin", type);
+		if (!missing)
+			expect (hwcl_explosions[0].model == HWCL_TEntModel (HWM_VORPSHOK) &&
+				hwcl_explosions[0].animation == (zap ? HWANIM_ZAP : HWANIM_SWORD),
+				"shared shock model uses spell-specific animation", type);
+	}
 
 	/* The sunstaff beam needs an entity; neither impact layer does. */
 	for (r = 0; r < 5; ++r)

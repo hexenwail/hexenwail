@@ -1158,6 +1158,35 @@ const SUNBALL: i32 = 6;
 const SUNBALL_LIFE: f64 = 0.8;
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct SpellLayer {
+    model: i32,
+    animation: i32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PlanSpellLayers"]
+extern "C" fn plan_spell_layers(
+    kind: i32, layers: &mut [core::mem::MaybeUninit<SpellLayer>; 2],
+) -> i32 {
+    const SHOCK: i32 = 52;
+    const BLAST: i32 = 56;
+    let (model, animation) = match kind {
+        50 => (SHOCK, SWORD),
+        54 => (BLAST, FIREBALL),
+        55 => (BLAST, SUNBALL),
+        81 => (SHOCK, ZAP),
+        _ => unreachable!(),
+    };
+    layers[0].write(SpellLayer { model, animation });
+    if animation == SUNBALL {
+        layers[1].write(SpellLayer { model: 59, animation: 0 });
+        return 2;
+    }
+    1
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitSpellLayer"]
 extern "C" fn init_spell_layer(
     ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32, draw: extern "C" fn() -> i32,

@@ -906,14 +906,25 @@ _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 		HWANIM_FIREBALL == 5 && HWANIM_SUNBALL == 6 && HWEX_ROTATE == 1 &&
 		(MLS_ABSLIGHT | SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER) == 7,
 		"cl_tent.rs spell impact layers");
+_Static_assert (HWTE_SWORD_EXPLOSION == 50 && HWTE_FIREBALL == 54 &&
+		HWTE_SUNSTAFF_POWER == 55 && HWTE_CHAINLIGHTNING == 81 && HWM_VORPSHOK == 52 &&
+		HWM_BLAST == 56 && HWM_STSUNSF3 == 59, "cl_tent.rs spell models");
+typedef struct { int model, animation; } hwcl_spell_layer_t;
+extern int HWCL_PlanSpellLayers (int type, hwcl_spell_layer_t layers[2]);
 extern void HWCL_InitSpellLayer (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		int animation, int (*draw)(void));
 
-static void HWCL_SpellLayer (const vec3_t pos, int model, int animation)
+static void HWCL_SpellLayers (int type, const vec3_t pos)
 {
-	hwcl_explosion_t *ex = HWCL_NewExplosion (model);
-	if (ex)
-		HWCL_InitSpellLayer (ex, pos, cl.time, animation, rand);
+	hwcl_spell_layer_t layers[2];
+	int count = HWCL_PlanSpellLayers (type, layers);
+	/* A missing primary must not suppress the sunstaff overlay. */
+	for (int i = 0; i < count; ++i)
+	{
+		hwcl_explosion_t *ex = HWCL_NewExplosion (layers[i].model);
+		if (ex)
+			HWCL_InitSpellLayer (ex, pos, cl.time, layers[i].animation, rand);
+	}
 }
 
 _Static_assert (HWTE_METEOR_CRUSH == 61, "cl_tent.rs falling meteor burst");
@@ -941,12 +952,9 @@ static void HWCL_BurstSprites (int type, const vec3_t pos, hwcl_blast_budget_t b
 	}
 }
 
-static void HWCL_SpellImpact (vec3_t pos, int sunstaff)
+static void HWCL_SpellImpact (int type, vec3_t pos)
 {
-	HWCL_SpellLayer (pos, HWM_BLAST, sunstaff ? HWANIM_SUNBALL : HWANIM_FIREBALL);
-	/* The overlay survives a missing blast. */
-	if (sunstaff)
-		HWCL_SpellLayer (pos, HWM_STSUNSF3, HWANIM_NONE);
+	HWCL_SpellLayers (type, pos);
 	HWCL_TEntSound (HWS_FIREBALL, pos);
 }
 
@@ -1235,7 +1243,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_FIREBALL:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		HWCL_SpellImpact (pos, false);
+		HWCL_SpellImpact (type, pos);
 		return;
 
 	case HWTE_SUNSTAFF_POWER:
@@ -1244,7 +1252,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (pos);
 		if (msg_badread)
 			return;
-		HWCL_SpellImpact (pos, true);
+		HWCL_SpellImpact (type, pos);
 		if (HWCL_TEntEntityOrigin (ent, org))
 		{
 			HWCL_TEntSound (HWS_SUNSTAFF, org);
@@ -1555,7 +1563,7 @@ static int HWCL_ChainSegment (int ent, int tag, const vec3_t source, const vec3_
 	(void)org;
 	if (!HWCL_TEntStream (HWBEAM_CHAIN, ent, tag, source, dest, NULL))
 		return 0;
-	HWCL_SpellLayer (dest, HWM_VORPSHOK, HWANIM_ZAP);
+	HWCL_SpellLayers (HWTE_CHAINLIGHTNING, dest);
 	return 1;
 }
 
