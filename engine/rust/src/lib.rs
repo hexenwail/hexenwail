@@ -405,6 +405,9 @@ pub mod sv_model_h2;
 #[cfg(feature = "sv_main_sound")]
 pub mod sv_main_sound;
 
+#[cfg(any(feature = "sv_main_ents", feature = "sv_send_hw"))]
+mod sv_cleanup;
+
 // Hexen II's sv_main.c entity updates (#469 slice B).
 #[cfg(feature = "sv_main_ents")]
 pub mod sv_main_ents;

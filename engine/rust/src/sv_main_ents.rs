@@ -937,11 +937,11 @@ unsafe fn clear_count_now(ent: *mut Edict, client_num: usize) -> c_int {
 /// SV_CleanupEnts: the muzzle flash lasts one frame.
 #[no_mangle]
 pub unsafe extern "C" fn SV_CleanupEnts() {
-    let edicts = sv.map.edicts;
-    let stride = crate::server_client_h2::pr_edict_size as usize;
-    for e in 1..sv.map.num_edicts {
-        let ent = edicts.byte_add(e as usize * stride);
-        let effects = &raw mut (*ent).v.effects;
-        *effects = (cvt_c(*effects) & !EF_MUZZLEFLASH) as f32;
-    }
+    crate::sv_cleanup::clear_transients(
+        sv.map.edicts,
+        sv.map.num_edicts,
+        crate::server_client_h2::pr_edict_size as usize,
+        EF_MUZZLEFLASH,
+        |ent| (&raw mut (*ent).v.effects, None),
+    );
 }
