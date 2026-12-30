@@ -3100,7 +3100,7 @@ def source_checks(s):
         if not cp.endswith("\tif (reset && !player)\n\t\tCL_Muzzle_NewHWEntity (entitynum);\n}\n"):
             errs.append("HWCL_CopyEntity must end by handing a new or re-modelled non-player slot to CL_Muzzle_NewHWEntity")
         ap = function_body(hw, "HWCL_ApplyState")
-        if not ap.endswith("\tcl.num_entities = highest + 1;\n\t/* the new packet entities judged, with the whole message in */\n"
+        if not ap.endswith("\tcl.num_entities = cursor.highest + 1;\n\t/* the new packet entities judged, with the whole message in */\n"
                            "\tCL_Muzzle_HWEntities ();\n}\n"):
             errs.append("HWCL_ApplyState must end with CL_Muzzle_HWEntities, every entity copied")
     except ValueError as e:

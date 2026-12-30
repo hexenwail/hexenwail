@@ -211,7 +211,7 @@ static int hwcl_playernum;
 static int hwcl_view_drawflags;
 /* Players whose spawn we have already announced this signon.  Cleared on every
  * svc_serverdata so a reconnect can be seen happening. */
-static qboolean hwcl_players_seen[HWCL_MAX_CLIENTS];
+static unsigned int hwcl_players_seen;
 
 extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 /* pmove.c's player box, for other players in the prediction's physents */
@@ -464,7 +464,7 @@ static void HWCL_ParseServerData (void)
 	cls.signon = 0;
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
-	memset (hwcl_players_seen, 0, sizeof(hwcl_players_seen));
+	hwcl_players_seen = 0;
 	HWCL_ResetPrediction (data.spectator);
 	hwcl_model_count = 1;
 	hwcl_sound_count = 1;
@@ -887,9 +887,8 @@ static void HWCL_ClearEntity (int entitynum)
 
 void HWCL_ApplyState (void)
 {
-	hwcl_entity_action_t action;
+	hwcl_entity_cursor_t cursor = {0};
 	int i;
-	int highest = 0;
 	hwcl_camera_t camera;
 	qboolean new_update;
 
@@ -906,27 +905,17 @@ void HWCL_ApplyState (void)
 	for (i = 0; i < MAX_CL_STATS; i++)
 		cl.stats[i] = hwcl_server_state.stats[i];
 
-	for (i = 0; ; i = action.number)
+	while (HWCL_NextEntity (hwcl_server_state.players, hwcl_server_state.entities,
+			&cursor, &hwcl_players_seen))
 	{
-		action = HWCL_NextEntity (hwcl_server_state.players, hwcl_server_state.entities, i);
-		if (!action.number)
-			break;
-		if (!action.state)
+		if (!cursor.state)
 		{
-			HWCL_ClearEntity (action.number);
+			HWCL_ClearEntity (cursor.number);
 			continue;
 		}
-		if (action.number <= HWCL_MAX_CLIENTS)
-		{
-			int slot = action.number - 1;
-			if (!hwcl_players_seen[slot])
-			{
-				hwcl_players_seen[slot] = true;
-				Con_DPrintf ("HexenWorld player %d spawned.\n", slot);
-			}
-		}
-		HWCL_CopyEntity (action.number, action.state, action.number <= HWCL_MAX_CLIENTS, new_update);
-		highest = action.number;
+		if (cursor.announce)
+			Con_DPrintf ("HexenWorld player %d spawned.\n", cursor.number - 1);
+		HWCL_CopyEntity (cursor.number, cursor.state, cursor.player, new_update);
 	}
 
 	camera = HWCL_ApplyCamera (hwcl_server_state.players, hwcl_server_state.viewentity, hwcl_playernum,
@@ -943,7 +932,7 @@ void HWCL_ApplyState (void)
 		HWCL_PublishPrediction (&cl_entities[camera.entity], &hwcl_result, true);
 	HWCL_PredictTrace ();
 
-	cl.num_entities = highest + 1;
+	cl.num_entities = cursor.highest + 1;
 	/* the new packet entities judged, with the whole message in */
 	CL_Muzzle_HWEntities ();
 }

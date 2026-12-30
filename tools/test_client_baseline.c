@@ -1392,7 +1392,8 @@ static void packet_walk (void)
 {
 	static hwcl_entity_state_t players[HWCL_MAX_CLIENTS], entities[HWCL_MAX_ENTITIES];
 	const int last = HWCL_MAX_ENTITIES - 1;
-	hwcl_entity_action_t action;
+	hwcl_entity_cursor_t cursor = {0};
+	unsigned int seen = 0;
 
 	entities[0].active = entities[2].active = true;
 	players[0].active = players[31].active = true;
@@ -1400,25 +1401,38 @@ static void packet_walk (void)
 	cl_entities[2].baseline.flags = BE_ON;
 	cl_entities[34].baseline.flags = 0x40;
 	cl_entities[35].baseline.flags = BE_ON;
-	action = HWCL_NextEntity (players, entities, 0);
-	assert (action.number == 1 && action.state == &players[0]);
-	action = HWCL_NextEntity (players, entities, action.number);
-	assert (action.number == 2 && !action.state);
+	assert (HWCL_NextEntity (players, entities, &cursor, &seen));
+	assert (cursor.number == 1 && cursor.state == &players[0] && cursor.player && cursor.announce);
+	assert (HWCL_NextEntity (players, entities, &cursor, &seen));
+	assert (cursor.number == 2 && !cursor.state && !cursor.announce && cursor.highest == 1);
 	cl_entities[2].baseline.flags = 0;
-	action = HWCL_NextEntity (players, entities, action.number);
-	assert (action.number == 32 && action.state == &players[31]);
-	action = HWCL_NextEntity (players, entities, action.number);
-	assert (action.number == 33 && action.state == &entities[33]);
-	action = HWCL_NextEntity (players, entities, action.number);
-	assert (action.number == 35 && !action.state);
+	assert (HWCL_NextEntity (players, entities, &cursor, &seen));
+	assert (cursor.number == 32 && cursor.state == &players[31] && cursor.player && cursor.announce);
+	assert (HWCL_NextEntity (players, entities, &cursor, &seen));
+	assert (cursor.number == 33 && cursor.state == &entities[33] && !cursor.player && !cursor.announce);
+	assert (HWCL_NextEntity (players, entities, &cursor, &seen));
+	assert (cursor.number == 35 && !cursor.state && cursor.highest == 33);
 	cl_entities[34].baseline.flags = cl_entities[35].baseline.flags = 0;
-	action = HWCL_NextEntity (players, entities, action.number);
-	assert (action.number == last && action.state == &entities[last]);
-	assert (!HWCL_NextEntity (players, entities, last).number);
-	assert (HWCL_NextEntity (players, entities, 1).number == 32);
-	players[0].active = players[31].active = false;
-	entities[33].active = entities[last].active = false;
-	assert (!HWCL_NextEntity (players, entities, 0).number);
+	assert (HWCL_NextEntity (players, entities, &cursor, &seen));
+	assert (cursor.number == last && cursor.state == &entities[last]);
+	assert (!HWCL_NextEntity (players, entities, &cursor, &seen) && cursor.highest == last);
+
+	/* A later clear must not extend the frame or reannounce the player. */
+	players[0].active = entities[33].active = entities[last].active = false;
+	cl_entities[last].baseline.flags = BE_ON;
+	cursor = (hwcl_entity_cursor_t){0};
+	assert (HWCL_NextEntity (players, entities, &cursor, &seen));
+	assert (cursor.number == 32 && !cursor.announce);
+	assert (HWCL_NextEntity (players, entities, &cursor, &seen));
+	assert (cursor.number == last && !cursor.state);
+	assert (!HWCL_NextEntity (players, entities, &cursor, &seen) && cursor.highest == 32);
+	cl_entities[last].baseline.flags = 0;
+	players[31].active = false;
+	cursor = (hwcl_entity_cursor_t){0};
+	assert (!HWCL_NextEntity (players, entities, &cursor, &seen) && !cursor.highest);
+	players[31].active = true;
+	seen = 0;
+	assert (HWCL_NextEntity (players, entities, &cursor, &seen) && cursor.announce);
 }
 
 static void packet_baseline (void)

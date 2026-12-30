@@ -39,15 +39,16 @@ hwcl_camera_t HWCL_Camera (int view, int local, int spectator, int crouched, int
 hwcl_camera_t HWCL_ApplyCamera (const hwcl_entity_state_t *players, int view, int local,
                                 int spectator, int crouched, int dead);
 
-/* Start after slot 0. A null state clears a stale slot; number 0 ends the pass. */
+/* Zero at frame start. A null state clears a stale slot. The highest
+ * active number excludes clears and stays zero for a world-only frame. */
 typedef struct
 {
 	const hwcl_entity_state_t *state;
-	int number;
-} hwcl_entity_action_t;
+	int number, highest, player, announce;
+} hwcl_entity_cursor_t;
 
-hwcl_entity_action_t HWCL_NextEntity (const hwcl_entity_state_t *players,
-                                     const hwcl_entity_state_t *entities, int after);
+int HWCL_NextEntity (const hwcl_entity_state_t *players, const hwcl_entity_state_t *entities,
+                     hwcl_entity_cursor_t *cursor, unsigned int *seen);
 
 /* Numbered: a complete table; otherwise a single static. */
 void HWCL_ReadBaseline (hwcl_entity_state_t *out, int numbered);

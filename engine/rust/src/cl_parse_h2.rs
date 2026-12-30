@@ -2156,9 +2156,12 @@ const BE_ON: u8 = 1;
 
 #[cfg(feature = "cl_entities_hw")]
 #[repr(C)]
-struct EntityAction {
+struct EntityCursor {
     state: *const crate::cl_entities_hw::Entity,
     number: i32,
+    highest: i32,
+    player: i32,
+    announce: i32,
 }
 
 // Yield before renderer and console callbacks. C owns the packet tables
@@ -2168,20 +2171,33 @@ struct EntityAction {
 unsafe extern "C" fn next_entity(
     players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
     entities: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
-    after: i32,
-) -> EntityAction {
-    for number in (after as usize).saturating_add(1)..entities.len() {
+    cursor: &mut EntityCursor, seen: &mut u32,
+) -> i32 {
+    const _: () = assert!(crate::cl_entities_hw::PLAYERS == u32::BITS as usize);
+    for number in (cursor.number as usize).saturating_add(1)..entities.len() {
         // One-based player numbers shadow the low packet entity slots.
-        let state = players.get(number - 1).unwrap_or(&entities[number]);
-        let number = number as i32;
-        if state.active != 0 {
-            return EntityAction { state, number };
+        let player = players.get(number - 1);
+        let state = player.unwrap_or(&entities[number]);
+        let active = state.active != 0;
+        if !active && field!(entity(number as i32), baseline, Base).flags & BE_ON == 0 {
+            continue;
         }
-        if field!(entity(number), baseline, Base).flags & BE_ON != 0 {
-            return EntityAction { state: ptr::null(), number };
+        cursor.number = number as i32;
+        cursor.player = player.is_some() as i32;
+        cursor.announce = 0;
+        cursor.state = ptr::null();
+        if active {
+            cursor.highest = cursor.number;
+            cursor.state = state;
+            if player.is_some() {
+                let bit = 1u32 << (number - 1);
+                cursor.announce = (*seen & bit == 0) as i32;
+                *seen |= bit;
+            }
         }
+        return 1;
     }
-    EntityAction { state: ptr::null(), number: 0 }
+    0
 }
 
 // Dynamic poses belong to the interpolation and prediction paths. Do not
