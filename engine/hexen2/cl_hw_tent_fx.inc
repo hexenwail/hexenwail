@@ -1208,7 +1208,7 @@ static void HWCL_TEntEffect (int type)
 #endif
 		if (HWCL_TEntEntityOrigin (ent, org))
 			HWCL_LightningBurst (type, ent, pos);
-		HWCL_SpellLayer (pos, HWM_VORPSHOK, HWANIM_SWORD);
+		HWCL_SpellLayers (type, pos);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 
