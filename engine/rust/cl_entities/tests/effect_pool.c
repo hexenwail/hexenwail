@@ -6,7 +6,7 @@
 #include <assert.h>
 
 int CL_TryParseEffect (void);
-int CL_TryParseHWEffect (int type);
+int CL_TryParseHWEffect (byte slot, int type);
 int CL_TryMultiHWEffect (int *unknown);
 int CL_TryUpdateEffects (void);
 
@@ -168,10 +168,10 @@ static void h2_pool (void)
 
 static void hw_star (int index)
 {
-	byte record[21] = {index, 42}; /* HW missile star: point and velocity */
-	record[20] = 0xab;
+	byte record[19] = {0}; /* HW missile star: point and velocity */
+	record[18] = 0xab;
 	read_record (record, sizeof(record));
-	assert (CL_TryParseHWEffect (CE_HW_MISSILESTAR) == 0);
+	assert (CL_TryParseHWEffect (index, CE_HW_MISSILESTAR) == 0);
 	check_end ();
 }
 
@@ -268,15 +268,15 @@ static void hw_pool (void)
 static void hw_updates (void)
 {
 	const int wire[] = {44, 52, 54};
-	byte start[12] = {255, 49};
+	byte start[10] = {8, 0, 16, 0, 24, 0, 0, 0, 7, 0xab};
 	byte chain[] = {255, 49, 0x23, 0x41, 0xab};
 	CL_ClearEffects ();
 	cl_numvisedicts = 0;
-	start[11] = 0xab;
 	read_record (start, sizeof(start));
-	assert (CL_TryParseHWEffect (CE_HW_SCARABCHAIN) == 0);
+	assert (CL_TryParseHWEffect (255, CE_HW_SCARABCHAIN) == 0);
 	check_end ();
 	check_type (255, CE_HW_SCARABCHAIN);
+	assert (cl.Effects[255].ef.Chain.origin[0] == 1 && cl.Effects[255].ef.Chain.tag == 7);
 	for (int cut = 0; cut < 4; ++cut) {
 		read_record (chain, cut);
 		assert (CL_UpdateHWEffect () == -1);

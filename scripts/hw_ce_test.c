@@ -77,12 +77,12 @@ float MSG_ReadAngle (void)
 /* read_effect replaces the slot on entry, before reading any payload.
  * Observe that boundary and return early: even if the renderer consumes
  * nothing more, the next opcode must follow the complete wire record. */
-static int parse_calls, last_parse_type, last_slot, last_wire;
-static void CL_ParseHWEffect (int type)
+static int parse_calls, last_parse_type, last_slot, payload_offset;
+static void CL_ParseHWEffect (byte slot, int type)
 {
 	parse_calls++;
-	last_slot = MSG_ReadByte ();
-	last_wire = MSG_ReadByte ();
+	last_slot = slot;
+	payload_offset = msg_readcount;
 	last_parse_type = type;
 }
 
@@ -153,7 +153,7 @@ static void start_header (int wire)
 {
 	reset ();
 	put_byte (54);
-	put_byte (3);
+	put_byte (255);
 	put_byte (wire);
 }
 
@@ -181,7 +181,7 @@ static void check_start (int kind, const char *what)
 	else
 	{
 		expect (parse_calls == before + 1, "expected one replay", wire);
-		expect (last_slot == 3 && last_wire == wire, "wrong replay header", wire);
+		expect (last_slot == 255 && payload_offset == 3, "wrong slot or payload offset", wire);
 		expect (last_parse_type == kind, "wrong client effect type", wire);
 	}
 	buf_len = end;
