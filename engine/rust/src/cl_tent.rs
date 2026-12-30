@@ -1140,16 +1140,37 @@ extern "C" fn step_explosion(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_SpiralFlame"]
-extern "C" fn spiral_flame(
-    ex: &mut ExplosionMotion, right: &Vec3, up: &Vec3, lateral: f32, vertical: f32,
+const FLAME_INTERVAL: f64 = 0.3 / 8.0;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct FlameLaunch {
+    origin: Vec3,
+    velocity: Vec3,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_FlamePair"]
+extern "C" fn flame_pair(
+    pair: &mut [core::mem::MaybeUninit<FlameLaunch>; 2], center: &Vec3, right: &Vec3, up: &Vec3,
+    server_time: i32, step: i32, sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
 ) {
-    for i in 0..3 {
-        // Keep the two VectorMA roundings, including the double 4.0 multiplier.
-        ex.origin[i] += lateral * right[i];
-        ex.origin[i] += vertical * up[i];
-        ex.velocity[i] = (ex.velocity[i] as f64 + lateral as f64 * 4.0 * right[i] as f64) as f32;
-        ex.velocity[i] = (ex.velocity[i] as f64 + vertical as f64 * 4.0 * up[i] as f64) as f32;
+    // Raven rounds the signed clock to float before adding the step in double.
+    let phase = (server_time as f32 as f64 + step as f64 * FLAME_INTERVAL) * 8.0;
+    let (mut s, mut c) = (0.0, 0.0);
+    sincos_rad(phase as f32, &mut s, &mut c);
+    for (out, sign) in pair.iter_mut().zip([1.0, -1.0]) {
+        let (lateral, vertical) = (sign * (c * 10.0), sign * (s * 10.0));
+        let mut origin = *center;
+        let mut velocity = [0.0; 3];
+        for i in 0..3 {
+            // Keep both VectorMA roundings and the double velocity multiplier.
+            origin[i] += lateral * right[i];
+            origin[i] += vertical * up[i];
+            velocity[i] = (lateral as f64 * 4.0 * right[i] as f64) as f32;
+            velocity[i] = (velocity[i] as f64 + vertical as f64 * 4.0 * up[i] as f64) as f32;
+        }
+        out.write(FlameLaunch { origin, velocity });
     }
 }
 
@@ -1198,7 +1219,7 @@ extern "C" fn place_flame(
     if ground == 0 {
         ex.flags |= 128; // DRF_TRANSLUCENT
     }
-    ex.start = now + 0.3 / 8.0 * step as f64;
+    ex.start = now + FLAME_INTERVAL * step as f64;
     ex.end = ex.start + frames as f64 * 0.05;
 }
 

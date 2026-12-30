@@ -1072,8 +1072,10 @@ extern void HWCL_FlameImpact (hwcl_explosion_t *ex, const vec3_t pos, double now
 		int frames, int (*random_draw)(void));
 extern void HWCL_PlaceFlame (hwcl_explosion_t *ex, double now, int frames,
 		int step, int ground, const int rolls[3]);
-extern void HWCL_SpiralFlame (hwcl_explosion_t *ex, const vec3_t right, const vec3_t up,
-		float lateral, float vertical);
+typedef struct { vec3_t origin, velocity; } hwcl_flame_launch_t;
+extern void HWCL_FlamePair (hwcl_flame_launch_t pair[2], const vec3_t center,
+		const vec3_t right, const vec3_t up, int server_time, int step,
+		void (*sincos_rad)(float, float *, float *));
 
 extern void HWCL_AcidBurst (hwcl_explosion_t *ex, double now, int frames,
 		int full, int light, int scale, int delay);
@@ -1530,7 +1532,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_POWERFLAME:
 	{
 		const int power = type == HWTE_POWERFLAME;
-		float svTime = 0;
+		int svTime = 0;
 		int travelAng, travelPitch, fireCounts;
 		vec3_t angles = {0}, curPos, posAdd = {0}, right, up;
 
@@ -1559,21 +1561,24 @@ static void HWCL_TEntEffect (int type)
 			static const int	models[3] = {
 				HWM_FIREWAL1, HWM_FIREWAL5, HWM_FIREWAL4
 			};
+			hwcl_flame_launch_t pair[2];
 			if (power)
-			{
-				q_sincosrad ((svTime + (i*.3/8.0))*8, &sinval, &cosval);
-				sinval *= 10;
-				cosval *= 10;
-			}
+				HWCL_FlamePair (pair, curPos, right, up, svTime, i, q_sincosrad);
 			/* Wall: floor flame then streak. Power: two mirrored streaks. */
-			for (int side = 1; side >= -1; side -= 2)
+			for (int layer = 0; layer < 2; ++layer)
 			{
-				int ground = !power && side == 1;
+				int ground = !power && layer == 0;
 				int rolls[3];
 				ex = HWCL_NewExplosion (ground ? models[rand() % 3] : HWM_FLAMESTR);
 				if (!ex)
 					continue;
-				VectorCopy (curPos, ex->origin);
+				if (power)
+				{
+					VectorCopy (pair[layer].origin, ex->origin);
+					VectorCopy (pair[layer].velocity, ex->velocity);
+				}
+				else
+					VectorCopy (curPos, ex->origin);
 				if (ground)
 					HWCL_GroundFlame (ex->origin, HWCL_FlameEmpty);
 				else if (power)

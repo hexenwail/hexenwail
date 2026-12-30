@@ -2402,6 +2402,29 @@ static void test_effects (void)
 			ex[2].origin[0] >= 43.875 && ex[2].origin[0] <= 50.875 &&
 			ex[2].startTime == cl.time + 0.0375 && ex[2].endTime == ex[2].startTime + 0.25,
 			"power flame rotates and advances 375/8 units per tick", -1);
+	for (int clock = 0; clock < 3; ++clock)
+	{
+		static const int times[] = {-13, 9, 16777217};
+		const vec3_t center = {10.25f, -3.5f, 1}, right = {.3f, -.4f, .5f}, up = {.7f, .2f, -.3f};
+		for (int step = 0; step < 255; ++step)
+		{
+			hwcl_flame_launch_t pair[2];
+			float s, c;
+			HWCL_FlamePair (pair, center, right, up, times[clock], step, q_sincosrad);
+			q_sincosrad (((float)times[clock] + step * .3 / 8.0) * 8, &s, &c);
+			for (int layer = 0; layer < 2; ++layer)
+			{
+				float x = c * (layer ? -10 : 10), y = s * (layer ? -10 : 10);
+				vec3_t origin, velocity = {0};
+				VectorMA (center, x, right, origin);
+				VectorMA (origin, y, up, origin);
+				VectorMA (velocity, x * 4.0, right, velocity);
+				VectorMA (velocity, y * 4.0, up, velocity);
+				expect (!memcmp (origin, pair[layer].origin, sizeof(origin)) &&
+					!memcmp (velocity, pair[layer].velocity, sizeof(velocity)), "power flame phase and rounding", step);
+			}
+		}
+	}
 
 	for (r = 0; r < 3; ++r)
 	{
