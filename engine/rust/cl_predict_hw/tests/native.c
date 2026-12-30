@@ -281,9 +281,15 @@ static void prediction_physents (void)
 		CHECK (out[i].info == i + 1 && !out[i].model && out[i].origin[0] == 0);
 	for (int i = HWCL_MAX_CLIENTS; i < MAX_PHYSENTS - 1; i++)
 		CHECK (out[i].info == i + 1 && out[i].model == &door && out[i].origin[0] == 100);
-	memset (&move, 0, sizeof(move));
+	/* Reuse the full replay buffer for a world-only fallback. A previous
+	 * movement callback may have left contacts and modified the world slot. */
+	move.numtouch = 1;
+	move.touchindex[0] = 7;
+	move.physents[0].origin[0] = 20;
 	HWCL_PredPrepareMove (&move, &state, &flags, &cmd, 0, &world, NULL, MAX_PHYSENTS - 1);
 	CHECK (move.numphysent == 1 && move.physents[0].model == &world && !move.physents[1].model);
+	CHECK (!move.numtouch && !move.touchindex[0] && !move.physents[0].origin[0]);
+	CHECK (!move.physents[MAX_PHYSENTS - 1].model && !move.physents[MAX_PHYSENTS - 1].info);
 }
 
 static void prediction_level_reset (void)

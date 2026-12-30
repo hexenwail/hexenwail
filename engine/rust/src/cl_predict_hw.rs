@@ -470,8 +470,8 @@ mod ffi {
         out.light_level = cmd.light as u8;
     }
 
-    // C clears the whole movement buffer (including padding) and calls
-    // PlayerMove between these two transfers. Host_Error may abandon it.
+    // C calls PlayerMove between transfers. Host_Error may abandon the step,
+    // so initialize the entire buffer here rather than cleaning up on return.
     #[no_mangle]
     pub(crate) extern "C" fn HWCL_PredPrepareMove(
         pm: &mut crate::physent::PlayerMoveState, state: &State, flags: &Flags,
@@ -479,6 +479,9 @@ mod ffi {
         colliders: Option<&[crate::physent::Physent; crate::physent::MAX_PHYSENTS - 1]>,
         count: c_int,
     ) {
+        // SAFETY: pm is exclusive and contains only numbers and nullable raw
+        // pointers. Clear in place to include native padding in the input.
+        unsafe { core::ptr::write_bytes(pm, 0, 1) };
         pm.origin = state.origin;
         pm.velocity = state.velocity;
         pm.angles = cmd.angles;

@@ -1471,7 +1471,6 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 		const hwcl_pred_flags_t *flags, const hwcl_usercmd_t *cmd,
 		void *ctx)
 {
-	memset (&pmove, 0, sizeof(pmove));
 	HWCL_PredPrepareMove (&pmove, state, flags, cmd, realtime,
 			cl.worldmodel, ctx, hwcl_pred_collider_count);
 	PlayerMove ();
