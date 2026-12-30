@@ -1061,6 +1061,12 @@ static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
 	return true;
 }
 
+static int HWCL_FlameEmpty (vec3_t point)
+{
+	return HWCL_TEntEmpty (point);
+}
+
+extern void HWCL_GroundFlame (vec3_t point, int (*empty)(vec3_t));
 extern void HWCL_PlaceFlame (hwcl_explosion_t *ex, double now, int frames,
 		int step, int ground, const int rolls[3]);
 extern void HWCL_SpiralFlame (hwcl_explosion_t *ex, const vec3_t right, const vec3_t up,
@@ -1729,12 +1735,7 @@ static void HWCL_TEntEffect (int type)
 					continue;
 				VectorCopy (curPos, ex->origin);
 				if (ground)
-				{
-					/* Stop after 4096 units over a floorless void. */
-					for (int steps = 0; steps < 256 && HWCL_TEntEmpty (ex->origin); steps++)
-						ex->origin[2] -= 16;
-					ex->origin[2] += 16;
-				}
+					HWCL_GroundFlame (ex->origin, HWCL_FlameEmpty);
 				else if (power)
 					HWCL_SpiralFlame (ex, right, up, side * cosval, side * sinval);
 				for (int j = 0; j < 3; j++)

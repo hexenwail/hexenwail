@@ -310,6 +310,14 @@ static mleaf_t *Mod_PointInLeaf (vec3_t p, qmodel_t *m)
 	return &test_leaf;
 }
 
+static int floor_probes, floor_depth, floor_mismatch;
+static int flame_empty (vec3_t point)
+{
+	if (point[0] != -10 || point[1] != 20 || point[2] != 31.125f - 16 * floor_probes)
+		floor_mismatch = 1;
+	return floor_probes++ < floor_depth;
+}
+
 static sfx_t test_sfx[64];
 static int sfx_count;
 static sfx_t *S_PrecacheSound (const char *name)
@@ -1856,6 +1864,17 @@ static void test_effects (void)
 	test_leaf.contents = CONTENTS_SOLID;
 	expect (run_frame (0.01) == 0 && live_explosions () == 0,
 			"axe removed on hitting solid", HWTE_AXE);
+
+	/* Each possible first solid sample, then a floor beyond the limit. */
+	for (floor_depth = 0; floor_depth <= 256; ++floor_depth)
+	{
+		vec3_t point = {-10, 20, 31.125f};
+		floor_probes = floor_mismatch = 0;
+		HWCL_GroundFlame (point, flame_empty);
+		expect (!floor_mismatch && floor_probes == (floor_depth == 256 ? 256 : floor_depth + 1) &&
+			point[2] == 31.125f - 16 * (floor_depth - 1),
+			"fire wall samples downward and backs up exactly one step", floor_depth);
+	}
 
 	/* a fire wall over a floorless void stops looking for the floor */
 	reset_world ();
