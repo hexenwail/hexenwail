@@ -301,6 +301,7 @@ impl Command {
 }
 
 #[repr(C)]
+#[derive(Default, Clone, Copy)]
 pub struct Solid {
     info: c_int,
     model: *const c_void,
@@ -368,27 +369,24 @@ impl Solid {
     }
 }
 
-fn select(solids: &[Solid], center: Vec3, reach: f32, out: &mut [MaybeUninit<c_int>]) -> usize {
-    let mut dist = [0.0; MAX_SOLIDS];
-    let mut count = 0;
-    for (i, solid) in solids.iter().enumerate() {
-        let Some(d) = solid.distance(center, reach) else { continue };
-        // Stable nearest-first order, including ties at the capacity limit.
-        let mut j = count;
-        while j > 0 && dist[j - 1] > d {
-            if j < out.len() {
-                dist[j] = dist[j - 1];
-                out[j] = out[j - 1];
-            }
-            j -= 1;
+// Shift only ranks, never the collision boxes. Equal distances keep their
+// input order, including when a later candidate would tie the last slot.
+fn insert_rank(
+    ranks: &mut [(f32, c_int)], count: &mut usize, distance: f32, index: c_int,
+) -> bool {
+    let mut pos = *count;
+    while pos > 0 && ranks[pos - 1].0 > distance {
+        if pos < ranks.len() {
+            ranks[pos] = ranks[pos - 1];
         }
-        if j < out.len() {
-            dist[j] = d;
-            out[j].write(i as c_int);
-            count = (count + 1).min(out.len());
-        }
+        pos -= 1;
     }
-    count
+    if pos == ranks.len() {
+        return false;
+    }
+    ranks[pos] = (distance, index);
+    *count = (*count + 1).min(ranks.len());
+    true
 }
 
 // Only fixed-layout POD crosses the boundary. There are no borrowed pointers
@@ -669,7 +667,7 @@ mod ffi {
     #[cfg(feature = "cl_entities_hw")]
     #[no_mangle]
     pub(crate) extern "C" fn HWCL_PredBuildPhysents(
-        scratch: &mut [Solid; crate::cl_entities_hw::ENTITIES],
+        scratch: &mut [Solid; crate::physent::MAX_PHYSENTS - 1],
         entities: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
         lookup: crate::cl_entities_hw::BrushLookup,
         players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS], local: c_int,
@@ -677,15 +675,22 @@ mod ffi {
         center: &Vec3, reach: f32,
         out: &mut [crate::physent::Physent; crate::physent::MAX_PHYSENTS - 1],
     ) -> c_int {
-        let candidates = crate::cl_entities_hw::prediction_candidates(
-            scratch, entities, lookup, players, local, mins, maxs, crouch,
+        const CAP: usize = crate::physent::MAX_PHYSENTS - 1;
+        let mut ranks = [(0.0, 0); CAP];
+        let mut count = 0;
+        crate::cl_entities_hw::prediction_candidates(
+            entities, lookup, players, local, mins, maxs, crouch, |solid| {
+                let Some(d) = solid.distance(*center, reach) else { return };
+                // Once full, reuse the evicted box's slot only if this
+                // candidate actually beats the farthest retained one.
+                let slot = if count == CAP { ranks[CAP - 1].1 } else { count as c_int };
+                if insert_rank(&mut ranks, &mut count, d, slot) {
+                    scratch[slot as usize] = *solid;
+                }
+            },
         );
-        // Reserve space for the map in PlayerMove, not in the replay cache.
-        let mut picks = [MaybeUninit::uninit(); crate::physent::MAX_PHYSENTS - 1];
-        let count = select(candidates, *center, reach, &mut picks);
-        for (dst, pick) in out.iter_mut().zip(&picks[..count]) {
-            // SAFETY: select initializes precisely the returned prefix.
-            let src = &candidates[unsafe { pick.assume_init() } as usize];
+        for (dst, &(_, slot)) in out.iter_mut().zip(&ranks[..count]) {
+            let src = &scratch[slot as usize];
             // The static output starts zeroed. Field writes preserve padding.
             dst.origin = src.origin;
             dst.model = src.model.cast();
@@ -708,6 +713,16 @@ mod ffi {
         let cap = (max as usize).min(MAX_SOLIDS).min(solids.len());
         // C supplies scratch space, not necessarily initialized indices.
         let out = core::slice::from_raw_parts_mut(out.cast::<MaybeUninit<c_int>>(), cap);
-        select(solids, *center, reach, out) as c_int
+        let mut ranks = [(0.0, 0); MAX_SOLIDS];
+        let mut count = 0;
+        for (i, solid) in solids.iter().enumerate() {
+            if let Some(d) = solid.distance(*center, reach) {
+                insert_rank(&mut ranks[..cap], &mut count, d, i as c_int);
+            }
+        }
+        for (dst, &(_, index)) in out.iter_mut().zip(&ranks[..count]) {
+            dst.write(index);
+        }
+        count as c_int
     }
 }

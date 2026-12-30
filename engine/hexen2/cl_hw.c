@@ -194,7 +194,7 @@ typedef struct
 #include "cl_hw_predict.inc"
 
 typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
-extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[HWCL_MAX_ENTITIES],
+extern int HWCL_PredBuildPhysents (hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1],
 		const hwcl_entity_state_t entities[HWCL_MAX_ENTITIES], hwcl_brush_lookup_t lookup,
 		const hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
 		const vec3_t mins, const vec3_t maxs, const vec3_t crouch,
@@ -1505,7 +1505,7 @@ static const void *HWCL_InlineBrush (int index, vec3_t mins, vec3_t maxs, float 
  * CL_SetSolidEntities) and the other living players as boxes. */
 static void HWCL_PredBuildSolids (const vec3_t center, float reach)
 {
-	static hwcl_pred_solid_t scratch[HWCL_MAX_ENTITIES];
+	static hwcl_pred_solid_t scratch[MAX_PHYSENTS - 1];
 	hwcl_pred_collider_count = HWCL_PredBuildPhysents (scratch,
 			hwcl_server_state.entities, HWCL_InlineBrush, hwcl_server_state.players,
 			hwcl_playernum, player_mins, player_maxs, player_maxs_crouch,

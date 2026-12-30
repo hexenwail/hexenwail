@@ -269,6 +269,18 @@ static void prediction_physents (void)
 	CHECK (move.physents[2].model == &door && !move.physents[2].angles[1]);
 	for (int i = 1; i < MAX_PHYSENTS; i++)
 		CHECK (move.physents[i].info == HWCL_MAX_CLIENTS + i);
+	/* Later, nearer players evict the farthest brushes. Preserve both
+	 * groups' tie order and keep each slot paired with its own model. */
+	for (int i = HWCL_MAX_CLIENTS + 1; i < HWCL_MAX_ENTITIES; i++) {
+		entities[i].angles[1] = 0;
+		entities[i].origin[0] = 100;
+	}
+	HWCL_PredBuildSolids (center, 256);
+	CHECK (hwcl_pred_collider_count == MAX_PHYSENTS - 1);
+	for (int i = 0; i < HWCL_MAX_CLIENTS; i++)
+		CHECK (out[i].info == i + 1 && !out[i].model && out[i].origin[0] == 0);
+	for (int i = HWCL_MAX_CLIENTS; i < MAX_PHYSENTS - 1; i++)
+		CHECK (out[i].info == i + 1 && out[i].model == &door && out[i].origin[0] == 100);
 	memset (&move, 0, sizeof(move));
 	HWCL_PredPrepareMove (&move, &state, &flags, &cmd, 0, &world, NULL, MAX_PHYSENTS - 1);
 	CHECK (move.numphysent == 1 && move.physents[0].model == &world && !move.physents[1].model);
