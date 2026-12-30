@@ -70,7 +70,7 @@ typedef struct hwcl_explosion_s hwcl_explosion_t;
 
 /* Numeric frame updates handled by HWCL_StepExplosion. */
 enum { HWANIM_NONE, HWANIM_MISSILE, HWANIM_TELEPORT, HWANIM_SWORD,
-       HWANIM_ZAP, HWANIM_FIREBALL, HWANIM_SUNBALL };
+       HWANIM_ZAP, HWANIM_FIREBALL, HWANIM_SUNBALL, HWANIM_SMOKE_RING };
 
 struct hwcl_explosion_s
 {
@@ -710,30 +710,18 @@ static void HWCL_UpdateBloodRain (hwcl_explosion_t *ex)
 		ex->endTime = cl.time - 1;
 }
 
-static void HWCL_SmokeRingFrameFunc (hwcl_explosion_t *ex)
-{
-	if (cl.time - ex->startTime < .3)
-		ex->skin = 0;
-	else if (cl.time - ex->startTime < .6)
-		ex->skin = 1;
-	else if (cl.time - ex->startTime < .9)
-		ex->skin = 2;
-	else
-		ex->skin = 3;
-}
+extern int HWCL_EmitPurifyRing (double dt, int roll);
+extern int HWCL_EmitAcidPuff (double now, double dt);
+enum { HWPUFF_EMIT = 1, HWPUFF_STOP = 2 };
+extern int HWCL_TeleportPuff (double now, double dt, double end);
 
 static void HWCL_UpdatePurify2 (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*ex2;
-	int	numSprites;
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_purify);
 
-	if (host_frametime <= 0.05)
-		numSprites = 20;
-	else	numSprites = 8;
-
-	if ((rand() % 100) / 100.0 < numSprites * host_frametime)
+	if (HWCL_EmitPurifyRing (host_frametime, rand() % 100))
 	{
 		ex2 = HWCL_NewExplosion (HWM_RING);
 		if (!ex2)
@@ -747,7 +735,7 @@ static void HWCL_UpdatePurify2 (hwcl_explosion_t *ex)
 		ex2->exflags |= HWEX_STILL_FRAME;
 		ex2->data = 0;
 		ex2->skin = 0;
-		ex2->frameFunc = HWCL_SmokeRingFrameFunc;
+		ex2->animation = HWANIM_SMOKE_RING;
 		ex2->velocity[2] = 15.0;
 		ex2->flags |= DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER;
 	}
@@ -783,13 +771,10 @@ static void HWCL_UpdateAcidBall (hwcl_explosion_t *ex)
 static void HWCL_UpdateAcidBlob (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*ex2;
-	int	testVal, testVal2;
 
 	R_RocketTrail (ex->oldorg, ex->origin, rt_acidball);
 
-	testVal = (int)(cl.time * 10.0);
-	testVal2 = (int)((cl.time - host_frametime)*10.0);
-	if (testVal != testVal2 && !(testVal % 2))
+	if (HWCL_EmitAcidPuff (cl.time, host_frametime))
 	{
 		ex2 = HWCL_NewExplosion (HWM_MUZZLE1);
 		if (!ex2)
@@ -831,15 +816,13 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 {
 	hwcl_explosion_t	*ex2;
 	float	angle;
-	int	testVal, testVal2;
+	int	action = HWCL_TeleportPuff (cl.time, host_frametime, ex->endTime);
 	vec3_t	tvec;
 
-	if (ex->endTime - cl.time <= 1.2)
+	if (action & HWPUFF_STOP)
 		ex->frameFunc = NULL;
 
-	testVal = (int)(cl.time * 10.0);
-	testVal2 = (int)((cl.time - host_frametime)*10.0);
-	if (testVal != testVal2 && !(testVal % 3))
+	if (action & HWPUFF_EMIT)
 	{
 		ex2 = HWCL_NewExplosion (HWM_SM_BLUE);
 		if (ex2)

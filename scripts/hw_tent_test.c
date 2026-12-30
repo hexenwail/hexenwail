@@ -1079,6 +1079,43 @@ static void test_effects (void)
 	HWCL_ChunkThink (ex);
 	expect (chunk_trail == rt_grensmoke, "green flesh uses grenade smoke", -1);
 
+	expect (HWCL_EmitPurifyRing (0.05, 99) && !HWCL_EmitPurifyRing (0.051, 99),
+			"purify switches rate above 50 ms", -1);
+	expect (HWCL_EmitPurifyRing (0.1, 79) && !HWCL_EmitPurifyRing (0.1, 80),
+			"purify probability excludes the upper endpoint", -1);
+	reset_world ();
+	cl.time = 0;
+	host_frametime = 0.05;
+	ex = HWCL_NewExplosion (HWM_BLAST);
+	ex->endTime = 2;
+	HWCL_UpdatePurify2 (ex);
+	expect (live_explosions () == 2, "purify emits a ring at full probability", -1);
+	ex = &hwcl_explosions[1];
+	for (n = 0; n < 4; n++)
+	{
+		cl.time = (n * 3) / 10.0;
+		run_frame (0);
+		expect (ex->skin == n, "ring changes skin at each 300 ms boundary", n);
+	}
+	reset_world ();
+	ex = HWCL_NewExplosion (HWM_BLAST);
+	cl.time = 1.125;
+	host_frametime = 0.25;
+	HWCL_UpdateAcidBlob (ex);
+	expect (live_explosions () == 1, "acid does not replay skipped even ticks", -1);
+	cl.time = 1.25;
+	host_frametime = 0.125;
+	HWCL_UpdateAcidBlob (ex);
+	host_frametime = 0.01;
+	HWCL_UpdateAcidBlob (ex);
+	expect (live_explosions () == 2, "acid emits only once within an even tick", -1);
+	ex->frameFunc = HWCL_TelEffectUpdate;
+	ex->endTime = cl.time + 1;
+	host_frametime = 0.125;
+	HWCL_TelEffectUpdate (ex);
+	expect (!ex->frameFunc && live_explosions () == 3,
+			"teleport may emit on its final callback", -1);
+
 	reset_world ();
 	ex = HWCL_NewExplosion (HWM_AXTAIL);
 	ex->startTime = cl.time + 0.5;

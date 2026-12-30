@@ -86,6 +86,35 @@ extern "C" fn step_chunk(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_EmitPurifyRing"]
+extern "C" fn emit_purify_ring(dt: f64, roll: i32) -> i32 {
+    // The host draws once after the trail, even at a guaranteed spawn rate.
+    let rate = if dt <= 0.05 { 20.0 } else { 8.0 };
+    (roll as f64 / 100.0 < rate * dt) as i32
+}
+
+// Only the tick we land on can emit. Do not replay skipped tenths.
+#[cfg(feature = "cl_hw_serverdata")]
+fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
+    let tick = (now * 10.0) as i32;
+    tick != ((now - dt) * 10.0) as i32 && tick % period == 0
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_EmitAcidPuff"]
+extern "C" fn emit_acid_puff(now: f64, dt: f64) -> i32 {
+    puff_tick(now, dt, 2) as i32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TeleportPuff"]
+extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
+    // HWPUFF_STOP disables future calls, not the current tick's emission.
+    const STOP: i32 = 2;
+    puff_tick(now, dt, 3) as i32 | if end - now <= 1.2 { STOP } else { 0 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
     ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, rotate: i32, still: i32, data: f32,
@@ -118,6 +147,7 @@ extern "C" fn step_explosion(
     const ZAP: i32 = 4;
     const FIREBALL: i32 = 5;
     const SUNBALL: i32 = 6;
+    const SMOKE_RING: i32 = 7;
     match ex.animation {
         MISSILE => {
             const FADE: f64 = 0.05 * 256.0;
@@ -136,6 +166,10 @@ extern "C" fn step_explosion(
         }
         FIREBALL => ex.scale = ((now - ex.start) * 250.0) as i32 + 1,
         SUNBALL => ex.scale = 121 - ((now - ex.start) / 0.8 * 120.0) as i32,
+        SMOKE_RING => {
+            let age = now - ex.start;
+            ex.skin = [0.3, 0.6, 0.9].partition_point(|&threshold| age >= threshold) as i32;
+        }
         _ => {}
     }
     frame
