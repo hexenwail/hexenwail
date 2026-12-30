@@ -843,6 +843,58 @@ static void test_effects (void)
 	expect (live_explosions () == HWCL_MAX_EXPLOSIONS,
 			"overflow reuses, never grows", -1);
 
+	/* A missing model stops its own group after the pre-allocation draws. */
+	for (r = 0; r < 3; ++r)
+	{
+		int ghosts = r ? 2 : 0, next;
+		reset_world ();
+		models_missing = r == 2;
+		begin (HWTE_HWBONEPOWER);
+		put_byte (ghosts);
+		put_coord3 (10, 20, 30);
+		put_coord3 (1, -2, 3);
+		srand (42);
+		run_exact (HWTE_HWBONEPOWER, "bone impact");
+		next = rand ();
+		srand (42);
+		(void)rand (); /* particle colour */
+		if (models_missing)
+		{
+			for (n = 0; n < 3 + 6; ++n) (void)rand ();
+			expect (!live_explosions () && rand () == next, "missing ghost and shard draw order", r);
+			continue;
+		}
+		expect (live_explosions () == 21 + ghosts, "bone impact counts", r);
+		for (n = 0; n < ghosts; ++n)
+		{
+			int x = rand () % 40 - 20;
+			int y = rand () % 40 - 20;
+			int z = rand () % 40 - 20;
+			ex = &hwcl_explosions[1 + n];
+			expect (ex->origin[0] == 2 + x && ex->origin[1] == 36 + y && ex->origin[2] == 6 + z &&
+					ex->velocity[2] == z + 30 && ex->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT) &&
+					ex->endTime == cl.time + 0.5, "ghost offset and rise", n);
+		}
+		for (n = 0; n < 20; ++n)
+		{
+			ex = &hwcl_explosions[1 + ghosts + n];
+			for (int j = 0; j < 3; ++j)
+			{
+				int speed = 300 + rand () % 400;
+				expect (ex->velocity[j] == (rand () % 2 ? -speed : speed), "shard velocity", n);
+			}
+			expect (ex->endTime == cl.time + (rand () % 50) / 100.0 &&
+					ex->flags == (HWEX_ROTATE | HWEX_COLLIDE) && !ex->exflags &&
+					ex->frameFunc == HWCL_CheckSpaceThink, "unspun shard lifetime and collision", n);
+			for (int j = 0; j < 3; ++j)
+				expect (ex->angles[j] == rand () % 700, "shard orientation", n);
+			for (int j = 0; j < 3; ++j)
+				expect (ex->avel[j] == rand () % 700, "shard angular velocity", n);
+		}
+		expect (rand () == next, "bone impact RNG cursor", r);
+	}
+	reset_world ();
+
 	/* 10. entity numbers off the wire are refused before they index
 	 * anything, and the payload is still consumed exactly */
 	{
