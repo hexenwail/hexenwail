@@ -56,8 +56,8 @@ while IFS='|' read -r variant name file from to; do
 done <<'MUTANTS'
 both|point-on-plane|world_trace|if plane_dist::<Q>(plane, p) < 0.0 {|if plane_dist::<Q>(plane, p) <= 0.0 {
 both|split-epsilon|world_trace|DIST_EPSILON: f64 = 0.03125;|DIST_EPSILON: f64 = 0.0;
-both|liquid-flag|world_trace|(*trace).inwater = 1;|(*trace).inwater = 0;
-both|impact-sign|world_trace|(*trace).plane.dist = -(*plane).dist;|(*trace).plane.dist = (*plane).dist;
+both|liquid-flag|world_trace|trace.inwater = 1;|trace.inwater = 0;
+both|impact-sign|world_trace|trace.plane.dist = -plane.dist;|trace.plane.dist = plane.dist;
 both|backup-distance|world_trace|frac = (frac as f64 - 0.1) as f32;|frac = (frac as f64 - 0.2) as f32;
 both|backup-log|world_trace|PRINT_DEVEL: c_uint = 2;|PRINT_DEVEL: c_uint = 1;
 both|fatal-name|world_trace|CStr = c"SV_HullPointContents";|CStr = c"SV_HullPointContent";

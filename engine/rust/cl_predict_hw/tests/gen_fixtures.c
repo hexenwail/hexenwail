@@ -3,6 +3,16 @@
  * Use cl_hw.c's native layouts, world and PlayerMove adapter. Only the
  * preserved original.inc and original_frame.inc supply prediction here. */
 #include "cl_hw.c"
+
+/* The frozen frame uses the pre-port haste and lock rules, not the archive. */
+hwcl_pred_flags_t HWCL_PredFlags (const hwcl_pred_flags_t *local, double now, double until)
+{
+	hwcl_pred_flags_t flags = *local;
+	flags.hasted = local->hasted > 0 ? local->hasted : 1.0f;
+	flags.teleported = now < until;
+	return flags;
+}
+
 #include "reference.inc"
 
 #define HWCL_PredReset C_HWCL_PredReset

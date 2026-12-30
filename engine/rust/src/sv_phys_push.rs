@@ -32,9 +32,8 @@
 //     SV_Physics_Pusher", not "... SV_RunThink", and when the think has moved
 //     the pusher more than 1/64, puts it back and SV_Push-es it there.
 //
-// Both SV_PushRotate's carry a dead "slave" mechanism: the loop that fills
-// it is commented out, so slaves_moved is always 0 and its loops never run.
-// They are kept, as the C keeps them, with slaves_moved a constant 0.
+// The C's "slave" list is never populated (the fill loop is commented
+// out), so only the pusher itself participates in carrying and rollback.
 //
 // THE MOVED LISTS
 //
@@ -51,15 +50,18 @@
 // As in sv_phys.rs: IEEE semantics of the C source, double where the C mixes
 // in a double (host_frametime, sv.time, DIST_EPSILON, the 1.0/64 snap).
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int};
 #[cfg(not(feature = "world_trace_hw"))]
 use core::ffi::c_uint;
 
+use crate::mathlib::Vec3;
 #[cfg(feature = "world_trace_hw")]
 use crate::movement::length_f32;
 use crate::movement::rotation;
-use crate::sv_phys::{copy3, free, pf, push_entity, vi, Phys_HostFrametime};
-use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, World_SvEdicts};
+use crate::sv_phys::{copy3, free, pf, push_entity, vi, PhysTargetFacts, Phys_HostFrametime};
+use crate::world_hull::{edict_to_prog, facts, flags, prog_to_edict, v, WorldTargetFacts, World_SvEdicts};
 use crate::world_link::{execute, link_edict, VmResult};
 use crate::world_move::SV_TestEntityPosition;
 
@@ -116,714 +118,717 @@ static mut PUSHROTATE_MOVED: Moved = Moved::new();
 #[cfg(feature = "world_trace_hw")]
 static mut PUSH_MOVED: Moved = Moved::new();
 
-/// The list's size must be the target's MAX_EDICTS; a mismatch would let a
-/// level with more entities than the list write past it.
-#[inline(always)]
-unsafe fn check_max_edicts() {
-    if pf().max_edicts as usize != MAX_EDICTS {
-        abort();
-    }
-}
-
 /// `NEXT_EDICT(e)`.
+///
+/// # Safety
+/// `e` must name an edict in the current contiguous server arena. The
+/// target stride must advance within it or to its one-past address.
 #[inline(always)]
 pub(crate) unsafe fn next_edict(e: *mut u8) -> *mut u8 {
-    e.add(Phys_EdictSize() as usize)
+    // SAFETY: the server exports its current edict stride.
+    let stride = unsafe { Phys_EdictSize() } as usize;
+    // SAFETY: the caller guarantees space for this stride.
+    unsafe { e.add(stride) }
 }
 
-/// The skip test both pushers start the entity walk with.  MOVETYPE_FOLLOW
-/// is in both SV_PushRotate's, and in no SV_PushMove's (Hexen II's has it
-/// under QUAKE2, HexenWorld's SV_Push not at all).
-#[inline(always)]
-unsafe fn skip_movetype(check: *mut u8, follow: bool) -> bool {
-    let mt = *v(check, facts().v_movetype);
-    let p = pf();
-    mt == facts().movetype_push as f32
-        || mt == p.movetype_none as f32
-        || (follow && mt == p.movetype_follow as f32)
-        || mt == p.movetype_noclip as f32
-}
+// Edicts are handles to slots, not references to their contents. The server
+// keeps the arena in place even when QuakeC frees or reuses a slot. Only
+// layout tables, never edicts or moved lists, are borrowed across callbacks.
+mod engine {
+    use super::*;
 
-/// `check` misses the box mins..maxs, as the C's six-way test has it.
-#[inline(always)]
-unsafe fn outside(check: *mut u8, mins: &[f32; 3], maxs: &[f32; 3]) -> bool {
-    let f = facts();
-    let amin = v(check, f.v_absmin);
-    let amax = v(check, f.v_absmax);
-    *amin.add(0) >= maxs[0]
-        || *amin.add(1) >= maxs[1]
-        || *amin.add(2) >= maxs[2]
-        || *amax.add(0) <= mins[0]
-        || *amax.add(1) <= mins[1]
-        || *amax.add(2) <= mins[2]
-}
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) struct Edict(*mut u8);
 
-/// `check` stands on `pusher`.
-#[inline(always)]
-unsafe fn riding_on(check: *mut u8, pusher: *mut u8) -> bool {
-    (flags(check) & facts().fl_onground) != 0 && prog_to_edict(*vi(check, facts().v_groundentity)) == pusher
-}
-
-/// The corpse rule: `mins[0] = mins[1] = 0; VectorCopy (mins, maxs);`.
-#[inline(always)]
-unsafe fn flatten(check: *mut u8) {
-    let f = facts();
-    let mins = v(check, f.v_mins);
-    *mins.add(0) = 0.0;
-    *mins.add(1) = 0.0;
-    copy3(v(check, f.v_maxs), mins);
-}
-
-/// Run the pusher's `blocked' function, if it has one.
-unsafe fn run_blocked(pusher: *mut u8, check: *mut u8) -> VmResult<()> {
-    let blocked = *vi(pusher, pf().v_blocked);
-    if blocked != 0 {
-        *World_GlobalSelf() = edict_to_prog(pusher);
-        *World_GlobalOther() = edict_to_prog(check);
-        execute(blocked, c"blocked".as_ptr())?;
+    pub(super) struct Journal {
+        storage: *mut Moved,
+        len: usize,
     }
-    Ok(())
+
+    impl Journal {
+        pub(super) fn record(&mut self, ent: Edict, origin: Vec3) {
+            // SAFETY: this non-reentrant move owns the selected static.
+            // Both array accesses are checked, and the borrow ends here.
+            let list = unsafe { &mut *self.storage };
+            list.edict[self.len] = ent.0;
+            list.from[self.len] = origin;
+            self.len += 1;
+        }
+
+        pub(super) fn entries(self) -> impl Iterator<Item = (Edict, Vec3)> {
+            (0..self.len).map(move |i| {
+                // SAFETY: record initialized this prefix with arena slots.
+                // Copy one entry out before any link can call back.
+                let list = unsafe { &*self.storage };
+                (Edict(list.edict[i]), list.from[i])
+            })
+        }
+    }
+
+    impl Edict {
+        /// # Safety
+        /// The server thread must own the active VM, collision data and a
+        /// writable pusher in the current arena. All slots and the target
+        /// layout must remain allocated across callbacks. The same pusher
+        /// routine must not be re-entered while its moved list is in use.
+        pub(super) unsafe fn new(pusher: *mut u8) -> Self {
+            Self(pusher)
+        }
+
+        pub(super) fn layout(self) -> (&'static WorldTargetFacts, &'static PhysTargetFacts) {
+            // SAFETY: the target's tables are immutable for the process.
+            unsafe { (facts(), pf()) }
+        }
+
+        pub(super) fn journal(self, rotating: bool) -> Journal {
+            if self.layout().1.max_edicts as usize != MAX_EDICTS {
+                // SAFETY: the target and moved-list capacities must match.
+                unsafe { abort() }
+            }
+            let storage = if rotating {
+                &raw mut PUSHROTATE_MOVED
+            } else {
+                #[cfg(not(feature = "world_trace_hw"))]
+                let list = &raw mut PUSHMOVE_MOVED;
+                #[cfg(feature = "world_trace_hw")]
+                let list = &raw mut PUSH_MOVED;
+                list
+            };
+            Journal { storage, len: 0 }
+        }
+
+        pub(super) fn entities(self) -> impl Iterator<Item = (c_int, Self)> {
+            // SAFETY: the active arena starts with world slot zero.
+            let mut current = unsafe { World_SvEdicts() };
+            let mut index = 0;
+            core::iter::from_fn(move || {
+                // SAFETY: re-read the active count after every callback;
+                // a trigger can spawn another entity during the walk.
+                if index + 1 >= unsafe { Phys_NumEdicts() } {
+                    return None;
+                }
+                index += 1;
+                // SAFETY: the next slot is inside the active arena prefix.
+                current = unsafe { next_edict(current) };
+                Some((index, Self(current)))
+            })
+        }
+
+        pub(super) fn free(self) -> bool {
+            // SAFETY: even a freed slot retains its header.
+            unsafe { free(self.0) }
+        }
+
+        pub(super) fn frame_time(self) -> f64 {
+            // SAFETY: the server owns the current frame.
+            unsafe { Phys_HostFrametime() }
+        }
+
+        pub(super) fn time(self) -> f32 {
+            // SAFETY: ltime is a float in the pusher's slot.
+            unsafe { *v(self.0, pf().v_ltime) }
+        }
+
+        pub(super) fn set_time(self, time: f32) {
+            // SAFETY: the server has exclusive access to the slot.
+            unsafe { *v(self.0, pf().v_ltime) = time }
+        }
+
+        pub(super) fn next_think(self) -> f32 {
+            // SAFETY: nextthink is an initialized target float.
+            unsafe { *v(self.0, pf().v_nextthink) }
+        }
+
+        pub(super) fn velocity(self) -> Vec3 {
+            // SAFETY: velocity is an aligned vector at this target offset.
+            unsafe { *v(self.0, pf().v_velocity).cast::<Vec3>() }
+        }
+
+        pub(super) fn angular_velocity(self) -> Vec3 {
+            // SAFETY: avelocity is an aligned vector at this target offset.
+            unsafe { *v(self.0, pf().v_avelocity).cast::<Vec3>() }
+        }
+
+        pub(super) fn origin(self) -> Vec3 {
+            // SAFETY: the slot contains an aligned origin vector.
+            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() }
+        }
+
+        pub(super) fn set_origin(self, origin: Vec3) {
+            // SAFETY: the origin vector is writable on the server thread.
+            unsafe { *v(self.0, facts().v_origin).cast::<Vec3>() = origin }
+        }
+
+        pub(super) fn angles(self) -> Vec3 {
+            // SAFETY: angles is a three-float field of the slot.
+            unsafe { *v(self.0, facts().v_angles).cast::<Vec3>() }
+        }
+
+        pub(super) fn set_angles(self, angles: Vec3) {
+            // SAFETY: the angles vector is writable on the server thread.
+            unsafe { *v(self.0, facts().v_angles).cast::<Vec3>() = angles }
+        }
+
+        pub(super) fn turn(self, amove: Vec3) {
+            let check = self.0;
+            let (f, _) = self.layout();
+            // SAFETY: YAW selects component one of the current angles. Read
+            // it after push_entity, which may have run an impact callback.
+            unsafe { *v(check, f.v_angles).add(YAW) += amove[YAW] }
+        }
+
+        pub(super) fn undo_yaw(self, yaw: f32) {
+            // SAFETY: YAW is inside this slot's writable angles vector.
+            unsafe { *v(self.0, facts().v_angles).add(YAW) -= yaw }
+        }
+
+        pub(super) fn bounds(self) -> (Vec3, Vec3) {
+            let (f, _) = self.layout();
+            // SAFETY: the target supplies both absolute bounding vectors.
+            unsafe { (*v(self.0, f.v_absmin).cast::<Vec3>(), *v(self.0, f.v_absmax).cast::<Vec3>()) }
+        }
+
+        pub(super) fn width_limits(self) -> (f32, f32) {
+            let (f, _) = self.layout();
+            // SAFETY: read only the X component of each local bound.
+            unsafe { (*v(self.0, f.v_mins), *v(self.0, f.v_maxs)) }
+        }
+
+        pub(super) fn flatten(self) {
+            let (f, _) = self.layout();
+            // SAFETY: mins and maxs are distinct writable vectors. Keep
+            // mins.z when flattening the corpse, as in the C.
+            unsafe {
+                let mins = v(self.0, f.v_mins);
+                *mins.add(0) = 0.0;
+                *mins.add(1) = 0.0;
+                copy3(v(self.0, f.v_maxs), mins);
+            }
+        }
+
+        pub(super) fn movetype(self) -> f32 {
+            // SAFETY: the slot's movetype is a target float.
+            unsafe { *v(self.0, facts().v_movetype) }
+        }
+
+        pub(super) fn solid(self) -> f32 {
+            // SAFETY: solid is an initialized float in the slot.
+            unsafe { *v(self.0, facts().v_solid) }
+        }
+
+        pub(super) fn set_solid(self, solid: f32) {
+            // SAFETY: only the server thread updates the slot's solidity.
+            unsafe { *v(self.0, facts().v_solid) = solid }
+        }
+
+        pub(super) fn flags(self) -> c_int {
+            // SAFETY: flags is read through the target's float conversion.
+            unsafe { flags(self.0) }
+        }
+
+        pub(super) fn set_flags(self, flags: c_int) {
+            // SAFETY: the target stores flags in a writable float.
+            unsafe { *v(self.0, facts().v_flags) = flags as f32 }
+        }
+
+        pub(super) fn on(self, pusher: Self) -> bool {
+            // SAFETY: groundentity holds a VM byte offset. Its translation
+            // is compared by address only, never dereferenced.
+            let ground = unsafe { prog_to_edict(*vi(self.0, facts().v_groundentity)) };
+            ground == pusher.0
+        }
+
+        pub(super) fn blocker(self) -> Option<Self> {
+            // SAFETY: the live collision query returns null or a slot in
+            // this same arena. No field remains borrowed during the query.
+            let hit = unsafe { SV_TestEntityPosition(self.0) };
+            (!hit.is_null()).then_some(Self(hit))
+        }
+
+        pub(super) fn link(self, touch: bool) -> VmResult<()> {
+            // SAFETY: this arena slot can be linked; callbacks own the VM
+            // exclusively and cannot invalidate the arena allocation.
+            unsafe { link_edict(self.0, touch as c_int) }
+        }
+
+        pub(super) fn push_entity(self, delta: Vec3) -> VmResult<()> {
+            // SAFETY: delta is local and readable throughout the call. No
+            // borrowed field or moved-list entry crosses a touch or impact.
+            unsafe { push_entity(self.0, delta.as_ptr())? };
+            Ok(())
+        }
+
+        pub(super) fn blocked(self, other: Self) -> VmResult<()> {
+            let (pusher, check) = (self.0, other.0);
+            // SAFETY: blocked is the pusher's VM function number.
+            let blocked = unsafe { *vi(pusher, pf().v_blocked) };
+            if blocked != 0 {
+                // SAFETY: these writable globals belong to the active VM;
+                // both slots are in its arena and the label is terminated.
+                unsafe {
+                    *World_GlobalSelf() = edict_to_prog(pusher);
+                    *World_GlobalOther() = edict_to_prog(check);
+                    execute(blocked, c"blocked".as_ptr())?;
+                }
+            }
+            Ok(())
+        }
+
+        pub(super) fn think(self) -> VmResult<()> {
+            let (_, p) = self.layout();
+            #[cfg(not(feature = "world_trace_hw"))]
+            let name = c"think in SV_RunThink";
+            #[cfg(feature = "world_trace_hw")]
+            let name = c"think in SV_Physics_Pusher";
+            // SAFETY: initialize VM globals from the live server and read
+            // the current function number before calling into QuakeC.
+            let function = unsafe {
+                *v(self.0, p.v_nextthink) = 0.0;
+                *World_GlobalTime() = World_SvTime() as f32;
+                *World_GlobalSelf() = edict_to_prog(self.0);
+                *World_GlobalOther() = edict_to_prog(World_SvEdicts());
+                *vi(self.0, p.v_think)
+            };
+            // SAFETY: the label is terminated and no slot is borrowed.
+            unsafe { execute(function, name.as_ptr()) }
+        }
+
+        #[cfg(not(feature = "world_trace_hw"))]
+        pub(super) fn water_type(self) -> f32 {
+            // SAFETY: watertype is a float in the pusher slot.
+            unsafe { *v(self.0, pf().v_watertype) }
+        }
+
+        #[cfg(not(feature = "world_trace_hw"))]
+        pub(super) fn elevators(self) -> f32 {
+            // SAFETY: server cvars are initialized for this frame.
+            unsafe { Phys_Elevators() }
+        }
+
+        #[cfg(not(feature = "world_trace_hw"))]
+        pub(super) fn max_clients(self) -> c_int {
+            // SAFETY: the active server owns the client limits.
+            unsafe { Phys_MaxClients() }
+        }
+
+        #[cfg(not(feature = "world_trace_hw"))]
+        pub(super) fn report_lift(self, rider: Self) {
+            let (f, _) = self.layout();
+            // SAFETY: the server supplies its current map diagnostics flag.
+            let flags = if unsafe { Phys_MapChecks() } != 0 { 0 } else { 2 };
+            // SAFETY: the two class strings are VM strings and both edict
+            // numbers are valid for this arena; types match %s and %d.
+            unsafe {
+                CON_Printf(
+                    flags,
+                    c"sv_gameplayfix_elevators nudged %s #%d above %s #%d\n".as_ptr(),
+                    PR_GetString(*vi(rider.0, f.v_classname)),
+                    NUM_FOR_EDICT(rider.0),
+                    PR_GetString(*vi(self.0, f.v_classname)),
+                    NUM_FOR_EDICT(self.0),
+                );
+            }
+        }
+    }
 }
-/// `static void SV_PushMove (edict_t *pusher, float movetime, qboolean
-/// update_time)`, Hexen II's.
+
+use engine::{Edict, Journal};
+
+mod motion {
+    #![forbid(unsafe_code)]
+
+    use super::*;
+
+    fn add(a: Vec3, b: Vec3) -> Vec3 {
+        core::array::from_fn(|i| a[i] + b[i])
+    }
+
+    fn sub(a: Vec3, b: Vec3) -> Vec3 {
+        core::array::from_fn(|i| a[i] - b[i])
+    }
+
+    struct Bounds {
+        mins: Vec3,
+        maxs: Vec3,
+    }
+
+    impl Bounds {
+        fn destination(pusher: Edict, delta: Vec3) -> Self {
+            let (mins, maxs) = pusher.bounds();
+            Self { mins: add(mins, delta), maxs: add(maxs, delta) }
+        }
+
+        fn overlaps(&self, check: Edict) -> bool {
+            let (lo, hi) = check.bounds();
+            // Keep the C's separating comparisons even for unordered floats.
+            !(lo[0] >= self.maxs[0] || lo[1] >= self.maxs[1] || lo[2] >= self.maxs[2]
+                || hi[0] <= self.mins[0] || hi[1] <= self.mins[1] || hi[2] <= self.mins[2])
+        }
+    }
+
+    impl Edict {
+        fn candidates(self, rotating: bool) -> impl Iterator<Item = (c_int, Self)> {
+            let (f, p) = self.layout();
+            self.entities().filter(move |&(_, check)| {
+                if check.free() {
+                    return false;
+                }
+                let mt = check.movetype();
+                mt != f.movetype_push as f32 && mt != p.movetype_none as f32
+                    && (!rotating || mt != p.movetype_follow as f32)
+                    && mt != p.movetype_noclip as f32
+            })
+        }
+
+        fn riding(self, pusher: Self) -> bool {
+            self.flags() & self.layout().0.fl_onground != 0 && self.on(pusher)
+        }
+
+        fn unground_nonplayer(self) {
+            let (f, p) = self.layout();
+            if self.movetype() != p.movetype_walk as f32 {
+                self.set_flags(self.flags() & !f.fl_onground);
+            }
+        }
+
+        fn passable(self) -> bool {
+            let (min, max) = self.width_limits();
+            if min == max {
+                return true;
+            }
+            let (f, _) = self.layout();
+            let solid = self.solid();
+            if solid == f.solid_not as f32 || solid == f.solid_trigger as f32 {
+                self.flatten();
+                return true;
+            }
+            false
+        }
+
+        fn carry(self, check: Self, delta: Vec3, turn: Option<Vec3>) -> VmResult<()> {
+            let (f, _) = self.layout();
+            // Hexen II restores the pusher's own solid (uhexen2-3aus).
+            #[cfg(not(feature = "world_trace_hw"))]
+            let restore = self.solid();
+            #[cfg(feature = "world_trace_hw")]
+            let restore = f.solid_bsp as f32;
+            self.set_solid(f.solid_not as f32);
+            check.push_entity(delta)?;
+            if let Some(amove) = turn {
+                check.turn(amove);
+            }
+            self.set_solid(restore);
+            Ok(())
+        }
+
+        fn rollback(
+            self, check: Self, origin: Vec3, turn: Option<(Vec3, f32)>, time: Option<f32>, moved: Journal,
+        ) -> VmResult<()> {
+            self.set_origin(origin);
+            if let Some((angles, _)) = turn {
+                self.set_angles(angles);
+            }
+            self.link(false)?;
+            if let Some(dt) = time {
+                self.set_time(self.time() - dt);
+            }
+            self.blocked(check)?;
+            // Restore in encounter order, after the blocked callback. Even
+            // the blocker can be in this list, requiring a second relink.
+            for (ent, from) in moved.entries() {
+                ent.set_origin(from);
+                if let Some((_, yaw)) = turn {
+                    ent.undo_yaw(yaw);
+                }
+                ent.link(false)?;
+            }
+            Ok(())
+        }
+
+        #[cfg(not(feature = "world_trace_hw"))]
+        pub(super) fn push_move(self, movetime: f32, update_time: bool) -> VmResult<()> {
+            let mut moved = self.journal(false);
+            let velocity = self.velocity();
+            if velocity == [0.0; 3] {
+                if update_time {
+                    self.set_time(self.time() + movetime);
+                }
+                return Ok(());
+            }
+            let delta = velocity.map(|v| v * movetime);
+            let bounds = Bounds::destination(self, delta);
+            let origin = self.origin();
+            self.set_origin(add(origin, delta));
+            if update_time {
+                self.set_time(self.time() + movetime);
+            }
+            self.link(false)?;
+            if self.water_type() != 0.0 {
+                return Ok(()); // rising water/lava does not push
+            }
+
+            for (e, check) in self.candidates(false) {
+                let riding = check.riding(self);
+                if !riding && (!bounds.overlaps(check) || check.blocker().is_none()) {
+                    continue;
+                }
+                check.unground_nonplayer();
+                let from = check.origin();
+                moved.record(check, from);
+                self.carry(check, delta, None)?;
+                let Some(block) = check.blocker() else { continue };
+                if check.passable() {
+                    continue;
+                }
+
+                let elevators = self.elevators();
+                if riding && block == self
+                    && (elevators >= 2.0 || (elevators != 0.0 && e <= self.max_clients()))
+                {
+                    let mut lifted = check.origin();
+                    lifted[2] = (lifted[2] as f64 + DIST_EPSILON) as f32;
+                    check.set_origin(lifted);
+                    if check.blocker().is_none() {
+                        self.report_lift(check);
+                        continue;
+                    }
+                }
+                check.set_origin(from);
+                check.link(true)?;
+                return self.rollback(check, origin, None, update_time.then_some(movetime), moved);
+            }
+            Ok(())
+        }
+
+        #[cfg(feature = "world_trace_hw")]
+        pub(super) fn push(self, delta: impl Fn() -> Vec3) -> VmResult<c_int> {
+            let mut moved = self.journal(false);
+            let (f, _) = self.layout();
+            let bounds = Bounds::destination(self, delta());
+            let origin = self.origin();
+            self.set_origin(add(origin, delta()));
+            self.link(false)?;
+            for (_, check) in self.candidates(false) {
+                self.set_solid(f.solid_not as f32);
+                let block = check.blocker();
+                self.set_solid(f.solid_bsp as f32);
+                if block.is_some() {
+                    continue;
+                }
+                if !check.riding(self) && (!bounds.overlaps(check) || check.blocker().is_none()) {
+                    continue;
+                }
+                let from = check.origin();
+                check.set_origin(add(from, delta()));
+                if check.blocker().is_none() {
+                    moved.record(check, from);
+                    check.link(false)?;
+                    continue;
+                }
+                // Subtract, don't assign `from`: the float round trip is
+                // observable even when leaving the entity in its old spot.
+                check.set_origin(sub(check.origin(), delta()));
+                if check.blocker().is_none() {
+                    continue;
+                }
+                moved.record(check, from);
+                if check.passable() {
+                    check.link(false)?;
+                    continue;
+                }
+                self.rollback(check, origin, None, None, moved)?;
+                return Ok(0);
+            }
+            Ok(1)
+        }
+
+        #[cfg(feature = "world_trace_hw")]
+        pub(super) fn push_move(self, movetime: f32, update_time: bool) -> VmResult<()> {
+            let velocity = self.velocity();
+            if velocity != [0.0; 3] {
+                let delta = velocity.map(|v| v * movetime);
+                if self.push(|| delta)? == 0 {
+                    return Ok(());
+                }
+            }
+            if update_time {
+                self.set_time(self.time() + movetime);
+            }
+            Ok(())
+        }
+
+        fn try_turn(
+            self, check: Self, move3: Vec3, mut org: Vec3, amove: Vec3, movetime: f32,
+        ) -> VmResult<bool> {
+            let mut testmove = [0.0; 3];
+            for t in 0..13 {
+                // The C skips undo after "try none". Every actual push uses
+                // move3, not testmove: the latter only affects the next undo.
+                if t != 0 && t != 4 {
+                    check.set_origin(sub(check.origin(), testmove));
+                }
+                testmove = match t {
+                    0 => move3,
+                    1 => [move3[0], move3[1], 0.0],
+                    2 => [0.0, 0.0, move3[2]],
+                    3 => [0.0; 3],
+                    4 => [move3[0] * -1.0, move3[1] * -1.0, move3[2]],
+                    5 => [move3[0], move3[1], move3[2] * -1.0],
+                    6 => move3.map(|x| x * -1.0),
+                    7 => move3.map(|x| x * 2.0),
+                    8 => {
+                        org = org.map(|x| x * movetime);
+                        org
+                    }
+                    9 => [0.0, 0.0, org[2] * 3.0],
+                    10 => [org[0] * 2.0, org[1] * 2.0, 0.0],
+                    11 => [org[0] * -2.0, org[1] * -2.0, org[2]],
+                    _ => [org[0], org[1], org[2] * -3.0],
+                };
+                if t != 3 {
+                    self.carry(check, move3, Some(amove))?;
+                }
+                if check.blocker().is_none() {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+
+        pub(super) fn push_rotate(self, movetime: f32) -> VmResult<()> {
+            let mut moved = self.journal(true);
+            let amove = self.angular_velocity().map(|v| v * movetime);
+            let delta = self.velocity().map(|v| v * movetime);
+            let bounds = Bounds::destination(self, delta);
+            let rotate = rotation(amove.map(|angle| -angle));
+            let origin = self.origin();
+            let angles = self.angles();
+            self.set_origin(add(origin, delta));
+            self.set_angles(add(angles, amove));
+            self.set_time(self.time() + movetime);
+            self.link(false)?;
+
+            for (_, check) in self.candidates(true) {
+                if !check.riding(self) && (!bounds.overlaps(check) || check.blocker().is_none()) {
+                    continue;
+                }
+                check.unground_nonplayer();
+                let from = check.origin();
+                moved.record(check, from);
+                check.set_origin(add(from, delta));
+                // Models have their origin at the bottom. Rotate about the
+                // absolute bounds' midpoint and the pusher's live origin.
+                let (mins, maxs) = check.bounds();
+                let center = add(mins, maxs).map(|v| v / 2.0);
+                let org = sub(center, self.origin());
+                check.set_origin(sub(check.origin(), delta));
+                let move3 = add(delta, sub(rotate(org), org));
+                if self.try_turn(check, move3, org, amove, movetime)? || check.passable() {
+                    continue;
+                }
+                check.set_origin(from);
+                check.link(true)?;
+                return self.rollback(check, origin, Some((angles, amove[YAW])), Some(movetime), moved);
+            }
+            Ok(())
+        }
+
+        pub(super) fn physics(self) -> VmResult<()> {
+            let oldltime = self.time();
+            let thinktime = self.next_think();
+            let frame = self.frame_time();
+            let movetime = if (thinktime as f64) < oldltime as f64 + frame {
+                let m = thinktime - oldltime;
+                if m < 0.0 { 0.0 } else { m }
+            } else {
+                frame as f32
+            };
+            if movetime != 0.0 {
+                if self.angular_velocity() != [0.0; 3] {
+                    self.push_rotate(movetime)?;
+                } else {
+                    self.push_move(movetime, true)?;
+                }
+            }
+            // A blocked move may have unwound ltime.
+            if thinktime > oldltime && thinktime <= self.time() {
+                #[cfg(feature = "world_trace_hw")]
+                let oldorg = self.origin();
+                self.think()?;
+                if self.free() {
+                    return Ok(());
+                }
+                #[cfg(feature = "world_trace_hw")]
+                {
+                    let delta = sub(self.origin(), oldorg);
+                    if length_f32(delta) as f64 > 1.0 / 64.0 {
+                        self.set_origin(oldorg);
+                        self.push(|| delta)?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 #[cfg(not(feature = "world_trace_hw"))]
 crate::vm_export!(SV_PushMove, Phys_TryPushMove, push_move(pusher: *mut u8, movetime: f32, update_time: c_int));
+/// # Safety
+/// `pusher` must satisfy [`physics_pusher`]'s arena, VM and non-reentry
+/// requirements for a linear move.
 #[cfg(not(feature = "world_trace_hw"))]
 pub(crate) unsafe fn push_move(pusher: *mut u8, movetime: f32, update_time: c_int) -> VmResult<()> {
-    check_max_edicts();
-    let f = facts();
-    let p = pf();
-    let velocity = v(pusher, p.v_velocity);
-    let ltime = v(pusher, p.v_ltime);
-    let porigin = v(pusher, f.v_origin);
-    let moved = &mut *(&raw mut PUSHMOVE_MOVED);
-
-    if *velocity.add(0) == 0.0 && *velocity.add(1) == 0.0 && *velocity.add(2) == 0.0 {
-        if update_time != 0 {
-            *ltime += movetime;
-        }
-        return Ok(());
-    }
-
-    let mut move_ = [0.0f32; 3];
-    let mut mins = [0.0f32; 3];
-    let mut maxs = [0.0f32; 3];
-    for i in 0..3 {
-        move_[i] = *velocity.add(i) * movetime;
-        mins[i] = *v(pusher, f.v_absmin).add(i) + move_[i];
-        maxs[i] = *v(pusher, f.v_absmax).add(i) + move_[i];
-    }
-
-    let mut pushorig = [0.0f32; 3];
-    copy3(pushorig.as_mut_ptr(), porigin);
-
-    // move the pusher to it's final position
-    for i in 0..3 {
-        *porigin.add(i) = *porigin.add(i) + move_[i];
-    }
-    if update_time != 0 {
-        *ltime += movetime;
-    }
-    link_edict(pusher, 0)?;
-
-    // Inky: No collision check if the moving volume is liquid (rising
-    // water/lava)
-    if *v(pusher, p.v_watertype) != 0.0 {
-        return Ok(());
-    }
-
-    // see if any solid entities are inside the final position
-    let mut num_moved = 0usize;
-    let mut check = next_edict(World_SvEdicts());
-    let mut e: c_int = 1;
-    while e < Phys_NumEdicts() {
-        'next: {
-            if free(check) || skip_movetype(check, false) {
-                break 'next;
-            }
-
-            // if the entity is standing on the pusher, it will definately be
-            // moved
-            let riding = if !riding_on(check, pusher) {
-                if outside(check, &mins, &maxs) {
-                    break 'next;
-                }
-                // see if the ent's bbox is inside the pusher's final position
-                if SV_TestEntityPosition(check).is_null() {
-                    break 'next;
-                }
-                false
-            } else {
-                true
-            };
-
-            // remove the onground flag for non-players
-            if *v(check, f.v_movetype) != p.movetype_walk as f32 {
-                *v(check, f.v_flags) = (flags(check) & !f.fl_onground) as f32;
-            }
-
-            let corigin = v(check, f.v_origin);
-            let mut entorig = [0.0f32; 3];
-            copy3(entorig.as_mut_ptr(), corigin);
-            copy3(moved.from[num_moved].as_mut_ptr(), corigin);
-            moved.edict[num_moved] = check;
-            num_moved += 1;
-
-            // try moving the contacted entity, with the pusher's own solid
-            // put back after (uhexen2-3aus)
-            let psolid = v(pusher, f.v_solid);
-            let solid_backup = *psolid;
-            *psolid = f.solid_not as f32;
-            push_entity(check, move_.as_ptr())?;
-            *psolid = solid_backup;
-
-            // if it is still inside the pusher, block
-            let block = SV_TestEntityPosition(check);
-            if !block.is_null() {
-                // fail the move
-                if *v(check, f.v_mins) == *v(check, f.v_maxs) {
-                    break 'next;
-                }
-                let csolid = *v(check, f.v_solid);
-                if csolid == f.solid_not as f32 || csolid == f.solid_trigger as f32 {
-                    // corpse
-                    flatten(check);
-                    break 'next;
-                }
-
-                // the lift case: a rider blocked by the platform carrying it
-                // is lifted one collision epsilon (uhexen2-a5nn.7)
-                let elevators = Phys_Elevators();
-                if riding && block == pusher && (elevators >= 2.0 || (elevators != 0.0 && e <= Phys_MaxClients())) {
-                    *corigin.add(2) = (*corigin.add(2) as f64 + DIST_EPSILON) as f32;
-                    if SV_TestEntityPosition(check).is_null() {
-                        let flags = if Phys_MapChecks() != 0 { 0 } else { 2 };
-                        CON_Printf(
-                            flags,
-                            c"sv_gameplayfix_elevators nudged %s #%d above %s #%d\n".as_ptr(),
-                            PR_GetString(*vi(check, f.v_classname)),
-                            NUM_FOR_EDICT(check),
-                            PR_GetString(*vi(pusher, f.v_classname)),
-                            NUM_FOR_EDICT(pusher),
-                        );
-                        break 'next;
-                    }
-                    // nudge did not help; the restore below undoes it
-                }
-
-                copy3(corigin, entorig.as_ptr());
-                link_edict(check, 1)?;
-
-                copy3(porigin, pushorig.as_ptr());
-                link_edict(pusher, 0)?;
-                if update_time != 0 {
-                    *ltime -= movetime;
-                }
-
-                // if the pusher has a "blocked" function, call it otherwise,
-                // just stay in place until the obstacle is gone
-                run_blocked(pusher, check)?;
-
-                // move back any entities we already moved
-                for i in 0..num_moved {
-                    copy3(v(moved.edict[i], f.v_origin), moved.from[i].as_ptr());
-                    link_edict(moved.edict[i], 0)?;
-                }
-                return Ok(());
-            }
-        }
-        e += 1;
-        check = next_edict(check);
-    }
-    Ok(())
+    // SAFETY: caller grants the active pusher and its moved list.
+    let ent = unsafe { Edict::new(pusher) };
+    ent.push_move(movetime, update_time != 0)
 }
 
-/// `static qboolean SV_Push (edict_t *pusher, vec3_t move)`, HexenWorld's.
 #[cfg(feature = "world_trace_hw")]
 crate::vm_export!(SV_Push, Phys_TryPush, push(pusher: *mut u8, move_: *const f32) -> c_int);
+/// # Safety
+/// `pusher` must satisfy [`physics_pusher`]'s requirements. `move_` must
+/// name three aligned, readable floats throughout the push.
 #[cfg(feature = "world_trace_hw")]
 pub(crate) unsafe fn push(pusher: *mut u8, move_: *const f32) -> VmResult<c_int> {
-    check_max_edicts();
-    let f = facts();
-    let porigin = v(pusher, f.v_origin);
-    let moved = &mut *(&raw mut PUSH_MOVED);
-
-    let mut mins = [0.0f32; 3];
-    let mut maxs = [0.0f32; 3];
-    for i in 0..3 {
-        mins[i] = *v(pusher, f.v_absmin).add(i) + *move_.add(i);
-        maxs[i] = *v(pusher, f.v_absmax).add(i) + *move_.add(i);
-    }
-
-    let mut pushorig = [0.0f32; 3];
-    copy3(pushorig.as_mut_ptr(), porigin);
-
-    // move the pusher to it's final position
-    for i in 0..3 {
-        *porigin.add(i) = *porigin.add(i) + *move_.add(i);
-    }
-    link_edict(pusher, 0)?;
-
-    // see if any solid entities are inside the final position
-    let mut num_moved = 0usize;
-    let mut check = next_edict(World_SvEdicts());
-    let mut e: c_int = 1;
-    while e < Phys_NumEdicts() {
-        'next: {
-            if free(check) || skip_movetype(check, false) {
-                break 'next;
-            }
-
-            *v(pusher, f.v_solid) = f.solid_not as f32;
-            let block = SV_TestEntityPosition(check);
-            *v(pusher, f.v_solid) = f.solid_bsp as f32;
-            if !block.is_null() {
-                break 'next;
-            }
-
-            // if the entity is standing on the pusher, it will definately be
-            // moved
-            if !riding_on(check, pusher) {
-                if outside(check, &mins, &maxs) {
-                    break 'next;
-                }
-                // see if the ent's bbox is inside the pusher's final position
-                if SV_TestEntityPosition(check).is_null() {
-                    break 'next;
-                }
-            }
-
-            let corigin = v(check, f.v_origin);
-            copy3(moved.from[num_moved].as_mut_ptr(), corigin);
-            moved.edict[num_moved] = check;
-            num_moved += 1;
-
-            // try moving the contacted entity
-            for i in 0..3 {
-                *corigin.add(i) = *corigin.add(i) + *move_.add(i);
-            }
-            if SV_TestEntityPosition(check).is_null() {
-                // pushed ok
-                link_edict(check, 0)?;
-                break 'next;
-            }
-
-            // if it is ok to leave in the old position, do it
-            for i in 0..3 {
-                *corigin.add(i) = *corigin.add(i) - *move_.add(i);
-            }
-            if SV_TestEntityPosition(check).is_null() {
-                num_moved -= 1;
-                break 'next;
-            }
-
-            // if it is still inside the pusher, block
-            if *v(check, f.v_mins) == *v(check, f.v_maxs) {
-                link_edict(check, 0)?;
-                break 'next;
-            }
-            let csolid = *v(check, f.v_solid);
-            if csolid == f.solid_not as f32 || csolid == f.solid_trigger as f32 {
-                // corpse
-                flatten(check);
-                link_edict(check, 0)?;
-                break 'next;
-            }
-
-            copy3(porigin, pushorig.as_ptr());
-            link_edict(pusher, 0)?;
-
-            // if the pusher has a "blocked" function, call it otherwise,
-            // just stay in place until the obstacle is gone
-            run_blocked(pusher, check)?;
-
-            // move back any entities we already moved
-            for i in 0..num_moved {
-                copy3(v(moved.edict[i], f.v_origin), moved.from[i].as_ptr());
-                link_edict(moved.edict[i], 0)?;
-            }
-            return Ok(0);
-        }
-        e += 1;
-        check = next_edict(check);
-    }
-
-    Ok(1)
+    // SAFETY: caller grants the active pusher and its moved list.
+    let ent = unsafe { Edict::new(pusher) };
+    ent.push(|| {
+        // SAFETY: reload the caller's vector without borrowing it over links.
+        unsafe { *move_.cast::<Vec3>() }
+    })
 }
 
-/// `static void SV_PushMove (edict_t *pusher, float movetime, qboolean
-/// update_time)`, HexenWorld's.
 #[cfg(feature = "world_trace_hw")]
 crate::vm_export!(SV_PushMove, Phys_TryPushMoveHw, push_move_hw(pusher: *mut u8, movetime: f32, update_time: c_int));
+/// # Safety
+/// `pusher` must satisfy [`physics_pusher`]'s arena, VM and non-reentry
+/// requirements for a linear move.
 #[cfg(feature = "world_trace_hw")]
 pub(crate) unsafe fn push_move_hw(pusher: *mut u8, movetime: f32, update_time: c_int) -> VmResult<()> {
-    let p = pf();
-    let velocity = v(pusher, p.v_velocity);
-    let ltime = v(pusher, p.v_ltime);
-
-    if *velocity.add(0) == 0.0 && *velocity.add(1) == 0.0 && *velocity.add(2) == 0.0 {
-        if update_time != 0 {
-            *ltime += movetime;
-        }
-        return Ok(());
-    }
-
-    let mut move_ = [0.0f32; 3];
-    for i in 0..3 {
-        move_[i] = *velocity.add(i) * movetime;
-    }
-
-    if push(pusher, move_.as_ptr())? != 0 && update_time != 0 {
-        *ltime += movetime;
-    }
-    Ok(())
+    // SAFETY: caller grants the active pusher and its moved list.
+    let ent = unsafe { Edict::new(pusher) };
+    ent.push_move(movetime, update_time != 0)
 }
 
-/// `static void SV_PushRotate (edict_t *pusher, float movetime)`, the live
-/// ("NEW") one; the "Pre-Mission Pack fix" copy above it in both originals
-/// is under `#if 0`.
 crate::vm_export!(SV_PushRotate, Phys_TryPushRotate, push_rotate(pusher: *mut u8, movetime: f32));
+/// # Safety
+/// `pusher` must satisfy [`physics_pusher`]'s arena, VM and non-reentry
+/// requirements for a rotating move.
 pub(crate) unsafe fn push_rotate(pusher: *mut u8, movetime: f32) -> VmResult<()> {
-    check_max_edicts();
-    let f = facts();
-    let p = pf();
-    let moved = &mut *(&raw mut PUSHROTATE_MOVED);
-    let porigin = v(pusher, f.v_origin);
-    let pangles = v(pusher, f.v_angles);
-
-    let mut amove = [0.0f32; 3];
-    let mut move_ = [0.0f32; 3];
-    let mut mins = [0.0f32; 3];
-    let mut maxs = [0.0f32; 3];
-    for i in 0..3 {
-        amove[i] = *v(pusher, p.v_avelocity).add(i) * movetime;
-        move_[i] = *v(pusher, p.v_velocity).add(i) * movetime;
-        mins[i] = *v(pusher, f.v_absmin).add(i) + move_[i];
-        maxs[i] = *v(pusher, f.v_absmax).add(i) + move_[i];
-    }
-
-    let rotate = rotation(amove.map(|angle| -angle));
-
-    let mut pushorig = [0.0f32; 3];
-    let mut pushorigangles = [0.0f32; 3];
-    copy3(pushorig.as_mut_ptr(), porigin);
-    copy3(pushorigangles.as_mut_ptr(), pangles);
-
-    // move the pusher to it's final position
-    for i in 0..3 {
-        *porigin.add(i) = *porigin.add(i) + move_[i];
-    }
-    for i in 0..3 {
-        *pangles.add(i) = *pangles.add(i) + amove[i];
-    }
-
-    *v(pusher, p.v_ltime) += movetime;
-    link_edict(pusher, 0)?;
-
-    // The C fills a "slave" list here in a block that is commented out, so
-    // slaves_moved stays 0 and every loop over it below runs no times.
-    const SLAVES_MOVED: usize = 0;
-
-    // see if any solid entities are inside the final position
-    let mut num_moved = 0usize;
-    let mut check = next_edict(World_SvEdicts());
-    let mut testmove = [0.0f32; 3];
-    let mut e: c_int = 1;
-    while e < Phys_NumEdicts() {
-        'next: {
-            if free(check) || skip_movetype(check, true) {
-                break 'next;
-            }
-
-            // if the entity is standing on the pusher, it will definitely be
-            // moved
-            let mut moveit = false;
-            let ground = prog_to_edict(*vi(check, f.v_groundentity));
-            if (flags(check) & f.fl_onground) != 0 {
-                if ground == pusher {
-                    moveit = true;
-                } else {
-                    for i in 0..SLAVES_MOVED {
-                        if ground == moved.edict[MAX_EDICTS - i - 1] {
-                            moveit = true;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if !moveit {
-                if outside(check, &mins, &maxs) {
-                    // the C then tests each slave's box, and with none
-                    // reaches `if (i == slaves_moved) continue;'
-                    break 'next;
-                }
-                // see if the ent's bbox is inside the pusher's final position
-                if SV_TestEntityPosition(check).is_null() {
-                    break 'next;
-                }
-            }
-
-            // remove the onground flag for non-players
-            if *v(check, f.v_movetype) != p.movetype_walk as f32 {
-                *v(check, f.v_flags) = (flags(check) & !f.fl_onground) as f32;
-            }
-
-            let corigin = v(check, f.v_origin);
-            let mut entorig = [0.0f32; 3];
-            copy3(entorig.as_mut_ptr(), corigin);
-            copy3(moved.from[num_moved].as_mut_ptr(), corigin);
-            moved.edict[num_moved] = check;
-            num_moved += 1;
-
-            // put check in first move spot
-            for i in 0..3 {
-                *corigin.add(i) = *corigin.add(i) + move_[i];
-            }
-            // Use center of model, like in QUAKE!!!!  Our origins are on the
-            // bottom!!!  `(absmin + absmax) / 2`, in float
-            let mut check_center = [0.0f32; 3];
-            for i in 0..3 {
-                check_center[i] = (*v(check, f.v_absmin).add(i) + *v(check, f.v_absmax).add(i)) / 2.0;
-            }
-            // calculate destination position
-            let mut org = [0.0f32; 3];
-            for i in 0..3 {
-                org[i] = check_center[i] - *porigin.add(i);
-            }
-            // put check back
-            for i in 0..3 {
-                *corigin.add(i) = *corigin.add(i) - move_[i];
-            }
-            let org2 = rotate(org);
-            let mut move2 = [0.0f32; 3];
-            for i in 0..3 {
-                move2[i] = org2[i] - org[i];
-            }
-
-            // Add all moves together
-            let mut move3 = [0.0f32; 3];
-            for i in 0..3 {
-                move3[i] = move_[i] + move2[i];
-            }
-
-            // try moving the contacted entity
-            let mut block: *mut u8 = core::ptr::null_mut();
-            for t in 0..13 {
-                // `VectorSubtract (check->v.origin, testmove, check->v.origin)`
-                let undo = |testmove: &[f32; 3]| {
-                    for i in 0..3 {
-                        *corigin.add(i) = *corigin.add(i) - testmove[i];
-                    }
-                };
-                match t {
-                    0 => {
-                        // try x, y and z
-                        testmove = move3;
-                    }
-                    1 => {
-                        // Try xy only
-                        undo(&testmove);
-                        testmove = [move3[0], move3[1], 0.0];
-                    }
-                    2 => {
-                        // Try z only
-                        undo(&testmove);
-                        testmove = [0.0, 0.0, move3[2]];
-                    }
-                    3 => {
-                        // Try none
-                        undo(&testmove);
-                        testmove = [0.0, 0.0, 0.0];
-                    }
-                    4 => {
-                        // Try xy in opposite dir: the C does not undo here
-                        testmove = [move3[0] * -1.0, move3[1] * -1.0, move3[2]];
-                    }
-                    5 => {
-                        // Try z in opposite dir
-                        undo(&testmove);
-                        testmove = [move3[0], move3[1], move3[2] * -1.0];
-                    }
-                    6 => {
-                        // Try xyz in opposite dir
-                        undo(&testmove);
-                        testmove = [move3[0] * -1.0, move3[1] * -1.0, move3[2] * -1.0];
-                    }
-                    7 => {
-                        // Try move3 times 2
-                        undo(&testmove);
-                        testmove = [move3[0] * 2.0, move3[1] * 2.0, move3[2] * 2.0];
-                    }
-                    8 => {
-                        // Try normalized org: `VectorScale (org, movetime,
-                        // org)', which the later cases read
-                        undo(&testmove);
-                        for i in 0..3 {
-                            org[i] = org[i] * movetime;
-                        }
-                        testmove = org;
-                    }
-                    9 => {
-                        // Try normalized org z * 3 only
-                        undo(&testmove);
-                        testmove = [0.0, 0.0, org[2] * 3.0];
-                    }
-                    10 => {
-                        // Try normalized org xy * 2 only
-                        undo(&testmove);
-                        testmove = [org[0] * 2.0, org[1] * 2.0, 0.0];
-                    }
-                    11 => {
-                        // Try xy in opposite org dir
-                        undo(&testmove);
-                        testmove = [org[0] * -2.0, org[1] * -2.0, org[2]];
-                    }
-                    _ => {
-                        // Try z in opposite dir
-                        undo(&testmove);
-                        testmove = [org[0], org[1], org[2] * -3.0];
-                    }
-                }
-
-                if t != 3 {
-                    // THIS IS VERY BAD BAD HACK...  The C pushes by move3 on
-                    // every try; testmove only decides what the next try
-                    // subtracts.
-                    let psolid = v(pusher, f.v_solid);
-                    #[cfg(not(feature = "world_trace_hw"))]
-                    let solid_backup = *psolid;
-                    *psolid = f.solid_not as f32;
-                    push_entity(check, move3.as_ptr())?;
-                    *v(check, f.v_angles).add(YAW) += amove[YAW];
-                    // see the note in SV_PushMove -- uhexen2-3aus
-                    #[cfg(not(feature = "world_trace_hw"))]
-                    {
-                        *psolid = solid_backup;
-                    }
-                    #[cfg(feature = "world_trace_hw")]
-                    {
-                        *psolid = f.solid_bsp as f32;
-                    }
-                }
-                // if it is still inside the pusher, block
-                block = SV_TestEntityPosition(check);
-                if block.is_null() {
-                    break;
-                }
-            }
-
-            if !block.is_null() {
-                // fail the move
-                if *v(check, f.v_mins) == *v(check, f.v_maxs) {
-                    break 'next;
-                }
-                let csolid = *v(check, f.v_solid);
-                if csolid == f.solid_not as f32 || csolid == f.solid_trigger as f32 {
-                    // corpse
-                    flatten(check);
-                    break 'next;
-                }
-
-                copy3(corigin, entorig.as_ptr());
-                link_edict(check, 1)?;
-
-                copy3(porigin, pushorig.as_ptr());
-                copy3(pangles, pushorigangles.as_ptr());
-                link_edict(pusher, 0)?;
-                *v(pusher, p.v_ltime) -= movetime;
-
-                for i in 0..SLAVES_MOVED {
-                    let slave = moved.edict[MAX_EDICTS - i - 1];
-                    copy3(v(slave, f.v_angles), moved.from[MAX_EDICTS - i - 1].as_ptr());
-                    link_edict(slave, 0)?;
-                    *v(slave, p.v_ltime) -= movetime;
-                }
-
-                // if the pusher has a "blocked" function, call it otherwise,
-                // just stay in place until the obstacle is gone
-                run_blocked(pusher, check)?;
-
-                // move back any entities we already moved
-                for i in 0..num_moved {
-                    copy3(v(moved.edict[i], f.v_origin), moved.from[i].as_ptr());
-                    *v(moved.edict[i], f.v_angles).add(YAW) -= amove[YAW];
-                    link_edict(moved.edict[i], 0)?;
-                }
-                return Ok(());
-            }
-        }
-        e += 1;
-        check = next_edict(check);
-    }
-    Ok(())
+    // SAFETY: caller grants the active pusher and its moved list.
+    let ent = unsafe { Edict::new(pusher) };
+    ent.push_rotate(movetime)
 }
 
-/// `static void SV_Physics_Pusher (edict_t *ent)`.
 crate::vm_export!(SV_Physics_Pusher, Phys_TryPhysics_Pusher, physics_pusher(ent: *mut u8));
+/// # Safety
+/// The server thread must exclusively own the live VM, world and writable
+/// pusher `ent`. The arena must have the target layout, stride and capacity
+/// and stay allocated across callbacks. Callbacks may change slot contents
+/// and the active count but must not re-enter a move using its static list.
 pub(crate) unsafe fn physics_pusher(ent: *mut u8) -> VmResult<()> {
-    let p = pf();
-    let ltime = v(ent, p.v_ltime);
-    let oldltime = *ltime;
-
-    let thinktime = *v(ent, p.v_nextthink);
-    // `thinktime < ent->v.ltime + host_frametime', in double
-    let movetime: f32 = if (thinktime as f64) < *ltime as f64 + Phys_HostFrametime() {
-        let m = thinktime - *ltime;
-        if m < 0.0 {
-            0.0
-        } else {
-            m
-        }
-    } else {
-        Phys_HostFrametime() as f32
-    };
-
-    if movetime != 0.0 {
-        let av = v(ent, p.v_avelocity);
-        if *av.add(0) != 0.0 || *av.add(1) != 0.0 || *av.add(2) != 0.0 {
-            push_rotate(ent, movetime)?;
-        } else {
-            #[cfg(not(feature = "world_trace_hw"))]
-            push_move(ent, movetime, 1)?; // advances ent->v.ltime if not blocked
-            #[cfg(feature = "world_trace_hw")]
-            push_move_hw(ent, movetime, 1)?; // advances ent->v.ltime if not blocked
-        }
-    }
-
-    if thinktime > oldltime && thinktime <= *ltime {
-        #[cfg(feature = "world_trace_hw")]
-        let mut oldorg = [0.0f32; 3];
-        #[cfg(feature = "world_trace_hw")]
-        copy3(oldorg.as_mut_ptr(), v(ent, facts().v_origin));
-
-        *v(ent, p.v_nextthink) = 0.0;
-        *World_GlobalTime() = World_SvTime() as f32;
-        *World_GlobalSelf() = edict_to_prog(ent);
-        *World_GlobalOther() = edict_to_prog(World_SvEdicts());
-        #[cfg(not(feature = "world_trace_hw"))]
-        execute(*vi(ent, p.v_think), c"think in SV_RunThink".as_ptr())?;
-        #[cfg(feature = "world_trace_hw")]
-        execute(*vi(ent, p.v_think), c"think in SV_Physics_Pusher".as_ptr())?;
-        if free(ent) {
-            return Ok(());
-        }
-
-        #[cfg(feature = "world_trace_hw")]
-        {
-            let origin = v(ent, facts().v_origin);
-            let mut move_ = [0.0f32; 3];
-            for i in 0..3 {
-                move_[i] = *origin.add(i) - oldorg[i];
-            }
-            // `l = VectorLength (move)': sqrt of the float dot product, in
-            // double, stored to a float, then compared with the double 1.0/64
-            let l = length_f32(move_);
-            if l as f64 > 1.0 / 64.0 {
-                copy3(origin, oldorg.as_ptr());
-                push(ent, move_.as_ptr())?;
-            }
-        }
-    }
-    Ok(())
+    // SAFETY: caller grants the active pusher and its moved lists.
+    let ent = unsafe { Edict::new(ent) };
+    ent.physics()
 }

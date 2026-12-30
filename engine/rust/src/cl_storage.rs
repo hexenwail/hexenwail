@@ -5,6 +5,8 @@
 // Renderer storage from hexen2/render.h and client.h. Addresses stay stable
 // across level changes; the reset path clears the pools in place.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::brush_types::Style;
 use crate::cl_entities::{Efrag, Light};
 use crate::cl_parse_h2::{Base, Frame, Page, Score, MAX_STATICS};
@@ -123,14 +125,20 @@ const _: () = {
     assert!(size_of::<Light>() == 52 && size_of::<Style>() == 72);
 };
 
+// SAFETY: an unlinked Efrag consists of four nullable raw links.
 #[no_mangle]
 pub(crate) static mut cl_efrags: [Efrag; 32768] = unsafe { zeroed() };
+// SAFETY: RenderEntity, including its baseline and optional light cache,
+// contains only numeric fields, arrays and nullable raw pointers.
 #[no_mangle]
 pub(crate) static mut cl_entities: [RenderEntity; MAX_EDICTS as usize] = unsafe { zeroed() };
+// SAFETY: static entities use the same zero-valid record on every renderer.
 #[no_mangle]
 pub(crate) static mut cl_static_entities: [RenderEntity; MAX_STATICS as usize] = unsafe { zeroed() };
+// SAFETY: the style length, character buffer and intensity admit all zeros.
 #[no_mangle]
 pub(crate) static mut cl_lightstyle: [Style; 256] = unsafe { zeroed() };
+// SAFETY: all Light components are numeric; zero radius means inactive.
 #[no_mangle]
 pub(crate) static mut cl_dlights: [Light; 128] = unsafe { zeroed() };
 #[no_mangle]
@@ -243,12 +251,21 @@ const _: () = {
     assert!(size_of::<Effect>() == 340);
 };
 
+// SAFETY: ClientState and its embedded C records (including commands,
+// effects, frames and the view entity) contain only zero-valid numeric
+// storage and raw pointers. Signon clears them to this same state.
 #[no_mangle]
 pub(crate) static mut cl: ClientState = unsafe { zeroed() };
 
+/// # Safety
+/// Call on the engine thread; consume the returned map name before any
+/// signon, disconnect or other operation that can replace client state.
 pub(crate) unsafe fn connected_map() -> *const c_char {
-    if crate::client_static::cls.state == 2 {
-        (&raw const cl.map_name).cast()
+    // SAFETY: connection state is serialized on this thread.
+    if unsafe { crate::client_static::cls.state } == 2 {
+        // SAFETY: project the address of the permanent client buffer without
+        // retaining a reference across the caller's operations.
+        unsafe { (&raw const cl.map_name).cast() }
     } else {
         core::ptr::null()
     }

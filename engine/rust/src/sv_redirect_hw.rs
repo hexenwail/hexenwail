@@ -28,30 +28,6 @@ struct Output {
     used: usize,
 }
 
-impl Output {
-    fn clear(&mut self) {
-        self.used = 0;
-        self.bytes[0] = 0;
-    }
-
-    fn append(&mut self, msg: &[u8]) {
-        let end = self.used + msg.len().min(CAPACITY - 1 - self.used);
-        self.bytes[self.used..end].copy_from_slice(&msg[..end - self.used]);
-        self.bytes[end] = 0;
-        self.used = end;
-    }
-}
-
-static mut OUTPUT: Output = Output { bytes: [0; CAPACITY], used: 0 };
-#[no_mangle]
-pub static mut sv_redirected: c_int = RD_NONE;
-
-#[no_mangle]
-pub unsafe extern "C" fn SV_BeginRedirect(mode: c_int) {
-    sv_redirected = mode;
-    (*(&raw mut OUTPUT)).clear();
-}
-
 // Shared only with the C varargs and action driver in sv_send.c.
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq)]
@@ -95,109 +71,167 @@ pub struct Print {
     text: *const c_char,
 }
 
-impl Print {
-    fn suppressed(&self) -> bool {
-        self.flags & DEVEL != 0 && self.developer == 0
-    }
+mod routing {
+    #![forbid(unsafe_code)]
 
-    fn opcode(&mut self) -> Action {
-        self.byte = if self.source == Source::Command { SVC_STUFFTEXT } else { SVC_PRINT };
-        Action::Opcode
-    }
+    use super::*;
 
-    fn next_client(&mut self) -> Action {
-        self.index += 1;
-        if self.index < self.count { Action::Lookup } else { Action::Done }
-    }
+    impl Output {
+        pub(super) fn clear(&mut self) {
+            self.used = 0;
+            self.bytes[0] = 0;
+        }
 
-    fn flush(&mut self, mode: &mut c_int, out: &mut Output, msg: &[u8]) -> Action {
-        match *mode {
-            RD_PACKET => Action::Packet,
-            RD_CLIENT => {
-                self.level = PRINT_HIGH;
-                self.opcode()
-            }
-            _ => self.flushed(mode, out, msg),
+        fn append(&mut self, msg: &[u8]) {
+            let end = self.used + msg.len().min(CAPACITY - 1 - self.used);
+            self.bytes[self.used..end].copy_from_slice(&msg[..end - self.used]);
+            self.bytes[end] = 0;
+            self.used = end;
         }
     }
 
-    fn flushed(&self, mode: &mut c_int, out: &mut Output, msg: &[u8]) -> Action {
-        // The send can re-enter CON_Printf. Clear only *after* it completes,
-        // then append the entire print that would not fit, never a suffix.
-        out.clear();
-        if self.source == Source::End {
-            *mode = RD_NONE;
-        } else {
-            out.append(msg);
+    impl Print {
+        fn suppressed(&self) -> bool {
+            self.flags & DEVEL != 0 && self.developer == 0
         }
-        Action::Done
-    }
 
-    fn next<'a>(&mut self, mode: &mut c_int, out: &mut Output, message: impl FnOnce() -> &'a [u8]) -> Action {
-        use Action::*;
-        match self.action {
-            Start => match self.source {
-                Source::Console if self.suppressed() && self.full_log == 0 => Done,
-                Source::Client if self.level < self.threshold => Done,
-                Source::Command if self.state == 0 => Done,
-                Source::End => self.flush(mode, out, &[]),
-                _ => Format,
-            },
-            Format => match self.source {
-                Source::Client | Source::Command => self.opcode(),
-                Source::Broadcast => BroadcastEcho,
-                _ if self.suppressed() => Log,
-                _ if self.flags & TERM_ONLY != 0 || *mode == RD_NONE => Echo,
-                _ => {
-                    let msg = message();
-                    if out.used + msg.len() >= CAPACITY {
-                        return self.flush(mode, out, msg);
-                    }
-                    out.append(msg);
-                    Done
+        fn opcode(&mut self) -> Action {
+            self.byte = if self.source == Source::Command { SVC_STUFFTEXT } else { SVC_PRINT };
+            Action::Opcode
+        }
+
+        fn next_client(&mut self) -> Action {
+            self.index += 1;
+            if self.index < self.count { Action::Lookup } else { Action::Done }
+        }
+
+        fn flush(&mut self, mode: &mut c_int, out: &mut Output, msg: &[u8]) -> Action {
+            match *mode {
+                RD_PACKET => Action::Packet,
+                RD_CLIENT => {
+                    self.level = PRINT_HIGH;
+                    self.opcode()
                 }
-            },
-            BroadcastEcho => self.next_client(),
-            Echo => Log,
-            Lookup if self.level < self.threshold || self.state == 0 => self.next_client(),
-            Lookup => self.opcode(),
-            // Keep the three independent sizebuf reservations: a recoverable
-            // overflow may discard the opcode or both bytes before the text.
-            Opcode if self.source != Source::Command => {
-                self.byte = self.level;
-                Level
+                _ => self.flushed(mode, out, msg),
             }
-            Opcode | Level => Text,
-            Text if self.source == Source::Broadcast => self.next_client(),
-            Text | Packet if self.source == Source::End => self.flushed(mode, out, &[]),
-            Text | Packet if self.source == Source::Console => self.flushed(mode, out, message()),
-            _ => Done,
+        }
+
+        fn flushed(&self, mode: &mut c_int, out: &mut Output, msg: &[u8]) -> Action {
+            // The send can re-enter CON_Printf. Clear only *after* it completes,
+            // then append the entire print that would not fit, never a suffix.
+            out.clear();
+            if self.source == Source::End {
+                *mode = RD_NONE;
+            } else {
+                out.append(msg);
+            }
+            Action::Done
+        }
+
+        pub(super) fn next<'a>(
+            &mut self, mode: &mut c_int, out: &mut Output, message: impl FnOnce() -> &'a [u8],
+        ) -> Action {
+            use Action::*;
+            match self.action {
+                Start => match self.source {
+                    Source::Console if self.suppressed() && self.full_log == 0 => Done,
+                    Source::Client if self.level < self.threshold => Done,
+                    Source::Command if self.state == 0 => Done,
+                    Source::End => self.flush(mode, out, &[]),
+                    _ => Format,
+                },
+                Format => match self.source {
+                    Source::Client | Source::Command => self.opcode(),
+                    Source::Broadcast => BroadcastEcho,
+                    _ if self.suppressed() => Log,
+                    _ if self.flags & TERM_ONLY != 0 || *mode == RD_NONE => Echo,
+                    _ => {
+                        let msg = message();
+                        if out.used + msg.len() >= CAPACITY {
+                            return self.flush(mode, out, msg);
+                        }
+                        out.append(msg);
+                        Done
+                    }
+                },
+                BroadcastEcho => self.next_client(),
+                Echo => Log,
+                Lookup if self.level < self.threshold || self.state == 0 => self.next_client(),
+                Lookup => self.opcode(),
+                // Keep the three independent sizebuf reservations: a recoverable
+                // overflow may discard the opcode or both bytes before the text.
+                Opcode if self.source != Source::Command => {
+                    self.byte = self.level;
+                    Level
+                }
+                Opcode | Level => Text,
+                Text if self.source == Source::Broadcast => self.next_client(),
+                Text | Packet if self.source == Source::End => self.flushed(mode, out, &[]),
+                Text | Packet if self.source == Source::Console => self.flushed(mode, out, message()),
+                _ => Done,
+            }
         }
     }
 }
 
-/// `msg` is C's formatted string after Format, distinct from OUTPUT even
-/// when the pending action writes the accumulated text to a client.
-#[no_mangle]
-pub unsafe extern "C" fn SvRedirectHw_Next(print: *mut Print, msg: *const c_char) -> Action {
-    let p = &mut *print;
-    // Only a redirected console print needs to scan the formatted string.
-    // The formatter's return value need not be its length (truncation, %c NUL).
-    let message = || CStr::from_ptr(msg).to_bytes();
-    p.action = p.next(&mut *(&raw mut sv_redirected), &mut *(&raw mut OUTPUT), message);
-    if matches!(p.action, Action::Text) && matches!(p.source, Source::Console | Source::End) {
-        p.text = (&raw const OUTPUT.bytes).cast();
+// Also included at crate scope by the replay host, which initializes Print.
+#[deny(unsafe_op_in_unsafe_fn)]
+mod ffi {
+    use super::*;
+
+    static mut OUTPUT: Output = Output { bytes: [0; CAPACITY], used: 0 };
+    #[no_mangle]
+    pub static mut sv_redirected: c_int = RD_NONE;
+
+    /// # Safety
+    /// Only the server thread may start a redirect, between driver actions
+    /// and with no outstanding reader of the accumulated text.
+    #[no_mangle]
+    pub unsafe extern "C" fn SV_BeginRedirect(mode: c_int) {
+        // SAFETY: both globals are exclusively owned by this synchronous driver.
+        unsafe { sv_redirected = mode };
+        // SAFETY: no text reader or callback can intervene during clear.
+        unsafe { (*(&raw mut OUTPUT)).clear() };
     }
-    p.action
+
+    /// # Safety
+    /// On the server thread supply a unique initialized C print_call_t with
+    /// valid tags. After Format, msg must be a separate, stable C string.
+    /// Consume returned text before the next action or redirect mutation.
+    #[no_mangle]
+    pub unsafe extern "C" fn SvRedirectHw_Next(print: *mut Print, msg: *const c_char) -> Action {
+        // SAFETY: the C driver owns a distinct call record per recursive print.
+        let p = unsafe { &mut *print };
+        // Only redirected prints scan the result (truncation, %c NUL).
+        // SAFETY: routing requests msg only after Format, never for End.
+        let message = || unsafe { CStr::from_ptr(msg) }.to_bytes();
+        // SAFETY: no driver action runs until return. Only this step borrows
+        // the two globals and the formatter never aliases either one.
+        let (mode, out) = unsafe { (&mut *(&raw mut sv_redirected), &mut *(&raw mut OUTPUT)) };
+        p.action = p.next(mode, out, message);
+        if matches!(p.action, Action::Text) && matches!(p.source, Source::Console | Source::End) {
+            // SAFETY: OUTPUT is static and clear/append leave a trailing NUL.
+            p.text = unsafe { (&raw const OUTPUT.bytes).cast() };
+        }
+        p.action
+    }
+
+    /// # Safety
+    /// On the server thread supply CAPACITY + 5 writable bytes separate
+    /// from OUTPUT. NET_SendPacket can re-enter printing after this snapshot.
+    #[no_mangle]
+    pub unsafe extern "C" fn SvRedirectHw_Packet(packet: *mut u8) -> c_int {
+        // SAFETY: no callback or other writer during the snapshot.
+        let out = unsafe { &*(&raw const OUTPUT) };
+        let size = out.used + 1;
+        // SAFETY: the initialized prefix includes its NUL and fits CAPACITY;
+        // both disjoint copies fit the caller's packet including the header.
+        unsafe {
+            ptr::copy_nonoverlapping(PACKET_HEADER.as_ptr(), packet, PACKET_HEADER.len());
+            ptr::copy_nonoverlapping(out.bytes.as_ptr(), packet.add(PACKET_HEADER.len()), size);
+        }
+        (PACKET_HEADER.len() + size) as c_int
+    }
 }
 
-/// The caller supplies CAPACITY + 5 writable bytes. Keep the packet separate
-/// from OUTPUT: NET_SendPacket may print an error during this very redirect.
-#[no_mangle]
-pub unsafe extern "C" fn SvRedirectHw_Packet(packet: *mut u8) -> c_int {
-    let out = &*(&raw const OUTPUT);
-    let size = out.used + 1;
-    ptr::copy_nonoverlapping(PACKET_HEADER.as_ptr(), packet, PACKET_HEADER.len());
-    ptr::copy_nonoverlapping(out.bytes.as_ptr(), packet.add(PACKET_HEADER.len()), size);
-    (PACKET_HEADER.len() + size) as c_int
-}
+pub use ffi::{sv_redirected, SV_BeginRedirect, SvRedirectHw_Next, SvRedirectHw_Packet};

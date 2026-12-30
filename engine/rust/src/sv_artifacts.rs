@@ -5,10 +5,13 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::msg_io::MSG_WriteByte;
 use crate::sizebuf::SizeBufC;
 
 // Each bit announces one nonzero byte, least significant byte first.
+#[forbid(unsafe_code)]
 pub(crate) fn presence(mask: i32) -> i32 {
     let mut bits = 0;
     for (i, byte) in mask.to_le_bytes().into_iter().enumerate() {
@@ -19,22 +22,41 @@ pub(crate) fn presence(mask: i32) -> i32 {
     bits
 }
 
-pub(crate) unsafe fn write_mask_bytes(msg: *mut SizeBufC, mask: i32) {
+#[forbid(unsafe_code)]
+fn mask_bytes(emit: &mut impl FnMut(i32), mask: i32) {
     for byte in mask.to_le_bytes() {
         if byte != 0 {
-            MSG_WriteByte(msg, i32::from(byte));
+            emit(i32::from(byte));
         }
     }
 }
 
+#[forbid(unsafe_code)]
+fn masks(msg: &mut impl FnMut(i32), sc1: i32, sc2: i32) {
+    msg(presence(sc1) | (presence(sc2) << 4));
+    mask_bytes(msg, sc1);
+    mask_bytes(msg, sc2);
+}
+
+/// # Safety
+/// `msg` must be a live, exclusively writable engine sizebuf with storage
+/// and overflow policy valid for all the emitted bytes.
+#[cfg(feature = "sv_main_datagram")]
+pub(crate) unsafe fn write_mask_bytes(msg: *mut SizeBufC, mask: i32) {
+    // SAFETY: the caller provides the sizebuf for the whole synchronous walk.
+    mask_bytes(&mut |byte| unsafe { MSG_WriteByte(msg, byte) }, mask);
+}
+
+/// # Safety
+/// Same buffer contract as `write_mask_bytes`, including the presence byte.
 pub(crate) unsafe fn write_masks(msg: *mut SizeBufC, sc1: i32, sc2: i32) {
-    MSG_WriteByte(msg, presence(sc1) | (presence(sc2) << 4));
-    write_mask_bytes(msg, sc1);
-    write_mask_bytes(msg, sc2);
+    // SAFETY: no buffer reference is held over a message write.
+    masks(&mut |byte| unsafe { MSG_WriteByte(msg, byte) }, sc1, sc2);
 }
 
 // Compare before converting to wire values. In particular, the int fields
 // (camera and puzzle string IDs) must never pass through a float comparison.
+#[forbid(unsafe_code)]
 #[inline]
 pub(crate) fn mark<T: PartialEq>(mask: &mut i32, bit: i32, current: T, old: T) {
     if current != old {
@@ -42,6 +64,8 @@ pub(crate) fn mark<T: PartialEq>(mask: &mut i32, bit: i32, current: T, old: T) {
     }
 }
 
+// The visitor rows below expand inside each host's adapter. They deliberately
+// require the caller's unsafe block for field reads and message writes.
 // Both passes walk the same runs in wire order. Each row gives the HW bit,
 // mask, H2 bit index, H2 member, HW offset name, storage type and encoding.
 // The gaps are local: H2 weapon vs HW teleport, and H2 haste/tome timers.

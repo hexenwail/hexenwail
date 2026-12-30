@@ -32,3 +32,9 @@ cc -std=gnu11 -O2 -Wall -Werror -DGLQUAKE -DH2W_INTEGRATED \
     -Iengine/hexen2 -Iengine/h2shared -Icommon "$crate/tests/abi.c" \
     "$work/target/release/libengine_rs.a" "$gc" -lm -o "$work/abi"
 "$work/abi"
+
+# Exercise Siege resync through the production MSG reader and clock ABI.
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -DGLQUAKE -DH2W_INTEGRATED \
+    -Iengine/hexen2 -Iengine/h2shared -Icommon scripts/hw_clock_test.c \
+    "$work/target/release/libengine_rs.a" "$gc" -lm -o "$work/clock"
+"$work/clock"

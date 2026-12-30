@@ -55,14 +55,16 @@ mod svc { pub const NOP: i32 = 1; pub const DISCONNECT: i32 = 2;
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
+#[derive(Default)]
 enum Action {
+    #[default]
     Done, PacketStart, Show, End, BadRead, Unknown,
     Disconnect, Protocol, BadVersion, Signon, BadSignon, BadStat,
     Stat, BadStyle, Pause, Print, Banner,
-    Center, Stuff, Latch, ScoreStart, BadSlot, Translate,
+    Display, Stuff, Latch, ScoreStart, BadSlot, Translate,
     Music, Intermission, QuakeIntermission, Finale, MapsFinale, BadFinale,
     BadSell, Damage, Temp, StartEffect, EndEffect, Fog,
-    Sky, ModName, Plaque, Sound, BadSoundEntity, BadSoundIndex,
+    Sky, ModName, Sound, BadSoundEntity, BadSoundIndex,
     StaticSound, BadStaticSound, UpdateSound, BadUpdateEntity, StopSound, Particles, Static,
     FullStatics, DemoBarrier, BadBaseline, BadEntity, BadModel, Truncated,
     Unsupported, Skin, NewEntity, Removed, BadRemoval, InventoryCount,
@@ -89,6 +91,19 @@ pub(crate) struct Score {
     player_class: f32,
 }
 
+// Only the engine thread changes the scoreboard allocation. Resolve the
+// slot again after a host callback rather than retaining a score borrow.
+/// # Safety
+/// Run on the client thread with a null scoreboard or maxclients live records.
+/// The returned slot may only be used before the next host callback.
+unsafe fn score_slot(slot: i32) -> Option<*mut Score> {
+    // SAFETY: Read the allocation and its live bound together, without callbacks.
+    let (scores, count) = unsafe { (*F.scores, *F.maxclients) };
+    if scores.is_null() || !(0..count).contains(&slot) { return None; }
+    // SAFETY: The slot lies inside the non-null client allocation.
+    Some(unsafe { scores.add(slot as usize) })
+}
+
 #[repr(C)]
 struct Renderer {
     colors: *const *mut u8,
@@ -99,35 +114,51 @@ struct Renderer {
     offsets: *const [i32; 5],
 }
 
+/// # Safety
+/// Pass a live renderer model on the engine thread.
 unsafe fn sync_base(model: Model) -> f32 {
-    if *model.add(H2_ParseRenderer.sync).cast::<i32>() == 1 {
+    // SAFETY: The renderer exports the aligned synctype offset for this build.
+    if unsafe { *model.add(H2_ParseRenderer.sync).cast::<i32>() } == 1 {
         // Preserve the C reciprocal and single draw only for random-sync models.
-        (f64::from(rand()) * (1.0 / f64::from(H2_ParseRenderer.rand_max))) as f32
+        // SAFETY: The renderer and libc use the same engine-thread RNG.
+        (f64::from(unsafe { rand() }) * (1.0 / f64::from(unsafe { H2_ParseRenderer.rand_max }))) as f32
     } else { 0.0 }
 }
 
 // Both H2 score updates and the HexenWorld presentation path use this.
+/// # Safety
+/// Run on the client thread with installed score and renderer layouts. Software
+/// translation requires disjoint initialized colormaps and renderer class rows;
+/// callbacks must return with these invariants restored.
 #[no_mangle]
 pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
-    if !(0..*F.maxclients).contains(&slot) {
-        return Host_PacketError(Disposition::Fatal, c"CL_NewTranslation: slot > cl.maxclients".as_ptr());
-    }
-    let score = (*F.scores).add(slot as usize);
-    if (*score).player_class == 0.0 { return 0; }
-    if F.gl != 0 { return Host_TryPlayerSkin(slot); }
-
-    let colors = (*score).colors;
+    // SAFETY: The caller supplies the live scoreboard and client count.
+    let Some(score) = (unsafe { score_slot(slot) }) else {
+        // SAFETY: The host consumes a literal diagnostic synchronously.
+        return unsafe { Host_PacketError(Disposition::Fatal, c"CL_NewTranslation: slot > cl.maxclients".as_ptr()) };
+    };
+    // SAFETY: score_slot checked this slot and no callback has run yet.
+    let (class, colors, gl) = unsafe { ((*score).player_class, (*score).colors, F.gl) };
+    if class == 0.0 { return 0; }
+    // SAFETY: Only a live GL slot is submitted; no score borrow crosses dispatch.
+    if gl != 0 { return unsafe { Host_TryPlayerSkin(slot) }; }
     let top = (colors >> 4) & 15;
     let bottom = colors & 15;
     if top > 11 || bottom > 11 {
         let mut text = [0; 48];
-        q_snprintf(text.as_mut_ptr(), text.len(), c"Invalid Player Color: %d,%d\n".as_ptr(), top, bottom);
-        let status = Host_TryPacketPrint(text.as_ptr());
+        // SAFETY: A bounded local output and two promoted integer arguments match %d.
+        unsafe { q_snprintf(text.as_mut_ptr(), text.len(), c"Invalid Player Color: %d,%d\n".as_ptr(), top, bottom); }
+        // SAFETY: The formatted C string lives through this synchronous print.
+        let status = unsafe { Host_TryPacketPrint(text.as_ptr()) };
         if status != 0 { return status; }
     }
-    let score = (*F.scores).add(slot as usize);
-    translate_palette((&raw mut (*score).translations).cast(), *H2_ParseRenderer.colors,
-        *H2_ParseRenderer.translation, &*H2_ParseRenderer.offsets, (*score).player_class as i32, colors);
+    // SAFETY: Re-resolve the allocation after printing.
+    let Some(score) = (unsafe { score_slot(slot) }) else { return 0; };
+    // SAFETY: Software only: these maps are disjoint and live until the next callback.
+    unsafe {
+        translate_palette((&raw mut (*score).translations).cast(), *H2_ParseRenderer.colors,
+            *H2_ParseRenderer.translation, &*H2_ParseRenderer.offsets, (*score).player_class as i32, colors);
+    }
     0
 }
 
@@ -137,8 +168,13 @@ fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
 }
 
+#[export_name = "HWCL_ClampPlayerClass"]
+extern "C" fn player_class(class: i32) -> i32 {
+    if (1..=5).contains(&class) { class } else { 1 }
+}
+
 #[repr(C)]
-struct Appearance {
+struct Presentation {
     skin: [u8; 64],
     class: i32,
     top: i32,
@@ -146,46 +182,134 @@ struct Appearance {
     dirty: i32,
 }
 
-// Userinfo names may include legacy subdirectories. Strip only the final
-// component's extension; download validation is a separate filesystem rule.
+// Userinfo names a skin, not a file. Keep legacy directories and remove
+// only the last component's extension. Download validation is separate.
 fn skin_name(name: &[u8]) -> &[u8] {
-    if name.is_empty() || name.len() >= 64 || name[0] == b'.' ||
-        name.windows(2).any(|pair| pair == b"..") ||
-        name.iter().any(|&c| c.is_ascii_control() || b"\\:<>\"|?*".contains(&c))
+    if name.is_empty() || name.len() >= 64 || name.starts_with(b".") ||
+        name.windows(2).any(|w| w == b"..") ||
+        name.iter().any(|&c| c < 32 || c == 127 || b"\\:<>\"|?*".contains(&c))
     {
         return b"base";
     }
-    let stem = match name.iter().rposition(|&c| c == b'/' || c == b'.') {
+    let stem = match name.iter().rposition(|&c| c == b'.' || c == b'/') {
         Some(i) if name[i] == b'.' => &name[..i],
         _ => name,
     };
     if stem.ends_with(b"/") { b"base" } else { stem }
 }
 
-impl Appearance {
-    fn update(&mut self, name: &[u8], class: i32, top: i32, bottom: i32) {
+#[cfg(feature = "cl_hw_serverdata")]
+impl Presentation {
+    fn set_skin(&mut self, name: &[u8]) {
         let skin = skin_name(name);
-        let (top, bottom) = (color_ramp(top), color_ramp(bottom));
-        if self.class == class && self.top == top && self.bottom == bottom &&
-            self.skin[skin.len()] == 0 && &self.skin[..skin.len()] == skin
-        {
-            return; // A download may already have requested a translation.
+        if self.skin[..skin.len()] != *skin || self.skin[skin.len()] != 0 {
+            self.skin[..skin.len()].copy_from_slice(skin);
+            self.skin[skin.len()] = 0;
+            self.dirty = 1;
         }
-        self.skin[..skin.len()].copy_from_slice(skin);
-        self.skin[skin.len()] = 0;
-        self.class = class;
-        self.top = top;
-        self.bottom = bottom;
-        self.dirty = 1;
+    }
+
+    fn set_class(&mut self, class: i32) {
+        let class = player_class(class);
+        if self.class != class {
+            self.class = class;
+            self.dirty = 1;
+        }
+    }
+
+    /// # Safety
+    /// Supply the current terminated userinfo string, disjoint from both records.
+    unsafe fn userinfo(&mut self, score: &mut Score, info: *const c_char) {
+        extern "C" { fn atoi(text: *const c_char) -> i32; }
+        // First occurrence wins, even when empty. Missing fields reset
+        // rather than inheriting the previous occupant's appearance.
+        let (mut name, mut skin) = (false, false);
+        let (mut class, mut top, mut bottom) = (None, None, None);
+        // SAFETY: The visitor consumes each terminated field before the next pair; atoi
+        // and bounded name copying do not call the host or overwrite MSG storage.
+        unsafe {
+            crate::cl_hw_serverdata::userinfo(info, |key, value| match key {
+                b"name" if !name => {
+                    score.set_name(value.as_ptr());
+                    name = true;
+                }
+                b"skin" if !skin => {
+                    self.set_skin(value.to_bytes());
+                    skin = true;
+                }
+                b"playerclass" if class.is_none() => class = Some(atoi(value.as_ptr())),
+                b"topcolor" if top.is_none() => top = Some(atoi(value.as_ptr())),
+                b"bottomcolor" if bottom.is_none() => bottom = Some(atoi(value.as_ptr())),
+                _ => (),
+            });
+        }
+        if !name { score.name[0] = 0; }
+        if !skin { self.set_skin(b""); }
+        self.set_class(class.unwrap_or(1));
+        let top = color_ramp(top.unwrap_or(0));
+        let bottom = color_ramp(bottom.unwrap_or(0));
+        if (self.top, self.bottom) != (top, bottom) {
+            self.top = top;
+            self.bottom = bottom;
+            self.dirty = 1;
+        }
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn HWCL_UpdateAppearance(
-    player: &mut Appearance, skin: *const c_char, class: i32, top: i32, bottom: i32,
-) {
-    // HWCL_InfoValue returns a terminated string valid until the next lookup.
-    player.update(CStr::from_ptr(skin).to_bytes(), class, top, bottom);
+// Signon supplies the requested local class. A remote playerinfo can
+// precede userinfo, in which case the caller supplies the paladin fallback.
+// Leave dirty set until the renderer has actually rebuilt the translation.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ProjectPlayer"]
+extern "C" fn project_player(player: &mut Presentation, score: &mut Score, fallback: i32) {
+    if player.class == 0 {
+        player.set_class(fallback);
+    }
+    score.colors = (player.top << 4) | player.bottom;
+    score.player_class = player.class as f32;
+}
+
+impl Score {
+    /// # Safety
+    /// Pass a readable C string disjoint from this score.
+    unsafe fn set_name(&mut self, name: *const c_char) {
+        // SAFETY: The destination spans the entire fixed-size name field.
+        unsafe { q_strlcpy(self.name.as_mut_ptr(), name, self.name.len()); }
+    }
+}
+
+// Drain even rejected records. C applies the palette after return so
+// renderer callbacks never cross a live Rust borrow.
+/// # Safety
+/// Run on the client thread with the selected MSG reader and live scoreboard.
+/// Players and levels must be exclusive and separate from both.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadIdentity"]
+unsafe extern "C" fn hw_identity(service: i32, players: &mut [Presentation; 32],
+                                levels: &mut [i32; 32]) -> i32 {
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    let slot = wire.byte();
+    let player = players.get_mut(slot as usize);
+    // SAFETY: The caller supplies the live scoreboard.
+    let score = unsafe { score_slot(slot) };
+    match service {
+        40 => { // HW_SVC_UPDATEUSERINFO
+            wire.long(); // userid
+            let info = wire.string();
+            let (Some(p), Some(score)) = (player, score) else { return -1; };
+            // SAFETY: The checked record is exclusive; the fresh MSG string is still live.
+            unsafe { p.userinfo(&mut *score, info); }
+        }
+        74 => { // HW_SVC_UPDATEPCLASS
+            let packed = wire.byte();
+            let (Some(p), Some(_)) = (player, score) else { return -1; };
+            p.set_class((packed >> 5) & 7);
+            levels[slot as usize] = packed & 31;
+        }
+        _ => unreachable!(),
+    }
+    slot
 }
 
 mod palette {
@@ -213,16 +337,17 @@ mod palette {
     }
 }
 
-// SAFETY: source and dest are disjoint, initialized 64-grade maps. For a
-// selected class the renderer supplies its 12 rows at the fixed class offset.
-// No renderer callback may run while these maps are borrowed.
-#[deny(unsafe_op_in_unsafe_fn)]
+/// # Safety
+/// Supply disjoint, initialized 64-grade maps. For a selected class the
+/// renderer supplies its 12 rows at the fixed nonnegative class offset.
+/// No renderer callback may run while these maps are borrowed.
 unsafe fn translate_palette(
     dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; 5],
     class: i32, colors: i32,
 ) {
     let top = color_ramp((colors >> 4) & 15) as usize;
     let bottom = color_ramp(colors & 15) as usize;
+    // SAFETY: Both pointers span complete byte-aligned maps with exclusive output.
     let source = unsafe { &*source.cast::<palette::Map>() };
     let dest = unsafe { &mut *dest.cast::<palette::Map>() };
     if !(1..=5).contains(&class) || (top == 0 && bottom == 0) {
@@ -230,20 +355,22 @@ unsafe fn translate_palette(
         return;
     }
     let offset = 256 + offsets[class as usize - 1] as usize;
+    // SAFETY: The validated class selects a complete set of 12 renderer rows.
     let rows = unsafe { &*data.add(offset).cast::<palette::Class>() };
     palette::apply(dest, source, rows, top, bottom);
 }
 
+#[derive(Default)]
 struct Packet {
     resume: Action,
     cmd: i32, pos: i32, prev: i32, prev_pos: i32,
     entities: i32, bytes: i32,
     bits: i32, num: i32, oldframe: i32, force: i32, removed: i32,
-    oldmodel: Model, state: *mut State, values: Values,
+    oldmodel: Model, state: Option<usize>, values: Values,
     sc1: i32, sc2: i32, sc3: i32, bit: i32,
     models: i32, sounds: i32, index: i32, loading_sounds: i32,
-    x: i32, y: i32, z: i32, w: i32,
-    origin: Vec3, a: Vec3, b: Vec3,
+    x: i32, y: i32, z: i32,
+    sound: SoundMessage,
     s: *const c_char, clock: f64,
 }
 
@@ -254,6 +381,7 @@ struct Fields {
     playback: *const i32, seeking: *const i32, signon: *mut i32,
     recording: *const i32, forced: *const i32, music_type: *const *const c_char,
     active: *const i32, precache: *const i32, gl: i32,
+    styles: *mut [crate::brush_types::Style; 256],
     stats: *mut [i32; 32], viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
     punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
     viewheight: *mut f32, crouch: *mut f32, pitch: *mut f32, roll: *mut f32,
@@ -320,6 +448,8 @@ extern "C" {
 // Fields a Sync implementation. These are not snapshots: only the engine
 // thread may dereference them, and callbacks can replace the live values.
 #[cfg(feature = "engine_storage")]
+// SAFETY: Only project raw addresses into statically allocated, layout-checked
+// client pools. No borrow or access to their mutable contents is made here.
 const F: Fields = unsafe {
     use core::mem::{offset_of, size_of};
     use crate::{cl_storage::{cl, cl_entities, cl_static_entities, RenderEntity},
@@ -338,6 +468,7 @@ const F: Fields = unsafe {
         active: &raw const sv.active,
         precache: &raw const precache.integer,
         gl: (!cfg!(feature = "platform_web_soft")) as i32,
+        styles: &raw mut crate::cl_storage::cl_lightstyle,
         stats: &raw mut cl.stats,
         viewangles: &raw mut cl.view_angles,
         velocity: &raw mut cl.msg_velocity,
@@ -455,6 +586,11 @@ extern "C" {
     fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     fn Host_TryPacketPrint(text: *const c_char) -> i32;
+    fn Host_TryPacketDebug(text: *const c_char) -> i32;
+    fn Host_TryAddEfrags(entity: *mut u8) -> i32;
+    fn Host_TryPlaque(index: i32) -> i32;
+    fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
+    fn SCR_CenterPrint(text: *const c_char);
     static mut sv_kingofhill: i32;
     static mut v_punchangles: [Vec3; 2];
     static mut intro_playing: i32;
@@ -472,6 +608,166 @@ extern "C" {
     fn CL_Muzzle_TakeRemoved(num: i32) -> i32;
 }
 
+const NET_MAXMESSAGE: usize = 32768;
+
+// MSG scalar readers already bound each field and preserve sticky badread.
+// This zero-sized capability grants only synchronous reads, never a borrow
+// into the replaceable network payload or the shared string scratch space.
+mod reader {
+    use super::*;
+
+    pub(super) struct Wire(core::marker::PhantomData<*mut ()>);
+
+    impl Wire {
+        /// # Safety
+        /// Until the last use, serialize access to the selected MSG reader,
+        /// cursor and string scratch on the client thread. Keep the selected
+        /// descriptor live with its occupied bytes initialized and disjoint
+        /// from the scratch and any records being filled.
+        pub(super) unsafe fn current() -> Self { Self(core::marker::PhantomData) }
+
+        // SAFETY: current() establishes the MSG_ReadChar contract for each
+        // scalar. These calls advance only the cursor and sticky failure bit.
+        pub(super) fn byte(&self) -> i32 { unsafe { byte() } }
+        pub(super) fn signed(&self) -> i32 { unsafe { signed() } }
+        pub(super) fn short(&self) -> i32 { unsafe { short() } }
+        pub(super) fn long(&self) -> i32 { unsafe { long() } }
+        pub(super) fn float(&self) -> f32 { unsafe { float() } }
+        pub(super) fn coord(&self) -> f32 { unsafe { coord() } }
+        pub(super) fn coords(&self) -> Vec3 { [self.coord(), self.coord(), self.coord()] }
+        pub(super) fn angle_byte(&self) -> f32 { unsafe { MSG_ReadAngle() } }
+        pub(super) fn angle(&self, js19: bool) -> f32 {
+            if !js19 { return self.angle_byte(); }
+            let value = self.float();
+            if !value.is_finite() {
+                // SAFETY: The read and this sticky failure share the same cursor.
+                unsafe { msg_badread = 1; }
+                0.0
+            } else if value.abs() > 360.0 * 32767.0 {
+                value % 360.0
+            } else { value }
+        }
+        pub(super) fn string(&self) -> *const c_char {
+            // SAFETY: The reader owns the disjoint MSG string scratch; the
+            // pointer is only for consumption before the next string read.
+            unsafe { string() }
+        }
+        pub(super) fn failed(&self) -> bool {
+            // SAFETY: Only this thread advances the active reader.
+            unsafe { msg_badread != 0 }
+        }
+    }
+}
+
+#[forbid(unsafe_code)]
+mod bounds {
+    use super::{Frame, State, Page, SizeBufC, NET_MAXMESSAGE, STATES, EDICTS};
+
+    pub(super) fn occupied(msg: &SizeBufC) -> Option<usize> {
+        let len = usize::try_from(msg.cursize).ok()?;
+        (len <= NET_MAXMESSAGE && msg.cursize <= msg.maxsize && (len == 0 || !msg.data.is_null()))
+            .then_some(len)
+    }
+
+    // Old demos place a variable number of NULs between title and path.
+    // Never walk into maxclients/protocol bytes if the title is absent.
+    pub(super) fn legacy_level(bytes: &[u8]) -> Option<(usize, &[u8])> {
+        let path = bytes.windows(6).position(|s| s.starts_with(b"maps/"))?;
+        let Some(mut end) = path.checked_sub(2) else { return Some((path, b"keep_demo")); };
+        while end > 0 && bytes[end] == 0 { end -= 1; }
+        let mut start = end;
+        while start > 0 && (32..127).contains(&bytes[start - 1]) { start -= 1; }
+        let name = &bytes[start..=end];
+        Some((path, if name.len() < 40 { name } else { b"keep_demo" }))
+    }
+
+    pub(super) fn active(frame: &Frame) -> Option<&[State]> {
+        frame.states.get(..frame.count as usize)
+    }
+
+    pub(super) fn prior_and_slot(frames: &mut [Frame; 3], n: i16, build: bool, clear: bool,
+                               baseline: super::Values) -> Option<(State, Option<usize>)> {
+        let [reference, new, _] = frames;
+        let prior = reference.states.get_mut(..reference.count as usize)?.iter_mut().find(|s| s.index == n);
+        let state = if clear {
+            let cleared = State { index: n, ..State::default() };
+            if let Some(old) = prior { *old = cleared; }
+            cleared
+        } else if let Some(old) = prior { *old }
+        else { State { index: n, values: baseline, flags: 0 } };
+        let mut slot = None;
+        if build {
+            let index = new.count as usize;
+            if let Some(dest) = new.states.get_mut(index) {
+                *dest = state;
+                new.count += 1;
+                slot = Some(index);
+            }
+        }
+        Some((state, slot))
+    }
+
+    // Sorted deltas replace held states; removals beat both. Bound the
+    // union independently of the larger edict number space.
+    pub(super) fn merge(frames: &mut [Frame; 3], removed: &[i16], entities: i32) -> Option<()> {
+        let [base, new, merged] = frames;
+        let (old, delta) = (active(base)?, active(new)?);
+        let (mut a, mut b, mut r, mut out) = (0, 0, 0, 0);
+        for n in 0..entities.min(EDICTS) as i16 {
+            if out == STATES { break; }
+            let held = old.get(a).filter(|s| s.index == n);
+            let updated = delta.get(b).filter(|s| s.index == n);
+            if removed.get(r) == Some(&n) { r += 1; }
+            else if let Some(state) = updated.or(held) {
+                merged.states[out] = *state;
+                out += 1;
+            }
+            a += held.is_some() as usize;
+            b += updated.is_some() as usize;
+        }
+        base.states[..out].copy_from_slice(&merged.states[..out]);
+        base.count = out as i32;
+        Some(())
+    }
+
+    // Follow links only inside this pool. Never dereference a stored C
+    // pointer: re-resolve it to a slot, even after a demo restore.
+    pub(super) fn next_page(pool: *mut Page, pages: &mut [Page; 8], index: usize, more: bool,
+                            serial: &mut i32) -> Option<usize> {
+        if more && pages[index].next.is_null() {
+            if let Some(next) = (index + 1..pages.len()).find(|&i| pages[i].id == 0) {
+                pages[index].next = pool.wrapping_add(next);
+            }
+        }
+        if pages[index].id == 0 {
+            *serial = serial.wrapping_add(1);
+            pages[index].id = *serial;
+        }
+        let link = pages[index].next;
+        if !more || link.is_null() { return None; }
+        pages.iter().position(|p| core::ptr::eq(p, link))
+    }
+}
+
+/// # Safety
+/// The client thread must own the network descriptor. Its data allocation
+/// covers maxsize bytes, initialized through cursize on a valid descriptor.
+/// End the returned borrow before any callback or message mutation.
+unsafe fn packet_bytes(msg: &SizeBufC) -> Option<&[u8]> {
+    let len = bounds::occupied(msg)?;
+    if len == 0 { return Some(&[]); }
+    // SAFETY: The occupied prefix is non-null, initialized and within capacity.
+    Some(unsafe { core::slice::from_raw_parts(msg.data, len) })
+}
+
+/// # Safety
+/// The active network descriptor must satisfy packet_bytes on this thread.
+unsafe fn packet_byte(index: i32) -> Option<u8> {
+    let index = usize::try_from(index).ok()?;
+    // SAFETY: Copy the selected byte; no borrow survives a console refresh.
+    unsafe { packet_bytes(&*(&raw const net_message)) }?.get(index).copied()
+}
+
 // Measure server thinks, including animation-only frames. A duplicate
 // timestamp or a PVS gap anchors the next measurement without widening it.
 fn think_interval(last: &mut f64, mut window: f32, time: f64) -> f32 {
@@ -483,21 +779,34 @@ fn think_interval(last: &mut f64, mut window: f32, time: f64) -> f32 {
     if window > 0.0 { window } else { 0.1 }
 }
 
+/// # Safety
+/// Run on the client thread with initialized demo controls.
 unsafe fn forced_track() -> bool {
-    (*F.playback != 0 || *F.recording != 0) && *F.forced != -1
+    // SAFETY: The demo controls are live engine-thread scalars.
+    let (playback, recording, forced) = unsafe { (*F.playback, *F.recording, *F.forced) };
+    (playback != 0 || recording != 0) && forced != -1
 }
 
+/// # Safety
+/// Run on the client thread with demo controls and a registered bgmtype cvar.
 unsafe fn numbered_music() -> bool {
-    if forced_track() { return false; }
-    let kind = CStr::from_ptr(*F.music_type).to_bytes();
+    // SAFETY: Read the live demo override before considering the cvar.
+    if unsafe { forced_track() } { return false; }
+    // SAFETY: The registered cvar is terminated and stable until host dispatch.
+    let kind = unsafe { CStr::from_ptr(*F.music_type) }.to_bytes();
     kind.eq_ignore_ascii_case(b"cd") || kind.eq_ignore_ascii_case(b"mp3")
 }
 
 // Signon and the music-type menu must honor the same demo override.
+/// # Safety
+/// Run on the client thread with demo controls, a terminated MIDI field
+/// and a synchronous music backend.
 #[no_mangle]
 pub unsafe extern "C" fn CL_PlayMapMusic() {
-    let track = if forced_track() { *F.forced } else { *F.track };
-    BGM_PlayMapMusic(F.midi, track as u8, 1);
+    // SAFETY: Client and demo globals are initialized, with no intervening callback.
+    let track = unsafe { if forced_track() { *F.forced } else { *F.track } };
+    // SAFETY: The backend consumes the client-owned name during the call.
+    unsafe { BGM_PlayMapMusic(F.midi, track as u8, 1); }
 }
 
 // Persist across packets, not across unrelated reader invocations. Inventory
@@ -510,12 +819,29 @@ static mut MODEL_NAMES: [Path; MODELS as usize] = [[0; 64]; MODELS as usize];
 static mut SOUND_NAMES: [Path; SOUNDS as usize] = [[0; 64]; SOUNDS as usize];
 static mut CENTER: [c_char; 1024] = [0; 1024];
 
+/// # Safety
+/// Read only on the renderer thread while the video layout is installed.
 #[cfg(feature = "engine_storage")]
-pub(crate) unsafe fn renderer_colormap() -> *mut u8 { *H2_ParseRenderer.colors }
+pub(crate) unsafe fn renderer_colormap() -> *mut u8 {
+    // SAFETY: The installed renderer supplies the address of its current map.
+    unsafe { *H2_ParseRenderer.colors }
+}
 
-unsafe fn js() -> bool { cl_protocol == RAVEN_112 && *F.js != 0 }
+/// # Safety
+/// Read protocol state only on the engine thread.
+unsafe fn js() -> bool {
+    // SAFETY: The client thread owns both protocol selectors.
+    let (protocol, enabled) = unsafe { (cl_protocol, *F.js) };
+    protocol == RAVEN_112 && enabled != 0
+}
+/// # Safety
+/// Read protocol state only on the engine thread.
 #[cfg(feature = "engine_storage")]
-pub(crate) unsafe fn effect_protocol() -> (i32, i32) { (cl_protocol, js() as i32) }
+pub(crate) unsafe fn effect_protocol() -> (i32, i32) {
+    // SAFETY: No callback separates these client-thread reads.
+    let (protocol, js19) = unsafe { (cl_protocol, js()) };
+    (protocol, js19 as i32)
+}
 
 const SERVICES: [&CStr; 59] = [
     c"svc_bad", c"svc_nop", c"svc_disconnect", c"svc_updatestat",
@@ -541,9 +867,12 @@ fn service_name(cmd: i32) -> *const c_char {
 
 // Both dialects use the same framing. Offer a hint only after a failure;
 // never guess from the angle bytes.
+/// # Safety
+/// Read protocol state only on the engine thread.
 unsafe fn protocol_hint() -> *const c_char {
-    if cl_protocol != RAVEN_112 { c"" }
-    else if js() { c"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
+    // SAFETY: Protocol and angle format belong to the active connection.
+    if unsafe { cl_protocol } != RAVEN_112 { c"" }
+    else if unsafe { js() } { c"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
     else { c"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
     .as_ptr()
 }
@@ -554,17 +883,27 @@ extern "C" {
 
 // Console output can refresh the screen during signon. Keep that exit
 // inside the checked host callback and preserve each print boundary.
+/// # Safety
+/// Run on the client thread with live parser fields, a bounded network
+/// descriptor and terminated text for the current action. The console consumes
+/// each output synchronously and may replace the packet before returning.
 unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
     macro_rules! emit {
-        ($text:expr) => { if Host_TryPacketPrint($text.as_ptr()) != 0 { return Err(()); } };
+        ($text:expr) => {{
+            // SAFETY: Each literal lives through the checked print.
+            if unsafe { Host_TryPacketPrint($text.as_ptr()) } != 0 { return Err(()); }
+        }};
         ($format:expr, $($arg:expr),+) => {{
             let mut text = core::mem::MaybeUninit::<[c_char; 128]>::uninit();
             let out = text.as_mut_ptr().cast();
-            q_snprintf(out, 128, $format.as_ptr(), $($arg),+);
-            if Host_TryPacketPrint(out) != 0 { return Err(()); }
+            // SAFETY: The fixed format matches promoted arguments and the output capacity.
+            unsafe { q_snprintf(out, 128, $format.as_ptr(), $($arg),+); }
+            // SAFETY: The bounded C string is consumed synchronously.
+            if unsafe { Host_TryPacketPrint(out) } != 0 { return Err(()); }
         }};
     }
-    match (p.resume, *F.shownet) {
+    // SAFETY: Read the current diagnostic level before dispatch.
+    match (p.resume, unsafe { *F.shownet }) {
         (PacketStart, 1) => emit!(c"Time: %2.2f Pck: %i ", p.clock, net_message.cursize),
         (PacketStart, 2) => emit!(c"------------------\n"),
         (Show, 2) => {
@@ -577,7 +916,8 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
         (End, 2) => emit!(c"%3i:END OF MESSAGE\n", msg_readcount - 1),
         (Print, _) => {
             // Do not pass unbounded server text through the formatting buffer.
-            if Host_TryPacketPrint(p.s) != 0 { return Err(()); }
+            // SAFETY: The print action supplies the current terminated MSG string.
+            if unsafe { Host_TryPacketPrint(p.s) } != 0 { return Err(()); }
         }
         (FullStatics, _) => emit!(c"Too many static entities\n"),
         (WrongProtocol, _) => emit!(c"Server returned version %i, not %i, %i, %i or %i\n",
@@ -601,21 +941,26 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
             // A slipped cursor often lands in a string. Keep the ASCII column
             // beside the marked byte, even at the first or last packet row.
             let start = ((p.pos - 32) & !15).max(0);
-            let end = (p.pos + 32).min(net_message.cursize);
-            let data = net_message.data;
-            emit!(c"  packet is %d bytes; showing %d..%d\n", net_message.cursize, start, end - 1);
+            // SAFETY: Copy only the current size; every byte lookup below
+            // checks the live descriptor again after console dispatch.
+            let size = unsafe { net_message.cursize };
+            let end = (p.pos + 32).min(size);
+            emit!(c"  packet is %d bytes; showing %d..%d\n", size, start, end - 1);
             for pos in (start..end).step_by(16) {
                 emit!(c"  %5i ", pos);
                 for i in pos..pos + 16 {
                     if i >= end { emit!(c"   "); }
                     else {
                         let fmt = if i == p.pos { c">%02x" } else { c" %02x" };
-                        emit!(fmt, u32::from(*data.add(i as usize)));
+                        // SAFETY: One bounded byte, not a slice across emit!.
+                        let Some(ch) = (unsafe { packet_byte(i) }) else { return Ok(()); };
+                        emit!(fmt, u32::from(ch));
                     }
                 }
                 emit!(c"  ");
                 for i in pos..(pos + 16).min(end) {
-                    let ch = *data.add(i as usize);
+                    // SAFETY: Reacquire the live packet for the ASCII column.
+                    let Some(ch) = (unsafe { packet_byte(i) }) else { return Ok(()); };
                     emit!(c"%c", i32::from(if (32..127).contains(&ch) { ch } else { b'.' }));
                 }
                 emit!(c"\n");
@@ -627,28 +972,30 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
 }
 
 
-unsafe fn angle() -> f32 { wire_angle(js()) }
+/// # Safety
+/// Own the selected MSG reader and sticky bad-read flag on the client thread.
 pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
-    if !js19 { return MSG_ReadAngle(); }
-    let value = float();
-    if !value.is_finite() {
-        msg_badread = 1;
-        0.0
-    } else if value.abs() > 360.0 * 32767.0 {
-        value % 360.0
-    } else { value }
+    // SAFETY: The caller supplies the selected MSG reader for this field.
+    let wire = unsafe { reader::Wire::current() };
+    wire.angle(js19)
 }
-unsafe fn coords() -> Vec3 { [coord(), coord(), coord()] }
 
 // Only HW remaps effect IDs and suppresses the renderer on a short read.
 // H2 reports badread on the next packet step, after the renderer call.
 type ParticleMap = extern "C" fn(i32) -> i32;
 
+/// # Safety
+/// Run on the client thread with a particle opcode, exclusive MSG reader,
+/// synchronous effect remapper and initialized renderer callbacks.
 #[export_name = "HWCL_TryParticles"]
 unsafe extern "C" fn hw_particles(command: i32, map: ParticleMap) -> i32 {
-    particles(command, Some(map))
+    // SAFETY: Forward the selected reader and renderer to the shared particle decoder.
+    unsafe { particles(command, Some(map)) }
 }
 
+/// # Safety
+/// Run on the client thread with the selected MSG reader. Supply only
+/// particle opcodes and synchronous renderer and optional effect callbacks.
 unsafe fn particles(command: i32, hw: Option<ParticleMap>) -> i32 {
     extern "C" {
         fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
@@ -658,46 +1005,53 @@ unsafe fn particles(command: i32, hw: Option<ParticleMap>) -> i32 {
         fn Host_TryExplosion(org: *mut f32, color: i32, radius: i32, count: i32) -> i32;
         fn Host_TryRain(org: *mut f32, size: *mut f32, x: i32, y: i32, z: i32, color: i32, count: i32) -> i32;
     }
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
     macro_rules! render {
         ($call:expr) => {
-            if hw.is_some() && msg_badread != 0 { 0 } else { $call }
+            if hw.is_some() && wire.failed() { 0 } else {
+                // SAFETY: Each dispatch receives scalars and pointers into
+                // live local vectors; no callback may retain them.
+                unsafe { $call }
+            }
         };
     }
-    let mut origin = coords();
+    let mut origin = wire.coords();
     let org = origin.as_mut_ptr();
     match command {
         svc::PARTICLE => {
-            let mut dir: Vec3 = core::array::from_fn(|_| signed() as f32 / 16.0);
-            let count = match byte() { 255 => 1024, n => n };
-            let color = byte();
+            let mut dir: Vec3 = core::array::from_fn(|_| wire.signed() as f32 / 16.0);
+            let count = match wire.byte() { 255 => 1024, n => n };
+            let color = wire.byte();
             render!(Host_TryParticle(org, dir.as_mut_ptr(), color, count))
         }
         svc::PARTICLE2 => {
-            let mut min = [float(), float(), float()];
-            let mut max = [float(), float(), float()];
-            let (color, count, effect) = particle_tail(hw);
+            let mut min = [wire.float(), wire.float(), wire.float()];
+            let mut max = [wire.float(), wire.float(), wire.float()];
+            let (color, count, effect) = particle_tail(&wire, hw);
             render!(Host_TryParticle2(org, min.as_mut_ptr(), max.as_mut_ptr(), color, effect, count))
         }
         svc::PARTICLE3 => {
-            let mut bounds: Vec3 = core::array::from_fn(|_| byte() as f32);
-            let (color, count, effect) = particle_tail(hw);
+            let mut bounds: Vec3 = core::array::from_fn(|_| wire.byte() as f32);
+            let (color, count, effect) = particle_tail(&wire, hw);
             render!(Host_TryParticle3(org, bounds.as_mut_ptr(), color, effect, count))
         }
         svc::PARTICLE4 => {
-            let radius = byte() as f32;
-            let (color, count, effect) = particle_tail(hw);
+            let radius = wire.byte() as f32;
+            let (color, count, effect) = particle_tail(&wire, hw);
             render!(Host_TryParticle4(org, radius, color, effect, count))
         }
         svc::EXPLOSION => {
-            let (color, radius, count) = (short(), short(), short());
+            let (color, radius, count) = (wire.short(), wire.short(), wire.short());
             render!(Host_TryExplosion(org, color, radius, count))
         }
         svc::RAIN_EFFECT => {
-            let mut size = coords();
-            let js19 = hw.is_none() && js();
-            let x = wire_angle(js19) as i32;
-            let y = wire_angle(js19) as i32;
-            let (color, count) = (short(), short());
+            let mut size = wire.coords();
+            // SAFETY: Only H2 uses the client-thread protocol selector.
+            let js19 = hw.is_none() && unsafe { js() };
+            let x = wire.angle(js19) as i32;
+            let y = wire.angle(js19) as i32;
+            let (color, count) = (wire.short(), wire.short());
             // Neither protocol sends Z; zero selects the renderer's random fall speed.
             render!(Host_TryRain(org, size.as_mut_ptr(), x, y, 0, color, count))
         }
@@ -709,49 +1063,239 @@ fn packed_sound_key(word: i32) -> (i32, i32) {
     (word >> 3, word & 7)
 }
 
-unsafe fn sound_options(volume: bool, attenuation: bool, units: f32) -> (i32, f32) {
-    let volume = if volume { byte() } else { 255 };
-    let attenuation = if attenuation { byte() as f32 / units } else { 1.0 };
+fn sound_options(wire: &reader::Wire, volume: bool, attenuation: bool, units: f32) -> (i32, f32) {
+    let volume = if volume { wire.byte() } else { 255 };
+    let attenuation = if attenuation { wire.byte() as f32 / units } else { 1.0 };
     (volume, attenuation)
 }
 
-// Only HW starts embed option bits in the key. Stops and moves use
-// the original signed short; H2 instead treats all 16 bits as unsigned.
-#[export_name = "HWCL_ReadSoundStart"]
-unsafe extern "C" fn hw_sound_start(entity: *mut i32, channel: *mut i32, origin: *mut Vec3,
-                                    volume: *mut i32, attenuation: *mut f32) -> i32 {
-    let word = short();
-    (*entity, *channel) = packed_sound_key(word & 0x3fff);
-    (*volume, *attenuation) = sound_options(word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
-    let index = byte();
-    origin.write(coords());
-    index
+#[derive(Default)]
+struct SoundMessage {
+    entity: i32,
+    channel: i32,
+    index: i32,
+    origin: Vec3,
+    volume: f32,
+    attenuation: f32,
 }
 
-#[export_name = "HWCL_ReadSoundKey"]
-unsafe extern "C" fn hw_sound_key(entity: *mut i32, channel: *mut i32, origin: *mut Vec3) {
-    (*entity, *channel) = packed_sound_key(short());
-    if !origin.is_null() { origin.write(coords()); }
+impl SoundMessage {
+    /// # Safety
+    /// Own the selected MSG reader and live client protocol on this thread.
+    unsafe fn read(&mut self, cmd: i32, hw: bool) -> Action {
+        // SAFETY: The caller owns the selected MSG reader on this thread.
+        let wire = unsafe { reader::Wire::current() };
+        if cmd == svc::SPAWN_STATIC_SOUND {
+            self.origin = wire.coords();
+            // SAFETY: Only H2 consults the live protocol for this width.
+            self.index = if hw || unsafe { cl_protocol } == RAVEN_111 { wire.byte() } else { wire.short() };
+            // Ambient volume and attenuation arrive in mixer units (255 and 64).
+            self.volume = wire.byte() as f32;
+            self.attenuation = wire.byte() as f32;
+            return if (0..SOUNDS).contains(&self.index) { StaticSound } else { BadStaticSound };
+        }
+
+        let starting = cmd == svc::SOUND;
+        let mut index_base = 0;
+        if hw {
+            // Only HW starts embed flags. Stops and moves use the signed short.
+            let mut word = wire.short();
+            if starting {
+                let (volume, attenuation) = sound_options(&wire, word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
+                self.volume = volume as f32 / 255.0;
+                self.attenuation = attenuation;
+                word &= 0x3fff;
+            }
+            (self.entity, self.channel) = packed_sound_key(word);
+        } else {
+            let mask = if starting { wire.byte() } else { 0 };
+            if starting {
+                let (volume, attenuation) = sound_options(&wire, mask & 1 != 0, mask & 2 != 0, 64.0);
+                self.volume = (volume as f64 / 255.0) as f32;
+                self.attenuation = attenuation;
+                index_base = (mask & 12) << 6;
+            }
+            // H2 packed channels use all 16 bits (edict numbers 4096..8191).
+            let word = wire.short() as u16 as i32;
+            if mask & 16 != 0 || matches!(cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
+                self.entity = word;
+                self.channel = wire.byte();
+            } else {
+                (self.entity, self.channel) = packed_sound_key(word);
+            }
+        }
+        if matches!(cmd, svc::STOP_SOUND | svc::STOP_LARGE) {
+            self.channel &= 7;
+            return StopSound;
+        }
+        if starting {
+            self.index = wire.byte() + index_base;
+            if !hw && self.entity >= EDICTS { return BadSoundEntity; }
+            self.origin = wire.coords();
+            if !hw && !(0..SOUNDS).contains(&self.index) { return BadSoundIndex; }
+            Sound
+        } else {
+            if !hw && self.entity >= EDICTS { return BadUpdateEntity; }
+            self.origin = wire.coords();
+            UpdateSound
+        }
+    }
+
+    /// # Safety
+    /// Dispatch a decoded sound action on the client thread with a live sample
+    /// table. The mixer must consume origin synchronously and not retain it.
+    unsafe fn play(&mut self, action: Action, hw: bool) -> i32 {
+        extern "C" {
+            fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+            fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+            fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
+            fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
+        }
+        // HW stops historically dispatch even after a short key. H2 checks
+        // badread in the next packet step and accepts null precache slots.
+        // SAFETY: Stop consumes only scalars and is checked before further reads.
+        if action == StopSound { return unsafe { Host_TryStopSound(self.entity, self.channel) }; }
+        // SAFETY: HW consults the sticky error on its active reader.
+        if hw && unsafe { msg_badread } != 0 { return 0; }
+        let org = self.origin.as_mut_ptr();
+        // SAFETY: The local origin spans three floats through synchronous dispatch.
+        if action == UpdateSound { return unsafe { Host_TryUpdateSound(self.entity, self.channel, org) }; }
+        if !(0..SOUNDS).contains(&self.index) || (hw && self.index == 0) { return 0; }
+        // SAFETY: The checked index names a slot in the live precache.
+        let sample = unsafe { *F.samples.add(self.index as usize) };
+        if hw && sample.is_null() { return 0; }
+        if action == StaticSound {
+            // SAFETY: The origin and renderer-owned sample live through the mixer call.
+            unsafe { Host_TryStaticSound(sample, org, self.volume, self.attenuation) }
+        } else {
+            // SAFETY: Same lifetime as the static sound, with a decoded channel key.
+            unsafe { Host_TrySound(self.entity, self.channel, sample, org, self.volume, self.attenuation) }
+        }
+    }
 }
 
-#[export_name = "CL_ReadStaticSound"]
-unsafe extern "C" fn static_sound(origin: *mut Vec3, volume: *mut i32, attenuation: *mut i32,
-                                 byte_index: i32) -> i32 {
-    origin.write(coords());
-    let index = if byte_index != 0 { byte() } else { short() };
-    volume.write(byte());
-    attenuation.write(byte());
-    index
+/// # Safety
+/// Run on the client thread with MSG, sample table, player bound and
+/// synchronous mixer callbacks installed.
+#[export_name = "HWCL_TrySound"]
+unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
+    const PLAYER_SOUND: i32 = 73;
+    if cmd == PLAYER_SOUND {
+        // An unseen player can still be heard. Unlike svc_sound, the slot
+        // precedes the origin and a signed sample short ends the record.
+        // SAFETY: The caller owns the selected MSG reader on this thread.
+        let wire = unsafe { reader::Wire::current() };
+        let slot = wire.byte();
+        let mut sound = SoundMessage {
+            entity: slot + 1,
+            channel: 2,
+            origin: wire.coords(),
+            index: wire.short(),
+            volume: 1.0,
+            attenuation: 1.0,
+        };
+        // SAFETY: The live player bound is owned by this thread.
+        if !(0..unsafe { *F.maxclients }).contains(&slot) { return 0; }
+        // SAFETY: The local message is complete; play validates its sample.
+        return unsafe { sound.play(Sound, true) };
+    }
+    let mut sound = SoundMessage::default();
+    // SAFETY: Decode from the selected HW message.
+    let action = unsafe { sound.read(cmd, true) };
+    // SAFETY: Dispatch using the just-decoded action and a stack-owned origin.
+    unsafe { sound.play(action, true) }
 }
 
-#[export_name = "CL_ReadPlaqueIndex"]
-unsafe extern "C" fn plaque_index() -> i32 {
-    let id = short();
-    if id > 0 && id <= host_string_count { id - 1 } else { -1 }
+// Both plaques and indexed prints use one-based strings.txt IDs.
+fn string_index(wire: &reader::Wire, count: i32) -> i32 {
+    let id = wire.short();
+    if id > 0 && id <= count { id - 1 } else { -1 }
 }
 
-unsafe fn particle_tail(hw: Option<ParticleMap>) -> (i32, i32, i32) {
-    let (color, count, effect) = (short(), byte(), byte());
+/// # Safety
+/// Own the selected reader and live UI fields. Text and plaque callbacks
+/// must consume their arguments synchronously on the client thread.
+#[export_name = "CL_TryDisplay"]
+unsafe extern "C" fn display(service: i32, hw: i32) -> i32 {
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    if service == svc::PLAQUE {
+        // Unlike indexed console text, an invalid ID clears the old plaque.
+        // SAFETY: The installed string count bounds the synchronous plaque lookup.
+        let id = string_index(&wire, unsafe { host_string_count });
+        return unsafe { Host_TryPlaque(id) };
+    }
+    let mut text = wire.string();
+    if hw == 0 {
+        // SAFETY: Only the client thread updates the demo and HUD fields.
+        if unsafe { *F.seeking } != 0 { return 0; }
+        if unsafe { (*F.stats)[STAT_QUAKEHUD] } != 0 {
+            // SAFETY: The client owns this disjoint conversion buffer until dispatch.
+            let buf = unsafe { &mut *(&raw mut CENTER) };
+            // SAFETY: The fresh MSG string is terminated and disjoint from CENTER.
+            unsafe { q_strlcpy(buf.as_mut_ptr(), text, buf.len()); }
+            for ch in buf.iter_mut().take_while(|ch| **ch != 0) {
+                if *ch == 10 { *ch = b'@' as c_char; }
+            }
+            text = buf.as_ptr();
+        }
+    }
+    // SAFETY: The terminated scratch pointer remains live for the synchronous call.
+    unsafe { Host_TryText(SCR_CenterPrint, text) }
+}
+
+/// # Safety
+/// Own the selected HW message and live scoreboard/string table. Dispatch
+/// only supported print opcodes, with synchronous host text consumption.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_TryPrint"]
+unsafe extern "C" fn hw_print(service: i32) -> i32 {
+    extern "C" {
+        fn Host_TryHWPrint(level: i32, text: *const c_char, index: i32) -> i32;
+    }
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    let level = wire.byte();
+    let (text, index) = match service {
+        svc::PRINT => (wire.string() as *const c_char, -1),
+        68 => { // HW_SVC_INDEXED_PRINT
+            // SAFETY: The active host string count belongs to the client thread.
+            let id = string_index(&wire, unsafe { host_string_count });
+            if id < 0 { return 0; }
+            (ptr::null(), id)
+        }
+        70 => { // HW_SVC_NAME_PRINT
+            // SAFETY: Resolve the live scoreboard before projecting a terminated name.
+            let Some(score) = (unsafe { score_slot(wire.byte()) }) else { return 0; };
+            (unsafe { (&raw const (*score).name).cast() }, -1)
+        }
+        _ => unreachable!(),
+    };
+    if wire.failed() { return 0; }
+    // SAFETY: The chosen text or string ID remains valid through synchronous printing.
+    unsafe { Host_TryHWPrint(level, text, index) }
+}
+
+// The full byte range names valid styles. H2 treats a missing index as
+// fatal before reading the map; HW still attempts the string read.
+/// # Safety
+/// Own the selected MSG reader and the disjoint 256-style client table.
+#[export_name = "CL_ReadLightstyle"]
+unsafe extern "C" fn read_lightstyle(hw: i32) -> i32 {
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    let index = wire.byte();
+    if index < 0 && hw == 0 { return 0; }
+    let map = wire.string();
+    // SAFETY: The exclusive style table is indexed with a checked byte.
+    let Some(style) = (unsafe { &mut *F.styles }).get_mut(index as usize) else { return 0; };
+    // SAFETY: MSG terminated the map and no string read has intervened.
+    unsafe { crate::brush_types::CL_SetLightstyle(style, map); }
+    1
+}
+
+fn particle_tail(wire: &reader::Wire, hw: Option<ParticleMap>) -> (i32, i32, i32) {
+    let (color, count, effect) = (wire.short(), wire.byte(), wire.byte());
     (color, count, hw.map_or(effect, |map| map(effect)))
 }
 
@@ -768,36 +1312,85 @@ fn normalized(mut a: f32) -> f32 {
 }
 // H2 rejects a bad index before reading its value. HW discards the
 // complete record instead, so the next command stays aligned.
-unsafe fn read_stat(stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
-    let value = if compact { byte() } else { long() };
+fn read_stat(wire: &reader::Wire, stats: &mut [i32; 32], index: i32, compact: bool) -> Option<i32> {
+    let value = if compact { wire.byte() } else { wire.long() };
     stats.get_mut(index as usize).map(|slot| core::mem::replace(slot, value))
 }
 
+/// # Safety
+/// Own the MSG reader and pass exclusive storage for 32 disjoint stat values.
 #[export_name = "HWCL_ReadStat"]
 unsafe extern "C" fn hw_stat(stats: *mut [i32; 32], compact: i32) {
-    let index = byte();
-    read_stat(&mut *stats, index, compact != 0);
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    let index = wire.byte();
+    // SAFETY: The caller supplies all stat slots; read_stat checks the wire index.
+    read_stat(&wire, unsafe { &mut *stats }, index, compact != 0);
 }
 
-#[export_name = "CL_ReadViewFlags"]
-unsafe extern "C" fn view_flags(flags: *mut i32, clear: i32) {
-    let mask = byte();
-    if clear != 0 { *flags &= !mask; } else { *flags |= mask; }
+// HW keeps the server camera and additive draw flags separate from the
+// rendered view. Both protocols write the live angles and weapon tint.
+/// # Safety
+/// Own the selected MSG reader and live view state. Supply a supported view
+/// command with the corresponding entity or flags output writable.
+unsafe fn read_view(cmd: i32, entity: *mut i32, flags: *mut i32, hw: bool) -> Action {
+    use svc::*;
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    match cmd {
+        SET_VIEW => {
+            let n = wire.short();
+            // SAFETY: SET_VIEW supplies a writable client entity field.
+            if hw || (0..EDICTS).contains(&n) { unsafe { *entity = n; } }
+        }
+        SET_ANGLE | INTERPOLATE => {
+            // SAFETY: The angles are disjoint from protocol state and the MSG reader.
+            let (angles, js19) = unsafe { (&mut *F.viewangles, !hw && js()) };
+            set_angles(&wire, angles, cmd == INTERPOLATE, js19);
+            return Latch;
+        }
+        // SAFETY: Each opcode selects its own live writable view field.
+        SET_VIEW_TINT => unsafe { *F.tint = wire.byte() as u8 },
+        SET_VIEW_FLAGS => unsafe { *flags |= wire.byte() },
+        CLEAR_VIEW_FLAGS => unsafe { *flags &= !wire.byte() },
+        _ => unreachable!(),
+    }
+    Done
 }
 
-#[export_name = "CL_ReadViewTint"]
-unsafe extern "C" fn view_tint() -> u8 {
-    byte() as u8
+extern "C" { fn CL_LatchFixAngle(); }
+
+/// # Safety
+/// Uphold read_view for an HW view service, with disjoint punch history,
+/// client clock and synchronous fix-angle latch.
+#[export_name = "HWCL_ReadView"]
+unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
+    let cmd = match service {
+        svc::SET_VIEW | svc::SET_ANGLE => service,
+        34 | 35 => {
+            // HW small/big kicks carry no payload and are not fixangles.
+            // SAFETY: the client owns disjoint fields and history; no callbacks run here.
+            let (history, punch, changed, now) = unsafe {
+                (&mut *(&raw mut v_punchangles), &mut *F.punch, &mut *F.punchtime, *F.time)
+            };
+            crate::cl_clock::set_pitch(history, punch, changed, now, if service == 34 { -2.0 } else { -4.0 });
+            return;
+        }
+        53 => svc::SET_VIEW_TINT,
+        56 => svc::SET_VIEW_FLAGS,
+        57 => svc::CLEAR_VIEW_FLAGS,
+        _ => unreachable!(),
+    };
+    // SAFETY: Forward the validated opcode and its corresponding output.
+    if unsafe { read_view(cmd, entity, flags, true) } == Latch {
+        // SAFETY: The view update ended before the client latch runs.
+        unsafe { CL_LatchFixAngle(); }
+    }
 }
 
-#[export_name = "HWCL_ReadViewAngles"]
-unsafe extern "C" fn hw_angles(dest: *mut Vec3) {
-    set_angles(&mut *dest, false, false);
-}
-
-unsafe fn set_angles(dest: &mut Vec3, interpolate: bool, js19: bool) {
+fn set_angles(wire: &reader::Wire, dest: &mut Vec3, interpolate: bool, js19: bool) {
     for current in dest {
-        let new = wire_angle(js19);
+        let new = wire.angle(js19);
         *current = if interpolate {
             let delta = half_turn(normalized(new) - normalized(*current));
             normalized(*current + delta / 8.0)
@@ -805,31 +1398,49 @@ unsafe fn set_angles(dest: &mut Vec3, interpolate: bool, js19: bool) {
     }
 }
 
+/// # Safety
+/// Own the selected MSG reader and disjoint client view, motion and punch fields.
 unsafe fn client_data() {
-    let bits = short();
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    let bits = wire.short();
     if bits & 1 != 0 {
-        let old = *F.viewheight;
-        *F.viewheight = signed() as f32;
-        if old == 0.0 && *F.crouch == 0.0 { *F.crouch = *F.viewheight; }
+        // SAFETY: Height and crouch are live scalar fields; signed reads cannot reenter.
+        unsafe {
+            let old = *F.viewheight;
+            *F.viewheight = wire.signed() as f32;
+            if old == 0.0 && *F.crouch == 0.0 { *F.crouch = *F.viewheight; }
+        }
     }
-    if bits & 2 != 0 { *F.pitch = signed() as f32; }
-    if bits & 256 != 0 { *F.roll = signed() as f32; }
-    let velocity = &mut *F.velocity;
+    // SAFETY: Each bit selects one disjoint pitch or roll output.
+    unsafe {
+        if bits & 2 != 0 { *F.pitch = wire.signed() as f32; }
+        if bits & 256 != 0 { *F.roll = wire.signed() as f32; }
+    }
+    // SAFETY: The velocity history is separate from punch and reader storage.
+    let velocity = unsafe { &mut *F.velocity };
     velocity[1] = velocity[0];
     for i in 0..3 {
-        if bits & (4 << i) != 0 { (*F.punch)[i] = signed() as f32; }
-        if bits & (32 << i) != 0 { velocity[0][i] = (signed() * 16) as f32; }
+        // SAFETY: The three-axis loop stays inside the current punch vector.
+        if bits & (4 << i) != 0 { unsafe { (*F.punch)[i] = wire.signed() as f32; } }
+        if bits & (32 << i) != 0 { velocity[0][i] = (wire.signed() * 16) as f32; }
     }
-    if v_punchangles[0] != *F.punch {
-        v_punchangles[1] = v_punchangles[0];
-        v_punchangles[0] = *F.punch;
-        *F.punchtime = *F.time;
+    // SAFETY: Separate history and timestamp outputs, with clock and punch by value.
+    unsafe {
+        crate::cl_clock::record_punch(
+            &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
+        );
     }
-    *F.ground = (bits & 1024 != 0) as i32;
-    *F.water = (bits & 2048 != 0) as i32;
-    if bits & 4096 != 0 { (*F.stats)[5] = byte(); }
-    if bits & 8192 != 0 { (*F.stats)[4] = byte(); }
-    if bits & 16384 != 0 { (*F.stats)[2] = short(); }
+    // SAFETY: The motion bits update only the corresponding client scalars.
+    unsafe {
+        *F.ground = (bits & 1024 != 0) as i32;
+        *F.water = (bits & 2048 != 0) as i32;
+    }
+    // SAFETY: The fixed stats array is exclusive during these scalar reads.
+    let stats = unsafe { &mut *F.stats };
+    if bits & 4096 != 0 { stats[5] = wire.byte(); }
+    if bits & 8192 != 0 { stats[4] = wire.byte(); }
+    if bits & 16384 != 0 { stats[2] = wire.short(); }
 }
 
 // Entity updates. Model changes can enter the renderer before the frame
@@ -852,420 +1463,619 @@ pub(crate) const MAX_STATICS: i32 = 2048;
 #[path = "cl_fixture.rs"]
 pub(crate) mod fixture;
 
-unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
+/// # Safety
+/// n must be in 0..EDICTS in the active client renderer layout.
+unsafe fn entity(n: i32) -> *mut u8 {
+    // SAFETY: The pool has EDICTS elements with the target renderer stride.
+    unsafe { F.entities.add(n as usize * F.stride) }
+}
+
+/// # Safety
+/// The client thread must own the active view and renderer entity pool.
+pub(crate) unsafe fn publish_view_origin(origin: Vec3) {
+    // SAFETY: the displayed view can lag the server camera by one frame.
+    let view = unsafe { *F.viewentity };
+    if !(0..EDICTS).contains(&view) { return; }
+    // SAFETY: the checked entity owns this aligned baseline in the live layout.
+    let base = unsafe { &mut field!(entity(view), baseline, Base) };
+    base.values.origin = origin;
+    base.flags |= 1; // BE_ON
+}
+
+/// # Safety
+/// Run on the client thread with a live entity pool and n in 0..EDICTS.
 unsafe fn ensure(n: i32) -> *mut u8 {
-    if *F.num_entities <= n {
-        let colors = *H2_ParseRenderer.colors;
-        for slot in *F.num_entities..=n {
-            field!(entity(slot), colormap, *mut u8) = colors;
+    // SAFETY: Read the client-owned high-water mark before filling new slots.
+    let count = unsafe { *F.num_entities };
+    if count <= n {
+        // SAFETY: The installed renderer provides a stable colormap slot.
+        let colors = unsafe { *H2_ParseRenderer.colors };
+        for slot in count.max(0)..=n {
+            // SAFETY: Each slot lies between zero and the checked entity index.
+            unsafe { field!(entity(slot), colormap, *mut u8) = colors; }
         }
-        *F.num_entities = n + 1;
+        // SAFETY: Publish the new high-water mark only after filling the gap.
+        unsafe { *F.num_entities = n + 1; }
     }
-    entity(n)
+    // SAFETY: The caller checked n before growing the pool.
+    unsafe { entity(n) }
 }
 // HW packet baselines keep -1 in their int fields on truncation. Narrow
 // only at the destination; the two clients also validate model at different
 // points, so the shared portion starts just after it.
+/// # Safety
+/// Own the selected MSG reader; outputs must be disjoint from reader storage.
 pub(crate) unsafe fn baseline_fields(origin: &mut [f32; 3], angles: &mut [f32; 3], js19: bool) -> [i32; 6] {
-    let fields = core::array::from_fn(|_| byte());
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    let fields = core::array::from_fn(|_| wire.byte());
     for i in 0..3 {
-        origin[i] = coord();
-        angles[i] = wire_angle(js19);
+        origin[i] = wire.coord();
+        angles[i] = wire.angle(js19);
     }
     fields
 }
 
+/// # Safety
+/// Own the active MSG reader and protocol fields, disjoint from the baseline.
 unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
-    let index = short();
+    // SAFETY: Read the model first from the active message.
+    let index = unsafe { short() };
     base.model = index as i16;
     if !(0..MODELS).contains(&index) { return Err(index); }
+    // SAFETY: Outputs are separate fields, and protocol selection does not reenter.
     [base.frame, base.colormap, base.skin, base.scale, base.drawflags, base.abslight] =
-        baseline_fields(&mut base.origin, &mut base.angles, js()).map(|v| v as u8);
+        unsafe { baseline_fields(&mut base.origin, &mut base.angles, js()) }.map(|v| v as u8);
     Ok(())
 }
 
-// Both hosts have already accepted the model and populated the baseline.
-// HW clears the slot first; H2 may retain alpha and effects across reuse.
-#[export_name = "CL_ApplyStaticBaseline"]
-unsafe extern "C" fn apply_static(e: *mut u8) {
-    let b = &field!(e, baseline, Base).values;
-    field!(e, model, Model) = *F.models.add(b.model as usize);
-    field!(e, frame, i32) = b.frame as i32;
-    field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
-    field!(e, skinnum, i32) = b.skin as i32;
-    field!(e, scale, i32) = b.scale as i32;
-    field!(e, effects, i32) = b.effects as i32;
-    field!(e, drawflags, i32) = b.drawflags as i32;
-    field!(e, abslight, i32) = b.abslight as i32;
-    field!(e, alpha, u8) = b.alpha;
-    field!(e, origin, Vec3) = b.origin;
-    field!(e, angles, Vec3) = b.angles;
+// Both clients have consumed the record and accepted the model. H2 keeps
+// alpha and effects across reuse; HW has already cleared the whole slot.
+/// # Safety
+/// Pass an exclusive static entity record from the current renderer layout.
+/// Model and world tables must remain live until synchronous linking.
+unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {
+    // SAFETY: The baseline is disjoint from all active renderer fields.
+    let b = unsafe { &field!(e, baseline, Base).values };
+    if !(0..MODELS).contains(&i32::from(b.model)) { return 0; }
+    // SAFETY: The baseline now selects an in-range model. These aligned
+    // offsets are supplied by the same layout as the static entity pool.
+    unsafe {
+        field!(e, model, Model) = *F.models.add(b.model as usize);
+        field!(e, frame, i32) = b.frame as i32;
+        field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
+        field!(e, skinnum, i32) = b.skin as i32;
+        field!(e, scale, i32) = b.scale as i32;
+        field!(e, effects, i32) = b.effects as i32;
+        field!(e, drawflags, i32) = b.drawflags as i32;
+        field!(e, abslight, i32) = b.abslight as i32;
+        field!(e, alpha, u8) = b.alpha;
+        field!(e, origin, Vec3) = b.origin;
+        field!(e, angles, Vec3) = b.angles;
+    }
+    if hw {
+        // SAFETY: HW also installs the source map and requires a model and world.
+        unsafe {
+            field!(e, sourcecolormap, *mut u8) = *H2_ParseRenderer.colors;
+            if field!(e, model, Model).is_null() || (*F.world).is_null() { return 0; }
+        }
+    }
+    // SAFETY: All record borrows ended before this checked renderer callback.
+    unsafe { Host_TryAddEfrags(e) }
 }
 
 impl Packet {
+    /// # Safety
+    /// Own the client pools and selected H2 reader, with a live renderer layout.
     unsafe fn spawn(&mut self, numbered: bool) -> Action {
         let e = if numbered {
-            self.num = short();
+            // SAFETY: Read the signed entity from the current message.
+            self.num = unsafe { short() };
             if !(0..EDICTS).contains(&self.num) { return BadEntity; }
-            ensure(self.num)
+            // SAFETY: The entity number passed the pool bound.
+            unsafe { ensure(self.num) }
         } else {
-            self.x = *F.num_statics;
-            if self.x >= MAX_STATICS {
+            // SAFETY: The static pool count belongs to the client thread.
+            self.x = unsafe { *F.num_statics };
+            if !(0..MAX_STATICS).contains(&self.x) {
                 // Drain a complete record on overflow, including the model
                 // check, without taking an out-of-range entity pointer.
                 if self.resume != FullStatics { return FullStatics; }
-                if let Err(index) = baseline(&mut self.values) {
+                // SAFETY: Drain into packet-local scratch, not a full pool.
+                if let Err(index) = unsafe { baseline(&mut self.values) } {
                     self.y = index;
                     return BadBaseline;
                 }
-                return self.barrier();
+                // SAFETY: Playback state is still live after the drain.
+                return unsafe { self.barrier() };
             }
-            *F.num_statics += 1;
-            F.statics.add(self.x as usize * F.stride)
+            // SAFETY: The signed slot is within the fixed static pool and this thread owns it.
+            unsafe {
+                *F.num_statics += 1;
+                F.statics.add(self.x as usize * F.stride)
+            }
         };
-        if let Err(index) = baseline(&mut field!(e, baseline, Base).values) {
+        // SAFETY: Both paths selected an exclusive record with the current renderer layout.
+        if let Err(index) = unsafe { baseline(&mut field!(e, baseline, Base).values) } {
             self.y = index;
             return BadBaseline;
         }
         if numbered { return Done; }
-        apply_static(e);
         Static
     }
 
+    /// # Safety
+    /// Read signon and playback only on the client thread.
     unsafe fn barrier(&self) -> Action {
-        if *F.playback != 0 && *F.signon == SIGNONS { DemoBarrier } else { Done }
+        // SAFETY: These two client scalars are read without host dispatch.
+        if unsafe { *F.playback != 0 && *F.signon == SIGNONS } { DemoBarrier } else { Done }
     }
 
+    /// # Safety
+    /// Own the H2 message, client pools and protocol state for this command.
     unsafe fn fast(&mut self) -> Action {
         self.bits = self.cmd & 127;
         self.cmd = -2;
         for (flag, shift) in [(1, 8), (1 << 15, 16)] {
             if self.bits & flag != 0 {
-                let b = byte();
+                // SAFETY: Each extension consumes at most one more byte of this reader.
+                let b = unsafe { byte() };
                 if b < 0 { return Truncated; }
                 self.bits |= b << shift;
             }
         }
-        if self.bits & BIT20 != 0 && cl_protocol != HEXENWAIL && !js() { return Unsupported; }
-        if *F.signon == SIGNONS - 1 {
-            *F.signon = SIGNONS;
+        // SAFETY: The client owns both dialect selectors.
+        let (protocol, js19) = unsafe { (cl_protocol, js()) };
+        if self.bits & BIT20 != 0 && protocol != HEXENWAIL && !js19 { return Unsupported; }
+        // SAFETY: Signon is exclusively accessible until the next action.
+        let signon = unsafe { &mut *F.signon };
+        if *signon == SIGNONS - 1 {
+            *signon = SIGNONS;
             return Signon;
         }
-        self.update()
+        // SAFETY: This command has decoded the fast-update flags.
+        unsafe { self.update() }
     }
 
+    /// # Safety
+    /// Resume a decoded fast update on the client thread, with the selected reader,
+    /// three disjoint frames, live entity pool and installed renderer layout.
     unsafe fn update(&mut self) -> Action {
-        let n = if self.bits & (1 << 14) != 0 { short() } else { byte() };
+        // SAFETY: The caller owns the selected MSG reader on this thread.
+        let wire = unsafe { reader::Wire::current() };
+        let n = if self.bits & (1 << 14) != 0 { wire.short() } else { wire.byte() };
         self.num = n;
         if !(0..EDICTS).contains(&n) { return BadEntity; }
-        let e = ensure(n);
-        let base = &mut field!(e, baseline, Base);
-        base.flags |= 1;
-        let reference = &mut *F.frames;
-        let prior = reference.states[..reference.count as usize].iter_mut().find(|s| s.index == n as i16);
-        let build = &mut *F.frames.add(1);
-        self.state = if *F.build != 0 && build.count < STATES as i32 {
-            build.count += 1;
-            &mut build.states[build.count as usize - 1]
-        } else { ptr::null_mut() };
-        self.oldmodel = field!(e, model, Model);
-        self.oldframe = field!(e, frame, i32);
-        self.removed = CL_Muzzle_TakeRemoved(n);
-        let state = if self.bits & U_CLEAR_ENT != 0 {
-            ptr::write_bytes(e, 0, F.stride);
-            let cleared = State { index: n as i16, ..State::default() };
-            if let Some(old) = prior { *old = cleared; }
-            cleared
-        } else if let Some(old) = prior { *old }
-        else { State { index: n as i16, values: base.values, flags: 0 } };
-        if !self.state.is_null() { *self.state = state; }
+        // SAFETY: n is in the live client pool. Save fields by value; the
+        // muzzle tracker must not receive a borrow of an entity or frame.
+        let e = unsafe { ensure(n) };
+        unsafe {
+            field!(e, baseline, Base).flags |= 1;
+            self.oldmodel = field!(e, model, Model);
+            self.oldframe = field!(e, frame, i32);
+        }
+        // SAFETY: The tracker receives a checked index, not a client borrow.
+        self.removed = unsafe { CL_Muzzle_TakeRemoved(n) };
+        let clear = self.bits & U_CLEAR_ENT != 0;
+        // SAFETY: These frames, the build selector and entity baseline are
+        // disjoint. The safe merge uses only checked frame prefixes.
+        let (frames, build, baseline) = unsafe {
+            (&mut *F.frames.cast::<[Frame; 3]>(), *F.build != 0, field!(e, baseline, Base).values)
+        };
+        let Some((state, slot)) = bounds::prior_and_slot(frames, n as i16, build, clear, baseline) else {
+            return BadRead;
+        };
+        self.state = slot;
         self.values = state.values;
-        self.force = (field!(e, model, Model).is_null() || field!(e, forcelink, i32) != 0) as i32;
-        field!(e, msgtime, f64) = (*F.mtime)[0];
+        if clear {
+            // SAFETY: e is a complete record; the renderer uses all-zero reset.
+            unsafe { ptr::write_bytes(e, 0, F.stride); }
+        }
+        // SAFETY: Read reset-sensitive fields after clearing, and publish
+        // the current clock sample through the matching entity layout.
+        unsafe {
+            self.force = (field!(e, model, Model).is_null() || field!(e, forcelink, i32) != 0) as i32;
+            field!(e, msgtime, f64) = (*F.mtime)[0];
+        }
         if self.bits & U_MODEL != 0 {
-            let index = short();
+            let index = wire.short();
             if !(0..MODELS).contains(&index) { return BadModel; }
             self.values.model = index as i16;
-            if !self.state.is_null() { (*self.state).values.model = index as i16; }
+            if let Some(slot) = slot { frames[1].states[slot].values.model = index as i16; }
         }
-        let model = *F.models.add(self.values.model as usize);
-        if field!(e, model, Model) != model {
-            field!(e, model, Model) = model;
+        // A previously rejected baseline can still be present in the pool.
+        let index = i32::from(self.values.model);
+        if !(0..MODELS).contains(&index) { return BadModel; }
+        // SAFETY: Both the inherited and the explicit index are now checked.
+        let model = unsafe { *F.models.add(index as usize) };
+        // SAFETY: The selected entity record is exclusive until skin dispatch.
+        let current = unsafe { &mut field!(e, model, Model) };
+        if *current != model {
+            *current = model;
             if model.is_null() { self.force = 1; }
-            else { field!(e, syncbase, f32) = sync_base(model); }
-            if F.gl != 0 && n > 0 && n <= *F.maxclients { return Skin; }
-            field!(e, lerpflags, i32) |= RESETANIM;
+            else {
+                // SAFETY: A populated precache slot names a live renderer model.
+                unsafe { field!(e, syncbase, f32) = sync_base(model); }
+            }
+            // SAFETY: Only the active GL player range can trigger a skin change.
+            if unsafe { F.gl != 0 && n > 0 && n <= *F.maxclients } { return Skin; }
+            // SAFETY: A model change invalidates this entity's animation history.
+            unsafe { field!(e, lerpflags, i32) |= RESETANIM; }
         }
-        self.update_pose()
+        // SAFETY: The packet retains a checked entity number and no pool borrows.
+        unsafe { self.update_pose() }
     }
 
+    /// # Safety
+    /// Resume the checked entity update with a live client pool and reader.
+    /// Renderer callbacks may have reset state; resolve the current records again.
     unsafe fn update_pose(&mut self) -> Action {
+        // SAFETY: The caller owns the selected MSG reader on this thread.
+        let wire = unsafe { reader::Wire::current() };
         let bits = self.bits;
         let n = self.num;
-        let e = entity(n);
-        let model = field!(e, model, Model);
+        // SAFETY: The checked packet number still addresses the fixed client pool.
+        let e = unsafe { entity(n) };
+        // SAFETY: Re-read the live renderer model after any skin callback.
+        let model = unsafe { field!(e, model, Model) };
         let v = &mut self.values;
         // An entity field is int even when the reference delta is byte:
         // on truncation they must hold -1 and 255 respectively.
         macro_rules! read {
             ($flag:expr, $member:ident) => {
                 if bits & $flag != 0 {
-                    let value = byte();
+                    let value = wire.byte();
                     v.$member = value as u8;
                     value
                 } else { v.$member as i32 }
             };
         }
         let frame = read!(64, frame);
-        field!(e, frame, i32) = frame;
+        // SAFETY: The renderer frame is the int field of this checked record.
+        unsafe { field!(e, frame, i32) = frame; }
         let mut shade = read!(1 << 19, colormap);
-        let slot = if !model.is_null() && *model.add(H2_ParseRenderer.path).cast::<u32>() == 0 {
-            shade = 0; 0
-        } else if n <= *F.maxclients { n } else { 0 };
-        let colors = if slot == 0 {
-            *H2_ParseRenderer.colors
-        } else {
-            let score = (*F.scores).add((slot - 1) as usize);
-            (&raw mut (*score).translations).cast()
+        // SAFETY: Non-null model slots use the renderer's path_id offset.
+        let world = !model.is_null() && unsafe { *model.add(H2_ParseRenderer.path).cast::<u32>() == 0 };
+        if world { shade = 0; }
+        // SAFETY: Resolve the current player allocation after any callback.
+        let score = if world || n == 0 { None } else { unsafe { score_slot(n - 1) } };
+        // SAFETY: A checked player slot supplies its own translation map;
+        // all other entities use the installed video map.
+        let colors = unsafe {
+            match score {
+                Some(score) => (&raw mut (*score).translations).cast(),
+                None => *H2_ParseRenderer.colors,
+            }
         };
-        field!(e, sourcecolormap, *mut u8) = colors;
-        field!(e, colorshade, u8) = shade as u8;
-        field!(e, colormap, *mut u8) = if shade == 0 { colors } else { H2_ParseRenderer.global };
-        field!(e, skinnum, i32) = read!(1 << 16, skin);
-        field!(e, drawflags, i32) = read!(1 << 16, drawflags);
-        field!(e, effects, i32) = read!(1 << 17, effects);
-        let origins = &mut field!(e, msg_origins, [Vec3; 2]);
-        let angles = &mut field!(e, msg_angles, [Vec3; 2]);
-        for (i, mask) in [256, 16, 512].into_iter().enumerate() {
-            if bits & (2 << i) != 0 { v.origin[i] = coord(); }
-            if bits & mask != 0 { v.angles[i] = angle(); }
+        // SAFETY: These are independent fields at the renderer-provided offsets.
+        // The read macro only consumes scalar MSG bytes, never calling out.
+        unsafe {
+            field!(e, sourcecolormap, *mut u8) = colors;
+            field!(e, colorshade, u8) = shade as u8;
+            field!(e, colormap, *mut u8) = if shade == 0 { colors } else { H2_ParseRenderer.global };
+            field!(e, skinnum, i32) = read!(1 << 16, skin);
+            field!(e, drawflags, i32) = read!(1 << 16, drawflags);
+            field!(e, effects, i32) = read!(1 << 17, effects);
         }
-        crate::cl_clock::push_sample(origins, v.origin, true, self.force != 0);
-        crate::cl_clock::push_sample(angles, v.angles, true, self.force != 0);
-        let flags = &mut field!(e, lerpflags, i32);
-        let time = field!(e, msgtime, f64);
+        // SAFETY: The two pose histories are distinct pairs in this entity.
+        let (origins, angles) = unsafe {
+            (&mut field!(e, msg_origins, [Vec3; 2]), &mut field!(e, msg_angles, [Vec3; 2]))
+        };
+        // SAFETY: No host call can change the dialect within this pose.
+        let (protocol, js19) = unsafe { (cl_protocol, js()) };
+        for (i, mask) in [256, 16, 512].into_iter().enumerate() {
+            if bits & (2 << i) != 0 { v.origin[i] = wire.coord(); }
+            if bits & mask != 0 { v.angles[i] = wire.angle(js19); }
+        }
+        crate::cl_clock::push_pose(origins, angles, v.origin, v.angles, true, self.force != 0);
+        // SAFETY: Lerp flags and message time do not overlap the histories.
+        let (flags, time) = unsafe { (&mut field!(e, lerpflags, i32), field!(e, msgtime, f64)) };
         // jsHexen2's deadline precedes scale. 100's alpha follows it.
-        if bits & BIT20 != 0 && js() {
-            field!(e, lerpfinish, f64) = time + byte() as f64 / 255.0;
+        if bits & BIT20 != 0 && js19 {
+            // SAFETY: Only the separate deadline field is updated here.
+            unsafe { field!(e, lerpfinish, f64) = time + wire.byte() as f64 / 255.0; }
             *flags |= FINISH;
         } else { *flags &= !FINISH; }
-        field!(e, scale, i32) = read!(U_SCALE, scale);
-        field!(e, abslight, i32) = read!(U_SCALE, abslight);
-        if bits & BIT20 != 0 && cl_protocol == HEXENWAIL { v.alpha = byte() as u8; }
-        field!(e, alpha, u8) = v.alpha;
-        if !self.state.is_null() { (*self.state).values = *v; }
+        // SAFETY: Both fields belong to the checked renderer record.
+        unsafe {
+            field!(e, scale, i32) = read!(U_SCALE, scale);
+            field!(e, abslight, i32) = read!(U_SCALE, abslight);
+        }
+        if bits & BIT20 != 0 && protocol == HEXENWAIL { v.alpha = wire.byte() as u8; }
+        // SAFETY: The renderer stores alpha as a byte.
+        unsafe { field!(e, alpha, u8) = v.alpha; }
+        if let Some(slot) = self.state {
+            // SAFETY: The second frame is the live build frame. Never retain
+            // a state pointer across skin callbacks, which can reset it.
+            let frame = unsafe { &mut *F.frames.add(1) };
+            if let Some(state) = frame.states.get_mut(..frame.count as usize)
+                .and_then(|active| active.get_mut(slot)).filter(|s| s.index == n as i16)
+            {
+                state.values = *v;
+            }
+        }
         if bits & 32 != 0 {
-            let last = &mut field!(e, movethinktime, f64);
+            // SAFETY: The step clock is separate from flags and pose history.
+            let last = unsafe { &mut field!(e, movethinktime, f64) };
             if *flags & MOVESTEP == 0 { *flags |= RESETMOVE; *last = 0.0; }
             *flags |= MOVESTEP;
-            if *F.lerpmove == 0 { field!(e, forcelink, i32) = 1; }
+            // SAFETY: The current lerp policy selects an independent force-link field.
+            if unsafe { *F.lerpmove } == 0 { unsafe { field!(e, forcelink, i32) = 1; } }
             else if self.force == 0 && (frame != self.oldframe || origins[0] != origins[1] || angles[0] != angles[1]) {
-                let window = &mut field!(e, movelerptime, f32);
+                // SAFETY: Move duration does not overlap the step timestamp.
+                let window = unsafe { &mut field!(e, movelerptime, f32) };
                 *window = think_interval(last, *window, time);
             }
         } else { *flags &= !MOVESTEP; }
         self.entities += 1;
-        self.bytes += msg_readcount - self.pos;
+        // SAFETY: The engine thread still owns the same reader.
+        self.bytes += unsafe { msg_readcount } - self.pos;
         if self.force != 0 {
-            field!(e, origin, Vec3) = v.origin;
-            field!(e, angles, Vec3) = v.angles;
-            field!(e, forcelink, i32) = 1;
+            // SAFETY: The current transform is separate from the message history.
+            unsafe {
+                field!(e, origin, Vec3) = v.origin;
+                field!(e, angles, Vec3) = v.angles;
+                field!(e, forcelink, i32) = 1;
+            }
             if !model.is_null() && (model != self.oldmodel || self.removed != 0) { return NewEntity; }
         }
         Done
     }
 
+    /// # Safety
+    /// Own the H2 reader, three reference frames, removal list and live client
+    /// entity and model pools on this thread.
     unsafe fn reference(&mut self) -> Action {
-        *F.last_frame = *F.current_frame;
-        *F.last_sequence = *F.sequence;
-        *F.current_frame = byte() as u8;
-        *F.sequence = byte() as u8;
-        let base = &mut *F.frames;
-        let new = &mut *F.frames.add(1);
-        let merged = &mut *F.frames.add(2);
-        if *F.build == 2 || *F.last_sequence != *F.sequence {
-            if *F.build == 2 { base.count = 0; }
-            else if (1..=5).contains(&*F.reference) {
-                // Sorted deltas replace held states; removals beat both. Cap
-                // the union independently of the (larger) edict number space.
-                let (mut a, mut b, mut r, mut out) = (0, 0, 0, 0);
-                for n in 0..*F.num_entities as i16 {
-                    if out == STATES { break; }
-                    let old = a < base.count as usize && base.states[a].index == n;
-                    let updated = b < new.count as usize && new.states[b].index == n;
-                    if r < *F.num_remove && *F.removals.add(r as usize) == n { r += 1; }
-                    else if updated || old {
-                        merged.states[out] = if updated { new.states[b] } else { base.states[a] };
-                        out += 1;
-                    }
-                    a += old as usize;
-                    b += updated as usize;
-                }
-                base.states[..out].copy_from_slice(&merged.states[..out]);
-                base.count = out as i32;
+        // SAFETY: The two frame and sequence pairs are distinct scalars;
+        // the MSG byte reads cannot call the host or alter renderer state.
+        let (reset, changed, merge, count, current) = unsafe {
+            *F.last_frame = *F.current_frame;
+            *F.last_sequence = *F.sequence;
+            *F.current_frame = byte() as u8;
+            *F.sequence = byte() as u8;
+            (*F.build == 2, *F.last_sequence != *F.sequence, (1..=5).contains(&*F.reference),
+             *F.num_entities, *F.current_frame)
+        };
+        if !(0..=EDICTS).contains(&count) { return BadRead; }
+        // SAFETY: Reference, delta and scratch are the three contiguous
+        // frames in client state, separate from the renderer entity pool.
+        let frames = unsafe { &mut *F.frames.cast::<[Frame; 3]>() };
+        if reset || changed {
+            if reset { frames[0].count = 0; }
+            else if merge {
+                // SAFETY: The removal count is a single wire byte. Bound
+                // the slice by that limit even for a restored frame.
+                let removed = unsafe {
+                    let len = (*F.num_remove).clamp(0, 255) as usize;
+                    core::slice::from_raw_parts(F.removals, len)
+                };
+                if bounds::merge(frames, removed, count).is_none() { return BadRead; }
             }
-            new.count = 0;
-            merged.count = 0;
-            *F.build = 1;
-            *F.reference = *F.current_frame;
-        } else { *F.build = 0; }
-        for n in 1..*F.num_entities { field!(entity(n), baseline, Base).flags &= !1; }
-        for state in &base.states[..base.count as usize] {
+            frames[1].count = 0;
+            frames[2].count = 0;
+            // SAFETY: The client owns the two frame control bytes.
+            unsafe { *F.build = 1; *F.reference = current; }
+        } else {
+            // SAFETY: No replacement reference is needed for this sequence.
+            unsafe { *F.build = 0; }
+        }
+        for n in 1..count {
+            // SAFETY: The live entity count was checked against the pool.
+            unsafe { field!(entity(n), baseline, Base).flags &= !1; }
+        }
+        let Some(states) = bounds::active(&frames[0]) else { return BadRead; };
+        for state in states {
             self.num = state.index as i32;
             if !(0..EDICTS).contains(&self.num) { return BadEntity; }
-            let e = ensure(self.num);
-            let model = *F.models.add(state.values.model as usize);
-            if field!(e, model, Model) != model { field!(e, lerpflags, i32) |= RESETANIM; }
-            field!(e, model, Model) = model;
-            field!(e, baseline, Base).flags |= 1;
+            if !(0..MODELS).contains(&i32::from(state.values.model)) { return BadModel; }
+            // SAFETY: Both indices are bounded; entity growth cannot touch
+            // the reference frame or reenter the client.
+            let (e, model) = unsafe { (ensure(self.num), *F.models.add(state.values.model as usize)) };
+            // SAFETY: The checked entity uses these renderer offsets, with no intervening callback.
+            unsafe {
+                if field!(e, model, Model) != model { field!(e, lerpflags, i32) |= RESETANIM; }
+                field!(e, model, Model) = model;
+                field!(e, baseline, Base).flags |= 1;
+            }
         }
         Done
     }
 
+    /// # Safety
+    /// Resume a clear-edicts command on the client thread. The removal index
+    /// starts at zero and the command count was read as a single byte.
     unsafe fn remove(&mut self) -> Action {
         if self.index >= self.x { return Done; }
-        self.num = short();
-        if *F.build != 0 { *F.removals.add(self.index as usize) = self.num as i16; }
+        // SAFETY: The active reader supplies the next removal.
+        self.num = unsafe { short() };
+        // SAFETY: index is below the one-byte count, hence inside the removal array.
+        unsafe { if *F.build != 0 { *F.removals.add(self.index as usize) = self.num as i16; } }
         if !(0..EDICTS).contains(&self.num) { return BadRemoval; }
         self.index += 1;
-        let e = ensure(self.num);
-        field!(e, baseline, Base).flags &= !1;
-        field!(e, forcelink, i32) = 1;
+        // SAFETY: The removed entity passed the pool bound.
+        let e = unsafe { ensure(self.num) };
+        // SAFETY: These fields belong to that exclusive checked renderer slot.
+        unsafe {
+            field!(e, baseline, Base).flags &= !1;
+            field!(e, forcelink, i32) = 1;
+        }
         Removed
     }
 }
 
-// Bit 6 is H2's weapon byte but a payload-free teleport flag in HW.
-#[export_name = "CL_ReadAttributes"]
-unsafe extern "C" fn attributes(sc1: i32) {
-    if sc1 & 1 != 0 { *F.vars[0] = short() as f32; }
+// Both clients update the same QC fields before bit 6 diverges: H2 sends
+// a weapon byte, HW signals a teleport lock without consuming a byte.
+/// # Safety
+/// Own the selected MSG reader and writable QC inventory fields.
+unsafe fn inventory_prefix() -> (i32, i32) {
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    // SAFETY: Decode both masks before consuming scalar fields.
+    let (sc1, sc2) = unsafe { inventory_masks() };
+    // SAFETY: The health slot and five attributes are live float fields.
+    if sc1 & 1 != 0 { unsafe { *F.vars[0] = wire.short() as f32; } }
     for i in 1..=5 {
-        if sc1 & (1 << i) != 0 { *F.vars[i] = byte() as f32; }
+        if sc1 & (1 << i) != 0 { unsafe { *F.vars[i] = wire.byte() as f32; } }
     }
+    (sc1, sc2)
 }
 
+/// # Safety
+/// Own the MSG reader and QC fields. Start bit at 7 and resume it only
+/// from the previous return value for this inventory.
 unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
     while *bit <= 24 {
         let i = *bit;
         *bit += 1;
         if sc1 & (1 << i) == 0 { continue; }
-        let value = if i == 9 { long() } else { byte() };
-        *F.vars[i as usize] = value as f32;
+        let value = if i == 9 { wire.long() } else { wire.byte() };
+        // SAFETY: Bits 7 through 24 all map to writable QC floats.
+        unsafe { *F.vars[i as usize] = value as f32; }
         if i >= 10 { return Some((i - 9, value)); }
     }
     None
 }
 
-#[export_name = "HWCL_ReadInventoryTail"]
-unsafe extern "C" fn hw_inventory_tail(sc1: i32, sc2: i32, movetype: *mut i32, hasted: *mut f32) {
+/// # Safety
+/// Own the HW reader and QC inventory fields; prediction outputs must be
+/// exclusive and separate from those fields.
+#[export_name = "HWCL_ReadInventory"]
+unsafe extern "C" fn hw_inventory(movetype: &mut i32, hasted: &mut f32) -> i32 {
+    // SAFETY: Read the shared inventory prefix on this thread.
+    let (sc1, sc2) = unsafe { inventory_prefix() };
     let mut bit = 7;
-    while mana_and_artifacts(sc1, &mut bit).is_some() {}
-    inventory_tail(sc1, sc2, Some((movetype, hasted)));
+    // SAFETY: The local bit index only advances from seven through 24.
+    while unsafe { mana_and_artifacts(sc1, &mut bit) }.is_some() {}
+    // SAFETY: HW sends no page chain or puzzle storage.
+    unsafe { inventory_tail(sc1, sc2, true); }
+    // Missing fields must not replace prediction with unrelated view state.
+    // SAFETY: The selected QC float slots are live and separate from prediction.
+    if sc1 & (1 << 27) != 0 { *movetype = (unsafe { *F.vars[27] }) as i32; }
+    if sc1 & (1 << 29) != 0 { *hasted = unsafe { *F.vars[29] }; }
+    sc1
 }
 
-// H2 resumes here after the last item-count callback. HW has no page
-// callbacks and mirrors only transmitted movement fields into prediction.
-unsafe fn inventory_tail(sc1: i32, sc2: i32, prediction: Option<(*mut i32, *mut f32)>) {
-    let hw = prediction.is_some();
+// H2 resumes here after the last item-count callback. HW has no pages.
+/// # Safety
+/// Own the selected MSG reader, writable QC fields, and for H2 the eight
+/// disjoint 10-byte puzzle names.
+unsafe fn inventory_tail(sc1: i32, sc2: i32, hw: bool) {
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
     for i in 25..32 {
         if sc1 & (1 << i) == 0 { continue; }
-        if i == 28 { *F.camera = byte(); continue; }
+        // SAFETY: The camera is the only integer field; slot 28 is never dereferenced.
+        if i == 28 { unsafe { *F.camera = wire.byte(); } continue; }
         let value = match i {
-            29 => float(),
-            25 | 26 | 31 if !hw => float(),
-            _ => byte() as f32,
+            29 => wire.float(),
+            25 | 26 | 31 if !hw => wire.float(),
+            _ => wire.byte() as f32,
         };
-        if let Some((movetype, hasted)) = prediction {
-            if i == 27 { *movetype = value as i32; }
-            if i == 29 { *hasted = value; }
-        }
-        *F.vars[i] = value;
+        // SAFETY: All remaining slots in 25..32 point to float fields.
+        unsafe { *F.vars[i] = value; }
     }
-    if sc2 & 1 != 0 { *F.vars[32] = if hw { byte() as f32 } else { float() }; }
+    // SAFETY: The rings and eight armor/ring fields occupy QC slots 32..=40.
+    if sc2 & 1 != 0 { unsafe { *F.vars[32] = if hw { wire.byte() as f32 } else { wire.float() }; } }
     for i in 1..=8 {
-        if sc2 & (1 << i) != 0 { *F.vars[32 + i] = byte() as f32; }
+        if sc2 & (1 << i) != 0 { unsafe { *F.vars[32 + i] = wire.byte() as f32; } }
     }
     // HW defines bits 9 and 10 but sends no values for them.
     if !hw {
         for i in 9..=10 {
-            if sc2 & (1 << i) != 0 { *F.vars[32 + i] = float(); }
+            // SAFETY: H2 stores these two time fields in slots 41 and 42.
+            if sc2 & (1 << i) != 0 { unsafe { *F.vars[32 + i] = wire.float(); } }
         }
     }
     for i in 11..=18 {
         if sc2 & (1 << i) == 0 { continue; }
-        let puzzle = string();
-        if !hw { q_strlcpy(F.puzzles.add(i - 11).cast(), puzzle, 10); }
+        let puzzle = wire.string();
+        // SAFETY: Bits 11..=18 select eight fixed puzzle names; MSG supplies a disjoint C string.
+        if !hw { unsafe { q_strlcpy(F.puzzles.add(i - 11).cast(), puzzle, 10); } }
     }
-    if sc2 & (1 << 19) != 0 { *F.vars[43] = short() as f32; }
-    if sc2 & (1 << 20) != 0 { *F.vars[44] = byte() as f32; }
-    if sc2 & (1 << 21) != 0 { *F.vars[45] = float(); }
+    // SAFETY: The last three bits name the final three writable QC slots.
+    unsafe {
+        if sc2 & (1 << 19) != 0 { *F.vars[43] = wire.short() as f32; }
+        if sc2 & (1 << 20) != 0 { *F.vars[44] = wire.byte() as f32; }
+        if sc2 & (1 << 21) != 0 { *F.vars[45] = wire.float(); }
+    }
 }
 
-unsafe fn mask(test: i32) -> i32 {
+fn mask(wire: &reader::Wire, test: i32) -> i32 {
     let mut bits = 0;
     for i in 0..4 {
-        if test & (1 << i) != 0 { bits |= byte() << (i * 8); }
+        if test & (1 << i) != 0 { bits |= wire.byte() << (i * 8); }
     }
     bits
 }
 
-#[export_name = "CL_ReadInventoryMasks"]
-unsafe extern "C" fn inventory_masks(sc1: *mut i32, sc2: *mut i32) {
-    let groups = byte();
-    sc1.write(mask(groups));
-    sc2.write(mask(groups >> 4));
+/// # Safety
+/// Own the selected MSG reader on this thread.
+unsafe fn inventory_masks() -> (i32, i32) {
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    let groups = wire.byte();
+    (mask(&wire, groups), mask(&wire, groups >> 4))
 }
 
 impl Packet {
+    /// # Safety
+    /// Resume the current H2 inventory on the client thread. The selected MSG
+    /// reader is disjoint from the live QC fields, objectives and eight-page pool.
     unsafe fn inventory(&mut self) -> Action {
         // The two runs of QC fields use the wire bit order, not entvars_t
         // order. Each artifact count updates the live page before the next
         // one is read. cameramode alone is an int, not a QC float.
         if self.bit == 0 {
-            attributes(self.sc1);
-            if self.sc1 & (1 << 6) != 0 { *F.vars[6] = byte() as f32; }
+            // SAFETY: The caller supplies a fresh inventory reader and live QC fields.
+            (self.sc1, self.sc2) = unsafe { inventory_prefix() };
+            // SAFETY: Slot six points to the H2 weapon float.
+            if self.sc1 & (1 << 6) != 0 { unsafe { *F.vars[6] = byte() as f32; } }
             self.bit = 7;
         }
-        if let Some((id, count)) = mana_and_artifacts(self.sc1, &mut self.bit) {
+        // SAFETY: bit is initialized above and advanced only by this decoder.
+        if let Some((id, count)) = unsafe { mana_and_artifacts(self.sc1, &mut self.bit) } {
             self.x = id;
             self.y = count;
             return InventoryCount;
         }
-        inventory_tail(self.sc1, self.sc2, None);
-        if cl_protocol > RAVEN_111 {
-            if self.sc2 & (1 << 22) != 0 { *F.objectives = long() as u32; }
-            if self.sc2 & (1 << 23) != 0 { *F.objectives2 = long() as u32; }
+        // SAFETY: Every artifact callback has returned before the tail is read.
+        unsafe { inventory_tail(self.sc1, self.sc2, false); }
+        // SAFETY: The current protocol determines whether objectives follow.
+        if unsafe { cl_protocol } > RAVEN_111 {
+            // SAFETY: The two objective outputs are distinct client-owned words.
+            unsafe {
+                if self.sc2 & (1 << 22) != 0 { *F.objectives = long() as u32; }
+                if self.sc2 & (1 << 23) != 0 { *F.objectives2 = long() as u32; }
+            }
         }
-        if EXTENDED {
-            let mut page = F.pages;
+        // SAFETY: Only server info updates the inventory stream format.
+        if unsafe { EXTENDED } {
+            // SAFETY: The page array and serial are disjoint and exclusive
+            // until this callback-free decode completes. MSG reads only
+            // touch the selected reader and never retain page references.
+            let (wire, pool, pages, serial) = unsafe {
+                (reader::Wire::current(), F.pages, &mut *F.pages.cast::<[Page; 8]>(), &mut *F.next_page)
+            };
+            let mut page = Some(0usize);
             loop {
-                let test = byte();
-                self.sc3 = mask(test);
+                let test = wire.byte();
+                self.sc3 = mask(&wire, test);
                 // -1 on an exhausted reader has the continuation bit set.
-                if msg_badread != 0 { break; }
+                if wire.failed() { break; }
                 let more = test & 16 != 0;
                 // Drain the whole chain even after exhausting local storage.
                 for i in 0..32 {
                     if self.sc3 & (1 << i) == 0 { continue; }
-                    let count = byte();
+                    let count = wire.byte();
                     if count & 128 != 0 {
-                        let id = byte();
-                        if !page.is_null() { (*page).item[i] = id; }
+                        let id = wire.byte();
+                        if let Some(p) = page { pages[p].item[i] = id; }
                     }
-                    if !page.is_null() { (*page).count[i] = count & 127; }
+                    if let Some(p) = page { pages[p].count[i] = count & 127; }
                 }
-                if !page.is_null() {
-                    if more && (*page).next.is_null() {
-                        let mut next = page.add(1);
-                        while next < F.pages.add(8) && (*next).id != 0 { next = next.add(1); }
-                        if next < F.pages.add(8) { (*page).next = next; }
-                    }
-                    if (*page).id == 0 {
-                        *F.next_page = (*F.next_page).wrapping_add(1);
-                        (*page).id = *F.next_page;
-                    }
-                    page = (*page).next;
-                }
+                page = page.and_then(|p| bounds::next_page(pool, pages, p, more, serial));
                 if !more { break; }
             }
         }
@@ -1273,124 +2083,126 @@ impl Packet {
         self.y = (self.sc1 & 0x01ff_fc00 != 0 || self.sc3 != 0) as i32;
         InventoryChanged
     }
-
-    unsafe fn sound(&mut self) -> Action {
-        if self.cmd == svc::SPAWN_STATIC_SOUND {
-            self.z = static_sound(&mut self.origin, &mut self.x, &mut self.y, (cl_protocol == RAVEN_111) as i32);
-            return if (0..SOUNDS).contains(&self.z) { StaticSound } else { BadStaticSound };
-        }
-        let starting = self.cmd == svc::SOUND;
-        let mask = if starting { byte() } else { 0 };
-        if starting {
-            let (volume, attenuation) = sound_options(mask & 1 != 0, mask & 2 != 0, 64.0);
-            self.a[0] = (volume as f64 / 255.0) as f32;
-            self.a[1] = attenuation;
-        }
-        // Packed channels use all 16 bits (edict numbers 4096..8191).
-        let word = short() as u16 as i32;
-        if mask & 16 != 0 || matches!(self.cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
-            self.x = word;
-            self.y = byte();
-        } else {
-            (self.x, self.y) = packed_sound_key(word);
-        }
-        if matches!(self.cmd, svc::STOP_SOUND | svc::STOP_LARGE) { self.y &= 7; return StopSound; }
-        if starting {
-            self.z = byte() + ((mask & 12) << 6);
-            if self.x >= EDICTS { return BadSoundEntity; }
-            self.origin = coords();
-            if !(0..SOUNDS).contains(&self.z) { return BadSoundIndex; }
-            Sound
-        } else {
-            if self.x >= EDICTS { return BadUpdateEntity; }
-            self.origin = coords();
-            UpdateSound
-        }
-    }
 }
 
-unsafe fn packet() -> &'static [u8] {
-    core::slice::from_raw_parts(net_message.data, net_message.cursize as usize)
-}
-
+/// # Safety
+/// Own the active net_message reader and the disjoint 40-byte client level
+/// field. Keep the current descriptor and its occupied prefix stable here.
 unsafe fn level_name() {
-    let game = byte();
+    // SAFETY: Reading a byte advances only the active cursor, not the packet.
+    let (game, protocol) = unsafe { (byte(), cl_protocol) };
     let old = !matches!(game, 0 | 1);
-    EXTENDED = cl_protocol >= UH2 && !old;
-    *F.gametype = if old { 0 } else { game };
-    if old {
+    // SAFETY: Only the client thread writes these protocol fields.
+    unsafe {
+        EXTENDED = protocol >= UH2 && !old;
+        *F.gametype = if old { 0 } else { game };
+    }
+    if old && game >= 0 {
         // Pre-release 1.14 demos have neither a game byte nor inventory
-        // pages. Backtrack from the first map path past the extra NULs.
-        msg_readcount -= 1;
-        let start = msg_readcount as usize;
-        let data = packet();
-        if let Some(offset) = data[start..].windows(6).position(|s| s.starts_with(b"maps/")) {
-            msg_readcount += offset as i32;
-            let mut end = msg_readcount as usize - 2;
-            while end > start && data[end] == 0 { end -= 1; }
-            let mut name = end;
-            while name > start && (32..127).contains(&data[name - 1]) { name -= 1; }
-            let len = end - name + 1;
-            if len < 40 {
-                ptr::copy_nonoverlapping(data.as_ptr().add(name), F.level.cast(), len);
-                *F.level.add(len) = 0;
-            } else { q_strlcpy(F.level, c"keep_demo".as_ptr(), 40); }
+        // pages. Rewind only a successful peek; a short read did not move.
+        // SAFETY: A successful byte advanced the exclusive cursor by one.
+        let start = unsafe { msg_readcount - 1 };
+        // SAFETY: No host call occurs during this bounded packet inspection.
+        let data = unsafe { packet_bytes(&*(&raw const net_message)) };
+        if let Some((offset, name)) = data.and_then(|p| p.get(start as usize..)).and_then(bounds::legacy_level) {
+            // SAFETY: The title is shorter than 40 bytes and disjoint from
+            // the output, and the path offset lies inside the inspected suffix.
+            unsafe {
+                ptr::copy_nonoverlapping(name.as_ptr(), F.level.cast(), name.len());
+                *F.level.add(name.len()) = 0;
+                msg_readcount = start + offset as i32;
+            }
             return;
         }
-    } else if game == 1 && cl_protocol > RAVEN_111 {
-        sv_kingofhill = short();
+        // SAFETY: Without a path, replay the peek as the start of a string.
+        unsafe { msg_readcount = start; }
+    } else if game == 1 && protocol > RAVEN_111 {
+        // SAFETY: Only this reader updates the active king-of-hill index.
+        unsafe { sv_kingofhill = short(); }
     }
-    q_strlcpy(F.level, string(), 40);
+    // SAFETY: The terminated MSG string and 40-byte level field are disjoint.
+    unsafe { q_strlcpy(F.level, string(), 40); }
 }
 
 impl Packet {
+    /// # Safety
+    /// Own the selected H2 reader and protocol field.
     unsafe fn version(&self) -> Action {
-        cl_protocol = long();
-        if matches!(cl_protocol, 18..=21 | HEXENWAIL) { Protocol }
+        // SAFETY: Decode once and publish on the packet thread.
+        let version = unsafe { long() };
+        unsafe { cl_protocol = version; }
+        if matches!(version, 18..=21 | HEXENWAIL) { Protocol }
         else if self.cmd == svc::SERVER_INFO { WrongProtocol }
         else { BadVersion }
     }
 
+    /// # Safety
+    /// Own the MSG string reader and the model name scratch table on this thread.
     unsafe fn model_list(&mut self) -> Action {
-        self.s = string();
-        if *self.s == 0 {
-            self.s = (&raw const MODEL_NAMES[1]).cast();
+        // SAFETY: The reader owns its terminated string buffer.
+        self.s = unsafe { string() };
+        // SAFETY: No MSG string read has replaced the result.
+        if unsafe { *self.s } == 0 {
+            // SAFETY: The first path is reserved for the world model.
+            self.s = unsafe { (&raw const MODEL_NAMES[1]).cast() };
             return WorldName;
         }
-        if self.models == MODELS { self.s = c"model precaches".as_ptr(); return TooMany; }
-        q_strlcpy((&raw mut MODEL_NAMES[self.models as usize]).cast(), self.s, 64);
+        if !(1..MODELS).contains(&self.models) { self.s = c"model precaches".as_ptr(); return TooMany; }
+        // SAFETY: The checked index selects a disjoint writable 64-byte path.
+        unsafe { q_strlcpy((&raw mut MODEL_NAMES[self.models as usize]).cast(), self.s, 64); }
         self.models += 1;
         TouchModel
     }
 
+    /// # Safety
+    /// Own the MSG string reader and the sound name scratch table on this thread.
     unsafe fn sound_list(&mut self) -> Action {
-        self.s = string();
-        if *self.s == 0 {
-            self.x = match cl_protocol { 18 => 256, 19 | 20 => 512, _ => SOUNDS };
+        // SAFETY: The reader owns its terminated string buffer.
+        self.s = unsafe { string() };
+        // SAFETY: No MSG string read has replaced the result.
+        if unsafe { *self.s } == 0 {
+            // SAFETY: The client protocol fixes the sound limit for the report.
+            self.x = match unsafe { cl_protocol } { 18 => 256, 19 | 20 => 512, _ => SOUNDS };
             return Report;
         }
-        if self.sounds == SOUNDS { self.s = c"sound precaches".as_ptr(); return TooMany; }
-        q_strlcpy((&raw mut SOUND_NAMES[self.sounds as usize]).cast(), self.s, 64);
+        if !(1..SOUNDS).contains(&self.sounds) { self.s = c"sound precaches".as_ptr(); return TooMany; }
+        // SAFETY: The checked index selects a disjoint writable 64-byte path.
+        unsafe { q_strlcpy((&raw mut SOUND_NAMES[self.sounds as usize]).cast(), self.s, 64); }
         self.sounds += 1;
         TouchSound
     }
 
+    /// # Safety
+    /// Own the reader, model table and initialized 256-item allocation after
+    /// model loading. Non-null renderer models must have terminated names and
+    /// writable flags/glow fields in the installed layout.
     unsafe fn extensions(&mut self) -> Action {
-        if cl_protocol >= UH2 {
+        // SAFETY: The caller owns the selected MSG reader on this thread.
+        let wire = unsafe { reader::Wire::current() };
+        // SAFETY: The live protocol determines the extension format.
+        if unsafe { cl_protocol } >= UH2 {
             let mut effects = 1;
             loop {
-                let name = CStr::from_ptr(string());
+                // SAFETY: The current string remains terminated until the next outer iteration.
+                let name = unsafe { CStr::from_ptr(wire.string()) };
                 if name.is_empty() { break; }
                 if effects == MODELS { self.s = c"model effects".as_ptr(); return TooMany; }
                 // The software client never read the GL extension fields.
-                if F.gl != 0 {
-                    for i in 2..self.models {
-                        let model = *F.models.add(i as usize);
-                        if name == CStr::from_ptr(model.add(H2_ParseRenderer.name).cast()) {
-                            let flags = short();
-                            let rgba = [float(), float(), float(), float()];
-                            *model.add(H2_ParseRenderer.flags).cast::<i32>() = flags;
-                            *model.add(H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;
+                // SAFETY: Only GL renderers install these extension fields.
+                if unsafe { F.gl } != 0 {
+                    for i in 2..self.models.min(MODELS) {
+                        // SAFETY: The loop is bounded by the installed model table.
+                        let model = unsafe { *F.models.add(i as usize) };
+                        if model.is_null() { continue; }
+                        // SAFETY: A live renderer model supplies this terminated name.
+                        if name == unsafe { CStr::from_ptr(model.add(H2_ParseRenderer.name).cast()) } {
+                            let flags = wire.short();
+                            let rgba = [wire.float(), wire.float(), wire.float(), wire.float()];
+                            // SAFETY: These GL layout offsets identify writable flags and RGBA fields.
+                            unsafe {
+                                *model.add(H2_ParseRenderer.flags).cast::<i32>() = flags;
+                                *model.add(H2_ParseRenderer.glow).cast::<[f32; 4]>() = rgba;
+                            }
                         }
                     }
                 }
@@ -1398,119 +2210,172 @@ impl Packet {
             }
             let mut items = 0;
             loop {
-                let id = byte();
+                let id = wire.byte();
                 // A truncated id is -1 forever. Do not create an unbounded
                 // sequence of overrides for it; resume at the bad-read check.
                 if id < 0 { return FinishInfo; }
                 if id == 0 { break; }
-                let icon = string();
-                let table = core::slice::from_raw_parts_mut(*F.items, 256);
+                let icon = wire.string();
+                // SAFETY: The client allocated and cleared exactly 256 item slots.
+                let table = unsafe { core::slice::from_raw_parts_mut(*F.items, 256) };
                 let Some(item) = table.iter_mut().find(|item| item.id == 0 || item.id == id) else {
                     self.s = c"item defs".as_ptr(); return TooMany;
                 };
                 item.id = id;
-                q_strlcpy(item.icon.as_mut_ptr(), icon, 64);
-                *F.num_items += 1;
+                // SAFETY: The icon is a fresh MSG string, disjoint from the selected path.
+                unsafe { q_strlcpy(item.icon.as_mut_ptr(), icon, 64); }
+                // SAFETY: The count field is separate from the item allocation.
+                unsafe { *F.num_items += 1; }
                 items += 1;
             }
-            if *F.precache != 0 { total_loading_size = self.models + self.sounds + effects + items; }
+            // SAFETY: Only the client thread updates the live loading counter.
+            if unsafe { *F.precache } != 0 {
+                unsafe { total_loading_size = self.models + self.sounds + effects + items; }
+            }
         }
         self.index = 0;
         self.loading_sounds = 1;
         BeginSounds
     }
 
+    /// # Safety
+    /// Advance an active precache list whose count was bounded while decoding.
+    /// The engine thread owns the model and sound name scratch tables.
     unsafe fn load_next(&mut self) -> Action {
         self.index += 1;
         if self.loading_sounds != 0 {
             if self.index >= self.sounds { return EndSounds; }
-            self.s = (&raw const SOUND_NAMES[self.index as usize]).cast();
+            // SAFETY: The decoded sound count bounds the next one-based index.
+            self.s = unsafe { (&raw const SOUND_NAMES[self.index as usize]).cast() };
             LoadSound
         } else {
             if self.index >= self.models { return PlayerModels; }
-            self.s = (&raw const MODEL_NAMES[self.index as usize]).cast();
+            // SAFETY: The decoded model count bounds the next one-based index.
+            self.s = unsafe { (&raw const MODEL_NAMES[self.index as usize]).cast() };
             ModelStatus
         }
     }
 
+    /// # Safety
+    /// Resume the current bounded precache entry on the client thread.
     unsafe fn loaded(&mut self) -> Action {
-        if self.loading_sounds == 0 && (*F.models.add(self.index as usize)).is_null() { return MissingModel; }
-        if *F.active == 0 && *F.playback == 0 { SaveMessage } else { self.load_next() }
+        // SAFETY: load_next selected this model slot before dispatch.
+        if self.loading_sounds == 0 && unsafe { (*F.models.add(self.index as usize)).is_null() } { return MissingModel; }
+        // SAFETY: Re-read playback and server status after loading.
+        if unsafe { *F.active == 0 && *F.playback == 0 } { SaveMessage } else { unsafe { self.load_next() } }
     }
 
+    /// # Safety
+    /// Resume the current H2 server-info action on the client thread. Checked
+    /// callbacks must have restored the live reader and client pools, including
+    /// the allocated items table after AllocateItems.
     unsafe fn server_info(&mut self) -> Action {
         match self.resume {
-            BeginInfo => self.version(),
+            // SAFETY: BeginInfo left the reader at the version field.
+            BeginInfo => unsafe { self.version() },
             Protocol => {
-                *F.maxclients = byte();
-                if !(1..=16).contains(&*F.maxclients) { return BadClients; }
+                // SAFETY: The client thread owns the live player count.
+                let count = unsafe { byte() };
+                unsafe { *F.maxclients = count; }
+                if !(1..=16).contains(&count) { return BadClients; }
                 Scores
             }
-            Scores => { level_name(); Title }
+            // SAFETY: Allocation is complete; the reader is at the game/level fields.
+            Scores => { unsafe { level_name() }; Title }
             Title => {
-                ptr::write_bytes(F.models, 0, MODELS as usize);
+                // SAFETY: The model precache contains MODELS writable pointer slots.
+                unsafe { ptr::write_bytes(F.models, 0, MODELS as usize); }
                 self.models = 1;
-                MODEL_NAMES[1][0] = 0;
-                self.model_list()
+                // SAFETY: Reset the reserved world path before reading the list.
+                unsafe { MODEL_NAMES[1][0] = 0; }
+                // SAFETY: The list starts with slot one and the reader owns MSG scratch.
+                unsafe { self.model_list() }
             }
-            TouchModel => self.model_list(),
+            // SAFETY: The previous bounded model was consumed synchronously.
+            TouchModel => unsafe { self.model_list() },
             WorldName => {
-                ptr::write_bytes(F.samples, 0, SOUNDS as usize);
+                // SAFETY: The sound precache contains SOUNDS writable pointer slots.
+                unsafe { ptr::write_bytes(F.samples, 0, SOUNDS as usize); }
                 self.sounds = 1;
-                self.sound_list()
+                // SAFETY: The sound list starts at one after the model terminator.
+                unsafe { self.sound_list() }
             }
-            TouchSound => self.sound_list(),
+            // SAFETY: The previous bounded sound was consumed synchronously.
+            TouchSound => unsafe { self.sound_list() },
             Report => {
-                if *F.precache != 0 {
-                    total_loading_size = self.models + self.sounds;
-                    current_loading_size = 1;
-                    loading_stage = 2;
+                // SAFETY: The callback may have changed the live precache setting.
+                if unsafe { *F.precache } != 0 {
+                    // SAFETY: These are separate loading-screen counters on the client thread.
+                    unsafe {
+                        total_loading_size = self.models + self.sounds;
+                        current_loading_size = 1;
+                        loading_stage = 2;
+                    }
                 }
-                self.s = (&raw const MODEL_NAMES[1]).cast();
+                // SAFETY: The reserved world name has been initialized and terminated.
+                self.s = unsafe { (&raw const MODEL_NAMES[1]).cast() };
                 FileBase
             }
             FileBase => {
-                if *self.s != 0 { LoadWorld }
-                else if *F.playback != 0 { SkipDemo }
+                // SAFETY: FileBase consumes but does not replace the persistent world path.
+                if unsafe { *self.s } != 0 { LoadWorld }
+                else if unsafe { *F.playback } != 0 { SkipDemo }
                 else { NoWorld }
             }
-            LoadWorld => { self.index = 1; self.loading_sounds = 0; self.load_next() }
-            ModelStatus => if *F.precache != 0 { LoadModel } else { FindModel },
-            LoadModel | LoadSound if self.resume == LoadModel || *F.precache != 0 => {
-                current_loading_size += 1;
+            // SAFETY: The world occupied slot one of the bounded model list.
+            LoadWorld => { self.index = 1; self.loading_sounds = 0; unsafe { self.load_next() } }
+            // SAFETY: Re-read the loading policy after the status callback.
+            ModelStatus => if unsafe { *F.precache } != 0 { LoadModel } else { FindModel },
+            LoadModel | LoadSound if self.resume == LoadModel || unsafe { *F.precache } != 0 => {
+                // SAFETY: Only the client thread advances the active loading counter.
+                unsafe { current_loading_size += 1; }
                 Progress
             }
-            FindModel | LoadSound | Progress => self.loaded(),
+            // SAFETY: The active list and its current slot survived the load callback.
+            FindModel | LoadSound | Progress => unsafe { self.loaded() },
             SaveMessage => PollMessage,
             PollMessage => match self.x {
                 0 => RestoreMessage,
                 1 => ReliableMessage,
-                2 if byte() == svc::NOP => PollMessage,
+                // SAFETY: Poll returned a live datagram; read only its first command.
+                2 if unsafe { byte() } == svc::NOP => PollMessage,
                 2 => NotNop,
                 _ => InvalidMessage,
             },
             RestoreMessage => {
                 let time = self.clock as f32;
-                if time - LAST_NOP < 5.0 { return self.load_next(); }
-                LAST_NOP = time;
+                // SAFETY: The engine thread owns the keepalive timestamp and current list.
+                if time - (unsafe { LAST_NOP }) < 5.0 { return unsafe { self.load_next() }; }
+                unsafe { LAST_NOP = time; }
                 SendNop
             }
-            SendNop | BeginSounds => self.load_next(),
-            PlayerModels if (*F.items).is_null() => AllocateItems,
+            // SAFETY: The active list was bounded before loading.
+            SendNop | BeginSounds => unsafe { self.load_next() },
+            // SAFETY: Inspect the live allocation only after player model callbacks.
+            PlayerModels if unsafe { (*F.items).is_null() } => AllocateItems,
             AllocateItems => {
-                *F.num_items = 15;
+                // SAFETY: AllocateItems installed a 256-record table for the client.
+                unsafe { *F.num_items = 15; }
                 for i in 0..15 {
-                    let item = &mut *(*F.items).add(i);
+                    // SAFETY: The fixed prefix of fifteen lies within that allocation.
+                    let item = unsafe { &mut *(*F.items).add(i) };
                     item.id = i as i32 + 1;
-                    q_snprintf(item.icon.as_mut_ptr(), item.icon.len(), c"gfx/arti%02d.lmp".as_ptr(), i as i32);
+                    // SAFETY: The writable icon field and promoted index match the format.
+                    unsafe { q_snprintf(item.icon.as_mut_ptr(), item.icon.len(), c"gfx/arti%02d.lmp".as_ptr(), i as i32); }
                 }
-                self.extensions()
+                // SAFETY: The item prefix and all model slots are now installed.
+                unsafe { self.extensions() }
             }
-            PlayerModels => self.extensions(),
+            // SAFETY: This arm reuses an already allocated item table.
+            PlayerModels => unsafe { self.extensions() },
             EndSounds => {
-                total_loading_size = 0;
-                loading_stage = 0;
-                install_world();
+                // SAFETY: The client thread owns the loading display counters.
+                unsafe {
+                    total_loading_size = 0;
+                    loading_stage = 0;
+                }
+                // SAFETY: All precache callbacks completed before world publication.
+                unsafe { install_world(); }
                 BuildWorld
             }
             _ => FinishInfo,
@@ -1518,229 +2383,314 @@ impl Packet {
     }
 }
 
-// Both protocols use a byte index into 256 styles. A missing index is a
-// fatal BadStyle in H2; HW leaves the sticky read error to its packet loop.
-#[no_mangle]
-pub unsafe extern "C" fn CL_ReadLightstyle() -> i32 {
-    #[cfg(feature = "engine_storage")]
-    use crate::cl_storage::cl_lightstyle;
-    #[cfg(not(feature = "engine_storage"))]
-    extern "C" {
-        static mut cl_lightstyle: [crate::brush_types::Style; 256];
-    }
+// H2 rejects a bad slot before consuming its payload. HW drains the
+// record even when the scoreboard has not been allocated yet.
+/// # Safety
+/// Own the MSG reader. Any non-null score must be an exclusive live slot.
+unsafe fn read_frags(score: Option<*mut Score>) {
+    // SAFETY: HW drains the field even when there is no valid score.
+    let frags = unsafe { short() };
+    // SAFETY: No callback can have replaced the resolved score slot.
+    if let Some(score) = score { unsafe { (*score).frags = frags; } }
+}
 
-    let index = byte();
-    if index < 0 { return 0; }
-    let map = string();
-    crate::brush_types::CL_SetLightstyle(&mut cl_lightstyle[index as usize], map);
+/// # Safety
+/// Own the HW message and live scoreboard, with a supported score opcode.
+#[export_name = "HWCL_ReadScore"]
+unsafe extern "C" fn hw_score(service: i32) {
+    // SAFETY: Read the slot from the selected reader.
+    let slot = unsafe { byte() };
+    match service {
+        // SAFETY: Resolve the checked slot immediately before the non-reentrant read.
+        svc::UPDATE_FRAGS => unsafe { read_frags(score_slot(slot)) },
+        37 => { // HW_SVC_UPDATEENTERTIME, not H2's updateclass
+            // SAFETY: Read the enter time before checking the slot.
+            let time = unsafe { float() };
+            // SAFETY: Only a checked live score is updated; no callback intervenes.
+            unsafe { if let Some(score) = score_slot(slot) { (*score).enter_time = time; } }
+        }
+        _ => unreachable!(),
+    }
+}
+
+// Services without a maintained presentation in the HW client. A failed
+// short leaves the cursor in place; a subsequent byte may still consume
+// the last octet. Preserve field reads rather than skipping a byte count.
+/// # Safety
+/// Own the selected HW reader on the client thread.
+#[export_name = "HWCL_SkipPresentation"]
+unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
+    // SAFETY: The caller owns the selected MSG reader on this thread.
+    let wire = unsafe { reader::Wire::current() };
+    match service {
+        27 | 28 | 33 => {} // killedmonster, foundsecret, sellscreen
+        30 => {
+            // HW intermission carries a camera pose, not H2's episode
+            // number. Angles are always bytes, independent of H2 protocol.
+            wire.coords();
+            for _ in 0..3 { wire.angle_byte(); }
+        }
+        36 => { wire.byte(); wire.short(); }          // updateping: slot, ping
+        69 => { wire.byte(); wire.byte(); wire.byte(); }   // targetupdate: angle, pitch, distance
+        75 => { wire.byte(); wire.short(); wire.byte(); }  // updatedminfo
+        76..=82 => { wire.byte(); wire.byte(); }      // siege info/team/losses, key and doc flags
+        83 => { wire.byte(); }                   // playerskipped
+        _ => return 0,
+    }
     1
 }
 
-// H2 rejects invalid slots before the payload. HW must drain the record
-// even without a destination; ping has the same wire shape as frags.
-unsafe fn read_frags(score: Option<&mut Score>) {
-    let value = short();
-    if let Some(score) = score { score.frags = value; }
-}
-
-#[no_mangle]
-unsafe extern "C" fn HWCL_ReadScore(scores: *mut Score, count: i32, enter_time: i32) {
-    let slot = byte();
-    // A non-null table contains count initialized slots owned by this client.
-    let score = if !scores.is_null() && (0..count).contains(&slot) {
-        Some(&mut *scores.add(slot as usize))
-    } else {
-        None
-    };
-    if enter_time != 0 {
-        let value = float();
-        if let Some(score) = score { score.enter_time = value; }
-    } else {
-        read_frags(score);
-    }
-}
-
 impl Packet {
+    /// # Safety
+    /// Own the H2 message and scoreboard after the status bar callback.
     unsafe fn score(&mut self) -> Action {
-        self.x = byte();
-        if !(0..*F.maxclients).contains(&self.x) { return BadSlot; }
-        let score = &mut *(*F.scores).add(self.x as usize);
+        // SAFETY: Read the score index from the selected MSG reader.
+        self.x = unsafe { byte() };
+        // SAFETY: Resolve the live allocation after the status bar callback.
+        let Some(score) = (unsafe { score_slot(self.x) }) else { return BadSlot; };
         match self.cmd {
-            svc::UPDATE_NAME => { q_strlcpy(score.name.as_mut_ptr(), string(), score.name.len()); }
-            svc::UPDATE_FRAGS => read_frags(Some(score)),
+            // SAFETY: The checked slot is exclusive during synchronous scalar reads.
+            svc::UPDATE_FRAGS => unsafe { read_frags(Some(score)) },
+            // SAFETY: The fresh MSG string is disjoint from the checked name output.
+            svc::UPDATE_NAME => unsafe { (*score).set_name(string()) },
             _ => {
-                let value = byte();
-                if self.cmd == svc::UPDATE_CLASS { score.player_class = value as f32; }
-                else { score.colors = value; }
+                // SAFETY: The reader and score allocation are separate.
+                let value = unsafe { byte() };
+                // SAFETY: The checked score remains live without intervening callbacks.
+                unsafe {
+                    if self.cmd == svc::UPDATE_CLASS { (*score).player_class = value as f32; }
+                    else { (*score).colors = value; }
+                }
                 return Translate;
             }
         }
         Done
     }
 
+    /// # Safety
+    /// Decode the current command with exclusive engine-thread access to MSG
+    /// and client globals. Each continuation must end client borrows before
+    /// returning control to a host or renderer action.
     unsafe fn command(&mut self) -> Action {
         use svc::*;
+        // SAFETY: The caller owns the selected MSG reader on this thread.
+        let wire = unsafe { reader::Wire::current() };
         match self.cmd {
-            128..=255 => return self.fast(),
+            // SAFETY: The command byte contained a fast-update header.
+            128..=255 => return unsafe { self.fast() },
             NOP | TOGGLE_STATBAR => (),
-            TIME => { (*F.mtime)[1] = (*F.mtime)[0]; (*F.mtime)[0] = float() as f64; }
-            CLIENT_DATA => client_data(),
-            VERSION => return self.version(),
+            TIME => {
+                // SAFETY: The two-sample history is independent of MSG.
+                let times = unsafe { &mut *F.mtime };
+                times[1] = times[0];
+                times[0] = wire.float() as f64;
+            }
+            // SAFETY: The reader is at the client-data mask.
+            CLIENT_DATA => unsafe { client_data() },
+            // SAFETY: The version field follows this command.
+            VERSION => return unsafe { self.version() },
             DISCONNECT => return Disconnect,
             PRINT => {
-                self.s = string();
-                if intro_playing == 0 && *F.seeking == 0 {
-                    if CStr::from_ptr(self.s).to_bytes().starts_with(b"\x02\nVERSION ")
-                        && packet().get(msg_readcount as usize) == Some(&(SERVER_INFO as u8)) { return Banner; }
+                self.s = wire.string();
+                // SAFETY: Both playback controls belong to the active client.
+                if unsafe { intro_playing == 0 && *F.seeking == 0 } {
+                    // SAFETY: The current MSG string is still terminated and
+                    // the peek copies a byte only inside the live packet.
+                    let banner = unsafe { CStr::from_ptr(self.s) }.to_bytes().starts_with(b"\x02\nVERSION ");
+                    if banner && unsafe { packet_byte(msg_readcount) } == Some(SERVER_INFO as u8) { return Banner; }
                     return Print;
                 }
             }
-            CENTER_PRINT => {
-                self.s = string();
-                if *F.seeking == 0 {
-                    if (*F.stats)[STAT_QUAKEHUD] != 0 {
-                        let buf = &mut *(&raw mut CENTER);
-                        q_strlcpy(buf.as_mut_ptr(), self.s, buf.len());
-                        for ch in buf.iter_mut().take_while(|ch| **ch != 0) {
-                            if *ch == 10 { *ch = b'@' as c_char; }
-                        }
-                        self.s = buf.as_ptr();
-                    }
-                    return Center;
-                }
+            CENTER_PRINT | PLAQUE => return Display,
+            STUFF_TEXT => {
+                self.s = wire.string();
+                // SAFETY: The demo seek control is a client-thread scalar.
+                if unsafe { *F.seeking } == 0 { return Stuff; }
             }
-            STUFF_TEXT => { self.s = string(); if *F.seeking == 0 { return Stuff; } }
             DAMAGE => return Damage,
-            SERVER_INFO => { MAP_MUSIC = true; return BeginInfo; }
-            SET_ANGLE | INTERPOLATE => {
-                set_angles(&mut *F.viewangles, self.cmd == INTERPOLATE, js());
-                return Latch;
-            }
-            SET_VIEW => { let n = short(); if (0..EDICTS).contains(&n) { *F.viewentity = n; } }
-            LIGHT_STYLE => {
-                if CL_ReadLightstyle() == 0 { return BadStyle; }
-            }
-            SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE => return self.sound(),
+            // SAFETY: Server info starts a new client music selection.
+            SERVER_INFO => { unsafe { MAP_MUSIC = true; } return BeginInfo; }
+            SET_VIEW | SET_ANGLE | INTERPOLATE | SET_VIEW_TINT | SET_VIEW_FLAGS | CLEAR_VIEW_FLAGS =>
+                // SAFETY: The selected opcode and H2 view fields match the shared decoder.
+                return unsafe { read_view(self.cmd, F.viewentity, F.view_flags, false) },
+            // SAFETY: The style array is independent of the selected reader.
+            LIGHT_STYLE => if unsafe { read_lightstyle(0) } == 0 { return BadStyle; },
+            SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE =>
+                // SAFETY: The opcode selects one H2 sound record.
+                return unsafe { self.sound.read(self.cmd, false) },
             UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
-            KING_OF_HILL => sv_kingofhill = short() - 1,
+            // SAFETY: Only the client thread updates the active player index.
+            KING_OF_HILL => unsafe { sv_kingofhill = wire.short() - 1 },
             PARTICLE | PARTICLE2 | PARTICLE3 | PARTICLE4 | RAIN_EFFECT | EXPLOSION => return Particles,
-            SPAWN_BASELINE | SPAWN_STATIC => return self.spawn(self.cmd == SPAWN_BASELINE),
+            // SAFETY: The command determines which live entity pool receives this record.
+            SPAWN_BASELINE | SPAWN_STATIC => return unsafe { self.spawn(self.cmd == SPAWN_BASELINE) },
             TEMP_ENTITY => return Temp,
-            SET_PAUSE => { *F.paused = byte(); return Pause; }
+            // SAFETY: Publish the wire pause value before returning its callback action.
+            SET_PAUSE => { unsafe { *F.paused = wire.byte(); } return Pause; }
             SIGNON_NUM => {
-                self.x = byte();
-                if self.x <= *F.signon { return BadSignon; }
-                *F.signon = self.x;
+                self.x = wire.byte();
+                // SAFETY: Only this thread changes signon, with no host call until publication.
+                if self.x <= unsafe { *F.signon } { return BadSignon; }
+                unsafe { *F.signon = self.x; }
                 return Signon;
             }
             KILLED_MONSTER | FOUND_SECRET => {
-                let stat = &mut (*F.stats)[if self.cmd == KILLED_MONSTER { 14 } else { 13 }];
+                // SAFETY: Both counters are in the fixed 32-slot client stat array.
+                let stat = unsafe { &mut (*F.stats)[if self.cmd == KILLED_MONSTER { 14 } else { 13 }] };
                 *stat = stat.wrapping_add(1);
             }
             UPDATE_STAT => {
-                self.x = byte();
+                self.x = wire.byte();
                 if !(0..32).contains(&self.x) { return BadStat; }
-                self.y = read_stat(&mut *F.stats, self.x, false).unwrap();
+                // SAFETY: The checked index is in the exclusive 32-slot stat array.
+                self.y = read_stat(&wire, unsafe { &mut *F.stats }, self.x, false).unwrap();
                 return Stat;
             }
             CD_TRACK => {
-                *F.track = byte();
-                *F.looptrack = byte();
+                // SAFETY: The two track outputs are independent of MSG.
+                unsafe {
+                    *F.track = wire.byte();
+                    *F.looptrack = wire.byte();
+                }
                 // During signon wait for the MIDI name to choose between
                 // the two. Mid-level changes don't interrupt a forced track.
-                if *F.seeking == 0 && !MAP_MUSIC && numbered_music() { return Music; }
+                // SAFETY: The seek flag and music settings are live until dispatch.
+                if unsafe { *F.seeking == 0 && !MAP_MUSIC && numbered_music() } { return Music; }
             }
             MIDI_NAME => {
-                q_strlcpy(F.midi, string(), 128);
-                MAP_MUSIC = false;
-                if *F.seeking == 0 { return Music; }
+                // SAFETY: The 128-byte MIDI output is disjoint from terminated MSG text.
+                unsafe {
+                    q_strlcpy(F.midi, wire.string(), 128);
+                    MAP_MUSIC = false;
+                }
+                // SAFETY: Re-read the client seek flag before music dispatch.
+                if unsafe { *F.seeking } == 0 { return Music; }
             }
             INTERMISSION => {
-                if (*F.stats)[STAT_QUAKEHUD] == QHUD_QUAKE { return QuakeIntermission; }
-                self.x = byte();
+                // SAFETY: The HUD selector is the last of the 32 client stats.
+                if unsafe { (*F.stats)[STAT_QUAKEHUD] } == QHUD_QUAKE { return QuakeIntermission; }
+                self.x = wire.byte();
                 return Intermission;
             }
             FINALE => {
-                let quake = (*F.stats)[STAT_QUAKEHUD] == QHUD_QUAKE;
-                if !quake && FS_QuakeMode() != QUAKEMAPS { return BadFinale; }
-                self.s = string();
+                // SAFETY: The HUD selector is the last of the 32 client stats.
+                let quake = unsafe { (*F.stats)[STAT_QUAKEHUD] } == QHUD_QUAKE;
+                // SAFETY: The engine thread owns the active filesystem mode.
+                if !quake && unsafe { FS_QuakeMode() } != QUAKEMAPS { return BadFinale; }
+                self.s = wire.string();
                 return if quake { Finale } else { MapsFinale };
             }
-            SELL_SCREEN => { if (*F.stats)[STAT_QUAKEHUD] != QHUD_QUAKE { return BadSell; } }
-            SET_VIEW_FLAGS | CLEAR_VIEW_FLAGS => view_flags(F.view_flags, (self.cmd == CLEAR_VIEW_FLAGS) as i32),
-            SET_VIEW_TINT => *F.tint = view_tint(),
+            // SAFETY: The HUD selector is the last of the 32 client stats.
+            SELL_SCREEN => { if unsafe { (*F.stats)[STAT_QUAKEHUD] } != QHUD_QUAKE { return BadSell; } }
             START_EFFECT => return StartEffect,
             END_EFFECT => return EndEffect,
-            PLAQUE => {
-                self.x = plaque_index();
-                return Plaque;
-            }
-            REFERENCE => return self.reference(),
+            // SAFETY: The reference header selects the active client frames.
+            REFERENCE => return unsafe { self.reference() },
             CLEAR_EDICTS => {
-                self.x = byte();
-                if *F.build != 0 { *F.num_remove = self.x as i16; }
+                self.x = wire.byte();
+                // SAFETY: The one-byte count bounds all removals published for this build.
+                unsafe { if *F.build != 0 { *F.num_remove = self.x as i16; } }
                 self.index = 0;
-                return self.remove();
+                // SAFETY: Removal starts at zero with the just-decoded count.
+                return unsafe { self.remove() };
             }
             UPDATE_INV => {
-                inventory_masks(&mut self.sc1, &mut self.sc2);
                 self.bit = 0;
-                return self.inventory();
+                // SAFETY: A zero bit cursor starts the inventory at the shared prefix.
+                return unsafe { self.inventory() };
             }
             MOD_NAME => {
-                q_strlcpy(F.mod_name, string(), 128);
-                if *F.mod_name != 0 { return ModName; }
+                // SAFETY: The 128-byte mod field is separate from the fresh MSG string.
+                unsafe { q_strlcpy(F.mod_name, wire.string(), 128); }
+                // SAFETY: The copy above initialized at least the terminator.
+                if unsafe { *F.mod_name } != 0 { return ModName; }
             }
-            SKY_BOX => { self.s = string(); if *self.s != 0 { return Sky; } }
+            // SAFETY: MSG returns terminated text even on a short read.
+            SKY_BOX => { self.s = wire.string(); if unsafe { *self.s } != 0 { return Sky; } }
             FOG => return Fog,
             _ => return Unknown,
         }
         Done
     }
 
+    /// # Safety
+    /// Resume only the last action of this packet on the client thread with a
+    /// live message descriptor, client pools and renderer layout. Callbacks may
+    /// replace the live packet and globals but must restore their contracts.
     unsafe fn next(&mut self) -> Action {
+        // Polls can briefly replace the message. A zero result restores the
+        // saved descriptor without inspecting the transient packet; only a
+        // datagram is read here. Validate again after each other host exit.
+        if self.resume != PollMessage || self.x == 2 {
+            // SAFETY: Inspect just the engine-thread descriptor, not its payload.
+            let occupied = unsafe { bounds::occupied(&*(&raw const net_message)) };
+            if occupied.is_none() { return BadRead; }
+        }
         let action = match self.resume {
             Done => {
-                LastServerMessageSize = LastServerMessageSize.max(net_message.cursize);
+                // SAFETY: The packet thread owns the descriptor, peak and clock.
+                let size = unsafe { net_message.cursize };
+                unsafe { LastServerMessageSize = LastServerMessageSize.max(size); }
                 self.cmd = -1;
-                self.clock = realtime - LAST_TIME;
+                // SAFETY: Snapshot the live diagnostic clock before host printing.
+                self.clock = unsafe { realtime - LAST_TIME };
                 return PacketStart;
             }
             PacketStart => {
-                if *F.shownet == 1 { LAST_TIME = realtime; }
-                *F.ground = 0;
-                MSG_BeginReading();
+                // SAFETY: Re-read the live display mode after printing and reset the ground flag.
+                unsafe {
+                    if *F.shownet == 1 { LAST_TIME = realtime; }
+                    *F.ground = 0;
+                }
+                // SAFETY: The validated net_message becomes the active MSG reader.
+                unsafe { MSG_BeginReading(); }
                 Done
             }
-            Show => self.command(),
-            Signon if self.cmd == -2 => self.update(),
-            Skin => { field!(entity(self.num), lerpflags, i32) |= RESETANIM; self.update_pose() }
-            ScoreStart => self.score(),
-            FullStatics => self.spawn(false),
-            Static | StaticSound | BadStaticSound => self.barrier(),
-            Removed => self.remove(),
-            InventoryCount => self.inventory(),
+            // SAFETY: The continuation determines which decoded indices, bits and fields
+            // are initialized. Only packet-local values survive the previous callback.
+            Show => unsafe { self.command() },
+            Signon if self.cmd == -2 => unsafe { self.update() },
+            Skin => {
+                // SAFETY: The fixed entity pool remains live. Re-resolve the
+                // checked index after the renderer call, not an old borrow.
+                unsafe { field!(entity(self.num), lerpflags, i32) |= RESETANIM; }
+                // SAFETY: Continue at the frame byte of the same update.
+                unsafe { self.update_pose() }
+            }
+            ScoreStart => unsafe { self.score() },
+            FullStatics => unsafe { self.spawn(false) },
+            Static | StaticSound | BadStaticSound => unsafe { self.barrier() },
+            Removed => unsafe { self.remove() },
+            InventoryCount => unsafe { self.inventory() },
             FinishInfo => Done,
-            _ if self.cmd == svc::SERVER_INFO => self.server_info(),
+            _ if self.cmd == svc::SERVER_INFO => unsafe { self.server_info() },
             _ => Done,
         };
         if action != Done { return action; }
+        // SAFETY: The caller owns the selected MSG reader on this thread.
+        let wire = unsafe { reader::Wire::current() };
         loop {
-            if msg_badread != 0 { return BadRead; }
+            if wire.failed() { return BadRead; }
             self.prev = self.cmd;
             self.prev_pos = self.pos;
-            self.pos = msg_readcount;
-            self.cmd = byte();
+            // SAFETY: No callback separates the cursor snapshot and bounded byte read.
+            self.pos = unsafe { msg_readcount };
+            self.cmd = wire.byte();
             if self.cmd < 0 { return End; }
-            if *F.shownet == 2 { return Show; }
-            let action = self.command();
+            // SAFETY: The packet thread owns this live diagnostic setting.
+            if unsafe { *F.shownet } == 2 { return Show; }
+            // SAFETY: A successful command-byte read guarantees forward progress.
+            let action = unsafe { self.command() };
             if action != Done { return action; }
         }
     }
 }
 
+/// # Safety
+/// Uphold Packet::next for a new or just-resumed packet.
 unsafe fn advance(p: &mut Packet) -> Action {
-    p.resume = p.next();
+    // SAFETY: Resume exactly the action recorded on this packet.
+    p.resume = unsafe { p.next() };
     p.resume
 }
 
@@ -1749,35 +2699,48 @@ unsafe fn advance(p: &mut Packet) -> Action {
 #[repr(i32)]
 enum Disposition { Drop = 1, Fatal, EndGame }
 
+/// # Safety
+/// Dispatch only a terminal error action on the client thread. The protocol,
+/// signon and error-specific text must remain live until the checked host call.
 #[cold]
 unsafe fn packet_error(p: &Packet) -> i32 {
     let mut text = core::mem::MaybeUninit::<[c_char; 1024]>::uninit();
     macro_rules! drop_packet {
-        ($message:expr) => { Host_PacketError(Disposition::Drop, $message.as_ptr()) };
+        ($message:expr) => {{
+            // SAFETY: The host consumes the literal synchronously.
+            unsafe { Host_PacketError(Disposition::Drop, $message.as_ptr()) }
+        }};
         ($format:expr, $($arg:expr),+) => {{
             let out = text.as_mut_ptr().cast();
-            q_snprintf(out, 1024, $format.as_ptr(), $($arg),+);
-            Host_PacketError(Disposition::Drop, out)
+            // SAFETY: Each format matches promoted scalars or live terminated strings.
+            // Protocol hints and signon are read on the packet thread.
+            unsafe { q_snprintf(out, 1024, $format.as_ptr(), $($arg),+); }
+            // SAFETY: The bounded diagnostic is valid until the checked call returns.
+            unsafe { Host_PacketError(Disposition::Drop, out) }
         }};
     }
     match p.resume {
         BadRead => drop_packet!(c"CL_ParseServerMessage: Bad server message%s", protocol_hint()),
         Unknown => drop_packet!(c"CL_ParseServerMessage: Illegible server message %d%s", p.cmd, protocol_hint()),
-        Disconnect => Host_PacketError(Disposition::EndGame, c"Server disconnected\n".as_ptr()),
+        // SAFETY: The end-game diagnostic is a static string.
+        Disconnect => unsafe { Host_PacketError(Disposition::EndGame, c"Server disconnected\n".as_ptr()) },
         BadVersion => drop_packet!(c"CL_ParseServerMessage: Server is protocol %i instead of %i, %i, %i or %i",
             cl_protocol, RAVEN_112, 20i32, UH2, HEXENWAIL),
         BadSignon => drop_packet!(c"Received signon %i when at %i", p.x, *F.signon),
         BadStat => {
             let out = text.as_mut_ptr().cast();
-            q_snprintf(out, 1024, c"svc_updatestat: %i is invalid".as_ptr(), p.x);
-            Host_PacketError(Disposition::Fatal, out)
+            // SAFETY: The local buffer has 1024 bytes and the stat is a promoted int.
+            unsafe { q_snprintf(out, 1024, c"svc_updatestat: %i is invalid".as_ptr(), p.x); }
+            // SAFETY: The host consumes the bounded diagnostic synchronously.
+            unsafe { Host_PacketError(Disposition::Fatal, out) }
         }
-        BadStyle => Host_PacketError(Disposition::Fatal, c"svc_lightstyle > MAX_LIGHTSTYLES".as_ptr()),
+        // SAFETY: The fatal diagnostic is a static string.
+        BadStyle => unsafe { Host_PacketError(Disposition::Fatal, c"svc_lightstyle > MAX_LIGHTSTYLES".as_ptr()) },
         BadSlot => drop_packet!(c"CL_ParseServerMessage: %s > MAX_CLIENTS", service_name(p.cmd)),
         BadFinale => drop_packet!(c"CL_ParseServerMessage: svc_finale from Hexen II gamecode"),
         BadSell => drop_packet!(c"CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode"),
-        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.x),
-        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.x),
+        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.sound.entity),
+        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.sound.entity),
         BadBaseline => drop_packet!(c"CL_ParseBaseline: bad modelindex %i%s", p.y, protocol_hint()),
         BadEntity => drop_packet!(c"CL_EntityNum: %i is an invalid number%s", p.num, protocol_hint()),
         BadModel => drop_packet!(c"CL_ParseUpdate: bad modnum%s", protocol_hint()),
@@ -1794,6 +2757,8 @@ unsafe fn packet_error(p: &Packet) -> i32 {
 
 extern "C" {
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
+    fn Sbar_Changed();
+    fn SB_InvChanged();
     fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
     fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
     fn Host_TryLoadingStatus(text: *const c_char) -> i32;
@@ -1817,78 +2782,183 @@ macro_rules! checked {
     }};
 }
 macro_rules! invoke {
-    ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
+    ($callback:ident) => {{
+        // SAFETY: Only synchronous no-argument engine callbacks are passed.
+        // Cmd_TryInvoke catches host exits; no client borrow spans dispatch.
+        checked!(unsafe { Cmd_TryInvoke($callback) })
+    }};
 }
+
+/// # Safety
+/// Dispatch on the client thread with both status-bar callbacks installed.
+#[export_name = "CL_TryInventoryChanged"]
+unsafe extern "C" fn inventory_changed(statusbar: i32, inventory: i32) -> i32 {
+    if statusbar != 0 { invoke!(Sbar_Changed); }
+    if inventory != 0 { invoke!(SB_InvChanged); }
+    0
+}
+
 // The longest field is the 127-byte mod name, plus its label.
 macro_rules! report {
     ($sink:ident, $format:expr, $($arg:expr),+) => {{
         let mut text = core::mem::MaybeUninit::<[c_char; 160]>::uninit();
         let out = text.as_mut_ptr().cast();
-        q_snprintf(out, 160, $format.as_ptr(), $($arg),+);
-        checked!($sink(out));
+        // SAFETY: The fixed format and live client fields match the promoted arguments.
+        unsafe { q_snprintf(out, 160, $format.as_ptr(), $($arg),+); }
+        // SAFETY: The checked sink consumes the bounded string synchronously.
+        checked!(unsafe { $sink(out) });
     }};
 }
 
+/// # Safety
+/// Own the selected HW reader, static pool and renderer layout on the client
+/// thread. Host diagnostics must leave the pools installed when they return.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_TryStatic"]
+unsafe extern "C" fn hw_static() -> i32 {
+    use crate::cl_entities_hw::{Entity, HWCL_ReadBaseline};
+
+    // Drain the unnumbered prespawn record even on overflow or a bad model:
+    // the reliable stream can carry "cmd spawn" immediately after it.
+    let mut state = Entity::default();
+    // SAFETY: The selected HW reader fills an exclusive stack-local baseline.
+    unsafe { HWCL_ReadBaseline(&mut state, 0); }
+    // SAFETY: Read the live count before claiming any static storage.
+    let slot = unsafe { *F.num_statics };
+    if !(0..MAX_STATICS).contains(&slot) {
+        // SAFETY: The host consumes a terminated literal.
+        return unsafe { Host_TryPacketPrint(c"Too many HexenWorld static entities\n".as_ptr()) };
+    }
+
+    // SAFETY: The checked static slot can be published in the client count.
+    unsafe { *F.num_statics = slot + 1; }
+    // SAFETY: The slot lies within the current renderer pool.
+    let e = unsafe { F.statics.add(slot as usize * F.stride) };
+    // SAFETY: Zero is the renderer reset representation for a complete record.
+    unsafe { ptr::write_bytes(e, 0, F.stride); }
+    // SAFETY: The baseline offset selects a writable field of this reset record.
+    unsafe {
+        field!(e, baseline, Base).values = Values {
+            model: state.model as i16, frame: state.frame as u8, colormap: state.colormap as u8,
+            skin: state.skin as u8, scale: state.scale as u8, drawflags: state.drawflags as u8,
+            abslight: state.abslight as u8, origin: state.origin, angles: state.angles,
+            ..Values::default()
+        };
+    }
+    // SAFETY: Only this reader can have raised the sticky error.
+    if unsafe { msg_badread } != 0 { return 0; }
+    if !(0..MODELS).contains(&state.model) {
+        report!(Host_TryPacketPrint, c"HexenWorld static has bad model index %d\n", state.model);
+        return 0;
+    }
+    report!(Host_TryPacketDebug, c"HexenWorld static %d: model %d frame %d scale %d\n",
+            slot + 1, state.model, state.frame, state.scale);
+    // SAFETY: The fixed pool survives the diagnostic. Activation rechecks the
+    // model index in the live record before dispatching to the renderer.
+    unsafe { activate_static(e, true) }
+}
+
+/// # Safety
+/// Run on the client thread with the sound precache and its callbacks installed.
 #[export_name = "CL_TryBeginSounds"]
 unsafe extern "C" fn begin_sounds(clear_slots: i32) -> i32 {
     invoke!(S_ClearPrecache);
     // H2 already cleared these slots before reading the server lists.
-    if clear_slots != 0 { ptr::write_bytes(F.samples, 0, SOUNDS as usize); }
-    Cmd_TryInvoke(S_BeginPrecaching)
+    // SAFETY: The live sample table has SOUNDS writable pointer slots.
+    if clear_slots != 0 { unsafe { ptr::write_bytes(F.samples, 0, SOUNDS as usize); } }
+    // SAFETY: No sample-table borrow spans checked sound initialization.
+    unsafe { Cmd_TryInvoke(S_BeginPrecaching) }
 }
 
+/// # Safety
+/// Run on the client thread with a terminated sound name stable across
+/// loading callbacks and a writable sample table.
 #[export_name = "CL_TryLoadSound"]
 unsafe extern "C" fn load_sound(name: *const c_char, index: i32, total: i32) -> i32 {
+    if !(0..SOUNDS).contains(&index) {
+        // SAFETY: A checked host error consumes the literal synchronously.
+        return unsafe { Host_PacketError(Disposition::Drop, c"Invalid sound precache index".as_ptr()) };
+    }
     report!(Host_TryLoadingStatus, c"Precaching sounds %d/%d", index, total);
     invoke!(SCR_LoadingTick);
-    Host_TryPrecacheSound(name, F.samples.add(index as usize))
+    // SAFETY: Resolve the bounded output after loading callbacks. The host
+    // consumes the name and writes only this slot during the call.
+    unsafe { Host_TryPrecacheSound(name, F.samples.add(index as usize)) }
 }
 
+/// # Safety
+/// Run on the client thread with the sound and temporary-entity backends ready.
 #[export_name = "CL_TryEndSounds"]
 unsafe extern "C" fn end_sounds() -> i32 {
     invoke!(S_EndPrecaching);
-    Cmd_TryInvoke(CL_PrecacheTEntSounds)
+    // SAFETY: The sound backend was finalized by the preceding checked callback.
+    unsafe { Cmd_TryInvoke(CL_PrecacheTEntSounds) }
 }
 
+/// # Safety
+/// Supply two terminated paths and a disjoint writable model output, all
+/// stable through the synchronous engine-thread loading callbacks.
 #[export_name = "CL_TryLoadWorld"]
 unsafe extern "C" fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -> i32 {
     report!(Host_TryLoadingStatus, c"Loading map %s", map);
     invoke!(SCR_LoadingTick);
-    Host_TryLoadModel(name, out)
+    // SAFETY: The host consumes the supplied name and publishes to the live output.
+    unsafe { Host_TryLoadModel(name, out) }
 }
 
+/// # Safety
+/// Run on the client thread with synchronous loading-status callbacks.
 #[export_name = "CL_TryModelStatus"]
 unsafe extern "C" fn model_status(index: i32, total: i32) -> i32 {
     report!(Host_TryLoadingStatus, c"Precaching models %d/%d", index, total);
-    Cmd_TryInvoke(SCR_LoadingTick)
+    // SAFETY: The status call returned before the synchronous loading tick.
+    unsafe { Cmd_TryInvoke(SCR_LoadingTick) }
 }
 
+/// # Safety
+/// Own the model precache, world pointer and entity pool on the client thread.
 #[export_name = "CL_InstallWorld"]
 unsafe extern "C" fn install_world() {
-    *F.world = *F.models.add(1);
-    field!(entity(0), model, Model) = *F.world;
+    // SAFETY: Slot one is the world; entity zero is the fixed world entity.
+    let world = unsafe { *F.models.add(1) };
+    // SAFETY: Both outputs are independent fields of the active client layout.
+    unsafe {
+        *F.world = world;
+        field!(entity(0), model, Model) = world;
+    }
 }
 
+/// # Safety
+/// Run on the client thread after installing the world and renderer callbacks.
 #[export_name = "CL_TryBuildWorld"]
 unsafe extern "C" fn build_world() -> i32 {
-    checked!(Host_TryLoadingStatus(c"Building world".as_ptr()));
+    // SAFETY: The host consumes a static status string.
+    checked!(unsafe { Host_TryLoadingStatus(c"Building world".as_ptr()) });
     invoke!(SCR_LoadingTick);
-    Cmd_TryInvoke(R_NewMap)
+    // SAFETY: Map construction uses the installed world after the loading tick.
+    unsafe { Cmd_TryInvoke(R_NewMap) }
 }
 
 // Loading a model or sound can poll the same network buffer for keepalives.
 // Save only the occupied bytes, and do not retain a borrow over the poll.
+/// # Safety
+/// Run on the engine thread with exclusive access to the MSG reader, client
+/// pools and parser scratch. The network descriptor must describe a live
+/// allocation of maxsize bytes initialized through cursize; the polled backing
+/// store must survive until restoration. The client and renderer must supply
+/// the layouts and capacities asserted by cl_packet_boundary.inc, valid cvar
+/// strings, live precached models and disjoint palette storage. Checked host
+/// callbacks consume arguments synchronously, never jump over Rust, and must
+/// restore these invariants before returning. No host may retain local outputs.
 #[no_mangle]
 pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     extern "C" {
         fn Host_TryPacketMap(text: *const c_char) -> i32;
-        fn Host_TryPacketDebug(text: *const c_char) -> i32;
         fn Host_TryPacketTrace(text: *const c_char) -> i32;
         fn Host_TryResetMapReport() -> i32;
         fn Host_TryServerBanner(text: *const c_char, local: i32) -> i32;
         fn Host_TryStatChanged(stat: i32, old: i32, new: i32) -> i32;
         fn Host_TryInventoryCount(id: i32, count: i32) -> i32;
-        fn Host_TryPlaque(index: i32) -> i32;
         fn CL_RecalcView();
         fn CL_PacketPause(paused: i32);
         fn CDAudio_Pause();
@@ -1904,15 +2974,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Host_TryPollMessage(result: *mut i32) -> i32;
         fn Host_TrySendNop() -> i32;
         fn Sys_DoubleTime() -> f64;
-        fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
-        fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
-        fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
-        fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
-        fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
-        fn Host_TryAddEfrags(entity: *mut u8) -> i32;
         fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
-        fn SCR_CenterPrint(text: *const c_char);
         fn Cbuf_AddText(text: *const c_char);
         fn SbarQ_Finale(text: *const c_char);
         fn SbarQ_FinaleQuakeMaps(text: *const c_char);
@@ -1933,8 +2996,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         static mut menu_disabled_mouse: i32;
         fn IN_ActivateMouse();
         fn CL_SignonReply();
-        fn CL_LatchFixAngle();
-        fn Sbar_Changed();
         fn SbarQ_Intermission();
         fn V_ParseDamage();
         fn CL_ParseTEnt();
@@ -1943,24 +3004,28 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Fog_ParseServerMessage();
         fn CL_DemoKeys_Clear();
         fn D_ShowLoadingSize();
-        fn SB_InvChanged();
         fn CL_StopPlayback();
         fn CL_NextDemo();
         fn SCR_BeginLoadingPlaque();
         fn CL_ClearState();
     }
-    static mut SAVED_DATA: [u8; 32768] = [0; 32768];
-    let mut saved = core::mem::MaybeUninit::<SizeBufC>::uninit();
-    let mut packet: Packet = core::mem::zeroed();
+    // The backup is private to this invocation, including when polling or
+    // loading reenters the host. Leave unused storage uninitialized.
+    let mut saved_data = core::mem::MaybeUninit::<[u8; NET_MAXMESSAGE]>::uninit();
+    let mut saved = None;
+    let mut packet = Packet::default();
     loop {
-        let action = advance(&mut packet);
+        // SAFETY: Only the preceding action may resume this stack-owned packet.
+        let action = unsafe { advance(&mut packet) };
         let print = match action {
-            PacketStart | Show | End => *F.shownet != 0,
+            // SAFETY: Consult the current client diagnostic mode after each action.
+            PacketStart | Show | End => (unsafe { *F.shownet }) != 0,
             Print | FullStatics | WrongProtocol | BadClients | Title | TooMany | NoWorld |
             Unknown | SkipDemo => true,
             _ => false,
         };
-        if print && diagnostic(&packet).is_err() { return 1; }
+        // SAFETY: All text belongs to the current action. No network borrow crosses output.
+        if print && unsafe { diagnostic(&packet).is_err() } { return 1; }
         match action {
             End | Done => return 0,
             PacketStart | Show | Print | FullStatics | WrongProtocol | BadClients |
@@ -1968,53 +3033,71 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BadRead | Unknown | Disconnect | BadVersion | BadSignon | BadStat | BadStyle |
             BadSlot | BadFinale | BadSell | BadSoundEntity | BadUpdateEntity | BadBaseline |
             BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
-            InvalidMessage | ReliableMessage | NotNop => return packet_error(&packet),
-            Particles => checked!(particles(packet.cmd, None)),
-            Sound => checked!(Host_TrySound(
-                packet.x, packet.y, *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.a[0], packet.a[1])),
-            StaticSound => checked!(Host_TryStaticSound(
-                *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.x as f32, packet.y as f32)),
-            StopSound => checked!(Host_TryStopSound(
-                packet.x, packet.y)),
-            UpdateSound => checked!(Host_TryUpdateSound(
-                packet.x, packet.y, packet.origin.as_mut_ptr())),
+            // SAFETY: Terminal actions carry the matching error fields and live text.
+            InvalidMessage | ReliableMessage | NotNop => return unsafe { packet_error(&packet) },
+            // SAFETY: This opcode selects H2 particle data in the current MSG reader.
+            Particles => checked!(unsafe { particles(packet.cmd, None) }),
+            // SAFETY: The decoder selected this sound action and validated the sample.
+            Sound | StaticSound | StopSound | UpdateSound => checked!(unsafe { packet.sound.play(action, false) }),
             Scores | AllocateItems => {
                 let (bytes, name) = if action == Scores {
-                    (*F.maxclients as usize * core::mem::size_of::<Score>(), c"scores")
+                    // SAFETY: The decoder accepted 1..=16 clients before returning Scores.
+                    ((unsafe { *F.maxclients }) as usize * core::mem::size_of::<Score>(), c"scores")
                 } else {
                     (core::mem::size_of::<[Item; 256]>(), c"ex_items_cl")
                 };
                 let mut allocation = ptr::null_mut();
-                checked!(Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation));
-                if action == Scores { *F.scores = allocation.cast(); }
-                else { *F.items = allocation.cast(); }
+                // SAFETY: These fixed-size allocations fit i32. The host returns cleared,
+                // aligned storage through the exclusive local pointer.
+                checked!(unsafe { Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation) });
+                // SAFETY: Publish the allocation only after checked success to its matching slot.
+                unsafe {
+                    if action == Scores { *F.scores = allocation.cast(); }
+                    else { *F.items = allocation.cast(); }
+                }
             }
-            FileBase => COM_FileBase(packet.s, F.map_name, 40),
-            ModelStatus => checked!(model_status(packet.index, packet.models - 1)),
+            // SAFETY: The terminated world path and 40-byte map name are disjoint.
+            FileBase => unsafe { COM_FileBase(packet.s, F.map_name, 40) },
+            // SAFETY: Status consumes two scalar counts on the loading thread.
+            ModelStatus => checked!(unsafe { model_status(packet.index, packet.models - 1) }),
             BuildWorld => {
-                checked!(build_world());
-                if *F.active == 0 { invoke!(Host_LoadStrings); }
+                // SAFETY: Installation completed before entering the renderer.
+                checked!(unsafe { build_world() });
+                // SAFETY: Re-read the server state after map construction.
+                if unsafe { *F.active } == 0 { invoke!(Host_LoadStrings); }
                 invoke!(CL_LoadPuzzleStrings);
-                if Game_HasPortals() != 0 { invoke!(CL_LoadInfoStrings); }
+                // SAFETY: Query the installed game only after loading puzzle strings.
+                if unsafe { Game_HasPortals() } != 0 { invoke!(CL_LoadInfoStrings); }
                 invoke!(Hunk_Check);
-                menu_disabled_mouse = 0;
+                // SAFETY: Only the engine thread updates the mouse control.
+                unsafe { menu_disabled_mouse = 0; }
                 invoke!(IN_ActivateMouse);
             }
-            LoadSound => checked!(load_sound(packet.s, packet.index, packet.sounds - 1)),
-            Center => checked!(Host_TryText(SCR_CenterPrint, packet.s)),
-            Stuff => checked!(Host_TryText(Cbuf_AddText, packet.s)),
-            Finale => checked!(Host_TryText(SbarQ_Finale, packet.s)),
-            MapsFinale => checked!(Host_TryText(SbarQ_FinaleQuakeMaps, packet.s)),
-            Sky => checked!(Host_TryText(Sky_LoadSkyBox, packet.s)),
-            TouchModel => checked!(Host_TryText(Mod_TouchModel, packet.s)),
-            TouchSound => checked!(Host_TryText(S_TouchSound, packet.s)),
-            Translate => checked!(CL_TryNewTranslation(packet.x)),
-            NewEntity => checked!(Host_TryIndex(CL_Muzzle_NewEntity, packet.num)),
-            Removed => checked!(Host_TryIndex(CL_Muzzle_Removed, packet.num)),
-            Static => checked!(Host_TryAddEfrags(F.statics.add(packet.x as usize * F.stride))),
-            LoadWorld => checked!(load_world(F.map_name, packet.s, F.models.add(1))),
-            LoadModel => checked!(Host_TryLoadModel(packet.s, F.models.add(packet.index as usize))),
-            FindModel => checked!(Host_TryFindModel(packet.s, F.models.add(packet.index as usize))),
+            // SAFETY: load_next supplied a bounded slot and persistent sound path.
+            LoadSound => checked!(unsafe { load_sound(packet.s, packet.index, packet.sounds - 1) }),
+            // SAFETY: Only display opcodes enter this reader action.
+            Display => checked!(unsafe { display(packet.cmd, 0) }),
+            // SAFETY: These actions provide fresh terminated MSG text. Each host
+            // sink consumes it synchronously before another string is read.
+            Stuff => checked!(unsafe { Host_TryText(Cbuf_AddText, packet.s) }),
+            Finale => checked!(unsafe { Host_TryText(SbarQ_Finale, packet.s) }),
+            MapsFinale => checked!(unsafe { Host_TryText(SbarQ_FinaleQuakeMaps, packet.s) }),
+            Sky => checked!(unsafe { Host_TryText(Sky_LoadSkyBox, packet.s) }),
+            TouchModel => checked!(unsafe { Host_TryText(Mod_TouchModel, packet.s) }),
+            TouchSound => checked!(unsafe { Host_TryText(S_TouchSound, packet.s) }),
+            // SAFETY: Re-resolve the live score after status-bar dispatch.
+            Translate => checked!(unsafe { CL_TryNewTranslation(packet.x) }),
+            // SAFETY: The decoder bounded both muzzle indices by the entity pool.
+            NewEntity => checked!(unsafe { Host_TryIndex(CL_Muzzle_NewEntity, packet.num) }),
+            Removed => checked!(unsafe { Host_TryIndex(CL_Muzzle_Removed, packet.num) }),
+            // SAFETY: spawn reserved a checked static slot in the fixed pool.
+            Static => checked!(unsafe { activate_static(F.statics.add(packet.x as usize * F.stride), false) }),
+            // SAFETY: Slot one is reserved for the world. Both paths survive loading.
+            LoadWorld => checked!(unsafe { load_world(F.map_name, packet.s, F.models.add(1)) }),
+            // SAFETY: load_next bounded these indices and selected persistent model
+            // paths. The checked callbacks receive only the output slot address.
+            LoadModel => checked!(unsafe { Host_TryLoadModel(packet.s, F.models.add(packet.index as usize)) }),
+            FindModel => checked!(unsafe { Host_TryFindModel(packet.s, F.models.add(packet.index as usize)) }),
             Signon => invoke!(CL_SignonReply),
             Latch => invoke!(CL_LatchFixAngle),
             ScoreStart => invoke!(Sbar_Changed),
@@ -2027,33 +3110,54 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Fog => invoke!(Fog_ParseServerMessage),
             DemoBarrier => invoke!(CL_DemoKeys_Clear),
             Progress => invoke!(D_ShowLoadingSize),
-            InventoryChanged => {
-                if packet.x != 0 { invoke!(Sbar_Changed); }
-                if packet.y != 0 { invoke!(SB_InvChanged); }
-            }
+            // SAFETY: The count notifications completed; only change flags remain.
+            InventoryChanged => checked!(unsafe { inventory_changed(packet.x, packet.y) }),
             SkipDemo => {
                 invoke!(CL_StopPlayback);
                 invoke!(CL_NextDemo);
             }
-            BeginSounds => checked!(begin_sounds(0)),
-            EndSounds => checked!(end_sounds()),
+            // SAFETY: The H2 sound slots were cleared during list decoding.
+            BeginSounds => checked!(unsafe { begin_sounds(0) }),
+            // SAFETY: All pending sound loads have returned successfully.
+            EndSounds => checked!(unsafe { end_sounds() }),
             SaveMessage => {
-                saved.write((&raw const net_message).read());
-                ptr::copy_nonoverlapping(net_message.data, (&raw mut SAVED_DATA).cast(), net_message.cursize as usize);
+                // SAFETY: Snapshot the descriptor by value before polling;
+                // the original allocation stays live until restoration.
+                let message = unsafe { (&raw const net_message).read() };
+                let Some(len) = bounds::occupied(&message) else {
+                    packet.resume = BadRead;
+                    // SAFETY: Report through the ordinary terminal action.
+                    return unsafe { packet_error(&packet) };
+                };
+                if len != 0 {
+                    // SAFETY: Both disjoint spans cover the checked length.
+                    unsafe { ptr::copy_nonoverlapping(message.data, saved_data.as_mut_ptr().cast(), len); }
+                }
+                saved = Some((message, len));
             }
             RestoreMessage => {
-                // Only the zero-result poll after SaveMessage reaches here.
-                net_message = saved.assume_init_read();
-                ptr::copy_nonoverlapping((&raw const SAVED_DATA).cast(), net_message.data, net_message.cursize as usize);
-                packet.clock = Sys_DoubleTime();
+                // Only a zero-result poll following SaveMessage reaches here.
+                let (message, len) = saved.take().unwrap();
+                if len != 0 {
+                    // SAFETY: SaveMessage initialized this exact prefix. The
+                    // original storage remains writable through the poll.
+                    unsafe { ptr::copy_nonoverlapping(saved_data.as_ptr().cast(), message.data, len); }
+                }
+                // SAFETY: Publish the restored descriptor before querying time.
+                unsafe { net_message = message; }
+                // SAFETY: No storage borrow survives this synchronous clock call.
+                packet.clock = unsafe { Sys_DoubleTime() };
             }
             Protocol => {
-                let suffix = if js() { c" (jsHexen2)" } else { c"" };
+                // SAFETY: The protocol action selects the live client dialect.
+                let suffix = if unsafe { js() } { c" (jsHexen2)" } else { c"" };
                 report!(Host_TryPacketMap, c"Server protocol: %i%s\n", cl_protocol, suffix.as_ptr());
             }
-            Stat => checked!(Host_TryStatChanged(packet.x, packet.y, (*F.stats)[packet.x as usize])),
+            // SAFETY: The stat index was checked before decoding its new value.
+            Stat => checked!(unsafe { Host_TryStatChanged(packet.x, packet.y, (*F.stats)[packet.x as usize]) }),
             Pause => {
-                let paused = *F.paused != 0;
+                // SAFETY: Snapshot the pause choice before audio callbacks.
+                let paused = unsafe { *F.paused } != 0;
                 if paused {
                     invoke!(CDAudio_Pause);
                     invoke!(BGM_Pause);
@@ -2061,23 +3165,31 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                     invoke!(CDAudio_Resume);
                     invoke!(BGM_Resume);
                 }
-                checked!(Host_TryIndex(CL_PacketPause, paused as i32));
+                // SAFETY: The checked video handler takes only a scalar pause flag.
+                checked!(unsafe { Host_TryIndex(CL_PacketPause, paused as i32) });
             }
-            Banner => checked!(Host_TryServerBanner(packet.s, (*F.active != 0 && *F.playback == 0) as i32)),
+            // SAFETY: The banner text is fresh MSG storage. Snapshot connection
+            // state before the synchronous host report.
+            Banner => checked!(unsafe { Host_TryServerBanner(packet.s, (*F.active != 0 && *F.playback == 0) as i32) }),
             Intermission => {
-                checked!(Host_TryIndex(CL_SetupIntermission, packet.x));
-                CL_RecalcView();
+                // SAFETY: The intermission action supplies the decoded episode byte.
+                checked!(unsafe { Host_TryIndex(CL_SetupIntermission, packet.x) });
+                // SAFETY: The client view is live after the intermission callback.
+                unsafe { CL_RecalcView(); }
             }
             ModName => report!(Host_TryPacketDebug, c"Server gamedir: %s\n", F.mod_name),
-            Plaque => checked!(Host_TryPlaque(packet.x)),
-            BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.z),
-            BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.z),
-            Skin => checked!(Host_TryPlayerSkin(packet.num - 1)),
-            InventoryCount => checked!(Host_TryInventoryCount(packet.x, packet.y)),
+            BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.sound.index),
+            BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.sound.index),
+            // SAFETY: The validated player entity maps to its zero-based GL slot.
+            Skin => checked!(unsafe { Host_TryPlayerSkin(packet.num - 1) }),
+            // SAFETY: Artifact IDs are bounded by the shared inventory decoder.
+            InventoryCount => checked!(unsafe { Host_TryInventoryCount(packet.x, packet.y) }),
             BeginInfo => {
-                if *F.active == 0 { checked!(Host_TryResetMapReport()); }
+                // SAFETY: The live server controls are read before each callback.
+                if unsafe { *F.active } == 0 { checked!(unsafe { Host_TryResetMapReport() }); }
                 report!(Host_TryPacketTrace, c"Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
-                if *F.playback != 0 { invoke!(SCR_BeginLoadingPlaque); }
+                // SAFETY: The host report may have changed playback.
+                if unsafe { *F.playback } != 0 { invoke!(SCR_BeginLoadingPlaque); }
                 invoke!(CL_ClearState);
             }
             WorldName => report!(Host_TryPacketMap, c"World model: %s\n", packet.s),
@@ -2085,20 +3197,28 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 packet.models - 1, MODELS - 1, packet.sounds - 1, packet.x - 1),
             PlayerModels => {
                 for i in 0..5 {
-                    let slot = &raw mut player_models[i];
-                    if Game_ClassAvailable(i as i32 + 1) != 0 {
-                        checked!(Host_TryFindModel(CL_ClassModel(i as i32), slot));
-                    } else { *slot = ptr::null_mut(); }
+                    // SAFETY: The five class-model slots have fixed addresses.
+                    let slot = unsafe { &raw mut player_models[i] };
+                    // SAFETY: Class availability expects one-based indices 1..=5.
+                    if unsafe { Game_ClassAvailable(i as i32 + 1) } != 0 {
+                        // SAFETY: The matching zero-based class path is terminated and
+                        // the checked callback fills only this fixed model slot.
+                        checked!(unsafe { Host_TryFindModel(CL_ClassModel(i as i32), slot) });
+                    } else { unsafe { *slot = ptr::null_mut(); } }
                 }
             }
             FinishInfo => {
-                CL_RecalcView();
+                // SAFETY: All server-info actions have released their client borrows.
+                unsafe { CL_RecalcView(); }
                 invoke!(GL_PostProcess_ResetWaterwarpPreview);
             }
-            PollMessage => checked!(Host_TryPollMessage(&mut packet.x)),
+            // SAFETY: Poll receives a stack output only, never a payload borrow.
+            PollMessage => checked!(unsafe { Host_TryPollMessage(&mut packet.x) }),
             SendNop => {
-                checked!(Host_TryPacketTrace(c"Sending keepalive to server\n".as_ptr()));
-                checked!(Host_TrySendNop());
+                // SAFETY: The trace consumes a static string before the send.
+                checked!(unsafe { Host_TryPacketTrace(c"Sending keepalive to server\n".as_ptr()) });
+                // SAFETY: The packet has been restored before sending the keepalive.
+                checked!(unsafe { Host_TrySendNop() });
             }
         }
     }

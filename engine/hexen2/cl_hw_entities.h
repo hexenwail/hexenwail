@@ -29,12 +29,20 @@ typedef struct
 
 _Static_assert(sizeof(hwcl_entity_state_t) == 84 && HWCL_MAX_ENTITIES == 768 && HWCL_MAX_CLIENTS == 32,
                "cl_entities_hw.rs entity layout");
+
+typedef struct
+{
+	int entity, slot, height; /* slot -1 leaves player camera fields alone */
+} hwcl_camera_t;
+
+hwcl_camera_t HWCL_Camera (int view, int local, int spectator, int crouched, int dead);
+
 /* Numbered: a complete table; otherwise a single static. */
 void HWCL_ReadBaseline (hwcl_entity_state_t *out, int numbered);
 int HWCL_ReadPacketEntities (hwcl_entity_state_t *entities, const hwcl_entity_state_t *baselines,
                              int *sequence, int incoming, int delta);
-int HWCL_ReadPlayer (hwcl_entity_state_t *players, hwcl_entity_state_t *discard);
-/* Active packet origin, or NULL. Borrowed until the next state update. */
-const float *HWCL_EventOrigin (const hwcl_entity_state_t *players,
-                               const hwcl_entity_state_t *entities, int number);
+/* Only a complete local record returns a prediction sample. */
+const hwcl_entity_state_t *HWCL_ReadPlayer (hwcl_entity_state_t *players,
+		hwcl_entity_state_t *discard, int local, int *dead, int *crouched);
+void HWCL_PublishPlayerView (const hwcl_entity_state_t *players, int view);
 #endif

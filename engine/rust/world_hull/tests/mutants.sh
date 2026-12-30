@@ -61,6 +61,6 @@ both|point-width|world_hull|if size[0] < 3.0 {|if size[0] <= 3.0 {
 both|half-height|world_hull|size[2] <= 28.0 {|size[2] < 28.0 {
 h2|pentacle-width|world_hull|size[0] <= 8.0|size[0] < 8.0
 hw|pentacle-in-hw|world_hull|false;|true;
-h2|monster-x|world_hull|*offset.add(0) = 0.0;|*offset.add(0) = 1.0;
+h2|monster-x|world_hull|store(0, 0.0);|store(0, 1.0);
 both|fatal-text|world_hull|c"SOLID_BSP with a non bsp model"|c"SOLID_BSP with a non brush model"
 MUTANTS

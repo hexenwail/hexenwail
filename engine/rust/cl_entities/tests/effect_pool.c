@@ -6,8 +6,8 @@
 #include <assert.h>
 
 int CL_TryParseEffect (void);
-int CL_TryParseHWEffect (int type);
-int CL_TryMultiHWEffect (const vec3_t origin, const vec3_t velocity, const int slots[3]);
+int CL_TryParseHWEffect (const byte *packet, int size, hw_start_result_t *result);
+int CL_TryMultiHWEffect (int *unknown);
 int CL_TryUpdateEffects (void);
 
 viddef_t vid;
@@ -50,6 +50,15 @@ void CL_Muzzle_NewHWEffect (int index)
 {
 	assert (cl.Effects[index].type != CE_NONE);
 	hw_starts++;
+}
+
+static int moves;
+static entity_t *raven;
+void CL_Muzzle_HWEffectMoved (int idx, const entity_t *ent)
+{
+	assert (idx == 85 && ent == raven);
+	assert (ent->origin[0] == 5);
+	moves++;
 }
 
 void R_ParticleExplosion (vec3_t pos)
@@ -159,17 +168,20 @@ static void h2_pool (void)
 
 static void hw_star (int index)
 {
+	hw_start_result_t result;
 	byte record[21] = {index, 42}; /* HW missile star: point and velocity */
 	record[20] = 0xab;
 	read_record (record, sizeof(record));
-	assert (CL_TryParseHWEffect (CE_HW_MISSILESTAR) == 0);
+	assert (CL_TryParseHWEffect (record, sizeof(record), &result) == 0);
+	assert (result.known_layout && result.wire == -1);
 	check_end ();
 }
 
 static void hw_pool (void)
 {
-	const int slots[] = {85, 86, 87};
-	const vec3_t start = {5, 6, 7}, velocity = {8, 0, 0};
+	int unknown;
+	/* Type, origin, velocity, three independent slot IDs and a sentinel. */
+	byte volley[] = {53, 40,0, 48,0, 56,0, 64,0, 0,0, 0,0, 85,86,87, 0xab};
 	CL_ClearEffects ();
 	cl_numvisedicts = 0;
 	for (int i = 0; i < 85; ++i)
@@ -179,9 +191,27 @@ static void hw_pool (void)
 	hw_star (85);
 	check_type (85, CE_NONE);
 	assert (loads == before && hw_starts == 85);
+	for (int type = 0; type <= 255; ++type) {
+		if (type == 53)
+			continue;
+		byte invalid[] = {type, 0xab};
+		read_record (invalid, sizeof(invalid));
+		assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == type);
+		check_end ();
+		assert (loads == before && blasts == 0 && hw_starts == 85);
+	}
 	/* Three separate raven effects, not a single three-child star: the
 	 * first succeeds, its siblings fail, and the batch still sparks. */
-	assert (CL_TryMultiHWEffect (start, velocity, slots) == 0);
+	for (int cut = 0; cut < 16; ++cut) {
+		read_record (volley, cut);
+		assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == -1 && msg_badread);
+		assert (loads == before && blasts == 0 && hw_starts == 85);
+		check_type (85, CE_NONE);
+		check_type (0, CE_HW_MISSILESTAR);
+	}
+	read_record (volley, sizeof(volley));
+	assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == -1);
+	check_end ();
 	check_type (85, CE_HW_RAVENPOWER);
 	check_type (86, CE_NONE);
 	check_type (87, CE_NONE);
@@ -190,18 +220,127 @@ static void hw_pool (void)
 	host_frametime = 0.25;
 	assert (CL_TryUpdateEffects () == 0 && cl_numvisedicts == 256);
 	assert (cl_visedicts[255] == CL_EffectMissileEntity (85, 0));
-	CL_EndHWEffect (85);
-	CL_EndHWEffect (85);
+	byte ends[] = {85, 85, 0, 0xab};
+	read_record (ends, 0);
+	assert (!CL_EndHWEffect () && msg_badread && msg_readcount == 0);
+	check_type (85, CE_HW_RAVENPOWER);
+	read_record (ends, sizeof(ends));
+	msg_badread = true;
+	assert (!CL_EndHWEffect () && msg_readcount == 1 && blasts == 1);
+	check_type (85, CE_HW_RAVENPOWER);
+	read_record (ends, sizeof(ends));
+	assert (CL_EndHWEffect ());
+	assert (CL_EndHWEffect ());
 	check_type (85, CE_NONE);
 	assert (!CL_EffectMissileEntity (85, 0) && blasts == 2 && blast[0] == 7);
-	CL_EndHWEffect (0);
+	assert (CL_EndHWEffect ());
+	check_end ();
+	check_type (0, CE_NONE);
+	assert (blasts == 2);
 	hw_star (87);
 	check_type (87, CE_HW_MISSILESTAR);
 	assert (cl.Effects[87].ef.Star.entity_index == 0 && hw_starts == 86);
-	assert (CL_TryMultiHWEffect (start, velocity, slots) == 0);
+	read_record (volley, sizeof(volley));
+	assert (CL_TryMultiHWEffect (&unknown) == 0 && unknown == -1);
+	check_end ();
 	check_type (85, CE_HW_RAVENPOWER);
 	check_type (86, CE_NONE);
 	check_type (87, CE_HW_RAVENPOWER);
+
+	/* PF_turneffect: slot, legacy float time, signed origin and velocity. */
+	byte turn[] = {85, 0,0,128,63, 8,0, 240,255, 24,0, 32,0, 0,0, 248,255, 0xab};
+	raven = CL_EffectMissileEntity (85, 0);
+	for (int cut = 0; cut < 17; cut++) {
+		read_record (turn, cut);
+		assert (!CL_TurnHWEffect () && msg_badread);
+		assert (!moves && raven->origin[0] == 5 && cl.Effects[85].ef.Missile.velocity[0] == 8);
+	}
+	read_record (turn, sizeof(turn));
+	assert (CL_TurnHWEffect ());
+	check_end ();
+	assert (moves == 1 && raven->origin[0] == 1 && raven->origin[1] == -2 && raven->origin[2] == 3);
+	assert (cl.Effects[85].ef.Missile.origin[0] == 5);
+	assert (cl.Effects[85].ef.Missile.velocity[0] == 4 && cl.Effects[85].ef.Missile.velocity[2] == -1);
+	turn[0] = 86; /* vacant slots still consume the full record */
+	read_record (turn, sizeof(turn));
+	assert (CL_TurnHWEffect () && moves == 1);
+	check_end ();
+}
+
+static void hw_updates (void)
+{
+	const int wire[] = {44, 52, 54};
+	hw_start_result_t result;
+	byte start[] = {255, 49, 8, 0, 16, 0, 24, 0, 0, 0, 7, 0xab};
+	byte chain[] = {255, 49, 0x23, 0x41, 0xab};
+	CL_ClearEffects ();
+	cl_numvisedicts = 0;
+	read_record (start, sizeof(start));
+	assert (CL_TryParseHWEffect (start, sizeof(start), &result) == 0);
+	assert (result.known_layout && result.wire == -1);
+	check_end ();
+	check_type (255, CE_HW_SCARABCHAIN);
+	assert (cl.Effects[255].ef.Chain.origin[0] == 1 && cl.Effects[255].ef.Chain.tag == 7);
+	for (int cut = 0; cut < 11; ++cut) {
+		read_record (start, cut);
+		assert (CL_TryParseHWEffect (start, cut, &result) == 0 && msg_badread);
+		assert (msg_readcount == (cut < 2 ? cut : 2));
+		assert (cl.Effects[255].ef.Chain.tag == 7);
+	}
+	byte unknown[] = {255, 200, 0xab};
+	read_record (unknown, sizeof(unknown));
+	assert (CL_TryParseHWEffect (unknown, sizeof(unknown), &result) == 0);
+	assert (!result.known_layout && result.wire == 200);
+	check_end ();
+	assert (cl.Effects[255].ef.Chain.tag == 7);
+	for (int cut = 0; cut < 4; ++cut) {
+		read_record (chain, cut);
+		assert (CL_UpdateHWEffect () == -1);
+		assert (msg_badread && msg_readcount == (cut < 2 ? cut : 2));
+		assert (!cl.Effects[255].ef.Chain.owner);
+	}
+	read_record (chain, sizeof(chain));
+	assert (CL_UpdateHWEffect () == -1);
+	check_end ();
+	assert (cl.Effects[255].ef.Chain.owner == 0x123 && cl.Effects[255].ef.Chain.material == 4);
+	assert (cl.Effects[255].ef.Chain.state == 1);
+
+	/* Header-only types include zero, known starts, and unknown IDs. */
+	for (int type = 0; type <= 255; ++type) {
+		byte header[] = {255, type, 0xab};
+		if (type == 44 || type == 49 || type == 52 || type == 54)
+			continue;
+		read_record (header, sizeof(header));
+		assert (CL_UpdateHWEffect () == type);
+		check_end ();
+		assert (cl.Effects[255].ef.Chain.owner == 0x123);
+	}
+
+	/* Late packets for a replaced slot must drain without changing it. */
+	for (int t = 0; t < 3; ++t) {
+		for (int cmd = 0; cmd < 256; ++cmd) {
+			byte record[12] = {255, wire[t], cmd};
+			int size = 2 + (t == 2 ? (cmd ? 9 : 8) : ((cmd & 129) == 128 ? 9 : 3));
+			record[size] = 0xab;
+			for (int cut = 0; cut < size; ++cut) {
+				read_record (record, cut);
+				assert (CL_UpdateHWEffect () == -1);
+				assert (msg_badread && msg_readcount <= cut);
+			}
+			read_record (record, size + 1);
+			assert (CL_UpdateHWEffect () == -1);
+			check_end ();
+			check_type (255, CE_HW_SCARABCHAIN);
+			assert (cl.Effects[255].ef.Chain.owner == 0x123);
+		}
+	}
+	/* Three rendered bolts, but the fifth turned bit adds an unused pose. */
+	byte volley[23] = {1, 52, [10] = 3, 17, 16, 7, [22] = 0xab};
+	read_record (volley, sizeof(volley));
+	assert (CL_TryParseHWEffect (volley, sizeof(volley), &result) == 0);
+	assert (result.known_layout && result.wire == -1);
+	check_end ();
+	check_type (1, CE_HW_XBOWSHOOT);
 }
 
 /* The production archive owns main. Wrap only the executable entry point. */
@@ -209,6 +348,7 @@ int __wrap_main (void)
 {
 	h2_pool ();
 	hw_pool ();
+	hw_updates ();
 	puts ("PASS: persistent H2 and HW effect pools");
 	return 0;
 }

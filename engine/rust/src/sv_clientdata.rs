@@ -4,33 +4,62 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_center::center_axis;
 
+mod delta {
+    #![forbid(unsafe_code)]
+
+    // Compare before integer conversion: fractional and NaN scores stay dirty.
+    pub(super) fn frags_changed(cached: i32, current: f32) -> bool {
+        cached as f32 != current
+    }
+
+    pub(super) fn damaged(take: f32, save: f32) -> bool {
+        take != 0.0 || save != 0.0
+    }
+}
+
 /// Append as one write so the destination's overflow policy applies to the
 /// whole record. The source remains staged for subsequent recipients.
+///
+/// # Safety
+/// `src` must describe readable bytes disjoint from the initialized,
+/// exclusively writable `dst` buffer and its backing storage.
 pub(crate) unsafe fn append(dst: *mut SizeBufC, src: *const SizeBufC) {
-    SZ_Write(dst, (*src).data.cast(), (*src).cursize);
+    // SAFETY: the source remains live and separate through the copy.
+    unsafe { SZ_Write(dst, (*src).data.cast(), (*src).cursize) };
 }
 
 /// HW stages each spawned client's datagram immediately after its reliable
 /// bytes. Do not split these into two passes: overflow order is observable.
+///
+/// # Safety
+/// `reliable` must remain initialized and writable through the pass.
+/// Each recipient must meet `append`'s destination contract when yielded.
 pub(crate) unsafe fn distribute<T>(
     reliable: *mut SizeBufC,
     recipients: impl Iterator<Item = (T, *mut SizeBufC)>,
     after_reliable: impl Fn(T),
 ) {
     for (client, msg) in recipients {
-        append(msg, reliable);
+        // SAFETY: the staged record and this recipient are disjoint.
+        unsafe { append(msg, reliable) };
         after_reliable(client);
     }
-    SZ_Clear(reliable);
+    // SAFETY: the host retains the staging buffer across callbacks.
+    unsafe { SZ_Clear(reliable) };
 }
 
-/// Compare before integer conversion: fractional and NaN scores stay dirty.
 /// HW can change host_client during a write, so resolve its fields afresh
 /// and commit the cache only after the last recipient's complete record.
+///
+/// # Safety
+/// `cached` must resolve live writable score storage and each yielded
+/// message must be initialized and writable through its record.
 pub(crate) unsafe fn update_frags(
     opcode: i32,
     slot: i32,
@@ -41,20 +70,31 @@ pub(crate) unsafe fn update_frags(
 ) {
     use crate::c_cast::cvt_c;
 
-    if *cached() as f32 == frags() {
+    // SAFETY: read only the current slot's cache before any callback.
+    let old = unsafe { *cached() };
+    if !delta::frags_changed(old, frags()) {
         return;
     }
     for msg in recipients {
-        MSG_WriteByte(msg, opcode);
-        MSG_WriteByte(msg, slot);
-        MSG_WriteShort(msg, cvt_c(frags()));
+        // SAFETY: this recipient owns a live message through the record.
+        unsafe {
+            MSG_WriteByte(msg, opcode);
+            MSG_WriteByte(msg, slot);
+            MSG_WriteShort(msg, cvt_c(frags()));
+        }
         write_extra(msg);
     }
-    *cached() = cvt_c(frags());
+    let score = cvt_c(frags());
+    // SAFETY: resolve the writable slot again after the final callback.
+    unsafe { *cached() = score };
 }
 
 /// Consume the request after all three writes, even if the datagram is lost.
 /// The host selects its angle codec only when it has a pending request.
+///
+/// # Safety
+/// `msg` must be writable. The request flag and angle vector must remain
+/// writable and readable respectively across all the angle writes.
 pub(crate) unsafe fn write_setangle(
     msg: *mut SizeBufC,
     opcode: i32,
@@ -62,15 +102,22 @@ pub(crate) unsafe fn write_setangle(
     angles: *const [f32; 3],
     write_angle: impl Fn(f32),
 ) {
-    MSG_WriteByte(msg, opcode);
+    // SAFETY: the host supplies the initialized message for this record.
+    unsafe { MSG_WriteByte(msg, opcode) };
     for i in 0..3 {
-        write_angle((*angles)[i]);
+        // SAFETY: read one of the three live components, retaining no borrow.
+        write_angle(unsafe { (*angles)[i] });
     }
-    *fixangle = 0.0;
+    // SAFETY: the request belongs to the still-live player edict.
+    unsafe { *fixangle = 0.0 };
 }
 
 /// Resolve the host-specific inflictor only on a hit. Keep each write
 /// separate: an allowed overflow can restart the buffer mid-record.
+///
+/// # Safety
+/// `msg` must be initialized and writable. Both damage fields must stay
+/// writable and the returned inflictor vectors readable through the record.
 pub(crate) unsafe fn write_damage(
     msg: *mut SizeBufC,
     opcode: i32,
@@ -81,16 +128,27 @@ pub(crate) unsafe fn write_damage(
     use crate::c_cast::cvt_c;
     use crate::msg_io::MSG_WriteCoord;
 
-    if *take == 0.0 && *save == 0.0 {
+    // SAFETY: both damage fields belong to the live player.
+    let hit = unsafe { delta::damaged(*take, *save) };
+    if !hit {
         return;
     }
     let (origin, mins, maxs) = inflictor();
-    MSG_WriteByte(msg, opcode);
-    MSG_WriteByte(msg, cvt_c(*save));
-    MSG_WriteByte(msg, cvt_c(*take));
-    for i in 0..3 {
-        MSG_WriteCoord(msg, center_axis((*origin)[i], (*mins)[i], (*maxs)[i]));
+    // SAFETY: the player's fields stay live across the individual writes.
+    unsafe {
+        MSG_WriteByte(msg, opcode);
+        MSG_WriteByte(msg, cvt_c(*save));
+        MSG_WriteByte(msg, cvt_c(*take));
     }
-    *take = 0.0;
-    *save = 0.0;
+    for i in 0..3 {
+        // SAFETY: all three vectors contain this axis and outlive the write.
+        let coord = unsafe { center_axis((*origin)[i], (*mins)[i], (*maxs)[i]) };
+        // SAFETY: the message remains writable for each coordinate.
+        unsafe { MSG_WriteCoord(msg, coord) };
+    }
+    // SAFETY: consume the live player's fields only after all writes.
+    unsafe {
+        *take = 0.0;
+        *save = 0.0;
+    }
 }

@@ -56,12 +56,12 @@ while IFS='@' read -r file VARIANT name before after; do
     esac
     count=$((count+1))
 done <<'MUTANTS'
-net_dgrm_h2@client@JS width@is_js19(protocol) { 1024 }@is_js19(protocol) { 1025 }
+net_dgrm_h2@client@JS width@{ MAX_DATAGRAM_OLD } else@{ MAX_DATAGRAM_OLD + 1 } else
 net_dgrm_h2@h2ded@EOM boundary@if len == remaining@if len < remaining
 net_dgrm_h2@client@timeout equality@last_send_time > 1.0@last_send_time >= 1.0
 net_dgrm_h2@h2ded@resend sequence@seq = seq.wrapping_sub(1)@seq = seq.wrapping_sub(2)
-net_dgrm_h2@client@pending continuation@(*sock).send_next = 1;@(*sock).send_next = 0;
-net_dgrm_h2@h2ded@ACK shift@buf.add(width), buf, remaining@buf.add(width - 1), buf, remaining
+net_dgrm_h2@client@pending continuation@sock.send_next = 1;@sock.send_next = 0;
+net_dgrm_h2@h2ded@ACK shift@width..width + remaining@width - 1..width - 1 + remaining
 net_dgrm_h2@client@stale ACK log@Stale ACK received@Old ACK received
 net_dgrm_h2@h2ded@ACK destination@HEADER as c_int, &raw mut from.0@HEADER as c_int, &raw mut (*sock).addr
 net_dgrm_h2@client@duplicate count@duplicates.wrapping_add(1)@duplicates.wrapping_add(2)
@@ -71,12 +71,12 @@ net_dgrm_h2@h2ded@debug fatal@zero length message@empty message
 net_dgrm_h2@client@malformed length@total > n as usize@total > n as usize + 1
 net_dgrm_control@client@listen state@listen.unwrap()(state)@listen.unwrap()(1 - state)
 net_dgrm_control@h2ded@stats counter@h2_dgram.packets_resent as c_int@h2_dgram.packets_sent as c_int
-net_dgrm_control@client@ban mask@ip & BAN_MASK == BAN_ADDR@ip == BAN_ADDR
+net_dgrm_control@client@ban mask@ip & mask == banned@ip == banned
 net_dgrm_control@h2ded@player ordinal@if active == number@if i == number
 net_dgrm_control@client@reply version@MSG_WriteByte(msg(), VERSION)@MSG_WriteByte(msg(), VERSION + 1)
 net_dgrm_control@h2ded@reconnect boundary@connecttime < 2.0@connecttime <= 2.0
 net_dgrm_control/client@client@handshake retries@for retry in 0..3@for retry in 0..2
-net_dgrm_control/client@client@poll interval@        SchedulePollProcedure(&raw mut RULE_POLL, 0.05);@        SchedulePollProcedure(&raw mut RULE_POLL, 0.1);
+net_dgrm_control/client@client@poll interval@        unsafe { SchedulePollProcedure(&raw mut RULE_POLL, 0.05); }@        unsafe { SchedulePollProcedure(&raw mut RULE_POLL, 0.1); }
 MUTANTS
 (( survived == 0 )) || { echo "FAIL: $survived of $count survived"; exit 1; }
 echo "PASS: all $count killed"

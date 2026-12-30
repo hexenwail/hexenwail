@@ -527,6 +527,9 @@ static inline void R_DlightModelOrigin (const struct entity_s *e, const vec3_t w
 // cl_main
 //
 dlight_t *CL_AllocDlight (int key);
+#ifdef H2W_INTEGRATED
+void HWCL_MuzzleLight (dlight_t *dl, const vec3_t origin, const vec3_t forward, double now);
+#endif
 void	CL_DecayLights (void);
 
 void CL_ClearState (void);
@@ -636,6 +639,7 @@ void CL_SetupIntermission (int n);
 // cl_parse_h2.rs
 //
 void CL_ParseServerMessage (void);
+void CL_MessageReceived (double arrival);
 void CL_PlayMapMusic (void);
 
 extern	int		cl_protocol;	/* protocol version used by the server */
@@ -652,7 +656,6 @@ void V_UpdatePalette (void);
 void V_Register (void);
 void V_ParseDamage (void);
 void V_ResetPunchAngle (void);
-void V_SetPunchAngle (float pitch);
 void V_DecayPunchAngle (void);
 void V_SetContentsColor (int contents);
 
@@ -662,13 +665,12 @@ void V_SetContentsColor (int contents);
 void CL_ClearEffects (void);
 void CL_EndEffect (void);
 void CL_ParseEffect (void);
-void CL_ParseHWEffect (int type);
-void CL_EndHWEffect (int idx);
-void CL_UpdateHWEffect (int idx, int type, int command,
-		float value, const vec3_t angles, const vec3_t origin, int extra);
-void CL_TurnHWEffect (int idx, const vec3_t origin, const vec3_t velocity);
-void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
-		const int slots[3]);
+typedef struct { int wire, known_layout; } hw_start_result_t;
+hw_start_result_t CL_ParseHWEffect (const byte *packet, int size);
+qboolean CL_EndHWEffect (void);
+int CL_UpdateHWEffect (void); /* ignored wire ID or -1; check msg_badread */
+qboolean CL_TurnHWEffect (void);
+int CL_MultiHWEffect (void); /* unknown wire ID or -1; check msg_badread */
 void CL_UpdateEffects (void);
 /* The entity effect idx draws its missile part with, or NULL: the crossbow's
  * bolt part, any other missile effect's one missile at part 0 (cl_muzzle). */

@@ -26,52 +26,40 @@
 // The source must name a NUL-terminated C string; as in the C original,
 // overlapping source and destination are outside the function's contract.
 
-use core::ffi::c_char;
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use core::ffi::{c_char, CStr};
+
+/// Reserve the terminator first. None means not even a NUL can be written.
+#[forbid(unsafe_code)]
+fn copy_len(slen: usize, siz: usize) -> Option<usize> {
+    let room = siz.checked_sub(1)?;
+    Some(slen.min(room))
+}
 
 /// `q_strlcpy` from common/strlcpy.c.
 ///
-/// This deliberately follows the C loop rather than using a slice: callers
-/// supply raw C strings, `size == 0` must not touch `dst`, and the return value
-/// must be the complete source length even when the destination truncates.
+/// Returns the full source length, even on truncation.
+///
+/// # Safety
+/// `src` must be a stable, readable NUL-terminated string in one allocation.
+/// For nonzero `siz`, `dst` must be writable for `siz` disjoint bytes; they
+/// need not be initialized. For zero `siz`, `dst` may be null.
 #[no_mangle]
 pub unsafe extern "C" fn q_strlcpy(
     dst: *mut c_char,
     src: *const c_char,
     siz: usize,
 ) -> usize {
-    let mut d = dst;
-    let mut s = src;
-    let mut n = siz;
-
-    if n != 0 {
-        loop {
-            n -= 1;
-            if n == 0 {
-                break;
-            }
-
-            let byte = *s;
-            *d = byte;
-            d = d.add(1);
-            s = s.add(1);
-            if byte == 0 {
-                break;
-            }
+    // SAFETY: the caller supplies a live string through the first NUL.
+    let slen = unsafe { CStr::from_ptr(src) }.to_bytes().len();
+    if let Some(n) = copy_len(slen, siz) {
+        // SAFETY: n <= slen and n < siz. The ranges are disjoint and the
+        // destination has room for both the prefix and the terminator.
+        unsafe {
+            core::ptr::copy_nonoverlapping(src, dst, n);
+            *dst.add(n) = 0;
         }
     }
-
-    if n == 0 {
-        if siz != 0 {
-            *d = 0;
-        }
-        loop {
-            let byte = *s;
-            s = s.add(1);
-            if byte == 0 {
-                break;
-            }
-        }
-    }
-
-    s.offset_from(src) as usize - 1
+    slen
 }

@@ -19,7 +19,9 @@ The replay guards both source and destination, checks pointer identity, and
 varies external offsets from 0 to 15. A separate grid checks all cursors and
 reservation sizes at capacities 1–32. It excludes a trailing-NUL replacement
 that would restart after overflow: C backs up one byte before the buffer in
-that case. Inputs never overlap, and sizes and cursor sums fit in `int`.
+that case. A Rust-only regression checks that restart preserves the guard
+byte, overflow flag, cursor and in-buffer suffix without replaying the invalid
+C write. Inputs never overlap, and sizes and cursor sums fit in `int`.
 
 `engine/rust/sizebuf/tests/mutants.sh` mutates only a temporary copy. The live
 harness and the release replay both killed the same 22 mutants:

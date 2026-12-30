@@ -5,6 +5,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 use core::ffi::c_int;
 #[cfg(any(feature = "sv_main_ents", feature = "sv_ents_hw"))]
 use core::ffi::c_long;

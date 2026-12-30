@@ -26,6 +26,8 @@
 //     depends on which assignment happens first, and the C order is the
 //     contract.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 /// `link_t` from engine/h2shared/link_ops.h: two self-referential pointers,
 /// `prev` first.  C stores them as `struct link_s *`, so this is a plain
 /// `#[repr(C)]` pair of raw pointers -- no Rust reference is ever formed,
@@ -67,30 +69,54 @@ pub extern "C" fn LinkC_offsetof_next() -> usize {
 }
 
 /// `ClearLink` -- C: `l->prev = l->next = l;`
+///
+/// # Safety
+/// `l` must be aligned and writable for one link, with no concurrent access.
 #[no_mangle]
 pub unsafe extern "C" fn ClearLink(l: *mut LinkC) {
-    (*l).next = l;
-    (*l).prev = l;
+    // SAFETY: both fields are writable, including in a fresh, uninitialized link.
+    unsafe { (*l).next = l; }
+    // SAFETY: setting next did not invalidate the storage for prev.
+    unsafe { (*l).prev = l; }
 }
 
 /// `RemoveLink` -- C: `l->next->prev = l->prev; l->prev->next = l->next;`
 ///
 /// `l` is left alone, and the second statement re-reads `l->prev` after the
 /// first one may have written it, exactly as the C does.
+///
+/// # Safety
+/// `l` must be a readable link. Its neighbors must be live, aligned links
+/// writable at the indicated fields, including after the first write. The
+/// caller must serialize access to the links; self-links are allowed.
 #[no_mangle]
 pub unsafe extern "C" fn RemoveLink(l: *mut LinkC) {
-    (*(*l).next).prev = (*l).prev;
-    (*(*l).prev).next = (*l).next;
+    // SAFETY: the successor's prev field is writable under the list contract.
+    unsafe { (*(*l).next).prev = (*l).prev; }
+    // SAFETY: the re-read predecessor has a writable next field, even on alias.
+    unsafe { (*(*l).prev).next = (*l).next; }
 }
 
 /// `InsertLinkBefore` -- C: `l->next = before; l->prev = before->prev;
 /// l->prev->next = l; l->next->prev = l;`
+///
+/// # Safety
+/// The caller must serialize access to live, aligned links. `l` is writable,
+/// `before` has a readable and writable prev, and its predecessor has a
+/// writable next. The links may alias.
 #[no_mangle]
 pub unsafe extern "C" fn InsertLinkBefore(l: *mut LinkC, before: *mut LinkC) {
-    (*l).next = before;
-    (*l).prev = (*before).prev;
-    (*(*l).prev).next = l;
-    (*(*l).next).prev = l;
+    // SAFETY: initialize l from the supplied link and its live predecessor.
+    unsafe {
+        (*l).next = before;
+        (*l).prev = (*before).prev;
+    }
+    // SAFETY: these neighbor fields are writable. Reload next in case the
+    // predecessor was l itself, making l the new target of the second write.
+    unsafe {
+        (*(*l).prev).next = l;
+        (*(*l).next).prev = l;
+    }
 }
 
 /// `InsertLinkAfter` -- C: `l->next = after->next; l->prev = after;
@@ -99,10 +125,22 @@ pub unsafe extern "C" fn InsertLinkBefore(l: *mut LinkC, before: *mut LinkC) {
 /// No engine caller uses this one today (world.c links everything through
 /// InsertLinkBefore); it is part of the ABI and is kept switchable with the
 /// rest.
+///
+/// # Safety
+/// The caller must serialize access to live, aligned links. `l` is writable,
+/// `after` has a readable and writable next, and its successor has a writable
+/// prev. The links may alias.
 #[no_mangle]
 pub unsafe extern "C" fn InsertLinkAfter(l: *mut LinkC, after: *mut LinkC) {
-    (*l).next = (*after).next;
-    (*l).prev = after;
-    (*(*l).prev).next = l;
-    (*(*l).next).prev = l;
+    // SAFETY: read the successor before writing l, which may alias after.
+    unsafe {
+        (*l).next = (*after).next;
+        (*l).prev = after;
+    }
+    // SAFETY: both neighbor fields are writable. When after == l the first
+    // assignment redirects the second one to l's own writable prev field.
+    unsafe {
+        (*(*l).prev).next = l;
+        (*(*l).next).prev = l;
+    }
 }

@@ -75,6 +75,25 @@ int Host_TryPlaque (int index)
 {
 	HOST_CALLBACK (SCR_SetPlaqueMessage (index >= 0 ? Host_GetString (index) : ""));
 }
+#ifdef H2W_INTEGRATED
+/* The mask must also be cleared when a console callback aborts. */
+static int Host_HWPrint (int level, const char *text, int index)
+{
+	HOST_CALLBACK (
+		if (index >= 0) text = Host_GetString (index);
+		if (level == 3) { /* PRINT_CHAT */
+			S_LocalSound ("misc/talk.wav");
+			con_ormask = 256;
+		}
+		Con_Printf ("%s", text));
+}
+int Host_TryHWPrint (int level, const char *text, int index)
+{
+	int status = Host_HWPrint (level, text, index);
+	con_ormask = 0;
+	return status;
+}
+#endif
 int Host_TryPlayerSkin (int slot)
 {
 #ifdef GLQUAKE

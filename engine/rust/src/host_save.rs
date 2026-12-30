@@ -9,6 +9,8 @@
 // Each command, nested hub restore and worker commit has its own stack cursor.
 // The listen host catches frame aborts beneath checked Rust operations.
 // The worker borrows only its immutable snapshot, never live server state.
+// The replay include!s this source at crate root, so put the unsafe-op lint
+// on the adapters rather than using an inner attribute at the include site.
 
 use core::ffi::{c_char, c_int, c_void, CStr};
 
@@ -41,17 +43,57 @@ pub struct Snapshot {
     userdir: [c_char; 256],
 }
 
-fn comment(level: &[u8], date: &[u8]) -> [u8; COMMENT + 1] {
-    let mut text = [b'_'; COMMENT + 1];
-    let copy = |out: &mut [u8], input: &[u8]| {
-        for (dst, &src) in out.iter_mut().zip(input) {
-            if src != b' ' { *dst = src; }
+#[forbid(unsafe_code)]
+mod codec {
+    use super::{c_char, Phase, BLOCK, COMMENT};
+    use core::mem::MaybeUninit;
+
+    pub(super) fn comment(level: &[u8], date: &[u8]) -> [u8; COMMENT + 1] {
+        let mut text = [b'_'; COMMENT + 1];
+        let copy = |out: &mut [u8], input: &[u8]| {
+            for (dst, &src) in out.iter_mut().zip(input) {
+                if src != b' ' { *dst = src; }
+            }
+        };
+        copy(&mut text[..20], level);
+        copy(&mut text[21..37], date);
+        text[COMMENT] = 0;
+        text
+    }
+
+    pub(super) fn title(out: &mut [MaybeUninit<u8>; COMMENT + 1], name: &[u8]) {
+        let len = name.len().min(COMMENT);
+        for (dst, &c) in out.iter_mut().zip(&name[..len]) {
+            dst.write(if c == b'_' { b' ' } else { c });
         }
-    };
-    copy(&mut text[..20], level);
-    copy(&mut text[21..37], date);
-    text[COMMENT] = 0;
-    text
+        out[len].write(0);
+    }
+
+    // Consume the closing brace, but not the following whitespace. A brace
+    // in the last available byte is still an overflow in Raven's reader.
+    pub(super) fn block(out: &mut [MaybeUninit<c_char>; BLOCK], mut next: impl FnMut() -> i32) -> Phase {
+        let mut len = 0;
+        while len < BLOCK - 1 {
+            let c = next();
+            if c <= 0 { break; }
+            out[len].write(c as c_char);
+            len += 1;
+            if c == b'}' as i32 { break; }
+        }
+        if len == BLOCK - 1 { return Phase::BlockOverflow; }
+        out[len].write(0);
+        Phase::Token
+    }
+
+    #[cfg(all(not(test), feature = "sv_main_inv"))]
+    pub(super) fn paths(sd: &mut super::Snapshot, dest: &[u8], user: &[u8]) -> bool {
+        if dest.len() > sd.destination.len() || user.len() > sd.userdir.len() {
+            return false;
+        }
+        for (out, &c) in sd.destination.iter_mut().zip(dest) { *out = c as c_char; }
+        for (out, &c) in sd.userdir.iter_mut().zip(user) { *out = c as c_char; }
+        true
+    }
 }
 
 // Slot operations. The incoming `answer` is the result of the last callback.
@@ -91,6 +133,7 @@ pub struct Slot {
     cvar: *const c_char,
 }
 
+#[forbid(unsafe_code)]
 impl Slot {
     fn validate(&mut self, name: Option<&[u8]>) -> Action {
         use Action::*;
@@ -265,6 +308,7 @@ pub struct Gip {
     map: [c_char; 64],
 }
 
+#[forbid(unsafe_code)]
 impl Gip {
     fn inspect(&self) -> Phase {
         if self.index < self.limit { Phase::Inspect } else { Phase::Finish }
@@ -350,10 +394,12 @@ impl Gip {
 }
 
 // Restart restores playtime from this very map, so no hub travel elapsed.
+#[forbid(unsafe_code)]
 pub(crate) fn reentry_delta(mode: i32, time: f64, old_time: f64) -> f32 {
     if mode == 3 { 0.0 } else { (time - old_time) as f32 }
 }
 
+#[forbid(unsafe_code)]
 pub(crate) fn restore_page(index: i32, limit: i32, read: impl Fn(i32) -> (i32, i32)) -> Option<i32> {
     (0..limit).find(|&slot| {
         let (id, owner) = read(slot);
@@ -371,21 +417,28 @@ pub(crate) use stream::commit_save;
 // in the standalone host replay which exercises the browser warning policy.
 #[cfg(not(test))]
 #[cfg(all(not(feature = "h2ded_target"), any(target_arch = "wasm32", not(feature = "engine_storage"))))]
+#[deny(unsafe_op_in_unsafe_fn)]
+/// # Safety
+/// The host owns a complete, immutable snapshot with terminated strings
+/// and serializes this synchronous commit with other filesystem operations.
 unsafe fn submit_save(data: *const Snapshot) {
     extern "C" { fn CON_Printf(flags: u32, fmt: *const c_char, ...); }
-    let warning = match stream::commit_save(data) {
+    // SAFETY: no worker runs on this path; the snapshot lives through commit.
+    let warning = match unsafe { stream::commit_save(data) } {
         1 => c"Warning: save copy failed.\n",
         3 => c"Warning: could not write info.dat.\n",
         4 => c"Warning: save write error.\n",
         _ => return,
     };
-    CON_Printf(0, warning.as_ptr());
+    // SAFETY: these host-thread warnings contain no conversions.
+    unsafe { CON_Printf(0, warning.as_ptr()) };
 }
 
 #[cfg(not(test))]
 #[cfg(all(feature = "engine_storage", not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
 use crate::host_async::submit_save;
 
+#[deny(unsafe_op_in_unsafe_fn)]
 mod stream {
     use super::*;
     use core::{ptr, slice};
@@ -397,6 +450,8 @@ mod stream {
         fn feof(f: *mut c_void) -> c_int;
     }
 
+    // A non-owning view for one cursor transition only. No callbacks into
+    // game code run during this step, and the view never escapes the adapter.
     pub(super) struct File {
         f: *mut c_void,
         block: *mut c_char,
@@ -405,78 +460,108 @@ mod stream {
     }
 
     impl File {
-        fn new(f: *mut c_void) -> Self {
+        /// # Safety
+        /// `f` is open for the operations selected by this transition, or
+        /// null only for a step doing no I/O. No GIP header/block operations.
+        unsafe fn new(f: *mut c_void) -> Self {
             Self { f, block: ptr::null_mut(), name: ptr::null(), styles: ptr::null() }
         }
 
-        fn scan(&self, fmt: &CStr) -> Option<i32> {
+        fn scan(&self, decimal: bool) -> Option<i32> {
+            let fmt = if decimal { c"%d\n" } else { c"%i\n" };
             let mut n = 0;
+            // SAFETY: either format consumes one int pointer on the live input.
             (unsafe { fscanf(self.f, fmt.as_ptr(), &mut n as *mut i32) } == 1).then_some(n)
         }
 
-        pub(super) fn version(&self) -> i32 { self.scan(c"%i\n").unwrap_or(-1) }
-        pub(super) fn decimal(&self) -> Option<i32> { self.scan(c"%d\n") }
-        pub(super) fn skip_comment(&self) { unsafe { fscanf(self.f, c"%*32767s\n".as_ptr()); } }
+        pub(super) fn version(&self) -> i32 { self.scan(false).unwrap_or(-1) }
+        pub(super) fn decimal(&self) -> Option<i32> { self.scan(true) }
+        pub(super) fn skip_comment(&self) {
+            // SAFETY: suppressed assignment consumes no output pointer.
+            unsafe { fscanf(self.f, c"%*32767s\n".as_ptr()); }
+        }
         pub(super) fn float(&self) -> Option<f32> {
             let mut n = 0.0;
+            // SAFETY: %f without a length modifier writes a single float.
             (unsafe { fscanf(self.f, c"%f\n".as_ptr(), &mut n as *mut f32) } == 1).then_some(n)
         }
         pub(super) fn map(&self, map: &mut [c_char; 64]) -> bool {
+            // SAFETY: room for the 63-byte field and its terminator.
             unsafe { fscanf(self.f, c"%63s\n".as_ptr(), map.as_mut_ptr()) == 1 }
         }
         pub(super) fn masks(&self, masks: &mut [u32; 2]) {
-            for n in masks { unsafe { fscanf(self.f, c"%u\n".as_ptr(), n as *mut u32); } }
+            for n in masks {
+                // SAFETY: each %u writes one unsigned int, or leaves it alone.
+                unsafe { fscanf(self.f, c"%u\n".as_ptr(), n as *mut u32); }
+            }
         }
-        pub(super) fn integer(&self, n: i32) { unsafe { fprintf(self.f, c"%i\n".as_ptr(), n); } }
-        fn real(&self, n: f64) { unsafe { fprintf(self.f, c"%f\n".as_ptr(), n); } }
-        unsafe fn string(&self, s: *const c_char) { fprintf(self.f, c"%s\n".as_ptr(), s); }
+        pub(super) fn integer(&self, n: i32) {
+            // SAFETY: one int on the active output stream.
+            unsafe { fprintf(self.f, c"%i\n".as_ptr(), n); }
+        }
+        fn real(&self, n: f64) {
+            // SAFETY: %f consumes a promoted double.
+            unsafe { fprintf(self.f, c"%f\n".as_ptr(), n); }
+        }
+        fn string(&self, s: &CStr) {
+            // SAFETY: %s consumes the terminated argument synchronously.
+            unsafe { fprintf(self.f, c"%s\n".as_ptr(), s.as_ptr()); }
+        }
 
         pub(super) fn write_header(&self, skill: f32, time: f64) {
-            unsafe {
-                self.string(self.block);
-                self.real(skill.into());
-                self.string(self.name);
-                self.real(time);
-                for &style in slice::from_raw_parts(self.styles, 256) {
-                    self.string(if style.is_null() { c"m".as_ptr() } else { style });
-                }
+            // SAFETY: the Header transition supplies a terminated comment,
+            // map name and exactly 256 nullable lightstyle strings.
+            let (comment, name, styles) = unsafe {
+                (CStr::from_ptr(self.block), CStr::from_ptr(self.name), slice::from_raw_parts(self.styles, 256))
+            };
+            self.string(comment);
+            self.real(skill.into());
+            self.string(name);
+            self.real(time);
+            for &style in styles {
+                // SAFETY: non-null entries are live through this write step.
+                self.string(if style.is_null() { c"m" } else { unsafe { CStr::from_ptr(style) } });
             }
         }
 
         pub(super) fn block(&self, number: &mut i32) -> Phase {
-            unsafe {
-                if feof(self.f) != 0 { return Phase::Close; }
-                if let Some(n) = self.scan(c"%i\n") { *number = n; }
-                let mut len = 0;
-                while len < BLOCK - 1 {
-                    let c = fgetc(self.f);
-                    if c <= 0 { break; }
-                    *self.block.add(len) = c as c_char;
-                    len += 1;
-                    if c == b'}' as i32 { break; }
-                }
-                if len == BLOCK - 1 { return Phase::BlockOverflow; }
-                *self.block.add(len) = 0;
-                Phase::Token
-            }
+            // SAFETY: only a read transition requests the next VM block.
+            if unsafe { feof(self.f) } != 0 { return Phase::Close; }
+            if let Some(n) = self.scan(false) { *number = n; }
+            // SAFETY: this transition has exclusive BLOCK-byte scratch. No
+            // initialized contents are assumed, even on the first block.
+            let out = unsafe { &mut *self.block.cast() };
+            codec::block(out, || {
+                // SAFETY: the stream remains open until the caller regains control.
+                unsafe { fgetc(self.f) }
+            })
         }
     }
 
     #[cfg(not(test))]
     #[cfg(feature = "sv_main_inv")]
+    /// # Safety
+    /// The host has a live level name; `out` is private writable storage.
     pub(super) unsafe fn make_comment(out: *mut [u8; COMMENT + 1]) {
         extern "C" { fn Sys_DateTimeString(buf: *mut c_char) -> *mut c_char; }
         let mut date = [0; 20];
-        let level = crate::sv_main_inv::SV_GetLevelname();
-        Sys_DateTimeString(date.as_mut_ptr());
-        save_comment(out, level, date.as_ptr());
+        // SAFETY: the level name survives the independent date formatter;
+        // its 19-character timestamp and NUL fit the local date array.
+        let level = unsafe { crate::sv_main_inv::SV_GetLevelname() };
+        // SAFETY: date has the exact capacity required by the platform API.
+        unsafe { Sys_DateTimeString(date.as_mut_ptr()) };
+        // SAFETY: both inputs are terminated and disjoint from the output.
+        unsafe { save_comment(out, level, date.as_ptr()) };
     }
 
     // Capture on the simulation thread. The worker must never follow pointers
     // back into a live server, even when a map change immediately follows.
     #[cfg(not(test))]
     #[cfg(feature = "sv_main_inv")]
-    unsafe fn snapshot(data: *mut Snapshot) {
+    /// # Safety
+    /// Capture on the simulation thread with a live first client and stable
+    /// server state. The private snapshot must not yet have been submitted.
+    unsafe fn snapshot(sd: &mut Snapshot) {
         use crate::server_client_h2::{current_skill, sv, svs};
         use crate::sv_settings_h2::{coop, deathmatch, info_mask, info_mask2};
         #[cfg(feature = "engine_storage")]
@@ -486,7 +571,6 @@ mod stream {
             static mut randomclass: crate::cvar::CvarC;
             static mut teamplay: crate::cvar::CvarC;
         }
-        let sd = &mut *data;
         #[cfg(feature = "h2ded_target")]
         let (class, artifact) = (1.0, 0);
         #[cfg(not(feature = "h2ded_target"))]
@@ -495,49 +579,76 @@ mod stream {
                 static cl_playerclass: crate::cvar::CvarC;
                 fn SB_GetSelectedArtifact() -> c_int;
             }
-            (cl_playerclass.value, SB_GetSelectedArtifact())
+            // SAFETY: the listen host publishes the selection and class.
+            unsafe { (cl_playerclass.value, SB_GetSelectedArtifact()) }
         };
         sd.version = VERSION;
-        make_comment((&raw mut sd.comment).cast());
-        sd.spawn = (*svs.clients).spawn_parms;
-        sd.skill = current_skill;
-        sd.map = sv.name;
-        sd.time = if cfg!(feature = "h2ded_target") { sv.time } else { f64::from(sv.time as f32) };
-        sd.clients = svs.maxclients;
-        sd.modes = [deathmatch.value, coop.value, teamplay.value, randomclass.value, class];
-        sd.masks = [info_mask, info_mask2];
+        // SAFETY: write only the private fixed-width comment field.
+        unsafe { make_comment((&raw mut sd.comment).cast()) };
+        // SAFETY: copy the current host values without callbacks; no pointers
+        // into the live server or cvars are transferred to the worker.
+        unsafe {
+            sd.spawn = (*svs.clients).spawn_parms;
+            sd.skill = current_skill;
+            sd.map = sv.name;
+            sd.time = if cfg!(feature = "h2ded_target") { sv.time } else { f64::from(sv.time as f32) };
+            sd.clients = svs.maxclients;
+            sd.modes = [deathmatch.value, coop.value, teamplay.value, randomclass.value, class];
+            sd.masks = [info_mask, info_mask2];
+        }
         sd.artifact = artifact;
     }
 
+    /// # Safety
+    /// `level` and `date` are readable C strings. `out` can receive a full
+    /// comment and its terminator and does not overlap those strings.
     pub(super) unsafe fn save_comment(out: *mut [u8; COMMENT + 1], level: *const c_char, date: *const c_char) {
-        out.write(comment(CStr::from_ptr(level).to_bytes(), CStr::from_ptr(date).to_bytes()));
+        // SAFETY: borrow the two terminated inputs only for formatting.
+        let (level, date) = unsafe { (CStr::from_ptr(level), CStr::from_ptr(date)) };
+        let text = codec::comment(level.to_bytes(), date.to_bytes());
+        // SAFETY: the output slot has space for this entire array.
+        unsafe { out.write(text) };
     }
 
+    /// # Safety
+    /// Borrow an open readable FILE, a 40-byte title output and separate
+    /// scratch space of at least 80 bytes, initially terminated in case the
+    /// comment conversion fails (the menu uses the existing save path).
     #[no_mangle]
     pub unsafe extern "C" fn Host_ReadSaveTitle(f: *mut c_void, title: *mut u8, scratch: *mut c_char) -> i32 {
-        if File::new(f).version() != VERSION { return 0; }
-        fscanf(f, c"%79s\n".as_ptr(), scratch);
-        let name = CStr::from_ptr(scratch).to_bytes();
-        let len = name.len().min(COMMENT);
-        for (i, &c) in name[..len].iter().enumerate() {
-            *title.add(i) = if c == b'_' { b' ' } else { c };
-        }
-        *title.add(len) = 0;
+        // SAFETY: the caller retains ownership of the input stream.
+        if unsafe { File::new(f) }.version() != VERSION { return 0; }
+        // SAFETY: at most 79 bytes plus a terminator fit in scratch.
+        unsafe { fscanf(f, c"%79s\n".as_ptr(), scratch) };
+        // SAFETY: failed conversion leaves the prior string; title can be
+        // uninitialized and only the decoded prefix plus NUL is written.
+        let (out, name) = unsafe { (&mut *title.cast(), CStr::from_ptr(scratch)) };
+        codec::title(out, name.to_bytes());
         1
     }
 
+    /// # Safety
+    /// Borrow a writable stream and immutable initialized snapshot with
+    /// terminated comment and map fields until serialization returns.
     pub(super) unsafe fn save_info(f: *mut c_void, data: *const Snapshot, client: i32) {
-        let file = File::new(f);
-        let sd = &*data;
+        // SAFETY: both borrows are private to this synchronous write.
+        let (file, sd) = unsafe { (File::new(f), &*data) };
+        // SAFETY: snapshot construction terminates both fixed-width strings.
+        let (comment, map) = unsafe {
+            (CStr::from_ptr(sd.comment.as_ptr()), CStr::from_ptr(sd.map.as_ptr()))
+        };
         file.integer(sd.version);
-        file.string(sd.comment.as_ptr());
+        file.string(comment);
         for &v in &sd.spawn { file.real(v.into()); }
         file.integer(sd.skill);
-        file.string(sd.map.as_ptr());
+        file.string(map);
         file.real(sd.time);
         file.integer(sd.clients);
         for &v in &sd.modes { file.real(v.into()); }
-        for &mask in &sd.masks { fprintf(f, c"%u\n".as_ptr(), mask); }
+        for &mask in &sd.masks {
+            // SAFETY: the output is open and %u consumes one unsigned int.
+            unsafe { fprintf(f, c"%u\n".as_ptr(), mask); }
+        }
         if client != 0 { file.integer(sd.artifact); }
     }
 
@@ -563,16 +674,58 @@ mod stream {
 
     #[cfg(not(test))]
     #[cfg(not(feature = "engine_storage"))]
+    /// # Safety
+    /// The standalone host owns both terminated directory strings and
+    /// serializes the copy with all other save operations.
     unsafe fn copy_gips(source: *const c_char, dest: *const c_char) -> c_int {
-        Host_CopyFiles(source, c"*.gip".as_ptr(), dest)
+        // SAFETY: the fixture consumes both paths and the fixed pattern now.
+        unsafe { Host_CopyFiles(source, c"*.gip".as_ptr(), dest) }
     }
 
     #[cfg(not(test))]
-    unsafe fn finish_info(file: &mut *mut c_void, data: *const Snapshot, client: i32) -> i32 {
-        let f = core::mem::replace(file, ptr::null_mut());
-        save_info(f, data, client);
-        let error = ferror(f);
-        let closed = fclose(f);
+    pub(super) struct Stream(*mut c_void);
+
+    #[cfg(not(test))]
+    impl Stream {
+        pub(super) fn closed() -> Self { Self(ptr::null_mut()) }
+        pub(super) fn raw(&self) -> *mut c_void { self.0 }
+
+        /// # Safety
+        /// Open a closed owner with a terminated platform path. Callers may
+        /// lend the resulting FILE to codecs but must never close it directly.
+        pub(super) unsafe fn open(&mut self, path: *const c_char, writing: bool) -> i32 {
+            let mode = if writing { c"w" } else { c"r" };
+            // SAFETY: both strings live through the open. A successful call
+            // transfers sole responsibility for fclose to this owner.
+            self.0 = unsafe { Sys_fopen(path, mode.as_ptr()) };
+            i32::from(!self.0.is_null())
+        }
+
+        pub(super) fn close(&mut self) -> i32 {
+            let f = core::mem::replace(&mut self.0, ptr::null_mut());
+            if f.is_null() { return 0; }
+            // SAFETY: take ownership before closing, including on flush error.
+            unsafe { fclose(f) }
+        }
+    }
+
+    #[cfg(not(test))]
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            // A checked VM cancellation returns through this frame.
+            self.close();
+        }
+    }
+
+    #[cfg(not(test))]
+    /// # Safety
+    /// `file` is open for writing, and `data` satisfies `save_info`.
+    unsafe fn finish_info(file: &mut Stream, data: *const Snapshot, client: i32) -> i32 {
+        // SAFETY: the codec borrows the still-open stream and snapshot.
+        unsafe { save_info(file.raw(), data, client) };
+        // SAFETY: the FILE is still live; account for close errors separately.
+        let error = unsafe { ferror(file.raw()) };
+        let closed = file.close();
         (error != 0 || closed != 0) as i32
     }
 
@@ -580,38 +733,56 @@ mod stream {
     // The standalone host replay supplies its own filesystem and copy events.
     #[cfg(not(test))]
     #[cfg(not(feature = "h2ded_target"))]
+    /// # Safety
+    /// `data` is a complete, immutable snapshot (including both terminated
+    /// paths) exclusively assigned to this commit until the worker returns.
     pub(crate) unsafe fn commit_save(data: *const Snapshot) -> c_int {
-        let sd = &*data;
-        let dest = sd.destination.as_ptr();
+        // SAFETY: the submitter cannot modify or reclaim this job during commit.
+        let sd = unsafe { &*data };
+        // SAFETY: path admission copied a full destination including its NUL.
+        let dest = unsafe { CStr::from_ptr(sd.destination.as_ptr()) };
         let mut path = [0; PATH_MAX];
-        let mut file = ptr::null_mut();
-        // Zero selects Begin and clears the status, as in the host cursor.
-        let mut slot: Slot = core::mem::zeroed();
+        let mut file = Stream::closed();
+        // SAFETY: zero is Begin/Save and valid for all scalar and pointer fields.
+        let mut slot: Slot = unsafe { core::mem::zeroed() };
         slot.kind = Kind::Commit;
         slot.client = 1;
         loop {
-            slot.action = slot.next(&mut File::new(file), None);
+            // SAFETY: Commit uses no name or input stream; all FILE operations
+            // are handled by the output actions below.
+            unsafe { slot_step_raw(&mut slot, file.raw()) };
             slot.answer = match slot.action {
-                Action::CleanSlot => { Host_RemoveGIPFiles(dest); 0 }
-                Action::CopyOut => copy_gips(sd.userdir.as_ptr(), dest),
-                Action::InfoPath => (!join(&mut path, &[CStr::from_ptr(dest).to_bytes(), b"/info.dat"])) as i32,
-                Action::OpenWrite => {
-                    file = Sys_fopen(path.as_ptr(), c"w".as_ptr());
-                    (!file.is_null()) as i32
+                Action::CleanSlot => {
+                    // SAFETY: workers use only their own destination, never null.
+                    unsafe { Host_RemoveGIPFiles(dest.as_ptr()) };
+                    0
                 }
-                Action::Write => finish_info(&mut file, data, 1),
+                // SAFETY: the snapshot owns both complete strings through copy.
+                Action::CopyOut => unsafe { copy_gips(sd.userdir.as_ptr(), dest.as_ptr()) },
+                Action::InfoPath => (!join(&mut path, &[dest.to_bytes(), b"/info.dat"])) as i32,
+                // SAFETY: successful join terminated the path; the owner is closed.
+                Action::OpenWrite => unsafe { file.open(path.as_ptr(), true) },
+                // SAFETY: only a successful open enters Write.
+                Action::Write => unsafe { finish_info(&mut file, data, 1) },
                 Action::Done | Action::Failed => return slot.number,
                 _ => unreachable!(),
             };
         }
     }
 
+    /// # Safety
+    /// `slot` is the exclusive current cursor, with its name readable during
+    /// admission. The caller supplies the live input FILE for read steps.
     pub(super) unsafe fn slot_step_raw(slot: *mut Slot, f: *mut c_void) -> Action {
-        let s = &mut *slot;
+        // SAFETY: no aliases or callbacks into the caller during a transition.
+        let s = unsafe { &mut *slot };
         let name = if matches!(s.action, Action::Begin | Action::GetName) && !s.name.is_null() {
-            Some(CStr::from_ptr(s.name).to_bytes())
+            // SAFETY: only admission borrows the terminated command argument.
+            Some(unsafe { CStr::from_ptr(s.name) }.to_bytes())
         } else { None };
-        s.action = s.next(&mut File::new(f), name);
+        // SAFETY: the cursor protocol requests reads only while info.dat is open.
+        let mut file = unsafe { File::new(f) };
+        s.action = s.next(&mut file, name);
         s.action
     }
 
@@ -627,18 +798,42 @@ mod stream {
         crate::vm_export!(Host_SaveGameToName, Host_TrySaveGameToName,
             named(name: *const c_char, quiet: c_int) -> c_int);
 
-        unsafe fn save() -> VmResult<()> { run_slot(Kind::Save, ptr::null(), 0).map(drop) }
-        unsafe fn load() -> VmResult<()> { run_slot(Kind::Load, ptr::null(), 0).map(drop) }
-        unsafe fn delete() -> VmResult<()> { run_slot(Kind::Delete, ptr::null(), 0).map(drop) }
+        /// # Safety
+        /// Execute on the host with the current command frame and server.
+        unsafe fn save() -> VmResult<()> {
+            // SAFETY: Save obtains the name from the command after validation.
+            unsafe { run_slot(Kind::Save, ptr::null(), 0) }.map(drop)
+        }
+        /// # Safety
+        /// Execute on the host with the current command frame and filesystem.
+        unsafe fn load() -> VmResult<()> {
+            // SAFETY: Load obtains the name after disconnecting.
+            unsafe { run_slot(Kind::Load, ptr::null(), 0) }.map(drop)
+        }
+        /// # Safety
+        /// Execute on the host with the current command frame and filesystem.
+        unsafe fn delete() -> VmResult<()> {
+            // SAFETY: Delete reads its argument only after checking argc.
+            unsafe { run_slot(Kind::Delete, ptr::null(), 0) }.map(drop)
+        }
         #[cfg(not(feature = "h2ded_target"))]
+        /// # Safety
+        /// The host owns the active server and keeps `name` null or a
+        /// terminated immutable string through the entire nested save.
         pub(crate) unsafe fn named(name: *const c_char, quiet: c_int) -> VmResult<c_int> {
-            run_slot(Kind::Named, name, quiet)
+            // SAFETY: the caller supplies the name rather than a command frame.
+            unsafe { run_slot(Kind::Named, name, quiet) }
         }
     }
 
     // The slot cursor and all scratch storage stay on this stack, including
     // across nested GIP operations. Checked callbacks unwind before Host_Error.
     #[cfg(all(not(test), feature = "sv_main_inv"))]
+    /// # Safety
+    /// Run on the host thread with initialized filesystem and command state,
+    /// a live client array for active servers, and a stable named-save input.
+    /// Checked calls must catch aborts below Rust; direct calls must return
+    /// normally or terminate. No borrow of engine storage may span re-entry.
     unsafe fn run_slot(kind: Kind, name: *const c_char, quiet: c_int) -> crate::vm_callback::VmResult<c_int> {
         use crate::host_reentry::{load_level, save_level};
         #[cfg(not(feature = "h2ded_target"))]
@@ -703,17 +898,20 @@ mod stream {
         }
         #[cfg(not(feature = "cmd"))]
         const SRC_COMMAND: i32 = 1;
-        let mut s: Slot = core::mem::zeroed();
+        // SAFETY: zero selects Begin/Save and initializes all scalar fields.
+        let mut s: Slot = unsafe { core::mem::zeroed() };
         s.kind = kind;
         s.name = name;
         s.quiet = quiet;
         s.client = i32::from(!cfg!(feature = "h2ded_target"));
-        s.answer = i32::from(cmd_source == SRC_COMMAND);
-        s.limit = svs.maxclients;
+        // SAFETY: read host-owned command and server scalars before callbacks.
+        (s.answer, s.limit) = unsafe { (i32::from(cmd_source == SRC_COMMAND), svs.maxclients) };
         #[cfg(all(not(feature = "h2ded_target"), feature = "engine_storage"))]
-        { s.number = crate::cl_storage::cl.intermission; }
+        // SAFETY: the listen host owns current client state.
+        { s.number = unsafe { crate::cl_storage::cl.intermission }; }
         #[cfg(not(any(feature = "h2ded_target", feature = "engine_storage")))]
-        { s.number = Host_ClientIntermission(); }
+        // SAFETY: the isolated host supplies the corresponding client query.
+        { s.number = unsafe { Host_ClientIntermission() }; }
         let caller = match kind {
             Kind::Load => c"Host_Loadgame_f",
             _ if s.client != 0 => c"Host_SaveGameToName",
@@ -721,14 +919,17 @@ mod stream {
         };
         let mut dir: Path = [0; PATH_MAX];
         let mut path: Path = [0; PATH_MAX];
-        let mut data: Snapshot = core::mem::zeroed();
-        let mut stream = ptr::null_mut();
+        // SAFETY: Snapshot is POD with only numeric fields and arrays.
+        let mut data: Snapshot = unsafe { core::mem::zeroed() };
+        let mut stream = Stream::closed();
         loop {
-            let action = slot_step_raw(&mut s, stream);
+            // SAFETY: the cursor borrows the local stream only for one step;
+            // command arguments are consumed before any re-entrant load.
+            let action = unsafe { slot_step_raw(&mut s, stream.raw()) };
             match action {
                 Action::Command => {
-                    s.answer = Cmd_Argc();
-                    s.limit = sv.active;
+                    // SAFETY: command and server belong to the current host.
+                    (s.answer, s.limit) = unsafe { (Cmd_Argc(), sv.active) };
                 }
                 Action::Usage => {
                     let usage = match s.kind {
@@ -736,135 +937,210 @@ mod stream {
                         Kind::Delete => c"deletesave <savename> : delete a saved game\n",
                         _ => c"save <savename> : save a game\n",
                     };
-                    CON_Printf(PRINT_NORMAL, usage.as_ptr());
+                    // SAFETY: usage is a literal without conversions.
+                    unsafe { CON_Printf(PRINT_NORMAL, usage.as_ptr()) };
                 }
                 Action::Inactive => {
                     let text = if s.client != 0 { c"Not playing a local game.\n" } else { c"Server not active\n" };
-                    CON_Printf(PRINT_NORMAL, text.as_ptr());
+                    // SAFETY: both diagnostics are literals without conversions.
+                    unsafe { CON_Printf(PRINT_NORMAL, text.as_ptr()) };
                 }
-                Action::Intermission => CON_Printf(PRINT_NORMAL, c"Can't save in intermission.\n".as_ptr()),
-                Action::Invalid => CON_Printf(PRINT_NORMAL, c"Invalid save name.\n".as_ptr()),
-                Action::Dead => CON_Printf(PRINT_NORMAL, c"Can't savegame with a dead player\n".as_ptr()),
+                // SAFETY: these fixed diagnostics need no variadic arguments.
+                Action::Intermission => unsafe { CON_Printf(PRINT_NORMAL, c"Can't save in intermission.\n".as_ptr()) },
+                // SAFETY: literal, no conversions.
+                Action::Invalid => unsafe { CON_Printf(PRINT_NORMAL, c"Invalid save name.\n".as_ptr()) },
+                // SAFETY: literal, no conversions.
+                Action::Dead => unsafe { CON_Printf(PRINT_NORMAL, c"Can't savegame with a dead player\n".as_ptr()) },
                 #[cfg(not(feature = "h2ded_target"))]
-                Action::GameKeys => Key_SetDest(0),
+                // SAFETY: the host switches to the game destination after disconnect.
+                Action::GameKeys => unsafe { Key_SetDest(0) },
                 #[cfg(not(feature = "h2ded_target"))]
-                Action::Console => Key_SetDest(1),
+                // SAFETY: the host returns to the console on a failed load.
+                Action::Console => unsafe { Key_SetDest(1) },
                 #[cfg(not(feature = "h2ded_target"))]
-                Action::Artifact => SB_SetSelectedArtifact(s.number),
-                Action::Snapshot => snapshot(&mut data),
+                // SAFETY: the listen host consumes the parsed artifact id by value.
+                Action::Artifact => unsafe { SB_SetSelectedArtifact(s.number) },
+                // SAFETY: the active server passed admission; data is unsubmitted.
+                Action::Snapshot => unsafe { snapshot(&mut data) },
                 #[cfg(not(any(feature = "h2ded_target", target_arch = "wasm32")))]
-                Action::Saving => s.answer = Host_IsSaving(),
+                Action::Saving => {
+                    #[cfg(feature = "engine_storage")]
+                    { s.answer = Host_IsSaving(); }
+                    #[cfg(not(feature = "engine_storage"))]
+                    // SAFETY: the fixture supplies the synchronous worker query.
+                    { s.answer = unsafe { Host_IsSaving() }; }
+                }
                 #[cfg(not(any(feature = "h2ded_target", target_arch = "wasm32")))]
                 Action::Wait => {
-                    CON_Printf(PRINT_NORMAL, c"Save: waiting for previous save to finish...\n".as_ptr());
-                    Host_WaitForSaveThread();
+                    // SAFETY: host-only wait; no borrowed live server state.
+                    unsafe {
+                        CON_Printf(PRINT_NORMAL, c"Save: waiting for previous save to finish...\n".as_ptr());
+                        Host_WaitForSaveThread();
+                    }
                 }
                 Action::LongPath => {
-                    CON_Printf(PRINT_NORMAL, c"%s: save directory name too long\n".as_ptr(), caller.as_ptr());
+                    // SAFETY: caller is a terminated literal for %s.
+                    unsafe { CON_Printf(PRINT_NORMAL, c"%s: save directory name too long\n".as_ptr(), caller.as_ptr()) };
                 }
-                Action::MkdirFailed => CON_Printf(PRINT_NORMAL, c"Unable to create save directory\n".as_ptr()),
-                Action::Announce => CON_Printf(PRINT_NORMAL, c"Saving game to %s...\n".as_ptr(), dir.as_ptr()),
-                Action::Loading => CON_Printf(PRINT_NORMAL, c"Loading game from %s...\n".as_ptr(), dir.as_ptr()),
-                Action::CannotWrite => CON_Printf(PRINT_NORMAL, c"Host_Savegame_f: Unable to open %s for writing!\n".as_ptr(), path.as_ptr()),
+                // SAFETY: literal, no conversions.
+                Action::MkdirFailed => unsafe { CON_Printf(PRINT_NORMAL, c"Unable to create save directory\n".as_ptr()) },
+                // SAFETY: the directory was successfully constructed for %s.
+                Action::Announce => unsafe { CON_Printf(PRINT_NORMAL, c"Saving game to %s...\n".as_ptr(), dir.as_ptr()) },
+                // SAFETY: the directory was successfully constructed for %s.
+                Action::Loading => unsafe { CON_Printf(PRINT_NORMAL, c"Loading game from %s...\n".as_ptr(), dir.as_ptr()) },
+                // SAFETY: the failed open used this complete local path.
+                Action::CannotWrite => unsafe { CON_Printf(PRINT_NORMAL, c"Host_Savegame_f: Unable to open %s for writing!\n".as_ptr(), path.as_ptr()) },
                 Action::Directory => {
-                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut s.answer, dir.as_mut_ptr(), PATH_MAX, s.name);
+                    // SAFETY: s.name is the current argument or the caller's
+                    // named input. The two local outputs are disjoint.
+                    unsafe { FS_MakePath_BUF(MAKEPATH_USERDIR, &mut s.answer, dir.as_mut_ptr(), PATH_MAX, s.name) };
                     if s.answer == 0 && s.client != 0 && matches!(s.kind, Kind::Save | Kind::Named) {
                         // A worker must never purge a truncated slot name. Capture both
                         // paths before creating the directory or submitting the job.
-                        let sd = &mut data;
-                        let dest = CStr::from_ptr(dir.as_ptr()).to_bytes_with_nul();
-                        let user = CStr::from_ptr(FS_GetUserdir()).to_bytes_with_nul();
-                        if dest.len() > sd.destination.len() || user.len() > sd.userdir.len() {
-                            s.answer = 1;
-                        } else {
-                            ptr::copy_nonoverlapping(dest.as_ptr().cast(), sd.destination.as_mut_ptr(), dest.len());
-                            ptr::copy_nonoverlapping(user.as_ptr().cast(), sd.userdir.as_mut_ptr(), user.len());
-                        }
+                        // SAFETY: successful path construction and the userdir
+                        // getter provide terminated strings for immediate capture.
+                        let (dest, user) = unsafe {
+                            (CStr::from_ptr(dir.as_ptr()), CStr::from_ptr(FS_GetUserdir()))
+                        };
+                        s.answer = i32::from(!codec::paths(
+                            &mut data, dest.to_bytes_with_nul(), user.to_bytes_with_nul(),
+                        ));
                     }
                 }
-                Action::Mkdir => s.answer = Sys_mkdir(dir.as_ptr(), 0),
+                // SAFETY: only a complete directory reaches Mkdir.
+                Action::Mkdir => s.answer = unsafe { Sys_mkdir(dir.as_ptr(), 0) },
                 Action::UnlinkClients => {
                     let mut error = 0;
-                    FS_MakePath_BUF(MAKEPATH_USERDIR, &mut error, path.as_mut_ptr(), PATH_MAX, c"clients.gip".as_ptr());
-                    if error == 0 { Sys_unlink(path.as_ptr()); }
+                    // SAFETY: the bounded host path builder fills local scratch.
+                    unsafe { FS_MakePath_BUF(MAKEPATH_USERDIR, &mut error, path.as_mut_ptr(), PATH_MAX, c"clients.gip".as_ptr()) };
+                    if error == 0 {
+                        // SAFETY: never unlink a truncated name.
+                        unsafe { Sys_unlink(path.as_ptr()) };
+                    }
                 }
                 #[cfg(not(feature = "h2ded_target"))]
-                Action::Submit => submit_save(&data),
-                Action::RemoveSlot => Host_DeleteSave(dir.as_ptr()),
-                Action::CleanSlot => Host_RemoveGIPFiles(dir.as_ptr()),
-                Action::CopyIn => s.answer = copy_gips(dir.as_ptr(), FS_GetUserdir()),
-                Action::CopyOut => s.answer = copy_gips(FS_GetUserdir(), dir.as_ptr()),
+                // SAFETY: submission copies the complete job or commits inline.
+                Action::Submit => unsafe { submit_save(&data) },
+                // SAFETY: the host owns the validated, terminated directory.
+                Action::RemoveSlot => unsafe { Host_DeleteSave(dir.as_ptr()) },
+                // SAFETY: synchronous purge of the complete slot path.
+                Action::CleanSlot => unsafe { Host_RemoveGIPFiles(dir.as_ptr()) },
+                // SAFETY: both paths are stable during synchronous copies.
+                Action::CopyIn => s.answer = unsafe { copy_gips(dir.as_ptr(), FS_GetUserdir()) },
+                // SAFETY: the dedicated host needs no asynchronous handoff.
+                Action::CopyOut => s.answer = unsafe { copy_gips(FS_GetUserdir(), dir.as_ptr()) },
                 Action::InfoPath => {
-                    s.answer = (!join(&mut path, &[CStr::from_ptr(dir.as_ptr()).to_bytes(), b"/info.dat"])) as i32;
+                    // SAFETY: Directory succeeded before InfoPath.
+                    let root = unsafe { CStr::from_ptr(dir.as_ptr()) };
+                    s.answer = (!join(&mut path, &[root.to_bytes(), b"/info.dat"])) as i32;
                 }
                 Action::OpenRead | Action::OpenWrite => {
-                    let mode = if matches!(action, Action::OpenRead) { c"r" } else { c"w" };
-                    stream = Sys_fopen(path.as_ptr(), mode.as_ptr());
-                    s.answer = (!stream.is_null()) as i32;
+                    // SAFETY: InfoPath succeeded and this cursor owns no other FILE.
+                    s.answer = unsafe { stream.open(path.as_ptr(), matches!(action, Action::OpenWrite)) };
                 }
-                Action::Write => s.answer = finish_info(&mut stream, &data, s.client),
-                Action::Close => { fclose(stream); stream = ptr::null_mut(); }
+                // SAFETY: Write follows successful open and snapshot capture.
+                Action::Write => s.answer = unsafe { finish_info(&mut stream, &data, s.client) },
+                Action::Close => { stream.close(); }
                 Action::GetName => {
-                    s.name = Cmd_Argv(1);
-                    s.limit = svs.maxclients;
+                    // SAFETY: Command checked argc, and Load has disconnected.
+                    (s.name, s.limit) = unsafe { (Cmd_Argv(1), svs.maxclients) };
                 }
                 Action::Health => {
-                    let player = svs.clients.add(s.index as usize);
-                    s.answer = (*player).active;
-                    if s.answer != 0 { s.value = (*(*player).edict).v.health; }
+                    // SAFETY: the cursor visits [0,maxclients); only active
+                    // clients have an edict. No callback runs in this scan.
+                    unsafe {
+                        let player = svs.clients.add(s.index as usize);
+                        s.answer = (*player).active;
+                        if s.answer != 0 { s.value = (*(*player).edict).v.health; }
+                    }
                 }
                 Action::SetSkill => {
-                    current_skill = s.number;
-                    Cvar_SetValue(c"skill".as_ptr(), current_skill as f32);
+                    // SAFETY: publish skill before the cvar callback, with no
+                    // live borrow of host storage during that callback.
+                    unsafe {
+                        current_skill = s.number;
+                        Cvar_SetValue(c"skill".as_ptr(), s.number as f32);
+                    }
                 }
                 Action::Reset => {
-                    Cvar_Set(s.cvar, c"0".as_ptr());
-                    s.limit = svs.maxclientslimit;
-                    s.masks = [info_mask, info_mask2];
+                    // SAFETY: the cursor selects a static cvar name; reload
+                    // host values only after the setter has returned.
+                    unsafe {
+                        Cvar_Set(s.cvar, c"0".as_ptr());
+                        s.limit = svs.maxclientslimit;
+                        s.masks = [info_mask, info_mask2];
+                    }
                 }
-                Action::SetClients => svs.maxclients = s.number,
+                // SAFETY: the cursor clamped the count to the host allocation.
+                Action::SetClients => unsafe { svs.maxclients = s.number },
                 Action::SetMode => {
-                    Cvar_SetValue(s.cvar, s.value);
-                    s.masks = [info_mask, info_mask2];
+                    // SAFETY: static name, scalar value, then fresh mask reads.
+                    unsafe {
+                        Cvar_SetValue(s.cvar, s.value);
+                        s.masks = [info_mask, info_mask2];
+                    }
                 }
-                Action::Masks => [info_mask, info_mask2] = s.masks,
-                Action::ClearHub | Action::ClearAgain => crate::host_copy::Host_RemoveGIPFiles(ptr::null()),
-                Action::SpawnParms => crate::sv_main_inv::SV_SaveSpawnparms(),
+                // SAFETY: these globals are host-thread owned.
+                Action::Masks => unsafe { [info_mask, info_mask2] = s.masks },
+                // SAFETY: null selects the host's current user directory.
+                Action::ClearHub | Action::ClearAgain => unsafe { Host_RemoveGIPFiles(ptr::null()) },
+                // SAFETY: the GIP load succeeded and has released its cursor.
+                Action::SpawnParms => unsafe { crate::sv_main_inv::SV_SaveSpawnparms() },
                 Action::RestoreClass => {
-                    let class = (*EDICT_NUM(1).cast::<crate::edict_h2::Edict>()).v.playerclass;
+                    // SAFETY: a successful load has installed client edict 1.
+                    let class = unsafe { (*EDICT_NUM(1).cast::<crate::edict_h2::Edict>()).v.playerclass };
                     #[cfg(not(feature = "h2ded_target"))]
-                    Cvar_SetValue(c"_cl_playerclass".as_ptr(), class);
-                    if !sv_globals.cl_playerclass.is_null() { *sv_globals.cl_playerclass = class; }
-                    (*svs.clients).playerclass = class;
+                    // SAFETY: no edict borrow survives this setter.
+                    unsafe { Cvar_SetValue(c"_cl_playerclass".as_ptr(), class) };
+                    // SAFETY: reacquire client and optional VM field after callbacks.
+                    unsafe {
+                        if !sv_globals.cl_playerclass.is_null() { *sv_globals.cl_playerclass = class; }
+                        (*svs.clients).playerclass = class;
+                    }
                 }
                 Action::Pause => {
-                    sv.loadgame = 1;
-                    sv.paused = 1;
+                    // SAFETY: only this host thread updates the loaded map.
+                    unsafe {
+                        sv.loadgame = 1;
+                        sv.paused = 1;
+                    }
                 }
-                Action::SaveLevel => s.answer = i32::from(!save_level(0)?),
-                Action::LoadLevel => s.answer = i32::from(!load_level(s.map.as_ptr(), ptr::null(), 2)?),
+                // SAFETY: save admission established the active host state.
+                Action::SaveLevel => s.answer = i32::from(!unsafe { save_level(0) }?),
+                // SAFETY: the cursor owns a terminated map; mode 2 needs no spot.
+                Action::LoadLevel => s.answer = i32::from(!unsafe { load_level(s.map.as_ptr(), ptr::null(), 2) }?),
                 #[cfg(not(feature = "h2ded_target"))]
                 Action::Remember => {
-                    let slot = if kind == Kind::Load { Cmd_Argv(1) } else { s.name };
-                    q_strlcpy((&raw mut sv.map.lastsave).cast(), slot, PATH_MAX);
-                    s.answer = i32::from(!dedicated());
+                    // SAFETY: refetch the load argument after map re-entry.
+                    // The save input remains live; lastsave is a full Path.
+                    unsafe {
+                        let slot = if kind == Kind::Load { Cmd_Argv(1) } else { s.name };
+                        q_strlcpy((&raw mut sv.map.lastsave).cast(), slot, PATH_MAX);
+                        s.answer = i32::from(!dedicated());
+                    }
                 }
                 #[cfg(not(feature = "h2ded_target"))]
                 Action::Disconnect => {
-                    cls.demonum = -1;
+                    // SAFETY: stop playback before disconnecting the local client.
+                    unsafe { cls.demonum = -1 };
                     #[cfg(feature = "engine_storage")]
-                    crate::host_client_commands::disconnect()?;
+                    // SAFETY: no borrowed client or map state spans disconnect.
+                    unsafe { crate::host_client_commands::disconnect() }?;
                     #[cfg(not(feature = "engine_storage"))]
-                    crate::vm_callback::invoke(CL_Disconnect)?;
+                    // SAFETY: isolated driver catches cancellation at this call.
+                    unsafe { crate::vm_callback::invoke(CL_Disconnect) }?;
                     #[cfg(not(target_arch = "wasm32"))]
-                    Host_WaitForSaveThread();
+                    // SAFETY: only the host waits before replacing the hub.
+                    unsafe { Host_WaitForSaveThread() };
                 }
                 #[cfg(not(feature = "h2ded_target"))]
                 Action::Connect => {
                     #[cfg(feature = "engine_storage")]
-                    crate::host_client_commands::connect_local()?;
+                    // SAFETY: host-thread reconnect after load; no map borrows.
+                    unsafe { crate::host_client_commands::connect_local() }?;
                     #[cfg(not(feature = "engine_storage"))]
-                    {
+                    // SAFETY: the fixture's synchronous client receives a literal.
+                    unsafe {
                         CL_EstablishConnection(c"local".as_ptr());
                         Host_Reconnect_f();
                     }
@@ -874,7 +1150,7 @@ mod stream {
                 Action::SaveFailed | Action::Overflow | Action::Missing | Action::BadVersion
                 | Action::Truncated | Action::CopyFailed => {
                     let mut message = [0; 128];
-                    if matches!(action, Action::BadVersion | Action::Truncated) { fclose(stream); }
+                    stream.close();
                     let fmt = match action {
                         Action::SaveFailed => c"%s: The game could not be saved properly!",
                         Action::Overflow => c"%s: %d: string buffer overflow!",
@@ -884,12 +1160,18 @@ mod stream {
                         Action::CopyFailed => c"%s: The game could not be loaded properly!",
                         _ => unreachable!(),
                     };
-                    if matches!(action, Action::BadVersion) {
-                        q_snprintf(message.as_mut_ptr(), message.len(), fmt.as_ptr(), s.version, VERSION);
-                    } else {
-                        q_snprintf(message.as_mut_ptr(), message.len(), fmt.as_ptr(), caller.as_ptr(), line!() as i32);
+                    // SAFETY: the version format consumes two ints; the other
+                    // formats use the caller string and optionally a line int.
+                    unsafe {
+                        if matches!(action, Action::BadVersion) {
+                            q_snprintf(message.as_mut_ptr(), message.len(), fmt.as_ptr(), s.version, VERSION);
+                        } else {
+                            q_snprintf(message.as_mut_ptr(), message.len(), fmt.as_ptr(), caller.as_ptr(), line!() as i32);
+                        }
                     }
-                    crate::vm_callback::host_error(message.as_ptr())?;
+                    // SAFETY: stream closed; host copies the terminated message
+                    // before cancellation propagates to the command driver.
+                    unsafe { crate::vm_callback::host_error(message.as_ptr()) }?;
                     unreachable!();
                 }
                 _ => unreachable!(),
@@ -897,6 +1179,11 @@ mod stream {
         }
     }
 
+    /// # Safety
+    /// Supply the stream selected by the current phase (null outside I/O).
+    /// For Header, `block` and `name` are C strings and `styles` points to
+    /// 256 nullable strings. For block reads, `block` is exclusive BLOCK-byte
+    /// scratch. All loans end before the next host callback.
     pub(super) unsafe fn step_gip(g: &mut Gip, f: *mut c_void, block: *mut c_char,
                                   name: *const c_char, styles: *const *const c_char) -> Phase {
         g.phase = g.next(&mut File { f, block, name, styles });

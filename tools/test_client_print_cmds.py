@@ -399,7 +399,7 @@ def check(cc, s, td):
         return "\n".join(errs)
     build = subprocess.run(["rustc", "--edition=2021", "--crate-type=staticlib",
                             "-O", "-Cpanic=abort", "-o", str(Path(td) / "libprint.a"), "-"],
-                           input=RUST + s["clcmd"], capture_output=True, text=True)
+                           input=s["clcmd"] + "\n" + RUST, capture_output=True, text=True)
     if build.returncode:
         return "does not build against the harness:\n" + build.stderr[-3000:]
     for renderer, define in (("glscreen", "-DGLQUAKE"), ("screen", "-DWEBSOFT")):

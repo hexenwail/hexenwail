@@ -86,6 +86,7 @@ pub extern "C" fn h2_rs_reset(s: &mut Shadow) {
     *s = INITIAL;
 }
 
+#[forbid(unsafe_code)]
 fn change<T: PartialEq>(slot: &mut T, new: T) -> i32 {
     if *slot == new { return 0; }
     *slot = new;
@@ -235,6 +236,7 @@ pub struct Textures {
     active: u32,
 }
 
+#[forbid(unsafe_code)]
 fn target_index(target: u32) -> Option<usize> {
     match target {
         0x0de1 => Some(0), 0x806f => Some(1), // 2D, 3D
@@ -273,6 +275,7 @@ pub struct BufferRange { buffer: u32, offset: isize, size: isize }
 
 type Ranges = [[BufferRange; 8]; 2];
 
+#[forbid(unsafe_code)]
 fn bindings(ranges: &mut Ranges, target: u32) -> Option<&mut [BufferRange; 8]> {
     match target {
         0x90d2 => Some(&mut ranges[0]), // GL_SHADER_STORAGE_BUFFER
@@ -289,13 +292,18 @@ pub extern "C" fn h2_rs_buffer(ranges: &mut Ranges, target: u32, index: u32, buf
     }
 }
 
-// SAFETY: the three arrays describe count consecutive GL bindings.
+/// # Safety
+/// For the requested bindings in the tracked row, `names`, `offsets` and
+/// `sizes` must be readable parallel arrays disjoint from `ranges`.
 #[no_mangle]
 pub unsafe extern "C" fn h2_rs_buffers(ranges: &mut Ranges, target: u32, first: u32, count: i32,
     names: *const u32, offsets: *const isize, sizes: *const isize) {
     if let Some(row) = bindings(ranges, target) {
         for (i, slot) in row.iter_mut().skip(first as usize).take(count.max(0) as usize).enumerate() {
-            *slot = BufferRange { buffer: *names.add(i), offset: *offsets.add(i), size: *sizes.add(i) };
+            // SAFETY: skip/take limits i to the requested prefix actually tracked.
+            *slot = unsafe {
+                BufferRange { buffer: *names.add(i), offset: *offsets.add(i), size: *sizes.add(i) }
+            };
         }
     }
 }
@@ -324,6 +332,7 @@ const WATER: i32 = -3;
 const SLIME: i32 = -4;
 const LAVA: i32 = -5;
 
+#[forbid(unsafe_code)]
 fn decode(alpha: u8) -> f32 {
     if alpha == 0 { 1.0 } else { (f32::from(alpha) - 1.0) / 254.0 }
 }
@@ -377,6 +386,7 @@ pub extern "C" fn h2_rs_brush(input: &BrushInput) -> Brush {
 #[repr(C)]
 pub struct Liquid { water: f32, lava: f32, slime: f32, tele: f32, turb: f32 }
 
+#[forbid(unsafe_code)]
 fn override_alpha(value: f32, default: f32) -> f32 {
     if value <= 0.0 { default } else { value.clamp(0.1, 1.0) }
 }
@@ -502,6 +512,7 @@ pub extern "C" fn h2_rs_soft_brush(alpha: u8, draw: i32, flags: i32, fence: i32,
     state
 }
 
+#[forbid(unsafe_code)]
 fn translucent_sprite(draw: i32, flags: i32) -> bool {
     draw & DRF_TRANSLUCENT != 0 || flags & EF_TRANSPARENT != 0
 }
@@ -648,60 +659,82 @@ pub extern "C" fn h2_rs_sort_enabled(count: i32, sort: i32, map_checks: i32) -> 
 // entity pointer, so the distance slot starts out uninitialized.
 #[derive(Clone, Copy)]
 #[repr(C)]
-pub struct Entry {
+pub struct Entry<D = core::mem::MaybeUninit<f32>> {
     entity: *const u8,
-    distance: core::mem::MaybeUninit<f32>,
+    distance: D,
 }
 
-impl Entry {
-    unsafe fn measure(&mut self, offset: usize, eye: &[f32; 3]) -> u32 {
-        let pos = &*self.entity.add(offset).cast::<[f32; 3]>();
-        let [x, y, z] = [pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2]];
-        let d = x * x + y * y + z * z;
-        self.distance.write(d);
-        !d.to_bits()
-    }
+#[forbid(unsafe_code)]
+fn distance_sq(pos: &[f32; 3], eye: &[f32; 3]) -> f32 {
+    let [x, y, z] = [pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2]];
+    x * x + y * y + z * z
 }
 
-// SAFETY: two disjoint arrays of count slots. Each submitted entity has a
-// vec3_t at the C compiler's offsetof(entity_t, origin). Scratch is static,
-// zero-initialized storage; every pass overwrites it before reading it.
+/// # Safety
+/// For two or more entries, supply exclusive, disjoint arrays of `count`
+/// slots. Scratch is initialized static storage. Each input entity points
+/// to a readable vec3 at `offset`, outside both arrays. The input distance
+/// slots need not be initialized.
 #[no_mangle]
 pub unsafe extern "C" fn h2_rs_sort(entries: *mut Entry, scratch: *mut Entry, count: i32,
     offset: usize, eye: &[f32; 3]) {
     if count < 2 { return; }
     let n = count as usize;
-    let list = core::slice::from_raw_parts_mut(entries, n);
-    if n <= 32 {
-        for i in 0..n {
-            let key = list[i].measure(offset, eye);
-            let value = list[i];
-            let mut j = i;
-            while j > 0 && !list[j-1].distance.assume_init().to_bits() > key {
-                list[j] = list[j-1];
-                j -= 1;
-            }
-            list[j] = value;
-        }
-        return;
-    }
+    // SAFETY: the host initialized each entity, but possibly not its distance.
+    let list = unsafe { core::slice::from_raw_parts_mut(entries, n) };
     let mut last = 0;
     let mut sorted = true;
     for entry in list.iter_mut() {
-        let key = entry.measure(offset, eye);
+        // SAFETY: offset is the native offsetof(entity_t, origin).
+        let pos = unsafe { &*entry.entity.add(offset).cast::<[f32; 3]>() };
+        let d = distance_sq(pos, eye);
+        entry.distance.write(d);
+        let key = !d.to_bits();
         sorted &= key >= last;
         last = key;
     }
     if sorted { return; }
+    // SAFETY: repr(C) Entry has the same layout with f32 as with
+    // MaybeUninit<f32>, and the loop initialized every distance.
+    let measured = unsafe {
+        core::slice::from_raw_parts_mut(list.as_mut_ptr().cast::<Entry<f32>>(), n)
+    };
+    if n <= 32 {
+        insertion_sort(measured);
+        return;
+    }
+    // SAFETY: initialized scratch of equal length, disjoint from the list.
+    let tmp = unsafe { core::slice::from_raw_parts_mut(scratch.cast::<Entry<f32>>(), n) };
+    radix_sort(measured, tmp, last);
+}
+
+#[forbid(unsafe_code)]
+fn insertion_sort(list: &mut [Entry<f32>]) {
+    for i in 1..list.len() {
+        let value = list[i];
+        let key = !value.distance.to_bits();
+        let mut j = i;
+        while j > 0 && !list[j - 1].distance.to_bits() > key {
+            list[j] = list[j - 1];
+            j -= 1;
+        }
+        list[j] = value;
+    }
+}
+
+#[forbid(unsafe_code)]
+fn radix_sort<'a>(list: &'a mut [Entry<f32>], scratch: &'a mut [Entry<f32>], last: u32) {
+    let entries = list.as_ptr();
+    let n = list.len();
     let mut histogram = [[0u32; 256]; 4];
     for entry in list.iter() {
-        let bytes = (!entry.distance.assume_init().to_bits()).to_le_bytes();
+        let bytes = (!entry.distance.to_bits()).to_le_bytes();
         for (row, b) in histogram.iter_mut().zip(bytes) {
             row[b as usize] += 1;
         }
     }
     let mut src = list;
-    let mut dst = core::slice::from_raw_parts_mut(scratch, n);
+    let mut dst = scratch;
     for (i, row) in histogram.iter_mut().enumerate() {
         let shift = 8 * i;
         if row[((last >> shift) & 255) as usize] == n as u32 { continue; }
@@ -712,7 +745,7 @@ pub unsafe extern "C" fn h2_rs_sort(entries: *mut Entry, scratch: *mut Entry, co
             sum += count;
         }
         for entry in src.iter() {
-            let key = !entry.distance.assume_init().to_bits();
+            let key = !entry.distance.to_bits();
             let bin = &mut row[((key >> shift) & 255) as usize];
             dst[*bin as usize] = *entry;
             *bin += 1;
@@ -740,6 +773,7 @@ pub struct SoftAlias {
     pass: i32,
 }
 
+#[forbid(unsafe_code)]
 fn soft_pass(coverage: i32, soft: bool) -> i32 {
     if coverage == 0 { -1 } else { (coverage < 16 || soft) as i32 }
 }
