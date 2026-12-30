@@ -646,29 +646,47 @@ extern "C" fn emit_purify_ring(dt: f64, roll: i32) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_MeteorBudget"]
-extern "C" fn meteor_budget(dt: f64, last_roll: &mut i32) -> i32 {
+#[repr(C)]
+struct MeteorWave {
+    whole: i32,
+    threshold: i32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_MeteorWave"]
+extern "C" fn meteor_wave(dt: f64) -> MeteorWave {
     let rate = if dt <= 0.05 { 16.0 } else { 8.0 };
     let chance = (dt / 0.4 * rate) as f32;
     let whole = chance as i32;
     let fraction = chance - whole as f32;
-    // The original rejects only rolls strictly above the float threshold.
-    *last_roll = if fraction > 0.0 { (fraction * 100.0) as i32 } else { -1 };
-    whole + (fraction > 0.0) as i32
+    let threshold = if fraction > 0.0 { (fraction * 100.0) as i32 } else { -1 };
+    MeteorWave { whole, threshold }
+}
+
+// Leave model loading and its error exit outside Rust. The optional roll
+// follows all guaranteed launches, including their six draws apiece.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_NextMeteor"]
+extern "C" fn next_meteor(wave: &mut MeteorWave, draw: extern "C" fn() -> i32) -> i32 {
+    if wave.whole > 0 {
+        wave.whole -= 1;
+        return 1;
+    }
+    let threshold = core::mem::replace(&mut wave.threshold, -1);
+    (threshold >= 0 && draw() % 100 <= threshold) as i32
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchMeteor"]
-extern "C" fn launch_meteor(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 6]) {
-    for i in 0..2 {
-        ex.origin[i] += (rolls[i] % 160 - 80) as f32;
-        ex.velocity[i] = (rolls[i + 2] % 180 - 90) as f32;
-    }
+extern "C" fn launch_meteor(ex: &mut ExplosionMotion, now: f64, draw: extern "C" fn() -> i32) {
+    for axis in &mut ex.origin[..2] { *axis += (draw() % 160 - 80) as f32; }
+    for axis in &mut ex.velocity[..2] { *axis = (draw() % 180 - 90) as f32; }
+    ex.effect_flags = 1; // HWEX_ROTATE
     ex.start = now;
     ex.end = now + 2.0;
     ex.angular_velocity = [800.0; 3];
-    ex.velocity[2] = (-1600 - rolls[4] % 200) as f32;
-    ex.scale = 200 + rolls[5] % 120;
+    ex.velocity[2] = (-1600 - draw() % 200) as f32;
+    ex.scale = 200 + draw() % 120;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

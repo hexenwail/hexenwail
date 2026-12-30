@@ -641,8 +641,10 @@ static void HWCL_BonePieces (const vec3_t pos, const vec3_t direction, int count
 	}
 }
 
-extern int HWCL_MeteorBudget (double dt, int *last_roll);
-extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, const int rolls[6]);
+typedef struct { int whole, threshold; } hwcl_meteor_wave_t;
+extern hwcl_meteor_wave_t HWCL_MeteorWave (double dt);
+extern int HWCL_NextMeteor (hwcl_meteor_wave_t *wave, int (*draw)(void));
+extern void HWCL_LaunchMeteor (hwcl_explosion_t *ex, double now, int (*draw)(void));
 extern int HWCL_MeteorImpact (hwcl_explosion_t *ex, float *distance, double dt,
 		int (*empty)(vec3_t));
 extern void HWCL_MeteorBurst (hwcl_explosion_t *ex, const vec3_t centre, double now,
@@ -698,23 +700,23 @@ static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 
 static void HWCL_MeteorCrushSpawnThink (hwcl_explosion_t *ex)
 {
-	int last_roll, count = HWCL_MeteorBudget (host_frametime, &last_roll);
-	while (count-- > 0)
+	hwcl_meteor_wave_t wave = HWCL_MeteorWave (host_frametime);
+	qmodel_t *model = NULL;
+	while (HWCL_NextMeteor (&wave, rand))
 	{
 		hwcl_explosion_t *ex2;
-		int rolls[6];
-		/* Only the fractional last meteor consumes a probability draw. */
-		if (!count && last_roll >= 0 && rand() % 100 > last_roll)
-			return;
-		ex2 = HWCL_NewExplosion (HWM_TEMPMETR);
-		if (!ex2)
-			return;
+		/* A rejected fractional-only wave must not touch the model cache. */
+		if (!model)
+		{
+			model = HWCL_TEntModel (HWM_TEMPMETR);
+			if (!model)
+				return;
+		}
+		ex2 = HWCL_AllocExplosion ();
+		ex2->model = model;
 		VectorCopy (ex->origin, ex2->origin);
-		for (int i = 0; i < 6; ++i)
-			rolls[i] = rand();
-		HWCL_LaunchMeteor (ex2, cl.time, rolls);
+		HWCL_LaunchMeteor (ex2, cl.time, rand);
 		ex2->frameFunc = HWCL_MeteorBlastThink;
-		ex2->exflags = HWEX_ROTATE;
 		ex2->data = ex->data;
 	}
 }

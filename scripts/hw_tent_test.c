@@ -675,6 +675,9 @@ static void reset_world (void)
 	host_frametime = 0.01;
 }
 
+static int meteor_roll;
+static int draw_meteor (void) { return meteor_roll++; }
+
 static void test_puff_motion (void)
 {
 	hwcl_explosion_t puff = {0};
@@ -1931,8 +1934,24 @@ static void test_effects (void)
 			expect (!impact.calls[0], "silent chunk collision", speed);
 	}
 
+	for (int roll = 125; roll <= 126; ++roll)
+	{
+		hwcl_meteor_wave_t wave = HWCL_MeteorWave (.0625);
+		meteor_roll = roll;
+		expect (HWCL_NextMeteor (&wave, draw_meteor) && meteor_roll == roll &&
+			HWCL_NextMeteor (&wave, draw_meteor) == (roll == 125) &&
+			!HWCL_NextMeteor (&wave, draw_meteor) && meteor_roll == roll + 1,
+			"meteor threshold is inclusive and consumed once", roll);
+	}
 	reset_world ();
-	int last_roll;
+	cancel_model = 3;
+	host_frametime = .05;
+	hwcl_explosion_t cancelled_emitter = {0};
+	HWCL_MeteorCrushSpawnThink (&cancelled_emitter);
+	expect (host_status == 3 && !live_explosions (), "cancelled meteor lookup stops the wave", -1);
+	cancel_model = 0;
+
+	reset_world ();
 	/* Block each tenth in turn. Zero means clear, eleven means the
 	 * distance ran out and no BSP lookup should occur. */
 	for (meteor_block = 0; meteor_block <= 11; ++meteor_block)
@@ -1960,10 +1979,38 @@ static void test_effects (void)
 		expect (!memcmp (meteor.origin, meteor_block && probes ? last : end, sizeof(end)),
 			"meteor keeps last free point only on collision", meteor_block);
 	}
-	expect (HWCL_MeteorBudget (0.05, &last_roll) == 2 && last_roll == -1,
-			"50 ms produces two guaranteed meteors", -1);
-	expect (HWCL_MeteorBudget (0.0625, &last_roll) == 2 && last_roll == 25,
-			"slow frame leaves one inclusive quarter roll", -1);
+	/* Compare the next random value after the entire wave, not just its count. */
+	static const struct { double dt; int whole, threshold; } waves[] = {
+		{0, 0, -1}, {.00625, 0, 25}, {.05, 2, -1}, {.0625, 1, 25}
+	};
+	for (i = 0; i < sizeof(waves) / sizeof(waves[0]); ++i)
+	for (int missing = 0; missing <= 1; ++missing)
+	for (int seed = 0; seed < 128; ++seed)
+	{
+		reset_world ();
+		hwcl_explosion_t emitter = {0};
+		models_missing = missing;
+		host_frametime = waves[i].dt;
+		srand (seed);
+		int count = missing ? 0 : waves[i].whole;
+		for (int j = 0; j < 6 * count; ++j) (void)rand ();
+		int attempt = waves[i].whole > 0;
+		if ((!missing || !attempt) && waves[i].threshold >= 0 && rand () % 100 <= waves[i].threshold)
+		{
+			attempt = 1;
+			if (!missing)
+			{
+				++count;
+				for (int j = 0; j < 6; ++j) (void)rand ();
+			}
+		}
+		int next = rand ();
+		srand (seed);
+		HWCL_MeteorCrushSpawnThink (&emitter);
+		expect (live_explosions () == count && mod_calls == attempt && rand () == next,
+			"meteor wave lookup, fractional roll and launch cursor", seed);
+	}
+	reset_world ();
 	ex = HWCL_NewExplosion (HWM_NULL);
 	ex->data = 160;
 	host_frametime = 0.05;
