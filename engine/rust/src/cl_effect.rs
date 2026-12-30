@@ -186,10 +186,16 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_TurnHWEffect(idx: i32, origin: &Vec3, velocity: &Vec3) {
-        let Some(e) = (&mut *(&raw mut cl.effects)).get_mut(idx as usize) else {
-            return;
-        };
+    pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
+        let idx = byte();
+        crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        // Consume every field before publishing a move, even on a short read.
+        if crate::msg_io::msg_badread != 0 {
+            return 0;
+        }
+        let e = &mut (&mut *(&raw mut cl.effects))[idx as usize];
         match e.kind {
             40 | 41 | 67 | 68 | 72 => {
                 let m = &mut e.data.missile;
