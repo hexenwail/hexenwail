@@ -2376,6 +2376,8 @@ static void packed_poses (void)
 static void hw_model_list (void)
 {
 	extern const char *cancel_precache;
+	extern int world_builds, cancel_world;
+	static const char sparse[][MAX_QPATH] = {"", "", "player.mdl"};
 	static const char no_world[][MAX_QPATH] = {"", "missing", "*1"};
 	static const char names[][MAX_QPATH] = {"", "maps/start.bsp", "", "player.mdl", "missing", "*2"};
 	int missing;
@@ -2399,11 +2401,19 @@ static void hw_model_list (void)
 	assert (!strcmp (player_models[1]->name, "crusader.mdl"));
 	assert (player_models[2] == &model && player_models[4] == &model);
 	cancel_precache = NULL;
+	assert (!world_builds);
+	cancel_world = 1;
+	assert (HWCL_TryLoadModels (names, 4, &missing) == 3 && !missing);
+	assert (world_builds == 1);
+	cancel_world = 0;
 	assert (!HWCL_TryLoadModels (names, 4, &missing) && !missing);
 	assert (player_models[2] && player_models[2] != &model);
 	assert (!strcmp (player_models[3]->name, "assassin.mdl"));
 	assert (!player_models[4]);
-	assert (!HWCL_TryLoadModels (names, 1, &missing) && !missing);
+	assert (world_builds == 2);
+	assert (!HWCL_TryLoadModels (sparse, 3, &missing) && missing == 1);
+	assert (!HWCL_TryLoadModels (names, 1, &missing) && missing == 1);
+	assert (world_builds == 2);
 	assert (!cl.model_precache[1] && !cl.model_precache[3]);
 }
 

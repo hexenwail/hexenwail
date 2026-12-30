@@ -3407,7 +3407,21 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, miss
         unsafe { *F.models.add(index as usize) = model };
     }
     // SAFETY: The model list is complete and the host owns the class paths.
-    unsafe { refresh_player_models(true) }
+    checked!(unsafe { refresh_player_models(true) });
+    // An empty or sparse list may have skipped slot one altogether. Report
+    // the same map download failure as a BSP that could not be opened.
+    // SAFETY: The fixed precache has a world slot even for an empty list.
+    if unsafe { *F.models.add(1) }.is_null() {
+        unsafe { *missing = 1 };
+        return 0;
+    }
+    // SAFETY: Only a loaded row one reaches here. Publish both world pointers
+    // and the final map name before the renderer can observe the new map.
+    unsafe {
+        install_world();
+        set_map_name(names.add(1).cast());
+        build_world()
+    }
 }
 
 /// # Safety
@@ -3435,8 +3449,7 @@ unsafe fn refresh_player_models(hw: bool) -> i32 {
 
 /// # Safety
 /// Own the model precache, world pointer and entity pool on the client thread.
-#[export_name = "CL_InstallWorld"]
-unsafe extern "C" fn install_world() {
+unsafe fn install_world() {
     // SAFETY: Slot one is the world; entity zero is the fixed world entity.
     let world = unsafe { *F.models.add(1) };
     // SAFETY: Both outputs are independent fields of the active client layout.
@@ -3447,9 +3460,15 @@ unsafe extern "C" fn install_world() {
 }
 
 /// # Safety
+/// Supply a terminated world path separate from the live client map name.
+unsafe fn set_map_name(path: *const c_char) {
+    // SAFETY: Both client layouts expose the 40-byte cl.mapname field.
+    unsafe { COM_FileBase(path, F.map_name, 40) };
+}
+
+/// # Safety
 /// Run on the client thread after installing the world and renderer callbacks.
-#[export_name = "CL_TryBuildWorld"]
-unsafe extern "C" fn build_world() -> i32 {
+unsafe fn build_world() -> i32 {
     // SAFETY: The host consumes a static status string.
     checked!(unsafe { Host_TryLoadingStatus(c"Building world".as_ptr()) });
     invoke!(SCR_LoadingTick);
@@ -3570,7 +3589,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 }
             }
             // SAFETY: The terminated world path and 40-byte map name are disjoint.
-            FileBase => unsafe { COM_FileBase(packet.s, F.map_name, 40) },
+            FileBase => unsafe { set_map_name(packet.s) },
             // SAFETY: Status consumes two scalar counts on the loading thread.
             ModelStatus => checked!(unsafe { model_status(packet.index, packet.models - 1) }),
             BuildWorld => {

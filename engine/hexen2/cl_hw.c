@@ -21,8 +21,6 @@ extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *
 
 extern int HWCL_TryLoadSounds (const char names[][MAX_QPATH], int count);
 extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count, int *missing);
-extern void CL_InstallWorld (void);
-extern int CL_TryBuildWorld (void);
 
 _Static_assert(MAX_QPATH == 64 && sizeof(hwcl_serverdata_t) == 1096,
 		"cl_hw_serverdata.rs wire scratch layout");
@@ -219,12 +217,6 @@ static qboolean HWCL_LoadModels (void)
 			hwcl_model_names[missing],
 			fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
 
-	if (!cl.model_precache[1])
-		return false;
-
-	CL_InstallWorld ();
-	COM_FileBase (hwcl_model_names[1], cl.mapname, sizeof(cl.mapname));
-	Host_Propagate (CL_TryBuildWorld ());
 	HWCL_LoadStrings ();
 	return true;
 }

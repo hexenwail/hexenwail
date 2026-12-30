@@ -410,7 +410,20 @@ RECORD(GL_PostProcess_ResetWaterwarpPreview)
 RECORD(Host_LoadStrings)
 RECORD(Hunk_Check)
 RECORD(IN_ActivateMouse)
+#ifdef TEST_BASELINE
+int world_builds, cancel_world;
+void R_NewMap(void)
+{
+	assert(cl.worldmodel && cl.worldmodel == cl.model_precache[1]);
+	assert(cl_entities[0].model == cl.worldmodel);
+	/* Replay COM_FileBase copies the supplied path verbatim. */
+	assert(!strcmp(cl.mapname, cl.worldmodel->name));
+	world_builds++;
+	if (cancel_world) Host_EndGame("world build cancelled");
+}
+#else
 RECORD(R_NewMap)
+#endif
 #ifndef TEST_BASELINE
 RECORD(SB_InvChanged)
 #endif
