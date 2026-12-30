@@ -413,8 +413,7 @@ fn sword_frame(now: f64) -> f32 {
     (16 + (now * 20.0) as i32 % 13) as f32
 }
 
-// Single-model HW flyers return an H2 trail, or zero for a native
-// callback (Purify and acid blob) or no callback (lightning ball).
+// Single-model HW flyers return their H2 trail, or zero for lightning balls.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_InitShot"]
 extern "C" fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mut f32) -> i32 {
@@ -423,7 +422,10 @@ extern "C" fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mu
     const STILL_FRAME: i32 = 4;
     ex.effect_flags = COLLIDE;
     match kind {
-        71 => ex.scale = 150, // Purify
+        71 => {
+            ex.scale = 150;
+            return 19; // Purify
+        }
         72 => {
             ex.scale = 100;
             ex.effect_flags |= STILL_FRAME;
@@ -438,8 +440,10 @@ extern "C" fn init_shot(ex: &mut ExplosionMotion, kind: i32, now: f64, data: &mu
             if kind == 76 { ex.flags |= 128; } // translucent mega meteor
             return 1; // smoke
         }
-        79 => return 16, // acid ball
-        80 => ex.scale = 230, // acid blob
+        79 | 80 => {
+            if kind == 80 { ex.scale = 230; } // only the blob emits puffs
+            return 16;
+        }
         _ => {} // lightning ball
     }
     0
@@ -786,11 +790,12 @@ extern "C" fn init_trail_sprite(ex: &mut ExplosionMotion, now: f64, ring: i32) {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_EmitPurifyRing"]
-extern "C" fn emit_purify_ring(dt: f64, roll: i32) -> i32 {
-    // The host draws once after the trail, even at a guaranteed spawn rate.
+#[export_name = "HWCL_EmitTrailSprite"]
+extern "C" fn emit_trail_sprite(trail: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32) -> i32 {
+    if trail == 16 { return puff_tick(now, dt, 2) as i32; }
+    // Purify draws once after the trail, even at a guaranteed spawn rate.
     let rate = if dt <= 0.05 { 20.0 } else { 8.0 };
-    (roll as f64 / 100.0 < rate * dt) as i32
+    ((draw() % 100) as f64 / 100.0 < rate * dt) as i32
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -941,12 +946,6 @@ extern "C" fn storm_beams(
 fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
     let tick = (now * 10.0) as i32;
     tick != ((now - dt) * 10.0) as i32 && tick % period == 0
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_EmitAcidPuff"]
-extern "C" fn emit_acid_puff(now: f64, dt: f64) -> i32 {
-    puff_tick(now, dt, 2) as i32
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

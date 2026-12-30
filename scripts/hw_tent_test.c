@@ -2380,9 +2380,14 @@ static void test_effects (void)
 		expect (!ex->model && rand () == next, "meteor burst draw order and retirement", mode);
 	}
 
-	expect (HWCL_EmitPurifyRing (0.05, 99) && !HWCL_EmitPurifyRing (0.051, 99),
+	sound_roll = 199;
+	expect (HWCL_EmitTrailSprite (rt_purify, 0, .05, draw_sound) &&
+		!HWCL_EmitTrailSprite (rt_purify, 0, .051, draw_sound),
 			"purify switches rate above 50 ms", -1);
-	expect (HWCL_EmitPurifyRing (0.1, 79) && !HWCL_EmitPurifyRing (0.1, 80),
+	sound_roll = 179;
+	expect (HWCL_EmitTrailSprite (rt_purify, 0, .1, draw_sound), "purify below cutoff", -1);
+	sound_roll = 180;
+	expect (!HWCL_EmitTrailSprite (rt_purify, 0, .1, draw_sound),
 			"purify probability excludes the upper endpoint", -1);
 	for (int ring = 0; ring <= 1; ++ring)
 	for (int mode = 0; mode < 3; ++mode)
@@ -2397,8 +2402,13 @@ static void test_effects (void)
 		host_frametime = .05;
 		allocs = hwcl_tent_allocs;
 		chunk_trail = -1;
-		if (ring) HWCL_UpdatePurify2 (ex);
-		else HWCL_UpdateAcidBlob (ex);
+		ex->trail = ring ? rt_purify : rt_acidball;
+		srand (42);
+		if (ring) (void)rand ();
+		int next = rand ();
+		srand (42);
+		HWCL_UpdateSpriteShot (ex);
+		expect (rand () == next, "only Purify draws, even on model miss or slot reuse", mode);
 		expect (chunk_trail == (ring ? rt_purify : rt_acidball) &&
 			hwcl_tent_allocs == allocs + (mode != 1), "trail survives missing sprite", ring);
 		if (mode == 1) continue;
@@ -2418,7 +2428,8 @@ static void test_effects (void)
 	host_frametime = 0.05;
 	ex = HWCL_NewExplosion (HWM_BLAST);
 	ex->endTime = 2;
-	HWCL_UpdatePurify2 (ex);
+	ex->trail = rt_purify;
+	HWCL_UpdateSpriteShot (ex);
 	expect (live_explosions () == 2, "purify emits a ring at full probability", -1);
 	ex = &hwcl_explosions[1];
 	for (n = 0; n < 4; n++)
@@ -2463,13 +2474,14 @@ static void test_effects (void)
 	ex = HWCL_NewExplosion (HWM_BLAST);
 	cl.time = 1.125;
 	host_frametime = 0.25;
-	HWCL_UpdateAcidBlob (ex);
+	ex->trail = rt_acidball;
+	HWCL_UpdateSpriteShot (ex);
 	expect (live_explosions () == 1, "acid does not replay skipped even ticks", -1);
 	cl.time = 1.25;
 	host_frametime = 0.125;
-	HWCL_UpdateAcidBlob (ex);
+	HWCL_UpdateSpriteShot (ex);
 	host_frametime = 0.01;
-	HWCL_UpdateAcidBlob (ex);
+	HWCL_UpdateSpriteShot (ex);
 	expect (live_explosions () == 2, "acid emits only once within an even tick", -1);
 	ex->frameFunc = HWCL_TelEffectUpdate;
 	ex->endTime = cl.time + 1;
@@ -3259,6 +3271,8 @@ static void test_muzzle_hooks (void)
 			int slot = muzzle_calls[k].slot;
 			hwcl_explosion_t *ex = &hwcl_explosions[slot];
 
+			if (type == HWTE_ACID_BALL_FLY)
+				expect (ex->frameFunc == HWCL_UpdateShot, "acid balls never emit blob puffs", type);
 			if (type == HWTE_METEOR || type == HWTE_MEGAMETEOR)
 			{
 				int mega = type == HWTE_MEGAMETEOR;
@@ -3270,7 +3284,7 @@ static void test_muzzle_hooks (void)
 			{
 				int blob = type == HWTE_ACID_BLOB_FLY;
 				expect (ex->exflags == HWEX_COLLIDE && ex->scale == (blob ? 230 : 150) &&
-					ex->frameFunc == (blob ? HWCL_UpdateAcidBlob : HWCL_UpdatePurify2),
+					ex->frameFunc == HWCL_UpdateSpriteShot && ex->trail == (blob ? rt_acidball : rt_purify),
 					"colliding shot retains emitter callback", type);
 			}
 			else if (type == HWTE_LIGHTNINGBALL)
