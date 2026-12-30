@@ -30,16 +30,6 @@
  * 0.05 s a frame: the warhammer's Throw7 about 0.35 s in, the spellbook's
  * mfire5 about 0.25 s. */
 #define MZ_ATTACK_WINDOW	0.5
-/* Off a local server nothing says a new entity moves, so it is kept undrawn
- * until the next server update shows it flying out along the view: at least
- * this fast (the slowest player shot, the raven, makes 600), and within 60
- * degrees of the view (MZ_OUT_COS). */
-#define MZ_MIN_SPEED		200.0f
-#define MZ_OUT_COS		0.5f
-/* A new shot first seen this close to where a sliding shot has just been,
- * and nearer it than the eye, is that shot's child (the raven staff's split
- * ravens leave from the raven in flight) and takes over its slide. */
-#define MZ_INHERIT_RANGE	32.0f
 
 /* Weight of the offset, age seconds into a slide of duration seconds.
  * Smoothstep, 1 - s^2 (3 - 2s) = (1 - s)^2 (1 + 2s): its slope is zero at both
@@ -151,40 +141,12 @@ static inline void MZ_ViewmodelFovToWorld (float eye[3], float fov_x, float fov_
  * has flown an unknown distance forward, but hardly any sideways, so depth
  * would pick the purifier's centre muzzle (27 forward) for a barrel shot
  * first seen 14 forward and 10 right, over the barrel's (38 forward, 8 right). */
-static inline int MZ_Nearest (const float (*points)[3], int count, const float target[3])
-{
-	int	i, best;
-	float	d, bestd;
-
-	best = -1;
-	bestd = 0;
-	for (i = 0; i < count; i++)
-	{
-		float	dr = points[i][1] - target[1];
-		float	du = points[i][2] - target[2];
-
-		d = dr * dr + du * du;
-		if (best < 0 || d < bestd)
-		{
-			best = i;
-			bestd = d;
-		}
-	}
-	return best;
-}
+int MZ_Nearest (const float (*points)[3], int count, const float target[3]);
 
 /* Did a displacement d over dt seconds fly out along the view fwd, at shot
  * speed?  An entity that held still, came at the eye or crossed the view did
  * not.  A velocity is a displacement over one second. */
-static inline int MZ_FliesOut (const float d[3], double dt, const float fwd[3])
-{
-	float	along = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
-	float	len = (float)sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-
-	if (dt <= 0)
-		return 0;
-	return along >= MZ_MIN_SPEED * dt && along >= MZ_OUT_COS * len;
-}
+int MZ_FliesOut (const float d[3], double dt, const float fwd[3]);
 
 /* Hold drawn so its progress along the direction of travel u (unit) is not
  * behind last frame's drawn prev, holding back at most cap.  Vanilla parks a
@@ -194,56 +156,19 @@ static inline int MZ_FliesOut (const float d[3], double dt, const float fwd[3])
 void MZ_HoldProgress (const float prev[3], const float u[3], float cap, float drawn[3]);
 
 /* Distance from p to the segment a-b. */
-static inline float MZ_SegmentDist (const float a[3], const float b[3], const float p[3])
-{
-	float	ab[3], ap[3], t, len2, d2;
-	int	i;
-
-	for (i = 0; i < 3; i++)
-	{
-		ab[i] = b[i] - a[i];
-		ap[i] = p[i] - a[i];
-	}
-	len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-	t = len2 > 0 ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / len2 : 0;
-	if (t < 0)
-		t = 0;
-	if (t > 1)
-		t = 1;
-	d2 = 0;
-	for (i = 0; i < 3; i++)
-	{
-		float	e = ap[i] - ab[i] * t;
-		d2 += e * e;
-	}
-	return (float)sqrt(d2);
-}
+float MZ_SegmentDist (const float a[3], const float b[3], const float p[3]);
 
 /* A shot first seen parent_dist from a sliding shot's recent path and
  * eye_dist from the eye is that shot's child.  The second test keeps out the
  * gun's own next shot: the crossbow's three bolts leave 0.05 s apart from the
  * eye, while the first is still sliding 20 to 30 units ahead. */
-static inline int MZ_IsChild (float parent_dist, float eye_dist)
-{
-	return parent_dist <= MZ_INHERIT_RANGE && parent_dist < eye_dist;
-}
+int MZ_IsChild (float parent_dist, float eye_dist);
 
 /* A slide this long is not taken (MZ_MAX_OFFSET). */
 int MZ_OffsetTooLong (const float offset[3]);
 
 /* Radius of the sphere about a model's origin that holds its bounds. */
-static inline float MZ_BoundsRadius (const float mins[3], const float maxs[3])
-{
-	float	r2 = 0;
-	int	i;
-
-	for (i = 0; i < 3; i++)
-	{
-		float	a = fabsf(mins[i]) > fabsf(maxs[i]) ? fabsf(mins[i]) : fabsf(maxs[i]);
-		r2 += a * a;
-	}
-	return (float)sqrt(r2);
-}
+float MZ_BoundsRadius (const float mins[3], const float maxs[3]);
 
 /*
  * GitHub #1197.  The view model is drawn in its own depth slice, in front of
@@ -256,19 +181,8 @@ static inline float MZ_BoundsRadius (const float mins[3], const float maxs[3])
  * world's and sorts against a wall again.  Distances are from the eye; each
  * radius bounds its model about its origin.
  */
-static inline int MZ_InGunReach (const float shot[3], float shot_radius,
-				 const float eye[3], const float gun[3], float gun_radius)
-{
-	float	s = 0, g = 0;
-	int	i;
-
-	for (i = 0; i < 3; i++)
-	{
-		s += (shot[i] - eye[i]) * (shot[i] - eye[i]);
-		g += (gun[i] - eye[i]) * (gun[i] - eye[i]);
-	}
-	return (float)sqrt(s) - shot_radius < (float)sqrt(g) + gun_radius;
-}
+int MZ_InGunReach (const float shot[3], float shot_radius,
+				 const float eye[3], const float gun[3], float gun_radius);
 
 /* The same, for a shot fired from an eye eyeshift behind the camera's (a
  * HexenWorld shot, fired where the server had us a round trip ago): the
