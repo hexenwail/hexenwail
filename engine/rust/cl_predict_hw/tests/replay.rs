@@ -164,34 +164,30 @@ fn run_frame(p: &mut Predictor, frame: i32, now: f64) -> i32 {
         return 1;
     }
     let mut calls = 0;
-    for partial in [false, true] {
-        if partial {
-            let remainder = if frame % 23 == 0 { 0.115 } else { (frame % 15) as f64 * 0.001 };
-            if HWCL_PredStartDraw(p, &mut r, now, remainder) == 0 {
-                return calls + 1;
-            }
-        }
-        while HWCL_PredResume(p, &mut r) != 0 {
-            calls += 1;
-            if matches!(frame, 18 | 123) && calls == 3 {
-                return calls;
-            }
-            let cmd = r.cmd;
-            let s = &mut r.state;
-            let forward = if p.ack_flags.dead != 0 { 0. } else { cmd.forward as f32 * p.ack_flags.hasted };
-            s.velocity = [forward, cmd.side as f32, cmd.up as f32];
-            for k in 0..3 {
-                s.origin[k] += s.velocity[k] * cmd.msec as f32 * 0.001;
-            }
-            s.oldbuttons = cmd.buttons & 2;
-            s.waterjumptime = s.waterjumptime * 0.75 + s.oldbuttons as f32;
-            s.onground = (cmd.up == 0) as i32;
-        }
-    }
     let dt = match frame % 16 { 0 => 0., 1 => 0.30, _ => 0.014 };
     let tau = if frame % 11 == 0 { 0. } else { f64::from(0.1_f32) };
-    HWCL_PredFinishDraw(p, &mut r, dt, tau);
-    calls
+    let remainder = if frame % 23 == 0 { 0.115 } else { (frame % 15) as f64 * 0.001 };
+    loop {
+        match HWCL_PredDrawStep(p, &mut r, now, remainder, dt, tau) {
+            -1 => return calls + 1,
+            0 => return calls,
+            1 => calls += 1,
+            status => panic!("invalid draw status {status}"),
+        }
+        if matches!(frame, 18 | 123) && calls == 3 {
+            return calls;
+        }
+        let cmd = r.cmd;
+        let s = &mut r.state;
+        let forward = if p.ack_flags.dead != 0 { 0. } else { cmd.forward as f32 * p.ack_flags.hasted };
+        s.velocity = [forward, cmd.side as f32, cmd.up as f32];
+        for k in 0..3 {
+            s.origin[k] += s.velocity[k] * cmd.msec as f32 * 0.001;
+        }
+        s.oldbuttons = cmd.buttons & 2;
+        s.waterjumptime = s.waterjumptime * 0.75 + s.oldbuttons as f32;
+        s.onground = (cmd.up == 0) as i32;
+    }
 }
 
 #[test]
@@ -239,11 +235,10 @@ fn split_and_hold() {
     }
     for remainder in [0.013, 0.001] {
         assert_eq!(unsafe { HWCL_PredBegin(&p, &mut r) }, 0);
-        assert_eq!(HWCL_PredStartDraw(&mut p, &mut r, 0., remainder), 1);
-        assert_eq!(HWCL_PredResume(&mut p, &mut r), 1);
+        assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 0., remainder, 0., 0.), 1);
         assert_eq!((r.cmd.msec, r.cmd.impulse), (13, 0));
         r.state.origin[0] = 10.;
-        assert_eq!(HWCL_PredResume(&mut p, &mut r), 0);
+        assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 0., remainder, 0., 0.), 0);
         assert_eq!(p.ring[p.index(0)].after.origin, ZERO);
         HWCL_PredChoke(&mut p);
     }
@@ -263,13 +258,14 @@ fn correction_and_clamp() {
         assert_eq!(HWCL_PredAck(&mut p, 1, &[x, 0., 0.], &ZERO, &WALK, 0, 1., 64.), 1);
         assert_eq!((p.offset[0], p.bad_streak), (-x, streak));
     }
-    assert_eq!(HWCL_PredStartDraw(&mut p, &mut r, 1.499, 0.), 0);
+    assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 1.499, 0., 0., 0.1), -1);
     assert_eq!(p.offset, ZERO);
-    assert_eq!(HWCL_PredStartDraw(&mut p, &mut r, 1.5, 0.), 1);
+    assert_eq!(unsafe { HWCL_PredBegin(&p, &mut r) }, 0);
+    assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 1.5, 0., 0., 0.1), 0);
     HWCL_PredAck(&mut p, 1, &[75., 0., 0.], &ZERO, &WALK, 0, 2., 64.);
     assert_eq!(p.offset[0], -64.);
-    r.state.origin = p.ack_state.origin;
-    HWCL_PredFinishDraw(&mut p, &mut r, 0., 0.1);
+    assert_eq!(unsafe { HWCL_PredBegin(&p, &mut r) }, 0);
+    assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 2., 0., 0., 0.1), 0);
     assert_eq!(r.state.origin[0], 11.);
     HWCL_PredAck(&mut p, 1, &[76., 0., 0.], &ZERO, &WALK, 0, 2., 64.);
     assert_eq!(p.offset, ZERO);

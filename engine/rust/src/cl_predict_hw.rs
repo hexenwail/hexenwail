@@ -593,25 +593,32 @@ mod ffi {
     }
 
     #[no_mangle]
-    pub extern "C" fn HWCL_PredStartDraw(
+    pub extern "C" fn HWCL_PredDrawStep(
         p: &mut Predictor, replay: &mut Replay, now: f64, remainder: f64,
+        dt: f64, tau: f64,
     ) -> c_int {
-        // The replay must have run even during stand-down: each subsequent
-        // ack needs its prediction in order to decide whether to extend it.
-        if now < p.clamp_until {
-            p.offset = [0.0; 3];
-            return 0;
+        // Yield one movement call at a time. PlayerMove can abandon this
+        // frame via Host_Error, so Rust must return before C runs it.
+        if replay.next(p) {
+            return 1;
         }
-        replay.partial(p, remainder);
-        1
-    }
-
-    #[no_mangle]
-    pub extern "C" fn HWCL_PredFinishDraw(p: &mut Predictor, replay: &mut Replay, dt: f64, tau: f64) {
+        if replay.remaining >= 0 {
+            // Even during stand-down, complete the ring predictions first:
+            // the next ack needs them to decide whether to extend the clamp.
+            if now < p.clamp_until {
+                p.offset = [0.0; 3];
+                return -1;
+            }
+            replay.partial(p, remainder);
+            if replay.next(p) {
+                return 1;
+            }
+        }
         p.decay(dt, tau);
         for k in 0..3 {
             replay.state.origin[k] += p.offset[k];
         }
+        0
     }
 
     #[no_mangle]

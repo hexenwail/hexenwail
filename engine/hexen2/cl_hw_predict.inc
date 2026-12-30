@@ -151,10 +151,9 @@ extern void HWCL_PredCommit (hwcl_pred_result_t *result, const hwcl_pred_state_t
 		int ran, int part);
 extern int HWCL_PredBegin (const hwcl_predict_t *p, hwcl_pred_replay_t *r);
 extern qboolean HWCL_PredResume (hwcl_predict_t *p, hwcl_pred_replay_t *r);
-extern qboolean HWCL_PredStartDraw (hwcl_predict_t *p, hwcl_pred_replay_t *r,
-		double now, double remainder);
-extern void HWCL_PredFinishDraw (hwcl_predict_t *p, hwcl_pred_replay_t *r,
-		double dt, double tau);
+/* 1: run cmd and resume; 0: draw state; -1: use single-step fallback. */
+extern int HWCL_PredDrawStep (hwcl_predict_t *p, hwcl_pred_replay_t *r,
+		double now, double remainder, double dt, double tau);
 extern void HWCL_PredSingleSeed (const vec3_t origin, const vec3_t velocity,
 		int oldbuttons, hwcl_pred_state_t *out);
 extern float HWCL_PredReach (const hwcl_predict_t *p);
@@ -164,7 +163,17 @@ extern void HWCL_PredBrush (hwcl_pred_solid_t *out, int info, const void *model,
 extern int HWCL_PredSelectSolids (const hwcl_pred_solid_t *in, int n,
 		const vec3_t center, float reach, int max, int *out);
 
-static void HWCL_PredSteps (hwcl_predict_t *p, hwcl_pred_replay_t *r,
+static inline qboolean HWCL_PredDraw (hwcl_predict_t *p, hwcl_pred_replay_t *r,
+		double now, double remainder, double dt, double tau,
+		hwcl_pred_step_t step, void *ctx)
+{
+	int status;
+	while ((status = HWCL_PredDrawStep (p, r, now, remainder, dt, tau)) > 0)
+		step (&r->state, &p->ack_flags, &r->cmd, ctx);
+	return status == 0;
+}
+
+static inline void HWCL_PredSteps (hwcl_predict_t *p, hwcl_pred_replay_t *r,
 		hwcl_pred_step_t step, void *ctx)
 {
 	while (HWCL_PredResume (p, r))

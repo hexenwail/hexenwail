@@ -335,12 +335,9 @@ static void run_session (session_t *S)
 		ran = -1;
 		if (S->replay)
 			ran = HWCL_PredBegin (&pr, &replay);
-		if (ran >= 0)
-			HWCL_PredSteps (&pr, &replay, fake_step, &cl_world);
-		if (ran >= 0 && HWCL_PredStartDraw (&pr, &replay, now / (double)US, accum / (double)US))
+		if (ran >= 0 && HWCL_PredDraw (&pr, &replay, now / (double)US, accum / (double)US,
+				frame_dt / (double)US, S->tau, fake_step, &cl_world))
 		{
-			HWCL_PredSteps (&pr, &replay, fake_step, &cl_world);
-			HWCL_PredFinishDraw (&pr, &replay, frame_dt / (double)US, S->tau);
 			drawn_x = replay.state.origin[0];
 		}
 		else
@@ -573,11 +570,11 @@ int main (void)
 		replay_commands (&st);
 		o[0] = -20.0f * i;	/* the server keeps the player well behind */
 		HWCL_PredAck (&pr, i, o, v, &f, 0, 10.0 + i * 0.01, 64);
-		CHECK ((i < 3) == HWCL_PredStartDraw (&pr, &replay, 10.0 + i * 0.01, 0),
+		CHECK ((i < 3) == (HWCL_PredDrawStep (&pr, &replay, 10.0 + i * 0.01, 0, 0, 0.1) == 0),
 			"clamp after exactly three bad acks (ack %d)", i);
 	}
 	hwcl_pred_replay_t draw = {0};
-	CHECK (HWCL_PredStartDraw (&pr, &draw, 10.54, 0), "the clamp expires");
+	CHECK (HWCL_PredDrawStep (&pr, &draw, 10.54, 0, 0, 0.1) == 0, "the clamp expires");
 
 	/* oldbuttons: the first ack after a reset seeds from what we know */
 	HWCL_PredReset (&pr);
@@ -663,9 +660,11 @@ int main (void)
 
 	/* decay */
 	pr.offset[0] = 10;
-	HWCL_PredFinishDraw (&pr, &draw, 0.1, 0.1);
+	draw = (hwcl_pred_replay_t){0};
+	CHECK (HWCL_PredDrawStep (&pr, &draw, 20, 0, 0.1, 0.1) == 0, "decay without movement");
 	CHECK (fabs (pr.offset[0] - 10 * exp (-1.0)) < 1e-3, "tau seconds leaves 1/e (%.4f)", pr.offset[0]);
-	HWCL_PredFinishDraw (&pr, &draw, 0.01, 0);
+	draw = (hwcl_pred_replay_t){0};
+	CHECK (HWCL_PredDrawStep (&pr, &draw, 20, 0, 0.01, 0) == 0, "snap without movement");
 	CHECK (pr.offset[0] == 0, "time constant 0 snaps");
 
 	printf ("old model still %d/%d frames, lag %.1f; replay still %d/%d, max step dev %.3f, "

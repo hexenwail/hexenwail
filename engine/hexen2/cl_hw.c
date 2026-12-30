@@ -1557,12 +1557,9 @@ static void HWCL_PredictFrame (void)
 	ran = HWCL_PredBegin (&hwcl_pred, &replay);
 	if (ran < 0)
 		return;
-	HWCL_PredSteps (&hwcl_pred, &replay, HWCL_PredStepPmove, NULL);
-	if (!HWCL_PredStartDraw (&hwcl_pred, &replay, realtime, host_tick_remainder))
+	if (!HWCL_PredDraw (&hwcl_pred, &replay, realtime, host_tick_remainder,
+			host_frametime, hw_predict_smooth.value, HWCL_PredStepPmove, NULL))
 		return;
-	HWCL_PredSteps (&hwcl_pred, &replay, HWCL_PredStepPmove, NULL);
-	HWCL_PredFinishDraw (&hwcl_pred, &replay, host_frametime, hw_predict_smooth.value);
-
 	HWCL_PredCommit (&hwcl_result, &replay.state, ran, hwcl_pred.held_partial_msec);
 }
 
