@@ -119,7 +119,7 @@ def check_rs(raw):
     fn = c_block(t[m.start():], "unsafe fn fs_test_data_opt_in")
     if 'const MAGIC: &[u8] = b"%s";' % MAGIC not in fn:
         f.append("Rust: MAGIC is not the generator's magic line")
-    if not re.search(r'if COM_CheckParm\(c"-testdata"\.as_ptr\(\)\) == 0 \|\| gameflags != 0 \{\s*return false;', fn):
+    if not re.search(r'if unsafe \{ COM_CheckParm\(c"-testdata"\.as_ptr\(\)\) == 0 \|\| gameflags != 0 \} \{\s*return false;', fn):
         f.append("Rust: fs_test_data_opt_in does not return false without -testdata or with any gameflag")
     if not re.search(r'FS_MakePath_BUF\(\s*MAKEPATH_BASEDIR,[^;]*c"%s"' % re.escape(MARKER), fn):
         f.append("Rust: the marker is not looked up under the basedir")
@@ -130,8 +130,9 @@ def check_rs(raw):
     init = c_block(t, "pub unsafe extern \"C\" fn FS_Init()")
     if init is None:
         return f + ["Rust: no FS_Init"]
-    arm = re.search(r'\} else if \(gameflags & \(GAME_DEMO \| GAME_OLD_DEMO\)\) != 0 \{[^}]*'
-                    r'\} else if fs_test_data_opt_in\(\) \{([^}]*)\} else \{\s*'
+    arm = re.search(r'\} else if \(flags & \(GAME_DEMO \| GAME_OLD_DEMO\)\) != 0 \{\s*'
+                    r'unsafe \{[^}]*\};\s*\} else if unsafe \{ fs_test_data_opt_in\(\) \} \{'
+                    r'\s*unsafe \{([^}]*)\}\s*\} else \{\s*unsafe \{\s*'
                     r'#\[cfg\(target_os = "emscripten"\)\]\s*Sys_Error\(\s*c"Unable to find a proper', init)
     if not arm:
         f.append("Rust: the opt-in is not the arm between the demo arm and the no-data refusal")
@@ -177,9 +178,9 @@ def mutants(src):
         ("C: browser build keeps it", C, "#if !defined(__EMSCRIPTEN__)\n\telse if (FS_TestDataOptIn ())", "#if 1\n\telse if (FS_TestDataOptIn ())"),
         ("C: opt-in ahead of retail", C, "\tif (gameflags & (GAME_REGISTERED|GAME_REGISTERED_OLD))\n\t{\n\t\tCvar_SetROM",
          "\tif (FS_TestDataOptIn ())\n\t\t;\n\telse if (gameflags & (GAME_REGISTERED|GAME_REGISTERED_OLD))\n\t{\n\t\tCvar_SetROM"),
-        ("Rust: drop the gameflags test", RS, " || gameflags != 0 {", " {"),
+        ("Rust: drop the gameflags test", RS, " || gameflags != 0 } {", " } {"),
         ("Rust: change the magic", RS, 'b"HEXENWAIL SYNTHETIC TEST DATA 1\\n"', 'b"HEXENWAIL SYNTHETIC\\n"'),
-        ("Rust: marker under the userdir", RS, "        MAKEPATH_BASEDIR,\n        &mut err,", "        MAKEPATH_USERDIR,\n        &mut err,"),
+        ("Rust: marker under the userdir", RS, "            MAKEPATH_BASEDIR,\n            &mut err,", "            MAKEPATH_USERDIR,\n            &mut err,"),
         ("Rust: browser build keeps it", RS, '#[cfg(target_os = "emscripten")]\nfn fs_test_data_opt_in() -> bool {\n    false\n}',
          '#[cfg(target_os = "emscripten")]\nfn fs_test_data_opt_in() -> bool {\n    true\n}'),
         ("Rust: grant a gameflag", RS, '            c"*** TEST DATA MODE', '            c"x".as_ptr(),\n        );\n        gameflags |= GAME_DEMO;\n        CON_Printf(\n            PRINT_TERMONLY,\n            c"*** TEST DATA MODE'),

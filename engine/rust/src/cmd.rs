@@ -59,11 +59,13 @@
 // engine data: the first is registered through Cvar_RegisterVariable exactly as
 // the C does, and the second is used only by clients without hexen.rc.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::cvar::CvarC;
 use crate::sizebuf::SizeBufC;
 use crate::vm_callback::VmResult;
 use crate::zone::QuakeParmsC;
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int, c_void, CStr};
 
 /// `MAX_ALIAS_NAME` from cmd.c.
 const MAX_ALIAS_NAME: usize = 32;
@@ -278,9 +280,7 @@ extern "C" {
     fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn strlen(s: *const c_char) -> usize;
     fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char;
-    fn strcat(dst: *mut c_char, src: *const c_char) -> *mut c_char;
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
-    fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
     // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
@@ -372,19 +372,6 @@ static CMD_RETAIL_DEFAULTCFG: [(usize, u32); 3] = [
     (2646, 0x552c_3693),
 ];
 
-/// `Cmd_IsRetailDefaultCfg` -- whether `text` is one of Raven's default.cfg.
-unsafe fn cmd_is_retail_default_cfg(text: *const c_char) -> bool {
-    let bytes = core::ffi::CStr::from_ptr(text).to_bytes();
-    let mut h: u32 = 2_166_136_261;
-    for &b in bytes {
-        h ^= u32::from(b);
-        h = h.wrapping_mul(16_777_619);
-    }
-    CMD_RETAIL_DEFAULTCFG
-        .iter()
-        .any(|&(len, fnv)| len == bytes.len() && fnv == h)
-}
-
 /// Retail startup commands for PAK-only installs without a loose hexen.rc.
 static CMD_BUILTIN_HEXENRC: &[u8] = b"developer 0\nexec default.cfg\nexec config.cfg\nexec autoexec.cfg\nmenu_main\nstuffcmds\n\0";
 
@@ -393,7 +380,7 @@ static mut STUFFCMDS_DONE: c_int = 0;
 
 /// `static const char *legacy_cmds[]` in Cmd_ExecuteString -- removed legacy
 /// commands that an old config may still name, silently ignored.
-static LEGACY_CMDS: [&[u8]; 14] = [
+static LEGACY_CMDS: [&[u8]; 13] = [
     b"gl_ztrick\0",
     b"gl_max_size\0",
     b"sys_delay\0",
@@ -407,7 +394,6 @@ static LEGACY_CMDS: [&[u8]; 14] = [
     b"_vid_wait_override\0",
     b"vid_nopageflip\0",
     b"sys_quake2\0",
-    b"\0",
 ];
 
 //============================================================================
@@ -415,65 +401,136 @@ static LEGACY_CMDS: [&[u8]; 14] = [
 //============================================================================
 
 /// `Cbuf_Init`
+///
+/// # Safety
+/// Initialize once on the engine thread with a live low hunk.
 #[no_mangle]
 pub unsafe extern "C" fn Cbuf_Init() {
-    // SZ_Init allocates through Hunk_AllocName when given a NULL buffer.
+    // SAFETY: SZ_Init allocates from the hunk for a null data pointer.
     // A config can include archived switches from multiple mods (#904).
-    SZ_Init(&raw mut CMD_TEXT, core::ptr::null_mut(), 64 * 1024);
+    unsafe { SZ_Init(&raw mut CMD_TEXT, core::ptr::null_mut(), 64 * 1024) };
 }
 
 /// `Cbuf_Clear`
+///
+/// # Safety
+/// Engine thread only, after Cbuf_Init.
 #[no_mangle]
 pub unsafe extern "C" fn Cbuf_Clear() {
-    SZ_Clear(&raw mut CMD_TEXT);
+    // SAFETY: The engine thread owns the initialized queue.
+    unsafe { SZ_Clear(&raw mut CMD_TEXT) };
 }
 
 /// `Cbuf_AddText`
+///
+/// # Safety
+/// Engine thread only, after Cbuf_Init. `text` must be a readable C string
+/// separate from the queue's writable storage.
 #[no_mangle]
 pub unsafe extern "C" fn Cbuf_AddText(text: *const c_char) {
     let text_buf = &raw mut CMD_TEXT;
-    let l = strlen(text) as c_int;
-
-    if (*text_buf).cursize + l >= (*text_buf).maxsize {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: overflow\n".as_ptr(),
-            c"Cbuf_AddText".as_ptr(),
-        );
+    // SAFETY: The caller supplies a terminated string. The initialized
+    // queue owns maxsize bytes and cursize is within that allocation.
+    let len = unsafe { strlen(text) };
+    let remaining = unsafe { (*text_buf).maxsize - (*text_buf).cursize };
+    if len >= remaining as usize {
+        // SAFETY: The single %s receives a static C string.
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s: overflow\n".as_ptr(), c"Cbuf_AddText".as_ptr()) };
         return;
     }
-    SZ_Write(text_buf, text.cast::<c_void>(), l);
+    // SAFETY: The disjoint input fits, including the reserved final byte.
+    unsafe { SZ_Write(text_buf, text.cast(), len as c_int) };
 }
 
 /// `Cbuf_InsertText` -- prepends, so the inserted text runs first.
+///
+/// # Safety
+/// As for Cbuf_AddText, with the main zone initialized.
 #[no_mangle]
 pub unsafe extern "C" fn Cbuf_InsertText(text: *const c_char) {
     let text_buf = &raw mut CMD_TEXT;
-    let templen = (*text_buf).cursize;
-    let mut temp: *mut c_char = core::ptr::null_mut();
-
+    // SAFETY: The engine thread owns the queue and its initialized prefix.
+    let templen = unsafe { (*text_buf).cursize };
+    let mut temp = core::ptr::null_mut();
     if templen != 0 {
-        temp = Z_Malloc(templen, Z_MAINZONE).cast::<c_char>();
-        memcpy(
-            temp.cast::<c_void>(),
-            (*text_buf).data.cast::<c_void>(),
-            templen as usize,
-        );
-        SZ_Clear(text_buf);
+        // SAFETY: The fresh zone block is disjoint and exactly large enough
+        // for the prefix. Save it before clearing the queue.
+        unsafe {
+            temp = Z_Malloc(templen, Z_MAINZONE);
+            core::ptr::copy_nonoverlapping((*text_buf).data, temp.cast(), templen as usize);
+            SZ_Clear(text_buf);
+        }
     }
 
-    Cbuf_AddText(text);
-    SZ_Write(text_buf, c"\n".as_ptr().cast::<c_void>(), 1);
+    // SAFETY: The input is independent of the queue. SZ_Write enforces
+    // capacity, including when restoring the original tail.
+    unsafe {
+        Cbuf_AddText(text);
+        SZ_Write(text_buf, c"\n".as_ptr().cast(), 1);
+    }
 
     if templen != 0 {
-        SZ_Write(text_buf, temp.cast::<c_void>(), templen);
-        Z_Free(temp.cast::<c_void>());
+        // SAFETY: The saved prefix remains live until SZ_Write copies it.
+        unsafe {
+            SZ_Write(text_buf, temp, templen);
+            Z_Free(temp);
+        }
     }
 }
 
 mod command_line {
     #![forbid(unsafe_code)]
-    use super::LINE_LEN;
+    use super::{c_char, CMD_RETAIL_DEFAULTCFG, LINE_LEN};
+
+    pub(super) fn retail_default(bytes: &[u8]) -> bool {
+        let mut h: u32 = 2_166_136_261;
+        for &b in bytes {
+            h ^= u32::from(b);
+            h = h.wrapping_mul(16_777_619);
+        }
+        CMD_RETAIL_DEFAULTCFG.iter().any(|&(len, fnv)| len == bytes.len() && fnv == h)
+    }
+
+    // Preserve the host's plain-char signedness, just like COM_Parse.
+    pub(super) fn space(ch: c_char) -> bool {
+        ch != 0 && ch <= b' ' as c_char && ch != b'\n' as c_char
+    }
+
+    // A switch ends a command, but -1 and -.5 are arguments. Each input
+    // contributes at most its length plus one byte: a '+' is replaced by
+    // a separator and the command's newline. Reserve one final NUL.
+    pub(super) fn stuff<'a>(args: impl Iterator<Item = &'a [u8]>, out: &mut [u8]) -> bool {
+        let mut active = false;
+        let mut len = 0;
+        for arg in args {
+            let command = arg.strip_prefix(b"+");
+            let switch = arg.starts_with(b"-")
+                && !matches!(arg, [_, b'0'..=b'9', ..] | [_, b'.', b'0'..=b'9', ..]);
+            if command.is_some() || switch {
+                if active {
+                    out[len] = b'\n';
+                    len += 1;
+                }
+                active = command.is_some();
+            }
+            if !active {
+                continue;
+            }
+            if len != 0 || command.is_none() {
+                out[len] = b' ';
+                len += 1;
+            }
+            let word = command.unwrap_or(arg);
+            out[len..len + word.len()].copy_from_slice(word);
+            len += word.len();
+        }
+        if active {
+            out[len] = b'\n';
+            len += 1;
+        }
+        out[len] = 0;
+        len != 0
+    }
 
     // Consume the entire command even when only its prefix fits in line.
     // Quotes protect semicolons but never a physical line break.
@@ -498,18 +555,23 @@ mod command_line {
 /// Run on the engine thread. A nonempty CMD_TEXT owns cursize initialized
 /// bytes. Dispatch can prepend commands or recursively drain the queue, so
 /// release the borrow and commit the remaining length before every call.
-#[deny(unsafe_op_in_unsafe_fn)]
 pub(crate) unsafe fn execute_buffer() -> VmResult<()> {
     let mut line = [0u8; LINE_LEN];
     loop {
+        // SAFETY: The engine thread owns the queue between dispatches.
         let buf = unsafe { &mut *(&raw mut CMD_TEXT) };
         if buf.cursize == 0 {
             break;
         }
+        // SAFETY: The nonempty initialized prefix is exclusively ours
+        // until take returns. Neither borrow survives dispatch.
         let text = unsafe { core::slice::from_raw_parts_mut(buf.data, buf.cursize as usize) };
         buf.cursize = command_line::take(text, &mut line) as c_int;
+        // SAFETY: take terminated the local copy, which lives through
+        // recursive execution. Propagate cancellation before touching wait.
         unsafe { execute_string(line.as_ptr().cast(), SRC_COMMAND) }?;
 
+        // SAFETY: Only the engine thread accesses this one-shot flag.
         if unsafe { CMD_WAIT } != 0 {
             unsafe { CMD_WAIT = 0 };
             break;
@@ -526,320 +588,364 @@ crate::vm_export!(Cbuf_Execute, Cbuf_TryExecute, execute_buffer());
 
 /// `Cmd_StuffCmds_f` -- turns `+cmd args` command-line parameters into buffer
 /// text, once.
+///
+/// # Safety
+/// Engine thread only, with queue and zone initialized. Host argv has argc
+/// slots holding nulls or stable C strings whose combined size fits the zone.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn Cmd_StuffCmds_f() {
-    if STUFFCMDS_DONE != 0 {
+    // SAFETY: Claim this one-shot command before any allocator or queue call.
+    if unsafe { STUFFCMDS_DONE } != 0 {
         return;
     }
-    STUFFCMDS_DONE = 1;
+    unsafe { STUFFCMDS_DONE = 1 };
 
-    let parms = host_parms;
-    let argc = (*parms).argc;
-    let argv = (*parms).argv;
-    let mut s: c_int = 0;
-    let mut i: c_int = 1;
-
-    while i < argc {
-        let arg = *argv.offset(i as isize);
-        if !arg.is_null() {
-            s += strlen(arg) as c_int + 1;
-        }
-        i += 1;
-    }
-    if s == 0 {
+    // SAFETY: Read only the live host argument table. NEXTSTEP may leave
+    // null slots in place of -NXHost; omit them from both passes.
+    let (argc, argv) = unsafe { ((*host_parms).argc, (*host_parms).argv) };
+    let args = (1..argc).filter_map(|i| {
+        // SAFETY: The range excludes argc and each present slot is terminated.
+        let arg = unsafe { *argv.add(i as usize) };
+        if arg.is_null() { None } else { Some(unsafe { CStr::from_ptr(arg) }.to_bytes()) }
+    });
+    let size: usize = args.clone().map(|arg| arg.len() + 1).sum();
+    if size == 0 {
         return;
     }
-
-    let text = Z_Malloc(s + 1, Z_MAINZONE).cast::<c_char>();
-    *text = 0;
-
-    i = 1;
-    while i < argc {
-        let arg = *argv.offset(i as isize);
-        if arg.is_null() {
-            i += 1;
-            continue; // NEXTSTEP nulls out -NXHost
-        }
-        if *arg != b'+' as c_char {
-            i += 1;
-            continue;
-        }
-        // found a command
-        if *text != 0 {
-            strcat(text, c" ".as_ptr());
-        }
-        strcat(text, arg.offset(1));
-        if i == argc - 1 {
-            strcat(text, c"\n".as_ptr());
-            break;
-        }
-        // add the arguments of the command
-        i += 1;
-        while i < argc {
-            let a2 = *argv.offset(i as isize);
-            // Negative numbers (e.g. +midi_volume -1) are arguments.
-            let switch = *a2 == b'-' as c_char && {
-                let next = *a2.add(1) as u8;
-                !next.is_ascii_digit() && !(next == b'.' && (*a2.add(2) as u8).is_ascii_digit())
-            };
-            if *a2 == b'+' as c_char || switch {
-                // found a new command or a new command-line switch
-                strcat(text, c"\n".as_ptr());
-                i -= 1;
-                break;
-            }
-            strcat(text, c" ".as_ptr());
-            strcat(text, a2);
-            if i == argc - 1 {
-                strcat(text, c"\n".as_ptr());
-            }
-            i += 1;
-        }
-        i += 1;
+    // SAFETY: The host arguments fit a zone request. Z_Malloc returns
+    // exactly this many initialized bytes, independent of host argv.
+    let text = unsafe { Z_Malloc((size + 1) as c_int, Z_MAINZONE) };
+    let out = unsafe { core::slice::from_raw_parts_mut(text.cast(), size + 1) };
+    if command_line::stuff(args, out) {
+        // SAFETY: The local zone string is terminated and insertion copies it.
+        unsafe { Cbuf_InsertText(text.cast()) };
     }
-
-    if *text != 0 {
-        Cbuf_InsertText(text);
-    }
-
-    Z_Free(text.cast::<c_void>());
+    // SAFETY: No borrow of the temporary allocation remains.
+    unsafe { Z_Free(text) };
 }
 
 /// Look up hexen.rc on every gamedir change so a mod's own script wins.
+///
+/// # Safety
+/// Engine thread only, with the filesystem and console initialized.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_StartupScript() -> *const c_char {
+    // SAFETY: The static name has no path-id output; the diagnostic has
+    // no format arguments and both possible results have static lifetime.
     if crate::CLIENT
-        && FS_FileExists(c"hexen.rc".as_ptr(), core::ptr::null_mut()) == 0
+        && unsafe { FS_FileExists(c"hexen.rc".as_ptr(), core::ptr::null_mut()) } == 0
     {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Could not load hexen.rc. Using the built-in startup script.\n".as_ptr(),
-        );
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"Could not load hexen.rc. Using the built-in startup script.\n".as_ptr(),
+            );
+        }
         return CMD_BUILTIN_HEXENRC.as_ptr().cast::<c_char>();
     }
     c"exec hexen.rc\n".as_ptr()
 }
 
 /// `Cmd_Exec_f`
+///
+/// # Safety
+/// Engine-thread command callback with live tokens, filesystem and queue.
+/// No persistent low-hunk allocations may intervene during the script load.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_Exec_f() {
-    if Cmd_Argc() != 2 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"exec <filename> : execute a script file\n".as_ptr(),
-        );
+    // SAFETY: Current tokens are live; this usage string has no conversions.
+    if unsafe { Cmd_Argc() } != 2 {
+        unsafe { CON_Printf(PRINT_NORMAL, c"exec <filename> : execute a script file\n".as_ptr()) };
         return;
     }
 
-    // FIXME: is this safe freeing the hunk here???
-    let mark = Hunk_LowMark();
+    // SAFETY: The script is temporary low-hunk data. The loader and both
+    // redirect variants accept the live filename and local path storage.
+    let mark = unsafe { Hunk_LowMark() };
     let mut cfgpath = [0 as c_char; CFG_OSPATH];
     #[cfg(all(feature = "quakefs", feature = "engine_storage"))]
-    let shared = crate::cfgshare::shared_config_path(Cmd_Argv(1), false, &mut cfgpath);
+    let shared = unsafe { crate::cfgshare::shared_config_path(Cmd_Argv(1), false, &mut cfgpath) };
     #[cfg(not(all(feature = "quakefs", feature = "engine_storage")))]
-    let shared = FS_SharedConfigPath(Cmd_Argv(1), 0, cfgpath.as_mut_ptr(), cfgpath.len()) != 0;
+    let shared = unsafe { FS_SharedConfigPath(Cmd_Argv(1), 0, cfgpath.as_mut_ptr(), cfgpath.len()) } != 0;
+    // SAFETY: On success the redirect produced a terminated OS path;
+    // otherwise use the original token and omit the optional path-id.
     let f = if shared {
-        FS_LoadHunkFileFromOSPath(cfgpath.as_ptr())
+        unsafe { FS_LoadHunkFileFromOSPath(cfgpath.as_ptr()) }
     } else {
-        FS_LoadHunkFile(Cmd_Argv(1), core::ptr::null_mut())
+        unsafe { FS_LoadHunkFile(Cmd_Argv(1), core::ptr::null_mut()) }
     }
     .cast::<c_char>();
     if f.is_null() {
-        CON_Printf(PRINT_NORMAL, c"Could not load script: %s\n".as_ptr(), Cmd_Argv(1));
+        // SAFETY: %s reads the current filename token.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Could not load script: %s\n".as_ptr(), Cmd_Argv(1)) };
         return;
     }
-    CON_Printf(PRINT_SAFE_NONOTIFY, c"Executing %s\n".as_ptr(), Cmd_Argv(1));
+    // SAFETY: %s reads the current filename token.
+    unsafe { CON_Printf(PRINT_SAFE_NONOTIFY, c"Executing %s\n".as_ptr(), Cmd_Argv(1)) };
 
     // Inserts in reverse, defaults first: Cbuf_InsertText prepends, so the file
     // body ends up ahead of the engine defaults (zoom, then music, then view),
     // which end up ahead of the rest of the buffer.  Order is default.cfg ->
     // engine defaults -> config.cfg.
-    let cfg = &raw const CFG_ENGINEDEFAULTS;
+    // SAFETY: Compare the current token against static C strings on the
+    // engine thread. Only a boolean escapes each read of the live cvar.
+    let defaults_for = |name: &CStr| unsafe {
+        CFG_ENGINEDEFAULTS.integer != 0 && q_strcasecmp(Cmd_Argv(1), name.as_ptr()) == 0
+    };
     let mut custom_defaults = false;
-    if (*cfg).integer != 0 && q_strcasecmp(Cmd_Argv(1), c"default.cfg".as_ptr()) == 0 {
-        let retail = cmd_is_retail_default_cfg(f);
+    if defaults_for(c"default.cfg") {
+        // SAFETY: The loader appends a NUL. Finish borrowing the file
+        // before any insertion, which copies its input into the queue.
+        let retail = command_line::retail_default(unsafe { CStr::from_ptr(f) }.to_bytes());
+        // SAFETY: All defaults below are terminated static scripts.
         if crate::CLIENT {
             if retail {
-                Cbuf_InsertText(CMD_ENGINE_VIEW_DEFAULTS.as_ptr().cast::<c_char>());
+                unsafe { Cbuf_InsertText(CMD_ENGINE_VIEW_DEFAULTS.as_ptr().cast()) };
             } else {
                 custom_defaults = true;
-                Cbuf_InsertText(c"defaultcontrols inherited\n".as_ptr());
+                unsafe { Cbuf_InsertText(c"defaultcontrols inherited\n".as_ptr()) };
             }
         }
         if crate::MUSIC && retail {
-            Cbuf_InsertText(CMD_ENGINE_MUSIC_DEFAULTS.as_ptr().cast::<c_char>());
+            unsafe { Cbuf_InsertText(CMD_ENGINE_MUSIC_DEFAULTS.as_ptr().cast()) };
         }
-        Cbuf_InsertText(CMD_ENGINE_DEFAULTS.as_ptr().cast::<c_char>());
+        unsafe { Cbuf_InsertText(CMD_ENGINE_DEFAULTS.as_ptr().cast()) };
     }
-    if (*cfg).integer != 0
-        && crate::CLIENT
-        && q_strcasecmp(Cmd_Argv(1), c"autoexec.cfg".as_ptr()) == 0
-    {
-        Cbuf_InsertText(c"defaultcontrols autoexec\n".as_ptr());
+    // SAFETY: The control scripts are static and terminated.
+    if crate::CLIENT && defaults_for(c"autoexec.cfg") {
+        unsafe { Cbuf_InsertText(c"defaultcontrols autoexec\n".as_ptr()) };
     }
-    if (*cfg).integer != 0
-        && crate::CLIENT
-        && q_strcasecmp(Cmd_Argv(1), c"config.cfg".as_ptr()) == 0
-    {
-        Cbuf_InsertText(c"defaultcontrols config\n".as_ptr());
+    if crate::CLIENT && defaults_for(c"config.cfg") {
+        unsafe { Cbuf_InsertText(c"defaultcontrols config\n".as_ptr()) };
     }
-    if (*cfg).integer != 0
-        && crate::MUSIC
-        && q_strcasecmp(Cmd_Argv(1), c"config.cfg".as_ptr()) == 0
-    {
-        // pre -> config.cfg -> post, inserted in reverse
-        Cbuf_InsertText(CMD_CONFIG_MUSIC_POST.as_ptr().cast::<c_char>());
-        Cbuf_InsertText(f);
-        Cbuf_InsertText(CMD_CONFIG_MUSIC_PRE.as_ptr().cast::<c_char>());
-        Hunk_FreeToLowMark(mark);
-        return;
+    let migrate = crate::MUSIC && defaults_for(c"config.cfg");
+    // SAFETY: Insert in reverse order. The file remains live until all
+    // copies finish; only static strings surround it.
+    if migrate {
+        unsafe { Cbuf_InsertText(CMD_CONFIG_MUSIC_POST.as_ptr().cast()) };
     }
-
-    Cbuf_InsertText(f);
-    // Seed mod controls before the script, including its nested execs and aliases.
-    if custom_defaults {
-        Cbuf_InsertText(c"defaultcontrols prepare\n".as_ptr());
+    unsafe { Cbuf_InsertText(f) };
+    if migrate {
+        unsafe { Cbuf_InsertText(CMD_CONFIG_MUSIC_PRE.as_ptr().cast()) };
+    } else if custom_defaults {
+        // Seed mod controls before the script, including nested execs and aliases.
+        unsafe { Cbuf_InsertText(c"defaultcontrols prepare\n".as_ptr()) };
     }
-    Hunk_FreeToLowMark(mark);
+    // SAFETY: Only the copied queue text survives this hunk rollback.
+    unsafe { Hunk_FreeToLowMark(mark) };
 }
 
 /// `Cmd_Echo_f`
+///
+/// # Safety
+/// Engine-thread callback with live command tokens and console.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_Echo_f() {
     let mut i: c_int = 1;
-    while i < Cmd_Argc() {
-        CON_Printf(PRINT_NORMAL, c"%s ".as_ptr(), Cmd_Argv(i));
+    // SAFETY: Recheck the current argument count after each print. Each
+    // %s reads one live token and the final newline has no conversions.
+    while i < unsafe { Cmd_Argc() } {
+        unsafe { CON_Printf(PRINT_NORMAL, c"%s ".as_ptr(), Cmd_Argv(i)) };
         i += 1;
     }
-    CON_Printf(PRINT_NORMAL, c"\n".as_ptr());
+    unsafe { CON_Printf(PRINT_NORMAL, c"\n".as_ptr()) };
+}
+
+/// # Safety
+/// Engine thread only. Hunk nodes and registered names must remain live
+/// throughout traversal. Yield only copies, never borrows across callbacks.
+unsafe fn commands() -> impl Iterator<Item = (*const c_char, XCommand)> {
+    // SAFETY: The registry is initialized and extended on this thread.
+    let mut cmd = unsafe { CMD_FUNCTIONS };
+    core::iter::from_fn(move || {
+        // SAFETY: A non-null link identifies a live hunk node.
+        let node = unsafe { cmd.as_ref() }?;
+        cmd = node.next;
+        Some((node.name, node.function))
+    })
+}
+
+/// # Safety
+/// Engine thread only. Do not remove or redefine aliases during traversal
+/// or retain the returned pointers after the nodes or values are freed.
+unsafe fn aliases() -> impl Iterator<Item = (*const c_char, *mut c_char)> {
+    // SAFETY: Only the engine thread writes the list head.
+    let mut alias = unsafe { CMD_ALIAS };
+    core::iter::from_fn(move || {
+        // SAFETY: Non-null links designate live zone nodes during the walk.
+        let node = unsafe { alias.as_ref() }?;
+        alias = node.next;
+        Some((node.name.as_ptr(), node.value))
+    })
+}
+
+/// # Safety
+/// Engine thread only, with the cvar list stable throughout traversal.
+/// String pointers expire on replacement.
+unsafe fn cvars() -> impl Iterator<Item = (*const c_char, *mut c_char)> {
+    // SAFETY: The empty name starts iteration at the head.
+    let mut var = unsafe { Cvar_FindVarAfter(c"".as_ptr(), 0) };
+    core::iter::from_fn(move || {
+        // SAFETY: The engine maintains live nodes with terminated strings.
+        let node = unsafe { var.as_ref() }?;
+        var = node.next;
+        Some((node.name, node.string))
+    })
+}
+
+/// Return the link to the exact-case alias or the null tail link.
+///
+/// # Safety
+/// Engine thread only. `name` is a C string. Do not retain the link across
+/// list mutation or use it after its containing node is freed.
+unsafe fn alias_link(name: *const c_char) -> *mut *mut CmdAliasC {
+    let mut link = &raw mut CMD_ALIAS;
+    loop {
+        // SAFETY: Each link belongs to the head or a still-linked zone node.
+        let node = unsafe { *link };
+        if node.is_null() || unsafe { strcmp(name, (*node).name.as_ptr()) } == 0 {
+            return link;
+        }
+        // SAFETY: The node is non-null and remains linked.
+        link = unsafe { &raw mut (*node).next };
+    }
 }
 
 /// `Cmd_Alias_f`
+///
+/// # Safety
+/// Engine-thread callback with live tokens and main zone. Console prints
+/// and zone operations must not mutate the alias list or retokenize.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_Alias_f() {
     let mut cmd = [0 as c_char; LINE_LEN];
-    let mut a: *mut CmdAliasC;
-
-    if Cmd_Argc() == 1 {
-        CON_Printf(PRINT_NORMAL, c"Current alias commands:\n".as_ptr());
-        a = CMD_ALIAS;
-        while !a.is_null() {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"%s : %s\n".as_ptr(),
-                (*a).name.as_ptr(),
-                (*a).value,
-            );
-            a = (*a).next;
+    // SAFETY: The callback owns the current tokens. Aliases stay linked
+    // during listing; both %s arguments are terminated zone strings.
+    if unsafe { Cmd_Argc() } == 1 {
+        unsafe { CON_Printf(PRINT_NORMAL, c"Current alias commands:\n".as_ptr()) };
+        for (name, value) in unsafe { aliases() } {
+            unsafe { CON_Printf(PRINT_NORMAL, c"%s : %s\n".as_ptr(), name, value) };
         }
         return;
     }
 
-    let s = Cmd_Argv(1);
-
-    if Cmd_Argc() == 2 {
-        a = CMD_ALIAS;
-        while !a.is_null() {
-            if strcmp(s, (*a).name.as_ptr()) == 0 {
-                CON_Printf(PRINT_NORMAL, c"%s : %s\n".as_ptr(), s, (*a).value);
-                return;
-            }
-            a = (*a).next;
+    // SAFETY: The first argument is a live terminated zone token.
+    let s = unsafe { Cmd_Argv(1) };
+    if unsafe { Cmd_Argc() } == 2 {
+        // SAFETY: Exact lookup yields a live alias or null. Print its
+        // value only while linked and before any mutation.
+        let a = unsafe { *alias_link(s) };
+        if a.is_null() {
+            unsafe { CON_Printf(PRINT_NORMAL, c"No alias named %s\n".as_ptr(), s) };
+        } else {
+            unsafe { CON_Printf(PRINT_NORMAL, c"%s : %s\n".as_ptr(), s, (*a).value) };
         }
-        CON_Printf(PRINT_NORMAL, c"No alias named %s\n".as_ptr(), s);
         return;
     }
 
-    if strlen(s) >= MAX_ALIAS_NAME {
-        CON_Printf(PRINT_NORMAL, c"Alias name is too long\n".as_ptr());
+    // SAFETY: The token remains live and the diagnostic has no conversions.
+    if unsafe { strlen(s) } >= MAX_ALIAS_NAME {
+        unsafe { CON_Printf(PRINT_NORMAL, c"Alias name is too long\n".as_ptr()) };
         return;
     }
 
-    // if the alias already exists, reuse it
-    a = CMD_ALIAS;
-    while !a.is_null() {
-        if strcmp(s, (*a).name.as_ptr()) == 0 {
-            Z_Free((*a).value.cast::<c_void>());
-            break;
-        }
-        a = (*a).next;
-    }
-
+    // SAFETY: No intervening operation modifies the alias list. Reuse
+    // the matching node, or prepend a new suitably aligned zone block.
+    let mut a = unsafe { *alias_link(s) };
     if a.is_null() {
-        a = Z_Malloc(core::mem::size_of::<CmdAliasC>() as c_int, Z_MAINZONE).cast::<CmdAliasC>();
-        (*a).next = CMD_ALIAS;
-        CMD_ALIAS = a;
+        unsafe {
+            a = Z_Malloc(core::mem::size_of::<CmdAliasC>() as c_int, Z_MAINZONE).cast();
+            (*a).next = CMD_ALIAS;
+            CMD_ALIAS = a;
+        }
+    } else {
+        // SAFETY: Each existing alias owns its separate duplicated value.
+        unsafe { Z_Free((*a).value.cast()) };
     }
-    strcpy((*a).name.as_mut_ptr(), s);
+    // SAFETY: The length check reserved space for the terminating NUL.
+    unsafe { strcpy((*a).name.as_mut_ptr(), s) };
 
     // copy the rest of the command line
     let cmdp = cmd.as_mut_ptr();
-    *cmdp = 0; // start out with a null string
-    let c = Cmd_Argc();
+    // SAFETY: Use only current tokens and static separators. The local
+    // array starts zeroed and q_strlcat maintains its terminator.
+    let c = unsafe { Cmd_Argc() };
     let mut i: c_int = 2;
     while i < c {
-        q_strlcat(cmdp, Cmd_Argv(i), LINE_LEN);
+        unsafe { q_strlcat(cmdp, Cmd_Argv(i), LINE_LEN) };
         if i != c - 1 {
-            q_strlcat(cmdp, c" ".as_ptr(), LINE_LEN);
+            unsafe { q_strlcat(cmdp, c" ".as_ptr(), LINE_LEN) };
         }
         i += 1;
     }
-    if q_strlcat(cmdp, c"\n".as_ptr(), LINE_LEN) >= LINE_LEN {
-        CON_Printf(PRINT_NORMAL, c"alias value too long!\n".as_ptr());
-        *cmdp = b'\n' as c_char; // nullify the string
-        *cmdp.offset(1) = 0;
+    if unsafe { q_strlcat(cmdp, c"\n".as_ptr(), LINE_LEN) } >= LINE_LEN {
+        // SAFETY: No conversions; replace the overlong value by a newline.
+        unsafe { CON_Printf(PRINT_NORMAL, c"alias value too long!\n".as_ptr()) };
+        cmd[0] = b'\n' as c_char;
+        cmd[1] = 0;
     }
 
-    (*a).value = Z_Strdup(cmdp);
+    // SAFETY: Transfer a fresh zone copy to the still-linked node.
+    unsafe { (*a).value = Z_Strdup(cmd.as_ptr()) };
+}
+
+/// # Safety
+/// On the engine thread `link` must point to a non-null alias link. Its
+/// node and value are individually owned zone allocations with no readers.
+unsafe fn remove_alias(link: *mut *mut CmdAliasC) {
+    // SAFETY: Unlink before freeing either allocation.
+    let node = unsafe { *link };
+    unsafe { *link = (*node).next };
+    // SAFETY: Neither allocation is reachable from the registry now.
+    unsafe {
+        Z_Free((*node).value.cast());
+        Z_Free(node.cast());
+    }
 }
 
 /// `Cmd_Unalias_f`
+///
+/// # Safety
+/// Engine-thread callback with live tokens and no outstanding alias readers.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn Cmd_Unalias_f() {
-    let mut prev: *mut CmdAliasC = core::ptr::null_mut();
-
-    if Cmd_Argc() != 2 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"unalias <name> : delete alias\nunaliasall : delete all aliases\n".as_ptr(),
-        );
+    // SAFETY: The callback has current tokens and a live console.
+    if unsafe { Cmd_Argc() } != 2 {
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"unalias <name> : delete alias\nunaliasall : delete all aliases\n".as_ptr(),
+            );
+        }
         return;
     }
 
-    let mut a = CMD_ALIAS;
-    while !a.is_null() {
-        if strcmp(Cmd_Argv(1), (*a).name.as_ptr()) == 0 {
-            if !prev.is_null() {
-                (*prev).next = (*a).next;
-            } else {
-                CMD_ALIAS = (*a).next;
-            }
-
-            Z_Free((*a).value.cast::<c_void>());
-            Z_Free(a.cast::<c_void>());
-            return;
-        }
-        prev = a;
-        a = (*a).next;
+    // SAFETY: The live argument is distinct from alias storage. Consume
+    // the link immediately, and remove only a non-null match.
+    let name = unsafe { Cmd_Argv(1) };
+    let link = unsafe { alias_link(name) };
+    if unsafe { *link }.is_null() {
+        unsafe { CON_Printf(PRINT_NORMAL, c"No alias named %s\n".as_ptr(), name) };
+    } else {
+        unsafe { remove_alias(link) };
     }
-
-    CON_Printf(PRINT_NORMAL, c"No alias named %s\n".as_ptr(), Cmd_Argv(1));
 }
 
 /// `Cmd_Unaliasall_f`
+///
+/// # Safety
+/// Engine thread only, with the zone live and no outstanding alias readers.
 #[no_mangle]
 #[allow(non_snake_case)]
 pub unsafe extern "C" fn Cmd_Unaliasall_f() {
-    while !CMD_ALIAS.is_null() {
-        let a = (*CMD_ALIAS).next;
-        Z_Free((*CMD_ALIAS).value.cast::<c_void>());
-        Z_Free(CMD_ALIAS.cast::<c_void>());
-        CMD_ALIAS = a;
+    // SAFETY: The head is a live link and removal advances it each time.
+    while !unsafe { CMD_ALIAS }.is_null() {
+        unsafe { remove_alias(&raw mut CMD_ALIAS) };
     }
 }
 
@@ -848,74 +954,91 @@ pub unsafe extern "C" fn Cmd_Unaliasall_f() {
 //============================================================================
 
 /// `Cmd_Argc`
+///
+/// # Safety
+/// Read the engine thread's current token state only on that thread.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_Argc() -> c_int {
-    CMD_ARGC
+    // SAFETY: No concurrent tokenizer.
+    unsafe { CMD_ARGC }
 }
 
 /// `Cmd_Argv`
+///
+/// # Safety
+/// Engine thread only. Do not retain a returned token past retokenization.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_Argv(arg: c_int) -> *const c_char {
-    if arg < 0 || arg >= CMD_ARGC {
+    // SAFETY: The tokenizer owns exactly the first CMD_ARGC entries.
+    if arg < 0 || arg >= unsafe { CMD_ARGC } {
         return (&raw const CMD_NULL_STRING).cast::<c_char>();
     }
-    CMD_ARGV[arg as usize]
+    unsafe { CMD_ARGV[arg as usize] }
 }
 
 /// `Cmd_Args` -- argv(1)..argv(argc-1) as one string; a pointer into the
 /// caller's text, not a copy.
+///
+/// # Safety
+/// Engine thread only. Use the result only while the tokenizer's caller
+/// still owns the input and no subsequent command has replaced it.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_Args() -> *const c_char {
-    if CMD_ARGS.is_null() {
+    // SAFETY: Copy the engine-thread pointer without borrowing the text.
+    let args = unsafe { CMD_ARGS };
+    if args.is_null() {
         return (&raw const CMD_NULL_STRING).cast::<c_char>();
     }
-    CMD_ARGS
+    args
 }
 
 /// `Cmd_TokenizeString`
+///
+/// # Safety
+/// Engine thread only, with the zone initialized and prior tokens unused.
+/// `text` must be a C string independent of those tokens, live through all
+/// Cmd_Args uses. The parser and allocator must not recursively tokenize.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_TokenizeString(text: *const c_char) {
-    let mut i: c_int = 0;
-
-    // clear the args from the last string
-    while i < CMD_ARGC {
-        Z_Free(CMD_ARGV[i as usize].cast::<c_void>());
-        i += 1;
+    // SAFETY: Only initialized slots own a Z_Strdup allocation. No caller
+    // retains the old tokens, and no token array borrow crosses Z_Free.
+    for i in 0..unsafe { CMD_ARGC } {
+        unsafe { Z_Free(CMD_ARGV[i as usize].cast()) };
     }
-
-    CMD_ARGC = 0;
-    CMD_ARGS = core::ptr::null();
+    unsafe {
+        CMD_ARGC = 0;
+        CMD_ARGS = core::ptr::null();
+    }
 
     let mut t = text;
     loop {
-        // skip whitespace up to a /n
-        while *t != 0 && *t <= b' ' as c_char && *t != b'\n' as c_char {
-            t = t.add(1);
+        // SAFETY: t starts at text or a COM_Parse suffix. Advance only
+        // over non-NUL whitespace, so the next byte is still in bounds.
+        while command_line::space(unsafe { *t }) {
+            t = unsafe { t.add(1) };
         }
-
-        if *t == b'\n' as c_char {
-            // A newline seperates commands in the buffer.  The C advances the
-            // pointer here too, but the loop breaks immediately, so nothing
-            // reads it.
-            break;
-        }
-
-        if *t == 0 {
+        if matches!(unsafe { *t } as u8, 0 | b'\n') {
             return;
         }
-
-        if CMD_ARGC == 1 {
-            CMD_ARGS = t;
+        // SAFETY: Publish the borrowed suffix before parsing argument one,
+        // including when COM_Parse finds only a comment.
+        if unsafe { CMD_ARGC } == 1 {
+            unsafe { CMD_ARGS = t };
         }
-
-        t = COM_Parse(t);
+        // SAFETY: COM_Parse receives a stable C string and returns null or
+        // a suffix of that string, writing a terminated com_token.
+        t = unsafe { COM_Parse(t) };
         if t.is_null() {
             return;
         }
 
-        if CMD_ARGC < MAX_ARGS as c_int {
-            CMD_ARGV[CMD_ARGC as usize] = Z_Strdup((&raw const com_token).cast::<c_char>());
-            CMD_ARGC += 1;
+        // SAFETY: Duplicate the parser's scratch string before the next
+        // parse and publish the new slot only within the token array.
+        if unsafe { CMD_ARGC } < MAX_ARGS as c_int {
+            unsafe {
+                CMD_ARGV[CMD_ARGC as usize] = Z_Strdup((&raw const com_token).cast());
+                CMD_ARGC += 1;
+            }
         }
     }
 }
@@ -923,135 +1046,134 @@ pub unsafe extern "C" fn Cmd_TokenizeString(text: *const c_char) {
 /// `Cmd_AddCommand` -- links the caller's node into the registry.  Refused
 /// after host_initialized, for a name that is already a cvar, and for a name
 /// that is already a command.
+///
+/// # Safety
+/// Engine thread only, during startup. The terminated name and any handler
+/// must remain valid for the registry's lifetime. Handlers must obey the
+/// engine callback ABI and return through its checked boundary when enabled.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_AddCommand(cmd_name: *const c_char, function: XCommand) {
-    if host_initialized != 0 {        // because hunk allocation would get stomped
-        Sys_Error(c"Cmd_AddCommand after host_initialized".as_ptr());
+    // SAFETY: Startup is serialized; hunk allocations after init are fatal.
+    if unsafe { host_initialized } != 0 {
+        unsafe { Sys_Error(c"Cmd_AddCommand after host_initialized".as_ptr()) };
     }
 
-    // fail if the command is a variable name
-    if *Cvar_VariableString(cmd_name) != 0 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s: %s already defined as a var\n".as_ptr(),
-            c"Cmd_AddCommand".as_ptr(),
-            cmd_name,
-        );
+    // SAFETY: Lookup receives a stable name and returns a C string even
+    // on a miss. Both diagnostic arguments are terminated names.
+    if unsafe { *Cvar_VariableString(cmd_name) } != 0 {
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"%s: %s already defined as a var\n".as_ptr(),
+                c"Cmd_AddCommand".as_ptr(),
+                cmd_name,
+            );
+        }
         return;
     }
 
-    // fail if the command already exists
-    let mut cmd = CMD_FUNCTIONS;
-    while !cmd.is_null() {
-        if strcmp(cmd_name, (*cmd).name) == 0 {
+    // SAFETY: Exact-case lookup and the diagnostic use the same live name.
+    if unsafe { Cmd_Exists(cmd_name) } != 0 {
+        unsafe {
             CON_Printf(
                 PRINT_NORMAL,
                 c"%s: %s already defined\n".as_ptr(),
                 c"Cmd_AddCommand".as_ptr(),
                 cmd_name,
             );
-            return;
         }
-        cmd = (*cmd).next;
+        return;
     }
 
-    cmd = Hunk_AllocName(
-        core::mem::size_of::<CmdFunctionC>() as c_int,
-        c"commands".as_ptr(),
-    )
-    .cast::<CmdFunctionC>();
-    (*cmd).name = cmd_name;
-    (*cmd).function = function;
-    (*cmd).next = CMD_FUNCTIONS;
-    CMD_FUNCTIONS = cmd;
+    // SAFETY: The low hunk is live and provides aligned permanent storage.
+    let cmd = unsafe {
+        Hunk_AllocName(core::mem::size_of::<CmdFunctionC>() as c_int, c"commands".as_ptr())
+    }.cast::<CmdFunctionC>();
+    // SAFETY: Initialize before publishing the new head on the engine thread.
+    unsafe {
+        (*cmd).name = cmd_name;
+        (*cmd).function = function;
+        (*cmd).next = CMD_FUNCTIONS;
+        CMD_FUNCTIONS = cmd;
+    }
 }
 
 /// `Cmd_Exists`
+///
+/// # Safety
+/// Engine thread only. `cmd_name` must point to a readable C string.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_Exists(cmd_name: *const c_char) -> c_int {
-    let mut cmd = CMD_FUNCTIONS;
-
-    while !cmd.is_null() {
-        if strcmp(cmd_name, (*cmd).name) == 0 {
-            return 1;
-        }
-        cmd = (*cmd).next;
-    }
-
-    0
+    // SAFETY: The permanent list and both names are live during comparison.
+    let mut entries = unsafe { commands() };
+    entries.any(|(name, _)| unsafe { strcmp(cmd_name, name) == 0 }) as c_int
 }
 
 /// `Cmd_AliasExists`
+///
+/// # Safety
+/// Engine thread only. `alias_name` must point to a readable C string.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_AliasExists(alias_name: *const c_char) -> c_int {
-    let mut a = CMD_ALIAS;
-
-    while !a.is_null() {
-        if q_strcasecmp(alias_name, (*a).name.as_ptr()) == 0 {
-            return 1;
-        }
-        a = (*a).next;
-    }
-
-    0
+    // SAFETY: Comparison cannot mutate the list or invalidate the names.
+    let mut entries = unsafe { aliases() };
+    entries.any(|(name, _)| unsafe { q_strcasecmp(alias_name, name) == 0 }) as c_int
 }
 
 /// `Cmd_CheckCommand` -- is this a command, a cvar or an alias?  The cvar half
 /// walks the list directly, which is why this module carries the cvar_t layout.
+///
+/// # Safety
+/// Engine thread only. `partial` must be null or a readable C string.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_CheckCommand(partial: *const c_char) -> c_int {
-    if partial.is_null() || *partial == 0 {
+    // SAFETY: Check for null before reading the first byte.
+    if partial.is_null() || unsafe { *partial } == 0 {
         return 0;
     }
 
-    let mut cmd = CMD_FUNCTIONS;
-    while !cmd.is_null() {
-        if strcmp(partial, (*cmd).name) == 0 {
-            return 1;
-        }
-        cmd = (*cmd).next;
+    // SAFETY: These exact-case lookups do not mutate any registry; all
+    // compared names stay live. Preserve command, cvar, alias precedence.
+    if unsafe { Cmd_Exists(partial) } != 0 {
+        return 1;
     }
-
-    let mut var = Cvar_FindVarAfter(c"".as_ptr(), 0);
-    while !var.is_null() {
-        if strcmp(partial, (*var).name) == 0 {
-            return 1;
-        }
-        var = (*var).next;
+    if unsafe { cvars() }.any(|(name, _)| unsafe { strcmp(partial, name) == 0 }) {
+        return 1;
     }
-
-    let mut a = CMD_ALIAS;
-    while !a.is_null() {
-        if strcmp(partial, (*a).name.as_ptr()) == 0 {
-            return 1;
-        }
-        a = (*a).next;
-    }
-
-    0
+    (!unsafe { *alias_link(partial) }.is_null()) as c_int
 }
 
 /// `Cmd_ExecuteString` -- functions, then aliases, then cvars, then the
 /// silently ignored legacy names, then the diagnostic.
+///
+/// # Safety
+/// As for Cmd_TokenizeString. Keep the input alive through dispatch. The
+/// engine callback may replace tokens, aliases and queue contents recursively.
 pub(crate) unsafe fn execute_string(text: *const c_char, src: c_int) -> VmResult<()> {
-    cmd_source = src;
-    Cmd_TokenizeString(text);
+    // SAFETY: Install the source and new tokens on the engine thread.
+    unsafe {
+        cmd_source = src;
+        Cmd_TokenizeString(text);
+    }
 
-    // execute the command line
-    if Cmd_Argc() == 0 {
+    // SAFETY: Tokenization just published the current argument count.
+    if unsafe { Cmd_Argc() } == 0 {
         return Ok(()); // no tokens
     }
 
-    // check functions
-    let mut cmd = CMD_FUNCTIONS;
-    while !cmd.is_null() {
-        if q_strcasecmp(CMD_ARGV[0], (*cmd).name) == 0 {
-            match (*cmd).function {
+    // SAFETY: The first token is live until dispatch. Only copied pointers
+    // cross the lookup, never references into the registry or argument array.
+    let token = unsafe { CMD_ARGV[0] };
+    for (name, function) in unsafe { commands() } {
+        if unsafe { q_strcasecmp(token, name) } == 0 {
+            match function {
                 Some(f) => {
+                    // SAFETY: The registered handler is live and has the
+                    // command ABI. Propagate failure before any further work.
                     #[cfg(feature = "vm_callbacks")]
-                    crate::vm_callback::status(Cmd_TryInvoke(f))?;
+                    crate::vm_callback::status(unsafe { Cmd_TryInvoke(f) })?;
                     #[cfg(not(feature = "vm_callbacks"))]
-                    f();
+                    unsafe { f() };
                 }
                 None => {
                     // The C's H2W arm: an H2W client registers commands with a
@@ -1060,53 +1182,46 @@ pub(crate) unsafe fn execute_string(text: *const c_char, src: c_int) -> VmResult
                     // command in this tree registers a NULL handler, and the
                     // non-H2W C has no check at all, calling through NULL; the
                     // port refuses loudly rather than continuing.
+                    // SAFETY: The registered name is a permanent C string.
                     if crate::HWSV {
-                        CON_Printf(
-                            PRINT_TERMONLY,
-                            c"FIXME: command %s has NULL handler function\n".as_ptr(),
-                            (*cmd).name,
-                        );
+                        unsafe {
+                            CON_Printf(
+                                PRINT_TERMONLY,
+                                c"FIXME: command %s has NULL handler function\n".as_ptr(),
+                                name,
+                            );
+                        }
                     } else {
-                        Sys_Error(
-                            c"%s: NULL handler for %s".as_ptr(),
-                            c"Cmd_ExecuteString".as_ptr(),
-                            (*cmd).name,
-                        );
+                        unsafe { Sys_Error(c"%s: NULL handler for %s".as_ptr(), c"Cmd_ExecuteString".as_ptr(), name) };
                     }
                 }
             }
             return Ok(());
         }
-        cmd = (*cmd).next;
     }
 
-    // check alias
-    let mut a = CMD_ALIAS;
-    while !a.is_null() {
-        if q_strcasecmp(CMD_ARGV[0], (*a).name.as_ptr()) == 0 {
-            Cbuf_InsertText((*a).value);
+    // SAFETY: The list is stable during matching. Insertion copies the
+    // alias value and does not execute it or retokenize.
+    for (name, value) in unsafe { aliases() } {
+        if unsafe { q_strcasecmp(token, name) } == 0 {
+            unsafe { Cbuf_InsertText(value) };
             return Ok(());
         }
-        a = (*a).next;
     }
 
-    // check cvars
-    if Cvar_Command() == 0 {
+    // SAFETY: No registry borrow survives a possible cvar callback. On
+    // a miss read the current token again rather than retaining the old one.
+    if unsafe { Cvar_Command() } == 0 {
         // silently ignore removed legacy commands (from old configs)
         for legacy in LEGACY_CMDS.iter() {
             let lc = legacy.as_ptr().cast::<c_char>();
-            if *lc == 0 {
-                break;
-            }
-            if q_strcasecmp(CMD_ARGV[0], lc) == 0 {
+            // SAFETY: Both current token and table entries are C strings.
+            if unsafe { q_strcasecmp(Cmd_Argv(0), lc) } == 0 {
                 return Ok(());
             }
         }
-        CON_Printf(
-            PRINT_NORMAL,
-            c"Unknown command \"%s\"\n".as_ptr(),
-            Cmd_Argv(0),
-        );
+        // SAFETY: %s receives the current live command name.
+        unsafe { CON_Printf(PRINT_NORMAL, c"Unknown command \"%s\"\n".as_ptr(), Cmd_Argv(0)) };
     }
     Ok(())
 }
@@ -1114,21 +1229,21 @@ pub(crate) unsafe fn execute_string(text: *const c_char, src: c_int) -> VmResult
 crate::vm_export!(Cmd_ExecuteString, Cmd_TryExecuteString, execute_string(text: *const c_char, src: c_int));
 
 /// `Cmd_CheckParm`
+///
+/// # Safety
+/// Engine thread only. `parm` must be a C string; null is a fatal error.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_CheckParm(parm: *const c_char) -> c_int {
     if parm.is_null() {
-        Sys_Error(
-            c"%s: null input\n".as_ptr(),
-            c"Cmd_CheckParm".as_ptr(),
-        );
+        // SAFETY: The diagnostic has one static %s argument.
+        unsafe { Sys_Error(c"%s: null input\n".as_ptr(), c"Cmd_CheckParm".as_ptr()) };
     }
 
-    let mut i: c_int = 1;
-    while i < Cmd_Argc() {
-        if q_strcasecmp(parm, Cmd_Argv(i)) == 0 {
+    // SAFETY: Comparison cannot reenter; tokens remain live for the scan.
+    for i in 1..unsafe { Cmd_Argc() } {
+        if unsafe { q_strcasecmp(parm, Cmd_Argv(i)) } == 0 {
             return i;
         }
-        i += 1;
     }
 
     0
@@ -1138,211 +1253,183 @@ pub unsafe extern "C" fn Cmd_CheckParm(parm: *const c_char) -> c_int {
 // the client-only listing surface
 //============================================================================
 
+/// # Safety
+/// Engine thread only. The iterator yields live C names; `prefix` is null
+/// or a stable C string. For collection, `pos` is nonnegative and `buf`
+/// has MAX_MATCHES writable slots disjoint from the names and prefix.
+unsafe fn list_names(
+    names: impl Iterator<Item = *const c_char>,
+    prefix: *const c_char,
+    buf: *mut *const c_char,
+    pos: c_int,
+) -> c_int {
+    // SAFETY: Only non-null prefixes are measured.
+    let prelen = if prefix.is_null() { 0 } else { unsafe { strlen(prefix) } };
+    let mut count = 0;
+    for name in names {
+        // SAFETY: A positive length implies a live prefix; comparison
+        // stops at either terminator.
+        if prelen != 0 && unsafe { q_strncasecmp(prefix, name, prelen) } != 0 {
+            continue;
+        }
+        // An empty prefix always prints, even with an output array.
+        if prelen == 0 || buf.is_null() {
+            // SAFETY: %s consumes a live name without retaining it.
+            unsafe { CON_Printf(PRINT_NORMAL, c" %s\n".as_ptr(), name) };
+        } else if pos + count < MAX_MATCHES {
+            // SAFETY: The checked index is within the caller's array.
+            unsafe { *buf.add((pos + count) as usize) = name };
+            count += 1;
+        } else {
+            break;
+        }
+    }
+    count
+}
+
 /// `ListCommands` -- compiled only where the target has the client-only list
 /// surface; unreachable elsewhere, exactly as the C's symbols are.
+///
+/// # Safety
+/// Engine thread only. Supply a null or terminated prefix, nonnegative pos
+/// and a null or writable MAX_MATCHES pointer array separate from the names.
 #[no_mangle]
 pub unsafe extern "C" fn ListCommands(
     prefix: *const c_char,
     buf: *mut *const c_char,
     pos: c_int,
 ) -> c_int {
-    let mut i: c_int = 0;
-    let prelen = if prefix.is_null() { 0 } else { strlen(prefix) };
-
-    let mut cmd = CMD_FUNCTIONS;
-    while !cmd.is_null() {
-        if prelen == 0 {
-            CON_Printf(PRINT_NORMAL, c" %s\n".as_ptr(), (*cmd).name);
-            cmd = (*cmd).next;
-            continue;
-        }
-
-        if q_strncasecmp(prefix, (*cmd).name, prelen) == 0 {
-            if buf.is_null() {
-                CON_Printf(PRINT_NORMAL, c" %s\n".as_ptr(), (*cmd).name);
-                cmd = (*cmd).next;
-                continue;
-            }
-
-            if pos + i < MAX_MATCHES {
-                *buf.offset((pos + i) as isize) = (*cmd).name;
-            } else {
-                break;
-            }
-
-            i += 1;
-        }
-        cmd = (*cmd).next;
-    }
-
-    i
+    // SAFETY: Hunk names are permanent. Forward the caller's array bounds.
+    let entries = unsafe { commands() };
+    unsafe { list_names(entries.map(|(name, _)| name), prefix, buf, pos) }
 }
 
 /// `Cmd_List_f`
+///
+/// # Safety
+/// Engine-thread command callback; the filter must stay live during output.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_List_f() {
-    if Cmd_Argc() > 1 {
-        ListCommands(Cmd_Argv(1), core::ptr::null_mut(), 0);
-    } else {
-        ListCommands(core::ptr::null(), core::ptr::null_mut(), 0);
-    }
+    // SAFETY: A missing token resolves to the empty prefix. Null output
+    // requests printing rather than collection.
+    let prefix = unsafe { Cmd_Argv(1) };
+    unsafe { ListCommands(prefix, core::ptr::null_mut(), 0) };
 }
 
 /// `ListCvars`
+///
+/// # Safety
+/// As for ListCommands. Cvars must remain registered while walking or
+/// using the returned pointers.
 #[no_mangle]
 pub unsafe extern "C" fn ListCvars(
     prefix: *const c_char,
     buf: *mut *const c_char,
     pos: c_int,
 ) -> c_int {
-    let mut i: c_int = 0;
-    let prelen = if prefix.is_null() { 0 } else { strlen(prefix) };
-
-    let mut var = Cvar_FindVarAfter(c"".as_ptr(), 0);
-    while !var.is_null() {
-        if prelen == 0 {
-            CON_Printf(PRINT_NORMAL, c" %s\n".as_ptr(), (*var).name);
-            var = (*var).next;
-            continue;
-        }
-
-        if q_strncasecmp(prefix, (*var).name, prelen) == 0 {
-            if buf.is_null() {
-                CON_Printf(PRINT_NORMAL, c" %s\n".as_ptr(), (*var).name);
-                var = (*var).next;
-                continue;
-            }
-
-            if pos + i < MAX_MATCHES {
-                *buf.offset((pos + i) as isize) = (*var).name;
-            } else {
-                break;
-            }
-
-            i += 1;
-        }
-        var = (*var).next;
-    }
-
-    i
+    // SAFETY: The caller keeps the list live and supplies the output bounds.
+    let entries = unsafe { cvars() };
+    unsafe { list_names(entries.map(|(name, _)| name), prefix, buf, pos) }
 }
 
 /// `Cmd_ListCvar_f`
+///
+/// # Safety
+/// Engine-thread callback. Printing must not invalidate the filter or cvars.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_ListCvar_f() {
-    if Cmd_Argc() > 1 {
-        let filter = Cmd_Argv(1);
+    // SAFETY: The callback has current tokens.
+    if unsafe { Cmd_Argc() } > 1 {
+        let filter = unsafe { Cmd_Argv(1) };
         let mut count: c_int = 0;
-        let mut var = Cvar_FindVarAfter(c"".as_ptr(), 0);
-        while !var.is_null() {
-            if !strstr((*var).name, filter).is_null() {
-                CON_Printf(
-                    PRINT_NORMAL,
-                    c" %s : %s\n".as_ptr(),
-                    (*var).name,
-                    (*var).string,
-                );
+        // SAFETY: Filter, names and values stay terminated throughout
+        // the walk. Each print consumes the two strings immediately.
+        for (name, value) in unsafe { cvars() } {
+            if !unsafe { strstr(name, filter) }.is_null() {
+                unsafe { CON_Printf(PRINT_NORMAL, c" %s : %s\n".as_ptr(), name, value) };
                 count += 1;
             }
-            var = (*var).next;
         }
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%d cvar(s) matching \"%s\"\n".as_ptr(),
-            count,
-            filter,
-        );
+        // SAFETY: %d receives c_int and %s the live filter token.
+        unsafe { CON_Printf(PRINT_NORMAL, c"%d cvar(s) matching \"%s\"\n".as_ptr(), count, filter) };
     } else {
-        ListCvars(core::ptr::null(), core::ptr::null_mut(), 0);
+        // SAFETY: A null prefix and output list all cvars to the console.
+        unsafe { ListCvars(core::ptr::null(), core::ptr::null_mut(), 0) };
     }
 }
 
 /// `ListAlias`
+///
+/// # Safety
+/// As for ListCommands. Aliases must remain linked while walking or
+/// using the returned pointers.
 #[no_mangle]
 pub unsafe extern "C" fn ListAlias(
     prefix: *const c_char,
     buf: *mut *const c_char,
     pos: c_int,
 ) -> c_int {
-    let mut i: c_int = 0;
-    let prelen = if prefix.is_null() { 0 } else { strlen(prefix) };
-
-    let mut a = CMD_ALIAS;
-    while !a.is_null() {
-        if prelen == 0 {
-            CON_Printf(PRINT_NORMAL, c" %s\n".as_ptr(), (*a).name.as_ptr());
-            a = (*a).next;
-            continue;
-        }
-
-        if q_strncasecmp(prefix, (*a).name.as_ptr(), prelen) == 0 {
-            if buf.is_null() {
-                CON_Printf(PRINT_NORMAL, c" %s\n".as_ptr(), (*a).name.as_ptr());
-                a = (*a).next;
-                continue;
-            }
-
-            if pos + i < MAX_MATCHES {
-                *buf.offset((pos + i) as isize) = (*a).name.as_ptr();
-            } else {
-                break;
-            }
-
-            i += 1;
-        }
-        a = (*a).next;
-    }
-
-    i
+    // SAFETY: The caller keeps the list live and supplies the output bounds.
+    let entries = unsafe { aliases() };
+    unsafe { list_names(entries.map(|(name, _)| name), prefix, buf, pos) }
 }
 
 /// `Cmd_ListAlias_f`
+///
+/// # Safety
+/// Engine-thread callback. Printing must not invalidate aliases or tokens.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_ListAlias_f() {
-    if Cmd_Argc() > 1 {
-        ListAlias(Cmd_Argv(1), core::ptr::null_mut(), 0);
-    } else {
-        ListAlias(core::ptr::null(), core::ptr::null_mut(), 0);
-    }
+    // SAFETY: A missing token resolves to the empty prefix. Null output
+    // requests printing rather than collection.
+    let prefix = unsafe { Cmd_Argv(1) };
+    unsafe { ListAlias(prefix, core::ptr::null_mut(), 0) };
 }
 
 /// `Cmd_WriteCommands_f` -- dumps the three lists to commands.txt.
+///
+/// # Safety
+/// Engine-thread callback with the filesystem and registries initialized.
+/// Keep entries live throughout the synchronous write.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_WriteCommands_f() {
-    let fh = fopen(
-        FS_MakePath(MAKEPATH_USERDIR, core::ptr::null_mut(), c"commands.txt".as_ptr()),
-        c"w".as_ptr(),
-    );
+    // SAFETY: Consume the filesystem's scratch path immediately, before
+    // another path lookup, using a terminated static mode.
+    let fh = unsafe {
+        fopen(
+            FS_MakePath(MAKEPATH_USERDIR, core::ptr::null_mut(), c"commands.txt".as_ptr()),
+            c"w".as_ptr(),
+        )
+    };
     if fh.is_null() {
         return;
     }
 
-    fprintf(fh, c"\n\nConsole Commands:\n".as_ptr());
-    let mut cmd = CMD_FUNCTIONS;
-    while !cmd.is_null() {
-        fprintf(fh, c"   %s\n".as_ptr(), (*cmd).name);
-        cmd = (*cmd).next;
+    // SAFETY: A successful open owns the stream until fclose. Each %s
+    // corresponds to one live registry string; stdio retains no pointers.
+    unsafe { fprintf(fh, c"\n\nConsole Commands:\n".as_ptr()) };
+    for (name, _) in unsafe { commands() } {
+        unsafe { fprintf(fh, c"   %s\n".as_ptr(), name) };
     }
 
-    fprintf(fh, c"\n\nAlias Commands:\n".as_ptr());
-    let mut a = CMD_ALIAS;
-    while !a.is_null() {
-        fprintf(fh, c"   %s :\n\t%s\n".as_ptr(), (*a).name.as_ptr(), (*a).value);
-        a = (*a).next;
+    // SAFETY: The zone owns both the alias name and its terminated value.
+    unsafe { fprintf(fh, c"\n\nAlias Commands:\n".as_ptr()) };
+    for (name, value) in unsafe { aliases() } {
+        unsafe { fprintf(fh, c"   %s :\n\t%s\n".as_ptr(), name, value) };
     }
 
-    fprintf(fh, c"\n\nConsole Variables:\n".as_ptr());
-    let mut var = Cvar_FindVarAfter(c"".as_ptr(), 0);
-    while !var.is_null() {
-        fprintf(fh, c"   %s\n".as_ptr(), (*var).name);
-        var = (*var).next;
+    // SAFETY: The cvar list remains registered while writing its names.
+    unsafe { fprintf(fh, c"\n\nConsole Variables:\n".as_ptr()) };
+    for (name, _) in unsafe { cvars() } {
+        unsafe { fprintf(fh, c"   %s\n".as_ptr(), name) };
     }
 
-    fclose(fh);
+    // SAFETY: This is the only close of the successfully opened stream.
+    unsafe { fclose(fh) };
 }
 
 //============================================================================
@@ -1350,96 +1437,109 @@ unsafe extern "C" fn Cmd_WriteCommands_f() {
 //============================================================================
 
 /// `Cmd_Apropos_f` -- one search across commands, aliases and cvars.
+///
+/// # Safety
+/// Engine-thread callback. Printing must not mutate the registries or tokens.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_Apropos_f() {
-    let substr = Cmd_Argv(1);
+    // SAFETY: Cmd_Argv supplies a terminated token or the empty string.
+    let substr = unsafe { Cmd_Argv(1) };
     let mut count: c_int = 0;
 
-    if *substr == 0 {
-        CON_Printf(
-            PRINT_NORMAL,
-            c"%s <substring> : search commands, aliases and cvars\n".as_ptr(),
-            Cmd_Argv(0),
-        );
+    // SAFETY: A missing filter is empty; %s receives the live command name.
+    if unsafe { *substr } == 0 {
+        unsafe {
+            CON_Printf(
+                PRINT_NORMAL,
+                c"%s <substring> : search commands, aliases and cvars\n".as_ptr(),
+                Cmd_Argv(0),
+            );
+        }
         return;
     }
 
-    let mut cmd = CMD_FUNCTIONS;
-    while !cmd.is_null() {
-        if !strstr((*cmd).name, substr).is_null() {
-            CON_Printf(PRINT_NORMAL, c"  command %s\n".as_ptr(), (*cmd).name);
+    // SAFETY: Both strstr inputs and the %s argument are live C strings.
+    for (name, _) in unsafe { commands() } {
+        if !unsafe { strstr(name, substr) }.is_null() {
+            unsafe { CON_Printf(PRINT_NORMAL, c"  command %s\n".as_ptr(), name) };
             count += 1;
         }
-        cmd = (*cmd).next;
     }
 
-    let mut a = CMD_ALIAS;
-    while !a.is_null() {
-        if !strstr((*a).name.as_ptr(), substr).is_null() {
-            CON_Printf(PRINT_NORMAL, c"  alias   %s\n".as_ptr(), (*a).name.as_ptr());
+    // SAFETY: Alias names remain linked during comparison and output.
+    for (name, _) in unsafe { aliases() } {
+        if !unsafe { strstr(name, substr) }.is_null() {
+            unsafe { CON_Printf(PRINT_NORMAL, c"  alias   %s\n".as_ptr(), name) };
             count += 1;
         }
-        a = (*a).next;
     }
 
-    let mut var = Cvar_FindVarAfter(c"".as_ptr(), 0);
-    while !var.is_null() {
-        if !strstr((*var).name, substr).is_null() {
-            CON_Printf(
-                PRINT_NORMAL,
-                c"  cvar    %s \"%s\"\n".as_ptr(),
-                (*var).name,
-                (*var).string,
-            );
+    // SAFETY: Cvar names and values stay live for comparison and printing.
+    for (name, value) in unsafe { cvars() } {
+        if !unsafe { strstr(name, substr) }.is_null() {
+            unsafe { CON_Printf(PRINT_NORMAL, c"  cvar    %s \"%s\"\n".as_ptr(), name, value) };
             count += 1;
         }
-        var = (*var).next;
     }
 
-    CON_Printf(
-        PRINT_NORMAL,
-        c"%d match(es) for \"%s\"\n".as_ptr(),
-        count,
-        substr,
-    );
+    // SAFETY: %d receives c_int and %s the original filter token.
+    unsafe { CON_Printf(PRINT_NORMAL, c"%d match(es) for \"%s\"\n".as_ptr(), count, substr) };
 }
 
 /// `Cmd_Init` -- registers the console commands and the engine-defaults cvar.
+///
+/// # Safety
+/// Run on the engine thread once during registration, before host initialization,
+/// with the hunk, zone and command buffer ready.
 #[no_mangle]
 pub unsafe extern "C" fn Cmd_Init() {
-    // register our commands
-    Cmd_AddCommand(c"stuffcmds".as_ptr(), Some(Cmd_StuffCmds_f));
-    Cmd_AddCommand(c"exec".as_ptr(), Some(Cmd_Exec_f));
-    Cmd_AddCommand(c"echo".as_ptr(), Some(Cmd_Echo_f));
-    Cmd_AddCommand(c"alias".as_ptr(), Some(Cmd_Alias_f));
-    Cmd_AddCommand(c"unalias".as_ptr(), Some(Cmd_Unalias_f));
-    Cmd_AddCommand(c"unaliasall".as_ptr(), Some(Cmd_Unaliasall_f));
-    Cmd_AddCommand(c"wait".as_ptr(), Some(Cmd_Wait_f));
+    // SAFETY: All built-ins have static names and permanent C handlers.
+    unsafe {
+        Cmd_AddCommand(c"stuffcmds".as_ptr(), Some(Cmd_StuffCmds_f));
+        Cmd_AddCommand(c"exec".as_ptr(), Some(Cmd_Exec_f));
+        Cmd_AddCommand(c"echo".as_ptr(), Some(Cmd_Echo_f));
+        Cmd_AddCommand(c"alias".as_ptr(), Some(Cmd_Alias_f));
+        Cmd_AddCommand(c"unalias".as_ptr(), Some(Cmd_Unalias_f));
+        Cmd_AddCommand(c"unaliasall".as_ptr(), Some(Cmd_Unaliasall_f));
+        Cmd_AddCommand(c"wait".as_ptr(), Some(Cmd_Wait_f));
+    }
 
     // The client-only four.  Registering them in h2ded or hwsv would give
     // those targets commands the C does not have, which Cmd_Exists makes
     // observable.
     if crate::CLIENT {
-        Cmd_AddCommand(c"commands".as_ptr(), Some(Cmd_WriteCommands_f));
-        Cmd_AddCommand(c"cmdlist".as_ptr(), Some(Cmd_List_f));
-        Cmd_AddCommand(c"cvarlist".as_ptr(), Some(Cmd_ListCvar_f));
-        Cmd_AddCommand(c"aliaslist".as_ptr(), Some(Cmd_ListAlias_f));
+        // SAFETY: These static handlers require the client listing surface.
+        unsafe {
+            Cmd_AddCommand(c"commands".as_ptr(), Some(Cmd_WriteCommands_f));
+            Cmd_AddCommand(c"cmdlist".as_ptr(), Some(Cmd_List_f));
+            Cmd_AddCommand(c"cvarlist".as_ptr(), Some(Cmd_ListCvar_f));
+            Cmd_AddCommand(c"aliaslist".as_ptr(), Some(Cmd_ListAlias_f));
+        }
     }
 
     // Registered outside the SERVERONLY guard above: these need only the
     // command/cvar lists, which h2ded has.
-    Cmd_AddCommand(c"apropos".as_ptr(), Some(Cmd_Apropos_f));
-    Cmd_AddCommand(c"find".as_ptr(), Some(Cmd_Apropos_f));
+    // SAFETY: Both static names use the same permanent callback.
+    unsafe {
+        Cmd_AddCommand(c"apropos".as_ptr(), Some(Cmd_Apropos_f));
+        Cmd_AddCommand(c"find".as_ptr(), Some(Cmd_Apropos_f));
+    }
 
-    Cvar_RegisterVariable(&raw mut CFG_ENGINEDEFAULTS);
-
-    Cvar_Init();
+    // SAFETY: The cvar is permanent and registered once, before Cvar_Init.
+    unsafe {
+        Cvar_RegisterVariable(&raw mut CFG_ENGINEDEFAULTS);
+        Cvar_Init();
+    }
 }
 
 /// `Cmd_Wait_f`
+///
+/// # Safety
+/// Run only on the engine thread that drains the queue.
 #[no_mangle]
 #[allow(non_snake_case)]
 unsafe extern "C" fn Cmd_Wait_f() {
-    CMD_WAIT = 1;
+    // SAFETY: The drain loop is the sole reader and clears this flag.
+    unsafe { CMD_WAIT = 1 };
 }

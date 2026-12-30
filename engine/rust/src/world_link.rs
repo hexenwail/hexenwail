@@ -21,11 +21,10 @@
 // verbatim into engine/rust/world_link/tests/, the reference half of the
 // differential harness.
 //
-// STORAGE THAT STAYS IN C
+// SHARED STORAGE
 //
-// world.c owns the tree's storage, shared via world_area.rs. The node
-// counter and the touch walk's sv_link_next / sv_link_prev cursors are
-// private to these functions.
+// world_area.rs supplies the shared tree storage. Only the forward cursor
+// is ever published; the C backward cursor stays null for the whole game.
 //
 // RE-ENTRANCY
 //
@@ -42,11 +41,14 @@
 // `(int)ent->v.flags` goes through c_cast.rs's cvt_c, the conversion the
 // target's C performs (see world_hull.rs).
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int, c_uint};
 
 use crate::link_ops::{ClearLink, InsertLinkBefore, LinkC, RemoveLink};
-use crate::mathlib::{BoxOnPlaneSide, MPlane};
-use crate::world_area::{areanodes, edict_from_area, AreaNode, AREA_NODES};
+use crate::mathlib::{BoxOnPlaneSide, MPlane, Vec3};
+use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, AreaNode, AREA_NODES};
+use crate::world_area::tree::Bounds;
 use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts, SV_InitBoxHull};
 use crate::world_trace::CONTENTS_SOLID;
 
@@ -65,382 +67,416 @@ extern "C" {
 
 pub(crate) use crate::vm_callback::{execute, VmResult};
 
-// world.c's `static int sv_numareanodes;` and the touch walk's cursors.
-static mut SV_NUMAREANODES: c_int = 0;
 static mut SV_LINK_NEXT: *mut *mut LinkC = core::ptr::null_mut();
-static mut SV_LINK_PREV: *mut *mut LinkC = core::ptr::null_mut();
 
-// --- field access through the target's facts ----------------------------------
+#[forbid(unsafe_code)]
+mod linking {
+    use super::{c_int, Bounds, Vec3, VmResult};
+    use core::mem::MaybeUninit;
 
-#[inline(always)]
-unsafe fn area(ent: *mut u8) -> *mut LinkC {
-    ent.add(facts().edict_area).cast::<LinkC>()
-}
-
-/// `mnode_t` members, through the facts.
-#[inline(always)]
-unsafe fn node_contents(node: *mut u8) -> c_int {
-    *node.add(facts().node_contents).cast::<c_int>()
-}
-#[inline(always)]
-unsafe fn node_plane(node: *mut u8) -> *mut MPlane {
-    *node.add(facts().node_plane).cast::<*mut MPlane>()
-}
-#[inline(always)]
-unsafe fn node_child(node: *mut u8, i: usize) -> *mut u8 {
-    *node.add(facts().node_children).cast::<*mut u8>().add(i)
-}
-
-// --- the area nodes -------------------------------------------------------------
-
-/// `static areanode_t *SV_CreateAreaNode (int depth, vec3_t mins, vec3_t maxs)`.
-unsafe fn sv_create_area_node(depth: c_int, mins: *const f32, maxs: *const f32) -> *mut AreaNode {
-    let anode = areanodes().add(SV_NUMAREANODES as usize);
-    SV_NUMAREANODES += 1;
-
-    ClearLink(&raw mut (*anode).trigger_edicts);
-    ClearLink(&raw mut (*anode).solid_edicts);
-
-    if depth == facts().area_depth {
-        (*anode).axis = -1;
-        (*anode).children = [core::ptr::null_mut(); 2];
-        return anode;
+    /// Preorder in the fixed, complete area tree. With d splits left, the
+    /// first child's subtree occupies 2^d - 1 slots.
+    pub(super) fn build(
+        slot: usize, depth: usize, bounds: Bounds,
+        init: &mut impl FnMut(usize, c_int, f32, Option<[usize; 2]>),
+    ) {
+        if depth == 0 {
+            init(slot, -1, 0.0, None);
+            return;
+        }
+        let Bounds { min, max } = bounds;
+        let size = [max[0] - min[0], max[1] - min[1]];
+        let axis = if size[0] > size[1] { 0 } else { 1 };
+        // The sum is float, then C's double literal promotes the product.
+        let dist = (0.5f64 * (max[axis] + min[axis]) as f64) as f32;
+        let children = [slot + 1, slot + (1 << depth)];
+        init(slot, axis as c_int, dist, Some(children));
+        let mut front = bounds;
+        front.min[axis] = dist;
+        build(children[0], depth - 1, front, init);
+        let mut back = bounds;
+        back.max[axis] = dist;
+        build(children[1], depth - 1, back, init);
     }
 
-    let mut size = [0.0f32; 3];
-    for i in 0..3 {
-        size[i] = *maxs.add(i) - *mins.add(i);
+    pub(super) fn absolute(
+        origin: Vec3, local: Bounds, angles: Option<Vec3>, item: bool,
+    ) -> Bounds {
+        let mut bounds = local;
+        if angles.is_some_and(|a| a != [0.0; 3]) {
+            // Expand a rotating brush to the largest absolute component.
+            let mut radius = 0.0;
+            for i in 0..3 {
+                for v in [local.min[i], local.max[i]] {
+                    let magnitude = (v as f64).abs() as f32;
+                    if magnitude > radius {
+                        radius = magnitude;
+                    }
+                }
+            }
+            for i in 0..3 {
+                bounds.min[i] = origin[i] - radius;
+                bounds.max[i] = origin[i] + radius;
+            }
+        } else {
+            for i in 0..3 {
+                bounds.min[i] = origin[i] + local.min[i];
+                bounds.max[i] = origin[i] + local.max[i];
+            }
+        }
+        if item {
+            // Items can be picked up from shelves; don't expand vertically.
+            bounds.min[0] -= 15.0;
+            bounds.min[1] -= 15.0;
+            bounds.max[0] += 15.0;
+            bounds.max[1] += 15.0;
+        } else {
+            for i in 0..3 {
+                bounds.min[i] -= 1.0;
+                bounds.max[i] += 1.0;
+            }
+        }
+        bounds
     }
-    if size[0] > size[1] {
-        (*anode).axis = 0;
-    } else {
-        (*anode).axis = 1;
+
+    /// The links and edicts are opaque identities. Only a successful touch
+    /// can replace the saved successor, and either box may change each time.
+    pub(super) fn triggers<L: Eq, E: Copy + Eq>(
+        head: L, mut link: L, ent: E,
+        next: impl Fn(L) -> Option<(L, E)>,
+        function: impl Fn(E) -> Option<c_int>,
+        bounds: impl Fn(E) -> Bounds,
+        invoke: impl Fn(L, E, c_int) -> VmResult<L>,
+    ) -> VmResult<()> {
+        while link != head {
+            let Some((successor, touch)) = next(link) else { break };
+            link = successor;
+            if touch == ent {
+                continue;
+            }
+            let Some(callback) = function(touch) else { continue };
+            if bounds(ent).overlaps(&bounds(touch)) {
+                link = invoke(link, touch, callback)?;
+            }
+        }
+        Ok(())
     }
 
-    let axis = (*anode).axis as usize;
-    // `0.5 * (maxs[axis] + mins[axis])`: the sum in float, the product in
-    // double (0.5 is a double literal), rounded back on assignment.
-    (*anode).dist = (0.5f64 * (*maxs.add(axis) + *mins.add(axis)) as f64) as f32;
-    let mut mins1 = [0.0f32; 3];
-    let mut mins2 = [0.0f32; 3];
-    let mut maxs1 = [0.0f32; 3];
-    let mut maxs2 = [0.0f32; 3];
-    for i in 0..3 {
-        mins1[i] = *mins.add(i);
-        mins2[i] = *mins.add(i);
-        maxs1[i] = *maxs.add(i);
-        maxs2[i] = *maxs.add(i);
+    #[inline]
+    pub(super) fn axial(bounds: &Bounds, axis: usize, dist: f32) -> Option<c_int> {
+        if axis >= 3 {
+            None
+        } else if dist <= bounds.min[axis] {
+            Some(1)
+        } else if dist >= bounds.max[axis] {
+            Some(2)
+        } else {
+            Some(3)
+        }
     }
 
-    // `maxs1[axis] = mins2[axis] = anode->dist;`
-    mins2[axis] = (*anode).dist;
-    maxs1[axis] = mins2[axis];
+    pub(super) enum Bsp<N> {
+        Solid,
+        Leaf(isize),
+        Split(c_int, [N; 2]),
+    }
 
-    (*anode).children[0] = sv_create_area_node(depth + 1, mins2.as_ptr(), maxs2.as_ptr());
-    (*anode).children[1] = sv_create_area_node(depth + 1, mins1.as_ptr(), maxs1.as_ptr());
-
-    anode
+    /// Visit the front subtree first, stopping as soon as the edict's PVS
+    /// array fills. Never inspect the (possibly uninitialized) unused tail.
+    pub(super) fn leaves<N: Copy>(
+        mut node: N, out: &mut [MaybeUninit<c_int>], leaf_size: usize,
+        read: &impl Fn(N) -> Bsp<N>,
+    ) -> usize {
+        let mut count = 0;
+        while count < out.len() {
+            match read(node) {
+                Bsp::Solid => break,
+                Bsp::Leaf(offset) => {
+                    out[count].write((offset / leaf_size as isize - 1) as c_int);
+                    count += 1;
+                    break;
+                }
+                Bsp::Split(1, children) => node = children[0],
+                Bsp::Split(2, children) => node = children[1],
+                Bsp::Split(_, children) => {
+                    count += leaves(children[0], &mut out[count..], leaf_size, read);
+                    node = children[1];
+                }
+            }
+        }
+        count
+    }
 }
 
 /// `void SV_ClearWorld (void)`.
+///
+/// # Safety
+/// The server thread must exclusively own the area tree and box hull. The
+/// current world model and target facts must be valid, with a complete tree
+/// of `area_depth` splits fitting in `AREA_NODES`.
 #[no_mangle]
 pub unsafe extern "C" fn SV_ClearWorld() {
-    SV_InitBoxHull();
-
-    // `memset (sv_areanodes, 0, sizeof(sv_areanodes));`
-    core::ptr::write_bytes(areanodes(), 0, AREA_NODES);
-    SV_NUMAREANODES = 0;
-    let world = World_SvWorldModel();
-    sv_create_area_node(
-        0,
-        world.add(facts().model_mins).cast::<f32>(),
-        world.add(facts().model_maxs).cast::<f32>(),
-    );
+    // SAFETY: exclusive map initialization, before any links are inserted.
+    let (nodes, world, f) = unsafe {
+        SV_InitBoxHull();
+        let nodes = areanodes();
+        core::ptr::write_bytes(nodes, 0, AREA_NODES);
+        (nodes, World_SvWorldModel(), facts())
+    };
+    // SAFETY: both model corners are initialized target vec3 fields.
+    let bounds = unsafe {
+        Bounds {
+            min: *world.add(f.model_mins).cast::<Vec3>(),
+            max: *world.add(f.model_maxs).cast::<Vec3>(),
+        }
+    };
+    linking::build(0, f.area_depth as usize, bounds, &mut |slot, axis, dist, children| {
+        // SAFETY: preorder slots and children lie in the fixed tree above.
+        // Build intrusive links in place, never moving a linked sentinel.
+        unsafe {
+            let node = nodes.add(slot);
+            ClearLink(&raw mut (*node).trigger_edicts);
+            ClearLink(&raw mut (*node).solid_edicts);
+            (*node).axis = axis;
+            (*node).dist = dist;
+            if let Some(indices) = children {
+                (*node).children = [nodes.add(indices[0]), nodes.add(indices[1])];
+            }
+        }
+    });
 }
 
 /// `void SV_UnlinkEdict (edict_t *ent)`.
+///
+/// # Safety
+/// `ent` is a writable server edict, either unlinked or in a valid intrusive
+/// list. Only the simulation thread may modify the lists or published cursor.
 #[no_mangle]
 pub unsafe extern "C" fn SV_UnlinkEdict(ent: *mut u8) {
-    let a = area(ent);
-    if (*a).prev.is_null() {
-        return; // not linked in anywhere
+    // SAFETY: the target offset addresses the edict's embedded link.
+    let a = unsafe { ent.add(facts().edict_area).cast::<LinkC>() };
+    // SAFETY: prev is initialized even when not linked.
+    if unsafe { (*a).prev.is_null() } {
+        return;
     }
-    RemoveLink(a);
-    if !SV_LINK_NEXT.is_null() && *SV_LINK_NEXT == a {
-        *SV_LINK_NEXT = (*a).next;
-    }
-    if !SV_LINK_PREV.is_null() && *SV_LINK_PREV == a {
-        *SV_LINK_PREV = (*a).prev;
-    }
-    // `ent->area.prev = ent->area.next = NULL;`
-    (*a).next = core::ptr::null_mut();
-    (*a).prev = core::ptr::null_mut();
-}
-
-/// `static void SV_TouchLinks (edict_t *ent, areanode_t *node)`.
-unsafe fn sv_touch_links(ent: *mut u8, mut node: *mut AreaNode) -> VmResult<()> {
-    let f = facts();
-    // `lnext` is published through SV_LINK_NEXT and written by SV_UnlinkEdict
-    // from inside QuakeC, so every access here goes through the one raw
-    // pointer that was published -- never the local directly, which would
-    // invalidate the pointer QuakeC writes through.
-    let mut lnext_slot: *mut LinkC = core::ptr::null_mut();
-    let lnext = &raw mut lnext_slot;
-
-    // loc0:
-    loop {
-        // touch linked edicts
-        SV_LINK_NEXT = lnext;
-        let head = &raw mut (*node).trigger_edicts;
-        let mut l = (*head).next;
-        while l != head {
-            if l.is_null() {
-                // my area got removed out from under me!
-                CON_Printf(PRINT_NORMAL, c"%s: encountered NULL link!\n".as_ptr(), c"SV_TouchLinks".as_ptr());
-                break;
-            }
-
-            *lnext = (*l).next;
-            let touch = edict_from_area(l);
-            if touch == ent
-                || *v(touch, f.v_touch).cast::<c_int>() == 0
-                || *v(touch, f.v_solid) != f.solid_trigger as f32
-            {
-                l = *lnext;
-                continue;
-            }
-            // A touch callback can move either box. Reload both for each
-            // candidate, then combine the strict separating-axis tests.
-            let mins = *v(ent, f.v_absmin).cast::<[f32; 3]>();
-            let maxs = *v(ent, f.v_absmax).cast::<[f32; 3]>();
-            let lo = *v(touch, f.v_absmin).cast::<[f32; 3]>();
-            let hi = *v(touch, f.v_absmax).cast::<[f32; 3]>();
-            if (mins[0] > hi[0]) | (maxs[0] < lo[0])
-                | (mins[1] > hi[1]) | (maxs[1] < lo[1])
-                | (mins[2] > hi[2]) | (maxs[2] < lo[2])
-            {
-                l = *lnext;
-                continue;
-            }
-
-            let old_self = *World_GlobalSelf();
-            let old_other = *World_GlobalOther();
-
-            *World_GlobalSelf() = edict_to_prog(touch);
-            *World_GlobalOther() = edict_to_prog(ent);
-            *World_GlobalTime() = World_SvTime() as f32;
-            let result = execute(*v(touch, f.v_touch).cast::<c_int>(), c"touch".as_ptr());
-            if result.is_err() {
-                // Never leave an unwound walk's stack slot published. Keep
-                // the failing self/other for the driver, as on a C abort.
-                SV_LINK_NEXT = core::ptr::null_mut();
-                return result;
-            }
-
-            *World_GlobalSelf() = old_self;
-            *World_GlobalOther() = old_other;
-
-            // QuakeC may have moved lnext on through sv_link_next.
-            l = core::ptr::read_volatile(lnext);
+    // SAFETY: RemoveLink updates the live neighbours but leaves a's links
+    // intact. A published cursor points to the active walk's stack slot.
+    unsafe {
+        RemoveLink(a);
+        if !SV_LINK_NEXT.is_null() && *SV_LINK_NEXT == a {
+            *SV_LINK_NEXT = (*a).next;
         }
-
-        SV_LINK_NEXT = core::ptr::null_mut();
-
-        // recurse down both sides
-        if (*node).axis == -1 {
-            return Ok(());
-        }
-
-        let axis = (*node).axis as usize;
-        let absmin = *v(ent, f.v_absmin).add(axis);
-        let absmax = *v(ent, f.v_absmax).add(axis);
-        if absmax > (*node).dist {
-            if absmin < (*node).dist {
-                sv_touch_links(ent, (*node).children[1])?; // reversed, as in C
-            }
-            node = (*node).children[0];
-            continue;
-        } else if absmin < (*node).dist {
-            node = (*node).children[1];
-            continue;
-        }
-        return Ok(());
+        (*a).next = core::ptr::null_mut();
+        (*a).prev = core::ptr::null_mut();
     }
 }
 
-/// `BOX_ON_PLANE_SIDE(emins, emaxs, p)`, engine/h2shared/mathlib.h.
-#[inline(always)]
-unsafe fn box_on_plane_side(emins: *mut f32, emaxs: *mut f32, p: *mut MPlane) -> c_int {
-    let ty = (*p).r#type;
-    if ty < 3 {
-        if (*p).dist <= *emins.add(ty as usize) {
-            1
-        } else if (*p).dist >= *emaxs.add(ty as usize) {
-            2
-        } else {
-            3
-        }
-    } else {
-        BoxOnPlaneSide(emins, emaxs, p)
+/// # Safety
+/// Both edicts and the VM globals are live on the simulation thread.
+/// `function` is the trigger's nonzero touch function. The VM must return
+/// cancellation through the checked callback boundary where applicable.
+unsafe fn touch_callback(ent: *mut u8, touch: *mut u8, function: c_int) -> VmResult<()> {
+    // SAFETY: snapshot scalar values, not pointers into the VM's globals.
+    let (old_self, old_other) = unsafe {
+        let saved = (*World_GlobalSelf(), *World_GlobalOther());
+        *World_GlobalSelf() = edict_to_prog(touch);
+        *World_GlobalOther() = edict_to_prog(ent);
+        *World_GlobalTime() = World_SvTime() as f32;
+        saved
+    };
+    // SAFETY: no edict or VM references survive the reentrant call. Keep
+    // failing self/other for the driver on cancellation, as on a C abort.
+    unsafe { execute(function, c"touch".as_ptr()) }?;
+    // SAFETY: reacquire the live globals after successful execution.
+    unsafe {
+        *World_GlobalSelf() = old_self;
+        *World_GlobalOther() = old_other;
     }
+    Ok(())
 }
 
-/// `static void SV_FindTouchedLeafs (edict_t *ent, mnode_t *node)`.
-unsafe fn sv_find_touched_leafs(ent: *mut u8, mut node: *mut u8, leafs: *mut u8) {
-    let f = facts();
-    let num_leafs = ent.add(f.edict_num_leafs).cast::<c_int>();
-
-    // loc0:
-    loop {
-        let contents = node_contents(node);
-        if contents == CONTENTS_SOLID {
-            return;
-        }
-
-        // add an efrag if the node is a leaf
-        if contents < 0 {
-            // `leafnum = leaf - sv.worldmodel->leafs - 1;`
-            let leafnum = ((node as isize - leafs as isize) / f.leaf_size as isize - 1) as c_int;
-
-            *ent.add(f.edict_leafnums).cast::<c_int>().add(*num_leafs as usize) = leafnum;
-            *num_leafs += 1;
-            return;
-        }
-
-        // NODE_MIXED
-        let splitplane = node_plane(node);
-        let sides = box_on_plane_side(v(ent, f.v_absmin), v(ent, f.v_absmax), splitplane);
-
-        match sides {
-            1 => node = node_child(node, 0),
-            2 => node = node_child(node, 1),
-            _ => {
-                let front = node_child(node, 0);
-                if node_contents(front) != CONTENTS_SOLID {
-                    sv_find_touched_leafs(ent, front, leafs);
-                    // The walk starts empty. Only a recursive front walk can
-                    // fill the list before we descend into another subtree.
-                    if *num_leafs == f.max_ent_leafs {
-                        return;
-                    }
+/// # Safety
+/// `head` is a live trigger sentinel, `ent` a server edict and `lnext` the
+/// walk's published stack slot. Callbacks may unlink or move edicts but
+/// the arena and tree must remain live. Each resumed cursor must be null,
+/// `head` or an edict link, never a different list's sentinel.
+unsafe fn touch_list(ent: *mut u8, head: *mut LinkC, lnext: *mut *mut LinkC) -> VmResult<()> {
+    // SAFETY: the sentinel is initialized and the target table immutable.
+    let (f, first) = unsafe { (facts(), (*head).next) };
+    linking::triggers(
+        head, first, ent,
+        |link| {
+            if link.is_null() {
+                // SAFETY: a nested walk removed the link; both strings are static.
+                unsafe {
+                    CON_Printf(PRINT_NORMAL, c"%s: encountered NULL link!\n".as_ptr(), c"SV_TouchLinks".as_ptr());
                 }
-                node = node_child(node, 1);
+                return None;
             }
+            // SAFETY: a non-sentinel link belongs to a live edict slot.
+            Some(unsafe { ((*link).next, edict_from_area(link)) })
+        },
+        |touch| {
+            // SAFETY: reload the function and solid kind from this slot;
+            // a previous touch may have changed either without relinking.
+            let function = unsafe { *v(touch, f.v_touch).cast::<c_int>() };
+            // SAFETY: solid is a scalar in the same target layout.
+            (function != 0 && unsafe { *v(touch, f.v_solid) } == f.solid_trigger as f32)
+                .then_some(function)
+        },
+        // SAFETY: the mover and each candidate have live absolute bounds.
+        |e| unsafe { abs_bounds(e) },
+        |next, touch, function| {
+            // SAFETY: only this raw pointer accesses the published slot.
+            // A nested walk takes over publication; don't republish on return.
+            unsafe { *lnext = next };
+            // SAFETY: both edicts and the function came from this walk.
+            unsafe { touch_callback(ent, touch, function) }?;
+            // SAFETY: the stack slot is still live and may have been updated.
+            Ok(unsafe { core::ptr::read_volatile(lnext) })
+        },
+    )
+}
+
+/// # Safety
+/// `root` heads the initialized area tree. `ent` and all linked edict
+/// storage must remain live during synchronous, possibly nested VM calls.
+unsafe fn sv_touch_links(ent: *mut u8, root: *mut AreaNode) -> VmResult<()> {
+    // SAFETY: immutable layout facts survive all VM calls.
+    let f = unsafe { facts() };
+    tree::walk(root, &mut |node| {
+        let mut slot = core::ptr::null_mut();
+        let lnext = &raw mut slot;
+        // SAFETY: walk only follows initialized children. Keep the slot
+        // published exactly for this list, including during callbacks.
+        let result = unsafe {
+            SV_LINK_NEXT = lnext;
+            touch_list(ent, &raw mut (*node).trigger_edicts, lnext)
+        };
+        // SAFETY: unpublish before propagating cancellation or descending.
+        unsafe { SV_LINK_NEXT = core::ptr::null_mut(); }
+        result?;
+        // SAFETY: the tree topology is fixed, but the edict may have moved.
+        let Some(s) = (unsafe { split(node) }) else { return Ok([None; 2]) };
+        // SAFETY: internal area splits select x or y in the current vec3s.
+        let (min, max) = unsafe {
+            (*v(ent, f.v_absmin).add(s.axis), *v(ent, f.v_absmax).add(s.axis))
+        };
+        Ok(s.sides(min, max))
+    })
+}
+
+/// # Safety
+/// `ent` owns writable PVS storage of the target capacity. The world model
+/// supplies a valid BSP, with initialized plane and child fields on internal
+/// nodes and leaves in its leaf array, disjoint from the edict.
+unsafe fn sv_find_touched_leafs(ent: *mut u8, bounds: &Bounds) -> c_int {
+    use linking::Bsp;
+    // SAFETY: current model and target facts are live for this non-VM walk.
+    let (world, f) = unsafe { (World_SvWorldModel(), facts()) };
+    // SAFETY: use the model's own root and leaf base, and borrow only the
+    // edict's output array; bounds are local values, not an edict borrow.
+    let (root, leafs, out) = unsafe {
+        let root = *world.add(f.model_nodes).cast::<*mut u8>();
+        let leafs = *world.add(f.model_leafs).cast::<*mut u8>();
+        let out = core::slice::from_raw_parts_mut(
+            ent.add(f.edict_leafnums).cast(), f.max_ent_leafs as usize,
+        );
+        (root, leafs, out)
+    };
+    linking::leaves(root, out, f.leaf_size, &|node| {
+        // SAFETY: the root and its children share the node/leaf prefix.
+        let contents = unsafe { *node.add(f.node_contents).cast::<c_int>() };
+        if contents == CONTENTS_SOLID {
+            return Bsp::Solid;
         }
-    }
+        if contents < 0 {
+            return Bsp::Leaf(node as isize - leafs as isize);
+        }
+        // SAFETY: only internal nodes have these fields and a live plane.
+        let (plane, children) = unsafe {
+            (*node.add(f.node_plane).cast::<*mut MPlane>(),
+             *node.add(f.node_children).cast::<[*mut u8; 2]>())
+        };
+        // SAFETY: the model owns this plane throughout the walk.
+        let (axis, dist) = unsafe { ((*plane).r#type as usize, (*plane).dist) };
+        let sides = linking::axial(bounds, axis, dist).unwrap_or_else(|| {
+            // SAFETY: both corners and the oblique plane are readable.
+            unsafe { BoxOnPlaneSide(bounds.min.as_ptr(), bounds.max.as_ptr(), plane) }
+        });
+        Bsp::Split(sides, children)
+    }) as c_int
 }
 
 crate::vm_export!(SV_LinkEdict, World_TryLinkEdict, link_edict(ent: *mut u8, touch_triggers: c_int));
 
+/// # Safety
+/// On the simulation thread, `ent` must be a writable slot in the current
+/// server's edict array, with valid intrusive links or a null `prev`. The
+/// world, BSP and target facts must match. For trigger touches the VM must
+/// be ready and keep the tree and edict storage live across callbacks.
+/// Nested relinks must not redirect a pending traversal into another
+/// sentinel's circular list.
 pub(crate) unsafe fn link_edict(ent: *mut u8, touch_triggers: c_int) -> VmResult<()> {
-    let f = facts();
-
-    if !(*area(ent)).prev.is_null() {
-        SV_UnlinkEdict(ent); // unlink from old position
-    }
-
-    if ent == World_SvEdicts() {
-        return Ok(()); // don't add the world
-    }
-
-    if *ent.add(f.edict_free).cast::<c_int>() != 0 {
+    // SAFETY: target layout and edict storage are live on the server thread.
+    let (f, world) = unsafe { (facts(), World_SvEdicts()) };
+    // SAFETY: also handles an edict whose link is already detached.
+    unsafe { SV_UnlinkEdict(ent) };
+    // SAFETY: free is initialized for every slot, including unused ones.
+    if ent == world || unsafe { *ent.add(f.edict_free).cast::<c_int>() } != 0 {
         return Ok(());
     }
 
-    let origin = v(ent, f.v_origin);
-    let mins = v(ent, f.v_mins);
-    let maxs = v(ent, f.v_maxs);
-    let absmin = v(ent, f.v_absmin);
-    let absmax = v(ent, f.v_absmax);
-    let angles = v(ent, f.v_angles);
-
-    // set the abs box
-    if *v(ent, f.v_solid) == f.solid_bsp as f32
-        && (*angles.add(0) != 0.0 || *angles.add(1) != 0.0 || *angles.add(2) != 0.0)
-    {
-        // expand for rotation; `v = fabs(x)` rounds a double fabs back to
-        // float, which is exact
-        let mut maxv: f32 = 0.0;
-        for i in 0..3 {
-            let mut vv = (*mins.add(i) as f64).abs() as f32;
-            if vv > maxv {
-                maxv = vv;
-            }
-            vv = (*maxs.add(i) as f64).abs() as f32;
-            if vv > maxv {
-                maxv = vv;
-            }
-        }
-        for i in 0..3 {
-            *absmin.add(i) = *origin.add(i) - maxv;
-            *absmax.add(i) = *origin.add(i) + maxv;
-        }
+    // SAFETY: snapshot only the inputs of this occupied slot. Non-brush
+    // entities do not need angles for the absolute box.
+    let (origin, local, solid, item) = unsafe {
+        let local = Bounds {
+            min: *v(ent, f.v_mins).cast::<Vec3>(),
+            max: *v(ent, f.v_maxs).cast::<Vec3>(),
+        };
+        (*v(ent, f.v_origin).cast::<Vec3>(), local, *v(ent, f.v_solid), flags(ent) & f.fl_item != 0)
+    };
+    let angles = (solid == f.solid_bsp as f32).then(|| {
+        // SAFETY: a brush's angles are a readable target vec3.
+        unsafe { *v(ent, f.v_angles).cast::<Vec3>() }
+    });
+    let bounds = linking::absolute(origin, local, angles, item);
+    // SAFETY: publish both computed vec3s in the edict, then read its model.
+    let model = unsafe {
+        *v(ent, f.v_absmin).cast::<Vec3>() = bounds.min;
+        *v(ent, f.v_absmax).cast::<Vec3>() = bounds.max;
+        *v(ent, f.v_modelindex)
+    };
+    let count = if model != 0.0 {
+        // SAFETY: initialized world and writable edict PVS array.
+        unsafe { sv_find_touched_leafs(ent, &bounds) }
     } else {
-        for i in 0..3 {
-            *absmin.add(i) = *origin.add(i) + *mins.add(i);
-        }
-        for i in 0..3 {
-            *absmax.add(i) = *origin.add(i) + *maxs.add(i);
-        }
-    }
-
-    // to make items easier to pick up and allow them to be grabbed off of
-    // shelves, the abs sizes are expanded
-    if (flags(ent) & f.fl_item) != 0 {
-        *absmin.add(0) -= 15.0;
-        *absmin.add(1) -= 15.0;
-        *absmax.add(0) += 15.0;
-        *absmax.add(1) += 15.0;
-    } else {
-        // because movement is clipped an epsilon away from an actual edge,
-        // we must fully check even when bounding boxes don't quite touch
-        *absmin.add(0) -= 1.0;
-        *absmin.add(1) -= 1.0;
-        *absmin.add(2) -= 1.0;
-        *absmax.add(0) += 1.0;
-        *absmax.add(1) += 1.0;
-        *absmax.add(2) += 1.0;
-    }
-
-    // link to PVS leafs
-    *ent.add(f.edict_num_leafs).cast::<c_int>() = 0;
-    if *v(ent, f.v_modelindex) != 0.0 {
-        let world = World_SvWorldModel();
-        let nodes = *world.add(f.model_nodes).cast::<*mut u8>();
-        let leafs = *world.add(f.model_leafs).cast::<*mut u8>();
-        sv_find_touched_leafs(ent, nodes, leafs);
-    }
-
-    if *v(ent, f.v_solid) == f.solid_not as f32 {
+        0
+    };
+    // SAFETY: the target's count field accompanies this edict's leaf array.
+    unsafe { *ent.add(f.edict_num_leafs).cast::<c_int>() = count };
+    if solid == f.solid_not as f32 {
         return Ok(());
     }
 
-    // find the first node that the ent's box crosses
-    let mut node = areanodes();
-    loop {
-        if (*node).axis == -1 {
-            break;
-        }
-        let axis = (*node).axis as usize;
-        if *absmin.add(axis) > (*node).dist {
-            node = (*node).children[0];
-        } else if *absmax.add(axis) < (*node).dist {
-            node = (*node).children[1];
+    // SAFETY: only the initialized root and its children reach the reader.
+    let root = unsafe { areanodes() };
+    let node = tree::crossing(root, &bounds, |n| {
+        // SAFETY: no tree mutation while finding the crossing.
+        unsafe { split(n) }
+    });
+    // SAFETY: the edict is now detached and the chosen sentinel is live.
+    unsafe {
+        let head = if solid == f.solid_trigger as f32 {
+            &raw mut (*node).trigger_edicts
         } else {
-            break; // crosses the node
-        }
+            &raw mut (*node).solid_edicts
+        };
+        InsertLinkBefore(ent.add(f.edict_area).cast(), head);
     }
-
-    // link it in
-    if *v(ent, f.v_solid) == f.solid_trigger as f32 {
-        InsertLinkBefore(area(ent), &raw mut (*node).trigger_edicts);
-    } else {
-        InsertLinkBefore(area(ent), &raw mut (*node).solid_edicts);
-    }
-
-    // if touch_triggers, touch all entities at this node and decend for more
     if touch_triggers != 0 {
-        sv_touch_links(ent, areanodes())?;
+        // SAFETY: link changes are complete; hold no edict borrows in the VM.
+        unsafe { sv_touch_links(ent, root) }?;
     }
     Ok(())
 }
@@ -477,7 +513,11 @@ pub extern "C" fn WorldAreaNodes_len() -> usize {
 /// dead stack frame, and the next SV_UnlinkEdict would write through it.  The
 /// cursor is private, so the differential harness asks here, as it reads the
 /// C's c_sv_link_next directly.
+///
+/// # Safety
+/// Query only from the simulation thread that owns the walk.
 #[no_mangle]
 pub unsafe extern "C" fn WorldLink_WalkPending() -> c_int {
-    (!SV_LINK_NEXT.is_null()) as c_int
+    // SAFETY: reading the thread's cursor does not dereference its slot.
+    (!unsafe { SV_LINK_NEXT }.is_null()) as c_int
 }

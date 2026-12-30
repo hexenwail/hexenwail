@@ -22,7 +22,7 @@ case $mode in
     replay)
         {
             echo '#![no_std]'
-            for m in c_cast pr_builtins pr_effects sizebuf msg_io strlcpy; do
+            for m in c_cast orientation pr_builtins pr_effects sizebuf msg_io strlcpy; do
                 printf '#[path = "%s/engine/rust/src/%s.rs"] pub mod %s;\n' "$PWD" "$m" "$m"
             done
         } > "$out/effects.rs"

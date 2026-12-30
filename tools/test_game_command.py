@@ -108,12 +108,17 @@ def source_checks(s):
     # what is reported is read off the search path, after the mount
     if "fs_game_names(&mut current);" not in rs or "FS_GameNames (current);" not in c:
         errs.append("the current list is not read off the search path")
-    if not ordered(rs, ["fs_add_game_directory(dir, base_fs);", "fs_game_names(&mut names);\n    CON_Printf("]):
+    if not ordered(rs, ["fs_add_game_directory(dir, base_fs);", "fs_game_names(&mut names);\n        CON_Printf("]):
         errs.append("Rust: the report is not read after the mount")
     if not ordered(c, ["FS_AddGameDirectory (dirs[j], base_fs);", "FS_GameNames (names);\n\tCon_Printf"]):
         errs.append("C: the report is not read after the mount")
     names_c = block(s["c"], "void FS_GameNames (char out[FS_GAMENAMES_LEN])")
-    names_rs = block(s["rs"], 'unsafe extern "C" fn fs_game_names(out: &mut [c_char; FS_GAMENAMES_LEN])')
+    names_rs = block(s["rs"], "fn mounted_names<'a>(")
+    dirs_rs = block(s["rs"], "fn game_dirs<'a>(")
+    if "game_switch::mounted_names(paths)" not in block(s["rs"], 'unsafe extern "C" fn fs_game_names('):
+        errs.append("Rust: the mount traversal is not used for the report")
+    if "game_switch::game_dirs(" not in rs:
+        errs.append("Rust: the game command bypasses directory validation")
     if "search->pack || search->zip || !search->path_id" not in names_c:
         errs.append("C: FS_GameNames counts archives or the Quake PAK as gamedirs")
     if "s.pack.is_null() && s.zip.is_null() && s.path_id != 0" not in names_rs:
@@ -125,25 +130,25 @@ def source_checks(s):
     # `:` at runtime
     if "strchr(p, ':')" not in c:
         errs.append("C: ':' is let through at runtime")
-    if "c == b':'" not in rs:
+    if "c == b':'" not in dirs_rs:
         errs.append("Rust: ':' is let through at runtime")
 
     # -name first, then the rest
     if "if (pri == 0)\n\t\t\t{\n\t\t\t\tif (*p != '-')\n\t\t\t\t\tcontinue;\n\t\t\t\tp++;" not in c:
         errs.append("C: a -name argument is not a mission pack")
-    if "if pri == 0 {\n                if *p != b'-' as c_char {\n                    continue;\n                }\n                p = p.add(1);" not in rs:
+    if 'if pri == 0 {\n                    let Some(name) = arg.strip_prefix(b"-") else { continue };\n                    name' not in dirs_rs:
         errs.append("Rust: a -name argument is not a mission pack")
 
     # the old numeric flag: after the first argument only
     if "if (i > 1 && *p && strspn(p, \"0123456789\") == strlen(p))" not in c:
         errs.append("C: the numeric portals flag is not parsed as before")
-    if "if i > 1 && !arg.is_empty() && arg.iter().all(u8::is_ascii_digit) {" not in rs:
+    if "if i > 1 && !arg.is_empty() && arg.iter().all(u8::is_ascii_digit) {" not in dirs_rs:
         errs.append("Rust: the numeric portals flag is not parsed as before")
 
     # portals is the base: hoisted to the bottom
     if "q_strlcpy (dirs[0], \"portals\", MAX_QPATH);" not in c:
         errs.append("C: portals is not mounted first")
-    if "dirs[..=j].rotate_right(1);" not in rs:
+    if "dirs[..=j].rotate_right(1);" not in dirs_rs:
         errs.append("Rust: portals is not mounted first")
 
     # max_edicts, reset after the mount and never on a refusal
@@ -197,8 +202,8 @@ MUTANTS = [
     ("C takes -name for a name", "c", "\t\t\t\tif (*p != '-')\n\t\t\t\t\tcontinue;\n\t\t\t\tp++;",
      "\t\t\t\tcontinue;", 1),
     ("Rust takes -name for a name", "rs",
-     "                if *p != b'-' as c_char {\n                    continue;\n                }\n                p = p.add(1);",
-     "                continue;", 1),
+     '                    let Some(name) = arg.strip_prefix(b"-") else { continue };\n                    name',
+     "                    continue;", 1),
     ("C reads a number as a dir", "c", "if (i > 1 && *p && strspn(p, \"0123456789\") == strlen(p))",
      "if (0)", 1),
     ("Rust reads a number as a dir", "rs",
@@ -206,8 +211,8 @@ MUTANTS = [
     ("C leaves portals where it is named", "c", "\t\tq_strlcpy (dirs[0], \"portals\", MAX_QPATH);\n", "", 1),
     ("Rust leaves portals where it is named", "rs", "        dirs[..=j].rotate_right(1);\n", "", 1),
     ("Rust reports before mounting", "rs",
-     "    fs_game_names(&mut names);\n    CON_Printf(PRINT_NORMAL, c\"\\n",
-     "    CON_Printf(PRINT_NORMAL, c\"\\n", 1),
+     "        fs_game_names(&mut names);\n        CON_Printf(PRINT_NORMAL, c\"\\n",
+     "        CON_Printf(PRINT_NORMAL, c\"\\n", 1),
     ("Rust lists the Quake PAK as a gamedir", "rs",
      "s.pack.is_null() && s.zip.is_null() && s.path_id != 0", "s.pack.is_null() && s.zip.is_null()", 1),
     ("C lists both halves of a gamedir", "c", "\t\tif (i < n)\n\t\t\tcontinue;\n\t\tids[n]", "\t\tids[n]", 1),
@@ -260,7 +265,7 @@ def harness_lane():
         for d in ("engine", "common"):
             shutil.copytree(ROOT / d, tree / d, ignore=shutil.ignore_patterns("target"))
         target = work / "target"
-        features = "zone,hashindex,cvar,cmd,info_str,sizebuf,crc,strlcpy,strlcat"
+        features = "zone,hashindex,cvar,cmd,info_str,sizebuf,byteorder,crc,strlcpy,strlcat"
         demo = subprocess.run(["nix", "build", str(ROOT) + "#demodata", "--no-link", "--print-out-paths"],
                               capture_output=True, text=True, check=True).stdout.strip()
         env = dict(os.environ, CARGO_TARGET_DIR=str(target), QF_DEMO=demo + "/share/hexenwail")

@@ -40,7 +40,7 @@
 //    unspecified there rather than undefined, and there is still no
 //    byte-for-byte answer to reproduce, because the result depends on prior
 //    traffic.  This module stops decoding at the declared end instead (see the
-//    bound in HuffDecode), and the fixture pins that case separately: the
+//    bound in codec::decode), and the fixture pins that case separately: the
 //    generator runs the C under a guard page -- a tighter allocation than
 //    production, which is what makes the read observable at all -- and records
 //    its decode of the same packet with a zero tail, of which this module's
@@ -60,6 +60,8 @@
 // x86-64/SSE2, where FLT_EVAL_METHOD is 0 and the two agree.  A new 32-bit
 // x86 target would need this checked, not assumed.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
 // `static const float HuffFreq[256]`, generated from hufffreq.h by build.rs.
@@ -69,13 +71,13 @@ include!(concat!(env!("OUT_DIR"), "/hufffreq.rs"));
 /// nodes, with one spare.  HuffTree ends up at index 510.
 const HUFF_NODES: usize = 512;
 
-/// `huffnode_t`.  The C spells the trailing 3 bytes out as `pad[3]`; this is
-/// the same object with the same offsets (24 bytes on 64-bit, 16 on wasm32),
-/// which the assertions below pin.
+// Replace the private tree's pointers with indices of the same width.
+// This keeps the original allocation size, but all traversals are checked
+// array accesses and none require pointer provenance or leaf dereferences.
 #[repr(C)]
 struct HuffNode {
-    zero: *mut HuffNode,
-    one: *mut HuffNode,
+    zero: usize,
+    one: usize,
     freq: f32,
     val: u8,
     pad: [u8; 3],
@@ -106,19 +108,25 @@ const _: () = {
     assert!(core::mem::size_of::<HuffTab>() == 8);
 };
 
-// C: `static void *HuffMemBase`, `static huffnode_t *HuffTree` and
-// `static hufftab_t HuffLookup[256]`, all filled by HuffInit and read
-// afterwards.  The engine is single-threaded, as it is for the C.
-static mut HUFF_MEM_BASE: *mut c_void = core::ptr::null_mut();
-static mut HUFF_TREE: *mut HuffNode = core::ptr::null_mut();
+type Tree = [HuffNode; HUFF_NODES];
 
 // The shipped tree's longest code is ten bits. A zero length leaves a
 // longer prefix to the tree walker if the frequency table ever changes.
 const PREFIX_BITS: usize = 10;
 const PREFIX_COUNT: usize = 1 << PREFIX_BITS;
-static mut DECODE: [(u8, u8); PREFIX_COUNT] = [(0, 0); PREFIX_COUNT];
 
-static mut HUFF_LOOKUP: [HuffTab; 256] = [HuffTab { bits: 0, len: 0 }; 256];
+struct Tables {
+    tree: &'static [HuffNode],
+    lookup: [HuffTab; 256],
+    decode: [(u8, u8); PREFIX_COUNT],
+}
+
+// HuffInit runs once during startup; all subsequent users only read.
+static mut TABLES: Tables = Tables {
+    tree: &[],
+    lookup: [HuffTab { bits: 0, len: 0 }; 256],
+    decode: [(0, 0); PREFIX_COUNT],
+};
 
 /// `static unsigned char const Masks[8]`.
 static MASKS: [u8; 8] = [0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80];
@@ -126,144 +134,217 @@ static MASKS: [u8; 8] = [0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80];
 extern "C" {
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn malloc(size: usize) -> *mut c_void;
-    fn memset(dst: *mut c_void, value: c_int, n: usize) -> *mut c_void;
-    fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
 }
 
-//============================================================================
-// bit plumbing
-//============================================================================
+#[forbid(unsafe_code)]
+mod codec {
+    use super::{c_int, c_uint, HuffTab, Tables, Tree, MASKS, PREFIX_BITS, PREFIX_COUNT};
+    use core::ffi::CStr;
+    use core::mem::MaybeUninit;
 
-/// `GetBit`.  Unbounded, exactly as the C is: callers must keep `pos` inside
-/// the buffer they handed in.  HuffDecode is the only caller and does.
-unsafe fn get_bit(buf: *const u8, pos: c_int) -> c_int {
-    let byte = (pos / 8) as usize;
-    let mask = MASKS[(pos % 8) as usize];
+    const NONE: usize = usize::MAX;
+    const ROOT: usize = 510;
 
-    if (*buf.add(byte) & mask) != 0 {
-        1
-    } else {
-        0
-    }
-}
-
-//============================================================================
-// tree
-//============================================================================
-
-/// `FindTab` -- walks the finished tree and fills HuffLookup.
-unsafe fn find_tab(tmp: *mut HuffNode, len: c_int, bits: c_uint) {
-    if tmp.is_null() {
-        Sys_Error(c"no huff node".as_ptr());
+    fn get_bit(buf: &[u8], pos: usize) -> bool {
+        buf[pos / 8] & MASKS[pos % 8] != 0
     }
 
-    if !(*tmp).zero.is_null() {
-        if (*tmp).one.is_null() {
-            Sys_Error(c"no one in node".as_ptr());
+    fn find_tab(
+        tree: &Tree,
+        lookup: &mut [HuffTab; 256],
+        index: usize,
+        len: c_int,
+        bits: c_uint,
+    ) -> Result<(), &'static CStr> {
+        let node = tree.get(index).ok_or(c"no huff node")?;
+        if node.zero == NONE {
+            lookup[node.val as usize] = HuffTab { len, bits };
+            return Ok(());
+        }
+        if node.one == NONE {
+            return Err(c"no one in node");
         }
         if len >= 32 {
-            Sys_Error(c"compression screwd".as_ptr());
+            return Err(c"compression screwd");
         }
-        find_tab((*tmp).zero, len + 1, bits << 1);
-        find_tab((*tmp).one, len + 1, (bits << 1) | 1);
-        return;
+        find_tab(tree, lookup, node.zero, len + 1, bits << 1)?;
+        find_tab(tree, lookup, node.one, len + 1, (bits << 1) | 1)
     }
 
-    HUFF_LOOKUP[(*tmp).val as usize].len = len;
-    HUFF_LOOKUP[(*tmp).val as usize].bits = bits;
-}
+    pub(super) fn build_tree(
+        tables: &mut Tables,
+        tree: &'static mut Tree,
+        freq: &[f32; 256],
+    ) -> Result<(), &'static CStr> {
+        let mut work = [NONE; 256];
+        for i in 0..256 {
+            tree[i].val = i as u8;
+            tree[i].freq = freq[i];
+            tree[i].zero = NONE;
+            tree[i].one = NONE;
+            work[i] = i;
+        }
 
-/// `BuildTree` -- the same 256 leaves in value order, the same 255 merges with
-/// the same `<` comparisons, and the same node numbering: the internal nodes
-/// are allocated from index 256 upward and HuffTree ends up on the last one.
-unsafe fn build_tree(freq: &[f32; 256]) {
-    // C: `USE_HUNKMEM` picks Hunk_AllocName for hwsv and malloc for the
-    // integrated client; this archive is built once and linked into both, so
-    // it uses malloc for both.  See the module comment.  The C's malloc path
-    // also memsets the block, which this does too -- nothing read later
-    // depends on it (every field the tree walk touches is written below), but
-    // it keeps the pad bytes deterministic.
-    let base = malloc(HUFF_NODES * core::mem::size_of::<HuffNode>()).cast::<HuffNode>();
-    if base.is_null() {
-        Sys_Error(c"Failed allocating memory for HuffTree".as_ptr());
-    }
-    memset(base.cast::<c_void>(), 0, HUFF_NODES * core::mem::size_of::<HuffNode>());
-    HUFF_MEM_BASE = base.cast::<c_void>();
-
-    let mut tmp = base;
-    let mut work: [*mut HuffNode; 256] = [core::ptr::null_mut(); 256];
-
-    for i in 0..256 {
-        (*tmp).val = i as u8;
-        (*tmp).freq = freq[i];
-        (*tmp).zero = core::ptr::null_mut();
-        (*tmp).one = core::ptr::null_mut();
-        HUFF_LOOKUP[i].len = 0;
-        work[i] = tmp;
-        tmp = tmp.add(1);
-    }
-
-    for _ in 0..255 {
-        let mut minat1: c_int = -1;
-        let mut minat2: c_int = -1;
-        let mut min1 = 1e30f32;
-        let mut min2 = 1e30f32;
-
-        for j in 0..256 {
-            let w = work[j];
-            if w.is_null() {
-                continue;
+        // Exactly 255 merges in work-slot order. Both strict comparisons
+        // matter when the two lowest frequencies are tied.
+        for index in 256..=ROOT {
+            let mut minat1 = NONE;
+            let mut minat2 = NONE;
+            let mut min1 = 1e30f32;
+            let mut min2 = 1e30f32;
+            for (j, &slot) in work.iter().enumerate() {
+                if slot == NONE {
+                    continue;
+                }
+                let w = &tree[slot];
+                if w.freq < min1 {
+                    minat2 = minat1;
+                    min2 = min1;
+                    minat1 = j;
+                    min1 = w.freq;
+                } else if w.freq < min2 {
+                    minat2 = j;
+                    min2 = w.freq;
+                }
             }
-            if (*w).freq < min1 {
-                minat2 = minat1;
-                min2 = min1;
-                minat1 = j as c_int;
-                min1 = (*w).freq;
-            } else if (*w).freq < min2 {
-                minat2 = j as c_int;
-                min2 = (*w).freq;
+            if minat1 == NONE {
+                return Err(c"minat1: %d");
             }
+            if minat2 == NONE {
+                return Err(c"minat2: %d");
+            }
+            tree[index].zero = work[minat2];
+            tree[index].one = work[minat1];
+            tree[index].freq = min2 + min1;
+            tree[index].val = 0xff;
+            work[minat1] = index;
+            work[minat2] = NONE;
         }
+        find_tab(tree, &mut tables.lookup, ROOT, 0, 0)?;
 
-        if minat1 < 0 {
-            Sys_Error(c"minat1: %d".as_ptr(), minat1);
+        // Low bits arrive first. Each suffix of a short code gives the
+        // same symbol; a longer code falls through to the bounded walk.
+        for (prefix, entry) in tables.decode.iter_mut().enumerate() {
+            let mut node = &tree[ROOT];
+            let mut len = 0;
+            while len < PREFIX_BITS && node.zero != NONE {
+                let child = if prefix & (1 << len) == 0 { node.zero } else { node.one };
+                node = &tree[child];
+                len += 1;
+            }
+            *entry = if node.zero == NONE { (node.val, len as u8) } else { (0, 0) };
         }
-        if minat2 < 0 {
-            Sys_Error(c"minat2: %d".as_ptr(), minat2);
-        }
-
-        (*tmp).zero = work[minat2 as usize];
-        (*tmp).one = work[minat1 as usize];
-        (*tmp).freq = (*work[minat2 as usize]).freq + (*work[minat1 as usize]).freq;
-        (*tmp).val = 0xff;
-        work[minat1 as usize] = tmp;
-        work[minat2 as usize] = core::ptr::null_mut();
-        tmp = tmp.add(1);
+        tables.tree = tree;
+        Ok(())
     }
 
-    // Last incrementation in the loop above wasn't used.
-    let tree = tmp.sub(1);
-    HUFF_TREE = tree;
-    find_tab(tree, 0, 0);
+    pub(super) fn decode(tables: &Tables, input: &[u8], out: &mut [MaybeUninit<u8>]) -> usize {
+        let header = input[0];
+        let payload = &input[1..];
+        let maxlen = out.len();
+        if header == 0xff {
+            let count = payload.len().min(maxlen);
+            for (dest, &byte) in out[..count].iter_mut().zip(payload) {
+                dest.write(byte);
+            }
+            return payload.len();
+        }
 
-    // Input bytes are consumed low bit first. Fill every suffix of a
-    // short code with the same symbol and number of bits to consume.
-    for prefix in 0..PREFIX_COUNT {
-        let mut node = tree;
-        let mut len = 0;
-        while len < PREFIX_BITS && !(*node).zero.is_null() {
-            node = if prefix & (1 << len) == 0 {
-                (*node).zero
-            } else {
-                (*node).one
+        let data_bits = payload.len() * 8;
+        let tbits = data_bits.saturating_sub(header as usize);
+        let mut bits = 0;
+        let mut outlen = 0;
+
+        // At bit offset seven a full word still covers a ten-bit prefix.
+        // Short tails and the first excess symbol need the bounded walk.
+        while bits < tbits && outlen < maxlen {
+            let Some(&bytes) = payload[bits >> 3..].first_chunk::<4>() else {
+                break;
             };
-            len += 1;
+            let word = u32::from_le_bytes(bytes);
+            let prefix = (word >> (bits & 7)) as usize & (PREFIX_COUNT - 1);
+            let (symbol, len) = tables.decode[prefix];
+            if len == 0 {
+                break;
+            }
+            bits += usize::from(len);
+            out[outlen].write(symbol);
+            outlen += 1;
         }
-        DECODE[prefix] = if (*node).zero.is_null() {
-            ((*node).val, len as u8)
-        } else {
-            (0, 0)
-        };
+        while bits < tbits {
+            let mut node = &tables.tree[ROOT];
+            while node.zero != NONE {
+                // A malformed padding count can leave us mid-code at the
+                // physical end. Never complete it from stale packet bytes.
+                if bits >= data_bits {
+                    return outlen;
+                }
+                let child = if get_bit(payload, bits) { node.one } else { node.zero };
+                node = &tables.tree[child];
+                bits += 1;
+            }
+            outlen += 1;
+            if outlen > maxlen {
+                return outlen; // count but do not store the first excess symbol
+            }
+            out[outlen - 1].write(node.val);
+        }
+        outlen
+    }
+
+    // The C encoder has no output-capacity parameter. Emit only the bytes
+    // actually touched (including scratch beyond a raw fallback), without a
+    // sizing pass or constructing a reference to an assumed maximum span.
+    pub(super) fn encode(
+        tables: &Tables,
+        input: &[u8],
+        mut write: impl FnMut(usize, &[u8]),
+        previous: impl FnOnce(usize) -> u8,
+    ) -> c_int {
+        let inlen = input.len() as c_int;
+        let mut bitat: c_int = 0;
+        let mut pending = 0u64;
+        let mut used = 0;
+        let mut dst = 1;
+        for &symbol in input {
+            let tab = tables.lookup[symbol as usize];
+            // Fewer than 32 bits remain pending between codes. FindTab
+            // bounds each new code by 32 bits, most significant bit first.
+            pending = (pending << tab.len) | u64::from(tab.bits);
+            used += tab.len;
+            bitat += tab.len;
+            if used >= 32 {
+                used -= 32;
+                let word = (pending >> used) as u32;
+                write(dst, &word.reverse_bits().to_le_bytes());
+                dst += 4;
+            }
+        }
+        if used != 0 {
+            let mut tail = (pending as u32).reverse_bits() >> (32 - used);
+            while used >= 8 {
+                write(dst, &[tail as u8]);
+                dst += 1;
+                tail >>= 8;
+                used -= 8;
+            }
+            if used != 0 {
+                // PutBit preserves the unused high bits of the last byte.
+                let byte = (previous(dst) & (0xff << used)) | tail as u8;
+                write(dst, &[byte]);
+            }
+        }
+        let outlen = 1 + (bitat + 7) / 8;
+        if outlen >= inlen + 1 {
+            write(0, &[0xff]);
+            if inlen > 0 {
+                write(1, input);
+            }
+            return inlen + 1;
+        }
+        let padding = (8 * (outlen - 1) - bitat) as u8;
+        write(0, &[padding]);
+        outlen
     }
 }
 
@@ -273,9 +354,31 @@ unsafe fn build_tree(freq: &[f32; 256]) {
 
 /// `HuffInit` -- called once per process from HWCL_InitNet (cl_hw.c) and
 /// HexenWorld's SV_Init (sv_main_hw.rs, sv_main.c's before #469 slice I2).
+///
+/// # Safety
+/// Initialize once on the engine thread, with exclusive access to all
+/// codec state including lookup accessors, before processing packets.
 #[no_mangle]
 pub unsafe extern "C" fn HuffInit() {
-    build_tree(&HUFF_FREQ);
+    // SAFETY: malloc provides alignment for all node fields. As in the
+    // integrated client the tree lives for the process, not on the hunk.
+    let base = unsafe { malloc(core::mem::size_of::<Tree>()) }.cast::<Tree>();
+    if base.is_null() {
+        // SAFETY: fixed NUL-terminated diagnostic with no format arguments.
+        unsafe { Sys_Error(c"Failed allocating memory for HuffTree".as_ptr()) };
+    }
+    // SAFETY: the new allocation fits one Tree. All fields accept zero
+    // bits; initialize even padding and the spare node before borrowing.
+    unsafe { base.write_bytes(0, 1) };
+    // SAFETY: exclusive startup access, fresh non-aliasing tree, no callbacks
+    // during construction. Only an immutable tree borrow survives publication.
+    let (tables, tree) = unsafe { (&mut *(&raw mut TABLES), &mut *base) };
+    let result = codec::build_tree(tables, tree, &HUFF_FREQ);
+    if let Err(fmt) = result {
+        // SAFETY: all formats are static. The only conversions are %d for
+        // either failed minimum search, whose missing-slot sentinel is -1.
+        unsafe { Sys_Error(fmt.as_ptr(), -1 as c_int) };
+    }
 }
 
 /// `HuffDecode`.
@@ -284,6 +387,12 @@ pub unsafe extern "C" fn HuffInit() {
 /// the raw fallback), `in[1..inlen]` is the payload.  At most `maxlen` bytes
 /// are written to `out`; `*outlen` reports the decoded length, which can
 /// exceed `maxlen` when the caller's buffer was too small to hold it.
+///
+/// # Safety
+/// After `HuffInit`, provide a writable aligned `outlen` and separate packet
+/// and output regions. Positive `inlen` covers that many initialized bytes
+/// with a bit count fitting a C int. `maxlen` must be nonnegative and cover
+/// writable bytes in one allocation. Empty regions need no valid pointer.
 #[no_mangle]
 pub unsafe extern "C" fn HuffDecode(
     input: *const u8,
@@ -292,97 +401,36 @@ pub unsafe extern "C" fn HuffDecode(
     outlen: *mut c_int,
     maxlen: c_int,
 ) {
-    let inlen = inlen - 1;
-
-    if inlen < 0 {
-        *outlen = 0;
+    if inlen <= 0 {
+        // SAFETY: outlen is writable even for an empty or invalid packet.
+        unsafe { *outlen = 0 };
         return;
     }
-
-    if *input == 0xff {
-        if inlen > maxlen {
-            memcpy(
-                out.cast::<c_void>(),
-                input.add(1).cast::<c_void>(),
-                maxlen as usize,
-            );
-        } else if inlen != 0 {
-            memcpy(
-                out.cast::<c_void>(),
-                input.add(1).cast::<c_void>(),
-                inlen as usize,
-            );
-        }
-        *outlen = inlen;
-        return;
-    }
-
-    let data_bits = inlen * 8;
-    let tbits = data_bits - *input as c_int;
-    let mut bits: c_int = 0;
-    *outlen = 0;
-    let mut out = out;
-
-    // Only load complete words inside the declared payload. Even at bit
-    // offset seven, the word contains the entire ten-bit prefix. Leave
-    // short tails and the first excess symbol to the bounded walk below.
-    while bits < tbits && (bits >> 3) <= inlen - 4 && *outlen < maxlen {
-        let src = input.add(1 + (bits >> 3) as usize);
-        let word = u32::from_le(src.cast::<u32>().read_unaligned());
-        let prefix = (word >> (bits & 7)) as usize & (PREFIX_COUNT - 1);
-        let (symbol, len) = DECODE[prefix];
-        if len == 0 {
-            break;
-        }
-        bits += c_int::from(len);
-        *out = symbol;
-        out = out.add(1);
-        *outlen += 1;
-    }
-
-    while bits < tbits {
-        let mut tmp = HUFF_TREE;
-
-        loop {
-            // The one deliberate divergence from the C.  The C's GetBit has
-            // no bound of its own, so a crafted padding count (`*input`
-            // smaller than the real one, down to 0) leaves the decoder
-            // mid-code at the end of the payload and it reads on into
-            // whatever follows the buffer -- for as many bytes as it takes to
-            // reach a leaf.  The header byte is attacker-controlled here:
-            // net_udp.c hands HuffDecode whatever arrived on the socket.  So
-            // the read is bounded by the `inlen` bytes the caller declared,
-            // and a code that does not complete inside them is abandoned
-            // rather than completed from whatever follows -- which in
-            // production is the stale tail of huffbuff, not unmapped memory,
-            // so the C is unspecified there rather than undefined and has no
-            // portable answer to match.
-            if bits >= data_bits {
-                return;
-            }
-
-            tmp = if get_bit(input.add(1), bits) != 0 {
-                (*tmp).one
-            } else {
-                (*tmp).zero
-            };
-            bits += 1;
-
-            if (*tmp).zero.is_null() {
-                break;
-            }
-        }
-
-        *outlen += 1;
-        if *outlen > maxlen {
-            return; // out[maxlen - 1] is written already
-        }
-        *out = (*tmp).val;
-        out = out.add(1);
-    }
+    // SAFETY: positive inlen describes one immutable initialized packet.
+    let packet = unsafe { core::slice::from_raw_parts(input, inlen as usize) };
+    let output = if maxlen <= 0 {
+        &mut [][..]
+    } else {
+        // SAFETY: the caller grants exclusive access to maxlen bytes.
+        // MaybeUninit imposes no initial contents on the output storage.
+        unsafe { core::slice::from_raw_parts_mut(out.cast(), maxlen as usize) }
+    };
+    // SAFETY: HuffInit published the tables and no subsequent call mutates them.
+    let tables = unsafe { &*(&raw const TABLES) };
+    let len = codec::decode(tables, packet, output);
+    // SAFETY: outlen is writable; even the first excess symbol fits a C int.
+    unsafe { *outlen = len as c_int };
 }
 
 /// `HuffEncode`.
+///
+/// # Safety
+/// After `HuffInit`, provide a writable aligned `outlen`, disjoint from the
+/// input and output. Positive `inlen` covers that many initialized, immutable
+/// bytes in one allocation. The packed bit count plus seven must fit a C int.
+/// `out` must be separate writable storage for a header and the larger of
+/// the original payload and the *attempted* packed payload. Initialize the
+/// final partial byte, if any, as its high padding bits are retained.
 #[no_mangle]
 pub unsafe extern "C" fn HuffEncode(
     input: *const u8,
@@ -390,61 +438,32 @@ pub unsafe extern "C" fn HuffEncode(
     inlen: c_int,
     outlen: *mut c_int,
 ) {
-    let mut bitat: c_int = 0;
-    let mut pending = 0u64;
-    let mut used = 0;
-    let mut dst = out.add(1);
-
-    for i in 0..inlen {
-        let tab = HUFF_LOOKUP[*input.add(i as usize) as usize];
-        // Codes arrive most significant bit first. Fewer than 32 bits
-        // remain between symbols; FindTab limits each code to 32 bits.
-        pending = (pending << tab.len) | u64::from(tab.bits);
-        used += tab.len;
-        bitat += tab.len;
-        if used >= 32 {
-            used -= 32;
-            // The wire numbers bits from the low end of each byte.
-            let word = (pending >> used) as u32;
-            dst.cast::<u32>().write_unaligned(word.reverse_bits().to_le());
-            dst = dst.add(4);
-        }
-    }
-
-    if used != 0 {
-        let mut tail = (pending as u32).reverse_bits() >> (32 - used);
-        while used >= 8 {
-            *dst = tail as u8;
-            dst = dst.add(1);
-            tail >>= 8;
-            used -= 8;
-        }
-        if used != 0 {
-            // PutBit left the unused high bits of the last byte untouched.
-            *dst = (*dst & (0xff << used)) | tail as u8;
-        }
-    }
-
-    *outlen = 1 + (bitat + 7) / 8;
-    *out = (8 * (*outlen - 1) - bitat) as u8;
-
-    if *outlen >= inlen + 1 {
-        // Compression did not help: send the payload raw behind 0xff as the
-        // padding count, which HuffDecode recognises.
-        *out = 0xff;
-        // A negative inlen would make the C's memcpy take a huge size_t.
-        // Netchan and net_udp never pass one -- both encode a length they
-        // have just read back from a buffer -- so the C is being spared an
-        // unreachable undefined behaviour here, not given a different answer.
-        if inlen > 0 {
-            memcpy(
-                out.add(1).cast::<c_void>(),
-                input.cast::<c_void>(),
-                inlen as usize,
-            );
-        }
-        *outlen = inlen + 1;
-    }
+    let packet = if inlen > 0 {
+        // SAFETY: the caller supplies one immutable positive-length extent.
+        unsafe { core::slice::from_raw_parts(input, inlen as usize) }
+    } else {
+        &[]
+    };
+    // SAFETY: startup has completed and all tables are immutable.
+    let tables = unsafe { &*(&raw const TABLES) };
+    let len = codec::encode(
+        tables,
+        packet,
+        |offset, bytes| {
+            // SAFETY: each emission belongs to the header, packed attempt
+            // or raw payload; the source is disjoint stack or input storage.
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), out.add(offset), bytes.len()) };
+        },
+        |offset| {
+            // SAFETY: the only read is the initialized partial packed byte.
+            unsafe { *out.add(offset) }
+        },
+    );
+    // Preserve the prior negative-length result without passing a huge
+    // unsigned count to memcpy. The empty attempt still wrote its raw marker.
+    let reported = if inlen < 0 { inlen + 1 } else { len };
+    // SAFETY: the caller grants a disjoint, aligned length slot.
+    unsafe { *outlen = reported };
 }
 
 //============================================================================
@@ -468,11 +487,13 @@ pub extern "C" fn Huffman_freq(index: usize) -> f32 {
 /// `HuffLookup[val].len`, filled by FindTab from the built tree.
 #[no_mangle]
 pub extern "C" fn Huffman_lookup_len(val: usize) -> c_int {
-    unsafe { HUFF_LOOKUP[val].len }
+    // SAFETY: HuffInit requires exclusive startup access; this only reads.
+    unsafe { TABLES.lookup[val].len }
 }
 
 /// `HuffLookup[val].bits`, filled by FindTab from the built tree.
 #[no_mangle]
 pub extern "C" fn Huffman_lookup_bits(val: usize) -> c_uint {
-    unsafe { HUFF_LOOKUP[val].bits }
+    // SAFETY: HuffInit requires exclusive startup access; this only reads.
+    unsafe { TABLES.lookup[val].bits }
 }

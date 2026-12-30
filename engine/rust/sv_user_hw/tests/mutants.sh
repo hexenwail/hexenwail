@@ -36,13 +36,13 @@ mutate() {
     check "$1"
 }
 check baseline
-mutate recovery 's/net_drop < 20/net_drop <= 20/'
+mutate recovery 's/drops() < 20/drops() <= 20/'
 mutate split 's/part.msec > 50/part.msec > 51/'
 mutate impulse 's/part.impulse = 0/part.impulse = 1/'
 mutate area 's/maxs\[axis\] > /maxs[axis] >= /'
 mutate overlap 's/lo\[i\] > maxs/lo[i] >= maxs/'
 mutate waterjump 's/pmove.waterjumptime = \*host_client.*;/pmove.waterjumptime = 0.0;/'
-mutate touch 's/\*byte |= bit;/*byte |= 0;/'
+mutate touch 's/touched\[byte\] |= bit;/touched[byte] |= 0;/'
 mutate roll 's/= model_roll(/= -model_roll(/'
 mutate buttons 's/(\*last).buttons = 0/(*last).buttons = 1/'
 mutate cancellation 's/run_newmis()?;/if let Err(e) = run_newmis() { (*last).msec = 0; return Err(e); }/'

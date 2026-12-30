@@ -11,15 +11,12 @@
 // live pmove, without borrowing the whole block mutably: collision queries
 // read its crouch flag and physents during the move.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::c_int;
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;
-use crate::movement::{
-    self, advance, basis, dot, length_f32, normalize, wish_velocity, Slide, GROUND_NORMAL_Z, STEP_SIZE,
-};
-use crate::movement::water::{self, Probe};
 #[cfg(feature = "sv_user_hw")]
 pub(super) use crate::pmovetst::MAX_PHYSENTS;
 pub(super) use crate::pmovetst::pmove;
@@ -27,12 +24,6 @@ use crate::pmovetst::{
     layout, player_mins, PmTrace,
     PM_InitBoxHull, PM_PlayerMove, PM_PointContents, PM_TestPlayerPosition,
 };
-use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER};
-
-const MOVETYPE_NONE: c_int = 0;
-const MOVETYPE_FLY: c_int = 5;
-const CONTENTS_SLIME: c_int = -4;
-const BUTTON_JUMP: c_int = 2;
 
 #[repr(C)]
 pub(super) struct MoveVars {
@@ -55,9 +46,10 @@ pub(super) mod storage {
     use super::{c_int, MoveVars, Vec3};
     use crate::pmovetst::PlayerMoveState;
 
-    // Both C records contain only numbers, arrays and nullable model pointers.
+    // SAFETY: playermove_t contains only numbers, arrays and nullable model pointers.
     #[no_mangle]
     pub(crate) static mut pmove: PlayerMoveState = unsafe { core::mem::zeroed() };
+    // SAFETY: all movevars_t fields are floats, for which zero is valid.
     #[no_mangle]
     pub(crate) static mut movevars: MoveVars = unsafe { core::mem::zeroed() };
     #[no_mangle]
@@ -93,57 +85,33 @@ extern "C" {
 }
 
 /// The outer parser handles msg_badread, including partially read records.
+///
+/// # Safety
+/// The engine thread must own the message reader and movement settings.
+/// For a present record both output pointers must be aligned and writable.
 #[cfg(feature = "cl_hw_serverdata")]
 pub(super) unsafe fn read_movevars(present: bool) {
     use crate::msg_io::MSG_ReadFloat;
 
-    if !present {
-        // Protocol 24: reset prediction to hwsv defaults on every signon.
-        movevars = MoveVars {
-            gravity: 800.0,
-            stopspeed: 100.0,
-            maxspeed: 360.0,
-            spectatormaxspeed: 500.0,
-            accelerate: 10.0,
-            airaccelerate: 0.7,
-            wateraccelerate: 10.0,
-            friction: 4.0,
-            waterfriction: 1.0,
-            entgravity: 1.0,
-        };
-        return;
-    }
-
-    // SV_New_f writes these in movevars_t field order.
-    movevars = MoveVars {
-        gravity: MSG_ReadFloat(),
-        stopspeed: MSG_ReadFloat(),
-        maxspeed: MSG_ReadFloat(),
-        spectatormaxspeed: MSG_ReadFloat(),
-        accelerate: MSG_ReadFloat(),
-        airaccelerate: MSG_ReadFloat(),
-        wateraccelerate: MSG_ReadFloat(),
-        friction: MSG_ReadFloat(),
-        waterfriction: MSG_ReadFloat(),
-        entgravity: MSG_ReadFloat(),
-    };
-}
-
-// Live overrides target the same prediction fields as the signon snapshot.
-// A truncated float still writes the reader's zero and sets msg_badread.
-#[cfg(feature = "cl_hw_serverdata")]
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadMoveVar(service: c_int) {
-    use crate::msg_io::MSG_ReadFloat;
-    match service {
-        49 => movevars.maxspeed = MSG_ReadFloat(),
-        50 => movevars.entgravity = MSG_ReadFloat(),
-        _ => unreachable!(),
+    // SAFETY: the parser owns a live message cursor for each ordered read.
+    let vars = prediction::serverdata(present, || unsafe { MSG_ReadFloat() });
+    // SAFETY: signon owns the prediction settings and, when present, the two
+    // aligned per-player output slots. Protocol 24 leaves those slots alone.
+    unsafe { movevars = vars };
+    if present {
+        // SAFETY: the caller grants writes to both overrides in this case.
+        unsafe {
+            *maxspeed = movevars.maxspeed;
+            *entgravity = movevars.entgravity;
+        }
     }
 }
 
 /// Snapshot cvars at map spawn, not on each replay. Per-player gravity is
 /// applied later and must not survive a server restart.
+///
+/// # Safety
+/// Run exclusively on the engine thread at map spawn with live server cvars.
 #[cfg(feature = "sv_user_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn SV_SetMoveVars() {
@@ -159,408 +127,545 @@ pub unsafe extern "C" fn SV_SetMoveVars() {
         static sv_friction: CvarC;
         static sv_waterfriction: CvarC;
     }
-    movevars = MoveVars {
-        gravity: sv_gravity.value,
-        stopspeed: sv_stopspeed.value,
-        maxspeed: sv_maxspeed.value,
-        spectatormaxspeed: sv_spectatormaxspeed.value,
-        accelerate: sv_accelerate.value,
-        airaccelerate: sv_airaccelerate.value,
-        wateraccelerate: sv_wateraccelerate.value,
-        friction: sv_friction.value,
-        waterfriction: sv_waterfriction.value,
-        entgravity: 1.0,
+    // SAFETY: the engine thread has initialized these cvars and keeps them
+    // stable while the map's movement settings are collected.
+    let vars = unsafe {
+        MoveVars {
+            gravity: sv_gravity.value,
+            stopspeed: sv_stopspeed.value,
+            maxspeed: sv_maxspeed.value,
+            spectatormaxspeed: sv_spectatormaxspeed.value,
+            accelerate: sv_accelerate.value,
+            airaccelerate: sv_airaccelerate.value,
+            wateraccelerate: sv_wateraccelerate.value,
+            friction: sv_friction.value,
+            waterfriction: sv_waterfriction.value,
+            entgravity: 1.0,
+        }
     };
+    // SAFETY: no prediction or player command runs during this map reset.
+    unsafe { movevars = vars };
 }
 
+/// # Safety
+/// Run on the engine thread with no prediction queries in progress.
 #[no_mangle]
 pub unsafe extern "C" fn Pmove_Init() {
-    PM_InitBoxHull();
+    // SAFETY: the caller grants exclusive access to prediction scratch storage.
+    unsafe { PM_InitBoxHull() };
 }
 
-#[inline]
-unsafe fn trace(start: Vec3, end: Vec3) -> PmTrace {
-    PM_PlayerMove(start.as_ptr(), end.as_ptr())
+// Borrow only command outputs. The collision queries continue to read the
+// disjoint physents and crouch flag from the live playermove_t.
+struct Command<'a, T, C, V> {
+    origin: &'a mut Vec3,
+    angles: &'a mut Vec3,
+    velocity: &'a mut Vec3,
+    oldbuttons: &'a mut c_int,
+    waterjumptime: &'a mut f32,
+    cmd: &'a mut crate::msg_io::UsercmdC,
+    numtouch: &'a mut c_int,
+    touchindex: &'a mut [c_int],
+    onground: &'a mut c_int,
+    waterlevel: &'a mut c_int,
+    watertype: &'a mut c_int,
+    movevars: &'a MoveVars,
+    teleport_time: f32,
+    dead: c_int,
+    spectator: c_int,
+    hasted: f32,
+    movetype: c_int,
+    crouched: c_int,
+    realtime: f64,
+    mins_z: f32,
+    trace: T,
+    contents: C,
+    valid: V,
 }
 
-#[inline]
-fn trapped(hit: &PmTrace) -> bool {
-    hit.startsolid != 0 || hit.allsolid != 0
-}
+/// # Safety
+/// Run one command exclusively on the engine thread with initialized movement
+/// state, bounds and movevars. For a moving non-spectator, the PM_PlayerMove
+/// and PM_PointContents requirements must hold for the whole command. Neither
+/// collision nor diagnostics may re-enter movement or access command outputs.
+#[no_mangle]
+pub unsafe extern "C" fn PlayerMove() {
+    // SAFETY: these synchronous queries use local triples, the initialized box
+    // and the caller's stable physents. None accesses the projected outputs.
+    let trace = |start: Vec3, end: Vec3| unsafe { PM_PlayerMove(start.as_ptr(), end.as_ptr()) };
+    // SAFETY: physent zero supplies the world BSP for this local point.
+    let contents = |point: Vec3| unsafe { PM_PointContents(point.as_ptr()) };
+    // SAFETY: the same sweep requirements apply to each local nudge candidate.
+    let valid = |point: Vec3| unsafe { PM_TestPlayerPosition(point.as_ptr()) != 0 };
 
-#[inline]
-unsafe fn touch(ent: c_int) {
-    // Keep duplicates, including contacts from both attempts at a step.
-    pmove.touchindex[pmove.numtouch as usize] = ent;
-    pmove.numtouch += 1;
-}
-
-// PM_FlyMove: the collision slide shared by all non-spectator movement.
-unsafe fn slide_move(dt: f32) {
-    let original = pmove.velocity;
-    let mut slide = Slide::new(dt);
-    for _ in 0..Slide::BUMPS {
-        let end = slide.endpoint(pmove.origin, pmove.velocity);
-        let hit = trace(pmove.origin, end);
-        if trapped(&hit) {
-            pmove.velocity = [0.0; 3];
-            return;
+    // SAFETY: the caller grants the command exclusive access to these distinct
+    // output fields and stable read access to the remaining input values.
+    let mut command = unsafe {
+        let state = &raw mut pmove;
+        Command {
+            origin: &mut (*state).origin,
+            angles: &mut (*state).angles,
+            velocity: &mut (*state).velocity,
+            oldbuttons: &mut (*state).oldbuttons,
+            waterjumptime: &mut (*state).waterjumptime,
+            cmd: &mut (*state).cmd,
+            numtouch: &mut (*state).numtouch,
+            touchindex: &mut (*state).touchindex,
+            onground: &mut *(&raw mut onground),
+            waterlevel: &mut *(&raw mut waterlevel),
+            watertype: &mut *(&raw mut watertype),
+            movevars: &*(&raw const movevars),
+            teleport_time: (*state).teleport_time,
+            dead: (*state).dead,
+            spectator: (*state).spectator,
+            hasted: (*state).hasted,
+            movetype: (*state).movetype,
+            crouched: (*state).crouched,
+            realtime,
+            mins_z: player_mins[2],
+            trace,
+            contents,
+            valid,
         }
-        if hit.fraction > 0.0 {
-            pmove.origin = hit.endpos;
-        }
-        if hit.fraction == 1.0 {
-            break;
-        }
-        touch(hit.ent);
-        pmove.velocity = slide.clip(hit.fraction, hit.plane.normal, original, None).unwrap_or([0.0; 3]);
-        if dot(pmove.velocity, original) <= 0.0 {
-            pmove.velocity = [0.0; 3];
-            break;
-        }
-    }
-    if pmove.waterjumptime != 0.0 {
-        pmove.velocity = original;
-    }
-}
-
-unsafe fn ground_move(dt: f32) {
-    pmove.velocity[2] = 0.0;
-    if pmove.velocity[0] == 0.0 && pmove.velocity[1] == 0.0 {
-        return;
-    }
-    let start = pmove.origin;
-    let velocity = pmove.velocity;
-    let dest = [start[0] + velocity[0] * dt, start[1] + velocity[1] * dt, start[2]];
-    let hit = trace(start, dest);
-    if hit.fraction == 1.0 {
-        pmove.origin = hit.endpos;
-        return;
-    }
-
-    // Compare a plain slide with a step up, slide and press back down.
-    slide_move(dt);
-    let down = pmove.origin;
-    let down_velocity = pmove.velocity;
-    pmove.origin = start;
-    pmove.velocity = velocity;
-    let mut above = start;
-    above[2] += STEP_SIZE;
-    let hit = trace(start, above);
-    if !trapped(&hit) {
-        pmove.origin = hit.endpos;
-    }
-    slide_move(dt);
-    let mut below = pmove.origin;
-    below[2] -= STEP_SIZE;
-    let hit = trace(pmove.origin, below);
-    let distance_squared = |p: Vec3| {
-        let x = p[0] - start[0];
-        let y = p[1] - start[1];
-        x * x + y * y
     };
-    let up = if trapped(&hit) { pmove.origin } else { hit.endpos };
-    if (hit.plane.normal[2] as f64) < GROUND_NORMAL_Z || distance_squared(down) > distance_squared(up) {
-        pmove.origin = down;
-        pmove.velocity = down_velocity;
-    } else {
-        pmove.origin = up;
-        pmove.velocity[2] = down_velocity[2];
-    }
+    command.run();
 }
 
-unsafe fn friction(dt: f32) {
-    let spectator = pmove.spectator != 0;
-    if !spectator && pmove.waterjumptime != 0.0 {
-        return;
-    }
-    let speed = length_f32(pmove.velocity);
-    if speed < 1.0 {
-        pmove.velocity[0] = 0.0;
-        pmove.velocity[1] = 0.0;
-        if spectator {
-            pmove.velocity[2] = 0.0;
-        }
-        return;
-    }
-    let mut drop = 0.0;
-    if spectator || onground != -1 || pmove.movetype == MOVETYPE_FLY {
-        let control = if speed < movevars.stopspeed { movevars.stopspeed } else { speed };
-        let mut friction = movevars.friction;
-        if spectator {
-            friction = (friction as f64 * 1.5) as f32;
-        }
-        drop += control * friction * dt;
-    }
-    if !spectator && waterlevel != 0 {
-        drop += speed * movevars.waterfriction * waterlevel as f32 * dt;
-    }
-    movement::apply_friction(&mut *(&raw mut pmove.velocity), speed, speed - drop);
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Accel {
-    Normal,
-    Air,
-    Water,
-    Spectator,
-}
-
-// The spectator also skips position integration when no speed can be added.
-unsafe fn accelerate(dir: Vec3, speed: f32, dt: f32, mode: Accel) -> bool {
-    if mode != Accel::Spectator && (pmove.dead != 0 || pmove.waterjumptime != 0.0) {
-        return false;
-    }
-    let target = if mode == Accel::Air { movement::air_target(speed) } else { speed };
-    let add = target - dot(pmove.velocity, dir);
-    // PM_AirAccelerate uses accelerate (not airaccelerate), the uncapped
-    // speed and a different multiply order from PM_Accelerate.
-    let amount = match mode {
-        Accel::Air => movevars.accelerate * speed * dt,
-        Accel::Water => movevars.wateraccelerate * dt * speed,
-        _ => movevars.accelerate * dt * speed,
+#[forbid(unsafe_code)]
+mod prediction {
+    use super::{c_int, Command, PmTrace, Vec3};
+    #[cfg(feature = "cl_hw_serverdata")]
+    use super::MoveVars;
+    use crate::c_cast::cvt_c;
+    use crate::movement::{
+        self, advance, basis, dot, length_f32, normalize, wish_velocity, Slide, GROUND_NORMAL_Z, STEP_SIZE,
     };
-    movement::accelerate(&mut *(&raw mut pmove.velocity), dir, add, amount)
-}
+    use crate::movement::water::{self, Probe};
+    use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER};
 
-// Clamp each input separately so strafe running works.
-#[inline]
-unsafe fn command_axis(input: i16, limit: f32, divisor: f32) -> f32 {
-    let mut value = input as f32;
-    if value.abs() > limit {
-        value = if value < 0.0 { -limit } else { limit };
+    const MOVETYPE_NONE: c_int = 0;
+    const MOVETYPE_FLY: c_int = 5;
+    const CONTENTS_SLIME: c_int = -4;
+    const BUTTON_JUMP: c_int = 2;
+
+    #[cfg(feature = "cl_hw_serverdata")]
+    pub(super) fn serverdata(present: bool, mut read: impl FnMut() -> f32) -> MoveVars {
+        if !present {
+            // Protocol 24: reset prediction to hwsv defaults on every signon,
+            // but leave the server's cleared per-player overrides alone.
+            return MoveVars {
+                gravity: 800.0,
+                stopspeed: 100.0,
+                maxspeed: 360.0,
+                spectatormaxspeed: 500.0,
+                accelerate: 10.0,
+                airaccelerate: 0.7,
+                wateraccelerate: 10.0,
+                friction: 4.0,
+                waterfriction: 1.0,
+                entgravity: 1.0,
+            };
+        }
+        // SV_New_f writes these in movevars_t field order.
+        MoveVars {
+            gravity: read(),
+            stopspeed: read(),
+            maxspeed: read(),
+            spectatormaxspeed: read(),
+            accelerate: read(),
+            airaccelerate: read(),
+            wateraccelerate: read(),
+            friction: read(),
+            waterfriction: read(),
+            entgravity: read(),
+        }
     }
-    value / divisor * movevars.maxspeed
-}
 
-#[inline]
-fn capped(speed: f32, limit: f32) -> f32 {
-    if speed > limit { limit } else { speed }
-}
-
-unsafe fn water_move(dt: f32, forward: Vec3, right: Vec3) {
-    let limit = movevars.maxspeed * pmove.hasted;
-    let crouched = pmove.crouched != 0;
-    let divisor = if crouched { 600.0 } else { 400.0 };
-    let f = command_axis(pmove.cmd.forwardmove, limit, divisor);
-    let s = command_axis(pmove.cmd.sidemove, limit, divisor);
-    let mut dir = wish_velocity(forward, right, f, s);
-    let idle = pmove.cmd.forwardmove == 0 && pmove.cmd.sidemove == 0 && pmove.cmd.upmove == 0;
-    if idle && crouched {
-        dir[2] -= 120.0;
-    } else if idle || crouched {
-        dir[2] -= 60.0;
-    } else {
-        dir[2] += pmove.cmd.upmove as f32;
+    #[inline]
+    fn trapped(hit: &PmTrace) -> bool {
+        hit.startsolid != 0 || hit.allsolid != 0
     }
-    let speed = capped(normalize(&mut dir), limit);
-    let speed = capped((speed as f64 * 0.7) as f32, limit);
-    accelerate(dir, speed, dt, Accel::Water);
 
-    let dest = advance(pmove.origin, dt, pmove.velocity);
-    let mut above = dest;
-    above[2] += STEP_SIZE + 1.0;
-    let hit = trace(above, dest);
-    if trapped(&hit) {
-        slide_move(dt);
-    } else {
-        pmove.origin = hit.endpos;
+    #[derive(Clone, Copy, PartialEq)]
+    enum Accel {
+        Normal,
+        Air,
+        Water,
+        Spectator,
     }
-}
 
-unsafe fn air_move(dt: f32, mut forward: Vec3, mut right: Vec3) {
-    let (f, s) = if (pmove.teleport_time as f64) < realtime {
-        (pmove.cmd.forwardmove, pmove.cmd.sidemove)
-    } else {
-        (0, 0)
-    };
-    let haste = pmove.hasted;
-    let limit = movevars.maxspeed * haste;
-    let f = command_axis(f, limit, 400.0);
-    let s = command_axis(s, limit, 400.0);
-    forward[2] = 0.0;
-    right[2] = 0.0;
-    normalize(&mut forward);
-    normalize(&mut right);
-    let mut dir = [0.0; 3];
-    for i in 0..2 {
-        dir[i] = forward[i] * f * haste + right[i] * s * haste;
+    #[inline]
+    fn capped(speed: f32, limit: f32) -> f32 {
+        if speed > limit { limit } else { speed }
     }
-    let speed = capped(normalize(&mut dir), limit);
-    if onground != -1 {
-        pmove.velocity[2] = 0.0;
-        accelerate(dir, speed, dt, Accel::Normal);
-        ground_move(dt);
-    } else {
-        accelerate(dir, speed, dt, Accel::Air);
-        slide_move(dt);
-        pmove.velocity[2] -= movevars.entgravity * movevars.gravity * dt;
-    }
-}
 
-// Ring of flight: clamp the three axes, not the combined wish speed.
-unsafe fn flying_move(dt: f32, mut forward: Vec3, mut right: Vec3, mut up: Vec3) {
-    let limit = movevars.maxspeed * pmove.hasted;
-    let f = command_axis(pmove.cmd.forwardmove, limit, 400.0);
-    let s = command_axis(pmove.cmd.sidemove, limit, 400.0);
-    let u = command_axis(pmove.cmd.upmove, limit, 400.0);
-    normalize(&mut forward);
-    normalize(&mut right);
-    normalize(&mut up);
-    let wish = wish_velocity(forward, right, f, s);
-    let mut dir = core::array::from_fn(|i| wish[i] + up[i] * u);
-    let speed = normalize(&mut dir);
-    accelerate(dir, speed, dt, Accel::Normal);
-    slide_move(dt);
-}
+    impl<T, C, V> Command<'_, T, C, V>
+    where
+        T: Fn(Vec3, Vec3) -> PmTrace,
+        C: Fn(Vec3) -> c_int,
+        V: Fn(Vec3) -> bool,
+    {
+        #[inline]
+        fn touch(&mut self, ent: c_int) {
+            // Keep duplicates, including contacts from both attempts at a step.
+            self.touchindex[*self.numtouch as usize] = ent;
+            *self.numtouch += 1;
+        }
 
-unsafe fn categorize_position() {
-    let mut point = pmove.origin;
-    point[2] -= 1.0;
-    if pmove.velocity[2] > 180.0 {
-        onground = -1;
-    } else {
-        let hit = trace(pmove.origin, point);
-        onground = if (hit.plane.normal[2] as f64) < GROUND_NORMAL_Z { -1 } else { hit.ent };
-        if onground != -1 {
-            pmove.waterjumptime = 0.0;
-            if !trapped(&hit) {
-                pmove.origin = hit.endpos;
+        // PM_FlyMove: the collision slide shared by all non-spectator movement.
+        fn slide_move(&mut self, dt: f32) {
+            let original = *self.velocity;
+            let mut slide = Slide::new(dt);
+            for _ in 0..Slide::BUMPS {
+                let end = slide.endpoint(*self.origin, *self.velocity);
+                let hit = (self.trace)(*self.origin, end);
+                if trapped(&hit) {
+                    *self.velocity = [0.0; 3];
+                    return;
+                }
+                if hit.fraction > 0.0 {
+                    *self.origin = hit.endpos;
+                }
+                if hit.fraction == 1.0 {
+                    break;
+                }
+                self.touch(hit.ent);
+                *self.velocity = slide.clip(hit.fraction, hit.plane.normal, original, None).unwrap_or([0.0; 3]);
+                if dot(*self.velocity, original) <= 0.0 {
+                    *self.velocity = [0.0; 3];
+                    break;
+                }
+            }
+            if *self.waterjumptime != 0.0 {
+                *self.velocity = original;
             }
         }
-        if hit.ent > 0 {
-            touch(hit.ent);
+
+        fn ground_move(&mut self, dt: f32) {
+            self.velocity[2] = 0.0;
+            if self.velocity[0] == 0.0 && self.velocity[1] == 0.0 {
+                return;
+            }
+            let start = *self.origin;
+            let velocity = *self.velocity;
+            let dest = [start[0] + velocity[0] * dt, start[1] + velocity[1] * dt, start[2]];
+            let hit = (self.trace)(start, dest);
+            if hit.fraction == 1.0 {
+                *self.origin = hit.endpos;
+                return;
+            }
+
+            // Compare a plain slide with a step up, slide and press back down.
+            self.slide_move(dt);
+            let down = *self.origin;
+            let down_velocity = *self.velocity;
+            *self.origin = start;
+            *self.velocity = velocity;
+            let mut above = start;
+            above[2] += STEP_SIZE;
+            let hit = (self.trace)(start, above);
+            if !trapped(&hit) {
+                *self.origin = hit.endpos;
+            }
+            self.slide_move(dt);
+            let mut below = *self.origin;
+            below[2] -= STEP_SIZE;
+            let hit = (self.trace)(*self.origin, below);
+            let distance_squared = |p: Vec3| {
+                let x = p[0] - start[0];
+                let y = p[1] - start[1];
+                x * x + y * y
+            };
+            let up = if trapped(&hit) { *self.origin } else { hit.endpos };
+            if (hit.plane.normal[2] as f64) < GROUND_NORMAL_Z || distance_squared(down) > distance_squared(up) {
+                *self.origin = down;
+                *self.velocity = down_velocity;
+            } else {
+                *self.origin = up;
+                self.velocity[2] = down_velocity[2];
+            }
         }
-    }
 
-    // Keep the pre-trace horizontal coordinates, but sample the new height.
-    (waterlevel, watertype) = water::depth(|probe| {
-        match probe {
-            Probe::Feet => point[2] = pmove.origin[2] + player_mins[2] + 1.0,
-            Probe::Waist => point[2] += 26.0,
-            Probe::Eyes => point[2] += 22.0,
+        fn friction(&mut self, dt: f32) {
+            let spectator = self.spectator != 0;
+            if !spectator && *self.waterjumptime != 0.0 {
+                return;
+            }
+            let speed = length_f32(*self.velocity);
+            if speed < 1.0 {
+                self.velocity[0] = 0.0;
+                self.velocity[1] = 0.0;
+                if spectator {
+                    self.velocity[2] = 0.0;
+                }
+                return;
+            }
+            let mut drop = 0.0;
+            if spectator || *self.onground != -1 || self.movetype == MOVETYPE_FLY {
+                let control = if speed < self.movevars.stopspeed { self.movevars.stopspeed } else { speed };
+                let mut friction = self.movevars.friction;
+                if spectator {
+                    friction = (friction as f64 * 1.5) as f32;
+                }
+                drop += control * friction * dt;
+            }
+            if !spectator && *self.waterlevel != 0 {
+                drop += speed * self.movevars.waterfriction * *self.waterlevel as f32 * dt;
+            }
+            movement::apply_friction(self.velocity, speed, speed - drop);
         }
-        PM_PointContents(point.as_ptr())
-    });
-}
 
-unsafe fn jump_button(dt: f32) {
-    if pmove.dead != 0 {
-        pmove.oldbuttons |= BUTTON_JUMP;
-    } else if pmove.waterjumptime != 0.0 {
-        pmove.waterjumptime -= dt;
-        if pmove.waterjumptime < 0.0 {
-            pmove.waterjumptime = 0.0;
+        // The spectator also skips position integration when no speed can be added.
+        fn accelerate(&mut self, dir: Vec3, speed: f32, dt: f32, mode: Accel) -> bool {
+            if mode != Accel::Spectator && (self.dead != 0 || *self.waterjumptime != 0.0) {
+                return false;
+            }
+            let target = if mode == Accel::Air { movement::air_target(speed) } else { speed };
+            let add = target - dot(*self.velocity, dir);
+            // PM_AirAccelerate uses accelerate (not airaccelerate), the uncapped
+            // speed and a different multiply order from PM_Accelerate.
+            let amount = match mode {
+                Accel::Air => self.movevars.accelerate * speed * dt,
+                Accel::Water => self.movevars.wateraccelerate * dt * speed,
+                _ => self.movevars.accelerate * dt * speed,
+            };
+            movement::accelerate(self.velocity, dir, add, amount)
         }
-    } else if waterlevel >= 2 {
-        onground = -1;
-        pmove.velocity[2] = match watertype {
-            CONTENTS_WATER => 100.0,
-            CONTENTS_SLIME => 80.0,
-            _ => 50.0,
-        };
-    } else if onground != -1 && pmove.oldbuttons & BUTTON_JUMP == 0 {
-        onground = -1;
-        pmove.velocity[2] += 270.0;
-        pmove.oldbuttons |= BUTTON_JUMP;
-    }
-}
 
-unsafe fn check_water_jump(forward: Vec3) {
-    if pmove.waterjumptime != 0.0 || pmove.velocity[2] < -180.0 {
-        return;
-    }
-    let mut flat = [forward[0], forward[1], 0.0];
-    normalize(&mut flat);
-    let mut spot = advance(pmove.origin, 24.0, flat);
-    spot[2] += 32.0;
-    if PM_PointContents(spot.as_ptr()) != CONTENTS_SOLID {
-        return;
-    }
-    spot[2] += 24.0;
-    if PM_PointContents(spot.as_ptr()) == CONTENTS_EMPTY {
-        pmove.velocity = [forward[0] * 200.0, forward[1] * 200.0, 275.0];
-        pmove.waterjumptime = 2.0;
-        pmove.oldbuttons |= BUTTON_JUMP;
-    }
-}
+        // Clamp each input separately so strafe running works.
+        #[inline]
+        fn command_axis(&self, input: i16, limit: f32, divisor: f32) -> f32 {
+            let mut value = input as f32;
+            if value.abs() > limit {
+                value = if value < 0.0 { -limit } else { limit };
+            }
+            value / divisor * self.movevars.maxspeed
+        }
 
-unsafe fn nudge_position() {
-    let base = pmove.origin;
-    let mut point = base.map(|x| cvt_c(x * 8.0) as f32 * 0.125);
-    point[2] = (point[2] as f64 + 0.124) as f32;
-    if PM_TestPlayerPosition(point.as_ptr()) != 0 {
-        pmove.origin = point;
-        return;
-    }
-    // Retry around the unquantized position in the original z/x/y order.
-    for z in [-0.125, 0.0, 0.125] {
-        for x in [-0.125, 0.0, 0.125] {
-            for y in [-0.125, 0.0, 0.125] {
-                point = [base[0] + x, base[1] + y, base[2] + z];
-                if PM_TestPlayerPosition(point.as_ptr()) != 0 {
-                    pmove.origin = point;
-                    return;
+        fn water_move(&mut self, dt: f32, forward: Vec3, right: Vec3) {
+            let limit = self.movevars.maxspeed * self.hasted;
+            let crouched = self.crouched != 0;
+            let divisor = if crouched { 600.0 } else { 400.0 };
+            let f = self.command_axis(self.cmd.forwardmove, limit, divisor);
+            let s = self.command_axis(self.cmd.sidemove, limit, divisor);
+            let mut dir = wish_velocity(forward, right, f, s);
+            let idle = self.cmd.forwardmove == 0 && self.cmd.sidemove == 0 && self.cmd.upmove == 0;
+            if idle && crouched {
+                dir[2] -= 120.0;
+            } else if idle || crouched {
+                dir[2] -= 60.0;
+            } else {
+                dir[2] += self.cmd.upmove as f32;
+            }
+            let speed = capped(normalize(&mut dir), limit);
+            let speed = capped((speed as f64 * 0.7) as f32, limit);
+            self.accelerate(dir, speed, dt, Accel::Water);
+
+            let dest = advance(*self.origin, dt, *self.velocity);
+            let mut above = dest;
+            above[2] += STEP_SIZE + 1.0;
+            let hit = (self.trace)(above, dest);
+            if trapped(&hit) {
+                self.slide_move(dt);
+            } else {
+                *self.origin = hit.endpos;
+            }
+        }
+
+        fn air_move(&mut self, dt: f32, mut forward: Vec3, mut right: Vec3) {
+            let (f, s) = if (self.teleport_time as f64) < self.realtime {
+                (self.cmd.forwardmove, self.cmd.sidemove)
+            } else {
+                (0, 0)
+            };
+            let haste = self.hasted;
+            let limit = self.movevars.maxspeed * haste;
+            let f = self.command_axis(f, limit, 400.0);
+            let s = self.command_axis(s, limit, 400.0);
+            forward[2] = 0.0;
+            right[2] = 0.0;
+            normalize(&mut forward);
+            normalize(&mut right);
+            let mut dir = [0.0; 3];
+            for i in 0..2 {
+                dir[i] = forward[i] * f * haste + right[i] * s * haste;
+            }
+            let speed = capped(normalize(&mut dir), limit);
+            if *self.onground != -1 {
+                self.velocity[2] = 0.0;
+                self.accelerate(dir, speed, dt, Accel::Normal);
+                self.ground_move(dt);
+            } else {
+                self.accelerate(dir, speed, dt, Accel::Air);
+                self.slide_move(dt);
+                self.velocity[2] -= self.movevars.entgravity * self.movevars.gravity * dt;
+            }
+        }
+
+        // Ring of flight: clamp the three axes, not the combined wish speed.
+        fn flying_move(&mut self, dt: f32, mut forward: Vec3, mut right: Vec3, mut up: Vec3) {
+            let limit = self.movevars.maxspeed * self.hasted;
+            let f = self.command_axis(self.cmd.forwardmove, limit, 400.0);
+            let s = self.command_axis(self.cmd.sidemove, limit, 400.0);
+            let u = self.command_axis(self.cmd.upmove, limit, 400.0);
+            normalize(&mut forward);
+            normalize(&mut right);
+            normalize(&mut up);
+            let wish = wish_velocity(forward, right, f, s);
+            let mut dir = core::array::from_fn(|i| wish[i] + up[i] * u);
+            let speed = normalize(&mut dir);
+            self.accelerate(dir, speed, dt, Accel::Normal);
+            self.slide_move(dt);
+        }
+
+        fn categorize_position(&mut self) {
+            let mut point = *self.origin;
+            point[2] -= 1.0;
+            if self.velocity[2] > 180.0 {
+                *self.onground = -1;
+            } else {
+                let hit = (self.trace)(*self.origin, point);
+                *self.onground = if (hit.plane.normal[2] as f64) < GROUND_NORMAL_Z { -1 } else { hit.ent };
+                if *self.onground != -1 {
+                    *self.waterjumptime = 0.0;
+                    if !trapped(&hit) {
+                        *self.origin = hit.endpos;
+                    }
+                }
+                if hit.ent > 0 {
+                    self.touch(hit.ent);
+                }
+            }
+
+            // Keep the pre-trace horizontal coordinates, but sample the new height.
+            (*self.waterlevel, *self.watertype) = water::depth(|probe| {
+                match probe {
+                    Probe::Feet => point[2] = self.origin[2] + self.mins_z + 1.0,
+                    Probe::Waist => point[2] += 26.0,
+                    Probe::Eyes => point[2] += 22.0,
+                }
+                (self.contents)(point)
+            });
+        }
+
+        fn jump_button(&mut self, dt: f32) {
+            if self.dead != 0 {
+                *self.oldbuttons |= BUTTON_JUMP;
+            } else if *self.waterjumptime != 0.0 {
+                *self.waterjumptime -= dt;
+                if *self.waterjumptime < 0.0 {
+                    *self.waterjumptime = 0.0;
+                }
+            } else if *self.waterlevel >= 2 {
+                *self.onground = -1;
+                self.velocity[2] = match *self.watertype {
+                    CONTENTS_WATER => 100.0,
+                    CONTENTS_SLIME => 80.0,
+                    _ => 50.0,
+                };
+            } else if *self.onground != -1 && *self.oldbuttons & BUTTON_JUMP == 0 {
+                *self.onground = -1;
+                self.velocity[2] += 270.0;
+                *self.oldbuttons |= BUTTON_JUMP;
+            }
+        }
+
+        fn check_water_jump(&mut self, forward: Vec3) {
+            if *self.waterjumptime != 0.0 || self.velocity[2] < -180.0 {
+                return;
+            }
+            let mut flat = [forward[0], forward[1], 0.0];
+            normalize(&mut flat);
+            let mut spot = advance(*self.origin, 24.0, flat);
+            spot[2] += 32.0;
+            if (self.contents)(spot) != CONTENTS_SOLID {
+                return;
+            }
+            spot[2] += 24.0;
+            if (self.contents)(spot) == CONTENTS_EMPTY {
+                *self.velocity = [forward[0] * 200.0, forward[1] * 200.0, 275.0];
+                *self.waterjumptime = 2.0;
+                *self.oldbuttons |= BUTTON_JUMP;
+            }
+        }
+
+        fn nudge_position(&mut self) {
+            let base = *self.origin;
+            let mut point = base.map(|x| cvt_c(x * 8.0) as f32 * 0.125);
+            point[2] = (point[2] as f64 + 0.124) as f32;
+            if (self.valid)(point) {
+                *self.origin = point;
+                return;
+            }
+            // Retry around the unquantized position in the original z/x/y order.
+            for z in [-0.125, 0.0, 0.125] {
+                for x in [-0.125, 0.0, 0.125] {
+                    for y in [-0.125, 0.0, 0.125] {
+                        point = [base[0] + x, base[1] + y, base[2] + z];
+                        if (self.valid)(point) {
+                            *self.origin = point;
+                            return;
+                        }
+                    }
                 }
             }
         }
-    }
-}
 
-unsafe fn spectator_move(dt: f32, mut forward: Vec3, mut right: Vec3) {
-    friction(dt);
-    let f = pmove.cmd.forwardmove as f32;
-    let s = pmove.cmd.sidemove as f32;
-    normalize(&mut forward);
-    normalize(&mut right);
-    let mut dir = wish_velocity(forward, right, f, s);
-    dir[2] += pmove.cmd.upmove as f32;
-    let speed = capped(normalize(&mut dir), movevars.spectatormaxspeed);
-    if accelerate(dir, speed, dt, Accel::Spectator) {
-        pmove.origin = advance(pmove.origin, dt, pmove.velocity);
-    }
-}
+        fn spectator_move(&mut self, dt: f32, mut forward: Vec3, mut right: Vec3) {
+            self.friction(dt);
+            let f = self.cmd.forwardmove as f32;
+            let s = self.cmd.sidemove as f32;
+            normalize(&mut forward);
+            normalize(&mut right);
+            let mut dir = wish_velocity(forward, right, f, s);
+            dir[2] += self.cmd.upmove as f32;
+            let speed = capped(normalize(&mut dir), self.movevars.spectatormaxspeed);
+            if self.accelerate(dir, speed, dt, Accel::Spectator) {
+                *self.origin = advance(*self.origin, dt, *self.velocity);
+            }
+        }
 
-#[no_mangle]
-pub unsafe extern "C" fn PlayerMove() {
-    let dt = (pmove.cmd.msec as f64 * 0.001) as f32;
-    pmove.numtouch = 0;
-    if pmove.movetype == MOVETYPE_NONE {
-        pmove.oldbuttons = 0;
-        pmove.cmd.buttons = 0;
-        return;
-    }
+        pub(super) fn run(&mut self) {
+            let dt = (self.cmd.msec as f64 * 0.001) as f32;
+            *self.numtouch = 0;
+            if self.movetype == MOVETYPE_NONE {
+                *self.oldbuttons = 0;
+                self.cmd.buttons = 0;
+                return;
+            }
 
-    // The basis uses the incoming angles, before copying the command angles.
-    let (forward, right, up) = basis(pmove.angles);
-    if pmove.spectator != 0 {
-        spectator_move(dt, forward, right);
-        return;
-    }
+            // The basis uses the incoming angles, before copying the command angles.
+            let (forward, right, up) = basis(*self.angles);
+            if self.spectator != 0 {
+                self.spectator_move(dt, forward, right);
+                return;
+            }
 
-    nudge_position();
-    pmove.angles = pmove.cmd.angles;
-    categorize_position();
-    if waterlevel == 1 {
-        check_water_jump(forward);
+            self.nudge_position();
+            *self.angles = self.cmd.angles;
+            self.categorize_position();
+            if *self.waterlevel == 1 {
+                self.check_water_jump(forward);
+            }
+            if self.velocity[2] < 0.0 && *self.waterjumptime != 0.0 {
+                *self.waterjumptime = 0.0;
+            }
+            if self.cmd.buttons as c_int & BUTTON_JUMP != 0 {
+                self.jump_button(dt);
+            } else {
+                *self.oldbuttons &= !BUTTON_JUMP;
+            }
+            self.friction(dt);
+            if *self.waterlevel >= 2 {
+                self.water_move(dt, forward, right);
+            } else if self.movetype == MOVETYPE_FLY {
+                self.flying_move(dt, forward, right, up);
+            } else {
+                self.air_move(dt, forward, right);
+            }
+            self.categorize_position();
+        }
     }
-    if pmove.velocity[2] < 0.0 && pmove.waterjumptime != 0.0 {
-        pmove.waterjumptime = 0.0;
-    }
-    if pmove.cmd.buttons as c_int & BUTTON_JUMP != 0 {
-        jump_button(dt);
-    } else {
-        pmove.oldbuttons &= !BUTTON_JUMP;
-    }
-    friction(dt);
-    if waterlevel >= 2 {
-        water_move(dt, forward, right);
-    } else if pmove.movetype == MOVETYPE_FLY {
-        flying_move(dt, forward, right, up);
-    } else {
-        air_move(dt, forward, right);
-    }
-    categorize_position();
 }
 
 layout!(MoveVars, PMMoveVars_sizeof, PMMoveVars_alignof,

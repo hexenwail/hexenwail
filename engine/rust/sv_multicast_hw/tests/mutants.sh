@@ -38,7 +38,7 @@ check baseline
 mutate spectator 's/for i in 0..32/for i in 0..31/'
 mutate height 's/point\[2\] += 16.0/point[2] += 15.0/'
 mutate terminal 's/n <= count/n < count/g'
-mutate visibility 's/PVS_R => (\*f.pvs/PVS_R => (*f.phs/'
+mutate visibility 's/PVS_R => (false, leaf)/PVS_R => (true, leaf)/'
 mutate specific 's/clients \& bit != 0/clients \& bit == 0/'
 mutate reliability 's/to >= ALL_R/to > ALL_R/'
 mutate attenuation 's/attenuation, 32.0/attenuation, 64.0/'

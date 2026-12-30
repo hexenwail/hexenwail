@@ -2,7 +2,7 @@
 """Check the HexenWorld client's CE_* effect readers against the writers.
 
 Companion to scripts/hw_tent_layout_check.py, same idea for a different
-message family.  engine/hexen2/cl_hw_effects.inc has to consume every effect payload
+message family. The integrated C and Rust readers must consume every effect payload
 byte for byte or the rest of the datagram -- reliable data included -- is
 misread (GitHub #213).
 
@@ -22,7 +22,7 @@ records in scripts/check-rust-datagram-pmove.sh.
 So those four functions are the contract, and this script derives the wire
 size of every case arm in them independently -- by walking the MSG_Write*
 calls and summing (coord/short 2, byte/char/angle 1, long/float 4) -- then
-compares the result against what HWCL_ParseEffectPayload and friends read.
+compares the result against the Rust preflight widths and message readers.
 
 Two things it reports that a plain size diff would not:
 
@@ -43,25 +43,18 @@ EFFECTS_H = os.path.join(ROOT, "engine", "hexenworld", "shared", "effects.h")
 SV_EFFECT = os.path.join(ROOT, "engine", "rust", "sv_effect_hw", "tests", "original.c")
 PR_CMDS = os.path.join(ROOT, "engine", "h2shared", "pr_cmds.c")
 CL_HW = os.path.join(ROOT, "engine", "hexen2", "cl_hw_effects.inc")
+CL_EFFECT = os.path.join(ROOT, "engine", "rust", "src", "cl_effect.rs")
 
 WRITE_SIZES = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
                "Angle": 1, "Long": 4, "Float": 4}
 
 WRITE_RE = re.compile(r"\bMSG_Write(Coord|Short|Byte|Char|Angle|Long|Float)\s*\(")
 
-# Reader primitives in cl_hw_effects.inc and the bytes each consumes.  The Skip*
-# helpers take a count; the MSG_Read* ones are a single value.
-READ_COUNTED = {"HWCL_SkipCoords": 2, "HWCL_SkipAngles": 1, "HWCL_SkipFloats": 4}
-READ_SINGLE = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
-               "Angle": 1, "Long": 4, "Float": 4}
-READ_COUNTED_RE = re.compile(r"\b(HWCL_Skip(?:Coords|Angles|Floats))\s*\(\s*(\d+)\s*\)")
 READ_SINGLE_RE = re.compile(r"\bMSG_Read(Coord|Short|Byte|Char|Angle|Long|Float)\s*\(")
-READ_COORDS_RE = re.compile(r"\bHWCL_ReadCoords\s*\(")
 
 # Writer arms whose length depends on the data they carry: the five-bolt
 # loop in SV_SendEffect, and the branch-per-command arms of PF_updateeffect.
-# Byte accounting for these is asserted in scripts/hw_ce_test.c instead,
-# which walks each branch against the reader.
+# The start fixture and live effect pool replay walk every variable branch.
 VARIABLE_START = {"CE_HWSHEEPINATOR", "CE_HWXBOWSHOOT"}
 VARIABLE_UPDATE = {"CE_HWSHEEPINATOR", "CE_HWXBOWSHOOT", "CE_HWDRILLA"}
 
@@ -147,17 +140,6 @@ def writer_arm_size(src):
     return size, variable
 
 
-def reader_arm_size(src):
-    """(bytes, variable?) for one reader arm."""
-    variable = bool(re.search(r"\bfor\s*\(|\bif\s*\(|HWCL_SkipXbowBolts", src))
-    size = 0
-    for name, count in READ_COUNTED_RE.findall(src):
-        size += READ_COUNTED[name] * int(count)
-    src_wo = READ_COUNTED_RE.sub("", src)
-    size += 6 * len(READ_COORDS_RE.findall(src_wo))
-    size += sum(READ_SINGLE[k] for k in READ_SINGLE_RE.findall(src_wo))
-    return size, variable
-
 
 def ce_numbers():
     nums = {}
@@ -173,8 +155,7 @@ def arms_to_sizes(arms, variable_ok, what, problems, hand_verified=None):
     hand_verified = hand_verified or {}
     sizes, variable = {}, set()
     for labels, src in arms:
-        size, is_var = (writer_arm_size(src) if what[0] == "w"
-                        else reader_arm_size(src))
+        size, is_var = writer_arm_size(src)
         for label in labels:
             if is_var and label in hand_verified:
                 # Branchy but fixed: pin the sum so a branch that starts
@@ -213,10 +194,17 @@ def main():
     w_start, w_start_var = arms_to_sizes(w_arms, VARIABLE_START,
                                          "write start_effect", problems)
 
+    effects = strip_comments(open(CL_EFFECT, encoding="utf-8").read())
+    fixed = function_body(effects, "fn CL_HWFixedEffectEnd(")
+    widths = {}
+    for patterns, size in re.findall(r"([\d.=\s|]+)=>\s*(\d+),", fixed):
+        for pattern in patterns.split("|"):
+            ends = pattern.strip().split("..=")
+            for wire in range(int(ends[0]), int(ends[-1]) + 1):
+                widths[wire] = int(size)
+    r_start = {name: widths[n] for name, n in nums.items() if n in widths}
     payload = function_body(cl, "static qboolean HWCL_ParseEffectPayload")
-    r_arms, r_default = case_arms(switch_after(payload, ""))
-    r_start, r_start_var = arms_to_sizes(r_arms, VARIABLE_START,
-                                         "read start_effect", problems)
+    r_start_var = set(re.findall(r"\bCE_\w+", payload))
 
     emittable = set(w_start) | w_start_var
     readable = set(r_start) | r_start_var
@@ -246,23 +234,17 @@ def main():
             "update_effect: PF_updateeffect grew a default arm; the client's "
             "'unknown type carries no payload' assumption no longer holds")
 
-    parse_upd = function_body(cl, "static qboolean HWCL_ParseUpdateEffect")
-    pu_arms, pu_default = case_arms(switch_after(parse_upd, ""))
-    pu_read, pu_read_var = arms_to_sizes(pu_arms, VARIABLE_UPDATE,
-                                         "read update_effect", problems,
-                                         HAND_VERIFIED_UPDATE)
-    if not pu_default:
-        problems.append("update_effect: the reader lost its default arm, so "
-                        "an unknown type would fall through unhandled")
-    for label in sorted((set(u_write) | u_write_var) -
-                        (set(pu_read) | pu_read_var)):
-        problems.append("update_effect: server can send %s but the reader "
-                        "has no case for it" % label)
-    for label in sorted(set(u_write) & set(pu_read)):
-        if u_write[label] != pu_read[label]:
-            problems.append("update_effect: %s writes %d bytes, reader "
-                            "consumes %d" % (label, u_write[label],
-                                             pu_read[label]))
+    parse_upd = function_body(effects, "fn CL_UpdateHWEffect(")
+    arms = re.findall(r"^\s*([\d |]+)=>", parse_upd, re.M)
+    handled = {int(n) for arm in arms for n in arm.split("|")}
+    expected = {nums[label] for label in set(u_write) | u_write_var}
+    if handled != expected:
+        problems.append("update_effect: server/client payload IDs differ: %s" %
+                        sorted(handled ^ expected))
+    # The live client replay checks the corresponding reader widths for
+    # every command. Reject any writer change that invalidates those cases.
+    if u_write != HAND_VERIFIED_UPDATE or u_write_var != VARIABLE_UPDATE:
+        problems.append("update_effect: re-derive the live replay's payload layouts")
 
     # --- svc_multieffect --------------------------------------------------
     multi = function_body(sv, "void SV_ParseMultiEffect")
@@ -289,15 +271,14 @@ def main():
     # less the svc byte, which the client consumes before dispatching
     m_size = m_straight - 1 + 3 * m_loop_once
 
-    # Reader side has the mirror-image fixed loop; count it the same way.
-    parse_multi = function_body(cl, "static qboolean HWCL_ParseMultiEffect")
-    r_loop = parse_multi[parse_multi.index("for ("):] if "for (" in parse_multi else ""
-    r_straight, _ = reader_arm_size(parse_multi[:len(parse_multi) - len(r_loop)])
-    r_loop_once, _ = reader_arm_size(r_loop)
-    if r_loop_once != 1 or "i < 3" not in r_loop:
-        problems.append("multieffect: the reader's slot loop is no longer "
-                        "3 x 1 byte; re-derive it by hand")
-    r_multi = r_straight + 3 * r_loop_once
+    def rust_payload(signature):
+        body = function_body(effects, signature)
+        sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
+        return sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", body))
+
+    multi_type = function_body(cl, "static qboolean HWCL_ReadMultiEffectType")
+    header = sum(WRITE_SIZES[k] for k in READ_SINGLE_RE.findall(multi_type))
+    r_multi = header + rust_payload("fn multi_effect(")
     if m_size != r_multi:
         problems.append("multieffect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (m_size, r_multi))
@@ -306,8 +287,7 @@ def main():
     turn = function_body(pr, "static void PF_turneffect")
     t_size = sum(WRITE_SIZES[k] for k in WRITE_RE.findall(turn))
     t_size -= 1  # the svc byte itself is not payload
-    parse_turn = function_body(cl, "static qboolean HWCL_ParseTurnEffect")
-    r_turn, _ = reader_arm_size(parse_turn)
+    r_turn = rust_payload("fn CL_TurnHWEffect(")
     if t_size != r_turn:
         problems.append("turn_effect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (t_size, r_turn))

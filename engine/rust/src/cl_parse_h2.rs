@@ -58,11 +58,11 @@ mod svc { pub const NOP: i32 = 1; pub const DISCONNECT: i32 = 2;
 enum Action {
     Done, PacketStart, Show, End, BadRead, Unknown,
     Disconnect, Protocol, BadVersion, Signon, BadSignon, BadStat,
-    Stat, BadStyle, Style, Pause, Print, Banner,
-    Center, Stuff, Latch, ScoreStart, BadSlot, Translate,
+    Stat, BadStyle, Pause, Print, Banner,
+    Display, Stuff, Latch, ScoreStart, BadSlot, Translate,
     Music, Intermission, QuakeIntermission, Finale, MapsFinale, BadFinale,
     BadSell, Damage, Temp, StartEffect, EndEffect, Fog,
-    Sky, ModName, Plaque, Sound, BadSoundEntity, BadSoundIndex,
+    Sky, ModName, Sound, BadSoundEntity, BadSoundIndex,
     StaticSound, BadStaticSound, UpdateSound, BadUpdateEntity, StopSound, Particles, Static,
     FullStatics, DemoBarrier, BadBaseline, BadEntity, BadModel, Truncated,
     Unsupported, Skin, NewEntity, Removed, BadRemoval, InventoryCount,
@@ -89,6 +89,14 @@ pub(crate) struct Score {
     player_class: f32,
 }
 
+// Only the engine thread changes the scoreboard allocation. Resolve the
+// slot again after a host callback rather than retaining a score borrow.
+unsafe fn score_slot(slot: i32) -> Option<*mut Score> {
+    let scores = *F.scores;
+    if scores.is_null() || !(0..*F.maxclients).contains(&slot) { return None; }
+    Some(scores.add(slot as usize))
+}
+
 #[repr(C)]
 struct Renderer {
     colors: *const *mut u8,
@@ -109,10 +117,9 @@ unsafe fn sync_base(model: Model) -> f32 {
 // Both H2 score updates and the HexenWorld presentation path use this.
 #[no_mangle]
 pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
-    if !(0..*F.maxclients).contains(&slot) {
+    let Some(score) = score_slot(slot) else {
         return Host_PacketError(Disposition::Fatal, c"CL_NewTranslation: slot > cl.maxclients".as_ptr());
-    }
-    let score = (*F.scores).add(slot as usize);
+    };
     if (*score).player_class == 0.0 { return 0; }
     if F.gl != 0 { return Host_TryPlayerSkin(slot); }
 
@@ -125,7 +132,7 @@ pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
         let status = Host_TryPacketPrint(text.as_ptr());
         if status != 0 { return status; }
     }
-    let score = (*F.scores).add(slot as usize);
+    let Some(score) = score_slot(slot) else { return 0; };
     translate_palette((&raw mut (*score).translations).cast(), *H2_ParseRenderer.colors,
         *H2_ParseRenderer.translation, &*H2_ParseRenderer.offsets, (*score).player_class as i32, colors);
     0
@@ -133,9 +140,136 @@ pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
 
 // Ramp zero means no translation. HW receives untrusted integer userinfo;
 // H2 keeps the original nibbles for diagnostics before selecting ramps.
-#[export_name = "CL_PlayerColorRamp"]
-extern "C" fn color_ramp(color: i32) -> i32 {
+fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
+}
+
+#[export_name = "HWCL_ClampPlayerClass"]
+extern "C" fn player_class(class: i32) -> i32 {
+    if (1..=5).contains(&class) { class } else { 1 }
+}
+
+#[repr(C)]
+struct Presentation {
+    skin: [u8; 64],
+    class: i32,
+    top: i32,
+    bottom: i32,
+    dirty: i32,
+}
+
+// Userinfo names a skin, not a file. Keep legacy directories and remove
+// only the last component's extension. Download validation is separate.
+fn skin_name(name: &[u8]) -> &[u8] {
+    if name.is_empty() || name.len() >= 64 || name.starts_with(b".") ||
+        name.windows(2).any(|w| w == b"..") ||
+        name.iter().any(|&c| c < 32 || c == 127 || b"\\:<>\"|?*".contains(&c))
+    {
+        return b"base";
+    }
+    let stem = match name.iter().rposition(|&c| c == b'.' || c == b'/') {
+        Some(i) if name[i] == b'.' => &name[..i],
+        _ => name,
+    };
+    if stem.ends_with(b"/") { b"base" } else { stem }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+impl Presentation {
+    fn set_skin(&mut self, name: &[u8]) {
+        let skin = skin_name(name);
+        if self.skin[..skin.len()] != *skin || self.skin[skin.len()] != 0 {
+            self.skin[..skin.len()].copy_from_slice(skin);
+            self.skin[skin.len()] = 0;
+            self.dirty = 1;
+        }
+    }
+
+    fn set_class(&mut self, class: i32) {
+        let class = player_class(class);
+        if self.class != class {
+            self.class = class;
+            self.dirty = 1;
+        }
+    }
+
+    unsafe fn userinfo(&mut self, score: &mut Score, info: *const c_char) {
+        extern "C" { fn atoi(text: *const c_char) -> i32; }
+        // First occurrence wins, even when empty. Missing fields reset
+        // rather than inheriting the previous occupant's appearance.
+        let (mut name, mut skin) = (false, false);
+        let (mut class, mut top, mut bottom) = (None, None, None);
+        crate::cl_hw_serverdata::userinfo(info, |key, value| match key {
+            b"name" if !name => {
+                score.set_name(value.as_ptr());
+                name = true;
+            }
+            b"skin" if !skin => {
+                self.set_skin(value.to_bytes());
+                skin = true;
+            }
+            b"playerclass" if class.is_none() => class = Some(atoi(value.as_ptr())),
+            b"topcolor" if top.is_none() => top = Some(atoi(value.as_ptr())),
+            b"bottomcolor" if bottom.is_none() => bottom = Some(atoi(value.as_ptr())),
+            _ => (),
+        });
+        if !name { score.name[0] = 0; }
+        if !skin { self.set_skin(b""); }
+        self.set_class(class.unwrap_or(1));
+        let top = color_ramp(top.unwrap_or(0));
+        let bottom = color_ramp(bottom.unwrap_or(0));
+        if (self.top, self.bottom) != (top, bottom) {
+            self.top = top;
+            self.bottom = bottom;
+            self.dirty = 1;
+        }
+    }
+}
+
+// Signon supplies the requested local class. A remote playerinfo can
+// precede userinfo, in which case the caller supplies the paladin fallback.
+// Leave dirty set until the renderer has actually rebuilt the translation.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ProjectPlayer"]
+extern "C" fn project_player(player: &mut Presentation, score: &mut Score, fallback: i32) {
+    if player.class == 0 {
+        player.set_class(fallback);
+    }
+    score.colors = (player.top << 4) | player.bottom;
+    score.player_class = player.class as f32;
+}
+
+impl Score {
+    unsafe fn set_name(&mut self, name: *const c_char) {
+        q_strlcpy(self.name.as_mut_ptr(), name, self.name.len());
+    }
+}
+
+// Drain even rejected records. C applies the palette after return so
+// renderer callbacks never cross a live Rust borrow.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReadIdentity"]
+unsafe extern "C" fn hw_identity(service: i32, players: &mut [Presentation; 32],
+                                levels: &mut [i32; 32]) -> i32 {
+    let slot = byte();
+    let player = players.get_mut(slot as usize);
+    let score = score_slot(slot);
+    match service {
+        40 => { // HW_SVC_UPDATEUSERINFO
+            long(); // userid
+            let info = string();
+            let (Some(p), Some(score)) = (player, score) else { return -1; };
+            p.userinfo(&mut *score, info);
+        }
+        74 => { // HW_SVC_UPDATEPCLASS
+            let packed = byte();
+            let (Some(p), Some(_)) = (player, score) else { return -1; };
+            p.set_class((packed >> 5) & 7);
+            levels[slot as usize] = packed & 31;
+        }
+        _ => unreachable!(),
+    }
+    slot
 }
 
 mod palette {
@@ -192,8 +326,8 @@ struct Packet {
     oldmodel: Model, state: *mut State, values: Values,
     sc1: i32, sc2: i32, sc3: i32, bit: i32,
     models: i32, sounds: i32, index: i32, loading_sounds: i32,
-    x: i32, y: i32, z: i32, w: i32,
-    origin: Vec3, a: Vec3, b: Vec3,
+    x: i32, y: i32, z: i32,
+    sound: SoundMessage,
     s: *const c_char, clock: f64,
 }
 
@@ -204,6 +338,7 @@ struct Fields {
     playback: *const i32, seeking: *const i32, signon: *mut i32,
     recording: *const i32, forced: *const i32, music_type: *const *const c_char,
     active: *const i32, precache: *const i32, gl: i32,
+    styles: *mut [crate::brush_types::Style; 256],
     stats: *mut [i32; 32], viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
     punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
     viewheight: *mut f32, crouch: *mut f32, pitch: *mut f32, roll: *mut f32,
@@ -288,6 +423,7 @@ const F: Fields = unsafe {
         active: &raw const sv.active,
         precache: &raw const precache.integer,
         gl: (!cfg!(feature = "platform_web_soft")) as i32,
+        styles: &raw mut crate::cl_storage::cl_lightstyle,
         stats: &raw mut cl.stats,
         viewangles: &raw mut cl.view_angles,
         velocity: &raw mut cl.msg_velocity,
@@ -405,6 +541,11 @@ extern "C" {
     fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     fn Host_TryPacketPrint(text: *const c_char) -> i32;
+    fn Host_TryPacketDebug(text: *const c_char) -> i32;
+    fn Host_TryAddEfrags(entity: *mut u8) -> i32;
+    fn Host_TryPlaque(index: i32) -> i32;
+    fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
+    fn SCR_CenterPrint(text: *const c_char);
     static mut sv_kingofhill: i32;
     static mut v_punchangles: [Vec3; 2];
     static mut intro_playing: i32;
@@ -665,39 +806,181 @@ unsafe fn sound_options(volume: bool, attenuation: bool, units: f32) -> (i32, f3
     (volume, attenuation)
 }
 
-// Only HW starts embed option bits in the key. Stops and moves use
-// the original signed short; H2 instead treats all 16 bits as unsigned.
-#[export_name = "HWCL_ReadSoundStart"]
-unsafe extern "C" fn hw_sound_start(entity: *mut i32, channel: *mut i32, origin: *mut Vec3,
-                                    volume: *mut i32, attenuation: *mut f32) -> i32 {
-    let word = short();
-    (*entity, *channel) = packed_sound_key(word & 0x3fff);
-    (*volume, *attenuation) = sound_options(word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
-    let index = byte();
-    origin.write(coords());
-    index
+#[derive(Default)]
+struct SoundMessage {
+    entity: i32,
+    channel: i32,
+    index: i32,
+    origin: Vec3,
+    volume: f32,
+    attenuation: f32,
 }
 
-#[export_name = "HWCL_ReadSoundKey"]
-unsafe extern "C" fn hw_sound_key(entity: *mut i32, channel: *mut i32, origin: *mut Vec3) {
-    (*entity, *channel) = packed_sound_key(short());
-    if !origin.is_null() { origin.write(coords()); }
+impl SoundMessage {
+    unsafe fn read(&mut self, cmd: i32, hw: bool) -> Action {
+        if cmd == svc::SPAWN_STATIC_SOUND {
+            self.origin = coords();
+            self.index = if hw || cl_protocol == RAVEN_111 { byte() } else { short() };
+            // Ambient volume and attenuation arrive in mixer units (255 and 64).
+            self.volume = byte() as f32;
+            self.attenuation = byte() as f32;
+            return if (0..SOUNDS).contains(&self.index) { StaticSound } else { BadStaticSound };
+        }
+
+        let starting = cmd == svc::SOUND;
+        let mut index_base = 0;
+        if hw {
+            // Only HW starts embed flags. Stops and moves use the signed short.
+            let mut word = short();
+            if starting {
+                let (volume, attenuation) = sound_options(word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
+                self.volume = volume as f32 / 255.0;
+                self.attenuation = attenuation;
+                word &= 0x3fff;
+            }
+            (self.entity, self.channel) = packed_sound_key(word);
+        } else {
+            let mask = if starting { byte() } else { 0 };
+            if starting {
+                let (volume, attenuation) = sound_options(mask & 1 != 0, mask & 2 != 0, 64.0);
+                self.volume = (volume as f64 / 255.0) as f32;
+                self.attenuation = attenuation;
+                index_base = (mask & 12) << 6;
+            }
+            // H2 packed channels use all 16 bits (edict numbers 4096..8191).
+            let word = short() as u16 as i32;
+            if mask & 16 != 0 || matches!(cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
+                self.entity = word;
+                self.channel = byte();
+            } else {
+                (self.entity, self.channel) = packed_sound_key(word);
+            }
+        }
+        if matches!(cmd, svc::STOP_SOUND | svc::STOP_LARGE) {
+            self.channel &= 7;
+            return StopSound;
+        }
+        if starting {
+            self.index = byte() + index_base;
+            if !hw && self.entity >= EDICTS { return BadSoundEntity; }
+            self.origin = coords();
+            if !hw && !(0..SOUNDS).contains(&self.index) { return BadSoundIndex; }
+            Sound
+        } else {
+            if !hw && self.entity >= EDICTS { return BadUpdateEntity; }
+            self.origin = coords();
+            UpdateSound
+        }
+    }
+
+    unsafe fn play(&mut self, action: Action, hw: bool) -> i32 {
+        extern "C" {
+            fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+            fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
+            fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
+            fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
+        }
+        // HW stops historically dispatch even after a short key. H2 checks
+        // badread in the next packet step and accepts null precache slots.
+        if action == StopSound { return Host_TryStopSound(self.entity, self.channel); }
+        if hw && msg_badread != 0 { return 0; }
+        let org = self.origin.as_mut_ptr();
+        if action == UpdateSound { return Host_TryUpdateSound(self.entity, self.channel, org); }
+        if hw && !(1..SOUNDS).contains(&self.index) { return 0; }
+        let sample = *F.samples.add(self.index as usize);
+        if hw && sample.is_null() { return 0; }
+        if action == StaticSound {
+            Host_TryStaticSound(sample, org, self.volume, self.attenuation)
+        } else {
+            Host_TrySound(self.entity, self.channel, sample, org, self.volume, self.attenuation)
+        }
+    }
 }
 
-#[export_name = "CL_ReadStaticSound"]
-unsafe extern "C" fn static_sound(origin: *mut Vec3, volume: *mut i32, attenuation: *mut i32,
-                                 byte_index: i32) -> i32 {
-    origin.write(coords());
-    let index = if byte_index != 0 { byte() } else { short() };
-    volume.write(byte());
-    attenuation.write(byte());
-    index
+#[export_name = "HWCL_TrySound"]
+unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
+    const PLAYER_SOUND: i32 = 73;
+    if cmd == PLAYER_SOUND {
+        // An unseen player can still be heard. Unlike svc_sound, the slot
+        // precedes the origin and a signed sample short ends the record.
+        let slot = byte();
+        let mut sound = SoundMessage {
+            entity: slot + 1,
+            channel: 2,
+            origin: coords(),
+            index: short(),
+            volume: 1.0,
+            attenuation: 1.0,
+        };
+        if !(0..*F.maxclients).contains(&slot) { return 0; }
+        return sound.play(Sound, true);
+    }
+    let mut sound = SoundMessage::default();
+    let action = sound.read(cmd, true);
+    sound.play(action, true)
 }
 
-#[export_name = "CL_ReadPlaqueIndex"]
-unsafe extern "C" fn plaque_index() -> i32 {
+// Both plaques and indexed prints use one-based strings.txt IDs.
+unsafe fn string_index() -> i32 {
     let id = short();
     if id > 0 && id <= host_string_count { id - 1 } else { -1 }
+}
+
+#[export_name = "CL_TryDisplay"]
+unsafe extern "C" fn display(service: i32, hw: i32) -> i32 {
+    if service == svc::PLAQUE {
+        // Unlike indexed console text, an invalid ID clears the old plaque.
+        return Host_TryPlaque(string_index());
+    }
+    let mut text = string();
+    if hw == 0 {
+        if *F.seeking != 0 { return 0; }
+        if (*F.stats)[STAT_QUAKEHUD] != 0 {
+            let buf = &mut *(&raw mut CENTER);
+            q_strlcpy(buf.as_mut_ptr(), text, buf.len());
+            for ch in buf.iter_mut().take_while(|ch| **ch != 0) {
+                if *ch == 10 { *ch = b'@' as c_char; }
+            }
+            text = buf.as_ptr();
+        }
+    }
+    Host_TryText(SCR_CenterPrint, text)
+}
+
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_TryPrint"]
+unsafe extern "C" fn hw_print(service: i32) -> i32 {
+    extern "C" {
+        fn Host_TryHWPrint(level: i32, text: *const c_char, index: i32) -> i32;
+    }
+    let level = byte();
+    let (text, index) = match service {
+        svc::PRINT => (string() as *const c_char, -1),
+        68 => { // HW_SVC_INDEXED_PRINT
+            let id = string_index();
+            if id < 0 { return 0; }
+            (ptr::null(), id)
+        }
+        70 => { // HW_SVC_NAME_PRINT
+            let Some(score) = score_slot(byte()) else { return 0; };
+            ((&raw const (*score).name).cast(), -1)
+        }
+        _ => unreachable!(),
+    };
+    if msg_badread != 0 { return 0; }
+    Host_TryHWPrint(level, text, index)
+}
+
+// The full byte range names valid styles. H2 treats a missing index as
+// fatal before reading the map; HW still attempts the string read.
+#[export_name = "CL_ReadLightstyle"]
+unsafe extern "C" fn read_lightstyle(hw: i32) -> i32 {
+    let index = byte();
+    if index < 0 && hw == 0 { return 0; }
+    let map = string();
+    let Some(style) = (&mut *F.styles).get_mut(index as usize) else { return 0; };
+    crate::brush_types::CL_SetLightstyle(style, map);
+    1
 }
 
 unsafe fn particle_tail(hw: Option<ParticleMap>) -> (i32, i32, i32) {
@@ -729,15 +1012,49 @@ unsafe extern "C" fn hw_stat(stats: *mut [i32; 32], compact: i32) {
     read_stat(&mut *stats, index, compact != 0);
 }
 
-#[export_name = "CL_ReadViewFlags"]
-unsafe extern "C" fn view_flags(flags: *mut i32, clear: i32) {
-    let mask = byte();
-    if clear != 0 { *flags &= !mask; } else { *flags |= mask; }
+// HW keeps the server camera and additive draw flags separate from the
+// rendered view. Both protocols write the live angles and weapon tint.
+unsafe fn read_view(cmd: i32, entity: *mut i32, flags: *mut i32, hw: bool) -> Action {
+    use svc::*;
+    match cmd {
+        SET_VIEW => {
+            let n = short();
+            if hw || (0..EDICTS).contains(&n) { *entity = n; }
+        }
+        SET_ANGLE | INTERPOLATE => {
+            set_angles(&mut *F.viewangles, cmd == INTERPOLATE, !hw && js());
+            return Latch;
+        }
+        SET_VIEW_TINT => *F.tint = byte() as u8,
+        SET_VIEW_FLAGS => *flags |= byte(),
+        CLEAR_VIEW_FLAGS => *flags &= !byte(),
+        _ => unreachable!(),
+    }
+    Done
 }
 
-#[export_name = "HWCL_ReadViewAngles"]
-unsafe extern "C" fn hw_angles(dest: *mut Vec3) {
-    set_angles(&mut *dest, false, false);
+extern "C" { fn CL_LatchFixAngle(); }
+
+#[export_name = "HWCL_ReadView"]
+unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
+    let cmd = match service {
+        svc::SET_VIEW | svc::SET_ANGLE => service,
+        34 | 35 => {
+            // HW small/big kicks carry no payload and are not fixangles.
+            let next = [if service == 34 { -2.0 } else { -4.0 }, 0.0, 0.0];
+            if crate::cl_clock::record_punch(
+                &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, next,
+            ) {
+                *F.punch = next;
+            }
+            return;
+        }
+        53 => svc::SET_VIEW_TINT,
+        56 => svc::SET_VIEW_FLAGS,
+        57 => svc::CLEAR_VIEW_FLAGS,
+        _ => unreachable!(),
+    };
+    if read_view(cmd, entity, flags, true) == Latch { CL_LatchFixAngle(); }
 }
 
 unsafe fn set_angles(dest: &mut Vec3, interpolate: bool, js19: bool) {
@@ -765,11 +1082,9 @@ unsafe fn client_data() {
         if bits & (4 << i) != 0 { (*F.punch)[i] = signed() as f32; }
         if bits & (32 << i) != 0 { velocity[0][i] = (signed() * 16) as f32; }
     }
-    if v_punchangles[0] != *F.punch {
-        v_punchangles[1] = v_punchangles[0];
-        v_punchangles[0] = *F.punch;
-        *F.punchtime = *F.time;
-    }
+    crate::cl_clock::record_punch(
+        &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
+    );
     *F.ground = (bits & 1024 != 0) as i32;
     *F.water = (bits & 2048 != 0) as i32;
     if bits & 4096 != 0 { (*F.stats)[5] = byte(); }
@@ -798,6 +1113,17 @@ pub(crate) const MAX_STATICS: i32 = 2048;
 pub(crate) mod fixture;
 
 unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
+
+// The renderer may still be displaying a different entity from the
+// server's camera until the next frame applies the new view.
+pub(crate) unsafe fn publish_view_origin(origin: Vec3) {
+    let view = *F.viewentity;
+    if !(0..EDICTS).contains(&view) { return; }
+    let base = &mut field!(entity(view), baseline, Base);
+    base.values.origin = origin;
+    base.flags |= 1; // BE_ON
+}
+
 unsafe fn ensure(n: i32) -> *mut u8 {
     if *F.num_entities <= n {
         let colors = *H2_ParseRenderer.colors;
@@ -829,10 +1155,9 @@ unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
     Ok(())
 }
 
-// Both hosts have already accepted the model and populated the baseline.
-// HW clears the slot first; H2 may retain alpha and effects across reuse.
-#[export_name = "CL_ApplyStaticBaseline"]
-unsafe extern "C" fn apply_static(e: *mut u8) {
+// Both clients have consumed the record and accepted the model. H2 keeps
+// alpha and effects across reuse; HW has already cleared the whole slot.
+unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {
     let b = &field!(e, baseline, Base).values;
     field!(e, model, Model) = *F.models.add(b.model as usize);
     field!(e, frame, i32) = b.frame as i32;
@@ -845,6 +1170,11 @@ unsafe extern "C" fn apply_static(e: *mut u8) {
     field!(e, alpha, u8) = b.alpha;
     field!(e, origin, Vec3) = b.origin;
     field!(e, angles, Vec3) = b.angles;
+    if hw {
+        field!(e, sourcecolormap, *mut u8) = *H2_ParseRenderer.colors;
+        if field!(e, model, Model).is_null() || (*F.world).is_null() { return 0; }
+    }
+    Host_TryAddEfrags(e)
 }
 
 impl Packet {
@@ -873,7 +1203,6 @@ impl Packet {
             return BadBaseline;
         }
         if numbered { return Done; }
-        apply_static(e);
         Static
     }
 
@@ -985,8 +1314,7 @@ impl Packet {
             if bits & (2 << i) != 0 { v.origin[i] = coord(); }
             if bits & mask != 0 { v.angles[i] = angle(); }
         }
-        crate::cl_clock::push_sample(origins, v.origin, true, self.force != 0);
-        crate::cl_clock::push_sample(angles, v.angles, true, self.force != 0);
+        crate::cl_clock::push_pose(origins, angles, v.origin, v.angles, true, self.force != 0);
         let flags = &mut field!(e, lerpflags, i32);
         let time = field!(e, msgtime, f64);
         // jsHexen2's deadline precedes scale. 100's alpha follows it.
@@ -1080,13 +1408,15 @@ impl Packet {
     }
 }
 
-// Bit 6 is H2's weapon byte but a payload-free teleport flag in HW.
-#[export_name = "CL_ReadAttributes"]
-unsafe extern "C" fn attributes(sc1: i32) {
+// Both clients update the same QC fields before bit 6 diverges: H2 sends
+// a weapon byte, HW signals a teleport lock without consuming a byte.
+unsafe fn inventory_prefix() -> (i32, i32) {
+    let (sc1, sc2) = inventory_masks();
     if sc1 & 1 != 0 { *F.vars[0] = short() as f32; }
     for i in 1..=5 {
         if sc1 & (1 << i) != 0 { *F.vars[i] = byte() as f32; }
     }
+    (sc1, sc2)
 }
 
 unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
@@ -1101,17 +1431,20 @@ unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
     None
 }
 
-#[export_name = "HWCL_ReadInventoryTail"]
-unsafe extern "C" fn hw_inventory_tail(sc1: i32, sc2: i32, movetype: *mut i32, hasted: *mut f32) {
+#[export_name = "HWCL_ReadInventory"]
+unsafe extern "C" fn hw_inventory(movetype: &mut i32, hasted: &mut f32) -> i32 {
+    let (sc1, sc2) = inventory_prefix();
     let mut bit = 7;
     while mana_and_artifacts(sc1, &mut bit).is_some() {}
-    inventory_tail(sc1, sc2, Some((movetype, hasted)));
+    inventory_tail(sc1, sc2, true);
+    // Missing fields must not replace prediction with unrelated view state.
+    if sc1 & (1 << 27) != 0 { *movetype = *F.vars[27] as i32; }
+    if sc1 & (1 << 29) != 0 { *hasted = *F.vars[29]; }
+    sc1
 }
 
-// H2 resumes here after the last item-count callback. HW has no page
-// callbacks and mirrors only transmitted movement fields into prediction.
-unsafe fn inventory_tail(sc1: i32, sc2: i32, prediction: Option<(*mut i32, *mut f32)>) {
-    let hw = prediction.is_some();
+// H2 resumes here after the last item-count callback. HW has no pages.
+unsafe fn inventory_tail(sc1: i32, sc2: i32, hw: bool) {
     for i in 25..32 {
         if sc1 & (1 << i) == 0 { continue; }
         if i == 28 { *F.camera = byte(); continue; }
@@ -1120,10 +1453,6 @@ unsafe fn inventory_tail(sc1: i32, sc2: i32, prediction: Option<(*mut i32, *mut 
             25 | 26 | 31 if !hw => float(),
             _ => byte() as f32,
         };
-        if let Some((movetype, hasted)) = prediction {
-            if i == 27 { *movetype = value as i32; }
-            if i == 29 { *hasted = value; }
-        }
         *F.vars[i] = value;
     }
     if sc2 & 1 != 0 { *F.vars[32] = if hw { byte() as f32 } else { float() }; }
@@ -1154,11 +1483,9 @@ unsafe fn mask(test: i32) -> i32 {
     bits
 }
 
-#[export_name = "CL_ReadInventoryMasks"]
-unsafe extern "C" fn inventory_masks(sc1: *mut i32, sc2: *mut i32) {
+unsafe fn inventory_masks() -> (i32, i32) {
     let groups = byte();
-    sc1.write(mask(groups));
-    sc2.write(mask(groups >> 4));
+    (mask(groups), mask(groups >> 4))
 }
 
 impl Packet {
@@ -1167,7 +1494,7 @@ impl Packet {
         // order. Each artifact count updates the live page before the next
         // one is read. cameramode alone is an int, not a QC float.
         if self.bit == 0 {
-            attributes(self.sc1);
+            (self.sc1, self.sc2) = inventory_prefix();
             if self.sc1 & (1 << 6) != 0 { *F.vars[6] = byte() as f32; }
             self.bit = 7;
         }
@@ -1176,7 +1503,7 @@ impl Packet {
             self.y = count;
             return InventoryCount;
         }
-        inventory_tail(self.sc1, self.sc2, None);
+        inventory_tail(self.sc1, self.sc2, false);
         if cl_protocol > RAVEN_111 {
             if self.sc2 & (1 << 22) != 0 { *F.objectives = long() as u32; }
             if self.sc2 & (1 << 23) != 0 { *F.objectives2 = long() as u32; }
@@ -1217,40 +1544,6 @@ impl Packet {
         self.x = (self.sc1 & 0x01ff_ffff != 0 || self.sc2 & 0x1e != 0) as i32;
         self.y = (self.sc1 & 0x01ff_fc00 != 0 || self.sc3 != 0) as i32;
         InventoryChanged
-    }
-
-    unsafe fn sound(&mut self) -> Action {
-        if self.cmd == svc::SPAWN_STATIC_SOUND {
-            self.z = static_sound(&mut self.origin, &mut self.x, &mut self.y, (cl_protocol == RAVEN_111) as i32);
-            return if (0..SOUNDS).contains(&self.z) { StaticSound } else { BadStaticSound };
-        }
-        let starting = self.cmd == svc::SOUND;
-        let mask = if starting { byte() } else { 0 };
-        if starting {
-            let (volume, attenuation) = sound_options(mask & 1 != 0, mask & 2 != 0, 64.0);
-            self.a[0] = (volume as f64 / 255.0) as f32;
-            self.a[1] = attenuation;
-        }
-        // Packed channels use all 16 bits (edict numbers 4096..8191).
-        let word = short() as u16 as i32;
-        if mask & 16 != 0 || matches!(self.cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
-            self.x = word;
-            self.y = byte();
-        } else {
-            (self.x, self.y) = packed_sound_key(word);
-        }
-        if matches!(self.cmd, svc::STOP_SOUND | svc::STOP_LARGE) { self.y &= 7; return StopSound; }
-        if starting {
-            self.z = byte() + ((mask & 12) << 6);
-            if self.x >= EDICTS { return BadSoundEntity; }
-            self.origin = coords();
-            if !(0..SOUNDS).contains(&self.z) { return BadSoundIndex; }
-            Sound
-        } else {
-            if self.x >= EDICTS { return BadUpdateEntity; }
-            self.origin = coords();
-            UpdateSound
-        }
     }
 }
 
@@ -1463,18 +1756,60 @@ impl Packet {
     }
 }
 
+// H2 rejects a bad slot before consuming its payload. HW drains the
+// record even when the scoreboard has not been allocated yet.
+unsafe fn read_frags(score: Option<*mut Score>) {
+    let frags = short();
+    if let Some(score) = score { (*score).frags = frags; }
+}
+
+#[export_name = "HWCL_ReadScore"]
+unsafe extern "C" fn hw_score(service: i32) {
+    let slot = byte();
+    match service {
+        svc::UPDATE_FRAGS => read_frags(score_slot(slot)),
+        37 => { // HW_SVC_UPDATEENTERTIME, not H2's updateclass
+            let time = float();
+            if let Some(score) = score_slot(slot) { (*score).enter_time = time; }
+        }
+        _ => unreachable!(),
+    }
+}
+
+// Services without a maintained presentation in the HW client. A failed
+// short leaves the cursor in place; a subsequent byte may still consume
+// the last octet. Preserve field reads rather than skipping a byte count.
+#[export_name = "HWCL_SkipPresentation"]
+unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
+    match service {
+        27 | 28 | 33 => {} // killedmonster, foundsecret, sellscreen
+        30 => {
+            // HW intermission carries a camera pose, not H2's episode
+            // number. Angles are always bytes, independent of H2 protocol.
+            coords();
+            for _ in 0..3 { MSG_ReadAngle(); }
+        }
+        36 => { byte(); short(); }          // updateping: slot, ping
+        69 => { byte(); byte(); byte(); }   // targetupdate: angle, pitch, distance
+        75 => { byte(); short(); byte(); }  // updatedminfo
+        76..=82 => { byte(); byte(); }      // siege info/team/losses, key and doc flags
+        83 => { byte(); }                   // playerskipped
+        _ => return 0,
+    }
+    1
+}
+
 impl Packet {
     unsafe fn score(&mut self) -> Action {
         self.x = byte();
-        if !(0..*F.maxclients).contains(&self.x) { return BadSlot; }
-        let score = &mut *(*F.scores).add(self.x as usize);
+        let Some(score) = score_slot(self.x) else { return BadSlot; };
         match self.cmd {
-            svc::UPDATE_NAME => { q_strlcpy(score.name.as_mut_ptr(), string(), score.name.len()); }
-            svc::UPDATE_FRAGS => score.frags = short(),
+            svc::UPDATE_FRAGS => read_frags(Some(score)),
+            svc::UPDATE_NAME => (*score).set_name(string()),
             _ => {
                 let value = byte();
-                if self.cmd == svc::UPDATE_CLASS { score.player_class = value as f32; }
-                else { score.colors = value; }
+                if self.cmd == svc::UPDATE_CLASS { (*score).player_class = value as f32; }
+                else { (*score).colors = value; }
                 return Translate;
             }
         }
@@ -1498,35 +1833,15 @@ impl Packet {
                     return Print;
                 }
             }
-            CENTER_PRINT => {
-                self.s = string();
-                if *F.seeking == 0 {
-                    if (*F.stats)[STAT_QUAKEHUD] != 0 {
-                        let buf = &mut *(&raw mut CENTER);
-                        q_strlcpy(buf.as_mut_ptr(), self.s, buf.len());
-                        for ch in buf.iter_mut().take_while(|ch| **ch != 0) {
-                            if *ch == 10 { *ch = b'@' as c_char; }
-                        }
-                        self.s = buf.as_ptr();
-                    }
-                    return Center;
-                }
-            }
+            CENTER_PRINT | PLAQUE => return Display,
             STUFF_TEXT => { self.s = string(); if *F.seeking == 0 { return Stuff; } }
             DAMAGE => return Damage,
             SERVER_INFO => { MAP_MUSIC = true; return BeginInfo; }
-            SET_ANGLE | INTERPOLATE => {
-                set_angles(&mut *F.viewangles, self.cmd == INTERPOLATE, js());
-                return Latch;
-            }
-            SET_VIEW => { let n = short(); if (0..EDICTS).contains(&n) { *F.viewentity = n; } }
-            LIGHT_STYLE => {
-                self.x = byte();
-                if self.x < 0 { return BadStyle; }
-                self.s = string();
-                return Style;
-            }
-            SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE => return self.sound(),
+            SET_VIEW | SET_ANGLE | INTERPOLATE | SET_VIEW_TINT | SET_VIEW_FLAGS | CLEAR_VIEW_FLAGS =>
+                return read_view(self.cmd, F.viewentity, F.view_flags, false),
+            LIGHT_STYLE => if read_lightstyle(0) == 0 { return BadStyle; },
+            SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE =>
+                return self.sound.read(self.cmd, false),
             UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
             KING_OF_HILL => sv_kingofhill = short() - 1,
             PARTICLE | PARTICLE2 | PARTICLE3 | PARTICLE4 | RAIN_EFFECT | EXPLOSION => return Particles,
@@ -1573,14 +1888,8 @@ impl Packet {
                 return if quake { Finale } else { MapsFinale };
             }
             SELL_SCREEN => { if (*F.stats)[STAT_QUAKEHUD] != QHUD_QUAKE { return BadSell; } }
-            SET_VIEW_FLAGS | CLEAR_VIEW_FLAGS => view_flags(F.view_flags, (self.cmd == CLEAR_VIEW_FLAGS) as i32),
-            SET_VIEW_TINT => *F.tint = byte() as u8,
             START_EFFECT => return StartEffect,
             END_EFFECT => return EndEffect,
-            PLAQUE => {
-                self.x = plaque_index();
-                return Plaque;
-            }
             REFERENCE => return self.reference(),
             CLEAR_EDICTS => {
                 self.x = byte();
@@ -1589,7 +1898,6 @@ impl Packet {
                 return self.remove();
             }
             UPDATE_INV => {
-                inventory_masks(&mut self.sc1, &mut self.sc2);
                 self.bit = 0;
                 return self.inventory();
             }
@@ -1682,8 +1990,8 @@ unsafe fn packet_error(p: &Packet) -> i32 {
         BadSlot => drop_packet!(c"CL_ParseServerMessage: %s > MAX_CLIENTS", service_name(p.cmd)),
         BadFinale => drop_packet!(c"CL_ParseServerMessage: svc_finale from Hexen II gamecode"),
         BadSell => drop_packet!(c"CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode"),
-        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.x),
-        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.x),
+        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.sound.entity),
+        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.sound.entity),
         BadBaseline => drop_packet!(c"CL_ParseBaseline: bad modelindex %i%s", p.y, protocol_hint()),
         BadEntity => drop_packet!(c"CL_EntityNum: %i is an invalid number%s", p.num, protocol_hint()),
         BadModel => drop_packet!(c"CL_ParseUpdate: bad modnum%s", protocol_hint()),
@@ -1700,6 +2008,8 @@ unsafe fn packet_error(p: &Packet) -> i32 {
 
 extern "C" {
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
+    fn Sbar_Changed();
+    fn SB_InvChanged();
     fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
     fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
     fn Host_TryLoadingStatus(text: *const c_char) -> i32;
@@ -1725,6 +2035,14 @@ macro_rules! checked {
 macro_rules! invoke {
     ($callback:ident) => { checked!(Cmd_TryInvoke($callback)) };
 }
+
+#[export_name = "CL_TryInventoryChanged"]
+unsafe extern "C" fn inventory_changed(statusbar: i32, inventory: i32) -> i32 {
+    if statusbar != 0 { invoke!(Sbar_Changed); }
+    if inventory != 0 { invoke!(SB_InvChanged); }
+    0
+}
+
 // The longest field is the 127-byte mod name, plus its label.
 macro_rules! report {
     ($sink:ident, $format:expr, $($arg:expr),+) => {{
@@ -1733,6 +2051,39 @@ macro_rules! report {
         q_snprintf(out, 160, $format.as_ptr(), $($arg),+);
         checked!($sink(out));
     }};
+}
+
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_TryStatic"]
+unsafe extern "C" fn hw_static() -> i32 {
+    use crate::cl_entities_hw::{Entity, HWCL_ReadBaseline};
+
+    // Drain the unnumbered prespawn record even on overflow or a bad model:
+    // the reliable stream can carry "cmd spawn" immediately after it.
+    let mut state = Entity::default();
+    HWCL_ReadBaseline(&mut state, 0);
+    let slot = *F.num_statics;
+    if slot >= MAX_STATICS {
+        return Host_TryPacketPrint(c"Too many HexenWorld static entities\n".as_ptr());
+    }
+
+    *F.num_statics = slot + 1;
+    let e = F.statics.add(slot as usize * F.stride);
+    ptr::write_bytes(e, 0, F.stride);
+    field!(e, baseline, Base).values = Values {
+        model: state.model as i16, frame: state.frame as u8, colormap: state.colormap as u8,
+        skin: state.skin as u8, scale: state.scale as u8, drawflags: state.drawflags as u8,
+        abslight: state.abslight as u8, origin: state.origin, angles: state.angles,
+        ..Values::default()
+    };
+    if msg_badread != 0 { return 0; }
+    if !(0..MODELS).contains(&state.model) {
+        report!(Host_TryPacketPrint, c"HexenWorld static has bad model index %d\n", state.model);
+        return 0;
+    }
+    report!(Host_TryPacketDebug, c"HexenWorld static %d: model %d frame %d scale %d\n",
+            slot + 1, state.model, state.frame, state.scale);
+    activate_static(e, true)
 }
 
 #[export_name = "CL_TryBeginSounds"]
@@ -1788,14 +2139,11 @@ unsafe extern "C" fn build_world() -> i32 {
 pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
     extern "C" {
         fn Host_TryPacketMap(text: *const c_char) -> i32;
-        fn Host_TryPacketDebug(text: *const c_char) -> i32;
         fn Host_TryPacketTrace(text: *const c_char) -> i32;
         fn Host_TryResetMapReport() -> i32;
         fn Host_TryServerBanner(text: *const c_char, local: i32) -> i32;
         fn Host_TryStatChanged(stat: i32, old: i32, new: i32) -> i32;
         fn Host_TryInventoryCount(id: i32, count: i32) -> i32;
-        fn Host_TryPlaque(index: i32) -> i32;
-        fn CL_PacketStyle(index: i32, map: *const c_char);
         fn CL_RecalcView();
         fn CL_PacketPause(paused: i32);
         fn CDAudio_Pause();
@@ -1811,15 +2159,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Host_TryPollMessage(result: *mut i32) -> i32;
         fn Host_TrySendNop() -> i32;
         fn Sys_DoubleTime() -> f64;
-        fn Host_TrySound(ent: i32, channel: i32, sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
-        fn Host_TryStaticSound(sound: *mut u8, org: *mut f32, volume: f32, attenuation: f32) -> i32;
-        fn Host_TryStopSound(ent: i32, channel: i32) -> i32;
-        fn Host_TryUpdateSound(ent: i32, channel: i32, org: *mut f32) -> i32;
-        fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
-        fn Host_TryAddEfrags(entity: *mut u8) -> i32;
         fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
-        fn SCR_CenterPrint(text: *const c_char);
         fn Cbuf_AddText(text: *const c_char);
         fn SbarQ_Finale(text: *const c_char);
         fn SbarQ_FinaleQuakeMaps(text: *const c_char);
@@ -1840,8 +2181,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         static mut menu_disabled_mouse: i32;
         fn IN_ActivateMouse();
         fn CL_SignonReply();
-        fn CL_LatchFixAngle();
-        fn Sbar_Changed();
         fn SbarQ_Intermission();
         fn V_ParseDamage();
         fn CL_ParseTEnt();
@@ -1850,7 +2189,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Fog_ParseServerMessage();
         fn CL_DemoKeys_Clear();
         fn D_ShowLoadingSize();
-        fn SB_InvChanged();
         fn CL_StopPlayback();
         fn CL_NextDemo();
         fn SCR_BeginLoadingPlaque();
@@ -1877,14 +2215,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BadEntity | BadModel | Truncated | Unsupported | BadRemoval | MissingModel |
             InvalidMessage | ReliableMessage | NotNop => return packet_error(&packet),
             Particles => checked!(particles(packet.cmd, None)),
-            Sound => checked!(Host_TrySound(
-                packet.x, packet.y, *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.a[0], packet.a[1])),
-            StaticSound => checked!(Host_TryStaticSound(
-                *F.samples.add(packet.z as usize), packet.origin.as_mut_ptr(), packet.x as f32, packet.y as f32)),
-            StopSound => checked!(Host_TryStopSound(
-                packet.x, packet.y)),
-            UpdateSound => checked!(Host_TryUpdateSound(
-                packet.x, packet.y, packet.origin.as_mut_ptr())),
+            Sound | StaticSound | StopSound | UpdateSound => checked!(packet.sound.play(action, false)),
             Scores | AllocateItems => {
                 let (bytes, name) = if action == Scores {
                     (*F.maxclients as usize * core::mem::size_of::<Score>(), c"scores")
@@ -1908,7 +2239,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 invoke!(IN_ActivateMouse);
             }
             LoadSound => checked!(load_sound(packet.s, packet.index, packet.sounds - 1)),
-            Center => checked!(Host_TryText(SCR_CenterPrint, packet.s)),
+            Display => checked!(display(packet.cmd, 0)),
             Stuff => checked!(Host_TryText(Cbuf_AddText, packet.s)),
             Finale => checked!(Host_TryText(SbarQ_Finale, packet.s)),
             MapsFinale => checked!(Host_TryText(SbarQ_FinaleQuakeMaps, packet.s)),
@@ -1918,7 +2249,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Translate => checked!(CL_TryNewTranslation(packet.x)),
             NewEntity => checked!(Host_TryIndex(CL_Muzzle_NewEntity, packet.num)),
             Removed => checked!(Host_TryIndex(CL_Muzzle_Removed, packet.num)),
-            Static => checked!(Host_TryAddEfrags(F.statics.add(packet.x as usize * F.stride))),
+            Static => checked!(activate_static(F.statics.add(packet.x as usize * F.stride), false)),
             LoadWorld => checked!(load_world(F.map_name, packet.s, F.models.add(1))),
             LoadModel => checked!(Host_TryLoadModel(packet.s, F.models.add(packet.index as usize))),
             FindModel => checked!(Host_TryFindModel(packet.s, F.models.add(packet.index as usize))),
@@ -1934,10 +2265,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Fog => invoke!(Fog_ParseServerMessage),
             DemoBarrier => invoke!(CL_DemoKeys_Clear),
             Progress => invoke!(D_ShowLoadingSize),
-            InventoryChanged => {
-                if packet.x != 0 { invoke!(Sbar_Changed); }
-                if packet.y != 0 { invoke!(SB_InvChanged); }
-            }
+            InventoryChanged => checked!(inventory_changed(packet.x, packet.y)),
             SkipDemo => {
                 invoke!(CL_StopPlayback);
                 invoke!(CL_NextDemo);
@@ -1959,7 +2287,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 report!(Host_TryPacketMap, c"Server protocol: %i%s\n", cl_protocol, suffix.as_ptr());
             }
             Stat => checked!(Host_TryStatChanged(packet.x, packet.y, (*F.stats)[packet.x as usize])),
-            Style => CL_PacketStyle(packet.x, packet.s),
             Pause => {
                 let paused = *F.paused != 0;
                 if paused {
@@ -1977,9 +2304,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 CL_RecalcView();
             }
             ModName => report!(Host_TryPacketDebug, c"Server gamedir: %s\n", F.mod_name),
-            Plaque => checked!(Host_TryPlaque(packet.x)),
-            BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.z),
-            BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.z),
+            BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.sound.index),
+            BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.sound.index),
             Skin => checked!(Host_TryPlayerSkin(packet.num - 1)),
             InventoryCount => checked!(Host_TryInventoryCount(packet.x, packet.y)),
             BeginInfo => {

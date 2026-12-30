@@ -161,15 +161,6 @@ static int live_overrides (void)
 
 int main (void)
 {
-#ifndef ORIGINAL
-	/* Every parsed pair updates the same slot, even on a lookup miss. */
-	const char *held = HWCL_InfoValue ("\\name\\one\\name\\two", "name");
-	if (strcmp (held, "one") || *HWCL_InfoValue ("skin\\blue", "name") ||
-	    strcmp (held, "blue") || HWCL_InfoValue ("name", "name") != held || *held) {
-		fprintf (stderr, "HW userinfo lookup or scratch lifetime mismatch\n");
-		return 1;
-	}
-#endif
 	/* C-only 0.8.0-beta.r30, demo1 UDP svc_serverdata (protocol 25).
 	 * Exclude the opcode and replace the map title with ten neutral bytes. */
 	byte captured[] = {

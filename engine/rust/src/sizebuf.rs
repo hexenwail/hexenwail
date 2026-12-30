@@ -9,6 +9,8 @@
 // (often as a global) and Rust only mutates the fields and backing storage
 // supplied through the existing ABI.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int};
 #[cfg(feature = "sizebuf")]
 use core::ffi::{c_uint, c_void};
@@ -38,17 +40,61 @@ extern "C" {
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
-    fn memset(dst: *mut c_void, value: c_int, n: usize) -> *mut c_void;
     fn strlen(s: *const c_char) -> usize;
 }
 
-// These are the sizebuf entry points themselves, and only they are gated: see
-// the note above PRINT_TERMONLY.
 #[cfg(feature = "sizebuf")]
-#[inline]
-unsafe fn clear(buf: &mut SizeBufC) {
-    buf.cursize = 0;
-    buf.overflowed = 0;
+#[forbid(unsafe_code)]
+mod policy {
+    use super::{c_char, c_int, SizeBufC};
+
+    pub(super) fn hunk_size(length: c_int) -> c_int {
+        length.max(256)
+    }
+
+    pub(super) fn clear(buf: &mut SizeBufC) {
+        buf.cursize = 0;
+        buf.overflowed = 0;
+    }
+
+    pub(super) enum Overflow {
+        Forbidden,
+        TooLarge,
+        Restart,
+    }
+
+    // Return just the diagnostic arguments, never a borrow across CON_Printf.
+    pub(super) fn overflow(
+        buf: &SizeBufC,
+        length: c_int,
+    ) -> Option<(Overflow, *const c_char, c_int, c_int)> {
+        if buf.cursize.wrapping_add(length) <= buf.maxsize {
+            return None;
+        }
+        let kind = if buf.allowoverflow == 0 {
+            Overflow::Forbidden
+        } else if length > buf.maxsize {
+            Overflow::TooLarge
+        } else {
+            Overflow::Restart
+        };
+        let name = if buf.name.is_null() {
+            c"unnamed buffer".as_ptr()
+        } else {
+            buf.name
+        };
+        Some((kind, name, buf.cursize, buf.maxsize))
+    }
+
+    pub(super) fn reserve(buf: &mut SizeBufC, length: c_int, restart: bool) -> *mut u8 {
+        if restart {
+            clear(buf);
+            buf.overflowed = 1;
+        }
+        let data = buf.data.wrapping_offset(buf.cursize as isize);
+        buf.cursize = buf.cursize.wrapping_add(length);
+        data
+    }
 }
 
 /// `sizebuf_t` from engine/h2shared/sizebuf.h.
@@ -132,6 +178,11 @@ pub extern "C" fn SizeBufC_offsetof_name() -> usize {
 }
 
 /// `SZ_Init` -- preserve the caller-owned structure and allocation boundary.
+///
+/// # Safety
+/// `buf` must be aligned and writable, including across any hunk allocation.
+/// Supply disjoint storage for `length` bytes, or null on the engine thread
+/// with the hunk allocator available. No previous contents are required.
 #[cfg(feature = "sizebuf")]
 #[no_mangle]
 pub unsafe extern "C" fn SZ_Init(
@@ -139,93 +190,81 @@ pub unsafe extern "C" fn SZ_Init(
     data: *mut u8,
     mut length: c_int,
 ) {
-    // C uses memset(buf, 0, sizeof(*buf)) before inspecting data.
-    memset(
-        buf.cast::<c_void>(),
-        0,
-        core::mem::size_of::<SizeBufC>(),
-    );
-    let buf = &mut *buf;
-
-    if !data.is_null() {
-        buf.data = data;
-        buf.maxsize = length;
+    // SAFETY: the entire descriptor is writable, including its padding.
+    // The allocator can observe the cleared state; retain no borrow over it.
+    unsafe { buf.write_bytes(0, 1) };
+    let data = if data.is_null() {
+        length = policy::hunk_size(length);
+        // SAFETY: the hunk is available and the label has static storage.
+        unsafe { Hunk_AllocName(length, c"sizebuf".as_ptr()).cast::<u8>() }
     } else {
-        if length < 256 {
-            length = 256;
-        }
-        buf.data = Hunk_AllocName(length, c"sizebuf".as_ptr()).cast::<u8>();
-        buf.maxsize = length;
+        data
+    };
+    // SAFETY: the caller keeps the descriptor live through allocation.
+    unsafe {
+        (*buf).data = data;
+        (*buf).maxsize = length;
     }
 }
 
 /// `SZ_Clear` -- clear logical contents, not the backing bytes.
+///
+/// # Safety
+/// `buf` must be an initialized, aligned, exclusively accessible descriptor.
 #[cfg(feature = "sizebuf")]
 #[no_mangle]
 pub unsafe extern "C" fn SZ_Clear(buf: *mut SizeBufC) {
-    clear(&mut *buf);
+    // SAFETY: the descriptor is exclusively accessible; no data bytes are read.
+    policy::clear(unsafe { &mut *buf });
 }
 
 /// `SZ_GetSpace` -- return an interior pointer into the caller's buffer.
+///
+/// # Safety
+/// On the engine thread, provide a live initialized descriptor with a cursor
+/// within its writable backing store. `length` must be nonnegative and the
+/// cursor sum representable as a C int. A non-null name must be a C string.
+/// Grant exclusive descriptor access outside diagnostics; any returning
+/// callback must leave a valid buffer with room for the restart.
 #[cfg(feature = "sizebuf")]
 #[no_mangle]
 pub unsafe extern "C" fn SZ_GetSpace(buf: *mut SizeBufC, length: c_int) -> *mut c_void {
-    let buf = &mut *buf;
+    use policy::Overflow;
 
-    // C's addition is an int expression.  Valid engine calls stay in range;
-    // wrapping here avoids introducing Rust's debug-only overflow panic in the
-    // standalone harness while retaining the original comparison.
-    if buf.cursize.wrapping_add(length) > buf.maxsize {
-        if buf.allowoverflow == 0 {
-            Sys_Error(
-                c"SZ_GetSpace: overflow without allowoverflow set\n%s: currently %d of %d, requested %d"
-                    .as_ptr(),
-                if buf.name.is_null() {
-                    c"unnamed buffer".as_ptr()
-                } else {
-                    buf.name
-                },
-                buf.cursize,
-                buf.maxsize,
-                length,
-            );
+    // SAFETY: the descriptor is readable until this inspection finishes.
+    let overflow = policy::overflow(unsafe { &*buf }, length);
+    let restart = overflow.is_some();
+    if let Some((kind, name, used, capacity)) = overflow {
+        // SAFETY: name is terminated; the remaining varargs are C ints in
+        // format order. No descriptor or storage borrow spans a callback.
+        unsafe {
+            match kind {
+                Overflow::Forbidden => Sys_Error(
+                    c"SZ_GetSpace: overflow without allowoverflow set\n%s: currently %d of %d, requested %d"
+                        .as_ptr(),
+                    name, used, capacity, length,
+                ),
+                Overflow::TooLarge => Sys_Error(
+                    c"SZ_GetSpace: %i is > full buffer size (%s, %d)".as_ptr(),
+                    length, name, capacity,
+                ),
+                Overflow::Restart => CON_Printf(
+                    PRINT_TERMONLY,
+                    c"SZ_GetSpace: overflow\n%s: currently %d of %d, requested %d\n".as_ptr(),
+                    name, used, capacity, length,
+                ),
+            }
         }
-
-        if length > buf.maxsize {
-            Sys_Error(
-                c"SZ_GetSpace: %i is > full buffer size (%s, %d)".as_ptr(),
-                length,
-                if buf.name.is_null() {
-                    c"unnamed buffer".as_ptr()
-                } else {
-                    buf.name
-                },
-                buf.maxsize,
-            );
-        }
-
-        CON_Printf(
-            PRINT_TERMONLY,
-            c"SZ_GetSpace: overflow\n%s: currently %d of %d, requested %d\n".as_ptr(),
-            if buf.name.is_null() {
-                c"unnamed buffer".as_ptr()
-            } else {
-                buf.name
-            },
-            buf.cursize,
-            buf.maxsize,
-            length,
-        );
-        clear(buf);
-        buf.overflowed = 1;
     }
-
-    let data = buf.data.offset(buf.cursize as isize);
-    buf.cursize = buf.cursize.wrapping_add(length);
-    data.cast::<c_void>()
+    // SAFETY: exclusive descriptor access resumes after any diagnostic.
+    policy::reserve(unsafe { &mut *buf }, length, restart).cast()
 }
 
 /// `SZ_Write` -- copy bytes into the space returned by SZ_GetSpace.
+///
+/// # Safety
+/// Uphold `SZ_GetSpace`'s contract. `data` supplies `length` readable bytes
+/// disjoint from the destination, still live after any overflow diagnostic.
 #[cfg(feature = "sizebuf")]
 #[no_mangle]
 pub unsafe extern "C" fn SZ_Write(
@@ -233,24 +272,43 @@ pub unsafe extern "C" fn SZ_Write(
     data: *const c_void,
     length: c_int,
 ) {
-    let dst = SZ_GetSpace(buf, length);
-    memcpy(dst, data, length as usize);
+    // SAFETY: the caller supplies a valid descriptor and reservation size.
+    let dst = unsafe { SZ_GetSpace(buf, length) };
+    if length != 0 {
+        // SAFETY: the reservation and disjoint input cover the same byte count.
+        unsafe { memcpy(dst, data, length as usize) };
+    }
 }
 
 /// `SZ_Print` -- append a C string, replacing an existing trailing NUL.
+///
+/// # Safety
+/// Uphold `SZ_GetSpace`'s contract for the appended bytes. The last used
+/// byte, if any, must be initialized. `data` must be a disjoint, stable C
+/// string whose size including the terminator fits a C int.
 #[cfg(feature = "sizebuf")]
 #[no_mangle]
 pub unsafe extern "C" fn SZ_Print(buf: *mut SizeBufC, data: *const c_char) {
-    let len = (strlen(data) as c_int).wrapping_add(1);
-    let buf_ref = &*buf;
-
-    if buf_ref.cursize == 0 || *buf_ref.data.offset(buf_ref.cursize as isize - 1) != 0 {
-        let dst = SZ_GetSpace(buf, len);
-        memcpy(dst, data.cast::<c_void>(), len as usize);
+    // SAFETY: data is terminated and the descriptor's cursor is in bounds.
+    let len = (unsafe { strlen(data) } as c_int).wrapping_add(1);
+    let (base, used) = unsafe { ((*buf).data, (*buf).cursize) };
+    // SAFETY: a nonempty buffer has an initialized final byte.
+    let replace = used != 0 && unsafe { *base.add(used as usize - 1) == 0 };
+    if !replace {
+        // SAFETY: the whole string including NUL is a valid SZ_Write input.
+        unsafe { SZ_Write(buf, data.cast(), len) };
+        return;
+    }
+    // SAFETY: reuse the last NUL, so the reservation excludes one byte.
+    let dst = unsafe { SZ_GetSpace(buf, len - 1) }.cast::<u8>();
+    // SAFETY: reload the live base after the potentially reentrant diagnostic.
+    if dst == unsafe { (*buf).data } {
+        // A restart discarded the old terminator. C backs up before the
+        // buffer here. Keep its in-buffer bytes, warning and cursor only.
+        // SAFETY: the suffix and reservation both cover len - 1 bytes.
+        unsafe { memcpy(dst.cast(), data.add(1).cast(), (len - 1) as usize) };
     } else {
-        // The C source asks for len - 1 bytes, then backs the returned pointer
-        // up over the previous terminator before copying the full string.
-        let dst = SZ_GetSpace(buf, len - 1).offset(-1);
-        memcpy(dst, data.cast::<c_void>(), len as usize);
+        // SAFETY: the old NUL and new reservation form one writable span.
+        unsafe { memcpy(dst.sub(1).cast(), data.cast(), len as usize) };
     }
 }

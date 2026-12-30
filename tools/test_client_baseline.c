@@ -14,19 +14,39 @@ viddef_t vid;
 sizebuf_t net_message;
 
 static qmodel_t model;
-static byte colors[256];
+static byte colors[64 * 256];
 static entity_t *linked;
 static jmp_buf bad_model;
 static char diagnostic[256];
+static int cancel_link;
+int con_ormask;
+static int print_mask, talk_count, cancel_print;
+static char centered[128];
+
+void Record_LocalSound (const char *name)
+{
+	assert (!strcmp (name, "misc/talk.wav"));
+	talk_count++;
+}
+
+void SCR_CenterPrint (const char *text)
+{
+	snprintf (centered, sizeof(centered), "%s", text);
+}
 
 void R_AddEfrags (entity_t *ent)
 {
+	if (cancel_link)
+		Host_EndGame ("static link cancelled");
 	assert(!linked);
 	linked = ent;
 }
 
 void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
+	print_mask = con_ormask;
+	if (cancel_print)
+		Host_EndGame ("print cancelled");
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(diagnostic, sizeof(diagnostic), fmt, ap);
@@ -65,7 +85,7 @@ static int h2_packet(int command, int len)
 static void aligned(void);
 static void parse_static(int hw)
 {
-	if (hw) { HWCL_ParseStatic(); aligned(); }
+	if (hw) { assert(!HWCL_TryStatic()); aligned(); }
 	else assert(h2_packet(svc_spawnstatic, net_message.cursize - 1));
 }
 /* Entity 767 (only on HW packet baselines), model 300, distinct high-bit
@@ -122,6 +142,25 @@ static void statics (int hw, int js)
 	cl.num_statics = MAX_STATIC_ENTITIES;
 	parse_static(hw);
 	assert(!linked && cl.num_statics == MAX_STATIC_ENTITIES && strstr(diagnostic, "Too many"));
+
+	if (!hw) return;
+	start(0, 0);
+	cl.worldmodel = NULL;
+	parse_static(1);
+	assert(!linked && cl.num_statics == 1 && ent->model == &model);
+	cl.worldmodel = &model;
+	start(0, 0);
+	cl.model_precache[300] = NULL;
+	parse_static(1);
+	assert(!linked && cl.num_statics == 1 && !ent->model && ent->frame == 255);
+	cl.model_precache[300] = &model;
+
+	start(0, 0);
+	cancel_link = 1;
+	assert(HWCL_TryStatic() == 3);
+	cancel_link = 0;
+	assert(!linked && cl.num_statics == 1 && ent->model == &model);
+	aligned();
 }
 
 static void invalid_model (int js, int index)
@@ -141,7 +180,7 @@ static void invalid_model (int js, int index)
 	if (!js) {
 		MSG_BeginReading();
 		cl.num_statics = 0;
-		HWCL_ParseStatic();
+		assert(!HWCL_TryStatic());
 		aligned();
 		assert(!linked && cl.num_statics == 1 && strstr(diagnostic, "bad model index"));
 	}
@@ -182,7 +221,7 @@ static void packet_baselines (void)
 	assert(state->frame == 255 && state->colormap == -1 && state->abslight == -1);
 	start(0, 0);
 	net_message.cursize -= 2; /* final angle missing */
-	HWCL_ParseStatic();
+	assert(!HWCL_TryStatic());
 	assert(msg_badread && msg_readcount == 16 && !linked && cl.num_statics == 1);
 }
 
@@ -191,9 +230,12 @@ static sfx_t *sound_sfx;
 static vec3_t sound_origin;
 static float sound_vol, sound_atten;
 static sfx_t test_sfx;
+static int cancel_static_sound;
 
 void S_StaticSound (sfx_t *sfx, vec3_t origin, float vol, float attenuation)
 {
+	if (cancel_static_sound)
+		Host_EndGame ("static sound cancelled");
 	sound_calls++;
 	sound_sfx = sfx;
 	memcpy (sound_origin, origin, sizeof (vec3_t));
@@ -331,17 +373,17 @@ static void test_hw_sound_channel (void)
 		memset (snd_channels, 0, sizeof(snd_channels));
 		cl.sound_precache[5] = NULL;
 		packet_begin (buf, n);
-		HWCL_ParseSound ();
+		assert (!HWCL_TrySound (svc_sound));
 		assert (!ch->sfx && msg_readcount == n);
 		cl.sound_precache[5] = &test_sfx;
 		for (int cut = 0; cut < n; cut++)
 		{
 			packet_begin (buf, cut);
-			HWCL_ParseSound ();
+			assert (!HWCL_TrySound (svc_sound));
 			assert (msg_badread && !ch->sfx && msg_readcount <= cut);
 		}
 		packet_begin (buf, n + 1);
-		HWCL_ParseSound ();
+		assert (!HWCL_TrySound (svc_sound));
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_stufftext);
 		assert (ch->sfx == &test_sfx && ch->end == 512 && ch->origin[2] == 3);
 		assert (ch->master_vol == ((flags & 2) ? 128 : 255));
@@ -353,15 +395,15 @@ static void test_hw_sound_channel (void)
 		for (int cut = 0; cut < n; cut++)
 		{
 			packet_begin (buf, cut);
-			HWCL_ParseSoundPosition ();
+			assert (!HWCL_TrySound (svc_sound_update_pos));
 			assert (msg_badread && ch->origin[2] == 3);
 		}
 		packet_begin (buf, n + 1);
-		HWCL_ParseSoundPosition ();
+		assert (!HWCL_TrySound (svc_sound_update_pos));
 		assert (!msg_badread && MSG_ReadByte () == svc_stufftext);
 		assert (!memcmp (ch->origin, moved, sizeof(moved)));
 		packet_begin (buf, n);
-		HWCL_ParseStopSound ();
+		assert (!HWCL_TrySound (svc_stopsound));
 		assert (!msg_badread && msg_readcount == 2);
 		assert (!ch->sfx && !ch->end);
 	}
@@ -371,7 +413,7 @@ static void test_hw_sound_channel (void)
 		byte packet[] = {0x63, 0xc9, 0, 128, 2, 13, 0, 235, 255, 41, 0};
 		cl.sound_precache[2] = &test_sfx;
 		packet_begin (packet, sizeof(packet));
-		HWCL_ParseSound ();
+		assert (!HWCL_TrySound (svc_sound));
 		assert (ch->sfx && ch->entnum == 300 && ch->entchannel == 3);
 		S_UpdateSoundPos (300, 3, moved);
 		assert (!memcmp (ch->origin, moved, sizeof(moved)));
@@ -379,12 +421,52 @@ static void test_hw_sound_channel (void)
 		assert (!ch->sfx);
 		cl.sound_precache[2] = NULL;
 	}
+
+	/* svc_player_sound is sent without playerinfo for an unseen player.
+	 * Keep the next opcode aligned even for rejected slots and samples. */
+	const int last = HWCL_MAX_CLIENTS - 1;
+	const int sample = MAX_SOUNDS - 1;
+	const struct { int slot, index, audible; } cases[] = {
+		{0, 0, 0}, {0, -1, 0}, {0, MAX_SOUNDS, 0}, {0, 42, 0},
+		{HWCL_MAX_CLIENTS, sample, 0}, {255, sample, 0},
+		{0, sample, 1}, {last, sample, 1},
+	};
+	cl.maxclients = HWCL_MAX_CLIENTS;
+	cl.sound_precache[0] = cl.sound_precache[sample] = &test_sfx;
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+	{
+		int n = 0;
+		buf[n++] = cases[i].slot;
+		put_short (buf, &n, -12);
+		put_short (buf, &n, 20);
+		put_short (buf, &n, 33);
+		put_short (buf, &n, cases[i].index);
+		buf[n] = svc_stufftext;
+		memset (snd_channels, 0, sizeof(snd_channels));
+		for (int cut = 0; cut < n; cut++)
+		{
+			packet_begin (buf, cut);
+			assert (!HWCL_TrySound (HW_SVC_PLAYER_SOUND));
+			assert (msg_badread && msg_readcount <= cut && !ch->sfx);
+		}
+		packet_begin (buf, n + 1);
+		assert (!HWCL_TrySound (HW_SVC_PLAYER_SOUND));
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_stufftext);
+		assert (!!ch->sfx == cases[i].audible);
+		if (!cases[i].audible) continue;
+		assert (ch->sfx == &test_sfx && ch->entnum == cases[i].slot + 1 && ch->entchannel == 2);
+		assert (ch->origin[0] == -1.5f && ch->origin[1] == 2.5f && ch->origin[2] == 4.125f);
+		assert (ch->master_vol == 255 && ch->dist_mult == 0.001f);
+		S_StopSound (ch->entnum, 2);
+	}
+	cl.sound_precache[0] = cl.sound_precache[sample] = NULL;
+	cl.maxclients = 0;
 }
 
 static int parse_static_sound (int hw)
 {
 	if (!hw) return h2_packet(svc_spawnstaticsound, net_message.cursize);
-	HWCL_ParseStaticSound ();
+	assert (!HWCL_TrySound (svc_spawnstaticsound));
 	return !msg_badread;
 }
 
@@ -451,12 +533,23 @@ static void test_static_sound_units (void)
 	cl.sound_precache[5] = NULL;
 	n = 6; buf[n++] = 5; buf[n++] = 128; buf[n++] = 64;
 	packet_begin (buf, n);
-	HWCL_ParseStaticSound ();
+	assert (!HWCL_TrySound (svc_spawnstaticsound));
 	assert (sound_calls == 0);
 	buf[6] = 0;
 	packet_begin (buf, n);
-	HWCL_ParseStaticSound ();
+	assert (!HWCL_TrySound (svc_spawnstaticsound));
 	assert (sound_calls == 0);
+
+	/* Recovery must leave the following command for the caller. */
+	cl.sound_precache[5] = &test_sfx;
+	buf[6] = 5;
+	buf[n] = HW_SVC_NOP;
+	packet_begin (buf, n + 1);
+	cancel_static_sound = 1;
+	assert (HWCL_TrySound (svc_spawnstaticsound) == 3);
+	cancel_static_sound = 0;
+	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == HW_SVC_NOP);
+	cl.sound_precache[5] = NULL;
 }
 
 static void put_float (byte *buf, int *n, float value)
@@ -675,7 +768,7 @@ static void check_plaque (int index, const char *expected)
 
 	packet_begin (packet, sizeof(packet));
 	plaque_message = "stale";
-	CL_ReadPlaque ();
+	assert (!CL_TryDisplay (svc_plaque, true));
 	assert (!strcmp (plaque_message, expected));
 	assert (!msg_badread && msg_readcount == 2 && MSG_ReadByte () == 0x5a);
 	plaque_message = "stale";
@@ -694,39 +787,155 @@ static void plaques (void)
 	byte truncated[1] = {(byte) 1};
 	packet_begin (truncated, sizeof(truncated));
 	plaque_message = "stale";
-	CL_ReadPlaque ();
+	assert (!CL_TryDisplay (svc_plaque, true));
 	assert (!strcmp (plaque_message, "") && msg_badread && msg_readcount == 0);
 	plaque_message = "stale";
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
 }
 
-static void inventory_masks (void)
+static void hw_skipped_presentation (void)
 {
-	/* Sparse high bytes, including both sign bits. Each selected byte
-	 * must consume exactly one input byte, never the following opcode. */
-	for (unsigned groups = 0; groups < 256; groups++)
-	{
-		byte buf[10] = {(byte) groups};
-		unsigned expected[2] = {0, 0};
-		int sc1, sc2, n = 1;
-		for (unsigned i = 0; i < 8; i++)
-		{
-			if (!(groups & (1u << i))) continue;
-			buf[n++] = (byte) (0x80 + i);
-			expected[i / 4] |= (0x80u + i) << (8 * (i % 4));
-		}
-		buf[n] = svc_nop;
-		packet_begin (buf, n + 1);
-		CL_ReadInventoryMasks (&sc1, &sc2);
-		assert (!msg_badread && msg_readcount == n);
-		assert ((unsigned) sc1 == expected[0] && (unsigned) sc2 == expected[1]);
-		for (int cut = 0; cut < n; cut++)
-		{
-			packet_begin (buf, cut);
-			CL_ReadInventoryMasks (&sc1, &sc2);
-			assert (msg_badread && msg_readcount == cut);
+	/* Wire widths from HexenWorld shared/protocol.h. Three recognized
+	 * notifications have no payload; unknown services must not be claimed. */
+	static const byte widths[256] = {
+		[30] = 9,
+		[36] = 3, [69] = 3, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
+		[79] = 2, [80] = 2, [81] = 2, [82] = 2, [83] = 1
+	};
+	for (int service = 0; service < 256; service++) {
+		int n = widths[service];
+		int handled = n != 0 || service == 27 || service == 28 || service == 33;
+		byte wire[10] = {31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
+		wire[n] = svc_nop;
+		packet_begin (wire, n + 1);
+		assert (!!HWCL_SkipPresentation (service) == handled);
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+		for (int cut = 0; cut < n; cut++) {
+			packet_begin (wire, cut);
+			assert (HWCL_SkipPresentation (service));
+			/* Ping ends with a short. DM info and intermission still
+			 * read trailing bytes after an incomplete short. */
+			int consumed = service == 36 && cut == 2 ? 1 : cut;
+			assert (msg_badread && msg_readcount == consumed);
 		}
 	}
+}
+
+static void scoreboard_updates (void)
+{
+	static scoreboard_t scores[2];
+	byte wire[6];
+	cl.maxclients = 2;
+	cl.scores = scores;
+	for (int slot = 0; slot <= 2; slot++) {
+		int n = 0;
+		wire[n++] = slot;
+		put_short (wire, &n, -32768 + slot);
+		wire[n] = svc_nop;
+		packet_begin (wire, n + 1);
+		assert (h2_packet (svc_updatefrags, n) == (slot < 2));
+		assert (msg_readcount == (slot < 2 ? n + 1 : 2));
+		if (slot < 2) {
+			assert (scores[slot].frags == -32768 + slot);
+			scores[slot].frags = 0;
+		}
+		packet_begin (wire, n + 1);
+		HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+		if (slot < 2) assert (scores[slot].frags == -32768 + slot);
+		n = 1;
+		put_float (wire, &n, 13.25f + slot);
+		wire[n] = svc_nop;
+		packet_begin (wire, n + 1);
+		HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+	}
+	assert (scores[0].frags == -32768 && scores[1].frags == -32767);
+	assert (scores[0].entertime == 13.25f && scores[1].entertime == 14.25f);
+	assert (!scores[0].playerclass && !scores[1].playerclass);
+
+	/* HW writes the reader's sentinel on a short value, not stale data. */
+	wire[0] = 1;
+	packet_begin (wire, 2);
+	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	assert (msg_badread && msg_readcount == 1 && scores[1].frags == -1);
+	packet_begin (wire, 4);
+	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	assert (msg_badread && msg_readcount == 1 && scores[1].entertime == 0);
+
+	cl.scores = NULL;
+	packet_begin (wire, sizeof(wire));
+	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	assert (!msg_badread && MSG_ReadByte () == svc_nop);
+	packet_begin (wire, 3);
+	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	assert (!msg_badread && msg_readcount == 3);
+	cl.maxclients = 0;
+}
+
+static void display_messages (void)
+{
+	byte center[] = {'a', '\n', 'b', 0, svc_nop};
+	byte chat[] = {3, '%', 's', 0, svc_nop};
+	byte indexed[] = {0, 3, 0, svc_nop};
+	byte name[] = {3, 1, svc_nop};
+	static scoreboard_t scores[2];
+
+	packet_begin (center, sizeof(center));
+	assert (!CL_TryDisplay (svc_centerprint, true));
+	assert (!strcmp (centered, "a\nb") && MSG_ReadByte () == svc_nop);
+	packet_begin (center, sizeof(center));
+	centered[0] = 0;
+	assert (h2_packet (svc_centerprint, 4) && !strcmp (centered, "a\nb"));
+
+	packet_begin (chat, sizeof(chat));
+	assert (!HWCL_TryPrint (HW_SVC_PRINT));
+	assert (!strcmp (diagnostic, "%s") && print_mask == 256 && !con_ormask);
+	assert (talk_count == 1 && MSG_ReadByte () == svc_nop);
+	packet_begin (indexed, sizeof(indexed));
+	assert (!HWCL_TryPrint (HW_SVC_INDEXED_PRINT));
+	assert (!strcmp (diagnostic, "last") && !print_mask && MSG_ReadByte () == svc_nop);
+	indexed[1] = 4;
+	packet_begin (indexed, sizeof(indexed));
+	assert (!HWCL_TryPrint (HW_SVC_INDEXED_PRINT));
+	assert (!strcmp (diagnostic, "last") && MSG_ReadByte () == svc_nop);
+
+	cl.maxclients = 2;
+	cl.scores = NULL;
+	packet_begin (name, sizeof(name));
+	assert (!HWCL_TryPrint (HW_SVC_NAME_PRINT) && talk_count == 1);
+	cl.scores = scores;
+	strcpy (scores[1].name, "ranger");
+	packet_begin (name, sizeof(name));
+	assert (!HWCL_TryPrint (HW_SVC_NAME_PRINT));
+	assert (!strcmp (diagnostic, "ranger") && talk_count == 2 && MSG_ReadByte () == svc_nop);
+	name[1] = 2;
+	packet_begin (name, sizeof(name));
+	assert (!HWCL_TryPrint (HW_SVC_NAME_PRINT) && talk_count == 2);
+	cl.scores = NULL;
+	cl.maxclients = 0;
+
+	packet_begin (chat, 3);
+	assert (!HWCL_TryPrint (HW_SVC_PRINT) && msg_badread && talk_count == 2);
+	packet_begin (chat, sizeof(chat));
+	cancel_print = 1;
+	assert (HWCL_TryPrint (HW_SVC_PRINT) == 3);
+	cancel_print = 0;
+	assert (!con_ormask && talk_count == 3 && MSG_ReadByte () == svc_nop);
+}
+
+static int hud_order, cancel_hud;
+
+void Sbar_Changed (void)
+{
+	hud_order = 1;
+	if (cancel_hud)
+		Host_EndGame ("HUD refresh cancelled");
+}
+
+void SB_InvChanged (void)
+{
+	hud_order = hud_order * 10 + 2;
 }
 
 static void hw_inventory (void)
@@ -758,47 +967,150 @@ static void hw_inventory (void)
 	cl.v.weapon = 42;
 	cl.ex_inventory->item_cnt[0] = 99;
 	packet_begin (buf, n + 1);
-	HWCL_ParseInventoryUpdate ();
+	realtime = 42.5;
+	hwcl_teleport_until = 0;
+	hud_order = 0;
+	assert (!HWCL_ParseInventoryUpdate ());
+	assert (hud_order == 12 && hwcl_teleport_until == 44.5);
 	assert (!msg_badread && msg_readcount == n);
 	assert (cl.v.health == -13 && cl.v.weapon == 42 && cl.v.bluemana == 17);
 	assert (cl.v.cnt_torch == 3 && cl.v.cnt_invincibility == 4);
 	assert (cl.ex_inventory->item_cnt[0] == 99 && cl.v.artifact_active == 7);
 	assert (cl.v.artifact_low == 201 && cl.v.cameramode == 33 && cl.v.inventory == 77);
-	assert (cl.v.movetype == 5 && hwcl_local_movetype == 5);
-	assert (cl.v.hasted == 1.5f && hwcl_local_hasted == 1.5f && cl.v.rings_active == 192);
+	assert (cl.v.movetype == 5 && hwcl_local.movetype == 5);
+	assert (cl.v.hasted == 1.5f && hwcl_local.hasted == 1.5f && cl.v.rings_active == 192);
 	assert (cl.v.rings_low == 9 && cl.v.armor_amulet == 11 && cl.v.ring_regeneration == 12);
 	assert (cl.v.max_health == 320 && cl.v.max_mana == 88 && cl.v.flags == 1024);
 	packet_begin (buf, n - 1);
-	HWCL_ParseInventoryUpdate ();
+	assert (!HWCL_ParseInventoryUpdate ());
 	assert (msg_badread);
 	/* An empty update must not copy unrelated view state into prediction. */
 	cl.v.movetype = 0;
 	cl.v.hasted = 0;
 	buf[0] = 0;
 	packet_begin (buf, 1);
-	HWCL_ParseInventoryUpdate ();
+	realtime += 1;
+	assert (!HWCL_ParseInventoryUpdate ());
+	assert (hwcl_teleport_until == 44.5);
 	assert (!msg_badread && msg_readcount == 1);
-	assert (hwcl_local_movetype == 5 && hwcl_local_hasted == 1.5f);
+	assert (hwcl_local.movetype == 5 && hwcl_local.hasted == 1.5f);
+
+	/* A failed status-bar callback must not enter the inventory callback. */
+	buf[1] = svc_nop;
+	packet_begin (buf, 2);
+	hud_order = 0;
+	cancel_hud = 1;
+	assert (HWCL_ParseInventoryUpdate () == 3);
+	cancel_hud = 0;
+	assert (hud_order == 1 && !msg_badread && MSG_ReadByte () == svc_nop);
+}
+
+static void lightstyles (void)
+{
+	byte record[MAX_STYLESTRING + 16];
+	for (int hw = 0; hw <= 1; hw++)
+	{
+		for (int i = 0; i < MAX_LIGHTSTYLES; i++)
+		{
+			lightstyle_t *style = &cl_lightstyle[i];
+			record[0] = i;
+			memcpy (record + 1, "2azz", 5);
+			record[6] = svc_nop;
+			memset (style, 0, sizeof(*style));
+			packet_begin (record, 7);
+			if (hw) {
+				assert (CL_ReadLightstyle (true));
+				assert (!msg_badread && MSG_ReadByte () == svc_nop);
+			} else {
+				assert (h2_packet (svc_lightstyle, 6));
+			}
+			assert (style->length == 4 && !strcmp (style->map, "2azz"));
+			assert (style->average == 'q' && style->peak == 'z');
+		}
+
+		/* Discard excess frames, not the following command. */
+		record[0] = 255;
+		memset (record + 1, 'm', MAX_STYLESTRING - 1);
+		memset (record + MAX_STYLESTRING, 'z', 8);
+		record[MAX_STYLESTRING + 8] = 0;
+		record[MAX_STYLESTRING + 9] = svc_nop;
+		packet_begin (record, MAX_STYLESTRING + 10);
+		if (hw) {
+			assert (CL_ReadLightstyle (true));
+			assert (!msg_badread && MSG_ReadByte () == svc_nop);
+		} else {
+			assert (h2_packet (svc_lightstyle, MAX_STYLESTRING + 9));
+		}
+		assert (cl_lightstyle[255].length == MAX_STYLESTRING - 1);
+		assert (!cl_lightstyle[255].map[MAX_STYLESTRING - 1]);
+		assert (cl_lightstyle[255].average == 'm' && cl_lightstyle[255].peak == 'm');
+	}
+	packet_begin (record, 0);
+	assert (!CL_ReadLightstyle (true) && msg_badread && !msg_readcount);
+	assert (cl_lightstyle[255].length == MAX_STYLESTRING - 1);
+	packet_begin (record, 1);
+	assert (CL_ReadLightstyle (true) && msg_badread && msg_readcount == 1);
+	assert (!cl_lightstyle[255].length && cl_lightstyle[255].peak == 'l');
 }
 
 static void hw_hud (void)
 {
 	int stats[MAX_CL_STATS] = {0};
-	int flags = 0x104;
-	vec3_t angles;
+	extern int view_latches;
+	extern vec3_t latched_angles;
+	int flags = 0x104, entity = 1;
+	int latches = view_latches;
+	cl.viewentity = 7;
+	cl.viewent.drawflags = 0x20;
 	byte buf[] = {31, 255, 32, 1, 2, 3, 4, 0, 254, 255, 255, 255,
-		      0x81, 4, 32, 192, 224, svc_stufftext};
+		      0x81, 4, 32, 192, 224, 0xd3, 0xfe, 0xff, svc_stufftext};
 	packet_begin (buf, sizeof(buf));
 	HWCL_ReadStat (stats, true);
 	HWCL_ReadStat (stats, false); /* discard invalid index and its long */
 	HWCL_ReadStat (stats, false);
 	assert (stats[31] == 255 && stats[0] == -2);
-	CL_ReadViewFlags (&flags, false);
-	CL_ReadViewFlags (&flags, true);
-	assert (flags == 0x181);
-	HWCL_ReadViewAngles (angles);
-	assert (angles[0] == 45 && angles[1] == -90 && angles[2] == -45);
+	cl.time = 10;
+	v_punchangles[0][0] = 1;
+	v_punchangles[0][1] = 2;
+	v_punchangles[0][2] = 3;
+	HWCL_ReadView (HW_SVC_SMALLKICK, &entity, &flags);
+	assert (cl.punchangle[0] == -2 && !cl.punchangle[1] && !cl.punchangle[2]);
+	assert (cl.punchtime == 10 && v_punchangles[1][2] == 3);
+	cl.time = 11;
+	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
+	cl.time = 12;
+	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
+	assert (cl.punchangle[0] == -4 && cl.punchtime == 11);
+	assert (v_punchangles[0][0] == -4 && v_punchangles[1][0] == -2);
+	assert (msg_readcount == 12 && !msg_badread && view_latches == latches);
+	assert (entity == 1 && flags == 0x104);
+	HWCL_ReadView (HW_SVC_SET_VIEW_FLAGS, &entity, &flags);
+	HWCL_ReadView (HW_SVC_CLEAR_VIEW_FLAGS, &entity, &flags);
+	assert (flags == 0x181 && cl.viewent.drawflags == 0x20);
+	HWCL_ReadView (HW_SVC_SETANGLE, &entity, &flags);
+	assert (cl.viewangles[0] == 45 && cl.viewangles[1] == -90 && cl.viewangles[2] == -45);
+	assert (!memcmp (latched_angles, cl.viewangles, sizeof(vec3_t)));
+	HWCL_ReadView (HW_SVC_SET_VIEW_TINT, &entity, &flags);
+	assert (cl.viewent.colorshade == 0xd3);
+	HWCL_ReadView (HW_SVC_SETVIEW, &entity, &flags);
+	assert (entity == -2 && cl.viewentity == 7 && view_latches == latches + 1);
 	aligned ();
+	for (int cut = 0; cut < 3; cut++) {
+		packet_begin (buf + 14, cut);
+		HWCL_ReadView (HW_SVC_SETANGLE, &entity, &flags);
+		assert (msg_badread && msg_readcount == cut && view_latches == latches + 2 + cut);
+		assert (!memcmp (latched_angles, cl.viewangles, sizeof(vec3_t)));
+	}
+	packet_begin (buf, 1);
+	HWCL_ReadView (HW_SVC_SETVIEW, &entity, &flags);
+	assert (msg_badread && !msg_readcount && entity == -1 && cl.viewentity == 7);
+	packet_begin (buf, 0);
+	HWCL_ReadView (HW_SVC_SET_VIEW_TINT, &entity, &flags);
+	assert (msg_badread && cl.viewent.colorshade == 255);
+	HWCL_ReadView (HW_SVC_SET_VIEW_FLAGS, &entity, &flags);
+	assert (flags == -1);
+	HWCL_ReadView (HW_SVC_CLEAR_VIEW_FLAGS, &entity, &flags);
+	assert (!flags && cl.viewent.drawflags == 0x20);
 	buf[0] = 255;
 	packet_begin (buf, 2);
 	HWCL_ReadStat (stats, true);
@@ -809,16 +1121,288 @@ static void hw_hud (void)
 	assert (msg_badread && stats[1] == -1 && msg_readcount == 1);
 }
 
+/* The standalone replay links the checked parser, not host_vm.inc. */
+void CL_NewTranslation (int slot)
+{
+	extern int CL_TryNewTranslation (int);
+	assert (CL_TryNewTranslation (slot) == 0);
+}
+
+static void userinfo (int slot, const char *info)
+{
+	byte wire[1024] = {slot, 1, 2, 3, 4};
+	int n = 5 + strlen(info) + 1;
+	assert (n < sizeof(wire));
+	memcpy (wire + 5, info, n - 5);
+	wire[n] = svc_nop;
+	packet_begin (wire, n + 1);
+	HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO);
+	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+}
+
+static void appearance (const char *skin, int playerclass, int top, int bottom)
+{
+	char info[256];
+	snprintf (info, sizeof(info), "playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d\\skin\\%s",
+			playerclass, top, bottom, skin);
+	userinfo (0, info);
+}
+
+static void reliable_commands (void)
+{
+	static const byte expected[] = "\004new\0\004say \"two  words\"\0\004spawn 1 2";
+	byte data[sizeof(expected) + 1];
+	sizebuf_t *message = &hwcl_netchan.message;
+	SZ_Init (message, data, sizeof(expected));
+	data[sizeof(expected)] = 0xa5;
+	HWCL_StringCmd ("new");
+	hwcl_state = hwcl_disconnected;
+	assert (!HWCL_ForwardCommand ("kill"));
+	HWCL_SetInfo ("name", "offline");
+	hwcl_state = hwcl_connecting;
+	assert (!HWCL_ForwardCommand ("kill"));
+	HWCL_SetInfo ("name", "pending");
+	assert (message->cursize == 5);
+	hwcl_state = hwcl_connected;
+	assert (HWCL_ForwardCommand ("say \"two  words\""));
+	MSG_WriteStringCmd (message, "spawn ");
+	SZ_Print (message, "1 2");
+	assert (!message->overflowed && message->cursize == sizeof(expected));
+	assert (!memcmp (data, expected, sizeof(expected)) && data[sizeof(expected)] == 0xa5);
+
+	/* Only the opcode fits. The text reservation restarts the buffer;
+	 * the netchan uses the overflow flag to reject this payload. */
+	message->allowoverflow = true;
+	message->cursize--;
+	HWCL_StringCmd ("new");
+	assert (message->overflowed && message->cursize == 4 && !memcmp (data, "new", 4));
+	assert (data[sizeof(expected)] == 0xa5);
+	hwcl_state = hwcl_disconnected;
+	memset (message, 0, sizeof(*message));
+}
+
+static void hw_handshake_deadlines (void)
+{
+	hwcl_handshake_t state = {0};
+	assert (HWCL_HandshakeStep (&state, 100, true) == 1);
+	assert (HWCL_HandshakeStep (&state, 105, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 105.25, false) == 2);
+	assert (HWCL_HandshakeStep (&state, 110.25, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 110.5, false) == 3);
+	assert (HWCL_HandshakeStep (&state, 115, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 115.25, false) == -1);
+
+	/* A delayed poll can retry at exactly 15 seconds, never after. */
+	assert (HWCL_HandshakeStep (&state, 200, true) == 1);
+	assert (HWCL_HandshakeStep (&state, 215, false) == 2);
+	assert (HWCL_HandshakeStep (&state, 215, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 221, false) == -1);
+	assert (HWCL_HandshakeStep (&state, 221, true) == 1);
+	assert (HWCL_HandshakeStep (&state, 226, false) == 0);
+}
+
+static void hw_connectionless_replies (void)
+{
+	byte wire[] = {255, 255, 255, 255, 'n', '%', 's', 0, 42};
+	const char *text = NULL;
+	for (int pending = 0; pending <= 1; ++pending) {
+		wire[4] = 'n';
+		packet_begin (wire, sizeof(wire));
+		assert (!HWCL_ReadReply (pending, &text) && text && !strcmp (text, "%s"));
+		assert (MSG_ReadByte () == 42 && !msg_badread);
+		wire[4] = 'j';
+		packet_begin (wire, sizeof(wire));
+		assert (HWCL_ReadReply (pending, &text) == pending);
+		assert (!text && msg_readcount == 5 && !msg_badread);
+	}
+	wire[4] = '?';
+	packet_begin (wire, sizeof(wire));
+	assert (!HWCL_ReadReply (true, &text) && !text && msg_readcount == 5);
+	wire[4] = 'n';
+	for (int cut = 4; cut < 8; ++cut) {
+		text = "stale";
+		packet_begin (wire, cut);
+		assert (!HWCL_ReadReply (true, &text) && !text);
+		assert (msg_badread && msg_readcount == cut);
+	}
+}
+
+static void hw_connect_packet (void)
+{
+	char packet[512], long_value[96];
+	const char expected[] = "\377\377\377\377connect 1 \"\\name\\A\200B\\playerclass\\5"
+		"\\topcolor\\10\\bottomcolor\\2\\*cap\\A\"\n";
+	const char *off[] = {"", "0"};
+	for (int i = 0; i < 2; ++i) {
+		int n = HWCL_BuildConnect (packet, 1, "A\\\200\"B", 5, 0x1a2, off[i]);
+		assert (n == sizeof(expected) - 1 && !memcmp (packet, expected, sizeof(expected)));
+	}
+	HWCL_BuildConnect (packet, 0, "p", -1, 0, "\\\"");
+	assert (!strcmp (packet, "\377\377\377\377connect 0 \"\\name\\p\\playerclass\\-1"
+		"\\topcolor\\0\\bottomcolor\\0\\spectator\\\\*cap\\A\"\n"));
+	memset (long_value, 'x', sizeof(long_value));
+	long_value[0] = '\\';
+	long_value[1] = '"';
+	long_value[sizeof(long_value) - 1] = 0;
+	HWCL_BuildConnect (packet, 0, long_value, 1, 0, long_value);
+	const char *name = strstr (packet, "\\name\\");
+	const char *spec = strstr (packet, "\\spectator\\");
+	assert (name && strspn (name + 6, "x") == 31);
+	assert (spec && strspn (spec + 11, "x") == 47);
+	byte data[160];
+	sizebuf_t *message = &hwcl_netchan.message;
+	SZ_Init (message, data, sizeof(data));
+	hwcl_state = hwcl_connected;
+	HWCL_SetInfo ("name", "A\\\200\"B");
+	HWCL_SetInfo ("bottomcolor", long_value);
+	static const byte live[] = "\004setinfo \"name\" \"A\200B\"\0"
+		"\004setinfo \"bottomcolor\" \""
+		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"";
+	assert (message->cursize == sizeof(live) && !memcmp (data, live, sizeof(live)));
+	hwcl_state = hwcl_disconnected;
+	memset (message, 0, sizeof(*message));
+}
+
 static void hw_appearance (void)
 {
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
-	assert (HWCL_SetPlayerPresentation (0, "paladin", 0, -1, 11));
+	static scoreboard_t scores[HWCL_MAX_CLIENTS];
+	cl.scores = scores;
+	cl.maxclients = HWCL_MAX_CLIENTS;
+
+	/* A model can arrive after playerinfo but before userinfo. Defer the
+	 * palette copy until then and don't repeat it for an unchanged slot. */
+	entity_t early = {0};
+	colors[sizeof(colors) - 1] = 73;
+	HWCL_ApplyPlayerPresentation (1, &early);
+	assert (scores[1].playerclass == 1 && hwcl_player_presentation[1].translation_dirty);
+	assert (early.sourcecolormap == scores[1].translations && early.colormap == early.sourcecolormap);
+	assert (early.colormap[sizeof(colors) - 1] == 0);
+	early.model = &model;
+	HWCL_ApplyPlayerPresentation (1, &early);
+	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
+	colors[sizeof(colors) - 1] = 0;
+	HWCL_ApplyPlayerPresentation (1, &early);
+	assert (early.colormap[sizeof(colors) - 1] == 73);
+	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
+	HWCL_ApplyPlayerPresentation (2, &cl_entities[3]);
+	assert (scores[2].playerclass == 4 && hwcl_player_presentation[2].translation_dirty);
+
+	appearance ("paladin.pcx", 0, -1, 11);
+	assert (p->translation_dirty && cl_entities[1].colormap == scores[0].translations);
+	assert (!strcmp (p->skin, "paladin"));
 	assert (p->playerclass == 1 && p->topcolor == 0 && p->bottomcolor == 0);
 	p->translation_dirty = false;
-	assert (!HWCL_SetPlayerPresentation (0, "paladin", 1, 0, 0));
+	appearance ("paladin", 1, 0, 0);
 	assert (!p->translation_dirty);
-	assert (HWCL_SetPlayerPresentation (0, "paladin", 1, 10, 1));
+	appearance ("paladin", 1, 10, 1);
 	assert (p->translation_dirty && p->topcolor == 10 && p->bottomcolor == 1);
+	appearance ("paladin.pcx", 1, 10, 1);
+	assert (p->translation_dirty); /* A duplicate cannot clear pending work. */
+	p->translation_dirty = false;
+	appearance ("pal", 1, 10, 1);
+	assert (p->translation_dirty);
+	assert (!strcmp (p->skin, "pal"));
+	p->translation_dirty = false;
+	appearance ("pal", MAX_PLAYER_CLASS, 10, 1);
+	assert (p->translation_dirty);
+	assert (p->playerclass == MAX_PLAYER_CLASS);
+
+	const struct { const char *input, *expected; } names[] = {
+		{"", "base"}, {".hidden", "base"}, {"a..b", "base"},
+		{"clan/", "base"}, {"clan/.pcx", "base"}, {"clan\\mage", "clan"},
+		{"clan.v2/mage", "clan.v2/mage"}, {"clan/mage.red.pcx", "clan/mage.red"},
+		{"mage.", "mage"}, {"m\200ge.pcx", "m\200ge"},
+	};
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		appearance (names[i].input, MAX_PLAYER_CLASS + 1, 1, 10);
+		assert (!strcmp (p->skin, names[i].expected) && p->playerclass == 1);
+	}
+	for (const char *c = ":<>\"|?*\001\037\177"; *c; c++) {
+		char bad[] = {'a', *c, 'b', 0};
+		appearance (bad, 1, 1, 10);
+		assert (!strcmp (p->skin, "base"));
+	}
+	char limit[MAX_QPATH + 1];
+	memset (limit, 'x', MAX_QPATH);
+	limit[MAX_QPATH] = 0;
+	appearance (limit, 1, 1, 10);
+	assert (!strcmp (p->skin, "base"));
+	limit[MAX_QPATH - 1] = 0;
+	appearance (limit, 1, 1, 10);
+	assert (!strcmp (p->skin, limit));
+
+	userinfo (31, "\\name\\one\\name\\two\\topcolor\\ +10x\\bottomcolor\\2"
+			"\\skin\\mage.pcx\\skin\\other\\playerclass\\3\\playerclass\\1");
+	p = &hwcl_player_presentation[31];
+	assert (!strcmp (scores[31].name, "one") && !strcmp (p->skin, "mage"));
+	assert (scores[31].colors == 0xa2 && scores[31].playerclass == 3);
+	p->translation_dirty = false;
+	byte packed[] = {31, (3 << 5) | 31, svc_nop};
+	packet_begin (packed, sizeof(packed));
+	HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+	assert (!msg_badread && MSG_ReadByte () == svc_nop && !p->translation_dirty);
+	assert (hwcl_server_state.playerlevel[31] == 31);
+	packed[1] = 5 << 5;
+	packet_begin (packed, 2);
+	HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+	assert (p->translation_dirty && scores[31].playerclass == 5);
+	assert (!hwcl_server_state.playerlevel[31] && scores[31].colors == 0xa2);
+	assert (!strcmp (p->skin, "mage") && !strcmp (scores[31].name, "one"));
+	packet_begin (packed, 1);
+	HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+	assert (msg_badread && msg_readcount == 1 && scores[31].playerclass == 1);
+	assert (hwcl_server_state.playerlevel[31] == 31);
+	userinfo (31, "name\\12345678901234567890123456789012345");
+	assert (!strcmp (scores[31].name, "1234567890123456789012345678901"));
+	assert (!scores[31].colors && !strcmp (p->skin, "base"));
+	userinfo (31, "name\\\\name\\ignored");
+	assert (!scores[31].name[0]);
+	userinfo (31, "name\\old");
+	userinfo (31, "name");
+	assert (!scores[31].name[0]);
+	byte partial[] = {31, 0, 0, 0, 0, 'n', 'a', 'm', 'e', '\\', 'x'};
+	packet_begin (partial, sizeof(partial));
+	HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO);
+	assert (msg_badread && !strcmp (scores[31].name, "x"));
+	userinfo (32, "name\\outside");
+	cl.maxclients = 31;
+	for (int i = 0; i < 2; i++) {
+		userinfo (31, "name\\ignored");
+		packet_begin (packed, sizeof(packed));
+		HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS);
+		assert (!msg_badread && MSG_ReadByte () == svc_nop);
+		assert (hwcl_server_state.playerlevel[31] == 31 && !strcmp (scores[31].name, "x"));
+		cl.scores = NULL;
+		cl.maxclients = HWCL_MAX_CLIENTS;
+	}
+	cl.maxclients = 0;
+}
+
+static void player_view_baseline (void)
+{
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0}, discard = {0};
+	byte wire[] = {31, 0, 0, 8, 0, 240, 255, 24, 0, 42, HW_SVC_NOP};
+	int dead = 0, crouched = 0;
+	int old_view = cl.viewentity;
+	entity_t *view = &cl_entities[7];
+	entity_state3_t saved = view->baseline;
+	cl.viewentity = 7;
+	view->baseline.flags = 0x40;
+	view->baseline.origin[0] = 99;
+	packet_begin (wire, sizeof(wire));
+	assert (!HWCL_ReadPlayer (players, &discard, 0, &dead, &crouched));
+	assert (MSG_ReadByte () == HW_SVC_NOP && !msg_badread);
+	HWCL_PublishPlayerView (players, 0);
+	HWCL_PublishPlayerView (players, 33);
+	HWCL_PublishPlayerView (players, 1); /* inactive */
+	assert (view->baseline.flags == 0x40 && view->baseline.origin[0] == 99);
+	HWCL_PublishPlayerView (players, 32);
+	assert (view->baseline.flags == (0x40 | BE_ON));
+	assert (view->baseline.origin[0] == 1 && view->baseline.origin[1] == -2
+			&& view->baseline.origin[2] == 3);
+	view->baseline = saved;
+	cl.viewentity = old_view;
 }
 
 int main (void)
@@ -827,15 +1411,23 @@ int main (void)
 	const int hw[] = {24, 25, 26, 100};
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
+	lightstyles ();
+	scoreboard_updates ();
+	hw_skipped_presentation ();
 	hw_hud ();
+	reliable_commands ();
+	hw_handshake_deadlines ();
+	hw_connect_packet ();
+	hw_connectionless_replies ();
 	hw_appearance ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();
 	world_fx ();
 	particles ();
 	plaques ();
-	inventory_masks ();
+	display_messages ();
 	hw_inventory ();
+	player_view_baseline ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];
 		for (int opt = 0; opt <= 1; opt++) {

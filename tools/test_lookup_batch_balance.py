@@ -225,14 +225,14 @@ def check(t, work):
 
 
 MUTANTS = [
-    ("batch", "DEPTH = DEPTH.saturating_sub(1);", "DEPTH = DEPTH.wrapping_sub(1);"),
-    ("batch", "    DEPTH = 0;\n    RESETS", "    RESETS"),
+    ("batch", "self.depth = self.depth.saturating_sub(1);", "self.depth = self.depth.wrapping_sub(1);"),
+    ("batch", "    self.depth = 0;\n            self.resets", "    self.resets"),
     ("plaque", "\tif (scr_loadbatch && scr_loadbatch_resets == FS_LookupBatchResets ())\n\t\treturn;",
      "\tif (scr_loadbatch)\n\t\treturn;"),
     ("plaque", "\tif (scr_loadbatch && scr_loadbatch_resets == FS_LookupBatchResets ())\n\t\tFS_LookupBatchEnd ();",
      "\tif (scr_loadbatch)\n\t\tFS_LookupBatchEnd ();"),
     ("plaque", "\tscr_loadbatch = false;\n}", "}"),
-    ("recovery", "    FS_LookupBatchReset();\n    0\n}", "    0\n}"),
+    ("recovery", "    unsafe { FS_LookupBatchReset(); }\n    0\n}", "    0\n}"),
     ("glmodel", "\tFS_LookupBatchEnd ();\n\treturn loaded;", "\treturn loaded;"),
     ("model", "\tFS_LookupBatchBegin ();\n\tloaded", "\tloaded"),
     ("glmodel", "\treturn Mod_LoadModelBatched (mod, crash);", "\treturn Mod_LoadModel (mod, crash);"),

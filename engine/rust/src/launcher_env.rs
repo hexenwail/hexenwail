@@ -4,6 +4,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 
 #![cfg(all(unix, not(target_os = "emscripten")))]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 // sys_launcherenv.h's POSIX protocol. The C stack holds the saved variables
 // across SDL_OpenURL and error reporting. No reference to getenv storage can
@@ -30,53 +31,101 @@ extern "C" {
     fn free(ptr: *mut c_void);
 }
 
-unsafe fn assign(name: *const c_char, value: *const c_char) {
-    if value.is_null() { unsetenv(name); } else { setenv(name, value, 1); }
+mod names {
+    #![forbid(unsafe_code)]
+    use super::PREFIX;
+
+    // Consume one token (including its delimiter) from the private copy.
+    // Skip empty or oversized keys without consuming a slot.
+    pub(super) fn take(list: &mut [u8], original: &mut [u8; 160]) -> (usize, bool) {
+        let size = list.iter().position(|&b| b == b' ').unwrap_or(list.len() - 1);
+        list[size] = 0;
+        let fits = size != 0 && PREFIX.len() + size < original.len();
+        if fits {
+            original[PREFIX.len()..=PREFIX.len() + size].copy_from_slice(&list[..=size]);
+        }
+        (size + 1, fits)
+    }
 }
 
+/// # Safety
+/// Serialize environment access; name and any non-null value are C strings.
+unsafe fn assign(name: *const c_char, value: *const c_char) {
+    // SAFETY: POSIX copies the value during the call; retain no getenv borrow.
+    if value.is_null() {
+        unsafe { unsetenv(name); }
+    } else {
+        unsafe { setenv(name, value, 1); }
+    }
+}
+
+/// # Safety
+/// Provide exclusive, writable Saved storage, unmoved until Reapply, and
+/// serialize all environment access during this launcher transaction.
 #[no_mangle]
 pub unsafe extern "C" fn LauncherEnv_Restore(saved: *mut Saved) {
-    (*saved).n = 0;
-    let list = getenv(c"HEXENWAIL_LAUNCHER_ENV".as_ptr());
+    // SAFETY: initialize the count even on early return; query a literal key.
+    unsafe { (*saved).n = 0; }
+    let list = unsafe { getenv(c"HEXENWAIL_LAUNCHER_ENV".as_ptr()) };
     if list.is_null() { return; }
-    let len = CStr::from_ptr(list).count_bytes();
+    // SAFETY: no environment operation intervenes before copying the string.
+    let len = unsafe { CStr::from_ptr(list) }.count_bytes();
     if len == 0 || len >= 512 { return; }
-    let buf = (&raw mut (*saved).buf).cast::<u8>();
-    copy_nonoverlapping(list.cast(), buf, len + 1);
+    // SAFETY: the terminated list fits the distinct 512-byte field. Never
+    // form a reference to the rest of the uninitialized C stack record.
+    let buf = unsafe { (&raw mut (*saved).buf).cast::<u8>() };
+    unsafe { copy_nonoverlapping(list.cast(), buf, len + 1); }
     let mut original = [0u8; 160];
     original[..PREFIX.len()].copy_from_slice(PREFIX);
     let mut start = 0;
     let mut n = 0;
-    for end in 0..=len {
-        if end != len && *buf.add(end) != b' ' { continue; }
-        *buf.add(end) = 0;
-        let name = buf.add(start).cast::<c_char>();
-        let size = end - start;
-        start = end + 1;
-        if size == 0 || PREFIX.len() + size >= original.len() { continue; }
+    while start <= len {
+        // SAFETY: only borrow the unparsed suffix, through the copied NUL.
+        // Earlier names remain disjoint and stable even after setenv.
+        let name = unsafe { buf.add(start) }.cast::<c_char>();
+        let tail = unsafe { core::slice::from_raw_parts_mut(name.cast(), len + 1 - start) };
+        let (consumed, fits) = names::take(tail, &mut original);
+        start += consumed;
+        if !fits { continue; }
         // Nested launchers can record a key twice. Never save the already
         // restored value as the launcher's own value on the second hit.
-        if (0..n).any(|i| CStr::from_ptr((*saved).name[i]) == CStr::from_ptr(name)) { continue; }
-        copy_nonoverlapping(name.cast(), original.as_mut_ptr().add(PREFIX.len()), size + 1);
-        let value = getenv(name);
-        (*saved).name[n] = name;
-        (*saved).ours[n] = if value.is_null() { null_mut() } else { strdup(value) };
-        assign(name, getenv(original.as_ptr().cast()));
+        // SAFETY: take terminated this key; only the first n slots are live.
+        if (0..n).any(|i| unsafe { CStr::from_ptr((*saved).name[i]) == CStr::from_ptr(name) }) {
+            continue;
+        }
+        // SAFETY: n < MAX. Duplicate getenv storage before the next lookup;
+        // both keys point outside the environment and include their NUL.
+        unsafe {
+            let value = getenv(name);
+            (*saved).name[n] = name;
+            (*saved).ours[n] = if value.is_null() { null_mut() } else { strdup(value) };
+            assign(name, getenv(original.as_ptr().cast()));
+        }
         n += 1;
         if n == MAX { break; }
     }
-    (*saved).n = n as i32;
+    // SAFETY: publish exactly the initialized prefix.
+    unsafe { (*saved).n = n as i32; }
 }
 
+/// # Safety
+/// Pass the exclusive, unmoved Restore record with environment access serialized.
 #[no_mangle]
 pub unsafe extern "C" fn LauncherEnv_Reapply(saved: *mut Saved) {
-    for i in 0..(*saved).n as usize {
-        let value = (*saved).ours[i];
-        assign((*saved).name[i], value);
-        if !value.is_null() {
-            free(value.cast());
-            (*saved).ours[i] = null_mut();
+    // SAFETY: Restore initialized this prefix and kept the keys in saved.buf.
+    let n = unsafe { (*saved).n };
+    for i in 0..n as usize {
+        // SAFETY: each non-null strdup allocation is released once after
+        // setenv has copied it. No references into saved span the call.
+        unsafe {
+            let value = (*saved).ours[i];
+            assign((*saved).name[i], value);
+            if !value.is_null() {
+                free(value.cast());
+                (*saved).ours[i] = null_mut();
+            }
         }
     }
-    (*saved).n = 0;
+    // SAFETY: no owned values remain.
+    unsafe { (*saved).n = 0; }
 }

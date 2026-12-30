@@ -5,12 +5,33 @@
 // Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::{
     cvar::CvarC,
     net_loop_h2::{QSocket, NET_NAMELEN},
     sizebuf::SizeBufC,
 };
 use core::{ffi::c_char, ptr};
+
+mod initial {
+    #![forbid(unsafe_code)]
+
+    use super::{ptr, SizeBufC};
+    #[cfg(not(feature = "h2ded_target"))]
+    use crate::net_loop_h2::{HostCache, QSockAddr};
+
+    pub(super) const MESSAGE: SizeBufC = SizeBufC {
+        allowoverflow: 0, overflowed: 0, data: ptr::null_mut(), maxsize: 0,
+        cursize: 0, name: ptr::null(),
+    };
+
+    #[cfg(not(feature = "h2ded_target"))]
+    pub(super) const HOST: HostCache = HostCache {
+        name: [0; 16], map: [0; 16], cname: [0; 32], users: 0,
+        maxusers: 0, driver: 0, ldriver: 0, addr: QSockAddr::zeroed(),
+    };
+}
 
 // The driver tables and C callers share this storage with both Rust targets.
 macro_rules! globals {
@@ -27,7 +48,7 @@ globals! {
     net_hostport: i32 = 0;
     DEFAULTnet_hostport: i32 = 26900;
     my_tcpip_address: [c_char; NET_NAMELEN] = [0; NET_NAMELEN];
-    net_message: SizeBufC = unsafe { core::mem::zeroed() };
+    net_message: SizeBufC = initial::MESSAGE;
     net_activeconnections: i32 = 0;
     messagesSent: i32 = 0;
     messagesReceived: i32 = 0;
@@ -46,7 +67,7 @@ globals! {
     slistSilent: i32 = 0;
     slistLocal: i32 = 1;
     hostCacheCount: i32 = 0;
-    hostcache: [crate::net_loop_h2::HostCache; 8] = unsafe { core::mem::zeroed() };
+    hostcache: [crate::net_loop_h2::HostCache; 8] = [initial::HOST; 8];
     net_connect_no_response: i32 = 0;
 }
 
@@ -54,7 +75,14 @@ use crate::server_client_h2::{host_client, svs};
 
 // Drivers can observe and change host_client. Reset it for each sweep and
 // advance the live pointer, leaving it one past the final slot on return.
+/// # Safety
+/// The engine thread must own the live server state and client cursor.
+/// `svs.clients` must cover `svs.maxclients` slots for this sweep.
 pub unsafe fn begin_clients() -> usize {
-    host_client = svs.clients;
-    svs.maxclients as usize
+    // SAFETY: these globals are accessed together without any intervening
+    // callback. Only copy the base pointer, never borrow the client array.
+    let (clients, count) = unsafe { (svs.clients, svs.maxclients) };
+    // SAFETY: the engine thread owns the cursor.
+    unsafe { host_client = clients };
+    count as usize
 }
