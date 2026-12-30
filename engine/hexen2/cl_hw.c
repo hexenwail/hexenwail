@@ -551,16 +551,15 @@ static void HWCL_Reconnect (void)
 {
 	HWCL_CancelDownload ();
 	S_StopAllSounds (true);
+	Con_Printf ("reconnecting...\n");
 
 	if (hwcl_state == hwcl_connected)
 	{
-		Con_Printf ("reconnecting...\n");
-		HWCL_StringCmd ("new");
+		HWCL_RequestSignon (&hwcl_netchan, NULL);
 		return;
 	}
 
 	/* No live connection: redo the whole handshake from the stored address. */
-	Con_Printf ("reconnecting...\n");
 	HWCL_Disconnect ();
 	HWCL_Handshake (true);
 }
@@ -1802,9 +1801,7 @@ static void HWCL_ConnectionlessPacket (void)
 	MSG_BeginReadingFrom (&hw_net_message);
 	if (HWCL_ReadReply (hwcl_state == hwcl_connecting, &text))
 	{
-		HWNetchan_Setup (&hwcl_netchan, &hw_net_from);
-		HWCL_StringCmd ("new");
-		HWNetchan_Transmit (&hwcl_netchan, 0, NULL);
+		HWCL_RequestSignon (&hwcl_netchan, &hw_net_from);
 		hwcl_state = hwcl_connected;
 		hwcl_last_received = realtime;
 		Con_Printf ("HexenWorld connection accepted.\n");
