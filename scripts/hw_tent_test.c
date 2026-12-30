@@ -2142,6 +2142,26 @@ static void test_muzzle_hooks (void)
 		}
 	}
 
+	/* The replay AngleVectors stub returns an axis-aligned right vector.
+	 * Exercise all components, including a fractional launch time. */
+	{
+		const vec3_t pos = {10, -20, 30}, right = {.25f, -.5f, .75f};
+		hwcl_rain_t rain = HWCL_RainFlight (17, 91, 255, 91, HWCL_TEntDirection);
+		for (n = 0; n < 3; ++n)
+		{
+			hwcl_explosion_t drop = {0};
+			vec3_t expected;
+			VectorMA (pos, n == 0 ? 0 : n == 1 ? 7 : -7, right, expected);
+			HWCL_InitRainDrop (&drop, pos, &rain, 12.125, right, n, 91);
+			expect (!memcmp (expected, drop.origin, sizeof(expected)) &&
+				!memcmp (rain.flight.velocity, drop.velocity, sizeof(vec3_t)) &&
+				!memcmp (rain.flight.angles, drop.angles, sizeof(vec3_t)) &&
+				drop.scale == (n ? 1 : 91) && drop.exflags == HWEX_COLLIDE &&
+				drop.startTime == 12.125 && drop.endTime == 12.125 + 255 * .3 / 240,
+				"rain offsets position without changing trajectory or lifetime", n);
+		}
+	}
+
 	for (i = 0; i < sizeof(flyers) / sizeof(flyers[0]); i++)
 	{
 		int type = flyers[i].type, ok = 1;
