@@ -1093,6 +1093,21 @@ static void test_walk_requests (void)
 	CHECK (sent_cmd ("download sound/misc/talk.wav"),
 		"the sound walk did not prefix the path");
 
+	/* Resume across a gap and a path that only exceeds MAX_QPATH after
+	 * prefixing. Never request a truncated version of that sound. */
+	memset (hwcl_sound_names[3], 'x', MAX_QPATH - 1);
+	q_strlcpy (hwcl_sound_names[4], "misc/next.wav", MAX_QPATH);
+	hwcl_sound_count = 5;
+	rec_reset ();
+	HWCL_RequestNextDownload ();
+	CHECK (console_said ("Refusing to download unsafe path"), "long sound was not rejected");
+	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download sound/misc/next.wav"),
+		"sound walk did not resume after the missing and oversized entries");
+	rec_reset ();
+	HWCL_RequestNextDownload ();
+	CHECK (rec_loadsounds_calls == 1 && sent_cmd ("modellist 7 0"),
+		"sound walk did not advance to models after the final request");
+
 	rec_reset ();
 	HWCL_CancelDownload ();
 	stub_fs_fileexists = 1;		/* all present */

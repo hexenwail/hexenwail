@@ -40,6 +40,33 @@ pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
         && path.split(|&b| b == b'/').all(download_component)) as c_int
 }
 
+/// # Safety
+/// `names` contains `count` terminated MAX_QPATH rows. The cursor and
+/// sound path scratch are exclusive. C consumes the result before resuming.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_NextPrecacheFile(
+    names: *const [c_char; 64], count: c_int, models: c_int, cursor: &mut c_int,
+    sound: &mut core::mem::MaybeUninit<[u8; 70]>,
+) -> *const c_char {
+    *cursor = (*cursor).max(1);
+    while *cursor < count {
+        let row = &*names.add(*cursor as usize);
+        *cursor += 1;
+        if row[0] == 0 { continue; }
+        if models != 0 {
+            if row[0] == b'*' as c_char { continue; } // inline brush
+            return row.as_ptr();
+        }
+        // Preserve the full prefixed name: the path policy must reject
+        // overlong requests rather than opening a truncated sibling.
+        let dst = sound.as_mut_ptr().cast::<u8>();
+        core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
+        core::ptr::copy_nonoverlapping(row.as_ptr().cast(), dst.add(6), row.len());
+        return dst.cast();
+    }
+    core::ptr::null()
+}
+
 // Matches hwcl_block_t. No file or console callback runs while the packet
 // cursor is borrowed. Even ignored and over-limit payloads must be consumed.
 #[repr(i32)]

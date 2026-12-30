@@ -172,22 +172,30 @@ static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 	return false;
 }
 
+extern const char *HWCL_NextPrecacheFile (const char names[][MAX_QPATH], int count,
+		int models, int *cursor, char *sound);
+
+/* Yield to the filesystem only after the cursor has advanced past the file. */
+static qboolean HWCL_StartNextPrecacheFile (hwcl_dltype_t type)
+{
+	char sound[MAX_QPATH + sizeof("sound/") - 1];
+	const char *name;
+	qboolean models = type == hwcl_dl_model;
+
+	hwcl_download_type = type;
+	while ((name = HWCL_NextPrecacheFile (models ? hwcl_model_names : hwcl_sound_names,
+			models ? hwcl_model_count : hwcl_sound_count, models, &hwcl_download_number, sound)))
+	{
+		if (!HWCL_CheckOrDownloadFile (name))
+			return true;
+	}
+	return false;
+}
+
 static void HWCL_SoundNextDownload (void)
 {
-	if (hwcl_download_number == 0)
-		hwcl_download_number = 1;
-	hwcl_download_type = hwcl_dl_sound;
-	for ( ; hwcl_download_number < hwcl_sound_count; hwcl_download_number++)
-	{
-		if (!hwcl_sound_names[hwcl_download_number][0])
-			continue;
-		if (!HWCL_CheckOrDownloadFile (va ("sound/%s",
-				hwcl_sound_names[hwcl_download_number])))
-		{
-			hwcl_download_number++;	/* resume after this one */
-			return;
-		}
-	}
+	if (HWCL_StartNextPrecacheFile (hwcl_dl_sound))
+		return;
 
 	HWCL_CancelDownload ();
 	HWCL_LoadSounds ();
@@ -197,22 +205,8 @@ static void HWCL_SoundNextDownload (void)
 
 static void HWCL_ModelNextDownload (void)
 {
-	const char *name;
-
-	if (hwcl_download_number == 0)
-		hwcl_download_number = 1;
-	hwcl_download_type = hwcl_dl_model;
-	for ( ; hwcl_download_number < hwcl_model_count; hwcl_download_number++)
-	{
-		name = hwcl_model_names[hwcl_download_number];
-		if (!name[0] || name[0] == '*')
-			continue;	/* empty slot or inline brush model */
-		if (!HWCL_CheckOrDownloadFile (name))
-		{
-			hwcl_download_number++;
-			return;
-		}
-	}
+	if (HWCL_StartNextPrecacheFile (hwcl_dl_model))
+		return;
 
 	HWCL_CancelDownload ();
 	if (!HWCL_LoadModels ())
