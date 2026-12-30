@@ -360,6 +360,48 @@ fn lit_sprite(ex: &mut ExplosionMotion, start: f64, frames: i32, interval: f64, 
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+type DirectionFn = extern "C" fn(f32, f32, f32, &mut Vec3);
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn effect_endpoint(
+    pos: &Vec3, yaw: i32, pitch: i32, distance: i32, out: &mut Vec3, direction: DirectionFn,
+) -> (f32, f32) {
+    let radians = |byte: i32| (byte as f64 * 6.28 / 256.0) as f32;
+    let (yaw, pitch) = (radians(yaw), radians(pitch));
+    direction(yaw, pitch, distance as f32, out);
+    for i in 0..3 {
+        out[i] += pos[i];
+    }
+    (yaw, pitch)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PurifyEndpoint"]
+extern "C" fn purify_endpoint(
+    pos: &Vec3, yaw: i32, pitch: i32, distance: i32, out: &mut Vec3, direction: DirectionFn,
+) {
+    effect_endpoint(pos, yaw, pitch, distance, out, direction);
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_FlameStep"]
+extern "C" fn flame_step(
+    pos: &Vec3, yaw: i32, pitch: i32, step: &mut Vec3, spiral: Option<&mut Vec3>, direction: DirectionFn,
+) {
+    let distance = if spiral.is_some() { 375 } else { 450 };
+    let (yaw, pitch) = effect_endpoint(pos, yaw, pitch, distance, step, direction);
+    // Keep the rounded world endpoint: scaling the direction directly
+    // changes the step when the origin is far from zero.
+    for i in 0..3 {
+        step[i] = (step[i] - pos[i]) * 0.125;
+    }
+    if let Some(angles) = spiral {
+        let degrees = |rad: f32| ((rad * 360.0) as f64 / core::f64::consts::TAU) as f32;
+        *angles = [degrees(pitch), degrees(yaw), 0.0];
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_PurifySprite"]
 extern "C" fn purify_sprite(ex: &mut ExplosionMotion, now: f64, frames: i32) {
     lit_sprite(ex, now, frames, 0.05, 100);
