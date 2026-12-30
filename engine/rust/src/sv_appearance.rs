@@ -5,6 +5,8 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 use core::ffi::c_int;
 
 use crate::c_cast::cvt_c_f64;

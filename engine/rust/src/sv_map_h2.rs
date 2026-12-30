@@ -4,6 +4,8 @@
 // Copyright (C) 1997-1998 Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::{edict_h2::Edict, net_loop_h2::NET_MAXMESSAGE, sizebuf::SizeBufC};
 use core::ffi::{c_char, c_void};
 
