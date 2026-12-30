@@ -1224,6 +1224,35 @@ extern "C" fn read_hit_variant(
     }
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryHitLayers"]
+extern "C" fn try_hit_layers(
+    kind: i32, variant: i32, pos: &mut Vec3, dt: f64,
+    particles: extern "C" fn(&mut Vec3),
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    chunk: extern "C" fn(*mut u8, &Vec3, i32, &ImpactChunk),
+    sprite: extern "C" fn(*mut u8, &Vec3),
+) -> i32 {
+    let id = match kind {
+        36 => 5, // bone smoke
+        42 => {
+            if variant == 0 {
+                particles(pos);
+            } else {
+                let count = blast_budget(kind, dt).before;
+                let status = try_impact_chunks(pos, ICE, (variant == 2) as i32, count, resolve, chunk);
+                if status != 0 { return status; }
+            }
+            48 // ice flash, even when the shard model is missing
+        }
+        _ => unreachable!(),
+    };
+    let mut model = core::ptr::null_mut();
+    let status = resolve(id, &mut model);
+    if status == 0 && !model.is_null() { sprite(model, pos); }
+    status
+}
+
 // Bone and ice encode a wall hit differently. Crossbow flesh takes
 // precedence over the no-damage mark, but does not suppress its smoke.
 #[cfg(feature = "cl_hw_serverdata")]

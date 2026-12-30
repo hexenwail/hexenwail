@@ -1095,6 +1095,33 @@ static void test_effects (void)
 				"short bone and ice hits have no audiovisual effects", type);
 	}
 
+	/* Cancel smoke, the shard group, or the flash after a full shatter. */
+	for (int stage = 0; stage < 3; ++stage)
+	{
+		int type = stage ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "hit cancellation sound bank", stage);
+		if (stage == 2)
+			HWCL_TEntModel (HWM_SHARD);
+		begin (type);
+		if (!stage) put_byte (1);
+		put_coord3 (1, 2, 3);
+		if (stage) put_byte (2);
+		srand (42);
+		int shards = stage == 2 ? 9 : 0;
+		for (n = 0; n < shards * 10; ++n) (void)rand ();
+		int next = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_model = 3;
+		run_exact (type, "cancel hit layer");
+		cancel_model = 0;
+		expect (host_status == 3 && live_explosions () == shards && !impact.calls[0] &&
+				rand () == next, "cancelled layer preserves only completed shards", stage);
+		if (stage == 1)
+			expect (HWCL_TEntModel (HWM_ICEHIT) != NULL, "cancelled shards skip flash lookup", stage);
+	}
+
 	static const struct { int type, model; } impacts[] = {
 		{HWTE_DRILLA_EXPLODE, HWM_GEN_EXPL}, {HWTE_BIGGRENADE, HWM_SM_EXPLD},
 		{HWTE_HWBONEPOWER2, HWM_WHTSMK1}, {HWTE_ICEHIT, HWM_ICEHIT},

@@ -648,6 +648,27 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 			HWCL_TryEffectModel, HWCL_EmitImpactChunk));
 }
 
+_Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
+extern int HWCL_TryHitLayers (int type, int variant, vec3_t pos, double dt,
+		void (*particles)(vec3_t), int (*resolve)(int, qmodel_t **),
+		void (*chunk)(qmodel_t *, const vec3_t, int, const hwcl_impact_chunk_t *),
+		void (*sprite)(qmodel_t *, const vec3_t));
+
+static void HWCL_IceParticles (vec3_t pos)
+{
+	vec3_t dmin = {-10, -10, -10};
+	vec3_t dmax = {10, 10, 10};
+	R_ColoredParticleExplosion (pos, 14, 10, 10);
+	R_RunParticleEffect2 (pos, dmin, dmax, 145, pt_explode, 14);
+}
+
+static void HWCL_EmitHitSprite (qmodel_t *model, const vec3_t pos)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_ImpactSprite (ex, pos, NULL, cl.time, model->numframes);
+}
+
 _Static_assert (HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
 extern int HWCL_TryBonePieces (const vec3_t pos, const vec3_t direction, int ghosts,
 		int (*draw)(void), int (*resolve)(int, qmodel_t **),
@@ -1153,25 +1174,16 @@ static void HWCL_TEntEffect (int type)
 #ifdef GLQUAKE
 		HWCL_AddProjectileDecal (hit, type, variant, 0);
 #endif
-		if (type == HWTE_HWBONEPOWER2)
+		int status = HWCL_TryHitLayers (type, variant, hit, host_frametime, HWCL_IceParticles,
+				HWCL_TryEffectModel, HWCL_EmitImpactChunk, HWCL_EmitHitSprite);
+		if (status)
 		{
-			HWCL_NewImpactSprite (HWM_WHTSMK1, hit, NULL);
-			HWCL_PlayEffectSound (type, variant, hit);
-			HWCL_EmitBoneParticles (hit, type, 0);
+			Host_Propagate (status);
 			return;
 		}
-		if (variant)
-			HWCL_ImpactChunks (hit, THINGTYPE_ICE, variant == 2,
-					HWCL_BlastBudget (type, host_frametime).before);
-		else
-		{
-			vec3_t	dmin = {-10, -10, -10};
-			vec3_t	dmax = {10, 10, 10};
-			R_ColoredParticleExplosion (hit, 14, 10, 10);
-			R_RunParticleEffect2 (hit, dmin, dmax, 145, pt_explode, 14);
-		}
-		HWCL_NewImpactSprite (HWM_ICEHIT, hit, NULL);
 		HWCL_PlayEffectSound (type, variant, hit);
+		if (type == HWTE_HWBONEPOWER2)
+			HWCL_EmitBoneParticles (hit, type, 0);
 		return;
 	}
 

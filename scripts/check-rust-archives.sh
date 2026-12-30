@@ -203,6 +203,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_CubeBeam HWCL_BurstBolts \
                        HWCL_ImpactBudget HWCL_FlameImpact \
                        HWCL_TrySpellLayers HWCL_InitSpellLayer \
+                       HWCL_TryHitLayers \
                        HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportRings \
