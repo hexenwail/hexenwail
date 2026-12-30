@@ -33,13 +33,20 @@ use crate::stream_kind as stream;
 // Only identical payloads can enter the H2 decoder. In particular HW gunshot
 // carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TEntHexen2Type"]
-extern "C" fn hexen2_type(wire: i32) -> i32 {
+#[export_name = "HWCL_TEntRoute"]
+extern "C" fn tent_route(wire: i32) -> i32 {
+    // Negative routes select HW readers in cl_hw_tent.inc. Leave unknown
+    // IDs to the fixed-size table, which rejects entries with no layout.
+    const TABLE: i32 = -1;
+    const IMPACT: i32 = -2;
+    const BEAM: i32 = -3;
     match wire {
         SPIKE | SUPER | EXPLODE | WIZ | KNIGHT | LIGHTNING1 | LIGHTNING2 | LIGHTNING3
         | LAVA_SPLASH | TELEPORT_SPLASH | stream::CHAIN..=stream::FAMINE => wire,
         62 => stream::SMALL,
-        _ => -1,
+        GUN | TAR | BLOOD | LIGHTNING_BLOOD => IMPACT,
+        45 | 81 => BEAM,
+        _ => TABLE,
     }
 }
 

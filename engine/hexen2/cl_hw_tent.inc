@@ -120,8 +120,10 @@ static const unsigned char hwte_fixed_size[HWTE_COUNT] =
 	[HWTE_ACID_BLOB_FLY]	= 6 + 3,
 };
 
-/* cl_tent.rs owns the shared payload IDs and the small-lightning remap. */
-extern int HWCL_TEntHexen2Type (int type);
+/* Nonnegative routes are ready for CL_ParseTEntType. The table route
+ * still needs a known payload size before the packet can be consumed. */
+enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3 };
+extern int HWCL_TEntRoute (int type);
 
 static void HWCL_SkipBytes (int count)
 {
@@ -156,30 +158,26 @@ extern int HWCL_TryReadImpact (int kind, int (*read_byte)(void), int (*read_poin
  * packet rather than misread it. */
 static qboolean HWCL_ParseTempEntity (void)
 {
-	int	type, h2type, count, start, allocs, streams;
+	int	type, route, count, start, allocs, streams;
 
 	type = MSG_ReadByte ();
 	if (msg_badread)
 		return false;
 
-	h2type = HWCL_TEntHexen2Type (type);
-	if (h2type >= 0)
+	route = HWCL_TEntRoute (type);
+	if (route >= 0)
 	{
-		CL_ParseTEntType (h2type);
+		CL_ParseTEntType (route);
 		return true;
 	}
 
-	switch (type)
+	switch (route)
 	{
-	case HWTE_GUNSHOT:
-	case HWTE_BLOOD:
-	case HWTE_LIGHTNINGBLOOD:
-	case HWTE_TAREXPLOSION:
+	case HWTE_ROUTE_IMPACT:
 		Host_Propagate (HWCL_TryReadImpact (type, MSG_ReadByte, HWCL_ReadTEntPoint, HWCL_TryPlaySound));
 		return true;
 
-	case HWTE_SUNSTAFF_CHEAP:
-	case HWTE_CHAINLIGHTNING:
+	case HWTE_ROUTE_BEAM:
 		Host_Propagate (HWCL_TryReadBeam (type, cl.worldmodel ? HWCL_MAX_ENTITIES : 0,
 				MSG_ReadShort, HWCL_EffectReadOK, MSG_ReadByte, HWCL_ReadTEntPoint,
 				HWCL_TryEffectModel, HWCL_TEntEntityOrigin, rand, HWCL_SubmitBeam,

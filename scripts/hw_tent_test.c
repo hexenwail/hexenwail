@@ -5190,11 +5190,11 @@ int main (void)
 		}
 	}
 
-	/* 6. routing to the Hexen II renderer */
+	/* 6. shared payloads, HW impacts, variable beams and table lookups */
 	/* Exercise every byte, including H2-only pulse and Quake aliases. */
 	for (int wire = 0; wire <= 255; ++wire)
 	{
-		int expected = -1;
+		int expected = HWTE_ROUTE_TABLE;
 		switch (wire)
 		{
 		case HWTE_SPIKE: case HWTE_SUPERSPIKE: case HWTE_EXPLOSION:
@@ -5209,8 +5209,14 @@ int main (void)
 		case HWTE_STREAM_LIGHTNING_SMALL:
 			expected = 24;
 			break;
+		case HWTE_GUNSHOT: case HWTE_TAREXPLOSION: case HWTE_BLOOD: case HWTE_LIGHTNINGBLOOD:
+			expected = HWTE_ROUTE_IMPACT;
+			break;
+		case HWTE_SUNSTAFF_CHEAP: case HWTE_CHAINLIGHTNING:
+			expected = HWTE_ROUTE_BEAM;
+			break;
 		}
-		expect (HWCL_TEntHexen2Type (wire) == expected, "HW to H2 payload compatibility", wire);
+		expect (HWCL_TEntRoute (wire) == expected, "HW payload route and H2 remap", wire);
 	}
 	begin (HWTE_STREAM_LIGHTNING_SMALL);
 	put_bytes (16, 1);
