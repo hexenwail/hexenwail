@@ -12,14 +12,23 @@ use core::mem::MaybeUninit;
 type Vec3 = [f32; 3];
 const RING: usize = 128;
 const MAX_SOLIDS: usize = 256;
+// Candidate input cannot exceed the HW packet table.
+const MAX_CANDIDATES: c_int = 768;
 
 extern "C" {
     fn sqrt(x: f64) -> f64;
-    fn exp(x: f64) -> f64;
+    #[link_name = "exp"]
+    fn c_exp(x: f64) -> f64;
+}
+
+fn exp(x: f64) -> f64 {
+    // SAFETY: libm's scalar exponential accepts every double.
+    unsafe { c_exp(x) }
 }
 
 fn length([x, y, z]: Vec3) -> f64 {
     // VectorLength adds the products in float before promoting to double.
+    // SAFETY: libm takes and returns only scalar values.
     unsafe { sqrt(f64::from(x * x + y * y + z * z)) }
 }
 
@@ -130,6 +139,7 @@ pub struct Predictor {
     clamp_until: f64,
 }
 
+#[forbid(unsafe_code)]
 impl Predictor {
     // Only sent moves enter the ring. A packet can spend a sequence without
     // carrying a move, so index by age in send order, not sequence % RING.
@@ -223,7 +233,7 @@ impl Predictor {
         if dt <= 0.0 {
             return;
         }
-        let k = unsafe { exp(-dt / tau) } as f32;
+        let k = exp(-dt / tau) as f32;
         for value in &mut self.offset {
             *value *= k;
         }
@@ -248,6 +258,7 @@ pub struct FramePlan {
     commands: c_int,
 }
 
+#[forbid(unsafe_code)]
 impl Predictor {
     fn replay_cursor(&self, count: c_int) -> Replay {
         let incomplete = self.have_ack == 0 || (count == self.count && self.overflowed != 0);
@@ -274,6 +285,7 @@ impl Predictor {
     }
 }
 
+#[forbid(unsafe_code)]
 impl Replay {
     fn command(&mut self, mut cmd: Command) {
         // SV_RunCmd splits both halves identically, losing odd milliseconds
@@ -336,6 +348,7 @@ fn move_byte(value: c_int) -> c_int {
     value.clamp(-512, 508) / 4
 }
 
+#[forbid(unsafe_code)]
 impl Command {
     // Keep the *decoded* command in the ring. MSG_ReadAngle16 sign extends
     // its short; moves are signed chars in units of four.
@@ -366,6 +379,7 @@ pub struct Solid {
     absmax: Vec3,
 }
 
+#[forbid(unsafe_code)]
 impl Solid {
     pub(crate) fn set_brush(
         &mut self, info: c_int, model: *const c_void, origin: &Vec3, angles: &Vec3,
@@ -422,6 +436,7 @@ impl Solid {
     }
 }
 
+#[forbid(unsafe_code)]
 // Shift only ranks, never the collision boxes. Equal distances keep their
 // input order, including when a later candidate would tie the last slot.
 fn insert_rank(
@@ -537,8 +552,8 @@ mod ffi {
     // hwsv repeats SC1_TELEPORT_TIME in each reliable update while locked.
     // Clear before parsing: inventory may renew it before playerinfo acks.
     #[no_mangle]
-    pub extern "C" fn HWCL_PredPacket(until: &mut f64, before: c_int, after: c_int) {
-        if before != after {
+    pub extern "C" fn HWCL_PredPacket(until: &mut f64, reliable: c_int) {
+        if reliable != 0 {
             *until = 0.0;
         }
     }
@@ -589,9 +604,12 @@ mod ffi {
         len as c_int
     }
 
+    /// # Safety
+    /// `p` must be aligned and exclusively writable for one predictor.
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredReset(p: *mut Predictor) {
-        p.write_bytes(0, 1);
+        // SAFETY: zero initializes every numeric field, including unused ring slots.
+        unsafe { p.write_bytes(0, 1) };
     }
 
     #[no_mangle]
@@ -614,9 +632,15 @@ mod ffi {
         p.choked = 1;
     }
 
+    /// # Safety
+    /// `cmd` must be readable and `out` writable for one aligned command.
+    /// In-place conversion is allowed.
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredWireCmd(cmd: *const Command, out: *mut Command) {
-        out.write((*cmd).wire());
+        // SAFETY: copy the input before writing even when both pointers coincide.
+        let wire = unsafe { cmd.read() }.wire();
+        // SAFETY: the output is exclusive and need not be initialized.
+        unsafe { out.write(wire) };
     }
 
     #[no_mangle]
@@ -713,12 +737,16 @@ mod ffi {
         FramePlan { commands: replay.remaining, replay, reach }
     }
 
+    /// # Safety
+    /// On success `replay` must be aligned, writable for one cursor and
+    /// disjoint from `p`. Resume it only against this predictor.
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredBegin(p: &Predictor, replay: *mut Replay) -> c_int {
         let cursor = p.replay_cursor(p.unacked(p.ack));
         let remaining = cursor.remaining;
         if remaining >= 0 {
-            replay.write(cursor);
+            // SAFETY: initialize the caller's entire cursor only on success.
+            unsafe { replay.write(cursor) };
         }
         remaining
     }
@@ -835,17 +863,24 @@ mod ffi {
         count as c_int
     }
 
+    /// # Safety
+    /// For positive counts, `solids` covers `n` initialized candidates
+    /// (at most HWCL_MAX_ENTITIES). `out` must be aligned, exclusive and
+    /// disjoint from the inputs for min(n, max, MAX_SOLIDS) indices.
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredSelectSolids(
         solids: *const Solid, n: c_int, center: &Vec3, reach: f32, max: c_int, out: *mut c_int,
     ) -> c_int {
-        if n <= 0 || max <= 0 {
+        if !(1..=MAX_CANDIDATES).contains(&n) || max <= 0 {
             return 0;
         }
-        let solids = core::slice::from_raw_parts(solids, n as usize);
+        // SAFETY: the checked candidate prefix is initialized and read-only.
+        let solids = unsafe { core::slice::from_raw_parts(solids, n as usize) };
         let cap = (max as usize).min(MAX_SOLIDS).min(solids.len());
         // C supplies scratch space, not necessarily initialized indices.
-        let out = core::slice::from_raw_parts_mut(out.cast::<MaybeUninit<c_int>>(), cap);
+        // SAFETY: cap fits both the caller's scratch storage and our rank
+        // array. The indices can be uninitialized until selected.
+        let out = unsafe { core::slice::from_raw_parts_mut(out.cast::<MaybeUninit<c_int>>(), cap) };
         let mut ranks = [(0.0, 0); MAX_SOLIDS];
         let mut count = 0;
         for (i, solid) in solids.iter().enumerate() {

@@ -11,87 +11,202 @@
 // Keep the individual MSG writes in order: even overflow in mid-vector is
 // observable in the destination sizebuf.
 
-use core::ffi::c_int;
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use core::{ffi::c_int, marker::PhantomData, ptr};
 
 use super::facts;
-use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
+use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 
 pub(super) type Vec3 = [f32; 3];
 
-#[inline(always)]
-pub(super) unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.add(offset).cast::<T>()
-}
+/// Only the target's const offsetof table supplies fields. The marker retains
+/// the member type (including array extent) without changing the C size_t ABI.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub(super) struct Field<T>(usize, PhantomData<T>);
 
-#[inline(always)]
-pub(super) unsafe fn vec3(e: *mut u8, offset: usize) -> Vec3 {
-    *at::<Vec3>(e, offset)
-}
-
-pub(super) unsafe fn header(msg: *mut SizeBufC, opcode: c_int, idx: c_int, kind: c_int) {
-    MSG_WriteByte(msg, opcode);
-    MSG_WriteByte(msg, idx);
-    MSG_WriteByte(msg, kind);
-}
-
-pub(super) unsafe fn coords(msg: *mut SizeBufC, v: Vec3) {
-    for value in v {
-        MSG_WriteCoord(msg, value);
+impl<T, const N: usize> Field<[T; N]> {
+    #[inline(always)]
+    pub(super) fn element(self, i: usize) -> Field<T> {
+        assert!(i < N);
+        Field(self.0 + i * core::mem::size_of::<T>(), PhantomData)
     }
 }
 
-pub(super) unsafe fn floats(msg: *mut SizeBufC, v: Vec3) {
-    for value in v {
-        MSG_WriteFloat(msg, value);
+/// Raw handles, not references into server storage: a message write can
+/// reenter C. Reads copy individual values at their original use sites.
+#[derive(Clone, Copy)]
+pub(super) struct Effect(*mut u8);
+
+impl Effect {
+    pub(super) fn ptr<T>(self, field: Field<T>) -> *mut T {
+        self.0.wrapping_add(field.0).cast()
+    }
+
+    pub(super) fn get<T: Copy>(self, field: Field<T>) -> T {
+        // SAFETY: slot() guarantees initialized storage, Field the bounds and
+        // alignment. Only numeric members (all bit patterns valid) are mapped.
+        unsafe { self.ptr(field).read() }
+    }
+
+    pub(super) fn set<T: Copy>(self, field: Field<T>, value: T) {
+        // SAFETY: the live slot is writable and Field identifies a T within it.
+        unsafe { self.ptr(field).write(value) }
+    }
+
+    pub(super) fn clear(self) {
+        // SAFETY: slot() covers one complete EffectT, including the union.
+        unsafe { ptr::write_bytes(self.0, 0, facts().effect_size) }
     }
 }
 
-pub(super) unsafe fn rain(msg: *mut SizeBufC, e: *mut u8) {
-    let f = facts();
-    coords(msg, vec3(e, f.rain_min_org));
-    coords(msg, vec3(e, f.rain_max_org));
-    coords(msg, vec3(e, f.rain_e_size));
-    coords(msg, vec3(e, f.rain_dir));
-    MSG_WriteShort(msg, *at::<c_int>(e, f.rain_color));
-    MSG_WriteShort(msg, *at::<c_int>(e, f.rain_count));
-    MSG_WriteFloat(msg, *at::<f32>(e, f.rain_wait));
-}
+#[derive(Clone, Copy)]
+pub(super) struct Table(*mut u8);
 
-pub(super) unsafe fn fountain(msg: *mut SizeBufC, e: *mut u8, write_angle: impl Fn(f32)) {
-    let f = facts();
-    coords(msg, vec3(e, f.fountain_pos));
-    for angle in vec3(e, f.fountain_angle) {
-        write_angle(angle);
+impl Table {
+    /// # Safety
+    /// The server thread serializes access to the initialized, writable
+    /// MAX_EFFECTS table for the lifetime of this handle and its slots.
+    pub(super) unsafe fn new() -> Self {
+        Self(facts().effects)
     }
-    coords(msg, vec3(e, f.fountain_movedir));
-    MSG_WriteShort(msg, *at::<c_int>(e, f.fountain_color));
-    MSG_WriteByte(msg, *at::<c_int>(e, f.fountain_cnt));
+
+    pub(super) fn clear(self) {
+        let f = facts();
+        // SAFETY: the target exports sizeof(EffectT) and the exact array count.
+        unsafe { ptr::write_bytes(self.0, 0, f.max_effects as usize * f.effect_size) }
+    }
+
+    /// # Safety
+    /// idx is in 0..MAX_EFFECTS.
+    pub(super) unsafe fn slot(self, idx: c_int) -> Effect {
+        let offset = idx as usize * facts().effect_size;
+        // SAFETY: the checked index and target stride select one whole slot.
+        Effect(unsafe { self.0.add(offset) })
+    }
+
+    pub(super) fn get(self, idx: c_int) -> Option<Effect> {
+        let f = facts();
+        if idx < 0 || idx >= f.max_effects {
+            return None;
+        }
+        // SAFETY: both bounds checked above, including for savegame indices.
+        Some(unsafe { self.slot(idx) })
+    }
+
+    pub(super) fn iter(self) -> impl Iterator<Item = (c_int, Effect)> {
+        // SAFETY: the range enumerates exactly the target table.
+        (0..facts().max_effects).map(move |idx| (idx, unsafe { self.slot(idx) }))
+    }
 }
 
-pub(super) unsafe fn quake(msg: *mut SizeBufC, e: *mut u8) {
-    let f = facts();
-    coords(msg, vec3(e, f.quake_origin));
-    MSG_WriteFloat(msg, *at::<f32>(e, f.quake_radius));
+#[derive(Clone, Copy)]
+pub(super) struct Message(*mut SizeBufC);
+
+impl Message {
+    /// # Safety
+    /// msg and its writable backing storage must remain a live engine sizebuf
+    /// for all uses, including after overflow callbacks. No concurrent access.
+    pub(super) unsafe fn new(msg: *mut SizeBufC) -> Self {
+        Self(msg)
+    }
+
+    pub(super) fn byte(self, v: c_int) {
+        // SAFETY: new supplies the destination for one MSG write.
+        unsafe { MSG_WriteByte(self.0, v) }
+    }
+
+    pub(super) fn short(self, v: c_int) {
+        // SAFETY: new supplies the destination for one MSG write.
+        unsafe { MSG_WriteShort(self.0, v) }
+    }
+
+    pub(super) fn float(self, v: f32) {
+        // SAFETY: new supplies the destination for one MSG write.
+        unsafe { MSG_WriteFloat(self.0, v) }
+    }
+
+    pub(super) fn angle(self, v: f32) {
+        // SAFETY: new supplies the destination for one MSG write.
+        unsafe { MSG_WriteAngle(self.0, v) }
+    }
+
+    fn coord(self, v: f32) {
+        // SAFETY: new supplies the destination for one MSG write.
+        unsafe { MSG_WriteCoord(self.0, v) }
+    }
 }
 
-/// Teleporter bodies, smoke, missiles and HW tripmines all start this way.
-pub(super) unsafe fn motion(msg: *mut SizeBufC, e: *mut u8, origin: usize, velocity: usize) {
-    coords(msg, vec3(e, origin));
-    floats(msg, vec3(e, velocity));
-}
+#[forbid(unsafe_code)]
+mod encode {
+    use super::*;
 
-/// Only the H2 caller can append a frame after the frame length.
-pub(super) unsafe fn smoke(msg: *mut SizeBufC, e: *mut u8) {
-    let f = facts();
-    motion(msg, e, f.smoke_origin, f.smoke_velocity);
-    MSG_WriteFloat(msg, *at::<f32>(e, f.smoke_framelength));
-}
+    impl Message {
+        pub(in super::super) fn header(self, opcode: c_int, idx: c_int, kind: c_int) {
+            self.byte(opcode);
+            self.byte(idx);
+            self.byte(kind);
+        }
 
-/// CE_BONESHARD has this tail in H2, but not in HW.
-pub(super) unsafe fn spinning_missile(msg: *mut SizeBufC, e: *mut u8) {
-    let f = facts();
-    motion(msg, e, f.missile_origin, f.missile_velocity);
-    floats(msg, vec3(e, f.missile_angle));
-    floats(msg, vec3(e, f.missile_avelocity));
+        pub(in super::super) fn coords(self, v: Vec3) {
+            for value in v {
+                self.coord(value);
+            }
+        }
+
+        pub(in super::super) fn floats(self, v: Vec3) {
+            for value in v {
+                self.float(value);
+            }
+        }
+
+        pub(in super::super) fn rain(self, e: Effect) {
+            let f = facts();
+            self.coords(e.get(f.rain_min_org));
+            self.coords(e.get(f.rain_max_org));
+            self.coords(e.get(f.rain_e_size));
+            self.coords(e.get(f.rain_dir));
+            self.short(e.get(f.rain_color));
+            self.short(e.get(f.rain_count));
+            self.float(e.get(f.rain_wait));
+        }
+
+        pub(in super::super) fn fountain(self, e: Effect, write_angle: impl Fn(f32)) {
+            let f = facts();
+            self.coords(e.get(f.fountain_pos));
+            for angle in e.get(f.fountain_angle) {
+                write_angle(angle);
+            }
+            self.coords(e.get(f.fountain_movedir));
+            self.short(e.get(f.fountain_color));
+            self.byte(e.get(f.fountain_cnt));
+        }
+
+        pub(in super::super) fn quake(self, e: Effect) {
+            let f = facts();
+            self.coords(e.get(f.quake_origin));
+            self.float(e.get(f.quake_radius));
+        }
+
+        /// Teleporter bodies, smoke, missiles and HW tripmines all start this way.
+        pub(in super::super) fn motion(self, e: Effect, origin: Field<Vec3>, velocity: Field<Vec3>) {
+            self.coords(e.get(origin));
+            self.floats(e.get(velocity));
+        }
+
+        pub(in super::super) fn smoke(self, e: Effect) {
+            let f = facts();
+            self.motion(e, f.smoke_origin, f.smoke_velocity);
+            self.float(e.get(f.smoke_framelength));
+        }
+
+        pub(in super::super) fn spinning_missile(self, e: Effect) {
+            let f = facts();
+            self.motion(e, f.missile_origin, f.missile_velocity);
+            self.floats(e.get(f.missile_angle));
+            self.floats(e.get(f.missile_avelocity));
+        }
+    }
 }

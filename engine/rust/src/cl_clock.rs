@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
-// Entity sample history and the HexenWorld receipt clock (#308, #567).
+// Client sample histories and the HexenWorld receipt clock (#308, #567).
 
 #[forbid(unsafe_code)]
 pub(crate) fn push_pose<T: Copy>(
@@ -31,6 +33,17 @@ pub(crate) fn record_punch(
     *history = [next, history[0]];
     *changed = now;
     true
+}
+
+// HW kick messages and local decay both supply pitch only.
+#[forbid(unsafe_code)]
+pub(crate) fn set_pitch(
+    history: &mut [[f32; 3]; 2], punch: &mut [f32; 3], changed_at: &mut f64, now: f64, pitch: f32,
+) {
+    let next = [pitch, 0.0, 0.0];
+    if record_punch(history, changed_at, now, next) {
+        *punch = next;
+    }
 }
 
 #[repr(C)]

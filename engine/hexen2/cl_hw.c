@@ -38,7 +38,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 
 #define HW_PORT_CLIENT 26901
 #define HW_PORT_SERVER 26950
-#define HW_CLC_STRINGCMD 4
 
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
@@ -82,7 +81,6 @@ static char hwcl_server_name[HW_ADDRESS_MAX + 1];
 static netchan_t hwcl_netchan;
 static hwcl_handshake_t hwcl_handshake;
 static double hwcl_last_received;
-static qboolean hwcl_received_packet;
 static int hwcl_protocol;
 static int hwcl_servercount;
 static int hwcl_entity_sequence = -1;
@@ -96,11 +94,10 @@ static int hwcl_entity_sequence = -1;
 typedef struct
 {
 	int cdtrack, chokecount, piv;
-	float maxspeed, entgravity;
 	char midi_name[MAX_QPATH];
 } hwcl_settings_t;
 
-_Static_assert (sizeof(hwcl_settings_t) == 84, "Rust HW server settings layout");
+_Static_assert (sizeof(hwcl_settings_t) == 76, "Rust HW server settings layout");
 _Static_assert (MAX_CL_STATS == 32 && STAT_WEAPON == 2 && STAT_WEAPONFRAME == 5, "Rust HW stat layout");
 extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings, int *stats,
 		int *entity, int *flags);
@@ -200,8 +197,7 @@ static void HWCL_ResetPresentation (void)
 
 static void HWCL_StringCmd (const char *command)
 {
-	MSG_WriteByte (&hwcl_netchan.message, HW_CLC_STRINGCMD);
-	MSG_WriteString (&hwcl_netchan.message, command);
+	MSG_WriteStringCmd (&hwcl_netchan.message, command);
 }
 
 /* HexenWorld's strings.txt for indexed prints (obituaries, pickups, "joined
@@ -308,44 +304,39 @@ static void HWCL_FinishSignon (void)
 
 #include "cl_hw_download.inc"
 
-extern int HWCL_ReadPrecacheList (char names[][MAX_QPATH], int limit, int chunked, int *next);
-
+_Static_assert (MAX_QPATH == 64, "Rust precache name width");
 static void HWCL_ParsePrecacheList (qboolean models)
 {
+	const char *kind = models ? "model" : "sound";
+	int *count = models ? &hwcl_model_count : &hwcl_sound_count;
 	int next = 0;
-	int index = HWCL_ReadPrecacheList (models ? hwcl_model_names : hwcl_sound_names,
-			models ? MAX_MODELS : MAX_SOUNDS, hwcl_protocol >= HW_PROTOCOL_VERSION_EXT, &next);
+	int end = HWCL_ReadPrecacheList (hwcl_protocol >= HW_PROTOCOL_VERSION_EXT,
+			models ? hwcl_model_names : hwcl_sound_names,
+			models ? MAX_MODELS : MAX_SOUNDS, &next);
 
-	if (index < 0)
+	if (end < 0)
 	{
-		Con_Printf ("HexenWorld %s list offset out of range.\n", models ? "model" : "sound");
+		Con_Printf ("HexenWorld %s list offset out of range.\n", kind);
 		HWCL_Disconnect ();
 		return;
 	}
 	if (models)
 		hwcl_packed_models_dirty = true;
-	if (!index)
+	if (!end)
 		return;
 	if (next)
 	{
-		HWCL_StringCmd (va ("%slist %d %d", models ? "model" : "sound",
-				hwcl_servercount, next));
+		HWCL_StringCmd (va ("%slist %d %d", kind, hwcl_servercount, next));
 		return;
 	}
 
 	HWCL_CancelDownload ();
+	if (end > *count)
+		*count = end;
 	if (models)
-	{
-		if (index > hwcl_model_count)
-			hwcl_model_count = index;
 		HWCL_ModelNextDownload ();
-	}
 	else
-	{
-		if (index > hwcl_sound_count)
-			hwcl_sound_count = index;
 		HWCL_SoundNextDownload ();
-	}
 }
 
 static void HWCL_ParseServerData (void)
@@ -375,8 +366,7 @@ static void HWCL_ParseServerData (void)
 	if (!FS_HWGamedir (data.gamedir))
 		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
 	Con_Printf ("HexenWorld server set the gamedir to %s\n", data.gamedir);
-	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol,
-				    &hwcl_server_state.settings.maxspeed, &hwcl_server_state.settings.entgravity))
+	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol))
 		return;
 
 	CL_ClearState ();
@@ -384,7 +374,7 @@ static void HWCL_ParseServerData (void)
 	Con_Diagf (MAP, "HexenWorld protocol: %d\n", hwcl_protocol);
 	/* Serverdata resets the map, not the connection. Keep SCR_DrawNet's
 	 * clock on the accepted packet until the next one arrives. */
-	cl.last_received_message = hwcl_last_received;
+	CL_MessageReceived (hwcl_last_received);
 	/* The table lived on the hunk CL_ClearState just freed; HWCL_LoadModels
 	 * loads the new map's.  Until then an indexed print shows nothing
 	 * rather than reading freed memory. */
@@ -463,16 +453,15 @@ static void HWCL_Reconnect (void)
 {
 	HWCL_CancelDownload ();
 	S_StopAllSounds (true);
+	Con_Printf ("reconnecting...\n");
 
 	if (hwcl_state == hwcl_connected)
 	{
-		Con_Printf ("reconnecting...\n");
-		HWCL_StringCmd ("new");
+		HWCL_RequestSignon (&hwcl_netchan, NULL);
 		return;
 	}
 
 	/* No live connection: redo the whole handshake from the stored address. */
-	Con_Printf ("reconnecting...\n");
 	HWCL_Disconnect ();
 	HWCL_Handshake (true);
 }
@@ -499,14 +488,6 @@ static void HWCL_SkipAngles (int count)
 
 	for (i = 0; i < count; i++)
 		MSG_ReadAngle ();
-}
-
-static void HWCL_SkipFloats (int count)
-{
-	int i;
-
-	for (i = 0; i < count; i++)
-		MSG_ReadFloat ();
 }
 
 #include "cl_hw_projectiles.inc"
@@ -741,7 +722,7 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
 			break;
 		case HW_SVC_START_EFFECT:
-			if (!HWCL_ParseStartEffect ())
+			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
 				return;
 			break;
 		case HW_SVC_END_EFFECT:
@@ -779,14 +760,12 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_UPDATE_EFFECT:
-			if (!HWCL_ParseUpdateEffect ())
+			HWCL_ReportIgnoredUpdate (CL_UpdateHWEffect ());
+			if (msg_badread)
 				return;
 			break;
 		case HW_SVC_MULTIEFFECT:
-			if (!HWCL_ReadMultiEffectType ())
-				return;
-			CL_MultiHWEffect ();
-			if (msg_badread)
+			if (!HWCL_CheckMultiEffect (CL_MultiHWEffect ()))
 				return;
 			break;
 		case HW_SVC_TEMP_ENTITY:
@@ -806,35 +785,33 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ReadBaseline (&hwcl_server_state.baselines);
 			break;
 		case HW_SVC_STUFFTEXT:
-		{
-			const char *text = NULL;
-			hwcl_text_t action = HWCL_ReadStuffText (&text);
-			if (!text)
-				break;
-			Con_DPrintf ("HexenWorld server command: %s", text);
-			/* Signon replies use HW transport, never the H2 command buffer. */
-			switch (action)
 			{
-			case HWCL_TEXT_FORWARD:
-			case HWCL_TEXT_SPAWN:
-				if (action == HWCL_TEXT_SPAWN)
-					SCR_SetLoadingStatus ("Spawning");
-				HWCL_StringCmd (text + 4);
-				break;
-			case HWCL_TEXT_SKINS:
-				HWCL_SkinNextDownload ();
-				break;
-			case HWCL_TEXT_CHANGING:
-				HWCL_Changing ();
-				break;
-			case HWCL_TEXT_RECONNECT:
-				HWCL_Reconnect ();
-				break;
-			case HWCL_TEXT_IGNORE:
-				break;
+				const char *line;
+				hwcl_signon_action_t action = HWCL_ReadSignonCommand (&line);
+				if (line)
+					Con_DPrintf ("HexenWorld server command: %s", line);
+				switch (action)
+				{
+				case HWCL_SPAWN:
+				case HWCL_FORWARD:
+					if (action == HWCL_SPAWN)
+						SCR_SetLoadingStatus ("Spawning");
+					HWCL_StringCmd (line + 4); /* strip "cmd " */
+					break;
+				case HWCL_SKINS:
+					HWCL_SkinNextDownload ();
+					break;
+				case HWCL_CHANGING:
+					HWCL_Changing ();
+					break;
+				case HWCL_RECONNECT:
+					HWCL_Reconnect ();
+					break;
+				case HWCL_IGNORE:
+					break;
+				}
 			}
 			break;
-		}
 		default:
 		{
 			int status = HWCL_TryPresentation (command, hw_to_h2_particle_map);
@@ -965,33 +942,11 @@ qboolean HWCL_ViewModelVisible (void)
 	return !hwcl_local.dead;
 }
 
-/* Userinfo changed while connected -- name, playerclass, colours -- goes to
- * hwsv as setinfo, which is how the original client relayed its
- * CVAR_USERINFO cvars.  The Hexen II path would forward the name/color/
- * playerclass command itself into cls.message, which nothing sends while
- * HexenWorld owns the connection.  Before the netchan is up there is nothing
- * to send to: the next connect packet reads the cvars afresh. */
-void HWCL_SetInfo (const char *key, const char *value)
+/* During the handshake the next connect packet reads fresh cvars. There
+ * is no reliable channel yet, and cls.message belongs to Hexen II. */
+sizebuf_t *HWCL_ReliableMessage (void)
 {
-	char clean[64];
-
-	if (hwcl_state != hwcl_connected)
-		return;
-	HWCL_CleanInfoValue (clean, value);
-	HWCL_StringCmd (va ("setinfo \"%s\" \"%s\"", key, clean));
-}
-
-/* Cmd_ForwardToServer's HexenWorld arm: the command line goes out as a
- * clc_stringcmd on the reliable netchan stream, which is what hwsv's
- * SV_ExecuteClientMessage reads "say", "kill" and the rest from.  The
- * Hexen II path writes cls.message instead, and nothing sends that while
- * HexenWorld owns the connection.  GitHub #212. */
-qboolean HWCL_ForwardCommand (const char *text)
-{
-	if (hwcl_state != hwcl_connected)
-		return false;
-	HWCL_StringCmd (text);
-	return true;
+	return hwcl_state == hwcl_connected ? &hwcl_netchan.message : NULL;
 }
 
 void HWCL_Init (void)
@@ -1171,8 +1126,6 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 
 void HWCL_Disconnect (void)
 {
-	static const byte drop[] = {HW_CLC_STRINGCMD, 'd', 'r', 'o', 'p', 0};
-
 	HWCL_CancelDownload ();
 	HWCL_ClearTempEntities ();
 	hwcl_protocol = 0;
@@ -1182,11 +1135,7 @@ void HWCL_Disconnect (void)
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	cls.signon = 0;
 	if (hwcl_state == hwcl_connected)
-	{
-		HWNetchan_Transmit (&hwcl_netchan, sizeof(drop), (byte *)drop);
-		HWNetchan_Transmit (&hwcl_netchan, sizeof(drop), (byte *)drop);
-		HWNetchan_Transmit (&hwcl_netchan, sizeof(drop), (byte *)drop);
-	}
+		HWCL_SendDrop (&hwcl_netchan);
 	/* CL_Disconnect calls this unconditionally, so only touch cls.state when
 	 * HexenWorld actually owned the connection.  Clearing it for a plain
 	 * Hexen II session skips CL_Disconnect's own ca_connected block, which is
@@ -1203,23 +1152,15 @@ void HWCL_Disconnect (void)
 		SCR_EndLoadingPlaque ();
 	}
 	hwcl_state = hwcl_disconnected;
-	hwcl_received_packet = false;
 }
 
 static void HWCL_ConnectionlessPacket (void)
 {
 	const char *text = NULL;
 
-	/* Do not accept an unsolicited handshake/print from another endpoint. */
-	if (!HWNET_CompareAdr (&hw_net_from, &hwcl_server))
-		return;
-	MSG_BeginReadingFrom (&hw_net_message);
 	if (HWCL_ReadReply (hwcl_state == hwcl_connecting, &text))
 	{
-		HWNetchan_Setup (&hwcl_netchan, &hw_net_from);
-		MSG_WriteChar (&hwcl_netchan.message, HW_CLC_STRINGCMD);
-		MSG_WriteString (&hwcl_netchan.message, "new");
-		HWNetchan_Transmit (&hwcl_netchan, 0, NULL);
+		HWCL_RequestSignon (&hwcl_netchan, &hw_net_from);
 		hwcl_state = hwcl_connected;
 		hwcl_last_received = realtime;
 		Con_Printf ("HexenWorld connection accepted.\n");
@@ -1232,26 +1173,6 @@ static void HWCL_ConnectionlessPacket (void)
 		Con_Printf ("%s", text);
 }
 
-/* HWCL_Frame's empty packet, which drives acknowledgements and reliable
- * retransmission when no move goes out.  Before signon it is the only traffic:
- * sequence zero is rejected by the historical receiver, so the queued "new"
- * command must advance to sequence one on the following frame.
- *
- * Once signed on, CL_SendCmd sends a move every tick and each one carries the
- * same header, so an empty packet adds nothing but a sequence number.  And
- * that number does harm: hwsv's SV_ExecuteClientMessage counts net_drop in
- * packets and recovers a lost move from the next move's backups by that
- * count.  A lost empty packet made it re-run oldcmd, a command it had already
- * run; a lost move followed by an empty packet that arrived left net_drop at 0
- * for the next move, so the lost command never ran.  With moves alone on the
- * wire the count is in moves again, as QuakeWorld's protocol assumes, which
- * fixes this against every HexenWorld server.  GitHub #652. */
-static qboolean HWCL_KeepaliveDue (qboolean connected, qboolean signed_on,
-		qboolean can_packet)
-{
-	return connected && !signed_on && can_packet;
-}
-
 void HWCL_Frame (void)
 {
 	if (!hwcl_net_initialized || hwcl_state == hwcl_disconnected)
@@ -1260,60 +1181,34 @@ void HWCL_Frame (void)
 	if (hwcl_state == hwcl_connecting)
 		HWCL_Handshake (false);
 	else if (hwcl_state == hwcl_connected &&
-	    realtime - hwcl_last_received > Cvar_VariableValue ("net_messagetimeout"))
+	    NET_MessageTimedOut (realtime, hwcl_last_received))
 		Host_Error ("HexenWorld server connection timed out");
 
 	while (HWNET_GetPacket ())
 	{
-		int reliable_before;
-
-		if (hw_net_message.cursize >= 4 &&
-		    hw_net_message.data[0] == 255 && hw_net_message.data[1] == 255 &&
-		    hw_net_message.data[2] == 255 && hw_net_message.data[3] == 255)
+		int packet = HWCL_ProcessPacket (hwcl_state == hwcl_connected ? &hwcl_netchan : NULL,
+						&hwcl_server);
+		if (packet == HW_PACKET_CONNECTIONLESS)
 		{
 			HWCL_ConnectionlessPacket ();
 			continue;
 		}
-
-		if (hwcl_state != hwcl_connected ||
-		    !HWNET_CompareAdr (&hw_net_from, &hwcl_netchan.remote_address))
+		if (packet == HW_PACKET_REJECTED)
 			continue;
-		reliable_before = hwcl_netchan.incoming_reliable_sequence;
-		if (!HWNetchan_Process (&hwcl_netchan))
-			continue;
-		HWCL_PredPacket (&hwcl_teleport_until, reliable_before, hwcl_netchan.incoming_reliable_sequence);
+		HWCL_PredPacket (&hwcl_teleport_until, packet == HW_PACKET_RELIABLE);
 
 		hwcl_last_received = realtime;
-		/* SCR_DrawNet reads this, and only CL_ReadFromServer's qsocket loop
-		 * used to set it, so a live HexenWorld session showed the
-		 * disconnected-net icon the whole time.  GitHub #211. */
-		cl.last_received_message = realtime;
-		if (!hwcl_received_packet)
-		{
+		CL_MessageReceived (hwcl_last_received);
+		if (hwcl_netchan.good_count == 1)
 			Con_Printf ("HexenWorld netchan established (%d payload bytes).\n",
 					hw_net_message.cursize - msg_readcount);
-			hwcl_received_packet = true;
-		}
 		HWCL_ParseServerMessage ();
 	}
 
-	if (HWCL_KeepaliveDue (hwcl_state == hwcl_connected,
-			cls.signon == SIGNONS, HWNetchan_CanPacket (&hwcl_netchan)))
-		HWNetchan_Transmit (&hwcl_netchan, 0, NULL);
-
-	/* More reliable data queued in one round trip than the netchan holds
-	 * (HWNET_MAX_MSGLEN): an exec or paste of many forwarded commands can do
-	 * it since #212.  HWNetchan_Transmit then refuses every packet, moves
-	 * included, and the session would sit dead until the server timed it
-	 * out.  Drop the overflowed buffer so HWCL_Disconnect's "drop" can
-	 * still go out, and say why. */
-	if (hwcl_state == hwcl_connected && hwcl_netchan.fatal_error)
-	{
-		SZ_Clear (&hwcl_netchan.message);
-		hwcl_netchan.fatal_error = false;
+	if (hwcl_state == hwcl_connected &&
+	    HWCL_ChannelFrame (&hwcl_netchan, cls.signon == SIGNONS))
 		Host_Error ("HexenWorld: too many commands queued for the server "
 				"(outgoing message overflow)");
-	}
 }
 
 void HWCL_Shutdown (void)

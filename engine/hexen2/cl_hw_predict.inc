@@ -59,7 +59,7 @@ typedef struct
 	qboolean	teleported;
 } hwcl_pred_flags_t;
 
-extern void HWCL_PredPacket (double *teleport_until, int reliable_before, int reliable_after);
+extern void HWCL_PredPacket (double *teleport_until, int reliable);
 extern hwcl_pred_flags_t HWCL_PredFlags (const hwcl_pred_flags_t *local,
 		double now, double teleport_until);
 

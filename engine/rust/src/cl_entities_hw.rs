@@ -2,6 +2,8 @@
 // HexenWorld packet entity state from engine/hexen2/cl_hw.c.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::c_int;
 use core::mem::MaybeUninit;
 
@@ -11,6 +13,56 @@ use crate::msg_io::{
     msg_badread, MSG_ReadAngle, MSG_ReadByte as byte, MSG_ReadCoord, MSG_ReadLong,
     MSG_ReadShort as short, MSG_ReadUsercmd, UsercmdC,
 };
+
+// The MSG cursor is process-global. Give the field decoders a scoped reader,
+// never a way to initiate a read outside the packet thread's ownership.
+mod message {
+    use super::*;
+
+    pub(super) struct Reader(());
+
+    /// # Safety
+    /// Uphold MSG_ReadChar's selected-buffer and exclusive reader contract
+    /// through `decode`. No callbacks or independent reads during decoding.
+    pub(super) unsafe fn read<T>(decode: impl FnOnce(&mut Reader) -> T) -> T {
+        decode(&mut Reader(()))
+    }
+
+    impl Reader {
+        pub(super) fn byte(&mut self) -> c_int {
+            // SAFETY: read lends this decoder the active MSG cursor.
+            unsafe { byte() }
+        }
+        pub(super) fn short(&mut self) -> c_int {
+            // SAFETY: MSG bounds the read and sets the sticky error on truncation.
+            unsafe { short() }
+        }
+        pub(super) fn long(&mut self) -> c_int {
+            // SAFETY: same exclusive, bounded packet as the other scalar reads.
+            unsafe { MSG_ReadLong() }
+        }
+        pub(super) fn coord(&mut self) -> f32 {
+            // SAFETY: this consumes one checked short from the selected packet.
+            unsafe { MSG_ReadCoord() }
+        }
+        pub(super) fn angle(&mut self) -> f32 {
+            // SAFETY: this consumes one checked byte from the selected packet.
+            unsafe { MSG_ReadAngle() }
+        }
+        pub(super) fn failed(&self) -> bool {
+            // SAFETY: the packet thread owns the cursor and error flag together.
+            unsafe { msg_badread != 0 }
+        }
+        pub(super) fn skip_command(&mut self) {
+            // Same optional angle and movement bytes as clc_move, no light level.
+            let mut cmd = MaybeUninit::<UsercmdC>::uninit();
+            // SAFETY: the reader owns the packet; MSG initializes disjoint
+            // aligned scratch storage which is never read by this decoder.
+            unsafe { MSG_ReadUsercmd(cmd.as_mut_ptr(), 0) };
+        }
+    }
+}
+use message::Reader;
 
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
@@ -73,8 +125,9 @@ fn packet_origin(
 pub(crate) unsafe fn read_muzzle_flash(
     players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES],
 ) -> Option<(i32, [f32; 3])> {
-    let number = short();
-    if msg_badread != 0 { return None; }
+    // SAFETY: the client thread exclusively owns this MSG cursor.
+    let (number, failed) = unsafe { (short(), msg_badread) };
+    if failed != 0 { return None; }
     Some((number, packet_origin(players, entities, number, -1, None)?))
 }
 
@@ -132,7 +185,8 @@ pub unsafe extern "C" fn HWCL_PredictionTarget(
     if slot < 0 || slot != local || players[slot as usize].active == 0 {
         return core::ptr::null_mut();
     }
-    crate::cl_parse_h2::prediction_entity(view)
+    // SAFETY: this active local slot maps to a live render entity.
+    unsafe { crate::cl_parse_h2::prediction_entity(view) }
 }
 
 /// Refresh after every playerinfo without falling back to the local player.
@@ -144,7 +198,8 @@ pub unsafe extern "C" fn HWCL_PredictionTarget(
 pub unsafe extern "C" fn HWCL_PublishPlayerView(players: &[Entity; PLAYERS], view: c_int) {
     let Some(player) = players.get(HWCL_ViewSlot(view) as usize) else { return; };
     if player.active != 0 {
-        crate::cl_parse_h2::publish_view_origin(player.origin);
+        // SAFETY: player storage is disjoint from the initialized render pool.
+        unsafe { crate::cl_parse_h2::publish_view_origin(player.origin) };
     }
 }
 
@@ -180,11 +235,13 @@ pub extern "C" fn HWCL_Camera(
 /// # Safety
 /// The caller owns the selected MSG reader for the duration of the record.
 pub unsafe fn read_baseline() -> Entity {
-    let model = short();
+    // SAFETY: the selected MSG cursor is exclusive for the complete record.
+    let model = unsafe { short() };
     let mut origin = [0.0; 3];
     let mut angles = [0.0; 3];
     let [frame, colormap, skin, scale, drawflags, abslight] =
-        baseline_fields(&mut origin, &mut angles, false);
+        // SAFETY: both outputs are local and disjoint from the same cursor.
+        unsafe { baseline_fields(&mut origin, &mut angles, false) };
     Entity {
         active: 1, model, frame, colormap, skin, scale, drawflags, abslight, origin, angles,
         ..Entity::default()
@@ -192,46 +249,68 @@ pub unsafe fn read_baseline() -> Entity {
 }
 
 /// Invalid signon slots still consume the whole record.
+///
+/// # Safety
+/// Own MSG and supply the disjoint initialized signon table.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadBaseline(table: &mut [Entity; ENTITIES]) {
-    let index = short() as usize;
-    let state = read_baseline();
+    // SAFETY: the packet thread owns this cursor for both reads.
+    let (index, state) = unsafe { (short() as usize, read_baseline()) };
     if index < ENTITIES { table[index] = state; }
 }
 
-unsafe fn delta_fields(to: &mut Entity, word: c_int) {
+
+#[forbid(unsafe_code)]
+fn delta_fields(msg: &mut Reader, to: &mut Entity, word: c_int) {
     let mut bits = word & !511;
-    if bits & (1 << 15) != 0 { bits |= byte(); }
-    if bits & (1 << 7) != 0 { bits |= byte() << 16; }
+    if bits & (1 << 15) != 0 { bits |= msg.byte(); }
+    if bits & (1 << 7) != 0 { bits |= msg.byte() << 16; }
     if bits & (1 << 16) != 0 {
-        to.model = if bits & (1 << 6) != 0 { short() } else { byte() };
+        to.model = if bits & (1 << 6) != 0 { msg.short() } else { msg.byte() };
     }
-    if bits & (1 << 13) != 0 { to.frame = byte(); }
-    if bits & (1 << 3) != 0 { to.colormap = byte(); }
-    if bits & (1 << 4) != 0 { to.skin = byte(); }
-    if bits & (1 << 18) != 0 { to.drawflags = byte(); }
-    if bits & (1 << 5) != 0 { to.effects = MSG_ReadLong(); }
+    if bits & (1 << 13) != 0 { to.frame = msg.byte(); }
+    if bits & (1 << 3) != 0 { to.colormap = msg.byte(); }
+    if bits & (1 << 4) != 0 { to.skin = msg.byte(); }
+    if bits & (1 << 18) != 0 { to.drawflags = msg.byte(); }
+    if bits & (1 << 5) != 0 { to.effects = msg.long(); }
     for (axis, angle_bit) in [0, 12, 1].into_iter().enumerate() {
-        if bits & (1 << (9 + axis)) != 0 { to.origin[axis] = MSG_ReadCoord(); }
-        if bits & (1 << angle_bit) != 0 { to.angles[axis] = MSG_ReadAngle(); }
+        if bits & (1 << (9 + axis)) != 0 { to.origin[axis] = msg.coord(); }
+        if bits & (1 << angle_bit) != 0 { to.angles[axis] = msg.angle(); }
     }
-    if bits & (1 << 2) != 0 { to.scale = byte(); }
-    if bits & (1 << 19) != 0 { to.abslight = byte(); }
+    if bits & (1 << 2) != 0 { to.scale = msg.byte(); }
+    if bits & (1 << 19) != 0 { to.abslight = msg.byte(); }
     // SV_WriteDelta sends the protocol 100 alpha extension BEFORE sound.
-    if bits & (1 << 20) != 0 { to.alpha = byte(); }
-    if bits & (1 << 17) != 0 { short(); }
+    if bits & (1 << 20) != 0 { to.alpha = msg.byte(); }
+    if bits & (1 << 17) != 0 { msg.short(); }
     to.active = 1;
 }
 
 /// Only a complete packet advances the entity clock. A stale delta doesn't
 /// merge but still carries a new clock sample for preceding player records.
+///
+/// # Safety
+/// Own the selected MSG packet and cursor as for MSG_ReadChar. Supply
+/// disjoint initialized tables, sequence and clock for the synchronous merge.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPacketEntities(
     entities: &mut [Entity; ENTITIES], baselines: &[Entity; ENTITIES],
     sequence: &mut c_int, incoming: c_int, delta: c_int, clock: &mut Clock, now: f64,
 ) {
-    let apply = if delta != 0 {
-        let source = byte();
+    let full = (delta == 0).then_some(baselines);
+    // SAFETY: the merge only advances MSG and updates caller-owned slots.
+    if unsafe { message::read(|msg| merge(msg, entities, full, sequence, incoming)) } {
+        clock.pending = 1;
+        clock.update_time = now;
+    }
+}
+
+#[forbid(unsafe_code)]
+fn merge(
+    msg: &mut Reader, entities: &mut [Entity; ENTITIES], full: Option<&[Entity; ENTITIES]>,
+    sequence: &mut c_int, incoming: c_int,
+) -> bool {
+    let apply = if full.is_none() {
+        let source = msg.byte();
         *sequence >= 0 && source == (*sequence & 255)
     } else {
         entities.fill(Entity::default());
@@ -239,22 +318,23 @@ pub unsafe extern "C" fn HWCL_ReadPacketEntities(
     };
     let mut discard = Entity::default();
     loop {
-        let word = short() & 0xffff;
-        if msg_badread != 0 { return; }
+        // Each iteration consumes at least one word or exits on badread.
+        // Repeated IDs are legal, so the packet, not the table, bounds it.
+        let word = msg.short() & 0xffff;
+        if msg.failed() { return false; }
         if word == 0 { break; }
         let id = (word & 511) as usize;
         let to = if apply { &mut entities[id] } else { &mut discard };
         if word & (1 << 14) != 0 {
             to.active = 0;
         } else {
-            if delta == 0 { *to = baselines[id]; }
-            delta_fields(to, word);
-            if msg_badread != 0 { return; }
+            if let Some(baselines) = full { *to = baselines[id]; }
+            delta_fields(msg, to, word);
+            if msg.failed() { return false; }
         }
     }
     if apply { *sequence = incoming; }
-    clock.pending = 1;
-    clock.update_time = now;
+    true
 }
 
 /// Decode into the selected persistent slot, or the caller's scratch state
@@ -267,32 +347,37 @@ pub unsafe fn read_player<'a>(
     players: &'a mut [Entity; PLAYERS],
     discard: &'a mut Entity,
 ) -> (c_int, &'a Entity) {
-    let slot = byte();
+    // SAFETY: the caller owns the selected packet; the returned reference
+    // borrows only one output and never the temporary MSG reader.
+    unsafe { message::read(|msg| player(msg, players, discard)) }
+}
+
+#[forbid(unsafe_code)]
+fn player<'a>(
+    msg: &mut Reader, players: &'a mut [Entity; PLAYERS], discard: &'a mut Entity,
+) -> (c_int, &'a Entity) {
+    let slot = msg.byte();
     let state = players.get_mut(slot as usize).unwrap_or(discard);
-    let flags = short() & 0xffff;
+    let flags = msg.short() & 0xffff;
     state.active = 1;
     state.playerflags = flags;
-    state.origin = [MSG_ReadCoord(), MSG_ReadCoord(), MSG_ReadCoord()];
-    state.frame = byte();
-    if flags & 1 != 0 { byte(); }
-    if flags & 2 != 0 {
-        // Same optional angle and movement bytes as clc_move, no light level.
-        let mut cmd = MaybeUninit::<UsercmdC>::uninit();
-        MSG_ReadUsercmd(cmd.as_mut_ptr(), 0);
-    }
+    state.origin = [msg.coord(), msg.coord(), msg.coord()];
+    state.frame = msg.byte();
+    if flags & 1 != 0 { msg.byte(); }
+    if flags & 2 != 0 { msg.skip_command(); }
     for (axis, value) in state.velocity.iter_mut().enumerate() {
-        *value = if flags & (4 << axis) != 0 { short() as f32 } else { 0.0 };
+        *value = if flags & (4 << axis) != 0 { msg.short() as f32 } else { 0.0 };
     }
     // Model and skin persist; the remaining omitted fields reset each frame.
-    if flags & (1 << 5) != 0 { state.model = short(); }
-    if flags & (1 << 6) != 0 { state.skin = byte(); }
-    state.effects = if flags & (1 << 7) != 0 { byte() } else { 0 };
-    if flags & (1 << 11) != 0 { state.effects |= byte() << 8; }
-    state.weaponframe = if flags & (1 << 8) != 0 { byte() } else { 0 };
-    state.drawflags = if flags & (1 << 12) != 0 { byte() } else { 0 };
-    state.scale = if flags & (1 << 13) != 0 { byte() } else { 0 };
-    state.abslight = if flags & (1 << 14) != 0 { byte() } else { 0 };
-    if flags & (1 << 15) != 0 { short(); }
+    if flags & (1 << 5) != 0 { state.model = msg.short(); }
+    if flags & (1 << 6) != 0 { state.skin = msg.byte(); }
+    state.effects = if flags & (1 << 7) != 0 { msg.byte() } else { 0 };
+    if flags & (1 << 11) != 0 { state.effects |= msg.byte() << 8; }
+    state.weaponframe = if flags & (1 << 8) != 0 { msg.byte() } else { 0 };
+    state.drawflags = if flags & (1 << 12) != 0 { msg.byte() } else { 0 };
+    state.scale = if flags & (1 << 13) != 0 { msg.byte() } else { 0 };
+    state.abslight = if flags & (1 << 14) != 0 { msg.byte() } else { 0 };
+    if flags & (1 << 15) != 0 { msg.short(); }
     (slot, state)
 }
 
@@ -307,14 +392,16 @@ pub unsafe extern "C" fn HWCL_ReadPlayer(
     now: f64, teleport_until: f64, snap: f32,
 ) -> c_int {
     let mut discard = Entity::default();
-    let (slot, state) = read_player(players, &mut discard);
+    // SAFETY: MSG and player storage are disjoint throughout this read.
+    let (slot, state) = unsafe { read_player(players, &mut discard) };
     if slot != local {
         return 0;
     }
     // A short tail still changes the local hull, but cannot advance the ack.
     flags.dead = (state.playerflags >> 9) & 1;
     flags.crouched = (state.playerflags >> 10) & 1;
-    if msg_badread != 0 {
+    // SAFETY: the record reader has not yielded the cursor.
+    if unsafe { msg_badread } != 0 {
         return 0;
     }
     let snapshot = crate::cl_predict_hw::HWCL_PredFlags(flags, now, teleport_until);

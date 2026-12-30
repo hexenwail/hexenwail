@@ -336,9 +336,9 @@ int main (void)
 	result_t w, t, u;
 	float ledge_x;
 	double until = 12.5;
-	HWCL_PredPacket (&until, 1, 1);
+	HWCL_PredPacket (&until, 0);
 	CHECK (until == 12.5, "unreliable packet cleared the lock");
-	HWCL_PredPacket (&until, 1, 0);
+	HWCL_PredPacket (&until, 1);
 	CHECK (until == 0, "reliable packet kept the lock");
 
 	movevars.gravity = 800; movevars.stopspeed = 100; movevars.maxspeed = 320;
@@ -437,9 +437,10 @@ def source_checks(src):
         return errs + [str(e)]
     if "if sc1 & (1 << 6) != 0 { *teleport_until = now + 2.0; }" not in src[PARSER]:
         errs.append("SC1_TELEPORT_TIME must renew the two-second prediction lock")
-    if not re.search(r"\t\treliable_before = hwcl_netchan\.incoming_reliable_sequence;\n"
-                     r"\t\tif \(!HWNetchan_Process \(&hwcl_netchan\)\)\n\t\t\tcontinue;\n"
-                     r"\t\tHWCL_PredPacket \(&hwcl_teleport_until, reliable_before, hwcl_netchan\.incoming_reliable_sequence\);\n", frame):
+    if not re.search(r"int packet = HWCL_ProcessPacket \([^;]+;\s+"
+                     r"if \(packet == HW_PACKET_CONNECTIONLESS\)\s+\{\s+HWCL_ConnectionlessPacket \(\);\s+continue;\s+\}\n"
+                     r"\t\tif \(packet == HW_PACKET_REJECTED\)\n\t\t\tcontinue;\n"
+                     r"\t\tHWCL_PredPacket \(&hwcl_teleport_until, packet == HW_PACKET_RELIABLE\);\n", frame):
         errs.append("HWCL_Frame must end the teleport lock at each reliable message, before parsing it")
     elif frame.find("HWCL_PredPacket (") > frame.find("HWCL_ParseServerMessage ();"):
         errs.append("HWCL_Frame must end the lock before HWCL_ParseServerMessage")
@@ -515,7 +516,7 @@ MUTANTS = [
     ("the lock never ends early",
      lambda s: sub(s, PRED, "*until = 0.0;", "")),
     ("unreliable packets clear the lock",
-     lambda s: sub(s, PRED, "if before != after {", "if before == after {")),
+     lambda s: sub(s, PRED, "if reliable != 0 {", "if reliable == 0 {")),
     ("changing keeps the lock",
      lambda s: sub(s, CLHW, "\tHWCL_ResetPrediction (hwcl_local.spectator);\n", "")),
 ]

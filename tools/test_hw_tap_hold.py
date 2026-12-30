@@ -91,9 +91,9 @@ mod cvar {
     #[repr(C)] pub struct CvarC { pub integer: i32, pub value: f32 }
 }
 #[no_mangle]
-unsafe extern "C" fn CL_InitButtons() { init(); }
+unsafe extern "C" fn CL_InitButtons() { unsafe { init() }; }
 #[no_mangle]
-unsafe extern "C" fn CL_KeyState(button: *mut Button) -> f32 { key_state(button) }
+unsafe extern "C" fn CL_KeyState(button: *mut Button) -> f32 { unsafe { key_state(button) } }
 #[no_mangle]
 unsafe extern "C" fn test_button(bit: i32) -> *mut Button {
     match bit { 1 => &raw mut ATTACK, 2 => &raw mut JUMP, _ => &raw mut CROUCH }
@@ -496,7 +496,7 @@ def source_checks(s):
             if "HWCL_ResetPrediction (" not in body:
                 errs.append("%s must drop the held presses with the ring" % fn)
         send = s["clmain"].partition('fn CL_SendCmd()')[2]
-        if send.count("CL_GetButtonBits(") != 1 or "let buttons = CL_GetButtonBits(&mut edges);" not in send:
+        if send.count("CL_GetButtonBits(") != 1 or "let buttons = unsafe { CL_GetButtonBits(&mut edges) };" not in send:
             errs.append("CL_SendCmd must sample the buttons and their edges exactly once")
         if "Host_TryHWMove(cmd, buttons, edges, impulse)" not in send:
             errs.append("CL_SendCmd must hand the edges to HWCL_SendCmd")
@@ -517,7 +517,7 @@ def run_fixture(cc, s, inc, td):
     c.write_text(src)
     obj = Path(td) / "buttons.o"
     r = subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", "-O",
-                        "-Cpanic=abort", "-o", obj, "-"], input=RUST_BUTTONS + s["buttons"],
+                        "-Cpanic=abort", "-o", obj, "-"], input=s["buttons"] + RUST_BUTTONS,
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -552,11 +552,11 @@ MUTANTS = [
     ("the level is held, not just the press", "clhw",
      SAMPLE, SAMPLE.replace("edges", "buttons | edges"), 1),
     ("edges carry the level", "buttons",
-     "ATTACK.state & PRESS != 0", "ATTACK.state & (DOWN | PRESS) != 0", 1),
+     "attack.state & PRESS != 0", "attack.state & (DOWN | PRESS) != 0", 1),
     ("jump presses are not reported", "buttons",
-     "if JUMP.state & PRESS != 0 { pressed |= 2; }", "", 1),
+     "if jump.state & PRESS != 0 { pressed |= 2; }", "", 1),
     ("the press bit is left set until sent (fires the muzzle again)", "buttons",
-     "ATTACK.state &= !PRESS;", "", 1),
+     "attack.state &= !PRESS;", "", 1),
     ("the muzzle fires for a held-over bit", "clhw",
      SENT, SENT + "\tif (hwcl_cmd_history.presses & 1)\n\t\tCL_Muzzle_Attack ();\n", 1),
     ("the choke drops the held presses", "pred",

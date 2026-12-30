@@ -655,6 +655,8 @@ fn deep_walk_restores_sibling_clips_and_keys() {
         let far = leaves.as_mut_ptr();
         for i in 0..N {
             let node = root.add(i);
+            // As in CL_BrushNodes, every internal child has one parent.
+            if i != 0 { (*node).parent = root.add(i - 1); }
             let side = i & 1;
             planes[i].dist = side as f32;
             (*node).plane = &mut planes[i];

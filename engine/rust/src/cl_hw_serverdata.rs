@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // HexenWorld serverdata from engine/hexen2/cl_hw.c (#1735).
 // Copyright (C) 2026 Hexenwail contributors.
+#![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::{c_char, c_int};
 
@@ -12,6 +13,7 @@ use crate::msg_io::{
 mod info_pair;
 
 extern "C" {
+    fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
@@ -34,7 +36,8 @@ fn download_component(component: &[u8]) -> bool {
 /// The caller supplies a terminated precache or skin path for this call.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
-    let path = core::ffi::CStr::from_ptr(name).to_bytes();
+    // SAFETY: name is terminated and valid through this call.
+    let path = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
     // Require a subdirectory: never write beside the gamedir's config or paks.
     (path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
         && !path.windows(2).any(|pair| pair == b"..")
@@ -52,7 +55,8 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
 ) -> *const c_char {
     *cursor = (*cursor).max(1);
     while *cursor < count {
-        let row = &*names.add(*cursor as usize);
+        // SAFETY: cursor is a checked index into the initialized rows.
+        let row = unsafe { &*names.add(*cursor as usize) };
         *cursor += 1;
         if row[0] == 0 { continue; }
         if models != 0 {
@@ -62,8 +66,11 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
         // Preserve the full prefixed name: the path policy must reject
         // overlong requests rather than opening a truncated sibling.
         let dst = sound.as_mut_ptr().cast::<u8>();
-        core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
-        core::ptr::copy_nonoverlapping(row.as_ptr().cast(), dst.add(6), row.len());
+        // SAFETY: The two disjoint writes fill the entire 70-byte scratch row.
+        unsafe {
+            core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
+            core::ptr::copy_nonoverlapping(row.as_ptr().cast(), dst.add(6), row.len());
+        }
         return dst.cast();
     }
     core::ptr::null()
@@ -111,17 +118,19 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
     use DownloadBlock::*;
     // Read both fields even on a short packet to preserve MSG's sticky error
     // and the exact cursor left by the two scalar reads.
-    let size = MSG_ReadShort();
-    let percent = MSG_ReadByte();
-    let payload = msg_readcount;
-    let kind = if msg_badread != 0 {
+    // SAFETY: exclusive packet cursor, sampled after both header reads.
+    let (size, percent, payload, failed) = unsafe {
+        (MSG_ReadShort(), MSG_ReadByte(), msg_readcount, msg_badread)
+    };
+    let kind = if failed != 0 {
         Ignore
     } else if size < 0 {
         if requested != 0 { Refused } else { Ignore }
     } else if size > packet_size - payload {
         Overrun
     } else {
-        msg_readcount += size;
+        // SAFETY: the payload fits within the selected packet.
+        unsafe { msg_readcount += size; }
         if requested == 0 { Ignore }
         else if size == 0 { Empty }
         else if received > limit - core::ffi::c_long::from(size) { Limit }
@@ -132,25 +141,51 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
     DownloadPacket { kind, size, percent, payload }
 }
 
-// Keep legacy high bytes. The limits count emitted bytes, not skipped
-// userinfo separators and quotes.
-unsafe fn clean_value(mut dst: *mut c_char, mut src: *const c_char, mut remaining: usize) {
-    while remaining != 0 && *src != 0 {
-        if *src != b'\\' as c_char && *src != b'"' as c_char {
-            dst.write(*src);
-            dst = dst.add(1);
-            remaining -= 1;
+// Limits count emitted bytes, not skipped separators or quotes.
+#[forbid(unsafe_code)]
+fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) {
+    let mut used = 0;
+    for &b in src.to_bytes() {
+        if used == dst.len() - 1 { break; }
+        if b != b'\\' && b != b'"' {
+            dst[used] = b as c_char;
+            used += 1;
         }
-        src = src.add(1);
     }
-    dst.write(0);
+    dst[used] = 0;
 }
 
 /// # Safety
-/// `src` is terminated and disjoint from the 64-byte setinfo buffer.
+/// The client thread owns the netchan. `text` must be a terminated string
+/// disjoint from the reliable queue and stable across overflow diagnostics.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_CleanInfoValue(dst: *mut c_char, src: *const c_char) {
-    clean_value(dst, src, 63);
+pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
+    // SAFETY: the client thread owns the channel and its connection state.
+    let message = unsafe { HWCL_ReliableMessage() };
+    if message.is_null() { return 0; }
+    // SAFETY: a connected channel returned its live queue, disjoint from text.
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, text) };
+    1
+}
+
+/// # Safety
+/// The client thread supplies a fixed userinfo key and terminated value.
+/// The queue is used synchronously; no borrow spans a sizebuf diagnostic.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_SetInfo(key: *const c_char, value: *const c_char) {
+    // SAFETY: the client thread owns the channel and its connection state.
+    let message = unsafe { HWCL_ReliableMessage() };
+    if message.is_null() { return; }
+    let mut clean = [0; 64];
+    // SAFETY: the cvar value is terminated and stable while filtering.
+    clean_value(&mut clean, unsafe { core::ffi::CStr::from_ptr(value) });
+    // The longest live key is "bottomcolor". Keep the formatted command
+    // off the rotating va buffers used by console diagnostics.
+    let mut line = [0; 96];
+    // SAFETY: both strings are terminated and disjoint from the local output.
+    unsafe { q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%s\"".as_ptr(), key, clean.as_ptr()) };
+    // SAFETY: the queue is live and the local command survives diagnostics.
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr()) };
 }
 
 /// # Safety
@@ -163,20 +198,25 @@ pub unsafe extern "C" fn HWCL_BuildConnect(
 ) -> c_int {
     let mut player = [0; 32];
     let mut value = [0; 48];
-    clean_value(player.as_mut_ptr(), name, player.len() - 1);
+    // SAFETY: both cvars are terminated and stable through formatting.
+    let (name, spectator) = unsafe {
+        (core::ffi::CStr::from_ptr(name), core::ffi::CStr::from_ptr(spectator))
+    };
+    clean_value(&mut player, name);
     // Check the raw cvar: a nonempty password may filter down to empty.
-    let prefix = if *spectator == 0 || (*spectator == b'0' as c_char && *spectator.add(1) == 0) {
+    let prefix = if matches!(spectator.to_bytes(), b"" | b"0") {
         c""
     } else {
-        clean_value(value.as_mut_ptr(), spectator, value.len() - 1);
+        clean_value(&mut value, spectator);
         c"\\spectator\\"
     };
     // Even with two signed decimal integers and both maximum-length
     // strings the packet fits. The trailing NUL is not sent.
-    q_snprintf(packet, 512,
+    // SAFETY: the packet has 512 writable bytes and all arguments match the format.
+    unsafe { q_snprintf(packet, 512,
         c"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d%s%s\\*cap\\A\"\n".as_ptr(),
         255, 255, 255, 255, portals, player.as_ptr(), class, (colors >> 4) & 15, colors & 15,
-        prefix.as_ptr(), value.as_ptr())
+        prefix.as_ptr(), value.as_ptr()) }
 }
 
 #[repr(C)]
@@ -210,8 +250,6 @@ pub struct ServerSettings {
     cdtrack: c_int,
     chokecount: c_int,
     piv: c_int,
-    maxspeed: f32,
-    entgravity: f32,
     midi_name: [c_char; 64],
 }
 
@@ -227,75 +265,35 @@ pub unsafe extern "C" fn HWCL_NextCommand(
     packet_size: c_int, settings: &mut ServerSettings, stats: &mut [c_int; 32],
     entity: &mut c_int, flags: &mut c_int,
 ) -> c_int {
-    use crate::msg_io::MSG_ReadFloat;
-    use crate::pmove::movevars;
-    while msg_badread == 0 && msg_readcount < packet_size {
-        match MSG_ReadByte() {
-            1 => {} // svc_nop
-            command @ (3 | 38) => {
-                // Unlike H2, HW consumes the value even for an invalid slot.
-                let index = MSG_ReadByte();
-                crate::cl_parse_h2::read_stat(stats, index, command == 3);
-            }
-            command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
-                if crate::cl_parse_h2::hw_view(command, entity, flags) {
-                    return -2;
+    use crate::cl_parse_h2 as parse;
+    // SAFETY: all readers below advance the same exclusive cursor. No callback
+    // can replace MSG or the disjoint outputs until control returns to C.
+    unsafe {
+        while msg_badread == 0 && msg_readcount < packet_size {
+            match MSG_ReadByte() {
+                1 => {} // svc_nop
+                command @ (3 | 38) => {
+                    // Unlike H2, HW consumes the value even for an invalid slot.
+                    parse::hw_stat(stats, command == 3);
                 }
+                command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
+                    if parse::hw_view(command, entity, flags) {
+                        return -2;
+                    }
+                }
+                12 => { parse::read_lightstyle(true); }
+                command @ (14 | 37) => parse::hw_score(command),
+                32 => settings.cdtrack = MSG_ReadByte(),
+                44 => settings.chokecount = MSG_ReadByte(),
+                command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
+                65 => { read_name(&raw mut settings.midi_name); }
+                72 => settings.piv = MSG_ReadLong(),
+                command if parse::hw_skip_presentation(command) => {}
+                command => return command,
             }
-            12 => { crate::cl_parse_h2::read_lightstyle(true); }
-            command @ (14 | 37) => crate::cl_parse_h2::hw_score(command),
-            32 => settings.cdtrack = MSG_ReadByte(),
-            44 => settings.chokecount = MSG_ReadByte(),
-            49 => {
-                settings.maxspeed = MSG_ReadFloat();
-                movevars.maxspeed = settings.maxspeed;
-            }
-            50 => {
-                settings.entgravity = MSG_ReadFloat();
-                movevars.entgravity = settings.entgravity;
-            }
-            65 => {
-                crate::strlcpy::q_strlcpy(
-                    settings.midi_name.as_mut_ptr(), MSG_ReadString(), settings.midi_name.len(),
-                );
-            }
-            72 => settings.piv = MSG_ReadLong(),
-            command if crate::cl_parse_h2::hw_skip_presentation(command) => {}
-            command => return command,
         }
     }
     -1
-}
-
-#[repr(i32)]
-pub enum StuffText {
-    Ignore, Forward, Spawn, Skins, Changing, Reconnect,
-}
-
-/// # Safety
-/// The packet thread owns MSG. Consume the diagnostic or forwarding text
-/// before the next string read, including for unrecognized commands.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadStuffText(text: &mut *const c_char) -> StuffText {
-    use StuffText::*;
-    let message = MSG_ReadString();
-    if msg_badread != 0 {
-        *text = core::ptr::null();
-        return Ignore;
-    }
-    *text = message;
-    let bytes = core::ffi::CStr::from_ptr(message).to_bytes();
-    let starts = |prefix: &[u8]| {
-        bytes.get(..prefix.len()).is_some_and(|s| s.eq_ignore_ascii_case(prefix))
-    };
-    // Legacy begin is a prefix without a required following space.
-    // Level and skin notifications instead match the entire line.
-    if starts(b"cmd prespawn ") || starts(b"cmd begin") { Forward }
-    else if starts(b"cmd spawn ") { Spawn }
-    else if bytes.eq_ignore_ascii_case(b"skins\n") { Skins }
-    else if bytes.eq_ignore_ascii_case(b"changing\n") { Changing }
-    else if bytes.eq_ignore_ascii_case(b"reconnect\n") { Reconnect }
-    else { Ignore }
 }
 
 /// Read a connectionless packet after the endpoint and marker checks.
@@ -310,13 +308,15 @@ pub unsafe extern "C" fn HWCL_ReadReply(connecting: c_int, text: &mut *const c_c
     const A2C_PRINT: c_int = b'n' as c_int;
 
     *text = core::ptr::null();
-    MSG_ReadLong(); // connectionless marker already identified by HWCL_Frame
-    match MSG_ReadByte() {
+    // SAFETY: HWCL_ProcessPacket selected the reader at the checked marker.
+    let reply = unsafe { MSG_ReadLong(); MSG_ReadByte() };
+    match reply {
         S2C_CONNECTION => return (connecting != 0) as c_int,
         A2C_PRINT => {
             // The decoded datagram itself is not necessarily terminated.
-            let message = MSG_ReadString();
-            if msg_badread == 0 {
+            // SAFETY: consume the cursor and inspect its error before another read.
+            let (message, failed) = unsafe { (MSG_ReadString(), msg_badread) };
+            if failed == 0 {
                 *text = message;
             }
         }
@@ -325,21 +325,35 @@ pub unsafe extern "C" fn HWCL_ReadReply(connecting: c_int, text: &mut *const c_c
     0
 }
 
-// Each visitor borrows a pair only until the next field, including when
-// the legacy 511-byte boundary splits one.
+/// Each visitor borrows a pair only until the next field, including when
+/// the legacy 511-byte boundary splits one.
+///
+/// # Safety
+/// `p` must remain a readable, terminated string throughout iteration,
+/// including while `visit` runs.
 pub(crate) unsafe fn userinfo(mut p: *const c_char,
     mut visit: impl FnMut(&[u8], &core::ffi::CStr)) {
     let mut key = [0; info_pair::WIDTH];
     let mut value = [0; info_pair::WIDTH];
-    if *p == b'\\' as c_char {
-        p = p.add(1);
+    // SAFETY: the input is readable through its first NUL. Consume only
+    // actual separators; every read returns at or before that NUL.
+    if unsafe { *p } == b'\\' as c_char {
+        p = p.wrapping_add(1);
     }
-    while *p != 0 {
-        p = info_pair::read::<true>(p, &mut key, value.as_mut_ptr()).unwrap();
-        visit(core::ffi::CStr::from_ptr(key.as_ptr()).to_bytes(),
-              core::ffi::CStr::from_ptr(value.as_ptr()));
-        if *p == b'\\' as c_char {
-            p = p.add(1);
+    // SAFETY: p still points into the caller's terminated input.
+    while unsafe { *p } != 0 {
+        // SAFETY: both WIDTH-byte scratch arrays are disjoint from the
+        // remaining input. Client mode accepts a missing value at NUL.
+        p = unsafe { info_pair::read::<true>(p, &mut key, value.as_mut_ptr()) }.unwrap();
+        // SAFETY: read terminated both scratch arrays, and neither is reused
+        // until the visitor has released its borrows.
+        let (key, value) = unsafe {
+            (core::ffi::CStr::from_ptr(key.as_ptr()), core::ffi::CStr::from_ptr(value.as_ptr()))
+        };
+        visit(key.to_bytes(), value);
+        // SAFETY: the pair reader stopped at a separator, width limit or NUL.
+        if unsafe { *p } == b'\\' as c_char {
+            p = p.wrapping_add(1);
         }
     }
 }
@@ -354,72 +368,143 @@ pub struct ServerData {
     spectator: c_int,
 }
 
-// A long level name is truncated; an oversized game directory is rejected.
-unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
-    crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N
+#[repr(C)]
+pub enum SignonAction {
+    Ignore, Forward, Spawn, Skins, Changing, Reconnect,
 }
 
-/// Return the exclusive end index, zero on short input, or -1 for an
-/// invalid chunk offset. Only a complete chunk publishes its continuation.
-/// `names` holds `limit` writable MAX_QPATH rows, separate from MSG scratch.
+// HW stufftext is not an H2 console command. The three handshake
+// prefixes carry server arguments; map and download transitions must
+// match the entire line, including its newline.
+#[forbid(unsafe_code)]
+fn signon_action(line: &[u8]) -> SignonAction {
+    use SignonAction::*;
+    let starts = |prefix: &[u8]| line.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix));
+    if starts(b"cmd spawn ") { Spawn }
+    else if starts(b"cmd prespawn ") || starts(b"cmd begin") { Forward }
+    else if line.eq_ignore_ascii_case(b"skins\n") { Skins }
+    else if line.eq_ignore_ascii_case(b"changing\n") { Changing }
+    else if line.eq_ignore_ascii_case(b"reconnect\n") { Reconnect }
+    else { Ignore }
+}
+
+/// Leave logging, network writes and potentially aborting transitions in C.
+///
+/// # Safety
+/// The client thread owns the active reader and its string scratch space.
+/// `text` must point to a writable output slot disjoint from the reader.
+/// Consume any returned string before the next MSG_ReadString.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: *mut *const c_char) -> SignonAction {
+    // SAFETY: read one command and check the same cursor before another read.
+    let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
+    if failed != 0 {
+        // SAFETY: initialize the caller's output even on a truncated command.
+        unsafe { *text = core::ptr::null() };
+        return SignonAction::Ignore;
+    }
+    // SAFETY: the output slot is disjoint from the terminated scratch string,
+    // which is not reused during classification.
+    unsafe { *text = line };
+    signon_action(unsafe { core::ffi::CStr::from_ptr(line) }.to_bytes())
+}
+
+/// A long level name is truncated; an oversized game directory is rejected.
+///
+/// # Safety
+/// Own the active message reader and provide a writable array disjoint from
+/// its string scratch. Consume the scratch before reading another string.
+unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
+    // SAFETY: MSG_ReadString terminates its scratch even on a short read,
+    // and the destination array has exactly N bytes.
+    unsafe { crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N }
+}
+
+/// The server sends zero-based chunk offsets, but slot zero is reserved.
+/// Consume excess entries without growing the bound used by the loaders.
+///
+/// # Safety
+/// Own the active reader and supply `limit` writable slots disjoint from
+/// the reader's scratch and the continuation output.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPrecacheList(
-    names: *mut [c_char; 64], limit: c_int, chunked: c_int, next: &mut c_int,
+    chunked: c_int,
+    names: *mut [c_char; 64],
+    limit: c_int,
+    next: &mut c_int,
 ) -> c_int {
-    let offset = if chunked != 0 { MSG_ReadLong() } else { 0 };
-    // Validate before converting the zero-based offset to a one-based slot.
+    // SAFETY: the packet thread owns the active cursor throughout this read.
+    let read_offset = || if chunked != 0 { unsafe { MSG_ReadLong() } } else { 0 };
+    let offset = read_offset();
+    // Check before adding one. A short offset also yields -1.
     if !(0..limit).contains(&offset) { return -1; }
     let mut index = offset + 1;
     loop {
-        let name = MSG_ReadString();
-        if msg_badread != 0 { return 0; }
-        if *name == 0 { break; }
-        // Drain excess names so the next service remains aligned.
+        // SAFETY: the terminated scratch stays live until the next string read.
+        let entry = unsafe { MSG_ReadString() };
+        if unsafe { msg_badread } != 0 { return 0; }
+        if unsafe { *entry } == 0 { break; }
         if index < limit {
-            crate::strlcpy::q_strlcpy(names.add(index as usize).cast(), name, 64);
+            // SAFETY: the validated index selects one disjoint 64-byte slot.
+            unsafe { crate::strlcpy::q_strlcpy(names.add(index as usize).cast(), entry, 64) };
             index += 1;
         }
     }
-    let continuation = if chunked != 0 { MSG_ReadLong() } else { 0 };
-    if msg_badread != 0 { return 0; }
+    let continuation = read_offset();
+    // SAFETY: the same reader is still exclusively owned by this thread.
+    if unsafe { msg_badread } != 0 { return 0; }
     *next = continuation;
     index
 }
 
 /// Stop before reading the player: FS_HWGamedir can reject the directory
 /// or abort the frame. Unsupported protocols never consume the server count.
+///
+/// # Safety
+/// Run on the client thread with an active packet cursor. The caller
+/// supplies distinct aligned writable outputs outside the reader's storage.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadServerHeader(
     data: *mut ServerData,
     protocol: *mut c_int,
     servercount: *mut c_int,
 ) -> c_int {
-    *protocol = MSG_ReadLong();
-    if !matches!(*protocol, 24 | 25 | 26 | 100) {
+    // SAFETY: signon owns the cursor and the protocol output.
+    let version = unsafe { MSG_ReadLong() };
+    unsafe { *protocol = version };
+    if !matches!(version, 24 | 25 | 26 | 100) {
         return 0;
     }
-    *servercount = MSG_ReadLong();
-    if !read_name(&raw mut (*data).gamedir) || msg_badread != 0 {
+    // SAFETY: both outputs are disjoint from the message and its scratch.
+    unsafe { *servercount = MSG_ReadLong() };
+    // SAFETY: project only the writable field of the partially filled record.
+    if unsafe { !read_name(&raw mut (*data).gamedir) || msg_badread != 0 } {
         return -1;
     }
     1
 }
 
+/// # Safety
+/// Resume signon on the client thread after mounting the game directory.
+/// `data` must be writable and disjoint from the reader and movement state.
+/// The client must retain exclusive access to the reader and movement settings.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadServerPlayer(
-    data: *mut ServerData,
-    protocol: c_int,
-    maxspeed: *mut f32,
-    entgravity: *mut f32,
-) -> c_int {
-    let slot = MSG_ReadByte();
-    read_name(&raw mut (*data).levelname);
+pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
+    // SAFETY: the caller owns the resumed cursor and writable level name.
+    let slot = unsafe { MSG_ReadByte() };
+    unsafe { read_name(&raw mut (*data).levelname) };
     // Even on badread the original finishes the state reset / partial reads.
-    crate::pmove::read_movevars(protocol >= 25, maxspeed, entgravity);
-    if msg_badread != 0 {
+    // SAFETY: signon owns both the active reader and the prediction settings.
+    unsafe { crate::pmove::read_movevars(protocol >= 25) };
+    // SAFETY: this is the same reader's error flag after all ordered reads.
+    if unsafe { msg_badread != 0 } {
         return 0;
     }
-    (*data).player = slot & 127;
-    (*data).spectator = (slot & 128 != 0) as c_int;
+    // SAFETY: publish the remaining fields only after a complete read.
+    unsafe {
+        (*data).player = slot & 127;
+        (*data).spectator = (slot & 128 != 0) as c_int;
+    }
     1
 }

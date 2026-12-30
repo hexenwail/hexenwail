@@ -23,9 +23,9 @@ set -euo pipefail
 mutants=(
 	'CONTROL|a comment changes|s/the C.s `end:., reached with or without a message/the end label, reached either way/'
 	# send_all_v
-	'KILL|send_all_v not cleared|s/\n        \*send_all_v = 0;\n/\n/'
+	'KILL|send_all_v not cleared|s~\Qunsafe { *send_all_v = 0 };\E~~'
 	'KILL|send_all_v sets sc1 alone|s/sc1 = -1;\n        sc2 = -1;/sc1 = -1;\n        sc2 = 0;/'
-	'KILL|send_all_v true only as 1|s/if \*send_all_v != 0 \{/if *send_all_v == 1 {/'
+	'KILL|send_all_v true only as 1|s~\Qif unsafe { *send_all_v } != 0\E~if unsafe { *send_all_v } == 1~'
 	'KILL|send_all_v read as a byte|s/\.add\(h\.client_send_all_v\)\.cast::<c_int>\(\)/.add(h.client_send_all_v).cast::<u8>()/'
 	'KILL|the diff starts with the health bit|s/        sc1 = 0;\n        sc2 = 0;\n/        sc1 = 1;\n        sc2 = 0;\n/'
 	# the diff
@@ -51,10 +51,10 @@ mutants=(
 	'INVENTORY|sc2 test bits from sc1|s/presence\(sc2\)/presence(sc1)/'
 	'INVENTORY|sc2 test bits one low|s/presence\(sc2\) << 4/presence(sc2) << 3/'
 	'INVENTORY|mask bytes of 7 bits|s/i32::from\(byte\)/i32::from(byte) \& 0x7f/'
-	'INVENTORY|sc2 mask bytes before sc1|s/(    write_mask_bytes\(msg, sc1\);\n)(    write_mask_bytes\(msg, sc2\);\n)/$2$1/'
+	'INVENTORY|sc2 mask bytes before sc1|s/(    mask_bytes\(msg, sc1\);\n)(    mask_bytes\(msg, sc2\);\n)/$2$1/'
 	# the fields
 	'PUT|health as a byte|sc1_health|put!(sc1, sc1_health, v_health, f32, byte);'
-	'PUT|level read saturating|sc1_level|if sc1 & h.sc1_level != 0 { MSG_WriteByte(msg, *v.add(h.v_level).cast::<f32>() as c_int); }'
+	'PUT|level read saturating|sc1_level|if sc1 & h.sc1_level != 0 { unsafe { MSG_WriteByte(msg, *v.add(h.v_level).cast::<f32>() as c_int) }; }'
 	'INVENTORY|intelligence before level|s/(        \$visit!\(sc1_level, [^\n]*\n)(        \$visit!\(sc1_intelligence, [^\n]*\n)/$2$1/'
 	'PUT|experience as a short|sc1_experience|put!(sc1, sc1_experience, v_experience, f32, short);'
 	'PUT|cnt_glyph written from cnt_haste|sc1_cnt_glyph|put!(sc1, sc1_cnt_glyph, cnt_haste, f32, byte);'
@@ -67,9 +67,9 @@ mutants=(
 	'PUT|max_health as a byte|sc2_maxhealth|put!(sc2, sc2_maxhealth, v_max_health, f32, byte);'
 	'PUT|flags as a long|sc2_flags|put!(sc2, sc2_flags, v_flags, f32, long);'
 	# the refresh
-	'KILL|old_v never refreshed|s/\n    core::ptr::copy\(v, old, h\.entvars_size\);\n/\n/'
+	'KILL|old_v never refreshed|s~\Qunsafe { core::ptr::copy(v, old, h.entvars_size) };\E~~'
 	'KILL|old_v refreshed short|s/core::ptr::copy\(v, old, h\.entvars_size\)/core::ptr::copy(v, old, h.entvars_size - 4)/'
-	'KILL|old_v refreshed only with a message|s/(    core::ptr::copy\(v, old, h\.entvars_size\);)/    if sc1 != 0 || sc2 != 0 {\n    $1\n    }/'
+	'KILL|old_v refreshed only with a message|s~\Qunsafe { core::ptr::copy(v, old, h.entvars_size) };\E~if sc1 != 0 || sc2 != 0 { unsafe { core::ptr::copy(v, old, h.entvars_size) }; }~'
 )
 
 # shellcheck source=engine/rust/sv_ents_hw/tests/mutants.sh

@@ -181,8 +181,12 @@ for target in hexenwail h2ded hwsv; do
                        CL_Muzzle_HWSent CL_Muzzle_FiringEye CL_Muzzle_PoolClock \
                        V_Init cshift_empty V_UpdateColorShifts V_SetContentsColor V_UpdatePalette V_CalcBlend \
                        V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
+                       MSG_WriteStringCmd \
+                       CL_MessageReceived \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
-                       HWCL_HandshakeStep HWCL_BuildConnect HWCL_CleanInfoValue HWCL_ReadReply HWCL_NextCommand HWCL_ReadStuffText HWCL_ReadPrecacheList \
+                       HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_ForwardCommand HWCL_ReadReply \
+                       HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
+                       HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_DownloadNameIsSafe HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadMeter \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_Camera HWCL_ApplyCamera HWCL_ReadPlayer \
@@ -263,7 +267,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" NET_Shutdown "$h2"
         for sym in SetNetTime NET_InitSocketPool NET_NewQSocket NET_FreeQSocket \
                    NET_QSocketGetTime NET_QSocketGetAddressString NET_Poll SchedulePollProcedure \
-                   NET_CheckNewConnections NET_Close NET_GetMessage NET_SendMessage \
+                   NET_CheckNewConnections NET_Close NET_MessageTimedOut NET_GetMessage NET_SendMessage \
                    NET_MaxUnreliableMessage NET_IsLocalConnection NET_SendUnreliableMessage \
                    NET_CanSendMessage NET_SendToAll; do
             check_count "$file" "$sym" "$h2"

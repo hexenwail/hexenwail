@@ -3095,7 +3095,7 @@ def source_checks(s):
             errs.append("cl_effect.rs: begin_effect must hand a started HexenWorld effect to CL_Muzzle_NewHWEffect")
         if ef.count("CL_Muzzle_HWEffectMoved(idx, ent);") != 3:
             errs.append("cl_effect.rs: turns, drill and bolt updates must each drop a slide the server moves")
-        hwb = cm[cm.index("if HWCL_Active() != 0 {"):cm.index("return Ok(present(true)?);")]
+        hwb = cm[cm.index("if unsafe { HWCL_Active() } != 0 {"):cm.index("return Ok(unsafe { present(true)? });")]
         if "crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);" not in hwb:
             errs.append("CL_ReadFromServer must report the HexenWorld ack to cl_muzzle")
         if not re.search(r"invoke\(CL_UpdateEffects\)\?;\s+invoke\(CL_Muzzle_ApplyEffects\)\?;", cm):
@@ -3307,11 +3307,11 @@ MUTANTS = [
     ("a taken time from before a clock restart blocks", "math",
      "\tif (consumed > now)\n", "\tif (consumed > now + 1e9)\n", 1),
     ("the round trip ignores new samples", "ring",
-     "mz_hw_rtt + 0.125 * (sample - mz_hw_rtt)", "mz_hw_rtt", 1),
+     "estimate + 0.125 * (sample - estimate)", "estimate", 1),
     ("negative round trips count", "ring",
      "if sample < 0.0 {", "if false {", 1),
     ("acknowledge while disabled", "ring", "!enabled || ack ==", "ack ==", 1),
-    ("duplicate ack biases RTT", "ring", "!enabled || ack == mz_hw_lastack", "!enabled", 1),
+    ("duplicate ack biases RTT", "ring", "!enabled || ack == *last", "!enabled", 1),
     # wiring
     ("cl_muzzle_hw on by default", "init",
      'c"cl_muzzle_hw", c"0", CVAR_ARCHIVE', 'c"cl_muzzle_hw", c"1", CVAR_ARCHIVE', 1),
@@ -3321,7 +3321,7 @@ MUTANTS = [
      "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\ttype = cl.Effects[idx].type;\n",
      "\ttype = cl.Effects[idx].type;\n", 1),
     ("CL_Muzzle_HWSent records with the cvar 0", "ring",
-     "if crate::cl_init::cl_muzzle_hw.integer == 0 {", "if false {", 1),
+     "if unsafe { crate::cl_init::cl_muzzle_hw.integer } == 0 {", "if false {", 1),
     ("the packet stores the origin instead of angles", "ring",
      "        V_ViewAngles,", "        V_ViewOrigin,", 1),
     # the audit's runtime mutants, cl_muzzle.c
@@ -3349,7 +3349,7 @@ MUTANTS = [
     ("the firing eye is the oldest acknowledged", "ring",
      "for age in 0..RING as i32 {", "for age in (0..RING as i32).rev() {", 1),
     ("an exact sequence matches any slot", "ring",
-     "seq >= 0 && (*slot).seq == seq", "seq >= 0", 1),
+     "seq >= 0 && unsafe { (*slot).seq } == seq", "seq >= 0", 1),
     ("the slide length counts the eye shift", "math",
      "\t\trest[i] = offset[i] - eyeshift[i];\n\treturn MZ_OffsetTooLong (rest);\n",
      "\t\trest[i] = offset[i] + 0 * eyeshift[i];\n\treturn MZ_OffsetTooLong (rest);\n", 1),
@@ -3369,9 +3369,9 @@ MUTANTS = [
     ("no HexenWorld effect hook", "effect",
      "_ if hw != 0 => CL_Muzzle_NewHWEffect(idx),", "", 1),
     ("no slide in the HexenWorld frame", "clmain",
-     "    invoke(CL_Muzzle_ApplyEffects)?;\n", "", 1),
+     "        invoke(CL_Muzzle_ApplyEffects)?;\n", "", 1),
     ("no ack fed in", "clmain",
-     "            crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);\n", "", 1),
+     "                crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);\n", "", 1),
     # slice 2: the temp-entity flyers, cl_muzzle_math.h
     ("the axe blade pairs with the vorpal sword", "math",
      '\tcase MZ_TE_AXE:\n\t\treturn "models/axe.mdl";\n', '\tcase MZ_TE_AXE:\n\t\treturn "models/vorpal.mdl";\n', 1),
@@ -3559,7 +3559,7 @@ MUTANTS = [
     ("the pool timed on the client's clock", "muzzle",
      "CL_Muzzle_PoolClock (realtime)", "realtime", 1),
     ("the pool clock jumps on a ring miss", "ring",
-     "now - POOL_OFFSET", "now", 1),
+     "now - *offset", "now", 1),
     ("drop the speed clamp", "math",
      "\t\t\t\tsample[k] = len2 > cap * cap ? d[k] * cap / (float)sqrt (len2) : d[k];\n",
      "\t\t\t\tsample[k] = d[k] + 0 * cap * len2;\n", 1),

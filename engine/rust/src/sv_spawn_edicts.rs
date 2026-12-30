@@ -7,27 +7,57 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use super::{EDICT_NUM, PR_SetEngineString};
 use core::ffi::{c_char, c_float, c_int};
 
+#[forbid(unsafe_code)]
+mod rules {
+    use super::c_int;
+
+    pub(super) fn reserved(clients: c_int, temp_edicts: c_int) -> c_int {
+        clients.wrapping_add(1).wrapping_add(temp_edicts)
+    }
+
+    pub(super) fn settle(
+        mut frame: impl FnMut() -> crate::vm_callback::VmResult<()>,
+    ) -> crate::vm_callback::VmResult<()> {
+        for _ in 0..2 {
+            frame()?;
+        }
+        Ok(())
+    }
+}
+
 /// Reserve world, player and temporary slots before looking up any edict.
 /// H2 reads the live client limit and array; HW has a fixed set of slots.
+///
+/// # Safety
+/// The server owns `num_edicts` and has allocated edicts for all live
+/// client slots. Each `maxclients` read must describe the current array.
 pub(super) unsafe fn reserve_clients(
     num_edicts: *mut c_int,
     temp_edicts: c_int,
     maxclients: impl Fn() -> c_int,
     assign: impl Fn(c_int, *mut u8),
 ) {
-    *num_edicts = maxclients().wrapping_add(1).wrapping_add(temp_edicts);
+    // SAFETY: the caller supplies the live count field, writable before lookup.
+    unsafe { *num_edicts = rules::reserved(maxclients(), temp_edicts) };
     let mut i = 0;
     while i < maxclients() {
-        let ent = EDICT_NUM(i + 1);
+        // SAFETY: slot zero is the world; i is below the freshly read limit.
+        let ent = unsafe { EDICT_NUM(i + 1) };
         assign(i, ent);
         i += 1;
     }
 }
 
 /// Only the caller knows the target's edict layout and whether to clear VM extensions.
+///
+/// # Safety
+/// Supply writable fields of edict zero, stable through string registration,
+/// and the loaded model's NUL-terminated name for the life of the map.
 pub(super) unsafe fn init_world(
     free: *mut c_int,
     model: *mut c_int,
@@ -38,16 +68,26 @@ pub(super) unsafe fn init_world(
 ) {
     const SOLID_BSP: c_float = 4.0;
     const MOVETYPE_PUSH: c_float = 7.0;
-    *free = 0;
-    *model = PR_SetEngineString(model_name);
-    *modelindex = 1.0;
-    *solid = SOLID_BSP;
-    *movetype = MOVETYPE_PUSH;
+    // SAFETY: the world is allocated and must be live before registration.
+    unsafe { *free = 0 };
+    // SAFETY: the loader owns this string throughout the map.
+    let index = unsafe { PR_SetEngineString(model_name) };
+    // SAFETY: registration returned with the world fields still writable.
+    unsafe {
+        *model = index;
+        *modelindex = 1.0;
+        *solid = SOLID_BSP;
+        *movetype = MOVETYPE_PUSH;
+    }
 }
 
 /// Close precaching before physics. Set the frame duration once, but advance
 /// HW realtime before each call or its physics gate can skip the frame.
 /// A VM failure stops here, before the next clock advance or any baselines.
+///
+/// # Safety
+/// The server thread owns the state and clock fields. The optional clock
+/// must stay writable across physics calls, which may change its value.
 pub(super) unsafe fn activate_and_settle(
     state: *mut c_int,
     active: c_int,
@@ -56,13 +96,16 @@ pub(super) unsafe fn activate_and_settle(
     realtime: Option<*mut f64>,
     mut physics: impl FnMut() -> crate::vm_callback::VmResult<()>,
 ) -> crate::vm_callback::VmResult<()> {
-    *state = active;
-    *frametime = step;
-    for _ in 0..2 {
-        if let Some(clock) = realtime {
-            *clock += step;
-        }
-        physics()?;
+    // SAFETY: publish the two caller-owned fields before the first callback.
+    unsafe {
+        *state = active;
+        *frametime = step;
     }
-    Ok(())
+    rules::settle(|| {
+        if let Some(clock) = realtime {
+            // SAFETY: the clock remains live, but may have changed since the last frame.
+            unsafe { *clock += step; }
+        }
+        physics()
+    })
 }

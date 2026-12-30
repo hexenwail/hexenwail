@@ -104,6 +104,7 @@ static int h2_packet(int command, int len)
 	packet[0] = command;
 	memcpy(packet + 1, old.data, len);
 	net_message.data = packet;
+	net_message.maxsize = sizeof(packet);
 	net_message.cursize = len + 1;
 	int failed = setjmp(bad_model);
 	if (!failed) CL_ParseServerMessage();
@@ -1084,9 +1085,9 @@ static void hw_inventory (void)
 
 	/* A reliable packet clears first. Its bit-only inventory renews the
 	 * deadline without consuming the next service or changing movement. */
-	HWCL_PredPacket (&hwcl_teleport_until, 0, 0);
+	HWCL_PredPacket (&hwcl_teleport_until, false);
 	assert (hwcl_teleport_until == 44.5);
-	HWCL_PredPacket (&hwcl_teleport_until, 0, 1);
+	HWCL_PredPacket (&hwcl_teleport_until, true);
 	assert (hwcl_teleport_until == 0);
 	buf[0] = 1;
 	buf[1] = 1 << 6;
@@ -1095,7 +1096,7 @@ static void hw_inventory (void)
 	assert (!HWCL_ParseInventoryUpdate ());
 	assert (hwcl_teleport_until == 45.5 && MSG_ReadByte () == svc_nop && !msg_badread);
 	assert (hwcl_local.movetype == 5 && hwcl_local.hasted == 1.5f);
-	HWCL_PredPacket (&hwcl_teleport_until, 1, 0);
+	HWCL_PredPacket (&hwcl_teleport_until, true);
 	buf[0] = 0;
 	packet_begin (buf, 1);
 	assert (!HWCL_ParseInventoryUpdate () && hwcl_teleport_until == 0);
@@ -1212,6 +1213,15 @@ static void hw_hud (void)
 	extern vec3_t latched_angles;
 	hwcl_view_drawflags = 0x104;
 	hwcl_server_state.viewentity = 1;
+	/* A pitch-only HW kick must retire the other axes of an H2 sample
+	 * even when the pitch itself is unchanged. */
+	byte punch[] = {SU_PUNCH1 | SU_PUNCH2 | SU_PUNCH3, 0, 254, 6, 248};
+	cl.time = 9;
+	packet_begin (punch, sizeof(punch));
+	assert (h2_packet (svc_clientdata, sizeof(punch)));
+	assert (cl.punchtime == 9 && cl.punchangle[0] == -2);
+	assert (cl.punchangle[1] == 6 && cl.punchangle[2] == -8);
+
 	int latches = view_latches;
 	cl.viewentity = 7;
 	cl.viewent.drawflags = 0x20;
@@ -1221,14 +1231,12 @@ static void hw_hud (void)
 	byte buf[] = {56, 0x81, 57, 4, 10, 32, 192, 224, 53, 0xd3, 5, 0xfe, 0xff, svc_stufftext, 42};
 	packet_begin (records, sizeof(records));
 	cl.time = 10;
-	v_punchangles[0][0] = 1;
-	v_punchangles[0][1] = 2;
-	v_punchangles[0][2] = 3;
 	assert (HWCL_NextServerCommand (sizeof(records)) == -1);
 	assert (hwcl_server_state.settings.chokecount == 7 && msg_readcount == sizeof(records) && !msg_badread);
 	assert (stats[31] == 255 && stats[0] == -2);
 	assert (cl.punchangle[0] == -2 && !cl.punchangle[1] && !cl.punchangle[2]);
-	assert (cl.punchtime == 10 && v_punchangles[1][2] == 3);
+	assert (cl.punchtime == 10 && v_punchangles[1][0] == -2);
+	assert (v_punchangles[1][1] == 6 && v_punchangles[1][2] == -8);
 	cl.time = 11;
 	packet_begin (kick, sizeof(kick));
 	assert (HWCL_NextServerCommand (sizeof(kick)) == -1);
@@ -1247,6 +1255,16 @@ static void hw_hud (void)
 	assert (cl.viewent.colorshade == 0xd3);
 	assert (hwcl_server_state.viewentity == -2 && cl.viewentity == 7 && view_latches == latches + 1);
 	assert (MSG_ReadByte () == 42 && !msg_badread);
+	byte small[] = {34, svc_stufftext, 42};
+	for (int i = 13; i <= 14; i++) {
+		cl.time = i;
+		packet_begin (small, sizeof(small));
+		assert (HWCL_NextServerCommand (sizeof(small)) == svc_stufftext);
+		assert (MSG_ReadByte () == 42 && !msg_badread);
+	}
+	assert (cl.punchangle[PITCH] == -2 && cl.punchtime == 13);
+	assert (v_punchangles[1][PITCH] == -4 && v_punchangles[0][PITCH] == -2);
+	assert (view_latches == latches + 1 && hwcl_server_state.viewentity == -2 && hwcl_view_drawflags == 0x181);
 	for (int cut = 0; cut < 3; cut++) {
 		packet_begin (buf + 4, cut + 1);
 		assert (HWCL_NextServerCommand (cut + 1) == -1);
@@ -1300,6 +1318,39 @@ static void appearance (const char *skin, int playerclass, int top, int bottom)
 	snprintf (info, sizeof(info), "playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d\\skin\\%s",
 			playerclass, top, bottom, skin);
 	userinfo (0, info);
+}
+
+static void reliable_commands (void)
+{
+	static const byte expected[] = "\004new\0\004say \"two  words\"\0\004spawn 1 2";
+	byte data[sizeof(expected) + 1];
+	sizebuf_t *message = &hwcl_netchan.message;
+	SZ_Init (message, data, sizeof(expected));
+	data[sizeof(expected)] = 0xa5;
+	HWCL_StringCmd ("new");
+	hwcl_state = hwcl_disconnected;
+	assert (!HWCL_ForwardCommand ("kill"));
+	HWCL_SetInfo ("name", "offline");
+	hwcl_state = hwcl_connecting;
+	assert (!HWCL_ForwardCommand ("kill"));
+	HWCL_SetInfo ("name", "pending");
+	assert (message->cursize == 5);
+	hwcl_state = hwcl_connected;
+	assert (HWCL_ForwardCommand ("say \"two  words\""));
+	MSG_WriteStringCmd (message, "spawn ");
+	SZ_Print (message, "1 2");
+	assert (!message->overflowed && message->cursize == sizeof(expected));
+	assert (!memcmp (data, expected, sizeof(expected)) && data[sizeof(expected)] == 0xa5);
+
+	/* Only the opcode fits. The text reservation restarts the buffer;
+	 * the netchan uses the overflow flag to reject this payload. */
+	message->allowoverflow = true;
+	message->cursize--;
+	HWCL_StringCmd ("new");
+	assert (message->overflowed && message->cursize == 4 && !memcmp (data, "new", 4));
+	assert (data[sizeof(expected)] == 0xa5);
+	hwcl_state = hwcl_disconnected;
+	memset (message, 0, sizeof(*message));
 }
 
 static void hw_handshake_deadlines (void)
@@ -1363,10 +1414,10 @@ static void hw_server_settings (void)
 	packet_begin (wire, sizeof(wire));
 	assert (HWCL_NextCommand (sizeof(wire), &settings, stats, &entity, &flags) == HW_SVC_STOPSOUND);
 	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
-	assert (settings.maxspeed == 320 && movevars.maxspeed == 320 && movevars.entgravity == gravity);
+	assert (movevars.maxspeed == 320 && movevars.entgravity == gravity);
 	assert (MSG_ReadShort () == 42);
 	assert (HWCL_NextCommand (sizeof(wire), &settings, stats, &entity, &flags) == -1);
-	assert (settings.entgravity == 0.5f && movevars.entgravity == 0.5f && movevars.maxspeed == 320);
+	assert (movevars.entgravity == 0.5f && movevars.maxspeed == 320);
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
 	name[0] = 65;
@@ -1381,24 +1432,24 @@ static void hw_server_settings (void)
 	assert (MSG_ReadByte () == 42 && !msg_badread);
 	packet_begin (short_speed, sizeof(short_speed));
 	assert (HWCL_NextCommand (sizeof(short_speed), &settings, stats, &entity, &flags) == -1);
-	assert (msg_badread && msg_readcount == 1 && !settings.maxspeed && !movevars.maxspeed);
+	assert (msg_badread && msg_readcount == 1 && !movevars.maxspeed);
 	assert (HWCL_NextCommand (sizeof(short_speed), &settings, stats, &entity, &flags) == -1);
 	assert (msg_readcount == 1 && settings.cdtrack == 255);
-	assert (settings.entgravity == 0.5f && movevars.entgravity == 0.5f);
+	assert (movevars.entgravity == 0.5f);
 	movevars.maxspeed = speed;
 	movevars.entgravity = gravity;
 }
 
 static void hw_stufftext (void)
 {
-	static const struct { const char *line; hwcl_text_t action; } cases[] = {
-		{"Cmd PreSpawn 7 0\n", HWCL_TEXT_FORWARD}, {"cmd begin", HWCL_TEXT_FORWARD},
-		{"CMD BEGIN 7\n", HWCL_TEXT_FORWARD}, {"cMd SpAwN 7 1\n", HWCL_TEXT_SPAWN},
-		{"SKINS\n", HWCL_TEXT_SKINS}, {"Changing\n", HWCL_TEXT_CHANGING},
-		{"reconnect\n", HWCL_TEXT_RECONNECT}, {"skins", HWCL_TEXT_IGNORE},
-		{"changing\nextra", HWCL_TEXT_IGNORE}, {"reconnect\r\n", HWCL_TEXT_IGNORE},
-		{"cmd spawn", HWCL_TEXT_IGNORE}, {"cmd prespawn\n", HWCL_TEXT_IGNORE},
-		{"cmd say hello", HWCL_TEXT_IGNORE}, {"", HWCL_TEXT_IGNORE}
+	static const struct { const char *line; hwcl_signon_action_t action; } cases[] = {
+		{"Cmd PreSpawn 7 0\n", HWCL_FORWARD}, {"cmd begin", HWCL_FORWARD},
+		{"CMD BEGIN 7\n", HWCL_FORWARD}, {"cMd SpAwN 7 1\n", HWCL_SPAWN},
+		{"SKINS\n", HWCL_SKINS}, {"Changing\n", HWCL_CHANGING},
+		{"reconnect\n", HWCL_RECONNECT}, {"skins", HWCL_IGNORE},
+		{"changing\nextra", HWCL_IGNORE}, {"reconnect\r\n", HWCL_IGNORE},
+		{"cmd spawn", HWCL_IGNORE}, {"cmd prespawn\n", HWCL_IGNORE},
+		{"cmd say hello", HWCL_IGNORE}, {"", HWCL_IGNORE}
 	};
 	byte wire[64];
 	const char *text = NULL;
@@ -1407,19 +1458,19 @@ static void hw_stufftext (void)
 		memcpy (wire, cases[i].line, n);
 		wire[n] = 42;
 		packet_begin (wire, n + 1);
-		assert (HWCL_ReadStuffText (&text) == cases[i].action);
+		assert (HWCL_ReadSignonCommand (&text) == cases[i].action);
 		assert (text && !strcmp (text, cases[i].line));
 		assert (MSG_ReadByte () == 42 && !msg_badread);
 	}
 	memcpy (wire, "cmd begin", 9);
 	packet_begin (wire, 9);
-	assert (HWCL_ReadStuffText (&text) == HWCL_TEXT_IGNORE);
+	assert (HWCL_ReadSignonCommand (&text) == HWCL_IGNORE);
 	assert (!text && msg_badread && msg_readcount == 9);
 }
 
 static void hw_connect_packet (void)
 {
-	char packet[512], clean[64], long_value[96];
+	char packet[512], long_value[96];
 	const char expected[] = "\377\377\377\377connect 1 \"\\name\\A\200B\\playerclass\\5"
 		"\\topcolor\\10\\bottomcolor\\2\\*cap\\A\"\n";
 	const char *off[] = {"", "0"};
@@ -1439,8 +1490,18 @@ static void hw_connect_packet (void)
 	const char *spec = strstr (packet, "\\spectator\\");
 	assert (name && strspn (name + 6, "x") == 31);
 	assert (spec && strspn (spec + 11, "x") == 47);
-	HWCL_CleanInfoValue (clean, long_value);
-	assert (strspn (clean, "x") == 63 && !clean[63]);
+	byte data[160];
+	sizebuf_t *message = &hwcl_netchan.message;
+	SZ_Init (message, data, sizeof(data));
+	hwcl_state = hwcl_connected;
+	HWCL_SetInfo ("name", "A\\\200\"B");
+	HWCL_SetInfo ("bottomcolor", long_value);
+	static const byte live[] = "\004setinfo \"name\" \"A\200B\"\0"
+		"\004setinfo \"bottomcolor\" \""
+		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"";
+	assert (message->cursize == sizeof(live) && !memcmp (data, live, sizeof(live)));
+	hwcl_state = hwcl_disconnected;
+	memset (message, 0, sizeof(*message));
 }
 
 static void hw_appearance (void)
@@ -1976,31 +2037,31 @@ static void precache_lists (void)
 	int next = -1;
 
 	packet_begin (legacy, sizeof(legacy));
-	assert (HWCL_ReadPrecacheList (names, 3, false, &next) == 3);
+	assert (HWCL_ReadPrecacheList (false, names, 3, &next) == 3);
 	assert (!next && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
 	packet_begin (chunk, sizeof(chunk));
-	assert (HWCL_ReadPrecacheList (names, 3, true, &next) == 3);
+	assert (HWCL_ReadPrecacheList (true, names, 3, &next) == 3);
 	assert (next == 9 && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
 	packet_begin (full, sizeof(full));
-	assert (HWCL_ReadPrecacheList (names, 3, true, &next) == 3);
+	assert (HWCL_ReadPrecacheList (true, names, 3, &next) == 3);
 	assert (!next && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
 	for (int i = 0; i < 3; i++)
 	{
 		packet_begin (invalid[i], 4);
-		assert (HWCL_ReadPrecacheList (names, 3, true, &next) == -1);
+		assert (HWCL_ReadPrecacheList (true, names, 3, &next) == -1);
 	}
 	next = 23;
 	for (int len = 4; len < 11; len++)
 	{
 		packet_begin (chunk, len);
-		assert (!HWCL_ReadPrecacheList (names, 3, true, &next));
+		assert (!HWCL_ReadPrecacheList (true, names, 3, &next));
 		assert (msg_badread && next == 23);
 	}
 	memset (longname, 'p', sizeof(longname));
 	longname[MAX_QPATH + 2] = longname[MAX_QPATH + 3] = 0;
 	longname[MAX_QPATH + 4] = svc_nop;
 	packet_begin (longname, sizeof(longname));
-	assert (HWCL_ReadPrecacheList (names, 3, false, &next) == 2);
+	assert (HWCL_ReadPrecacheList (false, names, 3, &next) == 2);
 	assert (strlen(names[1]) == MAX_QPATH - 1 && MSG_ReadByte () == svc_nop);
 	assert (!strcmp(names[0], "reserved") && !strcmp(names[3], "guard"));
 }
@@ -2119,6 +2180,7 @@ int main (void)
 	hw_skipped_presentation ();
 	hw_hud ();
 	damage_messages ();
+	reliable_commands ();
 	hw_handshake_deadlines ();
 	hw_connect_packet ();
 	hw_connectionless_replies ();

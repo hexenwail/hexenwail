@@ -306,7 +306,7 @@ def source_checks(clhw, clmain):
             if "HWCL_ResetPrediction (" not in body:
                 errs.append("%s must drop the held impulse with the ring" % fn)
         send = clmain.partition('fn CL_SendCmd()')[2]
-        if send.count("CL_GetImpulse()") != 1 or "let impulse = CL_GetImpulse();" not in send:
+        if send.count("CL_GetImpulse()") != 1 or "let impulse = unsafe { CL_GetImpulse() };" not in send:
             errs.append("CL_SendCmd must sample the impulse exactly once")
         if "Host_TryHWMove(cmd, buttons, edges, impulse)" not in send:
             errs.append("CL_SendCmd must hand the sampled impulse to HWCL_SendCmd")

@@ -3,7 +3,7 @@
  * (engine/hexen2/cl_hw_effects.inc).  GitHub #213.
  *
  * Companion to scripts/hw_tent_test.c, same duty for a different message
- * family: consume start payloads and update/multieffect headers exactly.
+ * family: consume start payloads exactly and check packet diagnostics.
  * One byte short or
  * long and everything after it in the packet -- reliable svc_update_inv
  * included -- is misread or dropped.
@@ -18,8 +18,7 @@
  * walking those writers, so the sizes below are a second, hand-written
  * copy of the spec and the reader is checked twice.
  *
- * Build and run:
- *     cc -Wall -Wextra -o /tmp/hwcetest scripts/hw_ce_test.c && /tmp/hwcetest
+ * Build with cl_effect.rs as in the HexenWorld effect step of ci.yml.
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -32,10 +31,6 @@ typedef int qboolean;
 typedef float vec3_t[3];
 typedef unsigned char byte;
 
-/* The .inc translates HexenWorld wire numbers into the maintained Hexen II
- * client's own CE_* ids, so it needs both tables -- exactly as in the real
- * build, where quakedef.h supplies this one and the .inc redefines the
- * names it needs at HexenWorld's values. */
 #include "../engine/hexen2/effects.h"
 
 /* ------------------------------------------------------------------ */
@@ -43,10 +38,11 @@ typedef unsigned char byte;
 /* ------------------------------------------------------------------ */
 
 static unsigned char	buf[4096];
-static int		buf_len, msg_readcount;
-static qboolean		msg_badread;
+static int buf_len;
+int msg_readcount;
+qboolean msg_badread;
 
-static int MSG_ReadByte (void)
+int MSG_ReadByte (void)
 {
 	if (msg_readcount + 1 > buf_len)
 	{
@@ -56,78 +52,16 @@ static int MSG_ReadByte (void)
 	return buf[msg_readcount++];
 }
 
-static int MSG_ReadShort (void)
-{
-	int v;
-	if (msg_readcount + 2 > buf_len)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	v = (short)(buf[msg_readcount] | (buf[msg_readcount + 1] << 8));
-	msg_readcount += 2;
-	return v;
-}
-
-static float MSG_ReadCoord (void)
-{
-	return MSG_ReadShort () * (1.0f / 8.0f);
-}
-
-static float MSG_ReadAngle (void)
-{
-	return MSG_ReadByte () * (360.0f / 256.0f);
-}
-
-static float MSG_ReadFloat (void)
-{
-	/* Like MSG_ReadShort, a truncated float fails without advancing. */
-	if (msg_readcount + 4 > buf_len)
-		msg_badread = true;
-	else
-		msg_readcount += 4;
-	return 0;	/* only the byte count matters here */
-}
-
-static void HWCL_SkipCoords (int count)
-{
-	int i;
-	for (i = 0; i < count; i++)
-		MSG_ReadCoord ();
-}
-
-static void HWCL_SkipAngles (int count)
-{
-	int i;
-	for (i = 0; i < count; i++)
-		MSG_ReadAngle ();
-}
-
-static void HWCL_SkipFloats (int count)
-{
-	int i;
-	for (i = 0; i < count; i++)
-		MSG_ReadFloat ();
-}
-
 /* read_effect replaces the slot on entry, before reading any payload.
  * Observe that boundary and return early: even if the renderer consumes
  * nothing more, the next opcode must follow the complete wire record. */
-static int parse_calls, last_parse_type, last_slot, last_wire;
-static void CL_ParseHWEffect (int type)
+static int parse_calls, last_parse_type, last_slot, payload_offset;
+void observe_start (int slot, int type)
 {
 	parse_calls++;
-	last_slot = MSG_ReadByte ();
-	last_wire = MSG_ReadByte ();
+	last_slot = slot;
+	payload_offset = msg_readcount;
 	last_parse_type = type;
-}
-
-static int update_slot, update_wire, update_type;
-static void CL_UpdateHWEffect (int idx, int wire, int type)
-{
-	update_slot = idx;
-	update_wire = wire;
-	update_type = type;
 }
 
 static int dprintf_calls, printf_calls;
@@ -137,8 +71,14 @@ static void Con_Printf (const char *fmt, ...) { (void)fmt; printf_calls++; }
 /* All current layouts have translations. Also exercise a client that
  * understands the volley wire format but has no crossbow renderer. */
 static int xbow_renderer = CE_HW_XBOWSHOOT;
-#undef CE_HW_XBOWSHOOT
-#define CE_HW_XBOWSHOOT xbow_renderer
+extern int HWCL_TranslateEffectType (int wire);
+typedef struct { int wire, known_layout; } hw_start_result_t;
+extern hw_start_result_t CL_ParseHWEffect (const byte *packet, int size);
+int available_renderer (int wire)
+{
+	int kind = HWCL_TranslateEffectType (wire);
+	return kind == CE_HW_XBOWSHOOT ? xbow_renderer : kind;
+}
 #include "../engine/hexen2/cl_hw_effects.inc"
 
 /* ------------------------------------------------------------------ */
@@ -189,7 +129,7 @@ static void start_header (int wire)
 {
 	reset ();
 	put_byte (54);
-	put_byte (3);
+	put_byte (255);
 	put_byte (wire);
 }
 
@@ -203,21 +143,22 @@ static void check_start (int kind, const char *what)
 	{
 		msg_readcount = 1;
 		msg_badread = false;
-		expect (!HWCL_ParseStartEffect (), "accepted a truncated start", wire);
-		expect (msg_badread && msg_readcount <= buf_len, "bad truncation cursor", wire);
+		expect (!HWCL_ParseStartEffect (buf, buf_len), "accepted a truncated start", wire);
+		expect (msg_badread && msg_readcount == (buf_len < 3 ? buf_len : 3),
+			"preflight consumed a partial payload", wire);
 		expect (parse_calls == before, "replaced a slot on truncation", wire);
 	}
 
 	put_byte (SENTINEL);
 	msg_readcount = 1;
 	msg_badread = false;
-	run_exact (HWCL_ParseStartEffect (), wire, what);
+	run_exact (HWCL_ParseStartEffect (buf, buf_len), wire, what);
 	if (kind == CE_NONE)
 		expect (parse_calls == before, "dispatched an unsupported effect", wire);
 	else
 	{
 		expect (parse_calls == before + 1, "expected one replay", wire);
-		expect (last_slot == 3 && last_wire == wire, "wrong replay header", wire);
+		expect (last_slot == 255 && payload_offset == 3, "wrong slot or payload offset", wire);
 		expect (last_parse_type == kind, "wrong client effect type", wire);
 	}
 	buf_len = end;
@@ -322,8 +263,7 @@ static const struct { int type, size; const char *name; } start_spec[] =
 
 static int client_kind (int wire)
 {
-	/* IDs 1..41 agree. Starting at 42, use the client IDs in effects.h,
-	 * not the names redefined by the HW reader for its own wire table. */
+	/* IDs 1..41 agree. The rest use the integrated client's effects.h IDs. */
 	static const int client_ids[] = {
 		63, 64, 65, 66, 67, 68, 69, 70, 15, 13,  /* 42..51 */
 		71, 72, 73, 74, 75, 45, 46, 47, 48, 49,  /* 52..61 */
@@ -400,7 +340,7 @@ static void test_start_unknown (void)
 		put_bytes (8, 1);
 		put_byte (SENTINEL);
 		msg_readcount = 1;
-		expect (!HWCL_ParseStartEffect (), "accepted unknown layout", wire);
+		expect (!HWCL_ParseStartEffect (buf, buf_len), "accepted unknown layout", wire);
 		expect (!msg_badread && msg_readcount == 3, "guessed unknown length", wire);
 		expect (parse_calls == before, "replayed unknown layout", wire);
 		expect (printf_calls == reports + 1, "did not report unknown layout", wire);
@@ -413,51 +353,14 @@ static void test_start_unknown (void)
 
 static void test_update (void)
 {
-	int before;
-	const int types[] = {49, 44, 52, 54};
-	const int translated[] = {70, 65, 71, 73};
-	for (int i = 0; i < 4; i++)
-	{
-		reset ();
-		put_byte (3); put_byte (types[i]); put_byte (SENTINEL);
-		run_exact (HWCL_ParseUpdateEffect (), types[i], "update header");
-		expect (update_slot == 3 && update_wire == types[i] && update_type == translated[i],
-			"update dispatch", types[i]);
-	}
-
-	/* Every other type: PF_updateeffect writes no payload at all, so the
-	 * reader must consume nothing more and keep going.  This is the arm
-	 * that used to drop the rest of the packet. */
-	before = dprintf_calls;
-	reset ();
-	put_byte (3); put_byte (16);		/* CE_SM_EXPLOSION, no update payload */
-	put_byte (SENTINEL);
-	run_exact (HWCL_ParseUpdateEffect (), 16, "update with no payload");
-	checks++;
-	if (dprintf_calls == before)
-	{
-		failures++;
-		printf ("FAIL: update_effect did not report payload-less type 16\n");
-	}
-
-	/* ...including a type number that is not an effect at all. */
-	reset ();
-	put_byte (3); put_byte (200);
-	put_byte (SENTINEL);
-	run_exact (HWCL_ParseUpdateEffect (), 200, "update with unknown type");
-
-	/* The report fires once per type, not once per packet. */
-	before = dprintf_calls;
-	reset ();
-	put_byte (3); put_byte (16);
-	put_byte (SENTINEL);
-	(void) HWCL_ParseUpdateEffect ();
-	checks++;
-	if (dprintf_calls != before)
-	{
-		failures++;
-		printf ("FAIL: update_effect re-reported a type it had already reported\n");
-	}
+	int before = dprintf_calls;
+	HWCL_ReportIgnoredUpdate (-1);
+	expect (dprintf_calls == before, "reported a handled update", -1);
+	HWCL_ReportIgnoredUpdate (16);
+	HWCL_ReportIgnoredUpdate (16);
+	expect (dprintf_calls == before + 1, "expected one report per type", 16);
+	HWCL_ReportIgnoredUpdate (200);
+	expect (dprintf_calls == before + 2, "missing unknown update report", 200);
 }
 
 /* ------------------------------------------------------------------ */
@@ -466,37 +369,25 @@ static void test_update (void)
 
 static void test_multi (void)
 {
-	int before;
-
-	/* Type dispatch leaves the entire raven payload to Rust. */
+	int before = printf_calls;
 	reset ();
-	put_byte (53);			/* CE_HWRAVENPOWER */
-	put_byte (SENTINEL);
-	run_exact (HWCL_ReadMultiEffectType (), 53, "multieffect type");
-
-	/* Any other type is unreachable from a real server and has no knowable
-	 * length, so the reader must refuse loudly rather than guess. */
-	before = printf_calls;
+	expect (HWCL_CheckMultiEffect (-1), "rejected complete volley", 53);
+	msg_badread = true;
+	expect (!HWCL_CheckMultiEffect (-1), "accepted short volley", 53);
+	expect (printf_calls == before, "reported a short volley as unknown", 53);
 	reset ();
-	put_byte (16);
-	put_bytes (8, 1);
-	put_byte (SENTINEL);
-	checks++;
-	if (HWCL_ReadMultiEffectType ())
-	{
-		failures++;
-		printf ("FAIL: multieffect accepted a non-CE_HWRAVENPOWER type\n");
-	}
-	checks++;
-	if (printf_calls == before)
-	{
-		failures++;
-		printf ("FAIL: multieffect did not report the bad type\n");
-	}
+	expect (!HWCL_CheckMultiEffect (16), "accepted unknown type", 16);
+	expect (!HWCL_CheckMultiEffect (16), "accepted repeated unknown type", 16);
+	expect (printf_calls == before + 1, "expected one report per type", 16);
 }
 
 int main (void)
 {
+	for (int wire = -1; wire <= 255; ++wire)
+	{
+		int expected = wire >= 1 && wire <= 74 ? client_kind (wire) : CE_NONE;
+		expect (HWCL_TranslateEffectType (wire) == expected, "client effect ID", wire);
+	}
 	test_start_fixed ();
 	test_start_bolts ();
 	test_start_unknown ();
