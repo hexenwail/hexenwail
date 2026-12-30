@@ -1234,12 +1234,14 @@ static void test_effects (void)
 		for (n = 0; r && n < 6; ++n)
 		{
 			double start, end, ratio = (n % 3) / 3.0f;
-			(void)rand (); /* model */
+			const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
+			int model = models[rand () % 3];
 			if (models_missing)
 				continue;
 			start = cl.time + ratio * 0.75;
 			end = start + 5 * (0.025 + rand () * (1.0 / RAND_MAX) * 0.01);
 			ex = &hwcl_explosions[n];
+			expect (ex->model == HWCL_TEntModel (model), "line explosion model order", n);
 			expect (ex->origin[0] == 120 + (n % 3) * (n < 3 ? 40 : -40) &&
 					ex->scale == 200 - (int)(150 * ratio) && ex->startTime == start &&
 					ex->endTime == end && ex->abslight == 128, "line restarts at midpoint", n);
@@ -1264,13 +1266,18 @@ static void test_effects (void)
 			for (n = 0; n < count; ++n)
 			{
 				hwcl_explosion_t sprite = {0};
-				HWCL_LineSprite (&line, pass * count + n, n == 1 ? NULL : &sprite, 1, 5, 0);
+				expect (HWCL_NextLineModel (&line, rand) >= 0, "line continues through both passes", n);
 				if (n != 1)
-					expect (!memcmp (sprite.origin, expected, sizeof(expected)), "line advances across gaps", n);
+				{
+					HWCL_LineSprite (&line, &sprite, 1, 5, 0);
+					expect (!memcmp (sprite.origin, expected, sizeof(expected)) &&
+						sprite.startTime == 1 + (n / (float)count) * .75, "line advances across gaps", n);
+				}
 				VectorAdd (expected, step, expected);
 			}
 			VectorScale (step, -1, step);
 		}
+		expect (HWCL_NextLineModel (&line, rand) == -1, "line ends after mirrored pass", -1);
 	}
 	for (int length = 0; length <= 80; length += 80)
 	{
