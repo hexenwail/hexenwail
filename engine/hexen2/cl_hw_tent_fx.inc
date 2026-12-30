@@ -203,7 +203,8 @@ enum
 	HWS_COUNT
 };
 
-_Static_assert (HWS_EXPLODE == 4 && HWS_COUNT == 35, "cl_tent.rs sound bank layout");
+_Static_assert (HWS_EXPLODE == 4 && HWS_ICESTORM == 13 && HWS_DROPFIZZLE == 28 &&
+		HWS_COUNT == 35, "cl_tent.rs sound bank layout");
 static sfx_t	*hwcl_tent_sfx[HWS_COUNT];
 
 extern int HWCL_TryPrecacheTEntSounds (sfx_t *out[HWS_COUNT]);
@@ -218,14 +219,9 @@ static int HWCL_TrySoundChan (int channel, int id, vec3_t pos)
 	return HWCL_TryTEntSound (channel, hwcl_tent_sfx[id], pos);
 }
 
-static void HWCL_TEntSoundChan (int entchannel, int id, vec3_t pos)
+static int HWCL_TryPlaySound (int id, vec3_t pos)
 {
-	Host_Propagate (HWCL_TrySoundChan (entchannel, id, pos));
-}
-
-static void HWCL_TEntSound (int id, vec3_t pos)
-{
-	HWCL_TEntSoundChan (0, id, pos);
+	return HWCL_TrySoundChan (0, id, pos);
 }
 
 _Static_assert (HWS_RIC1 == 0 && HWS_RIC2 == 1 && HWS_RIC3 == 2, "HW ricochet bank");
@@ -305,11 +301,6 @@ static void HWCL_EmitMotion (qmodel_t *model, const void *motion)
 	HWCL_NewMotion (model, motion);
 }
 
-static int HWCL_TryPlaySound (int id, vec3_t pos)
-{
-	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
-}
-
 _Static_assert (HWM_TELEPORT == 50 && HWM_TELESMK2 == 51, "cl_tent.rs teleport models");
 extern int HWCL_TryReadTeleport (double now, int skin_count, int (*point)(vec3_t), int (*skin)(void),
 		int (*read_ok)(void), int (*draw)(void),
@@ -385,13 +376,8 @@ static qboolean HWCL_TEntStream (int profile, int ent, int tag,
 _Static_assert (HWBEAM_STORM == 4, "cl_tent.rs storm profile");
 extern int HWCL_TryReadStorm (int (*read_short)(void), int (*lookup)(int, vec3_t),
 		float *clock, double dt,
-		int (*sound)(vec3_t), int (*draw)(void), int (*resolve)(int, qmodel_t **),
+		int (*sound)(int, vec3_t), int (*draw)(void), int (*resolve)(int, qmodel_t **),
 		int (*submit)(hwcl_beam_t *, int, int, const vec3_t, const vec3_t, const vec3_t));
-
-static int HWCL_StormSound (vec3_t org)
-{
-	return HWCL_TryTEntSound (0, hwcl_tent_sfx[HWS_ICESTORM], org);
-}
 
 extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
 _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 &&
@@ -429,11 +415,6 @@ static int HWCL_EmitCubeBeam (int ent, vec3_t source, vec3_t dest)
 	int created;
 	R_SunStaffTrail (dest, source);
 	return HWCL_TryStream (HWBEAM_CUBE, ent, 0, source, dest, NULL, &created);
-}
-
-static int HWCL_CubeSound (int id, vec3_t pos)
-{
-	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
 }
 
 /* The byte-encoded direction every flying temp entity carries: angle and
@@ -608,7 +589,7 @@ _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke ==
 		(DRF_TRANSLUCENT | MLS_ABSLIGHT) == 135, "cl_tent.rs chunk presentation");
 extern int HWCL_TryStepChunk (hwcl_explosion_t *ex, int material, int moving,
 		double now, double dt, double gravity, float (*normalize)(vec3_t), int (*draw)(void),
-		void (*splash)(vec3_t, int), int (*fizzle)(vec3_t), void (*trail)(vec3_t, vec3_t, int));
+		void (*splash)(vec3_t, int), int (*sound)(int, vec3_t), void (*trail)(vec3_t, vec3_t, int));
 
 static float HWCL_NormalizeFast (vec3_t velocity)
 {
@@ -622,16 +603,11 @@ static void HWCL_ChunkSplash (vec3_t pos, int color)
 	R_RunParticleEffect2 (pos, dmin, dmax, color, pt_darken, 20);
 }
 
-static int HWCL_ChunkFizzle (vec3_t pos)
-{
-	return HWCL_TryTEntSound (0, hwcl_tent_sfx[HWS_DROPFIZZLE], pos);
-}
-
 static void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
 	Host_Propagate (HWCL_TryStepChunk (ex, (int)ex->data, HWCL_TEntEmpty (ex->origin),
 			cl.time, host_frametime, movevars.gravity, HWCL_NormalizeFast, rand,
-			HWCL_ChunkSplash, HWCL_ChunkFizzle, R_RocketTrail));
+			HWCL_ChunkSplash, HWCL_TryPlaySound, R_RocketTrail));
 }
 
 _Static_assert (HWTE_METEORHIT == 37 && HWTE_ICEHIT == 42 && HWTE_AXE_EXPLODE == 52 &&
@@ -753,7 +729,7 @@ _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE ==
 extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int (*distance)(void),
 		float (*duration)(void), int (*read_ok)(void),
 		int (*resolve)(int, qmodel_t **), void (*spawn)(qmodel_t *, int, const void *, float),
-		int (*explode)(vec3_t));
+		int (*sound)(int, vec3_t));
 _Static_assert (rt_magicmissile == 13, "cl_tent.rs teleport puff trail");
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t),
 		void (*draw_trail)(vec3_t, vec3_t, int));
@@ -801,11 +777,6 @@ static void HWCL_SpawnEmitter (qmodel_t *model, int meteor, const void *motion, 
 	ex->model = model;
 	ex->data = distance;
 	ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
-}
-
-static int HWCL_MeteorSound (vec3_t pos)
-{
-	return HWCL_TryTEntSound (0, hwcl_tent_sfx[HWS_EXPLODE], pos);
 }
 
 extern int HWCL_TryReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
@@ -1079,7 +1050,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ICESTORM:
 		Host_Propagate (HWCL_TryReadStorm (MSG_ReadShort, HWCL_TEntEntityOrigin,
 				&hwcl_ice_sound_time, host_frametime,
-				HWCL_StormSound, rand, HWCL_TryEffectModel, HWCL_SubmitBeam));
+				HWCL_TryPlaySound, rand, HWCL_TryEffectModel, HWCL_SubmitBeam));
 		return;
 
 	case HWTE_HWMISSILEFLASH:
@@ -1159,7 +1130,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
 		Host_Propagate (HWCL_TryReadEmitter (type, cl.time, HWCL_ReadTEntPoint, MSG_ReadLong,
-				MSG_ReadCoord, HWCL_EffectReadOK, HWCL_TryEffectModel, HWCL_SpawnEmitter, HWCL_MeteorSound));
+				MSG_ReadCoord, HWCL_EffectReadOK, HWCL_TryEffectModel, HWCL_SpawnEmitter, HWCL_TryPlaySound));
 		return;
 
 	case HWTE_LINE_EXPLOSION:
@@ -1198,7 +1169,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CUBEBEAM:
 		Host_Propagate (HWCL_TryReadCubeBeam (HWCL_ReadCubePair, HWCL_TEntEntityOrigin,
-				HWCL_CubeSound, HWCL_EmitCubeBeam));
+				HWCL_TryPlaySound, HWCL_EmitCubeBeam));
 		return;
 
 	}

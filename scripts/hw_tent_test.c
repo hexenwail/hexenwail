@@ -675,13 +675,13 @@ static void test_impacts (void)
 	}
 	vec3_t origin = {1, 2, 3};
 	cancel_sound = 3;
-	HWCL_TEntSoundChan (1, HWS_BONEPHIT, origin);
+	Host_Propagate (HWCL_TrySoundChan (1, HWS_BONEPHIT, origin));
 	expect (host_status == 3 && sound_channel == 1 &&
 		impact.channel == (prev == -20 ? -1 : prev - 1),
 		"mixer exit propagates after reserving the explicit channel", 4);
 	prev = impact.channel;
 	cancel_sound = 0;
-	HWCL_TEntSound (HWS_EXPLODE, origin);
+	Host_Propagate (HWCL_TryPlaySound (HWS_EXPLODE, origin));
 	expect (!host_status && !sound_channel && impact.channel == (prev == -20 ? -1 : prev - 1),
 		"playback resumes on the next entity after cancellation", 4);
 
@@ -3064,6 +3064,7 @@ static void test_effects (void)
 	{
 		int draw, next;
 		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "chunk sound bank", material);
 		test_leaf.contents = CONTENTS_SOLID;
 		ex = HWCL_NewExplosion (HWM_FLESH1);
 		ex->data = material == 0 ? THINGTYPE_FLESH : material == 1 ? THINGTYPE_ACID : THINGTYPE_GREENFLESH;
@@ -3081,7 +3082,8 @@ static void test_effects (void)
 			expect (!strcmp (impact.calls, "b") && impact.color == 136 + draw % 5, "flesh splash", speed);
 		else if (draw >= 0 && draw % 3 == 0)
 		{
-			expect (!strcmp (impact.calls, "a"), "acid fizzle", speed);
+			expect (!strcmp (impact.calls, "a") && impact.sample == hwcl_tent_sfx[HWS_DROPFIZZLE]->name,
+				"acid fizzle", speed);
 			/* Cancellation keeps the rewind but skips stopping and gravity. */
 			srand (seed);
 			VectorSet (ex->origin, 9, 8, 7);
@@ -4185,10 +4187,12 @@ static void test_effects (void)
 	 * streams take their offset from the origin just looked up, not from
 	 * cl_entities, which is not relinked until after the parse */
 	reset_world ();
+	expect (!HWCL_PrecacheTEntSounds (), "storm sound bank", HWTE_ICESTORM);
 	stream_attached = stream_attach_ok = 0;
 	put_fixed (HWTE_ICESTORM, 2, 5);
 	run_exact (HWTE_ICESTORM, "ice storm");
-	expect (impact.channel < 0, "storm plays immediately after clear", HWTE_ICESTORM);
+	expect (impact.channel < 0 && !sound_channel && impact.sample == hwcl_tent_sfx[HWS_ICESTORM]->name,
+			"storm plays immediately after clear", HWTE_ICESTORM);
 	for (int beam = 0; beam < 5; ++beam)
 	{
 		const float *src = storm_source[beam], *dst = storm_dest[beam];

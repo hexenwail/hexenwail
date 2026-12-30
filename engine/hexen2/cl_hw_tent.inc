@@ -186,7 +186,7 @@ static qboolean HWCL_ParseTempEntity (void)
 #endif
 		CL_EmitImpact (pos, type, count);
 		if (type == HWTE_TAREXPLOSION)
-			HWCL_TEntSound (HWS_R_EXP3, pos);
+			Host_Propagate (HWCL_TryPlaySound (HWS_R_EXP3, pos));
 		return true;
 	}
 

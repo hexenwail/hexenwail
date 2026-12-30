@@ -690,7 +690,7 @@ extern "C" fn step_shot(
 fn chunk_impact(
     ex: &mut ExplosionMotion, material: i32,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: extern "C" fn(&mut Vec3, i32), fizzle: extern "C" fn(&mut Vec3) -> i32,
+    splash: extern "C" fn(&mut Vec3, i32), sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     ex.origin = ex.previous;
     if matches!(material, FLESH | ACID) && normalize(&mut ex.velocity) > 100.0 {
@@ -698,7 +698,7 @@ fn chunk_impact(
         if material == FLESH {
             splash(&mut ex.origin, 136 + roll % 5);
         } else if roll % 3 == 0 {
-            return fizzle(&mut ex.origin);
+            return sound(28, &mut ex.origin); // HWS_DROPFIZZLE
         }
     }
     0
@@ -709,11 +709,11 @@ fn chunk_impact(
 extern "C" fn try_step_chunk(
     ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: extern "C" fn(&mut Vec3, i32), fizzle: extern "C" fn(&mut Vec3) -> i32,
+    splash: extern "C" fn(&mut Vec3, i32), sound: extern "C" fn(i32, &mut Vec3) -> i32,
     trail: RocketTrail,
 ) -> i32 {
     if moving == 0 {
-        let status = chunk_impact(ex, material, normalize, random, splash, fizzle);
+        let status = chunk_impact(ex, material, normalize, random, splash, sound);
         if status != 0 { return status; }
         ex.velocity = [0.0; 3];
         ex.angular_velocity = [0.0; 3];
@@ -1299,7 +1299,7 @@ fn try_burst_sprites(
 extern "C" fn try_read_storm(
     short: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
     clock: &mut f32, dt: f64,
-    sound: extern "C" fn(&mut Vec3) -> i32, draw: extern "C" fn() -> i32,
+    sound: extern "C" fn(i32, &mut Vec3) -> i32, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     submit: extern "C" fn(&mut BeamPlan, i32, i32, &Vec3, &Vec3, &Vec3) -> i32,
 ) -> i32 {
@@ -1311,7 +1311,7 @@ extern "C" fn try_read_storm(
     // A cancelled sound leaves it due, a cancelled beam doesn't replay it.
     *clock = (*clock as f64 + dt) as f32;
     if *clock as f64 >= 0.6 {
-        let status = sound(&mut origin);
+        let status = sound(13, &mut origin); // HWS_ICESTORM
         if status != 0 { return status; }
         *clock = (*clock as f64 - 0.6) as f32;
     }
@@ -1386,7 +1386,7 @@ extern "C" fn try_read_emitter(
     read_ok: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     spawn: extern "C" fn(*mut u8, i32, &ExplosionMotion, f32),
-    explode: extern "C" fn(&mut Vec3) -> i32,
+    sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return 0; }
@@ -1412,7 +1412,7 @@ extern "C" fn try_read_emitter(
     }
     if !meteor { return 0; }
     // A missing emitter still sounds; a cancelled load does not.
-    explode(&mut pos)
+    sound(4, &mut pos) // HWS_EXPLODE
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
