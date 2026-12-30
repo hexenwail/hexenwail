@@ -231,6 +231,7 @@ static void server_packets(int js) {
     SZ_Clear(&net_message);
     e->v.fixangle = 1;
     SV_WriteClientdataToMessage(&peer, e, &net_message);
+    assert(e->v.fixangle == 0);
     MSG_BeginReading();
     assert(MSG_ReadByte() == svc_setangle);
     for (int i = 0; i < 3; i++) assert(H2_ReadAngle(cl_protocol) == e->v.angles[i]);

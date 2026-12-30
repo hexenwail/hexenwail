@@ -386,6 +386,8 @@ derived_map() {
 	engine/rust/src/sv_center.rs          engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_center.rs          engine/rust/sv_multicast_hw/tests/original.c
 	engine/rust/src/sv_center.rs          engine/rust/sv_send_hw/tests/original.c
+	engine/rust/src/sv_clientdata.rs      engine/rust/sv_main/sv_main.notice
+	engine/rust/src/sv_clientdata.rs      engine/rust/sv_send_hw/tests/original.c
 	engine/rust/src/sv_event_wire.rs      engine/rust/sv_main/sv_main.notice
 	engine/rust/src/sv_event_wire.rs      engine/rust/sv_multicast_hw/tests/original.c
 	engine/rust/src/sv_main_ents.rs       engine/rust/sv_main/sv_main.notice

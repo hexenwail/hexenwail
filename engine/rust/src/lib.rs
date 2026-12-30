@@ -377,6 +377,9 @@ pub mod sv_phys_move;
 ))]
 mod sv_center;
 
+#[cfg(any(feature = "sv_main_datagram", feature = "sv_send_hw"))]
+mod sv_clientdata;
+
 #[cfg(any(feature = "sv_main_sound", feature = "sv_multicast_hw"))]
 mod sv_event_wire;
 
