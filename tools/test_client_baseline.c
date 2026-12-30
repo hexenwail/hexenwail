@@ -228,7 +228,7 @@ static void packet_baselines (void)
 
 	start(0, 1);
 	state->weaponframe = 123;
-	HWCL_ParseBaseline();
+	HWCL_ReadBaseline (&hwcl_server_state.baselines);
 	aligned();
 	assert(state->active && !state->weaponframe && state->modelindex == 300);
 	assert(state->frame == 255 && state->colormap == 213 && state->skinnum == 19);
@@ -244,14 +244,14 @@ static void packet_baselines (void)
 		ignored[1] = (unsigned)n >> 8;
 		net_message.data = ignored;
 		state->active = false;
-		HWCL_ParseBaseline();
+		HWCL_ReadBaseline (&hwcl_server_state.baselines);
 		aligned();
 		assert(!state->active && !hwcl_server_state.baselines[0].active);
 	}
 
 	start(0, 1);
 	net_message.cursize = 5; /* just through frame; missing bytes stay -1, not 255 */
-	HWCL_ParseBaseline();
+	HWCL_ReadBaseline (&hwcl_server_state.baselines);
 	assert(msg_badread && msg_readcount == 5 && state->active);
 	assert(state->frame == 255 && state->colormap == -1 && state->abslight == -1);
 	start(0, 0);

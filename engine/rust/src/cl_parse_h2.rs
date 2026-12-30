@@ -2376,12 +2376,9 @@ unsafe extern "C" fn project_packet_pose(
 
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn hw_static() -> i32 {
-    use crate::cl_entities_hw::{Entity, HWCL_ReadBaseline};
-
     // Drain the unnumbered prespawn record even on overflow or a bad model:
     // the reliable stream can carry "cmd spawn" immediately after it.
-    let mut state = Entity::default();
-    HWCL_ReadBaseline(&mut state, 0);
+    let state = crate::cl_entities_hw::read_baseline();
     let slot = *F.num_statics;
     if slot >= MAX_STATICS {
         return Host_TryPacketPrint(c"Too many HexenWorld static entities\n".as_ptr());

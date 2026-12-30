@@ -423,11 +423,6 @@ static void HWCL_ParseServerData (void)
 	HWCL_StringCmd (va ("soundlist %d 0", hwcl_servercount));
 }
 
-static void HWCL_ParseBaseline (void)
-{
-	HWCL_ReadBaseline (hwcl_server_state.baselines, true);
-}
-
 static void HWCL_ParsePacketEntities (qboolean delta)
 {
 	/* Even a stale delta follows fresh player updates. A truncated frame
@@ -905,7 +900,7 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParsePrecacheList (true);
 			break;
 		case HW_SVC_SPAWNBASELINE:
-			HWCL_ParseBaseline ();
+			HWCL_ReadBaseline (&hwcl_server_state.baselines);
 			break;
 		case HW_SVC_STUFFTEXT:
 		{

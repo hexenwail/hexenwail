@@ -160,22 +160,28 @@ pub extern "C" fn HWCL_Camera(
     Camera { entity, slot: entity - 1, height }
 }
 
-/// A static is an unnumbered baseline. Invalid signon slots still consume
-/// the whole record, unlike the H2 model-index rejection path.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadBaseline(out: *mut Entity, numbered: c_int) {
-    let index = if numbered != 0 { short() as usize } else { 0 };
+/// Read the payload shared by numbered baselines and unnumbered statics.
+///
+/// # Safety
+/// The caller owns the selected MSG reader for the duration of the record.
+pub unsafe fn read_baseline() -> Entity {
     let model = short();
     let mut origin = [0.0; 3];
     let mut angles = [0.0; 3];
     let [frame, colormap, skin, scale, drawflags, abslight] =
         baseline_fields(&mut origin, &mut angles, false);
-    if index < ENTITIES {
-        *out.add(index) = Entity {
-            active: 1, model, frame, colormap, skin, scale, drawflags, abslight, origin, angles,
-            ..Entity::default()
-        };
+    Entity {
+        active: 1, model, frame, colormap, skin, scale, drawflags, abslight, origin, angles,
+        ..Entity::default()
     }
+}
+
+/// Invalid signon slots still consume the whole record.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadBaseline(table: &mut [Entity; ENTITIES]) {
+    let index = short() as usize;
+    let state = read_baseline();
+    if index < ENTITIES { table[index] = state; }
 }
 
 unsafe fn delta_fields(to: &mut Entity, word: c_int) {

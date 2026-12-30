@@ -36,7 +36,7 @@ fi
 mutants=(
     'baseline last slot|index < ENTITIES|index < ENTITIES - 1'
     'baseline model width|let model = short();|let model = byte();'
-    'baseline static|if numbered != 0|if true'
+    'baseline static|let model = short();|short(); let model = short();'
     'entity layout|alpha: c_int,\n    effects: c_int,|effects: c_int,\n    alpha: c_int,'
     'entity number mask|word & 511|word & 3'
     'baseline inheritance|*to = (*baselines)[id];|*to = Entity::default();'

@@ -115,22 +115,15 @@ fn replay_entity_stream() {
                 "baseline" => {
                     numbered += 1;
                     let (_, count, bad) = read(wire, offset, || unsafe {
-                        HWCL_ReadBaseline(baselines.as_mut_ptr(), 1)
+                        HWCL_ReadBaseline(&mut baselines)
                     });
                     baseline_hash = state(BASIS, &baselines);
                     (count, bad, baseline_hash)
                 }
                 "static" => {
                     statics += 1;
-                    // Back even this single-state call with a full table so a
-                    // mutant that reads a number cannot index outside storage.
-                    let (_, count, bad) = read(wire, offset, || unsafe {
-                        HWCL_ReadBaseline(entities.as_mut_ptr(), 0)
-                    });
-                    assert!(entities[1..].iter().all(|&e| words(e) == [0; 21]));
-                    let hash = state(BASIS, &entities[..1]);
-                    entities[0] = Entity::default();
-                    (count, bad, hash)
+                    let (entity, count, bad) = read(wire, offset, || unsafe { read_baseline() });
+                    (count, bad, state(BASIS, &[entity]))
                 }
                 "full" | "delta" => {
                     let is_delta = kind == "delta";

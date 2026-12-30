@@ -96,7 +96,7 @@ int main(void)
 	net_message.data = wire;
 	net_message.cursize = sizeof(wire);
 	MSG_BeginReading();
-	HWCL_ReadBaseline(baselines, 1);
+	HWCL_ReadBaseline(&baselines);
 	assert(HWCL_ReadPacketEntities(entities, baselines, &sequence, 17, 0) == 1);
 	assert(sequence == 17 && entities[511].active && entities[511].modelindex == 300);
 	assert(entities[511].origin[1] == -4 && entities[511].angles[2] == -45);
