@@ -327,11 +327,18 @@ qmodel_t *Mod_FindName(const char *s)
 	models[i].path_id = i;
 	return &models[i];
 }
-qmodel_t *Mod_ForName(const char *s, qboolean crash) { EV("%s %d", s, crash); return Mod_FindName(s); }
 #ifdef TEST_BASELINE
 const char *cancel_precache;
 int sound_finishes;
 #endif
+qmodel_t *Mod_ForName(const char *s, qboolean crash)
+{
+	EV("%s %d", s, crash);
+#ifdef TEST_BASELINE
+	if (cancel_precache && !strcmp(cancel_precache, s)) Host_EndGame("precache cancelled");
+#endif
+	return Mod_FindName(s);
+}
 sfx_t *S_PrecacheSound(const char *s)
 {
 	static sfx_t sample;

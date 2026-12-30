@@ -3066,6 +3066,7 @@ extern "C" {
     fn Sbar_Changed();
     fn SB_InvChanged();
     fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
+    fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
     fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
     fn Host_TryLoadingStatus(text: *const c_char) -> i32;
     fn SCR_LoadingTick();
@@ -3352,8 +3353,7 @@ unsafe extern "C" fn hw_load_sounds(names: *const [c_char; 64], count: i32) -> i
 /// # Safety
 /// Supply two terminated paths and a disjoint writable model output, all
 /// stable through the synchronous engine-thread loading callbacks.
-#[export_name = "CL_TryLoadWorld"]
-unsafe extern "C" fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -> i32 {
+unsafe fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -> i32 {
     report!(Host_TryLoadingStatus, c"Loading map %s", map);
     invoke!(SCR_LoadingTick);
     // SAFETY: The host consumes the supplied name and publishes to the live output.
@@ -3362,11 +3362,48 @@ unsafe extern "C" fn load_world(map: *const c_char, name: *const c_char, out: *m
 
 /// # Safety
 /// Run on the client thread with synchronous loading-status callbacks.
-#[export_name = "CL_TryModelStatus"]
-unsafe extern "C" fn model_status(index: i32, total: i32) -> i32 {
+unsafe fn model_status(index: i32, total: i32) -> i32 {
     report!(Host_TryLoadingStatus, c"Precaching models %d/%d", index, total);
     // SAFETY: The status call returned before the synchronous loading tick.
     unsafe { Cmd_TryInvoke(SCR_LoadingTick) }
+}
+
+/// # Safety
+/// The client owns the MODELS slots and a separate missing-index output.
+/// The finalized list has count <= MODELS stable, terminated MAX_QPATH rows.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryLoadModels"]
+unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, missing: *mut i32) -> i32 {
+    // SAFETY: Clear stale map handles, including slots beyond the new list.
+    unsafe {
+        ptr::write_bytes(F.models, 0, MODELS as usize);
+        *missing = 0;
+    }
+    for index in 1..count {
+        // SAFETY: The list reader bounds count. Empty rows retain their indices.
+        let name = unsafe { names.add(index as usize).cast::<c_char>() };
+        if unsafe { *name } == 0 { continue; }
+        let mut model = ptr::null_mut();
+        if index == 1 {
+            let mut map = [0; 64];
+            // SAFETY: The basename and model outputs are disjoint stack locals.
+            unsafe { COM_FileBase(name, map.as_mut_ptr(), map.len()) };
+            checked!(unsafe { load_world(map.as_ptr(), name, &mut model) });
+        } else {
+            // SAFETY: No client borrow spans either synchronous callback.
+            checked!(unsafe { model_status(index, count - 1) });
+            checked!(unsafe { Host_TryLoadModel(name, &mut model) });
+        }
+        if model.is_null() {
+            // Stop before a missing BSP's inline models obscure the map error.
+            // SAFETY: The caller reads this slot only after a normal return.
+            unsafe { *missing = index };
+            return 0;
+        }
+        // SAFETY: Resolve the bounded destination after loading succeeded.
+        unsafe { *F.models.add(index as usize) = model };
+    }
+    0
 }
 
 /// # Safety
@@ -3440,7 +3477,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn CL_Muzzle_NewEntity(index: i32);
         fn CL_Muzzle_Removed(index: i32);
         fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
-        fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
         fn Host_LoadStrings();
         fn CL_LoadPuzzleStrings();
         fn CL_LoadInfoStrings();

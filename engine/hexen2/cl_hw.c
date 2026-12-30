@@ -20,9 +20,7 @@ extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES])
 extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
 extern int HWCL_TryLoadSounds (const char names[][MAX_QPATH], int count);
-extern int CL_TryLoadWorld (const char *map, const char *name, qmodel_t **out);
-extern int CL_TryModelStatus (int index, int total);
-extern int Host_TryLoadModel (const char *name, qmodel_t **model);
+extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count, int *missing);
 extern void CL_InstallWorld (void);
 extern int CL_TryBuildWorld (void);
 
@@ -210,41 +208,17 @@ static void HWCL_LoadStrings (void)
 /* Returns false when the world model (index 1) did not load. */
 static qboolean HWCL_LoadModels (void)
 {
-	qmodel_t *model;
-	char mapname[MAX_QPATH];
-	int i;
+	int i, missing;
 
-	memset (cl.model_precache, 0, sizeof(cl.model_precache));
-	for (i = 1; i < hwcl_model_count; i++)
-	{
-		if (!hwcl_model_names[i][0])
-			continue;
-		if (i == 1)
-		{
-			COM_FileBase (hwcl_model_names[1], mapname, sizeof(mapname));
-			Host_Propagate (CL_TryLoadWorld (mapname, hwcl_model_names[i], &model));
-		}
-		else
-		{
-			Host_Propagate (CL_TryModelStatus (i, hwcl_model_count - 1));
-			Host_Propagate (Host_TryLoadModel (hwcl_model_names[i], &model));
-		}
-		/* Index 1 is the world: the caller reports that one and disconnects,
-		 * because by here a download has already been attempted for it.
-		 * Stop at once: the "*N" brush models right after it are submodels
-		 * of that BSP, so without it index 2 always fails, and failing it
-		 * here would Host_Error with a generic missing-model message before
-		 * the caller could say the map could not be downloaded. */
-		if (!model && i == 1)
-			return false;
-		if (!model)
-			Host_Error ("HexenWorld missing model: %s\n"
-				"Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n"
-				"Siege additionally needs siege/maps/siege.bsp and its mod assets.",
-				hwcl_model_names[i],
-				fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
-		cl.model_precache[i] = model;
-	}
+	Host_Propagate (HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count, &missing));
+	if (missing == 1)
+		return false; /* The download caller reports a missing map. */
+	if (missing)
+		Host_Error ("HexenWorld missing model: %s\n"
+			"Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n"
+			"Siege additionally needs siege/maps/siege.bsp and its mod assets.",
+			hwcl_model_names[missing],
+			fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
 
 	/* Every time, not only when the slot is NULL.  A local game before the
 	 * connect leaves these pointing at slots CL_ParseServerInfo reserved
