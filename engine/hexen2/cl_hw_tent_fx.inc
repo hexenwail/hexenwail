@@ -688,10 +688,11 @@ static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 
 _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE == 64 && HWM_NULL == 65,
 		"cl_tent.rs emitter models");
+typedef void (*hwcl_spawn_emitter_fn)(qmodel_t *, const void *, hwcl_explosion_update_fn, float);
 extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int (*distance)(void),
 		float (*duration)(void), int (*read_ok)(void),
-		int (*resolve)(int, qmodel_t **), void (*spawn)(qmodel_t *, int, const void *, float),
-		int (*sound)(int, vec3_t));
+		int (*resolve)(int, qmodel_t **), hwcl_explosion_update_fn meteor, hwcl_explosion_update_fn teleport,
+		hwcl_spawn_emitter_fn spawn, int (*sound)(int, vec3_t));
 _Static_assert (rt_magicmissile == 13, "cl_tent.rs teleport puff trail");
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t),
 		void (*draw_trail)(vec3_t, vec3_t, int));
@@ -732,13 +733,11 @@ static int HWCL_EffectReadOK (void)
 	return !msg_badread;
 }
 
-static void HWCL_SpawnEmitter (qmodel_t *model, int meteor, const void *motion, float distance)
+static void HWCL_SpawnEmitter (qmodel_t *model, const void *motion, hwcl_explosion_update_fn update, float data)
 {
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
-	ex->model = model;
-	ex->data = distance;
-	ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
+	hwcl_explosion_t *ex = HWCL_NewMotion (model, motion);
+	ex->data = data;
+	ex->frameFunc = update;
 }
 
 extern int HWCL_TryReadChunks (int volume, int (*point)(vec3_t), int (*byte_read)(void),
@@ -833,15 +832,8 @@ _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_B
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
 extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t),
 		void (*particles)(vec3_t, vec3_t, int, int), int (*resolve)(int, qmodel_t **, int *),
-		void (*emit)(qmodel_t *, const void *), void (*grenade)(qmodel_t *, const void *, int),
+		void (*emit)(qmodel_t *, const void *), hwcl_explosion_update_fn grenade, hwcl_spawn_emitter_fn spawn,
 		int (*sound)(int, int, vec3_t));
-
-static void HWCL_EmitBigGrenade (qmodel_t *model, const void *motion, int power)
-{
-	hwcl_explosion_t *ex = HWCL_NewMotion (model, motion);
-	ex->frameFunc = HWCL_MultiGrenadeThink;
-	ex->data = power;
-}
 
 _Static_assert (HWTE_FIREWALL_IMPACT == 66 && HWM_FBOOM == 73 && HWS_FLAMEEND == 29,
 		"cl_tent.rs firewall impact");
@@ -890,7 +882,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_AXE_BOUNCE:
 		Host_Propagate (HWCL_TryPointImpact (type, cl.time, HWCL_ReadTEntPoint,
 				R_RunParticleEffect, HWCL_TryEffectModelFrames,
-				HWCL_EmitMotion, HWCL_EmitBigGrenade, HWCL_TrySoundChan));
+				HWCL_EmitMotion, HWCL_MultiGrenadeThink, HWCL_SpawnEmitter, HWCL_TrySoundChan));
 		return;
 
 	case HWTE_CHUNK:
@@ -985,7 +977,8 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
 		Host_Propagate (HWCL_TryReadEmitter (type, cl.time, HWCL_ReadTEntPoint, MSG_ReadLong,
-				MSG_ReadCoord, HWCL_EffectReadOK, HWCL_TryEffectModel, HWCL_SpawnEmitter, HWCL_TryPlaySound));
+				MSG_ReadCoord, HWCL_EffectReadOK, HWCL_TryEffectModel, HWCL_MeteorCrushSpawnThink,
+				HWCL_TelEffectUpdate, HWCL_SpawnEmitter, HWCL_TryPlaySound));
 		return;
 
 	case HWTE_LINE_EXPLOSION:
