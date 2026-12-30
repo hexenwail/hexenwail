@@ -210,7 +210,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryReadStorm \
                        HWCL_ProjectileLight \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
-                       HWCL_ResolveBeam \
+                       HWCL_TryBeam \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \

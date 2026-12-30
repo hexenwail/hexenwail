@@ -335,15 +335,17 @@ enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM
 _Static_assert (HWTE_STREAM_SUNSTAFF1 == 26 && HWTE_STREAM_SUNSTAFF2 == 27 &&
 		HWTE_STREAM_LIGHTNING == 28 && HWTE_STREAM_COLORBEAM == 29 &&
 		HWTE_STREAM_ICECHUNKS == 30 && HWCL_STREAM_ATTACHED == 16, "cl_tent.rs beam profiles");
-typedef struct { int type, flags, skin; float duration; int status; qmodel_t *models[4]; } hwcl_beam_t;
-extern hwcl_beam_t HWCL_ResolveBeam (int profile, int tag, int (*draw)(void),
-		int (*resolve)(int, qmodel_t **));
+typedef int (*hwcl_submit_beam_fn)(int, int, int, int, float, int, qmodel_t *const *,
+		const vec3_t, const vec3_t, const vec3_t);
+extern int HWCL_TryBeam (int profile, int ent, int tag, const vec3_t source, const vec3_t dest,
+		const vec3_t attach_origin, int *created, int (*draw)(void),
+		int (*resolve)(int, qmodel_t **), hwcl_submit_beam_fn submit);
 
-static int HWCL_SubmitBeam (hwcl_beam_t *beam, int ent, int tag,
+static int HWCL_SubmitBeam (int type, int ent, int flags, int tag, float duration,
+		int skin, qmodel_t *const models[4],
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
-	if (!CL_CreateStream (beam->type, ent, beam->flags, tag, beam->duration, beam->skin,
-			beam->models, source, dest, attach_origin))
+	if (!CL_CreateStream (type, ent, flags, tag, duration, skin, models, source, dest, attach_origin))
 		return false;
 	hwcl_tent_streams++;
 	return true;
@@ -354,13 +356,8 @@ static int HWCL_SubmitBeam (hwcl_beam_t *beam, int ent, int tag,
 static int HWCL_TryStream (int profile, int ent, int tag, const vec3_t source,
 		const vec3_t dest, const vec3_t attach_origin, int *created)
 {
-	const int valid = ent >= 0 && ent < HWCL_MAX_ENTITIES;
-	hwcl_beam_t beam = HWCL_ResolveBeam (profile, tag, rand, valid ? HWCL_TryEffectModel : NULL);
-	*created = 0;
-	if (!valid || beam.status)
-		return beam.status;
-	*created = HWCL_SubmitBeam (&beam, ent, tag, source, dest, attach_origin);
-	return 0;
+	return HWCL_TryBeam (profile, ent, tag, source, dest, attach_origin, created, rand,
+			ent >= 0 && ent < HWCL_MAX_ENTITIES ? HWCL_TryEffectModel : NULL, HWCL_SubmitBeam);
 }
 
 typedef int (*hwcl_try_stream_fn)(int, int, int, const vec3_t, const vec3_t, const vec3_t, int *);
@@ -370,7 +367,7 @@ _Static_assert (HWBEAM_STORM == 4, "cl_tent.rs storm profile");
 extern int HWCL_TryReadStorm (int (*read_short)(void), int (*lookup)(int, vec3_t),
 		float *clock, double dt,
 		int (*sound)(int, vec3_t), int (*draw)(void), int (*resolve)(int, qmodel_t **),
-		int (*submit)(hwcl_beam_t *, int, int, const vec3_t, const vec3_t, const vec3_t));
+		hwcl_submit_beam_fn submit);
 
 extern void HWCL_TEntVecToAngles (const vec3_t vec, vec3_t ang);
 _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 &&
@@ -1135,7 +1132,7 @@ _Static_assert (HWBEAM_SUN == 0 && HWBEAM_CHAIN == 5, "cl_tent.rs variable beam 
 extern int HWCL_TryReadBeam (int type, int entity_limit, int (*read_short)(void), int (*read_ok)(void),
 		int (*read_byte)(void), int (*read_point)(vec3_t),
 		int (*resolve)(int, qmodel_t **), int (*origin)(int, vec3_t), int (*draw)(void),
-		int (*submit)(hwcl_beam_t *, int, int, const vec3_t, const vec3_t, const vec3_t),
+		hwcl_submit_beam_fn submit,
 		double now, void (*emit)(qmodel_t *, const void *));
 
 /* ------------------------------------------------------------------ */

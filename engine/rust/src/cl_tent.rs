@@ -1306,7 +1306,7 @@ extern "C" fn try_read_storm(
     clock: &mut f32, dt: f64,
     sound: extern "C" fn(i32, &mut Vec3) -> i32, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    submit: extern "C" fn(&mut BeamPlan, i32, i32, &Vec3, &Vec3, &Vec3) -> i32,
+    submit: SubmitBeam,
 ) -> i32 {
     let entity = short();
     let mut origin = [0.0; 3];
@@ -1326,9 +1326,11 @@ extern "C" fn try_read_storm(
         let y = origin[1] + (draw() % 100 - 50) as f32;
         let source = [x, y, origin[2]];
         let dest = [x, y, origin[2] + 128.0];
-        let mut beam = resolve_beam(4, tag, draw, Some(resolve));
-        if beam.status != 0 { return beam.status; }
-        if submit(&mut beam, entity, tag, &source, &dest, &origin) == 0 { break; }
+        let mut created = 0;
+        let status = try_beam(4, entity, tag, &source, &dest, Some(&origin),
+                              &mut created, draw, Some(resolve), submit);
+        if status != 0 { return status; }
+        if created == 0 { break; }
     }
     0
 }
@@ -2223,24 +2225,20 @@ fn stream_layers(kind: i32) -> &'static [(i32, &'static core::ffi::CStr)] {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct BeamPlan {
-    kind: i32,
-    flags: i32,
-    skin: i32,
-    duration: f32,
-    status: i32,
-    models: [*mut u8; 4],
-}
+type SubmitBeam = extern "C" fn(
+    i32, i32, i32, i32, f32, i32, &[*mut u8; 4], &Vec3, &Vec3, Option<&Vec3>,
+) -> i32;
 
 // Generated beams use the same models as wire streams, but chain and
 // burst lightning have different lifetimes despite sharing a stream type.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ResolveBeam"]
-extern "C" fn resolve_beam(
-    profile: i32, tag: i32, draw: extern "C" fn() -> i32,
-    resolve: Option<extern "C" fn(i32, &mut *mut u8) -> i32>,
-) -> BeamPlan {
+#[export_name = "HWCL_TryBeam"]
+extern "C" fn try_beam(
+    profile: i32, entity: i32, tag: i32, source: &Vec3, dest: &Vec3, attachment: Option<&Vec3>,
+    created: &mut i32, draw: extern "C" fn() -> i32,
+    resolve: Option<extern "C" fn(i32, &mut *mut u8) -> i32>, submit: SubmitBeam,
+) -> i32 {
+    *created = 0;
     let (kind, duration, attached, skin) = match profile {
         0 => (stream::SUNSTAFF1, 0.5, tag == 0, 0), // only the first segment follows the caster
         1 => (stream::SUNSTAFF2, 0.8, false, 0),
@@ -2251,20 +2249,19 @@ extern "C" fn resolve_beam(
         _ => unreachable!(),
     };
     let flags = tag + if attached { stream::ATTACHED } else { 0 };
-    let mut beam = BeamPlan {
-        kind, flags, skin, duration, status: 0, models: [core::ptr::null_mut(); 4],
-    };
     // Rejected source keys still consume the cube skin draw, but must
     // not touch the model cache.
-    let Some(resolve) = resolve else { return beam };
+    let Some(resolve) = resolve else { return 0 };
+    let mut models = [core::ptr::null_mut(); 4];
     let layers = stream_layers(kind);
-    for (index, model) in beam.models.iter_mut().take(layers.len()).enumerate() {
+    for (index, model) in models.iter_mut().take(layers.len()).enumerate() {
         // Swap before lookup: a cancelled load must leave later slots untouched.
         let layer = if kind == stream::SUNSTAFF2 && index < 2 { 1 - index } else { index };
-        beam.status = resolve(layers[layer].0, model);
-        if beam.status != 0 { break; }
+        let status = resolve(layers[layer].0, model);
+        if status != 0 { return status; }
     }
-    beam
+    *created = submit(kind, entity, flags, tag, duration, skin, &models, source, dest, attachment);
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -2853,7 +2850,7 @@ extern "C" fn try_read_beam(
     read_byte: extern "C" fn() -> i32, read_point: extern "C" fn(&mut Vec3) -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     origin: extern "C" fn(i32, &mut Vec3) -> i32, draw: extern "C" fn() -> i32,
-    submit: extern "C" fn(&mut BeamPlan, i32, i32, &Vec3, &Vec3, Option<&Vec3>) -> i32,
+    submit: SubmitBeam,
     now: f64, emit: MotionEmit,
 ) -> i32 {
     let entity = short();
@@ -2892,9 +2889,11 @@ extern "C" fn try_read_beam(
     };
     for (tag, pair) in points[..kept].windows(2).enumerate() {
         let tag = tag as i32;
-        let mut beam = resolve_beam(profile, tag, draw, Some(resolve));
-        if beam.status != 0 { return beam.status; }
-        if submit(&mut beam, entity, tag, &pair[0], &pair[1], attachment) == 0 { break; }
+        let mut created = 0;
+        let status = try_beam(profile, entity, tag, &pair[0], &pair[1], attachment,
+                              &mut created, draw, Some(resolve), submit);
+        if status != 0 { return status; }
+        if created == 0 { break; }
         if kind == 81 {
             let status = try_spell_layers(kind, &pair[1], now, draw, resolve, emit);
             if status != 0 { return status; }
