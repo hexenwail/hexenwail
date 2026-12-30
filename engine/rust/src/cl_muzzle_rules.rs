@@ -234,3 +234,81 @@ pub unsafe extern "C" fn MZ_TrailOnSlide(
         (*to)[i] += weight * offset[i];
     }
 }
+
+pub(crate) fn dot(a: Point, b: Point) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+pub(crate) fn root(x: f32) -> f32 {
+    extern "C" {
+        fn sqrt(x: f64) -> f64;
+    }
+    unsafe { sqrt(x as f64) as f32 }
+}
+
+fn delta(a: &Point, b: &Point) -> Point {
+    core::array::from_fn(|i| a[i] - b[i])
+}
+fn length(d: Point) -> f32 {
+    root(dot(d, d))
+}
+
+// Choose by lateral and vertical distance only. Keep the first barrel on ties.
+#[no_mangle]
+pub unsafe extern "C" fn MZ_Nearest(points: *const Point, count: i32, target: &Point) -> i32 {
+    let mut best = -1;
+    let mut best_dist = 0.0;
+    for i in 0..count {
+        let p = &*points.add(i as usize);
+        let r = p[1] - target[1];
+        let u = p[2] - target[2];
+        let dist = r * r + u * u;
+        if best < 0 || dist < best_dist {
+            best = i;
+            best_dist = dist;
+        }
+    }
+    best
+}
+
+// A remote shot must fly at least 200 units/s along the view and stay
+// within 60 degrees of forward. Retain double precision for elapsed time.
+#[no_mangle]
+pub extern "C" fn MZ_FliesOut(d: &Point, dt: f64, fwd: &Point) -> i32 {
+    let along = dot(*d, *fwd);
+    (dt > 0.0 && f64::from(along) >= 200.0 * dt && along >= 0.5 * length(*d)) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_SegmentDist(a: &Point, b: &Point, p: &Point) -> f32 {
+    let ab = delta(b, a);
+    let ap = delta(p, a);
+    let len2 = dot(ab, ab);
+    if len2 == 0.0 {
+        return length(ap);
+    }
+    let t = (dot(ap, ab) / len2).clamp(0.0, 1.0);
+    length(core::array::from_fn(|i| ap[i] - ab[i] * t))
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_IsChild(parent_dist: f32, eye_dist: f32) -> i32 {
+    (parent_dist <= 32.0 && parent_dist < eye_dist) as i32
+}
+
+#[no_mangle]
+pub extern "C" fn MZ_BoundsRadius(mins: &Point, maxs: &Point) -> f32 {
+    length(core::array::from_fn(|i| mins[i].abs().max(maxs[i].abs())))
+}
+
+// Use the viewmodel depth slice only while the shot's near side is
+// closer than the far side of the gun (#1197).
+#[no_mangle]
+pub extern "C" fn MZ_InGunReach(
+    shot: &Point,
+    shot_radius: f32,
+    eye: &Point,
+    gun: &Point,
+    gun_radius: f32,
+) -> i32 {
+    (length(delta(shot, eye)) - shot_radius < length(delta(gun, eye)) + gun_radius) as i32
+}

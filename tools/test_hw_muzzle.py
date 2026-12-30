@@ -3172,7 +3172,7 @@ def run_fixture(cc, s, td):
     exe = Path(td) / "t"
     c.write_text(CAMERA + HARNESS)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "rules.o"), str(Path(td) / "muzzle.a"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.a"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3195,7 +3195,7 @@ def run_runtime(cc, s, td):
     exe = Path(td) / "r"
     c.write_text(CAMERA + RUNTIME_PRELUDE + body + RUNTIME_MAIN)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "rules.o"), str(Path(td) / "muzzle.a"), "-lm"],
+                        "-I", str(inc), "-o", str(exe), str(c), str(Path(td) / "muzzle.a"), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -3209,15 +3209,12 @@ def check(cc, s, td):
     errs = source_checks(s)
     if errs:
         return "\n".join(errs)
-    rules = Path(td) / "rules.rs"
-    if not rules.exists() or rules.read_text() != s["rules"]:
-        rules.write_text(s["rules"])
-        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", "-O",
-                        "-Cpanic=abort", "-o", str(Path(td) / "rules.o"), str(rules)], check=True)
-    # Only the Rust mutants change this object. Rebuild after them too.
+    # Compile the same shared geometry and history modules as the client.
+    rust = ("mod cl_muzzle_rules {\n" + s["rules"] + "\n}\n"
+            "mod engine {\n" + s["ring"] + "\n}")
     source = Path(td) / "muzzle.rs"
-    if not source.exists() or source.read_text() != s["ring"]:
-        source.write_text(s["ring"])
+    if not source.exists() or source.read_text() != rust:
+        source.write_text(rust)
         # Link the same slot history as production, sized for ENT_STUBS.
         size = re.search(r"#define MAX_EDICTS (\d+)", ENT_STUBS)[1]
         layout = "mod server_client_h2 { pub mod map { pub const MAX_EDICTS: i32 = " + size + "; } }\n"
@@ -3227,7 +3224,7 @@ def check(cc, s, td):
         layout += '#[no_mangle] pub unsafe extern "C" fn acknowledge(ack:i32, enabled:bool, now:f64) { engine::acknowledge(ack,enabled,now); }\n'
         subprocess.run(["rustc", "--cfg=test", "--edition=2021", "--crate-type=staticlib", '--cfg=feature="cl_hw_serverdata"',
                         "-O", "-Cpanic=abort", "-o", str(Path(td) / "muzzle.a"), "-"],
-                       input=layout + "mod engine {\n" + s["ring"] + "\n}",
+                       input=layout + rust,
                        text=True, check=True)
     return run_fixture(cc, s, td) or run_runtime(cc, s, td)
 

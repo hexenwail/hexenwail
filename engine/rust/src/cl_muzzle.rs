@@ -4,6 +4,7 @@
 
 use core::ffi::{c_char, CStr};
 
+use crate::cl_muzzle_rules::{dot, root};
 use crate::server_client_h2::map::MAX_EDICTS;
 
 // Both packet pools hold at most 32 missiles. The wire carries neither IDs
@@ -105,15 +106,6 @@ pub struct Track {
     movetime: f64,
 }
 
-fn dot(a: Point, b: Point) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn root(x: f32) -> f32 {
-    extern "C" {
-        fn sqrt(x: f64) -> f64;
-    }
-    unsafe { sqrt(x as f64) as f32 }
-}
 
 #[no_mangle]
 pub extern "C" fn MZ_HW_PoolKind(nails: i32, packed: i32) -> i32 {
