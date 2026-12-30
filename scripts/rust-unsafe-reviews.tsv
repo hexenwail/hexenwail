@@ -29,6 +29,7 @@ engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.
 engine/rust/src/cl_effect.rs	#2201: The client thread reads a complete turn before accessing the 256-slot pool. The byte index is valid after the sticky error check; live missile and star effects own their child entities.
 engine/rust/src/localization.rs	#2108: Parse only the loaded byte span; lookups borrow initialized strings until the next localization reload.
+engine/rust/src/cl_entities.rs	#2241: On the client thread, pool allocation selects one live light slot. Flash initialization mutates only that slot from copied origin and live forward values; jitter takes no pointer and cannot reenter the pool.
 engine/rust/src/cl_entities_hw.rs	#2227: The packet thread owns disjoint player, scratch and status storage. Scalar reads do not reenter. A complete local sample points into caller-owned storage consumed synchronously by prediction; failed reads return null.
 engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch depth and generation; host recovery resets outstanding batches.
 engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Bound directory and member access by the owning allocation and end borrows before host callbacks.
