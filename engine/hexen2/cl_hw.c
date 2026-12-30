@@ -1492,18 +1492,7 @@ static void HWCL_ParseServerMessage (void)
 			hwcl_server_state.piv = MSG_ReadLong ();
 			break;
 		case HW_SVC_PLAYER_SOUND:
-			{
-				vec3_t origin;
-				int slot = MSG_ReadByte ();
-				int sound_num;
-				HWCL_ReadCoords (origin);
-				sound_num = MSG_ReadShort ();
-				if (!msg_badread && slot >= 0 && slot < cl.maxclients &&
-						sound_num > 0 && sound_num < MAX_SOUNDS &&
-						cl.sound_precache[sound_num])
-					S_StartSound (slot + 1, 2, cl.sound_precache[sound_num],
-							origin, 1.0f, 1.0f);
-			}
+			Host_Propagate (HWCL_TrySound (HW_SVC_PLAYER_SOUND));
 			break;
 		case HW_SVC_UPDATEPCLASS:
 			{
