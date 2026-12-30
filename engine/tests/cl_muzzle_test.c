@@ -6,7 +6,7 @@
 
 /*
  * cl_muzzle.c draws your own new missiles from the gun and slides them onto
- * their real path (#567).  Everything it decides is in cl_muzzle_math.h; this
+ * their real path (#567). This exercises the arithmetic and Rust shot rules:
  * pins it: the easing curve, the transforms that find the drawn gun's tip, the
  * r_viewmodel_fov correction, nearest-point selection, the offset clamp and
  * the accept/reject rules.

@@ -176,6 +176,7 @@ derived_map() {
 	engine/rust/src/cl_punch.rs             engine/hexen2/view.notice
 	engine/rust/src/cl_gun.rs               engine/hexen2/view.notice
 	engine/rust/src/cl_muzzle.rs            engine/hexen2/cl_muzzle.c
+	engine/rust/src/cl_muzzle_rules.rs      engine/hexen2/cl_muzzle.c
 	engine/rust/src/cl_init.rs              engine/hexen2/cl_muzzle.c
 	engine/rust/src/cl_palette.rs           engine/hexen2/view.notice
 	engine/rust/src/cl_effect.rs            engine/hexen2/cl_effect.notice

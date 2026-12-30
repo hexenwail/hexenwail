@@ -1,8 +1,8 @@
 /*
  * cl_muzzle_math.h -- the arithmetic and the rules behind cl_muzzle.c
  *
- * The arithmetic is standalone for engine/tests/cl_muzzle_test.c. The
- * packet history API links to cl_muzzle.rs. Vectors are plain float[3].
+ * Shot attribution links to cl_muzzle_rules.rs and packet history to
+ * cl_muzzle.rs. Vectors are plain float[3].
  */
 #ifndef H2_CL_MUZZLE_MATH_H
 #define H2_CL_MUZZLE_MATH_H
@@ -572,22 +572,8 @@ int MZ_HW_GunMatches (int efftype, const char *viewmodel);
  * volley, and none of it slides. */
 int MZ_HW_VolleyMask (int efftype, int bolts, int turnedbolts, int activebolts);
 
-/* The round trip as far as the attack window goes: unknown is none, and a
- * spike is clamped. */
-static inline double MZ_HW_Rtt (double rtt)
-{
-	if (!(rtt > 0))
-		return 0;
-	return rtt > MZ_HW_MAX_RTT ? MZ_HW_MAX_RTT : rtt;
-}
-
-/* How long after the attack bit last went out a shot may still be ours:
- * the fire animation's delay, as anywhere, plus the round trip, since the
- * shot comes back from the server. */
-static inline double MZ_HW_Window (double rtt)
-{
-	return MZ_ATTACK_WINDOW + MZ_HW_Rtt (rtt);
-}
+double MZ_HW_Rtt (double rtt);
+double MZ_HW_Window (double rtt);
 
 /* Does this effect fire once per attack, so that a second one off the same
  * attack is not ours?  The crossbow's volley, the scarab staff's drill (on
@@ -736,100 +722,6 @@ static const char *const mz_verdict_names[MZ_NUM_VERDICTS] =
 	"its volley's first bolt was not taken"
 };
 
-/*
- * Is this new entity the shot the gun in view just fired?  The view checks
- * come first: with no gun on screen there is nothing to start a shot from.
- *
- * Every shot is first seen near the eye and in front of it.  On a local
- * server (single player, listen host) the server edict then says who owns it,
- * exactly.  Ownership alone would also take anything else the player
- * spawns: the spellbook's hand flash (handfx.mdl), parked where the gamecode
- * put it, has no velocity; a thrown inventory item has no attack behind it.
- *
- * A remote server sends no owner, so geometry stands in for it: near the eye,
- * in front of it, nearer the eye than any other entity (a monster's shot
- * leaves the monster), and just after an attack.  A demo carries no input, so
- * it is geometry alone.  Whether it moves is known only for an effect, which
- * brings its velocity; an entity is kept undrawn until the next update shows
- * it flying out (MZ_FliesOut), and drawn untouched if it does not.
- *
- * HexenWorld is a remote server with more to check: the attack window
- * stretches by the round trip, the gun in view must be the one that fires
- * this effect, a demo is not let off the attack, and an attack slides one
- * shot, or one volley, of a weapon that fires once per attack
- * (MZ_HW_OncePerAttack).
- */
-static inline mz_verdict_t MZ_Judge (const mz_candidate_t *c)
-{
-	double	window = c->hexenworld ? MZ_HW_Window (c->rtt) : MZ_ATTACK_WINDOW;
-	int	attacked = c->attack_age >= 0 && c->attack_age <= window;
-
-	if (!c->enabled)
-		return MZ_R_OFF;
-	if (c->hexenworld && !c->hw_enabled)
-		return MZ_R_HWOFF;
-	if (!c->duration_ok)
-		return MZ_R_NOTIME;
-	if (c->entnum == c->viewentity ||
-	    (c->entnum >= 1 && c->entnum <= c->maxclients))
-		return MZ_R_PLAYER;
-	if (c->chase)
-		return MZ_R_CHASE;
-	if (c->intermission)
-		return MZ_R_INTERMISSION;
-	if (c->dead)
-		return MZ_R_DEAD;
-	if (c->gun_hidden)
-		return MZ_R_NOGUN;
-	if (c->foreign_mesh)
-		return MZ_R_FOREIGN;
-	if (!c->has_point)
-		return MZ_R_NOPOINT;
-	if (c->hexenworld && !c->gun_matches)
-		return MZ_R_WRONGGUN;
-
-	/* where a shot leaves the gun, a tick or so of flight on; a pooled one
-	 * off the view axis, and up to two ticks out */
-	if (c->hexenworld && c->pooled &&
-	    (c->eye_dist > MZ_HW_POOL_LATERAL || c->front > MZ_HW_POOL_AHEAD))
-		return MZ_R_FAR;
-	if (c->eye_dist > MZ_EYE_RANGE)
-		return MZ_R_FAR;
-	if (c->front <= 0)
-		return MZ_R_BEHIND;
-
-	if (c->local && !c->hexenworld)
-	{
-		if (c->gone)
-			return MZ_R_GONE;	/* it hit something at once */
-		if (!c->owned)
-			return MZ_R_NOTMINE;
-		if (!c->moving)
-			return MZ_R_STILL;
-		if (!attacked)
-			return MZ_R_NOATTACK;
-		return MZ_ACCEPT;
-	}
-
-	if (c->hexenworld && c->pooled && c->other_dist >= 0 && c->other_dist < MZ_HW_POOL_BODY)
-		return MZ_R_THEIRS;
-	if (c->other_dist >= 0 && c->other_dist < c->eye_dist)
-		return MZ_R_THEIRS;
-	if (c->motion_known && !c->moving)
-		return MZ_R_NOTOUT;
-	if ((!c->demo || c->hexenworld) && !attacked)
-		return MZ_R_NOATTACK;
-	if (c->hexenworld)
-	{
-		if (c->follower)
-		{
-			if (!c->lead_accepted)
-				return MZ_R_NOLEAD;
-		}
-		else if (!c->attack_fresh && c->once_per_attack)
-			return MZ_R_LATCHED;
-	}
-	return MZ_ACCEPT;
-}
+mz_verdict_t MZ_Judge (const mz_candidate_t *candidate);
 
 #endif	/* H2_CL_MUZZLE_MATH_H */
