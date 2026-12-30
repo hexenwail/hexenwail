@@ -233,14 +233,16 @@ pub unsafe extern "C" fn HWCL_ReadServerHeader(
 /// # Safety
 /// Resume signon on the client thread after mounting the game directory.
 /// `data` must be writable and disjoint from the reader and movement state.
-/// Protocols >= 25 also require two aligned writable float outputs.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
-    let slot = MSG_ReadByte();
-    read_name(&raw mut (*data).levelname);
+    // SAFETY: the caller owns the resumed cursor and writable level name.
+    let slot = unsafe { MSG_ReadByte() };
+    unsafe { read_name(&raw mut (*data).levelname) };
     // Even on badread the original finishes the state reset / partial reads.
-    crate::pmove::read_movevars(protocol >= 25);
-    if msg_badread != 0 {
+    // SAFETY: the client owns prediction state and the same MSG cursor.
+    unsafe { crate::pmove::read_movevars(protocol >= 25) };
+    // SAFETY: inspect the reader's sticky error after all ordered reads.
+    if unsafe { msg_badread != 0 } {
         return 0;
     }
     // SAFETY: publish the remaining fields only after a complete read.
