@@ -103,6 +103,20 @@ static int h2_packet(int command, int len)
 	return !failed;
 }
 
+static int cancel_damage, damage_calls, damage_armor, damage_blood;
+static vec3_t damage_from;
+
+void V_ParseDamage (void)
+{
+	damage_calls++;
+	damage_armor = MSG_ReadByte ();
+	damage_blood = MSG_ReadByte ();
+	for (int i = 0; i < 3; ++i)
+		damage_from[i] = MSG_ReadCoord ();
+	if (cancel_damage)
+		Host_EndGame ("damage feedback cancelled");
+}
+
 static void aligned(void);
 static void parse_static(int hw)
 {
@@ -1157,6 +1171,30 @@ static void lightstyles (void)
 	assert (MSG_ReadByte () == 42 && !msg_badread);
 }
 
+static void damage_messages (void)
+{
+	byte wire[] = {svc_damage, 128, 255, 64, 0, 128, 255, 192, 0, HW_SVC_STUFFTEXT};
+	for (int hw = 0; hw <= 1; ++hw) {
+		damage_calls = 0;
+		if (hw) {
+			packet_begin (wire, sizeof(wire));
+			int command = HWCL_NextServerCommand (sizeof(wire));
+			assert (!HWCL_TryPresentation (command, hw_to_h2_particle_map));
+			assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_STUFFTEXT && !msg_badread);
+		} else {
+			packet_begin (wire + 1, 8);
+			assert (h2_packet (svc_damage, 8));
+		}
+		assert (damage_calls == 1 && damage_armor == 128 && damage_blood == 255);
+		assert (damage_from[0] == 8 && damage_from[1] == -16 && damage_from[2] == 24);
+	}
+	packet_begin (wire + 1, 9);
+	cancel_damage = 1;
+	assert (HWCL_TryPresentation (svc_damage, hw_to_h2_particle_map) == 3);
+	cancel_damage = 0;
+	assert (MSG_ReadByte () == HW_SVC_STUFFTEXT && !msg_badread);
+}
+
 static void hw_hud (void)
 {
 	int *stats = hwcl_server_state.stats;
@@ -1966,6 +2004,7 @@ int main (void)
 	scoreboard_updates ();
 	hw_skipped_presentation ();
 	hw_hud ();
+	damage_messages ();
 	hw_handshake_deadlines ();
 	hw_connect_packet ();
 	hw_connectionless_replies ();

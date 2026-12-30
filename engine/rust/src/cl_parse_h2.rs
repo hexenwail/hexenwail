@@ -784,6 +784,7 @@ type ParticleMap = &'static [i32; 29];
 #[export_name = "HWCL_TryPresentation"]
 unsafe extern "C" fn hw_presentation(command: i32, map: ParticleMap) -> i32 {
     let particle = match command {
+        svc::DAMAGE => return try_damage(),
         svc::SPAWN_STATIC => return hw_static(),
         svc::PRINT | 68 | 70 => return hw_print(command),
         // HW finale is a centerprint without a print level, not H2's finale.
@@ -2233,6 +2234,7 @@ unsafe fn packet_error(p: &Packet) -> i32 {
 
 extern "C" {
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
+    fn V_ParseDamage();
     fn Sbar_Changed();
     fn SB_InvChanged();
     fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
@@ -2247,6 +2249,12 @@ extern "C" {
     fn S_BeginPrecaching();
     #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_EndPrecaching")]
     fn S_EndPrecaching();
+}
+
+// Both protocols leave armor, blood and the inflictor origin for the view
+// reader. A host cancellation must return before C propagates the failure.
+unsafe fn try_damage() -> i32 {
+    Cmd_TryInvoke(V_ParseDamage)
 }
 
 // Stop at the first cancelled callback. HW propagates the status in C;
@@ -2492,7 +2500,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn IN_ActivateMouse();
         fn CL_SignonReply();
         fn SbarQ_Intermission();
-        fn V_ParseDamage();
         fn CL_ParseTEnt();
         fn CL_ParseEffect();
         fn CL_EndEffect();
@@ -2568,7 +2575,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             ScoreStart => invoke!(Sbar_Changed),
             Music => invoke!(CL_PlayMapMusic),
             QuakeIntermission => invoke!(SbarQ_Intermission),
-            Damage => invoke!(V_ParseDamage),
+            Damage => checked!(try_damage()),
             Temp => invoke!(CL_ParseTEnt),
             StartEffect => invoke!(CL_ParseEffect),
             EndEffect => invoke!(CL_EndEffect),

@@ -396,4 +396,6 @@ RECORD(SbarQ_Intermission)
 #ifndef TEST_BASELINE
 RECORD(Sbar_Changed)
 #endif
+#ifndef TEST_BASELINE
 RECORD(V_ParseDamage)
+#endif

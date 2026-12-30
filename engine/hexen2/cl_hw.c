@@ -47,7 +47,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_TIME 7
 #define HW_SVC_STUFFTEXT 9
 #define HW_SVC_SERVERDATA 11
-#define HW_SVC_DAMAGE 19
 #define HW_SVC_SPAWNBASELINE 22
 #define HW_SVC_TEMP_ENTITY 23
 #define HW_SVC_MUZZLEFLASH 39
@@ -637,14 +636,6 @@ static void HWCL_UpdateIdentity (int command)
 		HWCL_ApplyPlayerPresentation (slot, &cl_entities[slot + 1], false);
 }
 
-static void HWCL_ParseDamage (void)
-{
-	/* HexenWorld's svc_damage payload is the maintained parser's armor,
-	 * blood, and inflictor-origin shape.  Keeping it on that path also
-	 * retains the HUD flash, view kick, and controller feedback. */
-	V_ParseDamage ();
-}
-
 static void HWCL_ParseMuzzleFlash (void)
 {
 	const hwcl_entity_state_t *state;
@@ -850,9 +841,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_TIME:
 			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
-			break;
-		case HW_SVC_DAMAGE:
-			HWCL_ParseDamage ();
 			break;
 		case HW_SVC_START_EFFECT:
 			if (!HWCL_ParseStartEffect ())
