@@ -315,7 +315,6 @@ static hwcl_explosion_t *HWCL_NewExplosion (int model)
 	return ex;
 }
 
-/* Resolve the model before entering Rust: emission only touches the pool. */
 static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
 		const vec3_t velocity, double start, double end)
 {
@@ -328,7 +327,22 @@ static void HWCL_EmitTeleportSmoke (qmodel_t *model, const vec3_t origin,
 	ex->flags = DRF_TRANSLUCENT;
 }
 
-extern void HWCL_TeleportRings (qmodel_t *model, const vec3_t pos, double now,
+static int HWCL_PlayTeleport (int id, vec3_t pos)
+{
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
+}
+
+static void HWCL_EmitTeleportFlash (qmodel_t *model, const vec3_t pos, double now, int skin)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_TeleportFlash (ex, pos, now, skin, HWCL_MAX_MODEL_SKIN);
+}
+
+_Static_assert (HWM_TELEPORT == 50 && HWM_TELESMK2 == 51, "cl_tent.rs teleport models");
+extern int HWCL_TryTeleport (vec3_t pos, double now, int skin, int (*draw)(void),
+		int (*play)(int, vec3_t), int (*resolve)(int, qmodel_t **),
+		void (*flash)(qmodel_t *, const vec3_t, double, int),
 		void (*sincos_deg)(float, float *, float *),
 		void (*emit)(qmodel_t *, const vec3_t, const vec3_t, double, double));
 
@@ -1248,23 +1262,13 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_HWTELEPORT:
-	{
-		qmodel_t *smoke;
-
 		HWCL_ReadCoords (pos);
 		cnt = MSG_ReadShort ();		/* skin# */
 		if (msg_badread)
 			return;
-		HWCL_PlayEffectSound (type, 0, pos);
-
-		ex = HWCL_NewExplosion (HWM_TELEPORT);
-		if (ex)
-			HWCL_TeleportFlash (ex, pos, cl.time, cnt, HWCL_MAX_MODEL_SKIN);
-		smoke = HWCL_TEntModel (HWM_TELESMK2);
-		if (smoke)
-			HWCL_TeleportRings (smoke, pos, cl.time, q_sincosdeg, HWCL_EmitTeleportSmoke);
+		Host_Propagate (HWCL_TryTeleport (pos, cl.time, cnt, rand, HWCL_PlayTeleport,
+				HWCL_TryEffectModel, HWCL_EmitTeleportFlash, q_sincosdeg, HWCL_EmitTeleportSmoke));
 		return;
-	}
 
 	case HWTE_SWORD_EXPLOSION:
 		HWCL_ReadCoords (pos);

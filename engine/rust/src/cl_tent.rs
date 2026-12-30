@@ -1348,12 +1348,27 @@ extern "C" fn teleport_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, ski
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TeleportRings"]
-extern "C" fn teleport_rings(
-    model: *mut u8, pos: &Vec3, now: f64,
+#[export_name = "HWCL_TryTeleport"]
+extern "C" fn try_teleport(
+    pos: &mut Vec3, now: f64, skin: i32, draw: extern "C" fn() -> i32,
+    play: extern "C" fn(i32, &mut Vec3) -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    flash: extern "C" fn(*mut u8, &Vec3, f64, i32),
     sincos_deg: extern "C" fn(f32, &mut f32, &mut f32),
     emit: extern "C" fn(*mut u8, &Vec3, &Vec3, f64, f64),
-) {
+) -> i32 {
+    let status = play(effect_sound(49, 0, draw), pos);
+    if status != 0 { return status; }
+
+    // A missing flash does not suppress the rings. Cancellation stops
+    // before the next lookup, leaving any completed flash in the pool.
+    let mut model = core::ptr::null_mut();
+    let status = resolve(50, &mut model);
+    if status != 0 { return status; }
+    if !model.is_null() { flash(model, pos, now, skin); }
+    let status = resolve(51, &mut model);
+    if status != 0 || model.is_null() { return status; }
+
     let upper = [pos[0], pos[1], pos[2] + 64.0];
     // Allocation order matters when the explosion pool recycles a slot.
     for spoke in 0..8 {
@@ -1363,6 +1378,7 @@ extern "C" fn teleport_rings(
         emit(model, pos, &velocity, now, now + 0.5);
         emit(model, &upper, &velocity, now, now + 0.5);
     }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
