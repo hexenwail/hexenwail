@@ -1021,6 +1021,13 @@ int main (void)
 		Expect (MZ_Judge (&c), MZ_ACCEPT, "a newer attack than the one taken");
 		Check (MZ_HW_AttackFresh (5.0, 900.0, 6.0), "a taken time from before a clock restart blocks nothing");
 		Check (!MZ_HW_AttackFresh (-1, -1, 6.0), "no attack is never fresh");
+		Check (CL_Muzzle_AttackAge (3.0) == -1, "no attack has no age");
+		mz_attacktime = 2.5;
+		Check (CL_Muzzle_AttackFresh (3.0) && CL_Muzzle_AttackAge (3.0) == 0.5, "unspent attack");
+		CL_Muzzle_ConsumeAttack ();
+		Check (!CL_Muzzle_AttackFresh (3.0), "one lead spends the attack");
+		mz_attacktime = 2.75;
+		Check (CL_Muzzle_AttackFresh (3.0), "held attack sends a newer command");
 	}
 
 	/* the crossbow volley */
@@ -2956,7 +2963,7 @@ def runtime_source(mz, fx, hw, mzh, proj, clock):
     out += t1.group(0)
     out += m1.group(0) + m2.group(0)
     out += "static mzslide_t mz_slides[MZ_MAX_SLIDES];\nstatic int mz_count;\n"
-    out += "".join(re.findall(r"^(?:static|extern)\s+(?:int|double|vec3_t)\s+mz_hw_\w+\b.*\n|^extern double mz_attacktime,.*\n",
+    out += "".join(re.findall(r"^(?:static|extern)\s+(?:int|double|vec3_t)\s+mz_hw_\w+\b.*\n",
                               mz, re.M))
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
@@ -3039,9 +3046,9 @@ def source_checks(s):
         judge = function_body(mz, "MZ_Judge_Shot")
         for need in ("c.hexenworld = true;", "c.hw_enabled = cl_muzzle_hw.integer != 0;",
                      "MZ_HW_GunMatches (m->efftype, cl.viewent.model->name)",
-                     "MZ_HW_AttackFresh (mz_attacktime, mz_hw_consumed, cl.time)",
+                     "CL_Muzzle_AttackFresh (cl.time)",
                      "c.rtt = mz_hw_rtt;", "c.once_per_attack = MZ_HW_OncePerAttack (m->efftype);", "c.lead_accepted = m->follower && MZ_VolleyLead (m) != NULL;",
-                     "if (c.hexenworld && !c.follower)\n\t\tmz_hw_consumed = mz_attacktime;"):
+                     "if (c.hexenworld && !c.follower)\n\t\tCL_Muzzle_ConsumeAttack ();"):
             if need not in judge:
                 errs.append("MZ_Judge_Shot lacks %r" % need)
         for need in ("CL_Muzzle_FiringEye (&eye, &angles);",
@@ -3143,6 +3150,8 @@ extern int mz_hw_lastack;
 void CL_Muzzle_FiringEye(const float **eye, const float **angles);
 double CL_Muzzle_PoolClock(double now);
 void CL_Muzzle_ResetClocks(void);
+extern double mz_attacktime, mz_hw_consumed;
+int MZ_HW_AttackFresh(double attack, double consumed, double now);
 int CL_Muzzle_Volley(int pooled, int kind, double time, const float *origin, int *group);
 #define MZ_HW_POOL_GROUP 64.0f
 #define MZ_HW_TEntJoins(a,b,c,d,e,f) MZ_HW_JoinsWithin(a,b,c,d,e,f,MZ_HW_GROUP_RANGE)
@@ -3233,12 +3242,10 @@ MUTANTS = [
     ("the latch ignores the weapon (the bone shard spray is latched)", "math",
      "\t\telse if (!c->attack_fresh && c->once_per_attack)\n",
      "\t\telse if (!c->attack_fresh)\n", 1),
-    ("the bone shards spell fires once per attack", "math",
-     "\treturn efftype == MZ_CE_HW_XBOWSHOOT || efftype == MZ_CE_HW_DRILLA ||\n",
-     "\treturn efftype == MZ_CE_BONESHARD || efftype == MZ_CE_HW_XBOWSHOOT || efftype == MZ_CE_HW_DRILLA ||\n", 1),
-    ("the crossbow fires a volley per frame", "math",
-     "\treturn efftype == MZ_CE_HW_XBOWSHOOT || efftype == MZ_CE_HW_DRILLA ||\n",
-     "\treturn efftype == MZ_CE_HW_DRILLA ||\n", 1),
+    ("the bone shards spell fires once per attack", "ring",
+     'kind != BONE_SHARD && gun(kind).is_some()', 'gun(kind).is_some()', 1),
+    ("the crossbow fires a volley per frame", "ring",
+     'kind != BONE_SHARD && gun(kind).is_some()', 'kind != CROSSBOW && kind != BONE_SHARD && gun(kind).is_some()', 1),
     ("flip the cvar gate", "math",
      "\tif (c->hexenworld && !c->hw_enabled)\n", "\tif (c->hexenworld && c->hw_enabled)\n", 1),
     ("drop the cvar gate", "math",
@@ -3268,8 +3275,8 @@ MUTANTS = [
     ("single player's window stretches with a round trip", "math",
      "\tdouble\twindow = c->hexenworld ? MZ_HW_Window (c->rtt) : MZ_ATTACK_WINDOW;\n",
      "\tdouble\twindow = MZ_HW_Window (c->rtt);\n", 1),
-    ("a taken time from before a clock restart blocks", "math",
-     "\tif (consumed > now)\n", "\tif (consumed > now + 1e9)\n", 1),
+    ("a taken time from before a clock restart blocks", "ring",
+     'consumed > now || attack > consumed', 'attack > consumed', 1),
     ("the round trip ignores new samples", "ring",
      "mz_hw_rtt + 0.125 * (sample - mz_hw_rtt)", "mz_hw_rtt", 1),
     ("negative round trips count", "ring",
@@ -3324,7 +3331,7 @@ MUTANTS = [
     ("the HexenWorld clear is gone", "muzzle",
      "\tif (HWCL_Active () && !cl_muzzle_hw.integer)\n", "\tif (0)\n", 1),
     ("the latch is never taken", "muzzle",
-     "\tif (c.hexenworld && !c.follower)\n\t\tmz_hw_consumed = mz_attacktime;\n", "", 1),
+     "\tif (c.hexenworld && !c.follower)\n\t\tCL_Muzzle_ConsumeAttack ();\n", "", 1),
     ("MZ_Local true in HexenWorld", "muzzle",
      " && !MZ_HW ();\n", ";\n", 1),
     ("the single-player bone shard hook runs on shrapnel", "effect",
@@ -3347,9 +3354,8 @@ MUTANTS = [
      '331 => c"models/sucwp4.mdl",', '', 1),
     ("the ice shard pairs with the scarab staff (CE 73's gun)", "ring",
      '329 | BLIZZARD =>', '329 => c"models/scarabst.mdl", BLIZZARD =>', 1),
-    ("drop the latch for the temp entities", "math",
-     "\t       (efftype > MZ_HW_TENT (0) && MZ_HW_EffectGun (efftype));\n",
-     "\t       (0 && MZ_HW_EffectGun (efftype));\n", 1),
+    ("drop the latch for the temp entities", "ring",
+     'kind != BONE_SHARD && gun(kind).is_some()', 'kind < 256 && kind != BONE_SHARD && gun(kind).is_some()', 1),
     ("a temp-entity part of another type joins the shot", "ring",
      "kind != last_kind || time != last_time", "time != last_time", 1),
     ("a temp-entity part of a later frame joins the shot", "ring",
@@ -3537,9 +3543,8 @@ MUTANTS = [
      '73 | SCARAB =>', 'SCARAB => c"models/v_assgr.mdl", 73 =>', 1),
     ("the scarab's wings slide on their own", "ring",
      '73 | SCARAB =>', '73 | SCARAB | WINGS =>', 1),
-    ("drop the latch for the packet entities", "math",
-     "\t       (efftype > MZ_HW_TENT (0) && MZ_HW_EffectGun (efftype));\n",
-     "\t       (efftype > MZ_HW_TENT (0) && efftype < MZ_HW_ENT (0) && MZ_HW_EffectGun (efftype));\n", 1),
+    ("drop the latch for the packet entities", "ring",
+     'kind != BONE_SHARD && gun(kind).is_some()', 'kind < ENTITY_BASE && kind != BONE_SHARD && gun(kind).is_some()', 1),
     ("the wings ride any ball", "math",
      "parentorg,\n\t\t\t\t  MZ_HW_GROUP_RANGE);", "parentorg,\n\t\t\t\t  1e9f);", 1),
     ("the grenade model is not a shot", "ring",

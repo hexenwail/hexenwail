@@ -173,7 +173,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_Muzzle_Tips V_GunFovScale V_GunOffset cl_gun_fovscale cl_gun_x cl_gun_y cl_gun_z \
                        CL_Muzzle_SameLife CL_Muzzle_Remember CL_Muzzle_ResetHistory CL_Muzzle_ResetRemoved CL_Muzzle_Removed CL_Muzzle_TakeRemoved \
                        cl_muzzle cl_muzzle_time cl_muzzle_debug cl_muzzle_hw \
-                       CL_Muzzle_Attack CL_Muzzle_ResetClocks mz_attacktime mz_hw_consumed mz_hw_rtt CL_Muzzle_Volley MZ_HW_JoinsWithin \
+                       CL_Muzzle_Attack CL_Muzzle_ResetClocks CL_Muzzle_AttackAge CL_Muzzle_AttackFresh CL_Muzzle_ConsumeAttack MZ_HW_OncePerAttack mz_hw_rtt CL_Muzzle_Volley MZ_HW_JoinsWithin \
                        CL_Muzzle_HWSent CL_Muzzle_FiringEye CL_Muzzle_PoolClock \
                        MZ_HW_PoolUpdate MZ_HW_PoolSplits \
                        MZ_HW_PoolKind MZ_HW_OffAxis MZ_HW_PoolOffsetTooLong \

@@ -110,7 +110,7 @@ typedef struct
 
 static mzslide_t	mz_slides[MZ_MAX_SLIDES];
 static int		mz_count;
-extern double mz_attacktime, mz_hw_consumed, mz_hw_rtt;
+extern double mz_hw_rtt;
 extern void CL_Muzzle_ResetClocks (void);
 extern int CL_Muzzle_SameLife (int num, const qmodel_t *model, double now);
 extern void CL_Muzzle_Remember (int num, const qmodel_t *model, double now);
@@ -573,7 +573,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 		c.once_per_attack = MZ_HW_OncePerAttack (m->efftype);
 		c.gun_matches = cl.viewent.model &&
 				MZ_HW_GunMatches (m->efftype, cl.viewent.model->name);
-		c.attack_fresh = MZ_HW_AttackFresh (mz_attacktime, mz_hw_consumed, cl.time);
+		c.attack_fresh = CL_Muzzle_AttackFresh (cl.time);
 		c.follower = m->follower;
 		c.lead_accepted = m->follower && MZ_VolleyLead (m) != NULL;
 		c.rtt = mz_hw_rtt;
@@ -616,7 +616,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 		c.eye_dist = VectorLength (d);
 		c.front = DotProduct (d, fwd);
 	}
-	c.attack_age = (mz_attacktime < 0) ? -1 : cl.time - mz_attacktime;
+	c.attack_age = CL_Muzzle_AttackAge (cl.time);
 
 	v = MZ_Judge (&c);
 	if (v == MZ_ACCEPT)
@@ -675,7 +675,7 @@ static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org)
 	VectorCopy (fwd, m->fwd);
 	/* this attack has slid its shot; a volley's other bolts follow it */
 	if (c.hexenworld && !c.follower)
-		mz_hw_consumed = mz_attacktime;
+		CL_Muzzle_ConsumeAttack ();
 	if (cl_muzzle_debug.integer && c.hexenworld)
 		MZ_PrintHW (m, &c);
 	if (cl_muzzle_debug.integer)
