@@ -745,32 +745,33 @@ fn launch_grenade_piece(
 // The caller supplies the original integer rand()/RAND_MAX draws. Raven
 // stored each jitter in a float before adding it to the double clock.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ScheduleGrenadePiece"]
-extern "C" fn schedule_grenade_piece(
-    ex: &mut ExplosionMotion, power: &mut f32, now: f64, frames: i32,
+fn schedule_grenade_piece(
+    parent: *mut u8, schedule: extern "C" fn(*mut u8, f64, f64, f32),
+    mut power: f32, now: f64, frames: i32,
     rising: i32, draw: extern "C" fn() -> i32, rand_max: i32,
 ) -> i32 {
     // Raven's integer division only yields one at RAND_MAX.
     let delay_roll = (rising == 0 && draw() == rand_max) as i32;
     let duration_roll = (draw() == rand_max) as i32;
-    stop_grenade(ex);
-    if *power < 70.0 { *power = 70.0; }
-    let strength = (*power - 69.0) as f64;
+    if power < 70.0 { power = 70.0; }
+    let strength = (power - 69.0) as f64;
+    let mut start;
     let jitter = if rising != 0 {
-        ex.start = now + (1.0 - strength / 200.0) * 1.5 - 0.2;
+        start = now + (1.0 - strength / 200.0) * 1.5 - 0.2;
         (duration_roll as f64 * 0.4 - 0.2) as f32
     } else {
         let delay = (delay_roll as f64 * 0.2 - 0.1) as f32;
-        ex.start = now + (1.0 - strength / 180.0 + delay as f64 - 0.3) * 1.25;
-        if ex.start < now { ex.start = now; }
+        start = now + (1.0 - strength / 180.0 + delay as f64 - 0.3) * 1.25;
+        if start < now { start = now; }
         (duration_roll as f64 * 0.4 - 0.4) as f32
     };
-    ex.end = ex.start + frames as f64 * 0.1 + jitter as f64;
+    let mut end = start + frames as f64 * 0.1 + jitter as f64;
     if rising == 0 && frames > 14 {
-        ex.start -= 0.4;
-        ex.end -= 0.4;
+        start -= 0.4;
+        end -= 0.4;
     }
-    if *power <= 71.0 { return 0; }
+    schedule(parent, start, end, power);
+    if power <= 71.0 { return 0; }
     2 + if rising != 0 { draw() % 3 } else { draw() & 3 }
 }
 
@@ -801,12 +802,15 @@ fn plan_grenade_child(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryGrenadeChildren"]
-extern "C" fn try_grenade_children(
-    parent: *mut u8, count: i32, rising: i32, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
+#[export_name = "HWCL_TryGrenadeFragment"]
+extern "C" fn try_grenade_fragment(
+    parent: *mut u8, power: f32, now: f64, frames: i32, rising: i32,
+    draw: extern "C" fn() -> i32, rand_max: i32,
+    schedule: extern "C" fn(*mut u8, f64, f64, f32),
     read_origin: extern "C" fn(*mut u8, &mut Vec3),
     alloc: GrenadeAlloc, emit: GrenadeEmit,
 ) -> i32 {
+    let count = schedule_grenade_piece(parent, schedule, power, now, frames, rising, draw, rand_max);
     // A child can replace its own parent. Never retain a pool reference
     // across allocation or reuse the previous child's starting point.
     for _ in 0..count {

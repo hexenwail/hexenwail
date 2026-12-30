@@ -921,8 +921,14 @@ static int sound_roll, sound_draws;
 static int draw_sound (void) { ++sound_draws; return sound_roll; }
 
 static int max_grenade_draw (void) { return RAND_MAX; }
-static int grenade_rolls[5], grenade_cursor;
+static int grenade_rolls[3 + 5 * 5], grenade_cursor;
 static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
+
+static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
+{
+	return HWCL_TryGrenadeFragment (ex, ex->data, 100, frames, rising, grenade_draw, RAND_MAX,
+			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin, HWCL_AllocGrenade, HWCL_EmitGrenade);
+}
 
 static void test_effects (void)
 {
@@ -2450,7 +2456,7 @@ static void test_effects (void)
 	grenade_rolls[0] = RAND_MAX;
 	grenade_rolls[1] = RAND_MAX - 1;
 	grenade_cursor = 0;
-	expect (!HWCL_ScheduleGrenadePiece (ex, &ex->data, 100, 14, 0, grenade_draw, RAND_MAX) &&
+	expect (!run_fragment (ex, 14, 0) && grenade_cursor == 2 && live_explosions () == 1 &&
 			ex->data == 70 && !ex->velocity[0] && !ex->accel[2] &&
 			ex->startTime == 100 + (1 - 1 / 180.0 + 0.1f - 0.3) * 1.25 &&
 			ex->endTime == ex->startTime + 14 * 0.1 - 0.4f, "terminal fragment schedule", -1);
@@ -2459,11 +2465,11 @@ static void test_effects (void)
 	grenade_rolls[1] = RAND_MAX;
 	grenade_rolls[2] = 3;
 	grenade_cursor = 0;
-	expect (HWCL_ScheduleGrenadePiece (ex, &ex->data, 100, 15, 0, grenade_draw, RAND_MAX) == 5 &&
+	expect (!run_fragment (ex, 15, 0) && grenade_cursor == 28 && live_explosions () == 6 &&
 			ex->startTime == 99.6 && ex->endTime == 101.1,
 			"long fragment shifts both clocks after clamping", -1);
 	grenade_cursor = 1;
-	expect (HWCL_ScheduleGrenadePiece (ex, &ex->data, 100, 15, 1, grenade_draw, RAND_MAX) == 2 &&
+	expect (!run_fragment (ex, 15, 1) && grenade_cursor == 11 && live_explosions () == 8 &&
 			ex->startTime < 100 && ex->endTime == ex->startTime + 1.5 + 0.2f,
 			"rising fragment neither clamps nor shifts", -1);
 	for (r = 0; r < 2; r++)
@@ -2491,10 +2497,11 @@ static void test_effects (void)
 				"recursive fragments preserve family and random stream", r);
 
 		/* Only a maximum draw gives a nonzero integer quotient. */
-		grenade_rolls[0] = 0;
-		grenade_rolls[1] = 299;
-		grenade_rolls[2] = 9;
-		grenade_rolls[3 - r] = RAND_MAX;
+		memset (grenade_rolls, 0, sizeof(grenade_rolls));
+		int first = 3 - r; /* scheduling draws, including a two-child count */
+		grenade_rolls[first + 1] = 299;
+		grenade_rolls[first + 2] = 9;
+		grenade_rolls[first + 3 - r] = RAND_MAX;
 		reset_world ();
 		cl.time = 100;
 		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
@@ -2503,16 +2510,16 @@ static void test_effects (void)
 		for (int pick = 0; pick < 8; ++pick)
 		{
 			grenade_cursor = 0;
-			grenade_rolls[4 - r] = pick;
+			grenade_rolls[first + 4 - r] = pick;
 			int model = r ? (pick & 1 ? HWM_GEN_EXPL : HWM_BG_EXPLD) : (pick ? HWM_BG_EXPLD : HWM_FL_EXPLD);
 			qmodel_t *expected = HWCL_TEntModel (model);
 			expected->numframes = 7;
-			int status = HWCL_TryGrenadeChildren (ex, 1, r, cl.time, grenade_draw, RAND_MAX,
-					HWCL_GrenadeOrigin, HWCL_AllocGrenade, HWCL_EmitGrenade);
-			expect (!status && grenade_cursor == 5 - r && hwcl_explosions[1 + pick].model == expected,
+			int status = run_fragment (ex, 5, r);
+			expect (!status && grenade_cursor == first + 2 * (5 - r) &&
+					hwcl_explosions[1 + 2 * pick].model == expected,
 					"fragment model weights and draw count", pick);
 		}
-		const hwcl_explosion_t *child = &hwcl_explosions[8];
+		const hwcl_explosion_t *child = &hwcl_explosions[15];
 		expect (child->origin[0] == (r ? -5 : -40) && child->origin[1] == (r ? 34 : 69) &&
 			child->origin[2] == (r ? 67 : 35) && child->data == (r ? 220 : 225) &&
 			child->startTime == 100.01 && child->endTime == 100.01 + 7 * .1,
