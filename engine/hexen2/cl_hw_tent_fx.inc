@@ -678,11 +678,6 @@ extern int HWCL_TryMeteorWave (hwcl_explosion_t *emitter, double now, double dt,
 		int (*resolve)(int, qmodel_t **), void (*emit)(hwcl_explosion_t *, qmodel_t *, const void *));
 static void HWCL_MeteorBlastThink (hwcl_explosion_t *ex);
 
-static int HWCL_MeteorEmpty (vec3_t point)
-{
-	return HWCL_TEntEmpty (point);
-}
-
 static void HWCL_EmitMeteor (hwcl_explosion_t *emitter, qmodel_t *model, const void *motion)
 {
 	/* A recycled emitter has zero origin and travel distance. */
@@ -1039,13 +1034,6 @@ static void HWCL_EmitImpactSprite (qmodel_t *model, const void *motion, int gren
 	}
 }
 
-static int HWCL_FlameEmpty (vec3_t point)
-{
-	return HWCL_TEntEmpty (point);
-}
-
-extern void HWCL_GroundFlame (vec3_t point, int (*empty)(vec3_t));
-
 _Static_assert (HWM_FBOOM == 73 && HWS_FLAMEEND == 29, "cl_tent.rs firewall impact");
 extern int HWCL_TryReadFlameImpact (double now, double dt, int (*point)(vec3_t),
 		int (*resolve)(int, qmodel_t **, int *), int (*draw)(void),
@@ -1292,7 +1280,7 @@ static void HWCL_TEntEffect (int type)
 		Host_Propagate (HWCL_TryReadFlames (type == HWTE_POWERFLAME, HWCL_ReadTEntPoint,
 				MSG_ReadByte, HWCL_ReadFlameTime, HWCL_TEntDirection, AngleVectors,
 				HWCL_FlameLight, rand, q_sincosrad, cl.time, HWCL_TryFlameModel,
-				HWCL_FlameEmpty, HWCL_EmitFlame));
+				HWCL_TEntEmpty, HWCL_EmitFlame));
 		return;
 
 	case HWTE_FIREWALL_IMPACT:
