@@ -232,7 +232,7 @@ MUTANTS = [
     ("plaque", "\tif (scr_loadbatch && scr_loadbatch_resets == FS_LookupBatchResets ())\n\t\tFS_LookupBatchEnd ();",
      "\tif (scr_loadbatch)\n\t\tFS_LookupBatchEnd ();"),
     ("plaque", "\tscr_loadbatch = false;\n}", "}"),
-    ("recovery", "    FS_LookupBatchReset();\n    0\n}", "    0\n}"),
+    ("recovery", "    unsafe { FS_LookupBatchReset(); }\n    0\n}", "    0\n}"),
     ("glmodel", "\tFS_LookupBatchEnd ();\n\treturn loaded;", "\treturn loaded;"),
     ("model", "\tFS_LookupBatchBegin ();\n\tloaded", "\tloaded"),
     ("glmodel", "\treturn Mod_LoadModelBatched (mod, crash);", "\treturn Mod_LoadModel (mod, crash);"),

@@ -5,12 +5,12 @@ bash "$(dirname "$0")/../../pr_movement/tests/mutate.sh" pr_builtins "$@" <<'MUT
 random mask|draw & 0x7fff|draw & 0x3fff
 round bias|0.5 } else { 0.1|0.4 } else { 0.2
 normalize scale|let scale = 1.0 / len;|let scale = 2.0 / len;
-yaw return|delta // QC|step // QC
+yaw return|(current + step, delta)|(current + step, step)
 bounds size|hi[i] - lo[i]|hi[i] + lo[i]
 radius sign|radius * radius|radius
-free entity|if field::<i32>(ed, f.free) != 0 { continue; }|if field::<i32>(ed, f.free) < 0 { continue; }
+free entity|if unsafe { field::<i32>(ed, f.free) } != 0 { continue; }|if unsafe { field::<i32>(ed, f.free) } < 0 { continue; }
 invalid string|*bad = handle;|*bad = handle + 1;
-drop depth|(*end)[2] -= 256.0|(*end)[2] -= 255.0
+drop depth|point[2] -= 256.0|point[2] -= 255.0
 floor miss|fraction == 1.0|fraction > 1.0
 shot height|start[2] += 20.0|start[2] += 19.0
 team filter|team > 0.0 && team ==|team > 0.0 && team !=
