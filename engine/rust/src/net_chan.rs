@@ -568,6 +568,22 @@ pub(crate) mod imp {
         unsafe { HWNetchan_CanPacket(chan) }
     }
 
+    /// Disconnect cannot wait for an ACK. Send three independently sequenced
+    /// copies, even when a pending reliable message crowds out the first.
+    ///
+    /// # Safety
+    /// Uphold `HWNetchan_Transmit`'s channel contract through all three sends.
+    #[cfg(all(feature = "msg_io", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_SendDrop(chan: *mut NetChanC) {
+        let mut drop = [crate::msg_io::CLC_STRINGCMD, b'd', b'r', b'o', b'p', 0];
+        for _ in 0..3 {
+            // SAFETY: the caller keeps the channel live. Transmit copies the
+            // local payload synchronously and retains no pointer to it.
+            unsafe { HWNetchan_Transmit(chan, drop.len() as c_int, drop.as_mut_ptr()) };
+        }
+    }
+
     /// `Netchan_Transmit` -- sends an unreliable message and handles the
     /// retransmission of the reliable one.  A zero length still generates a
     /// packet and deals with the reliable queue.  Returns 0 (qboolean false)

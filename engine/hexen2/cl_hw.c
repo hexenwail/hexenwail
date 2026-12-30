@@ -1755,8 +1755,6 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 
 void HWCL_Disconnect (void)
 {
-	static const byte drop[] = {clc_stringcmd, 'd', 'r', 'o', 'p', 0};
-
 	HWCL_CancelDownload ();
 	HWCL_ClearTempEntities ();
 	hwcl_protocol = 0;
@@ -1774,11 +1772,7 @@ void HWCL_Disconnect (void)
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	cls.signon = 0;
 	if (hwcl_state == hwcl_connected)
-	{
-		HWNetchan_Transmit (&hwcl_netchan, sizeof(drop), (byte *)drop);
-		HWNetchan_Transmit (&hwcl_netchan, sizeof(drop), (byte *)drop);
-		HWNetchan_Transmit (&hwcl_netchan, sizeof(drop), (byte *)drop);
-	}
+		HWCL_SendDrop (&hwcl_netchan);
 	/* CL_Disconnect calls this unconditionally, so only touch cls.state when
 	 * HexenWorld actually owned the connection.  Clearing it for a plain
 	 * Hexen II session skips CL_Disconnect's own ca_connected block, which is

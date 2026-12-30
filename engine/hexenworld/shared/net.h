@@ -134,6 +134,9 @@ extern	int	net_drop;		// packets dropped before this one
 
 void Netchan_Init (void);
 qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);
+#ifdef H2W_INTEGRATED
+void HWCL_SendDrop (netchan_t *chan);
+#endif
 void Netchan_OutOfBand (const netadr_t *adr, int length, byte *data);
 qboolean Netchan_Process (netchan_t *chan);
 void Netchan_Setup (netchan_t *chan, const netadr_t *adr);
