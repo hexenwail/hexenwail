@@ -1095,6 +1095,38 @@ static void test_effects (void)
 				"short bone and ice hits have no audiovisual effects", type);
 	}
 
+	static const int point_types[] = {HWTE_DRILLA_EXPLODE, HWTE_BIGGRENADE, HWTE_AXE_BOUNCE};
+	for (i = 0; i < sizeof(point_types) / sizeof(point_types[0]); ++i)
+	{
+		int type = point_types[i];
+		reset_world ();
+		for (int bytes = 0; bytes < 6; ++bytes)
+		{
+			begin (type);
+			put_bytes (bytes, 1);
+			expect (HWCL_ParseTempEntity () && msg_badread && !impact.calls[0] &&
+					!mod_calls && !live_explosions (), "short point impact has no effects", type);
+		}
+		for (int cancel = 0; cancel <= 1; ++cancel)
+		{
+			reset_world ();
+			expect (!HWCL_PrecacheTEntSounds (), "point impact sounds", type);
+			host_status = 0;
+			models_missing = !cancel;
+			cancel_model = cancel ? 3 : 0;
+			begin (type);
+			put_coord3 (1, 2, 3);
+			run_exact (type, "point impact model failure");
+			cancel_model = 0;
+			expect (host_status == (cancel ? 3 : 0) && !live_explosions () &&
+					(impact.sample != NULL) == (!cancel && type != HWTE_BIGGRENADE),
+					"only model cancellation suppresses point impact sound", type);
+			if (type == HWTE_BIGGRENADE)
+				expect (impact.color == 225 && impact.particles == 1024,
+						"grenade particles precede model lookup", type);
+		}
+	}
+
 	static const struct { int type, model; } impacts[] = {
 		{HWTE_DRILLA_EXPLODE, HWM_GEN_EXPL}, {HWTE_BIGGRENADE, HWM_SM_EXPLD},
 		{HWTE_HWBONEPOWER2, HWM_WHTSMK1}, {HWTE_ICEHIT, HWM_ICEHIT},

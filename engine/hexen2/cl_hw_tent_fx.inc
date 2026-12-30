@@ -1092,6 +1092,33 @@ static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
 	return true;
 }
 
+_Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
+		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
+extern int HWCL_TryPointImpact (int type, vec3_t pos, int *sound, int (*point)(vec3_t),
+		void (*mark)(int, vec3_t), int (*lit)(int, const vec3_t),
+		int (*resolve)(int, qmodel_t **), void (*emit)(qmodel_t *, const vec3_t, int));
+
+static void HWCL_MarkPointImpact (int type, vec3_t pos)
+{
+#ifdef GLQUAKE
+	R_AddDecal (pos, type == HWTE_AXE_BOUNCE ? DECAL_IMPACT : DECAL_SCORCH);
+#endif
+	if (type == HWTE_BIGGRENADE)
+		R_RunParticleEffect (pos, pos, 225, 1024);
+}
+
+static void HWCL_EmitPointImpact (qmodel_t *model, const vec3_t pos, int grenade_size)
+{
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_ImpactSprite (ex, pos, NULL, cl.time, model->numframes);
+	if (grenade_size)
+	{
+		ex->frameFunc = HWCL_MultiGrenadeThink;
+		ex->data = grenade_size;
+	}
+}
+
 static int HWCL_FlameEmpty (vec3_t point)
 {
 	return HWCL_TEntEmpty (point);
@@ -1170,23 +1197,19 @@ static void HWCL_TEntEffect (int type)
 	switch (type)
 	{
 	case HWTE_DRILLA_EXPLODE:
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		HWCL_NewImpactSprite (HWM_GEN_EXPL, pos, NULL);
-		HWCL_TEntSound (HWS_EXPLODE, pos);
-		return;
-
 	case HWTE_BIGGRENADE:
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		R_RunParticleEffect (pos, pos, 225, 1024);
-		ex = HWCL_NewImpactSprite (HWM_SM_EXPLD, pos, NULL);
-		if (ex)
-		{
-			ex->frameFunc = HWCL_MultiGrenadeThink;
-			ex->data = 250;
-		}
+	case HWTE_AXE_BOUNCE:
+	{
+		int sound = -1;
+		vec3_t hit = {0};
+		int status = HWCL_TryPointImpact (type, hit, &sound, HWCL_ReadTEntPoint,
+				HWCL_MarkPointImpact, HWCL_TryLitImpact, HWCL_TryEffectModel, HWCL_EmitPointImpact);
+		if (status)
+			Host_Propagate (status);
+		else if (sound >= 0)
+			HWCL_TEntSound (sound, hit);
 		return;
+	}
 
 	case HWTE_CHUNK:
 	case HWTE_CHUNK2:
@@ -1326,17 +1349,6 @@ static void HWCL_TEntEffect (int type)
 			HWCL_LightningBurst (type, ent, pos);
 		HWCL_SpellLayers (type, pos);
 		HWCL_TEntSound (HWS_EXPLODE, pos);
-		return;
-
-	case HWTE_AXE_BOUNCE:
-		HWCL_ReadCoords (pos);
-		if (msg_badread)
-			return;
-#ifdef GLQUAKE
-		R_AddDecal (pos, DECAL_IMPACT);
-#endif
-		Host_Propagate (HWCL_TryLitImpact (HWM_SPARK, pos));
-		HWCL_TEntSound (HWS_AXEBOUNCE, pos);
 		return;
 
 	case HWTE_METEORHIT:
