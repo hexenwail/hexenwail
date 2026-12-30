@@ -46,8 +46,36 @@ INFO = {
 }
 
 
+# #1744 WriteFrame left the two unused bbox lightnormalindex bytes
+# uninitialized (common/genmodel.h). In the C reference only, zero bytes
+# 7 and 11 from each single frame's type tag. Hash Rust output as written.
+MODELS = {
+    'IDPO': '8ac390640025093a998a04cada7a0a6d9dec57ccc6fd95f3db448a51166b3ab9',
+    'RAPO': 'eedfa223b7f730d17980a141fcb6d07b914da5116e73d6d30670520cdfa12efd',
+}
+
+
+def check_models(bindir, synth):
+    source = synth['mdl']()
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp) / 'h2mp' / 'data1'
+        root.mkdir(parents=True)
+        for layout, expected in MODELS.items():
+            model = root / f'{layout}.mdl'
+            model.write_bytes(source)
+            args = ['-opt'] if layout == 'RAPO' else []
+            synth['run']([bindir / 'genmodel', *args, model.name], root)
+            if model.with_suffix('.bak').read_bytes() != source:
+                sys.exit(f'{layout}: genmodel did not preserve the original model')
+            actual = sha256(model.read_bytes()).hexdigest()
+            if actual != expected:
+                sys.exit(f'{layout}: genmodel {actual} != {expected}')
+            print(f'{layout}: both model frames and original backup match')
+
+
 def main(bindir):
     synth = runpy.run_path(str(Path(__file__).with_name('mk-synth-testgame.py')))
+    check_models(bindir, synth)
     textures = sorted(synth['TEXTURES'].items())
     wad = synth['wad2']([(n, 'D', synth['miptex'](n, c)) for n, c in textures])
     colours = ''.join(f'{n} 200 100 60\n' for n, _ in textures if n.isalpha())
