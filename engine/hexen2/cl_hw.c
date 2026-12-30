@@ -304,7 +304,8 @@ static void HWCL_FinishSignon (void)
 	Con_Printf ("HexenWorld signon complete: %s.\n", cl.mapname);
 }
 
-_Static_assert (MAX_QPATH == 64, "Rust precache name width");
+_Static_assert (MAX_QPATH == 64 && MAX_MODELS == 2048 && MAX_SOUNDS == 1024,
+		"Rust precache table layout");
 
 static void HWCL_ParsePrecacheList (qboolean models)
 {
@@ -378,13 +379,10 @@ static void HWCL_ParseServerData (void)
 	HWCL_ResetPresentation ();
 	HWCL_ClearTempEntities ();
 	cls.signon = 0;
-	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
-	hwcl_packed_models_dirty = true;
-	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
+	HWCL_ResetPrecache (hwcl_model_names, hwcl_sound_names, &hwcl_model_count,
+			&hwcl_sound_count, &hwcl_packed_models_dirty);
 	hwcl_players_seen = 0;
 	HWCL_ResetPrediction (data.spectator);
-	hwcl_model_count = 1;
-	hwcl_sound_count = 1;
 	hwcl_playernum = data.player;
 	q_strlcpy (cl.levelname, data.levelname, sizeof(cl.levelname));
 	q_strlcpy (cl.mod_name, data.gamedir, sizeof(cl.mod_name));
@@ -486,7 +484,6 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 
 #include "cl_hw_tent.inc"
 
-_Static_assert(MAX_MODELS == 2048 && MAX_QPATH == 64, "HWCL_ResolvePackedModels table layout");
 extern void HWCL_ResolvePackedModels (const char names[][MAX_QPATH], int count,
 		qmodel_t *const *precache, int *dirty, int slots[4], qmodel_t **ravens, qmodel_t **missiles);
 

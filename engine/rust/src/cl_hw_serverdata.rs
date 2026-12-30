@@ -511,6 +511,21 @@ pub unsafe extern "C" fn HWCL_BuildSignon(
     unsafe { q_snprintf(reply, 40, format.as_ptr().cast(), server, offset) };
 }
 
+// Chunks can populate sparse rows before publishing the final count. Clear
+// both full tables so a gap on the next map cannot expose an old filename.
+#[no_mangle]
+pub extern "C" fn HWCL_ResetPrecache(
+    models: &mut [[c_char; 64]; 2048], sounds: &mut [[c_char; 64]; 1024],
+    model_count: &mut c_int, sound_count: &mut c_int, models_dirty: &mut c_int,
+) {
+    models.fill([0; 64]);
+    sounds.fill([0; 64]);
+    // Slot zero is reserved in both lists.
+    *model_count = 1;
+    *sound_count = 1;
+    *models_dirty = 1;
+}
+
 /// Return the final high-water count, zero while incomplete, or -1 for a
 /// bad offset. Only a complete non-final chunk produces a signon reply.
 /// # Safety
