@@ -226,6 +226,19 @@ impl Presentation {
     }
 }
 
+// Signon supplies the requested local class. A remote playerinfo can
+// precede userinfo, in which case the caller supplies the paladin fallback.
+// Leave dirty set until the renderer has actually rebuilt the translation.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ProjectPlayer"]
+extern "C" fn project_player(player: &mut Presentation, score: &mut Score, fallback: i32) {
+    if player.class == 0 {
+        player.set_class(fallback);
+    }
+    score.colors = (player.top << 4) | player.bottom;
+    score.player_class = player.class as f32;
+}
+
 impl Score {
     unsafe fn set_name(&mut self, name: *const c_char) {
         q_strlcpy(self.name.as_mut_ptr(), name, self.name.len());
@@ -1026,6 +1039,16 @@ extern "C" { fn CL_LatchFixAngle(); }
 unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
     let cmd = match service {
         svc::SET_VIEW | svc::SET_ANGLE => service,
+        34 | 35 => {
+            // HW small/big kicks carry no payload and are not fixangles.
+            let next = [if service == 34 { -2.0 } else { -4.0 }, 0.0, 0.0];
+            if crate::cl_clock::record_punch(
+                &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, next,
+            ) {
+                *F.punch = next;
+            }
+            return;
+        }
         53 => svc::SET_VIEW_TINT,
         56 => svc::SET_VIEW_FLAGS,
         57 => svc::CLEAR_VIEW_FLAGS,
@@ -1059,11 +1082,9 @@ unsafe fn client_data() {
         if bits & (4 << i) != 0 { (*F.punch)[i] = signed() as f32; }
         if bits & (32 << i) != 0 { velocity[0][i] = (signed() * 16) as f32; }
     }
-    if v_punchangles[0] != *F.punch {
-        v_punchangles[1] = v_punchangles[0];
-        v_punchangles[0] = *F.punch;
-        *F.punchtime = *F.time;
-    }
+    crate::cl_clock::record_punch(
+        &mut *(&raw mut v_punchangles), &mut *F.punchtime, *F.time, *F.punch,
+    );
     *F.ground = (bits & 1024 != 0) as i32;
     *F.water = (bits & 2048 != 0) as i32;
     if bits & 4096 != 0 { (*F.stats)[5] = byte(); }
@@ -1282,8 +1303,7 @@ impl Packet {
             if bits & (2 << i) != 0 { v.origin[i] = coord(); }
             if bits & mask != 0 { v.angles[i] = angle(); }
         }
-        crate::cl_clock::push_sample(origins, v.origin, true, self.force != 0);
-        crate::cl_clock::push_sample(angles, v.angles, true, self.force != 0);
+        crate::cl_clock::push_pose(origins, angles, v.origin, v.angles, true, self.force != 0);
         let flags = &mut field!(e, lerpflags, i32);
         let time = field!(e, msgtime, f64);
         // jsHexen2's deadline precedes scale. 100's alpha follows it.
@@ -1745,12 +1765,19 @@ unsafe extern "C" fn hw_score(service: i32) {
     }
 }
 
-// HW-only services without a maintained client presentation. A failed
+// Services without a maintained presentation in the HW client. A failed
 // short leaves the cursor in place; a subsequent byte may still consume
 // the last octet. Preserve field reads rather than skipping a byte count.
 #[export_name = "HWCL_SkipPresentation"]
 unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
     match service {
+        27 | 28 | 33 => {} // killedmonster, foundsecret, sellscreen
+        30 => {
+            // HW intermission carries a camera pose, not H2's episode
+            // number. Angles are always bytes, independent of H2 protocol.
+            coords();
+            for _ in 0..3 { MSG_ReadAngle(); }
+        }
         36 => { byte(); short(); }          // updateping: slot, ping
         69 => { byte(); byte(); byte(); }   // targetupdate: angle, pitch, distance
         75 => { byte(); short(); byte(); }  // updatedminfo

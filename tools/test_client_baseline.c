@@ -14,7 +14,7 @@ viddef_t vid;
 sizebuf_t net_message;
 
 static qmodel_t model;
-static byte colors[256];
+static byte colors[64 * 256];
 static entity_t *linked;
 static jmp_buf bad_model;
 static char diagnostic[256];
@@ -795,24 +795,26 @@ static void plaques (void)
 
 static void hw_skipped_presentation (void)
 {
-	/* Wire IDs and widths from HexenWorld shared/protocol.h. Zero means
-	 * the fallback must leave dispatch (and the entire payload) alone. */
+	/* Wire widths from HexenWorld shared/protocol.h. Three recognized
+	 * notifications have no payload; unknown services must not be claimed. */
 	static const byte widths[256] = {
+		[30] = 9,
 		[36] = 3, [69] = 3, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
 		[79] = 2, [80] = 2, [81] = 2, [82] = 2, [83] = 1
 	};
 	for (int service = 0; service < 256; service++) {
 		int n = widths[service];
-		byte wire[] = {31, 0xff, 0x80, 0x42, 0};
+		int handled = n != 0 || service == 27 || service == 28 || service == 33;
+		byte wire[10] = {31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
 		wire[n] = svc_nop;
 		packet_begin (wire, n + 1);
-		assert (!!HWCL_SkipPresentation (service) == (n != 0));
+		assert (!!HWCL_SkipPresentation (service) == handled);
 		assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
 		for (int cut = 0; cut < n; cut++) {
 			packet_begin (wire, cut);
 			assert (HWCL_SkipPresentation (service));
-			/* Only ping ends with a short. DM info still reads its
-			 * trailing byte after an incomplete short. */
+			/* Ping ends with a short. DM info and intermission still
+			 * read trailing bytes after an incomplete short. */
 			int consumed = service == 36 && cut == 2 ? 1 : cut;
 			assert (msg_badread && msg_readcount == consumed);
 		}
@@ -975,8 +977,8 @@ static void hw_inventory (void)
 	assert (cl.v.cnt_torch == 3 && cl.v.cnt_invincibility == 4);
 	assert (cl.ex_inventory->item_cnt[0] == 99 && cl.v.artifact_active == 7);
 	assert (cl.v.artifact_low == 201 && cl.v.cameramode == 33 && cl.v.inventory == 77);
-	assert (cl.v.movetype == 5 && hwcl_local_movetype == 5);
-	assert (cl.v.hasted == 1.5f && hwcl_local_hasted == 1.5f && cl.v.rings_active == 192);
+	assert (cl.v.movetype == 5 && hwcl_local.movetype == 5);
+	assert (cl.v.hasted == 1.5f && hwcl_local.hasted == 1.5f && cl.v.rings_active == 192);
 	assert (cl.v.rings_low == 9 && cl.v.armor_amulet == 11 && cl.v.ring_regeneration == 12);
 	assert (cl.v.max_health == 320 && cl.v.max_mana == 88 && cl.v.flags == 1024);
 	packet_begin (buf, n - 1);
@@ -991,7 +993,7 @@ static void hw_inventory (void)
 	assert (!HWCL_ParseInventoryUpdate ());
 	assert (hwcl_teleport_until == 44.5);
 	assert (!msg_badread && msg_readcount == 1);
-	assert (hwcl_local_movetype == 5 && hwcl_local_hasted == 1.5f);
+	assert (hwcl_local.movetype == 5 && hwcl_local.hasted == 1.5f);
 
 	/* A failed status-bar callback must not enter the inventory callback. */
 	buf[1] = svc_nop;
@@ -1067,6 +1069,21 @@ static void hw_hud (void)
 	HWCL_ReadStat (stats, false); /* discard invalid index and its long */
 	HWCL_ReadStat (stats, false);
 	assert (stats[31] == 255 && stats[0] == -2);
+	cl.time = 10;
+	v_punchangles[0][0] = 1;
+	v_punchangles[0][1] = 2;
+	v_punchangles[0][2] = 3;
+	HWCL_ReadView (HW_SVC_SMALLKICK, &entity, &flags);
+	assert (cl.punchangle[0] == -2 && !cl.punchangle[1] && !cl.punchangle[2]);
+	assert (cl.punchtime == 10 && v_punchangles[1][2] == 3);
+	cl.time = 11;
+	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
+	cl.time = 12;
+	HWCL_ReadView (HW_SVC_BIGKICK, &entity, &flags);
+	assert (cl.punchangle[0] == -4 && cl.punchtime == 11);
+	assert (v_punchangles[0][0] == -4 && v_punchangles[1][0] == -2);
+	assert (msg_readcount == 12 && !msg_badread && view_latches == latches);
+	assert (entity == 1 && flags == 0x104);
 	HWCL_ReadView (HW_SVC_SET_VIEW_FLAGS, &entity, &flags);
 	HWCL_ReadView (HW_SVC_CLEAR_VIEW_FLAGS, &entity, &flags);
 	assert (flags == 0x181 && cl.viewent.drawflags == 0x20);
@@ -1137,6 +1154,25 @@ static void hw_appearance (void)
 	static scoreboard_t scores[HWCL_MAX_CLIENTS];
 	cl.scores = scores;
 	cl.maxclients = HWCL_MAX_CLIENTS;
+
+	/* A model can arrive after playerinfo but before userinfo. Defer the
+	 * palette copy until then and don't repeat it for an unchanged slot. */
+	entity_t early = {0};
+	colors[sizeof(colors) - 1] = 73;
+	HWCL_ApplyPlayerPresentation (1, &early);
+	assert (scores[1].playerclass == 1 && hwcl_player_presentation[1].translation_dirty);
+	assert (early.sourcecolormap == scores[1].translations && early.colormap == early.sourcecolormap);
+	assert (early.colormap[sizeof(colors) - 1] == 0);
+	early.model = &model;
+	HWCL_ApplyPlayerPresentation (1, &early);
+	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 73);
+	colors[sizeof(colors) - 1] = 0;
+	HWCL_ApplyPlayerPresentation (1, &early);
+	assert (early.colormap[sizeof(colors) - 1] == 73);
+	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
+	HWCL_ApplyPlayerPresentation (2, &cl_entities[3]);
+	assert (scores[2].playerclass == 4 && hwcl_player_presentation[2].translation_dirty);
+
 	appearance ("paladin.pcx", 0, -1, 11);
 	assert (p->translation_dirty && cl_entities[1].colormap == scores[0].translations);
 	assert (!strcmp (p->skin, "paladin"));
