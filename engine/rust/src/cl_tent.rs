@@ -1456,29 +1456,31 @@ struct FlameLaunch {
 const FLAME_STREAK: i32 = 72;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_WallPair"]
-extern "C" fn wall_pair(
-    pair: &mut [core::mem::MaybeUninit<FlameLaunch>; 2], center: &Vec3, draw: extern "C" fn() -> i32,
-) {
+fn wall_pair(center: Vec3, draw: extern "C" fn() -> i32) -> [FlameLaunch; 2] {
     // Raven orders the floor models 1, 5, 4. Only this choice precedes
     // allocation; each surviving layer draws its own jitter afterwards.
     let floor = [69, 71, 70][draw() as usize % 3];
-    for (slot, model) in pair.iter_mut().zip([floor, FLAME_STREAK]) {
-        slot.write(FlameLaunch { origin: *center, velocity: [0.0; 3], model });
-    }
+    [floor, FLAME_STREAK].map(|model| FlameLaunch { origin: center, velocity: [0.0; 3], model })
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_FlamePair"]
-extern "C" fn flame_pair(
-    pair: &mut [core::mem::MaybeUninit<FlameLaunch>; 2], center: &Vec3, right: &Vec3, up: &Vec3,
+#[repr(C)]
+struct FlameBasis {
+    right: Vec3,
+    up: Vec3,
+    server_time: i32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn flame_pair(
+    center: &Vec3, right: &Vec3, up: &Vec3,
     server_time: i32, step: i32, sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
-) {
+) -> [FlameLaunch; 2] {
     // Raven rounds the signed clock to float before adding the step in double.
     let phase = (server_time as f32 as f64 + step as f64 * FLAME_INTERVAL) * 8.0;
     let (mut s, mut c) = (0.0, 0.0);
     sincos_rad(phase as f32, &mut s, &mut c);
-    for (out, sign) in pair.iter_mut().zip([1.0, -1.0]) {
+    [1.0, -1.0].map(|sign| {
         let (lateral, vertical) = (sign * (c * 10.0), sign * (s * 10.0));
         let mut origin = *center;
         let mut velocity = [0.0; 3];
@@ -1489,7 +1491,31 @@ extern "C" fn flame_pair(
             velocity[i] = (lateral as f64 * 4.0 * right[i] as f64) as f32;
             velocity[i] = (velocity[i] as f64 + vertical as f64 * 4.0 * up[i] as f64) as f32;
         }
-        out.write(FlameLaunch { origin, velocity, model: FLAME_STREAK });
+        FlameLaunch { origin, velocity, model: FLAME_STREAK }
+    })
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_EmitFlames"]
+extern "C" fn emit_flames(
+    origin: &Vec3, delta: &Vec3, count: i32, basis: Option<&FlameBasis>,
+    draw: extern "C" fn() -> i32, sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
+    emit: extern "C" fn(&FlameLaunch, i32),
+) {
+    let mut center = *origin;
+    for step in 0..count {
+        let pair = match basis {
+            Some(b) => flame_pair(&center, &b.right, &b.up, b.server_time, step, sincos_rad),
+            None => wall_pair(center, draw),
+        };
+        // Host placement draws jitter only for loaded layers, before the
+        // next floor model draw. Accumulate each step at float precision.
+        for launch in &pair {
+            emit(launch, step);
+        }
+        for i in 0..3 {
+            center[i] += delta[i];
+        }
     }
 }
 

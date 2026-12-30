@@ -1006,10 +1006,17 @@ _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &
 typedef struct { vec3_t origin, velocity; int model; } hwcl_flame_launch_t;
 extern void HWCL_PlaceFlame (hwcl_explosion_t *ex, const hwcl_flame_launch_t *launch,
 		double now, int frames, int step, int (*empty)(vec3_t), int (*draw)(void));
-extern void HWCL_WallPair (hwcl_flame_launch_t pair[2], const vec3_t center, int (*draw)(void));
-extern void HWCL_FlamePair (hwcl_flame_launch_t pair[2], const vec3_t center,
-		const vec3_t right, const vec3_t up, int server_time, int step,
-		void (*sincos_rad)(float, float *, float *));
+typedef struct { vec3_t right, up; int server_time; } hwcl_flame_basis_t;
+extern void HWCL_EmitFlames (const vec3_t origin, const vec3_t delta, int count,
+		const hwcl_flame_basis_t *basis, int (*draw)(void), void (*sincos_rad)(float, float *, float *),
+		void (*emit)(const hwcl_flame_launch_t *, int));
+
+static void HWCL_EmitFlame (const hwcl_flame_launch_t *launch, int step)
+{
+	hwcl_explosion_t *ex = HWCL_NewExplosion (launch->model);
+	if (ex)
+		HWCL_PlaceFlame (ex, launch, cl.time, ex->model->numframes, step, HWCL_FlameEmpty, rand);
+}
 
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
@@ -1358,16 +1365,16 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_POWERFLAME:
 	{
 		const int power = type == HWTE_POWERFLAME;
-		int svTime = 0;
+		hwcl_flame_basis_t basis;
 		int travelAng, travelPitch, fireCounts;
-		vec3_t angles = {0}, curPos, posAdd = {0}, right, up;
+		vec3_t angles = {0}, posAdd = {0};
 
 		HWCL_ReadCoords (pos);
 		travelAng = MSG_ReadByte ();
 		travelPitch = MSG_ReadByte ();
 		fireCounts = MSG_ReadByte ();
 		if (power)
-			svTime = MSG_ReadLong ();
+			basis.server_time = MSG_ReadLong ();
 		if (msg_badread)
 			return;
 		HWCL_FlameStep (pos, travelAng, travelPitch, posAdd,
@@ -1375,29 +1382,11 @@ static void HWCL_TEntEffect (int type)
 		if (power)
 		{
 			vec3_t forward;
-			AngleVectors (angles, forward, right, up);
+			AngleVectors (angles, forward, basis.right, basis.up);
 		}
 
 		HWCL_ProjectileLight (CL_AllocDlight (0), pos, cl.time, rand);
-
-		VectorCopy (pos, curPos);
-
-		for (i = 0; i < fireCounts; i++)
-		{
-			hwcl_flame_launch_t pair[2];
-			if (power)
-				HWCL_FlamePair (pair, curPos, right, up, svTime, i, q_sincosrad);
-			else
-				HWCL_WallPair (pair, curPos, rand);
-			for (int layer = 0; layer < 2; ++layer)
-			{
-				ex = HWCL_NewExplosion (pair[layer].model);
-				if (ex)
-					HWCL_PlaceFlame (ex, &pair[layer], cl.time, ex->model->numframes,
-							i, HWCL_FlameEmpty, rand);
-			}
-			VectorAdd (curPos, posAdd, curPos);
-		}
+		HWCL_EmitFlames (pos, posAdd, fireCounts, power ? &basis : NULL, rand, q_sincosrad, HWCL_EmitFlame);
 		return;
 	}
 
