@@ -394,7 +394,6 @@ static void begin_download (const char *name)
 	hwcl_download_number = 1;
 	q_strlcpy (hwcl_download_name, name, sizeof(hwcl_download_name));
 	q_snprintf (hwcl_download_tempname, sizeof(hwcl_download_tempname), "%s.tmp", name);
-	hwcl_download_bytes = 0;
 	/* One entry, already "present", so the walk that follows a finished or
 	 * abandoned file terminates instead of asking for more. */
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
@@ -686,11 +685,11 @@ static void test_size_cap (void)
 	rec_reset ();
 	begin_download ("maps/cap.bsp");
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
-	hwcl_download_bytes = HWCL_DOWNLOAD_MAX_BYTES - (long) sizeof(payload);
+	hwcl_progress.bytes = HWCL_DOWNLOAD_MAX_BYTES - (long) sizeof(payload);
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
 	CHECK (!console_said ("exceeds the"), "a block landing exactly on the cap was refused");
-	CHECK (hwcl_download_bytes == HWCL_DOWNLOAD_MAX_BYTES,
-		"byte counter is %ld, expected %ld", hwcl_download_bytes,
+	CHECK (hwcl_progress.bytes == HWCL_DOWNLOAD_MAX_BYTES,
+		"byte counter is %ld, expected %ld", hwcl_progress.bytes,
 		HWCL_DOWNLOAD_MAX_BYTES);
 
 	/* One byte past it is not. */
@@ -703,16 +702,14 @@ static void test_size_cap (void)
 	CHECK (rec_loadmodels_calls == 1, "passing the cap did not resume the walk");
 	CHECK (rec_disconnects == 0, "passing the cap dropped the connection");
 
-	/* The running total is a long on purpose.  Counted in an int, a server
-	 * that kept feeding blocks would wrap the sum negative right here and
-	 * sail straight past the cap. */
-	CHECK (sizeof(hwcl_download_bytes) >= sizeof(long),
-		"the byte counter is %d bytes, too narrow to hold the sum safely",
-		(int) sizeof(hwcl_download_bytes));
+	/* Check addition at the native long boundary as well as INT_MAX. */
+	hwcl_progress_t full = { LONG_MAX, 50 };
+	CHECK (HWCL_NextDownloadProgress (full, 1, 100, HWCL_DOWNLOAD_MAX_BYTES).bytes < 0,
+		"a wrapped total was accepted");
 	rec_reset ();
 	begin_download ("maps/cap2.bsp");
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
-	hwcl_download_bytes = (long) INT_MAX;
+	hwcl_progress.bytes = (long) INT_MAX;
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
 	CHECK (console_said ("exceeds the"), "a block at INT_MAX slipped under the cap");
 	CHECK (!exists ("maps/cap2.bsp"), "a block at INT_MAX renamed a partial file");
@@ -751,9 +748,11 @@ static void test_progress_display (void)
 	CHECK (!console_said ("185%"), "overflowed percent was shown to the user");
 	CHECK (console_said ("25% 48 B\r"),
 		"overflowed percent hid the trustworthy byte progress: %s", rec_console);
+	feed_block (sizeof(payload), 12, payload, sizeof(payload));
+	CHECK (console_said ("25% 64 B\r"), "regressing progress rewound the display");
 
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
-	CHECK (console_said ("[==========] 100% 64 B complete\n"),
+	CHECK (console_said ("[==========] 100% 80 B complete\n"),
 		"completion did not finish the inline line: %s", rec_console);
 	CHECK (!rec_progress_active, "completion left progress active");
 	unlink (tmppath ("maps/progress.bsp"));

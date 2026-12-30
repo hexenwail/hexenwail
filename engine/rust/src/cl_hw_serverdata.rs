@@ -2,7 +2,7 @@
 // HexenWorld serverdata from engine/hexen2/cl_hw.c (#1735).
 // Copyright (C) 2026 Hexenwail contributors.
 
-use core::ffi::{c_char, c_int};
+use core::ffi::{c_char, c_int, c_long};
 
 use crate::msg_io::{msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString};
 use crate::sizebuf::SizeBufC;
@@ -101,6 +101,27 @@ fn download_name(name: &[u8]) -> bool {
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
     download_name(core::ffi::CStr::from_ptr(name).to_bytes()) as c_int
+}
+
+#[repr(C)]
+pub struct DownloadProgress {
+    bytes: c_long,
+    percent: c_int,
+}
+
+// Plan the update before writing. The host commits the byte count only
+// after fwrite and publishes 100% only after a successful rename.
+#[no_mangle]
+pub extern "C" fn HWCL_NextDownloadProgress(
+    current: DownloadProgress, size: c_int, percent: c_int, limit: c_long,
+) -> DownloadProgress {
+    // c_long is only 32 bits on Windows and wasm.
+    let bytes = current.bytes.checked_add(c_long::from(size))
+        .filter(|&total| total <= limit).unwrap_or(-1);
+    // Old hwsv overflows downloadcount * 100 past ~21 MB. Only exactly
+    // 100 completes a transfer; regressions must not rewind the display.
+    let percent = if percent <= 100 { current.percent.max(percent) } else { current.percent };
+    DownloadProgress { bytes, percent }
 }
 
 // Consume a valid payload exactly once, even when the host will discard
