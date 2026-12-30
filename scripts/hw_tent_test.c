@@ -1079,6 +1079,37 @@ static void test_effects (void)
 	HWCL_ChunkThink (ex);
 	expect (chunk_trail == rt_grensmoke, "green flesh uses grenade smoke", -1);
 
+	reset_world ();
+	int last_roll;
+	expect (HWCL_MeteorBudget (0.05, &last_roll) == 2 && last_roll == -1,
+			"50 ms produces two guaranteed meteors", -1);
+	expect (HWCL_MeteorBudget (0.0625, &last_roll) == 2 && last_roll == 25,
+			"slow frame leaves one inclusive quarter roll", -1);
+	ex = HWCL_NewExplosion (HWM_NULL);
+	ex->data = 160;
+	host_frametime = 0.05;
+	HWCL_MeteorCrushSpawnThink (ex);
+	expect (live_explosions () == 3, "meteor pair launched", -1);
+	ex = &hwcl_explosions[1];
+	expect (ex->velocity[2] <= -1600 && ex->velocity[2] >= -1799 && ex->avel[1] == 800 &&
+			ex->endTime == cl.time + 2 && ex->data == 160, "meteor launch state", -1);
+	ex->origin[2] = 50;
+	HWCL_MeteorBlastThink (ex);
+	expect (ex->model && ex->data == 80 && chunk_trail == rt_fireball,
+			"free flight spends travel distance", -1);
+	HWCL_MeteorBlastThink (ex);
+	expect (!ex->model && live_explosions () == 14, "exact travel limit emits twelve bursts", -1);
+	ex = &hwcl_explosions[3];
+	expect (ex->velocity[2] == (ex->origin[2] - 50) * 12 && ex->endTime == ex->startTime + 5 * 0.03 &&
+			ex->abslight >= 160 && ex->abslight <= 223, "burst uses impact centre and model duration", -1);
+	ex = &hwcl_explosions[2];
+	test_leaf.contents = CONTENTS_SOLID;
+	ex->oldorg[2] = 27;
+	host_frametime = 0.0625;
+	HWCL_MeteorBlastThink (ex);
+	expect (!ex->model && ex->origin[2] == 27 && live_explosions () == 18,
+			"slow wall impact emits five bursts at last free point", -1);
+
 	expect (HWCL_EmitPurifyRing (0.05, 99) && !HWCL_EmitPurifyRing (0.051, 99),
 			"purify switches rate above 50 ms", -1);
 	expect (HWCL_EmitPurifyRing (0.1, 79) && !HWCL_EmitPurifyRing (0.1, 80),
