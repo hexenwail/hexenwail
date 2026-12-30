@@ -2,7 +2,6 @@
 # Reusing the base revision's rationale does not authorize another change.
 #module (repository relative)	issue: invariant justifying the unsafe change
 engine/rust/src/host_client_commands.rs	#2251: The client thread owns the active command arguments. HW forwards a terminated stack copy disjoint from the netchan. H2 keeps the #2249 synchronous writer with no borrow across diagnostics.
-engine/rust/src/host_identity.rs	#2251: Live identity updates pass static keys and terminated stack values directly to Rust. The synchronous formatter retains neither pointer.
 engine/rust/src/huffman.rs	#2112: Input spans cover the specified packet and the caller supplies room for the result. Traverse initialized codec tables and bound each decoded write by the output limit.
 engine/rust/src/info_pair.rs	#2112: Read only through the next field delimiter or NUL. When the input aliases the rotating scratch slot, forward writes must not overwrite unread bytes.
 engine/rust/src/info_str.rs	#2112: Host strings are terminated and mutations fit the supplied capacity. Copy overlapping tails in place and keep rotating result buffers independent of the source walk.
