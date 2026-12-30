@@ -599,25 +599,10 @@ static inline double MZ_HW_Window (double rtt)
  * there: the server sends the same flyer again as a new temp entity every
  * 0.2 or 0.3 s of its flight (axe.hc axeblade_think, lightwp.hc
  * lightningHomeThink, ...), and only the first is leaving the gun. */
-static inline int MZ_HW_OncePerAttack (int efftype)
-{
-	return efftype == MZ_CE_HW_XBOWSHOOT || efftype == MZ_CE_HW_DRILLA ||
-	       efftype == MZ_CE_HW_BONEBALL ||
-	       (efftype > MZ_HW_TENT (0) && MZ_HW_EffectGun (efftype));
-}
-
-/* Has the attack bit gone out since the last shot we slid took it?  A held
- * button keeps sending it, so each shot of a held stream finds a newer one,
- * but a tap is spent by its first shot.  A consumed time ahead of now is
- * from before cl.time restarted, and spent nothing. */
-static inline int MZ_HW_AttackFresh (double attacktime, double consumed, double now)
-{
-	if (attacktime < 0)
-		return 0;
-	if (consumed > now)
-		consumed = -1;
-	return attacktime > consumed;
-}
+int MZ_HW_OncePerAttack (int efftype);
+int CL_Muzzle_AttackFresh (double now);
+double CL_Muzzle_AttackAge (double now);
+void CL_Muzzle_ConsumeAttack (void);
 
 /* A sliding effect's trail or particles, drawn this frame from `from` to `to`
  * (its real origins), moved onto the path it is drawn on: from last frame's
@@ -683,7 +668,7 @@ typedef struct
 	int	hw_enabled;	/* cl_muzzle_hw */
 	int	once_per_attack;	/* MZ_HW_OncePerAttack */
 	int	gun_matches;	/* MZ_HW_GunMatches */
-	int	attack_fresh;	/* MZ_HW_AttackFresh */
+	int	attack_fresh;	/* CL_Muzzle_AttackFresh */
 	int	follower;	/* a volley's later bolt */
 	int	lead_accepted;	/* ... whose first bolt was taken */
 	double	rtt;		/* the round trip; <= 0 unknown */

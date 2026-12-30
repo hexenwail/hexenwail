@@ -396,11 +396,43 @@ pub unsafe extern "C" fn MZ_HW_FiringEye(ring: *const Sent, ack: i32) -> *const 
     core::ptr::null()
 }
 
+// A bone-shard tap can spawn several missiles. Other retail weapons get
+// one lead per attack, even when the server resends a flyer as a new effect.
+#[no_mangle]
+pub extern "C" fn MZ_HW_OncePerAttack(kind: i32) -> i32 {
+    (kind != BONE_SHARD && gun(kind).is_some()) as i32
+}
+
+#[cfg_attr(test, no_mangle)]
+pub extern "C" fn MZ_HW_AttackFresh(attack: f64, consumed: f64, now: f64) -> i32 {
+    // A future consumption belongs to the clock before a rewind.
+    (attack >= 0.0 && (consumed > now || attack > consumed)) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_AttackFresh(now: f64) -> i32 {
+    MZ_HW_AttackFresh(mz_attacktime, mz_hw_consumed, now)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_AttackAge(now: f64) -> f64 {
+    if mz_attacktime < 0.0 {
+        -1.0
+    } else {
+        now - mz_attacktime
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn CL_Muzzle_ConsumeAttack() {
+    mz_hw_consumed = mz_attacktime;
+}
+
 // Attack is recorded when the command is sent. The HW-only reset invalidates
 // the matching ack and volley clocks without discarding a pending local attack.
-#[no_mangle]
+#[cfg_attr(test, no_mangle)]
 pub static mut mz_attacktime: f64 = -1.0;
-#[no_mangle]
+#[cfg_attr(test, no_mangle)]
 pub static mut mz_hw_consumed: f64 = -1.0;
 #[no_mangle]
 pub static mut mz_hw_rtt: f64 = -1.0;
