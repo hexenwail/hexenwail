@@ -404,8 +404,8 @@ fn effect_direction(yaw: f32, pitch: f32, speed: f32) -> Vec3 {
     [cy * cp * speed, sy * cp * speed, sp * speed]
 }
 
-// Numeric prefix of hwcl_explosion_t. The model, callbacks and renderer
-// state stay in C and are not borrowed during the motion step.
+// Numeric prefix of hwcl_explosion_t. Motion steps borrow only this prefix,
+// leaving the callback and renderer bookkeeping available to the caller.
 #[cfg(feature = "cl_hw_serverdata")]
 #[repr(C)]
 #[derive(Default)]
@@ -2270,41 +2270,48 @@ fn place_flame(
     ex.end = ex.start + frames as f64 * 0.05;
 }
 
-/// # Safety
-/// The client exclusively owns count > 0 C explosion records and a disjoint
-/// generation array of the same length. Offsets select aligned, initialized
-/// model pointers and start times. Renderer entities are separate storage.
+#[cfg(feature = "cl_hw_serverdata")]
+const EXPLOSION_COUNT: usize = 128;
+
+// C owns the simulation pool. Linked renderer entities live separately and
+// must survive even when an update recycles an already linked slot.
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+#[derive(Default)]
+struct ExplosionRecord {
+    motion: ExplosionMotion,
+    model: *mut u8,
+    update: Option<ExplosionUpdate>,
+    data: f32,
+    drawn: i32,
+    trail: i32,
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_AllocExplosionSlot"]
-unsafe extern "C" fn alloc_explosion_slot(
-    pool: *mut u8, generations: *mut u32, count: i32, stride: usize,
-    model_offset: usize, start_offset: usize, now: f64,
-) -> i32 {
+extern "C" fn alloc_explosion_slot(
+    pool: &mut [ExplosionRecord; EXPLOSION_COUNT], generations: &mut [u32; EXPLOSION_COUNT],
+    model: *mut u8, now: f64,
+) -> *mut ExplosionRecord {
     let mut chosen = 0;
     let mut oldest = now;
-    for i in 0..count as usize {
-        // SAFETY: The caller supplies the native record stride and field offsets.
-        let slot = unsafe { pool.add(i * stride) };
-        if unsafe { slot.add(model_offset).cast::<*mut u8>().read() }.is_null() {
+    for (i, slot) in pool.iter().enumerate() {
+        if slot.model.is_null() {
             chosen = i;
             break;
         }
         // Strict comparison keeps the first tie and defaults to slot zero
         // when every occupied slot starts at or after the current time.
-        let start = unsafe { slot.add(start_offset).cast::<f64>().read() };
+        let start = slot.motion.start;
         if start < oldest {
             oldest = start;
             chosen = i;
         }
     }
-    // SAFETY: The selected record and counter exist even on a full pool.
-    // Zero is the C reset representation, including the think callback.
-    unsafe {
-        ptr::write_bytes(pool.add(chosen * stride), 0, stride);
-        let generation = generations.add(chosen);
-        *generation = (*generation).wrapping_add(1);
-    }
-    chosen as i32
+    let slot = &mut pool[chosen];
+    *slot = ExplosionRecord { model, ..Default::default() };
+    generations[chosen] = generations[chosen].wrapping_add(1);
+    slot
 }
 
 // Meteor and Purify share the brighter, faster sprite animation. Draws

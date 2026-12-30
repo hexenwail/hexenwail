@@ -104,6 +104,12 @@ _Static_assert (offsetof(hwcl_explosion_t, oldorg) == 12 &&
 		offsetof(hwcl_explosion_t, scale) == 104 && offsetof(hwcl_explosion_t, animation) == 108,
 		"cl_tent.rs ExplosionMotion layout");
 _Static_assert (offsetof(hwcl_explosion_t, model) == 112, "cl_tent.rs ExplosionMotion size");
+_Static_assert (HWCL_MAX_EXPLOSIONS == 128 && sizeof(unsigned int) == 4 &&
+		offsetof(hwcl_explosion_t, frameFunc) == 112 + sizeof(void *) &&
+		offsetof(hwcl_explosion_t, data) == 112 + 2 * sizeof(void *) &&
+		offsetof(hwcl_explosion_t, drawn) == 116 + 2 * sizeof(void *) &&
+		sizeof(qboolean) == 4 && offsetof(hwcl_explosion_t, trail) == 120 + 2 * sizeof(void *),
+		"cl_tent.rs ExplosionRecord layout and pool capacity");
 
 _Static_assert (HWANIM_MISSILE == 1 && HWANIM_TELEPORT == 2, "cl_tent.rs flash kinds");
 
@@ -121,8 +127,8 @@ static entity_t		hwcl_explosion_ents[HWCL_MAX_EXPLOSIONS];
 /* Bumped by every allocation of the slot, so the update can tell that a
  * think function reused the very slot it is running in. */
 static unsigned int	hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
-extern int HWCL_AllocExplosionSlot (void *pool, unsigned int *generations, int count,
-		size_t stride, size_t model_offset, size_t start_offset, double now);
+extern hwcl_explosion_t *HWCL_AllocExplosionSlot (hwcl_explosion_t (*pool)[HWCL_MAX_EXPLOSIONS],
+		unsigned int (*generations)[HWCL_MAX_EXPLOSIONS], qmodel_t *model, double now);
 _Static_assert (HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 && HWEX_STILL_FRAME == 4,
 		"cl_tent.rs explosion motion flags");
 enum { HWFRAME_RETIRED = -2, HWFRAME_DELAYED = -1 };
@@ -224,12 +230,8 @@ static void HWCL_ClearTempEntities (void)
 /* Only the simulation slot is recycled. Its linked entity stays live. */
 hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
 {
-	int idx = HWCL_AllocExplosionSlot (hwcl_explosions, hwcl_explosion_gen,
-			HWCL_MAX_EXPLOSIONS, sizeof(hwcl_explosion_t),
-			offsetof(hwcl_explosion_t, model), offsetof(hwcl_explosion_t, startTime), cl.time);
 	hwcl_tent_allocs++;
-	hwcl_explosions[idx].model = model;
-	return &hwcl_explosions[idx];
+	return HWCL_AllocExplosionSlot (&hwcl_explosions, &hwcl_explosion_gen, model, cl.time);
 }
 
 typedef void (*hwcl_explosion_update_fn)(hwcl_explosion_t *);

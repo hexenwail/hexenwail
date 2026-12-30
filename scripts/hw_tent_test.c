@@ -1166,15 +1166,19 @@ static void test_effects (void)
 	hwcl_explosions[57].startTime = 10;	/* the oldest */
 	hwcl_explosions[58].startTime = 10;
 	hwcl_explosion_gen[57] = ~0u;
+	hwcl_explosions[57].frameFunc = HWCL_ChunkThink;
+	hwcl_explosions[57].data = 42;
+	hwcl_explosions[57].drawn = true;
+	hwcl_explosions[57].trail = rt_fireball;
 	ex = HWCL_AllocExplosion (NULL);
 	expect (ex == &hwcl_explosions[57] && !hwcl_explosion_gen[57],
 			"oldest tie reuses the first slot and wraps its generation", -1);
-	expect (!ex->model && !ex->frameFunc && ex->startTime == 0,
-			"a reused slot comes back zeroed", -1);
+	expect (!ex->model && !ex->frameFunc && ex->startTime == 0 && ex->endTime == 0 &&
+			!ex->data && !ex->drawn && !ex->trail, "a reused slot comes back zeroed", -1);
 	ex->model = &worldmodel;
 	hwcl_explosions[90].model = NULL;
-	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[90],
-			"a free slot wins over the oldest", -1);
+	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[90] &&
+			hwcl_explosions[90].model == &worldmodel, "a free slot wins and receives the model", -1);
 	for (n = 0; n < HWCL_MAX_EXPLOSIONS; n++)
 		hwcl_explosions[n].startTime = cl.time + 5;	/* all in the future */
 	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[0],
