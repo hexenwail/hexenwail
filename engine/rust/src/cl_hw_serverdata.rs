@@ -40,6 +40,29 @@ pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
         && path.split(|&b| b == b'/').all(download_component)) as c_int
 }
 
+// Matches hwcl_block_t. No file or console callback runs while the packet
+// cursor is borrowed. Even ignored and over-limit payloads must be consumed.
+#[repr(i32)]
+pub enum DownloadBlock {
+    Ignore, Refused, Overrun, Empty, Limit, More, Complete,
+}
+
+#[no_mangle]
+pub extern "C" fn HWCL_DownloadBlock(
+    size: c_int, percent: c_int, requested: c_int, cursor: &mut c_int,
+    packet_size: c_int, received: core::ffi::c_long, limit: core::ffi::c_long,
+) -> DownloadBlock {
+    use DownloadBlock::*;
+    if size < 0 { return if requested != 0 { Refused } else { Ignore }; }
+    if size > packet_size - *cursor { return Overrun; }
+    *cursor += size;
+    if requested == 0 { return Ignore; }
+    if size == 0 { return Empty; }
+    if received > limit - core::ffi::c_long::from(size) { return Limit; }
+    // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
+    if percent == 100 { Complete } else { More }
+}
+
 // Keep legacy high bytes. The limits count emitted bytes, not skipped
 // userinfo separators and quotes.
 unsafe fn clean_value(mut dst: *mut c_char, mut src: *const c_char, mut remaining: usize) {

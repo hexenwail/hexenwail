@@ -280,12 +280,23 @@ static void HWCL_RequestNextDownload (void)
 	}
 }
 
+typedef enum
+{
+	HWCL_BLOCK_IGNORE, HWCL_BLOCK_REFUSED, HWCL_BLOCK_OVERRUN, HWCL_BLOCK_EMPTY,
+	HWCL_BLOCK_LIMIT, HWCL_BLOCK_MORE, HWCL_BLOCK_COMPLETE
+} hwcl_block_t;
+
+extern hwcl_block_t HWCL_DownloadBlock (int size, int percent, int requested, int *cursor,
+		int packet_size, long received, long limit);
+
 static void HWCL_ParseDownload (void)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
 	int size;
 	int percent;
+	int payload;
+	hwcl_block_t block;
 
 	size = MSG_ReadShort ();
 	percent = MSG_ReadByte ();
@@ -295,12 +306,14 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	if (size < 0)
+	payload = msg_readcount;
+	block = HWCL_DownloadBlock (size, percent,
+			hwcl_download_type != hwcl_dl_none && hwcl_download_name[0],
+			&msg_readcount, hw_net_message.cursize, hwcl_download_bytes, HWCL_DOWNLOAD_MAX_BYTES);
+	if (block == HWCL_BLOCK_IGNORE)
+		return;
+	if (block == HWCL_BLOCK_REFUSED)
 	{
-		/* -1: hwsv refused or lacks the file (maps inside a pak always
-		 * are).  No payload follows. */
-		if (hwcl_download_type == hwcl_dl_none || !hwcl_download_name[0])
-			return;
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Server cannot send %s.\n", hwcl_download_name);
 		HWCL_AbandonCurrentDownload ();
@@ -308,7 +321,7 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	if (size > hw_net_message.cursize - msg_readcount)
+	if (block == HWCL_BLOCK_OVERRUN)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("HexenWorld download block overruns its packet.\n");
@@ -316,16 +329,7 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	/* Unsolicited block: consume it and write nothing. */
-	if (hwcl_download_type == hwcl_dl_none || !hwcl_download_name[0])
-	{
-		msg_readcount += size;
-		return;
-	}
-
-	/* hwsv only sends an empty block for an empty file, and an empty file
-	 * is no usable model, sound or map. */
-	if (size == 0)
+	if (block == HWCL_BLOCK_EMPTY)
 	{
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Server sent an empty %s; skipping it.\n",
@@ -341,7 +345,6 @@ static void HWCL_ParseDownload (void)
 				FS_CreatePath (path) != 0 ||
 				!(hwcl_download = fopen (path, "wb")))
 		{
-			msg_readcount += size;
 			HWCL_EndDownloadProgress ("failed");
 			Con_Printf ("Unable to open %s for writing.\n",
 					hwcl_download_tempname);
@@ -351,9 +354,8 @@ static void HWCL_ParseDownload (void)
 		}
 	}
 
-	if (hwcl_download_bytes + size > HWCL_DOWNLOAD_MAX_BYTES)
+	if (block == HWCL_BLOCK_LIMIT)
 	{
-		msg_readcount += size;
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("%s exceeds the %ld MB download limit; abandoned.\n",
 				hwcl_download_name, HWCL_DOWNLOAD_MAX_BYTES / (1024L * 1024L));
@@ -362,24 +364,18 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	if (fwrite (hw_net_message.data + msg_readcount, 1, size, hwcl_download)
+	if (fwrite (hw_net_message.data + payload, 1, size, hwcl_download)
 			!= (size_t)size)
 	{
-		msg_readcount += size;
 		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Write error while downloading %s.\n", hwcl_download_name);
 		HWCL_AbandonCurrentDownload ();
 		HWCL_RequestNextDownload ();
 		return;
 	}
-	msg_readcount += size;
 	hwcl_download_bytes += size;
 
-	/* Exactly 100, as the original client tested.  hwsv computes percent as
-	 * int downloadcount*100/size, which overflows past ~21.4 MB and sends
-	 * values like 185 mid-file; treating >= 100 as done renamed a truncated
-	 * file into place. */
-	if (percent != 100)
+	if (block == HWCL_BLOCK_MORE)
 	{
 		HWCL_PrintDownloadProgress (percent, NULL);
 		HWCL_StringCmd ("nextdl");

@@ -628,6 +628,7 @@ static void test_packet_overrun (void)
 	feed_block (4096, 50, payload, sizeof(payload));
 	CHECK (console_said ("overruns its packet"), "packet overrun was not reported");
 	CHECK (rec_disconnects == 1, "packet overrun did not drop the connection");
+	CHECK (msg_readcount == 3, "an overrun advanced past the header");
 	CHECK (!exists ("maps/lie.bsp.tmp"), "packet overrun wrote a temp file");
 
 	/* One byte over is still over. */
@@ -641,6 +642,7 @@ static void test_packet_overrun (void)
 	begin_download ("maps/exact.bsp");
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
 	CHECK (rec_disconnects == 0, "an exactly-sized block was rejected");
+	CHECK (msg_readcount == 3 + (int) sizeof(payload), "completed payload consumed incorrectly");
 	CHECK (filesize ("maps/exact.bsp") == (long) sizeof(payload),
 		"an exactly-sized block did not land whole (got %ld)",
 		filesize ("maps/exact.bsp"));
@@ -724,6 +726,7 @@ static void test_size_cap (void)
 
 	/* One byte past it is not. */
 	feed_block (1, 50, payload, 1);
+	CHECK (msg_readcount == 4, "over-limit block left bytes in the message");
 	CHECK (console_said ("exceeds the 64 MB download limit"),
 		"passing the cap was not reported");
 	CHECK (hwcl_download_name[0] == 0, "passing the cap left the download active");
@@ -745,6 +748,10 @@ static void test_size_cap (void)
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
 	CHECK (console_said ("exceeds the"), "a block at INT_MAX slipped under the cap");
 	CHECK (!exists ("maps/cap2.bsp"), "a block at INT_MAX renamed a partial file");
+
+	int cursor = 3;
+	CHECK (HWCL_DownloadBlock (1, 100, 1, &cursor, 4, LONG_MAX, HWCL_DOWNLOAD_MAX_BYTES)
+			== HWCL_BLOCK_LIMIT && cursor == 4, "byte ceiling wrapped at LONG_MAX");
 }
 
 /* ================================================================== */
