@@ -807,9 +807,19 @@ extern "C" fn raven_smoke(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TeleportLinger"]
-extern "C" fn teleport_linger(ex: &mut ExplosionMotion, now: f64, duration: f32) {
-    lit_sprite(ex, now, duration as f64, 0);
+#[export_name = "HWCL_InitEmitter"]
+extern "C" fn init_emitter(
+    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, meteor: i32, parameter: f32,
+) -> f32 {
+    ex.origin = *pos;
+    if meteor != 0 {
+        ex.start = now;
+        ex.end = now + 0.4;
+        parameter // each child inherits the full travel distance
+    } else {
+        lit_sprite(ex, now, parameter as f64, 0);
+        0.0
+    }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

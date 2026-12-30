@@ -807,7 +807,8 @@ static void HWCL_UpdateAcidBlob (hwcl_explosion_t *ex)
 		HWCL_TrailSprite (ex, HWM_MUZZLE1);
 }
 
-extern void HWCL_TeleportLinger (hwcl_explosion_t *ex, double now, float duration);
+extern float HWCL_InitEmitter (hwcl_explosion_t *ex, const vec3_t pos, double now,
+		int meteor, float parameter);
 extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, float cosine, float sine, int reused);
 extern void HWCL_StepPuff (vec3_t velocity, const vec3_t delta, const vec3_t direction, double rise);
 
@@ -1481,20 +1482,25 @@ static void HWCL_TEntEffect (int type)
 		return;
 	}
 
+	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
 	{
-		float	duration;
+		const int meteor = type == HWTE_METEOR_CRUSH;
+		float parameter;
 
 		HWCL_ReadCoords (pos);
-		duration = MSG_ReadCoord ();
+		/* Signed maximum distance for meteors, coordinate duration for puffs. */
+		parameter = meteor ? (float)MSG_ReadLong () : MSG_ReadCoord ();
 		if (msg_badread)
 			return;
-		ex = HWCL_NewExplosion (HWM_BSPARK);
-		if (!ex)
-			return;
-		VectorCopy (pos, ex->origin);
-		HWCL_TeleportLinger (ex, cl.time, duration);
-		ex->frameFunc = HWCL_TelEffectUpdate;
+		ex = HWCL_NewExplosion (meteor ? HWM_NULL : HWM_BSPARK);
+		if (ex)
+		{
+			ex->data = HWCL_InitEmitter (ex, pos, cl.time, meteor, parameter);
+			ex->frameFunc = meteor ? HWCL_MeteorCrushSpawnThink : HWCL_TelEffectUpdate;
+		}
+		if (meteor)
+			HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 	}
 
@@ -1515,27 +1521,6 @@ static void HWCL_TEntEffect (int type)
 			HWCL_LineSprite (&line, i, ex, cl.time, ex ? ex->model->numframes : 0,
 					ex ? HWCL_FRANDOM() : 0);
 		}
-		return;
-	}
-
-	case HWTE_METEOR_CRUSH:
-	{
-		float	maxDist;
-
-		HWCL_ReadCoords (pos);
-		maxDist = MSG_ReadLong ();
-		if (msg_badread)
-			return;
-		ex = HWCL_NewExplosion (HWM_NULL);
-		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + 0.4;
-			ex->frameFunc = HWCL_MeteorCrushSpawnThink;
-			ex->data = maxDist;
-		}
-		HWCL_TEntSound (HWS_EXPLODE, pos);
 		return;
 	}
 

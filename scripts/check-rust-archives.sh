@@ -155,7 +155,7 @@ for target in hexenwail h2ded hwsv; do
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
-                       HWCL_TeleportLinger HWCL_LaunchPuff HWCL_StepPuff \
+                       HWCL_InitEmitter HWCL_LaunchPuff HWCL_StepPuff \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
