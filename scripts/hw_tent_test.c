@@ -1469,7 +1469,8 @@ static void test_effects (void)
 		expect (live_explosions () == 21 + ghosts, "bone impact counts", r);
 		ex = hwcl_explosions;
 		expect (ex->origin[0] == 4 && ex->origin[1] == 32 && ex->origin[2] == 12 &&
-			!ex->frameFunc && ex->endTime == cl.time + .5, "bone flash backs up six direction units", r);
+			ex->data == 250 && !ex->frameFunc && ex->endTime == cl.time + .5,
+			"bone flash backs up six direction units", r);
 		for (n = 0; n < ghosts; ++n)
 		{
 			int x = rand () % 40 - 20;
@@ -1478,7 +1479,8 @@ static void test_effects (void)
 			ex = &hwcl_explosions[1 + n];
 			expect (ex->origin[0] == 2 + x && ex->origin[1] == 36 + y && ex->origin[2] == 6 + z &&
 					ex->velocity[2] == z + 30 && ex->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT) &&
-					!ex->frameFunc && ex->startTime == cl.time && ex->endTime == cl.time + (r == 1 ? 1.0 : 0.5),
+					ex->data == 250 && !ex->frameFunc && ex->startTime == cl.time &&
+					ex->endTime == cl.time + (r == 1 ? 1.0 : 0.5),
 					"ghost offset, rise and independent model duration", n);
 		}
 		for (n = 0; n < 20; ++n)
@@ -1492,7 +1494,8 @@ static void test_effects (void)
 			expect (ex->endTime == cl.time + (rand () % 50) / 100.0 &&
 				ex->origin[0] == 10 && ex->origin[1] == 20 && ex->origin[2] == 30 &&
 					ex->flags == (HWEX_ROTATE | HWEX_COLLIDE) && !ex->exflags &&
-					ex->frameFunc == HWCL_CheckSpaceThink, "unspun shard lifetime and collision", n);
+					ex->data == 250 && ex->frameFunc == HWCL_CheckSpaceThink,
+					"unspun shard lifetime and collision", n);
 			for (int j = 0; j < 3; ++j)
 				expect (ex->angles[j] == rand () % 700, "shard orientation", n);
 			for (int j = 0; j < 3; ++j)

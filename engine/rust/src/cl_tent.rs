@@ -192,6 +192,8 @@ fn try_lightning_burst(
 
 #[cfg(feature = "cl_hw_serverdata")]
 type ExplosionUpdate = extern "C" fn(*mut u8);
+#[cfg(feature = "cl_hw_serverdata")]
+type SpawnMotion = extern "C" fn(*mut u8, &ExplosionMotion, Option<ExplosionUpdate>, f32);
 
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
@@ -399,7 +401,7 @@ extern "C" fn try_read_bone_hit(
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     particles: ParticleRadius,
     now: f64, resolve: FramedModel,
-    emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
+    check_space: ExplosionUpdate, spawn: SpawnMotion,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     // Power leads with a ghost count. Ricochet ends with a particle count.
@@ -426,21 +428,22 @@ extern "C" fn try_read_bone_hit(
     let status = with_framed_model(1, resolve, |flash, frames| {
         let mut piece = ExplosionMotion::default();
         impact_sprite(&mut piece, &pos, Some(&direction), now, frames);
-        emit(flash, 0, &piece);
+        spawn(flash, &piece, None, 250.0);
     });
     if status != 0 { return status; }
     for (id, count) in [(GHOST_MODEL, count), (47, 20)] {
         let ghost = id == GHOST_MODEL;
         // A missing group consumes one velocity, an empty group none.
         if count <= 0 { continue; }
+        // Only shards retire when they leave open space.
+        let update = (!ghost).then_some(check_space);
         let mut velocity = bone_velocity(ghost, draw);
         let status = with_framed_model(id, resolve, |model, frames| {
             let mut piece = ExplosionMotion::default();
             for index in 0..count {
                 if index != 0 { velocity = bone_velocity(ghost, draw); }
                 launch_bone_piece(&mut piece, &pos, &direction, now, frames, ghost, &velocity, draw);
-                // Only shards retire when they leave open space.
-                emit(model, (!ghost) as i32, &piece);
+                spawn(model, &piece, update, 250.0);
             }
         });
         if status != 0 { return status; }
@@ -1398,16 +1401,13 @@ extern "C" fn try_read_raven_smoke(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type SpawnEmitter = extern "C" fn(*mut u8, &ExplosionMotion, ExplosionUpdate, f32);
-
-#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadEmitter"]
 extern "C" fn try_read_emitter(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     distance: extern "C" fn() -> i32, duration: extern "C" fn() -> f32,
     read_ok: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    meteor_update: ExplosionUpdate, teleport_update: ExplosionUpdate, spawn: SpawnEmitter,
+    meteor_update: ExplosionUpdate, teleport_update: ExplosionUpdate, spawn: SpawnMotion,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -1426,10 +1426,10 @@ extern "C" fn try_read_emitter(
             // Each child inherits the full distance, not the emitter lifetime.
             emitter.start = now;
             emitter.end = now + 0.4;
-            spawn(model, &emitter, meteor_update, parameter);
+            spawn(model, &emitter, Some(meteor_update), parameter);
         } else {
             lit_sprite(&mut emitter, now, parameter as f64, 0);
-            spawn(model, &emitter, teleport_update, 0.0);
+            spawn(model, &emitter, Some(teleport_update), 0.0);
         }
     }
     if !meteor { return 0; }
@@ -1509,7 +1509,7 @@ extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
     particles: extern "C" fn(*mut Vec3, *mut Vec3, i32, i32),
     resolve: FramedModel,
-    emit: MotionEmit, grenade_update: ExplosionUpdate, spawn: SpawnEmitter,
+    emit: MotionEmit, grenade_update: ExplosionUpdate, spawn: SpawnMotion,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
@@ -1532,7 +1532,7 @@ extern "C" fn try_point_impact(
     let status = with_framed_model(id, resolve, |model, frames| {
         let mut sprite = ExplosionMotion::default();
         impact_sprite(&mut sprite, &pos, None, now, frames);
-        if kind == 33 { spawn(model, &sprite, grenade_update, 250.0); }
+        if kind == 33 { spawn(model, &sprite, Some(grenade_update), 250.0); }
         else { emit(model, &sprite); }
     });
     if status != 0 { return status; }
