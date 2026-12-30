@@ -20,11 +20,19 @@ fn advertised(i: i32) -> (Size, f32) {
     };
     (size(x, y), hz)
 }
+/// # Safety
+/// Both outputs must be writable for the duration of this query.
 unsafe extern "C" fn read(i: i32, s: *mut Size, r: *mut f32) {
-    (*s, *r) = advertised(i);
+    let (size, rate) = advertised(i);
+    // SAFETY: the adapter supplies separate writable locals.
+    unsafe { (*s, *r) = (size, rate) };
 }
+/// # Safety
+/// Same outputs as `read`; the second display advertises three modes.
 unsafe extern "C" fn second(i: i32, s: *mut Size, r: *mut f32) {
-    read([3, 8, 9][i as usize], s, r);
+    let index = [3, 8, 9][i as usize];
+    // SAFETY: forward the same two outputs to the first display's query.
+    unsafe { read(index, s, r) };
 }
 fn prepare(driver: Option<&CStr>, n: i32, web: i32, force: i32) -> Window {
     let mut w: Window = unsafe { std::mem::zeroed() };
@@ -87,9 +95,12 @@ fn display_tables() {
 // argument, and the window code owns option precedence and missing values.
 mod args {
     use super::*;
+    /// # Safety
+    /// `name` must point to a live C string.
     #[no_mangle]
     unsafe extern "C" fn COM_CheckParm(name: *const c_char) -> i32 {
-        let key = CStr::from_ptr(name);
+        // SAFETY: the adapter passes a static option name.
+        let key = unsafe { CStr::from_ptr(name) };
         [
             c"client",
             c"-window",

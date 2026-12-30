@@ -1204,7 +1204,9 @@ pub(crate) unsafe fn execute_client_message(cl: *mut u8) -> VmResult<()> {
                 && *f.effects.add(c as usize * f.effect_size).cast::<c_int>() != 0
             {
                 CON_Printf(PRINT_NORMAL, c"Getting effect %d\n".as_ptr(), c);
-                crate::vm_call!(SV_SendEffect, SV_TrySendEffect, out(), c)?;
+                // SAFETY: the selected effect is in range and active. Resolve
+                // the current client's output only for the synchronous send.
+                unsafe { crate::vm_call!(SV_SendEffect, SV_TrySendEffect, out(), c) }?;
             }
         } else {
             CON_Printf(PRINT_NORMAL, c"%s: unknown command char\n".as_ptr(), this);

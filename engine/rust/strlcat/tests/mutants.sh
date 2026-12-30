@@ -36,28 +36,27 @@ if [ "${1:-}" = "--" ]; then shift; kill_cmd=("$@"); else kill_cmd=(replay); fi
 
 # name|perl -0 substitution (applied to strlcat.rs)
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
-# Equivalent mutant, deliberately absent: `n <= 1` for `n == 0` on the no-room
-# return.  n == 1 means `d` already points at the NUL that ends dst, so the final
-# `*d = 0` rewrites the byte that is already 0 and the return value is the same.
+# Skipping the write for exactly one remaining byte is equivalent: the
+# destination already has a NUL at that position.
 mutants=(
-	'scan stops one byte early|s/let more = n != 0;/let more = n > 1;/'
-	'scan ignores the siz bound for siz 0 (reads NULL)|s/let more = n != 0;/let more = n != 0 || siz == 0;/'
-	'scan stops on the wrong byte|s/if !more \|\| \*d == 0 \{/if !more || *d == 1 {/'
-	'scan never advances the destination|s/d = d.add\(1\);\n        dlen \+= 1;/d = d.add(0);\n        dlen += 1;/'
-	'scan does not count dlen|s/d = d.add\(1\);\n        dlen \+= 1;/d = d.add(1);\n        dlen += 0;/'
-	'room is one byte too large|s/n = siz - dlen;/n = siz - dlen + 1;/'
-	'no-room return skipped for siz > 4 only|s/if n == 0 \{\n        return/if n == 0 \&\& siz > 4 {\n        return/'
-	'no-room return drops the source length|s/return dlen \+ c_strlen\(s\);/return dlen;/'
-	'no-room return is one short|s/return dlen \+ c_strlen\(s\);/return dlen + c_strlen(s) - (c_strlen(s) > 0) as usize;/'
-	'truncates one byte early|s/if n != 1 \{/if n != 2 {/'
-	'copied byte is not the source byte|s/\*d = \*s;/*d = *s ^ 1;/'
-	'destination pointer never advances on copy|s/d = d.add\(1\);\n            n -= 1;/d = d.add(0);\n            n -= 1;/'
-	'terminator is not NUL|s/\*d = 0;\n\n/*d = 1;\n\n/'
-	'terminator skipped for a non-empty dst|s/\*d = 0;\n\n/if dlen == 0 { *d = 0; }\n\n/'
-	'terminator written one byte too far|s/\*d = 0;\n\n/*d = 0;\n    *d.add(1) = 0;\n\n/'
-	'return drops the initial dst length|s/dlen \+ s\.offset_from\(src\) as usize/s.offset_from(src) as usize/'
-	'return counts the NUL|s/dlen \+ s\.offset_from\(src\) as usize/dlen + s.offset_from(src) as usize + 1/'
-	'return is the truncated length|s/dlen \+ s\.offset_from\(src\) as usize/(dlen + s.offset_from(src) as usize).min(siz - 1)/'
+	'scan stops one byte early|s/while dlen < siz/while dlen + 1 < siz/'
+	'scan ignores the siz bound for siz 0 (reads NULL)|s/while dlen < siz/while dlen < siz || siz == 0/'
+	'scan stops on the wrong byte|s/\*dst\.add\(dlen\) \} == 0/*dst.add(dlen) } == 1/'
+	'scan never advances the destination|s/\*dst\.add\(dlen\)/*dst/'
+	'scan does not count dlen|s/dlen \+= 1;/break;/'
+	'room is one byte too large|s/append_len\(slen, siz - dlen\)/append_len(slen, siz - dlen + 1)/'
+	'no-room return skipped for small sizes|s/append_len\(slen, siz - dlen\)/append_len(slen, siz - dlen).or_else(|| (siz <= 4).then_some(0))/'
+	'no-room return drops the source length|s/return dlen \+ slen;/return dlen;/'
+	'no-room return is one short|s/return dlen \+ slen;/return dlen + slen.saturating_sub(1);/'
+	'truncates one byte early|s/slen\.min\(room\)/slen.min(room.saturating_sub(1))/'
+	'copied byte is not the source byte|s/core::ptr::copy_nonoverlapping\(src, d, n\);/for i in 0..n { *d.add(i) = *src.add(i) ^ 1; }/'
+	'destination pointer never advances on copy|s/core::ptr::copy_nonoverlapping\(src, d, n\);/for i in 0..n { *d = *src.add(i); }/'
+	'terminator is not NUL|s/\*d\.add\(n\) = 0;/*d.add(n) = 1;/'
+	'terminator skipped for a non-empty dst|s/\*d\.add\(n\) = 0;/if dlen == 0 { *d.add(n) = 0; }/'
+	'terminator written one byte too far|s/\*d\.add\(n\) = 0;/*d.add(n) = 0; *d.add(n + 1) = 0;/'
+	'return drops the initial dst length|s/\n    dlen \+ slen\n/\n    slen\n/'
+	'return counts the NUL|s/\n    dlen \+ slen\n/\n    dlen + slen + 1\n/'
+	'return is the truncated length|s/\n    dlen \+ slen\n/\n    dlen + n\n/'
 )
 
 survived=0

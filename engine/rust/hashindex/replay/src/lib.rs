@@ -17,8 +17,13 @@ pub mod ffi;
 /// parameter would use, and a call with no argument leaves the register
 /// unspecified, which is why the int is read only when the template has a `%d`.
 /// Every message in hashindex.c has at most one `%d`.
+///
+/// # Safety
+/// `fmt` must point to a live, NUL-terminated format string for this call.
+#[deny(unsafe_op_in_unsafe_fn)]
 #[no_mangle]
-pub extern "C" fn Sys_Error(fmt: *const core::ffi::c_char, arg: core::ffi::c_int) -> ! {
+pub unsafe extern "C" fn Sys_Error(fmt: *const core::ffi::c_char, arg: core::ffi::c_int) -> ! {
+    // SAFETY: all error paths pass static C string literals.
     let template = unsafe { core::ffi::CStr::from_ptr(fmt) }.to_string_lossy();
     let msg = if template.contains("%d") {
         template.replacen("%d", &arg.to_string(), 1)

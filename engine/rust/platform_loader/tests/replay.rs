@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Compile the production module directly, including its private predicates.
-include!("../../src/platform_loader.rs");
+#[path = "../../src/platform_loader.rs"]
+mod loader;
 
 mod replay {
-    use super::*;
+    use super::loader::{bare_name, desktop_43};
+    use core::{ffi::{c_char, c_int, CStr}, ptr::null};
     use std::{cell::RefCell, ffi::CString};
 
     extern "C" {
@@ -16,9 +18,12 @@ mod replay {
         static RECORDS: RefCell<String> = const { RefCell::new(String::new()) };
     }
 
+    /// # Safety
+    /// `line` points to a live, terminated trace record.
     #[no_mangle]
-    unsafe extern "C" fn loader_record(line: Str) {
-        let line = CStr::from_ptr(line).to_str().unwrap();
+    unsafe extern "C" fn loader_record(line: *const c_char) {
+        // SAFETY: the fixture keeps the complete record live until return.
+        let line = unsafe { CStr::from_ptr(line) }.to_str().unwrap();
         RECORDS.with_borrow_mut(|text| {
             text.push_str(line);
             text.push('\n');

@@ -187,7 +187,8 @@ pub(crate) unsafe fn save_level(clients: i32) -> VmResult<bool> {
             }
             Phase::SavePages => INV_SavePages(stream.0),
             Phase::WriteGlobals => {
-                crate::vm_call!(ED_WriteGlobals, Host_TryWriteGlobals, stream.0)?
+                // SAFETY: The save owns this open stream until completion.
+                unsafe { crate::vm_call!(ED_WriteGlobals, Host_TryWriteGlobals, stream.0) }?
             }
             Phase::BeginEdicts => host_client = svs.clients,
             Phase::Inspect => {
@@ -196,7 +197,8 @@ pub(crate) unsafe fn save_level(clients: i32) -> VmResult<bool> {
                 g.free = i32::from(clients != 0 && (*host_client).active == 0);
             }
             Phase::WriteEdict => {
-                crate::vm_call!(ED_Write, Host_TryWriteEdict, stream.0, ent)?;
+                // SAFETY: This live edict and stream are borrowed only for the write.
+                unsafe { crate::vm_call!(ED_Write, Host_TryWriteEdict, stream.0, ent) }?;
                 fflush(stream.0);
             }
             Phase::Advance => host_client = host_client.add(1),
@@ -336,7 +338,8 @@ pub(crate) unsafe fn load_level(
                 };
             }
             Phase::Globals => {
-                crate::vm_call!(ED_ParseGlobals, Host_TryParseGlobals, start)?;
+                // SAFETY: The current input block remains live through the parse.
+                unsafe { crate::vm_call!(ED_ParseGlobals, Host_TryParseGlobals, start) }?;
                 *sv_globals.startspot = PR_SetEngineString((&raw const sv.map.startspot).cast());
             }
             Phase::ParseEdict => {
