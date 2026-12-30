@@ -11,6 +11,24 @@
 // In contrast, HW temporary debris in cl_hw_tent_fx.inc can evict a live
 // explosion per piece. Neither policy applies to keyed streams (cl_stream.rs).
 
+// HW and H2 agree through CE_BONESHRAPNEL. The integrated client appends
+// HW-only renderers after the H2 expansion effects. The two aliases reuse
+// existing H2 renderers; the later expansion ranges skip H2's CE_CHUNK.
+#[no_mangle]
+pub extern "C" fn HWCL_TranslateEffectType(wire: i32) -> i32 {
+    match wire {
+        1..=41 => wire,
+        42..=49 => wire + 21,
+        50 => 15, // small explosion
+        51 => 13, // split flash uses the small blue flash
+        52..=56 => wire + 19,
+        57..=66 => wire - 12,
+        67..=73 => wire - 11,
+        74 => 42, // flame stream
+        _ => 0,
+    }
+}
+
 type Slots = [u32; 8];
 
 // Choose the lowest unused index, not the most recently released one. Only
@@ -165,59 +183,58 @@ mod live {
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
 
-    crate::vm_export!(
-        CL_MultiHWEffect,
-        CL_TryMultiHWEffect,
-        multi_effect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3])
-    );
-    unsafe fn multi_effect(origin: &Vec3, velocity: &Vec3, slots: &[i32; 3]) -> VmResult<()> {
+    crate::vm_export!(CL_MultiHWEffect, CL_TryMultiHWEffect, multi_effect());
+    unsafe fn multi_effect() -> VmResult<()> {
+        // A short volley must not replace even the first live effect.
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        let slots = [byte(), byte(), byte()];
+        if crate::msg_io::msg_badread != 0 {
+            return Ok(());
+        }
         let map = crate::cl_parse_h2::renderer_colormap();
-        for &idx in slots {
+        for idx in slots {
             start_effect(idx, 72);
             let m = &mut cl.effects[idx as usize].data.missile;
-            m.origin = *origin;
-            m.velocity = *velocity;
+            m.origin = origin;
+            m.velocity = velocity;
             if !init_effect(idx, 1, 0.0, map)? {
                 free(idx as usize);
             }
         }
-        R_ParticleExplosion(origin);
+        R_ParticleExplosion(&origin);
         Ok(())
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_EndHWEffect(idx: i32) {
-        let Some(e) = (&*(&raw const cl.effects)).get(idx as usize) else {
-            return;
-        };
-        if matches!(e.kind, 68 | 72) {
-            R_ParticleExplosion(&EFFECT_ENTITIES[e.data.missile.entity as usize].origin);
+    pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
+        let idx = byte();
+        crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        // Consume every field before publishing a move, even on a short read.
+        if crate::msg_io::msg_badread != 0 {
+            return 0;
         }
-        free(idx as usize);
-    }
-
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_TurnHWEffect(idx: i32, origin: &Vec3, velocity: &Vec3) {
-        let Some(e) = (&mut *(&raw mut cl.effects)).get_mut(idx as usize) else {
-            return;
-        };
+        let e = &mut (&mut *(&raw mut cl.effects))[idx as usize];
         match e.kind {
             40 | 41 | 67 | 68 | 72 => {
                 let m = &mut e.data.missile;
                 let ent = &mut EFFECT_ENTITIES[m.entity as usize];
                 CL_Muzzle_HWEffectMoved(idx, ent);
                 // HW snaps to the raw server position, leaving launch origin intact.
-                ent.origin = *origin;
-                m.velocity = *velocity;
-                m.angle = orientation(*velocity);
+                ent.origin = origin;
+                m.velocity = velocity;
+                m.angle = orientation(velocity);
             }
             63 | 64 => {
                 let star = &mut e.data.star;
-                EFFECT_ENTITIES[star.entities[0] as usize].origin = *origin;
-                star.velocity = *velocity;
+                EFFECT_ENTITIES[star.entities[0] as usize].origin = origin;
+                star.velocity = velocity;
             }
             _ => (),
         }
+        1
     }
 
     unsafe fn redirect(ent: &mut RenderEntity, angles: &Vec3, origin: Vec3, vel: &mut Vec3) {
@@ -230,14 +247,41 @@ mod live {
     }
 
     #[no_mangle]
-    pub unsafe extern "C" fn CL_UpdateHWEffect(
-        idx: i32,
-        kind: i32,
-        command: i32,
-        value: f32,
-        angles: &Vec3,
-        origin: &Vec3,
-        extra: i32,
+    pub unsafe extern "C" fn CL_UpdateHWEffect(idx: i32, wire: i32) {
+        // The wire type determines the tail even for a stale slot or an
+        // unavailable renderer. Do not borrow the pool until it is complete.
+        let mut command = 0;
+        let mut extra = 0;
+        let mut value = 0.0;
+        let mut angles = [0.0; 3];
+        let mut origin = [0.0; 3];
+        match wire {
+            49 => extra = crate::msg_io::MSG_ReadShort(), // scarab chain
+            44 | 52 | 54 => {
+                command = byte();
+                if wire == 54 && command == 0 {
+                    origin = [coord(), coord(), coord()];
+                    extra = byte();
+                } else if wire != 54 && command & 1 != 0 {
+                    value = coord();
+                } else {
+                    angles = [-angle(), angle(), 0.0];
+                    if wire == 54 || command & 128 != 0 {
+                        origin = [coord(), coord(), coord()];
+                    }
+                }
+            }
+            _ => return,
+        }
+        if crate::msg_io::msg_badread != 0 {
+            return;
+        }
+        let kind = HWCL_TranslateEffectType(wire);
+        apply_update(idx, kind, command, value, &angles, &origin, extra);
+    }
+
+    unsafe fn apply_update(
+        idx: i32, kind: i32, command: i32, value: f32, angles: &Vec3, origin: &Vec3, extra: i32,
     ) {
         let Some(e) = (&mut *(&raw mut cl.effects)).get_mut(idx as usize) else {
             return;
@@ -1505,12 +1549,30 @@ mod live {
         cl.active_effects[index / 32] |= 1 << (index % 32);
     }
 
+    unsafe fn end_effect(hw: bool) -> bool {
+        let index = byte();
+        if index < 0 || (hw && crate::msg_io::msg_badread != 0) {
+            return false;
+        }
+        // Both protocols address the 256-slot pool with one byte. Only
+        // HW ravens spark at the current missile position before release.
+        let index = index as usize;
+        if hw && matches!(cl.effects[index].kind, 68 | 72) {
+            let entity = cl.effects[index].data.missile.entity as usize;
+            R_ParticleExplosion(&EFFECT_ENTITIES[entity].origin);
+        }
+        free(index);
+        true
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn CL_EndHWEffect() -> i32 {
+        end_effect(true) as i32
+    }
+
     #[no_mangle]
     pub unsafe extern "C" fn CL_EndEffect() {
-        let index = crate::msg_io::MSG_ReadByte();
-        if index >= 0 {
-            free(index as usize);
-        }
+        end_effect(false);
     }
 
     #[no_mangle]

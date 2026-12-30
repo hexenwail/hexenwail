@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
 // The mounted edition can change while the menu is open. Never cache it.
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
 #[cfg(feature = "quakefs")]
 use crate::quakefs::{fs_gamedir_nopath, gameflags};
 #[cfg(not(feature = "quakefs"))]
 extern "C" {
-    static gameflags: c_uint;
-    static fs_gamedir_nopath: [c_char; 64];
+    static mut gameflags: c_uint;
+    static mut fs_gamedir_nopath: [c_char; 64];
 }
 const PORTALS: c_uint = 1 << 7;
 const OLD_DEMO: c_uint = 1 << 11;
@@ -23,7 +25,10 @@ pub struct Class {
     difficulty: [*const c_char; 4],
     armor: [c_int; 4],
 }
-// The exported records contain only immutable, process-lifetime C literals.
+// SAFETY: Sharing a Class shares only integers and raw pointer values, never
+// a way to mutate their targets. The sole table below and its C literals are
+// immutable for the process lifetime; game_rules.h exposes both as const.
+// Keep the pointers thin: neither Rust slices nor owned strings have this ABI.
 unsafe impl Sync for Class {}
 
 #[no_mangle]
@@ -92,20 +97,102 @@ pub static game_classes: [Class; 5] = [
     },
 ];
 
+#[forbid(unsafe_code)]
+mod rules {
+    use super::*;
+
+    pub(super) fn has_portals(flags: c_uint) -> bool {
+        flags & PORTALS != 0
+    }
+
+    pub(super) fn portals_mod(dir: &[u8]) -> bool {
+        !dir.eq_ignore_ascii_case(b"portals") && !dir.eq_ignore_ascii_case(b"data1")
+    }
+
+    pub(super) fn start_map(
+        intro: bool,
+        override_map: *const c_char,
+        quake_map: *const c_char,
+        mod_map: *const c_char,
+        has_mod_map: impl FnOnce() -> bool,
+    ) -> *const c_char {
+        if !override_map.is_null() {
+            override_map
+        } else if !intro && !quake_map.is_null() {
+            quake_map
+        } else if has_mod_map() {
+            mod_map
+        } else if intro {
+            c"keep1".as_ptr()
+        } else {
+            c"demo1".as_ptr()
+        }
+    }
+
+    pub(super) fn limit(flags: c_uint, allow: bool) -> c_int {
+        game_classes.len() as c_int - (!allow || !has_portals(flags)) as c_int
+    }
+
+    pub(super) fn available(flags: c_uint, id: c_int) -> bool {
+        if flags & OLD_DEMO != 0 {
+            matches!(id, PALADIN | ASSASSIN)
+        } else {
+            (1..=limit(flags, true)).contains(&id)
+        }
+    }
+
+    pub(super) fn setup(flags: c_uint, id: c_int) -> c_int {
+        if available(flags, id) {
+            id
+        } else if flags & OLD_DEMO != 0 {
+            PALADIN
+        } else {
+            limit(flags, true)
+        }
+    }
+
+    pub(super) fn next(flags: c_uint, id: c_int, direction: c_int, limit: c_int) -> c_int {
+        if flags & OLD_DEMO != 0 {
+            return if id == PALADIN { ASSASSIN } else { PALADIN };
+        }
+        if direction < 0 {
+            if id <= 1 || id > limit {
+                limit
+            } else {
+                id - 1
+            }
+        } else if id < 1 || id >= limit {
+            1
+        } else {
+            id + 1
+        }
+    }
+}
+
+/// # Safety
+/// Call on the engine thread, serialized with filesystem changes.
 #[no_mangle]
 pub unsafe extern "C" fn Game_HasPortals() -> c_int {
-    (gameflags & PORTALS != 0) as c_int
+    // SAFETY: the mount flags are stable for this read.
+    rules::has_portals(unsafe { gameflags }) as c_int
 }
 
+/// # Safety
+/// As for Game_HasPortals; the mounted directory must be NUL-terminated.
 #[no_mangle]
 pub unsafe extern "C" fn Game_PortalsMod() -> c_int {
-    if Game_HasPortals() == 0 {
+    // SAFETY: no remount during the flag check or directory comparison.
+    if !rules::has_portals(unsafe { gameflags }) {
         return 0;
     }
-    let dir = CStr::from_ptr((&raw const fs_gamedir_nopath).cast()).to_bytes();
-    (!dir.eq_ignore_ascii_case(b"portals") && !dir.eq_ignore_ascii_case(b"data1")) as c_int
+    // SAFETY: the live directory buffer contains a terminator by contract.
+    let dir = unsafe { CStr::from_ptr((&raw const fs_gamedir_nopath).cast()) };
+    rules::portals_mod(dir.to_bytes()) as c_int
 }
 
+/// # Safety
+/// If neither override nor a non-intro Quake map takes priority, `mod_map`
+/// must have a readable first byte. Returned input pointers are borrowed.
 #[no_mangle]
 pub unsafe extern "C" fn Game_StartMap(
     intro: c_int,
@@ -113,55 +200,40 @@ pub unsafe extern "C" fn Game_StartMap(
     quake_map: *const c_char,
     mod_map: *const c_char,
 ) -> *const c_char {
-    if !override_map.is_null() {
-        override_map
-    } else if intro == 0 && !quake_map.is_null() {
-        quake_map
-    } else if *mod_map != 0 {
-        mod_map
-    } else if intro != 0 {
-        c"keep1".as_ptr()
-    } else {
-        c"demo1".as_ptr()
-    }
+    rules::start_map(intro != 0, override_map, quake_map, mod_map, || {
+        // SAFETY: evaluated only when neither higher-priority map won.
+        unsafe { *mod_map != 0 }
+    })
 }
 
+/// # Safety
+/// Serialize with filesystem changes on the engine thread.
 #[no_mangle]
 pub unsafe extern "C" fn Game_ClassLimit(allow: c_int) -> c_int {
-    game_classes.len() as c_int - (allow == 0 || Game_HasPortals() == 0) as c_int
+    // SAFETY: no concurrent mount change.
+    rules::limit(unsafe { gameflags }, allow != 0)
 }
+
+/// # Safety
+/// Serialize with filesystem changes on the engine thread.
 #[no_mangle]
 pub unsafe extern "C" fn Game_ClassAvailable(id: c_int) -> c_int {
-    if gameflags & OLD_DEMO != 0 {
-        matches!(id, PALADIN | ASSASSIN) as c_int
-    } else {
-        (1..=Game_ClassLimit(1)).contains(&id) as c_int
-    }
+    // SAFETY: no concurrent mount change.
+    rules::available(unsafe { gameflags }, id) as c_int
 }
+
+/// # Safety
+/// Serialize with filesystem changes on the engine thread.
 #[no_mangle]
 pub unsafe extern "C" fn Game_SetupClass(id: c_int) -> c_int {
-    if Game_ClassAvailable(id) != 0 {
-        id
-    } else if gameflags & OLD_DEMO != 0 {
-        PALADIN
-    } else {
-        Game_ClassLimit(1)
-    }
+    // SAFETY: no concurrent mount change.
+    rules::setup(unsafe { gameflags }, id)
 }
+
+/// # Safety
+/// Serialize with filesystem changes on the engine thread.
 #[no_mangle]
 pub unsafe extern "C" fn Game_NextClass(id: c_int, direction: c_int, limit: c_int) -> c_int {
-    if gameflags & OLD_DEMO != 0 {
-        return if id == PALADIN { ASSASSIN } else { PALADIN };
-    }
-    if direction < 0 {
-        if id <= 1 || id > limit {
-            limit
-        } else {
-            id - 1
-        }
-    } else if id < 1 || id >= limit {
-        1
-    } else {
-        id + 1
-    }
+    // SAFETY: no concurrent mount change.
+    rules::next(unsafe { gameflags }, id, direction, limit)
 }

@@ -40,6 +40,8 @@
 //     `chokecount++' past INT_MAX and `playerclass << 5' overflowing (both
 //     wrap), and the float conversions above.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_int, c_uint};
 use core::mem::MaybeUninit;
 
@@ -215,211 +217,350 @@ const MODEL_NAMES: [&core::ffi::CStr; 8] = [
     c"models/vindsht1.mdl",
 ];
 
-#[inline(always)]
-unsafe fn facts() -> &'static TargetFacts {
-    &*(&raw const SvSendHw_TargetFacts)
+#[forbid(unsafe_code)]
+mod frame {
+    use super::{c_int, cvt_c, Vec3};
+
+    pub(super) fn target_distance(dist: f32) -> c_int {
+        if dist < 255.0 { cvt_c(dist) } else { 255 }
+    }
+
+    pub(super) fn tracked_slot(spectator: c_int, track: c_int) -> Option<usize> {
+        (spectator != 0 && track > 0).then(|| (track - 1) as usize)
+    }
+
+    pub(super) fn class_level(class: c_int, level: f32) -> c_int {
+        class.wrapping_shl(5) | (cvt_c(level) & 31)
+    }
+
+    pub(super) fn piv_due(time: f64, next: f64) -> bool {
+        time - next >= 1.0
+    }
+
+    // VectorNormalize's return uses a float dot product promoted for sqrt.
+    pub(super) fn distance_squared(to: Vec3, from: Vec3) -> f64 {
+        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f64
+    }
 }
 
 #[inline(always)]
-unsafe fn at<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.add(offset).cast()
+fn facts() -> &'static TargetFacts {
+    // SAFETY: sv_send_hw_target.c defines a process-lifetime const table.
+    // This reference does not borrow any of its mutable pointer targets.
+    unsafe { &SvSendHw_TargetFacts }
 }
 
 #[inline(always)]
-unsafe fn client(i: usize) -> *mut u8 {
+fn at<T>(base: *mut u8, offset: usize) -> *mut T {
+    base.wrapping_add(offset).cast()
+}
+
+#[inline(always)]
+fn client(i: usize) -> *mut u8 {
     let f = facts();
     f.clients.wrapping_add(i * f.client_size)
 }
 
+/// # Safety
+/// `cl` must point at a live client with an initialized edict pointer.
 #[inline(always)]
 unsafe fn edict_of(cl: *mut u8) -> *mut u8 {
-    *at::<*mut u8>(cl, facts().edict)
+    // SAFETY: the target locates client_t::edict within this slot.
+    unsafe { *at::<*mut u8>(cl, facts().edict) }
 }
 
 // client_state_t has no negative enumerator, so C compares it unsigned.
+/// # Safety
+/// `cl` must point at a live client slot with initialized state.
 #[inline(always)]
 unsafe fn state(cl: *mut u8) -> c_uint {
-    *at::<c_uint>(cl, facts().state)
+    // SAFETY: the target asserts the state has the width of a C int.
+    unsafe { *at::<c_uint>(cl, facts().state) }
 }
 
 #[inline(always)]
-unsafe fn message(cl: *mut u8) -> *mut SizeBufC {
+fn message(cl: *mut u8) -> *mut SizeBufC {
     at(cl, facts().message)
 }
 
+/// # Safety
+/// Run on the server thread with writable model slots and a map precache
+/// initialized up to its first null entry or the target's model limit.
 #[no_mangle]
 pub unsafe extern "C" fn SV_FindModelNumbers() {
     let f = facts();
     let slots = [
         f.players,
-        f.players.add(1),
-        f.players.add(2),
-        f.players.add(3),
-        f.players.add(4),
+        f.players.wrapping_add(1),
+        f.players.wrapping_add(2),
+        f.players.wrapping_add(3),
+        f.players.wrapping_add(4),
         f.missile,
         f.raven,
         f.raven2,
     ];
     for slot in slots {
-        *slot = -1;
+        // SAFETY: these are the first five of six player slots and three
+        // projectile globals, all writable during map setup.
+        unsafe { *slot = -1; }
     }
     for i in 0..f.max_models {
-        let name = *f.models.add(i as usize);
+        // SAFETY: max_models is the precache's declared capacity.
+        let name = unsafe { *f.models.add(i as usize) };
         if name.is_null() {
             break;
         }
         for (model, slot) in MODEL_NAMES.iter().zip(slots) {
-            if strcmp(name, model.as_ptr()) == 0 {
-                *slot = i;
+            // SAFETY: both names are terminated and live during comparison.
+            if unsafe { strcmp(name, model.as_ptr()) } == 0 {
+                // SAFETY: the slot comes from the same writable table above.
+                unsafe { *slot = i };
             }
         }
     }
 }
 
+/// # Safety
+/// `cl`, its edict and any damage inflictor must be live server records;
+/// `msg` must stay writable across individual writes and overflow callbacks.
 #[no_mangle]
 pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut SizeBufC) {
     let f = facts();
-    let ent = edict_of(cl);
+    // SAFETY: the caller supplies a client with an initialized edict.
+    let ent = unsafe { edict_of(cl) };
 
     let choke = at::<c_int>(cl, f.chokecount);
-    if *choke != 0 {
-        MSG_WriteByte(msg, f.choke);
-        MSG_WriteByte(msg, *choke);
-        *choke = 0;
+    // SAFETY: the target locates the counter in the live client.
+    if unsafe { *choke } != 0 {
+        // SAFETY: reload after the opcode write, then consume the counter.
+        unsafe {
+            MSG_WriteByte(msg, f.choke);
+            MSG_WriteByte(msg, *choke);
+            *choke = 0;
+        }
     }
 
     let take = at::<f32>(ent, f.dmg_take);
     let save = at::<f32>(ent, f.dmg_save);
-    crate::sv_clientdata::write_damage(msg, f.damage, save, take, || {
-        let other = (*f.edicts).offset(*at::<c_int>(ent, f.dmg_inflictor) as isize);
-        (at::<Vec3>(other, f.origin), at::<Vec3>(other, f.mins), at::<Vec3>(other, f.maxs))
-    });
+    let inflictor = || -> (*const Vec3, *const Vec3, *const Vec3) {
+        // SAFETY: only called for pending damage, when the VM byte offset
+        // addresses a live inflictor in the edict allocation.
+        let other = unsafe { (*f.edicts).offset(*at::<c_int>(ent, f.dmg_inflictor) as isize) };
+        (at(other, f.origin), at(other, f.mins), at(other, f.maxs))
+    };
+    // SAFETY: save/take and the inflictor vectors survive each msg write.
+    unsafe { sv_clientdata::write_damage(msg, f.damage, save, take, inflictor) };
 
     let fixangle = at::<f32>(ent, f.fixangle);
-    if *fixangle != 0.0 {
-        crate::sv_clientdata::write_setangle(
-            msg,
-            f.setangle,
-            fixangle,
-            at::<Vec3>(ent, f.angles),
-            |angle| MSG_WriteAngle(msg, angle),
-        );
+    // SAFETY: fixangle belongs to the same live edict.
+    if unsafe { *fixangle } != 0.0 {
+        // SAFETY: the edict holds all three angles and the writable flag;
+        // each synchronous angle write uses the caller's live sizebuf.
+        unsafe {
+            sv_clientdata::write_setangle(
+                msg,
+                f.setangle,
+                fixangle,
+                at::<Vec3>(ent, f.angles),
+                |angle| MSG_WriteAngle(msg, angle),
+            );
+        }
     }
 
-    let dist = *at::<f32>(ent, f.targ_dist);
+    // SAFETY: the target distance is an initialized VM float.
+    let dist = unsafe { *at::<f32>(ent, f.targ_dist) };
     if dist != 0.0 {
-        MSG_WriteByte(msg, f.target);
-        MSG_WriteByte(msg, cvt_c(*at::<f32>(ent, f.targ_ang)));
-        MSG_WriteByte(msg, cvt_c(*at::<f32>(ent, f.targ_pitch)));
-        MSG_WriteByte(msg, if dist < 255.0 { cvt_c(dist) } else { 255 });
+        // SAFETY: msg and ent remain live; only distance is sampled before
+        // writing the opcode, the two angles are loaded at their wire slots.
+        unsafe {
+            MSG_WriteByte(msg, f.target);
+            MSG_WriteByte(msg, cvt_c(*at::<f32>(ent, f.targ_ang)));
+            MSG_WriteByte(msg, cvt_c(*at::<f32>(ent, f.targ_pitch)));
+            MSG_WriteByte(msg, frame::target_distance(dist));
+        }
     }
 }
 
+/// # Safety
+/// `cl` must be spawned, with live stats, reliable buffer and VM state.
+/// Positive spectator tracks must name live slots with initialized edicts.
 unsafe fn update_client_stats(cl: *mut u8) -> VmResult<()> {
     let f = facts();
-    let mut ent = edict_of(cl);
+    // SAFETY: the spawned slot has a live edict.
+    let mut ent = unsafe { edict_of(cl) };
 
     // A spectator tracking a player gets that player's status bar.
-    let track = *at::<c_int>(cl, f.spec_track);
-    if *at::<c_int>(cl, f.spectator) != 0 && track > 0 {
-        ent = edict_of(client((track - 1) as usize));
+    // SAFETY: both fields are target ints in this client.
+    let (track, spectator) = unsafe {
+        (*at::<c_int>(cl, f.spec_track), *at::<c_int>(cl, f.spectator))
+    };
+    if let Some(slot) = frame::tracked_slot(spectator, track) {
+        // SAFETY: the caller guarantees the one-based track is valid.
+        ent = unsafe { edict_of(client(slot)) };
     }
 
     // Every other stat is a constant zero in HexenWorld.
-    let name = PR_GetString(*at::<c_int>(ent, f.weaponmodel));
-    let weapon = model_index(name)?;
+    // SAFETY: the live edict supplies a VM string handle. Its resolved C
+    // string is consumed immediately, before any other engine call.
+    let weapon = unsafe {
+        let name = PR_GetString(*at::<c_int>(ent, f.weaponmodel));
+        model_index(name)?
+    };
 
     let msg = message(cl);
     let current = at::<c_int>(cl, f.stats);
     for i in 0..MAX_CL_STATS {
         let stat = if i == f.stat_weapon as usize { weapon } else { 0 };
-        if crate::sv_stats::update(&mut *current.add(i), stat, false) {
+        // SAFETY: the target asserts MAX_CL_STATS slots. The short exclusive
+        // borrow ends before any message write can reenter the engine.
+        let changed = unsafe { crate::sv_stats::update(&mut *current.add(i), stat, false) };
+        if changed {
             if (0..=255).contains(&stat) {
-                MSG_WriteByte(msg, f.stat);
-                MSG_WriteByte(msg, i as c_int);
-                MSG_WriteByte(msg, stat);
+                // SAFETY: the reliable sizebuf stays live through these writes.
+                unsafe {
+                    MSG_WriteByte(msg, f.stat);
+                    MSG_WriteByte(msg, i as c_int);
+                    MSG_WriteByte(msg, stat);
+                }
             } else {
-                crate::sv_stats::write_long(|| msg, f.stat_long, i as c_int, || stat);
+                // SAFETY: the same buffer remains writable for a long stat.
+                unsafe { crate::sv_stats::write_long(|| msg, f.stat_long, i as c_int, || stat) };
             }
         }
     }
     Ok(())
 }
 
+/// # Safety
+/// `cl` must be a spawned client satisfying both clientdata and stats
+/// contracts, with a live channel, terminated name and initialized datagram.
+/// Engine calls must consume stack buffers synchronously.
 unsafe fn send_client_datagram(cl: *mut u8) -> VmResult<()> {
     let f = facts();
     let mut buf = MaybeUninit::<[u8; MAX_DATAGRAM as usize]>::uninit();
     let mut msg = MaybeUninit::<SizeBufC>::uninit();
     let data = buf.as_mut_ptr().cast::<u8>();
     let msg = msg.as_mut_ptr();
-    SZ_Init(msg, data, MAX_DATAGRAM);
-    (*msg).allowoverflow = 1;
+    // SAFETY: the two disjoint stack allocations cover the descriptor and
+    // exactly MAX_DATAGRAM bytes; only the initialized prefix is transmitted.
+    unsafe {
+        SZ_Init(msg, data, MAX_DATAGRAM);
+        (*msg).allowoverflow = 1;
+    }
 
-    SV_WriteClientdataToMessage(cl, msg);
-    SV_WriteEntitiesToClient(cl, msg);
+    // SAFETY: the spawned client and its entity frame are live. Neither
+    // encoder retains the initialized message beyond the call.
+    unsafe {
+        SV_WriteClientdataToMessage(cl, msg);
+        SV_WriteEntitiesToClient(cl, msg);
+    }
 
     let datagram = at::<SizeBufC>(cl, f.client_datagram);
     let name = at::<c_char>(cl, f.name);
-    if (*datagram).overflowed != 0 {
-        CON_Printf(f.normal, c"WARNING: datagram overflowed for %s\n".as_ptr(), name);
+    // SAFETY: the client owns this initialized sizebuf.
+    if unsafe { (*datagram).overflowed } != 0 {
+        // SAFETY: the client's name is a live C string for %s.
+        unsafe { CON_Printf(f.normal, c"WARNING: datagram overflowed for %s\n".as_ptr(), name) };
     } else {
-        sv_clientdata::append(msg, datagram);
+        // SAFETY: the staged bytes are disjoint from the stack buffer.
+        unsafe { sv_clientdata::append(msg, datagram) };
     }
-    SZ_Clear(datagram);
+    // SAFETY: the client's datagram remains writable after callbacks.
+    unsafe { SZ_Clear(datagram) };
 
     let chan = at(cl, f.netchan);
-    if Netchan_CanReliable(chan) != 0 {
-        update_client_stats(cl)?;
+    // SAFETY: chan is the live client's embedded channel.
+    if unsafe { Netchan_CanReliable(chan) } != 0 {
+        // SAFETY: the caller supplies the spawned client and tracking state.
+        unsafe { update_client_stats(cl) }?;
     }
 
-    if (*msg).overflowed != 0 {
-        CON_Printf(f.normal, c"WARNING: msg overflowed for %s\n".as_ptr(), name);
-        SZ_Clear(msg);
+    // SAFETY: SZ_Init initialized msg above.
+    if unsafe { (*msg).overflowed } != 0 {
+        // SAFETY: name is terminated and msg still refers to stack storage.
+        unsafe {
+            CON_Printf(f.normal, c"WARNING: msg overflowed for %s\n".as_ptr(), name);
+            SZ_Clear(msg);
+        }
     }
 
-    Netchan_Transmit(chan, (*msg).cursize, data);
+    // SAFETY: cursize describes the written prefix, consumed synchronously.
+    unsafe { Netchan_Transmit(chan, (*msg).cursize, data) };
     Ok(())
 }
 
+/// # Safety
+/// `ent` must be a readable player edict.
 unsafe fn valid_to_show_name(ent: *mut u8) -> bool {
     let f = facts();
-    *at::<f32>(ent, f.deadflag) == 0.0 && cvt_c(*at::<f32>(ent, f.effects)) & f.nodraw == 0
+    // SAFETY: both float fields are in the supplied player edict.
+    let dead = unsafe { *at::<f32>(ent, f.deadflag) };
+    dead == 0.0 && cvt_c(unsafe { *at::<f32>(ent, f.effects) }) & f.nodraw == 0
 }
 
+/// # Safety
+/// `cl` must be a live client slot.
+unsafe fn player(cl: *mut u8) -> bool {
+    let f = facts();
+    // SAFETY: state is initialized for all slots, spectator for spawned ones.
+    unsafe { state(cl) == f.spawned as c_uint && *at::<c_int>(cl, f.spectator) == 0 }
+}
+
+/// # Safety
+/// Run on the server thread with a loaded world, 32 live slots and valid
+/// player edicts. Trace callbacks must leave host_client pointing at a live
+/// player with enough subsequent slots for the remainder of the walk.
 unsafe fn update_piv() {
     let f = facts();
     let hc = f.host_client;
 
-    *hc = client(0);
+    // SAFETY: this thread owns the host cursor and client array.
+    unsafe { *hc = client(0) };
     for _ in 0..MAX_CLIENTS {
-        *at::<c_uint>(*hc, f.piv) = 0;
-        *hc = (*hc).wrapping_add(f.client_size);
+        // SAFETY: one slot per iteration; the one-past cursor is never read.
+        unsafe {
+            *at::<c_uint>(*hc, f.piv) = 0;
+            *hc = (*hc).wrapping_add(f.client_size);
+        }
     }
 
-    *hc = client(0);
+    // SAFETY: reset the server-owned cursor before the second walk.
+    unsafe { *hc = client(0) };
     for i in 0..MAX_CLIENTS {
-        if state(*hc) == f.spawned as c_uint && *at::<c_int>(*hc, f.spectator) == 0 {
-            let mut org1 = *at::<Vec3>(edict_of(*hc), f.origin);
+        // SAFETY: the cursor points to a live slot on each iteration.
+        if unsafe { player(*hc) } {
+            // SAFETY: the spawned player's edict has a three-float origin.
+            let mut org1 = unsafe { *at::<Vec3>(edict_of(*hc), f.origin) };
             org1[2] += 24.0;
 
-            let hull = at::<f32>(edict_of(*hc), f.hull);
-            let save_hull = *hull;
-            *hull = 0.0;
+            // SAFETY: temporarily select the point hull in the live edict.
+            let save_hull = unsafe {
+                let hull = at::<f32>(edict_of(*hc), f.hull);
+                let saved = *hull;
+                *hull = 0.0;
+                saved
+            };
 
             // C starts the partner walk from host_client, not from svs.clients.
-            let mut other = *hc;
+            // SAFETY: the current cursor starts a valid remaining slot range.
+            let mut other = unsafe { *hc };
             for j in i + 1..MAX_CLIENTS {
                 other = other.wrapping_add(f.client_size);
-                if state(other) != f.spawned as c_uint || *at::<c_int>(other, f.spectator) != 0 {
+                // SAFETY: j advances within that range, independent of callbacks.
+                if !unsafe { player(other) } {
                     continue;
                 }
 
-                let to = *at::<Vec3>(edict_of(other), f.origin);
-                let from = *at::<Vec3>(edict_of(*hc), f.origin);
-                let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-                // VectorNormalize's return; the normalized vector is unused.
-                let dist = sqrt((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f64) as f32;
-                if dist > *f.name_distance {
+                // SAFETY: both players have live edicts. Reload host_client
+                // after any preceding trace rather than retaining its origin.
+                let (to, from) = unsafe {
+                    (*at::<Vec3>(edict_of(other), f.origin), *at::<Vec3>(edict_of(*hc), f.origin))
+                };
+                let squared = frame::distance_squared(to, from);
+                // SAFETY: libm accepts every double, and the name cvar is live.
+                let (dist, limit) = unsafe { (sqrt(squared) as f32, *f.name_distance) };
+                if dist > limit {
                     continue;
                 }
 
@@ -427,164 +568,274 @@ unsafe fn update_piv() {
                 org2[2] += 24.0;
 
                 let origin = (&raw mut vec3_origin).cast::<f32>();
-                let trace = SV_Move(org1.as_mut_ptr(), origin, origin, org2.as_mut_ptr(), 0, edict_of(*hc));
-                if trace.ent == edict_of(other).cast() {
-                    if valid_to_show_name(edict_of(other)) {
-                        *at::<c_uint>(*hc, f.piv) |= 1 << j;
+                // SAFETY: both stack points and the shared zero bounds are
+                // valid for a synchronous trace through the loaded world.
+                let trace = unsafe {
+                    SV_Move(org1.as_mut_ptr(), origin, origin, org2.as_mut_ptr(), 0, edict_of(*hc))
+                };
+                // SAFETY: the partner slot and its edict survive SV_Move.
+                let partner = unsafe { edict_of(other) };
+                if trace.ent == partner.cast() {
+                    // SAFETY: test the live partner before updating the
+                    // post-callback host slot, not the original trace source.
+                    if unsafe { valid_to_show_name(partner) } {
+                        // SAFETY: the cursor again names a writable slot.
+                        unsafe { *at::<c_uint>(*hc, f.piv) |= 1 << j };
                     }
-                    if valid_to_show_name(edict_of(*hc)) {
-                        *at::<c_uint>(other, f.piv) |= 1 << i;
+                    // SAFETY: the current host edict remains readable.
+                    if unsafe { valid_to_show_name(edict_of(*hc)) } {
+                        // SAFETY: other retains the writable partner slot.
+                        unsafe { *at::<c_uint>(other, f.piv) |= 1 << i };
                     }
                 }
             }
-            *at::<f32>(edict_of(*hc), f.hull) = save_hull;
+            // SAFETY: restore through the current host's live edict.
+            unsafe { *at::<f32>(edict_of(*hc), f.hull) = save_hull };
         }
-        *hc = (*hc).wrapping_add(f.client_size);
+        // SAFETY: only this thread advances the cursor between callbacks.
+        unsafe { *hc = (*hc).wrapping_add(f.client_size) };
     }
 }
 
+/// # Safety
+/// `msg` must remain writable. The current host must have a live edict
+/// across writes; siege loss globals are either absent or both readable.
+unsafe fn write_score_extra(msg: *mut SizeBufC) {
+    let f = facts();
+    let hc = f.host_client;
+    // SAFETY: resolve the current player after the preceding score writes.
+    let (class, level) = unsafe {
+        (*at::<c_int>(*hc, f.playerclass), *at::<f32>(edict_of(*hc), f.level))
+    };
+    // SAFETY: msg is the live recipient's reliable buffer.
+    unsafe { MSG_WriteByte(msg, frame::class_level(class, level)) };
+    // SAFETY: the mode and loss pointer slots are server globals.
+    if unsafe { *f.dm_mode == f.siege && !(*f.def_losses).is_null() } {
+        // SAFETY: siege supplies the pair. Load each after the previous write.
+        unsafe {
+            MSG_WriteByte(msg, f.siege_losses);
+            MSG_WriteByte(msg, cvt_c(**f.def_losses));
+            MSG_WriteByte(msg, cvt_c(**f.att_losses));
+        }
+    }
+}
+
+/// # Safety
+/// `send_client_messages`'s server state must be live, including both
+/// staging buffers, connected channels and the cursor contract of `update_piv`.
 unsafe fn update_to_reliable_messages() {
     let f = facts();
     let hc = f.host_client;
     let recipients = || {
         (0..MAX_CLIENTS).filter_map(|j| {
             let cl = client(j);
-            (state(cl) >= f.connected as c_uint).then(|| (cl, message(cl)))
+            // SAFETY: j indexes the fixed client array; read state lazily
+            // since a previous recipient's write can change it.
+            (unsafe { state(cl) } >= f.connected as c_uint).then(|| (cl, message(cl)))
         })
     };
 
-    let check_piv = *f.time - *f.next_piv >= 1.0;
+    // SAFETY: both clock fields are doubles in this server's live state.
+    let time = unsafe { *f.time };
+    let check_piv = frame::piv_due(time, unsafe { *f.next_piv });
     if check_piv {
-        *f.next_piv = *f.time + 1.0;
-        update_piv();
+        // SAFETY: publish the new deadline before any trace callback.
+        unsafe {
+            *f.next_piv = time + 1.0;
+            update_piv();
+        }
     }
 
-    *hc = client(0);
+    // SAFETY: the server thread owns the host cursor.
+    unsafe { *hc = client(0) };
     for i in 0..MAX_CLIENTS {
-        if state(*hc) == f.spawned as c_uint {
-            let sendinfo = at::<c_int>(*hc, f.sendinfo);
-            if *sendinfo != 0 {
-                *sendinfo = 0;
-                SV_FullClientUpdate(*hc, f.reliable);
+        // SAFETY: each cursor value at loop entry denotes a live slot.
+        if unsafe { state(*hc) } == f.spawned as c_uint {
+            // SAFETY: this spawned slot has an initialized sendinfo flag.
+            let sendinfo = unsafe { at::<c_int>(*hc, f.sendinfo) };
+            if unsafe { *sendinfo } != 0 {
+                // SAFETY: consume the request before the callback writes
+                // to the live server staging buffer.
+                unsafe {
+                    *sendinfo = 0;
+                    SV_FullClientUpdate(*hc, f.reliable);
+                }
             }
 
-            sv_clientdata::update_frags(
-                f.dminfo,
-                i as c_int,
-                || at::<c_int>(*hc, f.old_frags),
-                || *at::<f32>(edict_of(*hc), f.frags),
-                recipients().map(|(_, msg)| msg),
-                |msg| {
-                    let class = (*at::<c_int>(*hc, f.playerclass)).wrapping_shl(5);
-                    MSG_WriteByte(msg, class | (cvt_c(*at::<f32>(edict_of(*hc), f.level)) & 31));
-
-                    if *f.dm_mode == f.siege && !(*f.def_losses).is_null() {
-                        MSG_WriteByte(msg, f.siege_losses);
-                        MSG_WriteByte(msg, cvt_c(**f.def_losses));
-                        MSG_WriteByte(msg, cvt_c(**f.att_losses));
-                    }
-                },
-            );
-
-            SV_WriteInventory(*hc, edict_of(*hc), message(*hc));
-
-            if check_piv && *at::<c_uint>(*hc, f.piv) != *at::<c_uint>(*hc, f.last_piv) {
-                MSG_WriteByte(message(*hc), f.update_piv);
-                MSG_WriteLong(message(*hc), *at::<c_uint>(*hc, f.piv) as c_int);
-                *at::<c_uint>(*hc, f.last_piv) = *at::<c_uint>(*hc, f.piv);
+            // SAFETY: each closure resolves the cursor afresh. The server
+            // guarantees a live player and edict after each recipient write.
+            let cached = || unsafe { at::<c_int>(*hc, f.old_frags) };
+            let frags = || unsafe { *at::<f32>(edict_of(*hc), f.frags) };
+            // SAFETY: connected recipients supply live reliable buffers;
+            // the callbacks access current host fields, not borrowed state.
+            unsafe {
+                sv_clientdata::update_frags(
+                    f.dminfo,
+                    i as c_int,
+                    cached,
+                    frags,
+                    recipients().map(|(_, msg)| msg),
+                    |msg| write_score_extra(msg),
+                );
             }
 
-            let ent = edict_of(*hc);
+            // SAFETY: all three arguments belong to the current spawned slot.
+            unsafe { SV_WriteInventory(*hc, edict_of(*hc), message(*hc)) };
+
+            // SAFETY: the post-inventory host has initialized PIV fields.
+            if check_piv && unsafe { *at::<c_uint>(*hc, f.piv) != *at::<c_uint>(*hc, f.last_piv) } {
+                // SAFETY: reload the host, message and masks after each write.
+                unsafe {
+                    MSG_WriteByte(message(*hc), f.update_piv);
+                    MSG_WriteLong(message(*hc), *at::<c_uint>(*hc, f.piv) as c_int);
+                    *at::<c_uint>(*hc, f.last_piv) = *at::<c_uint>(*hc, f.piv);
+                }
+            }
+
+            // SAFETY: this edict stays live for both field lookups.
+            let ent = unsafe { edict_of(*hc) };
             for (field, offset, opcode) in [(c"gravity", f.entgravity, f.gravity), (c"maxspeed", f.maxspeed, f.speed)] {
-                let val = GetEdictFieldValue(ent, field.as_ptr());
-                if !val.is_null() && *at::<f32>(*hc, offset) != *val {
-                    *at::<f32>(*hc, offset) = *val;
-                    MSG_WriteByte(message(*hc), opcode);
-                    MSG_WriteFloat(message(*hc), *at::<f32>(*hc, offset));
+                // SAFETY: the VM gets a live edict and a static field name.
+                let val = unsafe { GetEdictFieldValue(ent, field.as_ptr()) };
+                // SAFETY: a found field is readable until the next engine
+                // call, and the callback leaves a valid host slot.
+                if !val.is_null() && unsafe { *at::<f32>(*hc, offset) != *val } {
+                    // SAFETY: commit before writing, then reload the current
+                    // host cache, never the transient VM pointer.
+                    unsafe {
+                        *at::<f32>(*hc, offset) = *val;
+                        MSG_WriteByte(message(*hc), opcode);
+                        MSG_WriteFloat(message(*hc), *at::<f32>(*hc, offset));
+                    }
                 }
             }
         }
-        *hc = (*hc).wrapping_add(f.client_size);
+        // SAFETY: advance the server-owned cursor from its post-callback value.
+        unsafe { *hc = (*hc).wrapping_add(f.client_size) };
     }
 
-    if (*f.datagram).overflowed != 0 {
+    // SAFETY: datagram is the initialized server staging buffer.
+    if unsafe { (*f.datagram).overflowed } != 0 {
+        // SAFETY: discard its failed contents before copying to clients.
+        unsafe { SZ_Clear(f.datagram) };
+    }
+
+    let stage_datagram = |cl| {
+        // SAFETY: recipients yields live slots; recheck after reliable delivery.
+        if unsafe { state(cl) } == f.spawned as c_uint {
+            // SAFETY: the spawned client's datagram and server stage are disjoint.
+            unsafe { sv_clientdata::append(at(cl, f.client_datagram), f.datagram) };
+        }
+    };
+    // SAFETY: both server stages remain live and distinct from client buffers
+    // until the last recipient has received its reliable and datagram writes.
+    unsafe {
+        sv_clientdata::distribute(f.reliable, recipients(), stage_datagram);
         SZ_Clear(f.datagram);
     }
-
-    sv_clientdata::distribute(f.reliable, recipients(), |cl| {
-        if state(cl) == f.spawned as c_uint {
-            sv_clientdata::append(at(cl, f.client_datagram), f.datagram);
-        }
-    });
-    SZ_Clear(f.datagram);
 }
 
+/// # Safety
+/// The VM edict array must be writable for num_edicts slots at edict_size
+/// stride, including each slot's effects and weapon sound fields.
 unsafe fn cleanup_ents() {
     let f = facts();
-    crate::sv_cleanup::clear_transients(
-        *f.edicts,
-        *f.num_edicts,
-        *f.edict_size as usize,
-        f.muzzleflash,
-        |ent| (at(ent, f.effects), Some(at(ent, f.wpn_sound))),
-    );
+    // SAFETY: all three globals describe the same live VM allocation.
+    let (edicts, count, stride) = unsafe { (*f.edicts, *f.num_edicts, *f.edict_size as usize) };
+    // SAFETY: the target exposes aligned float fields inside each slot.
+    unsafe {
+        crate::sv_cleanup::clear_transients(edicts, count, stride, f.muzzleflash,
+            |ent| (at(ent, f.effects), Some(at(ent, f.wpn_sound))));
+    }
 }
 
 crate::vm_export!(SV_SendClientMessages, SV_TrySendClientMessages, send_client_messages());
 
+/// # Safety
+/// Run on the server thread with 32 live slots, initialized channels and
+/// buffers, and a loaded world and VM. Spawned clients and positive tracks
+/// require live player edicts. Callbacks must preserve these allocations and
+/// leave host_client valid for the remaining walk, even when changing slots.
 pub(crate) unsafe fn send_client_messages() -> VmResult<()> {
     let f = facts();
-    update_to_reliable_messages();
+    // SAFETY: the live frame supplies the clients, VM and staging buffers.
+    unsafe { update_to_reliable_messages() };
 
     for i in 0..MAX_CLIENTS {
         let c = client(i);
-        if state(c) == 0 {
+        // SAFETY: i is bounded by the target's fixed client capacity.
+        if unsafe { state(c) } == 0 {
             continue;
         }
-        if (*message(c)).overflowed != 0 {
-            SZ_Clear(message(c));
-            SZ_Clear(at(c, f.client_datagram));
+        // SAFETY: every non-free slot has an initialized reliable buffer.
+        if unsafe { (*message(c)).overflowed } != 0 {
+            // SAFETY: both buffers belong to the live client and may be reset.
+            unsafe {
+                SZ_Clear(message(c));
+                SZ_Clear(at(c, f.client_datagram));
+            }
             let name = at::<c_char>(c, f.name);
-            SV_BroadcastPrintf(f.high, c"%s overflowed\n".as_ptr(), name);
-            CON_Printf(f.normal, c"WARNING: reliable overflow for %s\n".as_ptr(), name);
-            drop_client(c)?;
-            *at::<c_int>(c, f.send_message) = 1;
-            // Do not choke the disconnect.
-            *at::<f64>(c, f.cleartime) = 0.0;
+            // SAFETY: name stays terminated across both diagnostics. The
+            // drop callback receives a live slot and may cancel the frame.
+            unsafe {
+                SV_BroadcastPrintf(f.high, c"%s overflowed\n".as_ptr(), name);
+                CON_Printf(f.normal, c"WARNING: reliable overflow for %s\n".as_ptr(), name);
+                drop_client(c)?;
+            }
+            // SAFETY: dropping does not deallocate the slot or its channel.
+            unsafe {
+                *at::<c_int>(c, f.send_message) = 1;
+                // Do not choke the disconnect.
+                *at::<f64>(c, f.cleartime) = 0.0;
+            }
         }
 
         let send = at::<c_int>(c, f.send_message);
-        if *send == 0 {
+        // SAFETY: the send flag is initialized even for zombie slots.
+        if unsafe { *send } == 0 {
             continue;
         }
-        *send = 0;
-        if Netchan_CanPacket(at(c, f.netchan)) == 0 {
+        // SAFETY: consume the request before asking the embedded channel.
+        let can_packet = unsafe {
+            *send = 0;
+            Netchan_CanPacket(at(c, f.netchan))
+        };
+        if can_packet == 0 {
             let choke = at::<c_int>(c, f.chokecount);
-            *choke = (*choke).wrapping_add(1);
+            // SAFETY: the live client's choke counter is an initialized int.
+            unsafe { *choke = (*choke).wrapping_add(1) };
             continue;
         }
 
-        if state(c) == f.spawned as c_uint {
-            send_client_datagram(c)?;
+        // SAFETY: the channel query leaves this slot initialized.
+        if unsafe { state(c) } == f.spawned as c_uint {
+            // SAFETY: the spawned client satisfies the frame contract.
+            unsafe { send_client_datagram(c) }?;
         } else {
-            Netchan_Transmit(at(c, f.netchan), 0, core::ptr::null_mut());
+            // SAFETY: zero payload permits null data; the channel stays live.
+            unsafe { Netchan_Transmit(at(c, f.netchan), 0, core::ptr::null_mut()) };
         }
     }
 
-    cleanup_ents();
+    // SAFETY: the VM edict allocation survives a completed send pass.
+    unsafe { cleanup_ents() };
     Ok(())
 }
 
 crate::vm_export!(SV_SendMessagesToAll, SV_TrySendMessagesToAll, send_messages_to_all());
 
+/// # Safety
+/// Same live server state and callback requirements as `send_client_messages`.
 pub(crate) unsafe fn send_messages_to_all() -> VmResult<()> {
     let f = facts();
     for i in 0..MAX_CLIENTS {
         let c = client(i);
-        if state(c) != 0 {
-            *at::<c_int>(c, f.send_message) = 1;
+        // SAFETY: i indexes the server's fixed client array.
+        if unsafe { state(c) } != 0 {
+            // SAFETY: every non-free slot has a writable send flag.
+            unsafe { *at::<c_int>(c, f.send_message) = 1 };
         }
     }
-    send_client_messages()?;
-    Ok(())
+    // SAFETY: setting send flags preserves the caller's frame invariants.
+    unsafe { send_client_messages() }
 }

@@ -5,6 +5,8 @@
 // Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![forbid(unsafe_code)]
+
 /// protocol.h's `entity_state_t`: an edict's baseline.
 #[repr(C)]
 #[derive(Clone, Copy)]

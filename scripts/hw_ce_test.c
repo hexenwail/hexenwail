@@ -3,23 +3,22 @@
  * (engine/hexen2/cl_hw_effects.inc).  GitHub #213.
  *
  * Companion to scripts/hw_tent_test.c, same duty for a different message
- * family: consume every svc_start_effect / svc_update_effect /
- * svc_turn_effect / svc_multieffect payload exactly.  One byte short or
+ * family: consume start payloads and update/multieffect headers exactly.
+ * One byte short or
  * long and everything after it in the packet -- reliable svc_update_inv
  * included -- is misread or dropped.
  *
  * Each case builds the payload the way the engine's server writes it
- * (SV_SendEffect in engine/rust/src/sv_effect_hw.rs, PF_updateeffect and
- * PF_turneffect in h2shared/pr_cmds.c, SV_ParseMultiEffect in
- * sv_effect_hw.rs), appends a sentinel byte, parses, and checks the reader
- * stopped exactly on the sentinel.
+ * (SV_SendEffect in engine/rust/src/sv_effect_hw.rs and PF_updateeffect
+ * in h2shared/pr_cmds.c), appends a sentinel and checks the cursor.
+ * cl_entities/tests/effect_pool.c replays update, turn and multieffect payloads
+ * against the live Rust client archive.
  *
  * scripts/hw_ce_layout_check.py derives the same sizes independently by
  * walking those writers, so the sizes below are a second, hand-written
  * copy of the spec and the reader is checked twice.
  *
- * Build and run:
- *     cc -Wall -Wextra -o /tmp/hwcetest scripts/hw_ce_test.c && /tmp/hwcetest
+ * Build with cl_effect.rs as in the HexenWorld effect step of ci.yml.
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -96,13 +95,6 @@ static void HWCL_SkipCoords (int count)
 		MSG_ReadCoord ();
 }
 
-static void HWCL_ReadCoords (vec3_t coords)
-{
-	int i;
-	for (i = 0; i < 3; i++)
-		coords[i] = MSG_ReadCoord ();
-}
-
 static void HWCL_SkipAngles (int count)
 {
 	int i;
@@ -129,23 +121,12 @@ static void CL_ParseHWEffect (int type)
 	last_parse_type = type;
 }
 
-static int update_calls, last_update_type;
-static void CL_UpdateHWEffect (int idx, int type, int command, float value,
-		vec3_t angles, vec3_t origin, int extra)
+static int update_slot, update_wire;
+static void CL_UpdateHWEffect (int idx, int wire)
 {
-	(void)idx; (void)command; (void)value; (void)angles; (void)origin;
-	(void)extra;
-	update_calls++; last_update_type = type;
+	update_slot = idx;
+	update_wire = wire;
 }
-
-static int turn_calls;
-static void CL_TurnHWEffect (int idx, const vec3_t origin, const vec3_t velocity)
-{ (void)idx; (void)origin; (void)velocity; turn_calls++; }
-
-static int multi_calls;
-static void CL_MultiHWEffect (const vec3_t origin, const vec3_t velocity,
-		const int *slots)
-{ (void)origin; (void)velocity; (void)slots; multi_calls++; }
 
 static int dprintf_calls, printf_calls;
 static void Con_DPrintf (const char *fmt, ...) { (void)fmt; dprintf_calls++; }
@@ -154,9 +135,15 @@ static void Con_Printf (const char *fmt, ...) { (void)fmt; printf_calls++; }
 /* All current layouts have translations. Also exercise a client that
  * understands the volley wire format but has no crossbow renderer. */
 static int xbow_renderer = CE_HW_XBOWSHOOT;
-#undef CE_HW_XBOWSHOOT
-#define CE_HW_XBOWSHOOT xbow_renderer
+extern int HWCL_TranslateEffectType (int wire);
+static int available_renderer (int wire)
+{
+	int kind = HWCL_TranslateEffectType (wire);
+	return kind == CE_HW_XBOWSHOOT ? xbow_renderer : kind;
+}
+#define HWCL_TranslateEffectType available_renderer
 #include "../engine/hexen2/cl_hw_effects.inc"
+#undef HWCL_TranslateEffectType
 
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
@@ -175,7 +162,6 @@ static void reset (void)
 }
 
 static void put_byte (int b) { buf[buf_len++] = (unsigned char)b; }
-static void put_short (int s) { put_byte (s & 255); put_byte ((s >> 8) & 255); }
 static void put_bytes (int n, int v) { while (n-- > 0) put_byte (v); }
 
 static void expect (int cond, const char *what, int type)
@@ -431,54 +417,15 @@ static void test_start_unknown (void)
 
 static void test_update (void)
 {
-	int cmd, before;
-
-	/* CE_SCARABCHAIN (49): one short. */
-	reset ();
-	put_byte (3); put_byte (49);
-	put_short (17);
-	put_byte (SENTINEL);
-	run_exact (HWCL_ParseUpdateEffect (), 49, "update CE_SCARABCHAIN");
-
-	/* CE_HWSHEEPINATOR (44) / CE_HWXBOWSHOOT (52) / CE_HWDRILLA (54):
-	 * a command byte then a command-dependent tail. */
-	for (cmd = 0; cmd < 256; cmd++)
+	int before;
+	const int types[] = {49, 44, 52, 54};
+	for (int i = 0; i < 4; i++)
 	{
-		int t, types[2];
-		types[0] = 44; types[1] = 52;
-		for (t = 0; t < 2; t++)
-		{
-			reset ();
-			put_byte (3); put_byte (types[t]);
-			put_byte (cmd);
-			if (cmd & 1)
-				put_bytes (2, 1);		/* one coord */
-			else
-			{
-				put_bytes (2, 1);		/* two angles */
-				if (cmd & 128)
-					put_bytes (6, 1);	/* origin */
-			}
-			put_byte (SENTINEL);
-			run_exact (HWCL_ParseUpdateEffect (), types[t],
-					"update xbow/sheep command");
-		}
-
 		reset ();
-		put_byte (3); put_byte (54);
-		put_byte (cmd);
-		if (cmd == 0)
-		{
-			put_bytes (6, 1);			/* origin */
-			put_byte (1);			/* count */
-		}
-		else
-		{
-			put_bytes (2, 1);			/* two angles */
-			put_bytes (6, 1);			/* origin */
-		}
-		put_byte (SENTINEL);
-		run_exact (HWCL_ParseUpdateEffect (), 54, "update CE_HWDRILLA command");
+		put_byte (3); put_byte (types[i]); put_byte (SENTINEL);
+		run_exact (HWCL_ParseUpdateEffect (), types[i], "update header");
+		expect (update_slot == 3 && update_wire == types[i],
+			"update dispatch", types[i]);
 	}
 
 	/* Every other type: PF_updateeffect writes no payload at all, so the
@@ -517,33 +464,18 @@ static void test_update (void)
 }
 
 /* ------------------------------------------------------------------ */
-/* svc_turn_effect and svc_multieffect                                  */
+/* svc_multieffect                                                      */
 /* ------------------------------------------------------------------ */
-
-static void test_turn (void)
-{
-	/* PF_turneffect: index, sv.time float, origin, direction. */
-	reset ();
-	put_byte (3);
-	put_bytes (4, 1);		/* sv.time */
-	put_bytes (6, 1);		/* origin */
-	put_bytes (6, 1);		/* direction */
-	put_byte (SENTINEL);
-	run_exact (HWCL_ParseTurnEffect (), 62, "turn_effect");
-}
 
 static void test_multi (void)
 {
 	int before;
 
-	/* SV_ParseMultiEffect: type, origin, velocity, three slot indices. */
+	/* Type dispatch leaves the entire raven payload to Rust. */
 	reset ();
 	put_byte (53);			/* CE_HWRAVENPOWER */
-	put_bytes (6, 1);		/* origin */
-	put_bytes (6, 1);		/* velocity */
-	put_bytes (3, 7);		/* three effect slots */
 	put_byte (SENTINEL);
-	run_exact (HWCL_ParseMultiEffect (), 53, "multieffect CE_HWRAVENPOWER");
+	run_exact (HWCL_ReadMultiEffectType (), 53, "multieffect type");
 
 	/* Any other type is unreachable from a real server and has no knowable
 	 * length, so the reader must refuse loudly rather than guess. */
@@ -553,7 +485,7 @@ static void test_multi (void)
 	put_bytes (8, 1);
 	put_byte (SENTINEL);
 	checks++;
-	if (HWCL_ParseMultiEffect ())
+	if (HWCL_ReadMultiEffectType ())
 	{
 		failures++;
 		printf ("FAIL: multieffect accepted a non-CE_HWRAVENPOWER type\n");
@@ -568,11 +500,15 @@ static void test_multi (void)
 
 int main (void)
 {
+	for (int wire = -1; wire <= 255; ++wire)
+	{
+		int expected = wire >= 1 && wire <= 74 ? client_kind (wire) : CE_NONE;
+		expect (HWCL_TranslateEffectType (wire) == expected, "client effect ID", wire);
+	}
 	test_start_fixed ();
 	test_start_bolts ();
 	test_start_unknown ();
 	test_update ();
-	test_turn ();
 	test_multi ();
 
 	if (failures)
