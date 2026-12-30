@@ -44,7 +44,7 @@ fi
 mutants=(
     'wrong alias value offset|s/offset_of!\(CmdAliasC, value\)\n/offset_of!(CmdAliasC, value) + 1\n/'
     'short command buffer|s/64 \* 1024/16 * 1024/'
-    'split quoted semicolon|s/\(quotes & 1\) == 0/true/'
+    'split quoted semicolon|s/ && !quoted//'
     'drop inserted text|s/    Cbuf_AddText\(text\);/    Cbuf_AddText(c"".as_ptr());/'
     'token clamp off by one|s/CMD_ARGC < MAX_ARGS as c_int/CMD_ARGC < MAX_ARGS as c_int - 1/'
     'wrong borrowed args|s/CMD_ARGS = t;/CMD_ARGS = text;/'
@@ -63,7 +63,7 @@ mutants=(
     'wrong retail view|s/viewsize 110/viewsize 100/'
     'wrong config migration version|s/bgm_cfgversion 0/bgm_cfgversion 1/'
     'ignore callback cancellation|s/crate::vm_callback::status\(Cmd_TryInvoke\(f\)\)\?;/let _ = Cmd_TryInvoke(f);/'
-    'continue buffer after failure|s/execute_string\(linep, SRC_COMMAND\)\?;/let _ = execute_string(linep, SRC_COMMAND);/'
+    'continue buffer after failure|s/unsafe \{ execute_string\(line.as_ptr\(\).cast\(\), SRC_COMMAND\) \}\?;/let _ = unsafe { execute_string(line.as_ptr().cast(), SRC_COMMAND) };/'
 )
 survived=0
 for mutant in "${mutants[@]}"; do
