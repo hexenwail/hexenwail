@@ -101,8 +101,41 @@ extern "C" fn cube_beam(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryLightningBurst"]
-extern "C" fn try_lightning_burst(
+#[export_name = "HWCL_TryReadLightningBurst"]
+extern "C" fn try_read_lightning_burst(
+    kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
+    finish: extern "C" fn(*mut f32) -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    draw: extern "C" fn() -> i32, play: extern "C" fn(i32, &mut Vec3) -> i32,
+    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
+    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+    layer: extern "C" fn(i32, i32, &Vec3) -> i32,
+) -> i32 {
+    let mut pos = [0.0; 3];
+    // Sword sends the point first, radial lightning last. Hammer has no decal.
+    if kind == 50 { point(&mut pos); }
+    let entity = short();
+    if kind == 78 { point(&mut pos); }
+    if finish(if kind == 46 { core::ptr::null_mut() } else { pos.as_mut_ptr() }) == 0 { return 0; }
+
+    // Sword needs a visible caster only for its bolts, never for the shock.
+    let visible = match kind {
+        46 => lookup(entity, &mut pos) != 0,
+        50 => lookup(entity, &mut [0.0; 3]) != 0,
+        78 => true,
+        _ => unreachable!(),
+    };
+    if visible {
+        let status = try_lightning_burst(kind, entity, &mut pos, draw, play, emit, direction);
+        if status != 0 { return status; }
+    }
+    if kind != 50 { return 0; }
+    let status = try_spell_layers(kind, &pos, layer);
+    if status != 0 { return status; }
+    play(4, &mut pos)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn try_lightning_burst(
     kind: i32, entity: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
     play: extern "C" fn(i32, &mut Vec3) -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,

@@ -352,7 +352,7 @@ static void HWCL_TEntMuzzle (int type, hwcl_explosion_t *ex)
 
 /* FindState, range-checked.  Entity 0 is the world, which is never in a
  * packet, so the original never found it either. */
-static qboolean HWCL_TEntEntityOrigin (int ent, vec3_t origin)
+static int HWCL_TEntEntityOrigin (int ent, vec3_t origin)
 {
 	if (ent < 1 || ent >= HWCL_MAX_ENTITIES)
 		return false;
@@ -895,9 +895,10 @@ static int HWCL_EmitChunk (const vec3_t pos, const vec3_t vel, int chType, int c
 	return HWCL_TryPlaceDebris (&piece, model, chType);
 }
 
-extern int HWCL_TryLightningBurst (int type, int ent, vec3_t pos, int (*draw)(void),
+extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
+		int (*finish)(vec3_t), int (*lookup)(int, vec3_t), int (*draw)(void),
 		int (*play)(int, vec3_t), int (*emit)(int, int, const vec3_t, const vec3_t, int *),
-		void (*direction)(float, float, float, vec3_t));
+		void (*direction)(float, float, float, vec3_t), int (*layer)(int, int, const vec3_t));
 
 static int HWCL_PlayLightning (int id, vec3_t pos)
 {
@@ -907,15 +908,6 @@ static int HWCL_PlayLightning (int id, vec3_t pos)
 static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
 {
 	return HWCL_TryStream (HWBEAM_BURST, ent, tag, source, dest, NULL, created);
-}
-
-static qboolean HWCL_LightningBurst (int type, int ent, vec3_t pos)
-{
-	int status = HWCL_TryLightningBurst (type, ent, pos, rand,
-			HWCL_PlayLightning, HWCL_EmitBurstBolt, HWCL_TEntDirection);
-	if (status)
-		Host_Propagate (status);
-	return !status;
 }
 
 _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
@@ -993,17 +985,24 @@ static void HWCL_BlastImpact (int type, vec3_t pos)
 	HWCL_TEntSound (budget.sound, pos);
 }
 
-/* For blasts whose final field is their origin. One mark at the centre,
- * independent of how many sprites this frame's budget allows. */
-static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
+/* Only complete packets leave a scorch. Hammer has no impact point. */
+static int HWCL_FinishBlastOrigin (vec3_t pos)
 {
-	HWCL_ReadCoords (pos);
 	if (msg_badread)
 		return false;
 #ifdef GLQUAKE
-	R_AddDecal (pos, DECAL_SCORCH);
+	if (pos)
+		R_AddDecal (pos, DECAL_SCORCH);
+#else
+	(void)pos;
 #endif
 	return true;
+}
+
+static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
+{
+	HWCL_ReadCoords (pos);
+	return HWCL_FinishBlastOrigin (pos);
 }
 
 static int HWCL_FlameEmpty (vec3_t point)
@@ -1224,10 +1223,11 @@ static void HWCL_TEntEffect (int type)
 	}
 
 	case HWTE_LIGHTNING_HAMMER:
-		ent = MSG_ReadShort ();
-		if (msg_badread || !HWCL_TEntEntityOrigin (ent, org))
-			return;
-		HWCL_LightningBurst (type, ent, org);
+	case HWTE_SWORD_EXPLOSION:
+	case HWTE_LIGHTNINGEXPLODE:
+		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
+				HWCL_FinishBlastOrigin, HWCL_TEntEntityOrigin, rand, HWCL_PlayLightning,
+				HWCL_EmitBurstBolt, HWCL_TEntDirection, HWCL_EmitSpellLayer));
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -1248,20 +1248,6 @@ static void HWCL_TEntEffect (int type)
 			HWCL_TeleportRings (smoke, pos, cl.time, q_sincosdeg, HWCL_EmitTeleportSmoke);
 		return;
 	}
-
-	case HWTE_SWORD_EXPLOSION:
-		HWCL_ReadCoords (pos);
-		ent = MSG_ReadShort ();
-		if (msg_badread)
-			return;
-#ifdef GLQUAKE
-		R_AddDecal (pos, DECAL_SCORCH);
-#endif
-		if (HWCL_TEntEntityOrigin (ent, org) && !HWCL_LightningBurst (type, ent, pos))
-			return;
-		HWCL_SpellLayers (type, pos);
-		HWCL_TEntSound (HWS_EXPLODE, pos);
-		return;
 
 	case HWTE_AXE_BOUNCE:
 		HWCL_ReadCoords (pos);
@@ -1507,12 +1493,6 @@ static void HWCL_TEntEffect (int type)
 		return;
 	}
 
-	case HWTE_LIGHTNINGEXPLODE:
-		ent = MSG_ReadShort ();		/* the original looked it up and ignored it */
-		if (!HWCL_ReadBlastOrigin (pos))
-			return;
-		HWCL_LightningBurst (type, ent, pos);
-		return;
 	}
 }
 

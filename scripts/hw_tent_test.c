@@ -1615,11 +1615,21 @@ static void test_effects (void)
 	for (burst_stop = 0; burst_stop <= bolts; ++burst_stop)
 	{
 		vec3_t origin = {1.125f, -62.5f, 75.25f};
+		int type = bolts == 10 ? HWTE_LIGHTNINGEXPLODE : HWTE_LIGHTNING_HAMMER;
+		reset_world ();
+		begin (type);
+		(void)MSG_ReadByte (); /* dispatch already consumed the type */
+		put_short (17);
+		if (bolts == 10)
+			for (int axis = 0; axis < 3; ++axis)
+				put_short ((int)(origin[axis] * 8));
+		else
+			VectorSet (origin, 10, 20, 30);
 		int count = burst_stop == bolts ? bolts : burst_stop + 1;
 		burst_count = 0;
 		srand (42);
-		HWCL_TryLightningBurst (bolts == 10 ? HWTE_LIGHTNINGEXPLODE : HWTE_LIGHTNING_HAMMER,
-				17, origin, rand, HWCL_PlayLightning, capture_bolt, HWCL_TEntDirection);
+		HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_FinishBlastOrigin,
+				HWCL_TEntEntityOrigin, rand, HWCL_PlayLightning, capture_bolt, HWCL_TEntDirection, HWCL_EmitSpellLayer);
 		int next = rand ();
 		srand (42);
 		(void)rand (); /* sound variant */
@@ -1658,6 +1668,21 @@ static void test_effects (void)
 		srand (42);
 		run_exact (type, "lightning sound before bolts");
 		expect (impact.sample && !strcmp (impact.sample, sample), "first draw selects lightning", type);
+	}
+
+	for (int variant = 0; variant < 3; ++variant)
+	{
+		int type = variant == 0 ? HWTE_LIGHTNING_HAMMER :
+				variant == 1 ? HWTE_SWORD_EXPLOSION : HWTE_LIGHTNINGEXPLODE;
+		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
+		{
+			reset_world ();
+			state_calls = stream_calls = 0;
+			begin (type);
+			put_bytes (bytes, 1);
+			expect (HWCL_ParseTempEntity () && msg_badread && !state_calls && !stream_calls &&
+					!impact.calls[0] && !live_explosions (), "short lightning packet has no effects", type);
+		}
 	}
 
 	for (int variant = 0; variant < 3; ++variant)
