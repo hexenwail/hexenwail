@@ -8,8 +8,8 @@ engine/rust/src/lookup_batch.rs	#2108: Only the filesystem thread changes batch 
 engine/rust/src/quakefs.rs	#2108: Search paths and archive indices remain live only until unmount. Bound directory and member access by the owning allocation and end borrows before host callbacks.
 engine/rust/src/quakestore.rs	#2108: Use terminated paths during platform queries and bound reads by the opened file; do not retain temporary discovery buffers.
 engine/rust/src/wad.rs	#2108: The loaded WAD owns directory and lump bytes until replacement; validate offsets and lengths before accessing either span.
-engine/rust/src/cl_orientation.rs	#2115: HW passes a readable velocity and writable three-float angles; libm takes only double values and retains no pointers.
-engine/rust/src/cl_parse_h2.rs	#2111: The engine thread borrows disjoint 64-grade score and renderer maps only during translation, with twelve rows per selected class and no callbacks.
+engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
+engine/rust/src/cl_parse_h2.rs	#2136: On the engine thread, distinct origin and angle histories each borrow two initialized samples; the shared update retains no pointer and runs no callback.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/pr_builtins.rs	#2113: Read aligned VM vector slots by value before writing any output, including aliased bounds; no borrow crosses a callback.
 engine/rust/src/cl_tent.rs	#2115: Both callers supply four writable sound slots; static names outlive synchronous host callbacks and cancellation stops before advancing.

@@ -565,6 +565,10 @@ pub mod sv_ccmds_hw;
 pub mod cl_hw_serverdata;
 #[cfg(feature = "cl_entities_hw")]
 pub mod cl_entities_hw;
+#[cfg(feature = "cl_entities_hw")]
+mod cl_packed_hw;
+#[cfg(feature = "cl_parse_h2")]
+mod cl_clock;
 #[cfg(feature = "cl_parse_h2")]
 pub mod cl_parse_h2;
 #[cfg(feature = "cl_parse_h2")]

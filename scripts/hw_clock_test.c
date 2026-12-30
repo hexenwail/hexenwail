@@ -21,8 +21,7 @@
  * of whatever the slot held before.  The reset condition itself
  * (!was_on || model_changed) is mirrored here, not shared.
  *
- * Build and run:
- *     cc -Wall -Wextra -o /tmp/hwclocktest scripts/hw_clock_test.c -lm && /tmp/hwclocktest
+ * Build and run: see the HexenWorld client clock step in ci.yml.
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
@@ -39,6 +38,18 @@ typedef vec_t vec3_t[3];
 #define VectorCopy(a,b)	((b)[0] = (a)[0], (b)[1] = (a)[1], (b)[2] = (a)[2])
 
 #include "../engine/hexen2/cl_hw_clock.inc"
+
+#define HWCL_ClockEntityUpdate Original_Update
+#define HWCL_ClockServerTime Original_ServerTime
+#define HWCL_ClockLatch Original_Latch
+#define HWCL_ClockPushSample Original_Push
+#define HWCL_ClockLerpFrac Original_Frac
+#include "../engine/rust/cl_entities_hw/tests/clock.c"
+#undef HWCL_ClockEntityUpdate
+#undef HWCL_ClockServerTime
+#undef HWCL_ClockLatch
+#undef HWCL_ClockPushSample
+#undef HWCL_ClockLerpFrac
 
 static int checks, failures;
 
@@ -480,8 +491,45 @@ static void test_lerp_frac_edges (void)
 		"cl_nolerp: frac is not 1");
 }
 
+static void compare_original (void)
+{
+	hwcl_clock_t a = {0}, b = {0};
+	double ta[2] = {0}, tb[2] = {0};
+	vec3_t ha[2] = {{0}}, hb[2] = {{0}};
+	double now = 0;
+
+	for (int i = 0; i < 512; ++i)
+	{
+		vec3_t value = {i, -i, i * 0.25f};
+		now += i % 17 == 0 ? 0.5 : (i % 5) * 0.007;
+		Original_ServerTime (&a, 40 - i, now);
+		HWCL_ClockServerTime (&b, 40 - i, now);
+		for (int j = 0; j < i % 3; ++j)
+		{
+			Original_Update (&a, now + j * 0.001);
+			HWCL_ClockEntityUpdate (&b, now + j * 0.001);
+		}
+		int advance = Original_Latch (&a, ta);
+		int actual = HWCL_ClockLatch (&b, tb);
+		CHECK (advance == actual && !memcmp (ta, tb, sizeof(ta)) &&
+			a.update_pending == b.update_pending && a.update_time == b.update_time &&
+			a.server_time_offset == b.server_time_offset, "clock at frame %d", i);
+		Original_Push (ha, value, advance, i % 7 == 0);
+		HWCL_ClockPushSample (hb, value, actual, i % 7 == 0);
+		CHECK (!memcmp (ha, hb, sizeof(ha)), "history at frame %d", i);
+		for (int j = -1; j <= 12; ++j)
+		{
+			double draw = now + j * 0.01;
+			CHECK (Original_Frac (draw, ta, i % 11 == 0) ==
+				HWCL_ClockLerpFrac (draw, tb, i % 11 == 0),
+				"fraction at frame %d offset %d", i, j);
+		}
+	}
+}
+
 int main (void)
 {
+	compare_original ();
 	test_clock_advances_without_svc_time ();
 	test_entities_interpolate ();
 	test_jittered_updates ();
