@@ -222,10 +222,19 @@ fn packed_channels() {
             let original = wire;
             let mut p = begin(&mut wire[1..5]);
             assert!(advance(&mut p) == StopSound);
-            assert_eq!((p.x, p.y), ((word / 8) as i32, (word % 8) as i32));
+            assert_eq!((p.sound.entity, p.sound.channel), ((word / 8) as i32, (word % 8) as i32));
             assert_eq!((msg_readcount, msg_badread), (3, 0));
             assert!(advance(&mut p) == End);
             assert_eq!((msg_readcount, msg_badread), (4, 1));
+            assert_eq!(wire, original);
+
+            // The same stop key in HW has a signed entity field.
+            let mut hw = begin(&mut wire[2..5]);
+            MSG_BeginReading();
+            assert!(hw.sound.read(svc::STOP_SOUND, true) == StopSound);
+            assert_eq!((hw.sound.entity, hw.sound.channel),
+                       ((word as i16 as i32).div_euclid(8), (word % 8) as i32));
+            assert_eq!((msg_readcount, msg_badread), (2, 0));
             assert_eq!(wire, original);
         }
     });

@@ -676,64 +676,57 @@ struct SoundMessage {
 }
 
 impl SoundMessage {
-    unsafe fn read_static(&mut self, byte_index: bool) -> Action {
-        self.origin = coords();
-        self.index = if byte_index { byte() } else { short() };
-        // Ambient volume and attenuation arrive in mixer units (255 and 64).
-        self.volume = byte() as f32;
-        self.attenuation = byte() as f32;
-        if (0..SOUNDS).contains(&self.index) { StaticSound } else { BadStaticSound }
-    }
-
-    unsafe fn read_hw(&mut self, cmd: i32) -> Action {
-        if cmd == svc::SPAWN_STATIC_SOUND { return self.read_static(true); }
-        let word = short();
-        // Only starts embed flags. Stops and moves use the signed short.
-        if cmd == svc::SOUND {
-            (self.entity, self.channel) = packed_sound_key(word & 0x3fff);
-            let (volume, attenuation) = sound_options(word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
-            self.volume = volume as f32 / 255.0;
-            self.attenuation = attenuation;
-            self.index = byte();
+    unsafe fn read(&mut self, cmd: i32, hw: bool) -> Action {
+        if cmd == svc::SPAWN_STATIC_SOUND {
             self.origin = coords();
-            Sound
-        } else {
-            (self.entity, self.channel) = packed_sound_key(word);
-            if cmd == svc::STOP_SOUND { return StopSound; }
-            self.origin = coords();
-            UpdateSound
+            self.index = if hw || cl_protocol == RAVEN_111 { byte() } else { short() };
+            // Ambient volume and attenuation arrive in mixer units (255 and 64).
+            self.volume = byte() as f32;
+            self.attenuation = byte() as f32;
+            return if (0..SOUNDS).contains(&self.index) { StaticSound } else { BadStaticSound };
         }
-    }
 
-    unsafe fn read_h2(&mut self, cmd: i32) -> Action {
-        if cmd == svc::SPAWN_STATIC_SOUND { return self.read_static(cl_protocol == RAVEN_111); }
         let starting = cmd == svc::SOUND;
-        let mask = if starting { byte() } else { 0 };
-        if starting {
-            let (volume, attenuation) = sound_options(mask & 1 != 0, mask & 2 != 0, 64.0);
-            self.volume = (volume as f64 / 255.0) as f32;
-            self.attenuation = attenuation;
-        }
-        // Packed H2 channels use all 16 bits (edict numbers 4096..8191).
-        let word = short() as u16 as i32;
-        if mask & 16 != 0 || matches!(cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
-            self.entity = word;
-            self.channel = byte();
-        } else {
+        let mut index_base = 0;
+        if hw {
+            // Only HW starts embed flags. Stops and moves use the signed short.
+            let mut word = short();
+            if starting {
+                let (volume, attenuation) = sound_options(word & 0x8000 != 0, word & 0x4000 != 0, 32.0);
+                self.volume = volume as f32 / 255.0;
+                self.attenuation = attenuation;
+                word &= 0x3fff;
+            }
             (self.entity, self.channel) = packed_sound_key(word);
+        } else {
+            let mask = if starting { byte() } else { 0 };
+            if starting {
+                let (volume, attenuation) = sound_options(mask & 1 != 0, mask & 2 != 0, 64.0);
+                self.volume = (volume as f64 / 255.0) as f32;
+                self.attenuation = attenuation;
+                index_base = (mask & 12) << 6;
+            }
+            // H2 packed channels use all 16 bits (edict numbers 4096..8191).
+            let word = short() as u16 as i32;
+            if mask & 16 != 0 || matches!(cmd, svc::STOP_LARGE | svc::UPDATE_LARGE) {
+                self.entity = word;
+                self.channel = byte();
+            } else {
+                (self.entity, self.channel) = packed_sound_key(word);
+            }
         }
         if matches!(cmd, svc::STOP_SOUND | svc::STOP_LARGE) {
             self.channel &= 7;
             return StopSound;
         }
         if starting {
-            self.index = byte() + ((mask & 12) << 6);
-            if self.entity >= EDICTS { return BadSoundEntity; }
+            self.index = byte() + index_base;
+            if !hw && self.entity >= EDICTS { return BadSoundEntity; }
             self.origin = coords();
-            if !(0..SOUNDS).contains(&self.index) { return BadSoundIndex; }
+            if !hw && !(0..SOUNDS).contains(&self.index) { return BadSoundIndex; }
             Sound
         } else {
-            if self.entity >= EDICTS { return BadUpdateEntity; }
+            if !hw && self.entity >= EDICTS { return BadUpdateEntity; }
             self.origin = coords();
             UpdateSound
         }
@@ -766,7 +759,7 @@ impl SoundMessage {
 #[export_name = "HWCL_TrySound"]
 unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
     let mut sound = SoundMessage::default();
-    let action = sound.read_hw(cmd);
+    let action = sound.read(cmd, true);
     sound.play(action, true)
 }
 
@@ -1569,7 +1562,7 @@ impl Packet {
                 return Style;
             }
             SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE =>
-                return self.sound.read_h2(self.cmd),
+                return self.sound.read(self.cmd, false),
             UPDATE_NAME | UPDATE_FRAGS | UPDATE_COLORS | UPDATE_CLASS => return ScoreStart,
             KING_OF_HILL => sv_kingofhill = short() - 1,
             PARTICLE | PARTICLE2 | PARTICLE3 | PARTICLE4 | RAIN_EFFECT | EXPLOSION => return Particles,
