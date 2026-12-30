@@ -377,6 +377,9 @@ pub mod sv_phys_move;
 ))]
 mod sv_center;
 
+#[cfg(any(feature = "sv_main_datagram", feature = "sv_send_hw"))]
+mod sv_clientdata;
+
 #[cfg(any(feature = "sv_main_sound", feature = "sv_multicast_hw"))]
 mod sv_event_wire;
 
@@ -401,6 +404,9 @@ pub mod sv_model_h2;
 // (#469 slice A).
 #[cfg(feature = "sv_main_sound")]
 pub mod sv_main_sound;
+
+#[cfg(any(feature = "sv_main_ents", feature = "sv_send_hw"))]
+mod sv_cleanup;
 
 // Hexen II's sv_main.c entity updates (#469 slice B).
 #[cfg(feature = "sv_main_ents")]

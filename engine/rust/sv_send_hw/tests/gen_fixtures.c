@@ -779,12 +779,17 @@ static void directed(int rust, struct observation *pair)
 	cl->edict->v.effects = 0x83;
 	EDICT(2)->v.effects = 2;
 	EDICT(2)->v.wpn_sound = 9;
+	/* Neither the world nor the first slot beyond num_edicts is transient. */
+	EDICT(0)->v.effects = EDICT(3)->v.effects = 0x83;
+	EDICT(0)->v.wpn_sound = EDICT(3)->v.wpn_sound = 7;
 	CALL(SV_SendClientMessages);
 	/* svc_updatedminfo 0 frags.short class<<5|level, then svc_updatestat 2 1 */
 	static const byte reliable[] = {svc_updatedminfo, 0, 7, 0, (2 << 5) | 4, svc_updatestat, STAT_WEAPON, 1};
 	CHECK(cl->netchan.reliable_length == sizeof reliable && !memcmp(cl->netchan.reliable_buf, reliable, sizeof reliable));
 	CHECK(cl->old_frags == 7 && cl->stats[STAT_WEAPON] == 1 && cl->chokecount == 0 && !cl->send_message);
 	CHECK(EDICT(1)->v.effects == 0x81 && EDICT(2)->v.effects == 0 && EDICT(2)->v.wpn_sound == 0);
+	CHECK(EDICT(0)->v.effects == 0x83 && EDICT(0)->v.wpn_sound == 7);
+	CHECK(EDICT(3)->v.effects == 0x83 && EDICT(3)->v.wpn_sound == 7);
 	CHECK(sv.next_PIV_time == 11 && host_client == svs.clients + MAX_CLIENTS);
 	/* The datagram held the chokecount; the transmit logged it. */
 	static const byte transmit[] = {svc_chokecount, 3};
@@ -818,6 +823,27 @@ static void directed(int rust, struct observation *pair)
 	VectorClear(EDICT(0)->v.origin);
 	VectorClear(EDICT(0)->v.mins);
 	VectorClear(EDICT(0)->v.maxs);
+
+	phase = "directed setangle";
+	cl->edict->v.angles[0] = 90;
+	cl->edict->v.angles[1] = -45;
+	cl->edict->v.angles[2] = 180;
+	for (int capacity = 3; capacity <= 4; ++capacity) {
+		const byte expected[] = {svc_setangle, 64, 224, 128};
+		byte data[4];
+		sizebuf_t msg;
+		init_buffer(&msg, data, capacity, 0, "setangle");
+		cl->edict->v.fixangle = -1;
+		CALL(SV_WriteClientdataToMessage, cl, &msg);
+		CHECK(!cl->edict->v.fixangle);
+		CHECK(msg.overflowed == (capacity == 3));
+		CHECK(msg.cursize == (capacity == 3 ? 1 : 4));
+		CHECK(!memcmp(data, expected + (capacity == 3 ? 3 : 0), msg.cursize));
+		SZ_Clear(&msg);
+		CALL(SV_WriteClientdataToMessage, cl, &msg);
+		CHECK(!msg.cursize);
+	}
+	VectorClear(cl->edict->v.angles);
 	obs = NULL;
 }
 

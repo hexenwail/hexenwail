@@ -190,7 +190,7 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     let hc_msg = &raw mut (*hc).message;
     let ex = (*hc).ex_inventory;
 
-    crate::sv_center::write_damage(
+    crate::sv_clientdata::write_damage(
         msg,
         SVC_DAMAGE,
         &raw mut (*ent).v.dmg_save,
@@ -206,14 +206,15 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(
     //
     SV_SetIdealPitch(); // how much to look up / down ideally
 
-    // a fixangle might get lost in a dropped packet.  Oh well.
     if (*ent).v.fixangle != 0.0 {
-        MSG_WriteByte(msg, SVC_SETANGLE);
         let js = js_protocol19();
-        for i in 0..3 {
-            write_angle(msg, (*ent).v.angles[i as usize], js);
-        }
-        (*ent).v.fixangle = 0.0;
+        crate::sv_clientdata::write_setangle(
+            msg,
+            SVC_SETANGLE,
+            &raw mut (*ent).v.fixangle,
+            &raw const (*ent).v.angles,
+            |angle| write_angle(msg, angle, js),
+        );
     }
 
     let mut bits: c_int = 0;

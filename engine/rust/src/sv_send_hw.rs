@@ -289,18 +289,20 @@ pub unsafe extern "C" fn SV_WriteClientdataToMessage(cl: *mut u8, msg: *mut Size
 
     let take = at::<f32>(ent, f.dmg_take);
     let save = at::<f32>(ent, f.dmg_save);
-    crate::sv_center::write_damage(msg, f.damage, save, take, || {
+    crate::sv_clientdata::write_damage(msg, f.damage, save, take, || {
         let other = (*f.edicts).offset(*at::<c_int>(ent, f.dmg_inflictor) as isize);
         (at::<Vec3>(other, f.origin), at::<Vec3>(other, f.mins), at::<Vec3>(other, f.maxs))
     });
 
     let fixangle = at::<f32>(ent, f.fixangle);
     if *fixangle != 0.0 {
-        MSG_WriteByte(msg, f.setangle);
-        for i in 0..3 {
-            MSG_WriteAngle(msg, (*at::<Vec3>(ent, f.angles))[i]);
-        }
-        *fixangle = 0.0;
+        crate::sv_clientdata::write_setangle(
+            msg,
+            f.setangle,
+            fixangle,
+            at::<Vec3>(ent, f.angles),
+            |angle| MSG_WriteAngle(msg, angle),
+        );
     }
 
     let dist = *at::<f32>(ent, f.targ_dist);
@@ -529,16 +531,13 @@ unsafe fn update_to_reliable_messages() {
 
 unsafe fn cleanup_ents() {
     let f = facts();
-    let size = *f.edict_size as usize;
-    let mut ent = (*f.edicts).wrapping_add(size);
-    let mut e = 1;
-    while e < *f.num_edicts {
-        let effects = at::<f32>(ent, f.effects);
-        *effects = (cvt_c(*effects) & !f.muzzleflash) as f32;
-        *at::<f32>(ent, f.wpn_sound) = 0.0;
-        e += 1;
-        ent = ent.wrapping_add(size);
-    }
+    crate::sv_cleanup::clear_transients(
+        *f.edicts,
+        *f.num_edicts,
+        *f.edict_size as usize,
+        f.muzzleflash,
+        |ent| (at(ent, f.effects), Some(at(ent, f.wpn_sound))),
+    );
 }
 
 crate::vm_export!(SV_SendClientMessages, SV_TrySendClientMessages, send_client_messages());
