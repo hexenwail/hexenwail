@@ -339,29 +339,51 @@ extern "C" fn launch_bone_piece(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct ImpactChunk {
+    model: i32,
+    flags: i32,
+    spread: i32,
+    lift: i32,
+    spin: i32,
+    scale: i32,
+    ice: i32,
+    shatter: i32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PlanImpactChunk"]
+extern "C" fn plan_impact_chunk(material: i32, shatter: i32) -> ImpactChunk {
+    // These three materials have fixed models. Unlike directed chunks,
+    // no percentile is drawn, even if the group loads successfully.
+    let debris = crate::cl_debris::select_hw(material, 0);
+    let (spread, lift, spin, scale) = match material {
+        ICE => (500, -50, 1, if shatter != 0 { 65 } else { 35 }),
+        ACID => (250, 200, 4, 45),
+        METEOR => (200, 150, 4, 45),
+        _ => unreachable!(),
+    };
+    ImpactChunk { model: debris.model, flags: debris.flags, spread, lift, spin, scale,
+        ice: (material == ICE) as i32, shatter }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchImpactChunk"]
 extern "C" fn launch_impact_chunk(
-    ex: &mut ExplosionMotion, now: f64, material: i32, shatter: i32, draw: extern "C" fn() -> i32,
+    ex: &mut ExplosionMotion, pos: &Vec3, now: f64, plan: &ImpactChunk, draw: extern "C" fn() -> i32,
 ) {
-    // All three draw velocity, orientation, spin, then scale.
-    let (spread, lift, spin) = match material {
-        ICE => (500, -50, 1),
-        ACID => (250, 200, 4),
-        _ => (200, 150, 4), // meteor
-    };
-    ex.velocity[0] = (draw() % (2 * spread) - spread) as f32;
-    ex.velocity[1] = (draw() % (2 * spread) - spread) as f32;
-    ex.velocity[2] = (draw() % 200 + lift) as f32;
-    debris_motion(ex, now, false, spin, draw);
+    ex.origin = *pos;
+    ex.velocity[0] = (draw() % (2 * plan.spread) - plan.spread) as f32;
+    ex.velocity[1] = (draw() % (2 * plan.spread) - plan.spread) as f32;
+    ex.velocity[2] = (draw() % 200 + plan.lift) as f32;
+    debris_motion(ex, now, false, plan.spin, draw);
     ex.skin = 0;
-    if material == ICE {
-        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+    ex.flags |= plan.flags;
+    ex.scale = plan.scale + draw() % 10;
+    if plan.ice != 0 {
         ex.light = 128;
-        ex.scale = (if shatter != 0 { 65 } else { 35 }) + draw() % 10;
         ex.end = now + 2.0;
-        if shatter != 0 { ex.end += 3.0; }
-    } else {
-        ex.scale = 45 + draw() % 10;
+        if plan.shatter != 0 { ex.end += 3.0; }
     }
 }
 
