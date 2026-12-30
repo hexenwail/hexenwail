@@ -135,7 +135,6 @@ static int	hwcl_tent_streams;
 static int	hwcl_tent_linked;
 
 static float	hwcl_ice_sound_time = .6;
-static int	hwcl_multigrenade_channel;
 
 /* ------------------------------------------------------------------ */
 /* models                                                              */
@@ -444,7 +443,7 @@ static int HWCL_TEntEmpty (vec3_t p)
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex);
 static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 
-extern int HWCL_TryGrenadeSound (int *next, int channels, vec3_t origin,
+extern int HWCL_TryGrenadeSound (int channels, vec3_t origin,
 		int (*draw)(void), int (*play)(int, int, vec3_t));
 
 static int HWCL_TryEffectModelFrames (int id, qmodel_t **model, int *frames)
@@ -464,7 +463,7 @@ extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
 
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 {
-	Host_Propagate (HWCL_TryGrenadeSound (&hwcl_multigrenade_channel, MAX_DYNAMIC_CHANNELS,
+	Host_Propagate (HWCL_TryGrenadeSound (MAX_DYNAMIC_CHANNELS,
 			ex->origin, rand, HWCL_TrySoundChan));
 	ex->frameFunc = NULL;
 }

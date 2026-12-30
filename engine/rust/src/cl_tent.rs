@@ -828,13 +828,17 @@ extern "C" fn try_step_chunk(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadeSound"]
 extern "C" fn try_grenade_sound(
-    next: &mut i32, channels: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
+    channels: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
     play: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
+    use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
+    // Like the HW sound entity sequence, this survives map clears. Only
+    // the client thread advances it; publish before entering the mixer.
+    static NEXT: AtomicI32 = AtomicI32::new(0);
     if draw() & 7 != 0 { return 0; }
-    // A mixer exit consumes the channel, but a silent roll does not.
-    let channel = if (0..channels).contains(next) { *next } else { 0 };
-    *next = channel + 1;
+    let next = NEXT.load(Relaxed);
+    let channel = if next < channels { next } else { 0 };
+    NEXT.store(channel + 1, Relaxed);
     play(channel, 4, origin)
 }
 
