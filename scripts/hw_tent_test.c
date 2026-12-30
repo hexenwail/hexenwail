@@ -1173,6 +1173,48 @@ static void test_effects (void)
 	ex->animation = HWANIM_SUNBALL;
 	expect (run_frame (0.125) && ex->scale == 9, "sunball truncates before subtraction", -1);
 
+	/* The sunstaff beam needs an entity; neither impact layer does. */
+	for (r = 0; r < 5; ++r)
+	{
+		int type = r ? HWTE_SUNSTAFF_POWER : HWTE_FIREBALL;
+		int layers = (r == 1 || r == 2) ? 2 : 1;
+		reset_world ();
+		stream_calls = 0;
+		entities_present = r != 2;
+		if (r >= 3)
+		{
+			models_missing = true;
+			HWCL_TEntModel (r == 3 ? HWM_BLAST : HWM_STSUNSF3);
+			models_missing = false;
+		}
+		begin (type);
+		if (r)
+		{
+			put_short (5);
+			put_coord3 (1, 2, 3);
+		}
+		put_coord3 (10, 20, 30);
+		run_exact (type, "rotating spell impact");
+		expect (live_explosions () == layers && stream_calls == (r && r != 2),
+				"spell impact layers independent of beam source", r);
+		for (n = 0; n < layers; ++n)
+		{
+			int overlay = n || r == 3;
+			ex = &hwcl_explosions[n];
+			expect (ex->model == HWCL_TEntModel (overlay ? HWM_STSUNSF3 : HWM_BLAST) &&
+					ex->origin[0] == 10 && ex->scale == (r ? 200 : 1) && ex->abslight == 128 &&
+					!!(ex->flags & DRF_TRANSLUCENT) == (r && !overlay) &&
+					ex->endTime == cl.time + (r ? 0.8 : 1.0), "spell layer at endpoint", r);
+		}
+		expect (run_frame (0.25) == layers, "all spell layers draw", r);
+		for (n = 0; n < layers; ++n)
+		{
+			ex = &hwcl_explosions[n];
+			expect (ex->angles[0] == 12.5 && ex->angles[1] == 12.5 && ex->angles[2] == 12.5 &&
+					ex->scale == (!r ? 63 : (n || r == 3) ? 200 : 84), "rotation and layer scaling", r);
+		}
+	}
+
 	/* 14. a still frame past the model's end is pinned for the renderer */
 	reset_world ();
 	ex = HWCL_NewExplosion (HWM_AXTAIL);

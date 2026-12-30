@@ -1000,6 +1000,29 @@ static hwcl_explosion_t *HWCL_TEntBurstPiece (const int *models, int count,
 	return ex;
 }
 
+_Static_assert (HWANIM_FIREBALL == 5 && HWANIM_SUNBALL == 6, "cl_tent.rs spell animations");
+extern void HWCL_InitSpellBall (hwcl_explosion_t *ex, double now, int animation);
+
+static void HWCL_SpellImpact (vec3_t pos, int sunstaff)
+{
+	/* Both sunstaff layers rotate, but only the translucent blast shrinks.
+	 * Try the overlay even when the blast model is unavailable. */
+	for (int layer = 0; layer < (sunstaff ? 2 : 1); ++layer)
+	{
+		hwcl_explosion_t *ex = HWCL_NewExplosion (layer ? HWM_STSUNSF3 : HWM_BLAST);
+		if (!ex)
+			continue;
+		VectorCopy (pos, ex->origin);
+		ex->flags |= MLS_ABSLIGHT | SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER;
+		ex->exflags = HWEX_ROTATE;
+		if (sunstaff && !layer)
+			ex->flags |= DRF_TRANSLUCENT;
+		HWCL_InitSpellBall (ex, cl.time, layer ? HWANIM_NONE :
+				(sunstaff ? HWANIM_SUNBALL : HWANIM_FIREBALL));
+	}
+	HWCL_TEntSound (HWS_FIREBALL, pos);
+}
+
 /* For blasts whose final field is their origin. One mark at the centre,
  * independent of how many sprites this frame's budget allows. */
 static qboolean HWCL_ReadBlastOrigin (vec3_t pos)
@@ -1597,23 +1620,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_FIREBALL:
 		if (!HWCL_ReadBlastOrigin (pos))
 			return;
-		ex = HWCL_NewExplosion (HWM_BLAST);
-		if (ex)
-		{
-			VectorCopy (pos, ex->origin);
-			ex->flags |= MLS_ABSLIGHT|SCALE_TYPE_UNIFORM|SCALE_ORIGIN_CENTER;
-			ex->abslight = 128;
-			ex->skin = 0;
-			ex->scale = 1;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + 1.0;
-			ex->animation = HWANIM_FIREBALL;
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = 50;
-			ex->avel[1] = 50;
-			ex->avel[2] = 50;
-		}
-		HWCL_TEntSound (HWS_FIREBALL, pos);
+		HWCL_SpellImpact (pos, false);
 		return;
 
 	case HWTE_SUNSTAFF_POWER:
@@ -1622,29 +1629,7 @@ static void HWCL_TEntEffect (int type)
 		HWCL_ReadCoords (pos);
 		if (msg_badread)
 			return;
-		for (i = 0; i < 2; i++)
-		{
-			ex = HWCL_NewExplosion (i ? HWM_STSUNSF3 : HWM_BLAST);
-			if (!ex)
-				continue;
-			VectorCopy (pos, ex->origin);
-			if (!i)
-			{
-				ex->flags |= DRF_TRANSLUCENT;
-				ex->animation = HWANIM_SUNBALL;
-			}
-			ex->flags |= MLS_ABSLIGHT|SCALE_TYPE_UNIFORM|SCALE_ORIGIN_CENTER;
-			ex->abslight = 128;
-			ex->skin = 0;
-			ex->scale = 200;
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + .8;
-			ex->exflags = HWEX_ROTATE;
-			ex->avel[0] = 50;
-			ex->avel[1] = 50;
-			ex->avel[2] = 50;
-		}
-		HWCL_TEntSound (HWS_FIREBALL, pos);
+		HWCL_SpellImpact (pos, true);
 		if (HWCL_TEntEntityOrigin (ent, org))
 		{
 			HWCL_TEntSound (HWS_SUNSTAFF, org);

@@ -191,6 +191,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_RetireDownload \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
+                       HWCL_InitSpellBall \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \

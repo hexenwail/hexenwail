@@ -115,6 +115,27 @@ extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+const FIREBALL: i32 = 5;
+#[cfg(feature = "cl_hw_serverdata")]
+const SUNBALL: i32 = 6;
+#[cfg(feature = "cl_hw_serverdata")]
+const SUNBALL_LIFE: f64 = 0.8;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitSpellBall"]
+extern "C" fn init_spell_ball(ex: &mut ExplosionMotion, now: f64, animation: i32) {
+    // The unanimated sunstaff overlay has the same initial size and lifetime.
+    let fire = animation == FIREBALL;
+    ex.animation = animation;
+    ex.angular_velocity = [50.0; 3];
+    ex.light = 128;
+    ex.skin = 0;
+    ex.scale = if fire { 1 } else { 200 };
+    ex.start = now;
+    ex.end = now + if fire { 1.0 } else { SUNBALL_LIFE };
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
     ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, rotate: i32, still: i32, data: f32,
@@ -145,8 +166,6 @@ extern "C" fn step_explosion(
     const TELEPORT: i32 = 2;
     const SWORD: i32 = 3;
     const ZAP: i32 = 4;
-    const FIREBALL: i32 = 5;
-    const SUNBALL: i32 = 6;
     const SMOKE_RING: i32 = 7;
     match ex.animation {
         MISSILE => {
@@ -165,7 +184,7 @@ extern "C" fn step_explosion(
             ex.skin = 1 - ((now * 20.0) as i32 & 1);
         }
         FIREBALL => ex.scale = ((now - ex.start) * 250.0) as i32 + 1,
-        SUNBALL => ex.scale = 121 - ((now - ex.start) / 0.8 * 120.0) as i32,
+        SUNBALL => ex.scale = 121 - ((now - ex.start) / SUNBALL_LIFE * 120.0) as i32,
         SMOKE_RING => {
             let age = now - ex.start;
             ex.skin = [0.3, 0.6, 0.9].partition_point(|&threshold| age >= threshold) as i32;
