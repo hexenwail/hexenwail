@@ -158,7 +158,7 @@ qboolean R_PartScript_Effect (const char *name, const vec3_t org,
 
 void R_RunParticleEffect (vec3_t o, vec3_t d, int c, int n)
 {
-	record (d == vec3_origin ? 'p' : '!', o);
+	record (d == vec3_origin ? 'p' : d == o ? 'g' : '!', o);
 	impact.color = c;
 	impact.particles = n;
 }
@@ -1247,8 +1247,12 @@ static void test_effects (void)
 			expect (host_status == (cancel ? 3 : 0) && !live_explosions () &&
 					(impact.sample != NULL) == (!cancel && type != HWTE_BIGGRENADE),
 					"only model cancellation suppresses point impact sound", type);
+#ifdef GLQUAKE
+			expect (impact.calls[0] == (type == HWTE_AXE_BOUNCE ? 'I' : 'S'),
+					"point mark precedes model lookup", type);
+#endif
 			if (type == HWTE_BIGGRENADE)
-				expect (impact.color == 225 && impact.particles == 1024,
+				expect (strchr (impact.calls, 'g') && impact.color == 225 && impact.particles == 1024,
 						"grenade particles precede model lookup", type);
 		}
 	}

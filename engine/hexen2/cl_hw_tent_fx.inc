@@ -400,7 +400,7 @@ extern int HWCL_TryReadCrossbowHit (int (*point)(vec3_t), int (*byte_read)(void)
 
 #ifdef GLQUAKE
 _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 &&
-		DECAL_BLOOD == 1, "cl_tent.rs projectile decals");
+		DECAL_BLOOD == 1 && DECAL_SCORCH == 2, "cl_tent.rs projectile decals");
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
 extern int HWCL_TryReadCubeBeam (int (*pair)(int *, int *), int (*lookup)(int, vec3_t),
@@ -638,7 +638,7 @@ static void HWCL_EmitDebris (qmodel_t *model, const void *motion, int material)
 
 _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
 extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
-		int (*byte_read)(void), int (*draw)(void), void (*mark)(int, vec3_t),
+		int (*byte_read)(void), int (*draw)(void),
 		void (*particles)(vec3_t, hwcl_bone_particles_t),
 		double now, int (*resolve)(int, qmodel_t **, int *),
 		void (*emit)(qmodel_t *, int check_space, const void *),
@@ -939,7 +939,7 @@ static int HWCL_SpellCaster (int ent, vec3_t origin)
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
-		void (*mark)(int, vec3_t), int (*draw)(void),
+		int (*draw)(void),
 		int (*resolve)(int, qmodel_t **), int (*frames)(qmodel_t *),
 		void (*emit)(qmodel_t *, const void *, int),
 		void (*chunk)(qmodel_t *, const void *, int),
@@ -1005,17 +1005,8 @@ static int HWCL_ReadBlastOrigin (vec3_t pos)
 _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
 extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t),
-		void (*mark)(int, vec3_t), int (*resolve)(int, qmodel_t **), int (*frames)(qmodel_t *),
+		void (*particles)(vec3_t, vec3_t, int, int), int (*resolve)(int, qmodel_t **), int (*frames)(qmodel_t *),
 		void (*emit)(qmodel_t *, const void *, int), int (*sound)(int, int, vec3_t));
-
-static void HWCL_MarkPointImpact (int type, vec3_t pos)
-{
-#ifdef GLQUAKE
-	R_AddDecal (pos, (type == HWTE_AXE_BOUNCE || type == HWTE_ACIDBALL || type == HWTE_HWBONERIC) ? DECAL_IMPACT : DECAL_SCORCH);
-#endif
-	if (type == HWTE_BIGGRENADE)
-		R_RunParticleEffect (pos, pos, 225, 1024);
-}
 
 static void HWCL_EmitImpactSprite (qmodel_t *model, const void *motion, int grenade_size)
 {
@@ -1126,7 +1117,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_BIGGRENADE:
 	case HWTE_AXE_BOUNCE:
 		Host_Propagate (HWCL_TryPointImpact (type, cl.time, HWCL_ReadTEntPoint,
-				HWCL_MarkPointImpact, HWCL_TryEffectModel, HWCL_SpriteFrames,
+				R_RunParticleEffect, HWCL_TryEffectModel, HWCL_SpriteFrames,
 				HWCL_EmitImpactSprite, HWCL_TrySoundChan));
 		return;
 
@@ -1150,7 +1141,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWBONEPOWER:
 	case HWTE_HWBONERIC:
 		Host_Propagate (HWCL_TryReadBoneHit (type, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, HWCL_MarkPointImpact, HWCL_EmitBoneParticles, cl.time,
+				rand, HWCL_EmitBoneParticles, cl.time,
 				HWCL_TryEffectModelFrames, HWCL_EmitBonePiece, HWCL_TrySoundChan));
 		return;
 
@@ -1200,7 +1191,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACIDBLOB:
 	case HWTE_ACIDBALL:
 		Host_Propagate (HWCL_TryReadBlastImpact (type, cl.time, host_frametime, HWCL_ReadTEntPoint,
-				HWCL_MarkPointImpact, rand, HWCL_TryEffectModel, HWCL_SpriteFrames, HWCL_EmitImpactSprite,
+				rand, HWCL_TryEffectModel, HWCL_SpriteFrames, HWCL_EmitImpactSprite,
 				HWCL_EmitDebris, HWCL_TryBurstModel, HWCL_EmitBurstSprite, HWCL_TryPlaySound));
 		return;
 

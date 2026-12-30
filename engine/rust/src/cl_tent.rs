@@ -378,7 +378,6 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    mark: extern "C" fn(i32, &mut Vec3),
     particles: extern "C" fn(&mut Vec3, BoneParticles),
     now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
     emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
@@ -396,7 +395,7 @@ extern "C" fn try_read_bone_hit(
         count = byte();
         if count < 0 { return 0; }
     }
-    mark(kind, &mut pos);
+    mark_point_impact(kind, &pos);
     particles(&mut pos, bone_particles(kind, count, draw()));
     if !power {
         // The ricochet roll follows the particle palette draw.
@@ -1424,13 +1423,20 @@ fn impact_end(now: f64, frames: i32) -> f64 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn read_marked_impact(
-    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, mark: extern "C" fn(i32, &mut Vec3),
-) -> Option<Vec3> {
+fn mark_point_impact(_kind: i32, _pos: &Vec3) {
+    #[cfg(not(feature = "platform_web_soft"))]
+    add_decal(_pos, match _kind {
+        51 | 63 | 67 => 0, // axe bounce, acid ball and bone ricochet
+        _ => 2,
+    });
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn read_marked_impact(kind: i32, point: extern "C" fn(&mut Vec3) -> i32) -> Option<Vec3> {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return None; }
     // One mark per complete impact, independent of model availability or sprite budget.
-    mark(kind, &mut pos);
+    mark_point_impact(kind, &pos);
     Some(pos)
 }
 
@@ -1438,12 +1444,17 @@ fn read_marked_impact(
 #[export_name = "HWCL_TryPointImpact"]
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    mark: extern "C" fn(i32, &mut Vec3),
+    particles: extern "C" fn(*mut Vec3, *mut Vec3, i32, i32),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
-    let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
+    let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
+    if kind == 33 {
+        // Raven uses the grenade origin as both position and direction.
+        let origin = &raw mut pos;
+        particles(origin, origin, 225, 1024);
+    }
     if kind == 51 {
         let status = try_lit_impact(53, &pos, now, resolve, frames, emit);
         if status != 0 { return status; }
@@ -1818,14 +1829,14 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 #[export_name = "HWCL_TryReadBlastImpact"]
 extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    mark: extern "C" fn(i32, &mut Vec3), draw: extern "C" fn() -> i32,
+    draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sprite_model: BurstModel, sprite: BurstEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
-    let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
+    let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     let budget = blast_budget(kind, dt);
     if kind == 56 {
         let status = try_lit_impact(61, &pos, now, resolve, frames, emit);
