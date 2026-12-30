@@ -221,6 +221,41 @@ extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_AcidBurst"]
+extern "C" fn acid_burst(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, full: i32,
+    light: i32, scale: i32, delay: i32,
+) {
+    if full != 0 {
+        ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
+    }
+    ex.light = light;
+    ex.skin = 0;
+    ex.scale = 80 + scale;
+    ex.start = now + delay as f64 / 200.0;
+    ex.end = ex.start + frames as f64 * 0.05;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_AcidChunk"]
+extern "C" fn acid_chunk(ex: &mut ExplosionMotion, now: f64, rolls: &[i32; 10]) {
+    // Raven draws all three velocities before the angles, then the spin.
+    ex.velocity = [
+        (rolls[0] % 500 - 250) as f32,
+        (rolls[1] % 500 - 250) as f32,
+        (rolls[2] % 200 + 200) as f32,
+    ];
+    for i in 0..3 {
+        ex.angles[i] = (rolls[3 + i] % 360) as f32;
+        ex.angular_velocity[i] = ((rolls[6 + i] % 850 - 425) * 4) as f32;
+    }
+    ex.scale = 45 + rolls[9] % 10;
+    ex.skin = 0;
+    ex.start = now;
+    ex.end = now + 4.0;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 extern "C" fn step_explosion(
     ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, rotate: i32, still: i32, data: f32,

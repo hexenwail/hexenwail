@@ -974,6 +974,46 @@ static void test_effects (void)
 	expect (mod_calls == calls, "a missing model is looked up once per map", -1);
 	expect (run_frame (0.01) == 0, "missing model links nothing", -1);
 
+	/* Both acid impacts drop detail at exactly 70 ms. Each sprite uses
+	 * six draws: blobs pick a model instead of rolling brightness. */
+	for (r = 0; r < 4; ++r)
+	{
+		int blob = r & 1, slow = r & 2;
+		int type = blob ? HWTE_ACIDBLOB : HWTE_ACIDBALL;
+		int bursts = (int[]){5, 12, 3, 5}[r];
+		int chunks = (int[]){0, 8, 0, 4}[r];
+		int next;
+
+		reset_world ();
+		host_frametime = slow ? 0.07 : 0.069;
+		begin (type);
+		put_coord3 (10, 20, 30);
+		srand (42);
+		for (n = 0; n < bursts * 6 + chunks * 10; ++n)
+			(void)rand ();
+		next = rand ();
+		srand (42);
+		run_exact (type, "acid impact");
+		expect (live_explosions () == bursts + chunks && rand () == next,
+				"acid impact budget and RNG cursor", type);
+		for (n = 0; n < bursts; ++n)
+		{
+			ex = &hwcl_explosions[n];
+			expect (ex->flags == (slow ? 0 : (MLS_ABSLIGHT | DRF_TRANSLUCENT)) &&
+					(blob ? ex->abslight == 1 : (ex->abslight >= 160 && ex->abslight < 184)) &&
+					ex->velocity[0] == (ex->origin[0] - 10) * (blob ? 25 : 6) &&
+					ex->endTime == ex->startTime + 0.25, "acid burst lighting, spread and duration", type);
+		}
+		for (; n < bursts + chunks; ++n)
+		{
+			ex = &hwcl_explosions[n];
+			expect (ex->frameFunc == HWCL_ChunkThink && ex->data == THINGTYPE_ACID &&
+					ex->velocity[2] >= 200 && ex->velocity[2] < 400 && ex->exflags == HWEX_ROTATE &&
+					ex->scale >= 45 && ex->scale < 55 && ex->endTime == cl.time + 4,
+					"blob ejects rotating acid chunks", type);
+		}
+	}
+
 	/* 13. drawing: gibs link, and are gone by their end time */
 	reset_world ();
 	put_gibs ();
