@@ -60,6 +60,19 @@ pub struct State {
 }
 
 #[repr(C)]
+#[derive(Default)]
+pub struct Prediction {
+    origin: Vec3,
+    velocity: Vec3,
+    onground: c_int,
+    oldbuttons: c_int,
+    valid: c_int,
+    replayed: c_int,
+    ran: c_int,
+    part: c_int,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Flags {
     dead: c_int,
@@ -517,16 +530,37 @@ mod ffi {
 
     #[no_mangle]
     pub extern "C" fn HWCL_PredFrameReady(
-        p: &mut Predictor, visible: c_int, enabled: c_int, valid: &mut c_int,
+        p: &mut Predictor, visible: c_int, enabled: c_int, result: &mut Prediction,
     ) -> c_int {
+        result.replayed = 0;
         if visible == 0 {
-            *valid = 0;
+            result.valid = 0;
         }
         if visible == 0 || enabled == 0 {
             p.offset = [0.0; 3];
             return 0;
         }
         1
+    }
+
+    // Commit only after every movement callback has returned. A replay
+    // with zero unacknowledged commands is still a completed replay.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PredCommit(
+        result: &mut Prediction, state: &State, ran: c_int, part: c_int,
+    ) {
+        result.origin = state.origin;
+        result.velocity = state.velocity;
+        result.onground = state.onground;
+        result.valid = 1;
+        result.replayed = (ran >= 0) as c_int;
+        if ran >= 0 {
+            result.ran = ran;
+            result.part = part;
+        } else {
+            // Replay has its own button history in the command ring.
+            result.oldbuttons = state.oldbuttons;
+        }
     }
 
     #[no_mangle]

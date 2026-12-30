@@ -138,15 +138,15 @@ typedef struct {
 static void save (snapshot_t *s)
 {
 	s->ready = hwcl_pmove_ready;
-	s->oldbuttons = hwcl_pmove_oldbuttons;
-	s->valid = hwcl_predicted_valid;
-	s->ground = hwcl_predicted_onground;
-	s->replay_ok = hwcl_pred_replay_ok;
-	s->ran = hwcl_pred_trace_ran;
-	s->part = hwcl_pred_trace_part;
+	s->oldbuttons = hwcl_result.oldbuttons;
+	s->valid = hwcl_result.valid;
+	s->ground = hwcl_result.onground;
+	s->replay_ok = hwcl_result.replayed;
+	s->ran = hwcl_result.ran;
+	s->part = hwcl_result.part;
 	s->solids = hwcl_pred_trace_solids;
-	VectorCopy (hwcl_predicted_origin, s->origin);
-	VectorCopy (hwcl_predicted_velocity, s->velocity);
+	VectorCopy (hwcl_result.origin, s->origin);
+	VectorCopy (hwcl_result.velocity, s->velocity);
 	s->cl_ground = cl.onground;
 	VectorCopy (cl.velocity, s->cl_velocity);
 	VectorCopy (cl_entities[1].msg_origins[0], s->msg_origin);

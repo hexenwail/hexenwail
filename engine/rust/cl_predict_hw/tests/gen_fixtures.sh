@@ -13,6 +13,10 @@ esac
 # Take the native layouts from cl_hw.c and namespace the preserved functions.
 # gen_fixtures.c supplies the original slot and movement command conversions.
 sed -E '/^typedef struct$/,/^} hwcl_/d; /^typedef void /,/ctx\);/d;
+    s/hwcl_predicted_(origin|velocity|valid|onground)/hwcl_result.\1/g;
+    s/hwcl_pmove_oldbuttons/hwcl_result.oldbuttons/g;
+    s/hwcl_pred_replay_ok/hwcl_result.replayed/g;
+    s/hwcl_pred_trace_(ran|part)/hwcl_result.\1/g;
     s/(HWCL_Pred[a-zA-Z]+|HWCL_FrameMsec)/C_\1/g;
     s/C_HWCL_PredWorldOnly/HWCL_PredWorldOnly/g' \
     "$src/original.inc" "$src/original_frame.inc" > "$work/reference.inc"

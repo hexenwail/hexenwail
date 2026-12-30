@@ -25,6 +25,14 @@ typedef struct
 	float		waterjumptime;
 } hwcl_pred_state_t;
 
+typedef struct
+{
+	vec3_t origin, velocity;
+	int onground, oldbuttons;
+	int valid, replayed;
+	int ran, part;	/* last replay's command count and partial milliseconds */
+} hwcl_pred_result_t;
+
 /* PlayerMove inputs the server owns.  These are taken from the newest
  * authoritative state, not snapshotted per command: anything captured at send
  * time is older than the record the replay starts from. */
@@ -135,7 +143,10 @@ extern qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,
 		const vec3_t origin, const vec3_t velocity, const hwcl_pred_flags_t *flags,
 		int oldbuttons, double now, float snap_dist);
 extern qboolean HWCL_PredFrameReady (hwcl_predict_t *p, qboolean visible,
-		int enabled, qboolean *valid);
+		int enabled, hwcl_pred_result_t *result);
+/* A negative command count denotes the single-step fallback. */
+extern void HWCL_PredCommit (hwcl_pred_result_t *result, const hwcl_pred_state_t *state,
+		int ran, int part);
 extern int HWCL_PredBegin (const hwcl_predict_t *p, hwcl_pred_replay_t *r);
 extern qboolean HWCL_PredResume (hwcl_predict_t *p, hwcl_pred_replay_t *r);
 extern qboolean HWCL_PredStartDraw (hwcl_predict_t *p, hwcl_pred_replay_t *r,

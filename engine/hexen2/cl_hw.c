@@ -214,11 +214,7 @@ static int hwcl_held_impulse;
 /* Attack/jump presses (CL_GetButtonBits edges) waiting the same way. */
 static int hwcl_held_buttons;
 static qboolean hwcl_pmove_ready;
-static int hwcl_pmove_oldbuttons;
-static qboolean hwcl_predicted_valid;
-static vec3_t hwcl_predicted_origin;
-static vec3_t hwcl_predicted_velocity;
-static qboolean hwcl_predicted_onground;
+static hwcl_pred_result_t hwcl_result;
 static hwcl_pred_flags_t hwcl_local = {.movetype = MOVETYPE_WALK, .hasted = 1.0f};
 /* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
 static double hwcl_teleport_until;
@@ -629,9 +625,9 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 
 	if (ent <= HWCL_MAX_CLIENTS)
 	{
-		if (ent == hwcl_playernum + 1 && hwcl_predicted_valid)
+		if (ent == hwcl_playernum + 1 && hwcl_result.valid)
 		{
-			VectorCopy (hwcl_predicted_origin, origin);
+			VectorCopy (hwcl_result.origin, origin);
 			return true;
 		}
 		state = &hwcl_server_state.players[ent - 1];
@@ -1005,9 +1001,9 @@ void HWCL_ApplyState (void)
 	 * the server's origin over the predicted one.  Re-apply it here, last,
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
-	if (hwcl_predicted_valid && camera.slot == hwcl_playernum)
-		HWCL_PublishPrediction (&cl_entities[camera.entity], hwcl_predicted_origin,
-				hwcl_predicted_velocity, hwcl_predicted_onground, true);
+	if (hwcl_result.valid && camera.slot == hwcl_playernum)
+		HWCL_PublishPrediction (&cl_entities[camera.entity], hwcl_result.origin,
+				hwcl_result.velocity, hwcl_result.onground, true);
 	HWCL_PredictTrace ();
 
 	cl.num_entities = highest + 1;
@@ -1057,7 +1053,7 @@ static void HWCL_ParsePlayerInfo (void)
 		HWCL_LocalPredFlags (&pflags);
 		HWCL_PredAck (&hwcl_pred, hwcl_netchan.incoming_acknowledged,
 				state->origin, state->velocity, &pflags,
-				hwcl_pmove_oldbuttons, realtime, HWCL_PRED_SNAP_DIST);
+				hwcl_result.oldbuttons, realtime, HWCL_PRED_SNAP_DIST);
 		if (hw_predict_trace.integer)
 		{
 			if (hwcl_pred.error_valid)
@@ -1476,9 +1472,6 @@ void HWCL_Init (void)
  * HWCL_PredictUsercmd keeps that single step for when no replay is possible
  * (no ack yet, the ring overrun, a tracked view, hw_predict 0).
  */
-static qboolean hwcl_pred_replay_ok;
-static int hwcl_pred_trace_ran;		/* commands the last replay ran */
-static int hwcl_pred_trace_part;	/* msec of its partial step */
 static int hwcl_pred_trace_solids;	/* physents besides the world */
 
 /* The replay's world: [0] the map, then the solids HWCL_PredBuildSolids
@@ -1559,8 +1552,7 @@ static void HWCL_PredictFrame (void)
 			hwcl_server_state.viewentity, hwcl_playernum) != NULL;
 	int ran;
 
-	hwcl_pred_replay_ok = false;
-	if (!HWCL_PredFrameReady (&hwcl_pred, visible, hw_predict.integer, &hwcl_predicted_valid))
+	if (!HWCL_PredFrameReady (&hwcl_pred, visible, hw_predict.integer, &hwcl_result))
 		return;
 
 	HWCL_PmoveReady ();
@@ -1575,13 +1567,7 @@ static void HWCL_PredictFrame (void)
 	HWCL_PredSteps (&hwcl_pred, &replay, HWCL_PredStepPmove, NULL);
 	HWCL_PredFinishDraw (&hwcl_pred, &replay, host_frametime, hw_predict_smooth.value);
 
-	VectorCopy (replay.state.origin, hwcl_predicted_origin);
-	VectorCopy (replay.state.velocity, hwcl_predicted_velocity);
-	hwcl_predicted_onground = replay.state.onground;
-	hwcl_predicted_valid = true;
-	hwcl_pred_replay_ok = true;
-	hwcl_pred_trace_ran = ran;
-	hwcl_pred_trace_part = hwcl_pred.held_partial_msec;
+	HWCL_PredCommit (&hwcl_result, &replay.state, ran, hwcl_pred.held_partial_msec);
 }
 
 /* One line per rendered frame for tools/hw_predict_trace.py: what was drawn,
@@ -1591,7 +1577,7 @@ static void HWCL_PredictTrace (void)
 	int slot;
 	const hwcl_entity_state_t *srv;
 
-	if (!hw_predict_trace.integer || !hwcl_predicted_valid)
+	if (!hw_predict_trace.integer || !hwcl_result.valid)
 		return;
 	slot = HWCL_ViewSlot (hwcl_server_state.viewentity);
 	if (slot < 0)
@@ -1600,15 +1586,14 @@ static void HWCL_PredictTrace (void)
 	Con_Printf ("hwpred %.4f %s ran %d part %d ack %d out %d "
 			"org %.3f %.3f %.3f off %.3f %.3f %.3f srv %.3f %.3f %.3f "
 			"solids %d\n",
-			realtime, hwcl_pred_replay_ok ? "replay" : "single",
-			hwcl_pred_replay_ok ? hwcl_pred_trace_ran : -1,
-			hwcl_pred_replay_ok ? hwcl_pred_trace_part : -1,
+			realtime, hwcl_result.replayed ? "replay" : "single",
+			hwcl_result.replayed ? hwcl_result.ran : -1,
+			hwcl_result.replayed ? hwcl_result.part : -1,
 			hwcl_pred.ack, hwcl_netchan.outgoing_sequence,
-			hwcl_predicted_origin[0], hwcl_predicted_origin[1],
-			hwcl_predicted_origin[2],
+			hwcl_result.origin[0], hwcl_result.origin[1], hwcl_result.origin[2],
 			hwcl_pred.offset[0], hwcl_pred.offset[1], hwcl_pred.offset[2],
 			srv->origin[0], srv->origin[1], srv->origin[2],
-			hwcl_pred_replay_ok ? hwcl_pred_trace_solids : -1);
+			hwcl_result.replayed ? hwcl_pred_trace_solids : -1);
 }
 
 /* The single-step fallback: the last server state advanced by the command
@@ -1624,7 +1609,7 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 	hwcl_usercmd_t ucmd;
 	entity_t *ent;
 
-	if (hwcl_pred_replay_ok)
+	if (hwcl_result.replayed)
 		return;
 	ent = HWCL_PredictionTarget (hwcl_server_state.players,
 			hwcl_server_state.viewentity, hwcl_playernum);
@@ -1639,18 +1624,12 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 	ucmd = HWCL_BuildMove (cl.viewangles, cmd->forwardmove, cmd->sidemove, cmd->upmove,
 			buttons, impulse, cmd->lightlevel, host_frametime);
 
-	HWCL_PredSingle (state->origin, state->velocity, hwcl_pmove_oldbuttons,
+	HWCL_PredSingle (state->origin, state->velocity, hwcl_result.oldbuttons,
 			&flags, &ucmd, HWCL_PredStepPmove, NULL, &pstate);
 
-	hwcl_pmove_oldbuttons = pstate.oldbuttons;
-
-	VectorCopy (pstate.origin, hwcl_predicted_origin);
-	VectorCopy (pstate.velocity, hwcl_predicted_velocity);
-	hwcl_predicted_onground = pstate.onground;
-	hwcl_predicted_valid = true;
-
-	HWCL_PublishPrediction (ent, hwcl_predicted_origin, hwcl_predicted_velocity,
-			hwcl_predicted_onground, false);
+	HWCL_PredCommit (&hwcl_result, &pstate, -1, 0);
+	HWCL_PublishPrediction (ent, hwcl_result.origin, hwcl_result.velocity,
+			hwcl_result.onground, false);
 }
 
 /* buttons and impulse are sampled by the caller and passed in: CL_GetButtonBits
@@ -1722,9 +1701,7 @@ void HWCL_Disconnect (void)
 	hwcl_protocol = 0;
 	hwcl_servercount = 0;
 	hwcl_entity_sequence = -1;
-	hwcl_pmove_oldbuttons = 0;
-	hwcl_predicted_valid = false;
-	hwcl_pred_replay_ok = false;
+	hwcl_result = (hwcl_pred_result_t){0};
 	HWCL_PredReset (&hwcl_pred);
 	hwcl_held_impulse = 0;
 	hwcl_held_buttons = 0;

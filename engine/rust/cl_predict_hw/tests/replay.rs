@@ -154,9 +154,9 @@ fn record_frame(p: &mut Predictor, frame: i32, now: f64) {
 // callback drops the cursor before its result can be committed to the ring.
 fn run_frame(p: &mut Predictor, frame: i32, now: f64) -> i32 {
     let visible = frame % 43 != 4 && !matches!(frame % 41, 25 | 26);
-    let mut valid = 1;
-    if HWCL_PredFrameReady(p, visible as i32, (frame % 39 != 5) as i32, &mut valid) == 0 {
-        assert_eq!(valid, visible as i32);
+    let mut result = Prediction { valid: 1, replayed: 1, ..Prediction::default() };
+    if HWCL_PredFrameReady(p, visible as i32, (frame % 39 != 5) as i32, &mut result) == 0 {
+        assert_eq!((result.valid, result.replayed), (visible as i32, 0));
         return visible as i32; // Only the visible client takes the single-step fallback.
     }
     let mut r: Replay = unsafe { zeroed() };
@@ -277,4 +277,22 @@ fn correction_and_clamp() {
     unsafe { HWCL_PredSingleSeed(&[4., 5., 6.], &ZERO, 2, &mut seed) };
     assert_eq!(seed.origin, [4., 5., 6.]);
     assert_eq!((seed.velocity, seed.oldbuttons, seed.onground, seed.waterjumptime), (ZERO, 2, 0, 0.));
+}
+
+#[test]
+fn replay_keeps_single_step_buttons() {
+    let mut result = Prediction::default();
+    let mut state = State { oldbuttons: 2, ..State::default() };
+    HWCL_PredCommit(&mut result, &state, -1, 0);
+    state.oldbuttons = 0;
+    state.origin[0] = 42.;
+    HWCL_PredCommit(&mut result, &state, 0, 7);
+    assert_eq!((result.valid, result.replayed, result.oldbuttons), (1, 1, 2));
+    assert_eq!(result.origin[0], 42.);
+    let mut p: Predictor = unsafe { zeroed() };
+    assert_eq!(HWCL_PredFrameReady(&mut p, 1, 1, &mut result), 1);
+    // An interrupted replay must not discard the last committed position.
+    assert_eq!((result.valid, result.replayed, result.origin[0]), (1, 0, 42.));
+    HWCL_PredCommit(&mut result, &state, -1, 0);
+    assert_eq!((result.oldbuttons, result.ran, result.part), (0, 0, 7));
 }
