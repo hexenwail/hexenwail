@@ -34,6 +34,33 @@ pub struct Entity {
 const ENTITIES: usize = 768;
 const PLAYERS: usize = 32;
 
+#[repr(C)]
+pub struct Camera {
+    entity: c_int,
+    slot: c_int,
+    height: c_int,
+}
+
+// Only presentation falls back to the local player. Prediction must use
+// the original server view, even if the fallback draws that same player.
+#[no_mangle]
+pub extern "C" fn HWCL_Camera(
+    view: c_int, local: c_int, spectator: c_int, crouched: c_int, dead: c_int,
+) -> Camera {
+    let entity = if (1..ENTITIES as c_int).contains(&view) { view } else { local + 1 };
+    if entity > PLAYERS as c_int {
+        return Camera { entity, slot: -1, height: 0 };
+    }
+    // HW origins are feet. Spectators have no stance payload, and
+    // crouching takes precedence over death when both flags are set.
+    let height = match (spectator != 0, crouched != 0, dead != 0) {
+        (false, true, _) => 24,
+        (false, false, true) => 8,
+        _ => 50,
+    };
+    Camera { entity, slot: entity - 1, height }
+}
+
 /// A static is an unnumbered baseline. Invalid signon slots still consume
 /// the whole record, unlike the H2 model-index rejection path.
 #[no_mangle]

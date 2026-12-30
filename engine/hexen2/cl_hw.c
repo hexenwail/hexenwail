@@ -963,7 +963,7 @@ void HWCL_ApplyState (void)
 	const hwcl_entity_state_t *state;
 	int i;
 	int highest = 0;
-	int viewentity;
+	hwcl_camera_t camera;
 	qboolean new_update;
 
 	/* Legacy HW kicks are one-shot svc events, so reproduce the original
@@ -1003,26 +1003,20 @@ void HWCL_ApplyState (void)
 			HWCL_ClearEntity (i);
 	}
 
-	viewentity = hwcl_server_state.viewentity;
-	if (viewentity < 1 || viewentity >= HWCL_MAX_ENTITIES)
-		viewentity = hwcl_playernum + 1;
-	cl.viewentity = viewentity;
-	if (viewentity <= HWCL_MAX_CLIENTS)
+	camera = HWCL_Camera (hwcl_server_state.viewentity, hwcl_playernum,
+			hwcl_local.spectator, hwcl_local.crouched, hwcl_local.dead);
+	cl.viewentity = camera.entity;
+	if (camera.slot >= 0)
 	{
-		state = &hwcl_server_state.players[viewentity - 1];
+		state = &hwcl_server_state.players[camera.slot];
 		VectorCopy (state->velocity, cl.velocity);
 		cl.stats[STAT_WEAPONFRAME] = state->weaponframe;
 		/* Keep all viewmodel state separate from player-origin prediction:
-		 * prediction owns only cl_entities[viewentity]'s position and velocity,
+		 * prediction owns only the view entity's position and velocity,
 		 * while these values always come from the last authoritative player
 		 * record.  This lets weapon animation continue while movement predicts. */
 		HWCL_ApplyViewModel (state);
-		/* HW origins are feet, and view height is implied by player flags,
-		 * not H2's SU_VIEWHEIGHT. Match the original HW client's camera.
-		 * Spectators have no PF_DEAD/PF_CROUCH player payload, and always use
-		 * the normal eye height. */
-		cl.viewheight = hwcl_local.spectator ? 50 :
-			(hwcl_local.crouched ? 24 : (hwcl_local.dead ? 8 : 50));
+		cl.viewheight = camera.height;
 	}
 
 	/* _Host_Frame calls CL_SendCmd -- and so HWCL_PredictUsercmd -- before
@@ -1030,9 +1024,9 @@ void HWCL_ApplyState (void)
 	 * the server's origin over the predicted one.  Re-apply it here, last,
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
-	if (hwcl_predicted_valid && viewentity == hwcl_playernum + 1)
+	if (hwcl_predicted_valid && camera.slot == hwcl_playernum)
 	{
-		entity_t *pent = &cl_entities[viewentity];
+		entity_t *pent = &cl_entities[camera.entity];
 
 		/* Both ends: the predicted origin is already this frame's answer,
 		 * and lerping it against the last server update would drag the
@@ -1544,6 +1538,19 @@ static int HWCL_LocalPlayerSlot (void)
 	return viewentity - 1;
 }
 
+/* A tracked player's model can be visible without being ours to move. */
+static entity_t *HWCL_PredictionTarget (void)
+{
+	int slot = HWCL_LocalPlayerSlot ();
+	entity_t *ent;
+
+	if (slot < 0 || slot != hwcl_playernum || !cl.worldmodel ||
+			cls.signon != SIGNONS || !hwcl_server_state.players[slot].active)
+		return NULL;
+	ent = &cl_entities[slot + 1];
+	return ent->model ? ent : NULL;
+}
+
 /*
  * Local movement prediction.
  *
@@ -1694,10 +1701,7 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 static void HWCL_PredictFrame (void)
 {
 	hwcl_pred_replay_t replay;
-	int slot = HWCL_LocalPlayerSlot ();
-	qboolean visible = slot >= 0 && slot == hwcl_playernum && cl.worldmodel &&
-			cls.signon == SIGNONS && hwcl_server_state.players[slot].active &&
-			cl_entities[hwcl_server_state.viewentity].model;
+	qboolean visible = HWCL_PredictionTarget () != NULL;
 	int ran;
 
 	hwcl_pred_replay_ok = false;
@@ -1761,20 +1765,13 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 	hwcl_pred_flags_t flags;
 	hwcl_usercmd_t ucmd;
 	entity_t *ent;
-	int slot;
 
 	if (hwcl_pred_replay_ok)
 		return;
-	slot = HWCL_LocalPlayerSlot ();
-	if (slot < 0 || slot != hwcl_playernum || !cl.worldmodel ||
-			cls.signon != SIGNONS)
+	ent = HWCL_PredictionTarget ();
+	if (!ent)
 		return;
-	state = &hwcl_server_state.players[slot];
-	if (!state->active)
-		return;
-	ent = &cl_entities[hwcl_server_state.viewentity];
-	if (!ent->model)
-		return;
+	state = &hwcl_server_state.players[hwcl_playernum];
 
 	HWCL_PmoveReady ();
 	HWCL_PredWorldOnly ();
