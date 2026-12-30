@@ -2371,6 +2371,26 @@ static void packed_poses (void)
 	assert (ents[0].model == &model && ents[0].scale == 10 && !ents[0].angles[1] && !ents[0].angles[2]);
 }
 
+static void hw_sound_list (void)
+{
+	extern const char *cancel_precache;
+	extern int sound_finishes;
+	static const char names[][MAX_QPATH] = {"reserved", "first.wav", "", "stop.wav", "last.wav"};
+	int finished = sound_finishes;
+
+	cl.sound_precache[MAX_SOUNDS - 1] = &test_sfx;
+	cancel_precache = names[3];
+	assert (HWCL_TryLoadSounds (names, 5) == 3);
+	assert (!cl.sound_precache[0] && cl.sound_precache[1] && !cl.sound_precache[2]);
+	assert (!cl.sound_precache[3] && !cl.sound_precache[4] && !cl.sound_precache[MAX_SOUNDS - 1]);
+	assert (sound_finishes == finished);
+	cancel_precache = NULL;
+	assert (!HWCL_TryLoadSounds (names, 5));
+	assert (!cl.sound_precache[2] && cl.sound_precache[3] && cl.sound_precache[4]);
+	assert (!HWCL_TryLoadSounds (names, 1));
+	assert (!cl.sound_precache[1] && !cl.sound_precache[4] && sound_finishes == finished + 2);
+}
+
 int main (void)
 {
 	const int h2[] = {18, 19, 20, 21, 100};
@@ -2378,6 +2398,7 @@ int main (void)
 	vid.colormap = colors;
 	cl.worldmodel = cl.model_precache[300] = &model;
 	precache_lists ();
+	hw_sound_list ();
 	packed_models ();
 	packed_poses ();
 	lightstyles ();

@@ -19,9 +19,7 @@ _Static_assert (HW_PARTICLE_TYPES == 29, "Rust HW particle table layout");
 extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
 extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
-extern int CL_TryBeginSounds (int clear_slots);
-extern int CL_TryLoadSound (const char *name, int index, int total);
-extern int CL_TryEndSounds (void);
+extern int HWCL_TryLoadSounds (const char names[][MAX_QPATH], int count);
 extern int CL_TryLoadWorld (const char *map, const char *name, qmodel_t **out);
 extern int CL_TryModelStatus (int index, int total);
 extern int Host_TryLoadModel (const char *name, qmodel_t **model);
@@ -274,16 +272,7 @@ static qboolean HWCL_LoadModels (void)
 
 static void HWCL_LoadSounds (void)
 {
-	int i;
-
-	Host_Propagate (CL_TryBeginSounds (true));
-	for (i = 1; i < hwcl_sound_count; i++)
-	{
-		if (!hwcl_sound_names[i][0])
-			continue;
-		Host_Propagate (CL_TryLoadSound (hwcl_sound_names[i], i, hwcl_sound_count - 1));
-	}
-	Host_Propagate (CL_TryEndSounds ());
+	Host_Propagate (HWCL_TryLoadSounds (hwcl_sound_names, hwcl_sound_count));
 	Host_Propagate (HWCL_PrecacheTEntSounds ());
 }
 
