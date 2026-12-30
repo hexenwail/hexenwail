@@ -56,6 +56,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
 CLMAIN = ROOT / "engine/rust/src/cl_input.rs"
 INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
+PRED = ROOT / "engine/rust/src/cl_predict_hw.rs"
 
 PRELUDE = r'''
 #include <math.h>
@@ -89,8 +90,7 @@ static int hwcl_state = hwcl_connected;
 static int hwcl_protocol = 1;
 static stub_netchan_t hwcl_netchan;
 static hwcl_predict_t hwcl_pred;
-static hwcl_usercmd_t hwcl_cmd_history[3];
-static qboolean hwcl_have_cmd_history;
+static hwcl_move_history_t hwcl_cmd_history;
 static int hwcl_held_impulse;
 static int hwcl_held_buttons;
 
@@ -148,8 +148,7 @@ static void reset (void)
 	hwcl_state = hwcl_connected;
 	hwcl_netchan.outgoing_sequence = 1;
 	HWCL_PredReset (&hwcl_pred);
-	memset (hwcl_cmd_history, 0, sizeof(hwcl_cmd_history));
-	hwcl_have_cmd_history = false;
+	hwcl_cmd_history.ready = false;
 	hwcl_held_impulse = 0;
 	can_packet = 1;
 	refuse = 0;
@@ -343,7 +342,7 @@ def source_checks(clhw, clmain):
     return errs
 
 
-def run_fixture(cc, clhw, inc, td):
+def run_fixture(cc, clhw, inc, td, mutant):
     """Returns None on pass, else the failure text."""
     try:
         src = PRELUDE + usercmd_typedef(clhw) + inc + STUBS + function_body(clhw, "HWCL_SendCmd") + HARNESS
@@ -353,7 +352,7 @@ def run_fixture(cc, clhw, inc, td):
     exe = Path(td) / "h"
     c.write_text(src)
     r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                        "-Wno-unused-variable", "-o", str(exe), str(c), *prediction_lib(td), "-lm"],
+                        "-Wno-unused-variable", "-o", str(exe), str(c), *prediction_lib(td, mutant), "-lm"],
                        capture_output=True, text=True)
     if r.returncode:
         return "does not build against the harness:\n" + r.stderr[-3000:]
@@ -363,11 +362,11 @@ def run_fixture(cc, clhw, inc, td):
     return None
 
 
-def check(cc, clhw, clmain, inc, td):
+def check(cc, clhw, clmain, inc, td, mutant=None):
     errs = source_checks(clhw, clmain)
     if errs:
         return "\n".join(errs)
-    return run_fixture(cc, clhw, inc, td)
+    return run_fixture(cc, clhw, inc, td, mutant)
 
 
 HOLD = "\tif (impulse)\n\t\thwcl_held_impulse = impulse;\n"
@@ -377,16 +376,16 @@ CLEAR = "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n\t\thwcl_held_impul
 # (name, file, old, new, count): each must make check() fail.
 MUTANTS = [
     ("pre-#570: the sampled impulse goes straight into the command", "clhw",
-     "\tcurrent.impulse = hwcl_held_impulse;\n", "\tcurrent.impulse = impulse;\n", 1),
+     "buttons | hwcl_held_buttons, hwcl_held_impulse,", "buttons | hwcl_held_buttons, impulse,", 1),
     ("the choke drops the held impulse", "clhw",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\treturn;\n",
      "\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t\treturn;\n", 1),
     ("cleared even when the netchan refused the packet", "clhw",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\n",
-     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t}\n\n", 1),
+     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n}",
+     "\telse\n\t{\n\t\tHWCL_PredChoke (&hwcl_pred);\n\t\thwcl_held_impulse = 0;\n\t}\n}", 1),
     ("cleared when the sequence moved, though the move was crowded out (#652)", "clhw",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\n",
-     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_held_impulse = 0;\n\n", 1),
+     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n}",
+     "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n\tif (hwcl_netchan.outgoing_sequence != sequence)\n\t\thwcl_held_impulse = 0;\n}", 1),
     ("never cleared after a send", "clhw",
      CLEAR, "\t\tHWCL_PredRecord (&hwcl_pred, sequence, &sent);\n", 1),
     ("a tick sampling 0 overwrites the held impulse", "clhw",
@@ -394,11 +393,11 @@ MUTANTS = [
     ("held while not connected", "clhw",
      "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n" + "\t/*",
      HOLD + "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n" + "\t/*", 1),
-    ("the backup command keeps the impulse", "clhw",
-     "\toldcmd.impulse = 0;\n", "", 1),
+    ("the backup command keeps the impulse", "pred",
+     "Command { impulse: 0, ..*current }", "*current", 1),
     ("HWCL_Disconnect keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\thwcl_local_movetype",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\thwcl_local_movetype", 1),
+     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\thwcl_local =",
+     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\thwcl_local =", 1),
     ("HWCL_Changing keeps the held impulse", "clhw",
      "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;",
      "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;", 1),
@@ -430,7 +429,7 @@ def main():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
-    srcs = {"clhw": CLHW.read_text(), "clmain": CLMAIN.read_text()}
+    srcs = {"clhw": CLHW.read_text(), "clmain": CLMAIN.read_text(), "pred": PRED.read_text()}
     inc = INC.read_text()
     with tempfile.TemporaryDirectory() as td:
         err = check(cc, srcs["clhw"], srcs["clmain"], inc, td)
@@ -444,7 +443,8 @@ def main():
                 m = apply(srcs, which, old, new, count)
             except ValueError as e:
                 sys.exit("FAIL: %s: %s" % (name, e))
-            if check(cc, m["clhw"], m["clmain"], inc, td) is None:
+            mutant = m["pred"] if which == "pred" else None
+            if check(cc, m["clhw"], m["clmain"], inc, td, mutant) is None:
                 blind.append(name)
         if blind:
             sys.exit("FAIL: mutants not caught (a check has gone blind):\n  " + "\n  ".join(blind))

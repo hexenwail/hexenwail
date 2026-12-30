@@ -527,6 +527,9 @@ static inline void R_DlightModelOrigin (const struct entity_s *e, const vec3_t w
 // cl_main
 //
 dlight_t *CL_AllocDlight (int key);
+#ifdef H2W_INTEGRATED
+void HWCL_MuzzleLight (dlight_t *dl, const vec3_t origin, const vec3_t forward, double now);
+#endif
 void	CL_DecayLights (void);
 
 void CL_ClearState (void);
@@ -652,7 +655,6 @@ void V_UpdatePalette (void);
 void V_Register (void);
 void V_ParseDamage (void);
 void V_ResetPunchAngle (void);
-void V_SetPunchAngle (float pitch);
 void V_DecayPunchAngle (void);
 void V_SetContentsColor (int contents);
 
@@ -663,9 +665,8 @@ void CL_ClearEffects (void);
 void CL_EndEffect (void);
 void CL_ParseEffect (void);
 void CL_ParseHWEffect (int type);
-void CL_EndHWEffect (int idx);
-int HWCL_TranslateEffectType (int wire_type);
-void CL_UpdateHWEffect (int idx, int wire_type);
+qboolean CL_EndHWEffect (void);
+void CL_UpdateHWEffect (int idx, int wire_type, int type);
 qboolean CL_TurnHWEffect (void);
 void CL_MultiHWEffect (void);
 void CL_UpdateEffects (void);

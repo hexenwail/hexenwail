@@ -511,6 +511,26 @@ static double benchmark(void)
 	return (clock()-start)*1e6/CLOCKS_PER_SEC/250;
 }
 
+#ifndef ORIGINAL
+static void hw_muzzle_light(void)
+{
+	const vec3_t origin = {13, -2, 40}, forward = {0, -0.6f, 0.8f};
+	const float tint[] = {0.2f, 0.1f, 0.05f, 0.7f};
+	dlight_t light = {.key = 31};
+	vec3_t expected;
+	VectorMA(origin, 18, forward, expected);
+	srand(73);
+	int radius = 200 + (rand() & 31);
+	int next = rand();
+	srand(73);
+	HWCL_MuzzleLight(&light, origin, forward, 12.5);
+	assert(light.key == 31 && light.radius == radius && rand() == next);
+	assert(light.minlight == 32 && light.die == 12.6f);
+	assert(!memcmp(light.origin, expected, sizeof(expected)));
+	assert(!memcmp(light.color, tint, sizeof(tint)));
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "--benchmark"))
@@ -519,6 +539,9 @@ int main(int argc, char **argv)
 		assert(argc == 1);
 		entities();
 		registry();
+#ifndef ORIGINAL
+		hw_muzzle_light();
+#endif
 	}
 	return 0;
 }

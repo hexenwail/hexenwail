@@ -37,6 +37,19 @@ pub struct Command {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Backups {
+    oldest: Command,
+    previous: Command,
+}
+
+#[repr(C)]
+pub struct MoveHistory {
+    backups: Backups,
+    ready: c_int,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct State {
     origin: Vec3,
@@ -336,6 +349,51 @@ fn select(solids: &[Solid], center: Vec3, reach: f32, out: &mut [MaybeUninit<c_i
 // are only passed back; Rust never accesses the engine's qmodel_t.
 mod ffi {
     use super::*;
+
+    // Single-step prediction uses the unquantized move. Only the wire
+    // writer and the replay ring reduce it to signed four-unit steps.
+    #[no_mangle]
+    pub extern "C" fn HWCL_BuildMove(
+        angles: &Vec3, forward: f32, side: f32, up: f32,
+        buttons: c_int, impulse: c_int, light: c_int, seconds: f64,
+    ) -> Command {
+        Command {
+            angles: *angles,
+            forward: forward as c_int,
+            side: side as c_int,
+            up: up as c_int,
+            buttons,
+            impulse,
+            light,
+            msec: HWCL_FrameMsec(seconds),
+        }
+    }
+
+    // Normalize only the snapshot. The inventory retains the wire value,
+    // and a later prediction step may be past the teleport deadline.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PredFlags(local: &Flags, now: f64, teleport_until: f64) -> Flags {
+        Flags {
+            hasted: if local.hasted > 0.0 { local.hasted } else { 1.0 },
+            teleported: (now < teleport_until) as c_int,
+            ..*local
+        }
+    }
+
+    // The server replays n-2 then n-1 on loss. Seed both from the first
+    // move and never repeat a one-shot impulse in either backup.
+    #[no_mangle]
+    pub extern "C" fn HWCL_MoveBackups(history: &mut MoveHistory, current: &Command) -> Backups {
+        let next = Command { impulse: 0, ..*current };
+        let backups = if history.ready != 0 {
+            history.backups
+        } else {
+            history.ready = 1;
+            Backups { oldest: next, previous: next }
+        };
+        history.backups = Backups { oldest: backups.previous, previous: next };
+        backups
+    }
 
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_PredReset(p: *mut Predictor) {
