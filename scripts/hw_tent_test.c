@@ -581,6 +581,49 @@ static void reset_world (void)
 	host_frametime = 0.01;
 }
 
+/* Exercise the wire reader, not just the vector helper. HW uses a 6.28
+ * turn, including the intermediate float rounding before model rotation. */
+static void test_projectile_bytes (void)
+{
+	float s[256], c[256], degrees[256];
+	int yaw, pitch;
+	const int type = HWTE_SWORD_SHOT;
+
+	for (yaw = 0; yaw < 256; yaw++)
+	{
+		float rad = (float)(yaw * (6.28 / 256));
+		s[yaw] = sinf (rad);
+		c[yaw] = cosf (rad);
+		degrees[yaw] = (float)((rad * 360.0f) / 6.28);
+	}
+	reset_world ();
+	for (yaw = 0; yaw < 256; yaw++)
+	for (pitch = 0; pitch < 256; pitch++)
+	{
+		hwcl_explosion_t *ex = &hwcl_explosions[0];
+		vec3_t velocity = {c[yaw] * c[pitch] * 1200, s[yaw] * c[pitch] * 1200,
+				   s[pitch] * 1200};
+		muzzle_ncalls = 0;
+		begin (type);
+		put_coord3 (40, 50, 60);
+		put_byte (yaw);
+		put_byte (pitch);
+		put_byte (100);
+		run_exact (type, "sword direction packet");
+		expect (ex->model && ex->angles[0] == degrees[pitch] &&
+			ex->angles[1] == degrees[yaw] && ex->angles[2] == 0 &&
+			!memcmp (ex->velocity, velocity, sizeof(velocity)) &&
+			muzzle_ncalls == 1 && !memcmp (muzzle_calls[0].velocity, velocity, sizeof(velocity)),
+			"sword model and muzzle direction", type);
+		if (failures)
+		{
+			printf ("sword yaw %d pitch %d\n", yaw, pitch);
+			return;
+		}
+		ex->model = NULL;	/* release the first slot for the next packet */
+	}
+}
+
 /* Every linked entity has a model and is exactly what it was linked as. */
 static int visedicts_intact (void)
 {
@@ -1286,6 +1329,7 @@ int main (void)
 
 	test_effects ();
 	test_muzzle_hooks ();
+	test_projectile_bytes ();
 
 	printf ("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS",
 			checks, failures);
