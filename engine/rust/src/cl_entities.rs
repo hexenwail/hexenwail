@@ -614,8 +614,7 @@ impl Light {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ProjectileLight"]
-extern "C" fn projectile_light(
+pub(crate) fn projectile_light(
     light: &mut Light, origin: &Vec3, now: f64, flame_draw: Option<extern "C" fn() -> i32>,
 ) {
     if let Some(draw) = flame_draw {

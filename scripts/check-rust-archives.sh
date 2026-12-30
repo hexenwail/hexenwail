@@ -190,10 +190,10 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_TryReadCrossbowHit \
-                       HWCL_TryReadHitLayers HWCL_ProjectileDecal \
+                       HWCL_TryReadHitLayers \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_TryReadShot \
-                       HWCL_TryReadPurifyImpact HWCL_FlameStep \
+                       HWCL_TryReadPurifyImpact \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_TryReadBeam \
                        HWCL_TryStepChunk \
@@ -208,17 +208,16 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryReadMissileFlash HWCL_TryReadTeleport \
                        HWCL_TryReadStorm \
-                       HWCL_ProjectileLight \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
-                       HWCL_ResolveBeam \
+                       HWCL_TryBeam \
                        HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
                        HWCL_TryGrenadeSound HWCL_TryGrenadePieces \
-                       HWCL_TryMeteorWave HWCL_TryMeteorStep \
+                       HWCL_TryMeteorWave HWCL_StepMeteorFlight HWCL_TryMeteorBurst \
                        HWCL_TryReadRavenSmoke \
                        HWCL_TEntHexen2Type \
-                       CL_EmitImpact HWCL_ReadImpact \
+                       HWCL_TryReadImpact \
                        HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
