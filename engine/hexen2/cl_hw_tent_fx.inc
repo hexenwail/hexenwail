@@ -1328,19 +1328,9 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_HWMISSILEFLASH:
-	{
-		HWCL_ReadCoords (pos);
-		float pitch = MSG_ReadCoord ();
-		float yaw = MSG_ReadCoord ();
-		if (msg_badread)
-			return;
-		/* Only the roll is consumed when the model is missing. */
-		int roll = rand ();
-		ex = HWCL_NewExplosion (HWM_HANDFX);
-		if (ex)
-			HWCL_MissileFlash (ex, pos, cl.time, pitch, yaw, roll, rand);
+		Host_Propagate (HWCL_TryReadMissileFlash (cl.time, HWCL_ReadTEntPoint, HWCL_ReadTEntCoord,
+				rand, HWCL_TryEffectModel, HWCL_EmitMissileFlash));
 		return;
-	}
 
 	case HWTE_LIGHTNING_HAMMER:
 	case HWTE_SWORD_EXPLOSION:
