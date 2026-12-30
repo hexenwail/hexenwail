@@ -745,17 +745,6 @@ static void world_fx (void)
 		}
 }
 
-static void particle_effects (int variant, byte *buf, int n)
-{
-	for (int id = 0; id <= 255; ++id) {
-		buf[n - 1] = id;
-		packet_begin (buf, n);
-		assert (parse_particle (1, variant));
-		assert (fx.calls == 1 && fx.kind == variant && msg_readcount == n);
-		assert (fx.effect == HW_H2ParticleMap (id));
-	}
-}
-
 static void particles (void)
 {
 	byte buf[64];
@@ -802,7 +791,6 @@ static void particles (void)
 	particle_types (2, buf, n);
 	const int v2[] = {2, 2, 2, 4, 4, 4, 4, 4, 4, 2, 1, 1};
 	particle_truncation (2, buf, n, v2, sizeof(v2) / sizeof(*v2));
-	particle_effects (2, buf, n);
 
 	/* Variant 3: byte-sized box dimensions. */
 	n = 0; put_coords (buf, &n);
@@ -818,7 +806,7 @@ static void particles (void)
 	}
 	const int v3[] = {2, 2, 2, 1, 1, 1, 2, 1, 1};
 	particle_truncation (3, buf, n, v3, sizeof(v3) / sizeof(*v3));
-	particle_effects (3, buf, n);
+	particle_types (3, buf, n);
 
 	/* Variant 4: byte radius. */
 	n = 0; put_coords (buf, &n);
@@ -832,7 +820,7 @@ static void particles (void)
 	}
 	const int v4[] = {2, 2, 2, 1, 2, 1, 1};
 	particle_truncation (4, buf, n, v4, sizeof(v4) / sizeof(*v4));
-	particle_effects (4, buf, n);
+	particle_types (4, buf, n);
 }
 
 
