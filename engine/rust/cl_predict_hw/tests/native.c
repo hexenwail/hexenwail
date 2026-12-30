@@ -318,6 +318,8 @@ static void prediction_level_reset (void)
 	hwcl_result.valid = hwcl_result.replayed = true;
 	hwcl_result.oldbuttons = 2;
 	hwcl_local.dead = hwcl_local.crouched = 1;
+	hwcl_local.movetype = MOVETYPE_FLY;
+	hwcl_local.teleported = true;
 	hwcl_local.hasted = 2;
 	CHECK (!HWCL_PrepareMovePacket (&hwcl_pred, &hwcl_cmd_history, 3, 8, false,
 			cl.viewangles, 0, 0, 0, 3, 0, 0.014, &cmd, bytes));
@@ -330,6 +332,7 @@ static void prediction_level_reset (void)
 	CHECK (!hwcl_cmd_history.presses && !hwcl_cmd_history.impulse && !hwcl_teleport_until);
 	CHECK (hwcl_local.spectator && !hwcl_local.dead && !hwcl_local.crouched);
 	CHECK (hwcl_local.movetype == MOVETYPE_WALK && hwcl_local.hasted == 1);
+	CHECK (!hwcl_local.teleported);
 
 	cmd.forwardmove = -40;
 	cmd.buttons = 0;
@@ -342,6 +345,14 @@ static void prediction_level_reset (void)
 		CHECK (decoded.impulse == (i == 2 ? 7 : 0));
 	}
 	CHECK (!msg_badread && msg_readcount == buf.cursize);
+
+	/* Changing maps keeps spectator mode but drops the old inventory. */
+	hwcl_local.movetype = MOVETYPE_FLY;
+	hwcl_local.hasted = 2;
+	hwcl_teleport_until = 100;
+	HWCL_ResetPrediction (hwcl_local.spectator);
+	CHECK (hwcl_local.spectator && hwcl_local.movetype == MOVETYPE_WALK);
+	CHECK (hwcl_local.hasted == 1 && !hwcl_teleport_until);
 	HWCL_ResetPrediction (false);
 	CHECK (!hwcl_local.spectator);
 }

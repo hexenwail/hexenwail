@@ -183,10 +183,8 @@ static int HWCL_PrecacheTEntSounds (void);
 
 static void HWCL_ResetPrediction (int spectator)
 {
-	HWCL_PredResetLevel (&hwcl_pred, &hwcl_result, &hwcl_cmd_history, &hwcl_teleport_until);
-	hwcl_local = (hwcl_pred_flags_t){
-		.spectator = spectator, .movetype = MOVETYPE_WALK, .hasted = 1.0f
-	};
+	HWCL_PredResetLevel (&hwcl_pred, &hwcl_result, &hwcl_cmd_history,
+			&hwcl_teleport_until, &hwcl_local, spectator);
 }
 
 static void HWCL_ResetPresentation (void)
