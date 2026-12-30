@@ -178,10 +178,13 @@ typedef struct
 {
 	hwcl_pred_replay_t replay;
 	float reach;
+	int commands;
 } hwcl_frame_plan_t;
 
 extern hwcl_frame_plan_t HWCL_PredStartFrame (hwcl_predict_t *p, qboolean visible,
 		int enabled, hwcl_pred_result_t *result);
+extern qboolean HWCL_PredAdvanceFrame (hwcl_predict_t *p, hwcl_frame_plan_t *plan,
+		hwcl_pred_result_t *result, double now, double remainder, double dt, double tau);
 /* A negative command count denotes the single-step fallback. */
 extern void HWCL_PredCommit (hwcl_pred_result_t *result, const hwcl_pred_state_t *state,
 		int ran, int part);
@@ -205,14 +208,12 @@ extern float HWCL_PredReach (const hwcl_predict_t *p);
 extern int HWCL_PredSelectSolids (const hwcl_pred_solid_t *in, int n,
 		const vec3_t center, float reach, int max, int *out);
 
-static inline qboolean HWCL_PredDraw (hwcl_predict_t *p, hwcl_pred_replay_t *r,
+static inline void HWCL_PredDraw (hwcl_predict_t *p, hwcl_frame_plan_t *plan, hwcl_pred_result_t *result,
 		double now, double remainder, double dt, double tau,
 		hwcl_pred_step_t step, void *ctx)
 {
-	int status;
-	while ((status = HWCL_PredDrawStep (p, r, now, remainder, dt, tau)) > 0)
-		step (&r->state, &p->ack_flags, &r->cmd, ctx);
-	return status == 0;
+	while (HWCL_PredAdvanceFrame (p, plan, result, now, remainder, dt, tau))
+		step (&plan->replay.state, &p->ack_flags, &plan->replay.cmd, ctx);
 }
 
 static inline void HWCL_PredSteps (hwcl_predict_t *p, hwcl_pred_replay_t *r,

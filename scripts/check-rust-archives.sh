@@ -161,7 +161,8 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ReadInventory HWCL_PredPacket \
                        HWCL_PredResetLevel HWCL_PrepareMovePacket HWCL_PredDelivery \
                        HWCL_PredFlags HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
-                       HWCL_PredStartFrame HWCL_PredCommit HWCL_PredBegin HWCL_PredResume HWCL_PredDrawStep \
+                       HWCL_PredStartFrame HWCL_PredAdvanceFrame HWCL_PredCommit \
+                       HWCL_PredBegin HWCL_PredResume HWCL_PredDrawStep \
                        HWCL_PrepareSingle HWCL_PredReach HWCL_PredBuildPhysents \
                        HWCL_PredSelectSolids h2_mod_find h2_mod_clear \
                        CL_VisEdictsForRender CL_AllocDlight CL_DecayLights CL_SetLightstyle CL_PlayMapMusic \

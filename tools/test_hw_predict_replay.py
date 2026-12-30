@@ -242,9 +242,10 @@ static void run_session (session_t *S)
 
 	for (now = frame_dt; now <= S->duration; now += frame_dt)
 	{
-		hwcl_pred_replay_t replay;
+		hwcl_frame_plan_t plan;
+		hwcl_pred_result_t result = {0};
 		double drawn_x;
-		int ran, acks_this_frame = 0;
+		int acks_this_frame = 0;
 		float face = S->door_x ? S->door_x - 16 : (S->wall_x ? S->wall_x - 16 : 0);
 
 		/* the server: commands that have arrived, then its sends */
@@ -328,15 +329,14 @@ static void run_session (session_t *S)
 		/* HWCL_ApplyState: what the client knows of the world, then the replay */
 		cl_world.solids = cl_solids;
 		cl_world.pick = pick;
-		cl_world.n = S->client_ignores_door ? 0 :
-			HWCL_PredSelectSolids (cl_solids, n_cl, pr.ack_state.origin, HWCL_PredReach (&pr), 8, pick);
-		ran = -1;
-		if (S->replay)
-			ran = HWCL_PredBegin (&pr, &replay);
-		if (ran >= 0 && HWCL_PredDraw (&pr, &replay, now / (double)US, accum / (double)US,
-				frame_dt / (double)US, S->tau, fake_step, &cl_world))
+		plan = HWCL_PredStartFrame (&pr, true, S->replay, &result);
+		cl_world.n = S->client_ignores_door || !plan.reach ? 0 :
+			HWCL_PredSelectSolids (cl_solids, n_cl, plan.replay.state.origin, plan.reach, 8, pick);
+		HWCL_PredDraw (&pr, &plan, &result, now / (double)US, accum / (double)US,
+				frame_dt / (double)US, S->tau, fake_step, &cl_world);
+		if (result.replayed)
 		{
-			drawn_x = replay.state.origin[0];
+			drawn_x = result.origin[0];
 		}
 		else
 		{
@@ -344,9 +344,9 @@ static void run_session (session_t *S)
 			hwcl_pred_state_t ref;
 			hwcl_single_step_t step;
 			int oldbuttons_before = legacy_oldbuttons;
-			if (S->replay && ran < 0)
+			if (S->replay && plan.commands < 0)
 				S->fallbacks++;
-			if (S->replay && ran >= 0)
+			if (S->replay && plan.commands >= 0)
 				S->clamped_frames++;
 			step = HWCL_PrepareSingle (record.origin, record.velocity, legacy_oldbuttons,
 					&flags, 0, 0, last.angles, last.forwardmove, last.sidemove, last.upmove,

@@ -227,6 +227,7 @@ pub struct Replay {
 pub struct FramePlan {
     replay: Replay,
     reach: f32,
+    commands: c_int,
 }
 
 impl Predictor {
@@ -673,10 +674,11 @@ mod ffi {
         }
         if visible == 0 || enabled == 0 {
             p.offset = [0.0; 3];
-            return FramePlan { replay: p.replay_cursor(0), reach: 0.0 };
+            return FramePlan { replay: p.replay_cursor(0), reach: 0.0, commands: -1 };
         }
         let (count, reach) = p.replay_window();
-        FramePlan { replay: p.replay_cursor(count), reach }
+        let replay = p.replay_cursor(count);
+        FramePlan { commands: replay.remaining, replay, reach }
     }
 
     // Commit only after every movement callback has returned. A replay
@@ -739,6 +741,25 @@ mod ffi {
         p.decay(dt, tau);
         for k in 0..3 {
             replay.state.origin[k] += p.offset[k];
+        }
+        0
+    }
+
+    // Only a movement callback returns control to the caller mid-frame.
+    // The cursor counts down (and goes negative for partial movement), so
+    // retain the original command count until the last callback completes.
+    #[no_mangle]
+    pub extern "C" fn HWCL_PredAdvanceFrame(
+        p: &mut Predictor, plan: &mut FramePlan, result: &mut Prediction,
+        now: f64, remainder: f64, dt: f64, tau: f64,
+    ) -> c_int {
+        if plan.commands < 0 {
+            return 0;
+        }
+        match HWCL_PredDrawStep(p, &mut plan.replay, now, remainder, dt, tau) {
+            1 => return 1,
+            0 => HWCL_PredCommit(result, &plan.replay.state, plan.commands, p.held_partial_msec),
+            _ => {} // Clamped: leave the last committed pose intact.
         }
         0
     }
