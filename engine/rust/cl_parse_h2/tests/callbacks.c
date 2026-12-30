@@ -61,7 +61,7 @@ const struct {
 	int gl;
 	lightstyle_t (*styles)[MAX_LIGHTSTYLES];
 	int *stats;
-	vec3_t *viewangles, *velocity, *punch;
+	vec3_t *viewangles, *velocity, *live_velocity, *punch;
 	double *punchtime, *time, *mtime;
 	float *viewheight, *crouch, *pitch, *roll;
 	qboolean *ground, *water, *paused;
@@ -90,7 +90,7 @@ const struct {
 	&svs.js_protocol19, &cl_shownet.integer, &r_lerpmove.integer, &cls.demoplayback,
 	&cls.demoseeking, &cls.signon, &cls.demorecording, &cls.forcetrack, &bgmtype.string, &sv.active, &precache.integer, PARSE_GL,
 	&cl_lightstyle,
-	cl.stats, &cl.viewangles, cl.mvelocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
+	cl.stats, &cl.viewangles, cl.mvelocity, &cl.velocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
 	&cl.viewheight, &cl.crouch, &cl.idealpitch, &cl.idealroll,
 	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
 	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname, cl.mapname,

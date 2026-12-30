@@ -1336,6 +1336,30 @@ static void hw_appearance (void)
 	cl.maxclients = 0;
 }
 
+static void prediction_pose (void)
+{
+	entity_t ent = {0};
+	vec3_t tick = {1, -2, 3}, frame = {4, 5, -6}, velocity = {7, 8, 9};
+	ent.msg_origins[1][0] = 42;
+	ent.baseline.flags = 0x40;
+	cl.mtime[0] = 12.5;
+	cl.mvelocity[0][0] = 88;
+	HWCL_PublishPrediction (&ent, tick, velocity, true, false);
+	assert (ent.msgtime == 12.5 && ent.msg_origins[1][0] == 42);
+	assert (!memcmp (ent.msg_origins[0], tick, sizeof(tick)));
+	assert (!memcmp (ent.baseline.origin, tick, sizeof(tick)));
+	assert (cl.onground && !memcmp (cl.velocity, velocity, sizeof(velocity)));
+
+	cl.mtime[0] = 13;
+	velocity[0] = -10;
+	HWCL_PublishPrediction (&ent, frame, velocity, false, true);
+	assert (ent.msgtime == 12.5 && ent.baseline.flags == 0x40);
+	assert (!memcmp (ent.msg_origins[0], frame, sizeof(frame)));
+	assert (!memcmp (ent.msg_origins[1], frame, sizeof(frame)));
+	assert (!memcmp (ent.baseline.origin, frame, sizeof(frame)) && !cl.onground);
+	assert (!memcmp (cl.velocity, velocity, sizeof(velocity)) && cl.mvelocity[0][0] == 88);
+}
+
 static void player_view_baseline (void)
 {
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0}, discard = {0};
@@ -1402,6 +1426,7 @@ int main (void)
 		statics(1, 0);
 		packet_baselines();
 	}
+	prediction_pose ();
 	puts("PASS H2/HW baseline and static fields, activation, rejection and cursors");
 	return 0;
 }

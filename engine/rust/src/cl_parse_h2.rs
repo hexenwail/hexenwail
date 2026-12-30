@@ -340,6 +340,7 @@ struct Fields {
     active: *const i32, precache: *const i32, gl: i32,
     styles: *mut [crate::brush_types::Style; 256],
     stats: *mut [i32; 32], viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
+    live_velocity: *mut Vec3,
     punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
     viewheight: *mut f32, crouch: *mut f32, pitch: *mut f32, roll: *mut f32,
     ground: *mut i32, water: *mut i32, paused: *mut i32, viewentity: *mut i32,
@@ -427,6 +428,7 @@ const F: Fields = unsafe {
         stats: &raw mut cl.stats,
         viewangles: &raw mut cl.view_angles,
         velocity: &raw mut cl.msg_velocity,
+        live_velocity: &raw mut cl.velocity,
         punch: &raw mut cl.punch,
         punchtime: &raw mut cl.punch_time,
         time: &raw const cl.time,
@@ -1113,6 +1115,24 @@ pub(crate) const MAX_STATICS: i32 = 2048;
 pub(crate) mod fixture;
 
 unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
+
+#[export_name = "HWCL_PublishPrediction"]
+unsafe extern "C" fn publish_prediction(
+    ent: *mut u8, origin: &Vec3, velocity: &Vec3, ground: i32, frame: i32,
+) {
+    let history = &mut field!(ent, msg_origins, [Vec3; 2]);
+    history[0] = *origin;
+    if frame != 0 {
+        // Replay already computed this frame's pose. Interpolating from
+        // the last server sample would pull the camera back a tick.
+        history[1] = *origin;
+    } else {
+        field!(ent, msgtime, f64) = (*F.mtime)[0];
+    }
+    field!(ent, baseline, Base).values.origin = *origin;
+    *F.live_velocity = *velocity;
+    *F.ground = ground;
+}
 
 // The renderer may still be displaying a different entity from the
 // server's camera until the next frame applies the new view.

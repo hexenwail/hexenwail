@@ -19,6 +19,8 @@ extern int HWCL_TryParticles (int service, int (*map)(int));
 extern int HWCL_TryStatic (void);
 extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadView (int service, int *viewentity, int *flags);
+extern void HWCL_PublishPrediction (entity_t *ent, const vec3_t origin,
+		const vec3_t velocity, int onground, int frame);
 extern int CL_ReadLightstyle (int hw);
 extern void HWCL_ReadScore (int service);
 extern qboolean HWCL_SkipPresentation (int service);
@@ -996,18 +998,8 @@ void HWCL_ApplyState (void)
 	 * or prediction has no effect on what is drawn at all. */
 	HWCL_PredictFrame ();
 	if (hwcl_predicted_valid && camera.slot == hwcl_playernum)
-	{
-		entity_t *pent = &cl_entities[camera.entity];
-
-		/* Both ends: the predicted origin is already this frame's answer,
-		 * and lerping it against the last server update would drag the
-		 * camera back by up to one update interval. */
-		VectorCopy (hwcl_predicted_origin, pent->msg_origins[0]);
-		VectorCopy (hwcl_predicted_origin, pent->msg_origins[1]);
-		VectorCopy (hwcl_predicted_origin, pent->baseline.origin);
-		VectorCopy (hwcl_predicted_velocity, cl.velocity);
-		cl.onground = hwcl_predicted_onground;
-	}
+		HWCL_PublishPrediction (&cl_entities[camera.entity], hwcl_predicted_origin,
+				hwcl_predicted_velocity, hwcl_predicted_onground, true);
 	HWCL_PredictTrace ();
 
 	cl.num_entities = highest + 1;
@@ -1718,11 +1710,8 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 	hwcl_predicted_onground = pstate.onground;
 	hwcl_predicted_valid = true;
 
-	cl.onground = hwcl_predicted_onground;
-	VectorCopy (hwcl_predicted_velocity, cl.velocity);
-	VectorCopy (hwcl_predicted_origin, ent->msg_origins[0]);
-	VectorCopy (hwcl_predicted_origin, ent->baseline.origin);
-	ent->msgtime = cl.mtime[0];
+	HWCL_PublishPrediction (ent, hwcl_predicted_origin, hwcl_predicted_velocity,
+			hwcl_predicted_onground, false);
 }
 
 /* buttons and impulse are sampled by the caller and passed in: CL_GetButtonBits
