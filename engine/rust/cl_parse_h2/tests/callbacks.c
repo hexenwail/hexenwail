@@ -48,49 +48,12 @@ void Replay_PlayMapMusic(const char *name, byte track, qboolean loop)
 #else
 #define PARSE_GL 0
 #endif
-const struct {
-	const qboolean *js;
-	const int *shownet, *lerpmove;
-	const qboolean *playback, *seeking;
-	int *signon;
-	const qboolean *recording;
-	const int *forced;
-	const char *const *music_type;
-	const qboolean *active;
-	const int *precache;
-	int gl;
-	lightstyle_t (*styles)[MAX_LIGHTSTYLES];
-	int *stats;
-	vec3_t *viewangles, *velocity, *punch;
-	double *punchtime, *time, *mtime;
-	float *viewheight, *crouch, *pitch, *roll;
-	qboolean *ground, *water, *paused;
-	int *viewentity, *drawflags;
-	byte *tint;
-	int *track, *looptrack;
-	char *midi, *mod_name, *level, *map_name;
-	int *maxclients, *gametype, *num_entities, *num_statics;
-	qmodel_t **models, **world;
-	sfx_t **samples;
-	scoreboard_t **scores;
-	ex_item_t **items;
-	int *num_items;
-	ex_inventory_page_t *pages;
-	int *next_page;
-	char (*puzzles)[10];
-	unsigned *objectives, *objectives2;
-	int *camera;
-	float *vars[46];
-	byte *current_frame, *last_frame, *reference, *sequence, *last_sequence, *build;
-	client_frames2_t *frames;
-	short *removals, *num_remove;
-	entity_t *entities, *statics;
-	size_t stride, offsets[23];
-} H2_ParseFields = {
+#include "fields.h"
+const parse_fields_t H2_ParseFields = {
 	&svs.js_protocol19, &cl_shownet.integer, &r_lerpmove.integer, &cls.demoplayback,
 	&cls.demoseeking, &cls.signon, &cls.demorecording, &cls.forcetrack, &bgmtype.string, &sv.active, &precache.integer, PARSE_GL,
 	&cl_lightstyle,
-	cl.stats, &cl.viewangles, cl.mvelocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
+	cl.stats, &cl.viewangles, cl.mvelocity, &cl.velocity, &cl.punchangle, &cl.punchtime, &cl.time, cl.mtime,
 	&cl.viewheight, &cl.crouch, &cl.idealpitch, &cl.idealroll,
 	&cl.onground, &cl.inwater, &cl.paused, &cl.viewentity, &cl.viewent.drawflags,
 	&cl.viewent.colorshade, &cl.cdtrack, &cl.looptrack, cl.midi_name, cl.mod_name, cl.levelname, cl.mapname,
@@ -150,11 +113,13 @@ static void event(const char *name, const char *fmt, ...)
 	(void) name; (void) fmt;
 #endif
 }
+#ifndef TEST_BASELINE
 int Host_TryPacketPrint(const char *text)
 {
 	Con_Printf("%s", text);
 	return 0;
 }
+#endif
 #define EV(...) event(__func__, __VA_ARGS__)
 #define RECORD(name) void name(void) { EV("%d:%d", cls.signon, current_loading_size); }
 
@@ -192,6 +157,9 @@ extern int CL_TryParseServerMessage(void);
     default: abort(); \
     } \
 } while (0)
+#ifdef TEST_BASELINE
+int Host_TryPacketPrint(const char *text) { REPLAY_CALL(Con_Printf("%s", text)); }
+#endif
 int Cmd_TryInvoke(xcommand_t callback) { REPLAY_CALL(callback()); }
 int Host_TryText(void (*callback)(const char *), const char *text) { REPLAY_CALL(callback(text)); }
 int Host_TryIndex(void (*callback)(int), int index) { REPLAY_CALL(callback(index)); }
@@ -433,4 +401,6 @@ RECORD(SbarQ_Intermission)
 #ifndef TEST_BASELINE
 RECORD(Sbar_Changed)
 #endif
+#ifndef TEST_BASELINE
 RECORD(V_ParseDamage)
+#endif

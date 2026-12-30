@@ -353,13 +353,23 @@ static int	hwcl_servercount = 7;
 
 /* Minimal HW player-presentation surface used by the skin download phase. */
 #define HWCL_MAX_CLIENTS 32
-typedef struct { char name[32]; } test_scoreboard_t;
-typedef struct { test_scoreboard_t *scores; } test_client_state_t;
-typedef struct { char skin[MAX_QPATH]; qboolean translation_dirty; }
-	test_presentation_t;
-static test_scoreboard_t test_scores[HWCL_MAX_CLIENTS];
+/* Match the engine records consumed by the Rust skin cursor. */
+typedef struct {
+	char name[32];
+	float entertime;
+	int frags, colors;
+	byte translations[64 * 256];
+	float playerclass;
+} scoreboard_t;
+typedef struct { scoreboard_t *scores; } test_client_state_t;
+typedef struct {
+	char skin[MAX_QPATH];
+	int playerclass, topcolor, bottomcolor;
+	qboolean translation_dirty;
+} hwcl_player_presentation_t;
+static scoreboard_t test_scores[HWCL_MAX_CLIENTS];
 static test_client_state_t cl = { test_scores };
-static test_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
+static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 static void HWCL_FinishSignon (void)
 {
@@ -597,6 +607,7 @@ static void test_packet_overrun (void)
 	CHECK (!msg_badread && msg_readcount == 3, "overrun consumed the partial payload");
 	CHECK (console_said ("overruns its packet"), "packet overrun was not reported");
 	CHECK (rec_disconnects == 1, "packet overrun did not drop the connection");
+	CHECK (msg_readcount == 3, "an overrun advanced past the header");
 	CHECK (!exists ("maps/lie.bsp.tmp"), "packet overrun wrote a temp file");
 
 	/* One byte over is still over. */
@@ -610,6 +621,7 @@ static void test_packet_overrun (void)
 	begin_download ("maps/exact.bsp");
 	feed_block (sizeof(payload), 100, payload, sizeof(payload));
 	CHECK (rec_disconnects == 0, "an exactly-sized block was rejected");
+	CHECK (msg_readcount == 3 + (int) sizeof(payload), "completed payload consumed incorrectly");
 	CHECK (filesize ("maps/exact.bsp") == (long) sizeof(payload),
 		"an exactly-sized block did not land whole (got %ld)",
 		filesize ("maps/exact.bsp"));
@@ -685,15 +697,16 @@ static void test_size_cap (void)
 	rec_reset ();
 	begin_download ("maps/cap.bsp");
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
-	hwcl_progress.bytes = HWCL_DOWNLOAD_MAX_BYTES - (long) sizeof(payload);
+	hwcl_download_bytes = HWCL_DOWNLOAD_MAX_BYTES - (long) sizeof(payload);
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
 	CHECK (!console_said ("exceeds the"), "a block landing exactly on the cap was refused");
-	CHECK (hwcl_progress.bytes == HWCL_DOWNLOAD_MAX_BYTES,
-		"byte counter is %ld, expected %ld", hwcl_progress.bytes,
+	CHECK (hwcl_download_bytes == HWCL_DOWNLOAD_MAX_BYTES,
+		"byte counter is %ld, expected %ld", hwcl_download_bytes,
 		HWCL_DOWNLOAD_MAX_BYTES);
 
 	/* One byte past it is not. */
 	feed_block (1, 50, payload, 1);
+	CHECK (msg_readcount == 4, "over-limit block left bytes in the message");
 	CHECK (console_said ("exceeds the 64 MB download limit"),
 		"passing the cap was not reported");
 	CHECK (hwcl_download_name[0] == 0, "passing the cap left the download active");
@@ -702,17 +715,26 @@ static void test_size_cap (void)
 	CHECK (rec_loadmodels_calls == 1, "passing the cap did not resume the walk");
 	CHECK (rec_disconnects == 0, "passing the cap dropped the connection");
 
-	/* Check addition at the native long boundary as well as INT_MAX. */
-	hwcl_progress_t full = { LONG_MAX, 50 };
-	CHECK (HWCL_NextDownloadProgress (full, 1, 100, HWCL_DOWNLOAD_MAX_BYTES).bytes < 0,
-		"a wrapped total was accepted");
+	/* The running total is a long on purpose.  Counted in an int, a server
+	 * that kept feeding blocks would wrap the sum negative right here and
+	 * sail straight past the cap. */
+	CHECK (sizeof(hwcl_download_bytes) >= sizeof(long),
+		"the byte counter is %d bytes, too narrow to hold the sum safely",
+		(int) sizeof(hwcl_download_bytes));
 	rec_reset ();
 	begin_download ("maps/cap2.bsp");
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
-	hwcl_progress.bytes = (long) INT_MAX;
+	hwcl_download_bytes = (long) INT_MAX;
 	feed_block (sizeof(payload), 50, payload, sizeof(payload));
 	CHECK (console_said ("exceeds the"), "a block at INT_MAX slipped under the cap");
 	CHECK (!exists ("maps/cap2.bsp"), "a block at INT_MAX renamed a partial file");
+
+	rec_reset ();
+	begin_download ("maps/cap3.bsp");
+	hwcl_download_bytes = LONG_MAX;
+	feed_block (1, 100, payload, 1);
+	CHECK (console_said ("exceeds the") && msg_readcount == 4,
+		"byte ceiling wrapped at LONG_MAX");
 }
 
 /* ================================================================== */
@@ -765,6 +787,18 @@ static void test_progress_display (void)
 	feed_block (sizeof(payload), 40, payload, sizeof(payload));
 	CHECK (!strncmp (rec_status, "Downloading 40% (0 KB) maps/", 28),
 		"a long name pushed the progress off the plaque: '%s'", rec_status);
+	HWCL_CancelDownload ();
+
+	rec_reset ();
+	begin_download ("maps/regress.bsp");
+	feed_block (sizeof(payload), 9, payload, sizeof(payload));
+	CHECK (console_said ("[          ]   9% 16 B\r"), "new transfer inherited the previous bar");
+	feed_block (sizeof(payload), 10, payload, sizeof(payload));
+	CHECK (console_said ("[=         ]  10% 32 B\r"), "first cell did not fill at ten percent");
+	feed_block (sizeof(payload), 2, payload, sizeof(payload));
+	CHECK (console_said ("[=         ]  10% 48 B\r"), "regressing report rewound progress");
+	CHECK (!strcmp (rec_status, "Downloading 10% (0 KB) maps/regress.bsp"),
+		"plaque and console disagreed after regressing report");
 	HWCL_CancelDownload ();
 
 	/* Cancellation and failures replace the active line with a terminated
@@ -959,7 +993,7 @@ static void test_missing_world (void)
 	hwcl_model_count = 2;
 	stub_fs_fileexists = 1;		/* pretend it is on disk, so no request */
 	stub_loadmodels_result = false;	/* but it will not load */
-	HWCL_PrecacheNextDownload (hwcl_dl_model);
+	HWCL_ModelNextDownload ();
 	CHECK (console_said ("could not be found or downloaded"),
 		"a missing world was not reported");
 	CHECK (console_said ("maps/nosuch.bsp"), "the report did not name the map");
@@ -974,7 +1008,7 @@ static void test_missing_world (void)
 	stub_fs_fileexists = 1;
 	stub_loadmodels_result = true;
 	hwcl_model_count = 2;
-	HWCL_PrecacheNextDownload (hwcl_dl_model);
+	HWCL_ModelNextDownload ();
 	CHECK (rec_disconnects == 0, "a loadable world disconnected");
 	CHECK (sent_cmd ("prespawn 7 0"), "a loadable world did not ask to spawn");
 	CHECK (!strcmp (rec_status, "Receiving world state"),
@@ -996,7 +1030,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[3], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 4;
 	stub_fs_fileexists = 0;		/* nothing on disk */
-	HWCL_PrecacheNextDownload (hwcl_dl_model);
+	HWCL_ModelNextDownload ();
 	CHECK (sent_cmd ("download maps/world.bsp"),
 		"the walk did not request the first missing model");
 	CHECK (!strcmp (rec_status, "Downloading maps/world.bsp"),
@@ -1015,7 +1049,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[4], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 5;
 	stub_fs_fileexists = 0;
-	HWCL_PrecacheNextDownload (hwcl_dl_model);
+	HWCL_ModelNextDownload ();
 	CHECK (sent_cmd ("download models/thing.mdl"),
 		"the walk did not step over the inline brush models");
 	CHECK (!sent_cmd ("download *"), "the walk requested an inline brush model");
@@ -1035,7 +1069,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[2], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 3;
 	stub_fs_fileexists = 0;
-	HWCL_PrecacheNextDownload (hwcl_dl_model);
+	HWCL_ModelNextDownload ();
 	CHECK (sent_cmd ("download maps/world.bsp"), "the walk did not start at index 1");
 	rec_reset ();
 	hwcl_download_name[0] = 0;
@@ -1055,7 +1089,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_sound_names[5], "misc/last.wav", MAX_QPATH);
 	hwcl_sound_count = 6;
 	stub_fs_fileexists = 0;
-	HWCL_PrecacheNextDownload (hwcl_dl_sound);
+	HWCL_SoundNextDownload ();
 	CHECK (console_said ("Refusing to download unsafe path sound/"),
 		"an overlong prefixed sound was not rejected");
 	CHECK (sent_cmd ("download sound/misc/talk.wav"),
@@ -1069,10 +1103,33 @@ static void test_walk_requests (void)
 	CHECK (rec_loadsounds_calls == 1 && sent_cmd ("modellist 7 0"),
 		"the last refusal did not advance to the model list");
 
+	/* Restart the walk with a different list and advance explicitly. */
+	rec_reset ();
+	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
+	q_strlcpy (hwcl_sound_names[1], "misc/talk.wav", MAX_QPATH);
+	hwcl_sound_count = 2;
+	HWCL_SoundNextDownload ();
+	CHECK (sent_cmd ("download sound/misc/talk.wav"), "a new sound list did not restart at one");
+
+	/* Resume across a gap and a path that only exceeds MAX_QPATH after
+	 * prefixing. Never request a truncated version of that sound. */
+	memset (hwcl_sound_names[3], 'x', MAX_QPATH - 1);
+	q_strlcpy (hwcl_sound_names[4], "misc/next.wav", MAX_QPATH);
+	hwcl_sound_count = 5;
+	rec_reset ();
+	HWCL_RequestNextDownload ();
+	CHECK (console_said ("Refusing to download unsafe path"), "long sound was not rejected");
+	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download sound/misc/next.wav"),
+		"sound walk did not resume after the missing and oversized entries");
+	rec_reset ();
+	HWCL_RequestNextDownload ();
+	CHECK (rec_loadsounds_calls == 1 && sent_cmd ("modellist 7 0"),
+		"sound walk did not advance to models after the final request");
+
 	rec_reset ();
 	HWCL_CancelDownload ();
 	stub_fs_fileexists = 1;		/* all present */
-	HWCL_PrecacheNextDownload (hwcl_dl_sound);
+	HWCL_SoundNextDownload ();
 	CHECK (rec_loadsounds_calls == 1, "a complete sound list did not load");
 	CHECK (sent_cmd ("modellist 7 0"), "a complete sound list did not ask for models");
 }
@@ -1089,6 +1146,24 @@ static void test_skin_walk (void)
 	HWCL_SkinNextDownload ();
 	CHECK (sent_cmd ("download skins/custom.pcx"),
 		"the skin walk did not request the userinfo skin");
+
+	rec_reset ();
+	q_strlcpy (test_scores[3].name, "long skin", sizeof(test_scores[3].name));
+	memset (hwcl_player_presentation[3].skin, 'x', MAX_QPATH - 1);
+	q_strlcpy (test_scores[31].name, "default skin", sizeof(test_scores[31].name));
+	HWCL_RequestNextDownload ();
+	CHECK (console_said ("Refusing to download unsafe path"), "overlong skin was truncated");
+	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download skins/base.pcx"),
+		"skin walk did not resume at the final player's default skin");
+	CHECK (hwcl_download_number == 32, "skin cursor lost the final player");
+	rec_reset ();
+	HWCL_RequestNextDownload ();
+	CHECK (rec_signon_finishes == 1 && !rec_stringcmd_count, "skin walk restarted at the end");
+	rec_reset ();
+	cl.scores = NULL;
+	HWCL_SkinNextDownload ();
+	CHECK (rec_signon_finishes == 1 && !rec_stringcmd_count, "absent scores stalled signon");
+	cl.scores = test_scores;
 
 	rec_reset ();
 	HWCL_CancelDownload ();

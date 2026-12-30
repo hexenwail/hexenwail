@@ -108,7 +108,7 @@ unsafe fn score_slot(slot: i32) -> Option<*mut Score> {
 struct Renderer {
     colors: *const *mut u8,
     global: *mut u8,
-    name: usize, path: usize, sync: usize, flags: usize, glow: usize,
+    name: usize, path: usize, numframes: usize, sync: usize, flags: usize, glow: usize,
     rand_max: i32,
     translation: *const *mut u8,
     offsets: *const [i32; 5],
@@ -130,8 +130,7 @@ unsafe fn sync_base(model: Model) -> f32 {
 /// Run on the client thread with installed score and renderer layouts. Software
 /// translation requires disjoint initialized colormaps and renderer class rows;
 /// callbacks must return with these invariants restored.
-#[no_mangle]
-pub unsafe extern "C" fn CL_TryNewTranslation(slot: i32) -> i32 {
+unsafe fn try_new_translation(slot: i32) -> i32 {
     // SAFETY: The caller supplies the live scoreboard and client count.
     let Some(score) = (unsafe { score_slot(slot) }) else {
         // SAFETY: The host consumes a literal diagnostic synchronously.
@@ -168,8 +167,7 @@ fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
 }
 
-#[export_name = "HWCL_ClampPlayerClass"]
-extern "C" fn player_class(class: i32) -> i32 {
+fn player_class(class: i32) -> i32 {
     if (1..=5).contains(&class) { class } else { 1 }
 }
 
@@ -180,6 +178,34 @@ struct Presentation {
     top: i32,
     bottom: i32,
     dirty: i32,
+}
+
+// Skin slots are zero-based. Return the complete path for the same length
+// and component checks as model and sound downloads, never a truncated name.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_NextSkinFile"]
+extern "C" fn next_skin_file(
+    scores: Option<&[Score; 32]>, players: &[Presentation; 32],
+    cursor: &mut i32, path: &mut [u8; 74],
+) -> i32 {
+    let Some(scores) = scores else { return 0 };
+    while let Some(score) = scores.get(*cursor as usize) {
+        let slot = *cursor as usize;
+        *cursor += 1;
+        if score.name[0] == 0 { continue; }
+        let skin = &players[slot].skin;
+        let name = match skin.iter().position(|&b| b == 0) {
+            Some(0) => b"base".as_slice(),
+            Some(len) => &skin[..len],
+            None => continue,
+        };
+        let end = 6 + name.len();
+        path[..6].copy_from_slice(b"skins/");
+        path[6..end].copy_from_slice(name);
+        path[end..end + 5].copy_from_slice(b".pcx\0");
+        return 1;
+    }
+    0
 }
 
 // Userinfo names a skin, not a file. Keep legacy directories and remove
@@ -278,38 +304,43 @@ impl Score {
     }
 }
 
-// Drain even rejected records. C applies the palette after return so
-// renderer callbacks never cross a live Rust borrow.
+// Drain even rejected records before attempting a synchronous palette update.
 /// # Safety
 /// Run on the client thread with the selected MSG reader and live scoreboard.
 /// Players and levels must be exclusive and separate from both.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ReadIdentity"]
-unsafe extern "C" fn hw_identity(service: i32, players: &mut [Presentation; 32],
-                                levels: &mut [i32; 32]) -> i32 {
+#[export_name = "HWCL_TryIdentity"]
+unsafe extern "C" fn hw_identity(service: i32, players: *mut [Presentation; 32],
+                                levels: *mut [i32; 32]) -> i32 {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let slot = wire.byte();
-    let player = players.get_mut(slot as usize);
+    // SAFETY: only the packet thread accesses these disjoint player slots.
+    let player = unsafe { &mut *players }.get_mut(slot as usize);
     // SAFETY: The caller supplies the live scoreboard.
     let score = unsafe { score_slot(slot) };
-    match service {
+    let (player, score) = match service {
         40 => { // HW_SVC_UPDATEUSERINFO
             wire.long(); // userid
             let info = wire.string();
-            let (Some(p), Some(score)) = (player, score) else { return -1; };
+            let (Some(p), Some(score)) = (player, score) else { return 0; };
             // SAFETY: The checked record is exclusive; the fresh MSG string is still live.
             unsafe { p.userinfo(&mut *score, info); }
+            (p as *mut Presentation, score)
         }
         74 => { // HW_SVC_UPDATEPCLASS
             let packed = wire.byte();
-            let (Some(p), Some(_)) = (player, score) else { return -1; };
+            let (Some(p), Some(score)) = (player, score) else { return 0; };
             p.set_class((packed >> 5) & 7);
-            levels[slot as usize] = packed & 31;
+            // SAFETY: the matching player index also bounds the level table.
+            unsafe { (*levels)[slot as usize] = packed & 31; }
+            (p as *mut Presentation, score)
         }
         _ => unreachable!(),
-    }
-    slot
+    };
+    // SAFETY: player slots 0..31 have entities 1..32. Neither table
+    // remains borrowed when the translation callback runs.
+    unsafe { publish_palette(entity(slot + 1), player, score, slot) }
 }
 
 mod palette {
@@ -383,6 +414,7 @@ struct Fields {
     active: *const i32, precache: *const i32, gl: i32,
     styles: *mut [crate::brush_types::Style; 256],
     stats: *mut [i32; 32], viewangles: *mut Vec3, velocity: *mut [Vec3; 2],
+    live_velocity: *mut Vec3,
     punch: *mut Vec3, punchtime: *mut f64, time: *const f64, mtime: *mut [f64; 2],
     viewheight: *mut f32, crouch: *mut f32, pitch: *mut f32, roll: *mut f32,
     ground: *mut i32, water: *mut i32, paused: *mut i32, viewentity: *mut i32,
@@ -472,6 +504,7 @@ const F: Fields = unsafe {
         stats: &raw mut cl.stats,
         viewangles: &raw mut cl.view_angles,
         velocity: &raw mut cl.msg_velocity,
+        live_velocity: &raw mut cl.velocity,
         punch: &raw mut cl.punch,
         punchtime: &raw mut cl.punch_time,
         time: &raw const cl.time,
@@ -579,6 +612,21 @@ static mut LastServerMessageSize: i32 = 0;
 #[no_mangle]
 static mut player_models: [Model; 5] = [ptr::null_mut(); 5];
 
+// An explicit precache index wins even if that model failed to load.
+// Only players with absent or out-of-range indices use the class model.
+#[cfg(feature = "cl_entities_hw")]
+unsafe fn render_model(index: i32, player: Option<&Presentation>) -> Model {
+    if (1..MODELS).contains(&index) {
+        // SAFETY: the checked index selects a live precache slot.
+        return unsafe { *F.models.add(index as usize) };
+    }
+    match player {
+        // SAFETY: the clamped class is one-based and the model table is live.
+        Some(p) => unsafe { player_models[(player_class(p.class) - 1) as usize] },
+        None => ptr::null_mut(),
+    }
+}
+
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     #[link_name = "H2_ParseFields"] static F: Fields;
@@ -587,6 +635,8 @@ extern "C" {
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn Host_TryPacketDebug(text: *const c_char) -> i32;
+    #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
+    fn Host_TryRemoveEfrags(entity: *mut u8) -> i32;
     fn Host_TryAddEfrags(entity: *mut u8) -> i32;
     fn Host_TryPlaque(index: i32) -> i32;
     fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
@@ -982,29 +1032,39 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 
 // Only HW remaps effect IDs and suppresses the renderer on a short read.
 // H2 reports badread on the next packet step, after the renderer call.
-type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in HW wire order
+type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
 
-/// # Safety
-/// Run on the client thread with a particle opcode, exclusive MSG reader,
-/// immutable HW particle table and initialized renderer callbacks.
-#[export_name = "HWCL_TryParticles"]
-unsafe extern "C" fn hw_particles(service: i32, map: &ParticleMap) -> i32 {
-    let command = match service {
-        18 => svc::PARTICLE,
-        52 => svc::EXPLOSION,
-        59 => svc::PARTICLE2,
-        60 => svc::PARTICLE3,
-        61 => svc::PARTICLE4,
-        66 => svc::RAIN_EFFECT,
-        _ => unreachable!(),
-    };
-    // SAFETY: Forward the selected reader and renderer to the shared particle decoder.
-    unsafe { particles(command, Some(map)) }
+// Return -1 without touching MSG for an unknown HW service. Otherwise
+// return the protected callback's status for propagation back in C.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_TryPresentation"]
+unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap) -> i32 {
+    // SAFETY: Each supported opcode selects its own reader and protected callbacks.
+    unsafe {
+        let particle = match command {
+            svc::DAMAGE => return try_damage(),
+            svc::SPAWN_STATIC => return hw_static(),
+            svc::PRINT | 68 | 70 => return hw_print(command),
+            // HW finale is a centerprint without a print level, not H2's finale.
+            svc::CENTER_PRINT | svc::FINALE => return display(svc::CENTER_PRINT, true),
+            51 => return display(svc::PLAQUE, true),
+            svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND | 73 => return hw_sound(command),
+            71 => return hw_sound(svc::UPDATE_SOUND),
+            svc::PARTICLE => svc::PARTICLE,
+            52 => svc::EXPLOSION,
+            59 => svc::PARTICLE2,
+            60 => svc::PARTICLE3,
+            61 => svc::PARTICLE4,
+            66 => svc::RAIN_EFFECT,
+            _ => return -1,
+        };
+        particles(particle, Some(map))
+    }
 }
 
 /// # Safety
 /// Run on the client thread with the selected MSG reader. Supply only
-/// particle opcodes and synchronous renderer callbacks.
+/// particle opcodes and a live effect map for HW.
 unsafe fn particles(command: i32, hw: Option<&ParticleMap>) -> i32 {
     extern "C" {
         fn Host_TryParticle(org: *mut f32, dir: *mut f32, color: i32, count: i32) -> i32;
@@ -1186,11 +1246,10 @@ impl SoundMessage {
 /// # Safety
 /// Run on the client thread with MSG, sample table, player bound and
 /// synchronous mixer callbacks installed.
-#[export_name = "HWCL_TrySound"]
-unsafe extern "C" fn hw_sound(service: i32) -> i32 {
-    const UPDATE_POS: i32 = 71;
+#[cfg(feature = "cl_entities_hw")]
+unsafe fn hw_sound(cmd: i32) -> i32 {
     const PLAYER_SOUND: i32 = 73;
-    if service == PLAYER_SOUND {
+    if cmd == PLAYER_SOUND {
         // An unseen player can still be heard. Unlike svc_sound, the slot
         // precedes the origin and a signed sample short ends the record.
         // SAFETY: The caller owns the selected MSG reader on this thread.
@@ -1209,11 +1268,6 @@ unsafe extern "C" fn hw_sound(service: i32) -> i32 {
         // SAFETY: The local message is complete; play validates its sample.
         return unsafe { sound.play(Sound, true) };
     }
-    let cmd = match service {
-        svc::SOUND | svc::STOP_SOUND | svc::SPAWN_STATIC_SOUND => service,
-        UPDATE_POS => svc::UPDATE_SOUND,
-        _ => unreachable!(),
-    };
     let mut sound = SoundMessage::default();
     // SAFETY: Decode from the selected HW message.
     let action = unsafe { sound.read(cmd, true) };
@@ -1230,20 +1284,6 @@ fn string_index(wire: &reader::Wire, count: i32) -> i32 {
 /// # Safety
 /// Own the selected reader and live UI fields. Text and plaque callbacks
 /// must consume their arguments synchronously on the client thread.
-#[export_name = "HWCL_TryDisplay"]
-unsafe extern "C" fn hw_display(service: i32) -> i32 {
-    // HW finale is a center print, not the H2 intermission transition.
-    let cmd = match service {
-        svc::CENTER_PRINT | svc::FINALE => svc::CENTER_PRINT,
-        51 => svc::PLAQUE,
-        _ => unreachable!(),
-    };
-    // SAFETY: Forward the selected reader and synchronous HW display callbacks.
-    unsafe { display(cmd, true) }
-}
-
-/// # Safety
-/// Own the selected reader and UI fields until the synchronous text or plaque call returns.
 unsafe fn display(service: i32, hw: bool) -> i32 {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
@@ -1276,8 +1316,7 @@ unsafe fn display(service: i32, hw: bool) -> i32 {
 /// Own the selected HW message and live scoreboard/string table. Dispatch
 /// only supported print opcodes, with synchronous host text consumption.
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_TryPrint"]
-unsafe extern "C" fn hw_print(service: i32) -> i32 {
+unsafe fn hw_print(service: i32) -> i32 {
     extern "C" {
         fn Host_TryHWPrint(level: i32, text: *const c_char, index: i32) -> i32;
     }
@@ -1308,25 +1347,23 @@ unsafe extern "C" fn hw_print(service: i32) -> i32 {
 // fatal before reading the map; HW still attempts the string read.
 /// # Safety
 /// Own the selected MSG reader and the disjoint 256-style client table.
-#[export_name = "CL_ReadLightstyle"]
-unsafe extern "C" fn read_lightstyle(hw: i32) -> i32 {
+pub(crate) unsafe fn read_lightstyle(hw: bool) -> bool {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let index = wire.byte();
-    if index < 0 && hw == 0 { return 0; }
+    if index < 0 && !hw { return false; }
     let map = wire.string();
     // SAFETY: The exclusive style table is indexed with a checked byte.
-    let Some(style) = (unsafe { &mut *F.styles }).get_mut(index as usize) else { return 0; };
+    let Some(style) = (unsafe { &mut *F.styles }).get_mut(index as usize) else { return false; };
     // SAFETY: MSG terminated the map and no string read has intervened.
     unsafe { crate::brush_types::CL_SetLightstyle(style, map); }
-    1
+    true
 }
 
 fn particle_tail(wire: &reader::Wire, hw: Option<&ParticleMap>) -> (i32, i32, i32) {
     let (color, count, effect) = (wire.short(), wire.byte(), wire.byte());
-    // Unknown HW IDs use the first entry (pt_static), not H2 physics.
-    let mapped = hw.map_or(effect, |map| i32::from(*map.get(effect as usize).unwrap_or(&map[0])));
-    (color, count, mapped)
+    // Unknown HW IDs fall back to pt_static, not unrelated H2 physics.
+    (color, count, hw.map_or(effect, |map| i32::from(*map.get(effect as usize).unwrap_or(&map[0]))))
 }
 
 // Retain Raven's two-stage wrapping: adding and subtracting a turn even
@@ -1381,9 +1418,9 @@ extern "C" { fn CL_LatchFixAngle(); }
 
 /// # Safety
 /// Uphold read_view for an HW view service, with disjoint punch history,
-/// client clock and synchronous fix-angle latch.
-#[export_name = "HWCL_ReadView"]
-unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
+/// client clock and view fields. C latches a fix-angle after this returns.
+#[cfg(feature = "cl_hw_serverdata")]
+pub(super) unsafe fn hw_view(service: i32, entity: &mut i32, flags: &mut i32) -> bool {
     let cmd = match service {
         svc::SET_VIEW | svc::SET_ANGLE => service,
         34 | 35 => {
@@ -1393,7 +1430,7 @@ unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
                 (&mut *(&raw mut v_punchangles), &mut *F.punch, &mut *F.punchtime, *F.time)
             };
             crate::cl_clock::set_pitch(history, punch, changed, now, if service == 34 { -2.0 } else { -4.0 });
-            return;
+            return false;
         }
         53 => svc::SET_VIEW_TINT,
         56 => svc::SET_VIEW_FLAGS,
@@ -1401,10 +1438,7 @@ unsafe extern "C" fn hw_view(service: i32, entity: *mut i32, flags: *mut i32) {
         _ => unreachable!(),
     };
     // SAFETY: Forward the validated opcode and its corresponding output.
-    if unsafe { read_view(cmd, entity, flags, true) } == Latch {
-        // SAFETY: The view update ended before the client latch runs.
-        unsafe { CL_LatchFixAngle(); }
-    }
+    unsafe { read_view(cmd, entity, flags, true) == Latch }
 }
 
 fn set_angles(wire: &reader::Wire, dest: &mut Vec3, interpolate: bool, js19: bool) {
@@ -1416,6 +1450,9 @@ fn set_angles(wire: &reader::Wire, dest: &mut Vec3, interpolate: bool, js19: boo
         } else { new };
     }
 }
+
+const STAT_WEAPON: usize = 2;
+const STAT_WEAPONFRAME: usize = 5;
 
 /// # Safety
 /// Own the selected MSG reader and disjoint client view, motion and punch fields.
@@ -1457,9 +1494,9 @@ unsafe fn client_data() {
     }
     // SAFETY: The fixed stats array is exclusive during these scalar reads.
     let stats = unsafe { &mut *F.stats };
-    if bits & 4096 != 0 { stats[5] = wire.byte(); }
+    if bits & 4096 != 0 { stats[STAT_WEAPONFRAME] = wire.byte(); }
     if bits & 8192 != 0 { stats[4] = wire.byte(); }
-    if bits & 16384 != 0 { stats[2] = wire.short(); }
+    if bits & 16384 != 0 { stats[STAT_WEAPON] = wire.short(); }
 }
 
 // Entity updates. Model changes can enter the renderer before the frame
@@ -1473,9 +1510,45 @@ const RESETMOVE: i32 = 2;
 const RESETANIM: i32 = 4;
 const FINISH: i32 = 16;
 
+// Alias poses belong to one model. Repeated samples must not restart the blend.
+pub(crate) fn set_pose_model(current: &mut Model, flags: &mut i32, next: Model) {
+    if *current != next {
+        *flags |= RESETANIM;
+        *current = next;
+    }
+}
+
 macro_rules! field {
     ($ent:expr, $name:ident, $ty:ty) => { *($ent).add(F.$name).cast::<$ty>() };
 }
+
+// Software reads the palette; GL uses its address to select the player texture.
+unsafe fn bind_palette(e: *mut u8, source: *mut u8, visible: *mut u8) {
+    // SAFETY: The layout supplies two distinct writable palette fields.
+    unsafe {
+        field!(e, sourcecolormap, *mut u8) = source;
+        field!(e, colormap, *mut u8) = visible;
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+unsafe fn publish_palette(ent: *mut u8, player: *mut Presentation, score: *mut Score, slot: i32) -> i32 {
+    // SAFETY: Player, score and entity are live and disjoint until translation.
+    unsafe {
+        project_player(&mut *player, &mut *score, 1);
+        let colors = (&raw mut (*score).translations).cast();
+        bind_palette(ent, colors, colors);
+        if (*player).dirty == 0 || field!(ent, model, Model).is_null() { return 0; }
+    }
+
+    // End the presentation borrow before the protected renderer callback.
+    // A cancelled translation must still be pending for the next update.
+    // SAFETY: submit the checked slot and retain only its stable player pointer.
+    let status = unsafe { try_new_translation(slot) };
+    if status == 0 { unsafe { (*player).dirty = 0; } }
+    status
+}
+
 pub(crate) const MAX_STATICS: i32 = 2048;
 
 #[cfg(feature = "engine_storage")]
@@ -1487,6 +1560,81 @@ pub(crate) mod fixture;
 unsafe fn entity(n: i32) -> *mut u8 {
     // SAFETY: The pool has EDICTS elements with the target renderer stride.
     unsafe { F.entities.add(n as usize * F.stride) }
+}
+
+// The caller has already restricted the server view to a local player.
+pub(crate) unsafe fn prediction_entity(view: i32) -> *mut u8 {
+    // SAFETY: The local player index is bounded and renderer bindings are installed.
+    unsafe {
+        if (*F.world).is_null() || *F.signon != SIGNONS {
+            return core::ptr::null_mut();
+        }
+        let ent = entity(view);
+        if field!(ent, model, Model).is_null() { core::ptr::null_mut() } else { ent }
+    }
+}
+
+#[cfg(feature = "cl_predict_hw")]
+#[export_name = "HWCL_CommitSingle"]
+unsafe extern "C" fn commit_single(
+    ent: *mut u8, result: &mut crate::cl_predict_hw::Prediction, state: &crate::cl_predict_hw::State,
+) {
+    result.commit(state, None);
+    // SAFETY: The target is exclusive and separate from the clock and prediction.
+    unsafe {
+        field!(ent, msgtime, f64) = (*F.mtime)[0];
+        publish_prediction(ent, result);
+    }
+}
+
+#[cfg(feature = "cl_predict_hw")]
+#[export_name = "HWCL_PublishFrame"]
+unsafe extern "C" fn publish_frame(
+    ent: *mut u8, result: &crate::cl_predict_hw::Prediction,
+) {
+    if result.valid == 0 {
+        return;
+    }
+    // Reapplying even a single step must not interpolate back to the server sample.
+    // SAFETY: Reapply the committed pose to this same exclusive entity.
+    unsafe {
+        field!(ent, msg_origins, [Vec3; 2])[1] = result.origin;
+        publish_prediction(ent, result);
+    }
+}
+
+#[cfg(feature = "cl_predict_hw")]
+unsafe fn publish_prediction(ent: *mut u8, result: &crate::cl_predict_hw::Prediction) {
+    // SAFETY: Both pose fields and client motion are distinct writable slots.
+    unsafe {
+        field!(ent, msg_origins, [Vec3; 2])[0] = result.origin;
+        field!(ent, baseline, Base).values.origin = result.origin;
+        *F.live_velocity = result.velocity;
+        *F.ground = result.onground;
+    }
+}
+
+// Apply the authoritative camera before prediction. A world camera only
+// changes the view entity; it has no player stance, velocity or weapon.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_ApplyCamera"]
+unsafe extern "C" fn apply_camera(
+    players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    view: i32, local: i32, spectator: i32, crouched: i32, dead: i32,
+    weapon: *mut u8, viewflags: i32,
+) -> crate::cl_entities_hw::Camera {
+    let camera = crate::cl_entities_hw::HWCL_Camera(view, local, spectator, crouched, dead);
+    // SAFETY: Client motion, stats and weapon are disjoint from the packet table.
+    unsafe {
+        *F.viewentity = camera.entity;
+        if let Some(player) = players.get(camera.slot as usize) {
+            *F.live_velocity = player.velocity;
+            (*F.stats)[STAT_WEAPONFRAME] = player.weaponframe;
+            *F.viewheight = camera.height as f32;
+            apply_weapon_fields(weapon, player, (*F.stats)[STAT_WEAPON], viewflags);
+        }
+    }
+    camera
 }
 
 /// # Safety
@@ -1548,6 +1696,114 @@ unsafe fn baseline(base: &mut Values) -> Result<(), i32> {
     Ok(())
 }
 
+unsafe fn apply_render_fields(
+    e: *mut u8, effects: i32, scale: i32, drawflags: i32, abslight: i32,
+) {
+    // SAFETY: The selected entity has these disjoint aligned render fields.
+    unsafe {
+        field!(e, effects, i32) = effects;
+        field!(e, scale, i32) = scale;
+        field!(e, drawflags, i32) = drawflags;
+        field!(e, abslight, i32) = abslight;
+    }
+}
+
+// A missing model or unknown frame count gives us no bound yet.
+#[cfg(feature = "cl_entities_hw")]
+unsafe fn model_frame(model: Model, frame: i32) -> i32 {
+    if model.is_null() { return frame; }
+    // SAFETY: the selected model is live with the installed renderer layout.
+    let count = unsafe { *model.add(H2_ParseRenderer.numframes).cast::<i32>() };
+    if count > 0 && !(0..count).contains(&frame) { 0 } else { frame }
+}
+
+#[cfg(feature = "cl_entities_hw")]
+unsafe fn apply_weapon_fields(
+    view: *mut u8, player: &crate::cl_entities_hw::Entity, model_index: i32, viewflags: i32,
+) {
+    // SAFETY: The view model is exclusive and the precache is live during projection.
+    unsafe {
+        let model = render_model(model_index, None);
+        set_pose_model(&mut field!(view, model, Model), &mut field!(view, lerpflags, i32), model);
+        // Siege may deliver a new weapon before the matching weapon frame.
+        // View-only flags survive player updates but never enter the packet state.
+        field!(view, frame, i32) = model_frame(model, player.weaponframe);
+        apply_render_fields(view, player.effects, player.scale,
+                            player.drawflags | viewflags, player.abslight);
+    }
+}
+
+// The clamped frame is already visible to player translation. Publish the
+// remaining fields afterwards, from the full packet rather than its byte baseline.
+#[cfg(feature = "cl_entities_hw")]
+unsafe fn apply_packet_fields(e: *mut u8, state: &crate::cl_entities_hw::Entity) {
+    // SAFETY: The packet and render fields are disjoint.
+    unsafe {
+        field!(e, skinnum, i32) = state.skin;
+        apply_render_fields(e, state.effects, state.scale, state.drawflags, state.abslight);
+        field!(e, alpha, u8) = state.alpha as u8;
+    }
+}
+
+// Packed flyers reuse temporary slots, not persistent packet baselines.
+#[cfg(feature = "cl_entities_hw")]
+unsafe fn packed_pose(e: *mut u8, model: Model, colors: *mut u8, origin: Vec3) {
+    // SAFETY: One whole unused temporary slot is writable; zero is its reset state.
+    unsafe {
+        ptr::write_bytes(e, 0, F.stride);
+        field!(e, model, Model) = model;
+        field!(e, colormap, *mut u8) = colors;
+        field!(e, origin, Vec3) = origin;
+    }
+}
+
+#[cfg(feature = "cl_entities_hw")]
+use crate::cl_packed_hw::{Missile, Raven, CAPACITY as PACKED};
+
+// Draw ravens first, but keep the missile-first tracking indices even
+// across missing models. Only initialized slots are handed back to C.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_ProjectFlyers"]
+unsafe extern "C" fn project_flyers(
+    entities: *mut u8, entries: &mut [core::mem::MaybeUninit<u8>; PACKED * 2], available: i32,
+    ravens: &[Raven; PACKED], raven_count: i32, raven_models: &[Model; 2],
+    missiles: &[Missile; PACKED], missile_count: i32, missile_models: &[Model; 2],
+    colors: *mut u8, spin: &Vec3, drawflags: i32,
+) -> i32 {
+    let mut n = 0;
+    for (i, raven) in ravens[..raven_count as usize].iter().enumerate() {
+        if n == available as usize { return n as i32; }
+        let model = raven.render_model(raven_models);
+        if model.is_null() { continue; }
+        // SAFETY: The available count bounds this unused temporary slot.
+        unsafe {
+            let e = entities.add(n * F.stride);
+            packed_pose(e, model, colors, raven.origin);
+            field!(e, frame, i32) = raven.frame;
+            field!(e, angles, Vec3) = raven.angles;
+        }
+        entries[n].write((missile_count as usize + i) as u8);
+        n += 1;
+    }
+    for (i, missile) in missiles[..missile_count as usize].iter().enumerate() {
+        if n == available as usize { break; }
+        let model = missile.render_model(missile_models);
+        if model.is_null() { continue; }
+        // SAFETY: The available count bounds this unused temporary slot.
+        unsafe {
+            let e = entities.add(n * F.stride);
+            packed_pose(e, model, colors, missile.origin);
+            let star = missile.is_star();
+            field!(e, scale, i32) = if star { 50 } else { 10 };
+            field!(e, drawflags, i32) = drawflags;
+            if star { field!(e, angles, Vec3) = *spin; }
+        }
+        entries[n].write(i as u8);
+        n += 1;
+    }
+    n as i32
+}
+
 // Both clients have consumed the record and accepted the model. H2 keeps
 // alpha and effects across reuse; HW has already cleared the whole slot.
 /// # Safety
@@ -1561,24 +1817,19 @@ unsafe fn activate_static(e: *mut u8, hw: bool) -> i32 {
     // offsets are supplied by the same layout as the static entity pool.
     unsafe {
         field!(e, model, Model) = *F.models.add(b.model as usize);
-        field!(e, frame, i32) = b.frame as i32;
-        field!(e, colormap, *mut u8) = *H2_ParseRenderer.colors;
+        let colors = *H2_ParseRenderer.colors;
+        if hw { bind_palette(e, colors, colors); }
+        else { field!(e, colormap, *mut u8) = colors; }
         field!(e, skinnum, i32) = b.skin as i32;
-        field!(e, scale, i32) = b.scale as i32;
-        field!(e, effects, i32) = b.effects as i32;
-        field!(e, drawflags, i32) = b.drawflags as i32;
-        field!(e, abslight, i32) = b.abslight as i32;
+        field!(e, frame, i32) = b.frame as i32;
+        apply_render_fields(e, b.effects as i32, b.scale as i32,
+                            b.drawflags as i32, b.abslight as i32);
         field!(e, alpha, u8) = b.alpha;
         field!(e, origin, Vec3) = b.origin;
         field!(e, angles, Vec3) = b.angles;
     }
-    if hw {
-        // SAFETY: HW also installs the source map and requires a model and world.
-        unsafe {
-            field!(e, sourcecolormap, *mut u8) = *H2_ParseRenderer.colors;
-            if field!(e, model, Model).is_null() || (*F.world).is_null() { return 0; }
-        }
-    }
+    // SAFETY: HW also requires a live model and world for efrag linking.
+    if hw && unsafe { field!(e, model, Model).is_null() || (*F.world).is_null() } { return 0; }
     // SAFETY: All record borrows ended before this checked renderer callback.
     unsafe { Host_TryAddEfrags(e) }
 }
@@ -1769,9 +2020,8 @@ impl Packet {
         // SAFETY: These are independent fields at the renderer-provided offsets.
         // The read macro only consumes scalar MSG bytes, never calling out.
         unsafe {
-            field!(e, sourcecolormap, *mut u8) = colors;
             field!(e, colorshade, u8) = shade as u8;
-            field!(e, colormap, *mut u8) = if shade == 0 { colors } else { H2_ParseRenderer.global };
+            bind_palette(e, colors, if shade == 0 { colors } else { H2_ParseRenderer.global });
             field!(e, skinnum, i32) = read!(1 << 16, skin);
             field!(e, drawflags, i32) = read!(1 << 16, drawflags);
             field!(e, effects, i32) = read!(1 << 17, effects);
@@ -1892,8 +2142,7 @@ impl Packet {
             let (e, model) = unsafe { (ensure(self.num), *F.models.add(state.values.model as usize)) };
             // SAFETY: The checked entity uses these renderer offsets, with no intervening callback.
             unsafe {
-                if field!(e, model, Model) != model { field!(e, lerpflags, i32) |= RESETANIM; }
-                field!(e, model, Model) = model;
+                set_pose_model(&mut field!(e, model, Model), &mut field!(e, lerpflags, i32), model);
                 field!(e, baseline, Base).flags |= 1;
             }
         }
@@ -1960,8 +2209,21 @@ unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
 /// # Safety
 /// Own the HW reader and QC inventory fields; prediction outputs must be
 /// exclusive and separate from those fields.
-#[export_name = "HWCL_ReadInventory"]
-unsafe extern "C" fn hw_inventory(movetype: &mut i32, hasted: &mut f32) -> i32 {
+#[export_name = "HWCL_TryInventory"]
+unsafe extern "C" fn hw_inventory(
+    movetype: *mut i32, hasted: *mut f32, now: f64, teleport_until: *mut f64,
+) -> i32 {
+    // End the prediction borrows before either protected callback. HW
+    // refreshes both displays even for an empty delta; H2 uses field masks.
+    // SAFETY: the selected cursor and three exclusive outputs are disjoint.
+    unsafe { read_hw_inventory(&mut *movetype, &mut *hasted, now, &mut *teleport_until); }
+    // SAFETY: no client field remains borrowed through the callbacks.
+    unsafe { inventory_changed(true, true) }
+}
+
+unsafe fn read_hw_inventory(
+    movetype: &mut i32, hasted: &mut f32, now: f64, teleport_until: &mut f64,
+) {
     // SAFETY: Read the shared inventory prefix on this thread.
     let (sc1, sc2) = unsafe { inventory_prefix() };
     let mut bit = 7;
@@ -1973,7 +2235,9 @@ unsafe extern "C" fn hw_inventory(movetype: &mut i32, hasted: &mut f32) -> i32 {
     // SAFETY: The selected QC float slots are live and separate from prediction.
     if sc1 & (1 << 27) != 0 { *movetype = (unsafe { *F.vars[27] }) as i32; }
     if sc1 & (1 << 29) != 0 { *hasted = unsafe { *F.vars[29] }; }
-    sc1
+    // SC1_TELEPORT_TIME carries no duration. Raven's client holds the
+    // movement lock for two seconds unless the next reliable update ends it.
+    if sc1 & (1 << 6) != 0 { *teleport_until = now + 2.0; }
 }
 
 // H2 resumes here after the last item-count callback. HW has no pages.
@@ -2416,16 +2680,15 @@ unsafe fn read_frags(score: Option<*mut Score>) {
 /// # Safety
 /// Own the HW message, 32 disjoint HUD stats and any live scoreboard.
 /// Only scoreboard records depend on the allocated player slots.
-#[export_name = "HWCL_ReadHud"]
-unsafe extern "C" fn hw_hud(service: i32, stats: *mut [i32; 32]) {
+#[cfg(feature = "cl_hw_serverdata")]
+pub(super) unsafe fn hw_hud(service: i32, stats: &mut [i32; 32]) {
     const UPDATE_STAT_LONG: i32 = 38;
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let slot = wire.byte();
     match service {
         svc::UPDATE_STAT | UPDATE_STAT_LONG => {
-            // SAFETY: The caller supplies all stat slots; read_stat checks the wire index.
-            read_stat(&wire, unsafe { &mut *stats }, slot, service == svc::UPDATE_STAT);
+            read_stat(&wire, stats, slot, service == svc::UPDATE_STAT);
         }
         // SAFETY: Resolve the checked slot immediately before the non-reentrant read.
         svc::UPDATE_FRAGS => unsafe { read_frags(score_slot(slot)) },
@@ -2443,8 +2706,8 @@ unsafe extern "C" fn hw_hud(service: i32, stats: *mut [i32; 32]) {
 // the last octet. Preserve field reads rather than skipping a byte count.
 /// # Safety
 /// Own the selected HW reader on the client thread.
-#[export_name = "HWCL_SkipPresentation"]
-unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
+#[cfg(feature = "cl_hw_serverdata")]
+pub(super) unsafe fn hw_skip_presentation(service: i32) -> bool {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     match service {
@@ -2455,16 +2718,14 @@ unsafe extern "C" fn hw_skip_presentation(service: i32) -> i32 {
             wire.coords();
             for _ in 0..3 { wire.angle_byte(); }
         }
-        32 | 44 | 83 => { wire.byte(); } // CD track, choke count, skipped player
         36 => { wire.byte(); wire.short(); }          // updateping: slot, ping
-        65 => { wire.string(); } // MIDI name
         69 => { wire.byte(); wire.byte(); wire.byte(); }   // targetupdate: angle, pitch, distance
-        72 => { wire.long(); } // players-in-view mask
         75 => { wire.byte(); wire.short(); wire.byte(); }  // updatedminfo
         76..=82 => { wire.byte(); wire.byte(); }      // siege info/team/losses, key and doc flags
-        _ => return 0,
+        83 => { wire.byte(); }                   // playerskipped
+        _ => return false,
     }
-    1
+    true
 }
 
 impl Packet {
@@ -2541,7 +2802,7 @@ impl Packet {
                 // SAFETY: The selected opcode and H2 view fields match the shared decoder.
                 return unsafe { read_view(self.cmd, F.viewentity, F.view_flags, false) },
             // SAFETY: The style array is independent of the selected reader.
-            LIGHT_STYLE => if unsafe { read_lightstyle(0) } == 0 { return BadStyle; },
+            LIGHT_STYLE => if !unsafe { read_lightstyle(false) } { return BadStyle; },
             SOUND | SPAWN_STATIC_SOUND | UPDATE_SOUND | UPDATE_LARGE | STOP_SOUND | STOP_LARGE =>
                 // SAFETY: The opcode selects one H2 sound record.
                 return unsafe { self.sound.read(self.cmd, false) },
@@ -2784,6 +3045,7 @@ unsafe fn packet_error(p: &Packet) -> i32 {
 
 extern "C" {
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
+    fn V_ParseDamage();
     fn Sbar_Changed();
     fn SB_InvChanged();
     fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
@@ -2798,6 +3060,13 @@ extern "C" {
     fn S_BeginPrecaching();
     #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_S_EndPrecaching")]
     fn S_EndPrecaching();
+}
+
+// Both protocols leave armor, blood and the inflictor origin for the view
+// reader. A host cancellation must return before C propagates the failure.
+unsafe fn try_damage() -> i32 {
+    // SAFETY: the view reads the selected damage payload under host protection.
+    unsafe { Cmd_TryInvoke(V_ParseDamage) }
 }
 
 // Stop at the first cancelled callback. HW propagates the status in C;
@@ -2818,10 +3087,9 @@ macro_rules! invoke {
 
 /// # Safety
 /// Dispatch on the client thread with both status-bar callbacks installed.
-#[export_name = "CL_TryInventoryChanged"]
-unsafe extern "C" fn inventory_changed(statusbar: i32, inventory: i32) -> i32 {
-    if statusbar != 0 { invoke!(Sbar_Changed); }
-    if inventory != 0 { invoke!(SB_InvChanged); }
+unsafe fn inventory_changed(statusbar: bool, inventory: bool) -> i32 {
+    if statusbar { invoke!(Sbar_Changed); }
+    if inventory { invoke!(SB_InvChanged); }
     0
 }
 
@@ -2837,19 +3105,146 @@ macro_rules! report {
     }};
 }
 
+#[cfg(feature = "cl_entities_hw")]
+fn hw_baseline_fields(b: &mut Values, state: &crate::cl_entities_hw::Entity) {
+    b.model = state.model as i16;
+    b.frame = state.frame as u8;
+    b.colormap = state.colormap as u8;
+    b.skin = state.skin as u8;
+    b.scale = state.scale as u8;
+    b.drawflags = state.drawflags as u8;
+    b.abslight = state.abslight as u8;
+}
+
+#[cfg(feature = "cl_entities_hw")]
+const BE_ON: u8 = 1;
+
+#[cfg(feature = "cl_entities_hw")]
+#[repr(C)]
+struct EntityCursor {
+    state: *const crate::cl_entities_hw::Entity,
+    number: i32,
+    highest: i32,
+    player: i32,
+    announce: i32,
+}
+
+// Yield before renderer and console callbacks. C owns the packet tables
+// throughout the pass and consumes each selected record before resuming.
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_NextEntity"]
+unsafe extern "C" fn next_entity(
+    players: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    entities: &[crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
+    cursor: &mut EntityCursor, seen: &mut u32,
+) -> i32 {
+    const _: () = assert!(crate::cl_entities_hw::PLAYERS == u32::BITS as usize);
+    for number in (cursor.number as usize).saturating_add(1)..entities.len() {
+        let (state, player) = crate::cl_entities_hw::packet_slot(players, entities, number);
+        let active = state.active != 0;
+        // SAFETY: every packet slot maps to an allocated renderer baseline.
+        if !active && unsafe { field!(entity(number as i32), baseline, Base).flags } & BE_ON == 0 {
+            continue;
+        }
+        cursor.number = number as i32;
+        cursor.player = player as i32;
+        cursor.announce = 0;
+        cursor.state = ptr::null();
+        if active {
+            cursor.highest = cursor.number;
+            cursor.state = state;
+            if player {
+                let bit = 1u32 << (number - 1);
+                cursor.announce = (*seen & bit == 0) as i32;
+                *seen |= bit;
+            }
+        }
+        return 1;
+    }
+    0
+}
+
+// Dynamic poses belong to the interpolation and prediction paths. Do not
+// replace the baseline origin or angles with the incoming packet sample.
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
+#[export_name = "HWCL_TryProjectPacket"]
+unsafe extern "C" fn try_project_packet(
+    ent: *mut u8, msgtime: f64, player: *mut Presentation, slot: i32,
+    packet: *const crate::cl_entities_hw::Entity, advance: i32, reset_out: *mut i32,
+) -> i32 {
+    // A null cursor sample retires the slot. The renderer still needs the
+    // old links; only the next active sample should signal a new entity.
+    if packet.is_null() {
+        // SAFETY: the exclusive slot stays live through the checked unlink.
+        checked!(unsafe { Host_TryRemoveEfrags(ent) });
+        // SAFETY: reset a whole record and the disjoint output only on success.
+        unsafe {
+            ptr::write_bytes(ent, 0, F.stride);
+            *reset_out = 0;
+        }
+        return 0;
+    }
+
+    // SAFETY: the packet and optional player are live through selection;
+    // only the model pointer survives the synchronous unlink.
+    let model = unsafe { render_model((*packet).model, player.as_ref()) };
+    let model_changed = unsafe { field!(ent, model, Model) != model };
+    if model_changed { checked!(unsafe { Host_TryRemoveEfrags(ent) }); }
+
+    // SAFETY: The packet survived unlink; the entity fields and reset output are disjoint.
+    unsafe {
+        let state = &*packet;
+        let base = &mut field!(ent, baseline, Base);
+        let reset = base.flags & BE_ON == 0 || model_changed;
+        base.flags = BE_ON;
+        hw_baseline_fields(&mut base.values, state);
+        base.values.effects = state.effects as u8;
+        base.values.alpha = state.alpha as u8;
+        let origins = &mut field!(ent, msg_origins, [Vec3; 2]);
+        let angles = &mut field!(ent, msg_angles, [Vec3; 2]);
+        crate::cl_clock::push_pose(origins, angles, state.origin, state.angles, advance != 0, reset);
+        // Only relinking consumes a pending snap, not a later packet.
+        if reset { field!(ent, forcelink, i32) = 1; }
+        field!(ent, msgtime, f64) = msgtime;
+        field!(ent, model, Model) = model;
+        field!(ent, frame, i32) = model_frame(model, state.frame);
+        *reset_out = reset as i32;
+    }
+
+    // Translation sees the new model and pose, but the previous skin.
+    // End packet and pose borrows before entering the renderer.
+    // SAFETY: The player slot and entity are stable through the checked translation.
+    unsafe {
+        if player.is_null() {
+            let colors = *H2_ParseRenderer.colors;
+            bind_palette(ent, colors, colors);
+        } else {
+            // Alias skin dimensions can change even with identical userinfo.
+            if model_changed { (*player).dirty = 1; }
+            if let Some(score) = score_slot(slot) {
+                checked!(publish_palette(ent, player, score, slot));
+            }
+        }
+    }
+    // SAFETY: Reborrow the packet only to apply fields, then link the live model.
+    unsafe {
+        apply_packet_fields(ent, &*packet);
+        if model_changed && !model.is_null() && !(*F.world).is_null() {
+            return Host_TryAddEfrags(ent);
+        }
+    }
+    0
+}
+
 /// # Safety
 /// Own the selected HW reader, static pool and renderer layout on the client
 /// thread. Host diagnostics must leave the pools installed when they return.
 #[cfg(feature = "cl_entities_hw")]
-#[export_name = "HWCL_TryStatic"]
-unsafe extern "C" fn hw_static() -> i32 {
-    use crate::cl_entities_hw::{Entity, HWCL_ReadBaseline};
-
+unsafe fn hw_static() -> i32 {
     // Drain the unnumbered prespawn record even on overflow or a bad model:
     // the reliable stream can carry "cmd spawn" immediately after it.
-    let mut state = Entity::default();
-    // SAFETY: The selected HW reader fills an exclusive stack-local baseline.
-    unsafe { HWCL_ReadBaseline(&mut state, 0); }
+    // SAFETY: the packet thread owns the selected HW cursor.
+    let state = unsafe { crate::cl_entities_hw::read_baseline() };
     // SAFETY: Read the live count before claiming any static storage.
     let slot = unsafe { *F.num_statics };
     if !(0..MAX_STATICS).contains(&slot) {
@@ -2865,12 +3260,10 @@ unsafe extern "C" fn hw_static() -> i32 {
     unsafe { ptr::write_bytes(e, 0, F.stride); }
     // SAFETY: The baseline offset selects a writable field of this reset record.
     unsafe {
-        field!(e, baseline, Base).values = Values {
-            model: state.model as i16, frame: state.frame as u8, colormap: state.colormap as u8,
-            skin: state.skin as u8, scale: state.scale as u8, drawflags: state.drawflags as u8,
-            abslight: state.abslight as u8, origin: state.origin, angles: state.angles,
-            ..Values::default()
-        };
+        let b = &mut field!(e, baseline, Base).values;
+        hw_baseline_fields(b, &state);
+        b.origin = state.origin;
+        b.angles = state.angles;
     }
     // SAFETY: Only this reader can have raised the sticky error.
     if unsafe { msg_badread } != 0 { return 0; }
@@ -3024,7 +3417,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn IN_ActivateMouse();
         fn CL_SignonReply();
         fn SbarQ_Intermission();
-        fn V_ParseDamage();
         fn CL_ParseTEnt();
         fn CL_ParseEffect();
         fn CL_EndEffect();
@@ -3113,7 +3505,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             TouchModel => checked!(unsafe { Host_TryText(Mod_TouchModel, packet.s) }),
             TouchSound => checked!(unsafe { Host_TryText(S_TouchSound, packet.s) }),
             // SAFETY: Re-resolve the live score after status-bar dispatch.
-            Translate => checked!(unsafe { CL_TryNewTranslation(packet.x) }),
+            Translate => checked!(unsafe { try_new_translation(packet.x) }),
             // SAFETY: The decoder bounded both muzzle indices by the entity pool.
             NewEntity => checked!(unsafe { Host_TryIndex(CL_Muzzle_NewEntity, packet.num) }),
             Removed => checked!(unsafe { Host_TryIndex(CL_Muzzle_Removed, packet.num) }),
@@ -3130,7 +3522,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             ScoreStart => invoke!(Sbar_Changed),
             Music => invoke!(CL_PlayMapMusic),
             QuakeIntermission => invoke!(SbarQ_Intermission),
-            Damage => invoke!(V_ParseDamage),
+            // SAFETY: this opcode selects the damage payload for the view reader.
+            Damage => checked!(unsafe { try_damage() }),
             Temp => invoke!(CL_ParseTEnt),
             StartEffect => invoke!(CL_ParseEffect),
             EndEffect => invoke!(CL_EndEffect),
@@ -3138,7 +3531,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             DemoBarrier => invoke!(CL_DemoKeys_Clear),
             Progress => invoke!(D_ShowLoadingSize),
             // SAFETY: The count notifications completed; only change flags remain.
-            InventoryChanged => checked!(unsafe { inventory_changed(packet.x, packet.y) }),
+            InventoryChanged => checked!(unsafe { inventory_changed(packet.x != 0, packet.y != 0) }),
             SkipDemo => {
                 invoke!(CL_StopPlayback);
                 invoke!(CL_NextDemo);

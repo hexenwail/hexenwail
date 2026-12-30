@@ -1,7 +1,8 @@
 /*
- * HexenWorld signon file downloads. scripts/hw_download_test.c exercises
- * this host code with the production Rust packet reader and a temporary
- * filesystem, including rejections a cooperative server never triggers.
+ * HexenWorld signon file downloads.  Kept in its own translation unit so the
+ * wire-facing half can be driven by scripts/hw_download_test.c, which supplies
+ * its own stubs for the engine symbols below -- every path here parses data a
+ * remote server chose, and a cooperative server never exercises the rejections.
  *
  * Textually included by cl_hw.c rather than
  * linked separately: the precache name tables and HWCL_LoadModels it calls are
@@ -23,7 +24,6 @@
 /* hwsv serves one 1024-byte block per request and never states a total, so
  * without a ceiling a hostile server could fill the disk. */
 #define HWCL_DOWNLOAD_MAX_BYTES	(64L * 1024L * 1024L)
-#define HWCL_DOWNLOAD_BAR_WIDTH	10
 
 typedef enum
 {
@@ -38,13 +38,15 @@ static int hwcl_download_number;
 static FILE *hwcl_download;
 static char hwcl_download_name[MAX_QPATH];
 static char hwcl_download_tempname[MAX_QPATH + 4];
-typedef struct {
-	long bytes;
+static long hwcl_download_bytes;
+static int hwcl_download_percent;
+typedef struct
+{
 	int percent;
-} hwcl_progress_t;
-static hwcl_progress_t hwcl_progress;
-extern hwcl_progress_t HWCL_NextDownloadProgress (hwcl_progress_t current,
-		int size, int percent, long limit);
+	char bar[11];
+} hwcl_meter_t;
+
+extern hwcl_meter_t HWCL_DownloadMeter (int previous, int reported);
 
 static void HWCL_RequestNextDownload (void);
 
@@ -52,40 +54,41 @@ static void HWCL_RequestNextDownload (void);
  * and the graphical console without filling the log or scrollback.  Ten cells
  * keep the full line below the console's 38-column minimum, even at the 64 MB
  * limit. */
-static void HWCL_PrintDownloadProgress (const char *status)
+static void HWCL_PrintDownloadProgress (int percent, const char *status)
 {
-	char bar[HWCL_DOWNLOAD_BAR_WIDTH + 1];
-	int fill, i;
+	hwcl_meter_t meter = HWCL_DownloadMeter (hwcl_download_percent, percent);
 
-	fill = hwcl_progress.percent * HWCL_DOWNLOAD_BAR_WIDTH / 100;
-	for (i = 0; i < HWCL_DOWNLOAD_BAR_WIDTH; i++)
-		bar[i] = (i < fill) ? '=' : ' ';
-	bar[HWCL_DOWNLOAD_BAR_WIDTH] = 0;
+	hwcl_download_percent = meter.percent;
 
 	if (status)
 	{
 		/* A one-block file has no intermediate line to replace, but its
 		 * successful completion is still useful confirmation. */
-		if (!CON_EndProgress ("[%s] %3d%% %ld B %s", bar,
-				hwcl_progress.percent, hwcl_progress.bytes, status) &&
-				hwcl_progress.percent == 100)
-			Con_Printf ("[%s] %3d%% %ld B %s\n", bar,
-					hwcl_progress.percent, hwcl_progress.bytes, status);
+		if (!CON_EndProgress ("[%s] %3d%% %ld B %s", meter.bar,
+				meter.percent, hwcl_download_bytes, status) &&
+				percent == 100)
+			Con_Printf ("[%s] %3d%% %ld B %s\n", meter.bar,
+					meter.percent, hwcl_download_bytes, status);
 	}
 	else
 	{
-		CON_Progressf ("[%s] %3d%% %ld B", bar,
-				hwcl_progress.percent, hwcl_progress.bytes);
+		CON_Progressf ("[%s] %3d%% %ld B", meter.bar,
+				meter.percent, hwcl_download_bytes);
 		/* Numbers first: a long name is what gets cut, not the progress. */
 		SCR_SetLoadingStatus ("Downloading %d%% (%ld KB) %s",
-				hwcl_progress.percent, hwcl_progress.bytes / 1024,
+				meter.percent, hwcl_download_bytes / 1024,
 				hwcl_download_name);
 	}
 }
 
+static void HWCL_EndDownloadProgress (const char *status)
+{
+	HWCL_PrintDownloadProgress (hwcl_download_percent, status);
+}
+
 static void HWCL_ResetDownloadProgress (void)
 {
-	hwcl_progress = (hwcl_progress_t){0};
+	hwcl_download_percent = 0;
 }
 
 /* The name comes off the wire and becomes a path under the userdir. */
@@ -104,7 +107,7 @@ static void HWCL_CancelDownload (void)
 {
 	char path[MAX_OSPATH];
 
-	HWCL_PrintDownloadProgress ("canceled");
+	HWCL_EndDownloadProgress ("canceled");
 	if (hwcl_download)
 	{
 		fclose (hwcl_download);
@@ -114,6 +117,7 @@ static void HWCL_CancelDownload (void)
 	}
 	hwcl_download_type = hwcl_dl_none;
 	hwcl_download_number = 0;
+	hwcl_download_bytes = 0;
 	hwcl_download_name[0] = 0;
 	hwcl_download_tempname[0] = 0;
 	HWCL_ResetDownloadProgress ();
@@ -131,6 +135,7 @@ static void HWCL_AbandonCurrentDownload (void)
 		if (HWCL_DownloadPath (path, sizeof(path), hwcl_download_tempname))
 			Sys_unlink (path);
 	}
+	hwcl_download_bytes = 0;
 	hwcl_download_name[0] = 0;
 	hwcl_download_tempname[0] = 0;
 	HWCL_ResetDownloadProgress ();
@@ -151,6 +156,7 @@ static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 	q_strlcpy (hwcl_download_name, filename, sizeof(hwcl_download_name));
 	q_snprintf (hwcl_download_tempname, sizeof(hwcl_download_tempname),
 			"%s.tmp", filename);
+	hwcl_download_bytes = 0;
 	HWCL_ResetDownloadProgress ();
 	Con_Printf ("Downloading %s...\n", hwcl_download_name);
 	/* The plaque stays up: its status line shows the transfer, and every
@@ -160,33 +166,43 @@ static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 	return false;
 }
 
-extern int HWCL_NextPrecache (const char names[][MAX_QPATH], int count,
-		int start, int models);
+extern const char *HWCL_NextPrecacheFile (const char names[][MAX_QPATH], int count,
+		int models, int *cursor, char *sound);
 
-static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
+/* Yield to the filesystem only after the cursor has advanced past the file. */
+static qboolean HWCL_StartNextPrecacheFile (hwcl_dltype_t type)
 {
+	char sound[MAX_QPATH + sizeof("sound/") - 1];
+	const char *name;
 	qboolean models = type == hwcl_dl_model;
-	const char (*names)[MAX_QPATH] = models ? hwcl_model_names : hwcl_sound_names;
-	int count = models ? hwcl_model_count : hwcl_sound_count;
-	int slot;
 
 	hwcl_download_type = type;
-	while ((slot = HWCL_NextPrecache (names, count, hwcl_download_number, models)) != 0)
+	while ((name = HWCL_NextPrecacheFile (models ? hwcl_model_names : hwcl_sound_names,
+			models ? hwcl_model_count : hwcl_sound_count, models, &hwcl_download_number, sound)))
 	{
-		const char *path = models ? names[slot] : va ("sound/%s", names[slot]);
-		hwcl_download_number = slot + 1;	/* resume after a request or refusal */
-		if (!HWCL_CheckOrDownloadFile (path))
-			return;
+		if (!HWCL_CheckOrDownloadFile (name))
+			return true;
 	}
+	return false;
+}
+
+static void HWCL_SoundNextDownload (void)
+{
+	if (HWCL_StartNextPrecacheFile (hwcl_dl_sound))
+		return;
 
 	HWCL_CancelDownload ();
-	if (!models)
-	{
-		HWCL_LoadSounds ();
-		SCR_SetLoadingStatus ("Receiving model list");
-		HWCL_StringCmd (va ("modellist %d 0", hwcl_servercount));
+	HWCL_LoadSounds ();
+	SCR_SetLoadingStatus ("Receiving model list");
+	HWCL_StringCmd (va ("modellist %d 0", hwcl_servercount));
+}
+
+static void HWCL_ModelNextDownload (void)
+{
+	if (HWCL_StartNextPrecacheFile (hwcl_dl_model))
 		return;
-	}
+
+	HWCL_CancelDownload ();
 	if (!HWCL_LoadModels ())
 	{
 		/* Everything else is optional (a portals-less install is legal), but
@@ -204,29 +220,24 @@ static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
 	HWCL_StringCmd (va ("prespawn %d 0", hwcl_servercount));
 }
 
+extern int HWCL_NextSkinFile (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
+		int *cursor, char *path);
+
 /* svc_stufftext "skins" follows the model list during signon.  Keep skin
  * fetches in the existing download walker: HWCL_CheckOrDownloadFile remains
  * the single path validator, size limiter, and atomic-rename implementation. */
 static void HWCL_SkinNextDownload (void)
 {
-	const char *skin;
+	char path[MAX_QPATH + sizeof("skins/.pcx") - 1] = {0};
 
 	if (hwcl_download_number == 0)
 		Con_Printf ("Checking HexenWorld player skins...\n");
 	SCR_SetLoadingStatus ("Checking player skins");
 	hwcl_download_type = hwcl_dl_skin;
-	for ( ; hwcl_download_number < HWCL_MAX_CLIENTS; hwcl_download_number++)
+	while (HWCL_NextSkinFile (cl.scores, hwcl_player_presentation, &hwcl_download_number, path))
 	{
-		if (!cl.scores || !cl.scores[hwcl_download_number].name[0])
-			continue;
-		skin = hwcl_player_presentation[hwcl_download_number].skin;
-		if (!skin[0])
-			skin = "base";
-		if (!HWCL_CheckOrDownloadFile (va ("skins/%s.pcx", skin)))
-		{
-			hwcl_download_number++; /* resume after this player */
+		if (!HWCL_CheckOrDownloadFile (path))
 			return;
-		}
 	}
 
 	HWCL_CancelDownload ();
@@ -238,8 +249,10 @@ static void HWCL_RequestNextDownload (void)
 	switch (hwcl_download_type)
 	{
 	case hwcl_dl_sound:
+		HWCL_SoundNextDownload ();
+		break;
 	case hwcl_dl_model:
-		HWCL_PrecacheNextDownload (hwcl_download_type);
+		HWCL_ModelNextDownload ();
 		break;
 	case hwcl_dl_skin:
 		HWCL_SkinNextDownload ();
@@ -250,51 +263,58 @@ static void HWCL_RequestNextDownload (void)
 	}
 }
 
-/* The packet remains live through fwrite. No network read may intervene. */
-extern const byte *HWCL_ReadDownload (const sizebuf_t *packet, int *size, int *percent);
+typedef enum
+{
+	HWCL_BLOCK_IGNORE, HWCL_BLOCK_REFUSED, HWCL_BLOCK_OVERRUN, HWCL_BLOCK_EMPTY,
+	HWCL_BLOCK_LIMIT, HWCL_BLOCK_MORE, HWCL_BLOCK_COMPLETE
+} hwcl_block_t;
+
+typedef struct
+{
+	hwcl_block_t kind;
+	int size, percent, payload;
+} hwcl_download_packet_t;
+
+extern hwcl_download_packet_t HWCL_DownloadBlock (int requested, int packet_size,
+		long received, long limit);
 
 static void HWCL_ParseDownload (void)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
-	int size = 0, percent = 0;
-	const byte *payload = HWCL_ReadDownload (&hw_net_message, &size, &percent);
+	hwcl_download_packet_t packet = HWCL_DownloadBlock (
+			hwcl_download_type != hwcl_dl_none && hwcl_download_name[0],
+			hw_net_message.cursize, hwcl_download_bytes, HWCL_DOWNLOAD_MAX_BYTES);
+	hwcl_block_t block = packet.kind;
+
 	if (msg_badread)
 	{
-		HWCL_PrintDownloadProgress ("failed");
+		HWCL_EndDownloadProgress ("failed");
 		return;
 	}
 
-	if (size < 0)
+	if (block == HWCL_BLOCK_IGNORE)
+		return;
+	if (block == HWCL_BLOCK_REFUSED)
 	{
-		/* -1: hwsv refused or lacks the file (maps inside a pak always
-		 * are).  No payload follows. */
-		if (hwcl_download_type == hwcl_dl_none || !hwcl_download_name[0])
-			return;
-		HWCL_PrintDownloadProgress ("failed");
+		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Server cannot send %s.\n", hwcl_download_name);
 		HWCL_AbandonCurrentDownload ();
 		HWCL_RequestNextDownload ();
 		return;
 	}
 
-	if (size > 0 && !payload)
+	if (block == HWCL_BLOCK_OVERRUN)
 	{
-		HWCL_PrintDownloadProgress ("failed");
+		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("HexenWorld download block overruns its packet.\n");
 		HWCL_Disconnect ();
 		return;
 	}
 
-	/* Unsolicited block: consume it and write nothing. */
-	if (hwcl_download_type == hwcl_dl_none || !hwcl_download_name[0])
-		return;
-
-	/* hwsv only sends an empty block for an empty file, and an empty file
-	 * is no usable model, sound or map. */
-	if (size == 0)
+	if (block == HWCL_BLOCK_EMPTY)
 	{
-		HWCL_PrintDownloadProgress ("failed");
+		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Server sent an empty %s; skipping it.\n",
 				hwcl_download_name);
 		HWCL_AbandonCurrentDownload ();
@@ -308,7 +328,7 @@ static void HWCL_ParseDownload (void)
 				FS_CreatePath (path) != 0 ||
 				!(hwcl_download = fopen (path, "wb")))
 		{
-			HWCL_PrintDownloadProgress ("failed");
+			HWCL_EndDownloadProgress ("failed");
 			Con_Printf ("Unable to open %s for writing.\n",
 					hwcl_download_tempname);
 			HWCL_AbandonCurrentDownload ();
@@ -317,11 +337,9 @@ static void HWCL_ParseDownload (void)
 		}
 	}
 
-	hwcl_progress_t next = HWCL_NextDownloadProgress (hwcl_progress, size,
-			percent, HWCL_DOWNLOAD_MAX_BYTES);
-	if (next.bytes < 0)
+	if (block == HWCL_BLOCK_LIMIT)
 	{
-		HWCL_PrintDownloadProgress ("failed");
+		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("%s exceeds the %ld MB download limit; abandoned.\n",
 				hwcl_download_name, HWCL_DOWNLOAD_MAX_BYTES / (1024L * 1024L));
 		HWCL_AbandonCurrentDownload ();
@@ -329,19 +347,20 @@ static void HWCL_ParseDownload (void)
 		return;
 	}
 
-	if (fwrite (payload, 1, size, hwcl_download) != (size_t)size)
+	if (fwrite (hw_net_message.data + packet.payload, 1, packet.size, hwcl_download)
+			!= (size_t)packet.size)
 	{
-		HWCL_PrintDownloadProgress ("failed");
+		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Write error while downloading %s.\n", hwcl_download_name);
 		HWCL_AbandonCurrentDownload ();
 		HWCL_RequestNextDownload ();
 		return;
 	}
-	hwcl_progress.bytes = next.bytes;
-	if (next.percent != 100)
+	hwcl_download_bytes += packet.size;
+
+	if (block == HWCL_BLOCK_MORE)
 	{
-		hwcl_progress.percent = next.percent;
-		HWCL_PrintDownloadProgress (NULL);
+		HWCL_PrintDownloadProgress (packet.percent, NULL);
 		HWCL_StringCmd ("nextdl");
 		return;
 	}
@@ -352,7 +371,7 @@ static void HWCL_ParseDownload (void)
 			!HWCL_DownloadPath (final_path, sizeof(final_path),
 				hwcl_download_name))
 	{
-		HWCL_PrintDownloadProgress ("failed");
+		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Download path for %s is too long.\n", hwcl_download_name);
 	}
 	/* rename() replaces on POSIX and Sys_rename replaces on Windows too, so
@@ -360,14 +379,14 @@ static void HWCL_ParseDownload (void)
 	 * clobbered. */
 	else if (Sys_FileType (final_path) != FS_ENT_NONE)
 	{
-		HWCL_PrintDownloadProgress ("failed");
+		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("%s already exists; discarding the download.\n",
 				hwcl_download_name);
 		Sys_unlink (path);
 	}
 	else if (Sys_rename (path, final_path) != 0)
 	{
-		HWCL_PrintDownloadProgress ("failed");
+		HWCL_EndDownloadProgress ("failed");
 		Con_Printf ("Failed to rename %s.\n", hwcl_download_tempname);
 		Sys_unlink (path);
 	}
@@ -375,8 +394,7 @@ static void HWCL_ParseDownload (void)
 	{
 		/* Loaded next under the same loading plaque's lookup batch. */
 		FS_LookupBatchInvalidate ();
-		hwcl_progress.percent = next.percent;
-		HWCL_PrintDownloadProgress ("complete");
+		HWCL_PrintDownloadProgress (100, "complete");
 	}
 	/* Even the GL path currently translates the class base skin, not the
 	 * downloaded PCX, but make the presentation state retryable when a skin
@@ -384,6 +402,7 @@ static void HWCL_ParseDownload (void)
 	if (hwcl_download_type == hwcl_dl_skin && hwcl_download_number > 0 &&
 			hwcl_download_number <= HWCL_MAX_CLIENTS)
 		hwcl_player_presentation[hwcl_download_number - 1].translation_dirty = true;
+	hwcl_download_bytes = 0;
 	hwcl_download_name[0] = 0;
 	hwcl_download_tempname[0] = 0;
 	HWCL_ResetDownloadProgress ();

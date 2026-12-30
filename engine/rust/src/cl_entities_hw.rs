@@ -7,6 +7,7 @@
 use core::ffi::c_int;
 use core::mem::MaybeUninit;
 
+pub use crate::cl_clock::Clock;
 use crate::cl_parse_h2::baseline_fields;
 use crate::msg_io::{
     msg_badread, MSG_ReadAngle, MSG_ReadByte as byte, MSG_ReadCoord, MSG_ReadLong,
@@ -66,47 +67,126 @@ use message::Reader;
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
 pub struct Entity {
-    active: c_int,
+    pub(crate) active: c_int,
     pub(crate) model: c_int,
     pub(crate) frame: c_int,
     pub(crate) colormap: c_int,
     pub(crate) skin: c_int,
-    weaponframe: c_int,
+    pub(crate) weaponframe: c_int,
     pub(crate) scale: c_int,
     pub(crate) drawflags: c_int,
     pub(crate) abslight: c_int,
-    alpha: c_int,
-    effects: c_int,
+    pub(crate) alpha: c_int,
+    pub(crate) effects: c_int,
     pub(crate) origin: [f32; 3],
     pub(crate) angles: [f32; 3],
-    velocity: [f32; 3],
+    pub(crate) velocity: [f32; 3],
     playerflags: c_int,
 }
 
-const ENTITIES: usize = 768;
-const PLAYERS: usize = 32;
+pub(crate) const ENTITIES: usize = 768;
+pub(crate) const PLAYERS: usize = 32;
 
-fn event_origin<'a>(
-    players: &'a [Entity; PLAYERS], entities: &'a [Entity; ENTITIES], number: c_int,
-) -> Option<&'a [f32; 3]> {
-    let state = match number as usize {
-        0 => return None, // world
-        n @ 1..=PLAYERS => &players[n - 1],
-        n => entities.get(n)?,
-    };
-    (state.active != 0).then_some(&state.origin)
+// One-based player numbers shadow the low packet slots, even when inactive.
+pub(crate) fn packet_slot<'a>(
+    players: &'a [Entity; PLAYERS], entities: &'a [Entity; ENTITIES], number: usize,
+) -> (&'a Entity, bool) {
+    match players.get(number - 1) {
+        Some(player) => (player, true),
+        None => (&entities[number], false),
+    }
 }
 
-/// # Safety
-/// Supply both initialized packet tables. Consume the returned origin, if
-/// non-null, before the next state update.
+#[export_name = "HWCL_FindOrigin"]
+extern "C" fn find_origin(
+    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES], number: i32,
+    local: i32, predicted: Option<&[f32; 3]>, out: &mut core::mem::MaybeUninit<[f32; 3]>,
+) -> i32 {
+    let Some(origin) = packet_origin(players, entities, number, local, predicted) else { return 0 };
+    out.write(origin);
+    1
+}
+
+fn packet_origin(
+    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES], number: i32,
+    local: i32, predicted: Option<&[f32; 3]>,
+) -> Option<[f32; 3]> {
+    if !(1..ENTITIES as i32).contains(&number) { return None; }
+    let (state, player) = packet_slot(players, entities, number as usize);
+    // Local prediction can precede the first active player record.
+    if player && number - 1 == local {
+        if let Some(origin) = predicted { return Some(*origin); }
+    }
+    (state.active != 0).then_some(state.origin)
+}
+
+// Even local flashes originate at the active network pose, never prediction.
+#[cfg(feature = "cl_entities")]
+pub(crate) unsafe fn read_muzzle_flash(
+    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES],
+) -> Option<(i32, [f32; 3])> {
+    // SAFETY: the client thread exclusively owns this MSG cursor.
+    let (number, failed) = unsafe { (short(), msg_badread) };
+    if failed != 0 { return None; }
+    Some((number, packet_origin(players, entities, number, -1, None)?))
+}
+
+#[cfg(feature = "cl_predict_hw")]
+pub(crate) type BrushLookup =
+    extern "C" fn(c_int, &mut [f32; 3], &mut [f32; 3], &mut f32) -> *const core::ffi::c_void;
+
+// Visit packet entities in slot order, skipping the world and player slots.
+#[cfg(feature = "cl_predict_hw")]
+pub(crate) fn prediction_candidates(
+    entities: &[Entity; ENTITIES], lookup: BrushLookup,
+    players: &[Entity; PLAYERS], local: c_int,
+    player_mins: &[f32; 3], player_maxs: &[f32; 3], crouch: &[f32; 3],
+    mut visit: impl FnMut(&crate::cl_predict_hw::Solid),
+) {
+    let mut solid = crate::cl_predict_hw::Solid::default();
+    let (mut mins, mut maxs, mut radius) = ([0.; 3], [0.; 3], 0.);
+    for (slot, entity) in entities.iter().enumerate().skip(PLAYERS + 1) {
+        if entity.active == 0 {
+            continue;
+        }
+        let model = lookup(entity.model, &mut mins, &mut maxs, &mut radius);
+        if !model.is_null() {
+            solid.set_brush(slot as c_int, model, &entity.origin, &entity.angles, radius, mins, maxs);
+            visit(&solid);
+        }
+    }
+    // Stable selection gives brushes priority over players at equal distance.
+    for (slot, player) in players.iter().enumerate() {
+        if player.active != 0 && solid.set_player(
+            slot as c_int, local, player.playerflags, &player.origin, player_mins, player_maxs, crouch,
+        ) {
+            visit(&solid);
+        }
+    }
+}
+
+// Use the raw server view for tracing, prediction and playerinfo. Only
+// the presentation camera may substitute the local player for a bad view.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_EventOrigin(
-    players: *const [Entity; PLAYERS], entities: *const [Entity; ENTITIES], number: c_int,
-) -> *const f32 {
-    // SAFETY: the client owns both tables and lookup cannot reenter it.
-    event_origin(unsafe { &*players }, unsafe { &*entities }, number)
-        .map_or(core::ptr::null(), |origin| origin.as_ptr())
+pub extern "C" fn HWCL_ViewSlot(view: c_int) -> c_int {
+    if (1..=PLAYERS as c_int).contains(&view) { view - 1 } else { -1 }
+}
+
+/// A tracked player can be visible without being ours to move.
+///
+/// # Safety
+/// The client thread owns the player table and initialized render bindings.
+/// The returned entity is valid only for the current map.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_PredictionTarget(
+    players: &[Entity; PLAYERS], view: c_int, local: c_int,
+) -> *mut u8 {
+    let slot = HWCL_ViewSlot(view);
+    if slot < 0 || slot != local || players[slot as usize].active == 0 {
+        return core::ptr::null_mut();
+    }
+    // SAFETY: this active local slot maps to a live render entity.
+    unsafe { crate::cl_parse_h2::prediction_entity(view) }
 }
 
 /// Refresh after every playerinfo without falling back to the local player.
@@ -116,8 +196,7 @@ pub unsafe extern "C" fn HWCL_EventOrigin(
 /// table is disjoint from the live render entities.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_PublishPlayerView(players: &[Entity; PLAYERS], view: c_int) {
-    if !(1..=PLAYERS as c_int).contains(&view) { return; }
-    let player = &players[view as usize - 1];
+    let Some(player) = players.get(HWCL_ViewSlot(view) as usize) else { return; };
     if player.active != 0 {
         // SAFETY: player storage is disjoint from the initialized render pool.
         unsafe { crate::cl_parse_h2::publish_view_origin(player.origin) };
@@ -126,9 +205,9 @@ pub unsafe extern "C" fn HWCL_PublishPlayerView(players: &[Entity; PLAYERS], vie
 
 #[repr(C)]
 pub struct Camera {
-    entity: c_int,
-    slot: c_int,
-    height: c_int,
+    pub(crate) entity: c_int,
+    pub(crate) slot: c_int,
+    pub(crate) height: c_int,
 }
 
 // Only presentation falls back to the local player. Prediction must use
@@ -151,33 +230,35 @@ pub extern "C" fn HWCL_Camera(
     Camera { entity, slot: entity - 1, height }
 }
 
-/// A static is an unnumbered baseline. Invalid signon slots still consume
-/// the whole record, unlike the H2 model-index rejection path.
+/// Read the payload shared by numbered baselines and unnumbered statics.
 ///
 /// # Safety
-/// Own a stable MSG packet and exclusive cursor as for MSG_ReadChar.
-/// `out` is disjoint, aligned, writable storage for a whole ENTITIES table
-/// when numbered, otherwise just one (possibly uninitialized) static.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadBaseline(out: *mut Entity, numbered: c_int) {
-    // SAFETY: the packet thread owns the cursor for both header reads.
-    let index = if numbered != 0 { (unsafe { short() }) as usize } else { 0 };
-    // SAFETY: the model always follows, even for discarded slots.
+/// The caller owns the selected MSG reader for the duration of the record.
+pub unsafe fn read_baseline() -> Entity {
+    // SAFETY: the selected MSG cursor is exclusive for the complete record.
     let model = unsafe { short() };
     let mut origin = [0.0; 3];
     let mut angles = [0.0; 3];
     let [frame, colormap, skin, scale, drawflags, abslight] =
-        // SAFETY: the same cursor remains active; both outputs are local.
+        // SAFETY: both outputs are local and disjoint from the same cursor.
         unsafe { baseline_fields(&mut origin, &mut angles, false) };
-    if index < ENTITIES {
-        let entity = Entity {
-            active: 1, model, frame, colormap, skin, scale, drawflags, abslight, origin, angles,
-            ..Entity::default()
-        };
-        // SAFETY: a static uses index zero; numbered slots passed the bound.
-        unsafe { out.add(index).write(entity) };
+    Entity {
+        active: 1, model, frame, colormap, skin, scale, drawflags, abslight, origin, angles,
+        ..Entity::default()
     }
 }
+
+/// Invalid signon slots still consume the whole record.
+///
+/// # Safety
+/// Own MSG and supply the disjoint initialized signon table.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadBaseline(table: &mut [Entity; ENTITIES]) {
+    // SAFETY: the packet thread owns this cursor for both reads.
+    let (index, state) = unsafe { (short() as usize, read_baseline()) };
+    if index < ENTITIES { table[index] = state; }
+}
+
 
 #[forbid(unsafe_code)]
 fn delta_fields(msg: &mut Reader, to: &mut Entity, word: c_int) {
@@ -209,26 +290,25 @@ fn delta_fields(msg: &mut Reader, to: &mut Entity, word: c_int) {
 ///
 /// # Safety
 /// Own the selected MSG packet and cursor as for MSG_ReadChar. Supply
-/// disjoint initialized, exclusive `entities` and `sequence` and, for a
-/// full update, a readable baseline table. None may overlap reader state.
+/// disjoint initialized tables, sequence and clock for the synchronous merge.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPacketEntities(
-    entities: *mut [Entity; ENTITIES], baselines: *const [Entity; ENTITIES],
-    sequence: *mut c_int, incoming: c_int, delta: c_int,
-) -> c_int {
-    // SAFETY: the two live outputs are exclusive for this synchronous decode.
-    let (entities, sequence) = unsafe { (&mut *entities, &mut *sequence) };
-    // SAFETY: only a full update needs the disjoint, initialized table.
-    let full = (delta == 0).then(|| unsafe { &*baselines });
+    entities: &mut [Entity; ENTITIES], baselines: &[Entity; ENTITIES],
+    sequence: &mut c_int, incoming: c_int, delta: c_int, clock: &mut Clock, now: f64,
+) {
+    let full = (delta == 0).then_some(baselines);
     // SAFETY: the merge only advances MSG and updates caller-owned slots.
-    unsafe { message::read(|msg| merge(msg, entities, full, sequence, incoming)) }
+    if unsafe { message::read(|msg| merge(msg, entities, full, sequence, incoming)) } {
+        clock.pending = 1;
+        clock.update_time = now;
+    }
 }
 
 #[forbid(unsafe_code)]
 fn merge(
     msg: &mut Reader, entities: &mut [Entity; ENTITIES], full: Option<&[Entity; ENTITIES]>,
     sequence: &mut c_int, incoming: c_int,
-) -> c_int {
+) -> bool {
     let apply = if full.is_none() {
         let source = msg.byte();
         *sequence >= 0 && source == (*sequence & 255)
@@ -241,7 +321,7 @@ fn merge(
         // Each iteration consumes at least one word or exits on badread.
         // Repeated IDs are legal, so the packet, not the table, bounds it.
         let word = msg.short() & 0xffff;
-        if msg.failed() { return 0; }
+        if msg.failed() { return false; }
         if word == 0 { break; }
         let id = (word & 511) as usize;
         let to = if apply { &mut entities[id] } else { &mut discard };
@@ -250,11 +330,11 @@ fn merge(
         } else {
             if let Some(baselines) = full { *to = baselines[id]; }
             delta_fields(msg, to, word);
-            if msg.failed() { return 0; }
+            if msg.failed() { return false; }
         }
     }
     if apply { *sequence = incoming; }
-    1
+    true
 }
 
 /// Decode into the selected persistent slot, or the caller's scratch state
@@ -302,26 +382,32 @@ fn player<'a>(
 }
 
 /// # Safety
-/// Uphold `read_player`'s packet contract and supply disjoint initialized
-/// player, scratch and status storage. The prediction sample borrows the table or scratch
-/// only until the next player read.
+/// The client owns the active message reader. Packet data, player slots,
+/// local flags and predictor storage are disjoint for this call.
+#[cfg(feature = "cl_predict_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPlayer(
-    players: &mut [Entity; PLAYERS],
-    discard: &mut Entity,
-    local: c_int,
-    dead: &mut c_int,
-    crouched: &mut c_int,
-) -> *const Entity {
-    // SAFETY: the caller owns MSG and all outputs for this record.
-    let (slot, state) = unsafe { read_player(players, discard) };
+    players: &mut [Entity; PLAYERS], local: c_int, flags: &mut crate::cl_predict_hw::Flags,
+    pred: &mut crate::cl_predict_hw::Predictor, ack: c_int, oldbuttons: c_int,
+    now: f64, teleport_until: f64, snap: f32,
+) -> c_int {
+    let mut discard = Entity::default();
+    // SAFETY: MSG and player storage are disjoint throughout this read.
+    let (slot, state) = unsafe { read_player(players, &mut discard) };
     if slot != local {
-        return core::ptr::null();
+        return 0;
     }
-    // PF_DEAD and PF_CROUCH are header bits. A short tail still changes
-    // the local hull/input flags, but must never acknowledge a command.
-    *dead = (state.playerflags >> 9) & 1;
-    *crouched = (state.playerflags >> 10) & 1;
-    // SAFETY: no callback intervenes between the record and its error check.
-    if unsafe { msg_badread } != 0 { core::ptr::null() } else { state }
+    // A short tail still changes the local hull, but cannot advance the ack.
+    flags.dead = (state.playerflags >> 9) & 1;
+    flags.crouched = (state.playerflags >> 10) & 1;
+    // SAFETY: the record reader has not yielded the cursor.
+    if unsafe { msg_badread } != 0 {
+        return 0;
+    }
+    let snapshot = crate::cl_predict_hw::HWCL_PredFlags(flags, now, teleport_until);
+    crate::cl_predict_hw::HWCL_PredAck(
+        pred, ack, &state.origin, &state.velocity, &snapshot, oldbuttons, now, snap,
+    );
+    // Trace every complete local record, even without a measurable error.
+    1
 }

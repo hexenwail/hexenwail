@@ -6,6 +6,8 @@ include!("../../src/cl_predict_hw.rs");
 
 #[path = "../../src/msg_io.rs"]
 mod msg_io;
+#[path = "../../src/physent.rs"]
+mod physent;
 #[path = "../../src/sizebuf.rs"]
 mod sizebuf;
 

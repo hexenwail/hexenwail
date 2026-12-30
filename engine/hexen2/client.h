@@ -23,9 +23,6 @@
 #define __HX2_CLIENT_H
 
 #define	MAX_SCOREBOARDNAME	32
-/* Rebuild one player's software palette or GL translated skin after a
- * protocol adapter changes its presentation metadata. */
-void CL_NewTranslation (int slot);
 
 typedef struct
 {
@@ -527,9 +524,6 @@ static inline void R_DlightModelOrigin (const struct entity_s *e, const vec3_t w
 // cl_main
 //
 dlight_t *CL_AllocDlight (int key);
-#ifdef H2W_INTEGRATED
-void HWCL_MuzzleLight (dlight_t *dl, const vec3_t origin, const vec3_t forward, double now);
-#endif
 void	CL_DecayLights (void);
 
 void CL_ClearState (void);

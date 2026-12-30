@@ -3,7 +3,7 @@
 // HexenWorld packed projectile readers from cl_hw_projectiles.inc.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-const CAPACITY: usize = 32;
+pub(crate) const CAPACITY: usize = 32;
 
 #[repr(C)]
 #[derive(Default)]
@@ -44,20 +44,37 @@ unsafe extern "C" fn HWCL_IndexPackedModels(names: *const [u8; 64], count: i32) 
 }
 
 #[repr(C)]
-struct Raven {
-    origin: [f32; 3],
-    angles: [f32; 3],
-    frame: i32,
-    model: i32,
+pub(crate) struct Raven {
+    pub(crate) origin: [f32; 3],
+    pub(crate) angles: [f32; 3],
+    pub(crate) frame: i32,
+    pub(crate) model: i32,
 }
 
 #[repr(C)]
-struct Missile {
-    origin: [f32; 3],
-    kind: i32,
+pub(crate) struct Missile {
+    pub(crate) origin: [f32; 3],
+    pub(crate) kind: i32,
 }
 
-type Model = *mut core::ffi::c_void;
+type Model = *mut u8;
+
+impl Raven {
+    pub(crate) fn render_model(&self, models: &[Model; 2]) -> Model {
+        models[self.model as usize]
+    }
+}
+
+impl Missile {
+    pub(crate) fn is_star(&self) -> bool {
+        // Only type 1 is the ice-mace ball.
+        self.kind != 1
+    }
+
+    pub(crate) fn render_model(&self, models: &[Model; 2]) -> Model {
+        models[self.is_star() as usize]
+    }
+}
 
 #[repr(C)]
 struct Pooled {
@@ -67,44 +84,39 @@ struct Pooled {
     model: Model,
 }
 
-// Slide indices refer to the original message, including missing models.
-// Missiles come first even though the renderer draws ravens first.
-fn build_pool(
-    out: &mut [core::mem::MaybeUninit<Pooled>],
-    missiles: &[Missile], missile_models: &[Model; 2],
-    ravens: &[Raven], raven_models: &[Model; 2],
-) {
-    let mut slots = out.iter_mut();
-    for (m, slot) in missiles.iter().zip(&mut slots) {
-        slot.write(Pooled {
-            origin: m.origin, nails: 0, kind: m.kind,
-            model: missile_models[usize::from(m.kind != 1)],
-        });
-    }
-    for (r, slot) in ravens.iter().zip(slots) {
-        slot.write(Pooled {
-            origin: r.origin, nails: 1, kind: r.model,
-            model: raven_models[usize::from(r.model == 1)],
-        });
-    }
+// Spin follows render time, but muzzle tracking consumes each message once,
+// including empty messages that retire the previous pool.
+#[export_name = "HWCL_AdvancePackedFrame"]
+extern "C" fn advance_frame(spin: &mut [f32; 3], dt: f64, serial: u32, handed: &mut u32) -> i32 {
+    spin[1] = (f64::from(spin[1]) + dt * 300.0) as f32;
+    spin[2] = (f64::from(spin[2]) + dt * 400.0) as f32;
+    (core::mem::replace(handed, serial) != serial) as i32
 }
 
-#[no_mangle]
-unsafe extern "C" fn HWCL_BuildMuzzlePool(
-    out: *mut core::mem::MaybeUninit<Pooled>,
-    missiles: *const Missile, nm: i32, missile_models: *const [Model; 2],
-    ravens: *const Raven, nr: i32, raven_models: *const [Model; 2],
-) {
-    // The decoder bounds each initialized prefix at CAPACITY and raven
-    // groups at 0/1. C supplies distinct stack output for both prefixes
-    // and two pairs of opaque model pointers. No callback or retention.
-    unsafe {
-        build_pool(
-            core::slice::from_raw_parts_mut(out, (nm + nr) as usize),
-            core::slice::from_raw_parts(missiles, nm as usize), &*missile_models,
-            core::slice::from_raw_parts(ravens, nr as usize), &*raven_models,
-        );
+// Slide indices follow message order, not draw order. Missing models
+// still occupy their original slots even though rendering skips them.
+#[export_name = "HWCL_ProjectPool"]
+extern "C" fn project_pool(
+    out: &mut [core::mem::MaybeUninit<Pooled>; CAPACITY * 2],
+    missiles: &[Missile; CAPACITY], missile_count: i32, missile_models: &[Model; 2],
+    ravens: &[Raven; CAPACITY], raven_count: i32, raven_models: &[Model; 2],
+) -> i32 {
+    let mut n = 0;
+    for missile in &missiles[..missile_count as usize] {
+        out[n].write(Pooled {
+            origin: missile.origin, nails: 0, kind: missile.kind,
+            model: missile.render_model(missile_models),
+        });
+        n += 1;
     }
+    for raven in &ravens[..raven_count as usize] {
+        out[n].write(Pooled {
+            origin: raven.origin, nails: 1, kind: raven.model,
+            model: raven.render_model(raven_models),
+        });
+        n += 1;
+    }
+    n as i32
 }
 
 mod wire {

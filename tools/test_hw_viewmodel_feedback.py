@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Data-free regression test for HexenWorld local presentation routing."""
+"""HW recoil and reset boundaries. test_client_baseline.c covers the live viewmodel."""
 from pathlib import Path
 import os
 import subprocess
@@ -24,8 +24,6 @@ def main():
     hw = (ROOT / "engine/hexen2/cl_hw.c").read_text()
     view = (ROOT / "engine/rust/src/cl_view.rs").read_text()
 
-    # test_client_baseline.c exercises kick, tint and flag messages on the wire.
-    assert "case HW_SVC_MUZZLEFLASH:\n\t\t\tHWCL_ParseMuzzleFlash ();" in hw
     # Other connection cleanup may run between clearing client state and
     # resetting local presentation (for example, clearing the HW string table).
     # Keep the invariant about both connection paths without requiring the two
@@ -48,7 +46,6 @@ typedef int qboolean;
 #define PITCH 0
 #define YAW 1
 #define ROLL 2
-#define STAT_WEAPON 2
 #define MAX_MODELS 8
 #define MAX_EFRAGS 4
 #define LERP_RESETANIM 4
@@ -70,8 +67,6 @@ typedef struct {
     byte current_frame, current_sequence, reference_frame, last_frame, last_sequence, need_build;
     int num_statics;
 } client_state_t;
-typedef struct { int weaponframe, effects, scale, drawflags, abslight; } hwcl_entity_state_t;
-static struct { int stats[32]; } hwcl_server_state;
 client_state_t cl;
 static struct { sizebuf_t message; } cls;
 static struct { int active; } sv;
@@ -80,7 +75,6 @@ static entity_t cl_entities[8];
 static entity_t cl_static_entities[8];
 static dlight_t cl_dlights[8];
 static lightstyle_t cl_lightstyle[8];
-static int hwcl_view_drawflags;
 double host_frametime;
 extern vec3_t v_punchangles[2];
 void V_ResetPunchAngle(void);
@@ -101,42 +95,6 @@ void SB_InvReset(void) {}
     test = r'''
 int main(void) {
     qmodel_t old = {1, 0}, weapon = {2, 0};
-    hwcl_entity_state_t state = {7, 11, 12, 13, 14};
-    cl.viewent.model = &old;
-    cl.model_precache[3] = &weapon;
-    hwcl_server_state.stats[STAT_WEAPON] = 3;
-    HWCL_ApplyViewModel(&state);
-    assert(cl.viewent.model == &weapon && cl.viewent.frame == 7);
-    assert(cl.viewent.effects == 11 && cl.viewent.scale == 12);
-    assert(cl.viewent.drawflags == 13 && cl.viewent.abslight == 14);
-    assert(cl.viewent.lerpflags & LERP_RESETANIM);
-    cl.viewent.lerpflags = 1;
-    HWCL_ApplyViewModel(&state);
-    assert(cl.viewent.lerpflags == 1);
-    R_SetViewModel(&cl.viewent, NULL);
-    assert(!cl.viewent.model && cl.viewent.lerpflags == (1 | LERP_RESETANIM));
-
-    /* Mods can transiently pair a new model with an old weapon frame. */
-    weapon.numframes = 4;
-    HWCL_ApplyViewModel(&state);
-    assert(cl.viewent.frame == 0);
-    weapon.numframes = 0;
-
-    /* A view-only invisibility flag precedes ordinary player updates. */
-    hwcl_view_drawflags = 64;
-    HWCL_ApplyViewModel(&state);
-    assert(cl.viewent.drawflags == (13 | 64));
-    state.drawflags = 8; /* later player update omits the view-only flag */
-    HWCL_ApplyViewModel(&state);
-    assert(cl.viewent.drawflags == (8 | 64));
-    hwcl_view_drawflags &= ~64;
-    HWCL_ApplyViewModel(&state);
-    assert(cl.viewent.drawflags == 8);
-
-    hwcl_server_state.stats[STAT_WEAPON] = MAX_MODELS;
-    HWCL_ApplyViewModel(&state);
-    assert(cl.viewent.model == NULL);
-
     cl.punchtime = 10;
     cl.punchangle[PITCH] = -5;
     host_frametime = 0.1;
@@ -204,18 +162,11 @@ int main(void) {
     CL_ClearState();
     for (int i = 0; i < 8; i++)
         assert(!cl_static_entities[i].model && !cl_static_entities[i].lerpflags);
-    puts("PASS: HW viewmodel state and shared punch reset boundary");
+    puts("PASS: HW recoil and shared punch reset boundary");
     return 0;
 }
 '''
-    source = (prelude +
-              clear_state + "\n" +
-              function("engine/hexen2/render.h", "static inline void R_SetViewModel") + "\n" +
-              function("engine/hexen2/cl_hw.c",
-                       "static int HWCL_ClampModelFrame") + "\n" +
-              function("engine/hexen2/cl_hw.c",
-                       "static void HWCL_ApplyViewModel") + "\n" +
-              test)
+    source = prelude + clear_state + "\n" + test
     with tempfile.TemporaryDirectory(prefix="hw-viewmodel-feedback-") as tmp:
         cfile = Path(tmp) / "presentation.c"
         binary = Path(tmp) / "presentation"

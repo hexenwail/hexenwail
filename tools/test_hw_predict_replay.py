@@ -48,35 +48,34 @@ for PlayerMove, and checks:
   * the decay: time constant 0 snaps, tau seconds leaves 1/e.
 
 The C/Rust gate also compares complete frame and callback traces against
-the original implementation. Needs python3, rustc and a C compiler.
+the original implementation. Needs python3, Cargo and a C compiler.
 """
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
-from hw_prediction_fixture import prediction_lib
+from hw_prediction_fixture import GC
 
 ROOT = Path(__file__).resolve().parents[1]
-CLHW = ROOT / "engine/hexen2/cl_hw.c"
-INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
 
 PRELUDE = r'''
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-typedef int qboolean;
-#define true 1
-#define false 0
-typedef float vec_t;
-typedef vec_t vec3_t[3];
-#define VectorCopy(a,b)		((b)[0] = (a)[0], (b)[1] = (a)[1], (b)[2] = (a)[2])
-#define VectorSubtract(a,b,c)	((c)[0] = (a)[0] - (b)[0], (c)[1] = (a)[1] - (b)[1], (c)[2] = (a)[2] - (b)[2])
-#define VectorClear(a)		((a)[0] = (a)[1] = (a)[2] = 0)
-#define VectorLength(a)		sqrt ((a)[0] * (a)[0] + (a)[1] * (a)[1] + (a)[2] * (a)[2])
+#include "quakedef.h"
+#include "cl_hw_entities.h"
+#include "cl_hw_predict.inc"
+#include "cl_parse_h2/tests/fields.h"
+
+/* A signed-on client viewing an active local player. */
+static int signon_stage = SIGNONS;
+static qmodel_t world_model, player_model;
+static qmodel_t *world_ptr = &world_model;
+static entity_t visible[MAX_EDICTS] = {[1] = {.model = &player_model}};
+static const hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {{.active = true}};
+const parse_fields_t H2_ParseFields = {
+	.signon = &signon_stage, .world = &world_ptr, .entities = visible,
+	.stride = sizeof(entity_t), .offsets = {[7] = offsetof(entity_t, model)}
+};
 '''
 
 HARNESS = r'''
@@ -244,9 +243,10 @@ static void run_session (session_t *S)
 
 	for (now = frame_dt; now <= S->duration; now += frame_dt)
 	{
-		hwcl_pred_replay_t replay;
+		hwcl_frame_plan_t plan;
+		hwcl_pred_result_t result = {0};
 		double drawn_x;
-		int ran, acks_this_frame = 0;
+		int acks_this_frame = 0;
 		float face = S->door_x ? S->door_x - 16 : (S->wall_x ? S->wall_x - 16 : 0);
 
 		/* the server: commands that have arrived, then its sends */
@@ -330,39 +330,39 @@ static void run_session (session_t *S)
 		/* HWCL_ApplyState: what the client knows of the world, then the replay */
 		cl_world.solids = cl_solids;
 		cl_world.pick = pick;
-		cl_world.n = S->client_ignores_door ? 0 :
-			HWCL_PredSelectSolids (cl_solids, n_cl, pr.ack_state.origin, HWCL_PredReach (&pr), 8, pick);
-		ran = -1;
-		if (S->replay)
-			ran = HWCL_PredBegin (&pr, &replay);
-		if (ran >= 0)
-			HWCL_PredSteps (&pr, &replay, fake_step, &cl_world);
-		if (ran >= 0 && HWCL_PredStartDraw (&pr, &replay, now / (double)US, accum / (double)US))
+		plan = HWCL_PredStartFrame (&pr, players, 1, 0, S->replay, &result);
+		cl_world.n = S->client_ignores_door || !plan.reach ? 0 :
+			HWCL_PredSelectSolids (cl_solids, n_cl, plan.replay.state.origin, plan.reach, 8, pick);
+		HWCL_PredDraw (&pr, &plan, &result, now / (double)US, accum / (double)US,
+				frame_dt / (double)US, S->tau, fake_step, &cl_world);
+		if (result.replayed)
 		{
-			HWCL_PredSteps (&pr, &replay, fake_step, &cl_world);
-			HWCL_PredFinishDraw (&pr, &replay, frame_dt / (double)US, S->tau);
-			drawn_x = replay.state.origin[0];
+			drawn_x = result.origin[0];
 		}
 		else
 		{
 			/* HWCL_PredictUsercmd: the single step, world only */
-			hwcl_pred_state_t s, ref;
+			hwcl_pred_state_t ref;
+			hwcl_single_step_t step;
 			int oldbuttons_before = legacy_oldbuttons;
-			if (S->replay && ran < 0)
+			if (S->replay && plan.commands < 0)
 				S->fallbacks++;
-			if (S->replay && ran >= 0)
+			if (S->replay && plan.commands >= 0)
 				S->clamped_frames++;
-			HWCL_PredSingle (record.origin, record.velocity, legacy_oldbuttons, &flags, &last, fake_step, NULL, &s);
-			legacy_oldbuttons = s.oldbuttons;
-			drawn_x = s.origin[0];
+			step = HWCL_PrepareSingle (record.origin, record.velocity, legacy_oldbuttons,
+					&flags, 0, 0, last.angles, last.forwardmove, last.sidemove, last.upmove,
+					last.buttons, last.impulse, last.lightlevel, last.msec / 1000.0);
+			fake_step (&step.state, &step.flags, &step.cmd, NULL);
+			legacy_oldbuttons = step.state.oldbuttons;
+			drawn_x = step.state.origin[0];
 			/* the pre-#650 HWCL_PredictUsercmd, written out */
 			memset (&ref, 0, sizeof(ref));
 			VectorCopy (record.origin, ref.origin);
 			VectorCopy (record.velocity, ref.velocity);
 			ref.oldbuttons = oldbuttons_before;
 			fake_step (&ref, &flags, &last, NULL);
-			if (fabs (ref.origin[0] - s.origin[0]) > S->single_mismatch)
-				S->single_mismatch = fabs (ref.origin[0] - s.origin[0]);
+			if (fabs (ref.origin[0] - drawn_x) > S->single_mismatch)
+				S->single_mismatch = fabs (ref.origin[0] - drawn_x);
 		}
 		if (fabs (pr.offset[0]) > S->max_offset)
 			S->max_offset = fabs (pr.offset[0]);
@@ -573,11 +573,11 @@ int main (void)
 		replay_commands (&st);
 		o[0] = -20.0f * i;	/* the server keeps the player well behind */
 		HWCL_PredAck (&pr, i, o, v, &f, 0, 10.0 + i * 0.01, 64);
-		CHECK ((i < 3) == HWCL_PredStartDraw (&pr, &replay, 10.0 + i * 0.01, 0),
+		CHECK ((i < 3) == (HWCL_PredDrawStep (&pr, &replay, 10.0 + i * 0.01, 0, 0, 0.1) == 0),
 			"clamp after exactly three bad acks (ack %d)", i);
 	}
 	hwcl_pred_replay_t draw = {0};
-	CHECK (HWCL_PredStartDraw (&pr, &draw, 10.54, 0), "the clamp expires");
+	CHECK (HWCL_PredDrawStep (&pr, &draw, 10.54, 0, 0, 0.1) == 0, "the clamp expires");
 
 	/* oldbuttons: the first ack after a reset seeds from what we know */
 	HWCL_PredReset (&pr);
@@ -663,9 +663,11 @@ int main (void)
 
 	/* decay */
 	pr.offset[0] = 10;
-	HWCL_PredFinishDraw (&pr, &draw, 0.1, 0.1);
+	draw = (hwcl_pred_replay_t){0};
+	CHECK (HWCL_PredDrawStep (&pr, &draw, 20, 0, 0.1, 0.1) == 0, "decay without movement");
 	CHECK (fabs (pr.offset[0] - 10 * exp (-1.0)) < 1e-3, "tau seconds leaves 1/e (%.4f)", pr.offset[0]);
-	HWCL_PredFinishDraw (&pr, &draw, 0.01, 0);
+	draw = (hwcl_pred_replay_t){0};
+	CHECK (HWCL_PredDrawStep (&pr, &draw, 20, 0, 0.01, 0) == 0, "snap without movement");
 	CHECK (pr.offset[0] == 0, "time constant 0 snaps");
 
 	printf ("old model still %d/%d frames, lag %.1f; replay still %d/%d, max step dev %.3f, "
@@ -682,29 +684,22 @@ int main (void)
 '''
 
 
-def usercmd_typedef(src):
-    m = re.search(r"^typedef struct\n\{\n\tvec3_t angles;\n.*?^\} hwcl_usercmd_t;", src, re.S | re.M)
-    if not m:
-        raise ValueError("hwcl_usercmd_t typedef not found in cl_hw.c")
-    return m.group(0) + "\n"
-
-
 def main():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
-    clhw = CLHW.read_text()
-    inc = INC.read_text()
-    try:
-        src = PRELUDE + usercmd_typedef(clhw) + inc + HARNESS
-    except ValueError as e:
-        sys.exit("FAIL: %s" % e)
     with tempfile.TemporaryDirectory() as td:
         c = Path(td) / "h.c"
-        c.write_text(src)
+        c.write_text(PRELUDE + HARNESS)
+        subprocess.run(["cargo", "build", "--offline", "--release", "--manifest-path",
+                        ROOT / "engine/rust/Cargo.toml", "--target-dir", td,
+                        "--features", "cl_predict_hw,cl_entities_hw"], check=True)
         exe = Path(td) / "h"
-        r = subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-                            "-o", str(exe), str(c), *prediction_lib(td), "-lm"],
+        includes = ["-I" + str(ROOT / d) for d in ("engine/hexen2", "engine/h2shared",
+                                                    "engine/rust", "common")]
+        r = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                            "-DGLQUAKE", "-DH2W_INTEGRATED", *includes,
+                            "-o", str(exe), str(c), str(Path(td) / "release/libengine_rs.a"), GC, "-lm"],
                            capture_output=True, text=True)
         if r.returncode:
             sys.exit("FAIL: cl_hw_predict.inc does not build against the harness:\n" + r.stderr[-4000:])

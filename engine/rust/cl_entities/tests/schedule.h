@@ -106,7 +106,19 @@ qboolean CL_Muzzle_Apply(entity_t *e, vec3_t old)
 void R_RemoveEfrags(entity_t *e) { event(2000 + (int)(e-cl_entities)); e->efrag = NULL; }
 void R_DarkFieldParticles(entity_t *e) { event(3000 + (int)(e-cl_entities)); (void)rand(); }
 #ifdef GLQUAKE
-void R_AliasMuzzleFlash(int i, qboolean value) { assert(!value); event(4000+i); }
+static int hw_flashes, flash_key;
+void R_AliasMuzzleFlash(int i, qboolean one_shot)
+{
+	if (!one_shot) {
+		event(4000+i);
+		return;
+	}
+	/* The first event must arrive before the keyed light resets. */
+	assert(i == flash_key);
+	if (!hw_flashes)
+		assert(cl_dlights[7].decay == 10);
+	hw_flashes++;
+}
 #endif
 void R_RocketTrail(vec3_t start, vec3_t end, int type)
 {
@@ -512,22 +524,112 @@ static double benchmark(void)
 }
 
 #ifndef ORIGINAL
+#include "cl_hw_entities.h"
+sizebuf_t net_message;
+static hwcl_entity_state_t players[HWCL_MAX_CLIENTS], packets[HWCL_MAX_ENTITIES];
+
+static void flash_packet(int number, int length, int accepted)
+{
+	static byte wire[3];
+	wire[0] = (byte)number;
+	wire[1] = (byte)((unsigned)number >> 8);
+	wire[2] = svc_nop;
+	net_message.data = wire;
+	net_message.cursize = length;
+	MSG_BeginReading();
+#ifdef GLQUAKE
+	int before = hw_flashes;
+	flash_key = number;
+#endif
+	HWCL_ParseMuzzleFlash(players, packets);
+#ifdef GLQUAKE
+	assert(hw_flashes == before + accepted);
+#else
+	(void)accepted;
+#endif
+	if (length == 3)
+		assert(MSG_ReadByte() == svc_nop && !msg_badread);
+	else
+		assert(msg_badread);
+}
+
 static void hw_muzzle_light(void)
 {
-	const vec3_t origin = {13, -2, 40}, forward = {0, -0.6f, 0.8f};
+	const vec3_t origin = {13, -2, 40};
+	vec3_t angles = {-53.125f, 231.75f, 17}, forward, right, up;
 	const float tint[] = {0.2f, 0.1f, 0.05f, 0.7f};
-	dlight_t light = {.key = 31};
+	cl.time = 12.5;
+	cl.viewentity = 31;
+	cl.num_entities = 33;
+	VectorCopy(angles, cl.viewangles);
+	VectorClear(cl_entities[31].angles);
+	memset(cl_dlights, 0, sizeof(cl_dlights));
+	dlight_t *light = &cl_dlights[7];
+	light->key = 31;
+	light->die = 15;
+	light->decay = 10;
 	vec3_t expected;
+	AngleVectors(angles, forward, right, up);
 	VectorMA(origin, 18, forward, expected);
 	srand(73);
 	int radius = 200 + (rand() & 31);
 	int next = rand();
 	srand(73);
-	HWCL_MuzzleLight(&light, origin, forward, 12.5);
-	assert(light.key == 31 && light.radius == radius && rand() == next);
-	assert(light.minlight == 32 && light.die == 12.6f);
-	assert(!memcmp(light.origin, expected, sizeof(expected)));
-	assert(!memcmp(light.color, tint, sizeof(tint)));
+	players[30].active = players[31].active = true;
+	VectorCopy(origin, players[30].origin);
+	VectorCopy(origin, players[31].origin);
+	flash_packet(31, 3, 1);
+	assert(light->key == 31 && light->radius == radius && rand() == next);
+	assert(light->minlight == 32 && light->die == 12.6f && !light->decay);
+	assert(!memcmp(light->origin, expected, sizeof(expected)));
+	assert(!memcmp(light->color, tint, sizeof(tint)));
+
+	/* A full pool rejects the distant owner even for a nearby packet
+	 * origin. Once a slot expires, use the remote pose, not viewangles. */
+	VectorClear(r_origin);
+	VectorClear(cl_entities[32].angles);
+	VectorClear(cl_entities[32].origin);
+	cl_entities[32].origin[0] = 900;
+	for (int i = 0; i < MAX_DLIGHTS; ++i) {
+		cl_dlights[i].die = 15;
+		cl_dlights[i].origin[0] = 1500;
+	}
+	srand(73);
+	flash_packet(32, 3, 1);
+	assert(rand() == next);
+	for (int i = 0; i < MAX_DLIGHTS; ++i)
+		assert(cl_dlights[i].key != 32);
+	cl_dlights[3].die = 0;
+	flash_packet(32, 3, 1);
+	light = &cl_dlights[3];
+	assert(light->key == 32 && light->origin[0] == origin[0] + 18);
+	assert(light->origin[1] == origin[1] && light->origin[2] == origin[2]);
+
+	/* Inactive player 2 shadows active packet slot 2. Rejections must
+	 * neither allocate a light nor consume a jitter draw. */
+	memset(cl_dlights, 0, sizeof(cl_dlights));
+	packets[0].active = packets[2].active = true;
+	players[0].active = true;
+	const int rejected[] = {-1, 0, 2, 34, HWCL_MAX_ENTITIES};
+	srand(73);
+	for (unsigned i = 0; i < sizeof(rejected)/sizeof(*rejected); ++i)
+		flash_packet(rejected[i], 3, 0);
+	flash_packet(1, 0, 0);
+	flash_packet(1, 1, 0);
+	assert(200 + (rand() & 31) == radius && rand() == next);
+	for (int i = 0; i < MAX_DLIGHTS; ++i)
+		assert(!cl_dlights[i].radius);
+
+	const int slots[] = {1, 33, HWCL_MAX_ENTITIES - 1};
+	for (int i = 0; i < 3; ++i) {
+		int slot = slots[i];
+		hwcl_entity_state_t *state = slot == 1 ? &players[0] : &packets[slot];
+		state->active = true;
+		state->origin[0] = slot;
+		VectorClear(cl_entities[slot].angles);
+		flash_packet(slot, 3, 1);
+		assert(cl_dlights[i].key == slot && cl_dlights[i].origin[0] == slot + 18);
+	}
 }
 #endif
 

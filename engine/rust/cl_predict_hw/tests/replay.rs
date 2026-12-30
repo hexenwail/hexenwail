@@ -98,7 +98,7 @@ fn player_and_brush_bounds() {
     let crouch = [16.; 3];
     let model = ptr::from_ref(&origin).cast();
     for angles in [ZERO, [0., 35., 0.]] {
-        HWCL_PredBrush(&mut s, 10, model, &origin, &angles, 40., &mins, &maxs);
+        s.set_brush(10, model, &origin, &angles, 40., mins, maxs);
         assert_eq!((s.info, s.model, s.origin, s.angles), (10, model, origin, angles));
         if angles == ZERO {
             assert_eq!((s.absmin, s.absmax), ([-15., -14., -21.], [17., 18., 35.]));
@@ -107,7 +107,7 @@ fn player_and_brush_bounds() {
         }
     }
     for (slot, flags, expected) in [(1, 0, 0), (2, 512, 0), (2, 1024, 1), (2, 0, 1)] {
-        assert_eq!(HWCL_PredPlayer(&mut s, slot, 1, flags, &origin, &mins, &maxs, &crouch), expected);
+        assert_eq!(s.set_player(slot, 1, flags, &origin, &mins, &maxs, &crouch), expected != 0);
         if expected != 0 {
             assert_eq!((s.info, s.model, s.angles), (3, ptr::null(), ZERO));
             assert_eq!(s.maxs, if flags == 0 { maxs } else { crouch });
@@ -154,44 +154,36 @@ fn record_frame(p: &mut Predictor, frame: i32, now: f64) {
 // callback drops the cursor before its result can be committed to the ring.
 fn run_frame(p: &mut Predictor, frame: i32, now: f64) -> i32 {
     let visible = frame % 43 != 4 && !matches!(frame % 41, 25 | 26);
-    let mut valid = 1;
-    if HWCL_PredFrameReady(p, visible as i32, (frame % 39 != 5) as i32, &mut valid) == 0 {
-        assert_eq!(valid, visible as i32);
+    let mut result = Prediction { valid: 1, replayed: 1, ..Prediction::default() };
+    let mut plan = start_frame(p, visible, frame % 39 != 5, &mut result);
+    if plan.reach == 0. {
+        assert_eq!((result.valid, result.replayed), (visible as i32, 0));
         return visible as i32; // Only the visible client takes the single-step fallback.
     }
-    let mut r: Replay = unsafe { zeroed() };
-    if unsafe { HWCL_PredBegin(p, &mut r) } < 0 {
-        return 1;
-    }
     let mut calls = 0;
-    for partial in [false, true] {
-        if partial {
-            let remainder = if frame % 23 == 0 { 0.115 } else { (frame % 15) as f64 * 0.001 };
-            if HWCL_PredStartDraw(p, &mut r, now, remainder) == 0 {
-                return calls + 1;
-            }
-        }
-        while HWCL_PredResume(p, &mut r) != 0 {
-            calls += 1;
-            if matches!(frame, 18 | 123) && calls == 3 {
-                return calls;
-            }
-            let cmd = r.cmd;
-            let s = &mut r.state;
-            let forward = if p.ack_flags.dead != 0 { 0. } else { cmd.forward as f32 * p.ack_flags.hasted };
-            s.velocity = [forward, cmd.side as f32, cmd.up as f32];
-            for k in 0..3 {
-                s.origin[k] += s.velocity[k] * cmd.msec as f32 * 0.001;
-            }
-            s.oldbuttons = cmd.buttons & 2;
-            s.waterjumptime = s.waterjumptime * 0.75 + s.oldbuttons as f32;
-            s.onground = (cmd.up == 0) as i32;
-        }
-    }
     let dt = match frame % 16 { 0 => 0., 1 => 0.30, _ => 0.014 };
     let tau = if frame % 11 == 0 { 0. } else { f64::from(0.1_f32) };
-    HWCL_PredFinishDraw(p, &mut r, dt, tau);
-    calls
+    let remainder = if frame % 23 == 0 { 0.115 } else { (frame % 15) as f64 * 0.001 };
+    loop {
+        if HWCL_PredAdvanceFrame(p, &mut plan, &mut result, now, remainder, dt, tau) == 0 {
+            return calls + (result.replayed == 0) as i32;
+        }
+        assert_eq!(result.replayed, 0);
+        calls += 1;
+        if matches!(frame, 18 | 123) && calls == 3 {
+            return calls;
+        }
+        let cmd = plan.replay.cmd;
+        let s = &mut plan.replay.state;
+        let forward = if p.ack_flags.dead != 0 { 0. } else { cmd.forward as f32 * p.ack_flags.hasted };
+        s.velocity = [forward, cmd.side as f32, cmd.up as f32];
+        for k in 0..3 {
+            s.origin[k] += s.velocity[k] * cmd.msec as f32 * 0.001;
+        }
+        s.oldbuttons = cmd.buttons & 2;
+        s.waterjumptime = s.waterjumptime * 0.75 + s.oldbuttons as f32;
+        s.onground = (cmd.up == 0) as i32;
+    }
 }
 
 #[test]
@@ -239,11 +231,10 @@ fn split_and_hold() {
     }
     for remainder in [0.013, 0.001] {
         assert_eq!(unsafe { HWCL_PredBegin(&p, &mut r) }, 0);
-        assert_eq!(HWCL_PredStartDraw(&mut p, &mut r, 0., remainder), 1);
-        assert_eq!(HWCL_PredResume(&mut p, &mut r), 1);
+        assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 0., remainder, 0., 0.), 1);
         assert_eq!((r.cmd.msec, r.cmd.impulse), (13, 0));
         r.state.origin[0] = 10.;
-        assert_eq!(HWCL_PredResume(&mut p, &mut r), 0);
+        assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 0., remainder, 0., 0.), 0);
         assert_eq!(p.ring[p.index(0)].after.origin, ZERO);
         HWCL_PredChoke(&mut p);
     }
@@ -263,18 +254,90 @@ fn correction_and_clamp() {
         assert_eq!(HWCL_PredAck(&mut p, 1, &[x, 0., 0.], &ZERO, &WALK, 0, 1., 64.), 1);
         assert_eq!((p.offset[0], p.bad_streak), (-x, streak));
     }
-    assert_eq!(HWCL_PredStartDraw(&mut p, &mut r, 1.499, 0.), 0);
+    assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 1.499, 0., 0., 0.1), -1);
     assert_eq!(p.offset, ZERO);
-    assert_eq!(HWCL_PredStartDraw(&mut p, &mut r, 1.5, 0.), 1);
+    assert_eq!(unsafe { HWCL_PredBegin(&p, &mut r) }, 0);
+    assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 1.5, 0., 0., 0.1), 0);
     HWCL_PredAck(&mut p, 1, &[75., 0., 0.], &ZERO, &WALK, 0, 2., 64.);
     assert_eq!(p.offset[0], -64.);
-    r.state.origin = p.ack_state.origin;
-    HWCL_PredFinishDraw(&mut p, &mut r, 0., 0.1);
+    assert_eq!(unsafe { HWCL_PredBegin(&p, &mut r) }, 0);
+    assert_eq!(HWCL_PredDrawStep(&mut p, &mut r, 2., 0., 0., 0.1), 0);
     assert_eq!(r.state.origin[0], 11.);
     HWCL_PredAck(&mut p, 1, &[76., 0., 0.], &ZERO, &WALK, 0, 2., 64.);
     assert_eq!(p.offset, ZERO);
-    let mut seed = r.state;
-    unsafe { HWCL_PredSingleSeed(&[4., 5., 6.], &ZERO, 2, &mut seed) };
+}
+
+#[test]
+fn fallback_uses_current_flags_and_unquantized_input() {
+    let step = HWCL_PrepareSingle(
+        &[4., 5., 6.], &ZERO, 2, &WALK, 10., 10., &ZERO,
+        513.75, -7.875, 0., 3, 17, 231, 0.014,
+    );
+    assert_eq!(step.flags.teleported, 0);
+    assert_eq!((step.cmd.forward, step.cmd.side, step.cmd.msec), (513, -7, 14));
+    assert_eq!((step.cmd.buttons, step.cmd.impulse, step.cmd.light), (3, 17, 231));
+    let seed = step.state;
     assert_eq!(seed.origin, [4., 5., 6.]);
     assert_eq!((seed.velocity, seed.oldbuttons, seed.onground, seed.waterjumptime), (ZERO, 2, 0, 0.));
+}
+
+#[test]
+fn replay_keeps_single_step_buttons() {
+    let mut result = Prediction::default();
+    let mut state = State { oldbuttons: 2, ..State::default() };
+    result.commit(&state, None);
+    state.oldbuttons = 0;
+    state.origin[0] = 42.;
+    result.commit(&state, Some((0, 7)));
+    assert_eq!((result.valid, result.replayed, result.oldbuttons), (1, 1, 2));
+    assert_eq!(result.origin[0], 42.);
+    let mut p: Predictor = unsafe { zeroed() };
+    let plan = start_frame(&mut p, true, true, &mut result);
+    assert_eq!((plan.replay.remaining, plan.reach), (-1, 256.));
+    // An interrupted replay must not discard the last committed position.
+    assert_eq!((result.valid, result.replayed, result.origin[0]), (1, 0, 42.));
+    result.commit(&state, None);
+    assert_eq!((result.oldbuttons, result.ran, result.part), (0, 0, 7));
+}
+
+#[test]
+fn replay_window_after_wrap() {
+    let mut p: Predictor = unsafe { zeroed() };
+    let mut result = Prediction::default();
+    HWCL_PredAck(&mut p, 0, &ZERO, &ZERO, &WALK, 0, 0., 64.);
+    let end = RING as i32 + 1;
+    for sequence in 1..=end {
+        p.record(sequence, Command { msec: 10, ..Command::default() });
+    }
+    let lost = start_frame(&mut p, true, true, &mut result);
+    assert_eq!((lost.replay.remaining, lost.reach), (-1, 256. + RING as f32 * 10.));
+    for (ack, remaining) in [(end - 2, 2), (end, 0)] {
+        HWCL_PredAck(&mut p, ack, &ZERO, &ZERO, &WALK, 0, 1., 64.);
+        let plan = start_frame(&mut p, true, true, &mut result);
+        assert_eq!(plan.replay.remaining, remaining);
+        assert_eq!(plan.reach, 256. + remaining as f32 * 10.);
+    }
+}
+
+#[test]
+fn publish_only_after_partial_step_returns() {
+    let mut p: Predictor = unsafe { zeroed() };
+    let mut result = Prediction { valid: 1, origin: [42.; 3], ..Prediction::default() };
+    HWCL_PredAck(&mut p, 0, &ZERO, &ZERO, &WALK, 0, 0., 64.);
+    p.record(1, Command { msec: 14, ..Command::default() });
+    let mut plan = start_frame(&mut p, true, true, &mut result);
+    for x in [1., 2.] {
+        assert_eq!(HWCL_PredAdvanceFrame(&mut p, &mut plan, &mut result, 1., 0.007, 0., 0.), 1);
+        assert_eq!((result.replayed, result.origin[0]), (0, 42.));
+        plan.replay.state.origin[0] = x;
+    }
+    assert_eq!(HWCL_PredAdvanceFrame(&mut p, &mut plan, &mut result, 1., 0.007, 0., 0.), 0);
+    assert_eq!((result.replayed, result.origin[0], result.ran, result.part), (1, 2., 1, 7));
+
+    p.clamp_until = 2.;
+    let mut plan = start_frame(&mut p, true, true, &mut result);
+    assert_eq!(HWCL_PredAdvanceFrame(&mut p, &mut plan, &mut result, 1., 0., 0., 0.), 1);
+    plan.replay.state.origin[0] = 99.;
+    assert_eq!(HWCL_PredAdvanceFrame(&mut p, &mut plan, &mut result, 1., 0., 0., 0.), 0);
+    assert_eq!((result.replayed, result.origin[0]), (0, 2.));
 }

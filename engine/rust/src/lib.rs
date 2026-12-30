@@ -777,6 +777,8 @@ pub mod net_chan;
 #[cfg(feature = "net_dgrm_h2")]
 pub mod net_dgrm_h2;
 
+#[cfg(any(feature = "pmovetst", feature = "cl_predict_hw"))]
+mod physent;
 #[cfg(feature = "pmovetst")]
 pub mod pmovetst;
 #[cfg(feature = "pmove")]

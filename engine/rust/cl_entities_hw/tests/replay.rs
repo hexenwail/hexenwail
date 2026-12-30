@@ -115,31 +115,29 @@ fn replay_entity_stream() {
                 "baseline" => {
                     numbered += 1;
                     let (_, count, bad) = read(wire, offset, || unsafe {
-                        HWCL_ReadBaseline(baselines.as_mut_ptr(), 1)
+                        HWCL_ReadBaseline(&mut baselines)
                     });
                     baseline_hash = state(BASIS, &baselines);
                     (count, bad, baseline_hash)
                 }
                 "static" => {
                     statics += 1;
-                    // Back even this single-state call with a full table so a
-                    // mutant that reads a number cannot index outside storage.
-                    let (_, count, bad) = read(wire, offset, || unsafe {
-                        HWCL_ReadBaseline(entities.as_mut_ptr(), 0)
-                    });
-                    assert!(entities[1..].iter().all(|&e| words(e) == [0; 21]));
-                    let hash = state(BASIS, &entities[..1]);
-                    entities[0] = Entity::default();
-                    (count, bad, hash)
+                    let (entity, count, bad) = read(wire, offset, || unsafe { read_baseline() });
+                    (count, bad, state(BASIS, &[entity]))
                 }
                 "full" | "delta" => {
                     let is_delta = kind == "delta";
                     if is_delta { delta += 1; } else { full += 1; }
                     let incoming = number();
-                    let (stamp, count, bad) = read(wire, offset, || unsafe {
-                        HWCL_ReadPacketEntities(&mut entities, &baselines, &mut sequence, incoming, is_delta as i32)
+                    let mut clock = Clock::default();
+                    let (_, count, bad) = read(wire, offset, || unsafe {
+                        HWCL_ReadPacketEntities(&mut entities, &baselines, &mut sequence, incoming,
+                                                is_delta as i32, &mut clock, 3.5)
                     });
-                    assert_eq!((sequence, stamp), (number(), number()), "{line}");
+                    let expected_sequence = number();
+                    let stamped = number();
+                    assert_eq!((sequence, clock.pending), (expected_sequence, stamped), "{line}");
+                    assert_eq!(clock.update_time, 3.5 * f64::from(stamped), "{line}");
                     assert_eq!(state(BASIS, &baselines), baseline_hash, "{line}");
                     (count, bad, state(BASIS, &entities))
                 }
@@ -174,10 +172,18 @@ fn delta_source_and_clock() {
             let mut sequence = prior;
             entities[511] = Entity::default();
             let wire = [source, 255, 33, 88, 0, 0, 9];
+            let mut clock = Clock { pending: 1, update_time: 2.5, server_time_offset: -1.0 };
             let result = read(&wire, 1, || unsafe {
-                HWCL_ReadPacketEntities(&mut entities, &baselines, &mut sequence, 512, 1)
+                HWCL_ReadPacketEntities(&mut entities, &baselines, &mut sequence, 512, 1, &mut clock, 4.0)
             });
-            assert_eq!(result, (1, 6, 0));
+            assert_eq!(result, ((), 6, 0));
+            assert_eq!((clock.pending, clock.update_time, clock.server_time_offset), (1, 4.0, -1.0));
+            // An incomplete next delta cannot erase the sample awaiting the frame latch.
+            let partial = read(&wire[..2], 1, || unsafe {
+                HWCL_ReadPacketEntities(&mut entities, &baselines, &mut sequence, 513, 1, &mut clock, 5.0)
+            });
+            assert_ne!(partial.2, 0);
+            assert_eq!((clock.pending, clock.update_time, clock.server_time_offset), (1, 4.0, -1.0));
             let applied = prior >= 0 && prior as u8 == source;
             assert_eq!(sequence, if applied { 512 } else { prior });
             let mut expected = [0; 21];

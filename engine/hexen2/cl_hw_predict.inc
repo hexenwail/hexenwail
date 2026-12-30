@@ -7,7 +7,18 @@
 
 #define HWCL_PRED_RING		128	/* commands; ~1.7 s of 72 Hz ticks */
 #define HWCL_PRED_SNAP_DIST	64.0f	/* a correction this large is a teleport */
-#define HWCL_PRED_TELEPORT_HOLD	2.0	/* s; Raven's client: cl.v.teleport_time = realtime + 2 */
+
+typedef struct
+{
+	vec3_t angles;
+	int forwardmove;
+	int sidemove;
+	int upmove;
+	int buttons;
+	int impulse;
+	int msec;
+	int lightlevel;
+} hwcl_usercmd_t;
 
 typedef struct
 {
@@ -25,6 +36,14 @@ typedef struct
 	float		waterjumptime;
 } hwcl_pred_state_t;
 
+typedef struct
+{
+	vec3_t origin, velocity;
+	int onground, oldbuttons;
+	int valid, replayed;
+	int ran, part;	/* last replay's command count and partial milliseconds */
+} hwcl_pred_result_t;
+
 /* PlayerMove inputs the server owns.  These are taken from the newest
  * authoritative state, not snapshotted per command: anything captured at send
  * time is older than the record the replay starts from. */
@@ -40,6 +59,7 @@ typedef struct
 	qboolean	teleported;
 } hwcl_pred_flags_t;
 
+extern void HWCL_PredPacket (double *teleport_until, int reliable);
 extern hwcl_pred_flags_t HWCL_PredFlags (const hwcl_pred_flags_t *local,
 		double now, double teleport_until);
 
@@ -85,6 +105,13 @@ typedef struct
 	double			clamp_until;	/* single step until then */
 } hwcl_predict_t;
 
+#ifdef CL_HW_ENTITIES_H
+/* A complete local player record feeds prediction and enables ack tracing. */
+extern int HWCL_ReadPlayer (hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
+		hwcl_pred_flags_t *flags, hwcl_predict_t *pred, int ack, int oldbuttons,
+		double now, double teleport_until, float snap);
+#endif
+
 typedef struct
 {
 	int		info;		/* entity number */
@@ -114,52 +141,83 @@ typedef struct
 {
 	hwcl_backups_t backups;
 	qboolean ready;
+	int presses, impulse;
 } hwcl_move_history_t;
 
-extern hwcl_backups_t HWCL_MoveBackups (hwcl_move_history_t *history,
-		const hwcl_usercmd_t *current);
+/* Opcode, two backups and the current command with light level. */
+#define HWCL_MOVE_BYTES (1 + 2 * 13 + 14)
+extern int HWCL_MovePacket (hwcl_move_history_t *history,
+		const hwcl_usercmd_t *current, unsigned char data[HWCL_MOVE_BYTES]);
 extern hwcl_usercmd_t HWCL_BuildMove (const vec3_t angles, float forward, float side, float up,
 		int buttons, int impulse, int light, double seconds);
 extern int HWCL_FrameMsec (double seconds);
 extern void HWCL_PredWireCmd (const hwcl_usercmd_t *in, hwcl_usercmd_t *out);
+#ifdef __PLAYERMOVE_H
+extern void HWCL_PredPrepareMove (playermove_t *move, const hwcl_pred_state_t *state,
+		const hwcl_pred_flags_t *flags, const hwcl_usercmd_t *cmd, double now,
+		const void *world, const physent_t *colliders, int count);
+extern void HWCL_PredFinishMove (hwcl_pred_state_t *state, const playermove_t *move, int ground);
+#endif
 extern void HWCL_PredReset (hwcl_predict_t *p);
+extern void HWCL_PredResetLevel (hwcl_predict_t *p, hwcl_pred_result_t *result,
+		hwcl_move_history_t *history, double *teleport_until);
 extern void HWCL_PredRecord (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd);
 extern void HWCL_PredChoke (hwcl_predict_t *p);
+extern int HWCL_PrepareMovePacket (hwcl_predict_t *p, hwcl_move_history_t *history,
+		int edges, int impulse, qboolean can_packet, const vec3_t angles,
+		float forward, float side, float up, int buttons, int light, double seconds,
+		hwcl_usercmd_t *current, unsigned char data[HWCL_MOVE_BYTES]);
+extern void HWCL_PredDelivery (hwcl_predict_t *p, int sequence, const hwcl_usercmd_t *cmd,
+		qboolean delivered, hwcl_move_history_t *history);
 extern qboolean HWCL_PredAck (hwcl_predict_t *p, int ack,
 		const vec3_t origin, const vec3_t velocity, const hwcl_pred_flags_t *flags,
 		int oldbuttons, double now, float snap_dist);
-extern qboolean HWCL_PredFrameReady (hwcl_predict_t *p, qboolean visible,
-		int enabled, qboolean *valid);
+/* Zero reach skips frame setup. Negative remaining still builds the
+ * collision set, but leaves movement to the single-step fallback. */
+typedef struct
+{
+	hwcl_pred_replay_t replay;
+	float reach;
+	int commands;
+} hwcl_frame_plan_t;
+
+#ifdef CL_HW_ENTITIES_H
+extern hwcl_frame_plan_t HWCL_PredStartFrame (hwcl_predict_t *p, const hwcl_entity_state_t *players,
+		int view, int local, int enabled, hwcl_pred_result_t *result);
+#endif
+extern qboolean HWCL_PredAdvanceFrame (hwcl_predict_t *p, hwcl_frame_plan_t *plan,
+		hwcl_pred_result_t *result, double now, double remainder, double dt, double tau);
 extern int HWCL_PredBegin (const hwcl_predict_t *p, hwcl_pred_replay_t *r);
 extern qboolean HWCL_PredResume (hwcl_predict_t *p, hwcl_pred_replay_t *r);
-extern qboolean HWCL_PredStartDraw (hwcl_predict_t *p, hwcl_pred_replay_t *r,
-		double now, double remainder);
-extern void HWCL_PredFinishDraw (hwcl_predict_t *p, hwcl_pred_replay_t *r,
-		double dt, double tau);
-extern void HWCL_PredSingleSeed (const vec3_t origin, const vec3_t velocity,
-		int oldbuttons, hwcl_pred_state_t *out);
+/* 1: run cmd and resume; 0: draw state; -1: use single-step fallback. */
+extern int HWCL_PredDrawStep (hwcl_predict_t *p, hwcl_pred_replay_t *r,
+		double now, double remainder, double dt, double tau);
+typedef struct
+{
+	hwcl_pred_state_t state;
+	hwcl_pred_flags_t flags;
+	hwcl_usercmd_t cmd;
+} hwcl_single_step_t;
+
+extern hwcl_single_step_t HWCL_PrepareSingle (const vec3_t origin, const vec3_t velocity,
+		int oldbuttons, const hwcl_pred_flags_t *local, double now, double teleport_until,
+		const vec3_t angles, float forward, float side, float up,
+		int buttons, int impulse, int light, double seconds);
 extern float HWCL_PredReach (const hwcl_predict_t *p);
-extern void HWCL_PredBrush (hwcl_pred_solid_t *out, int info, const void *model,
-		const vec3_t origin, const vec3_t angles, float radius,
-		const vec3_t mins, const vec3_t maxs);
-extern qboolean HWCL_PredPlayer (hwcl_pred_solid_t *out, int slot, int local,
-		int flags, const vec3_t origin, const vec3_t mins,
-		const vec3_t maxs, const vec3_t crouch);
 extern int HWCL_PredSelectSolids (const hwcl_pred_solid_t *in, int n,
 		const vec3_t center, float reach, int max, int *out);
 
-static void HWCL_PredSteps (hwcl_predict_t *p, hwcl_pred_replay_t *r,
+static inline void HWCL_PredDraw (hwcl_predict_t *p, hwcl_frame_plan_t *plan, hwcl_pred_result_t *result,
+		double now, double remainder, double dt, double tau,
+		hwcl_pred_step_t step, void *ctx)
+{
+	while (HWCL_PredAdvanceFrame (p, plan, result, now, remainder, dt, tau))
+		step (&plan->replay.state, &p->ack_flags, &plan->replay.cmd, ctx);
+}
+
+static inline void HWCL_PredSteps (hwcl_predict_t *p, hwcl_pred_replay_t *r,
 		hwcl_pred_step_t step, void *ctx)
 {
 	while (HWCL_PredResume (p, r))
 		step (&r->state, &p->ack_flags, &r->cmd, ctx);
-}
-
-static void HWCL_PredSingle (const vec3_t origin, const vec3_t velocity,
-		int oldbuttons, const hwcl_pred_flags_t *flags,
-		const hwcl_usercmd_t *cmd, hwcl_pred_step_t step, void *ctx,
-		hwcl_pred_state_t *out)
-{
-	HWCL_PredSingleSeed (origin, velocity, oldbuttons, out);
-	step (out, flags, cmd, ctx);
 }

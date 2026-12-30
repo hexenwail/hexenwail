@@ -42,7 +42,7 @@ import argparse
 import sys
 import tempfile
 
-from hw_prediction_fixture import prediction_lib
+from hw_prediction_fixture import MOVE_READER, prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = "engine/hexen2/cl_hw.c"
@@ -67,21 +67,14 @@ typedef vec_t vec3_t[3];
 #define VectorLength(a)		sqrt ((a)[0] * (a)[0] + (a)[1] * (a)[1] + (a)[2] * (a)[2])
 '''
 
-STUBS = r'''
+STUBS = MOVE_READER + r'''
 typedef struct { float forwardmove, sidemove, upmove; int lightlevel; } usercmd_t;
-typedef struct { byte *data; int maxsize, cursize; } sizebuf_t;
-static void SZ_Init (sizebuf_t *b, byte *d, int n) { b->data = d; b->maxsize = n; b->cursize = 0; }
-static void MSG_WriteByte (sizebuf_t *b, int c) { if (b->cursize < b->maxsize) b->data[b->cursize++] = (byte)c; }
-static void HWCL_WriteUsercmd (sizebuf_t *b, const hwcl_usercmd_t *c, qboolean full)
-{ (void) full; MSG_WriteByte (b, c->forwardmove & 255); }
-#define HW_CLC_MOVE 3
 enum { hwcl_disconnected, hwcl_connecting, hwcl_connected };
 static int hwcl_state = hwcl_connected, hwcl_protocol = 26;
 static struct { vec3_t viewangles; } cl;
 static double host_frametime = 1.0 / 72;
 static hwcl_move_history_t hwcl_cmd_history;
 static hwcl_predict_t hwcl_pred;
-static int hwcl_held_impulse, hwcl_held_buttons;
 
 /* the netchan: per tick, 'o' sends, 'x' crowds the move out, 'c' chokes */
 typedef struct { int outgoing_sequence; } netchan_t;
@@ -92,10 +85,11 @@ static int backups[64][2];
 static qboolean HWNetchan_CanPacket (const netchan_t *c) { (void) c; return mode != 'c'; }
 static qboolean HWNetchan_Transmit (netchan_t *c, int length, byte *data)
 {
-	(void) length;
-	moves_on_wire[c->outgoing_sequence & 63] = mode == 'o' ? data[3] : -1;	/* clc, oldest, oldcmd, current */
-	backups[c->outgoing_sequence & 63][0] = data[1];
-	backups[c->outgoing_sequence & 63][1] = data[2];
+	wire_cmd_t cmds[3];
+	read_move (data, length, cmds);
+	moves_on_wire[c->outgoing_sequence & 63] = mode == 'o' ? cmds[2].forwardmove : -1;
+	backups[c->outgoing_sequence & 63][0] = cmds[0].forwardmove;
+	backups[c->outgoing_sequence & 63][1] = cmds[1].forwardmove;
 	c->outgoing_sequence++;
 	packets++;
 	return mode == 'o';
@@ -118,7 +112,8 @@ int main (void)
 	for (i = 0; ticks[i]; i++)
 	{
 		mode = ticks[i];
-		u.forwardmove = (float)(4 * (i + 1));	/* the move's id, as the server decodes it */
+		/* The server drops the low two bits; the ring must do so too. */
+		u.forwardmove = (float)(4 * (i + 1) + 3);
 		HWCL_SendCmd (&u, 0, 0, 0);
 		if (mode != 'o')
 			choked_after_x += hwcl_pred.choked;
@@ -170,13 +165,6 @@ def function_body(src, name):
     return src[m.start():end + 3]
 
 
-def usercmd_typedef(src):
-    m = re.search(r"^typedef struct\n\{\n\tvec3_t angles;\n.*?^\} hwcl_usercmd_t;", src, re.S | re.M)
-    if not m:
-        raise ValueError("hwcl_usercmd_t typedef not found in cl_hw.c")
-    return m.group(0) + "\n"
-
-
 def source_checks(src):
     errs = []
     rs = src[RS]
@@ -203,18 +191,12 @@ def source_checks(src):
         errs.append("net_chan.c: the C reference must return what the port returns")
     if "qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);" not in src[NET_H]:
         errs.append("net.h: Netchan_Transmit must be declared qboolean")
-    send = function_body(src[CLHW], "HWCL_SendCmd")
-    if not re.search(r"\tif \(HWNetchan_Transmit \(&hwcl_netchan, buf\.cursize, buf\.data\)\)\n\t\{\n"
-                     r"(?:.*\n)*?\t\tHWCL_PredRecord \(&hwcl_pred, sequence, &sent\);\n(?:.*\n)*?\t\}\n"
-                     r"\telse\n\t\tHWCL_PredChoke \(&hwcl_pred\);\n", send):
-        errs.append("HWCL_SendCmd must record the move only when Transmit says it went out, and mark the "
-                    "tick choked otherwise")
     return errs
 
 
 def build_and_run(cc, src, td):
     try:
-        prog = (PRELUDE + usercmd_typedef(src[CLHW]) + src[INC] + STUBS
+        prog = (PRELUDE + src[INC] + STUBS
                 + function_body(src[CLHW], "HWCL_SendCmd") + HARNESS)
     except ValueError as e:
         return ["extraction: %s" % e], ""
@@ -245,16 +227,15 @@ def sub(src, path, old, new):
     return out
 
 
-PRE_FIX_SEND = """	HWNetchan_Transmit (&hwcl_netchan, buf.cursize, buf.data);
-	if (hwcl_netchan.outgoing_sequence != sequence)
-	{"""
+TRANSMIT = "\tdelivered = HWNetchan_Transmit (&hwcl_netchan, length, data);\n"
 
 MUTANTS = [
     ("the pre-fix HWCL_SendCmd: recorded whenever the sequence advanced",
-     lambda s: sub(sub(s, CLHW, "\tif (HWNetchan_Transmit (&hwcl_netchan, buf.cursize, buf.data))\n\t{", PRE_FIX_SEND),
-                   CLHW, "\t}\n\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n", "\t}\n")),
+     lambda s: sub(s, CLHW, TRANSMIT, TRANSMIT + "\tdelivered = hwcl_netchan.outgoing_sequence != sequence;\n")),
     ("a crowded tick is not marked choked",
-     lambda s: sub(s, CLHW, "\telse\n\t\tHWCL_PredChoke (&hwcl_pred);\n", "")),
+     lambda s: sub(s, CLHW, TRANSMIT, TRANSMIT + "\tif (!delivered) return;\n")),
+    ("prediction records the next sequence instead of the transmitted one",
+     lambda s: sub(s, CLHW, TRANSMIT, TRANSMIT + "\tsequence = hwcl_netchan.outgoing_sequence;\n")),
     ("the Rust module reports every payload sent",
      lambda s: sub(s, RS, "        sent_unreliable as c_int\n", "        1\n")),
     ("the Rust module reports an overflowed channel as sent",
