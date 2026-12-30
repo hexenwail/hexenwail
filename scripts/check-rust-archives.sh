@@ -190,6 +190,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
+                       HWCL_ReadReflections HWCL_ReadChain \
                        HWCL_RetireDownload \
                        HWCL_ChunkVolume HWCL_DirectedChunk HWCL_VolumeChunk \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
