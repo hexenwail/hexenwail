@@ -23,7 +23,7 @@ engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A 
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
 engine/rust/src/cl_parse_h2.rs	#2279: The packet thread copies the origin before borrowing the bounded live view baseline. No callbacks or retained references. #2237: Origin and angle histories are disjoint.
 engine/rust/src/cl_punch.rs	#2225: Frame decay borrows only the two-sample history and the distinct last-change timestamp; both borrows end before updating the live punch angle.
-engine/rust/src/cl_hw_serverdata.rs	#2245: The packet thread owns the MSG cursor; reply text points to MSG scratch consumed before another string read. The #2158 visitor never reenters MSG. #2243 filters terminated cvars into disjoint NUL-reserved buffers; bounded fields fit the 512-byte packet.
+engine/rust/src/cl_hw_serverdata.rs	#2251: Only the connected client lends the queue; stack commands survive diagnostics and are disjoint from it. #2245 reply text uses MSG scratch until the next string read. #2158 visitors never reenter MSG. #2243 cvars are terminated and filtered into bounded buffers.
 engine/rust/src/cl_clock.rs	#2223: The HW packet thread owns the selected MSG reader and a disjoint clock. The scalar float read invokes no callbacks; only the Siege offset is written, even on short input.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/cl_connect.rs	#2113: Use only a live client connection and terminated address while connecting. Recheck state after callbacks that may change the connection.
@@ -33,7 +33,7 @@ engine/rust/src/host_autosave.rs	#2113: Access the active server on the frame th
 engine/rust/src/host_boot.rs	#2113: Startup is serialized. Each initializer receives live engine parameters and installed prerequisites; no borrow of global configuration survives a callback.
 engine/rust/src/host_chat.rs	#2113: Bound outgoing text by the message storage and keep each selected recipient live through the synchronous send, releasing views before callbacks.
 engine/rust/src/host_cheats.rs	#2113: The host supplies the current player and server state; limit mutations to the selected live edict and release access before printing.
-engine/rust/src/host_client_commands.rs	#2113: The host thread owns cls.message. Write disjoint, terminated command tokens synchronously and release client state before callbacks that may disconnect or cancel signon.
+engine/rust/src/host_client_commands.rs	#2251: The client thread owns the active command arguments. HW forwards a terminated stack copy disjoint from the netchan. H2 keeps the synchronous writer with no borrow across diagnostics.
 engine/rust/src/host_commands.rs	#2113: Command registration publishes stable function and name pointers. The C driver handles non-local exit only after checked command return.
 engine/rust/src/host_config.rs	#2113: The host owns the configuration stream until close; archived settings are read synchronously and no stream access follows close.
 engine/rust/src/host_copy.rs	#2113: Source and destination names are terminated for each file call and only the number of bytes actually read is available to write.

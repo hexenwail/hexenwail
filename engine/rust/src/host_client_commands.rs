@@ -299,7 +299,7 @@ unsafe fn forward(include_verb: bool) {
             }
         }
         // SAFETY: HW consumes the local text before returning.
-        if unsafe { HWCL_ForwardCommand(line.as_ptr()) } == 0 { refused(); }
+        if unsafe { crate::cl_hw_serverdata::HWCL_ForwardCommand(line.as_ptr()) } == 0 { refused(); }
         return;
     }
     // SAFETY: the client thread owns the current connection and demo flags.
