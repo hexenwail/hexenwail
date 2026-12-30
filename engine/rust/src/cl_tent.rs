@@ -299,46 +299,67 @@ extern "C" fn bone_particles(kind: i32, count: i32, roll: i32) -> BoneParticles 
     BoneParticles { radius, color: 368 + roll % 16, count }
 }
 
-// A missing model still consumes the first piece's velocity draws.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_BoneVelocity"]
-extern "C" fn bone_velocity(velocity: &mut Vec3, ghost: i32, draw: extern "C" fn() -> i32) {
-    for axis in velocity {
-        *axis = if ghost != 0 {
+const GHOST_MODEL: i32 = 46;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct BoneGroup {
+    velocity: Vec3,
+    model: i32,
+    remaining: i32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
+    core::array::from_fn(|_| {
+        if ghost {
             (draw() % 40 - 20) as f32
         } else {
             let speed = (300 + draw() % 400) as f32;
             if draw() & 1 != 0 { -speed } else { speed }
-        };
-    }
+        }
+    })
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_BoneGroup"]
+extern "C" fn bone_group(ghosts: i32, shard: i32, draw: extern "C" fn() -> i32) -> BoneGroup {
+    let (model, remaining) = if shard == 0 { (GHOST_MODEL, ghosts) } else { (47, 20) };
+    // A missing model consumes the first velocity, but an empty group consumes nothing.
+    let velocity = if remaining > 0 { bone_velocity(shard == 0, draw) } else { [0.0; 3] };
+    BoneGroup { velocity, model, remaining }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchBonePiece"]
 extern "C" fn launch_bone_piece(
-    ex: &mut ExplosionMotion, direction: Option<&Vec3>, now: f64, frames: i32,
-    velocity: &Vec3, draw: extern "C" fn() -> i32,
+    ex: &mut ExplosionMotion, pos: &Vec3, direction: &Vec3, now: f64, frames: i32,
+    group: &mut BoneGroup, draw: extern "C" fn() -> i32,
 ) {
     ex.start = now;
-    ex.velocity = *velocity;
-    if let Some(direction) = direction {
+    ex.velocity = group.velocity;
+    let ghost = group.model == GHOST_MODEL;
+    if ghost {
         for i in 0..3 {
-            ex.origin[i] = (ex.origin[i] + velocity[i]) - 8.0 * direction[i];
+            ex.origin[i] = (pos[i] + ex.velocity[i]) - 8.0 * direction[i];
         }
         ex.velocity[2] += 30.0;
         ex.flags = 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
         ex.light = 128;
         ex.end = now + frames as f64 * 0.1;
-        return;
+    } else {
+        // Raven's integer 1/700 was zero. ROTATE | COLLIDE went into
+        // draw flags, not motion flags, so shards do not spin.
+        ex.origin = *pos;
+        ex.flags = 3;
+        ex.end = now + (draw() % 50) as f64 / 100.0;
+        for axis in &mut ex.angles { *axis = (draw() % 700) as f32; }
+        for axis in &mut ex.angular_velocity { *axis = (draw() % 700) as f32; }
     }
-
-    // Shards stay at the impact point (Raven's integer 1/700 was zero).
-    // ROTATE | COLLIDE went into draw flags, not motion flags: no spin.
-    ex.flags = 3;
-    // Keep Hexenwail's bounded lifetime, not Raven's overflowing rand() * 50.
-    ex.end = now + (draw() % 50) as f64 / 100.0;
-    for axis in &mut ex.angles { *axis = (draw() % 700) as f32; }
-    for axis in &mut ex.angular_velocity { *axis = (draw() % 700) as f32; }
+    // Prepare the next velocity before its allocation, after this piece's draws.
+    group.remaining -= 1;
+    if group.remaining > 0 { group.velocity = bone_velocity(ghost, draw); }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

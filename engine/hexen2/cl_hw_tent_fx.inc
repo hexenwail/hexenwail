@@ -647,9 +647,11 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 	}
 }
 
-extern void HWCL_BoneVelocity (vec3_t velocity, int ghost, int (*draw)(void));
-extern void HWCL_LaunchBonePiece (hwcl_explosion_t *ex, const vec3_t direction,
-		double now, int frames, const vec3_t velocity, int (*draw)(void));
+_Static_assert (HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
+typedef struct { vec3_t velocity; int model, remaining; } hwcl_bone_group_t;
+extern hwcl_bone_group_t HWCL_BoneGroup (int ghosts, int shard, int (*draw)(void));
+extern void HWCL_LaunchBonePiece (hwcl_explosion_t *ex, const vec3_t pos, const vec3_t direction,
+		double now, int frames, hwcl_bone_group_t *group, int (*draw)(void));
 
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
@@ -658,27 +660,25 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 		ex->endTime = ex->startTime;
 }
 
-static void HWCL_BonePieces (const vec3_t pos, const vec3_t direction, int count)
+static void HWCL_BonePieces (const vec3_t pos, const vec3_t direction, int ghosts)
 {
-	qmodel_t *model = NULL;
-
-	for (int i = 0; i < count; ++i)
+	for (int shard = 0; shard <= 1; ++shard)
 	{
-		vec3_t velocity = {0};
-		HWCL_BoneVelocity (velocity, direction != NULL, rand);
+		hwcl_bone_group_t group = HWCL_BoneGroup (ghosts, shard, rand);
+		if (!group.remaining)
+			continue;
+		qmodel_t *model = HWCL_TEntModel (group.model);
 		if (!model)
+			continue;
+		while (group.remaining)
 		{
-			model = HWCL_TEntModel (direction ? HWM_GHOST : HWM_BONESHRD);
-			if (!model)
-				return;
+			hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+			ex->model = model;
+			if (shard)
+				ex->frameFunc = HWCL_CheckSpaceThink;
+			HWCL_LaunchBonePiece (ex, pos, direction, cl.time, model->numframes, &group, rand);
+			ex->data = 250;
 		}
-		hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-		ex->model = model;
-		if (!direction)
-			ex->frameFunc = HWCL_CheckSpaceThink;
-		VectorCopy (pos, ex->origin);
-		HWCL_LaunchBonePiece (ex, direction, cl.time, model->numframes, velocity, rand);
-		ex->data = 250;
 	}
 }
 
@@ -1096,7 +1096,6 @@ static void HWCL_TEntEffect (int type)
 		if (ex)
 			ex->data = 250;
 		HWCL_BonePieces (pos, movedir, cnt);
-		HWCL_BonePieces (pos, NULL, 20);
 		HWCL_TEntSoundChan (1, HWS_BONEPHIT, pos);
 		return;
 	}
