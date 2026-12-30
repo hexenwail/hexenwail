@@ -130,6 +130,22 @@ These do not block PRs or releases. Run the relevant tests locally when
 changing a feature; the workflow lists each command. For new tests, check
 observable behaviour, not the spelling or placement of source code.
 
+### Optional Rust and C checks
+
+Both `nix develop` and the smaller `nix develop .#fast-tools` shell include
+pinned Linux x86-64 releases of [Carnage](https://github.com/stefanpenner/carnage)
+and [FTLC](https://github.com/rysana-os/ftlc). From the repository root:
+
+```sh
+carnage check -w utils/rust
+ftlc run -Iengine/hexen2 engine/tests/hw_particle_map_test.c
+```
+
+Use Carnage for local iteration, not as a replacement for Cargo or the
+C differential checks. FTLC uses its own runtime and cannot link prebuilt
+libraries. Use it for standalone C fixtures, not as `CC` for engine builds
+or Rust-linked harnesses.
+
 ### Rust unsafe boundaries
 
 Run the [#2097](https://github.com/hexenwail/hexenwail/issues/2097) check

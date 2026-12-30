@@ -2340,6 +2340,34 @@ EOF
           buildInputs = with pkgs; [ gcc gnumake cmake cargo rustc libGL ];
         };
 
+        # Experimental local checks only. Keep the release toolchain and CC intact.
+        devShells.fast-tools = let
+          carnage = pkgs.stdenvNoCC.mkDerivation rec {
+            pname = "carnage";
+            version = "0.4.5";
+            src = pkgs.fetchurl {
+              url = "https://github.com/stefanpenner/carnage/releases/download/v${version}/carnage-v${version}-x86_64-unknown-linux-gnu.tar.gz";
+              sha256 = "fe3fc85b593eaf34f1704c66eaba720f5e1fc77af089c178937653033eda7135";
+            };
+            sourceRoot = ".";
+            nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+            buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+            installPhase = ''
+              install -Dm755 -t $out/bin carnage carnage_header
+            '';
+          };
+          ftlc = pkgs.fetchurl {
+            url = "https://github.com/rysana-os/ftlc/releases/download/0.5.6/ftlc-x64-linux";
+            sha256 = "91c97fe194d2c23e0bd867b0983c1918a4f867c1cc067c904f2a988d5a6b2004";
+          };
+        in pkgs.mkShell {
+          inputsFrom = [ self.devShells.${system}.rust-harness ];
+          packages = [ carnage (pkgs.runCommand "ftlc-0.5.6" {} ''
+            mkdir -p $out/bin
+            install -m755 ${ftlc} $out/bin/ftlc
+          '') ];
+        };
+
         devShells.default = pkgs.mkShell {
           HEXENWAIL_AUDIO_CONFIG = audioConfig;
           # Built from the engine package: inputsFrom pulls in its
@@ -2347,7 +2375,7 @@ EOF
           # drift from the package when a dependency is added to one and
           # forgotten in the other.  `nixos`, not `default`: the default is
           # the engine-plus-gamecode bundle.  GitHub #481.
-          inputsFrom = [ self.packages.${system}.nixos ];
+          inputsFrom = [ self.packages.${system}.nixos self.devShells.${system}.fast-tools ];
 
           buildInputs = with pkgs; [
             gcc
