@@ -35,13 +35,13 @@ fi
 
 # Literal, unique substitutions. No compile-time asserts in sv_redirect_hw.rs.
 mutants=(
-	'sv_redirected = mode;@sv_redirected = RD_NONE;'
-	'(*(&raw mut OUTPUT)).clear();@'
+	'sv_redirected = mode@sv_redirected = RD_NONE'
+	'(*(&raw mut OUTPUT)).clear()@'
 	'self.bytes[0] = 0;@'
 	'self.bytes[end] = 0;@'
 	'CAPACITY - 1 - self.used@CAPACITY - 2 - self.used'
 	'out.used + msg.len() >= CAPACITY@out.used + msg.len() > CAPACITY'
-	'out.append(msg);\n        }\n        Action::Done@out.clear();\n        }\n        Action::Done'
+	'out.append(msg);\n            }\n            Action::Done@out.clear();\n            }\n            Action::Done'
 	'*mode = RD_NONE;@*mode = RD_CLIENT;'
 	'self.developer == 0@self.developer != 0'
 	'self.full_log == 0@self.full_log != 0'

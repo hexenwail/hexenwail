@@ -45,13 +45,13 @@
 //
 //   As in sv_main_inv.rs: SV_SaveEffects, SV_LoadLightstyles and
 //   SV_LoadEffects read and write the engine's `FILE *` with the C library's
-//   own fprintf, fscanf, fgetc, ungetc, feof and fclose, called through FFI,
+//   own fprintf, fscanf, fgetc, ungetc and feof, called through FFI,
 //   so the stream's buffer, position, pushback and EOF flag are exactly what
 //   the C left.  fscanf writes straight into sv.Effects, through the same
 //   member addresses the C passes.  glibc's headers redirect the C's fscanf
 //   to __isoc99_fscanf, which differs from the plain fscanf this links only
 //   in %a; the formats here are %d, %u, %f, %32767s, literals and white
-//   space.
+//   space. Only the host closes the stream after a failed load.
 //
 // C SEMANTICS KEPT
 //
@@ -136,21 +136,20 @@
 //   harness compiles the C with -ftrivial-auto-var-init=zero so these inputs
 //   are compared too.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use core::ffi::{c_char, c_double, c_float, c_int, c_uint, c_void};
 use core::ptr;
 
-#[path = "sv_effect_init.rs"]
-mod init;
 #[path = "sv_effect_kinds.rs"]
 mod kinds;
 #[path = "sv_effect_wire.rs"]
 mod wire;
 
-use self::init::{copy_parm_vec, EffectStatus};
+use self::init::{EffectStatus, Params};
 use self::kinds::{common_flash as flash, common_smoke_qc as smoke_qc, *};
 use crate::c_cast::cvt_c;
-use self::wire::{at, coords, vec3};
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort};
+use self::wire::{Effect, Field, Message, Table, Vec3};
 use crate::sizebuf::SizeBufC;
 
 /// sv_effect_h2_target.c's `sv_effect_h2_facts_t`, field for field.
@@ -160,43 +159,43 @@ struct TargetFacts {
     effect_size: usize,
     max_effects: c_int,
     max_lightstyles: c_int,
-    e_type: usize,
-    e_expire_time: usize,
-    rain_min_org: usize,
-    rain_max_org: usize,
-    rain_e_size: usize,
-    rain_dir: usize,
-    rain_next_time: usize,
-    rain_wait: usize,
-    rain_color: usize,
-    rain_count: usize,
-    rain_flags: usize,
-    fountain_pos: usize,
-    fountain_angle: usize,
-    fountain_movedir: usize,
-    fountain_color: usize,
-    fountain_cnt: usize,
-    quake_origin: usize,
-    quake_radius: usize,
-    smoke_origin: usize,
-    smoke_velocity: usize,
-    smoke_framelength: usize,
-    smoke_frame: usize,
-    flash_origin: usize,
-    rd_origin: usize,
-    rd_color: usize,
-    rd_lifetime: usize,
-    tele_origin: usize,
-    tele_velocity: usize,
-    tele_skinnum: usize,
-    missile_origin: usize,
-    missile_velocity: usize,
-    missile_angle: usize,
-    missile_avelocity: usize,
-    chunk_origin: usize,
-    chunk_type: usize,
-    chunk_src_vel: usize,
-    chunk_num_chunks: usize,
+    kind: Field<c_int>,
+    expire_time: Field<c_float>,
+    rain_min_org: Field<Vec3>,
+    rain_max_org: Field<Vec3>,
+    rain_e_size: Field<Vec3>,
+    rain_dir: Field<Vec3>,
+    rain_next_time: Field<c_float>,
+    rain_wait: Field<c_float>,
+    rain_color: Field<c_int>,
+    rain_count: Field<c_int>,
+    rain_flags: Field<c_int>,
+    fountain_pos: Field<Vec3>,
+    fountain_angle: Field<Vec3>,
+    fountain_movedir: Field<Vec3>,
+    fountain_color: Field<c_int>,
+    fountain_cnt: Field<c_int>,
+    quake_origin: Field<Vec3>,
+    quake_radius: Field<c_float>,
+    smoke_origin: Field<Vec3>,
+    smoke_velocity: Field<Vec3>,
+    smoke_framelength: Field<c_float>,
+    smoke_frame: Field<c_float>,
+    flash_origin: Field<Vec3>,
+    rd_origin: Field<Vec3>,
+    rd_color: Field<c_int>,
+    rd_lifetime: Field<c_float>,
+    teleporter_origin: Field<Vec3>,
+    teleporter_velocity: Field<Vec3>,
+    teleporter_skinnum: Field<c_float>,
+    missile_origin: Field<Vec3>,
+    missile_velocity: Field<Vec3>,
+    missile_angle: Field<Vec3>,
+    missile_avelocity: Field<Vec3>,
+    chunk_origin: Field<Vec3>,
+    chunk_type: Field<u8>,
+    chunk_src_vel: Field<Vec3>,
+    chunk_num_chunks: Field<u8>,
     reliable_datagram: *mut SizeBufC,
     time: *mut c_double,
     lightstyles: *mut *const c_char,
@@ -209,7 +208,7 @@ struct TargetFacts {
     edict_origin: usize,
     protocol: *mut c_int,
     js_protocol19: *mut c_int,
-    pr_globals: *mut *mut c_float,
+    globals: *mut *mut c_float,
     ce_scale: *mut c_float,
     ce_max_size: *mut c_float,
     ofs_return: c_int,
@@ -248,8 +247,10 @@ extern "C" {
 }
 
 #[inline(always)]
-unsafe fn facts() -> &'static TargetFacts {
-    &*ptr::addr_of!(SvEffectH2_TargetFacts)
+fn facts() -> &'static TargetFacts {
+    // SAFETY: the matching target exports this immutable repr(C) table for
+    // the process lifetime. Its pointers do not borrow any mutable storage.
+    unsafe { &SvEffectH2_TargetFacts }
 }
 
 // H2's mission pack IDs. The harness sends, saves and loads every type
@@ -290,178 +291,260 @@ fn byte_f(f: f32) -> u8 {
     cvt_c(f) as u8
 }
 
-// ---- struct EffectT, by the target's offsets ------------------------------------
+#[path = "sv_effect_init.rs"]
+mod init;
+#[path = "sv_effect_save.rs"]
+mod save;
 
-/// `&sv.Effects[idx]`, 0 <= idx < MAX_EFFECTS.
-#[inline(always)]
-unsafe fn slot(idx: c_int) -> *mut u8 {
-    let f = facts();
-    f.effects.add(idx as usize * f.effect_size)
-}
+pub(crate) use self::save::FileResult;
+use self::save::{floats, FileStatus, Saved};
+use self::CFile as File;
+use self::logic::{expiration, load_smoke_frame, variant_fields};
 
-#[inline(always)]
-unsafe fn int_at(e: *mut u8, member: usize) -> *mut c_int {
-    at(e, member)
-}
+const OTHER_SPINNING_MISSILE: c_int = CE_BONESHARD;
 
-#[inline(always)]
-unsafe fn float_at(e: *mut u8, member: usize) -> *mut c_float {
-    at(e, member)
-}
+#[forbid(unsafe_code)]
+mod logic {
+    use super::*;
 
-#[inline(always)]
-unsafe fn etype(e: *mut u8) -> c_int {
-    *int_at(e, facts().e_type)
-}
-
-/// `G_FLOAT(o)`, pr_globals re-read as the macro does.
-#[inline(always)]
-unsafe fn g_float(o: c_int) -> *mut c_float {
-    (*facts().pr_globals).add(o as usize)
-}
-
-#[inline(always)]
-unsafe fn parm(n: usize) -> *mut c_float {
-    g_float(facts().ofs_parm[n])
-}
-
-unsafe fn expire_in(e: *mut u8, seconds: c_double) {
-    let f = facts();
-    *float_at(e, f.e_expire_time) = (*f.time + seconds) as c_float;
-}
-
-/// `H2_JSProtocol19 (sv_protocol)`.
-#[inline(always)]
-unsafe fn js_protocol19() -> bool {
-    let f = facts();
-    *f.js_protocol19 != 0 && *f.protocol == f.raven_112
-}
-
-/// quakeinc.h's `SV_WriteAngle`.
-#[inline(always)]
-unsafe fn sv_write_angle(sb: *mut SizeBufC, angle: c_float) {
-    if js_protocol19() {
-        MSG_WriteFloat(sb, angle);
-    } else {
-        MSG_WriteAngle(sb, angle);
-    }
-}
-
-// ---- sending ----------------------------------------------------------------------
-
-/// `SV_SendEffect`: slot `idx` to `sb`, or, from sv.reliable_datagram with
-/// sv_ce_scale > 0, to the datagram of every active client in range.
-unsafe fn send_effect(mut sb: *mut SizeBufC, idx: c_int) -> EffectStatus {
-    let f = facts();
-    let e = slot(idx);
-    let mut do_test = sb == f.reliable_datagram && *f.ce_scale > 0.0;
-    let mut test_o1 = [0.0f32; 3];
-    let mut test_distance: c_float = 0.0;
-    let mut origin = |member: usize, distance: c_float| {
-        let v = float_at(e, member);
-        test_o1 = [*v, *v.add(1), *v.add(2)];
-        test_distance = distance;
-    };
-
-    match etype(e) {
-        CE_RAIN | CE_SNOW => do_test = false,
-        CE_FOUNTAIN => do_test = false,
-        CE_QUAKE => origin(f.quake_origin, 700.0),
-        smoke!() => origin(f.smoke_origin, 250.0),
-        explosion!() => origin(f.smoke_origin, 250.0),
-        flash!() => origin(f.smoke_origin, 250.0),
-        CE_RIDER_DEATH => do_test = false,
-        CE_GRAVITYWELL => do_test = false,
-        CE_TELEPORTERPUFFS => origin(f.tele_origin, 350.0),
-        CE_TELEPORTERBODY => origin(f.tele_origin, 350.0),
-        CE_BONESHARD | CE_BONESHRAPNEL => origin(f.missile_origin, 600.0),
-        CE_CHUNK => origin(f.chunk_origin, 600.0),
-        _ => return EffectStatus::BadSend,
+    pub(super) fn expiration(now: c_double, seconds: c_double) -> c_float {
+        (now + seconds) as c_float
     }
 
-    let count = if !do_test {
-        1
-    } else {
-        test_distance *= *f.ce_scale;
-        test_distance *= test_distance;
-        *f.maxclients
-    };
+    pub(super) fn range(e: Effect) -> Result<Option<(Vec3, c_float)>, EffectStatus> {
+        let f = facts();
+        let origin = |field, distance| Some((e.get(field), distance));
+        Ok(match e.get(f.kind) {
+            CE_RAIN | CE_SNOW | CE_FOUNTAIN | CE_RIDER_DEATH | CE_GRAVITYWELL => None,
+            CE_QUAKE => origin(f.quake_origin, 700.0),
+            smoke!() | explosion!() | flash!() => origin(f.smoke_origin, 250.0),
+            CE_TELEPORTERPUFFS => origin(f.teleporter_origin, 350.0),
+            CE_TELEPORTERBODY => origin(f.teleporter_origin, 350.0),
+            CE_BONESHARD | CE_BONESHRAPNEL => origin(f.missile_origin, 600.0),
+            CE_CHUNK => origin(f.chunk_origin, 600.0),
+            _ => return Err(EffectStatus::BadSend),
+        })
+    }
 
-    for i in 0..count.max(0) {
-        if do_test {
-            let client = (*f.clients).add(i as usize * f.client_size);
-            if *(client.add(f.client_active) as *const c_int) == 0 {
-                continue;
-            }
-            sb = client.add(f.client_datagram) as *mut SizeBufC;
-            let edict = *(client.add(f.client_edict) as *const *mut u8);
-            let at = edict.add(f.edict_origin) as *const c_float;
-            let diff = [*at - test_o1[0], *at.add(1) - test_o1[1], *at.add(2) - test_o1[2]];
-            let size = (diff[0] * diff[0]) + (diff[1] * diff[1]) + (diff[2] * diff[2]);
+    pub(super) fn outside(at: Vec3, origin: Vec3, test_distance: c_float) -> bool {
+        let diff = [at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]];
+        let size = (diff[0] * diff[0]) + (diff[1] * diff[1]) + (diff[2] * diff[2]);
+        size > test_distance
+    }
 
-            if size > test_distance {
-                continue;
-            }
-            if *f.ce_max_size > 0.0 && (*sb).cursize as c_float > *f.ce_max_size {
-                continue;
-            }
-        }
-
-        wire::header(sb, f.msg_start_effect, idx, etype(e));
-
-        match etype(e) {
-            CE_RAIN => wire::rain(sb, e),
+    pub(super) fn encode(msg: Message, idx: c_int, e: Effect) -> EffectStatus {
+        let f = facts();
+        msg.header(f.msg_start_effect, idx, e.get(f.kind));
+        match e.get(f.kind) {
+            CE_RAIN => msg.rain(e),
             CE_SNOW => {
-                coords(sb, vec3(e, f.rain_min_org));
-                coords(sb, vec3(e, f.rain_max_org));
-                MSG_WriteByte(sb, *int_at(e, f.rain_flags));
-                coords(sb, vec3(e, f.rain_dir));
-                MSG_WriteByte(sb, *int_at(e, f.rain_count));
+                msg.coords(e.get(f.rain_min_org));
+                msg.coords(e.get(f.rain_max_org));
+                msg.byte(e.get(f.rain_flags));
+                msg.coords(e.get(f.rain_dir));
+                msg.byte(e.get(f.rain_count));
             }
-            CE_FOUNTAIN => wire::fountain(sb, e, |angle| sv_write_angle(sb, angle)),
-            CE_QUAKE => wire::quake(sb, e),
+            CE_FOUNTAIN => msg.fountain(e, |angle| {
+                if js_protocol19() {
+                    msg.float(angle);
+                } else {
+                    msg.angle(angle);
+                }
+            }),
+            CE_QUAKE => msg.quake(e),
             smoke!() => {
-                wire::smoke(sb, e);
-                // smoke frame is a mission pack thing only
-                if *f.protocol > f.raven_111 {
-                    MSG_WriteFloat(sb, *float_at(e, f.smoke_frame));
+                msg.smoke(e);
+                if protocol() > f.raven_111 {
+                    msg.float(e.get(f.smoke_frame));
                 }
             }
-            explosion!() | flash!() => coords(sb, vec3(e, f.smoke_origin)),
-            CE_RIDER_DEATH => coords(sb, vec3(e, f.rd_origin)),
-            CE_TELEPORTERPUFFS => coords(sb, vec3(e, f.tele_origin)),
+            explosion!() | flash!() => msg.coords(e.get(f.smoke_origin)),
+            CE_RIDER_DEATH => msg.coords(e.get(f.rd_origin)),
+            CE_TELEPORTERPUFFS => msg.coords(e.get(f.teleporter_origin)),
             CE_TELEPORTERBODY => {
-                wire::motion(sb, e, f.tele_origin, f.tele_velocity); // velocity[0]
-                MSG_WriteFloat(sb, *float_at(e, f.tele_skinnum));
+                msg.motion(e, f.teleporter_origin, f.teleporter_velocity);
+                msg.float(e.get(f.teleporter_skinnum));
             }
-            CE_BONESHARD | CE_BONESHRAPNEL => wire::spinning_missile(sb, e),
+            CE_BONESHARD | CE_BONESHRAPNEL => msg.spinning_missile(e),
             CE_GRAVITYWELL => {
-                coords(sb, vec3(e, f.rd_origin));
-                MSG_WriteShort(sb, *int_at(e, f.rd_color));
-                MSG_WriteFloat(sb, *float_at(e, f.rd_lifetime));
+                msg.coords(e.get(f.rd_origin));
+                msg.short(e.get(f.rd_color));
+                msg.float(e.get(f.rd_lifetime));
             }
             CE_CHUNK => {
-                coords(sb, vec3(e, f.chunk_origin));
-                MSG_WriteByte(sb, *e.add(f.chunk_type) as c_int);
-                coords(sb, vec3(e, f.chunk_src_vel));
-                MSG_WriteByte(sb, *e.add(f.chunk_num_chunks) as c_int);
+                msg.coords(e.get(f.chunk_origin));
+                msg.byte(e.get(f.chunk_type) as c_int);
+                msg.coords(e.get(f.chunk_src_vel));
+                msg.byte(e.get(f.chunk_num_chunks) as c_int);
             }
-            // The first match accepted exactly these types and the type
-            // cannot change between the two, so this is unreachable, as the
-            // C's second `default:` is.
             _ => return EffectStatus::BadSend,
+        }
+        EffectStatus::Ok
+    }
+
+    pub(super) fn fill(p: Params, e: Effect, kind: c_int) -> bool {
+        let f = facts();
+        match kind {
+            CE_SNOW => {
+                e.set(f.rain_min_org, p.vector(1));
+                e.set(f.rain_max_org, p.vector(2));
+                e.set(f.rain_flags, cvt_c(p.float(3)));
+                e.set(f.rain_dir, p.vector(4));
+                e.set(f.rain_count, cvt_c(p.float(5)));
+                e.set(f.rain_next_time, 0.0);
+            }
+            CE_GRAVITYWELL => {
+                e.set(f.rd_origin, p.vector(1));
+                e.set(f.rd_color, cvt_c(p.float(2)));
+                e.set(f.rd_lifetime, p.float(3));
+            }
+            CE_CHUNK => {
+                e.set(f.chunk_origin, p.vector(1));
+                e.set(f.chunk_type, byte_f(p.float(2)));
+                e.set(f.chunk_src_vel, p.vector(3));
+                e.set(f.chunk_num_chunks, byte_f(p.float(4)));
+                init::expire_in(e, 12.0);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
+        let f = facts();
+        match kind {
+            CE_SNOW => {
+                floats(visit, f.rain_min_org);
+                floats(visit, f.rain_max_org);
+                visit(Saved::Int(f.rain_flags));
+                floats(visit, f.rain_dir);
+                visit(Saved::Int(f.rain_count));
+            }
+            CE_GRAVITYWELL => {
+                floats(visit, f.rd_origin);
+                visit(Saved::GravityColor(f.rd_color));
+                visit(Saved::FloatLine(f.rd_lifetime));
+            }
+            CE_CHUNK => {
+                floats(visit, f.chunk_origin);
+                visit(Saved::Byte(f.chunk_type));
+                floats(visit, f.chunk_src_vel);
+                visit(Saved::Byte(f.chunk_num_chunks));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    // Old smoke records look for a line break immediately after frame length.
+    // Otherwise consume one separator before scanning the frame.
+    pub(super) fn load_smoke_frame(input: &mut save::Input, e: Effect) -> c_int {
+        let mut c = input.get(); // read one char, see what it is
+        if c == b'\n' as c_int || c == b'\r' as c_int {
+            e.set(facts().smoke_frame, 0.0);
+            while !input.eof() && (c == b'\n' as c_int || c == b'\r' as c_int) {
+                c = input.get();
+            }
+            if !input.eof() {
+                input.unget(c);
+            }
+            0
+        } else {
+            input.scan_frame(e)
+        }
+    }
+}
+
+#[inline(always)]
+fn parm_offset(n: usize) -> usize {
+    facts().ofs_parm[n] as usize
+}
+
+fn return_offset() -> usize {
+    facts().ofs_return as usize
+}
+
+fn protocol() -> c_int {
+    // SAFETY: the linked server owns this static, read on its own thread.
+    unsafe { *facts().protocol }
+}
+
+fn js_protocol19() -> bool {
+    let f = facts();
+    // SAFETY: js_protocol19 points at the server's static qboolean (C int).
+    let js = unsafe { *f.js_protocol19 };
+    js != 0 && protocol() == f.raven_112
+}
+
+/// # Safety
+/// Server-thread access to the live client array, active clients' edicts and
+/// datagrams. sb is a writable engine sizebuf, disjoint from the effect table.
+unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus {
+    let f = facts();
+    // SAFETY: ce_scale is the server cvar's live float value.
+    let do_test = sb == f.reliable_datagram && unsafe { *f.ce_scale } > 0.0;
+    let range = match logic::range(e) {
+        Ok(range) => range,
+        Err(status) => return status,
+    };
+    let Some((origin, mut test_distance)) = range.filter(|_| do_test) else {
+        // SAFETY: direct delivery uses the caller's live sizebuf.
+        return logic::encode(unsafe { Message::new(sb) }, idx, e);
+    };
+    // SAFETY: read the active scale from the same live cvar.
+    test_distance *= unsafe { *f.ce_scale };
+    test_distance *= test_distance;
+    // SAFETY: maxclients describes the array at *clients on this server.
+    let count = unsafe { *f.maxclients };
+    for i in 0..count {
+        // SAFETY: the loop bounds select an existing client. Reload the base
+        // after any previous write and use the target's client_t offsets.
+        let client = unsafe { (*f.clients).add(i as usize * f.client_size) };
+        // SAFETY: active is an initialized int-sized qboolean.
+        let active = unsafe { *client.add(f.client_active).cast::<c_int>() };
+        if active == 0 {
+            continue;
+        }
+        // SAFETY: only active clients have a live edict. Copy its origin, not
+        // a reference that would survive a message callback.
+        let at = unsafe {
+            let edict = *client.add(f.client_edict).cast::<*mut u8>();
+            *edict.add(f.edict_origin).cast::<Vec3>()
+        };
+        if logic::outside(at, origin, test_distance) {
+            continue;
+        }
+        // SAFETY: datagram is the active client's embedded sizebuf; ce_max_size
+        // points to a server cvar, read anew for each recipient.
+        let (sb, limit) = unsafe {
+            (client.add(f.client_datagram).cast::<SizeBufC>(), *f.ce_max_size)
+        };
+        // SAFETY: the embedded datagram is initialized for an active client.
+        if limit > 0.0 && unsafe { (*sb).cursize } as c_float > limit {
+            continue;
+        }
+        // SAFETY: delivery uses this client's writable datagram.
+        let status = logic::encode(unsafe { Message::new(sb) }, idx, e);
+        if !matches!(status, EffectStatus::Ok) {
+            return status;
         }
     }
     EffectStatus::Ok
 }
 
-/// `SV_UpdateEffects`: every live effect, to a client that has just
-/// connected.
+/// Send every live effect to a newly connected client.
+///
+/// # Safety
+/// Called on the server thread with initialized effects and clients (including
+/// active edicts) and a writable sizebuf that stays live through MSG writes.
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
-    for idx in 0..facts().max_effects {
-        if etype(slot(idx)) != 0 {
-            let status = send_effect(sb, idx);
+    // SAFETY: serialized access to the server's live table per caller.
+    let table = unsafe { Table::new() };
+    for (idx, e) in table.iter() {
+        if e.get(facts().kind) != 0 {
+            // SAFETY: the client and buffer contract above covers each send.
+            let status = unsafe { send_effect(sb, idx, e) };
             if !matches!(status, EffectStatus::Ok) {
                 return status;
             }
@@ -470,103 +553,33 @@ pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
     EffectStatus::Ok
 }
 
-/// `SV_ParseEffect`: PF_starteffect.  Takes the first free or expired slot,
-/// fills it from the QuakeC parameters, returns its index to QC and sends
-/// it.
+/// # Safety
+/// As for SvEffect_Update, with live QC argument and return slots for the
+/// current PF_starteffect invocation.
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
     let f = facts();
-    let effect = byte_f(*parm(0));
-
-    let Some((idx, e)) = init::start(f.e_type, f.e_expire_time) else {
+    // SAFETY: the caller supplies the current VM and serialized effects.
+    let (p, table) = unsafe { (Params::new(), Table::new()) };
+    let effect = byte_f(p.float(0));
+    let Some((idx, e)) = init::start(table) else {
         return EffectStatus::Full;
     };
-    match effect as c_int {
-        CE_RAIN => init::rain(e),
-        CE_SNOW => {
-            copy_parm_vec(1, e, f.rain_min_org);
-            copy_parm_vec(2, e, f.rain_max_org);
-            *int_at(e, f.rain_flags) = cvt_c(*parm(3));
-            copy_parm_vec(4, e, f.rain_dir);
-            *int_at(e, f.rain_count) = cvt_c(*parm(5));
-            *float_at(e, f.rain_next_time) = 0.0;
-        }
-        CE_FOUNTAIN => init::fountain(e),
-        CE_QUAKE => init::quake(e),
-        smoke_qc!() => init::smoke(e),
-        smoke_mp!() => init::smoke_mp(e),
-        explosion!() => init::puff(e, f.smoke_origin),
-        flash!() => init::puff(e, f.flash_origin),
-        CE_RIDER_DEATH => copy_parm_vec(1, e, f.rd_origin),
-        CE_GRAVITYWELL => {
-            copy_parm_vec(1, e, f.rd_origin);
-            *int_at(e, f.rd_color) = cvt_c(*parm(2));
-            *float_at(e, f.rd_lifetime) = *parm(3);
-        }
-        CE_TELEPORTERPUFFS => init::puff(e, f.tele_origin),
-        CE_TELEPORTERBODY => init::body(e, f.tele_origin, f.tele_velocity, f.tele_skinnum),
-        CE_BONESHARD | CE_BONESHRAPNEL => init::spinning_missile(e),
-        CE_CHUNK => {
-            copy_parm_vec(1, e, f.chunk_origin);
-            *e.add(f.chunk_type) = byte_f(*parm(2));
-            copy_parm_vec(3, e, f.chunk_src_vel);
-            *e.add(f.chunk_num_chunks) = byte_f(*parm(4));
-            expire_in(e, 12.0);
-        }
-        _ => return EffectStatus::BadParse,
+    if !init::fill(p, e, effect as c_int, || logic::fill(p, e, effect as c_int)) {
+        return EffectStatus::BadParse;
     }
-
-    // #1158: stored once the type is known, so a bad one claims no slot.
-    *int_at(e, f.e_type) = effect as c_int;
-    *g_float(f.ofs_return) = idx as c_float;
-
-    send_effect(sb, idx)
-}
-
-// ---- the savegame -------------------------------------------------------------------
-
-#[path = "sv_effect_save.rs"]
-mod save;
-
-pub(crate) use self::save::FileResult;
-use self::save::{floats, FileStatus, Saved};
-use self::CFile as File;
-
-const OTHER_SPINNING_MISSILE: c_int = CE_BONESHARD;
-
-unsafe fn teleporter_offsets() -> (usize, usize, usize) {
-    let f = facts();
-    (f.tele_origin, f.tele_velocity, f.tele_skinnum)
-}
-
-unsafe fn variant_fields(kind: c_int, visit: &mut impl FnMut(Saved)) -> bool {
-    let f = facts();
-    match kind {
-        CE_SNOW => {
-            floats(visit, f.rain_min_org, 3);
-            floats(visit, f.rain_max_org, 3);
-            visit(Saved::Int(f.rain_flags));
-            floats(visit, f.rain_dir, 3);
-            visit(Saved::Int(f.rain_count));
-        }
-        CE_GRAVITYWELL => {
-            floats(visit, f.rd_origin, 3);
-            visit(Saved::GravityColor(f.rd_color));
-            visit(Saved::FloatLine(f.rd_lifetime));
-        }
-        CE_CHUNK => {
-            floats(visit, f.chunk_origin, 3);
-            visit(Saved::Byte(f.chunk_type));
-            floats(visit, f.chunk_src_vel, 3);
-            visit(Saved::Byte(f.chunk_num_chunks));
-        }
-        _ => return false,
-    }
-    true
+    // #1158: a bad type claims no slot and sets no return value.
+    e.set(f.kind, effect as c_int);
+    p.result(idx as c_float);
+    // SAFETY: the same client and sizebuf obligations as SvEffect_Update.
+    unsafe { send_effect(sb, idx, e) }
 }
 
 // The host owns the FILE, including on cancellation. The isolated replay
 // needs the same diagnostic after the codec has returned to its C caller.
+/// # Safety
+/// For a formatted diagnostic, text points to 128 writable bytes. The returned
+/// pointer is either null, a static string or valid only as long as text.
 #[cfg_attr(not(feature = "host_save"), no_mangle)]
 pub(crate) unsafe extern "C" fn effect_file_error(
     result: FileResult, writing: c_int, text: *mut [c_char; 128],
@@ -583,78 +596,79 @@ pub(crate) unsafe extern "C" fn effect_file_error(
         BadType => return c"SV_LoadEffects: bad type".as_ptr(),
         MissingCount | BadCount => return c"SV_LoadEffects: missing or invalid effect count".as_ptr(),
         MissingIndex | BadIndex => return c"SV_LoadEffects: bad index".as_ptr(),
-        MissingStyle => q_snprintf(buf, 128, c"Truncated savefile: missing light style %d".as_ptr(), i),
+        MissingStyle => {
+            // SAFETY: the caller provides 128 bytes and i matches %d.
+            unsafe { q_snprintf(buf, 128, c"Truncated savefile: missing light style %d".as_ptr(), i) }
+        }
         EarlyHeader => {
             let suffix = if i == 64 { c" (jsHexen2 layout)" } else { c"" };
-            q_snprintf(buf, 128, c"Incompatible version-5 save: %d light styles, expected %d%s".as_ptr(),
-                       i, facts().max_lightstyles, suffix.as_ptr())
+            // SAFETY: two C ints and a static NUL-terminated suffix match
+            // %d%d%s; q_snprintf is bounded by the caller's storage.
+            unsafe {
+                q_snprintf(buf, 128, c"Incompatible version-5 save: %d light styles, expected %d%s".as_ptr(),
+                           i, facts().max_lightstyles, suffix.as_ptr())
+            }
         }
-        Malformed => q_snprintf(buf, 128, c"SV_LoadEffects: truncated or malformed effect %d".as_ptr(), i),
+        Malformed => {
+            // SAFETY: the caller provides 128 bytes and i matches %d.
+            unsafe { q_snprintf(buf, 128, c"SV_LoadEffects: truncated or malformed effect %d".as_ptr(), i) }
+        }
     };
     buf
 }
 
-/// `SV_SaveEffects`: the live effects as savegame text.
+/// # Safety
+/// fh is a writable FILE owned by the caller. The server thread serializes
+/// access to the initialized effect table until the stream writes finish.
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_Save(fh: *mut CFile) -> FileResult {
-    let f = facts();
-    save::write(fh, f.e_type, f.e_expire_time, *f.protocol > f.raven_111)
+    // SAFETY: the caller owns the writable stream and the live table.
+    let (output, table) = unsafe { (save::Output::new(fh), Table::new()) };
+    save::write(output, table, protocol() > facts().raven_111)
 }
 
-/// The NUL-terminated `s` is "Effects:".
+/// # Safety
+/// s points at the successful, NUL-terminated %32767s scan.
 unsafe fn is_effects_header(s: *const c_char) -> bool {
-    let want = b"Effects:\0";
-    for (i, &w) in want.iter().enumerate() {
-        if *s.add(i) as u8 != w {
+    for (i, &w) in b"Effects:\0".iter().enumerate() {
+        // SAFETY: every previous match was non-NUL; stop at the first
+        // mismatch or the matching terminator, even for short strings.
+        if unsafe { *s.add(i) } as u8 != w {
             return false;
         }
     }
     true
 }
 
-/// `SV_LoadLightstyles`: the MAX_LIGHTSTYLES light styles before a map
-/// save's "Effects:" line, into the hunk.  Refuses a save that runs out
-/// first, and names jsHexen2's 64-style layout.  `str_` is the caller's
-/// 32768-byte buffer.
+/// # Safety
+/// The server thread owns the live hunk and MAX_LIGHTSTYLES pointer array.
+/// f_ is a readable FILE and str_ is disjoint writable storage for 32768 bytes.
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_LoadLightstyles(f_: *mut CFile, str_: *mut c_char) -> FileResult {
     let f = facts();
     for i in 0..f.max_lightstyles {
-        if fscanf(f_, c"%32767s\n".as_ptr(), str_) != 1 {
+        // SAFETY: the field width leaves room for the terminating NUL.
+        if unsafe { fscanf(f_, c"%32767s\n".as_ptr(), str_) } != 1 {
             return FileStatus::MissingStyle.at(i);
         }
-        if is_effects_header(str_) {
+        // SAFETY: the scan succeeded, including termination.
+        if unsafe { is_effects_header(str_) } {
             return FileStatus::EarlyHeader.at(i);
         }
-        *f.lightstyles.add(i as usize) = Hunk_Strdup(str_, c"lightstyles".as_ptr());
+        // SAFETY: both strings are terminated; no borrow crosses the hunk call.
+        let style = unsafe { Hunk_Strdup(str_, c"lightstyles".as_ptr()) };
+        // SAFETY: the loop bounds are the target's lightstyle array extent.
+        unsafe { *f.lightstyles.add(i as usize) = style };
     }
     FileStatus::Ok.at(-1)
 }
 
-// Unlike the body tail, old smoke records look for a line break immediately
-// after frame length. Otherwise consume one separator before scanning the frame.
-unsafe fn load_smoke_frame(fh: *mut CFile, e: *mut u8) -> c_int {
-    let f = facts();
-    let mut c = fgetc(fh); // read one char, see what it is
-    if c == b'\n' as c_int || c == b'\r' as c_int {
-        // 1.11 style
-        *float_at(e, f.smoke_frame) = 0.0;
-        // past the line ends, then one char back
-        while feof(fh) == 0 && (c == b'\n' as c_int || c == b'\r' as c_int) {
-            c = fgetc(fh);
-        }
-        if feof(fh) == 0 {
-            ungetc(c, fh);
-        }
-        0
-    } else {
-        (fscanf(fh, c" %f\n".as_ptr(), float_at(e, f.smoke_frame)) != 1) as c_int
-    }
-}
-
-/// `SV_LoadEffects`: the effects of a map save, after the light styles.
+/// # Safety
+/// fh is a readable FILE owned by the caller, positioned after light styles.
+/// The server thread has exclusive use of the writable effect table.
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_Load(fh: *mut CFile) -> FileResult {
-    let f = facts();
-    save::read(fh, f.e_type, f.e_expire_time)
+    // SAFETY: the caller provides a live stream and serialized table access.
+    let (input, table) = unsafe { (save::Input::new(fh), Table::new()) };
+    save::read(input, table)
 }

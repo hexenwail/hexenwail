@@ -65,11 +65,11 @@ animation@HW direction@if hw != 0 && !back@if hw == 0 && !back
 animation@last status@if *frame == end { 2.0 }@if *frame == end { 1.0 }
 animation@weapon wrap@return 2.0; // wrapped@return 1.0; // wrapped
 animation@negative clamp@if *v > r { *v = r; }@else if *v > r { *v = r; }
-animation@draw order@(*random)[i]@(*random)[2-i]
-animation@basis axis@(*up)[i] * scale[2]@(*up)[i] * scale[1]
-animation@slope sign@dot(*new, *right) < 0.0@dot(*new, *right) > 0.0
+animation@draw order@random[i]@random[2-i]
+animation@basis axis@up[i] * scale[2]@up[i] * scale[1]
+animation@slope sign@dot(new, right) < 0.0@dot(new, right) > 0.0
 animation@sample slash@ | b'/'@
-animation@entry case@name.eq_ignore_ascii_case(CStr::from_ptr(row.name).to_bytes())@name == CStr::from_ptr(row.name).to_bytes()
+animation@entry case@name.eq_ignore_ascii_case(binding)@name == binding
 MUTANTS
 (( survived == 0 )) || { echo "FAIL: $survived of $count survived"; exit 1; }
 echo "PASS: all $count mutants killed"

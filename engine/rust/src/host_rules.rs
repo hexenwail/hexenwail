@@ -5,6 +5,8 @@
 // Copyright (C) 2005-2012  O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
+#![deny(unsafe_op_in_unsafe_fn)]
+
 use crate::cmd::{cmd_source, SRC_COMMAND};
 use crate::host_commands::Host_InitCommands;
 use crate::cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetCallback};
@@ -50,13 +52,41 @@ pub static mut pausable: CvarC = CvarC::new(c"pausable", c"1", 0);
 #[no_mangle]
 pub static mut temp1: CvarC = CvarC::new(c"temp1", c"0", 0);
 
+mod rules {
+    #![forbid(unsafe_code)]
+    use core::ffi::CStr;
+
+    pub(super) fn connected_time(now: f64, connected: f64) -> (i32, i32, i32) {
+        let seconds = (now - connected) as i32;
+        (seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
+
+    pub(super) fn ping_ms(samples: &[f32]) -> i32 {
+        let mean = samples.iter().sum::<f32>() / samples.len() as f32;
+        (mean * 1000.0) as i32
+    }
+
+    pub(super) fn toggle_pause(previous: i32) -> (i32, &'static CStr) {
+        let paused = previous ^ 1;
+        (paused, if paused != 0 { c"paused" } else { c"unpaused" })
+    }
+}
+
+/// # Safety
+/// Run on the host thread with a registered cvar whose name and current
+/// string remain valid until the broadcast has formatted them.
 pub(crate) unsafe extern "C" fn Host_Callback_Notify(var: *mut CvarC) {
-    if sv.active != 0 {
-        SV_BroadcastPrintf(
-            c"\"%s\" changed to \"%s\"\n".as_ptr(),
-            (*var).name,
-            (*var).string,
-        );
+    // SAFETY: the cvar callback runs serialized with changes to sv.
+    if unsafe { sv.active } != 0 {
+        // SAFETY: pass the two live C strings directly, without borrowing
+        // the cvar across the broadcast.
+        unsafe {
+            SV_BroadcastPrintf(
+                c"\"%s\" changed to \"%s\"\n".as_ptr(),
+                (*var).name,
+                (*var).string,
+            );
+        }
     }
 }
 
@@ -75,6 +105,10 @@ extern "C" {
     static mut sys_nostdout: CvarC;
 }
 
+/// # Safety
+/// Run during host command dispatch with a current client for remote
+/// commands. The host retains its slots for the report; active clients
+/// have live sockets and edicts. Output must consume strings synchronously.
 #[no_mangle]
 pub unsafe extern "C" fn Host_Status_f() {
     use crate::net_main_h2::{NET_QSocketGetAddressString, NET_QSocketGetTime};
@@ -84,12 +118,16 @@ pub unsafe extern "C" fn Host_Status_f() {
         static mut tcpipAvailable: i32;
         static mut my_tcpip_address: [c_char; 64];
     }
-    let print: unsafe extern "C" fn(u32, *const c_char, ...) = if cmd_source == SRC_COMMAND {
-        if sv.active == 0 {
+    // SAFETY: command dispatch owns the source and current server state.
+    let print: unsafe extern "C" fn(u32, *const c_char, ...) = if unsafe { cmd_source } == SRC_COMMAND {
+        // SAFETY: no intervening callback can change the active flag.
+        if unsafe { sv.active } == 0 {
             #[cfg(feature = "h2ded_target")]
-            CON_Printf(PRINT_NORMAL, c"Server not active\n".as_ptr());
+            // SAFETY: fixed diagnostic with no conversions.
+            unsafe { CON_Printf(PRINT_NORMAL, c"Server not active\n".as_ptr()) };
             #[cfg(not(feature = "h2ded_target"))]
-            crate::host_client_commands::forward_to_server();
+            // SAFETY: forward the current local command without borrowing its tokens.
+            unsafe { crate::host_client_commands::forward_to_server() };
             return;
         }
         CON_Printf
@@ -97,81 +135,112 @@ pub unsafe extern "C" fn Host_Status_f() {
         SV_ClientPrintf
     };
     let precision = if cfg!(feature = "h2ded_target") { 2 } else { 4 };
-    print(
-        PRINT_NORMAL,
-        c"host:    %s\n".as_ptr(),
-        crate::cvar::Cvar_VariableString(c"hostname".as_ptr()),
-    );
-    print(
-        PRINT_NORMAL,
-        c"version: %4.*f\n".as_ptr(),
-        precision,
-        crate::sv_main_connect::ENGINE_VERSION,
-    );
-    if tcpipAvailable != 0 {
+    // SAFETY: both print targets are live in their respective dispatch
+    // contexts. The hostname lookup returns a C string; precision is int
+    // and the engine version is double.
+    unsafe {
         print(
             PRINT_NORMAL,
-            c"tcp/ip:  %s\n".as_ptr(),
-            (&raw const my_tcpip_address).cast::<c_char>(),
+            c"host:    %s\n".as_ptr(),
+            crate::cvar::Cvar_VariableString(c"hostname".as_ptr()),
+        );
+        print(
+            PRINT_NORMAL,
+            c"version: %4.*f\n".as_ptr(),
+            precision,
+            crate::sv_main_connect::ENGINE_VERSION,
         );
     }
-    print(
-        PRINT_NORMAL,
-        c"map:     %s\n".as_ptr(),
-        (&raw const sv.name).cast::<c_char>(),
-    );
-    print(
-        PRINT_NORMAL,
-        c"players: %i active (%i max)\n\n".as_ptr(),
-        net_activeconnections,
-        svs.maxclients,
-    );
-    for i in 0..svs.maxclients {
-        let client = svs.clients.add(i as usize);
-        if (*client).active == 0 {
+    // SAFETY: the network layer publishes a terminated address when available.
+    if unsafe { tcpipAvailable } != 0 {
+        // SAFETY: only the raw pointer is passed to synchronous formatting.
+        unsafe {
+            print(PRINT_NORMAL, c"tcp/ip:  %s\n".as_ptr(), (&raw const my_tcpip_address).cast::<c_char>());
+        }
+    }
+    // SAFETY: the map name is terminated; fetch the two integer counts
+    // after printing it in case output reentered the host.
+    unsafe {
+        print(PRINT_NORMAL, c"map:     %s\n".as_ptr(), (&raw const sv.name).cast::<c_char>());
+        print(
+            PRINT_NORMAL,
+            c"players: %i active (%i max)\n\n".as_ptr(),
+            net_activeconnections,
+            svs.maxclients,
+        );
+    }
+    // SAFETY: the host retains this many initialized client slots.
+    let count = unsafe { svs.maxclients };
+    for i in 0..count {
+        // SAFETY: i is bounded by the server allocation.
+        let client = unsafe { svs.clients.add(i as usize) };
+        // SAFETY: all slots have an initialized active flag.
+        if unsafe { (*client).active } == 0 {
             continue;
         }
-        let socket = (*client).netconnection;
-        let seconds = (net_time - NET_QSocketGetTime(socket)) as i32;
-        print(
-            PRINT_NORMAL,
-            c"#%-2u %-16.16s  %3i  %2i:%02i:%02i\n".as_ptr(),
-            i as u32 + 1,
-            (*client).name.as_ptr(),
-            (*(*client).edict).v.frags as i32,
-            seconds / 3600,
-            seconds / 60 % 60,
-            seconds % 60,
-        );
-        print(
-            PRINT_NORMAL,
-            c"   %s\n".as_ptr(),
-            NET_QSocketGetAddressString(socket),
-        );
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn Host_Ping_f() {
-    if !crate::host_cheats::player_command() {
-        return;
-    }
-    SV_ClientPrintf(0, c"Client ping times:\n".as_ptr());
-    for i in 0..svs.maxclients {
-        let client = svs.clients.add(i as usize);
-        if (*client).active != 0 {
-            let samples = &(*client).ping_times;
-            let mean = samples.iter().sum::<f32>() / samples.len() as f32;
-            SV_ClientPrintf(
-                0,
-                c"%4i %s\n".as_ptr(),
-                (mean * 1000.0) as i32,
-                (*client).name.as_ptr(),
+        // SAFETY: the active slot has a live connection and player edict.
+        // The socket getter reads only the connection timestamp.
+        let (now, connected, frags) = unsafe {
+            (net_time, NET_QSocketGetTime((*client).netconnection), (*(*client).edict).v.frags as i32)
+        };
+        let (hours, minutes, seconds) = rules::connected_time(now, connected);
+        // SAFETY: the name field holds at least 16 bytes. Pass scalars and
+        // a raw pointer, not a borrow of a slot output can mutate.
+        unsafe {
+            print(
+                PRINT_NORMAL,
+                c"#%-2u %-16.16s  %3i  %2i:%02i:%02i\n".as_ptr(),
+                i as u32 + 1,
+                (&raw const (*client).name).cast::<c_char>(),
+                frags,
+                hours,
+                minutes,
+                seconds,
+            );
+        }
+        // SAFETY: reacquire the live socket after printing. Its address is
+        // a terminated string consumed immediately by the selected target.
+        unsafe {
+            print(
+                PRINT_NORMAL,
+                c"   %s\n".as_ptr(),
+                NET_QSocketGetAddressString((*client).netconnection),
             );
         }
     }
 }
 
+/// # Safety
+/// Run in host command dispatch with a live requesting client for remote
+/// commands and initialized slots for the duration of the report.
+#[no_mangle]
+pub unsafe extern "C" fn Host_Ping_f() {
+    // SAFETY: command dispatch owns the source and any forwarding tokens.
+    if !unsafe { crate::host_cheats::player_command() } {
+        return;
+    }
+    // SAFETY: the request now has a current client for the reply.
+    unsafe { SV_ClientPrintf(0, c"Client ping times:\n".as_ptr()) };
+    // SAFETY: read the retained slot count after the output callback.
+    let count = unsafe { svs.maxclients };
+    for i in 0..count {
+        // SAFETY: i is in the initialized portion of the client array.
+        let client = unsafe { svs.clients.add(i as usize) };
+        // SAFETY: the host owns the slot throughout dispatch.
+        if unsafe { (*client).active } != 0 {
+            // SAFETY: only borrow the initialized sample array for arithmetic.
+            let ping = rules::ping_ms(unsafe { &(*client).ping_times });
+            // SAFETY: the slot's terminated name is consumed synchronously.
+            unsafe {
+                SV_ClientPrintf(0, c"%4i %s\n".as_ptr(), ping, (&raw const (*client).name).cast::<c_char>());
+            }
+        }
+    }
+}
+
+/// # Safety
+/// Run during host command dispatch. A player request requires a current
+/// player edict, loaded VM and live server reliable datagram.
 #[no_mangle]
 pub unsafe extern "C" fn Host_Pause_f() {
     use crate::msg_io::MSG_WriteByte;
@@ -180,29 +249,39 @@ pub unsafe extern "C" fn Host_Pause_f() {
         fn PR_GetString(num: i32) -> *const c_char;
     }
     const SVC_SETPAUSE: i32 = 24;
-    if !crate::host_cheats::player_command() {
+    // SAFETY: command dispatch owns the source and any forwarding tokens.
+    if !unsafe { crate::host_cheats::player_command() } {
         return;
     }
-    if pausable.integer == 0 {
-        SV_ClientPrintf(0, c"Pause not allowed.\n".as_ptr());
+    // SAFETY: the registered cvar is read on the host thread.
+    if unsafe { pausable.integer } == 0 {
+        // SAFETY: the player request has a live output client.
+        unsafe { SV_ClientPrintf(0, c"Pause not allowed.\n".as_ptr()) };
         return;
     }
-    sv.paused ^= 1;
-    let action = if sv.paused != 0 {
-        c"paused"
-    } else {
-        c"unpaused"
-    };
-    SV_BroadcastPrintf(
-        c"%s %s the game\n".as_ptr(),
-        PR_GetString((*sv_player).v.netname),
-        action.as_ptr(),
-    );
-    let message = &raw mut sv.map.reliable_datagram;
-    MSG_WriteByte(message, SVC_SETPAUSE);
-    MSG_WriteByte(message, sv.paused);
+    // SAFETY: the host owns the live server's pause flag.
+    let (paused, action) = rules::toggle_pause(unsafe { sv.paused });
+    // SAFETY: commit before the VM lookup. Both strings are consumed by
+    // formatting; no reference to VM or player storage crosses the call.
+    unsafe {
+        sv.paused = paused;
+        SV_BroadcastPrintf(
+            c"%s %s the game\n".as_ptr(),
+            PR_GetString((*sv_player).v.netname),
+            action.as_ptr(),
+        );
+    }
+    // SAFETY: acquire the current datagram after broadcast. Each byte write
+    // handles overflow independently; read the current flag after the opcode.
+    unsafe {
+        let message = &raw mut sv.map.reliable_datagram;
+        MSG_WriteByte(message, SVC_SETPAUSE);
+        MSG_WriteByte(message, sv.paused);
+    }
 }
 
+/// # Safety
+/// Invoke on the host thread with the console available.
 unsafe extern "C" fn version() {
     const MESSAGE: &str = concat!(
         "Hexenwail ",
@@ -211,32 +290,40 @@ unsafe extern "C" fn version() {
         env!("ENGINE_VERSION"),
         ")\n\0"
     );
-    CON_Printf(
-        crate::server_client_h2::PRINT_NORMAL,
-        c"%s".as_ptr(),
-        MESSAGE.as_ptr().cast::<c_char>(),
-    );
+    // SAFETY: the static message is terminated and matches the single %s.
+    unsafe { CON_Printf(PRINT_NORMAL, c"%s".as_ptr(), MESSAGE.as_ptr().cast::<c_char>()) };
 }
 
+/// # Safety
+/// Run on the host thread with live map state and console output.
 unsafe extern "C" fn mapname() {
-    let name = if sv.active != 0 {
-        (&raw const sv.name).cast::<c_char>()
-    } else {
-        core::ptr::null()
+    // SAFETY: the active flag selects the server's terminated map name.
+    let name = unsafe {
+        if sv.active != 0 {
+            (&raw const sv.name).cast::<c_char>()
+        } else {
+            core::ptr::null()
+        }
     };
     #[cfg(not(feature = "h2ded_target"))]
     let name = if name.is_null() {
-        crate::cl_storage::connected_map()
+        // SAFETY: the client supplies a terminated name or null.
+        unsafe { crate::cl_storage::connected_map() }
     } else {
         name
     };
     if name.is_null() {
-        CON_Printf(PRINT_NORMAL, c"no map loaded\n".as_ptr());
+        // SAFETY: literal diagnostic with no conversions.
+        unsafe { CON_Printf(PRINT_NORMAL, c"no map loaded\n".as_ptr()) };
     } else {
-        CON_Printf(PRINT_NORMAL, c"\"mapname\" is \"%s\"\n".as_ptr(), name);
+        // SAFETY: no callbacks intervene between selection and formatting.
+        unsafe { CON_Printf(PRINT_NORMAL, c"\"mapname\" is \"%s\"\n".as_ptr(), name) };
     }
 }
 
+/// # Safety
+/// Run once on the host thread after command, cvar and filesystem setup,
+/// with live startup arguments and hunk storage for the client slots.
 #[no_mangle]
 pub unsafe extern "C" fn Host_InitLocal() {
     use crate::cmd::Cmd_AddCommand;
@@ -247,69 +334,100 @@ pub unsafe extern "C" fn Host_InitLocal() {
     extern "C" {
         static mut sys_throttle: CvarC;
     }
+    // SAFETY: the command registry is open and retains only static names
+    // and host-thread callbacks. Localization follows command registration.
+    unsafe {
+        #[cfg(not(feature = "h2ded_target"))]
+        Cmd_AddCommand(c"saveconfig".as_ptr(), Some(crate::host_config::save_config));
+        Cmd_AddCommand(c"version".as_ptr(), Some(version));
+        #[cfg(feature = "h2ded_target")]
+        Cmd_AddCommand(c"mapname".as_ptr(), Some(mapname));
+        Host_InitCommands();
+        crate::localization::LOC_Init();
+    }
+    // SAFETY: the cvar registry takes process-lifetime pointers exactly once.
+    unsafe {
+        Cvar_RegisterVariable(&raw mut developer);
+        Cvar_RegisterVariable(&raw mut map_checks);
+    }
     #[cfg(not(feature = "h2ded_target"))]
-    Cmd_AddCommand(c"saveconfig".as_ptr(), Some(crate::host_config::save_config));
-    Cmd_AddCommand(c"version".as_ptr(), Some(version));
-    #[cfg(feature = "h2ded_target")]
-    Cmd_AddCommand(c"mapname".as_ptr(), Some(mapname));
-    Host_InitCommands();
-    crate::localization::LOC_Init();
-    Cvar_RegisterVariable(&raw mut developer);
-    Cvar_RegisterVariable(&raw mut map_checks);
-    #[cfg(not(feature = "h2ded_target"))]
-    {
+    // SAFETY: map_checks is registered; the client owns the save cvars.
+    unsafe {
         Cvar_SetCallback(&raw mut map_checks, Some(map_checks_changed));
         Cvar_RegisterVariable(&raw mut sv_autosave);
         Cvar_RegisterVariable(&raw mut sv_autosave_interval);
         Cvar_RegisterVariable(&raw mut sv_autoload);
     }
-    if COM_CheckParm(c"-developer".as_ptr()) != 0 {
-        crate::cvar::Cvar_Set(c"developer".as_ptr(), c"1".as_ptr());
-        crate::cvar::Cvar_LockVar(c"developer".as_ptr());
+    // SAFETY: startup argv remains live and the option name is terminated.
+    if unsafe { COM_CheckParm(c"-developer".as_ptr()) } != 0 {
+        // SAFETY: developer was registered above. Lock its command-line
+        // value until the startup scripts have finished.
+        unsafe {
+            crate::cvar::Cvar_Set(c"developer".as_ptr(), c"1".as_ptr());
+            crate::cvar::Cvar_LockVar(c"developer".as_ptr());
+        }
     }
-    Cvar_RegisterVariable(&raw mut sys_nostdout);
+    // SAFETY: each platform supplies static storage for its system cvars.
+    unsafe {
+        Cvar_RegisterVariable(&raw mut sys_nostdout);
+        #[cfg(not(feature = "h2ded_target"))]
+        Cvar_RegisterVariable(&raw mut sys_throttle);
+        Cvar_RegisterVariable(&raw mut sys_ticrate);
+    }
     #[cfg(not(feature = "h2ded_target"))]
-    Cvar_RegisterVariable(&raw mut sys_throttle);
-    Cvar_RegisterVariable(&raw mut sys_ticrate);
-    #[cfg(not(feature = "h2ded_target"))]
-    {
+    // SAFETY: static render cvars, with the tick callback installed only
+    // after the registry has initialized its backing variable.
+    unsafe {
         static mut ADAPTIVE: CvarC = CvarC::new(c"sys_adaptive", c"1", crate::cvar::CVAR_ARCHIVE);
         Cvar_RegisterVariable(&raw mut ADAPTIVE);
         Cvar_RegisterVariable(&raw mut sv_physfps);
         Cvar_SetCallback(&raw mut sv_physfps, Some(tick_changed));
         Cvar_RegisterVariable(&raw mut cl_fixangle_hold);
     }
-    Cvar_RegisterVariable(&raw mut host_framerate);
-    Cvar_RegisterVariable(&raw mut host_timescale);
+    // SAFETY: both frame cvars have static storage owned by the host.
+    unsafe {
+        Cvar_RegisterVariable(&raw mut host_framerate);
+        Cvar_RegisterVariable(&raw mut host_timescale);
+    }
     #[cfg(not(feature = "h2ded_target"))]
-    {
+    // SAFETY: client commands, names and render cvars outlive the registry.
+    unsafe {
         Cmd_AddCommand(c"writeconfig".as_ptr(), Some(crate::host_config::write_config));
         Cmd_AddCommand(c"mapname".as_ptr(), Some(mapname));
         Cvar_RegisterVariable(&raw mut host_maxfps);
         Cvar_RegisterVariable(&raw mut host_speeds);
     }
-    Cvar_RegisterVariable(&raw mut serverprofile);
-    Cvar_RegisterVariable(&raw mut fraglimit);
-    Cvar_RegisterVariable(&raw mut timelimit);
-    Cvar_RegisterVariable(&raw mut teamplay);
-    Cvar_SetCallback(&raw mut fraglimit, Some(Host_Callback_Notify));
-    Cvar_SetCallback(&raw mut timelimit, Some(Host_Callback_Notify));
-    Cvar_SetCallback(&raw mut teamplay, Some(Host_Callback_Notify));
-    Cvar_RegisterVariable(&raw mut samelevel);
-    Cvar_RegisterVariable(&raw mut noexit);
-    Cvar_RegisterVariable(&raw mut campaign);
-    Cvar_RegisterVariable(&raw mut horde);
-    Cvar_SetCallback(&raw mut noexit, Some(Host_Callback_Notify));
-    Cvar_RegisterVariable(&raw mut skill);
+    // SAFETY: static gameplay cvars. Install notification callbacks only
+    // after their variables have live registry strings.
+    unsafe {
+        Cvar_RegisterVariable(&raw mut serverprofile);
+        Cvar_RegisterVariable(&raw mut fraglimit);
+        Cvar_RegisterVariable(&raw mut timelimit);
+        Cvar_RegisterVariable(&raw mut teamplay);
+        Cvar_SetCallback(&raw mut fraglimit, Some(Host_Callback_Notify));
+        Cvar_SetCallback(&raw mut timelimit, Some(Host_Callback_Notify));
+        Cvar_SetCallback(&raw mut teamplay, Some(Host_Callback_Notify));
+        Cvar_RegisterVariable(&raw mut samelevel);
+        Cvar_RegisterVariable(&raw mut noexit);
+        Cvar_RegisterVariable(&raw mut campaign);
+        Cvar_RegisterVariable(&raw mut horde);
+        Cvar_SetCallback(&raw mut noexit, Some(Host_Callback_Notify));
+        Cvar_RegisterVariable(&raw mut skill);
+    }
     #[cfg(not(feature = "h2ded_target"))]
-    {
+    // SAFETY: these client-specific variables also have static storage.
+    unsafe {
         Cvar_RegisterVariable(&raw mut crate::host_stats::cl_titlestats);
         Cvar_RegisterVariable(&raw mut startmap);
     }
-    Cvar_RegisterVariable(&raw mut coop);
-    Cvar_RegisterVariable(&raw mut deathmatch);
-    Cvar_RegisterVariable(&raw mut randomclass);
-    Cvar_RegisterVariable(&raw mut pausable);
-    Cvar_RegisterVariable(&raw mut temp1);
-    crate::sv_main_init::Host_FindMaxClients();
+    // SAFETY: register the remaining static rules before selecting the
+    // mode and allocating clients from the initialized host hunk.
+    unsafe {
+        Cvar_RegisterVariable(&raw mut coop);
+        Cvar_RegisterVariable(&raw mut deathmatch);
+        Cvar_RegisterVariable(&raw mut randomclass);
+        Cvar_RegisterVariable(&raw mut pausable);
+        Cvar_RegisterVariable(&raw mut temp1);
+        crate::sv_main_init::Host_FindMaxClients();
+    }
 }

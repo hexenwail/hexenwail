@@ -155,6 +155,12 @@ int Host_TryInput (double hold)
 		       CL_RestoreFixAngle (hold));
 }
 int Host_TryScreen (void) { HOST_CALLBACK (SCR_UpdateScreen ()); }
+int Host_TryModalMessage (const char *text, float timeout, int *out)
+{
+	/* Both redraws and the event pump may abort the calling command. */
+	HOST_CALLBACK (int answer = SCR_ModalMessage (text, timeout);
+		       if (host_failure == HOST_OK) *out = answer);
+}
 int Host_TryAudio (void)
 {
 	HOST_CALLBACK (BGM_Update ();
