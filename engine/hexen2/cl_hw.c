@@ -16,7 +16,6 @@
 
 /* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
 extern int HWCL_TryParticles (int service, int (*map)(int));
-extern int CL_PlayerColorRamp (int color);
 extern int HWCL_TryStatic (void);
 extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadViewAngles (vec3_t angles);
@@ -191,79 +190,11 @@ typedef struct
 
 static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
-static int HWCL_ClampPlayerClass (int playerclass)
-{
-	if (playerclass < 1 || playerclass > MAX_PLAYER_CLASS)
-		return 1;
-	return playerclass;
-}
-
-static void HWCL_NormalizeSkinName (char *dst, const char *src)
-{
-	char *extension;
-	char *slash;
-	size_t i;
-
-	if (!src || !src[0] || src[0] == '.' || strstr (src, "..") ||
-			strchr (src, '\\'))
-	{
-		q_strlcpy (dst, "base", MAX_QPATH);
-		return;
-	}
-
-	for (i = 0; src[i] && i < MAX_QPATH - 1; i++)
-	{
-		unsigned char c = (unsigned char)src[i];
-
-		if (c < 0x20 || c == 0x7f || strchr (":<>\"|?*", c))
-		{
-			q_strlcpy (dst, "base", MAX_QPATH);
-			return;
-		}
-		dst[i] = c;
-	}
-	dst[i] = 0;
-	if (src[i] || dst[i - 1] == '/')
-	{
-		q_strlcpy (dst, "base", MAX_QPATH);
-		return;
-	}
-
-	/* Userinfo carries a skin basename, not a PCX pathname.  Retaining a
-	 * subdirectory is compatible with legacy servers, while the download path
-	 * validator remains the authority before anything reaches the filesystem. */
-	slash = strrchr (dst, '/');
-	extension = strrchr (dst, '.');
-	if (extension && (!slash || extension > slash))
-		*extension = 0;
-	if (!dst[0] || (slash && slash[1] == 0))
-		q_strlcpy (dst, "base", MAX_QPATH);
-}
-
-/* Returns true when a renderer translation must be rebuilt. */
-static qboolean HWCL_SetPlayerPresentation (int slot, const char *skin,
-		int playerclass, int topcolor, int bottomcolor)
-{
-	hwcl_player_presentation_t *presentation = &hwcl_player_presentation[slot];
-	char normalized_skin[MAX_QPATH];
-
-	HWCL_NormalizeSkinName (normalized_skin, skin);
-	playerclass = HWCL_ClampPlayerClass (playerclass);
-	topcolor = CL_PlayerColorRamp (topcolor);
-	bottomcolor = CL_PlayerColorRamp (bottomcolor);
-	if (!strcmp (presentation->skin, normalized_skin) &&
-			presentation->playerclass == playerclass &&
-			presentation->topcolor == topcolor &&
-			presentation->bottomcolor == bottomcolor)
-		return false;
-
-	q_strlcpy (presentation->skin, normalized_skin, sizeof(presentation->skin));
-	presentation->playerclass = playerclass;
-	presentation->topcolor = topcolor;
-	presentation->bottomcolor = bottomcolor;
-	presentation->translation_dirty = true;
-	return true;
-}
+_Static_assert (MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
+		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
+extern int HWCL_ClampPlayerClass (int playerclass);
+extern qboolean HWCL_SetPlayerPresentation (hwcl_player_presentation_t *presentation,
+		const char *skin, int playerclass, int topcolor, int bottomcolor);
 
 typedef struct
 {
@@ -896,19 +827,18 @@ static void HWCL_SetPlayerClass (int slot, int playerclass)
 static void HWCL_UpdatePlayerPresentation (int slot, const char *userinfo)
 {
 	hwcl_player_presentation_t *presentation;
-	char skin[512];
 	int playerclass, topcolor, bottomcolor;
 
 	if (slot < 0 || slot >= HWCL_MAX_CLIENTS)
 		return;
-	/* HWCL_InfoValue owns one scratch buffer, so copy/convert each value before
-	 * asking for the next one. */
-	q_strlcpy (skin, HWCL_InfoValue (userinfo, "skin"), sizeof(skin));
+	/* HWCL_InfoValue reuses one buffer. Borrow the skin last, after all
+	 * numeric conversions, so no intermediate skin copy is needed. */
 	playerclass = atoi (HWCL_InfoValue (userinfo, "playerclass"));
 	topcolor = atoi (HWCL_InfoValue (userinfo, "topcolor"));
 	bottomcolor = atoi (HWCL_InfoValue (userinfo, "bottomcolor"));
-	HWCL_SetPlayerPresentation (slot, skin, playerclass, topcolor, bottomcolor);
 	presentation = &hwcl_player_presentation[slot];
+	HWCL_SetPlayerPresentation (presentation, HWCL_InfoValue (userinfo, "skin"),
+			playerclass, topcolor, bottomcolor);
 	hwcl_server_state.playerclass[slot] = presentation->playerclass;
 	if (cl.scores)
 	{
