@@ -923,22 +923,25 @@ _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 _Static_assert (HWTE_SWORD_EXPLOSION == 50 && HWTE_FIREBALL == 54 &&
 		HWTE_SUNSTAFF_POWER == 55 && HWTE_CHAINLIGHTNING == 81 && HWM_VORPSHOK == 52 &&
 		HWM_BLAST == 56 && HWM_STSUNSF3 == 59, "cl_tent.rs spell models");
-typedef struct { int model, animation; } hwcl_spell_layer_t;
-extern int HWCL_PlanSpellLayers (int type, hwcl_spell_layer_t layers[2]);
+extern int HWCL_TrySpellLayers (int type, const vec3_t pos, int (*emit)(int, int, const vec3_t));
 extern void HWCL_InitSpellLayer (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		int animation, int (*draw)(void));
 
+static int HWCL_EmitSpellLayer (int id, int animation, const vec3_t pos)
+{
+	qmodel_t *model = NULL;
+	int status = HWCL_TryEffectModel (id, &model);
+	if (status || !model)
+		return status;
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	HWCL_InitSpellLayer (ex, pos, cl.time, animation, rand);
+	return 0;
+}
+
 static void HWCL_SpellLayers (int type, const vec3_t pos)
 {
-	hwcl_spell_layer_t layers[2];
-	int count = HWCL_PlanSpellLayers (type, layers);
-	/* A missing primary must not suppress the sunstaff overlay. */
-	for (int i = 0; i < count; ++i)
-	{
-		hwcl_explosion_t *ex = HWCL_NewExplosion (layers[i].model);
-		if (ex)
-			HWCL_InitSpellLayer (ex, pos, cl.time, layers[i].animation, rand);
-	}
+	Host_Propagate (HWCL_TrySpellLayers (type, pos, HWCL_EmitSpellLayer));
 }
 
 _Static_assert (HWTE_METEOR_CRUSH == 61, "cl_tent.rs falling meteor burst");
