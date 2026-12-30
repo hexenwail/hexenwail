@@ -303,14 +303,6 @@ extern "C" fn bone_particles(kind: i32, count: i32, roll: i32) -> BoneParticles 
 const GHOST_MODEL: i32 = 46;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct BoneGroup {
-    velocity: Vec3,
-    model: i32,
-    remaining: i32,
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
 fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
     core::array::from_fn(|_| {
         if ghost {
@@ -323,24 +315,38 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_BoneGroup"]
-extern "C" fn bone_group(ghosts: i32, shard: i32, draw: extern "C" fn() -> i32) -> BoneGroup {
-    let (model, remaining) = if shard == 0 { (GHOST_MODEL, ghosts) } else { (47, 20) };
-    // A missing model consumes the first velocity, but an empty group consumes nothing.
-    let velocity = if remaining > 0 { bone_velocity(shard == 0, draw) } else { [0.0; 3] };
-    BoneGroup { velocity, model, remaining }
+#[export_name = "HWCL_TryBonePieces"]
+extern "C" fn try_bone_pieces(
+    pos: &Vec3, direction: &Vec3, ghosts: i32, draw: extern "C" fn() -> i32,
+    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
+    emit: extern "C" fn(*mut u8, i32, &Vec3, &Vec3, &Vec3),
+) -> i32 {
+    for (id, count) in [(GHOST_MODEL, ghosts), (47, 20)] {
+        let mut model = core::ptr::null_mut();
+        for index in 0..count {
+            // Draw before lookup: a missing group consumes one velocity,
+            // an empty group none. Finish each shard before the next draw.
+            let velocity = bone_velocity(id == GHOST_MODEL, draw);
+            if index == 0 {
+                let status = resolve(id, &mut model);
+                if status != 0 { return status; }
+                if model.is_null() { break; }
+            }
+            emit(model, id, pos, direction, &velocity);
+        }
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchBonePiece"]
 extern "C" fn launch_bone_piece(
     ex: &mut ExplosionMotion, pos: &Vec3, direction: &Vec3, now: f64, frames: i32,
-    group: &mut BoneGroup, draw: extern "C" fn() -> i32,
+    id: i32, velocity: &Vec3, draw: extern "C" fn() -> i32,
 ) {
     ex.start = now;
-    ex.velocity = group.velocity;
-    let ghost = group.model == GHOST_MODEL;
-    if ghost {
+    ex.velocity = *velocity;
+    if id == GHOST_MODEL {
         for i in 0..3 {
             ex.origin[i] = (pos[i] + ex.velocity[i]) - 8.0 * direction[i];
         }
@@ -357,9 +363,6 @@ extern "C" fn launch_bone_piece(
         for axis in &mut ex.angles { *axis = (draw() % 700) as f32; }
         for axis in &mut ex.angular_velocity { *axis = (draw() % 700) as f32; }
     }
-    // Prepare the next velocity before its allocation, after this piece's draws.
-    group.remaining -= 1;
-    if group.remaining > 0 { group.velocity = bone_velocity(ghost, draw); }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]

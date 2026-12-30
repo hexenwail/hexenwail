@@ -183,14 +183,20 @@ extern void HWCL_ClearTEntModels (void);
 
 /* Resolved on first use and then remembered, found or not: a missing
  * model is one filesystem search per map, not one per explosion. */
+static int HWCL_TryEffectModel (int id, qmodel_t **model)
+{
+	const char *missing = NULL;
+	int status = HWCL_TryTEntModel (id, model, &missing);
+	if (!status && missing)
+		Con_DPrintf ("HexenWorld temp entity model %s not found; "
+				"its effects will not draw\n", missing);
+	return status;
+}
+
 static qmodel_t *HWCL_TEntModel (int id)
 {
 	qmodel_t *model = NULL;
-	const char *missing = NULL;
-	Host_Propagate (HWCL_TryTEntModel (id, &model, &missing));
-	if (missing)
-		Con_DPrintf ("HexenWorld temp entity model %s not found; "
-				"its effects will not draw\n", missing);
+	Host_Propagate (HWCL_TryEffectModel (id, &model));
 	return model;
 }
 
@@ -639,10 +645,11 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 }
 
 _Static_assert (HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
-typedef struct { vec3_t velocity; int model, remaining; } hwcl_bone_group_t;
-extern hwcl_bone_group_t HWCL_BoneGroup (int ghosts, int shard, int (*draw)(void));
+extern int HWCL_TryBonePieces (const vec3_t pos, const vec3_t direction, int ghosts,
+		int (*draw)(void), int (*resolve)(int, qmodel_t **),
+		void (*emit)(qmodel_t *, int, const vec3_t, const vec3_t, const vec3_t));
 extern void HWCL_LaunchBonePiece (hwcl_explosion_t *ex, const vec3_t pos, const vec3_t direction,
-		double now, int frames, hwcl_bone_group_t *group, int (*draw)(void));
+		double now, int frames, int id, const vec3_t velocity, int (*draw)(void));
 
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
@@ -651,26 +658,15 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 		ex->endTime = ex->startTime;
 }
 
-static void HWCL_BonePieces (const vec3_t pos, const vec3_t direction, int ghosts)
+static void HWCL_EmitBonePiece (qmodel_t *model, int id, const vec3_t pos,
+		const vec3_t direction, const vec3_t velocity)
 {
-	for (int shard = 0; shard <= 1; ++shard)
-	{
-		hwcl_bone_group_t group = HWCL_BoneGroup (ghosts, shard, rand);
-		if (!group.remaining)
-			continue;
-		qmodel_t *model = HWCL_TEntModel (group.model);
-		if (!model)
-			continue;
-		while (group.remaining)
-		{
-			hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-			ex->model = model;
-			if (shard)
-				ex->frameFunc = HWCL_CheckSpaceThink;
-			HWCL_LaunchBonePiece (ex, pos, direction, cl.time, model->numframes, &group, rand);
-			ex->data = 250;
-		}
-	}
+	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	ex->model = model;
+	if (id == HWM_BONESHRD)
+		ex->frameFunc = HWCL_CheckSpaceThink;
+	HWCL_LaunchBonePiece (ex, pos, direction, cl.time, model->numframes, id, velocity, rand);
+	ex->data = 250;
 }
 
 typedef struct { int whole, threshold; } hwcl_meteor_wave_t;
@@ -1104,7 +1100,7 @@ static void HWCL_TEntEffect (int type)
 		ex = HWCL_NewImpactSprite (HWM_SM_EXPLD, pos, movedir);
 		if (ex)
 			ex->data = 250;
-		HWCL_BonePieces (pos, movedir, cnt);
+		Host_Propagate (HWCL_TryBonePieces (pos, movedir, cnt, rand, HWCL_TryEffectModel, HWCL_EmitBonePiece));
 		HWCL_TEntSoundChan (1, HWS_BONEPHIT, pos);
 		return;
 	}
