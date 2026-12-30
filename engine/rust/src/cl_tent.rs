@@ -305,8 +305,8 @@ extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     impact: extern "C" fn(i32, &mut Vec3, i32),
-    resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
-    emit: extern "C" fn(*mut u8, i32, &Vec3, &Vec3, &Vec3),
+    now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
+    emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     // Power leads with a ghost count. Ricochet ends with a particle count.
@@ -330,29 +330,35 @@ extern "C" fn try_read_bone_hit(
 
     // The flash is independent of both debris groups.
     let mut flash = core::ptr::null_mut();
-    let status = resolve(1, &mut flash);
+    let mut frames = 0;
+    let status = resolve(1, &mut flash, &mut frames);
     if status != 0 { return status; }
-    if !flash.is_null() { emit(flash, 1, &pos, &direction, &[0.0; 3]); }
+    if !flash.is_null() {
+        let mut piece = ExplosionMotion::default();
+        impact_sprite(&mut piece, &pos, Some(&direction), now, frames);
+        emit(flash, 1, &piece);
+    }
     for (id, count) in [(GHOST_MODEL, count), (47, 20)] {
         let mut model = core::ptr::null_mut();
+        let mut piece = ExplosionMotion::default();
         for index in 0..count {
             // Draw before lookup: a missing group consumes one velocity,
             // an empty group none. Finish each shard before the next draw.
             let velocity = bone_velocity(id == GHOST_MODEL, draw);
             if index == 0 {
-                let status = resolve(id, &mut model);
+                let status = resolve(id, &mut model, &mut frames);
                 if status != 0 { return status; }
                 if model.is_null() { break; }
             }
-            emit(model, id, &pos, &direction, &velocity);
+            launch_bone_piece(&mut piece, &pos, &direction, now, frames, id, &velocity, draw);
+            emit(model, id, &piece);
         }
     }
     sound(1, 7, &mut pos) // HWS_BONEPHIT
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_LaunchBonePiece"]
-extern "C" fn launch_bone_piece(
+fn launch_bone_piece(
     ex: &mut ExplosionMotion, pos: &Vec3, direction: &Vec3, now: f64, frames: i32,
     id: i32, velocity: &Vec3, draw: extern "C" fn() -> i32,
 ) {

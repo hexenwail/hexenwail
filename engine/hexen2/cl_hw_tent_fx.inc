@@ -696,11 +696,17 @@ static void HWCL_ImpactChunks (const vec3_t pos, int material, int shatter, int 
 _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
 extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
 		int (*byte_read)(void), int (*draw)(void), void (*impact)(int, vec3_t, int),
-		int (*resolve)(int, qmodel_t **),
-		void (*emit)(qmodel_t *, int, const vec3_t, const vec3_t, const vec3_t),
+		double now, int (*resolve)(int, qmodel_t **, int *),
+		void (*emit)(qmodel_t *, int, const void *),
 		int (*sound)(int, int, vec3_t));
-extern void HWCL_LaunchBonePiece (hwcl_explosion_t *ex, const vec3_t pos, const vec3_t direction,
-		double now, int frames, int id, const vec3_t velocity, int (*draw)(void));
+
+static int HWCL_TryBoneModel (int id, qmodel_t **model, int *frames)
+{
+	int status = HWCL_TryEffectModel (id, model);
+	if (!status && *model)
+		*frames = (*model)->numframes;
+	return status;
+}
 
 /* remove tent if not in open air */
 static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
@@ -709,19 +715,13 @@ static void HWCL_CheckSpaceThink (hwcl_explosion_t *ex)
 		ex->endTime = ex->startTime;
 }
 
-static void HWCL_EmitBonePiece (qmodel_t *model, int id, const vec3_t pos,
-		const vec3_t direction, const vec3_t velocity)
+static void HWCL_EmitBonePiece (qmodel_t *model, int id, const void *motion)
 {
 	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
+	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
 	ex->model = model;
-	if (id == HWM_SM_EXPLD)
-		HWCL_ImpactSprite (ex, pos, direction, cl.time, model->numframes);
-	else
-	{
-		if (id == HWM_BONESHRD)
-			ex->frameFunc = HWCL_CheckSpaceThink;
-		HWCL_LaunchBonePiece (ex, pos, direction, cl.time, model->numframes, id, velocity, rand);
-	}
+	if (id == HWM_BONESHRD)
+		ex->frameFunc = HWCL_CheckSpaceThink;
 	ex->data = 250;
 }
 
@@ -1262,7 +1262,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_HWBONEPOWER:
 	case HWTE_HWBONERIC:
 		Host_Propagate (HWCL_TryReadBoneHit (type, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, HWCL_BoneImpact, HWCL_TryEffectModel, HWCL_EmitBonePiece, HWCL_TrySoundChan));
+				rand, HWCL_BoneImpact, cl.time, HWCL_TryBoneModel, HWCL_EmitBonePiece, HWCL_TrySoundChan));
 		return;
 
 	case HWTE_HWRAVENDIE:

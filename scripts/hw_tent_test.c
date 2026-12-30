@@ -1272,6 +1272,11 @@ static void test_effects (void)
 		reset_world ();
 		allocs = hwcl_tent_allocs;
 		models_missing = r == 2;
+		if (r == 1)
+		{
+			cl.time = 7.25;
+			HWCL_TEntModel (HWM_GHOST)->numframes = 10;
+		}
 		begin (HWTE_HWBONEPOWER);
 		put_byte (ghosts);
 		put_coord3 (10, 20, 30);
@@ -1307,7 +1312,8 @@ static void test_effects (void)
 			ex = &hwcl_explosions[1 + n];
 			expect (ex->origin[0] == 2 + x && ex->origin[1] == 36 + y && ex->origin[2] == 6 + z &&
 					ex->velocity[2] == z + 30 && ex->flags == (DRF_TRANSLUCENT | MLS_ABSLIGHT) &&
-					ex->endTime == cl.time + 0.5, "ghost offset and rise", n);
+					ex->startTime == cl.time && ex->endTime == cl.time + (r == 1 ? 1.0 : 0.5),
+					"ghost offset, rise and independent model duration", n);
 		}
 		for (n = 0; n < 20; ++n)
 		{
