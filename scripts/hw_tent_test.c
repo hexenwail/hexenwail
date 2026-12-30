@@ -2687,6 +2687,31 @@ static void test_effects (void)
 	expect (!ex->model && ex->origin[2] == 27 && live_explosions () == 18,
 			"slow wall impact emits five bursts at last free point", -1);
 
+	/* A cancelled burst keeps its source alive, including when playback
+	 * cancels after all sprites have been committed. */
+	for (int playback = 0; playback <= 1; ++playback)
+	{
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_TEMPMETR);
+		ex->endTime = cl.time + 2;
+		host_frametime = .05;
+		host_status = 0;
+		if (playback) cancel_sound = 3;
+		else cancel_model = 3;
+		/* Choose an audible roll after twelve seven-draw sprites. */
+		unsigned seed = 0;
+		do {
+			srand (++seed);
+			for (n = 0; n < 12 * 7; ++n) (void)rand ();
+		} while (!(rand () & 1));
+		srand (seed);
+		HWCL_MeteorBlastThink (ex);
+		cancel_sound = cancel_model = 0;
+		expect (host_status == 3 && ex->model && ex->endTime == cl.time + 2 &&
+				live_explosions () == (playback ? 13 : 1),
+				"cancelled meteor keeps committed effects and skips retirement", playback);
+	}
+
 	for (int slow = 0; slow <= 1; ++slow)
 	for (int mode = 0; mode < 3; ++mode)
 	{

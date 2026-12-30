@@ -1074,11 +1074,25 @@ struct Burst {
     flags: i32,
 }
 
+// Allocation can recycle the meteor itself. Pass the live centre through
+// both callbacks without borrowing the slot across sprite emission.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryMeteorBurst"]
+extern "C" fn try_meteor_burst(
+    centre: *mut f32, count: i32, draw: extern "C" fn() -> i32,
+    emit: extern "C" fn(i32, *const f32, &mut Burst) -> i32,
+    sound: extern "C" fn(i32, *mut f32) -> i32,
+) -> i32 {
+    let status = try_burst_sprites(61, centre, count, 1, draw, emit);
+    if status != 0 { return status; }
+    let id = effect_sound(61, 0, draw);
+    if id < 0 { 0 } else { sound(id, centre) }
+}
+
 // Jitter precedes model selection. Even a missing model consumes these
 // draws, but never the lighting, scale or delay draws below.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryBurstSprites"]
-extern "C" fn try_burst_sprites(
+fn try_burst_sprites(
     kind: i32, centre: *const f32, count: i32, full: i32, draw: extern "C" fn() -> i32,
     emit: extern "C" fn(i32, *const f32, &mut Burst) -> i32,
 ) -> i32 {
