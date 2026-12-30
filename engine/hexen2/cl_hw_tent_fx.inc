@@ -480,6 +480,8 @@ static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 
 extern int HWCL_ScheduleGrenadePiece (hwcl_explosion_t *ex, float *power, double now,
 		int frames, int rising, int delay_roll, int duration_roll);
+extern float HWCL_InitGrenadeChild (hwcl_explosion_t *ex, const vec3_t origin, double now,
+		int frames, float power, int rising, const int rolls[4]);
 
 static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 {
@@ -498,35 +500,24 @@ static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 	{
 		hwcl_explosion_t *missile;
 		vec3_t org;
-		float roll;
-		int model;
+		int model, rolls[4];
 
 		VectorCopy (ex->origin, org);
+		rolls[0] = rand();
+		rolls[1] = rand();
+		rolls[2] = rising ? 0 : rand();
+		rolls[3] = rand() / RAND_MAX;
 		if (rising)
-		{
-			org[0] += (rand() % 30) - 15;
-			org[1] += (rand() % 30) - 15;
-			roll = rand() / RAND_MAX;
-			org[2] += roll * 7 + 30;
 			model = (rand() & 1) ? HWM_GEN_EXPL : HWM_BG_EXPLD;
-		}
 		else
-		{
-			org[0] += (rand() % 100) - 50;
-			org[1] += (rand() % 100) - 50;
-			org[2] += (rand() % 10) - 4;
-			roll = rand() / RAND_MAX * 0.2;
 			model = (rand() & 7) ? HWM_BG_EXPLD : HWM_FL_EXPLD;
-		}
 		missile = HWCL_NewExplosion (model);
 		if (!missile)
 			continue;
 		missile->frameFunc = rising ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink;
-		VectorCopy (org, missile->origin);
-		/* Allocation can reuse ex: read its power after allocating, as Raven did. */
-		missile->data = rising ? ex->data - roll * 10 - 20 : ex->data * (0.7 + roll);
-		missile->startTime = cl.time + 0.01;
-		missile->endTime = missile->startTime + missile->model->numframes * 0.1;
+		/* Allocation can reuse ex: read its power only now. */
+		missile->data = HWCL_InitGrenadeChild (missile, org, cl.time,
+				missile->model->numframes, ex->data, rising, rolls);
 	}
 }
 

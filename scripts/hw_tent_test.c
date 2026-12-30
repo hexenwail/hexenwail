@@ -1774,6 +1774,36 @@ static void test_effects (void)
 		expect (live_explosions () == children + 1 && rand () == next &&
 				hwcl_explosions[1].frameFunc == (r ? HWCL_MultiGrenadePiece2Think : HWCL_MultiGrenadePieceThink),
 				"recursive fragments preserve family and random stream", r);
+
+		/* Only a maximum draw gives a nonzero integer quotient. */
+		const int rolls[4] = {0, 299, 9, 1};
+		vec3_t origin = {10, 20, 30};
+		hwcl_explosion_t child = {0};
+		float power = HWCL_InitGrenadeChild (&child, origin, 100, 7, 250, r, rolls);
+		expect (child.origin[0] == (r ? -5 : -40) && child.origin[1] == (r ? 34 : 69) &&
+			child.origin[2] == (r ? 67 : 35) && power == (r ? 220 : 225) &&
+			child.startTime == 100.01 && child.endTime == 100.01 + 7 * .1,
+			"recursive fragment maximum roll and model clock", r);
+
+		reset_world ();
+		ex = HWCL_NewExplosion (HWM_SM_EXPLD);
+		ex->data = 72;
+		models_missing = true;
+		srand (42);
+		HWCL_GrenadePieces (ex, r);
+		expect (live_explosions () == 1 && rand () == next, "missing children consume all placement draws", r);
+
+		reset_world ();
+		fill_pool ();
+		for (n = 0; n < HWCL_MAX_EXPLOSIONS; ++n)
+			hwcl_explosions[n].startTime = cl.time + 1;
+		ex = hwcl_explosions; /* slot zero is reused when no start predates now */
+		ex->data = 72;
+		ex->origin[2] = 1000;
+		srand (42);
+		HWCL_GrenadePieces (ex, r);
+		expect (ex->origin[2] >= 980 && ex->data == (r ? -20 : 0),
+			"reused parent preserves origin but reads reset power", r);
 	}
 
 	/* 18. pool_full_think_reuses_linked_slot: with every slot live, a

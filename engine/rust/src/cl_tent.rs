@@ -514,6 +514,33 @@ extern "C" fn schedule_grenade_piece(
     (*power > 71.0) as i32
 }
 
+// The origin is captured before allocation, but power comes from the
+// parent slot afterwards: a full pool can recycle that very slot.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitGrenadeChild"]
+extern "C" fn init_grenade_child(
+    ex: &mut ExplosionMotion, origin: &Vec3, now: f64, frames: i32, power: f32,
+    rising: i32, rolls: &[i32; 4],
+) -> f32 {
+    let width = if rising != 0 { 30 } else { 100 };
+    for i in 0..2 {
+        ex.origin[i] = origin[i] + (rolls[i] % width - width / 2) as f32;
+    }
+    ex.start = now + 0.01;
+    ex.end = ex.start + frames as f64 * 0.1;
+    // Last draw is already the integer rand()/RAND_MAX quotient. Rising
+    // children use the same draw for vertical offset and power loss.
+    let roll = rolls[3] as f32;
+    if rising != 0 {
+        ex.origin[2] = origin[2] + (roll * 7.0 + 30.0);
+        power - roll * 10.0 - 20.0
+    } else {
+        ex.origin[2] = origin[2] + (rolls[2] % 10 - 4) as f32;
+        let boost = roll * 0.2;
+        (power as f64 * (0.7 + boost as f64)) as f32
+    }
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 fn lit_sprite(ex: &mut ExplosionMotion, start: f64, lifetime: f64, scale: i32) {
     ex.flags |= 7; // MLS_ABSLIGHT
