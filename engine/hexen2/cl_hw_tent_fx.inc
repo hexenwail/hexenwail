@@ -107,6 +107,8 @@ static entity_t		hwcl_explosion_ents[HWCL_MAX_EXPLOSIONS];
 /* Bumped by every allocation of the slot, so the update can tell that a
  * think function reused the very slot it is running in. */
 static unsigned int	hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
+extern int HWCL_AllocExplosionSlot (void *pool, unsigned int *generations, int count,
+		size_t stride, size_t model_offset, size_t start_offset, double now);
 
 /* Running totals, read by the developer trace and by hw_tent_test.c. */
 static int	hwcl_tent_allocs;
@@ -219,37 +221,12 @@ static void HWCL_ClearTempEntities (void)
 	hwcl_ice_sound_time = .6;
 }
 
-/* CL_AllocExplosion: the first free slot, else the one that started
- * longest ago -- and, if every slot starts in the future, slot 0, as the
- * original did.  The slot comes back zeroed. */
+/* Only the simulation slot is recycled. Its linked entity stays live. */
 static hwcl_explosion_t *HWCL_AllocExplosion (void)
 {
-	int	i, idx;
-	double	time;
-
-	for (i = 0; i < HWCL_MAX_EXPLOSIONS; i++)
-	{
-		if (!hwcl_explosions[i].model)
-			break;
-	}
-	if (i < HWCL_MAX_EXPLOSIONS)
-		idx = i;
-	else
-	{
-		idx = 0;
-		time = cl.time;
-		for (i = 0; i < HWCL_MAX_EXPLOSIONS; i++)
-		{
-			if (hwcl_explosions[i].startTime < time)
-			{
-				time = hwcl_explosions[i].startTime;
-				idx = i;
-			}
-		}
-	}
-
-	memset (&hwcl_explosions[idx], 0, sizeof(hwcl_explosion_t));
-	hwcl_explosion_gen[idx]++;
+	int idx = HWCL_AllocExplosionSlot (hwcl_explosions, hwcl_explosion_gen,
+			HWCL_MAX_EXPLOSIONS, sizeof(hwcl_explosion_t),
+			offsetof(hwcl_explosion_t, model), offsetof(hwcl_explosion_t, startTime), cl.time);
 	hwcl_tent_allocs++;
 	return &hwcl_explosions[idx];
 }

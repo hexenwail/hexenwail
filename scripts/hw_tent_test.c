@@ -25,6 +25,7 @@
  */
 
 #include <math.h>
+#include <stddef.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -782,8 +783,11 @@ static void test_effects (void)
 	}
 	expect (live_explosions () == HWCL_MAX_EXPLOSIONS, "pool fills", -1);
 	hwcl_explosions[57].startTime = 10;	/* the oldest */
+	hwcl_explosions[58].startTime = 10;
+	hwcl_explosion_gen[57] = ~0u;
 	ex = HWCL_AllocExplosion ();
-	expect (ex == &hwcl_explosions[57], "full pool reuses the oldest start", -1);
+	expect (ex == &hwcl_explosions[57] && !hwcl_explosion_gen[57],
+			"oldest tie reuses the first slot and wraps its generation", -1);
 	expect (!ex->model && !ex->frameFunc && ex->startTime == 0,
 			"a reused slot comes back zeroed", -1);
 	ex->model = &worldmodel;

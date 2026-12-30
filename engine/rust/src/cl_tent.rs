@@ -22,6 +22,43 @@ const TAR: i32 = 4;
 const WIZ: i32 = 7;
 const KNIGHT: i32 = 8;
 
+/// # Safety
+/// The client exclusively owns count > 0 C explosion records and a disjoint
+/// generation array of the same length. Offsets select aligned, initialized
+/// model pointers and start times. Renderer entities are separate storage.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_AllocExplosionSlot"]
+unsafe extern "C" fn alloc_explosion_slot(
+    pool: *mut u8, generations: *mut u32, count: i32, stride: usize,
+    model_offset: usize, start_offset: usize, now: f64,
+) -> i32 {
+    let mut chosen = 0;
+    let mut oldest = now;
+    for i in 0..count as usize {
+        // SAFETY: The caller supplies the native record stride and field offsets.
+        let slot = unsafe { pool.add(i * stride) };
+        if unsafe { slot.add(model_offset).cast::<*mut u8>().read() }.is_null() {
+            chosen = i;
+            break;
+        }
+        // Strict comparison keeps the first tie and defaults to slot zero
+        // when every occupied slot starts at or after the current time.
+        let start = unsafe { slot.add(start_offset).cast::<f64>().read() };
+        if start < oldest {
+            oldest = start;
+            chosen = i;
+        }
+    }
+    // SAFETY: The selected record and counter exist even on a full pool.
+    // Zero is the C reset representation, including the think callback.
+    unsafe {
+        ptr::write_bytes(pool.add(chosen * stride), 0, stride);
+        let generation = generations.add(chosen);
+        *generation = (*generation).wrapping_add(1);
+    }
+    chosen as i32
+}
+
 // Private Quake copies are cached first. The last two have no Hexen II
 // fallback. Rebuild all slots after every clear of the engine sound table.
 const NAMES: [&core::ffi::CStr; 7] = [
