@@ -274,7 +274,7 @@ fn try_lightning_burst(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type ExplosionUpdate = extern "C" fn(*mut u8);
+type ExplosionUpdate = unsafe extern "C" fn(*mut u8);
 
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
@@ -585,18 +585,22 @@ const DEBRIS_MODEL_BASE: i32 = 7; // HWM_SPLNTER1
 // Chunks and gibs draw their model last. A miss consumes the launch
 // draws without evicting a slot; cancellation stops the packet.
 #[cfg(feature = "cl_hw_serverdata")]
-fn try_place_debris(
-    piece: &ExplosionMotion, offset: i32, material: i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
-) -> i32 {
-    with_model(DEBRIS_MODEL_BASE + offset, |model| emit(model, piece, material))
+fn publish_debris(model: *mut u8, piece: &ExplosionMotion, material: i32) {
+    extern "C" {
+        fn HWCL_ChunkThink(slot: *mut u8);
+    }
+    alloc_explosion(model).publish(piece, Some(HWCL_ChunkThink), material as f32);
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn try_place_debris(piece: &ExplosionMotion, offset: i32, material: i32) -> i32 {
+    with_model(DEBRIS_MODEL_BASE + offset, |model| publish_debris(model, piece, material))
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_impact_chunks(
     pos: &Vec3, material: i32, shatter: bool, count: i32,
     now: f64, draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     // These three materials have fixed models. Unlike directed chunks,
     // no percentile is drawn, even if the group loads successfully.
@@ -625,7 +629,7 @@ fn try_impact_chunks(
                 piece.end = now + 2.0;
                 if shatter { piece.end += 3.0; }
             }
-            emit(model, &piece, material);
+            publish_debris(model, &piece, material);
         }
     })
 }
@@ -635,7 +639,6 @@ fn try_impact_chunks(
 extern "C" fn try_read_chunks(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     now: f64, unit: f64, draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     let mut pos = [0.0; 3];
     let mut source = [0.0; 3];
@@ -661,7 +664,7 @@ extern "C" fn try_read_chunks(
     for _ in 0..count {
         let mut piece = ExplosionMotion::default();
         let model = launch_chunk(&mut piece, &pos, &source, count, scale, unit, material, now, draw);
-        let status = try_place_debris(&piece, model, material, emit);
+        let status = try_place_debris(&piece, model, material);
         if status != 0 { return status; }
     }
     0
@@ -1730,7 +1733,6 @@ fn read_hit_variant(
 extern "C" fn try_read_hit_layers(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     draw: extern "C" fn() -> i32,
-    chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sprite: MotionEmit,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -1746,7 +1748,7 @@ extern "C" fn try_read_hit_layers(
                 particle_box(&pos, &[-10.0; 3], &[10.0; 3], 145, 5, 14); // pt_explode
             } else {
                 let count = blast_budget(kind, dt).before;
-                let status = try_impact_chunks(&pos, ICE, variant == 2, count, now, draw, chunk);
+                let status = try_impact_chunks(&pos, ICE, variant == 2, count, now, draw);
                 if status != 0 { return status; }
             }
             48 // ice flash, even when the shard model is missing
@@ -2028,7 +2030,6 @@ extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
     draw: extern "C" fn() -> i32,
     emit: MotionEmit,
-    chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     alloc: BurstAlloc, sprite: BurstEmit,
 ) -> i32 {
     let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
@@ -2038,14 +2039,14 @@ extern "C" fn try_read_blast_impact(
         if status != 0 { return status; }
     }
     if budget.before != 0 {
-        let status = try_impact_chunks(&pos, METEOR, false, budget.before, now, draw, chunk);
+        let status = try_impact_chunks(&pos, METEOR, false, budget.before, now, draw);
         if status != 0 { return status; }
     }
     let status = try_burst_sprites(kind, pos.as_ptr(), budget.sprites, budget.full, now, draw,
                                    alloc, sprite);
     if status != 0 { return status; }
     if budget.after != 0 {
-        let status = try_impact_chunks(&pos, ACID, false, budget.after, now, draw, chunk);
+        let status = try_impact_chunks(&pos, ACID, false, budget.after, now, draw);
         if status != 0 { return status; }
     }
     hw_sound(0, budget.sound, &mut pos)
@@ -2425,14 +2426,13 @@ extern "C" fn try_read_gibs(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     now: f64, dt: f64, draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
     mark_impact(&packet.origin, 57, 0, FLESH);
     let mut piece = ExplosionMotion::default();
     for _ in 0..impact_budget(dt) {
         let model = launch_gib(&mut piece, &packet, now, draw);
-        let status = try_place_debris(&piece, model, FLESH, emit);
+        let status = try_place_debris(&piece, model, FLESH);
         if status != 0 { return status; }
     }
     // The random death variant consumes the draw after the final gib.
