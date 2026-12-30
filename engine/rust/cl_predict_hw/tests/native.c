@@ -93,6 +93,26 @@ static void raw_move (void)
 	CHECK (HWCL_BuildMove (angles, 0, 0, 0, 0, 0, 0, 0.3).msec == 255);
 }
 
+static void prediction_target (void)
+{
+	hwcl_playernum = HWCL_MAX_CLIENTS - 1;
+	cls.signon = SIGNONS;
+	cl.worldmodel = &world;
+	hwcl_server_state.viewentity = HWCL_MAX_CLIENTS;
+	hwcl_server_state.players[hwcl_playernum].active = true;
+	CHECK (!HWCL_PredictionTarget ());
+	cl_entities[HWCL_MAX_CLIENTS].model = &decoration;
+	CHECK (HWCL_PredictionTarget () == &cl_entities[HWCL_MAX_CLIENTS]);
+	hwcl_server_state.viewentity = 1;
+	CHECK (!HWCL_PredictionTarget ());
+	hwcl_server_state.viewentity = 0;
+	CHECK (!HWCL_PredictionTarget ());
+	hwcl_server_state.viewentity = HWCL_MAX_CLIENTS;
+	hwcl_server_state.players[hwcl_playernum].active = false;
+	CHECK (!HWCL_PredictionTarget ());
+	cl_entities[HWCL_MAX_CLIENTS].model = NULL;
+}
+
 int main (void)
 {
 	raw_move ();
@@ -100,5 +120,6 @@ int main (void)
 	wire_boundaries ();
 	roundtrip ();
 	exercise ("Rust");
+	prediction_target ();
 	return 0;
 }

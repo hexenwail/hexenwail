@@ -12,6 +12,21 @@ sizebuf_t net_message;
 static hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES], entities[HWCL_MAX_ENTITIES];
 static hwcl_entity_state_t players[HWCL_MAX_CLIENTS], discard;
 
+static void camera_views(void)
+{
+	hwcl_camera_t camera = HWCL_Camera(0, 31, 0, 1, 1);
+	assert(camera.entity == 32 && camera.slot == 31 && camera.height == 24);
+	camera = HWCL_Camera(768, 0, 0, 0, 1);
+	assert(camera.entity == 1 && camera.slot == 0 && camera.height == 8);
+	camera = HWCL_Camera(32, 0, 1, 1, 1);
+	assert(camera.entity == 32 && camera.slot == 31 && camera.height == 50);
+	camera = HWCL_Camera(1, 31, 0, 0, 0);
+	assert(camera.entity == 1 && camera.slot == 0 && camera.height == 50);
+	assert(HWCL_Camera(33, 0, 0, 0, 0).slot == -1);
+	camera = HWCL_Camera(767, 0, 0, 1, 0);
+	assert(camera.entity == 767 && camera.slot == -1);
+}
+
 static void prediction_samples(void)
 {
 	byte wire[] = {0, 4, 2, 8,0, 16,0, 24,0, 42, 0xfe,0xff, 0xab};
@@ -59,6 +74,7 @@ int main(void)
 		0, 1, 0,8,128,0,72,192, /* second raven group */
 		1, 0,8,128,0,8,0 /* truncated: missing second count */
 	};
+	camera_views();
 	int sequence = -1;
 	prediction_samples();
 	net_message.data = wire;
