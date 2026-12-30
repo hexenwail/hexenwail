@@ -1165,7 +1165,7 @@ extern "C" fn meteor_impact(
 ) -> i32 {
     *distance = (*distance as f64 - 1600.0 * dt) as f32;
     let bursts = if dt <= 0.05 { 12 } else { 5 };
-    if *distance <= 0.0 { return bursts; }
+    if ex.distance <= 0.0 { return bursts; }
 
     let mut last = ex.previous;
     for step in 1..=10 {
@@ -1197,11 +1197,17 @@ extern "C" fn try_meteor_burst(
     centre: *mut f32, count: i32, now: f64, draw: extern "C" fn() -> i32,
     resolve: BurstModel, emit: BurstEmit,
     sound: extern "C" fn(i32, *mut f32) -> i32,
+    retire: extern "C" fn(*mut u8),
 ) -> i32 {
     let status = try_burst_sprites(61, centre, count, 1, now, draw, resolve, emit);
     if status != 0 { return status; }
     let id = effect_sound(61, 0, draw);
-    if id < 0 { 0 } else { sound(id, centre) }
+    if id >= 0 {
+        let status = sound(id, centre);
+        if status != 0 { return status; }
+    }
+    retire(slot);
+    0
 }
 
 // Jitter precedes model selection. Even a missing model consumes these

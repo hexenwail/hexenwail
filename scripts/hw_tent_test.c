@@ -3113,6 +3113,7 @@ static void test_effects (void)
 	 * distance ran out and no BSP lookup should occur. */
 	for (meteor_block = 0; meteor_block <= 11; ++meteor_block)
 	{
+		reset_world ();
 		hwcl_explosion_t meteor = {0};
 		vec3_t start = {-4095.125f, 77.625f, 1500.75f};
 		vec3_t end = {3911.375f, -131.125f, -2001.875f}, last, point;
@@ -3121,9 +3122,10 @@ static void test_effects (void)
 		VectorCopy (start, last);
 		meteor.data = meteor_block == 11 ? 80 : 160;
 		meteor_probes = 0;
-		int bursts = HWCL_MeteorImpact (&meteor, &meteor.data, .05, meteor_empty);
+		int status = HWCL_StepMeteor (&meteor, .05, meteor_empty);
 		int probes = meteor_block == 11 ? 0 : meteor_block ? meteor_block : 10;
-		expect (meteor_probes == probes && bursts == (meteor_block ? 12 : 0),
+		expect (!status && meteor_probes == probes && live_explosions () == (meteor_block ? 12 : 0) &&
+			meteor.data == (meteor_block == 11 ? 0 : 80),
 			"meteor stops at first obstruction or distance limit", meteor_block);
 		for (n = 0; n < probes; ++n)
 		{
