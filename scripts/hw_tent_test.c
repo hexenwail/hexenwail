@@ -158,7 +158,7 @@ qboolean R_PartScript_Effect (const char *name, const vec3_t org,
 
 void R_RunParticleEffect (vec3_t o, vec3_t d, int c, int n)
 {
-	record (d == vec3_origin ? 'p' : '!', o);
+	record (d == vec3_origin ? 'p' : d == o ? 'g' : '!', o);
 	impact.color = c;
 	impact.particles = n;
 }
@@ -380,8 +380,11 @@ static void R_RocketTrail (vec3_t a, vec3_t b, int t)
 }
 static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
 {
-	(void)a; (void)b;
-	if (e == pt_darken && n == 20)
+	if (e == pt_explode && c == 145 && n == 14 &&
+		a[0] == -10 && a[1] == -10 && a[2] == -10 && b[0] == 10 && b[1] == 10 && b[2] == 10)
+		record ('e', o);
+	if (e == pt_darken && n == 20 &&
+		a[0] == -40 && a[1] == -40 && a[2] == 10 && b[0] == 40 && b[1] == 40 && b[2] == 40)
 	{
 		record ('b', o);
 		impact.color = c;
@@ -398,7 +401,9 @@ static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 	}
 }
 static void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
-{ (void)o; (void)c; (void)r; (void)n; }
+{
+	record (c == 14 && r == 10 && n == 10 ? 'c' : '!', o);
+}
 static int sun_trails;
 static void R_SunStaffTrail (vec3_t a, vec3_t b) { (void)a; (void)b; ++sun_trails; }
 
@@ -1152,6 +1157,27 @@ static void test_effects (void)
 	}
 
 	for (int ice = 0; ice <= 1; ++ice)
+	for (int variant = 0; variant <= 255; ++variant)
+	{
+		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
+		reset_world ();
+		begin (type);
+		if (!ice) put_byte (variant);
+		put_coord3 (1, 2, 3);
+		if (ice) put_byte (variant);
+		run_exact (type, "projectile decal variant");
+		if (ice)
+			expect (variant ? !strpbrk (impact.calls, "ce") : !strncmp (impact.calls, "ce", 2),
+					"only ice flesh hits launch a colored blast then a particle box", variant);
+#ifdef GLQUAKE
+		expect ((impact.calls[0] == 'I') == (variant == ice),
+				"only wall hits mark before other effects", variant);
+#else
+		expect (!strchr (impact.calls, 'I'), "software skips projectile marks", variant);
+#endif
+	}
+
+	for (int ice = 0; ice <= 1; ++ice)
 	{
 		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
 		reset_world ();
@@ -1231,8 +1257,12 @@ static void test_effects (void)
 			expect (host_status == (cancel ? 3 : 0) && !live_explosions () &&
 					(impact.sample != NULL) == (!cancel && type != HWTE_BIGGRENADE),
 					"only model cancellation suppresses point impact sound", type);
+#ifdef GLQUAKE
+			expect (impact.calls[0] == (type == HWTE_AXE_BOUNCE ? 'I' : 'S'),
+					"point mark precedes model lookup", type);
+#endif
 			if (type == HWTE_BIGGRENADE)
-				expect (impact.color == 225 && impact.particles == 1024,
+				expect (strchr (impact.calls, 'g') && impact.color == 225 && impact.particles == 1024,
 						"grenade particles precede model lookup", type);
 		}
 	}
@@ -2014,7 +2044,7 @@ static void test_effects (void)
 		int count = burst_stop == bolts ? bolts : burst_stop + 1;
 		burst_count = 0;
 		srand (42);
-		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_FinishBlastOrigin,
+		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
 				HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound, capture_bolt, HWCL_TEntDirection,
 				cl.time, HWCL_TryEffectModel, HWCL_EmitSpellLayer);
 		int next = rand ();
@@ -3741,6 +3771,21 @@ static void test_effects (void)
 	run_exact (HWTE_SUNSTAFF_POWER, "missing sunstaff layers");
 	expect (!live_explosions () && impact.sample && !strcmp (impact.sample, "weapons/fbfire.wav"),
 		"sun impact sound survives missing layers and beam source", -1);
+	expect (!strchr (impact.calls, 'S'), "sun impact leaves no scorch", HWTE_SUNSTAFF_POWER);
+
+	reset_world ();
+	begin (HWTE_FIREBALL);
+	put_coord3 (1, 2, 3);
+	host_status = 0;
+	cancel_model = 3;
+	run_exact (HWTE_FIREBALL, "cancel fireball model");
+	cancel_model = 0;
+#ifdef GLQUAKE
+	expect (host_status == 3 && !strcmp (impact.calls, "S"),
+			"fireball scorches before model cancellation", HWTE_FIREBALL);
+#else
+	expect (host_status == 3 && !impact.calls[0], "software skips fireball scorch", HWTE_FIREBALL);
+#endif
 
 	/* 14. Pin still frames without confusing negative indices with the
 	 * delayed/retired sentinels. Short models still run their animation. */
@@ -4872,7 +4917,7 @@ static void check_debris (void)
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
 		int status = HWCL_TryReadChunks (0, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
-				1.0 / RAND_MAX, draw_debris, NULL, HWCL_TryPlaceDebris);
+				1.0 / RAND_MAX, draw_debris, HWCL_TryPlaceDebris);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
 			piece->skin == cases[i].skin && piece->flags == cases[i].flags,

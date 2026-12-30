@@ -116,7 +116,7 @@ extern "C" fn try_read_cube_beam(
 #[export_name = "HWCL_TryReadLightningBurst"]
 extern "C" fn try_read_lightning_burst(
     kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
-    finish: extern "C" fn(*mut f32) -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
+    read_ok: extern "C" fn() -> i32, lookup: extern "C" fn(i32, &mut Vec3) -> i32,
     draw: extern "C" fn() -> i32, play: extern "C" fn(i32, &mut Vec3) -> i32,
     emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
@@ -128,7 +128,9 @@ extern "C" fn try_read_lightning_burst(
     if kind == 50 { point(&mut pos); }
     let entity = short();
     if kind == 78 { point(&mut pos); }
-    if finish(if kind == 46 { core::ptr::null_mut() } else { pos.as_mut_ptr() }) == 0 { return 0; }
+    if read_ok() == 0 { return 0; }
+    #[cfg(not(feature = "platform_web_soft"))]
+    if kind != 46 { add_decal(&pos, 2); }
 
     // Sword needs a visible caster only for its bolts, never for the shock.
     let visible = match kind {
@@ -347,17 +349,18 @@ fn init_shot_layer(ex: &mut ExplosionMotion, ice: bool, outer: bool, reused: boo
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[repr(C)]
-struct BoneParticles { radius: i32, color: i32, count: i32 }
+type ParticleBox = extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, i32, i32, i32);
+#[cfg(feature = "cl_hw_serverdata")]
+type ParticleRadius = extern "C" fn(&mut Vec3, f32, i32, i32, i32);
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn bone_particles(kind: i32, count: i32, roll: i32) -> BoneParticles {
+fn bone_particles(pos: &mut Vec3, kind: i32, count: i32, roll: i32, emit: ParticleRadius) {
     let (radius, count) = match kind {
         35 => (50, 10), // power: wire count controls ghosts, not particles
         36 => (3, 7),
         _ => (3, count), // ricochet
     };
-    BoneParticles { radius, color: 368 + roll % 16, count }
+    emit(pos, radius as f32, 368 + roll % 16, 1, count); // pt_grav
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -380,8 +383,7 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    mark: extern "C" fn(i32, &mut Vec3),
-    particles: extern "C" fn(&mut Vec3, BoneParticles),
+    particles: ParticleRadius,
     now: f64, resolve: extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32,
     emit: extern "C" fn(*mut u8, i32, &ExplosionMotion),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
@@ -398,8 +400,8 @@ extern "C" fn try_read_bone_hit(
         count = byte();
         if count < 0 { return 0; }
     }
-    mark(kind, &mut pos);
-    particles(&mut pos, bone_particles(kind, count, draw()));
+    mark_point_impact(kind, &pos);
+    bone_particles(&mut pos, kind, count, draw(), particles);
     if !power {
         // The ricochet roll follows the particle palette draw.
         let id = effect_sound(kind, 0, || draw());
@@ -509,7 +511,6 @@ fn try_impact_chunks(
 extern "C" fn try_read_chunks(
     volume: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
     now: f64, unit: f64, draw: extern "C" fn() -> i32,
-    blood: Option<extern "C" fn(&Vec3)>,
     place: extern "C" fn(&ExplosionMotion, i32, i32) -> i32,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -523,14 +524,13 @@ extern "C" fn try_read_chunks(
     // random sizing. Volume chunks carry only the box and material.
     let (count, scale) = if volume != 0 { chunk_volume(&source) } else { (byte(), 0) };
     if count <= 0 { return 0; }
+    #[cfg(not(feature = "platform_web_soft"))]
     if material == FLESH {
-        if let Some(mark) = blood {
-            // Volume packets give the box minimum and size, not a hit point.
-            if volume != 0 {
-                mark(&core::array::from_fn(|i| pos[i] + 0.5 * source[i]));
-            } else {
-                mark(&pos);
-            }
+        // Volume packets give the box minimum and size, not a hit point.
+        if volume != 0 {
+            add_decal(&core::array::from_fn(|i| pos[i] + 0.5 * source[i]), 1);
+        } else {
+            add_decal(&pos, 1);
         }
     }
     // Each piece competes independently for a pool slot. Missing models
@@ -671,13 +671,14 @@ extern "C" fn step_shot(
 fn chunk_impact(
     ex: &mut ExplosionMotion, material: i32,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
-    splash: extern "C" fn(&mut Vec3, i32), fizzle: extern "C" fn(&mut Vec3) -> i32,
+    splash: ParticleBox, fizzle: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
     ex.origin = ex.previous;
     if matches!(material, FLESH | ACID) && normalize(&mut ex.velocity) > 100.0 {
         let roll = random();
         if material == FLESH {
-            splash(&mut ex.origin, 136 + roll % 5);
+            splash(&mut ex.origin, &mut [-40.0, -40.0, 10.0], &mut [40.0; 3],
+                   136 + roll % 5, 25, 20); // pt_darken
         } else if roll % 3 == 0 {
             return fizzle(&mut ex.origin);
         }
@@ -982,6 +983,8 @@ extern "C" fn try_read_purify_impact(
     let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
     let mut end = [0.0; 3];
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end, direction);
+    #[cfg(not(feature = "platform_web_soft"))]
+    add_decal(&end, 2);
     trail(&mut packet.origin, &mut end);
     let status = sound(25, &mut packet.origin);
     if status != 0 { return status; }
@@ -1434,13 +1437,20 @@ fn impact_end(now: f64, frames: i32) -> f64 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-fn read_marked_impact(
-    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, mark: extern "C" fn(i32, &mut Vec3),
-) -> Option<Vec3> {
+fn mark_point_impact(_kind: i32, _pos: &Vec3) {
+    #[cfg(not(feature = "platform_web_soft"))]
+    add_decal(_pos, match _kind {
+        51 | 63 | 67 => 0, // axe bounce, acid ball and bone ricochet
+        _ => 2,
+    });
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn read_marked_impact(kind: i32, point: extern "C" fn(&mut Vec3) -> i32) -> Option<Vec3> {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return None; }
     // One mark per complete impact, independent of model availability or sprite budget.
-    mark(kind, &mut pos);
+    mark_point_impact(kind, &pos);
     Some(pos)
 }
 
@@ -1448,12 +1458,17 @@ fn read_marked_impact(
 #[export_name = "HWCL_TryPointImpact"]
 extern "C" fn try_point_impact(
     kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    mark: extern "C" fn(i32, &mut Vec3),
+    particles: extern "C" fn(*mut Vec3, *mut Vec3, i32, i32),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
-    let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
+    let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
+    if kind == 33 {
+        // Raven uses the grenade origin as both position and direction.
+        let origin = &raw mut pos;
+        particles(origin, origin, 225, 1024);
+    }
     if kind == 51 {
         let status = try_lit_impact(53, &pos, now, resolve, frames, emit);
         if status != 0 { return status; }
@@ -1507,24 +1522,29 @@ fn read_hit_variant(
 #[export_name = "HWCL_TryReadHitLayers"]
 extern "C" fn try_read_hit_layers(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>, draw: extern "C" fn() -> i32,
-    particles: extern "C" fn(&mut Vec3),
+    draw: extern "C" fn() -> i32,
+    blast: extern "C" fn(&mut Vec3, i32, i32, i32), particles: ParticleBox,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     frames: extern "C" fn(*mut u8) -> i32,
     sprite: extern "C" fn(*mut u8, &Vec3, f64, f64),
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
-    bone: extern "C" fn(&mut Vec3, BoneParticles),
+    bone: ParticleRadius,
 ) -> i32 {
     let mut pos = [0.0; 3];
     let variant = read_hit_variant(kind, &mut pos, point, byte);
     if variant < 0 { return 0; }
-    if let Some(mark) = decal { mark(&pos, kind, variant, 0); }
+    // Bone and ice encode wall hits differently.
+    #[cfg(not(feature = "platform_web_soft"))]
+    if matches!((kind, variant), (36, 0) | (42, 1)) {
+        add_decal(&pos, 0);
+    }
     let id = match kind {
         36 => 5, // bone smoke
         42 => {
             if variant == 0 {
-                particles(&mut pos);
+                blast(&mut pos, 14, 10, 10);
+                particles(&mut pos, &mut [-10.0; 3], &mut [10.0; 3], 145, 5, 14); // pt_explode
             } else {
                 let count = blast_budget(kind, dt).before;
                 let status = try_impact_chunks(&pos, ICE, variant == 2, count, now, draw, resolve, chunk);
@@ -1544,23 +1564,10 @@ extern "C" fn try_read_hit_layers(
     status
 }
 
-// Bone and ice encode a wall hit differently. Crossbow flesh takes
-// precedence over the no-damage mark, but does not suppress its smoke.
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ProjectileDecal"]
-extern "C" fn projectile_decal(kind: i32, variant: i32, material: i32) -> i32 {
-    match (kind, variant, material) {
-        (40, _, 4) => 1, // blood
-        (36 | 40, 0, _) | (42, 1, _) => 0, // impact
-        _ => -1,
-    }
-}
-
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadCrossbowHit"]
 extern "C" fn try_read_crossbow_hit(
     point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    decal: Option<extern "C" fn(&Vec3, i32, i32, i32)>,
     orient: extern "C" fn(&Vec3, &mut Vec3),
     now: f64, draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
@@ -1572,7 +1579,11 @@ extern "C" fn try_read_crossbow_hit(
     let material = byte();
     let damage = byte();
     if material < 0 || damage < 0 { return 0; }
-    if let Some(mark) = decal { mark(&pos, 40, damage, material); }
+    // Flesh takes precedence over a no-damage mark without suppressing smoke.
+    #[cfg(not(feature = "platform_web_soft"))]
+    if material == FLESH || damage == 0 {
+        add_decal(&pos, (material == FLESH) as i32);
+    }
     let mut angles = [0.0; 3];
     orient(&direction, &mut angles);
     // A missing bolt still permits smoke on an invulnerable hit.
@@ -1758,6 +1769,8 @@ extern "C" fn try_read_spell_impact(
         None
     };
     if point(dest) == 0 { return 0; }
+    #[cfg(not(feature = "platform_web_soft"))]
+    if kind == 54 { add_decal(dest, 2); } // Fireball only, not the sunstaff beam.
     let status = try_spell_layers(kind, dest, now, draw, resolve, emit);
     if status != 0 { return status; }
     let status = sound(19, dest);
@@ -1833,14 +1846,14 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 #[export_name = "HWCL_TryReadBlastImpact"]
 extern "C" fn try_read_blast_impact(
     kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    mark: extern "C" fn(i32, &mut Vec3), draw: extern "C" fn() -> i32,
+    draw: extern "C" fn() -> i32,
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32, frames: extern "C" fn(*mut u8) -> i32,
     emit: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     chunk: extern "C" fn(*mut u8, &ExplosionMotion, i32),
     sprite_model: BurstModel, sprite: BurstEmit,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
-    let Some(mut pos) = read_marked_impact(kind, point, mark) else { return 0; };
+    let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     let budget = blast_budget(kind, dt);
     if kind == 56 {
         let status = try_lit_impact(61, &pos, now, resolve, frames, emit);
@@ -2051,6 +2064,8 @@ extern "C" fn try_read_flame_impact(
 ) -> i32 {
     let mut pos = [0.0; 3];
     if point(&mut pos) == 0 { return 0; }
+    #[cfg(not(feature = "platform_web_soft"))]
+    add_decal(&pos, 2);
     let mut model = core::ptr::null_mut();
     let mut frames = 0;
     let status = resolve(73, &mut model, &mut frames);
@@ -2243,12 +2258,13 @@ extern "C" fn resolve_beam(
 extern "C" fn try_read_gibs(
     point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
     short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    now: f64, dt: f64, blood: Option<extern "C" fn(&Vec3)>, draw: extern "C" fn() -> i32,
+    now: f64, dt: f64, draw: extern "C" fn() -> i32,
     direction: DirectionFn, place: extern "C" fn(&ExplosionMotion, i32) -> i32,
     sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
-    if let Some(mark) = blood { mark(&packet.origin); }
+    #[cfg(not(feature = "platform_web_soft"))]
+    add_decal(&packet.origin, 1);
     let mut piece = ExplosionMotion::default();
     for _ in 0..impact_budget(dt) {
         let model = launch_gib(&mut piece, &packet, now, draw, direction);
@@ -2637,6 +2653,12 @@ extern "C" {
     fn R_AddDecal(origin: &Vec3, kind: i32);
 }
 
+#[cfg(not(feature = "platform_web_soft"))]
+fn add_decal(pos: &Vec3, kind: i32) {
+    // SAFETY: the renderer reads the position synchronously on the client thread.
+    unsafe { R_AddDecal(pos, kind) }; // impact = 0, blood = 1, scorch = 2
+}
+
 // A script gets the number of impacts, not the fallback particle count.
 // A zero-count HW impact still reaches the script, but leaves no decal.
 /// # Safety
@@ -2662,9 +2684,8 @@ unsafe extern "C" fn emit_impact(pos: *mut Vec3, kind: i32, impacts: u8) {
     };
     #[cfg(not(feature = "platform_web_soft"))]
     if impacts != 0 {
-        // SAFETY: the renderer reads the caller's position synchronously.
-        let blood = matches!(kind, BLOOD | LIGHTNING_BLOOD) as i32;
-        unsafe { R_AddDecal(&*pos, blood) }; // DECAL_IMPACT = 0, DECAL_BLOOD = 1
+        // SAFETY: both readers supply a complete local position.
+        add_decal(unsafe { &*pos }, matches!(kind, BLOOD | LIGHTNING_BLOOD) as i32);
     }
     // SAFETY: the live renderer accepts a null direction. Script failure
     // leaves the position available for the legacy particle call.
@@ -2717,8 +2738,7 @@ mod live {
             Impact => unsafe { emit_impact(&mut e.pos, e.kind, 1) },
             Blast => {
                 #[cfg(not(feature = "platform_web_soft"))]
-                // SAFETY: the decal uses only the local decoded position.
-                unsafe { R_AddDecal(&e.pos, 2) };
+                add_decal(&e.pos, 2);
                 // SAFETY: client particle and light pools are live; neither
                 // call retains the packet or a reference to the local effect.
                 unsafe {
