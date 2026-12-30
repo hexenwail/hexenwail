@@ -19,6 +19,8 @@ extern int HWCL_TryParticles (int service, int (*map)(int));
 extern int HWCL_TryStatic (void);
 extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadView (int service, int *viewentity, int *flags);
+extern int HWCL_ViewSlot (int view);
+extern entity_t *HWCL_PredictionTarget (const hwcl_entity_state_t *players, int view, int local);
 extern void HWCL_PublishPrediction (entity_t *ent, const vec3_t origin,
 		const vec3_t velocity, int onground, int frame);
 extern int CL_ReadLightstyle (int hw);
@@ -1450,27 +1452,6 @@ void HWCL_Init (void)
 	Cvar_RegisterVariable (&hw_predict_trace);
 }
 
-static int HWCL_LocalPlayerSlot (void)
-{
-	int viewentity = hwcl_server_state.viewentity;
-	if (viewentity < 1 || viewentity > HWCL_MAX_CLIENTS)
-		return -1;
-	return viewentity - 1;
-}
-
-/* A tracked player's model can be visible without being ours to move. */
-static entity_t *HWCL_PredictionTarget (void)
-{
-	int slot = HWCL_LocalPlayerSlot ();
-	entity_t *ent;
-
-	if (slot < 0 || slot != hwcl_playernum || !cl.worldmodel ||
-			cls.signon != SIGNONS || !hwcl_server_state.players[slot].active)
-		return NULL;
-	ent = &cl_entities[slot + 1];
-	return ent->model ? ent : NULL;
-}
-
 /*
  * Local movement prediction.
  *
@@ -1621,7 +1602,8 @@ static void HWCL_PredStepPmove (hwcl_pred_state_t *state,
 static void HWCL_PredictFrame (void)
 {
 	hwcl_pred_replay_t replay;
-	qboolean visible = HWCL_PredictionTarget () != NULL;
+	qboolean visible = HWCL_PredictionTarget (hwcl_server_state.players,
+			hwcl_server_state.viewentity, hwcl_playernum) != NULL;
 	int ran;
 
 	hwcl_pred_replay_ok = false;
@@ -1653,10 +1635,13 @@ static void HWCL_PredictFrame (void)
  * by which path, against the newest server record. */
 static void HWCL_PredictTrace (void)
 {
-	int slot = HWCL_LocalPlayerSlot ();
+	int slot;
 	const hwcl_entity_state_t *srv;
 
-	if (!hw_predict_trace.integer || slot < 0 || !hwcl_predicted_valid)
+	if (!hw_predict_trace.integer || !hwcl_predicted_valid)
+		return;
+	slot = HWCL_ViewSlot (hwcl_server_state.viewentity);
+	if (slot < 0)
 		return;
 	srv = &hwcl_server_state.players[slot];
 	Con_Printf ("hwpred %.4f %s ran %d part %d ack %d out %d "
@@ -1688,7 +1673,8 @@ void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse)
 
 	if (hwcl_pred_replay_ok)
 		return;
-	ent = HWCL_PredictionTarget ();
+	ent = HWCL_PredictionTarget (hwcl_server_state.players,
+			hwcl_server_state.viewentity, hwcl_playernum);
 	if (!ent)
 		return;
 	state = &hwcl_server_state.players[hwcl_playernum];

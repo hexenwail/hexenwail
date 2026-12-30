@@ -34,6 +34,29 @@ pub struct Entity {
 const ENTITIES: usize = 768;
 const PLAYERS: usize = 32;
 
+// Use the raw server view for tracing, prediction and playerinfo. Only
+// the presentation camera may substitute the local player for a bad view.
+#[no_mangle]
+pub extern "C" fn HWCL_ViewSlot(view: c_int) -> c_int {
+    if (1..=PLAYERS as c_int).contains(&view) { view - 1 } else { -1 }
+}
+
+/// A tracked player can be visible without being ours to move.
+///
+/// # Safety
+/// The client thread owns the player table and initialized render bindings.
+/// The returned entity is valid only for the current map.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_PredictionTarget(
+    players: &[Entity; PLAYERS], view: c_int, local: c_int,
+) -> *mut u8 {
+    let slot = HWCL_ViewSlot(view);
+    if slot < 0 || slot != local || players[slot as usize].active == 0 {
+        return core::ptr::null_mut();
+    }
+    crate::cl_parse_h2::prediction_entity(view)
+}
+
 /// Refresh after every playerinfo without falling back to the local player.
 ///
 /// # Safety
@@ -41,8 +64,7 @@ const PLAYERS: usize = 32;
 /// table is disjoint from the live render entities.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_PublishPlayerView(players: &[Entity; PLAYERS], view: c_int) {
-    if !(1..=PLAYERS as c_int).contains(&view) { return; }
-    let player = &players[view as usize - 1];
+    let Some(player) = players.get(HWCL_ViewSlot(view) as usize) else { return; };
     if player.active != 0 {
         crate::cl_parse_h2::publish_view_origin(player.origin);
     }

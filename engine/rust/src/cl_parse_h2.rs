@@ -1116,6 +1116,15 @@ pub(crate) mod fixture;
 
 unsafe fn entity(n: i32) -> *mut u8 { F.entities.add(n as usize * F.stride) }
 
+// The caller has already restricted the server view to a local player.
+pub(crate) unsafe fn prediction_entity(view: i32) -> *mut u8 {
+    if (*F.world).is_null() || *F.signon != SIGNONS {
+        return core::ptr::null_mut();
+    }
+    let ent = entity(view);
+    if field!(ent, model, Model).is_null() { core::ptr::null_mut() } else { ent }
+}
+
 #[export_name = "HWCL_PublishPrediction"]
 unsafe extern "C" fn publish_prediction(
     ent: *mut u8, origin: &Vec3, velocity: &Vec3, ground: i32, frame: i32,

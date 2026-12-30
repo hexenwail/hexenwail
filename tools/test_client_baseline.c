@@ -1382,6 +1382,33 @@ static void player_view_baseline (void)
 	assert (view->baseline.flags == (0x40 | BE_ON));
 	assert (view->baseline.origin[0] == 1 && view->baseline.origin[1] == -2
 			&& view->baseline.origin[2] == 3);
+
+	/* The camera follows player 32, but prediction requires ownership
+	 * and a fully signed-on world, not the current render view (7). */
+	int signon = cls.signon;
+	qmodel_t *world = cl.worldmodel, *previous = cl_entities[32].model;
+	cl.worldmodel = cl_entities[32].model = &model;
+	cls.signon = SIGNONS;
+	assert (HWCL_ViewSlot (1) == 0 && HWCL_ViewSlot (32) == 31);
+	assert (HWCL_ViewSlot (-1) == -1 && HWCL_ViewSlot (33) == -1);
+	assert (!HWCL_PredictionTarget (players, 0, -1));
+	assert (!HWCL_PredictionTarget (players, 33, 32));
+	assert (!HWCL_PredictionTarget (players, 32, 0));
+	assert (HWCL_PredictionTarget (players, 32, 31) == &cl_entities[32]);
+	players[31].active = false;
+	assert (!HWCL_PredictionTarget (players, 32, 31));
+	players[31].active = true;
+	cls.signon = SIGNONS - 1;
+	assert (!HWCL_PredictionTarget (players, 32, 31));
+	cls.signon = SIGNONS;
+	cl.worldmodel = NULL;
+	assert (!HWCL_PredictionTarget (players, 32, 31));
+	cl.worldmodel = &model;
+	cl_entities[32].model = NULL;
+	assert (!HWCL_PredictionTarget (players, 32, 31));
+	cl_entities[32].model = previous;
+	cl.worldmodel = world;
+	cls.signon = signon;
 	view->baseline = saved;
 	cl.viewentity = old_view;
 }
