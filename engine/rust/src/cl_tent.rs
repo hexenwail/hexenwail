@@ -2035,8 +2035,8 @@ fn flame_pair(
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[export_name = "HWCL_TryReadFlames"]
 extern "C" fn try_read_flames<'a>(
-    power: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    time: extern "C" fn(&mut i32) -> i32, direction: DirectionFn,
+    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+    long: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32, direction: DirectionFn,
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light, draw: extern "C" fn() -> i32,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
@@ -2048,10 +2048,10 @@ extern "C" fn try_read_flames<'a>(
     let (yaw, pitch, count) = (byte(), byte(), byte());
     if count < 0 { return 0; }
     let mut delta = [0.0; 3];
-    let basis = if power != 0 {
-        let mut server_time = 0;
+    let basis = if kind == 68 { // HWTE_POWERFLAME
+        let server_time = long();
         // All signed phases are valid, including the reader's -1 sentinel.
-        if time(&mut server_time) == 0 { return 0; }
+        if read_ok() == 0 { return 0; }
         let mut angles = [0.0; 3];
         flame_step(&origin, yaw, pitch, &mut delta, Some(&mut angles), direction);
         let mut basis = FlameBasis { right: [0.0; 3], up: [0.0; 3], server_time };

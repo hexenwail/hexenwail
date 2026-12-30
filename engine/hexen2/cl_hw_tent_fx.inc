@@ -858,18 +858,12 @@ extern int HWCL_TryReadHitLayers (int type, double now, double dt, int (*point)(
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
-extern int HWCL_TryReadFlames (int power, int (*point)(vec3_t), int (*byte_read)(void),
-		int (*time_read)(int *), void (*direction)(float, float, float, vec3_t),
+extern int HWCL_TryReadFlames (int type, int (*point)(vec3_t), int (*byte_read)(void),
+		int (*read_long)(void), int (*read_ok)(void), void (*direction)(float, float, float, vec3_t),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*alloc_light)(int),
 		int (*draw)(void), void (*sincos_rad)(float, float *, float *),
 		double now, int (*resolve)(int, qmodel_t **, int *), int (*empty)(vec3_t),
 		void (*emit)(qmodel_t *, const void *));
-
-static int HWCL_ReadFlameTime (int *phase)
-{
-	*phase = MSG_ReadLong ();
-	return !msg_badread;
-}
 
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
@@ -999,8 +993,8 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_FIREWALL:
 	case HWTE_POWERFLAME:
-		Host_Propagate (HWCL_TryReadFlames (type == HWTE_POWERFLAME, HWCL_ReadTEntPoint,
-				MSG_ReadByte, HWCL_ReadFlameTime, HWCL_TEntDirection, AngleVectors,
+		Host_Propagate (HWCL_TryReadFlames (type, HWCL_ReadTEntPoint,
+				MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK, HWCL_TEntDirection, AngleVectors,
 				CL_AllocDlight, rand, q_sincosrad, cl.time, HWCL_TryEffectModelFrames,
 				HWCL_TEntEmpty, HWCL_EmitMotion));
 		return;
