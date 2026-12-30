@@ -1,0 +1,3 @@
+# Latest explicit boundary review per module (#2097). See CONTRIBUTING.md.
+# Reusing the base revision's rationale does not authorize another change.
+#module (repository relative)	issue: invariant justifying the unsafe change

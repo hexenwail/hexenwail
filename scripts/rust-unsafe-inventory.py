@@ -38,36 +38,47 @@ def role(path):
         return 'utility'
     if path.is_relative_to('engine/rust/audio/src'):
         return 'audio'
-    if path.is_relative_to('engine/rust/src') or str(path) in (
-            'engine/rust/hashindex/src/ffi.rs', 'engine/rust/mathlib/src/ffi.rs'):
-        return 'engine'
     if path.is_relative_to('engine/rust'):
-        return 'replay'
+        # Do not silently exempt a new production crate as a replay host.
+        relative = path.relative_to('engine/rust')
+        if str(relative) in ('host_tick/src/trace.rs', 'hashindex/replay/src/lib.rs',
+                             'mathlib/replay/src/lib.rs'):
+            return 'replay'
+        if relative.parts[1:] == ('src', 'lib.rs') and relative.parts[0] in (
+                'cl_demo', 'cl_entities_hw', 'cl_predict_hw', 'crc', 'cvar', 'hashindex',
+                'huffman', 'info_str', 'link_ops', 'mathlib', 'msg_io', 'sizebuf',
+                'strlcat', 'strlcpy', 'sv_redirect_hw', 'wad'):
+            return 'replay'
+        return 'engine'
     raise ValueError(f'Classify new Rust source: {path}')
 
 
-def count_items(node, counts, tests, foreign=False):
+def unsafe_items(node, test_only=False, foreign=False):
+    """Yield inventory kind, syntax node and test status before cfg expansion."""
     kind = node.type
     if kind == 'unsafe_block':
-        counts['unsafe_block'] += 1
+        yield 'unsafe_block', node, test_only
     elif kind in ('function_item', 'function_type', 'function_signature_item'):
         if foreign and kind == 'function_signature_item':
-            counts['foreign_fn'] += 1
+            yield 'foreign_fn', node, test_only
         elif any(c.type == 'function_modifiers' and any(m.type == 'unsafe' for m in c.children)
                  for c in node.named_children):
-            counts['unsafe_fn_type' if kind == 'function_type' else 'unsafe_fn'] += 1
+            yield 'unsafe_fn_type' if kind == 'function_type' else 'unsafe_fn', node, test_only
     elif kind == 'static_item':
         mutable = any(c.type == 'mutable_specifier' for c in node.named_children)
         if foreign:
-            counts['foreign_static'] += 1
-            counts['foreign_static_mut'] += int(mutable)
+            yield 'foreign_static', node, test_only
+            if mutable:
+                yield 'foreign_static_mut', node, test_only
         elif mutable:
-            counts['static_mut'] += 1
+            yield 'static_mut', node, test_only
     elif kind in ('impl_item', 'trait_item') and any(c.type == 'unsafe' for c in node.children):
-        counts['unsafe_' + kind.removesuffix('_item')] += 1
+        yield 'unsafe_' + kind.removesuffix('_item'), node, test_only
     elif kind == 'token_tree':
         # Macro bodies and arguments are tokens, not declarations until expansion.
-        counts['macro_unsafe'] += sum(c.text == b'unsafe' for c in node.children if c.child_count == 0)
+        for child in node.children:
+            if not child.child_count and child.text == b'unsafe':
+                yield 'macro_unsafe', node, test_only
     # Attributes are siblings of the item they annotate. Keep test-only items
     # out of the production rows even when several attributes precede them.
     test = False
@@ -75,12 +86,11 @@ def count_items(node, counts, tests, foreign=False):
         if child.type == 'attribute_item':
             test |= b''.join(child.text.split()) in (b'#[cfg(test)]', b'#[test]')
         elif child.type not in ('line_comment', 'block_comment'):
-            count_items(child, tests if test else counts, tests, foreign or kind == 'foreign_mod_item')
+            yield from unsafe_items(child, test_only or test, foreign or kind == 'foreign_mod_item')
             test = False
 
 
-def source_counts(path, category):
-    data = path.read_bytes()
+def source_tree(path, category, data):
     # tree-sitter-rust 0.24 ambiguously parses &raw[index] as a raw borrow
     # and `as c_double <=` as generic arguments. Disambiguate only for parsing.
     tree = PARSER.parse(data)
@@ -97,8 +107,14 @@ def source_counts(path, category):
         while not (bad.is_error or bad.is_missing):
             bad = next(c for c in bad.children if c.has_error)
         raise ValueError(f'{path}:{bad.start_point.row + 1}: unparsed Rust: {bad.text[:80]}')
-    counts = defaultdict(Counter)
-    count_items(tree.root_node, counts[category], counts['test'])
+    return tree.root_node
+
+
+def source_counts(path, category):
+    root = source_tree(path, category, path.read_bytes())
+    counts = {category: Counter(), 'test': Counter()}
+    for kind, _, test in unsafe_items(root):
+        counts['test' if test else category][kind] += 1
     return {k: v for k, v in counts.items() if v or k == category}
 
 
