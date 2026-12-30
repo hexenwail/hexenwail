@@ -44,7 +44,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use core::mem::MaybeUninit;
 
 use crate::c_cast::cvt_c;
-use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong, MSG_WriteShort};
+use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteFloat, MSG_WriteLong};
 use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init, SZ_Write};
 use crate::vm_callback::VmResult;
 
@@ -465,16 +465,16 @@ unsafe fn update_to_reliable_messages() {
                 SV_FullClientUpdate(*hc, f.reliable);
             }
 
-            if *at::<c_int>(*hc, f.old_frags) as f32 != *at::<f32>(edict_of(*hc), f.frags) {
-                for j in 0..MAX_CLIENTS {
+            crate::sv_clientdata::update_frags(
+                f.dminfo,
+                i as c_int,
+                || at::<c_int>(*hc, f.old_frags),
+                || *at::<f32>(edict_of(*hc), f.frags),
+                (0..MAX_CLIENTS).filter_map(|j| {
                     let cl = client(j);
-                    if state(cl) < f.connected as c_uint {
-                        continue;
-                    }
-                    let msg = message(cl);
-                    MSG_WriteByte(msg, f.dminfo);
-                    MSG_WriteByte(msg, i as c_int);
-                    MSG_WriteShort(msg, cvt_c(*at::<f32>(edict_of(*hc), f.frags)));
+                    (state(cl) >= f.connected as c_uint).then(|| message(cl))
+                }),
+                |msg| {
                     let class = (*at::<c_int>(*hc, f.playerclass)).wrapping_shl(5);
                     MSG_WriteByte(msg, class | (cvt_c(*at::<f32>(edict_of(*hc), f.level)) & 31));
 
@@ -483,9 +483,8 @@ unsafe fn update_to_reliable_messages() {
                         MSG_WriteByte(msg, cvt_c(**f.def_losses));
                         MSG_WriteByte(msg, cvt_c(**f.att_losses));
                     }
-                }
-                *at::<c_int>(*hc, f.old_frags) = cvt_c(*at::<f32>(edict_of(*hc), f.frags));
-            }
+                },
+            );
 
             SV_WriteInventory(*hc, edict_of(*hc), message(*hc));
 
