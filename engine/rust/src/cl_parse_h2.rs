@@ -59,10 +59,10 @@ enum Action {
     Done, PacketStart, Show, End, BadRead, Unknown,
     Disconnect, Protocol, BadVersion, Signon, BadSignon, BadStat,
     Stat, BadStyle, Style, Pause, Print, Banner,
-    Center, Stuff, Latch, ScoreStart, BadSlot, Translate,
+    Display, Stuff, Latch, ScoreStart, BadSlot, Translate,
     Music, Intermission, QuakeIntermission, Finale, MapsFinale, BadFinale,
     BadSell, Damage, Temp, StartEffect, EndEffect, Fog,
-    Sky, ModName, Plaque, Sound, BadSoundEntity, BadSoundIndex,
+    Sky, ModName, Sound, BadSoundEntity, BadSoundIndex,
     StaticSound, BadStaticSound, UpdateSound, BadUpdateEntity, StopSound, Particles, Static,
     FullStatics, DemoBarrier, BadBaseline, BadEntity, BadModel, Truncated,
     Unsupported, Skin, NewEntity, Removed, BadRemoval, InventoryCount,
@@ -407,6 +407,9 @@ extern "C" {
     fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn Host_TryPacketDebug(text: *const c_char) -> i32;
     fn Host_TryAddEfrags(entity: *mut u8) -> i32;
+    fn Host_TryPlaque(index: i32) -> i32;
+    fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
+    fn SCR_CenterPrint(text: *const c_char);
     static mut sv_kingofhill: i32;
     static mut v_punchangles: [Vec3; 2];
     static mut intro_playing: i32;
@@ -765,10 +768,57 @@ unsafe extern "C" fn hw_sound(cmd: i32) -> i32 {
     sound.play(action, true)
 }
 
-#[export_name = "CL_ReadPlaqueIndex"]
-unsafe extern "C" fn plaque_index() -> i32 {
+// Both plaques and indexed prints use one-based strings.txt IDs.
+unsafe fn string_index() -> i32 {
     let id = short();
     if id > 0 && id <= host_string_count { id - 1 } else { -1 }
+}
+
+#[export_name = "CL_TryDisplay"]
+unsafe extern "C" fn display(service: i32, hw: i32) -> i32 {
+    if service == svc::PLAQUE {
+        // Unlike indexed console text, an invalid ID clears the old plaque.
+        return Host_TryPlaque(string_index());
+    }
+    let mut text = string();
+    if hw == 0 {
+        if *F.seeking != 0 { return 0; }
+        if (*F.stats)[STAT_QUAKEHUD] != 0 {
+            let buf = &mut *(&raw mut CENTER);
+            q_strlcpy(buf.as_mut_ptr(), text, buf.len());
+            for ch in buf.iter_mut().take_while(|ch| **ch != 0) {
+                if *ch == 10 { *ch = b'@' as c_char; }
+            }
+            text = buf.as_ptr();
+        }
+    }
+    Host_TryText(SCR_CenterPrint, text)
+}
+
+#[cfg(feature = "cl_entities_hw")]
+#[export_name = "HWCL_TryPrint"]
+unsafe extern "C" fn hw_print(service: i32) -> i32 {
+    extern "C" {
+        fn Host_TryHWPrint(level: i32, text: *const c_char, index: i32) -> i32;
+    }
+    let level = byte();
+    let (text, index) = match service {
+        svc::PRINT => (string() as *const c_char, -1),
+        68 => { // HW_SVC_INDEXED_PRINT
+            let id = string_index();
+            if id < 0 { return 0; }
+            (ptr::null(), id)
+        }
+        70 => { // HW_SVC_NAME_PRINT
+            let slot = byte();
+            let scores = *F.scores;
+            if scores.is_null() || !(0..*F.maxclients).contains(&slot) { return 0; }
+            ((&raw const (*scores.add(slot as usize)).name).cast(), -1)
+        }
+        _ => unreachable!(),
+    };
+    if msg_badread != 0 { return 0; }
+    Host_TryHWPrint(level, text, index)
 }
 
 unsafe fn particle_tail(hw: Option<ParticleMap>) -> (i32, i32, i32) {
@@ -1537,20 +1587,7 @@ impl Packet {
                     return Print;
                 }
             }
-            CENTER_PRINT => {
-                self.s = string();
-                if *F.seeking == 0 {
-                    if (*F.stats)[STAT_QUAKEHUD] != 0 {
-                        let buf = &mut *(&raw mut CENTER);
-                        q_strlcpy(buf.as_mut_ptr(), self.s, buf.len());
-                        for ch in buf.iter_mut().take_while(|ch| **ch != 0) {
-                            if *ch == 10 { *ch = b'@' as c_char; }
-                        }
-                        self.s = buf.as_ptr();
-                    }
-                    return Center;
-                }
-            }
+            CENTER_PRINT | PLAQUE => return Display,
             STUFF_TEXT => { self.s = string(); if *F.seeking == 0 { return Stuff; } }
             DAMAGE => return Damage,
             SERVER_INFO => { MAP_MUSIC = true; return BeginInfo; }
@@ -1617,10 +1654,6 @@ impl Packet {
             SET_VIEW_TINT => *F.tint = byte() as u8,
             START_EFFECT => return StartEffect,
             END_EFFECT => return EndEffect,
-            PLAQUE => {
-                self.x = plaque_index();
-                return Plaque;
-            }
             REFERENCE => return self.reference(),
             CLEAR_EDICTS => {
                 self.x = byte();
@@ -1875,7 +1908,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Host_TryServerBanner(text: *const c_char, local: i32) -> i32;
         fn Host_TryStatChanged(stat: i32, old: i32, new: i32) -> i32;
         fn Host_TryInventoryCount(id: i32, count: i32) -> i32;
-        fn Host_TryPlaque(index: i32) -> i32;
         fn CL_PacketStyle(index: i32, map: *const c_char);
         fn CL_RecalcView();
         fn CL_PacketPause(paused: i32);
@@ -1892,10 +1924,8 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn Host_TryPollMessage(result: *mut i32) -> i32;
         fn Host_TrySendNop() -> i32;
         fn Sys_DoubleTime() -> f64;
-        fn Host_TryText(callback: unsafe extern "C" fn(*const c_char), s: *const c_char) -> i32;
         fn Host_TryIndex(callback: unsafe extern "C" fn(i32), n: i32) -> i32;
         fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
-        fn SCR_CenterPrint(text: *const c_char);
         fn Cbuf_AddText(text: *const c_char);
         fn SbarQ_Finale(text: *const c_char);
         fn SbarQ_FinaleQuakeMaps(text: *const c_char);
@@ -1975,7 +2005,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 invoke!(IN_ActivateMouse);
             }
             LoadSound => checked!(load_sound(packet.s, packet.index, packet.sounds - 1)),
-            Center => checked!(Host_TryText(SCR_CenterPrint, packet.s)),
+            Display => checked!(display(packet.cmd, 0)),
             Stuff => checked!(Host_TryText(Cbuf_AddText, packet.s)),
             Finale => checked!(Host_TryText(SbarQ_Finale, packet.s)),
             MapsFinale => checked!(Host_TryText(SbarQ_FinaleQuakeMaps, packet.s)),
@@ -2041,7 +2071,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 CL_RecalcView();
             }
             ModName => report!(Host_TryPacketDebug, c"Server gamedir: %s\n", F.mod_name),
-            Plaque => checked!(Host_TryPlaque(packet.x)),
             BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.sound.index),
             BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.sound.index),
             Skin => checked!(Host_TryPlayerSkin(packet.num - 1)),

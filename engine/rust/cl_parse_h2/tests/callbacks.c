@@ -15,6 +15,9 @@
 #define S_ClearPrecache Record_ClearPrecache
 #define S_EndPrecaching Record_EndPrecaching
 #define S_StaticSound Record_StaticSound
+#ifdef TEST_BASELINE
+#define S_LocalSound Record_LocalSound
+#endif
 #ifndef TEST_BASELINE
 #define S_StartSound Record_StartSound
 #define S_StopSound Record_StopSound
@@ -359,7 +362,9 @@ double Sys_DoubleTime(void) { EV("%a", realtime); return realtime; }
 int NET_SendMessage(struct qsocket_s *s, sizebuf_t *b) { EV("%d %d %d", !!s, b->cursize, b->data[0]); return 1; }
 #endif
 void Cbuf_AddText(const char *s) { EV("%s", s); }
+#ifndef TEST_BASELINE
 void SCR_CenterPrint(const char *s) { EV("%s", s); }
+#endif
 void CL_SetupIntermission(int n) { EV("%d", n); }
 void SbarQ_StatChanged(int stat, int old, int val) { EV("%d %d %d", stat, old, val); }
 void SbarQ_Finale(const char *s) { EV("%s", s); }

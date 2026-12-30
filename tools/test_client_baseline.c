@@ -19,6 +19,20 @@ static entity_t *linked;
 static jmp_buf bad_model;
 static char diagnostic[256];
 static int cancel_link;
+int con_ormask;
+static int print_mask, talk_count, cancel_print;
+static char centered[128];
+
+void Record_LocalSound (const char *name)
+{
+	assert (!strcmp (name, "misc/talk.wav"));
+	talk_count++;
+}
+
+void SCR_CenterPrint (const char *text)
+{
+	snprintf (centered, sizeof(centered), "%s", text);
+}
 
 void R_AddEfrags (entity_t *ent)
 {
@@ -30,6 +44,9 @@ void R_AddEfrags (entity_t *ent)
 
 void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
+	print_mask = con_ormask;
+	if (cancel_print)
+		Host_EndGame ("print cancelled");
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(diagnostic, sizeof(diagnostic), fmt, ap);
@@ -711,7 +728,7 @@ static void check_plaque (int index, const char *expected)
 
 	packet_begin (packet, sizeof(packet));
 	plaque_message = "stale";
-	CL_ReadPlaque ();
+	assert (!CL_TryDisplay (svc_plaque, true));
 	assert (!strcmp (plaque_message, expected));
 	assert (!msg_badread && msg_readcount == 2 && MSG_ReadByte () == 0x5a);
 	plaque_message = "stale";
@@ -730,10 +747,61 @@ static void plaques (void)
 	byte truncated[1] = {(byte) 1};
 	packet_begin (truncated, sizeof(truncated));
 	plaque_message = "stale";
-	CL_ReadPlaque ();
+	assert (!CL_TryDisplay (svc_plaque, true));
 	assert (!strcmp (plaque_message, "") && msg_badread && msg_readcount == 0);
 	plaque_message = "stale";
 	assert (!h2_packet(svc_plaque, 1) && !strcmp(plaque_message, "") && msg_readcount == 1);
+}
+
+static void display_messages (void)
+{
+	byte center[] = {'a', '\n', 'b', 0, svc_nop};
+	byte chat[] = {3, '%', 's', 0, svc_nop};
+	byte indexed[] = {0, 3, 0, svc_nop};
+	byte name[] = {3, 1, svc_nop};
+	static scoreboard_t scores[2];
+
+	packet_begin (center, sizeof(center));
+	assert (!CL_TryDisplay (svc_centerprint, true));
+	assert (!strcmp (centered, "a\nb") && MSG_ReadByte () == svc_nop);
+	packet_begin (center, sizeof(center));
+	centered[0] = 0;
+	assert (h2_packet (svc_centerprint, 4) && !strcmp (centered, "a\nb"));
+
+	packet_begin (chat, sizeof(chat));
+	assert (!HWCL_TryPrint (HW_SVC_PRINT));
+	assert (!strcmp (diagnostic, "%s") && print_mask == 256 && !con_ormask);
+	assert (talk_count == 1 && MSG_ReadByte () == svc_nop);
+	packet_begin (indexed, sizeof(indexed));
+	assert (!HWCL_TryPrint (HW_SVC_INDEXED_PRINT));
+	assert (!strcmp (diagnostic, "last") && !print_mask && MSG_ReadByte () == svc_nop);
+	indexed[1] = 4;
+	packet_begin (indexed, sizeof(indexed));
+	assert (!HWCL_TryPrint (HW_SVC_INDEXED_PRINT));
+	assert (!strcmp (diagnostic, "last") && MSG_ReadByte () == svc_nop);
+
+	cl.maxclients = 2;
+	cl.scores = NULL;
+	packet_begin (name, sizeof(name));
+	assert (!HWCL_TryPrint (HW_SVC_NAME_PRINT) && talk_count == 1);
+	cl.scores = scores;
+	strcpy (scores[1].name, "ranger");
+	packet_begin (name, sizeof(name));
+	assert (!HWCL_TryPrint (HW_SVC_NAME_PRINT));
+	assert (!strcmp (diagnostic, "ranger") && talk_count == 2 && MSG_ReadByte () == svc_nop);
+	name[1] = 2;
+	packet_begin (name, sizeof(name));
+	assert (!HWCL_TryPrint (HW_SVC_NAME_PRINT) && talk_count == 2);
+	cl.scores = NULL;
+	cl.maxclients = 0;
+
+	packet_begin (chat, 3);
+	assert (!HWCL_TryPrint (HW_SVC_PRINT) && msg_badread && talk_count == 2);
+	packet_begin (chat, sizeof(chat));
+	cancel_print = 1;
+	assert (HWCL_TryPrint (HW_SVC_PRINT) == 3);
+	cancel_print = 0;
+	assert (!con_ormask && talk_count == 3 && MSG_ReadByte () == svc_nop);
 }
 
 static int hud_order, cancel_hud;
@@ -870,6 +938,7 @@ int main (void)
 	world_fx ();
 	particles ();
 	plaques ();
+	display_messages ();
 	hw_inventory ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];

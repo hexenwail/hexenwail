@@ -22,7 +22,8 @@ extern void HWCL_ReadStat (int *stats, int compact);
 extern void HWCL_ReadViewAngles (vec3_t angles);
 extern void CL_ReadViewFlags (int *flags, int clear);
 extern int HWCL_TrySound (int service);
-extern int CL_ReadPlaqueIndex (void);
+extern int CL_TryDisplay (int service, int hw);
+extern int HWCL_TryPrint (int service);
 extern int HWCL_ReadInventory (int *movetype, float *hasted);
 extern int CL_TryInventoryChanged (int statusbar, int inventory);
 
@@ -664,12 +665,6 @@ static void HWCL_Reconnect (void)
 	HWCL_SendConnectPacket ();
 }
 
-static void CL_ReadPlaque (void)
-{
-	int index = CL_ReadPlaqueIndex ();
-	SCR_SetPlaqueMessage (index >= 0 ? Host_GetString (index) : "");
-}
-
 
 static int HWCL_ParticleType (int effect)
 {
@@ -1251,25 +1246,9 @@ static void HWCL_ParsePlayerInfo (void)
 	}
 }
 
-/* The three HexenWorld print messages share the original client's handling:
- * PRINT_CHAT plays the talk sound and highlights the text.  Text arrives
- * raw, with no leading colour byte for Con_Printf to act on. */
-#define HWCL_PRINT_CHAT	3
-static void HWCL_Print (int level, const char *text)
-{
-	if (level == HWCL_PRINT_CHAT)
-	{
-		S_LocalSound ("misc/talk.wav");
-		con_ormask = 256;
-	}
-	Con_Printf ("%s", text);
-	con_ormask = 0;
-}
-
 static void HWCL_ParseServerMessage (void)
 {
 	int command;
-	int level;
 	const char *text;
 
 	/* These compact records describe only the current network update.  Keep
@@ -1287,10 +1266,9 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_NOP:
 			break;
 		case HW_SVC_PRINT:
-			level = MSG_ReadByte ();
-			text = MSG_ReadString ();
-			if (!msg_badread)
-				HWCL_Print (level, text);
+		case HW_SVC_INDEXED_PRINT:
+		case HW_SVC_NAME_PRINT:
+			Host_Propagate (HWCL_TryPrint (command));
 			break;
 		case HW_SVC_DISCONNECT:
 			Con_Printf ("HexenWorld server disconnected.\n");
@@ -1366,7 +1344,8 @@ static void HWCL_ParseServerMessage (void)
 			CL_EndHWEffect (command);
 			break;
 		case HW_SVC_CENTERPRINT:
-			SCR_CenterPrint (MSG_ReadString ());
+		case HW_SVC_FINALE:
+			Host_Propagate (CL_TryDisplay (svc_centerprint, true));
 			break;
 		case HW_SVC_KILLEDMONSTER:
 		case HW_SVC_FOUNDSECRET:
@@ -1384,9 +1363,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_INTERMISSION:
 			HWCL_SkipCoords (3);
 			HWCL_SkipAngles (3);
-			break;
-		case HW_SVC_FINALE:
-			SCR_CenterPrint (MSG_ReadString ());
 			break;
 		case HW_SVC_CDTRACK:
 			hwcl_server_state.cdtrack = MSG_ReadByte ();
@@ -1465,7 +1441,7 @@ static void HWCL_ParseServerMessage (void)
 			movevars.entgravity = hwcl_server_state.entgravity;
 			break;
 		case HW_SVC_PLAQUE:
-			CL_ReadPlaque ();
+			Host_Propagate (CL_TryDisplay (svc_plaque, true));
 			break;
 		case HW_SVC_PARTICLE_EXPLOSION:
 			Host_Propagate (HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
@@ -1508,19 +1484,6 @@ static void HWCL_ParseServerMessage (void)
 			MSG_ReadByte ();
 			MSG_ReadByte ();
 			MSG_ReadByte ();
-			break;
-		case HW_SVC_INDEXED_PRINT:
-			level = MSG_ReadByte ();
-			command = MSG_ReadShort (); /* strings.txt index, 1-based */
-			if (!msg_badread && command > 0 && command <= host_string_count)
-				HWCL_Print (level, Host_GetString (command - 1));
-			break;
-		case HW_SVC_NAME_PRINT:
-			level = MSG_ReadByte ();
-			command = MSG_ReadByte (); /* player slot */
-			if (!msg_badread && cl.scores &&
-			    command >= 0 && command < cl.maxclients)
-				HWCL_Print (level, cl.scores[command].name);
 			break;
 		case HW_SVC_SOUND_UPDATE_POS:
 			Host_Propagate (HWCL_TrySound (svc_sound_update_pos));
