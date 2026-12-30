@@ -247,24 +247,30 @@ pub unsafe fn read_player<'a>(
 }
 
 /// # Safety
-/// The packet thread supplies disjoint live player, scratch and status
-/// storage. The returned prediction sample borrows the table or scratch
-/// only until the next player read.
+/// The client owns the active message reader. Packet data, player slots,
+/// local flags and predictor storage are disjoint for this call.
+#[cfg(feature = "cl_predict_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPlayer(
-    players: &mut [Entity; PLAYERS],
-    discard: &mut Entity,
-    local: c_int,
-    dead: &mut c_int,
-    crouched: &mut c_int,
-) -> *const Entity {
-    let (slot, state) = read_player(players, discard);
+    players: &mut [Entity; PLAYERS], local: c_int, flags: &mut crate::cl_predict_hw::Flags,
+    pred: &mut crate::cl_predict_hw::Predictor, ack: c_int, oldbuttons: c_int,
+    now: f64, teleport_until: f64, snap: f32,
+) -> c_int {
+    let mut discard = Entity::default();
+    let (slot, state) = read_player(players, &mut discard);
     if slot != local {
-        return core::ptr::null();
+        return 0;
     }
-    // PF_DEAD and PF_CROUCH are header bits. A short tail still changes
-    // the local hull/input flags, but must never acknowledge a command.
-    *dead = (state.playerflags >> 9) & 1;
-    *crouched = (state.playerflags >> 10) & 1;
-    if msg_badread != 0 { core::ptr::null() } else { state }
+    // A short tail still changes the local hull, but cannot advance the ack.
+    flags.dead = (state.playerflags >> 9) & 1;
+    flags.crouched = (state.playerflags >> 10) & 1;
+    if msg_badread != 0 {
+        return 0;
+    }
+    let snapshot = crate::cl_predict_hw::HWCL_PredFlags(flags, now, teleport_until);
+    crate::cl_predict_hw::HWCL_PredAck(
+        pred, ack, &state.origin, &state.velocity, &snapshot, oldbuttons, now, snap,
+    );
+    // Trace every complete local record, even without a measurable error.
+    1
 }

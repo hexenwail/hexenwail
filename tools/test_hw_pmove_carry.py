@@ -385,13 +385,6 @@ def function_body(src, name):
     return src[m.start():end + 3]
 
 
-def usercmd_typedef(src):
-    m = re.search(r"^typedef struct\n\{\n\tvec3_t angles;\n.*?^\} hwcl_usercmd_t;", src, re.S | re.M)
-    if not m:
-        raise ValueError("hwcl_usercmd_t typedef not found in cl_hw.c")
-    return m.group(0) + "\n"
-
-
 def pmove_source(src):
     body = src[PMOVE_C]
     head = "#ifdef H2W_INTEGRATED\n#include \"../../hexen2/quakedef.h\"\n#include \"pmove.h\"\n#else\n#include \"quakedef.h\"\n#endif\n"
@@ -454,7 +447,7 @@ def source_checks(src):
 
 def build_and_run(cc, src, td):
     try:
-        prog = (PRELUDE + pmove_source(src) + WORLD + usercmd_typedef(src[CLHW]) + src[INC]
+        prog = (PRELUDE + pmove_source(src) + WORLD + src[INC]
                 + CLIENT_STUBS + function_body(src[CLHW], "HWCL_LocalPredFlags")
                 + function_body(src[CLHW], "HWCL_PredStepPmove") + HARNESS)
     except ValueError as e:

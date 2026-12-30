@@ -51,7 +51,6 @@ The C/Rust gate also compares complete frame and callback traces against
 the original implementation. Needs python3, rustc and a C compiler.
 """
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -60,7 +59,6 @@ import tempfile
 from hw_prediction_fixture import prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
-CLHW = ROOT / "engine/hexen2/cl_hw.c"
 INC = ROOT / "engine/hexen2/cl_hw_predict.inc"
 
 PRELUDE = r'''
@@ -681,23 +679,11 @@ int main (void)
 '''
 
 
-def usercmd_typedef(src):
-    m = re.search(r"^typedef struct\n\{\n\tvec3_t angles;\n.*?^\} hwcl_usercmd_t;", src, re.S | re.M)
-    if not m:
-        raise ValueError("hwcl_usercmd_t typedef not found in cl_hw.c")
-    return m.group(0) + "\n"
-
-
 def main():
     cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("FAIL: no C compiler")
-    clhw = CLHW.read_text()
-    inc = INC.read_text()
-    try:
-        src = PRELUDE + usercmd_typedef(clhw) + inc + HARNESS
-    except ValueError as e:
-        sys.exit("FAIL: %s" % e)
+    src = PRELUDE + INC.read_text() + HARNESS
     with tempfile.TemporaryDirectory() as td:
         c = Path(td) / "h.c"
         c.write_text(src)

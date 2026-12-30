@@ -41,8 +41,5 @@ hwcl_camera_t HWCL_Camera (int view, int local, int spectator, int crouched, int
 void HWCL_ReadBaseline (hwcl_entity_state_t *out, int numbered);
 int HWCL_ReadPacketEntities (hwcl_entity_state_t *entities, const hwcl_entity_state_t *baselines,
                              int *sequence, int incoming, int delta);
-/* Only a complete local record returns a prediction sample. */
-const hwcl_entity_state_t *HWCL_ReadPlayer (hwcl_entity_state_t *players,
-		hwcl_entity_state_t *discard, int local, int *dead, int *crouched);
 void HWCL_PublishPlayerView (const hwcl_entity_state_t *players, int view);
 #endif

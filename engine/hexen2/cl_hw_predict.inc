@@ -11,6 +11,18 @@
 
 typedef struct
 {
+	vec3_t angles;
+	int forwardmove;
+	int sidemove;
+	int upmove;
+	int buttons;
+	int impulse;
+	int msec;
+	int lightlevel;
+} hwcl_usercmd_t;
+
+typedef struct
+{
 	vec3_t		origin;
 	vec3_t		velocity;
 	qboolean	onground;
@@ -92,6 +104,13 @@ typedef struct
 	int			bad_streak;
 	double			clamp_until;	/* single step until then */
 } hwcl_predict_t;
+
+#ifdef CL_HW_ENTITIES_H
+/* A complete local player record feeds prediction and enables ack tracing. */
+extern int HWCL_ReadPlayer (hwcl_entity_state_t players[HWCL_MAX_CLIENTS], int local,
+		hwcl_pred_flags_t *flags, hwcl_predict_t *pred, int ack, int oldbuttons,
+		double now, double teleport_until, float snap);
+#endif
 
 typedef struct
 {
@@ -177,7 +196,7 @@ static inline void HWCL_PredSteps (hwcl_predict_t *p, hwcl_pred_replay_t *r,
 		step (&r->state, &p->ack_flags, &r->cmd, ctx);
 }
 
-static void HWCL_PredSingle (const vec3_t origin, const vec3_t velocity,
+static inline void HWCL_PredSingle (const vec3_t origin, const vec3_t velocity,
 		int oldbuttons, const hwcl_pred_flags_t *flags,
 		const hwcl_usercmd_t *cmd, hwcl_pred_step_t step, void *ctx,
 		hwcl_pred_state_t *out)

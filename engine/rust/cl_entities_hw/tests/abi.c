@@ -4,13 +4,21 @@
  */
 #include "quakedef.h"
 #include "cl_hw_entities.h"
+#include "cl_hw_predict.inc"
 #include "cl_hw_projectiles.inc"
 #include "cl_hw_clock.inc"
 #include <assert.h>
 
 sizebuf_t net_message;
 static hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES], entities[HWCL_MAX_ENTITIES];
-static hwcl_entity_state_t players[HWCL_MAX_CLIENTS], discard;
+static hwcl_entity_state_t players[HWCL_MAX_CLIENTS];
+static hwcl_predict_t pred;
+static hwcl_pred_flags_t flags;
+
+static int read_sample(int local, int ack, double now)
+{
+	return HWCL_ReadPlayer(players, local, &flags, &pred, ack, 2, now, 5, HWCL_PRED_SNAP_DIST);
+}
 
 static void camera_views(void)
 {
@@ -30,37 +38,45 @@ static void camera_views(void)
 static void prediction_samples(void)
 {
 	byte wire[] = {0, 4, 2, 8,0, 16,0, 24,0, 42, 0xfe,0xff, 0xab};
-	int dead = 0, crouched = 1;
+	flags.crouched = flags.spectator = 1;
 	net_message.data = wire;
 	net_message.cursize = sizeof(wire);
 	MSG_BeginReading();
-	assert(!HWCL_ReadPlayer(players, &discard, 1, &dead, &crouched));
-	assert(!dead && crouched && players[0].velocity[0] == -2);
+	assert(!read_sample(1, 7, 4));
+	assert(!pred.have_ack && !flags.dead && flags.crouched && players[0].velocity[0] == -2);
 	assert(MSG_ReadByte() == 0xab && !msg_badread);
 
 	for (int cut = 0; cut < 12; ++cut) {
 		net_message.cursize = cut;
 		MSG_BeginReading();
-		dead = crouched = 0;
-		assert(!HWCL_ReadPlayer(players, &discard, 0, &dead, &crouched));
+		flags.dead = flags.crouched = 0;
+		assert(!read_sample(0, 7, 4) && !pred.have_ack);
 		assert(msg_badread && msg_readcount <= cut);
-		assert(dead == (cut != 0) && crouched == (cut == 1 || cut == 2));
+		assert(flags.dead == (cut != 0) && flags.crouched == (cut == 1 || cut == 2));
 	}
 	net_message.cursize = sizeof(wire);
 	MSG_BeginReading();
 	msg_badread = true;
-	assert(!HWCL_ReadPlayer(players, &discard, 0, &dead, &crouched));
-	assert(msg_badread && msg_readcount == 12 && dead && !crouched);
+	assert(!read_sample(0, 7, 4) && !pred.have_ack);
+	assert(msg_badread && msg_readcount == 12 && flags.dead && !flags.crouched);
 	MSG_BeginReading();
-	assert(HWCL_ReadPlayer(players, &discard, 0, &dead, &crouched) == &players[0]);
-	assert(dead && !crouched && players[0].origin[2] == 3 && players[0].velocity[0] == -2);
+	assert(read_sample(0, 7, 4));
+	assert(flags.dead && !flags.crouched && players[0].origin[2] == 3 && players[0].velocity[0] == -2);
+	assert(pred.have_ack && pred.ack == 7 && pred.ack_state.oldbuttons == 2);
+	assert(pred.ack_state.origin[2] == 3 && pred.ack_state.velocity[0] == -2);
+	assert(pred.ack_flags.dead && pred.ack_flags.spectator && pred.ack_flags.teleported);
+	assert(pred.ack_flags.hasted == 1 && flags.hasted == 0);
 	assert(MSG_ReadByte() == 0xab && !msg_badread);
 
 	wire[0] = 32;
 	wire[2] = 4;
 	MSG_BeginReading();
-	assert(HWCL_ReadPlayer(players, &discard, 32, &dead, &crouched) == &discard);
-	assert(!dead && crouched && discard.velocity[0] == -2);
+	assert(read_sample(32, 6, 5));
+	assert(!flags.dead && flags.crouched && pred.ack == 7 && pred.ack_flags.dead);
+	MSG_BeginReading();
+	assert(read_sample(32, 8, 5));
+	assert(pred.ack == 8 && pred.ack_state.velocity[0] == -2 && pred.ack_flags.crouched);
+	assert(!pred.ack_flags.teleported);
 	assert(MSG_ReadByte() == 0xab && !msg_badread);
 }
 
@@ -84,9 +100,8 @@ int main(void)
 	assert(HWCL_ReadPacketEntities(entities, baselines, &sequence, 17, 0) == 1);
 	assert(sequence == 17 && entities[511].active && entities[511].modelindex == 300);
 	assert(entities[511].origin[1] == -4 && entities[511].angles[2] == -45);
-	int dead = 0, crouched = 0;
-	assert(HWCL_ReadPlayer(players, &discard, 31, &dead, &crouched) == &players[31]);
-	assert(dead && crouched);
+	assert(read_sample(31, 9, 6));
+	assert(flags.dead && flags.crouched && pred.ack == 9);
 	assert(players[31].frame == 42 && players[31].playerflags == 0x600);
 	assert(!msg_badread && msg_readcount == sizeof(wire) - (6 + 8 + 7));
 	HWCL_ParsePackedMissiles();

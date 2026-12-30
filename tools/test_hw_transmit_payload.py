@@ -165,13 +165,6 @@ def function_body(src, name):
     return src[m.start():end + 3]
 
 
-def usercmd_typedef(src):
-    m = re.search(r"^typedef struct\n\{\n\tvec3_t angles;\n.*?^\} hwcl_usercmd_t;", src, re.S | re.M)
-    if not m:
-        raise ValueError("hwcl_usercmd_t typedef not found in cl_hw.c")
-    return m.group(0) + "\n"
-
-
 def source_checks(src):
     errs = []
     rs = src[RS]
@@ -209,7 +202,7 @@ def source_checks(src):
 
 def build_and_run(cc, src, td):
     try:
-        prog = (PRELUDE + usercmd_typedef(src[CLHW]) + src[INC] + STUBS
+        prog = (PRELUDE + src[INC] + STUBS
                 + function_body(src[CLHW], "HWCL_SendCmd") + HARNESS)
     except ValueError as e:
         return ["extraction: %s" % e], ""

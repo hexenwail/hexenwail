@@ -75,8 +75,8 @@ pub struct Prediction {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Flags {
-    dead: c_int,
-    crouched: c_int,
+    pub(crate) dead: c_int,
+    pub(crate) crouched: c_int,
     spectator: c_int,
     movetype: c_int,
     hasted: f32,
@@ -726,3 +726,6 @@ mod ffi {
         count as c_int
     }
 }
+
+#[cfg(feature = "cl_entities_hw")]
+pub(crate) use ffi::{HWCL_PredAck, HWCL_PredFlags};

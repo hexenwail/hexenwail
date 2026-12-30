@@ -491,13 +491,6 @@ def function_body(src, name):
     return src[m.start():end + 3]
 
 
-def usercmd_typedef(src):
-    m = re.search(r"^typedef struct\n\{\n\tvec3_t angles;\n.*?^\} hwcl_usercmd_t;", src, re.S | re.M)
-    if not m:
-        raise ValueError("hwcl_usercmd_t typedef not found in cl_hw.c")
-    return m.group(0) + "\n"
-
-
 def source_checks(s):
     errs = []
     if "\nstatic int hwcl_held_buttons;\n" not in s["clhw"]:
@@ -520,7 +513,7 @@ def source_checks(s):
 def run_fixture(cc, s, inc, td):
     """Returns None on pass, else the failure text."""
     try:
-        src = (PRELUDE + usercmd_typedef(s["clhw"]) + inc + STUBS
+        src = (PRELUDE + inc + STUBS
                + function_body(s["clhw"], "HWCL_SendCmd") + HARNESS)
     except ValueError as e:
         return str(e)

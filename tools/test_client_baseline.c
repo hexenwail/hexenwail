@@ -1362,9 +1362,8 @@ static void prediction_pose (void)
 
 static void player_view_baseline (void)
 {
-	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0}, discard = {0};
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0};
 	byte wire[] = {31, 0, 0, 8, 0, 240, 255, 24, 0, 42, HW_SVC_NOP};
-	int dead = 0, crouched = 0;
 	int old_view = cl.viewentity;
 	entity_t *view = &cl_entities[7];
 	entity_state3_t saved = view->baseline;
@@ -1372,7 +1371,7 @@ static void player_view_baseline (void)
 	view->baseline.flags = 0x40;
 	view->baseline.origin[0] = 99;
 	packet_begin (wire, sizeof(wire));
-	assert (!HWCL_ReadPlayer (players, &discard, 0, &dead, &crouched));
+	assert (!HWCL_ReadPlayer (players, 0, &hwcl_local, &hwcl_pred, 1, 0, 0, 0, HWCL_PRED_SNAP_DIST));
 	assert (MSG_ReadByte () == HW_SVC_NOP && !msg_badread);
 	HWCL_PublishPlayerView (players, 0);
 	HWCL_PublishPlayerView (players, 33);

@@ -179,18 +179,6 @@ extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t
 extern int HWCL_ReadIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
-typedef struct
-{
-	vec3_t angles;
-	int forwardmove;
-	int sidemove;
-	int upmove;
-	int buttons;
-	int impulse;
-	int msec;
-	int lightlevel;
-} hwcl_usercmd_t;
-
 #include "cl_hw_predict.inc"
 
 typedef const void *(*hwcl_brush_lookup_t) (int index, vec3_t mins, vec3_t maxs, float *radius);
@@ -1040,31 +1028,19 @@ static void HWCL_LocalPredFlags (hwcl_pred_flags_t *flags)
 
 static void HWCL_ParsePlayerInfo (void)
 {
-	hwcl_entity_state_t discard = {0};
-	const hwcl_entity_state_t *state = HWCL_ReadPlayer (hwcl_server_state.players,
-			&discard, hwcl_playernum, &hwcl_local.dead, &hwcl_local.crouched);
-	if (state)
-	{
-		hwcl_pred_flags_t pflags;
-
-		HWCL_LocalPredFlags (&pflags);
-		HWCL_PredAck (&hwcl_pred, hwcl_netchan.incoming_acknowledged,
-				state->origin, state->velocity, &pflags,
-				hwcl_result.oldbuttons, realtime, HWCL_PRED_SNAP_DIST);
-		if (hw_predict_trace.integer)
-		{
-			if (hwcl_pred.error_valid)
-				Con_Printf ("hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n",
-						realtime, hwcl_netchan.incoming_acknowledged,
-						hwcl_netchan.outgoing_sequence,
-						hwcl_pred.error[0], hwcl_pred.error[1],
-						hwcl_pred.error[2]);
-			else
-				Con_Printf ("hwpredack %.4f ack %d out %d err none\n",
-						realtime, hwcl_netchan.incoming_acknowledged,
-						hwcl_netchan.outgoing_sequence);
-		}
-	}
+	if (!HWCL_ReadPlayer (hwcl_server_state.players, hwcl_playernum, &hwcl_local,
+			&hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
+			realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST) || !hw_predict_trace.integer)
+		return;
+	if (hwcl_pred.error_valid)
+		Con_Printf ("hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n",
+				realtime, hwcl_netchan.incoming_acknowledged,
+				hwcl_netchan.outgoing_sequence,
+				hwcl_pred.error[0], hwcl_pred.error[1], hwcl_pred.error[2]);
+	else
+		Con_Printf ("hwpredack %.4f ack %d out %d err none\n",
+				realtime, hwcl_netchan.incoming_acknowledged,
+				hwcl_netchan.outgoing_sequence);
 }
 
 static void HWCL_ParseServerMessage (void)
