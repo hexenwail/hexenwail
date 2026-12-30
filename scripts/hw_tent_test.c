@@ -1701,6 +1701,35 @@ static void test_effects (void)
 			"purify switches rate above 50 ms", -1);
 	expect (HWCL_EmitPurifyRing (0.1, 79) && !HWCL_EmitPurifyRing (0.1, 80),
 			"purify probability excludes the upper endpoint", -1);
+	for (int ring = 0; ring <= 1; ++ring)
+	for (int mode = 0; mode < 3; ++mode)
+	{
+		reset_world ();
+		if (mode == 2) fill_pool ();
+		ex = mode == 2 ? hwcl_explosions : HWCL_NewExplosion (HWM_BLAST);
+		VectorSet (ex->origin, 10, -20, 30);
+		VectorSet (ex->angles, 15, 25, -35);
+		models_missing = mode == 1;
+		cl.time = 100.225; /* cross the even 100.2 tick in 50 ms */
+		host_frametime = .05;
+		allocs = hwcl_tent_allocs;
+		chunk_trail = -1;
+		if (ring) HWCL_UpdatePurify2 (ex);
+		else HWCL_UpdateAcidBlob (ex);
+		expect (chunk_trail == (ring ? rt_purify : rt_acidball) &&
+			hwcl_tent_allocs == allocs + (mode != 1), "trail survives missing sprite", ring);
+		if (mode == 1) continue;
+		hwcl_explosion_t *sprite = &hwcl_explosions[mode == 0];
+		expect (sprite->model == HWCL_TEntModel (ring ? HWM_RING : HWM_MUZZLE1) &&
+			sprite->origin[1] == (mode ? 0 : -20) && sprite->angles[0] == (mode ? 0 : 15) &&
+			sprite->angles[2] == (mode ? 90 : 55) && sprite->flags == DRF_TRANSLUCENT &&
+			sprite->startTime == cl.time && sprite->endTime == cl.time + (ring ? 1.2 : .4),
+			"trail sprite inherits post-allocation pose and rolls ninety degrees", ring);
+		expect (sprite->scale == (ring ? 150 : 0) && sprite->velocity[2] == (ring ? 15 : 0) &&
+			sprite->exflags == (ring ? HWEX_STILL_FRAME : 0) &&
+			sprite->animation == (ring ? HWANIM_SMOKE_RING : 0), "only rings rise and animate", ring);
+	}
+
 	reset_world ();
 	cl.time = 0;
 	host_frametime = 0.05;
