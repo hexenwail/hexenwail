@@ -1243,6 +1243,7 @@ static void test_effects (void)
 	/* a reflect count far past the original's four-point array */
 	reset_world ();
 	stream_calls = 0;
+	stream_attached = stream_attach_ok = state_calls = 0;
 	begin (HWTE_SUNSTAFF_CHEAP);
 	put_short (5);
 	put_byte (255);
@@ -1251,6 +1252,20 @@ static void test_effects (void)
 	run_exact (HWTE_SUNSTAFF_CHEAP, "sunstaff, 255 reflections");
 	expect (stream_calls == 3 && last_stream_dest[0] == 4,
 			"sunstaff keeps the first four points", HWTE_SUNSTAFF_CHEAP);
+	expect (stream_attached == 1 && stream_attach_ok == 1 && state_calls == 1,
+			"only the first reflection attaches to the looked-up entity", HWTE_SUNSTAFF_CHEAP);
+
+	for (n = 0; n <= 1; ++n)
+	{
+		reset_world ();
+		stream_calls = 0;
+		begin (HWTE_CHAINLIGHTNING);
+		put_short (5);
+		if (n) put_coord3 (1, 2, 3);
+		put_coord3 (0, 0, 0);
+		run_exact (HWTE_CHAINLIGHTNING, "short chain");
+		expect (!stream_calls && !live_explosions (), "chain needs two points to shock", n);
+	}
 
 	for (r = 0; r < 2; ++r)
 	{
