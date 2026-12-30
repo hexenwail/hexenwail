@@ -2718,6 +2718,9 @@ static void test_effects (void)
 		const int models[] = {HWM_SM_EXPLD, HWM_SM_EXPLD, HWM_BG_EXPLD, HWM_GEN_EXPL};
 		vec3_t centre = {10, 20, 30};
 		reset_world ();
+		cl.time = 12.25;
+		if (mode != 1)
+			HWCL_TEntModel (HWM_SM_EXPLD)->numframes = 9;
 		if (mode == 2) fill_pool ();
 		ex = mode == 2 ? hwcl_explosions : HWCL_NewExplosion (HWM_TEMPMETR);
 		VectorCopy (centre, ex->origin);
@@ -2744,7 +2747,8 @@ static void test_effects (void)
 			double start = cl.time + (rand () % 30) / 200.0;
 			expect (piece->flags == (MLS_ABSLIGHT | DRF_TRANSLUCENT) && piece->abslight == light &&
 				piece->scale == scale && piece->startTime == start && (piece == ex ? !piece->model :
-				(piece->model == HWCL_TEntModel (model) && piece->endTime == start + .15)),
+				(piece->model == HWCL_TEntModel (model) &&
+				 piece->endTime == start + (model == HWM_SM_EXPLD ? 9 : 5) * .03)),
 				"meteor burst model, lighting and timing", n);
 		}
 		(void)rand (); /* sound */
