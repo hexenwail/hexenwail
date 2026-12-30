@@ -83,6 +83,36 @@ struct Flight {
     duration: f64,
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_CubeBeam"]
+extern "C" fn cube_beam(
+    cube: Option<&Vec3>, target: Option<&Vec3>, source: &mut Vec3, dest: &mut Vec3,
+) -> i32 {
+    // Only a visible endpoint supplies coordinates. With one endpoint
+    // missing, Raven draws a short vertical beam at the other.
+    let Some(origin) = cube.or(target) else { return 0 };
+    *source = *origin;
+    if cube.is_none() {
+        source[2] += 10.0;
+    }
+    *dest = *target.unwrap_or(origin);
+    dest[2] += if target.is_some() { 30.0 } else { 10.0 };
+    1
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_RadialBolt"]
+extern "C" fn radial_bolt(
+    origin: &Vec3, yaw: i32, pitch: i32, dest: &mut Vec3,
+    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+) {
+    let radians = |roll: i32| ((roll % 628) as f64 / 100.0) as f32;
+    direction(radians(yaw), radians(pitch), 75.0, dest);
+    for i in 0..3 {
+        dest[i] += origin[i];
+    }
+}
+
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
 #[cfg(feature = "cl_hw_serverdata")]
