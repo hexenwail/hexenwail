@@ -212,6 +212,22 @@ unsafe extern "C" fn alloc_explosion_slot(
     chosen as i32
 }
 
+// Meteor and Purify share the brighter, faster sprite animation. Draws
+// arrive only after C has successfully loaded the selected model.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitBlastSprite"]
+extern "C" fn init_blast_sprite(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, flags: i32, rapid: i32, rolls: &[i32; 3],
+) {
+    let (lights, interval) = if rapid != 0 { (64, 0.04) } else { (24, 0.05) };
+    ex.flags |= flags;
+    ex.light = 160 + rolls[0] % lights;
+    ex.skin = 0;
+    ex.scale = 80 + rolls[1] % 40;
+    ex.start = now + (rolls[2] % 50) as f64 / 200.0;
+    ex.end = ex.start + frames as f64 * interval;
+}
+
 // Private Quake copies are cached first. The last two have no Hexen II
 // fallback. Rebuild all slots after every clear of the engine sound table.
 const NAMES: [&core::ffi::CStr; 7] = [
