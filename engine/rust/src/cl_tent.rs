@@ -1284,16 +1284,14 @@ extern "C" fn try_meteor_wave(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_StepMeteorFlight"]
-extern "C" fn step_meteor_flight(
+fn step_meteor_flight(
     ex: &mut ExplosionMotion, distance: &mut f32, dt: f64,
     empty: extern "C" fn(&mut Vec3) -> i32, trail: RocketTrail,
-) -> i32 {
+) -> bool {
     // The renderer may advance the starting point used by collision probes.
     trail(&mut ex.previous, &mut ex.origin, 7); // rt_fireball
     *distance = (*distance as f64 - 1600.0 * dt) as f32;
-    let bursts = if dt <= 0.05 { 12 } else { 5 };
-    if *distance <= 0.0 { return bursts; }
+    if *distance <= 0.0 { return true; }
 
     let mut last = ex.previous;
     for step in 1..=10 {
@@ -1305,11 +1303,11 @@ extern "C" fn step_meteor_flight(
         });
         if empty(&mut point) == 0 {
             ex.origin = last;
-            return bursts;
+            return true;
         }
         last = point;
     }
-    0
+    false
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1317,16 +1315,29 @@ type BurstAlloc = extern "C" fn(*mut u8, *const f32, &mut Vec3, &mut i32) -> *mu
 #[cfg(feature = "cl_hw_serverdata")]
 type BurstEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 
-// Allocation can recycle the meteor itself. Pass the live centre through
-// both callbacks without borrowing the slot across sprite emission.
+/// # Safety
+/// The client owns a live C explosion slot with an initialized motion
+/// prefix and a disjoint distance field. Trail and collision callbacks
+/// must not retain references or recycle the slot. Burst callbacks may
+/// recycle it but the pool storage stays valid through retirement.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryMeteorBurst"]
-extern "C" fn try_meteor_burst(
-    slot: *mut u8, centre: *mut f32, count: i32, now: f64, draw: extern "C" fn() -> i32,
+#[export_name = "HWCL_TryStepMeteor"]
+unsafe extern "C" fn try_step_meteor(
+    slot: *mut ExplosionMotion, distance: *mut f32, dt: f64,
+    empty: extern "C" fn(&mut Vec3) -> i32, trail: RocketTrail,
+    now: f64, draw: extern "C" fn() -> i32,
     resolve: FramedModel, alloc: BurstAlloc, emit: BurstEmit,
     sound: extern "C" fn(i32, *mut f32) -> i32,
     retire: extern "C" fn(*mut u8),
 ) -> i32 {
+    // SAFETY: these disjoint borrows end before allocation can reuse the meteor.
+    let hit = unsafe { step_meteor_flight(&mut *slot, &mut *distance, dt, empty, trail) };
+    if !hit { return 0; }
+
+    // Origin is the first field. Keep its live address, not a snapshot:
+    // later sprites and the sound observe any replacement in this slot.
+    let centre = slot.cast::<f32>();
+    let count = if dt <= 0.05 { 12 } else { 5 };
     let status = try_burst_sprites(61, centre, count, 1, now, draw, resolve, alloc, emit);
     if status != 0 { return status; }
     let id = effect_sound(61, 0, || draw());
@@ -1334,7 +1345,7 @@ extern "C" fn try_meteor_burst(
         let status = sound(id, centre);
         if status != 0 { return status; }
     }
-    retire(slot);
+    retire(slot.cast());
     0
 }
 

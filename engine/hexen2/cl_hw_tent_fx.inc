@@ -728,9 +728,8 @@ _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 typedef hwcl_explosion_t *(*hwcl_burst_alloc_fn)(qmodel_t *, const vec3_t, vec3_t, int *);
 typedef void (*hwcl_burst_emit_fn)(hwcl_explosion_t *, const void *);
 _Static_assert (rt_fireball == 7, "cl_tent.rs meteor trail");
-extern int HWCL_StepMeteorFlight (hwcl_explosion_t *ex, float *distance, double dt,
-		int (*empty)(vec3_t), void (*trail)(vec3_t, vec3_t, int));
-extern int HWCL_TryMeteorBurst (hwcl_explosion_t *ex, vec3_t centre, int count,
+extern int HWCL_TryStepMeteor (hwcl_explosion_t *ex, float *distance, double dt,
+		int (*empty)(vec3_t), void (*trail)(vec3_t, vec3_t, int),
 		double now, int (*draw)(void), int (*resolve)(int, qmodel_t **, int *),
 		hwcl_burst_alloc_fn alloc, hwcl_burst_emit_fn emit,
 		int (*sound)(int, vec3_t), void (*retire)(hwcl_explosion_t *));
@@ -768,11 +767,7 @@ static void HWCL_RetireMeteor (hwcl_explosion_t *ex)
 
 static int HWCL_StepMeteor (hwcl_explosion_t *ex, double dt, int (*empty)(vec3_t))
 {
-	/* End the motion borrow before a burst can recycle this slot. */
-	int count = HWCL_StepMeteorFlight (ex, &ex->data, dt, empty, R_RocketTrail);
-	if (!count)
-		return 0;
-	return HWCL_TryMeteorBurst (ex, ex->origin, count, cl.time, rand,
+	return HWCL_TryStepMeteor (ex, &ex->data, dt, empty, R_RocketTrail, cl.time, rand,
 			HWCL_TryEffectModelFrames, HWCL_AllocBurst, HWCL_SetMotion, HWCL_TryPlaySound, HWCL_RetireMeteor);
 }
 
