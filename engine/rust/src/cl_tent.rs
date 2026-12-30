@@ -91,15 +91,55 @@ extern "C" fn flight(
     yaw: i32, pitch: i32, length: i32, speed: i32, seconds: f64,
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
 ) -> Flight {
-    let radians = |byte: i32| (byte as f64 * 6.28 / 256.0) as f32;
+    let duration = (length as f64 * 0.01) as f32 as f64 * seconds;
+    launch(yaw, pitch, speed, duration, direction)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn launch(
+    yaw: i32, pitch: i32, speed: i32, duration: f64,
+    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+) -> Flight {
+    let (yaw, pitch) = (flight_radians(yaw), flight_radians(pitch));
     let degrees = |rad: f32| ((rad * 360.0) as f64 / 6.28) as f32;
-    let (yaw, pitch) = (radians(yaw), radians(pitch));
     let mut velocity = [0.0; 3];
     direction(yaw, pitch, speed as f32, &mut velocity);
     Flight {
         angles: [degrees(pitch), degrees(yaw), 0.0],
         velocity,
-        duration: (length as f64 * 0.01) as f32 as f64 * seconds,
+        duration,
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn flight_radians(byte: i32) -> f32 {
+    (byte as f64 * 6.28 / 256.0) as f32
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct RainFlight {
+    flight: Flight,
+    spread: Vec3,
+    side_scale: i32,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_RainFlight"]
+extern "C" fn rain_flight(
+    yaw: i32, pitch: i32, length: i32, health: i32,
+    direction: extern "C" fn(f32, f32, f32, &mut Vec3),
+) -> RainFlight {
+    // Spread uses a true turn, not the model's 6.28. Both conversions
+    // start with the same rounded radians and float multiplication.
+    let spread = |byte: i32| {
+        let rad = flight_radians(byte);
+        ((rad * 360.0) as f64 / core::f64::consts::TAU) as f32
+    };
+    RainFlight {
+        flight: launch(yaw, pitch, 800, length as f64 * 0.3 / 240.0, direction),
+        spread: [spread(pitch), spread(yaw), 0.0],
+        side_scale: (health - 90).max(0),
     }
 }
 

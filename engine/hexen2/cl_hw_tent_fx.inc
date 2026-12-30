@@ -354,6 +354,9 @@ static void HWCL_TEntDirection (float angle, float pitch, float speed,
 typedef struct { vec3_t angles, velocity; double duration; } hwcl_flight_t;
 extern hwcl_flight_t HWCL_Flight (int yaw, int pitch, int length, int speed, double seconds,
 		void (*direction)(float, float, float, vec3_t));
+typedef struct { hwcl_flight_t flight; vec3_t spread; int side_scale; } hwcl_rain_t;
+extern hwcl_rain_t HWCL_RainFlight (int yaw, int pitch, int length, int health,
+		void (*direction)(float, float, float, vec3_t));
 
 static hwcl_explosion_t *HWCL_NewFlyer (int model, const vec3_t pos, const hwcl_flight_t *flight)
 {
@@ -1779,48 +1782,6 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_BLOODRAIN:
-	{
-		float	travelAng, travelPitch, trailLen;
-		unsigned char	health;
-		vec3_t	angles, forward, right, up;
-
-		HWCL_ReadCoords (pos);
-		travelAng = MSG_ReadByte ()*6.28/256.0;
-		travelPitch = MSG_ReadByte ()*6.28/256.0;
-		trailLen = MSG_ReadByte ();
-		health = MSG_ReadByte ();
-		if (msg_badread)
-			return;
-
-		HWCL_TEntDirection (travelAng, travelPitch, 800, vel);
-		angles[0] = travelPitch*360/(2*M_PI);
-		angles[1] = travelAng*360/(2*M_PI);
-		angles[2] = 0;
-		AngleVectors (angles, forward, right, up);
-
-		/* one drop, and a drop either side of it at over 90 health */
-		for (i = 0; i < (health > 90 ? 3 : 1); i++)
-		{
-			ex = HWCL_NewExplosion (HWM_SUCWP1P);
-			if (!ex)
-				break;
-			VectorCopy (pos, ex->origin);
-			if (i)
-				VectorMA (ex->origin, i == 1 ? 7 : -7, right, ex->origin);
-			ex->startTime = cl.time;
-			ex->endTime = ex->startTime + trailLen*.3/240.0;
-			ex->angles[0] = travelPitch*360/6.28;
-			ex->angles[1] = travelAng*360/6.28;
-			ex->scale = i ? health - 90 : health;
-			VectorCopy (vel, ex->velocity);
-			ex->trail = rt_blood;
-			ex->frameFunc = HWCL_UpdateShot;
-			ex->exflags |= HWEX_COLLIDE;
-			HWCL_TEntMuzzle (type, ex);
-		}
-		return;
-	}
-
 	case HWTE_AXE:
 	case HWTE_PURIFY2_MISSILE:
 	case HWTE_SWORD_SHOT:
@@ -1831,7 +1792,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
 	{
-		int yaw, pitch, length, speed;
+		int yaw, pitch, length, speed, health;
 		hwcl_flight_t flight;
 		hwcl_explosion_t	*ex2;
 
@@ -1840,11 +1801,34 @@ static void HWCL_TEntEffect (int type)
 		pitch = MSG_ReadByte ();
 		speed = type == HWTE_LIGHTNINGBALL ? MSG_ReadShort () : 1000;
 		length = MSG_ReadByte ();
+		health = type == HWTE_BLOODRAIN ? MSG_ReadByte () : 0;
 		if (msg_badread)
 			return;
 
 		switch (type)
 		{
+		case HWTE_BLOODRAIN:
+		{
+			hwcl_rain_t rain = HWCL_RainFlight (yaw, pitch, length, health, HWCL_TEntDirection);
+			vec3_t forward, right, up;
+
+			if (rain.side_scale)
+				AngleVectors (rain.spread, forward, right, up);
+			for (i = 0; i < (rain.side_scale ? 3 : 1); i++)
+			{
+				ex = HWCL_NewFlyer (HWM_SUCWP1P, pos, &rain.flight);
+				if (!ex)
+					break;
+				if (i)
+					VectorMA (pos, i == 1 ? 7 : -7, right, ex->origin);
+				ex->scale = i ? rain.side_scale : health;
+				ex->trail = rt_blood;
+				ex->frameFunc = HWCL_UpdateShot;
+				ex->exflags |= HWEX_COLLIDE;
+				HWCL_TEntMuzzle (type, ex);
+			}
+			return;
+		}
 		case HWTE_AXE:			speed = 1100; break;
 		case HWTE_SWORD_SHOT:
 		case HWTE_ICESHOT:		speed = 1200; break;
