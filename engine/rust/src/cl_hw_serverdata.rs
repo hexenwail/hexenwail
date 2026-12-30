@@ -30,16 +30,39 @@ fn download_component(component: &[u8]) -> bool {
     }
 }
 
+/// Return the validated byte length, or zero for a rejected path.
 /// # Safety
 /// The caller supplies a terminated precache or skin path for this call.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_DownloadNameIsSafe(name: *const c_char) -> c_int {
+pub unsafe extern "C" fn HWCL_DownloadNameLength(name: *const c_char) -> usize {
     let path = core::ffi::CStr::from_ptr(name).to_bytes();
     // Require a subdirectory: never write beside the gamedir's config or paks.
-    (path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
+    if path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
         && !path.windows(2).any(|pair| pair == b"..")
         && !path.iter().any(|&b| b < 32 || b == 127 || b"\\:<>\"|?*".contains(&b))
-        && path.split(|&b| b == b'/').all(download_component)) as c_int
+        && path.split(|&b| b == b'/').all(download_component)
+    {
+        path.len()
+    } else {
+        0
+    }
+}
+
+/// # Safety
+/// After a filesystem miss, name still holds the validated len bytes plus NUL.
+/// The three outputs are separate from it and writable for 64, 68 and 73 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_BuildDownloadRequest(
+    name: *const c_char, len: usize, active: *mut c_char, temp: *mut c_char, command: *mut c_char,
+) {
+    use core::ptr::copy_nonoverlapping as copy;
+    const PREFIX: &[u8] = b"download ";
+    const SUFFIX: &[u8] = b".tmp\0";
+    copy(name, active, len + 1);
+    copy(name, temp, len);
+    copy(SUFFIX.as_ptr().cast(), temp.add(len), SUFFIX.len());
+    copy(PREFIX.as_ptr().cast(), command, PREFIX.len());
+    copy(name, command.add(PREFIX.len()), len + 1);
 }
 
 /// # Safety

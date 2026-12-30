@@ -82,7 +82,10 @@ static void HWCL_ResetDownloadProgress (void)
 }
 
 /* The name comes off the wire and becomes a path under the userdir. */
-extern qboolean HWCL_DownloadNameIsSafe (const char *name);
+_Static_assert(MAX_QPATH == 64, "HWCL_BuildDownloadRequest path capacity");
+extern size_t HWCL_DownloadNameLength (const char *name);
+extern void HWCL_BuildDownloadRequest (const char *name, size_t len, char *active,
+		char *temp, char *command);
 
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 {
@@ -135,7 +138,10 @@ static void HWCL_AbandonCurrentDownload (void)
  * download has been requested, in which case the caller waits for it. */
 static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 {
-	if (!HWCL_DownloadNameIsSafe (filename))
+	char command[MAX_QPATH + sizeof("download ") - 1];
+	size_t len = HWCL_DownloadNameLength (filename);
+
+	if (!len)
 	{
 		Con_Printf ("Refusing to download unsafe path %s\n", filename);
 		return true;
@@ -143,16 +149,14 @@ static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 	if (FS_FileExists (filename, NULL))
 		return true;
 
-	q_strlcpy (hwcl_download_name, filename, sizeof(hwcl_download_name));
-	q_snprintf (hwcl_download_tempname, sizeof(hwcl_download_tempname),
-			"%s.tmp", filename);
+	HWCL_BuildDownloadRequest (filename, len, hwcl_download_name, hwcl_download_tempname, command);
 	hwcl_download_bytes = 0;
 	HWCL_ResetDownloadProgress ();
 	Con_Printf ("Downloading %s...\n", hwcl_download_name);
 	/* The plaque stays up: its status line shows the transfer, and every
 	 * change to that line restarts the "load timeout" (GitHub #571). */
 	SCR_SetLoadingStatus ("Downloading %s", hwcl_download_name);
-	HWCL_StringCmd (va ("download %s", hwcl_download_name));
+	HWCL_StringCmd (command);
 	return false;
 }
 

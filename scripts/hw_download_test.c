@@ -158,19 +158,6 @@ int q_snprintf (char *str, size_t size, const char *fmt, ...)
 	return n;
 }
 
-static char *va (const char *fmt, ...)
-{
-	static char	buf[4][1024];
-	static int	idx;
-	va_list		ap;
-
-	idx = (idx + 1) & 3;
-	va_start (ap, fmt);
-	vsnprintf (buf[idx], sizeof(buf[idx]), fmt, ap);
-	va_end (ap);
-	return buf[idx];
-}
-
 static void rec_console_append (const char *text)
 {
 	if (strlen (rec_console) + strlen (text) < sizeof(rec_console))
@@ -531,10 +518,10 @@ static void test_name_safety (void)
 	int i;
 
 	for (i = 0; reject[i]; i++)
-		CHECK (!HWCL_DownloadNameIsSafe (reject[i]),
+		CHECK (!HWCL_DownloadNameLength (reject[i]),
 			"accepted unsafe name \"%s\"", reject[i]);
 	for (i = 0; accept[i]; i++)
-		CHECK (HWCL_DownloadNameIsSafe (accept[i]),
+		CHECK (HWCL_DownloadNameLength (accept[i]) == strlen (accept[i]),
 			"rejected legitimate name \"%s\"", accept[i]);
 
 	/* MAX_QPATH-1 is the last accepted length; one more is refused.  Asserted
@@ -555,6 +542,18 @@ static void test_name_safety (void)
 	CHECK (console_said ("Refusing to download unsafe path"),
 		"unsafe name was refused silently");
 	CHECK (hwcl_download_name[0] == 0, "unsafe name became the active download");
+
+	stub_fs_fileexists = 1;
+	CHECK (HWCL_CheckOrDownloadFile (NAME_LONGEST_OK), "cached file stalled the walk");
+	CHECK (!rec_stringcmd_count && !hwcl_download_name[0] && !hwcl_download_tempname[0],
+		"cached file started a transfer");
+	stub_fs_fileexists = 0;
+	CHECK (!HWCL_CheckOrDownloadFile (NAME_LONGEST_OK), "missing file was skipped");
+	CHECK (rec_stringcmd_count == 1 && !strcmp (rec_stringcmd[0], "download " NAME_LONGEST_OK),
+		"maximum-length request was not sent intact");
+	CHECK (!strcmp (hwcl_download_name, NAME_LONGEST_OK) &&
+		!strcmp (hwcl_download_tempname, NAME_LONGEST_OK ".tmp"), "download paths were truncated");
+	HWCL_CancelDownload ();
 }
 
 /* ================================================================== */
