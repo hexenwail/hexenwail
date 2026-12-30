@@ -508,6 +508,24 @@ extern "C" fn line_sprite(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+const SMOKE_RING: i32 = 7;
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_InitTrailSprite"]
+extern "C" fn init_trail_sprite(ex: &mut ExplosionMotion, now: f64, ring: i32) {
+    ex.start = now;
+    ex.end = now + if ring != 0 { 1.2 } else { 0.4 };
+    ex.angles[2] += 90.0;
+    ex.flags |= 128; // DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER
+    if ring != 0 {
+        ex.scale = 150;
+        ex.effect_flags |= 4; // HWEX_STILL_FRAME
+        ex.animation = SMOKE_RING;
+        ex.velocity[2] = 15.0;
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_EmitPurifyRing"]
 extern "C" fn emit_purify_ring(dt: f64, roll: i32) -> i32 {
     // The host draws once after the trail, even at a guaranteed spawn rate.
@@ -840,7 +858,6 @@ extern "C" fn step_explosion(
     };
     // HWANIM_* in cl_hw_tent_fx.inc. Flash expiry affects the next
     // update, not the frame already selected for this draw.
-    const SMOKE_RING: i32 = 7;
     match ex.animation {
         MISSILE => {
             const FADE: f64 = 0.05 * 256.0;

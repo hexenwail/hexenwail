@@ -724,51 +724,33 @@ static void HWCL_LitImpact (int model, const vec3_t pos)
 	HWCL_PurifySprite (ex, cl.time, ex->model->numframes);
 }
 
+_Static_assert (HWANIM_SMOKE_RING == 7 && HWEX_STILL_FRAME == 4 &&
+		(DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER) == 128, "cl_tent.rs trail sprites");
+extern void HWCL_InitTrailSprite (hwcl_explosion_t *sprite, double now, int ring);
+
+static void HWCL_TrailSprite (hwcl_explosion_t *shot, int model)
+{
+	hwcl_explosion_t *sprite = HWCL_NewExplosion (model);
+	if (!sprite)
+		return;
+	/* Allocate first: a full pool may have just cleared the shot itself. */
+	VectorCopy (shot->origin, sprite->origin);
+	VectorCopy (shot->angles, sprite->angles);
+	HWCL_InitTrailSprite (sprite, cl.time, model == HWM_RING);
+}
+
 static void HWCL_UpdatePurify2 (hwcl_explosion_t *ex)
 {
-	hwcl_explosion_t	*ex2;
-
 	R_RocketTrail (ex->oldorg, ex->origin, rt_purify);
-
 	if (HWCL_EmitPurifyRing (host_frametime, rand() % 100))
-	{
-		ex2 = HWCL_NewExplosion (HWM_RING);
-		if (!ex2)
-			return;
-		VectorCopy (ex->origin, ex2->origin);
-		ex2->startTime = cl.time;
-		ex2->endTime = ex2->startTime + 1.2;
-		ex2->scale = 150;
-		VectorCopy (ex->angles, ex2->angles);
-		ex2->angles[2] += 90;
-		ex2->exflags |= HWEX_STILL_FRAME;
-		ex2->data = 0;
-		ex2->skin = 0;
-		ex2->animation = HWANIM_SMOKE_RING;
-		ex2->velocity[2] = 15.0;
-		ex2->flags |= DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER;
-	}
+		HWCL_TrailSprite (ex, HWM_RING);
 }
 
 static void HWCL_UpdateAcidBlob (hwcl_explosion_t *ex)
 {
-	hwcl_explosion_t	*ex2;
-
 	R_RocketTrail (ex->oldorg, ex->origin, rt_acidball);
-
 	if (HWCL_EmitAcidPuff (cl.time, host_frametime))
-	{
-		ex2 = HWCL_NewExplosion (HWM_MUZZLE1);
-		if (!ex2)
-			return;
-		VectorCopy (ex->origin, ex2->origin);
-		ex2->startTime = cl.time;
-		ex2->endTime = ex2->startTime + .4;
-		VectorCopy (ex->angles, ex2->angles);
-		ex2->angles[2] += 90;
-		ex2->skin = 0;
-		ex2->flags |= DRF_TRANSLUCENT | SCALE_ORIGIN_CENTER;
-	}
+		HWCL_TrailSprite (ex, HWM_MUZZLE1);
 }
 
 extern void HWCL_LaunchPuff (vec3_t origin, vec3_t velocity, float cosine, float sine, int reused);
