@@ -1661,6 +1661,18 @@ static void test_effects (void)
 	HWCL_UpdateTempEntities ();
 	expect (cl_numvisedicts == MAX_VISEDICTS, "visedicts capped, not overrun", -1);
 
+	/* A silent callback consumes its roll, not the next sound channel. */
+	for (int first = -1; first <= MAX_DYNAMIC_CHANNELS; ++first)
+	{
+		int cursor = first;
+		int wanted = first < 0 || first == MAX_DYNAMIC_CHANNELS ? 0 : first;
+		for (int roll = 1; roll < 8; ++roll)
+			expect (HWCL_GrenadeChannel (&cursor, MAX_DYNAMIC_CHANNELS, roll) == -1 &&
+				cursor == first, "silent grenade leaves channel unchanged", roll);
+		expect (HWCL_GrenadeChannel (&cursor, MAX_DYNAMIC_CHANNELS, 8) == wanted &&
+			cursor == wanted + 1, "grenade reserves a channel before playback", first);
+	}
+
 	/* Replay the launch draws independently, including failed allocations. */
 	for (r = 0; r < 2; ++r)
 	{
@@ -1678,9 +1690,10 @@ static void test_effects (void)
 		for (n = 1; n <= count; ++n)
 		{
 			int kind = n % 3;
-			(void)rand(); /* model */
+			int model = (rand() & 1) ? HWM_GEN_EXPL : HWM_BG_EXPLD;
 			if (r) continue;
 			hwcl_explosion_t *piece = &hwcl_explosions[n];
+			expect (piece->model == HWCL_TEntModel (model), "grenade model draw order", n);
 			double start = cl.time;
 			if (!kind)
 			{

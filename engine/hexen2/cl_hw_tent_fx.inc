@@ -440,47 +440,42 @@ static int HWCL_TEntEmpty (vec3_t p)
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex);
 static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 
+extern int HWCL_GrenadeChannel (int *next, int channels, int roll);
+extern void HWCL_GrenadeBurst (hwcl_explosion_t *parent, int (*draw)(void),
+		void (*spawn)(hwcl_explosion_t *, int, int));
+
 static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 {
-	/* plug up all of -1's channels w/ grenade sounds */
-	if (!(rand() & 7))
-	{
-		if (hwcl_multigrenade_channel >= MAX_DYNAMIC_CHANNELS ||
-				hwcl_multigrenade_channel < 0)
-			hwcl_multigrenade_channel = 0;
-		HWCL_TEntSoundChan (hwcl_multigrenade_channel++, HWS_EXPLODE,
-				ex->origin);
-	}
+	int channel = HWCL_GrenadeChannel (&hwcl_multigrenade_channel, MAX_DYNAMIC_CHANNELS, rand());
+	if (channel >= 0)
+		HWCL_TEntSoundChan (channel, HWS_EXPLODE, ex->origin);
 	ex->frameFunc = NULL;
 }
 
 extern float HWCL_LaunchGrenadePiece (hwcl_explosion_t *ex, double now, int frames,
 		int kind, float power, int (*random_draw)(void), int rand_max);
 
+static void HWCL_SpawnGrenadePiece (hwcl_explosion_t *ex, int kind, int generic)
+{
+	hwcl_explosion_t *missile = HWCL_NewExplosion (generic ? HWM_GEN_EXPL : HWM_BG_EXPLD);
+	if (!missile)
+		return;
+	/* Allocation may have replaced the parent. Read its state only now. */
+	VectorCopy (ex->origin, missile->origin);
+	if (kind == 1)
+		missile->frameFunc = HWCL_MultiGrenadePiece2Think;
+	else if (kind == 2)
+		missile->frameFunc = HWCL_MultiGrenadePieceThink;
+	missile->data = HWCL_LaunchGrenadePiece (missile, cl.time, missile->model->numframes,
+			kind, ex->data, rand, RAND_MAX);
+}
+
 static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
-	hwcl_explosion_t	*missile;
-	int number_explosions;
-
 	VectorSet (ex->velocity, 0, 0, 0);
 	VectorSet (ex->accel, 0, 0, 0);
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-
-	number_explosions = (rand() & 2) + 6;
-	for (int i = 1; i <= number_explosions; ++i)
-	{
-		const int kind = i % 3;
-		missile = HWCL_NewExplosion ((rand() & 1) ? HWM_GEN_EXPL : HWM_BG_EXPLD);
-		if (!missile)
-			continue;
-		VectorCopy (ex->origin, missile->origin);
-		if (kind == 1)
-			missile->frameFunc = HWCL_MultiGrenadePiece2Think;
-		else if (kind == 2)
-			missile->frameFunc = HWCL_MultiGrenadePieceThink;
-		missile->data = HWCL_LaunchGrenadePiece (missile, cl.time, missile->model->numframes,
-				kind, ex->data, rand, RAND_MAX);
-	}
+	HWCL_GrenadeBurst (ex, rand, HWCL_SpawnGrenadePiece);
 }
 
 extern int HWCL_ScheduleGrenadePiece (hwcl_explosion_t *ex, float *power, double now,

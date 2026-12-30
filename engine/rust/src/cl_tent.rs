@@ -435,6 +435,29 @@ extern "C" fn step_chunk(
     ChunkTrails::HexenWorld.trail(material, moving != 0).unwrap_or(-1)
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_GrenadeChannel"]
+extern "C" fn grenade_channel(next: &mut i32, channels: i32, roll: i32) -> i32 {
+    if roll & 7 != 0 { return -1; }
+    let channel = if (0..channels).contains(next) { *next } else { 0 };
+    *next = channel + 1;
+    channel
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_GrenadeBurst"]
+extern "C" fn grenade_burst(
+    parent: *mut ExplosionMotion, draw: extern "C" fn() -> i32,
+    spawn: extern "C" fn(*mut ExplosionMotion, i32, i32),
+) {
+    // Keep the parent opaque: a spawn can recycle its slot. Each successful
+    // spawn consumes its motion draws before the next model selection.
+    let count = 6 + (draw() & 2);
+    for index in 1..=count {
+        spawn(parent, index % 3, draw() & 1);
+    }
+}
+
 // First-generation pieces cycle through rising, lateral and stationary.
 // Raven used integer rand()/RAND_MAX: only the maximum draw yields one.
 #[cfg(feature = "cl_hw_serverdata")]
