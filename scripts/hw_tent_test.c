@@ -1005,7 +1005,8 @@ static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
 
 static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
-	return HWCL_StepGrenadeFragment (ex, 100, frames, rising, grenade_draw);
+	ex->model->numframes = frames;
+	return HWCL_StepGrenadeFragment (ex, 100, rising, grenade_draw);
 }
 
 static void test_effects (void)
@@ -3932,8 +3933,7 @@ static void test_effects (void)
 	expect (host_status == 3 && !impact.calls[0], "software skips fireball scorch", HWTE_FIREBALL);
 #endif
 
-	/* 14. Pin still frames without confusing negative indices with the
-	 * delayed/retired sentinels. Short models still run their animation. */
+	/* 14. Negative still indices must not skip a draw. Short models still animate. */
 	for (int frames = 0; frames <= 5; ++frames)
 	{
 		qmodel_t model = {"short", frames};

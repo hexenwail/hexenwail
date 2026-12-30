@@ -820,9 +820,11 @@ fn chunk_impact(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryStepChunk"]
 extern "C" fn try_step_chunk(
-    ex: &mut ExplosionMotion, material: i32, moving: i32, now: f64, dt: f64, gravity: f64,
+    slot: &mut ExplosionRecord, moving: i32, now: f64, dt: f64, gravity: f64,
     normalize: extern "C" fn(&mut Vec3) -> f32, random: extern "C" fn() -> i32,
 ) -> i32 {
+    let material = slot.data as i32;
+    let ex = &mut slot.motion;
     if moving == 0 {
         let status = chunk_impact(ex, material, normalize, random);
         if status != 0 { return status; }
@@ -1053,16 +1055,18 @@ fn plan_grenade_child(
 /// # Safety
 /// Parent is a live slot. Draws cannot reenter the pool. Allocation can
 /// replace its contents, but its address stays valid throughout the call.
+/// The parent model is live in the installed renderer until scheduling ends.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadeFragment"]
 unsafe extern "C" fn try_grenade_fragment(
-    parent: *mut ExplosionRecord, now: f64, frames: i32, rising: i32,
+    parent: *mut ExplosionRecord, now: f64, rising: i32,
     draw: extern "C" fn() -> i32, rand_max: i32,
     lateral: ExplosionUpdate, upward: ExplosionUpdate,
 ) -> i32 {
-    // SAFETY: both exclusive borrows end before any child can reuse the slot.
+    // SAFETY: read the live parent model and end both field borrows before allocation.
     let count = unsafe {
         let record = &mut *parent;
+        let frames = crate::cl_parse_h2::model_frame_count(record.model);
         schedule_grenade_piece(&mut record.motion, &mut record.data, now, frames, rising, draw, rand_max)
     };
     let update = if rising != 0 { upward } else { lateral };
@@ -2039,22 +2043,26 @@ extern "C" fn try_read_blast_impact(
     hw_sound(0, budget.sound, &mut pos)
 }
 
+/// # Safety
+/// The client owns an occupied record with a live renderer model. The
+/// collision probe must not recycle the slot or invalidate the model.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
-extern "C" fn step_explosion(
-    ex: &mut ExplosionMotion, now: f64, dt: f64, frames: i32, data: f32,
+unsafe extern "C" fn step_explosion(
+    slot: &mut ExplosionRecord, now: f64, dt: f64,
     empty: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
     const ROTATE: i32 = 1;
     const COLLIDE: i32 = 2;
     const STILL_FRAME: i32 = 4;
-    const RETIRED: i32 = -2;
-    const DELAYED: i32 = -1;
+    const SKIP: i32 = -1;
+    let ex = &mut slot.motion;
 
     // Probe the pre-motion position, even on the expiry tick. Delayed
     // effects still integrate, but retired slots must not move or think.
     if (ex.effect_flags & COLLIDE != 0 && empty(&mut ex.origin) == 0) || ex.end <= now {
-        return RETIRED;
+        slot.model = ptr::null_mut();
+        return SKIP;
     }
     ex.previous = ex.origin;
     for i in 0..3 {
@@ -2066,13 +2074,14 @@ extern "C" fn step_explosion(
             ex.angles[i] = (ex.angles[i] as f64 + dt * ex.angular_velocity[i] as f64) as f32;
         }
     }
-    if ex.start > now { return DELAYED; }
-    // Keep invalid still indices out of the negative lifecycle sentinels.
-    // Animated effects are already inside [start, end) at this point.
+    if ex.start > now { return SKIP; }
+    // SAFETY: this occupied slot survived the probe and no allocation ran.
+    let frames = unsafe { crate::cl_parse_h2::model_frame_count(slot.model) };
+    // Clamp still indices so a negative frame cannot suppress the draw.
     let frame = if frames <= 1 {
         0
     } else if ex.effect_flags & STILL_FRAME != 0 {
-        (data as i32).clamp(0, frames - 1)
+        (slot.data as i32).clamp(0, frames - 1)
     } else if ex.end > ex.start {
         ((frames - 1) as f64 * (now - ex.start) / (ex.end - ex.start)) as i32
     } else {

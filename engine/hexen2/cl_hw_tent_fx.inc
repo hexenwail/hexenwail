@@ -131,9 +131,7 @@ extern hwcl_explosion_t *HWCL_AllocExplosionSlot (hwcl_explosion_t (*pool)[HWCL_
 		unsigned int (*generations)[HWCL_MAX_EXPLOSIONS], qmodel_t *model, double now);
 _Static_assert (HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 && HWEX_STILL_FRAME == 4,
 		"cl_tent.rs explosion motion flags");
-enum { HWFRAME_RETIRED = -2, HWFRAME_DELAYED = -1 };
-extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt,
-		int frames, float data, int (*empty)(vec3_t));
+extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt, int (*empty)(vec3_t));
 
 /* Running totals, read by the developer trace and by hw_tent_test.c. */
 static int	hwcl_tent_allocs;
@@ -382,20 +380,19 @@ static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 		"cl_tent.rs grenade child models");
 extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, double now,
-		int frames, int rising, int (*draw)(void), int rand_max,
+		int rising, int (*draw)(void), int rand_max,
 		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward);
 
-static int HWCL_StepGrenadeFragment (hwcl_explosion_t *ex, double now, int frames,
-		int rising, int (*draw)(void))
+static int HWCL_StepGrenadeFragment (hwcl_explosion_t *ex, double now, int rising, int (*draw)(void))
 {
 	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-	return HWCL_TryGrenadeFragment (ex, now, frames, rising, draw, RAND_MAX,
+	return HWCL_TryGrenadeFragment (ex, now, rising, draw, RAND_MAX,
 			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think);
 }
 
 static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 {
-	Host_Propagate (HWCL_StepGrenadeFragment (ex, cl.time, ex->model->numframes, rising, rand));
+	Host_Propagate (HWCL_StepGrenadeFragment (ex, cl.time, rising, rand));
 }
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
@@ -410,7 +407,7 @@ static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex)
 
 _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke == 18 &&
 		(DRF_TRANSLUCENT | MLS_ABSLIGHT) == 135, "cl_tent.rs chunk presentation");
-extern int HWCL_TryStepChunk (hwcl_explosion_t *ex, int material, int moving,
+extern int HWCL_TryStepChunk (hwcl_explosion_t *ex, int moving,
 		double now, double dt, double gravity, float (*normalize)(vec3_t), int (*draw)(void));
 
 static float HWCL_NormalizeFast (vec3_t velocity)
@@ -420,7 +417,7 @@ static float HWCL_NormalizeFast (vec3_t velocity)
 
 void HWCL_ChunkThink (hwcl_explosion_t *ex)
 {
-	Host_Propagate (HWCL_TryStepChunk (ex, (int)ex->data, HWCL_TEntEmpty (ex->origin),
+	Host_Propagate (HWCL_TryStepChunk (ex, HWCL_TEntEmpty (ex->origin),
 			cl.time, host_frametime, movevars.gravity, HWCL_NormalizeFast, rand));
 }
 
@@ -765,14 +762,8 @@ void HWCL_UpdateTempEntities (void)
 		if (!ex->model)
 			continue;
 
-		f = HWCL_StepExplosion (ex, cl.time, host_frametime, ex->model->numframes,
-				ex->data, HWCL_TEntEmpty);
-		if (f == HWFRAME_RETIRED)
-		{
-			ex->model = NULL;
-			continue;
-		}
-		if (f == HWFRAME_DELAYED)
+		f = HWCL_StepExplosion (ex, cl.time, host_frametime, HWCL_TEntEmpty);
+		if (f < 0)
 			continue;
 
 		gen = hwcl_explosion_gen[i];
