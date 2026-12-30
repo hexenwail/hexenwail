@@ -131,15 +131,21 @@ extern "C" fn burst_bolts(
 // Compute once per packet, including for the two-model axe and ice shots.
 // Keep the float roundings before the degree conversion and duration scale.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryShot"]
-extern "C" fn try_shot(
-    kind: i32, packet: &DirectionalEffect, now: f64,
+#[export_name = "HWCL_TryReadShot"]
+extern "C" fn try_read_shot(
+    kind: i32, now: f64, point: extern "C" fn(&mut Vec3),
+    byte: extern "C" fn() -> i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+    light: extern "C" fn(&Vec3, f64),
     direction: extern "C" fn(f32, f32, f32, &mut Vec3),
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     resolve: extern "C" fn(i32, &mut *mut u8) -> i32,
     alloc: extern "C" fn() -> *mut u8,
     emit: extern "C" fn(*mut u8, i32, *mut u8, &ExplosionMotion, i32, f32),
 ) -> i32 {
+    let packet = read_directional_effect(kind, point, byte, short);
+    if read_ok() == 0 { return 0; }
+    // The flash belongs to the packet, even if the model load is cancelled.
+    if kind == 75 { light(&packet.origin, now); }
     if kind == 69 {
         let mut model = core::ptr::null_mut();
         let status = resolve(74, &mut model); // HWM_SUCWP1P

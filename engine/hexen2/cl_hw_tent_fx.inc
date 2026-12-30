@@ -495,7 +495,9 @@ typedef struct {
 } hwcl_directional_t;
 extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(vec3_t),
 		int (*byte_read)(void), int (*short_read)(void));
-extern int HWCL_TryShot (int type, const hwcl_directional_t *packet, double now,
+extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
+		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
+		void (*light)(const vec3_t, double),
 		void (*direction)(float, float, float, vec3_t), void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
 		int (*resolve)(int, qmodel_t **), hwcl_explosion_t *(*alloc)(void),
 		void (*emit)(hwcl_explosion_t *, int, qmodel_t *, const void *, int, float));
@@ -920,7 +922,7 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* effects                                                             */
 /* ------------------------------------------------------------------ */
 
-static int HWCL_EmitterReadOK (void)
+static int HWCL_EffectReadOK (void)
 {
 	return !msg_badread;
 }
@@ -1179,6 +1181,11 @@ static void HWCL_EmitFlame (const hwcl_flame_launch_t *launch, int step)
 extern void HWCL_ProjectileLight (dlight_t *light, const vec3_t origin, double now,
 		int (*flame_draw)(void));
 
+static void HWCL_LightLightningBall (const vec3_t pos, double now)
+{
+	HWCL_ProjectileLight (CL_AllocDlight (0), pos, now, NULL);
+}
+
 static void HWCL_EmitShot (hwcl_explosion_t *ex, int type, qmodel_t *model,
 		const void *motion, int trail, float data)
 {
@@ -1398,7 +1405,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
 		Host_Propagate (HWCL_TryReadEmitter (type, HWCL_ReadTEntPoint, MSG_ReadLong,
-				MSG_ReadCoord, HWCL_EmitterReadOK, HWCL_SpawnEmitter, HWCL_MeteorSound));
+				MSG_ReadCoord, HWCL_EffectReadOK, HWCL_SpawnEmitter, HWCL_MeteorSound));
 		return;
 
 	case HWTE_LINE_EXPLOSION:
@@ -1479,17 +1486,10 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BALL_FLY:
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
-	{
-		hwcl_directional_t d = HWCL_ReadDirectionalEffect (type, HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort);
-		if (msg_badread)
-			return;
-
-		if (type == HWTE_LIGHTNINGBALL)
-			HWCL_ProjectileLight (CL_AllocDlight (0), d.origin, cl.time, NULL);
-		Host_Propagate (HWCL_TryShot (type, &d, cl.time, HWCL_TEntDirection, AngleVectors,
+		Host_Propagate (HWCL_TryReadShot (type, cl.time, HWCL_ReadCoords, MSG_ReadByte,
+				MSG_ReadShort, HWCL_EffectReadOK, HWCL_LightLightningBall, HWCL_TEntDirection, AngleVectors,
 				HWCL_TryEffectModel, HWCL_AllocExplosion, HWCL_EmitShot));
 		return;
-	}
 
 	case HWTE_CUBEBEAM:
 	{

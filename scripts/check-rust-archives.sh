@@ -192,7 +192,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryReadCrossbowHit \
                        HWCL_InitCrossbowHit HWCL_ReadHitVariant HWCL_ProjectileDecal \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
-                       HWCL_TryShot \
+                       HWCL_TryReadShot \
                        HWCL_ReadDirectionalEffect HWCL_TryPurifyImpact HWCL_FlameStep \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_ReadBeam \

@@ -3779,6 +3779,25 @@ static void test_muzzle_hooks (void)
 	size_t i, k;
 	int n;
 
+	for (int complete = 0; complete <= 1; ++complete)
+	{
+		reset_world ();
+		memset (&test_dlight, 0, sizeof(test_dlight));
+		muzzle_ncalls = host_status = 0;
+		cancel_model = 3;
+		begin (HWTE_LIGHTNINGBALL);
+		put_coord3 (10, 20, 30);
+		put_byte (0);
+		put_byte (0);
+		put_short (-1); /* valid speed, not a read error */
+		if (complete) put_byte (100);
+		(void)HWCL_ParseTempEntity ();
+		cancel_model = 0;
+		expect (msg_badread == !complete && host_status == (complete ? 3 : 0) &&
+				test_dlight.radius == (complete ? 350 : 0) && !muzzle_ncalls && !live_explosions (),
+				"only complete lightning packets light before model cancellation", complete);
+	}
+
 	for (int ice = 0; ice <= 1; ++ice)
 	for (int outer = 0; outer <= 1; ++outer)
 	{
