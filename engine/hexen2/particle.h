@@ -60,7 +60,7 @@ typedef enum
 	pt_grensmoke,		/* HexenWorld grenade smoke; appended, see rt_grensmoke */
 	pt_bluestep		/* HexenWorld footstep puff; appended.  HW numbers its
 				 * types differently from 24 up: a wire type goes
-				 * through HW_H2ParticleMap, never a cast. */
+				 * through hw_to_h2_particle_map, never a cast. */
 } ptype_t;
 
 typedef enum

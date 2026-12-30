@@ -30,7 +30,8 @@
  */
 #define	HW_PARTICLE_TYPES	29
 
-static const ptype_t hw_to_h2_particle_map[HW_PARTICLE_TYPES] = {
+/* Passed to the shared Rust reader as an immutable byte table. */
+static const unsigned char hw_to_h2_particle_map[HW_PARTICLE_TYPES] = {
 	pt_static,
 	pt_grav,
 	pt_fastgrav,

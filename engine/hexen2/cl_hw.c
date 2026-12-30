@@ -14,16 +14,14 @@
 #include "../hexenworld/shared/pmove.h"
 #include "hw_particle_mapping.h"
 
-/* The shared effect dispatcher takes H2 service IDs, not HW wire numbers. */
-extern int HWCL_TryParticles (int service, int (*map)(int));
+extern int HWCL_TryParticles (int service, const unsigned char map[HW_PARTICLE_TYPES]);
 extern int HWCL_TryStatic (void);
-extern void HWCL_ReadStat (int *stats, int compact);
+extern void HWCL_ReadHud (int service, int stats[MAX_CL_STATS]);
 extern void HWCL_ReadView (int service, int *viewentity, int *flags);
 extern int CL_ReadLightstyle (int hw);
-extern void HWCL_ReadScore (int service);
 extern qboolean HWCL_SkipPresentation (int service);
 extern int HWCL_TrySound (int service);
-extern int CL_TryDisplay (int service, int hw);
+extern int HWCL_TryDisplay (int service);
 extern int HWCL_TryPrint (int service);
 extern int HWCL_ReadInventory (int *movetype, float *hasted);
 extern int CL_TryInventoryChanged (int statusbar, int inventory);
@@ -70,7 +68,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_CENTERPRINT 26
 #define HW_SVC_SPAWNSTATICSOUND 29
 #define HW_SVC_FINALE 31
-#define HW_SVC_CDTRACK 32
 #define HW_SVC_SMALLKICK 34
 #define HW_SVC_BIGKICK 35
 #define HW_SVC_UPDATEENTERTIME 37
@@ -80,7 +77,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_DOWNLOAD 41
 #define HW_SVC_PLAYERINFO 42
 #define HW_SVC_NAILS 43
-#define HW_SVC_CHOKECOUNT 44
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_PACKETENTITIES 47
@@ -101,13 +97,11 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
-#define HW_SVC_MIDI_NAME 65
 #define HW_SVC_RAINEFFECT 66
 #define HW_SVC_PACKMISSILE 67
 #define HW_SVC_INDEXED_PRINT 68
 #define HW_SVC_NAME_PRINT 70
 #define HW_SVC_SOUND_UPDATE_POS 71
-#define HW_SVC_UPDATE_PIV 72
 #define HW_SVC_PLAYER_SOUND 73
 #define HW_SVC_UPDATEPCLASS 74
 typedef enum
@@ -141,11 +135,7 @@ static struct
 	hwcl_clock_t clock;
 	int viewentity;
 	int stats[MAX_CL_STATS];
-	int cdtrack;
-	int chokecount;
-	int piv;
 	int playerlevel[HWCL_MAX_CLIENTS];
-	char midi_name[MAX_QPATH];
 	hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t entities[HWCL_MAX_ENTITIES];
 	hwcl_entity_state_t players[HWCL_MAX_CLIENTS];
@@ -523,11 +513,6 @@ static void HWCL_Reconnect (void)
 	HWCL_Handshake (true);
 }
 
-
-static int HWCL_ParticleType (int effect)
-{
-	return HW_H2ParticleMap (effect);
-}
 
 static void HWCL_SkipCoords (int count)
 {
@@ -1020,7 +1005,9 @@ static void HWCL_ParseServerMessage (void)
 			return;
 		case HW_SVC_UPDATESTAT:
 		case HW_SVC_UPDATESTATLONG:
-			HWCL_ReadStat (hwcl_server_state.stats, command == HW_SVC_UPDATESTAT);
+		case HW_SVC_UPDATEFRAGS:
+		case HW_SVC_UPDATEENTERTIME:
+			HWCL_ReadHud (command, hwcl_server_state.stats);
 			break;
 		case HW_SVC_SETVIEW:
 		case HW_SVC_SETANGLE:
@@ -1041,17 +1028,19 @@ static void HWCL_ParseServerMessage (void)
 			CL_ReadLightstyle (true);
 			break;
 		case HW_SVC_SOUND:
-			Host_Propagate (HWCL_TrySound (svc_sound));
-			break;
-		case HW_SVC_UPDATEFRAGS:
-		case HW_SVC_UPDATEENTERTIME:
-			HWCL_ReadScore (command);
-			break;
 		case HW_SVC_STOPSOUND:
-			Host_Propagate (HWCL_TrySound (svc_stopsound));
+		case HW_SVC_SPAWNSTATICSOUND:
+		case HW_SVC_SOUND_UPDATE_POS:
+		case HW_SVC_PLAYER_SOUND:
+			Host_Propagate (HWCL_TrySound (command));
 			break;
 		case HW_SVC_PARTICLE:
-			Host_Propagate (HWCL_TryParticles (svc_particle, HWCL_ParticleType));
+		case HW_SVC_PARTICLE2:
+		case HW_SVC_PARTICLE3:
+		case HW_SVC_PARTICLE4:
+		case HW_SVC_PARTICLE_EXPLOSION:
+		case HW_SVC_RAINEFFECT:
+			Host_Propagate (HWCL_TryParticles (command, hw_to_h2_particle_map));
 			break;
 		case HW_SVC_DAMAGE:
 			HWCL_ParseDamage ();
@@ -1069,17 +1058,8 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_CENTERPRINT:
 		case HW_SVC_FINALE:
-			Host_Propagate (CL_TryDisplay (svc_centerprint, true));
-			break;
-		case HW_SVC_SPAWNSTATICSOUND:
-			Host_Propagate (HWCL_TrySound (svc_spawnstaticsound));
-			break;
-		case HW_SVC_CDTRACK:
-			hwcl_server_state.cdtrack = MSG_ReadByte ();
-			break;
-		case HW_SVC_MIDI_NAME:
-			q_strlcpy (hwcl_server_state.midi_name, MSG_ReadString (),
-					sizeof(hwcl_server_state.midi_name));
+		case HW_SVC_PLAQUE:
+			Host_Propagate (HWCL_TryDisplay (command));
 			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash ();
@@ -1104,30 +1084,12 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_DELTAPACKETENTITIES:
 			HWCL_ParsePacketEntities (true);
 			break;
-		case HW_SVC_CHOKECOUNT:
-			hwcl_server_state.chokecount = MSG_ReadByte ();
-			break;
 		case HW_SVC_MAXSPEED:
 		case HW_SVC_ENTGRAVITY:
 			HWCL_ReadMoveVar (command);
 			break;
-		case HW_SVC_PLAQUE:
-			Host_Propagate (CL_TryDisplay (svc_plaque, true));
-			break;
-		case HW_SVC_PARTICLE_EXPLOSION:
-			Host_Propagate (HWCL_TryParticles (svc_particle_explosion, HWCL_ParticleType));
-			break;
 		case HW_SVC_UPDATE_INV:
 			Host_Propagate (HWCL_ParseInventoryUpdate ());
-			break;
-		case HW_SVC_PARTICLE2:
-			Host_Propagate (HWCL_TryParticles (svc_particle2, HWCL_ParticleType));
-			break;
-		case HW_SVC_PARTICLE3:
-			Host_Propagate (HWCL_TryParticles (svc_particle3, HWCL_ParticleType));
-			break;
-		case HW_SVC_PARTICLE4:
-			Host_Propagate (HWCL_TryParticles (svc_particle4, HWCL_ParticleType));
 			break;
 		case HW_SVC_TURN_EFFECT:
 			if (!CL_TurnHWEffect ())
@@ -1142,24 +1104,12 @@ static void HWCL_ParseServerMessage (void)
 			if (!HWCL_CheckMultiEffect (CL_MultiHWEffect ()))
 				return;
 			break;
-		case HW_SVC_RAINEFFECT:
-			Host_Propagate (HWCL_TryParticles (svc_raineffect, HWCL_ParticleType));
-			break;
 		case HW_SVC_TEMP_ENTITY:
 			if (!HWCL_ParseTempEntity ())
 				return;
 			break;
 		case HW_SVC_PACKMISSILE:
 			HWCL_ParsePackedMissiles ();
-			break;
-		case HW_SVC_SOUND_UPDATE_POS:
-			Host_Propagate (HWCL_TrySound (svc_sound_update_pos));
-			break;
-		case HW_SVC_UPDATE_PIV:
-			hwcl_server_state.piv = MSG_ReadLong ();
-			break;
-		case HW_SVC_PLAYER_SOUND:
-			Host_Propagate (HWCL_TrySound (HW_SVC_PLAYER_SOUND));
 			break;
 		case HW_SVC_SOUNDLIST:
 			HWCL_ParsePrecacheList (false);
