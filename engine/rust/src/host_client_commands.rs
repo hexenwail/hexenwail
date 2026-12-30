@@ -12,6 +12,7 @@ use crate::client_static::{cls, dedicated, MAX_DEMONAME, MAX_DEMOS};
 use crate::cmd::{Cbuf_InsertText, Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_AddCommand};
 use crate::cl_init::{cl_startmenu, cl_startdemos, cl_name, cl_color, cl_playerclass};
 use crate::cl_storage::cl;
+use crate::msg_io::MSG_WriteStringCmd;
 use crate::server_client_h2::{map::MAX_QPATH, sv, PRINT_DEVEL, PRINT_NORMAL};
 use crate::strlcpy::q_strlcpy;
 use crate::vm_callback::{invoke, status, VmResult};
@@ -101,13 +102,9 @@ mod policy {
 /// `text` must be terminated and readable through the write, independent
 /// of the active client message and its backing storage.
 unsafe fn command(text: *const c_char) {
-    // SAFETY: the client owns the reliable stream. Both writers consume
-    // their arguments immediately, preserving sizebuf overflow handling.
-    let message = unsafe { &raw mut cls.message };
-    unsafe {
-        crate::msg_io::MSG_WriteByte(message, 4); // clc_stringcmd
-        crate::msg_io::MSG_WriteString(message, text);
-    }
+    // SAFETY: the client owns the reliable stream; the writer copies text
+    // immediately and preserves sizebuf overflow handling.
+    unsafe { MSG_WriteStringCmd(&raw mut cls.message, text) };
 }
 
 // A signon runs over loopback even in single player. Only remote joins
@@ -314,12 +311,11 @@ unsafe fn forward(include_verb: bool) {
     // consumes each terminated token without taking ownership.
     unsafe {
         let message = &raw mut cls.message;
-        crate::msg_io::MSG_WriteByte(message, 4); // clc_stringcmd
-        if include_verb {
-            crate::sizebuf::SZ_Print(message, verb);
-            if has_args { crate::sizebuf::SZ_Print(message, c" ".as_ptr()); }
+        MSG_WriteStringCmd(message, if include_verb { verb } else { Cmd_Args() });
+        if include_verb && has_args {
+            crate::sizebuf::SZ_Print(message, c" ".as_ptr());
+            crate::sizebuf::SZ_Print(message, Cmd_Args());
         }
-        if has_args { crate::sizebuf::SZ_Print(message, Cmd_Args()); }
     }
 }
 

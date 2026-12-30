@@ -9,6 +9,109 @@ use crate::msg_io::{msg_badread, MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
 #[path = "info_pair.rs"]
 mod info_pair;
 
+extern "C" {
+    fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
+}
+
+// Keep legacy high bytes. The limits count emitted bytes, not skipped
+// userinfo separators and quotes.
+unsafe fn clean_value(mut dst: *mut c_char, mut src: *const c_char, mut remaining: usize) {
+    while remaining != 0 && *src != 0 {
+        if *src != b'\\' as c_char && *src != b'"' as c_char {
+            dst.write(*src);
+            dst = dst.add(1);
+            remaining -= 1;
+        }
+        src = src.add(1);
+    }
+    dst.write(0);
+}
+
+/// # Safety
+/// `src` is terminated and disjoint from the 64-byte setinfo buffer.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_CleanInfoValue(dst: *mut c_char, src: *const c_char) {
+    clean_value(dst, src, 63);
+}
+
+/// # Safety
+/// The client supplies a writable 512-byte packet and two disjoint-from-output
+/// terminated cvar strings. No formatted field borrows the packet itself.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_BuildConnect(
+    packet: *mut c_char, portals: c_int, name: *const c_char, class: c_int,
+    colors: c_int, spectator: *const c_char,
+) -> c_int {
+    let mut player = [0; 32];
+    let mut value = [0; 48];
+    clean_value(player.as_mut_ptr(), name, player.len() - 1);
+    // Check the raw cvar: a nonempty password may filter down to empty.
+    let prefix = if *spectator == 0 || (*spectator == b'0' as c_char && *spectator.add(1) == 0) {
+        c""
+    } else {
+        clean_value(value.as_mut_ptr(), spectator, value.len() - 1);
+        c"\\spectator\\"
+    };
+    // Even with two signed decimal integers and both maximum-length
+    // strings the packet fits. The trailing NUL is not sent.
+    q_snprintf(packet, 512,
+        c"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d%s%s\\*cap\\A\"\n".as_ptr(),
+        255, 255, 255, 255, portals, player.as_ptr(), class, (colors >> 4) & 15, colors & 15,
+        prefix.as_ptr(), value.as_ptr())
+}
+
+#[repr(C)]
+pub struct Handshake {
+    started: f64,
+    sent: f64,
+    attempts: c_int,
+}
+
+/// Start a handshake or poll one in progress. Return the one-based send
+/// number, zero while waiting, or -1 when the connection has timed out.
+#[no_mangle]
+pub extern "C" fn HWCL_HandshakeStep(state: &mut Handshake, now: f64, start: c_int) -> c_int {
+    if start != 0 {
+        *state = Handshake { started: now, sent: now, attempts: 1 };
+    } else if now - state.started > 15.0 {
+        return -1;
+    } else if now - state.sent > 5.0 {
+        // A delayed frame sends once, not a burst of missed retries.
+        state.sent = now;
+        state.attempts += 1;
+    } else {
+        return 0;
+    }
+    state.attempts
+}
+
+/// Read a connectionless packet after the endpoint and marker checks.
+/// Only a pending connection may start a channel; prints are independent.
+///
+/// # Safety
+/// The packet thread owns the fresh MSG cursor and string scratch space.
+/// Consume any returned text before the next MSG_ReadString.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ReadReply(connecting: c_int, text: &mut *const c_char) -> c_int {
+    const S2C_CONNECTION: c_int = b'j' as c_int;
+    const A2C_PRINT: c_int = b'n' as c_int;
+
+    *text = core::ptr::null();
+    MSG_ReadLong(); // connectionless marker already identified by HWCL_Frame
+    match MSG_ReadByte() {
+        S2C_CONNECTION => return (connecting != 0) as c_int,
+        A2C_PRINT => {
+            // The decoded datagram itself is not necessarily terminated.
+            let message = MSG_ReadString();
+            if msg_badread == 0 {
+                *text = message;
+            }
+        }
+        _ => {}
+    }
+    0
+}
+
 // Each visitor borrows a pair only until the next field, including when
 // the legacy 511-byte boundary splits one.
 pub(crate) unsafe fn userinfo(mut p: *const c_char,

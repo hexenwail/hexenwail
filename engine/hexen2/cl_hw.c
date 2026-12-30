@@ -44,10 +44,7 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 
 #define HW_PORT_CLIENT 26901
 #define HW_PORT_SERVER 26950
-#define HW_S2C_CONNECTION 'j'
-#define HW_A2C_PRINT 'n'
 #define HW_CLC_MOVE 3
-#define HW_CLC_STRINGCMD 4
 
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
@@ -127,11 +124,8 @@ static netadr_t hwcl_server;
 /* The address as given to HWCL_Connect, for the menu's recent-server list. */
 static char hwcl_server_name[HW_ADDRESS_MAX + 1];
 static netchan_t hwcl_netchan;
-static double hwcl_connect_time;
-static double hwcl_connect_started;
-static int hwcl_connect_tries;	/* connect packets sent; the loading plaque shows retries */
+static hwcl_handshake_t hwcl_handshake;
 static double hwcl_last_received;
-#define HWCL_CONNECT_TIMEOUT 15.0
 static qboolean hwcl_received_packet;
 static int hwcl_protocol;
 static int hwcl_servercount;
@@ -246,8 +240,7 @@ static void HWCL_ResetPresentation (void)
 
 static void HWCL_StringCmd (const char *command)
 {
-	MSG_WriteByte (&hwcl_netchan.message, HW_CLC_STRINGCMD);
-	MSG_WriteString (&hwcl_netchan.message, command);
+	MSG_WriteStringCmd (&hwcl_netchan.message, command);
 }
 
 extern void HWCL_WriteUsercmd (sizebuf_t *buf, const hwcl_usercmd_t *cmd,
@@ -531,7 +524,7 @@ command namespace, so handle them here.  "reconnect" re-arms the signon dance
 by sending the same clc_stringcmd "new" the connect handshake used.
 =================
 */
-static void HWCL_SendConnectPacket (void);	/* defined below, with HWCL_Connect */
+static void HWCL_Handshake (qboolean start);
 
 static void HWCL_Changing (void)
 {
@@ -569,11 +562,7 @@ static void HWCL_Reconnect (void)
 	/* No live connection: redo the whole handshake from the stored address. */
 	Con_Printf ("reconnecting...\n");
 	HWCL_Disconnect ();
-	hwcl_state = hwcl_connecting;
-	cls.state = ca_connected;
-	hwcl_connect_started = realtime;
-	hwcl_connect_tries = 0;
-	HWCL_SendConnectPacket ();
+	HWCL_Handshake (true);
 }
 
 
@@ -1185,19 +1174,8 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseDownload ();
 			break;
 		case HW_SVC_PLAYERINFO:
-			{
-				int slot = hwcl_server_state.viewentity - 1;
-				HWCL_ParsePlayerInfo ();
-				if (slot >= 0 && slot < HWCL_MAX_CLIENTS &&
-					hwcl_server_state.players[slot].active)
-				{
-					entity_t *ent = &cl_entities[cl.viewentity];
-					const hwcl_entity_state_t *state =
-						&hwcl_server_state.players[slot];
-					VectorCopy (state->origin, ent->baseline.origin);
-					ent->baseline.flags |= BE_ON;
-				}
-			}
+			HWCL_ParsePlayerInfo ();
+			HWCL_PublishPlayerView (hwcl_server_state.players, hwcl_server_state.viewentity);
 			break;
 		case HW_SVC_NAILS:
 			HWCL_ParseNails ();
@@ -1355,53 +1333,31 @@ static void HWCL_InitNet (void)
 	hwcl_net_initialized = true;
 }
 
-/* Userinfo values ride inside a backslash-delimited info string, and setinfo
- * values inside a quoted string command, so neither may carry '\' or '"'. */
-static void HWCL_CleanInfoValue (char *dst, const char *src, size_t size)
-{
-	size_t i = 0;
-
-	for ( ; *src && i < size - 1; src++)
-	{
-		if (*src == '\\' || *src == '"')
-			continue;
-		dst[i++] = *src;
-	}
-	dst[i] = 0;
-}
-
-static void HWCL_SendConnectPacket (void)
+static void HWCL_Handshake (qboolean start)
 {
 	char data[512];
-	char name[32];
-	char value[48];
-	char spectator[64];
-	int portals;
+	int length, attempt;
 
-	portals = Game_HasPortals ();
-	HWCL_CleanInfoValue (name, cl_name.string, sizeof(name));
-	spectator[0] = 0;
-	if (hw_spectator.string[0] && strcmp (hw_spectator.string, "0"))
+	if (start)
 	{
-		HWCL_CleanInfoValue (value, hw_spectator.string, sizeof(value));
-		q_snprintf (spectator, sizeof(spectator), "\\spectator\\%s", value);
+		cls.state = ca_connected;
+		hwcl_state = hwcl_connecting;
 	}
-	/* topcolor/bottomcolor are what svc_updateuserinfo hands every other
-	 * client for this player's scoreboard colours. */
-	q_snprintf (data, sizeof(data),
-			"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d"
-			"\\topcolor\\%d\\bottomcolor\\%d%s\\*cap\\A\"\n",
-			255, 255, 255, 255, portals, name,
-			(int)cl_playerclass.value,
-			(cl_color.integer >> 4) & 15, cl_color.integer & 15,
-			spectator);
-	HWNET_SendPacket (strlen(data), data, &hwcl_server);
-	hwcl_connect_time = realtime;
+	attempt = HWCL_HandshakeStep (&hwcl_handshake, realtime, start);
+	if (attempt < 0)
+		Host_Error ("No HexenWorld response after 15 seconds; check server address, port and firewall");
+	if (!attempt)
+		return;
+
+	length = HWCL_BuildConnect (data, Game_HasPortals (), cl_name.string,
+			(int)cl_playerclass.value, cl_color.integer, hw_spectator.string);
+
+	HWNET_SendPacket (length, data, &hwcl_server);
 	Con_Printf ("Connecting to HexenWorld server %s...\n",
 			HWNET_AdrToString (&hwcl_server));
-	if (hwcl_connect_tries++)
+	if (attempt > 1)
 		SCR_SetLoadingRetry ("Connecting to %s... (retry %d)",
-				HWNET_AdrToString (&hwcl_server), hwcl_connect_tries - 1);
+				HWNET_AdrToString (&hwcl_server), attempt - 1);
 	else
 		SCR_SetLoadingStatus ("Connecting to %s...",
 				HWNET_AdrToString (&hwcl_server));
@@ -1427,12 +1383,8 @@ qboolean HWCL_Connect (const char *host)
 	 * rather than reading freed memory. */
 	Host_ClearStrings ();
 	HWCL_ResetPresentation ();
-	cls.state = ca_connected;
-	hwcl_state = hwcl_connecting;
 	cls.demonum = -1;
-	hwcl_connect_started = realtime;
-	hwcl_connect_tries = 0;
-	HWCL_SendConnectPacket ();
+	HWCL_Handshake (true);
 	return true;
 }
 
@@ -1479,7 +1431,7 @@ void HWCL_SetInfo (const char *key, const char *value)
 
 	if (hwcl_state != hwcl_connected)
 		return;
-	HWCL_CleanInfoValue (clean, value, sizeof(clean));
+	HWCL_CleanInfoValue (clean, value);
 	HWCL_StringCmd (va ("setinfo \"%s\" \"%s\"", key, clean));
 }
 
@@ -1833,7 +1785,7 @@ void HWCL_SendCmd (const usercmd_t *cmd, int buttons, int edges, int impulse)
 
 void HWCL_Disconnect (void)
 {
-	static const byte drop[] = {HW_CLC_STRINGCMD, 'd', 'r', 'o', 'p', 0};
+	static const byte drop[] = {clc_stringcmd, 'd', 'r', 'o', 'p', 0};
 
 	HWCL_CancelDownload ();
 	HWCL_ClearTempEntities ();
@@ -1878,23 +1830,16 @@ void HWCL_Disconnect (void)
 
 static void HWCL_ConnectionlessPacket (void)
 {
-	int command;
+	const char *text = NULL;
 
 	/* Do not accept an unsolicited handshake/print from another endpoint. */
 	if (!HWNET_CompareAdr (&hw_net_from, &hwcl_server))
 		return;
 	MSG_BeginReadingFrom (&hw_net_message);
-	MSG_ReadLong (); /* connectionless -1 marker */
-	command = MSG_ReadByte ();
-
-	if (command == HW_S2C_CONNECTION)
+	if (HWCL_ReadReply (hwcl_state == hwcl_connecting, &text))
 	{
-		if (hwcl_state != hwcl_connecting)
-			return;
-
 		HWNetchan_Setup (&hwcl_netchan, &hw_net_from);
-		MSG_WriteChar (&hwcl_netchan.message, HW_CLC_STRINGCMD);
-		MSG_WriteString (&hwcl_netchan.message, "new");
+		HWCL_StringCmd ("new");
 		HWNetchan_Transmit (&hwcl_netchan, 0, NULL);
 		hwcl_state = hwcl_connected;
 		hwcl_last_received = realtime;
@@ -1903,18 +1848,9 @@ static void HWCL_ConnectionlessPacket (void)
 		/* Recorded only once a server has answered, so a mistyped or dead
 		 * address never reaches the menu's list. */
 		M_HW_RememberServer (hwcl_server_name);
-		return;
 	}
-
-	if (command == HW_A2C_PRINT)
-	{
-		/* NET_GetPacket sets cursize from the Huffman decode and never
-		 * terminates the buffer, so the payload must be read through the
-		 * bounds-checked reader rather than as a bare C string. */
-		const char *text = MSG_ReadString ();
-		if (!msg_badread)
-			Con_Printf ("%s", text);
-	}
+	else if (text)
+		Con_Printf ("%s", text);
 }
 
 /* HWCL_Frame's empty packet, which drives acknowledgements and reliable
@@ -1942,18 +1878,11 @@ void HWCL_Frame (void)
 	if (!hwcl_net_initialized || hwcl_state == hwcl_disconnected)
 		return;
 
-	if (hwcl_state == hwcl_connecting &&
-	    realtime - hwcl_connect_started > HWCL_CONNECT_TIMEOUT)
-		Host_Error ("No HexenWorld response after 15 seconds; check server address, port and firewall");
-	if (hwcl_state == hwcl_connected &&
+	if (hwcl_state == hwcl_connecting)
+		HWCL_Handshake (false);
+	else if (hwcl_state == hwcl_connected &&
 	    realtime - hwcl_last_received > Cvar_VariableValue ("net_messagetimeout"))
 		Host_Error ("HexenWorld server connection timed out");
-	if (hwcl_state == hwcl_connecting && realtime - hwcl_connect_time > 5.0)
-	{
-		/* No answer yet: resend.  The plaque stays up and its status line
-		 * counts the retry (GitHub #571). */
-		HWCL_SendConnectPacket ();
-	}
 
 	while (HWNET_GetPacket ())
 	{

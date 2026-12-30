@@ -1148,6 +1148,102 @@ static void appearance (const char *skin, int playerclass, int top, int bottom)
 	userinfo (0, info);
 }
 
+static void reliable_commands (void)
+{
+	static const byte expected[] = "\004new\0\004say \"two  words\"\0\004spawn 1 2";
+	byte data[sizeof(expected) + 1];
+	sizebuf_t *message = &hwcl_netchan.message;
+	SZ_Init (message, data, sizeof(expected));
+	data[sizeof(expected)] = 0xa5;
+	HWCL_StringCmd ("new");
+	HWCL_StringCmd ("say \"two  words\"");
+	MSG_WriteStringCmd (message, "spawn ");
+	SZ_Print (message, "1 2");
+	assert (!message->overflowed && message->cursize == sizeof(expected));
+	assert (!memcmp (data, expected, sizeof(expected)) && data[sizeof(expected)] == 0xa5);
+
+	/* Only the opcode fits. The text reservation restarts the buffer;
+	 * the netchan uses the overflow flag to reject this payload. */
+	message->allowoverflow = true;
+	message->cursize--;
+	HWCL_StringCmd ("new");
+	assert (message->overflowed && message->cursize == 4 && !memcmp (data, "new", 4));
+	assert (data[sizeof(expected)] == 0xa5);
+	memset (message, 0, sizeof(*message));
+}
+
+static void hw_handshake_deadlines (void)
+{
+	hwcl_handshake_t state = {0};
+	assert (HWCL_HandshakeStep (&state, 100, true) == 1);
+	assert (HWCL_HandshakeStep (&state, 105, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 105.25, false) == 2);
+	assert (HWCL_HandshakeStep (&state, 110.25, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 110.5, false) == 3);
+	assert (HWCL_HandshakeStep (&state, 115, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 115.25, false) == -1);
+
+	/* A delayed poll can retry at exactly 15 seconds, never after. */
+	assert (HWCL_HandshakeStep (&state, 200, true) == 1);
+	assert (HWCL_HandshakeStep (&state, 215, false) == 2);
+	assert (HWCL_HandshakeStep (&state, 215, false) == 0);
+	assert (HWCL_HandshakeStep (&state, 221, false) == -1);
+	assert (HWCL_HandshakeStep (&state, 221, true) == 1);
+	assert (HWCL_HandshakeStep (&state, 226, false) == 0);
+}
+
+static void hw_connectionless_replies (void)
+{
+	byte wire[] = {255, 255, 255, 255, 'n', '%', 's', 0, 42};
+	const char *text = NULL;
+	for (int pending = 0; pending <= 1; ++pending) {
+		wire[4] = 'n';
+		packet_begin (wire, sizeof(wire));
+		assert (!HWCL_ReadReply (pending, &text) && text && !strcmp (text, "%s"));
+		assert (MSG_ReadByte () == 42 && !msg_badread);
+		wire[4] = 'j';
+		packet_begin (wire, sizeof(wire));
+		assert (HWCL_ReadReply (pending, &text) == pending);
+		assert (!text && msg_readcount == 5 && !msg_badread);
+	}
+	wire[4] = '?';
+	packet_begin (wire, sizeof(wire));
+	assert (!HWCL_ReadReply (true, &text) && !text && msg_readcount == 5);
+	wire[4] = 'n';
+	for (int cut = 4; cut < 8; ++cut) {
+		text = "stale";
+		packet_begin (wire, cut);
+		assert (!HWCL_ReadReply (true, &text) && !text);
+		assert (msg_badread && msg_readcount == cut);
+	}
+}
+
+static void hw_connect_packet (void)
+{
+	char packet[512], clean[64], long_value[96];
+	const char expected[] = "\377\377\377\377connect 1 \"\\name\\A\200B\\playerclass\\5"
+		"\\topcolor\\10\\bottomcolor\\2\\*cap\\A\"\n";
+	const char *off[] = {"", "0"};
+	for (int i = 0; i < 2; ++i) {
+		int n = HWCL_BuildConnect (packet, 1, "A\\\200\"B", 5, 0x1a2, off[i]);
+		assert (n == sizeof(expected) - 1 && !memcmp (packet, expected, sizeof(expected)));
+	}
+	HWCL_BuildConnect (packet, 0, "p", -1, 0, "\\\"");
+	assert (!strcmp (packet, "\377\377\377\377connect 0 \"\\name\\p\\playerclass\\-1"
+		"\\topcolor\\0\\bottomcolor\\0\\spectator\\\\*cap\\A\"\n"));
+	memset (long_value, 'x', sizeof(long_value));
+	long_value[0] = '\\';
+	long_value[1] = '"';
+	long_value[sizeof(long_value) - 1] = 0;
+	HWCL_BuildConnect (packet, 0, long_value, 1, 0, long_value);
+	const char *name = strstr (packet, "\\name\\");
+	const char *spec = strstr (packet, "\\spectator\\");
+	assert (name && strspn (name + 6, "x") == 31);
+	assert (spec && strspn (spec + 11, "x") == 47);
+	HWCL_CleanInfoValue (clean, long_value);
+	assert (strspn (clean, "x") == 63 && !clean[63]);
+}
+
 static void hw_appearance (void)
 {
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
@@ -1264,6 +1360,32 @@ static void hw_appearance (void)
 	cl.maxclients = 0;
 }
 
+static void player_view_baseline (void)
+{
+	hwcl_entity_state_t players[HWCL_MAX_CLIENTS] = {0}, discard = {0};
+	byte wire[] = {31, 0, 0, 8, 0, 240, 255, 24, 0, 42, HW_SVC_NOP};
+	int dead = 0, crouched = 0;
+	int old_view = cl.viewentity;
+	entity_t *view = &cl_entities[7];
+	entity_state3_t saved = view->baseline;
+	cl.viewentity = 7;
+	view->baseline.flags = 0x40;
+	view->baseline.origin[0] = 99;
+	packet_begin (wire, sizeof(wire));
+	assert (!HWCL_ReadPlayer (players, &discard, 0, &dead, &crouched));
+	assert (MSG_ReadByte () == HW_SVC_NOP && !msg_badread);
+	HWCL_PublishPlayerView (players, 0);
+	HWCL_PublishPlayerView (players, 33);
+	HWCL_PublishPlayerView (players, 1); /* inactive */
+	assert (view->baseline.flags == 0x40 && view->baseline.origin[0] == 99);
+	HWCL_PublishPlayerView (players, 32);
+	assert (view->baseline.flags == (0x40 | BE_ON));
+	assert (view->baseline.origin[0] == 1 && view->baseline.origin[1] == -2
+			&& view->baseline.origin[2] == 3);
+	view->baseline = saved;
+	cl.viewentity = old_view;
+}
+
 int main (void)
 {
 	const int h2[] = {18, 19, 20, 21, 100};
@@ -1274,6 +1396,10 @@ int main (void)
 	scoreboard_updates ();
 	hw_skipped_presentation ();
 	hw_hud ();
+	reliable_commands ();
+	hw_handshake_deadlines ();
+	hw_connect_packet ();
+	hw_connectionless_replies ();
 	hw_appearance ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();
@@ -1282,6 +1408,7 @@ int main (void)
 	plaques ();
 	display_messages ();
 	hw_inventory ();
+	player_view_baseline ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];
 		for (int opt = 0; opt <= 1; opt++) {
