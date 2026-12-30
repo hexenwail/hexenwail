@@ -205,7 +205,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_InitSpellBall \
                        HWCL_ImpactSprite \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
-                       HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportSmoke \
+                       HWCL_MissileFlash HWCL_TeleportFlash HWCL_TeleportRings \
                        HWCL_StormTick HWCL_StormBeams \
                        HWCL_BoneRicochet \
                        HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
