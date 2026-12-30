@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// SV_SpawnServer's edict setup, shared by Hexen II (sv_main.c) and
+// SV_SpawnServer's edict setup and settling, shared by Hexen II (sv_main.c) and
 // HexenWorld (sv_init.c). The world uses the same QuakeC values in both.
 //
 // Copyright (C) 1996-1997  Id Software, Inc.
@@ -43,4 +43,26 @@ pub(super) unsafe fn init_world(
     *modelindex = 1.0;
     *solid = SOLID_BSP;
     *movetype = MOVETYPE_PUSH;
+}
+
+/// Close precaching before physics. Set the frame duration once, but advance
+/// HW realtime before each call or its physics gate can skip the frame.
+/// A VM failure stops here, before the next clock advance or any baselines.
+pub(super) unsafe fn activate_and_settle(
+    state: *mut c_int,
+    active: c_int,
+    frametime: *mut f64,
+    step: f64,
+    realtime: Option<*mut f64>,
+    mut physics: impl FnMut() -> crate::vm_callback::VmResult<()>,
+) -> crate::vm_callback::VmResult<()> {
+    *state = active;
+    *frametime = step;
+    for _ in 0..2 {
+        if let Some(clock) = realtime {
+            *clock += step;
+        }
+        physics()?;
+    }
+    Ok(())
 }

@@ -706,17 +706,14 @@ pub(crate) unsafe fn spawn_server(server: *const c_char, startspot: *const c_cha
     // look up some model indexes for specialized message compression
     SV_FindModelNumbers();
 
-    // all spawning is completed, any further precache statements or prog
-    // writes to the signon message are errors
-    *f.state = f.active;
-
-    // run two frames to allow everything to settle; realtime moves only by
-    // a fraction, or the two SV_Physics calls return at once (romeric5).
-    *f.frametime = f.frame_time;
-    *f.realtime += f.frame_time;
-    physics_frame_hw()?;
-    *f.realtime += f.frame_time;
-    physics_frame_hw()?;
+    edicts::activate_and_settle(
+        f.state,
+        f.active,
+        f.frametime,
+        f.frame_time,
+        Some(f.realtime),
+        || physics_frame_hw(),
+    )?;
 
     // save movement vars
     SV_SetMoveVars();

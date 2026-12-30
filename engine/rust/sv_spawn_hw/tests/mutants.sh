@@ -39,7 +39,7 @@ mutants=(
 	'KILL|visible count includes row 0|s/if i != 0 \{\n            vcount/if i < usize::MAX {\n            vcount/'
 	'KILL|spawn parms go to the old host_client|s/            let client = \*f\.host_client;\n            let parms/            let parms/'
 	'KILL|skill clamped to 4|s/clamp\(0, 3\)/clamp(0, 4)/'
-	'KILL|realtime moves once|s/\Qphysics_frame_hw()?;\E\n    \Q*f.realtime += f.frame_time;\E/physics_frame_hw()?;/'
+	'EDICTS|realtime moves once|s/\Qfor _ in 0..2 {\E/for frame in 0..2 {/; s/\Q*clock += step;\E/if frame == 0 { *clock += step; }/'
 	'KILL|changelevel_issued left set|s/    \*f\.changelevel_issued = 0;/    *f.changelevel_issued = 1;/'
 	'LEVEL|last level title unreachable|s/idx <= count/idx < count/'
 	'KILL|datagram may not overflow|s/\(\*f\.datagram\.buf\)\.allowoverflow = 1;/(*f.datagram.buf).allowoverflow = 0;/'
@@ -67,6 +67,7 @@ for i in "${!mutants[@]}"; do
 		INDEX) file=sv_model_index.rs ;;
 		LEVEL) file=sv_levelname.rs ;;
 		APPEARANCE) file=sv_appearance.rs ;;
+		EDICTS) file=sv_spawn_edicts.rs ;;
 		*) file=sv_spawn_hw.rs ;;
 	esac
 	src="$work/rust/src/$file"
