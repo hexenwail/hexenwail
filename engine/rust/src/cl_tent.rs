@@ -804,10 +804,17 @@ extern "C" fn next_line_model(line: &mut ExplosionLine, draw: extern "C" fn() ->
     [0, 2, 1][draw() as usize % 3] // generic, big, small
 }
 
+// Multiply by the host's rounded reciprocal, not a fresh division.
+#[cfg(feature = "cl_hw_serverdata")]
+fn unit_draw(draw: extern "C" fn() -> i32, unit: f64) -> f64 {
+    draw() as f64 * unit
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LineSprite"]
 extern "C" fn line_sprite(
-    line: &ExplosionLine, ex: &mut ExplosionMotion, now: f64, frames: i32, roll: f64,
+    line: &ExplosionLine, ex: &mut ExplosionMotion, now: f64, frames: i32,
+    draw: extern "C" fn() -> i32, unit: f64,
 ) {
     ex.origin = line.position;
     // Both halves begin at index zero. Round the ratio to float before
@@ -816,7 +823,7 @@ extern "C" fn line_sprite(
     let offset = if index < line.count { index } else { index - line.count };
     let ratio = (offset as f32 / line.count as f32) as f64;
     let scale = 200 - (150.0 * ratio) as i32;
-    let lifetime = frames as f64 * (0.025 + roll * 0.01);
+    let lifetime = frames as f64 * (0.025 + unit_draw(draw, unit) * 0.01);
     lit_sprite(ex, now + ratio * 0.75, lifetime, scale);
 }
 
@@ -1040,6 +1047,13 @@ extern "C" fn teleport_puff(now: f64, dt: f64, end: f64) -> i32 {
     // HWPUFF_STOP disables future calls, not the current tick's emission.
     const STOP: i32 = 2;
     puff_tick(now, dt, 3) as i32 | if end - now <= 1.2 { STOP } else { 0 }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_ReschedulePuff"]
+extern "C" fn reschedule_puff(ex: &mut ExplosionMotion, now: f64) {
+    let next = now + 0.01;
+    if ex.end > next { ex.start = next; }
 }
 
 // Native ten-Hz impact sprites. Only bone power backs the flash up
@@ -1838,12 +1852,12 @@ type Vec3 = [f32; 3];
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_LaunchPuff"]
 extern "C" fn launch_puff(
-    ex: &mut ExplosionMotion, now: f64, unit: f64, reused: i32,
+    ex: &mut ExplosionMotion, now: f64, draw: extern "C" fn() -> i32, unit: f64, reused: i32,
     sincos_rad: extern "C" fn(f32, &mut f32, &mut f32),
 ) {
     // Raven samples a half-turn and rounds only the final angle to float.
     let (mut sine, mut cosine) = (0.0, 0.0);
-    sincos_rad((unit * 3.14159) as f32, &mut sine, &mut cosine);
+    sincos_rad((unit_draw(draw, unit) * 3.14159) as f32, &mut sine, &mut cosine);
     lit_sprite(ex, now, 3.2, 100);
     ex.angles = ex.origin; // orbit centre before applying the launch offset
     let origin = &mut ex.origin;
@@ -1861,7 +1875,11 @@ extern "C" fn launch_puff(
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepPuff"]
-extern "C" fn step_puff(ex: &mut ExplosionMotion, rise: f64, normalize: extern "C" fn(&mut Vec3) -> f32) {
+extern "C" fn step_puff(
+    ex: &mut ExplosionMotion, draw: extern "C" fn() -> i32, unit: f64,
+    normalize: extern "C" fn(&mut Vec3) -> f32,
+) {
+    let rise = unit_draw(draw, unit);
     let delta: Vec3 = core::array::from_fn(|i| ex.angles[i] - ex.origin[i]);
     let mut direction = delta;
     normalize(&mut direction);

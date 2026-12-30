@@ -57,8 +57,6 @@
  * renderer, and above 255 it is a Sys_Error there. */
 #define HWCL_MAX_MODEL_SKIN	100
 
-#define HWCL_FRANDOM()	(rand() * (1.0 / RAND_MAX))
-
 /* Called with each entity as it goes into cl_visedicts.  Nothing in the
  * engine; hw_tent_test.c defines it to snapshot the entity and prove that
  * nothing writes it again that frame. */
@@ -771,7 +769,7 @@ extern hwcl_line_t HWCL_ExplosionLine (const vec3_t start, const vec3_t end,
 		float (*normalize)(vec3_t));
 extern int HWCL_NextLineModel (hwcl_line_t *line, int (*draw)(void));
 extern void HWCL_LineSprite (const hwcl_line_t *line, hwcl_explosion_t *ex,
-		double now, int frames, double roll);
+		double now, int frames, int (*draw)(void), double unit);
 
 static void HWCL_LitImpact (int model, const vec3_t pos)
 {
@@ -803,13 +801,14 @@ static void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 
 extern float HWCL_InitEmitter (hwcl_explosion_t *ex, const vec3_t pos, double now,
 		int meteor, float parameter);
-extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, double unit, int reused,
+extern void HWCL_LaunchPuff (hwcl_explosion_t *ex, double now, int (*draw)(void), double unit, int reused,
 		void (*sincos_rad)(float, float *, float *));
-extern void HWCL_StepPuff (hwcl_explosion_t *ex, double rise, float (*normalize)(vec3_t));
+extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
+extern void HWCL_ReschedulePuff (hwcl_explosion_t *ex, double now);
 
 static void HWCL_TelPuffMove (hwcl_explosion_t *ex)
 {
-	HWCL_StepPuff (ex, HWCL_FRANDOM (), HWCL_NormalizeFast);
+	HWCL_StepPuff (ex, rand, 1.0 / RAND_MAX, HWCL_NormalizeFast);
 	R_RocketTrail (ex->oldorg, ex->origin, rt_magicmissile);
 }
 
@@ -827,13 +826,13 @@ static void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 		if (ex2)
 		{
 			VectorCopy (ex->origin, ex2->origin);
-			HWCL_LaunchPuff (ex2, cl.time, HWCL_FRANDOM (), ex2 == ex, q_sincosrad);
+			HWCL_LaunchPuff (ex2, cl.time, rand, 1.0 / RAND_MAX, ex2 == ex, q_sincosrad);
 			ex2->frameFunc = HWCL_TelPuffMove;
 		}
 	}
 
-	if (ex->endTime > cl.time + 0.01)
-		ex->startTime = cl.time + 0.01;
+	/* Allocation can replace the emitter; schedule the surviving slot. */
+	HWCL_ReschedulePuff (ex, cl.time);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1356,7 +1355,7 @@ static void HWCL_TEntEffect (int type)
 		{
 			ex = HWCL_NewExplosion (model);
 			if (ex)
-				HWCL_LineSprite (&line, ex, cl.time, ex->model->numframes, HWCL_FRANDOM ());
+				HWCL_LineSprite (&line, ex, cl.time, ex->model->numframes, rand, 1.0 / RAND_MAX);
 		}
 		return;
 	}
