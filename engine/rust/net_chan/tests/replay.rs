@@ -211,8 +211,10 @@ unsafe fn scenario(name: &str) {
                 SWEEP.with(|s| s.set(true));
                 // Fresh acceptance discards stale state and sends immediately.
                 c.outgoing_sequence = 42;
+                c.good_count = 42;
                 enqueue(c, b"stale");
                 HWCL_RequestSignon(c, &addr);
+                assert_eq!(c.good_count, 0);
                 assert_eq!(wire(), b"\0\0\0\x80\0\0\0\0\x04new\0");
 
                 // Reconnect while the first command is still awaiting ACK.
@@ -224,6 +226,12 @@ unsafe fn scenario(name: &str) {
                 assert_eq!(&c.reliable_buf[..5], b"\x04new\0");
                 assert_eq!(rx(c, b"\x01\0\0\0\0\0\0\x80"), 1);
                 assert_eq!(tx(c, b"", true), b"\x01\0\0\x80\x01\0\0\0\x04kill\0\x04new\0");
+                assert_eq!(c.good_count, 1);
+                assert_eq!(rx(c, b"\x01\0\0\0\0\0\0\x80"), 0);
+                assert_eq!(c.good_count, 1);
+                HWCL_RequestSignon(c, std::ptr::null());
+                assert_eq!(rx(c, b"\x02\0\0\0\x01\0\0\0"), 1);
+                assert_eq!(c.good_count, 2);
             }
         }
         "out-of-band" => {

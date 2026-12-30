@@ -24,6 +24,7 @@ engine/rust/src/sizebuf.rs	#2112: The descriptor owns maxsize writable bytes. A 
 engine/rust/src/cl_packed_hw.rs	#2132: The client owns an initialized 32-slot frame pool exclusively; MSG_ReadByte only advances the separate wire reader and never reenters presentation.
 engine/rust/src/cl_entities_hw.rs	#2227: The packet thread owns disjoint player, scratch and status storage. Scalar reads do not reenter. A complete local sample points into caller-owned storage consumed synchronously by prediction; failed reads return null.
 engine/rust/src/cl_parse_h2.rs	#2195: The packet thread owns the active MSG cursor. Camera fields use bounded scalar reads with sticky truncation; no pointer escapes and empty notifications consume no bytes.
+engine/rust/src/cl_demo.rs	#2265: The client thread publishes a scalar arrival to the stationary last_received field. No client borrow or pointer into the old map survives parsing or a state reset.
 engine/rust/src/cl_hw_serverdata.rs	#2251: Only the connected client lends the queue; stack commands survive diagnostics and are disjoint from it. #2245 reply text uses MSG scratch until the next string read. #2158 visitors never reenter MSG. #2243 cvars are terminated and filtered into bounded buffers.
 engine/rust/src/orientation.rs	#2113: HW passes a readable velocity and writable three-float result; shared libm operations take only scalar values.
 engine/rust/src/case_cache.rs	#2108: Directory entries belong to the active scan; copy names before advancing and never retain a borrowed cache entry across invalidation.

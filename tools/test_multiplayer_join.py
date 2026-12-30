@@ -313,6 +313,7 @@ def main():
         obj = Path(tmp) / "drain.o"
         source = DRAIN.replace("@CONNECT@", str(ROOT / "engine/rust/src/cl_connect.rs"))
         source = source.replace("@FRAME@", str(ROOT / "engine/rust/src/cl_receive.rs"))
+        source += function("engine/rust/src/cl_demo.rs", 'unsafe extern "C" fn CL_MessageReceived(') + "\n"
         source += function("engine/rust/src/cl_demo.rs", "unsafe fn drain()")
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", "-O",
                         "--cfg", 'feature="cl_entities_hw"', "--cfg", 'feature="cl_hw_serverdata"', "-Cpanic=abort", "-o", obj, "-"],
