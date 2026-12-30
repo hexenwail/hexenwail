@@ -462,13 +462,16 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+const BONE_SHARD: i32 = 8;
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadBoneHit"]
 extern "C" fn try_read_bone_hit(
     kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
     byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
     particles: ParticleRadius,
     now: f64, resolve: FramedModel,
-    check_space: ExplosionUpdate, spawn: SpawnMotion,
+    spawn: SpawnMotion,
     sound: extern "C" fn(i32, i32, &mut Vec3) -> i32,
 ) -> i32 {
     // Power leads with a ghost count. Ricochet ends with a particle count.
@@ -502,15 +505,13 @@ extern "C" fn try_read_bone_hit(
         let ghost = id == GHOST_MODEL;
         // A missing group consumes one velocity, an empty group none.
         if count <= 0 { continue; }
-        // Only shards retire when they leave open space.
-        let update = (!ghost).then_some(check_space);
         let mut velocity = bone_velocity(ghost, draw);
         let status = with_framed_model(id, resolve, |model, frames| {
             let mut piece = ExplosionMotion::default();
             for index in 0..count {
                 if index != 0 { velocity = bone_velocity(ghost, draw); }
                 launch_bone_piece(&mut piece, &pos, &direction, now, frames, ghost, &velocity, draw);
-                spawn(model, &piece, update, 250.0);
+                spawn(model, &piece, None, 250.0);
             }
         });
         if status != 0 { return status; }
@@ -538,6 +539,7 @@ fn launch_bone_piece(
         // draw flags, not motion flags, so shards do not spin.
         ex.origin = *pos;
         ex.flags = 3;
+        ex.animation = BONE_SHARD;
         ex.end = now + (draw() % 50) as f64 / 100.0;
         for axis in &mut ex.angles { *axis = (draw() % 700) as f32; }
         for axis in &mut ex.angular_velocity { *axis = (draw() % 700) as f32; }
@@ -2046,6 +2048,8 @@ extern "C" fn step_explosion(
             let age = now - ex.start;
             ex.skin = [0.3, 0.6, 0.9].partition_point(|&threshold| age >= threshold) as i32;
         }
+        // Unlike COLLIDE, shards probe after motion and draw once on contact.
+        BONE_SHARD if empty(&mut ex.origin) == 0 => ex.end = ex.start,
         _ => {}
     }
     frame
