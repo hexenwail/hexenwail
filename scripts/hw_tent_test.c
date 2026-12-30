@@ -2066,6 +2066,30 @@ static void test_effects (void)
 				"cancelled impact skips later pieces and sound", type);
 	}
 
+	for (int style = 0; style <= 3; ++style)
+	{
+		reset_world ();
+		expect (!HWCL_PrecacheTEntSounds (), "death variants", style);
+		host_frametime = .1;
+		begin (HWTE_PLAYER_DEATH);
+		put_coord3 (1, 2, 3);
+		put_bytes (3, 0);
+		put_byte (style);
+		srand (42);
+		for (n = 0; n < 4 * 14; ++n) (void)rand ();
+		int id = style == 1 ? (rand () & 1 ? 23 : 24) : style == 0 ? 22 : 21;
+		int next = rand ();
+		srand (42);
+		host_status = 0;
+		cancel_sound = 3;
+		run_exact (HWTE_PLAYER_DEATH, "death playback after gibs");
+		cancel_sound = 0;
+		expect (live_explosions () == 4 && rand () == next &&
+				(style == 3 ? !host_status && !impact.sample :
+				 host_status == 3 && !sound_channel && impact.sample == hwcl_tent_sfx[id]->name),
+				"death variant follows all pieces and preserves them on cancellation", style);
+	}
+
 	/* Replay Raven's launch arithmetic independently of model availability. */
 	for (r = 0; r < 6; ++r)
 	{

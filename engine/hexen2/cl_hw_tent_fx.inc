@@ -228,6 +228,11 @@ static int HWCL_PrecacheTEntSounds (void)
 }
 
 extern int HWCL_TryTEntSound (int channel, sfx_t *sample, vec3_t pos);
+static int HWCL_TryDeathSound (int id, vec3_t pos)
+{
+	return HWCL_TryTEntSound (0, hwcl_tent_sfx[id], pos);
+}
+
 static void HWCL_TEntSoundChan (int entchannel, int id, vec3_t pos)
 {
 	Host_Propagate (HWCL_TryTEntSound (entchannel, hwcl_tent_sfx[id], pos));
@@ -463,9 +468,9 @@ extern hwcl_directional_t HWCL_ReadDirectionalEffect (int type, void (*point)(ve
 extern int HWCL_TryShot (int type, const hwcl_directional_t *packet,
 		void (*direction)(float, float, float, vec3_t), int (*resolve)(int, qmodel_t **),
 		hwcl_explosion_t *(*emit)(int, const vec3_t, const hwcl_flight_t *, qmodel_t *, int, hwcl_explosion_t *));
-extern int HWCL_TryLaunchGibs (const hwcl_directional_t *packet, double dt, double now,
+extern int HWCL_TryLaunchGibs (hwcl_directional_t *packet, double dt, double now,
 		hwcl_explosion_t *piece, int (*draw)(void), void (*direction)(float, float, float, vec3_t),
-		int (*place)(const hwcl_explosion_t *, int, int));
+		int (*place)(const hwcl_explosion_t *, int, int), int (*sound)(int, vec3_t));
 extern void HWCL_PurifyEndpoint (const vec3_t pos, int yaw, int pitch, int distance,
 		vec3_t out, void (*direction)(float, float, float, vec3_t));
 extern void HWCL_FlameStep (const vec3_t pos, int yaw, int pitch, vec3_t step,
@@ -1317,15 +1322,8 @@ static void HWCL_TEntEffect (int type)
 #endif
 
 		hwcl_explosion_t piece = {0};
-		int status = HWCL_TryLaunchGibs (&d, host_frametime, cl.time, &piece,
-				rand, HWCL_TEntDirection, HWCL_TryPlaceDebris);
-		if (status)
-		{
-			Host_Propagate (status);
-			return;
-		}
-
-		HWCL_PlayEffectSound (type, d.style, d.origin);
+		Host_Propagate (HWCL_TryLaunchGibs (&d, host_frametime, cl.time, &piece,
+				rand, HWCL_TEntDirection, HWCL_TryPlaceDebris, HWCL_TryDeathSound));
 		return;
 	}
 

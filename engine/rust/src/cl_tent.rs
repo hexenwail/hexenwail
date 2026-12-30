@@ -1768,9 +1768,10 @@ extern "C" fn resolve_beam(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryLaunchGibs"]
 extern "C" fn try_launch_gibs(
-    packet: &DirectionalEffect, dt: f64, now: f64, piece: &mut ExplosionMotion,
+    packet: &mut DirectionalEffect, dt: f64, now: f64, piece: &mut ExplosionMotion,
     draw: extern "C" fn() -> i32, direction: DirectionFn,
     place: extern "C" fn(&ExplosionMotion, i32, i32) -> i32,
+    sound: extern "C" fn(i32, &mut Vec3) -> i32,
 ) -> i32 {
     // C supplies a zeroed full explosion. Placement copies it without
     // modifying the scratch; each launch replaces all randomized fields.
@@ -1779,7 +1780,9 @@ extern "C" fn try_launch_gibs(
         let status = place(piece, model, FLESH);
         if status != 0 { return status; }
     }
-    0
+    // The random death variant consumes the draw after the final gib.
+    let id = effect_sound(57, packet.style, draw);
+    if id < 0 { 0 } else { sound(id, &mut packet.origin) }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
