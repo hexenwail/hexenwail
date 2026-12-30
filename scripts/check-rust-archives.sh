@@ -218,7 +218,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
                        HWCL_PlaceFlame HWCL_SpiralFlame \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
-                       HWCL_InitBlastSprite \
+                       HWCL_PlaceBurst HWCL_InitBlastSprite \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
                        HWCL_LaunchGib \
                        HWCL_FindOrigin \

@@ -470,20 +470,43 @@ extern "C" fn meteor_impact(distance: &mut f32, dt: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
+fn burst_velocity(ex: &mut ExplosionMotion, centre: &Vec3, spread: f32) {
+    for i in 0..3 {
+        ex.velocity[i] = (ex.origin[i] - centre[i]) * spread;
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_PlaceBurst"]
+extern "C" fn place_burst(
+    ex: &mut ExplosionMotion, centre: &Vec3, jitter: i32, spread: f32, rolls: &[i32; 3],
+) {
+    for i in 0..3 {
+        ex.origin[i] = centre[i] + (rolls[i] % (2 * jitter) - jitter) as f32;
+    }
+    burst_velocity(ex, centre, spread);
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn burst_sprite(
+    ex: &mut ExplosionMotion, now: f64, frames: i32, interval: f64, light: i32, scale: i32, delay: i32,
+) {
+    ex.light = light;
+    ex.skin = 0;
+    ex.scale = 80 + scale;
+    ex.start = now + delay as f64 / 200.0;
+    ex.end = ex.start + frames as f64 * interval;
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_MeteorBurst"]
 extern "C" fn meteor_burst(
     ex: &mut ExplosionMotion, centre: &Vec3, now: f64, frames: i32,
     light: i32, scale: i32, delay: i32,
 ) {
-    for i in 0..3 {
-        ex.velocity[i] = (ex.origin[i] - centre[i]) * 12.0;
-    }
+    burst_velocity(ex, centre, 12.0);
     ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
-    ex.light = 160 + light;
-    ex.skin = 0;
-    ex.scale = 80 + scale;
-    ex.start = now + delay as f64 / 200.0;
-    ex.end = ex.start + frames as f64 * 0.03;
+    burst_sprite(ex, now, frames, 0.03, 160 + light, scale, delay);
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -655,11 +678,7 @@ extern "C" fn acid_burst(
     if full != 0 {
         ex.flags |= 128 | 7; // DRF_TRANSLUCENT | MLS_ABSLIGHT
     }
-    ex.light = light;
-    ex.skin = 0;
-    ex.scale = 80 + scale;
-    ex.start = now + delay as f64 / 200.0;
-    ex.end = ex.start + frames as f64 * 0.05;
+    burst_sprite(ex, now, frames, 0.05, light, scale, delay);
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -811,11 +830,7 @@ extern "C" fn init_blast_sprite(
 ) {
     let (lights, interval) = if rapid != 0 { (64, 0.04) } else { (24, 0.05) };
     ex.flags |= flags;
-    ex.light = 160 + rolls[0] % lights;
-    ex.skin = 0;
-    ex.scale = 80 + rolls[1] % 40;
-    ex.start = now + (rolls[2] % 50) as f64 / 200.0;
-    ex.end = ex.start + frames as f64 * interval;
+    burst_sprite(ex, now, frames, interval, 160 + rolls[0] % lights, rolls[1] % 40, rolls[2] % 50);
 }
 
 // Private Quake copies are cached first. The last two have no Hexen II
