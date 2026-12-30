@@ -799,8 +799,8 @@ static void hw_skipped_presentation (void)
 	/* Wire widths from HexenWorld shared/protocol.h. Three recognized
 	 * notifications have no payload; unknown services must not be claimed. */
 	static const byte widths[256] = {
-		[30] = 9,
-		[36] = 3, [69] = 3, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
+		[30] = 9, [32] = 1, [36] = 3, [44] = 1, [65] = 5, /* four bytes plus NUL */
+		[69] = 3, [72] = 4, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
 		[79] = 2, [80] = 2, [81] = 2, [82] = 2, [83] = 1
 	};
 	for (int service = 0; service < 256; service++) {
@@ -814,12 +814,23 @@ static void hw_skipped_presentation (void)
 		for (int cut = 0; cut < n; cut++) {
 			packet_begin (wire, cut);
 			assert (HWCL_SkipPresentation (service));
-			/* Ping ends with a short. DM info and intermission still
-			 * read trailing bytes after an incomplete short. */
-			int consumed = service == 36 && cut == 2 ? 1 : cut;
+			/* An incomplete PIV long consumes nothing. Only ping ends
+			 * with a short; other short fields have trailing byte reads. */
+			int consumed = cut;
+			if (service == 72) consumed = 0;
+			if (service == 36 && cut == 2) consumed = 1;
 			assert (msg_badread && msg_readcount == consumed);
 		}
 	}
+	/* HW MIDI names are delimited by NUL, not the old map name capacity. */
+	byte names[MAX_QPATH + 6];
+	memset (names, 'x', sizeof(names));
+	names[0] = names[sizeof(names) - 2] = 0;
+	names[sizeof(names) - 1] = svc_stufftext;
+	packet_begin (names, sizeof(names));
+	assert (HWCL_SkipPresentation (65) && msg_readcount == 1);
+	assert (HWCL_SkipPresentation (65));
+	aligned ();
 }
 
 static void scoreboard_updates (void)
