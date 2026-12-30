@@ -1104,6 +1104,7 @@ static void lightstyles (void)
 static void hw_score_packets (void)
 {
 	static scoreboard_t scores[3];
+	int stats[MAX_CL_STATS] = {0};
 	byte buf[] = {
 		1, 0xfe, 0xff,       /* last valid slot, -2 frags */
 		2, 1, 0,             /* outside the advertised table */
@@ -1116,13 +1117,13 @@ static void hw_score_packets (void)
 	packet_begin (buf, sizeof(buf));
 	cl.scores = scores;
 	cl.maxclients = 2;
-	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
-	HWCL_ReadScore (HW_SVC_UPDATEFRAGS);
+	HWCL_ReadHud (HW_SVC_UPDATEFRAGS, stats);
+	HWCL_ReadHud (HW_SVC_UPDATEFRAGS, stats);
 	assert (HWCL_SkipPresentation (36)); /* updateping */
-	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
-	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	HWCL_ReadHud (HW_SVC_UPDATEENTERTIME, stats);
+	HWCL_ReadHud (HW_SVC_UPDATEENTERTIME, stats);
 	cl.scores = NULL;
-	HWCL_ReadScore (HW_SVC_UPDATEENTERTIME);
+	HWCL_ReadHud (HW_SVC_UPDATEENTERTIME, stats);
 	cl.maxclients = 0;
 	assert (scores[1].frags == -2 && scores[1].entertime == 2.5f);
 	assert (!scores[0].frags && !scores[2].frags);
