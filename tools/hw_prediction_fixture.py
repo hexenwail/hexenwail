@@ -7,6 +7,12 @@ import sys
 SRC = Path(__file__).resolve().parents[1] / 'engine/rust/src'
 GC = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
 
+RESET_MUTANTS = [
+    (f'{event} keeps pending input', 'clhw', f'\tHWCL_ResetPrediction ({arg});\n', '', 1)
+    for event, arg in [('disconnect', 'false'), ('changing', 'hwcl_local.spectator'),
+                       ('serverdata', 'data.spectator')]
+]
+
 # Decode the real client packet with the server reader, not a writer stub.
 MOVE_READER = r'''
 #include <stdlib.h>

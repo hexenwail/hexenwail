@@ -60,7 +60,7 @@ import argparse
 import sys
 import tempfile
 
-from hw_prediction_fixture import MOVE_READER, prediction_lib
+from hw_prediction_fixture import MOVE_READER, RESET_MUTANTS, prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
@@ -498,7 +498,7 @@ def source_checks(s):
     try:
         for fn in ("HWCL_Disconnect", "HWCL_Changing", "HWCL_ParseServerData"):
             body = function_body(s["clhw"], fn)
-            if not re.search(r"HWCL_PredReset \(&hwcl_pred\);\n(?:\t.*\n)*?\thwcl_held_buttons = 0;\n", body):
+            if "HWCL_ResetPrediction (" not in body:
                 errs.append("%s must drop the held presses with the ring" % fn)
         send = s["clmain"].partition('fn CL_SendCmd()')[2]
         if send.count("CL_GetButtonBits(") != 1 or "let buttons = CL_GetButtonBits(&mut edges);" not in send:
@@ -574,12 +574,7 @@ MUTANTS = [
      CLEAR, "\t\thwcl_held_impulse = 0;\n\t}\n", 1),
     ("held while not connected", "clhw",
      CONNECTED + "\t/* CL_GetImpulse", HOLD + CONNECTED + "\t/* CL_GetImpulse", 1),
-    ("HWCL_Disconnect keeps the held presses", "clhw",
-     "\thwcl_held_buttons = 0;\n\thwcl_local =", "\thwcl_local =", 1),
-    ("HWCL_Changing keeps the held presses", "clhw",
-     "\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;", "\tcls.state = ca_connected;", 1),
-    ("HWCL_ParseServerData keeps the held presses", "clhw",
-     "\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;", "\thwcl_model_count = 1;", 1),
+    *RESET_MUTANTS,
     ("CL_SendCmd drops the edges", "clmain",
      "Host_TryHWMove(cmd, buttons, edges, impulse)", "Host_TryHWMove(cmd, buttons, 0, impulse)", 1),
 ]

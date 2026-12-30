@@ -532,6 +532,21 @@ mod ffi {
     }
 
     #[no_mangle]
+    pub extern "C" fn HWCL_PredResetLevel(
+        p: &mut Predictor, result: &mut Prediction, history: &mut MoveHistory,
+        impulse: &mut c_int, buttons: &mut c_int, teleport_until: &mut f64,
+    ) {
+        // SAFETY: exclusive predictor storage; all fields admit zero.
+        unsafe { HWCL_PredReset(p) };
+        *result = Prediction::default();
+        // The first packet seeds both backups before reading either one.
+        history.ready = 0;
+        *impulse = 0;
+        *buttons = 0;
+        *teleport_until = 0.0;
+    }
+
+    #[no_mangle]
     pub extern "C" fn HWCL_PredChoke(p: &mut Predictor) {
         p.choked = 1;
     }

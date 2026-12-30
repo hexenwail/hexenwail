@@ -286,6 +286,44 @@ static void prediction_physents (void)
 	CHECK (move.numphysent == 1 && move.physents[0].model == &world && !move.physents[1].model);
 }
 
+static void prediction_level_reset (void)
+{
+	byte bytes[HWCL_MOVE_BYTES] = {0};
+	sizebuf_t buf = {.data = bytes, .maxsize = sizeof(bytes)};
+	hwcl_usercmd_t cmd = {.forwardmove = 200, .buttons = 2, .impulse = 7, .msec = 14};
+	hw_usercmd_t decoded;
+
+	HWCL_MovePacket (&hwcl_cmd_history, &cmd, bytes);
+	HWCL_PredRecord (&hwcl_pred, 123, &cmd);
+	hwcl_result.valid = hwcl_result.replayed = true;
+	hwcl_result.oldbuttons = 2;
+	hwcl_local.dead = hwcl_local.crouched = 1;
+	hwcl_local.hasted = 2;
+	hwcl_held_buttons = 3;
+	hwcl_held_impulse = 8;
+	hwcl_teleport_until = 100;
+	HWCL_ResetPrediction (true);
+	CHECK (!hwcl_pred.count && !hwcl_pred.have_ack && !hwcl_pred.choked);
+	CHECK (!hwcl_result.valid && !hwcl_result.replayed && !hwcl_result.oldbuttons);
+	CHECK (!hwcl_held_buttons && !hwcl_held_impulse && !hwcl_teleport_until);
+	CHECK (hwcl_local.spectator && !hwcl_local.dead && !hwcl_local.crouched);
+	CHECK (hwcl_local.movetype == MOVETYPE_WALK && hwcl_local.hasted == 1);
+
+	cmd.forwardmove = -40;
+	cmd.buttons = 0;
+	buf.cursize = HWCL_MovePacket (&hwcl_cmd_history, &cmd, bytes);
+	MSG_BeginReadingFrom (&buf);
+	CHECK (MSG_ReadByte () == 3);
+	for (int i = 0; i < 3; i++) {
+		MSG_ReadUsercmd (&decoded, i == 2);
+		CHECK (decoded.forwardmove == -40 && !decoded.buttons);
+		CHECK (decoded.impulse == (i == 2 ? 7 : 0));
+	}
+	CHECK (!msg_badread && msg_readcount == buf.cursize);
+	HWCL_ResetPrediction (false);
+	CHECK (!hwcl_local.spectator);
+}
+
 int main (void)
 {
 	raw_move ();
@@ -297,5 +335,6 @@ int main (void)
 	player_solids ();
 	prediction_brushes ();
 	prediction_physents ();
+	prediction_level_reset ();
 	return 0;
 }

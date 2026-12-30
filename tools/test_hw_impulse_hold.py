@@ -50,7 +50,7 @@ import argparse
 import sys
 import tempfile
 
-from hw_prediction_fixture import MOVE_READER, prediction_lib
+from hw_prediction_fixture import MOVE_READER, RESET_MUTANTS, prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = ROOT / "engine/hexen2/cl_hw.c"
@@ -308,7 +308,7 @@ def source_checks(clhw, clmain):
     try:
         for fn in ("HWCL_Disconnect", "HWCL_Changing", "HWCL_ParseServerData"):
             body = function_body(clhw, fn)
-            if not re.search(r"HWCL_PredReset \(&hwcl_pred\);\n\thwcl_held_impulse = 0;\n", body):
+            if "HWCL_ResetPrediction (" not in body:
                 errs.append("%s must drop the held impulse with the ring" % fn)
         send = clmain.partition('fn CL_SendCmd()')[2]
         if send.count("CL_GetImpulse()") != 1 or "let impulse = CL_GetImpulse();" not in send:
@@ -373,15 +373,7 @@ MUTANTS = [
      HOLD + "\tif (hwcl_state != hwcl_connected || hwcl_protocol == 0)\n\t\treturn;\n" + "\t/*", 1),
     ("the backup command keeps the impulse", "pred",
      "Command { impulse: 0, ..*current }", "*current", 1),
-    ("HWCL_Disconnect keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\thwcl_local =",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\thwcl_local =", 1),
-    ("HWCL_Changing keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\tcls.state = ca_connected;", 1),
-    ("HWCL_ParseServerData keeps the held impulse", "clhw",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_impulse = 0;\n\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;",
-     "\tHWCL_PredReset (&hwcl_pred);\n\thwcl_held_buttons = 0;\n\thwcl_model_count = 1;", 1),
+    *RESET_MUTANTS,
     ("CL_SendCmd samples the impulse twice", "clmain",
      "Host_TryHWMove(cmd, buttons, edges, impulse)", "Host_TryHWMove(cmd, buttons, edges, CL_GetImpulse())", 1),
 ]

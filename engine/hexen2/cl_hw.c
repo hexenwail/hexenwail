@@ -228,6 +228,15 @@ static void HWCL_PredictTrace (void);
 static void HWCL_ClearTempEntities (void);
 static int HWCL_PrecacheTEntSounds (void);
 
+static void HWCL_ResetPrediction (int spectator)
+{
+	HWCL_PredResetLevel (&hwcl_pred, &hwcl_result, &hwcl_cmd_history,
+			&hwcl_held_impulse, &hwcl_held_buttons, &hwcl_teleport_until);
+	hwcl_local = (hwcl_pred_flags_t){
+		.spectator = spectator, .movetype = MOVETYPE_WALK, .hasted = 1.0f
+	};
+}
+
 static void HWCL_ResetPresentation (void)
 {
 	hwcl_view_drawflags = 0;
@@ -462,15 +471,10 @@ static void HWCL_ParseServerData (void)
 	memset (hwcl_model_names, 0, sizeof(hwcl_model_names));
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
 	memset (hwcl_players_seen, 0, sizeof(hwcl_players_seen));
-	/* A new level: no command in the ring was run against this map. */
-	HWCL_PredReset (&hwcl_pred);
-	hwcl_held_impulse = 0;
-	hwcl_held_buttons = 0;
+	HWCL_ResetPrediction (data.spectator);
 	hwcl_model_count = 1;
 	hwcl_sound_count = 1;
 	hwcl_playernum = data.player;
-	hwcl_local.spectator = data.spectator;
-	hwcl_teleport_until = 0;
 	q_strlcpy (cl.levelname, data.levelname, sizeof(cl.levelname));
 	q_strlcpy (cl.mod_name, data.gamedir, sizeof(cl.mod_name));
 	cl.maxclients = HWCL_MAX_CLIENTS;
@@ -530,12 +534,9 @@ static void HWCL_Changing (void)
 	HWCL_CancelDownload ();
 	S_StopAllSounds (true);
 	cl.intermission = 0;
-	hwcl_teleport_until = 0;
 	cls.signon = 0;
 	cl.worldmodel = NULL;
-	HWCL_PredReset (&hwcl_pred);
-	hwcl_held_impulse = 0;
-	hwcl_held_buttons = 0;
+	HWCL_ResetPrediction (hwcl_local.spectator);
 	cls.state = ca_connected;	/* not active anymore, but not disconnected */
 	Con_Printf ("\nChanging map...\n");
 }
@@ -1634,13 +1635,7 @@ void HWCL_Disconnect (void)
 	hwcl_protocol = 0;
 	hwcl_servercount = 0;
 	hwcl_entity_sequence = -1;
-	hwcl_result = (hwcl_pred_result_t){0};
-	HWCL_PredReset (&hwcl_pred);
-	hwcl_held_impulse = 0;
-	hwcl_held_buttons = 0;
-	hwcl_local = (hwcl_pred_flags_t){.movetype = MOVETYPE_WALK, .hasted = 1.0f};
-	hwcl_teleport_until = 0;
-	hwcl_cmd_history.ready = false;
+	HWCL_ResetPrediction (false);
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	cls.signon = 0;
 	if (hwcl_state == hwcl_connected)

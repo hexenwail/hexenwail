@@ -431,7 +431,7 @@ def source_checks(src):
     try:
         frame = function_body(cl, "HWCL_Frame")
         for fn in ("HWCL_Disconnect", "HWCL_ParseServerData", "HWCL_Changing"):
-            if "hwcl_teleport_until = 0;" not in function_body(cl, fn):
+            if "HWCL_ResetPrediction (" not in function_body(cl, fn):
                 errs.append("%s must clear the teleport lock" % fn)
     except ValueError as e:
         return errs + [str(e)]
@@ -517,7 +517,7 @@ MUTANTS = [
     ("unreliable packets clear the lock",
      lambda s: sub(s, PRED, "if before != after {", "if before == after {")),
     ("changing keeps the lock",
-     lambda s: sub(s, CLHW, "\tcl.intermission = 0;\n\thwcl_teleport_until = 0;\n", "\tcl.intermission = 0;\n")),
+     lambda s: sub(s, CLHW, "\tHWCL_ResetPrediction (hwcl_local.spectator);\n", "")),
 ]
 
 
