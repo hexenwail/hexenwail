@@ -1008,31 +1008,31 @@ _Static_assert (HWTE_METEOR_CRUSH == 61, "cl_tent.rs falling meteor burst");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2 &&
 		HWM_XPSPBLUE == 54 && HWM_SPARK0 == 55 && HWM_AXPLSN_1 == 66 &&
 		HWM_AXPLSN_2 == 67 && HWM_AXPLSN_5 == 68, "cl_tent.rs burst model slots");
-typedef int (*hwcl_burst_model_fn)(int, qmodel_t **, int *);
-typedef void (*hwcl_burst_emit_fn)(qmodel_t *, const vec3_t, const void *, float);
+typedef int (*hwcl_burst_model_fn)(int, const vec3_t, vec3_t, hwcl_explosion_t **, int *, int *);
+typedef void (*hwcl_burst_emit_fn)(hwcl_explosion_t *, const void *);
 extern int HWCL_TryMeteorBurst (vec3_t pos, int count, double now, int (*draw)(void),
 		hwcl_burst_model_fn resolve, hwcl_burst_emit_fn emit, int (*sound)(int, vec3_t));
 
-static int HWCL_TryBurstModel (int id, qmodel_t **model, int *frames)
+static int HWCL_TryBurstModel (int id, const vec3_t pos, vec3_t centre,
+		hwcl_explosion_t **slot, int *frames, int *recycled)
 {
-	int status = HWCL_TryEffectModel (id, model);
-	if (!status && *model)
-		*frames = (*model)->numframes;
-	return status;
+	qmodel_t *model = NULL;
+	int status = HWCL_TryEffectModel (id, &model);
+	if (status || !model)
+		return status;
+
+	/* Save the live centre before allocation can clear the falling meteor. */
+	VectorCopy (pos, centre);
+	*slot = HWCL_AllocExplosion ();
+	(*slot)->model = model;
+	*frames = model->numframes;
+	*recycled = pos == (*slot)->origin;
+	return 0;
 }
 
-static void HWCL_EmitBurstSprite (qmodel_t *model, const vec3_t pos, const void *motion, float spread)
+static void HWCL_EmitBurstSprite (hwcl_explosion_t *slot, const void *motion)
 {
-	/* Save the live centre before allocation can clear the falling meteor. */
-	vec3_t centre;
-	VectorCopy (pos, centre);
-	hwcl_explosion_t *ex = HWCL_AllocExplosion ();
-	memcpy (ex, motion, offsetof(hwcl_explosion_t, model));
-	ex->model = model;
-	VectorAdd (centre, ex->origin, ex->origin);
-	/* If the sprite replaced the meteor, pos now names the sprite itself. */
-	VectorSubtract (ex->origin, pos, ex->velocity);
-	VectorScale (ex->velocity, spread, ex->velocity);
+	memcpy (slot, motion, offsetof(hwcl_explosion_t, model));
 }
 
 static void HWCL_SpellImpact (int type, vec3_t pos)

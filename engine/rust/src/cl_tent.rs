@@ -1066,9 +1066,9 @@ extern "C" fn meteor_impact(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-type BurstModel = extern "C" fn(i32, &mut *mut u8, &mut i32) -> i32;
+type BurstModel = extern "C" fn(i32, *const f32, &mut Vec3, &mut *mut u8, &mut i32, &mut i32) -> i32;
 #[cfg(feature = "cl_hw_serverdata")]
-type BurstEmit = extern "C" fn(*mut u8, *const f32, &ExplosionMotion, f32);
+type BurstEmit = extern "C" fn(*mut u8, &ExplosionMotion);
 
 // Allocation can recycle the meteor itself. Pass the live centre through
 // both callbacks without borrowing the slot across sprite emission.
@@ -1109,11 +1109,19 @@ fn try_burst_sprites(
             (draw() % (2 * jitter) - bias) as f32
         });
         let pick = if models.len() == 1 { 0 } else { draw() as usize % models.len() };
-        let mut model = core::ptr::null_mut();
-        let mut frames = 0;
-        let status = resolve(models[pick], &mut model, &mut frames);
+        let mut slot = core::ptr::null_mut();
+        let mut base = [0.0; 3];
+        let (mut frames, mut recycled) = (0, 0);
+        let status = resolve(models[pick], centre, &mut base, &mut slot, &mut frames, &mut recycled);
         if status != 0 { return status; }
-        if model.is_null() { continue; }
+        if slot.is_null() { continue; }
+        // Derive spread from rounded world coordinates. A recycled meteor
+        // becomes its own centre, so its first sprite has no displacement.
+        for (axis, coordinate) in base.into_iter().enumerate() {
+            sprite.origin[axis] += coordinate;
+            sprite.velocity[axis] = if recycled != 0 { 0.0 }
+                else { (sprite.origin[axis] - coordinate) * spread };
+        }
         sprite.flags = match kind {
             52 if pick < 2 => 7, // only the first two blue axe slots are opaque
             52 | 53 => TRANSLUCENT | 7,
@@ -1121,7 +1129,7 @@ fn try_burst_sprites(
             _ => TRANSLUCENT | 7,
         };
         init_blast_sprite(&mut sprite, kind, now, frames, draw);
-        emit(model, centre, &sprite, spread);
+        emit(slot, &sprite);
     }
     0
 }

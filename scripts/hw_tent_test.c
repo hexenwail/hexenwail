@@ -2716,7 +2716,9 @@ static void test_effects (void)
 	for (int mode = 0; mode < 3; ++mode)
 	{
 		const int models[] = {HWM_SM_EXPLD, HWM_SM_EXPLD, HWM_BG_EXPLD, HWM_GEN_EXPL};
-		vec3_t centre = {10, 20, 30};
+		/* Fractional centres expose velocity computed from raw jitter instead
+		 * of the displacement left after rounding the world position. */
+		vec3_t centre = {0.1f, -0.3f, 0.7f};
 		reset_world ();
 		cl.time = 12.25;
 		if (mode != 1)
@@ -2734,7 +2736,7 @@ static void test_effects (void)
 		{
 			vec3_t org;
 			for (int j = 0; j < 3; ++j)
-				org[j] = centre[j] + rand () % 10 - (j == 2 ? 0 : 5);
+				org[j] = centre[j] + (rand () % 10 - (j == 2 ? 0 : 5));
 			int model = models[rand () % 4];
 			if (models_missing) continue;
 			hwcl_explosion_t *piece = &hwcl_explosions[n + (mode != 2)];
