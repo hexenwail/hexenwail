@@ -252,6 +252,14 @@ pub(crate) mod imp {
     mod protocol {
         use super::{c_int, c_uint, NetChanC, MAX_BACKUP, MAX_LATENT, OLD_AVG};
 
+        // Before signon the initial sequence-zero "new" needs another
+        // packet to advance the handshake. After signon every move carries
+        // an ACK. Extra packets would make hwsv count lost packets as lost
+        // moves and replay the wrong backups (#652).
+        pub(super) fn keepalive_due(signed_on: bool, can_packet: bool) -> bool {
+            !signed_on && can_packet
+        }
+
         pub(super) fn can_packet(chan: &NetChanC, now: f64) -> c_int {
             (chan.cleartime < now + MAX_BACKUP * chan.rate) as c_int
         }
@@ -568,6 +576,67 @@ pub(crate) mod imp {
         unsafe { HWNetchan_CanPacket(chan) }
     }
 
+    /// An accepted connection sends `new` immediately. A live map change
+    /// queues it behind existing commands for the next normal transmission.
+    ///
+    /// # Safety
+    /// The client owns stationary channel storage. A non-null `peer` must
+    /// satisfy `HWNetchan_Setup`'s address contract; otherwise the channel
+    /// must already be initialized with a valid reliable queue.
+    #[cfg(all(feature = "msg_io", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_RequestSignon(chan: *mut NetChanC, peer: *const NetAdrC) {
+        if !peer.is_null() {
+            // SAFETY: separate peer and stationary storage supplied by the client.
+            unsafe { HWNetchan_Setup(chan, peer) };
+        }
+        // SAFETY: both paths now have a live queue disjoint from the literal.
+        unsafe { crate::msg_io::MSG_WriteStringCmd(&raw mut (*chan).message, c"new".as_ptr()) };
+        if !peer.is_null() {
+            // SAFETY: the fresh channel contains just the reliable command.
+            unsafe { HWNetchan_Transmit(chan, 0, core::ptr::null_mut()) };
+        }
+    }
+
+    /// Drive signon traffic and report a fatal transmit overflow once.
+    /// Clear the failed queue before the host disconnects so drop can leave.
+    ///
+    /// # Safety
+    /// The client supplies a live connected channel satisfying the transmit
+    /// contract, with exclusive access between synchronous callbacks.
+    #[cfg(all(feature = "sizebuf", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_ChannelFrame(chan: *mut NetChanC, signed_on: c_int) -> c_int {
+        // SAFETY: the channel is initialized and no borrow spans a send.
+        unsafe {
+            if protocol::keepalive_due(signed_on != 0, HWNetchan_CanPacket(chan) != 0) {
+                HWNetchan_Transmit(chan, 0, core::ptr::null_mut());
+            }
+            if (*chan).fatal_error == 0 {
+                return 0;
+            }
+            crate::sizebuf::SZ_Clear(&raw mut (*chan).message);
+            (*chan).fatal_error = 0;
+        }
+        1
+    }
+
+    /// Disconnect cannot wait for an ACK. Send three independently sequenced
+    /// copies, even when a pending reliable message crowds out the first.
+    ///
+    /// # Safety
+    /// Uphold `HWNetchan_Transmit`'s channel contract through all three sends.
+    #[cfg(all(feature = "msg_io", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_SendDrop(chan: *mut NetChanC) {
+        let mut drop = [crate::msg_io::CLC_STRINGCMD, b'd', b'r', b'o', b'p', 0];
+        for _ in 0..3 {
+            // SAFETY: the caller keeps the channel live. Transmit copies the
+            // local payload synchronously and retains no pointer to it.
+            unsafe { HWNetchan_Transmit(chan, drop.len() as c_int, drop.as_mut_ptr()) };
+        }
+    }
+
     /// `Netchan_Transmit` -- sends an unreliable message and handles the
     /// retransmission of the reliable one.  A zero length still generates a
     /// packet and deals with the reliable queue.  Returns 0 (qboolean false)
@@ -698,12 +767,49 @@ pub(crate) mod imp {
     /// callbacks must keep the channel and packet storage live.
     #[no_mangle]
     pub unsafe extern "C" fn HWNetchan_Process(chan: *mut NetChanC) -> c_int {
+        // SAFETY: same packet and channel contract; retain the legacy demo
+        // exception and qboolean result for the shared entry point.
+        unsafe { process_packet(chan, not_demo_playback()).is_some() as c_int }
+    }
+
+    /// # Safety
+    /// Same packet ownership as `HWNetchan_Process`. `server` is the live
+    /// handshake address. `chan` is null or a stationary initialized channel.
+    #[cfg(not(any(feature = "hwsv_target", feature = "sys_unix_hw")))]
+    #[no_mangle]
+    pub unsafe extern "C" fn HWCL_ProcessPacket(chan: *mut NetChanC, server: *const NetAdrC) -> c_int {
+        let msg = &raw mut MESSAGE;
+        // SAFETY: only inspect a complete marker in the received prefix.
+        // The shared receive buffer may still contain an older packet's tail.
+        if unsafe { (*msg).cursize >= 4 && (*msg).data.cast::<u32>().read_unaligned() == u32::MAX } {
+            // SAFETY: both addresses are live. Reject foreign replies before
+            // changing the active reader, including during a pending connect.
+            if unsafe { HWNET_CompareAdr(&raw const FROM, server) } == 0 {
+                return 0;
+            }
+            // SAFETY: the packet stays live through synchronous reply parsing.
+            unsafe { MSG_BeginReadingFrom(msg) };
+            return 3;
+        }
+        if chan.is_null() {
+            return 0;
+        }
+        // SAFETY: the live channel always checks its own peer, even in demos.
+        match unsafe { process_packet(chan, true) } {
+            None => 0,
+            Some(false) => 1,
+            Some(true) => 2,
+        }
+    }
+
+    // Only accepted packets report the reliable bit of the first word.
+    unsafe fn process_packet(chan: *mut NetChanC, check_peer: bool) -> Option<bool> {
         // SAFETY: use the target's live source address and channel; compare
         // before selecting the message so a foreign packet leaves cursors alone.
-        if unsafe { not_demo_playback() }
+        if check_peer
             && unsafe { HWNET_CompareAdr(&raw const FROM, &raw const (*chan).remote_address) } == 0
         {
-            return 0;
+            return None;
         }
 
         let msg = &raw mut MESSAGE;
@@ -741,7 +847,7 @@ pub(crate) mod imp {
                     );
                 }
             }
-            return 0;
+            return None;
         };
 
         // SAFETY: only accepted packets publish this engine-owned drop count.
@@ -788,6 +894,6 @@ pub(crate) mod imp {
             (*chan).last_received = now as f32;
         }
 
-        1
+        Some(reliable_message != 0)
     }
 }

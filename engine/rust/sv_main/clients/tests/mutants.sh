@@ -8,7 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/rust"
 cp -R "$rust"/{Cargo.toml,build.rs,src} "$work/rust/"
-ln -s "$rust/../hexenworld" "$work/hexenworld"
+ln -s "$rust"/../{hexenworld,hexen2} "$work/"
 ln -s "$rust"/{mathlib,hashindex} "$work/rust/"
 export RUST_LIB="$work/target/release/libengine_rs.a" OUT="$work"
 
@@ -23,7 +23,7 @@ for mutant in "$@"; do
 	part=${mutant%%-*}
 	file=src/sv_main_$part.rs
 	case $mutant in
-		ents) change='s/1\.\.sv.map.num_edicts/2..sv.map.num_edicts/' ;;
+		ents) file=src/sv_cleanup.rs; change='s/1\.\.count/2..count/' ;;
 		datagram) change='s/sv_datagram_dropped = 0/sv_datagram_dropped = 1/' ;;
 		datagram-mask) file=src/sv_artifacts.rs; change='s/presence(sc2) << 4/presence(sc2) << 3/' ;;
 		datagram-page)

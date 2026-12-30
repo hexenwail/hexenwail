@@ -125,7 +125,7 @@ message untouched; the ravens never slid; the cvar off mid-slide; two
 shots' missiles that could have swapped both dropped.
 
 For the packet entities it compiles cl_hw.c's HWCL_CopyEntity and
-HWCL_ClearEntity (hwcl_entity_state_t and HWCL_ClockPushSample as the
+HWCL_ClearEntity (hwcl_entity_state_t and HWCL_ClockPushPose as the
 files have them) and cl_muzzle.c's CL_Muzzle_NewHWEntity,
 CL_Muzzle_HWEntities, CL_Muzzle_BeginFrame, CL_Muzzle_Apply and
 CL_Muzzle_Clear, drives them as HWCL_ApplyState and the relink do, and
