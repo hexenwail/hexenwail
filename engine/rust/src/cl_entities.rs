@@ -657,7 +657,6 @@ pub struct Pool {
 }
 
 extern "C" {
-    fn sqrt(x: f64) -> f64;
     fn sin(x: f64) -> f64;
     fn rand() -> i32;
 }
@@ -930,7 +929,7 @@ pub(crate) use presentation::hw_muzzle_flash;
 fn distance(a: Vec3, b: Vec3) -> f64 {
     let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     // SAFETY: libm takes a scalar sum of squares and returns a scalar.
-    unsafe { sqrt(f64::from(x*x + y*y + z*z)) }
+    crate::libm_math::sqrt(f64::from(x*x + y*y + z*z))
 }
 
 fn sine(phase: f64) -> f64 {

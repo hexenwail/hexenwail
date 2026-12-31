@@ -184,7 +184,6 @@ extern "C" {
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn PR_GetString(num: c_int) -> *const c_char;
     fn strlen(s: *const c_char) -> usize;
-    fn sqrt(x: f64) -> f64;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Host_Error(error: *const c_char, ...) -> !;
 }
@@ -822,7 +821,7 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             let prio = if ent != clent && (measuring || netsort_cutoff < NETSORT_BINS) {
                 // SAFETY: The edict supplies two complete bounds vectors; libc
                 // sqrt accepts all doubles and never calls back into the server.
-                unsafe { entity_priority(&(*ent).v.absmin, &(*ent).v.absmax, &org, |x| sqrt(x)) }
+                unsafe { entity_priority(&(*ent).v.absmin, &(*ent).v.absmax, &org, crate::libm_math::sqrt) }
             } else {
                 0
             };

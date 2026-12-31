@@ -17,7 +17,6 @@ use crate::movetypes::MOVETYPE_WALK;
 const MAX_CANDIDATES: c_int = 768;
 
 extern "C" {
-    fn sqrt(x: f64) -> f64;
     #[link_name = "exp"]
     fn c_exp(x: f64) -> f64;
 }
@@ -29,8 +28,7 @@ fn exp(x: f64) -> f64 {
 
 fn length([x, y, z]: Vec3) -> f64 {
     // VectorLength adds the products in float before promoting to double.
-    // SAFETY: libm takes and returns only scalar values.
-    unsafe { sqrt(f64::from(x * x + y * y + z * z)) }
+    crate::libm_math::sqrt(f64::from(x * x + y * y + z * z))
 }
 
 #[repr(C)]

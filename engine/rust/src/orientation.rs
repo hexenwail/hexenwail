@@ -9,12 +9,10 @@ type Vec3 = [f32; 3];
 
 extern "C" {
     fn atan2(y: f64, x: f64) -> f64;
-    fn sqrt(x: f64) -> f64;
 }
 
 pub(crate) fn horizontal_root(d: f32) -> f32 {
-    // libm takes and returns scalars, with no pointer or callback lifetime.
-    unsafe { sqrt(d.into()) as f32 }
+    crate::libm_math::sqrt(d.into()) as f32
 }
 
 fn polar(y: f32, x: f32) -> f64 {

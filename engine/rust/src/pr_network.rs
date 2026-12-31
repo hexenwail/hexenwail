@@ -20,7 +20,6 @@ use core::ptr;
 
 extern "C" {
     fn atof(s: *const c_char) -> f64;
-    fn sqrt(x: f64) -> f64;
     fn sin(x: f64) -> f64;
     fn cos(x: f64) -> f64;
     fn va(format: *const c_char, ...) -> *mut c_char;
@@ -220,7 +219,7 @@ pub unsafe extern "C" fn VM_Stof(s: *const c_char) -> f32 {
 #[no_mangle]
 pub unsafe extern "C" fn VM_Sqrt(x: f32) -> f32 {
     // SAFETY: C libm accepts every double, including non-finite inputs.
-    (unsafe { sqrt(x as f64) }) as f32
+    crate::libm_math::sqrt(x as f64) as f32
 }
 
 /// # Safety

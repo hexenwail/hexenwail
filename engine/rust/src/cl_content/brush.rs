@@ -16,8 +16,6 @@ use crate::brush_types::{Leaf, Node, Plane};
 use crate::bspx::FaceLight;
 
 extern "C" {
-    fn sqrt(x: f64) -> f64;
-    fn floor(x: f64) -> f64;
     fn ceil(x: f64) -> f64;
 }
 
@@ -201,7 +199,7 @@ pub unsafe extern "C" fn CL_BrushArray(
 fn length(v: &[f32]) -> f32 {
     let squared = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     // SAFETY: C libm sqrt takes any double by value.
-    unsafe { sqrt(squared as f64) as f32 }
+    crate::libm_math::sqrt(squared as f64) as f32
 }
 
 /// # Safety
@@ -327,7 +325,7 @@ impl Bounds {
         for i in 0..2 {
             // SAFETY: libm accepts any double. Round outwards before scaling.
             let (lo, hi) = unsafe {
-                (floor(self.min[i] as f64 / unit) * unit, ceil(self.max[i] as f64 / unit) * unit)
+                (crate::libm_math::floor(self.min[i] as f64 / unit) * unit, ceil(self.max[i] as f64 / unit) * unit)
             };
             // A shift-zero grid still needs one more luxel than its extent.
             if lo < i32::MIN as f64 || hi > i32::MAX as f64 || hi - lo >= i32::MAX as f64 {
@@ -361,7 +359,7 @@ fn decoupled(f: &FaceLight, limit: i32) -> Option<Lightmap> {
     for i in 0..2 {
         let [x, y, z, offset] = f.vecs[i].map(f64::from);
         // SAFETY: libm sqrt accepts any double; the range check rejects NaNs.
-        let len = unsafe { sqrt(x * x + y * y + z * z) };
+        let len = crate::libm_math::sqrt(x * x + y * y + z * z);
         if !(1..=limit).contains(&f.size[i]) || !(len > 1e-6 && len < 1e6 && offset.abs() < 1e9) {
             return None;
         }
