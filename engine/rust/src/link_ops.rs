@@ -38,8 +38,7 @@ pub struct LinkC {
     pub next: *mut LinkC,
 }
 
-const PTR_SIZE: usize = core::mem::size_of::<*mut LinkC>();
-const PTR_ALIGN: usize = core::mem::align_of::<*mut LinkC>();
+use crate::shared_consts::{PTR_ALIGN, PTR_SIZE};
 
 const _: () = {
     assert!(core::mem::offset_of!(LinkC, prev) == 0);

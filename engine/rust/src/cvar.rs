@@ -99,8 +99,7 @@ impl CvarC {
     }
 }
 
-const PTR_SIZE: usize = core::mem::size_of::<*mut CvarC>();
-const PTR_ALIGN: usize = core::mem::align_of::<*mut CvarC>();
+use crate::shared_consts::{PTR_ALIGN, PTR_SIZE};
 
 use crate::align_up;
 

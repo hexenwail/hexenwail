@@ -106,8 +106,7 @@ pub struct SizeBufC {
     pub name: *const c_char,
 }
 
-const PTR_SIZE: usize = core::mem::size_of::<*mut u8>();
-const PTR_ALIGN: usize = core::mem::align_of::<*mut u8>();
+use crate::shared_consts::{PTR_ALIGN, PTR_SIZE};
 
 use crate::align_up;
 

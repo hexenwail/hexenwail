@@ -216,8 +216,7 @@ struct ContentDataC {
 mod fs_handle;
 pub use fs_handle::{CFile, FSHandleC};
 
-const PTR_SIZE: usize = core::mem::size_of::<*mut c_void>();
-const PTR_ALIGN: usize = core::mem::align_of::<*mut c_void>();
+use crate::shared_consts::{PTR_ALIGN, PTR_SIZE};
 const LONG_SIZE: usize = core::mem::size_of::<c_long>();
 const LONG_ALIGN: usize = core::mem::align_of::<c_long>();
 
