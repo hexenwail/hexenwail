@@ -655,6 +655,8 @@ use crate::libc_ffi::FS_QuakeMode;
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
+pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
+use crate::libc_ffi::{Host_LoadStrings, Host_TryLoadingStatus, Host_TryPacketDebug};
 
 // As in cl_inlude, project addresses and layout constants without giving
 // Fields a Sync implementation. These are not snapshots: only the engine
@@ -814,9 +816,6 @@ extern "C" {
     #[link_name = "H2_ParseFields"] static F: Fields;
     static mut net_message: SizeBufC;
     fn Host_TryPlayerSkin(slot: i32) -> i32;
-    pub(crate) fn Host_TryPacketPrint(text: *const c_char) -> i32;
-    fn Host_TryPacketDebug(text: *const c_char) -> i32;
-    fn Host_LoadStrings();
     #[cfg(feature = "cl_hw_serverdata")]
     fn Host_TryHWStrings(loaded: *mut i32) -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
@@ -3393,7 +3392,6 @@ extern "C" {
     fn CL_ClassModel(index: i32) -> *const c_char;
     fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
     fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
-    fn Host_TryLoadingStatus(text: *const c_char) -> i32;
     fn SCR_LoadingTick();
     fn R_NewMap();
     fn CL_PrecacheTEntSounds();
