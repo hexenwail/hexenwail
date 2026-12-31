@@ -215,6 +215,7 @@ pub(crate) mod libc_ffi {
         pub fn strncpy(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char;
         pub fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
         pub fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
+        pub fn va(format: *const c_char, ...) -> *mut c_char;
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;

@@ -33,8 +33,8 @@ extern "C" {
     fn FS_QuakeGeneration() -> c_uint;
     fn FS_QuakeMode() -> c_int;
     fn FS_QuakePak() -> Text;
-    fn va(fmt: Text, ...) -> *mut c_char;
 }
+use crate::libc_ffi::va;
 
 // The parser also runs standalone, where diagnostics are optional. Rust can
 // call variadic functions, not define them: call CON_Printf directly for
