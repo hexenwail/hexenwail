@@ -182,6 +182,7 @@ extern "C" {
     fn SV_GetLevelname() -> *const c_char;
     fn SV_ParseWorldspawnSky();
 }
+use crate::libc_ffi::q_snprintf;
 #[cfg(feature = "world_link")]
 use crate::world_link::SV_ClearWorld;
 #[cfg(not(feature = "world_link"))]
@@ -223,7 +224,6 @@ extern "C" {
     fn q_strncasecmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
     #[cfg(not(feature = "engine_storage"))]
     fn Host_ClearMemory();
-    fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
     fn PR_LoadProgs();
     fn PR_HasField(name: *const c_char) -> c_int;
     fn Host_LoadStrings();
