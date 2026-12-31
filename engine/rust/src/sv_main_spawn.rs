@@ -172,7 +172,6 @@ use crate::sv_main_inv::{SV_ClientInventoryPage, SV_GetLevelname, SV_ParseWorlds
 #[cfg(not(feature = "sv_main_inv"))]
 extern "C" {
     fn SV_ClientInventoryPage(clientnum: c_int) -> *mut InventoryPage;
-    fn SV_GetLevelname() -> *const c_char;
     fn SV_ParseWorldspawnSky();
 }
 use crate::libc_ffi::{CON_Printf, ED_ClearEdict, ED_LoadFromFile, EDICT_NUM, Mod_ForName, PR_LoadProgs, PR_SetEngineString, q_snprintf, q_strncasecmp, strncmp, va};
@@ -205,8 +204,6 @@ extern "C" {
     static mut developer: CvarC;
     static mut max_temp_edicts: CvarC;
     static mut randomclass: CvarC;
-    #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
-    fn Host_TryLoadModel(name: *const c_char, model: *mut *mut u8) -> c_int;
     #[cfg(not(feature = "engine_storage"))]
     fn SaveGamestate(clients_only: c_int) -> c_int;
     #[cfg(not(feature = "sv_main_connect"))]
@@ -219,6 +216,10 @@ extern "C" {
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
 }
 use crate::libc_ffi::COM_SkipPath;
+#[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
+use crate::libc_ffi::Host_TryLoadModel;
+#[cfg(not(feature = "sv_main_inv"))]
+use crate::libc_ffi::SV_GetLevelname;
 
 #[cfg(not(feature = "engine_storage"))]
 #[inline(always)]

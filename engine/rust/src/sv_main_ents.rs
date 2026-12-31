@@ -175,9 +175,7 @@ use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 #[cfg(feature = "sv_main_connect")]
 use crate::sv_main_connect::SV_ModelIndex;
 #[cfg(not(feature = "sv_main_connect"))]
-extern "C" {
-    fn SV_ModelIndex(name: *const c_char) -> c_int;
-}
+use crate::libc_ffi::SV_ModelIndex;
 
 use crate::libc_ffi::{CON_Printf, EDICT_NUM, GetEdictFieldValue, Host_Error, Mod_LeafPVS, PR_GetString};
 
