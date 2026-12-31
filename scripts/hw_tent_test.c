@@ -1150,7 +1150,19 @@ static void test_effects (void)
 	expect (!ex->model && !ex->frameFunc && ex->startTime == 0 && ex->endTime == 0 &&
 			!ex->data && !ex->drawn && !ex->trail, "a reused slot comes back zeroed", -1);
 	expect (!HWCL_TEntLive (57, 0), "matching generation without model is retired", 57);
-	ex->model = &worldmodel;
+	{
+		vec3_t saved = {10, 20, 30};
+		ex->origin[0] = 42;
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved) &&
+				ex->origin[0] == 10 && saved[0] == 42, "retired shot restores without drawing", 57);
+		ex->model = &worldmodel;
+		ex->startTime = cl.time + 1;
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved) &&
+				ex->origin[0] == 42 && saved[0] == 10, "delayed shot restores without drawing", 57);
+		expect (!HWCL_FinishExplosion (57, ~0u, ex->startTime, saved) &&
+				ex->origin[0] == 42 && saved[0] == 10, "recycled slot rejects old draw and restore", 57);
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL), "draw at start time", 57);
+	}
 	expect (HWCL_TEntLive (57, 0) && !HWCL_TEntLive (57, ~0u),
 			"only the new muzzle allocation survives generation wrap", 57);
 	hwcl_explosions[90].model = NULL;

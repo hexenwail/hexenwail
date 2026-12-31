@@ -131,6 +131,7 @@ extern unsigned int hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
 _Static_assert (HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 && HWEX_STILL_FRAME == 4,
 		"cl_tent.rs explosion motion flags");
 extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt, int (*empty)(vec3_t));
+extern int HWCL_FinishExplosion (size_t slot, unsigned int gen, double now, vec3_t slide_origin);
 
 static int	hwcl_tent_linked;
 
@@ -474,7 +475,7 @@ void HWCL_UpdateTempEntities (void)
 	hwcl_explosion_t	*ex;
 	entity_t	*ent;
 	qboolean	slid;
-	vec3_t	real, drawn;
+	vec3_t	slide_origin;
 
 	if (!cl.worldmodel)
 		return;
@@ -493,20 +494,12 @@ void HWCL_UpdateTempEntities (void)
 		 * drawn, and thinks (its trail, what it drops), where it is drawn;
 		 * the real origin goes back before anything else can see it. */
 		slid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],
-				ex->origin, ex->oldorg, real);
+				ex->origin, ex->oldorg, slide_origin);
 		if (ex->frameFunc)
 			ex->frameFunc (ex);
-		if (slid && hwcl_explosion_gen[i] == gen)
-		{
-			VectorCopy (ex->origin, drawn);
-			VectorCopy (real, ex->origin);
-		}
-
-		/* The selected frame belongs to this generation's model. Think
-		 * callbacks may delay or remove it; replacing the model requires
-		 * a new allocation, which must not inherit the old frame. */
-		if (hwcl_explosion_gen[i] != gen || ex->startTime > cl.time ||
-				!ex->model)
+		/* Exchange the saved real position for the draw position only if
+		 * the frame still belongs to this allocation. */
+		if (!HWCL_FinishExplosion (i, gen, cl.time, slid ? slide_origin : NULL))
 			continue;
 
 		if (cl_numvisedicts >= MAX_VISEDICTS)
@@ -521,7 +514,7 @@ void HWCL_UpdateTempEntities (void)
 		ent = &hwcl_explosion_ents[i];
 		if (!ex->drawn)
 			memset (ent, 0, sizeof(*ent));
-		VectorCopy (slid ? drawn : ex->origin, ent->origin);
+		VectorCopy (slid ? slide_origin : ex->origin, ent->origin);
 		VectorCopy (ex->angles, ent->angles);
 		ent->model = ex->model;
 		ent->frame = f;

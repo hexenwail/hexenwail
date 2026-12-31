@@ -2459,6 +2459,30 @@ unsafe extern "C" fn tent_live(slot: i32, generation: u32) -> i32 {
     }
 }
 
+/// Finish a frame after the C think callback, which may have recycled its slot.
+///
+/// # Safety
+/// The client owns the pool exclusively. For a slid shot, pass its saved
+/// origin in a separate writable vector; receive the draw position in return.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_FinishExplosion"]
+unsafe extern "C" fn finish_explosion(
+    index: usize, generation: u32, now: f64, slide_origin: Option<&mut Vec3>,
+) -> i32 {
+    // SAFETY: the client frame loop supplies a pool index. Reacquire the
+    // record only after checking ownership; no borrow spans the callback.
+    unsafe {
+        if EXPLOSION_GEN[index] != generation { return 0; }
+        let slot = &mut EXPLOSIONS[index];
+        // Even a delayed or retired shot must not retain its visual offset.
+        if let Some(origin) = slide_origin {
+            core::mem::swap(origin, &mut slot.motion.origin);
+        }
+        if slot.motion.start > now || slot.model.is_null() { return 0; }
+        1
+    }
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_tent_allocs")]
 static mut TENT_ALLOCS: i32 = 0;

@@ -200,7 +200,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryPrecacheTEntSounds \
-                       HWCL_ClearTEntMapState HWCL_StepExplosion \
+                       HWCL_ClearTEntMapState HWCL_StepExplosion HWCL_FinishExplosion \
                        hwcl_explosions hwcl_explosion_gen HWCL_TEntLive \
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \

@@ -3438,18 +3438,18 @@ MUTANTS = [
      "\treturn HWCL_TEntLive (m->tent, m->tentgen);\n",
      "\treturn HWCL_TEntLive (m->tent, m->tentgen + 1);\n", 1),
     ("skip the restore: the flyer flies on from where it was drawn", "tentfx",
-     "\t\t\tVectorCopy (real, ex->origin);\n", "", 1),
+     "slid ? slide_origin : NULL", "NULL", 1),
     ("the restore writes into the slot's new tenant", "tentfx",
-     "\t\tif (slid && hwcl_explosion_gen[i] == gen)\n", "\t\tif (slid)\n", 1),
+     "HWCL_FinishExplosion (i, gen,", "HWCL_FinishExplosion (i, hwcl_explosion_gen[i],", 1),
     ("the entity drawn at the real origin", "tentfx",
-     "\t\tVectorCopy (slid ? drawn : ex->origin, ent->origin);\n", "\t\tVectorCopy ((slid && 0) ? drawn : ex->origin, ent->origin);\n", 1),
+     "slid ? slide_origin : ex->origin", "ex->origin", 1),
     ("no slide in the temp-entity update", "tentfx",
      "\t\tslid = CL_Muzzle_HWTEntSlide (", "\t\tslid = 0 && CL_Muzzle_HWTEntSlide (", 1),
     ("the think trails from the real origin", "tentfx",
-     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, real);\n"
+     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, slide_origin);\n"
      "\t\tif (ex->frameFunc)\n\t\t\tex->frameFunc (ex);\n",
      "\t\tif (ex->frameFunc)\n\t\t\tex->frameFunc (ex);\n"
-     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, real);\n", 1),
+     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, slide_origin);\n", 1),
     ("the hand-over passes the wrong allocation", "tentfx",
      "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],", "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot] + 1,", 1),
     # slice 3: the pooled flyers, cl_muzzle_math.h
