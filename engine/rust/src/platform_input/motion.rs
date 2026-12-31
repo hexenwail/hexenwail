@@ -53,34 +53,13 @@ extern "C" {
     fn SDL_GetGamepadSensorData(pad: Handle, sensor: i32, data: *mut f32, count: i32) -> bool;
 }
 use crate::libc_ffi::V_StopPitchDrift;
-use crate::libm_math::{powf, truncf};
 
 const PITCH: usize = 0;
 const YAW: usize = 1;
 const FLY: f32 = 5.;
 const NOCLIP: f32 = 8.;
 
-// libm is supplied by each C target, including the no_std web clients.
-// These scalar functions cannot enter the engine or retain any state.
-fn truncate(x: f32) -> f32 {
-    // SAFETY: C truncf takes all float values by value.
-    unsafe { truncf(x) }
-}
-
-fn root(x: f32) -> f32 {
-    // SAFETY: C sqrtf has no pointer or caller-state preconditions.
-    crate::libm_math::sqrtf(x)
-}
-
-fn power(x: f32, y: f32) -> f32 {
-    // SAFETY: C powf accepts two floats, including nonfinite cvar values.
-    unsafe { powf(x, y) }
-}
-
-fn round_down(x: f64) -> f64 {
-    // SAFETY: C floor accepts any double by value.
-    crate::libm_math::floor(x)
-}
+use crate::libm_math::{floor as round_down, powf as power, sqrtf as root, truncf as truncate};
 
 fn bearing(y: f64, x: f64) -> f64 {
     // SAFETY: C atan2 takes two doubles and no pointers.
