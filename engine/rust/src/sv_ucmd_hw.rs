@@ -325,9 +325,8 @@ extern "C" {
     fn SV_SendEffect(sb: *mut SizeBufC, idx: c_int);
     #[cfg(feature = "vm_callbacks")]
     fn SV_TrySendEffect(sb: *mut SizeBufC, idx: c_int) -> c_int;
-    fn abort() -> !;
 }
-
+use crate::libc_ffi::abort;
 // Only this table is immutable. Its pointees are live C storage, not
 // references: callbacks may change host_client, sv_player and QC globals.
 #[inline(always)]

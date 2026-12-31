@@ -232,6 +232,9 @@ pub(crate) mod libc_ffi {
         pub fn ftell(stream: *mut crate::CFile) -> c_long;
         pub fn fclose(stream: *mut crate::CFile) -> c_int;
         pub fn fflush(stream: *mut crate::CFile) -> c_int;
+        pub fn strtol(s: *const c_char, end: *mut *mut c_char, base: c_int) -> c_long;
+        pub fn abort() -> !;
+        pub fn exit(status: c_int) -> !;
     }
 }
 
