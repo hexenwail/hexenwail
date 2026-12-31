@@ -233,6 +233,32 @@ static void ActiveEffects (void)
 	}
 }
 
+static void PuzzleLayout (void)
+{
+	const int bar_x[] = {194, 225, 256, 287};
+	const int menu_y[] = {40, 72, 104, 136};
+	for (int piece = 0; piece < 8; piece++)
+	{
+		puzzle_layout_t bar = Game_PuzzleLayout (piece, false, 0);
+		CHECK (bar.x == bar_x[piece % 4] && bar.y == (piece < 4 ? 51 : 82));
+		for (int length = 0; length < 40; length++)
+		{
+			puzzle_layout_t menu = Game_PuzzleLayout (piece, true, length);
+			CHECK (menu.y == menu_y[piece % 4]);
+			if (piece < 4)
+			{
+				CHECK (menu.x == 10 && menu.label_y == menu.y);
+				CHECK (menu.label_x == menu.x + 32 + 3);
+			}
+			else
+			{
+				CHECK (menu.x + 32 == 310 && menu.label_y == menu.y + 18);
+				CHECK (menu.label_x + length * 8 == menu.x - 3);
+			}
+		}
+	}
+}
+
 int main (void)
 {
 	Armor ();
@@ -242,6 +268,7 @@ int main (void)
 	InventoryCursor ();
 	InventoryOrder ();
 	ActiveEffects ();
+	PuzzleLayout ();
 	gameflags = GAME_OLD_DEMO;
 	CHECK (Game_SetupClass (CLASS_CRUSADER) == CLASS_PALADIN);
 	CHECK (Game_NextClass (CLASS_PALADIN, 1, Game_ClassLimit (true)) == CLASS_ASSASSIN);
