@@ -64,9 +64,7 @@ extern "C" {
 use crate::cl_hw_serverdata::{HWCL_SetColors, HWCL_SetPlayerClass, HWCL_SetPlayerName};
 
 #[cfg(feature = "cl_hw_serverdata")]
-extern "C" {
-    fn HWCL_Active() -> i32;
-}
+use crate::libc_ffi::HWCL_Active;
 
 #[cfg(not(feature = "h2ded_target"))]
 /// # Safety

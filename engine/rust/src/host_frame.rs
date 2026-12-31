@@ -105,8 +105,8 @@ pub(crate) unsafe fn drive(schedule: crate::host_tick::Schedule) -> i32 {
         fn Host_TryFixtures() -> i32;
         fn Host_TryTrace() -> i32;
         fn Host_TrySendQuake() -> i32;
-        fn Key_GetDest() -> i32;
     }
+    use crate::libc_ffi::Key_GetDest;
     // SAFETY: these host-thread globals survive a disconnect. Return copies
     // so commands can change all three before the next transition.
     let state = || unsafe { (sv.active, sv.paused, svs.maxclients) };
