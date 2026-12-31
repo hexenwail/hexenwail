@@ -18,7 +18,7 @@ use crate::{cvar::CvarC, quakefs::FSHandleC};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 use crate::Text;
-use crate::libc_ffi::{CDAudio_Stop, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, FS_FileExists, FS_GetPortalsPathID, FS_QuakeMode, q_snprintf, q_strlcpy};
+use crate::libc_ffi::{developer, CDAudio_Stop, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, FS_FileExists, FS_GetPortalsPathID, FS_QuakeMode, q_snprintf, q_strlcpy};
 use super::midi::*;
 
 // snd_codec.h. Only the type at the head of snd_codec_t is read here.
@@ -52,7 +52,6 @@ pub struct Stream {
 }
 
 extern "C" {
-    static mut developer: CvarC;
     fn Cvar_RegisterVariable(var: *mut CvarC);
     fn COM_FileGetExtension(name: Text) -> Text;
 

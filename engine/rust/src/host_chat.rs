@@ -14,10 +14,7 @@ use crate::server_client_h2::{host_client, svs, ServerClient, PRINT_TERMONLY};
 use crate::sv_main_connect::print_client;
 use core::ffi::{c_char, CStr};
 
-use crate::libc_ffi::{COM_Parse, CON_Printf, q_snprintf, q_strcasecmp};
-extern "C" {
-    static hostname: crate::cvar::CvarC;
-}
+use crate::libc_ffi::{hostname, COM_Parse, CON_Printf, q_snprintf, q_strcasecmp};
 
 #[forbid(unsafe_code)]
 mod chat {
