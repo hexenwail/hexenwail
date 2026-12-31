@@ -31,9 +31,7 @@ extern "C" {
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::NET_GetMessage;
 #[cfg(not(feature = "net_dispatch_h2"))]
-extern "C" {
-    fn NET_GetMessage(socket: *mut u8) -> c_int;
-}
+use crate::libc_ffi::NET_GetMessage;
 #[cfg(feature = "sv_user_h2")]
 use crate::sv_user_h2::SV_ClientThink;
 #[cfg(not(feature = "sv_user_h2"))]

@@ -27,13 +27,12 @@ extern "C" {
     fn CL_BuildMove(cmd: *mut UserCommand);
 }
 
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, NET_CanSendMessage};
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static CL_MoveFields: Fields;
     static cl_protocol: i32;
     fn NET_SendUnreliableMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
-    fn NET_CanSendMessage(socket: *mut u8) -> i32;
     fn NET_SendMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
     #[cfg(not(feature = "engine_storage"))]
     fn CL_Disconnect();
