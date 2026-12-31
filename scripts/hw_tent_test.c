@@ -1019,7 +1019,8 @@ static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
 static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
 	ex->model->numframes = frames;
-	return HWCL_StepGrenadeFragment (ex, 100, rising, grenade_draw);
+	return HWCL_TryGrenadeFragment (ex, 100, rising, grenade_draw, RAND_MAX,
+			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think);
 }
 
 static void test_effects (void)
@@ -2883,25 +2884,31 @@ static void test_effects (void)
 	/* A silent callback consumes its roll, not the next sound channel. */
 	reset_world ();
 	expect (!HWCL_TryPrecacheTEntSounds (), "grenade sound bank", -1);
-	vec3_t grenade_pos = {10, 20, 30};
+	extern int hwcl_multigrenade_channel;
+	hwcl_explosion_t grenade = { .origin = {10, 20, 30} };
 	for (int first = -1; first <= MAX_DYNAMIC_CHANNELS; ++first)
 	{
-		int cursor = first;
+		hwcl_multigrenade_channel = first;
 		int wanted = first < 0 || first == MAX_DYNAMIC_CHANNELS ? 0 : first;
 		sound_channel = -1;
 		sound_draws = 0;
 		for (sound_roll = 1; sound_roll < 8; ++sound_roll)
-			expect (!HWCL_TryGrenadeSound (&cursor, MAX_DYNAMIC_CHANNELS, grenade_pos,
-					draw_sound) && sound_draws == sound_roll &&
-					cursor == first && sound_channel == -1, "silent grenade skips playback", sound_roll);
+		{
+			grenade.frameFunc = HWCL_MultiGrenadeExplodeSound;
+			expect (!HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) &&
+					sound_draws == sound_roll && !grenade.frameFunc &&
+					hwcl_multigrenade_channel == first && sound_channel == -1,
+					"silent grenade disarms without playback", sound_roll);
+		}
+		grenade.frameFunc = HWCL_MultiGrenadeExplodeSound;
 		cancel_sound = 3;
-		expect (HWCL_TryGrenadeSound (&cursor, MAX_DYNAMIC_CHANNELS, grenade_pos,
-				draw_sound) == 3 && sound_draws == 8 &&
-				sound_channel == wanted && cursor == wanted + 1,
+		expect (HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) == 3 &&
+				sound_draws == 8 && grenade.frameFunc == HWCL_MultiGrenadeExplodeSound &&
+				sound_channel == wanted && hwcl_multigrenade_channel == wanted + 1,
 				"cancelled grenade consumes its sound channel", first);
 		cancel_sound = 0;
-		expect (!HWCL_TryGrenadeSound (&cursor, MAX_DYNAMIC_CHANNELS, grenade_pos,
-				draw_sound) && sound_draws == 9 &&
+		expect (!HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) &&
+				sound_draws == 9 && !grenade.frameFunc &&
 				sound_channel == (wanted + 1) % MAX_DYNAMIC_CHANNELS &&
 				impact.sample && !strcmp (impact.sample, "weapons/explode.wav"),
 				"grenade resumes on the next channel", first);

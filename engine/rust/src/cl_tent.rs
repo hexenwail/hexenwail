@@ -863,16 +863,38 @@ extern "C" fn try_step_chunk(
     0
 }
 
+// The sound channel sequence survives map changes, like the mixer.
+#[cfg(feature = "cl_hw_serverdata")]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_multigrenade_channel")]
+static mut GRENADE_CHANNEL: i32 = 0;
+
+#[cfg(feature = "cl_hw_serverdata")]
+extern "C" {
+    fn HWCL_MultiGrenadeExplodeSound(slot: *mut u8);
+}
+
+/// # Safety
+/// Called on the client thread. Neither the random draw nor sound playback
+/// may recycle the current grenade.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadeSound"]
-extern "C" fn try_grenade_sound(
-    next: &mut i32, channels: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
+unsafe extern "C" fn try_grenade_sound(
+    slot: &mut ExplosionRecord, channels: i32, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    if draw() & 7 != 0 { return 0; }
-    // A mixer exit consumes the channel, but a silent roll does not.
-    let channel = if (0..channels).contains(next) { *next } else { 0 };
-    *next = channel + 1;
-    hw_sound(channel, 4, origin)
+    if draw() & 7 == 0 {
+        // SAFETY: only the client advances the cursor. Consume the channel
+        // before playback, without retaining a borrow across the mixer call.
+        let channel = unsafe {
+            let next = GRENADE_CHANNEL;
+            let channel = if (0..channels).contains(&next) { next } else { 0 };
+            GRENADE_CHANNEL = channel + 1;
+            channel
+        };
+        let status = hw_sound(channel, 4, &mut slot.motion.origin);
+        if status != 0 { return status; }
+    }
+    slot.update = None;
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -962,8 +984,11 @@ unsafe extern "C" fn try_grenade_pieces(
     parent: *mut ExplosionRecord, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
     lateral: ExplosionUpdate, upward: ExplosionUpdate,
 ) -> i32 {
-    // SAFETY: release the motion prefix before the first model lookup or allocation.
-    stop_grenade(unsafe { &mut (*parent).motion });
+    // SAFETY: arm the sound before lookup. Children can reuse the parent.
+    unsafe {
+        (*parent).update = Some(HWCL_MultiGrenadeExplodeSound);
+        stop_grenade(&mut (*parent).motion);
+    }
     let count = 6 + (draw() & 2);
     for index in 0..count {
         let id = if draw() & 1 != 0 { 0 } else { 2 };
@@ -1086,6 +1111,7 @@ unsafe extern "C" fn try_grenade_fragment(
     // SAFETY: read the live parent model and end both field borrows before allocation.
     let count = unsafe {
         let record = &mut *parent;
+        record.update = Some(HWCL_MultiGrenadeExplodeSound);
         let frames = crate::cl_parse_h2::model_frame_count(record.model);
         schedule_grenade_piece(&mut record.motion, &mut record.data, now, frames, rising, draw, rand_max)
     };

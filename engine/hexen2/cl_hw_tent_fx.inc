@@ -136,8 +136,6 @@ extern int hwcl_tent_allocs;
 static int	hwcl_tent_streams;
 static int	hwcl_tent_linked;
 
-static int	hwcl_multigrenade_channel;
-
 /* ------------------------------------------------------------------ */
 /* models                                                              */
 /* ------------------------------------------------------------------ */
@@ -338,23 +336,19 @@ static int HWCL_TEntEmpty (vec3_t p)
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex);
 static void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex);
 
-extern int HWCL_TryGrenadeSound (int *next, int channels, vec3_t origin,
-		int (*draw)(void));
+extern int HWCL_TryGrenadeSound (hwcl_explosion_t *ex, int channels, int (*draw)(void));
 
 extern int HWCL_TryGrenadePieces (hwcl_explosion_t *parent, double now,
 		int (*draw)(void), int rand_max,
 		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward);
 
-static void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
+void HWCL_MultiGrenadeExplodeSound (hwcl_explosion_t *ex)
 {
-	Host_Propagate (HWCL_TryGrenadeSound (&hwcl_multigrenade_channel, MAX_DYNAMIC_CHANNELS,
-			ex->origin, rand));
-	ex->frameFunc = NULL;
+	Host_Propagate (HWCL_TryGrenadeSound (ex, MAX_DYNAMIC_CHANNELS, rand));
 }
 
 static void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 {
-	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
 	Host_Propagate (HWCL_TryGrenadePieces (ex, cl.time, rand, RAND_MAX,
 			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think));
 }
@@ -365,16 +359,10 @@ extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, double now,
 		int rising, int (*draw)(void), int rand_max,
 		hwcl_explosion_update_fn lateral, hwcl_explosion_update_fn upward);
 
-static int HWCL_StepGrenadeFragment (hwcl_explosion_t *ex, double now, int rising, int (*draw)(void))
-{
-	ex->frameFunc = HWCL_MultiGrenadeExplodeSound;
-	return HWCL_TryGrenadeFragment (ex, now, rising, draw, RAND_MAX,
-			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think);
-}
-
 static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
 {
-	Host_Propagate (HWCL_StepGrenadeFragment (ex, cl.time, rising, rand));
+	Host_Propagate (HWCL_TryGrenadeFragment (ex, cl.time, rising, rand, RAND_MAX,
+			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think));
 }
 
 static void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
