@@ -127,8 +127,8 @@ extern "C" {
     static mut realtime: f64;
     fn anglemod(angle: f32) -> f32;
     fn sqrt(value: f64) -> f64;
-    fn V_StopPitchDrift();
 }
+use crate::libc_ffi::V_StopPitchDrift;
 
 /// # Safety
 /// Run on the client thread with initialized mouse controls and frame time.

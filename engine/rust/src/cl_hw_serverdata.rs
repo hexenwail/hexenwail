@@ -1228,9 +1228,7 @@ fn signon_action(line: &[u8]) -> SignonAction {
 pub unsafe extern "C" fn HWCL_TrySignonCommand(
     message: *mut crate::sizebuf::SizeBufC, action: *mut SignonAction,
 ) -> c_int {
-    extern "C" {
-        fn Host_TryPacketDebug(text: *const c_char) -> c_int;
-    }
+    use crate::libc_ffi::Host_TryPacketDebug;
     // SAFETY: sample the same reader before dispatching any host calls.
     let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
     unsafe { *action = SignonAction::Ignore };

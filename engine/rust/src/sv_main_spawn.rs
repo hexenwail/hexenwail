@@ -211,11 +211,10 @@ extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     fn Host_ClearMemory();
     fn PR_HasField(name: *const c_char) -> c_int;
-    fn Host_LoadStrings();
     #[cfg(feature = "vm_callbacks")]
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
 }
-use crate::libc_ffi::COM_SkipPath;
+use crate::libc_ffi::{COM_SkipPath, Host_LoadStrings};
 #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
 use crate::libc_ffi::Host_TryLoadModel;
 #[cfg(not(feature = "sv_main_inv"))]
