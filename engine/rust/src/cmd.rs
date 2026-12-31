@@ -246,7 +246,7 @@ use crate::strlcat::q_strlcat;
 use crate::libc_ffi::q_strlcat;
 use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark, Hunk_LowMark, Z_Free, Z_Malloc, Z_Strdup};
 
-use crate::libc_ffi::{q_strncasecmp, strcpy};
+use crate::libc_ffi::{fprintf, q_strncasecmp, strcpy};
 extern "C" {
     #[cfg(feature = "vm_callbacks")]
     fn Cmd_TryInvoke(command: unsafe extern "C" fn()) -> c_int;
@@ -276,7 +276,6 @@ extern "C" {
     // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-    fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
 }
 
 //============================================================================

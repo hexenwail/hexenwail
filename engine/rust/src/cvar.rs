@@ -325,9 +325,8 @@ extern "C" {
 
     fn strtod(s: *const c_char, endptr: *mut *mut c_char) -> f64;
 
-    /// `FILE *` is opaque here; the pointer is passed straight to fprintf.
-    fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
 }
+use crate::libc_ffi::fprintf;
 //============================================================================
 // the ported state
 //============================================================================
