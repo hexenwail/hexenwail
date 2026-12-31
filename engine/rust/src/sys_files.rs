@@ -10,8 +10,7 @@ use core::ptr::{null, null_mut};
 #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
 use crate::quakestore::{Path, PATH_MAX};
 
-type Str = *const c_char;
-type Buf = *mut c_char;
+use crate::{Buf, Text as Str};
 type File = *mut c_void;
 
 extern "C" {

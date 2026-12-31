@@ -25,8 +25,7 @@ use core::mem::{self, MaybeUninit};
 use core::ptr::{self, null, null_mut};
 
 use crate::Handle;
-type Str = *const c_char;
-type Buf = *mut c_char;
+use crate::{Buf, Text as Str};
 const INVALID: Handle = usize::MAX as Handle;
 const MAX_PATH: usize = 260;
 const MAX_ARGS: usize = 50;

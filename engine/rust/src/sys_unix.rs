@@ -22,8 +22,7 @@ use core::ffi::c_ulong;
 use core::mem::{size_of, MaybeUninit};
 use core::ptr::{null, null_mut};
 
-type Str = *const c_char;
-type Buf = *mut c_char;
+use crate::{Buf, Text as Str};
 use crate::Handle;
 const FILE: c_int = 1;
 const DIRECTORY: c_int = 2;
