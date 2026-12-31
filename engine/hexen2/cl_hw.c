@@ -17,7 +17,6 @@
 /* The Rust dispatcher maps HW wire IDs to the shared H2 readers. */
 _Static_assert (HW_PARTICLE_TYPES == 29, "Rust HW particle table layout");
 extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
-extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
 extern int HWCL_TryLoadSounds (const char names[][MAX_QPATH], int count);
 extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count, int *missing);
@@ -43,7 +42,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_START_EFFECT 54
 #define HW_SVC_END_EFFECT 55
-#define HW_SVC_UPDATE_INV 58
 #define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
@@ -139,7 +137,7 @@ static hwcl_move_history_t hwcl_cmd_history;
 static qboolean hwcl_pmove_ready;
 static hwcl_pred_result_t hwcl_result;
 static hwcl_pred_flags_t hwcl_local = {.movetype = MOVETYPE_WALK, .hasted = 1.0f};
-/* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
+/* PM_AirMove ignores movement until the inventory teleport deadline. */
 static double hwcl_teleport_until;
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
 static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
@@ -488,11 +486,6 @@ float HWCL_LerpPoint (void)
 	return HWCL_ClockLerpFrac (cl.time, cl.mtime, cl_nolerp.integer != 0);
 }
 
-static int HWCL_ParseInventoryUpdate (void)
-{
-	return HWCL_TryInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
-}
-
 typedef struct {
 	hwcl_settings_t *settings;
 	int *stats, *entity, *flags;
@@ -508,23 +501,28 @@ typedef struct {
 	const int *incoming_sequence;
 	hwcl_player_presentation_t *presentation;
 	int *levels;
+	int *movetype;
+	float *hasted;
+	double *teleport_until;
 } hwcl_command_fields_t;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
 
+static const hwcl_command_fields_t hwcl_command_fields = {
+	&hwcl_server_state.settings, hwcl_server_state.stats,
+	&hwcl_server_state.viewentity, &hwcl_view_drawflags, &hwcl_server_state.clock, &cl.time,
+	hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles,
+	&hwcl_server_state.baselines, &hwcl_server_state.entities,
+	&hwcl_entity_sequence, &hwcl_netchan.incoming_sequence,
+	hwcl_player_presentation, hwcl_server_state.playerlevel,
+	&hwcl_local.movetype, &hwcl_local.hasted, &hwcl_teleport_until
+};
+
 static int HWCL_NextServerCommand (int size)
 {
-	static const hwcl_command_fields_t fields = {
-		&hwcl_server_state.settings, hwcl_server_state.stats,
-		&hwcl_server_state.viewentity, &hwcl_view_drawflags, &hwcl_server_state.clock, &cl.time,
-		hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles,
-		&hwcl_server_state.baselines, &hwcl_server_state.entities,
-		&hwcl_entity_sequence, &hwcl_netchan.incoming_sequence,
-		hwcl_player_presentation, hwcl_server_state.playerlevel
-	};
 	int command;
 
-	Host_Propagate (HWCL_TryNextCommand (size, &fields, &command));
+	Host_Propagate (HWCL_TryNextCommand (size, &hwcl_command_fields, &command));
 	return command;
 }
 
@@ -563,9 +561,6 @@ static void HWCL_ParseServerMessage (void)
 					&hwcl_local, &hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
 					realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST, hwcl_server_state.viewentity,
 					hw_predict_trace.integer, hwcl_netchan.outgoing_sequence));
-			break;
-		case HW_SVC_UPDATE_INV:
-			Host_Propagate (HWCL_ParseInventoryUpdate ());
 			break;
 		case HW_SVC_TURN_EFFECT:
 			if (!CL_TurnHWEffect ())

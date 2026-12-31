@@ -867,7 +867,7 @@ static void hw_skipped_presentation (void)
 		switch (service) {
 		case 1: case 3: case 5: case 10: case 12: case 14: case 22: case 34: case 35:
 		case 37: case 38: case 40: case 43: case 47: case 48: case 49: case 50:
-		case 53: case 56: case 57: case 67: case 74:
+		case 53: case 56: case 57: case 58: case 67: case 74:
 			continue;
 		}
 		byte wire[12] = {service, 31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
@@ -1048,9 +1048,9 @@ void SB_InvChanged (void)
 static void hw_inventory (void)
 {
 	/* Bit 6 carries no weapon byte. Bracket shared runs with HW-only
-	 * flags and a puzzle string, leaving the following command unread. */
-	byte buf[64] = {0x7f, 0xc1, 0x04, 0, 0xff, 0x03, 0x0f, 0x38};
-	int n = 8;
+	 * flags and a puzzle string, then yield at the following command. */
+	byte buf[64] = {58, 0x7f, 0xc1, 0x04, 0, 0xff, 0x03, 0x0f, 0x38};
+	int n = 9, command;
 	put_short (buf, &n, -13);
 	buf[n++] = 17; /* blue mana */
 	buf[n++] = 3;  /* torch */
@@ -1070,16 +1070,16 @@ static void hw_inventory (void)
 	put_short (buf, &n, 320);
 	buf[n++] = 88;
 	put_float (buf, &n, 1024.0f);
-	buf[n] = 1;
+	buf[n] = HW_SVC_STUFFTEXT;
 	cl.v.weapon = 42;
 	cl.ex_inventory->item_cnt[0] = 99;
 	packet_begin (buf, n + 1);
 	realtime = 42.5;
 	hwcl_teleport_until = 0;
 	hud_order = 0;
-	assert (!HWCL_ParseInventoryUpdate ());
+	assert (HWCL_NextServerCommand (n + 1) == HW_SVC_STUFFTEXT);
 	assert (hud_order == 12 && hwcl_teleport_until == 44.5);
-	assert (!msg_badread && msg_readcount == n);
+	assert (!msg_badread && msg_readcount == n + 1);
 	assert (cl.v.health == -13 && cl.v.weapon == 42 && cl.v.bluemana == 17);
 	assert (cl.v.cnt_torch == 3 && cl.v.cnt_invincibility == 4);
 	assert (cl.ex_inventory->item_cnt[0] == 99 && cl.v.artifact_active == 7);
@@ -1089,17 +1089,17 @@ static void hw_inventory (void)
 	assert (cl.v.rings_low == 9 && cl.v.armor_amulet == 11 && cl.v.ring_regeneration == 12);
 	assert (cl.v.max_health == 320 && cl.v.max_mana == 88 && cl.v.flags == 1024);
 	packet_begin (buf, n - 1);
-	assert (!HWCL_ParseInventoryUpdate ());
+	assert (HWCL_NextServerCommand (n - 1) == -1);
 	assert (msg_badread);
 	/* An empty update must not copy unrelated view state into prediction. */
 	cl.v.movetype = 0;
 	cl.v.hasted = 0;
-	buf[0] = 0;
-	packet_begin (buf, 1);
+	buf[1] = 0;
+	packet_begin (buf, 2);
 	realtime += 1;
-	assert (!HWCL_ParseInventoryUpdate ());
+	assert (HWCL_NextServerCommand (2) == -1);
 	assert (hwcl_teleport_until == 44.5);
-	assert (!msg_badread && msg_readcount == 1);
+	assert (!msg_badread && msg_readcount == 2);
 	assert (hwcl_local.movetype == 5 && hwcl_local.hasted == 1.5f);
 
 	/* A reliable packet clears first. Its bit-only inventory renews the
@@ -1108,35 +1108,35 @@ static void hw_inventory (void)
 	assert (hwcl_teleport_until == 44.5);
 	HWCL_PredPacket (&hwcl_teleport_until, true);
 	assert (hwcl_teleport_until == 0);
-	buf[0] = 1;
-	buf[1] = 1 << 6;
-	buf[2] = svc_nop;
-	packet_begin (buf, 3);
-	assert (!HWCL_ParseInventoryUpdate ());
-	assert (hwcl_teleport_until == 45.5 && MSG_ReadByte () == svc_nop && !msg_badread);
+	buf[1] = 1;
+	buf[2] = 1 << 6;
+	buf[3] = HW_SVC_STUFFTEXT;
+	packet_begin (buf, 4);
+	assert (HWCL_NextServerCommand (4) == HW_SVC_STUFFTEXT);
+	assert (hwcl_teleport_until == 45.5 && msg_readcount == 4 && !msg_badread);
 	assert (hwcl_local.movetype == 5 && hwcl_local.hasted == 1.5f);
 	HWCL_PredPacket (&hwcl_teleport_until, true);
-	buf[0] = 0;
-	packet_begin (buf, 1);
-	assert (!HWCL_ParseInventoryUpdate () && hwcl_teleport_until == 0);
+	buf[1] = 0;
+	packet_begin (buf, 2);
+	assert (HWCL_NextServerCommand (2) == -1 && hwcl_teleport_until == 0);
 
 	/* A failed status-bar callback must not enter the inventory callback. */
-	buf[1] = svc_nop;
-	packet_begin (buf, 2);
+	buf[2] = svc_nop;
+	packet_begin (buf, 3);
 	hud_order = 0;
 	cancel_hud = 1;
-	assert (HWCL_ParseInventoryUpdate () == 3);
+	assert (HWCL_TryNextCommand (3, &hwcl_command_fields, &command) == 3 && command == -1);
 	cancel_hud = 0;
 	assert (hud_order == 1 && !msg_badread && MSG_ReadByte () == svc_nop);
 
 	/* The second callback can fail after prediction has been updated. */
-	buf[0] = 1;
-	buf[1] = 1 << 6;
-	buf[2] = svc_nop;
-	packet_begin (buf, 3);
+	buf[1] = 1;
+	buf[2] = 1 << 6;
+	buf[3] = svc_nop;
+	packet_begin (buf, 4);
 	hud_order = 0;
 	cancel_hud = 2;
-	assert (HWCL_ParseInventoryUpdate () == 3);
+	assert (HWCL_TryNextCommand (4, &hwcl_command_fields, &command) == 3 && command == -1);
 	cancel_hud = 0;
 	assert (hud_order == 12 && hwcl_teleport_until == realtime + 2.0);
 	assert (!msg_badread && MSG_ReadByte () == svc_nop);
@@ -1495,7 +1495,8 @@ static void hw_server_settings (void)
 	const hwcl_command_fields_t fields = {
 		&settings, stats, &entity, &flags, &clock, &now, ravens, &nr, missiles, &nm,
 		&baselines, &entities, &sequence, &incoming,
-		hwcl_player_presentation, hwcl_server_state.playerlevel
+		hwcl_player_presentation, hwcl_server_state.playerlevel,
+		&hwcl_local.movetype, &hwcl_local.hasted, &hwcl_teleport_until
 	};
 	byte packed[] = {43, 1, 0,0,0,0,0,64, 1, 0,0,0,0,0,128,
 		67, 1, 0,0,0,0,48, HW_SVC_STUFFTEXT};

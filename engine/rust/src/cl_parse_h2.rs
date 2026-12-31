@@ -2290,18 +2290,19 @@ unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
 /// # Safety
 /// Own the HW reader and QC inventory fields; prediction outputs must be
 /// exclusive and separate from those fields.
-#[export_name = "HWCL_TryInventory"]
-unsafe extern "C" fn hw_inventory(
-    movetype: *mut i32, hasted: *mut f32, now: f64, teleport_until: *mut f64,
+#[cfg(feature = "cl_hw_serverdata")]
+pub(crate) unsafe fn hw_inventory(
+    movetype: *mut i32, hasted: *mut f32, teleport_until: *mut f64,
 ) -> i32 {
     // End the prediction borrows before either protected callback. HW
     // refreshes both displays even for an empty delta; H2 uses field masks.
     // SAFETY: the selected cursor and three exclusive outputs are disjoint.
-    unsafe { read_hw_inventory(&mut *movetype, &mut *hasted, now, &mut *teleport_until); }
+    unsafe { read_hw_inventory(&mut *movetype, &mut *hasted, realtime, &mut *teleport_until); }
     // SAFETY: no client field remains borrowed through the callbacks.
     unsafe { inventory_changed(true, true) }
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
 unsafe fn read_hw_inventory(
     movetype: &mut i32, hasted: &mut f32, now: f64, teleport_until: &mut f64,
 ) {

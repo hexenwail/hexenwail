@@ -501,6 +501,9 @@ pub struct CommandFields {
     incoming_sequence: *const c_int,
     presentation: *mut [crate::cl_parse_h2::Presentation; 32],
     levels: *mut [c_int; 32],
+    movetype: *mut c_int,
+    hasted: *mut f32,
+    teleport_until: *mut f64,
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -555,6 +558,10 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     *fields.incoming_sequence, (command == 48) as c_int, &mut *fields.clock, *fields.now,
                 ),
                 command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
+                58 => {
+                    let result = parse::hw_inventory(fields.movetype, fields.hasted, fields.teleport_until);
+                    if result != 0 { return result; }
+                }
                 65 => { read_name(&raw mut (*settings).midi_name); }
                 67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
                 72 => (*settings).piv = MSG_ReadLong(),
