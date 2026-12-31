@@ -222,9 +222,7 @@ extern "C" {
 #[cfg(feature = "quakefs")]
 use crate::quakefs::FS_MakePath;
 #[cfg(not(feature = "quakefs"))]
-extern "C" {
-    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
-}
+use crate::libc_ffi::FS_MakePath;
 #[cfg(feature = "sv_input_h2")]
 use crate::sv_input_h2::SV_UserInit;
 #[cfg(not(feature = "sv_input_h2"))]

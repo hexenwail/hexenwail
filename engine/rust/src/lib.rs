@@ -262,6 +262,7 @@ pub(crate) mod libc_ffi {
         pub fn FS_FileExists(filename: *const c_char, path_id: *mut u32) -> c_int;
         pub fn FS_LoadHunkFile(path: *const c_char, path_id: *mut u32) -> *mut u8;
         pub fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, size: usize, name: *const c_char) -> *mut c_char;
+        pub fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
