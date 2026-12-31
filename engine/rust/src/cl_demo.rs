@@ -24,7 +24,7 @@ const SIGNONS: c_int = 4;
 const CONNECTED: c_int = 2;
 const DISCONNECTED: c_int = 1;
 const SVC_NOP: u8 = crate::svc_ops::SVC_NOP as u8;
-use crate::libc_ffi::{atof, atoi, fclose, fflush, free};
+use crate::libc_ffi::{atof, atoi, fclose, fflush, free, fwrite, realloc};
 
 use crate::client_static::{cls, COMMAND_SIZE, DEMO_LABEL_SIZE, DEMO_STEM_SIZE};
 
@@ -35,7 +35,6 @@ extern "C" {
     static mut snd_mute_starts: c_int;
     static mut host_framecount: c_int;
     static mut realtime: f64;
-    fn fwrite(data: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     static mut net_message: SizeBufC;
     static mut host_frametime: f64;
@@ -349,9 +348,6 @@ struct Buffer {
     cap: usize,
 }
 
-extern "C" {
-    fn realloc(data: *mut c_void, size: usize) -> *mut c_void;
-}
 
 impl Buffer {
     const EMPTY: Self = Self { data: ptr::null_mut(), size: 0, cap: 0 };
