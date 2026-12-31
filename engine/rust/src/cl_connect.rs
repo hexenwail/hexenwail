@@ -20,8 +20,8 @@ extern "C" {
     static mut net_connect_no_response: i32;
     static mut realtime: f64;
     fn Host_TryHWConnect(name: *const c_char, connected: *mut i32) -> i32;
-    fn Host_TryPacketPrint(text: *const c_char) -> i32;
 }
+use crate::libc_ffi::Host_TryPacketPrint;
 
 #[cfg(feature = "cl_hw_serverdata")]
 #[no_mangle]

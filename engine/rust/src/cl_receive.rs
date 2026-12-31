@@ -10,8 +10,8 @@ use super::*;
 use crate::cl_demo::{advance_time, drain, DemoResult};
 use crate::cl_init::cl_shownet;
 
+use crate::libc_ffi::Host_TryPacketPrint;
 extern "C" {
-    fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn R_UpdateParticles();
     fn CL_UpdateEffects();
     fn CL_Muzzle_ApplyEffects();
