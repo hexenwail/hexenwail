@@ -112,6 +112,10 @@ int Host_TryHWConnect (const char *name, int *connected)
 {
 	HOST_CALLBACK (*connected = HWCL_Connect (name));
 }
+int Host_TryHWMount (const char *dir, int *mounted)
+{
+	HOST_CALLBACK (*mounted = HWCL_MountServerDirectory (dir));
+}
 int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class)
 {
 	HOST_CALLBACK (*requested_class = HWCL_ParseServerData (data));

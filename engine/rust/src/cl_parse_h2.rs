@@ -3228,7 +3228,7 @@ unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryServerSignon"]
 unsafe extern "C" fn try_server_signon(
-    protocol_out: *mut i32, count_out: *mut i32, mount_dir: unsafe extern "C" fn(*const c_char) -> i32,
+    protocol_out: *mut i32, count_out: *mut i32,
     players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC, status: *mut i32,
 ) -> i32 {
     use crate::cl_hw_serverdata::{ServerData, HWCL_TryReadServerData};
@@ -3242,7 +3242,7 @@ unsafe extern "C" fn try_server_signon(
     // player read initializes both slot fields. The checked reset consumes
     // them synchronously, before we use any client hunk storage.
     let (protocol, server) = unsafe {
-        checked!(HWCL_TryReadServerData(data, protocol_out, count_out, mount_dir, status));
+        checked!(HWCL_TryReadServerData(data, protocol_out, count_out, status));
         if *status != 1 || msg_badread != 0 { return 0; }
         checked!(Host_TryHWLevel(data, &mut requested_class));
         (*protocol_out, *count_out)

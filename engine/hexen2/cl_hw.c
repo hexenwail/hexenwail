@@ -97,7 +97,7 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern int HWCL_TryServerSignon (int *protocol, int *servercount, int (*mount_dir)(const char *),
+extern int HWCL_TryServerSignon (int *protocol, int *servercount,
 		hwcl_player_presentation_t *players, int *server_view, sizebuf_t *message, int *status);
 
 #include "cl_hw_predict.inc"
@@ -228,22 +228,14 @@ static void HWCL_FinishPrecacheList (qboolean models, int completed)
 		HWCL_SoundNextDownload ();
 }
 
-extern int Host_TryText (void (*callback)(const char *), const char *text);
-
-static void HWCL_MountServerDirectory (const char *dir)
+qboolean HWCL_MountServerDirectory (const char *dir)
 {
 	hwcl_entity_sequence = -1;
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
 	/* Always validate the wire name and rebuild from the base search path,
 	 * even when a launch-time mod has the same name. */
-	if (dir && !FS_HWGamedir (dir))
-		Host_Error ("Invalid HexenWorld server game directory: %s", dir);
-}
-
-static int HWCL_TryMountServerDirectory (const char *dir)
-{
-	return Host_TryText (HWCL_MountServerDirectory, dir);
+	return dir && FS_HWGamedir (dir);
 }
 
 /* Checked level reset. Sample the requested class after clearing the map. */
@@ -538,7 +530,7 @@ static void HWCL_ParseServerMessage (void)
 			/* A new level invalidates the list a download was walking. */
 			HWCL_CancelDownload ();
 			Host_Propagate (HWCL_TryServerSignon (&hwcl_protocol, &hwcl_servercount,
-					HWCL_TryMountServerDirectory, hwcl_player_presentation,
+					hwcl_player_presentation,
 					&hwcl_server_state.viewentity, &hwcl_netchan.message, &status));
 			if (!status)
 				HWCL_Disconnect ();

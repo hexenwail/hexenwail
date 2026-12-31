@@ -69,16 +69,20 @@ static void checkpoint (int protocol, int variant, int prefixes)
 #ifndef ORIGINAL
 static char announcement[112];
 static int cancel_announcement;
-static int mount_cursor, cancel_mount;
-static int mount_dir (const char *dir)
+static int mount_cursor, cancel_mount, reject_mount;
+int Host_TryHWMount (const char *dir, int *mounted)
 {
 	mount_cursor = dir ? msg_readcount : -1;
+	if (!cancel_mount) *mounted = dir && !reject_mount;
 	return cancel_mount;
 }
 
 int Host_PacketError (int kind, const char *message)
 {
-	if (kind != 1 || mount_cursor != -1 || cancel_mount ||
+	if (kind != 1 || cancel_mount) return 2;
+	if (reject_mount)
+		return mount_cursor == 11 && !strcmp (message, "Invalid HexenWorld server game directory: hw") ? 1 : 2;
+	if (mount_cursor != -1 ||
 	    strcmp (message, "Invalid HexenWorld server game directory"))
 		return 2;
 	return 1;
@@ -121,7 +125,7 @@ static int check (sizebuf_t *buf)
 	announcement[0] = 0;
 	mount_cursor = 0;
 	result = -2;
-	int error = HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &result);
+	int error = HWCL_TryReadServerData (&data, &protocol, &count, &result);
 	if (error) {
 		if (error != 1 || result != -2 || mount_cursor != -1) return 1;
 		result = -1; /* original header outcome for the differential hash */
@@ -220,11 +224,11 @@ static int cancelled_serverdata (void)
 	movevars_t before = movevars;
 	cancel_announcement = 1;
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &status) != 3 ||
+	if (HWCL_TryReadServerData (&data, &protocol, &count, &status) != 3 ||
 	    msg_readcount != 4 || count != -1 || status != -1) return 1;
 	wire[0] = 24;
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &status) != 3 ||
+	if (HWCL_TryReadServerData (&data, &protocol, &count, &status) != 3 ||
 	    status != 1 || msg_readcount != 11 ||
 	    data.player != -1 || memcmp (&movevars, &before, sizeof(before))) return 1;
 	cancel_announcement = 0;
@@ -232,14 +236,21 @@ static int cancelled_serverdata (void)
 	cancel_mount = 3;
 	status = -1;
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &status) != 3 ||
+	if (HWCL_TryReadServerData (&data, &protocol, &count, &status) != 3 ||
 	    status != -1 || mount_cursor != 11 || msg_readcount != 11 || announcement[0] ||
 	    data.player != -1 || memcmp (&movevars, &before, sizeof(before))) return 1;
 	buf.cursize = 10; /* no directory terminator: reset cancellation wins */
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &status) != 3 ||
+	if (HWCL_TryReadServerData (&data, &protocol, &count, &status) != 3 ||
 	    status != -1 || mount_cursor != -1 || !msg_badread || announcement[0]) return 1;
 	cancel_mount = 0;
+	reject_mount = 1;
+	buf.cursize = sizeof(wire);
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_TryReadServerData (&data, &protocol, &count, &status) != 1 ||
+	    status != -1 || msg_readcount != 11 || msg_badread || announcement[0] ||
+	    data.player != -1 || memcmp (&movevars, &before, sizeof(before))) return 1;
+	reject_mount = 0;
 	return 0;
 }
 

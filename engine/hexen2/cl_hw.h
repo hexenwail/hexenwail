@@ -43,10 +43,11 @@ typedef struct {
 	char gamedir[MAX_QPATH], levelname[1024];
 	int player, spectator;
 } hwcl_serverdata_t;
-/* NULL requests reset only, before a checked directory error. On success,
- * status is zero for unsupported protocols; msg_badread rejects partial player data. */
-int HWCL_TryReadServerData (hwcl_serverdata_t *data, int *protocol, int *servercount,
-		int (*mount_dir)(const char *), int *status);
+/* NULL requests reset only, before a checked directory error. */
+qboolean HWCL_MountServerDirectory (const char *dir);
+int Host_TryHWMount (const char *dir, int *mounted);
+/* On success, status is zero for unsupported protocols; msg_badread rejects partial player data. */
+int HWCL_TryReadServerData (hwcl_serverdata_t *data, int *protocol, int *servercount, int *status);
 int HWCL_ParseServerData (const hwcl_serverdata_t *data);
 int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class);
 void HWCL_ReadMoveVar (int service);

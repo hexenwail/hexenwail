@@ -2036,9 +2036,10 @@ static void hw_finish_signon (void)
 }
 
 static int cancel_level, cancel_signon_print, signon_resets;
-static int mount_siege (const char *dir)
+int Host_TryHWMount (const char *dir, int *mounted)
 {
 	assert (dir && !strcmp (dir, "siege"));
+	*mounted = 1;
 	return 0;
 }
 
@@ -2064,7 +2065,7 @@ static int signon_packet (const hwcl_serverdata_t *data, int *view, sizebuf_t *q
 	MSG_WriteString (&packet, data->levelname);
 	packet.cursize -= truncate;
 	MSG_BeginReadingFrom (&packet);
-	int result = HWCL_TryServerSignon (&protocol, &server, mount_siege,
+	int result = HWCL_TryServerSignon (&protocol, &server,
 			hwcl_player_presentation, view, queue, &status);
 	cancel_print = 0;
 	assert (protocol == 24 && server == 7 && status == 1);

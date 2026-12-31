@@ -1124,9 +1124,11 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     data: *mut ServerData,
     protocol: *mut c_int,
     servercount: *mut c_int,
-    mount_dir: unsafe extern "C" fn(*const c_char) -> c_int,
     status: *mut c_int,
 ) -> c_int {
+    extern "C" {
+        fn Host_TryHWMount(dir: *const c_char, mounted: *mut c_int) -> c_int;
+    }
     // SAFETY: signon owns the cursor and the protocol output.
     let version = unsafe { MSG_ReadLong() };
     unsafe { *protocol = version };
@@ -1150,8 +1152,11 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     let dir = unsafe { &raw mut (*data).gamedir };
     // SAFETY: the directory field is writable and separate from MSG scratch.
     let valid = unsafe { read_name(dir) && msg_badread == 0 };
-    // SAFETY: the checked callback consumes the name before returning.
-    let result = unsafe { mount_dir(if valid { dir.cast() } else { core::ptr::null() }) };
+    let mut mounted = 0;
+    // SAFETY: the checked host consumes the name synchronously and writes
+    // only the disjoint result. A null name resets without mounting.
+    let name: *const c_char = if valid { dir.cast() } else { core::ptr::null() };
+    let result = unsafe { Host_TryHWMount(name, &mut mounted) };
     if result != 0 { return result; }
     if !valid {
         // SAFETY: the reset completed and the host copies this static message.
@@ -1159,14 +1164,18 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
             Host_PacketError(Disposition::Drop, c"Invalid HexenWorld server game directory".as_ptr())
         };
     }
-    // SAFETY: the caller owns the separate header status output.
-    unsafe { *status = 1; }
     let mut line = [0; 112];
-    // SAFETY: only the terminated gamedir prefix is initialized. Announce
-    // the successful mount before consuming the slot or changing movement.
+    // SAFETY: the terminated name (at most 63 bytes) fits both formats.
+    // Host calls copy the stack text before returning. Do not publish the
+    // header or consume the player slot after a filesystem rejection.
     unsafe {
-        q_snprintf(line.as_mut_ptr(), line.len(), c"HexenWorld server set the gamedir to %s\n".as_ptr(),
-                   (&raw const (*data).gamedir).cast::<c_char>());
+        if mounted == 0 {
+            q_snprintf(line.as_mut_ptr(), line.len(),
+                       c"Invalid HexenWorld server game directory: %s".as_ptr(), name);
+            return Host_PacketError(Disposition::Drop, line.as_ptr());
+        }
+        *status = 1;
+        q_snprintf(line.as_mut_ptr(), line.len(), c"HexenWorld server set the gamedir to %s\n".as_ptr(), name);
         let result = Host_TryPacketPrint(line.as_ptr());
         if result != 0 { return result; }
     }
