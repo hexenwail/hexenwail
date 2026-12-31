@@ -172,7 +172,7 @@ engine/rust/src/world_hull.rs	#2109: The selected hull must outlive the trace; t
 engine/rust/src/world_link.rs	#2109: Area links point into the current world and edict arena; trigger callbacks may remove or relink entries.
 engine/rust/src/world_move.rs	#2109: Collision candidates use live arena slots and model hulls; separate query storage from writable trace results.
 engine/rust/src/world_trace.rs	#2109: Hull clipnodes and planes belong to the current model. Trace inputs stay readable and output storage stays writable through traversal.
-engine/rust/src/game_rules.rs	#2110: Class sharing exposes only immutable process-lifetime C literals and integer arrays through the const class table; edition state is read on the host thread.
+engine/rust/src/game_rules.rs	#2110: Class sharing exposes only immutable process-lifetime C literals and integer arrays through the const class table; edition state is read on the host thread. #3347: The host exclusively lends the initialized 15-int stock order during callback-free compaction.
 engine/rust/src/sv_artifacts.rs	#2110: Use the selected live player's initialized VM fields and preserve their alignment and scalar widths during inventory updates.
 engine/rust/src/sv_ccmds_hw.rs	#2110: Server console arguments are terminated for the current command. Copy transient fields before calling handlers that can redirect output or replace command state.
 engine/rust/src/sv_clientdata.rs	#2110: The current player owns the initialized client fields. Stage values by copy before message writes and update only the selected client.

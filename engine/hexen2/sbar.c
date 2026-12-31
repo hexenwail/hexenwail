@@ -1266,78 +1266,25 @@ void SB_InvChanged(void)
 
 	if (cl_protocol < PROTOCOL_UH2_114)
 	{
-		/* Standard inventory path (protocols 18-20):
-		 * read item counts directly from cl.v.cnt_* */
-		qboolean examined[MAX_INVENTORY];
-		int prev_artifact = -1;
-		memset (examined, 0, sizeof(examined));
+		unsigned int owned = 0;
+		inventory_order_t rebuilt;
+		COMPILE_TIME_ASSERT (stock_inventory_slots, MAX_INVENTORY == 15);
 
-		/* Remember the artifact id (not slot index) of the selected item
-		 * before compaction. After compaction shifts other artifacts left
-		 * into vacated slots, re-find this artifact and keep selection on
-		 * it — fixes "display loses track of item" on rapid InvUse when a
-		 * stack is depleted and the next artifact slides into its slot.
-		 * uhexen2-o0n2. */
-		if (cl.inv_selected >= 0 && cl.inv_selected < cl.inv_count)
-			prev_artifact = cl.inv_order[cl.inv_selected];
-		else
-		{
-			/* No live selection to preserve. That is the state right after a
-			 * level change, because CL_ClearState zeroed inv_count. Fall back
-			 * to the artifact carried over from the previous map so the
-			 * re-find below pins selection to it instead of leaving slot 0
-			 * (the torch) selected. If the player no longer has it, the
-			 * re-find simply misses and the clamp picks slot 0 as before. */
-			prev_artifact = sb_sticky_artifact;
-		}
+		for (counter = 0; counter < MAX_INVENTORY; counter++)
+			if (Inv_GetCount (counter) > 0)
+				owned |= 1u << counter;
 
+		/* A depleted stack can change the item without changing the slot. */
 		if (cl.inv_selected >= 0 && Inv_GetCount(cl.inv_order[cl.inv_selected]) == 0)
 			ForceUpdate = true;
 
-		for (counter = position = 0; counter < cl.inv_count; counter++)
+		rebuilt = Game_RebuildInventory (cl.inv_order, cl.inv_count, cl.inv_selected,
+						  sb_sticky_artifact, owned);
+		cl.inv_count = rebuilt.count;
+		if (cl.inv_selected != rebuilt.selected)
 		{
-			if (Inv_GetCount(cl.inv_order[counter]) > 0)
-			{
-				cl.inv_order[position] = cl.inv_order[counter];
-				examined[cl.inv_order[position]] = true;
-				position++;
-			}
-		}
-
-		for (counter = 0; counter < MAX_INVENTORY; counter++)
-		{
-			if (!examined[counter])
-			{
-				if (Inv_GetCount(counter) > 0)
-				{
-					cl.inv_order[position] = counter;
-					position++;
-				}
-			}
-		}
-
-		cl.inv_count = position;
-
-		/* Re-find the originally-selected artifact in the compacted order.
-		 * If it survived (count still > 0), pin selection to it so the HUD
-		 * keeps showing what the user was using. If it was the depleted
-		 * stack, fall through to the bounds clamp below — that picks a
-		 * neighbor slot rather than silently switching to whichever
-		 * artifact happened to shift into the vacated index. */
-		if (prev_artifact >= 0)
-		{
-			for (counter = 0; counter < cl.inv_count; counter++)
-			{
-				if (cl.inv_order[counter] == prev_artifact)
-				{
-					if (cl.inv_selected != counter)
-					{
-						cl.inv_selected = counter;
-						ForceUpdate = true;
-					}
-					break;
-				}
-			}
+			cl.inv_selected = rebuilt.selected;
+			ForceUpdate = true;
 		}
 	}
 	else
