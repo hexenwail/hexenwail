@@ -38,7 +38,7 @@ use crate::{host_restart::old_svtime, host_rules::skill};
 const LISTEN: i32 = (!cfg!(feature = "h2ded_target")) as i32;
 const FL_ARCHIVE_OVERRIDE: i32 = 1 << 20;
 
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, fflush, PR_GetString, q_snprintf};
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, fflush, PR_GetString, PR_SetEngineString, q_snprintf};
 extern "C" {
     #[cfg(not(feature = "quakefs"))]
     fn FS_MakePath_BUF(
@@ -60,8 +60,6 @@ extern "C" {
     static mut skill: crate::cvar::CvarC;
     #[cfg(not(feature = "engine_storage"))]
     static old_svtime: f64;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn PR_SetEngineString(name: *const c_char) -> i32;
     #[cfg_attr(not(feature = "engine_storage"), link_name = "save_token")]
     fn COM_Parse(text: *const c_char) -> *const c_char;
     static mut com_token: [c_char; 1024];

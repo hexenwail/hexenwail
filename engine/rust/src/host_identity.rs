@@ -47,9 +47,8 @@ mod identity {
     }
 }
 
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, PR_SetEngineString};
 extern "C" {
-    fn PR_SetEngineString(text: *const c_char) -> i32;
     fn PR_ChangePlayerWeapon();
     static mut progs: *const crate::pr_records::Program;
 }

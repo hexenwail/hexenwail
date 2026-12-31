@@ -196,7 +196,7 @@ extern "C" {
     fn SV_GetLevelname() -> *const c_char;
 }
 
-use crate::libc_ffi::{CON_Printf, PR_GetString, Sys_Error, va};
+use crate::libc_ffi::{CON_Printf, GetEdictFieldValue, PR_GetString, Sys_Error, va};
 extern "C" {
     static mut pr_crc: c_ushort;
     static mut net_activeconnections: c_int;
@@ -204,7 +204,6 @@ extern "C" {
 
     #[cfg(not(feature = "cmd"))]
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);
-    fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
 }
 
 /// Copy a byte string into `buf`; returns bytes written.
