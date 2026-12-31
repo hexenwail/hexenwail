@@ -196,17 +196,26 @@ extern "C" fn retire_download(file: &mut Transfer, why: Retirement, players: &mu
 
 /// # Safety
 /// The client owns the disjoint transfer, player table and reliable queue.
-/// Do not borrow the player table until checked reporting has succeeded.
+/// After closing the stream, supply stable resolved paths through cleanup
+/// or a null target if either path failed to resolve.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryFinishDownload"]
 unsafe extern "C" fn finish_download(
-    file: *mut Transfer, outcome: crate::cl_hw_serverdata::Install,
+    file: *mut Transfer, temp: *const c_char, target: *const c_char,
     players: *mut [Presentation; 32], message: *mut crate::sizebuf::SizeBufC,
 ) -> i32 {
+    use crate::cl_hw_serverdata::{install_download, Install};
+    extern "C" { fn Sys_unlink(path: *const c_char) -> i32; }
+    // SAFETY: the caller keeps both path buffers live independently of the transfer.
+    let outcome = unsafe { install_download(temp, target) };
     // SAFETY: reporting consumes the transfer paths before retirement clears them.
     let result = unsafe { crate::cl_hw_serverdata::report_install(file, outcome, message) };
     if result != 0 { return result; }
     unsafe { retire_download(&mut *file, Retirement::Finish, &mut *players) };
+    if matches!(outcome, Install::Exists | Install::RenameError) {
+        // SAFETY: these outcomes require a resolved temporary path.
+        unsafe { Sys_unlink(temp) };
+    }
     0
 }
 

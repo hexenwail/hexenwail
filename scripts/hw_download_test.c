@@ -347,8 +347,8 @@ static int FS_CreatePath (char *path)
 	return 0;
 }
 
-static int Sys_unlink (const char *path) { return unlink (path); }
-static int Sys_rename (const char *oldp, const char *newp)
+int Sys_unlink (const char *path) { return unlink (path); }
+int Sys_rename (const char *oldp, const char *newp)
 {
 	int r = rename (oldp, newp);
 
@@ -359,13 +359,13 @@ static int Sys_rename (const char *oldp, const char *newp)
 
 /* A finished download restarts the loading plaque's lookup batch, so the
  * precache that follows finds the file (#1225).  Records when it ran. */
-static void FS_LookupBatchInvalidate (void)
+void FS_LookupBatchInvalidate (void)
 {
 	rec_invalidates++;
 	rec_invalidate_renames = rec_renames;
 }
 
-static int Sys_FileType (const char *path)
+int Sys_FileType (const char *path)
 {
 	struct stat st;
 
@@ -1089,6 +1089,7 @@ static void test_rename_guard (void)
 	byte payload[8];
 	FILE *f;
 	char buf[64];
+	char temp[MAX_OSPATH], target[MAX_OSPATH];
 
 	memset (payload, 'N', sizeof(payload));
 
@@ -1141,12 +1142,23 @@ static void test_rename_guard (void)
 
 	rec_reset ();
 	begin_download ("maps/interrupted.bsp");
+	q_strlcpy (temp, tmppath (hwcl_transfer.tempname), sizeof(temp));
+	q_strlcpy (target, tmppath (hwcl_transfer.name), sizeof(target));
+	f = fopen (temp, "wb");
+	CHECK (f != NULL, "could not create interrupted temporary file");
+	if (f) fclose (f);
+	f = fopen (target, "wb");
+	CHECK (f != NULL, "could not create competing file");
+	if (f) fclose (f);
 	cancel_request = 1;
-	CHECK (HWCL_TryFinishDownload (&hwcl_transfer, HWCL_EXISTS, hwcl_player_presentation,
-		&hwcl_netchan.message) == 3 && !strcmp (hwcl_transfer.name, "maps/interrupted.bsp"),
-		"aborted completion retired the transfer");
+	CHECK (HWCL_TryFinishDownload (&hwcl_transfer, temp, target, hwcl_player_presentation,
+		&hwcl_netchan.message) == 3 && !strcmp (hwcl_transfer.name, "maps/interrupted.bsp") &&
+		exists ("maps/interrupted.bsp.tmp") && !rec_renames && !rec_invalidates,
+		"aborted completion retired the transfer or discarded its file");
 	cancel_request = 0;
 	HWCL_CancelDownload ();
+	unlink (temp);
+	unlink (target);
 
 	/* An over-long path is reported and must not leave the walk wedged. */
 	rec_reset ();

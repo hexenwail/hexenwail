@@ -181,15 +181,14 @@ typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP, HWCL_INSTALL } hwcl_downlo
 extern int HWCL_TryCommitBlock (hwcl_transfer_t *transfer, hwcl_download_packet_t packet,
 		size_t written, long limit, sizebuf_t *message, hwcl_download_action_t *action);
 
-typedef enum { HWCL_INSTALLED, HWCL_PATH_ERROR, HWCL_EXISTS, HWCL_RENAME_ERROR } hwcl_install_t;
-extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, hwcl_install_t outcome,
-		hwcl_player_presentation_t *players, sizebuf_t *message);
+extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, const char *temp,
+		const char *target, hwcl_player_presentation_t *players, sizebuf_t *message);
 
 static void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
-	hwcl_install_t outcome;
+	const char *target = NULL;
 	hwcl_download_action_t action = HWCL_STOP;
 	size_t written = 0;
 
@@ -225,24 +224,10 @@ static void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 
 	fclose (hwcl_download);
 	hwcl_download = NULL;
-	if (!HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname) ||
-			!HWCL_DownloadPath (final_path, sizeof(final_path),
-				hwcl_transfer.name))
-		outcome = HWCL_PATH_ERROR;
-	/* Avoid replacing a file that appeared while we downloaded. */
-	else if (Sys_FileType (final_path) != FS_ENT_NONE)
-		outcome = HWCL_EXISTS;
-	else if (Sys_rename (path, final_path) != 0)
-		outcome = HWCL_RENAME_ERROR;
-	else
-	{
-		/* Loaded next under the same loading plaque's lookup batch. */
-		FS_LookupBatchInvalidate ();
-		outcome = HWCL_INSTALLED;
-	}
-	Host_Propagate (HWCL_TryFinishDownload (&hwcl_transfer, outcome,
+	if (HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname) &&
+			HWCL_DownloadPath (final_path, sizeof(final_path), hwcl_transfer.name))
+		target = final_path;
+	Host_Propagate (HWCL_TryFinishDownload (&hwcl_transfer, path, target,
 			hwcl_player_presentation, &hwcl_netchan.message));
-	if (outcome == HWCL_EXISTS || outcome == HWCL_RENAME_ERROR)
-		Sys_unlink (path);
 	HWCL_RequestNextDownload ();
 }

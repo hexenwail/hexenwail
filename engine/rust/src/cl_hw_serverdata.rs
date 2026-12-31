@@ -427,10 +427,29 @@ pub unsafe extern "C" fn HWCL_TryCommitBlock(
     unsafe { Host_TryPacketPrint(text) }
 }
 
-// Matches hwcl_install_t. The filesystem owner invalidates the lookup batch
-// before reporting success and removes discarded temporary files afterwards.
-#[repr(i32)]
+#[derive(Clone, Copy)]
 pub(crate) enum Install { Installed, PathError, Exists, RenameError }
+
+/// # Safety
+/// A non-null target requires two terminated, resolved userdir paths and a
+/// closed temporary stream. Null indicates that path resolution failed.
+pub(crate) unsafe fn install_download(temp: *const c_char, target: *const c_char) -> Install {
+    extern "C" {
+        fn Sys_FileType(path: *const c_char) -> c_int;
+        fn Sys_rename(from: *const c_char, to: *const c_char) -> c_int;
+        fn FS_LookupBatchInvalidate();
+    }
+    if target.is_null() { return Install::PathError; }
+    // SAFETY: synchronous filesystem calls consume the resolved paths.
+    // Preserve a local file or directory that appeared during transfer.
+    unsafe {
+        if Sys_FileType(target) != 0 { return Install::Exists; }
+        if Sys_rename(temp, target) != 0 { return Install::RenameError; }
+        // The next precache lookup runs in the same loading batch.
+        FS_LookupBatchInvalidate();
+    }
+    Install::Installed
+}
 
 /// # Safety
 /// Same exclusive transfer, queue and synchronous callbacks as progress.
