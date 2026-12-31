@@ -20,7 +20,7 @@ use crate::net_udp_socket::ioctl;
 #[cfg(feature = "net_win_h2")]
 use crate::net_win_h2 as wins;
 
-use crate::libc_ffi::{isDedicated, COM_CheckParm, CON_Printf, strcpy, strncpy, Sys_Error};
+use crate::libc_ffi::{host_parms, isDedicated, COM_CheckParm, CON_Printf, strcpy, strncpy, Sys_Error};
 macro_rules! driver_fn {
     ($name:literal) => {{
         if cfg!(feature = "net_win_h2") {
@@ -50,7 +50,6 @@ extern "C" {
 }
 
 extern "C" {
-    static host_parms: *mut crate::host_args::QuakeParmsC;
     static net_hostport: c_int;
     static mut tcpipAvailable: c_int;
     static mut my_tcpip_address: [c_char; 64];

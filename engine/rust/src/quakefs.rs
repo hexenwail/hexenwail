@@ -42,7 +42,7 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 use crate::shared_consts::MAX_QPATH;
-use crate::libc_ffi::{atoi, fclose, fread, free, fseek, ftell, fwrite, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, fread, free, fseek, ftell, fwrite, host_parms, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
@@ -1045,10 +1045,6 @@ use crate::strlcat::q_strlcat;
 #[cfg(not(feature = "strlcat"))]
 use crate::libc_ffi::q_strlcat;
 
-extern "C" {
-    /// engine/hexen2/host.h -- set by Sys_Init before anything builds a path.
-    static host_parms: *mut crate::host_args::QuakeParmsC;
-}
 
 /// The path builders read the C's own `static const char *fs_basedir` through
 /// this, so there is one place that knows how it is spelled.

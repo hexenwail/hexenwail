@@ -81,18 +81,7 @@ use crate::libc_ffi::Cmd_AddCommand;
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
-use crate::libc_ffi::{COM_CheckParm, CON_Printf, Sys_Error};
-extern "C" {
-
-
-
-    /// `quakeparms_t *host_parms` -- see QuakeParmsC.  The port reads the
-    /// command line the way zone.c does, through the `com_argc` / `com_argv`
-    /// macros (common.h:92-93), which are `host_parms->argc` and
-    /// `host_parms->argv`; there is no com_argc symbol to bind.
-    static host_parms: *mut QuakeParmsC;
-
-}
+use crate::libc_ffi::{host_parms, COM_CheckParm, CON_Printf, Sys_Error};
 
 /// `_PRINT_NORMAL` / `_PRINT_DEVEL` from engine/h2shared/printsys.h.
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};

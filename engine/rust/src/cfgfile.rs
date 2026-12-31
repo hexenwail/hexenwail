@@ -18,7 +18,7 @@ use crate::host_args::QuakeParmsC;
 use crate::cvar::Cvar_Set;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
-use crate::libc_ffi::COM_CheckParm;
+use crate::libc_ffi::{host_parms, COM_CheckParm};
 #[cfg(not(feature = "cvar"))]
 use crate::libc_ffi::Cvar_Set;
 #[cfg(not(feature = "sys_files"))]
@@ -37,7 +37,6 @@ use crate::sys_win::Sys_filesize;
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     fn FS_SharedConfigPath(name: *const c_char, write: c_int, path: *mut c_char, size: usize) -> c_int;
-    static host_parms: *mut QuakeParmsC;
 }
 
 // One handle, shared by the startup readers on the engine thread. The
