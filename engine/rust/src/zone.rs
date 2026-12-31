@@ -101,14 +101,13 @@ extern "C" {
     /// `host_parms->argv`; there is no com_argc symbol to bind.
     static host_parms: *mut QuakeParmsC;
 
-    fn atoi(s: *const c_char) -> c_int;
-    fn strlen(s: *const c_char) -> usize;
     fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void;
     fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
 }
 
 /// `_PRINT_NORMAL` / `_PRINT_DEVEL` from engine/h2shared/printsys.h.
 use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
+use crate::libc_ffi::{atoi, strlen};
 
 //============================================================================
 // constants

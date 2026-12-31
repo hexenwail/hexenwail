@@ -60,8 +60,8 @@ extern "C" {
     fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
 }
 
+use crate::libc_ffi::strlen;
 extern "C" {
-    fn strlen(s: *const c_char) -> usize;
     fn memset(dst: *mut c_void, value: c_int, n: usize) -> *mut c_void;
 
     /// Shared receive buffer: net_state_h2 on Hexen II, net_udp_hw on hwsv.
