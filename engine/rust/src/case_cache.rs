@@ -211,7 +211,7 @@ impl Listing {
     }
 }
 
-type Path = [c_char; MAX_OSPATH];
+use crate::quakestore::Path;
 
 fn directory_path(buf: &Path) -> &CStr {
     // SAFETY: every c_char is an initialized byte with alignment one.
