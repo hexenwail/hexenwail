@@ -2140,6 +2140,16 @@ static void hw_finish_signon (void)
 		assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
 		assert (!strcmp (diagnostic, stage < 2 ? "" : "HexenWorld signon complete: demo1.\n"));
 	}
+	/* Preserve a full legacy map name, including non-UTF-8 and percent bytes. */
+	memset (cl.mapname, 'x', sizeof(cl.mapname) - 1);
+	cl.mapname[0] = '\200';
+	cl.mapname[1] = '%';
+	cl.mapname[sizeof(cl.mapname) - 1] = 0;
+	queue.cursize = 0;
+	assert (!HWCL_TryFinishSignon (&queue, 7));
+	char announcement[96];
+	snprintf (announcement, sizeof(announcement), "HexenWorld signon complete: %s.\n", cl.mapname);
+	assert (!strcmp (diagnostic, announcement));
 	cl.worldmodel = world;
 	cls.signon = signon;
 	memcpy (cl.mapname, map, sizeof(map));

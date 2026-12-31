@@ -3368,15 +3368,25 @@ macro_rules! numbers {
     }};
 }
 
-// The longest field is the 127-byte mod name, plus its label.
-macro_rules! report {
-    ($sink:ident, $format:expr, $($arg:expr),+) => {{
-        let mut text = core::mem::MaybeUninit::<[c_char; 160]>::uninit();
-        let out = text.as_mut_ptr().cast();
-        // SAFETY: The fixed format and live client fields match the promoted arguments.
-        unsafe { q_snprintf(out, 160, $format.as_ptr(), $($arg),+); }
-        // SAFETY: The checked sink consumes the bounded string synchronously.
-        checked!(unsafe { $sink(out) });
+// Preserve legacy filename bytes and the old 160-byte report limit.
+#[forbid(unsafe_code)]
+fn text_report(text: &mut [u8; 160], prefix: &[u8], field: &CStr, suffix: &[u8]) {
+    let mut used = 0;
+    for part in [prefix, field.to_bytes(), suffix] {
+        let n = part.len().min(text.len() - 1 - used);
+        text[used..used + n].copy_from_slice(&part[..n]);
+        used += n;
+    }
+    text[used] = 0;
+}
+
+macro_rules! label {
+    ($sink:ident, $prefix:expr, $field:expr, $suffix:expr) => {{
+        let mut text = [0; 160];
+        // SAFETY: each action supplies a live terminated field. End its
+        // borrow before the checked sink can change client state.
+        text_report(&mut text, $prefix, unsafe { CStr::from_ptr($field) }, $suffix);
+        checked!(unsafe { $sink(text.as_ptr().cast()) });
     }};
 }
 
@@ -3560,7 +3570,7 @@ unsafe extern "C" fn finish_signon(message: *mut crate::sizebuf::SizeBufC, serve
         *F.signon = SIGNONS;
     }
     invoke!(SCR_EndLoadingPlaque);
-    report!(Host_TryPacketPrint, c"HexenWorld signon complete: %s.\n", F.map_name);
+    label!(Host_TryPacketPrint, b"HexenWorld signon complete: ", F.map_name, b".\n");
     0
 }
 
@@ -3812,7 +3822,7 @@ unsafe extern "C" fn hw_load_sounds(names: *const [c_char; 64], count: i32) -> i
 /// Supply two terminated paths and a disjoint writable model output, all
 /// stable through the synchronous engine-thread loading callbacks.
 unsafe fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -> i32 {
-    report!(Host_TryLoadingStatus, c"Loading map %s", map);
+    label!(Host_TryLoadingStatus, b"Loading map ", map, b"");
     invoke!(SCR_LoadingTick);
     // SAFETY: The host consumes the supplied name and publishes to the live output.
     unsafe { Host_TryLoadModel(name, out) }
@@ -3932,9 +3942,9 @@ unsafe fn build_world(hw: bool) -> i32 {
             // SAFETY: the host writes a stack result and retains no pointer.
             checked!(unsafe { Host_TryHWStrings(&mut loaded) });
             if loaded == 0 {
-                report!(Host_TryPacketPrint,
-                    c"HexenWorld: no strings.txt for %s; game messages (obituaries, pickups) will not be shown\n",
-                    (&raw const fs_gamedir_nopath).cast::<c_char>());
+                label!(Host_TryPacketPrint, b"HexenWorld: no strings.txt for ",
+                    (&raw const fs_gamedir_nopath).cast::<c_char>(),
+                    b"; game messages (obituaries, pickups) will not be shown\n");
             }
         }
     } else if unsafe { *F.active } == 0 {
@@ -4134,8 +4144,9 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             }
             Protocol => {
                 // SAFETY: The protocol action selects the live client dialect.
-                let suffix = if unsafe { js() } { c" (jsHexen2)" } else { c"" };
-                report!(Host_TryPacketMap, c"Server protocol: %i%s\n", cl_protocol, suffix.as_ptr());
+                let (protocol, is_js) = unsafe { (cl_protocol, js()) };
+                let tail: &[u8] = if is_js { b" (jsHexen2)\n" } else { b"\n" };
+                numbers!(Host_TryPacketMap, (b"Server protocol: ", protocol); tail);
             }
             // SAFETY: The stat index was checked before decoding its new value.
             Stat => checked!(unsafe { Host_TryStatChanged(packet.x, packet.y, (*F.stats)[packet.x as usize]) }),
@@ -4161,7 +4172,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 // SAFETY: The client view is live after the intermission callback.
                 unsafe { CL_RecalcView(); }
             }
-            ModName => report!(Host_TryPacketDebug, c"Server gamedir: %s\n", F.mod_name),
+            ModName => label!(Host_TryPacketDebug, b"Server gamedir: ", F.mod_name, b"\n"),
             BadSoundIndex => numbers!(Host_TryPacketDebug,
                 (b"CL_ParseStartSoundPacket: sound_num ", packet.sound.index); b" out of range\n"),
             BadStaticSound => numbers!(Host_TryPacketDebug,
@@ -4180,7 +4191,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 if unsafe { *F.playback } != 0 { invoke!(SCR_BeginLoadingPlaque); }
                 invoke!(CL_ClearState);
             }
-            WorldName => report!(Host_TryPacketMap, c"World model: %s\n", packet.s),
+            WorldName => label!(Host_TryPacketMap, b"World model: ", packet.s, b"\n"),
             Report => numbers!(Host_TryPacketMap, (b"Precache: ", packet.models - 1),
                 (b"/", MODELS - 1), (b" models, ", packet.sounds - 1), (b"/", packet.x - 1); b" sounds\n"),
             // SAFETY: H2 signon owns the class slots and the active model cache.
