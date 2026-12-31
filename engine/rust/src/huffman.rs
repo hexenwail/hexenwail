@@ -131,10 +131,7 @@ static mut TABLES: Tables = Tables {
 /// `static unsigned char const Masks[8]`.
 static MASKS: [u8; 8] = [0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80];
 
-use crate::libc_ffi::malloc;
-extern "C" {
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
-}
+use crate::libc_ffi::{malloc, Sys_Error};
 
 #[forbid(unsafe_code)]
 mod codec {

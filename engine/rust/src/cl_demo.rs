@@ -16,6 +16,7 @@ use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakeP
 use crate::quakestore::{Path, PATH_MAX};
 use crate::vm_callback::invoke;
 use crate::sizebuf::SizeBufC;
+use crate::libc_ffi::Sys_Error;
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::MaybeUninit;
 use core::{ptr, slice};
@@ -35,7 +36,6 @@ extern "C" {
     static mut snd_mute_starts: c_int;
     static mut host_framecount: c_int;
     static mut realtime: f64;
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
     static mut net_message: SizeBufC;
     static mut host_frametime: f64;
     fn Key_GetDest() -> c_int;
