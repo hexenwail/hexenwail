@@ -161,11 +161,10 @@ extern "C" {
     fn CL_Disconnect();
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
-    #[link_name = "strcasecmp"] fn q_strcasecmp(a: *const c_char, b: *const c_char) -> i32;
-    #[link_name = "strncasecmp"] fn q_strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> i32;
     #[link_name = "copy_name"] fn q_strlcpy(dst: *mut c_char, src: *const c_char, n: usize);
 }
 unsafe fn disconnect() -> VmResult<()> { invoke(CL_Disconnect) }
+#[path = "@JOIN@"] mod cl_join;
 #[path = "@CONNECT@"] mod connection;
 #[no_mangle]
 unsafe extern "C" fn join(name: *const c_char) -> i32 { connection::establish(name).is_err() as i32 }
@@ -259,6 +258,12 @@ int main(void) {
     reset(); net_result=1; CL_EstablishConnection("h2://host:26900");
     assert(net_calls==1 && hw_calls==0 && !strcmp(last_net,"host:26900"));
     assert(!cl_auto_h2_pending); realtime += 10; assert(!CL_AutoProtocolFallback(false));
+    reset(); CL_EstablishConnection("Hw://H2://host");
+    assert(!net_calls && hw_calls==1 && !strcmp(last_hw,"H2://host"));
+    reset(); net_result=1; CL_EstablishConnection("H2://Host");
+    assert(net_calls==1 && !hw_calls && !strcmp(last_net,"Host") && !cl_auto_h2_pending);
+    reset(); net_result=1; CL_EstablishConnection("hw:/");
+    assert(!strcmp(last_net,"hw:/") && cl_auto_h2_pending);
     reset(); /* an H2 rejection/error must not try another protocol */
     if (!setjmp(abort_join)) { CL_EstablishConnection("host"); assert(0); }
     assert(net_calls==1 && hw_calls==0 && m_return_onerror);
@@ -312,6 +317,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="multiplayer-join-") as tmp:
         obj = Path(tmp) / "drain.o"
         source = DRAIN.replace("@CONNECT@", str(ROOT / "engine/rust/src/cl_connect.rs"))
+        source = source.replace("@JOIN@", str(ROOT / "engine/rust/src/cl_join.rs"))
         source = source.replace("@FRAME@", str(ROOT / "engine/rust/src/cl_receive.rs"))
         source += function("engine/rust/src/cl_demo.rs", 'unsafe extern "C" fn CL_MessageReceived(') + "\n"
         source += function("engine/rust/src/cl_demo.rs", "unsafe fn drain()")

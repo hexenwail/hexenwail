@@ -606,6 +606,8 @@ pub mod sv_ucmd_hw;
 pub mod sv_ccmds_hw;
 #[cfg(feature = "cl_hw_serverdata")]
 pub mod cl_hw_serverdata;
+#[cfg(feature = "cl_hw_serverdata")]
+mod cl_join;
 #[cfg(feature = "cl_entities_hw")]
 pub mod cl_entities_hw;
 #[cfg(feature = "cl_entities_hw")]

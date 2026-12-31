@@ -34,8 +34,6 @@ extern "C" {
     fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn q_strcasecmp(left: *const c_char, right: *const c_char) -> i32;
-    #[cfg(feature = "cl_hw_serverdata")]
-    fn q_strncasecmp(left: *const c_char, right: *const c_char, n: usize) -> i32;
     fn q_snprintf(text: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
 }
 
@@ -381,9 +379,13 @@ unsafe fn connect() -> VmResult<()> {
     }
     unsafe { connection::establish(name.as_ptr()) }?;
     #[cfg(feature = "cl_hw_serverdata")]
-    // SAFETY: query the current HW connection after the attempt completes.
-    if unsafe { q_strncasecmp(name.as_ptr(), c"hw://".as_ptr(), 5) == 0 && HWCL_Active() == 0 } {
-        return unsafe { invoke(SCR_EndLoadingPlaque) };
+    // SAFETY: the stack copy remains terminated across the attempt. Check
+    // the live HW state before deciding whether to dismiss the plaque.
+    unsafe {
+        let host = core::ffi::CStr::from_ptr(name.as_ptr());
+        if crate::cl_join::world_address(host).is_some() && HWCL_Active() == 0 {
+            return invoke(SCR_EndLoadingPlaque);
+        }
     }
     // SAFETY: the connection callback completed with client state installed.
     unsafe { reconnect() }

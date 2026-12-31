@@ -33,9 +33,9 @@ type Address = [core::mem::MaybeUninit<u8>; 59];
 // Strip a typed scheme once. Never truncate a quoted connect argument:
 // a shortened address could name a different server.
 fn join_address(src: &core::ffi::CStr) -> Option<&[u8]> {
-    let mut s = src.to_bytes();
-    while let Some(rest) = s.strip_prefix(b" ") { s = rest; }
-    if s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case(b"hw://")) { s = &s[5..]; }
+    let mut host = src;
+    while host.to_bytes().first() == Some(&b' ') { host = &host[1..]; }
+    let mut s = crate::cl_join::world_address(host).unwrap_or(host).to_bytes();
     while let Some(rest) = s.strip_suffix(b" ") { s = rest; }
     if s.is_empty() || s.len() >= core::mem::size_of::<Address>() ||
         s.iter().any(|&b| !matches!(b, 32..=126) || matches!(b, b'"' | b';')) {

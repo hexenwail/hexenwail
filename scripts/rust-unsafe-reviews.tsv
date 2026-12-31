@@ -29,7 +29,7 @@ engine/rust/src/host_autosave.rs	#2113: Access the active server on the frame th
 engine/rust/src/host_boot.rs	#2113: Startup is serialized. Each initializer receives live engine parameters and installed prerequisites; no borrow of global configuration survives a callback.
 engine/rust/src/host_chat.rs	#2113: Bound outgoing text by the message storage and keep each selected recipient live through the synchronous send, releasing views before callbacks.
 engine/rust/src/host_cheats.rs	#2113: The host supplies the current player and server state; limit mutations to the selected live edict and release access before printing.
-engine/rust/src/host_client_commands.rs	#2251: The client thread owns the active command arguments. HW forwards a terminated stack copy disjoint from the netchan. H2 keeps the synchronous writer with no borrow across diagnostics.
+engine/rust/src/host_client_commands.rs	#3195: Inspect the terminated stack copy after establishment, not command storage invalidated by callbacks. #2251: The client thread owns the active command arguments. HW forwards a terminated stack copy disjoint from the netchan. H2 keeps the synchronous writer with no borrow across diagnostics.
 engine/rust/src/host_commands.rs	#2113: Command registration publishes stable function and name pointers. The C driver handles non-local exit only after checked command return.
 engine/rust/src/host_config.rs	#2113: The host owns the configuration stream until close; archived settings are read synchronously and no stream access follows close.
 engine/rust/src/host_copy.rs	#2113: Source and destination names are terminated for each file call and only the number of bytes actually read is available to write.
@@ -82,7 +82,7 @@ engine/rust/src/brush_types.rs	#2111: Copy a bounded lightstyle into the selecte
 engine/rust/src/bspx.rs	#2111: Treat the map as immutable for the load. Validate lump offsets and lengths before accessing bytes or deriving lightmap views.
 engine/rust/src/chase.rs	#2111: Use the installed point hull during the trace and copy camera inputs before publishing the chase position.
 engine/rust/src/cl_buttons.rs	#2111: Read command tokens during dispatch and update only the client thread’s registered button state.
-engine/rust/src/cl_connect.rs	#2111: Keep terminated connection arguments live through the attempt and publish state only after handling cancellation.
+engine/rust/src/cl_connect.rs	#3195: Scheme stripping returns a terminated suffix of the caller-owned address, live across either network attempt. #2111: Keep terminated connection arguments live through the attempt and publish state only after handling cancellation.
 engine/rust/src/cl_content.rs	#2111: The loader owns the model and input file for the call; bound decoded spans before publishing sprite and mesh data.
 engine/rust/src/cl_content/alias.rs	#2111: Validate model counts and record spans against the input before decoding unaligned alias records into caller storage.
 engine/rust/src/cl_content/brush.rs	#2111: Use the loaded model’s lump counts and arena allocations for BSP arrays. Check references before resolving model offsets.

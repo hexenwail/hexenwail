@@ -1927,6 +1927,8 @@ static void hw_recent_servers (void)
 		assert (!HWCL_RecentServers (list, bad[i], old));
 	}
 	assert (HWCL_NormalizeAddress (list[0], "  hW://Host:26950  ") && !strcmp (list[0], "Host:26950"));
+	assert (HWCL_NormalizeAddress (list[0], " H2://Host ") && !strcmp (list[0], "H2://Host"));
+	assert (HWCL_NormalizeAddress (list[0], " Hw://hw://Host ") && !strcmp (list[0], "hw://Host"));
 	assert (HWCL_RecentServers (list, " hw://Host ", old) == 5);
 	assert (!strcmp (list[0], "Host") && !strcmp (list[1], "Other:123"));
 	assert (!strcmp (list[2], "two") && !strcmp (list[3], "Two") && !strcmp (list[4], "third"));
