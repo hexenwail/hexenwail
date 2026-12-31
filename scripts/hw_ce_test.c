@@ -348,22 +348,6 @@ static void test_start_unknown (void)
 }
 
 /* ------------------------------------------------------------------ */
-/* svc_update_effect                                                    */
-/* ------------------------------------------------------------------ */
-
-static void test_update (void)
-{
-	int before = dprintf_calls;
-	HWCL_ReportIgnoredUpdate (-1);
-	expect (dprintf_calls == before, "reported a handled update", -1);
-	HWCL_ReportIgnoredUpdate (16);
-	HWCL_ReportIgnoredUpdate (16);
-	expect (dprintf_calls == before + 1, "expected one report per type", 16);
-	HWCL_ReportIgnoredUpdate (200);
-	expect (dprintf_calls == before + 2, "missing unknown update report", 200);
-}
-
-/* ------------------------------------------------------------------ */
 /* svc_multieffect                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -391,7 +375,6 @@ int main (void)
 	test_start_fixed ();
 	test_start_bolts ();
 	test_start_unknown ();
-	test_update ();
 	test_multi ();
 
 	if (failures)

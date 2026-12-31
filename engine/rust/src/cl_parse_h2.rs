@@ -3312,6 +3312,79 @@ unsafe fn unknown_hw_service(command: i32) -> i32 {
 }
 
 /// # Safety
+/// Own the active MSG cursor and live effect and renderer pools on the
+/// client thread. Consume the entire wire update before borrowing a slot.
+#[cfg(feature = "cl_entities_hw")]
+#[no_mangle]
+pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
+    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    // SAFETY: MSG bounds both header bytes on the active packet.
+    let read_byte = || unsafe { byte() };
+    let idx = read_byte();
+    let wire = read_byte();
+    // The wire type determines the tail even for a stale slot or an
+    // unavailable renderer. Do not borrow the pool until it is complete.
+    let mut command = 0;
+    let mut extra = 0;
+    let mut value = 0.0;
+    let mut angles = [0.0; 3];
+    let mut origin = [0.0; 3];
+    // SAFETY: the selected MSG readers bound each scalar and set the
+    // sticky error on truncation. No other reader runs during decoding.
+    let read_coord = || unsafe { coord() };
+    let read_origin = || [read_coord(), read_coord(), read_coord()];
+    match wire {
+        // SAFETY: the scarab payload is a single MSG short.
+        49 => extra = unsafe { crate::msg_io::MSG_ReadShort() },
+        44 | 52 | 54 => {
+            command = read_byte();
+            if wire == 54 && command == 0 {
+                origin = read_origin();
+                extra = read_byte();
+            } else if wire != 54 && command & 1 != 0 {
+                value = read_coord();
+            } else {
+                // SAFETY: pitch and yaw use the same bounded cursor.
+                angles = unsafe { [-angle(), angle(), 0.0] };
+                if wire == 54 || command & 128 != 0 {
+                    origin = read_origin();
+                }
+            }
+        }
+        // PF_updateeffect sends just the header for all other types.
+        // Return the ID for the client's once-per-type diagnostic.
+        _ => return wire,
+    }
+    // SAFETY: no intervening packet or callback can reset the error.
+    if unsafe { crate::msg_io::msg_badread } != 0 {
+        return -1;
+    }
+    #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+    {
+        let kind = crate::cl_effect::HWCL_TranslateEffectType(wire);
+        // SAFETY: both vectors are local and the live slot is checked before use.
+        unsafe { crate::cl_effect::apply_update(idx, kind, command, value, &angles, &origin, extra); }
+    }
+    -1
+}
+
+/// # Safety
+/// The packet thread exclusively owns the per-session diagnostic bits.
+#[cfg(feature = "cl_entities_hw")]
+pub(crate) unsafe fn report_ignored_update(wire: u8) -> i32 {
+    static mut REPORTED: [u32; 8] = [0; 8];
+    let mask = 1u32 << (wire & 31);
+    // SAFETY: a wire byte selects one of eight words. Mark before calling out.
+    unsafe {
+        let word = &mut REPORTED[(wire >> 5) as usize];
+        if *word & mask != 0 { return 0; }
+        *word |= mask;
+    }
+    report!(Host_TryPacketDebug, c"HexenWorld: update_effect type %d carries no payload, ignored\n", wire as i32);
+    0
+}
+
+/// # Safety
 /// The client thread owns the reliable queue and the live client fields.
 /// The map name is terminated and checked host recovery is installed.
 #[cfg(feature = "cl_hw_serverdata")]

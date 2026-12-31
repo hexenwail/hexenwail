@@ -233,7 +233,8 @@ def main():
             "update_effect: PF_updateeffect grew a default arm; the client's "
             "'unknown type carries no payload' assumption no longer holds")
 
-    parse_upd = function_body(effects, "fn CL_UpdateHWEffect(")
+    parser = strip_comments(open(CL_PARSE, encoding="utf-8").read())
+    parse_upd = function_body(parser, "fn CL_UpdateHWEffect(")
     arms = re.findall(r"^\s*([\d |]+)=>", parse_upd, re.M)
     handled = {int(n) for arm in arms for n in arm.split("|")}
     expected = {nums[label] for label in set(u_write) | u_write_var}
@@ -284,7 +285,6 @@ def main():
     turn = function_body(pr, "static void PF_turneffect")
     t_size = sum(WRITE_SIZES[k] for k in WRITE_RE.findall(turn))
     t_size -= 1  # the svc byte itself is not payload
-    parser = strip_comments(open(CL_PARSE, encoding="utf-8").read())
     r_turn = rust_payload(parser, "fn CL_TurnHWEffect(")
     if t_size != r_turn:
         problems.append("turn_effect: writer puts %d bytes on the wire, "

@@ -633,7 +633,15 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 55 => if parse::CL_EndHWEffect() == 0 { return 0; },
                 62 => if parse::CL_TurnHWEffect() == 0 { return 0; },
                 // Server data, temp entities and remaining effects require C state adapters.
-                command @ (11 | 23 | 54 | 63 | 64) => {
+                63 => {
+                    let wire = parse::CL_UpdateHWEffect();
+                    if msg_badread != 0 { return 0; }
+                    if wire >= 0 {
+                        let status = parse::report_ignored_update(wire as u8);
+                        if status != 0 { return status; }
+                    }
+                }
+                command @ (11 | 23 | 54 | 64) => {
                     *next = command;
                     return 0;
                 }

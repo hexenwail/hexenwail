@@ -54,14 +54,6 @@ static qboolean HWCL_ParseStartEffect (const byte *packet, int packet_size)
 	return result.known_layout;
 }
 
-static void HWCL_ReportIgnoredUpdate (int wire_type)
-{
-	static byte reported[256];
-	if (HWCL_EffectReportOnce (reported, wire_type))
-		Con_DPrintf ("HexenWorld: update_effect type %d carries no payload, ignored\n",
-				wire_type);
-}
-
 static qboolean HWCL_CheckMultiEffect (int unknown)
 {
 	static byte reported[256];

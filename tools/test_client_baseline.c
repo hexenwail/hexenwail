@@ -869,7 +869,7 @@ static void hw_skipped_presentation (void)
 		switch (service) {
 		case 1: case 3: case 5: case 9: case 10: case 12: case 14: case 22: case 34: case 35:
 		case HW_SVC_DOWNLOAD:
-		case 55: case 62:
+		case 55: case 62: case 63:
 		case 37: case 38: case 40: case 42: case 43: case 45: case 46: case 47: case 48: case 49: case 50:
 		case 53: case 56: case 57: case 58: case 67: case 74:
 		case 6: case 8: case 16: case 18: case 19: case 20: case 26: case 29: case 31:
@@ -884,7 +884,6 @@ static void hw_skipped_presentation (void)
 		switch (service) {
 		case HW_SVC_DISCONNECT: case HW_SVC_SERVERDATA: case HW_SVC_TEMP_ENTITY:
 		case HW_SVC_START_EFFECT:
-		case HW_SVC_UPDATE_EFFECT:
 		case HW_SVC_MULTIEFFECT:
 			expected = service;
 		}
@@ -923,6 +922,36 @@ static void hw_skipped_presentation (void)
 		assert (HWCL_NextServerCommand (n + 1) == HW_SVC_SERVERDATA);
 		assert (!msg_badread && msg_readcount == n + 1);
 	}
+	/* Each update consumes its wire tail even without a matching live slot. */
+	static const byte updates[][3] = {
+		{49, 0, 5}, {44, 1, 6}, {52, 0, 6}, {52, 128, 12}, {54, 0, 11}, {54, 1, 12}
+	};
+	for (size_t i = 0; i < sizeof(updates)/sizeof(updates[0]); ++i) {
+		byte update[13] = {63, 255, updates[i][0], updates[i][1]};
+		int n = updates[i][2];
+		update[n] = HW_SVC_SERVERDATA;
+		diagnostic[0] = 0;
+		for (int cut = 1; cut < n; ++cut) {
+			packet_begin (update, cut);
+			assert (HWCL_NextServerCommand (cut) == -1 && msg_badread && !diagnostic[0]);
+		}
+		packet_begin (update, n + 1);
+		assert (HWCL_NextServerCommand (n + 1) == HW_SVC_SERVERDATA && !msg_badread && !diagnostic[0]);
+	}
+	byte ignored[] = {63, 1, 16, HW_SVC_SERVERDATA};
+	packet_begin (ignored, sizeof(ignored));
+	assert (HWCL_NextServerCommand (sizeof(ignored)) == HW_SVC_SERVERDATA);
+	assert (!strcmp (diagnostic, "HexenWorld: update_effect type 16 carries no payload, ignored\n"));
+	diagnostic[0] = 0;
+	packet_begin (ignored, sizeof(ignored));
+	assert (HWCL_NextServerCommand (sizeof(ignored)) == HW_SVC_SERVERDATA && !diagnostic[0]);
+	ignored[2] = 200;
+	packet_begin (ignored, sizeof(ignored));
+	cancel_print = 1;
+	int next;
+	assert (HWCL_TryNextCommand (sizeof(ignored), &hwcl_command_fields, &next) == 3);
+	assert (next == -1 && MSG_ReadByte () == HW_SVC_SERVERDATA && !msg_badread);
+	cancel_print = 0;
 	/* Two MIDI strings, one empty and one longer than MAX_QPATH. */
 	byte names[MAX_QPATH + 8];
 	memset (names, 'x', sizeof(names));
