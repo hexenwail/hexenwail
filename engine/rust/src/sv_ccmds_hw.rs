@@ -255,10 +255,10 @@ use crate::net_udp_hw::{
 };
 #[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
 extern "C" {
-    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const u8);
-    fn NET_AdrToString(a: *const u8) -> *const c_char;
-    fn NET_StringToAdr(s: *const c_char, a: *mut u8) -> c_int;
-    fn NET_BaseAdrToString(a: *const u8) -> *const c_char;
+    fn NET_SendPacket(length: c_int, data: *mut c_void, to: *const crate::NetAdrC);
+    fn NET_AdrToString(a: *const crate::NetAdrC) -> *const c_char;
+    fn NET_StringToAdr(s: *const c_char, a: *mut crate::NetAdrC) -> c_int;
+    fn NET_BaseAdrToString(a: *const crate::NetAdrC) -> *const c_char;
 }
 #[cfg(feature = "quakefs")]
 use crate::quakefs::{FS_FileExists, FS_Gamedir, FS_GetGamedir, FS_MakePath, FS_MakePath_BUF};

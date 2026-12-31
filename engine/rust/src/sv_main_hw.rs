@@ -1271,20 +1271,7 @@ extern "C" {
 /// spell it so the crate's declarations of the same functions agree.
 type CFile = c_void;
 
-#[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
-pub use crate::net_udp_hw::NetAdrC;
-#[cfg(all(not(feature = "net_udp_hw"), feature = "net_chan", any(unix, windows)))]
-pub use crate::net_chan::imp::NetAdrC;
-#[cfg(not(all(any(feature = "net_udp_hw", feature = "net_chan"), any(unix, windows))))]
-/// `netadr_t` from hexenworld/shared/net.h, as net_chan.rs spells it, for
-/// NET_SendPacket's declaration; the port reads only its ip, through the
-/// facts' netadr_ip.
-#[repr(C)]
-pub struct NetAdrC {
-    pub ip: [u8; 4],
-    pub port: u16,
-    pub pad: u16,
-}
+pub use crate::NetAdrC;
 
 /// sv_main.c's `char newname[80]`.
 const NEWNAME: usize = 80;
