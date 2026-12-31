@@ -15,9 +15,8 @@ use crate::server_client_h2::{map::MAX_QPATH, PRINT_NORMAL};
 use crate::sys_files::Sys_fopen;
 use core::ffi::{c_char, c_void, CStr};
 
-use crate::libc_ffi::ferror;
+use crate::libc_ffi::{CON_Printf, ferror};
 extern "C" {
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Key_WriteBindings(file: *mut c_void);
     fn PR_WriteJspSwitches(file: *mut c_void);
     fn PR_WriteJspSwitchesDone();

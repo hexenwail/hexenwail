@@ -15,9 +15,9 @@ use crate::sv_main_connect::print_client;
 use core::ffi::{c_char, CStr};
 
 use crate::libc_ffi::{q_snprintf, q_strcasecmp};
+use crate::libc_ffi::CON_Printf;
 extern "C" {
     static hostname: crate::cvar::CvarC;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
 
 #[forbid(unsafe_code)]
