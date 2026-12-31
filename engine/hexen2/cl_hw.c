@@ -591,11 +591,14 @@ static void HWCL_InitNet (void)
 	hwcl_net_initialized = true;
 }
 
-static void HWCL_SendConnect (void)
+static hwcl_connect_info_t HWCL_ConnectInfo (void)
 {
-	char data[512];
-	int length = HWCL_BuildConnect (data, Game_HasPortals (), cl_name.string,
-			(int)cl_playerclass.value, cl_color.integer, hw_spectator.string);
+	return (hwcl_connect_info_t){ cl_name.string, hw_spectator.string,
+		Game_HasPortals (), (int)cl_playerclass.value, cl_color.integer };
+}
+
+static void HWCL_SendConnect (int length, char *data)
+{
 	HWNET_SendPacket (length, data, &hwcl_server);
 }
 
@@ -614,7 +617,7 @@ static void HWCL_Handshake (qboolean start)
 		hwcl_state = hwcl_connecting;
 	}
 	status = HWCL_TryHandshake (&hwcl_handshake, realtime, start,
-			HWCL_SendConnect, HWCL_ServerAddress);
+			HWCL_ConnectInfo, HWCL_SendConnect, HWCL_ServerAddress);
 	if (status < 0)
 		Host_Error ("No HexenWorld response after 15 seconds; check server address, port and firewall");
 	Host_Propagate (status);

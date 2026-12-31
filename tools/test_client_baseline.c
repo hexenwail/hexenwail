@@ -1550,10 +1550,24 @@ static void reliable_commands (void)
 }
 
 static int sent_connect, cancel_connect;
-static void send_connect (void)
+static hwcl_connect_info_t connect_values = {"first", "", 0, 1, 0};
+static int info_reads, connect_length;
+static char connect_wire[512];
+
+static hwcl_connect_info_t connect_info (void)
+{
+	info_reads++;
+	return connect_values;
+}
+
+static void send_connect (int length, char *data)
 {
 	assert (!diagnostic[0]);
 	if (cancel_connect) Host_EndGame ("send cancelled");
+	assert (length > 0 && (size_t)length < sizeof(connect_wire) && !memchr (data, 0, length));
+	memcpy (connect_wire, data, length);
+	connect_wire[length] = 0;
+	connect_length = length;
 	sent_connect++;
 }
 
@@ -1565,9 +1579,10 @@ static const char *server_address (void)
 static int poll_handshake (hwcl_handshake_t *state, double now, int start)
 {
 	extern char retry_notice[112];
-	sent_connect = 0;
+	info_reads = sent_connect = 0;
 	diagnostic[0] = retry_notice[0] = 0;
-	int result = HWCL_TryHandshake (state, now, start, send_connect, server_address);
+	int result = HWCL_TryHandshake (state, now, start, connect_info, send_connect, server_address);
+	assert (info_reads == sent_connect);
 	assert (result <= 0);
 	if (!sent_connect) {
 		assert (!diagnostic[0] && !retry_notice[0]);
@@ -1585,8 +1600,11 @@ static void hw_handshake_deadlines (void)
 {
 	hwcl_handshake_t state = {0};
 	assert (poll_handshake (&state, 100, true) == 1);
+	assert (strstr (connect_wire, "\\name\\first\\"));
+	connect_values.name = "second";
 	assert (poll_handshake (&state, 105, false) == 0);
 	assert (poll_handshake (&state, 105.25, false) == 2);
+	assert (strstr (connect_wire, "\\name\\second\\"));
 	assert (poll_handshake (&state, 110.25, false) == 0);
 	assert (poll_handshake (&state, 110.5, false) == 3);
 	assert (poll_handshake (&state, 115, false) == 0);
@@ -1603,18 +1621,18 @@ static void hw_handshake_deadlines (void)
 	extern const char *cancel_loading_status;
 	diagnostic[0] = 0;
 	cancel_connect = 1;
-	assert (HWCL_TryHandshake (&state, 300, true, send_connect, server_address) == 3);
+	assert (HWCL_TryHandshake (&state, 300, true, connect_info, send_connect, server_address) == 3);
 	assert (!diagnostic[0] && !sent_connect);
 	cancel_connect = 0;
 	cancel_print = 1;
-	assert (HWCL_TryHandshake (&state, 301, true, send_connect, server_address) == 3);
+	assert (HWCL_TryHandshake (&state, 301, true, connect_info, send_connect, server_address) == 3);
 	assert (!diagnostic[0] && sent_connect == 1);
 	cancel_print = 0;
 	cancel_loading_status = "Connecting to 127.0.0.1:26950...";
-	assert (HWCL_TryHandshake (&state, 302, true, send_connect, server_address) == 3);
+	assert (HWCL_TryHandshake (&state, 302, true, connect_info, send_connect, server_address) == 3);
 	diagnostic[0] = 0;
 	cancel_loading_status = "Connecting to 127.0.0.1:26950... (retry 1)";
-	assert (HWCL_TryHandshake (&state, 308, false, send_connect, server_address) == 3);
+	assert (HWCL_TryHandshake (&state, 308, false, connect_info, send_connect, server_address) == 3);
 	cancel_loading_status = NULL;
 	assert (poll_handshake (&state, 309, false) == 0);
 }
@@ -1892,24 +1910,57 @@ static void hw_stufftext (void)
 	cancel_loading_status = NULL;
 }
 
+static void hw_recent_servers (void)
+{
+	char list[HW_MAX_SERVERS][HW_ADDRESS_MAX + 1];
+	char limit[HW_ADDRESS_MAX + 2];
+	const char *bad[] = {"", "  ", "hw://  ", "a;b", "a\"b", "a\tb", "a\177", "a\200"};
+	const char *old[] = {"host", " HW://Other:123 ", "bad;join", "HOST", "", "two", "Two", "third"};
+	const char *full[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
+	memset (limit, 'x', sizeof(limit));
+	limit[HW_ADDRESS_MAX + 1] = 0;
+	assert (!HWCL_NormalizeAddress (list[0], limit));
+	limit[HW_ADDRESS_MAX] = 0;
+	assert (HWCL_NormalizeAddress (list[0], limit) && !strcmp (list[0], limit));
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		assert (!HWCL_NormalizeAddress (list[0], bad[i]));
+		assert (!HWCL_RecentServers (list, bad[i], old));
+	}
+	assert (HWCL_NormalizeAddress (list[0], "  hW://Host:26950  ") && !strcmp (list[0], "Host:26950"));
+	assert (HWCL_NormalizeAddress (list[0], " H2://Host ") && !strcmp (list[0], "H2://Host"));
+	assert (HWCL_NormalizeAddress (list[0], " Hw://hw://Host ") && !strcmp (list[0], "hw://Host"));
+	assert (HWCL_RecentServers (list, " hw://Host ", old) == 5);
+	assert (!strcmp (list[0], "Host") && !strcmp (list[1], "Other:123"));
+	assert (!strcmp (list[2], "two") && !strcmp (list[3], "Two") && !strcmp (list[4], "third"));
+	assert (HWCL_RecentServers (list, "new", full) == HW_MAX_SERVERS);
+	assert (!strcmp (list[0], "new"));
+	for (int i = 1; i < HW_MAX_SERVERS; i++) assert (!strcmp (list[i], full[i - 1]));
+}
+
 static void hw_connect_packet (void)
 {
-	char packet[512], long_value[96];
+	hwcl_handshake_t state = {0};
+	char long_value[96];
+	const char *packet = connect_wire;
 	const char expected[] = "\377\377\377\377connect 1 \"\\name\\A\200B\\playerclass\\5"
 		"\\topcolor\\10\\bottomcolor\\2\\*cap\\A\"\n";
 	const char *off[] = {"", "0"};
 	for (int i = 0; i < 2; ++i) {
-		int n = HWCL_BuildConnect (packet, 1, "A\\\200\"B", 5, 0x1a2, off[i]);
-		assert (n == sizeof(expected) - 1 && !memcmp (packet, expected, sizeof(expected)));
+		connect_values = (hwcl_connect_info_t){"A\\\200\"B", off[i], 1, 5, 0x1a2};
+		assert (poll_handshake (&state, 100, true) == 1);
+		assert (connect_length == sizeof(expected) - 1 && !memcmp (packet, expected, sizeof(expected)));
 	}
-	HWCL_BuildConnect (packet, 0, "p", -1, 0, "\\\"");
+	connect_values = (hwcl_connect_info_t){"p", "\\\"", 0, -1, 0};
+	assert (poll_handshake (&state, 106, false) == 2);
 	assert (!strcmp (packet, "\377\377\377\377connect 0 \"\\name\\p\\playerclass\\-1"
 		"\\topcolor\\0\\bottomcolor\\0\\spectator\\\\*cap\\A\"\n"));
 	memset (long_value, 'x', sizeof(long_value));
 	long_value[0] = '\\';
 	long_value[1] = '"';
 	long_value[sizeof(long_value) - 1] = 0;
-	HWCL_BuildConnect (packet, 0, long_value, 1, 0, long_value);
+	connect_values = (hwcl_connect_info_t){long_value, long_value, 0, 1, 0};
+	assert (poll_handshake (&state, 112, false) == 3);
+	connect_values = (hwcl_connect_info_t){"first", "", 0, 1, 0};
 	const char *name = strstr (packet, "\\name\\");
 	const char *spec = strstr (packet, "\\spectator\\");
 	assert (name && strspn (name + 6, "x") == 31);
@@ -3017,6 +3068,7 @@ int main (void)
 	reliable_commands ();
 	hw_handshake_deadlines ();
 	hw_connect_packet ();
+	hw_recent_servers ();
 	hw_connectionless_replies ();
 	hw_stufftext ();
 	hw_server_settings ();
