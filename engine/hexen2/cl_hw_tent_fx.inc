@@ -243,15 +243,11 @@ static void HWCL_TEntMuzzle (int type, hwcl_explosion_t *ex)
 _Static_assert (HWM_STSUNSF1 == 57 && HWM_STSUNSF2 == 58 && HWM_STSUNSF3 == 59 &&
 		HWM_STSUNSF4 == 60 && HWM_STICE == 84 && HWM_STLGHTNG == 85 && HWM_STCLRBM == 86,
 		"cl_tent.rs generated stream layers");
-enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM_CHAIN };
 _Static_assert (HWTE_STREAM_SUNSTAFF1 == 26 && HWTE_STREAM_SUNSTAFF2 == 27 &&
 		HWTE_STREAM_LIGHTNING == 28 && HWTE_STREAM_COLORBEAM == 29 &&
 		HWTE_STREAM_ICECHUNKS == 30 && HWCL_STREAM_ATTACHED == 16, "cl_tent.rs beam profiles");
 typedef int (*hwcl_submit_beam_fn)(int, int, int, int, float, int, qmodel_t *const *,
 		const vec3_t, const vec3_t, const vec3_t);
-extern int HWCL_TryBeam (int profile, int ent, int tag, const vec3_t source, const vec3_t dest,
-		const vec3_t attach_origin, int *created, int (*draw)(void),
-		int valid, hwcl_submit_beam_fn submit);
 
 static int HWCL_SubmitBeam (int type, int ent, int flags, int tag, float duration,
 		int skin, qmodel_t *const models[4],
@@ -263,9 +259,6 @@ static int HWCL_SubmitBeam (int type, int ent, int flags, int tag, float duratio
 	return true;
 }
 
-_Static_assert (HWBEAM_POWER == 1 && HWBEAM_CUBE == 3, "cl_tent.rs sunstaff profiles");
-
-_Static_assert (HWBEAM_STORM == 4, "cl_tent.rs storm profile");
 extern int HWCL_TryReadStorm (int (*read_short)(void), double dt, int (*draw)(void),
 		hwcl_submit_beam_fn submit);
 
@@ -474,14 +467,7 @@ extern int HWCL_TryReadChunks (int type, int (*point)(vec3_t), int (*byte_read)(
 
 extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
 		int (*read_ok)(void), int (*draw)(void),
-		int (*emit)(int, int, const vec3_t, const vec3_t, int *),
-		double now);
-
-static int HWCL_EmitBurstBolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
-{
-	return HWCL_TryBeam (HWBEAM_BURST, ent, tag, source, dest, NULL, created, rand,
-			ent >= 0 && ent < HWCL_MAX_ENTITIES, HWCL_SubmitBeam);
-}
+		hwcl_submit_beam_fn submit, double now);
 
 _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 		HWANIM_FIREBALL == 5 && HWANIM_SUNBALL == 6 && HWEX_ROTATE == 1 &&
@@ -595,7 +581,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_LIGHTNINGEXPLODE:
 		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
 				HWCL_EffectReadOK, rand,
-				HWCL_EmitBurstBolt, cl.time));
+				HWCL_SubmitBeam, cl.time));
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -679,7 +665,6 @@ static void HWCL_TEntEffect (int type)
 	}
 }
 
-_Static_assert (HWBEAM_SUN == 0 && HWBEAM_CHAIN == 5, "cl_tent.rs variable beam profiles");
 extern int HWCL_TryReadBeam (int type, int entity_limit, int (*read_short)(void), int (*read_ok)(void),
 		int (*read_byte)(void), int (*read_point)(vec3_t),
 		int (*draw)(void), hwcl_submit_beam_fn submit,

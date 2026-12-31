@@ -188,8 +188,7 @@ extern "C" fn try_read_cube_beam(
     sunstaff_trail(dest, source);
     // A visible target still gets sound and trail for an invalid source.
     // Let try_beam consume the skin draw even when lookup is forbidden.
-    let valid = (0..crate::cl_parse_h2::HW_MAX_ENTITIES as i32).contains(&cube_id);
-    try_beam(3, cube_id, 0, source, dest, None, &mut 0, draw, valid as i32, submit)
+    try_beam(3, cube_id, 0, source, dest, None, &mut 0, draw, submit)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -210,7 +209,7 @@ extern "C" fn try_read_lightning_burst(
     kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
     read_ok: extern "C" fn() -> i32,
     draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
+    submit: SubmitBeam,
     now: f64,
 ) -> i32 {
     let mut pos = [0.0; 3];
@@ -229,7 +228,7 @@ extern "C" fn try_read_lightning_burst(
         _ => unreachable!(),
     };
     if visible {
-        let status = try_lightning_burst(kind, entity, &mut pos, draw, emit);
+        let status = try_lightning_burst(kind, entity, &mut pos, draw, submit);
         if status != 0 { return status; }
     }
     if kind != 50 { return 0; }
@@ -241,7 +240,7 @@ extern "C" fn try_read_lightning_burst(
 #[cfg(feature = "cl_hw_serverdata")]
 fn try_lightning_burst(
     kind: i32, entity: i32, origin: &mut Vec3, draw: extern "C" fn() -> i32,
-    emit: extern "C" fn(i32, i32, &Vec3, &Vec3, &mut i32) -> i32,
+    submit: SubmitBeam,
 ) -> i32 {
     let status = hw_sound(0, effect_sound(kind, 0, || draw()), origin);
     if status != 0 { return status; }
@@ -265,7 +264,7 @@ fn try_lightning_burst(
         // Refusal ends only this burst. Cancellation also stops the
         // sword's follow-up flash and explosion sound.
         let mut created = 0;
-        let status = emit(entity, tag, &source, &dest, &mut created);
+        let status = try_beam(2, entity, tag, &source, &dest, None, &mut created, draw, submit);
         if status != 0 { return status; }
         if created == 0 { break; }
     }
@@ -1566,7 +1565,7 @@ extern "C" fn try_read_storm(
         let dest = [x, y, origin[2] + 128.0];
         let mut created = 0;
         let status = try_beam(4, entity, tag, &source, &dest, Some(&origin),
-                              &mut created, draw, 1, submit);
+                              &mut created, draw, submit);
         if status != 0 { return status; }
         if created == 0 { break; }
     }
@@ -2014,7 +2013,7 @@ extern "C" fn try_read_spell_impact(
         if effect_origin(ent, &mut pos) {
             let status = hw_sound(0, 14, &mut pos);
             if status != 0 { return status; }
-            return try_beam(1, ent, 0, source, dest, None, &mut 0, draw, 1, submit);
+            return try_beam(1, ent, 0, source, dest, None, &mut 0, draw, submit);
         }
     }
     0
@@ -2467,11 +2466,11 @@ type SubmitBeam = extern "C" fn(
 // Generated beams use the same models as wire streams, but chain and
 // burst lightning have different lifetimes despite sharing a stream type.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryBeam"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_TryBeam")]
 extern "C" fn try_beam(
     profile: i32, entity: i32, tag: i32, source: &Vec3, dest: &Vec3, attachment: Option<&Vec3>,
     created: &mut i32, draw: extern "C" fn() -> i32,
-    valid: i32, submit: SubmitBeam,
+    submit: SubmitBeam,
 ) -> i32 {
     *created = 0;
     let (kind, duration, attached, skin) = match profile {
@@ -2486,7 +2485,7 @@ extern "C" fn try_beam(
     let flags = tag + if attached { stream::ATTACHED } else { 0 };
     // Rejected source keys still consume the cube skin draw, but must
     // not touch the model cache.
-    if valid == 0 { return 0; }
+    if !(0..crate::cl_parse_h2::HW_MAX_ENTITIES as i32).contains(&entity) { return 0; }
     let mut models = [core::ptr::null_mut(); 4];
     let layers = stream_layers(kind);
     for (index, model) in models.iter_mut().take(layers.len()).enumerate() {
@@ -3156,7 +3155,7 @@ extern "C" fn try_read_beam(
         let tag = tag as i32;
         let mut created = 0;
         let status = try_beam(profile, entity, tag, &pair[0], &pair[1], attachment,
-                              &mut created, draw, 1, submit);
+                              &mut created, draw, submit);
         if status != 0 { return status; }
         if created == 0 { break; }
         if kind == 81 {

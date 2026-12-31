@@ -499,22 +499,6 @@ int HWCL_EntityStateOrigin (int ent, vec3_t origin)
 	return true;
 }
 
-static int burst_stop, burst_count;
-static vec3_t burst_source[10], burst_dest[10];
-static int capture_bolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
-{
-	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10)
-	{
-		burst_count = -1;
-		return 0;
-	}
-	VectorCopy (source, burst_source[tag]);
-	VectorCopy (dest, burst_dest[tag]);
-	++burst_count;
-	*created = tag != burst_stop;
-	return 0;
-}
-
 /* Snapshot every entity as it is linked; test 18 proves none of them is
  * written again before the frame is drawn. */
 static entity_t link_snap[MAX_VISEDICTS];
@@ -1022,6 +1006,29 @@ static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 	return HWCL_TryGrenadeFragment (ex, 100, rising, grenade_draw, RAND_MAX);
 }
 
+static int burst_stop, burst_count;
+static vec3_t burst_source[10], burst_dest[10];
+static int capture_bolt (int type, int ent, int flags, int tag, float duration,
+		int skin, qmodel_t *const models[4], const vec3_t source,
+		const vec3_t dest, const vec3_t attachment)
+{
+	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10 ||
+			type != HWTE_STREAM_LIGHTNING || flags != tag || duration != .5f ||
+			skin || !models[0] || attachment)
+	{
+		burst_count = -1;
+		return 0;
+	}
+	VectorCopy (source, burst_source[tag]);
+	VectorCopy (dest, burst_dest[tag]);
+	++burst_count;
+	return tag != burst_stop;
+}
+
+enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM_CHAIN };
+extern int HWCL_TryBeam (int profile, int ent, int tag, const vec3_t source, const vec3_t dest,
+		const vec3_t attach_origin, int *created, int (*draw)(void), hwcl_submit_beam_fn submit);
+
 static void test_effects (void)
 {
 	static const int bad_ents[] = {-1, -32768, 0, HWCL_MAX_ENTITIES,
@@ -1052,7 +1059,7 @@ static void test_effects (void)
 		int created;
 		expect (!HWCL_TryBeam (beams[i].profile, 5, beams[i].tag, start, end,
 			(beams[i].flags & 16) ? start : NULL, &created, rand,
-			1, HWCL_SubmitBeam) && created &&
+			HWCL_SubmitBeam) && created &&
 			stream_layers[0] == HWCL_TEntModel (primary[type - HWTE_STREAM_SUNSTAFF1]),
 			"generated stream primary model", type);
 		expect (last_stream_type == type && last_stream_tag == beams[i].tag &&
@@ -1074,7 +1081,7 @@ static void test_effects (void)
 		cancel_model = 3;
 		int created;
 		int status = HWCL_TryBeam (power ? HWBEAM_POWER : HWBEAM_SUN, 5, 1,
-				vec3_origin, vec3_origin, NULL, &created, rand, 1, HWCL_SubmitBeam);
+				vec3_origin, vec3_origin, NULL, &created, rand, HWCL_SubmitBeam);
 		cancel_model = 0;
 		expect (!created && !stream_calls && status == 3,
 				"cancelled layer never publishes a beam", power);
