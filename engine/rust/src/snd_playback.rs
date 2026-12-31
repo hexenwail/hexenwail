@@ -26,9 +26,9 @@ type Vector = [f32; 3];
 // Keep the same double-precision libm calls as the C mixer.
 use crate::libm_math::{atan2, cos, sin, sqrt};
 use crate::c_rand as rand;
+use crate::libc_ffi::atoi;
 extern "C" {
     fn strtol(value: *const c_char, end: *mut *mut c_char, base: i32) -> core::ffi::c_long;
-    fn atoi(value: *const c_char) -> i32;
 }
 
 // platform_audio links the registered list. The client performs Init and

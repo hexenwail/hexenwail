@@ -22,6 +22,7 @@ use crate::Text;
 type GetArg = unsafe extern "C" fn(c_int, *mut c_void) -> Text;
 use crate::print_flags::PRINT_DEVEL;
 use crate::shared_consts::CVAR_ARCHIVE;
+use crate::libc_ffi::fclose;
 const FS_QUAKE_NONE: c_int = 0;
 
 extern "C" {
@@ -510,7 +511,6 @@ pub unsafe extern "C" fn UTF8_ToQuake(dst: *mut c_char, maxbytes: usize, src: Te
 extern "C" {
     #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: Text, mode: Text) -> *mut c_void;
-    fn fclose(f: *mut c_void) -> c_int;
     fn fseek(f: *mut c_void, offset: c_long, origin: c_int) -> c_int;
     fn ftell(f: *mut c_void) -> c_long;
     fn fread(buf: *mut c_void, size: usize, n: usize, f: *mut c_void) -> usize;
