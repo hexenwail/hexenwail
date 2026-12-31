@@ -93,9 +93,8 @@ extern "C" {
     static mut host_client: *mut u8;
     static mut sv_player: *mut u8;
     static mut SpectatorThink: c_int;
-    fn EDICT_NUM(n: c_int) -> *mut u8;
-    fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
 }
+use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT};
 
 #[forbid(unsafe_code)]
 mod replay {

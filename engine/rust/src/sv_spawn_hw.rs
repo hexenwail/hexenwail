@@ -302,7 +302,6 @@ extern "C" {
     fn PR_SetEngineString(s: *const c_char) -> c_int;
     fn PR_LoadProgs();
     fn Host_LoadHWStrings() -> c_int;
-    fn EDICT_NUM(n: c_int) -> *mut u8;
     fn Mod_ClearAll();
     fn Mod_ForName(name: *const c_char, crash: c_int) -> *mut u8;
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
@@ -311,7 +310,7 @@ extern "C" {
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
 }
-use crate::libc_ffi::{CON_Printf, memset, PR_GetString, q_snprintf, strcmp};
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, memset, PR_GetString, q_snprintf, strcmp};
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
     // SAFETY: the linked C target provides an immutable, layout-matched
