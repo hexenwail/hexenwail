@@ -2220,14 +2220,21 @@ static void precache_lists (void)
 	char reply[40];
 	int dirty = 0;
 
-	HWCL_BuildSignon (reply, HWCL_SOUNDLIST, 7, 0);
-	assert (!strcmp (reply, "soundlist 7 0"));
-	HWCL_BuildSignon (reply, HWCL_MODELLIST, -2147483647 - 1, -2147483647 - 1);
-	assert (!strcmp (reply, "modellist -2147483648 -2147483648"));
-	HWCL_BuildSignon (reply, HWCL_PRESPAWN, 7, 0);
-	assert (!strcmp (reply, "prespawn 7 0"));
-	HWCL_BuildSignon (reply, HWCL_BEGIN, 7, 0);
-	assert (!strcmp (reply, "begin 7"));
+	static const byte expected[] = "\004soundlist 7 0\0\004modellist 7 0\0\004prespawn 7 0\0\004begin 7";
+	byte data[sizeof(expected)];
+	sizebuf_t queue;
+	SZ_Init (&queue, data, sizeof(data));
+	HWCL_SendSignon (&queue, HWCL_SOUNDLIST, 7);
+	HWCL_SendSignon (&queue, HWCL_MODELLIST, 7);
+	HWCL_SendSignon (&queue, HWCL_PRESPAWN, 7);
+	HWCL_SendSignon (&queue, HWCL_BEGIN, 7);
+	assert (queue.cursize == sizeof(expected) && !memcmp (data, expected, sizeof(expected)));
+
+	byte extreme[] = {0, 0, 0, 0, 0, 0, 0, 0, 128, svc_nop};
+	packet_begin (extreme, sizeof(extreme));
+	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, -2147483647 - 1, reply));
+	assert (!strcmp (reply, "modellist -2147483648 -2147483648") && MSG_ReadByte () == svc_nop);
+	dirty = 0;
 
 	packet_begin (legacy, sizeof(legacy));
 	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, reply) == 3);

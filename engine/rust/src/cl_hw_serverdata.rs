@@ -525,8 +525,7 @@ pub enum SignonStep {
 /// # Safety
 /// The caller supplies an exclusive 40-byte buffer and a local signon step,
 /// never a wire opcode. Even two signed 32-bit fields fit with the terminator.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_BuildSignon(
+unsafe fn build_signon(
     reply: *mut c_char, step: SignonStep, server: c_int, offset: c_int,
 ) {
     let format: &[u8] = match step {
@@ -537,6 +536,21 @@ pub unsafe extern "C" fn HWCL_BuildSignon(
     };
     // SAFETY: the 40-byte output holds the selected format and two integers.
     unsafe { q_snprintf(reply, 40, format.as_ptr().cast(), server, offset) };
+}
+
+/// # Safety
+/// The client thread owns the live netchan queue and supplies a local step.
+/// The command stays on the stack through both reliable buffer reservations.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_SendSignon(
+    message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int,
+) {
+    let mut reply = [0; 40];
+    // SAFETY: the local output is disjoint from the queue and terminated.
+    unsafe {
+        build_signon(reply.as_mut_ptr(), step, server, 0);
+        crate::msg_io::MSG_WriteStringCmd(message, reply.as_ptr());
+    }
 }
 
 // Chunks can populate sparse rows before publishing the final count. Clear
@@ -584,7 +598,7 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     if unsafe { msg_badread } != 0 { return 0; }
     if continuation != 0 {
         let step = if models_dirty.is_null() { SignonStep::SoundList } else { SignonStep::ModelList };
-        unsafe { HWCL_BuildSignon(reply, step, server, continuation) };
+        unsafe { build_signon(reply, step, server, continuation) };
         return 0;
     }
     count.max(index)

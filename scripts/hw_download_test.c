@@ -56,8 +56,23 @@ typedef unsigned char byte;
 /* ------------------------------------------------------------------ */
 
 static char	rec_console[16384];
-static char	rec_stringcmd[16][128];
-static int	rec_stringcmd_count;
+static byte reliable[2048];
+static struct { sizebuf_t message; } hwcl_netchan;
+
+void Sys_Error (const char *fmt, ...)
+{
+	va_list ap;
+	va_start (ap, fmt);
+	vfprintf (stderr, fmt, ap);
+	va_end (ap);
+	abort ();
+}
+
+void CON_Printf (unsigned flags, const char *fmt, ...)
+{
+	(void)flags;
+	Sys_Error ("unexpected reliable buffer diagnostic: %s", fmt);
+}
 static int	rec_disconnects;
 /* The loading plaque's line, last set.  64 bytes, as scr_loadstatus in
  * engine/h2shared/scr_loading.inc: what does not fit is cut there too. */
@@ -80,7 +95,7 @@ static int	rec_invalidate_renames;	/* rec_renames at the last of them */
 static void rec_reset (void)
 {
 	rec_console[0] = 0;
-	rec_stringcmd_count = 0;
+	hwcl_netchan.message = (sizebuf_t){ .data = reliable, .maxsize = sizeof(reliable) };
 	rec_disconnects = 0;
 	rec_status[0] = 0;
 	rec_status_sets = 0;
@@ -102,16 +117,24 @@ static qboolean console_said (const char *needle)
 	return strstr (rec_console, needle) != NULL;
 }
 
+static int command_count (const char *needle)
+{
+	int matches = 0;
+	const byte *end = reliable + hwcl_netchan.message.cursize;
+	for (const byte *p = reliable; p < end; )
+	{
+		if (*p++ != 4 || !memchr (p, 0, end - p))
+			Sys_Error ("malformed reliable string command");
+		if (!needle || strstr ((const char *)p, needle))
+			matches++;
+		p += strlen ((const char *)p) + 1;
+	}
+	return matches;
+}
+
 static qboolean sent_cmd (const char *needle)
 {
-	int i;
-
-	for (i = 0; i < rec_stringcmd_count; i++)
-	{
-		if (strstr (rec_stringcmd[i], needle))
-			return true;
-	}
-	return false;
+	return command_count (needle) != 0;
 }
 
 static int count_char (const char *text, char needle)
@@ -238,8 +261,7 @@ static void SCR_SetLoadingStatus (const char *fmt, ...)
 
 static void HWCL_StringCmd (const char *cmd)
 {
-	if (rec_stringcmd_count < (int)(sizeof(rec_stringcmd) / sizeof(rec_stringcmd[0])))
-		q_strlcpy (rec_stringcmd[rec_stringcmd_count++], cmd, sizeof(rec_stringcmd[0]));
+	MSG_WriteStringCmd (&hwcl_netchan.message, cmd);
 }
 
 static void HWCL_Disconnect (void) { rec_disconnects++; }
@@ -539,11 +561,11 @@ static void test_name_safety (void)
 
 	stub_fs_fileexists = 1;
 	CHECK (HWCL_CheckOrDownloadFile (NAME_LONGEST_OK), "cached file stalled the walk");
-	CHECK (!rec_stringcmd_count && !hwcl_transfer.name[0] && !hwcl_transfer.tempname[0],
+	CHECK (!command_count (NULL) && !hwcl_transfer.name[0] && !hwcl_transfer.tempname[0],
 		"cached file started a transfer");
 	stub_fs_fileexists = 0;
 	CHECK (!HWCL_CheckOrDownloadFile (NAME_LONGEST_OK), "missing file was skipped");
-	CHECK (rec_stringcmd_count == 1 && !strcmp (rec_stringcmd[0], "download " NAME_LONGEST_OK),
+	CHECK (command_count (NULL) == 1 && !strcmp ((const char *)reliable + 1, "download " NAME_LONGEST_OK),
 		"maximum-length request was not sent intact");
 	CHECK (!strcmp (hwcl_transfer.name, NAME_LONGEST_OK) &&
 		!strcmp (hwcl_transfer.tempname, NAME_LONGEST_OK ".tmp"), "download paths were truncated");
@@ -1075,8 +1097,8 @@ static void test_walk_requests (void)
 	 * "Refusing to download unsafe path" for every brush model in the map. */
 	CHECK (!console_said ("Refusing to download unsafe path"),
 		"the walk ran inline brush models through the name check");
-	CHECK (rec_stringcmd_count == 1, "the walk sent %d commands, expected 1",
-		rec_stringcmd_count);
+	CHECK (command_count (NULL) == 1, "the walk sent %d commands, expected 1",
+		command_count (NULL));
 
 	/* The walk resumes after the file it just handled, not from the top. */
 	rec_reset ();
@@ -1113,7 +1135,7 @@ static void test_walk_requests (void)
 		"the sound walk did not prefix the path");
 	rec_reset ();
 	feed_block (-1, 0, NULL, 0);
-	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download sound/misc/last.wav"),
+	CHECK (command_count (NULL) == 1 && sent_cmd ("download sound/misc/last.wav"),
 		"a refused sound did not resume at the next populated slot");
 	rec_reset ();
 	feed_block (-1, 0, NULL, 0);
@@ -1136,7 +1158,7 @@ static void test_walk_requests (void)
 	rec_reset ();
 	HWCL_RequestNextDownload ();
 	CHECK (console_said ("Refusing to download unsafe path"), "long sound was not rejected");
-	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download sound/misc/next.wav"),
+	CHECK (command_count (NULL) == 1 && sent_cmd ("download sound/misc/next.wav"),
 		"sound walk did not resume after the missing and oversized entries");
 	rec_reset ();
 	HWCL_RequestNextDownload ();
@@ -1171,7 +1193,7 @@ static void test_skin_walk (void)
 	feed_block (-1, 0, NULL, 0);
 	CHECK (!hwcl_player_presentation[2].translation_dirty, "refusal invalidated skin translation");
 	CHECK (console_said ("Refusing to download unsafe path"), "overlong skin was truncated");
-	CHECK (rec_stringcmd_count == 1 && sent_cmd ("download skins/base.pcx"),
+	CHECK (command_count (NULL) == 1 && sent_cmd ("download skins/base.pcx"),
 		"skin walk did not resume at the final player's default skin");
 	CHECK (hwcl_transfer.cursor == 32, "skin cursor lost the final player");
 	rec_reset ();
@@ -1179,11 +1201,11 @@ static void test_skin_walk (void)
 	CHECK (hwcl_player_presentation[31].translation_dirty && !hwcl_player_presentation[30].translation_dirty,
 		"skin completion did not invalidate exactly the final slot");
 	unlink (tmppath ("skins/base.pcx"));
-	CHECK (rec_signon_finishes == 1 && !rec_stringcmd_count, "skin walk restarted at the end");
+	CHECK (rec_signon_finishes == 1 && !command_count (NULL), "skin walk restarted at the end");
 	rec_reset ();
 	cl.scores = NULL;
 	HWCL_SkinNextDownload ();
-	CHECK (rec_signon_finishes == 1 && !rec_stringcmd_count, "absent scores stalled signon");
+	CHECK (rec_signon_finishes == 1 && !command_count (NULL), "absent scores stalled signon");
 	cl.scores = test_scores;
 
 	rec_reset ();

@@ -230,7 +230,7 @@ static void HWCL_FinishSignon (void);
 
 static void HWCL_FinishSignon (void)
 {
-	HWCL_SendSignon (HWCL_BEGIN);
+	HWCL_SendSignon (&hwcl_netchan.message, HWCL_BEGIN, hwcl_servercount);
 	if (!cl.worldmodel)
 		Host_Error ("HexenWorld signon without a world map");
 	cls.signon = SIGNONS;
@@ -327,7 +327,7 @@ static void HWCL_ParseServerData (void)
 			hwcl_protocol, data.gamedir, data.levelname, data.player,
 			data.spectator ? ", spectator" : "");
 	SCR_SetLoadingStatus ("Receiving sound list");
-	HWCL_SendSignon (HWCL_SOUNDLIST);
+	HWCL_SendSignon (&hwcl_netchan.message, HWCL_SOUNDLIST, hwcl_servercount);
 }
 
 static void HWCL_ParsePacketEntities (qboolean delta)
