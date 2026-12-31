@@ -535,7 +535,7 @@ pub(crate) unsafe fn report_install(
 
 // Limits count emitted bytes, not skipped separators or quotes.
 #[forbid(unsafe_code)]
-fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) {
+fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) -> usize {
     let mut used = 0;
     for &b in src.to_bytes() {
         if used == dst.len() - 1 { break; }
@@ -545,6 +545,7 @@ fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) {
         }
     }
     dst[used] = 0;
+    used
 }
 
 /// # Safety
@@ -560,35 +561,60 @@ pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
     1
 }
 
+fn color_components(packed: c_int) -> (c_int, c_int) {
+    ((packed >> 4) & 15, packed & 15)
+}
+
 /// # Safety
-/// The client thread supplies a terminated class or color key. Decimal
-/// values need no userinfo filtering, so format directly into the command.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_SetInfoNumber(key: *const c_char, value: c_int) {
+/// Run on the client thread with a fixed class or color key.
+unsafe fn set_info_number(key: &core::ffi::CStr, value: c_int) {
+    // SAFETY: check the live channel before formatting each command.
+    let message = unsafe { HWCL_ReliableMessage() };
+    if message.is_null() { return; }
     let mut line = [0; 40];
     // SAFETY: the longest key and signed decimal each need at most 11 bytes.
     unsafe {
-        q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%d\"".as_ptr(), key, value);
-        HWCL_ForwardCommand(line.as_ptr());
+        q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%d\"".as_ptr(), key.as_ptr(), value);
+        crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr());
     }
 }
 
 /// # Safety
-/// The client thread supplies a fixed userinfo key and terminated value.
+/// The client thread owns the current connection.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_SetPlayerClass(class: c_int) {
+    // SAFETY: the static key survives queue diagnostics.
+    unsafe { set_info_number(c"playerclass", class) };
+}
+
+/// # Safety
+/// The client thread owns the current connection.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_SetColors(packed: c_int) {
+    let (top, bottom) = color_components(packed);
+    // SAFETY: reacquire the live queue for each ordered update.
+    unsafe {
+        set_info_number(c"topcolor", top);
+        set_info_number(c"bottomcolor", bottom);
+    }
+}
+
+/// # Safety
+/// The client thread supplies a terminated player name.
 /// The queue is used synchronously; no borrow spans a sizebuf diagnostic.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_SetInfo(key: *const c_char, value: *const c_char) {
+pub unsafe extern "C" fn HWCL_SetPlayerName(name: *const c_char) {
     // SAFETY: the client thread owns the channel and its connection state.
     let message = unsafe { HWCL_ReliableMessage() };
     if message.is_null() { return; }
-    let mut clean = [0; 64];
-    // SAFETY: the cvar value is terminated and stable while filtering.
-    clean_value(&mut clean, unsafe { core::ffi::CStr::from_ptr(value) });
-    // The longest live key is "bottomcolor". Keep the formatted command
-    // off the rotating va buffers used by console diagnostics.
-    let mut line = [0; 96];
-    // SAFETY: both strings are terminated and disjoint from the local output.
-    unsafe { q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%s\"".as_ptr(), key, clean.as_ptr()) };
+    const PREFIX: &[u8] = b"setinfo \"name\" \"";
+    // Live updates allow 63 filtered bytes, unlike the 31-byte connect field.
+    let mut line = [0; PREFIX.len() + 63 + 2];
+    for (dst, &byte) in line.iter_mut().zip(PREFIX) { *dst = byte as c_char; }
+    // SAFETY: the name remains terminated and stable through filtering.
+    let name = unsafe { core::ffi::CStr::from_ptr(name) };
+    let used = clean_value(&mut line[PREFIX.len()..PREFIX.len() + 64], name);
+    line[PREFIX.len() + used] = b'"' as c_char;
     // SAFETY: the queue is live and the local command survives diagnostics.
     unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr()) };
 }
@@ -606,6 +632,7 @@ pub struct ConnectInfo {
 /// Both cvar strings must remain terminated and readable during formatting.
 unsafe fn build_connect(packet: &mut core::mem::MaybeUninit<[c_char; 512]>, info: ConnectInfo) -> c_int {
     let ConnectInfo { name, spectator, portals, class, colors } = info;
+    let (top, bottom) = color_components(colors);
     let mut player = [0; 32];
     let mut value = [0; 48];
     // SAFETY: both cvars are terminated and stable through formatting.
@@ -625,7 +652,7 @@ unsafe fn build_connect(packet: &mut core::mem::MaybeUninit<[c_char; 512]>, info
     // SAFETY: the packet has 512 writable bytes and all arguments match the format.
     unsafe { q_snprintf(packet.as_mut_ptr().cast(), 512,
         c"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d%s%s\\*cap\\A\"\n".as_ptr(),
-        255, 255, 255, 255, portals, player.as_ptr(), class, (colors >> 4) & 15, colors & 15,
+        255, 255, 255, 255, portals, player.as_ptr(), class, top, bottom,
         prefix.as_ptr(), value.as_ptr()) }
 }
 

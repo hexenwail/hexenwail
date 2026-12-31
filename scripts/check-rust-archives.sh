@@ -191,7 +191,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_MessageReceived HWCL_TryPacketArrival \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_NormalizeAddress HWCL_RecentServers \
-                       HWCL_TryHandshake HWCL_TryCheckTimeout HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_TryReply \
+                       HWCL_TryHandshake HWCL_TryCheckTimeout HWCL_SetPlayerName HWCL_SetPlayerClass HWCL_SetColors HWCL_ForwardCommand HWCL_TryReply \
                        HWCL_RequestSignon HWCL_TryChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_TryServerMessage \
