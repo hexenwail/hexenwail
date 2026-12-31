@@ -387,9 +387,7 @@ mod draw {
     const TRANSLUCENT: i32 = 128;
 
     use crate::c_rand as rand;
-    extern "C" {
-        fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
-    }
+    use crate::libc_ffi::AngleVectors;
 
     const CAPACITY: usize = 128;
     // SAFETY: the entity record contains only numbers and nullable pointers.

@@ -31,13 +31,12 @@ use core::ptr::{null, null_mut};
 
 use crate::{Buf, Text as Str};
 use crate::Handle;
-use crate::libc_ffi::{fclose, fflush, fread, free, fwrite, malloc};
+use crate::libc_ffi::{fclose, fflush, fread, free, fwrite, getenv, malloc};
 const FILE: c_int = 1;
 const DIRECTORY: c_int = 2;
 use crate::print_flags::PRINT_TERMONLY as TERM;
 
 extern "C" {
-    fn getenv(key: Str) -> Buf;
     fn getcwd(dst: Buf, size: usize) -> Buf;
     fn strerror(error: c_int) -> Buf;
     fn rmdir(path: Str) -> c_int;

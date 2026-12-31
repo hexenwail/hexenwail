@@ -394,6 +394,8 @@ pub(crate) mod libc_ffi {
         pub fn SDL_WasInit(flags: u32) -> u32;
         pub fn calloc(count: usize, size: usize) -> *mut c_void;
         pub fn anglemod(a: f32) -> f32;
+        pub fn getenv(name: *const c_char) -> *mut c_char;
+        pub fn AngleVectors(angles: *const crate::Vec3, forward: *mut crate::Vec3, right: *mut crate::Vec3, up: *mut crate::Vec3);
         pub static mut host_frametime: f64;
         pub static mut realtime: f64;
         pub static mut isDedicated: c_int;

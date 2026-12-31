@@ -237,9 +237,7 @@ mod live {
         ]
     };
 
-    extern "C" {
-        fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
-    }
+    use crate::libc_ffi::AngleVectors;
 
     /// # Safety
     /// Own the active MSG cursor at a volley origin or turned bolt.

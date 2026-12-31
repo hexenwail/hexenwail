@@ -1120,9 +1120,7 @@ impl Light {
 }
 
 fn muzzle_forward(angles: &Vec3) -> Vec3 {
-    extern "C" {
-        fn AngleVectors(angles: *const Vec3, forward: *mut Vec3, right: *mut Vec3, up: *mut Vec3);
-    }
+    use crate::libc_ffi::AngleVectors;
     let mut forward = [0.0; 3];
     // Both math backends accept null for the unused right and up axes.
     unsafe { AngleVectors(angles, &mut forward, ptr::null_mut(), ptr::null_mut()) };
