@@ -1533,11 +1533,11 @@ static void reliable_commands (void)
 	MSG_WriteStringCmd (message, "new");
 	hwcl_state = hwcl_disconnected;
 	assert (!HWCL_ForwardCommand ("kill"));
-	HWCL_SetInfo ("name", "offline");
+	HWCL_SetPlayerName ("offline");
 	HWCL_SetColors (0x32);
 	hwcl_state = hwcl_connecting;
 	assert (!HWCL_ForwardCommand ("kill"));
-	HWCL_SetInfo ("name", "pending");
+	HWCL_SetPlayerName ("pending");
 	HWCL_SetPlayerClass (5);
 	HWCL_SetColors (0x32);
 	assert (message->cursize == 5);
@@ -2043,10 +2043,12 @@ static void hw_connect_packet (void)
 	sizebuf_t *message = &hwcl_netchan.message;
 	SZ_Init (message, data, sizeof(data));
 	hwcl_state = hwcl_connected;
-	HWCL_SetInfo ("name", "A\\\200\"B");
-	HWCL_SetInfo ("bottomcolor", long_value);
+	HWCL_SetPlayerName ("A\\\200\"B");
+	HWCL_SetPlayerName ("\\\"");
+	HWCL_SetPlayerName (long_value);
 	static const byte live[] = "\004setinfo \"name\" \"A\200B\"\0"
-		"\004setinfo \"bottomcolor\" \""
+		"\004setinfo \"name\" \"\"\0"
+		"\004setinfo \"name\" \""
 		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"";
 	assert (message->cursize == sizeof(live) && !memcmp (data, live, sizeof(live)));
 	message->cursize = 0;

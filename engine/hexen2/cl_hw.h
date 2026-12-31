@@ -69,7 +69,7 @@ int HWCL_TryHandshake (hwcl_handshake_t *state, double now, qboolean start,
 /* Checked host status. Only a pending acceptance opens and records a channel. */
 int HWCL_TryReply (qboolean connecting, void (*accept_channel)(void), void (*remember)(void));
 sizebuf_t *HWCL_ReliableMessage (void);
-void HWCL_SetInfo (const char *key, const char *value);
+void HWCL_SetPlayerName (const char *name);
 void HWCL_SetPlayerClass (int playerclass);
 void HWCL_SetColors (int packed);
 /* Send a console command line to the HexenWorld server.  False when not

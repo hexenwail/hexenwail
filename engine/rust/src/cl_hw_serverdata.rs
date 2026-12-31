@@ -535,7 +535,7 @@ pub(crate) unsafe fn report_install(
 
 // Limits count emitted bytes, not skipped separators or quotes.
 #[forbid(unsafe_code)]
-fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) {
+fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) -> usize {
     let mut used = 0;
     for &b in src.to_bytes() {
         if used == dst.len() - 1 { break; }
@@ -545,6 +545,7 @@ fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) {
         }
     }
     dst[used] = 0;
+    used
 }
 
 /// # Safety
@@ -599,21 +600,21 @@ pub unsafe extern "C" fn HWCL_SetColors(packed: c_int) {
 }
 
 /// # Safety
-/// The client thread supplies a fixed userinfo key and terminated value.
+/// The client thread supplies a terminated player name.
 /// The queue is used synchronously; no borrow spans a sizebuf diagnostic.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_SetInfo(key: *const c_char, value: *const c_char) {
+pub unsafe extern "C" fn HWCL_SetPlayerName(name: *const c_char) {
     // SAFETY: the client thread owns the channel and its connection state.
     let message = unsafe { HWCL_ReliableMessage() };
     if message.is_null() { return; }
-    let mut clean = [0; 64];
-    // SAFETY: the cvar value is terminated and stable while filtering.
-    clean_value(&mut clean, unsafe { core::ffi::CStr::from_ptr(value) });
-    // The longest live key is "bottomcolor". Keep the formatted command
-    // off the rotating va buffers used by console diagnostics.
-    let mut line = [0; 96];
-    // SAFETY: both strings are terminated and disjoint from the local output.
-    unsafe { q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%s\"".as_ptr(), key, clean.as_ptr()) };
+    const PREFIX: &[u8] = b"setinfo \"name\" \"";
+    // Live updates allow 63 filtered bytes, unlike the 31-byte connect field.
+    let mut line = [0; PREFIX.len() + 63 + 2];
+    for (dst, &byte) in line.iter_mut().zip(PREFIX) { *dst = byte as c_char; }
+    // SAFETY: the name remains terminated and stable through filtering.
+    let name = unsafe { core::ffi::CStr::from_ptr(name) };
+    let used = clean_value(&mut line[PREFIX.len()..PREFIX.len() + 64], name);
+    line[PREFIX.len() + used] = b'"' as c_char;
     // SAFETY: the queue is live and the local command survives diagnostics.
     unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr()) };
 }

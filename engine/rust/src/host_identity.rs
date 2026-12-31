@@ -65,7 +65,7 @@ extern "C" {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-use crate::cl_hw_serverdata::{HWCL_SetColors, HWCL_SetInfo, HWCL_SetPlayerClass};
+use crate::cl_hw_serverdata::{HWCL_SetColors, HWCL_SetPlayerClass, HWCL_SetPlayerName};
 
 #[cfg(feature = "cl_hw_serverdata")]
 extern "C" {
@@ -144,7 +144,7 @@ pub unsafe extern "C" fn Host_Name_f() {
         #[cfg(feature = "cl_hw_serverdata")]
         // SAFETY: HexenWorld synchronously consumes the stack value.
         if unsafe { HWCL_Active() != 0 } {
-            unsafe { HWCL_SetInfo(c"name".as_ptr(), text) };
+            unsafe { HWCL_SetPlayerName(text) };
             return;
         }
         // SAFETY: forward the original command, not the truncated name.
