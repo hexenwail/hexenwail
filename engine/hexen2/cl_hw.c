@@ -229,6 +229,26 @@ static void HWCL_FinishPrecacheList (qboolean models, int completed)
 		HWCL_SoundNextDownload ();
 }
 
+extern int Host_TryText (void (*callback)(const char *), const char *text);
+
+static void HWCL_MountServerDirectory (const char *dir)
+{
+	hwcl_entity_sequence = -1;
+	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
+	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
+	if (!dir)
+		Host_Error ("Invalid HexenWorld server game directory");
+	/* Always validate the wire name and rebuild from the base search path,
+	 * even when a launch-time mod has the same name. */
+	if (!FS_HWGamedir (dir))
+		Host_Error ("Invalid HexenWorld server game directory: %s", dir);
+}
+
+static int HWCL_TryMountServerDirectory (const char *dir)
+{
+	return Host_TryText (HWCL_MountServerDirectory, dir);
+}
+
 static void HWCL_ParseServerData (void)
 {
 	hwcl_serverdata_t data;
@@ -236,24 +256,13 @@ static void HWCL_ParseServerData (void)
 
 	/* A new level invalidates whatever list a download was walking. */
 	HWCL_CancelDownload ();
-	Host_Propagate (HWCL_TryReadServerHeader (&data, &hwcl_protocol, &hwcl_servercount, &status));
+	Host_Propagate (HWCL_TryReadServerData (&data, &hwcl_protocol, &hwcl_servercount,
+			HWCL_TryMountServerDirectory, &status));
 	if (status == 0)
 	{
 		HWCL_Disconnect ();
 		return;
 	}
-	hwcl_entity_sequence = -1;
-	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
-	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
-	if (status < 0)
-		Host_Error ("Invalid HexenWorld server game directory");
-	/* Unconditional, and never FS_Gamedir: this name came off the wire, and
-	 * FS_HWGamedir is the one path that validates it before mounting.  It
-	 * also rebuilds from the base searchpath every time, so a "-game <mod>"
-	 * launch gets its mod unwound and remounted above hw. */
-	if (!FS_HWGamedir (data.gamedir))
-		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
-	Host_Propagate (HWCL_TryReadServerPlayer (&data, hwcl_protocol));
 	if (msg_badread)
 		return;
 

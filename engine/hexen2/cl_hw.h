@@ -40,10 +40,10 @@ typedef struct {
 	char gamedir[MAX_QPATH], levelname[1024];
 	int player, spectator;
 } hwcl_serverdata_t;
-/* Header status: 0 unsupported protocol, -1 invalid directory, 1 ready to mount.
- * After the player read, msg_badread rejects incomplete serverdata. */
-int HWCL_TryReadServerHeader (hwcl_serverdata_t *data, int *protocol, int *servercount, int *status);
-int HWCL_TryReadServerPlayer (hwcl_serverdata_t *data, int protocol);
+/* Mount receives NULL for an incomplete or overlong directory. Status is
+ * zero for unsupported protocols; msg_badread rejects partial player data. */
+int HWCL_TryReadServerData (hwcl_serverdata_t *data, int *protocol, int *servercount,
+		int (*mount_dir)(const char *), int *status);
 void HWCL_ReadMoveVar (int service);
 typedef struct {
 	double started, sent;

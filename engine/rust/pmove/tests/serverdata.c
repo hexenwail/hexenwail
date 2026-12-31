@@ -69,6 +69,12 @@ static void checkpoint (int protocol, int variant, int prefixes)
 #ifndef ORIGINAL
 static char announcement[112];
 static int cancel_announcement;
+static int mount_cursor, cancel_mount;
+static int mount_dir (const char *dir)
+{
+	mount_cursor = dir ? msg_readcount : -1;
+	return cancel_mount;
+}
 #endif
 
 /* Stop exactly where the original would disconnect, fail the mount, or
@@ -105,15 +111,15 @@ static int check (sizebuf_t *buf)
 #else
 	MSG_BeginReadingFrom (buf);
 	announcement[0] = 0;
-	if (HWCL_TryReadServerHeader (&data, &protocol, &count, &result)) return 1;
+	mount_cursor = 0;
+	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &result)) return 1;
+	if (result == 1) header_bytes = mount_cursor;
+	else if (mount_cursor != result) return 1;
 	char expected[112] = {0};
 	if (!result)
 		snprintf (expected, sizeof(expected), "HexenWorld server returned unsupported protocol %d.\n", protocol);
-	if (strcmp (announcement, expected)) return 1;
+	if (result != 1 && strcmp (announcement, expected)) return 1;
 	if (result == 1) {
-		if (msg_badread) return 1;
-		header_bytes = msg_readcount;
-		if (HWCL_TryReadServerPlayer (&data, protocol)) return 1;
 		ready = !msg_badread;
 		snprintf (expected, sizeof(expected), "HexenWorld server set the gamedir to %s\n", data.gamedir);
 		if (strcmp (announcement, expected)) return 1;
@@ -201,14 +207,22 @@ static int cancelled_serverdata (void)
 	movevars_t before = movevars;
 	cancel_announcement = 1;
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_TryReadServerHeader (&data, &protocol, &count, &status) != 3 ||
+	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &status) != 3 ||
 	    msg_readcount != 4 || count != -1 || status != -1) return 1;
 	wire[0] = 24;
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_TryReadServerHeader (&data, &protocol, &count, &status) || status != 1 ||
-	    HWCL_TryReadServerPlayer (&data, protocol) != 3 || msg_readcount != 11 ||
+	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &status) != 3 ||
+	    status != 1 || msg_readcount != 11 ||
 	    data.player != -1 || memcmp (&movevars, &before, sizeof(before))) return 1;
 	cancel_announcement = 0;
+	announcement[0] = 0;
+	cancel_mount = 3;
+	status = -1;
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &status) != 3 ||
+	    status != -1 || mount_cursor != 11 || msg_readcount != 11 || announcement[0] ||
+	    data.player != -1 || memcmp (&movevars, &before, sizeof(before))) return 1;
+	cancel_mount = 0;
 	return 0;
 }
 

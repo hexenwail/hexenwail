@@ -131,8 +131,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" "$hw"
         done
         check_count "$file" SV_SetMoveVars "$((1-h2))"
-        check_count "$file" HWCL_TryReadServerHeader "$wad"
-        check_count "$file" HWCL_TryReadServerPlayer "$wad"
+        check_count "$file" HWCL_TryReadServerData "$wad"
         if [ "$file" = "$archive" ]; then
             check_count "$archive" Host_Init "$h2"
             check_count "$archive" Host_Shutdown "$h2"

@@ -983,11 +983,14 @@ unsafe fn read_precache_list(
 /// # Safety
 /// Run on the client thread with an active packet cursor. The caller
 /// supplies distinct aligned writable outputs outside the reader's storage.
+/// The checked mount consumes a terminated name or null synchronously and
+/// must not replace the selected packet or retain pointers into the record.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_TryReadServerHeader(
+pub unsafe extern "C" fn HWCL_TryReadServerData(
     data: *mut ServerData,
     protocol: *mut c_int,
     servercount: *mut c_int,
+    mount_dir: unsafe extern "C" fn(*const c_char) -> c_int,
     status: *mut c_int,
 ) -> c_int {
     // SAFETY: signon owns the cursor and the protocol output.
@@ -1008,19 +1011,17 @@ pub unsafe extern "C" fn HWCL_TryReadServerHeader(
     }
     // SAFETY: both outputs are disjoint from the message and its scratch.
     unsafe { *servercount = MSG_ReadLong() };
-    // SAFETY: project only the writable field of the partially filled record.
-    unsafe {
-        *status = if read_name(&raw mut (*data).gamedir) && msg_badread == 0 { 1 } else { -1 };
-    }
-    0
-}
-
-/// # Safety
-/// Resume signon on the client thread after mounting the game directory.
-/// `data` must be writable and disjoint from the reader and movement state.
-/// The client must retain exclusive access to the reader and movement settings.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TryReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
+    // Reset the previous level even on an invalid directory, but never
+    // pass a truncated name to the filesystem. No borrow spans the mount.
+    let dir = unsafe { &raw mut (*data).gamedir };
+    // SAFETY: the directory field is writable and separate from MSG scratch.
+    let valid = unsafe { read_name(dir) && msg_badread == 0 };
+    // SAFETY: the checked callback consumes the name before returning.
+    let result = unsafe { mount_dir(if valid { dir.cast() } else { core::ptr::null() }) };
+    if result != 0 { return result; }
+    // SAFETY: the caller owns the separate header status output.
+    unsafe { *status = if valid { 1 } else { -1 }; }
+    if !valid { return 0; }
     let mut line = [0; 112];
     // SAFETY: only the terminated gamedir prefix is initialized. Announce
     // the successful mount before consuming the slot or changing movement.
@@ -1035,7 +1036,7 @@ pub unsafe extern "C" fn HWCL_TryReadServerPlayer(data: *mut ServerData, protoco
     unsafe { read_name(&raw mut (*data).levelname) };
     // Even on badread the original finishes the state reset / partial reads.
     // SAFETY: signon owns both the active reader and the prediction settings.
-    unsafe { crate::pmove::read_movevars(protocol >= 25) };
+    unsafe { crate::pmove::read_movevars(version >= 25) };
     // SAFETY: this is the same reader's error flag after all ordered reads.
     if unsafe { msg_badread != 0 } {
         return 0;
