@@ -1192,7 +1192,6 @@ extern "C" {
 
     // H2
     fn SvMainHw_NetFrom() -> *mut u8;
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut CFile;
 
     // H3
@@ -1257,7 +1256,7 @@ extern "C" {
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
 /// spell it so the crate's declarations of the same functions agree.
 use crate::CFile;
-use crate::libc_ffi::{COM_CheckParm, fprintf, sprintf, Sys_Error, va};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, fprintf, sprintf, Sys_Error, va};
 pub use crate::NetAdrC;
 use crate::libc_ffi::{atoi, fclose, q_snprintf, q_strcasecmp, strcmp, strlen};
 use crate::c_rand as rand;

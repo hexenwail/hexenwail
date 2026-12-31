@@ -791,7 +791,6 @@ extern "C" {
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile;
 
     /// printsys.h: `Sys_Printf(fmt, ...)` is `CON_Printf(_PRINT_TERMONLY, ...)`.
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     /// common.h, FUNC_NORETURN: the fatal paths never return.
 
     /// common.h:61 -- `q_strlcpy` plus a `Sys_Error` naming the caller and its
@@ -3015,7 +3014,7 @@ extern "C" {
 use crate::zone::Z_Strdup;
 use crate::libc_ffi::q_strncasecmp;
 
-use crate::libc_ffi::{COM_CheckParm, Sys_Error, va};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, Sys_Error, va};
 
 /// `MAX_GAMEDIRS` from quakefs.c:2240 -- how many subdirectories "game" probes.
 const MAX_GAMEDIRS: usize = 128;
