@@ -226,9 +226,12 @@ static void invalid_model (int js, int index)
 	assert(!h2_packet(svc_spawnstatic, net_message.cursize - 1));
 	assert(msg_readcount == 3 && !msg_badread && cl.num_statics == 1 && !linked);
 	assert(cl_static_entities[0].baseline.modelindex == index);
-	assert(strstr(diagnostic, "CL_ParseBaseline: bad modelindex"));
-	if (cl_protocol == 19)
-		assert(strstr(diagnostic, js ? "float angles" : "byte angles"));
+	const char *hint = cl_protocol != 19 ? "" : js
+		? "\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven."
+		: "\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19.";
+	char expected[192];
+	snprintf (expected, sizeof(expected), "CL_ParseBaseline: bad modelindex %d%s", index, hint);
+	assert (!strcmp (diagnostic, expected));
 	if (!js) {
 		MSG_BeginReading();
 		cl.num_statics = 0;

@@ -982,20 +982,19 @@ const SERVICES: [&CStr; 59] = [
     c"svc_fog", c"svc_stopsound_large", c"svc_sound_update_pos_large",
 ];
 
-fn service_name(cmd: i32) -> *const c_char {
-    SERVICES.get(cmd as usize).copied().unwrap_or(c"<unnamed>").as_ptr()
+fn service_name(cmd: i32) -> &'static CStr {
+    SERVICES.get(cmd as usize).copied().unwrap_or(c"<unnamed>")
 }
 
 // Both dialects use the same framing. Offer a hint only after a failure;
 // never guess from the angle bytes.
 /// # Safety
 /// Read protocol state only on the engine thread.
-unsafe fn protocol_hint() -> *const c_char {
+unsafe fn protocol_hint() -> &'static [u8] {
     // SAFETY: Protocol and angle format belong to the active connection.
-    if unsafe { cl_protocol } != RAVEN_112 { c"" }
-    else if unsafe { js() } { c"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
-    else { c"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
-    .as_ptr()
+    if unsafe { cl_protocol } != RAVEN_112 { b"" }
+    else if unsafe { js() } { b"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
+    else { b"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
 }
 
 extern "C" {
@@ -1055,7 +1054,7 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
             emit!(c"Illegible server message: %d (0x%02x) at offset %d\n", p.cmd, p.cmd, p.pos);
             if p.prev >= 0 {
                 emit!(c"  previous message: %s (%d) at offset %d, %d bytes\n",
-                    service_name(p.prev), p.prev, p.prev_pos, p.pos - p.prev_pos);
+                    service_name(p.prev).as_ptr(), p.prev, p.prev_pos, p.pos - p.prev_pos);
             } else if p.prev == -2 {
                 emit!(c"  previous message: entity fast update at offset %d\n", p.prev_pos);
             }
@@ -3153,55 +3152,68 @@ unsafe fn advance(p: &mut Packet) -> Action {
 /// signon and error-specific text must remain live until the checked host call.
 #[cold]
 unsafe fn packet_error(p: &Packet) -> i32 {
-    let mut text = core::mem::MaybeUninit::<[c_char; 1024]>::uninit();
-    macro_rules! drop_packet {
-        ($message:expr) => {{
-            // SAFETY: The host consumes the literal synchronously.
-            unsafe { Host_PacketError(Disposition::Drop, $message.as_ptr()) }
-        }};
-        ($format:expr, $($arg:expr),+) => {{
-            let out = text.as_mut_ptr().cast();
-            // SAFETY: Each format matches promoted scalars or live terminated strings.
-            // Protocol hints and signon are read on the packet thread.
-            unsafe { q_snprintf(out, 1024, $format.as_ptr(), $($arg),+); }
-            // SAFETY: The bounded diagnostic is valid until the checked call returns.
-            unsafe { Host_PacketError(Disposition::Drop, out) }
-        }};
-    }
-    match p.resume {
-        BadRead => drop_packet!(c"CL_ParseServerMessage: Bad server message%s", protocol_hint()),
-        Unknown => drop_packet!(c"CL_ParseServerMessage: Illegible server message %d%s", p.cmd, protocol_hint()),
-        // SAFETY: The end-game diagnostic is a static string.
-        Disconnect => unsafe { Host_PacketError(Disposition::EndGame, c"Server disconnected\n".as_ptr()) },
-        BadVersion => drop_packet!(c"CL_ParseServerMessage: Server is protocol %i instead of %i, %i, %i or %i",
-            cl_protocol, RAVEN_112, 20i32, UH2, HEXENWAIL),
-        BadSignon => drop_packet!(c"Received signon %i when at %i", p.x, *F.signon),
-        BadStat => {
-            let out = text.as_mut_ptr().cast();
-            // SAFETY: The local buffer has 1024 bytes and the stat is a promoted int.
-            unsafe { q_snprintf(out, 1024, c"svc_updatestat: %i is invalid".as_ptr(), p.x); }
-            // SAFETY: The host consumes the bounded diagnostic synchronously.
-            unsafe { Host_PacketError(Disposition::Fatal, out) }
+    let mut text = [0; 1024];
+    let mut kind = Disposition::Drop;
+    // SAFETY: only dialect-dependent failures need the active protocol.
+    let hint = match p.resume {
+        BadRead | Unknown | BadBaseline | BadEntity | BadModel | Truncated | Unsupported =>
+            unsafe { protocol_hint() },
+        _ => b"".as_slice(),
+    };
+    let line: &[u8] = match p.resume {
+        BadRead => numeric_report(&mut text, &[], b"CL_ParseServerMessage: Bad server message", hint),
+        Unknown => numeric_report(&mut text, &[(b"CL_ParseServerMessage: Illegible server message ", p.cmd)], b"", hint),
+        Disconnect => {
+            kind = Disposition::EndGame;
+            b"Server disconnected\n\0"
         }
-        // SAFETY: The fatal diagnostic is a static string.
-        BadStyle => unsafe { Host_PacketError(Disposition::Fatal, c"svc_lightstyle > MAX_LIGHTSTYLES".as_ptr()) },
-        BadSlot => drop_packet!(c"CL_ParseServerMessage: %s > MAX_CLIENTS", service_name(p.cmd)),
-        BadFinale => drop_packet!(c"CL_ParseServerMessage: svc_finale from Hexen II gamecode"),
-        BadSell => drop_packet!(c"CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode"),
-        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.sound.entity),
-        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.sound.entity),
-        BadBaseline => drop_packet!(c"CL_ParseBaseline: bad modelindex %i%s", p.y, protocol_hint()),
-        BadEntity => drop_packet!(c"CL_EntityNum: %i is an invalid number%s", p.num, protocol_hint()),
-        BadModel => drop_packet!(c"CL_ParseUpdate: bad modnum%s", protocol_hint()),
-        Truncated => drop_packet!(c"Truncated entity update%s", protocol_hint()),
-        Unsupported => drop_packet!(c"Unsupported entity update bit 20 on protocol %i%s", cl_protocol, protocol_hint()),
-        BadRemoval => drop_packet!(c"CL_ParseServerMessage: Entity %d exceeds MAX_EDICTS (%d)", p.num, EDICTS),
-        MissingModel => drop_packet!(c"Model %s not found", p.s),
-        InvalidMessage => drop_packet!(c"CL_KeepaliveMessage: CL_GetMessage failed"),
-        ReliableMessage => drop_packet!(c"CL_KeepaliveMessage: received a message"),
-        NotNop => drop_packet!(c"CL_KeepaliveMessage: datagram wasn't a nop"),
+        // SAFETY: protocol and signon are live on the packet thread.
+        BadVersion => numeric_report(&mut text, &[
+            (b"CL_ParseServerMessage: Server is protocol ", unsafe { cl_protocol }),
+            (b" instead of ", RAVEN_112), (b", ", 20), (b", ", UH2), (b" or ", HEXENWAIL),
+        ], b"", hint),
+        BadSignon => numeric_report(&mut text, &[
+            (b"Received signon ", p.x), (b" when at ", unsafe { *F.signon }),
+        ], b"", hint),
+        BadStat => {
+            kind = Disposition::Fatal;
+            numeric_report(&mut text, &[(b"svc_updatestat: ", p.x)], b" is invalid", hint)
+        }
+        BadStyle => {
+            kind = Disposition::Fatal;
+            b"svc_lightstyle > MAX_LIGHTSTYLES\0"
+        }
+        BadSlot => {
+            text_report(&mut text, b"CL_ParseServerMessage: ", service_name(p.cmd), b" > MAX_CLIENTS");
+            &text
+        }
+        BadFinale => b"CL_ParseServerMessage: svc_finale from Hexen II gamecode\0",
+        BadSell => b"CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode\0",
+        BadSoundEntity => numeric_report(&mut text, &[(b"CL_ParseStartSoundPacket: ent = ", p.sound.entity)], b"", hint),
+        BadUpdateEntity => numeric_report(&mut text, &[(b"svc_sound_update_pos: ent = ", p.sound.entity)], b"", hint),
+        BadBaseline => numeric_report(&mut text, &[(b"CL_ParseBaseline: bad modelindex ", p.y)], b"", hint),
+        BadEntity => numeric_report(&mut text, &[(b"CL_EntityNum: ", p.num)], b" is an invalid number", hint),
+        BadModel => numeric_report(&mut text, &[], b"CL_ParseUpdate: bad modnum", hint),
+        Truncated => numeric_report(&mut text, &[], b"Truncated entity update", hint),
+        // SAFETY: the active dialect is stable until dispatch below.
+        Unsupported => numeric_report(&mut text,
+            &[(b"Unsupported entity update bit 20 on protocol ", unsafe { cl_protocol })], b"", hint),
+        BadRemoval => numeric_report(&mut text, &[
+            (b"CL_ParseServerMessage: Entity ", p.num), (b" exceeds MAX_EDICTS (", EDICTS),
+        ], b")", hint),
+        MissingModel => {
+            // SAFETY: the failed precache action retains its terminated model name.
+            text_report(&mut text, b"Model ", unsafe { CStr::from_ptr(p.s) }, b" not found");
+            &text
+        }
+        InvalidMessage => b"CL_KeepaliveMessage: CL_GetMessage failed\0",
+        ReliableMessage => b"CL_KeepaliveMessage: received a message\0",
+        NotNop => b"CL_KeepaliveMessage: datagram wasn't a nop\0",
         _ => unreachable!(),
-    }
+    };
+    // SAFETY: literals and both report builders supply a terminated message
+    // that the checked host copies before returning.
+    unsafe { Host_PacketError(kind, line.as_ptr().cast()) }
 }
 
 extern "C" {
@@ -3346,9 +3358,11 @@ unsafe fn inventory_changed(statusbar: bool, inventory: bool) -> i32 {
 
 // Build numeric reports backwards in the final buffer, including the NUL.
 #[forbid(unsafe_code)]
-fn numeric_report<'a>(text: &'a mut [u8; 160], fields: &[(&[u8], i32)], tail: &[u8]) -> &'a [u8] {
+fn numeric_report<'a>(text: &'a mut [u8], fields: &[(&[u8], i32)], tail: &[u8], hint: &[u8]) -> &'a [u8] {
     let mut start = text.len() - 1;
     text[start] = 0;
+    start -= hint.len();
+    text[start..start + hint.len()].copy_from_slice(hint);
     start -= tail.len();
     text[start..start + tail.len()].copy_from_slice(tail);
     for &(label, number) in fields.iter().rev() {
@@ -3362,15 +3376,15 @@ fn numeric_report<'a>(text: &'a mut [u8; 160], fields: &[(&[u8], i32)], tail: &[
 macro_rules! numbers {
     ($sink:ident, $(($label:expr, $value:expr)),+; $tail:expr) => {{
         let mut text = [0; 160];
-        let line = numeric_report(&mut text, &[$(($label, $value)),+], $tail);
+        let line = numeric_report(&mut text, &[$(($label, $value)),+], $tail, b"");
         // SAFETY: the checked sink consumes this terminated stack slice synchronously.
         checked!(unsafe { $sink(line.as_ptr().cast()) });
     }};
 }
 
-// Preserve legacy filename bytes and the old 160-byte report limit.
+// Preserve legacy filename bytes and reserve the last byte for the terminator.
 #[forbid(unsafe_code)]
-fn text_report(text: &mut [u8; 160], prefix: &[u8], field: &CStr, suffix: &[u8]) {
+fn text_report(text: &mut [u8], prefix: &[u8], field: &CStr, suffix: &[u8]) {
     let mut used = 0;
     for part in [prefix, field.to_bytes(), suffix] {
         let n = part.len().min(text.len() - 1 - used);
