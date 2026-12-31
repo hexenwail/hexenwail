@@ -1234,7 +1234,6 @@ extern "C" {
     fn SvMainHw_RealtimeAddr() -> *mut f64;
     fn SvMainHw_SvTimeAddr() -> *mut f64;
     fn Sys_DoubleTime() -> f64;
-    fn rand() -> c_int;
     fn SV_Error(fmt: *const c_char, ...) -> !;
 
     // I1
@@ -1272,6 +1271,7 @@ extern "C" {
 use crate::CFile;
 
 pub use crate::NetAdrC;
+use crate::c_rand as rand;
 
 /// sv_main.c's `char newname[80]`.
 const NEWNAME: usize = 80;
