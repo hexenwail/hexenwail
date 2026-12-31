@@ -70,6 +70,10 @@ for target in hexenwail h2ded hwsv; do
     for file in "$archive" "$binary"; do
         check_count "$file" rust_eh_personality 1
         check_count "$file" VM_PollNative 1
+        check_count "$file" HWCL_AllocExplosionSlot 0
+        check_count "$file" HWCL_AllocExplosion 0
+        check_count "$file" HWCL_TryBeam 0
+        check_count "$file" CL_CreateStream 0
         for sym in BSPX_Setup BSPX_FindLump BSPX_LightmapLumps BSPX_FaceLightmap; do
             check_count "$file" "$sym" 1
         done
@@ -153,7 +157,7 @@ for target in hexenwail h2ded hwsv; do
             for sym in CL_TryParseServerMessage HWCL_FrameMsec HWCL_MovePacket \
                        cl_protocol LastServerMessageSize player_models \
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
-                       CL_CreateStream CL_ClearTEnts CL_UpdateTEnts \
+                       CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
                        HWCL_TryReadEmitter \
                        HWCL_StepPuff \
@@ -208,15 +212,15 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryReadMissileFlash HWCL_TryReadTeleport \
                        HWCL_TryReadStorm \
-                       HWCL_TryPrecacheTEntSounds HWCL_TryTEntSound \
-                       HWCL_TryBeam \
-                       HWCL_TryTEntModel HWCL_ClearTEntModels HWCL_AllocExplosionSlot HWCL_StepExplosion \
+                       HWCL_TryPrecacheTEntSounds \
+                       HWCL_ClearTEntMapState HWCL_StepExplosion \
+                       hwcl_explosions hwcl_explosion_gen hwcl_tent_allocs hwcl_tent_streams \
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
                        HWCL_TryGrenadeSound HWCL_TryGrenadePieces \
                        HWCL_TryMeteorWave HWCL_TryStepMeteor \
                        HWCL_TryReadRavenSmoke \
-                       HWCL_TEntRoute hwte_fixed_size \
+                       HWCL_TEntRoute \
                        HWCL_TryReadImpact \
                        HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \

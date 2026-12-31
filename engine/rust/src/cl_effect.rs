@@ -180,7 +180,7 @@ pub(crate) use live::required_model;
 mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
-    use crate::cl_tent::ChunkTrails;
+    use crate::cl_debris::{material, ChunkTrails};
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
@@ -776,8 +776,7 @@ mod live {
         let radius = if kind == 73 { 24.0 } else { 20.0 };
         // SAFETY: the client serializes libc RNG calls.
         let color = if kind == 65 { 144 + unsafe { rand() } % 16 } else { 308 };
-        // SAFETY: the renderer reads this point only for the call.
-        unsafe { R_RunParticleEffect4(origin, radius, color, 2, 20) };
+        crate::cl_tent::particle_radius(origin, radius, color, 2, 20);
     }
 
     /// # Safety
@@ -1364,14 +1363,6 @@ mod live {
         static mut r_origin: Vec3;
         fn R_RainEffect(top: &Vec3, size: &Vec3, x: i32, y: i32, z: i32, color: i32, count: i32);
         fn R_SnowEffect(min: &Vec3, max: &Vec3, flags: i32, dir: &Vec3, count: i32);
-        fn R_RunParticleEffect2(
-            pos: &Vec3,
-            min: &Vec3,
-            max: &Vec3,
-            color: i32,
-            kind: i32,
-            count: i32,
-        );
         fn R_RunQuakeEffect(pos: &Vec3, radius: f32);
         fn RiderParticle(count: i32, pos: &Vec3);
         fn GravityWellParticle(count: i32, pos: &Vec3, color: i32);
@@ -1428,17 +1419,9 @@ mod live {
                     * 15.0
             })
         };
-        // SAFETY: the renderer only reads these vectors during this call.
-        unsafe {
-            R_RunParticleEffect2(
-                &f.pos,
-                &spread(-3.0, 2.0),
-                &spread(3.0, 10.0),
-                f.color,
-                FAST_GRAVITY,
-                f.count,
-            );
-        }
+        crate::cl_tent::particle_box(
+            &f.pos, &spread(-3.0, 2.0), &spread(3.0, 10.0), f.color, FAST_GRAVITY, f.count,
+        );
     }
 
     // The software renderer samples its 2048-entry table, while GL
@@ -1563,8 +1546,6 @@ mod live {
         fn CL_Muzzle_EffectTrail(ent: *const RenderEntity, start: *mut Vec3, end: *mut Vec3)
             -> i32;
         fn Mod_PointInLeaf(point: *const Vec3, world: *mut u8) -> *const crate::brush_types::Leaf;
-        fn R_RocketTrail(start: *mut Vec3, end: *mut Vec3, kind: i32);
-        fn R_RunParticleEffect4(pos: *const Vec3, radius: f32, color: i32, kind: i32, count: i32);
     }
 
     #[forbid(unsafe_code)]
@@ -1596,11 +1577,11 @@ mod live {
                 // only the two distinct local endpoints.
                 if unsafe { CL_Muzzle_EffectTrail(ent, &mut old, &mut end) >= 0 } {
                     if e.kind == 73 {
-                        // SAFETY: the trail may write both local vectors.
-                        unsafe { R_RocketTrail(&mut old, &mut end, 12) };
+                        crate::cl_tent::rocket_trail(&mut old, &mut end, 12);
                     } else {
-                        // SAFETY: client RNG, synchronous local point read.
-                        unsafe { R_RunParticleEffect4(&end, 10.0, 368 + rand() % 16, 3, 3) };
+                        // SAFETY: the client serializes libc RNG calls.
+                        let color = 368 + unsafe { rand() } % 16;
+                        crate::cl_tent::particle_radius(&end, 10.0, color, 3, 3);
                     }
                 }
             }
@@ -1690,10 +1671,7 @@ mod live {
                         } else {
                             (second, first)
                         };
-                    // SAFETY: the particle call only reads this live origin.
-                    unsafe {
-                        R_RunParticleEffect4(&ent.origin, 7.0, 144 + color % 15, 6, 1 + count % 5);
-                    }
+                    crate::cl_tent::particle_radius(&ent.origin, 7.0, 144 + color % 15, 6, 1 + count % 5);
                 }
             } else {
                 // Only five-bolt crossbows keep a stuck bolt and then explode it.
@@ -1778,8 +1756,9 @@ mod live {
                 if unsafe { (*Mod_PointInLeaf(&pos, cl.world)).contents } != -3 {
                     return false;
                 }
-                // SAFETY: client RNG, synchronous particle call on local data.
-                unsafe { R_RunParticleEffect4(&pos, 2.0, 406 + rand() % 8, 3, 1) };
+                // SAFETY: the client serializes libc RNG calls.
+                let color = 406 + unsafe { rand() } % 8;
+                crate::cl_tent::particle_radius(&pos, 2.0, color, 3, 1);
             }
         }
         b.count > 0
@@ -1892,7 +1871,7 @@ mod live {
             ent.model = model;
             ent.skin = debris.skin;
             ent.drawflags = debris.flags;
-            if material == 18 {
+            if i32::from(material) == material::ICE {
                 ent.frame = random() % 2;
                 ent.absolute_light = 127;
             }
@@ -1938,8 +1917,7 @@ mod live {
             let Some(trail) = ChunkTrails::Hexen2.trail(c.material as i32, moving) else {
                 continue;
             };
-            // SAFETY: local start and live child endpoint are distinct.
-            unsafe { R_RocketTrail(&mut old, &mut ent.origin, trail) };
+            crate::cl_tent::rocket_trail(&mut old, &mut ent.origin, trail);
         }
         true
     }

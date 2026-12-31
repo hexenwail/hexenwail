@@ -21,9 +21,8 @@
  * and payload, go to CL_ParseTEntType.  A few cheap particle effects are
  * drawn here.  The rest -- HW's own explosions, chunks, gibs, flying
  * weapon effects and the streams tied to entity state -- are drawn by
- * cl_hw_tent_fx.inc, included below.  hwte_fixed_size[] stays the
- * authority on how many bytes each of those consumes: the effect reads
- * its fields, and HWCL_ParseTempEntity then holds it to the table.
+ * cl_hw_tent_fx.inc, included below. HWCL_TEntRoute supplies the expected
+ * byte count for each fixed effect; the parser checks it after dispatch.
  */
 
 /* HexenWorld TE_* numbers (engine/hexenworld/shared/protocol.h), kept local
@@ -63,13 +62,11 @@ enum
 	HWTE_COUNT
 };
 
-_Static_assert (HWTE_COUNT == 82, "cl_tent.rs fixed payload table");
-extern const unsigned char hwte_fixed_size[HWTE_COUNT];
-
-/* Nonnegative routes are ready for CL_ParseTEntType. Only the table
- * route guarantees a nonzero size and an in-range HW index. */
-enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3, HWTE_ROUTE_UNKNOWN = -4 };
-extern int HWCL_TEntRoute (int type);
+/* Nonnegative routes are ready for CL_ParseTEntType. */
+enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3,
+       HWTE_ROUTE_UNKNOWN = -4, HWTE_ROUTE_SKIP = -5 };
+typedef struct { int route, size; } hwte_plan_t;
+extern hwte_plan_t HWCL_TEntRoute (int type, int world_loaded);
 
 static void HWCL_SkipBytes (int count)
 {
@@ -87,8 +84,7 @@ static int HWCL_ReadTEntPoint (vec3_t point)
 _Static_assert (HWTE_SUNSTAFF_CHEAP == 45 && HWTE_CHAINLIGHTNING == 81,
 		"cl_tent.rs variable beams");
 
-/* An effect that read more or fewer bytes than hwte_fixed_size[] says.  A
- * bug in this file if it is ever non-zero; hw_tent_test.c asserts it. */
+/* A nonzero count means an effect disagreed with its wire layout. */
 static int hwte_size_mismatches;
 
 #include "cl_hw_tent_fx.inc"
@@ -96,54 +92,47 @@ static int hwte_size_mismatches;
 _Static_assert (HWTE_GUNSHOT == 2 && HWTE_TAREXPLOSION == 4 &&
 		HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13 && HWS_R_EXP3 == 3,
 		"cl_tent.rs impact kinds");
-extern int HWCL_TryReadImpact (int kind, int (*read_byte)(void), int (*read_point)(vec3_t),
-		int (*sound)(int, vec3_t));
+extern int HWCL_TryReadImpact (int kind, int (*read_byte)(void), int (*read_point)(vec3_t));
 
 /* Returns false only for a type byte no HexenWorld server sends, where the
  * payload size is unknowable and the caller must drop the rest of the
  * packet rather than misread it. */
 static qboolean HWCL_ParseTempEntity (void)
 {
-	int	type, route, count, start, allocs, streams;
+	int	type, count, start, allocs, streams;
+	hwte_plan_t plan;
 
 	type = MSG_ReadByte ();
 	if (msg_badread)
 		return false;
 
-	route = HWCL_TEntRoute (type);
-	if (route >= 0)
+	plan = HWCL_TEntRoute (type, cl.worldmodel != NULL);
+	if (plan.route >= 0)
 	{
-		CL_ParseTEntType (route);
+		CL_ParseTEntType (plan.route);
 		return true;
 	}
 
-	switch (route)
+	switch (plan.route)
 	{
 	case HWTE_ROUTE_IMPACT:
-		Host_Propagate (HWCL_TryReadImpact (type, MSG_ReadByte, HWCL_ReadTEntPoint, HWCL_TryPlaySound));
+		Host_Propagate (HWCL_TryReadImpact (type, MSG_ReadByte, HWCL_ReadTEntPoint));
 		return true;
 
 	case HWTE_ROUTE_BEAM:
 		Host_Propagate (HWCL_TryReadBeam (type, cl.worldmodel ? HWCL_MAX_ENTITIES : 0,
 				MSG_ReadShort, HWCL_EffectReadOK, MSG_ReadByte, HWCL_ReadTEntPoint,
-				HWCL_TryEffectModel, HWCL_TEntEntityOrigin, rand, HWCL_SubmitBeam,
-				cl.time, HWCL_EmitMotion));
+				rand,
+				cl.time));
+		return true;
+
+	case HWTE_ROUTE_SKIP:
+		HWCL_SkipBytes (plan.size);
 		return true;
 
 	case HWTE_ROUTE_TABLE:
 		{
-			const int size = hwte_fixed_size[type];
-			/* No world yet: svc_serverdata cleared it and the model
-			 * list has not loaded.  Effects trace against the world
-			 * (TE_FIREWALL finds the floor), and Mod_PointInLeaf
-			 * Sys_Errors on a NULL model; anything spawned now would
-			 * also appear in a map it was never sent for.  Consume
-			 * and drop. */
-			if (!cl.worldmodel)
-			{
-				HWCL_SkipBytes (size);
-				return true;
-			}
+			const int size = plan.size;
 			start = msg_readcount;
 			allocs = hwcl_tent_allocs;
 			streams = hwcl_tent_streams;

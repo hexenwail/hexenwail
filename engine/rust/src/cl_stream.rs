@@ -221,7 +221,7 @@ impl Stream {
 pub(crate) use draw::REWIND;
 
 #[cfg(feature = "engine_storage")]
-pub(crate) use draw::{beam, wire_stream};
+pub(crate) use draw::{beam, generated_stream, wire_stream};
 
 #[cfg(feature = "engine_storage")]
 mod draw {
@@ -237,8 +237,29 @@ mod draw {
     }
 
     /// # Safety
-    /// The host console must be available for overflow reporting.
-    unsafe fn installed(result: i32) -> i32 {
+    /// The client thread owns the pool, entity table and console. The
+    /// entity has been range checked and all model loads are complete.
+    unsafe fn install_live(
+        kind: i32, entity: i32, flags: i32, tag: i32, duration: f32, skin: i32,
+        models: Models, source: Vec3, dest: Vec3, attachment: Option<&Vec3>, fixed: bool,
+    ) -> i32 {
+        // HW can supply a packet origin before the owner has been relinked.
+        let origin = if flags & ATTACHED == 0 {
+            [0.0; 3]
+        } else if let Some(origin) = attachment {
+            *origin
+        } else {
+            // SAFETY: the caller validated the owner before installation.
+            unsafe { cl_entities[entity as usize].origin }
+        };
+        // SAFETY: no host callback runs with a live pool borrow. Sample
+        // the clock after model loading, before reserving the keyed slot.
+        let now = unsafe { cl.time };
+        let pool = unsafe { &mut *(&raw mut STREAMS) };
+        let result = install_stream(
+            pool, kind, entity, flags, tag, duration, skin, models, source, dest,
+            origin, now, i32::from(fixed),
+        );
         if result < 0 {
             // SAFETY: the static format takes no variadic arguments.
             unsafe { CON_Printf(0, c"stream list overflow\n".as_ptr()) };
@@ -249,42 +270,29 @@ mod draw {
     // Caller-built beams keep their own endpoint even with truelightning.
     // A freshly decoded owner may not have been relinked this packet yet.
     /// # Safety
-    /// Call on the client thread with a readable four-model table, two
-    /// endpoints and, if nonnull, a readable attachment position. Nonnull
-    /// models must remain live through rendering. No input aliases STREAMS.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_CreateStream(
+    /// Call on the client thread with live renderer models or null slots.
+    /// Models must remain live through rendering. No input aliases STREAMS.
+    pub(crate) unsafe fn generated_stream(
         kind: i32,
         entity: i32,
         flags: i32,
         tag: i32,
         duration: f32,
         skin: i32,
-        models: *const Models,
-        source: *const Vec3,
-        dest: *const Vec3,
-        attach: *const Vec3,
+        models: Models,
+        source: Vec3,
+        dest: Vec3,
+        attach: Option<&Vec3>,
     ) -> i32 {
         if !valid(entity) {
             return 0;
         }
-        // SAFETY: owner was range checked; caller inputs are readable.
-        let origin = if flags & ATTACHED == 0 {
-            [0.0; 3]
-        } else if attach.is_null() {
-            unsafe { cl_entities[entity as usize].origin }
-        } else {
-            unsafe { *attach }
-        };
-        // SAFETY: copy the inputs before taking the exclusive pool borrow;
-        // it ends before overflow reporting may call the console.
-        let (models, source, dest, now) = unsafe { (*models, *source, *dest, cl.time) };
-        let pool = unsafe { &mut *(&raw mut STREAMS) };
-        let result = install_stream(
-            pool, kind, entity, flags, tag, duration, skin, models, source, dest, origin, now, 1,
-        );
-        // SAFETY: client console is live.
-        unsafe { installed(result) }
+        // SAFETY: the owner is in range and the caller supplies loaded models.
+        unsafe {
+            install_live(
+                kind, entity, flags, tag, duration, skin, models, source, dest, attach, true,
+            )
+        }
     }
 
     /// # Safety
@@ -320,20 +328,19 @@ mod draw {
         } else {
             0
         };
-        // SAFETY: model comes from the active precache, and all arrays
-        // passed here are live through the synchronous installation.
+        // SAFETY: model comes from the active precache.
         unsafe {
-            CL_CreateStream(
+            generated_stream(
                 e.kind,
                 e.entity,
                 flags,
                 0,
                 0.2,
                 0,
-                &[model, ptr::null_mut(), ptr::null_mut(), ptr::null_mut()],
-                &e.pos,
-                &e.dest,
-                ptr::null(),
+                [model, ptr::null_mut(), ptr::null_mut(), ptr::null_mut()],
+                e.pos,
+                e.dest,
+                None,
             );
         }
     }
@@ -370,27 +377,13 @@ mod draw {
             // SAFETY: the fatal error format is static with no arguments.
             unsafe { Sys_Error(c"ParseStream: bad type".as_ptr()) };
         }
-        // SAFETY: owner was checked before loading; take fresh snapshots
-        // and borrow the stream pool only after the final host callback.
-        let (origin, now) = unsafe { (cl_entities[e.entity as usize].origin, cl.time) };
-        let pool = unsafe { &mut *(&raw mut STREAMS) };
-        let result = install_stream(
-            pool,
-            e.kind,
-            e.entity,
-            e.flags,
-            e.flags & 15,
-            e.duration,
-            e.skin,
-            models,
-            e.pos,
-            e.dest,
-            origin,
-            now,
-            0,
-        );
-        // SAFETY: no pool borrow remains when calling the live console.
-        unsafe { installed(result) };
+        // SAFETY: the owner was checked above and all model loads finished.
+        unsafe {
+            install_live(
+                e.kind, e.entity, e.flags, e.flags & 15, e.duration, e.skin,
+                models, e.pos, e.dest, None, false,
+            );
+        }
         Ok(())
     }
 
@@ -401,7 +394,6 @@ mod draw {
         fn rand() -> i32;
         fn sqrt(v: f64) -> f64;
         fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
-        fn R_SunStaffTrail(source: *mut Vec3, dest: *mut Vec3);
     }
 
     const CAPACITY: usize = 128;
@@ -553,10 +545,7 @@ mod draw {
         if matches!(s.kind, SUNSTAFF1 | SUNSTAFF2) {
             if s.last_trail as f64 + 0.2 < now {
                 s.last_trail = now as f32;
-                // The particle walk advances the actual source, not a copy.
-                // SAFETY: disjoint writable vectors are borrowed only for
-                // this synchronous, non-reentrant particle walk.
-                unsafe { R_SunStaffTrail(&mut s.source, &mut s.dest) };
+                crate::cl_tent::sunstaff_trail(&mut s.source, &s.dest);
             }
             for (index, scale) in [(2, 80), (3, 150)] {
                 // SAFETY: both staff cap models were checked at install;
@@ -662,6 +651,16 @@ mod tests {
             assert_eq!(install(2, SUNSTAFF2, 2.0, &models), 1);
             assert_eq!(STREAMS[1].end as f64, 3.0);
             assert_eq!({ STREAMS[1].offset }, [9.0, 1.0, -3.0]);
+            // A detached wire refresh preserves the old offset; a generated
+            // beam with the same key resets it and fixes its destination.
+            for fixed in [0, 1] {
+                assert_eq!(install_stream(
+                    &mut *(&raw mut STREAMS), SUNSTAFF2, 2, 0, 0, 1.0, 0, models,
+                    start, target, [0.0; 3], 2.0, fixed,
+                ), 1);
+                assert_eq!({ STREAMS[1].fixed_dest }, fixed);
+                assert_eq!({ STREAMS[1].offset }, if fixed == 0 { [9.0, 1.0, -3.0] } else { [0.0; 3] });
+            }
             // 0/0 selects the fresh slot before reusing expired slot zero.
             assert_eq!(install(0, SUNSTAFF2, 2.0, &models), 1);
             assert_eq!({ STREAMS[2].models[0] }, model);

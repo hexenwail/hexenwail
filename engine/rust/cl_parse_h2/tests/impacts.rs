@@ -11,12 +11,13 @@ use std::ptr;
 #[path = "../../src/sizebuf.rs"] mod sizebuf;
 #[path = "../../src/msg_io.rs"] mod msg_io;
 #[path = "../../src/stream_kind.rs"] mod stream_kind;
+#[path = "../../src/cl_debris.rs"] mod cl_debris;
 #[allow(unused_imports)]
 #[path = "../../src/cl_tent.rs"] mod cl_tent;
 
 #[test]
 fn chunk_trails_use_renderer_ids_and_stop_on_contact() {
-    use cl_tent::ChunkTrails::{Hexen2, HexenWorld};
+    use cl_debris::ChunkTrails::{Hexen2, HexenWorld};
 
     // Use the material bytes, not model indices: green flesh shares acid's trail.
     for (material, h2, hw) in [(4, 17, 2), (18, 8, 8), (21, 16, 18), (22, 1, 1), (23, 16, 18)] {

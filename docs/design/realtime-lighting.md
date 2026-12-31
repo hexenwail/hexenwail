@@ -101,7 +101,10 @@ tyrlite / ericw-tools rules; a lump without one is read as light.exe read
 it.**  Every tyrlite and ericw extension is underscored, and so is every
 TrenchBroom key; no retail lump has a single underscore key.
 
-Rules, each from `utils/light/entities.c` / `ltface.c` unless marked:
+Unless marked otherwise, the rules come from `utils/light/entities.c` and
+`ltface.c`. The C paths and symbols in this table refer to the
+[original lighting tools at #1744](https://github.com/hexenwail/hexenwail/tree/05399a8d550d04dbf62067ff028b4fc69ae9fddf/utils)
+(`rust: share Unix and Windows startup, platform backends and utility primitives`).
 
 | Rule | Source |
 |---|---|
