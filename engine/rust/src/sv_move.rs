@@ -116,8 +116,8 @@ extern "C" {
     fn SV_DebugMoveStep_Call(ent: *const u8, mins: *const f32, maxs: *const f32, ok: c_int, why: *const c_char) -> c_int;
 
     fn PF_changeyaw();
-    fn rand() -> c_int;
 }
+use crate::c_rand as rand;
 
 /// `vec3_origin`: always zero, and only ever read through these calls.
 static ZERO: [f32; 3] = [0.0; 3];

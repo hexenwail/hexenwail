@@ -656,9 +656,7 @@ pub struct Pool {
     eye: *const Vec3, time: f64,
 }
 
-extern "C" {
-    fn rand() -> i32;
-}
+use crate::c_rand as rand;
 
 struct Lights<'a> {
     state: &'a mut State, lights: &'a mut [Light; 128], styles: &'a [Style; 256],

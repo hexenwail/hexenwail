@@ -189,6 +189,15 @@ pub type Buf = *mut core::ffi::c_char;
 pub type CFile = core::ffi::c_void;
 pub type Handle = *mut core::ffi::c_void;
 
+/// Single-threaded engine-thread libc `rand()` shared across H2 and HW.
+#[allow(dead_code)]
+#[inline]
+pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
+    extern "C" { fn rand() -> core::ffi::c_int; }
+    // SAFETY: caller upholds engine-thread single-threaded libc PRNG access.
+    unsafe { rand() }
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]
