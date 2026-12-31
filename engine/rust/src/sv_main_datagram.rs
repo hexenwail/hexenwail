@@ -265,10 +265,7 @@ crate::vm_import!(all(feature = "sv_main_init", not(feature = "sv_main_hw")),
     host_shutdown::drop_client, SV_DropClient, SV_TryDropClient, (crash: c_int));
 use crate::libc_ffi::{CON_Printf, PR_GetString};
 
-extern "C" {
-    static mut realtime: f64;
-
-}
+use crate::libc_ffi::realtime;
 
 /// sv_main.c's function-local `static int next_update` / `static int
 /// next_count`: every third call forces one more SU_* bit, cycling through

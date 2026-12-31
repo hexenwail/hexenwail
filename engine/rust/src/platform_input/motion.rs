@@ -43,7 +43,6 @@ struct Client {
 
 extern "C" {
     static in_client: Client;
-    static mut host_frametime: f64;
     fn CL_MouseAccel(x: i32, y: i32) -> f32;
     fn CL_MouseLookActive() -> i32;
     fn CL_ClampPitch();
@@ -52,7 +51,7 @@ extern "C" {
     fn SDL_GetGamepadAxis(pad: Handle, axis: i32) -> i16;
     fn SDL_GetGamepadSensorData(pad: Handle, sensor: i32, data: *mut f32, count: i32) -> bool;
 }
-use crate::libc_ffi::V_StopPitchDrift;
+use crate::libc_ffi::{host_frametime, V_StopPitchDrift};
 
 use crate::shared_consts::{PITCH, YAW};
 const FLY: f32 = 5.;

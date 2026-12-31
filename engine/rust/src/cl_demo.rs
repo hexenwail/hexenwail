@@ -26,6 +26,7 @@ const CONNECTED: c_int = 2;
 const DISCONNECTED: c_int = 1;
 const SVC_NOP: u8 = crate::svc_ops::SVC_NOP as u8;
 use crate::libc_ffi::{atof, atoi, fclose, fflush, free, fwrite, realloc};
+use crate::libc_ffi::{host_frametime, realtime};
 
 use crate::client_static::{cls, COMMAND_SIZE, DEMO_LABEL_SIZE, DEMO_STEM_SIZE};
 
@@ -35,9 +36,7 @@ pub static mut intro_playing: c_int = 0;
 extern "C" {
     static mut snd_mute_starts: c_int;
     static mut host_framecount: c_int;
-    static mut realtime: f64;
     static mut net_message: SizeBufC;
-    static mut host_frametime: f64;
     fn Key_IsDown(key: c_int) -> c_int;
     #[cfg(not(feature = "engine_storage"))]
     static CL_TEnts_Regions: [Region; 3];

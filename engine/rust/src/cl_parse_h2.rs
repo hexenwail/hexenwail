@@ -655,6 +655,7 @@ use crate::libc_ffi::FS_QuakeMode;
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
+use crate::libc_ffi::realtime;
 pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
 use crate::libc_ffi::{CL_DemoKeys_Clear, Cmd_TryInvoke, COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, Host_TryPrecacheSound, SCR_BeginLoadingPlaque, SCR_LoadingTick};
 
@@ -829,7 +830,6 @@ extern "C" {
     static mut sv_kingofhill: i32;
     static mut v_punchangles: [Vec3; 2];
     static mut intro_playing: i32;
-    static mut realtime: f64;
     static mut host_string_count: i32;
     static mut current_loading_size: i32;
     static mut total_loading_size: i32;

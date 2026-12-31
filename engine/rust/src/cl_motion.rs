@@ -123,10 +123,8 @@ use crate::libc_ffi::CON_Printf;
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static CL_Motion: Motion;
-    static mut host_frametime: f64;
-    static mut realtime: f64;
 }
-use crate::libc_ffi::{anglemod, V_StopPitchDrift};
+use crate::libc_ffi::{anglemod, host_frametime, realtime, V_StopPitchDrift};
 use crate::libm_math::sqrt;
 
 /// # Safety
