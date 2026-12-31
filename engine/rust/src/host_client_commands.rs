@@ -24,15 +24,12 @@ mod connection;
 pub(crate) mod receive;
 
 extern "C" {
-    fn R_ClearParticles();
-    fn SCR_BeginLoadingPlaque();
     fn CL_LoadCSProgs();
-    fn Host_TryLoadingStatus(text: *const c_char) -> i32;
     fn Host_TryConnecting(name: *const c_char) -> i32;
 }
 #[cfg(feature = "cl_hw_serverdata")]
 use crate::libc_ffi::HWCL_Active;
-use crate::libc_ffi::{BGM_Stop, CON_Printf, Host_TryPacketDebug, Key_GetDest, Key_SetDest, q_snprintf, q_strcasecmp, SCR_EndLoadingPlaque};
+use crate::libc_ffi::{BGM_Stop, CDAudio_Stop, CON_Printf, Host_TryLoadingStatus, Host_TryPacketDebug, Key_GetDest, Key_SetDest, q_snprintf, q_strcasecmp, R_ClearParticles, SCR_BeginLoadingPlaque, SCR_EndLoadingPlaque};
 
 mod policy {
     #![forbid(unsafe_code)]
@@ -175,7 +172,6 @@ pub(crate) unsafe fn disconnect() -> VmResult<()> {
         static mut loading_stage: i32;
         fn Key_EndChat();
         fn S_StopAllSounds(clear: i32);
-        fn CDAudio_Stop();
     }
     #[cfg(feature = "cl_hw_serverdata")]
     {

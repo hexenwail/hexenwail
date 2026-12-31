@@ -766,13 +766,12 @@ extern "C" {
     static Demo_Fields: Fields;
     fn M_ToggleMenu_f();
     fn CL_ParseServerMessage();
-    fn R_ClearParticles();
     fn COM_AddExtension(path: *mut c_char, ext: *const c_char, cap: usize);
     fn COM_StripExtension(path: *const c_char, dst: *mut c_char, cap: usize);
 }
 #[cfg(not(feature = "engine_storage"))]
 use crate::libc_ffi::CL_Disconnect;
-use crate::libc_ffi::{COM_SkipPath, Key_SetDest};
+use crate::libc_ffi::{COM_SkipPath, Key_SetDest, R_ClearParticles};
 
 #[derive(Debug)]
 pub(crate) enum Failure {
