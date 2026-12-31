@@ -2413,6 +2413,7 @@ static void hw_model_list (void)
 	extern int world_builds, cancel_world;
 	static const char sparse[][MAX_QPATH] = {"", "", "player.mdl"};
 	static const char no_world[][MAX_QPATH] = {"", "missing", "*1"};
+	static const char brushes[][MAX_QPATH] = {"", "maps/start.bsp", "", "*1"};
 	static const char names[][MAX_QPATH] = {"", "maps/start.bsp", "", "player.mdl", "missing", "*2"};
 	int missing;
 
@@ -2420,6 +2421,9 @@ static void hw_model_list (void)
 	cancel_precache = no_world[2];
 	assert (!HWCL_TryLoadModels (no_world, 3, &missing) && missing == 1);
 	assert (!cl.model_precache[1] && !cl.model_precache[MAX_MODELS - 1]);
+	/* Inline models skip downloads, not loading. Cancel at the brush after the gap. */
+	assert (HWCL_TryLoadModels (brushes, 4, &missing) == 3 && !missing);
+	assert (cl.model_precache[1] && !cl.model_precache[2] && !cl.model_precache[3]);
 	cancel_precache = names[3];
 	assert (HWCL_TryLoadModels (names, 6, &missing) == 3);
 	assert (cl.model_precache[1] && !cl.model_precache[2] && !cl.model_precache[3]);

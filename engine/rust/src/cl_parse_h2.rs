@@ -182,7 +182,7 @@ struct Presentation {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-use crate::cl_hw_serverdata::{DownloadList, Retirement, Transfer};
+use crate::cl_hw_serverdata::{next_precache, DownloadList, Retirement, Transfer};
 
 // A final block makes the skin retryable even if a local file won the rename.
 // Refusal only advances the walk; cancellation drops the walk altogether.
@@ -3445,11 +3445,9 @@ unsafe fn end_sounds() -> i32 {
 unsafe extern "C" fn hw_load_sounds(names: *const [c_char; 64], count: i32) -> i32 {
     // SAFETY: HW installs the same backends as H2 but reuses the old slots.
     checked!(unsafe { begin_sounds(true) });
-    for index in 1..count {
-        // SAFETY: The list reader caps count at SOUNDS. Keep raw pointers
-        // across callbacks so a sparse row retains its original wire index.
-        let name = unsafe { names.add(index as usize).cast::<c_char>() };
-        if unsafe { *name } == 0 { continue; }
+    let mut cursor = 1;
+    // SAFETY: the finalized sound rows remain live across mixer callbacks.
+    while let Some((index, name)) = unsafe { next_precache(names, count, &mut cursor) } {
         // SAFETY: The row is terminated and independent of the sample table.
         checked!(unsafe { load_sound(name, index, count - 1) });
     }
@@ -3488,10 +3486,9 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, miss
         ptr::write_bytes(F.models, 0, MODELS as usize);
         *missing = 0;
     }
-    for index in 1..count {
-        // SAFETY: The list reader bounds count. Empty rows retain their indices.
-        let name = unsafe { names.add(index as usize).cast::<c_char>() };
-        if unsafe { *name } == 0 { continue; }
+    let mut cursor = 1;
+    // SAFETY: the finalized model rows remain live across renderer callbacks.
+    while let Some((index, name)) = unsafe { next_precache(names, count, &mut cursor) } {
         let mut model = ptr::null_mut();
         if index == 1 {
             let mut map = [0; 64];

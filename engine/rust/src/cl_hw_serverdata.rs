@@ -108,6 +108,25 @@ pub unsafe extern "C" fn HWCL_BuildDownloadRequest(
     }
 }
 
+/// Advance past holes without renumbering wire slots. Downloads resume at
+/// the next row after yielding to the filesystem; loaders use the same walk.
+/// # Safety
+/// The client owns count terminated MAX_QPATH rows. Keep the table live
+/// through use of the returned pointer, including any loading callbacks.
+pub(crate) unsafe fn next_precache(
+    names: *const [c_char; 64], count: c_int, cursor: &mut c_int,
+) -> Option<(c_int, *const c_char)> {
+    *cursor = (*cursor).max(1);
+    while *cursor < count {
+        let index = *cursor;
+        *cursor += 1;
+        // SAFETY: the one-based index is below the finalized table bound.
+        let name = unsafe { names.add(index as usize).cast::<c_char>() };
+        if unsafe { *name } != 0 { return Some((index, name)); }
+    }
+    None
+}
+
 /// # Safety
 /// `names` contains `count` terminated MAX_QPATH rows. The cursor and
 /// sound path scratch are exclusive. C consumes the result before resuming.
@@ -117,16 +136,12 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
     sound: &mut core::mem::MaybeUninit<[u8; 70]>,
 ) -> *const c_char {
     file.list = list;
-    let cursor = &mut file.cursor;
-    *cursor = (*cursor).max(1);
-    while *cursor < count {
-        // SAFETY: cursor is a checked index into the initialized rows.
-        let row = unsafe { &*names.add(*cursor as usize) };
-        *cursor += 1;
-        if row[0] == 0 { continue; }
+    // SAFETY: the transfer owns the cursor and the finalized name table.
+    while let Some((_, name)) = unsafe { next_precache(names, count, &mut file.cursor) } {
         if list == DownloadList::Model {
-            if row[0] == b'*' as c_char { continue; } // inline brush
-            return row.as_ptr();
+            // Inline brushes are loaded from the BSP, never downloaded.
+            if unsafe { *name } == b'*' as c_char { continue; }
+            return name;
         }
         // Preserve the full prefixed name: the path policy must reject
         // overlong requests rather than opening a truncated sibling.
@@ -134,7 +149,7 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
         // SAFETY: The two disjoint writes fill the entire 70-byte scratch row.
         unsafe {
             core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
-            core::ptr::copy_nonoverlapping(row.as_ptr().cast(), dst.add(6), row.len());
+            core::ptr::copy_nonoverlapping(name.cast(), dst.add(6), 64);
         }
         return dst.cast();
     }
