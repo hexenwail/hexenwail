@@ -241,13 +241,12 @@ use crate::strlcat::q_strlcat;
 use crate::libc_ffi::q_strlcat;
 use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark, Hunk_LowMark, Z_Free, Z_Malloc, Z_Strdup};
 
-use crate::libc_ffi::{COM_Parse, CON_Printf, fprintf, q_strncasecmp, strcpy, Sys_Error};
+use crate::libc_ffi::{com_token, COM_Parse, CON_Printf, fprintf, q_strncasecmp, strcpy, Sys_Error};
 #[cfg(feature = "vm_callbacks")]
 use crate::libc_ffi::Cmd_TryInvoke;
 extern "C" {
 
     // The token parser and its static buffer (common.c).
-    static mut com_token: [c_char; 1024];
     #[cfg(not(all(feature = "quakefs", feature = "engine_storage")))]
     fn FS_SharedConfigPath(name: *const c_char, for_write: c_int, buf: *mut c_char, size: usize) -> c_int;
 

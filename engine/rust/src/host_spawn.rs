@@ -9,7 +9,7 @@
 
 use crate::c_cast::cvt_c;
 use crate::edict_h2::Edict;
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, Sys_DoubleTime};
+use crate::libc_ffi::{sv_player, CON_Printf, EDICT_NUM, Sys_DoubleTime};
 use crate::msg_io::{
     MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort, MSG_WriteString,
 };
@@ -32,7 +32,6 @@ use crate::{
 extern "C" {
     static mut cmd_source: i32;
     static mut deathmatch: crate::cvar::CvarC;
-    static mut sv_player: *mut Edict;
     fn NET_QSocketGetTime(socket: *const crate::net_loop_h2::QSocket) -> f64;
     fn SV_SpawnQuakeStats(client: *mut crate::server_client_h2::ServerClient);
     fn SV_WriteClientdataToMessage(

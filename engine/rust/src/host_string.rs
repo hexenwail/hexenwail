@@ -16,11 +16,10 @@ pub(super) use crate::print_flags::PRINT_DEVEL;
 const STRINGS: &CStr = c"strings.txt";
 
 extern "C" {
-    static mut fs_gamedir_nopath: [c_char; 64];
     fn FS_GetGamedirPathID() -> c_uint;
     fn PR_BundleDir() -> *const c_char;
 }
-use crate::libc_ffi::{FS_GetPortalsPathID, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, malloc, q_snprintf};
+use crate::libc_ffi::{fs_gamedir_nopath, FS_GetPortalsPathID, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, malloc, q_snprintf};
 pub(super) use crate::libc_ffi::{FS_FileExists, Hunk_AllocName};
 pub(super) use crate::libc_ffi::CON_Printf;
 pub(super) use crate::libc_ffi::q_strcasecmp;

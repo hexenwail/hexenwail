@@ -145,12 +145,11 @@ use crate::libc_ffi::q_strlcpy;
 
 extern "C" {
     static mut host_string_count: c_int;
-    static mut com_token: [c_char; 1024];
 
 
 
 }
-use crate::libc_ffi::{abort, COM_Parse, fgetc, fprintf, fscanf, Host_GetString, PR_GetString};
+use crate::libc_ffi::{abort, com_token, COM_Parse, fgetc, fprintf, fscanf, Host_GetString, PR_GetString};
 
 /// `1 << i`, i in 0..32: slot 31 gives INT_MIN, as the compiled C does.
 #[forbid(unsafe_code)]

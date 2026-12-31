@@ -655,7 +655,7 @@ use crate::libc_ffi::FS_QuakeMode;
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
-use crate::libc_ffi::{loading_stage, realtime, sv_kingofhill};
+use crate::libc_ffi::{fs_gamedir_nopath, loading_stage, realtime, sv_kingofhill};
 pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
 use crate::libc_ffi::{CL_DemoKeys_Clear, Cmd_TryInvoke, COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, Host_TryPrecacheSound, SCR_BeginLoadingPlaque, SCR_LoadingTick};
 
@@ -819,8 +819,6 @@ extern "C" {
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
     fn Host_TryHWStrings(loaded: *mut i32) -> i32;
-    #[cfg(feature = "cl_hw_serverdata")]
-    static mut fs_gamedir_nopath: [c_char; 64];
     #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
     fn Host_TryRemoveEfrags(entity: *mut u8) -> i32;
     fn Host_TryAddEfrags(entity: *mut u8) -> i32;
