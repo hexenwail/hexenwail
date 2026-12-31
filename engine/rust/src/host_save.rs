@@ -422,7 +422,7 @@ pub(crate) use stream::commit_save;
 /// The host owns a complete, immutable snapshot with terminated strings
 /// and serializes this synchronous commit with other filesystem operations.
 unsafe fn submit_save(data: *const Snapshot) {
-    extern "C" { fn CON_Printf(flags: u32, fmt: *const c_char, ...); }
+    use crate::libc_ffi::CON_Printf;
     // SAFETY: no worker runs on this path; the snapshot lives through commit.
     let warning = match unsafe { stream::commit_save(data) } {
         1 => c"Warning: save copy failed.\n",
@@ -867,14 +867,13 @@ mod stream {
             fn Key_SetDest(dest: c_int);
             fn SB_SetSelectedArtifact(id: c_int);
         }
-        use crate::libc_ffi::q_snprintf;
+        use crate::libc_ffi::{CON_Printf, q_snprintf};
         #[cfg(not(feature = "strlcpy"))]
         use crate::libc_ffi::q_strlcpy;
         extern "C" {
             #[cfg(not(feature = "cmd"))]
             static mut cmd_source: c_int;
             fn EDICT_NUM(index: c_int) -> *mut u8;
-            fn CON_Printf(flags: u32, fmt: *const c_char, ...);
             #[cfg(not(feature = "cmd"))]
             fn Cmd_Argc() -> c_int;
             #[cfg(not(feature = "quakefs"))]

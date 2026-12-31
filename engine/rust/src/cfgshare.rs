@@ -49,8 +49,8 @@ pub(crate) unsafe fn shared_config_path(
     use core::ptr::null_mut;
     extern "C" {
         fn Sys_FileType(path: *const c_char) -> i32;
-        fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     }
+    use crate::libc_ffi::CON_Printf;
     // SAFETY: The caller supplies a terminated name when non-null.
     if !cfg!(feature = "net_loop_h2") || name.is_null()
         || !config(unsafe { CStr::from_ptr(name) }.to_bytes())

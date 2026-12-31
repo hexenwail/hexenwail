@@ -232,9 +232,7 @@ mod draw {
         (entity as usize) < crate::server_client_h2::map::MAX_EDICTS as usize
     }
 
-    extern "C" {
-        fn CON_Printf(flags: u32, fmt: *const core::ffi::c_char, ...);
-    }
+    use crate::libc_ffi::CON_Printf;
 
     /// # Safety
     /// The client thread owns the pool, entity table and console. The
