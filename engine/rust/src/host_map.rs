@@ -312,10 +312,10 @@ unsafe fn change_level(hub: bool) -> VmResult<()> {
     use crate::host_reentry::{load_level, save_level};
     use crate::host_restart::old_svtime;
     use crate::vm_callback::host_error;
+    #[cfg(not(feature = "h2ded_target"))]
+    use crate::libc_ffi::q_strcasecmp;
     extern "C" {
         fn q_snprintf(text: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
-        #[cfg(not(feature = "h2ded_target"))]
-        fn q_strcasecmp(left: *const c_char, right: *const c_char) -> i32;
         fn va(format: *const c_char, ...) -> *mut c_char;
     }
     // SAFETY: the command dispatcher installed the argument array.

@@ -110,9 +110,7 @@ mod client {
         fn NET_Slist_f();
     }
 
-    extern "C" {
-        fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
-    }
+    use crate::libc_ffi::q_strcasecmp;
 
     /// # Safety
     /// `host` must be a readable C string. The engine thread must own the
