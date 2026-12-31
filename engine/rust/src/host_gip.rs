@@ -38,10 +38,9 @@ use crate::{host_restart::old_svtime, host_rules::skill};
 const LISTEN: i32 = (!cfg!(feature = "h2ded_target")) as i32;
 const FL_ARCHIVE_OVERRIDE: i32 = 1 << 20;
 
-use crate::libc_ffi::fflush;
+use crate::libc_ffi::{fflush, q_snprintf};
 extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn q_snprintf(dst: *mut c_char, len: usize, fmt: *const c_char, ...) -> i32;
     #[cfg(not(feature = "quakefs"))]
     fn FS_MakePath_BUF(
         base: i32,
