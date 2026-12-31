@@ -32,18 +32,14 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
-#define HW_PROTOCOL_VERSION_EXT 26
 #define HW_SVC_DISCONNECT 2
-#define HW_SVC_TIME 7
 #define HW_SVC_STUFFTEXT 9
 #define HW_SVC_SERVERDATA 11
-#define HW_SVC_SPAWNBASELINE 22
 #define HW_SVC_TEMP_ENTITY 23
 #define HW_SVC_MUZZLEFLASH 39
 #define HW_SVC_UPDATEUSERINFO 40
 #define HW_SVC_DOWNLOAD 41
 #define HW_SVC_PLAYERINFO 42
-#define HW_SVC_NAILS 43
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_PACKETENTITIES 47
@@ -54,7 +50,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
-#define HW_SVC_PACKMISSILE 67
 #define HW_SVC_UPDATEPCLASS 74
 typedef enum
 {
@@ -90,8 +85,6 @@ typedef struct
 
 _Static_assert (sizeof(hwcl_settings_t) == 76, "Rust HW server settings layout");
 _Static_assert (MAX_CL_STATS == 32 && STAT_WEAPON == 2 && STAT_WEAPONFRAME == 5, "Rust HW stat layout");
-extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings, int *stats,
-		int *entity, int *flags);
 
 static struct
 {
@@ -120,8 +113,9 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
-		int fallback);
+extern int HWCL_TryInstallSignon (const hwcl_serverdata_t *data,
+		hwcl_player_presentation_t *players, int *server_view, int requested_class,
+		int protocol, int server, sizebuf_t *message);
 extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
@@ -172,7 +166,6 @@ extern vec3_t player_mins, player_maxs, player_maxs_crouch;
 static void HWCL_PredictFrame (void);
 /* cl_hw_tent_fx.inc, included further down */
 static void HWCL_ClearTempEntities (void);
-extern int HWCL_TryPrecacheTEntSounds (void);
 
 static void HWCL_ResetPrediction (int spectator)
 {
@@ -183,11 +176,6 @@ static void HWCL_ResetPrediction (int spectator)
 static void HWCL_ResetPresentation (void)
 {
 	hwcl_view_drawflags = 0;
-}
-
-static void HWCL_StringCmd (const char *command)
-{
-	MSG_WriteStringCmd (&hwcl_netchan.message, command);
 }
 
 /* HexenWorld's strings.txt for indexed prints (obituaries, pickups, "joined
@@ -224,50 +212,39 @@ static qboolean HWCL_LoadModels (void)
 static void HWCL_LoadSounds (void)
 {
 	Host_Propagate (HWCL_TryLoadSounds (hwcl_sound_names, hwcl_sound_count));
-	Host_Propagate (HWCL_TryPrecacheTEntSounds ());
 }
 
-static void HWCL_FinishSignon (void);
-#include "cl_hw_download.inc"
-
+extern int HWCL_TryFinishSignon (sizebuf_t *message, int server);
 static void HWCL_FinishSignon (void)
 {
-	HWCL_SendSignon (HWCL_BEGIN);
-	if (!cl.worldmodel)
-		Host_Error ("HexenWorld signon without a world map");
-	cls.signon = SIGNONS;
-	/* Hexen II ends the plaque at signon 4 (CL_SignonReply); this is
-	 * HexenWorld's equivalent moment. */
-	SCR_EndLoadingPlaque ();
-	Con_Printf ("HexenWorld signon complete: %s.\n", cl.mapname);
+	Host_Propagate (HWCL_TryFinishSignon (&hwcl_netchan.message, hwcl_servercount));
 }
+
+#include "cl_hw_download.inc"
 
 _Static_assert (MAX_QPATH == 64 && MAX_MODELS == 2048 && MAX_SOUNDS == 1024,
 		"Rust precache table layout");
 
 static void HWCL_ParsePrecacheList (qboolean models)
 {
-	char reply[40];
-	int *count = models ? &hwcl_model_count : &hwcl_sound_count;
-	int completed = HWCL_ReadPrecacheList (models ? hwcl_model_names : hwcl_sound_names,
-			models ? MAX_MODELS : MAX_SOUNDS, hwcl_protocol >= HW_PROTOCOL_VERSION_EXT,
-			*count, models ? &hwcl_packed_models_dirty : NULL, hwcl_servercount, reply);
+	static const hwcl_precache_list_t lists[] = {
+		{hwcl_sound_names, MAX_SOUNDS, &hwcl_sound_count},
+		{hwcl_model_names, MAX_MODELS, &hwcl_model_count}
+	};
+	int completed;
+	Host_Propagate (HWCL_TryPrecacheList (lists, models, hwcl_protocol,
+			&hwcl_packed_models_dirty, hwcl_servercount, &hwcl_netchan.message, &completed));
 
 	if (completed < 0)
 	{
-		Con_Printf ("HexenWorld %s list offset out of range.\n", models ? "model" : "sound");
 		HWCL_Disconnect ();
 		return;
 	}
 	if (!completed)
-	{
-		if (*reply)
-			HWCL_StringCmd (reply);
 		return;
-	}
 
 	HWCL_CancelDownload ();
-	*count = completed;
+	*lists[models].count = completed;
 	if (models)
 		HWCL_ModelNextDownload ();
 	else
@@ -281,11 +258,9 @@ static void HWCL_ParseServerData (void)
 
 	/* A new level invalidates whatever list a download was walking. */
 	HWCL_CancelDownload ();
-	status = HWCL_ReadServerHeader (&data, &hwcl_protocol, &hwcl_servercount);
+	Host_Propagate (HWCL_TryReadServerHeader (&data, &hwcl_protocol, &hwcl_servercount, &status));
 	if (status == 0)
 	{
-		Con_Printf ("HexenWorld server returned unsupported protocol %d.\n",
-				hwcl_protocol);
 		HWCL_Disconnect ();
 		return;
 	}
@@ -300,8 +275,8 @@ static void HWCL_ParseServerData (void)
 	 * launch gets its mod unwound and remounted above hw. */
 	if (!FS_HWGamedir (data.gamedir))
 		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
-	Con_Printf ("HexenWorld server set the gamedir to %s\n", data.gamedir);
-	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol))
+	Host_Propagate (HWCL_TryReadServerPlayer (&data, hwcl_protocol));
+	if (msg_badread)
 		return;
 
 	CL_ClearState ();
@@ -322,25 +297,9 @@ static void HWCL_ParseServerData (void)
 	hwcl_players_seen = 0;
 	HWCL_ResetPrediction (data.spectator);
 	hwcl_playernum = data.player;
-	q_strlcpy (cl.levelname, data.levelname, sizeof(cl.levelname));
-	q_strlcpy (cl.mod_name, data.gamedir, sizeof(cl.mod_name));
-	cl.maxclients = HWCL_MAX_CLIENTS;
-	cl.scores = (scoreboard_t *)Hunk_AllocName (
-			cl.maxclients * sizeof(*cl.scores), "hw_scores");
-	memset (cl.scores, 0, cl.maxclients * sizeof(*cl.scores));
-	cl.gametype = GAME_DEATHMATCH;
-	cl.viewheight = cl.crouch = 50;
-	cl.viewentity = hwcl_playernum + 1;
-	hwcl_server_state.viewentity = cl.viewentity;
-	if (hwcl_playernum >= 0 && hwcl_playernum < HWCL_MAX_CLIENTS)
-		HWCL_ProjectPlayer (&hwcl_player_presentation[hwcl_playernum],
-				&cl.scores[hwcl_playernum], (int)cl_playerclass.value);
-
-	Con_Printf ("HexenWorld protocol %d, game %s, level %s (player %d%s).\n",
-			hwcl_protocol, data.gamedir, data.levelname, data.player,
-			data.spectator ? ", spectator" : "");
-	SCR_SetLoadingStatus ("Receiving sound list");
-	HWCL_SendSignon (HWCL_SOUNDLIST);
+	Host_Propagate (HWCL_TryInstallSignon (&data, hwcl_player_presentation,
+			&hwcl_server_state.viewentity, (int)cl_playerclass.value,
+			hwcl_protocol, hwcl_servercount, &hwcl_netchan.message));
 }
 
 static void HWCL_ParsePacketEntities (qboolean delta)
@@ -552,15 +511,31 @@ static int HWCL_ParseInventoryUpdate (void)
 	return HWCL_TryInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
 }
 
-/* Latch even a partial fixangle before the outer loop reports badread.
- * No Rust borrow of the client survives this callback. */
+typedef struct {
+	hwcl_settings_t *settings;
+	int *stats, *entity, *flags;
+	hwcl_clock_t *clock;
+	const double *now;
+	hwcl_packed_raven_t *ravens;
+	int *raven_count;
+	hwcl_packed_missile_t *missiles;
+	int *missile_count;
+	hwcl_entity_state_t (*baselines)[HWCL_MAX_ENTITIES];
+} hwcl_command_fields_t;
+
+extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
+
 static int HWCL_NextServerCommand (int size)
 {
+	static const hwcl_command_fields_t fields = {
+		&hwcl_server_state.settings, hwcl_server_state.stats,
+		&hwcl_server_state.viewentity, &hwcl_view_drawflags, &hwcl_server_state.clock, &cl.time,
+		hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles,
+		&hwcl_server_state.baselines
+	};
 	int command;
 
-	while ((command = HWCL_NextCommand (size, &hwcl_server_state.settings,
-			hwcl_server_state.stats, &hwcl_server_state.viewentity, &hwcl_view_drawflags)) == -2)
-		CL_LatchFixAngle ();
+	Host_Propagate (HWCL_TryNextCommand (size, &fields, &command));
 	return command;
 }
 
@@ -575,14 +550,10 @@ static void HWCL_ParseServerMessage (void)
 		switch (command)
 		{
 		case HW_SVC_DISCONNECT:
-			Con_Printf ("HexenWorld server disconnected.\n");
 			HWCL_Disconnect ();
 			return;
 		case HW_SVC_SERVERDATA:
 			HWCL_ParseServerData ();
-			break;
-		case HW_SVC_TIME:
-			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
 			break;
 		case HW_SVC_START_EFFECT:
 			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
@@ -607,9 +578,6 @@ static void HWCL_ParseServerMessage (void)
 					&hwcl_local, &hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
 					realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST, hwcl_server_state.viewentity,
 					hw_predict_trace.integer, hwcl_netchan.outgoing_sequence));
-			break;
-		case HW_SVC_NAILS:
-			HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
 			break;
 		case HW_SVC_PACKETENTITIES:
 			HWCL_ParsePacketEntities (false);
@@ -637,32 +605,18 @@ static void HWCL_ParseServerMessage (void)
 			if (!HWCL_ParseTempEntity ())
 				return;
 			break;
-		case HW_SVC_PACKMISSILE:
-			HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
-			break;
 		case HW_SVC_SOUNDLIST:
 			HWCL_ParsePrecacheList (false);
 			break;
 		case HW_SVC_MODELLIST:
 			HWCL_ParsePrecacheList (true);
 			break;
-		case HW_SVC_SPAWNBASELINE:
-			HWCL_ReadBaseline (&hwcl_server_state.baselines);
-			break;
 		case HW_SVC_STUFFTEXT:
 			{
-				const char *line;
-				hwcl_signon_action_t action = HWCL_ReadSignonCommand (&line);
-				if (line)
-					Con_DPrintf ("HexenWorld server command: %s", line);
+				hwcl_signon_action_t action;
+				Host_Propagate (HWCL_TrySignonCommand (&hwcl_netchan.message, &action));
 				switch (action)
 				{
-				case HWCL_SPAWN:
-				case HWCL_FORWARD:
-					if (action == HWCL_SPAWN)
-						SCR_SetLoadingStatus ("Spawning");
-					HWCL_StringCmd (line + 4); /* strip "cmd " */
-					break;
 				case HWCL_SKINS:
 					HWCL_SkinNextDownload ();
 					break;
@@ -672,6 +626,8 @@ static void HWCL_ParseServerMessage (void)
 				case HWCL_RECONNECT:
 					HWCL_Reconnect ();
 					break;
+				case HWCL_SPAWN:
+				case HWCL_FORWARD:
 				case HWCL_IGNORE:
 					break;
 				}
@@ -680,15 +636,10 @@ static void HWCL_ParseServerMessage (void)
 		default:
 		{
 			int status = HWCL_TryPresentation (command, hw_to_h2_particle_map);
-			if (status != -1)
-			{
-				Host_Propagate (status);
-				break;
-			}
-			/* Never guess the size of an unknown record. */
-			Con_DPrintf ("HexenWorld server message %d awaits state adapter.\n",
-					command);
-			return;
+			if (status == -1)
+				return; /* Unknown payload size: stop at the opcode. */
+			Host_Propagate (status);
+			break;
 		}
 		}
 		/* A handler may have dropped the connection (missing world, bad
@@ -696,8 +647,6 @@ static void HWCL_ParseServerMessage (void)
 		if (hwcl_state == hwcl_disconnected)
 			return;
 	}
-	if (msg_badread)
-		Con_Printf ("Malformed HexenWorld server message.\n");
 }
 
 static void HWCL_InitNet (void)

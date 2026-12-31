@@ -39,8 +39,9 @@ sizebuf_t net_message;
 static qmodel_t model;
 static byte colors[64 * 256];
 static entity_t *linked;
-static jmp_buf bad_model;
-static char diagnostic[256];
+extern jmp_buf parse_abort;
+extern char failure[512];
+static char diagnostic[1280];
 static int cancel_link;
 int con_ormask;
 static int print_mask, talk_count, cancel_print;
@@ -86,14 +87,6 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 	va_end(ap);
 }
 
-void Host_Error (const char *fmt, ...)
-{
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(diagnostic, sizeof(diagnostic), fmt, ap);
-	va_end(ap);
-	longjmp(bad_model, 1);
-}
 
 /* H2 takes a complete message, not a bare payload. The normal end probe
  * sets msg_badread too: a short payload must instead raise Host_Error.
@@ -108,8 +101,9 @@ static int h2_packet(int command, int len)
 	net_message.data = packet;
 	net_message.maxsize = sizeof(packet);
 	net_message.cursize = len + 1;
-	int failed = setjmp(bad_model);
+	int failed = setjmp(parse_abort);
 	if (!failed) CL_ParseServerMessage();
+	else q_strlcpy(diagnostic, failure, sizeof(diagnostic));
 	net_message = old;
 	if (!failed) assert(msg_badread && msg_readcount == len + 1);
 	else if (msg_badread) assert(strstr(diagnostic, "Bad server message"));
@@ -143,10 +137,10 @@ static byte raven[] = {255, 2, 44, 1, 255, 213, 19, 170, 128, 97,
 static byte js19[] = {0, 0, 44, 1, 255, 213, 19, 170, 128, 97,
 	8, 0, 0, 0, 53, 66, 224, 255, 0, 0, 181, 194, 64, 0, 0, 0, 55, 194, svc_stufftext};
 
-static void start (int js, int numbered)
+static void start_static (int js)
 {
-	net_message.data = (js ? js19 : raven) + (numbered ? 0 : 2);
-	net_message.cursize = (js ? sizeof(js19) : sizeof(raven)) - (numbered ? 0 : 2);
+	net_message.data = (js ? js19 : raven) + 2;
+	net_message.cursize = (js ? sizeof(js19) : sizeof(raven)) - 2;
 	MSG_BeginReading();
 	cl.num_statics = 0;
 	linked = NULL;
@@ -172,7 +166,7 @@ static void statics (int hw, int js)
 	entity_t *ent = &cl_static_entities[0];
 	entity_state3_t *b = &ent->baseline;
 
-	start(js, 0);
+	start_static (js);
 	b->alpha = 42;
 	b->effects = 17;
 	parse_static(hw);
@@ -186,24 +180,24 @@ static void statics (int hw, int js)
 	pose(b->origin, b->angles, js);
 	pose(ent->origin, ent->angles, js);
 
-	start(js, 0);
+	start_static (js);
 	cl.num_statics = MAX_STATIC_ENTITIES;
 	parse_static(hw);
 	assert(!linked && cl.num_statics == MAX_STATIC_ENTITIES && strstr(diagnostic, "Too many"));
 
 	if (!hw) return;
-	start(0, 0);
+	start_static (0);
 	cl.worldmodel = NULL;
 	parse_static(1);
 	assert(!linked && cl.num_statics == 1 && ent->model == &model);
 	cl.worldmodel = &model;
-	start(0, 0);
+	start_static (0);
 	cl.model_precache[300] = NULL;
 	parse_static(1);
 	assert(!linked && cl.num_statics == 1 && !ent->model && ent->frame == 255);
 	cl.model_precache[300] = &model;
 
-	start(0, 0);
+	start_static (0);
 	cancel_link = 1;
 	assert(HWCL_TryPresentation (HW_SVC_SPAWNSTATIC, hw_to_h2_particle_map) == 3);
 	cancel_link = 0;
@@ -214,7 +208,7 @@ static void statics (int hw, int js)
 static void invalid_model (int js, int index)
 {
 	byte record[sizeof(js19)];
-	start(js, 0);
+	start_static (js);
 	memcpy(record, net_message.data, net_message.cursize);
 	record[0] = index;
 	record[1] = (unsigned)index >> 8;
@@ -234,15 +228,17 @@ static void invalid_model (int js, int index)
 	}
 }
 
+static void packet_begin (byte *data, int len);
+
 static void packet_baselines (void)
 {
 	hwcl_entity_state_t *state = &hwcl_server_state.baselines[767];
-	byte ignored[sizeof(raven)];
-
-	start(0, 1);
+	byte wire[1 + sizeof(raven)] = {22};
+	memcpy (wire + 1, raven, sizeof(raven));
+	packet_begin (wire, sizeof(wire));
 	state->weaponframe = 123;
-	HWCL_ReadBaseline (&hwcl_server_state.baselines);
-	aligned();
+	assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_STUFFTEXT);
+	assert (!msg_badread && msg_readcount == sizeof(wire));
 	assert(state->active && !state->weaponframe && state->modelindex == 300);
 	assert(state->frame == 255 && state->colormap == 213 && state->skinnum == 19);
 	assert(state->scale == 170 && state->drawflags == 128 && state->abslight == 97);
@@ -251,23 +247,21 @@ static void packet_baselines (void)
 	const int invalid[] = {-1, HWCL_MAX_ENTITIES};
 	for (unsigned i = 0; i < sizeof(invalid)/sizeof(*invalid); i++) {
 		int n = invalid[i];
-		start(0, 1);
-		memcpy(ignored, raven, sizeof(raven));
-		ignored[0] = n;
-		ignored[1] = (unsigned)n >> 8;
-		net_message.data = ignored;
+		wire[1] = n;
+		wire[2] = (unsigned)n >> 8;
+		packet_begin (wire, sizeof(wire));
 		state->active = false;
-		HWCL_ReadBaseline (&hwcl_server_state.baselines);
-		aligned();
+		assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_STUFFTEXT);
+		assert (!msg_badread && msg_readcount == sizeof(wire));
 		assert(!state->active && !hwcl_server_state.baselines[0].active);
 	}
 
-	start(0, 1);
-	net_message.cursize = 5; /* just through frame; missing bytes stay -1, not 255 */
-	HWCL_ReadBaseline (&hwcl_server_state.baselines);
-	assert(msg_badread && msg_readcount == 5 && state->active);
+	memcpy (wire + 1, raven, sizeof(raven));
+	packet_begin (wire, 6); /* through frame; missing bytes stay -1, not 255 */
+	assert (HWCL_NextServerCommand (6) == -1);
+	assert (msg_badread && msg_readcount == 6 && state->active);
 	assert(state->frame == 255 && state->colormap == -1 && state->abslight == -1);
-	start(0, 0);
+	start_static (0);
 	net_message.cursize -= 2; /* final angle missing */
 	assert(!HWCL_TryPresentation (HW_SVC_SPAWNSTATIC, hw_to_h2_particle_map));
 	assert(msg_badread && msg_readcount == 16 && !linked && cl.num_statics == 1);
@@ -862,7 +856,7 @@ static void hw_skipped_presentation (void)
 	/* Wire widths from HexenWorld shared/protocol.h. Three recognized
 	 * notifications have no payload; unknown services must not be claimed. */
 	static const byte widths[256] = {
-		[30] = 9, [32] = 1, [36] = 3, [44] = 1, [65] = 5, /* four bytes plus NUL */
+		[7] = 4, [30] = 9, [32] = 1, [36] = 3, [44] = 1, [65] = 5,
 		[69] = 3, [72] = 4, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
 		[79] = 2, [80] = 2, [81] = 2, [82] = 2, [83] = 1
 	};
@@ -871,8 +865,8 @@ static void hw_skipped_presentation (void)
 		int handled = n != 0 || service == 27 || service == 28 || service == 33;
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
-		case 1: case 3: case 5: case 10: case 12: case 14: case 34: case 35:
-		case 37: case 38: case 49: case 50: case 53: case 56: case 57:
+		case 1: case 3: case 5: case 10: case 12: case 14: case 22: case 34: case 35:
+		case 37: case 38: case 43: case 49: case 50: case 53: case 56: case 57: case 67:
 			continue;
 		}
 		byte wire[12] = {service, 31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
@@ -882,6 +876,10 @@ static void hw_skipped_presentation (void)
 		assert (HWCL_NextServerCommand (n + 3) == (handled ? HW_SVC_STUFFTEXT : service));
 		if (!handled && service == 255) {
 			assert (HWCL_TryPresentation (service, hw_to_h2_particle_map) == -1);
+			assert (!strcmp (diagnostic, "HexenWorld server message 255 awaits state adapter.\n"));
+			cancel_print = 1;
+			assert (HWCL_TryPresentation (service, hw_to_h2_particle_map) == 3);
+			cancel_print = 0;
 			assert (!msg_badread && msg_readcount == 1);
 		}
 		assert (!msg_badread && msg_readcount == (handled ? n + 2 : 1));
@@ -889,9 +887,9 @@ static void hw_skipped_presentation (void)
 		for (int cut = 0; cut < n; cut++) {
 			packet_begin (wire, cut + 1);
 			assert (HWCL_NextServerCommand (cut + 1) == -1);
-			/* PIV is a single long. Ping ends with a short; other records
-			 * still read trailing bytes after an incomplete short. */
-			int consumed = service == 72 ? 0 : (service == 36 && cut == 2 ? 1 : cut);
+			/* Time and PIV are atomic four-byte reads. Ping ends with a short;
+			 * other records still read trailing bytes after an incomplete short. */
+			int consumed = (service == 7 || service == 72) ? 0 : (service == 36 && cut == 2 ? 1 : cut);
 			assert (msg_badread && msg_readcount == consumed + 1);
 		}
 	}
@@ -1400,7 +1398,7 @@ static void reliable_commands (void)
 	sizebuf_t *message = &hwcl_netchan.message;
 	SZ_Init (message, data, sizeof(expected));
 	data[sizeof(expected)] = 0xa5;
-	HWCL_StringCmd ("new");
+	MSG_WriteStringCmd (message, "new");
 	hwcl_state = hwcl_disconnected;
 	assert (!HWCL_ForwardCommand ("kill"));
 	HWCL_SetInfo ("name", "offline");
@@ -1421,7 +1419,7 @@ static void reliable_commands (void)
 	 * the netchan uses the overflow flag to reject this payload. */
 	message->allowoverflow = true;
 	message->cursize--;
-	HWCL_StringCmd ("new");
+	MSG_WriteStringCmd (message, "new");
 	assert (message->overflowed && message->cursize == 4 && !memcmp (data, "new", 4));
 	assert (data[sizeof(expected)] == 0xa5);
 	hwcl_state = hwcl_disconnected;
@@ -1478,7 +1476,7 @@ static void hw_server_settings (void)
 {
 	hwcl_settings_t settings = {0};
 	int stats[MAX_CL_STATS] = {0};
-	int entity = 0, flags = 0;
+	int entity = 0, flags = 0, command;
 	/* NOP, track, choke, PIV and speed; yield for a sound payload, then
 	 * resume with gravity and a trailing NOP. */
 	byte wire[] = {HW_SVC_NOP, 32, 255, 44, 128, 72, 0, 0, 0, 128, 49, 0, 0, 160, 67,
@@ -1486,12 +1484,68 @@ static void hw_server_settings (void)
 	byte name[84];
 	byte short_speed[] = {49, 32, 7, 1};
 	float speed = movevars.maxspeed, gravity = movevars.entgravity;
+	hwcl_clock_t clock = {true, 9.5, 0};
+	double now = 12.5;
+	hwcl_packed_raven_t ravens[HWCL_MAX_PACKED_RAVENS] = {0};
+	hwcl_packed_missile_t missiles[HWCL_MAX_PACKED_MISSILES] = {0};
+	int nr = 0, nm = 0;
+	const hwcl_command_fields_t fields = {
+		&settings, stats, &entity, &flags, &clock, &now, ravens, &nr, missiles, &nm,
+		&hwcl_server_state.baselines
+	};
+	byte packed[] = {43, 1, 0,0,0,0,0,64, 1, 0,0,0,0,0,128,
+		67, 1, 0,0,0,0,48, HW_SVC_STUFFTEXT};
+	for (int cut = 1; cut < 22; cut++) {
+		if (cut == 15) continue; /* exactly between services */
+		nr = nm = 0;
+		packet_begin (packed, cut);
+		assert (!HWCL_TryNextCommand (cut, &fields, &command));
+		assert (command == -1 && msg_badread && msg_readcount == cut);
+		assert (nr == (cut > 15 ? 2 : 0) && !nm);
+	}
+	nr = nm = 0;
+	packet_begin (packed, sizeof(packed));
+	assert (!HWCL_TryNextCommand (sizeof(packed), &fields, &command));
+	assert (command == HW_SVC_STUFFTEXT && !msg_badread && msg_readcount == sizeof(packed));
+	assert (nr == 2 && ravens[0].frame == 2 && ravens[1].model == HWCL_RAVEN2_MODEL);
+	assert (nm == 1 && missiles[0].type == 3);
+	byte times[] = {7, 0, 0, 128, 65, HW_SVC_NOP, 7, 0, 0, 64, 65, HW_SVC_STUFFTEXT};
+	packet_begin (times, sizeof(times));
+	assert (!HWCL_TryNextCommand (sizeof(times), &fields, &command));
+	assert (command == HW_SVC_STUFFTEXT && msg_readcount == sizeof(times) && !msg_badread);
+	assert (clock.server_time_offset == -0.5 && clock.update_pending && clock.update_time == 9.5);
+	packet_begin (times, 4);
+	assert (!HWCL_TryNextCommand (4, &fields, &command));
+	assert (command == -1 && msg_badread && msg_readcount == 1 && clock.server_time_offset == -now);
+	byte drop[] = {HW_SVC_DISCONNECT, 32, 7};
+	packet_begin (drop, sizeof(drop));
+	assert (!HWCL_TryNextCommand (sizeof(drop), &fields, &command));
+	assert (command == HW_SVC_DISCONNECT && msg_readcount == 1 && !settings.cdtrack);
+	assert (!strcmp (diagnostic, "HexenWorld server disconnected.\n"));
+	cancel_print = 1;
+	packet_begin (drop, sizeof(drop));
+	assert (HWCL_TryNextCommand (sizeof(drop), &fields, &command) == 3);
+	assert (command == -1 && msg_readcount == 1 && !msg_badread);
+	packet_begin (short_speed, sizeof(short_speed));
+	assert (HWCL_TryNextCommand (sizeof(short_speed), &fields, &command) == 3);
+	assert (command == -1 && msg_readcount == 1 && msg_badread);
+	cancel_print = 0;
+	movevars.maxspeed = speed;
+	extern int cancel_latch;
+	byte angles[] = {10, 64, 128, 0, 32, 7};
+	packet_begin (angles, sizeof(angles));
+	cancel_latch = 1;
+	assert (HWCL_TryNextCommand (sizeof(angles), &fields, &command) == 3);
+	assert (command == -1 && msg_readcount == 4 && !msg_badread && !settings.cdtrack);
+	cancel_latch = 0;
+	assert (!HWCL_TryNextCommand (sizeof(angles), &fields, &command));
+	assert (command == -1 && settings.cdtrack == 7 && msg_readcount == sizeof(angles));
 	packet_begin (wire, sizeof(wire));
-	assert (HWCL_NextCommand (sizeof(wire), &settings, stats, &entity, &flags) == HW_SVC_STOPSOUND);
+	assert (!HWCL_TryNextCommand (sizeof(wire), &fields, &command) && command == HW_SVC_STOPSOUND);
 	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
 	assert (movevars.maxspeed == 320 && movevars.entgravity == gravity);
 	assert (MSG_ReadShort () == 42);
-	assert (HWCL_NextCommand (sizeof(wire), &settings, stats, &entity, &flags) == -1);
+	assert (!HWCL_TryNextCommand (sizeof(wire), &fields, &command) && command == -1);
 	assert (movevars.entgravity == 0.5f && movevars.maxspeed == 320);
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
@@ -1501,14 +1555,15 @@ static void hw_server_settings (void)
 	name[82] = 255; /* unknown command is not EOF */
 	name[83] = 42;
 	packet_begin (name, sizeof(name));
-	assert (HWCL_NextCommand (sizeof(name), &settings, stats, &entity, &flags) == 255);
+	assert (!HWCL_TryNextCommand (sizeof(name), &fields, &command) && command == 255);
 	assert (strlen (settings.midi_name) == MAX_QPATH - 1);
 	assert (!memcmp (settings.midi_name, name + 1, MAX_QPATH - 1));
 	assert (MSG_ReadByte () == 42 && !msg_badread);
 	packet_begin (short_speed, sizeof(short_speed));
-	assert (HWCL_NextCommand (sizeof(short_speed), &settings, stats, &entity, &flags) == -1);
+	assert (!HWCL_TryNextCommand (sizeof(short_speed), &fields, &command) && command == -1);
 	assert (msg_badread && msg_readcount == 1 && !movevars.maxspeed);
-	assert (HWCL_NextCommand (sizeof(short_speed), &settings, stats, &entity, &flags) == -1);
+	assert (!strcmp (diagnostic, "Malformed HexenWorld server message.\n"));
+	assert (!HWCL_TryNextCommand (sizeof(short_speed), &fields, &command) && command == -1);
 	assert (msg_readcount == 1 && settings.cdtrack == 255);
 	assert (movevars.entgravity == 0.5f);
 	movevars.maxspeed = speed;
@@ -1527,20 +1582,36 @@ static void hw_stufftext (void)
 		{"cmd say hello", HWCL_IGNORE}, {"", HWCL_IGNORE}
 	};
 	byte wire[64];
-	const char *text = NULL;
+	byte data[64];
+	sizebuf_t queue = { .data = data, .maxsize = sizeof(data) };
+	hwcl_signon_action_t action;
 	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
 		int n = strlen (cases[i].line) + 1;
 		memcpy (wire, cases[i].line, n);
 		wire[n] = 42;
 		packet_begin (wire, n + 1);
-		assert (HWCL_ReadSignonCommand (&text) == cases[i].action);
-		assert (text && !strcmp (text, cases[i].line));
+		queue.cursize = 0;
+		assert (!HWCL_TrySignonCommand (&queue, &action) && action == cases[i].action);
+		if (action == HWCL_FORWARD || action == HWCL_SPAWN) {
+			assert (queue.cursize == n - 3 && data[0] == clc_stringcmd);
+			assert (!memcmp (data + 1, wire + 4, n - 4));
+		} else assert (!queue.cursize);
 		assert (MSG_ReadByte () == 42 && !msg_badread);
 	}
 	memcpy (wire, "cmd begin", 9);
 	packet_begin (wire, 9);
-	assert (HWCL_ReadSignonCommand (&text) == HWCL_IGNORE);
-	assert (!text && msg_badread && msg_readcount == 9);
+	assert (!HWCL_TrySignonCommand (&queue, &action) && action == HWCL_IGNORE);
+	assert (!queue.cursize && msg_badread && msg_readcount == 9);
+	extern const char *cancel_loading_status;
+	memcpy (wire, "cmd spawn 7", sizeof("cmd spawn 7"));
+	for (int stage = 0; stage < 2; stage++) {
+		packet_begin (wire, sizeof("cmd spawn 7"));
+		cancel_print = !stage;
+		cancel_loading_status = stage ? "Spawning" : NULL;
+		assert (HWCL_TrySignonCommand (&queue, &action) == 3);
+		assert (!queue.cursize && action == HWCL_IGNORE);
+	}
+	cancel_loading_status = NULL;
 }
 
 static void hw_connect_packet (void)
@@ -1586,12 +1657,94 @@ static void hw_connect_packet (void)
 	memset (message, 0, sizeof(*message));
 }
 
+static int cancel_end_plaque, end_plaque_calls;
+
+void SCR_EndLoadingPlaque (void)
+{
+	assert (cls.signon == SIGNONS);
+	end_plaque_calls++;
+	if (cancel_end_plaque)
+		Host_EndGame ("plaque cancelled");
+}
+
+static void hw_finish_signon (void)
+{
+	static const byte expected[] = "\004begin 7";
+	byte wire[sizeof(expected)];
+	sizebuf_t queue;
+	qmodel_t *world = cl.worldmodel;
+	int signon = cls.signon;
+	char map[sizeof(cl.mapname)];
+	memcpy (map, cl.mapname, sizeof(map));
+	SZ_Init (&queue, wire, sizeof(wire));
+	cls.signon = 0;
+	cl.worldmodel = NULL;
+	assert (HWCL_TryFinishSignon (&queue, 7) == 1);
+	assert (!strcmp (failure, "HexenWorld signon without a world map"));
+	assert (!cls.signon && !end_plaque_calls);
+	assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
+
+	cl.worldmodel = &model;
+	strcpy (cl.mapname, "demo1");
+	for (int stage = 0; stage < 3; stage++) {
+		queue.cursize = cls.signon = 0;
+		diagnostic[0] = 0;
+		cancel_end_plaque = stage == 0;
+		cancel_print = stage == 1;
+		assert (HWCL_TryFinishSignon (&queue, 7) == (stage < 2 ? 3 : 0));
+		assert (end_plaque_calls == stage + 1 && cls.signon == SIGNONS);
+		assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
+		assert (!strcmp (diagnostic, stage < 2 ? "" : "HexenWorld signon complete: demo1.\n"));
+	}
+	cl.worldmodel = world;
+	cls.signon = signon;
+	memcpy (cl.mapname, map, sizeof(map));
+}
+
 static void hw_appearance (void)
 {
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
-	static scoreboard_t scores[HWCL_MAX_CLIENTS];
-	cl.scores = scores;
-	cl.maxclients = HWCL_MAX_CLIENTS;
+	extern int cancel_scores;
+	scoreboard_t previous;
+	hwcl_serverdata_t data = {.gamedir = "siege", .player = 31};
+	int view = -1;
+	extern const char *cancel_loading_status;
+	static const byte expected[] = "\004soundlist 7 0";
+	byte wire[sizeof(expected)];
+	sizebuf_t queue;
+	SZ_Init (&queue, wire, sizeof(wire));
+	memset (data.levelname, 'x', sizeof(data.levelname) - 1);
+	cl.scores = &previous;
+	cancel_scores = 1;
+	assert (HWCL_TryInstallSignon (&data, p, &view, 4, 19, 7, &queue) == 3);
+	assert (cl.scores == &previous && view == -1 && !queue.cursize);
+	cancel_scores = 0;
+	for (int stage = 0; stage < 2; stage++) {
+		cancel_print = !stage;
+		cancel_loading_status = stage ? "Receiving sound list" : NULL;
+		assert (HWCL_TryInstallSignon (&data, p, &view, 4, 19, 7, &queue) == 3);
+		assert (view == 32 && !queue.cursize);
+	}
+	cancel_loading_status = NULL;
+	assert (!HWCL_TryInstallSignon (&data, p, &view, 4, 19, 7, &queue));
+	assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
+	assert (strstr (diagnostic, data.levelname) && strstr (diagnostic, " (player 31).\n"));
+	assert (view == 32 && cl.viewentity == view && cl.scores[31].playerclass == 4);
+	assert (cl.gametype == GAME_DEATHMATCH && cl.viewheight == 50 && cl.crouch == 50);
+	assert (!strcmp (cl.mod_name, "siege") && strlen (cl.levelname) == sizeof(cl.levelname) - 1);
+	data.player = 32;
+	queue.cursize = 0;
+	assert (!HWCL_TryInstallSignon (&data, p, &view, 3, 19, 7, &queue));
+	assert (view == 33 && cl.viewentity == view);
+	for (int i = 0; i < HWCL_MAX_CLIENTS; i++) assert (!cl.scores[i].playerclass);
+	data.player = 2;
+	queue.cursize = 0;
+	data.spectator = 1;
+	strcpy (data.levelname, "Castle");
+	assert (!HWCL_TryInstallSignon (&data, p, &view, 4, 19, 7, &queue) && cl.maxclients == HWCL_MAX_CLIENTS);
+	assert (!strcmp (diagnostic, "HexenWorld protocol 19, game siege, level Castle (player 2, spectator).\n"));
+	scoreboard_t *scores = cl.scores;
+	assert (scores && scores != &previous && !scores[HWCL_MAX_CLIENTS - 1].frags);
 
 	/* A model can arrive after playerinfo but before userinfo. Defer the
 	 * palette copy until then and don't repeat it for an unchanged slot. */
@@ -1632,7 +1785,6 @@ static void hw_appearance (void)
 	assert (HWCL_TryProjectPacket (&early, 6, &hwcl_player_presentation[1], 1, &packet, true, &reset) == 0);
 	assert (early.skinnum == 9);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 0);
-	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
 	entity_t local = {0};
 	cl.model_precache[301] = NULL;
 	assert (HWCL_TryProjectPacket (&local, 7, &hwcl_player_presentation[2], 2, &packet, true, &reset) == 0);
@@ -2194,59 +2346,83 @@ static void player_view_baseline (void)
 static void precache_lists (void)
 {
 	char names[4][MAX_QPATH] = {"reserved", "", "", "guard"};
+	char models[4][MAX_QPATH] = {"reserved", "", "", "guard"};
+	int sounds_count = 1, models_count = 1, end;
+	const hwcl_precache_list_t lists[] = {{names, 3, &sounds_count}, {models, 3, &models_count}};
 	byte legacy[] = {'a', 0, 'b', 0, 'c', 0, 0, svc_nop};
 	byte chunk[] = {1, 0, 0, 0, 'x', 0, 0, 9, 0, 0, 0, svc_nop};
 	byte full[] = {2, 0, 0, 0, 'z', 0, 0, 0, 0, 0, 0, svc_nop};
 	byte invalid[][4] = {{3, 0, 0, 0}, {255, 255, 255, 255}, {255, 255, 255, 127}};
 	byte longname[MAX_QPATH + 5];
-	char reply[40];
 	int dirty = 0;
 
-	HWCL_BuildSignon (reply, HWCL_SOUNDLIST, 7, 0);
-	assert (!strcmp (reply, "soundlist 7 0"));
-	HWCL_BuildSignon (reply, HWCL_MODELLIST, -2147483647 - 1, -2147483647 - 1);
-	assert (!strcmp (reply, "modellist -2147483648 -2147483648"));
-	HWCL_BuildSignon (reply, HWCL_PRESPAWN, 7, 0);
-	assert (!strcmp (reply, "prespawn 7 0"));
-	HWCL_BuildSignon (reply, HWCL_BEGIN, 7, 0);
-	assert (!strcmp (reply, "begin 7"));
+	static const byte expected[] = "\004soundlist 7 0\0\004modellist 7 0\0\004prespawn 7 0\0\004begin 7";
+	byte data[sizeof(expected)];
+	sizebuf_t queue;
+	SZ_Init (&queue, data, sizeof(data));
+	assert (!HWCL_TrySendSignon (&queue, HWCL_SOUNDLIST, 7));
+	assert (!HWCL_TrySendSignon (&queue, HWCL_MODELLIST, 7));
+	assert (!HWCL_TrySendSignon (&queue, HWCL_PRESPAWN, 7));
+	assert (!HWCL_TrySendSignon (&queue, HWCL_BEGIN, 7));
+	assert (queue.cursize == sizeof(expected) && !memcmp (data, expected, sizeof(expected)));
+
+	queue.cursize = 0;
+	byte extreme[] = {0, 0, 0, 0, 0, 0, 0, 0, 128, svc_nop};
+	packet_begin (extreme, sizeof(extreme));
+	assert (!HWCL_TryPrecacheList (lists, true, 100, &dirty, -2147483647 - 1, &queue, &end) && !end);
+	static const byte limits[] = "\004modellist -2147483648 -2147483648";
+	assert (queue.cursize == sizeof(limits) && !memcmp (data, limits, sizeof(limits)));
+	assert (MSG_ReadByte () == svc_nop);
+	queue.cursize = 0;
+	dirty = 0;
 
 	packet_begin (legacy, sizeof(legacy));
-	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, reply) == 3);
-	assert (!*reply && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_TryPrecacheList (lists, false, 25, &dirty, 7, &queue, &end) && end == 3 && !dirty);
+	assert (!queue.cursize && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
 	packet_begin (chunk, sizeof(chunk));
-	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, NULL, 7, reply));
-	assert (!strcmp(reply, "soundlist 7 9") && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_TryPrecacheList (lists, false, 26, &dirty, 7, &queue, &end) && !end && !dirty);
+	assert (!strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
 	packet_begin (chunk, sizeof(chunk));
-	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 42, reply));
-	assert (dirty && !strcmp(reply, "modellist 42 9") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 42, &queue, &end) && !end);
+	static const byte requests[] = "\004soundlist 7 9\0\004modellist 42 9";
+	assert (queue.cursize == sizeof(requests) && !memcmp (data, requests, sizeof(requests)));
+	assert (dirty && MSG_ReadByte () == svc_nop);
+	queue.cursize = 0;
 	dirty = 0;
 	packet_begin (full, sizeof(full));
-	assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, reply) == 3);
-	assert (dirty && !*reply && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 7, &queue, &end) && end == 3);
+	assert (dirty && !queue.cursize && !strcmp(models[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (!strcmp (models[3], "guard") && !models[1][0]);
 	dirty = 0;
 	for (int i = 0; i < 3; i++)
 	{
 		packet_begin (invalid[i], 4);
-		assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, reply) == -1);
-		assert (!dirty && !*reply);
+		assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 7, &queue, &end) && end == -1);
+		assert (!strcmp (diagnostic, "HexenWorld model list offset out of range.\n"));
+		assert (!dirty && !queue.cursize);
 	}
+	cancel_print = 1;
+	end = 0;
+	packet_begin (invalid[0], 4);
+	assert (HWCL_TryPrecacheList (lists, false, 26, &dirty, 7, &queue, &end) == 3);
+	assert (!end && !dirty && !queue.cursize && msg_readcount == 4);
+	cancel_print = 0;
 	for (int len = 4; len < 11; len++)
 	{
 		packet_begin (chunk, len);
 		dirty = 0;
-		reply[0] = 'x';
-		assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, reply));
-		assert (msg_badread && dirty && !*reply);
+		assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 7, &queue, &end) && !end);
+		assert (msg_badread && dirty && !queue.cursize);
 	}
 	memset (longname, 'p', sizeof(longname));
 	longname[MAX_QPATH + 2] = longname[MAX_QPATH + 3] = 0;
 	longname[MAX_QPATH + 4] = svc_nop;
 	packet_begin (longname, sizeof(longname));
-	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, reply) == 2);
+	assert (!HWCL_TryPrecacheList (lists, false, 24, &dirty, 7, &queue, &end) && end == 2);
 	assert (strlen(names[1]) == MAX_QPATH - 1 && MSG_ReadByte () == svc_nop);
 	packet_begin (longname, sizeof(longname));
-	assert (HWCL_ReadPrecacheList (names, 3, false, 3, NULL, 7, reply) == 3);
+	sounds_count = 3;
+	assert (!HWCL_TryPrecacheList (lists, false, 25, &dirty, 7, &queue, &end) && end == 3);
 	assert (!strcmp(names[0], "reserved") && !strcmp(names[3], "guard"));
 }
 
@@ -2395,6 +2571,7 @@ static void hw_model_list (void)
 	extern int world_builds, cancel_world;
 	static const char sparse[][MAX_QPATH] = {"", "", "player.mdl"};
 	static const char no_world[][MAX_QPATH] = {"", "missing", "*1"};
+	static const char brushes[][MAX_QPATH] = {"", "maps/start.bsp", "", "*1"};
 	static const char names[][MAX_QPATH] = {"", "maps/start.bsp", "", "player.mdl", "missing", "*2"};
 	int missing;
 
@@ -2402,6 +2579,9 @@ static void hw_model_list (void)
 	cancel_precache = no_world[2];
 	assert (!HWCL_TryLoadModels (no_world, 3, &missing) && missing == 1);
 	assert (!cl.model_precache[1] && !cl.model_precache[MAX_MODELS - 1]);
+	/* Inline models skip downloads, not loading. Cancel at the brush after the gap. */
+	assert (HWCL_TryLoadModels (brushes, 4, &missing) == 3 && !missing);
+	assert (cl.model_precache[1] && !cl.model_precache[2] && !cl.model_precache[3]);
 	cancel_precache = names[3];
 	assert (HWCL_TryLoadModels (names, 6, &missing) == 3);
 	assert (cl.model_precache[1] && !cl.model_precache[2] && !cl.model_precache[3]);
@@ -2446,11 +2626,17 @@ static void hw_sound_list (void)
 	assert (!cl.sound_precache[0] && cl.sound_precache[1] && !cl.sound_precache[2]);
 	assert (!cl.sound_precache[3] && !cl.sound_precache[4] && !cl.sound_precache[MAX_SOUNDS - 1]);
 	assert (sound_finishes == finished);
+	/* The HW bank follows the completed server list, even on an empty map. */
+	cancel_precache = "misc/teleprt5.wav";
+	assert (HWCL_TryLoadSounds (names, 5) == 3);
+	assert (cl.sound_precache[4] && sound_finishes == finished + 1);
+	assert (HWCL_TryLoadSounds (names, 1) == 3);
+	assert (!cl.sound_precache[4] && sound_finishes == finished + 2);
 	cancel_precache = NULL;
 	assert (!HWCL_TryLoadSounds (names, 5));
 	assert (!cl.sound_precache[2] && cl.sound_precache[3] && cl.sound_precache[4]);
 	assert (!HWCL_TryLoadSounds (names, 1));
-	assert (!cl.sound_precache[1] && !cl.sound_precache[4] && sound_finishes == finished + 2);
+	assert (!cl.sound_precache[1] && !cl.sound_precache[4] && sound_finishes == finished + 4);
 }
 
 int main (void)
@@ -2479,6 +2665,7 @@ int main (void)
 	hw_stufftext ();
 	hw_server_settings ();
 	hw_appearance ();
+	hw_finish_signon ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();
 	world_fx ();

@@ -16,18 +16,23 @@ void M_HW_RememberServer (const char *address);
 extern cvar_t hw_spectator;
 
 void HWCL_Init (void);
-/* Match SignonAction in cl_hw_serverdata.rs. The text is borrowed until
- * the next MSG_ReadString, or NULL for a truncated record. */
+/* Match SignonAction in cl_hw_serverdata.rs. Forward and spawn already
+ * queued their commands; only the remaining local actions need dispatch. */
 typedef enum {
 	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS, HWCL_CHANGING, HWCL_RECONNECT
 } hwcl_signon_action_t;
-hwcl_signon_action_t HWCL_ReadSignonCommand (const char **text);
+int HWCL_TrySignonCommand (sizebuf_t *message, hwcl_signon_action_t *action);
 void HWCL_ResetPrecache (char models[MAX_MODELS][MAX_QPATH], char sounds[MAX_SOUNDS][MAX_QPATH],
 		int *model_count, int *sound_count, int *models_dirty);
-/* -1 invalid offset, 0 incomplete, otherwise the final high-water count.
- * An incomplete chunk with a nonempty reply requests the next offset. */
-int HWCL_ReadPrecacheList (char names[][MAX_QPATH], int limit, int chunked,
-		int count, int *models_dirty, int server, char reply[40]);
+typedef struct {
+	char (*names)[MAX_QPATH];
+	int limit;
+	int *count;
+} hwcl_precache_list_t;
+/* Sound and model tables, in that order. Publish the returned count only
+ * after canceling the previous walk. Negative means disconnect. */
+int HWCL_TryPrecacheList (const hwcl_precache_list_t lists[2], int models, int protocol,
+		int *models_dirty, int server, sizebuf_t *message, int *completed);
 
 /* Stack storage shared with cl_hw_serverdata.rs. The mount must run
  * between the reads, outside Rust, since it may abort the current frame. */
@@ -35,9 +40,10 @@ typedef struct {
 	char gamedir[MAX_QPATH], levelname[1024];
 	int player, spectator;
 } hwcl_serverdata_t;
-/* Header: 0 unsupported protocol, -1 invalid directory, 1 ready to mount. */
-int HWCL_ReadServerHeader (hwcl_serverdata_t *data, int *protocol, int *servercount);
-int HWCL_ReadServerPlayer (hwcl_serverdata_t *data, int protocol);
+/* Header status: 0 unsupported protocol, -1 invalid directory, 1 ready to mount.
+ * After the player read, msg_badread rejects incomplete serverdata. */
+int HWCL_TryReadServerHeader (hwcl_serverdata_t *data, int *protocol, int *servercount, int *status);
+int HWCL_TryReadServerPlayer (hwcl_serverdata_t *data, int protocol);
 void HWCL_ReadMoveVar (int service);
 typedef struct {
 	double started, sent;

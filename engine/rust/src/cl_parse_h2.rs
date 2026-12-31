@@ -12,6 +12,7 @@
 
 use core::ffi::{c_char, CStr};
 use core::ptr;
+use crate::msg_io::{read_precache_path, PrecacheEntry};
 use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, MSG_ReadAngle,
     MSG_ReadByte as byte, MSG_ReadChar as signed, MSG_ReadShort as short,
     MSG_ReadLong as long, MSG_ReadFloat as float, MSG_ReadCoord as coord,
@@ -181,7 +182,7 @@ struct Presentation {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-use crate::cl_hw_serverdata::{DownloadList, Retirement, Transfer};
+use crate::cl_hw_serverdata::{next_precache, DownloadList, Retirement, Transfer};
 
 // A final block makes the skin retryable even if a local file won the rename.
 // Refusal only advances the walk; cancellation drops the walk altogether.
@@ -191,6 +192,22 @@ extern "C" fn retire_download(file: &mut Transfer, why: Retirement, players: &mu
     if let Some(slot) = file.retire(why) {
         players[slot].dirty = 1;
     }
+}
+
+/// # Safety
+/// The client owns the disjoint transfer, player table and reliable queue.
+/// Do not borrow the player table until checked reporting has succeeded.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryFinishDownload"]
+unsafe extern "C" fn finish_download(
+    file: *mut Transfer, outcome: crate::cl_hw_serverdata::Install,
+    players: *mut [Presentation; 32], message: *mut crate::sizebuf::SizeBufC,
+) -> i32 {
+    // SAFETY: reporting consumes the transfer paths before retirement clears them.
+    let result = unsafe { crate::cl_hw_serverdata::report_install(file, outcome, message) };
+    if result != 0 { return result; }
+    unsafe { retire_download(&mut *file, Retirement::Finish, &mut *players) };
+    0
 }
 
 // Skin slots are zero-based. Return the complete path for the same length
@@ -301,8 +318,7 @@ impl Presentation {
 // precede userinfo, in which case the caller supplies the paladin fallback.
 // Leave dirty set until the renderer has actually rebuilt the translation.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ProjectPlayer"]
-extern "C" fn project_player(player: &mut Presentation, score: &mut Score, fallback: i32) {
+fn project_player(player: &mut Presentation, score: &mut Score, fallback: i32) {
     if player.class == 0 {
         player.set_class(fallback);
     }
@@ -1050,8 +1066,8 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 // H2 reports badread on the next packet step, after the renderer call.
 type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
 
-// Return -1 without touching MSG for an unknown HW service. Otherwise
-// return the protected callback's status for propagation back in C.
+// Unknown records report the opcode without touching MSG. Return -1 to stop
+// the packet, or propagate the checked diagnostic's failure instead.
 /// # Safety
 /// On the client thread, own the selected MSG reader and string scratch
 /// at the service payload. Keep all 29 particle mappings immutable through
@@ -1079,7 +1095,7 @@ unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap) -> i32 {
             60 => svc::PARTICLE3,
             61 => svc::PARTICLE4,
             66 => svc::RAIN_EFFECT,
-            _ => return -1,
+            _ => return unknown_hw_service(command),
         };
         particles(particle, Some(map))
     }
@@ -1440,8 +1456,16 @@ unsafe fn read_view(cmd: i32, entity: *mut i32, flags: *mut i32, hw: bool) -> Ac
 extern "C" { fn CL_LatchFixAngle(); }
 
 /// # Safety
+/// The client thread has finished writing the angles, including any partial
+/// record. No view borrow may span the checked callback.
+pub(crate) unsafe fn latch_fixangle() -> i32 {
+    // SAFETY: synchronous no-argument callback under host recovery.
+    unsafe { Cmd_TryInvoke(CL_LatchFixAngle) }
+}
+
+/// # Safety
 /// Uphold read_view for an HW view service, with disjoint punch history,
-/// client clock and view fields. C latches a fix-angle after this returns.
+/// client clock and view fields. Return whether to latch before the next read.
 #[cfg(feature = "cl_hw_serverdata")]
 pub(super) unsafe fn hw_view(service: i32, entity: &mut i32, flags: &mut i32) -> bool {
     let cmd = match service {
@@ -2479,37 +2503,31 @@ impl Packet {
     /// # Safety
     /// Own the MSG string reader and the model name scratch table on this thread.
     unsafe fn model_list(&mut self) -> Action {
-        // SAFETY: The reader owns its terminated string buffer.
-        self.s = unsafe { string() };
-        // SAFETY: No MSG string read has replaced the result.
-        if unsafe { *self.s } == 0 {
-            // SAFETY: The first path is reserved for the world model.
-            self.s = unsafe { (&raw const MODEL_NAMES[1]).cast() };
-            return WorldName;
+        // SAFETY: the reader and the full model table are exclusive until touch.
+        match unsafe { read_precache_path((&raw mut MODEL_NAMES).cast(), MODELS, &mut self.models, false) } {
+            PrecacheEntry::Stored(name) => { self.s = name; TouchModel }
+            PrecacheEntry::Full => { self.s = c"model precaches".as_ptr(); TooMany }
+            PrecacheEntry::End => {
+                // SAFETY: the first path is reserved for the world model.
+                self.s = unsafe { (&raw const MODEL_NAMES[1]).cast() };
+                WorldName
+            }
         }
-        if !(1..MODELS).contains(&self.models) { self.s = c"model precaches".as_ptr(); return TooMany; }
-        // SAFETY: The checked index selects a disjoint writable 64-byte path.
-        unsafe { q_strlcpy((&raw mut MODEL_NAMES[self.models as usize]).cast(), self.s, 64); }
-        self.models += 1;
-        TouchModel
     }
 
     /// # Safety
     /// Own the MSG string reader and the sound name scratch table on this thread.
     unsafe fn sound_list(&mut self) -> Action {
-        // SAFETY: The reader owns its terminated string buffer.
-        self.s = unsafe { string() };
-        // SAFETY: No MSG string read has replaced the result.
-        if unsafe { *self.s } == 0 {
-            // SAFETY: The client protocol fixes the sound limit for the report.
-            self.x = match unsafe { cl_protocol } { 18 => 256, 19 | 20 => 512, _ => SOUNDS };
-            return Report;
+        // SAFETY: the reader and the full sound table are exclusive until touch.
+        match unsafe { read_precache_path((&raw mut SOUND_NAMES).cast(), SOUNDS, &mut self.sounds, false) } {
+            PrecacheEntry::Stored(name) => { self.s = name; TouchSound }
+            PrecacheEntry::Full => { self.s = c"sound precaches".as_ptr(); TooMany }
+            PrecacheEntry::End => {
+                // SAFETY: the packet thread owns the protocol used for reporting.
+                self.x = match unsafe { cl_protocol } { 18 => 256, 19 | 20 => 512, _ => SOUNDS };
+                Report
+            }
         }
-        if !(1..SOUNDS).contains(&self.sounds) { self.s = c"sound precaches".as_ptr(); return TooMany; }
-        // SAFETY: The checked index selects a disjoint writable 64-byte path.
-        unsafe { q_strlcpy((&raw mut SOUND_NAMES[self.sounds as usize]).cast(), self.s, 64); }
-        self.sounds += 1;
-        TouchSound
     }
 
     /// # Safety
@@ -3138,6 +3156,75 @@ macro_rules! checked {
         if status != 0 { return status; }
     }};
 }
+
+// Signon owns the destination slot. The bounded score and inventory tables
+// fit the host's signed byte count and require only hunk alignment.
+unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32 {
+    extern "C" {
+        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
+    }
+    let bytes = count * core::mem::size_of::<T>();
+    let mut allocation = ptr::null_mut();
+    // SAFETY: the checked host boundary catches allocation failures. No
+    // client borrow spans the call; the hunk clears the entire reservation.
+    checked!(unsafe { Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation) });
+    // SAFETY: only publish the cleared table after a successful allocation.
+    unsafe { *slot = allocation.cast() };
+    0
+}
+
+/// # Safety
+/// Call during HW signon on the client thread with exclusive access to the
+/// cleared client, an initialized map hunk and active host error recovery.
+/// Supply a successfully decoded serverdata record with terminated names,
+/// a separate 32-player presentation table and writable server view index.
+/// The reliable queue must remain live through the checked announcements.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryInstallSignon"]
+unsafe extern "C" fn try_install_signon(
+    data: *const crate::cl_hw_serverdata::ServerData, players: *mut [Presentation; 32],
+    server_view: *mut i32, requested_class: i32,
+    protocol: i32, server: i32, message: *mut crate::sizebuf::SizeBufC,
+) -> i32 {
+    const CLIENTS: usize = 32;
+    // SAFETY: only the terminated prefixes of the stack strings are initialized.
+    // No presentation or scoreboard borrow spans the checked hunk allocation.
+    unsafe {
+        q_strlcpy(F.level, (&raw const (*data).levelname).cast(), 40);
+        q_strlcpy(F.mod_name, (&raw const (*data).gamedir).cast(), 128);
+        *F.maxclients = CLIENTS as i32;
+        checked!(allocate_table(F.scores, CLIENTS, c"hw_scores"));
+    }
+    // SAFETY: the decoded slot is seven bits. Only real player slots index
+    // the two tables; the initial view still follows the wire slot plus one.
+    unsafe {
+        let slot = (*data).player;
+        *F.gametype = 1; // GAME_DEATHMATCH
+        *F.viewheight = 50.0;
+        *F.crouch = 50.0;
+        *F.viewentity = slot + 1;
+        *server_view = slot + 1;
+        if let Some(player) = (&mut *players).get_mut(slot as usize) {
+            project_player(player, &mut *(*F.scores).add(slot as usize), requested_class);
+        }
+    }
+    // Announce the full wire level name, not the shortened client display name.
+    // SAFETY: the terminated game and level prefixes fit with the fixed labels,
+    // numeric fields and spectator suffix. No client borrow spans a host call.
+    let mut text = core::mem::MaybeUninit::<[c_char; 64 + 1024 + 128]>::uninit();
+    let out = text.as_mut_ptr().cast::<c_char>();
+    unsafe {
+        let suffix = if (*data).spectator != 0 { c", spectator" } else { c"" };
+        q_snprintf(out, core::mem::size_of_val(&text),
+                   c"HexenWorld protocol %d, game %s, level %s (player %d%s).\n".as_ptr(),
+                   protocol, (&raw const (*data).gamedir).cast::<c_char>(),
+                   (&raw const (*data).levelname).cast::<c_char>(), (*data).player, suffix.as_ptr());
+        checked!(Host_TryPacketPrint(out));
+        use crate::cl_hw_serverdata::{HWCL_TrySendSignon, SignonStep};
+        HWCL_TrySendSignon(message, SignonStep::SoundList, server)
+    }
+}
+
 macro_rules! invoke {
     ($callback:ident) => {{
         // SAFETY: Only synchronous no-argument engine callbacks are passed.
@@ -3164,6 +3251,36 @@ macro_rules! report {
         // SAFETY: The checked sink consumes the bounded string synchronously.
         checked!(unsafe { $sink(out) });
     }};
+}
+
+#[cfg(feature = "cl_entities_hw")]
+unsafe fn unknown_hw_service(command: i32) -> i32 {
+    report!(Host_TryPacketDebug, c"HexenWorld server message %d awaits state adapter.\n", command);
+    -1
+}
+
+/// # Safety
+/// The client thread owns the reliable queue and the live client fields.
+/// The map name is terminated and checked host recovery is installed.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryFinishSignon"]
+unsafe extern "C" fn finish_signon(message: *mut crate::sizebuf::SizeBufC, server: i32) -> i32 {
+    use crate::cl_hw_serverdata::{HWCL_TrySendSignon, SignonStep};
+    extern "C" { fn SCR_EndLoadingPlaque(); }
+
+    // HW sends begin before checking the world. Like H2 signon 4, publish
+    // the final stage before dismissing the plaque, but do not load H2 CSQC.
+    // SAFETY: no client or queue borrow survives a checked callback.
+    unsafe {
+        checked!(HWCL_TrySendSignon(message, SignonStep::Begin, server));
+        if (*F.world).is_null() {
+            return Host_PacketError(Disposition::Drop, c"HexenWorld signon without a world map".as_ptr());
+        }
+        *F.signon = SIGNONS;
+    }
+    invoke!(SCR_EndLoadingPlaque);
+    report!(Host_TryPacketPrint, c"HexenWorld signon complete: %s.\n", F.map_name);
+    0
 }
 
 #[cfg(feature = "cl_entities_hw")]
@@ -3398,16 +3515,16 @@ unsafe fn end_sounds() -> i32 {
 unsafe extern "C" fn hw_load_sounds(names: *const [c_char; 64], count: i32) -> i32 {
     // SAFETY: HW installs the same backends as H2 but reuses the old slots.
     checked!(unsafe { begin_sounds(true) });
-    for index in 1..count {
-        // SAFETY: The list reader caps count at SOUNDS. Keep raw pointers
-        // across callbacks so a sparse row retains its original wire index.
-        let name = unsafe { names.add(index as usize).cast::<c_char>() };
-        if unsafe { *name } == 0 { continue; }
+    let mut cursor = 1;
+    // SAFETY: the finalized sound rows remain live across mixer callbacks.
+    while let Some((index, name)) = unsafe { next_precache(names, count, &mut cursor) } {
         // SAFETY: The row is terminated and independent of the sample table.
         checked!(unsafe { load_sound(name, index, count - 1) });
     }
-    // SAFETY: All requested loads completed without a host exit.
-    unsafe { end_sounds() }
+    // SAFETY: finish the common bank before loading HW impacts and effects,
+    // even when the server supplied no sounds. Both stages can cancel signon.
+    checked!(unsafe { end_sounds() });
+    unsafe { crate::cl_tent::hw_precache() }
 }
 
 /// # Safety
@@ -3439,10 +3556,9 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, miss
         ptr::write_bytes(F.models, 0, MODELS as usize);
         *missing = 0;
     }
-    for index in 1..count {
-        // SAFETY: The list reader bounds count. Empty rows retain their indices.
-        let name = unsafe { names.add(index as usize).cast::<c_char>() };
-        if unsafe { *name } == 0 { continue; }
+    let mut cursor = 1;
+    // SAFETY: the finalized model rows remain live across renderer callbacks.
+    while let Some((index, name)) = unsafe { next_precache(names, count, &mut cursor) } {
         let mut model = ptr::null_mut();
         if index == 1 {
             let mut map = [0; 64];
@@ -3576,7 +3692,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn S_TouchSound(text: *const c_char);
         fn CL_Muzzle_NewEntity(index: i32);
         fn CL_Muzzle_Removed(index: i32);
-        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
         fn Host_LoadStrings();
         fn CL_LoadPuzzleStrings();
         fn CL_LoadInfoStrings();
@@ -3628,23 +3743,10 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Particles => checked!(unsafe { particles(packet.cmd, None) }),
             // SAFETY: The decoder selected this sound action and validated the sample.
             Sound | StaticSound | StopSound | UpdateSound => checked!(unsafe { packet.sound.play(action, false) }),
-            Scores | AllocateItems => {
-                let (bytes, name) = if action == Scores {
-                    // SAFETY: The decoder accepted 1..=16 clients before returning Scores.
-                    ((unsafe { *F.maxclients }) as usize * core::mem::size_of::<Score>(), c"scores")
-                } else {
-                    (core::mem::size_of::<[Item; 256]>(), c"ex_items_cl")
-                };
-                let mut allocation = ptr::null_mut();
-                // SAFETY: These fixed-size allocations fit i32. The host returns cleared,
-                // aligned storage through the exclusive local pointer.
-                checked!(unsafe { Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation) });
-                // SAFETY: Publish the allocation only after checked success to its matching slot.
-                unsafe {
-                    if action == Scores { *F.scores = allocation.cast(); }
-                    else { *F.items = allocation.cast(); }
-                }
-            }
+            // SAFETY: the decoder accepted 1..=16 clients and owns the map hunk.
+            Scores => checked!(unsafe { allocate_table(F.scores, *F.maxclients as usize, c"scores") }),
+            // SAFETY: extended inventory uses the fixed 256-item table.
+            AllocateItems => checked!(unsafe { allocate_table(F.items, 256, c"ex_items_cl") }),
             // SAFETY: The terminated world path and 40-byte map name are disjoint.
             FileBase => unsafe { set_map_name(packet.s) },
             // SAFETY: Status consumes two scalar counts on the loading thread.
@@ -3688,7 +3790,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             LoadModel => checked!(unsafe { Host_TryLoadModel(packet.s, F.models.add(packet.index as usize)) }),
             FindModel => checked!(unsafe { Host_TryFindModel(packet.s, F.models.add(packet.index as usize)) }),
             Signon => invoke!(CL_SignonReply),
-            Latch => invoke!(CL_LatchFixAngle),
+            Latch => checked!(unsafe { latch_fixangle() }),
             ScoreStart => invoke!(Sbar_Changed),
             Music => invoke!(CL_PlayMapMusic),
             QuakeIntermission => invoke!(SbarQ_Intermission),

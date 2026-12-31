@@ -73,6 +73,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" HWCL_AllocExplosionSlot 0
         check_count "$file" HWCL_AllocExplosion 0
         check_count "$file" HWCL_TryBeam 0
+        check_count "$file" HWCL_TryPrecacheTEntSounds 0
         check_count "$file" CL_CreateStream 0
         for sym in BSPX_Setup BSPX_FindLump BSPX_LightmapLumps BSPX_FaceLightmap; do
             check_count "$file" "$sym" 1
@@ -130,8 +131,8 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" "$hw"
         done
         check_count "$file" SV_SetMoveVars "$((1-h2))"
-        check_count "$file" HWCL_ReadServerHeader "$wad"
-        check_count "$file" HWCL_ReadServerPlayer "$wad"
+        check_count "$file" HWCL_TryReadServerHeader "$wad"
+        check_count "$file" HWCL_TryReadServerPlayer "$wad"
         if [ "$file" = "$archive" ]; then
             check_count "$archive" Host_Init "$h2"
             check_count "$archive" Host_Shutdown "$h2"
@@ -190,16 +191,16 @@ for target in hexenwail h2ded hwsv; do
                        V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
                        CL_MessageReceived \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
-                       HWCL_BuildSignon \
+                       HWCL_TrySendSignon HWCL_TryAnnounceSkins \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
-                       HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
+                       HWCL_TryNextCommand HWCL_TrySignonCommand HWCL_ResetPrecache HWCL_TryPrecacheList HWCL_ReadMoveVar \
                        HWCL_TryStepChunk \
                        HWCL_RetireDownload \
-                       HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
-                       HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
-                       HWCL_TryPrecacheTEntSounds \
+                       HWCL_DownloadNameLength HWCL_TryRequestDownload HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_TryDownloadProgress \
+                       HWCL_TryDownloadFailure HWCL_TryFinishDownload \
+                       HWCL_TryInstallSignon HWCL_TryFinishSignon HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_ClearTEntMapState HWCL_NextExplosion HWCL_FinishExplosion \
                        HWCL_TEntLive \
                        HWCL_TryGrenadeFragment \
