@@ -3261,8 +3261,7 @@ unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32
 /// and distinct writable protocol, count and view outputs. The player
 /// table and reliable queue must survive the level reset and announcements.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryServerSignon"]
-pub(crate) unsafe extern "C" fn try_server_signon(
+pub(crate) unsafe fn try_server_signon(
     protocol_out: *mut i32, count_out: *mut i32,
     players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC,
 ) -> i32 {

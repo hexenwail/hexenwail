@@ -7,9 +7,6 @@
 #include <assert.h>
 #include <setjmp.h>
 
-extern int HWCL_TryServerSignon (int *protocol, int *servercount,
-		hwcl_player_presentation_t *players, int *server_view, sizebuf_t *message);
-
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
 static int HWCL_NextServerCommand (int size)
 {
@@ -2091,19 +2088,34 @@ int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class)
 
 static int signon_packet (const hwcl_serverdata_t *data, int *view, sizebuf_t *queue, int truncate)
 {
-	static byte payload[16 + sizeof(data->levelname)];
+	static byte payload[12 + MAX_QPATH + sizeof(data->levelname)];
 	static sizebuf_t packet;
 	int protocol, server;
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	hwcl_settings_t settings = {0};
+	hwcl_state_t saved = hwcl_state;
+	fields.protocol = &protocol;
+	fields.servercount = &server;
+	fields.entity = view;
+	fields.reliable = queue;
+	fields.settings = &settings;
 	SZ_Init (&packet, payload, sizeof(payload));
+	MSG_WriteByte (&packet, HW_SVC_SERVERDATA);
 	MSG_WriteLong (&packet, 24);
 	MSG_WriteLong (&packet, 7);
 	MSG_WriteString (&packet, data->gamedir);
 	MSG_WriteByte (&packet, data->player | (data->spectator << 7));
 	MSG_WriteString (&packet, data->levelname);
 	packet.cursize -= truncate;
+	if (!truncate) {
+		MSG_WriteByte (&packet, 44); /* svc_chokecount after signon */
+		MSG_WriteByte (&packet, 17);
+	}
 	MSG_BeginReadingFrom (&packet);
-	int result = HWCL_TryServerSignon (&protocol, &server,
-			hwcl_player_presentation, view, queue);
+	hwcl_state = hwcl_connected;
+	int result = HWCL_TryServerMessage (packet.cursize, &fields);
+	hwcl_state = saved;
+	assert (settings.chokecount == (result || truncate ? 0 : 17));
 	cancel_print = 0;
 	assert (protocol == 24 && server == 7);
 	assert (!!msg_badread == truncate);
@@ -2789,31 +2801,41 @@ static int signon_disconnects, interrupt_disconnect;
 int Host_TryHWDisconnect (void)
 {
 	signon_disconnects++;
+	if (!interrupt_disconnect)
+		hwcl_state = hwcl_disconnected;
 	return interrupt_disconnect ? 3 : 0;
 }
 
 static void rejected_serverdata (void)
 {
-	byte header[] = { 99, 0, 0, 0, svc_nop };
+	byte header[] = { HW_SVC_SERVERDATA, 99, 0, 0, 0, svc_nop };
+	hwcl_state_t saved = hwcl_state;
+	hwcl_command_fields_t fields = hwcl_command_fields;
 	byte wire[64];
 	sizebuf_t queue;
 	int protocol = 24, server = 7, view = 1;
 	SZ_Init (&queue, wire, sizeof(wire));
+	fields.protocol = &protocol;
+	fields.servercount = &server;
+	fields.entity = &view;
+	fields.reliable = &queue;
+	hwcl_state = hwcl_connected;
 	interrupt_list = 1;
 	packet_begin (header, sizeof(header));
-	assert (HWCL_TryServerSignon (&protocol, &server, hwcl_player_presentation, &view, &queue) == 3);
-	assert (!msg_readcount && protocol == 24 && !signon_disconnects);
+	assert (HWCL_TryServerMessage (sizeof(header), &fields) == 3);
+	assert (msg_readcount == 1 && protocol == 24 && !signon_disconnects);
 	interrupt_list = 0;
 	for (int stage = 0; stage < 3; stage++) {
 		cancel_print = stage == 0;
 		interrupt_disconnect = stage == 1;
 		packet_begin (header, sizeof(header));
-		int result = HWCL_TryServerSignon (&protocol, &server, hwcl_player_presentation, &view, &queue);
+		int result = HWCL_TryServerMessage (sizeof(header), &fields);
 		assert (result == (stage < 2 ? 3 : 0) && signon_disconnects == stage);
 		assert (protocol == 99 && server == 7 && view == 1 && !queue.cursize);
 		assert (MSG_ReadByte () == svc_nop);
 	}
 	assert (!strcmp (diagnostic, "HexenWorld server returned unsupported protocol 99.\n"));
+	hwcl_state = saved;
 	MSG_BeginReading ();
 }
 
@@ -2846,15 +2868,6 @@ static void server_message_loop (void)
 		assert (settings.chokecount == (stage ? 0 : 17));
 		assert (msg_readcount == (stage ? 5 : 8) && signon_disconnects == before + 1);
 	}
-	byte rejected[] = { HW_SVC_SERVERDATA, 99, 0, 0, 0, 44, 99 };
-	int protocol = 24;
-	fields.protocol = &protocol;
-	hwcl_state = hwcl_connected;
-	interrupt_disconnect = 1;
-	packet_begin (rejected, sizeof(rejected));
-	assert (HWCL_TryServerMessage (sizeof(rejected), &fields) == 3);
-	assert (protocol == 99 && msg_readcount == 5 && !settings.chokecount);
-	interrupt_disconnect = 0;
 	hwcl_state = saved;
 	MSG_BeginReading ();
 }
