@@ -66,7 +66,6 @@ static void Sbar_DrawPic(int x, int y, qpic_t *pic);
 static void Sbar_DrawTransPic(int x, int y, qpic_t *pic);
 static int Sbar_itoa(int num, char *buf);
 static void Sbar_DrawNum(int x, int y, int number, int digits);
-static void Sbar_SortFrags(void);
 #if 0	/* all uses are commented out */
 static void Sbar_DrawCharacter(int x, int y, int num);
 static void Sbar_DrawSmallCharacter(int x, int y, int num);
@@ -122,10 +121,6 @@ static cvar_t hide_hud = {"hide_hud", "0", CVAR_NONE};
 
 static qpic_t *sb_nums[11];
 static qpic_t *sb_colon, *sb_slash;
-
-static int fragsort[MAX_CLIENTS];
-
-static int scoreboardlines;
 
 static float ChainPosition = 0;
 
@@ -758,41 +753,6 @@ static void Sbar_DrawNum(int x, int y, int number, int digits)
 	}
 }
 
-//==========================================================================
-//
-// Sbar_SortFrags
-//
-//==========================================================================
-
-static void Sbar_SortFrags(void)
-{
-	int	i, j, k;
-
-	// sort by frags
-	scoreboardlines = 0;
-	for (i = 0; i < cl.maxclients; i++)
-	{
-		if (cl.scores[i].name[0])
-		{
-			fragsort[scoreboardlines] = i;
-			scoreboardlines++;
-		}
-	}
-
-	for (i = 0; i < scoreboardlines; i++)
-	{
-		for (j = 0; j < scoreboardlines-1-i; j++)
-		{
-			if (cl.scores[fragsort[j]].frags < cl.scores[fragsort[j+1]].frags)
-			{
-				k = fragsort[j];
-				fragsort[j] = fragsort[j+1];
-				fragsort[j+1] = k;
-			}
-		}
-	}
-}
-
 static void FindColor (int slot, int *color1, int *color2)
 {
 	if (slot > cl.maxclients)
@@ -818,6 +778,7 @@ void Sbar_DeathmatchOverlay(void)
 {
 	qpic_t		*pic;
 	int		i, k, l;
+	int		fragsort[MAX_SCOREBOARD_SLOTS];
 	int		top, bottom;
 	int		x, y, f;
 	char		num[12];
@@ -831,11 +792,7 @@ void Sbar_DeathmatchOverlay(void)
 	pic = Draw_CachePic ("gfx/menu/title8.lmp");
 	M_DrawTransPic ((320-pic->width)/2, 0, pic);
 
-	// scores
-	Sbar_SortFrags ();
-
-	// draw the text
-	l = scoreboardlines;
+	l = CL_SortFrags (fragsort);
 
 	x = 80 + ((vid.width - 320)>>1);
 	y = 62;
@@ -937,6 +894,7 @@ static void Sbar_PuzzlePieceOverlay(void)
 static void Sbar_SmallDeathmatchOverlay(void)
 {
 	int		i, k, l;
+	int		fragsort[MAX_SCOREBOARD_SLOTS];
 	int		top, bottom;
 	int		x, y, f;
 	char		num[12];
@@ -959,11 +917,7 @@ static void Sbar_SmallDeathmatchOverlay(void)
 	/* Frag list drawn in screen-relative coords. */
 	GL_SetCanvas (CANVAS_DEFAULT);
 
-	// scores
-	Sbar_SortFrags ();
-
-	// draw the text
-	l = scoreboardlines;
+	l = CL_SortFrags (fragsort);
 
 	if (DMMode.integer == 1)
 	{

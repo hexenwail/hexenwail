@@ -6,6 +6,7 @@
 #undef net_message /* Undo the HW transport alias for MSG_BeginReading's default buffer. */
 #include <assert.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <setjmp.h>
 
@@ -2096,6 +2097,37 @@ static void hw_recent_servers (void)
 	for (int i = 1; i < HW_MAX_SERVERS; i++) assert (!strcmp (list[i], full[i - 1]));
 }
 
+static void scoreboard_ranking (void)
+{
+	static scoreboard_t scores[HWCL_MAX_CLIENTS];
+	int order[MAX_SCOREBOARD_SLOTS];
+	scoreboard_t *saved = cl.scores;
+	int count = cl.maxclients;
+	cl.scores = scores;
+	cl.maxclients = MAX_CLIENTS;
+	assert (CL_SortFrags (order) == 0);
+	scores[0].frags = INT_MAX; /* unnamed */
+	scores[1].name[0] = scores[3].name[0] = scores[9].name[0] = 'a';
+	scores[1].frags = INT_MIN;
+	scores[3].frags = scores[9].frags = -2;
+	scores[31].name[0] = 'b';
+	scores[31].frags = INT_MAX;
+	assert (CL_SortFrags (order) == 3);
+	assert (order[0] == 3 && order[1] == 9 && order[2] == 1);
+	cl.maxclients = HWCL_MAX_CLIENTS;
+	assert (CL_SortFrags (order) == 4);
+	assert (order[0] == 31 && order[1] == 3 && order[2] == 9 && order[3] == 1);
+	for (int i = 0; i < HWCL_MAX_CLIENTS; i++) {
+		scores[i].name[0] = 'x';
+		scores[i].frags = i;
+	}
+	assert (CL_SortFrags (order) == HWCL_MAX_CLIENTS);
+	for (int i = 0; i < HWCL_MAX_CLIENTS; i++)
+		assert (order[i] == HWCL_MAX_CLIENTS - i - 1);
+	cl.scores = saved;
+	cl.maxclients = count;
+}
+
 static void player_translation_indices (void)
 {
 	byte rows[12][256], indices[256];
@@ -3513,6 +3545,7 @@ int main (void)
 	damage_messages ();
 	reliable_commands ();
 	hw_handshake_deadlines ();
+	scoreboard_ranking ();
 	player_translation_indices ();
 	hw_connect_packet ();
 	hw_recent_servers ();

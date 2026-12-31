@@ -95,6 +95,8 @@ typedef struct
 
 static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
+_Static_assert (MAX_SCOREBOARD_SLOTS == HWCL_MAX_CLIENTS && MAX_CLIENTS <= MAX_SCOREBOARD_SLOTS,
+		"HUD ranking must hold either protocol's scoreboard");
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
 #include "cl_hw_predict.inc"
