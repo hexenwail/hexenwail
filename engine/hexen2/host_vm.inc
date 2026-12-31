@@ -140,6 +140,10 @@ int Host_TryHWDisconnect (void)
 {
 	HOST_CALLBACK (HWCL_Disconnect ());
 }
+int Host_TryHWServerCommand (int command)
+{
+	HOST_CALLBACK (HWCL_ApplyServerCommand (command));
+}
 #endif
 int Host_TryAllocEdict (edict_t **out)
 {

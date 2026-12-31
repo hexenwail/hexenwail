@@ -86,6 +86,7 @@ void HWCL_UpdateTempEntities (void);
 float HWCL_LerpPoint (void);
 void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse);
 qboolean HWCL_Active (void);
+void HWCL_ApplyServerCommand (int command);
 qboolean HWCL_ViewModelVisible (void);
 int HWCL_OutgoingSequence (void);
 int HWCL_IncomingAcknowledged (void);

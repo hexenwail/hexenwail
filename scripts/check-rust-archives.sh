@@ -195,6 +195,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryHandshake HWCL_TryCheckTimeout HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_TryReply \
                        HWCL_RequestSignon HWCL_TryChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
+                       HWCL_TryServerMessage \
                        HWCL_TryNextCommand HWCL_TrySignonCommand HWCL_ResetPrecache HWCL_TryPrecacheList HWCL_ReadMoveVar \
                        HWCL_TryStepChunk \
                        HWCL_TryDiscardDownload \

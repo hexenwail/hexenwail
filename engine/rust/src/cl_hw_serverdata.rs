@@ -705,13 +705,43 @@ pub struct CommandFields {
     snap: f32,
     reliable: *mut crate::sizebuf::SizeBufC,
     lists: *const [PrecacheList; 2],
-    protocol: *const c_int,
-    servercount: *const c_int,
+    protocol: *mut c_int,
+    servercount: *mut c_int,
     models_dirty: *mut c_int,
     particle_map: *const crate::cl_parse_h2::ParticleMap,
     transfer: *const Transfer,
     download: *mut DownloadPacket,
     download_limit: core::ffi::c_long,
+}
+
+/// # Safety
+/// Same live packet and address table as HWCL_TryNextCommand. The selected
+/// message remains current until a handler disconnects or aborts.
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &CommandFields) -> c_int {
+    extern "C" {
+        fn Host_TryHWDisconnect() -> c_int;
+        fn Host_TryHWServerCommand(command: c_int) -> c_int;
+        fn HWCL_Active() -> c_int;
+    }
+    loop {
+        let mut command = -1;
+        // SAFETY: only the address table survives checked calls. A handler
+        // may replace level storage or drop the connection owning this packet.
+        unsafe {
+            let result = HWCL_TryNextCommand(packet_size, fields, &mut command);
+            if result != 0 || command < 0 { return result; }
+            let result = match command {
+                2 => return Host_TryHWDisconnect(),
+                11 => crate::cl_parse_h2::try_server_signon(
+                    fields.protocol, fields.servercount, fields.presentation, fields.entity, fields.reliable,
+                ),
+                _ => Host_TryHWServerCommand(command),
+            };
+            if result != 0 || HWCL_Active() == 0 { return result; }
+        }
+    }
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed

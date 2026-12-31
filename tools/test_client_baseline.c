@@ -7,6 +7,18 @@
 #include <assert.h>
 #include <setjmp.h>
 
+extern int HWCL_TryServerSignon (int *protocol, int *servercount,
+		hwcl_player_presentation_t *players, int *server_view, sizebuf_t *message);
+
+extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
+static int HWCL_NextServerCommand (int size)
+{
+	int command;
+
+	Host_Propagate (HWCL_TryNextCommand (size, &hwcl_command_fields, &command));
+	return command;
+}
+
 extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
 
@@ -2805,6 +2817,48 @@ static void rejected_serverdata (void)
 	MSG_BeginReading ();
 }
 
+static int packet_action;
+int Host_TryHWServerCommand (int command)
+{
+	assert (command == HW_SVC_DOWNLOAD);
+	if (packet_action == 1) return 3;
+	if (packet_action == 2) hwcl_state = hwcl_disconnected;
+	return 0;
+}
+
+static void server_message_loop (void)
+{
+	byte packet[] = { HW_SVC_DOWNLOAD, 1, 0, 50, 42, 44, 17, HW_SVC_DISCONNECT, 44, 99 };
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	hwcl_transfer_t transfer = {.name = "maps/x.bsp", .list = hwcl_dl_model};
+	hwcl_settings_t settings = {0};
+	hwcl_state_t saved = hwcl_state;
+	int before = signon_disconnects;
+	fields.settings = &settings;
+	fields.transfer = &transfer;
+	for (int stage = 0; stage < 3; stage++) {
+		hwcl_state = hwcl_connected;
+		settings.chokecount = 0;
+		packet_action = stage;
+		packet_begin (packet, sizeof(packet));
+		int result = HWCL_TryServerMessage (sizeof(packet), &fields);
+		assert (result == (stage == 1 ? 3 : 0));
+		assert (settings.chokecount == (stage ? 0 : 17));
+		assert (msg_readcount == (stage ? 5 : 8) && signon_disconnects == before + 1);
+	}
+	byte rejected[] = { HW_SVC_SERVERDATA, 99, 0, 0, 0, 44, 99 };
+	int protocol = 24;
+	fields.protocol = &protocol;
+	hwcl_state = hwcl_connected;
+	interrupt_disconnect = 1;
+	packet_begin (rejected, sizeof(rejected));
+	assert (HWCL_TryServerMessage (sizeof(rejected), &fields) == 3);
+	assert (protocol == 99 && msg_readcount == 5 && !settings.chokecount);
+	interrupt_disconnect = 0;
+	hwcl_state = saved;
+	MSG_BeginReading ();
+}
+
 static void precache_lists (void)
 {
 	char names[4][MAX_QPATH] = {"reserved", "", "", "guard"};
@@ -3175,6 +3229,7 @@ int main (void)
 	hw_server_settings ();
 	hw_appearance ();
 	rejected_serverdata ();
+	server_message_loop ();
 	hw_finish_signon ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();

@@ -97,9 +97,6 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern int HWCL_TryServerSignon (int *protocol, int *servercount,
-		hwcl_player_presentation_t *players, int *server_view, sizebuf_t *message);
-
 #include "cl_hw_predict.inc"
 
 extern void HWCL_PublishFrame (int local, const hwcl_pred_result_t *result);
@@ -432,7 +429,7 @@ typedef struct {
 	float snap;
 	sizebuf_t *reliable;
 	const hwcl_precache_list_t *lists;
-	const int *protocol, *servercount;
+	int *protocol, *servercount;
 	int *models_dirty;
 	const byte *particle_map;
 	const hwcl_transfer_t *transfer;
@@ -442,7 +439,7 @@ typedef struct {
 
 static hwcl_download_packet_t hwcl_download_packet;
 
-extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
+extern int HWCL_TryServerMessage (int packet_size, const hwcl_command_fields_t *fields);
 
 static const hwcl_command_fields_t hwcl_command_fields = {
 	&hwcl_server_state.settings, hwcl_server_state.stats,
@@ -459,49 +456,29 @@ static const hwcl_command_fields_t hwcl_command_fields = {
 	&hwcl_transfer, &hwcl_download_packet, HWCL_DOWNLOAD_MAX_BYTES
 };
 
-static int HWCL_NextServerCommand (int size)
-{
-	int command;
-
-	Host_Propagate (HWCL_TryNextCommand (size, &hwcl_command_fields, &command));
-	return command;
-}
-
 static void HWCL_ParseServerMessage (void)
 {
-	int command;
-
 	HWCL_BeginPackedMessage (&hwcl_num_packed_ravens, &hwcl_num_packed_missiles, &hwcl_packed_serial);
+	Host_Propagate (HWCL_TryServerMessage (hw_net_message.cursize, &hwcl_command_fields));
+}
 
-	while ((command = HWCL_NextServerCommand (hw_net_message.cursize)) >= 0)
+void HWCL_ApplyServerCommand (int command)
+{
+	switch (command)
 	{
-		switch (command)
-		{
-		case HW_SVC_DISCONNECT:
-			HWCL_Disconnect ();
-			return;
-		case HW_SVC_SERVERDATA:
-			Host_Propagate (HWCL_TryServerSignon (&hwcl_protocol, &hwcl_servercount,
-					hwcl_player_presentation, &hwcl_server_state.viewentity, &hwcl_netchan.message));
-			break;
-		case HW_SVC_DOWNLOAD:
-			HWCL_ApplyDownload (hwcl_download_packet);
-			break;
-		case HW_SVC_SOUNDLIST:
-		case HW_SVC_MODELLIST:
-			HWCL_PrecacheNextDownload (command == HW_SVC_MODELLIST ? hwcl_dl_model : hwcl_dl_sound);
-			break;
-		case HWCL_SKINS:
-			HWCL_SkinNextDownload ();
-			break;
-		case HWCL_RECONNECT:
-			HWCL_Reconnect ();
-			break;
-		}
-		/* A handler may have dropped the connection (missing world, bad
-		 * download block); the rest of this packet belongs to it. */
-		if (hwcl_state == hwcl_disconnected)
-			return;
+	case HW_SVC_DOWNLOAD:
+		HWCL_ApplyDownload (hwcl_download_packet);
+		break;
+	case HW_SVC_SOUNDLIST:
+	case HW_SVC_MODELLIST:
+		HWCL_PrecacheNextDownload (command == HW_SVC_MODELLIST ? hwcl_dl_model : hwcl_dl_sound);
+		break;
+	case HWCL_SKINS:
+		HWCL_SkinNextDownload ();
+		break;
+	case HWCL_RECONNECT:
+		HWCL_Reconnect ();
+		break;
 	}
 }
 
