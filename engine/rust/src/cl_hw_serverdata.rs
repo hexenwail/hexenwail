@@ -284,15 +284,20 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
     // SAFETY: the walk is exhausted and no row or transfer borrow remains.
     let result = unsafe { HWCL_TryCancelDownload(file, message, cleanup) };
     if result != 0 { return result; }
-    let models = (list == DownloadList::Model) as c_int;
+    let models = list == DownloadList::Model;
     let mut missing = core::ptr::null();
     // SAFETY: load returns a live table row on world failure. Sample the
     // current server count after loading, not before the filesystem callbacks.
     unsafe {
-        let result = load(models, &mut missing);
+        let result = load(models as c_int, &mut missing);
         if result != 0 { return result; }
-        let result = HWCL_TryFinishPrecache(message, *server, models, missing);
-        if result != 0 || missing.is_null() { return result; }
+        if missing.is_null() {
+            let step = if models { SignonStep::Prespawn } else { SignonStep::ModelList };
+            return try_send_signon(message, step, *server);
+        }
+        let name = if *missing == 0 { c"(none)".as_ptr() } else { missing };
+        let result = missing_asset::<true>(name);
+        if result != 0 { return result; }
         Host_TryHWDisconnect()
     }
 }
@@ -1193,24 +1198,6 @@ pub(crate) unsafe fn missing_asset<const WORLD: bool>(name: *const c_char) -> c_
         q_snprintf(out, core::mem::size_of_val(&text), format.as_ptr(), name,
                    (&raw const fs_gamedir_nopath).cast::<c_char>(), FS_GetBasedir(), FS_GetUserbase());
         if WORLD { Host_TryPacketPrint(out) } else { Host_PacketError(Disposition::Drop, out) }
-    }
-}
-
-/// # Safety
-/// The client owns the reliable queue. Supply a terminated map row only for
-/// a failed world load. Disconnect after the checked notice succeeds.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TryFinishPrecache(
-    message: *mut crate::sizebuf::SizeBufC, server: c_int, models: c_int, missing_world: *const c_char,
-) -> c_int {
-    // SAFETY: a non-null row remains readable until the diagnostic is copied.
-    unsafe {
-        if missing_world.is_null() {
-            let step = if models != 0 { SignonStep::Prespawn } else { SignonStep::ModelList };
-            return try_send_signon(message, step, server);
-        }
-        let name = if *missing_world == 0 { c"(none)".as_ptr() } else { missing_world };
-        missing_asset::<true>(name)
     }
 }
 

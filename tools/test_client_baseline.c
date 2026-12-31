@@ -2993,15 +2993,9 @@ static void precache_lists (void)
 	byte longname[MAX_QPATH + 5];
 	int dirty = 0;
 
-	static const byte expected[] = "\004modellist 7 0\0\004prespawn 7 0";
-	byte data[64];	/* also holds both signed offsets below */
+	byte data[64];	/* Holds both signed offsets below. */
 	sizebuf_t queue;
 	SZ_Init (&queue, data, sizeof(data));
-	assert (!HWCL_TryFinishPrecache (&queue, 7, false, NULL));
-	assert (!HWCL_TryFinishPrecache (&queue, 7, true, NULL));
-	assert (queue.cursize == sizeof(expected) && !memcmp (data, expected, sizeof(expected)));
-
-	queue.cursize = 0;
 	byte extreme[] = {0, 0, 0, 0, 0, 0, 0, 0, 128, svc_nop};
 	packet_begin (extreme, sizeof(extreme));
 	assert (!HWCL_TryPrecacheList (lists, true, 100, &dirty, -2147483647 - 1, &queue, &end) && !end);

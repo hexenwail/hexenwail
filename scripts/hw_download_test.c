@@ -1484,18 +1484,37 @@ static void test_walk_requests (void)
 
 static void test_signon_phases (void)
 {
-	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
+	static const byte expected[] = "\004modellist 7 0\0\004prespawn 7 0";
+	rec_reset ();
+	HWCL_CancelDownload ();
+	stub_fs_fileexists = 1;
+	hwcl_sound_count = 1;
+	hwcl_model_count = 2;
+	q_strlcpy (hwcl_model_names[1], "maps/start.bsp", MAX_QPATH);
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
+	CHECK (rec_loadsounds_calls == 1 && rec_loadmodels_calls == 1 &&
+		hwcl_netchan.message.cursize == sizeof(expected) && !memcmp (reliable, expected, sizeof(expected)),
+		"completed walks did not queue modellist then prespawn intact");
+
+	for (int stage = 0; stage < 2; ++stage)
 	{
 		rec_reset ();
-		CHECK (HWCL_TryFinishPrecache (&hwcl_netchan.message, 7, true, NULL) == 3 &&
-			!hwcl_netchan.message.cursize && !rec_status_sets, "aborted prespawn escaped");
-		CHECK (!!console_said ("requesting signon") == (cancel_request == 2),
+		stub_fs_fileexists = 1;
+		cancel_request = stage ? 2 : 10; /* plaque or console, not cleanup progress */
+		CHECK (HWCL_TryPrecacheDownloads (hwcl_model_names, hwcl_model_count, hwcl_dl_model,
+			&hwcl_transfer, &hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
+			rec_loadmodels_calls == 1 && !hwcl_netchan.message.cursize && !rec_status_sets,
+			"aborted prespawn escaped");
+		CHECK (!!console_said ("requesting signon") == stage,
 			"prespawn announcement order changed");
 	}
 	rec_reset ();
 	cancel_request = 2;
-	CHECK (HWCL_TryFinishPrecache (&hwcl_netchan.message, 7, false, NULL) == 3 &&
-		!hwcl_netchan.message.cursize && !rec_status_sets, "aborted model list request escaped");
+	CHECK (HWCL_TryPrecacheDownloads (hwcl_sound_names, hwcl_sound_count, hwcl_dl_sound,
+		&hwcl_transfer, &hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
+		rec_loadsounds_calls == 1 && !hwcl_netchan.message.cursize && !rec_status_sets,
+		"aborted model list request escaped");
 	cancel_request = 0;
 }
 

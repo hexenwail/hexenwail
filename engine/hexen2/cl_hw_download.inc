@@ -74,9 +74,6 @@ extern int HWCL_TryPrecacheDownloads (const char names[][MAX_QPATH], int count,
 		hwcl_dltype_t type, hwcl_transfer_t *transfer, sizebuf_t *message, const int *server,
 		void (*cleanup)(void), int (*load)(int models, const char **missing));
 
-extern int HWCL_TryFinishPrecache (sizebuf_t *message, int server, int models,
-		const char *missing_world);
-
 static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
 {
 	qboolean models = type == hwcl_dl_model;
