@@ -94,6 +94,17 @@ pub(crate) struct Score {
 }
 
 /// # Safety
+/// `glyphs` must provide three writable bytes. Both HUDs display just the
+/// first three characters of a right-aligned %3i, even for wider scores.
+#[no_mangle]
+pub unsafe extern "C" fn CL_HudNumber3(glyphs: *mut u8, value: i32) {
+    let mut text = [b' '; 11];
+    let start = crate::packet_error::prepend_decimal(&mut text, value).min(text.len() - 3);
+    // SAFETY: three bytes remain in the local buffer, disjoint from the HUD.
+    unsafe { ptr::copy_nonoverlapping(text.as_ptr().add(start), glyphs, 3) };
+}
+
+/// # Safety
 /// The client thread owns the scoreboard and supplies 32 writable, disjoint
 /// slot indices. Only the returned prefix is initialized.
 #[no_mangle]

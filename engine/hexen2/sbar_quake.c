@@ -668,10 +668,10 @@ static void Sbar_DrawNum (int x, int y, int num, int digits, int color)
 
 static void Sbar_DrawSmallNum (int x, int y, int num)
 {
-	char	str[12];
+	byte	str[3];
 	int	i;
 
-	sprintf (str, "%3i", CLAMP (0, num, 999));
+	CL_HudNumber3 (str, CLAMP (0, num, 999));
 	for (i = 0; i < 3; i++)
 		if (str[i] != ' ')
 			Sbar_DrawCharacter (x + i*8, y, 18 + str[i] - '0');
@@ -795,7 +795,7 @@ static void Sbar_DrawFrags (void)
 {
 	int	numscores, i, x, color;
 	int	fragsort[MAX_SCOREBOARD_SLOTS];
-	char	num[12];
+	byte	num[3];
 	scoreboard_t	*s;
 
 	numscores = CL_SortFrags (fragsort);
@@ -818,7 +818,7 @@ static void Sbar_DrawFrags (void)
 		SbarQ_Fill (x + 10, SBQ_Y(-19), 28, 3, color);
 
 	// number
-		sprintf (num, "%3i", s->frags);
+		CL_HudNumber3 (num, s->frags);
 		Sbar_DrawCharacter (x + 12, -24, num[0]);
 		Sbar_DrawCharacter (x + 20, -24, num[1]);
 		Sbar_DrawCharacter (x + 28, -24, num[2]);
@@ -1057,8 +1057,8 @@ static void SbarQ_DeathmatchOverlay (void)
 	int	i, k, l;
 	int	fragsort[MAX_SCOREBOARD_SLOTS];
 	int	top, bottom;
-	int	x, y, f;
-	char	num[12];
+	int	x, y;
+	byte	num[3];
 	scoreboard_t	*s;
 	int	y0;
 
@@ -1088,8 +1088,7 @@ static void SbarQ_DeathmatchOverlay (void)
 		SbarQ_Fill (x, y0 + y+4, 40, 4, bottom);
 
 	// draw number
-		f = s->frags;
-		sprintf (num, "%3i",f);
+		CL_HudNumber3 (num, s->frags);
 
 		SbarQ_Char (x+8, y0 + y, num[0]);
 		SbarQ_Char (x+16, y0 + y, num[1]);

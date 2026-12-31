@@ -2128,6 +2128,23 @@ static void hw_recent_servers (void)
 	for (int i = 1; i < HW_MAX_SERVERS; i++) assert (!strcmp (list[i], full[i - 1]));
 }
 
+static void check_hud_number (int value)
+{
+	char expected[12];
+	byte cells[4] = {0, 0, 0, 0xff};
+	snprintf (expected, sizeof(expected), "%3i", value);
+	CL_HudNumber3 (cells, value);
+	assert (!memcmp (cells, expected, 3) && cells[3] == 0xff);
+}
+
+static void hud_numbers (void)
+{
+	for (int value = INT16_MIN; value <= INT16_MAX; value++)
+		check_hud_number (value);
+	check_hud_number (INT_MIN);
+	check_hud_number (INT_MAX);
+}
+
 static void scoreboard_ranking (void)
 {
 	static scoreboard_t scores[HWCL_MAX_CLIENTS];
@@ -3576,6 +3593,7 @@ int main (void)
 	damage_messages ();
 	reliable_commands ();
 	hw_handshake_deadlines ();
+	hud_numbers ();
 	scoreboard_ranking ();
 	player_translation_indices ();
 	hw_connect_packet ();
