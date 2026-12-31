@@ -302,11 +302,10 @@ extern "C" {
     fn SV_ClientPrintf(cl: *mut u8, level: c_int, fmt: *const c_char, ...);
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn SV_BroadcastCommand(fmt: *const c_char, ...);
-    fn COM_CheckParm(parm: *const c_char) -> c_int;
     fn Sys_Quit() -> !;
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
 }
-use crate::libc_ffi::{atoi, fclose, fflush, q_snprintf, strlen};
+use crate::libc_ffi::{atoi, COM_CheckParm, fclose, fflush, q_snprintf, strlen};
 
 #[inline(always)]
 fn facts() -> &'static TargetFacts {

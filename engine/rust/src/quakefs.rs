@@ -3016,7 +3016,7 @@ extern "C" {
 use crate::zone::Z_Strdup;
 use crate::libc_ffi::q_strncasecmp;
 
-use crate::libc_ffi::va;
+use crate::libc_ffi::{COM_CheckParm, va};
 
 /// `MAX_GAMEDIRS` from quakefs.c:2240 -- how many subdirectories "game" probes.
 const MAX_GAMEDIRS: usize = 128;
@@ -3996,7 +3996,6 @@ extern "C" {
 
 extern "C" {
     /// engine/h2shared/common.h:89, 112.
-    fn COM_CheckParm(parm: *const c_char) -> c_int;
     fn COM_StrCompare(arg1: *const c_void, arg2: *const c_void) -> c_int;
     fn Sys_DoubleTime() -> f64;
     fn VID_Lock();

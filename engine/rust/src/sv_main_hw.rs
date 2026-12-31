@@ -1232,7 +1232,6 @@ extern "C" {
     fn SvMainHw_LogFileAddr() -> *mut *mut CFile;
     fn SvMainHw_Argc() -> c_int;
     fn SvMainHw_Argv() -> *const *const c_char;
-    fn COM_CheckParm(parm: *const c_char) -> c_int;
 
     // I2
     static SvMainHw_InitFacts: SvMainHwInitFacts;
@@ -1260,7 +1259,7 @@ extern "C" {
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
 /// spell it so the crate's declarations of the same functions agree.
 use crate::CFile;
-use crate::libc_ffi::{fprintf, sprintf, va};
+use crate::libc_ffi::{COM_CheckParm, fprintf, sprintf, va};
 pub use crate::NetAdrC;
 use crate::libc_ffi::{atoi, fclose, q_snprintf, q_strcasecmp, strcmp, strlen};
 use crate::c_rand as rand;
