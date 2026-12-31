@@ -15,9 +15,7 @@ use crate::pr_image::{Definition, VM_DecodeHeader};
 use core::ffi::{c_char, c_long, CStr};
 use core::{ptr, slice};
 
-extern "C" {
-    fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
-}
+use crate::libc_ffi::q_snprintf;
 
 const HEADER_SIZE: i32 = size_of::<Program>() as i32;
 

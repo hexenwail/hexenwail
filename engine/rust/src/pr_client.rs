@@ -14,9 +14,7 @@ use crate::pr_exec::{Function, Program};
 use core::ffi::{c_char, CStr};
 use core::{mem, ptr, slice};
 
-extern "C" {
-    fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
-}
+use crate::libc_ffi::q_snprintf;
 
 // Do not form a Program reference until the whole container is admitted.
 // A malformed optional download is a diagnostic, never a host abort.
