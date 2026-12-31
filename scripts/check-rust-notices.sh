@@ -167,6 +167,7 @@ derived_map() {
 	engine/rust/src/cl_clock.rs             engine/hexen2/view.notice
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_parse_h2.rs          engine/hexen2/sbar.c
+	engine/rust/src/game_rules.rs           engine/hexen2/sbar.c
 	engine/rust/src/cl_colors.rs            engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_colors.rs            engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/cl_demo.rs              engine/rust/cl_demo/tests/cl_demo.c
@@ -518,7 +519,6 @@ original_files() {
 	engine/rust/src/packet_error.rs
 	engine/rust/audio/src/stream.rs
 	engine/rust/audio/src/ffmpeg.rs
-	engine/rust/src/game_rules.rs
 	engine/rust/src/sv_quakestats.rs
 	engine/rust/src/host_string/tables.rs
 	engine/rust/src/sv_pursuit.rs

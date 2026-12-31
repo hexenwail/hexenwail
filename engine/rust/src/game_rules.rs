@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 // The mounted edition can change while the menu is open. Never cache it.
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -96,6 +98,24 @@ pub static game_classes: [Class; 5] = [
         armor: [6, 2, 4, 8],
     },
 ];
+
+#[no_mangle]
+pub extern "C" fn Game_ArmorClass(
+    id: c_int, amulet: f32, bracer: f32, breastplate: f32, helmet: f32,
+) -> c_int {
+    let class = &game_classes[match id {
+        1..=5 => (id - 1) as usize,
+        _ => (PALADIN - 1) as usize,
+    }];
+    let mut total: c_int = 0;
+    for (base, amount) in class.armor.into_iter().zip([amulet, bracer, breastplate, helmet]) {
+        if amount > 0.0 {
+            // The HUD converts back to int after each piece, not after summing.
+            total = (total.saturating_add(base) as f32 + amount / 5.0) as c_int;
+        }
+    }
+    total
+}
 
 #[forbid(unsafe_code)]
 mod rules {

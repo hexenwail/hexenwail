@@ -29,8 +29,36 @@ static void Cycle (int limit, int count)
 	}
 }
 
+static void Armor (void)
+{
+	const float amounts[] = {0.5f, 4.99f, 5.0f, 19.75f};
+	for (int id = 1; id <= MAX_PLAYER_CLASS; id++)
+	{
+		const game_class_t *player = &game_classes[id - 1];
+		const int base[] = {player->amulet, player->bracer, player->breastplate, player->helmet};
+		for (int mask = 0; mask < 16; mask++)
+		{
+			float worn[4];
+			int expected = 0;
+			for (int i = 0; i < 4; i++)
+			{
+				worn[i] = (mask & (1 << i)) ? amounts[i] : 0;
+				if (worn[i] > 0)
+				{
+					expected += base[i];
+					expected += worn[i] / 5;
+				}
+			}
+			CHECK (Game_ArmorClass (id, worn[0], worn[1], worn[2], worn[3]) == expected);
+		}
+		CHECK (Game_ArmorClass (id, -1, -2, -3, -4) == 0);
+	}
+	CHECK (Game_ArmorClass (0, 5, 0, 0, 0) == Game_ArmorClass (CLASS_PALADIN, 5, 0, 0, 0));
+}
+
 int main (void)
 {
+	Armor ();
 	gameflags = GAME_OLD_DEMO;
 	CHECK (Game_SetupClass (CLASS_CRUSADER) == CLASS_PALADIN);
 	CHECK (Game_NextClass (CLASS_PALADIN, 1, Game_ClassLimit (true)) == CLASS_ASSASSIN);

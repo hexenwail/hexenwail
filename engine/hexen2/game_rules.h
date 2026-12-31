@@ -20,6 +20,7 @@ const char *Game_StartMap (qboolean intro, const char *override_map,
 			   const char *quake_map, const char *mod_map);
 int Game_ClassLimit (qboolean allow_portals);
 qboolean Game_ClassAvailable (int id);
+int Game_ArmorClass (int id, float amulet, float bracer, float breastplate, float helmet);
 int Game_SetupClass (int id);
 int Game_NextClass (int id, int direction, int limit);
 
