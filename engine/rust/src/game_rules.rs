@@ -240,6 +240,38 @@ pub extern "C" fn Game_FragLayout(
 }
 
 #[repr(C)]
+pub struct InventoryStrip {
+    x: c_int,
+    y: c_int,
+    visible: u8,
+    commit: u8,
+    slots: [u8; 6],
+}
+
+#[no_mangle]
+pub extern "C" fn Game_InventoryStrip(
+    start: c_int, count: c_int, bar: f32, lift: c_int, now: f64, deadline: f32, alpha: f32,
+) -> InventoryStrip {
+    // Expiry commits the open selection even when the strip is transparent.
+    let commit = count == 0 || f64::from(deadline) < now;
+    let mut strip = InventoryStrip { x: 0, y: 0, visible: 0, commit: commit as u8, slots: [0; 6] };
+    if commit || alpha <= 0.0 { return strip; }
+
+    // Leave room for the mini HUD's three health digits through x=77.
+    strip.x = if bar < 0.0 { 84 } else { 64 };
+    strip.y = if bar < 0.0 { (bar - 34.0) as c_int } else { -lift };
+    let visible = strip.slots.len().min(count as usize);
+    strip.visible = visible as u8;
+    let mut slot = start;
+    for icon in &mut strip.slots[..visible] {
+        *icon = slot as u8;
+        slot += 1;
+        if slot == count { slot = 0; }
+    }
+    strip
+}
+
+#[repr(C)]
 pub struct InventoryCursor {
     selected: c_int,
     start: c_int,

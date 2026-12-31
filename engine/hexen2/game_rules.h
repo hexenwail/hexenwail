@@ -37,6 +37,14 @@ puzzle_layout_t Game_PuzzleLayout (int piece, qboolean overlay, int label_bytes)
 typedef struct { int x, y, width, rows; } frag_layout_t;
 frag_layout_t Game_FragLayout (int mode, int width, int height, int bar_top, int players);
 
+#define INV_MAX_ICON 6
+typedef struct {
+	int x, y;
+	unsigned char visible, commit, slots[INV_MAX_ICON];
+} inventory_strip_t;
+inventory_strip_t Game_InventoryStrip (int start, int count, float bar, int lift,
+				      double now, float deadline, float alpha);
+
 typedef struct { int selected, start; } inventory_cursor_t;
 /* Direction zero repairs the cursor after the inventory order is rebuilt. */
 inventory_cursor_t Game_InventoryCursor (int selected, int start, int count, int width, int direction);

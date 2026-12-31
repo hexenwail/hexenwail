@@ -36,9 +36,6 @@
 #define SBAR_Y(y)		((y) + (int)(SBAR_TOTAL_HEIGHT - BarHeight))
 #define INVENTORY_DISPLAY_TIME		4
 
-/* Max number of inventory icons to display at once */
-#define	INV_MAX_ICON			6
-
 /* artifact counts are relative to the cnt_torch in entvars_t struct: */
 #define Inv_GetCount(artifact_num)	(int)(&cl.v.cnt_torch)[(artifact_num)]
 #define Inv_GetCountEx(artifact_num)	(int)(cl.ex_inventory[0].item_cnt)[(artifact_num)]
@@ -877,51 +874,43 @@ static void DrawBarArtifactIcon(int x, int y, int position)
 //
 //==========================================================================
 
+COMPILE_TIME_ASSERT (inventory_strip_slots, MAX_ITEMS_EX <= 256 && INV_MAX_ICON == 6);
+
 static int DrawArtifactInventory(void)
 {
-	int	i;
-	int	x, y;
+	inventory_strip_t strip;
+	int i, x;
+	float alpha = 1;
 
-	if (InventoryHideTime < cl.time)
-	{
-		Inv_Update(false);
-		return 0;
-	}
 	if (!inv_flg)
 		return 0;
-	if (!cl.inv_count)
+#ifdef GLQUAKE
+	alpha = scr_inventoryalpha.value;
+#endif
+	strip = Game_InventoryStrip (cl.inv_startpos, cl.inv_count, BarHeight, INV_ICON_LIFT,
+				     cl.time, InventoryHideTime, alpha);
+	if (strip.commit)
 	{
 		Inv_Update(false);
 		return 0;
 	}
+	if (!strip.visible)
+		return 0;
 
 #ifdef GLQUAKE
-	/* Even a hidden strip must still time out and commit the selection. */
-	if (scr_inventoryalpha.value <= 0)
-		return 0;
-	Sbar_SetAlpha (scr_inventoryalpha.value);
+	Sbar_SetAlpha (alpha);
 #endif
-	/* The mini HUD's three health digits reach x=77. Fit all six
-	 * slots between them and the selected artifact at x=288. */
-	x = BarHeight < 0 ? 84 : 64;
-	y = BarHeight < 0 ? BarHeight - 34 : -INV_ICON_LIFT;
-
-	for (i = 0; i < INV_MAX_ICON; i++, x += 33)
+	for (i = 0, x = strip.x; i < strip.visible; i++, x += 33)
 	{
-		if (i >= cl.inv_count)
-			break;
-
-		if ((cl.inv_startpos + i) % cl.inv_count == cl.inv_selected)
-		{ // Highlight icon
-			Sbar_DrawTransPic(x+9, y-INV_SELECTOR_LIFT, Draw_CachePic("gfx/artisel.lmp"));
-		}
-		DrawBarArtifactIcon(x, y, (cl.inv_startpos + i) % cl.inv_count);
+		if (strip.slots[i] == cl.inv_selected)
+			Sbar_DrawTransPic (x + 9, strip.y - INV_SELECTOR_LIFT, Draw_CachePic ("gfx/artisel.lmp"));
+		DrawBarArtifactIcon (x, strip.y, strip.slots[i]);
 	}
 
 #ifdef GLQUAKE
 	Sbar_SetAlpha (1);
 #endif
-	return UI_SBAR_CANVAS_HEIGHT - SBAR_Y(y - INV_SELECTOR_LIFT);
+	return UI_SBAR_CANVAS_HEIGHT - SBAR_Y(strip.y - INV_SELECTOR_LIFT);
 }
 
 //==========================================================================

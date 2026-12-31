@@ -281,6 +281,32 @@ static void FragLayout (void)
 	}
 }
 
+static void InventoryStrip (void)
+{
+	const int counts[] = {1, 5, 6, MAX_INVENTORY, 33, MAX_ITEMS_EX};
+	const float heights[] = {-23, -10.75f, -0.5f, 0, 46, 144};
+	for (size_t c = 0; c < sizeof(counts) / sizeof(counts[0]); c++)
+	for (int start = 0; start < counts[c]; start++)
+	for (size_t h = 0; h < sizeof(heights) / sizeof(heights[0]); h++)
+	{
+		float bar = heights[h];
+		inventory_strip_t strip = Game_InventoryStrip (start, counts[c], bar, 37, 4, 4, 0.5f);
+		CHECK (!strip.commit && strip.visible == q_min (counts[c], INV_MAX_ICON));
+		CHECK (strip.x == (bar < 0 ? 84 : 64));
+		CHECK (strip.y == (bar < 0 ? (int)(bar - 34) : -37));
+		for (int i = 0; i < strip.visible; i++)
+			CHECK (strip.slots[i] == (start + i) % counts[c]);
+	}
+	inventory_strip_t strip = Game_InventoryStrip (0, 1, 0, 37, 4, 4, 0);
+	CHECK (!strip.visible && !strip.commit);
+	strip = Game_InventoryStrip (0, 1, 0, 37, 4.00000001, 4, 0);
+	CHECK (!strip.visible && strip.commit);
+	strip = Game_InventoryStrip (0, 3, 46, 37, 5, 4, 1);
+	CHECK (!strip.visible && strip.commit);
+	strip = Game_InventoryStrip (0, 0, 0, 37, 1, 4, 1);
+	CHECK (!strip.visible && strip.commit);
+}
+
 int main (void)
 {
 	Armor ();
@@ -288,6 +314,7 @@ int main (void)
 	HudSlide ();
 	HealthChain ();
 	InventoryCursor ();
+	InventoryStrip ();
 	InventoryOrder ();
 	ActiveEffects ();
 	PuzzleLayout ();
