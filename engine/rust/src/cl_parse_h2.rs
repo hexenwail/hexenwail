@@ -12,6 +12,7 @@
 
 use core::ffi::{c_char, CStr};
 use core::ptr;
+use crate::msg_io::{read_precache_path, PrecacheEntry};
 use crate::msg_io::{msg_readcount, msg_badread, MSG_BeginReading, MSG_ReadAngle,
     MSG_ReadByte as byte, MSG_ReadChar as signed, MSG_ReadShort as short,
     MSG_ReadLong as long, MSG_ReadFloat as float, MSG_ReadCoord as coord,
@@ -2478,37 +2479,31 @@ impl Packet {
     /// # Safety
     /// Own the MSG string reader and the model name scratch table on this thread.
     unsafe fn model_list(&mut self) -> Action {
-        // SAFETY: The reader owns its terminated string buffer.
-        self.s = unsafe { string() };
-        // SAFETY: No MSG string read has replaced the result.
-        if unsafe { *self.s } == 0 {
-            // SAFETY: The first path is reserved for the world model.
-            self.s = unsafe { (&raw const MODEL_NAMES[1]).cast() };
-            return WorldName;
+        // SAFETY: the reader and the full model table are exclusive until touch.
+        match unsafe { read_precache_path((&raw mut MODEL_NAMES).cast(), MODELS, &mut self.models, false) } {
+            PrecacheEntry::Stored(name) => { self.s = name; TouchModel }
+            PrecacheEntry::Full => { self.s = c"model precaches".as_ptr(); TooMany }
+            PrecacheEntry::End => {
+                // SAFETY: the first path is reserved for the world model.
+                self.s = unsafe { (&raw const MODEL_NAMES[1]).cast() };
+                WorldName
+            }
         }
-        if !(1..MODELS).contains(&self.models) { self.s = c"model precaches".as_ptr(); return TooMany; }
-        // SAFETY: The checked index selects a disjoint writable 64-byte path.
-        unsafe { q_strlcpy((&raw mut MODEL_NAMES[self.models as usize]).cast(), self.s, 64); }
-        self.models += 1;
-        TouchModel
     }
 
     /// # Safety
     /// Own the MSG string reader and the sound name scratch table on this thread.
     unsafe fn sound_list(&mut self) -> Action {
-        // SAFETY: The reader owns its terminated string buffer.
-        self.s = unsafe { string() };
-        // SAFETY: No MSG string read has replaced the result.
-        if unsafe { *self.s } == 0 {
-            // SAFETY: The client protocol fixes the sound limit for the report.
-            self.x = match unsafe { cl_protocol } { 18 => 256, 19 | 20 => 512, _ => SOUNDS };
-            return Report;
+        // SAFETY: the reader and the full sound table are exclusive until touch.
+        match unsafe { read_precache_path((&raw mut SOUND_NAMES).cast(), SOUNDS, &mut self.sounds, false) } {
+            PrecacheEntry::Stored(name) => { self.s = name; TouchSound }
+            PrecacheEntry::Full => { self.s = c"sound precaches".as_ptr(); TooMany }
+            PrecacheEntry::End => {
+                // SAFETY: the packet thread owns the protocol used for reporting.
+                self.x = match unsafe { cl_protocol } { 18 => 256, 19 | 20 => 512, _ => SOUNDS };
+                Report
+            }
         }
-        if !(1..SOUNDS).contains(&self.sounds) { self.s = c"sound precaches".as_ptr(); return TooMany; }
-        // SAFETY: The checked index selects a disjoint writable 64-byte path.
-        unsafe { q_strlcpy((&raw mut SOUND_NAMES[self.sounds as usize]).cast(), self.s, 64); }
-        self.sounds += 1;
-        TouchSound
     }
 
     /// # Safety

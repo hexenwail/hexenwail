@@ -559,15 +559,11 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     if let Some(dirty) = unsafe { models_dirty.as_mut() } { *dirty = 1; }
     let mut index = offset + 1;
     loop {
-        // SAFETY: the terminated scratch stays live until the next string read.
-        let entry = unsafe { MSG_ReadString() };
+        // HW drains excess names to reach the continuation, unlike H2.
+        // SAFETY: the caller owns the reader and all limit rows of this table.
+        let entry = unsafe { crate::msg_io::read_precache_path(names, limit, &mut index, true) };
         if unsafe { msg_badread } != 0 { return 0; }
-        if unsafe { *entry } == 0 { break; }
-        if index < limit {
-            // SAFETY: the validated index selects one disjoint 64-byte slot.
-            unsafe { crate::strlcpy::q_strlcpy(names.add(index as usize).cast(), entry, 64) };
-            index += 1;
-        }
+        if matches!(entry, crate::msg_io::PrecacheEntry::End) { break; }
     }
     let continuation = read_offset();
     if unsafe { msg_badread } != 0 { return 0; }
