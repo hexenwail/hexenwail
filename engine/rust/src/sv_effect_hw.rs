@@ -606,23 +606,17 @@ pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
         return EffectStatus::Ok;
     }
 
-    let Some((idx, e)) = init::start(table) else {
-        return EffectStatus::Full;
-    };
     let owner = || {
         let offset = p.int(if effect as c_int == CE_DEATHBUBBLES { 1 } else { 2 });
         // SAFETY: the owner parameter is a byte offset in the current edicts;
         // NUM_FOR_EDICT is called only for the two owner-bearing effects.
         unsafe { NUM_FOR_EDICT((*f.edicts).wrapping_offset(offset as isize)) }
     };
-    if !init::fill(p, e, effect as c_int, || logic::fill(p, e, effect as c_int, owner)) {
-        return EffectStatus::BadParse;
+    match init::start(table, p, effect, |p, e, kind| logic::fill(p, e, kind, owner)) {
+        // SAFETY: start selected an in-range slot; the caller supplies the buffers.
+        Ok((idx, _)) => unsafe { SvEffect_Send(sb, idx) },
+        Err(status) => status,
     }
-    // #1156: a bad type claims no slot and sets no return value.
-    e.set(f.fields.kind, effect as c_int);
-    p.result(idx as c_float);
-    // SAFETY: start selected an in-range slot; the caller supplies the buffers.
-    unsafe { SvEffect_Send(sb, idx) }
 }
 
 /// # Safety

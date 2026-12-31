@@ -90,10 +90,22 @@ mod parse {
         })
     }
 
-    pub(in super::super) fn start(table: Table) -> Option<(c_int, Effect)> {
-        let (idx, e) = free_slot(table)?;
+    pub(in super::super) fn start(
+        table: Table,
+        p: Params,
+        effect: u8,
+        variant: impl FnOnce(Params, Effect, c_int) -> bool,
+    ) -> Result<(c_int, Effect), EffectStatus> {
+        let (idx, e) = free_slot(table).ok_or(EffectStatus::Full)?;
         e.clear();
-        Some((idx, e))
+        let kind = c_int::from(effect);
+        if !fill(p, e, kind, || variant(p, e, kind)) {
+            return Err(EffectStatus::BadParse);
+        }
+        // A rejected type must neither claim the slot nor change OFS_RETURN.
+        e.set(facts().fields.kind, kind);
+        p.result(idx as c_float);
+        Ok((idx, e))
     }
 
     pub(in super::super) fn expire_in(e: Effect, seconds: c_double) {
@@ -105,7 +117,7 @@ mod parse {
         e.set(velocity, p.vector(2));
     }
 
-    pub(in super::super) fn fill(p: Params, e: Effect, kind: c_int, variant: impl FnOnce() -> bool) -> bool {
+    fn fill(p: Params, e: Effect, kind: c_int, variant: impl FnOnce() -> bool) -> bool {
         let f = &facts().fields;
         match kind {
             CE_RAIN => {

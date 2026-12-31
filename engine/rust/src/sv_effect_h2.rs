@@ -517,21 +517,14 @@ pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
 /// current PF_starteffect invocation.
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
-    let f = facts();
     // SAFETY: the caller supplies the current VM and serialized effects.
     let (p, table) = unsafe { (Params::new(), Table::new()) };
     let effect = byte_f(p.float(0));
-    let Some((idx, e)) = init::start(table) else {
-        return EffectStatus::Full;
-    };
-    if !init::fill(p, e, effect as c_int, || logic::fill(p, e, effect as c_int)) {
-        return EffectStatus::BadParse;
+    match init::start(table, p, effect, logic::fill) {
+        // SAFETY: the same client and sizebuf obligations as SvEffect_Update.
+        Ok((idx, e)) => unsafe { send_effect(sb, idx, e) },
+        Err(status) => status,
     }
-    // #1158: a bad type claims no slot and sets no return value.
-    e.set(f.fields.kind, effect as c_int);
-    p.result(idx as c_float);
-    // SAFETY: the same client and sizebuf obligations as SvEffect_Update.
-    unsafe { send_effect(sb, idx, e) }
 }
 
 // The host owns the FILE, including on cancellation. The isolated replay
