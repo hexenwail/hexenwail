@@ -2451,6 +2451,13 @@ static void M_MultiPlayer_Draw (void)
 }
 
 
+static int M_NetworkRow (int row, int key, int count)
+{
+	if (key == K_UPARROW)
+		return row > 0 ? row - 1 : count - 1;
+	return row + 1 < count ? row + 1 : 0;
+}
+
 static void M_MultiPlayer_Key (int key)
 {
 	switch (key)
@@ -2460,15 +2467,9 @@ static void M_MultiPlayer_Key (int key)
 		break;
 
 	case K_DOWNARROW:
-		S_LocalSound ("raven/menu1.wav");
-		if (++m_multiplayer_cursor >= MULTIPLAYER_ITEMS)
-			m_multiplayer_cursor = 0;
-		break;
-
 	case K_UPARROW:
 		S_LocalSound ("raven/menu1.wav");
-		if (--m_multiplayer_cursor < 0)
-			m_multiplayer_cursor = MULTIPLAYER_ITEMS - 1;
+		m_multiplayer_cursor = M_NetworkRow (m_multiplayer_cursor, key, MULTIPLAYER_ITEMS);
 		break;
 
 	case K_ENTER:
@@ -2476,10 +2477,6 @@ static void M_MultiPlayer_Key (int key)
 		switch (m_multiplayer_cursor)
 		{
 		case 0:
-			if (tcpipAvailable)
-				M_Menu_Net_f ();
-			break;
-
 		case 1:
 			if (tcpipAvailable)
 				M_Menu_Net_f ();
@@ -2670,17 +2667,9 @@ static void M_Setup_Key (int k)
 		break;
 
 	case K_UPARROW:
-		S_LocalSound ("raven/menu1.wav");
-		setup_cursor--;
-		if (setup_cursor < 0)
-			setup_cursor = NUM_SETUP_CMDS-1;
-		break;
-
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
-		setup_cursor++;
-		if (setup_cursor >= NUM_SETUP_CMDS)
-			setup_cursor = 0;
+		setup_cursor = M_NetworkRow (setup_cursor, k, NUM_SETUP_CMDS);
 		break;
 
 	case K_LEFTARROW:
@@ -2790,16 +2779,8 @@ again:
 		break;
 
 	case K_DOWNARROW:
-// Tries to re-draw the menu here, and m_net_cursor could be set to -1
-//		S_LocalSound ("raven/menu1.wav");
-		if (++m_net_cursor >= NET_ITEMS)
-			m_net_cursor = 0;
-		break;
-
 	case K_UPARROW:
-//		S_LocalSound ("raven/menu1.wav");
-		if (--m_net_cursor < 0)
-			m_net_cursor = NET_ITEMS - 1;
+		m_net_cursor = M_NetworkRow (m_net_cursor, k, NET_ITEMS);
 		break;
 
 	case K_ENTER:
@@ -2832,13 +2813,10 @@ again:
 		goto again;
 #endif
 
-	switch (k)
-	{
-		case K_DOWNARROW:
-		case K_UPARROW:
-			S_LocalSound ("raven/menu1.wav");
-			break;
-	}
+	/* Sound can redraw the menu. Wait until the initial -1 cursor and
+	 * any unavailable transports have been skipped. */
+	if (k == K_DOWNARROW || k == K_UPARROW)
+		S_LocalSound ("raven/menu1.wav");
 }
 
 
@@ -11752,26 +11730,11 @@ static void M_LanConfig_Key (int key)
 		break;
 
 	case K_UPARROW:
-		S_LocalSound ("raven/menu1.wav");
-		lanConfig_cursor--;
-
-		if (JoiningGame)
-		{
-			if (lanConfig_cursor < 0)
-				lanConfig_cursor = NUM_LANCONFIG_CMDS-1;
-		}
-		else
-		{
-			if (lanConfig_cursor < 0)
-				lanConfig_cursor = NUM_LANCONFIG_CMDS-2;
-		}
-		break;
-
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
-		lanConfig_cursor++;
-		if (lanConfig_cursor >= NUM_LANCONFIG_CMDS)
-			lanConfig_cursor = 0;
+		/* Hosting has only the port and OK rows. */
+		lanConfig_cursor = M_NetworkRow (lanConfig_cursor, key,
+				JoiningGame ? NUM_LANCONFIG_CMDS : 2);
 		break;
 
 	case K_ENTER:
@@ -11833,13 +11796,6 @@ static void M_LanConfig_Key (int key)
 		break;
 	}
 
-	if (StartingGame && lanConfig_cursor == 2)
-	{
-		if (key == K_UPARROW)
-			lanConfig_cursor = 1;
-		else
-			lanConfig_cursor = 0;
-	}
 	l =  atoi(lanConfig_portname);
 	if (l > 65535)
 		l = lanConfig_port;
@@ -13374,19 +13330,12 @@ static void M_HWServers_Key (int key)
 	/* From off-row, the first arrow press brings back the selection it
 	 * hid rather than also stepping past it. */
 	case K_UPARROW:
-		S_LocalSound ("raven/menu1.wav");
-		if (hwservers_offrow)
-			hwservers_offrow = false;
-		else if (--hwservers_cursor < 0)
-			hwservers_cursor = HWSERVERS_ITEMS - 1;
-		break;
-
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
 		if (hwservers_offrow)
 			hwservers_offrow = false;
-		else if (++hwservers_cursor >= HWSERVERS_ITEMS)
-			hwservers_cursor = 0;
+		else
+			hwservers_cursor = M_NetworkRow (hwservers_cursor, key, HWSERVERS_ITEMS);
 		break;
 
 	case K_ENTER:
