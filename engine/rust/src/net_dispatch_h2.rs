@@ -32,8 +32,8 @@ extern "C" {
     pub(crate) static net_numdrivers: c_int;
 }
 
+use crate::libc_ffi::CON_Printf;
 extern "C" {
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_DoubleTime() -> f64;
 }
 

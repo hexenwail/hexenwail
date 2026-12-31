@@ -77,13 +77,7 @@ use crate::cvar::Cvar_FindVar;
 extern "C" {
     fn Cvar_FindVar(var_name: *const c_char) -> *mut CvarC;
 }
-
-extern "C" {
-    /// The real function behind the `Con_Printf(fmt, ...)` macro: every call
-    /// site here passes _PRINT_NORMAL, exactly as the macro expands.
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-
-}
+use crate::libc_ffi::CON_Printf;
 
 //============================================================================
 // cvar_t

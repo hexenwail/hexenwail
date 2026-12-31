@@ -263,12 +263,12 @@ extern "C" {
 
 crate::vm_import!(all(feature = "sv_main_init", not(feature = "sv_main_hw")),
     host_shutdown::drop_client, SV_DropClient, SV_TryDropClient, (crash: c_int));
+use crate::libc_ffi::CON_Printf;
 
 extern "C" {
     static mut realtime: f64;
 
     fn PR_GetString(num: c_int) -> *const c_char;
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
 
 /// sv_main.c's function-local `static int next_update` / `static int

@@ -87,9 +87,8 @@ pub(crate) mod imp {
         fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
         fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
     }
-
+    use crate::libc_ffi::CON_Printf;
     extern "C" {
-        fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 
         /// engine/hexen2/host.h, host_frame.rs and
         /// hexenworld/server/sv_main.c: one definition per target.
