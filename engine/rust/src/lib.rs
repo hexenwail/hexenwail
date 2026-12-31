@@ -299,6 +299,10 @@ pub(crate) mod libc_ffi {
         pub fn FS_LoadMallocFile(path: *const c_char, path_id: *mut u32) -> *mut u8;
         pub fn Host_LoadStrings();
         pub fn V_StopPitchDrift();
+        pub fn SCR_BeginLoadingPlaque();
+        pub fn R_ClearParticles();
+        pub fn CDAudio_Stop();
+        pub fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;

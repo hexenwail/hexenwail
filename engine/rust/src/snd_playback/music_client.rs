@@ -18,7 +18,7 @@ use crate::{cvar::CvarC, quakefs::FSHandleC};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 use crate::Text;
-use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, FS_FileExists, FS_QuakeMode, q_snprintf, q_strlcpy};
+use crate::libc_ffi::{CDAudio_Stop, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, FS_FileExists, FS_QuakeMode, q_snprintf, q_strlcpy};
 use super::midi::*;
 
 // snd_codec.h. Only the type at the head of snd_codec_t is read here.
@@ -61,7 +61,6 @@ extern "C" {
     fn FS_GetPortalsPathID() -> u32;
     fn FS_ListSearchSubdirs(dir: Text, subdirs: *mut [c_char; 64], max: i32) -> i32;
     fn CDAudio_Play(track: u8, looping: i32) -> i32;
-    fn CDAudio_Stop();
     fn S_CodecIsAvailable(kind: u32) -> i32;
     fn S_CodecOpenStreamType(name: Text, kind: u32, looping: i32) -> *mut Stream;
     fn S_CodecCloseStream(stream: *mut Stream);
