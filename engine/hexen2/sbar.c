@@ -53,7 +53,7 @@ void Sbar_DeathmatchOverlay(void);
 
 // PRIVATE FUNCTION PROTOTYPES ---------------------------------------------
 
-static void Sbar_PuzzlePieceOverlay(void);
+static void DrawPuzzlePieces (qboolean overlay);
 static void Sbar_SmallDeathmatchOverlay(void);
 
 static void Sbar_DrawPic(int x, int y, qpic_t *pic);
@@ -236,7 +236,7 @@ int Sbar_Draw(void)
 		if (cl.gametype == GAME_DEATHMATCH)
 			Sbar_DeathmatchOverlay();
 		else
-			Sbar_PuzzlePieceOverlay();
+			DrawPuzzlePieces (true);
 	}
 	else if (cl.gametype == GAME_DEATHMATCH && DMMode.integer)
 	{
@@ -411,7 +411,6 @@ static void DrawLowerBar(void)
 //	int	minutes, seconds, tens, units;
 	char	tempStr[80];
 	int	playerClass;
-	int	piece;
 
 	playerClass = Sbar_Class ();
 
@@ -510,15 +509,7 @@ static void DrawLowerBar(void)
 	DrawRingGauge (81, cl.v.ring_turning, "gfx/ring_t.lmp", "gfx/rhlthcvr.lmp");
 	DrawRingGauge (119, cl.v.ring_regeneration, "gfx/ring_r.lmp", "gfx/rhlthcv2.lmp");
 
-	// Puzzle pieces
-	piece = 0;
-	for (i = 0; i < 8; i++)
-	{
-		if (cl.puzzle_pieces[i][0] == 0)
-			continue;
-		Sbar_DrawPic(194+(piece%4)*31, piece < 4 ? 51 : 82, Draw_CachePic(va("gfx/puzzle/%s.lmp", cl.puzzle_pieces[i])));
-		piece++;
-	}
+	DrawPuzzlePieces (false);
 }
 
 //==========================================================================
@@ -628,54 +619,42 @@ void Sbar_DeathmatchOverlay(void)
 	}
 }
 
-//==========================================================================
-//
-// Sbar_PuzzlePieceOverlay
-//
-//==========================================================================
-
-static void FindPuzzlePieceName(const char *which, char *name)
+static void DrawPuzzlePieces (qboolean overlay)
 {
-	const char *str = CL_FindPuzzleString (which);
-	if (!str) str = "Unknown";
-	q_strlcpy (name, str, 40);	/* 40 == array size in caller */
-}
+	int i, piece = 0;
 
-static void Sbar_PuzzlePieceOverlay(void)
-{
-	int		i, y, piece;
-	char		Name[40];
+	if (overlay)
+	{
+		scr_copyeverything = 1;
+		GL_SetCanvas (CANVAS_DEFAULT);
+	}
 
-	scr_copyeverything = 1;
-
-	/* Full-screen overlay using menu coords, not CANVAS_SBAR. */
-	GL_SetCanvas (CANVAS_DEFAULT);
-
-	piece = 0;
-	y = 40;
 	for (i = 0; i < 8; i++)
 	{
-		if (cl.puzzle_pieces[i][0] == 0)
+		const char *id = cl.puzzle_pieces[i];
+		char name[40];
+		int length = 0;
+		puzzle_layout_t layout;
+		qpic_t *pic;
+
+		if (!id[0])
 			continue;
-
-		if (piece == 4)
-			y = 40;
-
-		FindPuzzlePieceName(cl.puzzle_pieces[i], Name);
-
-		if (piece < 4)
+		if (overlay)
 		{
-			M_DrawPic(10, y, Draw_CachePic(va("gfx/puzzle/%s.lmp", cl.puzzle_pieces[i])));
-			M_PrintWhite (45, y, Name);
+			const char *label = CL_FindPuzzleString (id);
+			size_t bytes = q_strlcpy (name, label ? label : "Unknown", sizeof(name));
+			length = (int)q_min (bytes, sizeof(name) - 1);
+		}
+
+		layout = Game_PuzzleLayout (piece++, overlay, length);
+		pic = Draw_CachePic (va ("gfx/puzzle/%s.lmp", id));
+		if (overlay)
+		{
+			M_DrawPic (layout.x, layout.y, pic);
+			M_PrintWhite (layout.label_x, layout.label_y, name);
 		}
 		else
-		{
-			M_DrawPic(310-32, y, Draw_CachePic(va("gfx/puzzle/%s.lmp", cl.puzzle_pieces[i])));
-			M_PrintWhite (310-32-3-(strlen(Name)*8), 18+y, Name);
-		}
-
-		y += 32;
-		piece++;
+			Sbar_DrawPic (layout.x, layout.y, pic);
 	}
 }
 

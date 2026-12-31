@@ -30,6 +30,9 @@ float Game_HealthChain (float position, float health, float maximum, double fram
 typedef struct { unsigned char frame, offset[6]; } active_effects_t;
 active_effects_t Game_ActiveEffects (int rings, int artifacts, double time);
 
+typedef struct { int x, y, label_x, label_y; } puzzle_layout_t;
+puzzle_layout_t Game_PuzzleLayout (int piece, qboolean overlay, int label_bytes);
+
 typedef struct { int selected, start; } inventory_cursor_t;
 /* Direction zero repairs the cursor after the inventory order is rebuilt. */
 inventory_cursor_t Game_InventoryCursor (int selected, int start, int count, int width, int direction);

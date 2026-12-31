@@ -193,6 +193,30 @@ pub extern "C" fn Game_ActiveEffects(rings: c_int, artifacts: c_int, time: f64) 
 }
 
 #[repr(C)]
+pub struct PuzzleLayout {
+    x: c_int,
+    y: c_int,
+    label_x: c_int,
+    label_y: c_int,
+}
+
+// The lower bar fills rows, the menu fills columns. Both pack occupied
+// slots without gaps. The menu font advances eight pixels per byte.
+#[no_mangle]
+pub extern "C" fn Game_PuzzleLayout(piece: c_int, overlay: c_int, label_bytes: c_int) -> PuzzleLayout {
+    let slot = piece % 4;
+    if overlay == 0 {
+        return PuzzleLayout { x: 194 + slot * 31, y: 51 + (piece / 4) * 31, label_x: 0, label_y: 0 };
+    }
+    let y = 40 + slot * 32;
+    if piece < 4 {
+        PuzzleLayout { x: 10, y, label_x: 45, label_y: y }
+    } else {
+        PuzzleLayout { x: 278, y, label_x: 275 - label_bytes * 8, label_y: y + 18 }
+    }
+}
+
+#[repr(C)]
 pub struct InventoryCursor {
     selected: c_int,
     start: c_int,
