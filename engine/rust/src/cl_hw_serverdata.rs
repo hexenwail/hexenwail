@@ -495,15 +495,16 @@ pub struct CommandFields {
     raven_count: *mut c_int,
     missiles: *mut [crate::cl_packed_hw::Missile; crate::cl_packed_hw::CAPACITY],
     missile_count: *mut c_int,
+    baselines: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
 /// fixangle callback returns its host status without reading the next opcode.
 ///
 /// # Safety
-/// The packet thread owns MSG and all disjoint live fields, including the two
-/// initialized packed pools with counts in 0..=32. The address table stays
-/// valid across callbacks. `packet_size` is the selected message's cursize.
+/// The packet thread owns MSG and all disjoint live fields, including the
+/// initialized baseline table and packed pools with counts in 0..=32. The
+/// address table stays valid across callbacks. Use the selected packet size.
 #[cfg(feature = "cl_entities_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryNextCommand(
@@ -536,6 +537,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     }
                 }
                 12 => { parse::read_lightstyle(true); }
+                22 => crate::cl_entities_hw::HWCL_ReadBaseline(&mut *fields.baselines),
                 32 => (*settings).cdtrack = MSG_ReadByte(),
                 43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),

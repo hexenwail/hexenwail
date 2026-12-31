@@ -35,7 +35,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_DISCONNECT 2
 #define HW_SVC_STUFFTEXT 9
 #define HW_SVC_SERVERDATA 11
-#define HW_SVC_SPAWNBASELINE 22
 #define HW_SVC_TEMP_ENTITY 23
 #define HW_SVC_MUZZLEFLASH 39
 #define HW_SVC_UPDATEUSERINFO 40
@@ -521,6 +520,7 @@ typedef struct {
 	int *raven_count;
 	hwcl_packed_missile_t *missiles;
 	int *missile_count;
+	hwcl_entity_state_t (*baselines)[HWCL_MAX_ENTITIES];
 } hwcl_command_fields_t;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
@@ -530,7 +530,8 @@ static int HWCL_NextServerCommand (int size)
 	static const hwcl_command_fields_t fields = {
 		&hwcl_server_state.settings, hwcl_server_state.stats,
 		&hwcl_server_state.viewentity, &hwcl_view_drawflags, &hwcl_server_state.clock, &cl.time,
-		hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles
+		hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles,
+		&hwcl_server_state.baselines
 	};
 	int command;
 
@@ -609,9 +610,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_MODELLIST:
 			HWCL_ParsePrecacheList (true);
-			break;
-		case HW_SVC_SPAWNBASELINE:
-			HWCL_ReadBaseline (&hwcl_server_state.baselines);
 			break;
 		case HW_SVC_STUFFTEXT:
 			{

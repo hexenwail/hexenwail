@@ -137,10 +137,10 @@ static byte raven[] = {255, 2, 44, 1, 255, 213, 19, 170, 128, 97,
 static byte js19[] = {0, 0, 44, 1, 255, 213, 19, 170, 128, 97,
 	8, 0, 0, 0, 53, 66, 224, 255, 0, 0, 181, 194, 64, 0, 0, 0, 55, 194, svc_stufftext};
 
-static void start (int js, int numbered)
+static void start_static (int js)
 {
-	net_message.data = (js ? js19 : raven) + (numbered ? 0 : 2);
-	net_message.cursize = (js ? sizeof(js19) : sizeof(raven)) - (numbered ? 0 : 2);
+	net_message.data = (js ? js19 : raven) + 2;
+	net_message.cursize = (js ? sizeof(js19) : sizeof(raven)) - 2;
 	MSG_BeginReading();
 	cl.num_statics = 0;
 	linked = NULL;
@@ -166,7 +166,7 @@ static void statics (int hw, int js)
 	entity_t *ent = &cl_static_entities[0];
 	entity_state3_t *b = &ent->baseline;
 
-	start(js, 0);
+	start_static (js);
 	b->alpha = 42;
 	b->effects = 17;
 	parse_static(hw);
@@ -180,24 +180,24 @@ static void statics (int hw, int js)
 	pose(b->origin, b->angles, js);
 	pose(ent->origin, ent->angles, js);
 
-	start(js, 0);
+	start_static (js);
 	cl.num_statics = MAX_STATIC_ENTITIES;
 	parse_static(hw);
 	assert(!linked && cl.num_statics == MAX_STATIC_ENTITIES && strstr(diagnostic, "Too many"));
 
 	if (!hw) return;
-	start(0, 0);
+	start_static (0);
 	cl.worldmodel = NULL;
 	parse_static(1);
 	assert(!linked && cl.num_statics == 1 && ent->model == &model);
 	cl.worldmodel = &model;
-	start(0, 0);
+	start_static (0);
 	cl.model_precache[300] = NULL;
 	parse_static(1);
 	assert(!linked && cl.num_statics == 1 && !ent->model && ent->frame == 255);
 	cl.model_precache[300] = &model;
 
-	start(0, 0);
+	start_static (0);
 	cancel_link = 1;
 	assert(HWCL_TryPresentation (HW_SVC_SPAWNSTATIC, hw_to_h2_particle_map) == 3);
 	cancel_link = 0;
@@ -208,7 +208,7 @@ static void statics (int hw, int js)
 static void invalid_model (int js, int index)
 {
 	byte record[sizeof(js19)];
-	start(js, 0);
+	start_static (js);
 	memcpy(record, net_message.data, net_message.cursize);
 	record[0] = index;
 	record[1] = (unsigned)index >> 8;
@@ -228,15 +228,17 @@ static void invalid_model (int js, int index)
 	}
 }
 
+static void packet_begin (byte *data, int len);
+
 static void packet_baselines (void)
 {
 	hwcl_entity_state_t *state = &hwcl_server_state.baselines[767];
-	byte ignored[sizeof(raven)];
-
-	start(0, 1);
+	byte wire[1 + sizeof(raven)] = {22};
+	memcpy (wire + 1, raven, sizeof(raven));
+	packet_begin (wire, sizeof(wire));
 	state->weaponframe = 123;
-	HWCL_ReadBaseline (&hwcl_server_state.baselines);
-	aligned();
+	assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_STUFFTEXT);
+	assert (!msg_badread && msg_readcount == sizeof(wire));
 	assert(state->active && !state->weaponframe && state->modelindex == 300);
 	assert(state->frame == 255 && state->colormap == 213 && state->skinnum == 19);
 	assert(state->scale == 170 && state->drawflags == 128 && state->abslight == 97);
@@ -245,23 +247,21 @@ static void packet_baselines (void)
 	const int invalid[] = {-1, HWCL_MAX_ENTITIES};
 	for (unsigned i = 0; i < sizeof(invalid)/sizeof(*invalid); i++) {
 		int n = invalid[i];
-		start(0, 1);
-		memcpy(ignored, raven, sizeof(raven));
-		ignored[0] = n;
-		ignored[1] = (unsigned)n >> 8;
-		net_message.data = ignored;
+		wire[1] = n;
+		wire[2] = (unsigned)n >> 8;
+		packet_begin (wire, sizeof(wire));
 		state->active = false;
-		HWCL_ReadBaseline (&hwcl_server_state.baselines);
-		aligned();
+		assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_STUFFTEXT);
+		assert (!msg_badread && msg_readcount == sizeof(wire));
 		assert(!state->active && !hwcl_server_state.baselines[0].active);
 	}
 
-	start(0, 1);
-	net_message.cursize = 5; /* just through frame; missing bytes stay -1, not 255 */
-	HWCL_ReadBaseline (&hwcl_server_state.baselines);
-	assert(msg_badread && msg_readcount == 5 && state->active);
+	memcpy (wire + 1, raven, sizeof(raven));
+	packet_begin (wire, 6); /* through frame; missing bytes stay -1, not 255 */
+	assert (HWCL_NextServerCommand (6) == -1);
+	assert (msg_badread && msg_readcount == 6 && state->active);
 	assert(state->frame == 255 && state->colormap == -1 && state->abslight == -1);
-	start(0, 0);
+	start_static (0);
 	net_message.cursize -= 2; /* final angle missing */
 	assert(!HWCL_TryPresentation (HW_SVC_SPAWNSTATIC, hw_to_h2_particle_map));
 	assert(msg_badread && msg_readcount == 16 && !linked && cl.num_statics == 1);
@@ -865,7 +865,7 @@ static void hw_skipped_presentation (void)
 		int handled = n != 0 || service == 27 || service == 28 || service == 33;
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
-		case 1: case 3: case 5: case 10: case 12: case 14: case 34: case 35:
+		case 1: case 3: case 5: case 10: case 12: case 14: case 22: case 34: case 35:
 		case 37: case 38: case 43: case 49: case 50: case 53: case 56: case 57: case 67:
 			continue;
 		}
@@ -1490,7 +1490,8 @@ static void hw_server_settings (void)
 	hwcl_packed_missile_t missiles[HWCL_MAX_PACKED_MISSILES] = {0};
 	int nr = 0, nm = 0;
 	const hwcl_command_fields_t fields = {
-		&settings, stats, &entity, &flags, &clock, &now, ravens, &nr, missiles, &nm
+		&settings, stats, &entity, &flags, &clock, &now, ravens, &nr, missiles, &nm,
+		&hwcl_server_state.baselines
 	};
 	byte packed[] = {43, 1, 0,0,0,0,0,64, 1, 0,0,0,0,0,128,
 		67, 1, 0,0,0,0,48, HW_SVC_STUFFTEXT};
