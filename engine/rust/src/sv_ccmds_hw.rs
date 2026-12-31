@@ -275,9 +275,7 @@ extern "C" {
 #[cfg(feature = "sv_spawn_hw")]
 use crate::sv_spawn_hw::SV_GetLevelname;
 #[cfg(not(feature = "sv_spawn_hw"))]
-extern "C" {
-    fn SV_GetLevelname() -> *const c_char;
-}
+use crate::libc_ffi::SV_GetLevelname;
 
 crate::vm_import!(feature = "sv_main_hw", sv_main_hw::drop_client,
     SV_DropClient, SV_TryDropClient, (drop: *mut u8));

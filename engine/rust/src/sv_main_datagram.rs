@@ -244,8 +244,9 @@ extern "C" {
 #[cfg(feature = "sv_main_connect")]
 use crate::sv_main_connect::{SV_ModelIndex, SV_SendSignonBuffer};
 #[cfg(not(feature = "sv_main_connect"))]
+use crate::libc_ffi::SV_ModelIndex;
+#[cfg(not(feature = "sv_main_connect"))]
 extern "C" {
-    fn SV_ModelIndex(name: *const c_char) -> c_int;
     fn SV_SendSignonBuffer(client: *mut ServerClient);
 }
 #[cfg(feature = "sv_main_inv")]

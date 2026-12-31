@@ -193,8 +193,9 @@ use crate::sv_main_inv::{SV_ClientInventoryPage, SV_GetLevelname};
 #[cfg(not(feature = "sv_main_inv"))]
 extern "C" {
     fn SV_ClientInventoryPage(clientnum: c_int) -> *mut crate::server_client_h2::InventoryPage;
-    fn SV_GetLevelname() -> *const c_char;
 }
+#[cfg(not(feature = "sv_main_inv"))]
+use crate::libc_ffi::SV_GetLevelname;
 
 use crate::libc_ffi::{CON_Printf, GetEdictFieldValue, PR_GetString, Sys_Error, va};
 extern "C" {
