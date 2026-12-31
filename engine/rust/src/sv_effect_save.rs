@@ -364,18 +364,8 @@ mod codec {
 
     pub(super) fn write(output: Output, table: Table, require_frame: bool) -> FileResult {
         let f = &facts().fields;
-        let mut count: c_int = 0;
-        for (_, e) in table.iter() {
-            if e.get(f.kind) != 0 {
-                count += 1;
-            }
-        }
-        output.count(count);
-        for (idx, e) in table.iter() {
-            let kind = e.get(f.kind);
-            if kind == 0 {
-                continue;
-            }
+        output.count(table.occupied().count() as c_int);
+        for (idx, e, kind) in table.occupied() {
             output.header(idx, kind, e.get(f.expire_time));
             let known = saved_fields(kind, |field| match field {
                 Saved::End(o, tail) => save_line_end(&output, e, o, tail, require_frame),

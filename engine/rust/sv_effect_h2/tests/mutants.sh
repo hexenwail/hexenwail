@@ -57,7 +57,7 @@ mutants=(
 	'SAVE|old body line end not skipped (#1158)|s/input\.skip_space\(\);//'
 	'SAVE|body skin scan unchecked (#1158)|s/err \+= input\.tail\(e, o, i \+ 1 == n\);/let failed = input.tail(e, o, i + 1 == n); if i != 3 { err += failed; }/'
 	'SAVE|1.11 smoke load does not push back|s/if !input\.eof\(\) \{\s+input\.unget\(c\);\s+\}//'
-	'SAVE|effect count doubled|s/            count \+= 1;/            count += 2;/'
+	'SAVE|effect count doubled|s/table\.occupied\(\)\.count\(\)/2 * table.occupied().count()/'
 	'KILL|jsHexen2 layout named at 63|s/if i == 64 \{/if i == 63 {/'
 	'REPLAY|truncated lightstyles leave the file open|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_MISSING_STYLE)/'
 	'SAVE|a chunk forgets the last u|s/let mut err = \(header/input.u = 0;\n            let mut err = (header/'

@@ -149,6 +149,15 @@ impl Table {
         // SAFETY: the range enumerates exactly the target table.
         (0..Self::CAPACITY).map(move |idx| (idx, unsafe { self.slot(idx) }))
     }
+
+    /// Saves and client updates include expired slots until they are reused.
+    /// Read each kind lazily: an earlier send can reenter the server.
+    pub(super) fn occupied(self) -> impl Iterator<Item = (c_int, Effect, c_int)> {
+        self.iter().filter_map(|(idx, e)| {
+            let kind = e.get(facts().fields.kind);
+            (kind != 0).then_some((idx, e, kind))
+        })
+    }
 }
 
 #[derive(Clone, Copy)]

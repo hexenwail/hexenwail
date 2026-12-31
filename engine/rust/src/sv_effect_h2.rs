@@ -417,13 +417,11 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
 pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
     // SAFETY: serialized access to the server's live table per caller.
     let table = unsafe { Table::new() };
-    for (idx, e) in table.iter() {
-        if e.get(facts().fields.kind) != 0 {
-            // SAFETY: the client and buffer contract above covers each send.
-            let status = unsafe { send_effect(sb, idx, e) };
-            if !matches!(status, EffectStatus::Ok) {
-                return status;
-            }
+    for (idx, e, _) in table.occupied() {
+        // SAFETY: the client and buffer contract above covers each send.
+        let status = unsafe { send_effect(sb, idx, e) };
+        if !matches!(status, EffectStatus::Ok) {
+            return status;
         }
     }
     EffectStatus::Ok
