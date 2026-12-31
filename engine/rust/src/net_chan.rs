@@ -96,17 +96,7 @@ pub(crate) mod imp {
         static mut realtime: f64;
     }
 
-    #[cfg(feature = "net_udp_hw")]
-    pub use crate::net_udp_hw::NetAdrC;
-    #[cfg(not(feature = "net_udp_hw"))]
-    /// `netadr_t` from hexenworld/shared/net.h.
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub struct NetAdrC {
-        pub ip: [u8; 4],
-        pub port: u16,
-        pub pad: u16,
-    }
+    pub use crate::NetAdrC;
 
     /// `netchan_t` from hexenworld/shared/net.h.  Caller-owned: the port only
     /// ever operates on a pointer it was handed.

@@ -105,22 +105,7 @@ mod imp {
         static host_parms: *mut crate::host_args::QuakeParmsC;
     }
 
-    /// `netadr_t` from hexenworld/shared/net.h.
-    #[repr(C)]
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub struct NetAdrC {
-        pub ip: [u8; 4],
-        /// Network byte order, as the C stores it.
-        pub port: u16,
-        pub pad: u16,
-    }
-
-    const _: () = {
-        assert!(core::mem::offset_of!(NetAdrC, ip) == 0);
-        assert!(core::mem::offset_of!(NetAdrC, port) == 4);
-        assert!(core::mem::offset_of!(NetAdrC, pad) == 6);
-        assert!(core::mem::size_of::<NetAdrC>() == 8);
-    };
+    pub use crate::NetAdrC;
     const EMPTY: NetAdrC = NetAdrC { ip: [0; 4], port: 0, pad: 0 };
     #[cfg_attr(any(feature = "hwsv_target", feature = "sys_unix_hw"), export_name = "net_from")]
     #[cfg_attr(not(any(feature = "hwsv_target", feature = "sys_unix_hw")), export_name = "hw_net_from")]

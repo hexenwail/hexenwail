@@ -163,6 +163,23 @@ pub(crate) mod shared_consts {
     pub const CVAR_ARCHIVE: u32 = 1 << 0;
 }
 
+/// `netadr_t` from engine/hexenworld/shared/net.h, shared across HW modules.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct NetAdrC {
+    pub ip: [u8; 4],
+    /// Network byte order, as the C stores it.
+    pub port: u16,
+    pub pad: u16,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(NetAdrC, ip) == 0);
+    assert!(core::mem::offset_of!(NetAdrC, port) == 4);
+    assert!(core::mem::offset_of!(NetAdrC, pad) == 6);
+    assert!(core::mem::size_of::<NetAdrC>() == 8);
+};
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]
