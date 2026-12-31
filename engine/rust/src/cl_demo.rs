@@ -781,7 +781,6 @@ extern "C" {
     fn COM_AddExtension(path: *mut c_char, ext: *const c_char, cap: usize);
     fn COM_StripExtension(path: *const c_char, dst: *mut c_char, cap: usize);
     fn COM_SkipPath(path: *const c_char) -> *const c_char;
-    fn va(fmt: *const c_char, ...) -> *mut c_char;
     fn atoi(value: *const c_char) -> c_int;
     fn atof(value: *const c_char) -> f64;
 }
@@ -809,13 +808,26 @@ pub struct Outcome {
     fatal: *const c_char,
 }
 
-/// C consumes this result immediately, before another va() call can reuse
-/// the diagnostic. Neither fatal nor recoverable exits cross a Rust frame.
+// Longest label plus two 20-digit unsigned longs, separators and NUL.
+type KeyError = [u8; 96];
+
+#[forbid(unsafe_code)]
+fn key_error(text: &mut KeyError, failure: Failure) {
+    use core::ffi::c_ulong;
+    let (label, used, expected) = match failure {
+        Failure::ShortDecode(n, size) => ("DemoKey_Decode: keyframe decoded to", n, size),
+        Failure::Layout(n, size) => ("CL_DemoKey_Restore: keyframe read", n, size),
+        _ => unreachable!(),
+    };
+    trace_text(text, format_args!("{label} {} of {} bytes", used as c_ulong, expected as c_ulong));
+}
+
+/// Neither fatal nor recoverable exits cross a Rust frame.
 ///
 /// # Safety
-/// Run on the host thread with exclusive access to the va scratch ring.
+/// Run on the host thread. C must consume the returned diagnostic before
+/// another keyframe failure can overwrite it.
 pub(crate) unsafe fn outcome(result: DemoResult<c_int>) -> Outcome {
-    use core::ffi::c_ulong;
     let mut out = Outcome { result: 0, cancelled: 0, fatal: core::ptr::null() };
     match result {
         Ok(value) => out.result = value,
@@ -823,15 +835,13 @@ pub(crate) unsafe fn outcome(result: DemoResult<c_int>) -> Outcome {
         Err(Failure::BadLength) => out.fatal = c"Demo message > MAX_MSGLEN".as_ptr(),
         Err(Failure::NoMemory) => out.fatal = c"DemoKey_Decode: out of memory".as_ptr(),
         Err(Failure::Corrupt) => out.fatal = c"DemoKey_Decode: corrupt keyframe".as_ptr(),
-        Err(Failure::ShortDecode(n, expected)) => {
-            // SAFETY: the two %lu fields consume exactly two C unsigned longs.
-            out.fatal = unsafe { va(c"DemoKey_Decode: keyframe decoded to %lu of %lu bytes".as_ptr(),
-                                    n as c_ulong, expected as c_ulong) };
-        }
-        Err(Failure::Layout(n, expected)) => {
-            // SAFETY: the same two-unsigned-long diagnostic contract.
-            out.fatal = unsafe { va(c"CL_DemoKey_Restore: keyframe read %lu of %lu bytes".as_ptr(),
-                                    n as c_ulong, expected as c_ulong) };
+        Err(failure @ (Failure::ShortDecode(..) | Failure::Layout(..))) => {
+            // SAFETY: only the host thread publishes fatal outcomes. Formatting
+            // calls no host code, and the bytes must outlive this Rust frame.
+            static mut MESSAGE: KeyError = [0; 96];
+            let text = &raw mut MESSAGE;
+            key_error(unsafe { &mut *text }, failure);
+            out.fatal = text.cast();
         }
     }
     out
@@ -875,7 +885,7 @@ pub unsafe extern "C" fn Demo_StopPlayback() -> c_int {
 
 /// # Safety
 /// The host owns a live transport and packet storage. Consume any fatal
-/// diagnostic before reusing the host formatting scratch.
+/// diagnostic before dispatching another demo operation.
 #[no_mangle]
 pub unsafe extern "C" fn Demo_Poll() -> Outcome {
     // SAFETY: poll the current transport without holding client borrows.
