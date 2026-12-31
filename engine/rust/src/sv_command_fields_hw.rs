@@ -63,5 +63,5 @@ pub(super) unsafe fn edict_of(cl: *mut u8) -> *mut u8 {
 pub(super) unsafe fn edict_to_prog(e: *mut u8) -> c_int {
     // SAFETY: read the current sv.edicts slot, not an earlier level's base.
     let base = unsafe { *facts().edicts };
-    (e as isize).wrapping_sub(base as isize) as c_int
+    crate::edict_offset(base, e)
 }
