@@ -1015,6 +1015,52 @@ pub unsafe extern "C" fn HWCL_TryAnnounceSkins(cursor: c_int) -> c_int {
 }
 
 /// # Safety
+/// The asset name and installed filesystem roots must remain terminated and
+/// live on the precache thread. The checked sink copies the stack text.
+#[cold]
+pub(crate) unsafe fn missing_asset<const WORLD: bool>(name: *const c_char) -> c_int {
+    extern "C" {
+        static mut fs_gamedir_nopath: [c_char; 64];
+        fn FS_GetBasedir() -> *const c_char;
+        fn FS_GetUserbase() -> *const c_char;
+    }
+    let format = if WORLD {
+        c"\nHexenWorld: the map %s could not be found or downloaded (gamedir %s).  Disconnecting.\n\
+          Install hw/pak4.pak and the server's mod assets under %s (or %s).\n\n"
+    } else {
+        c"HexenWorld missing model: %s\n\
+          Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n\
+          Siege additionally needs siege/maps/siege.bsp and its mod assets."
+    };
+    // Two full filesystem paths plus two MAX_QPATH names and the labels.
+    let mut text = core::mem::MaybeUninit::<[c_char; 2 * 4096 + 320]>::uninit();
+    let out = text.as_mut_ptr().cast();
+    // SAFETY: both formats consume four live strings. No path is retained.
+    unsafe {
+        q_snprintf(out, core::mem::size_of_val(&text), format.as_ptr(), name,
+                   (&raw const fs_gamedir_nopath).cast::<c_char>(), FS_GetBasedir(), FS_GetUserbase());
+        if WORLD { Host_TryPacketPrint(out) } else { Host_PacketError(Disposition::Drop, out) }
+    }
+}
+
+/// # Safety
+/// Supply the live reliable queue and either null for a loaded world or a
+/// terminated map row. Disconnect only after a successful missing-map notice.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryFinishModels(
+    message: *mut crate::sizebuf::SizeBufC, server: c_int, missing_world: *const c_char,
+) -> c_int {
+    // SAFETY: a non-null row remains readable until the diagnostic is copied.
+    unsafe {
+        if missing_world.is_null() {
+            return HWCL_TrySendSignon(message, SignonStep::Prespawn, server);
+        }
+        let name = if *missing_world == 0 { c"(none)".as_ptr() } else { missing_world };
+        missing_asset::<true>(name)
+    }
+}
+
+/// # Safety
 /// The client thread owns the live netchan queue and supplies a local step.
 /// The command stays on the stack through both reliable buffer reservations.
 #[no_mangle]

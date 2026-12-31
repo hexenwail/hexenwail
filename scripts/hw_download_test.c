@@ -298,9 +298,9 @@ static qboolean HWCL_LoadModels (void)
 
 static void HWCL_LoadSounds (void) { rec_loadsounds_calls++; }
 
-static char	fs_gamedir_nopath[MAX_QPATH] = "hw";
-static const char *FS_GetBasedir (void) { return "/basedir"; }
-static const char *FS_GetUserbase (void) { return "/userbase"; }
+char fs_gamedir_nopath[MAX_QPATH] = "hw";
+const char *FS_GetBasedir (void) { return "/basedir"; }
+const char *FS_GetUserbase (void) { return "/userbase"; }
 
 static char *FS_MakePath_BUF (int base, int *error, char *buf, size_t siz, const char *path)
 {
@@ -1144,6 +1144,20 @@ static void test_missing_world (void)
 	CHECK (rec_disconnects == 1, "a missing world did not disconnect (got %d)",
 		rec_disconnects);
 	CHECK (!sent_cmd ("prespawn"), "a missing world still asked to spawn");
+	CHECK (console_said ("(gamedir hw)") && console_said ("under /basedir (or /userbase)"),
+		"missing world report lost its search paths");
+
+	rec_reset ();
+	cancel_request = 1;
+	CHECK (HWCL_TryFinishModels (&hwcl_netchan.message, 7, hwcl_model_names[1]) == 3 &&
+		!hwcl_netchan.message.cursize && !rec_status_sets, "cancelled map warning advanced signon");
+	cancel_request = 0;
+	stub_loadmodels_result = false;
+	hwcl_model_names[1][0] = 0;
+	HWCL_ModelNextDownload ();
+	CHECK (console_said ("the map (none)") && rec_disconnects == 1 && !sent_cmd ("prespawn"),
+		"empty world slot did not stop signon");
+	q_strlcpy (hwcl_model_names[1], "maps/nosuch.bsp", MAX_QPATH);
 
 	/* A world that does load proceeds to prespawn instead. */
 	rec_reset ();
@@ -1296,7 +1310,7 @@ static void test_signon_phases (void)
 	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
 	{
 		rec_reset ();
-		CHECK (HWCL_TrySendSignon (&hwcl_netchan.message, HWCL_PRESPAWN, 7) == 3 &&
+		CHECK (HWCL_TryFinishModels (&hwcl_netchan.message, 7, NULL) == 3 &&
 			!hwcl_netchan.message.cursize && !rec_status_sets, "aborted prespawn escaped");
 		CHECK (!!console_said ("requesting signon") == (cancel_request == 2),
 			"prespawn announcement order changed");

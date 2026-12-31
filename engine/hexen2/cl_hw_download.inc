@@ -136,12 +136,8 @@ typedef enum {
 } hwcl_signon_step_t;
 
 extern int HWCL_TrySendSignon (sizebuf_t *message, hwcl_signon_step_t step, int server);
+extern int HWCL_TryFinishModels (sizebuf_t *message, int server, const char *missing_world);
 extern int HWCL_TryAnnounceSkins (int cursor);
-
-static void HWCL_StartSignonStep (hwcl_signon_step_t step)
-{
-	Host_Propagate (HWCL_TrySendSignon (&hwcl_netchan.message, step, hwcl_servercount));
-}
 
 static void HWCL_SoundNextDownload (void)
 {
@@ -150,28 +146,21 @@ static void HWCL_SoundNextDownload (void)
 
 	HWCL_CancelDownload ();
 	HWCL_LoadSounds ();
-	HWCL_StartSignonStep (HWCL_MODELLIST);
+	Host_Propagate (HWCL_TrySendSignon (&hwcl_netchan.message, HWCL_MODELLIST, hwcl_servercount));
 }
 
 static void HWCL_ModelNextDownload (void)
 {
+	const char *missing;
+
 	if (HWCL_StartNextPrecacheFile (hwcl_dl_model))
 		return;
 
 	HWCL_CancelDownload ();
-	if (!HWCL_LoadModels ())
-	{
-		/* Everything else is optional (a portals-less install is legal), but
-		 * signon with no world leaves nothing to draw or collide against. */
-		Con_Printf ("\nHexenWorld: the map %s could not be found or "
-				"downloaded (gamedir %s).  Disconnecting.\n"
-				"Install hw/pak4.pak and the server's mod assets under %s (or %s).\n\n",
-				hwcl_model_names[1][0] ? hwcl_model_names[1] : "(none)",
-				fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
+	missing = HWCL_LoadModels () ? NULL : hwcl_model_names[1];
+	Host_Propagate (HWCL_TryFinishModels (&hwcl_netchan.message, hwcl_servercount, missing));
+	if (missing)
 		HWCL_Disconnect ();
-		return;
-	}
-	HWCL_StartSignonStep (HWCL_PRESPAWN);
 }
 
 extern int HWCL_NextSkinFile (const scoreboard_t *scores, const hwcl_player_presentation_t *players,

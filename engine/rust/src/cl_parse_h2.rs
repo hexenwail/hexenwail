@@ -3787,24 +3787,8 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32) -> i
         if model.is_null() {
             // Stop before a missing BSP's inline models obscure the map error.
             if index == 1 { return 0; }
-            extern "C" {
-                fn FS_GetBasedir() -> *const c_char;
-                fn FS_GetUserbase() -> *const c_char;
-            }
-            // Match the checked host diagnostic capacity. The model row and
-            // filesystem strings stay live until the bounded format completes.
-            let mut text = core::mem::MaybeUninit::<[c_char; 1024]>::uninit();
-            let out = text.as_mut_ptr().cast();
-            // SAFETY: all four arguments are terminated strings. The host
-            // copies the formatted message before the stack buffer expires.
-            return unsafe {
-                q_snprintf(out, core::mem::size_of_val(&text),
-                    c"HexenWorld missing model: %s\n\
-                      Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n\
-                      Siege additionally needs siege/maps/siege.bsp and its mod assets.".as_ptr(),
-                    name, (&raw const fs_gamedir_nopath).cast::<c_char>(), FS_GetBasedir(), FS_GetUserbase());
-                Host_PacketError(Disposition::Drop, out)
-            };
+            // SAFETY: the terminated row and filesystem roots are still live.
+            return unsafe { crate::cl_hw_serverdata::missing_asset::<false>(name) };
         }
         // SAFETY: Resolve the bounded destination after loading succeeded.
         unsafe { *F.models.add(index as usize) = model };
