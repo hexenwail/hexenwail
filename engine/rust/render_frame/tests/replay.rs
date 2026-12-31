@@ -3,6 +3,9 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 
+#[path = "../../src/cl_visible.rs"]
+mod cl_visible;
+
 // Include at this scope to exercise the private C-layout fields without
 // exporting test accessors from the engine. No C code links into this crate.
 include!("../../src/render_frame.rs");
@@ -149,6 +152,8 @@ fn gl_view(t: &mut Trace, gpu_backend: bool) {
     let i = t.case;
     let scenario = i % 7;
     let mut visible = if i % 13 == 1 { 8 } else { 2 };
+    let mut entities = [core::ptr::null_mut(); 8];
+    let mut viewer = 0u8;
     let mut saved = 0;
     let mut repeats = i % 2;
     let mut v = View {
@@ -197,7 +202,10 @@ fn gl_view(t: &mut Trace, gpu_backend: bool) {
             BeginWater => { t.events("target"); v.result = (scenario != 1) as i32; }
             ReflectWater => { t.events("getproj:"); saved = visible; }
             AddWaterViewer | AddMirrorViewer => {
-                visible += R_ReflectViewer((i % 9 == 2) as i32, (i % 8 != 2) as i32, (i % 8 == 5) as i32, visible, 8);
+                unsafe {
+                    R_ReflectViewer((i % 9 == 2) as i32, (i % 8 != 2) as i32, (i % 8 == 5) as i32,
+                                    &mut viewer, entities.as_mut_ptr(), &mut visible, 8);
+                }
             }
             WaterNoDepth | NoDepth | MirrorNoDepth => t.events("R_SetDepthMask=0"),
             WaterTrans | MirrorFirst => assert!(t.field("trans:").starts_with("1,")),
@@ -540,8 +548,15 @@ fn projection_and_viewer() {
         assert_eq!(flip == 1, mirror != 0 && horizontal == 0);
         assert_eq!(flip == 2, (mirror != 0 && horizontal != 0) || (mirror == 0 && water != 0 && refract == 0));
         for count in 0..=9 {
-            let eligible = bits & 7 == 2 && count <= 7;
-            assert_eq!(R_ReflectViewer(mirror, horizontal, water, count, 8), eligible as i32);
+            let mut viewer = 0u8;
+            let mut list = [core::ptr::null_mut(); 8];
+            let mut used = count;
+            unsafe { R_ReflectViewer(mirror, horizontal, water, &mut viewer, list.as_mut_ptr(), &mut used, 8) };
+            let eligible = bits & 7 == 2 && count < 8;
+            assert_eq!(used, count + eligible as i32);
+            let mut expected = [core::ptr::null_mut(); 8];
+            if eligible { expected[count as usize] = &mut viewer; }
+            assert_eq!(list, expected);
         }
     }
     for target in [319, 640, 1023] {

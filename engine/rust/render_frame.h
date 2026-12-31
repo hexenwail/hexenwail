@@ -45,7 +45,8 @@ void R_FrameProjection (rf_projection_t *projection, int width, int height,
 			int target_w, int target_h, int js_display, int submerged);
 enum { RF_NORMAL, RF_FLIP_X, RF_FLIP_Y };
 int R_ProjectionFlip (int mirror, int horizontal, int water, int refract);
-int R_ReflectViewer (int chase, int model, int nodraw, int count, int capacity);
+void R_ReflectViewer (int chase, int model, int nodraw, void *viewer,
+		      void *visible, int *count, int capacity);
 
 typedef enum {
 	RFSC_START, RFSC_CLAMP, RFSC_ANIMATE, RFSC_CAMERA, RFSC_LEAF, RFSC_TINT, RFSC_BLEND,

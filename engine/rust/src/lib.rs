@@ -622,7 +622,7 @@ mod stream_kind;
 pub mod cl_predict_hw;
 #[cfg(any(feature = "cl_entities", all(feature = "cl_parse_h2", feature = "cl_hw_serverdata")))]
 mod cl_debris;
-#[cfg(any(feature = "render_vis", feature = "cl_entities", feature = "cl_entities_hw",
+#[cfg(any(feature = "render_frame", feature = "render_vis", feature = "cl_entities", feature = "cl_entities_hw",
           all(feature = "cl_parse_h2", feature = "cl_hw_serverdata")))]
 mod cl_visible;
 #[cfg(feature = "cl_entities")]

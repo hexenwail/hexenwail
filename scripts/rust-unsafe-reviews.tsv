@@ -111,7 +111,7 @@ engine/rust/src/client_print.rs	#2111: Command arguments remain terminated until
 engine/rust/src/draw_charset.rs	#2111: Read initialized glyph data and write only within the caller’s writable charset atlas.
 engine/rust/src/lightmap_policy.rs	#2111: The render thread owns per-map light marking state. Use surface and model pointers only for the current map.
 engine/rust/src/reflection.rs	#2111: Copy plane, eye and matrix inputs before writing the selected reflection or projection outputs.
-engine/rust/src/render_frame.rs	#2111: The screen thread owns frame sequencing. Read initialized inputs and write only the caller’s active frame state.
+engine/rust/src/render_frame.rs	#3091: Reflection borrows the initialized visible pointer array and disjoint count without callbacks. The viewer remains owned by the client through drawing. #2111: The screen thread owns frame sequencing. Read initialized inputs and write only the caller’s active frame state.
 engine/rust/src/render_state.rs	#2111: The renderer supplies initialized sort records and live draw state; access only the supplied record range during sorting.
 engine/rust/src/render_vis.rs	#3087: A positive capacity identifies an initialized visible pointer array disjoint from the count and entity stamps. Append and stamp run without callbacks. #2111: The current world owns BSP nodes, planes and surfaces. Bound visibility traversal and release borrows before GL or software callbacks.
 engine/rust/src/texteff.rs	#2111: Copy normal and view inputs before writing texture coordinates; output slots remain writable through the call.
