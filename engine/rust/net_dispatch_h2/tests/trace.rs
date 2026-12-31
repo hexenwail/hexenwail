@@ -26,6 +26,9 @@ mod packet_error;
 #[path = "../../src/net_dispatch_h2.rs"]
 mod net_dispatch_h2;
 #[cfg(feature = "net_lifecycle_h2")]
+#[path = "../../src/host_args.rs"]
+mod host_args;
+#[cfg(feature = "net_lifecycle_h2")]
 #[path = "../../src/net_lifecycle_h2.rs"]
 mod net_lifecycle_h2;
 #[path = "../../src/net_loop_h2.rs"]

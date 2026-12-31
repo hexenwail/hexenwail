@@ -39,7 +39,10 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EFFECTS_H = os.path.join(ROOT, "engine", "hexenworld", "shared", "effects.h")
+EFFECT_HEADERS = (
+    os.path.join(ROOT, "engine", "h2shared", "effect_ids.h"),
+    os.path.join(ROOT, "engine", "hexenworld", "shared", "effects.h"),
+)
 SV_EFFECT = os.path.join(ROOT, "engine", "rust", "sv_effect_hw", "tests", "original.c")
 PR_CMDS = os.path.join(ROOT, "engine", "h2shared", "pr_cmds.c")
 CL_EFFECT = os.path.join(ROOT, "engine", "rust", "src", "cl_effect.rs")
@@ -142,10 +145,11 @@ def writer_arm_size(src):
 
 def ce_numbers():
     nums = {}
-    for m in re.finditer(r"^#define\s+(CE_\w+)\s+(\d+)",
-                         strip_comments(open(EFFECTS_H, encoding="latin-1").read()),
-                         re.M):
-        nums[m.group(1)] = int(m.group(2))
+    for path in EFFECT_HEADERS:
+        with open(path, encoding="latin-1") as header:
+            source = strip_comments(header.read())
+        for name, number in re.findall(r"^#define\s+(CE_\w+)\s+(\d+)", source, re.M):
+            nums[name] = int(number)
     return nums
 
 

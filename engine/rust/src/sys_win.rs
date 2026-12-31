@@ -19,7 +19,7 @@ use crate::sys_start::devlog;
 #[cfg(not(feature = "hwsv_target"))]
 use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
-use crate::zone::QuakeParmsC;
+use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::{self, MaybeUninit};
 use core::ptr::{self, null, null_mut};

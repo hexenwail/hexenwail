@@ -14,6 +14,21 @@
 
 use super::*;
 
+/// `FILE`, only ever passed back to libc.
+type File = c_void;
+
+/// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
+const EOF: c_int = -1;
+
+extern "C" {
+    fn fprintf(stream: *mut File, format: *const c_char, ...) -> c_int;
+    pub(super) fn fscanf(stream: *mut File, format: *const c_char, ...) -> c_int;
+    fn fgetc(stream: *mut File) -> c_int;
+    fn ungetc(c: c_int, stream: *mut File) -> c_int;
+    #[cfg(feature = "sv_effect_h2")]
+    fn feof(stream: *mut File) -> c_int;
+}
+
 // sv_effect_target.h: failed loads leave the stream at the failed record.
 // Only the C owner closes it and delivers the target's diagnostic.
 #[repr(C)]
@@ -46,6 +61,30 @@ impl FileStatus {
 
 pub(super) use codec::*;
 
+/// # Safety
+/// The server thread provides an initialized effect table and a writable
+/// FILE that stays open for the operation.
+#[no_mangle]
+pub unsafe extern "C" fn SvEffect_Save(fh: *mut File) -> FileResult {
+    // SAFETY: the caller owns the writable stream and the live table.
+    let (output, table) = unsafe { (Output::new(fh), Table::new()) };
+    #[cfg(feature = "sv_effect_h2")]
+    let require_frame = protocol() > facts().raven_111;
+    #[cfg(feature = "sv_effect_hw")]
+    let require_frame = false;
+    codec::write(output, table, require_frame)
+}
+
+/// # Safety
+/// The server thread has exclusive use of the writable effect table and a
+/// readable FILE positioned at the effects header until the operation ends.
+#[no_mangle]
+pub unsafe extern "C" fn SvEffect_Load(fh: *mut File) -> FileResult {
+    // SAFETY: the caller provides a live stream and serialized table access.
+    let (input, table) = unsafe { (Input::new(fh), Table::new()) };
+    codec::read(input, table)
+}
+
 impl Saved {
     fn format(self) -> *const c_char {
         match self {
@@ -64,12 +103,12 @@ impl Saved {
 
 /// Private handles keep the FILE and all variadic calls out of the codec.
 /// Neither owns or closes the stream, including on failure.
-pub(super) struct Output(*mut File);
+struct Output(*mut File);
 
 impl Output {
     /// # Safety
     /// The caller provides a writable FILE for the duration of this handle.
-    pub(super) unsafe fn new(fh: *mut File) -> Self {
+    unsafe fn new(fh: *mut File) -> Self {
         Self(fh)
     }
 
@@ -115,7 +154,7 @@ impl Output {
     }
 }
 
-pub(super) struct Input {
+struct Input {
     fh: *mut File,
     // A failed %u retains the preceding chunk byte, even across slots.
     #[cfg(feature = "sv_effect_h2")]
@@ -125,7 +164,7 @@ pub(super) struct Input {
 impl Input {
     /// # Safety
     /// The caller supplies a readable FILE for the duration of this handle.
-    pub(super) unsafe fn new(fh: *mut File) -> Self {
+    unsafe fn new(fh: *mut File) -> Self {
         Self {
             fh,
             #[cfg(feature = "sv_effect_h2")]
@@ -133,25 +172,25 @@ impl Input {
         }
     }
 
-    pub(super) fn get(&self) -> c_int {
+    fn get(&self) -> c_int {
         // SAFETY: new requires an open, readable FILE.
         unsafe { fgetc(self.fh) }
     }
 
-    pub(super) fn unget(&self, c: c_int) {
+    fn unget(&self, c: c_int) {
         // SAFETY: the stream remains open; ungetc also accepts EOF (fails).
         unsafe { ungetc(c, self.fh) };
     }
 
     #[cfg(feature = "sv_effect_h2")]
-    pub(super) fn eof(&self) -> bool {
+    fn eof(&self) -> bool {
         // SAFETY: the stream stays open across the lookahead.
         unsafe { feof(self.fh) != 0 }
     }
 
     #[cfg(feature = "sv_effect_h2")]
-    pub(super) fn scan_frame(&self, e: Effect) -> c_int {
-        let frame = e.ptr(facts().smoke_frame);
+    fn scan_frame(&self, e: Effect) -> c_int {
+        let frame = e.ptr(facts().fields.smoke_frame);
         // SAFETY: %f writes to the live slot's aligned float field.
         (unsafe { fscanf(self.fh, c" %f\n".as_ptr(), frame) } != 1) as c_int
     }
@@ -176,7 +215,7 @@ impl Input {
     }
 
     fn header(&self, e: Effect) -> c_int {
-        let f = facts();
+        let f = &facts().fields;
         // SAFETY: the slot provides distinct writable int and float fields
         // matching %d and %f. A short scan must leave partial writes in place.
         unsafe { fscanf(self.fh, c"%d %f: ".as_ptr(), e.ptr(f.kind), e.ptr(f.expire_time)) }
@@ -251,7 +290,7 @@ mod codec {
     impl Tail {
         /// The tail's float offsets, and how many there are.
         fn fields(self) -> ([Field<c_float>; 4], usize) {
-            let f = facts();
+            let f = &facts().fields;
             match self {
                 Tail::Body => {
                     let v = f.teleporter_velocity;
@@ -265,7 +304,7 @@ mod codec {
     /// The fields SV_SaveEffects writes and SV_LoadEffects reads for a type, in
     /// order; false for a type neither handles.
     fn saved_fields(kind: c_int, mut visit: impl FnMut(Saved)) -> bool {
-        let f = facts();
+        let f = &facts().fields;
         let visit = &mut visit;
         match kind {
             CE_RAIN => {
@@ -299,24 +338,20 @@ mod codec {
                 visit(Saved::Float(tele_origin.element(1)));
                 visit(Saved::End(tele_origin.element(2), Tail::Body));
             }
-            explosion!() | flash!() | CE_RIDER_DEATH | CE_TELEPORTERPUFFS => {
-                let origin = match kind {
-                    explosion!() => f.smoke_origin,
-                    flash!() => f.flash_origin,
-                    CE_RIDER_DEATH => f.rd_origin,
-                    _ => f.teleporter_origin,
-                };
-                visit(Saved::Float(origin.element(0)));
-                visit(Saved::Float(origin.element(1)));
-                visit(Saved::FloatLine(origin.element(2)));
-            }
-            CE_BONESHRAPNEL | OTHER_SPINNING_MISSILE => {
+            spinning_missile!() => {
                 floats(visit, f.missile_origin);
                 floats(visit, f.missile_velocity);
                 floats(visit, f.missile_angle);
                 floats(visit, f.missile_avelocity);
             }
-            _ => return variant_fields(kind, visit),
+            _ => {
+                let Some(origin) = f.point_origin(kind) else {
+                    return variant_fields(kind, visit);
+                };
+                visit(Saved::Float(origin.element(0)));
+                visit(Saved::Float(origin.element(1)));
+                visit(Saved::FloatLine(origin.element(2)));
+            }
         }
         true
     }
@@ -327,20 +362,10 @@ mod codec {
         }
     }
 
-    pub(in super::super) fn write(output: Output, table: Table, require_frame: bool) -> FileResult {
-        let f = facts();
-        let mut count: c_int = 0;
-        for (_, e) in table.iter() {
-            if e.get(f.kind) != 0 {
-                count += 1;
-            }
-        }
-        output.count(count);
-        for (idx, e) in table.iter() {
-            let kind = e.get(f.kind);
-            if kind == 0 {
-                continue;
-            }
+    pub(super) fn write(output: Output, table: Table, require_frame: bool) -> FileResult {
+        let f = &facts().fields;
+        output.count(table.occupied().count() as c_int);
+        for (idx, e, kind) in table.occupied() {
             output.header(idx, kind, e.get(f.expire_time));
             let known = saved_fields(kind, |field| match field {
                 Saved::End(o, tail) => save_line_end(&output, e, o, tail, require_frame),
@@ -377,8 +402,25 @@ mod codec {
 
     /// After a line's last float: the tail when the line goes on, or what the
     /// old "%f\n" skipped when it ends there. Returns the failed scans.
-    pub(in super::super) fn load_line_tail(input: &Input, e: Effect, tail: Tail) -> c_int {
+    fn load_line_tail(input: &Input, e: Effect, tail: Tail) -> c_int {
         let mut c = input.get();
+        // H2 smoke treats only an immediate line break as an omitted frame.
+        // Otherwise the first character was the separator, even at EOF.
+        #[cfg(feature = "sv_effect_h2")]
+        if matches!(tail, Tail::Smoke) {
+            if c != b'\n' as c_int && c != b'\r' as c_int {
+                return input.scan_frame(e);
+            }
+            e.set(facts().fields.smoke_frame, 0.0);
+            while !input.eof() && (c == b'\n' as c_int || c == b'\r' as c_int) {
+                c = input.get();
+            }
+            if !input.eof() {
+                input.unget(c);
+            }
+            return 0;
+        }
+
         while c == b' ' as c_int || c == b'\t' as c_int {
             c = input.get();
         }
@@ -395,14 +437,14 @@ mod codec {
         err
     }
 
-    pub(in super::super) fn read(mut input: Input, table: Table) -> FileResult {
-        let f = facts();
+    pub(super) fn read(mut input: Input, table: Table) -> FileResult {
+        let f = &facts().fields;
         // Clear any effects started by the freshly loaded map's spawn functions.
         table.clear();
         let Some(total) = input.count() else {
             return FileStatus::MissingCount.at(-1);
         };
-        if total < 0 || total > f.max_effects {
+        if !(0..=Table::CAPACITY).contains(&total) {
             return FileStatus::BadCount.at(-1);
         }
         for _ in 0..total {
@@ -420,10 +462,7 @@ mod codec {
             let known = saved_fields(e.get(f.kind), |field| {
                 err += input.field(e, field);
                 if let Saved::End(_, tail) = field {
-                    err += match tail {
-                        Tail::Body => load_line_tail(&input, e, tail),
-                        Tail::Smoke => load_smoke_frame(&mut input, e),
-                    };
+                    err += load_line_tail(&input, e, tail);
                 }
             });
             if !known {

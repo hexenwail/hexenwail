@@ -95,7 +95,7 @@ extern "C" {
 
     fn COM_CheckParm(parm: *const c_char) -> c_int;
 
-    /// `quakeparms_t *host_parms` -- see QuakeParmsC below.  The port reads the
+    /// `quakeparms_t *host_parms` -- see QuakeParmsC.  The port reads the
     /// command line the way zone.c does, through the `com_argc` / `com_argv`
     /// macros (common.h:92-93), which are `host_parms->argc` and
     /// `host_parms->argv`; there is no com_argc symbol to bind.
@@ -206,20 +206,7 @@ pub struct CacheSystemC {
     pub lru_next: *mut CacheSystemC,
 }
 
-/// `quakeparms_t` from engine/hexen2/host.h -- the same definition is in
-/// hexenworld/server/host.h and hexen2/server/host.h.  Only `argc` and `argv`
-/// are read, but the whole struct is spelled out so the fields land where the
-/// C compiler puts them.
-#[repr(C)]
-pub struct QuakeParmsC {
-    pub basedir: *const c_char,
-    pub userdir: *const c_char,
-    pub argc: c_int,
-    pub argv: *mut *mut c_char,
-    pub membase: *mut c_void,
-    pub memsize: c_int,
-    pub errstate: c_int,
-}
+use crate::host_args::QuakeParmsC;
 
 // The layouts are derived from the pointer width rather than written down,
 // because the same archive is built for wasm32 where a pointer is four bytes.
@@ -283,19 +270,6 @@ const _: () = {
             align_up(4, PTR_ALIGN) + PTR_SIZE + CACHENAME_LEN + 4 * PTR_SIZE,
             PTR_ALIGN
         ));
-
-    assert!(core::mem::offset_of!(QuakeParmsC, basedir) == 0);
-    assert!(core::mem::offset_of!(QuakeParmsC, userdir) == PTR_SIZE);
-    assert!(core::mem::offset_of!(QuakeParmsC, argc) == 2 * PTR_SIZE);
-    assert!(core::mem::offset_of!(QuakeParmsC, argv) == align_up(2 * PTR_SIZE + 4, PTR_ALIGN));
-    assert!(core::mem::offset_of!(QuakeParmsC, membase)
-        == align_up(2 * PTR_SIZE + 4, PTR_ALIGN) + PTR_SIZE);
-    assert!(core::mem::offset_of!(QuakeParmsC, memsize)
-        == align_up(2 * PTR_SIZE + 4, PTR_ALIGN) + 2 * PTR_SIZE);
-    assert!(core::mem::offset_of!(QuakeParmsC, errstate)
-        == align_up(2 * PTR_SIZE + 4, PTR_ALIGN) + 2 * PTR_SIZE + 4);
-    assert!(core::mem::size_of::<QuakeParmsC>()
-        == align_up(align_up(2 * PTR_SIZE + 4, PTR_ALIGN) + 2 * PTR_SIZE + 8, PTR_ALIGN));
 };
 
 // The layout accessors let engine/rust/tests/abi_layout.c check these against

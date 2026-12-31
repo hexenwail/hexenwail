@@ -18,6 +18,8 @@ pub mod net_bsd_h2;
 mod net_ipv4;
 #[path = "../../src/net_loop_h2.rs"]
 pub mod net_loop_h2;
+#[path = "../../src/host_args.rs"]
+mod host_args;
 #[path = "../../src/net_udp_h2.rs"]
 pub mod net_udp_h2;
 #[path = "../../src/net_udp_socket.rs"]

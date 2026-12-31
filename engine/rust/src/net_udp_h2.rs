@@ -30,8 +30,6 @@ macro_rules! driver_fn {
     }};
 }
 
-use crate::net_loop_h2::QuakeParmsC;
-
 /* H2-only platform facts. */
 extern "C" {
     fn H2UDP_SOL_SOCKET() -> c_int;
@@ -52,7 +50,7 @@ extern "C" {
 
 extern "C" {
     fn COM_CheckParm(s: *const c_char) -> c_int;
-    static host_parms: *mut QuakeParmsC;
+    static host_parms: *mut crate::host_args::QuakeParmsC;
     #[cfg(not(feature = "h2ded_target"))]
     static isDedicated: c_int;
     static net_hostport: c_int;

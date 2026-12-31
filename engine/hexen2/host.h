@@ -23,41 +23,18 @@
 #ifndef HX2_HOST_H
 #define HX2_HOST_H
 
-// quakeparms structure specifies the base of the directory tree, the
-// command line parms passed to the program, and the amount of memory
-// available for the program to use
-
-typedef struct quakeparms_s
-{
-	const char *basedir;
-	const char *userdir;	// user's directory on UNIX platforms.
-				// if user directories are enabled, basedir
-				// and userdir will point to different
-				// memory locations, otherwise to the same.
-	int	argc;
-	char	**argv;
-	void	*membase;
-	int	memsize;
-	int	errstate;
-} quakeparms_t;
-
-
-extern	quakeparms_t	*host_parms;
+#include "host_state.h"
 
 extern	qboolean	isDedicated;
 
 extern	cvar_t		sys_ticrate;
 extern	cvar_t		sys_throttle;
 extern	cvar_t		host_maxfps;
-extern	cvar_t		sys_nostdout;
-extern	cvar_t		developer;
 extern	cvar_t		map_checks;	/* mapper mode; see host_render.rs.  uhexen2-a5nn.34 */
 extern	cvar_t		cl_confirmquit;		/* read by the menu's Quit entry; see Host_Quit_f */
 extern	cvar_t		pausable;
 
-extern	qboolean	host_initialized;	// true if into command execution
 extern	qboolean	host_startup_script;	// running hexen.rc (cl_startmenu, #273)
-extern	double		host_frametime;
 extern	double		host_tick_remainder;	/* seconds into the next physics tick */
 extern	byte		*host_basepal;
 extern	byte		*host_colormap;
@@ -65,8 +42,6 @@ extern	long		host_colormapsize;	/* bytes actually loaded, so VID_Init
 						 * can tell whether the trailing
 						 * fullbright-count byte is there */
 extern	int		host_framecount;	// incremented every frame, never reset
-extern	double		realtime;		// not bounded in any way, changed at
-						// start of every frame, never reset
 
 void Host_Init (void);
 void Host_Shutdown(void);

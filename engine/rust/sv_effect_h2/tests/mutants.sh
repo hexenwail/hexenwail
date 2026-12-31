@@ -18,10 +18,11 @@ here=$crate/sv_effect_h2/tests
 host="$crate/src/sv_effect_h2.rs"
 init="$crate/src/sv_effect_init.rs"
 save="$crate/src/sv_effect_save.rs"
+wire="$crate/src/sv_effect_wire.rs"
 casts="$crate/src/c_cast.rs"
 # The host owns fclose; the isolated replay performs that handoff in finish_file.
 replay="$here/scenarios.c"
-sources=("$host" "$init" "$save" "$casts" "$replay")
+sources=("$host" "$init" "$save" "$wire" "$casts" "$replay")
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
 restore() {
 	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
@@ -29,15 +30,15 @@ restore() {
 # kind|name|perl -0 substitution
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
-	'CONTROL|a comment changes|s/read one char, see what it is/read a char, see what it is/'
-	'KILL|range test at a zero sv_ce_scale|s/unsafe \{ \*f\.ce_scale \} > 0\.0;/unsafe { *f.ce_scale } >= 0.0;/'
-	'KILL|earthquake range 701|s/origin\(f\.quake_origin, 700\.0\)/origin(f.quake_origin, 701.0)/'
-	'KILL|teleporter puffs range 300|s/CE_TELEPORTERPUFFS => origin\(f\.teleporter_origin, 350\.0\)/CE_TELEPORTERPUFFS => origin(f.teleporter_origin, 300.0)/'
+	'CONTROL|a comment changes|s/only an immediate line break/only an immediate newline/'
+	'KILL|range test at a zero sv_ce_scale|s/unsafe \{ \*f\.runtime\.ce_scale \} > 0\.0;/unsafe { *f.runtime.ce_scale } >= 0.0;/'
+	'WIRE|earthquake range 701|s/origin\(f\.quake_origin, 700\.0\)/origin(f.quake_origin, 701.0)/'
+	'WIRE|teleporter puffs range 300|s/CE_TELEPORTERPUFFS \| CE_TELEPORTERBODY =>/CE_TELEPORTERPUFFS => origin(f.teleporter_origin, 300.0),\n                CE_TELEPORTERBODY =>/'
 	'KILL|range not squared|s/test_distance \*= test_distance;//'
 	'KILL|a client exactly at the range gets it|s/size > test_distance/size >= test_distance/'
 	'KILL|sv_ce_max_size inclusive|s/as c_float > limit/as c_float >= limit/'
 	'KILL|inactive clients tested|s/if active == 0 \{/if active == 2 {/'
-	'KILL|smoke frame sent at protocol 18|s/if protocol\(\) > f\.raven_111 \{/if protocol() >= f.raven_111 {/'
+	'WIRE|smoke frame sent at protocol 18|s/if protocol\(\) > facts\(\)\.raven_111 \{/if protocol() >= facts().raven_111 {/'
 	'KILL|fountain float angles for any js client|s/js != 0 && protocol\(\) == f\.raven_112/js != 0/'
 	'KILL|snow flags as a short|s/msg\.byte\(e\.get\(f\.rain_flags\)\)/msg.short(e.get(f.rain_flags))/'
 	'INIT|a slot expiring now is not free|s/expire as c_double <= now\(\)/(expire as c_double) < now()/'
@@ -45,7 +46,7 @@ mutants=(
 	'INIT|bone avelocity from PARM4 again (#1201)|s/e\.set\(f\.missile_avelocity, p\.vector\(2\)\)/e.set(f.missile_avelocity, p.vector(4))/'
 	'INIT|bones expire after 1|s/expire_in\(e, 10\.0\);/expire_in(e, 1.0);/'
 	'SAVE|loaded chunk type masked to 7 bits|s/\(self\.u & 0xff\) as u8/(self.u & 0x7f) as u8/'
-	'KILL|smoke saved 1.12 style at protocol 18|s/protocol\(\) > facts\(\)\.raven_111/protocol() >= facts().raven_111/'
+	'SAVE|smoke saved 1.12 style at protocol 18|s/protocol\(\) > facts\(\)\.raven_111/protocol() >= facts().raven_111/'
 	'SAVE|protocol-18 save drops the smoke frame again (#1158)|s/if required \|\| fields\.iter/if required || !matches!(tail, Tail::Smoke) \&\& fields.iter/'
 	'SAVE|-0 counts as set (#1158)|s/\.to_bits\(\) & 0x7fff_ffff != 0/.to_bits() != 0/'
 	'SAVE|body saved origin only again (#1158)|s/if required \|\| fields\.iter/if required || !matches!(tail, Tail::Body) \&\& fields.iter/'
@@ -55,19 +56,19 @@ mutants=(
 	'SAVE|body line blanks not skipped (#1158)|s/    while c == b. . as c_int \|\| c == b.\\t. as c_int \{/    while false {/'
 	'SAVE|old body line end not skipped (#1158)|s/input\.skip_space\(\);//'
 	'SAVE|body skin scan unchecked (#1158)|s/err \+= input\.tail\(e, o, i \+ 1 == n\);/let failed = input.tail(e, o, i + 1 == n); if i != 3 { err += failed; }/'
-	'KILL|1.11 smoke load does not push back|s/input\.unget\(c\);//'
-	'SAVE|effect count doubled|s/            count \+= 1;/            count += 2;/'
+	'SAVE|1.11 smoke load does not push back|s/if !input\.eof\(\) \{\s+input\.unget\(c\);\s+\}//'
+	'SAVE|effect count doubled|s/table\.occupied\(\)\.count\(\)/2 * table.occupied().count()/'
 	'KILL|jsHexen2 layout named at 63|s/if i == 64 \{/if i == 63 {/'
 	'REPLAY|truncated lightstyles leave the file open|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_MISSING_STYLE)/'
 	'SAVE|a chunk forgets the last u|s/let mut err = \(header/input.u = 0;\n            let mut err = (header/'
-	'KILL|QC gets the slot plus one|s/p\.result\(idx as c_float\);/p.result((idx + 1) as c_float);/'
+	'INIT|QC gets the slot plus one|s/p\.result\(idx as c_float\);/p.result((idx + 1) as c_float);/'
 	'INIT|rain color saturates|s/e\.set\(f\.rain_color, cvt_c\(p\.float\(5\)\)\);/e.set(f.rain_color, p.float(5) as c_int);/'
-	'KILL|effect type saturates|s/let effect = byte_f\(p\.float\(0\)\);/let effect = p.float(0) as u8;/'
+	'INIT|effect type saturates|s/cvt_c\(self\.float\(0\)\) as u8/self.float(0) as u8/'
 	'SAVE|load does not clear the table|s/table\.clear\(\);//'
-	'KILL|teleporter body skin not sent|s/msg\.float\(e\.get\(f\.teleporter_skinnum\)\);//'
-	'KILL|bad starteffect type claims its slot (#1158)|s/if !init::fill\(/e.set(f.kind, effect as c_int);\n    if !init::fill(/'
-	'KILL|bad starteffect type sets the return (#1158)|s/if !init::fill\(/p.result(idx as c_float);\n    if !init::fill(/'
-	'SAVE|a repeated load index keeps the old slot (#1158)|s/e\.clear\(\);//'
+	'WIRE|teleporter body skin not sent|s/self\.float\(e\.get\(f\.teleporter_skinnum\)\);//'
+	'INIT|bad starteffect type claims its slot (#1158)|s/if !fill\(/e.set(facts().fields.kind, kind);\n        if !fill(/'
+	'INIT|bad starteffect type sets the return (#1158)|s/if !fill\(/p.result(idx as c_float);\n        if !fill(/'
+	'SAVE|a repeated load index keeps the old slot (#1158)|s/\be\.clear\(\);//'
 	'REPLAY|bad load index leaves the file open (#1158)|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_BAD_INDEX && result.status != SV_EFFECT_MISSING_INDEX)/'
 	'REPLAY|bad load type leaves the file open (#1158)|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_BAD_TYPE)/'
 	'REPLAY|malformed effect leaves the file open (#1158)|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_MALFORMED)/'
@@ -86,8 +87,9 @@ for i in "${!mutants[@]}"; do
 	restore
 	src=$host
 	if [ "$kind" = REPLAY ]; then src=$replay; fi
-	if [ "$kind" = SAVE ]; then src=$save; fi
+	if [ "$kind" = SAVE ] || [ "$kind" = CONTROL ]; then src=$save; fi
 	if [ "$kind" = INIT ]; then src=$init; fi
+	if [ "$kind" = WIRE ]; then src=$wire; fi
 	if [ "$kind" = CAST ]; then src=$casts; fi
 	orig="$work/${src##*/}"
 	perl -0pi -e "$subst" "$src"

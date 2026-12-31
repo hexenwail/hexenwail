@@ -27,18 +27,8 @@ const S16_FORMAT: i32 = if cfg!(target_endian = "little") { 2 } else { 3 };
 const RTLD_GLOBAL: i32 = if cfg!(any(target_arch = "mips", target_arch = "mips64")) { 4 } else { 0x100 };
 const RTLD_NOW: i32 = 2;
 
-// The command-line portion of quakeparms_t. The audio-only replay does not
-// include the allocator or any other host subsystem.
-#[repr(C)]
-struct HostArgs {
-    basedir: Text,
-    userdir: Text,
-    argc: i32,
-    argv: *const Text,
-}
-
 extern "C" {
-    static host_parms: *const HostArgs;
+    static host_parms: *const crate::host_args::QuakeParmsC;
     static MAX_TRYRATES: i32;
     static tryrates: i32;
     static mut paintedtime: i32;
@@ -371,7 +361,7 @@ pub unsafe extern "C" fn S_ALSA_Init(dma: *mut Dma) -> i32 {
     // or a positive argument index for this static option name.
     let i = unsafe { COM_CheckParm(c"-alsadev".as_ptr()) };
     if i != 0 {
-        // SAFETY: HostArgs describes the initialized prefix of quakeparms_t.
+        // SAFETY: The host initializes the argument table before opening audio.
         let args = unsafe { &*host_parms };
         if i < args.argc - 1 {
             // SAFETY: The following argument exists and its NUL-terminated

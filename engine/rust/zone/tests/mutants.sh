@@ -34,7 +34,7 @@ else
     mkdir -p "$dest/tests"
     cp -R zone/{Cargo.toml,build.rs} "$dest/"
     cp -R zone/tests/{fixtures,replay.rs,host.rs,client.rs,serveronly.rs,native.c} "$dest/tests/"
-    cp src/strlcpy.rs "$work/engine/rust/src/"
+    cp src/{host_args,strlcpy}.rs "$work/engine/rust/src/"
     kill_cmd=(replay)
 fi
 cd "$work/engine/rust"

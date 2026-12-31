@@ -8,6 +8,9 @@ mod huffman;
 #[path = "../../src/net_ipv4.rs"]
 mod net_ipv4;
 #[cfg(not(feature = "c-oracle"))]
+#[path = "../../src/host_args.rs"]
+mod host_args;
+#[cfg(not(feature = "c-oracle"))]
 #[path = "../../src/net_udp_hw.rs"]
 mod net_udp_hw;
 #[cfg(not(feature = "c-oracle"))]

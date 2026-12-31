@@ -12,7 +12,7 @@ use crate::server_client_h2::{svs, PRINT_NORMAL};
 use core::ffi::{c_char, c_int};
 
 #[no_mangle]
-pub static mut host_parms: *mut crate::zone::QuakeParmsC = core::ptr::null_mut();
+pub static mut host_parms: *mut crate::host_args::QuakeParmsC = core::ptr::null_mut();
 #[no_mangle]
 pub static mut host_initialized: c_int = 0;
 #[no_mangle]

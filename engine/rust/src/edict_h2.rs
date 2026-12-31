@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Hexen II baseline and variable-sized edict prefix (protocol.h, progs.h, progdefs.h).
+// Hexen II baseline and variable-sized edict prefix (protocol.h, progs.h, entvars.h).
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 1997-1998 Raven Software Corp.
-// Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2005-2026 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
 #![forbid(unsafe_code)]

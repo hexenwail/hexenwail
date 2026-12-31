@@ -12,7 +12,7 @@ use crate::quakefs::{
     FSHandleC, FS_OpenFileHandle, FS_fclose, FS_feof, FS_ferror, FS_fgets, FS_rewind,
 };
 use crate::quakestore::PATH_MAX;
-use crate::zone::QuakeParmsC;
+use crate::host_args::QuakeParmsC;
 
 #[cfg(feature = "cvar")]
 use crate::cvar::Cvar_Set;
