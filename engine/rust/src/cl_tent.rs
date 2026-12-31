@@ -168,7 +168,7 @@ unsafe extern "C" fn try_parse_temp_entity<'a>(
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     empty: extern "C" fn(&mut Vec3) -> i32,
-    muzzle: extern "C" fn(i32, *mut ExplosionRecord),
+    muzzle: MuzzleShot,
 ) -> TentResult {
     use crate::msg_io::msg_readcount;
     // SAFETY: one reader at a time owns the packet. No cursor borrow spans
@@ -235,7 +235,7 @@ unsafe fn try_read_fixed_effect<'a>(
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     empty: extern "C" fn(&mut Vec3) -> i32,
-    muzzle: extern "C" fn(i32, *mut ExplosionRecord),
+    muzzle: MuzzleShot,
 ) -> i32 {
     // SAFETY: exactly one decoder owns the cursor. Return its host status
     // to C before propagating any cancellation.
@@ -414,6 +414,9 @@ extern "C" {
 }
 
 // Compute once per packet, including for the two-model axe and ice shots.
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+type MuzzleShot = extern "C" fn(i32, i32, u32);
+
 // Keep the float roundings before the degree conversion and duration scale.
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
@@ -422,7 +425,7 @@ unsafe fn try_read_shot<'a>(
     kind: i32, now: f64,
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
-    muzzle: extern "C" fn(i32, *mut ExplosionRecord),
+    muzzle: MuzzleShot,
 ) -> i32 {
     // SAFETY: decode the complete directional layout before host calls.
     let Some(packet) = (unsafe { checked_directional_effect(kind) }) else { return 0; };
@@ -437,8 +440,7 @@ unsafe fn try_read_shot<'a>(
             drop.scale = packet.health;
             drop.effect_flags = 2; // HWEX_COLLIDE
             let rain = |motion: &ExplosionMotion| {
-                let slot = alloc_explosion(model).publish_shot(motion, Some(HWCL_UpdateShot), 0.0, 2); // rt_blood
-                muzzle(kind, slot);
+                alloc_explosion(model).publish_shot(motion, Some(HWCL_UpdateShot), 0.0, 2, kind, muzzle); // rt_blood
             };
             rain(&drop);
             if packet.health > 90 {
@@ -498,8 +500,7 @@ unsafe fn try_read_shot<'a>(
             _ if trail != 0 => Some(HWCL_UpdateShot),
             _ => None,
         };
-        core = slot.publish_shot(&shot, think, data, trail);
-        muzzle(kind, core);
+        core = slot.publish_shot(&shot, think, data, trail, kind, muzzle);
     }
     0
 }
@@ -1049,11 +1050,18 @@ impl ExplosionSlot {
     #[cfg(feature = "cl_entities")]
     fn publish_shot(
         self, motion: &ExplosionMotion, update: Option<ExplosionUpdate>, data: f32, trail: i32,
+        kind: i32, muzzle: MuzzleShot,
     ) -> *mut ExplosionRecord {
         let slot = self.0;
         self.publish(motion, update, data);
-        // SAFETY: publication cannot allocate. Finish the shot before muzzle tracking.
-        unsafe { (*slot).trail = trail };
+        // SAFETY: both allocators return a slot in EXPLOSIONS. Publication
+        // cannot recycle it. Copy the generation before entering the host.
+        let (index, generation) = unsafe {
+            (*slot).trail = trail;
+            let index = slot.offset_from((&raw mut EXPLOSIONS).cast::<ExplosionRecord>()) as usize;
+            (index, EXPLOSION_GEN[index])
+        };
+        muzzle(kind, index as i32, generation);
         slot
     }
 }
@@ -2184,18 +2192,24 @@ fn try_blast_impact(
 }
 
 /// # Safety
-/// The client owns an occupied record with a live renderer model. The
-/// collision probe must not recycle the slot or invalidate the model.
+/// The client supplies an occupied pool index and writable generation output.
+/// The collision probe must not recycle the slot or invalidate the model.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_StepExplosion"]
 unsafe extern "C" fn step_explosion(
-    slot: &mut ExplosionRecord, now: f64, dt: f64,
-    empty: extern "C" fn(&mut Vec3) -> i32,
+    index: usize, now: f64, dt: f64,
+    empty: extern "C" fn(&mut Vec3) -> i32, generation: &mut u32,
 ) -> i32 {
     const ROTATE: i32 = 1;
     const COLLIDE: i32 = 2;
     const STILL_FRAME: i32 = 4;
     const SKIP: i32 = -1;
+    // SAFETY: the frame loop owns this slot until the step returns. The
+    // generation identifies the selected frame across the later C think.
+    let slot = unsafe {
+        *generation = EXPLOSION_GEN[index];
+        &mut EXPLOSIONS[index]
+    };
     let ex = &mut slot.motion;
 
     // Probe the pre-motion position, even on the expiry tick. Delayed
@@ -2440,7 +2454,7 @@ static mut EXPLOSIONS: [ExplosionRecord; EXPLOSION_COUNT] = unsafe { core::mem::
 
 // Generations and the developer trace total persist across map changes.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "hwcl_explosion_gen"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_explosion_gen")]
 static mut EXPLOSION_GEN: [u32; EXPLOSION_COUNT] = [0; EXPLOSION_COUNT];
 
 /// A muzzle slide belongs to one allocation, not to the slot's next occupant.

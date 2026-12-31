@@ -1840,6 +1840,11 @@ static hwcl_explosion_t *Flyer (float x)
 	return ex;
 }
 static int SlotOf (const hwcl_explosion_t *ex) { return (int)(ex - hwcl_explosions); }
+static void PublishFlyer (int type, hwcl_explosion_t *ex)
+{
+	int slot = SlotOf (ex);
+	HWCL_TEntMuzzle (type, slot, hwcl_explosion_gen[slot]);
+}
 static mzslide_t *TSlot (int slot)
 {
 	int i;
@@ -1876,7 +1881,7 @@ static void TReset (void)
 /* a temp entity of type te in ex, judged ours and sliding by the next frame */
 static mzslide_t *Slide (hwcl_explosion_t *ex, int te)
 {
-	HWCL_TEntMuzzle (te, ex);
+	PublishFlyer (te, ex);
 	CL_Muzzle_ApplyEffects ();
 	return TSlot (SlotOf (ex));
 }
@@ -1896,7 +1901,7 @@ static void TempEntities (void)
 	cl_muzzle_hw.integer = 0;
 	ex = Flyer (0);
 	slot = SlotOf (ex);
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	Check (mz_count == 0, "cl_muzzle_hw 0: a temp entity makes no slide");
 	TFrame (0.01);
 	Check (Near (hwcl_explosion_ents[slot].origin, 10, 0, 0) && Near (ex->origin, 10, 0, 0),
@@ -1906,25 +1911,25 @@ static void TempEntities (void)
 	TReset ();
 	ex = Flyer (0);
 	slot = SlotOf (ex);
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	m = TSlot (slot);
 	Check (m && m->state == MZ_PENDING && m->tentgen == hwcl_explosion_gen[slot] &&
 	       m->ent == &hwcl_explosion_ents[slot] && m->efftype == MZ_TE_AXE && !m->follower &&
 	       m->seen[0] == 0 && m->vel[0] == 1000 && m->effect < 0,
 	       "a temp-entity flyer: one pending slide on its explosion slot");
 	tail = Flyer (0);
-	HWCL_TEntMuzzle (70, tail);
+	PublishFlyer (70, tail);
 	mt = TSlot (SlotOf (tail));
 	Check (mt && mt->follower && mt->group == m->group, "the axe tail follows its blade");
 	other = Flyer (300);
-	HWCL_TEntMuzzle (70, other);
+	PublishFlyer (70, other);
 	other_tail = Flyer (305);
-	HWCL_TEntMuzzle (70, other_tail);
+	PublishFlyer (70, other_tail);
 	Check (TSlot (SlotOf (other)) && !TSlot (SlotOf (other))->follower &&
 	       TSlot (SlotOf (other))->group != m->group,
 	       "another player's blade in the same frame is a shot of its own");
 	ice = Flyer (0);
-	HWCL_TEntMuzzle (73, ice);
+	PublishFlyer (73, ice);
 	Check (TSlot (SlotOf (ice)) && !TSlot (SlotOf (ice))->follower, "another type is a shot of its own");
 
 	/* judged where the server put it, and slid by the update, not here */
@@ -1943,8 +1948,8 @@ static void TempEntities (void)
 	TReset ();
 	ex = Flyer (0);
 	tail = Flyer (0);
-	HWCL_TEntMuzzle (70, ex);
-	HWCL_TEntMuzzle (70, tail);
+	PublishFlyer (70, ex);
+	PublishFlyer (70, tail);
 	{
 		mzslide_t	swap = mz_slides[0];
 
@@ -1961,7 +1966,7 @@ static void TempEntities (void)
 	ex = Flyer (3);
 	slot = SlotOf (ex);
 	hwcl_explosion_ents[slot].origin[0] = 99;
-	HWCL_TEntMuzzle (72, ex);
+	PublishFlyer (72, ex);
 	CL_Muzzle_ApplyEffects ();
 	Check (Near (judged_at, 3, 0, 0), "a temp entity is judged where the server put it");
 
@@ -2014,7 +2019,7 @@ static void TempEntities (void)
 	gen = hwcl_explosion_gen[slot];
 	other = Flyer (0);
 	Check (other == ex, "the freed slot is reused");
-	HWCL_TEntMuzzle (73, other);
+	PublishFlyer (73, other);
 	Check (mz_count == 1 && TSlot (slot) && TSlot (slot)->tentgen == hwcl_explosion_gen[slot] &&
 	       TSlot (slot)->tentgen != gen && TSlot (slot)->state == MZ_PENDING &&
 	       TSlot (slot)->efftype == MZ_TE_ICESHOT,
@@ -2063,7 +2068,7 @@ static void TempEntities (void)
 	mz_hw_consumed = -1;
 	ex = Flyer (10);
 	slot = SlotOf (ex);
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	CL_Muzzle_ApplyEffects ();
 	m = TSlot (slot);
 	Check (m && m->state == MZ_SLIDING && !m->provisional && m->tip == stub_tip,
@@ -2077,7 +2082,7 @@ static void TempEntities (void)
 	slot = SlotOf (ex);
 	mz_attacktime = cl.time - 0.05;
 	mz_hw_consumed = -1;
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	CL_Muzzle_ApplyEffects ();
 	m = TSlot (slot);
 	m->provisional = true;
@@ -2096,7 +2101,7 @@ static void TempEntities (void)
 	ex = Flyer (0);
 	slot = SlotOf (ex);
 	judge_accept = 0;
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	CL_Muzzle_ApplyEffects ();
 	TFrame (0.01);
 	Check (mz_count == 0 && Near (hwcl_explosion_ents[slot].origin, 10, 0, 0), "rejected: drawn where it flies");
@@ -3013,6 +3018,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
     out += RUNTIME_STUBS
     out += ENT_STUBS + (ROOT / "engine/hexen2/cl_hw_entities.h").read_text() + ENT_STUBS_2
     out += "extern qboolean HWCL_TEntLive (int slot, unsigned int gen);\n"
+    out += "extern unsigned int hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];\n"
     out += "static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org);\n"
     for fn in RUNTIME_FUNCS:
         out += function_body(mz, fn) + "\n"
@@ -3451,7 +3457,7 @@ MUTANTS = [
      "\t\tif (ex->frameFunc)\n\t\t\tex->frameFunc (ex);\n"
      "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, slide_origin);\n", 1),
     ("the hand-over passes the wrong allocation", "tentfx",
-     "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],", "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot] + 1,", 1),
+     "\tCL_Muzzle_NewHWTEnt (type, slot, gen,", "\tCL_Muzzle_NewHWTEnt (type, slot, gen + 1,", 1),
     # slice 3: the pooled flyers, cl_muzzle_math.h
     ("flip the type guess: type 1 the magic missile", "math",
      "\treturn MZ_HW_POOL (type & 15);\n", "\treturn MZ_HW_POOL (type == 1 ? 2 : type == 2 ? 1 : type & 15);\n", 1),

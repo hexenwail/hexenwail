@@ -125,12 +125,10 @@ extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];
  * linked keeps drawing its old contents for the rest of that frame; the
  * new explosion first draws on the next. */
 static entity_t		hwcl_explosion_ents[HWCL_MAX_EXPLOSIONS];
-/* Bumped by every allocation of the slot, so the update can tell that a
- * think function reused the very slot it is running in. */
-extern unsigned int hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
 _Static_assert (HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 && HWEX_STILL_FRAME == 4,
 		"cl_tent.rs explosion motion flags");
-extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt, int (*empty)(vec3_t));
+extern int HWCL_StepExplosion (size_t slot, double now, double dt,
+		int (*empty)(vec3_t), unsigned int *gen);
 extern int HWCL_FinishExplosion (size_t slot, unsigned int gen, double now, vec3_t slide_origin);
 
 static int	hwcl_tent_linked;
@@ -226,11 +224,11 @@ _Static_assert (HWM_TELEPORT == 50 && HWM_TELESMK2 == 51, "cl_tent.rs teleport m
 /* cl_muzzle_hw (#574): ex, just filled in, is a flyer that may be the shot
  * our own gun fired; cl_muzzle.c judges it and may draw it from the gun.
  * Nothing happens with the cvar 0. */
-static void HWCL_TEntMuzzle (int type, hwcl_explosion_t *ex)
+static void HWCL_TEntMuzzle (int type, int slot, unsigned int gen)
 {
-	int	slot = (int)(ex - hwcl_explosions);
+	hwcl_explosion_t *ex = &hwcl_explosions[slot];
 
-	CL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],
+	CL_Muzzle_NewHWTEnt (type, slot, gen,
 			&hwcl_explosion_ents[slot], ex->origin, ex->velocity);
 }
 
@@ -452,7 +450,7 @@ extern hwte_result_t HWCL_TryParseTempEntity (int world, double now, double dt, 
 		int skin_count, int (*draw)(void), float (*normalize)(vec3_t),
 		void (*sincos_deg)(float, float *, float *),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*light)(int),
-		int (*empty)(vec3_t), void (*muzzle)(int, hwcl_explosion_t *));
+		int (*empty)(vec3_t), void (*muzzle)(int, int, unsigned int));
 
 static hwte_result_t HWCL_ReadTempEntity (double now, int (*draw)(void),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t))
@@ -485,11 +483,10 @@ void HWCL_UpdateTempEntities (void)
 		if (!ex->model)
 			continue;
 
-		f = HWCL_StepExplosion (ex, cl.time, host_frametime, HWCL_TEntEmpty);
+		f = HWCL_StepExplosion (i, cl.time, host_frametime, HWCL_TEntEmpty, &gen);
 		if (f < 0)
 			continue;
 
-		gen = hwcl_explosion_gen[i];
 		/* cl_muzzle_hw (#574): a shot of ours sliding from the gun is
 		 * drawn, and thinks (its trail, what it drops), where it is drawn;
 		 * the real origin goes back before anything else can see it. */

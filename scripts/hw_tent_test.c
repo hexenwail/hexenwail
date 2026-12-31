@@ -465,6 +465,7 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 
 /* Replay alone can seed the lifetime counters across the signed boundary. */
 extern int hwcl_tent_allocs, hwcl_tent_streams;
+extern unsigned int hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
 extern qboolean HWCL_TEntLive (int slot, unsigned int gen);
 extern hwcl_explosion_t *HWCL_AllocExplosionSlot (qmodel_t *model, double now);
 hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model);
