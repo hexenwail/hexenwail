@@ -226,7 +226,7 @@ pub(crate) use draw::{beam, generated_stream, wire_stream};
 #[cfg(feature = "engine_storage")]
 mod draw {
     use super::*;
-    use crate::cl_storage::{cl, cl_entities, cl_numvisedicts, cl_visedicts, RenderEntity};
+    use crate::cl_storage::{cl, cl_entities, publish_temp_entity, RenderEntity};
 
     fn valid(entity: i32) -> bool {
         (entity as usize) < crate::server_client_h2::map::MAX_EDICTS as usize
@@ -428,9 +428,7 @@ mod draw {
         unsafe {
             let index = STREAM_ENTITY_COUNT as usize;
             if index >= CAPACITY { return None; }
-            let list = &mut *(&raw mut cl_visedicts);
-            let count = &mut *(&raw mut cl_numvisedicts);
-            crate::cl_tent::publish_visible(list, count, || {
+            publish_temp_entity(|| {
                 let e = &mut STREAM_ENTITIES[index];
                 ptr::write_bytes(e, 0, 1);
                 e.model = model;

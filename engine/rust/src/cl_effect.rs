@@ -2199,13 +2199,9 @@ mod live {
     /// Append a live pool child on the client thread. The renderer must
     /// not consume the pointer until the update pass finishes.
     unsafe fn link_entity(entity: *mut RenderEntity) {
-        // SAFETY: the list is separate from the child pool. Only increment
-        // the count after checking capacity and publishing the pointer.
-        let (visible, count) = unsafe { (&mut *(&raw mut cl_visedicts), cl_numvisedicts as usize) };
-        if let Some(slot) = visible.get_mut(count) {
-            *slot = entity;
-            unsafe { cl_numvisedicts += 1 };
-        }
+        // SAFETY: this child outlives the render pass. Unlike streams it
+        // already exists and remains active if this frame's list is full.
+        unsafe { crate::cl_storage::publish_temp_entity(|| entity) };
     }
 }
 
