@@ -420,10 +420,7 @@ static scoreboard_t test_scores[HWCL_MAX_CLIENTS];
 static test_client_state_t cl = { test_scores };
 static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
-static void HWCL_FinishSignon (void)
-{
-	rec_signon_finishes++;
-}
+static int HWCL_TryFinishSignon (sizebuf_t *message, int server);
 
 #include "../engine/hexen2/cl_hw_download.inc"
 
@@ -472,6 +469,16 @@ static int checks;
 			printf ("\n"); \
 		} \
 	} while (0)
+
+static int HWCL_TryFinishSignon (sizebuf_t *message, int server)
+{
+	CHECK (message == &hwcl_netchan.message && server == hwcl_servercount,
+		"skin completion lost the live signon destination");
+	CHECK (!hwcl_download && hwcl_transfer.list == hwcl_dl_none && !hwcl_transfer.cursor,
+		"signon ran before retiring the skin walk");
+	rec_signon_finishes++;
+	return cancel_request == 11 ? 3 : 0;
+}
 
 /* Put the client in "waiting for blocks of NAME" state without going through
  * the precache walk, which would need a whole server conversation. */
@@ -1522,7 +1529,7 @@ static void test_walk_retirement (void)
 {
 	for (hwcl_dltype_t list = hwcl_dl_sound; list <= hwcl_dl_skin; ++list)
 	{
-		int requested = 0, status;
+		int status;
 		rec_reset ();
 		begin_download ("maps/exhausted.bsp");
 		feed_block (1, 50, (const byte *)"x", 1);
@@ -1530,11 +1537,11 @@ static void test_walk_retirement (void)
 		cancel_request = 4;
 		if (list == hwcl_dl_skin)
 			status = HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation, &hwcl_transfer,
-					&hwcl_netchan.message, &requested, HWCL_RemovePartialDownload);
+					&hwcl_netchan.message, &hwcl_servercount, HWCL_RemovePartialDownload, HWCL_TryFinishSignon);
 		else
 			status = HWCL_TryPrecacheDownloads (hwcl_sound_names, 1, list, &hwcl_transfer,
 					&hwcl_netchan.message, &hwcl_servercount, HWCL_RemovePartialDownload, HWCL_TryLoadPrecache);
-		CHECK (status == 3 && !requested && hwcl_download && hwcl_transfer.list == list &&
+		CHECK (status == 3 && !rec_signon_finishes && hwcl_download && hwcl_transfer.list == list &&
 			hwcl_transfer.cursor == 32 && exists (hwcl_transfer.tempname),
 			"interrupted walk cleanup lost the partial file or cursor for list %d", list);
 		cancel_request = 0;
@@ -1544,12 +1551,16 @@ static void test_walk_retirement (void)
 
 static void test_skin_walk (void)
 {
-	int requested;
-
 	rec_reset ();
 	HWCL_CancelDownload ();
 	memset (test_scores, 0, sizeof(test_scores));
 	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
+	cancel_request = 11;
+	CHECK (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation, &hwcl_transfer,
+			&hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryFinishSignon) == 3 &&
+			rec_signon_finishes == 1 && !command_count (NULL),
+		"exhausted skin walk lost signon interruption");
+	cancel_request = 0;
 	q_strlcpy (test_scores[2].name, "skin player", sizeof(test_scores[2].name));
 	q_strlcpy (hwcl_player_presentation[2].skin, "custom", MAX_QPATH);
 	for (int stage = 1; stage <= 3; stage++)
@@ -1558,7 +1569,8 @@ static void test_skin_walk (void)
 		HWCL_CancelDownload ();
 		cancel_request = stage;
 		CHECK (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation, &hwcl_transfer,
-				&hwcl_netchan.message, &requested, NULL) == 3 && !requested && !command_count (NULL),
+				&hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryFinishSignon) == 3 &&
+				!rec_signon_finishes && !command_count (NULL),
 			"cancelled skin walk queued a request");
 		CHECK (hwcl_transfer.cursor == (cancel_request == 3 ? 3 : 0),
 			"skin cancellation advanced past the interrupted phase");
@@ -1568,7 +1580,7 @@ static void test_skin_walk (void)
 	HWCL_CancelDownload ();
 	HWCL_SkinNextDownload ();
 	CHECK (console_said ("Checking HexenWorld player skins..."), "missing initial skin announcement");
-	CHECK (sent_cmd ("download skins/custom.pcx"),
+	CHECK (!rec_signon_finishes && sent_cmd ("download skins/custom.pcx"),
 		"the skin walk did not request the userinfo skin");
 
 	rec_reset ();
@@ -1578,7 +1590,7 @@ static void test_skin_walk (void)
 	feed_block (-1, 0, NULL, 0);
 	CHECK (!hwcl_player_presentation[2].translation_dirty, "refusal invalidated skin translation");
 	CHECK (console_said ("Refusing to download unsafe path"), "overlong skin was truncated");
-	CHECK (command_count (NULL) == 1 && sent_cmd ("download skins/base.pcx"),
+	CHECK (!rec_signon_finishes && command_count (NULL) == 1 && sent_cmd ("download skins/base.pcx"),
 		"skin walk did not resume at the final player's default skin");
 	CHECK (hwcl_transfer.cursor == 32, "skin cursor lost the final player");
 	rec_reset ();

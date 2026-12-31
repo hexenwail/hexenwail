@@ -168,10 +168,6 @@ static int HWCL_TryLoadPrecache (int models, const char **missing)
 }
 
 extern int HWCL_TryFinishSignon (sizebuf_t *message, int server);
-static void HWCL_FinishSignon (void)
-{
-	Host_Propagate (HWCL_TryFinishSignon (&hwcl_netchan.message, hwcl_servercount));
-}
 
 #include "cl_hw_download.inc"
 
