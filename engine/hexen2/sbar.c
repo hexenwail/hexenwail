@@ -400,8 +400,8 @@ static void DrawRingGauge (int x, float health, const char *icon, const char *co
 
 static void DrawLowerBar(void)
 {
+	ability_lines_t abilities;
 	int	i;
-//	int	minutes, seconds, tens, units;
 	char	tempStr[80];
 	int	playerClass;
 
@@ -453,18 +453,10 @@ static void DrawLowerBar(void)
 
 	// Abilities
 	Sbar_DrawSmallString(11, 79, "abilities");
-	i = ABILITIES_STR_INDEX + (playerClass - 1)*2;
-	if (i + 1 < host_string_count)
-	{
-		if (((int)cl.v.flags) & FL_SPECIAL_ABILITY1)
-		{
-			Sbar_DrawAbility (89, Host_GetString(i));
-		}
-		if (((int)cl.v.flags) & FL_SPECIAL_ABILITY2)
-		{
-			Sbar_DrawAbility (96, Host_GetString(i + 1));
-		}
-	}
+	abilities = Game_AbilityLines (ABILITIES_STR_INDEX, playerClass, (int)cl.v.flags, host_string_count);
+	for (i = 0; i < 2; i++)
+		if (abilities.index[i] >= 0)
+			Sbar_DrawAbility (89 + 7*i, Host_GetString (abilities.index[i]));
 
 	// Portrait
 	sprintf(tempStr, "gfx/cport%d.lmp", playerClass);
@@ -1173,25 +1165,20 @@ static void Sbar_DrawSmallString(int x, int y, const char *str)
 	Draw_SmallString (x, SBAR_Y(y), str);
 }
 
-/* The tiny font has no high-byte glyphs. Use the pack's regular charset for
- * these labels, keeping both fonts inside the 126 units before the portrait. */
 static void Sbar_DrawAbility (int y, const char *str)
 {
 	const byte *s = (const byte *)str;
+	ability_label_t label = Game_AbilityLabel (str);
 	int i;
 
 	GL_SetCanvas (CANVAS_SBAR);
-	for (i = 0; i < 20 && s[i] && s[i] < 128; i++)
-		;
-	if (i < 20 && s[i] >= 128)
+	for (i = 0; i < label.count; i++)
 	{
-		for (i = 0; i < 15 && s[i]; i++)
-			Draw_Character (8 + 8*i, SBAR_Y(y), s[i]);
-	}
-	else
-	{
-		for (i = 0; i < 20 && s[i]; i++)
-			Draw_SmallCharacter (8 + 6*i, SBAR_Y(y), s[i]);
+		int x = 8 + label.advance * i;
+		if (label.advance == 6)
+			Draw_SmallCharacter (x, SBAR_Y(y), s[i]);
+		else
+			Draw_Character (x, SBAR_Y(y), s[i]);
 	}
 }
 

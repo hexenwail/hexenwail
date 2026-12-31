@@ -365,12 +365,42 @@ static void HudFrame (void)
 	CHECK (frame.redraw && frame.updates == 1);
 }
 
+static void Abilities (void)
+{
+	for (int id = 1; id <= 5; id++)
+	for (int mask = 0; mask < 4; mask++)
+	{
+		int first = ABILITIES_STR_INDEX + 2 * (id - 1);
+		int flags = (mask & 1 ? FL_SPECIAL_ABILITY1 : 0) | (mask & 2 ? FL_SPECIAL_ABILITY2 : 0);
+		ability_lines_t lines = Game_AbilityLines (ABILITIES_STR_INDEX, id, flags, first + 1);
+		CHECK (lines.index[0] == -1 && lines.index[1] == -1);
+		lines = Game_AbilityLines (ABILITIES_STR_INDEX, id, flags, first + 2);
+		CHECK (lines.index[0] == (mask & 1 ? first : -1));
+		CHECK (lines.index[1] == (mask & 2 ? first + 1 : -1));
+	}
+
+	for (int length = 0; length <= 21; length++)
+	for (int high = 0; high <= length; high++)
+	{
+		char text[22];
+		memset (text, 'a', sizeof(text));
+		text[high] = (char)0x80;
+		text[length] = 0;
+		ability_label_t label = Game_AbilityLabel (text);
+		if (high < length && high < 20)
+			CHECK (label.advance == 8 && label.count == q_min (length, 15));
+		else
+			CHECK (label.advance == 6 && label.count == q_min (length, 20));
+	}
+}
+
 int main (void)
 {
 	Armor ();
 	Gauges ();
 	HudSlide ();
 	HudFrame ();
+	Abilities ();
 	HealthChain ();
 	InventoryCursor ();
 	InventoryStrip ();

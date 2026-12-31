@@ -162,6 +162,55 @@ pub extern "C" fn Game_HudSlide(position: f32, target: f32, speed: f32, frametim
 }
 
 #[repr(C)]
+pub struct AbilityLines {
+    index: [c_int; 2],
+}
+
+#[no_mangle]
+pub extern "C" fn Game_AbilityLines(
+    base: c_int, player_class: c_int, flags: c_int, strings: c_int,
+) -> AbilityLines {
+    let first = base + (player_class - 1) * 2;
+    let mut lines = AbilityLines { index: [-1; 2] };
+    // A partial strings.txt pair suppresses both lines, even the first.
+    if first + 1 < strings {
+        for (slot, index) in lines.index.iter_mut().enumerate() {
+            if flags & (1 << (22 + slot)) != 0 {
+                *index = first + slot as c_int;
+            }
+        }
+    }
+    lines
+}
+
+#[repr(C)]
+pub struct AbilityLabel {
+    count: c_int,
+    advance: c_int,
+}
+
+/// # Safety
+/// `text` is a live host string, readable through its NUL or the first 20 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn Game_AbilityLabel(text: *const c_char) -> AbilityLabel {
+    // Both fonts have 120 units before the portrait. A high byte anywhere
+    // in the tiny font's window switches the entire line to regular glyphs.
+    let mut count = 0;
+    let mut limit = 20;
+    while count < limit {
+        // SAFETY: the loop never passes the terminator or the 20-byte window.
+        let glyph = unsafe { *text.add(count) as u8 };
+        if glyph == 0 { break; }
+        if glyph >= 128 { limit = 15; }
+        count += 1;
+    }
+    AbilityLabel {
+        count: count.min(limit) as c_int,
+        advance: if limit == 15 { 8 } else { 6 },
+    }
+}
+
+#[repr(C)]
 pub struct HudFrame {
     updates: c_int,
     redraw: c_int,
