@@ -248,6 +248,7 @@ extern "C" {
 }
 use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark, Hunk_LowMark, Z_Free, Z_Malloc, Z_Strdup};
 
+use crate::libc_ffi::q_strncasecmp;
 extern "C" {
     #[cfg(feature = "vm_callbacks")]
     fn Cmd_TryInvoke(command: unsafe extern "C" fn()) -> c_int;
@@ -272,7 +273,6 @@ extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 
-    fn q_strncasecmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
 
     fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char;
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;

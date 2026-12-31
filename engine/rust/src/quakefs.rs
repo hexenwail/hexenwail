@@ -3018,12 +3018,12 @@ extern "C" {
     ) -> c_int;
 }
 use crate::zone::Z_Strdup;
+use crate::libc_ffi::q_strncasecmp;
 
 extern "C" {
     /// common.h:107 -- the rotating-buffer formatter.  A C variadic; calling
     /// one is stable, only defining one is not.
     fn va(format: *const c_char, ...) -> *mut c_char;
-    fn q_strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
     fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
 }
 

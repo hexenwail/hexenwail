@@ -208,6 +208,7 @@ pub(crate) mod libc_ffi {
         pub fn strlen(s: *const c_char) -> usize;
         pub fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
         pub fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
+        pub fn q_strncasecmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
         pub fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
         pub fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void;
         pub fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
