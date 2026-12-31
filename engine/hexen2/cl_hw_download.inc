@@ -132,10 +132,8 @@ void HWCL_RequestNextDownload (hwcl_dltype_t list)
 	}
 }
 
-typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP, HWCL_INSTALL } hwcl_download_action_t;
 extern int HWCL_TryCommitBlock (hwcl_transfer_t *transfer, hwcl_download_packet_t packet,
-		long limit, sizebuf_t *message, hwcl_download_action_t *action,
-		void (*cleanup)(void));
+		long limit, sizebuf_t *message, void (*cleanup)(void));
 
 extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, const char *temp,
 		const char *target, hwcl_player_presentation_t *players, sizebuf_t *message);
@@ -155,26 +153,15 @@ int HWCL_WriteBlock (int offset, int size)
 
 void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 {
+	Host_Propagate (HWCL_TryCommitBlock (&hwcl_transfer, packet,
+			HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, HWCL_RemovePartialDownload));
+}
+
+void HWCL_InstallDownload (void)
+{
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
 	const char *target = NULL;
-	hwcl_download_action_t action = HWCL_STOP;
-
-	Host_Propagate (HWCL_TryCommitBlock (&hwcl_transfer, packet,
-			HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, &action, HWCL_RemovePartialDownload));
-	switch (action)
-	{
-	case HWCL_STOP:
-		return;
-	case HWCL_DISCONNECT:
-		HWCL_Disconnect ();
-		return;
-	case HWCL_SKIP:
-		HWCL_RequestNextDownload (hwcl_transfer.list);
-		return;
-	case HWCL_INSTALL:
-		break;
-	}
 
 	fclose (hwcl_download);
 	hwcl_download = NULL;
@@ -183,5 +170,4 @@ void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 		target = final_path;
 	Host_Propagate (HWCL_TryFinishDownload (&hwcl_transfer, path, target,
 			hwcl_player_presentation, &hwcl_netchan.message));
-	HWCL_RequestNextDownload (hwcl_transfer.list);
 }

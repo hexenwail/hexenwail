@@ -148,6 +148,10 @@ int Host_TryHWApplyDownload (hwcl_download_packet_t block)
 {
 	HOST_CALLBACK (HWCL_ApplyDownload (block));
 }
+int Host_TryHWInstallDownload (void)
+{
+	HOST_CALLBACK (HWCL_InstallDownload ());
+}
 int Host_TryHWRequestNextDownload (hwcl_dltype_t list)
 {
 	HOST_CALLBACK (HWCL_RequestNextDownload (list));

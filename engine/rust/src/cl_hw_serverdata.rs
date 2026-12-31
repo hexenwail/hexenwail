@@ -18,6 +18,8 @@ mod info_pair;
 
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
+    fn Host_TryHWDisconnect() -> c_int;
+    fn Host_TryHWRequestNextDownload(list: DownloadList) -> c_int;
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
     fn Host_TrySendConnect(send: unsafe extern "C" fn(c_int, *mut c_char),
                            length: c_int, data: *mut c_char) -> c_int;
@@ -387,24 +389,20 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
     DownloadPacket { kind, size, percent, payload, total }
 }
 
-#[repr(i32)]
-pub enum DownloadAction { Stop, Disconnect, Skip, Install }
-
 /// # Safety
 /// The packet thread keeps the decoded block's selected message live through
-/// the checked write and owns the transfer, queue and disjoint action output.
+/// the checked write and owns the active transfer and queue used by the host.
 /// Cleanup must remove the current partial file if open.
-/// Apply the action only after checked callbacks return successfully.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryCommitBlock(
     file: *mut Transfer, packet: DownloadPacket, limit: core::ffi::c_long,
-    message: *mut crate::sizebuf::SizeBufC, action: &mut DownloadAction,
+    message: *mut crate::sizebuf::SizeBufC,
     cleanup: Option<unsafe extern "C" fn()>,
 ) -> c_int {
     use DownloadBlock::*;
-    use DownloadAction::*;
     extern "C" {
         fn Host_TryHWWriteBlock(offset: c_int, size: c_int, written: *mut c_int) -> c_int;
+        fn Host_TryHWInstallDownload() -> c_int;
     }
     let mut written = 0;
     if matches!(packet.kind, More | Complete | Limit) {
@@ -422,10 +420,12 @@ pub unsafe extern "C" fn HWCL_TryCommitBlock(
             // SAFETY: publish the committed total before progress callbacks.
             unsafe { (*file).bytes = packet.total };
             if matches!(packet.kind, Complete) {
-                *action = Install;
-                return 0;
+                // SAFETY: the full write left the matching stream open. Read
+                // the live list only after installation and reporting succeed.
+                let result = unsafe { Host_TryHWInstallDownload() };
+                if result != 0 { return result; }
+                return unsafe { Host_TryHWRequestNextDownload((*file).list) };
             }
-            *action = Stop;
             // SAFETY: no transfer borrow spans the checked progress update.
             return unsafe { download_progress(file, packet.percent, core::ptr::null(), message) };
         }
@@ -437,11 +437,6 @@ pub unsafe extern "C" fn HWCL_TryCommitBlock(
         let transfer = &*file;
         let name = transfer.name.as_ptr();
         let out = line.as_mut_ptr();
-        *action = match block {
-            ShortHeader => Stop, // MSG's sticky badread owns the packet error.
-            Overrun => Disconnect,
-            _ => Skip,
-        };
         match block {
             Refused => q_snprintf(out, line.len(), c"Server cannot send %s.\n".as_ptr(), name),
             Empty => q_snprintf(out, line.len(), c"Server sent an empty %s; skipping it.\n".as_ptr(), name),
@@ -465,8 +460,12 @@ pub unsafe extern "C" fn HWCL_TryCommitBlock(
     // SAFETY: report before removing the partial file. A skipped entry
     // retains its list and cursor; disconnect owns its own cancellation.
     let result = unsafe { Host_TryPacketPrint(text) };
-    if result != 0 || !matches!(action, Skip) { return result; }
-    unsafe { discard_partial(file, cleanup) }
+    if result != 0 { return result; }
+    if matches!(block, Overrun) { return unsafe { Host_TryHWDisconnect() }; }
+    // SAFETY: cleanup releases the stream before the next walk can open one.
+    let result = unsafe { discard_partial(file, cleanup) };
+    if result != 0 { return result; }
+    unsafe { Host_TryHWRequestNextDownload((*file).list) }
 }
 
 #[derive(Clone, Copy)]
@@ -744,9 +743,7 @@ pub struct CommandFields {
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &CommandFields) -> c_int {
     extern "C" {
-        fn Host_TryHWDisconnect() -> c_int;
         fn Host_TryHWApplyDownload(block: DownloadPacket) -> c_int;
-        fn Host_TryHWRequestNextDownload(list: DownloadList) -> c_int;
         fn Host_TryHWRestartHandshake() -> c_int;
         fn HWCL_Active() -> c_int;
     }
