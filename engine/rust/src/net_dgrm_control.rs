@@ -95,6 +95,8 @@ extern "C" {
 }
 #[cfg(not(feature = "cmd"))]
 use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+#[cfg(not(feature = "msg_io"))]
+use crate::libc_ffi::{MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
 #[cfg(feature = "cvar")]
 use crate::cvar::Cvar_FindVarAfter;
 #[cfg(not(feature = "cvar"))]
@@ -109,9 +111,6 @@ use crate::msg_io::{
 #[cfg(not(feature = "msg_io"))]
 extern "C" {
     fn MSG_BeginReading();
-    fn MSG_ReadByte() -> c_int;
-    fn MSG_ReadLong() -> c_int;
-    fn MSG_ReadString() -> *const c_char;
     fn MSG_WriteByte(buf: *mut SizeBufC, value: c_int);
     fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
     fn MSG_WriteString(buf: *mut SizeBufC, value: *const c_char);

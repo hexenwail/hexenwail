@@ -82,8 +82,9 @@ use crate::msg_io::{msg_badread, msg_readcount, MSG_ReadByte};
 extern "C" {
     static mut msg_badread: i32;
     static mut msg_readcount: i32;
-    fn MSG_ReadByte() -> i32;
 }
+#[cfg(not(feature = "msg_io"))]
+use crate::libc_ffi::MSG_ReadByte;
 
 /// # Safety
 /// Own the active MSG cursor. `packet` must be its readable `size`-byte
