@@ -183,7 +183,7 @@ use crate::libc_ffi::SV_ClearWorld;
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
 use crate::libc_ffi::Hunk_AllocName;
-use crate::libc_ffi::host_frametime;
+use crate::libc_ffi::{fs_gamedir_nopath, host_frametime};
 
 crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
     SV_Physics, Phys_TryPhysics, ());
@@ -195,7 +195,6 @@ extern "C" {
     static SvMainSpawn_TargetFacts: SvMainSpawnFacts;
     static mut progs: *const crate::pr_records::Program;
     static mut sv_physics_walk: c_int;
-    static mut fs_gamedir_nopath: [c_char; 64];
     static mut hostname: CvarC;
     static mut skill: CvarC;
     static mut map_checks: CvarC;

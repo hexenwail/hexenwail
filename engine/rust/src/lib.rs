@@ -403,6 +403,9 @@ pub(crate) mod libc_ffi {
         pub static mut snd_mute_starts: c_int;
         pub static mut sv_kingofhill: c_int;
         pub static mut vec3_origin: crate::Vec3;
+        pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
+        pub static mut com_token: [c_char; 1024];
+        pub static mut sv_player: *mut u8;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;
