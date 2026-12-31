@@ -866,8 +866,8 @@ static void hw_skipped_presentation (void)
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
 		case 1: case 3: case 5: case 10: case 12: case 14: case 22: case 34: case 35:
-		case 37: case 38: case 43: case 47: case 48: case 49: case 50:
-		case 53: case 56: case 57: case 67:
+		case 37: case 38: case 40: case 43: case 47: case 48: case 49: case 50:
+		case 53: case 56: case 57: case 67: case 74:
 			continue;
 		}
 		byte wire[12] = {service, 31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
@@ -1374,14 +1374,14 @@ void Host_Propagate (int status)
 
 static void userinfo (int slot, const char *info)
 {
-	byte wire[1024] = {slot, 1, 2, 3, 4};
-	int n = 5 + strlen(info) + 1;
+	byte wire[1024] = {40, slot, 1, 2, 3, 4};
+	int n = 6 + strlen(info) + 1;
 	assert (n < sizeof(wire));
-	memcpy (wire + 5, info, n - 5);
-	wire[n] = svc_nop;
+	memcpy (wire + 6, info, n - 6);
+	wire[n] = HW_SVC_STUFFTEXT;
 	packet_begin (wire, n + 1);
-	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO));
-	assert (!msg_badread && msg_readcount == n && MSG_ReadByte () == svc_nop);
+	assert (HWCL_NextServerCommand (n + 1) == HW_SVC_STUFFTEXT);
+	assert (!msg_badread && msg_readcount == n + 1);
 }
 
 static void appearance (const char *skin, int playerclass, int top, int bottom)
@@ -1494,7 +1494,8 @@ static void hw_server_settings (void)
 	int sequence = -1, incoming = 255;
 	const hwcl_command_fields_t fields = {
 		&settings, stats, &entity, &flags, &clock, &now, ravens, &nr, missiles, &nm,
-		&baselines, &entities, &sequence, &incoming
+		&baselines, &entities, &sequence, &incoming,
+		hwcl_player_presentation, hwcl_server_state.playerlevel
 	};
 	byte packed[] = {43, 1, 0,0,0,0,0,64, 1, 0,0,0,0,0,128,
 		67, 1, 0,0,0,0,48, HW_SVC_STUFFTEXT};
@@ -1879,14 +1880,14 @@ static void hw_appearance (void)
 	assert (!strcmp (scores[31].name, "one") && !strcmp (p->skin, "mage"));
 	assert (scores[31].colors == 0xa2 && scores[31].playerclass == 3);
 	p->translation_dirty = false;
-	byte packed[] = {31, (3 << 5) | 31, svc_nop};
+	byte packed[] = {74, 31, (3 << 5) | 31, HW_SVC_STUFFTEXT};
 	packet_begin (packed, sizeof(packed));
-	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
-	assert (!msg_badread && MSG_ReadByte () == svc_nop && !p->translation_dirty);
+	assert (HWCL_NextServerCommand (sizeof(packed)) == HW_SVC_STUFFTEXT);
+	assert (!msg_badread && msg_readcount == sizeof(packed) && !p->translation_dirty);
 	assert (hwcl_server_state.playerlevel[31] == 31);
-	packed[1] = 5 << 5;
-	packet_begin (packed, 2);
-	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
+	packed[2] = 5 << 5;
+	packet_begin (packed, 3);
+	assert (HWCL_NextServerCommand (3) == -1 && !msg_badread);
 	assert (p->translation_dirty && scores[31].playerclass == 5);
 	assert (!hwcl_server_state.playerlevel[31] && scores[31].colors == 0xa2);
 	assert (!strcmp (p->skin, "mage") && !strcmp (scores[31].name, "one"));
@@ -1896,15 +1897,15 @@ static void hw_appearance (void)
 	/* Both color ramps are active; any index in the last grade can win. */
 	memset (colors + sizeof(colors) - 256, 81, 256);
 	packet_begin (packed, sizeof(packed));
-	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
+	assert (HWCL_NextServerCommand (sizeof(packed)) == HW_SVC_STUFFTEXT);
 	assert (!p->translation_dirty && cl_entities[32].colormap == scores[31].translations);
 	assert (cl_entities[32].colormap[sizeof(colors) - 1] == 81);
-	assert (MSG_ReadByte () == svc_nop && !msg_badread);
+	assert (msg_readcount == sizeof(packed) && !msg_badread);
 	cl_entities[32].model = NULL;
 	memset (colors + sizeof(colors) - 256, 0, 256);
-	packet_begin (packed, 1);
-	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
-	assert (msg_badread && msg_readcount == 1 && scores[31].playerclass == 1);
+	packet_begin (packed, 2);
+	assert (HWCL_NextServerCommand (2) == -1);
+	assert (msg_badread && msg_readcount == 2 && scores[31].playerclass == 1);
 	assert (hwcl_server_state.playerlevel[31] == 31);
 	userinfo (31, "name\\12345678901234567890123456789012345");
 	assert (!strcmp (scores[31].name, "1234567890123456789012345678901"));
@@ -1914,17 +1915,17 @@ static void hw_appearance (void)
 	userinfo (31, "name\\old");
 	userinfo (31, "name");
 	assert (!scores[31].name[0]);
-	byte partial[] = {31, 0, 0, 0, 0, 'n', 'a', 'm', 'e', '\\', 'x'};
+	byte partial[] = {40, 31, 0, 0, 0, 0, 'n', 'a', 'm', 'e', '\\', 'x'};
 	packet_begin (partial, sizeof(partial));
-	assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEUSERINFO));
+	assert (HWCL_NextServerCommand (sizeof(partial)) == -1);
 	assert (msg_badread && !strcmp (scores[31].name, "x"));
 	userinfo (32, "name\\outside");
 	cl.maxclients = 31;
 	for (int i = 0; i < 2; i++) {
 		userinfo (31, "name\\ignored");
 		packet_begin (packed, sizeof(packed));
-		assert (!HWCL_UpdateIdentity (HW_SVC_UPDATEPCLASS));
-		assert (!msg_badread && MSG_ReadByte () == svc_nop);
+		assert (HWCL_NextServerCommand (sizeof(packed)) == HW_SVC_STUFFTEXT);
+		assert (!msg_badread && msg_readcount == sizeof(packed));
 		assert (hwcl_server_state.playerlevel[31] == 31 && !strcmp (scores[31].name, "x"));
 		cl.scores = NULL;
 		cl.maxclients = HWCL_MAX_CLIENTS;

@@ -37,7 +37,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_SERVERDATA 11
 #define HW_SVC_TEMP_ENTITY 23
 #define HW_SVC_MUZZLEFLASH 39
-#define HW_SVC_UPDATEUSERINFO 40
 #define HW_SVC_DOWNLOAD 41
 #define HW_SVC_PLAYERINFO 42
 #define HW_SVC_MODELLIST 45
@@ -48,7 +47,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
-#define HW_SVC_UPDATEPCLASS 74
 typedef enum
 {
 	hwcl_disconnected,
@@ -114,8 +112,6 @@ _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS ==
 extern int HWCL_TryInstallSignon (const hwcl_serverdata_t *data,
 		hwcl_player_presentation_t *players, int *server_view, int requested_class,
 		int protocol, int server, sizebuf_t *message);
-extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
-		int *levels);
 
 #include "cl_hw_predict.inc"
 
@@ -421,11 +417,6 @@ void HWCL_LinkPackedProjectiles (void)
 			vid.colormap, missilestar_angles, SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER);
 }
 
-static int HWCL_UpdateIdentity (int command)
-{
-	return HWCL_TryIdentity (command, hwcl_player_presentation, hwcl_server_state.playerlevel);
-}
-
 /* CE_* wire numbers and the effect readers. */
 #include "cl_hw_effects.inc"
 
@@ -515,6 +506,8 @@ typedef struct {
 	hwcl_entity_state_t (*entities)[HWCL_MAX_ENTITIES];
 	int *entity_sequence;
 	const int *incoming_sequence;
+	hwcl_player_presentation_t *presentation;
+	int *levels;
 } hwcl_command_fields_t;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
@@ -526,7 +519,8 @@ static int HWCL_NextServerCommand (int size)
 		&hwcl_server_state.viewentity, &hwcl_view_drawflags, &hwcl_server_state.clock, &cl.time,
 		hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles,
 		&hwcl_server_state.baselines, &hwcl_server_state.entities,
-		&hwcl_entity_sequence, &hwcl_netchan.incoming_sequence
+		&hwcl_entity_sequence, &hwcl_netchan.incoming_sequence,
+		hwcl_player_presentation, hwcl_server_state.playerlevel
 	};
 	int command;
 
@@ -560,10 +554,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_MUZZLEFLASH:
 			HWCL_ParseMuzzleFlash (hwcl_server_state.players, hwcl_server_state.entities);
-			break;
-		case HW_SVC_UPDATEUSERINFO:
-		case HW_SVC_UPDATEPCLASS:
-			Host_Propagate (HWCL_UpdateIdentity (command));
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ParseDownload ();
