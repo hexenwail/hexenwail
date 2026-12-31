@@ -15,8 +15,8 @@ use crate::edict_h2::Edict;
 extern "C" {
     static mut progs: *const Program;
     static mut pr_qplayer_image: *const Program;
-    fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
 }
+use crate::libc_ffi::GetEdictFieldValue;
 
 use crate::svc_ops::SVC_UPDATESTAT;
 const STAT_COUNT: usize = 9;
