@@ -120,7 +120,7 @@ static qboolean HWCL_ParseTempEntity (void)
 		return true;
 
 	case HWTE_ROUTE_BEAM:
-		Host_Propagate (HWCL_TryReadBeam (type, cl.worldmodel ? HWCL_MAX_ENTITIES : 0,
+		Host_Propagate (HWCL_TryReadBeam (type, cl.worldmodel != NULL,
 				MSG_ReadShort, HWCL_EffectReadOK, MSG_ReadByte, HWCL_ReadTEntPoint,
 				rand,
 				cl.time));
