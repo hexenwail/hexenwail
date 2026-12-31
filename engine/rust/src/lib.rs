@@ -41,6 +41,24 @@ pub(crate) mod movetypes {
     pub const MOVETYPE_BOUNCEMISSILE: i32 = 11;
 }
 
+// Safe libm scalar math wrappers shared across H2 and HW modules.
+#[allow(dead_code)]
+pub(crate) mod libm_math {
+    #[inline]
+    pub fn sqrt(x: f64) -> f64 {
+        extern "C" { fn sqrt(x: f64) -> f64; }
+        // SAFETY: libm's sqrt accepts every f64, including NaNs and infinities.
+        unsafe { sqrt(x) }
+    }
+
+    #[inline]
+    pub fn floor(x: f64) -> f64 {
+        extern "C" { fn floor(x: f64) -> f64; }
+        // SAFETY: libm's floor accepts every f64, including NaNs and infinities.
+        unsafe { floor(x) }
+    }
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]

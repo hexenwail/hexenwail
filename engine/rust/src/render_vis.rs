@@ -76,11 +76,7 @@ fn cos(x: f64) -> f64 {
     unsafe { cos(x) }
 }
 
-fn sqrt(x: f64) -> f64 {
-    extern "C" { fn sqrt(x: f64) -> f64; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { sqrt(x) }
-}
+use crate::libm_math::sqrt;
 
 /// # Safety
 /// The render thread owns the leaf array through index `count` inclusive.

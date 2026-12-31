@@ -18,9 +18,7 @@ use crate::mathlib::{AngleVectors, Vec3};
 ))]
 #[inline]
 fn root(value: f64) -> f64 {
-    extern "C" { fn sqrt(x: f64) -> f64; }
-    // SAFETY: libm's sqrt accepts every f64, including NaNs and infinities.
-    unsafe { sqrt(value) }
+    crate::libm_math::sqrt(value)
 }
 
 #[inline]

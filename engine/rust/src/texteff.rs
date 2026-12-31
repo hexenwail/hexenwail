@@ -10,11 +10,7 @@ use core::ffi::{c_char, c_void, CStr};
 use core::mem::MaybeUninit;
 use core::{ptr, slice};
 
-fn floor(x: f64) -> f64 {
-    extern "C" { fn floor(x: f64) -> f64; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { floor(x) }
-}
+use crate::libm_math::floor;
 
 fn floorf(x: f32) -> f32 {
     extern "C" { fn floorf(x: f32) -> f32; }
