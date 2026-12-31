@@ -196,9 +196,20 @@ impl Compiler {
         }
         Ok(id)
     }
+    fn initialize_array(&mut self, id: usize) {
+        // The first element of an array is not an alias for a literal.
+        if JS_RELEASE {
+            self.symbols[id].initialized = true;
+        } else {
+            self.initialize(id);
+        }
+    }
     fn initialize(&mut self, id: usize) {
         let s = &mut self.symbols[id];
         s.initialized = true;
+        if JS_RELEASE && (s.scope.is_some() || s.parent.is_some()) {
+            return;
+        }
         if self.opt.immediates && matches!(s.ty, FLOAT | VECTOR) {
             let key = numeric_key(s.ty, &self.program.globals[s.ofs..s.ofs + size(s.ty)]);
             self.constants
@@ -353,7 +364,7 @@ impl Compiler {
                     if i != count {
                         return Err("element count mismatch in array initialization".into());
                     }
-                    self.initialize(id);
+                    self.initialize_array(id);
                 } else if kind == FUNCTION {
                     self.function(id)?;
                 } else {
@@ -365,7 +376,7 @@ impl Compiler {
                     self.lex.fetch()?;
                 }
             } else if count > 0 && kind != FIELD {
-                self.initialize(id);
+                self.initialize_array(id);
             }
             if !self.lex.eat(",")? {
                 break;
@@ -503,6 +514,10 @@ impl Compiler {
                 previous = ofs;
             }
             let first = self.pc();
+            if JS_RELEASE {
+                self.locals_end = self.program.globals.len();
+                self.segment_start = first;
+            }
             f.first_statement = first as i32;
             if self.lex.eat("[")? {
                 self.state()?;

@@ -150,6 +150,9 @@ impl Compiler {
             }
             "local" | "float" | "vector" | "entity" | "string" | "void" => {
                 self.lex.keyword("local")?;
+                if JS_RELEASE {
+                    self.flush_segment();
+                }
                 self.declarations()?;
                 self.locals_end = self.program.globals.len();
             }

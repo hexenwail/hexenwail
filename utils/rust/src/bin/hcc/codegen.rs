@@ -145,6 +145,111 @@ impl Flow {
 }
 
 impl Compiler {
+    // jsHexen2-hcc 1.0.7, PR_COMP.C (KoMiKoZa, c4ff14f): declarations
+    // end a segment. Each segment adds its saved cells before its literals
+    // and private cells after them. The shared pool spans all functions.
+    pub(super) fn flush_segment(&mut self) {
+        let first = self.segment_start;
+        self.segment_start = self.pc();
+        if self.temps.is_empty() {
+            return;
+        }
+        let start = self.locals_end;
+        let code = &mut self.program.statements[first..];
+        let words = self.program.globals.len() - start;
+        let flow = Flow::analyze(code, start, words);
+        let mut map = vec![0; words];
+        let mut shared = Vec::new();
+        let mut saved = Vec::new();
+        let mut private = 0;
+        for (ofs, width) in self.temps.drain(..) {
+            let w = ofs - start;
+            let span = flow.span(w, width);
+            let across = span.hi > span.lo.saturating_add(1);
+            let call = across && flow.counts[span.hi].calls != flow.counts[span.lo + 1].calls;
+            let own = span.lo > span.hi || code[span.lo].op == OP_MULSTOREP_V
+                || (across && flow.counts[span.hi].jumps != flow.counts[span.lo + 1].jumps);
+            if !own && span.hi > span.lo {
+                let last = first + span.hi;
+                if self.live_targets.len() <= last {
+                    self.live_targets.resize(last + 1, false);
+                }
+                self.live_targets[first + span.lo + 1..=last].fill(true);
+            }
+            let base = if call {
+                let cell = if own {
+                    let cell = saved.len();
+                    saved.resize(cell + width, usize::MAX);
+                    cell
+                } else {
+                    pool_slot(&mut saved, span, width)
+                };
+                start + cell
+            } else if own {
+                private += width;
+                map[w..w + width].fill(-1);
+                continue;
+            } else {
+                self.pooled += 1;
+                MAX_REGS + pool_slot(&mut shared, span, width)
+            };
+            for j in 0..width {
+                map[w + j] = (base + j) as i32;
+            }
+        }
+        self.pool_size = self.pool_size.max(shared.len());
+        self.locals_end += saved.len();
+        // Compact literals first; moving them right before compaction could
+        // overwrite a later literal that has not yet been read.
+        let mut end = start;
+        for (w, dest) in map.iter_mut().enumerate() {
+            if *dest == 0 {
+                self.program.globals[end] = self.program.globals[start + w];
+                self.global_symbols[end] = self.global_symbols[start + w];
+                *dest = (end + saved.len()) as i32;
+                end += 1;
+            }
+        }
+        self.program.globals.copy_within(start..end, self.locals_end);
+        self.global_symbols.copy_within(start..end, self.locals_end);
+        self.program.globals[start..self.locals_end].fill(0);
+        self.global_symbols[start..self.locals_end].fill(None);
+        end += saved.len();
+        for ofs in &mut map {
+            if *ofs == -1 {
+                *ofs = end as i32;
+                end += 1;
+            }
+        }
+        self.program.globals.truncate(end);
+        self.global_symbols.truncate(end);
+        self.program.globals[end - private..].fill(0);
+        self.global_symbols[end - private..].fill(None);
+        for s in self.symbols.iter_mut().rev().take_while(|s| s.ofs >= start) {
+            s.ofs = map[s.ofs - start] as usize;
+        }
+        relocate(code, start, &map);
+    }
+}
+
+// A statement can read a vector while writing its result: only reuse cells
+// whose last reader is strictly earlier than the next writer.
+fn pool_slot(busy: &mut Vec<usize>, span: Span, width: usize) -> usize {
+    let mut cell = 0;
+    while cell < busy.len() {
+        let Some(blocked) = busy[cell..].iter().take(width).position(|&end| end >= span.lo) else {
+            break;
+        };
+        cell += blocked + 1;
+    }
+    if cell + width > busy.len() {
+        busy.resize(cell + width, span.hi);
+    }
+    busy[cell..cell + width].fill(span.hi);
+    cell
+}
+
+impl Compiler {
     pub(super) fn temp(&mut self, ty: Ty) -> Value {
         let n = self.words(ty);
         let ofs = self.alloc(n, None);
@@ -245,6 +350,21 @@ impl Compiler {
         if FROZEN_HW {
             return;
         }
+        if JS_RELEASE {
+            self.flush_segment();
+            // Forward branches are patched after intervening declarations.
+            // Check the final function, not a partial segment's placeholders.
+            for (i, s) in self.program.statements[first..].iter().enumerate() {
+                let jump = jump_operand(s.op);
+                if jump != 3 {
+                    let target = (first + i) as i32 + [s.a, s.b, s.c][jump];
+                    if self.live_targets.get(target as usize) == Some(&true) {
+                        fatal_bytes(&[b"jump into a temporary's lifetime"]);
+                    }
+                }
+            }
+            return;
+        }
         let words = self.program.globals.len() - start;
         if words == 0 {
             return;
@@ -269,23 +389,7 @@ impl Compiler {
                 if !writes_temp(code[span.lo], ofs as i32, n) || !flow.poolable(span) {
                     continue;
                 }
-                // Strictly disjoint lifetimes: the VM may read one word of
-                // a vector while writing another in the same instruction.
-                let mut cell = 0;
-                while cell < busy.len() {
-                    let Some(blocked) = busy[cell..]
-                        .iter()
-                        .take(n)
-                        .position(|&until| until >= span.lo)
-                    else {
-                        break;
-                    };
-                    cell += blocked + 1;
-                }
-                if cell + n > busy.len() {
-                    busy.resize(cell + n, span.hi);
-                }
-                busy[cell..cell + n].fill(span.hi);
+                let cell = pool_slot(&mut busy, span, n);
                 for j in 0..n {
                     map[w + j] = (MAX_REGS + cell + j) as i32;
                 }

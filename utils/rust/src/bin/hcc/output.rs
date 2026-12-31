@@ -191,6 +191,17 @@ impl Compiler {
                 s_name,
             });
         }
+        if JS_RELEASE {
+            // Unreferenced compatibility stamp in the pinned 1.0.7 image.
+            let mut stamp = String::from("jsHexen2-hcc 1.0.7 -ot");
+            if self.opt.immediates {
+                stamp.push_str(" -oi");
+            }
+            if self.opt.names {
+                stamp.push_str(" -on");
+            }
+            self.copy_string(stamp.as_bytes());
+        }
         let strings = &mut self.program.strings;
         strings.resize(strings.len().next_multiple_of(4), 0);
         self.program.reserve_global_tail()

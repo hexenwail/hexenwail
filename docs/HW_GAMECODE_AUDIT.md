@@ -368,10 +368,11 @@ sezero/uhexen2 master `cdf678862`.
 ## Method
 
 The original audit used the then-current `hcc` from `.#utils`. To repeat it
-with the compiler preserved for this comparison, build `.#hcc-hw`:
+with the original C compiler, build `.#hcc-hw-reference`. Use `.#hcc-hw`
+instead to check the Rust release compiler with the same command line:
 
 ```
-nix build .#hcc-hw -o result-hcc-hw
+nix build .#hcc-hw-reference -o result-hcc-hw
 result-hcc-hw/bin/hcc-hw -src <tree> -os -oi -on
 ```
 

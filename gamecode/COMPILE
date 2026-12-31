@@ -25,7 +25,7 @@ $  cd hc/portals
 $  jshexen2-hcc -oi -on
 
 The hexenworld and siege hcode is frozen for server compatibility and
-is compiled with hcc-hw (`nix build .#hcc-hw`), the hcc of the #706 audit:
+is compiled with the Rust port of the #706 compiler (`nix build .#hcc-hw`):
 
 $  hcc-hw -src hc/hw -os -oi -on
 $  hcc-hw -src hc/siege -os -oi -on
