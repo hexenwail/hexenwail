@@ -554,6 +554,44 @@ static void FindColor (int slot, int *color1, int *color2)
 			     cl.scores[slot].colors, color1, color2);
 }
 
+static void DrawFragRows (int mode)
+{
+	int order[MAX_SCOREBOARD_SLOTS];
+	int players = CL_SortFrags (order);
+	frag_layout_t layout = Game_FragLayout (mode, vid.width, vid.height, BAR_TOP_HEIGHT, players);
+	int x = layout.x, y = layout.y;
+	int digits = x + (layout.width - 24) / 2;
+	int top = 0, bottom = 0;
+	int i, j;
+
+	for (i = 0; i < layout.rows; i++, y += 10)
+	{
+		int slot = order[i];
+		scoreboard_t *score = &cl.scores[slot];
+		int highlight = mode && slot == cl.viewentity - 1 ? 256 : 0;
+		byte num[3];
+
+		FindColor (slot, &top, &bottom);
+		Draw_Fill (x, y, layout.width, 4, top);
+		Draw_Fill (x, y + 4, layout.width, 4, bottom);
+		CL_HudNumber3 (num, score->frags);
+
+		if (!mode && slot == sv_kingofhill)
+			Draw_Character (x - 12, y - 1, 130);
+		for (j = 0; j < 3; j++)
+			Draw_Character (digits + 8*j, y - 1, num[j] + highlight);
+
+		if (!mode)
+		{
+			if (slot == cl.viewentity - 1)
+				Draw_Character (x - 8, y - 1, 12);
+			Draw_String (x + 64, y, score->name);
+		}
+		else if (slot == sv_kingofhill)
+			Draw_Character (x + 30, y - 1, 130);
+	}
+}
+
 //==========================================================================
 //
 // Sbar_DeathmatchOverlay
@@ -563,12 +601,6 @@ static void FindColor (int slot, int *color1, int *color2)
 void Sbar_DeathmatchOverlay(void)
 {
 	qpic_t		*pic;
-	int		i, k, l;
-	int		fragsort[MAX_SCOREBOARD_SLOTS];
-	int		top, bottom;
-	int		x, y;
-	byte		num[3];
-	scoreboard_t	*s;
 
 	scr_copyeverything = 1;
 
@@ -578,45 +610,7 @@ void Sbar_DeathmatchOverlay(void)
 	pic = Draw_CachePic ("gfx/menu/title8.lmp");
 	M_DrawTransPic ((320-pic->width)/2, 0, pic);
 
-	l = CL_SortFrags (fragsort);
-
-	x = 80 + ((vid.width - 320)>>1);
-	y = 62;
-	top = bottom = 0;
-
-	for (i = 0; i < l; i++)
-	{
-		if (y+10 >= vid.height)
-			break;
-
-		k = fragsort[i];
-		s = &cl.scores[k];
-		if (!s->name[0])
-			continue;
-
-		// draw background
-		FindColor (k, &top, &bottom);
-
-		Draw_Fill (x, y, 40, 4, top);
-		Draw_Fill (x, y+4, 40, 4, bottom);
-
-		// draw number
-		CL_HudNumber3 (num, s->frags);
-
-		if (k == sv_kingofhill)
-			Draw_Character (x-12 , y-1, 130);
-		Draw_Character (x+8 , y-1, num[0]);
-		Draw_Character (x+16 , y-1, num[1]);
-		Draw_Character (x+24 , y-1, num[2]);
-
-		if (k == cl.viewentity - 1)
-			Draw_Character (x - 8, y-1, 12);
-
-		// draw name
-		Draw_String (x+64, y, s->name);
-
-		y += 10;
-	}
+	DrawFragRows (0);
 }
 
 static void DrawPuzzlePieces (qboolean overlay)
@@ -666,13 +660,6 @@ static void DrawPuzzlePieces (qboolean overlay)
 
 static void Sbar_SmallDeathmatchOverlay(void)
 {
-	int		i, k, l;
-	int		fragsort[MAX_SCOREBOARD_SLOTS];
-	int		top, bottom;
-	int		x, y;
-	byte		num[3];
-	scoreboard_t	*s;
-
 	if (!DMMode.integer)
 		return;
 	if (DMMode.integer > 2)
@@ -690,60 +677,7 @@ static void Sbar_SmallDeathmatchOverlay(void)
 	/* Frag list drawn in screen-relative coords. */
 	GL_SetCanvas (CANVAS_DEFAULT);
 
-	l = CL_SortFrags (fragsort);
-
-	if (DMMode.integer == 1)
-	{
-		if (l > 8)
-			l = 8;
-		y = 46;
-	}
-	//else if (DMMode.integer == 2)
-	else
-	{
-		if (l > 4)
-			l = 4;
-		y = vid.height - BAR_TOP_HEIGHT;
-	}
-
-	x = 10;
-	top = bottom = 0;
-
-	for (i = 0; i < l; i++)
-	{
-		k = fragsort[i];
-		s = &cl.scores[k];
-		if (!s->name[0])
-			continue;
-
-		// draw background
-		FindColor (k, &top, &bottom);
-
-		Draw_Fill (x, y, 28, 4, top);
-		Draw_Fill (x, y+4, 28, 4, bottom);
-
-		// draw number
-		CL_HudNumber3 (num, s->frags);
-
-		if (k != cl.viewentity - 1)
-		{
-			Draw_Character (x+2 , y-1, num[0]);
-			Draw_Character (x+10 , y-1, num[1]);
-			Draw_Character (x+18 , y-1, num[2]);
-			if (k == sv_kingofhill)
-				Draw_Character (x+30 , y-1, 130);
-		}
-		else
-		{
-			Draw_Character (x+2 , y-1, num[0] + 256);
-			Draw_Character (x+10 , y-1, num[1] + 256);
-			Draw_Character (x+18 , y-1, num[2] + 256);
-			if (k == sv_kingofhill)
-				Draw_Character ( x+30 , y-1, 130);
-		}
-
-		y += 10;
-	}
+	DrawFragRows (DMMode.integer);
 
 	trans_level = 0;
 }

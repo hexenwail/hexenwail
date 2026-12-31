@@ -33,6 +33,10 @@ active_effects_t Game_ActiveEffects (int rings, int artifacts, double time);
 typedef struct { int x, y, label_x, label_y; } puzzle_layout_t;
 puzzle_layout_t Game_PuzzleLayout (int piece, qboolean overlay, int label_bytes);
 
+/* Mode zero is the full scoreboard; nonzero modes are compact frag lists. */
+typedef struct { int x, y, width, rows; } frag_layout_t;
+frag_layout_t Game_FragLayout (int mode, int width, int height, int bar_top, int players);
+
 typedef struct { int selected, start; } inventory_cursor_t;
 /* Direction zero repairs the cursor after the inventory order is rebuilt. */
 inventory_cursor_t Game_InventoryCursor (int selected, int start, int count, int width, int direction);
