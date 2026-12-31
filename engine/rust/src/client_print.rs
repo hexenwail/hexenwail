@@ -9,8 +9,8 @@ use core::ffi::c_char;
 
 extern "C" {
     fn SCR_CenterPrintNoLog(text: *const c_char);
-    fn CON_Printf(flags: u32, format: *const c_char, ...);
 }
+use crate::libc_ffi::CON_Printf;
 
 const LIMIT: usize = 1024; // scr_centerstring, including the terminator
 const NONOTIFY: u32 = 8;

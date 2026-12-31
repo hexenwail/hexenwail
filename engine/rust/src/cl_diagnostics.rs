@@ -23,10 +23,9 @@ struct Diagnostics {
     hulls: usize,
 }
 
-use crate::libc_ffi::q_strcasecmp;
+use crate::libc_ffi::{CON_Printf, q_strcasecmp};
 extern "C" {
     static CL_Diagnostics: Diagnostics;
-    fn CON_Printf(flags: u32, format: *const c_char, ...);
 }
 
 mod policy {
