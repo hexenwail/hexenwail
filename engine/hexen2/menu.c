@@ -2453,7 +2453,7 @@ static void M_MultiPlayer_Draw (void)
 
 static int M_NetworkRow (int row, int key, int count)
 {
-	if (key == K_UPARROW)
+	if (key == K_UPARROW || key == K_LEFTARROW)
 		return row > 0 ? row - 1 : count - 1;
 	return row + 1 < count ? row + 1 : 0;
 }
@@ -11719,6 +11719,20 @@ static void M_LanConfig_Draw (void)
 }
 
 
+static void M_JoinServer (const char *address)
+{
+	/* Only the qsocket menus return on failure. The HW menus report
+	 * connection errors on the console. */
+	if (m_state == m_lanconfig || m_state == m_slist)
+	{
+		m_return_state = m_state;
+		m_return_onerror = true;
+	}
+	Key_SetDest (key_game);
+	m_state = m_none;
+	Cbuf_AddText (va ("connect \"%s\"\n", address));
+}
+
 static void M_LanConfig_Key (int key)
 {
 	int		l;
@@ -11761,15 +11775,7 @@ static void M_LanConfig_Key (int key)
 		}
 
 		if (lanConfig_cursor == 3)
-		{
-			m_return_state = m_state;
-			m_return_onerror = true;
-			Key_SetDest (key_game);
-			m_state = m_none;
-			Cbuf_AddText ( va ("connect \"%s\"\n", lanConfig_joinname) );
-			break;
-		}
-
+			M_JoinServer (lanConfig_joinname);
 		break;
 
 	case K_LEFTARROW:
@@ -13126,28 +13132,16 @@ static void M_ServerList_Key (int k)
 
 	case K_UPARROW:
 	case K_LEFTARROW:
-		S_LocalSound ("raven/menu1.wav");
-		slist_cursor--;
-		if (slist_cursor < 0)
-			slist_cursor = hostCacheCount - 1;
-		break;
-
 	case K_DOWNARROW:
 	case K_RIGHTARROW:
 		S_LocalSound ("raven/menu1.wav");
-		slist_cursor++;
-		if (slist_cursor >= hostCacheCount)
-			slist_cursor = 0;
+		slist_cursor = M_NetworkRow (slist_cursor, k, hostCacheCount);
 		break;
 
 	case K_ENTER:
 		S_LocalSound ("raven/menu2.wav");
-		m_return_state = m_state;
-		m_return_onerror = true;
 		slist_sorted = false;
-		Key_SetDest (key_game);
-		m_state = m_none;
-		Cbuf_AddText ( va ("connect \"%s\"\n", NET_SlistPrintServerName(slist_cursor)) );
+		M_JoinServer (NET_SlistPrintServerName (slist_cursor));
 		break;
 
 	default:
@@ -13235,18 +13229,13 @@ static void M_HW_ForgetServer (int slot)
 	Cvar_Set (hw_servers[HW_MAX_SERVERS - 1].name, "");
 }
 
-/* HWCL reports a bad address or a silent server on the console, so this does
- * not arm m_return_onerror -- only the qsocket connect consumes that.  The
- * connect command itself stops a playing demo. */
 static qboolean M_HW_Join (const char *address)
 {
 	char	addr[HW_ADDRESS_MAX + 1];
 
 	if (!HWCL_NormalizeAddress (addr, address))
 		return false;
-	Key_SetDest (key_game);
-	m_state = m_none;
-	Cbuf_AddText (va ("connect \"%s\"\n", addr));
+	M_JoinServer (addr);
 	return true;
 }
 
