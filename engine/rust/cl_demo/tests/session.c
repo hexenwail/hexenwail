@@ -9,6 +9,8 @@
 #include "oracle.h"
 #endif
 #include <assert.h>
+#include <float.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdint.h>
 #include <time.h>
@@ -361,6 +363,18 @@ static void commands(void)
 		sample();
 	}
 	char name[MAX_OSPATH + 1];
+	/* Compare both hook commands at the last usable stem and the first
+	 * rejected length. Short-path platforms reject these before playback. */
+	for (size_t n = sizeof(cls.demopath) - 1; n <= sizeof(cls.demopath) && n + 5 <= sizeof(name); n++) {
+		reset();
+		memset(name, 'd', n);
+		name[0] = '\200';
+		name[n] = 0;
+		args[1] = name;
+		start("-1\n", 3);
+		assert(cls.demoplayback && strlen(cls.demopath) == (n < sizeof(cls.demopath) ? n : 0));
+		CL_StopPlayback();
+	}
 	for (int i = 0; i <= 5; i++) {
 		reset();
 		memset(name, 'd', sizeof(name));
@@ -401,6 +415,20 @@ static void recording(void)
 	create_failed = 0;
 	nargs = 3; map_failed = 1; CL_Record_f();
 	assert(!cls.demorecording);
+	/* Last map fitting va("map %s") and first clipped map. The replay
+	 * compares both the developer warning and the raw command bytes. */
+	char map[(MAX_OSPATH > 1024 ? MAX_OSPATH : 1024)];
+	memset(map, 'm', sizeof(map));
+	map[0] = '\200';
+	for (size_t n = sizeof(map) - 5; n <= sizeof(map) - 4; n++) {
+		map[n - 1] = 'x';
+		map[n] = 0;
+		args[2] = map;
+		nargs = 3;
+		CL_Record_f();
+		assert(!cls.demorecording && !nargs);
+	}
+	args[2] = "demo1";
 	nargs = 4; map_failed = 0; CL_Record_f(); sample();
 	assert(cls.demorecording && cls.forcetrack == -13);
 	const unsigned words[3] = {0x80000000, 0x7fcabcde, 0xff800000};
@@ -427,6 +455,17 @@ static void recording(void)
 	nargs = 1;
 	CL_Record_f(); /* even a rejected request finishes the previous recording */
 	assert(!cls.demorecording);
+	static const char *tracks[] = {"-2147483648", "0", "2147483647"};
+	for (size_t i = 0; i < sizeof(tracks)/sizeof(*tracks); i++) {
+		reset();
+		nargs = 4;
+		args[3] = tracks[i];
+		CL_Record_f();
+		assert(cls.demorecording);
+		CL_Stop_f();
+		size_t n = strlen(tracks[i]);
+		assert(output_size == n + 1 + 17 && !memcmp(output, tracks[i], n) && output[n] == '\n');
+	}
 }
 
 static void framing(const byte *data, size_t cut)
@@ -487,7 +526,8 @@ static void clocks(void)
 		CL_AdvanceTime(); sample();
 	}
 	CL_StopPlayback(); sample();
-	for (int i = 0; i < 2; i++) {
+	static const double durations[] = {0, 0.375, 1.25, -0.25, FLT_MAX, NAN, -NAN};
+	for (size_t i = 0; i < sizeof(durations)/sizeof(*durations); i++) {
 		reset();
 		movie = data; length = sizeof(data);
 		CL_TimeDemo_f(); sample();
@@ -500,7 +540,7 @@ static void clocks(void)
 		host_framecount++;
 		assert(CL_GetMessage() == 1);
 		host_framecount++;
-		realtime = cls.td_starttime + (i ? 0.375 : 0.0);
+		realtime = cls.td_starttime + durations[i];
 		assert(!CL_GetMessage() && !cls.timedemo && !cls.signon); sample();
 	}
 }
@@ -518,7 +558,12 @@ static void seeking(void)
 	world(1); cl.time = 1;
 	cls.demopaused = true; cls.demospeed = 0;
 	CL_DemoKeyframe(); assert(!saves);
-	nargs = 1; seek(); nargs = 2;
+	nargs = 1;
+	cl.time = -0.0; seek();
+	cl.time = 1.0625; seek();
+	cl.time = -DBL_MAX; seek();
+	cl.time = 1; seek();
+	nargs = 2;
 	args[1] = "0"; seek(); assert(cl.time == 1 && !restores);
 	cls.demospeed = 1; CL_DemoKeyframe();
 	cls.demospeed = 0;

@@ -20,6 +20,8 @@ pub unsafe extern "C" fn extend_keyframe() {
 
 #[path = "../../src/client_static.rs"]
 pub mod client_static;
+#[path = "../../src/packet_error.rs"]
+mod packet_error;
 #[path = "../../src/sizebuf.rs"]
 pub mod sizebuf;
 #[path = "../../src/msg_io.rs"]

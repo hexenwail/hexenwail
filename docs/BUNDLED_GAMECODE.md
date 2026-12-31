@@ -655,9 +655,9 @@ once per map spawn.
 | anything else | as `1` | as `1` |
 
 [jsHexen2-progs](https://github.com/KoMiKoZa/jsHexen2-progs), unmodified, built
-with upstream's compiler (`flake.nix :: gamecode-jshexen2`, `jshexen2-hcc`),
-the same pinned compiler that has built our own `h2` and `portals` images since
-#796. The compiler is the same; the source differs, and so do the flags: our
+with Rust `hcc-js` (`flake.nix :: gamecode-jshexen2`). CI checks the
+result byte-for-byte against upstream `jshexen2-hcc`. Our own trees
+use the same Rust compiler but different sources and flags:
 `portals` is built with `-oi -on`, the variant with upstream's plain
 `-name Progs.src`. Unlike
 `0`–`2` this one names an author, because choosing whose code runs is the
@@ -712,7 +712,7 @@ point of it.
   entity state. The latch still keeps a campaign on the variant it began with.
 - **The audit (#162)** is recorded in `gamecode/README` under "The jsHexen2
   variant": the image is byte-identical to upstream's own compiler output,
-  and the build pins its sha256. A `jshexen2-hcc` bump now moves four pinned
+  and the build pins its sha256. A `jshexen2-hcc` bump must account for four pinned
   images, this one and `packages.gamecode`'s three, and needs one audit
   covering all of them.
 
@@ -936,10 +936,10 @@ it could **override the player**, 10–11 ways it could **degrade badly**, and
    unknown field produces `Con_Printf ("'%s' is not a field\n", ...)`
    (`pr_edict.c :: ED_ParseEdict()`) and is skipped, not a failure; `SAVEGAME_VERSION` is
    unchanged (`quakedef.h :: SAVEGAME_VERSION`, currently 5); and the `h2` tree deliberately
-   omits `-oi`/`-on` for exactly this reason (`flake.nix`, `packages.gamecode`'s `buildPhase` — the two `h2` `jshexen2-hcc` lines).
+   omits `-oi`/`-on` for exactly this reason (`flake.nix`, `packages.gamecode`'s `buildPhase` — the two `h2` `hcc-js` lines).
 
    *Aggravating*: the `portals` tree **is** built with `-oi -on`
-   (`flake.nix`, `packages.gamecode`'s `buildPhase` — the `portals` `jshexen2-hcc` line). The portals cross-load is therefore the one to test, and
+   (`flake.nix`, `packages.gamecode`'s `buildPhase` — the `portals` `hcc-js` line). The portals cross-load is therefore the one to test, and
    the one most likely to warn.
 
 9. **Demo playback across a progs change.** Demos replay recorded network

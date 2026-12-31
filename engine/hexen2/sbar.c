@@ -795,10 +795,6 @@ static void Sbar_SortFrags(void)
 
 static void FindColor (int slot, int *color1, int *color2)
 {
-	int		j;
-	int		top, bottom, done;
-	byte	*sourceA, *sourceB, *colorA, *colorB;
-
 	if (slot > cl.maxclients)
 		Sys_Error ("%s: slot > cl.maxclients", __thisfunc__);
 
@@ -808,41 +804,8 @@ static void FindColor (int slot, int *color1, int *color2)
 		return;
 	}
 
-	top = (cl.scores[slot].colors & 0xf0) >> 4;
-	bottom = (cl.scores[slot].colors & 15);
-
-	if (top > 10)
-		top = 0;
-	if (bottom > 10)
-		bottom = 0;
-
-	top -= 1;
-	bottom -= 1;
-
-	colorA = playerTranslation + 256 + color_offsets[(int)cl.scores[slot].playerclass-1];
-	colorB = colorA + 256;
-	sourceA = colorB + 256 + (top * 256);
-	sourceB = colorB + 256 + (bottom * 256);
-	done = 0;
-	for (j = 0; j < 256; j++, colorA++, colorB++, sourceA++, sourceB++)
-	{
-		if ((*colorA != 255) && !(done & 1))
-		{
-			if (top >= 0)
-				*color1 = *sourceA;
-			else
-				*color1 = *colorA;
-		//	done |= 1;
-		}
-		if ((*colorB != 255) && !(done & 2))
-		{
-			if (bottom >= 0)
-				*color2 = *sourceB;
-			else
-				*color2 = *colorB;
-		//	done |= 2;
-		}
-	}
+	CL_ScoreboardColors (playerTranslation + 256 + color_offsets[(int)cl.scores[slot].playerclass-1],
+			     cl.scores[slot].colors, color1, color2);
 }
 
 //==========================================================================

@@ -5,6 +5,8 @@
 #include "cl_hw.c"
 #undef net_message /* Undo the HW transport alias for MSG_BeginReading's default buffer. */
 #include <assert.h>
+#include <float.h>
+#include <math.h>
 #include <setjmp.h>
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
@@ -52,6 +54,8 @@ static entity_t *linked;
 extern jmp_buf parse_abort;
 extern char failure[512];
 static char diagnostic[1280];
+static char *dump_output;
+static int dump_calls, stop_dump;
 static int cancel_link;
 int con_ormask;
 static int print_mask, talk_count, cancel_print;
@@ -89,12 +93,16 @@ int Host_TryRemoveEfrags (entity_t *ent)
 void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
 	print_mask = con_ormask;
+	if (dump_output && ++dump_calls == stop_dump)
+		Host_EndGame ("dump cancelled");
 	if (cancel_print)
 		Host_EndGame ("print cancelled");
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(diagnostic, sizeof(diagnostic), fmt, ap);
 	va_end(ap);
+	if (dump_output)
+		q_strlcat (dump_output, diagnostic, 512);
 }
 
 
@@ -118,6 +126,51 @@ static int h2_packet(int command, int len)
 	if (!failed) assert(msg_badread && msg_readcount == len + 1);
 	else if (msg_badread) assert(strstr(diagnostic, "Bad server message"));
 	return !failed;
+}
+
+static void packet_dump (void)
+{
+	byte payload[] = {127, 'A', 0x80, '~'};
+	char output[512] = {0};
+	sizebuf_t saved = net_message;
+	net_message.data = payload;
+	dump_output = output;
+	int saved_shownet = cl_shownet.integer;
+	cl_shownet.integer = 2;
+	assert (h2_packet (svc_nop, 0));
+	assert (!strcmp (output, "------------------\n  0:svc_nop\n  0:END OF MESSAGE\n"));
+	double saved_time = realtime;
+	cl_shownet.integer = 1;
+	realtime = 0;
+	assert (h2_packet (svc_nop, 0));
+	output[0] = 0;
+	realtime = 1.125;
+	assert (h2_packet (svc_nop, 0));
+	assert (!strncmp (output, "Time: 1.12 Pck: 1 ", strlen ("Time: 1.12 Pck: 1 ")));
+	output[0] = 0;
+	realtime = DBL_MAX;
+	assert (h2_packet (svc_nop, 0));
+	char clock_text[512];
+	snprintf (clock_text, sizeof(clock_text), "Time: %.2f Pck: 1 ", DBL_MAX);
+	assert (!memcmp (output, clock_text, 127) && !strncmp (output + 127, "Ent: ", 5));
+	realtime = saved_time;
+	cl_shownet.integer = saved_shownet;
+	output[0] = 0;
+	assert (!h2_packet (svc_nop, sizeof(payload)));
+	assert (!strcmp (output,
+		"Illegible server message: 127 (0x7f) at offset 1\n"
+		"  previous message: svc_nop (1) at offset 0, 1 bytes\n"
+		"  packet is 5 bytes; showing 0..4\n"
+		"      0  01>7f 41 80 7e"
+		"                                 " "  ..A.~\n"));
+	output[0] = 0;
+	dump_calls = 0;
+	stop_dump = 6;
+	assert (!h2_packet (svc_nop, sizeof(payload)));
+	assert (dump_calls == 6 && strstr (output, "      0  01") && !strstr (output, ">7f"));
+	dump_output = NULL;
+	stop_dump = 0;
+	net_message = saved;
 }
 
 static int cancel_damage, damage_calls, damage_armor, damage_blood;
@@ -226,9 +279,12 @@ static void invalid_model (int js, int index)
 	assert(!h2_packet(svc_spawnstatic, net_message.cursize - 1));
 	assert(msg_readcount == 3 && !msg_badread && cl.num_statics == 1 && !linked);
 	assert(cl_static_entities[0].baseline.modelindex == index);
-	assert(strstr(diagnostic, "CL_ParseBaseline: bad modelindex"));
-	if (cl_protocol == 19)
-		assert(strstr(diagnostic, js ? "float angles" : "byte angles"));
+	const char *hint = cl_protocol != 19 ? "" : js
+		? "\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven."
+		: "\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19.";
+	char expected[192];
+	snprintf (expected, sizeof(expected), "CL_ParseBaseline: bad modelindex %d%s", index, hint);
+	assert (!strcmp (diagnostic, expected));
 	if (!js) {
 		MSG_BeginReading();
 		cl.num_statics = 0;
@@ -2071,6 +2127,40 @@ static void hw_recent_servers (void)
 	for (int i = 1; i < HW_MAX_SERVERS; i++) assert (!strcmp (list[i], full[i - 1]));
 }
 
+static void player_translation_indices (void)
+{
+	byte rows[12][256], indices[256];
+	for (int i = 0; i < 256; i++) {
+		rows[0][i] = (i & 1) ? 37 : 255;
+		rows[1][i] = (i & 2) && i < 250 ? 91 : 255;
+		for (int ramp = 1; ramp <= 10; ramp++)
+			rows[ramp + 1][i] = (byte)(i + ramp * 17);
+	}
+	for (int colors = 0; colors < 256; colors++) {
+		int top = colors >> 4, bottom = colors & 15;
+		int shirt = -1, pants = -1;
+		CL_ScoreboardColors (&rows[0][0], colors, &shirt, &pants);
+		assert (shirt == (top && top <= 10 ? rows[top + 1][255] : 37));
+		assert (pants == (bottom && bottom <= 10 ? rows[bottom + 1][247] : 91));
+		CL_PlayerTranslationIndices (indices, &rows[0][0], colors);
+		for (int i = 0; i < 256; i++) {
+			byte expected = i;
+			if (top && top <= 10 && rows[0][i] != 255)
+				expected = rows[top + 1][i];
+			if (bottom && bottom <= 10 && rows[1][i] != 255)
+				expected = rows[bottom + 1][i];
+			assert (indices[i] == expected);
+		}
+	}
+	int shirt = 23, pants = 42;
+	memset (rows[0], 255, sizeof(rows[0]));
+	CL_ScoreboardColors (&rows[0][0], 0x1a, &shirt, &pants);
+	assert (shirt == 23 && pants == rows[11][247]);
+	memset (rows[1], 255, sizeof(rows[1]));
+	CL_ScoreboardColors (&rows[0][0], 0, &shirt, &pants);
+	assert (shirt == 23 && pants == rows[11][247]);
+}
+
 static void hw_connect_packet (void)
 {
 	hwcl_handshake_t state = {0};
@@ -2123,6 +2213,10 @@ static void hw_connect_packet (void)
 	static const byte pair[] = "\004setinfo \"topcolor\" \"2\"\0\004setinfo \"bottomcolor\" \"11\"";
 	assert (message->cursize == sizeof(pair) && !memcmp (data, pair, sizeof(pair)));
 	message->cursize = 0;
+	HWCL_SetColors (-1);
+	static const byte raw[] = "\004setinfo \"topcolor\" \"15\"\0\004setinfo \"bottomcolor\" \"15\"";
+	assert (message->cursize == sizeof(raw) && !memcmp (data, raw, sizeof(raw)));
+	message->cursize = 0;
 	HWCL_SetPlayerClass (-2147483647 - 1);
 	HWCL_SetPlayerClass (2147483647);
 	static const byte extremes[] = "\004setinfo \"playerclass\" \"-2147483648\"\0"
@@ -2171,6 +2265,16 @@ static void hw_finish_signon (void)
 		assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
 		assert (!strcmp (diagnostic, stage < 2 ? "" : "HexenWorld signon complete: demo1.\n"));
 	}
+	/* Preserve a full legacy map name, including non-UTF-8 and percent bytes. */
+	memset (cl.mapname, 'x', sizeof(cl.mapname) - 1);
+	cl.mapname[0] = '\200';
+	cl.mapname[1] = '%';
+	cl.mapname[sizeof(cl.mapname) - 1] = 0;
+	queue.cursize = 0;
+	assert (!HWCL_TryFinishSignon (&queue, 7));
+	char announcement[96];
+	snprintf (announcement, sizeof(announcement), "HexenWorld signon complete: %s.\n", cl.mapname);
+	assert (!strcmp (diagnostic, announcement));
 	cl.worldmodel = world;
 	cls.signon = signon;
 	memcpy (cl.mapname, map, sizeof(map));
@@ -2784,6 +2888,21 @@ static void prediction_trace (void)
 	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8));
 	assert (!strcmp (diagnostic, "hwpred 2.0000 single ran -1 part -1 ack 14 out 18 org 4.000 -5.000 6.000 "
 			"off -1.000 2.000 3.000 srv 0.000 0.000 0.000 solids -1\n"));
+	hwcl_pred_result_t extremes = result;
+	extremes.origin[0] = -0.0f;
+	extremes.origin[1] = 1.0625f;
+	extremes.origin[2] = FLT_MAX;
+	assert (!HWCL_TryPredictionTrace (&pred, &extremes, players, 1, DBL_MAX, 18, 8));
+	char expected[1024];
+	snprintf (expected, sizeof(expected), "hwpred %.4f single ran -1 part -1 ack 14 out 18 "
+		"org %.3f %.3f %.3f off -1.000 2.000 3.000 srv 0.000 0.000 0.000 solids -1\n",
+		DBL_MAX, -0.0, 1.0625, (double)FLT_MAX);
+	assert (!strcmp (diagnostic, expected));
+	extremes.origin[0] = NAN;
+	extremes.origin[1] = -NAN;
+	extremes.origin[2] = INFINITY;
+	assert (!HWCL_TryPredictionTrace (&pred, &extremes, players, 1, -0.0, 18, 8));
+	assert (strstr (diagnostic, "hwpred -0.0000 single ") && strstr (diagnostic, " org nan -nan inf off "));
 	/* A packet may acknowledge a different command than the last accepted
 	 * predictor sample. Stale error components must not leak into the log. */
 	pred.error[0] = -1.25f;
@@ -3425,6 +3544,7 @@ int main (void)
 	damage_messages ();
 	reliable_commands ();
 	hw_handshake_deadlines ();
+	player_translation_indices ();
 	hw_connect_packet ();
 	hw_recent_servers ();
 	hw_connectionless_replies ();
@@ -3449,6 +3569,7 @@ int main (void)
 	weapon_pose ();
 	camera_pose ();
 	player_view_baseline ();
+	packet_dump ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];
 		for (int opt = 0; opt <= 1; opt++) {

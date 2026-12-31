@@ -616,7 +616,6 @@ extern	byte	player_8bit_texels[MAX_PLAYER_CLASS][620*245];
 
 void R_TranslatePlayerSkin (int playernum)
 {
-	int		top, bottom;
 	byte		translate[256];
 	unsigned int	translate32[256];
 	unsigned int	i, j;
@@ -628,7 +627,6 @@ void R_TranslatePlayerSkin (int playernum)
 	int		inwidth, inheight;
 	byte		*inrow;
 	unsigned int	frac, fracstep;
-	byte		*sourceA, *sourceB, *colorA, *colorB;
 	int		playerclass = (int)cl.scores[playernum].playerclass;
 	int		s;
 //	char		texname[20];
@@ -638,31 +636,8 @@ void R_TranslatePlayerSkin (int playernum)
 	if (!model || !model->path_id || playerclass < 1 || playerclass > MAX_PLAYER_CLASS)
 		return;
 
-	for (i = 0; i < 256; i++)
-		translate[i] = i;
-
-	top = (cl.scores[playernum].colors & 0xf0) >> 4;
-	bottom = (cl.scores[playernum].colors & 15);
-
-	if (top > 10)
-		top = 0;
-	if (bottom > 10)
-		bottom = 0;
-
-	top -= 1;
-	bottom -= 1;
-
-	colorA = playerTranslation + 256 + color_offsets[playerclass-1];
-	colorB = colorA + 256;
-	sourceA = colorB + 256 + (top * 256);
-	sourceB = colorB + 256 + (bottom * 256);
-	for (i = 0; i < 256; i++, colorA++, colorB++, sourceA++, sourceB++)
-	{
-		if (top >= 0 && (*colorA != 255))
-			translate[i] = *sourceA;
-		if (bottom >= 0 && (*colorB != 255))
-			translate[i] = *sourceB;
-	}
+	CL_PlayerTranslationIndices (translate, playerTranslation + 256 + color_offsets[playerclass-1],
+				     cl.scores[playernum].colors);
 
 	//
 	// locate the original skin pixels

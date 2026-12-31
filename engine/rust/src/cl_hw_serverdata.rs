@@ -8,10 +8,11 @@
 
 use core::ffi::{c_char, c_int};
 
+use crate::cl_colors::color_components;
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
-use crate::packet_error::{Disposition, Host_PacketError};
+use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_PacketError};
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -251,6 +252,21 @@ pub(crate) unsafe fn next_precache(
     None
 }
 
+// Validate the complete candidate, even when its decoration takes it past
+// MAX_QPATH. The longest form is skins/<63 bytes>.pcx plus the terminator.
+pub(crate) const DOWNLOAD_PATH_LEN: usize = 6 + 63 + 4 + 1;
+
+#[forbid(unsafe_code)]
+pub(crate) fn download_path(
+    path: &mut [u8; DOWNLOAD_PATH_LEN], prefix: &[u8], name: &[u8], suffix: &[u8],
+) {
+    let mut out = ByteWriter { buf: path, len: 0 };
+    out.put(prefix);
+    out.put(name);
+    out.put(suffix);
+    out.put(b"\0");
+}
+
 /// # Safety
 /// The finalized table holds `count` terminated rows throughout the walk.
 /// The transfer, queue and server count stay live across checked callbacks.
@@ -263,7 +279,7 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
     cleanup: Option<unsafe extern "C" fn()>,
     load: unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int,
 ) -> c_int {
-    let mut sound = core::mem::MaybeUninit::<[u8; 70]>::uninit();
+    let mut sound = [0; DOWNLOAD_PATH_LEN];
     // SAFETY: the cursor borrow ends before lookup or any host callback.
     unsafe { (*file).list = list };
     let mut requested = 0;
@@ -273,15 +289,11 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
             if unsafe { *name } == b'*' as c_char { continue; }
             name
         } else {
-            // Keep the full prefixed row so overlong names are rejected,
-            // never truncated to a different file.
-            let dst = sound.as_mut_ptr().cast::<u8>();
-            // SAFETY: disjoint writes fill all 70 bytes, including the row NUL.
-            unsafe {
-                core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
-                core::ptr::copy_nonoverlapping(name.cast(), dst.add(6), 64);
-            }
-            dst.cast()
+            // SAFETY: the finalized row is terminated. Copy only its live
+            // prefix and release the table borrow before the checked lookup.
+            let row = unsafe { core::ffi::CStr::from_ptr(name) };
+            download_path(&mut sound, b"sound/", row.to_bytes(), b"");
+            sound.as_ptr().cast()
         };
         // SAFETY: both paths stay live through synchronous validation and submission.
         let result = unsafe { HWCL_TryCheckDownload(path, file, message, &mut requested) };
@@ -587,27 +599,14 @@ pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
     1
 }
 
-fn color_components(packed: c_int) -> (c_int, c_int) {
-    ((packed >> 4) & 15, packed & 15)
-}
-
-// Build from the terminator back so even INT_MIN needs no scratch copy.
-#[forbid(unsafe_code)]
-fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
-    let value = value.into();
-    let mut start = dst.len();
-    let mut n = value.unsigned_abs();
-    loop {
-        start -= 1;
-        dst[start] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 { break; }
-    }
-    if value < 0 {
-        start -= 1;
-        dst[start] = b'-';
-    }
-    start
+/// # Safety
+/// The client owns the live reliable queue. Only fixed setinfo and signon
+/// labels may be used; quoted playerclass is the longest complete command.
+unsafe fn send_numbers(message: *mut crate::sizebuf::SizeBufC, fields: &[(&[u8], c_int)], tail: &[u8]) {
+    let mut text = [0; b"setinfo \"playerclass\" \"-2147483648\"\0".len()];
+    let line = numeric_report(&mut text, fields, tail, b"");
+    // SAFETY: the terminated stack suffix survives both writes.
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr().cast()) };
 }
 
 /// # Safety
@@ -616,14 +615,8 @@ unsafe fn set_info_number(prefix: &[u8], value: c_int) {
     // SAFETY: check the live channel before formatting each command.
     let message = unsafe { HWCL_ReliableMessage() };
     if message.is_null() { return; }
-    const END: usize = b"setinfo \"playerclass\" \"".len() + 11;
-    let mut line = [0u8; END + 2];
-    line[END] = b'"';
-    let digits = prepend_decimal(&mut line[..END], value);
-    let start = digits - prefix.len();
-    line[start..digits].copy_from_slice(prefix);
-    // SAFETY: the local command ends in a quote and NUL and survives both writes.
-    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line[start..].as_ptr().cast()) };
+    // SAFETY: the live channel accepts one quoted class or color.
+    unsafe { send_numbers(message, &[(prefix, value)], b"\"") };
 }
 
 /// # Safety
@@ -1297,18 +1290,10 @@ unsafe fn send_signon(
         SignonStep::Prespawn => b"prespawn ",
         SignonStep::Begin => b"begin ",
     };
-    const END: usize = b"soundlist ".len() + 11 + 1 + 11;
-    let mut reply = [0u8; END + 1];
-    let mut end = END;
-    if !matches!(step, SignonStep::Begin) {
-        end = prepend_decimal(&mut reply[..end], offset) - 1;
-        reply[end] = b' ';
-    }
-    let digits = prepend_decimal(&mut reply[..end], server);
-    let start = digits - prefix.len();
-    reply[start..digits].copy_from_slice(prefix);
-    // SAFETY: the final NUL is untouched and the stack command outlives submission.
-    unsafe { crate::msg_io::MSG_WriteStringCmd(message, reply[start..].as_ptr().cast()) };
+    let fields: [(&[u8], c_int); 2] = [(prefix, server), (b" ", offset)];
+    let count = if matches!(step, SignonStep::Begin) { 1 } else { 2 };
+    // SAFETY: the packet thread owns the queue; only begin omits the offset.
+    unsafe { send_numbers(message, &fields[..count], b"") };
 }
 
 // Only phase transitions update the plaque. List continuations use send_signon

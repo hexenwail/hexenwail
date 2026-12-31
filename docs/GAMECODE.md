@@ -1,8 +1,8 @@
 # Gamecode (`progs.dat`) — building, installing, precedence
 
 `gamecode/` holds the HexenC sources for the Hexen II game logic. A HexenC
-compiler turns them into the progs bytecode the server VM runs: upstream
-jsHexen2-hcc for Hexen II and Portal of Praevus (#796), the frozen `hcc-hw` for
+compiler turns them into the progs bytecode the server VM runs: Rust
+`hcc-js` for Hexen II and Portal of Praevus, the frozen `hcc-hw` for
 HexenWorld and Siege. This document covers
 the `gamecode` flake output added under `uhexen2-zmb3`: how to build it, how to
 install the result, what it overrides, and what is still undecided.
@@ -33,16 +33,17 @@ nothing. See [Shipping](#shipping-in-the-release-bundle) and
 nix build .#gamecode
 ```
 
-Needs only `.#jshexen2-hcc` and `.#hcc-hw`; no SDL, GL or codecs. A few
-seconds per tree.
+Needs `.#hcc-js` and `.#hcc-hw`, plus `.#jshexen2-hcc` for checks;
+no SDL, GL or codecs. A few seconds per tree.
 
-`h2` (`progs.dat`, `progs2.dat`) and `portals` are compiled by upstream
-[jsHexen2-hcc](https://github.com/KoMiKoZa/jsHexen2-hcc), pinned in `flake.nix` and consumed as-is
-(#796): one compiler for the single-player gamecode, maintained upstream, with
-our findings reported there (#792) rather than ported into our fork's `hcc`.
-It runs from inside each tree, because `-src` would put the path into every
+`hcc-js` is a release-only profile for `h2` (`progs.dat`, `progs2.dat`),
+`portals` and the unmodified jsHexen2 variant. It reproduces the image
+stamp of [jsHexen2-hcc](https://github.com/KoMiKoZa/jsHexen2-hcc) (#796).
+The gamecode check builds `h2` and `portals` again with that pinned compiler
+in a separate directory, checks byte equality and audits upstream warnings.
+CI also compares the variant. Run inside each tree because `-src` would put the path into every
 function's file name in the image. The build pins the three images' sha256s
-and fails on any compiler warning not in its allowlist; both lists, and why
+and fails on any change to its upstream warning allowlist; both lists, and why
 each allowed warning is benign or tracked, are in `flake.nix`'s
 `packages.gamecode` and the 2026-12-13 `gamecode/README` entry. Any `h2` or
 `portals` source edit therefore updates the pins, after checking what the new
@@ -58,8 +59,8 @@ The standalone Rust `hcc` and `dhcc` ship in `.#utils` beside `jshexen2-hcc`.
 Their language and bytecode remain frozen for mods that need what upstream lacks (version 7
 progs, `dhcc`, `-os`, `-dumpaliases`, and the language additions listed in
 `utils/hcc/README`, such as field-typed locals and `#1` builtins).
-`jshexen2-hcc` is the recommended compiler: it builds what we ship, so a mod
-built with it gets the code generation our images have. New compiler findings
+`jshexen2-hcc` is the recommended mod compiler and the reference for
+single-player code generation. New compiler findings
 are reported upstream (#792) rather than added to `hcc`. HexenWorld
 and Siege are built by `hcc-hw`, the Rust port of the #706 code generator.
 

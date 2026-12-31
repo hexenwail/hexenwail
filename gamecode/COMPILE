@@ -1,7 +1,7 @@
 In order to compile the hcode (the HexenC *.hc files) into the progs.dat
-files, you need a HexenC compiler.  Since 2026-12-13 (GitHub #796) the
-bundled Hexen II and Portal of Praevus gamecode is built with upstream
-jsHexen2-hcc (https://github.com/KoMiKoZa/jsHexen2-hcc), which `nix build
+files, you need a HexenC compiler. The bundled single-player images use
+Rust hcc-js (`nix build .#hcc-js`). To reproduce them manually, use the
+reference jsHexen2-hcc (https://github.com/KoMiKoZa/jsHexen2-hcc), which `nix build
 .#utils` installs as jshexen2-hcc.  Our own hcc and dhcc (utils/hcc)
 still ship, frozen except for crash fixes, for mods that need what
 upstream lacks (version 7 progs, -os, dhcc); hcc builds these trees too,
