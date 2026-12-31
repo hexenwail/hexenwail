@@ -36,8 +36,8 @@ extern "C" {
 }
 
 extern "C" {
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
+use crate::libc_ffi::Sys_Error;
 
 static mut BOX: BoxHull = BoxHull::EMPTY;
 // SAFETY: BOX has a fixed address for the lifetime of the retained hull.

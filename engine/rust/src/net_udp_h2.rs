@@ -20,7 +20,7 @@ use crate::net_udp_socket::ioctl;
 #[cfg(feature = "net_win_h2")]
 use crate::net_win_h2 as wins;
 
-use crate::libc_ffi::{COM_CheckParm, strcpy, strncpy};
+use crate::libc_ffi::{COM_CheckParm, strcpy, strncpy, Sys_Error};
 macro_rules! driver_fn {
     ($name:literal) => {{
         if cfg!(feature = "net_win_h2") {
@@ -57,7 +57,6 @@ extern "C" {
     static mut tcpipAvailable: c_int;
     static mut my_tcpip_address: [c_char; 64];
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
 
 extern "system" {

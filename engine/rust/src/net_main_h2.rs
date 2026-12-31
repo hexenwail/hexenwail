@@ -30,8 +30,8 @@ extern "C" {
     static mut net_activeconnections: c_int;
     static mut net_driverlevel: c_int;
     fn Sys_DoubleTime() -> f64;
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
+use crate::libc_ffi::Sys_Error;
 
 mod pool {
     #![forbid(unsafe_code)]
