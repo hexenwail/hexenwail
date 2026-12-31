@@ -24,14 +24,12 @@ use core::ptr::{null, null_mut};
 
 use crate::{Buf, Text as Str};
 use crate::Handle;
-use crate::libc_ffi::{fclose, fflush};
+use crate::libc_ffi::{fclose, fflush, free, malloc};
 const FILE: c_int = 1;
 const DIRECTORY: c_int = 2;
 use crate::print_flags::PRINT_TERMONLY as TERM;
 
 extern "C" {
-    fn malloc(size: usize) -> Handle;
-    fn free(ptr: Handle);
     fn exit(status: c_int) -> !;
     fn getenv(key: Str) -> Buf;
     fn getcwd(dst: Buf, size: usize) -> Buf;

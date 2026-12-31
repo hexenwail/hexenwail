@@ -151,7 +151,7 @@ extern "C" {
     fn Sys_FindNextFile(ctx: *mut FindC) -> *const c_char;
 }
 
-use crate::libc_ffi::fclose;
+use crate::libc_ffi::{fclose, free, malloc};
 extern "C" {
     // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
@@ -159,8 +159,6 @@ extern "C" {
     fn fread(ptr: *mut c_void, size: usize, n: usize, f: *mut c_void) -> usize;
     fn fseek(f: *mut c_void, off: c_long, whence: c_int) -> c_int;
     fn ftell(f: *mut c_void) -> c_long;
-    fn malloc(size: usize) -> *mut c_void;
-    fn free(ptr: *mut c_void);
 }
 
 #[cfg(feature = "quakefs")]
