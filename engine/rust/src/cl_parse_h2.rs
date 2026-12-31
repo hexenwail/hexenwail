@@ -301,8 +301,7 @@ impl Presentation {
 // precede userinfo, in which case the caller supplies the paladin fallback.
 // Leave dirty set until the renderer has actually rebuilt the translation.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_ProjectPlayer"]
-extern "C" fn project_player(player: &mut Presentation, score: &mut Score, fallback: i32) {
+fn project_player(player: &mut Presentation, score: &mut Score, fallback: i32) {
     if player.class == 0 {
         player.set_class(fallback);
     }
@@ -3158,15 +3157,37 @@ unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32
 /// # Safety
 /// Call during HW signon on the client thread with exclusive access to the
 /// cleared client, an initialized map hunk and active host error recovery.
+/// Supply a successfully decoded serverdata record with terminated names,
+/// a separate 32-player presentation table and writable server view index.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryAllocScores"]
-unsafe extern "C" fn try_alloc_hw_scores() -> i32 {
+#[export_name = "HWCL_TryInstallSignon"]
+unsafe extern "C" fn try_install_signon(
+    data: *const crate::cl_hw_serverdata::ServerData, players: *mut [Presentation; 32],
+    server_view: *mut i32, requested_class: i32,
+) -> i32 {
     const CLIENTS: usize = 32;
-    // SAFETY: HW serverdata owns the cleared client and the map hunk.
+    // SAFETY: only the terminated prefixes of the stack strings are initialized.
+    // No presentation or scoreboard borrow spans the checked hunk allocation.
     unsafe {
+        q_strlcpy(F.level, (&raw const (*data).levelname).cast(), 40);
+        q_strlcpy(F.mod_name, (&raw const (*data).gamedir).cast(), 128);
         *F.maxclients = CLIENTS as i32;
-        allocate_table(F.scores, CLIENTS, c"hw_scores")
+        checked!(allocate_table(F.scores, CLIENTS, c"hw_scores"));
     }
+    // SAFETY: the decoded slot is seven bits. Only real player slots index
+    // the two tables; the initial view still follows the wire slot plus one.
+    unsafe {
+        let slot = (*data).player;
+        *F.gametype = 1; // GAME_DEATHMATCH
+        *F.viewheight = 50.0;
+        *F.crouch = 50.0;
+        *F.viewentity = slot + 1;
+        *server_view = slot + 1;
+        if let Some(player) = (&mut *players).get_mut(slot as usize) {
+            project_player(player, &mut *(*F.scores).add(slot as usize), requested_class);
+        }
+    }
+    0
 }
 
 macro_rules! invoke {

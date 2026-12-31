@@ -120,9 +120,8 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern int HWCL_TryAllocScores (void);
-extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
-		int fallback);
+extern int HWCL_TryInstallSignon (const hwcl_serverdata_t *data,
+		hwcl_player_presentation_t *players, int *server_view, int requested_class);
 extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
@@ -323,16 +322,8 @@ static void HWCL_ParseServerData (void)
 	hwcl_players_seen = 0;
 	HWCL_ResetPrediction (data.spectator);
 	hwcl_playernum = data.player;
-	q_strlcpy (cl.levelname, data.levelname, sizeof(cl.levelname));
-	q_strlcpy (cl.mod_name, data.gamedir, sizeof(cl.mod_name));
-	Host_Propagate (HWCL_TryAllocScores ());
-	cl.gametype = GAME_DEATHMATCH;
-	cl.viewheight = cl.crouch = 50;
-	cl.viewentity = hwcl_playernum + 1;
-	hwcl_server_state.viewentity = cl.viewentity;
-	if (hwcl_playernum >= 0 && hwcl_playernum < HWCL_MAX_CLIENTS)
-		HWCL_ProjectPlayer (&hwcl_player_presentation[hwcl_playernum],
-				&cl.scores[hwcl_playernum], (int)cl_playerclass.value);
+	Host_Propagate (HWCL_TryInstallSignon (&data, hwcl_player_presentation,
+			&hwcl_server_state.viewentity, (int)cl_playerclass.value));
 
 	Con_Printf ("HexenWorld protocol %d, game %s, level %s (player %d%s).\n",
 			hwcl_protocol, data.gamedir, data.levelname, data.player,

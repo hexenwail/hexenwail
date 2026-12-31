@@ -1591,11 +1591,24 @@ static void hw_appearance (void)
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
 	extern int cancel_scores;
 	scoreboard_t previous;
+	hwcl_serverdata_t data = {.gamedir = "siege", .player = 31};
+	int view = -1;
+	memset (data.levelname, 'x', sizeof(data.levelname) - 1);
 	cl.scores = &previous;
 	cancel_scores = 1;
-	assert (HWCL_TryAllocScores () == 3 && cl.scores == &previous);
+	assert (HWCL_TryInstallSignon (&data, p, &view, 4) == 3);
+	assert (cl.scores == &previous && view == -1);
 	cancel_scores = 0;
-	assert (!HWCL_TryAllocScores () && cl.maxclients == HWCL_MAX_CLIENTS);
+	assert (!HWCL_TryInstallSignon (&data, p, &view, 4));
+	assert (view == 32 && cl.viewentity == view && cl.scores[31].playerclass == 4);
+	assert (cl.gametype == GAME_DEATHMATCH && cl.viewheight == 50 && cl.crouch == 50);
+	assert (!strcmp (cl.mod_name, "siege") && strlen (cl.levelname) == sizeof(cl.levelname) - 1);
+	data.player = 32;
+	assert (!HWCL_TryInstallSignon (&data, p, &view, 3));
+	assert (view == 33 && cl.viewentity == view);
+	for (int i = 0; i < HWCL_MAX_CLIENTS; i++) assert (!cl.scores[i].playerclass);
+	data.player = 2;
+	assert (!HWCL_TryInstallSignon (&data, p, &view, 4) && cl.maxclients == HWCL_MAX_CLIENTS);
 	scoreboard_t *scores = cl.scores;
 	assert (scores && scores != &previous && !scores[HWCL_MAX_CLIENTS - 1].frags);
 
@@ -1638,7 +1651,6 @@ static void hw_appearance (void)
 	assert (HWCL_TryProjectPacket (&early, 6, &hwcl_player_presentation[1], 1, &packet, true, &reset) == 0);
 	assert (early.skinnum == 9);
 	assert (!hwcl_player_presentation[1].translation_dirty && early.colormap[sizeof(colors) - 1] == 0);
-	HWCL_ProjectPlayer (&hwcl_player_presentation[2], &scores[2], 4);
 	entity_t local = {0};
 	cl.model_precache[301] = NULL;
 	assert (HWCL_TryProjectPacket (&local, 7, &hwcl_player_presentation[2], 2, &packet, true, &reset) == 0);

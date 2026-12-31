@@ -453,9 +453,9 @@ pub(crate) unsafe fn userinfo(mut p: *const c_char,
 // string may borrow MSG_ReadString's scratch buffer after the next read.
 #[repr(C)]
 pub struct ServerData {
-    gamedir: [c_char; 64],
-    levelname: [c_char; 1024],
-    player: c_int,
+    pub(crate) gamedir: [c_char; 64],
+    pub(crate) levelname: [c_char; 1024],
+    pub(crate) player: c_int,
     spectator: c_int,
 }
 
