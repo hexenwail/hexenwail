@@ -233,8 +233,8 @@ extern "C" {
 use crate::cvar::{Cvar_FindVar, Cvar_SetQuick, Cvar_VariableValue};
 #[cfg(not(feature = "cvar"))]
 extern "C" {
-    fn Cvar_FindVar(name: *const c_char) -> *mut u8;
-    fn Cvar_SetQuick(var: *mut u8, value: *const c_char);
+    fn Cvar_FindVar(name: *const c_char) -> *mut crate::cvar::CvarC;
+    fn Cvar_SetQuick(var: *mut crate::cvar::CvarC, value: *const c_char);
     fn Cvar_VariableValue(name: *const c_char) -> c_float;
 }
 #[cfg(feature = "info_str")]
