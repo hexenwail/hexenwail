@@ -12,9 +12,7 @@ use super::{edict_to_prog, server::trig, steps, Actor, Point, Trace, VmResult};
 use crate::movement::{length_f32, STEP_SIZE};
 use core::ffi::c_int;
 
-extern "C" {
-    fn World_SvTime() -> f64;
-}
+use crate::libc_ffi::World_SvTime;
 
 fn heading(y: f32, x: f32) -> f64 {
     // SAFETY: Scalar libm call with the engine's double ABI.

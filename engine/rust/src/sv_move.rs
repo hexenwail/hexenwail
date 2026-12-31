@@ -104,10 +104,10 @@ struct TraceGlobals {
     ent: *mut c_int,
 }
 
+use crate::libc_ffi::World_GlobalSelf;
 extern "C" {
     static pr_globals: *mut f32;
 
-    fn World_GlobalSelf() -> *mut c_int;
     fn World_TraceGlobals(out: *mut TraceGlobals);
 
     // sv_move.c's diagnostics (see the header)

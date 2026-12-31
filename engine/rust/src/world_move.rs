@@ -53,10 +53,9 @@ const CONTENTS_CURRENT_0: c_int = -9;
 const CONTENTS_CURRENT_DOWN: c_int = -14;
 use crate::print_flags::PRINT_DEVEL;
 
-use crate::libc_ffi::{CON_Printf, PR_GetString};
+use crate::libc_ffi::{CON_Printf, PR_GetString, World_SvTime};
 extern "C" {
     static pr_edict_size: c_int;
-    fn World_SvTime() -> f64;
     fn World_SvWorldModel() -> *mut u8;
 }
 

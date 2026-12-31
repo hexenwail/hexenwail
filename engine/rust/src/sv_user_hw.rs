@@ -82,10 +82,6 @@ extern "C" {
     fn SvUserHw_PlayerPostThink() -> c_int;
     fn World_SvEdicts() -> *mut u8;
     fn World_SvWorldModel() -> *mut u8;
-    fn World_SvTime() -> f64;
-    fn World_GlobalSelf() -> *mut c_int;
-    fn World_GlobalOther() -> *mut c_int;
-    fn World_GlobalTime() -> *mut f32;
     fn Phys_FrameTimeGlobal() -> *mut f32;
 
     static mut net_drop: c_int;
@@ -94,7 +90,7 @@ extern "C" {
     static mut sv_player: *mut u8;
     static mut SpectatorThink: c_int;
 }
-use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT};
+use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
 
 #[forbid(unsafe_code)]
 mod replay {
