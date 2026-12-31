@@ -54,24 +54,21 @@ pub struct Clock {
     pub server_time_offset: f64,
 }
 
+/// # Safety
+/// Own the active MSG reader at the time sample and a disjoint client clock.
+#[cfg(all(feature = "cl_parse_h2", any(feature = "cl_entities_hw", feature = "cl_hw_serverdata")))]
+#[export_name = "HWCL_ReadServerTime"]
+pub(crate) unsafe extern "C" fn read_server_time(clock: &mut Clock, now: f64) {
+    // SAFETY: a short float yields zero and sets the reader's sticky error.
+    let server_time = unsafe { crate::msg_io::MSG_ReadFloat() };
+    // Siege resync changes only the offset, never the entity timebase.
+    clock.server_time_offset = f64::from(server_time) - now;
+}
+
 #[cfg(feature = "cl_entities_hw")]
 mod hw {
     use super::{push_pose, Clock};
     type Vec3 = [f32; 3];
-
-    /// # Safety
-    /// On the client thread, own the selected MSG reader as for `MSG_ReadChar`
-    /// at the server-time payload. Supply one initialized, exclusive clock
-    /// disjoint from the packet and reader state for the call.
-    #[cfg(feature = "cl_parse_h2")]
-    #[no_mangle]
-    unsafe extern "C" fn HWCL_ReadServerTime(clock: &mut Clock, now: f64) {
-        // SAFETY: The exclusive reader bounds the float without callbacks;
-        // on truncation it returns zero and leaves the sticky error for C.
-        let server_time = unsafe { crate::msg_io::MSG_ReadFloat() };
-        // Siege resync changes only the offset, never the entity timebase.
-        clock.server_time_offset = f64::from(server_time) - now;
-    }
 
     #[no_mangle]
     extern "C" fn HWCL_LatchFrame(

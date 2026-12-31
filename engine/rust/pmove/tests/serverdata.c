@@ -66,6 +66,11 @@ static void checkpoint (int protocol, int variant, int prefixes)
 	hash = UINT64_C(14695981039346656037);
 }
 
+#ifndef ORIGINAL
+static char announcement[112];
+static int cancel_announcement;
+#endif
+
 /* Stop exactly where the original would disconnect, fail the mount, or
  * clear the map. Compare both cursor positions, not just the final one. */
 static int check (sizebuf_t *buf)
@@ -99,11 +104,19 @@ static int check (sizebuf_t *buf)
 	}
 #else
 	MSG_BeginReadingFrom (buf);
-	result = HWCL_ReadServerHeader (&data, &protocol, &count);
+	announcement[0] = 0;
+	if (HWCL_TryReadServerHeader (&data, &protocol, &count, &result)) return 1;
+	char expected[112] = {0};
+	if (!result)
+		snprintf (expected, sizeof(expected), "HexenWorld server returned unsupported protocol %d.\n", protocol);
+	if (strcmp (announcement, expected)) return 1;
 	if (result == 1) {
 		if (msg_badread) return 1;
 		header_bytes = msg_readcount;
-		ready = HWCL_ReadServerPlayer (&data, protocol);
+		if (HWCL_TryReadServerPlayer (&data, protocol)) return 1;
+		ready = !msg_badread;
+		snprintf (expected, sizeof(expected), "HexenWorld server set the gamedir to %s\n", data.gamedir);
+		if (strcmp (announcement, expected)) return 1;
 		/* The frozen C digest includes two redundant copies only for
 		 * protocols that actually carried a movevars snapshot. */
 		if (protocol >= 25) {
@@ -158,41 +171,88 @@ static int live_overrides (void)
 	return 0;
 }
 
+void Sys_Error (const char *fmt, ...)
+{
+	fprintf (stderr, "unexpected queue error: %s\n", fmt);
+	abort ();
+}
+
+void CON_Printf (unsigned flags, const char *fmt, ...)
+{
+	(void)flags;
+	fprintf (stderr, "unexpected console diagnostic: %s\n", fmt);
+	abort ();
+}
+
+static int offset_errors;
+int Host_TryPacketPrint (const char *text)
+{
+	if (!strcmp (text, "HexenWorld sound list offset out of range.\n")) offset_errors++;
+	else q_strlcpy (announcement, text, sizeof(announcement));
+	return cancel_announcement ? 3 : 0;
+}
+
+static int cancelled_serverdata (void)
+{
+	byte wire[] = {27,0,0,0, 7,0,0,0, 'h','w',0, 2,'x',0};
+	sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = sizeof(wire) };
+	hwcl_serverdata_t data = { .player = -1 };
+	int protocol, count = -1, status = -1;
+	movevars_t before = movevars;
+	cancel_announcement = 1;
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_TryReadServerHeader (&data, &protocol, &count, &status) != 3 ||
+	    msg_readcount != 4 || count != -1 || status != -1) return 1;
+	wire[0] = 24;
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_TryReadServerHeader (&data, &protocol, &count, &status) || status != 1 ||
+	    HWCL_TryReadServerPlayer (&data, protocol) != 3 || msg_readcount != 11 ||
+	    data.player != -1 || memcmp (&movevars, &before, sizeof(before))) return 1;
+	cancel_announcement = 0;
+	return 0;
+}
+
 static int precache_lists (void)
 {
 	char names[5][MAX_QPATH] = {"reserved", "keep", "", "", "guard"};
+	int count = 1, dirty = 0, end;
+	const hwcl_precache_list_t lists[2] = {{names, 4, &count}};
 	byte wire[] = {1,0,0,0, 'a',0, 'b',0, 'c',0, 0, 3,0,0,0, 1};
 	sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire) };
-	char reply[40];
+	static const byte expected[] = "\004soundlist 7 3";
+	byte data[sizeof(expected)];
+	sizebuf_t queue = { .data = data, .maxsize = sizeof(data) };
 	/* A completed name survives a later truncation. The short offset is
 	 * rejected, whereas an incomplete string or trailer stops the chunk. */
 	for (int cut = 0; cut < 15; ++cut) {
 		names[2][0] = names[3][0] = 0;
 		buf.cursize = cut;
 		MSG_BeginReadingFrom (&buf);
-		int end = HWCL_ReadPrecacheList (names, 4, 1, 1, NULL, 7, reply);
+		if (HWCL_TryPrecacheList (lists, 0, 26, &dirty, 7, &queue, &end)) return 1;
 		int cursor = cut < 4 ? 0 : cut > 11 ? 11 : cut;
-		if (end != (cut < 4 ? -1 : 0) || !msg_badread || msg_readcount != cursor ||
+		if (queue.cursize || end != (cut < 4 ? -1 : 0) || !msg_badread || msg_readcount != cursor ||
 		    strcmp (names[2], cut >= 6 ? "a" : "") || strcmp (names[3], cut >= 8 ? "b" : ""))
 			return 1;
 	}
 	buf.cursize = sizeof(wire);
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_ReadPrecacheList (names, 4, 1, 1, NULL, 7, reply) || strcmp (reply, "soundlist 7 3") ||
+	if (HWCL_TryPrecacheList (lists, 0, 26, &dirty, 7, &queue, &end) || end ||
+	    queue.cursize != sizeof(expected) || memcmp (data, expected, sizeof(expected)) ||
 	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[1], "keep") ||
 	    strcmp (names[2], "a") || strcmp (names[3], "b"))
 		return 1;
+	queue.cursize = 0;
 	wire[0] = 3;
 	wire[11] = 0;
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_ReadPrecacheList (names, 4, 1, 1, NULL, 7, reply) != 4 || *reply ||
+	if (HWCL_TryPrecacheList (lists, 0, 26, &dirty, 7, &queue, &end) || end != 4 || queue.cursize ||
 	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[4], "guard"))
 		return 1;
 	const unsigned offsets[] = {4, 0x7fffffff, 0x80000000, 0xffffffff};
 	for (size_t i = 0; i < sizeof(offsets)/sizeof(offsets[0]); ++i) {
 		for (int j = 0; j < 4; ++j) wire[j] = offsets[i] >> (8 * j);
 		MSG_BeginReadingFrom (&buf);
-		if (HWCL_ReadPrecacheList (names, 4, 1, 1, NULL, 7, reply) != -1 ||
+		if (HWCL_TryPrecacheList (lists, 0, 26, &dirty, 7, &queue, &end) || end != -1 || queue.cursize ||
 		    msg_badread || msg_readcount != 4)
 			return 1;
 	}
@@ -204,13 +264,29 @@ static int precache_lists (void)
 	classic[MAX_QPATH + 4] = 1;
 	buf.data = classic;
 	buf.maxsize = buf.cursize = sizeof(classic);
-	reply[0] = 'x';
 	MSG_BeginReadingFrom (&buf);
-	if (HWCL_ReadPrecacheList (names, 4, 0, 1, NULL, 7, reply) != 2 || *reply ||
+	if (HWCL_TryPrecacheList (lists, 0, 25, &dirty, 7, &queue, &end) || end != 2 || queue.cursize ||
+	    dirty || offset_errors != 8 ||
 	    msg_badread || MSG_ReadByte () != 1 || strcmp (names[0], "reserved") ||
 	    memcmp (names[1], classic, MAX_QPATH - 1) || names[1][MAX_QPATH - 1])
 		return 1;
 	return 0;
+}
+
+static const char *expected_line;
+static int logged, spawning;
+
+int Host_TryPacketDebug (const char *text)
+{
+	const char prefix[] = "HexenWorld server command: ";
+	logged++;
+	return strncmp (text, prefix, sizeof(prefix) - 1) || strcmp (text + sizeof(prefix) - 1, expected_line);
+}
+
+int Host_TryLoadingStatus (const char *text)
+{
+	spawning++;
+	return logged != 1 || strcmp (text, "Spawning");
 }
 
 static int signon_commands (void)
@@ -233,18 +309,23 @@ static int signon_commands (void)
 		memcpy (wire, cases[i].line, n);
 		wire[n] = 1;
 		sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = n + 1 };
-		const char *text = NULL;
+		byte data[64];
+		sizebuf_t queue = { .data = data, .maxsize = sizeof(data) };
+		hwcl_signon_action_t action;
+		expected_line = cases[i].line;
+		logged = spawning = 0;
 		MSG_BeginReadingFrom (&buf);
-		if (HWCL_ReadSignonCommand (&text) != cases[i].action || !text ||
-		    strcmp (text, cases[i].line) || msg_badread || msg_readcount != n ||
+		if (HWCL_TrySignonCommand (&queue, &action) || action != cases[i].action ||
+		    logged != 1 || spawning != (action == HWCL_SPAWN) || msg_badread || msg_readcount != n ||
 		    MSG_ReadByte () != 1)
 			return 1;
 		/* Even a complete prefix is not actionable without its NUL. */
 		for (int cut = 0; cut < n; ++cut) {
 			buf.cursize = cut;
-			text = cases[i].line;
+			logged = spawning = queue.cursize = 0;
 			MSG_BeginReadingFrom (&buf);
-			if (HWCL_ReadSignonCommand (&text) != HWCL_IGNORE || text ||
+			if (HWCL_TrySignonCommand (&queue, &action) || action != HWCL_IGNORE ||
+			    logged || spawning || queue.cursize ||
 			    !msg_badread || msg_readcount != cut)
 				return 1;
 		}
@@ -310,6 +391,10 @@ int main (void)
 		}
 	}
 #ifndef ORIGINAL
+	if (cancelled_serverdata ()) {
+		fprintf (stderr, "HW cancelled serverdata advanced the reader or movement state\n");
+		return 1;
+	}
 	if (precache_lists ()) {
 		fprintf (stderr, "HW precache list or cursor mismatch\n");
 		return 1;

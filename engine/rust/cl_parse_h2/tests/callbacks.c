@@ -192,7 +192,7 @@ char failure[512];
 #define ABORT(name, code) void name(const char *fmt, ...) { \
 	va_list ap; va_start(ap, fmt); vsnprintf(failure, sizeof(failure), fmt, ap); va_end(ap); \
 	EV("%s", failure); longjmp(action_abort, code); }
-#if !defined(TEST_WIRE) && !defined(TEST_BASELINE)
+#ifndef TEST_WIRE
 ABORT(Host_Error, 1)
 #endif
 #ifndef TEST_WIRE
@@ -211,9 +211,21 @@ byte globalcolormap[VID_GRADES * 256];
 double realtime;
 static scoreboard_t scoreboard[MAX_CLIENTS];
 static ex_item_t items[MAX_ITEMS_EX];
+#ifdef TEST_BASELINE
+int cancel_scores;
+#endif
 void *Hunk_AllocName(int n, const char *name)
 {
 	EV("%d %s", n, name);
+#ifdef TEST_BASELINE
+	if (!strcmp(name, "hw_scores")) {
+		static scoreboard_t hw_scores[32];
+		assert(n == sizeof(hw_scores));
+		if (cancel_scores) Host_EndGame("score allocation cancelled");
+		memset(hw_scores, 0, sizeof(hw_scores));
+		return hw_scores;
+	}
+#endif
 	void *p = !strcmp(name, "scores") ? (void *)scoreboard : (void *)items;
 	memset(p, 0, n);
 	return p;
@@ -230,12 +242,13 @@ int INV_UpdateExItem(ex_inventory_page_t *page, int id, int cnt, qboolean inc)
 	return page->item_cnt[id - 1] = cnt;
 }
 #ifdef TEST_BASELINE
-int view_latches;
+int view_latches, cancel_latch;
 vec3_t latched_angles;
 void CL_LatchFixAngle(void)
 {
 	view_latches++;
 	VectorCopy(cl.viewangles, latched_angles);
+	if (cancel_latch) Host_EndGame("fixangle cancelled");
 }
 #else
 RECORD(CL_LatchFixAngle)
@@ -351,10 +364,16 @@ sfx_t *S_PrecacheSound(const char *s)
 #endif
 	return &sample;
 }
+#ifdef TEST_BASELINE
+const char *cancel_loading_status;
+#endif
 void SCR_SetLoadingStatus(const char *fmt, ...)
 {
 	char text[256]; va_list ap;
 	va_start(ap, fmt); vsnprintf(text, sizeof(text), fmt, ap); va_end(ap);
+#ifdef TEST_BASELINE
+	if (cancel_loading_status && !strcmp(text, cancel_loading_status)) Host_EndGame("loading cancelled");
+#endif
 	EV("%s %d %d", text, total_loading_size, loading_stage);
 }
 void Con_ResetReport(con_report_t category) { EV("%d", category); }

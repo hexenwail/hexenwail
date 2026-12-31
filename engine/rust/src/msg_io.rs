@@ -547,7 +547,7 @@ mod scalar {
             Some(bytes)
         }
 
-        pub fn string(&mut self, out: &mut [c_char; 2048], line: bool) {
+        pub fn string(&mut self, out: &mut [c_char; 2048], line: bool) -> usize {
             let mut l = 0;
             while l < 2048 - 1 {
                 let c = byte(self.next());
@@ -558,6 +558,7 @@ mod scalar {
                 l += 1;
             }
             out[l] = 0;
+            l
         }
 
         fn angle16(&mut self) -> c_float {
@@ -697,6 +698,38 @@ pub unsafe extern "C" fn MSG_ReadString() -> *const c_char {
     // SAFETY: this non-reentrant call owns both reader and disjoint output.
     unsafe { read(|r| r.string(&mut *string, false)) };
     string.cast()
+}
+
+pub enum PrecacheEntry {
+    End,
+    Full,
+    Stored(*const c_char),
+}
+
+/// Consume one model or sound path. H2 touches the full scratch string even
+/// when the stored path was shortened; HW rejects incomplete entries instead.
+/// # Safety
+/// Uphold MSG_ReadString's contract. Supply a separate table of `limit` writable
+/// rows and consume the returned pointer before the next MSG string read.
+pub unsafe fn read_precache_path(
+    names: *mut [c_char; 64], limit: c_int, index: &mut c_int, reject_partial: bool,
+) -> PrecacheEntry {
+    let scratch = &raw mut MSG_STRING;
+    // SAFETY: the packet thread owns the reader and its disjoint string buffer.
+    let len = unsafe { read(|r| r.string(&mut *scratch, false)) };
+    if len == 0 || (reject_partial && unsafe { msg_badread } != 0) {
+        return PrecacheEntry::End;
+    }
+    if !(1..limit).contains(index) { return PrecacheEntry::Full; }
+    let n = len.min(63);
+    // SAFETY: the checked one-based slot has room for the prefix and NUL.
+    unsafe {
+        let dst = names.add(*index as usize).cast::<c_char>();
+        core::ptr::copy_nonoverlapping(scratch.cast(), dst, n);
+        *dst.add(n) = 0;
+    }
+    *index += 1;
+    PrecacheEntry::Stored(scratch.cast())
 }
 
 /// # Safety

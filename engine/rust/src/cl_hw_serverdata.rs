@@ -14,6 +14,9 @@ mod info_pair;
 
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
+    fn Host_TryPacketPrint(text: *const c_char) -> c_int;
+    fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
+    fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
@@ -86,26 +89,60 @@ impl Transfer {
 
 /// # Safety
 /// After a filesystem miss, name still holds the validated len bytes plus NUL.
-/// The initialized transfer and 73-byte command are disjoint from the source.
+/// The client owns the disjoint transfer and reliable queue. The checked
+/// console and loading callbacks are installed and consume text synchronously.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_BuildDownloadRequest(
-    name: *const c_char, len: usize, file: &mut Transfer, command: *mut c_char,
-) {
+pub unsafe extern "C" fn HWCL_TryRequestDownload(
+    name: *const c_char, len: usize, file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
+) -> c_int {
     use core::ptr::copy_nonoverlapping as copy;
     const PREFIX: &[u8] = b"download ";
     const SUFFIX: &[u8] = b".tmp\0";
-    file.bytes = 0;
-    file.percent = 0;
+    let mut command = [0; PREFIX.len() + 64];
+    let mut status = [0; 80]; // "Downloading " + 63 bytes + "...\n" + NUL
     // SAFETY: validation bounds len to 63; the disjoint buffers have room
     // for the name, suffix or prefix and the terminating NUL.
     unsafe {
+        let file = &mut *file;
+        file.bytes = 0;
+        file.percent = 0;
         copy(name, file.name.as_mut_ptr(), len + 1);
         let temp = file.tempname.as_mut_ptr();
         copy(name, temp, len);
         copy(SUFFIX.as_ptr().cast(), temp.add(len), SUFFIX.len());
-        copy(PREFIX.as_ptr().cast(), command, PREFIX.len());
-        copy(name, command.add(PREFIX.len()), len + 1);
+        copy(PREFIX.as_ptr().cast(), command.as_mut_ptr(), PREFIX.len());
+        copy(name, command.as_mut_ptr().add(PREFIX.len()), len + 1);
+        q_snprintf(status.as_mut_ptr(), status.len(), c"Downloading %s...\n".as_ptr(), name);
     }
+    // The plaque update restarts the loading timeout. Do not queue a request
+    // if either callback aborts, or hold a transfer borrow across the calls.
+    // SAFETY: both stack strings remain terminated through reliable submission.
+    let result = unsafe { Host_TryPacketPrint(status.as_ptr()) };
+    if result != 0 { return result; }
+    status[b"Downloading ".len() + len] = 0;
+    let result = unsafe { Host_TryLoadingStatus(status.as_ptr()) };
+    if result != 0 { return result; }
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr()) };
+    0
+}
+
+/// Advance past holes without renumbering wire slots. Downloads resume at
+/// the next row after yielding to the filesystem; loaders use the same walk.
+/// # Safety
+/// The client owns count terminated MAX_QPATH rows. Keep the table live
+/// through use of the returned pointer, including any loading callbacks.
+pub(crate) unsafe fn next_precache(
+    names: *const [c_char; 64], count: c_int, cursor: &mut c_int,
+) -> Option<(c_int, *const c_char)> {
+    *cursor = (*cursor).max(1);
+    while *cursor < count {
+        let index = *cursor;
+        *cursor += 1;
+        // SAFETY: the one-based index is below the finalized table bound.
+        let name = unsafe { names.add(index as usize).cast::<c_char>() };
+        if unsafe { *name } != 0 { return Some((index, name)); }
+    }
+    None
 }
 
 /// # Safety
@@ -117,16 +154,12 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
     sound: &mut core::mem::MaybeUninit<[u8; 70]>,
 ) -> *const c_char {
     file.list = list;
-    let cursor = &mut file.cursor;
-    *cursor = (*cursor).max(1);
-    while *cursor < count {
-        // SAFETY: cursor is a checked index into the initialized rows.
-        let row = unsafe { &*names.add(*cursor as usize) };
-        *cursor += 1;
-        if row[0] == 0 { continue; }
+    // SAFETY: the transfer owns the cursor and the finalized name table.
+    while let Some((_, name)) = unsafe { next_precache(names, count, &mut file.cursor) } {
         if list == DownloadList::Model {
-            if row[0] == b'*' as c_char { continue; } // inline brush
-            return row.as_ptr();
+            // Inline brushes are loaded from the BSP, never downloaded.
+            if unsafe { *name } == b'*' as c_char { continue; }
+            return name;
         }
         // Preserve the full prefixed name: the path policy must reject
         // overlong requests rather than opening a truncated sibling.
@@ -134,7 +167,7 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
         // SAFETY: The two disjoint writes fill the entire 70-byte scratch row.
         unsafe {
             core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
-            core::ptr::copy_nonoverlapping(row.as_ptr().cast(), dst.add(6), row.len());
+            core::ptr::copy_nonoverlapping(name.cast(), dst.add(6), 64);
         }
         return dst.cast();
     }
@@ -142,13 +175,16 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
 }
 
 /// # Safety
-/// The client owns two disjoint 64-byte outputs and a terminated name.
-/// A non-null terminal status is terminated and leaves the plaque untouched.
+/// The client owns the transfer and reliable queue. A null status denotes a
+/// committed intermediate block; terminal status strings must be terminated.
+/// Checked progress and plaque callbacks consume their inputs synchronously.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_DownloadProgress(
-    file: &mut Transfer, reported: c_int, status: *const c_char,
-    line: *mut c_char, plaque: *mut c_char,
-) {
+pub unsafe extern "C" fn HWCL_TryDownloadProgress(
+    file: *mut Transfer, reported: c_int, status: *const c_char,
+    message: *mut crate::sizebuf::SizeBufC,
+) -> c_int {
+    // SAFETY: release the transfer borrow before any host callback.
+    let file = unsafe { &mut *file };
     // Legacy hwsv arithmetic can wrap mid-file. Don't turn overflow into 100%.
     if reported <= 100 { file.percent = file.percent.max(reported); }
     let (percent, bytes) = (file.percent, file.bytes);
@@ -157,24 +193,44 @@ pub unsafe extern "C" fn HWCL_DownloadProgress(
         if percent < (i as c_int + 1) * 10 { break; }
         *cell = b'=';
     }
-    // Put numbers first so only the filename is clipped by the loading plaque.
-    // SAFETY: both destinations hold 64 bytes and all %s inputs are terminated.
-    unsafe {
-        if status.is_null() {
-            q_snprintf(line, 64, c"[%s] %3d%% %ld B".as_ptr(), bar.as_ptr(), percent, bytes);
-            q_snprintf(plaque, 64, c"Downloading %d%% (%ld KB) %s".as_ptr(),
-                       percent, bytes / 1024, file.name.as_ptr());
-        } else {
-            q_snprintf(line, 64, c"[%s] %3d%% %ld B %s".as_ptr(),
-                       bar.as_ptr(), percent, bytes, status);
-        }
+    let mut line = [0; 65]; // reserve a newline for one-block completion
+    if !status.is_null() {
+        let mut ended = 0;
+        // SAFETY: the terminal status and bar are terminated. The host writes
+        // only the local flag, reporting whether it replaced a transient line.
+        let len = unsafe {
+            q_snprintf(line.as_mut_ptr(), 64, c"[%s] %3d%% %ld B %s".as_ptr(),
+                       bar.as_ptr(), percent, bytes, status)
+        };
+        let result = unsafe { Host_TryDownloadProgress(line.as_ptr(), &mut ended) };
+        if result != 0 || ended != 0 || reported != 100 { return result; }
+        // A one-block file never opened a transient line. Print it once.
+        line[len.clamp(0, 63) as usize] = b'\n' as c_char;
+        // SAFETY: the extra zero byte keeps the line terminated.
+        return unsafe { Host_TryPacketPrint(line.as_ptr()) };
     }
+
+    // Keep numbers first so only the filename can be clipped by the plaque.
+    let mut plaque = [0; 64];
+    // SAFETY: both strings are bounded and independent of the transfer before
+    // the first checked callback. Only successful updates request another block.
+    unsafe {
+        q_snprintf(line.as_mut_ptr(), 64, c"[%s] %3d%% %ld B".as_ptr(), bar.as_ptr(), percent, bytes);
+        q_snprintf(plaque.as_mut_ptr(), plaque.len(), c"Downloading %d%% (%ld KB) %s".as_ptr(),
+                   percent, bytes / 1024, file.name.as_ptr());
+        let result = Host_TryDownloadProgress(line.as_ptr(), core::ptr::null_mut());
+        if result != 0 { return result; }
+        let result = Host_TryLoadingStatus(plaque.as_ptr());
+        if result != 0 { return result; }
+        crate::msg_io::MSG_WriteStringCmd(message, c"nextdl".as_ptr());
+    }
+    0
 }
 
 // Matches hwcl_block_t. Even ignored and over-limit payloads must be consumed.
 #[repr(i32)]
 pub enum DownloadBlock {
-    Ignore, Refused, Overrun, Empty, Limit, More, Complete,
+    Ignore, Refused, Overrun, Empty, Limit, More, Complete, ShortHeader, OpenError, WriteError,
 }
 
 #[repr(C)]
@@ -202,7 +258,7 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
         (MSG_ReadShort(), MSG_ReadByte(), msg_readcount, msg_badread)
     };
     let kind = if failed != 0 {
-        Ignore
+        ShortHeader
     } else if size < 0 {
         if requested { Refused } else { Ignore }
     } else if size > packet_size - payload {
@@ -221,6 +277,83 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
         }
     };
     DownloadPacket { kind, size, percent, payload, total }
+}
+
+#[repr(i32)]
+pub enum DownloadRecovery { Stop, Disconnect, Skip }
+
+/// # Safety
+/// The packet thread owns the transfer, reliable queue and disjoint recovery
+/// output. The transfer paths are terminated. Host callbacks consume text
+/// synchronously and return before the caller applies any recovery action.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryDownloadFailure(
+    file: *mut Transfer, block: DownloadBlock, limit: core::ffi::c_long,
+    message: *mut crate::sizebuf::SizeBufC, recovery: &mut DownloadRecovery,
+) -> c_int {
+    use DownloadBlock::*;
+    use DownloadRecovery::*;
+    let mut line = [0; 160];
+    // SAFETY: snapshot the diagnostic before progress can call back into C.
+    let percent = unsafe {
+        let transfer = &*file;
+        let name = transfer.name.as_ptr();
+        let out = line.as_mut_ptr();
+        *recovery = match block {
+            ShortHeader => Stop, // MSG's sticky badread owns the packet error.
+            Overrun => Disconnect,
+            _ => Skip,
+        };
+        match block {
+            Refused => q_snprintf(out, line.len(), c"Server cannot send %s.\n".as_ptr(), name),
+            Empty => q_snprintf(out, line.len(), c"Server sent an empty %s; skipping it.\n".as_ptr(), name),
+            Limit => q_snprintf(out, line.len(), c"%s exceeds the %ld MB download limit; abandoned.\n".as_ptr(),
+                                name, limit / (1024 * 1024)),
+            OpenError => q_snprintf(out, line.len(), c"Unable to open %s for writing.\n".as_ptr(), transfer.tempname.as_ptr()),
+            WriteError => q_snprintf(out, line.len(), c"Write error while downloading %s.\n".as_ptr(), name),
+            _ => 0,
+        };
+        transfer.percent
+    };
+    // SAFETY: terminal progress never queues nextdl. Only print after the
+    // transient line has closed successfully; no transfer borrow survives.
+    let result = unsafe { HWCL_TryDownloadProgress(file, percent, c"failed".as_ptr(), message) };
+    if result != 0 { return result; }
+    let text = match block {
+        ShortHeader => return 0,
+        Overrun => c"HexenWorld download block overruns its packet.\n".as_ptr(),
+        _ => line.as_ptr(),
+    };
+    unsafe { Host_TryPacketPrint(text) }
+}
+
+// Matches hwcl_install_t. The filesystem owner invalidates the lookup batch
+// before reporting success and removes discarded temporary files afterwards.
+#[repr(i32)]
+pub(crate) enum Install { Installed, PathError, Exists, RenameError }
+
+/// # Safety
+/// Same exclusive transfer, queue and synchronous callbacks as progress.
+pub(crate) unsafe fn report_install(
+    file: *mut Transfer, outcome: Install, message: *mut crate::sizebuf::SizeBufC,
+) -> c_int {
+    let mut line = [0; 128];
+    // SAFETY: snapshot the terminated path and percentage before host calls.
+    let percent = unsafe {
+        let transfer = &*file;
+        let (format, path) = match outcome {
+            Install::PathError => (c"Download path for %s is too long.\n", transfer.name.as_ptr()),
+            Install::Exists => (c"%s already exists; discarding the download.\n", transfer.name.as_ptr()),
+            Install::RenameError => (c"Failed to rename %s.\n", transfer.tempname.as_ptr()),
+            Install::Installed => return HWCL_TryDownloadProgress(file, 100, c"complete".as_ptr(), message),
+        };
+        q_snprintf(line.as_mut_ptr(), line.len(), format.as_ptr(), path);
+        transfer.percent
+    };
+    // SAFETY: no transfer borrow survives either checked call.
+    let result = unsafe { HWCL_TryDownloadProgress(file, percent, c"failed".as_ptr(), message) };
+    if result != 0 { return result; }
+    unsafe { Host_TryPacketPrint(line.as_ptr()) }
 }
 
 // Limits count emitted bytes, not skipped separators or quotes.
@@ -348,43 +481,79 @@ pub struct ServerSettings {
     midi_name: [c_char; 64],
 }
 
-/// Return the next unconsumed handler opcode, -1 on EOF/error, or -2 to
-/// latch a decoded fixangle before reading any subsequent record.
+// Immutable addresses, not a snapshot: earlier services can change the fields.
+#[cfg(feature = "cl_entities_hw")]
+#[repr(C)]
+pub struct CommandFields {
+    settings: *mut ServerSettings,
+    stats: *mut [c_int; 32],
+    entity: *mut c_int,
+    flags: *mut c_int,
+    clock: *mut crate::cl_clock::Clock,
+    now: *const f64,
+    ravens: *mut [crate::cl_packed_hw::Raven; crate::cl_packed_hw::CAPACITY],
+    raven_count: *mut c_int,
+    missiles: *mut [crate::cl_packed_hw::Missile; crate::cl_packed_hw::CAPACITY],
+    missile_count: *mut c_int,
+    baselines: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
+}
+
+/// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
+/// fixangle callback returns its host status without reading the next opcode.
 ///
 /// # Safety
-/// The packet thread owns MSG, the snapshot and live prediction settings.
-/// `packet_size` is the selected message's cursize.
-#[cfg(feature = "cl_parse_h2")]
+/// The packet thread owns MSG and all disjoint live fields, including the
+/// initialized baseline table and packed pools with counts in 0..=32. The
+/// address table stays valid across callbacks. Use the selected packet size.
+#[cfg(feature = "cl_entities_hw")]
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_NextCommand(
-    packet_size: c_int, settings: &mut ServerSettings, stats: &mut [c_int; 32],
-    entity: &mut c_int, flags: &mut c_int,
+pub unsafe extern "C" fn HWCL_TryNextCommand(
+    packet_size: c_int, fields: &CommandFields, next: *mut c_int,
 ) -> c_int {
     use crate::cl_parse_h2 as parse;
-    // SAFETY: all readers below advance the same exclusive cursor. No callback
-    // can replace MSG or the disjoint outputs until control returns to C.
+    use crate::cl_packed_hw::{HWCL_ReadPackedMissiles, HWCL_ReadPackedRavens};
+    let settings = fields.settings;
+    // SAFETY: the packet thread owns the cursor and disjoint live fields.
+    // Borrow only for each decoder, never across the latch callback.
     unsafe {
+        *next = -1;
         while msg_badread == 0 && msg_readcount < packet_size {
             match MSG_ReadByte() {
                 1 => {} // svc_nop
-                command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, stats),
+                command @ 2 => {
+                    // Only hand the disconnect to C after the announcement.
+                    let status = Host_TryPacketPrint(c"HexenWorld server disconnected.\n".as_ptr());
+                    if status != 0 { return status; }
+                    *next = command;
+                    return 0;
+                }
+                command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, &mut *fields.stats),
+                7 => crate::cl_clock::read_server_time(&mut *fields.clock, *fields.now),
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
-                    if parse::hw_view(command, entity, flags) {
-                        return -2;
+                    if parse::hw_view(command, &mut *fields.entity, &mut *fields.flags) {
+                        // Even a partial fixangle is latched before testing badread.
+                        let result = parse::latch_fixangle();
+                        if result != 0 { return result; }
                     }
                 }
                 12 => { parse::read_lightstyle(true); }
-                32 => settings.cdtrack = MSG_ReadByte(),
-                44 => settings.chokecount = MSG_ReadByte(),
+                22 => crate::cl_entities_hw::HWCL_ReadBaseline(&mut *fields.baselines),
+                32 => (*settings).cdtrack = MSG_ReadByte(),
+                43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
+                44 => (*settings).chokecount = MSG_ReadByte(),
                 command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
-                65 => { read_name(&raw mut settings.midi_name); }
-                72 => settings.piv = MSG_ReadLong(),
+                65 => { read_name(&raw mut (*settings).midi_name); }
+                67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
+                72 => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                command => return command,
+                command => { *next = command; return 0; }
             }
         }
+        if msg_badread != 0 {
+            return Host_TryPacketPrint(c"Malformed HexenWorld server message.\n".as_ptr());
+        }
     }
-    -1
+    0
 }
 
 /// Read a connectionless packet after the endpoint and marker checks.
@@ -453,10 +622,10 @@ pub(crate) unsafe fn userinfo(mut p: *const c_char,
 // string may borrow MSG_ReadString's scratch buffer after the next read.
 #[repr(C)]
 pub struct ServerData {
-    gamedir: [c_char; 64],
-    levelname: [c_char; 1024],
-    player: c_int,
-    spectator: c_int,
+    pub(crate) gamedir: [c_char; 64],
+    pub(crate) levelname: [c_char; 1024],
+    pub(crate) player: c_int,
+    pub(crate) spectator: c_int,
 }
 
 #[repr(C)]
@@ -478,20 +647,48 @@ fn signon_action(line: &[u8]) -> SignonAction {
 }
 
 /// # Safety
-/// The client thread owns the active reader and its string scratch space.
-/// `text` must point to a writable output slot disjoint from the reader.
-/// Consume any returned string before the next MSG_ReadString.
+/// The client thread owns the active reader, separate reliable queue and
+/// action output. The checked console and loading callbacks are installed.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: *mut *const c_char) -> SignonAction {
-    // SAFETY: read one command and check the same cursor before another read.
-    let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
-    if failed != 0 {
-        unsafe { *text = core::ptr::null() };
-        return SignonAction::Ignore;
+pub unsafe extern "C" fn HWCL_TrySignonCommand(
+    message: *mut crate::sizebuf::SizeBufC, action: *mut SignonAction,
+) -> c_int {
+    extern "C" {
+        fn Host_TryPacketDebug(text: *const c_char) -> c_int;
     }
-    // SAFETY: the output slot is disjoint from the terminated scratch string.
-    unsafe { *text = line };
-    signon_action(unsafe { core::ffi::CStr::from_ptr(line) }.to_bytes())
+    // SAFETY: sample the same reader before dispatching any host calls.
+    let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
+    unsafe { *action = SignonAction::Ignore };
+    if failed != 0 { return 0; }
+
+    // Keep the exact command in the diagnostic buffer: a callback can reuse
+    // MSG scratch before we forward the original spelling and trailing LF.
+    const PREFIX: &[u8] = b"HexenWorld server command: ";
+    let mut text = core::mem::MaybeUninit::<[u8; PREFIX.len() + 2048]>::uninit();
+    let out = text.as_mut_ptr().cast::<u8>();
+    // SAFETY: MSG_ReadString returns at most 2047 bytes plus NUL. Copy both
+    // disjoint parts before lending the terminated buffer to the host.
+    let command = unsafe {
+        let input = core::ffi::CStr::from_ptr(line);
+        core::ptr::copy_nonoverlapping(PREFIX.as_ptr(), out, PREFIX.len());
+        core::ptr::copy_nonoverlapping(line.cast(), out.add(PREFIX.len()), input.to_bytes_with_nul().len());
+        signon_action(input.to_bytes())
+    };
+    // SAFETY: both checked callbacks consume stack or static text synchronously.
+    let status = unsafe { Host_TryPacketDebug(out.cast()) };
+    if status != 0 { return status; }
+    if matches!(command, SignonAction::Spawn) {
+        let status = unsafe { Host_TryLoadingStatus(c"Spawning".as_ptr()) };
+        if status != 0 { return status; }
+    }
+    if matches!(command, SignonAction::Spawn | SignonAction::Forward) {
+        // SAFETY: both cases have the four-byte cmd prefix. The queue is
+        // disjoint from the snapshot and the terminator is still live.
+        unsafe { crate::msg_io::MSG_WriteStringCmd(message, out.add(PREFIX.len() + 4).cast()) };
+    }
+    // SAFETY: publish only after all checked calls succeeded.
+    unsafe { *action = command };
+    0
 }
 
 /// # Safety
@@ -508,11 +705,9 @@ pub enum SignonStep {
 }
 
 /// # Safety
-/// The caller supplies an exclusive 40-byte buffer and a local signon step,
-/// never a wire opcode. Even two signed 32-bit fields fit with the terminator.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_BuildSignon(
-    reply: *mut c_char, step: SignonStep, server: c_int, offset: c_int,
+/// The packet thread owns the reliable queue and supplies a local step.
+unsafe fn send_signon(
+    message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int, offset: c_int,
 ) {
     let format: &[u8] = match step {
         SignonStep::SoundList => b"soundlist %d %d\0",
@@ -520,8 +715,58 @@ pub unsafe extern "C" fn HWCL_BuildSignon(
         SignonStep::Prespawn => b"prespawn %d %d\0",
         SignonStep::Begin => b"begin %d\0",
     };
-    // SAFETY: the 40-byte output holds the selected format and two integers.
-    unsafe { q_snprintf(reply, 40, format.as_ptr().cast(), server, offset) };
+    let mut reply = [0; 40];
+    // SAFETY: even two signed 32-bit fields fit with the terminator. The
+    // stack buffer stays disjoint from the queue through both reservations.
+    unsafe {
+        q_snprintf(reply.as_mut_ptr(), reply.len(), format.as_ptr().cast(), server, offset);
+        crate::msg_io::MSG_WriteStringCmd(message, reply.as_ptr());
+    }
+}
+
+// Only phase transitions update the plaque. List continuations use send_signon
+// directly, without restarting the loading timeout or repeating announcements.
+unsafe fn announce_phase(text: Option<&core::ffi::CStr>, plaque: &core::ffi::CStr) -> c_int {
+    // SAFETY: both checked callbacks consume terminated strings synchronously.
+    if let Some(text) = text {
+        let result = unsafe { Host_TryPacketPrint(text.as_ptr()) };
+        if result != 0 { return result; }
+    }
+    unsafe { Host_TryLoadingStatus(plaque.as_ptr()) }
+}
+
+/// # Safety
+/// Called on the client thread with checked console and plaque callbacks.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryAnnounceSkins(cursor: c_int) -> c_int {
+    let text = (cursor == 0).then_some(c"Checking HexenWorld player skins...\n");
+    // SAFETY: resuming the walk refreshes only the plaque.
+    unsafe { announce_phase(text, c"Checking player skins") }
+}
+
+/// # Safety
+/// The client thread owns the live netchan queue and supplies a local step.
+/// The command stays on the stack through both reliable buffer reservations.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TrySendSignon(
+    message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int,
+) -> c_int {
+    // SAFETY: checked calls consume static text before queue submission.
+    let result = unsafe {
+        match step {
+            SignonStep::SoundList => announce_phase(None, c"Receiving sound list"),
+            SignonStep::ModelList => announce_phase(None, c"Receiving model list"),
+            SignonStep::Prespawn => announce_phase(
+                Some(c"HexenWorld precache lists received; requesting signon.\n"),
+                c"Receiving world state",
+            ),
+            SignonStep::Begin => 0,
+        }
+    };
+    if result != 0 { return result; }
+    // SAFETY: initial requests always start at offset zero.
+    unsafe { send_signon(message, step, server, 0) };
+    0
 }
 
 // Chunks can populate sparse rows before publishing the final count. Clear
@@ -539,19 +784,50 @@ pub extern "C" fn HWCL_ResetPrecache(
     *models_dirty = 1;
 }
 
+#[repr(C)]
+pub struct PrecacheList {
+    names: *mut [c_char; 64],
+    limit: c_int,
+    count: *const c_int,
+}
+
+/// # Safety
+/// The client owns sound and model tables with the stated capacities and live
+/// counts. The dirty flag, result, reader and reliable queue are disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryPrecacheList(
+    lists: &[PrecacheList; 2], models: c_int, protocol: c_int, models_dirty: *mut c_int,
+    server: c_int, message: *mut crate::sizebuf::SizeBufC, completed: *mut c_int,
+) -> c_int {
+    let models = models != 0;
+    let list = &lists[models as usize];
+    let dirty = if models { models_dirty } else { core::ptr::null_mut() };
+    // SAFETY: the selected capacity and count belong to the same table.
+    let end = unsafe {
+        read_precache_list(list.names, list.limit, protocol >= 26, *list.count, dirty, server, message)
+    };
+    if end < 0 {
+        let text = if models { c"HexenWorld model list offset out of range.\n" }
+                   else { c"HexenWorld sound list offset out of range.\n" };
+        // SAFETY: the checked callback consumes static text synchronously.
+        let result = unsafe { Host_TryPacketPrint(text.as_ptr()) };
+        if result != 0 { return result; }
+    }
+    // SAFETY: the caller publishes the new high-water mark after cancellation.
+    unsafe { *completed = end };
+    0
+}
+
 /// Return the final high-water count, zero while incomplete, or -1 for a
 /// bad offset. Only a complete non-final chunk produces a signon reply.
 /// # Safety
-/// The packet thread owns limit writable MAX_QPATH rows, a separate 40-byte
-/// reply and, for models only, an exclusive cache invalidation flag.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadPrecacheList(
-    names: *mut [c_char; 64], limit: c_int, chunked: c_int, count: c_int,
-    models_dirty: *mut c_int, server: c_int, reply: *mut c_char,
+/// The packet thread owns limit writable MAX_QPATH rows, a separate live
+/// reliable queue and, for models only, an exclusive cache invalidation flag.
+unsafe fn read_precache_list(
+    names: *mut [c_char; 64], limit: c_int, chunked: bool, count: c_int,
+    models_dirty: *mut c_int, server: c_int, message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
-    // SAFETY: the packet thread owns the cursor and the separate reply buffer.
-    unsafe { *reply = 0 };
-    let read_offset = || if chunked != 0 { unsafe { MSG_ReadLong() } } else { 0 };
+    let read_offset = || if chunked { unsafe { MSG_ReadLong() } } else { 0 };
     let offset = read_offset();
     // Validate before converting the zero-based offset to a one-based slot.
     if !(0..limit).contains(&offset) { return -1; }
@@ -559,21 +835,18 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     if let Some(dirty) = unsafe { models_dirty.as_mut() } { *dirty = 1; }
     let mut index = offset + 1;
     loop {
-        // SAFETY: the terminated scratch stays live until the next string read.
-        let entry = unsafe { MSG_ReadString() };
+        // HW drains excess names to reach the continuation, unlike H2.
+        // SAFETY: the caller owns the reader and all limit rows of this table.
+        let entry = unsafe { crate::msg_io::read_precache_path(names, limit, &mut index, true) };
         if unsafe { msg_badread } != 0 { return 0; }
-        if unsafe { *entry } == 0 { break; }
-        if index < limit {
-            // SAFETY: the validated index selects one disjoint 64-byte slot.
-            unsafe { crate::strlcpy::q_strlcpy(names.add(index as usize).cast(), entry, 64) };
-            index += 1;
-        }
+        if matches!(entry, crate::msg_io::PrecacheEntry::End) { break; }
     }
     let continuation = read_offset();
     if unsafe { msg_badread } != 0 { return 0; }
     if continuation != 0 {
         let step = if models_dirty.is_null() { SignonStep::SoundList } else { SignonStep::ModelList };
-        unsafe { HWCL_BuildSignon(reply, step, server, continuation) };
+        // SAFETY: the trailer is complete and the outgoing queue is disjoint.
+        unsafe { send_signon(message, step, server, continuation) };
         return 0;
     }
     count.max(index)
@@ -586,24 +859,35 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
 /// Run on the client thread with an active packet cursor. The caller
 /// supplies distinct aligned writable outputs outside the reader's storage.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadServerHeader(
+pub unsafe extern "C" fn HWCL_TryReadServerHeader(
     data: *mut ServerData,
     protocol: *mut c_int,
     servercount: *mut c_int,
+    status: *mut c_int,
 ) -> c_int {
     // SAFETY: signon owns the cursor and the protocol output.
     let version = unsafe { MSG_ReadLong() };
     unsafe { *protocol = version };
     if !matches!(version, 24 | 25 | 26 | 100) {
+        let mut line = [0; 80];
+        // SAFETY: even a signed 32-bit version fits. No client borrow spans
+        // the checked diagnostic, and cancellation preempts disconnect.
+        unsafe {
+            q_snprintf(line.as_mut_ptr(), line.len(),
+                       c"HexenWorld server returned unsupported protocol %d.\n".as_ptr(), version);
+            let result = Host_TryPacketPrint(line.as_ptr());
+            if result != 0 { return result; }
+            *status = 0;
+        }
         return 0;
     }
     // SAFETY: both outputs are disjoint from the message and its scratch.
     unsafe { *servercount = MSG_ReadLong() };
     // SAFETY: project only the writable field of the partially filled record.
-    if unsafe { !read_name(&raw mut (*data).gamedir) || msg_badread != 0 } {
-        return -1;
+    unsafe {
+        *status = if read_name(&raw mut (*data).gamedir) && msg_badread == 0 { 1 } else { -1 };
     }
-    1
+    0
 }
 
 /// # Safety
@@ -611,7 +895,16 @@ pub unsafe extern "C" fn HWCL_ReadServerHeader(
 /// `data` must be writable and disjoint from the reader and movement state.
 /// The client must retain exclusive access to the reader and movement settings.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
+pub unsafe extern "C" fn HWCL_TryReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
+    let mut line = [0; 112];
+    // SAFETY: only the terminated gamedir prefix is initialized. Announce
+    // the successful mount before consuming the slot or changing movement.
+    unsafe {
+        q_snprintf(line.as_mut_ptr(), line.len(), c"HexenWorld server set the gamedir to %s\n".as_ptr(),
+                   (&raw const (*data).gamedir).cast::<c_char>());
+        let result = Host_TryPacketPrint(line.as_ptr());
+        if result != 0 { return result; }
+    }
     // SAFETY: the caller owns the resumed cursor and writable level name.
     let slot = unsafe { MSG_ReadByte() };
     unsafe { read_name(&raw mut (*data).levelname) };
@@ -627,5 +920,5 @@ pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: 
         (*data).player = slot & 127;
         (*data).spectator = (slot & 128 != 0) as c_int;
     }
-    1
+    0
 }
