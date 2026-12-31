@@ -14,10 +14,10 @@ use crate::server_client_h2::{host_client, svs, ServerClient, PRINT_TERMONLY};
 use crate::sv_main_connect::print_client;
 use core::ffi::{c_char, CStr};
 
+use crate::libc_ffi::q_strcasecmp;
 extern "C" {
     static hostname: crate::cvar::CvarC;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn q_strcasecmp(left: *const c_char, right: *const c_char) -> i32;
     fn q_snprintf(text: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
 }
 

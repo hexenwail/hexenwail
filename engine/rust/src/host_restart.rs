@@ -20,8 +20,8 @@ extern "C" {
     fn Cmd_Argc() -> i32;
     fn Cmd_Argv(index: i32) -> *const c_char;
 }
+use crate::libc_ffi::q_strcasecmp;
 extern "C" {
-    fn q_strcasecmp(left: *const c_char, right: *const c_char) -> i32;
     fn CON_Printf(flags: u32, format: *const c_char, ...);
     fn va(format: *const c_char, ...) -> *mut c_char;
     #[cfg(not(feature = "engine_storage"))]
