@@ -31,7 +31,7 @@ extern "C" {
     fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
 }
 
-use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, q_snprintf, Sys_Error};
+use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, q_snprintf, Sys_DoubleTime, Sys_Error};
 extern "C" {
     static host_parms: *const crate::host_args::QuakeParmsC;
 }
@@ -211,7 +211,6 @@ pub(crate) mod client {
     }
 
     extern "C" {
-        fn Sys_DoubleTime() -> f64;
         // The server list is displayed in a persistent, bounded menu buffer.
     }
 
