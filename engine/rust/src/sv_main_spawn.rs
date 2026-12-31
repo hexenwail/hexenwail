@@ -149,9 +149,7 @@ use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
 #[cfg(feature = "quakefs")]
 use crate::quakefs::FS_FileExists;
 #[cfg(not(feature = "quakefs"))]
-extern "C" {
-    fn FS_FileExists(filename: *const c_char, path_id: *mut c_uint) -> c_int;
-}
+use crate::libc_ffi::FS_FileExists;
 #[cfg(feature = "sizebuf")]
 use crate::sizebuf::SZ_Init;
 #[cfg(not(feature = "sizebuf"))]

@@ -256,12 +256,12 @@ extern "C" {
 use crate::quakefs::{FS_FileExists, FS_Gamedir, FS_GetGamedir, FS_MakePath, FS_MakePath_BUF};
 #[cfg(not(feature = "quakefs"))]
 extern "C" {
-    fn FS_FileExists(filename: *const c_char, path_id: *mut c_uint) -> c_int;
     fn FS_Gamedir(dir: *const c_char);
     fn FS_GetGamedir() -> *const c_char;
     fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
-    fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, siz: usize, path: *const c_char) -> *mut c_char;
 }
+#[cfg(not(feature = "quakefs"))]
+use crate::libc_ffi::{FS_FileExists, FS_MakePath_BUF};
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
