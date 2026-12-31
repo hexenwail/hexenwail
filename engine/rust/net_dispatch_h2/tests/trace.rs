@@ -20,6 +20,9 @@ mod edict_h2;
 mod server_client_h2;
 #[path = "../../src/net_state_h2.rs"]
 mod net_state_h2;
+#[cfg(not(feature = "h2ded_target"))]
+#[path = "../../src/packet_error.rs"]
+mod packet_error;
 #[path = "../../src/net_dispatch_h2.rs"]
 mod net_dispatch_h2;
 #[cfg(feature = "net_lifecycle_h2")]

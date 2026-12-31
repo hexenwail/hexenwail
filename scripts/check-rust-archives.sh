@@ -192,7 +192,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_TrySendSignon HWCL_TryAnnounceSkins \
                        HWCL_NormalizeAddress HWCL_RecentServers \
-                       HWCL_TryHandshake HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_TryReply \
+                       HWCL_TryHandshake HWCL_TryCheckTimeout HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_TryReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_TryNextCommand HWCL_TrySignonCommand HWCL_ResetPrecache HWCL_TryPrecacheList HWCL_ReadMoveVar \
@@ -287,7 +287,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" NET_Shutdown "$h2"
         for sym in SetNetTime NET_InitSocketPool NET_NewQSocket NET_FreeQSocket \
                    NET_QSocketGetTime NET_QSocketGetAddressString NET_Poll SchedulePollProcedure \
-                   NET_CheckNewConnections NET_Close NET_MessageTimedOut NET_GetMessage NET_SendMessage \
+                   NET_CheckNewConnections NET_Close NET_GetMessage NET_SendMessage \
                    NET_MaxUnreliableMessage NET_IsLocalConnection NET_SendUnreliableMessage \
                    NET_CanSendMessage NET_SendToAll; do
             check_count "$file" "$sym" "$h2"
