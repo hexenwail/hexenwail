@@ -64,9 +64,7 @@ mod profile {
 #[cfg(feature = "h2ded_target")]
 unsafe fn Host_RunFrame(delta: f32) {
     use crate::host_tick::{Host_FilterTime, Schedule};
-    extern "C" {
-        fn rand() -> c_int;
-    }
+    use crate::c_rand as rand;
     // SAFETY: the host thread owns the cvars and clocks. Null selects h2ded.
     unsafe {
         rand();

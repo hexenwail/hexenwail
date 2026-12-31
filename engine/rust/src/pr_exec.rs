@@ -27,9 +27,9 @@ extern "C" {
     #[cfg_attr(not(feature = "pr_exec_live"), link_name = "PR_GetString")]
     fn lookup_string(n: i32) -> *const c_char;
     fn strcmp(a: *const c_char, b: *const c_char) -> i32;
-    fn rand() -> i32;
     fn VM_RandMax() -> i32;
 }
+use crate::c_rand as rand;
 
 const BAD_STRING: i32 = 26;
 const STEP_LIMIT: i32 = 100_000;

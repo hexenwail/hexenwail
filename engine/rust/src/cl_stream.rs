@@ -390,8 +390,8 @@ mod draw {
     const ABSOLUTE: i32 = 7;
     const TRANSLUCENT: i32 = 128;
 
+    use crate::c_rand as rand;
     extern "C" {
-        fn rand() -> i32;
         fn sqrt(v: f64) -> f64;
         fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
     }
