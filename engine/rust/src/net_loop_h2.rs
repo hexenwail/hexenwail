@@ -146,9 +146,8 @@ extern "C" {
     static net_activeconnections: c_int;
     static net_driverlevel: c_int;
     static mut net_message: SizeBufC;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
-use crate::libc_ffi::Sys_Error;
+use crate::libc_ffi::{CON_Printf, Sys_Error};
 static mut LOCAL_CONNECT_PENDING: bool = false;
 static mut LOOP_CLIENT: *mut QSocket = ptr::null_mut();
 static mut LOOP_SERVER: *mut QSocket = ptr::null_mut();

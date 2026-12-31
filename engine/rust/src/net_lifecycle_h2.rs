@@ -31,10 +31,9 @@ extern "C" {
     fn SZ_Init(buf: *mut SizeBufC, data: *mut u8, length: c_int);
 }
 
-use crate::libc_ffi::{atoi, COM_CheckParm, q_snprintf, Sys_Error};
+use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, q_snprintf, Sys_Error};
 extern "C" {
     static host_parms: *const crate::host_args::QuakeParmsC;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
 
 /// # Safety
