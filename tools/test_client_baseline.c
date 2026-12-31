@@ -1943,8 +1943,8 @@ static void hw_stufftext (void)
 		{"cmd spawn", HWCL_IGNORE}, {"cmd prespawn\n", HWCL_IGNORE},
 		{"cmd say hello", HWCL_IGNORE}, {"", HWCL_IGNORE}
 	};
-	byte wire[64];
-	byte data[64];
+	byte wire[2048];
+	byte data[2048];
 	sizebuf_t queue = { .data = data, .maxsize = sizeof(data) };
 	hwcl_command_fields_t fields = hwcl_command_fields;
 	fields.reliable = &queue;
@@ -1998,6 +1998,19 @@ static void hw_stufftext (void)
 		assert (!queue.cursize && command == -1 && msg_readcount == size - 1);
 	}
 	cancel_loading_status = NULL;
+
+	/* At capacity MSG supplies its own NUL without consuming the next byte. */
+	hwcl_signon_action_t action;
+	memset (wire, 'x', sizeof(wire));
+	memcpy (wire, "CmD BeGiN ", 10);
+	wire[2045] = 0x80;
+	wire[2046] = '\n';
+	wire[2047] = HW_SVC_SERVERDATA;
+	packet_begin (wire, sizeof(wire));
+	assert (!HWCL_TrySignonCommand (&queue, &action) && action == HWCL_FORWARD);
+	assert (!msg_badread && MSG_ReadByte () == HW_SVC_SERVERDATA);
+	assert (queue.cursize == 2045 && data[0] == clc_stringcmd);
+	assert (!memcmp (data + 1, wire + 4, 2043) && data[2044] == 0);
 }
 
 static void hw_recent_servers (void)

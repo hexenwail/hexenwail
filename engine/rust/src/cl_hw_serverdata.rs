@@ -1247,18 +1247,17 @@ pub unsafe extern "C" fn HWCL_TrySignonCommand(
     // Keep the exact command in the diagnostic buffer: a callback can reuse
     // MSG scratch before we forward the original spelling and trailing LF.
     const PREFIX: &[u8] = b"HexenWorld server command: ";
-    let mut text = core::mem::MaybeUninit::<[u8; PREFIX.len() + 2048]>::uninit();
-    let out = text.as_mut_ptr().cast::<u8>();
-    // SAFETY: MSG_ReadString returns at most 2047 bytes plus NUL. Copy both
-    // disjoint parts before lending the terminated buffer to the host.
-    let command = unsafe {
-        let input = core::ffi::CStr::from_ptr(line);
-        core::ptr::copy_nonoverlapping(PREFIX.as_ptr(), out, PREFIX.len());
-        core::ptr::copy_nonoverlapping(line.cast(), out.add(PREFIX.len()), input.to_bytes_with_nul().len());
-        signon_action(input.to_bytes())
-    };
+    let mut text = [core::mem::MaybeUninit::<u8>::uninit(); PREFIX.len() + 2048];
+    // SAFETY: MSG scratch is terminated and stable until the first callback.
+    let input = unsafe { core::ffi::CStr::from_ptr(line) };
+    let command = signon_action(input.to_bytes());
+    let bytes = input.to_bytes_with_nul();
+    let snapshot = &mut text[..PREFIX.len() + bytes.len()];
+    for (dst, &byte) in snapshot.iter_mut().zip(PREFIX.iter().chain(bytes)) {
+        dst.write(byte);
+    }
     // SAFETY: both checked callbacks consume stack or static text synchronously.
-    let status = unsafe { Host_TryPacketDebug(out.cast()) };
+    let status = unsafe { Host_TryPacketDebug(snapshot.as_ptr().cast()) };
     if status != 0 { return status; }
     if matches!(command, SignonAction::Spawn) {
         let status = unsafe { Host_TryLoadingStatus(c"Spawning".as_ptr()) };
@@ -1267,7 +1266,8 @@ pub unsafe extern "C" fn HWCL_TrySignonCommand(
     if matches!(command, SignonAction::Spawn | SignonAction::Forward) {
         // SAFETY: both cases have the four-byte cmd prefix. The queue is
         // disjoint from the snapshot and the terminator is still live.
-        unsafe { crate::msg_io::MSG_WriteStringCmd(message, out.add(PREFIX.len() + 4).cast()) };
+        let payload = &snapshot[PREFIX.len() + b"cmd ".len()..];
+        unsafe { crate::msg_io::MSG_WriteStringCmd(message, payload.as_ptr().cast()) };
     }
     // SAFETY: publish only after all checked calls succeeded.
     unsafe { *action = command };
