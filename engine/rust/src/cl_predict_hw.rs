@@ -108,8 +108,8 @@ pub struct Flags {
     pub(crate) dead: c_int,
     pub(crate) crouched: c_int,
     spectator: c_int,
-    movetype: c_int,
-    hasted: f32,
+    pub(crate) movetype: c_int,
+    pub(crate) hasted: f32,
     teleported: c_int,
 }
 

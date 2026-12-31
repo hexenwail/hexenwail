@@ -784,17 +784,9 @@ mod presentation {
     }
 
     /// # Safety
-    /// Own the client MSG cursor and renderer pools. Both packet tables must
-    /// remain initialized until the event pose is copied.
+    /// Own the renderer pools and supply a validated active HW entity key.
     #[cfg(feature = "cl_entities_hw")]
-    #[no_mangle]
-    pub unsafe extern "C" fn HWCL_ParseMuzzleFlash(
-        players: *const [crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
-        entities: *const [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
-    ) {
-        // SAFETY: copy the network pose and release the tables before renderer callbacks.
-        let Some((key, origin)) = (unsafe { crate::cl_entities_hw::read_muzzle_flash(&*players, &*entities) })
-            else { return };
+    pub(crate) unsafe fn hw_muzzle_flash(key: i32, origin: Vec3) {
         // HW sends one-shot events, not H2's retained EF_MUZZLEFLASH.
         // SAFETY: key was checked against the packet table. Notify GL before
         // borrowing the render pose or allocating from the exclusive light pool.
@@ -932,6 +924,8 @@ mod presentation {
 
 #[cfg(feature = "engine_storage")]
 pub(crate) use presentation::relink_frame;
+#[cfg(feature = "cl_entities_hw")]
+pub(crate) use presentation::hw_muzzle_flash;
 
 fn distance(a: Vec3, b: Vec3) -> f64 {
     let [x, y, z] = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

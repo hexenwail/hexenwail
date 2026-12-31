@@ -124,15 +124,21 @@ fn packet_origin(
 /// # Safety
 /// Own the selected MSG reader and error flag on the client thread as for
 /// `MSG_ReadChar`. Keep the 32 players and 768 packet entities initialized
-/// and unchanged until the origin is copied, before any renderer callback.
-#[cfg(feature = "cl_entities")]
-pub(crate) unsafe fn read_muzzle_flash(
-    players: &[Entity; PLAYERS], entities: &[Entity; ENTITIES],
-) -> Option<(i32, [f32; 3])> {
+/// and unchanged until the origin is copied. With presentation enabled,
+/// the client also owns the renderer and light pools.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_ParseMuzzleFlash(
+    players: *const [Entity; PLAYERS], entities: *const [Entity; ENTITIES],
+) {
     // SAFETY: the client thread exclusively owns this MSG cursor.
     let (number, failed) = unsafe { (short(), msg_badread) };
-    if failed != 0 { return None; }
-    Some((number, packet_origin(players, entities, number, -1, None)?))
+    if failed != 0 { return; }
+    // SAFETY: copy the active network pose before entering the renderer.
+    let Some(_origin) = (unsafe { packet_origin(&*players, &*entities, number, -1, None) })
+        else { return };
+    // SAFETY: packet_origin checked the key and no table borrow remains.
+    #[cfg(feature = "cl_entities")]
+    unsafe { crate::cl_entities::hw_muzzle_flash(number, _origin); }
 }
 
 #[cfg(feature = "cl_predict_hw")]

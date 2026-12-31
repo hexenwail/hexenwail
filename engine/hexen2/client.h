@@ -660,11 +660,9 @@ void CL_ClearEffects (void);
 void CL_EndEffect (void);
 void CL_ParseEffect (void);
 typedef struct { int wire, known_layout; } hw_start_result_t;
-hw_start_result_t CL_ParseHWEffect (const byte *packet, int size);
 qboolean CL_EndHWEffect (void);
 int CL_UpdateHWEffect (void); /* ignored wire ID or -1; check msg_badread */
 qboolean CL_TurnHWEffect (void);
-int CL_MultiHWEffect (void); /* unknown wire ID or -1; check msg_badread */
 void CL_UpdateEffects (void);
 /* The entity effect idx draws its missile part with, or NULL: the crossbow's
  * bolt part, any other missile effect's one missile at part 0 (cl_muzzle). */

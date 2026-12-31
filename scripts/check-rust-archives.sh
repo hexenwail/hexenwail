@@ -131,8 +131,7 @@ for target in hexenwail h2ded hwsv; do
             check_count "$file" "$sym" "$hw"
         done
         check_count "$file" SV_SetMoveVars "$((1-h2))"
-        check_count "$file" HWCL_TryReadServerHeader "$wad"
-        check_count "$file" HWCL_TryReadServerPlayer "$wad"
+        check_count "$file" HWCL_TryReadServerData "$wad"
         if [ "$file" = "$archive" ]; then
             check_count "$archive" Host_Init "$h2"
             check_count "$archive" Host_Shutdown "$h2"
@@ -166,7 +165,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
                        CL_TryMultiHWEffect CL_EndHWEffect CL_TurnHWEffect CL_UpdateHWEffect \
                        HWCL_BuildMove HWCL_PredPrepareMove HWCL_PredFinishMove \
-                       HWCL_TryInventory HWCL_PredPacket \
+                       HWCL_PredPacket \
                        HWCL_PredResetLevel HWCL_PrepareMovePacket HWCL_PredDelivery \
                        HWCL_PredFlags HWCL_PredReset HWCL_PredChoke HWCL_PredWireCmd HWCL_PredRecord HWCL_PredAck \
                        HWCL_PredStartFrame HWCL_PredAdvanceFrame \
@@ -200,7 +199,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_RetireDownload \
                        HWCL_DownloadNameLength HWCL_TryRequestDownload HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_TryDownloadProgress \
                        HWCL_TryDownloadFailure HWCL_TryFinishDownload \
-                       HWCL_TryInstallSignon HWCL_TryFinishSignon HWCL_ParseMuzzleFlash \
+                       HWCL_TryServerSignon HWCL_TryFinishSignon HWCL_ParseMuzzleFlash \
                        HWCL_ClearTEntMapState HWCL_NextExplosion HWCL_FinishExplosion \
                        HWCL_TEntLive \
                        HWCL_TryGrenadeFragment \

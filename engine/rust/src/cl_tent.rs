@@ -146,81 +146,99 @@ pub(crate) fn sunstaff_trail(source: &mut Vec3, dest: &Vec3) {
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[repr(C)]
-struct TentResult {
-    wire: i32,
-    route: i32,
-    status: i32,
-    size: i32,
-    consumed: i32,
-    allocs: i32,
-    streams: i32,
-}
-
-/// # Safety
-/// Own the active MSG cursor and live client callbacks, including H2 effect
-/// storage for shared types. Host exits must wait until this frame returns.
-#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_TryParseTempEntity"]
-unsafe extern "C" fn try_parse_temp_entity<'a>(
-    world: i32, now: f64, dt: f64, unit: f64, skin_count: i32, draw: extern "C" fn() -> i32,
+struct TentInputs<'a> {
+    world: *const *const core::ffi::c_void,
+    dt: *const f64,
+    developer: *const i32,
+    unit: f64,
+    skin_count: i32,
+    draw: extern "C" fn() -> i32,
     normalize: extern "C" fn(&mut Vec3) -> f32,
     sincos: extern "C" fn(f32, &mut f32, &mut f32),
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     empty: extern "C" fn(&mut Vec3) -> i32,
     muzzle: MuzzleShot,
-) -> TentResult {
+}
+
+/// # Safety
+/// Own MSG and the live renderer through all checked callbacks.
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw", feature = "cl_predict_hw"))]
+pub(crate) unsafe fn hw_temp_entity(now: f64) -> i32 {
+    #[cfg(feature = "cl_entities")]
+    extern "C" { static hwcl_tent_inputs: TentInputs<'static>; }
+    // SAFETY: the client owns the immutable bindings and selected packet.
+    unsafe { try_parse_temp_entity(now, #[cfg(feature = "cl_entities")] &hwcl_tent_inputs) }
+}
+
+/// # Safety
+/// Own the active MSG cursor and live client callbacks, including H2 effect
+/// storage for shared types. Host exits must wait until this frame returns.
+#[cfg(feature = "cl_hw_serverdata")]
+#[cfg_attr(feature = "cl_entities", export_name = "HWCL_TryParseTempEntity")]
+unsafe extern "C" fn try_parse_temp_entity(
+    now: f64, #[cfg(feature = "cl_entities")] inputs: &TentInputs<'_>,
+) -> i32 {
     use crate::msg_io::msg_readcount;
     // SAFETY: one reader at a time owns the packet. No cursor borrow spans
     // callbacks. A cancelled host call must not trigger further reads.
     unsafe {
         let wire = byte();
+        #[cfg(feature = "cl_entities")]
+        let world = i32::from(!(*inputs.world).is_null());
+        #[cfg(not(feature = "cl_entities"))]
+        let world = 0;
         let TentPlan { route, size } = tent_route(wire, world);
-        let mut result = TentResult {
-            wire, route, size, status: 0, consumed: 0, allocs: 0, streams: 0,
-        };
-        if msg_badread != 0 {
-            result.wire = -1;
-            result.route = TentPlan::UNKNOWN;
-            return result;
-        }
+        if msg_badread != 0 { return -1; }
         match route {
-            TentPlan::IMPACT => result.status = try_read_impact(wire),
-            TentPlan::BEAM => result.status = try_read_beam(wire, world, draw, now),
+            TentPlan::IMPACT => try_read_impact(wire),
+            TentPlan::BEAM => try_read_beam(wire, world, now, #[cfg(feature = "cl_entities")] inputs.draw),
             TentPlan::TABLE | TentPlan::SKIP => {
+                let start = msg_readcount;
+                #[cfg(feature = "cl_entities")]
+                let before = (route == TentPlan::TABLE && *inputs.developer >= 2)
+                    .then(|| (TENT_ALLOCS, TENT_STREAMS));
+                #[cfg(feature = "cl_entities")]
                 if route == TentPlan::TABLE {
-                    let start = msg_readcount;
-                    let (allocs, streams) = (TENT_ALLOCS, TENT_STREAMS);
-                    result.status = try_read_fixed_effect(wire, now, dt, unit, skin_count,
-                        draw, normalize, sincos, vectors, light, empty, muzzle);
-                    if result.status != 0 { return result; }
-                    result.consumed = msg_readcount - start;
-                    // Lifetime totals can wrap; the developer trace reports one packet.
-                    result.allocs = TENT_ALLOCS.wrapping_sub(allocs);
-                    result.streams = TENT_STREAMS.wrapping_sub(streams);
+                    let status = try_read_fixed_effect(wire, now, *inputs.dt, inputs.unit, inputs.skin_count,
+                        inputs.draw, inputs.normalize, inputs.sincos, inputs.vectors, inputs.light, inputs.empty, inputs.muzzle);
+                    if status != 0 { return status; }
                 }
+                let consumed = msg_readcount - start;
                 // Drain pre-world payloads and any unread fixed tail. Never
                 // consume a partial field after a failed scalar read.
-                for _ in result.consumed..size {
+                for _ in consumed..size {
                     if msg_badread != 0 { break; }
                     byte();
                 }
+                #[cfg(feature = "cl_entities")]
+                if route == TentPlan::TABLE && consumed != size && msg_badread == 0 {
+                    let status = crate::cl_parse_h2::tent_size_warning(wire, consumed, size);
+                    if status != 0 { return status; }
+                }
+                #[cfg(feature = "cl_entities")]
+                if let Some((allocs, streams)) = before {
+                    // Lifetime counters may wrap within a single record.
+                    return crate::cl_parse_h2::tent_trace(wire, TENT_ALLOCS.wrapping_sub(allocs),
+                        TENT_STREAMS.wrapping_sub(streams));
+                }
+                0
             }
-            TentPlan::UNKNOWN => (), // No known payload boundary.
+            TentPlan::UNKNOWN => crate::cl_parse_h2::unknown_tent(wire),
             h2 => {
                 // Only identical layouts reach here, already mapped to H2 ids.
                 #[cfg(feature = "engine_storage")]
                 {
-                    result.status = i32::from(live::dispatch(h2).is_err());
+                    i32::from(live::dispatch(h2).is_err())
                 }
                 // Replay owns the same MSG cursor but no live H2 renderer.
                 #[cfg(not(feature = "engine_storage"))]
                 {
                     decode(h2, &mut Effect::default());
+                    0
                 }
             }
         }
-        result
     }
 }
 
@@ -3381,7 +3399,7 @@ unsafe fn message_point() -> Vec3 {
 /// The client parser owns the active MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
 unsafe fn try_read_beam(
-    kind: i32, has_world: i32, draw: extern "C" fn() -> i32, now: f64,
+    kind: i32, has_world: i32, now: f64, #[cfg(feature = "cl_entities")] draw: extern "C" fn() -> i32,
 ) -> i32 {
     // SAFETY: no host callbacks run until the endpoint list is complete.
     let entity = unsafe { short() };
@@ -3413,14 +3431,22 @@ unsafe fn try_read_beam(
     }
     // Before signon the entity range is empty, even for world beams.
     if kept < 2 || has_world == 0 { return 0; }
+    #[cfg(feature = "cl_entities")]
+    return render_beam(kind, entity, profile, &points[..kept], draw, now);
+    #[cfg(not(feature = "cl_entities"))]
+    unreachable!("a renderer-free reader has no world")
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+fn render_beam(kind: i32, entity: i32, profile: Beam, points: &[Vec3], draw: extern "C" fn() -> i32, now: f64) -> i32 {
     let mut caster = [0.0; 3];
-    let attachment = if counted.is_some() {
+    let attachment = if matches!(profile, Beam::Sun) {
         if !effect_origin(entity, &mut caster) { return 0; }
         Some(&caster)
     } else {
         None
     };
-    for (tag, pair) in points[..kept].windows(2).enumerate() {
+    for (tag, pair) in points.windows(2).enumerate() {
         let tag = tag as i32;
         match try_beam(profile, entity, tag, &pair[0], &pair[1], attachment, draw) {
             Ok(true) => (),
@@ -3479,6 +3505,14 @@ unsafe fn try_read_impact(kind: i32) -> i32 {
     let Some(count) = count else {
         return 0;
     };
+    #[cfg(feature = "cl_entities")]
+    return render_impact(kind, pos, count);
+    #[cfg(not(feature = "cl_entities"))]
+    0
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+fn render_impact(kind: i32, mut pos: Vec3, count: u8) -> i32 {
     // SAFETY: the client parser runs on the renderer thread. Both calls
     // finish with the decoded local position before playback can cancel.
     unsafe {

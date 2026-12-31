@@ -110,6 +110,25 @@ void CON_Printf (unsigned flags, const char *fmt, ...)
 	va_end (ap);
 }
 
+static int hwte_size_mismatches, cancel_debug, trace_allocs, trace_streams;
+int q_snprintf (char *out, size_t size, const char *fmt, ...)
+{
+	va_list args;
+	va_start (args, fmt);
+	int written = vsnprintf (out, size, fmt, args);
+	va_end (args);
+	return written;
+}
+
+int Host_TryPacketDebug (const char *text)
+{
+	if (strstr (text, "bytes, expected")) hwte_size_mismatches++;
+	if (!strncmp (text, "HW tent ", 8))
+		sscanf (text, "HW tent %*d: alloc'd %d, streams %d", &trace_allocs, &trace_streams);
+	Con_DPrintf ("%s", text);
+	return cancel_debug;
+}
+
 /* --- what cl_hw_tent_fx.inc needs ------------------------------------ */
 
 #define M_PI			3.14159265358979323846
@@ -464,6 +483,27 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 
 #include "../engine/hexen2/cl_hw_tent.inc"
 
+extern int HWCL_TryParseTempEntity (double now, const hwte_inputs_t *inputs);
+
+static int HWCL_ReadTempEntity (double now, int (*draw)(void),
+		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t))
+{
+	hwte_inputs_t inputs = hwcl_tent_inputs;
+	inputs.draw = draw;
+	inputs.vectors = vectors;
+	return HWCL_TryParseTempEntity (now, &inputs);
+}
+
+/* A missing or unknown type leaves no reliable payload boundary. */
+static qboolean HWCL_ParseTempEntity (void)
+{
+	int status = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
+	if (status == -1)
+		return false;
+	Host_Propagate (status);
+	return true;
+}
+
 extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* Replay alone can seed the lifetime counters across the signed boundary. */
 extern int hwcl_tent_allocs, hwcl_tent_streams;
@@ -476,6 +516,10 @@ extern int HWCL_TryEffectModel (int id, qmodel_t **out);
 extern int HWCL_TryPrecacheTEntSounds (void);
 extern int HWCL_TrySoundChan (int channel, int id, vec3_t pos);
 extern sfx_t *hwcl_tent_sfx[HWS_COUNT];
+
+/* Nonnegative routes identify the H2 type already handled in Rust. */
+enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3,
+       HWTE_ROUTE_UNKNOWN = -4, HWTE_ROUTE_SKIP = -5 };
 
 typedef struct { int route, size; } hwte_plan_t;
 extern hwte_plan_t HWCL_TEntRoute (int type, int world_loaded);
@@ -2047,10 +2091,13 @@ static void test_effects (void)
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
 		int saved = hwcl_tent_allocs;
 		hwcl_tent_allocs = INT_MAX;
-		hwte_result_t result = HWCL_ReadTempEntity (1.0, draw_puff, AngleVectors);
+		developer.integer = 2;
+		trace_allocs = trace_streams = -1;
+		int status = HWCL_ReadTempEntity (1.0, draw_puff, AngleVectors);
+		developer.integer = 0;
 		hwcl_tent_allocs = saved;
-		expect (!result.status && live_explosions () == 2, "line lifetime pair", high);
-		expect (result.allocs == 2 && !result.streams, "line trace across counter wrap", high);
+		expect (!status && live_explosions () == 2, "line lifetime pair", high);
+		expect (trace_allocs == 2 && !trace_streams, "line trace across counter wrap", high);
 		for (n = 0; n < 2; ++n)
 		{
 			ex = &hwcl_explosions[n];
@@ -2178,7 +2225,10 @@ static void test_effects (void)
 		capture_burst = 1;
 		int saved = hwcl_tent_streams;
 		hwcl_tent_streams = INT_MAX;
-		hwte_result_t result = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
+		developer.integer = 2;
+		trace_streams = -1;
+		int status = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
+		developer.integer = 0;
 		hwcl_tent_streams = saved;
 		capture_burst = 0;
 		int next = rand ();
@@ -2205,8 +2255,8 @@ static void test_effects (void)
 			expect (!memcmp (source, burst_source[n], sizeof(source)) &&
 				!memcmp (dest, burst_dest[n], sizeof(dest)), "burst endpoints", n);
 		}
-		expect (!result.status && burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
-		expect (result.streams == burst_stop, "trace excludes refused streams across wrap", burst_stop);
+		expect (!status && burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
+		expect (trace_streams == burst_stop, "trace excludes refused streams across wrap", burst_stop);
 	}
 
 	for (int radial = 0; radial <= 1; ++radial)
@@ -4240,7 +4290,7 @@ static void test_effects (void)
 		put_short (times[clock]);
 		put_short ((unsigned)times[clock] >> 16);
 		srand (42);
-		expect (!HWCL_ReadTempEntity (1.25, rand, spiral_vectors).status &&
+		expect (!HWCL_ReadTempEntity (1.25, rand, spiral_vectors) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
 		capture_pending_flame ();
@@ -5114,7 +5164,7 @@ static void check_debris (void)
 		put_byte (1);
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
-		int status = HWCL_ReadTempEntity (cl.time, draw_debris, AngleVectors).status;
+		int status = HWCL_ReadTempEntity (cl.time, draw_debris, AngleVectors);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
 			piece->skin == cases[i].skin && piece->flags == cases[i].flags &&
@@ -5364,6 +5414,12 @@ int main (void)
 			expect (!HWCL_ParseTempEntity (), "unknown type refused", bad[i]);
 			expect (msg_readcount == 1, "nothing past the type byte", bad[i]);
 		}
+		begin (255);
+		put_byte (SENTINEL);
+		cancel_debug = 3;
+		expect (HWCL_ReadTempEntity (cl.time, rand, AngleVectors) == 3 && msg_readcount == 1,
+			"cancelled unknown-type diagnostic leaves payload alone", 255);
+		cancel_debug = 0;
 	}
 
 	/* 6. shared payloads, HW impacts, variable beams and table lookups */

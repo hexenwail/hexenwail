@@ -1064,7 +1064,58 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 
 // Only HW remaps effect IDs and suppresses the renderer on a short read.
 // H2 reports badread on the next packet step, after the renderer call.
-type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
+pub(crate) type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
+
+/// # Safety
+/// Own MSG and the live effect pool. Only HW rejects an already sticky error.
+unsafe fn read_effect_end(hw: bool) -> bool {
+    // SAFETY: both reads use the current client packet.
+    let (index, bad) = unsafe { (crate::msg_io::MSG_ReadByte(), crate::msg_io::msg_badread) };
+    if index < 0 || (hw && bad != 0) { return false; }
+    #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+    // SAFETY: the complete wire byte selects one of the 256 live effects.
+    unsafe { crate::cl_effect::end_effect(index, hw); }
+    true
+}
+
+/// # Safety
+/// Own the H2 packet and live effect pool on the client thread.
+#[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+#[no_mangle]
+pub unsafe extern "C" fn CL_EndEffect() {
+    // SAFETY: H2 releases the slot without raven particles.
+    unsafe { read_effect_end(false); }
+}
+
+/// # Safety
+/// Own the HW packet, live effect pool and raven particle renderer.
+#[cfg(feature = "cl_entities_hw")]
+#[no_mangle]
+pub unsafe extern "C" fn CL_EndHWEffect() -> i32 {
+    // SAFETY: the client owns the packet and effects through release.
+    unsafe { read_effect_end(true) as i32 }
+}
+
+/// # Safety
+/// Own the HW packet and initialized effect children on the client thread.
+#[cfg(feature = "cl_entities_hw")]
+#[no_mangle]
+pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
+    use crate::msg_io::{MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    // SAFETY: consume every field before publishing a move, even on a short read.
+    let (_idx, _origin, _velocity) = unsafe {
+        let idx = byte();
+        crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        if crate::msg_io::msg_badread != 0 { return 0; }
+        (idx, origin, velocity)
+    };
+    #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+    // SAFETY: only a complete record can move the selected child.
+    unsafe { crate::cl_effect::turn_effect(_idx, _origin, _velocity); }
+    1
+}
 
 // Unknown records report the opcode without touching MSG. Return -1 to stop
 // the packet, or propagate the checked diagnostic's failure instead.
@@ -1077,7 +1128,7 @@ type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
 /// the installed pools and return errors rather than jump across Rust.
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_TryPresentation"]
-unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap) -> i32 {
+pub(crate) unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap) -> i32 {
     // SAFETY: Each supported opcode selects its own reader and protected callbacks.
     unsafe {
         let particle = match command {
@@ -2290,18 +2341,19 @@ unsafe fn mana_and_artifacts(sc1: i32, bit: &mut i32) -> Option<(i32, i32)> {
 /// # Safety
 /// Own the HW reader and QC inventory fields; prediction outputs must be
 /// exclusive and separate from those fields.
-#[export_name = "HWCL_TryInventory"]
-unsafe extern "C" fn hw_inventory(
-    movetype: *mut i32, hasted: *mut f32, now: f64, teleport_until: *mut f64,
+#[cfg(feature = "cl_hw_serverdata")]
+pub(crate) unsafe fn hw_inventory(
+    movetype: *mut i32, hasted: *mut f32, teleport_until: *mut f64,
 ) -> i32 {
     // End the prediction borrows before either protected callback. HW
     // refreshes both displays even for an empty delta; H2 uses field masks.
     // SAFETY: the selected cursor and three exclusive outputs are disjoint.
-    unsafe { read_hw_inventory(&mut *movetype, &mut *hasted, now, &mut *teleport_until); }
+    unsafe { read_hw_inventory(&mut *movetype, &mut *hasted, realtime, &mut *teleport_until); }
     // SAFETY: no client field remains borrowed through the callbacks.
     unsafe { inventory_changed(true, true) }
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
 unsafe fn read_hw_inventory(
     movetype: &mut i32, hasted: &mut f32, now: f64, teleport_until: &mut f64,
 ) {
@@ -3174,18 +3226,31 @@ unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32
 }
 
 /// # Safety
-/// Call during HW signon on the client thread with exclusive access to the
-/// cleared client, an initialized map hunk and active host error recovery.
-/// Supply a successfully decoded serverdata record with terminated names,
-/// a separate 32-player presentation table and writable server view index.
-/// The reliable queue must remain live through the checked announcements.
+/// Run on the client thread with the selected MSG cursor, a checked mount,
+/// and distinct writable protocol, count, view and status outputs. The player
+/// table and reliable queue must survive the level reset and announcements.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryInstallSignon"]
-unsafe extern "C" fn try_install_signon(
-    data: *const crate::cl_hw_serverdata::ServerData, players: *mut [Presentation; 32],
-    server_view: *mut i32, requested_class: i32,
-    protocol: i32, server: i32, message: *mut crate::sizebuf::SizeBufC,
+#[export_name = "HWCL_TryServerSignon"]
+unsafe extern "C" fn try_server_signon(
+    protocol_out: *mut i32, count_out: *mut i32, mount_dir: unsafe extern "C" fn(*const c_char) -> i32,
+    players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC, status: *mut i32,
 ) -> i32 {
+    use crate::cl_hw_serverdata::{ServerData, HWCL_TryReadServerData};
+    extern "C" {
+        fn Host_TryHWLevel(data: *const ServerData, requested_class: *mut i32) -> i32;
+    }
+    let mut record = core::mem::MaybeUninit::<ServerData>::uninit();
+    let data = record.as_mut_ptr();
+    let mut requested_class = 0;
+    // SAFETY: the selected reader owns this stack record. Only a complete
+    // player read initializes both slot fields. The checked reset consumes
+    // them synchronously, before we use any client hunk storage.
+    let (protocol, server) = unsafe {
+        checked!(HWCL_TryReadServerData(data, protocol_out, count_out, mount_dir, status));
+        if *status != 1 || msg_badread != 0 { return 0; }
+        checked!(Host_TryHWLevel(data, &mut requested_class));
+        (*protocol_out, *count_out)
+    };
     const CLIENTS: usize = 32;
     // SAFETY: only the terminated prefixes of the stack strings are initialized.
     // No presentation or scoreboard borrow spans the checked hunk allocation.
@@ -3253,10 +3318,161 @@ macro_rules! report {
     }};
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+pub(crate) fn unknown_tent(wire: i32) -> i32 {
+    report!(Host_TryPacketDebug, c"HexenWorld temp entity %d is not a HexenWorld type\n", wire);
+    -1 // Unknown payload width: stop without consuming the next byte.
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+pub(crate) fn tent_size_warning(wire: i32, consumed: i32, size: i32) -> i32 {
+    report!(Host_TryPacketDebug, c"HexenWorld temp entity %d read %d bytes, expected %d\n", wire, consumed, size);
+    0
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+pub(crate) fn tent_trace(wire: i32, allocs: i32, streams: i32) -> i32 {
+    report!(Host_TryPacketDebug, c"HW tent %d: alloc'd %d, streams %d\n", wire, allocs, streams);
+    0
+}
+
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn unknown_hw_service(command: i32) -> i32 {
     report!(Host_TryPacketDebug, c"HexenWorld server message %d awaits state adapter.\n", command);
     -1
+}
+
+/// # Safety
+/// Own the active MSG cursor and live effect and renderer pools on the
+/// client thread. Consume the entire wire update before borrowing a slot.
+#[cfg(feature = "cl_entities_hw")]
+#[no_mangle]
+pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
+    use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    // SAFETY: MSG bounds both header bytes on the active packet.
+    let read_byte = || unsafe { byte() };
+    let idx = read_byte();
+    let wire = read_byte();
+    // The wire type determines the tail even for a stale slot or an
+    // unavailable renderer. Do not borrow the pool until it is complete.
+    let mut command = 0;
+    let mut extra = 0;
+    let mut value = 0.0;
+    let mut angles = [0.0; 3];
+    let mut origin = [0.0; 3];
+    // SAFETY: the selected MSG readers bound each scalar and set the
+    // sticky error on truncation. No other reader runs during decoding.
+    let read_coord = || unsafe { coord() };
+    let read_origin = || [read_coord(), read_coord(), read_coord()];
+    match wire {
+        // SAFETY: the scarab payload is a single MSG short.
+        49 => extra = unsafe { crate::msg_io::MSG_ReadShort() },
+        44 | 52 | 54 => {
+            command = read_byte();
+            if wire == 54 && command == 0 {
+                origin = read_origin();
+                extra = read_byte();
+            } else if wire != 54 && command & 1 != 0 {
+                value = read_coord();
+            } else {
+                // SAFETY: pitch and yaw use the same bounded cursor.
+                angles = unsafe { [-angle(), angle(), 0.0] };
+                if wire == 54 || command & 128 != 0 {
+                    origin = read_origin();
+                }
+            }
+        }
+        // PF_updateeffect sends just the header for all other types.
+        // Return the ID for the client's once-per-type diagnostic.
+        _ => return wire,
+    }
+    // SAFETY: no intervening packet or callback can reset the error.
+    if unsafe { crate::msg_io::msg_badread } != 0 {
+        return -1;
+    }
+    #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+    {
+        let kind = crate::cl_effect::HWCL_TranslateEffectType(wire);
+        // SAFETY: both vectors are local and the live slot is checked before use.
+        unsafe { crate::cl_effect::apply_update(idx, kind, command, value, &angles, &origin, extra); }
+    }
+    -1
+}
+
+/// # Safety
+/// Own MSG and the live effect pools. The result must be writable and
+/// disjoint from those pools; publish it only after checked loads succeed.
+#[cfg(feature = "cl_entities_hw")]
+#[no_mangle]
+pub unsafe extern "C" fn CL_TryMultiHWEffect(unknown: *mut i32) -> i32 {
+    use crate::msg_io::{MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    // SAFETY: SV_ParseMultiEffect writes only raven power. Any other type
+    // has unknown width, so leave its payload untouched.
+    let wire = unsafe { byte() };
+    if wire == 53 {
+        // SAFETY: finish all nine checked reads before replacing any slot.
+        let (_origin, _velocity, _slots, bad) = unsafe {
+            let origin = [coord(), coord(), coord()];
+            let velocity = [coord(), coord(), coord()];
+            let slots = [byte(), byte(), byte()];
+            (origin, velocity, slots, crate::msg_io::msg_badread)
+        };
+        #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+        // SAFETY: only complete slot bytes reach the exclusive live pool.
+        if bad == 0 && unsafe { crate::cl_effect::raven_volley(_origin, _velocity, _slots) }.is_err() {
+            return 1;
+        }
+    }
+    // SAFETY: the caller owns this output; msg_badread distinguishes truncation.
+    unsafe { *unknown = if wire == 53 { -1 } else { wire }; }
+    0
+}
+
+#[cfg(feature = "cl_entities_hw")]
+fn first_effect_report(seen: &mut [u32; 8], wire: u8) -> bool {
+    let word = &mut seen[(wire >> 5) as usize];
+    let mask = 1u32 << (wire & 31);
+    let first = *word & mask == 0;
+    *word |= mask;
+    first
+}
+
+/// # Safety
+/// The packet thread exclusively owns the per-session diagnostic bits.
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_hw_serverdata"))]
+pub(crate) unsafe fn report_start_effect(wire: u8, known: bool) -> i32 {
+    static mut REPORTED: [u32; 8] = [0; 8];
+    // SAFETY: mark this type before entering either checked print callback.
+    if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
+    if known {
+        report!(Host_TryPacketDebug, c"HexenWorld: start_effect type %d consumed but not drawn\n", wire as i32);
+    } else {
+        report!(Host_TryPacketPrint, c"HexenWorld: no payload layout for start_effect type %d, dropping the rest of the packet\n", wire as i32);
+    }
+    0
+}
+
+/// # Safety
+/// The packet thread exclusively owns the per-session diagnostic bits.
+#[cfg(feature = "cl_entities_hw")]
+pub(crate) unsafe fn report_unknown_volley(wire: u8) -> i32 {
+    static mut REPORTED: [u32; 8] = [0; 8];
+    // SAFETY: finish marking this type before calling the checked printer.
+    if unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } {
+        report!(Host_TryPacketPrint, c"HexenWorld: multieffect type %d is not a HexenWorld type, dropping the rest of the packet\n", wire as i32);
+    }
+    0
+}
+
+/// # Safety
+/// The packet thread exclusively owns the per-session diagnostic bits.
+#[cfg(feature = "cl_entities_hw")]
+pub(crate) unsafe fn report_ignored_update(wire: u8) -> i32 {
+    static mut REPORTED: [u32; 8] = [0; 8];
+    // SAFETY: update and volley reports have independent histories.
+    if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
+    report!(Host_TryPacketDebug, c"HexenWorld: update_effect type %d carries no payload, ignored\n", wire as i32);
+    0
 }
 
 /// # Safety

@@ -58,16 +58,8 @@ enum
 	HWTE_COUNT
 };
 
-/* Nonnegative routes identify the H2 type already handled in Rust. */
-enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3,
-       HWTE_ROUTE_UNKNOWN = -4, HWTE_ROUTE_SKIP = -5 };
-typedef struct { int wire, route, status, size, consumed, allocs, streams; } hwte_result_t;
-
 _Static_assert (HWTE_SUNSTAFF_CHEAP == 45 && HWTE_CHAINLIGHTNING == 81,
 		"cl_tent.rs variable beams");
-
-/* A nonzero count means an effect disagreed with its wire layout. */
-static int hwte_size_mismatches;
 
 #include "cl_hw_tent_fx.inc"
 
@@ -75,30 +67,3 @@ _Static_assert (HWTE_GUNSHOT == 2 && HWTE_TAREXPLOSION == 4 &&
 		HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13 && HWS_R_EXP3 == 3,
 		"cl_tent.rs impact kinds");
 
-/* A missing or unknown type leaves no reliable payload boundary. */
-static qboolean HWCL_ParseTempEntity (void)
-{
-	hwte_result_t result = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
-
-	if (result.route == HWTE_ROUTE_UNKNOWN)
-	{
-		if (result.wire >= 0)
-			Con_DPrintf ("HexenWorld temp entity %d is not a HexenWorld type\n", result.wire);
-		return false;
-	}
-	else if (result.route != HWTE_ROUTE_SKIP)
-		Host_Propagate (result.status);
-	if (result.route == HWTE_ROUTE_TABLE && !result.status)
-	{
-		if (result.consumed != result.size && !msg_badread)
-		{
-			hwte_size_mismatches++;
-			Con_DPrintf ("HexenWorld temp entity %d read %d bytes, expected %d\n",
-					result.wire, result.consumed, result.size);
-		}
-		if (developer.integer >= 2)
-			Con_DPrintf ("HW tent %d: alloc'd %d, streams %d\n", result.wire,
-					result.allocs, result.streams);
-	}
-	return true;
-}

@@ -482,7 +482,7 @@ pub struct ServerSettings {
 }
 
 // Immutable addresses, not a snapshot: earlier services can change the fields.
-#[cfg(feature = "cl_entities_hw")]
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
 #[repr(C)]
 pub struct CommandFields {
     settings: *mut ServerSettings,
@@ -501,6 +501,27 @@ pub struct CommandFields {
     incoming_sequence: *const c_int,
     presentation: *mut [crate::cl_parse_h2::Presentation; 32],
     levels: *mut [c_int; 32],
+    players: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    local: *const c_int,
+    movement: *mut crate::cl_predict_hw::Flags,
+    predictor: *mut crate::cl_predict_hw::Predictor,
+    ack: *const c_int,
+    oldbuttons: *const c_int,
+    realtime: *const f64,
+    teleport_until: *mut f64,
+    trace: *const c_int,
+    outgoing: *const c_int,
+    snap: f32,
+    reliable: *mut crate::sizebuf::SizeBufC,
+    lists: *const [PrecacheList; 2],
+    protocol: *const c_int,
+    servercount: *const c_int,
+    models_dirty: *mut c_int,
+    list_end: *mut c_int,
+    particle_map: *const crate::cl_parse_h2::ParticleMap,
+    transfer: *const Transfer,
+    download: *mut DownloadPacket,
+    download_limit: core::ffi::c_long,
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -510,7 +531,7 @@ pub struct CommandFields {
 /// The packet thread owns MSG and all disjoint live fields, including the
 /// initialized entity and baseline tables and packed pools with counts in 0..=32. The
 /// address table stays valid across callbacks. Use the selected packet size.
-#[cfg(feature = "cl_entities_hw")]
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryNextCommand(
     packet_size: c_int, fields: &CommandFields, next: *mut c_int,
@@ -534,6 +555,18 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 }
                 command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, &mut *fields.stats),
                 7 => crate::cl_clock::read_server_time(&mut *fields.clock, *fields.now),
+                9 => {
+                    let mut action = SignonAction::Ignore;
+                    let status = HWCL_TrySignonCommand(fields.reliable, &mut action);
+                    if status != 0 { return status; }
+                    match action {
+                        SignonAction::Ignore | SignonAction::Spawn | SignonAction::Forward => {}
+                        SignonAction::Skins | SignonAction::Changing | SignonAction::Reconnect => {
+                            *next = action as c_int;
+                            return 0;
+                        }
+                    }
+                }
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
                     if parse::hw_view(command, &mut *fields.entity, &mut *fields.flags) {
                         // Even a partial fixangle is latched before testing badread.
@@ -548,18 +581,95 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     let result = parse::hw_identity(command, fields.presentation, fields.levels);
                     if result != 0 { return result; }
                 }
+                42 => {
+                    let result = crate::cl_entities_hw::HWCL_TryPlayerInfo(
+                        fields.players, *fields.local, fields.movement, fields.predictor,
+                        *fields.ack, *fields.oldbuttons, *fields.realtime, *fields.teleport_until,
+                        fields.snap, *fields.entity, *fields.trace, *fields.outgoing,
+                    );
+                    if result != 0 { return result; }
+                }
                 43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),
+                command @ (45 | 46) => {
+                    let status = HWCL_TryPrecacheList(
+                        &*fields.lists, (command == 45) as c_int, *fields.protocol,
+                        fields.models_dirty, *fields.servercount, fields.reliable, fields.list_end,
+                    );
+                    if status != 0 { return status; }
+                    // Continuations are already queued. C must cancel any active
+                    // download before publishing a new count, or disconnect on error.
+                    if *fields.list_end != 0 {
+                        *next = command;
+                        return 0;
+                    }
+                }
                 command @ (47 | 48) => crate::cl_entities_hw::HWCL_ReadPacketEntities(
                     &mut *fields.entities, &*fields.baselines, &mut *fields.entity_sequence,
                     *fields.incoming_sequence, (command == 48) as c_int, &mut *fields.clock, *fields.now,
                 ),
                 command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
+                58 => {
+                    let result = parse::hw_inventory(
+                        &raw mut (*fields.movement).movetype, &raw mut (*fields.movement).hasted,
+                        fields.teleport_until,
+                    );
+                    if result != 0 { return result; }
+                }
                 65 => { read_name(&raw mut (*settings).midi_name); }
                 67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
                 72 => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                command => { *next = command; return 0; }
+                command @ 41 => {
+                    let block = HWCL_DownloadBlock(&*fields.transfer, packet_size, fields.download_limit);
+                    if !matches!(block.kind, DownloadBlock::Ignore) {
+                        // C owns file I/O and commits the total only after a full write.
+                        *fields.download = block;
+                        *next = command;
+                        return 0;
+                    }
+                }
+                39 => crate::cl_entities_hw::HWCL_ParseMuzzleFlash(fields.players, fields.entities),
+                55 => if parse::CL_EndHWEffect() == 0 { return 0; },
+                62 => if parse::CL_TurnHWEffect() == 0 { return 0; },
+                63 => {
+                    let wire = parse::CL_UpdateHWEffect();
+                    if msg_badread != 0 { return 0; }
+                    if wire >= 0 {
+                        let status = parse::report_ignored_update(wire as u8);
+                        if status != 0 { return status; }
+                    }
+                }
+                64 => {
+                    let mut unknown = -1;
+                    let status = parse::CL_TryMultiHWEffect(&mut unknown);
+                    if status != 0 || msg_badread != 0 { return status; }
+                    if unknown >= 0 { return parse::report_unknown_volley(unknown as u8); }
+                }
+                54 => {
+                    let packet = crate::msg_io::packet_data();
+                    let Ok(result) = crate::cl_effect::parse_hw_effect(packet, packet_size) else { return 1; };
+                    if msg_badread != 0 { return 0; }
+                    if result.wire >= 0 {
+                        let known = result.known_layout != 0;
+                        let status = parse::report_start_effect(result.wire as u8, known);
+                        if status != 0 || !known { return status; }
+                    }
+                }
+                23 => match crate::cl_tent::hw_temp_entity(*fields.now) {
+                    0 => {}
+                    -1 => return 0, // Missing or unknown type: no payload boundary.
+                    status => return status,
+                },
+                command @ 11 => {
+                    *next = command;
+                    return 0;
+                }
+                command => match parse::hw_presentation(command, &*fields.particle_map) {
+                    0 => {}
+                    -1 => return 0, // Unknown payload length: stop at the opcode.
+                    status => return status,
+                },
             }
         }
         if msg_badread != 0 {
@@ -643,7 +753,9 @@ pub struct ServerData {
 
 #[repr(C)]
 pub enum SignonAction {
-    Ignore, Forward, Spawn, Skins, Changing, Reconnect,
+    Ignore, Forward, Spawn,
+    // Local lifecycle actions share the dispatch result with wire bytes.
+    Skins = 256, Changing, Reconnect,
 }
 
 #[forbid(unsafe_code)]
@@ -871,11 +983,14 @@ unsafe fn read_precache_list(
 /// # Safety
 /// Run on the client thread with an active packet cursor. The caller
 /// supplies distinct aligned writable outputs outside the reader's storage.
+/// The checked mount consumes a terminated name or null synchronously and
+/// must not replace the selected packet or retain pointers into the record.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_TryReadServerHeader(
+pub unsafe extern "C" fn HWCL_TryReadServerData(
     data: *mut ServerData,
     protocol: *mut c_int,
     servercount: *mut c_int,
+    mount_dir: unsafe extern "C" fn(*const c_char) -> c_int,
     status: *mut c_int,
 ) -> c_int {
     // SAFETY: signon owns the cursor and the protocol output.
@@ -896,19 +1011,17 @@ pub unsafe extern "C" fn HWCL_TryReadServerHeader(
     }
     // SAFETY: both outputs are disjoint from the message and its scratch.
     unsafe { *servercount = MSG_ReadLong() };
-    // SAFETY: project only the writable field of the partially filled record.
-    unsafe {
-        *status = if read_name(&raw mut (*data).gamedir) && msg_badread == 0 { 1 } else { -1 };
-    }
-    0
-}
-
-/// # Safety
-/// Resume signon on the client thread after mounting the game directory.
-/// `data` must be writable and disjoint from the reader and movement state.
-/// The client must retain exclusive access to the reader and movement settings.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TryReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
+    // Reset the previous level even on an invalid directory, but never
+    // pass a truncated name to the filesystem. No borrow spans the mount.
+    let dir = unsafe { &raw mut (*data).gamedir };
+    // SAFETY: the directory field is writable and separate from MSG scratch.
+    let valid = unsafe { read_name(dir) && msg_badread == 0 };
+    // SAFETY: the checked callback consumes the name before returning.
+    let result = unsafe { mount_dir(if valid { dir.cast() } else { core::ptr::null() }) };
+    if result != 0 { return result; }
+    // SAFETY: the caller owns the separate header status output.
+    unsafe { *status = if valid { 1 } else { -1 }; }
+    if !valid { return 0; }
     let mut line = [0; 112];
     // SAFETY: only the terminated gamedir prefix is initialized. Announce
     // the successful mount before consuming the slot or changing movement.
@@ -923,7 +1036,7 @@ pub unsafe extern "C" fn HWCL_TryReadServerPlayer(data: *mut ServerData, protoco
     unsafe { read_name(&raw mut (*data).levelname) };
     // Even on badread the original finishes the state reset / partial reads.
     // SAFETY: signon owns both the active reader and the prediction settings.
-    unsafe { crate::pmove::read_movevars(protocol >= 25) };
+    unsafe { crate::pmove::read_movevars(version >= 25) };
     // SAFETY: this is the same reader's error flag after all ordered reads.
     if unsafe { msg_badread != 0 } {
         return 0;
