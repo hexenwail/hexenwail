@@ -437,24 +437,9 @@ static void HWCL_ParseServerMessage (void)
 	Host_Propagate (HWCL_TryServerMessage (hw_net_message.cursize, &hwcl_command_fields));
 }
 
-void HWCL_ApplyServerCommand (int command, const hwcl_download_packet_t *block)
+void HWCL_RestartHandshake (void)
 {
-	switch (command)
-	{
-	case HW_SVC_DOWNLOAD:
-		HWCL_ApplyDownload (*block);
-		break;
-	case HW_SVC_SOUNDLIST:
-	case HW_SVC_MODELLIST:
-		HWCL_PrecacheNextDownload (command == HW_SVC_MODELLIST ? hwcl_dl_model : hwcl_dl_sound);
-		break;
-	case HWCL_SKINS:
-		HWCL_SkinNextDownload ();
-		break;
-	case HWCL_RECONNECT:
-		HWCL_Handshake (true);
-		break;
-	}
+	HWCL_Handshake (true);
 }
 
 static void HWCL_InitNet (void)

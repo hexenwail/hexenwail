@@ -25,13 +25,7 @@
  * without a ceiling a hostile server could fill the disk. */
 #define HWCL_DOWNLOAD_MAX_BYTES	(64L * 1024L * 1024L)
 
-typedef enum
-{
-	hwcl_dl_none,
-	hwcl_dl_sound,
-	hwcl_dl_model,
-	hwcl_dl_skin
-} hwcl_dltype_t;
+#include "cl_hw_download.h"
 
 static FILE *hwcl_download;
 /* The list and cursor survive file retirement until the walk is canceled. */
@@ -49,7 +43,6 @@ typedef enum { HWCL_ABANDON, HWCL_CANCEL } hwcl_retirement_t;
 extern int HWCL_TryDiscardDownload (hwcl_transfer_t *transfer, hwcl_retirement_t why,
 		sizebuf_t *message, void (*cleanup)(void));
 
-static void HWCL_RequestNextDownload (void);
 
 _Static_assert(MAX_QPATH == 64, "Rust download path capacity");
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
@@ -129,13 +122,13 @@ static void HWCL_SkinNextDownload (void)
 	HWCL_FinishSignon ();
 }
 
-static void HWCL_RequestNextDownload (void)
+void HWCL_RequestNextDownload (hwcl_dltype_t list)
 {
-	switch (hwcl_transfer.list)
+	switch (list)
 	{
 	case hwcl_dl_sound:
 	case hwcl_dl_model:
-		HWCL_PrecacheNextDownload (hwcl_transfer.list);
+		HWCL_PrecacheNextDownload (list);
 		break;
 	case hwcl_dl_skin:
 		HWCL_SkinNextDownload ();
@@ -146,20 +139,6 @@ static void HWCL_RequestNextDownload (void)
 	}
 }
 
-typedef enum
-{
-	HWCL_BLOCK_IGNORE, HWCL_BLOCK_REFUSED, HWCL_BLOCK_OVERRUN, HWCL_BLOCK_EMPTY,
-	HWCL_BLOCK_LIMIT, HWCL_BLOCK_MORE, HWCL_BLOCK_COMPLETE,
-	HWCL_BLOCK_SHORT_HEADER, HWCL_BLOCK_OPEN_ERROR, HWCL_BLOCK_WRITE_ERROR
-} hwcl_block_t;
-
-typedef struct hwcl_download_packet_s
-{
-	hwcl_block_t kind;
-	int size, percent, payload;
-	long total;
-} hwcl_download_packet_t;
-
 typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP, HWCL_INSTALL } hwcl_download_action_t;
 extern int HWCL_TryCommitBlock (hwcl_transfer_t *transfer, hwcl_download_packet_t packet,
 		size_t written, long limit, sizebuf_t *message, hwcl_download_action_t *action);
@@ -167,7 +146,7 @@ extern int HWCL_TryCommitBlock (hwcl_transfer_t *transfer, hwcl_download_packet_
 extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, const char *temp,
 		const char *target, hwcl_player_presentation_t *players, sizebuf_t *message);
 
-static void HWCL_ApplyDownload (hwcl_download_packet_t packet)
+void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
@@ -199,7 +178,7 @@ static void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 		return;
 	case HWCL_SKIP:
 		HWCL_DiscardDownload (HWCL_ABANDON);
-		HWCL_RequestNextDownload ();
+		HWCL_RequestNextDownload (hwcl_transfer.list);
 		return;
 	case HWCL_INSTALL:
 		break;
@@ -212,5 +191,5 @@ static void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 		target = final_path;
 	Host_Propagate (HWCL_TryFinishDownload (&hwcl_transfer, path, target,
 			hwcl_player_presentation, &hwcl_netchan.message));
-	HWCL_RequestNextDownload ();
+	HWCL_RequestNextDownload (hwcl_transfer.list);
 }

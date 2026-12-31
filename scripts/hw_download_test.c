@@ -1317,7 +1317,7 @@ static void test_walk_requests (void)
 	rec_reset ();
 	hwcl_transfer.name[0] = 0;
 	hwcl_transfer.tempname[0] = 0;
-	HWCL_RequestNextDownload ();
+	HWCL_RequestNextDownload (hwcl_transfer.list);
 	CHECK (sent_cmd ("download models/thing.mdl"),
 		"the walk did not resume past the file it just handled");
 	CHECK (!sent_cmd ("download maps/world.bsp"), "the walk restarted from the top");
@@ -1368,12 +1368,12 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_sound_names[4], "misc/next.wav", MAX_QPATH);
 	hwcl_sound_count = 5;
 	rec_reset ();
-	HWCL_RequestNextDownload ();
+	HWCL_RequestNextDownload (hwcl_transfer.list);
 	CHECK (console_said ("Refusing to download unsafe path"), "long sound was not rejected");
 	CHECK (command_count (NULL) == 1 && sent_cmd ("download sound/misc/next.wav"),
 		"sound walk did not resume after the missing and oversized entries");
 	rec_reset ();
-	HWCL_RequestNextDownload ();
+	HWCL_RequestNextDownload (hwcl_transfer.list);
 	CHECK (rec_loadsounds_calls == 1 && sent_cmd ("modellist 7 0"),
 		"sound walk did not advance to models after the final request");
 

@@ -140,9 +140,17 @@ int Host_TryHWDisconnect (void)
 {
 	HOST_CALLBACK (HWCL_Disconnect ());
 }
-int Host_TryHWServerCommand (int command, const struct hwcl_download_packet_s *block)
+int Host_TryHWApplyDownload (hwcl_download_packet_t block)
 {
-	HOST_CALLBACK (HWCL_ApplyServerCommand (command, block));
+	HOST_CALLBACK (HWCL_ApplyDownload (block));
+}
+int Host_TryHWRequestNextDownload (hwcl_dltype_t list)
+{
+	HOST_CALLBACK (HWCL_RequestNextDownload (list));
+}
+int Host_TryHWRestartHandshake (void)
+{
+	HOST_CALLBACK (HWCL_RestartHandshake ());
 }
 #endif
 int Host_TryAllocEdict (edict_t **out)

@@ -2849,19 +2849,28 @@ static void rejected_serverdata (void)
 
 static int packet_action;
 static int handshake_restarts;
-int Host_TryHWServerCommand (int command, const hwcl_download_packet_t *block)
+int Host_TryHWRestartHandshake (void)
 {
-	if (command == HWCL_RECONNECT) {
-		assert (!block && hwcl_state == hwcl_disconnected);
-		handshake_restarts++;
-		hwcl_state = hwcl_connecting;
-		return 0;
-	}
-	assert (command == HW_SVC_DOWNLOAD && block);
-	download = *block;
+	assert (hwcl_state == hwcl_disconnected);
+	handshake_restarts++;
+	hwcl_state = hwcl_connecting;
+	return 0;
+}
+
+static hwcl_dltype_t requested_list;
+static int interrupt_walk;
+int Host_TryHWRequestNextDownload (hwcl_dltype_t list)
+{
+	requested_list = list;
+	return interrupt_walk ? 3 : 0;
+}
+
+int Host_TryHWApplyDownload (hwcl_download_packet_t block)
+{
+	download = block;
 	download_calls++;
 	if (packet_action == 1) return 3;
-	if (packet_action == 2 || block->kind == HWCL_BLOCK_OVERRUN) hwcl_state = hwcl_disconnected;
+	if (packet_action == 2 || block.kind == HWCL_BLOCK_OVERRUN) hwcl_state = hwcl_disconnected;
 	return 0;
 }
 
@@ -2963,8 +2972,9 @@ static void precache_lists (void)
 	assert (command == -1 && sounds_count == 1 && list_cancellations == 1 && MSG_ReadByte () == svc_nop);
 	interrupt_list = 0;
 	packet_begin (legacy, sizeof(legacy));
-	assert (!HWCL_TryNextCommand (sizeof(legacy), &fields, &command));
-	assert (command == HW_SVC_SOUNDLIST && sounds_count == 3 && list_cancellations == 2 && !dirty);
+	interrupt_walk = 1;
+	assert (HWCL_TryServerMessage (sizeof(legacy), &fields) == 3);
+	assert (requested_list == hwcl_dl_sound && sounds_count == 3 && list_cancellations == 2 && !dirty);
 	assert (!queue.cursize && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
 	protocol = 26;
 	packet_begin (chunk, sizeof(chunk));
@@ -2982,10 +2992,15 @@ static void precache_lists (void)
 	queue.cursize = 0;
 	dirty = 0;
 	packet_begin (full, sizeof(full));
-	assert (!HWCL_TryNextCommand (sizeof(full), &fields, &command));
-	assert (command == HW_SVC_MODELLIST && models_count == 3 && list_cancellations == 3);
+	assert (HWCL_TryServerMessage (sizeof(full), &fields) == 3);
+	assert (requested_list == hwcl_dl_model && models_count == 3 && list_cancellations == 3);
 	assert (dirty && !queue.cursize && !strcmp(models[2], "x") && MSG_ReadByte () == svc_nop);
 	assert (!strcmp (models[3], "guard") && !models[1][0]);
+	byte skins[] = "\011skins\n\0\001";
+	packet_begin (skins, sizeof(skins) - 1);
+	assert (HWCL_TryServerMessage (sizeof(skins) - 1, &fields) == 3);
+	assert (requested_list == hwcl_dl_skin && MSG_ReadByte () == svc_nop);
+	interrupt_walk = 0;
 	dirty = 0;
 	for (int i = 0; i < 3; i++)
 	{

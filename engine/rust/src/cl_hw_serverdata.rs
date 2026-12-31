@@ -721,7 +721,9 @@ pub struct CommandFields {
 pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &CommandFields) -> c_int {
     extern "C" {
         fn Host_TryHWDisconnect() -> c_int;
-        fn Host_TryHWServerCommand(command: c_int, block: *const DownloadPacket) -> c_int;
+        fn Host_TryHWApplyDownload(block: DownloadPacket) -> c_int;
+        fn Host_TryHWRequestNextDownload(list: DownloadList) -> c_int;
+        fn Host_TryHWRestartHandshake() -> c_int;
         fn HWCL_Active() -> c_int;
     }
     loop {
@@ -741,7 +743,7 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
                     // The checked handler copies the descriptor before file I/O.
                     let block = HWCL_DownloadBlock(&*fields.transfer, packet_size, fields.download_limit);
                     if matches!(block.kind, DownloadBlock::Ignore) { continue; }
-                    Host_TryHWServerCommand(command, &block)
+                    Host_TryHWApplyDownload(block)
                 }
                 action if action == SignonAction::Reconnect as c_int => {
                     // Recheck after the transition notice. A live channel keeps
@@ -753,9 +755,13 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
                     }
                     let result = Host_TryHWDisconnect();
                     if result != 0 { return result; }
-                    Host_TryHWServerCommand(command, core::ptr::null())
+                    Host_TryHWRestartHandshake()
                 }
-                _ => Host_TryHWServerCommand(command, core::ptr::null()),
+                45 => Host_TryHWRequestNextDownload(DownloadList::Model),
+                46 => Host_TryHWRequestNextDownload(DownloadList::Sound),
+                action if action == SignonAction::Skins as c_int =>
+                    Host_TryHWRequestNextDownload(DownloadList::Skin),
+                _ => unreachable!("unhandled HW packet action"),
             };
             if result != 0 || HWCL_Active() == 0 { return result; }
         }

@@ -86,8 +86,8 @@ void HWCL_UpdateTempEntities (void);
 float HWCL_LerpPoint (void);
 void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse);
 qboolean HWCL_Active (void);
-struct hwcl_download_packet_s;
-void HWCL_ApplyServerCommand (int command, const struct hwcl_download_packet_s *block);
+#include "cl_hw_download.h"
+void HWCL_RestartHandshake (void);
 qboolean HWCL_ViewModelVisible (void);
 int HWCL_OutgoingSequence (void);
 int HWCL_IncomingAcknowledged (void);
