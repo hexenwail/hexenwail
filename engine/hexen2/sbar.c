@@ -77,7 +77,6 @@ static void DrawFullScreenInfo(void);
 static void DrawLowerBar(void);
 static void DrawActiveRings(void);
 static void DrawActiveArtifacts(void);
-static int CalcAC(void);
 static void DrawBarArtifactIcon(int x, int y, int artifact);
 
 static qboolean SetChainPosition(float health, float maxHealth, qboolean immediate);
@@ -362,7 +361,8 @@ int Sbar_Draw(void)
 	Sbar_DrawPic(267, 36, Draw_CachePic("gfx/chnrcov.lmp"));
 
 	// AC
-	Sbar_DrawNum(105, 14, CalcAC(), 2);
+	Sbar_DrawNum (105, 14, Game_ArmorClass (Sbar_Class (), cl.v.armor_amulet, cl.v.armor_bracer,
+					       cl.v.armor_breastplate, cl.v.armor_helmet), 2);
 
 	if (BarHeight > BAR_TOP_HEIGHT)
 	{
@@ -613,41 +613,6 @@ static void DrawLowerBar(void)
 		Sbar_DrawPic(194+(piece%4)*31, piece < 4 ? 51 : 82, Draw_CachePic(va("gfx/puzzle/%s.lmp", cl.puzzle_pieces[i])));
 		piece++;
 	}
-}
-
-//==========================================================================
-//
-// CalcAC
-//
-//==========================================================================
-
-static int CalcAC(void)
-{
-	int	a;
-	const game_class_t *player = &game_classes[Sbar_Class () - 1];
-
-	a = 0;
-	if (cl.v.armor_amulet > 0)
-	{
-		a += player->amulet;
-		a += cl.v.armor_amulet/5;
-	}
-	if (cl.v.armor_bracer > 0)
-	{
-		a += player->bracer;
-		a += cl.v.armor_bracer/5;
-	}
-	if (cl.v.armor_breastplate > 0)
-	{
-		a += player->breastplate;
-		a += cl.v.armor_breastplate/5;
-	}
-	if (cl.v.armor_helmet > 0)
-	{
-		a += player->helmet;
-		a += cl.v.armor_helmet/5;
-	}
-	return a;
 }
 
 //==========================================================================
