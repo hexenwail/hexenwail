@@ -87,14 +87,13 @@ extern "C" {
     fn World_GlobalTime() -> *mut f32;
 
 }
-use crate::libc_ffi::{abort, CON_Printf};
+use crate::libc_ffi::{abort, CON_Printf, PR_GetString};
 
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
     fn Phys_MaxClients() -> c_int;
     fn Phys_MapChecks() -> c_int;
     fn Phys_Elevators() -> f32;
-    fn PR_GetString(num: c_int) -> *const c_char;
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
 }
 

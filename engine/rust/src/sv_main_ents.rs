@@ -183,10 +183,9 @@ extern "C" {
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
-    fn PR_GetString(num: c_int) -> *const c_char;
     fn Host_Error(error: *const c_char, ...) -> !;
 }
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, PR_GetString};
 
 use update::{entity_priority, entity_update_size, frame_extent};
 
