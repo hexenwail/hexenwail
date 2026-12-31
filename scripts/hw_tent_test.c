@@ -1155,22 +1155,34 @@ static void test_effects (void)
 	expect (!HWCL_TEntLive (57, 0), "matching generation without model is retired", 57);
 	{
 		vec3_t saved = {10, 20, 30};
+		entity_t ent = {0};
+		byte palette = 0;
 		ex->origin[0] = 42;
-		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, true) &&
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, &ent, sizeof(ent), 0, NULL) &&
 				ex->origin[0] == 10 && saved[0] == 42, "retired shot restores without drawing", 57);
 		ex->model = &worldmodel;
 		ex->startTime = cl.time + 1;
-		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, true) &&
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, &ent, sizeof(ent), 0, NULL) &&
 				ex->origin[0] == 42 && saved[0] == 10, "delayed shot restores without drawing", 57);
-		expect (!HWCL_FinishExplosion (57, ~0u, ex->startTime, saved, true) &&
+		expect (!HWCL_FinishExplosion (57, ~0u, ex->startTime, saved, &ent, sizeof(ent), 0, NULL) &&
 				ex->origin[0] == 42 && saved[0] == 10, "recycled slot rejects old draw and restore", 57);
-		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, false) == HWCL_DRAW_SKIP &&
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, NULL, sizeof(ent), 0, NULL) == HWCL_DRAW_SKIP &&
 				ex->origin[0] == 10 && saved[0] == 42 && !ex->drawn,
 				"full list restores slide and defers first draw", 57);
-		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL, true) == HWCL_DRAW_FIRST,
-				"first submission at start time", 57);
-		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL, true) == HWCL_DRAW_REPEAT,
-				"repeat submission preserves renderer state", 57);
+		ex->angles[1] = 90;
+		ex->flags = MLS_ABSLIGHT | DRF_TRANSLUCENT;
+		ex->abslight = 173;
+		ex->scale = 75;
+		ex->skin = 2;
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, &ent, sizeof(ent), 3, &palette) == HWCL_DRAW_FIRST &&
+				ent.origin[0] == 10 && ex->origin[0] == 42 && ent.angles[1] == 90 && ent.model == &worldmodel &&
+				ent.frame == 3 && ent.skinnum == 2 && ent.drawflags == ex->flags && ent.abslight == 173 &&
+				ent.scale == 75 && ent.colormap == &palette, "publish slid shot at start time", 57);
+		ex->flags = DRF_TRANSLUCENT;
+		ent.lerp_marker = 19;
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL, &ent, sizeof(ent), 4, NULL) == HWCL_DRAW_REPEAT &&
+				ent.origin[0] == 42 && ent.frame == 4 && !ent.abslight && !ent.colormap && ent.lerp_marker == 19,
+				"repeat draw refreshes lighting and preserves interpolation", 57);
 	}
 	expect (HWCL_TEntLive (57, 0) && !HWCL_TEntLive (57, ~0u),
 			"only the new muzzle allocation survives generation wrap", 57);

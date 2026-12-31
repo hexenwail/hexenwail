@@ -136,7 +136,7 @@ extern hwcl_explosion_frame_t HWCL_NextExplosion (size_t first, double now, doub
 		int (*empty)(vec3_t));
 enum { HWCL_DRAW_SKIP, HWCL_DRAW_FIRST, HWCL_DRAW_REPEAT };
 extern int HWCL_FinishExplosion (size_t slot, unsigned int gen, double now,
-		vec3_t slide_origin, int has_room);
+		vec3_t slide_origin, entity_t *ent, size_t entity_bytes, int frame, byte *colormap);
 
 /* ------------------------------------------------------------------ */
 /* models                                                              */
@@ -496,34 +496,15 @@ void HWCL_UpdateTempEntities (void)
 				ex->origin, ex->oldorg, slide_origin);
 		if (ex->frameFunc)
 			ex->frameFunc (ex);
-		/* Exchange the saved real position for the draw position only if
-		 * the frame still belongs to this allocation. */
+		/* Finish even when full: the shot still needs its real origin back. */
+		ent = cl_numvisedicts < MAX_VISEDICTS ? &hwcl_explosion_ents[i] : NULL;
 		draw = HWCL_FinishExplosion (i, gen, cl.time, slid ? slide_origin : NULL,
-				cl_numvisedicts < MAX_VISEDICTS);
+				ent, sizeof(*ent), next.frame, vid.colormap);
 		if (draw == HWCL_DRAW_SKIP)
 			continue;
 
-		/* The one place an explosion entity is written.  Cleared on
-		 * this explosion's first draw, so nothing (alias lerp state
-		 * included) carries over from the slot's previous tenant;
-		 * after that every field is refilled each frame.  cl_muzzle_hw
-		 * writes only the origin: before this, and again once the gun is
-		 * placed (CL_Muzzle_ViewReady), never the model. */
-		ent = &hwcl_explosion_ents[i];
 		if (draw == HWCL_DRAW_FIRST)
-		{
-			memset (ent, 0, sizeof(*ent));
 			fresh++;
-		}
-		VectorCopy (slid ? slide_origin : ex->origin, ent->origin);
-		VectorCopy (ex->angles, ent->angles);
-		ent->model = ex->model;
-		ent->frame = next.frame;
-		ent->skinnum = ex->skin;
-		ent->drawflags = ex->flags;
-		ent->abslight = (ex->flags & MLS_ABSLIGHT) ? ex->abslight : 0;
-		ent->scale = ex->scale;
-		ent->colormap = vid.colormap;
 		cl_visedicts[cl_numvisedicts++] = ent;
 		HWCL_TENT_LINKED (ent);
 

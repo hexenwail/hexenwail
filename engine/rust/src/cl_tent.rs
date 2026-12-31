@@ -2499,6 +2499,25 @@ unsafe extern "C" fn tent_live(slot: i32, generation: u32) -> i32 {
     }
 }
 
+#[cfg(all(feature = "cl_hw_serverdata", feature = "engine_storage"))]
+use crate::cl_storage::RenderEntity as ExplosionEntity;
+
+// Common prefix of the two standalone C replay renderers. Their private
+// interpolation fields follow this prefix and survive repeat draws.
+#[cfg(all(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
+#[repr(C)]
+struct ExplosionEntity {
+    origin: Vec3,
+    angles: Vec3,
+    model: *mut u8,
+    frame: i32,
+    skin: i32,
+    drawflags: i32,
+    absolute_light: i32,
+    scale: i32,
+    colormap: *mut u8,
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[repr(i32)]
 enum ExplosionDraw { Skip = 0, First = 1, Repeat = 2 }
@@ -2508,11 +2527,13 @@ enum ExplosionDraw { Skip = 0, First = 1, Repeat = 2 }
 /// # Safety
 /// The client owns the pool exclusively. For a slid shot, pass its saved
 /// origin in a separate writable vector; receive the draw position in return.
+/// A non-null entity is the slot's exclusive renderer record, writable for
+/// entity_bytes (the full C entity size), disjoint from the simulation pool.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_FinishExplosion"]
 unsafe extern "C" fn finish_explosion(
     index: usize, generation: u32, now: f64, slide_origin: Option<&mut Vec3>,
-    has_room: i32,
+    entity: *mut ExplosionEntity, entity_bytes: usize, frame: i32, colormap: *mut u8,
 ) -> ExplosionDraw {
     // SAFETY: the client frame loop supplies a pool index. Reacquire the
     // record only after checking ownership; no borrow spans the callback.
@@ -2520,16 +2541,34 @@ unsafe extern "C" fn finish_explosion(
         if EXPLOSION_GEN[index] != generation { return ExplosionDraw::Skip; }
         let slot = &mut EXPLOSIONS[index];
         // Even a delayed or retired shot must not retain its visual offset.
+        let motion = &mut slot.motion;
+        let drawn = motion.origin;
         if let Some(origin) = slide_origin {
-            core::mem::swap(origin, &mut slot.motion.origin);
+            core::mem::swap(origin, &mut motion.origin);
         }
         // A full visible list defers the first draw, not the slide restore.
-        if has_room == 0 || slot.motion.start > now || slot.model.is_null() {
+        if entity.is_null() || motion.start > now || slot.model.is_null() {
             return ExplosionDraw::Skip;
         }
-        if slot.drawn != 0 { return ExplosionDraw::Repeat; }
-        slot.drawn = 1;
-        ExplosionDraw::First
+        let draw = if slot.drawn == 0 {
+            // Reset the previous tenant's interpolation state exactly once.
+            ptr::write_bytes(entity.cast::<u8>(), 0, entity_bytes);
+            slot.drawn = 1;
+            ExplosionDraw::First
+        } else {
+            ExplosionDraw::Repeat
+        };
+        let ent = &mut *entity;
+        ent.origin = drawn;
+        ent.angles = motion.angles;
+        ent.model = slot.model;
+        ent.frame = frame;
+        ent.skin = motion.skin;
+        ent.drawflags = motion.flags;
+        ent.absolute_light = if motion.flags & 7 != 0 { motion.light } else { 0 }; // MLS_ABSLIGHT
+        ent.scale = motion.scale;
+        ent.colormap = colormap;
+        draw
     }
 }
 

@@ -1536,12 +1536,12 @@ static float VectorNormalize (float *v)
 }
 typedef struct qmodel_s { char name[64]; int numframes; } qmodel_t;
 typedef struct {
-	vec3_t origin, angles, msg_origins[2];
+	vec3_t origin, angles;
 	qmodel_t *model;
 	int frame, skinnum, drawflags, abslight, scale;
 	unsigned char *colormap;
 	/* what cl_hw.c's HWCL_CopyEntity writes */
-	vec3_t msg_angles[2];
+	vec3_t msg_origins[2], msg_angles[2];
 	double msgtime;
 	qboolean forcelink;
 	int effects;
@@ -3445,11 +3445,11 @@ MUTANTS = [
      "\treturn HWCL_TEntLive (m->tent, m->tentgen);\n",
      "\treturn HWCL_TEntLive (m->tent, m->tentgen + 1);\n", 1),
     ("skip the restore: the flyer flies on from where it was drawn", "tentfx",
-     "slid ? slide_origin : NULL", "NULL", 1),
+     "slid ? slide_origin : NULL", "(slid && 0) ? slide_origin : NULL", 1),
     ("the restore writes into the slot's new tenant", "tentfx",
      "HWCL_FinishExplosion (i, gen,", "HWCL_FinishExplosion (i, hwcl_explosion_gen[i],", 1),
     ("the entity drawn at the real origin", "tentfx",
-     "slid ? slide_origin : ex->origin", "ex->origin", 1),
+     "\t\tcl_visedicts[cl_numvisedicts++] = ent;", "\t\tVectorCopy (ex->origin, ent->origin);\n\t\tcl_visedicts[cl_numvisedicts++] = ent;", 1),
     ("no slide in the temp-entity update", "tentfx",
      "\t\tslid = CL_Muzzle_HWTEntSlide (", "\t\tslid = 0 && CL_Muzzle_HWTEntSlide (", 1),
     ("the think trails from the real origin", "tentfx",
