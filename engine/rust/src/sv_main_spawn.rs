@@ -217,8 +217,8 @@ extern "C" {
     fn Host_LoadStrings();
     #[cfg(feature = "vm_callbacks")]
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
-    fn COM_SkipPath(pathname: *const c_char) -> *const c_char;
 }
+use crate::libc_ffi::COM_SkipPath;
 
 #[cfg(not(feature = "engine_storage"))]
 #[inline(always)]

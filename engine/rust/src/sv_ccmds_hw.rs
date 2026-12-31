@@ -257,10 +257,9 @@ use crate::quakefs::{FS_FileExists, FS_Gamedir, FS_GetGamedir, FS_MakePath, FS_M
 #[cfg(not(feature = "quakefs"))]
 extern "C" {
     fn FS_Gamedir(dir: *const c_char);
-    fn FS_GetGamedir() -> *const c_char;
 }
 #[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::{FS_FileExists, FS_MakePath, FS_MakePath_BUF};
+use crate::libc_ffi::{FS_FileExists, FS_GetGamedir, FS_MakePath, FS_MakePath_BUF};
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
