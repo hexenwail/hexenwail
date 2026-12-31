@@ -16,10 +16,7 @@ use crate::mathlib::{AngleVectors, Vec3};
     feature = "sv_phys",
     all(feature = "sv_move", not(feature = "world_trace_hw"))
 ))]
-#[inline]
-fn root(value: f64) -> f64 {
-    crate::libm_math::sqrt(value)
-}
+use crate::libm_math::sqrt as root;
 
 #[inline]
 fn axes(angles: Vec3, up: Option<&mut Vec3>) -> (Vec3, Vec3) {

@@ -929,10 +929,7 @@ fn distance(a: Vec3, b: Vec3) -> f64 {
     crate::libm_math::sqrt(f64::from(x*x + y*y + z*z))
 }
 
-fn sine(phase: f64) -> f64 {
-    // SAFETY: libm's scalar sine has no pointer or callback preconditions.
-    crate::libm_math::sin(phase)
-}
+use crate::libm_math::sin as sine;
 
 #[forbid(unsafe_code)]
 impl Lights<'_> {
