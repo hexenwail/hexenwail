@@ -17,12 +17,12 @@ use crate::vm_callback::invoke;
 use crate::vm_callback::VmResult;
 use core::ffi::c_char;
 use core::ptr::null;
+use crate::libc_ffi::CON_Printf;
 
 #[cfg(not(feature = "h2ded_target"))]
 use crate::client_static::cls;
 
 extern "C" {
-    fn CON_Printf(flags: u32, format: *const c_char, ...);
     fn PR_LatchGamecode();
 }
 

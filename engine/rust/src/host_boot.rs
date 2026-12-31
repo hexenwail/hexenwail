@@ -12,13 +12,13 @@ use crate::host_frame::{host_initialized, host_parms};
 use crate::server_client_h2::sv;
 #[cfg(not(feature = "h2ded_target"))]
 use client::*;
+use crate::libc_ffi::CON_Printf;
 use core::ffi::c_char;
 
 extern "C" {
     fn COM_Init();
     fn PR_Init();
     fn Mod_Init();
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn puts(text: *const c_char) -> i32;
 }
 
