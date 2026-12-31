@@ -141,9 +141,7 @@ pub(crate) mod imp {
     const F32_ALIGN: usize = core::mem::align_of::<f32>();
     const F64_ALIGN: usize = core::mem::align_of::<f64>();
 
-    const fn align_up(x: usize, align: usize) -> usize {
-        (x + align - 1) & !(align - 1)
-    }
+    use crate::align_up;
 
     // The offsets are derived rather than written down: the same archive is
     // built for targets with different pointer widths, and a layout that was

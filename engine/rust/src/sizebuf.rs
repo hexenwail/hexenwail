@@ -114,9 +114,7 @@ pub struct SizeBufC {
 const PTR_SIZE: usize = core::mem::size_of::<*mut u8>();
 const PTR_ALIGN: usize = core::mem::align_of::<*mut u8>();
 
-const fn align_up(x: usize, align: usize) -> usize {
-    (x + align - 1) & !(align - 1)
-}
+use crate::align_up;
 
 // The offsets are derived the way a C compiler lays the struct out, so they
 // hold on every target the engine builds for: LP64 Linux, LLP64 MinGW and

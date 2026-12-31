@@ -138,6 +138,11 @@ pub(crate) mod world_consts {
     pub const FL_ONGROUND: i32 = 512;
 }
 
+#[allow(dead_code)]
+pub(crate) const fn align_up(x: usize, align: usize) -> usize {
+    (x + align - 1) & !(align - 1)
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]
