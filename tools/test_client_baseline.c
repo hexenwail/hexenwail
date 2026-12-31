@@ -858,7 +858,7 @@ static void hw_skipped_presentation (void)
 	/* Wire widths from HexenWorld shared/protocol.h. Three recognized
 	 * notifications have no payload; unknown services must not be claimed. */
 	static const byte widths[256] = {
-		[7] = 4, [30] = 9, [32] = 1, [36] = 3, [44] = 1, [65] = 5,
+		[7] = 4, [30] = 9, [32] = 1, [36] = 3, [39] = 2, [44] = 1, [65] = 5,
 		[69] = 3, [72] = 4, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
 		[79] = 2, [80] = 2, [81] = 2, [82] = 2, [83] = 1
 	};
@@ -882,7 +882,7 @@ static void hw_skipped_presentation (void)
 		int expected = handled ? HW_SVC_SERVERDATA : -1;
 		switch (service) {
 		case HW_SVC_DISCONNECT: case HW_SVC_SERVERDATA: case HW_SVC_TEMP_ENTITY:
-		case HW_SVC_MUZZLEFLASH: case HW_SVC_START_EFFECT:
+		case HW_SVC_START_EFFECT:
 		case HW_SVC_END_EFFECT: case HW_SVC_TURN_EFFECT: case HW_SVC_UPDATE_EFFECT:
 		case HW_SVC_MULTIEFFECT:
 			expected = service;
@@ -904,7 +904,7 @@ static void hw_skipped_presentation (void)
 			assert (HWCL_NextServerCommand (cut + 1) == -1);
 			/* Time and PIV are atomic four-byte reads. Ping ends with a short;
 			 * other records still read trailing bytes after an incomplete short. */
-			int consumed = (service == 7 || service == 72) ? 0 : (service == 36 && cut == 2 ? 1 : cut);
+			int consumed = (service == 7 || service == 39 || service == 72) ? 0 : (service == 36 && cut == 2 ? 1 : cut);
 			assert (msg_badread && msg_readcount == consumed + 1);
 		}
 	}

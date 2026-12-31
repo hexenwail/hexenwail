@@ -33,7 +33,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_DISCONNECT 2
 #define HW_SVC_SERVERDATA 11
 #define HW_SVC_TEMP_ENTITY 23
-#define HW_SVC_MUZZLEFLASH 39
 #define HW_SVC_DOWNLOAD 41
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
@@ -563,9 +562,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_END_EFFECT:
 			if (!CL_EndHWEffect ())
 				return;
-			break;
-		case HW_SVC_MUZZLEFLASH:
-			HWCL_ParseMuzzleFlash (hwcl_server_state.players, hwcl_server_state.entities);
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ApplyDownload (hwcl_download_packet);
