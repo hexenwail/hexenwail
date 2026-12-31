@@ -240,6 +240,7 @@ pub(crate) mod libc_ffi {
         pub fn ED_LoadFromFile(data: *const c_char);
         pub fn Cmd_Argc() -> c_int;
         pub fn Cmd_Argv(arg: c_int) -> *const c_char;
+        pub fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;

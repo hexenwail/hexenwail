@@ -91,11 +91,10 @@ mod protocol {
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, cmd_source};
 #[cfg(not(feature = "cmd"))]
 extern "C" {
-    fn Cmd_AddCommand(name: *const c_char, func: Option<unsafe extern "C" fn()>);
     static cmd_source: c_int;
 }
 #[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
+use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
 use crate::cvar::Cvar_FindVarAfter;
 #[cfg(not(feature = "cvar"))]

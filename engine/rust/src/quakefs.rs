@@ -3974,11 +3974,10 @@ use crate::cmd::{Cbuf_AddText, Cbuf_Clear, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, C
 extern "C" {
     fn Cbuf_AddText(text: *const c_char);
     fn Cbuf_Clear();
-    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
     fn Cmd_StartupScript() -> *const c_char;
 }
 #[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
+use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
 use crate::cvar::{Cvar_FindVar, Cvar_RegisterVariable, Cvar_SetQuick, Cvar_SetROM, Cvar_VariableString};
 #[cfg(not(feature = "cvar"))]
