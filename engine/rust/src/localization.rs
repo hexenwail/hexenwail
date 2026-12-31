@@ -22,14 +22,13 @@ use crate::Text;
 type GetArg = unsafe extern "C" fn(c_int, *mut c_void) -> Text;
 use crate::print_flags::PRINT_DEVEL;
 use crate::shared_consts::CVAR_ARCHIVE;
-use crate::libc_ffi::{fclose, fread, free, FS_LoadMallocFile, fseek, ftell, realloc};
+use crate::libc_ffi::{fclose, fread, free, FS_LoadMallocFile, FS_QuakeMode, fseek, ftell, realloc};
 const FS_QUAKE_NONE: c_int = 0;
 
 extern "C" {
     fn Cvar_RegisterVariable(var: *mut CvarC);
     fn Cvar_SetCallback(var: *mut CvarC, callback: CvarCallback);
     fn FS_QuakeGeneration() -> c_uint;
-    fn FS_QuakeMode() -> c_int;
     fn FS_QuakePak() -> Text;
 }
 use crate::libc_ffi::{CON_Printf, va};
