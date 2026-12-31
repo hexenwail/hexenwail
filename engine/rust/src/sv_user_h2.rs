@@ -51,7 +51,6 @@ extern "C" {
     static mut sv_friction: CvarC;
     static mut sv_stopspeed: CvarC;
     static sv_aot_friction: c_int;
-    static mut host_frametime: f64;
     #[cfg(not(feature = "world_move"))]
     fn SV_Move(
         start: *mut f32,
@@ -64,6 +63,7 @@ extern "C" {
     #[cfg(not(feature = "h2ded_target"))]
     fn V_ResetPitchDrift();
 }
+use crate::libc_ffi::host_frametime;
 
 /// # Safety
 /// The current player and collision world are live, with the server thread

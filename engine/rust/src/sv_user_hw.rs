@@ -81,12 +81,12 @@ extern "C" {
     fn SvUserHw_PlayerPostThink() -> c_int;
 
     static mut net_drop: c_int;
-    static mut host_frametime: f64;
     static mut host_client: *mut u8;
     static mut sv_player: *mut u8;
     static mut SpectatorThink: c_int;
 }
 use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT, Phys_FrameTimeGlobal, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvModels, World_SvTime, World_SvWorldModel};
+use crate::libc_ffi::host_frametime;
 
 #[forbid(unsafe_code)]
 mod replay {
