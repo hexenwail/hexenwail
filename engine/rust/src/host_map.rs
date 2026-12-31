@@ -225,8 +225,8 @@ pub(crate) unsafe fn autoload() -> VmResult<bool> {
     use crate::host_rules::sv_autoload;
     use crate::quakestore::PATH_MAX;
     use crate::libc_ffi::va;
+    use crate::libc_ffi::Sys_FileType;
     extern "C" {
-        fn Sys_FileType(path: *const c_char) -> i32;
         #[cfg(feature = "vm_callbacks")]
         fn Host_TryModalMessage(message: *const c_char, timeout: f32, answer: *mut i32) -> i32;
         #[cfg(not(feature = "vm_callbacks"))]
