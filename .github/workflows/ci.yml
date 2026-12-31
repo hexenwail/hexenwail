@@ -503,12 +503,11 @@ jobs:
       - name: List and extract PAK members and diagnose incomplete archives
         run: python3 tools/test_pak_tools.py "$utils/bin/paklist" "$utils/bin/pakx"
 
-      - name: Compare Rust HW and Siege code generation with the frozen release
+      - name: Compare HW and Siege release images with the independent C compiler
         run: |
-          nix develop .#rust-harness -c cargo build --release --offline --locked \
-            --manifest-path utils/rust/Cargo.toml --example hcc-hw --target-dir "$RUNNER_TEMP/hcc-hw"
+          reference=$(python3 scripts/nix-ci.py build .#hcc-hw-reference --no-link --print-out-paths)
           python3 tools/compare_release_hcc.py "$gamecode/share/hexenwail" \
-            "$utils/bin/jshexen2-hcc" "$RUNNER_TEMP/hcc-hw/release/examples/hcc-hw"
+            "$utils/bin/jshexen2-hcc" "$reference/bin/hcc-hw"
 
       # hcc and dhcc must not end the globals block before the engine stops
       # reading it, or a small csprogs.dat that ends on a returned value or a

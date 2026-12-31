@@ -61,7 +61,7 @@ progs, `dhcc`, `-os`, `-dumpaliases`, and the language additions listed in
 `jshexen2-hcc` is the recommended compiler: it builds what we ship, so a mod
 built with it gets the code generation our images have. New compiler findings
 are reported upstream (#792) rather than added to `hcc`. HexenWorld
-and Siege are built by `hcc-hw`, our hcc as of the #706 audit (#768).
+and Siege are built by `hcc-hw`, the Rust port of the #706 code generator.
 
 All four HexenC trees are compiled, not just Hexen II's. A gamecode fix lands
 in `h2` and `portals`, so gating only `h2` would let `portals` break silently,
@@ -71,9 +71,10 @@ which is the failure this output exists to prevent.
 fixes, no ports, the bugs stay. Since #773 they are uHexen2's released 1.29b
 game code (sezero/uhexen2 `ff84be3ae`, shipped with Hammer of Thyrion 1.5.9)
 plus our `ident.hc`, which is what deployed servers run, and they move only
-when uHexen2 ships a release. They are compiled by `hcc-hw`, the hcc of the
-#706 audit, because later hcc changes compile Raven's own 0.15 source
-differently from Raven's binaries. The build checks both images against
+when uHexen2 ships a release. CI compares the Rust compiler's two images
+byte-for-byte with the original `.#hcc-hw-reference` C compiler. Later
+standalone `hcc` changes compile Raven's 0.15 source differently from Raven's
+binaries. The build checks both images against
 `gamecode/fieldsets/{hw,siege}.frozen` with `tools/hw_freeze.py`, which hashes
 each function's code with comments, renames and renumbering taken out, so a
 comment edit or a restamp passes and a change to what the code does fails.

@@ -710,9 +710,9 @@
             };
           };
 
-          # hcc as it was when hw and siege were audited against Raven's
-          # HexenWorld 0.15 bytecode (#706, f3789138e), kept for those two
-          # trees alone (#767).  HexenWorld game code is frozen so existing
+          # Rust port of the code generator audited against Raven's HexenWorld
+          # 0.15 bytecode (#706), kept for hw and siege alone (#767).
+          # HexenWorld game code is frozen so existing
           # servers keep their behaviour, and the compiler is part of that:
           # hcc changes after the audit compile Raven's own 0.15 source
           # differently from Raven's binary.  #732's two-call fix changes
@@ -720,12 +720,43 @@
           # #739 widens what a recursive call saves, and #741 pools
           # temporaries.  This one compiles hw-0.15 and siege-0.15 to code
           # tools/hw_freeze.py cannot tell from Raven's (0 records differ).
-          #
-          # Fetched by hash from this repository at that commit, only the
-          # three directories hcc reads, and compiled with its original C
-          # flags. Installed as hcc-hw so it cannot shadow the standalone
-          # Rust compiler in a build that has both.
           hcc-hw = pkgs.stdenv.mkDerivation {
+            name = "hexenwail-hcc-hw";
+            src = pkgs.lib.fileset.toSource {
+              root = ./utils/rust;
+              fileset = pkgs.lib.fileset.unions [
+                ./utils/rust/Cargo.toml
+                ./utils/rust/Cargo.lock
+                (pkgs.lib.fileset.difference ./utils/rust/src ./utils/rust/src/bin)
+                ./utils/rust/src/bin/hcc
+                ./utils/rust/examples/hcc-hw.rs
+              ];
+            };
+            nativeBuildInputs = [ pkgs.cargo pkgs.rustc ];
+            dontConfigure = true;
+            buildPhase = ''
+              runHook preBuild
+              export CARGO_HOME="$TMPDIR/cargo"
+              cargo build --release --offline --locked --example hcc-hw
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 target/release/examples/hcc-hw $out/bin/hcc-hw
+              runHook postInstall
+            '';
+            meta = with pkgs.lib; {
+              description = "Rust HexenC compiler for the frozen HexenWorld and Siege gamecode";
+              homepage = "https://github.com/hexenwail/hexenwail";
+              license = licenses.gpl3Plus;
+              platforms = platforms.linux;
+              mainProgram = "hcc-hw";
+            };
+          };
+
+          # Independent #706 C oracle for CI and historical audits only.
+          # Never put this package in the release gamecode inputs.
+          hcc-hw-reference = pkgs.stdenv.mkDerivation {
             pname = "hexenwail-hcc-hw";
             version = "f3789138e";
 
@@ -754,7 +785,7 @@
             '';
 
             meta = with pkgs.lib; {
-              description = "hcc as of the HexenWorld 0.15 audit, which compiles gamecode/hc/hw and gamecode/hc/siege";
+              description = "Reference C compiler from the HexenWorld 0.15 audit";
               homepage = "https://github.com/hexenwail/hexenwail";
               license = licenses.gpl2Plus;
               platforms = platforms.linux;
@@ -813,8 +844,8 @@
             # engine warn when loading pre-existing Hexen II saves.  The other
             # trees have no such legacy to protect.
             #
-            # hw and siege are compiled by hcc-hw, the compiler of the #706
-            # audit: HexenWorld game code is frozen for server compatibility
+            # hcc-hw preserves the #706 code generator in Rust.
+            # HexenWorld game code is frozen for server compatibility
             # (#767), see hcc-hw above.  Their two lines must not change.
             buildPhase = ''
               runHook preBuild
