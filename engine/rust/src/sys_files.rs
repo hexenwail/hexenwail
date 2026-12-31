@@ -5,13 +5,13 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::c_int;
 use core::ptr::{null, null_mut};
 #[cfg(any(windows, target_os = "linux", target_vendor = "apple"))]
 use crate::quakestore::{Path, PATH_MAX};
 
-use crate::{Buf, Text as Str};
-type File = *mut c_void;
+use crate::{Buf, CFile, Text as Str};
+type File = *mut CFile;
 
 extern "C" {
     fn fopen(path: Str, mode: Str) -> File;
