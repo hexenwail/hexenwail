@@ -29,9 +29,8 @@ pub static mut devlog: c_int = 0;
 pub static mut isDedicated: c_int = cfg!(any(feature = "sys_unix_server", feature = "h2ded_target")) as c_int;
 
 extern "C" {
-    fn COM_CheckParm(name: *const c_char) -> c_int;
 }
-use crate::libc_ffi::{atoi, fflush, malloc};
+use crate::libc_ffi::{atoi, COM_CheckParm, fflush, malloc};
 
 use crate::Text as Str;
 use crate::print_flags::PRINT_TERMONLY as TERM;

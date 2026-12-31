@@ -267,7 +267,6 @@ extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     fn Host_Callback_Notify(var: *mut CvarC);
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
-    fn COM_CheckParm(parm: *const c_char) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut CFile;
@@ -277,7 +276,7 @@ extern "C" {
 
 }
 
-use crate::libc_ffi::fprintf;
+use crate::libc_ffi::{COM_CheckParm, fprintf};
 /// `Max_Edicts_f`: the max_edicts callback.  sv.edicts is sized at map load,
 /// so a change made with a map up waits for the next one, and says so.
 ///
