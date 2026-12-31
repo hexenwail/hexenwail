@@ -1153,9 +1153,7 @@ extern "C" {
 #[cfg(feature = "sv_ucmd_hw")]
 use crate::sv_ucmd_hw::SV_UserInit;
 #[cfg(not(feature = "sv_ucmd_hw"))]
-extern "C" {
-    fn SV_UserInit();
-}
+use crate::libc_ffi::SV_UserInit;
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::{Hunk_AllocName, Hunk_LowMark, Memory_Init};
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]

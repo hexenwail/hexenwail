@@ -119,9 +119,7 @@ pub(crate) unsafe fn desktop_43(text: Str) -> Option<bool> {
 #[no_mangle]
 pub unsafe extern "C" fn hw_gl_probe(context: Handle, why: *mut c_char, size: usize) -> Str {
     use crate::libc_ffi::q_snprintf;
-    extern "C" {
-        fn SDL_GetError() -> Str;
-    }
+    use crate::libc_ffi::SDL_GetError;
     const GL_VERSION: u32 = 0x1f02;
     const GL_RENDERER: u32 = 0x1f01;
     if context.is_null() {

@@ -290,6 +290,10 @@ pub(crate) mod libc_ffi {
         pub fn SV_ModelIndex(name: *const c_char) -> c_int;
         pub fn SV_GetLevelname() -> *const c_char;
         pub fn Sys_PrintTerm(text: *const c_char);
+        pub fn SDL_GetError() -> *const c_char;
+        pub fn Sys_DateTimeString(buf: *mut c_char) -> *mut c_char;
+        pub fn Sys_ConsoleInput() -> *const c_char;
+        pub fn SV_UserInit();
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;

@@ -99,7 +99,7 @@ pub unsafe extern "C" fn Host_GetConsoleCommands() {
     #[cfg(feature = "sys_unix")]
     use crate::sys_unix::Sys_ConsoleInput;
     #[cfg(not(feature = "sys_unix"))]
-    extern "C" { fn Sys_ConsoleInput() -> *const c_char; }
+    use crate::libc_ffi::Sys_ConsoleInput;
     #[cfg(not(feature = "h2ded_target"))]
     {
         extern "C" { static mut isDedicated: c_int; }
@@ -226,9 +226,7 @@ use crate::libc_ffi::FS_MakePath;
 #[cfg(feature = "sv_input_h2")]
 use crate::sv_input_h2::SV_UserInit;
 #[cfg(not(feature = "sv_input_h2"))]
-extern "C" {
-    fn SV_UserInit();
-}
+use crate::libc_ffi::SV_UserInit;
 #[cfg(feature = "sv_main_connect")]
 use crate::sv_main_connect::SV_ProtocolName;
 #[cfg(not(feature = "sv_main_connect"))]
