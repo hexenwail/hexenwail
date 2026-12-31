@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // HexenWorld serverdata from engine/hexen2/cl_hw.c (#1735).
+// Join addresses and recent servers from engine/hexen2/menu.c.
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -15,11 +18,69 @@ mod info_pair;
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
+    fn Host_TrySendConnect(send: unsafe extern "C" fn(c_int, *mut c_char),
+                           length: c_int, data: *mut c_char) -> c_int;
     fn Host_TryPacketPrint(text: *const c_char) -> c_int;
     fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
+    fn Host_TryWaitingForServer() -> c_int;
     fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
+}
+
+const RECENT: usize = 8;
+type Address = [core::mem::MaybeUninit<u8>; 59];
+
+// Strip a typed scheme once. Never truncate a quoted connect argument:
+// a shortened address could name a different server.
+fn join_address(src: &core::ffi::CStr) -> Option<&[u8]> {
+    let mut host = src;
+    while host.to_bytes().first() == Some(&b' ') { host = &host[1..]; }
+    let mut s = crate::cl_join::world_address(host).unwrap_or(host).to_bytes();
+    while let Some(rest) = s.strip_suffix(b" ") { s = rest; }
+    if s.is_empty() || s.len() >= core::mem::size_of::<Address>() ||
+        s.iter().any(|&b| !matches!(b, 32..=126) || matches!(b, b'"' | b';')) {
+        return None;
+    }
+    Some(s)
+}
+
+fn store_address(dst: &mut Address, address: &[u8]) {
+    for (slot, &byte) in dst.iter_mut().zip(address) { slot.write(byte); }
+    dst[address.len()].write(0);
+}
+
+/// # Safety
+/// Supply a terminated input separate from the writable 59-byte join buffer.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_NormalizeAddress(dst: &mut Address, src: *const c_char) -> c_int {
+    // SAFETY: the menu keeps its input alive throughout the copy.
+    let Some(address) = join_address(unsafe { core::ffi::CStr::from_ptr(src) }) else { return 0; };
+    store_address(dst, address);
+    1
+}
+
+/// Return the populated prefix length, or zero to leave history unchanged.
+/// # Safety
+/// All input strings are terminated, stable and separate from the output
+/// rows until the menu publishes the result to its archived cvars.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_RecentServers(
+    list: &mut [Address; RECENT], address: *const c_char, previous: &[*const c_char; RECENT],
+) -> c_int {
+    // SAFETY: no cvar writes occur until after this function returns.
+    let Some(first) = join_address(unsafe { core::ffi::CStr::from_ptr(address) }) else { return 0; };
+    store_address(&mut list[0], first);
+    let mut count = 1;
+    for &src in previous {
+        // SAFETY: each archived string remains live for this entire pass.
+        let Some(old) = join_address(unsafe { core::ffi::CStr::from_ptr(src) }) else { continue; };
+        if old.eq_ignore_ascii_case(first) { continue; }
+        store_address(&mut list[count], old);
+        count += 1;
+        if count == RECENT { break; }
+    }
+    count as c_int
 }
 
 // Windows strips trailing spaces and dots and recognizes devices even
@@ -418,14 +479,19 @@ pub unsafe extern "C" fn HWCL_SetInfo(key: *const c_char, value: *const c_char) 
     unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr()) };
 }
 
+#[repr(C)]
+pub struct ConnectInfo {
+    name: *const c_char,
+    spectator: *const c_char,
+    portals: c_int,
+    class: c_int,
+    colors: c_int,
+}
+
 /// # Safety
-/// The client supplies a writable 512-byte packet and two disjoint-from-output
-/// terminated cvar strings. No formatted field borrows the packet itself.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_BuildConnect(
-    packet: *mut c_char, portals: c_int, name: *const c_char, class: c_int,
-    colors: c_int, spectator: *const c_char,
-) -> c_int {
+/// Both cvar strings must remain terminated and readable during formatting.
+unsafe fn build_connect(packet: &mut core::mem::MaybeUninit<[c_char; 512]>, info: ConnectInfo) -> c_int {
+    let ConnectInfo { name, spectator, portals, class, colors } = info;
     let mut player = [0; 32];
     let mut value = [0; 48];
     // SAFETY: both cvars are terminated and stable through formatting.
@@ -443,7 +509,7 @@ pub unsafe extern "C" fn HWCL_BuildConnect(
     // Even with two signed decimal integers and both maximum-length
     // strings the packet fits. The trailing NUL is not sent.
     // SAFETY: the packet has 512 writable bytes and all arguments match the format.
-    unsafe { q_snprintf(packet, 512,
+    unsafe { q_snprintf(packet.as_mut_ptr().cast(), 512,
         c"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d%s%s\\*cap\\A\"\n".as_ptr(),
         255, 255, 255, 255, portals, player.as_ptr(), class, (colors >> 4) & 15, colors & 15,
         prefix.as_ptr(), value.as_ptr()) }
@@ -476,12 +542,15 @@ fn handshake_step(state: &mut Handshake, now: f64, start: c_int) -> c_int {
 /// Return -1 for timeout, otherwise the checked host status.
 ///
 /// # Safety
-/// The client thread owns the handshake. The send action is synchronous;
+/// The client thread owns the handshake. The non-exiting info getter returns
+/// terminated cvars live through formatting. Send consumes only the supplied
+/// prefix synchronously, without retaining the stack buffer. The server
 /// address must not exit and returns a terminated HW address (64-byte buffer)
 /// valid until the next conversion. No callback retains the formatted text.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryHandshake(
-    state: *mut Handshake, now: f64, start: c_int, send_connect: unsafe extern "C" fn(),
+    state: *mut Handshake, now: f64, start: c_int, info: unsafe extern "C" fn() -> ConnectInfo,
+    send_connect: unsafe extern "C" fn(c_int, *mut c_char),
     address: unsafe extern "C" fn() -> *const c_char,
 ) -> c_int {
     // SAFETY: release the handshake borrow before any checked host action.
@@ -491,7 +560,11 @@ pub unsafe extern "C" fn HWCL_TryHandshake(
     // SAFETY: consume each address before another host call can overwrite
     // it. Both formats fit even with a full address and signed retry count.
     unsafe {
-        let result = Cmd_TryInvoke(send_connect);
+        // Sample live cvars only for a due send. The checked transport sees
+        // the initialized datagram prefix, excluding the formatter's NUL.
+        let mut packet = core::mem::MaybeUninit::uninit();
+        let length = build_connect(&mut packet, info());
+        let result = Host_TrySendConnect(send_connect, length, packet.as_mut_ptr().cast());
         if result != 0 { return result; }
         q_snprintf(text.as_mut_ptr(), text.len(),
                    c"Connecting to HexenWorld server %s...\n".as_ptr(), address());
@@ -741,7 +814,7 @@ pub unsafe extern "C" fn HWCL_TryReply(
                 if result != 0 { return result; }
                 let result = Host_TryPacketPrint(c"HexenWorld connection accepted.\n".as_ptr());
                 if result != 0 { return result; }
-                let result = Host_TryLoadingStatus(c"Waiting for server info".as_ptr());
+                let result = Host_TryWaitingForServer();
                 if result != 0 { return result; }
                 return Cmd_TryInvoke(remember);
             }

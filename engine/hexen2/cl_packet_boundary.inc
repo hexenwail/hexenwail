@@ -46,7 +46,23 @@ int Host_TryLoadingStatus (const char *text)
 {
 	HOST_CALLBACK (SCR_SetLoadingStatus ("%s", text));
 }
+int Host_TryConnecting (const char *name)
+{
+	HOST_CALLBACK (SCR_SetLoadingStatus ("Connecting to %s...", name));
+}
+int Host_TryConnected (const char *name)
+{
+	HOST_CALLBACK (Con_DPrintf ("CL_EstablishConnection: connected to %s\n", name));
+}
+int Host_TryWaitingForServer (void)
+{
+	HOST_CALLBACK (SCR_SetLoadingStatus ("Waiting for server info"));
+}
 #ifdef H2W_INTEGRATED
+int Host_TrySendConnect (void (*send_connect)(int, char *), int length, char *data)
+{
+	HOST_CALLBACK (send_connect (length, data));
+}
 int Host_TryLoadingRetry (const char *text)
 {
 	HOST_CALLBACK (SCR_SetLoadingRetry ("%s", text));

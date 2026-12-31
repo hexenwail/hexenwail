@@ -2451,6 +2451,13 @@ static void M_MultiPlayer_Draw (void)
 }
 
 
+static int M_NetworkRow (int row, int key, int count)
+{
+	if (key == K_UPARROW || key == K_LEFTARROW)
+		return row > 0 ? row - 1 : count - 1;
+	return row + 1 < count ? row + 1 : 0;
+}
+
 static void M_MultiPlayer_Key (int key)
 {
 	switch (key)
@@ -2460,15 +2467,9 @@ static void M_MultiPlayer_Key (int key)
 		break;
 
 	case K_DOWNARROW:
-		S_LocalSound ("raven/menu1.wav");
-		if (++m_multiplayer_cursor >= MULTIPLAYER_ITEMS)
-			m_multiplayer_cursor = 0;
-		break;
-
 	case K_UPARROW:
 		S_LocalSound ("raven/menu1.wav");
-		if (--m_multiplayer_cursor < 0)
-			m_multiplayer_cursor = MULTIPLAYER_ITEMS - 1;
+		m_multiplayer_cursor = M_NetworkRow (m_multiplayer_cursor, key, MULTIPLAYER_ITEMS);
 		break;
 
 	case K_ENTER:
@@ -2476,10 +2477,6 @@ static void M_MultiPlayer_Key (int key)
 		switch (m_multiplayer_cursor)
 		{
 		case 0:
-			if (tcpipAvailable)
-				M_Menu_Net_f ();
-			break;
-
 		case 1:
 			if (tcpipAvailable)
 				M_Menu_Net_f ();
@@ -2615,9 +2612,36 @@ static void M_Setup_Draw (void)
 }
 
 
+/* Callers filter field-specific characters. A valid edit key is consumed
+ * even at either limit, so it still clears the HW address warning. */
+static qboolean M_EditNetworkField (char *text, size_t capacity, int key)
+{
+	size_t len;
+
+	if (key != K_BACKSPACE && (key < 32 || key > 126))
+		return false;
+	len = strlen (text);
+	if (key == K_BACKSPACE)
+	{
+		if (len)
+			text[len - 1] = 0;
+	}
+	else if (len + 1 < capacity)
+	{
+		text[len] = (char)key;
+		text[len + 1] = 0;
+	}
+	return true;
+}
+
 static void M_Setup_Key (int k)
 {
-	int		l;
+	int direction;
+
+	/* Enter advances adjustable rows, leaves text fields alone and
+	 * commits only on the final row. */
+	if (k == K_ENTER && setup_cursor != NUM_SETUP_CMDS - 1)
+		k = K_RIGHTARROW;
 
 	switch (k)
 	{
@@ -2626,14 +2650,6 @@ static void M_Setup_Key (int k)
 		break;
 
 	case K_ENTER:
-		if (setup_cursor == 0 && setup_hw)
-			goto forward;
-		if (setup_cursor == 0 || setup_cursor == 1)
-			return;
-
-		if (setup_cursor == 2 || setup_cursor == 3 || setup_cursor == 4)
-			goto forward;
-
 		if (strcmp(cl_name.string, setup_myname) != 0)
 			Cbuf_AddText ( va ("name \"%s\"\n", setup_myname) );
 		if (!setup_hw && strcmp(hostname.string, setup_hostname) != 0)
@@ -2650,87 +2666,34 @@ static void M_Setup_Key (int k)
 		M_Setup_Return ();
 		break;
 
-	case K_BACKSPACE:
-		if (setup_cursor == 0 && !setup_hw)
-		{
-			if (strlen(setup_hostname))
-				setup_hostname[strlen(setup_hostname)-1] = 0;
-		}
-
-		if (setup_cursor == 1)
-		{
-			if (strlen(setup_myname))
-				setup_myname[strlen(setup_myname)-1] = 0;
-		}
-		break;
-
 	case K_UPARROW:
-		S_LocalSound ("raven/menu1.wav");
-		setup_cursor--;
-		if (setup_cursor < 0)
-			setup_cursor = NUM_SETUP_CMDS-1;
-		break;
-
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
-		setup_cursor++;
-		if (setup_cursor >= NUM_SETUP_CMDS)
-			setup_cursor = 0;
+		setup_cursor = M_NetworkRow (setup_cursor, k, NUM_SETUP_CMDS);
 		break;
 
 	case K_LEFTARROW:
-		if (setup_cursor == 1 || (setup_cursor == 0 && !setup_hw))
-			return;
-		S_LocalSound ("raven/menu3.wav");
-		if (setup_cursor == 0)
-			setup_spectator = !setup_spectator;
-		else if (setup_cursor == 2)
-		{
-			setup_class = Game_NextClass (setup_class, -1, Game_ClassLimit (true));
-		}
-		else if (setup_cursor == 3)
-			setup_top = setup_top - 1;
-		else if (setup_cursor == 4)
-			setup_bottom = setup_bottom - 1;
-		break;
 	case K_RIGHTARROW:
 		if (setup_cursor == 1 || (setup_cursor == 0 && !setup_hw))
 			return;
-forward:
+		direction = (k == K_LEFTARROW) ? -1 : 1;
 		S_LocalSound ("raven/menu3.wav");
 		if (setup_cursor == 0)
 			setup_spectator = !setup_spectator;
 		else if (setup_cursor == 2)
-		{
-			setup_class = Game_NextClass (setup_class, 1, Game_ClassLimit (true));
-		}
+			setup_class = Game_NextClass (setup_class, direction, Game_ClassLimit (true));
 		else if (setup_cursor == 3)
-			setup_top = setup_top + 1;
+			setup_top += direction;
 		else if (setup_cursor == 4)
-			setup_bottom = setup_bottom + 1;
+			setup_bottom += direction;
 		break;
 
 	default:
-		if (k < 32 || k > 127)
-			break;
 		if (setup_cursor == 0 && !setup_hw)
-		{
-			l = strlen(setup_hostname);
-			if (l < 15)
-			{
-				setup_hostname[l+1] = 0;
-				setup_hostname[l] = k;
-			}
-		}
-		if (setup_cursor == 1)
-		{
-			l = strlen(setup_myname);
-			if (l < 15)
-			{
-				setup_myname[l+1] = 0;
-				setup_myname[l] = k;
-			}
-		}
+			M_EditNetworkField (setup_hostname, sizeof(setup_hostname), k);
+		else if (setup_cursor == 1)
+			M_EditNetworkField (setup_myname, sizeof(setup_myname), k);
+		break;
 	}
 
 	if (setup_top > 10)
@@ -2816,16 +2779,8 @@ again:
 		break;
 
 	case K_DOWNARROW:
-// Tries to re-draw the menu here, and m_net_cursor could be set to -1
-//		S_LocalSound ("raven/menu1.wav");
-		if (++m_net_cursor >= NET_ITEMS)
-			m_net_cursor = 0;
-		break;
-
 	case K_UPARROW:
-//		S_LocalSound ("raven/menu1.wav");
-		if (--m_net_cursor < 0)
-			m_net_cursor = NET_ITEMS - 1;
+		m_net_cursor = M_NetworkRow (m_net_cursor, k, NET_ITEMS);
 		break;
 
 	case K_ENTER:
@@ -2858,13 +2813,10 @@ again:
 		goto again;
 #endif
 
-	switch (k)
-	{
-		case K_DOWNARROW:
-		case K_UPARROW:
-			S_LocalSound ("raven/menu1.wav");
-			break;
-	}
+	/* Sound can redraw the menu. Wait until the initial -1 cursor and
+	 * any unavailable transports have been skipped. */
+	if (k == K_DOWNARROW || k == K_UPARROW)
+		S_LocalSound ("raven/menu1.wav");
 }
 
 
@@ -11767,6 +11719,20 @@ static void M_LanConfig_Draw (void)
 }
 
 
+static void M_JoinServer (const char *address)
+{
+	/* Only the qsocket menus return on failure. The HW menus report
+	 * connection errors on the console. */
+	if (m_state == m_lanconfig || m_state == m_slist)
+	{
+		m_return_state = m_state;
+		m_return_onerror = true;
+	}
+	Key_SetDest (key_game);
+	m_state = m_none;
+	Cbuf_AddText (va ("connect \"%s\"\n", address));
+}
+
 static void M_LanConfig_Key (int key)
 {
 	int		l;
@@ -11778,26 +11744,11 @@ static void M_LanConfig_Key (int key)
 		break;
 
 	case K_UPARROW:
-		S_LocalSound ("raven/menu1.wav");
-		lanConfig_cursor--;
-
-		if (JoiningGame)
-		{
-			if (lanConfig_cursor < 0)
-				lanConfig_cursor = NUM_LANCONFIG_CMDS-1;
-		}
-		else
-		{
-			if (lanConfig_cursor < 0)
-				lanConfig_cursor = NUM_LANCONFIG_CMDS-2;
-		}
-		break;
-
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
-		lanConfig_cursor++;
-		if (lanConfig_cursor >= NUM_LANCONFIG_CMDS)
-			lanConfig_cursor = 0;
+		/* Hosting has only the port and OK rows. */
+		lanConfig_cursor = M_NetworkRow (lanConfig_cursor, key,
+				JoiningGame ? NUM_LANCONFIG_CMDS : 2);
 		break;
 
 	case K_ENTER:
@@ -11824,30 +11775,7 @@ static void M_LanConfig_Key (int key)
 		}
 
 		if (lanConfig_cursor == 3)
-		{
-			m_return_state = m_state;
-			m_return_onerror = true;
-			Key_SetDest (key_game);
-			m_state = m_none;
-			Cbuf_AddText ( va ("connect \"%s\"\n", lanConfig_joinname) );
-			break;
-		}
-
-		break;
-
-	case K_BACKSPACE:
-		if (lanConfig_cursor == 0)
-		{
-			l = strlen(lanConfig_portname);
-			if (l)
-				lanConfig_portname[l-1] = 0;
-		}
-		else if (lanConfig_cursor == 3)
-		{
-			l = strlen(lanConfig_joinname);
-			if (l)
-				lanConfig_joinname[l-1] = 0;
-		}
+			M_JoinServer (lanConfig_joinname);
 		break;
 
 	case K_LEFTARROW:
@@ -11867,39 +11795,13 @@ static void M_LanConfig_Key (int key)
 		break;
 
 	default:
-		if (key < 32 || key > 127)
-			break;
-
 		if (lanConfig_cursor == 3)
-		{
-			l = strlen(lanConfig_joinname);
-			if (l < 29)
-			{
-				lanConfig_joinname[l+1] = 0;
-				lanConfig_joinname[l] = key;
-			}
-		}
-
-		if (key < '0' || key > '9')
-			break;
-		if (lanConfig_cursor == 0)
-		{
-			l = strlen(lanConfig_portname);
-			if (l < 5)
-			{
-				lanConfig_portname[l+1] = 0;
-				lanConfig_portname[l] = key;
-			}
-		}
+			M_EditNetworkField (lanConfig_joinname, sizeof(lanConfig_joinname), key);
+		else if (lanConfig_cursor == 0 && (key == K_BACKSPACE || (key >= '0' && key <= '9')))
+			M_EditNetworkField (lanConfig_portname, sizeof(lanConfig_portname), key);
+		break;
 	}
 
-	if (StartingGame && lanConfig_cursor == 2)
-	{
-		if (key == K_UPARROW)
-			lanConfig_cursor = 1;
-		else
-			lanConfig_cursor = 0;
-	}
 	l =  atoi(lanConfig_portname);
 	if (l > 65535)
 		l = lanConfig_port;
@@ -13230,28 +13132,16 @@ static void M_ServerList_Key (int k)
 
 	case K_UPARROW:
 	case K_LEFTARROW:
-		S_LocalSound ("raven/menu1.wav");
-		slist_cursor--;
-		if (slist_cursor < 0)
-			slist_cursor = hostCacheCount - 1;
-		break;
-
 	case K_DOWNARROW:
 	case K_RIGHTARROW:
 		S_LocalSound ("raven/menu1.wav");
-		slist_cursor++;
-		if (slist_cursor >= hostCacheCount)
-			slist_cursor = 0;
+		slist_cursor = M_NetworkRow (slist_cursor, k, hostCacheCount);
 		break;
 
 	case K_ENTER:
 		S_LocalSound ("raven/menu2.wav");
-		m_return_state = m_state;
-		m_return_onerror = true;
 		slist_sorted = false;
-		Key_SetDest (key_game);
-		m_state = m_none;
-		Cbuf_AddText ( va ("connect \"%s\"\n", NET_SlistPrintServerName(slist_cursor)) );
+		M_JoinServer (NET_SlistPrintServerName (slist_cursor));
 		break;
 
 	default:
@@ -13272,7 +13162,7 @@ static void M_ServerList_Key (int k)
  * (cl_hw.c calls M_HW_RememberServer), never merely for being typed, so a
  * typo or a dead server cannot push a working entry off the list. */
 
-#define HW_MAX_SERVERS		8
+_Static_assert (HW_ADDRESS_MAX == 58 && HW_MAX_SERVERS == 8, "Rust HW server history layout");
 
 static cvar_t	hw_servers[HW_MAX_SERVERS] =
 {
@@ -13314,50 +13204,18 @@ static int M_HWServers_RowY (int row)
 	return HWSERVERS_LIST_Y + (row - HWSERVERS_FIRST) * 8;
 }
 
-/* Trim the address and drop a typed hw:// -- plain joins autodetect.  False
- * for an empty address, one too long for the connect command (which would cut
- * it short and connect somewhere else), or one with a character that would
- * break out of its quoted argument.  dst holds HW_ADDRESS_MAX + 1. */
-static qboolean M_HW_NormalizeAddress (char *dst, const char *src)
-{
-	const char	*p;
-	size_t	len;
-
-	while (*src == ' ')
-		src++;
-	if (!q_strncasecmp (src, "hw://", 5))
-		src += 5;
-	len = strlen (src);
-	while (len && src[len - 1] == ' ')
-		len--;
-	if (!len || len > HW_ADDRESS_MAX)
-		return false;
-	for (p = src; p < src + len; p++)
-	{
-		if (*p < 32 || *p > 126 || *p == '"' || *p == ';')
-			return false;
-	}
-	memcpy (dst, src, len);
-	dst[len] = 0;
-	return true;
-}
-
 void M_HW_RememberServer (const char *address)
 {
 	char	list[HW_MAX_SERVERS][HW_ADDRESS_MAX + 1];
-	int	i, n;
+	const char *previous[HW_MAX_SERVERS];
+	int i, n;
 
-	if (!M_HW_NormalizeAddress (list[0], address))
+	/* Snapshot the list before Cvar_Set invalidates its input strings. */
+	for (i = 0; i < HW_MAX_SERVERS; i++)
+		previous[i] = hw_servers[i].string;
+	n = HWCL_RecentServers (list, address, previous);
+	if (!n)
 		return;
-	/* Existing entries go through the same check, which also drops one
-	 * edited by hand into something the menu could not join. */
-	for (i = 0, n = 1; i < HW_MAX_SERVERS && n < HW_MAX_SERVERS; i++)
-	{
-		if (!M_HW_NormalizeAddress (list[n], hw_servers[i].string) ||
-		    !q_strcasecmp (list[n], list[0]))
-			continue;
-		n++;
-	}
 	for (i = 0; i < HW_MAX_SERVERS; i++)
 		Cvar_Set (hw_servers[i].name, (i < n) ? list[i] : "");
 }
@@ -13371,18 +13229,13 @@ static void M_HW_ForgetServer (int slot)
 	Cvar_Set (hw_servers[HW_MAX_SERVERS - 1].name, "");
 }
 
-/* HWCL reports a bad address or a silent server on the console, so this does
- * not arm m_return_onerror -- only the qsocket connect consumes that.  The
- * connect command itself stops a playing demo. */
 static qboolean M_HW_Join (const char *address)
 {
 	char	addr[HW_ADDRESS_MAX + 1];
 
-	if (!M_HW_NormalizeAddress (addr, address))
+	if (!HWCL_NormalizeAddress (addr, address))
 		return false;
-	Key_SetDest (key_game);
-	m_state = m_none;
-	Cbuf_AddText (va ("connect \"%s\"\n", addr));
+	M_JoinServer (addr);
 	return true;
 }
 
@@ -13466,19 +13319,12 @@ static void M_HWServers_Key (int key)
 	/* From off-row, the first arrow press brings back the selection it
 	 * hid rather than also stepping past it. */
 	case K_UPARROW:
-		S_LocalSound ("raven/menu1.wav");
-		if (hwservers_offrow)
-			hwservers_offrow = false;
-		else if (--hwservers_cursor < 0)
-			hwservers_cursor = HWSERVERS_ITEMS - 1;
-		break;
-
 	case K_DOWNARROW:
 		S_LocalSound ("raven/menu1.wav");
 		if (hwservers_offrow)
 			hwservers_offrow = false;
-		else if (++hwservers_cursor >= HWSERVERS_ITEMS)
-			hwservers_cursor = 0;
+		else
+			hwservers_cursor = M_NetworkRow (hwservers_cursor, key, HWSERVERS_ITEMS);
 		break;
 
 	case K_ENTER:
@@ -13543,8 +13389,6 @@ static void M_HWConnect_Draw (void)
 
 static void M_HWConnect_Key (int key)
 {
-	int	l;
-
 	switch (key)
 	{
 	case K_ESCAPE:
@@ -13560,24 +13404,11 @@ static void M_HWConnect_Key (int key)
 			hwconnect_bad = true;
 		break;
 
-	case K_BACKSPACE:
-		hwconnect_bad = false;
-		l = (int) strlen (hwconnect_address);
-		if (l)
-			hwconnect_address[l - 1] = 0;
-		break;
-
 	default:
 		/* '"' and ';' would break out of the quoted connect command. */
-		if (key < 32 || key > 126 || key == '"' || key == ';')
-			break;
-		hwconnect_bad = false;
-		l = (int) strlen (hwconnect_address);
-		if (l < HW_ADDRESS_MAX)
-		{
-			hwconnect_address[l] = key;
-			hwconnect_address[l + 1] = 0;
-		}
+		if (key != '"' && key != ';' &&
+		    M_EditNetworkField (hwconnect_address, sizeof(hwconnect_address), key))
+			hwconnect_bad = false;
 		break;
 	}
 }
