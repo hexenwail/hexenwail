@@ -7,10 +7,9 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::c_char;
-use crate::libc_ffi::COM_CheckParm;
+use crate::libc_ffi::{COM_CheckParm, CON_Printf};
 extern "C" {
     static safemode: i32;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
 const DIAG: u32 = (3 << 8) | 4 | 8 | 2;
 macro_rules! probe_failure {

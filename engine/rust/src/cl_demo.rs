@@ -16,7 +16,7 @@ use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakeP
 use crate::quakestore::{Path, PATH_MAX};
 use crate::vm_callback::invoke;
 use crate::sizebuf::SizeBufC;
-use crate::libc_ffi::Sys_Error;
+use crate::libc_ffi::{CON_Printf, Sys_Error};
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::MaybeUninit;
 use core::{ptr, slice};
@@ -41,7 +41,6 @@ extern "C" {
     fn Key_GetDest() -> c_int;
     fn Key_IsDown(key: c_int) -> c_int;
     fn NET_GetMessage(socket: *mut c_void) -> c_int;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     #[cfg(not(feature = "engine_storage"))]
     static CL_TEnts_Regions: [Region; 3];
     #[cfg(not(feature = "engine_storage"))]

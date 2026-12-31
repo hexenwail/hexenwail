@@ -320,14 +320,13 @@ extern "C" {
     /// and Rust performs no C default argument promotions: `%f` arguments are
     /// passed as f64 and small integers already widened to c_int, which is
     /// what the C compiler does at each of these call sites.
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 
 
     fn strtod(s: *const c_char, endptr: *mut *mut c_char) -> f64;
 
 }
 #[cfg(feature = "cvar")]
-use crate::libc_ffi::fprintf;
+use crate::libc_ffi::{CON_Printf, fprintf};
 //============================================================================
 // the ported state
 //============================================================================
