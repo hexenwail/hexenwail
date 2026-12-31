@@ -163,6 +163,18 @@ pub unsafe extern "C" fn HWCL_TryCancelDownload(
     0
 }
 
+#[forbid(unsafe_code)]
+fn stage_download(file: &mut Transfer, path: &[u8]) {
+    file.bytes = 0;
+    file.percent = 0;
+    for (i, &byte) in path.iter().enumerate() {
+        file.name[i] = byte as c_char;
+        file.tempname[i] = byte as c_char;
+    }
+    file.name[path.len()] = 0;
+    file.tempname[path.len()..path.len() + 5].copy_from_slice(&b".tmp\0".map(|b| b as c_char));
+}
+
 /// # Safety
 /// The terminated precache or skin name stays live and unchanged through
 /// lookup. The client owns disjoint transfer, queue and result storage.
@@ -171,56 +183,51 @@ pub unsafe extern "C" fn HWCL_TryCheckDownload(
     name: *const c_char, file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
     requested: *mut c_int,
 ) -> c_int {
-    use core::ptr::copy_nonoverlapping as copy;
     const PREFIX: &[u8] = b"download ";
-    const SUFFIX: &[u8] = b".tmp\0";
+    const TITLE: &[u8] = b"Downloading ";
     extern "C" {
         fn Host_TryHWFileExists(name: *const c_char, found: *mut c_int) -> c_int;
     }
-    // SAFETY: consume the row before host calls. Only a queued request
-    // suspends the walk; neither a refusal nor a cache hit owns a transfer.
-    let len = unsafe {
-        *requested = 0;
-        let path = core::ffi::CStr::from_ptr(name).to_bytes();
-        if !valid_download(path) {
-            // Longest candidate: skins/ + MAX_QPATH-1 + .pcx.
-            let mut line = [0; 128];
-            q_snprintf(line.as_mut_ptr(), line.len(),
-                       c"Refusing to download unsafe path %s\n".as_ptr(), name);
-            return Host_TryPacketPrint(line.as_ptr());
-        }
-        path.len()
-    };
+    // SAFETY: the name is terminated and immutable through lookup. Only a
+    // queued request suspends the walk; a refusal or cache hit owns nothing.
+    unsafe { *requested = 0 };
+    let path = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
+    if !valid_download(path) {
+        let mut line = [0u8; 128];
+        let mut out = ByteWriter { buf: &mut line, len: 0 };
+        out.put(b"Refusing to download unsafe path ");
+        let room = out.buf.len() - out.len - 1;
+        out.put(&path[..path.len().min(room)]);
+        if path.len() < room { out.put(b"\n"); }
+        // SAFETY: the last byte remains zero even for a clipped diagnostic.
+        return unsafe { Host_TryPacketPrint(line.as_ptr().cast()) };
+    }
     let mut found = 0;
     // SAFETY: the checked lookup retains neither the name nor the stack result.
     let result = unsafe { Host_TryHWFileExists(name, &mut found) };
     if result != 0 || found != 0 { return result; }
     let mut command = [0; PREFIX.len() + 64];
-    let mut status = [0; 80]; // "Downloading " + 63 bytes + "...\n" + NUL
-    // SAFETY: validation bounds len to 63; the disjoint buffers have room
-    // for the name, suffix or prefix and the terminating NUL.
-    unsafe {
-        let file = &mut *file;
-        file.bytes = 0;
-        file.percent = 0;
-        copy(name, file.name.as_mut_ptr(), len + 1);
-        let temp = file.tempname.as_mut_ptr();
-        copy(name, temp, len);
-        copy(SUFFIX.as_ptr().cast(), temp.add(len), SUFFIX.len());
-        copy(PREFIX.as_ptr().cast(), command.as_mut_ptr(), PREFIX.len());
-        copy(name, command.as_mut_ptr().add(PREFIX.len()), len + 1);
-        q_snprintf(status.as_mut_ptr(), status.len(), c"Downloading %s...\n".as_ptr(), name);
-    }
+    let mut status = [0; TITLE.len() + 63 + 5];
+    // SAFETY: the checked miss leaves the transfer exclusively ours.
+    stage_download(unsafe { &mut *file }, path);
+    let mut cmd = ByteWriter { buf: &mut command, len: 0 };
+    cmd.put(PREFIX);
+    cmd.put(path);
+    let mut notice = ByteWriter { buf: &mut status, len: 0 };
+    notice.put(TITLE);
+    notice.put(path);
+    let title_end = notice.len;
+    notice.put(b"...\n");
     // The plaque update restarts the loading timeout. Do not queue a request
     // if either callback aborts, or hold a transfer borrow across the calls.
     // SAFETY: both stack strings remain terminated through reliable submission.
-    let result = unsafe { Host_TryPacketPrint(status.as_ptr()) };
+    let result = unsafe { Host_TryPacketPrint(status.as_ptr().cast()) };
     if result != 0 { return result; }
-    status[b"Downloading ".len() + len] = 0;
-    let result = unsafe { Host_TryLoadingStatus(status.as_ptr()) };
+    status[title_end] = 0;
+    let result = unsafe { Host_TryLoadingStatus(status.as_ptr().cast()) };
     if result != 0 { return result; }
     unsafe {
-        crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr());
+        crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr().cast());
         *requested = 1;
     }
     0

@@ -699,6 +699,20 @@ static void test_name_safety (void)
 	CHECK (!strcmp (hwcl_transfer.name, NAME_LONGEST_OK) &&
 		!strcmp (hwcl_transfer.tempname, NAME_LONGEST_OK ".tmp"), "download paths were truncated");
 	HWCL_CancelDownload ();
+
+	rec_reset ();
+	CHECK (!HWCL_CheckOrDownloadFile ("maps/m\200ge.bsp") &&
+		!strcmp ((const char *)reliable + 1, "download maps/m\200ge.bsp") &&
+		!strcmp (hwcl_transfer.tempname, "maps/m\200ge.bsp.tmp") &&
+		!strcmp (rec_status, "Downloading maps/m\200ge.bsp"),
+		"request staging changed a legacy filename byte");
+	HWCL_CancelDownload ();
+
+	rec_reset ();
+	CHECK (HWCL_CheckOrDownloadFile (NAME_TOO_LONG NAME_TOO_LONG) &&
+		!command_count (NULL) && strlen (rec_console) == 127 &&
+		!memcmp (rec_console, "Refusing to download unsafe path " NAME_TOO_LONG NAME_TOO_LONG, 127),
+		"overlong refusal did not preserve the clipped diagnostic");
 }
 
 /* ================================================================== */
