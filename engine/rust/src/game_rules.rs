@@ -144,12 +144,19 @@ pub extern "C" fn Game_HealthChain(
     // Before the first health update there is no scale to animate against.
     if !maximum.is_finite() || maximum <= 0.0 || !health.is_finite() { return position; }
     let target = health.clamp(0.0, maximum) * 195.0 / maximum;
-    let distance = target - position;
-    if f64::from(distance.abs()) < 0.1 { return position; }
+    if f64::from((target - position).abs()) < 0.1 { return position; }
     if immediate != 0 { return target; }
+    Game_HudSlide(position, target, 5.0, frametime)
+}
+
+// The bar must reach its exact height: the compact scoreboard tests equality.
+#[no_mangle]
+pub extern "C" fn Game_HudSlide(position: f32, target: f32, speed: f32, frametime: f64) -> f32 {
+    if position == target { return position; }
+    let distance = target - position;
 
     // Only the frame-time multiply was double precision in the C HUD.
-    let step = (f64::from(distance.abs() * 5.0) * frametime) as f32;
+    let step = (f64::from(distance.abs() * speed) * frametime) as f32;
     let next = position + step.max(0.5).copysign(distance);
     if distance > 0.0 { next.min(target) } else { next.max(target) }
 }
