@@ -400,6 +400,9 @@ pub(crate) mod libc_ffi {
         pub static mut loading_stage: c_int;
         pub static mut safemode: c_int;
         pub static mut net_activeconnections: c_int;
+        pub static mut net_time: f64;
+        pub static mut net_driverlevel: c_int;
+        pub static mut cmd_source: c_int;
         pub static mut snd_mute_starts: c_int;
         pub static mut sv_kingofhill: c_int;
         pub static mut vec3_origin: crate::Vec3;

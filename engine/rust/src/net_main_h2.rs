@@ -21,13 +21,11 @@ use crate::zone::Hunk_AllocName;
 use crate::libc_ffi::Hunk_AllocName;
 
 extern "C" {
-    static mut net_time: f64;
     static mut net_activeSockets: *mut QSocket;
     static mut net_freeSockets: *mut QSocket;
     static mut net_numsockets: c_int;
-    static mut net_driverlevel: c_int;
 }
-use crate::libc_ffi::{net_activeconnections, Sys_DoubleTime, Sys_Error};
+use crate::libc_ffi::{net_activeconnections, net_driverlevel, net_time, Sys_DoubleTime, Sys_Error};
 
 mod pool {
     #![forbid(unsafe_code)]

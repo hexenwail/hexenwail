@@ -878,10 +878,8 @@ mod stream {
         use crate::libc_ffi::Sys_mkdir;
         #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
         use crate::libc_ffi::Sys_unlink;
-        extern "C" {
-            #[cfg(not(feature = "cmd"))]
-            static mut cmd_source: c_int;
-        }
+        #[cfg(not(feature = "cmd"))]
+        use crate::libc_ffi::cmd_source;
         #[cfg(not(feature = "cmd"))]
         const SRC_COMMAND: i32 = 1;
         // SAFETY: zero selects Begin/Save and initializes all scalar fields.

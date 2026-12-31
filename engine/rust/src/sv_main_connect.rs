@@ -168,9 +168,7 @@ use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 #[cfg(feature = "cmd")]
 use crate::cmd::cmd_source;
 #[cfg(not(feature = "cmd"))]
-extern "C" {
-    static cmd_source: c_int;
-}
+use crate::libc_ffi::cmd_source;
 #[cfg(feature = "net_dispatch_h2")]
 use crate::net_dispatch_h2::{
     NET_CheckNewConnections, NET_IsLocalConnection, NET_MaxUnreliableMessage, NET_SendToAll,
