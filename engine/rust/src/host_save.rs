@@ -538,7 +538,7 @@ mod stream {
     /// # Safety
     /// The host has a live level name; `out` is private writable storage.
     pub(super) unsafe fn make_comment(out: *mut [u8; COMMENT + 1]) {
-        extern "C" { fn Sys_DateTimeString(buf: *mut c_char) -> *mut c_char; }
+        use crate::libc_ffi::Sys_DateTimeString;
         let mut date = [0; 20];
         // SAFETY: the level name survives the independent date formatter;
         // its 19-character timestamp and NUL fit the local date array.
