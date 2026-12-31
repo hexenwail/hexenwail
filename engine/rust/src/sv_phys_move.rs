@@ -234,8 +234,6 @@ mod movement {
 }
 
 extern "C" {
-    fn Phys_Gravity() -> f32;
-    fn Phys_NumEdicts() -> c_int;
     fn Phys_ForceRetouch() -> *mut f32;
     fn Phys_StartFrame() -> c_int;
     fn Phys_WaterSound() -> *const c_char;
@@ -244,7 +242,7 @@ extern "C" {
     fn SV_StartSound(entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32);
 }
 
-use crate::libc_ffi::{World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{Phys_Gravity, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
     fn Phys_MaxClients() -> c_int;

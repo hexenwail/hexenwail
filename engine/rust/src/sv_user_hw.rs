@@ -77,11 +77,8 @@ extern "C" {
     static SvUserHw_TargetFacts: TargetFacts;
     static SvUserHw_RollSpeed: *const f32;
     static SvUserHw_RollAngle: *const f32;
-    fn World_SvModels() -> *mut *mut u8;
     fn SvUserHw_PlayerPreThink() -> c_int;
     fn SvUserHw_PlayerPostThink() -> c_int;
-    fn World_SvEdicts() -> *mut u8;
-    fn World_SvWorldModel() -> *mut u8;
     fn Phys_FrameTimeGlobal() -> *mut f32;
 
     static mut net_drop: c_int;
@@ -90,7 +87,7 @@ extern "C" {
     static mut sv_player: *mut u8;
     static mut SpectatorThink: c_int;
 }
-use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{EDICT_NUM, NUM_FOR_EDICT, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvEdicts, World_SvModels, World_SvTime, World_SvWorldModel};
 
 #[forbid(unsafe_code)]
 mod replay {
