@@ -17,8 +17,8 @@
  * gamecode/hc/hw/.  scripts/hw_tent_test.c checks each layout against a byte
  * stream built the way those writers build it.
  *
- * Rust decodes HW payloads and checks fixed lengths. Shared layouts return
- * their H2 type for CL_ParseTEntType after the Rust frame has unwound.
+ * Rust dispatches matching layouts through the H2 decoder and checks HW
+ * fixed payload lengths. C propagates host exits after either path returns.
  */
 
 /* HexenWorld TE_* numbers (engine/hexenworld/shared/protocol.h), kept local
@@ -58,7 +58,7 @@ enum
 	HWTE_COUNT
 };
 
-/* Nonnegative routes are ready for CL_ParseTEntType. */
+/* Nonnegative routes identify the H2 type already handled in Rust. */
 enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3,
        HWTE_ROUTE_UNKNOWN = -4, HWTE_ROUTE_SKIP = -5 };
 typedef struct { int wire, route, status, size, consumed; } hwte_result_t;
@@ -81,9 +81,7 @@ static qboolean HWCL_ParseTempEntity (void)
 	const int allocs = hwcl_tent_allocs, streams = hwcl_tent_streams;
 	hwte_result_t result = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
 
-	if (result.route >= 0)
-		CL_ParseTEntType (result.route);
-	else if (result.route == HWTE_ROUTE_UNKNOWN)
+	if (result.route == HWTE_ROUTE_UNKNOWN)
 	{
 		if (result.wire >= 0)
 			Con_DPrintf ("HexenWorld temp entity %d is not a HexenWorld type\n", result.wire);

@@ -155,8 +155,8 @@ struct TentResult {
 }
 
 /// # Safety
-/// Own the active MSG cursor and live client callbacks. Host exits and H2
-/// delegation must run in C only after this frame returns.
+/// Own the active MSG cursor and live client callbacks, including H2 effect
+/// storage for shared types. Host exits must wait until this frame returns.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 #[export_name = "HWCL_TryParseTempEntity"]
 unsafe extern "C" fn try_parse_temp_entity<'a>(
@@ -198,7 +198,19 @@ unsafe extern "C" fn try_parse_temp_entity<'a>(
                     byte();
                 }
             }
-            _ => (), // H2 owns shared layouts; unknown types have no known size.
+            TentPlan::UNKNOWN => (), // No known payload boundary.
+            h2 => {
+                // Only identical layouts reach here, already mapped to H2 ids.
+                #[cfg(feature = "engine_storage")]
+                {
+                    result.status = i32::from(live::dispatch(h2).is_err());
+                }
+                // Replay owns the same MSG cursor but no live H2 renderer.
+                #[cfg(not(feature = "engine_storage"))]
+                {
+                    decode(h2, &mut Effect::default());
+                }
+            }
         }
         result
     }
@@ -3075,7 +3087,6 @@ mod live {
         fn rand() -> i32;
     }
     crate::vm_export!(CL_ParseTEnt, CL_TryParseTEnt, parse());
-    crate::vm_export!(CL_ParseTEntType, CL_TryParseTEntType, dispatch(wire: i32));
 
     /// # Safety
     /// As for `dispatch`, with the type byte still on the message cursor.
@@ -3089,7 +3100,7 @@ mod live {
     /// # Safety
     /// Own the active MSG cursor and client thread. Entity models, renderer,
     /// cached sounds and checked host callbacks must be live for this packet.
-    unsafe fn dispatch(wire: i32) -> VmResult<()> {
+    pub(super) unsafe fn dispatch(wire: i32) -> VmResult<()> {
         use Action::*;
         let mut e = Effect::default();
         // SAFETY: no callback can touch the packet until decode returns.

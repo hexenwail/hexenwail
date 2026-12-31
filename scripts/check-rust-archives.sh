@@ -158,7 +158,7 @@ for target in hexenwail h2ded hwsv; do
                        cl_protocol LastServerMessageSize player_models \
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_ClearTEnts CL_UpdateTEnts \
-                       CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
+                       CL_TryParseTEnt CL_TryPrecacheTEntSounds cl_truelightning \
                        HWCL_TryParseTempEntity \
                        HWCL_StepPuff \
                        CL_ClearEffects \

@@ -52,32 +52,6 @@ extern vec3_t		vec3_origin;
 
 extern int MSG_ReadByte (void);
 
-/* CL_ParseTEntType consumes the Hexen II layouts (cl_tent.rs). */
-static int last_h2type = -1, h2_calls;
-static void CL_ParseTEntType (int type)
-{
-	int size;
-
-	last_h2type = type;
-	h2_calls++;
-	switch (type)
-	{
-	case 0: case 1: case 3: case 7: case 8: case 10: case 11:
-		size = 6; break;			/* pos */
-	case 5: case 6: case 9:
-		size = 2 + 12; break;			/* entity, start, end */
-	default:
-		if (type >= 24 && type <= 32)	/* ParseStream */
-		{
-			size = 2 + 1 + 1 + 12 + (type == 29 ? 1 : 0);
-			break;
-		}
-		printf ("  CL_ParseTEntType got non-Hexen II type %d\n", type);
-		size = 0;
-	}
-	while (size-- > 0)
-		MSG_ReadByte ();
-}
 
 /* A trace distinguishes a missing call from one left over from the last
  * packet and records the order in which the renderer and mixer see it. */
@@ -600,7 +574,6 @@ static void test_impacts (void)
 		for (int mode = 0; mode < 3; mode++)
 		{
 			char expected[4] = "";
-			int before = h2_calls;
 			r_partscript_live = mode != 0;
 			script_found = mode == 2;
 			begin (type);
@@ -608,7 +581,6 @@ static void test_impacts (void)
 				put_byte (cases[i].count);
 			put_coord3 (1, 2, 3);
 			run_exact (type, cases[i].script);
-			expect (h2_calls == before, "HW impact uses its own layout", type);
 #ifdef GLQUAKE
 			strcpy (expected, cases[i].decal);
 #endif
@@ -5367,15 +5339,18 @@ int main (void)
 	}
 	begin (HWTE_STREAM_LIGHTNING_SMALL);
 	put_bytes (16, 1);
-	last_h2type = -1;
+	/* The route matrix checks 62 -> 24. Exercise the H2 reader itself. */
 	run_exact (HWTE_STREAM_LIGHTNING_SMALL, "stream lightning small");
-	expect (last_h2type == 24, "HW 62 reaches Hexen II as its 24", 62);
 
 	begin (HWTE_BIGGRENADE);
 	put_bytes (6, 1);
-	n = h2_calls;
 	run_exact (HWTE_BIGGRENADE, "big grenade");
-	expect (h2_calls == n, "HW 33 is NOT Hexen II's TE_LIGHT_PULSE", 33);
+
+	/* A byte-count skip would consume the low byte of this incomplete Z. */
+	begin (HWTE_SPIKE);
+	put_bytes (5, 1);
+	expect (HWCL_ParseTempEntity () && msg_badread && msg_readcount == 5,
+			"shared H2 spike leaves partial coordinate unread", HWTE_SPIKE);
 
 	check_chunk_pool ();
 	test_impacts ();

@@ -688,7 +688,6 @@ void CL_DemoKeyframe (void);
 void CL_DemoKeys_Clear (void);
 qboolean CL_TestFixtureAllowed (void);	/* testparticles, testentity: #340 P3b */
 void CL_ParseTEnt (void);
-void CL_ParseTEntType (int type);	/* CL_ParseTEnt after its type byte */
 void CL_UpdateTEnts (void);
 
 //
