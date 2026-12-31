@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 const FROZEN_HW: bool = false;
+const JS_RELEASE: bool = false;
 #[path = "hcc/mod.rs"]
 mod compiler;
 use compiler::main;
