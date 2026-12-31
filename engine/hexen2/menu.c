@@ -11767,6 +11767,28 @@ static void M_LanConfig_Draw (void)
 }
 
 
+/* Callers filter field-specific characters. A valid edit key is consumed
+ * even at either limit, so it still clears the HW address warning. */
+static qboolean M_EditNetworkField (char *text, size_t capacity, int key)
+{
+	size_t len;
+
+	if (key != K_BACKSPACE && (key < 32 || key > 126))
+		return false;
+	len = strlen (text);
+	if (key == K_BACKSPACE)
+	{
+		if (len)
+			text[len - 1] = 0;
+	}
+	else if (len + 1 < capacity)
+	{
+		text[len] = (char)key;
+		text[len + 1] = 0;
+	}
+	return true;
+}
+
 static void M_LanConfig_Key (int key)
 {
 	int		l;
@@ -11835,21 +11857,6 @@ static void M_LanConfig_Key (int key)
 
 		break;
 
-	case K_BACKSPACE:
-		if (lanConfig_cursor == 0)
-		{
-			l = strlen(lanConfig_portname);
-			if (l)
-				lanConfig_portname[l-1] = 0;
-		}
-		else if (lanConfig_cursor == 3)
-		{
-			l = strlen(lanConfig_joinname);
-			if (l)
-				lanConfig_joinname[l-1] = 0;
-		}
-		break;
-
 	case K_LEFTARROW:
 		if (lanConfig_cursor != 1 || !JoiningGame)
 			break;
@@ -11867,30 +11874,11 @@ static void M_LanConfig_Key (int key)
 		break;
 
 	default:
-		if (key < 32 || key > 127)
-			break;
-
 		if (lanConfig_cursor == 3)
-		{
-			l = strlen(lanConfig_joinname);
-			if (l < 29)
-			{
-				lanConfig_joinname[l+1] = 0;
-				lanConfig_joinname[l] = key;
-			}
-		}
-
-		if (key < '0' || key > '9')
-			break;
-		if (lanConfig_cursor == 0)
-		{
-			l = strlen(lanConfig_portname);
-			if (l < 5)
-			{
-				lanConfig_portname[l+1] = 0;
-				lanConfig_portname[l] = key;
-			}
-		}
+			M_EditNetworkField (lanConfig_joinname, sizeof(lanConfig_joinname), key);
+		else if (lanConfig_cursor == 0 && (key == K_BACKSPACE || (key >= '0' && key <= '9')))
+			M_EditNetworkField (lanConfig_portname, sizeof(lanConfig_portname), key);
+		break;
 	}
 
 	if (StartingGame && lanConfig_cursor == 2)
@@ -13511,8 +13499,6 @@ static void M_HWConnect_Draw (void)
 
 static void M_HWConnect_Key (int key)
 {
-	int	l;
-
 	switch (key)
 	{
 	case K_ESCAPE:
@@ -13528,24 +13514,11 @@ static void M_HWConnect_Key (int key)
 			hwconnect_bad = true;
 		break;
 
-	case K_BACKSPACE:
-		hwconnect_bad = false;
-		l = (int) strlen (hwconnect_address);
-		if (l)
-			hwconnect_address[l - 1] = 0;
-		break;
-
 	default:
 		/* '"' and ';' would break out of the quoted connect command. */
-		if (key < 32 || key > 126 || key == '"' || key == ';')
-			break;
-		hwconnect_bad = false;
-		l = (int) strlen (hwconnect_address);
-		if (l < HW_ADDRESS_MAX)
-		{
-			hwconnect_address[l] = key;
-			hwconnect_address[l + 1] = 0;
-		}
+		if (key != '"' && key != ';' &&
+		    M_EditNetworkField (hwconnect_address, sizeof(hwconnect_address), key))
+			hwconnect_bad = false;
 		break;
 	}
 }
