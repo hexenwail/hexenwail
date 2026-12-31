@@ -272,10 +272,7 @@ extern "C" {
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark};
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
-extern "C" {
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-    fn Hunk_FreeToLowMark(mark: c_int);
-}
+use crate::libc_ffi::{Hunk_AllocName, Hunk_FreeToLowMark};
 
 crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_phys_move::physics_frame_hw,
     SV_Physics, Phys_TryPhysicsHw, ());
