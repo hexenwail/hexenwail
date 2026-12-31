@@ -223,6 +223,10 @@ pub(crate) mod libc_ffi {
         pub fn Sys_Error(fmt: *const c_char, ...) -> !;
         pub fn CON_Printf(flags: u32, fmt: *const c_char, ...);
         pub fn Sys_DoubleTime() -> f64;
+        pub fn Sys_mkdir(path: *const c_char, crash: c_int) -> c_int;
+        pub fn Sys_unlink(path: *const c_char) -> c_int;
+        pub fn Sys_filesize(path: *const c_char) -> core::ffi::c_long;
+        pub fn Sys_Quit() -> !;
         pub fn PR_GetString(num: c_int) -> *const c_char;
         pub fn EDICT_NUM(n: c_int) -> *mut u8;
         pub fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;

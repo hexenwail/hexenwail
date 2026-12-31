@@ -874,15 +874,15 @@ mod stream {
         use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
         #[cfg(not(feature = "strlcpy"))]
         use crate::libc_ffi::q_strlcpy;
+        #[cfg(not(feature = "sys_unix"))]
+        use crate::libc_ffi::Sys_mkdir;
+        #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
+        use crate::libc_ffi::Sys_unlink;
         extern "C" {
             #[cfg(not(feature = "cmd"))]
             static mut cmd_source: c_int;
             #[cfg(not(feature = "quakefs"))]
             fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, size: usize, name: *const c_char) -> *mut c_char;
-            #[cfg(not(feature = "sys_unix"))]
-            fn Sys_mkdir(path: *const c_char, crash: c_int) -> c_int;
-            #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
-            fn Sys_unlink(path: *const c_char) -> c_int;
         }
         #[cfg(not(feature = "cmd"))]
         const SRC_COMMAND: i32 = 1;
