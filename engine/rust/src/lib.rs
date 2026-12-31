@@ -399,6 +399,10 @@ pub(crate) mod libc_ffi {
         pub static mut isDedicated: c_int;
         pub static mut loading_stage: c_int;
         pub static mut safemode: c_int;
+        pub static mut net_activeconnections: c_int;
+        pub static mut snd_mute_starts: c_int;
+        pub static mut sv_kingofhill: c_int;
+        pub static mut vec3_origin: crate::Vec3;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;

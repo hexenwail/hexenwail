@@ -151,9 +151,7 @@ struct Trace {
 #[cfg(all(feature = "mathlib", not(target_family = "wasm")))]
 use crate::vec3_origin;
 #[cfg(not(all(feature = "mathlib", not(target_family = "wasm"))))]
-extern "C" {
-    static mut vec3_origin: Vec3;
-}
+use crate::libc_ffi::vec3_origin;
 #[cfg(all(feature = "net_chan", any(unix, windows)))]
 use crate::net_chan::imp::{
     HWNetchan_Transmit as Netchan_Transmit,

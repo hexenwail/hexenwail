@@ -197,10 +197,9 @@ extern "C" {
 #[cfg(not(feature = "sv_main_inv"))]
 use crate::libc_ffi::SV_GetLevelname;
 
-use crate::libc_ffi::{isDedicated, CON_Printf, GetEdictFieldValue, PR_GetString, Sys_Error, va};
+use crate::libc_ffi::{isDedicated, net_activeconnections, CON_Printf, GetEdictFieldValue, PR_GetString, Sys_Error, va};
 extern "C" {
     static mut pr_crc: c_ushort;
-    static mut net_activeconnections: c_int;
 
     #[cfg(not(feature = "cmd"))]
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);

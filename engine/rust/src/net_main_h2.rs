@@ -25,10 +25,9 @@ extern "C" {
     static mut net_activeSockets: *mut QSocket;
     static mut net_freeSockets: *mut QSocket;
     static mut net_numsockets: c_int;
-    static mut net_activeconnections: c_int;
     static mut net_driverlevel: c_int;
 }
-use crate::libc_ffi::{Sys_DoubleTime, Sys_Error};
+use crate::libc_ffi::{net_activeconnections, Sys_DoubleTime, Sys_Error};
 
 mod pool {
     #![forbid(unsafe_code)]
