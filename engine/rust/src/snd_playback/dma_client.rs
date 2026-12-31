@@ -27,7 +27,7 @@ use core::{
 };
 
 use crate::Text;
-use crate::libc_ffi::{atof, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, Sys_Error};
+use crate::libc_ffi::{atof, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, Sys_Error};
 
 extern "C" {
     static host_parms: *mut QuakeParmsC;
@@ -36,7 +36,6 @@ extern "C" {
     static mut vec3_origin: Vector;
     fn hw_snd_viewentity() -> i32;
     fn Con_ShowReport(category: i32);
-    fn Cmd_AddCommand(name: Text, callback: Option<unsafe extern "C" fn()>);
     fn Cvar_RegisterVariable(var: *mut CvarC);
     fn Cvar_SetCallback(var: *mut CvarC, callback: Option<unsafe extern "C" fn(*mut CvarC)>);
     fn Cvar_SetQuick(var: *mut CvarC, value: Text);

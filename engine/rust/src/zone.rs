@@ -76,9 +76,7 @@ pub(crate) unsafe fn dedicated() -> bool {
 #[cfg(feature = "cmd")]
 use crate::cmd::Cmd_AddCommand;
 #[cfg(not(feature = "cmd"))]
-extern "C" {
-    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
-}
+use crate::libc_ffi::Cmd_AddCommand;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]

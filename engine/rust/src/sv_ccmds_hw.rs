@@ -224,13 +224,12 @@ use crate::print_flags::PRINT_NORMAL;
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Args, Cmd_Argv};
 #[cfg(not(feature = "cmd"))]
 extern "C" {
-    fn Cmd_AddCommand(name: *const c_char, function: Option<unsafe extern "C" fn()>);
     fn Cmd_Args() -> *const c_char;
 }
 #[cfg(feature = "cvar")]
 use crate::cvar::{Cvar_FindVar, Cvar_SetQuick, Cvar_VariableValue};
 #[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
+use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(not(feature = "cvar"))]
 extern "C" {
     fn Cvar_FindVar(name: *const c_char) -> *mut crate::cvar::CvarC;
