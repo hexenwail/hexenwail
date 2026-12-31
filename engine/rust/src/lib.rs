@@ -190,6 +190,9 @@ pub type CFile = core::ffi::c_void;
 pub type Handle = *mut core::ffi::c_void;
 
 /// Single-threaded engine-thread libc `rand()` shared across H2 and HW.
+///
+/// # Safety
+/// Caller must be on the engine thread with no concurrent libc PRNG access.
 #[allow(dead_code)]
 #[inline]
 pub(crate) unsafe fn c_rand() -> core::ffi::c_int {

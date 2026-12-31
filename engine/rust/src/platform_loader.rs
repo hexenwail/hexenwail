@@ -333,6 +333,7 @@ pub unsafe extern "C" fn hw_gl_threads() -> Proc {
 #[cfg(feature = "platform_vulkan")]
 mod vulkan {
     use super::*;
+    use core::ffi::c_void;
     use core::mem::{size_of, transmute};
 
     // Vulkan 1.0 ABI. No Vulkan SDK or link-time dependency is required.
