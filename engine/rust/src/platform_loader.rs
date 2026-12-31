@@ -18,7 +18,7 @@
 use core::ffi::{c_char, c_int, CStr};
 use core::ptr::{null, null_mut};
 
-type Str = *const c_char;
+use crate::Text as Str;
 use crate::Handle;
 // SDL_FunctionPointer is only a carrier. Calls through resolved GL/Vulkan
 // addresses use the actual signature and APIENTRY / VKAPI_CALL, not SDLCALL.

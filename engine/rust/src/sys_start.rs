@@ -34,8 +34,8 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
-type Str = *const c_char;
-const TERM: u32 = 1; // _PRINT_TERMONLY
+use crate::Text as Str;
+use crate::print_flags::PRINT_TERMONLY as TERM;
 #[cfg(feature = "sys_win")]
 use crate::sys_win as platform;
 #[cfg(not(feature = "sys_win"))]
