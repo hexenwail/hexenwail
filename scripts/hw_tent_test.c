@@ -463,6 +463,7 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 
 #include "../engine/hexen2/cl_hw_tent.inc"
 
+extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* Replay alone can seed the lifetime counters across the signed boundary. */
 extern int hwcl_tent_allocs, hwcl_tent_streams;
 extern unsigned int hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];

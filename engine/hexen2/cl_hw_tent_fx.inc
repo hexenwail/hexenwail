@@ -67,7 +67,7 @@
 
 typedef struct hwcl_explosion_s hwcl_explosion_t;
 
-/* Numeric frame updates handled by HWCL_StepExplosion. */
+/* Numeric frame updates handled by HWCL_NextExplosion. */
 enum { HWANIM_NONE, HWANIM_MISSILE, HWANIM_TELEPORT, HWANIM_SWORD,
        HWANIM_ZAP, HWANIM_FIREBALL, HWANIM_SUNBALL, HWANIM_SMOKE_RING };
 
@@ -114,7 +114,6 @@ _Static_assert (HWCL_MAX_EXPLOSIONS == 128 && sizeof(unsigned int) == 4 &&
 
 _Static_assert (HWANIM_MISSILE == 1 && HWANIM_TELEPORT == 2, "cl_tent.rs flash kinds");
 
-extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* One per slot, handed to the renderer by pointer.  The invariant that
  * keeps this safe: an entity is written ONLY by HWCL_UpdateTempEntities,
  * at the moment it is linked, and each slot is visited once per frame.
@@ -127,8 +126,14 @@ extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 static entity_t		hwcl_explosion_ents[HWCL_MAX_EXPLOSIONS];
 _Static_assert (HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 && HWEX_STILL_FRAME == 4,
 		"cl_tent.rs explosion motion flags");
-extern int HWCL_StepExplosion (size_t slot, double now, double dt,
-		int (*empty)(vec3_t), unsigned int *gen);
+typedef struct {
+	hwcl_explosion_t *record;
+	int index;
+	unsigned int generation;
+	int frame;
+} hwcl_explosion_frame_t;
+extern hwcl_explosion_frame_t HWCL_NextExplosion (size_t first, double now, double dt,
+		int (*empty)(vec3_t));
 extern int HWCL_FinishExplosion (size_t slot, unsigned int gen, double now, vec3_t slide_origin);
 
 static int	hwcl_tent_linked;
@@ -224,10 +229,8 @@ _Static_assert (HWM_TELEPORT == 50 && HWM_TELESMK2 == 51, "cl_tent.rs teleport m
 /* cl_muzzle_hw (#574): ex, just filled in, is a flyer that may be the shot
  * our own gun fired; cl_muzzle.c judges it and may draw it from the gun.
  * Nothing happens with the cvar 0. */
-static void HWCL_TEntMuzzle (int type, int slot, unsigned int gen)
+static void HWCL_TEntMuzzle (int type, int slot, unsigned int gen, hwcl_explosion_t *ex)
 {
-	hwcl_explosion_t *ex = &hwcl_explosions[slot];
-
 	CL_Muzzle_NewHWTEnt (type, slot, gen,
 			&hwcl_explosion_ents[slot], ex->origin, ex->velocity);
 }
@@ -450,7 +453,7 @@ extern hwte_result_t HWCL_TryParseTempEntity (int world, double now, double dt, 
 		int skin_count, int (*draw)(void), float (*normalize)(vec3_t),
 		void (*sincos_deg)(float, float *, float *),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*light)(int),
-		int (*empty)(vec3_t), void (*muzzle)(int, int, unsigned int));
+		int (*empty)(vec3_t), void (*muzzle)(int, int, unsigned int, hwcl_explosion_t *));
 
 static hwte_result_t HWCL_ReadTempEntity (double now, int (*draw)(void),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t))
@@ -468,9 +471,7 @@ static hwte_result_t HWCL_ReadTempEntity (double now, int (*draw)(void),
  * after CL_RelinkEntities has reset the visedict list. */
 void HWCL_UpdateTempEntities (void)
 {
-	int	i, f, fresh = 0, linked = 0;
-	unsigned int	gen;
-	hwcl_explosion_t	*ex;
+	int	i, fresh = 0, linked = 0;
 	entity_t	*ent;
 	qboolean	slid;
 	vec3_t	slide_origin;
@@ -478,14 +479,14 @@ void HWCL_UpdateTempEntities (void)
 	if (!cl.worldmodel)
 		return;
 
-	for (i = 0, ex = hwcl_explosions; i < HWCL_MAX_EXPLOSIONS; i++, ex++)
+	for (i = 0; i < HWCL_MAX_EXPLOSIONS; i++)
 	{
-		if (!ex->model)
-			continue;
-
-		f = HWCL_StepExplosion (i, cl.time, host_frametime, HWCL_TEntEmpty, &gen);
-		if (f < 0)
-			continue;
+		hwcl_explosion_frame_t next = HWCL_NextExplosion (i, cl.time, host_frametime, HWCL_TEntEmpty);
+		hwcl_explosion_t *ex = next.record;
+		unsigned int gen = next.generation;
+		if (!ex)
+			break;
+		i = next.index;
 
 		/* cl_muzzle_hw (#574): a shot of ours sliding from the gun is
 		 * drawn, and thinks (its trail, what it drops), where it is drawn;
@@ -514,7 +515,7 @@ void HWCL_UpdateTempEntities (void)
 		VectorCopy (slid ? slide_origin : ex->origin, ent->origin);
 		VectorCopy (ex->angles, ent->angles);
 		ent->model = ex->model;
-		ent->frame = f;
+		ent->frame = next.frame;
 		ent->skinnum = ex->skin;
 		ent->drawflags = ex->flags;
 		ent->abslight = (ex->flags & MLS_ABSLIGHT) ? ex->abslight : 0;

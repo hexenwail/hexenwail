@@ -415,7 +415,7 @@ extern "C" {
 
 // Compute once per packet, including for the two-model axe and ice shots.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-type MuzzleShot = extern "C" fn(i32, i32, u32);
+type MuzzleShot = extern "C" fn(i32, i32, u32, *mut ExplosionRecord);
 
 // Keep the float roundings before the degree conversion and duration scale.
 /// # Safety
@@ -1061,7 +1061,7 @@ impl ExplosionSlot {
             let index = slot.offset_from((&raw mut EXPLOSIONS).cast::<ExplosionRecord>()) as usize;
             (index, EXPLOSION_GEN[index])
         };
-        muzzle(kind, index as i32, generation);
+        muzzle(kind, index as i32, generation, slot);
         slot
     }
 }
@@ -2191,25 +2191,51 @@ fn try_blast_impact(
     hw_sound(0, budget.sound, &mut pos)
 }
 
-/// # Safety
-/// The client supplies an occupied pool index and writable generation output.
-/// The collision probe must not recycle the slot or invalidate the model.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_StepExplosion"]
-unsafe extern "C" fn step_explosion(
-    index: usize, now: f64, dt: f64,
-    empty: extern "C" fn(&mut Vec3) -> i32, generation: &mut u32,
+#[repr(C)]
+struct ExplosionFrame {
+    record: *mut ExplosionRecord,
+    index: i32,
+    generation: u32,
+    frame: i32,
+}
+
+/// # Safety
+/// The client owns the live pool and models. The collision probe cannot
+/// recycle a slot. Resume at the next index after C finishes this frame.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_NextExplosion"]
+unsafe extern "C" fn next_explosion(
+    first: usize, now: f64, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
+) -> ExplosionFrame {
+    // Scan lazily: think may populate later slots or replace earlier ones.
+    for index in first..EXPLOSION_COUNT {
+        // SAFETY: both arrays have this length. No slot borrow survives
+        // the step or crosses the caller's think and renderer callbacks.
+        unsafe {
+            let record = &raw mut EXPLOSIONS[index];
+            if (*record).model.is_null() { continue; }
+            let frame = step_explosion(&mut *record, now, dt, empty);
+            if frame >= 0 {
+                return ExplosionFrame {
+                    record, index: index as i32, generation: EXPLOSION_GEN[index], frame,
+                };
+            }
+        }
+    }
+    ExplosionFrame { record: ptr::null_mut(), index: 0, generation: 0, frame: -1 }
+}
+
+/// # Safety
+/// The occupied slot's model must remain live through the collision probe.
+#[cfg(feature = "cl_hw_serverdata")]
+unsafe fn step_explosion(
+    slot: &mut ExplosionRecord, now: f64, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
     const ROTATE: i32 = 1;
     const COLLIDE: i32 = 2;
     const STILL_FRAME: i32 = 4;
     const SKIP: i32 = -1;
-    // SAFETY: the frame loop owns this slot until the step returns. The
-    // generation identifies the selected frame across the later C think.
-    let slot = unsafe {
-        *generation = EXPLOSION_GEN[index];
-        &mut EXPLOSIONS[index]
-    };
     let ex = &mut slot.motion;
 
     // Probe the pre-motion position, even on the expiry tick. Delayed
@@ -2448,7 +2474,7 @@ struct ExplosionRecord {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "hwcl_explosions"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_explosions")]
 // SAFETY: zero motion and bookkeeping, null model and absent update are a free slot.
 static mut EXPLOSIONS: [ExplosionRecord; EXPLOSION_COUNT] = unsafe { core::mem::zeroed() };
 

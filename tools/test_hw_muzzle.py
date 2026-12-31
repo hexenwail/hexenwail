@@ -1843,7 +1843,7 @@ static int SlotOf (const hwcl_explosion_t *ex) { return (int)(ex - hwcl_explosio
 static void PublishFlyer (int type, hwcl_explosion_t *ex)
 {
 	int slot = SlotOf (ex);
-	HWCL_TEntMuzzle (type, slot, hwcl_explosion_gen[slot]);
+	HWCL_TEntMuzzle (type, slot, hwcl_explosion_gen[slot], ex);
 }
 static mzslide_t *TSlot (int slot)
 {
@@ -3019,6 +3019,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
     out += ENT_STUBS + (ROOT / "engine/hexen2/cl_hw_entities.h").read_text() + ENT_STUBS_2
     out += "extern qboolean HWCL_TEntLive (int slot, unsigned int gen);\n"
     out += "extern unsigned int hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];\n"
+    out += "extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];\n"
     out += "static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org);\n"
     for fn in RUNTIME_FUNCS:
         out += function_body(mz, fn) + "\n"
