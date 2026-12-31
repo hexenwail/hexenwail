@@ -780,8 +780,8 @@ void Sbar_DeathmatchOverlay(void)
 	int		i, k, l;
 	int		fragsort[MAX_SCOREBOARD_SLOTS];
 	int		top, bottom;
-	int		x, y, f;
-	char		num[12];
+	int		x, y;
+	byte		num[3];
 	scoreboard_t	*s;
 
 	scr_copyeverything = 1;
@@ -815,8 +815,7 @@ void Sbar_DeathmatchOverlay(void)
 		Draw_Fill (x, y+4, 40, 4, bottom);
 
 		// draw number
-		f = s->frags;
-		sprintf (num, "%3i", f);
+		CL_HudNumber3 (num, s->frags);
 
 		if (k == sv_kingofhill)
 			Draw_Character (x-12 , y-1, 130);
@@ -896,8 +895,8 @@ static void Sbar_SmallDeathmatchOverlay(void)
 	int		i, k, l;
 	int		fragsort[MAX_SCOREBOARD_SLOTS];
 	int		top, bottom;
-	int		x, y, f;
-	char		num[12];
+	int		x, y;
+	byte		num[3];
 	scoreboard_t	*s;
 
 	if (!DMMode.integer)
@@ -950,8 +949,7 @@ static void Sbar_SmallDeathmatchOverlay(void)
 		Draw_Fill (x, y+4, 28, 4, bottom);
 
 		// draw number
-		f = s->frags;
-		sprintf (num, "%3i", f);
+		CL_HudNumber3 (num, s->frags);
 
 		if (k != cl.viewentity - 1)
 		{
