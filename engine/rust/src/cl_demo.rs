@@ -16,7 +16,7 @@ use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakeP
 use crate::quakestore::{Path, PATH_MAX};
 use crate::vm_callback::invoke;
 use crate::sizebuf::SizeBufC;
-use crate::libc_ffi::{CON_Printf, Sys_Error};
+use crate::libc_ffi::{CON_Printf, Sys_Error, Sys_fopen};
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::MaybeUninit;
 use core::{ptr, slice};
@@ -770,7 +770,6 @@ extern "C" {
     fn CL_ParseServerMessage();
     fn Key_SetDest(dest: c_int);
     fn R_ClearParticles();
-    fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn COM_AddExtension(path: *mut c_char, ext: *const c_char, cap: usize);
     fn COM_StripExtension(path: *const c_char, dst: *mut c_char, cap: usize);
     fn COM_SkipPath(path: *const c_char) -> *const c_char;

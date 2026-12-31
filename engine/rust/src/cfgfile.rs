@@ -19,6 +19,8 @@ use crate::cvar::Cvar_Set;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
 use crate::libc_ffi::COM_CheckParm;
+#[cfg(not(feature = "sys_files"))]
+use crate::libc_ffi::Sys_fopen;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(feature = "sys_files")]
@@ -33,8 +35,6 @@ extern "C" {
     fn Cvar_Set(name: *const c_char, value: *const c_char);
     #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
     fn Sys_filesize(path: *const c_char) -> core::ffi::c_long;
-    #[cfg(not(feature = "sys_files"))]
-    fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut core::ffi::c_void;
     #[cfg(not(feature = "engine_storage"))]
     fn FS_SharedConfigPath(name: *const c_char, write: c_int, path: *mut c_char, size: usize) -> c_int;
     static host_parms: *mut QuakeParmsC;
