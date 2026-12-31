@@ -72,13 +72,13 @@ unsafe fn hw_effect_end(
 
 #[repr(C)]
 pub struct HWStartResult {
-    wire: i32,
-    known_layout: i32,
+    pub(crate) wire: i32,
+    pub(crate) known_layout: i32,
 }
 
-#[cfg(feature = "engine_storage")]
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
 use crate::msg_io::{msg_badread, msg_readcount, MSG_ReadByte};
-#[cfg(not(feature = "engine_storage"))]
+#[cfg(not(any(feature = "engine_storage", feature = "cl_hw_serverdata")))]
 extern "C" {
     static mut msg_badread: i32;
     static mut msg_readcount: i32;
@@ -88,30 +88,57 @@ extern "C" {
 /// # Safety
 /// Own the active MSG cursor. `packet` must be its readable `size`-byte
 /// buffer. Callbacks may consume fields but must not replace the packet.
-unsafe fn dispatch_start<E>(
-    packet: *const u8,
-    size: i32,
-    translate: impl FnOnce(i32) -> i32,
-    render: impl FnOnce(i32, i32) -> Result<(), E>,
-) -> Result<HWStartResult, E> {
+unsafe fn preflight_start(packet: *const u8, size: i32) -> Result<(i32, i32, i32), HWStartResult> {
     // SAFETY: MSG bounds both header bytes on the caller's active packet.
     let (slot, wire) = unsafe { (MSG_ReadByte(), MSG_ReadByte()) };
     let handled = HWStartResult { wire: -1, known_layout: 1 };
     // SAFETY: the same cursor owns the sticky read status.
     if unsafe { msg_badread } != 0 {
-        return Ok(handled);
+        return Err(handled);
     }
     // SAFETY: the cursor still refers to this packet. Preflight finishes
     // before any callback can read the payload or replace an effect.
     let end = unsafe { hw_effect_end(wire, packet, msg_readcount, size) };
     if end < 0 {
-        return Ok(HWStartResult { wire, known_layout: 0 });
+        return Err(HWStartResult { wire, known_layout: 0 });
     }
     if end == 0 {
         // SAFETY: report truncation on the exclusively owned cursor.
         unsafe { msg_badread = 1 };
-        return Ok(handled);
+        return Err(handled);
     }
+    Ok((slot, wire, end))
+}
+
+/// Protocol-only builds consume complete records without a renderer.
+///
+/// # Safety
+/// Own the MSG cursor and supply its active, readable `size`-byte packet
+/// until the preflighted end offset has been published.
+#[cfg(all(not(feature = "engine_storage"), feature = "cl_hw_serverdata"))]
+pub(crate) unsafe fn parse_hw_effect(packet: *const u8, size: i32) -> Result<HWStartResult, core::convert::Infallible> {
+    // SAFETY: the selected packet and its cursor remain live through preflight.
+    match unsafe { preflight_start(packet, size) } {
+        Ok((_, wire, end)) => {
+            // SAFETY: preflight bounded the payload within this packet.
+            unsafe { msg_readcount = end; }
+            Ok(HWStartResult { wire, known_layout: 1 })
+        }
+        Err(result) => Ok(result),
+    }
+}
+
+#[cfg(any(feature = "engine_storage", not(feature = "cl_hw_serverdata")))]
+unsafe fn dispatch_start<E>(
+    packet: *const u8, size: i32, translate: impl FnOnce(i32) -> i32,
+    render: impl FnOnce(i32, i32) -> Result<(), E>,
+) -> Result<HWStartResult, E> {
+    // SAFETY: render may consume fields but cannot replace the active packet.
+    let (slot, wire, end) = match unsafe { preflight_start(packet, size) } {
+        Ok(record) => record,
+        Err(result) => return Ok(result),
+    };
+    let handled = HWStartResult { wire: -1, known_layout: 1 };
     let kind = translate(wire);
     if kind != 0 {
         render(slot, kind)?;
@@ -127,7 +154,7 @@ unsafe fn dispatch_start<E>(
 /// # Safety
 /// Own the fixture's MSG cursor and renderer. `packet` must be the active
 /// `size`-byte buffer and remain live throughout both callbacks.
-#[cfg(all(not(feature = "engine_storage"), not(test)))]
+#[cfg(all(not(feature = "engine_storage"), not(feature = "cl_hw_serverdata"), not(test)))]
 #[no_mangle]
 pub unsafe extern "C" fn CL_ParseHWEffect(packet: *const u8, size: i32) -> HWStartResult {
     extern "C" {
@@ -174,7 +201,7 @@ fn release(used: &mut Slots, index: i32) {
 pub(crate) use live::REWIND;
 
 #[cfg(feature = "engine_storage")]
-pub(crate) use live::{apply_update, end_effect, raven_volley, required_model, turn_effect};
+pub(crate) use live::{apply_update, end_effect, parse_hw_effect, raven_volley, required_model, turn_effect};
 
 #[cfg(feature = "engine_storage")]
 mod live {
@@ -793,7 +820,7 @@ mod live {
     /// Own the HW message cursor and client/renderer state as in `begin_effect`.
     /// `packet` must be the active `size`-byte MSG buffer, and model loads
     /// must not replace the packet while rendering.
-    unsafe fn parse_hw_effect(packet: *const u8, size: i32) -> VmResult<HWStartResult> {
+    pub(crate) unsafe fn parse_hw_effect(packet: *const u8, size: i32) -> VmResult<HWStartResult> {
         // SAFETY: dispatch only renders a valid slot and preflighted payload.
         let render = |slot, kind| unsafe { begin_effect(slot, kind, 1) };
         // SAFETY: the cursor belongs to this packet throughout dispatch.

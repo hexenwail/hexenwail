@@ -36,7 +36,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_DOWNLOAD 41
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
-#define HW_SVC_START_EFFECT 54
 typedef enum
 {
 	hwcl_disconnected,
@@ -403,10 +402,6 @@ void HWCL_LinkPackedProjectiles (void)
 			vid.colormap, missilestar_angles, SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER);
 }
 
-/* CE_* wire numbers and the effect readers. */
-#include "cl_hw_effects.inc"
-
-
 extern int HWCL_TryProjectPacket (entity_t *ent, double msgtime,
 		hwcl_player_presentation_t *player, int slot, const hwcl_entity_state_t *state,
 		qboolean advance, qboolean *reset);
@@ -550,10 +545,6 @@ static void HWCL_ParseServerMessage (void)
 			return;
 		case HW_SVC_SERVERDATA:
 			HWCL_ParseServerData ();
-			break;
-		case HW_SVC_START_EFFECT:
-			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
-				return;
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ApplyDownload (hwcl_download_packet);

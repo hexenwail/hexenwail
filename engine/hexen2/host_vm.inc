@@ -230,8 +230,6 @@ HOST_VOID (CL_ParseServerMessage, CL_TryParseServerMessage, (void), ())
 HOST_VOID (CL_ParseEffect, CL_TryParseEffect, (void), ())
 HOST_VOID (CL_ParseTEnt, CL_TryParseTEnt, (void), ())
 HOST_VOID (CL_PrecacheTEntSounds, CL_TryPrecacheTEntSounds, (void), ())
-HOST_RESULT (hw_start_result_t, CL_ParseHWEffect, CL_TryParseHWEffect,
-	(const byte *packet, int size), (const byte *, int, hw_start_result_t *), (packet, size, &result))
 HOST_VOID (CL_UpdateEffects, CL_TryUpdateEffects, (void), ())
 HOST_VOID (CL_SignonReply, CL_TrySignonReply, (void), ())
 HOST_VOID (CL_SetupIntermission, CL_TrySetupIntermission, (int num), (num))

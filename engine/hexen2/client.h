@@ -660,7 +660,6 @@ void CL_ClearEffects (void);
 void CL_EndEffect (void);
 void CL_ParseEffect (void);
 typedef struct { int wire, known_layout; } hw_start_result_t;
-hw_start_result_t CL_ParseHWEffect (const byte *packet, int size);
 qboolean CL_EndHWEffect (void);
 int CL_UpdateHWEffect (void); /* ignored wire ID or -1; check msg_badread */
 qboolean CL_TurnHWEffect (void);

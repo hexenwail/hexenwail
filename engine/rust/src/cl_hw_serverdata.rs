@@ -646,8 +646,18 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     if status != 0 || msg_badread != 0 { return status; }
                     if unknown >= 0 { return parse::report_unknown_volley(unknown as u8); }
                 }
-                // Server data, temp entities and effect starts require C state adapters.
-                command @ (11 | 23 | 54) => {
+                54 => {
+                    let packet = crate::msg_io::packet_data();
+                    let Ok(result) = crate::cl_effect::parse_hw_effect(packet, packet_size) else { return 1; };
+                    if msg_badread != 0 { return 0; }
+                    if result.wire >= 0 {
+                        let known = result.known_layout != 0;
+                        let status = parse::report_start_effect(result.wire as u8, known);
+                        if status != 0 || !known { return status; }
+                    }
+                }
+                // Server data and temp entities still require C state adapters.
+                command @ (11 | 23) => {
                     *next = command;
                     return 0;
                 }

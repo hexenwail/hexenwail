@@ -3408,6 +3408,21 @@ fn first_effect_report(seen: &mut [u32; 8], wire: u8) -> bool {
 
 /// # Safety
 /// The packet thread exclusively owns the per-session diagnostic bits.
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_hw_serverdata"))]
+pub(crate) unsafe fn report_start_effect(wire: u8, known: bool) -> i32 {
+    static mut REPORTED: [u32; 8] = [0; 8];
+    // SAFETY: mark this type before entering either checked print callback.
+    if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
+    if known {
+        report!(Host_TryPacketDebug, c"HexenWorld: start_effect type %d consumed but not drawn\n", wire as i32);
+    } else {
+        report!(Host_TryPacketPrint, c"HexenWorld: no payload layout for start_effect type %d, dropping the rest of the packet\n", wire as i32);
+    }
+    0
+}
+
+/// # Safety
+/// The packet thread exclusively owns the per-session diagnostic bits.
 #[cfg(feature = "cl_entities_hw")]
 pub(crate) unsafe fn report_unknown_volley(wire: u8) -> i32 {
     static mut REPORTED: [u32; 8] = [0; 8];
