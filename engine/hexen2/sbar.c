@@ -38,7 +38,6 @@
 
 /* artifact counts are relative to the cnt_torch in entvars_t struct: */
 #define Inv_GetCount(artifact_num)	(int)(&cl.v.cnt_torch)[(artifact_num)]
-#define Inv_GetCountEx(artifact_num)	(int)(cl.ex_inventory[0].item_cnt)[(artifact_num)]
 
 // TYPES -------------------------------------------------------------------
 
@@ -708,6 +707,17 @@ static void DrawActiveEffects (void)
 //============================================================================
 
 
+/* The compact order and the item it names can be on different pages. */
+static int Inv_ExtendedItem (int position, int *count)
+{
+	int item = cl.ex_inventory[position / MAX_INVENTORY_EX].inv_order[position % MAX_INVENTORY_EX];
+	const ex_inventory_page_t *page = &cl.ex_inventory[item / MAX_INVENTORY_EX];
+	int slot = item % MAX_INVENTORY_EX;
+	if (count)
+		*count = page->item_cnt[slot];
+	return page->item_id[slot];
+}
+
 void Inv_Update(qboolean force)
 {
 	if (inv_flg || force)
@@ -715,7 +725,7 @@ void Inv_Update(qboolean force)
 		if (cl.inv_selected >= 0 && cl.inv_count > 0)
 		{
 			if (cl_protocol >= PROTOCOL_UH2_114)
-				cl.v.inventory = cl.ex_inventory->item_id[cl.ex_inventory->inv_order[cl.inv_selected]];
+				cl.v.inventory = Inv_ExtendedItem (cl.inv_selected, NULL);
 			else
 			{
 				cl.v.inventory = cl.inv_order[cl.inv_selected] + 1;
@@ -795,7 +805,7 @@ void SB_SetSelectedArtifact (int artifact)
 
 static void DrawBarArtifactIcon(int x, int y, int position)
 {
-	int	j, i;
+	int i, id, count;
 
 	if (cl_protocol < PROTOCOL_UH2_114)
 	{
@@ -809,63 +819,18 @@ static void DrawBarArtifactIcon(int x, int y, int position)
 		return;
 	}
 
-	/* Extended inventory path (protocol 21) */
-	{
-	ex_inventory_page_t *page_seq, *page_from;
-
-	if (position < 0 || position >= MAX_ITEMS_EX)
+	if (position < 0 || position >= cl.inv_count)
 		return;
-
-	j = NearestMultiple(position, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-	page_seq = cl.ex_inventory;
-	if (j > 0)
-	{
-		for (i = 0; i < j; i++)
-		{
-			page_seq = page_seq->next;
-		}
-	}
-
-	j = NearestMultiple(page_seq->inv_order[position & 31], MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-	page_from = cl.ex_inventory;
-	if (j > 0)
-	{
-		for (i = 0; i < j; i++)
-		{
-			page_from = page_from->next;
-		}
-	}
-
+	id = Inv_ExtendedItem (position, &count);
 	for (i = 0; i < cl.num_ex_items; i++)
 	{
-		if (cl.ex_items[i].id == page_from->item_id[position & 31])
+		if (cl.ex_items[i].id == id)
 		{
-			Sbar_DrawTransPic(x, y, Draw_CachePic(cl.ex_items[i].icon));
-			DrawBarArtifactNumber(x + 20, y + 21, page_from->item_cnt[position & 31]);
+			Sbar_DrawTransPic (x, y, Draw_CachePic (cl.ex_items[i].icon));
+			DrawBarArtifactNumber (x + 20, y + 21, count);
 			break;
 		}
 	}
-	}
-
-	/*
-	while (page_from != NULL)
-	{
-		for (i = 0; i < MAX_INVENTORY_EX; i++)
-		{
-			//shan page_from
-			j = (page_from->inv_order[position & 31]);
-			if (cl.ex_items[j].id == page_from->item_id[j])
-			{
-				Sbar_DrawTransPic(x, y, Draw_CachePic(cl.ex_items[position].icon));
-				DrawBarArtifactNumber(x + 20, y + 21, page_from->item_cnt[j]);
-				break;
-			}
-
-		}
-
-		page_from = page_from->next;
-	}
-	*/
 }
 
 //==========================================================================
@@ -1066,7 +1031,7 @@ static void ToggleDM_f(void)
 void SB_InvChanged(void)
 {
 	inventory_cursor_t cursor;
-	int		counter, position;
+	int		counter;
 	qboolean	ForceUpdate = false;
 
 	if (cl_protocol < PROTOCOL_UH2_114)
@@ -1093,212 +1058,27 @@ void SB_InvChanged(void)
 		}
 	}
 	else
-	/* Extended inventory path (protocol 21): use ex_inventory pages */
 	{
-	int		i, j;
-	int page_from_id, page_to_id, page_seq_id = 0;
-	ex_inventory_page_t *page_from, *page_to, *page_seq = cl.ex_inventory;
-	qboolean	examined[MAX_ITEMS_EX];
+		int *orders[MAX_INVENTORY_EX_PAGES];
+		unsigned int owned[MAX_INVENTORY_EX_PAGES] = {0};
+		COMPILE_TIME_ASSERT (extended_inventory_shape, MAX_INVENTORY_EX_PAGES == 8 && MAX_INVENTORY_EX == 32);
 
-	memset (examined, 0, sizeof(examined));
-
-
-	page_from = cl.ex_inventory;
-	page_from_id = NearestMultiple(cl.inv_selected, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-	if (page_from_id > 0)
-	{
-		for (i = 0; i < page_from_id; i++)
+		if (cl.inv_selected >= 0 && cl.inv_selected < cl.inv_count)
 		{
-			page_from = page_from->next;
+			int count;
+			Inv_ExtendedItem (cl.inv_selected, &count);
+			ForceUpdate = count == 0;
 		}
+		for (counter = 0; counter < MAX_INVENTORY_EX_PAGES; counter++)
+			orders[counter] = cl.ex_inventory[counter].inv_order;
+		for (counter = 0; counter < cl.num_ex_items && counter < MAX_ITEMS_EX; counter++)
+		{
+			int page = counter / MAX_INVENTORY_EX, slot = counter % MAX_INVENTORY_EX;
+			if (cl.ex_inventory[page].item_cnt[slot] > 0)
+				owned[page] |= 1u << slot;
+		}
+		cl.inv_count = Game_RebuildInventoryPages (orders, cl.inv_count, owned);
 	}
-
-	page_to = cl.ex_inventory;
-	page_to_id = NearestMultiple(page_from->inv_order[cl.inv_selected & 31], MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-
-	if (page_to_id > 0)
-	{
-		for (i = 0; i < page_to_id; i++)
-		{
-			page_to = page_to->next;
-		}
-	}
-
-	if (cl.inv_selected >= 0 && (page_to->item_cnt[page_from->inv_order[cl.inv_selected & 31]] == 0))
-		ForceUpdate = true;
-
-
-	/*
-	while (page != NULL)
-	{
-		// removed items we no longer have from the order
-		for (counter = position = 0; counter < cl.inv_count; counter++)
-		{
-			if (page->item_cnt[page->inv_order[counter]] > 0)
-			{
-				page->inv_order[position] = page->inv_order[counter];
-				examined[page->inv_order[position]] = true;
-
-				position++;
-			}
-		}
-
-		page = page->next;
-	}
-	*/
-
-
-	// removed items we no longer have from the order
-	for (counter = position = 0; counter < cl.inv_count; counter++)
-	{
-
-		j = NearestMultiple(counter, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-		if (j != page_seq_id)
-		{
-			page_seq_id = j;
-			page_seq = cl.ex_inventory;
-			if (page_seq_id > 0)
-			{
-				for (i = 0; i < page_seq_id; i++)
-				{
-					page_seq = page_seq->next;
-				}
-			}
-		}
-
-		j = NearestMultiple(page_seq->inv_order[counter & 31], MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-		if (j != page_from_id)
-		{
-			page_from_id = j;
-			page_from = cl.ex_inventory;
-			if (page_from_id > 0)
-			{
-				for (i = 0; i < page_from_id; i++)
-				{
-					page_from = page_from->next;
-				}
-			}
-		}
-
-		j = NearestMultiple(position, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-		if (j != page_to_id)
-		{
-			page_to_id = j;
-			page_to = cl.ex_inventory;
-			if (page_to_id > 0)
-			{
-				for (i = 0; i < page_to_id; i++)
-				{
-					page_to = page_to->next;
-				}
-			}
-		}
-
-
-		if (page_seq->item_cnt[page_from->inv_order[counter & 31]] > 0)
-		{
-			page_to->inv_order[position & 31] = page_from->inv_order[counter];
-			examined[page_to->inv_order[position]] = true;
-
-			position++;
-		}
-
-	}
-
-	/*
-	// removed items we no longer have from the order
-	for (counter = position = 0; counter < cl.inv_count; counter++)
-	{
-		if (cl.ex_inventory->item_cnt[cl.ex_inventory->inv_order[counter]] > 0)
-		{
-			cl.ex_inventory->inv_order[position] = cl.ex_inventory->inv_order[counter];
-			examined[cl.ex_inventory->inv_order[position]] = true;
-
-			position++;
-		}
-	}
-	*/
-
-	/*
-	// add in the new items
-	for (counter = 0; counter < MAX_INVENTORY_EX; counter++)
-	{
-		if (!examined[counter])
-		{
-			if (cl.ex_inventory->item_cnt[counter] > 0)
-			{
-				cl.ex_inventory->inv_order[position] = counter;
-				position++;
-			}
-		}
-	}
-	*/
-
-
-	// add in the new items
-	page_from_id = 0;
-	page_to_id = 0;
-	page_seq_id = 0;
-	for (counter = 0; counter < cl.num_ex_items; counter++)
-	{
-		j = NearestMultiple(counter, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-		if (j != page_seq_id)
-		{
-			page_seq_id = j;
-			page_seq = cl.ex_inventory;
-			if (page_seq_id > 0)
-			{
-				for (i = 0; i < page_seq_id; i++)
-				{
-					page_seq = page_seq->next;
-				}
-			}
-		}
-
-		if (page_seq != NULL)
-		{
-			j = NearestMultiple(page_seq->inv_order[counter & 31], MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-			if (j != page_from_id)
-			{
-				page_from_id = j;
-				page_from = cl.ex_inventory;
-				if (page_from_id > 0)
-				{
-					for (i = 0; i < page_from_id; i++)
-					{
-						page_from = page_from->next;
-					}
-				}
-			}
-
-			j = NearestMultiple(position, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-			if (j != page_to_id)
-			{
-				page_to_id = j;
-				page_to = cl.ex_inventory;
-				if (page_to_id > 0)
-				{
-					for (i = 0; i < page_to_id; i++)
-					{
-						page_to = page_to->next;
-					}
-				}
-			}
-
-
-			if (!examined[counter])
-			{
-				if (page_from->item_cnt[counter & 31] > 0)
-				{
-					page_to->inv_order[position & 31] = counter;
-					position++;
-				}
-			}
-		}
-	}
-
-	cl.inv_count = position;
-	} /* end extended inventory block */
 
 	cursor = Game_InventoryCursor (cl.inv_selected, cl.inv_startpos, cl.inv_count, INV_MAX_ICON, 0);
 	if (ForceUpdate || cl.inv_selected != cursor.selected)

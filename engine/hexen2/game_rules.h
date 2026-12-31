@@ -51,6 +51,7 @@ inventory_cursor_t Game_InventoryCursor (int selected, int start, int count, int
 
 typedef struct { int count, selected; } inventory_order_t;
 inventory_order_t Game_RebuildInventory (int order[15], int count, int selected, int sticky, unsigned int owned);
+int Game_RebuildInventoryPages (int *orders[8], int count, const unsigned int owned[8]);
 
 int Game_SetupClass (int id);
 int Game_NextClass (int id, int direction, int limit);

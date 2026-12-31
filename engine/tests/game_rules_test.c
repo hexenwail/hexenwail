@@ -307,6 +307,36 @@ static void InventoryStrip (void)
 	CHECK (!strip.visible && strip.commit);
 }
 
+static void InventoryPages (void)
+{
+	int storage[8][32] = {{0}}, *orders[8];
+	unsigned int owned[8] = {0};
+	for (int page = 0; page < 8; page++)
+		orders[page] = storage[page];
+	CHECK (Game_RebuildInventoryPages (orders, 0, owned) == 0);
+
+	/* A sparse initial pickup crosses both the first and last page edges. */
+	owned[0] = 1u << 31;
+	owned[1] = 1;
+	owned[7] = 1u << 31;
+	CHECK (Game_RebuildInventoryPages (orders, 0, owned) == 3);
+	CHECK (orders[0][0] == 31 && orders[0][1] == 32 && orders[0][2] == 255);
+
+	/* Fill the list around the original pickups, then remove the first
+	 * stack so every page must pull a survivor from the next page. */
+	for (int page = 0; page < 8; page++)
+		owned[page] = ~0u;
+	CHECK (Game_RebuildInventoryPages (orders, 3, owned) == 256);
+	owned[0] &= ~(1u << 31);
+	CHECK (Game_RebuildInventoryPages (orders, 256, owned) == 255);
+	CHECK (orders[0][0] == 32 && orders[0][1] == 255);
+	for (int i = 2; i < 255; i++)
+		CHECK (orders[i / 32][i % 32] == (i < 33 ? i - 2 : i));
+
+	memset (owned, 0, sizeof(owned));
+	CHECK (Game_RebuildInventoryPages (orders, 255, owned) == 0);
+}
+
 int main (void)
 {
 	Armor ();
@@ -316,6 +346,7 @@ int main (void)
 	InventoryCursor ();
 	InventoryStrip ();
 	InventoryOrder ();
+	InventoryPages ();
 	ActiveEffects ();
 	PuzzleLayout ();
 	FragLayout ();
