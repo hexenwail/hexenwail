@@ -264,11 +264,9 @@ static void HWCL_ParseServerData (void)
 
 	/* A new level invalidates whatever list a download was walking. */
 	HWCL_CancelDownload ();
-	status = HWCL_ReadServerHeader (&data, &hwcl_protocol, &hwcl_servercount);
+	Host_Propagate (HWCL_TryReadServerHeader (&data, &hwcl_protocol, &hwcl_servercount, &status));
 	if (status == 0)
 	{
-		Con_Printf ("HexenWorld server returned unsupported protocol %d.\n",
-				hwcl_protocol);
 		HWCL_Disconnect ();
 		return;
 	}
@@ -283,8 +281,8 @@ static void HWCL_ParseServerData (void)
 	 * launch gets its mod unwound and remounted above hw. */
 	if (!FS_HWGamedir (data.gamedir))
 		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
-	Con_Printf ("HexenWorld server set the gamedir to %s\n", data.gamedir);
-	if (!HWCL_ReadServerPlayer (&data, hwcl_protocol))
+	Host_Propagate (HWCL_TryReadServerPlayer (&data, hwcl_protocol));
+	if (msg_badread)
 		return;
 
 	CL_ClearState ();

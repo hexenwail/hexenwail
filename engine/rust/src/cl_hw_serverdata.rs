@@ -823,24 +823,35 @@ unsafe fn read_precache_list(
 /// Run on the client thread with an active packet cursor. The caller
 /// supplies distinct aligned writable outputs outside the reader's storage.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadServerHeader(
+pub unsafe extern "C" fn HWCL_TryReadServerHeader(
     data: *mut ServerData,
     protocol: *mut c_int,
     servercount: *mut c_int,
+    status: *mut c_int,
 ) -> c_int {
     // SAFETY: signon owns the cursor and the protocol output.
     let version = unsafe { MSG_ReadLong() };
     unsafe { *protocol = version };
     if !matches!(version, 24 | 25 | 26 | 100) {
+        let mut line = [0; 80];
+        // SAFETY: even a signed 32-bit version fits. No client borrow spans
+        // the checked diagnostic, and cancellation preempts disconnect.
+        unsafe {
+            q_snprintf(line.as_mut_ptr(), line.len(),
+                       c"HexenWorld server returned unsupported protocol %d.\n".as_ptr(), version);
+            let result = Host_TryPacketPrint(line.as_ptr());
+            if result != 0 { return result; }
+            *status = 0;
+        }
         return 0;
     }
     // SAFETY: both outputs are disjoint from the message and its scratch.
     unsafe { *servercount = MSG_ReadLong() };
     // SAFETY: project only the writable field of the partially filled record.
-    if unsafe { !read_name(&raw mut (*data).gamedir) || msg_badread != 0 } {
-        return -1;
+    unsafe {
+        *status = if read_name(&raw mut (*data).gamedir) && msg_badread == 0 { 1 } else { -1 };
     }
-    1
+    0
 }
 
 /// # Safety
@@ -848,7 +859,16 @@ pub unsafe extern "C" fn HWCL_ReadServerHeader(
 /// `data` must be writable and disjoint from the reader and movement state.
 /// The client must retain exclusive access to the reader and movement settings.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
+pub unsafe extern "C" fn HWCL_TryReadServerPlayer(data: *mut ServerData, protocol: c_int) -> c_int {
+    let mut line = [0; 112];
+    // SAFETY: only the terminated gamedir prefix is initialized. Announce
+    // the successful mount before consuming the slot or changing movement.
+    unsafe {
+        q_snprintf(line.as_mut_ptr(), line.len(), c"HexenWorld server set the gamedir to %s\n".as_ptr(),
+                   (&raw const (*data).gamedir).cast::<c_char>());
+        let result = Host_TryPacketPrint(line.as_ptr());
+        if result != 0 { return result; }
+    }
     // SAFETY: the caller owns the resumed cursor and writable level name.
     let slot = unsafe { MSG_ReadByte() };
     unsafe { read_name(&raw mut (*data).levelname) };
@@ -864,5 +884,5 @@ pub unsafe extern "C" fn HWCL_ReadServerPlayer(data: *mut ServerData, protocol: 
         (*data).player = slot & 127;
         (*data).spectator = (slot & 128 != 0) as c_int;
     }
-    1
+    0
 }

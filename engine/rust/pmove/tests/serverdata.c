@@ -66,6 +66,11 @@ static void checkpoint (int protocol, int variant, int prefixes)
 	hash = UINT64_C(14695981039346656037);
 }
 
+#ifndef ORIGINAL
+static char announcement[112];
+static int cancel_announcement;
+#endif
+
 /* Stop exactly where the original would disconnect, fail the mount, or
  * clear the map. Compare both cursor positions, not just the final one. */
 static int check (sizebuf_t *buf)
@@ -99,11 +104,19 @@ static int check (sizebuf_t *buf)
 	}
 #else
 	MSG_BeginReadingFrom (buf);
-	result = HWCL_ReadServerHeader (&data, &protocol, &count);
+	announcement[0] = 0;
+	if (HWCL_TryReadServerHeader (&data, &protocol, &count, &result)) return 1;
+	char expected[112] = {0};
+	if (!result)
+		snprintf (expected, sizeof(expected), "HexenWorld server returned unsupported protocol %d.\n", protocol);
+	if (strcmp (announcement, expected)) return 1;
 	if (result == 1) {
 		if (msg_badread) return 1;
 		header_bytes = msg_readcount;
-		ready = HWCL_ReadServerPlayer (&data, protocol);
+		if (HWCL_TryReadServerPlayer (&data, protocol)) return 1;
+		ready = !msg_badread;
+		snprintf (expected, sizeof(expected), "HexenWorld server set the gamedir to %s\n", data.gamedir);
+		if (strcmp (announcement, expected)) return 1;
 		/* The frozen C digest includes two redundant copies only for
 		 * protocols that actually carried a movevars snapshot. */
 		if (protocol >= 25) {
@@ -174,8 +187,28 @@ void CON_Printf (unsigned flags, const char *fmt, ...)
 static int offset_errors;
 int Host_TryPacketPrint (const char *text)
 {
-	if (strcmp (text, "HexenWorld sound list offset out of range.\n")) abort ();
-	offset_errors++;
+	if (!strcmp (text, "HexenWorld sound list offset out of range.\n")) offset_errors++;
+	else q_strlcpy (announcement, text, sizeof(announcement));
+	return cancel_announcement ? 3 : 0;
+}
+
+static int cancelled_serverdata (void)
+{
+	byte wire[] = {27,0,0,0, 7,0,0,0, 'h','w',0, 2,'x',0};
+	sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = sizeof(wire) };
+	hwcl_serverdata_t data = { .player = -1 };
+	int protocol, count = -1, status = -1;
+	movevars_t before = movevars;
+	cancel_announcement = 1;
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_TryReadServerHeader (&data, &protocol, &count, &status) != 3 ||
+	    msg_readcount != 4 || count != -1 || status != -1) return 1;
+	wire[0] = 24;
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_TryReadServerHeader (&data, &protocol, &count, &status) || status != 1 ||
+	    HWCL_TryReadServerPlayer (&data, protocol) != 3 || msg_readcount != 11 ||
+	    data.player != -1 || memcmp (&movevars, &before, sizeof(before))) return 1;
+	cancel_announcement = 0;
 	return 0;
 }
 
@@ -358,6 +391,10 @@ int main (void)
 		}
 	}
 #ifndef ORIGINAL
+	if (cancelled_serverdata ()) {
+		fprintf (stderr, "HW cancelled serverdata advanced the reader or movement state\n");
+		return 1;
+	}
 	if (precache_lists ()) {
 		fprintf (stderr, "HW precache list or cursor mismatch\n");
 		return 1;
