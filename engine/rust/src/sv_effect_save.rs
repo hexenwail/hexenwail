@@ -338,7 +338,7 @@ mod codec {
                 visit(Saved::Float(tele_origin.element(1)));
                 visit(Saved::End(tele_origin.element(2), Tail::Body));
             }
-            CE_BONESHRAPNEL | OTHER_SPINNING_MISSILE => {
+            spinning_missile!() => {
                 floats(visit, f.missile_origin);
                 floats(visit, f.missile_velocity);
                 floats(visit, f.missile_angle);

@@ -146,7 +146,7 @@ mod kinds;
 
 pub use self::init::SvEffect_Parse;
 use self::init::{EffectStatus, Params};
-use self::kinds::{common_flash as flash, common_smoke_qc as smoke_qc, *};
+use self::kinds::*;
 use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
 use crate::sizebuf::SizeBufC;
@@ -208,13 +208,6 @@ const CE_SNOW: c_int = 43;
 const CE_GRAVITYWELL: c_int = 44;
 const CE_CHUNK: c_int = 55;
 
-/// Only H2 has a payload for the third floor explosion.
-macro_rules! explosion {
-    () => {
-        common_explosion!() | CE_FLOOR_EXPLOSION3
-    };
-}
-
 /// The C's `(unsigned char) f`: the low byte of the int conversion, as GCC
 /// compiles it.
 #[inline(always)]
@@ -233,8 +226,6 @@ pub(crate) use self::save::FileResult;
 pub use self::save::{SvEffect_Load, SvEffect_Save};
 use self::save::{floats, FileStatus, Saved};
 use self::logic::{expiration, variant_fields};
-
-const OTHER_SPINNING_MISSILE: c_int = CE_BONESHARD;
 
 #[forbid(unsafe_code)]
 mod logic {
