@@ -222,12 +222,10 @@ static void HWCL_ClearTempEntities (void)
 }
 
 _Static_assert (HWM_HANDFX == 49, "cl_tent.rs missile flash model");
-extern int HWCL_TryReadMissileFlash (double now, int (*point)(vec3_t), float (*coord)(void),
-		int (*read_ok)(void), int (*draw)(void));
+extern int HWCL_TryReadMissileFlash (double now, int (*draw)(void));
 
 _Static_assert (HWM_TELEPORT == 50 && HWM_TELESMK2 == 51, "cl_tent.rs teleport models");
-extern int HWCL_TryReadTeleport (double now, int skin_count, int (*point)(vec3_t), int (*skin)(void),
-		int (*read_ok)(void), int (*draw)(void),
+extern int HWCL_TryReadTeleport (double now, int skin_count, int (*draw)(void),
 		void (*sincos_deg)(float, float *, float *));
 
 /* cl_muzzle_hw (#574): ex, just filled in, is a flyer that may be the shot
@@ -277,18 +275,14 @@ _Static_assert (HWM_SUCWP1P == 74, "cl_tent.rs blood rain model");
 
 _Static_assert (HWTE_PLAYER_DEATH == 57 && HWTE_PURIFY1_EFFECT == 58 &&
 		HWTE_BLOODRAIN == 69 && HWTE_LIGHTNINGBALL == 75, "cl_tent.rs directional payloads");
-extern int HWCL_TryReadShot (int type, double now, void (*point)(vec3_t),
-		int (*byte_read)(void), int (*short_read)(void), int (*read_ok)(void),
+extern int HWCL_TryReadShot (int type, double now,
 		dlight_t *(*alloc_light)(int),
 		void (*basis)(vec3_t, vec3_t, vec3_t, vec3_t),
 		void (*muzzle)(int, hwcl_explosion_t *));
-extern int HWCL_TryReadGibs (void (*point)(vec3_t), int (*byte_read)(void),
-		int (*short_read)(void), int (*read_ok)(void), double now, double dt,
-		int (*draw)(void));
+extern int HWCL_TryReadGibs (double now, double dt, int (*draw)(void));
 _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE == 62,
 		"cl_tent.rs Purify impact");
-extern int HWCL_TryReadPurifyImpact (void (*point)(vec3_t), int (*byte_read)(void),
-		int (*short_read)(void), int (*read_ok)(void), double now);
+extern int HWCL_TryReadPurifyImpact (double now);
 
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
  * from svc_serverdata until the model list loads -- a window a temp entity
@@ -389,7 +383,7 @@ _Static_assert (HWM_WHTSMK1 == 5 && HWM_REDSMK1 == 6 && HWS_RAVENDIE == 8 && HWS
 _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2,
 		"cl_tent.rs line explosion model slots");
-extern int HWCL_TryReadExplosionLine (int (*point)(vec3_t), float (*normalize)(vec3_t),
+extern int HWCL_TryReadExplosionLine (float (*normalize)(vec3_t),
 		double now, int (*draw)(void), double unit);
 
 _Static_assert (HWM_RING == 78 && HWM_MUZZLE1 == 83, "cl_tent.rs trail models");
@@ -406,8 +400,7 @@ void HWCL_UpdateSpriteShot (hwcl_explosion_t *shot)
 
 _Static_assert (HWTE_TELEPORT_LINGER == 59 && HWM_BSPARK == 63 && HWM_SM_BLUE == 64 && HWM_NULL == 65,
 		"cl_tent.rs emitter models");
-extern int HWCL_TryReadEmitter (int type, double now, int (*point)(vec3_t), int (*distance)(void),
-		float (*duration)(void), int (*read_ok)(void));
+extern int HWCL_TryReadEmitter (int type, double now);
 _Static_assert (rt_magicmissile == 13, "cl_tent.rs teleport puff trail");
 extern void HWCL_StepPuff (hwcl_explosion_t *ex, int (*draw)(void), double unit, float (*normalize)(vec3_t));
 extern int HWCL_TryTeleportPuff (hwcl_explosion_t *parent,
@@ -428,14 +421,8 @@ void HWCL_TelEffectUpdate (hwcl_explosion_t *ex)
 /* effects                                                             */
 /* ------------------------------------------------------------------ */
 
-static int HWCL_EffectReadOK (void)
-{
-	return !msg_badread;
-}
-
 _Static_assert (HWTE_CHUNK == 34 && HWTE_CHUNK2 == 41, "cl_tent.rs chunk packets");
-extern int HWCL_TryReadChunks (int type, int (*point)(vec3_t), int (*byte_read)(void),
-		double now, double unit, int (*draw)(void));
+extern int HWCL_TryReadChunks (int type, double now, double unit, int (*draw)(void));
 
 _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 		HWANIM_FIREBALL == 5 && HWANIM_SUNBALL == 6 && HWEX_ROTATE == 1 &&
@@ -478,8 +465,7 @@ _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
-extern int HWCL_TryReadFlames (int type, int (*point)(vec3_t), int (*byte_read)(void),
-		int (*read_long)(void), int (*read_ok)(void),
+extern int HWCL_TryReadFlames (int type,
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*alloc_light)(int),
 		int (*draw)(void),
 		double now, int (*empty)(vec3_t));
@@ -513,8 +499,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CHUNK:
 	case HWTE_CHUNK2:
-		Host_Propagate (HWCL_TryReadChunks (type, HWCL_ReadTEntPoint,
-				MSG_ReadByte, cl.time, 1.0 / RAND_MAX, rand));
+		Host_Propagate (HWCL_TryReadChunks (type, cl.time, 1.0 / RAND_MAX, rand));
 		return;
 
 	case HWTE_ICESTORM:
@@ -528,45 +513,34 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_HWMISSILEFLASH:
-		Host_Propagate (HWCL_TryReadMissileFlash (cl.time, HWCL_ReadTEntPoint, MSG_ReadCoord,
-				HWCL_EffectReadOK, rand));
+		Host_Propagate (HWCL_TryReadMissileFlash (cl.time, rand));
 		return;
 
 	case HWTE_HWTELEPORT:
-		Host_Propagate (HWCL_TryReadTeleport (cl.time, HWCL_MAX_MODEL_SKIN, HWCL_ReadTEntPoint,
-				MSG_ReadShort, HWCL_EffectReadOK, rand,
-				q_sincosdeg));
+		Host_Propagate (HWCL_TryReadTeleport (cl.time, HWCL_MAX_MODEL_SKIN, rand, q_sincosdeg));
 		return;
 
 
 	case HWTE_PLAYER_DEATH:
-		Host_Propagate (HWCL_TryReadGibs (HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort,
-				HWCL_EffectReadOK, cl.time, host_frametime,
-				rand));
+		Host_Propagate (HWCL_TryReadGibs (cl.time, host_frametime, rand));
 		return;
 
 	case HWTE_PURIFY1_EFFECT:
-		Host_Propagate (HWCL_TryReadPurifyImpact (HWCL_ReadCoords, MSG_ReadByte,
-				MSG_ReadShort, HWCL_EffectReadOK, cl.time));
+		Host_Propagate (HWCL_TryReadPurifyImpact (cl.time));
 		return;
 
 	case HWTE_METEOR_CRUSH:
 	case HWTE_TELEPORT_LINGER:
-		Host_Propagate (HWCL_TryReadEmitter (type, cl.time, HWCL_ReadTEntPoint, MSG_ReadLong,
-				MSG_ReadCoord, HWCL_EffectReadOK));
+		Host_Propagate (HWCL_TryReadEmitter (type, cl.time));
 		return;
 
 	case HWTE_LINE_EXPLOSION:
-		Host_Propagate (HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
-				cl.time, rand, 1.0 / RAND_MAX));
+		Host_Propagate (HWCL_TryReadExplosionLine (HWCL_NormalizeFast, cl.time, rand, 1.0 / RAND_MAX));
 		return;
 
 	case HWTE_FIREWALL:
 	case HWTE_POWERFLAME:
-		Host_Propagate (HWCL_TryReadFlames (type, HWCL_ReadTEntPoint,
-				MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK, AngleVectors,
-				CL_AllocDlight, rand, cl.time,
-				HWCL_TEntEmpty));
+		Host_Propagate (HWCL_TryReadFlames (type, AngleVectors, CL_AllocDlight, rand, cl.time, HWCL_TEntEmpty));
 		return;
 
 	case HWTE_BLOODRAIN:
@@ -579,9 +553,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACID_BALL_FLY:
 	case HWTE_ACID_BLOB_FLY:
 	case HWTE_LIGHTNINGBALL:
-		Host_Propagate (HWCL_TryReadShot (type, cl.time, HWCL_ReadCoords, MSG_ReadByte,
-				MSG_ReadShort, HWCL_EffectReadOK, CL_AllocDlight, AngleVectors,
-				HWCL_TEntMuzzle));
+		Host_Propagate (HWCL_TryReadShot (type, cl.time, CL_AllocDlight, AngleVectors, HWCL_TEntMuzzle));
 		return;
 
 	}

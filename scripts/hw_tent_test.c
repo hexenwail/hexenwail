@@ -51,16 +51,6 @@ extern qboolean msg_badread;
 extern vec3_t		vec3_origin;
 
 extern int MSG_ReadByte (void);
-extern int MSG_ReadShort (void);
-extern int MSG_ReadLong (void);
-extern float MSG_ReadCoord (void);
-
-static void HWCL_ReadCoords (vec3_t c)
-{
-	int i;
-	for (i = 0; i < 3; i++)
-		c[i] = MSG_ReadCoord ();
-}
 
 /* CL_ParseTEntType consumes the Hexen II layouts (cl_tent.rs). */
 static int last_h2type = -1, h2_calls;
@@ -2029,7 +2019,7 @@ static void test_effects (void)
 		puff_roll = high ? RAND_MAX : 0;
 		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
-		int status = HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
+		int status = HWCL_TryReadExplosionLine (HWCL_NormalizeFast,
 				1.0, draw_puff, 1.0 / RAND_MAX);
 		expect (!status && live_explosions () == 2, "line lifetime pair", high);
 		for (n = 0; n < 2; ++n)
@@ -4209,7 +4199,7 @@ static void test_effects (void)
 		put_short ((unsigned)times[clock] >> 16);
 		srand (42);
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
-				!HWCL_TryReadFlames (HWTE_POWERFLAME, HWCL_ReadTEntPoint, MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK,
+				!HWCL_TryReadFlames (HWTE_POWERFLAME,
 					spiral_vectors, CL_AllocDlight, rand,
 					1.25, HWCL_TEntEmpty) &&
 				!msg_badread && msg_readcount == buf_len,
@@ -5086,7 +5076,7 @@ static void check_debris (void)
 		(void)MSG_ReadByte ();
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
-		int status = HWCL_TryReadChunks (HWTE_CHUNK, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
+		int status = HWCL_TryReadChunks (HWTE_CHUNK, cl.time,
 				1.0 / RAND_MAX, draw_debris);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&

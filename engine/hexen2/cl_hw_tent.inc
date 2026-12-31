@@ -74,13 +74,6 @@ static void HWCL_SkipBytes (int count)
 		MSG_ReadByte ();
 }
 
-/* Keep the active protocol's coordinate reader and MSG cursor in C. */
-static int HWCL_ReadTEntPoint (vec3_t point)
-{
-	HWCL_ReadCoords (point);
-	return !msg_badread;
-}
-
 _Static_assert (HWTE_SUNSTAFF_CHEAP == 45 && HWTE_CHAINLIGHTNING == 81,
 		"cl_tent.rs variable beams");
 

@@ -398,14 +398,6 @@ static void HWCL_Reconnect (void)
 	HWCL_Handshake (true);
 }
 
-static void HWCL_ReadCoords (vec3_t coords)
-{
-	int i;
-
-	for (i = 0; i < 3; i++)
-		coords[i] = MSG_ReadCoord ();
-}
-
 #include "cl_hw_projectiles.inc"
 
 extern int HWCL_ProjectFlyers (entity_t *entities, byte *entries, int available,
