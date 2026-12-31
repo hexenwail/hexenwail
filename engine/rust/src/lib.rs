@@ -186,6 +186,7 @@ pub type Vec3 = [f32; 3];
 /// C string pointer and opaque libc `FILE` aliases shared across H2 and HW.
 pub type Text = *const core::ffi::c_char;
 pub type CFile = core::ffi::c_void;
+pub type Handle = *mut core::ffi::c_void;
 
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.

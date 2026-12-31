@@ -11,7 +11,7 @@ use core::ffi::{c_char, c_int, c_void, CStr};
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
-type Handle = *mut c_void;
+use crate::Handle;
 extern "C" {
     fn SDL_CreateMutex() -> Handle;
     fn SDL_DestroyMutex(mutex: Handle);
