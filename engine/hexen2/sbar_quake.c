@@ -98,9 +98,6 @@ static qboolean	sbq_showscores;
 static char	sbq_finale_text[1024];
 static double	sbq_finale_start;
 
-static int	fragsort[MAX_CLIENTS];
-static int	scoreboardlines;
-
 /*
 ===============================================================================
 
@@ -680,34 +677,6 @@ static void Sbar_DrawSmallNum (int x, int y, int num)
 			Sbar_DrawCharacter (x + i*8, y, 18 + str[i] - '0');
 }
 
-static void Sbar_SortFrags (void)
-{
-	int	i, j, k;
-
-	scoreboardlines = 0;
-	for (i = 0; i < cl.maxclients && i < MAX_CLIENTS; i++)
-	{
-		if (cl.scores[i].name[0])
-		{
-			fragsort[scoreboardlines] = i;
-			scoreboardlines++;
-		}
-	}
-
-	for (i = 0; i < scoreboardlines; i++)
-	{
-		for (j = 0; j < scoreboardlines - 1 - i; j++)
-		{
-			if (cl.scores[fragsort[j]].frags < cl.scores[fragsort[j+1]].frags)
-			{
-				k = fragsort[j];
-				fragsort[j] = fragsort[j+1];
-				fragsort[j+1] = k;
-			}
-		}
-	}
-}
-
 static int Sbar_ColorForMap (int m)
 {
 	return m + 8;
@@ -825,13 +794,12 @@ static void Sbar_DrawInventory (void)
 static void Sbar_DrawFrags (void)
 {
 	int	numscores, i, x, color;
+	int	fragsort[MAX_SCOREBOARD_SLOTS];
 	char	num[12];
 	scoreboard_t	*s;
 
-	Sbar_SortFrags ();
-
-// draw the text
-	numscores = q_min (scoreboardlines, 4);
+	numscores = CL_SortFrags (fragsort);
+	numscores = q_min (numscores, 4);
 
 	for (i = 0, x = 184; i < numscores; i++, x += 32)
 	{
@@ -1087,6 +1055,7 @@ static void Sbar_IntermissionText (int x, int y, const char *str, int color)
 static void SbarQ_DeathmatchOverlay (void)
 {
 	int	i, k, l;
+	int	fragsort[MAX_SCOREBOARD_SLOTS];
 	int	top, bottom;
 	int	x, y, f;
 	char	num[12];
@@ -1098,11 +1067,7 @@ static void SbarQ_DeathmatchOverlay (void)
 
 	SbarQ_MenuPic ((320-sb_ranking->width)/2, 8, sb_ranking);
 
-// scores
-	Sbar_SortFrags ();
-
-// draw the text
-	l = scoreboardlines;
+	l = CL_SortFrags (fragsort);
 
 	x = 80;
 	y = 40;

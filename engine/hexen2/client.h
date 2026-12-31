@@ -23,6 +23,7 @@
 #define __HX2_CLIENT_H
 
 #define	MAX_SCOREBOARDNAME	32
+#define MAX_SCOREBOARD_SLOTS	32	/* integrated HexenWorld exceeds H2's MAX_CLIENTS */
 
 typedef struct
 {
@@ -680,6 +681,7 @@ void CL_ClearTEnts (void);
 
 /* Player skin and setup preview: two masks followed by ten 256-byte ramps. */
 void CL_PlayerTranslationIndices (byte *dest, const byte *rows, int colors);
+int CL_SortFrags (int order[MAX_SCOREBOARD_SLOTS]);
 void CL_ScoreboardColors (const byte *rows, int colors, int *top, int *bottom);
 
 /* Demo rewind: module-private storage, in snapshot order. */
