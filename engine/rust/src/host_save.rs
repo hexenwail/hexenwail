@@ -868,21 +868,19 @@ mod stream {
             fn SB_SetSelectedArtifact(id: c_int);
         }
         use crate::libc_ffi::{CON_Printf, EDICT_NUM, q_snprintf};
+        #[cfg(not(feature = "cmd"))]
+        use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
         #[cfg(not(feature = "strlcpy"))]
         use crate::libc_ffi::q_strlcpy;
         extern "C" {
             #[cfg(not(feature = "cmd"))]
             static mut cmd_source: c_int;
-            #[cfg(not(feature = "cmd"))]
-            fn Cmd_Argc() -> c_int;
             #[cfg(not(feature = "quakefs"))]
             fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, size: usize, name: *const c_char) -> *mut c_char;
             #[cfg(not(feature = "sys_unix"))]
             fn Sys_mkdir(path: *const c_char, crash: c_int) -> c_int;
             #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
             fn Sys_unlink(path: *const c_char) -> c_int;
-            #[cfg(not(feature = "cmd"))]
-            fn Cmd_Argv(index: c_int) -> *const c_char;
             #[cfg(not(feature = "cvar"))]
             fn Cvar_Set(name: *const c_char, value: *const c_char);
             #[cfg(not(feature = "cvar"))]

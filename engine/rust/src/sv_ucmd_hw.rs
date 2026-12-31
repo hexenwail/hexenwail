@@ -248,11 +248,11 @@ use crate::libc_ffi::{atoi, fclose, fread, memset, q_snprintf, strcmp, strlen};
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
 #[cfg(not(feature = "cmd"))]
 extern "C" {
-    fn Cmd_Argc() -> c_int;
     fn Cmd_Args() -> *const c_char;
-    fn Cmd_Argv(arg: c_int) -> *const c_char;
     fn Cmd_TokenizeString(text: *const c_char);
 }
+#[cfg(not(feature = "cmd"))]
+use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
 use crate::cvar::Cvar_RegisterVariable;
 #[cfg(not(feature = "cvar"))]

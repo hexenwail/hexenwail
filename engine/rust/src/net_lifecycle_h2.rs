@@ -194,9 +194,9 @@ pub(crate) mod client {
     extern "C" {
         fn Cbuf_AddText(text: *const c_char);
         fn Cmd_AddCommand(name: *const c_char, command: Option<unsafe extern "C" fn()>);
-        fn Cmd_Argc() -> c_int;
-        fn Cmd_Argv(index: c_int) -> *const c_char;
     }
+    #[cfg(not(feature = "cmd"))]
+    use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
     #[cfg(feature = "cvar")]
     use crate::cvar::Cvar_Set;
     #[cfg(not(feature = "cvar"))]
