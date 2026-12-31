@@ -361,6 +361,18 @@ static void commands(void)
 		sample();
 	}
 	char name[MAX_OSPATH + 1];
+	/* Compare both hook commands at the last usable stem and the first
+	 * rejected length. Short-path platforms reject these before playback. */
+	for (size_t n = sizeof(cls.demopath) - 1; n <= sizeof(cls.demopath) && n + 5 <= sizeof(name); n++) {
+		reset();
+		memset(name, 'd', n);
+		name[0] = '\200';
+		name[n] = 0;
+		args[1] = name;
+		start("-1\n", 3);
+		assert(cls.demoplayback && strlen(cls.demopath) == (n < sizeof(cls.demopath) ? n : 0));
+		CL_StopPlayback();
+	}
 	for (int i = 0; i <= 5; i++) {
 		reset();
 		memset(name, 'd', sizeof(name));
@@ -427,6 +439,17 @@ static void recording(void)
 	nargs = 1;
 	CL_Record_f(); /* even a rejected request finishes the previous recording */
 	assert(!cls.demorecording);
+	static const char *tracks[] = {"-2147483648", "0", "2147483647"};
+	for (size_t i = 0; i < sizeof(tracks)/sizeof(*tracks); i++) {
+		reset();
+		nargs = 4;
+		args[3] = tracks[i];
+		CL_Record_f();
+		assert(cls.demorecording);
+		CL_Stop_f();
+		size_t n = strlen(tracks[i]);
+		assert(output_size == n + 1 + 17 && !memcmp(output, tracks[i], n) && output[n] == '\n');
+	}
 }
 
 static void framing(const byte *data, size_t cut)
