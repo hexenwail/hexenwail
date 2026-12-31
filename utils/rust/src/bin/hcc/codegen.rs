@@ -148,7 +148,9 @@ impl Compiler {
     pub(super) fn temp(&mut self, ty: Ty) -> Value {
         let n = self.words(ty);
         let ofs = self.alloc(n, None);
-        self.temps.push((ofs, n));
+        if !FROZEN_HW {
+            self.temps.push((ofs, n));
+        }
         Value::new(ty, ofs as i32)
     }
     fn append(&mut self, s: Statement, who: &str) -> usize {
@@ -184,6 +186,10 @@ impl Compiler {
     // Only assignment values and OFS_RETURN need snapshots. A plain
     // variable is deliberately read at the use site, not where parsed.
     pub(super) fn keep(&mut self, e: Value, at: usize) -> Value {
+        // #706 predates snapshots of OFS_RETURN and assignment results.
+        if FROZEN_HW {
+            return e;
+        }
         let code = &self.program.statements[at..];
         let save = if e.assigned {
             let end = e.ofs + self.words(e.ty) as i32;
@@ -234,6 +240,11 @@ impl Compiler {
     // held across calls in the earliest remaining slots of the same size.
     // Relocation changes only offsets, so both passes can use one flow scan.
     pub(super) fn layout(&mut self, first: usize, start: usize, first_def: usize, params: &[u8]) {
+        // The frozen VM images give every temporary its original global
+        // and save only the range ending at the last local declaration.
+        if FROZEN_HW {
+            return;
+        }
         let words = self.program.globals.len() - start;
         if words == 0 {
             return;
