@@ -30,7 +30,6 @@ use crate::{
 // The command generator and replay own their peer and program images.
 #[cfg(not(feature = "engine_storage"))]
 extern "C" {
-    static mut cmd_source: i32;
     static mut deathmatch: crate::cvar::CvarC;
     static mut sv_player: *mut Edict;
     fn NET_QSocketGetTime(socket: *const crate::net_loop_h2::QSocket) -> f64;
@@ -41,6 +40,8 @@ extern "C" {
         msg: *mut SizeBufC,
     );
 }
+#[cfg(not(feature = "engine_storage"))]
+use crate::libc_ffi::cmd_source;
 
 extern "C" {
     static mut progs: *const crate::pr_records::Program;

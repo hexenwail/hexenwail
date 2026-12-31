@@ -112,11 +112,10 @@ extern "C" {
 pub unsafe extern "C" fn Host_Status_f() {
     use crate::net_main_h2::{NET_QSocketGetAddressString, NET_QSocketGetTime};
     extern "C" {
-        static mut net_activeconnections: i32;
-        static mut net_time: f64;
         static mut tcpipAvailable: i32;
         static mut my_tcpip_address: [c_char; 64];
     }
+    use crate::libc_ffi::{net_activeconnections, net_time};
     // SAFETY: command dispatch owns the source and current server state.
     let print: unsafe extern "C" fn(u32, *const c_char, ...) = if unsafe { cmd_source } == SRC_COMMAND {
         // SAFETY: no intervening callback can change the active flag.

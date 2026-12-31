@@ -90,11 +90,7 @@ mod protocol {
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, cmd_source};
 #[cfg(not(feature = "cmd"))]
-extern "C" {
-    static cmd_source: c_int;
-}
-#[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+use crate::libc_ffi::{cmd_source, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(not(feature = "msg_io"))]
 use crate::libc_ffi::{MSG_ReadByte, MSG_ReadLong, MSG_ReadString};
 #[cfg(feature = "cvar")]
@@ -136,8 +132,6 @@ extern "C" {
 }
 
 extern "C" {
-    static net_driverlevel: c_int;
-    static net_activeconnections: c_int;
     static mut net_activeSockets: *mut QSocket;
     static mut net_freeSockets: *mut QSocket;
     static messagesSent: c_int;
@@ -147,6 +141,7 @@ extern "C" {
     static hostname: CvarC;
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
 }
+use crate::libc_ffi::{net_activeconnections, net_driverlevel};
 use crate::libc_ffi::{safemode, COM_CheckParm};
 use crate::libc_ffi::{q_strcasecmp, strcmp};
 
