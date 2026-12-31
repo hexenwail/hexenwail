@@ -103,6 +103,13 @@ pub(crate) mod svc_ops {
     pub const SVC_UPDATECLASS: i32 = 37;
 }
 
+// engine/h2shared/bspfile.h & server.h: world/entity constants shared across H2 and HW.
+#[allow(dead_code)]
+pub(crate) mod world_consts {
+    pub const CONTENTS_SOLID: i32 = -2;
+    pub const FL_ONGROUND: i32 = 512;
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]

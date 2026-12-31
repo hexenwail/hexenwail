@@ -34,7 +34,7 @@ pub static mut sv_idealpitchscale: CvarC = CvarC::new(c"sv_idealpitchscale", c"0
 #[no_mangle]
 pub static mut sv_idealrollscale: CvarC = CvarC::new(c"sv_idealrollscale", c"0.8", 0);
 
-const FL_ONGROUND: i32 = 512;
+use crate::world_consts::FL_ONGROUND;
 const FL_WATERJUMP: i32 = 2048;
 use crate::movetypes::MOVETYPE_WALK;
 const MOVETYPE_NONE: f32 = crate::movetypes::MOVETYPE_NONE as f32;

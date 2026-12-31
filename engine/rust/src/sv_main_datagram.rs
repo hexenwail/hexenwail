@@ -103,7 +103,7 @@ const SC2_TOME_T: c_int = 1 << 10;
 const SC2_OBJ: c_int = 1 << 22;
 const SC2_OBJ2: c_int = 1 << 23;
 
-const FL_ONGROUND: c_int = 512;
+use crate::world_consts::FL_ONGROUND;
 
 mod delta {
     #![forbid(unsafe_code)]

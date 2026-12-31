@@ -132,7 +132,7 @@ use crate::mathlib::{MPlane, Vec3};
 /// `CONTENTS_EMPTY` / `CONTENTS_SOLID` from common/bspfile.h.  Every other
 /// negative number is "some liquid" to the trace: inwater.
 pub(crate) const CONTENTS_EMPTY: c_int = -1;
-pub(crate) const CONTENTS_SOLID: c_int = -2;
+pub(crate) use crate::world_consts::CONTENTS_SOLID;
 #[cfg(any(feature = "world_move", feature = "pmove"))]
 pub(crate) const CONTENTS_WATER: c_int = -3;
 
