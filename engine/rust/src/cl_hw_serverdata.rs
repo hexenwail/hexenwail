@@ -14,6 +14,7 @@ mod info_pair;
 
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
+    fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
     fn Host_TryPacketPrint(text: *const c_char) -> c_int;
     fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
@@ -684,23 +685,39 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
 ///
 /// # Safety
 /// The packet thread owns the fresh MSG cursor and string scratch space.
-/// Consume any returned text before the next MSG_ReadString.
+/// Both callbacks must be synchronous client-thread actions. The channel
+/// callback uses the packet's validated source address before any print.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadReply(connecting: c_int, text: &mut *const c_char) -> c_int {
+pub unsafe extern "C" fn HWCL_TryReply(
+    connecting: c_int, accept_channel: unsafe extern "C" fn(), remember: unsafe extern "C" fn(),
+) -> c_int {
     const S2C_CONNECTION: c_int = b'j' as c_int;
     const A2C_PRINT: c_int = b'n' as c_int;
 
-    *text = core::ptr::null();
     // SAFETY: HWCL_ProcessPacket selected the reader at the checked marker.
     let reply = unsafe { MSG_ReadLong(); MSG_ReadByte() };
     match reply {
-        S2C_CONNECTION => return (connecting != 0) as c_int,
+        S2C_CONNECTION if connecting != 0 => {
+            // SAFETY: each host boundary catches exits. No MSG or channel
+            // borrow spans a callback. Record history only after both notices.
+            unsafe {
+                let result = Cmd_TryInvoke(accept_channel);
+                if result != 0 { return result; }
+                let result = Host_TryPacketPrint(c"HexenWorld connection accepted.\n".as_ptr());
+                if result != 0 { return result; }
+                let result = Host_TryLoadingStatus(c"Waiting for server info".as_ptr());
+                if result != 0 { return result; }
+                return Cmd_TryInvoke(remember);
+            }
+        }
         A2C_PRINT => {
             // The decoded datagram itself is not necessarily terminated.
             // SAFETY: consume the cursor and inspect its error before another read.
             let (message, failed) = unsafe { (MSG_ReadString(), msg_badread) };
             if failed == 0 {
-                *text = message;
+                // SAFETY: the checked sink consumes terminated MSG scratch
+                // as literal text before another string can overwrite it.
+                return unsafe { Host_TryPacketPrint(message) };
             }
         }
         _ => {}
