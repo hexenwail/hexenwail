@@ -221,6 +221,7 @@ typedef struct
 	qmodel_t *model;
 	int frame, skinnum, drawflags, abslight, scale;
 	byte *colormap;
+	int lerp_marker;
 } entity_t;
 
 static struct { double time; qmodel_t *worldmodel; } cl;
@@ -1155,15 +1156,21 @@ static void test_effects (void)
 	{
 		vec3_t saved = {10, 20, 30};
 		ex->origin[0] = 42;
-		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved) &&
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, true) &&
 				ex->origin[0] == 10 && saved[0] == 42, "retired shot restores without drawing", 57);
 		ex->model = &worldmodel;
 		ex->startTime = cl.time + 1;
-		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved) &&
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, true) &&
 				ex->origin[0] == 42 && saved[0] == 10, "delayed shot restores without drawing", 57);
-		expect (!HWCL_FinishExplosion (57, ~0u, ex->startTime, saved) &&
+		expect (!HWCL_FinishExplosion (57, ~0u, ex->startTime, saved, true) &&
 				ex->origin[0] == 42 && saved[0] == 10, "recycled slot rejects old draw and restore", 57);
-		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL), "draw at start time", 57);
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, false) == HWCL_DRAW_SKIP &&
+				ex->origin[0] == 10 && saved[0] == 42 && !ex->drawn,
+				"full list restores slide and defers first draw", 57);
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL, true) == HWCL_DRAW_FIRST,
+				"first submission at start time", 57);
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL, true) == HWCL_DRAW_REPEAT,
+				"repeat submission preserves renderer state", 57);
 	}
 	expect (HWCL_TEntLive (57, 0) && !HWCL_TEntLive (57, ~0u),
 			"only the new muzzle allocation survives generation wrap", 57);
@@ -2714,14 +2721,19 @@ static void test_effects (void)
 	run_exact (HWTE_PLAYER_DEATH, "gibs");
 	n = live_explosions ();
 	expect (n == 12, "fast frame: all 12 gibs", -1);
-	r = hwcl_tent_linked;
+	for (r = 0; r < n; ++r) hwcl_explosion_ents[r].lerp_marker = 99;
 	expect (run_frame (0.01) == n, "every gib is linked", -1);
-	expect (hwcl_tent_linked == r + n, "first draw counted once each", -1);
+	for (r = 0; r < n; ++r)
+	{
+		expect (!cl_visedicts[r]->lerp_marker, "first draw clears prior tenant's lerp state", r);
+		cl_visedicts[r]->lerp_marker = r + 1;
+	}
 	expect (cl_visedicts[0] && cl_visedicts[0]->model &&
 			cl_visedicts[0]->frame >= 0 && cl_visedicts[0]->frame < 5,
 			"linked entity has a model and a frame in range", -1);
-	expect (run_frame (0.01) == n && hwcl_tent_linked == r + n,
-			"second frame links again, counts nothing new", -1);
+	expect (run_frame (0.01) == n, "second frame links every gib", -1);
+	for (r = 0; r < n; ++r)
+		expect (cl_visedicts[r]->lerp_marker == r + 1, "repeat draw preserves lerp state", r);
 	expect (run_frame (5.0) == 0 && live_explosions () == 0,
 			"gibs gone after their 4 seconds", -1);
 
@@ -2861,6 +2873,8 @@ static void test_effects (void)
 	cl_numvisedicts = MAX_VISEDICTS - 10;
 	HWCL_UpdateTempEntities ();
 	expect (cl_numvisedicts == MAX_VISEDICTS, "visedicts capped, not overrun", -1);
+	expect (hwcl_explosions[9].drawn && !hwcl_explosions[10].drawn,
+			"only admitted slots count as drawn", -1);
 
 	/* A cancelled first lookup consumes the count and model rolls only. */
 	reset_world ();

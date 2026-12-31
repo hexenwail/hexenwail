@@ -2499,6 +2499,10 @@ unsafe extern "C" fn tent_live(slot: i32, generation: u32) -> i32 {
     }
 }
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(i32)]
+enum ExplosionDraw { Skip = 0, First = 1, Repeat = 2 }
+
 /// Finish a frame after the C think callback, which may have recycled its slot.
 ///
 /// # Safety
@@ -2508,18 +2512,24 @@ unsafe extern "C" fn tent_live(slot: i32, generation: u32) -> i32 {
 #[export_name = "HWCL_FinishExplosion"]
 unsafe extern "C" fn finish_explosion(
     index: usize, generation: u32, now: f64, slide_origin: Option<&mut Vec3>,
-) -> i32 {
+    has_room: i32,
+) -> ExplosionDraw {
     // SAFETY: the client frame loop supplies a pool index. Reacquire the
     // record only after checking ownership; no borrow spans the callback.
     unsafe {
-        if EXPLOSION_GEN[index] != generation { return 0; }
+        if EXPLOSION_GEN[index] != generation { return ExplosionDraw::Skip; }
         let slot = &mut EXPLOSIONS[index];
         // Even a delayed or retired shot must not retain its visual offset.
         if let Some(origin) = slide_origin {
             core::mem::swap(origin, &mut slot.motion.origin);
         }
-        if slot.motion.start > now || slot.model.is_null() { return 0; }
-        1
+        // A full visible list defers the first draw, not the slide restore.
+        if has_room == 0 || slot.motion.start > now || slot.model.is_null() {
+            return ExplosionDraw::Skip;
+        }
+        if slot.drawn != 0 { return ExplosionDraw::Repeat; }
+        slot.drawn = 1;
+        ExplosionDraw::First
     }
 }
 

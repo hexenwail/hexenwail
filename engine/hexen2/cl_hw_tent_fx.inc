@@ -134,9 +134,9 @@ typedef struct {
 } hwcl_explosion_frame_t;
 extern hwcl_explosion_frame_t HWCL_NextExplosion (size_t first, double now, double dt,
 		int (*empty)(vec3_t));
-extern int HWCL_FinishExplosion (size_t slot, unsigned int gen, double now, vec3_t slide_origin);
-
-static int	hwcl_tent_linked;
+enum { HWCL_DRAW_SKIP, HWCL_DRAW_FIRST, HWCL_DRAW_REPEAT };
+extern int HWCL_FinishExplosion (size_t slot, unsigned int gen, double now,
+		vec3_t slide_origin, int has_room);
 
 /* ------------------------------------------------------------------ */
 /* models                                                              */
@@ -484,6 +484,7 @@ void HWCL_UpdateTempEntities (void)
 		hwcl_explosion_frame_t next = HWCL_NextExplosion (i, cl.time, host_frametime, HWCL_TEntEmpty);
 		hwcl_explosion_t *ex = next.record;
 		unsigned int gen = next.generation;
+		int draw;
 		if (!ex)
 			break;
 		i = next.index;
@@ -497,10 +498,9 @@ void HWCL_UpdateTempEntities (void)
 			ex->frameFunc (ex);
 		/* Exchange the saved real position for the draw position only if
 		 * the frame still belongs to this allocation. */
-		if (!HWCL_FinishExplosion (i, gen, cl.time, slid ? slide_origin : NULL))
-			continue;
-
-		if (cl_numvisedicts >= MAX_VISEDICTS)
+		draw = HWCL_FinishExplosion (i, gen, cl.time, slid ? slide_origin : NULL,
+				cl_numvisedicts < MAX_VISEDICTS);
+		if (draw == HWCL_DRAW_SKIP)
 			continue;
 
 		/* The one place an explosion entity is written.  Cleared on
@@ -510,8 +510,11 @@ void HWCL_UpdateTempEntities (void)
 		 * writes only the origin: before this, and again once the gun is
 		 * placed (CL_Muzzle_ViewReady), never the model. */
 		ent = &hwcl_explosion_ents[i];
-		if (!ex->drawn)
+		if (draw == HWCL_DRAW_FIRST)
+		{
 			memset (ent, 0, sizeof(*ent));
+			fresh++;
+		}
 		VectorCopy (slid ? slide_origin : ex->origin, ent->origin);
 		VectorCopy (ex->angles, ent->angles);
 		ent->model = ex->model;
@@ -525,14 +528,8 @@ void HWCL_UpdateTempEntities (void)
 		HWCL_TENT_LINKED (ent);
 
 		linked++;
-		if (!ex->drawn)
-		{
-			ex->drawn = true;
-			fresh++;
-		}
 	}
 
-	hwcl_tent_linked += fresh;
 	if (fresh && developer.integer >= 2)
 		Con_DPrintf ("HW tents: drew %d new, %d linked this frame\n",
 				fresh, linked);

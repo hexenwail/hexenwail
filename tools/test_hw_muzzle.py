@@ -2994,7 +2994,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
     m2 = re.search(r"^typedef struct\n\{\n\tmzstate_t\tstate;.*?^\} mzslide_t;\n", mz, re.S | re.M)
     if not m1 or not m2:
         raise ValueError("mzstate_t / mzslide_t not found in cl_muzzle.c")
-    t1 = re.search(r"^typedef struct hwcl_explosion_s hwcl_explosion_t;\n.*?^static int\thwcl_tent_linked;\n",
+    t1 = re.search(r"^typedef struct hwcl_explosion_s hwcl_explosion_t;\n.*?^extern int HWCL_FinishExplosion \([^;]+;\n",
                    fx, re.S | re.M)
     if not t1:
         raise ValueError("hwcl_explosion_t and its pool not found in cl_hw_tent_fx.inc")
