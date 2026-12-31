@@ -15,9 +15,9 @@ use core::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr};
 use core::ptr::{self, null, null_mut};
 use core::slice;
 
+use crate::libc_ffi::free;
 extern "C" {
     fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
-    fn free(ptr: *mut c_void);
     fn strtol(value: *const c_char, end: *mut *mut c_char, base: c_int) -> c_long;
 }
 
