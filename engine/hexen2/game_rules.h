@@ -23,6 +23,7 @@ qboolean Game_ClassAvailable (int id);
 int Game_ArmorClass (int id, float amulet, float bracer, float breastplate, float helmet);
 int Game_ManaHeight (int mana, int maximum);
 int Game_RingWidth (float health); /* -1 hides the icon; zero still draws it */
+float Game_HealthChain (float position, float health, float maximum, double frametime, qboolean immediate);
 int Game_SetupClass (int id);
 int Game_NextClass (int id, int direction, int limit);
 
