@@ -23,12 +23,12 @@ extern "C" {
     fn FS_LoadHunkFileFromOSPath(name: *const c_char) -> *mut u8;
     fn PR_BundleDir() -> *const c_char;
     fn q_snprintf(dst: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
-    fn malloc(size: usize) -> *mut c_void;
     pub(super) fn FS_FileExists(name: *const c_char, path: *mut c_uint) -> c_int;
     pub(super) fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
     pub(super) fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
     pub(super) fn CON_Printf(flags: c_uint, format: *const c_char, ...);
 }
+use crate::libc_ffi::malloc;
 
 #[forbid(unsafe_code)]
 mod lines {
