@@ -24,6 +24,7 @@ const SIGNONS: c_int = 4;
 const CONNECTED: c_int = 2;
 const DISCONNECTED: c_int = 1;
 const SVC_NOP: u8 = crate::svc_ops::SVC_NOP as u8;
+use crate::libc_ffi::{atoi, fclose, fflush};
 
 use crate::client_static::{cls, COMMAND_SIZE, DEMO_LABEL_SIZE, DEMO_STEM_SIZE};
 
@@ -35,8 +36,6 @@ extern "C" {
     static mut host_framecount: c_int;
     static mut realtime: f64;
     fn fwrite(data: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
-    fn fflush(file: *mut c_void) -> c_int;
-    fn fclose(file: *mut c_void) -> c_int;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     static mut net_message: SizeBufC;
     static mut host_frametime: f64;
@@ -781,7 +780,6 @@ extern "C" {
     fn COM_AddExtension(path: *mut c_char, ext: *const c_char, cap: usize);
     fn COM_StripExtension(path: *const c_char, dst: *mut c_char, cap: usize);
     fn COM_SkipPath(path: *const c_char) -> *const c_char;
-    fn atoi(value: *const c_char) -> c_int;
     fn atof(value: *const c_char) -> f64;
 }
 

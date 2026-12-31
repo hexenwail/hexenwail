@@ -65,11 +65,11 @@ extern "system" {
     fn gethostbyaddr(addr: *const u8, len: SockLen, kind: c_int) -> *mut HostEnt;
 }
 
+use crate::libc_ffi::atoi;
 extern "C" {
     fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char;
     fn strncpy(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char;
     fn strrchr(s: *const c_char, c: c_int) -> *mut c_char;
-    fn atoi(s: *const c_char) -> c_int;
     fn sscanf(s: *const c_char, fmt: *const c_char, ...) -> c_int;
 }
 
