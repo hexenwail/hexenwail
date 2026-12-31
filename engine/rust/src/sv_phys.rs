@@ -399,9 +399,7 @@ extern "C" {
 }
 
 #[cfg(feature = "world_trace_hw")]
-extern "C" {
-    fn SV_Error(fmt: *const c_char, ...) -> !;
-}
+use crate::libc_ffi::SV_Error;
 
 /// # Safety
 /// The host must supply the immutable table for this target's ABI.

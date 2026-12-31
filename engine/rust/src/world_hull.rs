@@ -148,9 +148,7 @@ use crate::libc_ffi::CON_Printf;
 use crate::libc_ffi::Sys_Error;
 
 #[cfg(feature = "world_trace_hw")]
-extern "C" {
-    fn SV_Error(fmt: *const c_char, ...) -> !;
-}
+use crate::libc_ffi::SV_Error;
 
 /// `X_Error ("<message>")`, X per target; the message has no conversions.
 /// # Safety
