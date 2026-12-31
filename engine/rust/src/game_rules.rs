@@ -313,36 +313,56 @@ pub unsafe extern "C" fn Game_RebuildInventory(
     order: *mut [c_int; 15], count: c_int, selected: c_int, sticky: c_int, owned: c_uint,
 ) -> InventoryOrder {
     // SAFETY: the host lends its fixed array for this call, with no callbacks.
-    rules::rebuild(unsafe { &mut *order }, count, selected, sticky, owned)
+    let order = unsafe { &mut *order };
+    // Only classic inventory follows the selected artifact across compaction.
+    let previous = if (0..count).contains(&selected) { order[selected as usize] } else { sticky };
+    rules::rebuild([order], count, selected, previous, [owned])
+}
+
+/// # Safety
+/// `orders` references eight disjoint, exclusively writable 32-slot orders.
+/// `owned` supplies eight readable masks disjoint from the orders.
+#[no_mangle]
+pub unsafe extern "C" fn Game_RebuildInventoryPages(
+    orders: *const [*mut [c_int; 32]; 8], count: c_int, owned: *const [c_uint; 8],
+) -> c_int {
+    // SAFETY: the client lends all eight page arrays until this call returns.
+    let pages = unsafe { (*orders).map(|page| &mut *page) };
+    // SAFETY: the masks are initialized by the client before this call.
+    rules::rebuild(pages, count, -1, -1, unsafe { *owned }).count
 }
 
 #[forbid(unsafe_code)]
 mod rules {
     use super::*;
 
-    pub(super) fn rebuild(
-        order: &mut [c_int; 15], count: c_int, selected: c_int, sticky: c_int, mut owned: c_uint,
+    pub(super) fn rebuild<const N: usize, const P: usize>(
+        order: [&mut [c_int; N]; P], count: c_int, selected: c_int, previous: c_int,
+        mut owned: [c_uint; P],
     ) -> InventoryOrder {
-        // Preserve the artifact, not its slot. A map transition clears the
-        // live order, so only then fall back to the last committed choice.
-        let previous = if (0..count).contains(&selected) { order[selected as usize] } else { sticky };
         let mut result = InventoryOrder { count: 0, selected };
         // Survivors keep pickup order; remaining bits are new items in ID order.
         for source in 0..count as usize {
-            let id = order[source];
-            if owned & (1 << id) != 0 {
-                owned &= !(1 << id);
-                order[result.count as usize] = id;
-                if id == previous { result.selected = result.count; }
+            let id = order[source / N][source % N] as usize;
+            let mask = &mut owned[id / N];
+            let bit = 1 << (id % N);
+            if *mask & bit != 0 {
+                *mask &= !bit;
+                let dest = result.count as usize;
+                order[dest / N][dest % N] = id as c_int;
+                if id as c_int == previous { result.selected = result.count; }
                 result.count += 1;
             }
         }
-        while owned != 0 {
-            let id = owned.trailing_zeros() as c_int;
-            owned &= owned - 1;
-            order[result.count as usize] = id;
-            if id == previous { result.selected = result.count; }
-            result.count += 1;
+        for (page, mut mask) in owned.into_iter().enumerate() {
+            while mask != 0 {
+                let id = (page * N) as c_int + mask.trailing_zeros() as c_int;
+                mask &= mask - 1;
+                let dest = result.count as usize;
+                order[dest / N][dest % N] = id;
+                if id == previous { result.selected = result.count; }
+                result.count += 1;
+            }
         }
         result
     }
