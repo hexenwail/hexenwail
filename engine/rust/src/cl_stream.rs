@@ -241,13 +241,13 @@ mod draw {
     /// entity has been range checked and all model loads are complete.
     unsafe fn install_live(
         kind: i32, entity: i32, flags: i32, tag: i32, duration: f32, skin: i32,
-        models: Models, source: Vec3, dest: Vec3, attachment: Option<Vec3>, fixed: bool,
+        models: Models, source: Vec3, dest: Vec3, attachment: Option<&Vec3>, fixed: bool,
     ) -> i32 {
         // HW can supply a packet origin before the owner has been relinked.
         let origin = if flags & ATTACHED == 0 {
             [0.0; 3]
         } else if let Some(origin) = attachment {
-            origin
+            *origin
         } else {
             // SAFETY: the caller validated the owner before installation.
             unsafe { cl_entities[entity as usize].origin }
@@ -287,30 +287,18 @@ mod draw {
         if !valid(entity) {
             return 0;
         }
-        // SAFETY: an attached beam without an explicit packet position uses
-        // the range-checked owner's current render origin.
-        let origin = if flags & ATTACHED == 0 {
-            [0.0; 3]
-        } else if let Some(origin) = attach {
-            *origin
-        } else {
-            unsafe { cl_entities[entity as usize].origin }
-        };
-        // SAFETY: client-thread access ends before overflow reporting.
-        let now = unsafe { cl.time };
-        let pool = unsafe { &mut *(&raw mut STREAMS) };
-        let result = install_stream(
-            pool, kind, entity, flags, tag, duration, skin, models, source, dest, origin, now, 1,
-        );
-        // SAFETY: client console is live.
-        unsafe { installed(result) }
+        // SAFETY: the owner is in range and the caller supplies loaded models.
+        unsafe {
+            install_live(
+                kind, entity, flags, tag, duration, skin, models, source, dest, attach, true,
+            )
+        }
     }
 
     /// # Safety
     /// The client owns the stream pool and the model precache contains only
     /// null or live renderer models, stable until the current level ends.
     pub(crate) unsafe fn beam(e: &crate::cl_tent::Effect) {
-        if !valid(e.entity) { return; }
         // The model name is the first field of both GL and software models.
         // Quake bolts must be precached; never load a missing one on demand.
         let Some(name) = e.models[0] else { return };

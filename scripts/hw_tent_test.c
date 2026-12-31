@@ -247,7 +247,7 @@ static void q_sincosrad (float a, float *s, float *c) { *s = sinf (a); *c = cosf
 static void q_sincosdeg (float a, float *s, float *c) { q_sincosrad (a * (float)M_PI / 180, s, c); }
 
 /* Original C direction calculation, independent of the Rust launch paths. */
-static void HWCL_TEntDirection (float angle, float pitch, float speed,
+static void reference_direction (float angle, float pitch, float speed,
 		vec3_t out)
 {
 	float	sinval, cosval;
@@ -542,31 +542,6 @@ extern sfx_t *hwcl_tent_sfx[HWS_COUNT];
 static int fixed_size (int type)
 {
 	return HWCL_TEntRoute (type, true).size;
-}
-
-/* Only the replay host calls the profile builder directly. */
-enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM_CHAIN };
-extern int HWCL_TryBeam (int profile, int ent, int tag, const vec3_t source, const vec3_t dest,
-		const vec3_t attach_origin, int *created, int (*draw)(void),
-		int (*resolve)(int, qmodel_t **), hwcl_submit_beam_fn submit);
-
-static int burst_stop, burst_count;
-static vec3_t burst_source[10], burst_dest[10];
-static int capture_bolt (int type, int ent, int flags, int tag, float duration,
-		int skin, qmodel_t *const models[4], const vec3_t source, const vec3_t dest,
-		const vec3_t attachment)
-{
-	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10 ||
-	    type != HWTE_STREAM_LIGHTNING || flags != tag || duration != .5f ||
-	    skin || attachment || !models[0] || models[1] || models[2] || models[3])
-	{
-		burst_count = -1;
-		return 0;
-	}
-	VectorCopy (source, burst_source[tag]);
-	VectorCopy (dest, burst_dest[tag]);
-	++burst_count;
-	return tag != burst_stop;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1033,7 +1008,8 @@ static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
 static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
 	ex->model->numframes = frames;
-	return HWCL_TryGrenadeFragment (ex, 100, rising, grenade_draw, RAND_MAX);
+	ex->exflags = rising ? HWEX_RISING : 0;
+	return HWCL_TryGrenadeFragment (ex, 100, grenade_draw, RAND_MAX);
 }
 
 static int capture_burst, burst_stop, burst_count;
@@ -2251,7 +2227,7 @@ static void test_effects (void)
 		int type = radial ? HWTE_LIGHTNINGEXPLODE : HWTE_LIGHTNING_HAMMER;
 		reset_world ();
 		expect (!HWCL_TryPrecacheTEntSounds (), "lightning sound bank", type);
-		put_fixed (type, hwte_fixed_size[type], 5);
+		put_fixed (type, fixed_size (type), 5);
 		srand (42);
 		const char *sample = (rand () & 1) ? "crusader/lghtn1.wav" : "crusader/lghtn2.wav";
 		srand (42);
@@ -2925,39 +2901,6 @@ static void test_effects (void)
 	cl_numvisedicts = MAX_VISEDICTS - 10;
 	HWCL_UpdateTempEntities ();
 	expect (cl_numvisedicts == MAX_VISEDICTS, "visedicts capped, not overrun", -1);
-
-	/* A silent callback consumes its roll, not the next sound channel. */
-	reset_world ();
-	expect (!HWCL_TryPrecacheTEntSounds (), "grenade sound bank", -1);
-	extern int hwcl_multigrenade_channel;
-	hwcl_explosion_t grenade = { .origin = {10, 20, 30} };
-	for (int first = -1; first <= MAX_DYNAMIC_CHANNELS; ++first)
-	{
-		hwcl_multigrenade_channel = first;
-		int wanted = first < 0 || first == MAX_DYNAMIC_CHANNELS ? 0 : first;
-		sound_channel = -1;
-		sound_draws = 0;
-		for (sound_roll = 1; sound_roll < 8; ++sound_roll)
-		{
-			grenade.frameFunc = HWCL_MultiGrenadeExplodeSound;
-			expect (!HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) &&
-					sound_draws == sound_roll && !grenade.frameFunc &&
-					hwcl_multigrenade_channel == first && sound_channel == -1,
-					"silent grenade disarms without playback", sound_roll);
-		}
-		grenade.frameFunc = HWCL_MultiGrenadeExplodeSound;
-		cancel_sound = 3;
-		expect (HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) == 3 &&
-				sound_draws == 8 && grenade.frameFunc == HWCL_MultiGrenadeExplodeSound &&
-				sound_channel == wanted && hwcl_multigrenade_channel == wanted + 1,
-				"cancelled grenade consumes its sound channel", first);
-		cancel_sound = 0;
-		expect (!HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) &&
-				sound_draws == 9 && !grenade.frameFunc &&
-				sound_channel == (wanted + 1) % MAX_DYNAMIC_CHANNELS &&
-				impact.sample && !strcmp (impact.sample, "weapons/explode.wav"),
-				"grenade resumes on the next channel", first);
-	}
 
 	/* A cancelled first lookup consumes the count and model rolls only. */
 	reset_world ();
@@ -5328,8 +5271,8 @@ static void check_grenade_channels (void)
 {
 	/* A silent callback consumes its roll, not the next sound channel. */
 	reset_world ();
-	expect (!HWCL_PrecacheTEntSounds (), "grenade sound bank", -1);
-	vec3_t grenade_pos = {10, 20, 30};
+	expect (!HWCL_TryPrecacheTEntSounds (), "grenade sound bank", -1);
+	hwcl_explosion_t grenade = { .origin = {10, 20, 30} };
 	/* Exercise every channel with both mixer outcomes and cross the wrap. */
 	for (int i = 0; i <= 2 * MAX_DYNAMIC_CHANNELS; ++i)
 	{
@@ -5337,18 +5280,22 @@ static void check_grenade_channels (void)
 		if (i == 1)
 		{
 			HWCL_ClearTempEntities ();
-			expect (!HWCL_PrecacheTEntSounds (), "grenade bank after map clear", i);
+			expect (!HWCL_TryPrecacheTEntSounds (), "grenade bank after map clear", i);
 		}
 		memset (&impact, 0, sizeof(impact));
 		sound_channel = -1;
 		sound_draws = 0;
 		for (sound_roll = 1; sound_roll < 8; ++sound_roll)
-			expect (!HWCL_TryGrenadeSound (MAX_DYNAMIC_CHANNELS, grenade_pos,
-					draw_sound, HWCL_TrySoundChan) && sound_draws == sound_roll &&
-					sound_channel == -1, "silent grenade skips playback", sound_roll);
+		{
+			grenade.frameFunc = HWCL_MultiGrenadeExplodeSound;
+			expect (!HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) &&
+					sound_draws == sound_roll && !grenade.frameFunc && sound_channel == -1,
+					"silent grenade disarms without playback", sound_roll);
+		}
+		grenade.frameFunc = HWCL_MultiGrenadeExplodeSound;
 		cancel_sound = i < MAX_DYNAMIC_CHANNELS ? 3 : 0;
-		expect (HWCL_TryGrenadeSound (MAX_DYNAMIC_CHANNELS, grenade_pos,
-				draw_sound, HWCL_TrySoundChan) == cancel_sound && sound_draws == 8 &&
+		expect (HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) == cancel_sound &&
+				sound_draws == 8 && grenade.frameFunc == (cancel_sound ? HWCL_MultiGrenadeExplodeSound : NULL) &&
 				sound_channel == wanted && impact.sample &&
 				!strcmp (impact.sample, "weapons/explode.wav"),
 				"grenade advances once even on cancellation or map clear", i);

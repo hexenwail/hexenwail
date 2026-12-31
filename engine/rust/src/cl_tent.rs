@@ -264,7 +264,6 @@ extern "C" {
     fn HWCL_MultiGrenadeThink(slot: *mut ExplosionRecord);
     fn HWCL_MultiGrenadeExplodeSound(slot: *mut ExplosionRecord);
     fn HWCL_MultiGrenadePieceThink(slot: *mut ExplosionRecord);
-    fn HWCL_MultiGrenadePiece2Think(slot: *mut ExplosionRecord);
     fn HWCL_MeteorCrushSpawnThink(slot: *mut ExplosionRecord);
     fn HWCL_MeteorBlastThink(slot: *mut ExplosionRecord);
     fn HWCL_TelEffectUpdate(slot: *mut ExplosionRecord);
@@ -594,7 +593,7 @@ fn try_impact_chunks(
 ) -> i32 {
     // These three materials have fixed models. Unlike directed chunks,
     // no percentile is drawn, even if the group loads successfully.
-    let debris = crate::cl_debris::select_hw(material, 0);
+    let debris = crate::cl_debris::select(material, 0);
     with_model(DEBRIS_MODEL_BASE + debris.model, |model| {
         let (spread, lift, spin, scale) = match material {
             ICE => (500, -50, 1, if shatter { 65 } else { 35 }),
@@ -658,7 +657,7 @@ extern "C" fn try_read_chunks(
     }
     for _ in 0..count {
         let mut piece = ExplosionMotion::default();
-        let model = launch_chunk(&mut piece, &pos, &source, count, scale, unit, material, now, draw);
+        let model = launch_chunk(&mut piece, &pos, &source, sizing, unit, material, now, draw);
         let status = try_place_debris(&piece, model, material);
         if status != 0 { return status; }
     }
@@ -858,11 +857,6 @@ extern "C" fn try_step_chunk(
     0
 }
 
-// The sound channel sequence survives map changes, like the mixer.
-#[cfg(feature = "cl_hw_serverdata")]
-#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_multigrenade_channel")]
-static mut GRENADE_CHANNEL: i32 = 0;
-
 /// # Safety
 /// Called on the client thread. Neither the random draw nor sound playback
 /// may recycle the current grenade.
@@ -871,15 +865,14 @@ static mut GRENADE_CHANNEL: i32 = 0;
 unsafe extern "C" fn try_grenade_sound(
     slot: &mut ExplosionRecord, channels: i32, draw: extern "C" fn() -> i32,
 ) -> i32 {
+    use core::sync::atomic::{AtomicI32, Ordering::Relaxed};
+    // Only the client thread advances this sequence. It survives map clears.
+    static NEXT: AtomicI32 = AtomicI32::new(0);
     if draw() & 7 == 0 {
-        // SAFETY: only the client advances the cursor. Consume the channel
-        // before playback, without retaining a borrow across the mixer call.
-        let channel = unsafe {
-            let next = GRENADE_CHANNEL;
-            let channel = if (0..channels).contains(&next) { next } else { 0 };
-            GRENADE_CHANNEL = channel + 1;
-            channel
-        };
+        // Consume the channel before the mixer can cancel playback.
+        let next = NEXT.load(Relaxed);
+        let channel = if next < channels { next } else { 0 };
+        NEXT.store(channel + 1, Relaxed);
         let status = hw_sound(channel, 4, &mut slot.motion.origin);
         if status != 0 { return status; }
     }
@@ -992,12 +985,8 @@ unsafe extern "C" fn try_grenade_pieces(
             let mut piece = ExplosionMotion { origin, ..Default::default() };
             let kind = (index + 1) % 3;
             let power = launch_grenade_piece(&mut piece, now, frames, kind, power, draw, rand_max);
-            let update: Option<ExplosionUpdate> = match kind {
-                1 => Some(HWCL_MultiGrenadePiece2Think),
-                2 => Some(HWCL_MultiGrenadePieceThink),
-                _ => None,
-            };
-            slot.publish(&piece, update, power);
+            if kind == 1 { piece.effect_flags |= GRENADE_RISING; }
+            slot.publish(&piece, (kind != 0).then_some(HWCL_MultiGrenadePieceThink), power);
         });
         if status != 0 { return status; }
     }
@@ -1033,12 +1022,9 @@ fn launch_grenade_piece(
 // The caller supplies the original integer rand()/RAND_MAX draws. Raven
 // stored each jitter in a float before adding it to the double clock.
 #[cfg(feature = "cl_hw_serverdata")]
-type GrenadeSchedule = extern "C" fn(*mut u8, f64, f64, f32, &mut Vec3);
-
-#[cfg(feature = "cl_hw_serverdata")]
 fn schedule_grenade_piece(
     parent: &mut ExplosionMotion, power: &mut f32, now: f64, frames: i32,
-    rising: i32, draw: extern "C" fn() -> i32, rand_max: i32,
+    rising: bool, draw: extern "C" fn() -> i32, rand_max: i32,
 ) -> i32 {
     // Raven's integer division only yields one at RAND_MAX.
     let delay_roll = (!rising && draw() == rand_max) as i32;
@@ -1064,7 +1050,7 @@ fn schedule_grenade_piece(
     parent.start = start;
     parent.end = end;
     if *power <= 71.0 { return 0; }
-    2 + if rising != 0 { draw() % 3 } else { draw() & 3 }
+    2 + if rising { draw() % 3 } else { draw() & 3 }
 }
 
 // The origin is captured before allocation, but power comes from the
@@ -1100,26 +1086,20 @@ fn plan_grenade_child(
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryGrenadeFragment"]
 unsafe extern "C" fn try_grenade_fragment(
-    parent: *mut ExplosionRecord, now: f64, rising: i32,
-    draw: extern "C" fn() -> i32, rand_max: i32,
+    parent: *mut ExplosionRecord, now: f64, draw: extern "C" fn() -> i32, rand_max: i32,
 ) -> i32 {
     // SAFETY: read the live parent model and end both field borrows before allocation.
-    let count = unsafe {
+    let (count, rising, mut origin) = unsafe {
         let record = &mut *parent;
         record.update = Some(HWCL_MultiGrenadeExplodeSound);
         let frames = crate::cl_parse_h2::model_frame_count(record.model);
-        schedule_grenade_piece(&mut record.motion, &mut record.data, now, frames, rising, draw, rand_max)
+        let rising = record.motion.effect_flags & GRENADE_RISING != 0;
+        let count = schedule_grenade_piece(
+            &mut record.motion, &mut record.data, now, frames, rising, draw, rand_max,
+        );
+        (count, rising, record.motion.origin)
     };
-    let update: ExplosionUpdate = if rising != 0 {
-        HWCL_MultiGrenadePiece2Think
-    } else {
-        HWCL_MultiGrenadePieceThink
-    };
-    // A child can replace its own parent. Never retain a pool reference
-    // across allocation or reuse the previous child's starting point.
     for _ in 0..count {
-        // SAFETY: copy from the current occupant before lookup and allocation.
-        let origin = unsafe { (*parent).motion.origin };
         let child = plan_grenade_child(&origin, rising, draw, rand_max);
         let status = with_framed_model(child.model, |model, frames| {
             let slot = alloc_explosion(model);
@@ -1127,7 +1107,9 @@ unsafe extern "C" fn try_grenade_fragment(
             let power = unsafe { (*parent).data };
             let mut piece = ExplosionMotion::default();
             let power = init_grenade_child(&mut piece, &child, now, frames, power, rising);
-            slot.publish(&piece, Some(update), power);
+            // Only a child replacing the parent moves the next sibling's origin.
+            if slot.0 == parent { origin = piece.origin; }
+            slot.publish(&piece, Some(HWCL_MultiGrenadePieceThink), power);
         });
         if status != 0 { return status; }
     }

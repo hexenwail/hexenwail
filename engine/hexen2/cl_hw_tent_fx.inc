@@ -329,21 +329,11 @@ _Static_assert (HWEX_RISING == 8, "cl_tent.rs grenade family");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 		"cl_tent.rs grenade child models");
 extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, double now,
-		int rising, int (*draw)(void), int rand_max);
-
-static void HWCL_GrenadePieces (hwcl_explosion_t *ex, int rising)
-{
-	Host_Propagate (HWCL_TryGrenadeFragment (ex, cl.time, rising, rand, RAND_MAX));
-}
+		int (*draw)(void), int rand_max);
 
 void HWCL_MultiGrenadePieceThink (hwcl_explosion_t *ex)
 {
-	HWCL_GrenadePieces (ex, false);
-}
-
-void HWCL_MultiGrenadePiece2Think (hwcl_explosion_t *ex)
-{
-	HWCL_GrenadePieces (ex, true);
+	Host_Propagate (HWCL_TryGrenadeFragment (ex, cl.time, rand, RAND_MAX));
 }
 
 _Static_assert (rt_smoke == 1 && rt_blood == 2 && rt_ice == 8 && rt_grensmoke == 18 &&
