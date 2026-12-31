@@ -111,7 +111,7 @@ derived_map() {
 	engine/rust/src/server_client_h2.rs       engine/hexen2/server.h
 	engine/rust/src/server_client_h2.rs       engine/hexen2/protocol.h
 	engine/rust/src/server_client_h2.rs       engine/hexen2/quakeinc.h
-	engine/rust/src/server_client_h2.rs       engine/hexen2/progdefs.h
+	engine/rust/src/server_client_h2.rs       engine/h2shared/sv_globals.h
 	engine/rust/src/net_dispatch_h2.rs        engine/rust/net_dispatch_h2/tests/net_dispatch_original.c
 	engine/rust/src/net_lifecycle_h2.rs       engine/rust/net_lifecycle_h2/tests/original.c
 	engine/rust/src/net_loop_h2.rs           engine/hexen2/net_loop.c

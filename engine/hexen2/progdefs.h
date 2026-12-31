@@ -252,67 +252,7 @@ typedef struct
 	func_t	ClassChangeWeapon;
 } globalvars_v112_t;
 
-typedef struct
-{
-	int	*self;		/* @ offset 28. */
-	int	*other;
-	int	*world;
-	float	*time;
-	float	*frametime;
-	float	*force_retouch;
-	string_t	*mapname;
-	string_t	*startspot;
-	float	*deathmatch;
-	float	*randomclass;		/* only since v1.09 */
-	float	*coop;
-	float	*teamplay;
-	float	*cl_playerclass;	/* only in v1.12 */
-	float	*serverflags;
-	float	*total_secrets;
-	float	*total_monsters;
-	float	*found_secrets;
-	float	*killed_monsters;
-	float	*chunk_cnt;
-	float	*done_precache;
-	/* parm1-16 form an array.  Unlike Quake, Hexen II progs has them
-	 * in order parms1..2 parms4..16 as float and parm3 as string_t */
-	float	*parm;
-	vec3_t	*v_forward;
-	vec3_t	*v_up;
-	vec3_t	*v_right;
-	float	*trace_allsolid;
-	float	*trace_startsolid;
-	float	*trace_fraction;
-	vec3_t	*trace_endpos;
-	vec3_t	*trace_plane_normal;
-	float	*trace_plane_dist;
-	int	*trace_ent;
-	float	*trace_inopen;
-	float	*trace_inwater;
-	int	*msg_entity;
-	float	*cycle_wrapped;
-	float	*crouch_cnt;
-	/* modelindex_assassin ... _necromancer NOT in v1.12 */
-	float	*modelindex_assassin;
-	float	*modelindex_crusader;
-	float	*modelindex_paladin;
-	float	*modelindex_necromancer;
-	float	*modelindex_sheep;
-	float	*num_players;
-	float	*exp_mult;
-	/* functions */
-	func_t	*main;
-	func_t	*StartFrame;
-	func_t	*PlayerPreThink;
-	func_t	*PlayerPostThink;
-	func_t	*ClientKill;
-	func_t	*ClientConnect;
-	func_t	*PutClientInServer;
-	func_t	*ClientReEnter;
-	func_t	*ClientDisconnect;
-	func_t	*ClassChangeWeapon;
-} sv_globals_t;
-
+#include "sv_globals.h"
 #include "entvars.h"
 
 /* crc for Hexen II v1.03 progs.dat headers	*/
