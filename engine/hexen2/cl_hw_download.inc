@@ -228,9 +228,6 @@ typedef struct
 	long total;
 } hwcl_download_packet_t;
 
-extern hwcl_download_packet_t HWCL_DownloadBlock (const hwcl_transfer_t *transfer,
-		int packet_size, long limit);
-
 typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP } hwcl_recovery_t;
 extern int HWCL_TryDownloadFailure (hwcl_transfer_t *transfer, hwcl_block_t block,
 		long limit, sizebuf_t *message, hwcl_recovery_t *recovery);
@@ -254,17 +251,13 @@ typedef enum { HWCL_INSTALLED, HWCL_PATH_ERROR, HWCL_EXISTS, HWCL_RENAME_ERROR }
 extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, hwcl_install_t outcome,
 		hwcl_player_presentation_t *players, sizebuf_t *message);
 
-static void HWCL_ParseDownload (void)
+static void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
 	hwcl_install_t outcome;
-	hwcl_download_packet_t packet = HWCL_DownloadBlock (&hwcl_transfer,
-			hw_net_message.cursize, HWCL_DOWNLOAD_MAX_BYTES);
 	hwcl_block_t block = packet.kind;
 
-	if (block == HWCL_BLOCK_IGNORE)
-		return;
 	/* Preserve open-before-limit ordering, including temporary file cleanup. */
 	if (block != HWCL_BLOCK_MORE && block != HWCL_BLOCK_COMPLETE && block != HWCL_BLOCK_LIMIT)
 	{

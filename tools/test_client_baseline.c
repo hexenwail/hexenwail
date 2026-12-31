@@ -868,6 +868,7 @@ static void hw_skipped_presentation (void)
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
 		case 1: case 3: case 5: case 9: case 10: case 12: case 14: case 22: case 34: case 35:
+		case HW_SVC_DOWNLOAD:
 		case 37: case 38: case 40: case 42: case 43: case 45: case 46: case 47: case 48: case 49: case 50:
 		case 53: case 56: case 57: case 58: case 67: case 74:
 		case 6: case 8: case 16: case 18: case 19: case 20: case 26: case 29: case 31:
@@ -881,7 +882,7 @@ static void hw_skipped_presentation (void)
 		int expected = handled ? HW_SVC_SERVERDATA : -1;
 		switch (service) {
 		case HW_SVC_DISCONNECT: case HW_SVC_SERVERDATA: case HW_SVC_TEMP_ENTITY:
-		case HW_SVC_MUZZLEFLASH: case HW_SVC_DOWNLOAD: case HW_SVC_START_EFFECT:
+		case HW_SVC_MUZZLEFLASH: case HW_SVC_START_EFFECT:
 		case HW_SVC_END_EFFECT: case HW_SVC_TURN_EFFECT: case HW_SVC_UPDATE_EFFECT:
 		case HW_SVC_MULTIEFFECT:
 			expected = service;
@@ -1603,6 +1604,28 @@ static void hw_server_settings (void)
 	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
 	assert (movevars.entgravity == 0.5f && movevars.maxspeed == 320);
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
+
+	/* An unsolicited payload may look like a service. Only the byte after
+	 * the block can be dispatched. Active transfers yield before file I/O. */
+	byte block[] = {HW_SVC_DOWNLOAD, 2, 0, 100, HW_SVC_DISCONNECT, 255, HW_SVC_SERVERDATA};
+	hwcl_transfer_t transfer = {.name = "maps/x.bsp", .bytes = 9};
+	hwcl_download_packet_t download;
+	fields.transfer = &transfer;
+	fields.download = &download;
+	packet_begin (block, sizeof(block));
+	assert (!HWCL_TryNextCommand (sizeof(block), &fields, &command));
+	assert (command == HW_SVC_SERVERDATA && !msg_badread && msg_readcount == sizeof(block));
+	transfer.list = hwcl_dl_model;
+	packet_begin (block, sizeof(block));
+	assert (!HWCL_TryNextCommand (sizeof(block), &fields, &command) && command == HW_SVC_DOWNLOAD);
+	assert (download.kind == HWCL_BLOCK_COMPLETE && download.size == 2 && download.payload == 4);
+	assert (download.total == 11 && transfer.bytes == 9 && MSG_ReadByte () == HW_SVC_SERVERDATA);
+	for (int cut = 1; cut < 6; ++cut) {
+		packet_begin (block, cut);
+		assert (!HWCL_TryNextCommand (cut, &fields, &command) && command == HW_SVC_DOWNLOAD);
+		assert (download.kind == (cut < 4 ? HWCL_BLOCK_SHORT_HEADER : HWCL_BLOCK_OVERRUN));
+		assert (msg_readcount == (cut < 4 ? cut : 4) && transfer.bytes == 9);
+	}
 
 	name[0] = 65;
 	memset (name + 1, 'a', 80);

@@ -508,7 +508,12 @@ typedef struct {
 	const int *protocol, *servercount;
 	int *models_dirty, *list_end;
 	const byte *particle_map;
+	const hwcl_transfer_t *transfer;
+	hwcl_download_packet_t *download;
+	long download_limit;
 } hwcl_command_fields_t;
+
+static hwcl_download_packet_t hwcl_download_packet;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
 
@@ -523,7 +528,8 @@ static const hwcl_command_fields_t hwcl_command_fields = {
 	&hwcl_netchan.incoming_acknowledged, &hwcl_result.oldbuttons, &realtime, &hwcl_teleport_until,
 	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST,
 	&hwcl_netchan.message, hwcl_lists, &hwcl_protocol, &hwcl_servercount,
-	&hwcl_packed_models_dirty, &hwcl_list_end, hw_to_h2_particle_map
+	&hwcl_packed_models_dirty, &hwcl_list_end, hw_to_h2_particle_map,
+	&hwcl_transfer, &hwcl_download_packet, HWCL_DOWNLOAD_MAX_BYTES
 };
 
 static int HWCL_NextServerCommand (int size)
@@ -562,7 +568,7 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_ParseMuzzleFlash (hwcl_server_state.players, hwcl_server_state.entities);
 			break;
 		case HW_SVC_DOWNLOAD:
-			HWCL_ParseDownload ();
+			HWCL_ApplyDownload (hwcl_download_packet);
 			break;
 		case HW_SVC_TURN_EFFECT:
 			if (!CL_TurnHWEffect ())

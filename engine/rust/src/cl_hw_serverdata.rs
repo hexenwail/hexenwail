@@ -519,6 +519,9 @@ pub struct CommandFields {
     models_dirty: *mut c_int,
     list_end: *mut c_int,
     particle_map: *const crate::cl_parse_h2::ParticleMap,
+    transfer: *const Transfer,
+    download: *mut DownloadPacket,
+    download_limit: core::ffi::c_long,
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -617,9 +620,18 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
                 72 => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                // Server data, temp entities, muzzle flashes, downloads and
-                // effect records still require the C state adapters.
-                command @ (11 | 23 | 39 | 41 | 54 | 55 | 62 | 63 | 64) => {
+                command @ 41 => {
+                    let block = HWCL_DownloadBlock(&*fields.transfer, packet_size, fields.download_limit);
+                    if !matches!(block.kind, DownloadBlock::Ignore) {
+                        // C owns file I/O and commits the total only after a full write.
+                        *fields.download = block;
+                        *next = command;
+                        return 0;
+                    }
+                }
+                // Server data, temp entities, muzzle flashes and effect records
+                // still require the C state adapters.
+                command @ (11 | 23 | 39 | 54 | 55 | 62 | 63 | 64) => {
                     *next = command;
                     return 0;
                 }
