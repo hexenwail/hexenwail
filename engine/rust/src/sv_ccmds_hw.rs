@@ -268,10 +268,11 @@ use crate::libc_ffi::q_strlcpy;
 use crate::sv_main_hw::{SV_CalcPing, SV_FinalMessage, SV_Shutdown};
 #[cfg(not(feature = "sv_main_hw"))]
 extern "C" {
-    fn SV_CalcPing(cl: *mut u8) -> c_int;
     fn SV_FinalMessage(message: *const c_char);
     fn SV_Shutdown();
 }
+#[cfg(not(feature = "sv_main_hw"))]
+use crate::libc_ffi::SV_CalcPing;
 #[cfg(feature = "sv_spawn_hw")]
 use crate::sv_spawn_hw::SV_GetLevelname;
 #[cfg(not(feature = "sv_spawn_hw"))]
