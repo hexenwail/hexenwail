@@ -18,9 +18,7 @@ use core::ptr;
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
-extern "C" {
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut core::ffi::c_void;
-}
+use crate::libc_ffi::Hunk_AllocName;
 
 extern "C" {
     static mut net_time: f64;

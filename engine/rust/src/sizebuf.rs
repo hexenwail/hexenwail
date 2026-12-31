@@ -33,9 +33,7 @@ use crate::libc_ffi::{memcpy, strlen};
 use crate::zone::Hunk_AllocName;
 #[cfg(feature = "sizebuf")]
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
-extern "C" {
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-}
+use crate::libc_ffi::Hunk_AllocName;
 
 #[cfg(feature = "sizebuf")]
 use crate::libc_ffi::{CON_Printf, Sys_Error};

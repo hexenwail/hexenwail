@@ -1159,10 +1159,10 @@ extern "C" {
 use crate::zone::{Hunk_AllocName, Hunk_LowMark, Memory_Init};
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
 extern "C" {
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-    fn Hunk_LowMark() -> c_int;
     fn Memory_Init(buf: *mut c_void, size: c_int);
 }
+#[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
+use crate::libc_ffi::{Hunk_AllocName, Hunk_LowMark};
 
 crate::vm_import!(feature = "cmd", cmd::execute_buffer,
     Cbuf_Execute, Cbuf_TryExecute, ());

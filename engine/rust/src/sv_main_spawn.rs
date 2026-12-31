@@ -187,9 +187,7 @@ extern "C" {
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
-extern "C" {
-    fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-}
+use crate::libc_ffi::Hunk_AllocName;
 
 crate::vm_import!(all(feature = "sv_phys_move", not(feature = "world_trace_hw")), sv_phys_move::physics_frame,
     SV_Physics, Phys_TryPhysics, ());
