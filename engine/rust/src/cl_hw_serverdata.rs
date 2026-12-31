@@ -499,6 +499,8 @@ pub struct CommandFields {
     entities: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
     entity_sequence: *mut c_int,
     incoming_sequence: *const c_int,
+    presentation: *mut [crate::cl_parse_h2::Presentation; 32],
+    levels: *mut [c_int; 32],
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -542,6 +544,10 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 12 => { parse::read_lightstyle(true); }
                 22 => crate::cl_entities_hw::HWCL_ReadBaseline(&mut *fields.baselines),
                 32 => (*settings).cdtrack = MSG_ReadByte(),
+                command @ (40 | 74) => {
+                    let result = parse::hw_identity(command, fields.presentation, fields.levels);
+                    if result != 0 { return result; }
+                }
                 43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),
                 command @ (47 | 48) => crate::cl_entities_hw::HWCL_ReadPacketEntities(

@@ -173,7 +173,7 @@ fn player_class(class: i32) -> i32 {
 }
 
 #[repr(C)]
-struct Presentation {
+pub(crate) struct Presentation {
     skin: [u8; 64],
     class: i32,
     top: i32,
@@ -340,9 +340,9 @@ impl Score {
 /// Run on the client thread with the selected MSG reader and live scoreboard.
 /// Players and levels must be exclusive and separate from both.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryIdentity"]
-unsafe extern "C" fn hw_identity(service: i32, players: *mut [Presentation; 32],
-                                levels: *mut [i32; 32]) -> i32 {
+pub(crate) unsafe fn hw_identity(
+    service: i32, players: *mut [Presentation; 32], levels: *mut [i32; 32],
+) -> i32 {
     // SAFETY: The caller owns the selected MSG reader on this thread.
     let wire = unsafe { reader::Wire::current() };
     let slot = wire.byte();
