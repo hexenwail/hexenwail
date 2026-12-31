@@ -61,10 +61,9 @@ static void HWCL_PrintDownloadProgress (int percent, const char *status)
 }
 
 /* The name comes off the wire and becomes a path under the userdir. */
-_Static_assert(MAX_QPATH == 64, "HWCL_TryRequestDownload path capacity");
-extern size_t HWCL_DownloadNameLength (const char *name);
-extern int HWCL_TryRequestDownload (const char *name, size_t len,
-		hwcl_transfer_t *transfer, sizebuf_t *message);
+_Static_assert(MAX_QPATH == 64, "HWCL_TryCheckDownload path capacity");
+extern int HWCL_TryCheckDownload (const char *name, hwcl_transfer_t *transfer,
+		sizebuf_t *message, int *requested);
 
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 {
@@ -98,18 +97,11 @@ static void HWCL_CancelDownload (void)
  * download has been requested, in which case the caller waits for it. */
 static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 {
-	size_t len = HWCL_DownloadNameLength (filename);
+	int requested;
 
-	if (!len)
-	{
-		Con_Printf ("Refusing to download unsafe path %s\n", filename);
-		return true;
-	}
-	if (FS_FileExists (filename, NULL))
-		return true;
-
-	Host_Propagate (HWCL_TryRequestDownload (filename, len, &hwcl_transfer, &hwcl_netchan.message));
-	return false;
+	Host_Propagate (HWCL_TryCheckDownload (filename, &hwcl_transfer,
+			&hwcl_netchan.message, &requested));
+	return !requested;
 }
 
 extern const char *HWCL_NextPrecacheFile (const char names[][MAX_QPATH], int count,

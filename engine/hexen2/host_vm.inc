@@ -128,6 +128,10 @@ int Host_TryHWStrings (int *loaded)
 {
 	HOST_CALLBACK (*loaded = Host_LoadHWStrings ());
 }
+int Host_TryHWFileExists (const char *name, int *found)
+{
+	HOST_CALLBACK (*found = FS_FileExists (name, NULL));
+}
 #endif
 int Host_TryAllocEdict (edict_t **out)
 {

@@ -318,10 +318,14 @@ static char *FS_MakePath_BUF (int base, int *error, char *buf, size_t siz, const
 	return buf;
 }
 
-static qboolean FS_FileExists (const char *filename, unsigned int *path_id)
+static int file_probes;
+int Host_TryHWFileExists (const char *filename, int *found)
 {
-	(void) filename; (void) path_id;
-	return stub_fs_fileexists ? true : false;
+	(void) filename;
+	file_probes++;
+	if (cancel_request == 3) return 3;
+	*found = stub_fs_fileexists;
+	return 0;
 }
 
 /* Real mkdir -p, so a nested "maps/x.bsp" actually gets its directory. */
@@ -566,13 +570,16 @@ static void test_name_safety (void)
 		NAME_LONGEST_OK,
 		NULL
 	};
-	int i;
+	int i, requested;
 
+	rec_reset ();
+	stub_fs_fileexists = 1;
+	file_probes = 0;
 	for (i = 0; reject[i]; i++)
-		CHECK (!HWCL_DownloadNameLength (reject[i]),
+		CHECK (HWCL_CheckOrDownloadFile (reject[i]) && !file_probes,
 			"accepted unsafe name \"%s\"", reject[i]);
 	for (i = 0; accept[i]; i++)
-		CHECK (HWCL_DownloadNameLength (accept[i]) == strlen (accept[i]),
+		CHECK (HWCL_CheckOrDownloadFile (accept[i]) && file_probes == i + 1,
 			"rejected legitimate name \"%s\"", accept[i]);
 
 	/* MAX_QPATH-1 is the last accepted length; one more is refused.  Asserted
@@ -599,12 +606,18 @@ static void test_name_safety (void)
 	CHECK (!command_count (NULL) && !hwcl_transfer.name[0] && !hwcl_transfer.tempname[0],
 		"cached file started a transfer");
 	stub_fs_fileexists = 0;
-	for (int stage = 1; stage <= 2; stage++)
+	cancel_request = 1;
+	CHECK (HWCL_TryCheckDownload (NAME_TOO_LONG, &hwcl_transfer, &hwcl_netchan.message,
+			&requested) == 3 && !requested && !hwcl_transfer.name[0] && !command_count (NULL),
+		"cancelled refusal started a transfer");
+	for (int stage = 1; stage <= 3; stage++)
 	{
 		rec_reset ();
 		cancel_request = stage;
-		CHECK (HWCL_TryRequestDownload (NAME_LONGEST_OK, strlen (NAME_LONGEST_OK),
-				&hwcl_transfer, &hwcl_netchan.message) == 3, "lost request cancellation");
+		CHECK (HWCL_TryCheckDownload (NAME_LONGEST_OK, &hwcl_transfer,
+				&hwcl_netchan.message, &requested) == 3 && !requested, "lost request cancellation");
+		CHECK (stage != 3 || (!hwcl_transfer.name[0] && !hwcl_transfer.tempname[0]),
+			"cancelled lookup claimed transfer state");
 		CHECK (!command_count (NULL) && !rec_status_sets, "canceled request escaped");
 		CHECK (!!console_said ("Downloading " NAME_LONGEST_OK "...\n") == (cancel_request == 2),
 			"out-of-order download announcement");

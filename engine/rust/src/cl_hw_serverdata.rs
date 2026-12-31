@@ -96,23 +96,12 @@ fn download_component(part: &[u8]) -> bool {
     }
 }
 
-/// Return the validated byte length, or zero for a rejected path.
-/// # Safety
-/// Supply a readable, terminated file name for this call.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_DownloadNameLength(name: *const c_char) -> usize {
-    // SAFETY: the caller supplies a terminated path for this call.
-    let path = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
+fn valid_download(path: &[u8]) -> bool {
     // Require a subdirectory: never write beside the gamedir's config or paks.
-    if path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
+    path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
         && !path.windows(2).any(|pair| pair == b"..")
         && !path.iter().any(|&b| b < 32 || b == 127 || b"\\:<>\"|?*".contains(&b))
         && path.split(|&b| b == b'/').all(download_component)
-    {
-        path.len()
-    } else {
-        0
-    }
 }
 
 #[repr(i32)]
@@ -152,16 +141,37 @@ impl Transfer {
 }
 
 /// # Safety
-/// After a filesystem miss, name still holds the validated len bytes plus NUL.
-/// The client owns the disjoint transfer and reliable queue. The checked
-/// console and loading callbacks are installed and consume text synchronously.
+/// The terminated precache or skin name stays live and unchanged through
+/// lookup. The client owns disjoint transfer, queue and result storage.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_TryRequestDownload(
-    name: *const c_char, len: usize, file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
+pub unsafe extern "C" fn HWCL_TryCheckDownload(
+    name: *const c_char, file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
+    requested: *mut c_int,
 ) -> c_int {
     use core::ptr::copy_nonoverlapping as copy;
     const PREFIX: &[u8] = b"download ";
     const SUFFIX: &[u8] = b".tmp\0";
+    extern "C" {
+        fn Host_TryHWFileExists(name: *const c_char, found: *mut c_int) -> c_int;
+    }
+    // SAFETY: consume the row before host calls. Only a queued request
+    // suspends the walk; neither a refusal nor a cache hit owns a transfer.
+    let len = unsafe {
+        *requested = 0;
+        let path = core::ffi::CStr::from_ptr(name).to_bytes();
+        if !valid_download(path) {
+            // Longest candidate: skins/ + MAX_QPATH-1 + .pcx.
+            let mut line = [0; 128];
+            q_snprintf(line.as_mut_ptr(), line.len(),
+                       c"Refusing to download unsafe path %s\n".as_ptr(), name);
+            return Host_TryPacketPrint(line.as_ptr());
+        }
+        path.len()
+    };
+    let mut found = 0;
+    // SAFETY: the checked lookup retains neither the name nor the stack result.
+    let result = unsafe { Host_TryHWFileExists(name, &mut found) };
+    if result != 0 || found != 0 { return result; }
     let mut command = [0; PREFIX.len() + 64];
     let mut status = [0; 80]; // "Downloading " + 63 bytes + "...\n" + NUL
     // SAFETY: validation bounds len to 63; the disjoint buffers have room
@@ -186,7 +196,10 @@ pub unsafe extern "C" fn HWCL_TryRequestDownload(
     status[b"Downloading ".len() + len] = 0;
     let result = unsafe { Host_TryLoadingStatus(status.as_ptr()) };
     if result != 0 { return result; }
-    unsafe { crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr()) };
+    unsafe {
+        crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr());
+        *requested = 1;
+    }
     0
 }
 
