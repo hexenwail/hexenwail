@@ -14,8 +14,7 @@ use crate::server_client_h2::{host_client, svs, ServerClient, PRINT_TERMONLY};
 use crate::sv_main_connect::print_client;
 use core::ffi::{c_char, CStr};
 
-use crate::libc_ffi::{q_snprintf, q_strcasecmp};
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{COM_Parse, CON_Printf, q_snprintf, q_strcasecmp};
 extern "C" {
     static hostname: crate::cvar::CvarC;
 }
@@ -190,7 +189,6 @@ unsafe fn kick_target(by_number: bool) -> Option<*mut ServerClient> {
 pub unsafe extern "C" fn Host_Kick_f() {
     use crate::server_client_h2::{sv, sv_globals, PRINT_NORMAL};
     extern "C" {
-        fn COM_Parse(data: *const c_char) -> *const c_char;
         fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
     }
     // SAFETY: dispatch establishes the source; console commands need no peer.

@@ -20,10 +20,9 @@ use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
 
-use crate::libc_ffi::{atof, atoi, q_snprintf};
+use crate::libc_ffi::{atof, atoi, COM_Parse, q_snprintf};
 extern "C" {
     static mut com_token: [c_char; 1024];
-    fn COM_Parse(data: *const c_char) -> *const c_char;
     fn VM_TryString(handle: i32) -> *const c_char;
 }
 
