@@ -61,11 +61,7 @@ extern "C" {
 }
 
 #[cfg(not(feature = "world_trace_hw"))]
-extern "C" {
-    /// progs.h: `eval_t *GetEdictFieldValue (edict_t *ed, const char *field)`.
-    /// eval_t is a union whose `_float` is at offset 0.
-    fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
-}
+use crate::libc_ffi::GetEdictFieldValue;
 
 /// world.c's `moveclip_t`, private to these functions.
 #[repr(C)]
