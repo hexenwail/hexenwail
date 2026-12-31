@@ -3020,7 +3020,6 @@ extern "C" {
     /// common.h:107 -- the rotating-buffer formatter.  A C variadic; calling
     /// one is stable, only defining one is not.
     fn va(format: *const c_char, ...) -> *mut c_char;
-    fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
 }
 
 /// `MAX_GAMEDIRS` from quakefs.c:2240 -- how many subdirectories "game" probes.
