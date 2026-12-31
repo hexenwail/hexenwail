@@ -8,6 +8,7 @@
 #include <setjmp.h>
 
 extern qmodel_t *player_models[MAX_PLAYER_CLASS];
+extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
 
 #define HW_SVC_NOP 1
 #define HW_SVC_SOUND 6
@@ -869,18 +870,29 @@ static void hw_skipped_presentation (void)
 		case 1: case 3: case 5: case 9: case 10: case 12: case 14: case 22: case 34: case 35:
 		case 37: case 38: case 40: case 42: case 43: case 45: case 46: case 47: case 48: case 49: case 50:
 		case 53: case 56: case 57: case 58: case 67: case 74:
+		case 6: case 8: case 16: case 18: case 19: case 20: case 26: case 29: case 31:
+		case 51: case 52: case 59: case 60: case 61: case 66: case 68: case 70: case 71: case 73:
 			continue;
 		}
 		byte wire[12] = {service, 31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
 		wire[n + 1] = HW_SVC_SERVERDATA;
 		wire[n + 2] = 42;
 		packet_begin (wire, n + 3);
-		assert (HWCL_NextServerCommand (n + 3) == (handled ? HW_SVC_SERVERDATA : service));
-		if (!handled && service == 255) {
-			assert (HWCL_TryPresentation (service, hw_to_h2_particle_map) == -1);
+		int expected = handled ? HW_SVC_SERVERDATA : -1;
+		switch (service) {
+		case HW_SVC_DISCONNECT: case HW_SVC_SERVERDATA: case HW_SVC_TEMP_ENTITY:
+		case HW_SVC_MUZZLEFLASH: case HW_SVC_DOWNLOAD: case HW_SVC_START_EFFECT:
+		case HW_SVC_END_EFFECT: case HW_SVC_TURN_EFFECT: case HW_SVC_UPDATE_EFFECT:
+		case HW_SVC_MULTIEFFECT:
+			expected = service;
+		}
+		assert (HWCL_NextServerCommand (n + 3) == expected);
+		if (service == 255) {
+			int command;
 			assert (!strcmp (diagnostic, "HexenWorld server message 255 awaits state adapter.\n"));
 			cancel_print = 1;
-			assert (HWCL_TryPresentation (service, hw_to_h2_particle_map) == 3);
+			packet_begin (wire, n + 3);
+			assert (HWCL_TryNextCommand (n + 3, &hwcl_command_fields, &command) == 3 && command == -1);
 			cancel_print = 0;
 			assert (!msg_badread && msg_readcount == 1);
 		}
@@ -1195,9 +1207,9 @@ static void lightstyles (void)
 	assert (!cl_lightstyle[255].length && cl_lightstyle[255].peak == 'l');
 
 	/* Successive reads reuse MSG scratch, not the previous style's map. */
-	byte batch[] = {12, 0, 'a', 'b', 0, HW_SVC_NOP, 12, 255, 'z', 0, HW_SVC_PRINT, 42};
+	byte batch[] = {12, 0, 'a', 'b', 0, HW_SVC_NOP, 12, 255, 'z', 0, HW_SVC_SERVERDATA, 42};
 	packet_begin (batch, sizeof(batch));
-	assert (HWCL_NextServerCommand (sizeof(batch)) == HW_SVC_PRINT);
+	assert (HWCL_NextServerCommand (sizeof(batch)) == HW_SVC_SERVERDATA);
 	assert (!strcmp (cl_lightstyle[0].map, "ab") && !strcmp (cl_lightstyle[255].map, "z"));
 	assert (MSG_ReadByte () == 42 && !msg_badread);
 }
@@ -1209,8 +1221,6 @@ static void damage_messages (void)
 		damage_calls = 0;
 		if (hw) {
 			packet_begin (wire, sizeof(wire));
-			int command = HWCL_NextServerCommand (sizeof(wire));
-			assert (!HWCL_TryPresentation (command, hw_to_h2_particle_map));
 			assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_SERVERDATA && !msg_badread);
 		} else {
 			packet_begin (wire + 1, 8);
@@ -1219,9 +1229,10 @@ static void damage_messages (void)
 		assert (damage_calls == 1 && damage_armor == 128 && damage_blood == 255);
 		assert (damage_from[0] == 8 && damage_from[1] == -16 && damage_from[2] == 24);
 	}
-	packet_begin (wire + 1, 9);
+	int command;
+	packet_begin (wire, sizeof(wire));
 	cancel_damage = 1;
-	assert (HWCL_TryPresentation (svc_damage, hw_to_h2_particle_map) == 3);
+	assert (HWCL_TryNextCommand (sizeof(wire), &hwcl_command_fields, &command) == 3 && command == -1);
 	cancel_damage = 0;
 	assert (MSG_ReadByte () == HW_SVC_SERVERDATA && !msg_badread);
 }
@@ -1479,8 +1490,7 @@ static void hw_server_settings (void)
 	hwcl_settings_t settings = {0};
 	int stats[MAX_CL_STATS] = {0};
 	int entity = 0, flags = 0, command;
-	/* NOP, track, choke, PIV and speed; yield for a sound payload, then
-	 * resume with gravity and a trailing NOP. */
+	/* The sound payload must not interrupt the two movevar updates. */
 	byte wire[] = {HW_SVC_NOP, 32, 255, 44, 128, 72, 0, 0, 0, 128, 49, 0, 0, 160, 67,
 			HW_SVC_STOPSOUND, 42, 0, 50, 0, 0, 0, 63, HW_SVC_NOP};
 	byte name[84];
@@ -1589,21 +1599,18 @@ static void hw_server_settings (void)
 	assert (!HWCL_TryNextCommand (sizeof(angles), &fields, &command));
 	assert (command == -1 && settings.cdtrack == 7 && msg_readcount == sizeof(angles));
 	packet_begin (wire, sizeof(wire));
-	assert (!HWCL_TryNextCommand (sizeof(wire), &fields, &command) && command == HW_SVC_STOPSOUND);
-	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
-	assert (movevars.maxspeed == 320 && movevars.entgravity == gravity);
-	assert (MSG_ReadShort () == 42);
 	assert (!HWCL_TryNextCommand (sizeof(wire), &fields, &command) && command == -1);
+	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
 	assert (movevars.entgravity == 0.5f && movevars.maxspeed == 320);
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
 	name[0] = 65;
 	memset (name + 1, 'a', 80);
 	name[81] = 0;
-	name[82] = 255; /* unknown command is not EOF */
+	name[82] = 255; /* Unknown payload stops the packet before byte 83. */
 	name[83] = 42;
 	packet_begin (name, sizeof(name));
-	assert (!HWCL_TryNextCommand (sizeof(name), &fields, &command) && command == 255);
+	assert (!HWCL_TryNextCommand (sizeof(name), &fields, &command) && command == -1);
 	assert (strlen (settings.midi_name) == MAX_QPATH - 1);
 	assert (!memcmp (settings.midi_name, name + 1, MAX_QPATH - 1));
 	assert (MSG_ReadByte () == 42 && !msg_badread);

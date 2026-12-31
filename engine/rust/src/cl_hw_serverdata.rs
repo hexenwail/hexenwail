@@ -518,6 +518,7 @@ pub struct CommandFields {
     servercount: *const c_int,
     models_dirty: *mut c_int,
     list_end: *mut c_int,
+    particle_map: *const crate::cl_parse_h2::ParticleMap,
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -616,7 +617,17 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
                 72 => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                command => { *next = command; return 0; }
+                // Server data, temp entities, muzzle flashes, downloads and
+                // effect records still require the C state adapters.
+                command @ (11 | 23 | 39 | 41 | 54 | 55 | 62 | 63 | 64) => {
+                    *next = command;
+                    return 0;
+                }
+                command => match parse::hw_presentation(command, &*fields.particle_map) {
+                    0 => {}
+                    -1 => return 0, // Unknown payload length: stop at the opcode.
+                    status => return status,
+                },
             }
         }
         if msg_badread != 0 {

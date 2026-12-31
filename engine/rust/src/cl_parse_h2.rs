@@ -1064,7 +1064,7 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 
 // Only HW remaps effect IDs and suppresses the renderer on a short read.
 // H2 reports badread on the next packet step, after the renderer call.
-type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
+pub(crate) type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
 
 // Unknown records report the opcode without touching MSG. Return -1 to stop
 // the packet, or propagate the checked diagnostic's failure instead.
@@ -1077,7 +1077,7 @@ type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
 /// the installed pools and return errors rather than jump across Rust.
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_TryPresentation"]
-unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap) -> i32 {
+pub(crate) unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap) -> i32 {
     // SAFETY: Each supported opcode selects its own reader and protected callbacks.
     unsafe {
         let particle = match command {

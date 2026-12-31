@@ -16,7 +16,6 @@
 
 /* The Rust dispatcher maps HW wire IDs to the shared H2 readers. */
 _Static_assert (HW_PARTICLE_TYPES == 29, "Rust HW particle table layout");
-extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
 
 extern int HWCL_TryLoadSounds (const char names[][MAX_QPATH], int count);
 extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count, int *missing);
@@ -508,6 +507,7 @@ typedef struct {
 	const hwcl_precache_list_t *lists;
 	const int *protocol, *servercount;
 	int *models_dirty, *list_end;
+	const byte *particle_map;
 } hwcl_command_fields_t;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
@@ -523,7 +523,7 @@ static const hwcl_command_fields_t hwcl_command_fields = {
 	&hwcl_netchan.incoming_acknowledged, &hwcl_result.oldbuttons, &realtime, &hwcl_teleport_until,
 	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST,
 	&hwcl_netchan.message, hwcl_lists, &hwcl_protocol, &hwcl_servercount,
-	&hwcl_packed_models_dirty, &hwcl_list_end
+	&hwcl_packed_models_dirty, &hwcl_list_end, hw_to_h2_particle_map
 };
 
 static int HWCL_NextServerCommand (int size)
@@ -594,14 +594,6 @@ static void HWCL_ParseServerMessage (void)
 		case HWCL_RECONNECT:
 			HWCL_Reconnect ();
 			break;
-		default:
-		{
-			int status = HWCL_TryPresentation (command, hw_to_h2_particle_map);
-			if (status == -1)
-				return; /* Unknown payload size: stop at the opcode. */
-			Host_Propagate (status);
-			break;
-		}
 		}
 		/* A handler may have dropped the connection (missing world, bad
 		 * download block); the rest of this packet belongs to it. */
