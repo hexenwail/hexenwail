@@ -41,53 +41,19 @@ typedef unsigned char byte;
 /* stubs for the engine symbols the .inc uses                          */
 /* ------------------------------------------------------------------ */
 
+#include "../engine/h2shared/sizebuf.h"
+
 static unsigned char	buf[4096];
-static int		buf_len, msg_readcount;
-static qboolean		msg_badread;
+sizebuf_t net_message = { .data = buf, .maxsize = sizeof(buf) };
+#define buf_len net_message.cursize
+extern int msg_readcount;
+extern qboolean msg_badread;
 extern vec3_t		vec3_origin;
 
-static int MSG_ReadByte (void)
-{
-	if (msg_readcount + 1 > buf_len)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	return buf[msg_readcount++];
-}
-
-static int MSG_ReadShort (void)
-{
-	int v;
-	if (msg_readcount + 2 > buf_len)
-	{
-		msg_badread = true;
-		return -1;
-	}
-	v = (short)(buf[msg_readcount] | (buf[msg_readcount + 1] << 8));
-	msg_readcount += 2;
-	return v;
-}
-
-static int MSG_ReadLong (void)
-{
-	int v;
-	if (msg_readcount + 4 > buf_len)
-	{
-		msg_badread = true;
-		msg_readcount = buf_len;
-		return -1;
-	}
-	v = (int)((unsigned)buf[msg_readcount] | ((unsigned)buf[msg_readcount + 1] << 8) |
-		((unsigned)buf[msg_readcount + 2] << 16) | ((unsigned)buf[msg_readcount + 3] << 24));
-	msg_readcount += 4;
-	return v;
-}
-
-static float MSG_ReadCoord (void)
-{
-	return MSG_ReadShort () * (1.0f / 8.0f);
-}
+extern int MSG_ReadByte (void);
+extern int MSG_ReadShort (void);
+extern int MSG_ReadLong (void);
+extern float MSG_ReadCoord (void);
 
 static void HWCL_ReadCoords (vec3_t c)
 {

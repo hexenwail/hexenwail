@@ -650,10 +650,7 @@ static void HWCL_TEntEffect (int type)
 	}
 }
 
-extern int HWCL_TryReadBeam (int type, int has_world, int (*read_short)(void), int (*read_ok)(void),
-		int (*read_byte)(void), int (*read_point)(vec3_t),
-		int (*draw)(void),
-		double now);
+extern int HWCL_TryReadBeam (int type, int has_world, int (*draw)(void), double now);
 
 /* ------------------------------------------------------------------ */
 /* per frame                                                           */
