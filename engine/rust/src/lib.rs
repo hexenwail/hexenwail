@@ -87,6 +87,22 @@ pub(crate) mod libm_math {
     }
 }
 
+// engine/h2shared/protocol.h: server-to-client opcodes shared across H2 and HW.
+#[allow(dead_code)]
+pub(crate) mod svc_ops {
+    pub const SVC_NOP: i32 = 1;
+    pub const SVC_UPDATESTAT: i32 = 3;
+    pub const SVC_TIME: i32 = 7;
+    pub const SVC_PRINT: i32 = 8;
+    pub const SVC_STUFFTEXT: i32 = 9;
+    pub const SVC_SETANGLE: i32 = 10;
+    pub const SVC_UPDATENAME: i32 = 13;
+    pub const SVC_UPDATEFRAGS: i32 = 14;
+    pub const SVC_UPDATECOLORS: i32 = 17;
+    pub const SVC_SIGNONNUM: i32 = 25;
+    pub const SVC_UPDATECLASS: i32 = 37;
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]

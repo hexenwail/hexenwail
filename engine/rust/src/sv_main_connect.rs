@@ -148,11 +148,9 @@ pub unsafe extern "C" fn Host_PrintAll(text: *const c_char) {
 }
 
 const SVC_SETVIEW: c_int = 5;
-const SVC_PRINT: c_int = 8;
-const SVC_STUFFTEXT: c_int = 9;
+use crate::svc_ops::{SVC_PRINT, SVC_SIGNONNUM, SVC_STUFFTEXT};
 const SVC_SERVERINFO: c_int = 11;
 const SVC_SPAWNBASELINE: c_int = 22;
-const SVC_SIGNONNUM: c_int = 25;
 const SVC_CDTRACK: c_int = 32;
 const SVC_MIDI_NAME: c_int = 36;
 const SVC_MOD_NAME: c_int = 54;

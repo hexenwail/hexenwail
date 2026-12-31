@@ -15,9 +15,7 @@ use crate::msg_io::{MSG_WriteByte, MSG_WriteString};
 use crate::server_client_h2::{host_client, sv, sv_globals, svs, PRINT_NORMAL};
 use core::ffi::{c_char, CStr};
 
-const SVC_UPDATENAME: i32 = 13;
-const SVC_UPDATECOLORS: i32 = 17;
-const SVC_UPDATECLASS: i32 = 37;
+use crate::svc_ops::{SVC_UPDATECLASS, SVC_UPDATECOLORS, SVC_UPDATENAME};
 
 mod identity {
     #![forbid(unsafe_code)]

@@ -53,15 +53,11 @@ extern "C" {
     fn SV_UpdateEffects(msg: *mut SizeBufC);
 }
 
-const SVC_UPDATESTAT: i32 = 3;
-const SVC_TIME: i32 = 7;
-const SVC_SETANGLE: i32 = 10;
+use crate::svc_ops::{
+    SVC_SETANGLE, SVC_SIGNONNUM, SVC_TIME, SVC_UPDATECLASS, SVC_UPDATECOLORS,
+    SVC_UPDATEFRAGS, SVC_UPDATENAME, SVC_UPDATESTAT,
+};
 const SVC_LIGHTSTYLE: i32 = 12;
-const SVC_UPDATENAME: i32 = 13;
-const SVC_UPDATEFRAGS: i32 = 14;
-const SVC_UPDATECOLORS: i32 = 17;
-const SVC_SIGNONNUM: i32 = 25;
-const SVC_UPDATECLASS: i32 = 37;
 
 mod signon {
     #![forbid(unsafe_code)]
