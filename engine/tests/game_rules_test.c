@@ -337,11 +337,40 @@ static void InventoryPages (void)
 	CHECK (Game_RebuildInventoryPages (orders, 255, owned) == 0);
 }
 
+static void HudFrame (void)
+{
+	const float heights[] = {-23, -0.25f, 0, 46, 46.25f, 144};
+	const int sizes[] = {100, 101, 110, 111, 120, 121};
+	for (size_t h = 0; h < sizeof(heights) / sizeof(heights[0]); h++)
+	for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++)
+	for (int menu = 0; menu <= 1; menu++)
+	for (int pages = -1; pages <= 3; pages++)
+	{
+		int updates = 0;
+		for (int tick = 0; tick < 5; tick++)
+		{
+			hud_frame_t frame = Game_HudFrame (heights[h], 46, sizes[s], menu, updates, pages);
+			if (heights[h] > 46 || menu || sizes[s] > 100)
+				updates = 0;
+			CHECK (frame.redraw == (pages < 0 || updates < pages));
+			if (updates < pages)
+				updates++;
+			CHECK (frame.updates == updates);
+			CHECK (frame.mini == (heights[h] < 0 && sizes[s] <= 120));
+			CHECK (frame.expanded == (heights[h] > 46));
+		}
+	}
+	/* Opening the menu must invalidate an already complete software cache. */
+	hud_frame_t frame = Game_HudFrame (46, 46, 100, true, 3, 3);
+	CHECK (frame.redraw && frame.updates == 1);
+}
+
 int main (void)
 {
 	Armor ();
 	Gauges ();
 	HudSlide ();
+	HudFrame ();
 	HealthChain ();
 	InventoryCursor ();
 	InventoryStrip ();

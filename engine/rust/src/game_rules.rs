@@ -162,6 +162,30 @@ pub extern "C" fn Game_HudSlide(position: f32, target: f32, speed: f32, frametim
 }
 
 #[repr(C)]
+pub struct HudFrame {
+    updates: c_int,
+    redraw: c_int,
+    mini: c_int,
+    expanded: c_int,
+}
+
+#[no_mangle]
+pub extern "C" fn Game_HudFrame(
+    height: f32, top: f32, viewsize: c_int, menu: c_int, updates: c_int, pages: c_int,
+) -> HudFrame {
+    let expanded = height > top;
+    // GL draws every frame and never needs to accumulate a page count.
+    let cached = if pages < 0 || expanded || menu != 0 || viewsize > 100 { 0 } else { updates };
+    let redraw = pages < 0 || cached < pages;
+    HudFrame {
+        updates: cached + c_int::from(redraw && pages >= 0),
+        redraw: redraw as c_int,
+        mini: (height < 0.0 && viewsize <= 120) as c_int,
+        expanded: expanded as c_int,
+    }
+}
+
+#[repr(C)]
 pub struct ActiveEffects {
     frame: u8,
     offset: [u8; 6],
