@@ -667,6 +667,11 @@ extern "C" {
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     pub(crate) fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn Host_TryPacketDebug(text: *const c_char) -> i32;
+    fn Host_LoadStrings();
+    #[cfg(feature = "cl_hw_serverdata")]
+    fn Host_TryHWStrings(loaded: *mut i32) -> i32;
+    #[cfg(feature = "cl_hw_serverdata")]
+    static mut fs_gamedir_nopath: [c_char; 64];
     #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
     fn Host_TryRemoveEfrags(entity: *mut u8) -> i32;
     fn Host_TryAddEfrags(entity: *mut u8) -> i32;
@@ -3783,7 +3788,6 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32) -> i
             // Stop before a missing BSP's inline models obscure the map error.
             if index == 1 { return 0; }
             extern "C" {
-                static mut fs_gamedir_nopath: [c_char; 64];
                 fn FS_GetBasedir() -> *const c_char;
                 fn FS_GetUserbase() -> *const c_char;
             }
@@ -3818,7 +3822,7 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32) -> i
     unsafe {
         install_world();
         set_map_name(names.add(1).cast());
-        build_world()
+        build_world(true)
     }
 }
 
@@ -3866,12 +3870,30 @@ unsafe fn set_map_name(path: *const c_char) {
 
 /// # Safety
 /// Run on the client thread after installing the world and renderer callbacks.
-unsafe fn build_world() -> i32 {
+unsafe fn build_world(hw: bool) -> i32 {
     // SAFETY: The host consumes a static status string.
     checked!(unsafe { Host_TryLoadingStatus(c"Building world".as_ptr()) });
     invoke!(SCR_LoadingTick);
-    // SAFETY: Map construction uses the installed world after the loading tick.
-    unsafe { Cmd_TryInvoke(R_NewMap) }
+    invoke!(R_NewMap);
+    // The map hunk owns indexed strings. HW and Siege must never fall back
+    // to a local H2 table, even when a listen server is active.
+    if hw {
+        #[cfg(feature = "cl_hw_serverdata")]
+        {
+            let mut loaded = 0;
+            // SAFETY: the host writes a stack result and retains no pointer.
+            checked!(unsafe { Host_TryHWStrings(&mut loaded) });
+            if loaded == 0 {
+                report!(Host_TryPacketPrint,
+                    c"HexenWorld: no strings.txt for %s; game messages (obituaries, pickups) will not be shown\n",
+                    (&raw const fs_gamedir_nopath).cast::<c_char>());
+            }
+        }
+    } else if unsafe { *F.active } == 0 {
+        // A local H2 server already loaded its table. Check after R_NewMap.
+        invoke!(Host_LoadStrings);
+    }
+    0
 }
 
 // Loading a model or sound can poll the same network buffer for keepalives.
@@ -3917,7 +3939,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn S_TouchSound(text: *const c_char);
         fn CL_Muzzle_NewEntity(index: i32);
         fn CL_Muzzle_Removed(index: i32);
-        fn Host_LoadStrings();
         fn CL_LoadPuzzleStrings();
         fn CL_LoadInfoStrings();
         fn Game_HasPortals() -> i32;
@@ -3978,9 +3999,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             ModelStatus => checked!(unsafe { model_status(packet.index, packet.models - 1) }),
             BuildWorld => {
                 // SAFETY: Installation completed before entering the renderer.
-                checked!(unsafe { build_world() });
-                // SAFETY: Re-read the server state after map construction.
-                if unsafe { *F.active } == 0 { invoke!(Host_LoadStrings); }
+                checked!(unsafe { build_world(false) });
                 invoke!(CL_LoadPuzzleStrings);
                 // SAFETY: Query the installed game only after loading puzzle strings.
                 if unsafe { Game_HasPortals() } != 0 { invoke!(CL_LoadInfoStrings); }

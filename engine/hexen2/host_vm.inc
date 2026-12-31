@@ -124,6 +124,10 @@ int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class)
 {
 	HOST_CALLBACK (*requested_class = HWCL_ParseServerData (data));
 }
+int Host_TryHWStrings (int *loaded)
+{
+	HOST_CALLBACK (*loaded = Host_LoadHWStrings ());
+}
 #endif
 int Host_TryAllocEdict (edict_t **out)
 {

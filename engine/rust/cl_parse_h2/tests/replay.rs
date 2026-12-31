@@ -3,6 +3,8 @@
 // Keep properties in the parser's module: inspect the actual continuations
 // without making any more of the shipping API public.
 include!("../../src/cl_parse_h2.rs");
+#[path = "../../src/packet_error.rs"]
+mod packet_error;
 #[path = "../../src/cl_clock.rs"]
 mod cl_clock;
 #[path = "../../src/stream_kind.rs"]

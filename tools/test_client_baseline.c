@@ -3007,6 +3007,17 @@ char fs_gamedir_nopath[MAX_QPATH] = "siege";
 const char *FS_GetBasedir (void) { return "/game"; }
 const char *FS_GetUserbase (void) { return "/user"; }
 
+static int string_loads, strings_available = 1, cancel_strings;
+int Host_TryHWStrings (int *loaded)
+{
+	extern int world_builds;
+	string_loads++;
+	assert (world_builds == string_loads + 1); /* first build cancelled */
+	if (cancel_strings) return 3;
+	*loaded = strings_available;
+	return 0;
+}
+
 static void hw_model_list (void)
 {
 	extern const char *cancel_precache;
@@ -3044,7 +3055,7 @@ static void hw_model_list (void)
 	assert (!world_builds);
 	cancel_world = 1;
 	assert (HWCL_TryLoadModels (names, 4) == 3);
-	assert (world_builds == 1);
+	assert (world_builds == 1 && !string_loads);
 	cancel_world = 0;
 	assert (!HWCL_TryLoadModels (names, 4) && cl.model_precache[1]);
 	assert (player_models[2] && player_models[2] != &model);
@@ -3053,8 +3064,18 @@ static void hw_model_list (void)
 	assert (world_builds == 2);
 	assert (!HWCL_TryLoadModels (sparse, 3) && !cl.model_precache[1]);
 	assert (!HWCL_TryLoadModels (names, 1) && !cl.model_precache[1]);
-	assert (world_builds == 2);
+	assert (world_builds == 2 && string_loads == 1);
 	assert (!cl.model_precache[1] && !cl.model_precache[3]);
+	cancel_strings = 1;
+	assert (HWCL_TryLoadModels (names, 4) == 3);
+	cancel_strings = strings_available = 0;
+	assert (!HWCL_TryLoadModels (names, 4) && cl.model_precache[1]);
+	assert (!strcmp (diagnostic, "HexenWorld: no strings.txt for siege; game messages "
+			"(obituaries, pickups) will not be shown\n"));
+	cancel_print = 1;
+	assert (HWCL_TryLoadModels (names, 4) == 3 && string_loads == 4);
+	cancel_print = 0;
+	strings_available = 1;
 }
 
 static void hw_sound_list (void)

@@ -159,27 +159,11 @@ static void HWCL_ResetPresentation (void)
 	hwcl_view_drawflags = 0;
 }
 
-/* HexenWorld's strings.txt for indexed prints (obituaries, pickups, "joined
- * the game") and plaques.  Host_LoadHWStrings picks the table, never data1's
- * or portals'.  Per map on the hunk, as the Hexen II path loads its own,
- * because CL_ClearState frees it.  GitHub #214. */
-static void HWCL_LoadStrings (void)
-{
-	if (!Host_LoadHWStrings ())
-		Con_Printf ("HexenWorld: no strings.txt for %s; game messages "
-				"(obituaries, pickups) will not be shown\n",
-				fs_gamedir_nopath);
-}
-
 /* Returns false when the world model (index 1) did not load. */
 static qboolean HWCL_LoadModels (void)
 {
 	Host_Propagate (HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count));
-	if (!cl.model_precache[1])
-		return false; /* The download caller reports a missing map. */
-
-	HWCL_LoadStrings ();
-	return true;
+	return cl.model_precache[1] != NULL;
 }
 
 static void HWCL_LoadSounds (void)
