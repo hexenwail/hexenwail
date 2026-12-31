@@ -382,8 +382,6 @@ extern "C" {
     fn Phys_MaxVelocity() -> f32;
     fn Phys_Gravity() -> f32;
 
-    fn World_SvTime() -> f64;
-    fn World_GlobalSelf() -> *mut c_int;
     fn World_GlobalOther() -> *mut c_int;
     fn World_GlobalTime() -> *mut f32;
 
@@ -392,6 +390,7 @@ extern "C" {
 use crate::libc_ffi::{CON_Printf, PR_GetString};
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::{GetEdictFieldValue, Sys_Error};
+use crate::libc_ffi::{World_GlobalSelf, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
     /// SV_FlyExtras' only use of it

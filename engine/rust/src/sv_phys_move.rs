@@ -240,14 +240,13 @@ extern "C" {
     fn Phys_StartFrame() -> c_int;
     fn Phys_WaterSound() -> *const c_char;
 
-    fn World_SvTime() -> f64;
-    fn World_GlobalSelf() -> *mut c_int;
     fn World_GlobalOther() -> *mut c_int;
     fn World_GlobalTime() -> *mut f32;
 
     fn SV_StartSound(entity: *mut u8, channel: c_int, sample: *const c_char, volume: c_int, attenuation: f32);
 }
 
+use crate::libc_ffi::{World_GlobalSelf, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
     fn Phys_MaxClients() -> c_int;
