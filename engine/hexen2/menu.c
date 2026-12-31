@@ -2615,9 +2615,36 @@ static void M_Setup_Draw (void)
 }
 
 
+/* Callers filter field-specific characters. A valid edit key is consumed
+ * even at either limit, so it still clears the HW address warning. */
+static qboolean M_EditNetworkField (char *text, size_t capacity, int key)
+{
+	size_t len;
+
+	if (key != K_BACKSPACE && (key < 32 || key > 126))
+		return false;
+	len = strlen (text);
+	if (key == K_BACKSPACE)
+	{
+		if (len)
+			text[len - 1] = 0;
+	}
+	else if (len + 1 < capacity)
+	{
+		text[len] = (char)key;
+		text[len + 1] = 0;
+	}
+	return true;
+}
+
 static void M_Setup_Key (int k)
 {
-	int		l;
+	int direction;
+
+	/* Enter advances adjustable rows, leaves text fields alone and
+	 * commits only on the final row. */
+	if (k == K_ENTER && setup_cursor != NUM_SETUP_CMDS - 1)
+		k = K_RIGHTARROW;
 
 	switch (k)
 	{
@@ -2626,14 +2653,6 @@ static void M_Setup_Key (int k)
 		break;
 
 	case K_ENTER:
-		if (setup_cursor == 0 && setup_hw)
-			goto forward;
-		if (setup_cursor == 0 || setup_cursor == 1)
-			return;
-
-		if (setup_cursor == 2 || setup_cursor == 3 || setup_cursor == 4)
-			goto forward;
-
 		if (strcmp(cl_name.string, setup_myname) != 0)
 			Cbuf_AddText ( va ("name \"%s\"\n", setup_myname) );
 		if (!setup_hw && strcmp(hostname.string, setup_hostname) != 0)
@@ -2648,20 +2667,6 @@ static void M_Setup_Key (int k)
 #endif
 		m_entersound = true;
 		M_Setup_Return ();
-		break;
-
-	case K_BACKSPACE:
-		if (setup_cursor == 0 && !setup_hw)
-		{
-			if (strlen(setup_hostname))
-				setup_hostname[strlen(setup_hostname)-1] = 0;
-		}
-
-		if (setup_cursor == 1)
-		{
-			if (strlen(setup_myname))
-				setup_myname[strlen(setup_myname)-1] = 0;
-		}
 		break;
 
 	case K_UPARROW:
@@ -2679,58 +2684,27 @@ static void M_Setup_Key (int k)
 		break;
 
 	case K_LEFTARROW:
-		if (setup_cursor == 1 || (setup_cursor == 0 && !setup_hw))
-			return;
-		S_LocalSound ("raven/menu3.wav");
-		if (setup_cursor == 0)
-			setup_spectator = !setup_spectator;
-		else if (setup_cursor == 2)
-		{
-			setup_class = Game_NextClass (setup_class, -1, Game_ClassLimit (true));
-		}
-		else if (setup_cursor == 3)
-			setup_top = setup_top - 1;
-		else if (setup_cursor == 4)
-			setup_bottom = setup_bottom - 1;
-		break;
 	case K_RIGHTARROW:
 		if (setup_cursor == 1 || (setup_cursor == 0 && !setup_hw))
 			return;
-forward:
+		direction = (k == K_LEFTARROW) ? -1 : 1;
 		S_LocalSound ("raven/menu3.wav");
 		if (setup_cursor == 0)
 			setup_spectator = !setup_spectator;
 		else if (setup_cursor == 2)
-		{
-			setup_class = Game_NextClass (setup_class, 1, Game_ClassLimit (true));
-		}
+			setup_class = Game_NextClass (setup_class, direction, Game_ClassLimit (true));
 		else if (setup_cursor == 3)
-			setup_top = setup_top + 1;
+			setup_top += direction;
 		else if (setup_cursor == 4)
-			setup_bottom = setup_bottom + 1;
+			setup_bottom += direction;
 		break;
 
 	default:
-		if (k < 32 || k > 127)
-			break;
 		if (setup_cursor == 0 && !setup_hw)
-		{
-			l = strlen(setup_hostname);
-			if (l < 15)
-			{
-				setup_hostname[l+1] = 0;
-				setup_hostname[l] = k;
-			}
-		}
-		if (setup_cursor == 1)
-		{
-			l = strlen(setup_myname);
-			if (l < 15)
-			{
-				setup_myname[l+1] = 0;
-				setup_myname[l] = k;
-			}
-		}
+			M_EditNetworkField (setup_hostname, sizeof(setup_hostname), k);
+		else if (setup_cursor == 1)
+			M_EditNetworkField (setup_myname, sizeof(setup_myname), k);
+		break;
 	}
 
 	if (setup_top > 10)
@@ -11766,28 +11740,6 @@ static void M_LanConfig_Draw (void)
 		M_PrintWhite (basex, 192, m_return_reason);
 }
 
-
-/* Callers filter field-specific characters. A valid edit key is consumed
- * even at either limit, so it still clears the HW address warning. */
-static qboolean M_EditNetworkField (char *text, size_t capacity, int key)
-{
-	size_t len;
-
-	if (key != K_BACKSPACE && (key < 32 || key > 126))
-		return false;
-	len = strlen (text);
-	if (key == K_BACKSPACE)
-	{
-		if (len)
-			text[len - 1] = 0;
-	}
-	else if (len + 1 < capacity)
-	{
-		text[len] = (char)key;
-		text[len + 1] = 0;
-	}
-	return true;
-}
 
 static void M_LanConfig_Key (int key)
 {
