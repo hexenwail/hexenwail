@@ -16,6 +16,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+use crate::libc_ffi::COM_CheckParm;
 use crate::snd_playback::{Driver, SND_ChannelLayoutName, SND_NegotiateChannels, SND_ValidChannelRequest};
 use crate::snd_types::Dma;
 use core::ffi::{c_char, c_void, CStr};
@@ -31,7 +32,6 @@ extern "C" {
     static mut desired_bits: i32;
     static mut desired_channels: i32;
     static safemode: i32;
-    fn COM_CheckParm(name: Text) -> i32;
     fn CON_Printf(flags: u32, fmt: Text, ...);
 }
 

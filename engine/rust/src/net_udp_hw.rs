@@ -52,7 +52,7 @@ mod imp {
 
     /// `HWNET_MAX_MSGLEN` from hexenworld/shared/net.h.
     use crate::shared_consts::HWNET_MAX_MSGLEN;
-    use crate::libc_ffi::{atoi, sprintf, strncpy};
+    use crate::libc_ffi::{atoi, COM_CheckParm, sprintf, strncpy};
 
     /// `MAX_UDP_PACKET` -- one more than the message plus the header, and the
     /// size of both receive buffers.
@@ -96,7 +96,6 @@ mod imp {
         fn Sys_Error(fmt: *const c_char, ...) -> !;
 
         /// engine/h2shared/common.c, for `-ip`/`-bindip`.
-        fn COM_CheckParm(parm: *const c_char) -> c_int;
 
         /// libc helpers the C calls directly.
 
