@@ -59,12 +59,7 @@ const YAW: usize = 1;
 const FLY: f32 = 5.;
 const NOCLIP: f32 = 8.;
 
-use crate::libm_math::{floor as round_down, powf as power, sqrtf as root, truncf as truncate};
-
-fn bearing(y: f64, x: f64) -> f64 {
-    // SAFETY: C atan2 takes two doubles and no pointers.
-    crate::libm_math::atan2(y, x)
-}
+use crate::libm_math::{atan2 as bearing, floor as round_down, powf as power, sqrtf as root, truncf as truncate};
 
 /// # Safety
 /// Client command thread with in_client installed.
