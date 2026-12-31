@@ -336,14 +336,13 @@ extern "C" fn try_read_shot<'a>(
     let mut core = core::ptr::null_mut();
     for (layer, id) in models.into_iter().enumerate() {
         if id < 0 { break; }
-        let mut model = core::ptr::null_mut();
-        let status = hw_models::lookup(id, &mut model);
-        if status != 0 { return status; }
-        if model.is_null() {
+        let model = match hw_models::lookup(id) {
+            Ok(Some(model)) => model.as_ptr(),
             // Only the axe tail can fly without its core.
-            if kind == 73 { break; }
-            continue;
-        }
+            Ok(None) if kind == 73 => break,
+            Ok(None) => continue,
+            Err(status) => return status,
+        };
         // Allocation can recycle the core for its shell. Compare identity
         // without borrowing a pool slot across the allocation.
         let slot = alloc_explosion(model);
@@ -929,10 +928,12 @@ impl ExplosionSlot {
 // Keep effect-specific draws that precede lookup outside the closure.
 #[cfg(feature = "cl_hw_serverdata")]
 fn with_model(id: i32, launch: impl FnOnce(*mut u8)) -> i32 {
-    let mut model = core::ptr::null_mut();
-    let status = hw_models::lookup(id, &mut model);
-    if status == 0 && !model.is_null() { launch(model); }
-    status
+    match hw_models::lookup(id) {
+        Ok(Some(model)) => launch(model.as_ptr()),
+        Ok(None) => (),
+        Err(status) => return status,
+    }
+    0
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -1552,32 +1553,33 @@ extern "C" fn try_read_raven_smoke(
     let mut origin = [0.0; 3];
     if point(&mut origin) == 0 { return 0; }
     let dying = kind == 38; // HWTE_HWRAVENDIE
-    let mut white = core::ptr::null_mut();
-    let status = hw_models::lookup(5, &mut white);
-    if status != 0 { return status; }
+    let white = match hw_models::lookup(5) {
+        Ok(model) => model,
+        Err(status) => return status,
+    };
     let mut puff = ExplosionMotion {
         origin, start: now, end: now + 0.5, ..Default::default()
     };
     if dying {
         // Resolve red only after the first puff: cancellation keeps it.
-        if !white.is_null() {
+        if let Some(white) = white {
             puff.velocity = [0.0, 8.0, -10.0];
-            publish_sprite(white, &puff);
+            publish_sprite(white.as_ptr(), &puff);
         }
         let status = with_model(6, |red| {
             puff.velocity = [0.0, 0.0, -10.0];
             publish_sprite(red, &puff);
         });
         if status != 0 { return status; }
-        if !white.is_null() {
+        if let Some(white) = white {
             puff.velocity = [0.0, -8.0, -10.0];
-            publish_sprite(white, &puff);
+            publish_sprite(white.as_ptr(), &puff);
         }
-    } else if !white.is_null() {
+    } else if let Some(white) = white {
         puff.velocity[2] = 8.0;
         for offset in [0.0, 5.0, 10.0] {
             puff.origin[2] = origin[2] - offset;
-            publish_sprite(white, &puff);
+            publish_sprite(white.as_ptr(), &puff);
         }
     }
     hw_sound(1, if dying { 8 } else { 9 }, &mut origin)
@@ -2454,8 +2456,11 @@ extern "C" fn try_beam(
     for (index, model) in models.iter_mut().take(layers.len()).enumerate() {
         // Swap before lookup: a cancelled load must leave later slots untouched.
         let layer = if kind == stream::SUNSTAFF2 && index < 2 { 1 - index } else { index };
-        let status = hw_models::lookup(layers[layer].0, model);
-        if status != 0 { return status; }
+        match hw_models::lookup(layers[layer].0) {
+            Ok(Some(handle)) => *model = handle.as_ptr(),
+            Ok(None) => (),
+            Err(status) => return status,
+        }
     }
     *created = submit(kind, entity, flags, tag, duration, skin, &models, source, dest, attachment);
     0
@@ -2571,28 +2576,37 @@ mod hw_models {
         super::storm_clock::reset();
     }
 
-    // Only the isolated replay host queries the per-map cache over FFI.
-    #[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_TryEffectModel")]
-    pub(super) extern "C" fn lookup(id: i32, out: &mut Model) -> i32 {
+    // A missing model is a cacheable miss, not a host cancellation.
+    pub(super) fn lookup(id: i32) -> Result<Option<ptr::NonNull<u8>>, i32> {
         let i = id as usize;
-        let Some(path) = PATHS.get(i) else { return 0 };
+        let Some(path) = PATHS.get(i) else { return Ok(None) };
         // SAFETY: PATHS and CACHE have identical bounds. Copy the entry
         // before calling the host, which can itself run loading callbacks.
         if let Some(model) = unsafe { CACHE[i] } {
-            *out = model;
-            return 0;
+            return Ok(ptr::NonNull::new(model));
         }
-        // SAFETY: Mark attempted before dispatch to prevent recursive loads.
-        // The static path and caller's output survive the checked callback.
+        let mut model = ptr::null_mut();
+        // SAFETY: mark attempted before dispatch to prevent recursive loads.
+        // The static path and local output survive the checked callback.
         unsafe { CACHE[i] = Some(ptr::null_mut()) };
-        let status = unsafe { Host_TryLoadModel(path.as_ptr(), out) };
-        if status != 0 { return status; }
+        let status = unsafe { Host_TryLoadModel(path.as_ptr(), &mut model) };
+        if status != 0 { return Err(status); }
         // SAFETY: Publish only after a normal return. Report a miss once.
         unsafe {
-            CACHE[i] = Some(*out);
-            if out.is_null() {
+            CACHE[i] = Some(model);
+            if model.is_null() {
                 CON_Printf(2, c"HexenWorld temp entity model %s not found; its effects will not draw\n".as_ptr(), path.as_ptr());
             }
+        }
+        Ok(ptr::NonNull::new(model))
+    }
+
+    #[cfg(not(feature = "engine_storage"))]
+    #[export_name = "HWCL_TryEffectModel"]
+    extern "C" fn replay_lookup(id: i32, out: &mut Model) -> i32 {
+        match lookup(id) {
+            Ok(model) => *out = model.map_or(ptr::null_mut(), ptr::NonNull::as_ptr),
+            Err(status) => return status,
         }
         0
     }
