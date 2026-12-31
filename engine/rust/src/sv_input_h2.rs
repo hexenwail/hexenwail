@@ -54,9 +54,9 @@ extern "C" {
     fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
     #[cfg(not(feature = "h2ded_target"))]
     static mut isDedicated: c_int;
-    #[cfg(not(feature = "h2ded_target"))]
-    fn Key_GetDest() -> c_int;
 }
+#[cfg(not(feature = "h2ded_target"))]
+use crate::libc_ffi::Key_GetDest;
 
 const CLC_NOP: u8 = 1;
 const CLC_DISCONNECT: u8 = 2;

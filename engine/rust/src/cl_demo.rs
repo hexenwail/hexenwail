@@ -764,16 +764,15 @@ const Demo_Fields: Fields = unsafe {
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static Demo_Fields: Fields;
-    #[cfg(not(feature = "engine_storage"))]
-    fn CL_Disconnect();
     fn M_ToggleMenu_f();
     fn CL_ParseServerMessage();
-    fn Key_SetDest(dest: c_int);
     fn R_ClearParticles();
     fn COM_AddExtension(path: *mut c_char, ext: *const c_char, cap: usize);
     fn COM_StripExtension(path: *const c_char, dst: *mut c_char, cap: usize);
 }
-use crate::libc_ffi::COM_SkipPath;
+#[cfg(not(feature = "engine_storage"))]
+use crate::libc_ffi::CL_Disconnect;
+use crate::libc_ffi::{COM_SkipPath, Key_SetDest};
 
 #[derive(Debug)]
 pub(crate) enum Failure {
