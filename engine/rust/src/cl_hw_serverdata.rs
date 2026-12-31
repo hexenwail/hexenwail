@@ -450,21 +450,22 @@ pub unsafe extern "C" fn HWCL_TryDownloadBlock(
     };
     let mut line = [0; 160];
     // SAFETY: snapshot the diagnostic before progress can call back into C.
-    let percent = unsafe {
-        let transfer = &*file;
-        let name = transfer.name.as_ptr();
-        let out = line.as_mut_ptr();
-        match block {
-            Refused => q_snprintf(out, line.len(), c"Server cannot send %s.\n".as_ptr(), name),
-            Empty => q_snprintf(out, line.len(), c"Server sent an empty %s; skipping it.\n".as_ptr(), name),
-            Limit => q_snprintf(out, line.len(), c"%s exceeds the %ld MB download limit; abandoned.\n".as_ptr(),
-                                name, limit / (1024 * 1024)),
-            OpenError => q_snprintf(out, line.len(), c"Unable to open %s for writing.\n".as_ptr(), transfer.tempname.as_ptr()),
-            WriteError => q_snprintf(out, line.len(), c"Write error while downloading %s.\n".as_ptr(), name),
-            _ => 0,
-        };
-        transfer.percent
-    };
+    let transfer = unsafe { &*file };
+    let percent = transfer.percent;
+    let mut out = ByteWriter { buf: &mut line, len: 0 };
+    match block {
+        Refused => out.path_line(b"Server cannot send ", &transfer.name, b".\n"),
+        Empty => out.path_line(b"Server sent an empty ", &transfer.name, b"; skipping it.\n"),
+        Limit => {
+            out.path(&transfer.name);
+            out.put(b" exceeds the ");
+            out.number(limit / (1024 * 1024));
+            out.put(b" MB download limit; abandoned.\n\0");
+        }
+        OpenError => out.path_line(b"Unable to open ", &transfer.tempname, b" for writing.\n"),
+        WriteError => out.path_line(b"Write error while downloading ", &transfer.name, b".\n"),
+        _ => {}
+    }
     // SAFETY: terminal progress never queues nextdl. Only print after the
     // transient line has closed successfully; no transfer borrow survives.
     let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
@@ -472,7 +473,7 @@ pub unsafe extern "C" fn HWCL_TryDownloadBlock(
     let text = match block {
         ShortHeader => return 0,
         Overrun => c"HexenWorld download block overruns its packet.\n".as_ptr(),
-        _ => line.as_ptr(),
+        _ => line.as_ptr().cast(),
     };
     // SAFETY: report before removing the partial file. A skipped entry
     // retains its list and cursor; disconnect owns its own cancellation.
@@ -514,23 +515,22 @@ pub(crate) unsafe fn install_download(temp: *const c_char, target: *const c_char
 pub(crate) unsafe fn report_install(
     file: *mut Transfer, outcome: Install, message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
+    // SAFETY: finish reading the transfer before any checked host call.
+    let transfer = unsafe { &*file };
+    let percent = transfer.percent;
     let mut line = [0; 128];
-    // SAFETY: snapshot the terminated path and percentage before host calls.
-    let percent = unsafe {
-        let transfer = &*file;
-        let (format, path) = match outcome {
-            Install::PathError => (c"Download path for %s is too long.\n", transfer.name.as_ptr()),
-            Install::Exists => (c"%s already exists; discarding the download.\n", transfer.name.as_ptr()),
-            Install::RenameError => (c"Failed to rename %s.\n", transfer.tempname.as_ptr()),
-            Install::Installed => return download_progress(file, 100, c"complete".as_ptr(), message),
-        };
-        q_snprintf(line.as_mut_ptr(), line.len(), format.as_ptr(), path);
-        transfer.percent
-    };
+    let mut out = ByteWriter { buf: &mut line, len: 0 };
+    match outcome {
+        Install::PathError => out.path_line(b"Download path for ", &transfer.name, b" is too long.\n"),
+        Install::Exists => out.path_line(b"", &transfer.name, b" already exists; discarding the download.\n"),
+        Install::RenameError => out.path_line(b"Failed to rename ", &transfer.tempname, b".\n"),
+        // SAFETY: completion consumes the live transfer and queue synchronously.
+        Install::Installed => return unsafe { download_progress(file, 100, c"complete".as_ptr(), message) },
+    }
     // SAFETY: no transfer borrow survives either checked call.
     let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
     if result != 0 { return result; }
-    unsafe { Host_TryPacketPrint(line.as_ptr()) }
+    unsafe { Host_TryPacketPrint(line.as_ptr().cast()) }
 }
 
 // Limits count emitted bytes, not skipped separators or quotes.
@@ -566,7 +566,8 @@ fn color_components(packed: c_int) -> (c_int, c_int) {
 
 // Build from the terminator back so even INT_MIN needs no scratch copy.
 #[forbid(unsafe_code)]
-fn prepend_decimal(dst: &mut [u8], value: c_int) -> usize {
+fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
+    let value = value.into();
     let mut start = dst.len();
     let mut n = value.unsigned_abs();
     loop {
@@ -652,23 +653,38 @@ const CONNECT_MAX: usize =
     b"\xff\xff\xff\xffconnect  \"\\name\\\\playerclass\\\\topcolor\\\\bottomcolor\\\\spectator\\\\*cap\\A\"\n".len()
     + 2 * 11 + 2 * 2 + 31 + 47;
 
-struct ConnectWriter<'a> {
-    buf: &'a mut [u8; CONNECT_MAX],
+struct ByteWriter<'a> {
+    buf: &'a mut [u8],
     len: usize,
 }
 
 #[forbid(unsafe_code)]
-impl ConnectWriter<'_> {
+impl ByteWriter<'_> {
     fn put(&mut self, bytes: &[u8]) {
         let end = self.len + bytes.len();
         self.buf[self.len..end].copy_from_slice(bytes);
         self.len = end;
     }
 
-    fn number(&mut self, value: c_int) {
-        let mut digits = [0; 11];
+    fn number(&mut self, value: impl Into<i64>) {
+        let mut digits = [0; 20];
         let start = prepend_decimal(&mut digits, value);
         self.put(&digits[start..]);
+    }
+
+    fn path(&mut self, path: &[c_char]) {
+        for &byte in path {
+            if byte == 0 { break; }
+            self.buf[self.len] = byte as u8;
+            self.len += 1;
+        }
+    }
+
+    fn path_line(&mut self, prefix: &[u8], path: &[c_char], suffix: &[u8]) {
+        self.put(prefix);
+        self.path(path);
+        self.put(suffix);
+        self.put(b"\0");
     }
 
     fn field(&mut self, value: &core::ffi::CStr, limit: usize) {
@@ -681,7 +697,7 @@ fn build_connect(
     packet: &mut [u8; CONNECT_MAX], name: &core::ffi::CStr, spectator: &core::ffi::CStr,
     portals: c_int, class: c_int, colors: c_int,
 ) -> usize {
-    let mut out = ConnectWriter { buf: packet, len: 0 };
+    let mut out = ByteWriter { buf: packet, len: 0 };
     let (top, bottom) = color_components(colors);
     out.put(b"\xff\xff\xff\xffconnect ");
     out.number(portals);
@@ -704,7 +720,7 @@ fn build_connect(
 
 #[forbid(unsafe_code)]
 fn connect_notice(buf: &mut [u8; CONNECT_MAX], address: &core::ffi::CStr, loading: Option<c_int>) {
-    let mut out = ConnectWriter { buf, len: 0 };
+    let mut out = ByteWriter { buf, len: 0 };
     out.put(b"Connecting to ");
     if loading.is_none() { out.put(b"HexenWorld server "); }
     out.put(address.to_bytes());
