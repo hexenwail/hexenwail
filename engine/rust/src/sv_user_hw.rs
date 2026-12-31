@@ -22,7 +22,7 @@ use crate::pmove::{movevars, onground, pmove, realtime, waterlevel, watertype, P
 use crate::pmovetst::player_mins;
 use crate::sv_buttons::Buttons;
 use crate::vm_callback::{execute, VmResult};
-use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree::Bounds, AreaNode};
+use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree, tree::Bounds, AreaNode};
 use crate::world_hull::{facts, v};
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
@@ -262,71 +262,70 @@ unsafe fn think(function: c_int, name: *const c_char) -> VmResult<()> {
 /// of valid edicts and valid BSP model indices. The server thread owns
 /// pmove, and at least one physent slot remains on entry.
 unsafe fn add_links_to_pmove(node: *mut AreaNode, bounds: &Bounds, player: c_int) {
-    // SAFETY: the world layout describes these edicts. The node contains
-    // the sentinel for this circular list, not itself an edict link.
-    let f = unsafe { facts() };
-    let head = unsafe { &raw mut (*node).solid_edicts };
-    let mut link = unsafe { (*head).next };
-    while link != head {
-        // SAFETY: every non-sentinel link is embedded in a live edict.
-        let ent = unsafe { edict_from_area(link) };
-        link = unsafe { (*link).next };
-        if unsafe { ent == sv_player || *v(ent, f.v_owner).cast::<c_int>() == player } {
-            continue;
-        }
-        // SAFETY: the world layout supplies the solid float offset.
-        let solid = unsafe { *v(ent, f.v_solid) };
-        let bsp = solid == f.solid_bsp as f32;
-        if !bsp && solid != target().solid_bbox as f32
-            && solid != target().solid_slidebox as f32
-        {
-            continue;
-        }
-        // SAFETY: the linked edict has initialized absolute bounds.
-        if !unsafe { abs_bounds(ent) }.overlaps(bounds) {
-            continue;
-        }
+    struct BudgetExhausted;
 
-        // SAFETY: entry and traversal enforce the fixed physent budget.
-        // Keep only a raw slot address across the edict-number lookup.
-        let pe = unsafe { &raw mut pmove.physents[pmove.numphysent as usize] };
-        unsafe {
-            pmove.numphysent += 1;
-            (*pe).origin = *v(ent, f.v_origin).cast::<Vec3>();
-            (*pe).angles = *v(ent, f.v_angles).cast::<Vec3>();
-            (*pe).info = NUM_FOR_EDICT(ent);
-        }
-        if bsp {
-            // SAFETY: a linked BSP edict names a live model table entry.
-            let index = unsafe { cvt_c(*v(ent, f.v_modelindex)) };
-            unsafe { (*pe).model = *World_SvModels().wrapping_offset(index as isize) };
-        } else {
-            // SAFETY: copy the box vectors into the reserved pmove slot.
+    // Process node's edicts and recurse children using tree::walk with high-first order
+    let result: Result<(), BudgetExhausted> = tree::walk(node, &mut |n| {
+        // Process edicts in this node (identical to original)
+        let f = unsafe { facts() };
+        let head = unsafe { &raw mut (*n).solid_edicts };
+        let mut link = unsafe { (*head).next };
+        while link != head {
+            // SAFETY: every non-sentinel link is embedded in a live edict.
+            let ent = unsafe { edict_from_area(link) };
+            link = unsafe { (*link).next };
+            if unsafe { ent == sv_player || *v(ent, f.v_owner).cast::<c_int>() == player } {
+                continue;
+            }
+            // SAFETY: the world layout supplies the solid float offset.
+            let solid = unsafe { *v(ent, f.v_solid) };
+            let bsp = solid == f.solid_bsp as f32;
+            if !bsp && solid != target().solid_bbox as f32
+                && solid != target().solid_slidebox as f32
+            {
+                continue;
+            }
+            // SAFETY: the linked edict has initialized absolute bounds.
+            if !unsafe { abs_bounds(ent) }.overlaps(bounds) {
+                continue;
+            }
+
+            // SAFETY: entry and traversal enforce the fixed physent budget.
+            // Keep only a raw slot address across the edict-number lookup.
+            let pe = unsafe { &raw mut pmove.physents[pmove.numphysent as usize] };
             unsafe {
-                (*pe).model = core::ptr::null();
-                (*pe).mins = *v(ent, f.v_mins).cast::<Vec3>();
-                (*pe).maxs = *v(ent, f.v_maxs).cast::<Vec3>();
+                pmove.numphysent += 1;
+                (*pe).origin = *v(ent, f.v_origin).cast::<Vec3>();
+                (*pe).angles = *v(ent, f.v_angles).cast::<Vec3>();
+                (*pe).info = NUM_FOR_EDICT(ent);
+            }
+            if bsp {
+                // SAFETY: a linked BSP edict names a live model table entry.
+                let index = unsafe { cvt_c(*v(ent, f.v_modelindex)) };
+                unsafe { (*pe).model = *World_SvModels().wrapping_offset(index as isize) };
+            } else {
+                // SAFETY: copy the box vectors into the reserved pmove slot.
+                unsafe {
+                    (*pe).model = core::ptr::null();
+                    (*pe).mins = *v(ent, f.v_mins).cast::<Vec3>();
+                    (*pe).maxs = *v(ent, f.v_maxs).cast::<Vec3>();
+                }
+            }
+            if unsafe { pmove.numphysent == MAX_PHYSENTS as c_int } {
+                return Err(BudgetExhausted);
             }
         }
-        // SAFETY: we own the physent count for the traversal.
-        if unsafe { pmove.numphysent == MAX_PHYSENTS as c_int } {
-            return;
-        }
-    }
 
-    // SAFETY: the tree stays initialized throughout physent collection.
-    let Some(plane) = (unsafe { split(node) }) else { return };
-    let [high, low] = plane.sides(bounds.min[plane.axis], bounds.max[plane.axis]);
-    if let Some(child) = high {
-        // SAFETY: the child is live and a slot remains.
-        unsafe { add_links_to_pmove(child, bounds, player) };
-    }
-    if let Some(child) = low {
-        // SAFETY: the high child may have consumed the last slot.
-        if unsafe { pmove.numphysent < MAX_PHYSENTS as c_int } {
-            unsafe { add_links_to_pmove(child, bounds, player) };
-        }
-    }
+        // SAFETY: the tree stays initialized throughout physent collection.
+        // Preserve high-first order: walk recurses back subtree first, then
+        // continues with front; return [low, high] so high is visited first.
+        let Some(plane) = (unsafe { split(n) }) else { return Ok([None, None]) };
+        let [high, low] = plane.sides(bounds.min[plane.axis], bounds.max[plane.axis]);
+        Ok([low, high])
+    });
+
+    // Ignore BudgetExhausted; traversal stops naturally when budget is exceeded.
+    let _ = result;
 }
 
 /// # Safety

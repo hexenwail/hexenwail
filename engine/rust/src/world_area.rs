@@ -111,7 +111,7 @@ pub(crate) mod tree {
 
     /// Visit the node before deciding which sides still intersect. Both
     /// server walks descend child 1 first, then tail-recurse on child 0.
-    #[cfg(feature = "world_link")]
+    // Available for all server walks: world_link, world_move, sv_user_hw
     pub(crate) fn walk<N: Copy, E>(
         mut node: N, visit: &mut impl FnMut(N) -> Result<[Option<N>; 2], E>,
     ) -> Result<(), E> {
