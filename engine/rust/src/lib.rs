@@ -312,6 +312,9 @@ pub(crate) mod libc_ffi {
         pub fn NET_IsLocalConnection(sock: *mut u8) -> c_int;
         pub fn NET_MaxUnreliableMessage(sock: *mut u8) -> c_int;
         pub fn Sys_CheckSDL();
+        pub fn COM_ValidateByteorder();
+        pub fn SV_Frame(dt: f32);
+        pub fn NET_CheckReadTimeout(sec: core::ffi::c_long, usec: core::ffi::c_long) -> c_int;
         pub fn SCR_LoadingTick();
         pub fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> c_int;
         pub fn Host_ClearMemory();
