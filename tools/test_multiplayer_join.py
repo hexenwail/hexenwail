@@ -143,7 +143,6 @@ unsafe extern "C" fn CL_AutoProtocolFallback(force: i32) -> i32 {
 }
 use core::ffi::c_char;
 const MAX_QPATH: usize = 64;
-const PRINT_NORMAL: u32 = 0;
 type VmResult<T> = Result<T, ()>;
 unsafe fn dedicated() -> bool { cls.state == 0 }
 fn status(code: i32) -> VmResult<()> { if code == 0 { Ok(()) } else { Err(()) } }
@@ -175,7 +174,6 @@ extern "C" {
     fn Host_TryLoadingStatus(text: *const c_char) -> i32;
     #[link_name = "snprintf"] fn q_snprintf(dst: *mut c_char, n: usize, fmt: *const c_char, ...) -> i32;
     fn CL_Disconnect();
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     #[link_name = "copy_name"] fn q_strlcpy(dst: *mut c_char, src: *const c_char, n: usize);
 }
 unsafe fn disconnect() -> VmResult<()> { invoke(CL_Disconnect) }
@@ -227,9 +225,9 @@ int Host_TryNetConnect(const char *h, void **socket) {
 int Host_TryHWConnect(const char *h, int *connected) {
     hw_calls++; q_strlcpy(last_hw,h,sizeof(last_hw)); *connected=hw_result; return 0;
 }
-static int world, stage;
+static int world, stage, close_channel, cancel_shownet, shownet_lines;
 void R_UpdateParticles(void) { stage = 0; }
-void HWCL_Frame(void) { stage = 1; }
+void HWCL_Frame(void) { stage = 1; if (close_channel) world = 0; }
 qboolean HWCL_Active(void) { return world; }
 void HWCL_ApplyState(void) { assert(stage==2); stage=3; }
 void HWCL_LinkPackedProjectiles(void) { assert(stage==4); stage=5; }
@@ -256,7 +254,6 @@ void CL_DemoKeyframe(void) {}	/* demo rewind keyframes, #76 */
 static void Host_Propagate(int failed) { if (failed) longjmp(abort_join,1); }
 static void CL_ReadFromServer(void) { Host_Propagate(frame()); }
 static void CL_EstablishConnection(const char *host) { Host_Propagate(join(host)); }
-void CON_Printf(unsigned flags, const char *fmt,...) { (void)flags; (void)fmt; }
 static int cancel_connected, cancel_wait, cancel_fallback, local_socket, waits;
 int Host_TryConnected(const char *name) {
     assert(!strcmp(name,last_net));
@@ -268,6 +265,11 @@ int Host_TryWaitingForServer(void) {
     return cancel_wait;
 }
 int Host_TryPacketPrint(const char *text) {
+    if (!strcmp(text, "\n")) {
+        assert(stage==1 && !world && readpos);
+        shownet_lines++;
+        return cancel_shownet;
+    }
     assert(!cl_auto_h2_pending && !hw_calls);
     assert(!strcmp(text, net_connect_no_response ? "No Hexen II response; trying HexenWorld...\n" :
         "Hexen II accepted but sent no signon data; trying HexenWorld...\n"));
@@ -280,6 +282,7 @@ static void reset(void) {
     cls.state = ca_disconnected;
     memset(reads,0,sizeof(reads)); readpos=parse_signon=0;
     net_calls=hw_calls=disconnects=0; realtime=100; cl_shownet.integer=0;
+    close_channel=cancel_shownet=shownet_lines=0;
     net_result=0; hw_result=1; net_connect_no_response=0; m_return_onerror=1;
     cancel_connected=cancel_wait=cancel_fallback=local_socket=waits=0;
     cl_auto_h2_pending=false;
@@ -375,6 +378,18 @@ int main(void) {
     reads[0]=1; reads[1]=-1; parse_signon=1; cl_auto_h2_pending=true;
     if (!setjmp(abort_join)) { CL_ReadFromServer(); assert(0); }
     assert(!hw_calls && !cl_auto_h2_pending);
+    reset(); cls.state=ca_connected; cls.netcon=&cls; cl_shownet.integer=1;
+    cancel_shownet=1;
+    assert(frame() && stage==1 && shownet_lines==1 && readpos==1);
+    reset(); cls.state=ca_connected; cls.netcon=&cls; cl_shownet.integer=1;
+    CL_ReadFromServer();
+    assert(stage==10 && shownet_lines==1 && readpos==1);
+    reset(); world=1; close_channel=1;
+    CL_ReadFromServer();
+    assert(!world && stage==1 && !readpos);
+    reset(); world=1; cls.state=ca_connected; cls.netcon=&cls; cl_shownet.integer=1;
+    CL_ReadFromServer();
+    assert(stage==10 && !readpos && !shownet_lines);
     reset(); world=1; cancel_trail=1;
     if (!setjmp(abort_join)) { CL_ReadFromServer(); assert(0); }
     assert(stage==4); /* no projectiles, effects or stats after a failed trail */

@@ -3120,7 +3120,7 @@ def source_checks(s):
             errs.append("cl_effect.rs: begin_effect must hand a started HexenWorld effect to CL_Muzzle_NewHWEffect")
         if ef.count("CL_Muzzle_HWEffectMoved(idx, ent);") != 3:
             errs.append("cl_effect.rs: turns, drill and bolt updates must each drop a slide the server moves")
-        hwb = cm[cm.index("if unsafe { HWCL_Active() } != 0 {"):cm.index("return Ok(unsafe { present(true)? });")]
+        hwb = cm[cm.index("if unsafe { HWCL_Active() } != 0 {"):cm.index("advance_time()?")]
         if "crate::cl_muzzle::acknowledge(HWCL_IncomingAcknowledged(), crate::cl_init::cl_muzzle_hw.integer != 0, crate::host_frame::realtime);" not in hwb:
             errs.append("CL_ReadFromServer must report the HexenWorld ack to cl_muzzle")
         if not re.search(r"invoke\(CL_UpdateEffects\)\?;\s+invoke\(CL_Muzzle_ApplyEffects\)\?;", cm):
