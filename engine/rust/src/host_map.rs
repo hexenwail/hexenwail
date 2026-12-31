@@ -17,7 +17,7 @@ use crate::vm_callback::invoke;
 use crate::vm_callback::VmResult;
 use core::ffi::c_char;
 use core::ptr::null;
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, Key_SetDest, SCR_BeginLoadingPlaque};
 
 #[cfg(not(feature = "h2ded_target"))]
 use crate::client_static::cls;
@@ -28,8 +28,6 @@ extern "C" {
 
 #[cfg(not(feature = "h2ded_target"))]
 extern "C" {
-    fn Key_SetDest(dest: i32);
-    fn SCR_BeginLoadingPlaque();
     fn SCR_SetLoadingStatus(format: *const c_char, ...);
     static mut cl_playerclass: crate::cvar::CvarC;
     static mut loading_stage: i32;
