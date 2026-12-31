@@ -888,8 +888,8 @@ pub struct CommandFields {
 pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &CommandFields) -> c_int {
     extern "C" {
         fn Host_TryHWRestartHandshake() -> c_int;
-        fn HWCL_Active() -> c_int;
     }
+    use crate::libc_ffi::HWCL_Active;
     loop {
         let mut command = -1;
         // SAFETY: only the address table survives checked calls. A handler
