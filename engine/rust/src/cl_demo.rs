@@ -772,8 +772,8 @@ extern "C" {
     fn R_ClearParticles();
     fn COM_AddExtension(path: *mut c_char, ext: *const c_char, cap: usize);
     fn COM_StripExtension(path: *const c_char, dst: *mut c_char, cap: usize);
-    fn COM_SkipPath(path: *const c_char) -> *const c_char;
 }
+use crate::libc_ffi::COM_SkipPath;
 
 #[derive(Debug)]
 pub(crate) enum Failure {
