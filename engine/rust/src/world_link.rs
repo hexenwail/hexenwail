@@ -57,13 +57,9 @@ use crate::print_flags::PRINT_NORMAL;
 
 extern "C" {
     fn World_SvWorldModel() -> *mut u8;
-    fn World_SvTime() -> f64;
-    fn World_GlobalSelf() -> *mut c_int;
-    fn World_GlobalOther() -> *mut c_int;
-    fn World_GlobalTime() -> *mut f32;
 
 }
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
 
 pub(crate) use crate::vm_callback::{execute, VmResult};
 

@@ -81,13 +81,11 @@ extern "C" {
     fn Phys_EdictSize() -> c_int;
     fn Phys_NumEdicts() -> c_int;
 
-    fn World_GlobalOther() -> *mut c_int;
-    fn World_GlobalTime() -> *mut f32;
 
 }
 use crate::libc_ffi::{abort, CON_Printf, NUM_FOR_EDICT, PR_GetString};
 
-use crate::libc_ffi::{World_GlobalSelf, World_SvTime};
+use crate::libc_ffi::{World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
     fn Phys_MaxClients() -> c_int;

@@ -235,6 +235,8 @@ pub(crate) mod libc_ffi {
         pub fn EDICT_NUM(n: c_int) -> *mut u8;
         pub fn World_SvTime() -> f64;
         pub fn World_GlobalSelf() -> *mut c_int;
+        pub fn World_GlobalOther() -> *mut c_int;
+        pub fn World_GlobalTime() -> *mut f32;
         pub fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
         pub fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
         pub fn PR_SetEngineString(s: *const c_char) -> c_int;
