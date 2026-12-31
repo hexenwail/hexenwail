@@ -3254,8 +3254,8 @@ mod live {
         fn R_LavaSplash(org: *mut Vec3);
         fn R_TeleportSplash(org: *mut Vec3);
         fn R_GetPimpFlags(ent: *mut u8, glow: *mut *const [f32; 10]) -> i32;
-        fn rand() -> i32;
     }
+    use crate::c_rand as rand;
     crate::vm_export!(CL_ParseTEnt, CL_TryParseTEnt, parse());
 
     /// # Safety
