@@ -58,7 +58,7 @@ mutants=(
 	'ADAPTER|load bad type leaves the file open|s/fclose \(fh\);/if (result.status != SV_EFFECT_BAD_TYPE) fclose (fh);/'
 	'KILL|multieffect ids off by one|s/count\.wrapping_sub\(1\)/count/'
 	'SAVE|save counts each slot twice|s/            count \+= 1;/            count += 2;/'
-	'KILL|teleporter body without its skin|s/msg\.float\(e\.get\(f\.fields\.teleporter_skinnum\)\);//'
+	'WIRE|teleporter body without its skin|s/self\.float\(e\.get\(f\.teleporter_skinnum\)\);//'
 	'KILL|expire_time may round to sv.time (#1156)|s/if t as c_double <= now \{\n            t = next_up\(t\);\n        \}//'
 	'KILL|expire_time stepped down, not up (#1156)|s/f32::from_bits\(if x > 0\.0 \{ bits \+ 1 \} else \{ bits - 1 \}\)/f32::from_bits(if x > 0.0 { bits - 1 } else { bits + 1 })/'
 	'KILL|multieffect slot not cleared (#1156)|s/e\.clear\(\);//'

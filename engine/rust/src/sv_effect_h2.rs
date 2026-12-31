@@ -143,8 +143,6 @@ use core::ptr;
 
 #[path = "sv_effect_kinds.rs"]
 mod kinds;
-#[path = "sv_effect_wire.rs"]
-mod wire;
 
 use self::init::{EffectStatus, Params};
 use self::kinds::{common_flash as flash, common_smoke_qc as smoke_qc, *};
@@ -259,6 +257,8 @@ fn byte_f(f: f32) -> u8 {
     cvt_c(f) as u8
 }
 
+#[path = "sv_effect_wire.rs"]
+mod wire;
 #[path = "sv_effect_init.rs"]
 mod init;
 #[path = "sv_effect_save.rs"]
@@ -304,7 +304,6 @@ mod logic {
         let f = facts();
         msg.header(f.msg_start_effect, idx, e.get(f.fields.kind));
         match e.get(f.fields.kind) {
-            CE_RAIN => msg.rain(e),
             CE_SNOW => {
                 msg.coords(e.get(f.fields.rain_min_org));
                 msg.coords(e.get(f.fields.rain_max_org));
@@ -319,21 +318,13 @@ mod logic {
                     msg.angle(angle);
                 }
             }),
-            CE_QUAKE => msg.quake(e),
             smoke!() => {
                 msg.smoke(e);
                 if protocol() > f.raven_111 {
                     msg.float(e.get(f.fields.smoke_frame));
                 }
             }
-            explosion!() | flash!() => msg.coords(e.get(f.fields.smoke_origin)),
-            CE_RIDER_DEATH => msg.coords(e.get(f.fields.rd_origin)),
-            CE_TELEPORTERPUFFS => msg.coords(e.get(f.fields.teleporter_origin)),
-            CE_TELEPORTERBODY => {
-                msg.motion(e, f.fields.teleporter_origin, f.fields.teleporter_velocity);
-                msg.float(e.get(f.fields.teleporter_skinnum));
-            }
-            CE_BONESHARD | CE_BONESHRAPNEL => msg.spinning_missile(e),
+            CE_BONESHARD => msg.spinning_missile(e),
             CE_GRAVITYWELL => {
                 msg.coords(e.get(f.fields.rd_origin));
                 msg.short(e.get(f.rd_color));
@@ -345,7 +336,7 @@ mod logic {
                 msg.coords(e.get(f.chunk_src_vel));
                 msg.byte(e.get(f.chunk_num_chunks) as c_int);
             }
-            _ => return EffectStatus::BadSend,
+            kind => return msg.common_payload(e, kind),
         }
         EffectStatus::Ok
     }

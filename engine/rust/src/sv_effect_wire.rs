@@ -178,7 +178,7 @@ impl Message {
 
 #[forbid(unsafe_code)]
 mod encode {
-    use super::*;
+    use super::super::*;
 
     impl Message {
         pub(in super::super) fn header(self, opcode: c_int, idx: c_int, kind: c_int) {
@@ -199,7 +199,27 @@ mod encode {
             }
         }
 
-        pub(in super::super) fn rain(self, e: Effect) {
+        // The caller selects the kind: H2 rereads the slot after writing the
+        // header, while HW keeps the original kind across message writes.
+        pub(in super::super) fn common_payload(self, e: Effect, kind: c_int) -> EffectStatus {
+            let f = &facts().fields;
+            match kind {
+                CE_RAIN => self.rain(e),
+                CE_QUAKE => self.quake(e),
+                explosion!() | flash!() => self.coords(e.get(f.smoke_origin)),
+                CE_RIDER_DEATH => self.coords(e.get(f.rd_origin)),
+                CE_TELEPORTERPUFFS => self.coords(e.get(f.teleporter_origin)),
+                CE_TELEPORTERBODY => {
+                    self.motion(e, f.teleporter_origin, f.teleporter_velocity);
+                    self.float(e.get(f.teleporter_skinnum));
+                }
+                CE_BONESHRAPNEL => self.spinning_missile(e),
+                _ => return EffectStatus::BadSend,
+            }
+            EffectStatus::Ok
+        }
+
+        fn rain(self, e: Effect) {
             let f = &facts().fields;
             self.coords(e.get(f.rain_min_org));
             self.coords(e.get(f.rain_max_org));
@@ -221,7 +241,7 @@ mod encode {
             self.byte(e.get(f.fountain_cnt));
         }
 
-        pub(in super::super) fn quake(self, e: Effect) {
+        fn quake(self, e: Effect) {
             let f = &facts().fields;
             self.coords(e.get(f.quake_origin));
             self.float(e.get(f.quake_radius));

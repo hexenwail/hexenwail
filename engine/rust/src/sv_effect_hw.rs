@@ -142,8 +142,6 @@ use core::ptr;
 
 #[path = "sv_effect_kinds.rs"]
 mod kinds;
-#[path = "sv_effect_wire.rs"]
-mod wire;
 
 use self::init::{EffectStatus, Params};
 use self::kinds::*;
@@ -277,6 +275,8 @@ macro_rules! missile {
     };
 }
 
+#[path = "sv_effect_wire.rs"]
+mod wire;
 /// SV_seedrand's state, set by SV_setseed (PF_setseed).
 static mut RANDOMSEED: c_uint = 0;
 /// The slots of the last multieffect and how many SV_GetMultiEffectId has
@@ -371,18 +371,9 @@ mod logic {
         msg.header(f.start_effect, idx, kind);
 
         match kind {
-            CE_RAIN => msg.rain(e),
             CE_FOUNTAIN => msg.fountain(e, |angle| msg.angle(angle)),
-            CE_QUAKE => msg.quake(e),
             smoke!() => msg.smoke(e),
-            explosion!() | flash!() => msg.coords(e.get(f.fields.smoke_origin)),
-            CE_RIDER_DEATH => msg.coords(e.get(f.fields.rd_origin)),
-            CE_TELEPORTERPUFFS => msg.coords(e.get(f.fields.teleporter_origin)),
-            CE_TELEPORTERBODY => {
-                msg.motion(e, f.fields.teleporter_origin, f.fields.teleporter_velocity);
-                msg.float(e.get(f.fields.teleporter_skinnum));
-            }
-            CE_BONESHRAPNEL | CE_HWBONEBALL => msg.spinning_missile(e),
+            CE_HWBONEBALL => msg.spinning_missile(e),
             missile!() => msg.motion(e, f.fields.missile_origin, f.fields.missile_velocity),
             CE_HWDRILLA => {
                 msg.coords(e.get(f.fields.missile_origin));
@@ -418,7 +409,7 @@ mod logic {
                 msg.byte(e.get(f.xbow_activebolts));
                 turned_bolts(msg, e);
             }
-            _ => return EffectStatus::BadSend,
+            _ => return msg.common_payload(e, kind),
         }
 
         EffectStatus::Ok

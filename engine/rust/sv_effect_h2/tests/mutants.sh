@@ -18,10 +18,11 @@ here=$crate/sv_effect_h2/tests
 host="$crate/src/sv_effect_h2.rs"
 init="$crate/src/sv_effect_init.rs"
 save="$crate/src/sv_effect_save.rs"
+wire="$crate/src/sv_effect_wire.rs"
 casts="$crate/src/c_cast.rs"
 # The host owns fclose; the isolated replay performs that handoff in finish_file.
 replay="$here/scenarios.c"
-sources=("$host" "$init" "$save" "$casts" "$replay")
+sources=("$host" "$init" "$save" "$wire" "$casts" "$replay")
 for file in "${sources[@]}"; do cp "$file" "$work/"; done
 restore() {
 	for file in "${sources[@]}"; do cp "$work/${file##*/}" "$file"; done
@@ -64,7 +65,7 @@ mutants=(
 	'INIT|rain color saturates|s/e\.set\(f\.rain_color, cvt_c\(p\.float\(5\)\)\);/e.set(f.rain_color, p.float(5) as c_int);/'
 	'KILL|effect type saturates|s/let effect = byte_f\(p\.float\(0\)\);/let effect = p.float(0) as u8;/'
 	'SAVE|load does not clear the table|s/table\.clear\(\);//'
-	'KILL|teleporter body skin not sent|s/msg\.float\(e\.get\(f\.fields\.teleporter_skinnum\)\);//'
+	'WIRE|teleporter body skin not sent|s/self\.float\(e\.get\(f\.teleporter_skinnum\)\);//'
 	'INIT|bad starteffect type claims its slot (#1158)|s/if !fill\(/e.set(facts().fields.kind, kind);\n        if !fill(/'
 	'INIT|bad starteffect type sets the return (#1158)|s/if !fill\(/p.result(idx as c_float);\n        if !fill(/'
 	'SAVE|a repeated load index keeps the old slot (#1158)|s/e\.clear\(\);//'
@@ -88,6 +89,7 @@ for i in "${!mutants[@]}"; do
 	if [ "$kind" = REPLAY ]; then src=$replay; fi
 	if [ "$kind" = SAVE ]; then src=$save; fi
 	if [ "$kind" = INIT ]; then src=$init; fi
+	if [ "$kind" = WIRE ]; then src=$wire; fi
 	if [ "$kind" = CAST ]; then src=$casts; fi
 	orig="$work/${src##*/}"
 	perl -0pi -e "$subst" "$src"
