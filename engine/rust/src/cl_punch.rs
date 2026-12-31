@@ -8,7 +8,7 @@
 
 use crate::{cl_storage::cl, host_frame::host_frametime};
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 // [current, previous], shared with Hexen II clientdata and demo rewind.
 #[no_mangle]
 pub static mut v_punchangles: [Vec3; 2] = [[0.0; 3]; 2];

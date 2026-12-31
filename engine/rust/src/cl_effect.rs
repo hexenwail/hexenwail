@@ -217,7 +217,7 @@ mod live {
     static mut EFFECT_ENTITIES: [RenderEntity; ENTITY_COUNT] = unsafe { zeroed() };
     static mut USED: Slots = [0; 8];
     use crate::server_client_h2::map::effect_types::{Effect, Xbow};
-    type Vec3 = [f32; 3];
+    use crate::Vec3;
 
     struct Volley {
         origin: Vec3,

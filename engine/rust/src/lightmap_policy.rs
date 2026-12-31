@@ -97,7 +97,7 @@ pub unsafe extern "C" fn R_AnimateLight() {
     animate(styles, values, time, flat, lerp);
 }
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 type Entity = *const u8;
 type Bits = [u32; 4];
 

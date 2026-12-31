@@ -17,7 +17,7 @@ use crate::server_client_h2::map::{MAX_CLIENT_STATES, MAX_EDICTS, MAX_MODELS, MA
 use core::ffi::c_char;
 use core::mem::{align_of, size_of, zeroed};
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 #[cfg(not(feature = "platform_web_soft"))]
 #[repr(C)]

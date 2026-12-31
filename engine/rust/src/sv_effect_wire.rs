@@ -19,7 +19,7 @@ use super::facts;
 use crate::msg_io::{MSG_WriteAngle, MSG_WriteByte, MSG_WriteCoord, MSG_WriteFloat, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
 
-pub(super) type Vec3 = [f32; 3];
+pub(super) use crate::Vec3;
 
 /// sv_effect_target.h's sv_effect_runtime_t, shared by both server adapters.
 #[repr(C)]

@@ -5,7 +5,7 @@
 // Copyright (C) 2026 Hexenwail contributors.
 // H2/HW VM vector builtins, client effects, streams and HW crossbow impacts.
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 
 pub(crate) fn horizontal_root(d: f32) -> f32 {

@@ -11,7 +11,7 @@
 use crate::stream_kind::*;
 use core::{mem::zeroed, ptr};
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 type Models = [*mut u8; 4];
 
 struct Stream {
