@@ -4967,9 +4967,7 @@ unsafe fn reset_client() -> crate::vm_callback::VmResult<()> {
     #[cfg(not(feature = "engine_storage"))]
     use crate::vm_callback::invoke;
     #[cfg(not(feature = "engine_storage"))]
-    extern "C" {
-        fn CL_Disconnect();
-    }
+    use crate::libc_ffi::CL_Disconnect;
     #[cfg(feature = "engine_storage")]
     {
         // SAFETY: The current game is still mounted. Each host operation

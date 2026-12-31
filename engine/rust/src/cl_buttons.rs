@@ -22,9 +22,8 @@ extern "C" {
 use core::ffi::c_char;
 
 use crate::libc_ffi::atoi;
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, Key_GetDest};
 extern "C" {
-    fn Key_GetDest() -> i32;
     fn V_StartPitchDrift();
     fn CL_Muzzle_Attack();
     static mut freelook: CvarC;
