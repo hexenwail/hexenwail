@@ -253,8 +253,6 @@ extern int HWCL_TryReadFixedBeam (int type, double now, double dt, int (*draw)(v
 _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 &&
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
 _Static_assert (HWM_ARROWHIT == 4 && HWM_WHTSMK1 == 5, "cl_tent.rs crossbow layers");
-extern int HWCL_TryReadCrossbowHit (int (*point)(vec3_t), int (*byte_read)(void),
-		double now, int (*draw)(void));
 
 #ifdef GLQUAKE
 _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 &&
@@ -361,8 +359,6 @@ _Static_assert (THINGTYPE_ICE == 18 && THINGTYPE_ACID == 21 && THINGTYPE_METEOR 
 		"cl_tent.rs impact materials");
 
 _Static_assert (HWM_SM_EXPLD == 1 && HWM_GHOST == 46 && HWM_BONESHRD == 47, "cl_tent.rs bone models");
-extern int HWCL_TryReadBoneHit (int type, int (*point)(vec3_t),
-		int (*byte_read)(void), int (*draw)(void), double now);
 
 extern int HWCL_TryMeteorWave (const hwcl_explosion_t *emitter,
 		double now, double dt, int (*draw)(void));
@@ -389,7 +385,6 @@ void HWCL_UpdateShot (hwcl_explosion_t *ex)
 _Static_assert (HWTE_HWRAVENDIE == 38 && HWTE_HWRAVENEXPLODE == 39, "cl_tent.rs raven packets");
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_REDSMK1 == 6 && HWS_RAVENDIE == 8 && HWS_RAVENGO == 9,
 		"cl_tent.rs raven smoke and sounds");
-extern int HWCL_TryReadRavenSmoke (int type, double now, int (*point)(vec3_t));
 
 _Static_assert (MLS_ABSLIGHT == 7, "cl_tent.rs lit sprites");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_SM_EXPLD == 1 && HWM_BG_EXPLD == 2,
@@ -461,8 +456,6 @@ extern int HWCL_TryStepMeteor (hwcl_explosion_t *ex, double dt,
 _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
-extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
-		int (*draw)(void));
 
 static int HWCL_StepMeteor (hwcl_explosion_t *ex, double dt, int (*empty)(vec3_t))
 {
@@ -476,16 +469,12 @@ void HWCL_MeteorBlastThink (hwcl_explosion_t *ex)
 
 _Static_assert (HWTE_DRILLA_EXPLODE == 47 && HWTE_BIGGRENADE == 33 && HWTE_AXE_BOUNCE == 51 &&
 		HWM_SPARK == 53 && HWS_AXEBOUNCE == 18 && HWS_EXPLODE == 4, "cl_tent.rs point impacts");
-extern int HWCL_TryPointImpact (int type, double now, int (*point)(vec3_t));
+extern int HWCL_TryReadFixedHit (int type, double now, double dt, int (*draw)(void));
 
 _Static_assert (HWTE_FIREWALL_IMPACT == 66 && HWM_FBOOM == 73 && HWS_FLAMEEND == 29,
 		"cl_tent.rs firewall impact");
-extern int HWCL_TryReadFlameImpact (double now, double dt, int (*point)(vec3_t),
-		int (*draw)(void));
 
 _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
-extern int HWCL_TryReadHitLayers (int type, double now, double dt, int (*point)(vec3_t), int (*byte_read)(void),
-		int (*draw)(void));
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
@@ -505,35 +494,27 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_DRILLA_EXPLODE:
 	case HWTE_BIGGRENADE:
 	case HWTE_AXE_BOUNCE:
-		Host_Propagate (HWCL_TryPointImpact (type, cl.time, HWCL_ReadTEntPoint));
+	case HWTE_XBOWHIT:
+	case HWTE_HWBONEPOWER:
+	case HWTE_HWBONERIC:
+	case HWTE_HWRAVENDIE:
+	case HWTE_HWRAVENEXPLODE:
+	case HWTE_HWBONEPOWER2:
+	case HWTE_ICEHIT:
+	case HWTE_METEORHIT:
+	case HWTE_AXE_EXPLODE:
+	case HWTE_TIME_BOMB:
+	case HWTE_PURIFY2_EXPLODE:
+	case HWTE_ACIDBLOB:
+	case HWTE_ACIDBALL:
+	case HWTE_FIREWALL_IMPACT:
+		Host_Propagate (HWCL_TryReadFixedHit (type, cl.time, host_frametime, rand));
 		return;
 
 	case HWTE_CHUNK:
 	case HWTE_CHUNK2:
 		Host_Propagate (HWCL_TryReadChunks (type, HWCL_ReadTEntPoint,
 				MSG_ReadByte, cl.time, 1.0 / RAND_MAX, rand));
-		return;
-
-	case HWTE_XBOWHIT:
-		Host_Propagate (HWCL_TryReadCrossbowHit (HWCL_ReadTEntPoint, MSG_ReadByte,
-				cl.time, rand));
-		return;
-
-	case HWTE_HWBONEPOWER:
-	case HWTE_HWBONERIC:
-		Host_Propagate (HWCL_TryReadBoneHit (type, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand, cl.time));
-		return;
-
-	case HWTE_HWRAVENDIE:
-	case HWTE_HWRAVENEXPLODE:
-		Host_Propagate (HWCL_TryReadRavenSmoke (type, cl.time, HWCL_ReadTEntPoint));
-		return;
-
-	case HWTE_HWBONEPOWER2:
-	case HWTE_ICEHIT:
-		Host_Propagate (HWCL_TryReadHitLayers (type, cl.time, host_frametime, HWCL_ReadTEntPoint, MSG_ReadByte,
-				rand));
 		return;
 
 	case HWTE_ICESTORM:
@@ -557,16 +538,6 @@ static void HWCL_TEntEffect (int type)
 				q_sincosdeg));
 		return;
 
-
-	case HWTE_METEORHIT:
-	case HWTE_AXE_EXPLODE:
-	case HWTE_TIME_BOMB:
-	case HWTE_PURIFY2_EXPLODE:
-	case HWTE_ACIDBLOB:
-	case HWTE_ACIDBALL:
-		Host_Propagate (HWCL_TryReadBlastImpact (type, cl.time, host_frametime, HWCL_ReadTEntPoint,
-				rand));
-		return;
 
 	case HWTE_PLAYER_DEATH:
 		Host_Propagate (HWCL_TryReadGibs (HWCL_ReadCoords, MSG_ReadByte, MSG_ReadShort,
@@ -596,11 +567,6 @@ static void HWCL_TEntEffect (int type)
 				MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK, AngleVectors,
 				CL_AllocDlight, rand, cl.time,
 				HWCL_TEntEmpty));
-		return;
-
-	case HWTE_FIREWALL_IMPACT:
-		Host_Propagate (HWCL_TryReadFlameImpact (cl.time, host_frametime, HWCL_ReadTEntPoint,
-				rand));
 		return;
 
 	case HWTE_BLOODRAIN:

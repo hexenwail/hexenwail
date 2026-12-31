@@ -193,8 +193,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_BuildSignon \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
-                       HWCL_TryReadCrossbowHit \
-                       HWCL_TryReadHitLayers \
+                       HWCL_TryReadFixedHit \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_TryReadShot \
                        HWCL_TryReadPurifyImpact \
@@ -202,12 +201,9 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryReadBeam \
                        HWCL_TryStepChunk \
                        HWCL_RetireDownload \
-                       HWCL_TryReadBlastImpact \
                        HWCL_TryReadChunks \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_TryReadFixedBeam \
-                       HWCL_TryReadFlameImpact \
-                       HWCL_TryPointImpact \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryReadMissileFlash HWCL_TryReadTeleport \
                        HWCL_TryPrecacheTEntSounds \
@@ -217,7 +213,6 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
                        HWCL_TryGrenadeSound HWCL_TryGrenadePieces \
                        HWCL_TryMeteorWave HWCL_TryStepMeteor \
-                       HWCL_TryReadRavenSmoke \
                        HWCL_TEntRoute \
                        HWCL_TryReadImpact \
                        HWCL_StepShot \
@@ -230,7 +225,6 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_FindOrigin \
                        HWCL_TryReadExplosionLine \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
-                       HWCL_TryReadBoneHit \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \
                        R_GLFrameNext R_SoftFrameNext SCR_FrameNext RenderVis_MarkLeaves RenderVis_WalkGL \

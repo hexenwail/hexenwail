@@ -520,27 +520,12 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 const BONE_SHARD: i32 = 8;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadBoneHit"]
-extern "C" fn try_read_bone_hit(
-    kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
-    byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    now: f64,
+fn try_bone_hit(
+    kind: i32, mut pos: Vec3, direction: Vec3, count: i32, now: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    // Power leads with a ghost count. Ricochet ends with a particle count.
-    let power = kind == 35;
-    let mut pos = [0.0; 3];
-    let mut count = if power { byte() } else { 0 };
-    if count < 0 || point(&mut pos) == 0 { return 0; }
-    let mut direction = [0.0; 3];
-    if power {
-        if point(&mut direction) == 0 { return 0; }
-    } else {
-        count = byte();
-        if count < 0 { return 0; }
-    }
     mark_impact(&pos, kind, 0, 0);
     bone_particles(&pos, kind, count, draw());
-    if !power {
+    if kind == 67 {
         // The ricochet roll follows the particle palette draw.
         let id = effect_sound(kind, 0, || draw());
         return if id < 0 { 0 } else { hw_sound(0, id, &mut pos) };
@@ -1574,12 +1559,7 @@ fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadRavenSmoke"]
-extern "C" fn try_read_raven_smoke(
-    kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-) -> i32 {
-    let mut origin = [0.0; 3];
-    if point(&mut origin) == 0 { return 0; }
+fn try_raven_smoke(kind: i32, now: f64, mut origin: Vec3) -> i32 {
     let dying = kind == 38; // HWTE_HWRAVENDIE
     let white = match hw_models::lookup(5) {
         Ok(model) => model,
@@ -1704,21 +1684,64 @@ fn mark_impact(_pos: &Vec3, _kind: i32, _variant: i32, _material: i32) {
     });
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-fn read_marked_impact(kind: i32, point: extern "C" fn(&mut Vec3) -> i32) -> Option<Vec3> {
-    let mut pos = [0.0; 3];
-    if point(&mut pos) == 0 { return None; }
-    // One mark per complete impact, independent of model availability or sprite budget.
-    mark_impact(&pos, kind, 0, 0);
-    Some(pos)
+#[export_name = "HWCL_TryReadFixedHit"]
+unsafe extern "C" fn try_read_fixed_hit(
+    kind: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
+) -> i32 {
+    // SAFETY: read only the selected packet. Finish the entire layout before
+    // any mark, random draw, model lookup or mixer callback.
+    let point = || unsafe { message_point() };
+    let field = || unsafe { byte() };
+    let failed = || unsafe { msg_badread != 0 };
+
+    // Bone power leads with a ghost count or hit variant. Ricochet and ice
+    // put their byte after the position. Zero and 255 are both valid.
+    let prefix = if matches!(kind, 35 | 36) { field() } else { 0 };
+    if prefix < 0 { return 0; }
+    let pos = point();
+    if failed() { return 0; }
+    match kind {
+        35 => {
+            let direction = point();
+            if failed() { return 0; }
+            try_bone_hit(kind, pos, direction, prefix, now, draw)
+        }
+        67 => {
+            let count = field();
+            if count < 0 { return 0; }
+            try_bone_hit(kind, pos, [0.0; 3], count, now, draw)
+        }
+        36 | 42 => {
+            let variant = if kind == 36 { prefix } else { field() };
+            if variant < 0 { return 0; }
+            try_hit_layers(kind, pos, variant, now, dt, draw)
+        }
+        40 => {
+            let direction = point();
+            if failed() { return 0; }
+            let (material, damage) = (field(), field());
+            if failed() { return 0; }
+            try_crossbow_hit(pos, direction, material, damage, now, draw)
+        }
+        38 | 39 => try_raven_smoke(kind, now, pos),
+        _ => {
+            // One mark per complete impact, even if its model is missing.
+            mark_impact(&pos, kind, 0, 0);
+            match kind {
+                33 | 47 | 51 => try_point_impact(kind, now, pos),
+                37 | 52 | 53 | 56 | 63 | 64 => try_blast_impact(kind, now, dt, pos, draw),
+                66 => try_flame_impact(now, dt, pos, draw),
+                _ => unreachable!(),
+            }
+        }
+    }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryPointImpact"]
-extern "C" fn try_point_impact(
-    kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-) -> i32 {
-    let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
+fn try_point_impact(kind: i32, now: f64, mut pos: Vec3) -> i32 {
     if kind == 33 {
         // Raven uses the grenade origin as both position and direction.
         let origin = &raw mut pos;
@@ -1761,31 +1784,10 @@ fn spinning_flash(ex: &mut ExplosionMotion, spin: f32) {
     ex.light = 128;
 }
 
-// Bone sends its hit byte first; ice sends it after the position.
-// Keep all 256 variants distinct from MSG_ReadByte's failure sentinel.
 #[cfg(feature = "cl_hw_serverdata")]
-fn read_hit_variant(
-    kind: i32, pos: &mut Vec3, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+fn try_hit_layers(
+    kind: i32, mut pos: Vec3, variant: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    match kind {
-        36 => {
-            let hit = byte();
-            if hit < 0 || point(pos) == 0 { -1 } else { hit }
-        }
-        42 if point(pos) != 0 => byte(),
-        _ => -1,
-    }
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadHitLayers"]
-extern "C" fn try_read_hit_layers(
-    kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    draw: extern "C" fn() -> i32,
-) -> i32 {
-    let mut pos = [0.0; 3];
-    let variant = read_hit_variant(kind, &mut pos, point, byte);
-    if variant < 0 { return 0; }
     mark_impact(&pos, kind, variant, 0);
     let id = match kind {
         36 => 5, // bone smoke
@@ -1816,17 +1818,9 @@ extern "C" fn try_read_hit_layers(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadCrossbowHit"]
-extern "C" fn try_read_crossbow_hit(
-    point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    now: f64, draw: extern "C" fn() -> i32,
+fn try_crossbow_hit(
+    pos: Vec3, direction: Vec3, material: i32, damage: i32, now: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    let mut pos = [0.0; 3];
-    let mut direction = [0.0; 3];
-    if point(&mut pos) == 0 || point(&mut direction) == 0 { return 0; }
-    let material = byte();
-    let damage = byte();
-    if material < 0 || damage < 0 { return 0; }
     mark_impact(&pos, 40, damage, material);
     // HW impacts use libm, not the fast square-root estimate used by H2 beams.
     use crate::orientation::{angles, horizontal_root, whole};
@@ -2056,12 +2050,9 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadBlastImpact"]
-extern "C" fn try_read_blast_impact(
-    kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    draw: extern "C" fn() -> i32,
+fn try_blast_impact(
+    kind: i32, now: f64, dt: f64, mut pos: Vec3, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     let budget = blast_budget(kind, dt);
     if kind == 56 {
         let status = try_lit_impact(61, &pos, now);
@@ -2266,12 +2257,7 @@ fn impact_budget(dt: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadFlameImpact"]
-extern "C" fn try_read_flame_impact(
-    now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    draw: extern "C" fn() -> i32,
-) -> i32 {
-    let Some(mut pos) = read_marked_impact(66, point) else { return 0; };
+fn try_flame_impact(now: f64, dt: f64, mut pos: Vec3, draw: extern "C" fn() -> i32) -> i32 {
     // A missing model skips all sprite draws, but not the impact sound.
     let status = with_framed_model(73, |model, frames| {
         let mut sprite = ExplosionMotion {
