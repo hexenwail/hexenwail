@@ -337,14 +337,12 @@ unsafe fn download_progress(
     0
 }
 
-// Matches hwcl_block_t. Even ignored and over-limit payloads must be consumed.
-#[repr(i32)]
-pub enum DownloadBlock {
+// Even ignored and over-limit payloads must be consumed.
+enum DownloadBlock {
     Ignore, Refused, Overrun, Empty, Limit, More, Complete, ShortHeader, OpenError, WriteError,
 }
 
-#[repr(C)]
-pub struct DownloadPacket {
+struct DownloadPacket {
     kind: DownloadBlock,
     size: c_int,
     percent: c_int,
@@ -354,8 +352,7 @@ pub struct DownloadPacket {
 
 /// # Safety
 /// The packet thread owns MSG and supplies the selected buffer's cursize.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_DownloadBlock(
+unsafe fn read_download_block(
     file: &Transfer, packet_size: c_int, limit: core::ffi::c_long,
 ) -> DownloadPacket {
     use DownloadBlock::*;
@@ -390,16 +387,19 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
 }
 
 /// # Safety
-/// The packet thread keeps the decoded block's selected message live through
-/// the checked write and owns the active transfer and queue used by the host.
+/// The packet thread owns MSG, supplies its selected buffer's cursize and
+/// keeps it live through the checked write. The host uses this transfer and queue.
 /// Cleanup must remove the current partial file if open.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_TryCommitBlock(
-    file: *mut Transfer, packet: DownloadPacket, limit: core::ffi::c_long,
+pub unsafe extern "C" fn HWCL_TryDownloadBlock(
+    file: *mut Transfer, packet_size: c_int, limit: core::ffi::c_long,
     message: *mut crate::sizebuf::SizeBufC,
     cleanup: Option<unsafe extern "C" fn()>,
 ) -> c_int {
     use DownloadBlock::*;
+    // SAFETY: end the shared transfer borrow before any checked file I/O.
+    let packet = unsafe { read_download_block(&*file, packet_size, limit) };
+    if matches!(packet.kind, Ignore) { return 0; }
     extern "C" {
         fn Host_TryHWWriteBlock(offset: c_int, size: c_int, written: *mut c_int) -> c_int;
         fn Host_TryHWInstallDownload() -> c_int;
@@ -759,14 +759,8 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
                 11 => crate::cl_parse_h2::try_server_signon(
                     fields.protocol, fields.servercount, fields.presentation, fields.entity, fields.reliable,
                 ),
-                41 => {
-                    // Consume the full payload even for unsolicited blocks.
-                    // End the shared transfer borrow before committing the block.
-                    let block = HWCL_DownloadBlock(&*fields.transfer, packet_size, fields.download_limit);
-                    if matches!(block.kind, DownloadBlock::Ignore) { continue; }
-                    HWCL_TryCommitBlock(fields.transfer, block, fields.download_limit,
-                                        fields.reliable, Some(fields.cleanup))
-                }
+                41 => HWCL_TryDownloadBlock(fields.transfer, packet_size, fields.download_limit,
+                                            fields.reliable, Some(fields.cleanup)),
                 action if action == SignonAction::Reconnect as c_int => {
                     // Recheck after the transition notice. A live channel keeps
                     // queued commands and sends `new` on its next normal frame.
