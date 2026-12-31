@@ -387,10 +387,10 @@ extern "C" {
     fn World_GlobalOther() -> *mut c_int;
     fn World_GlobalTime() -> *mut f32;
 
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn PR_GetString(num: c_int) -> *const c_char;
 }
 
+use crate::libc_ffi::CON_Printf;
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::Sys_Error;
 #[cfg(not(feature = "world_trace_hw"))]
