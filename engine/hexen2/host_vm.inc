@@ -186,6 +186,15 @@ int Host_TryPacketPrint (const char *text)
 {
 	HOST_CALLBACK (Con_Printf ("%s", text));
 }
+#ifdef H2W_INTEGRATED
+int Host_TryDownloadProgress (const char *text, int *ended)
+{
+	HOST_CALLBACK (
+		if (ended) *ended = CON_EndProgress ("%s", text);
+		else CON_Progressf ("%s", text);
+	);
+}
+#endif
 int Host_PacketError (int kind, const char *message)
 {
 	/* Disposition in cl_parse_h2.rs. Only fatal protocol errors exit here. */

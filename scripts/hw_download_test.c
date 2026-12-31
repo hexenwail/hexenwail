@@ -268,6 +268,14 @@ int Host_TryPacketPrint (const char *text)
 	return 0;
 }
 
+int Host_TryDownloadProgress (const char *text, int *ended)
+{
+	if (cancel_request == 1) return 3;
+	if (ended) *ended = CON_EndProgress ("%s", text);
+	else CON_Progressf ("%s", text);
+	return 0;
+}
+
 int Host_TryLoadingStatus (const char *text)
 {
 	if (cancel_request == 2) return 3;
@@ -580,17 +588,18 @@ static void test_name_safety (void)
 	CHECK (!command_count (NULL) && !hwcl_transfer.name[0] && !hwcl_transfer.tempname[0],
 		"cached file started a transfer");
 	stub_fs_fileexists = 0;
-	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
+	for (int stage = 1; stage <= 2; stage++)
 	{
 		rec_reset ();
+		cancel_request = stage;
 		CHECK (HWCL_TryRequestDownload (NAME_LONGEST_OK, strlen (NAME_LONGEST_OK),
 				&hwcl_transfer, &hwcl_netchan.message) == 3, "lost request cancellation");
 		CHECK (!command_count (NULL) && !rec_status_sets, "canceled request escaped");
 		CHECK (!!console_said ("Downloading " NAME_LONGEST_OK "...\n") == (cancel_request == 2),
 			"out-of-order download announcement");
+		cancel_request = 0;
 		HWCL_CancelDownload ();
 	}
-	cancel_request = 0;
 	rec_reset ();
 	CHECK (!HWCL_CheckOrDownloadFile (NAME_LONGEST_OK), "missing file was skipped");
 	CHECK (!memcmp (rec_status, "Downloading " NAME_LONGEST_OK, sizeof(rec_status) - 1) &&
@@ -799,11 +808,24 @@ static void test_progress_display (void)
 
 	memset (payload, 'D', sizeof(payload));
 
+	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
+	{
+		rec_reset ();
+		hwcl_transfer_t transfer = { .name = "maps/progress.bsp", .bytes = 16 };
+		CHECK (HWCL_TryDownloadProgress (&transfer, 25, NULL, &hwcl_netchan.message) == 3,
+			"lost progress cancellation at stage %d", cancel_request);
+		CHECK (!hwcl_netchan.message.cursize && !rec_status_sets &&
+			rec_progress_active == (cancel_request == 2), "nextdl escaped a canceled update");
+	}
+	cancel_request = 0;
+
 	/* Intermediate blocks rewrite one line.  The exact byte count changes
 	 * even when integer percentage rounding leaves percent unchanged. */
 	rec_reset ();
 	begin_download ("maps/progress.bsp");
 	feed_block (sizeof(payload), 25, payload, sizeof(payload));
+	CHECK (hwcl_netchan.message.cursize == sizeof("\004nextdl") &&
+		!memcmp (reliable, "\004nextdl", sizeof("\004nextdl")), "wrong nextdl framing");
 	CHECK (console_said ("[==        ]  25% 16 B\r"),
 		"first block did not print the expected progress line: %s", rec_console);
 	CHECK (rec_progress_active, "progress line was not marked active");

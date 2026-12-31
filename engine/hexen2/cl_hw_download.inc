@@ -48,33 +48,16 @@ static hwcl_transfer_t hwcl_transfer;
 typedef enum { HWCL_ABANDON, HWCL_CANCEL, HWCL_FINISH } hwcl_retirement_t;
 extern void HWCL_RetireDownload (hwcl_transfer_t *transfer, hwcl_retirement_t why,
 		hwcl_player_presentation_t *players);
-extern void HWCL_DownloadProgress (hwcl_transfer_t *transfer, int reported,
-		const char *status, char line[64], char plaque[64]);
+extern int HWCL_TryDownloadProgress (hwcl_transfer_t *transfer, int reported,
+		const char *status, sizebuf_t *message);
 
 static void HWCL_RequestNextDownload (void);
 
-/* The console's transient-progress API replaces each update in both a terminal
- * and the graphical console without filling the log or scrollback.  Ten cells
- * keep the full line below the console's 38-column minimum, even at the 64 MB
- * limit. */
+/* A NULL status requests the next block after both progress updates. */
 static void HWCL_PrintDownloadProgress (int percent, const char *status)
 {
-	char line[64], plaque[64];
-
-	HWCL_DownloadProgress (&hwcl_transfer, percent, status, line, plaque);
-
-	if (status)
-	{
-		/* A one-block file has no intermediate line to replace, but its
-		 * successful completion is still useful confirmation. */
-		if (!CON_EndProgress ("%s", line) && percent == 100)
-			Con_Printf ("%s\n", line);
-	}
-	else
-	{
-		CON_Progressf ("%s", line);
-		SCR_SetLoadingStatus ("%s", plaque);
-	}
+	Host_Propagate (HWCL_TryDownloadProgress (&hwcl_transfer, percent, status,
+			&hwcl_netchan.message));
 }
 
 static void HWCL_EndDownloadProgress (const char *status)
@@ -333,7 +316,6 @@ static void HWCL_ParseDownload (void)
 	if (block == HWCL_BLOCK_MORE)
 	{
 		HWCL_PrintDownloadProgress (packet.percent, NULL);
-		MSG_WriteStringCmd (&hwcl_netchan.message, "nextdl");
 		return;
 	}
 

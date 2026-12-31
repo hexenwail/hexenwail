@@ -16,6 +16,7 @@ extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
     fn Host_TryPacketPrint(text: *const c_char) -> c_int;
     fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
+    fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
@@ -174,13 +175,16 @@ pub unsafe extern "C" fn HWCL_NextPrecacheFile(
 }
 
 /// # Safety
-/// The client owns two disjoint 64-byte outputs and a terminated name.
-/// A non-null terminal status is terminated and leaves the plaque untouched.
+/// The client owns the transfer and reliable queue. A null status denotes a
+/// committed intermediate block; terminal status strings must be terminated.
+/// Checked progress and plaque callbacks consume their inputs synchronously.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_DownloadProgress(
-    file: &mut Transfer, reported: c_int, status: *const c_char,
-    line: *mut c_char, plaque: *mut c_char,
-) {
+pub unsafe extern "C" fn HWCL_TryDownloadProgress(
+    file: *mut Transfer, reported: c_int, status: *const c_char,
+    message: *mut crate::sizebuf::SizeBufC,
+) -> c_int {
+    // SAFETY: release the transfer borrow before any host callback.
+    let file = unsafe { &mut *file };
     // Legacy hwsv arithmetic can wrap mid-file. Don't turn overflow into 100%.
     if reported <= 100 { file.percent = file.percent.max(reported); }
     let (percent, bytes) = (file.percent, file.bytes);
@@ -189,18 +193,38 @@ pub unsafe extern "C" fn HWCL_DownloadProgress(
         if percent < (i as c_int + 1) * 10 { break; }
         *cell = b'=';
     }
-    // Put numbers first so only the filename is clipped by the loading plaque.
-    // SAFETY: both destinations hold 64 bytes and all %s inputs are terminated.
-    unsafe {
-        if status.is_null() {
-            q_snprintf(line, 64, c"[%s] %3d%% %ld B".as_ptr(), bar.as_ptr(), percent, bytes);
-            q_snprintf(plaque, 64, c"Downloading %d%% (%ld KB) %s".as_ptr(),
-                       percent, bytes / 1024, file.name.as_ptr());
-        } else {
-            q_snprintf(line, 64, c"[%s] %3d%% %ld B %s".as_ptr(),
-                       bar.as_ptr(), percent, bytes, status);
-        }
+    let mut line = [0; 65]; // reserve a newline for one-block completion
+    if !status.is_null() {
+        let mut ended = 0;
+        // SAFETY: the terminal status and bar are terminated. The host writes
+        // only the local flag, reporting whether it replaced a transient line.
+        let len = unsafe {
+            q_snprintf(line.as_mut_ptr(), 64, c"[%s] %3d%% %ld B %s".as_ptr(),
+                       bar.as_ptr(), percent, bytes, status)
+        };
+        let result = unsafe { Host_TryDownloadProgress(line.as_ptr(), &mut ended) };
+        if result != 0 || ended != 0 || reported != 100 { return result; }
+        // A one-block file never opened a transient line. Print it once.
+        line[len.clamp(0, 63) as usize] = b'\n' as c_char;
+        // SAFETY: the extra zero byte keeps the line terminated.
+        return unsafe { Host_TryPacketPrint(line.as_ptr()) };
     }
+
+    // Keep numbers first so only the filename can be clipped by the plaque.
+    let mut plaque = [0; 64];
+    // SAFETY: both strings are bounded and independent of the transfer before
+    // the first checked callback. Only successful updates request another block.
+    unsafe {
+        q_snprintf(line.as_mut_ptr(), 64, c"[%s] %3d%% %ld B".as_ptr(), bar.as_ptr(), percent, bytes);
+        q_snprintf(plaque.as_mut_ptr(), plaque.len(), c"Downloading %d%% (%ld KB) %s".as_ptr(),
+                   percent, bytes / 1024, file.name.as_ptr());
+        let result = Host_TryDownloadProgress(line.as_ptr(), core::ptr::null_mut());
+        if result != 0 { return result; }
+        let result = Host_TryLoadingStatus(plaque.as_ptr());
+        if result != 0 { return result; }
+        crate::msg_io::MSG_WriteStringCmd(message, c"nextdl".as_ptr());
+    }
+    0
 }
 
 // Matches hwcl_block_t. Even ignored and over-limit payloads must be consumed.
