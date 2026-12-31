@@ -138,7 +138,6 @@ extern "C" {
     fn COM_ValidateByteorder();
     fn Sys_Error(fmt: Str, ...) -> !;
     fn Sys_CheckSDL();
-    fn Host_Frame(dt: f32);
     #[cfg(not(feature = "sv_main_hw"))]
     fn SV_Frame(dt: f32);
     #[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
@@ -146,7 +145,7 @@ extern "C" {
 }
 #[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
-use crate::libc_ffi::Host_Init;
+use crate::libc_ffi::{Host_Frame, Host_Init};
 #[cfg(not(feature = "sv_main_hw"))]
 use crate::libc_ffi::SV_Init;
 
