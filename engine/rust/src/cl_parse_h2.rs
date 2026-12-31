@@ -1456,8 +1456,16 @@ unsafe fn read_view(cmd: i32, entity: *mut i32, flags: *mut i32, hw: bool) -> Ac
 extern "C" { fn CL_LatchFixAngle(); }
 
 /// # Safety
+/// The client thread has finished writing the angles, including any partial
+/// record. No view borrow may span the checked callback.
+pub(crate) unsafe fn latch_fixangle() -> i32 {
+    // SAFETY: synchronous no-argument callback under host recovery.
+    unsafe { Cmd_TryInvoke(CL_LatchFixAngle) }
+}
+
+/// # Safety
 /// Uphold read_view for an HW view service, with disjoint punch history,
-/// client clock and view fields. C latches a fix-angle after this returns.
+/// client clock and view fields. Return whether to latch before the next read.
 #[cfg(feature = "cl_hw_serverdata")]
 pub(super) unsafe fn hw_view(service: i32, entity: &mut i32, flags: &mut i32) -> bool {
     let cmd = match service {
@@ -3776,7 +3784,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             LoadModel => checked!(unsafe { Host_TryLoadModel(packet.s, F.models.add(packet.index as usize)) }),
             FindModel => checked!(unsafe { Host_TryFindModel(packet.s, F.models.add(packet.index as usize)) }),
             Signon => invoke!(CL_SignonReply),
-            Latch => invoke!(CL_LatchFixAngle),
+            Latch => checked!(unsafe { latch_fixangle() }),
             ScoreStart => invoke!(Sbar_Changed),
             Music => invoke!(CL_PlayMapMusic),
             QuakeIntermission => invoke!(SbarQ_Intermission),

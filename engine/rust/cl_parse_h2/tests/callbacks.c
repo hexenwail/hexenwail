@@ -242,12 +242,13 @@ int INV_UpdateExItem(ex_inventory_page_t *page, int id, int cnt, qboolean inc)
 	return page->item_cnt[id - 1] = cnt;
 }
 #ifdef TEST_BASELINE
-int view_latches;
+int view_latches, cancel_latch;
 vec3_t latched_angles;
 void CL_LatchFixAngle(void)
 {
 	view_latches++;
 	VectorCopy(cl.viewangles, latched_angles);
+	if (cancel_latch) Host_EndGame("fixangle cancelled");
 }
 #else
 RECORD(CL_LatchFixAngle)

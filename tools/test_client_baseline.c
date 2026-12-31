@@ -1472,7 +1472,7 @@ static void hw_server_settings (void)
 {
 	hwcl_settings_t settings = {0};
 	int stats[MAX_CL_STATS] = {0};
-	int entity = 0, flags = 0;
+	int entity = 0, flags = 0, command;
 	/* NOP, track, choke, PIV and speed; yield for a sound payload, then
 	 * resume with gravity and a trailing NOP. */
 	byte wire[] = {HW_SVC_NOP, 32, 255, 44, 128, 72, 0, 0, 0, 128, 49, 0, 0, 160, 67,
@@ -1480,12 +1480,21 @@ static void hw_server_settings (void)
 	byte name[84];
 	byte short_speed[] = {49, 32, 7, 1};
 	float speed = movevars.maxspeed, gravity = movevars.entgravity;
+	extern int cancel_latch;
+	byte angles[] = {10, 64, 128, 0, 32, 7};
+	packet_begin (angles, sizeof(angles));
+	cancel_latch = 1;
+	assert (HWCL_TryNextCommand (sizeof(angles), &settings, stats, &entity, &flags, &command) == 3);
+	assert (command == -1 && msg_readcount == 4 && !msg_badread && !settings.cdtrack);
+	cancel_latch = 0;
+	assert (!HWCL_TryNextCommand (sizeof(angles), &settings, stats, &entity, &flags, &command));
+	assert (command == -1 && settings.cdtrack == 7 && msg_readcount == sizeof(angles));
 	packet_begin (wire, sizeof(wire));
-	assert (HWCL_NextCommand (sizeof(wire), &settings, stats, &entity, &flags) == HW_SVC_STOPSOUND);
+	assert (!HWCL_TryNextCommand (sizeof(wire), &settings, stats, &entity, &flags, &command) && command == HW_SVC_STOPSOUND);
 	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
 	assert (movevars.maxspeed == 320 && movevars.entgravity == gravity);
 	assert (MSG_ReadShort () == 42);
-	assert (HWCL_NextCommand (sizeof(wire), &settings, stats, &entity, &flags) == -1);
+	assert (!HWCL_TryNextCommand (sizeof(wire), &settings, stats, &entity, &flags, &command) && command == -1);
 	assert (movevars.entgravity == 0.5f && movevars.maxspeed == 320);
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
@@ -1495,14 +1504,14 @@ static void hw_server_settings (void)
 	name[82] = 255; /* unknown command is not EOF */
 	name[83] = 42;
 	packet_begin (name, sizeof(name));
-	assert (HWCL_NextCommand (sizeof(name), &settings, stats, &entity, &flags) == 255);
+	assert (!HWCL_TryNextCommand (sizeof(name), &settings, stats, &entity, &flags, &command) && command == 255);
 	assert (strlen (settings.midi_name) == MAX_QPATH - 1);
 	assert (!memcmp (settings.midi_name, name + 1, MAX_QPATH - 1));
 	assert (MSG_ReadByte () == 42 && !msg_badread);
 	packet_begin (short_speed, sizeof(short_speed));
-	assert (HWCL_NextCommand (sizeof(short_speed), &settings, stats, &entity, &flags) == -1);
+	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &command) && command == -1);
 	assert (msg_badread && msg_readcount == 1 && !movevars.maxspeed);
-	assert (HWCL_NextCommand (sizeof(short_speed), &settings, stats, &entity, &flags) == -1);
+	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &command) && command == -1);
 	assert (msg_readcount == 1 && settings.cdtrack == 255);
 	assert (movevars.entgravity == 0.5f);
 	movevars.maxspeed = speed;

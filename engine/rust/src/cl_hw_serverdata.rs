@@ -481,43 +481,46 @@ pub struct ServerSettings {
     midi_name: [c_char; 64],
 }
 
-/// Return the next unconsumed handler opcode, -1 on EOF/error, or -2 to
-/// latch a decoded fixangle before reading any subsequent record.
+/// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
+/// fixangle callback returns its host status without reading the next opcode.
 ///
 /// # Safety
 /// The packet thread owns MSG, the snapshot and live prediction settings.
 /// `packet_size` is the selected message's cursize.
 #[cfg(feature = "cl_parse_h2")]
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_NextCommand(
-    packet_size: c_int, settings: &mut ServerSettings, stats: &mut [c_int; 32],
-    entity: &mut c_int, flags: &mut c_int,
+pub unsafe extern "C" fn HWCL_TryNextCommand(
+    packet_size: c_int, settings: *mut ServerSettings, stats: *mut [c_int; 32],
+    entity: *mut c_int, flags: *mut c_int, next: *mut c_int,
 ) -> c_int {
     use crate::cl_parse_h2 as parse;
-    // SAFETY: all readers below advance the same exclusive cursor. No callback
-    // can replace MSG or the disjoint outputs until control returns to C.
+    // SAFETY: the packet thread owns the cursor and disjoint live fields.
+    // Borrow only for each decoder, never across the latch callback.
     unsafe {
+        *next = -1;
         while msg_badread == 0 && msg_readcount < packet_size {
             match MSG_ReadByte() {
                 1 => {} // svc_nop
-                command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, stats),
+                command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, &mut *stats),
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
-                    if parse::hw_view(command, entity, flags) {
-                        return -2;
+                    if parse::hw_view(command, &mut *entity, &mut *flags) {
+                        // Even a partial fixangle is latched before testing badread.
+                        let result = parse::latch_fixangle();
+                        if result != 0 { return result; }
                     }
                 }
                 12 => { parse::read_lightstyle(true); }
-                32 => settings.cdtrack = MSG_ReadByte(),
-                44 => settings.chokecount = MSG_ReadByte(),
+                32 => (*settings).cdtrack = MSG_ReadByte(),
+                44 => (*settings).chokecount = MSG_ReadByte(),
                 command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
-                65 => { read_name(&raw mut settings.midi_name); }
-                72 => settings.piv = MSG_ReadLong(),
+                65 => { read_name(&raw mut (*settings).midi_name); }
+                72 => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                command => return command,
+                command => { *next = command; break; }
             }
         }
     }
-    -1
+    0
 }
 
 /// Read a connectionless packet after the endpoint and marker checks.

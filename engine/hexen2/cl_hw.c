@@ -89,8 +89,8 @@ typedef struct
 
 _Static_assert (sizeof(hwcl_settings_t) == 76, "Rust HW server settings layout");
 _Static_assert (MAX_CL_STATS == 32 && STAT_WEAPON == 2 && STAT_WEAPONFRAME == 5, "Rust HW stat layout");
-extern int HWCL_NextCommand (int packet_size, hwcl_settings_t *settings, int *stats,
-		int *entity, int *flags);
+extern int HWCL_TryNextCommand (int packet_size, hwcl_settings_t *settings, int *stats,
+		int *entity, int *flags, int *command);
 
 static struct
 {
@@ -517,15 +517,12 @@ static int HWCL_ParseInventoryUpdate (void)
 	return HWCL_TryInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
 }
 
-/* Latch even a partial fixangle before the outer loop reports badread.
- * No Rust borrow of the client survives this callback. */
 static int HWCL_NextServerCommand (int size)
 {
 	int command;
 
-	while ((command = HWCL_NextCommand (size, &hwcl_server_state.settings,
-			hwcl_server_state.stats, &hwcl_server_state.viewentity, &hwcl_view_drawflags)) == -2)
-		CL_LatchFixAngle ();
+	Host_Propagate (HWCL_TryNextCommand (size, &hwcl_server_state.settings,
+			hwcl_server_state.stats, &hwcl_server_state.viewentity, &hwcl_view_drawflags, &command));
 	return command;
 }
 
