@@ -220,7 +220,7 @@ unsafe extern "C" fn finish_download(
 #[cfg(feature = "cl_hw_serverdata")]
 fn next_skin_file(
     scores: Option<&[Score; 32]>, players: &[Presentation; 32],
-    file: &mut Transfer, path: &mut [u8; 74],
+    file: &mut Transfer, path: &mut [u8; crate::cl_hw_serverdata::DOWNLOAD_PATH_LEN],
 ) -> i32 {
     file.list = DownloadList::Skin;
     let cursor = &mut file.cursor;
@@ -235,10 +235,7 @@ fn next_skin_file(
             Some(len) => &skin[..len],
             None => continue,
         };
-        let end = 6 + name.len();
-        path[..6].copy_from_slice(b"skins/");
-        path[6..end].copy_from_slice(name);
-        path[end..end + 5].copy_from_slice(b".pcx\0");
+        crate::cl_hw_serverdata::download_path(path, b"skins/", name, b".pcx");
         return 1;
     }
     0
@@ -261,7 +258,7 @@ unsafe extern "C" fn skin_downloads(
     // SAFETY: snapshot the cursor before the checked announcement.
     let result = unsafe { announce_skins((*file).cursor) };
     if result != 0 { return result; }
-    let mut path = [0; 74];
+    let mut path = [0; crate::cl_hw_serverdata::DOWNLOAD_PATH_LEN];
     let mut requested = 0;
     // SAFETY: release all table and transfer borrows before each lookup.
     while unsafe { next_skin_file(scores.as_ref(), &*players, &mut *file, &mut path) } != 0 {

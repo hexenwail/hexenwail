@@ -251,6 +251,21 @@ pub(crate) unsafe fn next_precache(
     None
 }
 
+// Validate the complete candidate, even when its decoration takes it past
+// MAX_QPATH. The longest form is skins/<63 bytes>.pcx plus the terminator.
+pub(crate) const DOWNLOAD_PATH_LEN: usize = 6 + 63 + 4 + 1;
+
+#[forbid(unsafe_code)]
+pub(crate) fn download_path(
+    path: &mut [u8; DOWNLOAD_PATH_LEN], prefix: &[u8], name: &[u8], suffix: &[u8],
+) {
+    let mut out = ByteWriter { buf: path, len: 0 };
+    out.put(prefix);
+    out.put(name);
+    out.put(suffix);
+    out.put(b"\0");
+}
+
 /// # Safety
 /// The finalized table holds `count` terminated rows throughout the walk.
 /// The transfer, queue and server count stay live across checked callbacks.
@@ -263,7 +278,7 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
     cleanup: Option<unsafe extern "C" fn()>,
     load: unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int,
 ) -> c_int {
-    let mut sound = core::mem::MaybeUninit::<[u8; 70]>::uninit();
+    let mut sound = [0; DOWNLOAD_PATH_LEN];
     // SAFETY: the cursor borrow ends before lookup or any host callback.
     unsafe { (*file).list = list };
     let mut requested = 0;
@@ -273,15 +288,11 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
             if unsafe { *name } == b'*' as c_char { continue; }
             name
         } else {
-            // Keep the full prefixed row so overlong names are rejected,
-            // never truncated to a different file.
-            let dst = sound.as_mut_ptr().cast::<u8>();
-            // SAFETY: disjoint writes fill all 70 bytes, including the row NUL.
-            unsafe {
-                core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
-                core::ptr::copy_nonoverlapping(name.cast(), dst.add(6), 64);
-            }
-            dst.cast()
+            // SAFETY: the finalized row is terminated. Copy only its live
+            // prefix and release the table borrow before the checked lookup.
+            let row = unsafe { core::ffi::CStr::from_ptr(name) };
+            download_path(&mut sound, b"sound/", row.to_bytes(), b"");
+            sound.as_ptr().cast()
         };
         // SAFETY: both paths stay live through synchronous validation and submission.
         let result = unsafe { HWCL_TryCheckDownload(path, file, message, &mut requested) };
