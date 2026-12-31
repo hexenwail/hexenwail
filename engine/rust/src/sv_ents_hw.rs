@@ -244,7 +244,7 @@ use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::sv_artifacts as inventory;
 use crate::world_hull::facts;
-use crate::libc_ffi::{EDICT_NUM, Mod_LeafPVS, PR_GetString, SV_Error, Sys_Error};
+use crate::libc_ffi::{EDICT_NUM, Mod_LeafPVS, PR_GetString, SV_Error, Sys_Error, World_SvTime};
 
 /// sv_ents.c's `MAX_MISSILES`: the length of each of the three lists.
 const MAX_MISSILES: usize = 32;
@@ -535,7 +535,6 @@ extern "C" {
 
     // slice G3
     /// world_target.c: sv.time, a double.
-    fn World_SvTime() -> f64;
 
     // slice G4
     /// sv_send_hw_target.c's `int sv_playermodel[MAX_PLAYER_CLASS]`, of which
