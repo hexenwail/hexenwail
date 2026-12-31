@@ -225,7 +225,7 @@ mod encode {
                 CE_QUAKE => origin(f.quake_origin, 700.0),
                 smoke!() | explosion!() | flash!() => origin(f.smoke_origin, 250.0),
                 CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => origin(f.teleporter_origin, 350.0),
-                CE_BONESHARD | CE_BONESHRAPNEL => origin(f.missile_origin, 600.0),
+                spinning_missile!() => origin(f.missile_origin, 600.0),
                 _ => return Err(EffectStatus::BadSend),
             })
         }
@@ -263,7 +263,7 @@ mod encode {
                     self.motion(e, f.teleporter_origin, f.teleporter_velocity);
                     self.float(e.get(f.teleporter_skinnum));
                 }
-                CE_BONESHRAPNEL | OTHER_SPINNING_MISSILE => self.spinning_missile(e),
+                spinning_missile!() => self.spinning_missile(e),
                 _ => match f.point_origin(kind) {
                     Some(origin) => self.coords(e.get(origin)),
                     None => return logic::variant_payload(self, e, kind),

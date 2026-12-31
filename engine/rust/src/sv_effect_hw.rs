@@ -216,25 +216,6 @@ const CE_HWDRILLA: c_int = 54;
 const CE_DEATHBUBBLES: c_int = 55;
 const CE_RIPPLE: c_int = 56;
 
-macro_rules! smoke_qc {
-    () => {
-        common_smoke_qc!() | CE_RIPPLE
-    };
-}
-
-/// CE_FLOOR_EXPLOSION3 has a test origin but no payload in HW.
-macro_rules! explosion {
-    () => {
-        common_explosion!() | CE_SM_EXPLOSION2
-    };
-}
-
-macro_rules! flash {
-    () => {
-        common_flash!() | CE_HWSPLITFLASH
-    };
-}
-
 /// The missiles that carry an origin and a velocity.
 macro_rules! missile {
     () => {
@@ -267,8 +248,6 @@ mod save;
 pub use self::save::{SvEffect_Load, SvEffect_Save};
 use self::save::{floats, Saved};
 use self::logic::{expiration, variant_fields};
-
-const OTHER_SPINNING_MISSILE: c_int = CE_HWBONEBALL;
 
 #[forbid(unsafe_code)]
 mod logic {
@@ -313,7 +292,7 @@ mod logic {
                 }
                 test = owner_origin(owner);
             }
-            CE_HWDRILLA | CE_HWBONEBALL | missile!() => test = e.get(f.fields.missile_origin),
+            CE_HWDRILLA | missile!() => test = e.get(f.fields.missile_origin),
             kind => match e.common_range(kind)? {
                 Some((origin, _)) => test = origin,
                 None => do_test = false,

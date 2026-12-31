@@ -109,7 +109,7 @@ macro_rules! smoke {
 }
 
 /// Sprite explosions and sparks use Smoke.origin, even the two named flashes.
-macro_rules! common_explosion {
+macro_rules! explosion {
     () => {
         CE_SM_WHITE_FLASH
             | CE_YELLOWRED_FLASH
@@ -143,6 +143,7 @@ macro_rules! common_explosion {
             | CE_BOMB
             | CE_BRN_BOUNCE
             | CE_LSHOCK
+            | EXTRA_EXPLOSION
     };
 }
 
@@ -153,4 +154,33 @@ macro_rules! common_flash {
     };
 }
 
-pub(super) use {common_explosion, common_flash, common_smoke_qc, smoke, smoke_mp};
+// HW tests CE_FLOOR_EXPLOSION3 for visibility but has no payload for it.
+#[cfg(feature = "sv_effect_h2")]
+pub(super) const EXTRA_EXPLOSION: c_int = CE_FLOOR_EXPLOSION3;
+#[cfg(feature = "sv_effect_hw")]
+pub(super) const EXTRA_EXPLOSION: c_int = super::CE_SM_EXPLOSION2;
+
+// HW sends BONESHARD as a simple missile and gives its spin layout to BONEBALL.
+#[cfg(feature = "sv_effect_h2")]
+macro_rules! spinning_missile {
+    () => { CE_BONESHRAPNEL | CE_BONESHARD };
+}
+#[cfg(feature = "sv_effect_hw")]
+macro_rules! spinning_missile {
+    () => { CE_BONESHRAPNEL | CE_HWBONEBALL };
+}
+
+#[cfg(feature = "sv_effect_hw")]
+macro_rules! smoke_qc {
+    () => { common_smoke_qc!() | CE_RIPPLE };
+}
+#[cfg(feature = "sv_effect_hw")]
+macro_rules! flash {
+    () => { common_flash!() | CE_HWSPLITFLASH };
+}
+
+#[cfg(feature = "sv_effect_h2")]
+pub(super) use {common_flash as flash, common_smoke_qc as smoke_qc};
+#[cfg(feature = "sv_effect_hw")]
+pub(super) use {common_flash, common_smoke_qc, flash, smoke_qc};
+pub(super) use {explosion, smoke, smoke_mp, spinning_missile};

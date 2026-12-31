@@ -191,7 +191,7 @@ mod parse {
                 e.set(f.teleporter_skinnum, p.float(3));
                 expire_in(e, 1.0);
             }
-            CE_BONESHRAPNEL | OTHER_SPINNING_MISSILE => {
+            spinning_missile!() => {
                 motion(p, e, f.missile_origin, f.missile_velocity);
                 e.set(f.missile_angle, p.vector(3));
                 // Stock spin is the velocity (PARM2), not PARM4 (#1201).
