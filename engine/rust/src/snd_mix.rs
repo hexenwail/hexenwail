@@ -482,8 +482,8 @@ mod engine {
         static mut total_channels: i32;
         static mut sfxvolume: CvarC;
         static mut snd_waterfx: CvarC;
-        static mut host_frametime: f64;
     }
+    use crate::libc_ffi::host_frametime;
 
     extern "C-unwind" {
         fn S_LoadSound(sfx: *mut Sfx) -> *const Cache;

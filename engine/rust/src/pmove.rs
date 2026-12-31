@@ -80,9 +80,7 @@ extern "C" {
     pub(super) static mut watertype: c_int;
 }
 
-extern "C" {
-    pub(super) static mut realtime: f64;
-}
+pub(super) use crate::libc_ffi::realtime;
 
 /// The outer parser handles msg_badread, including partially read records.
 ///

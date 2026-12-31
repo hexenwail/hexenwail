@@ -417,10 +417,10 @@ extern "C" {
     static V_Items: *const i32;
     static V_Artifacts: *const f32;
     static V_Connection: *const i32;
-    static host_frametime: f64;
     static host_basepal: *const Palette;
     fn VID_ShiftPalette(palette: *const u8);
 }
+use crate::libc_ffi::host_frametime;
 
 /// # Safety
 /// Run on the engine thread with initialized, disjoint view field bindings.

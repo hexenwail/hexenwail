@@ -64,7 +64,7 @@ pub(crate) const SECONDARY_BYTES: c_int = if crate::CLIENT { 0x40000 } else { 0 
 /// # Safety
 /// On the client, read the engine's dedicated flag on its owning thread.
 pub(crate) unsafe fn dedicated() -> bool {
-    extern "C" { static isDedicated: c_int; }
+    use crate::libc_ffi::isDedicated;
     // SAFETY: only clients bind the live engine flag; the server short-circuits.
     !crate::CLIENT || unsafe { isDedicated != 0 }
 }

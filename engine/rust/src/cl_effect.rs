@@ -1849,9 +1849,9 @@ mod live {
     /// slots must have initialized payloads and children, with world and
     /// renderer resources live. Host callbacks must not recycle these slots.
     unsafe fn update_effects() -> VmResult<()> {
+        use crate::libc_ffi::host_frametime;
         extern "C" {
             static mut gl_missile_glows: crate::cvar::CvarC;
-            static mut host_frametime: f64;
         }
         // SAFETY: frame timing and client connection state are stable here.
         let (dt, state) = unsafe { (host_frametime as f32, crate::client_static::cls.state) };

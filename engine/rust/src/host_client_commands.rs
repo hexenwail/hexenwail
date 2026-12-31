@@ -169,10 +169,10 @@ crate::vm_export!(CL_Disconnect, CL_TryDisconnect, disconnect());
 /// subsystems. Allow re-entry during demo teardown and server shutdown.
 pub(crate) unsafe fn disconnect() -> VmResult<()> {
     extern "C" {
-        static mut loading_stage: i32;
         fn Key_EndChat();
         fn S_StopAllSounds(clear: i32);
     }
+    use crate::libc_ffi::loading_stage;
     #[cfg(feature = "cl_hw_serverdata")]
     {
         extern "C" { fn HWCL_Disconnect(); }
