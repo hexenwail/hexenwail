@@ -28,8 +28,8 @@ extern "C" {
     fn setenv(name: *const c_char, value: *const c_char, replace: i32) -> i32;
     fn unsetenv(name: *const c_char) -> i32;
     fn strdup(value: *const c_char) -> *mut c_char;
-    fn free(ptr: *mut c_void);
 }
+use crate::libc_ffi::free;
 
 mod names {
     #![forbid(unsafe_code)]
