@@ -42,7 +42,7 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 use crate::shared_consts::MAX_QPATH;
-use crate::libc_ffi::{atoi, fclose, fread, free, fseek, ftell, fwrite, malloc, memcpy, memset, q_strcasecmp, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, fread, free, fseek, ftell, fwrite, malloc, memcpy, memset, q_snprintf, q_strcasecmp, strcmp, strlen};
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
@@ -1098,7 +1098,6 @@ extern "C" {
 }
 
 extern "C" {
-    fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 
     /// engine/hexen2/host.h:55 -- the `developer` cvar, read as an address so
     /// nothing here assumes Rust exclusivity over a C-owned global.
