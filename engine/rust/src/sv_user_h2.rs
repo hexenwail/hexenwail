@@ -63,8 +63,6 @@ extern "C" {
     ) -> Trace;
     #[cfg(not(feature = "h2ded_target"))]
     fn V_ResetPitchDrift();
-    fn sin(angle: f64) -> f64;
-    fn cos(angle: f64) -> f64;
 }
 
 /// # Safety
@@ -87,7 +85,7 @@ pub unsafe extern "C" fn SV_SetIdealPitch() {
     // SAFETY: the entry contract provides these initialized player fields.
     let Some(angle) = motion::pitch_angle(unsafe { &*p }) else { return };
     // SAFETY: the C math functions take plain doubles, without pointers.
-    let (s, c) = unsafe { (sin(angle as f64) as f32, cos(angle as f64) as f32) };
+    let (s, c) = (crate::libm_math::sin(angle as f64) as f32, crate::libm_math::cos(angle as f64) as f32);
     // SAFETY: the live player owns this hull; don't borrow it across traces.
     let hull = unsafe { core::mem::replace(&mut (*p).hull, 0.0) };
     let mut heights = [0.0; 6];

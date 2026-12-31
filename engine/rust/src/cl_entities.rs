@@ -657,7 +657,6 @@ pub struct Pool {
 }
 
 extern "C" {
-    fn sin(x: f64) -> f64;
     fn rand() -> i32;
 }
 
@@ -934,7 +933,7 @@ fn distance(a: Vec3, b: Vec3) -> f64 {
 
 fn sine(phase: f64) -> f64 {
     // SAFETY: libm's scalar sine has no pointer or callback preconditions.
-    unsafe { sin(phase) }
+    crate::libm_math::sin(phase)
 }
 
 #[forbid(unsafe_code)]
