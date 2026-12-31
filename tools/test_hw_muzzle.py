@@ -3032,7 +3032,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
             body = body.replace("MZ_Judge_Shot (", "MZ_Judge_Shot_Real (", 1)
         out += body + "\n"
     out += re.search(r"^extern void HWCL_ResolvePackedModels \([^;]+;\n", hw, re.M).group(0)
-    for fn in ("HWCL_PackedModels", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity"):
+    for fn in ("HWCL_PackedModels", "HWCL_PrepareFlyer", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity"):
         out += function_body(hw, fn) + "\n"
     return out
 
@@ -3146,7 +3146,7 @@ def source_checks(s):
             errs.append("cl_hw.c must include cl_muzzle.h for the temp-entity hooks")
         # slice 3: the pooled flyers
         link = function_body(hw, "HWCL_LinkPackedProjectiles")
-        if not 0 <= link.find("CL_Muzzle_HWPool (pooled, n);") < link.find("for (i = 0;"):
+        if not 0 <= link.find("CL_Muzzle_HWPool (pooled, n);") < link.find("HWCL_ProjectFlyers ("):
             errs.append("HWCL_LinkPackedProjectiles must hand the pool to cl_muzzle.c before drawing any of it")
         if "MZ_HW_Reset" in mz and "memset (mz_pool, 0, sizeof(mz_pool));" not in function_body(mz, "MZ_HW_Reset"):
             errs.append("MZ_HW_Reset must clear the pooled tracks")
@@ -3560,7 +3560,7 @@ MUTANTS = [
     ("no slide for the packed missiles", "clhw",
      "CL_Muzzle_HWPoolSlide (entry, ent);", "if (entry >= hwcl_num_packed_missiles) CL_Muzzle_HWPoolSlide (entry, ent);", 1),
     ("particles at the decoded origin", "clhw",
-     "\t\t\tR_RunParticleEffect4 (ent->origin, 7,", "\t\t\tR_RunParticleEffect4 (hwcl_packed_missiles[entry].origin, 7,", 1),
+     "\t\tR_RunParticleEffect4 (ent->origin, 7,", "\t\tR_RunParticleEffect4 (hwcl_packed_missiles[entry].origin, 7,", 1),
     ("no new pool per message", "clhw",
      "&hwcl_num_packed_missiles, &hwcl_packed_serial);",
      "&hwcl_num_packed_missiles, &(unsigned int){0});", 1),

@@ -2299,12 +2299,22 @@ static void packed_models (void)
 	hwcl_packed_models_dirty = true;
 }
 
+static byte entries[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
+static int flyer_calls;
+
+static void record_flyer (int entry, entity_t *ent)
+{
+	assert (ent->model && flyer_calls < (int)sizeof(entries));
+	entries[flyer_calls++] = entry;
+}
+
 static void packed_poses (void)
 {
 	static qmodel_t second;
 	qmodel_t *models[2] = {&model, NULL};
 	static entity_t ents[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
-	byte entries[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
+	entity_t *visible[65] = {&ents[63]};
+	int used;
 	hwcl_packed_raven_t raven = {{1, 2, 3}, {4, 5, 6}, 7, 1};
 	hwcl_packed_missile_t missile = {{10, 11, 12}, 15};
 	vec3_t spin = {0, 32, 64};
@@ -2349,27 +2359,33 @@ static void packed_poses (void)
 	assert (!pool[0].model && pool[1].nails && pool[1].model == &model);
 
 	ents[0].frame = 41;
-	assert (!HWCL_ProjectFlyers (ents, entries, 0, ravens, 1, raven_models, missiles, 1, models, colors, spin, flags));
-	assert (!HWCL_ProjectFlyers (ents, entries, 64, ravens, 1, models, missiles, 1, models, colors, spin, flags));
+#define PROJECT(room, nr, rm, nm) \
+	(flyer_calls = 0, used = 1, HWCL_ProjectFlyers (ents, visible, &used, 1 + (room), record_flyer, \
+			ravens, nr, rm, missiles, nm, models, colors, spin, flags))
+	assert (!PROJECT (0, 1, raven_models, 1) && !flyer_calls && used == 1);
+	assert (!PROJECT (64, 1, models, 1) && !flyer_calls && used == 1);
 	assert (ents[0].frame == 41);
 	/* Skip the first raven and missile without shifting their tracking slots. */
 	missiles[1].type = 1;
 	ents[1].frame = 42;
-	assert (HWCL_ProjectFlyers (ents, entries, 1, ravens, 2, models, missiles, 2, models, colors, spin, flags) == 1);
+	assert (PROJECT (1, 2, models, 2) == 1 && flyer_calls == 1 && used == 2);
 	assert (entries[0] == 3 && ents[1].frame == 42);
-	assert (HWCL_ProjectFlyers (ents, entries, 64, ravens, 2, models, missiles, 2, models, colors, spin, flags) == 2);
+	assert (PROJECT (64, 2, models, 2) == 2 && flyer_calls == 2 && used == 3);
 	assert (entries[0] == 3 && entries[1] == 1 && ents[1].model == &model);
 	models[1] = &second;
-	assert (HWCL_ProjectFlyers (ents, entries, 64, ravens, 32, models, missiles, 32, models, colors, spin, flags) == 64);
+	assert (PROJECT (64, 32, models, 32) == 64 && flyer_calls == 64 && used == 65);
+	assert (visible[0] == &ents[63]);
+	for (int i = 0; i < 64; i++) assert (visible[i + 1] == &ents[i]);
 	assert (entries[0] == 32 && entries[31] == 63 && entries[32] == 0 && entries[63] == 31);
 	assert (ents[0].model == &second && ents[0].frame == 7 && ents[0].colormap == colors);
 	assert (ents[0].origin[2] == 3 && ents[0].angles[1] == 5);
 	assert (ents[32].model == &second && ents[32].scale == 50 && ents[32].drawflags == flags);
 	assert (!ents[32].frame && ents[32].origin[1] == 11 && ents[32].angles[2] == 64);
-	assert (HWCL_ProjectFlyers (ents, entries, 1, ravens, 0, models, missiles, 2, models, colors, spin, flags) == 1);
+	assert (PROJECT (1, 0, models, 2) == 1);
 	assert (entries[0] == 0 && ents[0].angles[2] == 64);
 	missiles[0].type = 1;
-	assert (HWCL_ProjectFlyers (ents, entries, 1, ravens, 0, models, missiles, 1, models, colors, spin, flags) == 1);
+	assert (PROJECT (1, 0, models, 1) == 1);
+#undef PROJECT
 	assert (ents[0].model == &model && ents[0].scale == 10 && !ents[0].angles[1] && !ents[0].angles[2]);
 }
 
