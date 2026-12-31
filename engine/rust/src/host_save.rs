@@ -661,10 +661,10 @@ mod stream {
     extern "C" {
         #[cfg(not(feature = "engine_storage"))]
         fn Host_CopyFiles(src: *const c_char, pattern: *const c_char, dest: *const c_char) -> c_int;
-        #[cfg(not(feature = "sys_files"))]
-        pub(super) fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     }
     pub(super) use crate::libc_ffi::{fclose, ferror};
+    #[cfg(not(feature = "sys_files"))]
+    pub(super) use crate::libc_ffi::Sys_fopen;
 
     #[cfg(not(test))]
     #[cfg(not(feature = "engine_storage"))]
