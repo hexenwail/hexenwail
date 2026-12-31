@@ -244,10 +244,12 @@ pub(crate) unsafe fn next_precache(
 /// # Safety
 /// The finalized table holds `count` terminated rows throughout the walk.
 /// The client owns disjoint transfer, reliable queue and result storage.
+/// Supply the partial stream cleanup callback as for HWCL_TryDiscardDownload.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
     names: *const [c_char; 64], count: c_int, list: DownloadList, file: *mut Transfer,
     message: *mut crate::sizebuf::SizeBufC, requested: *mut c_int,
+    cleanup: Option<unsafe extern "C" fn()>,
 ) -> c_int {
     let mut sound = core::mem::MaybeUninit::<[u8; 70]>::uninit();
     // SAFETY: the cursor borrow ends before lookup or any host callback.
@@ -275,7 +277,8 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
         let result = unsafe { HWCL_TryCheckDownload(path, file, message, requested) };
         if result != 0 || unsafe { *requested } != 0 { return result; }
     }
-    0
+    // SAFETY: the walk is exhausted and no row or transfer borrow remains.
+    unsafe { HWCL_TryDiscardDownload(file, Retirement::Cancel, message, cleanup) }
 }
 
 /// # Safety

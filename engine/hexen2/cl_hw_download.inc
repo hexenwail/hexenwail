@@ -43,7 +43,6 @@ typedef enum { HWCL_ABANDON, HWCL_CANCEL } hwcl_retirement_t;
 extern int HWCL_TryDiscardDownload (hwcl_transfer_t *transfer, hwcl_retirement_t why,
 		sizebuf_t *message, void (*cleanup)(void));
 
-
 _Static_assert(MAX_QPATH == 64, "Rust download path capacity");
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 {
@@ -78,7 +77,8 @@ void HWCL_CancelDownload (void)
 }
 
 extern int HWCL_TryPrecacheDownloads (const char names[][MAX_QPATH], int count,
-		hwcl_dltype_t type, hwcl_transfer_t *transfer, sizebuf_t *message, int *requested);
+		hwcl_dltype_t type, hwcl_transfer_t *transfer, sizebuf_t *message, int *requested,
+		void (*cleanup)(void));
 
 extern int HWCL_TryFinishPrecache (sizebuf_t *message, int server, int models,
 		const char *missing_world);
@@ -91,11 +91,10 @@ static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
 
 	Host_Propagate (HWCL_TryPrecacheDownloads (models ? hwcl_model_names : hwcl_sound_names,
 			models ? hwcl_model_count : hwcl_sound_count, type, &hwcl_transfer,
-			&hwcl_netchan.message, &requested));
+			&hwcl_netchan.message, &requested, hwcl_download ? HWCL_RemovePartialDownload : NULL));
 	if (requested)
 		return;
 
-	HWCL_CancelDownload ();
 	if (!models)
 		HWCL_LoadSounds ();
 	else if (!HWCL_LoadModels ())
@@ -107,18 +106,18 @@ static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
 }
 
 extern int HWCL_TrySkinDownloads (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
-		hwcl_transfer_t *transfer, sizebuf_t *message, int *requested);
+		hwcl_transfer_t *transfer, sizebuf_t *message, int *requested, void (*cleanup)(void));
 
 static void HWCL_SkinNextDownload (void)
 {
 	int requested;
 
 	Host_Propagate (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation,
-			&hwcl_transfer, &hwcl_netchan.message, &requested));
+			&hwcl_transfer, &hwcl_netchan.message, &requested,
+			hwcl_download ? HWCL_RemovePartialDownload : NULL));
 	if (requested)
 		return;
 
-	HWCL_CancelDownload ();
 	HWCL_FinishSignon ();
 }
 

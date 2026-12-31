@@ -1334,7 +1334,7 @@ static void test_walk_requests (void)
 	cancel_request = 1;
 	file_probes = 0;
 	CHECK (HWCL_TryPrecacheDownloads (hwcl_sound_names, hwcl_sound_count, hwcl_dl_sound,
-			&hwcl_transfer, &hwcl_netchan.message, &requested) == 3 && !requested &&
+			&hwcl_transfer, &hwcl_netchan.message, &requested, NULL) == 3 && !requested &&
 			!file_probes && hwcl_transfer.cursor == 2 && !command_count (NULL),
 		"cancelled sound refusal advanced to a later row");
 	cancel_request = 0;
@@ -1402,6 +1402,30 @@ static void test_signon_phases (void)
 	cancel_request = 0;
 }
 
+static void test_walk_retirement (void)
+{
+	for (hwcl_dltype_t list = hwcl_dl_sound; list <= hwcl_dl_skin; ++list)
+	{
+		int requested, status;
+		rec_reset ();
+		begin_download ("maps/exhausted.bsp");
+		feed_block (1, 50, (const byte *)"x", 1);
+		hwcl_transfer.cursor = 32;
+		cancel_request = 4;
+		if (list == hwcl_dl_skin)
+			status = HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation, &hwcl_transfer,
+					&hwcl_netchan.message, &requested, HWCL_RemovePartialDownload);
+		else
+			status = HWCL_TryPrecacheDownloads (hwcl_sound_names, 1, list, &hwcl_transfer,
+					&hwcl_netchan.message, &requested, HWCL_RemovePartialDownload);
+		CHECK (status == 3 && !requested && hwcl_download && hwcl_transfer.list == list &&
+			hwcl_transfer.cursor == 32 && exists (hwcl_transfer.tempname),
+			"interrupted walk cleanup lost the partial file or cursor for list %d", list);
+		cancel_request = 0;
+		HWCL_CancelDownload ();
+	}
+}
+
 static void test_skin_walk (void)
 {
 	int requested;
@@ -1418,7 +1442,7 @@ static void test_skin_walk (void)
 		HWCL_CancelDownload ();
 		cancel_request = stage;
 		CHECK (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation, &hwcl_transfer,
-				&hwcl_netchan.message, &requested) == 3 && !requested && !command_count (NULL),
+				&hwcl_netchan.message, &requested, NULL) == 3 && !requested && !command_count (NULL),
 			"cancelled skin walk queued a request");
 		CHECK (hwcl_transfer.cursor == (cancel_request == 3 ? 3 : 0),
 			"skin cancellation advanced past the interrupted phase");
@@ -1498,6 +1522,7 @@ int main (void)
 	test_walk_requests ();
 	test_signon_phases ();
 	test_skin_walk ();
+	test_walk_retirement ();
 
 	HWCL_CancelDownload ();
 	snprintf (cmd, sizeof(cmd), "rm -rf '%s'", testdir);
