@@ -2464,11 +2464,17 @@ static void hw_sound_list (void)
 	assert (!cl.sound_precache[0] && cl.sound_precache[1] && !cl.sound_precache[2]);
 	assert (!cl.sound_precache[3] && !cl.sound_precache[4] && !cl.sound_precache[MAX_SOUNDS - 1]);
 	assert (sound_finishes == finished);
+	/* The HW bank follows the completed server list, even on an empty map. */
+	cancel_precache = "misc/teleprt5.wav";
+	assert (HWCL_TryLoadSounds (names, 5) == 3);
+	assert (cl.sound_precache[4] && sound_finishes == finished + 1);
+	assert (HWCL_TryLoadSounds (names, 1) == 3);
+	assert (!cl.sound_precache[4] && sound_finishes == finished + 2);
 	cancel_precache = NULL;
 	assert (!HWCL_TryLoadSounds (names, 5));
 	assert (!cl.sound_precache[2] && cl.sound_precache[3] && cl.sound_precache[4]);
 	assert (!HWCL_TryLoadSounds (names, 1));
-	assert (!cl.sound_precache[1] && !cl.sound_precache[4] && sound_finishes == finished + 2);
+	assert (!cl.sound_precache[1] && !cl.sound_precache[4] && sound_finishes == finished + 4);
 }
 
 int main (void)

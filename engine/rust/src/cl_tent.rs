@@ -2977,8 +2977,8 @@ unsafe fn load_bank(out: *mut Sound, names: &[&'static core::ffi::CStr]) -> i32 
 /// # Safety
 /// The client thread owns the HW bank and the checked mixer is available.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryPrecacheTEntSounds"]
-unsafe extern "C" fn hw_precache() -> i32 {
+#[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_TryPrecacheTEntSounds")]
+pub(crate) unsafe extern "C" fn hw_precache() -> i32 {
     let out = (&raw mut HW_SOUNDS).cast::<Sound>();
     // HW skips tink and never inherits the private Quake overrides.
     // SAFETY: The first four slots hold the shared native impacts.

@@ -73,6 +73,7 @@ for target in hexenwail h2ded hwsv; do
         check_count "$file" HWCL_AllocExplosionSlot 0
         check_count "$file" HWCL_AllocExplosion 0
         check_count "$file" HWCL_TryBeam 0
+        check_count "$file" HWCL_TryPrecacheTEntSounds 0
         check_count "$file" CL_CreateStream 0
         for sym in BSPX_Setup BSPX_FindLump BSPX_LightmapLumps BSPX_FaceLightmap; do
             check_count "$file" "$sym" 1
@@ -199,7 +200,6 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_RetireDownload \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
                        HWCL_TryInstallSignon HWCL_TryIdentity HWCL_ParseMuzzleFlash \
-                       HWCL_TryPrecacheTEntSounds \
                        HWCL_ClearTEntMapState HWCL_NextExplosion HWCL_FinishExplosion \
                        HWCL_TEntLive \
                        HWCL_TryGrenadeFragment \

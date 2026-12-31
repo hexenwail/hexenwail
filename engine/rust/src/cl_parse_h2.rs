@@ -3453,8 +3453,10 @@ unsafe extern "C" fn hw_load_sounds(names: *const [c_char; 64], count: i32) -> i
         // SAFETY: The row is terminated and independent of the sample table.
         checked!(unsafe { load_sound(name, index, count - 1) });
     }
-    // SAFETY: All requested loads completed without a host exit.
-    unsafe { end_sounds() }
+    // SAFETY: finish the common bank before loading HW impacts and effects,
+    // even when the server supplied no sounds. Both stages can cancel signon.
+    checked!(unsafe { end_sounds() });
+    unsafe { crate::cl_tent::hw_precache() }
 }
 
 /// # Safety

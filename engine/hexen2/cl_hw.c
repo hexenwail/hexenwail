@@ -172,7 +172,6 @@ extern vec3_t player_mins, player_maxs, player_maxs_crouch;
 static void HWCL_PredictFrame (void);
 /* cl_hw_tent_fx.inc, included further down */
 static void HWCL_ClearTempEntities (void);
-extern int HWCL_TryPrecacheTEntSounds (void);
 
 static void HWCL_ResetPrediction (int spectator)
 {
@@ -224,7 +223,6 @@ static qboolean HWCL_LoadModels (void)
 static void HWCL_LoadSounds (void)
 {
 	Host_Propagate (HWCL_TryLoadSounds (hwcl_sound_names, hwcl_sound_count));
-	Host_Propagate (HWCL_TryPrecacheTEntSounds ());
 }
 
 static void HWCL_FinishSignon (void);
