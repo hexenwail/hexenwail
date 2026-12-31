@@ -182,39 +182,43 @@ pub(crate) struct Presentation {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-use crate::cl_hw_serverdata::{next_precache, DownloadList, Retirement, Transfer};
-
-// A final block makes the skin retryable even if a local file won the rename.
-// Refusal only advances the walk; cancellation drops the walk altogether.
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_RetireDownload"]
-extern "C" fn retire_download(file: &mut Transfer, why: Retirement, players: &mut [Presentation; 32]) {
-    if let Some(slot) = file.retire(why) {
-        players[slot].dirty = 1;
-    }
-}
+use crate::cl_hw_serverdata::{next_precache, DownloadList, Transfer};
 
 /// # Safety
 /// The client owns the disjoint transfer, player table and reliable queue.
-/// Do not borrow the player table until checked reporting has succeeded.
+/// After closing the stream, supply stable resolved paths through cleanup
+/// or a null target if either path failed to resolve.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryFinishDownload"]
 unsafe extern "C" fn finish_download(
-    file: *mut Transfer, outcome: crate::cl_hw_serverdata::Install,
+    file: *mut Transfer, temp: *const c_char, target: *const c_char,
     players: *mut [Presentation; 32], message: *mut crate::sizebuf::SizeBufC,
 ) -> i32 {
+    use crate::cl_hw_serverdata::{install_download, Install};
+    extern "C" { fn Sys_unlink(path: *const c_char) -> i32; }
+    // SAFETY: the caller keeps both path buffers live independently of the transfer.
+    let outcome = unsafe { install_download(temp, target) };
     // SAFETY: reporting consumes the transfer paths before retirement clears them.
     let result = unsafe { crate::cl_hw_serverdata::report_install(file, outcome, message) };
     if result != 0 { return result; }
-    unsafe { retire_download(&mut *file, Retirement::Finish, &mut *players) };
+    // SAFETY: reporting returned. Only a final block makes the previous
+    // skin slot retryable, even if a local file won the rename.
+    let file = unsafe { &mut *file };
+    file.clear_file();
+    if file.list == DownloadList::Skin && (1..=32).contains(&file.cursor) {
+        unsafe { (*players)[file.cursor as usize - 1].dirty = 1 };
+    }
+    if matches!(outcome, Install::Exists | Install::RenameError) {
+        // SAFETY: these outcomes require a resolved temporary path.
+        unsafe { Sys_unlink(temp) };
+    }
     0
 }
 
 // Skin slots are zero-based. Return the complete path for the same length
 // and component checks as model and sound downloads, never a truncated name.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_NextSkinFile"]
-extern "C" fn next_skin_file(
+fn next_skin_file(
     scores: Option<&[Score; 32]>, players: &[Presentation; 32],
     file: &mut Transfer, path: &mut [u8; 74],
 ) -> i32 {
@@ -238,6 +242,35 @@ extern "C" fn next_skin_file(
         return 1;
     }
     0
+}
+
+/// # Safety
+/// The client keeps the optional score table and presentation slots live
+/// throughout the walk, separate from the transfer, queue and result.
+/// Supply the partial stream cleanup callback as for HWCL_TryCancelDownload.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TrySkinDownloads"]
+unsafe extern "C" fn skin_downloads(
+    scores: *const [Score; 32], players: *const [Presentation; 32],
+    file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC, requested: *mut i32,
+    cleanup: Option<unsafe extern "C" fn()>,
+) -> i32 {
+    use crate::cl_hw_serverdata::{announce_skins, HWCL_TryCancelDownload, HWCL_TryCheckDownload};
+    // SAFETY: snapshot the cursor before the checked announcement.
+    let result = unsafe {
+        *requested = 0;
+        announce_skins((*file).cursor)
+    };
+    if result != 0 { return result; }
+    let mut path = [0; 74];
+    // SAFETY: release all table and transfer borrows before each lookup.
+    while unsafe { next_skin_file(scores.as_ref(), &*players, &mut *file, &mut path) } != 0 {
+        // SAFETY: the terminated stack path stays live through submission.
+        let result = unsafe { HWCL_TryCheckDownload(path.as_ptr().cast(), file, message, requested) };
+        if result != 0 || unsafe { *requested } != 0 { return result; }
+    }
+    // SAFETY: release all player and transfer borrows before retiring the walk.
+    unsafe { HWCL_TryCancelDownload(file, message, cleanup) }
 }
 
 // Userinfo names a skin, not a file. Keep legacy directories and remove
@@ -658,14 +691,20 @@ unsafe fn render_model(index: i32, player: Option<&Presentation>) -> Model {
     }
 }
 
+use crate::packet_error::{Disposition, Host_PacketError};
+
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     #[link_name = "H2_ParseFields"] static F: Fields;
     static mut net_message: SizeBufC;
-    fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     pub(crate) fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn Host_TryPacketDebug(text: *const c_char) -> i32;
+    fn Host_LoadStrings();
+    #[cfg(feature = "cl_hw_serverdata")]
+    fn Host_TryHWStrings(loaded: *mut i32) -> i32;
+    #[cfg(feature = "cl_hw_serverdata")]
+    static mut fs_gamedir_nopath: [c_char; 64];
     #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities_hw"))]
     fn Host_TryRemoveEfrags(entity: *mut u8) -> i32;
     fn Host_TryAddEfrags(entity: *mut u8) -> i32;
@@ -3109,11 +3148,6 @@ unsafe fn advance(p: &mut Packet) -> Action {
     p.resume
 }
 
-// Return a disposition to the checked boundary; no nonlocal exits run
-// across this frame, including on a malformed keepalive during precache.
-#[repr(i32)]
-enum Disposition { Drop = 1, Fatal, EndGame }
-
 /// # Safety
 /// Dispatch only a terminal error action on the client thread. The protocol,
 /// signon and error-specific text must remain live until the checked host call.
@@ -3227,18 +3261,23 @@ unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32
 
 /// # Safety
 /// Run on the client thread with the selected MSG cursor, a checked mount,
-/// and distinct writable protocol, count, view and status outputs. The player
+/// and distinct writable protocol, count and view outputs. The player
 /// table and reliable queue must survive the level reset and announcements.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryServerSignon"]
-unsafe extern "C" fn try_server_signon(
-    protocol_out: *mut i32, count_out: *mut i32, mount_dir: unsafe extern "C" fn(*const c_char) -> i32,
-    players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC, status: *mut i32,
+pub(crate) unsafe fn try_server_signon(
+    protocol_out: *mut i32, count_out: *mut i32,
+    players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC,
 ) -> i32 {
     use crate::cl_hw_serverdata::{ServerData, HWCL_TryReadServerData};
     extern "C" {
+        fn Host_TryHWCancelDownload() -> i32;
+        fn Host_TryHWDisconnect() -> i32;
         fn Host_TryHWLevel(data: *const ServerData, requested_class: *mut i32) -> i32;
     }
+    // A new level invalidates the previous download walk, even if the
+    // header is rejected. No packet or client borrow spans cancellation.
+    checked!(unsafe { Host_TryHWCancelDownload() });
+    let mut accepted = 0;
     let mut record = core::mem::MaybeUninit::<ServerData>::uninit();
     let data = record.as_mut_ptr();
     let mut requested_class = 0;
@@ -3246,8 +3285,9 @@ unsafe extern "C" fn try_server_signon(
     // player read initializes both slot fields. The checked reset consumes
     // them synchronously, before we use any client hunk storage.
     let (protocol, server) = unsafe {
-        checked!(HWCL_TryReadServerData(data, protocol_out, count_out, mount_dir, status));
-        if *status != 1 || msg_badread != 0 { return 0; }
+        checked!(HWCL_TryReadServerData(data, protocol_out, count_out, &mut accepted));
+        if accepted == 0 { return Host_TryHWDisconnect(); }
+        if msg_badread != 0 { return 0; }
         checked!(Host_TryHWLevel(data, &mut requested_class));
         (*protocol_out, *count_out)
     };
@@ -3285,8 +3325,8 @@ unsafe extern "C" fn try_server_signon(
                    protocol, (&raw const (*data).gamedir).cast::<c_char>(),
                    (&raw const (*data).levelname).cast::<c_char>(), (*data).player, suffix.as_ptr());
         checked!(Host_TryPacketPrint(out));
-        use crate::cl_hw_serverdata::{HWCL_TrySendSignon, SignonStep};
-        HWCL_TrySendSignon(message, SignonStep::SoundList, server)
+        use crate::cl_hw_serverdata::{try_send_signon, SignonStep};
+        try_send_signon(message, SignonStep::SoundList, server)
     }
 }
 
@@ -3481,14 +3521,14 @@ pub(crate) unsafe fn report_ignored_update(wire: u8) -> i32 {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryFinishSignon"]
 unsafe extern "C" fn finish_signon(message: *mut crate::sizebuf::SizeBufC, server: i32) -> i32 {
-    use crate::cl_hw_serverdata::{HWCL_TrySendSignon, SignonStep};
+    use crate::cl_hw_serverdata::{try_send_signon, SignonStep};
     extern "C" { fn SCR_EndLoadingPlaque(); }
 
     // HW sends begin before checking the world. Like H2 signon 4, publish
     // the final stage before dismissing the plaque, but do not load H2 CSQC.
     // SAFETY: no client or queue borrow survives a checked callback.
     unsafe {
-        checked!(HWCL_TrySendSignon(message, SignonStep::Begin, server));
+        checked!(try_send_signon(message, SignonStep::Begin, server));
         if (*F.world).is_null() {
             return Host_PacketError(Disposition::Drop, c"HexenWorld signon without a world map".as_ptr());
         }
@@ -3762,16 +3802,13 @@ unsafe fn model_status(index: i32, total: i32) -> i32 {
 }
 
 /// # Safety
-/// The client owns the MODELS slots and a separate missing-index output.
+/// The client owns the MODELS slots and has live filesystem roots.
 /// The finalized list has count <= MODELS stable, terminated MAX_QPATH rows.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryLoadModels"]
-unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, missing: *mut i32) -> i32 {
+unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32) -> i32 {
     // SAFETY: Clear stale map handles, including slots beyond the new list.
-    unsafe {
-        ptr::write_bytes(F.models, 0, MODELS as usize);
-        *missing = 0;
-    }
+    unsafe { ptr::write_bytes(F.models, 0, MODELS as usize) };
     let mut cursor = 1;
     // SAFETY: the finalized model rows remain live across renderer callbacks.
     while let Some((index, name)) = unsafe { next_precache(names, count, &mut cursor) } {
@@ -3788,9 +3825,9 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, miss
         }
         if model.is_null() {
             // Stop before a missing BSP's inline models obscure the map error.
-            // SAFETY: The caller reads this slot only after a normal return.
-            unsafe { *missing = index };
-            return 0;
+            if index == 1 { return 0; }
+            // SAFETY: the terminated row and filesystem roots are still live.
+            return unsafe { crate::cl_hw_serverdata::missing_asset::<false>(name) };
         }
         // SAFETY: Resolve the bounded destination after loading succeeded.
         unsafe { *F.models.add(index as usize) = model };
@@ -3801,7 +3838,6 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, miss
     // the same map download failure as a BSP that could not be opened.
     // SAFETY: The fixed precache has a world slot even for an empty list.
     if unsafe { *F.models.add(1) }.is_null() {
-        unsafe { *missing = 1 };
         return 0;
     }
     // SAFETY: Only a loaded row one reaches here. Publish both world pointers
@@ -3809,7 +3845,7 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, miss
     unsafe {
         install_world();
         set_map_name(names.add(1).cast());
-        build_world()
+        build_world(true)
     }
 }
 
@@ -3857,12 +3893,30 @@ unsafe fn set_map_name(path: *const c_char) {
 
 /// # Safety
 /// Run on the client thread after installing the world and renderer callbacks.
-unsafe fn build_world() -> i32 {
+unsafe fn build_world(hw: bool) -> i32 {
     // SAFETY: The host consumes a static status string.
     checked!(unsafe { Host_TryLoadingStatus(c"Building world".as_ptr()) });
     invoke!(SCR_LoadingTick);
-    // SAFETY: Map construction uses the installed world after the loading tick.
-    unsafe { Cmd_TryInvoke(R_NewMap) }
+    invoke!(R_NewMap);
+    // The map hunk owns indexed strings. HW and Siege must never fall back
+    // to a local H2 table, even when a listen server is active.
+    if hw {
+        #[cfg(feature = "cl_hw_serverdata")]
+        {
+            let mut loaded = 0;
+            // SAFETY: the host writes a stack result and retains no pointer.
+            checked!(unsafe { Host_TryHWStrings(&mut loaded) });
+            if loaded == 0 {
+                report!(Host_TryPacketPrint,
+                    c"HexenWorld: no strings.txt for %s; game messages (obituaries, pickups) will not be shown\n",
+                    (&raw const fs_gamedir_nopath).cast::<c_char>());
+            }
+        }
+    } else if unsafe { *F.active } == 0 {
+        // A local H2 server already loaded its table. Check after R_NewMap.
+        invoke!(Host_LoadStrings);
+    }
+    0
 }
 
 // Loading a model or sound can poll the same network buffer for keepalives.
@@ -3908,7 +3962,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn S_TouchSound(text: *const c_char);
         fn CL_Muzzle_NewEntity(index: i32);
         fn CL_Muzzle_Removed(index: i32);
-        fn Host_LoadStrings();
         fn CL_LoadPuzzleStrings();
         fn CL_LoadInfoStrings();
         fn Game_HasPortals() -> i32;
@@ -3969,9 +4022,7 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             ModelStatus => checked!(unsafe { model_status(packet.index, packet.models - 1) }),
             BuildWorld => {
                 // SAFETY: Installation completed before entering the renderer.
-                checked!(unsafe { build_world() });
-                // SAFETY: Re-read the server state after map construction.
-                if unsafe { *F.active } == 0 { invoke!(Host_LoadStrings); }
+                checked!(unsafe { build_world(false) });
                 invoke!(CL_LoadPuzzleStrings);
                 // SAFETY: Query the installed game only after loading puzzle strings.
                 if unsafe { Game_HasPortals() } != 0 { invoke!(CL_LoadInfoStrings); }

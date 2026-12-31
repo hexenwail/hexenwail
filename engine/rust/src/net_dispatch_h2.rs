@@ -326,11 +326,26 @@ use protocol::{Action, Receive, Stage};
 ///
 /// # Safety
 /// Read the registered timeout on the engine thread, outside cvar mutation.
-#[no_mangle]
-pub unsafe extern "C" fn NET_MessageTimedOut(now: f64, last_message_time: f64) -> c_int {
+unsafe fn message_timed_out(now: f64, last_message_time: f64) -> bool {
     // SAFETY: registration and cvar changes refresh the cached numeric value.
     let timeout = unsafe { net_messagetimeout.value as f64 };
-    (now - last_message_time > timeout) as c_int
+    now - last_message_time > timeout
+}
+
+/// # Safety
+/// Poll a connected HW channel on the host thread before draining packets.
+/// Use realtime for both samples and propagate failure before resuming play.
+#[cfg(not(feature = "h2ded_target"))]
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryCheckTimeout(now: f64, last_received: f64) -> c_int {
+    use crate::packet_error::{Disposition, Host_PacketError};
+    // SAFETY: the host owns the registered timeout and copies static text.
+    unsafe {
+        if message_timed_out(now, last_received) {
+            return Host_PacketError(Disposition::Drop, c"HexenWorld server connection timed out".as_ptr());
+        }
+    }
+    0
 }
 
 /// # Safety
@@ -351,7 +366,7 @@ pub unsafe extern "C" fn NET_GetMessage(sock: *mut QSocket) -> c_int {
     let action = protocol::receive(index, result, || {
         // SAFETY: consult the live clock, socket and timeout only on a
         // remote driver's zero result, never on error or after a close.
-        unsafe { NET_MessageTimedOut(net_time, (*sock).last_message_time) != 0 }
+        unsafe { message_timed_out(net_time, (*sock).last_message_time) }
     });
     match action {
         Receive::Ignore => (),

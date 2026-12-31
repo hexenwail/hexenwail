@@ -25,13 +25,7 @@
  * without a ceiling a hostile server could fill the disk. */
 #define HWCL_DOWNLOAD_MAX_BYTES	(64L * 1024L * 1024L)
 
-typedef enum
-{
-	hwcl_dl_none,
-	hwcl_dl_sound,
-	hwcl_dl_model,
-	hwcl_dl_skin
-} hwcl_dltype_t;
+#include "cl_hw_download.h"
 
 static FILE *hwcl_download;
 /* The list and cursor survive file retirement until the walk is canceled. */
@@ -45,27 +39,10 @@ typedef struct
 } hwcl_transfer_t;
 static hwcl_transfer_t hwcl_transfer;
 
-typedef enum { HWCL_ABANDON, HWCL_CANCEL } hwcl_retirement_t;
-extern void HWCL_RetireDownload (hwcl_transfer_t *transfer, hwcl_retirement_t why,
-		hwcl_player_presentation_t *players);
-extern int HWCL_TryDownloadProgress (hwcl_transfer_t *transfer, int reported,
-		const char *status, sizebuf_t *message);
+extern int HWCL_TryCancelDownload (hwcl_transfer_t *transfer,
+		sizebuf_t *message, void (*cleanup)(void));
 
-static void HWCL_RequestNextDownload (void);
-
-/* A NULL status requests the next block after both progress updates. */
-static void HWCL_PrintDownloadProgress (int percent, const char *status)
-{
-	Host_Propagate (HWCL_TryDownloadProgress (&hwcl_transfer, percent, status,
-			&hwcl_netchan.message));
-}
-
-/* The name comes off the wire and becomes a path under the userdir. */
-_Static_assert(MAX_QPATH == 64, "HWCL_TryRequestDownload path capacity");
-extern size_t HWCL_DownloadNameLength (const char *name);
-extern int HWCL_TryRequestDownload (const char *name, size_t len,
-		hwcl_transfer_t *transfer, sizebuf_t *message);
-
+_Static_assert(MAX_QPATH == 64, "Rust download path capacity");
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 {
 	int err = 0;
@@ -74,7 +51,7 @@ static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 	return !err;
 }
 
-static void HWCL_DiscardDownload (hwcl_retirement_t why)
+static void HWCL_RemovePartialDownload (void)
 {
 	char path[MAX_OSPATH];
 
@@ -85,125 +62,51 @@ static void HWCL_DiscardDownload (hwcl_retirement_t why)
 		if (HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname))
 			Sys_unlink (path);
 	}
-	HWCL_RetireDownload (&hwcl_transfer, why, hwcl_player_presentation);
 }
 
-static void HWCL_CancelDownload (void)
+void HWCL_CancelDownload (void)
 {
-	HWCL_PrintDownloadProgress (hwcl_transfer.percent, "canceled");
-	HWCL_DiscardDownload (HWCL_CANCEL);
+	Host_Propagate (HWCL_TryCancelDownload (&hwcl_transfer, &hwcl_netchan.message,
+			hwcl_download ? HWCL_RemovePartialDownload : NULL));
 }
 
-/* True when the file is present (or must not be fetched); false once a
- * download has been requested, in which case the caller waits for it. */
-static qboolean HWCL_CheckOrDownloadFile (const char *filename)
+extern int HWCL_TryPrecacheDownloads (const char names[][MAX_QPATH], int count,
+		hwcl_dltype_t type, hwcl_transfer_t *transfer, sizebuf_t *message, const int *server,
+		void (*cleanup)(void), int (*load)(int models, const char **missing));
+
+static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
 {
-	size_t len = HWCL_DownloadNameLength (filename);
-
-	if (!len)
-	{
-		Con_Printf ("Refusing to download unsafe path %s\n", filename);
-		return true;
-	}
-	if (FS_FileExists (filename, NULL))
-		return true;
-
-	Host_Propagate (HWCL_TryRequestDownload (filename, len, &hwcl_transfer, &hwcl_netchan.message));
-	return false;
-}
-
-extern const char *HWCL_NextPrecacheFile (const char names[][MAX_QPATH], int count,
-		hwcl_dltype_t type, hwcl_transfer_t *transfer, char *sound);
-
-/* Yield to the filesystem only after the cursor has advanced past the file. */
-static qboolean HWCL_StartNextPrecacheFile (hwcl_dltype_t type)
-{
-	char sound[MAX_QPATH + sizeof("sound/") - 1];
-	const char *name;
 	qboolean models = type == hwcl_dl_model;
 
-	while ((name = HWCL_NextPrecacheFile (models ? hwcl_model_names : hwcl_sound_names,
-			models ? hwcl_model_count : hwcl_sound_count, type, &hwcl_transfer, sound)))
-	{
-		if (!HWCL_CheckOrDownloadFile (name))
-			return true;
-	}
-	return false;
+	Host_Propagate (HWCL_TryPrecacheDownloads (models ? hwcl_model_names : hwcl_sound_names,
+			models ? hwcl_model_count : hwcl_sound_count, type, &hwcl_transfer,
+			&hwcl_netchan.message, &hwcl_servercount, hwcl_download ? HWCL_RemovePartialDownload : NULL,
+			HWCL_TryLoadPrecache));
 }
 
-typedef enum {
-	HWCL_SOUNDLIST, HWCL_MODELLIST, HWCL_PRESPAWN, HWCL_BEGIN
-} hwcl_signon_step_t;
+extern int HWCL_TrySkinDownloads (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
+		hwcl_transfer_t *transfer, sizebuf_t *message, int *requested, void (*cleanup)(void));
 
-extern int HWCL_TrySendSignon (sizebuf_t *message, hwcl_signon_step_t step, int server);
-extern int HWCL_TryAnnounceSkins (int cursor);
-
-static void HWCL_StartSignonStep (hwcl_signon_step_t step)
-{
-	Host_Propagate (HWCL_TrySendSignon (&hwcl_netchan.message, step, hwcl_servercount));
-}
-
-static void HWCL_SoundNextDownload (void)
-{
-	if (HWCL_StartNextPrecacheFile (hwcl_dl_sound))
-		return;
-
-	HWCL_CancelDownload ();
-	HWCL_LoadSounds ();
-	HWCL_StartSignonStep (HWCL_MODELLIST);
-}
-
-static void HWCL_ModelNextDownload (void)
-{
-	if (HWCL_StartNextPrecacheFile (hwcl_dl_model))
-		return;
-
-	HWCL_CancelDownload ();
-	if (!HWCL_LoadModels ())
-	{
-		/* Everything else is optional (a portals-less install is legal), but
-		 * signon with no world leaves nothing to draw or collide against. */
-		Con_Printf ("\nHexenWorld: the map %s could not be found or "
-				"downloaded (gamedir %s).  Disconnecting.\n"
-				"Install hw/pak4.pak and the server's mod assets under %s (or %s).\n\n",
-				hwcl_model_names[1][0] ? hwcl_model_names[1] : "(none)",
-				fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
-		HWCL_Disconnect ();
-		return;
-	}
-	HWCL_StartSignonStep (HWCL_PRESPAWN);
-}
-
-extern int HWCL_NextSkinFile (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
-		hwcl_transfer_t *transfer, char *path);
-
-/* svc_stufftext "skins" follows the model list during signon.  Keep skin
- * fetches in the existing download walker: HWCL_CheckOrDownloadFile remains
- * the single path validator, size limiter, and atomic-rename implementation. */
 static void HWCL_SkinNextDownload (void)
 {
-	char path[MAX_QPATH + sizeof("skins/.pcx") - 1] = {0};
+	int requested;
 
-	Host_Propagate (HWCL_TryAnnounceSkins (hwcl_transfer.cursor));
-	while (HWCL_NextSkinFile (cl.scores, hwcl_player_presentation, &hwcl_transfer, path))
-	{
-		if (!HWCL_CheckOrDownloadFile (path))
-			return;
-	}
+	Host_Propagate (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation,
+			&hwcl_transfer, &hwcl_netchan.message, &requested,
+			hwcl_download ? HWCL_RemovePartialDownload : NULL));
+	if (requested)
+		return;
 
-	HWCL_CancelDownload ();
 	HWCL_FinishSignon ();
 }
 
-static void HWCL_RequestNextDownload (void)
+void HWCL_RequestNextDownload (hwcl_dltype_t list)
 {
-	switch (hwcl_transfer.list)
+	switch (list)
 	{
 	case hwcl_dl_sound:
-		HWCL_SoundNextDownload ();
-		break;
 	case hwcl_dl_model:
-		HWCL_ModelNextDownload ();
+		HWCL_PrecacheNextDownload (list);
 		break;
 	case hwcl_dl_skin:
 		HWCL_SkinNextDownload ();
@@ -214,108 +117,33 @@ static void HWCL_RequestNextDownload (void)
 	}
 }
 
-typedef enum
+extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, const char *temp,
+		const char *target, hwcl_player_presentation_t *players, sizebuf_t *message);
+
+int HWCL_WriteBlock (int offset, int size)
 {
-	HWCL_BLOCK_IGNORE, HWCL_BLOCK_REFUSED, HWCL_BLOCK_OVERRUN, HWCL_BLOCK_EMPTY,
-	HWCL_BLOCK_LIMIT, HWCL_BLOCK_MORE, HWCL_BLOCK_COMPLETE,
-	HWCL_BLOCK_SHORT_HEADER, HWCL_BLOCK_OPEN_ERROR, HWCL_BLOCK_WRITE_ERROR
-} hwcl_block_t;
-
-typedef struct
-{
-	hwcl_block_t kind;
-	int size, percent, payload;
-	long total;
-} hwcl_download_packet_t;
-
-typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP } hwcl_recovery_t;
-extern int HWCL_TryDownloadFailure (hwcl_transfer_t *transfer, hwcl_block_t block,
-		long limit, sizebuf_t *message, hwcl_recovery_t *recovery);
-
-static void HWCL_FailDownload (hwcl_block_t block)
-{
-	hwcl_recovery_t recovery;
-
-	Host_Propagate (HWCL_TryDownloadFailure (&hwcl_transfer, block, HWCL_DOWNLOAD_MAX_BYTES,
-			&hwcl_netchan.message, &recovery));
-	if (recovery == HWCL_DISCONNECT)
-		HWCL_Disconnect ();
-	else if (recovery == HWCL_SKIP)
-	{
-		HWCL_DiscardDownload (HWCL_ABANDON);
-		HWCL_RequestNextDownload ();
-	}
-}
-
-typedef enum { HWCL_INSTALLED, HWCL_PATH_ERROR, HWCL_EXISTS, HWCL_RENAME_ERROR } hwcl_install_t;
-extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, hwcl_install_t outcome,
-		hwcl_player_presentation_t *players, sizebuf_t *message);
-
-static void HWCL_ApplyDownload (hwcl_download_packet_t packet)
-{
-	char path[MAX_OSPATH];
-	char final_path[MAX_OSPATH];
-	hwcl_install_t outcome;
-	hwcl_block_t block = packet.kind;
-
-	/* Preserve open-before-limit ordering, including temporary file cleanup. */
-	if (block != HWCL_BLOCK_MORE && block != HWCL_BLOCK_COMPLETE && block != HWCL_BLOCK_LIMIT)
-	{
-		HWCL_FailDownload (block);
-		return;
-	}
-
 	if (!hwcl_download)
 	{
+		char path[MAX_OSPATH];
 		if (!HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname) ||
 				FS_CreatePath (path) != 0 ||
 				!(hwcl_download = fopen (path, "wb")))
-		{
-			HWCL_FailDownload (HWCL_BLOCK_OPEN_ERROR);
-			return;
-		}
+			return -1;
 	}
+	return size ? (int) fwrite (hw_net_message.data + offset, 1, size, hwcl_download) : 0;
+}
 
-	if (block == HWCL_BLOCK_LIMIT)
-	{
-		HWCL_FailDownload (block);
-		return;
-	}
-
-	if (fwrite (hw_net_message.data + packet.payload, 1, packet.size, hwcl_download)
-			!= (size_t)packet.size)
-	{
-		HWCL_FailDownload (HWCL_BLOCK_WRITE_ERROR);
-		return;
-	}
-	hwcl_transfer.bytes = packet.total;
-
-	if (block == HWCL_BLOCK_MORE)
-	{
-		HWCL_PrintDownloadProgress (packet.percent, NULL);
-		return;
-	}
+void HWCL_InstallDownload (void)
+{
+	char path[MAX_OSPATH];
+	char final_path[MAX_OSPATH];
+	const char *target = NULL;
 
 	fclose (hwcl_download);
 	hwcl_download = NULL;
-	if (!HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname) ||
-			!HWCL_DownloadPath (final_path, sizeof(final_path),
-				hwcl_transfer.name))
-		outcome = HWCL_PATH_ERROR;
-	/* Avoid replacing a file that appeared while we downloaded. */
-	else if (Sys_FileType (final_path) != FS_ENT_NONE)
-		outcome = HWCL_EXISTS;
-	else if (Sys_rename (path, final_path) != 0)
-		outcome = HWCL_RENAME_ERROR;
-	else
-	{
-		/* Loaded next under the same loading plaque's lookup batch. */
-		FS_LookupBatchInvalidate ();
-		outcome = HWCL_INSTALLED;
-	}
-	Host_Propagate (HWCL_TryFinishDownload (&hwcl_transfer, outcome,
+	if (HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname) &&
+			HWCL_DownloadPath (final_path, sizeof(final_path), hwcl_transfer.name))
+		target = final_path;
+	Host_Propagate (HWCL_TryFinishDownload (&hwcl_transfer, path, target,
 			hwcl_player_presentation, &hwcl_netchan.message));
-	if (outcome == HWCL_EXISTS || outcome == HWCL_RENAME_ERROR)
-		Sys_unlink (path);
-	HWCL_RequestNextDownload ();
 }

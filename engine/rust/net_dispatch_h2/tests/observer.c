@@ -23,6 +23,15 @@
 enum { REMOTE = 0 };
 #else
 enum { REMOTE = 1 };
+#ifndef GENERATE
+static int timeouts;
+int Host_PacketError(int kind, const char *message)
+{
+	CHECK(kind == 1 && !strcmp(message, "HexenWorld server connection timed out"));
+	timeouts++;
+	return 3;
+}
+#endif
 #endif
 const int net_numdrivers = REMOTE + 1;
 net_driver_t net_drivers[REMOTE + 1];
@@ -265,14 +274,15 @@ static void sockets(void)
 			messages(s);
 		}
 		net_messagetimeout.value = 1.5;
-#ifndef GENERATE
+#if !defined(GENERATE) && !defined(SERVERONLY)
 		/* HW passes realtime directly. At this uptime a float clock loses
 		 * the fractional deadline, and a cached limit would miss the edit. */
 		const double start = 16777216.0;
-		CHECK(!NET_MessageTimedOut(start + 1.5, start));
-		CHECK(NET_MessageTimedOut(start + 1.500001, start));
+		timeouts = 0;
+		CHECK(!HWCL_TryCheckTimeout(start + 1.5, start) && !timeouts);
+		CHECK(HWCL_TryCheckTimeout(start + 1.500001, start) == 3 && timeouts == 1);
 		net_messagetimeout.value = 2;
-		CHECK(!NET_MessageTimedOut(start + 1.500001, start));
+		CHECK(!HWCL_TryCheckTimeout(start + 1.500001, start) && timeouts == 1);
 		net_messagetimeout.value = 1.5;
 #endif
 		receive_result = 0;

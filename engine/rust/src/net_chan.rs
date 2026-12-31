@@ -576,25 +576,19 @@ pub(crate) mod imp {
         unsafe { HWNetchan_CanPacket(chan) }
     }
 
-    /// An accepted connection sends `new` immediately. A live map change
-    /// queues it behind existing commands for the next normal transmission.
+    /// An accepted connection sends `new` immediately.
     ///
     /// # Safety
-    /// The client owns stationary channel storage. A non-null `peer` must
-    /// satisfy `HWNetchan_Setup`'s address contract; otherwise the channel
-    /// must already be initialized with a valid reliable queue.
+    /// Supply stationary channel storage and a separate accepted peer
+    /// satisfying `HWNetchan_Setup`'s address contract.
     #[cfg(all(feature = "msg_io", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
     #[no_mangle]
     pub unsafe extern "C" fn HWCL_RequestSignon(chan: *mut NetChanC, peer: *const NetAdrC) {
-        if !peer.is_null() {
-            // SAFETY: separate peer and stationary storage supplied by the client.
-            unsafe { HWNetchan_Setup(chan, peer) };
-        }
-        // SAFETY: both paths now have a live queue disjoint from the literal.
-        unsafe { crate::msg_io::MSG_WriteStringCmd(&raw mut (*chan).message, c"new".as_ptr()) };
-        if !peer.is_null() {
-            // SAFETY: the fresh channel contains just the reliable command.
-            unsafe { HWNetchan_Transmit(chan, 0, core::ptr::null_mut()) };
+        // SAFETY: setup installs a fresh reliable queue before the first send.
+        unsafe {
+            HWNetchan_Setup(chan, peer);
+            crate::msg_io::queue_hw_signon(&raw mut (*chan).message);
+            HWNetchan_Transmit(chan, 0, core::ptr::null_mut());
         }
     }
 
@@ -606,8 +600,10 @@ pub(crate) mod imp {
     /// contract, with exclusive access between synchronous callbacks.
     #[cfg(all(feature = "sizebuf", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
     #[no_mangle]
-    pub unsafe extern "C" fn HWCL_ChannelFrame(chan: *mut NetChanC, signed_on: c_int) -> c_int {
-        // SAFETY: the channel is initialized and no borrow spans a send.
+    pub unsafe extern "C" fn HWCL_TryChannelFrame(chan: *mut NetChanC, signed_on: c_int) -> c_int {
+        use crate::packet_error::{Disposition, Host_PacketError};
+        // SAFETY: no channel borrow spans transmission or the checked host
+        // error. The host copies static text after the queue is ready for drop.
         unsafe {
             if protocol::keepalive_due(signed_on != 0, HWNetchan_CanPacket(chan) != 0) {
                 HWNetchan_Transmit(chan, 0, core::ptr::null_mut());
@@ -617,8 +613,9 @@ pub(crate) mod imp {
             }
             crate::sizebuf::SZ_Clear(&raw mut (*chan).message);
             (*chan).fatal_error = 0;
+            Host_PacketError(Disposition::Drop,
+                c"HexenWorld: too many commands queued for the server (outgoing message overflow)".as_ptr())
         }
-        1
     }
 
     /// Disconnect cannot wait for an ACK. Send three independently sequenced

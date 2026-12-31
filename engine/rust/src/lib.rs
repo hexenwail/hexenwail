@@ -604,6 +604,11 @@ pub mod sv_ucmd_hw;
 // #1171: HexenWorld's operator console commands (hwsv only).
 #[cfg(feature = "sv_ccmds_hw")]
 pub mod sv_ccmds_hw;
+#[cfg(any(feature = "cl_parse_h2", feature = "cl_hw_serverdata",
+          all(feature = "net_chan", feature = "sizebuf", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))),
+          all(feature = "net_dispatch_h2", not(feature = "h2ded_target"))))]
+mod packet_error;
+
 #[cfg(feature = "cl_hw_serverdata")]
 pub mod cl_hw_serverdata;
 #[cfg(feature = "cl_hw_serverdata")]
