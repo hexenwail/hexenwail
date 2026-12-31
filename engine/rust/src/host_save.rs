@@ -875,10 +875,10 @@ mod stream {
             fn Key_SetDest(dest: c_int);
             fn SB_SetSelectedArtifact(id: c_int);
         }
+        use crate::libc_ffi::q_snprintf;
         extern "C" {
             #[cfg(not(feature = "cmd"))]
             static mut cmd_source: c_int;
-            fn q_snprintf(buf: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
             fn EDICT_NUM(index: c_int) -> *mut u8;
             fn CON_Printf(flags: u32, fmt: *const c_char, ...);
             #[cfg(not(feature = "cmd"))]

@@ -188,6 +188,7 @@ mod client {
     #[no_mangle]
     static mut host_colormapsize: c_long = 0;
 
+    use crate::libc_ffi::q_snprintf;
     extern "C" {
         pub(super) fn Sys_DoubleTime() -> f64;
         pub(super) static mut scr_disabled_for_loading: i32;
@@ -195,7 +196,6 @@ mod client {
         pub(super) fn HWCL_Shutdown();
         fn Sys_Error(fmt: *const c_char, ...) -> !;
         fn COM_CheckParm(name: *const c_char) -> i32;
-        fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
         fn R_InitTextures();
         fn V_Init();
         fn Key_Init();
