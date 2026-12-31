@@ -157,9 +157,7 @@ pub unsafe extern "C" fn Host_RemoveGIPFiles(path: *const c_char) {
 unsafe fn report(fmt: &CStr, from: *const c_char, to: *const c_char) {
     #[cfg(any(feature = "h2ded_target", target_arch = "wasm32"))]
     {
-        extern "C" {
-            fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-        }
+        use crate::libc_ffi::CON_Printf;
         // SAFETY: these targets report synchronously on the host thread.
         unsafe { CON_Printf(crate::server_client_h2::PRINT_NORMAL, fmt.as_ptr(), from, to) };
     }
