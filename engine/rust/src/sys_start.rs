@@ -30,7 +30,7 @@ pub static mut isDedicated: c_int = cfg!(any(feature = "sys_unix_server", featur
 
 extern "C" {
 }
-use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, fflush, malloc};
+use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, fflush, Host_Init, malloc};
 
 use crate::Text as Str;
 use crate::print_flags::PRINT_TERMONLY as TERM;
@@ -249,7 +249,6 @@ pub(crate) unsafe fn client_loop() -> c_int {
         #[cfg(not(feature = "platform_web"))]
         fn Sys_SDLShutdown();
         fn atexit(callback: unsafe extern "C" fn()) -> c_int;
-        fn Host_Init();
         #[cfg(not(target_family = "wasm"))]
         fn Sys_MainLoop();
     }

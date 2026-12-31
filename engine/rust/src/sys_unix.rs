@@ -17,7 +17,11 @@ use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
 use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
-use crate::libc_ffi::{COM_CheckParm, CON_Printf, exit, q_snprintf, q_strlcpy, Sys_Error, Sys_fopen, va};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, exit, Host_Init, q_snprintf, q_strlcpy, Sys_Error, Sys_fopen, va};
+#[cfg(not(feature = "quakefs"))]
+use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
+#[cfg(not(feature = "sv_main_hw"))]
+use crate::libc_ffi::SV_Init;
 #[cfg(not(feature = "sys_unix_hw"))]
 use core::ffi::c_ulong;
 use core::mem::{size_of, MaybeUninit};
@@ -83,14 +87,8 @@ use crate::sv_main_hw::{SV_Frame, SV_Init};
 #[cfg(feature = "sys_unix_hw")]
 extern "C" {
     fn isatty(fd: c_int) -> c_int;
-    #[cfg(not(feature = "quakefs"))]
-    fn FS_GetGamedir() -> Str;
-    #[cfg(not(feature = "quakefs"))]
-    fn FS_GetUserdir() -> Str;
     #[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
     fn NET_CheckReadTimeout(sec: c_long, usec: c_long) -> c_int;
-    #[cfg(not(feature = "sv_main_hw"))]
-    fn SV_Init();
     #[cfg(not(feature = "sv_main_hw"))]
     fn SV_Frame(dt: f32);
 }
@@ -524,7 +522,6 @@ mod server {
     #[cfg(not(feature = "sys_unix_hw"))]
     pub unsafe fn run() -> ! {
         extern "C" {
-            fn Host_Init();
             fn Host_Frame(dt: f32);
         }
         // SAFETY: host owns initialization and frame recovery. Callbacks
