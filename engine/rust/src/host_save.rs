@@ -871,7 +871,7 @@ mod stream {
         #[cfg(not(feature = "cmd"))]
         use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
         #[cfg(not(feature = "cvar"))]
-        use crate::libc_ffi::Cvar_Set;
+        use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
         #[cfg(not(feature = "strlcpy"))]
         use crate::libc_ffi::q_strlcpy;
         extern "C" {
@@ -883,8 +883,6 @@ mod stream {
             fn Sys_mkdir(path: *const c_char, crash: c_int) -> c_int;
             #[cfg(not(any(feature = "sys_unix", feature = "sys_win")))]
             fn Sys_unlink(path: *const c_char) -> c_int;
-            #[cfg(not(feature = "cvar"))]
-            fn Cvar_SetValue(name: *const c_char, value: f32);
         }
         #[cfg(not(feature = "cmd"))]
         const SRC_COMMAND: i32 = 1;

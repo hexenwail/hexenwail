@@ -235,10 +235,7 @@ struct TargetFacts {
 #[cfg(feature = "cvar")]
 use crate::cvar::{Cvar_Set, Cvar_SetValue};
 #[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_Set(name: *const c_char, value: *const c_char);
-    fn Cvar_SetValue(name: *const c_char, value: c_float);
-}
+use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
 #[cfg(feature = "info_str")]
 use crate::info_str::Info_SetValueForKey;
 #[cfg(not(feature = "info_str"))]
