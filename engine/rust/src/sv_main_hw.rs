@@ -1206,7 +1206,6 @@ extern "C" {
     fn SvMainHw_GlobalSelf() -> *mut c_int;
     fn SvMainHw_ClientDisconnect() -> c_int;
     fn SvMainHw_SpectatorDisconnect() -> c_int;
-    fn PR_GetString(num: c_int) -> *const c_char;
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn Sys_ConsoleInput() -> *const c_char;
 
@@ -1255,7 +1254,7 @@ extern "C" {
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
 /// spell it so the crate's declarations of the same functions agree.
 use crate::CFile;
-use crate::libc_ffi::{COM_CheckParm, CON_Printf, fprintf, sprintf, Sys_DoubleTime, Sys_Error, va};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, fprintf, PR_GetString, sprintf, Sys_DoubleTime, Sys_Error, va};
 pub use crate::NetAdrC;
 use crate::libc_ffi::{atoi, fclose, q_snprintf, q_strcasecmp, strcmp, strlen};
 use crate::c_rand as rand;
