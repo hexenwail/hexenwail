@@ -206,7 +206,7 @@ static void Sbar_SetAlpha (float a)
 
 int Sbar_Draw(void)
 {
-	float	delta, previousChain;
+	float	previousChain;
 	char	tempStr[12];
 	int	mana, maxMana;
 	int	occupied;
@@ -254,24 +254,8 @@ int Sbar_Draw(void)
 	if (trans_level < 0 || trans_level > 2)
 		trans_level = 0;
 
-	if (BarHeight < BarTargetHeight)
-	{
-		delta = ((BarTargetHeight-BarHeight)*BarSpeed.value) * host_frametime;
-		if (delta < 0.5)
-			delta = 0.5;
-		BarHeight += delta;
-		if (BarHeight > BarTargetHeight)
-			BarHeight = BarTargetHeight;
-	}
-	else if (BarHeight > BarTargetHeight)
-	{
-		delta = ((BarHeight-BarTargetHeight)*BarSpeed.value) * host_frametime;
-		if (delta < 0.5)
-			delta = 0.5;
-		BarHeight -= delta;
-		if (BarHeight < BarTargetHeight)
-			BarHeight = BarTargetHeight;
-	}
+	if (BarHeight != BarTargetHeight)
+		BarHeight = Game_HudSlide (BarHeight, BarTargetHeight, BarSpeed.value, host_frametime);
 
 	/* The skulls extend above the bar, even while it slides. Count them
 	 * on cached software frames too: the art is still on screen. */
@@ -295,9 +279,6 @@ int Sbar_Draw(void)
 		return occupied;
 	}
 #endif
-
-//	if (BarHeight == BarTargetHeight)
-//		return;
 
 	scr_copyeverything = 1;
 	sb_updates++;

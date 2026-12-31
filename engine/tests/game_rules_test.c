@@ -75,6 +75,39 @@ static void Gauges (void)
 	}
 }
 
+static float ReferenceSlide (float position, float target, float speed, double frametime)
+{
+	float delta = (fabsf (position - target) * speed) * frametime;
+	if (delta < 0.5f) delta = 0.5f;
+	if (position < target)
+		return q_min (position + delta, target);
+	return q_max (position - delta, target);
+}
+
+static void HudSlide (void)
+{
+	const float speeds[] = {-1, 0, 1.25f, 5, 100};
+	const float targets[] = {144, -23, 46};
+	const double frames[] = {0, 1.0 / 144, 1.0 / 72, 0.35};
+	for (size_t s = 0; s < sizeof(speeds) / sizeof(speeds[0]); s++)
+	{
+		float position = 46;
+		for (size_t t = 0; t < sizeof(targets) / sizeof(targets[0]); t++)
+		{
+			for (int tick = 0; tick < 336; tick++)
+			{
+				double dt = frames[tick % 4];
+				float expected = ReferenceSlide (position, targets[t], speeds[s], dt);
+				position = Game_HudSlide (position, targets[t], speeds[s], dt);
+				CHECK (position == expected);
+			}
+			CHECK (position == targets[t]);
+		}
+	}
+	/* Only the health chain has a dead band. */
+	CHECK (Game_HudSlide (46.05f, 46, 5, 0) == 46);
+}
+
 static void HealthChain (void)
 {
 	const double frames[] = {0, 1.0 / 144, 1.0 / 72, 0.1, 0.35};
@@ -89,14 +122,7 @@ static void HealthChain (void)
 			{
 				float expected = position;
 				if (fabs (position - target) >= 0.1)
-				{
-					float delta = (fabsf (position - target) * 5) * frames[f];
-					if (delta < 0.5f) delta = 0.5f;
-					if (position < target)
-						expected = q_min (position + delta, target);
-					else
-						expected = q_max (position - delta, target);
-				}
+					expected = ReferenceSlide (position, target, 5, frames[f]);
 				position = Game_HealthChain (position, health[h], 100, frames[f], false);
 				CHECK (position == expected);
 			}
@@ -114,6 +140,7 @@ int main (void)
 {
 	Armor ();
 	Gauges ();
+	HudSlide ();
 	HealthChain ();
 	gameflags = GAME_OLD_DEMO;
 	CHECK (Game_SetupClass (CLASS_CRUSADER) == CLASS_PALADIN);
