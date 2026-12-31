@@ -56,9 +56,29 @@ static void Armor (void)
 	CHECK (Game_ArmorClass (0, 5, 0, 0, 0) == Game_ArmorClass (CLASS_PALADIN, 5, 0, 0, 0));
 }
 
+static void Gauges (void)
+{
+	CHECK (Game_ManaHeight (0, 0) == 0);
+	for (int maximum = 1; maximum <= 255; maximum++)
+		for (int mana = 0; mana <= maximum; mana++)
+			CHECK (Game_ManaHeight (mana, maximum) == (int)((mana * 18.0) / (float)maximum + 0.5));
+
+	CHECK (Game_RingWidth (-1) == -1);
+	CHECK (Game_RingWidth (0) == -1);
+	CHECK (Game_RingWidth (0.5f) == 0);
+	for (int health = 1; health <= 255; health++)
+	{
+		int percent = health > 100 ? 100 : health;
+		int width = (int)(26 * (percent / 100.0f));
+		CHECK (Game_RingWidth (health) == width);
+		CHECK (Game_RingWidth (health + 0.75f) == width);
+	}
+}
+
 int main (void)
 {
 	Armor ();
+	Gauges ();
 	gameflags = GAME_OLD_DEMO;
 	CHECK (Game_SetupClass (CLASS_CRUSADER) == CLASS_PALADIN);
 	CHECK (Game_NextClass (CLASS_PALADIN, 1, Game_ClassLimit (true)) == CLASS_ASSASSIN);

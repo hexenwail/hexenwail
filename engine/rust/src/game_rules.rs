@@ -117,6 +117,25 @@ pub extern "C" fn Game_ArmorClass(
     total
 }
 
+// The bar uses the already clamped mana count and rounds to the nearest pixel.
+#[no_mangle]
+pub extern "C" fn Game_ManaHeight(mana: c_int, maximum: c_int) -> c_int {
+    if maximum == 0 { return 0; }
+    (f64::from(mana) * 18.0 / f64::from(maximum as f32) + 0.5) as c_int
+}
+
+// Ring visibility precedes truncation to whole percent. Unlike mana, the
+// original gauge truncates the scaled width instead of rounding it.
+#[no_mangle]
+pub extern "C" fn Game_RingWidth(health: f32) -> c_int {
+    if health > 0.0 {
+        let percent = (health as c_int).min(100);
+        (26.0 * (percent as f32 / 100.0)) as c_int
+    } else {
+        -1
+    }
+}
+
 #[forbid(unsafe_code)]
 mod rules {
     use super::*;

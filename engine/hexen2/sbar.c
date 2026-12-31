@@ -335,7 +335,7 @@ int Sbar_Draw(void)
 	Sbar_DrawSmallString(201, 22, tempStr);
 	if (mana)
 	{
-		Sbar_DrawPic(190, 26-(int)((mana*18.0)/(float)maxMana+0.5), Draw_CachePic("gfx/bmana.lmp"));
+		Sbar_DrawPic (190, 26 - Game_ManaHeight (mana, maxMana), Draw_CachePic ("gfx/bmana.lmp"));
 		Sbar_DrawPic(190, 27, Draw_CachePic("gfx/bmanacov.lmp"));
 	}
 
@@ -344,7 +344,7 @@ int Sbar_Draw(void)
 	Sbar_DrawSmallString(243, 22, tempStr);
 	if (mana)
 	{
-		Sbar_DrawPic(232, 26-(int)((mana*18.0)/(float)maxMana+0.5), Draw_CachePic("gfx/gmana.lmp"));
+		Sbar_DrawPic (232, 26 - Game_ManaHeight (mana, maxMana), Draw_CachePic ("gfx/gmana.lmp"));
 		Sbar_DrawPic(232, 27, Draw_CachePic("gfx/gmanacov.lmp"));
 	}
 
@@ -456,6 +456,16 @@ static void DrawFullScreenInfo(void)
 	}
 }
 
+static void DrawRingGauge (int x, float health, const char *icon, const char *cover)
+{
+	int width = Game_RingWidth (health);
+	if (width < 0)
+		return;
+	Sbar_DrawTransPic (x, 119, Draw_CachePic (icon));
+	Sbar_DrawPic (x + 29 - width, 142, Draw_CachePic ("gfx/ringhlth.lmp"));
+	Sbar_DrawPic (x + 29, 142, Draw_CachePic (cover));
+}
+
 //==========================================================================
 //
 // DrawLowerBar
@@ -469,7 +479,6 @@ static void DrawLowerBar(void)
 	char	tempStr[80];
 	int	playerClass;
 	int	piece;
-	int	ringhealth;
 
 	playerClass = Sbar_Class ();
 
@@ -563,46 +572,10 @@ static void DrawLowerBar(void)
 	}
 
 	// Rings
-	if (cl.v.ring_flight > 0)
-	{
-		Sbar_DrawTransPic(6, 119, Draw_CachePic("gfx/ring_f.lmp"));
-
-		ringhealth = (int)cl.v.ring_flight;
-		if (ringhealth > 100)
-			ringhealth = 100;
-		Sbar_DrawPic(35 - (int)(26 * (ringhealth/(float)100)), 142, Draw_CachePic("gfx/ringhlth.lmp"));
-		Sbar_DrawPic(35, 142, Draw_CachePic("gfx/rhlthcvr.lmp"));
-	}
-
-	if (cl.v.ring_water > 0)
-	{
-		Sbar_DrawTransPic(44, 119, Draw_CachePic("gfx/ring_w.lmp"));
-		ringhealth = (int)cl.v.ring_water;
-		if (ringhealth > 100)
-			ringhealth = 100;
-		Sbar_DrawPic(73 - (int)(26 * (ringhealth/(float)100)), 142, Draw_CachePic("gfx/ringhlth.lmp"));
-		Sbar_DrawPic(73, 142, Draw_CachePic("gfx/rhlthcvr.lmp"));
-	}
-
-	if (cl.v.ring_turning > 0)
-	{
-		Sbar_DrawTransPic(81, 119, Draw_CachePic("gfx/ring_t.lmp"));
-		ringhealth = (int)cl.v.ring_turning;
-		if (ringhealth > 100)
-			ringhealth = 100;
-		Sbar_DrawPic(110 - (int)(26 * (ringhealth/(float)100)), 142, Draw_CachePic("gfx/ringhlth.lmp"));
-		Sbar_DrawPic(110, 142, Draw_CachePic("gfx/rhlthcvr.lmp"));
-	}
-
-	if (cl.v.ring_regeneration > 0)
-	{
-		Sbar_DrawTransPic(119, 119, Draw_CachePic("gfx/ring_r.lmp"));
-		ringhealth = (int)cl.v.ring_regeneration;
-		if (ringhealth > 100)
-			ringhealth = 100;
-		Sbar_DrawPic(148 -(int)(26 * (ringhealth/(float)100)), 142, Draw_CachePic("gfx/ringhlth.lmp"));
-		Sbar_DrawPic(148, 142, Draw_CachePic("gfx/rhlthcv2.lmp"));
-	}
+	DrawRingGauge (6, cl.v.ring_flight, "gfx/ring_f.lmp", "gfx/rhlthcvr.lmp");
+	DrawRingGauge (44, cl.v.ring_water, "gfx/ring_w.lmp", "gfx/rhlthcvr.lmp");
+	DrawRingGauge (81, cl.v.ring_turning, "gfx/ring_t.lmp", "gfx/rhlthcvr.lmp");
+	DrawRingGauge (119, cl.v.ring_regeneration, "gfx/ring_r.lmp", "gfx/rhlthcv2.lmp");
 
 	// Puzzle pieces
 	piece = 0;
