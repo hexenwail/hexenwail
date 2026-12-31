@@ -306,6 +306,8 @@ pub(crate) mod libc_ffi {
         pub fn MSG_ReadByte() -> c_int;
         pub fn MSG_ReadLong() -> c_int;
         pub fn MSG_ReadString() -> *const c_char;
+        pub fn NET_GetMessage(sock: *mut u8) -> c_int;
+        pub fn NET_CanSendMessage(sock: *mut u8) -> c_int;
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
