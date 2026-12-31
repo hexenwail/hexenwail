@@ -14,6 +14,8 @@ mod info_pair;
 
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
+    fn Host_TryPacketPrint(text: *const c_char) -> c_int;
+    fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
@@ -86,26 +88,41 @@ impl Transfer {
 
 /// # Safety
 /// After a filesystem miss, name still holds the validated len bytes plus NUL.
-/// The initialized transfer and 73-byte command are disjoint from the source.
+/// The client owns the disjoint transfer and reliable queue. The checked
+/// console and loading callbacks are installed and consume text synchronously.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_BuildDownloadRequest(
-    name: *const c_char, len: usize, file: &mut Transfer, command: *mut c_char,
-) {
+pub unsafe extern "C" fn HWCL_TryRequestDownload(
+    name: *const c_char, len: usize, file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
+) -> c_int {
     use core::ptr::copy_nonoverlapping as copy;
     const PREFIX: &[u8] = b"download ";
     const SUFFIX: &[u8] = b".tmp\0";
-    file.bytes = 0;
-    file.percent = 0;
+    let mut command = [0; PREFIX.len() + 64];
+    let mut status = [0; 80]; // "Downloading " + 63 bytes + "...\n" + NUL
     // SAFETY: validation bounds len to 63; the disjoint buffers have room
     // for the name, suffix or prefix and the terminating NUL.
     unsafe {
+        let file = &mut *file;
+        file.bytes = 0;
+        file.percent = 0;
         copy(name, file.name.as_mut_ptr(), len + 1);
         let temp = file.tempname.as_mut_ptr();
         copy(name, temp, len);
         copy(SUFFIX.as_ptr().cast(), temp.add(len), SUFFIX.len());
-        copy(PREFIX.as_ptr().cast(), command, PREFIX.len());
-        copy(name, command.add(PREFIX.len()), len + 1);
+        copy(PREFIX.as_ptr().cast(), command.as_mut_ptr(), PREFIX.len());
+        copy(name, command.as_mut_ptr().add(PREFIX.len()), len + 1);
+        q_snprintf(status.as_mut_ptr(), status.len(), c"Downloading %s...\n".as_ptr(), name);
     }
+    // The plaque update restarts the loading timeout. Do not queue a request
+    // if either callback aborts, or hold a transfer borrow across the calls.
+    // SAFETY: both stack strings remain terminated through reliable submission.
+    let result = unsafe { Host_TryPacketPrint(status.as_ptr()) };
+    if result != 0 { return result; }
+    status[b"Downloading ".len() + len] = 0;
+    let result = unsafe { Host_TryLoadingStatus(status.as_ptr()) };
+    if result != 0 { return result; }
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr()) };
+    0
 }
 
 /// Advance past holes without renumbering wire slots. Downloads resume at
@@ -501,7 +518,6 @@ pub unsafe extern "C" fn HWCL_TrySignonCommand(
 ) -> c_int {
     extern "C" {
         fn Host_TryPacketDebug(text: *const c_char) -> c_int;
-        fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
     }
     // SAFETY: sample the same reader before dispatching any host calls.
     let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };

@@ -1400,7 +1400,7 @@ static void reliable_commands (void)
 	sizebuf_t *message = &hwcl_netchan.message;
 	SZ_Init (message, data, sizeof(expected));
 	data[sizeof(expected)] = 0xa5;
-	HWCL_StringCmd ("new");
+	MSG_WriteStringCmd (message, "new");
 	hwcl_state = hwcl_disconnected;
 	assert (!HWCL_ForwardCommand ("kill"));
 	HWCL_SetInfo ("name", "offline");
@@ -1421,7 +1421,7 @@ static void reliable_commands (void)
 	 * the netchan uses the overflow flag to reject this payload. */
 	message->allowoverflow = true;
 	message->cursize--;
-	HWCL_StringCmd ("new");
+	MSG_WriteStringCmd (message, "new");
 	assert (message->overflowed && message->cursize == 4 && !memcmp (data, "new", 4));
 	assert (data[sizeof(expected)] == 0xa5);
 	hwcl_state = hwcl_disconnected;

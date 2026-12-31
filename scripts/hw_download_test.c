@@ -259,9 +259,25 @@ static void SCR_SetLoadingStatus (const char *fmt, ...)
 	rec_status_sets++;
 }
 
-static void HWCL_StringCmd (const char *cmd)
+static int cancel_request;
+
+int Host_TryPacketPrint (const char *text)
 {
-	MSG_WriteStringCmd (&hwcl_netchan.message, cmd);
+	if (cancel_request == 1) return 3;
+	Con_Printf ("%s", text);
+	return 0;
+}
+
+int Host_TryLoadingStatus (const char *text)
+{
+	if (cancel_request == 2) return 3;
+	SCR_SetLoadingStatus ("%s", text);
+	return 0;
+}
+
+static void Host_Propagate (int status)
+{
+	if (status) Sys_Error ("unexpected host exit %d", status);
 }
 
 static void HWCL_Disconnect (void) { rec_disconnects++; }
@@ -564,7 +580,21 @@ static void test_name_safety (void)
 	CHECK (!command_count (NULL) && !hwcl_transfer.name[0] && !hwcl_transfer.tempname[0],
 		"cached file started a transfer");
 	stub_fs_fileexists = 0;
+	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
+	{
+		rec_reset ();
+		CHECK (HWCL_TryRequestDownload (NAME_LONGEST_OK, strlen (NAME_LONGEST_OK),
+				&hwcl_transfer, &hwcl_netchan.message) == 3, "lost request cancellation");
+		CHECK (!command_count (NULL) && !rec_status_sets, "canceled request escaped");
+		CHECK (!!console_said ("Downloading " NAME_LONGEST_OK "...\n") == (cancel_request == 2),
+			"out-of-order download announcement");
+		HWCL_CancelDownload ();
+	}
+	cancel_request = 0;
+	rec_reset ();
 	CHECK (!HWCL_CheckOrDownloadFile (NAME_LONGEST_OK), "missing file was skipped");
+	CHECK (!memcmp (rec_status, "Downloading " NAME_LONGEST_OK, sizeof(rec_status) - 1) &&
+		!rec_status[sizeof(rec_status) - 1], "maximum-length plaque was not clipped and terminated");
 	CHECK (command_count (NULL) == 1 && !strcmp ((const char *)reliable + 1, "download " NAME_LONGEST_OK),
 		"maximum-length request was not sent intact");
 	CHECK (!strcmp (hwcl_transfer.name, NAME_LONGEST_OK) &&

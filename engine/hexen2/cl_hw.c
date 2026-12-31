@@ -184,11 +184,6 @@ static void HWCL_ResetPresentation (void)
 	hwcl_view_drawflags = 0;
 }
 
-static void HWCL_StringCmd (const char *command)
-{
-	MSG_WriteStringCmd (&hwcl_netchan.message, command);
-}
-
 /* HexenWorld's strings.txt for indexed prints (obituaries, pickups, "joined
  * the game") and plaques.  Host_LoadHWStrings picks the table, never data1's
  * or portals'.  Per map on the hunk, as the Hexen II path loads its own,

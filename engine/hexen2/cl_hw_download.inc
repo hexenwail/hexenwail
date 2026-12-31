@@ -83,10 +83,10 @@ static void HWCL_EndDownloadProgress (const char *status)
 }
 
 /* The name comes off the wire and becomes a path under the userdir. */
-_Static_assert(MAX_QPATH == 64, "HWCL_BuildDownloadRequest path capacity");
+_Static_assert(MAX_QPATH == 64, "HWCL_TryRequestDownload path capacity");
 extern size_t HWCL_DownloadNameLength (const char *name);
-extern void HWCL_BuildDownloadRequest (const char *name, size_t len,
-		hwcl_transfer_t *transfer, char *command);
+extern int HWCL_TryRequestDownload (const char *name, size_t len,
+		hwcl_transfer_t *transfer, sizebuf_t *message);
 
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 {
@@ -120,7 +120,6 @@ static void HWCL_CancelDownload (void)
  * download has been requested, in which case the caller waits for it. */
 static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 {
-	char command[MAX_QPATH + sizeof("download ") - 1];
 	size_t len = HWCL_DownloadNameLength (filename);
 
 	if (!len)
@@ -131,12 +130,7 @@ static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 	if (FS_FileExists (filename, NULL))
 		return true;
 
-	HWCL_BuildDownloadRequest (filename, len, &hwcl_transfer, command);
-	Con_Printf ("Downloading %s...\n", hwcl_transfer.name);
-	/* The plaque stays up: its status line shows the transfer, and every
-	 * change to that line restarts the "load timeout" (GitHub #571). */
-	SCR_SetLoadingStatus ("Downloading %s", hwcl_transfer.name);
-	HWCL_StringCmd (command);
+	Host_Propagate (HWCL_TryRequestDownload (filename, len, &hwcl_transfer, &hwcl_netchan.message));
 	return false;
 }
 
@@ -339,7 +333,7 @@ static void HWCL_ParseDownload (void)
 	if (block == HWCL_BLOCK_MORE)
 	{
 		HWCL_PrintDownloadProgress (packet.percent, NULL);
-		HWCL_StringCmd ("nextdl");
+		MSG_WriteStringCmd (&hwcl_netchan.message, "nextdl");
 		return;
 	}
 
