@@ -158,10 +158,10 @@ mod msg_io {
 mod zone { extern "C" { pub fn Cache_Report(); } }
 mod sizebuf { extern "C" { pub fn SZ_Print(msg: *mut i32, text: *const super::c_char); } }
 mod libc_ffi {
-    use core::ffi::c_char;
+    use core::ffi::{c_char, c_int};
     extern "C" {
         pub fn va(format: *const c_char, ...) -> *mut c_char;
-        pub fn CON_Printf(flags: u32, fmt: *const c_char, ...);
+        pub fn Host_TryPacketPrint(text: *const c_char) -> c_int;
     }
 }
 #[repr(C)] struct SignonState { num_statics: i32 }
