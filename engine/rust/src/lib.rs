@@ -314,6 +314,7 @@ pub(crate) mod libc_ffi {
         pub fn Host_RecordError(message: *const c_char);
         pub fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
         pub fn Host_ShutdownServer(crash: c_int);
+        pub fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
@@ -619,9 +620,7 @@ pub mod vm_callback {
     /// Meet the callback's preconditions and release any references to state
     /// that the callback can mutate or free before invoking it.
     pub unsafe fn invoke(callback: unsafe extern "C" fn()) -> VmResult<()> {
-        extern "C" {
-            fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
-        }
+        use crate::libc_ffi::Cmd_TryInvoke;
         // SAFETY: the C trampoline catches non-local exits below this frame.
         status(unsafe { Cmd_TryInvoke(callback) })
     }

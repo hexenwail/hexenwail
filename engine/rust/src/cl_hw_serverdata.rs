@@ -16,13 +16,12 @@ use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_Pac
 
 #[path = "info_pair.rs"]
 mod info_pair;
-use crate::libc_ffi::{Host_TryLoadingStatus, Host_TryPacketPrint};
+use crate::libc_ffi::{Cmd_TryInvoke, Host_TryLoadingStatus, Host_TryPacketPrint};
 
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
     fn Host_TryHWDisconnect() -> c_int;
     fn Host_TryHWRequestNextDownload(list: DownloadList) -> c_int;
-    fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
     fn Host_TrySendConnect(send: unsafe extern "C" fn(c_int, *mut c_char),
                            length: c_int, data: *mut c_char) -> c_int;
     fn Host_TryWaitingForServer() -> c_int;
