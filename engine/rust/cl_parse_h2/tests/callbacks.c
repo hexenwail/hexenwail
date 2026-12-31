@@ -366,6 +366,13 @@ sfx_t *S_PrecacheSound(const char *s)
 }
 #ifdef TEST_BASELINE
 const char *cancel_loading_status;
+char retry_notice[112];
+void SCR_SetLoadingRetry(const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt); vsnprintf(retry_notice, sizeof(retry_notice), fmt, ap); va_end(ap);
+	if (cancel_loading_status && !strcmp(retry_notice, cancel_loading_status)) Host_EndGame("retry cancelled");
+}
 #endif
 void SCR_SetLoadingStatus(const char *fmt, ...)
 {

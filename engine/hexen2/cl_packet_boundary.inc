@@ -46,6 +46,12 @@ int Host_TryLoadingStatus (const char *text)
 {
 	HOST_CALLBACK (SCR_SetLoadingStatus ("%s", text));
 }
+#ifdef H2W_INTEGRATED
+int Host_TryLoadingRetry (const char *text)
+{
+	HOST_CALLBACK (SCR_SetLoadingRetry ("%s", text));
+}
+#endif
 int Host_TryPacketMap (const char *text) { HOST_CALLBACK (Con_Diagf (MAP, "%s", text)); }
 int Host_TryPacketDebug (const char *text) { HOST_CALLBACK (Con_DPrintf ("%s", text)); }
 int Host_TryPacketTrace (const char *text) { HOST_CALLBACK (Con_Tracef ("%s", text)); }

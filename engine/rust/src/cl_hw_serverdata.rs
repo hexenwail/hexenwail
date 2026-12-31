@@ -17,6 +17,7 @@ extern "C" {
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
     fn Host_TryPacketPrint(text: *const c_char) -> c_int;
     fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
+    fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
@@ -457,8 +458,7 @@ pub struct Handshake {
 
 /// Start a handshake or poll one in progress. Return the one-based send
 /// number, zero while waiting, or -1 when the connection has timed out.
-#[no_mangle]
-pub extern "C" fn HWCL_HandshakeStep(state: &mut Handshake, now: f64, start: c_int) -> c_int {
+fn handshake_step(state: &mut Handshake, now: f64, start: c_int) -> c_int {
     if start != 0 {
         *state = Handshake { started: now, sent: now, attempts: 1 };
     } else if now - state.started > 15.0 {
@@ -471,6 +471,42 @@ pub extern "C" fn HWCL_HandshakeStep(state: &mut Handshake, now: f64, start: c_i
         return 0;
     }
     state.attempts
+}
+
+/// Return -1 for timeout, otherwise the checked host status.
+///
+/// # Safety
+/// The client thread owns the handshake. The send action is synchronous;
+/// address must not exit and returns a terminated HW address (64-byte buffer)
+/// valid until the next conversion. No callback retains the formatted text.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryHandshake(
+    state: *mut Handshake, now: f64, start: c_int, send_connect: unsafe extern "C" fn(),
+    address: unsafe extern "C" fn() -> *const c_char,
+) -> c_int {
+    // SAFETY: release the handshake borrow before any checked host action.
+    let attempt = unsafe { handshake_step(&mut *state, now, start) };
+    if attempt <= 0 { return attempt; }
+    let mut text = [0; 112];
+    // SAFETY: consume each address before another host call can overwrite
+    // it. Both formats fit even with a full address and signed retry count.
+    unsafe {
+        let result = Cmd_TryInvoke(send_connect);
+        if result != 0 { return result; }
+        q_snprintf(text.as_mut_ptr(), text.len(),
+                   c"Connecting to HexenWorld server %s...\n".as_ptr(), address());
+        let result = Host_TryPacketPrint(text.as_ptr());
+        if result != 0 { return result; }
+        if attempt == 1 {
+            q_snprintf(text.as_mut_ptr(), text.len(), c"Connecting to %s...".as_ptr(), address());
+            Host_TryLoadingStatus(text.as_ptr())
+        } else {
+            // A retry changes the text without restarting the loading clock.
+            q_snprintf(text.as_mut_ptr(), text.len(), c"Connecting to %s... (retry %d)".as_ptr(),
+                       address(), attempt - 1);
+            Host_TryLoadingRetry(text.as_ptr())
+        }
+    }
 }
 
 #[cfg(feature = "cl_parse_h2")]
