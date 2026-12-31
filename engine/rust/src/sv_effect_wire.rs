@@ -221,7 +221,9 @@ mod encode {
             let f = &facts().fields;
             match kind {
                 CE_RAIN => self.rain(e),
+                CE_FOUNTAIN => self.fountain(e),
                 CE_QUAKE => self.quake(e),
+                smoke!() => self.smoke(e),
                 explosion!() | flash!() => self.coords(e.get(f.smoke_origin)),
                 CE_RIDER_DEATH => self.coords(e.get(f.rd_origin)),
                 CE_TELEPORTERPUFFS => self.coords(e.get(f.teleporter_origin)),
@@ -229,7 +231,7 @@ mod encode {
                     self.motion(e, f.teleporter_origin, f.teleporter_velocity);
                     self.float(e.get(f.teleporter_skinnum));
                 }
-                CE_BONESHRAPNEL => self.spinning_missile(e),
+                CE_BONESHRAPNEL | OTHER_SPINNING_MISSILE => self.spinning_missile(e),
                 _ => return EffectStatus::BadSend,
             }
             EffectStatus::Ok
@@ -246,11 +248,17 @@ mod encode {
             self.float(e.get(f.rain_wait));
         }
 
-        pub(in super::super) fn fountain(self, e: Effect, write_angle: impl Fn(f32)) {
+        fn fountain(self, e: Effect) {
             let f = &facts().fields;
             self.coords(e.get(f.fountain_pos));
             for angle in e.get(f.fountain_angle) {
-                write_angle(angle);
+                // Each write can reenter the engine; check the live protocol per angle.
+                #[cfg(feature = "sv_effect_h2")]
+                if js_protocol19() {
+                    self.float(angle);
+                    continue;
+                }
+                self.angle(angle);
             }
             self.coords(e.get(f.fountain_movedir));
             self.short(e.get(f.fountain_color));
@@ -269,13 +277,17 @@ mod encode {
             self.floats(e.get(velocity));
         }
 
-        pub(in super::super) fn smoke(self, e: Effect) {
+        fn smoke(self, e: Effect) {
             let f = &facts().fields;
             self.motion(e, f.smoke_origin, f.smoke_velocity);
             self.float(e.get(f.smoke_framelength));
+            #[cfg(feature = "sv_effect_h2")]
+            if protocol() > facts().raven_111 {
+                self.float(e.get(f.smoke_frame));
+            }
         }
 
-        pub(in super::super) fn spinning_missile(self, e: Effect) {
+        fn spinning_missile(self, e: Effect) {
             let f = &facts().fields;
             self.motion(e, f.missile_origin, f.missile_velocity);
             self.floats(e.get(f.missile_angle));

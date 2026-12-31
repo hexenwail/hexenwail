@@ -294,20 +294,6 @@ mod logic {
                 msg.coords(e.get(f.fields.rain_dir));
                 msg.byte(e.get(f.fields.rain_count));
             }
-            CE_FOUNTAIN => msg.fountain(e, |angle| {
-                if js_protocol19() {
-                    msg.float(angle);
-                } else {
-                    msg.angle(angle);
-                }
-            }),
-            smoke!() => {
-                msg.smoke(e);
-                if protocol() > f.raven_111 {
-                    msg.float(e.get(f.fields.smoke_frame));
-                }
-            }
-            CE_BONESHARD => msg.spinning_missile(e),
             CE_GRAVITYWELL => {
                 msg.coords(e.get(f.fields.rd_origin));
                 msg.short(e.get(f.rd_color));

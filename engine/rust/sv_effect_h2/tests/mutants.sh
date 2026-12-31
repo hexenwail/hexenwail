@@ -38,7 +38,7 @@ mutants=(
 	'KILL|a client exactly at the range gets it|s/size > test_distance/size >= test_distance/'
 	'KILL|sv_ce_max_size inclusive|s/as c_float > limit/as c_float >= limit/'
 	'KILL|inactive clients tested|s/if active == 0 \{/if active == 2 {/'
-	'KILL|smoke frame sent at protocol 18|s/if protocol\(\) > f\.raven_111 \{/if protocol() >= f.raven_111 {/'
+	'WIRE|smoke frame sent at protocol 18|s/if protocol\(\) > facts\(\)\.raven_111 \{/if protocol() >= facts().raven_111 {/'
 	'KILL|fountain float angles for any js client|s/js != 0 && protocol\(\) == f\.raven_112/js != 0/'
 	'KILL|snow flags as a short|s/msg\.byte\(e\.get\(f\.rain_flags\)\)/msg.short(e.get(f.rain_flags))/'
 	'INIT|a slot expiring now is not free|s/expire as c_double <= now\(\)/(expire as c_double) < now()/'

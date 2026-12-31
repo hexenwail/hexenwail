@@ -364,9 +364,6 @@ mod logic {
         msg.header(f.start_effect, idx, kind);
 
         match kind {
-            CE_FOUNTAIN => msg.fountain(e, |angle| msg.angle(angle)),
-            smoke!() => msg.smoke(e),
-            CE_HWBONEBALL => msg.spinning_missile(e),
             missile!() => msg.motion(e, f.fields.missile_origin, f.fields.missile_velocity),
             CE_HWDRILLA => {
                 msg.coords(e.get(f.fields.missile_origin));
