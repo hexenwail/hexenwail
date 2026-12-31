@@ -47,12 +47,12 @@ crate::vm_import!(feature = "cmd", cmd::execute_string,
 crate::vm_import!(all(feature = "sv_main_init", not(feature = "sv_main_hw")),
     host_shutdown::drop_client, SV_DropClient, SV_TryDropClient, (crash: c_int));
 
+use crate::libc_ffi::COM_CheckParm;
 extern "C" {
     static mut net_message: SizeBufC;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     #[cfg(not(all(feature = "engine_storage", feature = "sv_main_connect")))]
     fn SV_ClientPrintf(flags: c_uint, fmt: *const c_char, ...);
-    fn COM_CheckParm(parm: *const c_char) -> c_int;
     #[cfg(not(feature = "h2ded_target"))]
     static mut isDedicated: c_int;
     #[cfg(not(feature = "h2ded_target"))]
