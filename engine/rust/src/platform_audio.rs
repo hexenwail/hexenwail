@@ -201,10 +201,9 @@ struct Spec {
 }
 
 type Callback = unsafe extern "C" fn(Handle, Handle, i32, i32);
-use crate::libc_ffi::{free, SDL_GetError};
+use crate::libc_ffi::{free, SDL_GetError, SDL_InitSubSystem};
 extern "C" {
     fn calloc(count: usize, size: usize) -> Handle;
-    fn SDL_InitSubSystem(flags: u32) -> bool;
     fn SDL_QuitSubSystem(flags: u32);
     fn SDL_GetCurrentAudioDriver() -> Text;
     fn SDL_OpenAudioDeviceStream(id: u32, spec: *const Spec, cb: Callback, data: Handle) -> Handle;

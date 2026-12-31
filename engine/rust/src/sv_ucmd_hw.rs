@@ -283,9 +283,7 @@ extern "C" {
 #[cfg(feature = "sv_redirect_hw")]
 use crate::sv_redirect_hw::SV_BeginRedirect;
 #[cfg(not(feature = "sv_redirect_hw"))]
-extern "C" {
-    fn SV_BeginRedirect(rd: c_int);
-}
+use crate::libc_ffi::SV_BeginRedirect;
 #[cfg(feature = "sv_spawn_hw")]
 use crate::sv_spawn_hw::SV_GetLevelname;
 #[cfg(not(feature = "sv_spawn_hw"))]

@@ -266,9 +266,7 @@ extern "C" {
 #[cfg(feature = "world_link")]
 use crate::world_link::SV_ClearWorld;
 #[cfg(not(feature = "world_link"))]
-extern "C" {
-    fn SV_ClearWorld();
-}
+use crate::libc_ffi::SV_ClearWorld;
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark};
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
