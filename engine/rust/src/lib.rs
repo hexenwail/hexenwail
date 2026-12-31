@@ -204,6 +204,8 @@ pub(crate) mod shared_consts {
     pub const OFS_RETURN: usize = 1;
     pub const OFS_PARM0: usize = 4;
     pub const PROTOCOL_RAVEN_111: core::ffi::c_int = 18;
+    pub const H2_MAX_EDICTS: i32 = 32000;
+    pub const H2_MAX_CLIENTS: usize = 16;
     pub const MAX_QPATH: usize = 64;
     pub const HWNET_MAX_MSGLEN: usize = 7500;
     pub const CVAR_ARCHIVE: u32 = 1 << 0;

@@ -15,7 +15,7 @@ pub const MIN_EDICTS: i32 = 256;
 pub use crate::shared_consts::MAX_QPATH;
 pub const SKYBOX_SIZE: usize = 64;
 
-pub const MAX_EDICTS: i32 = 32000;
+pub use crate::shared_consts::H2_MAX_EDICTS as MAX_EDICTS;
 pub const SIGNON_BUFFERS: usize = 48;
 pub const SIGNON_SIZE: usize = NET_MAXMESSAGE / 2;
 
