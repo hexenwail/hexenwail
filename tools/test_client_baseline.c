@@ -1168,6 +1168,37 @@ void SB_InvChanged (void)
 		Host_EndGame ("Inventory refresh cancelled");
 }
 
+/* A map change can interrupt a choked move. Neither its held input nor
+ * the two backup commands may reach the next server's first packet. */
+static void hw_prediction_reset (void)
+{
+	const vec3_t angles = {0, 90, 0};
+	hwcl_usercmd_t cmd;
+	byte fresh[HWCL_MOVE_BYTES], packet[HWCL_MOVE_BYTES];
+	HWCL_ResetPrediction (false);
+	int length = HWCL_PrepareMovePacket (&hwcl_pred, &hwcl_cmd_history,
+			0, 0, true, angles, 100, 0, 0, 0, 32, 0.02, &cmd, fresh);
+	assert (length > 0);
+	for (int spectator = 1; spectator >= 0; --spectator) {
+		assert (HWCL_PrepareMovePacket (&hwcl_pred, &hwcl_cmd_history,
+				1, 42, true, angles, -200, 40, 0, 1, 64, 0.04, &cmd, packet) > 0);
+		HWCL_PredDelivery (&hwcl_pred, 19, &cmd, false, &hwcl_cmd_history);
+		hwcl_result.valid = hwcl_pred.have_ack = true;
+		hwcl_teleport_until = 99;
+		hwcl_local.hasted = 2;
+		hwcl_local.dead = true;
+
+		HWCL_ResetPrediction (spectator);
+		assert (!hwcl_pred.have_ack && !hwcl_pred.choked && !hwcl_result.valid);
+		assert (!hwcl_teleport_until && !hwcl_local.dead && hwcl_local.hasted == 1);
+		assert (hwcl_local.spectator == spectator && hwcl_local.movetype == MOVETYPE_WALK);
+		assert (HWCL_PrepareMovePacket (&hwcl_pred, &hwcl_cmd_history,
+				0, 0, true, angles, 100, 0, 0, 0, 32, 0.02, &cmd, packet) == length);
+		assert (!memcmp (packet, fresh, length));
+	}
+	HWCL_ResetPrediction (false);
+}
+
 static void hw_inventory (void)
 {
 	/* Bit 6 carries no weapon byte. Bracket shared runs with HW-only
@@ -3080,6 +3111,7 @@ int main (void)
 	particles ();
 	plaques ();
 	display_messages ();
+	hw_prediction_reset ();
 	hw_inventory ();
 	packet_walk ();
 	packet_baseline ();
