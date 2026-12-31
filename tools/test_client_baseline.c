@@ -2132,11 +2132,11 @@ static void hw_finish_signon (void)
 	memcpy (cl.mapname, map, sizeof(map));
 }
 
-static int cancel_level, cancel_signon_print, signon_resets;
+static int cancel_level, cancel_signon_print, signon_resets, reject_mount;
 int Host_TryHWMount (const char *dir, int *mounted)
 {
 	assert (dir && !strcmp (dir, "siege"));
-	*mounted = 1;
+	*mounted = !reject_mount;
 	return 0;
 }
 
@@ -2200,9 +2200,15 @@ static void hw_appearance (void)
 	SZ_Init (&queue, wire, sizeof(wire));
 	memset (data.levelname, 'x', sizeof(data.levelname) - 1);
 	cl.scores = &previous;
+	reject_mount = 1;
+	assert (signon_packet (&data, &view, &queue, 0) == 1);
+	assert (!strcmp (failure, "Invalid HexenWorld server game directory: siege"));
+	assert (view == -1 && !queue.cursize && !signon_resets);
+	reject_mount = 0;
 	assert (!signon_packet (&data, &view, &queue, 1) && !signon_resets);
 	cancel_level = 1;
 	assert (signon_packet (&data, &view, &queue, 0) == 3 && signon_resets == 1);
+	assert (!strcmp (diagnostic, "HexenWorld server set the gamedir to siege\n"));
 	assert (cl.scores == &previous && view == -1 && !queue.cursize);
 	cancel_level = 0;
 	cancel_scores = 1;

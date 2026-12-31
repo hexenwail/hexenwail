@@ -28,7 +28,6 @@ extern "C" {
     fn Host_TryWaitingForServer() -> c_int;
     fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
-    fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
 const RECENT: usize = 8;
@@ -1322,21 +1321,35 @@ pub(crate) unsafe fn missing_asset<const WORLD: bool>(name: *const c_char) -> c_
         fn FS_GetBasedir() -> *const c_char;
         fn FS_GetUserbase() -> *const c_char;
     }
-    let format = if WORLD {
-        c"\nHexenWorld: the map %s could not be found or downloaded (gamedir %s).  Disconnecting.\n\
-          Install hw/pak4.pak and the server's mod assets under %s (or %s).\n\n"
-    } else {
-        c"HexenWorld missing model: %s\n\
-          Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n\
-          Siege additionally needs siege/maps/siege.bsp and its mod assets."
+    // SAFETY: consume the installed paths on the precache thread before
+    // invoking either checked sink. No filesystem storage is retained.
+    let (asset, game, base, user) = unsafe {
+        use core::ffi::CStr;
+        (CStr::from_ptr(name).to_bytes(),
+         CStr::from_ptr((&raw const fs_gamedir_nopath).cast()).to_bytes(),
+         CStr::from_ptr(FS_GetBasedir()).to_bytes(),
+         CStr::from_ptr(FS_GetUserbase()).to_bytes())
     };
-    // Two full filesystem paths plus two MAX_QPATH names and the labels.
-    let mut text = core::mem::MaybeUninit::<[c_char; 2 * 4096 + 320]>::uninit();
-    let out = text.as_mut_ptr().cast();
-    // SAFETY: both formats consume four live strings. No path is retained.
+    let parts: [&[u8]; 9] = if WORLD {
+        [b"\nHexenWorld: the map ", asset, b" could not be found or downloaded (gamedir ", game,
+         b").  Disconnecting.\nInstall hw/pak4.pak and the server's mod assets under ",
+         base, b" (or ", user, b").\n\n"]
+    } else {
+        [b"HexenWorld missing model: ", asset, b"\nInstall hw/pak4.pak and the server's ", game,
+         b" mod assets under ", base, b" (or ", user,
+         b").\nSiege additionally needs siege/maps/siege.bsp and its mod assets."]
+    };
+    // Preserve the former snprintf bound without clearing two full paths.
+    let mut text = [core::mem::MaybeUninit::<u8>::uninit(); 2 * 4096 + 320];
+    let mut used = 0;
+    for byte in parts.into_iter().flatten().take(text.len() - 1) {
+        text[used].write(*byte);
+        used += 1;
+    }
+    text[used].write(0);
+    let out = text.as_ptr().cast();
+    // SAFETY: the initialized prefix ends in NUL and outlives the checked call.
     unsafe {
-        q_snprintf(out, core::mem::size_of_val(&text), format.as_ptr(), name,
-                   (&raw const fs_gamedir_nopath).cast::<c_char>(), FS_GetBasedir(), FS_GetUserbase());
         if WORLD { Host_TryPacketPrint(out) } else { Host_PacketError(Disposition::Drop, out) }
     }
 }
@@ -1471,12 +1484,14 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     unsafe { *protocol = version };
     if !matches!(version, 24 | 25 | 26 | 100) {
         let mut line = [0; 80];
-        // SAFETY: even a signed 32-bit version fits. No client borrow spans
-        // the checked diagnostic, and cancellation preempts disconnect.
+        let mut out = ByteWriter { buf: &mut line, len: 0 };
+        out.put(b"HexenWorld server returned unsupported protocol ");
+        out.number(version);
+        out.put(b".\n\0");
+        // SAFETY: no client borrow spans the checked diagnostic, and
+        // cancellation preempts disconnect.
         unsafe {
-            q_snprintf(line.as_mut_ptr(), line.len(),
-                       c"HexenWorld server returned unsupported protocol %d.\n".as_ptr(), version);
-            let result = Host_TryPacketPrint(line.as_ptr());
+            let result = Host_TryPacketPrint(line.as_ptr().cast());
             if result != 0 { return result; }
             *status = 0;
         }
@@ -1502,18 +1517,19 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
         };
     }
     let mut line = [0; 112];
-    // SAFETY: the terminated name (at most 63 bytes) fits both formats.
-    // Host calls copy the stack text before returning. Do not publish the
-    // header or consume the player slot after a filesystem rejection.
+    let mut out = ByteWriter { buf: &mut line, len: 0 };
+    // SAFETY: the mount has returned and the directory is a live MAX_QPATH row.
+    let game = unsafe { &*dir };
+    if mounted == 0 {
+        out.path_line(b"Invalid HexenWorld server game directory: ", game, b"");
+        // SAFETY: report the terminated diagnostic without publishing the header.
+        return unsafe { Host_PacketError(Disposition::Drop, line.as_ptr().cast()) };
+    }
+    out.path_line(b"HexenWorld server set the gamedir to ", game, b"\n");
+    // SAFETY: publish the accepted header before the checked print.
     unsafe {
-        if mounted == 0 {
-            q_snprintf(line.as_mut_ptr(), line.len(),
-                       c"Invalid HexenWorld server game directory: %s".as_ptr(), name);
-            return Host_PacketError(Disposition::Drop, line.as_ptr());
-        }
         *status = 1;
-        q_snprintf(line.as_mut_ptr(), line.len(), c"HexenWorld server set the gamedir to %s\n".as_ptr(), name);
-        let result = Host_TryPacketPrint(line.as_ptr());
+        let result = Host_TryPacketPrint(line.as_ptr().cast());
         if result != 0 { return result; }
     }
     // SAFETY: the caller owns the resumed cursor and writable level name.

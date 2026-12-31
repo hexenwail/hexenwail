@@ -1317,15 +1317,12 @@ static void test_missing_world (void)
 	stub_fs_fileexists = 1;		/* pretend it is on disk, so no request */
 	stub_loadmodels_result = false;	/* but it will not load */
 	HWCL_PrecacheNextDownload (hwcl_dl_model);
-	CHECK (console_said ("could not be found or downloaded"),
-		"a missing world was not reported");
-	CHECK (console_said ("maps/nosuch.bsp"), "the report did not name the map");
-	CHECK (console_said ("Install hw/pak4.pak"), "the report was not actionable");
+	CHECK (console_said ("\nHexenWorld: the map maps/nosuch.bsp could not be found or downloaded "
+		"(gamedir hw).  Disconnecting.\nInstall hw/pak4.pak and the server's mod assets "
+		"under /basedir (or /userbase).\n\n"), "incorrect missing world diagnostic: %s", rec_console);
 	CHECK (rec_disconnects == 1, "a missing world did not disconnect (got %d)",
 		rec_disconnects);
 	CHECK (!sent_cmd ("prespawn"), "a missing world still asked to spawn");
-	CHECK (console_said ("(gamedir hw)") && console_said ("under /basedir (or /userbase)"),
-		"missing world report lost its search paths");
 
 	rec_reset ();
 	stub_fs_fileexists = 1;
