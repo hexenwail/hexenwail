@@ -212,8 +212,8 @@ mod h2 {
         fn FS_QuakeModeForGame(dir: *const c_char) -> c_int;
         pub(crate) static mut fs_filesize: c_long;
         pub(crate) fn FS_LoadMallocFile(name: *const c_char, path: *mut c_uint) -> *mut u8;
-        pub(crate) fn Host_Error(format: *const c_char, ...) -> !;
     }
+    pub(crate) use crate::libc_ffi::Host_Error;
 
     /// # Safety
     /// The host thread must own the filesystem and hunk. `name` is a live

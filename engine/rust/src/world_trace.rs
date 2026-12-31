@@ -488,11 +488,7 @@ use crate::libc_ffi::CON_Printf;
 use crate::libc_ffi::Sys_Error;
 
 #[cfg(feature = "world_trace_hw")]
-extern "C" {
-    /// engine/hexenworld/server/host.h, FUNC_NORETURN.  What
-    /// hexenworld/server/world.c calls; hwsv alone defines it.
-    fn SV_Error(fmt: *const c_char, ...) -> !;
-}
+use crate::libc_ffi::SV_Error;
 
 // Static dispatch keeps precision, the trace ABI and fatal diagnostics tied
 // to the caller. hwsv itself needs both policies, not just world_trace_hw.

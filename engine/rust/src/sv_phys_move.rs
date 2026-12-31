@@ -265,8 +265,9 @@ extern "C" {
     fn Phys_Newmis() -> *mut c_int;
     fn Phys_MinTic() -> f32;
     fn Phys_MaxTic() -> f32;
-    fn SV_Error(fmt: *const c_char, ...) -> !;
 }
+#[cfg(feature = "world_trace_hw")]
+use crate::libc_ffi::SV_Error;
 
 // Non-moving objects can only think.
 crate::vm_export!(SV_Physics_None, Phys_TryPhysics_None, physics_none(ent: *mut u8));
