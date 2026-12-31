@@ -11,7 +11,7 @@ use crate::host_string::{
     fs_filesize, q_strcasecmp, CON_Printf, FS_FileExists, FS_LoadMallocFile, Host_Error,
     Host_LoadGameTable, Hunk_AllocName, Lines, PRINT_DEVEL,
 };
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr};
+use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
 use core::ptr::{self, null, null_mut};
 use core::slice;
 

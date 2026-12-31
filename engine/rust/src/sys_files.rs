@@ -146,9 +146,8 @@ mod platform {
         ctime: i64,
     }
 
+    use crate::libc_ffi::{free, malloc};
     extern "C" {
-        fn malloc(size: usize) -> *mut c_void;
-        fn free(p: *mut c_void);
         fn _errno() -> *mut c_int;
         fn _wfopen(path: *const u16, mode: *const u16) -> File;
         fn _wopen(path: *const u16, flags: c_int, ...) -> c_int;
