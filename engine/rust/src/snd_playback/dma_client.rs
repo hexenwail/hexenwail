@@ -27,7 +27,7 @@ use core::{
 };
 
 use crate::Text;
-use crate::libc_ffi::atof;
+use crate::libc_ffi::{atof, COM_CheckParm};
 
 extern "C" {
     static host_parms: *mut QuakeParmsC;
@@ -35,7 +35,6 @@ extern "C" {
     static mut host_frametime: f64;
     static mut vec3_origin: Vector;
     fn hw_snd_viewentity() -> i32;
-    fn COM_CheckParm(name: Text) -> i32;
     fn CON_Printf(flags: u32, format: Text, ...);
     fn Con_ShowReport(category: i32);
     fn Sys_Error(format: Text, ...) -> !;
