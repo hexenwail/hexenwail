@@ -191,6 +191,20 @@ impl Message {
 #[forbid(unsafe_code)]
 mod encode {
     use super::super::*;
+    use super::Fields;
+
+    impl Fields {
+        /// Effects whose entire payload is one position, from QC through save and send.
+        pub(in super::super) fn point_origin(&self, kind: c_int) -> Option<Field<Vec3>> {
+            match kind {
+                explosion!() => Some(self.smoke_origin),
+                flash!() => Some(self.flash_origin),
+                CE_RIDER_DEATH => Some(self.rd_origin),
+                CE_TELEPORTERPUFFS => Some(self.teleporter_origin),
+                _ => None,
+            }
+        }
+    }
 
     impl Effect {
         /// None broadcasts. H2 scales the distance; HW uses only the origin for PVS.
@@ -236,15 +250,15 @@ mod encode {
                 CE_FOUNTAIN => self.fountain(e),
                 CE_QUAKE => self.quake(e),
                 smoke!() => self.smoke(e),
-                explosion!() | flash!() => self.coords(e.get(f.smoke_origin)),
-                CE_RIDER_DEATH => self.coords(e.get(f.rd_origin)),
-                CE_TELEPORTERPUFFS => self.coords(e.get(f.teleporter_origin)),
                 CE_TELEPORTERBODY => {
                     self.motion(e, f.teleporter_origin, f.teleporter_velocity);
                     self.float(e.get(f.teleporter_skinnum));
                 }
                 CE_BONESHRAPNEL | OTHER_SPINNING_MISSILE => self.spinning_missile(e),
-                _ => return logic::variant_payload(self, e, kind),
+                _ => match f.point_origin(kind) {
+                    Some(origin) => self.coords(e.get(origin)),
+                    None => return logic::variant_payload(self, e, kind),
+                },
             }
             EffectStatus::Ok
         }

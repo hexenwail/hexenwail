@@ -186,16 +186,6 @@ mod parse {
                 e.set(f.smoke_frame, p.float(3));
                 expire_in(e, 1.0);
             }
-            explosion!() | flash!() | CE_TELEPORTERPUFFS => {
-                let origin = match kind {
-                    explosion!() => f.smoke_origin,
-                    flash!() => f.flash_origin,
-                    _ => f.teleporter_origin,
-                };
-                e.set(origin, p.vector(1));
-                expire_in(e, 1.0);
-            }
-            CE_RIDER_DEATH => e.set(f.rd_origin, p.vector(1)),
             CE_TELEPORTERBODY => {
                 motion(p, e, f.teleporter_origin, f.teleporter_velocity);
                 e.set(f.teleporter_skinnum, p.float(3));
@@ -208,7 +198,15 @@ mod parse {
                 e.set(f.missile_avelocity, p.vector(2));
                 expire_in(e, 10.0);
             }
-            _ => return variant(),
+            _ => {
+                let Some(origin) = f.point_origin(kind) else {
+                    return variant();
+                };
+                e.set(origin, p.vector(1));
+                if kind != CE_RIDER_DEATH {
+                    expire_in(e, 1.0);
+                }
+            }
         }
         true
     }

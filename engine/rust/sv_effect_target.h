@@ -43,6 +43,9 @@ typedef struct {
 } sv_effect_fields_t;
 
 #define EF(member)	offsetof (struct EffectT, member)
+/* The original sender reads Flash through Smoke, unlike QC and savegames. */
+_Static_assert (EF(ef.Flash.origin) == EF(ef.Smoke.origin), "flash wire origin");
+
 #define SV_EFFECT_FIELDS { \
 	EF(type), EF(expire_time), \
 	EF(ef.Rain.min_org), EF(ef.Rain.max_org), EF(ef.Rain.e_size), EF(ef.Rain.dir), \

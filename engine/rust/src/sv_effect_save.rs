@@ -338,24 +338,20 @@ mod codec {
                 visit(Saved::Float(tele_origin.element(1)));
                 visit(Saved::End(tele_origin.element(2), Tail::Body));
             }
-            explosion!() | flash!() | CE_RIDER_DEATH | CE_TELEPORTERPUFFS => {
-                let origin = match kind {
-                    explosion!() => f.smoke_origin,
-                    flash!() => f.flash_origin,
-                    CE_RIDER_DEATH => f.rd_origin,
-                    _ => f.teleporter_origin,
-                };
-                visit(Saved::Float(origin.element(0)));
-                visit(Saved::Float(origin.element(1)));
-                visit(Saved::FloatLine(origin.element(2)));
-            }
             CE_BONESHRAPNEL | OTHER_SPINNING_MISSILE => {
                 floats(visit, f.missile_origin);
                 floats(visit, f.missile_velocity);
                 floats(visit, f.missile_angle);
                 floats(visit, f.missile_avelocity);
             }
-            _ => return variant_fields(kind, visit),
+            _ => {
+                let Some(origin) = f.point_origin(kind) else {
+                    return variant_fields(kind, visit);
+                };
+                visit(Saved::Float(origin.element(0)));
+                visit(Saved::Float(origin.element(1)));
+                visit(Saved::FloatLine(origin.element(2)));
+            }
         }
         true
     }
