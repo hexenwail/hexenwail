@@ -2032,13 +2032,14 @@ static void hw_connect_packet (void)
 	long_value[0] = '\\';
 	long_value[1] = '"';
 	long_value[sizeof(long_value) - 1] = 0;
-	connect_values = (hwcl_connect_info_t){long_value, long_value, 0, 1, 0};
+	connect_values = (hwcl_connect_info_t){long_value, long_value, -2147483647 - 1, -2147483647 - 1, 0xff};
 	assert (poll_handshake (&state, 112, false) == 3);
 	connect_values = (hwcl_connect_info_t){"first", "", 0, 1, 0};
-	const char *name = strstr (packet, "\\name\\");
-	const char *spec = strstr (packet, "\\spectator\\");
-	assert (name && strspn (name + 6, "x") == 31);
-	assert (spec && strspn (spec + 11, "x") == 47);
+	static const char full[] = "\377\377\377\377connect -2147483648 \"\\name\\"
+		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\playerclass\\-2147483648"
+		"\\topcolor\\15\\bottomcolor\\15\\spectator\\"
+		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\*cap\\A\"\n";
+	assert (connect_length == sizeof(full) - 1 && !memcmp (packet, full, sizeof(full)));
 	byte data[160];
 	sizebuf_t *message = &hwcl_netchan.message;
 	SZ_Init (message, data, sizeof(data));
