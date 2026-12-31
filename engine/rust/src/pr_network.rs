@@ -16,11 +16,11 @@ use crate::msg_io::{
 };
 use crate::sizebuf::{SizeBufC, SZ_Print};
 use core::ffi::{c_char, c_int};
+use crate::libc_ffi::va;
 use core::ptr;
 
 use crate::libc_ffi::atof;
 extern "C" {
-    fn va(format: *const c_char, ...) -> *mut c_char;
 }
 
 // MSG_ONE is the only case that can inspect msg_entity. The two targets

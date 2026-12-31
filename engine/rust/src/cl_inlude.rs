@@ -54,6 +54,7 @@ const F: Fields = unsafe {
         next: &raw mut cl.intermission_next,
     }
 };
+use crate::libc_ffi::va;
 
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
@@ -61,7 +62,6 @@ extern "C" {
     static F: Fields;
     fn Host_LoadStrings();
     fn Host_RecordError(message: *const c_char);
-    fn va(format: *const c_char, ...) -> *mut c_char;
 }
 
 struct Screen {
