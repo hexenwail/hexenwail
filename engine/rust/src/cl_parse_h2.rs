@@ -3369,17 +3369,62 @@ pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
 }
 
 /// # Safety
+/// Own MSG and the live effect pools. The result must be writable and
+/// disjoint from those pools; publish it only after checked loads succeed.
+#[cfg(feature = "cl_entities_hw")]
+#[no_mangle]
+pub unsafe extern "C" fn CL_TryMultiHWEffect(unknown: *mut i32) -> i32 {
+    use crate::msg_io::{MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    // SAFETY: SV_ParseMultiEffect writes only raven power. Any other type
+    // has unknown width, so leave its payload untouched.
+    let wire = unsafe { byte() };
+    if wire == 53 {
+        // SAFETY: finish all nine checked reads before replacing any slot.
+        let (_origin, _velocity, _slots, bad) = unsafe {
+            let origin = [coord(), coord(), coord()];
+            let velocity = [coord(), coord(), coord()];
+            let slots = [byte(), byte(), byte()];
+            (origin, velocity, slots, crate::msg_io::msg_badread)
+        };
+        #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+        // SAFETY: only complete slot bytes reach the exclusive live pool.
+        if bad == 0 && unsafe { crate::cl_effect::raven_volley(_origin, _velocity, _slots) }.is_err() {
+            return 1;
+        }
+    }
+    // SAFETY: the caller owns this output; msg_badread distinguishes truncation.
+    unsafe { *unknown = if wire == 53 { -1 } else { wire }; }
+    0
+}
+
+#[cfg(feature = "cl_entities_hw")]
+fn first_effect_report(seen: &mut [u32; 8], wire: u8) -> bool {
+    let word = &mut seen[(wire >> 5) as usize];
+    let mask = 1u32 << (wire & 31);
+    let first = *word & mask == 0;
+    *word |= mask;
+    first
+}
+
+/// # Safety
+/// The packet thread exclusively owns the per-session diagnostic bits.
+#[cfg(feature = "cl_entities_hw")]
+pub(crate) unsafe fn report_unknown_volley(wire: u8) -> i32 {
+    static mut REPORTED: [u32; 8] = [0; 8];
+    // SAFETY: finish marking this type before calling the checked printer.
+    if unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } {
+        report!(Host_TryPacketPrint, c"HexenWorld: multieffect type %d is not a HexenWorld type, dropping the rest of the packet\n", wire as i32);
+    }
+    0
+}
+
+/// # Safety
 /// The packet thread exclusively owns the per-session diagnostic bits.
 #[cfg(feature = "cl_entities_hw")]
 pub(crate) unsafe fn report_ignored_update(wire: u8) -> i32 {
     static mut REPORTED: [u32; 8] = [0; 8];
-    let mask = 1u32 << (wire & 31);
-    // SAFETY: a wire byte selects one of eight words. Mark before calling out.
-    unsafe {
-        let word = &mut REPORTED[(wire >> 5) as usize];
-        if *word & mask != 0 { return 0; }
-        *word |= mask;
-    }
+    // SAFETY: update and volley reports have independent histories.
+    if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
     report!(Host_TryPacketDebug, c"HexenWorld: update_effect type %d carries no payload, ignored\n", wire as i32);
     0
 }

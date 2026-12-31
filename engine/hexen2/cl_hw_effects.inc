@@ -1,7 +1,6 @@
 /*
- * cl_hw_effects.inc -- HexenWorld client effect messages for the
- * integrated client: svc_start_effect (54), svc_turn_effect (62),
- * svc_update_effect (63) and svc_multieffect (64).
+ * cl_hw_effects.inc -- integrated HexenWorld svc_start_effect (54).
+ * Turn, update and multieffect records are handled in cl_parse_h2.rs.
  *
  * Textually included by cl_hw.c.  GitHub #213.
  *
@@ -52,17 +51,4 @@ static qboolean HWCL_ParseStartEffect (const byte *packet, int packet_size)
 					"dropping the rest of the packet\n", result.wire);
 	}
 	return result.known_layout;
-}
-
-static qboolean HWCL_CheckMultiEffect (int unknown)
-{
-	static byte reported[256];
-	if (msg_badread)
-		return false;
-	if (unknown < 0)
-		return true;
-	if (HWCL_EffectReportOnce (reported, unknown))
-		Con_Printf ("HexenWorld: multieffect type %d is not a HexenWorld type, "
-				"dropping the rest of the packet\n", unknown);
-	return false;
 }

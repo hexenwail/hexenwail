@@ -869,7 +869,7 @@ static void hw_skipped_presentation (void)
 		switch (service) {
 		case 1: case 3: case 5: case 9: case 10: case 12: case 14: case 22: case 34: case 35:
 		case HW_SVC_DOWNLOAD:
-		case 55: case 62: case 63:
+		case 55: case 62: case 63: case 64:
 		case 37: case 38: case 40: case 42: case 43: case 45: case 46: case 47: case 48: case 49: case 50:
 		case 53: case 56: case 57: case 58: case 67: case 74:
 		case 6: case 8: case 16: case 18: case 19: case 20: case 26: case 29: case 31:
@@ -884,7 +884,6 @@ static void hw_skipped_presentation (void)
 		switch (service) {
 		case HW_SVC_DISCONNECT: case HW_SVC_SERVERDATA: case HW_SVC_TEMP_ENTITY:
 		case HW_SVC_START_EFFECT:
-		case HW_SVC_MULTIEFFECT:
 			expected = service;
 		}
 		assert (HWCL_NextServerCommand (n + 3) == expected);
@@ -950,6 +949,32 @@ static void hw_skipped_presentation (void)
 	cancel_print = 1;
 	int next;
 	assert (HWCL_TryNextCommand (sizeof(ignored), &hwcl_command_fields, &next) == 3);
+	assert (next == -1 && MSG_ReadByte () == HW_SVC_SERVERDATA && !msg_badread);
+	cancel_print = 0;
+	byte volley[18] = {64, 53, [14] = 255, 0, 255, HW_SVC_SERVERDATA};
+	diagnostic[0] = 0;
+	for (int cut = 1; cut < 17; ++cut) {
+		packet_begin (volley, cut);
+		assert (HWCL_NextServerCommand (cut) == -1 && msg_badread && !diagnostic[0]);
+	}
+	packet_begin (volley, sizeof(volley));
+	assert (HWCL_NextServerCommand (sizeof(volley)) == HW_SVC_SERVERDATA && !msg_badread);
+	/* Type 16 was already reported as an update, not as a volley. */
+	byte unknown[] = {64, 16, HW_SVC_SERVERDATA};
+	for (int repeat = 0; repeat < 2; ++repeat) {
+		diagnostic[0] = 0;
+		packet_begin (unknown, sizeof(unknown));
+		assert (HWCL_NextServerCommand (sizeof(unknown)) == -1 && !msg_badread);
+		assert (MSG_ReadByte () == HW_SVC_SERVERDATA);
+		if (!repeat)
+			assert (strstr (diagnostic, "multieffect type 16"));
+		else
+			assert (!diagnostic[0]);
+	}
+	unknown[1] = 200;
+	packet_begin (unknown, sizeof(unknown));
+	cancel_print = 1;
+	assert (HWCL_TryNextCommand (sizeof(unknown), &hwcl_command_fields, &next) == 3);
 	assert (next == -1 && MSG_ReadByte () == HW_SVC_SERVERDATA && !msg_badread);
 	cancel_print = 0;
 	/* Two MIDI strings, one empty and one longer than MAX_QPATH. */

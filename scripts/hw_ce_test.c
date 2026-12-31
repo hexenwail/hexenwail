@@ -347,24 +347,6 @@ static void test_start_unknown (void)
 	}
 }
 
-/* ------------------------------------------------------------------ */
-/* svc_multieffect                                                      */
-/* ------------------------------------------------------------------ */
-
-static void test_multi (void)
-{
-	int before = printf_calls;
-	reset ();
-	expect (HWCL_CheckMultiEffect (-1), "rejected complete volley", 53);
-	msg_badread = true;
-	expect (!HWCL_CheckMultiEffect (-1), "accepted short volley", 53);
-	expect (printf_calls == before, "reported a short volley as unknown", 53);
-	reset ();
-	expect (!HWCL_CheckMultiEffect (16), "accepted unknown type", 16);
-	expect (!HWCL_CheckMultiEffect (16), "accepted repeated unknown type", 16);
-	expect (printf_calls == before + 1, "expected one report per type", 16);
-}
-
 int main (void)
 {
 	for (int wire = -1; wire <= 255; ++wire)
@@ -375,7 +357,6 @@ int main (void)
 	test_start_fixed ();
 	test_start_bolts ();
 	test_start_unknown ();
-	test_multi ();
 
 	if (failures)
 	{

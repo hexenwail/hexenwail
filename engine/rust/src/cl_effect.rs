@@ -174,7 +174,7 @@ fn release(used: &mut Slots, index: i32) {
 pub(crate) use live::REWIND;
 
 #[cfg(feature = "engine_storage")]
-pub(crate) use live::{apply_update, end_effect, required_model, turn_effect};
+pub(crate) use live::{apply_update, end_effect, raven_volley, required_model, turn_effect};
 
 #[cfg(feature = "engine_storage")]
 mod live {
@@ -326,30 +326,10 @@ mod live {
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
 
-    crate::vm_export!(CL_MultiHWEffect, CL_TryMultiHWEffect, multi_effect() -> i32);
     /// # Safety
-    /// Own the live client packet and effect pools. Host model loads must
-    /// report cancellation through the checked boundary.
-    unsafe fn multi_effect() -> VmResult<i32> {
-        // SV_ParseMultiEffect only writes raven power. Any other type has
-        // no known extent: return its ID without guessing at a payload.
-        // SAFETY: MSG bounds the type byte on the active packet.
-        let wire = unsafe { byte() };
-        if wire != 53 {
-            return Ok(wire);
-        }
-        // A short volley must not replace even the first live effect.
-        // SAFETY: the packet stays live for these nine checked reads;
-        // no effect is touched until the sticky error flag has been read.
-        let (origin, velocity, slots, bad) = unsafe {
-            let origin = [coord(), coord(), coord()];
-            let velocity = [coord(), coord(), coord()];
-            let slots = [byte(), byte(), byte()];
-            (origin, velocity, slots, crate::msg_io::msg_badread)
-        };
-        if bad != 0 {
-            return Ok(-1);
-        }
+    /// Own the live effect pools. Supply three complete wire bytes and
+    /// propagate checked model-load failures before reading another record.
+    pub(crate) unsafe fn raven_volley(origin: Vec3, velocity: Vec3, slots: [i32; 3]) -> VmResult<()> {
         // SAFETY: the current renderer owns a live palette.
         let map = unsafe { crate::cl_parse_h2::renderer_colormap() };
         for idx in slots {
@@ -367,7 +347,7 @@ mod live {
         }
         // SAFETY: the renderer consumes the local position synchronously.
         unsafe { R_ParticleExplosion(&origin) };
-        Ok(-1)
+        Ok(())
     }
 
     /// # Safety

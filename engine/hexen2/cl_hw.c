@@ -37,7 +37,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_START_EFFECT 54
-#define HW_SVC_MULTIEFFECT 64
 typedef enum
 {
 	hwcl_disconnected,
@@ -558,10 +557,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ApplyDownload (hwcl_download_packet);
-			break;
-		case HW_SVC_MULTIEFFECT:
-			if (!HWCL_CheckMultiEffect (CL_MultiHWEffect ()))
-				return;
 			break;
 		case HW_SVC_TEMP_ENTITY:
 			if (!HWCL_ParseTempEntity ())

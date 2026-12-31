@@ -632,7 +632,6 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 39 => crate::cl_entities_hw::HWCL_ParseMuzzleFlash(fields.players, fields.entities),
                 55 => if parse::CL_EndHWEffect() == 0 { return 0; },
                 62 => if parse::CL_TurnHWEffect() == 0 { return 0; },
-                // Server data, temp entities and remaining effects require C state adapters.
                 63 => {
                     let wire = parse::CL_UpdateHWEffect();
                     if msg_badread != 0 { return 0; }
@@ -641,7 +640,14 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                         if status != 0 { return status; }
                     }
                 }
-                command @ (11 | 23 | 54 | 64) => {
+                64 => {
+                    let mut unknown = -1;
+                    let status = parse::CL_TryMultiHWEffect(&mut unknown);
+                    if status != 0 || msg_badread != 0 { return status; }
+                    if unknown >= 0 { return parse::report_unknown_volley(unknown as u8); }
+                }
+                // Server data, temp entities and effect starts require C state adapters.
+                command @ (11 | 23 | 54) => {
                     *next = command;
                     return 0;
                 }

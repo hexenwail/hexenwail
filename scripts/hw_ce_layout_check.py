@@ -276,7 +276,7 @@ def main():
         sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
         return sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", body))
 
-    r_multi = rust_payload(effects, "fn multi_effect(")
+    r_multi = rust_payload(parser, "fn CL_TryMultiHWEffect(")
     if m_size != r_multi:
         problems.append("multieffect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (m_size, r_multi))
