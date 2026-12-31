@@ -26,8 +26,6 @@ extern "C" {
 }
 
 extern "C" {
-    fn sqrt(x: f64) -> f64;
-    fn floor(x: f64) -> f64;
     fn ceil(x: f64) -> f64;
     fn strcmp(a: Text, b: Text) -> i32;
     fn sprintf(out: *mut c_char, fmt: Text, ...) -> i32;
@@ -59,7 +57,7 @@ pub extern "C" fn VM_Fabs(f: f32) -> f32 {
 #[no_mangle]
 pub unsafe extern "C" fn VM_Floor(f: f32) -> f32 {
     // SAFETY: libm floor accepts every double, including exceptional values.
-    let value = unsafe { floor(f.into()) };
+    let value = crate::libm_math::floor(f.into());
     value as f32
 }
 
@@ -122,7 +120,7 @@ mod vectors {
 
 fn root(d: f64) -> f64 {
     // SAFETY: libm sqrt has no pointer arguments or preconditions on d.
-    unsafe { sqrt(d) }
+    crate::libm_math::sqrt(d)
 }
 
 /// # Safety

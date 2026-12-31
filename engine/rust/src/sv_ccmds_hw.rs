@@ -311,7 +311,6 @@ extern "C" {
     fn fclose(stream: *mut c_void) -> c_int;
     fn fflush(stream: *mut c_void) -> c_int;
     fn atoi(s: *const c_char) -> c_int;
-    fn floor(x: c_double) -> c_double;
     fn strlen(s: *const c_char) -> usize;
 }
 
@@ -328,7 +327,7 @@ use fields::{at, client, edict_of, edict_to_prog, host, int_of, player};
 
 fn floor_int(value: c_double) -> c_int {
     // SAFETY: libm floor accepts every double, including NaNs and infinities.
-    cvt_c_f64(unsafe { floor(value) })
+    cvt_c_f64(crate::libm_math::floor(value))
 }
 
 mod rules {

@@ -65,7 +65,6 @@ extern "C" {
     fn V_ResetPitchDrift();
     fn sin(angle: f64) -> f64;
     fn cos(angle: f64) -> f64;
-    fn sqrt(x: f64) -> f64;
 }
 
 /// # Safety
@@ -346,7 +345,7 @@ mod motion {
 unsafe fn ground_friction(p: *mut EntVars) {
     // SAFETY: copy velocity before the trace; sqrt takes a plain double.
     let v = unsafe { (*p).velocity };
-    let speed = unsafe { sqrt((v[0] * v[0] + v[1] * v[1]) as f64) } as f32;
+    let speed = crate::libm_math::sqrt((v[0] * v[0] + v[1] * v[1]) as f64) as f32;
     if speed == 0.0 {
         return;
     }

@@ -196,7 +196,6 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::model_index,
 extern "C" {
     static SvSendHw_TargetFacts: TargetFacts;
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
-    fn sqrt(x: f64) -> f64;
     fn PR_GetString(num: c_int) -> *const c_char;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
@@ -559,7 +558,7 @@ unsafe fn update_piv() {
                 };
                 let squared = frame::distance_squared(to, from);
                 // SAFETY: libm accepts every double, and the name cvar is live.
-                let (dist, limit) = unsafe { (sqrt(squared) as f32, *f.name_distance) };
+                let (dist, limit) = (crate::libm_math::sqrt(squared) as f32, unsafe { *f.name_distance });
                 if dist > limit {
                     continue;
                 }

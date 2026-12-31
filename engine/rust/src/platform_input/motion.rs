@@ -52,7 +52,6 @@ extern "C" {
     fn VID_IsMinimized() -> i32;
     fn SDL_GetGamepadAxis(pad: Handle, axis: i32) -> i16;
     fn SDL_GetGamepadSensorData(pad: Handle, sensor: i32, data: *mut f32, count: i32) -> bool;
-    fn floor(x: f64) -> f64;
     fn atan2(y: f64, x: f64) -> f64;
     fn sqrtf(x: f32) -> f32;
     fn powf(x: f32, y: f32) -> f32;
@@ -83,7 +82,7 @@ fn power(x: f32, y: f32) -> f32 {
 
 fn round_down(x: f64) -> f64 {
     // SAFETY: C floor accepts any double by value.
-    unsafe { floor(x) }
+    crate::libm_math::floor(x)
 }
 
 fn bearing(y: f64, x: f64) -> f64 {
