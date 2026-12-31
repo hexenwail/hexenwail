@@ -24,9 +24,9 @@ extern "C" {
     fn PR_BundleDir() -> *const c_char;
     pub(super) fn FS_FileExists(name: *const c_char, path: *mut c_uint) -> c_int;
     pub(super) fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
-    pub(super) fn CON_Printf(flags: c_uint, format: *const c_char, ...);
 }
 use crate::libc_ffi::{malloc, q_snprintf};
+pub(super) use crate::libc_ffi::CON_Printf;
 pub(super) use crate::libc_ffi::q_strcasecmp;
 
 #[forbid(unsafe_code)]
