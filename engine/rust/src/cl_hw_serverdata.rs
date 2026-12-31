@@ -532,9 +532,8 @@ pub(crate) enum Install { Installed, PathError, Exists, RenameError }
 /// A non-null target requires two terminated, resolved userdir paths and a
 /// closed temporary stream. Null indicates that path resolution failed.
 pub(crate) unsafe fn install_download(temp: *const c_char, target: *const c_char) -> Install {
+    use crate::libc_ffi::{Sys_FileType, Sys_rename};
     extern "C" {
-        fn Sys_FileType(path: *const c_char) -> c_int;
-        fn Sys_rename(from: *const c_char, to: *const c_char) -> c_int;
         fn FS_LookupBatchInvalidate();
     }
     if target.is_null() { return Install::PathError; }

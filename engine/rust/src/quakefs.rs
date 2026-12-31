@@ -1086,10 +1086,7 @@ const fn do_userdirs() -> bool {
 #[cfg(feature = "sys_win")]
 use crate::sys_win::{Sys_FileType, Sys_filesize};
 #[cfg(not(feature = "sys_win"))]
-extern "C" {
-    fn Sys_FileType(path: *const c_char) -> c_int;
-}
-use crate::libc_ffi::Sys_filesize;
+use crate::libc_ffi::{Sys_filesize, Sys_FileType};
 
 extern "C" {
 

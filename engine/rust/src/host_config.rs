@@ -20,9 +20,8 @@ extern "C" {
     fn Key_WriteBindings(file: *mut c_void);
     fn PR_WriteJspSwitches(file: *mut c_void);
     fn PR_WriteJspSwitchesDone();
-    fn Sys_rename(src: *const c_char, dst: *const c_char) -> i32;
 }
-use crate::libc_ffi::Sys_unlink;
+use crate::libc_ffi::{Sys_rename, Sys_unlink};
 use crate::libc_ffi::fclose;
 
 mod paths {
