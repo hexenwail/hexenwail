@@ -141,15 +141,51 @@ pub(crate) fn sunstaff_trail(source: &mut Vec3, dest: &Vec3) {
     unsafe { R_SunStaffTrail(source, dest) };
 }
 
+/// # Safety
+/// The client owns the selected MSG packet and cursor until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadCubeBeam"]
-extern "C" fn try_read_cube_beam(
-    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    draw: extern "C" fn() -> i32,
+#[export_name = "HWCL_TryReadFixedBeam"]
+unsafe extern "C" fn try_read_fixed_beam(
+    kind: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    let cube_id = short();
-    let target_id = short();
-    if read_ok() == 0 { return 0; }
+    // SAFETY: all reads precede entity lookup, effects and host callbacks.
+    // Preserve wire order even on truncation: sword sends its point first,
+    // radial lightning last. A complete negative entity is not a bad read.
+    let entity = || unsafe { short() };
+    let point = || unsafe { message_point() };
+    let failed = || unsafe { msg_badread != 0 };
+    match kind {
+        43 => try_storm(entity(), dt, draw),
+        77 => {
+            let (cube, target) = (entity(), entity());
+            if failed() { return 0; }
+            try_cube_beam(cube, target, draw)
+        }
+        46 | 50 | 78 => {
+            let (owner, pos) = match kind {
+                46 => (entity(), [0.0; 3]),
+                50 => { let pos = point(); (entity(), pos) }
+                _ => (entity(), point()),
+            };
+            if failed() { return 0; }
+            try_lightning_impact(kind, owner, pos, draw, now)
+        }
+        54 | 55 => {
+            let caster = if kind == 55 {
+                let pair = (entity(), point());
+                if failed() { return 0; }
+                Some(pair)
+            } else { None };
+            let dest = point();
+            if failed() { return 0; }
+            try_spell_impact(kind, caster, dest, now, draw)
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+fn try_cube_beam(cube_id: i32, target_id: i32, draw: extern "C" fn() -> i32) -> i32 {
     let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
     let cube = effect_origin(cube_id, source);
     let target = effect_origin(target_id, dest);
@@ -187,19 +223,9 @@ fn effect_origin(entity: i32, out: &mut Vec3) -> bool {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadLightningBurst"]
-extern "C" fn try_read_lightning_burst(
-    kind: i32, short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3),
-    read_ok: extern "C" fn() -> i32,
-    draw: extern "C" fn() -> i32,
-    now: f64,
+fn try_lightning_impact(
+    kind: i32, entity: i32, mut pos: Vec3, draw: extern "C" fn() -> i32, now: f64,
 ) -> i32 {
-    let mut pos = [0.0; 3];
-    // Sword sends the point first, radial lightning last. Hammer has no decal.
-    if kind == 50 { point(&mut pos); }
-    let entity = short();
-    if kind == 78 { point(&mut pos); }
-    if read_ok() == 0 { return 0; }
     if kind != 46 { mark_impact(&pos, kind, 0, 0); }
 
     // Sword needs a visible caster only for its bolts, never for the shock.
@@ -1520,13 +1546,7 @@ mod storm_clock {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadStorm"]
-extern "C" fn try_read_storm(
-    short: extern "C" fn() -> i32,
-    dt: f64,
-    draw: extern "C" fn() -> i32,
-) -> i32 {
-    let entity = short();
+fn try_storm(entity: i32, dt: f64, draw: extern "C" fn() -> i32) -> i32 {
     let mut origin = [0.0; 3];
     if !effect_origin(entity, &mut origin) { return 0; }
     let status = storm_clock::tick(dt, || hw_sound(0, 13, &mut origin)); // HWS_ICESTORM
@@ -1959,21 +1979,10 @@ fn try_spell_layers(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadSpellImpact"]
-extern "C" fn try_read_spell_impact(
-    kind: i32,
-    short: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
-    now: f64, draw: extern "C" fn() -> i32,
+fn try_spell_impact(
+    kind: i32, caster: Option<(i32, Vec3)>, mut position: Vec3, now: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    let (source, dest) = (&mut [0.0; 3], &mut [0.0; 3]);
-    let caster = if kind == 55 {
-        let ent = short();
-        if point(source) == 0 { return 0; }
-        Some(ent)
-    } else {
-        None
-    };
-    if point(dest) == 0 { return 0; }
+    let dest = &mut position;
     if caster.is_none() { mark_impact(dest, kind, 0, 0); }
     let status = try_spell_layers(kind, dest, now, draw);
     if status != 0 { return status; }
@@ -1981,12 +1990,12 @@ extern "C" fn try_read_spell_impact(
     if status != 0 { return status; }
     // Only the second sound follows the caster. The beam starts at the
     // packet source and uses H2's straight SUNSTAFF2 renderer, not HW's spiral (#213).
-    if let Some(ent) = caster {
+    if let Some((ent, source)) = caster {
         let mut pos = [0.0; 3];
         if effect_origin(ent, &mut pos) {
             let status = hw_sound(0, 14, &mut pos);
             if status != 0 { return status; }
-            return try_beam(Beam::Power, ent, 0, source, dest, None, draw).err().unwrap_or(0);
+            return try_beam(Beam::Power, ent, 0, &source, dest, None, draw).err().unwrap_or(0);
         }
     }
     0
