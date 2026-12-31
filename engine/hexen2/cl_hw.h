@@ -51,8 +51,9 @@ typedef struct {
 	double started, sent;
 	int attempts;
 } hwcl_handshake_t;
-/* Negative: timed out. Zero: wait. Positive: send this attempt. */
-int HWCL_HandshakeStep (hwcl_handshake_t *state, double now, qboolean start);
+/* Negative: timed out. Otherwise a checked host status. */
+int HWCL_TryHandshake (hwcl_handshake_t *state, double now, qboolean start,
+		void (*send_connect)(void), const char *(*address)(void));
 int HWCL_BuildConnect (char packet[512], int portals, const char *name,
 		int playerclass, int colors, const char *spectator);
 /* Checked host status. Only a pending acceptance opens and records a channel. */

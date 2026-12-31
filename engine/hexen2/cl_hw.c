@@ -591,34 +591,33 @@ static void HWCL_InitNet (void)
 	hwcl_net_initialized = true;
 }
 
-static void HWCL_Handshake (qboolean start)
+static void HWCL_SendConnect (void)
 {
 	char data[512];
-	int length, attempt;
+	int length = HWCL_BuildConnect (data, Game_HasPortals (), cl_name.string,
+			(int)cl_playerclass.value, cl_color.integer, hw_spectator.string);
+	HWNET_SendPacket (length, data, &hwcl_server);
+}
+
+static const char *HWCL_ServerAddress (void)
+{
+	return HWNET_AdrToString (&hwcl_server);
+}
+
+static void HWCL_Handshake (qboolean start)
+{
+	int status;
 
 	if (start)
 	{
 		cls.state = ca_connected;
 		hwcl_state = hwcl_connecting;
 	}
-	attempt = HWCL_HandshakeStep (&hwcl_handshake, realtime, start);
-	if (attempt < 0)
+	status = HWCL_TryHandshake (&hwcl_handshake, realtime, start,
+			HWCL_SendConnect, HWCL_ServerAddress);
+	if (status < 0)
 		Host_Error ("No HexenWorld response after 15 seconds; check server address, port and firewall");
-	if (!attempt)
-		return;
-
-	length = HWCL_BuildConnect (data, Game_HasPortals (), cl_name.string,
-			(int)cl_playerclass.value, cl_color.integer, hw_spectator.string);
-
-	HWNET_SendPacket (length, data, &hwcl_server);
-	Con_Printf ("Connecting to HexenWorld server %s...\n",
-			HWNET_AdrToString (&hwcl_server));
-	if (attempt > 1)
-		SCR_SetLoadingRetry ("Connecting to %s... (retry %d)",
-				HWNET_AdrToString (&hwcl_server), attempt - 1);
-	else
-		SCR_SetLoadingStatus ("Connecting to %s...",
-				HWNET_AdrToString (&hwcl_server));
+	Host_Propagate (status);
 }
 
 qboolean HWCL_Connect (const char *host)
