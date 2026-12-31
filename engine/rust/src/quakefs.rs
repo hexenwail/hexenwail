@@ -793,7 +793,6 @@ extern "C" {
     /// printsys.h: `Sys_Printf(fmt, ...)` is `CON_Printf(_PRINT_TERMONLY, ...)`.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     /// common.h, FUNC_NORETURN: the fatal paths never return.
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
 
     /// common.h:61 -- `q_strlcpy` plus a `Sys_Error` naming the caller and its
     /// line when the source does not fit.  The port passes the C file's own
@@ -3016,7 +3015,7 @@ extern "C" {
 use crate::zone::Z_Strdup;
 use crate::libc_ffi::q_strncasecmp;
 
-use crate::libc_ffi::{COM_CheckParm, va};
+use crate::libc_ffi::{COM_CheckParm, Sys_Error, va};
 
 /// `MAX_GAMEDIRS` from quakefs.c:2240 -- how many subdirectories "game" probes.
 const MAX_GAMEDIRS: usize = 128;
