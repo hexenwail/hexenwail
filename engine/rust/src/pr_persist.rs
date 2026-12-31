@@ -22,12 +22,12 @@ extern "C" {
     fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
 }
 
+use crate::libc_ffi::atoi;
 extern "C" {
     static mut com_token: [c_char; 1024];
     fn COM_Parse(data: *const c_char) -> *const c_char;
     fn VM_TryString(handle: i32) -> *const c_char;
     fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
-    fn atoi(s: *const c_char) -> i32;
     fn atof(s: *const c_char) -> f64;
 }
 
