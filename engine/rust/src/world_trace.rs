@@ -125,7 +125,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_uint, CStr};
+use core::ffi::{c_char, c_int, CStr};
 
 use crate::mathlib::{MPlane, Vec3};
 

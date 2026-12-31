@@ -72,7 +72,7 @@
 
 use crate::sv_settings_h2::{sv_netsort, sv_update_misc, sv_update_missiles, sv_update_monsters, sv_update_player};
 use crate::server_client_h2::{sv, sv_protocol, svs, ServerClient};
-use core::ffi::{c_char, c_int, c_long, c_uint};
+use core::ffi::{c_char, c_int, c_long};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteCoord, MSG_WriteShort};
 use crate::sv_main_sound::js_protocol19;

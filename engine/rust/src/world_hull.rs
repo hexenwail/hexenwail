@@ -63,7 +63,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use core::ffi::{c_char, c_int, c_uint, CStr};
+use core::ffi::{c_int, CStr};
 
 use crate::c_cast::cvt_c;
 use crate::mathlib::Vec3;

@@ -13,7 +13,7 @@
 
 use core::ffi::{c_char, c_int};
 #[cfg(feature = "sizebuf")]
-use core::ffi::{c_uint, c_void};
+use core::ffi::c_void;
 
 // This module is compiled whenever either the sizebuf or the msg_io feature is
 // on, because msg_io needs SizeBufC.  Only the struct, its layout assertions

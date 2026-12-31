@@ -44,7 +44,7 @@ const MAX_SOUNDS_H2MP: c_int = 512;
 const MAX_DATAGRAM_114: c_int = 2048;
 const MAX_MSGLEN_OLD: c_int = 16384;
 
-use core::ffi::{c_char, c_int, c_uint};
+use core::ffi::{c_char, c_int};
 
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort};
 use crate::sizebuf::SizeBufC;
