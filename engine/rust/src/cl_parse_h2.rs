@@ -656,7 +656,7 @@ use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
 pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
-use crate::libc_ffi::{Host_LoadStrings, Host_TryLoadingStatus, Host_TryPacketDebug};
+use crate::libc_ffi::{COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, SCR_BeginLoadingPlaque};
 
 // As in cl_inlude, project addresses and layout constants without giving
 // Fields a Sync implementation. These are not snapshots: only the engine
@@ -3387,11 +3387,9 @@ extern "C" {
     fn Sbar_Changed();
     fn SB_InvChanged();
     fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> i32;
-    fn COM_FileBase(input: *const c_char, out: *mut c_char, size: usize);
     fn Game_ClassAvailable(class: i32) -> i32;
     fn CL_ClassModel(index: i32) -> *const c_char;
     fn Host_TryFindModel(name: *const c_char, out: *mut Model) -> i32;
-    fn Host_TryLoadModel(name: *const c_char, out: *mut Model) -> i32;
     fn SCR_LoadingTick();
     fn R_NewMap();
     fn CL_PrecacheTEntSounds();
@@ -4175,7 +4173,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn D_ShowLoadingSize();
         fn CL_StopPlayback();
         fn CL_NextDemo();
-        fn SCR_BeginLoadingPlaque();
         fn CL_ClearState();
     }
     // The backup is private to this invocation, including when polling or
