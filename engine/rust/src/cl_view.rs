@@ -19,6 +19,8 @@ use crate::{
 
 use crate::Vec3;
 use crate::libc_ffi::atoi;
+#[cfg(feature = "cl_entities_hw")]
+use crate::libc_ffi::HWCL_Active;
 
 // Bob and roll are archived Game Options sliders (#1268).
 #[no_mangle]
@@ -602,8 +604,6 @@ unsafe fn calc_refdef(intermission: bool) -> Option<(Vec3, Vec3)> {
         static V_Colormap: *const *mut u8;
         #[cfg(feature = "platform_web_soft")]
         static mut globalcolormap: u8;
-        #[cfg(feature = "cl_entities_hw")]
-        fn HWCL_Active() -> i32;
         #[cfg(feature = "cl_entities_hw")]
         fn HWCL_ViewModelVisible() -> i32;
     }
