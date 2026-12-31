@@ -246,6 +246,7 @@ const _: () = {
 
 /// Three-component single-precision vector (`vec3_t`) shared across H2 and HW.
 pub type Vec3 = [f32; 3];
+#[allow(dead_code)]
 pub(crate) type ModelPtr = *mut u8;
 
 /// C string pointer and opaque libc `FILE` aliases shared across H2 and HW.
@@ -395,6 +396,9 @@ pub(crate) mod libc_ffi {
         pub fn anglemod(a: f32) -> f32;
         pub static mut host_frametime: f64;
         pub static mut realtime: f64;
+        pub static mut isDedicated: c_int;
+        pub static mut loading_stage: c_int;
+        pub static mut safemode: c_int;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;

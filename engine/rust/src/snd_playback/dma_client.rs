@@ -28,11 +28,10 @@ use core::{
 
 use crate::Text;
 use crate::libc_ffi::{atof, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, Cvar_LockVar, Cvar_Set, Cvar_SetValue, Hunk_AllocName, Sys_Error};
-use crate::libc_ffi::host_frametime;
+use crate::libc_ffi::{host_frametime, safemode};
 
 extern "C" {
     static host_parms: *mut QuakeParmsC;
-    static safemode: i32;
     static mut vec3_origin: Vector;
     fn hw_snd_viewentity() -> i32;
     fn Con_ShowReport(category: i32);

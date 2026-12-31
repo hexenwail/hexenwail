@@ -14,7 +14,7 @@
 
 use crate::cvar::CvarC;
 use core::ffi::{c_char, c_void, CStr};
-use crate::libc_ffi::{COM_CheckParm, CON_Printf, Key_GetDest};
+use crate::libc_ffi::{safemode, COM_CheckParm, CON_Printf, Key_GetDest};
 use core::ptr::{null, null_mut};
 
 use crate::Handle;
@@ -55,7 +55,6 @@ extern "C" {
     static mut con_mouse_button_down: i32;
     static mut scr_skipupdate: i32;
     static mut in_mode_set: i32;
-    static mut safemode: i32;
     fn Key_IsGameKey() -> i32;
     fn Key_KeynumToString(key: i32) -> Text;
     fn Con_MouseMove(x: i32, y: i32);
