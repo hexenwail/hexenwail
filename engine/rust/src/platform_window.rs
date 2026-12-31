@@ -185,7 +185,7 @@ pub struct Options {
     library: i32,
 }
 
-extern "C" { fn COM_CheckParm(name: *const c_char) -> i32; }
+use crate::libc_ffi::COM_CheckParm;
 
 /// # Safety
 /// Call on the main thread with the engine's immutable argv initialized.
