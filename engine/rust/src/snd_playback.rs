@@ -21,7 +21,7 @@ mod dma_client;
 const AMBIENTS: usize = 4;
 const STATIC: usize = AMBIENTS + 128;
 type Channels = [Channel; MAX_CHANNELS];
-type Vector = [f32; 3];
+use crate::Vec3 as Vector;
 use crate::libc_ffi::strtol;
 // Keep the same double-precision libm calls as the C mixer.
 use crate::libm_math::{atan2, cos, sin, sqrt};

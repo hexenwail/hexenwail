@@ -2817,7 +2817,7 @@ fn launch_gib(
 mod hw_models {
     use super::{ptr, Text, COLOR_STREAM, ICE_STREAM, LIGHTNING_STREAM, SUNSTAFF_MODELS};
     use crate::cl_debris::MODELS as DEBRIS;
-    type Model = *mut u8;
+    use crate::ModelPtr as Model;
     use crate::libc_ffi::Host_TryLoadModel;
     use crate::libc_ffi::CON_Printf;
 
