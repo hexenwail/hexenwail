@@ -196,14 +196,13 @@ extern "C" {
     fn SV_GetLevelname() -> *const c_char;
 }
 
-use crate::libc_ffi::va;
+use crate::libc_ffi::{Sys_Error, va};
 extern "C" {
     static mut pr_crc: c_ushort;
     static mut net_activeconnections: c_int;
     static mut isDedicated: c_int;
 
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn Sys_Error(error: *const c_char, ...) -> !;
     #[cfg(not(feature = "cmd"))]
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;

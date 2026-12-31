@@ -1245,8 +1245,6 @@ extern "C" {
     fn SvMainHw_ExeStamp() -> *const c_char;
     fn SV_BroadcastCommand(fmt: *const c_char, ...);
     fn SV_DebugMoveStep_Changed(var: *mut CvarC);
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
     #[cfg(feature = "vm_callbacks")]
     fn VM_RecordSysError(fmt: *const c_char, ...);
     #[cfg(feature = "vm_callbacks")]
@@ -1259,7 +1257,7 @@ extern "C" {
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
 /// spell it so the crate's declarations of the same functions agree.
 use crate::CFile;
-use crate::libc_ffi::{COM_CheckParm, fprintf, sprintf, va};
+use crate::libc_ffi::{COM_CheckParm, fprintf, sprintf, Sys_Error, va};
 pub use crate::NetAdrC;
 use crate::libc_ffi::{atoi, fclose, q_snprintf, q_strcasecmp, strcmp, strlen};
 use crate::c_rand as rand;
