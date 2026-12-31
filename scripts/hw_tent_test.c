@@ -544,6 +544,31 @@ static int fixed_size (int type)
 	return HWCL_TEntRoute (type, true).size;
 }
 
+/* Only the replay host calls the profile builder directly. */
+enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM_CHAIN };
+extern int HWCL_TryBeam (int profile, int ent, int tag, const vec3_t source, const vec3_t dest,
+		const vec3_t attach_origin, int *created, int (*draw)(void),
+		int (*resolve)(int, qmodel_t **), hwcl_submit_beam_fn submit);
+
+static int burst_stop, burst_count;
+static vec3_t burst_source[10], burst_dest[10];
+static int capture_bolt (int type, int ent, int flags, int tag, float duration,
+		int skin, qmodel_t *const models[4], const vec3_t source, const vec3_t dest,
+		const vec3_t attachment)
+{
+	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10 ||
+	    type != HWTE_STREAM_LIGHTNING || flags != tag || duration != .5f ||
+	    skin || attachment || !models[0] || models[1] || models[2] || models[3])
+	{
+		burst_count = -1;
+		return 0;
+	}
+	VectorCopy (source, burst_source[tag]);
+	VectorCopy (dest, burst_dest[tag]);
+	++burst_count;
+	return tag != burst_stop;
+}
+
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
 /* ------------------------------------------------------------------ */
