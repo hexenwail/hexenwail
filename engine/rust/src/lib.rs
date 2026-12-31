@@ -325,6 +325,8 @@ pub(crate) mod libc_ffi {
         pub fn SDL_free(ptr: *mut c_void);
         pub fn SDL_InitSubSystem(flags: u32) -> bool;
         pub fn SDL_QuitSubSystem(flags: u32);
+        pub fn SDL_WasInit(flags: u32) -> u32;
+        pub fn calloc(count: usize, size: usize) -> *mut c_void;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;

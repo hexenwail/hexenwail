@@ -24,8 +24,8 @@ extern "C" {
     fn HW_UnixOpenDir(path: *const c_char) -> *mut c_void;
     fn HW_UnixReadDir(dir: *mut c_void, error: *mut c_int) -> *const c_char;
     fn HW_UnixCloseDir(dir: *mut c_void);
-    fn calloc(n: usize, size: usize) -> *mut c_void;
 }
+use crate::libc_ffi::calloc;
 use crate::libc_ffi::realloc;
 
 struct Directory(*mut c_void);

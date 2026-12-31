@@ -18,10 +18,9 @@ use core::ptr::{null, null_mut};
 use crate::Handle;
 use crate::Text;
 
-use crate::libc_ffi::SDL_InitSubSystem;
+use crate::libc_ffi::{SDL_InitSubSystem, SDL_WasInit};
 extern "C" {
     fn SDL_GL_SetAttribute(attr: i32, value: i32) -> bool;
-    fn SDL_WasInit(flags: u32) -> u32;
     fn SDL_CreateWindow(title: Text, width: i32, height: i32, flags: u64) -> Handle;
     fn SDL_DestroyWindow(window: Handle);
     fn SDL_GL_CreateContext(window: Handle) -> Handle;
