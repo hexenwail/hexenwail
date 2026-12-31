@@ -33,8 +33,8 @@ extern "C" {
     fn SDL_GetError() -> *const c_char;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
 }
+use crate::libc_ffi::q_snprintf;
 
 // Only the main thread starts, submits, waits and joins. Synchronization
 // handles and the main thread id are immutable from creation through join.

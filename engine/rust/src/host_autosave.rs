@@ -16,16 +16,14 @@ use crate::server_client_h2::{map::MAX_QPATH, sv, sv_globals, svs, PRINT_DEVEL};
 use crate::vm_callback::VmResult;
 use core::ffi::c_char;
 
+use crate::libc_ffi::q_snprintf;
 extern "C" {
-    fn sqrt(value: f64) -> f64;
     fn Sys_mkdir(path: *const c_char, crash: i32) -> i32;
-    fn q_snprintf(dst: *mut c_char, len: usize, fmt: *const c_char, ...) -> i32;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
 
 fn speed_squared_root(value: f64) -> f32 {
-    // SAFETY: libm takes and returns a scalar; it cannot re-enter the host.
-    unsafe { sqrt(value) as f32 }
+    crate::libm_math::sqrt(value) as f32
 }
 
 #[forbid(unsafe_code)]
