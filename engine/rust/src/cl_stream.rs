@@ -237,8 +237,29 @@ mod draw {
     }
 
     /// # Safety
-    /// The host console must be available for overflow reporting.
-    unsafe fn installed(result: i32) -> i32 {
+    /// The client thread owns the pool, entity table and console. The
+    /// entity has been range checked and all model loads are complete.
+    unsafe fn install_live(
+        kind: i32, entity: i32, flags: i32, tag: i32, duration: f32, skin: i32,
+        models: Models, source: Vec3, dest: Vec3, attachment: Option<Vec3>, fixed: bool,
+    ) -> i32 {
+        // HW can supply a packet origin before the owner has been relinked.
+        let origin = if flags & ATTACHED == 0 {
+            [0.0; 3]
+        } else if let Some(origin) = attachment {
+            origin
+        } else {
+            // SAFETY: the caller validated the owner before installation.
+            unsafe { cl_entities[entity as usize].origin }
+        };
+        // SAFETY: no host callback runs with a live pool borrow. Sample
+        // the clock after model loading, before reserving the keyed slot.
+        let now = unsafe { cl.time };
+        let pool = unsafe { &mut *(&raw mut STREAMS) };
+        let result = install_stream(
+            pool, kind, entity, flags, tag, duration, skin, models, source, dest,
+            origin, now, i32::from(fixed),
+        );
         if result < 0 {
             // SAFETY: the static format takes no variadic arguments.
             unsafe { CON_Printf(0, c"stream list overflow\n".as_ptr()) };
@@ -289,6 +310,7 @@ mod draw {
     /// The client owns the stream pool and the model precache contains only
     /// null or live renderer models, stable until the current level ends.
     pub(crate) unsafe fn beam(e: &crate::cl_tent::Effect) {
+        if !valid(e.entity) { return; }
         // The model name is the first field of both GL and software models.
         // Quake bolts must be precached; never load a missing one on demand.
         let Some(name) = e.models[0] else { return };
@@ -367,27 +389,13 @@ mod draw {
             // SAFETY: the fatal error format is static with no arguments.
             unsafe { Sys_Error(c"ParseStream: bad type".as_ptr()) };
         }
-        // SAFETY: owner was checked before loading; take fresh snapshots
-        // and borrow the stream pool only after the final host callback.
-        let (origin, now) = unsafe { (cl_entities[e.entity as usize].origin, cl.time) };
-        let pool = unsafe { &mut *(&raw mut STREAMS) };
-        let result = install_stream(
-            pool,
-            e.kind,
-            e.entity,
-            e.flags,
-            e.flags & 15,
-            e.duration,
-            e.skin,
-            models,
-            e.pos,
-            e.dest,
-            origin,
-            now,
-            0,
-        );
-        // SAFETY: no pool borrow remains when calling the live console.
-        unsafe { installed(result) };
+        // SAFETY: the owner was checked above and all model loads finished.
+        unsafe {
+            install_live(
+                e.kind, e.entity, e.flags, e.flags & 15, e.duration, e.skin,
+                models, e.pos, e.dest, None, false,
+            );
+        }
         Ok(())
     }
 
@@ -655,6 +663,16 @@ mod tests {
             assert_eq!(install(2, SUNSTAFF2, 2.0, &models), 1);
             assert_eq!(STREAMS[1].end as f64, 3.0);
             assert_eq!({ STREAMS[1].offset }, [9.0, 1.0, -3.0]);
+            // A detached wire refresh preserves the old offset; a generated
+            // beam with the same key resets it and fixes its destination.
+            for fixed in [0, 1] {
+                assert_eq!(install_stream(
+                    &mut *(&raw mut STREAMS), SUNSTAFF2, 2, 0, 0, 1.0, 0, models,
+                    start, target, [0.0; 3], 2.0, fixed,
+                ), 1);
+                assert_eq!({ STREAMS[1].fixed_dest }, fixed);
+                assert_eq!({ STREAMS[1].offset }, if fixed == 0 { [9.0, 1.0, -3.0] } else { [0.0; 3] });
+            }
             // 0/0 selects the fresh slot before reusing expired slot zero.
             assert_eq!(install(0, SUNSTAFF2, 2.0, &models), 1);
             assert_eq!({ STREAMS[2].models[0] }, model);
