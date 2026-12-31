@@ -30,9 +30,8 @@ extern "C" {
     ) -> Handle;
     fn SDL_WaitThread(thread: Handle, result: *mut c_int);
     fn SDL_GetCurrentThreadID() -> u64;
-    fn SDL_GetError() -> *const c_char;
 }
-use crate::libc_ffi::{CON_Printf, q_snprintf, Sys_Error};
+use crate::libc_ffi::{CON_Printf, q_snprintf, SDL_GetError, Sys_Error};
 
 // Only the main thread starts, submits, waits and joins. Synchronization
 // handles and the main thread id are immutable from creation through join.
