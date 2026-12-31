@@ -1001,6 +1001,12 @@ extern "C" {
     pub(crate) fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
 }
 
+#[forbid(unsafe_code)]
+fn hex_byte(byte: u8) -> [u8; 2] {
+    const HEX: &[u8] = b"0123456789abcdef";
+    [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]]
+}
+
 // Console output can refresh the screen during signon. Keep that exit
 // inside the checked host callback and preserve each print boundary.
 /// # Safety
@@ -1051,12 +1057,31 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
         (NoWorld, _) => emit!(c"ERROR: World model name is empty! Cannot load map.\n"),
         (SkipDemo, _) => emit!(c"Warning: Demo has corrupt model list, skipping to next demo\n"),
         (Unknown, _) => {
-            emit!(c"Illegible server message: %d (0x%02x) at offset %d\n", p.cmd, p.cmd, p.pos);
+            // Each fragment is a separate checked console operation. The
+            // console can replace the packet or stop the dump at any one.
+            macro_rules! fragment {
+                ($bytes:expr) => {{
+                    let bytes: &[u8] = $bytes;
+                    // SAFETY: each fragment includes a trailing NUL and the
+                    // host consumes it before the next scratch-buffer write.
+                    if unsafe { Host_TryPacketPrint(bytes.as_ptr().cast()) } != 0 { return Err(()); }
+                }};
+            }
+            let mut text = [0; 128];
+            let [hi, lo] = hex_byte(p.cmd as u8);
+            let mut offset = *b" (0x00) at offset ";
+            offset[4..6].copy_from_slice(&[hi, lo]);
+            fragment!(numeric_report(&mut text, &[(b"Illegible server message: ", p.cmd),
+                (&offset, p.pos)], b"\n", b""));
             if p.prev >= 0 {
-                emit!(c"  previous message: %s (%d) at offset %d, %d bytes\n",
-                    service_name(p.prev).as_ptr(), p.prev, p.prev_pos, p.pos - p.prev_pos);
+                let mut details = [0; 80];
+                let suffix = numeric_report(&mut details, &[(b" (", p.prev),
+                    (b") at offset ", p.prev_pos), (b", ", p.pos - p.prev_pos)], b" bytes\n", b"");
+                text_report(&mut text, b"  previous message: ", service_name(p.prev), suffix);
+                fragment!(&text);
             } else if p.prev == -2 {
-                emit!(c"  previous message: entity fast update at offset %d\n", p.prev_pos);
+                fragment!(numeric_report(&mut text,
+                    &[(b"  previous message: entity fast update at offset ", p.prev_pos)], b"\n", b""));
             }
             // A slipped cursor often lands in a string. Keep the ASCII column
             // beside the marked byte, even at the first or last packet row.
@@ -1065,23 +1090,26 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
             // checks the live descriptor again after console dispatch.
             let size = unsafe { net_message.cursize };
             let end = (p.pos + 32).min(size);
-            emit!(c"  packet is %d bytes; showing %d..%d\n", size, start, end - 1);
+            fragment!(numeric_report(&mut text, &[(b"  packet is ", size),
+                (b" bytes; showing ", start), (b"..", end - 1)], b"\n", b""));
             for pos in (start..end).step_by(16) {
-                emit!(c"  %5i ", pos);
+                let mut column = *b"             \0";
+                let digits = crate::packet_error::prepend_decimal(&mut column[..12], pos);
+                fragment!(&column[digits.min(7) - 2..]);
                 for i in pos..pos + 16 {
                     if i >= end { emit!(c"   "); }
                     else {
-                        let fmt = if i == p.pos { c">%02x" } else { c" %02x" };
                         // SAFETY: One bounded byte, not a slice across emit!.
                         let Some(ch) = (unsafe { packet_byte(i) }) else { return Ok(()); };
-                        emit!(fmt, u32::from(ch));
+                        let [hi, lo] = hex_byte(ch);
+                        fragment!(&[if i == p.pos { b'>' } else { b' ' }, hi, lo, 0]);
                     }
                 }
                 emit!(c"  ");
                 for i in pos..(pos + 16).min(end) {
                     // SAFETY: Reacquire the live packet for the ASCII column.
                     let Some(ch) = (unsafe { packet_byte(i) }) else { return Ok(()); };
-                    emit!(c"%c", i32::from(if (32..127).contains(&ch) { ch } else { b'.' }));
+                    fragment!(&[if (32..127).contains(&ch) { ch } else { b'.' }, 0]);
                 }
                 emit!(c"\n");
             }

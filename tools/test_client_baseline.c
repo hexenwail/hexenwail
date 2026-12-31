@@ -52,6 +52,8 @@ static entity_t *linked;
 extern jmp_buf parse_abort;
 extern char failure[512];
 static char diagnostic[1280];
+static char *dump_output;
+static int dump_calls, stop_dump;
 static int cancel_link;
 int con_ormask;
 static int print_mask, talk_count, cancel_print;
@@ -89,12 +91,16 @@ int Host_TryRemoveEfrags (entity_t *ent)
 void CON_Printf (unsigned int flags, const char *fmt, ...)
 {
 	print_mask = con_ormask;
+	if (dump_output && ++dump_calls == stop_dump)
+		Host_EndGame ("dump cancelled");
 	if (cancel_print)
 		Host_EndGame ("print cancelled");
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(diagnostic, sizeof(diagnostic), fmt, ap);
 	va_end(ap);
+	if (dump_output)
+		q_strlcat (dump_output, diagnostic, 512);
 }
 
 
@@ -118,6 +124,30 @@ static int h2_packet(int command, int len)
 	if (!failed) assert(msg_badread && msg_readcount == len + 1);
 	else if (msg_badread) assert(strstr(diagnostic, "Bad server message"));
 	return !failed;
+}
+
+static void packet_dump (void)
+{
+	byte payload[] = {127, 'A', 0x80, '~'};
+	char output[512] = {0};
+	sizebuf_t saved = net_message;
+	net_message.data = payload;
+	dump_output = output;
+	assert (!h2_packet (svc_nop, sizeof(payload)));
+	assert (!strcmp (output,
+		"Illegible server message: 127 (0x7f) at offset 1\n"
+		"  previous message: svc_nop (1) at offset 0, 1 bytes\n"
+		"  packet is 5 bytes; showing 0..4\n"
+		"      0  01>7f 41 80 7e"
+		"                                 " "  ..A.~\n"));
+	output[0] = 0;
+	dump_calls = 0;
+	stop_dump = 6;
+	assert (!h2_packet (svc_nop, sizeof(payload)));
+	assert (dump_calls == 6 && strstr (output, "      0  01") && !strstr (output, ">7f"));
+	dump_output = NULL;
+	stop_dump = 0;
+	net_message = saved;
 }
 
 static int cancel_damage, damage_calls, damage_armor, damage_blood;
@@ -3430,6 +3460,7 @@ int main (void)
 	weapon_pose ();
 	camera_pose ();
 	player_view_baseline ();
+	packet_dump ();
 	for (unsigned i = 0; i < sizeof(h2)/sizeof(*h2); i++) {
 		cl_protocol = h2[i];
 		for (int opt = 0; opt <= 1; opt++) {
