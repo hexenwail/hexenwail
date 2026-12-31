@@ -10,9 +10,7 @@
 
 use core::ffi::{c_char, c_int};
 
-extern "C" {
-    fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
-}
+use crate::libc_ffi::q_snprintf;
 
 /// Both transports store ports in network order. Compare only these fields,
 /// never sockaddr padding, netadr_t.pad or a BSD length byte.
