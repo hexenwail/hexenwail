@@ -88,12 +88,12 @@ mod backend {
         host_args::QuakeParmsC,
     };
     use core::ffi::{c_ulong, c_void, CStr};
+    use crate::libc_ffi::atoi;
     extern "C" {
         static host_parms: *const QuakeParmsC;
         static bgmvolume: CvarC;
         fn close(fd: i32) -> i32;
         fn ioctl(fd: i32, request: c_ulong, ...) -> i32;
-        fn atoi(value: *const c_char) -> i32;
         fn strerror(err: i32) -> *mut c_char;
         #[cfg_attr(target_os = "linux", link_name = "__errno_location")]
         #[cfg_attr(target_os = "freebsd", link_name = "__error")]
