@@ -55,8 +55,8 @@ typedef struct {
 int HWCL_HandshakeStep (hwcl_handshake_t *state, double now, qboolean start);
 int HWCL_BuildConnect (char packet[512], int portals, const char *name,
 		int playerclass, int colors, const char *spectator);
-/* True accepts the connection. Otherwise print non-NULL text before the next string read. */
-qboolean HWCL_ReadReply (qboolean connecting, const char **text);
+/* Checked host status. Only a pending acceptance opens and records a channel. */
+int HWCL_TryReply (qboolean connecting, void (*accept_channel)(void), void (*remember)(void));
 sizebuf_t *HWCL_ReliableMessage (void);
 void HWCL_SetInfo (const char *key, const char *value);
 void HWCL_SetInfoNumber (const char *key, int value);

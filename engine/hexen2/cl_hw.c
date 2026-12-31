@@ -847,23 +847,22 @@ void HWCL_Disconnect (void)
 	hwcl_state = hwcl_disconnected;
 }
 
+static void HWCL_AcceptChannel (void)
+{
+	HWCL_RequestSignon (&hwcl_netchan, &hw_net_from);
+	hwcl_state = hwcl_connected;
+	hwcl_last_received = realtime;
+}
+
+static void HWCL_RememberServer (void)
+{
+	M_HW_RememberServer (hwcl_server_name);
+}
+
 static void HWCL_ConnectionlessPacket (void)
 {
-	const char *text = NULL;
-
-	if (HWCL_ReadReply (hwcl_state == hwcl_connecting, &text))
-	{
-		HWCL_RequestSignon (&hwcl_netchan, &hw_net_from);
-		hwcl_state = hwcl_connected;
-		hwcl_last_received = realtime;
-		Con_Printf ("HexenWorld connection accepted.\n");
-		SCR_SetLoadingStatus ("Waiting for server info");
-		/* Recorded only once a server has answered, so a mistyped or dead
-		 * address never reaches the menu's list. */
-		M_HW_RememberServer (hwcl_server_name);
-	}
-	else if (text)
-		Con_Printf ("%s", text);
+	Host_Propagate (HWCL_TryReply (hwcl_state == hwcl_connecting,
+			HWCL_AcceptChannel, HWCL_RememberServer));
 }
 
 void HWCL_Frame (void)

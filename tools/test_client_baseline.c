@@ -1569,30 +1569,63 @@ static void hw_handshake_deadlines (void)
 	assert (HWCL_HandshakeStep (&state, 226, false) == 0);
 }
 
+static int channel_opens, remembered, cancel_open;
+static void accept_channel (void)
+{
+	assert (!diagnostic[0]);
+	if (cancel_open) Host_EndGame ("channel cancelled");
+	channel_opens++;
+}
+
+static void remember_server (void)
+{
+	assert (channel_opens && !strcmp (diagnostic, "HexenWorld connection accepted.\n"));
+	remembered++;
+}
+
 static void hw_connectionless_replies (void)
 {
 	byte wire[] = {255, 255, 255, 255, 'n', '%', 's', 0, 42};
-	const char *text = NULL;
+	extern const char *cancel_loading_status;
 	for (int pending = 0; pending <= 1; ++pending) {
 		wire[4] = 'n';
 		packet_begin (wire, sizeof(wire));
-		assert (!HWCL_ReadReply (pending, &text) && text && !strcmp (text, "%s"));
+		assert (!HWCL_TryReply (pending, accept_channel, remember_server));
+		assert (!strcmp (diagnostic, "%s") && !channel_opens && !remembered);
 		assert (MSG_ReadByte () == 42 && !msg_badread);
 		wire[4] = 'j';
 		packet_begin (wire, sizeof(wire));
-		assert (HWCL_ReadReply (pending, &text) == pending);
-		assert (!text && msg_readcount == 5 && !msg_badread);
+		diagnostic[0] = 0;
+		assert (!HWCL_TryReply (pending, accept_channel, remember_server));
+		assert (channel_opens == pending && remembered == pending && !!diagnostic[0] == pending);
+		assert (msg_readcount == 5 && !msg_badread);
 	}
+	for (int stage = 0; stage < 3; stage++) {
+		diagnostic[0] = 0;
+		cancel_open = stage == 0;
+		cancel_print = stage == 1;
+		cancel_loading_status = stage == 2 ? "Waiting for server info" : NULL;
+		packet_begin (wire, sizeof(wire));
+		assert (HWCL_TryReply (true, accept_channel, remember_server) == 3);
+		assert (channel_opens == stage + 1 && remembered == 1 && msg_readcount == 5);
+		assert (!!diagnostic[0] == (stage == 2));
+	}
+	cancel_loading_status = NULL;
+	diagnostic[0] = 0;
 	wire[4] = '?';
 	packet_begin (wire, sizeof(wire));
-	assert (!HWCL_ReadReply (true, &text) && !text && msg_readcount == 5);
+	assert (!HWCL_TryReply (true, accept_channel, remember_server) && !diagnostic[0] && msg_readcount == 5);
 	wire[4] = 'n';
+	cancel_print = 1;
+	packet_begin (wire, sizeof(wire));
+	assert (HWCL_TryReply (true, accept_channel, remember_server) == 3 && MSG_ReadByte () == 42);
+	cancel_print = 0;
 	for (int cut = 4; cut < 8; ++cut) {
-		text = "stale";
 		packet_begin (wire, cut);
-		assert (!HWCL_ReadReply (true, &text) && !text);
+		assert (!HWCL_TryReply (true, accept_channel, remember_server) && !diagnostic[0]);
 		assert (msg_badread && msg_readcount == cut);
 	}
+	assert (channel_opens == 3 && remembered == 1);
 }
 
 static void hw_server_settings (void)
