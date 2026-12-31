@@ -140,9 +140,9 @@ int Host_TryHWDisconnect (void)
 {
 	HOST_CALLBACK (HWCL_Disconnect ());
 }
-int Host_TryHWServerCommand (int command)
+int Host_TryHWServerCommand (int command, const struct hwcl_download_packet_s *block)
 {
-	HOST_CALLBACK (HWCL_ApplyServerCommand (command));
+	HOST_CALLBACK (HWCL_ApplyServerCommand (command, block));
 }
 #endif
 int Host_TryAllocEdict (edict_t **out)

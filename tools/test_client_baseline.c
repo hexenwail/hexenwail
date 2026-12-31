@@ -1710,6 +1710,9 @@ static void hw_connectionless_replies (void)
 	assert (channel_opens == 3 && remembered == 1);
 }
 
+static hwcl_download_packet_t download;
+static int download_calls;
+
 static void hw_server_settings (void)
 {
 	hwcl_settings_t settings = {0};
@@ -1830,26 +1833,31 @@ static void hw_server_settings (void)
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
 	/* An unsolicited payload may look like a service. Only the byte after
-	 * the block can be dispatched. Active transfers yield before file I/O. */
-	byte block[] = {HW_SVC_DOWNLOAD, 2, 0, 100, HW_SVC_DISCONNECT, 255, HW_SVC_SERVERDATA};
+	 * the block can be dispatched. Only requested blocks reach file I/O. */
+	byte block[] = {HW_SVC_DOWNLOAD, 2, 0, 100, HW_SVC_DISCONNECT, 255, 44, 17};
 	hwcl_transfer_t transfer = {.name = "maps/x.bsp", .bytes = 9};
-	hwcl_download_packet_t download;
+	hwcl_state_t saved = hwcl_state;
+	hwcl_state = hwcl_connected;
 	fields.transfer = &transfer;
-	fields.download = &download;
 	packet_begin (block, sizeof(block));
-	assert (!HWCL_TryNextCommand (sizeof(block), &fields, &command));
-	assert (command == HW_SVC_SERVERDATA && !msg_badread && msg_readcount == sizeof(block));
+	assert (!HWCL_TryServerMessage (sizeof(block), &fields));
+	assert (!download_calls && settings.chokecount == 17 && !msg_badread && msg_readcount == sizeof(block));
+	settings.chokecount = 0;
 	transfer.list = hwcl_dl_model;
 	packet_begin (block, sizeof(block));
-	assert (!HWCL_TryNextCommand (sizeof(block), &fields, &command) && command == HW_SVC_DOWNLOAD);
+	assert (!HWCL_TryServerMessage (sizeof(block), &fields) && download_calls == 1);
 	assert (download.kind == HWCL_BLOCK_COMPLETE && download.size == 2 && download.payload == 4);
-	assert (download.total == 11 && transfer.bytes == 9 && MSG_ReadByte () == HW_SVC_SERVERDATA);
+	assert (download.total == 11 && transfer.bytes == 9 && settings.chokecount == 17);
 	for (int cut = 1; cut < 6; ++cut) {
+		hwcl_state = hwcl_connected;
 		packet_begin (block, cut);
-		assert (!HWCL_TryNextCommand (cut, &fields, &command) && command == HW_SVC_DOWNLOAD);
+		assert (!HWCL_TryServerMessage (cut, &fields) && download_calls == cut + 1);
 		assert (download.kind == (cut < 4 ? HWCL_BLOCK_SHORT_HEADER : HWCL_BLOCK_OVERRUN));
+		assert ((hwcl_state == hwcl_disconnected) == (cut >= 4));
+		if (cut < 4) assert (!strcmp (diagnostic, "Malformed HexenWorld server message.\n"));
 		assert (msg_readcount == (cut < 4 ? cut : 4) && transfer.bytes == 9);
 	}
+	hwcl_state = saved;
 
 	name[0] = 65;
 	memset (name + 1, 'a', 80);
@@ -2840,11 +2848,13 @@ static void rejected_serverdata (void)
 }
 
 static int packet_action;
-int Host_TryHWServerCommand (int command)
+int Host_TryHWServerCommand (int command, const hwcl_download_packet_t *block)
 {
-	assert (command == HW_SVC_DOWNLOAD);
+	assert (command == HW_SVC_DOWNLOAD && block);
+	download = *block;
+	download_calls++;
 	if (packet_action == 1) return 3;
-	if (packet_action == 2) hwcl_state = hwcl_disconnected;
+	if (packet_action == 2 || block->kind == HWCL_BLOCK_OVERRUN) hwcl_state = hwcl_disconnected;
 	return 0;
 }
 

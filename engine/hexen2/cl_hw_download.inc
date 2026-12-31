@@ -153,7 +153,7 @@ typedef enum
 	HWCL_BLOCK_SHORT_HEADER, HWCL_BLOCK_OPEN_ERROR, HWCL_BLOCK_WRITE_ERROR
 } hwcl_block_t;
 
-typedef struct
+typedef struct hwcl_download_packet_s
 {
 	hwcl_block_t kind;
 	int size, percent, payload;

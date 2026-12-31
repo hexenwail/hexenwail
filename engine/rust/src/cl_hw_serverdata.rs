@@ -710,7 +710,6 @@ pub struct CommandFields {
     models_dirty: *mut c_int,
     particle_map: *const crate::cl_parse_h2::ParticleMap,
     transfer: *const Transfer,
-    download: *mut DownloadPacket,
     download_limit: core::ffi::c_long,
 }
 
@@ -722,7 +721,7 @@ pub struct CommandFields {
 pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &CommandFields) -> c_int {
     extern "C" {
         fn Host_TryHWDisconnect() -> c_int;
-        fn Host_TryHWServerCommand(command: c_int) -> c_int;
+        fn Host_TryHWServerCommand(command: c_int, block: *const DownloadPacket) -> c_int;
         fn HWCL_Active() -> c_int;
     }
     loop {
@@ -737,7 +736,14 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
                 11 => crate::cl_parse_h2::try_server_signon(
                     fields.protocol, fields.servercount, fields.presentation, fields.entity, fields.reliable,
                 ),
-                _ => Host_TryHWServerCommand(command),
+                41 => {
+                    // Consume the full payload even for unsolicited blocks.
+                    // The checked handler copies the descriptor before file I/O.
+                    let block = HWCL_DownloadBlock(&*fields.transfer, packet_size, fields.download_limit);
+                    if matches!(block.kind, DownloadBlock::Ignore) { continue; }
+                    Host_TryHWServerCommand(command, &block)
+                }
+                _ => Host_TryHWServerCommand(command, core::ptr::null()),
             };
             if result != 0 || HWCL_Active() == 0 { return result; }
         }
@@ -861,15 +867,6 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
                 72 => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                command @ 41 => {
-                    let block = HWCL_DownloadBlock(&*fields.transfer, packet_size, fields.download_limit);
-                    if !matches!(block.kind, DownloadBlock::Ignore) {
-                        // C owns file I/O and commits the total only after a full write.
-                        *fields.download = block;
-                        *next = command;
-                        return 0;
-                    }
-                }
                 39 => crate::cl_entities_hw::HWCL_ParseMuzzleFlash(fields.players, fields.entities),
                 55 => if parse::CL_EndHWEffect() == 0 { return 0; },
                 62 => if parse::CL_TurnHWEffect() == 0 { return 0; },
@@ -902,7 +899,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     -1 => return 0, // Missing or unknown type: no payload boundary.
                     status => return status,
                 },
-                command @ 11 => {
+                command @ (11 | 41) => {
                     *next = command;
                     return 0;
                 }
