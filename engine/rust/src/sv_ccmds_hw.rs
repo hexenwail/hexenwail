@@ -298,14 +298,13 @@ crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::spawn_server,
 
 extern "C" {
     static SvCcmdsHw_TargetFacts: TargetFacts;
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn SV_ClientPrintf(cl: *mut u8, level: c_int, fmt: *const c_char, ...);
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn SV_BroadcastCommand(fmt: *const c_char, ...);
     fn Sys_Quit() -> !;
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
 }
-use crate::libc_ffi::{atoi, COM_CheckParm, fclose, fflush, q_snprintf, strlen};
+use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen};
 
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
