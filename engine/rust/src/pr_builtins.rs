@@ -17,6 +17,7 @@ use core::{ffi::{c_char, CStr}, ptr};
 
 use crate::Vec3;
 use crate::Text;
+use crate::libc_ffi::strcmp;
 
 #[cfg(any(feature = "mathlib", feature = "world_trace"))]
 use crate::mathlib::anglemod;
@@ -26,7 +27,6 @@ extern "C" {
 }
 
 extern "C" {
-    fn strcmp(a: Text, b: Text) -> i32;
     fn sprintf(out: *mut c_char, fmt: Text, ...) -> i32;
     fn VM_TryString(handle: i32) -> Text;
 }

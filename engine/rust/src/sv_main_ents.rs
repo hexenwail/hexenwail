@@ -119,6 +119,7 @@ const FL_CLIENT: c_int = 8;
 const FL_CLASS_DEPENDENT: c_int = 1 << 21;
 use crate::movetypes::{MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLYMISSILE, MOVETYPE_STEP};
 use crate::world_consts::CONTENTS_SOLID;
+use crate::libc_ffi::strlen;
 use crate::server_client_h2::map::MAX_QPATH;
 const CLEAR_LIMIT: c_int = 2;
 const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;
@@ -183,7 +184,6 @@ extern "C" {
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn PR_GetString(num: c_int) -> *const c_char;
-    fn strlen(s: *const c_char) -> usize;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Host_Error(error: *const c_char, ...) -> !;
 }

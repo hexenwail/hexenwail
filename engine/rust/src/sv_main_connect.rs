@@ -149,6 +149,7 @@ pub unsafe extern "C" fn Host_PrintAll(text: *const c_char) {
 
 const SVC_SETVIEW: c_int = 5;
 use crate::svc_ops::{SVC_PRINT, SVC_SIGNONNUM, SVC_STUFFTEXT};
+use crate::libc_ffi::strcmp;
 const SVC_SERVERINFO: c_int = 11;
 const SVC_SPAWNBASELINE: c_int = 22;
 const SVC_CDTRACK: c_int = 32;
@@ -207,7 +208,6 @@ extern "C" {
     fn Cmd_ExecuteString(text: *const c_char, src: c_int);
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn PR_GetString(num: c_int) -> *const c_char;
-    fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
 }
 
 /// Copy a byte string into `buf`; returns bytes written.
