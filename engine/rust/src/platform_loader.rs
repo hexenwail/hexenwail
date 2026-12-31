@@ -399,8 +399,8 @@ mod vulkan {
         fn SDL_Vulkan_GetVkGetInstanceProcAddr() -> Proc;
         fn SDL_Vulkan_UnloadLibrary();
         fn SDL_calloc(count: usize, size: usize) -> *mut c_void;
-        fn SDL_free(mem: *mut c_void);
     }
+    use crate::libc_ffi::SDL_free;
 
     // Both Vulkan name fields reserve their final byte for termination,
     // including when a driver fills the entire array.
