@@ -33,11 +33,10 @@ extern "C" {
     fn SDL_GetWindowFlags(window: Handle) -> u64;
     fn SDL_SetWindowTitle(window: Handle, title: Text) -> bool;
     fn q_snprintf(buf: *mut c_char, size: usize, format: Text, ...) -> i32;
-    fn realloc(buf: Handle, size: usize) -> Handle;
     static mut d_8to16table: [u16; 256];
     static mut d_8to24table: [u32; 256];
 }
-use crate::libc_ffi::free;
+use crate::libc_ffi::{free, realloc};
 
 #[derive(Clone, Copy, PartialEq)]
 struct Size(i32, i32);
