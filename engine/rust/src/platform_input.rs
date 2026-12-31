@@ -14,7 +14,7 @@
 
 use crate::cvar::CvarC;
 use core::ffi::{c_char, c_void, CStr};
-use crate::libc_ffi::COM_CheckParm;
+use crate::libc_ffi::{COM_CheckParm, CON_Printf};
 use core::ptr::{null, null_mut};
 
 use crate::Handle;
@@ -56,7 +56,6 @@ extern "C" {
     static mut scr_skipupdate: i32;
     static mut in_mode_set: i32;
     static mut safemode: i32;
-    fn CON_Printf(flags: u32, fmt: Text, ...);
     fn Key_GetDest() -> i32;
     fn Key_IsGameKey() -> i32;
     fn Key_KeynumToString(key: i32) -> Text;

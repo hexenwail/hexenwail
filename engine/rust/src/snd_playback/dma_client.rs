@@ -27,7 +27,7 @@ use core::{
 };
 
 use crate::Text;
-use crate::libc_ffi::{atof, COM_CheckParm, Sys_Error};
+use crate::libc_ffi::{atof, COM_CheckParm, CON_Printf, Sys_Error};
 
 extern "C" {
     static host_parms: *mut QuakeParmsC;
@@ -35,7 +35,6 @@ extern "C" {
     static mut host_frametime: f64;
     static mut vec3_origin: Vector;
     fn hw_snd_viewentity() -> i32;
-    fn CON_Printf(flags: u32, format: Text, ...);
     fn Con_ShowReport(category: i32);
     fn Cmd_AddCommand(name: Text, callback: Option<unsafe extern "C" fn()>);
     fn Cmd_Argc() -> i32;
