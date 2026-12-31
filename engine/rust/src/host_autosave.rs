@@ -16,10 +16,7 @@ use crate::server_client_h2::{map::MAX_QPATH, sv, sv_globals, svs, PRINT_DEVEL};
 use crate::vm_callback::VmResult;
 use core::ffi::c_char;
 
-use crate::libc_ffi::{CON_Printf, q_snprintf};
-extern "C" {
-    fn Sys_mkdir(path: *const c_char, crash: i32) -> i32;
-}
+use crate::libc_ffi::{CON_Printf, q_snprintf, Sys_mkdir};
 
 fn speed_squared_root(value: f64) -> f32 {
     crate::libm_math::sqrt(value) as f32

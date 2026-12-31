@@ -237,6 +237,7 @@ use crate::libc_ffi::Cvar_VariableValue;
 use crate::info_str::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey};
 #[cfg(not(feature = "info_str"))]
 use crate::libc_ffi::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey};
+use crate::libc_ffi::Sys_Quit;
 #[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
 use crate::net_udp_hw::{
     HWNET_SendPacket as NET_SendPacket,
@@ -292,7 +293,6 @@ extern "C" {
     fn SV_ClientPrintf(cl: *mut u8, level: c_int, fmt: *const c_char, ...);
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn SV_BroadcastCommand(fmt: *const c_char, ...);
-    fn Sys_Quit() -> !;
 }
 use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, fclose, fflush, q_snprintf, strlen, Sys_fopen};
 
