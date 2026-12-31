@@ -62,8 +62,8 @@ extern "C" {
     fn World_GlobalOther() -> *mut c_int;
     fn World_GlobalTime() -> *mut f32;
 
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
+use crate::libc_ffi::CON_Printf;
 
 pub(crate) use crate::vm_callback::{execute, VmResult};
 

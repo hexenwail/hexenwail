@@ -18,8 +18,8 @@ use core::{
 };
 
 use crate::Text;
+use crate::libc_ffi::CON_Printf;
 extern "C" {
-    fn CON_Printf(flags: u32, format: Text, ...);
     static developer: CvarC;
 }
 

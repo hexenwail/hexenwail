@@ -482,10 +482,7 @@ impl<E> Trace<E> {
     }
 }
 
-extern "C" {
-    /// The real function behind Con_DPrintf, in every target.
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-}
+use crate::libc_ffi::CON_Printf;
 
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::Sys_Error;
