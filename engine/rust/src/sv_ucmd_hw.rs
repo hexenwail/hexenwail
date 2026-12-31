@@ -276,10 +276,11 @@ use crate::libc_ffi::q_strlcpy;
 use crate::sv_main_hw::{SV_CalcPing, SV_ExtractFromUserinfo, SV_FullClientUpdate};
 #[cfg(not(feature = "sv_main_hw"))]
 extern "C" {
-    fn SV_CalcPing(cl: *mut u8) -> c_int;
     fn SV_ExtractFromUserinfo(cl: *mut u8);
     fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC);
 }
+#[cfg(not(feature = "sv_main_hw"))]
+use crate::libc_ffi::SV_CalcPing;
 #[cfg(feature = "sv_redirect_hw")]
 use crate::sv_redirect_hw::SV_BeginRedirect;
 #[cfg(not(feature = "sv_redirect_hw"))]

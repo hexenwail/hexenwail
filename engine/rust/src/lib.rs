@@ -320,6 +320,9 @@ pub(crate) mod libc_ffi {
         pub fn SDL_QuitSubSystem(flags: u32);
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
+        pub fn SV_CalcPing(cl: *mut u8) -> c_int;
+        pub fn Host_Init();
+        pub fn SV_Init();
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
