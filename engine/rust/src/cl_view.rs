@@ -18,6 +18,7 @@ use crate::{
 };
 
 use crate::Vec3;
+use crate::libc_ffi::atoi;
 
 // Bob and roll are archived Game Options sliders (#1268).
 #[no_mangle]
@@ -196,9 +197,6 @@ static mut BLOOD_RNG: u32 = 0x2545_f491;
 /// Called by the client command dispatcher with live argument strings and
 /// exclusive ownership of the palette's empty shift.
 unsafe extern "C" fn color_shift() {
-    extern "C" {
-        fn atoi(value: *const core::ffi::c_char) -> i32;
-    }
     let shift = core::array::from_fn(|i| {
         // SAFETY: Cmd_Argv returns a live C string (empty for missing args);
         // consume it immediately before looking up the next component.
