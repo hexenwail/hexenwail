@@ -197,8 +197,7 @@ use crate::host_args::QuakeParmsC;
 
 // The layouts are derived from the pointer width rather than written down,
 // because the same archive is built for wasm32 where a pointer is four bytes.
-const PTR_SIZE: usize = core::mem::size_of::<*mut c_void>();
-const PTR_ALIGN: usize = core::mem::align_of::<*mut c_void>();
+use crate::shared_consts::{PTR_ALIGN, PTR_SIZE};
 
 use crate::align_up;
 

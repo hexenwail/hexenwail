@@ -126,8 +126,7 @@ pub(crate) mod imp {
         pub outgoing_time: [f64; MAX_LATENT],
     }
 
-    const PTR_SIZE: usize = core::mem::size_of::<*mut u8>();
-    const PTR_ALIGN: usize = core::mem::align_of::<*mut u8>();
+    use crate::shared_consts::{PTR_ALIGN, PTR_SIZE};
     const F32_ALIGN: usize = core::mem::align_of::<f32>();
     const F64_ALIGN: usize = core::mem::align_of::<f64>();
 
