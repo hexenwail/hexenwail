@@ -255,9 +255,7 @@ use crate::sizebuf::SZ_Init;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
-extern "C" {
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcpy;
 #[cfg(feature = "sv_ents_hw")]
 use crate::sv_ents_hw::SV_ResolveAlphaField;
 #[cfg(not(feature = "sv_ents_hw"))]
@@ -316,7 +314,6 @@ extern "C" {
     fn ED_LoadFromFile(data: *const c_char);
 }
 use crate::libc_ffi::{memset, q_snprintf, strcmp};
-
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
     // SAFETY: the linked C target provides an immutable, layout-matched

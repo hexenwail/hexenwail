@@ -18,9 +18,7 @@ use core::{ptr, slice};
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
-extern "C" {
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcpy;
 
 use crate::libc_ffi::{atof, atoi, q_snprintf};
 extern "C" {
