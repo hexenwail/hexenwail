@@ -188,7 +188,7 @@ extern "C" fn try_read_cube_beam(
     sunstaff_trail(dest, source);
     // A visible target still gets sound and trail for an invalid source.
     // Let try_beam consume the skin draw even when lookup is forbidden.
-    try_beam(3, cube_id, 0, source, dest, None, &mut 0, draw)
+    try_beam(Beam::Cube, cube_id, 0, source, dest, None, draw).err().unwrap_or(0)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -261,10 +261,11 @@ fn try_lightning_burst(
         }
         // Refusal ends only this burst. Cancellation also stops the
         // sword's follow-up flash and explosion sound.
-        let mut created = 0;
-        let status = try_beam(2, entity, tag, &source, &dest, None, &mut created, draw);
-        if status != 0 { return status; }
-        if created == 0 { break; }
+        match try_beam(Beam::Burst, entity, tag, &source, &dest, None, draw) {
+            Ok(true) => (),
+            Ok(false) => break,
+            Err(status) => return status,
+        }
     }
     0
 }
@@ -1560,11 +1561,11 @@ extern "C" fn try_read_storm(
         let y = origin[1] + (draw() % 100 - 50) as f32;
         let source = [x, y, origin[2]];
         let dest = [x, y, origin[2] + 128.0];
-        let mut created = 0;
-        let status = try_beam(4, entity, tag, &source, &dest, Some(&origin),
-                              &mut created, draw);
-        if status != 0 { return status; }
-        if created == 0 { break; }
+        match try_beam(Beam::Storm, entity, tag, &source, &dest, Some(&origin), draw) {
+            Ok(true) => (),
+            Ok(false) => break,
+            Err(status) => return status,
+        }
     }
     0
 }
@@ -2009,7 +2010,7 @@ extern "C" fn try_read_spell_impact(
         if effect_origin(ent, &mut pos) {
             let status = hw_sound(0, 14, &mut pos);
             if status != 0 { return status; }
-            return try_beam(1, ent, 0, source, dest, None, &mut 0, draw);
+            return try_beam(Beam::Power, ent, 0, source, dest, None, draw).err().unwrap_or(0);
         }
     }
     0
@@ -2470,34 +2471,35 @@ extern "C" {
 // Generated beams use the same models as wire streams, but chain and
 // burst lightning have different lifetimes despite sharing a stream type.
 #[cfg(feature = "cl_hw_serverdata")]
-#[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_TryBeam")]
-extern "C" fn try_beam(
-    profile: i32, entity: i32, tag: i32, source: &Vec3, dest: &Vec3, attachment: Option<&Vec3>,
-    created: &mut i32, draw: extern "C" fn() -> i32,
-) -> i32 {
-    *created = 0;
+#[derive(Clone, Copy)]
+#[cfg_attr(not(feature = "engine_storage"), repr(i32))]
+enum Beam { Sun, Power, Burst, Cube, Storm, Chain }
+
+// Refusal ends this sequence; cancellation must also stop subsequent effects.
+#[cfg(feature = "cl_hw_serverdata")]
+fn try_beam(
+    profile: Beam, entity: i32, tag: i32, source: &Vec3, dest: &Vec3, attachment: Option<&Vec3>,
+    draw: extern "C" fn() -> i32,
+) -> Result<bool, i32> {
     let (kind, duration, attached, skin) = match profile {
-        0 => (stream::SUNSTAFF1, 0.5, tag == 0, 0), // only the first segment follows the caster
-        1 => (stream::SUNSTAFF2, 0.8, false, 0),
-        2 => (stream::LIGHTNING, 0.5, false, 0), // burst
-        3 => (stream::COLOR, 0.1, false, draw() % 5),
-        4 => (stream::ICE, 0.3, true, 0),
-        5 => (stream::LIGHTNING, 0.3, false, 0), // chain lightning
-        _ => unreachable!(),
+        Beam::Sun => (stream::SUNSTAFF1, 0.5, tag == 0, 0),
+        Beam::Power => (stream::SUNSTAFF2, 0.8, false, 0),
+        Beam::Burst => (stream::LIGHTNING, 0.5, false, 0),
+        Beam::Cube => (stream::COLOR, 0.1, false, draw() % 5),
+        Beam::Storm => (stream::ICE, 0.3, true, 0),
+        Beam::Chain => (stream::LIGHTNING, 0.3, false, 0),
     };
     let flags = tag + if attached { stream::ATTACHED } else { 0 };
     // Rejected source keys still consume the cube skin draw, but must
     // not touch the model cache.
-    if !(0..crate::cl_parse_h2::HW_MAX_ENTITIES as i32).contains(&entity) { return 0; }
+    if !(0..crate::cl_parse_h2::HW_MAX_ENTITIES as i32).contains(&entity) { return Ok(false); }
     let mut models = [core::ptr::null_mut(); 4];
     let layers = stream_layers(kind);
     for (index, model) in models.iter_mut().take(layers.len()).enumerate() {
         // Swap before lookup: a cancelled load must leave later slots untouched.
         let layer = if kind == stream::SUNSTAFF2 && index < 2 { 1 - index } else { index };
-        match hw_models::lookup(layers[layer].0) {
-            Ok(Some(handle)) => *model = handle.as_ptr(),
-            Ok(None) => (),
-            Err(status) => return status,
+        if let Some(handle) = hw_models::lookup(layers[layer].0)? {
+            *model = handle.as_ptr();
         }
     }
     // SAFETY: the client owns the stream pool. Map models remain live through
@@ -2511,10 +2513,20 @@ extern "C" fn try_beam(
         let installed = HWCL_ReplayBeam(
             kind, entity, flags, tag, duration, skin, &models, source, dest, attachment,
         );
-        *created = installed;
         if installed != 0 { TENT_STREAMS = TENT_STREAMS.wrapping_add(1); }
+        Ok(installed != 0)
     }
-    0
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
+#[export_name = "HWCL_TryBeam"]
+extern "C" fn replay_beam(
+    profile: Beam, entity: i32, tag: i32, source: &Vec3, dest: &Vec3, attachment: Option<&Vec3>,
+    created: &mut i32, draw: extern "C" fn() -> i32,
+) -> i32 {
+    let result = try_beam(profile, entity, tag, source, dest, attachment, draw);
+    *created = (result == Ok(true)) as i32;
+    result.err().unwrap_or(0)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -3127,7 +3139,7 @@ pub enum Action {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadBeam"]
 extern "C" fn try_read_beam(
-    kind: i32, entity_limit: i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+    kind: i32, has_world: i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
     read_byte: extern "C" fn() -> i32, read_point: extern "C" fn(&mut Vec3) -> i32,
     draw: extern "C" fn() -> i32,
     now: f64,
@@ -3140,9 +3152,9 @@ extern "C" fn try_read_beam(
         45 => {
             let reflections = read_byte();
             if reflections < 0 { return 0; }
-            (Some(reflections + 2), 4, 0)
+            (Some(reflections + 2), 4, Beam::Sun)
         }
-        81 => (None, points.len(), 5),
+        81 => (None, points.len(), Beam::Chain),
         _ => unreachable!(),
     };
     let mut kept = 0;
@@ -3158,7 +3170,7 @@ extern "C" fn try_read_beam(
         }
     }
     // Before signon the entity range is empty, even for world beams.
-    if kept < 2 || !(0..entity_limit).contains(&entity) { return 0; }
+    if kept < 2 || has_world == 0 { return 0; }
     let mut caster = [0.0; 3];
     let attachment = if counted.is_some() {
         if !effect_origin(entity, &mut caster) { return 0; }
@@ -3168,12 +3180,12 @@ extern "C" fn try_read_beam(
     };
     for (tag, pair) in points[..kept].windows(2).enumerate() {
         let tag = tag as i32;
-        let mut created = 0;
-        let status = try_beam(profile, entity, tag, &pair[0], &pair[1], attachment,
-                              &mut created, draw);
-        if status != 0 { return status; }
-        if created == 0 { break; }
-        if kind == 81 {
+        match try_beam(profile, entity, tag, &pair[0], &pair[1], attachment, draw) {
+            Ok(true) => (),
+            Ok(false) => break,
+            Err(status) => return status,
+        }
+        if matches!(profile, Beam::Chain) {
             let status = try_spell_layers(kind, &pair[1], now, draw);
             if status != 0 { return status; }
         }
