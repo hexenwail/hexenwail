@@ -244,7 +244,7 @@ use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::sv_artifacts as inventory;
 use crate::world_hull::facts;
-use crate::libc_ffi::{EDICT_NUM, Mod_LeafPVS, PR_GetString, SV_Error, Sys_Error, World_SvTime};
+use crate::libc_ffi::{EDICT_NUM, Mod_LeafPVS, PR_GetString, SV_Error, Sys_Error, World_SvTime, World_SvWorldModel};
 
 /// sv_ents.c's `MAX_MISSILES`: the length of each of the three lists.
 const MAX_MISSILES: usize = 32;
@@ -520,7 +520,6 @@ extern "C" {
 
 extern "C" {
     static SvEntsHw_TargetFacts: SvEntsHwFacts;
-    fn World_SvWorldModel() -> *mut u8;
 
     /// sv_send_hw_target.c's model indices, set per map by SV_FindModelNumbers.
     static sv_magicmissmodel: c_int;
