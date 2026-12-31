@@ -144,6 +144,7 @@ use core::ptr;
 #[path = "sv_effect_kinds.rs"]
 mod kinds;
 
+pub use self::init::SvEffect_Parse;
 use self::init::{EffectStatus, Params};
 use self::kinds::{common_flash as flash, common_smoke_qc as smoke_qc, *};
 use crate::c_cast::cvt_c;
@@ -470,21 +471,6 @@ pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
         }
     }
     EffectStatus::Ok
-}
-
-/// # Safety
-/// As for SvEffect_Update, with live QC argument and return slots for the
-/// current PF_starteffect invocation.
-#[no_mangle]
-pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
-    // SAFETY: the caller supplies the current VM and serialized effects.
-    let (p, table) = unsafe { (Params::new(), Table::new()) };
-    let effect = byte_f(p.float(0));
-    match init::start(table, p, effect, logic::fill) {
-        // SAFETY: the same client and sizebuf obligations as SvEffect_Update.
-        Ok((idx, e)) => unsafe { send_effect(sb, idx, e) },
-        Err(status) => status,
-    }
 }
 
 // The host owns the FILE, including on cancellation. The isolated replay

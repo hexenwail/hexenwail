@@ -143,6 +143,7 @@ use core::ptr;
 #[path = "sv_effect_kinds.rs"]
 mod kinds;
 
+pub use self::init::SvEffect_Parse;
 use self::init::{EffectStatus, Params};
 use self::kinds::*;
 use crate::c_cast::cvt_c;
@@ -517,9 +518,16 @@ mod logic {
 /// remain a writable engine sizebuf separate from the multicast storage.
 #[no_mangle]
 pub unsafe extern "C" fn SvEffect_Send(sb: *mut SizeBufC, idx: c_int) -> EffectStatus {
-    let f = facts();
     // SAFETY: the caller supplies a valid index and serialized server state.
     let e = unsafe { Table::new().slot(idx) };
+    // SAFETY: the slot and buffer satisfy the caller's send contract.
+    unsafe { send_effect(sb, idx, e) }
+}
+
+/// # Safety
+/// As for SvEffect_Send, with e the live slot at idx.
+unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus {
+    let f = facts();
     // SAFETY: the target points at the server cvar's live float value.
     let scale = unsafe { *f.ce_scale };
     let visibility = logic::visibility(e, scale,
@@ -560,44 +568,32 @@ pub unsafe extern "C" fn SvEffect_Send(sb: *mut SizeBufC, idx: c_int) -> EffectS
 }
 
 /// # Safety
-/// As for SvEffect_Send, with initialized QC parameters, a writable return
-/// word and valid program edict offsets for bubble or chain owners.
-#[no_mangle]
-pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
-    let f = facts();
-    // SAFETY: the caller supplies the current VM and serialized effects.
-    let (p, table) = unsafe { (Params::new(), Table::new()) };
-    let effect = cvt_c(p.float(0)) as u8;
-
-    // #1156: no HexenWorld payload. Drop before scanning for a free slot.
-    if effect as c_int == CE_FLOOR_EXPLOSION3 {
-        // SAFETY: server-thread-only flag. Publish before reentering console.
-        if !unsafe { FLOOR_EXPLOSION3_WARNED } {
-            // SAFETY: serialized flag write; %s names a static C string.
-            unsafe {
-                FLOOR_EXPLOSION3_WARNED = true;
-                CON_Printf(
-                    PRINT_DEVEL,
-                    c"%s: CE_FLOOR_EXPLOSION3 has no HexenWorld encoding, dropped\n".as_ptr(),
-                    c"SV_ParseEffect".as_ptr(),
-                );
-            }
+/// Called only on the server thread with the console initialized.
+unsafe fn warn_floor_explosion() {
+    // SAFETY: publish the server-thread-only flag before reentering the console.
+    unsafe {
+        if !FLOOR_EXPLOSION3_WARNED {
+            FLOOR_EXPLOSION3_WARNED = true;
+            CON_Printf(
+                PRINT_DEVEL,
+                c"%s: CE_FLOOR_EXPLOSION3 has no HexenWorld encoding, dropped\n".as_ptr(),
+                c"SV_ParseEffect".as_ptr(),
+            );
         }
-        p.result(-1.0);
-        return EffectStatus::Ok;
     }
+}
 
+/// # Safety
+/// Bubble and chain owners must be valid program edict offsets.
+unsafe fn fill_variant(p: Params, e: Effect, kind: c_int) -> bool {
+    let f = facts();
     let owner = || {
-        let offset = p.int(if effect as c_int == CE_DEATHBUBBLES { 1 } else { 2 });
+        let offset = p.int(if kind == CE_DEATHBUBBLES { 1 } else { 2 });
         // SAFETY: the owner parameter is a byte offset in the current edicts;
         // NUM_FOR_EDICT is called only for the two owner-bearing effects.
         unsafe { NUM_FOR_EDICT((*f.edicts).wrapping_offset(offset as isize)) }
     };
-    match init::start(table, p, effect, |p, e, kind| logic::fill(p, e, kind, owner)) {
-        // SAFETY: start selected an in-range slot; the caller supplies the buffers.
-        Ok((idx, _)) => unsafe { SvEffect_Send(sb, idx) },
-        Err(status) => status,
-    }
+    logic::fill(p, e, kind, owner)
 }
 
 /// # Safety
@@ -628,7 +624,7 @@ pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus 
     unsafe { MULTI_EFFECT_ID_COUNT = 0 };
     // SAFETY: QC slots and the table remain live through the writes below.
     let (p, table) = unsafe { (Params::new(), Table::new()) };
-    let effect = cvt_c(p.float(0)) as u8;
+    let effect = p.effect_type();
     if effect as c_int != CE_HWRAVENPOWER {
         return EffectStatus::BadMulti;
     }

@@ -63,7 +63,7 @@ mutants=(
 	'SAVE|a chunk forgets the last u|s/let mut err = \(header/input.u = 0;\n            let mut err = (header/'
 	'INIT|QC gets the slot plus one|s/p\.result\(idx as c_float\);/p.result((idx + 1) as c_float);/'
 	'INIT|rain color saturates|s/e\.set\(f\.rain_color, cvt_c\(p\.float\(5\)\)\);/e.set(f.rain_color, p.float(5) as c_int);/'
-	'KILL|effect type saturates|s/let effect = byte_f\(p\.float\(0\)\);/let effect = p.float(0) as u8;/'
+	'INIT|effect type saturates|s/cvt_c\(self\.float\(0\)\) as u8/self.float(0) as u8/'
 	'SAVE|load does not clear the table|s/table\.clear\(\);//'
 	'WIRE|teleporter body skin not sent|s/self\.float\(e\.get\(f\.teleporter_skinnum\)\);//'
 	'INIT|bad starteffect type claims its slot (#1158)|s/if !fill\(/e.set(facts().fields.kind, kind);\n        if !fill(/'

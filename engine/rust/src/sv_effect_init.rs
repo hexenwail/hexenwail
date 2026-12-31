@@ -63,6 +63,10 @@ impl Params {
         unsafe { *self.parm(n).cast::<Vec3>() }
     }
 
+    pub(super) fn effect_type(self) -> u8 {
+        cvt_c(self.float(0)) as u8
+    }
+
     pub(super) fn result(self, value: c_float) {
         // SAFETY: OFS_RETURN is writable in the current globals, reloaded here.
         unsafe { *(*self.0).add(OFS_RETURN) = value }
@@ -77,6 +81,36 @@ fn now() -> c_double {
 
 pub(super) use parse::*;
 
+/// # Safety
+/// The server thread supplies live QC arguments and return storage, a
+/// writable effect table and the target's send buffers and clients. HW
+/// bubble and chain owners must be valid program edict offsets.
+#[no_mangle]
+pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
+    // SAFETY: the caller supplies the current VM and serialized effects.
+    let (p, table) = unsafe { (Params::new(), Table::new()) };
+    let effect = p.effect_type();
+    #[cfg(feature = "sv_effect_hw")]
+    if effect as c_int == CE_FLOOR_EXPLOSION3 {
+        // #1156: HW has no payload. Drop before scanning for a free slot.
+        // SAFETY: serialized server-thread console access.
+        unsafe { warn_floor_explosion() };
+        p.result(-1.0);
+        return EffectStatus::Ok;
+    }
+
+    #[cfg(feature = "sv_effect_h2")]
+    let fill = logic::fill;
+    #[cfg(feature = "sv_effect_hw")]
+    // SAFETY: the caller guarantees valid owner offsets for these parameters.
+    let fill = |p, e, kind| unsafe { fill_variant(p, e, kind) };
+    match parse::start(table, p, effect, fill) {
+        // SAFETY: start selected a live slot; the caller supplies the buffers.
+        Ok((idx, e)) => unsafe { send_effect(sb, idx, e) },
+        Err(status) => status,
+    }
+}
+
 #[forbid(unsafe_code)]
 mod parse {
     use super::*;
@@ -90,7 +124,7 @@ mod parse {
         })
     }
 
-    pub(in super::super) fn start(
+    pub(super) fn start(
         table: Table,
         p: Params,
         effect: u8,
