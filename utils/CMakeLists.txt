@@ -71,9 +71,8 @@ endforeach()
 # Not built here, on purpose:
 #   texutils/palette/  -- palette/colormap data plus GIMP and Paint Shop Pro
 #                         helpers.  No C sources, no Makefile, nothing to build.
-#   qbsp/entmap.c      -- present in the tree but absent from qbsp/Makefile's
-#                         object list; it is not part of qbsp and defines its
-#                         own main().
+#   entmap             -- old brush converter; refuses existing .old or .tmp files.
+#                         From utils/rust: cargo run --example entmap -- file.map
 #   progs_dump         -- developer diagnostic, not an installed utility.
 #                         From utils/rust: cargo run --example progs_dump -- progs.dat
 
