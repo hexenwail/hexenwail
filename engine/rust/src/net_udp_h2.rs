@@ -50,7 +50,7 @@ extern "C" {
 
 extern "C" {
     fn COM_CheckParm(s: *const c_char) -> c_int;
-    static host_parms: *mut crate::host_args::HostArgs;
+    static host_parms: *mut crate::host_args::QuakeParmsC;
     #[cfg(not(feature = "h2ded_target"))]
     static isDedicated: c_int;
     static net_hostport: c_int;

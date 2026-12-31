@@ -769,9 +769,11 @@ pub mod quakefs;
 #[cfg(any(feature = "host_save", feature = "sv_main_sound", feature = "sv_main_spawn", feature = "sv_main_init", feature = "engine_storage", feature = "quakefs", feature = "sys_unix", feature = "host_string", feature = "sys_files"))]
 pub mod quakestore;
 
-#[cfg(any(feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
+#[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs", feature = "platform_alsa",
+          all(feature = "engine_storage", feature = "host_tick"),
+          feature = "sv_main_init", feature = "net_lifecycle_h2", feature = "net_win_h2",
           all(feature = "net_udp_h2", not(windows)), all(feature = "net_udp_hw", any(unix, windows))))]
-mod host_args;
+pub mod host_args;
 
 #[cfg(any(feature = "net_win_h2", feature = "net_udp_h2", all(feature = "net_udp_hw", any(unix, windows))))]
 mod net_ipv4;

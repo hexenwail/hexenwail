@@ -1066,7 +1066,7 @@ extern "C" {
 
 extern "C" {
     /// engine/hexen2/host.h -- set by Sys_Init before anything builds a path.
-    static host_parms: *mut crate::zone::QuakeParmsC;
+    static host_parms: *mut crate::host_args::QuakeParmsC;
 }
 
 /// The path builders read the C's own `static const char *fs_basedir` through

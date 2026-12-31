@@ -6,6 +6,7 @@ use std::fmt::Write;
 use std::process::{self, Command};
 use std::ptr::{self, null_mut};
 use std::{env, slice};
+use super::host_args::QuakeParmsC;
 use super::zone::*;
 
 const BYTES: usize = 4 * 1024 * 1024;

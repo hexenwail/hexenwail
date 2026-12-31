@@ -8,7 +8,7 @@
 
 use crate::quakestore::PATH_MAX;
 use crate::sys_files::Sys_open;
-use crate::zone::QuakeParmsC;
+use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_uint, CStr};
 
 const LOG_NORMAL: c_uint = 1;

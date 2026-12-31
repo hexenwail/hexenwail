@@ -35,7 +35,7 @@ if [[ $# -gt 0 ]]; then
     cp -R sys_win/tests/. "$crate/sys_win/tests/"
     kill_cmd=("$@")
 else
-    cp src/{cvar,zone}.rs "$crate/src/"
+    cp src/{cvar,host_args,zone}.rs "$crate/src/"
     cp sys_win/{Cargo.toml,build.rs} "$crate/sys_win/"
     cp -R sys_win/tests/{fixtures,replay.rs,native.c,process.h} "$crate/sys_win/tests/"
     kill_cmd=(replay)

@@ -65,6 +65,8 @@ pub mod fs_bases;
 #[path = "../../src/sizebuf.rs"] mod sizebuf;
 #[path = "../../src/strlcat.rs"] mod strlcat;
 #[path = "../../src/strlcpy.rs"] mod strlcpy;
+#[path = "../../src/host_args.rs"]
+mod host_args;
 #[path = "../../src/zone.rs"] mod zone;
 
 use quakefs::*;

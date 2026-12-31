@@ -103,7 +103,7 @@ mod imp {
         fn atoi(s: *const c_char) -> c_int;
         fn sprintf(buf: *mut c_char, fmt: *const c_char, ...) -> c_int;
 
-        static host_parms: *mut crate::host_args::HostArgs;
+        static host_parms: *mut crate::host_args::QuakeParmsC;
     }
 
     /// `netadr_t` from hexenworld/shared/net.h.

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Hexenwail contributors.
+#[cfg(feature = "platform_alsa")]
+#[path = "../../src/host_args.rs"]
+mod host_args;
 #[path = "../../src"]
 mod engine {
     pub mod platform_audio;

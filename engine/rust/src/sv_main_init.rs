@@ -242,7 +242,7 @@ extern "C" {
 }
 
 extern "C" {
-    static mut host_parms: *mut crate::host_args::HostArgs;
+    static mut host_parms: *mut crate::host_args::QuakeParmsC;
     static mut sv_maxvelocity: CvarC;
     static mut sv_gravity: CvarC;
     static mut sv_friction: CvarC;
