@@ -3126,7 +3126,7 @@ def source_checks(s):
                 or "return hwcl_netchan.incoming_acknowledged;" not in function_body(hw, "HWCL_IncomingAcknowledged"):
             errs.append("cl_hw.c's netchan accessors must return the netchan's own sequence numbers")
         # slice 2: the temp entities
-        fx, te, mth = s["tentfx"], s["tent"], s["math"]
+        te, mth = s["tent"], s["math"]
         hwte = dict((k, int(v)) for k, v in re.findall(r"\bHWTE_(\w+) = (\d+)", te))
         mzte = dict((k, int(v)) for k, v in re.findall(r"#define MZ_TE_(\w+)\s+MZ_HW_TENT \((\d+)\)", mth))
         if set(mzte) != set(TE_SLID):
@@ -3135,11 +3135,7 @@ def source_checks(s):
         for k, v in mzte.items():
             if hwte.get(k) != v:
                 errs.append("MZ_TE_%s is %d but cl_hw_tent.inc's HWTE_%s is %r" % (k, v, k, hwte.get(k)))
-        tef = function_body(fx, "HWCL_TEntEffect")
-        for case in ("FIREWALL", "POWERFLAME", "CUBEBEAM", "LIGHTNINGEXPLODE"):
-            seg = re.search(r"\tcase HWTE_%s:.*?\n\t(?:case HWTE_|\})" % case, tef, re.S)
-            if seg and "HWCL_TEntMuzzle" in seg.group(0):
-                errs.append("TE_%s is a stream or burst, not a shot: no HWCL_TEntMuzzle" % case)
+        # hw_tent_test.c exercises muzzle isolation for every fixed type at runtime.
         if '#include "cl_muzzle.h"' not in hw:
             errs.append("cl_hw.c must include cl_muzzle.h for the temp-entity hooks")
         # slice 3: the pooled flyers

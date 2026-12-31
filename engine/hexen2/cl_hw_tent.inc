@@ -126,7 +126,7 @@ static qboolean HWCL_ParseTempEntity (void)
 			start = msg_readcount;
 			allocs = hwcl_tent_allocs;
 			streams = hwcl_tent_streams;
-			HWCL_TEntEffect (type);
+			Host_Propagate (HWCL_TEntEffect (type, cl.time, rand, AngleVectors));
 			count = msg_readcount - start;
 			if (count != size && !msg_badread)
 			{

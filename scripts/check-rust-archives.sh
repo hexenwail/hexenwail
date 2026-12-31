@@ -159,7 +159,7 @@ for target in hexenwail h2ded hwsv; do
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
-                       HWCL_TryReadEmitter \
+                       HWCL_TryReadFixedEffect \
                        HWCL_StepPuff \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
@@ -193,19 +193,13 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_BuildSignon \
                        HWCL_HandshakeStep HWCL_BuildConnect HWCL_SetInfo HWCL_SetInfoNumber HWCL_ForwardCommand HWCL_ReadReply \
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
-                       HWCL_TryReadFixedHit \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
-                       HWCL_TryReadShot \
-                       HWCL_TryReadPurifyImpact \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
                        HWCL_TryReadBeam \
                        HWCL_TryStepChunk \
                        HWCL_RetireDownload \
-                       HWCL_TryReadChunks \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
-                       HWCL_TryReadFixedBeam \
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
-                       HWCL_TryReadMissileFlash HWCL_TryReadTeleport \
                        HWCL_TryPrecacheTEntSounds \
                        HWCL_ClearTEntMapState HWCL_StepExplosion \
                        hwcl_explosions hwcl_explosion_gen hwcl_tent_allocs hwcl_tent_streams \
@@ -218,12 +212,9 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \
-                       HWCL_TryReadFlames \
                        HWCL_ReadPackedRavens HWCL_ReadPackedMissiles \
                        HWCL_ReadPacketEntities HWCL_ReadBaseline HWCL_TryProjectPacket HWCL_NextEntity \
-                       HWCL_TryReadGibs \
                        HWCL_FindOrigin \
-                       HWCL_TryReadExplosionLine \
                        HWCL_TryPredictionTrace HWCL_CommitSingle HWCL_PublishFrame \
                        CL_AliasHeader CL_AliasMesh CL_AliasFrame CL_TextureRead CL_LightPlan \
                        CL_BrushPlan CL_BrushFace CL_BrushLeaves CL_BrushTexinfo CL_BrushClips \

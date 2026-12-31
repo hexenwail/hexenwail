@@ -2019,8 +2019,7 @@ static void test_effects (void)
 		puff_roll = high ? RAND_MAX : 0;
 		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
-		int status = HWCL_TryReadExplosionLine (HWCL_NormalizeFast,
-				1.0, draw_puff, 1.0 / RAND_MAX);
+		int status = HWCL_TEntEffect (HWTE_LINE_EXPLOSION, 1.0, draw_puff, AngleVectors);
 		expect (!status && live_explosions () == 2, "line lifetime pair", high);
 		for (n = 0; n < 2; ++n)
 		{
@@ -2148,7 +2147,7 @@ static void test_effects (void)
 		burst_count = 0;
 		srand (42);
 		capture_burst = 1;
-		int status = HWCL_TryReadFixedBeam (type, cl.time, host_frametime, rand);
+		int status = HWCL_TEntEffect (type, cl.time, rand, AngleVectors);
 		capture_burst = 0;
 		int next = rand ();
 		srand (42);
@@ -4199,9 +4198,7 @@ static void test_effects (void)
 		put_short ((unsigned)times[clock] >> 16);
 		srand (42);
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
-				!HWCL_TryReadFlames (HWTE_POWERFLAME,
-					spiral_vectors, CL_AllocDlight, rand,
-					1.25, HWCL_TEntEmpty) &&
+				!HWCL_TEntEffect (HWTE_POWERFLAME, 1.25, rand, spiral_vectors) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
 		capture_pending_flame ();
@@ -5076,8 +5073,7 @@ static void check_debris (void)
 		(void)MSG_ReadByte ();
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
-		int status = HWCL_TryReadChunks (HWTE_CHUNK, cl.time,
-				1.0 / RAND_MAX, draw_debris);
+		int status = HWCL_TEntEffect (HWTE_CHUNK, cl.time, draw_debris, AngleVectors);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
 			piece->skin == cases[i].skin && piece->flags == cases[i].flags &&

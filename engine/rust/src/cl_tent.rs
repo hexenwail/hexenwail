@@ -142,10 +142,44 @@ pub(crate) fn sunstaff_trail(source: &mut Vec3, dest: &Vec3) {
 }
 
 /// # Safety
+/// Dispatch a fixed-layout HW type with the client MSG cursor, world and
+/// renderer live. Host callbacks must return normally through this frame.
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+#[export_name = "HWCL_TryReadFixedEffect"]
+unsafe extern "C" fn try_read_fixed_effect<'a>(
+    kind: i32, now: f64, dt: f64, unit: f64, skin_count: i32, draw: extern "C" fn() -> i32,
+    normalize: extern "C" fn(&mut Vec3) -> f32,
+    sincos: extern "C" fn(f32, &mut f32, &mut f32),
+    vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
+    light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
+    empty: extern "C" fn(&mut Vec3) -> i32,
+    muzzle: extern "C" fn(i32, *mut ExplosionRecord),
+) -> i32 {
+    // SAFETY: exactly one decoder owns the cursor. Return its host status
+    // to C before propagating any cancellation.
+    unsafe {
+        match kind {
+            33 | 35..=40 | 42 | 47 | 51..=53 | 56 | 63 | 64 | 66 | 67 =>
+                try_read_fixed_hit(kind, now, dt, draw),
+            34 | 41 => try_read_chunks(kind, now, unit, draw),
+            43 | 46 | 50 | 54 | 55 | 77 | 78 => try_read_fixed_beam(kind, now, dt, draw),
+            44 => try_read_missile_flash(now, draw),
+            49 => try_read_teleport(now, skin_count, draw, sincos),
+            57 => try_read_gibs(now, dt, draw),
+            58 => try_read_purify_impact(now),
+            59 | 61 => try_read_emitter(kind, now),
+            60 => try_read_explosion_line(normalize, now, draw, unit),
+            65 | 68 => try_read_flames(kind, vectors, light, draw, now, empty),
+            69..=76 | 79 | 80 => try_read_shot(kind, now, light, vectors, muzzle),
+            _ => unreachable!(),
+        }
+    }
+}
+
+/// # Safety
 /// The client owns the selected MSG packet and cursor until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadFixedBeam"]
-unsafe extern "C" fn try_read_fixed_beam(
+unsafe fn try_read_fixed_beam(
     kind: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
     // SAFETY: all reads precede entity lookup, effects and host callbacks.
@@ -302,8 +336,7 @@ extern "C" {
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_TryReadShot"]
-unsafe extern "C" fn try_read_shot<'a>(
+unsafe fn try_read_shot<'a>(
     kind: i32, now: f64,
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
@@ -640,8 +673,7 @@ fn try_impact_chunks(
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_TryReadChunks"]
-unsafe extern "C" fn try_read_chunks(
+unsafe fn try_read_chunks(
     kind: i32,
     now: f64, unit: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
@@ -1214,8 +1246,7 @@ unsafe fn checked_directional_effect(kind: i32) -> Option<DirectionalEffect> {
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadPurifyImpact"]
-unsafe extern "C" fn try_read_purify_impact(now: f64) -> i32 {
+unsafe fn try_read_purify_impact(now: f64) -> i32 {
     // SAFETY: decode the complete directional layout before host calls.
     let Some(mut packet) = (unsafe { checked_directional_effect(58) }) else { return 0; };
     let mut end = [0.0; 3];
@@ -1260,8 +1291,7 @@ fn try_lit_impact(
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadExplosionLine"]
-unsafe extern "C" fn try_read_explosion_line(
+unsafe fn try_read_explosion_line(
     normalize: extern "C" fn(&mut Vec3) -> f32,
     now: f64, draw: extern "C" fn() -> i32, unit: f64,
 ) -> i32 {
@@ -1601,8 +1631,7 @@ fn try_raven_smoke(kind: i32, now: f64, mut origin: Vec3) -> i32 {
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadEmitter"]
-unsafe extern "C" fn try_read_emitter(kind: i32, now: f64) -> i32 {
+unsafe fn try_read_emitter(kind: i32, now: f64) -> i32 {
     // SAFETY: the position and parameter are read from one live packet.
     let Some(mut pos) = (unsafe { checked_point() }) else { return 0; };
     let meteor = kind == 61;
@@ -1690,8 +1719,7 @@ fn mark_impact(_pos: &Vec3, _kind: i32, _variant: i32, _material: i32) {
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadFixedHit"]
-unsafe extern "C" fn try_read_fixed_hit(
+unsafe fn try_read_fixed_hit(
     kind: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
     // SAFETY: read only the selected packet. Finish the entire layout before
@@ -1868,8 +1896,7 @@ fn init_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32) {
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadMissileFlash"]
-unsafe extern "C" fn try_read_missile_flash(now: f64, draw: extern "C" fn() -> i32) -> i32 {
+unsafe fn try_read_missile_flash(now: f64, draw: extern "C" fn() -> i32) -> i32 {
     // SAFETY: finish the packet before consuming any random draws.
     let Some(pos) = (unsafe { checked_point() }) else { return 0; };
     // Pitch and yaw use signed coordinates, not byte angles.
@@ -1893,8 +1920,7 @@ unsafe extern "C" fn try_read_missile_flash(now: f64, draw: extern "C" fn() -> i
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadTeleport"]
-unsafe extern "C" fn try_read_teleport(
+unsafe fn try_read_teleport(
     now: f64, skin_count: i32, draw: extern "C" fn() -> i32,
     sincos_deg: extern "C" fn(f32, &mut f32, &mut f32),
 ) -> i32 {
@@ -2204,8 +2230,7 @@ fn flame_pair(
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_TryReadFlames"]
-unsafe extern "C" fn try_read_flames<'a>(
+unsafe fn try_read_flames<'a>(
     kind: i32,
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light, draw: extern "C" fn() -> i32,
@@ -2507,8 +2532,7 @@ extern "C" fn replay_beam(
 /// # Safety
 /// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadGibs"]
-unsafe extern "C" fn try_read_gibs(
+unsafe fn try_read_gibs(
     now: f64, dt: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
     // SAFETY: decode the complete directional layout before host calls.
