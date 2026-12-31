@@ -17,7 +17,7 @@ use core::{array, ffi::c_void, ptr};
 
 use crate::Vec3;
 type Bounds = [f32; 6];
-const SOLID: i32 = -2;
+use crate::world_consts::CONTENTS_SOLID as SOLID;
 const SKY: i32 = -6;
 const PLANEBACK: i32 = 2;
 const DRAWTURB: i32 = 0x10;
