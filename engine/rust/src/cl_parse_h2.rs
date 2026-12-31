@@ -3316,19 +3316,17 @@ pub(crate) unsafe fn try_server_signon(
             project_player(player, &mut *(*F.scores).add(slot as usize), requested_class);
         }
     }
-    // Announce the full wire level name, not the shortened client display name.
-    // SAFETY: the terminated game and level prefixes fit with the fixed labels,
-    // numeric fields and spectator suffix. No client borrow spans a host call.
-    let mut text = core::mem::MaybeUninit::<[c_char; 64 + 1024 + 128]>::uninit();
-    let out = text.as_mut_ptr().cast::<c_char>();
+    let mut text = [0; 64 + 1024 + 128];
+    // SAFETY: a complete header initialized the slot and both string prefixes,
+    // not their unused tails. The checked print consumes only the local copy.
     unsafe {
-        let suffix = if (*data).spectator != 0 { c", spectator" } else { c"" };
-        q_snprintf(out, core::mem::size_of_val(&text),
-                   c"HexenWorld protocol %d, game %s, level %s (player %d%s).\n".as_ptr(),
-                   protocol, (&raw const (*data).gamedir).cast::<c_char>(),
-                   (&raw const (*data).levelname).cast::<c_char>(), (*data).player, suffix.as_ptr());
-        checked!(Host_TryPacketPrint(out));
-        use crate::cl_hw_serverdata::{try_send_signon, SignonStep};
+        use core::ffi::CStr;
+        use crate::cl_hw_serverdata::{level_notice, try_send_signon, SignonStep};
+        level_notice(&mut text, protocol,
+            CStr::from_ptr((&raw const (*data).gamedir).cast()),
+            CStr::from_ptr((&raw const (*data).levelname).cast()),
+            (*data).player, (*data).spectator != 0);
+        checked!(Host_TryPacketPrint(text.as_ptr().cast()));
         try_send_signon(message, SignonStep::SoundList, server)
     }
 }

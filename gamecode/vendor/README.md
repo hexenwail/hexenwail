@@ -49,7 +49,7 @@ as `gamecode/README` records.
 
 Our `progs.dat` files are compiled only from `gamecode/hc/{h2,portals,hw,siege}`
 (`h2` and `portals` with jsHexen2-hcc since GitHub #796, `hw` and `siege`
-with `hcc-hw`, the hcc of the #706 audit).
+with `hcc-hw`, the Rust port of the #706 code generator).
 The `gamecodeSrc` filter in `flake.nix` does not include this directory.
 
 ## The variant ships the pinned commit, built with upstream's compiler

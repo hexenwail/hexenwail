@@ -699,6 +699,20 @@ static void test_name_safety (void)
 	CHECK (!strcmp (hwcl_transfer.name, NAME_LONGEST_OK) &&
 		!strcmp (hwcl_transfer.tempname, NAME_LONGEST_OK ".tmp"), "download paths were truncated");
 	HWCL_CancelDownload ();
+
+	rec_reset ();
+	CHECK (!HWCL_CheckOrDownloadFile ("maps/m\200ge.bsp") &&
+		!strcmp ((const char *)reliable + 1, "download maps/m\200ge.bsp") &&
+		!strcmp (hwcl_transfer.tempname, "maps/m\200ge.bsp.tmp") &&
+		!strcmp (rec_status, "Downloading maps/m\200ge.bsp"),
+		"request staging changed a legacy filename byte");
+	HWCL_CancelDownload ();
+
+	rec_reset ();
+	CHECK (HWCL_CheckOrDownloadFile (NAME_TOO_LONG NAME_TOO_LONG) &&
+		!command_count (NULL) && strlen (rec_console) == 127 &&
+		!memcmp (rec_console, "Refusing to download unsafe path " NAME_TOO_LONG NAME_TOO_LONG, 127),
+		"overlong refusal did not preserve the clipped diagnostic");
 }
 
 /* ================================================================== */
@@ -1051,9 +1065,8 @@ static void test_progress_display (void)
 	rec_reset ();
 	begin_download ("maps/a_rather_long_custom_map_name_from_some_mod_pack.bsp");
 	feed_block (sizeof(payload), 40, payload, sizeof(payload));
-	CHECK (!strncmp (rec_status, "Downloading 40% (0 KB) maps/", 28),
-		"a long name pushed the progress off the plaque: '%s'", rec_status);
-	CHECK (strlen (rec_status) == sizeof(rec_status) - 1, "plaque clipped the filename early");
+	CHECK (!strcmp (rec_status, "Downloading 40% (0 KB) maps/a_rather_long_custom_map_name_from_"),
+		"unexpected clipped progress plaque: '%s'", rec_status);
 	for (int stage = 1; stage <= 4; stage += 3)
 	{
 		cancel_request = stage;
@@ -1304,15 +1317,12 @@ static void test_missing_world (void)
 	stub_fs_fileexists = 1;		/* pretend it is on disk, so no request */
 	stub_loadmodels_result = false;	/* but it will not load */
 	HWCL_PrecacheNextDownload (hwcl_dl_model);
-	CHECK (console_said ("could not be found or downloaded"),
-		"a missing world was not reported");
-	CHECK (console_said ("maps/nosuch.bsp"), "the report did not name the map");
-	CHECK (console_said ("Install hw/pak4.pak"), "the report was not actionable");
+	CHECK (console_said ("\nHexenWorld: the map maps/nosuch.bsp could not be found or downloaded "
+		"(gamedir hw).  Disconnecting.\nInstall hw/pak4.pak and the server's mod assets "
+		"under /basedir (or /userbase).\n\n"), "incorrect missing world diagnostic: %s", rec_console);
 	CHECK (rec_disconnects == 1, "a missing world did not disconnect (got %d)",
 		rec_disconnects);
 	CHECK (!sent_cmd ("prespawn"), "a missing world still asked to spawn");
-	CHECK (console_said ("(gamedir hw)") && console_said ("under /basedir (or /userbase)"),
-		"missing world report lost its search paths");
 
 	rec_reset ();
 	stub_fs_fileexists = 1;

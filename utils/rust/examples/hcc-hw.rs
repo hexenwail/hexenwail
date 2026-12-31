@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 const FROZEN_HW: bool = true;
+const JS_RELEASE: bool = false;
 #[path = "../src/bin/hcc/mod.rs"]
 mod compiler;
 use compiler::main;

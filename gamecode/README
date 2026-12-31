@@ -32,7 +32,7 @@ release, and then to that release's sources.  No upstream fixes from
 unreleased uHexen2 commits, no bug fixes, no ports from the single-player
 trees.  Fixes go to h2 and portals only.  A bug found in hw or siege is
 filed as an issue for the record and left in the code.  hw and siege are
-compiled by hcc-hw (flake.nix), the hcc of the #706 audit, and the build
+compiled by hcc-hw, the Rust port of the #706 code generator. The build
 checks both images against gamecode/fieldsets/{hw,siege}.frozen with
 tools/hw_freeze.py.  Comments and the ident.hc stamp may change; anything
 the code does may not.  Regenerating those baselines needs the

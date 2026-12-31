@@ -14,7 +14,7 @@ use std::fs;
 use std::io::Write;
 use std::time::Instant;
 
-use crate::FROZEN_HW;
+use crate::{FROZEN_HW, JS_RELEASE};
 mod codegen;
 mod decl;
 mod expr;
@@ -139,6 +139,8 @@ struct Compiler {
     returned: bool,
     locals_end: usize,
     temps: Vec<(usize, usize)>,
+    segment_start: usize,
+    live_targets: Vec<bool>,
     pool_size: usize,
     pooled: usize,
     own: usize,
@@ -178,6 +180,8 @@ impl Compiler {
             returned: false,
             locals_end: 0,
             temps: Vec::new(),
+            segment_start: 0,
+            live_targets: Vec::new(),
             pool_size: 0,
             pooled: 0,
             own: 0,
@@ -362,8 +366,22 @@ fn driver() -> Result<()> {
             .transpose()
     };
     if ["-?", "-h", "-help", "--help"].into_iter().any(has) {
-        println!("{HELP}");
+        if JS_RELEASE {
+            println!("Rust jsHexen2 release comparison: [-name manifest] [-quiet] [-oi] [-on]");
+        } else {
+            println!("{HELP}");
+        }
         return Ok(());
+    }
+    if JS_RELEASE {
+        let mut options = args.iter();
+        while let Some(option) = options.next() {
+            match option.as_encoded_bytes() {
+                b"-name" => { options.next(); }
+                b"-quiet" | b"-oi" | b"-on" => {}
+                _ => return Err("Unsupported jsHexen2 release option".into()),
+            }
+        }
     }
     let time = Instant::now();
     let mut version = -1;

@@ -28,7 +28,6 @@ extern "C" {
     fn Host_TryWaitingForServer() -> c_int;
     fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
-    fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 }
 
 const RECENT: usize = 8;
@@ -153,7 +152,7 @@ pub unsafe extern "C" fn HWCL_TryCancelDownload(
     // SAFETY: snapshot progress before cleanup and reset the walk only
     // after both checked operations return without interrupting the host.
     unsafe {
-        let result = download_progress(file, (*file).percent, c"canceled".as_ptr(), message);
+        let result = download_progress(file, (*file).percent, Progress::Canceled, message);
         if result != 0 { return result; }
         let result = discard_partial(file, cleanup);
         if result != 0 { return result; }
@@ -161,6 +160,18 @@ pub unsafe extern "C" fn HWCL_TryCancelDownload(
         (*file).cursor = 0;
     }
     0
+}
+
+#[forbid(unsafe_code)]
+fn stage_download(file: &mut Transfer, path: &[u8]) {
+    file.bytes = 0;
+    file.percent = 0;
+    for (i, &byte) in path.iter().enumerate() {
+        file.name[i] = byte as c_char;
+        file.tempname[i] = byte as c_char;
+    }
+    file.name[path.len()] = 0;
+    file.tempname[path.len()..path.len() + 5].copy_from_slice(&b".tmp\0".map(|b| b as c_char));
 }
 
 /// # Safety
@@ -171,56 +182,51 @@ pub unsafe extern "C" fn HWCL_TryCheckDownload(
     name: *const c_char, file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
     requested: *mut c_int,
 ) -> c_int {
-    use core::ptr::copy_nonoverlapping as copy;
     const PREFIX: &[u8] = b"download ";
-    const SUFFIX: &[u8] = b".tmp\0";
+    const TITLE: &[u8] = b"Downloading ";
     extern "C" {
         fn Host_TryHWFileExists(name: *const c_char, found: *mut c_int) -> c_int;
     }
-    // SAFETY: consume the row before host calls. Only a queued request
-    // suspends the walk; neither a refusal nor a cache hit owns a transfer.
-    let len = unsafe {
-        *requested = 0;
-        let path = core::ffi::CStr::from_ptr(name).to_bytes();
-        if !valid_download(path) {
-            // Longest candidate: skins/ + MAX_QPATH-1 + .pcx.
-            let mut line = [0; 128];
-            q_snprintf(line.as_mut_ptr(), line.len(),
-                       c"Refusing to download unsafe path %s\n".as_ptr(), name);
-            return Host_TryPacketPrint(line.as_ptr());
-        }
-        path.len()
-    };
+    // SAFETY: the name is terminated and immutable through lookup. Only a
+    // queued request suspends the walk; a refusal or cache hit owns nothing.
+    unsafe { *requested = 0 };
+    let path = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
+    if !valid_download(path) {
+        let mut line = [0u8; 128];
+        let mut out = ByteWriter { buf: &mut line, len: 0 };
+        out.put(b"Refusing to download unsafe path ");
+        let room = out.buf.len() - out.len - 1;
+        out.put(&path[..path.len().min(room)]);
+        if path.len() < room { out.put(b"\n"); }
+        // SAFETY: the last byte remains zero even for a clipped diagnostic.
+        return unsafe { Host_TryPacketPrint(line.as_ptr().cast()) };
+    }
     let mut found = 0;
     // SAFETY: the checked lookup retains neither the name nor the stack result.
     let result = unsafe { Host_TryHWFileExists(name, &mut found) };
     if result != 0 || found != 0 { return result; }
     let mut command = [0; PREFIX.len() + 64];
-    let mut status = [0; 80]; // "Downloading " + 63 bytes + "...\n" + NUL
-    // SAFETY: validation bounds len to 63; the disjoint buffers have room
-    // for the name, suffix or prefix and the terminating NUL.
-    unsafe {
-        let file = &mut *file;
-        file.bytes = 0;
-        file.percent = 0;
-        copy(name, file.name.as_mut_ptr(), len + 1);
-        let temp = file.tempname.as_mut_ptr();
-        copy(name, temp, len);
-        copy(SUFFIX.as_ptr().cast(), temp.add(len), SUFFIX.len());
-        copy(PREFIX.as_ptr().cast(), command.as_mut_ptr(), PREFIX.len());
-        copy(name, command.as_mut_ptr().add(PREFIX.len()), len + 1);
-        q_snprintf(status.as_mut_ptr(), status.len(), c"Downloading %s...\n".as_ptr(), name);
-    }
+    let mut status = [0; TITLE.len() + 63 + 5];
+    // SAFETY: the checked miss leaves the transfer exclusively ours.
+    stage_download(unsafe { &mut *file }, path);
+    let mut cmd = ByteWriter { buf: &mut command, len: 0 };
+    cmd.put(PREFIX);
+    cmd.put(path);
+    let mut notice = ByteWriter { buf: &mut status, len: 0 };
+    notice.put(TITLE);
+    notice.put(path);
+    let title_end = notice.len;
+    notice.put(b"...\n");
     // The plaque update restarts the loading timeout. Do not queue a request
     // if either callback aborts, or hold a transfer borrow across the calls.
     // SAFETY: both stack strings remain terminated through reliable submission.
-    let result = unsafe { Host_TryPacketPrint(status.as_ptr()) };
+    let result = unsafe { Host_TryPacketPrint(status.as_ptr().cast()) };
     if result != 0 { return result; }
-    status[b"Downloading ".len() + len] = 0;
-    let result = unsafe { Host_TryLoadingStatus(status.as_ptr()) };
+    status[title_end] = 0;
+    let result = unsafe { Host_TryLoadingStatus(status.as_ptr().cast()) };
     if result != 0 { return result; }
     unsafe {
-        crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr());
+        crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr().cast());
         *requested = 1;
     }
     0
@@ -302,52 +308,73 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
     }
 }
 
+enum Progress { More, Canceled, Failed, Complete }
+
+#[forbid(unsafe_code)]
+fn progress_line(line: &mut [u8; 65], file: &Transfer, status: &Progress) -> usize {
+    let mut out = ByteWriter { buf: line, len: 0 };
+    let cells = (file.percent / 10).clamp(0, 10) as usize;
+    out.put(b"[");
+    out.put(&b"=========="[..cells]);
+    out.put(&b"          "[cells..]);
+    out.put(b"] ");
+    let mut digits = [0; 11];
+    let start = prepend_decimal(&mut digits, file.percent);
+    out.put(&b"   "[..3usize.saturating_sub(digits.len() - start)]);
+    out.put(&digits[start..]);
+    out.put(b"% ");
+    out.number(file.bytes);
+    out.put(b" B");
+    match status {
+        Progress::More => {}
+        Progress::Canceled => out.put(b" canceled"),
+        Progress::Failed => out.put(b" failed"),
+        Progress::Complete => out.put(b" complete"),
+    }
+    out.len
+}
+
 /// # Safety
-/// The client owns the transfer and reliable queue. A null status denotes a
-/// committed intermediate block; terminal status strings must be terminated.
+/// The client owns the transfer and reliable queue. Only a committed
+/// intermediate block may request another block.
 /// Checked progress and plaque callbacks consume their inputs synchronously.
 unsafe fn download_progress(
-    file: *mut Transfer, reported: c_int, status: *const c_char,
+    file: *mut Transfer, reported: c_int, status: Progress,
     message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
     // SAFETY: release the transfer borrow before any host callback.
     let file = unsafe { &mut *file };
     // Legacy hwsv arithmetic can wrap mid-file. Don't turn overflow into 100%.
     if reported <= 100 { file.percent = file.percent.max(reported); }
-    let (percent, bytes) = (file.percent, file.bytes);
-    let mut bar = *b"          \0";
-    for (i, cell) in bar[..10].iter_mut().enumerate() {
-        if percent < (i as c_int + 1) * 10 { break; }
-        *cell = b'=';
-    }
     let mut line = [0; 65]; // reserve a newline for one-block completion
-    if !status.is_null() {
+    let len = progress_line(&mut line, file, &status);
+    if !matches!(status, Progress::More) {
         let mut ended = 0;
-        // SAFETY: the terminal status and bar are terminated. The host writes
-        // only the local flag, reporting whether it replaced a transient line.
-        let len = unsafe {
-            q_snprintf(line.as_mut_ptr(), 64, c"[%s] %3d%% %ld B %s".as_ptr(),
-                       bar.as_ptr(), percent, bytes, status)
-        };
-        let result = unsafe { Host_TryDownloadProgress(line.as_ptr(), &mut ended) };
+        // SAFETY: the zero-filled suffix terminates the local line. The host
+        // reports whether it replaced a transient line through the local flag.
+        let result = unsafe { Host_TryDownloadProgress(line.as_ptr().cast(), &mut ended) };
         if result != 0 || ended != 0 || reported != 100 { return result; }
         // A one-block file never opened a transient line. Print it once.
-        line[len.clamp(0, 63) as usize] = b'\n' as c_char;
+        line[len] = b'\n';
         // SAFETY: the extra zero byte keeps the line terminated.
-        return unsafe { Host_TryPacketPrint(line.as_ptr()) };
+        return unsafe { Host_TryPacketPrint(line.as_ptr().cast()) };
     }
 
     // Keep numbers first so only the filename can be clipped by the plaque.
     let mut plaque = [0; 64];
+    let mut out = ByteWriter { buf: &mut plaque, len: 0 };
+    out.put(b"Downloading ");
+    out.number(file.percent);
+    out.put(b"% (");
+    out.number(file.bytes / 1024);
+    out.put(b" KB) ");
+    out.path(&file.name[..63 - out.len]);
     // SAFETY: both strings are bounded and independent of the transfer before
     // the first checked callback. Only successful updates request another block.
     unsafe {
-        q_snprintf(line.as_mut_ptr(), 64, c"[%s] %3d%% %ld B".as_ptr(), bar.as_ptr(), percent, bytes);
-        q_snprintf(plaque.as_mut_ptr(), plaque.len(), c"Downloading %d%% (%ld KB) %s".as_ptr(),
-                   percent, bytes / 1024, file.name.as_ptr());
-        let result = Host_TryDownloadProgress(line.as_ptr(), core::ptr::null_mut());
+        let result = Host_TryDownloadProgress(line.as_ptr().cast(), core::ptr::null_mut());
         if result != 0 { return result; }
-        let result = Host_TryLoadingStatus(plaque.as_ptr());
+        let result = Host_TryLoadingStatus(plaque.as_ptr().cast());
         if result != 0 { return result; }
         crate::msg_io::MSG_WriteStringCmd(message, c"nextdl".as_ptr());
     }
@@ -444,35 +471,36 @@ pub unsafe extern "C" fn HWCL_TryDownloadBlock(
                 return unsafe { Host_TryHWRequestNextDownload((*file).list) };
             }
             // SAFETY: no transfer borrow spans the checked progress update.
-            return unsafe { download_progress(file, packet.percent, core::ptr::null(), message) };
+            return unsafe { download_progress(file, packet.percent, Progress::More, message) };
         }
         failure => failure,
     };
     let mut line = [0; 160];
     // SAFETY: snapshot the diagnostic before progress can call back into C.
-    let percent = unsafe {
-        let transfer = &*file;
-        let name = transfer.name.as_ptr();
-        let out = line.as_mut_ptr();
-        match block {
-            Refused => q_snprintf(out, line.len(), c"Server cannot send %s.\n".as_ptr(), name),
-            Empty => q_snprintf(out, line.len(), c"Server sent an empty %s; skipping it.\n".as_ptr(), name),
-            Limit => q_snprintf(out, line.len(), c"%s exceeds the %ld MB download limit; abandoned.\n".as_ptr(),
-                                name, limit / (1024 * 1024)),
-            OpenError => q_snprintf(out, line.len(), c"Unable to open %s for writing.\n".as_ptr(), transfer.tempname.as_ptr()),
-            WriteError => q_snprintf(out, line.len(), c"Write error while downloading %s.\n".as_ptr(), name),
-            _ => 0,
-        };
-        transfer.percent
-    };
+    let transfer = unsafe { &*file };
+    let percent = transfer.percent;
+    let mut out = ByteWriter { buf: &mut line, len: 0 };
+    match block {
+        Refused => out.path_line(b"Server cannot send ", &transfer.name, b".\n"),
+        Empty => out.path_line(b"Server sent an empty ", &transfer.name, b"; skipping it.\n"),
+        Limit => {
+            out.path(&transfer.name);
+            out.put(b" exceeds the ");
+            out.number(limit / (1024 * 1024));
+            out.put(b" MB download limit; abandoned.\n\0");
+        }
+        OpenError => out.path_line(b"Unable to open ", &transfer.tempname, b" for writing.\n"),
+        WriteError => out.path_line(b"Write error while downloading ", &transfer.name, b".\n"),
+        _ => {}
+    }
     // SAFETY: terminal progress never queues nextdl. Only print after the
     // transient line has closed successfully; no transfer borrow survives.
-    let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
+    let result = unsafe { download_progress(file, percent, Progress::Failed, message) };
     if result != 0 { return result; }
     let text = match block {
         ShortHeader => return 0,
         Overrun => c"HexenWorld download block overruns its packet.\n".as_ptr(),
-        _ => line.as_ptr(),
+        _ => line.as_ptr().cast(),
     };
     // SAFETY: report before removing the partial file. A skipped entry
     // retains its list and cursor; disconnect owns its own cancellation.
@@ -514,37 +542,35 @@ pub(crate) unsafe fn install_download(temp: *const c_char, target: *const c_char
 pub(crate) unsafe fn report_install(
     file: *mut Transfer, outcome: Install, message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
+    // SAFETY: finish reading the transfer before any checked host call.
+    let transfer = unsafe { &*file };
+    let percent = transfer.percent;
     let mut line = [0; 128];
-    // SAFETY: snapshot the terminated path and percentage before host calls.
-    let percent = unsafe {
-        let transfer = &*file;
-        let (format, path) = match outcome {
-            Install::PathError => (c"Download path for %s is too long.\n", transfer.name.as_ptr()),
-            Install::Exists => (c"%s already exists; discarding the download.\n", transfer.name.as_ptr()),
-            Install::RenameError => (c"Failed to rename %s.\n", transfer.tempname.as_ptr()),
-            Install::Installed => return download_progress(file, 100, c"complete".as_ptr(), message),
-        };
-        q_snprintf(line.as_mut_ptr(), line.len(), format.as_ptr(), path);
-        transfer.percent
-    };
+    let mut out = ByteWriter { buf: &mut line, len: 0 };
+    match outcome {
+        Install::PathError => out.path_line(b"Download path for ", &transfer.name, b" is too long.\n"),
+        Install::Exists => out.path_line(b"", &transfer.name, b" already exists; discarding the download.\n"),
+        Install::RenameError => out.path_line(b"Failed to rename ", &transfer.tempname, b".\n"),
+        // SAFETY: completion consumes the live transfer and queue synchronously.
+        Install::Installed => return unsafe { download_progress(file, 100, Progress::Complete, message) },
+    }
     // SAFETY: no transfer borrow survives either checked call.
-    let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
+    let result = unsafe { download_progress(file, percent, Progress::Failed, message) };
     if result != 0 { return result; }
-    unsafe { Host_TryPacketPrint(line.as_ptr()) }
+    unsafe { Host_TryPacketPrint(line.as_ptr().cast()) }
 }
 
 // Limits count emitted bytes, not skipped separators or quotes.
 #[forbid(unsafe_code)]
-fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) -> usize {
+fn clean_value(dst: &mut [u8], src: &core::ffi::CStr) -> usize {
     let mut used = 0;
     for &b in src.to_bytes() {
-        if used == dst.len() - 1 { break; }
+        if used == dst.len() { break; }
         if b != b'\\' && b != b'"' {
-            dst[used] = b as c_char;
+            dst[used] = b;
             used += 1;
         }
     }
-    dst[used] = 0;
     used
 }
 
@@ -565,26 +591,47 @@ fn color_components(packed: c_int) -> (c_int, c_int) {
     ((packed >> 4) & 15, packed & 15)
 }
 
+// Build from the terminator back so even INT_MIN needs no scratch copy.
+#[forbid(unsafe_code)]
+fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
+    let value = value.into();
+    let mut start = dst.len();
+    let mut n = value.unsigned_abs();
+    loop {
+        start -= 1;
+        dst[start] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 { break; }
+    }
+    if value < 0 {
+        start -= 1;
+        dst[start] = b'-';
+    }
+    start
+}
+
 /// # Safety
-/// Run on the client thread with a fixed class or color key.
-unsafe fn set_info_number(key: &core::ffi::CStr, value: c_int) {
+/// Run on the client thread with a fixed class or color command prefix.
+unsafe fn set_info_number(prefix: &[u8], value: c_int) {
     // SAFETY: check the live channel before formatting each command.
     let message = unsafe { HWCL_ReliableMessage() };
     if message.is_null() { return; }
-    let mut line = [0; 40];
-    // SAFETY: the longest key and signed decimal each need at most 11 bytes.
-    unsafe {
-        q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%d\"".as_ptr(), key.as_ptr(), value);
-        crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr());
-    }
+    const END: usize = b"setinfo \"playerclass\" \"".len() + 11;
+    let mut line = [0u8; END + 2];
+    line[END] = b'"';
+    let digits = prepend_decimal(&mut line[..END], value);
+    let start = digits - prefix.len();
+    line[start..digits].copy_from_slice(prefix);
+    // SAFETY: the local command ends in a quote and NUL and survives both writes.
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line[start..].as_ptr().cast()) };
 }
 
 /// # Safety
 /// The client thread owns the current connection.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_SetPlayerClass(class: c_int) {
-    // SAFETY: the static key survives queue diagnostics.
-    unsafe { set_info_number(c"playerclass", class) };
+    // SAFETY: the client owns the current queue.
+    unsafe { set_info_number(b"setinfo \"playerclass\" \"", class) };
 }
 
 /// # Safety
@@ -594,8 +641,8 @@ pub unsafe extern "C" fn HWCL_SetColors(packed: c_int) {
     let (top, bottom) = color_components(packed);
     // SAFETY: reacquire the live queue for each ordered update.
     unsafe {
-        set_info_number(c"topcolor", top);
-        set_info_number(c"bottomcolor", bottom);
+        set_info_number(b"setinfo \"topcolor\" \"", top);
+        set_info_number(b"setinfo \"bottomcolor\" \"", bottom);
     }
 }
 
@@ -610,13 +657,13 @@ pub unsafe extern "C" fn HWCL_SetPlayerName(name: *const c_char) {
     const PREFIX: &[u8] = b"setinfo \"name\" \"";
     // Live updates allow 63 filtered bytes, unlike the 31-byte connect field.
     let mut line = [0; PREFIX.len() + 63 + 2];
-    for (dst, &byte) in line.iter_mut().zip(PREFIX) { *dst = byte as c_char; }
+    line[..PREFIX.len()].copy_from_slice(PREFIX);
     // SAFETY: the name remains terminated and stable through filtering.
     let name = unsafe { core::ffi::CStr::from_ptr(name) };
-    let used = clean_value(&mut line[PREFIX.len()..PREFIX.len() + 64], name);
-    line[PREFIX.len() + used] = b'"' as c_char;
+    let used = clean_value(&mut line[PREFIX.len()..PREFIX.len() + 63], name);
+    line[PREFIX.len() + used] = b'"';
     // SAFETY: the queue is live and the local command survives diagnostics.
-    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr()) };
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr().cast()) };
 }
 
 #[repr(C)]
@@ -628,32 +675,93 @@ pub struct ConnectInfo {
     colors: c_int,
 }
 
-/// # Safety
-/// Both cvar strings must remain terminated and readable during formatting.
-unsafe fn build_connect(packet: &mut core::mem::MaybeUninit<[c_char; 512]>, info: ConnectInfo) -> c_int {
-    let ConnectInfo { name, spectator, portals, class, colors } = info;
+// Fixed wire bytes, two signed integers, two color nibbles and filtered text.
+const CONNECT_MAX: usize =
+    b"\xff\xff\xff\xffconnect  \"\\name\\\\playerclass\\\\topcolor\\\\bottomcolor\\\\spectator\\\\*cap\\A\"\n".len()
+    + 2 * 11 + 2 * 2 + 31 + 47;
+
+struct ByteWriter<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+#[forbid(unsafe_code)]
+impl ByteWriter<'_> {
+    fn put(&mut self, bytes: &[u8]) {
+        let end = self.len + bytes.len();
+        self.buf[self.len..end].copy_from_slice(bytes);
+        self.len = end;
+    }
+
+    fn number(&mut self, value: impl Into<i64>) {
+        let mut digits = [0; 20];
+        let start = prepend_decimal(&mut digits, value);
+        self.put(&digits[start..]);
+    }
+
+    fn path(&mut self, path: &[c_char]) {
+        for &byte in path {
+            if byte == 0 { break; }
+            self.buf[self.len] = byte as u8;
+            self.len += 1;
+        }
+    }
+
+    fn path_line(&mut self, prefix: &[u8], path: &[c_char], suffix: &[u8]) {
+        self.put(prefix);
+        self.path(path);
+        self.put(suffix);
+        self.put(b"\0");
+    }
+
+    fn field(&mut self, value: &core::ffi::CStr, limit: usize) {
+        self.len += clean_value(&mut self.buf[self.len..self.len + limit], value);
+    }
+}
+
+#[forbid(unsafe_code)]
+fn build_connect(
+    packet: &mut [u8; CONNECT_MAX], name: &core::ffi::CStr, spectator: &core::ffi::CStr,
+    portals: c_int, class: c_int, colors: c_int,
+) -> usize {
+    let mut out = ByteWriter { buf: packet, len: 0 };
     let (top, bottom) = color_components(colors);
-    let mut player = [0; 32];
-    let mut value = [0; 48];
-    // SAFETY: both cvars are terminated and stable through formatting.
-    let (name, spectator) = unsafe {
-        (core::ffi::CStr::from_ptr(name), core::ffi::CStr::from_ptr(spectator))
-    };
-    clean_value(&mut player, name);
+    out.put(b"\xff\xff\xff\xffconnect ");
+    out.number(portals);
+    out.put(b" \"\\name\\");
+    out.field(name, 31);
+    out.put(b"\\playerclass\\");
+    out.number(class);
+    out.put(b"\\topcolor\\");
+    out.number(top);
+    out.put(b"\\bottomcolor\\");
+    out.number(bottom);
     // Check the raw cvar: a nonempty password may filter down to empty.
-    let prefix = if matches!(spectator.to_bytes(), b"" | b"0") {
-        c""
-    } else {
-        clean_value(&mut value, spectator);
-        c"\\spectator\\"
-    };
-    // Even with two signed decimal integers and both maximum-length
-    // strings the packet fits. The trailing NUL is not sent.
-    // SAFETY: the packet has 512 writable bytes and all arguments match the format.
-    unsafe { q_snprintf(packet.as_mut_ptr().cast(), 512,
-        c"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d%s%s\\*cap\\A\"\n".as_ptr(),
-        255, 255, 255, 255, portals, player.as_ptr(), class, top, bottom,
-        prefix.as_ptr(), value.as_ptr()) }
+    if !matches!(spectator.to_bytes(), b"" | b"0") {
+        out.put(b"\\spectator\\");
+        out.field(spectator, 47);
+    }
+    out.put(b"\\*cap\\A\"\n");
+    out.len
+}
+
+#[forbid(unsafe_code)]
+fn connect_notice(buf: &mut [u8; CONNECT_MAX], address: &core::ffi::CStr, loading: Option<c_int>) {
+    let mut out = ByteWriter { buf, len: 0 };
+    out.put(b"Connecting to ");
+    if loading.is_none() { out.put(b"HexenWorld server "); }
+    out.put(address.to_bytes());
+    out.put(b"...");
+    match loading {
+        None => out.put(b"\n"),
+        Some(1) => {}
+        Some(attempt) => {
+            out.put(b" (retry ");
+            out.number(attempt - 1);
+            out.put(b")");
+        }
+    }
+    out.put(b"\0");
 }
 
 #[repr(C)]
@@ -704,28 +812,27 @@ pub unsafe extern "C" fn HWCL_TryHandshake(
         };
     }
     if attempt == 0 { return 0; }
-    let mut text = [0; 112];
     // SAFETY: consume each address before another host call can overwrite
     // it. Both formats fit even with a full address and signed retry count.
     unsafe {
-        // Sample live cvars only for a due send. The checked transport sees
-        // the initialized datagram prefix, excluding the formatter's NUL.
-        let mut packet = core::mem::MaybeUninit::uninit();
-        let length = build_connect(&mut packet, info());
-        let result = Host_TrySendConnect(send_connect, length, packet.as_mut_ptr().cast());
+        // SAFETY: the due send samples terminated cvars. Both borrows end
+        // before the transport callback, which consumes only the wire bytes.
+        let ConnectInfo { name, spectator, portals, class, colors } = info();
+        let mut packet = [0; CONNECT_MAX];
+        let length = build_connect(&mut packet, core::ffi::CStr::from_ptr(name),
+            core::ffi::CStr::from_ptr(spectator), portals, class, colors);
+        let result = Host_TrySendConnect(send_connect, length as c_int, packet.as_mut_ptr().cast());
         if result != 0 { return result; }
-        q_snprintf(text.as_mut_ptr(), text.len(),
-                   c"Connecting to HexenWorld server %s...\n".as_ptr(), address());
-        let result = Host_TryPacketPrint(text.as_ptr());
+        // The synchronous send is finished. Reuse its storage for each notice.
+        connect_notice(&mut packet, core::ffi::CStr::from_ptr(address()), None);
+        let result = Host_TryPacketPrint(packet.as_ptr().cast());
         if result != 0 { return result; }
+        connect_notice(&mut packet, core::ffi::CStr::from_ptr(address()), Some(attempt));
         if attempt == 1 {
-            q_snprintf(text.as_mut_ptr(), text.len(), c"Connecting to %s...".as_ptr(), address());
-            Host_TryLoadingStatus(text.as_ptr())
+            Host_TryLoadingStatus(packet.as_ptr().cast())
         } else {
             // A retry changes the text without restarting the loading clock.
-            q_snprintf(text.as_mut_ptr(), text.len(), c"Connecting to %s... (retry %d)".as_ptr(),
-                       address(), attempt - 1);
-            Host_TryLoadingRetry(text.as_ptr())
+            Host_TryLoadingRetry(packet.as_ptr().cast())
         }
     }
 }
@@ -1083,6 +1190,25 @@ pub struct ServerData {
     pub(crate) spectator: c_int,
 }
 
+// The wire names can be longer than their client display copies.
+#[forbid(unsafe_code)]
+pub(crate) fn level_notice(
+    text: &mut [u8; 64 + 1024 + 128], protocol: c_int, game: &core::ffi::CStr,
+    level: &core::ffi::CStr, player: c_int, spectator: bool,
+) {
+    let mut out = ByteWriter { buf: text, len: 0 };
+    out.put(b"HexenWorld protocol ");
+    out.number(protocol);
+    out.put(b", game ");
+    out.put(game.to_bytes());
+    out.put(b", level ");
+    out.put(level.to_bytes());
+    out.put(b" (player ");
+    out.number(player);
+    if spectator { out.put(b", spectator"); }
+    out.put(b").\n\0");
+}
+
 #[repr(C)]
 pub enum SignonAction {
     Ignore, Forward, Spawn,
@@ -1121,18 +1247,17 @@ pub unsafe extern "C" fn HWCL_TrySignonCommand(
     // Keep the exact command in the diagnostic buffer: a callback can reuse
     // MSG scratch before we forward the original spelling and trailing LF.
     const PREFIX: &[u8] = b"HexenWorld server command: ";
-    let mut text = core::mem::MaybeUninit::<[u8; PREFIX.len() + 2048]>::uninit();
-    let out = text.as_mut_ptr().cast::<u8>();
-    // SAFETY: MSG_ReadString returns at most 2047 bytes plus NUL. Copy both
-    // disjoint parts before lending the terminated buffer to the host.
-    let command = unsafe {
-        let input = core::ffi::CStr::from_ptr(line);
-        core::ptr::copy_nonoverlapping(PREFIX.as_ptr(), out, PREFIX.len());
-        core::ptr::copy_nonoverlapping(line.cast(), out.add(PREFIX.len()), input.to_bytes_with_nul().len());
-        signon_action(input.to_bytes())
-    };
+    let mut text = [core::mem::MaybeUninit::<u8>::uninit(); PREFIX.len() + 2048];
+    // SAFETY: MSG scratch is terminated and stable until the first callback.
+    let input = unsafe { core::ffi::CStr::from_ptr(line) };
+    let command = signon_action(input.to_bytes());
+    let bytes = input.to_bytes_with_nul();
+    let snapshot = &mut text[..PREFIX.len() + bytes.len()];
+    for (dst, &byte) in snapshot.iter_mut().zip(PREFIX.iter().chain(bytes)) {
+        dst.write(byte);
+    }
     // SAFETY: both checked callbacks consume stack or static text synchronously.
-    let status = unsafe { Host_TryPacketDebug(out.cast()) };
+    let status = unsafe { Host_TryPacketDebug(snapshot.as_ptr().cast()) };
     if status != 0 { return status; }
     if matches!(command, SignonAction::Spawn) {
         let status = unsafe { Host_TryLoadingStatus(c"Spawning".as_ptr()) };
@@ -1141,7 +1266,8 @@ pub unsafe extern "C" fn HWCL_TrySignonCommand(
     if matches!(command, SignonAction::Spawn | SignonAction::Forward) {
         // SAFETY: both cases have the four-byte cmd prefix. The queue is
         // disjoint from the snapshot and the terminator is still live.
-        unsafe { crate::msg_io::MSG_WriteStringCmd(message, out.add(PREFIX.len() + 4).cast()) };
+        let payload = &snapshot[PREFIX.len() + b"cmd ".len()..];
+        unsafe { crate::msg_io::MSG_WriteStringCmd(message, payload.as_ptr().cast()) };
     }
     // SAFETY: publish only after all checked calls succeeded.
     unsafe { *action = command };
@@ -1165,19 +1291,24 @@ pub(crate) enum SignonStep {
 unsafe fn send_signon(
     message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int, offset: c_int,
 ) {
-    let format: &[u8] = match step {
-        SignonStep::SoundList => b"soundlist %d %d\0",
-        SignonStep::ModelList => b"modellist %d %d\0",
-        SignonStep::Prespawn => b"prespawn %d %d\0",
-        SignonStep::Begin => b"begin %d\0",
+    let prefix: &[u8] = match step {
+        SignonStep::SoundList => b"soundlist ",
+        SignonStep::ModelList => b"modellist ",
+        SignonStep::Prespawn => b"prespawn ",
+        SignonStep::Begin => b"begin ",
     };
-    let mut reply = [0; 40];
-    // SAFETY: even two signed 32-bit fields fit with the terminator. The
-    // stack buffer stays disjoint from the queue through both reservations.
-    unsafe {
-        q_snprintf(reply.as_mut_ptr(), reply.len(), format.as_ptr().cast(), server, offset);
-        crate::msg_io::MSG_WriteStringCmd(message, reply.as_ptr());
+    const END: usize = b"soundlist ".len() + 11 + 1 + 11;
+    let mut reply = [0u8; END + 1];
+    let mut end = END;
+    if !matches!(step, SignonStep::Begin) {
+        end = prepend_decimal(&mut reply[..end], offset) - 1;
+        reply[end] = b' ';
     }
+    let digits = prepend_decimal(&mut reply[..end], server);
+    let start = digits - prefix.len();
+    reply[start..digits].copy_from_slice(prefix);
+    // SAFETY: the final NUL is untouched and the stack command outlives submission.
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, reply[start..].as_ptr().cast()) };
 }
 
 // Only phase transitions update the plaque. List continuations use send_signon
@@ -1209,21 +1340,35 @@ pub(crate) unsafe fn missing_asset<const WORLD: bool>(name: *const c_char) -> c_
         fn FS_GetBasedir() -> *const c_char;
         fn FS_GetUserbase() -> *const c_char;
     }
-    let format = if WORLD {
-        c"\nHexenWorld: the map %s could not be found or downloaded (gamedir %s).  Disconnecting.\n\
-          Install hw/pak4.pak and the server's mod assets under %s (or %s).\n\n"
-    } else {
-        c"HexenWorld missing model: %s\n\
-          Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n\
-          Siege additionally needs siege/maps/siege.bsp and its mod assets."
+    // SAFETY: consume the installed paths on the precache thread before
+    // invoking either checked sink. No filesystem storage is retained.
+    let (asset, game, base, user) = unsafe {
+        use core::ffi::CStr;
+        (CStr::from_ptr(name).to_bytes(),
+         CStr::from_ptr((&raw const fs_gamedir_nopath).cast()).to_bytes(),
+         CStr::from_ptr(FS_GetBasedir()).to_bytes(),
+         CStr::from_ptr(FS_GetUserbase()).to_bytes())
     };
-    // Two full filesystem paths plus two MAX_QPATH names and the labels.
-    let mut text = core::mem::MaybeUninit::<[c_char; 2 * 4096 + 320]>::uninit();
-    let out = text.as_mut_ptr().cast();
-    // SAFETY: both formats consume four live strings. No path is retained.
+    let parts: [&[u8]; 9] = if WORLD {
+        [b"\nHexenWorld: the map ", asset, b" could not be found or downloaded (gamedir ", game,
+         b").  Disconnecting.\nInstall hw/pak4.pak and the server's mod assets under ",
+         base, b" (or ", user, b").\n\n"]
+    } else {
+        [b"HexenWorld missing model: ", asset, b"\nInstall hw/pak4.pak and the server's ", game,
+         b" mod assets under ", base, b" (or ", user,
+         b").\nSiege additionally needs siege/maps/siege.bsp and its mod assets."]
+    };
+    // Preserve the former snprintf bound without clearing two full paths.
+    let mut text = [core::mem::MaybeUninit::<u8>::uninit(); 2 * 4096 + 320];
+    let mut used = 0;
+    for byte in parts.into_iter().flatten().take(text.len() - 1) {
+        text[used].write(*byte);
+        used += 1;
+    }
+    text[used].write(0);
+    let out = text.as_ptr().cast();
+    // SAFETY: the initialized prefix ends in NUL and outlives the checked call.
     unsafe {
-        q_snprintf(out, core::mem::size_of_val(&text), format.as_ptr(), name,
-                   (&raw const fs_gamedir_nopath).cast::<c_char>(), FS_GetBasedir(), FS_GetUserbase());
         if WORLD { Host_TryPacketPrint(out) } else { Host_PacketError(Disposition::Drop, out) }
     }
 }
@@ -1358,12 +1503,14 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     unsafe { *protocol = version };
     if !matches!(version, 24 | 25 | 26 | 100) {
         let mut line = [0; 80];
-        // SAFETY: even a signed 32-bit version fits. No client borrow spans
-        // the checked diagnostic, and cancellation preempts disconnect.
+        let mut out = ByteWriter { buf: &mut line, len: 0 };
+        out.put(b"HexenWorld server returned unsupported protocol ");
+        out.number(version);
+        out.put(b".\n\0");
+        // SAFETY: no client borrow spans the checked diagnostic, and
+        // cancellation preempts disconnect.
         unsafe {
-            q_snprintf(line.as_mut_ptr(), line.len(),
-                       c"HexenWorld server returned unsupported protocol %d.\n".as_ptr(), version);
-            let result = Host_TryPacketPrint(line.as_ptr());
+            let result = Host_TryPacketPrint(line.as_ptr().cast());
             if result != 0 { return result; }
             *status = 0;
         }
@@ -1389,18 +1536,23 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
         };
     }
     let mut line = [0; 112];
-    // SAFETY: the terminated name (at most 63 bytes) fits both formats.
-    // Host calls copy the stack text before returning. Do not publish the
-    // header or consume the player slot after a filesystem rejection.
+    let mut out = ByteWriter { buf: &mut line, len: 0 };
+    // SAFETY: read_name initialized only the prefix through the first NUL.
+    let game = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
+    if mounted == 0 {
+        out.put(b"Invalid HexenWorld server game directory: ");
+        out.put(game);
+        out.put(b"\0");
+        // SAFETY: report the terminated diagnostic without publishing the header.
+        return unsafe { Host_PacketError(Disposition::Drop, line.as_ptr().cast()) };
+    }
+    out.put(b"HexenWorld server set the gamedir to ");
+    out.put(game);
+    out.put(b"\n\0");
+    // SAFETY: publish the accepted header before the checked print.
     unsafe {
-        if mounted == 0 {
-            q_snprintf(line.as_mut_ptr(), line.len(),
-                       c"Invalid HexenWorld server game directory: %s".as_ptr(), name);
-            return Host_PacketError(Disposition::Drop, line.as_ptr());
-        }
         *status = 1;
-        q_snprintf(line.as_mut_ptr(), line.len(), c"HexenWorld server set the gamedir to %s\n".as_ptr(), name);
-        let result = Host_TryPacketPrint(line.as_ptr());
+        let result = Host_TryPacketPrint(line.as_ptr().cast());
         if result != 0 { return result; }
     }
     // SAFETY: the caller owns the resumed cursor and writable level name.
