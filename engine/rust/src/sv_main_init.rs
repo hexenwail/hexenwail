@@ -202,6 +202,7 @@ const HW_VERSION_NUM: c_int = include!(concat!(env!("OUT_DIR"), "/version_num.rs
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_inv.rs
 /// spell it so the crate's declarations of the same functions agree.
 use crate::CFile;
+use crate::libc_ffi::{atoi, fclose};
 
 /// `qboolean`'s true.
 const TRUE: c_int = 1;
@@ -273,9 +274,7 @@ extern "C" {
     fn PR_GetString(num: c_int) -> *const c_char;
     fn EDICT_NUM(n: c_int) -> *mut u8;
 
-    fn atoi(s: *const c_char) -> c_int;
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
-    fn fclose(stream: *mut c_void) -> c_int;
 
 }
 

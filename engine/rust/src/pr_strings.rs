@@ -15,8 +15,8 @@ use core::ffi::{c_char, c_void};
 use core::ptr::{self, null, null_mut};
 use core::slice;
 
+use crate::libc_ffi::strcmp;
 extern "C" {
-    fn strcmp(a: *const c_char, b: *const c_char) -> i32;
     fn q_strcasecmp(a: *const c_char, b: *const c_char) -> i32;
 }
 

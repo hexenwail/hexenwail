@@ -74,10 +74,10 @@ const DEFAULT_SOUND_PACKET_ATTENUATION: f64 = 1.0;
 
 use crate::server_client_h2::{PRINT_DEVEL, PRINT_NORMAL};
 
+use crate::libc_ffi::strcmp;
 extern "C" {
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
-    fn strcmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
 
