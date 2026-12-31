@@ -309,6 +309,9 @@ pub(crate) mod libc_ffi {
         pub fn MSG_ReadString() -> *const c_char;
         pub fn NET_GetMessage(sock: *mut u8) -> c_int;
         pub fn NET_CanSendMessage(sock: *mut u8) -> c_int;
+        pub fn NET_IsLocalConnection(sock: *mut u8) -> c_int;
+        pub fn NET_MaxUnreliableMessage(sock: *mut u8) -> c_int;
+        pub fn Sys_CheckSDL();
         pub fn SCR_LoadingTick();
         pub fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> c_int;
         pub fn Host_ClearMemory();
