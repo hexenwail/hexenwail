@@ -243,6 +243,8 @@ extern "C" {
 }
 
 use crate::libc_ffi::{Phys_Gravity, Phys_NumEdicts, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+#[cfg(feature = "world_trace_hw")]
+use crate::libc_ffi::Phys_FrameTimeGlobal;
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
     fn Phys_MaxClients() -> c_int;
@@ -256,7 +258,6 @@ use crate::libc_ffi::Sys_Error;
 extern "C" {
     fn Phys_HostFrametimePtr() -> *mut f64;
     fn Phys_Realtime() -> f64;
-    fn Phys_FrameTimeGlobal() -> *mut f32;
     fn Phys_Newmis() -> *mut c_int;
     fn Phys_MinTic() -> f32;
     fn Phys_MaxTic() -> f32;
