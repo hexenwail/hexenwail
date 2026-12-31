@@ -514,9 +514,7 @@ accessor!(SvEntsHw_PacketEntities_offsetof_entities, core::mem::offset_of!(Packe
 #[cfg(all(feature = "sv_spawn_hw", not(all(feature = "pr_exec_live", feature = "vm_callbacks"))))]
 use crate::sv_spawn_hw::SV_ModelIndex;
 #[cfg(not(all(feature = "sv_spawn_hw", not(all(feature = "pr_exec_live", feature = "vm_callbacks")))))]
-extern "C" {
-    fn SV_ModelIndex(name: *const c_char) -> c_int;
-}
+use crate::libc_ffi::SV_ModelIndex;
 
 extern "C" {
     static SvEntsHw_TargetFacts: SvEntsHwFacts;

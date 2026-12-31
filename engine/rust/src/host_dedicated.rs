@@ -41,9 +41,7 @@ pub unsafe extern "C" fn Host_PrintTargets(flags: u32) -> u32 {
 /// synchronous outputs, including any nested printing.
 #[no_mangle]
 pub unsafe extern "C" fn Host_PrintText(targets: u32, text: *const c_char) {
-    extern "C" {
-        fn Sys_PrintTerm(text: *const c_char);
-    }
+    use crate::libc_ffi::Sys_PrintTerm;
     if targets & routing::TERMINAL != 0 {
         // SAFETY: the terminal consumes the caller's string synchronously.
         unsafe { Sys_PrintTerm(text) };

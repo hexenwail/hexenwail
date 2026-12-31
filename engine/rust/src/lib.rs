@@ -285,6 +285,11 @@ pub(crate) mod libc_ffi {
         pub fn HWCL_Active() -> c_int;
         pub fn CL_Disconnect();
         pub fn SCR_EndLoadingPlaque();
+        pub fn Host_TryPacketPrint(text: *const c_char) -> c_int;
+        pub fn Host_TryLoadModel(name: *const c_char, model: *mut *mut u8) -> c_int;
+        pub fn SV_ModelIndex(name: *const c_char) -> c_int;
+        pub fn SV_GetLevelname() -> *const c_char;
+        pub fn Sys_PrintTerm(text: *const c_char);
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
