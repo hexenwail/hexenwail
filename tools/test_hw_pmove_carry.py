@@ -53,7 +53,7 @@ import argparse
 import sys
 import tempfile
 
-from hw_prediction_fixture import prediction_lib
+from hw_prediction_fixture import RESET_MUTANTS, prediction_lib
 
 ROOT = Path(__file__).resolve().parents[1]
 CLHW = "engine/hexen2/cl_hw.c"
@@ -517,8 +517,8 @@ MUTANTS = [
      lambda s: sub(s, PRED, "*until = 0.0;", "")),
     ("unreliable packets clear the lock",
      lambda s: sub(s, PRED, "if reliable != 0 {", "if reliable == 0 {")),
-    ("changing keeps the lock",
-     lambda s: sub(s, CLHW, "\tHWCL_ResetPrediction (hwcl_local.spectator);\n", "")),
+    *((name, lambda s, old=old: sub(s, CLHW, old, ""))
+      for name, _, old, _, _ in RESET_MUTANTS),
 ]
 
 
