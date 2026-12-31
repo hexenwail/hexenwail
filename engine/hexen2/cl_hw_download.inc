@@ -46,10 +46,8 @@ typedef struct
 static hwcl_transfer_t hwcl_transfer;
 
 typedef enum { HWCL_ABANDON, HWCL_CANCEL } hwcl_retirement_t;
-extern void HWCL_RetireDownload (hwcl_transfer_t *transfer, hwcl_retirement_t why,
-		hwcl_player_presentation_t *players);
-extern int HWCL_TryDownloadProgress (hwcl_transfer_t *transfer, int reported,
-		const char *status, sizebuf_t *message);
+extern int HWCL_TryDiscardDownload (hwcl_transfer_t *transfer, hwcl_retirement_t why,
+		sizebuf_t *message, void (*cleanup)(void));
 
 static void HWCL_RequestNextDownload (void);
 
@@ -62,7 +60,7 @@ static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 	return !err;
 }
 
-static void HWCL_DiscardDownload (hwcl_retirement_t why)
+static void HWCL_RemovePartialDownload (void)
 {
 	char path[MAX_OSPATH];
 
@@ -73,13 +71,16 @@ static void HWCL_DiscardDownload (hwcl_retirement_t why)
 		if (HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname))
 			Sys_unlink (path);
 	}
-	HWCL_RetireDownload (&hwcl_transfer, why, hwcl_player_presentation);
+}
+
+static void HWCL_DiscardDownload (hwcl_retirement_t why)
+{
+	Host_Propagate (HWCL_TryDiscardDownload (&hwcl_transfer, why, &hwcl_netchan.message,
+			hwcl_download ? HWCL_RemovePartialDownload : NULL));
 }
 
 static void HWCL_CancelDownload (void)
 {
-	Host_Propagate (HWCL_TryDownloadProgress (&hwcl_transfer, hwcl_transfer.percent,
-			"canceled", &hwcl_netchan.message));
 	HWCL_DiscardDownload (HWCL_CANCEL);
 }
 

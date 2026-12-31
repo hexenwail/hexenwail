@@ -261,6 +261,13 @@ static void SCR_SetLoadingStatus (const char *fmt, ...)
 
 static int cancel_request;
 
+int Cmd_TryInvoke (void (*callback)(void))
+{
+	if (cancel_request == 4) return 3;
+	callback ();
+	return 0;
+}
+
 int Host_TryPacketPrint (const char *text)
 {
 	if (cancel_request == 1) return 3;
@@ -950,6 +957,16 @@ static void test_progress_display (void)
 	CHECK (!strncmp (rec_status, "Downloading 40% (0 KB) maps/", 28),
 		"a long name pushed the progress off the plaque: '%s'", rec_status);
 	CHECK (strlen (rec_status) == sizeof(rec_status) - 1, "plaque clipped the filename early");
+	for (int stage = 1; stage <= 4; stage += 3)
+	{
+		cancel_request = stage;
+		CHECK (HWCL_TryDiscardDownload (&hwcl_transfer, HWCL_CANCEL, &hwcl_netchan.message,
+				HWCL_RemovePartialDownload) == 3 && hwcl_download &&
+				hwcl_transfer.bytes == (long)sizeof(payload) && hwcl_transfer.percent == 40 &&
+				hwcl_transfer.list == hwcl_dl_model && exists (hwcl_transfer.tempname),
+			"interrupted discard retired a live transfer at stage %d", stage);
+	}
+	cancel_request = 0;
 	HWCL_CancelDownload ();
 
 	rec_reset ();

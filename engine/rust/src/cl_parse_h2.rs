@@ -182,17 +182,7 @@ pub(crate) struct Presentation {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-use crate::cl_hw_serverdata::{next_precache, DownloadList, Retirement, Transfer};
-
-// A final block makes the skin retryable even if a local file won the rename.
-// Refusal only advances the walk; cancellation drops the walk altogether.
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_RetireDownload"]
-extern "C" fn retire_download(file: &mut Transfer, why: Retirement, players: &mut [Presentation; 32]) {
-    if let Some(slot) = file.retire(why) {
-        players[slot].dirty = 1;
-    }
-}
+use crate::cl_hw_serverdata::{next_precache, DownloadList, Transfer};
 
 /// # Safety
 /// The client owns the disjoint transfer, player table and reliable queue.
@@ -211,7 +201,13 @@ unsafe extern "C" fn finish_download(
     // SAFETY: reporting consumes the transfer paths before retirement clears them.
     let result = unsafe { crate::cl_hw_serverdata::report_install(file, outcome, message) };
     if result != 0 { return result; }
-    unsafe { retire_download(&mut *file, Retirement::Finish, &mut *players) };
+    // SAFETY: reporting returned. Only a final block makes the previous
+    // skin slot retryable, even if a local file won the rename.
+    let file = unsafe { &mut *file };
+    file.clear_file();
+    if file.list == DownloadList::Skin && (1..=32).contains(&file.cursor) {
+        unsafe { (*players)[file.cursor as usize - 1].dirty = 1 };
+    }
     if matches!(outcome, Install::Exists | Install::RenameError) {
         // SAFETY: these outcomes require a resolved temporary path.
         unsafe { Sys_unlink(temp) };

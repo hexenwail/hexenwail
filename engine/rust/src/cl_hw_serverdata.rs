@@ -109,7 +109,7 @@ fn valid_download(path: &[u8]) -> bool {
 pub enum DownloadList { None, Sound, Model, Skin }
 
 #[repr(i32)]
-pub enum Retirement { Abandon, Cancel, Finish }
+pub enum Retirement { Abandon, Cancel }
 
 #[repr(C)]
 pub struct Transfer {
@@ -122,22 +122,41 @@ pub struct Transfer {
 }
 
 impl Transfer {
-    pub(crate) fn retire(&mut self, why: Retirement) -> Option<usize> {
+    pub(crate) fn clear_file(&mut self) {
         self.name[0] = 0;
         self.tempname[0] = 0;
         self.percent = 0;
         self.bytes = 0;
-        match why {
-            Retirement::Cancel => {
-                self.list = DownloadList::None;
-                self.cursor = 0;
-                None
-            }
-            Retirement::Finish if self.list == DownloadList::Skin && (1..=32).contains(&self.cursor) =>
-                Some(self.cursor as usize - 1),
-            Retirement::Finish | Retirement::Abandon => None,
-        }
     }
+}
+
+/// # Safety
+/// The client owns the transfer and queue. Supply the matching stream cleanup
+/// callback when a partial file is open. It consumes the live temporary name.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryDiscardDownload(
+    file: *mut Transfer, why: Retirement, message: *mut crate::sizebuf::SizeBufC,
+    cleanup: Option<unsafe extern "C" fn()>,
+) -> c_int {
+    let cancel = matches!(why, Retirement::Cancel);
+    if cancel {
+        // SAFETY: snapshot progress before cleanup. Abandon already reported failure.
+        let result = unsafe { download_progress(file, (*file).percent, c"canceled".as_ptr(), message) };
+        if result != 0 { return result; }
+    }
+    if let Some(remove) = cleanup {
+        // SAFETY: no transfer borrow spans the checked stream callback.
+        let result = unsafe { Cmd_TryInvoke(remove) };
+        if result != 0 { return result; }
+    }
+    // SAFETY: cleanup has returned and no longer needs the temporary path.
+    let file = unsafe { &mut *file };
+    file.clear_file();
+    if cancel {
+        file.list = DownloadList::None;
+        file.cursor = 0;
+    }
+    0
 }
 
 /// # Safety
@@ -263,8 +282,7 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
 /// The client owns the transfer and reliable queue. A null status denotes a
 /// committed intermediate block; terminal status strings must be terminated.
 /// Checked progress and plaque callbacks consume their inputs synchronously.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TryDownloadProgress(
+unsafe fn download_progress(
     file: *mut Transfer, reported: c_int, status: *const c_char,
     message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
@@ -389,7 +407,7 @@ pub unsafe extern "C" fn HWCL_TryCommitBlock(
             }
             *action = Stop;
             // SAFETY: no transfer borrow spans the checked progress update.
-            return unsafe { HWCL_TryDownloadProgress(file, packet.percent, core::ptr::null(), message) };
+            return unsafe { download_progress(file, packet.percent, core::ptr::null(), message) };
         }
         failure => failure,
     };
@@ -417,7 +435,7 @@ pub unsafe extern "C" fn HWCL_TryCommitBlock(
     };
     // SAFETY: terminal progress never queues nextdl. Only print after the
     // transient line has closed successfully; no transfer borrow survives.
-    let result = unsafe { HWCL_TryDownloadProgress(file, percent, c"failed".as_ptr(), message) };
+    let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
     if result != 0 { return result; }
     let text = match block {
         ShortHeader => return 0,
@@ -464,13 +482,13 @@ pub(crate) unsafe fn report_install(
             Install::PathError => (c"Download path for %s is too long.\n", transfer.name.as_ptr()),
             Install::Exists => (c"%s already exists; discarding the download.\n", transfer.name.as_ptr()),
             Install::RenameError => (c"Failed to rename %s.\n", transfer.tempname.as_ptr()),
-            Install::Installed => return HWCL_TryDownloadProgress(file, 100, c"complete".as_ptr(), message),
+            Install::Installed => return download_progress(file, 100, c"complete".as_ptr(), message),
         };
         q_snprintf(line.as_mut_ptr(), line.len(), format.as_ptr(), path);
         transfer.percent
     };
     // SAFETY: no transfer borrow survives either checked call.
-    let result = unsafe { HWCL_TryDownloadProgress(file, percent, c"failed".as_ptr(), message) };
+    let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
     if result != 0 { return result; }
     unsafe { Host_TryPacketPrint(line.as_ptr()) }
 }
