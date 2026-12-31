@@ -22,7 +22,7 @@ use crate::Text;
 type GetArg = unsafe extern "C" fn(c_int, *mut c_void) -> Text;
 use crate::print_flags::PRINT_DEVEL;
 use crate::shared_consts::CVAR_ARCHIVE;
-use crate::libc_ffi::{fclose, fread, free, FS_LoadMallocFile, FS_QuakeMode, fseek, ftell, realloc};
+use crate::libc_ffi::{fclose, fread, free, FS_LoadMallocFile, FS_QuakeMode, fseek, ftell, realloc, SDL_free};
 const FS_QUAKE_NONE: c_int = 0;
 
 extern "C" {
@@ -586,7 +586,6 @@ fn system_language() -> Text {
     }
     extern "C" {
         fn SDL_GetPreferredLocales(count: *mut c_int) -> *mut *mut Locale;
-        fn SDL_free(ptr: *mut c_void);
     }
     let known = [
         (b"en", c"english"), (b"fr", c"french"), (b"de", c"german"),

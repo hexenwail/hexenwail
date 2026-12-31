@@ -317,6 +317,7 @@ pub(crate) mod libc_ffi {
         pub fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
         pub fn SDL_free(ptr: *mut c_void);
         pub fn SDL_InitSubSystem(flags: u32) -> bool;
+        pub fn SDL_QuitSubSystem(flags: u32);
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
