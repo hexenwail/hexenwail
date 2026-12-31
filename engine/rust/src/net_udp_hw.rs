@@ -51,7 +51,7 @@ mod imp {
     use crate::print_flags::{PRINT_NORMAL, PRINT_SAFE};
 
     /// `HWNET_MAX_MSGLEN` from hexenworld/shared/net.h.
-    const HWNET_MAX_MSGLEN: usize = 7500;
+    use crate::shared_consts::HWNET_MAX_MSGLEN;
 
     /// `MAX_UDP_PACKET` -- one more than the message plus the header, and the
     /// size of both receive buffers.

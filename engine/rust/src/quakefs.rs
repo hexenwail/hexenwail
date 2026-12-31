@@ -41,7 +41,7 @@ use crate::zone::CacheUserC;
 //============================================================================
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
-const MAX_QPATH: usize = 64;
+use crate::shared_consts::MAX_QPATH;
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;

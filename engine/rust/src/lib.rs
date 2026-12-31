@@ -149,6 +149,14 @@ pub(crate) fn ptr_at<T>(base: *mut u8, offset: usize) -> *mut T {
     base.wrapping_add(offset).cast::<T>()
 }
 
+// Shared engine limits and cvar flags across H2 and HW modules.
+#[allow(dead_code)]
+pub(crate) mod shared_consts {
+    pub const MAX_QPATH: usize = 64;
+    pub const HWNET_MAX_MSGLEN: usize = 7500;
+    pub const CVAR_ARCHIVE: u32 = 1 << 0;
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]

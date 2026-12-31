@@ -44,7 +44,7 @@ pub(crate) mod imp {
     use crate::sizebuf::SizeBufC;
 
     /// `HWNET_MAX_MSGLEN` from net.h.
-    const HWNET_MAX_MSGLEN: usize = 7500;
+    use crate::shared_consts::HWNET_MAX_MSGLEN;
     /// `PACKET_HEADER`, the two 32-bit words the channel writes.
     const PACKET_HEADER: usize = 8;
     /// `MAX_LATENT` from net.h: the window of in-flight sequence numbers.
