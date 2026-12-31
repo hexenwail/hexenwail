@@ -30,8 +30,8 @@ pub(crate) static mut cl_fixangle_hold: CvarC =
 // Session only: air acceleration depends on ticks, not just elapsed time.
 pub(crate) static mut sv_physfps: CvarC = CvarC::new(c"sv_physfps", c"72", 0);
 
+use crate::c_rand as rand;
 extern "C" {
-    fn rand() -> i32;
     fn VID_MenuGetVSync() -> i32;
     fn Sys_DoubleTime() -> f64;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);

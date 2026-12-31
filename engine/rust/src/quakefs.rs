@@ -4021,11 +4021,11 @@ extern "C" {
     fn COM_CheckParm(parm: *const c_char) -> c_int;
     fn COM_StrCompare(arg1: *const c_void, arg2: *const c_void) -> c_int;
     fn atoi(s: *const c_char) -> c_int;
-    fn rand() -> c_int;
     fn Sys_DoubleTime() -> f64;
     fn VID_Lock();
     fn Con_ShowList(num: c_int, list: *const *const c_char);
 }
+use crate::c_rand as rand;
 
 mod game_data {
     #![forbid(unsafe_code)]
