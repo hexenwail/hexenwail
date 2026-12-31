@@ -12,7 +12,7 @@ use core::ptr::{self, null_mut};
 #[forbid(unsafe_code)]
 mod tables;
 
-pub(super) const PRINT_DEVEL: c_uint = 2;
+pub(super) use crate::print_flags::PRINT_DEVEL;
 const STRINGS: &CStr = c"strings.txt";
 
 extern "C" {

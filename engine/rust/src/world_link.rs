@@ -53,7 +53,7 @@ use crate::world_hull::{edict_to_prog, facts, flags, v, World_SvEdicts, SV_InitB
 use crate::world_trace::CONTENTS_SOLID;
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h.
-const PRINT_NORMAL: c_uint = 0;
+use crate::print_flags::PRINT_NORMAL;
 
 extern "C" {
     fn World_SvWorldModel() -> *mut u8;

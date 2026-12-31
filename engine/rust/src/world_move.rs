@@ -51,7 +51,7 @@ use crate::world_trace::{Hull, Trace, CONTENTS_WATER, SV_HullPointContents, SV_R
 /// common/bspfile.h.
 const CONTENTS_CURRENT_0: c_int = -9;
 const CONTENTS_CURRENT_DOWN: c_int = -14;
-const PRINT_DEVEL: core::ffi::c_uint = 2; // printsys.h
+use crate::print_flags::PRINT_DEVEL;
 
 extern "C" {
     static pr_edict_size: c_int;

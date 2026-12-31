@@ -70,7 +70,7 @@ use crate::mathlib::Vec3;
 use crate::world_trace::{BoxHull, Hull};
 
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h: Con_Printf's flags.
-const PRINT_NORMAL: c_uint = 0;
+use crate::print_flags::PRINT_NORMAL;
 
 /// world_target.h's `world_target_facts_t`, field for field.
 #[repr(C)]

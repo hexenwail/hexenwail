@@ -17,6 +17,16 @@
 #[cfg(feature = "audio_runtime")]
 extern crate std;
 
+// engine/h2shared/printsys.h: CON_Printf routing bits shared across H2 and HW.
+#[allow(dead_code)]
+pub(crate) mod print_flags {
+    pub const PRINT_NORMAL: u32 = 0;
+    pub const PRINT_TERMONLY: u32 = 1;
+    pub const PRINT_DEVEL: u32 = 2;
+    pub const PRINT_SAFE: u32 = 4;
+    pub const PRINT_NONOTIFY: u32 = 8;
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]

@@ -822,7 +822,7 @@ extern "C" {
 }
 
 /// `_PRINT_TERMONLY` from engine/h2shared/printsys.h.
-const PRINT_TERMONLY: c_uint = 1;
+use crate::print_flags::PRINT_TERMONLY;
 /// `Con_Infof(SYS, ...)`: safe, non-notifying, included in the system report.
 const PRINT_SYS: c_uint = 4 | 8 | (1 << 8);
 
@@ -852,7 +852,7 @@ const FS_BUFFERLEN: usize = 1024;
 
 /// `_PRINT_DEVEL` from engine/h2shared/printsys.h -- what the C's
 /// `Con_DPrintf` macro passes as CON_Printf's first argument.
-const PRINT_DEVEL: c_uint = 2;
+use crate::print_flags::PRINT_DEVEL;
 
 /// `get_fs_buffer` -- four rotating 1024-byte buffers, so a caller may hold
 /// two paths at once (the C comment on FS_MakePath's callers relies on it).
@@ -2227,7 +2227,7 @@ extern "C" {
 }
 
 /// `_PRINT_NORMAL` -- what the C's `Con_Printf (fmt, ...)` macro passes.
-const PRINT_NORMAL: c_uint = 0;
+use crate::print_flags::PRINT_NORMAL;
 #[cfg(feature = "sv_main_hw")]
 ///
 /// # Safety

@@ -28,7 +28,7 @@ const ACK: u32 = 0x0002_0000;
 const EOM: u32 = 0x0008_0000;
 const UNRELIABLE: u32 = 0x0010_0000;
 const CTL: u32 = 0x8000_0000;
-const PRINT_DEVEL: u32 = 2;
+use crate::print_flags::PRINT_DEVEL;
 
 // h2_dgram_state_t: only the prefix up to packets_sent goes on the wire.
 #[repr(C)]

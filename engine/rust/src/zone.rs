@@ -108,8 +108,7 @@ extern "C" {
 }
 
 /// `_PRINT_NORMAL` / `_PRINT_DEVEL` from engine/h2shared/printsys.h.
-const PRINT_NORMAL: c_uint = 0;
-const PRINT_DEVEL: c_uint = 2;
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL};
 
 //============================================================================
 // constants

@@ -141,7 +141,7 @@ pub(crate) const DIST_EPSILON: f64 = 0.03125;
 
 /// `_PRINT_DEVEL`, engine/h2shared/printsys.h: what the Con_DPrintf macro
 /// passes as CON_Printf's first argument.
-const PRINT_DEVEL: c_uint = 2;
+use crate::print_flags::PRINT_DEVEL;
 
 /// `mclipnode_t`.  ENABLE_BSP2 is always defined (engine/h2shared/h2config.h),
 /// so in every model header -- gl_model.h, model.h, sv_model.h -- this is

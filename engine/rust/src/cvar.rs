@@ -189,7 +189,7 @@ pub extern "C" fn CvarC_offsetof_default_string() -> usize {
 /// `_PRINT_NORMAL` from engine/h2shared/printsys.h -- the first argument the
 /// C's `Con_Printf(fmt, ...)` macro passes to CON_Printf.
 #[cfg(feature = "cvar")]
-const PRINT_NORMAL: c_uint = 0;
+use crate::print_flags::PRINT_NORMAL;
 
 /// `Z_MAINZONE` from engine/h2shared/zone.h, the zone the C stores cvar
 /// strings in.

@@ -197,7 +197,7 @@ extern "C" {
 }
 
 /// printsys.h's _PRINT_DEVEL: Con_DPrintf.
-const PRINT_DEVEL: c_uint = 2;
+use crate::print_flags::PRINT_DEVEL;
 
 // HW-only effects; sv_effect_hw_target.c checks the wire numbers.
 const CE_HWMISSILESTAR: c_int = 42;

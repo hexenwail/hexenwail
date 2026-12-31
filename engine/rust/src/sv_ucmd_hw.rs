@@ -241,8 +241,7 @@ struct TargetFacts {
 const NAME_SIZE: usize = 32;
 /// At least MAX_OSPATH, pinned by sv_ucmd_hw_target.c.
 const OSPATH_BUF: usize = 4096;
-const PRINT_NORMAL: c_uint = 0;
-const PRINT_TERMONLY: c_uint = 1;
+use crate::print_flags::{PRINT_NORMAL, PRINT_TERMONLY};
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
