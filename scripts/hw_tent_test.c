@@ -465,6 +465,7 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 
 /* Replay alone can seed the lifetime counters across the signed boundary. */
 extern int hwcl_tent_allocs, hwcl_tent_streams;
+extern qboolean HWCL_TEntLive (int slot, unsigned int gen);
 extern hwcl_explosion_t *HWCL_AllocExplosionSlot (qmodel_t *model, double now);
 hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model);
 
@@ -1136,6 +1137,9 @@ static void test_effects (void)
 	hwcl_explosions[57].startTime = 10;	/* the oldest */
 	hwcl_explosions[58].startTime = 10;
 	hwcl_explosion_gen[57] = ~0u;
+	expect (!HWCL_TEntLive (-1, 0) && !HWCL_TEntLive (HWCL_MAX_EXPLOSIONS, 0),
+			"out-of-range muzzle slots are not live", -1);
+	expect (HWCL_TEntLive (57, ~0u), "old muzzle allocation is live", 57);
 	hwcl_explosions[57].frameFunc = HWCL_ChunkThink;
 	hwcl_explosions[57].data = 42;
 	hwcl_explosions[57].drawn = true;
@@ -1145,7 +1149,10 @@ static void test_effects (void)
 			"oldest tie reuses the first slot and wraps its generation", -1);
 	expect (!ex->model && !ex->frameFunc && ex->startTime == 0 && ex->endTime == 0 &&
 			!ex->data && !ex->drawn && !ex->trail, "a reused slot comes back zeroed", -1);
+	expect (!HWCL_TEntLive (57, 0), "matching generation without model is retired", 57);
 	ex->model = &worldmodel;
+	expect (HWCL_TEntLive (57, 0) && !HWCL_TEntLive (57, ~0u),
+			"only the new muzzle allocation survives generation wrap", 57);
 	hwcl_explosions[90].model = NULL;
 	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[90] &&
 			hwcl_explosions[90].model == &worldmodel, "a free slot wins and receives the model", -1);

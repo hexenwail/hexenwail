@@ -201,7 +201,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_ProjectPlayer HWCL_TryIdentity HWCL_ParseMuzzleFlash \
                        HWCL_TryPrecacheTEntSounds \
                        HWCL_ClearTEntMapState HWCL_StepExplosion \
-                       hwcl_explosions hwcl_explosion_gen \
+                       hwcl_explosions hwcl_explosion_gen HWCL_TEntLive \
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
                        HWCL_TryGrenadeSound HWCL_TryGrenadePieces \

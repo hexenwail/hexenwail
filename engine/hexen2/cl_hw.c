@@ -798,13 +798,6 @@ int HWCL_IncomingAcknowledged (void)
 	return hwcl_netchan.incoming_acknowledged;
 }
 
-/* cl_muzzle_hw (#574): explosion slot still holds allocation gen. */
-qboolean HWCL_TEntLive (int slot, unsigned int gen)
-{
-	return slot >= 0 && slot < HWCL_MAX_EXPLOSIONS &&
-	       hwcl_explosion_gen[slot] == gen && hwcl_explosions[slot].model != NULL;
-}
-
 qboolean HWCL_ViewModelVisible (void)
 {
 	/* The original HW view hides a dead player's weapon, but spectators keep

@@ -2443,6 +2443,22 @@ static mut EXPLOSIONS: [ExplosionRecord; EXPLOSION_COUNT] = unsafe { core::mem::
 #[export_name = "hwcl_explosion_gen"]
 static mut EXPLOSION_GEN: [u32; EXPLOSION_COUNT] = [0; EXPLOSION_COUNT];
 
+/// A muzzle slide belongs to one allocation, not to the slot's next occupant.
+///
+/// # Safety
+/// Call on the client thread while the slot and its generation are stable.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TEntLive"]
+unsafe extern "C" fn tent_live(slot: i32, generation: u32) -> i32 {
+    let index = slot as usize;
+    if index >= EXPLOSION_COUNT { return 0; }
+    // SAFETY: the checked index addresses both arrays. Read just this slot;
+    // no reference to the pool escapes or spans a callback.
+    unsafe {
+        i32::from(EXPLOSION_GEN[index] == generation && !EXPLOSIONS[index].model.is_null())
+    }
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 #[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_tent_allocs")]
 static mut TENT_ALLOCS: i32 = 0;

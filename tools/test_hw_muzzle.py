@@ -2976,7 +2976,7 @@ RUNTIME_FUNCS = ("MZ_Free", "MZ_FarFlyer", "MZ_Find", "MZ_Alloc", "MZ_Name", "MZ
                  "CL_Muzzle_NewHWEntity", "MZ_EntParent", "MZ_DropWithChildren", "CL_Muzzle_HWEntities",
                  "CL_Muzzle_Apply", "MZ_HW_Reset", "CL_Muzzle_Clear", "CL_Muzzle_BeginFrame")
 # cl_hw_tent_fx.inc's pool and per-frame update, which the temp-entity slides
-# ride on, and cl_hw.c's HWCL_TEntLive.
+# ride on. The Rust archive checks whether the allocation is still live.
 TENT_FUNCS = ("HWCL_TEntMuzzle", "HWCL_UpdateTempEntities")
 JUDGE_FUNCS = ("MZ_EffectVelocity", "MZ_Inheritor", "MZ_Attach", "MZ_PrintHW", "MZ_Judge_Shot")
 
@@ -3012,7 +3012,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
     out += ENT_STUBS + (ROOT / "engine/hexen2/cl_hw_entities.h").read_text() + ENT_STUBS_2
-    out += function_body(hw, "HWCL_TEntLive") + "\n"
+    out += "extern qboolean HWCL_TEntLive (int slot, unsigned int gen);\n"
     out += "static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org);\n"
     for fn in RUNTIME_FUNCS:
         out += function_body(mz, fn) + "\n"
@@ -3434,9 +3434,9 @@ MUTANTS = [
      "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\tefftype = MZ_HW_TENT (type);\n",
      "\tefftype = MZ_HW_TENT (type);\n", 1),
     # slice 2, cl_hw.c and cl_hw_tent_fx.inc
-    ("HWCL_TEntLive ignores the allocation", "clhw",
-     "\t       hwcl_explosion_gen[slot] == gen && hwcl_explosions[slot].model != NULL;\n",
-     "\t       (hwcl_explosion_gen[slot] == gen || 1) && hwcl_explosions[slot].model != NULL;\n", 1),
+    ("muzzle slide checks the next allocation", "muzzle",
+     "\treturn HWCL_TEntLive (m->tent, m->tentgen);\n",
+     "\treturn HWCL_TEntLive (m->tent, m->tentgen + 1);\n", 1),
     ("skip the restore: the flyer flies on from where it was drawn", "tentfx",
      "\t\t\tVectorCopy (real, ex->origin);\n", "", 1),
     ("the restore writes into the slot's new tenant", "tentfx",
