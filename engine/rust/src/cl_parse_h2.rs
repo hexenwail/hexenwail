@@ -413,7 +413,7 @@ mod palette {
     // Two masks followed by ten selectable rows in gfx/player.lmp.
     pub(super) type Class = [[u8; 256]; 12];
 
-    pub(super) fn apply(dest: &mut Map, source: &Map, rows: &Class, top: usize, bottom: usize) {
+    pub(super) fn indices(rows: &Class, top: usize, bottom: usize) -> [u8; 256] {
         let mut indices = [0u8; 256];
         for (i, index) in indices.iter_mut().enumerate() {
             // The bottom ramp wins where both masks select the same pixel.
@@ -423,12 +423,30 @@ mod palette {
                 rows[top + 1][i]
             } else { i as u8 };
         }
+        indices
+    }
+
+    pub(super) fn apply(dest: &mut Map, source: &Map, rows: &Class, top: usize, bottom: usize) {
+        let indices = indices(rows, top, bottom);
         for (out, row) in dest.chunks_exact_mut(256).zip(source.chunks_exact(256)) {
             for (pixel, &index) in out.iter_mut().zip(&indices) {
                 *pixel = row[index as usize];
             }
         }
     }
+}
+
+/// # Safety
+/// `rows` points at the selected class's two masks and ten initialized
+/// palette rows. `dest` provides 256 disjoint writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn CL_PlayerTranslationIndices(dest: *mut u8, rows: *const u8, colors: i32) {
+    let (top, bottom) = color_components(colors);
+    // SAFETY: the renderer selected a complete class in player.lmp.
+    let rows = unsafe { &*rows.cast::<palette::Class>() };
+    let indices = palette::indices(rows, color_ramp(top) as usize, color_ramp(bottom) as usize);
+    // SAFETY: initialize the full output without reading the caller's scratch.
+    unsafe { dest.cast::<[u8; 256]>().write(indices) };
 }
 
 /// # Safety

@@ -805,40 +805,7 @@ static void M_DrawTransPicCropped (int x, int y, qpic_t *pic)
 	Draw_TransPicCropped (x + M_CenterOfs(), y, pic);
 }
 
-static byte identityTable[256];
 static byte translationTable[256];
-
-static void M_BuildTranslationTable(int top, int bottom)
-{
-	int		j;
-	byte	*dest, *source, *sourceA, *sourceB, *colorA, *colorB;
-
-	for (j = 0; j < 256; j++)
-		identityTable[j] = j;
-	dest = translationTable;
-	source = identityTable;
-	memcpy (dest, source, 256);
-
-	if (top > 10)
-		top = 0;
-	if (bottom > 10)
-		bottom = 0;
-
-	top -= 1;
-	bottom -= 1;
-
-	colorA = playerTranslation + 256 + color_offsets[(int)setup_class-1];
-	colorB = colorA + 256;
-	sourceA = colorB + 256 + (top * 256);
-	sourceB = colorB + 256 + (bottom * 256);
-	for (j = 0; j < 256; j++, colorA++, colorB++, sourceA++, sourceB++)
-	{
-		if (top >= 0 && (*colorA != 255))
-			dest[j] = source[*sourceA];
-		if (bottom >= 0 && (*colorB != 255))
-			dest[j] = source[*sourceB];
-	}
-}
 
 
 /* Quake's box in the Quake menus (#1227): the pieces have the same names and
@@ -2597,7 +2564,8 @@ static void M_Setup_Draw (void)
 	M_Print (72, 156, "Accept Changes");
 
 	p = Draw_CachePic (va("gfx/menu/netp%i.lmp",setup_class));
-	M_BuildTranslationTable(setup_top, setup_bottom);
+	CL_PlayerTranslationIndices (translationTable, playerTranslation + 256 + color_offsets[setup_class-1],
+				     (setup_top << 4) | setup_bottom);
 
 	/* garymct */
 	M_DrawTransPicTranslate (220, 72, p, setup_class);

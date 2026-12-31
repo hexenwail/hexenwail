@@ -2096,6 +2096,29 @@ static void hw_recent_servers (void)
 	for (int i = 1; i < HW_MAX_SERVERS; i++) assert (!strcmp (list[i], full[i - 1]));
 }
 
+static void player_translation_indices (void)
+{
+	byte rows[12][256], indices[256];
+	for (int i = 0; i < 256; i++) {
+		rows[0][i] = (i & 1) ? 0 : 255;
+		rows[1][i] = (i & 2) ? 0 : 255;
+		for (int ramp = 1; ramp <= 10; ramp++)
+			rows[ramp + 1][i] = (byte)(i + ramp * 17);
+	}
+	for (int colors = 0; colors < 256; colors++) {
+		int top = colors >> 4, bottom = colors & 15;
+		CL_PlayerTranslationIndices (indices, &rows[0][0], colors);
+		for (int i = 0; i < 256; i++) {
+			byte expected = i;
+			if (top && top <= 10 && rows[0][i] != 255)
+				expected = rows[top + 1][i];
+			if (bottom && bottom <= 10 && rows[1][i] != 255)
+				expected = rows[bottom + 1][i];
+			assert (indices[i] == expected);
+		}
+	}
+}
+
 static void hw_connect_packet (void)
 {
 	hwcl_handshake_t state = {0};
@@ -3479,6 +3502,7 @@ int main (void)
 	damage_messages ();
 	reliable_commands ();
 	hw_handshake_deadlines ();
+	player_translation_indices ();
 	hw_connect_packet ();
 	hw_recent_servers ();
 	hw_connectionless_replies ();
