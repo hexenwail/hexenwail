@@ -1280,6 +1280,25 @@ static void test_walk_requests (void)
 	CHECK (sent_cmd ("modellist 7 0"), "a complete sound list did not ask for models");
 }
 
+static void test_signon_phases (void)
+{
+	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
+	{
+		rec_reset ();
+		CHECK (HWCL_TrySendSignon (&hwcl_netchan.message, HWCL_PRESPAWN, 7) == 3 &&
+			!hwcl_netchan.message.cursize && !rec_status_sets, "aborted prespawn escaped");
+		CHECK (!!console_said ("requesting signon") == (cancel_request == 2),
+			"prespawn announcement order changed");
+	}
+	cancel_request = 0;
+	rec_reset ();
+	CHECK (!HWCL_TryAnnounceSkins (0) && console_said ("Checking HexenWorld player skins..."),
+		"missing initial skin announcement");
+	rec_reset ();
+	CHECK (!HWCL_TryAnnounceSkins (1) && !console_said ("Checking HexenWorld player skins...") &&
+		!strcmp (rec_status, "Checking player skins"), "resumed skin walk announced twice or lost plaque");
+}
+
 static void test_skin_walk (void)
 {
 	rec_reset ();
@@ -1356,6 +1375,7 @@ int main (void)
 	test_rename_guard ();
 	test_missing_world ();
 	test_walk_requests ();
+	test_signon_phases ();
 	test_skin_walk ();
 
 	HWCL_CancelDownload ();

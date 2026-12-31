@@ -688,15 +688,49 @@ unsafe fn send_signon(
     }
 }
 
+// Only phase transitions update the plaque. List continuations use send_signon
+// directly, without restarting the loading timeout or repeating announcements.
+unsafe fn announce_phase(text: Option<&core::ffi::CStr>, plaque: &core::ffi::CStr) -> c_int {
+    // SAFETY: both checked callbacks consume terminated strings synchronously.
+    if let Some(text) = text {
+        let result = unsafe { Host_TryPacketPrint(text.as_ptr()) };
+        if result != 0 { return result; }
+    }
+    unsafe { Host_TryLoadingStatus(plaque.as_ptr()) }
+}
+
+/// # Safety
+/// Called on the client thread with checked console and plaque callbacks.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryAnnounceSkins(cursor: c_int) -> c_int {
+    let text = (cursor == 0).then_some(c"Checking HexenWorld player skins...\n");
+    // SAFETY: resuming the walk refreshes only the plaque.
+    unsafe { announce_phase(text, c"Checking player skins") }
+}
+
 /// # Safety
 /// The client thread owns the live netchan queue and supplies a local step.
 /// The command stays on the stack through both reliable buffer reservations.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_SendSignon(
+pub unsafe extern "C" fn HWCL_TrySendSignon(
     message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int,
-) {
+) -> c_int {
+    // SAFETY: checked calls consume static text before queue submission.
+    let result = unsafe {
+        match step {
+            SignonStep::SoundList => announce_phase(None, c"Receiving sound list"),
+            SignonStep::ModelList => announce_phase(None, c"Receiving model list"),
+            SignonStep::Prespawn => announce_phase(
+                Some(c"HexenWorld precache lists received; requesting signon.\n"),
+                c"Receiving world state",
+            ),
+            SignonStep::Begin => 0,
+        }
+    };
+    if result != 0 { return result; }
     // SAFETY: initial requests always start at offset zero.
-    unsafe { send_signon(message, step, server, 0) }
+    unsafe { send_signon(message, step, server, 0) };
+    0
 }
 
 // Chunks can populate sparse rows before publishing the final count. Clear

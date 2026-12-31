@@ -2239,10 +2239,10 @@ static void precache_lists (void)
 	byte data[sizeof(expected)];
 	sizebuf_t queue;
 	SZ_Init (&queue, data, sizeof(data));
-	HWCL_SendSignon (&queue, HWCL_SOUNDLIST, 7);
-	HWCL_SendSignon (&queue, HWCL_MODELLIST, 7);
-	HWCL_SendSignon (&queue, HWCL_PRESPAWN, 7);
-	HWCL_SendSignon (&queue, HWCL_BEGIN, 7);
+	assert (!HWCL_TrySendSignon (&queue, HWCL_SOUNDLIST, 7));
+	assert (!HWCL_TrySendSignon (&queue, HWCL_MODELLIST, 7));
+	assert (!HWCL_TrySendSignon (&queue, HWCL_PRESPAWN, 7));
+	assert (!HWCL_TrySendSignon (&queue, HWCL_BEGIN, 7));
 	assert (queue.cursize == sizeof(expected) && !memcmp (data, expected, sizeof(expected)));
 
 	queue.cursize = 0;

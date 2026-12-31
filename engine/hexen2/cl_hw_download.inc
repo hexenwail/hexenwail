@@ -135,7 +135,13 @@ typedef enum {
 	HWCL_SOUNDLIST, HWCL_MODELLIST, HWCL_PRESPAWN, HWCL_BEGIN
 } hwcl_signon_step_t;
 
-extern void HWCL_SendSignon (sizebuf_t *message, hwcl_signon_step_t step, int server);
+extern int HWCL_TrySendSignon (sizebuf_t *message, hwcl_signon_step_t step, int server);
+extern int HWCL_TryAnnounceSkins (int cursor);
+
+static void HWCL_StartSignonStep (hwcl_signon_step_t step)
+{
+	Host_Propagate (HWCL_TrySendSignon (&hwcl_netchan.message, step, hwcl_servercount));
+}
 
 static void HWCL_SoundNextDownload (void)
 {
@@ -144,8 +150,7 @@ static void HWCL_SoundNextDownload (void)
 
 	HWCL_CancelDownload ();
 	HWCL_LoadSounds ();
-	SCR_SetLoadingStatus ("Receiving model list");
-	HWCL_SendSignon (&hwcl_netchan.message, HWCL_MODELLIST, hwcl_servercount);
+	HWCL_StartSignonStep (HWCL_MODELLIST);
 }
 
 static void HWCL_ModelNextDownload (void)
@@ -166,9 +171,7 @@ static void HWCL_ModelNextDownload (void)
 		HWCL_Disconnect ();
 		return;
 	}
-	Con_Printf ("HexenWorld precache lists received; requesting signon.\n");
-	SCR_SetLoadingStatus ("Receiving world state");
-	HWCL_SendSignon (&hwcl_netchan.message, HWCL_PRESPAWN, hwcl_servercount);
+	HWCL_StartSignonStep (HWCL_PRESPAWN);
 }
 
 extern int HWCL_NextSkinFile (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
@@ -181,9 +184,7 @@ static void HWCL_SkinNextDownload (void)
 {
 	char path[MAX_QPATH + sizeof("skins/.pcx") - 1] = {0};
 
-	if (hwcl_transfer.cursor == 0)
-		Con_Printf ("Checking HexenWorld player skins...\n");
-	SCR_SetLoadingStatus ("Checking player skins");
+	Host_Propagate (HWCL_TryAnnounceSkins (hwcl_transfer.cursor));
 	while (HWCL_NextSkinFile (cl.scores, hwcl_player_presentation, &hwcl_transfer, path))
 	{
 		if (!HWCL_CheckOrDownloadFile (path))
