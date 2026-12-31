@@ -273,7 +273,7 @@ unsafe extern "C" fn finish_download(
     players: *mut [Presentation; 32], message: *mut crate::sizebuf::SizeBufC,
 ) -> i32 {
     use crate::cl_hw_serverdata::{install_download, Install};
-    extern "C" { fn Sys_unlink(path: *const c_char) -> i32; }
+    use crate::libc_ffi::Sys_unlink;
     // SAFETY: the caller keeps both path buffers live independently of the transfer.
     let outcome = unsafe { install_download(temp, target) };
     // SAFETY: reporting consumes the transfer paths before retirement clears them.

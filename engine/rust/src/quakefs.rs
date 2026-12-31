@@ -1088,8 +1088,8 @@ use crate::sys_win::{Sys_FileType, Sys_filesize};
 #[cfg(not(feature = "sys_win"))]
 extern "C" {
     fn Sys_FileType(path: *const c_char) -> c_int;
-    fn Sys_filesize(path: *const c_char) -> c_long;
 }
+use crate::libc_ffi::Sys_filesize;
 
 extern "C" {
 
@@ -1905,8 +1905,8 @@ extern "C" {
     fn Sys_FindNextFile(ctx: *mut FSFindC) -> *const c_char;
 }
 
+use crate::libc_ffi::Sys_mkdir;
 extern "C" {
-    fn Sys_mkdir(path: *const c_char, crash: c_int) -> c_int;
     fn qsort(
         base: *mut c_void,
         nmemb: usize,
