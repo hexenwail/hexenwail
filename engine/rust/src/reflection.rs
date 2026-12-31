@@ -8,23 +8,7 @@
 use core::ffi::{c_char, c_int, CStr};
 use core::ptr;
 
-fn sqrtf(n: f32) -> f32 {
-    extern "C" { fn sqrtf(n: f32) -> f32; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { sqrtf(n) }
-}
-
-fn cosf(n: f32) -> f32 {
-    extern "C" { fn cosf(n: f32) -> f32; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { cosf(n) }
-}
-
-fn sinf(n: f32) -> f32 {
-    extern "C" { fn sinf(n: f32) -> f32; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { sinf(n) }
-}
+use crate::libm_math::{cosf, sinf, sqrtf};
 
 #[no_mangle]
 pub extern "C" fn EnvMap_Strength(value: f32, mask: c_int, granted: c_int) -> f32 {

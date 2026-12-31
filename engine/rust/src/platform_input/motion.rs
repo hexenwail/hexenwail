@@ -52,7 +52,6 @@ extern "C" {
     fn VID_IsMinimized() -> i32;
     fn SDL_GetGamepadAxis(pad: Handle, axis: i32) -> i16;
     fn SDL_GetGamepadSensorData(pad: Handle, sensor: i32, data: *mut f32, count: i32) -> bool;
-    fn sqrtf(x: f32) -> f32;
     fn powf(x: f32, y: f32) -> f32;
     fn truncf(x: f32) -> f32;
 }
@@ -71,7 +70,7 @@ fn truncate(x: f32) -> f32 {
 
 fn root(x: f32) -> f32 {
     // SAFETY: C sqrtf has no pointer or caller-state preconditions.
-    unsafe { sqrtf(x) }
+    crate::libm_math::sqrtf(x)
 }
 
 fn power(x: f32, y: f32) -> f32 {

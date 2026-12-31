@@ -16,15 +16,7 @@ use crate::movetypes::MOVETYPE_WALK;
 // Candidate input cannot exceed the HW packet table.
 const MAX_CANDIDATES: c_int = 768;
 
-extern "C" {
-    #[link_name = "exp"]
-    fn c_exp(x: f64) -> f64;
-}
-
-fn exp(x: f64) -> f64 {
-    // SAFETY: libm's scalar exponential accepts every double.
-    unsafe { c_exp(x) }
-}
+use crate::libm_math::exp;
 
 fn length([x, y, z]: Vec3) -> f64 {
     // VectorLength adds the products in float before promoting to double.

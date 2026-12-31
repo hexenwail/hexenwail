@@ -1384,13 +1384,8 @@ mod live {
         }
         #[cfg(not(feature = "platform_web_soft"))]
         {
-            extern "C" {
-                fn sinf(x: f32) -> f32;
-                fn cosf(x: f32) -> f32;
-            }
             let _ = puff;
-            // SAFETY: libm accepts any scalar float, with no pointers.
-            unsafe { (sinf(rad), cosf(rad)) }
+            (crate::libm_math::sinf(rad), crate::libm_math::cosf(rad))
         }
     }
 

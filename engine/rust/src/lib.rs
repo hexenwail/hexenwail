@@ -85,6 +85,34 @@ pub(crate) mod libm_math {
         // SAFETY: libm's cos accepts every f64, including NaNs and infinities.
         unsafe { cos(x) }
     }
+
+    #[inline]
+    pub fn exp(x: f64) -> f64 {
+        extern "C" { fn exp(x: f64) -> f64; }
+        // SAFETY: libm's exp accepts every f64, including NaNs and infinities.
+        unsafe { exp(x) }
+    }
+
+    #[inline]
+    pub fn sqrtf(x: f32) -> f32 {
+        extern "C" { fn sqrtf(x: f32) -> f32; }
+        // SAFETY: libm's sqrtf accepts every f32, including NaNs and infinities.
+        unsafe { sqrtf(x) }
+    }
+
+    #[inline]
+    pub fn sinf(x: f32) -> f32 {
+        extern "C" { fn sinf(x: f32) -> f32; }
+        // SAFETY: libm's sinf accepts every f32, including NaNs and infinities.
+        unsafe { sinf(x) }
+    }
+
+    #[inline]
+    pub fn cosf(x: f32) -> f32 {
+        extern "C" { fn cosf(x: f32) -> f32; }
+        // SAFETY: libm's cosf accepts every f32, including NaNs and infinities.
+        unsafe { cosf(x) }
+    }
 }
 
 // engine/h2shared/protocol.h: server-to-client opcodes shared across H2 and HW.
