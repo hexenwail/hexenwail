@@ -135,18 +135,15 @@ extern "C" {
     #[cfg(not(feature = "hwsv_target"))]
     fn LOG_Init(p: *mut QuakeParmsC);
     fn CON_Printf(flags: u32, fmt: Str, ...);
-    fn COM_ValidateByteorder();
     fn Sys_Error(fmt: Str, ...) -> !;
-    #[cfg(not(feature = "sv_main_hw"))]
-    fn SV_Frame(dt: f32);
-    #[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
-    fn NET_CheckReadTimeout(sec: c_long, usec: c_long) -> c_int;
 }
 #[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
-use crate::libc_ffi::{Host_Frame, Host_Init, Sys_CheckSDL};
+use crate::libc_ffi::{COM_ValidateByteorder, Host_Frame, Host_Init, Sys_CheckSDL};
 #[cfg(not(feature = "sv_main_hw"))]
-use crate::libc_ffi::SV_Init;
+use crate::libc_ffi::{SV_Frame, SV_Init};
+#[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
+use crate::libc_ffi::NET_CheckReadTimeout;
 
 // A path from the ANSI environment or basedir fallback may not be UTF-8.
 // Only retry a decoding error, never a short destination (#647).
