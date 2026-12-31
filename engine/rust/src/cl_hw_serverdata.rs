@@ -496,6 +496,9 @@ pub struct CommandFields {
     missiles: *mut [crate::cl_packed_hw::Missile; crate::cl_packed_hw::CAPACITY],
     missile_count: *mut c_int,
     baselines: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
+    entities: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::ENTITIES],
+    entity_sequence: *mut c_int,
+    incoming_sequence: *const c_int,
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -503,7 +506,7 @@ pub struct CommandFields {
 ///
 /// # Safety
 /// The packet thread owns MSG and all disjoint live fields, including the
-/// initialized baseline table and packed pools with counts in 0..=32. The
+/// initialized entity and baseline tables and packed pools with counts in 0..=32. The
 /// address table stays valid across callbacks. Use the selected packet size.
 #[cfg(feature = "cl_entities_hw")]
 #[no_mangle]
@@ -541,6 +544,10 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 32 => (*settings).cdtrack = MSG_ReadByte(),
                 43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),
+                command @ (47 | 48) => crate::cl_entities_hw::HWCL_ReadPacketEntities(
+                    &mut *fields.entities, &*fields.baselines, &mut *fields.entity_sequence,
+                    *fields.incoming_sequence, (command == 48) as c_int, &mut *fields.clock, *fields.now,
+                ),
                 command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
                 65 => { read_name(&raw mut (*settings).midi_name); }
                 67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
