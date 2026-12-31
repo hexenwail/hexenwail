@@ -244,7 +244,7 @@ use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::sv_artifacts as inventory;
 use crate::world_hull::facts;
-use crate::libc_ffi::{EDICT_NUM, Mod_LeafPVS, PR_GetString, Sys_Error};
+use crate::libc_ffi::{EDICT_NUM, Mod_LeafPVS, PR_GetString, SV_Error, Sys_Error};
 
 /// sv_ents.c's `MAX_MISSILES`: the length of each of the three lists.
 const MAX_MISSILES: usize = 32;
@@ -527,8 +527,6 @@ extern "C" {
     static sv_ravenmodel: c_int;
     static sv_raven2model: c_int;
 
-    /// engine/hexenworld/server/host.h, FUNC_NORETURN.
-    fn SV_Error(fmt: *const c_char, ...) -> !;
 
     // slice G2
     fn ED_NumFieldDefs() -> c_int;

@@ -289,8 +289,6 @@ crate::vm_import!(all(feature = "sv_phys_move", feature = "world_trace_hw"), sv_
 
 extern "C" {
     static SvSpawnHw_TargetFacts: TargetFacts;
-    #[cfg(not(feature = "vm_callbacks"))]
-    fn SV_Error(fmt: *const c_char, ...) -> !;
     #[cfg(feature = "vm_callbacks")]
     fn VM_RecordHostError(fmt: *const c_char, ...);
     // The checked C providers return null after recording a fatal error.
@@ -307,7 +305,7 @@ extern "C" {
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
 }
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_SetEngineString, q_snprintf, strcmp};
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, memset, Mod_ForName, Mod_LeafPVS, PR_GetString, PR_SetEngineString, q_snprintf, strcmp, SV_Error};
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
     // SAFETY: the linked C target provides an immutable, layout-matched
