@@ -27,9 +27,9 @@ const OPEN_FLAGS: c_int = if cfg!(any(windows, target_os = "solaris", target_os 
 } else {
     0x241 // Linux and Emscripten
 };
+use crate::libc_ffi::COM_CheckParm;
 
 extern "C" {
-    fn COM_CheckParm(arg: *const c_char) -> c_int;
     fn Sys_DateTimeString(buf: *mut c_char) -> *mut c_char;
     fn Sys_PrintTerm(text: *const c_char);
     static HW_SysPlatform: *const c_char;
