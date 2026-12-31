@@ -244,6 +244,7 @@ use crate::c_cast::{cvt_c, cvt_c_f64, cvt_c_long};
 use crate::sv_appearance::{entalpha_encode, light_byte, percent_byte};
 use crate::sv_artifacts as inventory;
 use crate::world_hull::facts;
+use crate::libc_ffi::Sys_Error;
 
 /// sv_ents.c's `MAX_MISSILES`: the length of each of the three lists.
 const MAX_MISSILES: usize = 32;
@@ -531,7 +532,6 @@ extern "C" {
     fn SV_Error(fmt: *const c_char, ...) -> !;
 
     // slice G2
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn ED_NumFieldDefs() -> c_int;
     fn ED_FieldDefAt(i: c_int) -> *mut u8;
     fn PR_GetString(num: c_int) -> *const c_char;

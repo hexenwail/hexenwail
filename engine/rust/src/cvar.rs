@@ -326,6 +326,7 @@ extern "C" {
     fn strtod(s: *const c_char, endptr: *mut *mut c_char) -> f64;
 
 }
+#[cfg(feature = "cvar")]
 use crate::libc_ffi::fprintf;
 //============================================================================
 // the ported state
