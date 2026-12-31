@@ -23,6 +23,12 @@ qboolean Game_ClassAvailable (int id);
 int Game_ArmorClass (int id, float amulet, float bracer, float breastplate, float helmet);
 int Game_ManaHeight (int mana, int maximum);
 int Game_RingWidth (float health); /* -1 hides the icon; zero still draws it */
+
+typedef struct { int index[2]; } ability_lines_t;
+typedef struct { int count, advance; } ability_label_t;
+ability_lines_t Game_AbilityLines (int base, int player_class, int flags, int strings);
+ability_label_t Game_AbilityLabel (const char *text);
+
 /* A negative page count disables software page caching. */
 typedef struct { int updates, redraw, mini, expanded; } hud_frame_t;
 hud_frame_t Game_HudFrame (float height, float top, int viewsize, int menu, int updates, int pages);
