@@ -217,6 +217,29 @@ pub extern "C" fn Game_PuzzleLayout(piece: c_int, overlay: c_int, label_bytes: c
 }
 
 #[repr(C)]
+pub struct FragLayout {
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    rows: c_int,
+}
+
+#[no_mangle]
+pub extern "C" fn Game_FragLayout(
+    mode: c_int, width: c_int, height: c_int, bar_top: c_int, players: c_int,
+) -> FragLayout {
+    if mode == 0 {
+        // The original loop stops before a row whose bottom touches the edge.
+        let y = 62;
+        let capacity = (height - y - 1).max(0) / 10;
+        FragLayout { x: 80 + ((width - 320) >> 1), y, width: 40, rows: players.min(capacity) }
+    } else {
+        let (y, capacity) = if mode == 1 { (46, 8) } else { (height - bar_top, 4) };
+        FragLayout { x: 10, y, width: 28, rows: players.min(capacity) }
+    }
+}
+
+#[repr(C)]
 pub struct InventoryCursor {
     selected: c_int,
     start: c_int,

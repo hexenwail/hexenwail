@@ -259,6 +259,28 @@ static void PuzzleLayout (void)
 	}
 }
 
+static void FragLayout (void)
+{
+	for (int players = 0; players <= MAX_SCOREBOARD_SLOTS; players++)
+	{
+		for (int height = 60; height <= 400; height++)
+		{
+			int rows = 0;
+			frag_layout_t full = Game_FragLayout (0, 641, height, 46, players);
+			for (int y = 62; rows < players && y + 10 < height; y += 10)
+				rows++;
+			CHECK (full.rows == rows && full.y == 62);
+			CHECK (full.x == 240 && full.width == 40);
+		}
+		frag_layout_t upper = Game_FragLayout (1, 320, 200, 46, players);
+		frag_layout_t lower = Game_FragLayout (2, 640, 480, 46, players);
+		CHECK (upper.x == 10 && upper.y == 46 && upper.width == 28);
+		CHECK (lower.x == 10 && lower.y == 434 && lower.width == 28);
+		CHECK (upper.rows == q_min (players, 8));
+		CHECK (lower.rows == q_min (players, 4));
+	}
+}
+
 int main (void)
 {
 	Armor ();
@@ -269,6 +291,7 @@ int main (void)
 	InventoryOrder ();
 	ActiveEffects ();
 	PuzzleLayout ();
+	FragLayout ();
 	gameflags = GAME_OLD_DEMO;
 	CHECK (Game_SetupClass (CLASS_CRUSADER) == CLASS_PALADIN);
 	CHECK (Game_NextClass (CLASS_PALADIN, 1, Game_ClassLimit (true)) == CLASS_ASSASSIN);
