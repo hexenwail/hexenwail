@@ -2764,6 +2764,14 @@ static void player_view_baseline (void)
 	cl.viewentity = old_view;
 }
 
+static int list_cancellations, interrupt_list;
+
+int Host_TryHWCancelDownload (void)
+{
+	list_cancellations++;
+	return interrupt_list ? 3 : 0;
+}
+
 static void precache_lists (void)
 {
 	char names[4][MAX_QPATH] = {"reserved", "", "", "guard"};
@@ -2801,21 +2809,25 @@ static void precache_lists (void)
 	fields.protocol = &protocol;
 	fields.servercount = &server;
 	fields.models_dirty = &dirty;
-	fields.list_end = &end;
 	fields.reliable = &queue;
+	interrupt_list = 1;
+	packet_begin (legacy, sizeof(legacy));
+	assert (HWCL_TryNextCommand (sizeof(legacy), &fields, &command) == 3);
+	assert (command == -1 && sounds_count == 1 && list_cancellations == 1 && MSG_ReadByte () == svc_nop);
+	interrupt_list = 0;
 	packet_begin (legacy, sizeof(legacy));
 	assert (!HWCL_TryNextCommand (sizeof(legacy), &fields, &command));
-	assert (command == HW_SVC_SOUNDLIST && end == 3 && sounds_count == 1 && !dirty);
+	assert (command == HW_SVC_SOUNDLIST && sounds_count == 3 && list_cancellations == 2 && !dirty);
 	assert (!queue.cursize && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
 	protocol = 26;
 	packet_begin (chunk, sizeof(chunk));
 	assert (!HWCL_TryNextCommand (sizeof(chunk), &fields, &command));
-	assert (command == HW_SVC_SERVERDATA && !end && !dirty && !strcmp(names[2], "x"));
+	assert (command == HW_SVC_SERVERDATA && list_cancellations == 2 && !dirty && !strcmp(names[2], "x"));
 	server = 42;
 	chunk[0] = HW_SVC_MODELLIST;
 	packet_begin (chunk, sizeof(chunk));
 	assert (!HWCL_TryNextCommand (sizeof(chunk), &fields, &command));
-	assert (command == HW_SVC_SERVERDATA && !end && msg_readcount == sizeof(chunk));
+	assert (command == HW_SVC_SERVERDATA && models_count == 1 && msg_readcount == sizeof(chunk));
 	static const byte requests[] = "\004soundlist 7 9\0\004modellist 42 9";
 	assert (queue.cursize == sizeof(requests) && !memcmp (data, requests, sizeof(requests)));
 	assert (dirty && !msg_badread);
@@ -2824,7 +2836,7 @@ static void precache_lists (void)
 	dirty = 0;
 	packet_begin (full, sizeof(full));
 	assert (!HWCL_TryNextCommand (sizeof(full), &fields, &command));
-	assert (command == HW_SVC_MODELLIST && end == 3 && models_count == 1);
+	assert (command == HW_SVC_MODELLIST && models_count == 3 && list_cancellations == 3);
 	assert (dirty && !queue.cursize && !strcmp(models[2], "x") && MSG_ReadByte () == svc_nop);
 	assert (!strcmp (models[3], "guard") && !models[1][0]);
 	dirty = 0;
@@ -2832,24 +2844,24 @@ static void precache_lists (void)
 	{
 		packet_begin (invalid[i], sizeof(invalid[i]));
 		assert (!HWCL_TryNextCommand (sizeof(invalid[i]), &fields, &command));
-		assert (command == HW_SVC_MODELLIST && end == -1);
+		assert (command == HW_SVC_DISCONNECT && models_count == 3 && list_cancellations == 3);
 		assert (!strcmp (diagnostic, "HexenWorld model list offset out of range.\n"));
 		assert (!dirty && !queue.cursize);
 	}
 	cancel_print = 1;
-	end = 0;
 	invalid[0][0] = HW_SVC_SOUNDLIST;
 	packet_begin (invalid[0], sizeof(invalid[0]));
 	assert (HWCL_TryNextCommand (sizeof(invalid[0]), &fields, &command) == 3);
-	assert (command == -1 && !end && !dirty && !queue.cursize && msg_readcount == sizeof(invalid[0]));
+	assert (command == -1 && list_cancellations == 3 && !dirty && !queue.cursize && msg_readcount == sizeof(invalid[0]));
 	cancel_print = 0;
 	for (int len = 5; len < 12; len++)
 	{
 		packet_begin (chunk, len);
 		dirty = 0;
-		assert (!HWCL_TryNextCommand (len, &fields, &command) && command == -1 && !end);
+		assert (!HWCL_TryNextCommand (len, &fields, &command) && command == -1 && list_cancellations == 3);
 		assert (msg_badread && dirty && !queue.cursize);
 	}
+	sounds_count = 1;
 	memset (longname, 'p', sizeof(longname));
 	longname[MAX_QPATH + 2] = longname[MAX_QPATH + 3] = 0;
 	longname[MAX_QPATH + 4] = svc_nop;

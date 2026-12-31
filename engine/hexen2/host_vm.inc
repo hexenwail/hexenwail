@@ -132,6 +132,10 @@ int Host_TryHWFileExists (const char *name, int *found)
 {
 	HOST_CALLBACK (*found = FS_FileExists (name, NULL));
 }
+int Host_TryHWCancelDownload (void)
+{
+	HOST_CALLBACK (HWCL_CancelDownload ());
+}
 #endif
 int Host_TryAllocEdict (edict_t **out)
 {

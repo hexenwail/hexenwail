@@ -25,6 +25,7 @@ typedef enum {
 	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS = 256, HWCL_CHANGING, HWCL_RECONNECT
 } hwcl_signon_action_t;
 int HWCL_TrySignonCommand (sizebuf_t *message, hwcl_signon_action_t *action);
+void HWCL_CancelDownload (void);
 void HWCL_ResetPrecache (char models[MAX_MODELS][MAX_QPATH], char sounds[MAX_SOUNDS][MAX_QPATH],
 		int *model_count, int *sound_count, int *models_dirty);
 typedef struct {

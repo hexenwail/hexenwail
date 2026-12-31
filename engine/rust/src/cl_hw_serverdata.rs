@@ -708,7 +708,6 @@ pub struct CommandFields {
     protocol: *const c_int,
     servercount: *const c_int,
     models_dirty: *mut c_int,
-    list_end: *mut c_int,
     particle_map: *const crate::cl_parse_h2::ParticleMap,
     transfer: *const Transfer,
     download: *mut DownloadPacket,
@@ -794,14 +793,24 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),
                 command @ (45 | 46) => {
+                    extern "C" { fn Host_TryHWCancelDownload() -> c_int; }
+                    let models = command == 45;
+                    let mut end = 0;
                     let status = HWCL_TryPrecacheList(
-                        &*fields.lists, (command == 45) as c_int, *fields.protocol,
-                        fields.models_dirty, *fields.servercount, fields.reliable, fields.list_end,
+                        &*fields.lists, models as c_int, *fields.protocol,
+                        fields.models_dirty, *fields.servercount, fields.reliable, &mut end,
                     );
                     if status != 0 { return status; }
-                    // Continuations are already queued. C must cancel any active
-                    // download before publishing a new count, or disconnect on error.
-                    if *fields.list_end != 0 {
+                    if end < 0 {
+                        *next = 2; // Disconnect without a second announcement.
+                        return 0;
+                    }
+                    // Continuations are already queued. The old walk owns its
+                    // count until cancellation and partial-file cleanup succeed.
+                    if end > 0 {
+                        let status = Host_TryHWCancelDownload();
+                        if status != 0 { return status; }
+                        *(*fields.lists)[models as usize].count = end;
                         *next = command;
                         return 0;
                     }
@@ -1175,7 +1184,7 @@ pub extern "C" fn HWCL_ResetPrecache(
 pub struct PrecacheList {
     names: *mut [c_char; 64],
     limit: c_int,
-    count: *const c_int,
+    count: *mut c_int,
 }
 
 /// # Safety

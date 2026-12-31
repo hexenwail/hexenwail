@@ -186,20 +186,6 @@ static const hwcl_precache_list_t hwcl_lists[] = {
 	{hwcl_sound_names, MAX_SOUNDS, &hwcl_sound_count},
 	{hwcl_model_names, MAX_MODELS, &hwcl_model_count}
 };
-static int hwcl_list_end;
-
-static void HWCL_FinishPrecacheList (qboolean models, int completed)
-{
-	if (completed < 0)
-	{
-		HWCL_Disconnect ();
-		return;
-	}
-
-	HWCL_CancelDownload ();
-	*hwcl_lists[models].count = completed;
-	HWCL_PrecacheNextDownload (models ? hwcl_dl_model : hwcl_dl_sound);
-}
 
 qboolean HWCL_MountServerDirectory (const char *dir)
 {
@@ -447,7 +433,7 @@ typedef struct {
 	sizebuf_t *reliable;
 	const hwcl_precache_list_t *lists;
 	const int *protocol, *servercount;
-	int *models_dirty, *list_end;
+	int *models_dirty;
 	const byte *particle_map;
 	const hwcl_transfer_t *transfer;
 	hwcl_download_packet_t *download;
@@ -469,7 +455,7 @@ static const hwcl_command_fields_t hwcl_command_fields = {
 	&hwcl_netchan.incoming_acknowledged, &hwcl_result.oldbuttons, &realtime, &hwcl_teleport_until,
 	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST,
 	&hwcl_netchan.message, hwcl_lists, &hwcl_protocol, &hwcl_servercount,
-	&hwcl_packed_models_dirty, &hwcl_list_end, hw_to_h2_particle_map,
+	&hwcl_packed_models_dirty, hw_to_h2_particle_map,
 	&hwcl_transfer, &hwcl_download_packet, HWCL_DOWNLOAD_MAX_BYTES
 };
 
@@ -511,7 +497,7 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_SOUNDLIST:
 		case HW_SVC_MODELLIST:
-			HWCL_FinishPrecacheList (command == HW_SVC_MODELLIST, hwcl_list_end);
+			HWCL_PrecacheNextDownload (command == HW_SVC_MODELLIST ? hwcl_dl_model : hwcl_dl_sound);
 			break;
 		case HWCL_SKINS:
 			HWCL_SkinNextDownload ();

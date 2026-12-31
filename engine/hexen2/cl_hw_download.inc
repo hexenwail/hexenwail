@@ -79,7 +79,7 @@ static void HWCL_DiscardDownload (hwcl_retirement_t why)
 			hwcl_download ? HWCL_RemovePartialDownload : NULL));
 }
 
-static void HWCL_CancelDownload (void)
+void HWCL_CancelDownload (void)
 {
 	HWCL_DiscardDownload (HWCL_CANCEL);
 }
