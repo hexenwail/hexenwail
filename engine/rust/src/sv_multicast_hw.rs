@@ -67,9 +67,8 @@ extern "C" {
     static SvMulticastHw_TargetFacts: TargetFacts;
     static mut clients_multicast: c_uint;
     fn Mod_PointInLeaf(point: *const f32, world: *mut u8) -> *const u8;
-    fn SV_Error(fmt: *const c_char, ...) -> !;
 }
-use crate::libc_ffi::{CON_Printf, NUM_FOR_EDICT};
+use crate::libc_ffi::{CON_Printf, NUM_FOR_EDICT, SV_Error};
 
 const ALL: c_int = 0;
 const PHS: c_int = 1;

@@ -179,10 +179,7 @@ extern "C" {
     fn SV_ModelIndex(name: *const c_char) -> c_int;
 }
 
-extern "C" {
-    fn Host_Error(error: *const c_char, ...) -> !;
-}
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, GetEdictFieldValue, Mod_LeafPVS, PR_GetString};
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, GetEdictFieldValue, Host_Error, Mod_LeafPVS, PR_GetString};
 
 use update::{entity_priority, entity_update_size, frame_extent};
 

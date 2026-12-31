@@ -2434,8 +2434,6 @@ extern "C" {
 }
 
 extern "C" {
-    fn Host_Error(fmt: *const c_char, ...) -> !;
-    fn SV_Error(fmt: *const c_char, ...) -> !;
 }
 
 /// `COPY_READ_BUFSIZE` from quakefs.c:1297.
@@ -3014,7 +3012,7 @@ extern "C" {
 use crate::zone::Z_Strdup;
 use crate::libc_ffi::q_strncasecmp;
 
-use crate::libc_ffi::{COM_CheckParm, CON_Printf, Sys_DoubleTime, Sys_Error, va};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, Host_Error, SV_Error, Sys_DoubleTime, Sys_Error, va};
 
 /// `MAX_GAMEDIRS` from quakefs.c:2240 -- how many subdirectories "game" probes.
 const MAX_GAMEDIRS: usize = 128;

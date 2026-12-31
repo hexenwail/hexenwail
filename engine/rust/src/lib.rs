@@ -232,6 +232,8 @@ pub(crate) mod libc_ffi {
         pub fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut crate::CFile;
         pub fn Mod_ForName(name: *const c_char, crash: c_int) -> *mut u8;
         pub fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
+        pub fn Host_Error(fmt: *const c_char, ...) -> !;
+        pub fn SV_Error(fmt: *const c_char, ...) -> !;
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
