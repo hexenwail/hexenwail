@@ -154,7 +154,7 @@ pub(crate) unsafe fn publish_temp_entity(
 ) -> Option<*mut RenderEntity> {
     // SAFETY: the list and its count are disjoint from each source pool.
     unsafe {
-        crate::cl_tent::publish_visible(
+        crate::cl_visible::append(
             &mut *(&raw mut cl_visedicts), &mut *(&raw mut cl_numvisedicts), build,
         )
     }

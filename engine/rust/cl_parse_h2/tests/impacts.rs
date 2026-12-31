@@ -12,6 +12,7 @@ use std::ptr;
 #[path = "../../src/msg_io.rs"] mod msg_io;
 #[path = "../../src/stream_kind.rs"] mod stream_kind;
 #[path = "../../src/cl_debris.rs"] mod cl_debris;
+#[path = "../../src/cl_visible.rs"] mod cl_visible;
 #[allow(unused_imports)]
 #[path = "../../src/cl_tent.rs"] mod cl_tent;
 

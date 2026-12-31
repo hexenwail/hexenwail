@@ -195,6 +195,7 @@ derived_map() {
 	engine/rust/src/cl_stream.rs            engine/hexen2/cl_tent.notice
 	engine/rust/src/stream_kind.rs          engine/hexen2/cl_tent.notice
 	engine/rust/src/cl_tent.rs              engine/hexen2/cl_tent.notice
+	engine/rust/src/cl_visible.rs           engine/hexen2/cl_tent.notice
 	engine/rust/src/cl_init.rs              engine/hexen2/cl_tent.notice
 	engine/rust/src/cl_stream.rs            engine/h2shared/mathlib.h
 	engine/rust/src/cl_predict_hw.rs        engine/rust/cl_predict_hw/tests/original.inc

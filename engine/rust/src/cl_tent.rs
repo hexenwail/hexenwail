@@ -2499,38 +2499,6 @@ unsafe extern "C" fn tent_live(slot: i32, generation: u32) -> i32 {
     }
 }
 
-// Client effects, streams and HW explosions share a list, not a simulation pool.
-// Never initialize a renderer slot if the list cannot accept it.
-#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
-pub(crate) fn publish_visible<T>(
-    list: &mut [*mut T], count: &mut i32, build: impl FnOnce() -> *mut T,
-) -> Option<*mut T> {
-    let next = list.get_mut(*count as usize)?;
-    let entity = build();
-    *next = entity;
-    *count += 1;
-    Some(entity)
-}
-
-#[cfg(all(test, feature = "engine_storage"))]
-#[test]
-fn mixed_visible_pool_capacity() {
-    let mut child = 1;
-    let mut stream = 2;
-    let mut list = [ptr::null_mut(); 2];
-    let mut count = 0;
-    let child_ptr = ptr::from_mut(&mut child);
-    let stream_ptr = ptr::from_mut(&mut stream);
-    publish_visible(&mut list, &mut count, || child_ptr);
-    publish_visible(&mut list, &mut count, || stream_ptr);
-    assert!(publish_visible(&mut list, &mut count, || panic!("built a rejected stream")).is_none());
-    assert_eq!(count, 2);
-    assert_eq!(list, [child_ptr, stream_ptr]);
-    count = 0;
-    assert_eq!(publish_visible(&mut list, &mut count, || stream_ptr), Some(stream_ptr));
-    assert_eq!(&list[..count as usize], &[stream_ptr]);
-}
-
 #[cfg(feature = "cl_hw_serverdata")]
 #[repr(C)]
 struct ExplosionList {
@@ -2593,7 +2561,7 @@ unsafe extern "C" fn finish_explosion(
         }
         let entries = core::slice::from_raw_parts_mut(list.entries, list.capacity);
         let first = slot.drawn == 0;
-        let published = publish_visible(entries, &mut *list.count, || {
+        let published = crate::cl_visible::append(entries, &mut *list.count, || {
             if first {
                 // Reset the previous tenant's interpolation state exactly once.
                 ptr::write_bytes(entity.cast::<u8>(), 0, list.entity_bytes);

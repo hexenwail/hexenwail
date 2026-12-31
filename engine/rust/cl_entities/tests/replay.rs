@@ -17,6 +17,8 @@ mod stream_kind;
 mod cl_stream;
 #[path = "../../src/cl_debris.rs"]
 mod cl_debris;
+#[path = "../../src/cl_visible.rs"]
+mod cl_visible;
 #[path = "../../src/cl_effect.rs"]
 mod cl_effect;
 include!("../../src/cl_entities.rs");

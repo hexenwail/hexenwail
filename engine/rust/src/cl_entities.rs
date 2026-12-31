@@ -1326,7 +1326,7 @@ unsafe fn relink(
 
 /// # Safety
 /// The actor's current model is null or valid for the target layout.
-/// The frame exclusively owns the count and `capacity` visibility slots.
+/// The frame exclusively owns the count and initialized visibility slots.
 unsafe fn publish(frame: &Frame, index: i32, mut ent: Entity<'_>) {
     *ent.force() = 0;
     if (index == frame.view && frame.chase == 0) || *ent.effects() & NODRAW != 0 { return; }
@@ -1336,12 +1336,14 @@ unsafe fn publish(frame: &Frame, index: i32, mut ent: Entity<'_>) {
         let kind = if model.is_null() { ALIAS } else { unsafe { *model.add(frame.model_type).cast::<i32>() } };
         if h2_cl_visible(frame.renderer, kind, i32::from(*ent.alpha()), ent.draw()) == 0 { return; }
     }
-    // SAFETY: the frame owns the live visible length, disjoint from ent.
-    let count = unsafe { &mut *frame.count };
-    if (0..frame.capacity).contains(count) {
-        // SAFETY: the checked append index fits the caller's visible array.
-        unsafe { frame.visible.add(*count as usize).write(ent.base) };
-        *count += 1;
+    // Empty replay frames may have a null list. Keep renderer filtering
+    // above this check: it also updates the actor's draw flags.
+    if frame.capacity <= 0 { return; }
+    // SAFETY: the frame owns the pointer array and separate count. No
+    // renderer callback runs while either is borrowed.
+    unsafe {
+        let list = core::slice::from_raw_parts_mut(frame.visible, frame.capacity as usize);
+        crate::cl_visible::append(list, &mut *frame.count, || ent.base);
     }
 }
 
