@@ -83,10 +83,8 @@ extern "C" {
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
-use crate::libc_ffi::COM_CheckParm;
+use crate::libc_ffi::{COM_CheckParm, Sys_Error};
 extern "C" {
-    /// engine/h2shared/common.h, FUNC_NORETURN.
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
 
     /// The real function behind the Con_Printf / Con_DPrintf macros.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
