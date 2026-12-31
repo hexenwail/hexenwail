@@ -409,6 +409,14 @@ pub(crate) mod libc_ffi {
         pub static mut fs_gamedir_nopath: [c_char; crate::shared_consts::MAX_QPATH];
         pub static mut com_token: [c_char; 1024];
         pub static mut sv_player: *mut u8;
+        #[cfg(feature = "cvar")]
+        pub static mut developer: crate::cvar::CvarC;
+        #[cfg(feature = "cvar")]
+        pub static mut skill: crate::cvar::CvarC;
+        #[cfg(feature = "cvar")]
+        pub static mut randomclass: crate::cvar::CvarC;
+        #[cfg(feature = "cvar")]
+        pub static mut hostname: crate::cvar::CvarC;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;

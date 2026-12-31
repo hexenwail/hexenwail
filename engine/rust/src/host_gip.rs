@@ -38,7 +38,7 @@ use crate::{host_restart::old_svtime, host_rules::skill};
 const LISTEN: i32 = (!cfg!(feature = "h2ded_target")) as i32;
 const FL_ARCHIVE_OVERRIDE: i32 = 1 << 20;
 
-use crate::libc_ffi::{com_token, CON_Printf, EDICT_NUM, fflush, PR_GetString, PR_SetEngineString, q_snprintf, SCR_EndLoadingPlaque};
+use crate::libc_ffi::{com_token, skill, CON_Printf, EDICT_NUM, fflush, PR_GetString, PR_SetEngineString, q_snprintf, SCR_EndLoadingPlaque};
 #[cfg(not(feature = "cvar"))]
 use crate::libc_ffi::Cvar_SetValue;
 #[cfg(not(feature = "sv_main_connect"))]
@@ -50,8 +50,6 @@ extern "C" {
     fn SV_SpawnServer(name: *const c_char, spot: *const c_char);
     #[cfg(not(feature = "world_link"))]
     fn SV_LinkEdict(ent: *mut Edict, touch: i32);
-    #[cfg(not(feature = "engine_storage"))]
-    static mut skill: crate::cvar::CvarC;
     #[cfg(not(feature = "engine_storage"))]
     static old_svtime: f64;
     #[cfg_attr(not(feature = "engine_storage"), link_name = "save_token")]
