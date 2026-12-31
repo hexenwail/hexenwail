@@ -159,7 +159,7 @@ for target in hexenwail h2ded hwsv; do
                        VM_TryLoadCSQC csqc_active csqc_builtins cl_nocsqc \
                        CL_ClearTEnts CL_UpdateTEnts \
                        CL_TryParseTEnt CL_TryParseTEntType CL_TryPrecacheTEntSounds cl_truelightning \
-                       HWCL_TryReadFixedEffect \
+                       HWCL_TryParseTempEntity \
                        HWCL_StepPuff \
                        CL_ClearEffects \
                        CL_TryParseEffect CL_TryParseHWEffect CL_EndEffect CL_EffectMissileEntity CL_TryUpdateEffects \
@@ -195,7 +195,6 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_RequestSignon HWCL_ChannelFrame HWCL_ProcessPacket HWCL_SendDrop \
                        HWCL_TryLoadSounds HWCL_TryLoadModels \
                        HWCL_NextCommand HWCL_ReadSignonCommand HWCL_ResetPrecache HWCL_ReadPrecacheList HWCL_ReadMoveVar \
-                       HWCL_TryReadBeam \
                        HWCL_TryStepChunk \
                        HWCL_RetireDownload \
                        HWCL_DownloadNameLength HWCL_BuildDownloadRequest HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_DownloadProgress \
@@ -207,8 +206,6 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
                        HWCL_TryGrenadeSound HWCL_TryGrenadePieces \
                        HWCL_TryMeteorWave HWCL_TryStepMeteor \
-                       HWCL_TEntRoute \
-                       HWCL_TryReadImpact \
                        HWCL_StepShot \
                        HWCL_Camera HWCL_ApplyCamera HWCL_TryPlayerInfo \
                        HWCL_ResolvePackedModels HWCL_ProjectFlyers HWCL_BeginPackedMessage HWCL_PreparePackedFrame \

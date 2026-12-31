@@ -495,6 +495,9 @@ extern int HWCL_TryPrecacheTEntSounds (void);
 extern int HWCL_TrySoundChan (int channel, int id, vec3_t pos);
 extern sfx_t *hwcl_tent_sfx[HWS_COUNT];
 
+typedef struct { int route, size; } hwte_plan_t;
+extern hwte_plan_t HWCL_TEntRoute (int type, int world_loaded);
+
 static int fixed_size (int type)
 {
 	return HWCL_TEntRoute (type, true).size;
@@ -2015,11 +2018,10 @@ static void test_effects (void)
 		begin (HWTE_LINE_EXPLOSION);
 		put_coord3 (0, 0, 0);
 		put_coord3 (80, 0, 0);
-		(void)MSG_ReadByte ();
 		puff_roll = high ? RAND_MAX : 0;
 		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
-		int status = HWCL_TEntEffect (HWTE_LINE_EXPLOSION, 1.0, draw_puff, AngleVectors);
+		int status = HWCL_ReadTempEntity (1.0, draw_puff, AngleVectors).status;
 		expect (!status && live_explosions () == 2, "line lifetime pair", high);
 		for (n = 0; n < 2; ++n)
 		{
@@ -2136,7 +2138,6 @@ static void test_effects (void)
 		int type = bolts == 10 ? HWTE_LIGHTNINGEXPLODE : HWTE_LIGHTNING_HAMMER;
 		reset_world ();
 		begin (type);
-		(void)MSG_ReadByte (); /* dispatch already consumed the type */
 		put_short (17);
 		if (bolts == 10)
 			for (int axis = 0; axis < 3; ++axis)
@@ -2147,7 +2148,7 @@ static void test_effects (void)
 		burst_count = 0;
 		srand (42);
 		capture_burst = 1;
-		int status = HWCL_TEntEffect (type, cl.time, rand, AngleVectors);
+		int status = HWCL_ReadTempEntity (cl.time, rand, AngleVectors).status;
 		capture_burst = 0;
 		int next = rand ();
 		srand (42);
@@ -4197,8 +4198,7 @@ static void test_effects (void)
 		put_short (times[clock]);
 		put_short ((unsigned)times[clock] >> 16);
 		srand (42);
-		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
-				!HWCL_TEntEffect (HWTE_POWERFLAME, 1.25, rand, spiral_vectors) &&
+		expect (!HWCL_ReadTempEntity (1.25, rand, spiral_vectors).status &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
 		capture_pending_flame ();
@@ -5070,10 +5070,9 @@ static void check_debris (void)
 		put_bytes (12, 0);
 		put_byte (cases[i].material);
 		put_byte (1);
-		(void)MSG_ReadByte ();
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
-		int status = HWCL_TEntEffect (HWTE_CHUNK, cl.time, draw_debris, AngleVectors);
+		int status = HWCL_ReadTempEntity (cl.time, draw_debris, AngleVectors).status;
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
 			piece->skin == cases[i].skin && piece->flags == cases[i].flags &&

@@ -94,29 +94,32 @@ struct TentPlan {
     size: i32,
 }
 
-// Only identical payloads can enter the H2 decoder. In particular HW gunshot
-// carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TEntRoute"]
-extern "C" fn tent_route(wire: i32, world_loaded: i32) -> TentPlan {
-    // Negative routes select HW readers in cl_hw_tent.inc.
+impl TentPlan {
     const TABLE: i32 = -1;
     const IMPACT: i32 = -2;
     const BEAM: i32 = -3;
     const UNKNOWN: i32 = -4;
     const SKIP: i32 = -5;
+}
+
+// Only identical payloads can enter the H2 decoder. In particular HW gunshot
+// carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
+#[cfg(feature = "cl_hw_serverdata")]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_TEntRoute")]
+extern "C" fn tent_route(wire: i32, world_loaded: i32) -> TentPlan {
     let size = i32::from(HW_FIXED_SIZE.get(wire as usize).copied().unwrap_or(0));
     let route = match wire {
         SPIKE | SUPER | EXPLODE | WIZ | KNIGHT | LIGHTNING1 | LIGHTNING2 | LIGHTNING3
         | LAVA_SPLASH | TELEPORT_SPLASH | stream::CHAIN..=stream::FAMINE => wire,
         62 => stream::SMALL,
-        GUN | TAR | BLOOD | LIGHTNING_BLOOD => IMPACT,
-        45 | 81 => BEAM,
-        _ if size == 0 => UNKNOWN,
+        GUN | TAR | BLOOD | LIGHTNING_BLOOD => TentPlan::IMPACT,
+        45 | 81 => TentPlan::BEAM,
+        _ if size == 0 => TentPlan::UNKNOWN,
         // Between serverdata and model loading there is no world to trace.
         // Consume the fixed payload without spawning effects in the next map.
-        _ if world_loaded == 0 => SKIP,
-        _ => TABLE,
+        _ if world_loaded == 0 => TentPlan::SKIP,
+        _ => TentPlan::TABLE,
     };
     TentPlan { route, size }
 }
@@ -141,12 +144,71 @@ pub(crate) fn sunstaff_trail(source: &mut Vec3, dest: &Vec3) {
     unsafe { R_SunStaffTrail(source, dest) };
 }
 
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+#[repr(C)]
+struct TentResult {
+    wire: i32,
+    route: i32,
+    status: i32,
+    size: i32,
+    consumed: i32,
+}
+
+/// # Safety
+/// Own the active MSG cursor and live client callbacks. Host exits and H2
+/// delegation must run in C only after this frame returns.
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+#[export_name = "HWCL_TryParseTempEntity"]
+unsafe extern "C" fn try_parse_temp_entity<'a>(
+    world: i32, now: f64, dt: f64, unit: f64, skin_count: i32, draw: extern "C" fn() -> i32,
+    normalize: extern "C" fn(&mut Vec3) -> f32,
+    sincos: extern "C" fn(f32, &mut f32, &mut f32),
+    vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
+    light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
+    empty: extern "C" fn(&mut Vec3) -> i32,
+    muzzle: extern "C" fn(i32, *mut ExplosionRecord),
+) -> TentResult {
+    use crate::msg_io::msg_readcount;
+    // SAFETY: one reader at a time owns the packet. No cursor borrow spans
+    // callbacks. A cancelled host call must not trigger further reads.
+    unsafe {
+        let wire = byte();
+        let TentPlan { route, size } = tent_route(wire, world);
+        let mut result = TentResult { wire, route, size, status: 0, consumed: 0 };
+        if msg_badread != 0 {
+            result.wire = -1;
+            result.route = TentPlan::UNKNOWN;
+            return result;
+        }
+        match route {
+            TentPlan::IMPACT => result.status = try_read_impact(wire),
+            TentPlan::BEAM => result.status = try_read_beam(wire, world, draw, now),
+            TentPlan::TABLE | TentPlan::SKIP => {
+                if route == TentPlan::TABLE {
+                    let start = msg_readcount;
+                    result.status = try_read_fixed_effect(wire, now, dt, unit, skin_count,
+                        draw, normalize, sincos, vectors, light, empty, muzzle);
+                    if result.status != 0 { return result; }
+                    result.consumed = msg_readcount - start;
+                }
+                // Drain pre-world payloads and any unread fixed tail. Never
+                // consume a partial field after a failed scalar read.
+                for _ in result.consumed..size {
+                    if msg_badread != 0 { break; }
+                    byte();
+                }
+            }
+            _ => (), // H2 owns shared layouts; unknown types have no known size.
+        }
+        result
+    }
+}
+
 /// # Safety
 /// Dispatch a fixed-layout HW type with the client MSG cursor, world and
 /// renderer live. Host callbacks must return normally through this frame.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_TryReadFixedEffect"]
-unsafe extern "C" fn try_read_fixed_effect<'a>(
+unsafe fn try_read_fixed_effect<'a>(
     kind: i32, now: f64, dt: f64, unit: f64, skin_count: i32, draw: extern "C" fn() -> i32,
     normalize: extern "C" fn(&mut Vec3) -> f32,
     sincos: extern "C" fn(f32, &mut f32, &mut f32),
@@ -3155,8 +3217,7 @@ unsafe fn message_point() -> Vec3 {
 /// # Safety
 /// The client parser owns the active MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadBeam"]
-unsafe extern "C" fn try_read_beam(
+unsafe fn try_read_beam(
     kind: i32, has_world: i32, draw: extern "C" fn() -> i32, now: f64,
 ) -> i32 {
     // SAFETY: no host callbacks run until the endpoint list is complete.
@@ -3245,8 +3306,7 @@ fn read_impact(
 /// Own the MSG cursor and packet on the renderer thread with live particle
 /// and decal pools. The mixer must not retain the local position.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadImpact"]
-unsafe extern "C" fn try_read_impact(kind: i32) -> i32 {
+unsafe fn try_read_impact(kind: i32) -> i32 {
     let mut pos = [0.0; 3];
     // SAFETY: decode synchronously on the same cursor as the type byte.
     let count = read_impact(kind, &mut pos, Some(|| unsafe { byte() }), |out| unsafe {

@@ -450,21 +450,19 @@ _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
-extern int HWCL_TryReadFixedEffect (int type, double now, double dt, double unit,
+extern hwte_result_t HWCL_TryParseTempEntity (int world, double now, double dt, double unit,
 		int skin_count, int (*draw)(void), float (*normalize)(vec3_t),
 		void (*sincos_deg)(float, float *, float *),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*light)(int),
 		int (*empty)(vec3_t), void (*muzzle)(int, hwcl_explosion_t *));
 
-static int HWCL_TEntEffect (int type, double now, int (*draw)(void),
+static hwte_result_t HWCL_ReadTempEntity (double now, int (*draw)(void),
 		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t))
 {
-	return HWCL_TryReadFixedEffect (type, now, host_frametime, 1.0 / RAND_MAX,
+	return HWCL_TryParseTempEntity (cl.worldmodel != NULL, now, host_frametime, 1.0 / RAND_MAX,
 			HWCL_MAX_MODEL_SKIN, draw, HWCL_NormalizeFast, q_sincosdeg,
 			vectors, CL_AllocDlight, HWCL_TEntEmpty, HWCL_TEntMuzzle);
 }
-
-extern int HWCL_TryReadBeam (int type, int has_world, int (*draw)(void), double now);
 
 /* ------------------------------------------------------------------ */
 /* per frame                                                           */
