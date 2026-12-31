@@ -30,10 +30,9 @@ extern "C" {
     fn SDL_GL_GetProcAddress(name: Str) -> Proc;
     fn SDL_GL_GetCurrentContext() -> Handle;
     fn SDL_GL_ExtensionSupported(name: Str) -> bool;
-    fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, size: usize, path: Str) -> *mut c_char;
-    fn Sys_FileType(path: Str) -> c_int;
     static mut glGetString_fp: Proc;
 }
+use crate::libc_ffi::{FS_MakePath_BUF, Sys_FileType};
 
 #[forbid(unsafe_code)]
 pub(crate) fn bare_name(name: &[u8]) -> bool {

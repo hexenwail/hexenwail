@@ -43,15 +43,9 @@ use crate::libc_ffi::{CON_Printf, EDICT_NUM, fflush, PR_GetString, PR_SetEngineS
 use crate::libc_ffi::Cvar_SetValue;
 #[cfg(not(feature = "sv_main_connect"))]
 use crate::libc_ffi::SV_ModelIndex;
+#[cfg(not(feature = "quakefs"))]
+use crate::libc_ffi::FS_MakePath_BUF;
 extern "C" {
-    #[cfg(not(feature = "quakefs"))]
-    fn FS_MakePath_BUF(
-        base: i32,
-        error: *mut i32,
-        buf: *mut c_char,
-        size: usize,
-        name: *const c_char,
-    ) -> *mut c_char;
     #[cfg(not(feature = "sv_main_spawn"))]
     fn SV_SpawnServer(name: *const c_char, spot: *const c_char);
     #[cfg(not(feature = "world_link"))]

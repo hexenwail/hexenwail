@@ -190,9 +190,9 @@ mod wire {
 }
 
 extern "C" {
-    fn MSG_ReadByte() -> i32;
     static mut msg_badread: i32;
 }
+use crate::libc_ffi::MSG_ReadByte;
 
 // The client thread owns the frame pool (used in 0..=32) and the active
 // reader. MSG_ReadByte never calls back or accesses the presentation pool.
