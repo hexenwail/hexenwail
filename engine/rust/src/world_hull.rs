@@ -141,8 +141,8 @@ extern "C" {
     fn World_SvModels() -> *mut *mut u8;
     #[cfg(any(not(feature = "world_trace_hw"), feature = "world_link"))]
     pub(crate) fn World_SvEdicts() -> *mut u8;
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
+use crate::libc_ffi::CON_Printf;
 
 #[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::Sys_Error;

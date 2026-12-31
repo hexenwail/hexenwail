@@ -180,7 +180,7 @@ extern "C" {
     fn SV_GetLevelname() -> *const c_char;
     fn SV_ParseWorldspawnSky();
 }
-use crate::libc_ffi::{q_snprintf, q_strncasecmp, strncmp, va};
+use crate::libc_ffi::{CON_Printf, q_snprintf, q_strncasecmp, strncmp, va};
 #[cfg(feature = "world_link")]
 use crate::world_link::SV_ClearWorld;
 #[cfg(not(feature = "world_link"))]
@@ -212,7 +212,6 @@ extern "C" {
     static mut developer: CvarC;
     static mut max_temp_edicts: CvarC;
     static mut randomclass: CvarC;
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
     fn Host_TryLoadModel(name: *const c_char, model: *mut *mut u8) -> c_int;
     #[cfg(not(feature = "engine_storage"))]

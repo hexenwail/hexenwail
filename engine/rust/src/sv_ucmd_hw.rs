@@ -309,7 +309,6 @@ crate::vm_import!(feature = "sv_user_hw", sv_user_hw::replay_commands,
 
 extern "C" {
     static SvUcmdHw_TargetFacts: TargetFacts;
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn SV_ClientPrintf(cl: *mut u8, level: c_int, fmt: *const c_char, ...);
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
@@ -325,7 +324,7 @@ extern "C" {
     #[cfg(feature = "vm_callbacks")]
     fn SV_TrySendEffect(sb: *mut SizeBufC, idx: c_int) -> c_int;
 }
-use crate::libc_ffi::{abort, va};
+use crate::libc_ffi::{abort, CON_Printf, va};
 // Only this table is immutable. Its pointees are live C storage, not
 // references: callbacks may change host_client, sv_player and QC globals.
 #[inline(always)]
