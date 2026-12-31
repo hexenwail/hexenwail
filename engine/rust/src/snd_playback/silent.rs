@@ -13,11 +13,11 @@ use crate::{
     cvar::{CvarC, Cvar_RegisterVariable, Cvar_SetQuick},
 };
 use core::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{c_void, CStr},
     ptr,
 };
 
-type Text = *const c_char;
+use crate::Text;
 extern "C" {
     fn CON_Printf(flags: u32, format: Text, ...);
     static developer: CvarC;

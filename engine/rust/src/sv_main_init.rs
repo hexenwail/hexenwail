@@ -201,7 +201,7 @@ const HW_VERSION_NUM: c_int = include!(concat!(env!("OUT_DIR"), "/version_num.rs
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_inv.rs
 /// spell it so the crate's declarations of the same functions agree.
-type CFile = c_void;
+use crate::CFile;
 
 /// `qboolean`'s true.
 const TRUE: c_int = 1;

@@ -16,7 +16,7 @@ use crate::sizebuf::SizeBufC;
 use core::{ffi::{c_char, CStr}, ptr};
 
 use crate::Vec3;
-type Text = *const c_char;
+use crate::Text;
 
 #[cfg(any(feature = "mathlib", feature = "world_trace"))]
 use crate::mathlib::anglemod;

@@ -17,7 +17,7 @@ use core::ffi::{c_char, c_void, CStr};
 use core::ptr::{null, null_mut};
 
 type Handle = *mut c_void;
-type Text = *const c_char;
+use crate::Text;
 macro_rules! cvars {
     ($($name:ident),+ $(,)?) => { extern "C" { $(static mut $name: CvarC;)+ } };
 }

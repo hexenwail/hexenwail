@@ -8,7 +8,7 @@
 
 #![forbid(unsafe_code)]
 
-use core::ffi::{c_int, c_long, c_void};
+use core::ffi::{c_int, c_long};
 
 /// `fshandle_t` from quakefs.h.
 #[repr(C)]
@@ -22,4 +22,4 @@ pub struct FSHandleC {
 }
 
 /// `FILE` is opaque to the port: it is only ever passed to libc.
-pub type CFile = c_void;
+pub use crate::CFile;

@@ -26,7 +26,7 @@ use core::{
     sync::atomic::{AtomicI32, Ordering},
 };
 
-type Text = *const c_char;
+use crate::Text;
 
 extern "C" {
     static host_parms: *mut QuakeParmsC;

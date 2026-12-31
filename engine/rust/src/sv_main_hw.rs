@@ -1269,7 +1269,7 @@ extern "C" {
 
 /// The C library's `FILE`, opaque, spelled as cmd.rs and sv_main_init.rs
 /// spell it so the crate's declarations of the same functions agree.
-type CFile = c_void;
+use crate::CFile;
 
 pub use crate::NetAdrC;
 

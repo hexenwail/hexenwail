@@ -22,7 +22,7 @@ use core::ffi::{c_char, c_void, CStr};
 use core::ptr::{self, null, null_mut};
 use core::sync::atomic::{AtomicI32, Ordering};
 
-type Text = *const c_char;
+use crate::Text;
 type Handle = *mut c_void;
 
 extern "C" {

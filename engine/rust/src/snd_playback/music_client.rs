@@ -17,7 +17,7 @@ use super::*;
 use crate::{cvar::CvarC, quakefs::FSHandleC};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
-type Text = *const c_char;
+use crate::Text;
 use super::midi::*;
 
 // snd_codec.h. Only the type at the head of snd_codec_t is read here.

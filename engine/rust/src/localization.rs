@@ -18,7 +18,7 @@ use core::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr};
 use core::mem::{size_of, zeroed};
 use core::ptr::{self, null, null_mut};
 
-type Text = *const c_char;
+use crate::Text;
 type GetArg = unsafe extern "C" fn(c_int, *mut c_void) -> Text;
 use crate::print_flags::PRINT_DEVEL;
 use crate::shared_consts::CVAR_ARCHIVE;
