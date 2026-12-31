@@ -85,19 +85,14 @@ static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
 }
 
 extern int HWCL_TrySkinDownloads (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
-		hwcl_transfer_t *transfer, sizebuf_t *message, int *requested, void (*cleanup)(void));
+		hwcl_transfer_t *transfer, sizebuf_t *message, const int *server,
+		void (*cleanup)(void), int (*finish)(sizebuf_t *, int));
 
 static void HWCL_SkinNextDownload (void)
 {
-	int requested;
-
 	Host_Propagate (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation,
-			&hwcl_transfer, &hwcl_netchan.message, &requested,
-			hwcl_download ? HWCL_RemovePartialDownload : NULL));
-	if (requested)
-		return;
-
-	HWCL_FinishSignon ();
+			&hwcl_transfer, &hwcl_netchan.message, &hwcl_servercount,
+			hwcl_download ? HWCL_RemovePartialDownload : NULL, HWCL_TryFinishSignon));
 }
 
 void HWCL_RequestNextDownload (hwcl_dltype_t list)

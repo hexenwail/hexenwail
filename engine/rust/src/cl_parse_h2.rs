@@ -246,31 +246,34 @@ fn next_skin_file(
 
 /// # Safety
 /// The client keeps the optional score table and presentation slots live
-/// throughout the walk, separate from the transfer, queue and result.
+/// throughout the walk, separate from the transfer and reliable queue.
+/// The server count stays live through cleanup. Finish returns checked host status.
 /// Supply the partial stream cleanup callback as for HWCL_TryCancelDownload.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TrySkinDownloads"]
 unsafe extern "C" fn skin_downloads(
     scores: *const [Score; 32], players: *const [Presentation; 32],
-    file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC, requested: *mut i32,
+    file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC, server: *const i32,
     cleanup: Option<unsafe extern "C" fn()>,
+    finish: unsafe extern "C" fn(*mut crate::sizebuf::SizeBufC, i32) -> i32,
 ) -> i32 {
     use crate::cl_hw_serverdata::{announce_skins, HWCL_TryCancelDownload, HWCL_TryCheckDownload};
     // SAFETY: snapshot the cursor before the checked announcement.
-    let result = unsafe {
-        *requested = 0;
-        announce_skins((*file).cursor)
-    };
+    let result = unsafe { announce_skins((*file).cursor) };
     if result != 0 { return result; }
     let mut path = [0; 74];
+    let mut requested = 0;
     // SAFETY: release all table and transfer borrows before each lookup.
     while unsafe { next_skin_file(scores.as_ref(), &*players, &mut *file, &mut path) } != 0 {
         // SAFETY: the terminated stack path stays live through submission.
-        let result = unsafe { HWCL_TryCheckDownload(path.as_ptr().cast(), file, message, requested) };
-        if result != 0 || unsafe { *requested } != 0 { return result; }
+        let result = unsafe { HWCL_TryCheckDownload(path.as_ptr().cast(), file, message, &mut requested) };
+        if result != 0 || requested != 0 { return result; }
     }
     // SAFETY: release all player and transfer borrows before retiring the walk.
-    unsafe { HWCL_TryCancelDownload(file, message, cleanup) }
+    let result = unsafe { HWCL_TryCancelDownload(file, message, cleanup) };
+    if result != 0 { return result; }
+    // SAFETY: sample the live server only after cleanup, without a queue borrow.
+    unsafe { finish(message, *server) }
 }
 
 // Userinfo names a skin, not a file. Keep legacy directories and remove
