@@ -186,9 +186,6 @@ struct TargetFacts {
     all_r: c_int,
 }
 
-/// `FILE`, only ever passed back to libc.
-type File = c_void;
-
 #[cfg(feature = "sv_multicast_hw")]
 use crate::sv_multicast_hw::SV_Multicast;
 #[cfg(not(feature = "sv_multicast_hw"))]
@@ -201,18 +198,11 @@ extern "C" {
     static mut clients_multicast: c_uint;
     fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
-    fn fprintf(stream: *mut File, fmt: *const c_char, ...) -> c_int;
-    fn fscanf(stream: *mut File, fmt: *const c_char, ...) -> c_int;
-    fn fgetc(stream: *mut File) -> c_int;
-    fn ungetc(c: c_int, stream: *mut File) -> c_int;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
 
 /// printsys.h's _PRINT_DEVEL: Con_DPrintf.
 const PRINT_DEVEL: c_uint = 2;
-
-/// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
-const EOF: c_int = -1;
 
 // HexenWorld's own effects and mission pack IDs; sv_effect_hw_target.c asserts each one.
 const CE_HWMISSILESTAR: c_int = 42;
@@ -297,7 +287,8 @@ mod init;
 #[path = "sv_effect_save.rs"]
 mod save;
 
-use self::save::{floats, FileResult, Saved};
+pub use self::save::{SvEffect_Load, SvEffect_Save};
+use self::save::{floats, Saved};
 use self::logic::{expiration, variant_fields};
 
 const OTHER_SPINNING_MISSILE: c_int = CE_HWBONEBALL;
@@ -682,26 +673,6 @@ pub unsafe extern "C" fn SV_GetMultiEffectId() -> c_float {
     logic::next_id(ids, count)
 }
 
-/// # Safety
-/// The server thread provides an initialized effect table and a writable
-/// FILE that stays open for the operation.
-#[no_mangle]
-pub unsafe extern "C" fn SvEffect_Save(fh: *mut File) -> FileResult {
-    // SAFETY: the caller owns the writable stream and the live table.
-    let (output, table) = unsafe { (save::Output::new(fh), Table::new()) };
-    save::write(output, table, false)
-}
-
 fn load_smoke_frame(input: &mut save::Input, e: Effect) -> c_int {
     save::load_line_tail(input, e, save::Tail::Smoke)
-}
-
-/// # Safety
-/// The server thread has exclusive use of the writable effect table and a
-/// readable FILE that stays open for the operation.
-#[no_mangle]
-pub unsafe extern "C" fn SvEffect_Load(fh: *mut File) -> FileResult {
-    // SAFETY: the caller supplies the open stream and serialized table.
-    let (input, table) = unsafe { (save::Input::new(fh), Table::new()) };
-    save::read(input, table)
 }

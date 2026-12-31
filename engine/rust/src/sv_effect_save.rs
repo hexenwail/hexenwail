@@ -14,6 +14,21 @@
 
 use super::*;
 
+/// `FILE`, only ever passed back to libc.
+type File = c_void;
+
+/// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
+const EOF: c_int = -1;
+
+extern "C" {
+    fn fprintf(stream: *mut File, format: *const c_char, ...) -> c_int;
+    pub(super) fn fscanf(stream: *mut File, format: *const c_char, ...) -> c_int;
+    fn fgetc(stream: *mut File) -> c_int;
+    fn ungetc(c: c_int, stream: *mut File) -> c_int;
+    #[cfg(feature = "sv_effect_h2")]
+    fn feof(stream: *mut File) -> c_int;
+}
+
 // sv_effect_target.h: failed loads leave the stream at the failed record.
 // Only the C owner closes it and delivers the target's diagnostic.
 #[repr(C)]
@@ -46,6 +61,30 @@ impl FileStatus {
 
 pub(super) use codec::*;
 
+/// # Safety
+/// The server thread provides an initialized effect table and a writable
+/// FILE that stays open for the operation.
+#[no_mangle]
+pub unsafe extern "C" fn SvEffect_Save(fh: *mut File) -> FileResult {
+    // SAFETY: the caller owns the writable stream and the live table.
+    let (output, table) = unsafe { (Output::new(fh), Table::new()) };
+    #[cfg(feature = "sv_effect_h2")]
+    let require_frame = protocol() > facts().raven_111;
+    #[cfg(feature = "sv_effect_hw")]
+    let require_frame = false;
+    codec::write(output, table, require_frame)
+}
+
+/// # Safety
+/// The server thread has exclusive use of the writable effect table and a
+/// readable FILE positioned at the effects header until the operation ends.
+#[no_mangle]
+pub unsafe extern "C" fn SvEffect_Load(fh: *mut File) -> FileResult {
+    // SAFETY: the caller provides a live stream and serialized table access.
+    let (input, table) = unsafe { (Input::new(fh), Table::new()) };
+    codec::read(input, table)
+}
+
 impl Saved {
     fn format(self) -> *const c_char {
         match self {
@@ -64,12 +103,12 @@ impl Saved {
 
 /// Private handles keep the FILE and all variadic calls out of the codec.
 /// Neither owns or closes the stream, including on failure.
-pub(super) struct Output(*mut File);
+struct Output(*mut File);
 
 impl Output {
     /// # Safety
     /// The caller provides a writable FILE for the duration of this handle.
-    pub(super) unsafe fn new(fh: *mut File) -> Self {
+    unsafe fn new(fh: *mut File) -> Self {
         Self(fh)
     }
 
@@ -125,7 +164,7 @@ pub(super) struct Input {
 impl Input {
     /// # Safety
     /// The caller supplies a readable FILE for the duration of this handle.
-    pub(super) unsafe fn new(fh: *mut File) -> Self {
+    unsafe fn new(fh: *mut File) -> Self {
         Self {
             fh,
             #[cfg(feature = "sv_effect_h2")]
@@ -327,7 +366,7 @@ mod codec {
         }
     }
 
-    pub(in super::super) fn write(output: Output, table: Table, require_frame: bool) -> FileResult {
+    pub(super) fn write(output: Output, table: Table, require_frame: bool) -> FileResult {
         let f = &facts().fields;
         let mut count: c_int = 0;
         for (_, e) in table.iter() {
@@ -395,7 +434,7 @@ mod codec {
         err
     }
 
-    pub(in super::super) fn read(mut input: Input, table: Table) -> FileResult {
+    pub(super) fn read(mut input: Input, table: Table) -> FileResult {
         let f = &facts().fields;
         // Clear any effects started by the freshly loaded map's spawn functions.
         table.clear();

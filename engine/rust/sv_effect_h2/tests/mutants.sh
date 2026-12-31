@@ -46,7 +46,7 @@ mutants=(
 	'INIT|bone avelocity from PARM4 again (#1201)|s/e\.set\(f\.missile_avelocity, p\.vector\(2\)\)/e.set(f.missile_avelocity, p.vector(4))/'
 	'INIT|bones expire after 1|s/expire_in\(e, 10\.0\);/expire_in(e, 1.0);/'
 	'SAVE|loaded chunk type masked to 7 bits|s/\(self\.u & 0xff\) as u8/(self.u & 0x7f) as u8/'
-	'KILL|smoke saved 1.12 style at protocol 18|s/protocol\(\) > facts\(\)\.raven_111/protocol() >= facts().raven_111/'
+	'SAVE|smoke saved 1.12 style at protocol 18|s/protocol\(\) > facts\(\)\.raven_111/protocol() >= facts().raven_111/'
 	'SAVE|protocol-18 save drops the smoke frame again (#1158)|s/if required \|\| fields\.iter/if required || !matches!(tail, Tail::Smoke) \&\& fields.iter/'
 	'SAVE|-0 counts as set (#1158)|s/\.to_bits\(\) & 0x7fff_ffff != 0/.to_bits() != 0/'
 	'SAVE|body saved origin only again (#1158)|s/if required \|\| fields\.iter/if required || !matches!(tail, Tail::Body) \&\& fields.iter/'

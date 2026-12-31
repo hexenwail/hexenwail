@@ -190,12 +190,6 @@ pub extern "C" fn SvEffectH2_RustFactsSize() -> usize {
     core::mem::size_of::<TargetFacts>()
 }
 
-/// The C library's `FILE`, opaque, as sv_main_inv.rs and cvar.rs spell it.
-type CFile = c_void;
-
-/// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
-const EOF: c_int = -1;
-
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::Hunk_Strdup;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]
@@ -205,11 +199,6 @@ extern "C" {
 
 extern "C" {
     static SvEffectH2_TargetFacts: TargetFacts;
-    fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
-    fn fscanf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
-    fn fgetc(stream: *mut CFile) -> c_int;
-    fn ungetc(c: c_int, stream: *mut CFile) -> c_int;
-    fn feof(stream: *mut CFile) -> c_int;
 }
 
 #[inline(always)]
@@ -265,8 +254,8 @@ mod init;
 mod save;
 
 pub(crate) use self::save::FileResult;
+pub use self::save::{SvEffect_Load, SvEffect_Save};
 use self::save::{floats, FileStatus, Saved};
-use self::CFile as File;
 use self::logic::{expiration, load_smoke_frame, variant_fields};
 
 const OTHER_SPINNING_MISSILE: c_int = CE_BONESHARD;
@@ -555,16 +544,6 @@ pub(crate) unsafe extern "C" fn effect_file_error(
 }
 
 /// # Safety
-/// fh is a writable FILE owned by the caller. The server thread serializes
-/// access to the initialized effect table until the stream writes finish.
-#[no_mangle]
-pub unsafe extern "C" fn SvEffect_Save(fh: *mut CFile) -> FileResult {
-    // SAFETY: the caller owns the writable stream and the live table.
-    let (output, table) = unsafe { (save::Output::new(fh), Table::new()) };
-    save::write(output, table, protocol() > facts().raven_111)
-}
-
-/// # Safety
 /// s points at the successful, NUL-terminated %32767s scan.
 unsafe fn is_effects_header(s: *const c_char) -> bool {
     for (i, &w) in b"Effects:\0".iter().enumerate() {
@@ -581,11 +560,11 @@ unsafe fn is_effects_header(s: *const c_char) -> bool {
 /// The server thread owns the live hunk and MAX_LIGHTSTYLES pointer array.
 /// f_ is a readable FILE and str_ is disjoint writable storage for 32768 bytes.
 #[no_mangle]
-pub unsafe extern "C" fn SvEffect_LoadLightstyles(f_: *mut CFile, str_: *mut c_char) -> FileResult {
+pub unsafe extern "C" fn SvEffect_LoadLightstyles(f_: *mut c_void, str_: *mut c_char) -> FileResult {
     let f = facts();
     for i in 0..f.max_lightstyles {
         // SAFETY: the field width leaves room for the terminating NUL.
-        if unsafe { fscanf(f_, c"%32767s\n".as_ptr(), str_) } != 1 {
+        if unsafe { save::fscanf(f_, c"%32767s\n".as_ptr(), str_) } != 1 {
             return FileStatus::MissingStyle.at(i);
         }
         // SAFETY: the scan succeeded, including termination.
@@ -598,14 +577,4 @@ pub unsafe extern "C" fn SvEffect_LoadLightstyles(f_: *mut CFile, str_: *mut c_c
         unsafe { *f.lightstyles.add(i as usize) = style };
     }
     FileStatus::Ok.at(-1)
-}
-
-/// # Safety
-/// fh is a readable FILE owned by the caller, positioned after light styles.
-/// The server thread has exclusive use of the writable effect table.
-#[no_mangle]
-pub unsafe extern "C" fn SvEffect_Load(fh: *mut CFile) -> FileResult {
-    // SAFETY: the caller provides a live stream and serialized table access.
-    let (input, table) = unsafe { (save::Input::new(fh), Table::new()) };
-    save::read(input, table)
 }
