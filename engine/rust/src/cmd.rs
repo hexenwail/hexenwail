@@ -227,11 +227,7 @@ use crate::libc_ffi::Cvar_VariableString;
 #[cfg(feature = "quakefs")]
 use crate::quakefs::{FS_FileExists, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, FS_MakePath};
 #[cfg(not(feature = "quakefs"))]
-extern "C" {
-    fn FS_LoadHunkFileFromOSPath(ospath: *const c_char) -> *mut u8;
-}
-#[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::{FS_FileExists, FS_LoadHunkFile, FS_MakePath};
+use crate::libc_ffi::{FS_FileExists, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, FS_MakePath};
 #[cfg(feature = "sizebuf")]
 use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write};
 #[cfg(not(feature = "sizebuf"))]
