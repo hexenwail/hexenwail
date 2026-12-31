@@ -65,7 +65,6 @@ pub(crate) mod imp {
     #[cfg(not(feature = "msg_io"))]
     extern "C" {
         fn MSG_BeginReadingFrom(buf: *mut SizeBufC);
-        fn MSG_ReadLong() -> c_int;
         fn MSG_WriteLong(buf: *mut SizeBufC, value: c_int);
     }
     #[cfg(feature = "net_udp_hw")]
@@ -88,6 +87,8 @@ pub(crate) mod imp {
         fn SZ_Write(buf: *mut SizeBufC, data: *const c_void, length: c_int);
     }
     use crate::libc_ffi::CON_Printf;
+    #[cfg(not(feature = "msg_io"))]
+    use crate::libc_ffi::MSG_ReadLong;
     extern "C" {
 
         /// engine/hexen2/host.h, host_frame.rs and
