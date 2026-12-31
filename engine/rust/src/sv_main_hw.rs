@@ -1076,11 +1076,12 @@ use crate::cvar::{
 extern "C" {
     fn Cvar_LockVar(var_name: *const c_char);
     fn Cvar_RegisterVariable(variable: *mut CvarC);
-    fn Cvar_Set(var_name: *const c_char, value: *const c_char);
     fn Cvar_SetCallback(var: *mut CvarC, func: Option<unsafe extern "C" fn(*mut CvarC)>);
     fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
     fn Cvar_UnlockAll();
 }
+#[cfg(not(feature = "cvar"))]
+use crate::libc_ffi::Cvar_Set;
 #[cfg(feature = "huffman")]
 use crate::huffman::HuffInit;
 #[cfg(not(feature = "huffman"))]
