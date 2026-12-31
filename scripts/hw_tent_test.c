@@ -2158,8 +2158,7 @@ static void test_effects (void)
 		burst_count = 0;
 		srand (42);
 		capture_burst = 1;
-		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
-				rand, cl.time);
+		int status = HWCL_TryReadFixedBeam (type, cl.time, host_frametime, rand);
 		capture_burst = 0;
 		int next = rand ();
 		srand (42);

@@ -247,7 +247,8 @@ _Static_assert (HWM_STSUNSF1 == 57 && HWM_STSUNSF2 == 58 && HWM_STSUNSF3 == 59 &
 _Static_assert (HWTE_STREAM_SUNSTAFF1 == 26 && HWTE_STREAM_SUNSTAFF2 == 27 &&
 		HWTE_STREAM_LIGHTNING == 28 && HWTE_STREAM_COLORBEAM == 29 &&
 		HWTE_STREAM_ICECHUNKS == 30 && HWCL_STREAM_ATTACHED == 16, "cl_tent.rs beam profiles");
-extern int HWCL_TryReadStorm (int (*read_short)(void), double dt, int (*draw)(void));
+_Static_assert (HWTE_ICESTORM == 43 && HWTE_CUBEBEAM == 77, "cl_tent.rs fixed beams");
+extern int HWCL_TryReadFixedBeam (int type, double now, double dt, int (*draw)(void));
 
 _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 &&
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
@@ -260,8 +261,6 @@ _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 
 		DECAL_BLOOD == 1 && DECAL_SCORCH == 2, "cl_tent.rs projectile decals");
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
-extern int HWCL_TryReadCubeBeam (int (*read_short)(void), int (*read_ok)(void),
-		int (*draw)(void));
 
 /* Keep the software renderer table and GL libm paths in mathlib.h. */
 void HWCL_SinCosRad (float angle, float *sine, float *cosine)
@@ -443,10 +442,6 @@ _Static_assert (HWTE_CHUNK == 34 && HWTE_CHUNK2 == 41, "cl_tent.rs chunk packets
 extern int HWCL_TryReadChunks (int type, int (*point)(vec3_t), int (*byte_read)(void),
 		double now, double unit, int (*draw)(void));
 
-extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
-		int (*read_ok)(void), int (*draw)(void),
-		double now);
-
 _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 		HWANIM_FIREBALL == 5 && HWANIM_SUNBALL == 6 && HWEX_ROTATE == 1 &&
 		(MLS_ABSLIGHT | SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER) == 7,
@@ -464,9 +459,6 @@ extern int HWCL_TryStepMeteor (hwcl_explosion_t *ex, double dt,
 		double now, int (*draw)(void));
 
 _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
-extern int HWCL_TryReadSpellImpact (int type,
-		int (*read_short)(void), int (*point)(vec3_t),
-		double now, int (*draw)(void));
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
@@ -545,20 +537,18 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_ICESTORM:
-		Host_Propagate (HWCL_TryReadStorm (MSG_ReadShort, host_frametime, rand));
+	case HWTE_CUBEBEAM:
+	case HWTE_LIGHTNING_HAMMER:
+	case HWTE_SWORD_EXPLOSION:
+	case HWTE_LIGHTNINGEXPLODE:
+	case HWTE_FIREBALL:
+	case HWTE_SUNSTAFF_POWER:
+		Host_Propagate (HWCL_TryReadFixedBeam (type, cl.time, host_frametime, rand));
 		return;
 
 	case HWTE_HWMISSILEFLASH:
 		Host_Propagate (HWCL_TryReadMissileFlash (cl.time, HWCL_ReadTEntPoint, MSG_ReadCoord,
 				HWCL_EffectReadOK, rand));
-		return;
-
-	case HWTE_LIGHTNING_HAMMER:
-	case HWTE_SWORD_EXPLOSION:
-	case HWTE_LIGHTNINGEXPLODE:
-		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
-				HWCL_EffectReadOK, rand,
-				cl.time));
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -576,12 +566,6 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_ACIDBALL:
 		Host_Propagate (HWCL_TryReadBlastImpact (type, cl.time, host_frametime, HWCL_ReadTEntPoint,
 				rand));
-		return;
-
-	case HWTE_FIREBALL:
-	case HWTE_SUNSTAFF_POWER:
-		Host_Propagate (HWCL_TryReadSpellImpact (type, MSG_ReadShort,
-				HWCL_ReadTEntPoint, cl.time, rand));
 		return;
 
 	case HWTE_PLAYER_DEATH:
@@ -632,11 +616,6 @@ static void HWCL_TEntEffect (int type)
 		Host_Propagate (HWCL_TryReadShot (type, cl.time, HWCL_ReadCoords, MSG_ReadByte,
 				MSG_ReadShort, HWCL_EffectReadOK, CL_AllocDlight, AngleVectors,
 				HWCL_TEntMuzzle));
-		return;
-
-	case HWTE_CUBEBEAM:
-		Host_Propagate (HWCL_TryReadCubeBeam (MSG_ReadShort, HWCL_EffectReadOK,
-				rand));
 		return;
 
 	}
