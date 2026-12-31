@@ -656,7 +656,7 @@ use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
 pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
-use crate::libc_ffi::{COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, Host_TryPrecacheSound, SCR_BeginLoadingPlaque, SCR_LoadingTick};
+use crate::libc_ffi::{Cmd_TryInvoke, COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, Host_TryPrecacheSound, SCR_BeginLoadingPlaque, SCR_LoadingTick};
 
 // As in cl_inlude, project addresses and layout constants without giving
 // Fields a Sync implementation. These are not snapshots: only the engine
@@ -3382,7 +3382,6 @@ unsafe fn packet_error(p: &Packet) -> i32 {
 }
 
 extern "C" {
-    fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> i32;
     fn V_ParseDamage();
     fn Sbar_Changed();
     fn SB_InvChanged();

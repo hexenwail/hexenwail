@@ -247,9 +247,9 @@ use crate::libc_ffi::q_strlcat;
 use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark, Hunk_LowMark, Z_Free, Z_Malloc, Z_Strdup};
 
 use crate::libc_ffi::{COM_Parse, CON_Printf, fprintf, q_strncasecmp, strcpy, Sys_Error};
+#[cfg(feature = "vm_callbacks")]
+use crate::libc_ffi::Cmd_TryInvoke;
 extern "C" {
-    #[cfg(feature = "vm_callbacks")]
-    fn Cmd_TryInvoke(command: unsafe extern "C" fn()) -> c_int;
 
     // The token parser and its static buffer (common.c).
     static mut com_token: [c_char; 1024];
