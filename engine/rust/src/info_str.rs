@@ -66,7 +66,7 @@ const MAX_KEYVALUE: usize = 63;
 
 /// `_PRINT_NORMAL` from engine/h2shared/printsys.h -- what the C's Con_Printf
 /// macro passes as CON_Printf's first argument.
-const PRINT_NORMAL: c_uint = 0;
+use crate::print_flags::PRINT_NORMAL;
 
 const BACKSLASH: c_char = b'\\' as c_char;
 

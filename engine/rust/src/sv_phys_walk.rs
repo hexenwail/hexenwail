@@ -68,7 +68,7 @@ use core::ffi::{c_char, c_uint};
 
 /// printsys.h's _PRINT_DEVEL: Con_DPrintf.
 #[cfg(not(feature = "world_trace_hw"))]
-const PRINT_DEVEL: c_uint = 2;
+use crate::print_flags::PRINT_DEVEL;
 
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {

@@ -218,7 +218,7 @@ const SAY_SIZE: usize = 1024;
 const FP_MSG_SIZE: usize = 255;
 /// STATFRAMES, pinned by sv_ccmds_hw_target.c.
 const STATFRAMES: c_int = 100;
-const PRINT_NORMAL: c_uint = 0;
+use crate::print_flags::PRINT_NORMAL;
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Args, Cmd_Argv};

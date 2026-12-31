@@ -65,9 +65,7 @@ const CLC_MOVE: u8 = 3;
 const CLC_STRINGCMD: u8 = 4;
 const CLC_INV_SELECT: u8 = 5;
 const CLC_FRAME: u8 = 6;
-const PRINT_NORMAL: c_uint = 0;
-const PRINT_TERMONLY: c_uint = 1;
-const PRINT_DEVEL: c_uint = 2;
+use crate::print_flags::{PRINT_DEVEL, PRINT_NORMAL, PRINT_TERMONLY};
 const SRC_CLIENT: c_int = 0;
 
 // These are ASCII case-insensitive prefixes, not whole command tokens.

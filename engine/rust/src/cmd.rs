@@ -90,9 +90,8 @@ pub(crate) const SRC_COMMAND: c_int = 1;
 
 /// `_PRINT_NORMAL` / `_PRINT_TERMONLY` from printsys.h -- the first argument
 /// the C's Con_Printf and Sys_Printf macros pass to CON_Printf.
-const PRINT_NORMAL: u32 = 0;
-const PRINT_TERMONLY: u32 = 1;
-const PRINT_SAFE_NONOTIFY: u32 = 4 | 8;
+use crate::print_flags::{PRINT_NONOTIFY, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
+const PRINT_SAFE_NONOTIFY: u32 = PRINT_SAFE | PRINT_NONOTIFY;
 
 use crate::fs_bases::MAKEPATH_USERDIR;
 

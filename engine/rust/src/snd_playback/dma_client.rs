@@ -81,7 +81,7 @@ extern "C-unwind" {
 }
 
 const REPORT_SND: i32 = 3;
-pub(crate) const PRINT_DEVEL: u32 = 2;
+pub(crate) use crate::print_flags::PRINT_DEVEL;
 pub(crate) const PRINT_INFO_SND: u32 = (REPORT_SND as u32) << 8 | 4 | 8;
 pub(crate) const PRINT_DIAG_SND: u32 = PRINT_INFO_SND | PRINT_DEVEL;
 

@@ -225,7 +225,7 @@ pub unsafe extern "C" fn R_DlightMark_Shared(surface: *mut u8, light: i32, entit
     // SAFETY: render-thread only. Set both the sentinel and warning latch
     // before the console callback, with no live mark or cursor borrows.
     if !unsafe { ptr::addr_of_mut!(WARNED).replace(true) } {
-        const PRINT_DEVEL: u32 = 2;
+        use crate::print_flags::PRINT_DEVEL;
         // SAFETY: the static format takes exactly one promoted C int.
         unsafe {
             CON_Printf(PRINT_DEVEL, c"R_DlightMark_Shared: more than %d shared-submodel marks in a frame; \

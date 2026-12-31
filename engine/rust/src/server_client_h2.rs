@@ -192,11 +192,7 @@ extern "C" {
 }
 
 // printsys.h: CON_Printf routing bits and the system report category.
-pub const PRINT_NORMAL: u32 = 0;
-pub const PRINT_TERMONLY: u32 = 1;
-pub const PRINT_DEVEL: u32 = 2;
-pub const PRINT_SAFE: u32 = 4;
-pub const PRINT_NONOTIFY: u32 = 8;
+pub use crate::print_flags::{PRINT_DEVEL, PRINT_NONOTIFY, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
 const CON_REPORT_SYS: u32 = 1;
 pub const PRINT_DIAG_SYS: u32 = PRINT_SAFE | PRINT_NONOTIFY | PRINT_DEVEL | (CON_REPORT_SYS << 8);
 

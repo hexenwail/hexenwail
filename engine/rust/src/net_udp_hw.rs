@@ -48,8 +48,7 @@ mod imp {
 
     /// `_PRINT_NORMAL` and `_PRINT_SAFE` from engine/h2shared/printsys.h: what
     /// the C's `Con_Printf` and `Con_SafePrintf` macros pass to `CON_Printf`.
-    const PRINT_NORMAL: c_uint = 0;
-    const PRINT_SAFE: c_uint = 4;
+    use crate::print_flags::{PRINT_NORMAL, PRINT_SAFE};
 
     /// `HWNET_MAX_MSGLEN` from hexenworld/shared/net.h.
     const HWNET_MAX_MSGLEN: usize = 7500;

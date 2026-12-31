@@ -24,7 +24,7 @@ use core::ffi::{c_uint, c_void};
 // accidental second definition would be a link error in every target, not a
 // silently preferred one.
 #[cfg(feature = "sizebuf")]
-const PRINT_TERMONLY: c_uint = 1;
+use crate::print_flags::PRINT_TERMONLY;
 
 #[cfg(feature = "sizebuf")]
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
