@@ -389,7 +389,7 @@ impl Presentation {
     /// # Safety
     /// Supply the current terminated userinfo string, disjoint from both records.
     unsafe fn userinfo(&mut self, score: &mut Score, info: *const c_char) {
-        extern "C" { fn atoi(text: *const c_char) -> i32; }
+        use crate::libc_ffi::atoi;
         // First occurrence wins, even when empty. Missing fields reset
         // rather than inheriting the previous occupant's appearance.
         let (mut name, mut skin) = (false, false);
