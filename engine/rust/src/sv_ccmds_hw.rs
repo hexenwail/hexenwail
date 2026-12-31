@@ -236,12 +236,7 @@ use crate::libc_ffi::Cvar_VariableValue;
 #[cfg(feature = "info_str")]
 use crate::info_str::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey};
 #[cfg(not(feature = "info_str"))]
-extern "C" {
-    fn Info_Print(s: *const c_char);
-    fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
-    fn Info_SetValueForStarKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
-    fn Info_ValueForKey(s: *const c_char, key: *const c_char) -> *const c_char;
-}
+use crate::libc_ffi::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey};
 #[cfg(all(feature = "net_udp_hw", any(unix, windows)))]
 use crate::net_udp_hw::{
     HWNET_SendPacket as NET_SendPacket,
