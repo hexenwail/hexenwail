@@ -23,9 +23,8 @@ extern "C" {
     fn H2UDP_Startup() -> c_int;
     static H2UDP_Hooks: *const BlockingHooks;
     static H2UDP_MSG_PEEK: c_int;
-    fn Sys_DoubleTime() -> f64;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
+use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
 
 extern "system" {
     fn WSACleanup() -> c_int;

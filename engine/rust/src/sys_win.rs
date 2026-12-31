@@ -125,21 +125,18 @@ extern "system" {
 use crate::libc_ffi::{free, malloc};
 extern "C" {
     fn Sys_NativePath(path: Str, dst: Buf, cap: usize) -> Str;
-    #[cfg(not(feature = "platform_web"))]
-    fn Sys_DoubleTime() -> f64;
-    fn COM_CheckParm(arg: Str) -> c_int;
     fn HW_WinPattern(dst: *mut u16, path: *const u16, pattern: Str) -> c_int;
     static mut host_parms: *mut QuakeParmsC;
     #[cfg(not(any(feature = "h2ded_target", feature = "hwsv_target")))]
     static HW_WinErrorTitle: Str;
     #[cfg(not(feature = "hwsv_target"))]
     fn LOG_Init(p: *mut QuakeParmsC);
-    fn CON_Printf(flags: u32, fmt: Str, ...);
-    fn Sys_Error(fmt: Str, ...) -> !;
 }
 #[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
-use crate::libc_ffi::{COM_ValidateByteorder, Host_Frame, Host_Init, Sys_CheckSDL};
+use crate::libc_ffi::{COM_CheckParm, COM_ValidateByteorder, CON_Printf, Host_Frame, Host_Init, Sys_CheckSDL, Sys_Error};
+#[cfg(not(feature = "platform_web"))]
+use crate::libc_ffi::Sys_DoubleTime;
 #[cfg(not(feature = "sv_main_hw"))]
 use crate::libc_ffi::{SV_Frame, SV_Init};
 #[cfg(not(all(feature = "net_udp_hw", any(unix, windows))))]
