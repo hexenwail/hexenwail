@@ -135,8 +135,13 @@ typedef struct {
 extern hwcl_explosion_frame_t HWCL_NextExplosion (size_t first, double now, double dt,
 		int (*empty)(vec3_t));
 enum { HWCL_DRAW_SKIP, HWCL_DRAW_FIRST, HWCL_DRAW_REPEAT };
+typedef struct {
+	entity_t **entries;
+	int *count;
+	size_t capacity, entity_bytes;
+} hwcl_explosion_list_t;
 extern int HWCL_FinishExplosion (size_t slot, unsigned int gen, double now,
-		vec3_t slide_origin, entity_t *ent, size_t entity_bytes, int frame, byte *colormap);
+		vec3_t slide_origin, entity_t *ent, const hwcl_explosion_list_t *list, int frame, byte *colormap);
 
 /* ------------------------------------------------------------------ */
 /* models                                                              */
@@ -472,6 +477,7 @@ static hwte_result_t HWCL_ReadTempEntity (double now, int (*draw)(void),
 void HWCL_UpdateTempEntities (void)
 {
 	int	i, fresh = 0, linked = 0;
+	const hwcl_explosion_list_t list = {cl_visedicts, &cl_numvisedicts, MAX_VISEDICTS, sizeof(entity_t)};
 	entity_t	*ent;
 	qboolean	slid;
 	vec3_t	slide_origin;
@@ -497,15 +503,14 @@ void HWCL_UpdateTempEntities (void)
 		if (ex->frameFunc)
 			ex->frameFunc (ex);
 		/* Finish even when full: the shot still needs its real origin back. */
-		ent = cl_numvisedicts < MAX_VISEDICTS ? &hwcl_explosion_ents[i] : NULL;
+		ent = &hwcl_explosion_ents[i];
 		draw = HWCL_FinishExplosion (i, gen, cl.time, slid ? slide_origin : NULL,
-				ent, sizeof(*ent), next.frame, vid.colormap);
+				ent, &list, next.frame, vid.colormap);
 		if (draw == HWCL_DRAW_SKIP)
 			continue;
 
 		if (draw == HWCL_DRAW_FIRST)
 			fresh++;
-		cl_visedicts[cl_numvisedicts++] = ent;
 		HWCL_TENT_LINKED (ent);
 
 		linked++;

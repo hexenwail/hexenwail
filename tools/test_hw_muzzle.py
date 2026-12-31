@@ -3449,7 +3449,7 @@ MUTANTS = [
     ("the restore writes into the slot's new tenant", "tentfx",
      "HWCL_FinishExplosion (i, gen,", "HWCL_FinishExplosion (i, hwcl_explosion_gen[i],", 1),
     ("the entity drawn at the real origin", "tentfx",
-     "\t\tcl_visedicts[cl_numvisedicts++] = ent;", "\t\tVectorCopy (ex->origin, ent->origin);\n\t\tcl_visedicts[cl_numvisedicts++] = ent;", 1),
+     "\t\tHWCL_TENT_LINKED (ent);", "\t\tVectorCopy (ex->origin, ent->origin);\n\t\tHWCL_TENT_LINKED (ent);", 1),
     ("no slide in the temp-entity update", "tentfx",
      "\t\tslid = CL_Muzzle_HWTEntSlide (", "\t\tslid = 0 && CL_Muzzle_HWTEntSlide (", 1),
     ("the think trails from the real origin", "tentfx",

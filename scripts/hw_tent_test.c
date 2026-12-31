@@ -1156,31 +1156,39 @@ static void test_effects (void)
 	{
 		vec3_t saved = {10, 20, 30};
 		entity_t ent = {0};
+		entity_t *entries[1] = {NULL};
+		int count = 0;
+		const hwcl_explosion_list_t list = {entries, &count, 1, sizeof(ent)};
 		byte palette = 0;
 		ex->origin[0] = 42;
-		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, &ent, sizeof(ent), 0, NULL) &&
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, &ent, &list, 0, NULL) &&
 				ex->origin[0] == 10 && saved[0] == 42, "retired shot restores without drawing", 57);
 		ex->model = &worldmodel;
 		ex->startTime = cl.time + 1;
-		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, &ent, sizeof(ent), 0, NULL) &&
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, &ent, &list, 0, NULL) &&
 				ex->origin[0] == 42 && saved[0] == 10, "delayed shot restores without drawing", 57);
-		expect (!HWCL_FinishExplosion (57, ~0u, ex->startTime, saved, &ent, sizeof(ent), 0, NULL) &&
+		expect (!HWCL_FinishExplosion (57, ~0u, ex->startTime, saved, &ent, &list, 0, NULL) &&
 				ex->origin[0] == 42 && saved[0] == 10, "recycled slot rejects old draw and restore", 57);
-		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, NULL, sizeof(ent), 0, NULL) == HWCL_DRAW_SKIP &&
-				ex->origin[0] == 10 && saved[0] == 42 && !ex->drawn,
+		expect (!count && !entries[0], "rejected frames leave the list untouched", 57);
+		count = 1;
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, &ent, &list, 0, NULL) == HWCL_DRAW_SKIP &&
+				ex->origin[0] == 10 && saved[0] == 42 && !ex->drawn && count == 1 && !entries[0],
 				"full list restores slide and defers first draw", 57);
 		ex->angles[1] = 90;
 		ex->flags = MLS_ABSLIGHT | DRF_TRANSLUCENT;
 		ex->abslight = 173;
 		ex->scale = 75;
 		ex->skin = 2;
-		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, &ent, sizeof(ent), 3, &palette) == HWCL_DRAW_FIRST &&
+		count = 0;
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, &ent, &list, 3, &palette) == HWCL_DRAW_FIRST &&
 				ent.origin[0] == 10 && ex->origin[0] == 42 && ent.angles[1] == 90 && ent.model == &worldmodel &&
 				ent.frame == 3 && ent.skinnum == 2 && ent.drawflags == ex->flags && ent.abslight == 173 &&
 				ent.scale == 75 && ent.colormap == &palette, "publish slid shot at start time", 57);
 		ex->flags = DRF_TRANSLUCENT;
 		ent.lerp_marker = 19;
-		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL, &ent, sizeof(ent), 4, NULL) == HWCL_DRAW_REPEAT &&
+		expect (count == 1 && entries[0] == &ent, "publish one renderer pointer", 57);
+		count = 0;
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL, &ent, &list, 4, NULL) == HWCL_DRAW_REPEAT &&
 				ent.origin[0] == 42 && ent.frame == 4 && !ent.abslight && !ent.colormap && ent.lerp_marker == 19,
 				"repeat draw refreshes lighting and preserves interpolation", 57);
 	}
@@ -2887,6 +2895,9 @@ static void test_effects (void)
 	expect (cl_numvisedicts == MAX_VISEDICTS, "visedicts capped, not overrun", -1);
 	expect (hwcl_explosions[9].drawn && !hwcl_explosions[10].drawn,
 			"only admitted slots count as drawn", -1);
+	expect (cl_visedicts[MAX_VISEDICTS - 10] == &hwcl_explosion_ents[0] &&
+			cl_visedicts[MAX_VISEDICTS - 1] == &hwcl_explosion_ents[9],
+			"explosions append in slot order after existing visible entities", -1);
 
 	/* A cancelled first lookup consumes the count and model rolls only. */
 	reset_world ();

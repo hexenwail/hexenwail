@@ -2499,6 +2499,28 @@ unsafe extern "C" fn tent_live(slot: i32, generation: u32) -> i32 {
     }
 }
 
+// H2 streams and HW explosions share a visible list, not a simulation pool.
+// Never initialize a renderer slot if the list cannot accept it.
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
+pub(crate) fn publish_visible<T>(
+    list: &mut [*mut T], count: &mut i32, build: impl FnOnce() -> *mut T,
+) -> Option<*mut T> {
+    let next = list.get_mut(*count as usize)?;
+    let entity = build();
+    *next = entity;
+    *count += 1;
+    Some(entity)
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct ExplosionList {
+    entries: *mut *mut ExplosionEntity,
+    count: *mut i32,
+    capacity: usize,
+    entity_bytes: usize,
+}
+
 #[cfg(all(feature = "cl_hw_serverdata", feature = "engine_storage"))]
 use crate::cl_storage::RenderEntity as ExplosionEntity;
 
@@ -2527,13 +2549,13 @@ enum ExplosionDraw { Skip = 0, First = 1, Repeat = 2 }
 /// # Safety
 /// The client owns the pool exclusively. For a slid shot, pass its saved
 /// origin in a separate writable vector; receive the draw position in return.
-/// A non-null entity is the slot's exclusive renderer record, writable for
-/// entity_bytes (the full C entity size), disjoint from the simulation pool.
+/// The list owns capacity initialized pointers and a disjoint count. The
+/// target is a separate writable renderer record of entity_bytes bytes.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_FinishExplosion"]
 unsafe extern "C" fn finish_explosion(
     index: usize, generation: u32, now: f64, slide_origin: Option<&mut Vec3>,
-    entity: *mut ExplosionEntity, entity_bytes: usize, frame: i32, colormap: *mut u8,
+    entity: *mut ExplosionEntity, list: &ExplosionList, frame: i32, colormap: *mut u8,
 ) -> ExplosionDraw {
     // SAFETY: the client frame loop supplies a pool index. Reacquire the
     // record only after checking ownership; no borrow spans the callback.
@@ -2547,28 +2569,34 @@ unsafe extern "C" fn finish_explosion(
             core::mem::swap(origin, &mut motion.origin);
         }
         // A full visible list defers the first draw, not the slide restore.
-        if entity.is_null() || motion.start > now || slot.model.is_null() {
+        if motion.start > now || slot.model.is_null() {
             return ExplosionDraw::Skip;
         }
-        let draw = if slot.drawn == 0 {
-            // Reset the previous tenant's interpolation state exactly once.
-            ptr::write_bytes(entity.cast::<u8>(), 0, entity_bytes);
-            slot.drawn = 1;
-            ExplosionDraw::First
-        } else {
-            ExplosionDraw::Repeat
-        };
-        let ent = &mut *entity;
-        ent.origin = drawn;
-        ent.angles = motion.angles;
-        ent.model = slot.model;
-        ent.frame = frame;
-        ent.skin = motion.skin;
-        ent.drawflags = motion.flags;
-        ent.absolute_light = if motion.flags & 7 != 0 { motion.light } else { 0 }; // MLS_ABSLIGHT
-        ent.scale = motion.scale;
-        ent.colormap = colormap;
-        draw
+        let entries = core::slice::from_raw_parts_mut(list.entries, list.capacity);
+        let first = slot.drawn == 0;
+        let published = publish_visible(entries, &mut *list.count, || {
+            if first {
+                // Reset the previous tenant's interpolation state exactly once.
+                ptr::write_bytes(entity.cast::<u8>(), 0, list.entity_bytes);
+                slot.drawn = 1;
+            }
+            let ent = &mut *entity;
+            ent.origin = drawn;
+            ent.angles = motion.angles;
+            ent.model = slot.model;
+            ent.frame = frame;
+            ent.skin = motion.skin;
+            ent.drawflags = motion.flags;
+            ent.absolute_light = if motion.flags & 7 != 0 { motion.light } else { 0 }; // MLS_ABSLIGHT
+            ent.scale = motion.scale;
+            ent.colormap = colormap;
+            ptr::from_mut(ent)
+        });
+        match published {
+            None => ExplosionDraw::Skip,
+            Some(_) if first => ExplosionDraw::First,
+            Some(_) => ExplosionDraw::Repeat,
+        }
     }
 }
 
