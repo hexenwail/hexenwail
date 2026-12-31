@@ -1200,7 +1200,7 @@
           # them in lowercase; the build copies each one under the name
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
-            rev = "79d1ddb1d09d8487941782e6b785a566ce8b7a4e";
+            rev = "8e88d1f5e32329174752231a7036c9d0d880fd92";
             compiler = self.packages.${system}.hcc-js;
             reference = self.packages.${system}.jshexen2-hcc;
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {

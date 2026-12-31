@@ -26,7 +26,10 @@ let
     (fs.difference (files (root + /common) ".*\\.h|qsnprint\\.c")
       (fs.unions [ (root + /common/adivtab.h) (root + /common/anorms.h) ]))
     (files shared "(common|miniz|pr_cmds|pr_edict|pr_exec|sv_move)\\.c")
-    (files shared "(bsp.*|cmd|common|cvar|debuglog|h2config|hashindex|host_.*|link_ops|loc.*|mathlib|miniz|msg_io|pr.*|qplayer.*|quake.*|sizebuf|sys|world|zone.*)\\.h")
+    # Every h2shared header: dedicated targets compile the same shared
+    # headers as the client, and a hand-picked subset rots as headers move
+    # into h2shared. Extra headers are inert unless included.
+    (files shared ".*\\.h")
     (files rust "(net_udp_socket|phys|sv_effect|sys|world)_target\\.[ch]")
   ];
   server = files shared "sv_model\\.[ch]";

@@ -80,7 +80,7 @@ def static_checks(tree):
     consts = dict(re.findall(r"#define\s+(QP_\w+)\s+(-?[\d.]+)f?", route))
     if consts.get("QP_CROUCH_HEIGHT") and float(consts["QP_CROUCH_HEIGHT"]) > 28:
         errs.append("qplayer_route.h: QP_CROUCH_HEIGHT %s is taller than hull 3 takes" % consts["QP_CROUCH_HEIGHT"])
-    server = rd("engine/hexen2/server.h")
+    server = rd("engine/h2shared/server_defs.h")
     m = re.search(r"#define\s+FL2_CROUCHED\s+(\d+)", server)
     if not m or m.group(1) != consts.get("QP_FL2_CROUCHED"):
         errs.append("server.h FL2_CROUCHED is not qplayer_route.h's QP_FL2_CROUCHED")
@@ -181,7 +181,7 @@ MUTANTS = [
      "\tVectorCopy (maxs, ent->v.maxs);\n\tent->v.mins[2] = ent->v.maxs[2] - 28;\n", "the crouch moves his feet"),
     ("engine/h2shared/sv_model.c", "\thull->clip_maxs[2] = 16;", "\thull->clip_maxs[2] = 20;",
      "hull 3 grows past Hexen II's crouch box"),
-    ("engine/hexen2/server.h", "#define\tFL2_CROUCHED\t\t4096", "#define\tFL2_CROUCHED\t\t2048",
+    ("engine/h2shared/server_defs.h", "#define\tFL2_CROUCHED\t\t4096", "#define\tFL2_CROUCHED\t\t2048",
      "the engine's bit moves away from the route's"),
 ]
 
