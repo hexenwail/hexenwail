@@ -6,7 +6,7 @@
 
 #![forbid(unsafe_code)]
 
-const OFS_RETURN: usize = 1;
+use crate::shared_consts::OFS_RETURN;
 pub(super) const OP_RAND0: u16 = 92;
 const OP_RAND1: u16 = 93;
 const OP_RAND2: u16 = 94;

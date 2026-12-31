@@ -108,8 +108,8 @@ impl Image {
     }
 }
 
-pub(crate) const OFS_PARM0: usize = 4;
-const OFS_RETURN: usize = 1;
+pub(crate) use crate::shared_consts::OFS_PARM0;
+use crate::shared_consts::OFS_RETURN;
 pub(super) const BUILTIN: i32 = 6;
 const BAD_ENTRY: i32 = 7;
 const BUILTIN_ENTRY: i32 = 8;

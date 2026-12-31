@@ -200,6 +200,10 @@ pub(crate) fn edict_offset(base: *mut u8, edict: *mut u8) -> core::ffi::c_int {
 // Shared engine limits and cvar flags across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod shared_consts {
+    pub const Z_MAINZONE: core::ffi::c_int = 1 << 0;
+    pub const OFS_RETURN: usize = 1;
+    pub const OFS_PARM0: usize = 4;
+    pub const PROTOCOL_RAVEN_111: core::ffi::c_int = 18;
     pub const MAX_QPATH: usize = 64;
     pub const HWNET_MAX_MSGLEN: usize = 7500;
     pub const CVAR_ARCHIVE: u32 = 1 << 0;

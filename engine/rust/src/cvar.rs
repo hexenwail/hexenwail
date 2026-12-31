@@ -194,7 +194,7 @@ use crate::libc_ffi::{atof, memcpy, q_snprintf, q_strcasecmp, strcmp, strlen};
 /// `Z_MAINZONE` from engine/h2shared/zone.h, the zone the C stores cvar
 /// strings in.
 #[cfg(feature = "cvar")]
-const Z_MAINZONE: c_int = 1 << 0;
+use crate::shared_consts::Z_MAINZONE;
 
 /// cvar.h flag bits.  `CVAR_NONE` is not spelled out because it is 0 and is
 /// never used as an argument here.

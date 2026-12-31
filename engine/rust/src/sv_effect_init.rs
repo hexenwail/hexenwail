@@ -14,7 +14,7 @@
 use super::*;
 
 // Word offsets in pr_globals, checked by sv_effect_target.h for both targets.
-const OFS_RETURN: usize = 1;
+use crate::shared_consts::OFS_RETURN;
 const OFS_PARM: [usize; 8] = [4, 7, 10, 13, 16, 19, 22, 25];
 
 /// Returned to sv_effect_target.h, never delivered from a Rust effect frame.

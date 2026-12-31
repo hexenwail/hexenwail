@@ -87,8 +87,7 @@ const YAW: usize = 1;
 /// `M_PI`, as the C's double literal.
 const M_PI: f64 = core::f64::consts::PI;
 /// common/pr_comp.h.
-const OFS_RETURN: usize = 1;
-const OFS_PARM0: usize = 4;
+use crate::shared_consts::{OFS_PARM0, OFS_RETURN};
 
 /// world_target.h's `world_trace_globals_t`.
 #[repr(C)]
