@@ -151,12 +151,10 @@ extern "C" {
     fn Host_GetString(idx: c_int) -> *const c_char;
     fn PR_GetString(num: c_int) -> *const c_char;
 
-    fn fscanf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
-    fn fgetc(stream: *mut CFile) -> c_int;
 
     fn abort() -> !;
 }
-use crate::libc_ffi::fprintf;
+use crate::libc_ffi::{fgetc, fprintf, fscanf};
 
 /// `1 << i`, i in 0..32: slot 31 gives INT_MIN, as the compiled C does.
 #[forbid(unsafe_code)]
