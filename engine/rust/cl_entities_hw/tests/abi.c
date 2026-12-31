@@ -8,7 +8,6 @@
 #include "cl_hw_projectiles.inc"
 #include "cl_hw_clock.inc"
 #include <assert.h>
-#include <stdarg.h>
 #include "../../cl_parse_h2/tests/fields.h"
 
 static int view = 1;
@@ -23,14 +22,6 @@ int Host_TryPacketPrint(const char *text)
 	assert(!strncmp(text, "hwpredack ", 10));
 	traced++;
 	return 0;
-}
-int q_snprintf(char *out, size_t size, const char *fmt, ...)
-{
-	va_list args;
-	va_start(args, fmt);
-	int n = vsnprintf(out, size, fmt, args);
-	va_end(args);
-	return n;
 }
 
 sizebuf_t net_message;

@@ -719,7 +719,7 @@ mod ffi {
     // Both trace records use the console's fixed-point formatting. Reserve
     // room for up to 315 bytes per double and 45 per float, even at extremes.
     #[cfg(feature = "cl_entities_hw")]
-    type TraceLine = core::mem::MaybeUninit<[core::ffi::c_char; 1024]>;
+    const TRACE_CAPACITY: usize = 1024;
 
     /// # Safety
     /// On the client thread, `predictor` must point to one aligned, initialized
@@ -730,24 +730,21 @@ mod ffi {
     pub(crate) unsafe fn trace_ack(
         predictor: *const Predictor, now: f64, ack: c_int, outgoing: c_int,
     ) -> c_int {
-        use crate::cl_parse_h2::{Host_TryPacketPrint, q_snprintf};
-        let mut text = TraceLine::uninit();
-        let out = text.as_mut_ptr().cast();
-        // Report the packet's acknowledgement, not the last accepted one.
-        // SAFETY: read only the live snapshot. q_snprintf receives promoted
-        // arguments and terminates this stack buffer before synchronous output.
-        unsafe {
-            if (*predictor).error_valid != 0 {
-                let [x, y, z] = (*predictor).error;
-                q_snprintf(out, core::mem::size_of::<TraceLine>(),
-                    c"hwpredack %.4f ack %d out %d err %.3f %.3f %.3f\n".as_ptr(),
-                    now, ack, outgoing, x as f64, y as f64, z as f64);
-            } else {
-                q_snprintf(out, core::mem::size_of::<TraceLine>(),
-                    c"hwpredack %.4f ack %d out %d err none\n".as_ptr(), now, ack, outgoing);
-            }
-            Host_TryPacketPrint(out)
+        use crate::packet_error::{trace_text, Fixed};
+        let mut text = [0; TRACE_CAPACITY];
+        // SAFETY: copy only a valid error sample before checked printing.
+        let error = unsafe { ((*predictor).error_valid != 0).then(|| (*predictor).error) };
+        let now = Fixed(now);
+        if let Some([x, y, z]) = error {
+            trace_text(&mut text, format_args!(
+                "hwpredack {now:.4} ack {ack} out {outgoing} err {:.3} {:.3} {:.3}\n",
+                Fixed(x as f64), Fixed(y as f64), Fixed(z as f64)));
+        } else {
+            trace_text(&mut text, format_args!(
+                "hwpredack {now:.4} ack {ack} out {outgoing} err none\n"));
         }
+        // SAFETY: the checked print consumes the terminated local copy.
+        unsafe { crate::cl_parse_h2::Host_TryPacketPrint(text.as_ptr().cast()) }
     }
 
     // tools/hw_predict_trace.py compares the drawn pose to the raw server
@@ -767,28 +764,29 @@ mod ffi {
         if slot < 0 || unsafe { (*result).valid } == 0 { return 0; }
 
         // Finish formatting before the console can reenter the client.
-        let mut text = TraceLine::uninit();
-        let out = text.as_mut_ptr().cast();
-        // SAFETY: view_slot bounded the index to 0..32. The formatter writes
-        // only to the disjoint stack buffer, with C-promoted numeric arguments.
+        use crate::packet_error::{trace_text, Fixed};
+        let mut text = [0; TRACE_CAPACITY];
+        // SAFETY: view_slot bounded the index to 0..32. No predictor or
+        // entity borrow survives formatting.
         unsafe {
             let p = &*predictor;
             let r = &*result;
             let srv = &(*players.add(slot as usize)).origin;
             let (path, ran, part, count) = if r.replayed != 0 {
-                (c"replay", r.ran, r.part, solids)
+                ("replay", r.ran, r.part, solids)
             } else {
-                (c"single", -1, -1, -1)
+                ("single", -1, -1, -1)
             };
-            crate::cl_parse_h2::q_snprintf(out, core::mem::size_of::<TraceLine>(),
-                c"hwpred %.4f %s ran %d part %d ack %d out %d org %.3f %.3f %.3f off %.3f %.3f %.3f srv %.3f %.3f %.3f solids %d\n".as_ptr(),
-                now, path.as_ptr(), ran, part, p.ack, outgoing,
-                r.origin[0] as f64, r.origin[1] as f64, r.origin[2] as f64,
-                p.offset[0] as f64, p.offset[1] as f64, p.offset[2] as f64,
-                srv[0] as f64, srv[1] as f64, srv[2] as f64, count);
+            trace_text(&mut text, format_args!(
+                "hwpred {:.4} {path} ran {ran} part {part} ack {} out {outgoing} \
+                 org {:.3} {:.3} {:.3} off {:.3} {:.3} {:.3} srv {:.3} {:.3} {:.3} solids {count}\n",
+                Fixed(now), p.ack,
+                Fixed(r.origin[0] as f64), Fixed(r.origin[1] as f64), Fixed(r.origin[2] as f64),
+                Fixed(p.offset[0] as f64), Fixed(p.offset[1] as f64), Fixed(p.offset[2] as f64),
+                Fixed(srv[0] as f64), Fixed(srv[1] as f64), Fixed(srv[2] as f64)));
         }
         // SAFETY: the terminated trace lives through the synchronous callback.
-        unsafe { crate::cl_parse_h2::Host_TryPacketPrint(out) }
+        unsafe { crate::cl_parse_h2::Host_TryPacketPrint(text.as_ptr().cast()) }
     }
 
     /// # Safety

@@ -7,6 +7,8 @@ include!("../../src/cl_parse_h2.rs");
 mod packet_error;
 #[path = "../../src/cl_clock.rs"]
 mod cl_clock;
+#[path = "../../src/cl_colors.rs"]
+mod cl_colors;
 #[path = "../../src/stream_kind.rs"]
 mod stream_kind;
 #[path = "../../src/cl_tent.rs"]
@@ -94,10 +96,13 @@ fn palette() {
     masks[257..259].fill(0);
     masks[512..514].fill(73);
     masks[2817..2819].fill(91);
-    for (class, colors) in [(2, 0x1a), (2, 0xbf), (2, 0), (6, 0x1a)] {
-        unsafe { translate_palette(dest.as_mut_ptr(), source.as_ptr(), data.as_ptr(), &offsets, class, colors); }
+    for (class, colors) in [(2, 0x1a), (2, -230), (2, 0xbf), (2, 0), (6, 0x1a)] {
+        unsafe {
+            translate_palette(dest.as_mut_ptr(), source.as_ptr(), data.as_ptr(), &offsets,
+                class, color_components(colors));
+        }
         for (d, s) in dest.chunks_exact(256).zip(source.chunks_exact(256)) {
-            if class == 2 && colors == 0x1a {
+            if class == 2 && matches!(colors, 0x1a | -230) {
                 assert_eq!(&d[..3], &[s[73], s[91], s[91]]);
                 assert_eq!(&d[3..], &s[3..]);
             } else { assert_eq!(d, s); }

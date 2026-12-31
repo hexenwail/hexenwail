@@ -10,6 +10,7 @@
 // Rust. Read live state again after each callback: signon, playback, cvars
 // and precaches can all change while an action runs.
 
+use crate::cl_colors::color_components;
 use core::ffi::{c_char, CStr};
 use core::ptr;
 use crate::msg_io::{read_precache_path, PrecacheEntry};
@@ -142,14 +143,12 @@ unsafe fn try_new_translation(slot: i32) -> i32 {
     if class == 0.0 { return 0; }
     // SAFETY: Only a live GL slot is submitted; no score borrow crosses dispatch.
     if gl != 0 { return unsafe { Host_TryPlayerSkin(slot) }; }
-    let top = (colors >> 4) & 15;
-    let bottom = colors & 15;
+    let (top, bottom) = color_components(colors);
     if top > 11 || bottom > 11 {
         let mut text = [0; 48];
-        // SAFETY: A bounded local output and two promoted integer arguments match %d.
-        unsafe { q_snprintf(text.as_mut_ptr(), text.len(), c"Invalid Player Color: %d,%d\n".as_ptr(), top, bottom); }
+        let line = numeric_report(&mut text, &[(b"Invalid Player Color: ", top), (b",", bottom)], b"\n", b"");
         // SAFETY: The formatted C string lives through this synchronous print.
-        let status = unsafe { Host_TryPacketPrint(text.as_ptr()) };
+        let status = unsafe { Host_TryPacketPrint(line.as_ptr().cast()) };
         if status != 0 { return status; }
     }
     // SAFETY: Re-resolve the allocation after printing.
@@ -157,13 +156,13 @@ unsafe fn try_new_translation(slot: i32) -> i32 {
     // SAFETY: Software only: these maps are disjoint and live until the next callback.
     unsafe {
         translate_palette((&raw mut (*score).translations).cast(), *H2_ParseRenderer.colors,
-            *H2_ParseRenderer.translation, &*H2_ParseRenderer.offsets, (*score).player_class as i32, colors);
+            *H2_ParseRenderer.translation, &*H2_ParseRenderer.offsets, (*score).player_class as i32, (top, bottom));
     }
     0
 }
 
-// Ramp zero means no translation. HW receives untrusted integer userinfo;
-// H2 keeps the original nibbles for diagnostics before selecting ramps.
+// Check full HW userinfo integers before packing them. Masking first
+// could turn an invalid value into one of player.lmp's ten ramps.
 fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
 }
@@ -220,7 +219,7 @@ unsafe extern "C" fn finish_download(
 #[cfg(feature = "cl_hw_serverdata")]
 fn next_skin_file(
     scores: Option<&[Score; 32]>, players: &[Presentation; 32],
-    file: &mut Transfer, path: &mut [u8; 74],
+    file: &mut Transfer, path: &mut [u8; crate::cl_hw_serverdata::DOWNLOAD_PATH_LEN],
 ) -> i32 {
     file.list = DownloadList::Skin;
     let cursor = &mut file.cursor;
@@ -235,10 +234,7 @@ fn next_skin_file(
             Some(len) => &skin[..len],
             None => continue,
         };
-        let end = 6 + name.len();
-        path[..6].copy_from_slice(b"skins/");
-        path[6..end].copy_from_slice(name);
-        path[end..end + 5].copy_from_slice(b".pcx\0");
+        crate::cl_hw_serverdata::download_path(path, b"skins/", name, b".pcx");
         return 1;
     }
     0
@@ -261,7 +257,7 @@ unsafe extern "C" fn skin_downloads(
     // SAFETY: snapshot the cursor before the checked announcement.
     let result = unsafe { announce_skins((*file).cursor) };
     if result != 0 { return result; }
-    let mut path = [0; 74];
+    let mut path = [0; crate::cl_hw_serverdata::DOWNLOAD_PATH_LEN];
     let mut requested = 0;
     // SAFETY: release all table and transfer borrows before each lookup.
     while unsafe { next_skin_file(scores.as_ref(), &*players, &mut *file, &mut path) } != 0 {
@@ -417,7 +413,15 @@ mod palette {
     // Two masks followed by ten selectable rows in gfx/player.lmp.
     pub(super) type Class = [[u8; 256]; 12];
 
-    pub(super) fn apply(dest: &mut Map, source: &Map, rows: &Class, top: usize, bottom: usize) {
+    // The scoreboard's forward scan kept the last hit of each mask
+    // independently. Without a ramp it showed the mask byte itself.
+    pub(super) fn swatch(rows: &Class, mask: usize, color: i32) -> Option<u8> {
+        let i = rows[mask].iter().rposition(|&pixel| pixel != 255)?;
+        let ramp = super::color_ramp(color) as usize;
+        Some(rows[if ramp == 0 { mask } else { ramp + 1 }][i])
+    }
+
+    pub(super) fn indices(rows: &Class, top: usize, bottom: usize) -> [u8; 256] {
         let mut indices = [0u8; 256];
         for (i, index) in indices.iter_mut().enumerate() {
             // The bottom ramp wins where both masks select the same pixel.
@@ -427,10 +431,44 @@ mod palette {
                 rows[top + 1][i]
             } else { i as u8 };
         }
+        indices
+    }
+
+    pub(super) fn apply(dest: &mut Map, source: &Map, rows: &Class, top: usize, bottom: usize) {
+        let indices = indices(rows, top, bottom);
         for (out, row) in dest.chunks_exact_mut(256).zip(source.chunks_exact(256)) {
             for (pixel, &index) in out.iter_mut().zip(&indices) {
                 *pixel = row[index as usize];
             }
+        }
+    }
+}
+
+/// # Safety
+/// `rows` points at the selected class's two masks and ten initialized
+/// palette rows. `dest` provides 256 disjoint writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn CL_PlayerTranslationIndices(dest: *mut u8, rows: *const u8, colors: i32) {
+    let (top, bottom) = color_components(colors);
+    // SAFETY: the renderer selected a complete class in player.lmp.
+    let rows = unsafe { &*rows.cast::<palette::Class>() };
+    let indices = palette::indices(rows, color_ramp(top) as usize, color_ramp(bottom) as usize);
+    // SAFETY: initialize the full output without reading the caller's scratch.
+    unsafe { dest.cast::<[u8; 256]>().write(indices) };
+}
+
+/// # Safety
+/// Supply the selected class's twelve initialized player.lmp rows and two
+/// disjoint writable scoreboard colors. Empty masks leave the prior color intact.
+#[no_mangle]
+pub unsafe extern "C" fn CL_ScoreboardColors(rows: *const u8, colors: i32, top: *mut i32, bottom: *mut i32) {
+    // SAFETY: the caller selected one complete class, disjoint from the outputs.
+    let rows = unsafe { &*rows.cast::<palette::Class>() };
+    let (shirt, pants) = color_components(colors);
+    for (mask, color, out) in [(0, shirt, top), (1, pants, bottom)] {
+        if let Some(pixel) = palette::swatch(rows, mask, color) {
+            // SAFETY: each output points to its own writable C int.
+            unsafe { out.write(i32::from(pixel)) };
         }
     }
 }
@@ -441,10 +479,10 @@ mod palette {
 /// No renderer callback may run while these maps are borrowed.
 unsafe fn translate_palette(
     dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; 5],
-    class: i32, colors: i32,
+    class: i32, (top, bottom): (i32, i32),
 ) {
-    let top = color_ramp((colors >> 4) & 15) as usize;
-    let bottom = color_ramp(colors & 15) as usize;
+    let top = color_ramp(top) as usize;
+    let bottom = color_ramp(bottom) as usize;
     // SAFETY: Both pointers span complete byte-aligned maps with exclusive output.
     let source = unsafe { &*source.cast::<palette::Map>() };
     let dest = unsafe { &mut *dest.cast::<palette::Map>() };
@@ -694,7 +732,7 @@ unsafe fn render_model(index: i32, player: Option<&Presentation>) -> Model {
     }
 }
 
-use crate::packet_error::{Disposition, Host_PacketError};
+use crate::packet_error::{numeric_report, Disposition, Host_PacketError};
 
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
@@ -985,24 +1023,25 @@ const SERVICES: [&CStr; 59] = [
     c"svc_fog", c"svc_stopsound_large", c"svc_sound_update_pos_large",
 ];
 
-fn service_name(cmd: i32) -> *const c_char {
-    SERVICES.get(cmd as usize).copied().unwrap_or(c"<unnamed>").as_ptr()
+fn service_name(cmd: i32) -> &'static CStr {
+    SERVICES.get(cmd as usize).copied().unwrap_or(c"<unnamed>")
 }
 
 // Both dialects use the same framing. Offer a hint only after a failure;
 // never guess from the angle bytes.
 /// # Safety
 /// Read protocol state only on the engine thread.
-unsafe fn protocol_hint() -> *const c_char {
+unsafe fn protocol_hint() -> &'static [u8] {
     // SAFETY: Protocol and angle format belong to the active connection.
-    if unsafe { cl_protocol } != RAVEN_112 { c"" }
-    else if unsafe { js() } { c"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
-    else { c"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
-    .as_ptr()
+    if unsafe { cl_protocol } != RAVEN_112 { b"" }
+    else if unsafe { js() } { b"\njsHexen2 protocol 19 requires float angles. Omit -jsprotocol19 for Raven." }
+    else { b"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
 }
 
-extern "C" {
-    pub(crate) fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
+#[forbid(unsafe_code)]
+fn hex_byte(byte: u8) -> [u8; 2] {
+    const HEX: &[u8] = b"0123456789abcdef";
+    [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]]
 }
 
 // Console output can refresh the screen during signon. Keep that exit
@@ -1017,50 +1056,93 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
             // SAFETY: Each literal lives through the checked print.
             if unsafe { Host_TryPacketPrint($text.as_ptr()) } != 0 { return Err(()); }
         }};
-        ($format:expr, $($arg:expr),+) => {{
-            let mut text = core::mem::MaybeUninit::<[c_char; 128]>::uninit();
-            let out = text.as_mut_ptr().cast();
-            // SAFETY: The fixed format matches promoted arguments and the output capacity.
-            unsafe { q_snprintf(out, 128, $format.as_ptr(), $($arg),+); }
-            // SAFETY: The bounded C string is consumed synchronously.
-            if unsafe { Host_TryPacketPrint(out) } != 0 { return Err(()); }
+    }
+    // Each fragment is a separate checked console operation.
+    macro_rules! fragment {
+        ($bytes:expr) => {{
+            let bytes: &[u8] = $bytes;
+            // SAFETY: each fragment includes a trailing NUL and the host
+            // consumes it before the next scratch-buffer write.
+            if unsafe { Host_TryPacketPrint(bytes.as_ptr().cast()) } != 0 { return Err(()); }
         }};
     }
     // SAFETY: Read the current diagnostic level before dispatch.
     match (p.resume, unsafe { *F.shownet }) {
-        (PacketStart, 1) => emit!(c"Time: %2.2f Pck: %i ", p.clock, net_message.cursize),
+        (PacketStart, 1) => {
+            use crate::packet_error::{trace_text, Fixed};
+            let mut text = [0; 128];
+            // SAFETY: snapshot the live packet size before checked printing.
+            let size = unsafe { net_message.cursize };
+            trace_text(&mut text, format_args!("Time: {:.2} Pck: {size} ", Fixed(p.clock)));
+            fragment!(&text);
+        }
         (PacketStart, 2) => emit!(c"------------------\n"),
-        (Show, 2) => {
-            let label = if p.cmd & 128 != 0 { c"fast update" }
+        (Show | End, 2) => {
+            let label = if matches!(p.resume, End) { c"END OF MESSAGE" }
+                else if p.cmd & 128 != 0 { c"fast update" }
                 else if let Some(name) = SERVICES.get(p.cmd as usize) { *name }
                 else { return Ok(()); };
-            emit!(c"%3i:%s\n", msg_readcount - 1, label.as_ptr());
+            // SAFETY: the packet thread owns the current read cursor.
+            let offset = unsafe { msg_readcount } - 1;
+            let mut text = [b' '; 128];
+            let start = crate::packet_error::prepend_decimal(&mut text[..11], offset);
+            text_report(&mut text[11..], b":", label, b"\n");
+            fragment!(&text[start.min(11 - 3)..]);
         }
-        (End, 1) => emit!(c"Ent: %i (%i bytes)", p.entities, p.bytes),
-        (End, 2) => emit!(c"%3i:END OF MESSAGE\n", msg_readcount - 1),
+        (End, 1) => {
+            let mut text = [0; 64];
+            fragment!(numeric_report(&mut text, &[(b"Ent: ", p.entities), (b" (", p.bytes)], b" bytes)", b""));
+        }
         (Print, _) => {
             // Do not pass unbounded server text through the formatting buffer.
             // SAFETY: The print action supplies the current terminated MSG string.
             if unsafe { Host_TryPacketPrint(p.s) } != 0 { return Err(()); }
         }
         (FullStatics, _) => emit!(c"Too many static entities\n"),
-        (WrongProtocol, _) => emit!(c"Server returned version %i, not %i, %i, %i or %i\n",
-            cl_protocol, RAVEN_112, 20i32, UH2, HEXENWAIL),
-        (BadClients, _) => emit!(c"Bad maxclients (%d) from server\n", *F.maxclients),
+        (WrongProtocol, _) => {
+            // SAFETY: the rejected protocol is still selected.
+            let version = unsafe { cl_protocol };
+            let mut text = [0; 128];
+            fragment!(numeric_report(&mut text, &[(b"Server returned version ", version),
+                (b", not ", RAVEN_112), (b", ", 20), (b", ", UH2), (b" or ", HEXENWAIL)], b"\n", b""));
+        }
+        (BadClients, _) => {
+            // SAFETY: the rejected count remains live until the print.
+            let count = unsafe { *F.maxclients };
+            let mut text = [0; 64];
+            fragment!(numeric_report(&mut text, &[(b"Bad maxclients (", count)], b") from server\n", b""));
+        }
         (Title, _) => {
             emit!(c"\n");
-            emit!(c"%c%s\n", 2i32, F.level);
+            let mut text = [0; 128];
+            // SAFETY: reacquire the level after the first checked print.
+            text_report(&mut text, b"\x02", unsafe { CStr::from_ptr(F.level) }, b"\n");
+            fragment!(&text);
         }
-        (TooMany, _) => emit!(c"Server sent too many %s\n", p.s),
+        (TooMany, _) => {
+            let mut text = [0; 128];
+            // SAFETY: the overflow action selects a terminated list label.
+            text_report(&mut text, b"Server sent too many ", unsafe { CStr::from_ptr(p.s) }, b"\n");
+            fragment!(&text);
+        }
         (NoWorld, _) => emit!(c"ERROR: World model name is empty! Cannot load map.\n"),
         (SkipDemo, _) => emit!(c"Warning: Demo has corrupt model list, skipping to next demo\n"),
         (Unknown, _) => {
-            emit!(c"Illegible server message: %d (0x%02x) at offset %d\n", p.cmd, p.cmd, p.pos);
+            let mut text = [0; 128];
+            let [hi, lo] = hex_byte(p.cmd as u8);
+            let mut offset = *b" (0x00) at offset ";
+            offset[4..6].copy_from_slice(&[hi, lo]);
+            fragment!(numeric_report(&mut text, &[(b"Illegible server message: ", p.cmd),
+                (&offset, p.pos)], b"\n", b""));
             if p.prev >= 0 {
-                emit!(c"  previous message: %s (%d) at offset %d, %d bytes\n",
-                    service_name(p.prev), p.prev, p.prev_pos, p.pos - p.prev_pos);
+                let mut details = [0; 80];
+                let suffix = numeric_report(&mut details, &[(b" (", p.prev),
+                    (b") at offset ", p.prev_pos), (b", ", p.pos - p.prev_pos)], b" bytes\n", b"");
+                text_report(&mut text, b"  previous message: ", service_name(p.prev), suffix);
+                fragment!(&text);
             } else if p.prev == -2 {
-                emit!(c"  previous message: entity fast update at offset %d\n", p.prev_pos);
+                fragment!(numeric_report(&mut text,
+                    &[(b"  previous message: entity fast update at offset ", p.prev_pos)], b"\n", b""));
             }
             // A slipped cursor often lands in a string. Keep the ASCII column
             // beside the marked byte, even at the first or last packet row.
@@ -1069,23 +1151,26 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
             // checks the live descriptor again after console dispatch.
             let size = unsafe { net_message.cursize };
             let end = (p.pos + 32).min(size);
-            emit!(c"  packet is %d bytes; showing %d..%d\n", size, start, end - 1);
+            fragment!(numeric_report(&mut text, &[(b"  packet is ", size),
+                (b" bytes; showing ", start), (b"..", end - 1)], b"\n", b""));
             for pos in (start..end).step_by(16) {
-                emit!(c"  %5i ", pos);
+                let mut column = *b"             \0";
+                let digits = crate::packet_error::prepend_decimal(&mut column[..12], pos);
+                fragment!(&column[digits.min(7) - 2..]);
                 for i in pos..pos + 16 {
                     if i >= end { emit!(c"   "); }
                     else {
-                        let fmt = if i == p.pos { c">%02x" } else { c" %02x" };
                         // SAFETY: One bounded byte, not a slice across emit!.
                         let Some(ch) = (unsafe { packet_byte(i) }) else { return Ok(()); };
-                        emit!(fmt, u32::from(ch));
+                        let [hi, lo] = hex_byte(ch);
+                        fragment!(&[if i == p.pos { b'>' } else { b' ' }, hi, lo, 0]);
                     }
                 }
                 emit!(c"  ");
                 for i in pos..(pos + 16).min(end) {
                     // SAFETY: Reacquire the live packet for the ASCII column.
                     let Some(ch) = (unsafe { packet_byte(i) }) else { return Ok(()); };
-                    emit!(c"%c", i32::from(if (32..127).contains(&ch) { ch } else { b'.' }));
+                    fragment!(&[if (32..127).contains(&ch) { ch } else { b'.' }, 0]);
                 }
                 emit!(c"\n");
             }
@@ -2812,8 +2897,10 @@ impl Packet {
                     // SAFETY: The fixed prefix of fifteen lies within that allocation.
                     let item = unsafe { &mut *(*F.items).add(i) };
                     item.id = i as i32 + 1;
-                    // SAFETY: The writable icon field and promoted index match the format.
-                    unsafe { q_snprintf(item.icon.as_mut_ptr(), item.icon.len(), c"gfx/arti%02d.lmp".as_ptr(), i as i32); }
+                    let mut icon = *b"gfx/arti00.lmp\0";
+                    icon[8] += (i / 10) as u8;
+                    icon[9] += (i % 10) as u8;
+                    item.icon[..icon.len()].copy_from_slice(&icon.map(|b| b as c_char));
                 }
                 // SAFETY: The item prefix and all model slots are now installed.
                 unsafe { self.extensions() }
@@ -3156,55 +3243,68 @@ unsafe fn advance(p: &mut Packet) -> Action {
 /// signon and error-specific text must remain live until the checked host call.
 #[cold]
 unsafe fn packet_error(p: &Packet) -> i32 {
-    let mut text = core::mem::MaybeUninit::<[c_char; 1024]>::uninit();
-    macro_rules! drop_packet {
-        ($message:expr) => {{
-            // SAFETY: The host consumes the literal synchronously.
-            unsafe { Host_PacketError(Disposition::Drop, $message.as_ptr()) }
-        }};
-        ($format:expr, $($arg:expr),+) => {{
-            let out = text.as_mut_ptr().cast();
-            // SAFETY: Each format matches promoted scalars or live terminated strings.
-            // Protocol hints and signon are read on the packet thread.
-            unsafe { q_snprintf(out, 1024, $format.as_ptr(), $($arg),+); }
-            // SAFETY: The bounded diagnostic is valid until the checked call returns.
-            unsafe { Host_PacketError(Disposition::Drop, out) }
-        }};
-    }
-    match p.resume {
-        BadRead => drop_packet!(c"CL_ParseServerMessage: Bad server message%s", protocol_hint()),
-        Unknown => drop_packet!(c"CL_ParseServerMessage: Illegible server message %d%s", p.cmd, protocol_hint()),
-        // SAFETY: The end-game diagnostic is a static string.
-        Disconnect => unsafe { Host_PacketError(Disposition::EndGame, c"Server disconnected\n".as_ptr()) },
-        BadVersion => drop_packet!(c"CL_ParseServerMessage: Server is protocol %i instead of %i, %i, %i or %i",
-            cl_protocol, RAVEN_112, 20i32, UH2, HEXENWAIL),
-        BadSignon => drop_packet!(c"Received signon %i when at %i", p.x, *F.signon),
-        BadStat => {
-            let out = text.as_mut_ptr().cast();
-            // SAFETY: The local buffer has 1024 bytes and the stat is a promoted int.
-            unsafe { q_snprintf(out, 1024, c"svc_updatestat: %i is invalid".as_ptr(), p.x); }
-            // SAFETY: The host consumes the bounded diagnostic synchronously.
-            unsafe { Host_PacketError(Disposition::Fatal, out) }
+    let mut text = [0; 1024];
+    let mut kind = Disposition::Drop;
+    // SAFETY: only dialect-dependent failures need the active protocol.
+    let hint = match p.resume {
+        BadRead | Unknown | BadBaseline | BadEntity | BadModel | Truncated | Unsupported =>
+            unsafe { protocol_hint() },
+        _ => b"".as_slice(),
+    };
+    let line: &[u8] = match p.resume {
+        BadRead => numeric_report(&mut text, &[], b"CL_ParseServerMessage: Bad server message", hint),
+        Unknown => numeric_report(&mut text, &[(b"CL_ParseServerMessage: Illegible server message ", p.cmd)], b"", hint),
+        Disconnect => {
+            kind = Disposition::EndGame;
+            b"Server disconnected\n\0"
         }
-        // SAFETY: The fatal diagnostic is a static string.
-        BadStyle => unsafe { Host_PacketError(Disposition::Fatal, c"svc_lightstyle > MAX_LIGHTSTYLES".as_ptr()) },
-        BadSlot => drop_packet!(c"CL_ParseServerMessage: %s > MAX_CLIENTS", service_name(p.cmd)),
-        BadFinale => drop_packet!(c"CL_ParseServerMessage: svc_finale from Hexen II gamecode"),
-        BadSell => drop_packet!(c"CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode"),
-        BadSoundEntity => drop_packet!(c"CL_ParseStartSoundPacket: ent = %i", p.sound.entity),
-        BadUpdateEntity => drop_packet!(c"svc_sound_update_pos: ent = %i", p.sound.entity),
-        BadBaseline => drop_packet!(c"CL_ParseBaseline: bad modelindex %i%s", p.y, protocol_hint()),
-        BadEntity => drop_packet!(c"CL_EntityNum: %i is an invalid number%s", p.num, protocol_hint()),
-        BadModel => drop_packet!(c"CL_ParseUpdate: bad modnum%s", protocol_hint()),
-        Truncated => drop_packet!(c"Truncated entity update%s", protocol_hint()),
-        Unsupported => drop_packet!(c"Unsupported entity update bit 20 on protocol %i%s", cl_protocol, protocol_hint()),
-        BadRemoval => drop_packet!(c"CL_ParseServerMessage: Entity %d exceeds MAX_EDICTS (%d)", p.num, EDICTS),
-        MissingModel => drop_packet!(c"Model %s not found", p.s),
-        InvalidMessage => drop_packet!(c"CL_KeepaliveMessage: CL_GetMessage failed"),
-        ReliableMessage => drop_packet!(c"CL_KeepaliveMessage: received a message"),
-        NotNop => drop_packet!(c"CL_KeepaliveMessage: datagram wasn't a nop"),
+        // SAFETY: protocol and signon are live on the packet thread.
+        BadVersion => numeric_report(&mut text, &[
+            (b"CL_ParseServerMessage: Server is protocol ", unsafe { cl_protocol }),
+            (b" instead of ", RAVEN_112), (b", ", 20), (b", ", UH2), (b" or ", HEXENWAIL),
+        ], b"", hint),
+        BadSignon => numeric_report(&mut text, &[
+            (b"Received signon ", p.x), (b" when at ", unsafe { *F.signon }),
+        ], b"", hint),
+        BadStat => {
+            kind = Disposition::Fatal;
+            numeric_report(&mut text, &[(b"svc_updatestat: ", p.x)], b" is invalid", hint)
+        }
+        BadStyle => {
+            kind = Disposition::Fatal;
+            b"svc_lightstyle > MAX_LIGHTSTYLES\0"
+        }
+        BadSlot => {
+            text_report(&mut text, b"CL_ParseServerMessage: ", service_name(p.cmd), b" > MAX_CLIENTS");
+            &text
+        }
+        BadFinale => b"CL_ParseServerMessage: svc_finale from Hexen II gamecode\0",
+        BadSell => b"CL_ParseServerMessage: svc_sellscreen from Hexen II gamecode\0",
+        BadSoundEntity => numeric_report(&mut text, &[(b"CL_ParseStartSoundPacket: ent = ", p.sound.entity)], b"", hint),
+        BadUpdateEntity => numeric_report(&mut text, &[(b"svc_sound_update_pos: ent = ", p.sound.entity)], b"", hint),
+        BadBaseline => numeric_report(&mut text, &[(b"CL_ParseBaseline: bad modelindex ", p.y)], b"", hint),
+        BadEntity => numeric_report(&mut text, &[(b"CL_EntityNum: ", p.num)], b" is an invalid number", hint),
+        BadModel => numeric_report(&mut text, &[], b"CL_ParseUpdate: bad modnum", hint),
+        Truncated => numeric_report(&mut text, &[], b"Truncated entity update", hint),
+        // SAFETY: the active dialect is stable until dispatch below.
+        Unsupported => numeric_report(&mut text,
+            &[(b"Unsupported entity update bit 20 on protocol ", unsafe { cl_protocol })], b"", hint),
+        BadRemoval => numeric_report(&mut text, &[
+            (b"CL_ParseServerMessage: Entity ", p.num), (b" exceeds MAX_EDICTS (", EDICTS),
+        ], b")", hint),
+        MissingModel => {
+            // SAFETY: the failed precache action retains its terminated model name.
+            text_report(&mut text, b"Model ", unsafe { CStr::from_ptr(p.s) }, b" not found");
+            &text
+        }
+        InvalidMessage => b"CL_KeepaliveMessage: CL_GetMessage failed\0",
+        ReliableMessage => b"CL_KeepaliveMessage: received a message\0",
+        NotNop => b"CL_KeepaliveMessage: datagram wasn't a nop\0",
         _ => unreachable!(),
-    }
+    };
+    // SAFETY: literals and both report builders supply a terminated message
+    // that the checked host copies before returning.
+    unsafe { Host_PacketError(kind, line.as_ptr().cast()) }
 }
 
 extern "C" {
@@ -3347,39 +3447,59 @@ unsafe fn inventory_changed(statusbar: bool, inventory: bool) -> i32 {
     0
 }
 
-// The longest field is the 127-byte mod name, plus its label.
-macro_rules! report {
-    ($sink:ident, $format:expr, $($arg:expr),+) => {{
-        let mut text = core::mem::MaybeUninit::<[c_char; 160]>::uninit();
-        let out = text.as_mut_ptr().cast();
-        // SAFETY: The fixed format and live client fields match the promoted arguments.
-        unsafe { q_snprintf(out, 160, $format.as_ptr(), $($arg),+); }
-        // SAFETY: The checked sink consumes the bounded string synchronously.
-        checked!(unsafe { $sink(out) });
+macro_rules! numbers {
+    ($sink:ident, $(($label:expr, $value:expr)),+; $tail:expr) => {{
+        let mut text = [0; 160];
+        let line = numeric_report(&mut text, &[$(($label, $value)),+], $tail, b"");
+        // SAFETY: the checked sink consumes this terminated stack slice synchronously.
+        checked!(unsafe { $sink(line.as_ptr().cast()) });
+    }};
+}
+
+// Preserve legacy filename bytes and reserve the last byte for the terminator.
+#[forbid(unsafe_code)]
+fn text_report(text: &mut [u8], prefix: &[u8], field: &CStr, suffix: &[u8]) {
+    let mut used = 0;
+    for part in [prefix, field.to_bytes(), suffix] {
+        let n = part.len().min(text.len() - 1 - used);
+        text[used..used + n].copy_from_slice(&part[..n]);
+        used += n;
+    }
+    text[used] = 0;
+}
+
+macro_rules! label {
+    ($sink:ident, $prefix:expr, $field:expr, $suffix:expr) => {{
+        let mut text = [0; 160];
+        // SAFETY: each action supplies a live terminated field. End its
+        // borrow before the checked sink can change client state.
+        text_report(&mut text, $prefix, unsafe { CStr::from_ptr($field) }, $suffix);
+        checked!(unsafe { $sink(text.as_ptr().cast()) });
     }};
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
 pub(crate) fn unknown_tent(wire: i32) -> i32 {
-    report!(Host_TryPacketDebug, c"HexenWorld temp entity %d is not a HexenWorld type\n", wire);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld temp entity ", wire); b" is not a HexenWorld type\n");
     -1 // Unknown payload width: stop without consuming the next byte.
 }
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 pub(crate) fn tent_size_warning(wire: i32, consumed: i32, size: i32) -> i32 {
-    report!(Host_TryPacketDebug, c"HexenWorld temp entity %d read %d bytes, expected %d\n", wire, consumed, size);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld temp entity ", wire), (b" read ", consumed),
+        (b" bytes, expected ", size); b"\n");
     0
 }
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 pub(crate) fn tent_trace(wire: i32, allocs: i32, streams: i32) -> i32 {
-    report!(Host_TryPacketDebug, c"HW tent %d: alloc'd %d, streams %d\n", wire, allocs, streams);
+    numbers!(Host_TryPacketDebug, (b"HW tent ", wire), (b": alloc'd ", allocs), (b", streams ", streams); b"\n");
     0
 }
 
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn unknown_hw_service(command: i32) -> i32 {
-    report!(Host_TryPacketDebug, c"HexenWorld server message %d awaits state adapter.\n", command);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld server message ", command); b" awaits state adapter.\n");
     -1
 }
 
@@ -3486,9 +3606,10 @@ pub(crate) unsafe fn report_start_effect(wire: u8, known: bool) -> i32 {
     // SAFETY: mark this type before entering either checked print callback.
     if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
     if known {
-        report!(Host_TryPacketDebug, c"HexenWorld: start_effect type %d consumed but not drawn\n", wire as i32);
+        numbers!(Host_TryPacketDebug, (b"HexenWorld: start_effect type ", wire as i32); b" consumed but not drawn\n");
     } else {
-        report!(Host_TryPacketPrint, c"HexenWorld: no payload layout for start_effect type %d, dropping the rest of the packet\n", wire as i32);
+        numbers!(Host_TryPacketPrint, (b"HexenWorld: no payload layout for start_effect type ", wire as i32);
+            b", dropping the rest of the packet\n");
     }
     0
 }
@@ -3500,7 +3621,8 @@ pub(crate) unsafe fn report_unknown_volley(wire: u8) -> i32 {
     static mut REPORTED: [u32; 8] = [0; 8];
     // SAFETY: finish marking this type before calling the checked printer.
     if unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } {
-        report!(Host_TryPacketPrint, c"HexenWorld: multieffect type %d is not a HexenWorld type, dropping the rest of the packet\n", wire as i32);
+        numbers!(Host_TryPacketPrint, (b"HexenWorld: multieffect type ", wire as i32);
+            b" is not a HexenWorld type, dropping the rest of the packet\n");
     }
     0
 }
@@ -3512,7 +3634,7 @@ pub(crate) unsafe fn report_ignored_update(wire: u8) -> i32 {
     static mut REPORTED: [u32; 8] = [0; 8];
     // SAFETY: update and volley reports have independent histories.
     if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
-    report!(Host_TryPacketDebug, c"HexenWorld: update_effect type %d carries no payload, ignored\n", wire as i32);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld: update_effect type ", wire as i32); b" carries no payload, ignored\n");
     0
 }
 
@@ -3536,7 +3658,7 @@ unsafe extern "C" fn finish_signon(message: *mut crate::sizebuf::SizeBufC, serve
         *F.signon = SIGNONS;
     }
     invoke!(SCR_EndLoadingPlaque);
-    report!(Host_TryPacketPrint, c"HexenWorld signon complete: %s.\n", F.map_name);
+    label!(Host_TryPacketPrint, b"HexenWorld signon complete: ", F.map_name, b".\n");
     0
 }
 
@@ -3720,11 +3842,11 @@ unsafe fn hw_static() -> i32 {
     // SAFETY: Only this reader can have raised the sticky error.
     if unsafe { msg_badread } != 0 { return 0; }
     if !(0..MODELS).contains(&state.model) {
-        report!(Host_TryPacketPrint, c"HexenWorld static has bad model index %d\n", state.model);
+        numbers!(Host_TryPacketPrint, (b"HexenWorld static has bad model index ", state.model); b"\n");
         return 0;
     }
-    report!(Host_TryPacketDebug, c"HexenWorld static %d: model %d frame %d scale %d\n",
-            slot + 1, state.model, state.frame, state.scale);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld static ", slot + 1), (b": model ", state.model),
+        (b" frame ", state.frame), (b" scale ", state.scale); b"\n");
     // SAFETY: The fixed pool survives the diagnostic. Activation rechecks the
     // model index in the live record before dispatching to the renderer.
     unsafe { activate_static(e, true) }
@@ -3749,7 +3871,7 @@ unsafe fn load_sound(name: *const c_char, index: i32, total: i32) -> i32 {
         // SAFETY: A checked host error consumes the literal synchronously.
         return unsafe { Host_PacketError(Disposition::Drop, c"Invalid sound precache index".as_ptr()) };
     }
-    report!(Host_TryLoadingStatus, c"Precaching sounds %d/%d", index, total);
+    numbers!(Host_TryLoadingStatus, (b"Precaching sounds ", index), (b"/", total); b"");
     invoke!(SCR_LoadingTick);
     // SAFETY: Resolve the bounded output after loading callbacks. The host
     // consumes the name and writes only this slot during the call.
@@ -3788,7 +3910,7 @@ unsafe extern "C" fn hw_load_sounds(names: *const [c_char; 64], count: i32) -> i
 /// Supply two terminated paths and a disjoint writable model output, all
 /// stable through the synchronous engine-thread loading callbacks.
 unsafe fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -> i32 {
-    report!(Host_TryLoadingStatus, c"Loading map %s", map);
+    label!(Host_TryLoadingStatus, b"Loading map ", map, b"");
     invoke!(SCR_LoadingTick);
     // SAFETY: The host consumes the supplied name and publishes to the live output.
     unsafe { Host_TryLoadModel(name, out) }
@@ -3797,7 +3919,7 @@ unsafe fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -
 /// # Safety
 /// Run on the client thread with synchronous loading-status callbacks.
 unsafe fn model_status(index: i32, total: i32) -> i32 {
-    report!(Host_TryLoadingStatus, c"Precaching models %d/%d", index, total);
+    numbers!(Host_TryLoadingStatus, (b"Precaching models ", index), (b"/", total); b"");
     // SAFETY: The status call returned before the synchronous loading tick.
     unsafe { Cmd_TryInvoke(SCR_LoadingTick) }
 }
@@ -3908,9 +4030,9 @@ unsafe fn build_world(hw: bool) -> i32 {
             // SAFETY: the host writes a stack result and retains no pointer.
             checked!(unsafe { Host_TryHWStrings(&mut loaded) });
             if loaded == 0 {
-                report!(Host_TryPacketPrint,
-                    c"HexenWorld: no strings.txt for %s; game messages (obituaries, pickups) will not be shown\n",
-                    (&raw const fs_gamedir_nopath).cast::<c_char>());
+                label!(Host_TryPacketPrint, b"HexenWorld: no strings.txt for ",
+                    (&raw const fs_gamedir_nopath).cast::<c_char>(),
+                    b"; game messages (obituaries, pickups) will not be shown\n");
             }
         }
     } else if unsafe { *F.active } == 0 {
@@ -4110,8 +4232,9 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             }
             Protocol => {
                 // SAFETY: The protocol action selects the live client dialect.
-                let suffix = if unsafe { js() } { c" (jsHexen2)" } else { c"" };
-                report!(Host_TryPacketMap, c"Server protocol: %i%s\n", cl_protocol, suffix.as_ptr());
+                let (protocol, is_js) = unsafe { (cl_protocol, js()) };
+                let tail: &[u8] = if is_js { b" (jsHexen2)\n" } else { b"\n" };
+                numbers!(Host_TryPacketMap, (b"Server protocol: ", protocol); tail);
             }
             // SAFETY: The stat index was checked before decoding its new value.
             Stat => checked!(unsafe { Host_TryStatChanged(packet.x, packet.y, (*F.stats)[packet.x as usize]) }),
@@ -4137,9 +4260,11 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 // SAFETY: The client view is live after the intermission callback.
                 unsafe { CL_RecalcView(); }
             }
-            ModName => report!(Host_TryPacketDebug, c"Server gamedir: %s\n", F.mod_name),
-            BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.sound.index),
-            BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.sound.index),
+            ModName => label!(Host_TryPacketDebug, b"Server gamedir: ", F.mod_name, b"\n"),
+            BadSoundIndex => numbers!(Host_TryPacketDebug,
+                (b"CL_ParseStartSoundPacket: sound_num ", packet.sound.index); b" out of range\n"),
+            BadStaticSound => numbers!(Host_TryPacketDebug,
+                (b"CL_ParseStaticSound: sound_num ", packet.sound.index); b" out of range\n"),
             // SAFETY: The validated player entity maps to its zero-based GL slot.
             Skin => checked!(unsafe { Host_TryPlayerSkin(packet.num - 1) }),
             // SAFETY: Artifact IDs are bounded by the shared inventory decoder.
@@ -4147,14 +4272,16 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BeginInfo => {
                 // SAFETY: The live server controls are read before each callback.
                 if unsafe { *F.active } == 0 { checked!(unsafe { Host_TryResetMapReport() }); }
-                report!(Host_TryPacketTrace, c"Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
+                // SAFETY: snapshot both live reader counters before the checked trace.
+                let (size, offset) = unsafe { (net_message.cursize, msg_readcount) };
+                numbers!(Host_TryPacketTrace, (b"Server info: ", size), (b" bytes, offset ", offset); b"\n");
                 // SAFETY: The host report may have changed playback.
                 if unsafe { *F.playback } != 0 { invoke!(SCR_BeginLoadingPlaque); }
                 invoke!(CL_ClearState);
             }
-            WorldName => report!(Host_TryPacketMap, c"World model: %s\n", packet.s),
-            Report => report!(Host_TryPacketMap, c"Precache: %d/%d models, %d/%d sounds\n",
-                packet.models - 1, MODELS - 1, packet.sounds - 1, packet.x - 1),
+            WorldName => label!(Host_TryPacketMap, b"World model: ", packet.s, b"\n"),
+            Report => numbers!(Host_TryPacketMap, (b"Precache: ", packet.models - 1),
+                (b"/", MODELS - 1), (b" models, ", packet.sounds - 1), (b"/", packet.x - 1); b" sounds\n"),
             // SAFETY: H2 signon owns the class slots and the active model cache.
             PlayerModels => checked!(unsafe { refresh_player_models(false) }),
             FinishInfo => {

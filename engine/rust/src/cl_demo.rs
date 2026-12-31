@@ -10,6 +10,7 @@
 // never borrow a client field, command token or key across those calls.
 
 use crate::cmd::{cmd_source, execute_string, Cbuf_InsertText, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
+use crate::packet_error::{trace_text, Fixed};
 use crate::fs_bases::MAKEPATH_USERDIR;
 use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakePath_BUF, FS_OpenFileHandle, GAME_PORTALS};
 use crate::quakestore::{Path, PATH_MAX};
@@ -36,7 +37,6 @@ extern "C" {
     fn fwrite(data: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
     fn fflush(file: *mut c_void) -> c_int;
     fn fclose(file: *mut c_void) -> c_int;
-    fn fprintf(file: *mut c_void, fmt: *const c_char, ...) -> c_int;
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     static mut net_message: SizeBufC;
     static mut host_frametime: f64;
@@ -781,8 +781,6 @@ extern "C" {
     fn COM_AddExtension(path: *mut c_char, ext: *const c_char, cap: usize);
     fn COM_StripExtension(path: *const c_char, dst: *mut c_char, cap: usize);
     fn COM_SkipPath(path: *const c_char) -> *const c_char;
-    fn va(fmt: *const c_char, ...) -> *mut c_char;
-    fn q_snprintf(out: *mut c_char, cap: usize, fmt: *const c_char, ...) -> c_int;
     fn atoi(value: *const c_char) -> c_int;
     fn atof(value: *const c_char) -> f64;
 }
@@ -810,13 +808,26 @@ pub struct Outcome {
     fatal: *const c_char,
 }
 
-/// C consumes this result immediately, before another va() call can reuse
-/// the diagnostic. Neither fatal nor recoverable exits cross a Rust frame.
+// Longest label plus two 20-digit unsigned longs, separators and NUL.
+type KeyError = [u8; 96];
+
+#[forbid(unsafe_code)]
+fn key_error(text: &mut KeyError, failure: Failure) {
+    use core::ffi::c_ulong;
+    let (label, used, expected) = match failure {
+        Failure::ShortDecode(n, size) => ("DemoKey_Decode: keyframe decoded to", n, size),
+        Failure::Layout(n, size) => ("CL_DemoKey_Restore: keyframe read", n, size),
+        _ => unreachable!(),
+    };
+    trace_text(text, format_args!("{label} {} of {} bytes", used as c_ulong, expected as c_ulong));
+}
+
+/// Neither fatal nor recoverable exits cross a Rust frame.
 ///
 /// # Safety
-/// Run on the host thread with exclusive access to the va scratch ring.
+/// Run on the host thread. C must consume the returned diagnostic before
+/// another keyframe failure can overwrite it.
 pub(crate) unsafe fn outcome(result: DemoResult<c_int>) -> Outcome {
-    use core::ffi::c_ulong;
     let mut out = Outcome { result: 0, cancelled: 0, fatal: core::ptr::null() };
     match result {
         Ok(value) => out.result = value,
@@ -824,15 +835,13 @@ pub(crate) unsafe fn outcome(result: DemoResult<c_int>) -> Outcome {
         Err(Failure::BadLength) => out.fatal = c"Demo message > MAX_MSGLEN".as_ptr(),
         Err(Failure::NoMemory) => out.fatal = c"DemoKey_Decode: out of memory".as_ptr(),
         Err(Failure::Corrupt) => out.fatal = c"DemoKey_Decode: corrupt keyframe".as_ptr(),
-        Err(Failure::ShortDecode(n, expected)) => {
-            // SAFETY: the two %lu fields consume exactly two C unsigned longs.
-            out.fatal = unsafe { va(c"DemoKey_Decode: keyframe decoded to %lu of %lu bytes".as_ptr(),
-                                    n as c_ulong, expected as c_ulong) };
-        }
-        Err(Failure::Layout(n, expected)) => {
-            // SAFETY: the same two-unsigned-long diagnostic contract.
-            out.fatal = unsafe { va(c"CL_DemoKey_Restore: keyframe read %lu of %lu bytes".as_ptr(),
-                                    n as c_ulong, expected as c_ulong) };
+        Err(failure @ (Failure::ShortDecode(..) | Failure::Layout(..))) => {
+            // SAFETY: only the host thread publishes fatal outcomes. Formatting
+            // calls no host code, and the bytes must outlive this Rust frame.
+            static mut MESSAGE: KeyError = [0; 96];
+            let text = &raw mut MESSAGE;
+            key_error(unsafe { &mut *text }, failure);
+            out.fatal = text.cast();
         }
     }
     out
@@ -876,7 +885,7 @@ pub unsafe extern "C" fn Demo_StopPlayback() -> c_int {
 
 /// # Safety
 /// The host owns a live transport and packet storage. Consume any fatal
-/// diagnostic before reusing the host formatting scratch.
+/// diagnostic before dispatching another demo operation.
 #[no_mangle]
 pub unsafe extern "C" fn Demo_Poll() -> Outcome {
     // SAFETY: poll the current transport without holding client borrows.
@@ -897,8 +906,12 @@ pub unsafe extern "C" fn Demo_Seek() -> Outcome {
         unsafe { CON_Printf(0, c"demoseek: not playing a demo\n".as_ptr()) };
         Ok(0)
     } else if unsafe { Cmd_Argc() } != 2 {
-        // SAFETY: the current time is a C double matching %.3f.
-        unsafe { CON_Printf(0, c"demo time %.3f\n".as_ptr(), *Demo_Fields.time) };
+        // SAFETY: snapshot the signed-on clock before console dispatch.
+        let now = Fixed(unsafe { *Demo_Fields.time });
+        let mut text = [0; 336]; // sign, 309 integral digits, fraction and label
+        trace_text(&mut text, format_args!("demo time {now:.3}\n"));
+        // SAFETY: the console consumes the terminated stack copy synchronously.
+        unsafe { CON_Printf(0, c"%s".as_ptr(), text.as_ptr().cast::<c_char>()) };
         Ok(0)
     } else {
         // SAFETY: argument one is a live C string. Only scalars survive
@@ -991,9 +1004,18 @@ unsafe fn record() -> crate::vm_callback::VmResult<()> {
     // SAFETY: PATH_MAX local bytes disjoint from the still-live name.
     unsafe { FS_MakePath_BUF(MAKEPATH_USERDIR, ptr::null_mut(), dst, PATH_MAX, arg) };
     if argc > 2 {
-        // SAFETY: format the available map token before checked execution.
-        // Only the independent path buffer survives command reentry.
-        unsafe { execute_string(va(c"map %s".as_ptr(), Cmd_Argv(2)), SRC_COMMAND)? };
+        // Match common.c's va capacity without borrowing its rotating buffers
+        // across a map command that can itself dispatch other commands.
+        const CAP: usize = if PATH_MAX > COMMAND_SIZE { PATH_MAX } else { COMMAND_SIZE };
+        let mut command = [MaybeUninit::uninit(); CAP];
+        // SAFETY: argument two is terminated and live until command reentry.
+        let map = unsafe { CStr::from_ptr(Cmd_Argv(2)) }.to_bytes();
+        if command_text(&mut command, &[b"map ", map]) {
+            // SAFETY: preserve va's developer warning after releasing the token.
+            unsafe { CON_Printf(2, c"va: overflow (string truncated)\n".as_ptr()) };
+        }
+        // SAFETY: the terminated stack copy remains live through checked dispatch.
+        unsafe { execute_string(command.as_ptr().cast(), SRC_COMMAND)? };
         // SAFETY: re-read connection state after the map command.
         if unsafe { cls.state != CONNECTED } { return Ok(()); }
     }
@@ -1009,10 +1031,14 @@ unsafe fn record() -> crate::vm_callback::VmResult<()> {
         // SAFETY: the local path still supplies the single %s.
         unsafe { CON_Printf(0, c"ERROR: couldn't create %s\n".as_ptr(), dst) };
     } else {
-        // SAFETY: the newly opened stream accepts the C int header.
+        // Eleven signed decimal bytes at most, followed by exactly one LF.
+        let mut header = [0u8; 12];
+        header[11] = b'\n';
+        let start = crate::packet_error::prepend_decimal(&mut header[..11], track);
+        // SAFETY: the new stream consumes the initialized suffix synchronously.
         unsafe {
             cls.forcetrack = track;
-            fprintf(file, c"%i\n".as_ptr(), track);
+            fwrite(header[start..].as_ptr().cast(), 1, header.len() - start, file);
             cls.demorecording = 1;
         }
     }
@@ -1036,18 +1062,37 @@ fn read_track(mut next: impl FnMut() -> c_int) -> (c_int, bool) {
     (signed, digits && ch == 10)
 }
 
+// Join raw command bytes, reserving the last slot for NUL. Return whether
+// any input was clipped, including a later part after an exact fit.
+#[forbid(unsafe_code)]
+fn command_text(dst: &mut [MaybeUninit<u8>], parts: &[&[u8]]) -> bool {
+    let mut used = 0;
+    for part in parts {
+        let n = part.len().min(dst.len() - 1 - used);
+        for (out, &byte) in dst[used..used + n].iter_mut().zip(*part) { out.write(byte); }
+        used += n;
+        if n != part.len() {
+            dst[used].write(0);
+            return true;
+        }
+    }
+    dst[used].write(0);
+    false
+}
+
 /// # Safety
 /// The client thread owns a terminated demo stem and the command queue.
-unsafe fn hook(suffix: &CStr) {
+unsafe fn hook(suffix: &[u8]) {
     // SAFETY: the client's fixed stem is initialized and terminated.
-    let stem = unsafe { (&raw const cls.demopath).cast::<c_char>() };
-    if unsafe { *stem } == 0 { return; }
-    let mut command = MaybeUninit::<[c_char; COMMAND_SIZE + 1]>::uninit();
-    let out = command.as_mut_ptr().cast();
-    // SAFETY: two live C strings and a correctly sized output buffer.
-    unsafe { q_snprintf(out, COMMAND_SIZE + 1, c"exec \"%s%s.cfg\"\n".as_ptr(), stem, suffix.as_ptr()) };
-    // SAFETY: snprintf terminated the text; insertion copies it synchronously.
-    unsafe { Cbuf_InsertText(out) };
+    let stem = unsafe { CStr::from_ptr((&raw const cls.demopath).cast()) }.to_bytes();
+    if stem.is_empty() { return; }
+    // DEMO_STEM_SIZE reserves the longer start hook. Keep the LF and NUL
+    // separate from the stem so a maximum-length command remains complete.
+    let mut command = [MaybeUninit::<u8>::uninit(); COMMAND_SIZE + 1];
+    let clipped = command_text(&mut command, &[b"exec \"", stem, suffix, b".cfg\"\n"]);
+    debug_assert!(!clipped);
+    // SAFETY: the initialized prefix ends in NUL. No stem borrow crosses insertion.
+    unsafe { Cbuf_InsertText(command.as_ptr().cast()) };
 }
 
 #[forbid(unsafe_code)]
@@ -1082,7 +1127,7 @@ unsafe fn label_demo(path: *mut c_char) {
     } else {
         copy_name(dst, stem);
         // SAFETY: the completed stem is terminated before queue insertion.
-        unsafe { hook(c"start") };
+        unsafe { hook(b"start") };
     }
 }
 
@@ -1226,7 +1271,7 @@ pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
     }
     // SAFETY: consume the terminated stem before clearing both names.
     let timed = unsafe {
-        hook(c"end");
+        hook(b"end");
         cls.demopath[0] = 0;
         cls.demofilename[0] = 0;
         cls.timedemo != 0
@@ -1242,8 +1287,11 @@ pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
         let mut elapsed = (now - f64::from(start_time)) as f32;
         if elapsed == 0.0 { elapsed = 1.0; }
         let fps = frames as f32 / elapsed;
-        // SAFETY: one C int and two promoted doubles match the format.
-        unsafe { CON_Printf(0, c"%i frames %5.1f seconds %5.1f fps\n".as_ptr(), frames, elapsed as f64, fps as f64) };
+        let mut text = [0; 128]; // signed frame count and two fixed-point f32 values
+        trace_text(&mut text, format_args!("{frames} frames {:5.1} seconds {:5.1} fps\n",
+            Fixed(elapsed.into()), Fixed(fps.into())));
+        // SAFETY: no client borrows survive into the synchronous string print.
+        unsafe { CON_Printf(0, c"%s".as_ptr(), text.as_ptr().cast::<c_char>()) };
     }
     Ok(())
 }

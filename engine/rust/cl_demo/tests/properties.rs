@@ -3,6 +3,17 @@
 use super::*;
 
 #[test]
+fn keyframe_diagnostics() {
+    let mut text = [0xff; 96];
+    let max = core::ffi::c_ulong::MAX;
+    key_error(&mut text, Failure::ShortDecode(usize::MAX - 1, usize::MAX));
+    assert_eq!(CStr::from_bytes_until_nul(&text).unwrap().to_bytes(),
+        format!("DemoKey_Decode: keyframe decoded to {} of {max} bytes", max - 1).as_bytes());
+    key_error(&mut text, Failure::Layout(0, 123));
+    assert_eq!(CStr::from_bytes_until_nul(&text).unwrap(), c"CL_DemoKey_Restore: keyframe read 0 of 123 bytes");
+}
+
+#[test]
 fn transport_clock() {
     for flags in 0..64 {
         let playback = flags & 1;

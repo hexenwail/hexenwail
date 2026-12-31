@@ -1455,8 +1455,8 @@ static void test_walk_requests (void)
 	HWCL_CancelDownload ();
 	stub_fs_fileexists = 0;
 	HWCL_PrecacheNextDownload (hwcl_dl_sound);
-	CHECK (console_said ("Refusing to download unsafe path sound/"),
-		"an overlong prefixed sound was not rejected");
+	CHECK (console_said ("Refusing to download unsafe path sound/" NAME_LONGEST_OK "\n"),
+		"the refusal did not preserve the full prefixed sound path");
 	CHECK (sent_cmd ("download sound/misc/talk.wav"),
 		"the sound walk did not prefix the path");
 	rec_reset ();
@@ -1599,7 +1599,9 @@ static void test_skin_walk (void)
 	q_strlcpy (test_scores[31].name, "default skin", sizeof(test_scores[31].name));
 	feed_block (-1, 0, NULL, 0);
 	CHECK (!hwcl_player_presentation[2].translation_dirty, "refusal invalidated skin translation");
-	CHECK (console_said ("Refusing to download unsafe path"), "overlong skin was truncated");
+	CHECK (console_said ("Refusing to download unsafe path skins/"
+		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.pcx\n"),
+		"the refusal did not preserve the full skin path and extension");
 	CHECK (!rec_signon_finishes && command_count (NULL) == 1 && sent_cmd ("download skins/base.pcx"),
 		"skin walk did not resume at the final player's default skin");
 	CHECK (hwcl_transfer.cursor == 32, "skin cursor lost the final player");
