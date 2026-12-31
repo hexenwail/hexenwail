@@ -135,7 +135,7 @@ pub(crate) unsafe fn save_level(clients: i32) -> VmResult<bool> {
 /// Successful callbacks leave the host client cursor in the allocated array
 /// and the new client limit within its capacity. Do not retain engine borrows.
 pub(crate) unsafe fn reenter(mode: i32, old_time: f64, listen: i32) -> VmResult<()> {
-    const OFS_PARM0: usize = 4;
+    use crate::shared_consts::OFS_PARM0;
     // SAFETY: clients.gip mode takes no map or spot; read no server fields
     // until the loader has returned without cancellation.
     if !unsafe { load_level(core::ptr::null(), core::ptr::null(), 1)? } {

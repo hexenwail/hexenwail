@@ -103,7 +103,7 @@ use crate::libc_ffi::{atoi, memcpy, memset, strlen};
 //============================================================================
 
 /// `Z_MAINZONE` / `Z_SECZONE` from engine/h2shared/zone.h.
-const Z_MAINZONE: c_int = 1 << 0;
+use crate::shared_consts::Z_MAINZONE;
 const Z_SECZONE: c_int = 1 << 1;
 
 /// The two per-zone magics.  They are what ties a memblock back to its zone:

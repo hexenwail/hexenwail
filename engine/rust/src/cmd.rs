@@ -98,7 +98,7 @@ use crate::fs_bases::MAKEPATH_USERDIR;
 
 /// `Z_MAINZONE` from zone.h -- the zone the C puts alias nodes, alias values,
 /// tokens and the command buffer's temporary copy in.
-const Z_MAINZONE: c_int = 1;
+use crate::shared_consts::Z_MAINZONE;
 
 //============================================================================
 // the structures the command layer shares with C
