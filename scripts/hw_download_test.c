@@ -422,6 +422,14 @@ static void HWCL_FinishSignon (void)
 
 #include "../engine/hexen2/cl_hw_download.inc"
 
+static int short_write;
+int Host_TryHWWriteBlock (int offset, int size, int *written)
+{
+	if (cancel_request == 5) return 3;
+	*written = HWCL_WriteBlock (offset, size - short_write);
+	return 0;
+}
+
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
 /* ------------------------------------------------------------------ */
@@ -690,25 +698,34 @@ static void test_download_errors (void)
 	rec_reset ();
 	begin_download ("maps/partial.bsp");
 	hwcl_transfer.bytes = 8;
-	CHECK (!HWCL_TryCommitBlock (&hwcl_transfer, packet, 3, HWCL_DOWNLOAD_MAX_BYTES,
-			&hwcl_netchan.message, &action, NULL) && action == HWCL_SKIP && !hwcl_transfer.bytes &&
+	cancel_request = 5;
+	CHECK (HWCL_TryCommitBlock (&hwcl_transfer, packet, HWCL_DOWNLOAD_MAX_BYTES,
+			&hwcl_netchan.message, &action, HWCL_RemovePartialDownload) == 3 &&
+			hwcl_transfer.bytes == 8 && !hwcl_download && !sent_cmd ("nextdl"),
+		"interrupted write advanced the transfer");
+	cancel_request = 0;
+	short_write = 1;
+	CHECK (!HWCL_TryCommitBlock (&hwcl_transfer, packet, HWCL_DOWNLOAD_MAX_BYTES,
+			&hwcl_netchan.message, &action, HWCL_RemovePartialDownload) && action == HWCL_SKIP &&
+			!hwcl_transfer.bytes && !hwcl_download && !exists ("maps/partial.bsp.tmp") &&
 			!hwcl_transfer.name[0] && hwcl_transfer.list == hwcl_dl_model && hwcl_transfer.cursor == 1 &&
 			!sent_cmd ("nextdl") && console_said ("Write error while downloading maps/partial.bsp."),
 		"short final write failed to retire just the skipped file");
+	short_write = 0;
 	HWCL_CancelDownload ();
 
 	rec_reset ();
 	begin_download ("maps/abort.bsp");
 	cancel_request = 1;
 	packet.kind = HWCL_BLOCK_REFUSED;
-	CHECK (HWCL_TryCommitBlock (&hwcl_transfer, packet, 0, HWCL_DOWNLOAD_MAX_BYTES,
+	CHECK (HWCL_TryCommitBlock (&hwcl_transfer, packet, HWCL_DOWNLOAD_MAX_BYTES,
 		&hwcl_netchan.message, &action, NULL) == 3 && !console_said ("Server cannot send") &&
 		!strcmp (hwcl_transfer.name, "maps/abort.bsp"),
 		"failure continued after progress cancellation");
 	cancel_request = 0;
 	feed_block (1, 50, (const byte *)"x", 1);
 	cancel_request = 4;
-	CHECK (HWCL_TryCommitBlock (&hwcl_transfer, packet, 0, HWCL_DOWNLOAD_MAX_BYTES,
+	CHECK (HWCL_TryCommitBlock (&hwcl_transfer, packet, HWCL_DOWNLOAD_MAX_BYTES,
 		&hwcl_netchan.message, &action, HWCL_RemovePartialDownload) == 3 &&
 		console_said ("Server cannot send maps/abort.bsp.") && hwcl_download &&
 		hwcl_transfer.bytes == 1 && exists ("maps/abort.bsp.tmp"),
@@ -856,6 +873,27 @@ static void test_size_cap (void)
 	CHECK (HWCL_DOWNLOAD_MAX_BYTES == 64L * 1024L * 1024L,
 		"the cap moved: %ld", HWCL_DOWNLOAD_MAX_BYTES);
 
+	rec_reset ();
+	begin_download ("maps/limit.bsp");
+	hwcl_transfer.bytes = HWCL_DOWNLOAD_MAX_BYTES;
+	stub_makepath_fail = 1;
+	feed_block (1, 50, payload, 1);
+	stub_makepath_fail = 0;
+	CHECK (console_said ("Unable to open maps/limit.bsp.tmp") && !console_said ("exceeds the"),
+		"limit check took precedence over opening the temporary file");
+
+	rec_reset ();
+	begin_download ("maps/limit.bsp");
+	hwcl_download_packet_t limit = { .kind = HWCL_BLOCK_LIMIT, .size = 1 };
+	hwcl_download_action_t action = HWCL_STOP;
+	cancel_request = 4;
+	CHECK (HWCL_TryCommitBlock (&hwcl_transfer, limit, HWCL_DOWNLOAD_MAX_BYTES,
+			&hwcl_netchan.message, &action, HWCL_RemovePartialDownload) == 3 &&
+			hwcl_download && ftell (hwcl_download) == 0,
+		"over-limit block must open the file without writing payload");
+	cancel_request = 0;
+	HWCL_CancelDownload ();
+
 	/* Exactly at the cap is still accepted. */
 	rec_reset ();
 	begin_download ("maps/cap.bsp");
@@ -910,19 +948,23 @@ static void test_progress_display (void)
 
 	memset (payload, 'D', sizeof(payload));
 
-	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
+	for (int stage = 1; stage <= 2; stage++)
 	{
 		rec_reset ();
-		hwcl_transfer_t transfer = { .name = "maps/progress.bsp" };
+		begin_download ("maps/progress.bsp");
+		cancel_request = stage;
+		memcpy (msg_buffer, payload, sizeof(payload));
+		hw_net_message.cursize = sizeof(payload);
 		hwcl_download_packet_t packet = { .kind = HWCL_BLOCK_MORE, .size = 16, .percent = 25, .total = 16 };
 		hwcl_download_action_t action = HWCL_STOP;
-		CHECK (HWCL_TryCommitBlock (&transfer, packet, 16, HWCL_DOWNLOAD_MAX_BYTES,
-				&hwcl_netchan.message, &action, NULL) == 3 && transfer.bytes == 16,
+		CHECK (HWCL_TryCommitBlock (&hwcl_transfer, packet, HWCL_DOWNLOAD_MAX_BYTES,
+				&hwcl_netchan.message, &action, HWCL_RemovePartialDownload) == 3 && hwcl_transfer.bytes == 16,
 			"lost progress cancellation at stage %d", cancel_request);
 		CHECK (!hwcl_netchan.message.cursize && !rec_status_sets &&
 			rec_progress_active == (cancel_request == 2), "nextdl escaped a canceled update");
+		cancel_request = 0;
+		HWCL_CancelDownload ();
 	}
-	cancel_request = 0;
 
 	/* Intermediate blocks rewrite one line.  The exact byte count changes
 	 * even when integer percentage rounding leaves percent unchanged. */

@@ -140,6 +140,10 @@ int Host_TryHWDisconnect (void)
 {
 	HOST_CALLBACK (HWCL_Disconnect ());
 }
+int Host_TryHWWriteBlock (int offset, int size, int *written)
+{
+	HOST_CALLBACK (*written = HWCL_WriteBlock (offset, size));
+}
 int Host_TryHWApplyDownload (hwcl_download_packet_t block)
 {
 	HOST_CALLBACK (HWCL_ApplyDownload (block));

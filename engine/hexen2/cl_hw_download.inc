@@ -134,11 +134,24 @@ void HWCL_RequestNextDownload (hwcl_dltype_t list)
 
 typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP, HWCL_INSTALL } hwcl_download_action_t;
 extern int HWCL_TryCommitBlock (hwcl_transfer_t *transfer, hwcl_download_packet_t packet,
-		size_t written, long limit, sizebuf_t *message, hwcl_download_action_t *action,
+		long limit, sizebuf_t *message, hwcl_download_action_t *action,
 		void (*cleanup)(void));
 
 extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, const char *temp,
 		const char *target, hwcl_player_presentation_t *players, sizebuf_t *message);
+
+int HWCL_WriteBlock (int offset, int size)
+{
+	if (!hwcl_download)
+	{
+		char path[MAX_OSPATH];
+		if (!HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname) ||
+				FS_CreatePath (path) != 0 ||
+				!(hwcl_download = fopen (path, "wb")))
+			return -1;
+	}
+	return size ? (int) fwrite (hw_net_message.data + offset, 1, size, hwcl_download) : 0;
+}
 
 void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 {
@@ -146,24 +159,9 @@ void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 	char final_path[MAX_OSPATH];
 	const char *target = NULL;
 	hwcl_download_action_t action = HWCL_STOP;
-	size_t written = 0;
 
-	/* Preserve open-before-limit ordering, including temporary file cleanup. */
-	if (!hwcl_download && (packet.kind == HWCL_BLOCK_MORE ||
-			packet.kind == HWCL_BLOCK_COMPLETE || packet.kind == HWCL_BLOCK_LIMIT))
-	{
-		if (!HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname) ||
-				FS_CreatePath (path) != 0 ||
-				!(hwcl_download = fopen (path, "wb")))
-			packet.kind = HWCL_BLOCK_OPEN_ERROR;
-	}
-
-	if (packet.kind == HWCL_BLOCK_MORE || packet.kind == HWCL_BLOCK_COMPLETE)
-		written = fwrite (hw_net_message.data + packet.payload, 1, packet.size, hwcl_download);
-
-	Host_Propagate (HWCL_TryCommitBlock (&hwcl_transfer, packet, written,
-			HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, &action,
-			hwcl_download ? HWCL_RemovePartialDownload : NULL));
+	Host_Propagate (HWCL_TryCommitBlock (&hwcl_transfer, packet,
+			HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, &action, HWCL_RemovePartialDownload));
 	switch (action)
 	{
 	case HWCL_STOP:

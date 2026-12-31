@@ -25,6 +25,8 @@ typedef struct
 } hwcl_download_packet_t;
 
 void HWCL_RequestNextDownload (hwcl_dltype_t list);
+/* Zero size opens only. Return the byte count or -1 on open failure. */
+int HWCL_WriteBlock (int offset, int size);
 void HWCL_ApplyDownload (hwcl_download_packet_t packet);
 
 #endif

@@ -391,20 +391,33 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
 pub enum DownloadAction { Stop, Disconnect, Skip, Install }
 
 /// # Safety
-/// The packet thread supplies the decoded block and actual fwrite count,
-/// and owns the transfer, reliable queue and disjoint action output.
-/// Supply the matching cleanup callback if the stream is open after writing.
+/// The packet thread keeps the decoded block's selected message live through
+/// the checked write and owns the transfer, queue and disjoint action output.
+/// Cleanup must remove the current partial file if open.
 /// Apply the action only after checked callbacks return successfully.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryCommitBlock(
-    file: *mut Transfer, packet: DownloadPacket, written: usize, limit: core::ffi::c_long,
+    file: *mut Transfer, packet: DownloadPacket, limit: core::ffi::c_long,
     message: *mut crate::sizebuf::SizeBufC, action: &mut DownloadAction,
     cleanup: Option<unsafe extern "C" fn()>,
 ) -> c_int {
     use DownloadBlock::*;
     use DownloadAction::*;
+    extern "C" {
+        fn Host_TryHWWriteBlock(offset: c_int, size: c_int, written: *mut c_int) -> c_int;
+    }
+    let mut written = 0;
+    if matches!(packet.kind, More | Complete | Limit) {
+        // Open before reporting the limit, but never write an over-limit byte.
+        let size = if matches!(packet.kind, Limit) { 0 } else { packet.size };
+        // SAFETY: decoding checked the payload range. The host writes the
+        // count synchronously and no transfer borrow spans filesystem calls.
+        let result = unsafe { Host_TryHWWriteBlock(packet.payload, size, &mut written) };
+        if result != 0 { return result; }
+    }
     let block = match packet.kind {
-        More | Complete if written != packet.size as usize => WriteError,
+        _ if written < 0 => OpenError,
+        More | Complete if written != packet.size => WriteError,
         More | Complete => {
             // SAFETY: publish the committed total before progress callbacks.
             unsafe { (*file).bytes = packet.total };
