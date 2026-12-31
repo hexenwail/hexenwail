@@ -1090,7 +1090,6 @@ static int DrawArtifactInventory(void)
 	x = BarHeight < 0 ? 84 : 64;
 	y = BarHeight < 0 ? BarHeight - 34 : -INV_ICON_LIFT;
 
-	// InvLeft_f and InvRight_f scrolls the inventory as needed - S.A.
 	for (i = 0; i < INV_MAX_ICON; i++, x += 33)
 	{
 		if (i >= cl.inv_count)
@@ -1182,29 +1181,17 @@ static void ShowInfoUp_f(void)
 	sb_updates = 0;
 }
 
-//==========================================================================
-//
-// InvLeft_f
-//
-//==========================================================================
-
-static void InvLeft_f(void)
+static void Inv_Move (int direction)
 {
 	if (!cl.inv_count || cl.intermission)
 		return;
 
 	if (inv_flg)
 	{
-		// scroll inventory icons if we're at the left-most already
-		if (cl.inv_selected == cl.inv_startpos)
-		{
-			cl.inv_startpos = (cl.inv_startpos - 1 + cl.inv_count) % cl.inv_count;
-			cl.inv_selected = cl.inv_startpos;
-		}
-		else
-		{
-			cl.inv_selected = (cl.inv_selected - 1 + cl.inv_count) % cl.inv_count;
-		}
+		inventory_cursor_t cursor = Game_InventoryCursor (cl.inv_selected, cl.inv_startpos,
+								 cl.inv_count, INV_MAX_ICON, direction);
+		cl.inv_selected = cursor.selected;
+		cl.inv_startpos = cursor.start;
 	}
 	else
 	{
@@ -1214,38 +1201,14 @@ static void InvLeft_f(void)
 	InventoryHideTime = cl.time+INVENTORY_DISPLAY_TIME;
 }
 
-//==========================================================================
-//
-// InvRight_f
-//
-//==========================================================================
-
-static void InvRight_f(void)
+static void InvLeft_f (void)
 {
-	int		right_icon;
+	Inv_Move (-1);
+}
 
-	if (!cl.inv_count || cl.intermission)
-		return;
-
-	if (inv_flg)
-	{
-
-		if (cl.inv_count >= INV_MAX_ICON)
-			right_icon = (cl.inv_startpos + INV_MAX_ICON - 1) % cl.inv_count;
-		else
-			right_icon = (cl.inv_startpos + cl.inv_count - 1) % cl.inv_count;
-		// scroll inventory icons if we're at the right most already
-		if (cl.inv_selected == right_icon)
-			cl.inv_startpos = (cl.inv_startpos + 1) % cl.inv_count;
-
-		cl.inv_selected = (cl.inv_selected + 1) % cl.inv_count;
-	}
-	else
-	{
-		inv_flg = true;
-	}
-	S_LocalSound("misc/invmove.wav");
-	InventoryHideTime = cl.time+INVENTORY_DISPLAY_TIME;
+static void InvRight_f (void)
+{
+	Inv_Move (1);
 }
 
 //==========================================================================
@@ -1297,6 +1260,7 @@ static void ToggleDM_f(void)
 
 void SB_InvChanged(void)
 {
+	inventory_cursor_t cursor;
 	int		counter, position;
 	qboolean	ForceUpdate = false;
 
@@ -1375,34 +1339,8 @@ void SB_InvChanged(void)
 				}
 			}
 		}
-
-		if (cl.inv_selected >= cl.inv_count)
-		{
-			cl.inv_selected = cl.inv_count - 1;
-			ForceUpdate = true;
-		}
-		if (cl.inv_count && cl.inv_selected < 0)
-		{
-			cl.inv_selected = 0;
-			ForceUpdate = true;
-		}
-		if (ForceUpdate)
-			Inv_Update(true);
-		if (cl.inv_count <= 1)
-			cl.inv_startpos = 0;
-		else if (cl.inv_startpos >= cl.inv_count)
-			cl.inv_startpos = cl.inv_selected;
-		else
-		{
-			position = cl.inv_selected - cl.inv_startpos;
-			if (position < 0)
-				position += cl.inv_count;
-			if (position >= INV_MAX_ICON)
-				cl.inv_startpos = cl.inv_selected;
-		}
-		return;
 	}
-
+	else
 	/* Extended inventory path (protocol 21): use ex_inventory pages */
 	{
 	int		i, j;
@@ -1608,34 +1546,15 @@ void SB_InvChanged(void)
 	}
 
 	cl.inv_count = position;
-	if (cl.inv_selected >= cl.inv_count)
-	{
-		cl.inv_selected = cl.inv_count-1;
-		ForceUpdate = true;
-	}
-	if (cl.inv_count && cl.inv_selected < 0)
-	{
-		cl.inv_selected = 0;
-		ForceUpdate = true;
-	}
-	if (ForceUpdate)
-	{
-		Inv_Update(true);
-	}
-	/* make sure that startpos isn't borked */
-	if (cl.inv_count <= 1)
-		cl.inv_startpos = 0;
-	else if (cl.inv_startpos >= cl.inv_count)
-		cl.inv_startpos = cl.inv_selected;
-	else
-	{
-		position = cl.inv_selected - cl.inv_startpos;
-		if (position < 0)
-			position += cl.inv_count;
-		if (position >= INV_MAX_ICON/* || position < 0*/)
-			cl.inv_startpos = cl.inv_selected;
-	}
 	} /* end extended inventory block */
+
+	cursor = Game_InventoryCursor (cl.inv_selected, cl.inv_startpos, cl.inv_count, INV_MAX_ICON, 0);
+	if (ForceUpdate || cl.inv_selected != cursor.selected)
+	{
+		cl.inv_selected = cursor.selected;
+		Inv_Update (true);
+	}
+	cl.inv_startpos = cursor.start;
 }
 
 //==========================================================================
