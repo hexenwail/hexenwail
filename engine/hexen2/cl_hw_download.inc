@@ -45,7 +45,7 @@ typedef struct
 } hwcl_transfer_t;
 static hwcl_transfer_t hwcl_transfer;
 
-typedef enum { HWCL_ABANDON, HWCL_CANCEL, HWCL_FINISH } hwcl_retirement_t;
+typedef enum { HWCL_ABANDON, HWCL_CANCEL } hwcl_retirement_t;
 extern void HWCL_RetireDownload (hwcl_transfer_t *transfer, hwcl_retirement_t why,
 		hwcl_player_presentation_t *players);
 extern int HWCL_TryDownloadProgress (hwcl_transfer_t *transfer, int reported,
@@ -58,11 +58,6 @@ static void HWCL_PrintDownloadProgress (int percent, const char *status)
 {
 	Host_Propagate (HWCL_TryDownloadProgress (&hwcl_transfer, percent, status,
 			&hwcl_netchan.message));
-}
-
-static void HWCL_EndDownloadProgress (const char *status)
-{
-	HWCL_PrintDownloadProgress (hwcl_transfer.percent, status);
 }
 
 /* The name comes off the wire and becomes a path under the userdir. */
@@ -95,7 +90,7 @@ static void HWCL_DiscardDownload (hwcl_retirement_t why)
 
 static void HWCL_CancelDownload (void)
 {
-	HWCL_EndDownloadProgress ("canceled");
+	HWCL_PrintDownloadProgress (hwcl_transfer.percent, "canceled");
 	HWCL_DiscardDownload (HWCL_CANCEL);
 }
 
@@ -254,10 +249,15 @@ static void HWCL_FailDownload (hwcl_block_t block)
 	}
 }
 
+typedef enum { HWCL_INSTALLED, HWCL_PATH_ERROR, HWCL_EXISTS, HWCL_RENAME_ERROR } hwcl_install_t;
+extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, hwcl_install_t outcome,
+		hwcl_player_presentation_t *players, sizebuf_t *message);
+
 static void HWCL_ParseDownload (void)
 {
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
+	hwcl_install_t outcome;
 	hwcl_download_packet_t packet = HWCL_DownloadBlock (&hwcl_transfer,
 			hw_net_message.cursize, HWCL_DOWNLOAD_MAX_BYTES);
 	hwcl_block_t block = packet.kind;
@@ -307,32 +307,21 @@ static void HWCL_ParseDownload (void)
 	if (!HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname) ||
 			!HWCL_DownloadPath (final_path, sizeof(final_path),
 				hwcl_transfer.name))
-	{
-		HWCL_EndDownloadProgress ("failed");
-		Con_Printf ("Download path for %s is too long.\n", hwcl_transfer.name);
-	}
-	/* rename() replaces on POSIX and Sys_rename replaces on Windows too, so
-	 * test first: a file that appeared while we downloaded is never
-	 * clobbered. */
+		outcome = HWCL_PATH_ERROR;
+	/* Avoid replacing a file that appeared while we downloaded. */
 	else if (Sys_FileType (final_path) != FS_ENT_NONE)
-	{
-		HWCL_EndDownloadProgress ("failed");
-		Con_Printf ("%s already exists; discarding the download.\n",
-				hwcl_transfer.name);
-		Sys_unlink (path);
-	}
+		outcome = HWCL_EXISTS;
 	else if (Sys_rename (path, final_path) != 0)
-	{
-		HWCL_EndDownloadProgress ("failed");
-		Con_Printf ("Failed to rename %s.\n", hwcl_transfer.tempname);
-		Sys_unlink (path);
-	}
+		outcome = HWCL_RENAME_ERROR;
 	else
 	{
 		/* Loaded next under the same loading plaque's lookup batch. */
 		FS_LookupBatchInvalidate ();
-		HWCL_PrintDownloadProgress (100, "complete");
+		outcome = HWCL_INSTALLED;
 	}
-	HWCL_RetireDownload (&hwcl_transfer, HWCL_FINISH, hwcl_player_presentation);
+	Host_Propagate (HWCL_TryFinishDownload (&hwcl_transfer, outcome,
+			hwcl_player_presentation, &hwcl_netchan.message));
+	if (outcome == HWCL_EXISTS || outcome == HWCL_RENAME_ERROR)
+		Sys_unlink (path);
 	HWCL_RequestNextDownload ();
 }

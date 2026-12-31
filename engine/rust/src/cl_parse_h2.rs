@@ -194,6 +194,22 @@ extern "C" fn retire_download(file: &mut Transfer, why: Retirement, players: &mu
     }
 }
 
+/// # Safety
+/// The client owns the disjoint transfer, player table and reliable queue.
+/// Do not borrow the player table until checked reporting has succeeded.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryFinishDownload"]
+unsafe extern "C" fn finish_download(
+    file: *mut Transfer, outcome: crate::cl_hw_serverdata::Install,
+    players: *mut [Presentation; 32], message: *mut crate::sizebuf::SizeBufC,
+) -> i32 {
+    // SAFETY: reporting consumes the transfer paths before retirement clears them.
+    let result = unsafe { crate::cl_hw_serverdata::report_install(file, outcome, message) };
+    if result != 0 { return result; }
+    unsafe { retire_download(&mut *file, Retirement::Finish, &mut *players) };
+    0
+}
+
 // Skin slots are zero-based. Return the complete path for the same length
 // and component checks as model and sound downloads, never a truncated name.
 #[cfg(feature = "cl_hw_serverdata")]

@@ -1077,6 +1077,25 @@ static void test_rename_guard (void)
 	CHECK (!exists ("maps/dir.bsp.tmp"), "the discarded download was not unlinked");
 	rmdir (tmppath ("maps/dir.bsp"));
 
+	/* Remove the source while the file is still open to force rename failure. */
+	rec_reset ();
+	begin_download ("maps/lost.bsp");
+	feed_block (sizeof(payload), 50, payload, sizeof(payload));
+	CHECK (!unlink (tmppath ("maps/lost.bsp.tmp")), "could not remove rename source");
+	feed_block (sizeof(payload), 100, payload, sizeof(payload));
+	CHECK (console_said ("Failed to rename maps/lost.bsp.tmp.\n") && !rec_invalidates &&
+		!exists ("maps/lost.bsp") && !hwcl_transfer.name[0] && rec_loadmodels_calls == 1,
+		"rename failure did not report the temporary name and resume the walk");
+
+	rec_reset ();
+	begin_download ("maps/interrupted.bsp");
+	cancel_request = 1;
+	CHECK (HWCL_TryFinishDownload (&hwcl_transfer, HWCL_EXISTS, hwcl_player_presentation,
+		&hwcl_netchan.message) == 3 && !strcmp (hwcl_transfer.name, "maps/interrupted.bsp"),
+		"aborted completion retired the transfer");
+	cancel_request = 0;
+	HWCL_CancelDownload ();
+
 	/* An over-long path is reported and must not leave the walk wedged. */
 	rec_reset ();
 	begin_download ("maps/long.bsp");

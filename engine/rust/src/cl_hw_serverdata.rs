@@ -327,6 +327,35 @@ pub unsafe extern "C" fn HWCL_TryDownloadFailure(
     unsafe { Host_TryPacketPrint(text) }
 }
 
+// Matches hwcl_install_t. The filesystem owner invalidates the lookup batch
+// before reporting success and removes discarded temporary files afterwards.
+#[repr(i32)]
+pub(crate) enum Install { Installed, PathError, Exists, RenameError }
+
+/// # Safety
+/// Same exclusive transfer, queue and synchronous callbacks as progress.
+pub(crate) unsafe fn report_install(
+    file: *mut Transfer, outcome: Install, message: *mut crate::sizebuf::SizeBufC,
+) -> c_int {
+    let mut line = [0; 128];
+    // SAFETY: snapshot the terminated path and percentage before host calls.
+    let percent = unsafe {
+        let transfer = &*file;
+        let (format, path) = match outcome {
+            Install::PathError => (c"Download path for %s is too long.\n", transfer.name.as_ptr()),
+            Install::Exists => (c"%s already exists; discarding the download.\n", transfer.name.as_ptr()),
+            Install::RenameError => (c"Failed to rename %s.\n", transfer.tempname.as_ptr()),
+            Install::Installed => return HWCL_TryDownloadProgress(file, 100, c"complete".as_ptr(), message),
+        };
+        q_snprintf(line.as_mut_ptr(), line.len(), format.as_ptr(), path);
+        transfer.percent
+    };
+    // SAFETY: no transfer borrow survives either checked call.
+    let result = unsafe { HWCL_TryDownloadProgress(file, percent, c"failed".as_ptr(), message) };
+    if result != 0 { return result; }
+    unsafe { Host_TryPacketPrint(line.as_ptr()) }
+}
+
 // Limits count emitted bytes, not skipped separators or quotes.
 #[forbid(unsafe_code)]
 fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) {
