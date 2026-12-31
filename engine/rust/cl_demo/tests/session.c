@@ -415,6 +415,20 @@ static void recording(void)
 	create_failed = 0;
 	nargs = 3; map_failed = 1; CL_Record_f();
 	assert(!cls.demorecording);
+	/* Last map fitting va("map %s") and first clipped map. The replay
+	 * compares both the developer warning and the raw command bytes. */
+	char map[(MAX_OSPATH > 1024 ? MAX_OSPATH : 1024)];
+	memset(map, 'm', sizeof(map));
+	map[0] = '\200';
+	for (size_t n = sizeof(map) - 5; n <= sizeof(map) - 4; n++) {
+		map[n - 1] = 'x';
+		map[n] = 0;
+		args[2] = map;
+		nargs = 3;
+		CL_Record_f();
+		assert(!cls.demorecording && !nargs);
+	}
+	args[2] = "demo1";
 	nargs = 4; map_failed = 0; CL_Record_f(); sample();
 	assert(cls.demorecording && cls.forcetrack == -13);
 	const unsigned words[3] = {0x80000000, 0x7fcabcde, 0xff800000};

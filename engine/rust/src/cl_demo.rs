@@ -994,9 +994,18 @@ unsafe fn record() -> crate::vm_callback::VmResult<()> {
     // SAFETY: PATH_MAX local bytes disjoint from the still-live name.
     unsafe { FS_MakePath_BUF(MAKEPATH_USERDIR, ptr::null_mut(), dst, PATH_MAX, arg) };
     if argc > 2 {
-        // SAFETY: format the available map token before checked execution.
-        // Only the independent path buffer survives command reentry.
-        unsafe { execute_string(va(c"map %s".as_ptr(), Cmd_Argv(2)), SRC_COMMAND)? };
+        // Match common.c's va capacity without borrowing its rotating buffers
+        // across a map command that can itself dispatch other commands.
+        const CAP: usize = if PATH_MAX > COMMAND_SIZE { PATH_MAX } else { COMMAND_SIZE };
+        let mut command = [MaybeUninit::uninit(); CAP];
+        // SAFETY: argument two is terminated and live until command reentry.
+        let map = unsafe { CStr::from_ptr(Cmd_Argv(2)) }.to_bytes();
+        if command_text(&mut command, &[b"map ", map]) {
+            // SAFETY: preserve va's developer warning after releasing the token.
+            unsafe { CON_Printf(2, c"va: overflow (string truncated)\n".as_ptr()) };
+        }
+        // SAFETY: the terminated stack copy remains live through checked dispatch.
+        unsafe { execute_string(command.as_ptr().cast(), SRC_COMMAND)? };
         // SAFETY: re-read connection state after the map command.
         if unsafe { cls.state != CONNECTED } { return Ok(()); }
     }
@@ -1043,6 +1052,24 @@ fn read_track(mut next: impl FnMut() -> c_int) -> (c_int, bool) {
     (signed, digits && ch == 10)
 }
 
+// Join raw command bytes, reserving the last slot for NUL. Return whether
+// any input was clipped, including a later part after an exact fit.
+#[forbid(unsafe_code)]
+fn command_text(dst: &mut [MaybeUninit<u8>], parts: &[&[u8]]) -> bool {
+    let mut used = 0;
+    for part in parts {
+        let n = part.len().min(dst.len() - 1 - used);
+        for (out, &byte) in dst[used..used + n].iter_mut().zip(*part) { out.write(byte); }
+        used += n;
+        if n != part.len() {
+            dst[used].write(0);
+            return true;
+        }
+    }
+    dst[used].write(0);
+    false
+}
+
 /// # Safety
 /// The client thread owns a terminated demo stem and the command queue.
 unsafe fn hook(suffix: &[u8]) {
@@ -1052,12 +1079,8 @@ unsafe fn hook(suffix: &[u8]) {
     // DEMO_STEM_SIZE reserves the longer start hook. Keep the LF and NUL
     // separate from the stem so a maximum-length command remains complete.
     let mut command = [MaybeUninit::<u8>::uninit(); COMMAND_SIZE + 1];
-    let mut used = 0;
-    for part in [b"exec \"".as_slice(), stem, suffix, b".cfg\"\n\0"] {
-        let end = used + part.len();
-        for (dst, &byte) in command[used..end].iter_mut().zip(part) { dst.write(byte); }
-        used = end;
-    }
+    let clipped = command_text(&mut command, &[b"exec \"", stem, suffix, b".cfg\"\n"]);
+    debug_assert!(!clipped);
     // SAFETY: the initialized prefix ends in NUL. No stem borrow crosses insertion.
     unsafe { Cbuf_InsertText(command.as_ptr().cast()) };
 }
