@@ -190,7 +190,7 @@ pub extern "C" fn CvarC_offsetof_default_string() -> usize {
 use crate::print_flags::PRINT_NORMAL;
 
 #[cfg(feature = "cvar")]
-use crate::libc_ffi::{atof, memcpy, q_strcasecmp, strcmp, strlen};
+use crate::libc_ffi::{atof, memcpy, q_snprintf, q_strcasecmp, strcmp, strlen};
 /// `Z_MAINZONE` from engine/h2shared/zone.h, the zone the C stores cvar
 /// strings in.
 #[cfg(feature = "cvar")]
@@ -324,7 +324,6 @@ extern "C" {
     /// what the C compiler does at each of these call sites.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 
-    fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 
     fn strtod(s: *const c_char, endptr: *mut *mut c_char) -> f64;
 

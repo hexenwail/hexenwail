@@ -242,7 +242,7 @@ const NAME_SIZE: usize = 32;
 /// At least MAX_OSPATH, pinned by sv_ucmd_hw_target.c.
 const OSPATH_BUF: usize = 4096;
 use crate::print_flags::{PRINT_NORMAL, PRINT_TERMONLY};
-use crate::libc_ffi::{atoi, fclose, fread, memset, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, fread, memset, q_snprintf, strcmp, strlen};
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
@@ -317,7 +317,6 @@ extern "C" {
     fn SV_ClientPrintf(cl: *mut u8, level: c_int, fmt: *const c_char, ...);
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
     fn va(format: *const c_char, ...) -> *mut c_char;
-    fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
