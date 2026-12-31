@@ -7,16 +7,13 @@
 
 type Vec3 = [f32; 3];
 
-extern "C" {
-    fn atan2(y: f64, x: f64) -> f64;
-}
 
 pub(crate) fn horizontal_root(d: f32) -> f32 {
     crate::libm_math::sqrt(d.into()) as f32
 }
 
 fn polar(y: f32, x: f32) -> f64 {
-    unsafe { atan2(y.into(), x.into()) }
+    crate::libm_math::atan2(y.into(), x.into())
 }
 
 mod geometry {

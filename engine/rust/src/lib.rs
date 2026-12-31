@@ -57,6 +57,34 @@ pub(crate) mod libm_math {
         // SAFETY: libm's floor accepts every f64, including NaNs and infinities.
         unsafe { floor(x) }
     }
+
+    #[inline]
+    pub fn ceil(x: f64) -> f64 {
+        extern "C" { fn ceil(x: f64) -> f64; }
+        // SAFETY: libm's ceil accepts every f64, including NaNs and infinities.
+        unsafe { ceil(x) }
+    }
+
+    #[inline]
+    pub fn atan2(y: f64, x: f64) -> f64 {
+        extern "C" { fn atan2(y: f64, x: f64) -> f64; }
+        // SAFETY: libm's atan2 accepts every f64 pair, including NaNs and infinities.
+        unsafe { atan2(y, x) }
+    }
+
+    #[inline]
+    pub fn sin(x: f64) -> f64 {
+        extern "C" { fn sin(x: f64) -> f64; }
+        // SAFETY: libm's sin accepts every f64, including NaNs and infinities.
+        unsafe { sin(x) }
+    }
+
+    #[inline]
+    pub fn cos(x: f64) -> f64 {
+        extern "C" { fn cos(x: f64) -> f64; }
+        // SAFETY: libm's cos accepts every f64, including NaNs and infinities.
+        unsafe { cos(x) }
+    }
 }
 
 // When both ports are present, pass VmResult directly. An isolated

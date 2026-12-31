@@ -52,7 +52,6 @@ extern "C" {
     fn VID_IsMinimized() -> i32;
     fn SDL_GetGamepadAxis(pad: Handle, axis: i32) -> i16;
     fn SDL_GetGamepadSensorData(pad: Handle, sensor: i32, data: *mut f32, count: i32) -> bool;
-    fn atan2(y: f64, x: f64) -> f64;
     fn sqrtf(x: f32) -> f32;
     fn powf(x: f32, y: f32) -> f32;
     fn truncf(x: f32) -> f32;
@@ -87,7 +86,7 @@ fn round_down(x: f64) -> f64 {
 
 fn bearing(y: f64, x: f64) -> f64 {
     // SAFETY: C atan2 takes two doubles and no pointers.
-    unsafe { atan2(y, x) }
+    crate::libm_math::atan2(y, x)
 }
 
 /// # Safety
