@@ -46,6 +46,8 @@ typedef struct {
 /* NULL requests reset only, before a checked directory error. */
 qboolean HWCL_MountServerDirectory (const char *dir);
 int Host_TryHWMount (const char *dir, int *mounted);
+void HWCL_PrepareTransition (qboolean changing);
+int Host_TryHWTransition (qboolean changing);
 /* On success, status is zero for unsupported protocols; msg_badread rejects partial player data. */
 int HWCL_TryReadServerData (hwcl_serverdata_t *data, int *protocol, int *servercount, int *status);
 int HWCL_ParseServerData (const hwcl_serverdata_t *data);

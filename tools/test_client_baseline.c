@@ -1863,6 +1863,15 @@ static void hw_server_settings (void)
 	movevars.entgravity = gravity;
 }
 
+static int transition, cancel_transition;
+int Host_TryHWTransition (qboolean changing)
+{
+	assert (!transition);
+	transition = changing ? HWCL_CHANGING : HWCL_RECONNECT;
+	if (cancel_transition == 2) cancel_print = 1;
+	return cancel_transition == 1 ? 3 : 0;
+}
+
 static void hw_stufftext (void)
 {
 	static const struct { const char *line; hwcl_signon_action_t action; } cases[] = {
@@ -1884,7 +1893,8 @@ static void hw_stufftext (void)
 	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
 		int n = strlen (cases[i].line) + 1;
 		int action = cases[i].action;
-		int lifecycle = action == HWCL_SKINS || action == HWCL_CHANGING || action == HWCL_RECONNECT;
+		int lifecycle = action == HWCL_SKINS || action == HWCL_RECONNECT;
+		transition = 0;
 		memcpy (wire + 1, cases[i].line, n);
 		wire[n + 1] = HW_SVC_SERVERDATA;
 		packet_begin (wire, n + 2);
@@ -1896,6 +1906,21 @@ static void hw_stufftext (void)
 			assert (!memcmp (data + 1, wire + 5, n - 4));
 		} else assert (!queue.cursize);
 		assert (!msg_badread && msg_readcount == n + 2 - lifecycle);
+		if (action != HWCL_CHANGING && action != HWCL_RECONNECT) {
+			assert (!transition);
+			continue;
+		}
+		assert (transition == action);
+		assert (!strcmp (diagnostic, action == HWCL_CHANGING ? "\nChanging map...\n" : "reconnecting...\n"));
+		for (int stage = 1; stage <= 2; stage++) {
+			packet_begin (wire, n + 2);
+			transition = 0;
+			cancel_transition = stage;
+			assert (HWCL_TryNextCommand (n + 2, &fields, &command) == 3);
+			assert (transition == action && command == -1 && !queue.cursize);
+			assert (msg_readcount == n + 1 && MSG_ReadByte () == HW_SVC_SERVERDATA);
+			cancel_print = cancel_transition = 0;
+		}
 	}
 	memcpy (wire + 1, "cmd begin", 9);
 	packet_begin (wire, 10);

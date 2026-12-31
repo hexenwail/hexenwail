@@ -116,6 +116,10 @@ int Host_TryHWMount (const char *dir, int *mounted)
 {
 	HOST_CALLBACK (*mounted = HWCL_MountServerDirectory (dir));
 }
+int Host_TryHWTransition (qboolean changing)
+{
+	HOST_CALLBACK (HWCL_PrepareTransition (changing));
+}
 int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class)
 {
 	HOST_CALLBACK (*requested_class = HWCL_ParseServerData (data));

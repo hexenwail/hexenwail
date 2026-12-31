@@ -678,12 +678,23 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     let status = HWCL_TrySignonCommand(fields.reliable, &mut action);
                     if status != 0 { return status; }
                     match action {
-                        SignonAction::Ignore | SignonAction::Spawn | SignonAction::Forward => {}
-                        SignonAction::Skins | SignonAction::Changing | SignonAction::Reconnect => {
-                            *next = action as c_int;
-                            return 0;
+                        SignonAction::Ignore | SignonAction::Spawn | SignonAction::Forward => continue,
+                        SignonAction::Changing | SignonAction::Reconnect => {
+                            extern "C" { fn Host_TryHWTransition(changing: c_int) -> c_int; }
+                            // End old-level transfers and sounds before the notice.
+                            // Only a completed reconnect notice may restart signon.
+                            let changing = matches!(action, SignonAction::Changing);
+                            let status = Host_TryHWTransition(changing as c_int);
+                            if status != 0 { return status; }
+                            let notice = if changing { c"\nChanging map...\n" } else { c"reconnecting...\n" };
+                            let status = Host_TryPacketPrint(notice.as_ptr());
+                            if status != 0 { return status; }
+                            if changing { continue; }
                         }
+                        SignonAction::Skins => {}
                     }
+                    *next = action as c_int;
+                    return 0;
                 }
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
                     if parse::hw_view(command, &mut *fields.entity, &mut *fields.flags) {

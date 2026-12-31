@@ -277,28 +277,25 @@ static void HWCL_Handshake (qboolean start);
 
 static void HWCL_Changing (void)
 {
-	/* The original CL_Changing_f ignored "changing" while downloading so a
-	 * long transfer survived the map change.  Here the download belongs to
-	 * the old level's precache list: the svc_serverdata that follows
-	 * "reconnect" restarts the walk against the new list, re-requesting the
-	 * file only if the new level still needs it.  Cancelling also keeps a
-	 * half-written .tmp from outliving the level. */
-	HWCL_CancelDownload ();
-	S_StopAllSounds (true);
 	cl.intermission = 0;
 	cls.signon = 0;
 	cl.worldmodel = NULL;
 	HWCL_ResetPrediction (hwcl_local.spectator);
 	cls.state = ca_connected;	/* not active anymore, but not disconnected */
-	Con_Printf ("\nChanging map...\n");
+}
+
+void HWCL_PrepareTransition (qboolean changing)
+{
+	/* The next serverdata restarts the precache walk. Retire the old
+	 * level's partial file even if reconnect arrives without changing. */
+	HWCL_CancelDownload ();
+	S_StopAllSounds (true);
+	if (changing)
+		HWCL_Changing ();
 }
 
 static void HWCL_Reconnect (void)
 {
-	HWCL_CancelDownload ();
-	S_StopAllSounds (true);
-	Con_Printf ("reconnecting...\n");
-
 	if (hwcl_state == hwcl_connected)
 	{
 		HWCL_RequestSignon (&hwcl_netchan, NULL);
@@ -545,9 +542,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HWCL_SKINS:
 			HWCL_SkinNextDownload ();
-			break;
-		case HWCL_CHANGING:
-			HWCL_Changing ();
 			break;
 		case HWCL_RECONNECT:
 			HWCL_Reconnect ();
