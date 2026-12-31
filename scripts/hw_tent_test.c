@@ -546,9 +546,8 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 	return false;
 }
 
-#define HWCL_AllocExplosion alloc_explosion
 #include "../engine/hexen2/cl_hw_tent.inc"
-#undef HWCL_AllocExplosion
+extern hwcl_explosion_t *HWCL_AllocExplosionSlot (qmodel_t *model, double now);
 hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model);
 
 extern int HWCL_TryEffectModel (int id, qmodel_t **out);
@@ -1000,11 +999,13 @@ static void capture_pending_flame (void)
 
 hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
 {
-	if (!capture_flames)
-		return alloc_explosion (model);
-	capture_pending_flame ();
-	pending_flame = alloc_explosion (model);
-	return pending_flame;
+	hwcl_explosion_t *slot;
+	if (capture_flames)
+		capture_pending_flame ();
+	slot = HWCL_AllocExplosionSlot (model, cl.time);
+	if (capture_flames)
+		pending_flame = slot;
+	return slot;
 }
 
 static int sound_roll, sound_draws;

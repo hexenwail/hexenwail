@@ -881,12 +881,21 @@ struct ExplosionSlot(*mut ExplosionRecord);
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn alloc_explosion(model: *mut u8) -> ExplosionSlot {
-    extern "C" {
-        fn HWCL_AllocExplosion(model: *mut u8) -> *mut ExplosionRecord;
-    }
-    // SAFETY: client-thread allocation installs the opaque model and clears
-    // a stable pool slot. Callers keep no pool borrows across this call.
-    ExplosionSlot(unsafe { HWCL_AllocExplosion(model) })
+    // Selection uses the live client clock, not the (possibly delayed) launch time.
+    #[cfg(feature = "engine_storage")]
+    // SAFETY: only the client thread allocates, with no pool borrows held.
+    let slot = unsafe { alloc_explosion_slot(model, crate::cl_storage::cl.time) };
+
+    // The standalone replay host supplies its own clock and observes slot reuse.
+    #[cfg(not(feature = "engine_storage"))]
+    let slot = {
+        extern "C" {
+            fn HWCL_AllocExplosion(model: *mut u8) -> *mut ExplosionRecord;
+        }
+        // SAFETY: the host forwards to the same allocator with its current time.
+        unsafe { HWCL_AllocExplosion(model) }
+    };
+    ExplosionSlot(slot)
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -2326,7 +2335,7 @@ static mut TENT_ALLOCS: i32 = 0;
 /// Allocate on the client thread with no outstanding pool borrows. The
 /// caller must finish publishing before another allocation can reuse it.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_AllocExplosionSlot"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_AllocExplosionSlot")]
 unsafe extern "C" fn alloc_explosion_slot(model: *mut u8, now: f64) -> *mut ExplosionRecord {
     // SAFETY: the client owns these disjoint arrays and counter exclusively
     // through selection and reset. No callbacks run during this operation.

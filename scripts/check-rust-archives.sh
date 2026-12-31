@@ -70,6 +70,8 @@ for target in hexenwail h2ded hwsv; do
     for file in "$archive" "$binary"; do
         check_count "$file" rust_eh_personality 1
         check_count "$file" VM_PollNative 1
+        check_count "$file" HWCL_AllocExplosionSlot 0
+        check_count "$file" HWCL_AllocExplosion 0
         for sym in BSPX_Setup BSPX_FindLump BSPX_LightmapLumps BSPX_FaceLightmap; do
             check_count "$file" "$sym" 1
         done
@@ -210,7 +212,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryReadStorm \
                        HWCL_TryPrecacheTEntSounds \
                        HWCL_TryBeam \
-                       HWCL_ClearTEntMapState HWCL_AllocExplosionSlot HWCL_StepExplosion \
+                       HWCL_ClearTEntMapState HWCL_StepExplosion \
                        hwcl_explosions hwcl_explosion_gen hwcl_tent_allocs \
                        HWCL_TryGrenadeFragment \
                        HWCL_TryTrailSprite HWCL_TryTeleportPuff \
