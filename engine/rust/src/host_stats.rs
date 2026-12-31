@@ -101,8 +101,8 @@ pub(crate) unsafe fn sample() {
 extern "C" {
     fn EDICT_NUM(index: i32) -> *mut u8;
     fn VID_SetWindowTitle(title: *const c_char);
-    fn q_snprintf(dst: *mut c_char, len: usize, fmt: *const c_char, ...) -> i32;
 }
+use crate::libc_ffi::q_snprintf;
 
 /// # Safety
 /// The host thread owns title state and the client's terminated map name.
