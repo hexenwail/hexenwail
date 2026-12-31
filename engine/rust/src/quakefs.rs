@@ -2645,10 +2645,7 @@ pub unsafe extern "C" fn FS_CreatePath(path: *mut c_char) -> c_int {
 //============================================================================
 use crate::zone::{Cache_Alloc, Hunk_AllocName, Hunk_TempAlloc};
 
-extern "C" {
-    /// engine/h2shared/common.h:101 -- the basename used as a hunk tag.
-    fn COM_FileBase(input: *const c_char, out: *mut c_char, outsize: usize);
-}
+use crate::libc_ffi::COM_FileBase;
 
 mod load_rules {
     #![forbid(unsafe_code)]
