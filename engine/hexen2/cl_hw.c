@@ -37,7 +37,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_TEMP_ENTITY 23
 #define HW_SVC_MUZZLEFLASH 39
 #define HW_SVC_DOWNLOAD 41
-#define HW_SVC_PLAYERINFO 42
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_START_EFFECT 54
@@ -501,9 +500,15 @@ typedef struct {
 	const int *incoming_sequence;
 	hwcl_player_presentation_t *presentation;
 	int *levels;
-	int *movetype;
-	float *hasted;
+	hwcl_entity_state_t *players;
+	const int *local;
+	hwcl_pred_flags_t *movement;
+	hwcl_predict_t *predictor;
+	const int *ack, *oldbuttons;
+	const double *realtime;
 	double *teleport_until;
+	const int *trace, *outgoing;
+	float snap;
 } hwcl_command_fields_t;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
@@ -515,7 +520,9 @@ static const hwcl_command_fields_t hwcl_command_fields = {
 	&hwcl_server_state.baselines, &hwcl_server_state.entities,
 	&hwcl_entity_sequence, &hwcl_netchan.incoming_sequence,
 	hwcl_player_presentation, hwcl_server_state.playerlevel,
-	&hwcl_local.movetype, &hwcl_local.hasted, &hwcl_teleport_until
+	hwcl_server_state.players, &hwcl_playernum, &hwcl_local, &hwcl_pred,
+	&hwcl_netchan.incoming_acknowledged, &hwcl_result.oldbuttons, &realtime, &hwcl_teleport_until,
+	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST
 };
 
 static int HWCL_NextServerCommand (int size)
@@ -555,12 +562,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ParseDownload ();
-			break;
-		case HW_SVC_PLAYERINFO:
-			Host_Propagate (HWCL_TryPlayerInfo (hwcl_server_state.players, hwcl_playernum,
-					&hwcl_local, &hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
-					realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST, hwcl_server_state.viewentity,
-					hw_predict_trace.integer, hwcl_netchan.outgoing_sequence));
 			break;
 		case HW_SVC_TURN_EFFECT:
 			if (!CL_TurnHWEffect ())

@@ -866,7 +866,7 @@ static void hw_skipped_presentation (void)
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
 		case 1: case 3: case 5: case 10: case 12: case 14: case 22: case 34: case 35:
-		case 37: case 38: case 40: case 43: case 47: case 48: case 49: case 50:
+		case 37: case 38: case 40: case 42: case 43: case 47: case 48: case 49: case 50:
 		case 53: case 56: case 57: case 58: case 67: case 74:
 			continue;
 		}
@@ -1492,12 +1492,21 @@ static void hw_server_settings (void)
 	int nr = 0, nm = 0;
 	static hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES], entities[HWCL_MAX_ENTITIES];
 	int sequence = -1, incoming = 255;
-	const hwcl_command_fields_t fields = {
-		&settings, stats, &entity, &flags, &clock, &now, ravens, &nr, missiles, &nm,
-		&baselines, &entities, &sequence, &incoming,
-		hwcl_player_presentation, hwcl_server_state.playerlevel,
-		&hwcl_local.movetype, &hwcl_local.hasted, &hwcl_teleport_until
-	};
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	fields.settings = &settings;
+	fields.stats = stats;
+	fields.entity = &entity;
+	fields.flags = &flags;
+	fields.clock = &clock;
+	fields.now = &now;
+	fields.ravens = ravens;
+	fields.raven_count = &nr;
+	fields.missiles = missiles;
+	fields.missile_count = &nm;
+	fields.baselines = &baselines;
+	fields.entities = &entities;
+	fields.entity_sequence = &sequence;
+	fields.incoming_sequence = &incoming;
 	byte packed[] = {43, 1, 0,0,0,0,0,64, 1, 0,0,0,0,0,128,
 		67, 1, 0,0,0,0,48, HW_SVC_STUFFTEXT};
 	for (int cut = 1; cut < 22; cut++) {
@@ -2283,11 +2292,25 @@ static void prediction_trace (void)
 	 * predictor sample. Stale error components must not leak into the log. */
 	pred.error[0] = -1.25f;
 	pred.error[2] = 3.5f;
-	byte record[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 42};
+	byte record[] = {42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42, HW_SVC_STUFFTEXT};
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	int local = 0, ack = 13, outgoing = 19, trace = 1, view = 0, command;
+	double now = 2.125, deadline = 0;
 	hwcl_pred_flags_t flags = {0};
+	fields.players = players;
+	fields.local = &local;
+	fields.movement = &flags;
+	fields.predictor = &pred;
+	fields.ack = &ack;
+	fields.oldbuttons = &result.oldbuttons;
+	fields.realtime = &now;
+	fields.teleport_until = &deadline;
+	fields.entity = &view;
+	fields.trace = &trace;
+	fields.outgoing = &outgoing;
 	pred.have_ack = true;
 	packet_begin (record, sizeof(record));
-	assert (!HWCL_TryPlayerInfo (players, 0, &flags, &pred, 13, 0, 2.125, 0, HWCL_PRED_SNAP_DIST, 0, true, 19));
+	assert (!HWCL_TryNextCommand (sizeof(record), &fields, &command) && command == HW_SVC_STUFFTEXT);
 	assert (!strcmp (diagnostic, "hwpredack 2.1250 ack 13 out 19 err none\n"));
 	pred.count = pred.head = 1;
 	pred.ring[0].sequence = 15;
@@ -2295,7 +2318,8 @@ static void prediction_trace (void)
 	pred.ring[0].after.origin[0] = -1.25f;
 	pred.ring[0].after.origin[2] = 3.5f;
 	packet_begin (record, sizeof(record));
-	assert (!HWCL_TryPlayerInfo (players, 0, &flags, &pred, 15, 0, 2.25, 0, HWCL_PRED_SNAP_DIST, 0, true, 20));
+	ack = 15; outgoing = 20; now = 2.25;
+	assert (!HWCL_TryNextCommand (sizeof(record), &fields, &command) && command == HW_SVC_STUFFTEXT);
 	assert (!strcmp (diagnostic, "hwpredack 2.2500 ack 15 out 20 err -1.250 0.000 3.500\n"));
 	cancel_print = 1;
 	assert (HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8) == 3);
@@ -2304,10 +2328,13 @@ static void prediction_trace (void)
 	entity_state3_t saved = cl_entities[7].baseline;
 	cl_entities[7].baseline.origin[0] = 99;
 	packet_begin (record, sizeof(record));
-	assert (HWCL_TryPlayerInfo (players, 0, &flags, &pred, 16, 0, 2.5, 0, HWCL_PRED_SNAP_DIST, 1, true, 21) == 3);
+	ack = 16; outgoing = 21; now = 2.5; view = 1;
+	assert (HWCL_TryNextCommand (sizeof(record), &fields, &command) == 3);
+	assert (command == -1 && msg_readcount == sizeof(record) - 1 && !msg_badread);
 	assert (pred.ack == 16 && cl_entities[7].baseline.origin[0] == 99);
 	packet_begin (record, sizeof(record));
-	assert (!HWCL_TryPlayerInfo (players, 0, &flags, &pred, 17, 0, 3, 0, HWCL_PRED_SNAP_DIST, 1, false, 22));
+	ack = 17; outgoing = 22; now = 3; trace = 0;
+	assert (!HWCL_TryNextCommand (sizeof(record), &fields, &command) && command == HW_SVC_STUFFTEXT);
 	assert (pred.ack == 17 && cl_entities[7].baseline.origin[0] == 0);
 	cl_entities[7].baseline = saved;
 	cl.viewentity = old_view;

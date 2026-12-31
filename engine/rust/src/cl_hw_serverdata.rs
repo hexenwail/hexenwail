@@ -482,7 +482,7 @@ pub struct ServerSettings {
 }
 
 // Immutable addresses, not a snapshot: earlier services can change the fields.
-#[cfg(feature = "cl_entities_hw")]
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
 #[repr(C)]
 pub struct CommandFields {
     settings: *mut ServerSettings,
@@ -501,9 +501,17 @@ pub struct CommandFields {
     incoming_sequence: *const c_int,
     presentation: *mut [crate::cl_parse_h2::Presentation; 32],
     levels: *mut [c_int; 32],
-    movetype: *mut c_int,
-    hasted: *mut f32,
+    players: *mut [crate::cl_entities_hw::Entity; crate::cl_entities_hw::PLAYERS],
+    local: *const c_int,
+    movement: *mut crate::cl_predict_hw::Flags,
+    predictor: *mut crate::cl_predict_hw::Predictor,
+    ack: *const c_int,
+    oldbuttons: *const c_int,
+    realtime: *const f64,
     teleport_until: *mut f64,
+    trace: *const c_int,
+    outgoing: *const c_int,
+    snap: f32,
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -513,7 +521,7 @@ pub struct CommandFields {
 /// The packet thread owns MSG and all disjoint live fields, including the
 /// initialized entity and baseline tables and packed pools with counts in 0..=32. The
 /// address table stays valid across callbacks. Use the selected packet size.
-#[cfg(feature = "cl_entities_hw")]
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryNextCommand(
     packet_size: c_int, fields: &CommandFields, next: *mut c_int,
@@ -551,6 +559,14 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     let result = parse::hw_identity(command, fields.presentation, fields.levels);
                     if result != 0 { return result; }
                 }
+                42 => {
+                    let result = crate::cl_entities_hw::HWCL_TryPlayerInfo(
+                        fields.players, *fields.local, fields.movement, fields.predictor,
+                        *fields.ack, *fields.oldbuttons, *fields.realtime, *fields.teleport_until,
+                        fields.snap, *fields.entity, *fields.trace, *fields.outgoing,
+                    );
+                    if result != 0 { return result; }
+                }
                 43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),
                 command @ (47 | 48) => crate::cl_entities_hw::HWCL_ReadPacketEntities(
@@ -559,7 +575,10 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 ),
                 command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
                 58 => {
-                    let result = parse::hw_inventory(fields.movetype, fields.hasted, fields.teleport_until);
+                    let result = parse::hw_inventory(
+                        &raw mut (*fields.movement).movetype, &raw mut (*fields.movement).hasted,
+                        fields.teleport_until,
+                    );
                     if result != 0 { return result; }
                 }
                 65 => { read_name(&raw mut (*settings).midi_name); }
