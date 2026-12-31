@@ -36,10 +36,10 @@ pub static mut sv_idealrollscale: CvarC = CvarC::new(c"sv_idealrollscale", c"0.8
 
 const FL_ONGROUND: i32 = 512;
 const FL_WATERJUMP: i32 = 2048;
-const MOVETYPE_NONE: f32 = 0.0;
-const MOVETYPE_WALK: i32 = 3;
-const MOVETYPE_FLY: f32 = 5.0;
-const MOVETYPE_NOCLIP: f32 = 8.0;
+use crate::movetypes::MOVETYPE_WALK;
+const MOVETYPE_NONE: f32 = crate::movetypes::MOVETYPE_NONE as f32;
+const MOVETYPE_FLY: f32 = crate::movetypes::MOVETYPE_FLY as f32;
+const MOVETYPE_NOCLIP: f32 = crate::movetypes::MOVETYPE_NOCLIP as f32;
 const CLASS_PALADIN: f32 = 1.0;
 const CLASS_DEMON: f32 = 5.0;
 const PROGS_V112_CRC: i32 = 26905;

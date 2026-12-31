@@ -254,8 +254,7 @@ mod prediction {
     use crate::movement::water::{self, Probe};
     use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER};
 
-    const MOVETYPE_NONE: c_int = 0;
-    const MOVETYPE_FLY: c_int = 5;
+    use crate::movetypes::{MOVETYPE_FLY, MOVETYPE_NONE};
     const CONTENTS_SLIME: c_int = -4;
     const BUTTON_JUMP: c_int = 2;
 

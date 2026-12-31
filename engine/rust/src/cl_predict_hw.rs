@@ -12,7 +12,7 @@ use core::mem::MaybeUninit;
 type Vec3 = [f32; 3];
 const RING: usize = 128;
 const MAX_SOLIDS: usize = 256;
-const MOVETYPE_WALK: c_int = 3;
+use crate::movetypes::MOVETYPE_WALK;
 // Candidate input cannot exceed the HW packet table.
 const MAX_CANDIDATES: c_int = 768;
 

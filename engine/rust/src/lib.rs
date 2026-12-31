@@ -27,6 +27,20 @@ pub(crate) mod print_flags {
     pub const PRINT_NONOTIFY: u32 = 8;
 }
 
+// engine/h2shared/server.h: edict movetype values shared across H2 and HW.
+#[allow(dead_code)]
+pub(crate) mod movetypes {
+    pub const MOVETYPE_NONE: i32 = 0;
+    pub const MOVETYPE_WALK: i32 = 3;
+    pub const MOVETYPE_STEP: i32 = 4;
+    pub const MOVETYPE_FLY: i32 = 5;
+    pub const MOVETYPE_PUSH: i32 = 7;
+    pub const MOVETYPE_NOCLIP: i32 = 8;
+    pub const MOVETYPE_FLYMISSILE: i32 = 9;
+    pub const MOVETYPE_BOUNCE: i32 = 10;
+    pub const MOVETYPE_BOUNCEMISSILE: i32 = 11;
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]
