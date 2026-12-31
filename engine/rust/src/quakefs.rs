@@ -3016,11 +3016,7 @@ extern "C" {
 use crate::zone::Z_Strdup;
 use crate::libc_ffi::q_strncasecmp;
 
-extern "C" {
-    /// common.h:107 -- the rotating-buffer formatter.  A C variadic; calling
-    /// one is stable, only defining one is not.
-    fn va(format: *const c_char, ...) -> *mut c_char;
-}
+use crate::libc_ffi::va;
 
 /// `MAX_GAMEDIRS` from quakefs.c:2240 -- how many subdirectories "game" probes.
 const MAX_GAMEDIRS: usize = 128;

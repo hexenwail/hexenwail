@@ -180,7 +180,7 @@ extern "C" {
     fn SV_GetLevelname() -> *const c_char;
     fn SV_ParseWorldspawnSky();
 }
-use crate::libc_ffi::{q_snprintf, q_strncasecmp, strncmp};
+use crate::libc_ffi::{q_snprintf, q_strncasecmp, strncmp, va};
 #[cfg(feature = "world_link")]
 use crate::world_link::SV_ClearWorld;
 #[cfg(not(feature = "world_link"))]
@@ -227,7 +227,6 @@ extern "C" {
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn ED_ClearEdict(e: *mut u8);
     fn Mod_ForName(name: *const c_char, crash: c_int) -> *mut u8;
-    fn va(format: *const c_char, ...) -> *mut c_char;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
     #[cfg(feature = "vm_callbacks")]
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;

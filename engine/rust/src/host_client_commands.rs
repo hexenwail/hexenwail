@@ -111,9 +111,7 @@ crate::vm_export!(CL_SignonReply, CL_TrySignonReply, signon_reply());
 /// Run on the client thread during signon with a live demo or connection,
 /// initialized client cvars, spawn parameters and message buffer.
 unsafe fn signon_reply() -> VmResult<()> {
-    extern "C" {
-        fn va(fmt: *const c_char, ...) -> *mut c_char;
-    }
+    use crate::libc_ffi::va;
     // SAFETY: only live connections have a qsocket; demos skip that query.
     let local = unsafe {
         cls.demoplayback != 0 || crate::net_dispatch_h2::NET_IsLocalConnection(cls.netcon.cast()) != 0

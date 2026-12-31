@@ -224,8 +224,8 @@ pub(crate) unsafe fn autoload() -> VmResult<bool> {
     use crate::fs_bases::MAKEPATH_USERDIR;
     use crate::host_rules::sv_autoload;
     use crate::quakestore::PATH_MAX;
+    use crate::libc_ffi::va;
     extern "C" {
-        fn va(format: *const c_char, ...) -> *mut c_char;
         fn Sys_FileType(path: *const c_char) -> i32;
         #[cfg(feature = "vm_callbacks")]
         fn Host_TryModalMessage(message: *const c_char, timeout: f32, answer: *mut i32) -> i32;
@@ -315,9 +315,7 @@ unsafe fn change_level(hub: bool) -> VmResult<()> {
     #[cfg(not(feature = "h2ded_target"))]
     use crate::libc_ffi::q_strcasecmp;
     use crate::libc_ffi::q_snprintf;
-    extern "C" {
-        fn va(format: *const c_char, ...) -> *mut c_char;
-    }
+    use crate::libc_ffi::va;
     // SAFETY: the command dispatcher installed the argument array.
     if unsafe { Cmd_Argc() } < 2 {
         let help = if hub {
