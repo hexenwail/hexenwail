@@ -124,7 +124,7 @@ unsafe fn receive(force: bool) -> DemoResult<i32> {
     if force { Err(()) } else { Ok(CL_GetMessage()) }
 }
 unsafe fn invoke(parse: unsafe extern "C" fn()) -> DemoResult<()> { parse(); Ok(()) }
-mod cl_demo { pub(super) use super::{advance_time, drain, DemoResult}; }
+mod cl_demo { pub(super) use super::{advance_time, drain, DemoResult, CL_MessageReceived}; }
 mod cl_init {
     #[repr(C)] pub struct Cvar { pub integer: i32 }
     extern "C" { pub static cl_shownet: Cvar; pub static cl_muzzle_hw: Cvar; }
@@ -206,6 +206,8 @@ int Host_TryPacketDebug(const char *text) { record_command(text); return ++notic
 int Host_TryLoadingStatus(const char *text) { record_command(text); return ++notices==cancel_notice; }
 const struct { float *last_received; } Demo_Fields = { &cl.last_received_message };
 extern int frame(void);
+extern int HWCL_TryPacketArrival(double *, int, int);
+static double last_packet;
 struct { int integer; } cl_shownet, cl_muzzle_hw = {1};
 qboolean net_connect_no_response, m_return_onerror;
 static int net_calls, hw_calls, net_result, hw_result=1, disconnects;
@@ -265,6 +267,10 @@ int Host_TryWaitingForServer(void) {
     return cancel_wait;
 }
 int Host_TryPacketPrint(const char *text) {
+    if (!strcmp(text, "HexenWorld netchan established (37 payload bytes).\n")) {
+        assert(last_packet==realtime && cl.last_received_message==(float)realtime);
+        return ++notices==cancel_notice;
+    }
     if (!strcmp(text, "\n")) {
         assert(stage==1 && !world && readpos);
         shownet_lines++;
@@ -314,6 +320,13 @@ static void check_signon(void) {
 
 int main(void) {
     check_signon();
+    reset(); realtime=100.0000001; notices=0; cancel_notice=2;
+    assert(!HWCL_TryPacketArrival(&last_packet,1,37) && notices==1);
+    realtime+=1;
+    assert(!HWCL_TryPacketArrival(&last_packet,2,0) && notices==1);
+    assert(last_packet==realtime && cl.last_received_message==(float)realtime);
+    realtime+=1;
+    assert(HWCL_TryPacketArrival(&last_packet,1,37) && notices==2);
     reset(); net_result=cancel_connected=1;
     assert(join("h2://host") && !waits && !cls.message && cls.state==ca_disconnected);
     reset(); net_result=cancel_wait=1;

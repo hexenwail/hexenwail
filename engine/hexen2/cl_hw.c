@@ -891,11 +891,8 @@ void HWCL_Frame (void)
 			continue;
 		HWCL_PredPacket (&hwcl_teleport_until, packet == HW_PACKET_RELIABLE);
 
-		hwcl_last_received = realtime;
-		CL_MessageReceived (hwcl_last_received);
-		if (hwcl_netchan.good_count == 1)
-			Con_Printf ("HexenWorld netchan established (%d payload bytes).\n",
-					hw_net_message.cursize - msg_readcount);
+		Host_Propagate (HWCL_TryPacketArrival (&hwcl_last_received,
+				hwcl_netchan.good_count, hw_net_message.cursize - msg_readcount));
 		HWCL_ParseServerMessage ();
 	}
 
