@@ -691,9 +691,10 @@ static void test_download_errors (void)
 	begin_download ("maps/partial.bsp");
 	hwcl_transfer.bytes = 8;
 	CHECK (!HWCL_TryCommitBlock (&hwcl_transfer, packet, 3, HWCL_DOWNLOAD_MAX_BYTES,
-			&hwcl_netchan.message, &action) && action == HWCL_SKIP && hwcl_transfer.bytes == 8 &&
+			&hwcl_netchan.message, &action, NULL) && action == HWCL_SKIP && !hwcl_transfer.bytes &&
+			!hwcl_transfer.name[0] && hwcl_transfer.list == hwcl_dl_model && hwcl_transfer.cursor == 1 &&
 			!sent_cmd ("nextdl") && console_said ("Write error while downloading maps/partial.bsp."),
-		"short final write committed the proposed total or advanced signon");
+		"short final write failed to retire just the skipped file");
 	HWCL_CancelDownload ();
 
 	rec_reset ();
@@ -701,8 +702,17 @@ static void test_download_errors (void)
 	cancel_request = 1;
 	packet.kind = HWCL_BLOCK_REFUSED;
 	CHECK (HWCL_TryCommitBlock (&hwcl_transfer, packet, 0, HWCL_DOWNLOAD_MAX_BYTES,
-		&hwcl_netchan.message, &action) == 3 && !console_said ("Server cannot send"),
+		&hwcl_netchan.message, &action, NULL) == 3 && !console_said ("Server cannot send") &&
+		!strcmp (hwcl_transfer.name, "maps/abort.bsp"),
 		"failure continued after progress cancellation");
+	cancel_request = 0;
+	feed_block (1, 50, (const byte *)"x", 1);
+	cancel_request = 4;
+	CHECK (HWCL_TryCommitBlock (&hwcl_transfer, packet, 0, HWCL_DOWNLOAD_MAX_BYTES,
+		&hwcl_netchan.message, &action, HWCL_RemovePartialDownload) == 3 &&
+		console_said ("Server cannot send maps/abort.bsp.") && hwcl_download &&
+		hwcl_transfer.bytes == 1 && exists ("maps/abort.bsp.tmp"),
+		"interrupted skip lost the failure notice or partial file");
 	cancel_request = 0;
 	HWCL_CancelDownload ();
 }
@@ -907,7 +917,7 @@ static void test_progress_display (void)
 		hwcl_download_packet_t packet = { .kind = HWCL_BLOCK_MORE, .size = 16, .percent = 25, .total = 16 };
 		hwcl_download_action_t action = HWCL_STOP;
 		CHECK (HWCL_TryCommitBlock (&transfer, packet, 16, HWCL_DOWNLOAD_MAX_BYTES,
-				&hwcl_netchan.message, &action) == 3 && transfer.bytes == 16,
+				&hwcl_netchan.message, &action, NULL) == 3 && transfer.bytes == 16,
 			"lost progress cancellation at stage %d", cancel_request);
 		CHECK (!hwcl_netchan.message.cursize && !rec_status_sets &&
 			rec_progress_active == (cancel_request == 2), "nextdl escaped a canceled update");
@@ -960,7 +970,7 @@ static void test_progress_display (void)
 	for (int stage = 1; stage <= 4; stage += 3)
 	{
 		cancel_request = stage;
-		CHECK (HWCL_TryDiscardDownload (&hwcl_transfer, HWCL_CANCEL, &hwcl_netchan.message,
+		CHECK (HWCL_TryCancelDownload (&hwcl_transfer, &hwcl_netchan.message,
 				HWCL_RemovePartialDownload) == 3 && hwcl_download &&
 				hwcl_transfer.bytes == (long)sizeof(payload) && hwcl_transfer.percent == 40 &&
 				hwcl_transfer.list == hwcl_dl_model && exists (hwcl_transfer.tempname),

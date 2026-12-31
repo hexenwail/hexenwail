@@ -39,8 +39,7 @@ typedef struct
 } hwcl_transfer_t;
 static hwcl_transfer_t hwcl_transfer;
 
-typedef enum { HWCL_ABANDON, HWCL_CANCEL } hwcl_retirement_t;
-extern int HWCL_TryDiscardDownload (hwcl_transfer_t *transfer, hwcl_retirement_t why,
+extern int HWCL_TryCancelDownload (hwcl_transfer_t *transfer,
 		sizebuf_t *message, void (*cleanup)(void));
 
 _Static_assert(MAX_QPATH == 64, "Rust download path capacity");
@@ -65,15 +64,10 @@ static void HWCL_RemovePartialDownload (void)
 	}
 }
 
-static void HWCL_DiscardDownload (hwcl_retirement_t why)
-{
-	Host_Propagate (HWCL_TryDiscardDownload (&hwcl_transfer, why, &hwcl_netchan.message,
-			hwcl_download ? HWCL_RemovePartialDownload : NULL));
-}
-
 void HWCL_CancelDownload (void)
 {
-	HWCL_DiscardDownload (HWCL_CANCEL);
+	Host_Propagate (HWCL_TryCancelDownload (&hwcl_transfer, &hwcl_netchan.message,
+			hwcl_download ? HWCL_RemovePartialDownload : NULL));
 }
 
 extern int HWCL_TryPrecacheDownloads (const char names[][MAX_QPATH], int count,
@@ -140,7 +134,8 @@ void HWCL_RequestNextDownload (hwcl_dltype_t list)
 
 typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP, HWCL_INSTALL } hwcl_download_action_t;
 extern int HWCL_TryCommitBlock (hwcl_transfer_t *transfer, hwcl_download_packet_t packet,
-		size_t written, long limit, sizebuf_t *message, hwcl_download_action_t *action);
+		size_t written, long limit, sizebuf_t *message, hwcl_download_action_t *action,
+		void (*cleanup)(void));
 
 extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, const char *temp,
 		const char *target, hwcl_player_presentation_t *players, sizebuf_t *message);
@@ -167,7 +162,8 @@ void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 		written = fwrite (hw_net_message.data + packet.payload, 1, packet.size, hwcl_download);
 
 	Host_Propagate (HWCL_TryCommitBlock (&hwcl_transfer, packet, written,
-			HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, &action));
+			HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, &action,
+			hwcl_download ? HWCL_RemovePartialDownload : NULL));
 	switch (action)
 	{
 	case HWCL_STOP:
@@ -176,7 +172,6 @@ void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 		HWCL_Disconnect ();
 		return;
 	case HWCL_SKIP:
-		HWCL_DiscardDownload (HWCL_ABANDON);
 		HWCL_RequestNextDownload (hwcl_transfer.list);
 		return;
 	case HWCL_INSTALL:

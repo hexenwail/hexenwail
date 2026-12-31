@@ -108,9 +108,6 @@ fn valid_download(path: &[u8]) -> bool {
 #[derive(Clone, Copy, PartialEq)]
 pub enum DownloadList { None, Sound, Model, Skin }
 
-#[repr(i32)]
-pub enum Retirement { Abandon, Cancel }
-
 #[repr(C)]
 pub struct Transfer {
     name: [c_char; 64],
@@ -131,30 +128,35 @@ impl Transfer {
 }
 
 /// # Safety
-/// The client owns the transfer and queue. Supply the matching stream cleanup
-/// callback when a partial file is open. It consumes the live temporary name.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TryDiscardDownload(
-    file: *mut Transfer, why: Retirement, message: *mut crate::sizebuf::SizeBufC,
-    cleanup: Option<unsafe extern "C" fn()>,
-) -> c_int {
-    let cancel = matches!(why, Retirement::Cancel);
-    if cancel {
-        // SAFETY: snapshot progress before cleanup. Abandon already reported failure.
-        let result = unsafe { download_progress(file, (*file).percent, c"canceled".as_ptr(), message) };
-        if result != 0 { return result; }
-    }
+/// The callback, if present, closes the stream belonging to this transfer.
+unsafe fn discard_partial(file: *mut Transfer, cleanup: Option<unsafe extern "C" fn()>) -> c_int {
     if let Some(remove) = cleanup {
         // SAFETY: no transfer borrow spans the checked stream callback.
         let result = unsafe { Cmd_TryInvoke(remove) };
         if result != 0 { return result; }
     }
     // SAFETY: cleanup has returned and no longer needs the temporary path.
-    let file = unsafe { &mut *file };
-    file.clear_file();
-    if cancel {
-        file.list = DownloadList::None;
-        file.cursor = 0;
+    unsafe { (*file).clear_file() };
+    0
+}
+
+/// # Safety
+/// The client owns the transfer and queue. Supply the matching stream cleanup
+/// callback when a partial file is open. It consumes the live temporary name.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryCancelDownload(
+    file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
+    cleanup: Option<unsafe extern "C" fn()>,
+) -> c_int {
+    // SAFETY: snapshot progress before cleanup and reset the walk only
+    // after both checked operations return without interrupting the host.
+    unsafe {
+        let result = download_progress(file, (*file).percent, c"canceled".as_ptr(), message);
+        if result != 0 { return result; }
+        let result = discard_partial(file, cleanup);
+        if result != 0 { return result; }
+        (*file).list = DownloadList::None;
+        (*file).cursor = 0;
     }
     0
 }
@@ -244,7 +246,7 @@ pub(crate) unsafe fn next_precache(
 /// # Safety
 /// The finalized table holds `count` terminated rows throughout the walk.
 /// The client owns disjoint transfer, reliable queue and result storage.
-/// Supply the partial stream cleanup callback as for HWCL_TryDiscardDownload.
+/// Supply the partial stream cleanup callback as for HWCL_TryCancelDownload.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
     names: *const [c_char; 64], count: c_int, list: DownloadList, file: *mut Transfer,
@@ -278,7 +280,7 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
         if result != 0 || unsafe { *requested } != 0 { return result; }
     }
     // SAFETY: the walk is exhausted and no row or transfer borrow remains.
-    unsafe { HWCL_TryDiscardDownload(file, Retirement::Cancel, message, cleanup) }
+    unsafe { HWCL_TryCancelDownload(file, message, cleanup) }
 }
 
 /// # Safety
@@ -391,11 +393,13 @@ pub enum DownloadAction { Stop, Disconnect, Skip, Install }
 /// # Safety
 /// The packet thread supplies the decoded block and actual fwrite count,
 /// and owns the transfer, reliable queue and disjoint action output.
+/// Supply the matching cleanup callback if the stream is open after writing.
 /// Apply the action only after checked callbacks return successfully.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryCommitBlock(
     file: *mut Transfer, packet: DownloadPacket, written: usize, limit: core::ffi::c_long,
     message: *mut crate::sizebuf::SizeBufC, action: &mut DownloadAction,
+    cleanup: Option<unsafe extern "C" fn()>,
 ) -> c_int {
     use DownloadBlock::*;
     use DownloadAction::*;
@@ -445,7 +449,11 @@ pub unsafe extern "C" fn HWCL_TryCommitBlock(
         Overrun => c"HexenWorld download block overruns its packet.\n".as_ptr(),
         _ => line.as_ptr(),
     };
-    unsafe { Host_TryPacketPrint(text) }
+    // SAFETY: report before removing the partial file. A skipped entry
+    // retains its list and cursor; disconnect owns its own cancellation.
+    let result = unsafe { Host_TryPacketPrint(text) };
+    if result != 0 || !matches!(action, Skip) { return result; }
+    unsafe { discard_partial(file, cleanup) }
 }
 
 #[derive(Clone, Copy)]

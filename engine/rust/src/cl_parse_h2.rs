@@ -247,7 +247,7 @@ fn next_skin_file(
 /// # Safety
 /// The client keeps the optional score table and presentation slots live
 /// throughout the walk, separate from the transfer, queue and result.
-/// Supply the partial stream cleanup callback as for HWCL_TryDiscardDownload.
+/// Supply the partial stream cleanup callback as for HWCL_TryCancelDownload.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TrySkinDownloads"]
 unsafe extern "C" fn skin_downloads(
@@ -255,7 +255,7 @@ unsafe extern "C" fn skin_downloads(
     file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC, requested: *mut i32,
     cleanup: Option<unsafe extern "C" fn()>,
 ) -> i32 {
-    use crate::cl_hw_serverdata::{announce_skins, HWCL_TryCheckDownload, HWCL_TryDiscardDownload, Retirement};
+    use crate::cl_hw_serverdata::{announce_skins, HWCL_TryCancelDownload, HWCL_TryCheckDownload};
     // SAFETY: snapshot the cursor before the checked announcement.
     let result = unsafe {
         *requested = 0;
@@ -270,7 +270,7 @@ unsafe extern "C" fn skin_downloads(
         if result != 0 || unsafe { *requested } != 0 { return result; }
     }
     // SAFETY: release all player and transfer borrows before retiring the walk.
-    unsafe { HWCL_TryDiscardDownload(file, Retirement::Cancel, message, cleanup) }
+    unsafe { HWCL_TryCancelDownload(file, message, cleanup) }
 }
 
 // Userinfo names a skin, not a file. Keep legacy directories and remove
