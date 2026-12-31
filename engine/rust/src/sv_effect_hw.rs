@@ -353,11 +353,8 @@ mod logic {
         }
     }
 
-    pub(super) fn encode(msg: Message, idx: c_int, e: Effect) -> EffectStatus {
+    pub(super) fn variant_payload(msg: Message, e: Effect, kind: c_int) -> EffectStatus {
         let f = facts();
-        let kind = e.get(f.fields.kind);
-        msg.header(idx, kind);
-
         match kind {
             missile!() => msg.motion(e, f.fields.missile_origin, f.fields.missile_velocity),
             CE_HWDRILLA => {
@@ -394,7 +391,7 @@ mod logic {
                 msg.byte(e.get(f.xbow_activebolts));
                 turned_bolts(msg, e);
             }
-            _ => return msg.common_payload(e, kind),
+            _ => return EffectStatus::BadSend,
         }
 
         EffectStatus::Ok
@@ -540,7 +537,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
     };
     let msg = f.multicast;
     // SAFETY: the staging buffer is live for every individual MSG write.
-    let status = logic::encode(unsafe { Message::new(msg) }, idx, e);
+    let status = unsafe { Message::new(msg) }.encode(idx, e);
     if !matches!(status, EffectStatus::Ok) {
         return status;
     }

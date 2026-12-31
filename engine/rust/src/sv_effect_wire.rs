@@ -209,12 +209,6 @@ mod encode {
     }
 
     impl Message {
-        pub(in super::super) fn header(self, idx: c_int, kind: c_int) {
-            self.byte(facts().runtime.start_effect);
-            self.byte(idx);
-            self.byte(kind);
-        }
-
         pub(in super::super) fn coords(self, v: Vec3) {
             for value in v {
                 self.coord(value);
@@ -227,10 +221,16 @@ mod encode {
             }
         }
 
-        // The caller selects the kind: H2 rereads the slot after writing the
-        // header, while HW keeps the original kind across message writes.
-        pub(in super::super) fn common_payload(self, e: Effect, kind: c_int) -> EffectStatus {
+        pub(in super::super) fn encode(self, idx: c_int, e: Effect) -> EffectStatus {
             let f = &facts().fields;
+            let kind = e.get(f.kind);
+            self.byte(facts().runtime.start_effect);
+            self.byte(idx);
+            self.byte(kind);
+
+            // H2 rereads the slot after the header; HW keeps the original kind.
+            #[cfg(feature = "sv_effect_h2")]
+            let kind = e.get(f.kind);
             match kind {
                 CE_RAIN => self.rain(e),
                 CE_FOUNTAIN => self.fountain(e),
@@ -244,7 +244,7 @@ mod encode {
                     self.float(e.get(f.teleporter_skinnum));
                 }
                 CE_BONESHRAPNEL | OTHER_SPINNING_MISSILE => self.spinning_missile(e),
-                _ => return EffectStatus::BadSend,
+                _ => return logic::variant_payload(self, e, kind),
             }
             EffectStatus::Ok
         }

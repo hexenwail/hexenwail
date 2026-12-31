@@ -278,10 +278,9 @@ mod logic {
         size > test_distance
     }
 
-    pub(super) fn encode(msg: Message, idx: c_int, e: Effect) -> EffectStatus {
+    pub(super) fn variant_payload(msg: Message, e: Effect, kind: c_int) -> EffectStatus {
         let f = facts();
-        msg.header(idx, e.get(f.fields.kind));
-        match e.get(f.fields.kind) {
+        match kind {
             CE_SNOW => {
                 msg.coords(e.get(f.fields.rain_min_org));
                 msg.coords(e.get(f.fields.rain_max_org));
@@ -300,7 +299,7 @@ mod logic {
                 msg.coords(e.get(f.chunk_src_vel));
                 msg.byte(e.get(f.chunk_num_chunks) as c_int);
             }
-            kind => return msg.common_payload(e, kind),
+            _ => return EffectStatus::BadSend,
         }
         EffectStatus::Ok
     }
@@ -403,7 +402,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
     };
     let Some((origin, mut test_distance)) = range.filter(|_| do_test) else {
         // SAFETY: direct delivery uses the caller's live sizebuf.
-        return logic::encode(unsafe { Message::new(sb) }, idx, e);
+        return unsafe { Message::new(sb) }.encode(idx, e);
     };
     // SAFETY: read the active scale from the same live cvar.
     test_distance *= unsafe { *f.runtime.ce_scale };
@@ -438,7 +437,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
             continue;
         }
         // SAFETY: delivery uses this client's writable datagram.
-        let status = logic::encode(unsafe { Message::new(sb) }, idx, e);
+        let status = unsafe { Message::new(sb) }.encode(idx, e);
         if !matches!(status, EffectStatus::Ok) {
             return status;
         }
