@@ -12,10 +12,10 @@ use super::super::dma_client::{bgmvolume, midi_volume};
 #[cfg(feature = "silent_client")]
 use super::silent::{bgmvolume, midi_volume};
 use core::{
-    ffi::{c_char, c_void},
+    ffi::c_void,
     ptr,
 };
-type Text = *const c_char;
+use crate::Text;
 type MidiAction = Option<unsafe extern "C" fn(*mut *mut c_void)>;
 
 // midi_drv.h: drivers own the opaque handle and may clear it during advance.

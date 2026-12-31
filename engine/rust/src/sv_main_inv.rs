@@ -119,7 +119,7 @@
 use crate::server_client_h2::{map::SKYBOX_SIZE, INVENTORY_PAGES, INVENTORY_SLOTS, MAX_CLIENTS};
 use crate::sv_model_h2::entities;
 use crate::server_client_h2::{host_client, sv, sv_globals, svs, InventoryPage};
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_char, c_int};
 
 use crate::c_cast::cvt_c;
 
@@ -129,7 +129,7 @@ mod levelname;
 /// The C library's `FILE`, opaque: only ever handed back to the library.
 /// `c_void`, as cvar.rs's fprintf and quakefs.rs's LibcFile spell it, so the
 /// crate's declarations of the same libc functions agree.
-pub type CFile = c_void;
+pub use crate::CFile;
 
 /// The item loop's line ends.
 const NEWLINE: c_int = b'\n' as c_int;

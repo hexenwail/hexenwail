@@ -10,9 +10,9 @@
 use crate::msg_io::{
     msg_badread, MSG_ReadByte as byte, MSG_ReadCoord as coord, MSG_ReadShort as short,
 };
-use core::{ffi::c_char, ptr};
+use core::ptr;
 
-type Text = *const c_char;
+use crate::Text;
 type Sound = *mut u8;
 const SPIKE: i32 = 0;
 const SUPER: i32 = 1;

@@ -16,7 +16,7 @@ use core::ffi::{c_char, c_void, CStr};
 use core::ptr::{null, null_mut};
 
 type Handle = *mut c_void;
-type Text = *const c_char;
+use crate::Text;
 
 extern "C" {
     fn SDL_GL_SetAttribute(attr: i32, value: i32) -> bool;
