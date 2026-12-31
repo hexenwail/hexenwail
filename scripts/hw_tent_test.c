@@ -800,7 +800,7 @@ static void test_puff_motion (void)
 	parent->endTime = 5;
 	parent->frameFunc = HWCL_TelEffectUpdate;
 	int status = HWCL_TryTeleportPuff (parent, 2.4, .1,
-			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove);
+			draw_puff, 1.0 / RAND_MAX);
 	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
 			"puff schedules parent and installs orbit update", -1);
 	hwcl_explosion_t puff = hwcl_explosions[1];
@@ -825,7 +825,7 @@ static void test_puff_motion (void)
 	parent->endTime = 3;
 	parent->frameFunc = HWCL_TelEffectUpdate;
 	status = HWCL_TryTeleportPuff (parent, 3, .1,
-			draw_puff, 1.0 / RAND_MAX, HWCL_TelPuffMove);
+			draw_puff, 1.0 / RAND_MAX);
 	puff = *parent;
 	expect (!status && puff.frameFunc == HWCL_TelPuffMove && puff.startTime == 3.01 &&
 			puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
@@ -1019,8 +1019,7 @@ static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
 static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
 	ex->model->numframes = frames;
-	return HWCL_TryGrenadeFragment (ex, 100, rising, grenade_draw, RAND_MAX,
-			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think);
+	return HWCL_TryGrenadeFragment (ex, 100, rising, grenade_draw, RAND_MAX);
 }
 
 static void test_effects (void)
@@ -2993,7 +2992,7 @@ static void test_effects (void)
 		ex->data = 250;
 		int count = r ? 8 : 6;
 		expect (!HWCL_TryGrenadePieces (ex, 10, r ? max_grenade_draw : zero_grenade_draw,
-				RAND_MAX, HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think) &&
+				RAND_MAX) &&
 				live_explosions () == count + 1, "full grenade burst size", r);
 		for (n = 1; n <= count; ++n)
 		{
@@ -3296,8 +3295,7 @@ static void test_effects (void)
 		VectorSet (emitter.origin, 10, -20, 30);
 		emitter.data = 245.5f;
 		meteor_roll = roll - 6; /* first launch precedes the fractional roll */
-		int status = HWCL_TryMeteorWave (&emitter, 3.25, .0625, draw_meteor,
-				HWCL_MeteorBlastThink);
+		int status = HWCL_TryMeteorWave (&emitter, 3.25, .0625, draw_meteor);
 		int count = 1 + (roll == 125);
 		expect (!status && live_explosions () == count && meteor_roll == roll + 1 + 6 * (count - 1),
 			"meteor threshold follows six draws and is inclusive", roll);
