@@ -42,6 +42,7 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 use crate::shared_consts::MAX_QPATH;
+use crate::libc_ffi::{atoi, fclose, strcmp, strlen};
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
@@ -790,7 +791,6 @@ extern "C" {
     // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).
     #[cfg_attr(windows, link_name = "Sys_fopen")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut LibcFile;
-    fn fclose(f: *mut LibcFile) -> c_int;
     fn fread(ptr: *mut c_void, size: usize, n: usize, f: *mut LibcFile) -> usize;
     fn fseek(f: *mut LibcFile, off: c_long, whence: c_int) -> c_int;
     fn ftell(f: *mut LibcFile) -> c_long;
@@ -798,8 +798,6 @@ extern "C" {
     fn free(ptr: *mut c_void);
     fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void;
     fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
-    fn strlen(s: *const c_char) -> usize;
-    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
 
     /// printsys.h: `Sys_Printf(fmt, ...)` is `CON_Printf(_PRINT_TERMONLY, ...)`.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
@@ -4020,7 +4018,6 @@ extern "C" {
     /// engine/h2shared/common.h:89, 112.
     fn COM_CheckParm(parm: *const c_char) -> c_int;
     fn COM_StrCompare(arg1: *const c_void, arg2: *const c_void) -> c_int;
-    fn atoi(s: *const c_char) -> c_int;
     fn Sys_DoubleTime() -> f64;
     fn VID_Lock();
     fn Con_ShowList(num: c_int, list: *const *const c_char);

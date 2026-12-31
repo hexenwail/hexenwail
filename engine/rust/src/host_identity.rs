@@ -16,6 +16,7 @@ use crate::server_client_h2::{host_client, sv, sv_globals, svs, PRINT_NORMAL};
 use core::ffi::{c_char, CStr};
 
 use crate::svc_ops::{SVC_UPDATECLASS, SVC_UPDATECOLORS, SVC_UPDATENAME};
+use crate::libc_ffi::atoi;
 
 mod identity {
     #![forbid(unsafe_code)]
@@ -51,7 +52,6 @@ extern "C" {
     fn PR_SetEngineString(text: *const c_char) -> i32;
     fn PR_ChangePlayerWeapon();
     fn atof(value: *const c_char) -> f64;
-    fn atoi(value: *const c_char) -> i32;
     static mut progs: *const crate::pr_records::Program;
 }
 
