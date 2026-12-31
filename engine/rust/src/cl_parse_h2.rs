@@ -81,7 +81,7 @@ use Action::*;
 
 use crate::Vec3;
 use crate::ModelPtr as Model;
-type Path = [c_char; 64];
+type Path = [c_char; crate::shared_consts::MAX_QPATH];
 
 #[repr(C)]
 pub(crate) struct Score {
