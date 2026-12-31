@@ -501,6 +501,13 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
         while msg_badread == 0 && msg_readcount < packet_size {
             match MSG_ReadByte() {
                 1 => {} // svc_nop
+                command @ 2 => {
+                    // Only hand the disconnect to C after the announcement.
+                    let status = Host_TryPacketPrint(c"HexenWorld server disconnected.\n".as_ptr());
+                    if status != 0 { return status; }
+                    *next = command;
+                    return 0;
+                }
                 command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, &mut *stats),
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
                     if parse::hw_view(command, &mut *entity, &mut *flags) {
@@ -516,8 +523,11 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 65 => { read_name(&raw mut (*settings).midi_name); }
                 72 => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                command => { *next = command; break; }
+                command => { *next = command; return 0; }
             }
+        }
+        if msg_badread != 0 {
+            return Host_TryPacketPrint(c"Malformed HexenWorld server message.\n".as_ptr());
         }
     }
     0

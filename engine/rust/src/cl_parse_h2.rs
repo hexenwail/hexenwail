@@ -1066,8 +1066,8 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 // H2 reports badread on the next packet step, after the renderer call.
 type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
 
-// Return -1 without touching MSG for an unknown HW service. Otherwise
-// return the protected callback's status for propagation back in C.
+// Unknown records report the opcode without touching MSG. Return -1 to stop
+// the packet, or propagate the checked diagnostic's failure instead.
 /// # Safety
 /// On the client thread, own the selected MSG reader and string scratch
 /// at the service payload. Keep all 29 particle mappings immutable through
@@ -1095,7 +1095,7 @@ unsafe extern "C" fn hw_presentation(command: i32, map: &ParticleMap) -> i32 {
             60 => svc::PARTICLE3,
             61 => svc::PARTICLE4,
             66 => svc::RAIN_EFFECT,
-            _ => return -1,
+            _ => return unknown_hw_service(command),
         };
         particles(particle, Some(map))
     }
@@ -3251,6 +3251,12 @@ macro_rules! report {
         // SAFETY: The checked sink consumes the bounded string synchronously.
         checked!(unsafe { $sink(out) });
     }};
+}
+
+#[cfg(feature = "cl_entities_hw")]
+unsafe fn unknown_hw_service(command: i32) -> i32 {
+    report!(Host_TryPacketDebug, c"HexenWorld server message %d awaits state adapter.\n", command);
+    -1
 }
 
 /// # Safety

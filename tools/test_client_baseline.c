@@ -876,6 +876,10 @@ static void hw_skipped_presentation (void)
 		assert (HWCL_NextServerCommand (n + 3) == (handled ? HW_SVC_STUFFTEXT : service));
 		if (!handled && service == 255) {
 			assert (HWCL_TryPresentation (service, hw_to_h2_particle_map) == -1);
+			assert (!strcmp (diagnostic, "HexenWorld server message 255 awaits state adapter.\n"));
+			cancel_print = 1;
+			assert (HWCL_TryPresentation (service, hw_to_h2_particle_map) == 3);
+			cancel_print = 0;
 			assert (!msg_badread && msg_readcount == 1);
 		}
 		assert (!msg_badread && msg_readcount == (handled ? n + 2 : 1));
@@ -1480,6 +1484,20 @@ static void hw_server_settings (void)
 	byte name[84];
 	byte short_speed[] = {49, 32, 7, 1};
 	float speed = movevars.maxspeed, gravity = movevars.entgravity;
+	byte drop[] = {HW_SVC_DISCONNECT, 32, 7};
+	packet_begin (drop, sizeof(drop));
+	assert (!HWCL_TryNextCommand (sizeof(drop), &settings, stats, &entity, &flags, &command));
+	assert (command == HW_SVC_DISCONNECT && msg_readcount == 1 && !settings.cdtrack);
+	assert (!strcmp (diagnostic, "HexenWorld server disconnected.\n"));
+	cancel_print = 1;
+	packet_begin (drop, sizeof(drop));
+	assert (HWCL_TryNextCommand (sizeof(drop), &settings, stats, &entity, &flags, &command) == 3);
+	assert (command == -1 && msg_readcount == 1 && !msg_badread);
+	packet_begin (short_speed, sizeof(short_speed));
+	assert (HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &command) == 3);
+	assert (command == -1 && msg_readcount == 1 && msg_badread);
+	cancel_print = 0;
+	movevars.maxspeed = speed;
 	extern int cancel_latch;
 	byte angles[] = {10, 64, 128, 0, 32, 7};
 	packet_begin (angles, sizeof(angles));
@@ -1511,6 +1529,7 @@ static void hw_server_settings (void)
 	packet_begin (short_speed, sizeof(short_speed));
 	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &command) && command == -1);
 	assert (msg_badread && msg_readcount == 1 && !movevars.maxspeed);
+	assert (!strcmp (diagnostic, "Malformed HexenWorld server message.\n"));
 	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &command) && command == -1);
 	assert (msg_readcount == 1 && settings.cdtrack == 255);
 	assert (movevars.entgravity == 0.5f);

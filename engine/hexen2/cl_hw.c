@@ -537,7 +537,6 @@ static void HWCL_ParseServerMessage (void)
 		switch (command)
 		{
 		case HW_SVC_DISCONNECT:
-			Con_Printf ("HexenWorld server disconnected.\n");
 			HWCL_Disconnect ();
 			return;
 		case HW_SVC_SERVERDATA:
@@ -636,15 +635,10 @@ static void HWCL_ParseServerMessage (void)
 		default:
 		{
 			int status = HWCL_TryPresentation (command, hw_to_h2_particle_map);
-			if (status != -1)
-			{
-				Host_Propagate (status);
-				break;
-			}
-			/* Never guess the size of an unknown record. */
-			Con_DPrintf ("HexenWorld server message %d awaits state adapter.\n",
-					command);
-			return;
+			if (status == -1)
+				return; /* Unknown payload size: stop at the opcode. */
+			Host_Propagate (status);
+			break;
 		}
 		}
 		/* A handler may have dropped the connection (missing world, bad
@@ -652,8 +646,6 @@ static void HWCL_ParseServerMessage (void)
 		if (hwcl_state == hwcl_disconnected)
 			return;
 	}
-	if (msg_badread)
-		Con_Printf ("Malformed HexenWorld server message.\n");
 }
 
 static void HWCL_InitNet (void)
