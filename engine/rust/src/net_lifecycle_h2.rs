@@ -195,9 +195,7 @@ pub(crate) mod client {
     #[cfg(feature = "cvar")]
     use crate::cvar::Cvar_Set;
     #[cfg(not(feature = "cvar"))]
-    extern "C" {
-        fn Cvar_Set(name: *const c_char, value: *const c_char);
-    }
+    use crate::libc_ffi::Cvar_Set;
     #[cfg(any(feature = "net_bsd_h2", feature = "net_win_h2"))]
     use crate::net_bsd_h2::net_landrivers;
     #[cfg(not(any(feature = "net_bsd_h2", feature = "net_win_h2")))]
