@@ -210,11 +210,7 @@ const TRUE: c_int = 1;
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(not(feature = "cmd"))]
-extern "C" {
-    fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
-}
-#[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
+use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
 use crate::cvar::{Cvar_RegisterVariable, Cvar_SetCallback, Cvar_SetValueROM};
 #[cfg(not(feature = "cvar"))]
