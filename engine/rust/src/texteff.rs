@@ -12,11 +12,7 @@ use core::{ptr, slice};
 
 use crate::libm_math::floor;
 
-fn floorf(x: f32) -> f32 {
-    extern "C" { fn floorf(x: f32) -> f32; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { floorf(x) }
-}
+use crate::libm_math::floorf;
 
 use crate::libm_math::sqrtf;
 

@@ -357,11 +357,7 @@ mod adapter {
 
     pub(super) use crate::libm_math::exp;
 
-    pub(super) fn log(x: f64) -> f64 {
-        extern "C" { fn log(x: f64) -> f64; }
-        // SAFETY: libm accepts every double by value.
-        unsafe { log(x) }
-    }
+    pub(super) use crate::libm_math::log;
 
     impl Mixer {
         /// # Safety

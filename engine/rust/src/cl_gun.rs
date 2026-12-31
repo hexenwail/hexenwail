@@ -29,13 +29,7 @@ pub unsafe extern "C" fn V_GunFovScale() -> f32 {
     fov_scale(fov, correction)
 }
 
-fn tangent(angle: f64) -> f64 {
-    extern "C" {
-        fn tan(x: f64) -> f64;
-    }
-    // SAFETY: libm accepts every double, including non-finite inputs.
-    unsafe { tan(angle) }
-}
+use crate::libm_math::tan as tangent;
 
 #[forbid(unsafe_code)]
 fn fov_scale(fov: f32, correction: f32) -> f32 {
