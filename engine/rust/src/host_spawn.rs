@@ -9,6 +9,7 @@
 
 use crate::c_cast::cvt_c;
 use crate::edict_h2::Edict;
+use crate::libc_ffi::CON_Printf;
 use crate::msg_io::{
     MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort, MSG_WriteString,
 };
@@ -43,7 +44,6 @@ extern "C" {
 
 extern "C" {
     static mut progs: *const crate::pr_records::Program;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn PR_InitSpawnParms();
     fn Sys_DoubleTime() -> f64;
     fn EDICT_NUM(index: i32) -> *mut u8;
