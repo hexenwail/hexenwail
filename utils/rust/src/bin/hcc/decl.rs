@@ -489,7 +489,9 @@ impl Compiler {
                 let name = std::mem::take(&mut self.params[i]);
                 let param = self.define(&name, ty, self.scope)?;
                 self.params[i] = name;
-                let ofs = if self.symbols[param].scope.is_none() {
+                // The audited compiler reused a matching global without
+                // reserving a parameter slot, shifting the following locals.
+                let ofs = if !FROZEN_HW && self.symbols[param].scope.is_none() {
                     self.warn_global(param, "parameter");
                     self.alloc(self.words(ty), None)
                 } else {

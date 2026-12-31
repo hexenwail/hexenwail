@@ -244,7 +244,7 @@ impl Compiler {
                 let e = self.expression()?;
                 // A nested call can clobber OFS_PARMn. Redirect earlier
                 // stores before inserting snapshots of the first two args.
-                if argc > 2
+                if !FROZEN_HW && argc > 2
                     && self.program.statements[start..]
                         .iter()
                         .any(|s| matches!(s.op, OP_CALL0..=OP_CALL8))

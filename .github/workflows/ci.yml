@@ -503,6 +503,13 @@ jobs:
       - name: List and extract PAK members and diagnose incomplete archives
         run: python3 tools/test_pak_tools.py "$utils/bin/paklist" "$utils/bin/pakx"
 
+      - name: Compare Rust HW and Siege code generation with the frozen release
+        run: |
+          nix develop .#rust-harness -c cargo build --release --offline --locked \
+            --manifest-path utils/rust/Cargo.toml --example hcc-hw --target-dir "$RUNNER_TEMP/hcc-hw"
+          python3 tools/compare_release_hcc.py "$gamecode/share/hexenwail" \
+            "$utils/bin/jshexen2-hcc" "$RUNNER_TEMP/hcc-hw/release/examples/hcc-hw"
+
       # hcc and dhcc must not end the globals block before the engine stops
       # reading it, or a small csprogs.dat that ends on a returned value or a
       # builtin is refused by PR_ValidateBytecode (#120).  Here rather than in
