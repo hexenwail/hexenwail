@@ -866,7 +866,8 @@ static void hw_skipped_presentation (void)
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
 		case 1: case 3: case 5: case 10: case 12: case 14: case 22: case 34: case 35:
-		case 37: case 38: case 43: case 49: case 50: case 53: case 56: case 57: case 67:
+		case 37: case 38: case 43: case 47: case 48: case 49: case 50:
+		case 53: case 56: case 57: case 67:
 			continue;
 		}
 		byte wire[12] = {service, 31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
@@ -1489,9 +1490,11 @@ static void hw_server_settings (void)
 	hwcl_packed_raven_t ravens[HWCL_MAX_PACKED_RAVENS] = {0};
 	hwcl_packed_missile_t missiles[HWCL_MAX_PACKED_MISSILES] = {0};
 	int nr = 0, nm = 0;
+	static hwcl_entity_state_t baselines[HWCL_MAX_ENTITIES], entities[HWCL_MAX_ENTITIES];
+	int sequence = -1, incoming = 255;
 	const hwcl_command_fields_t fields = {
 		&settings, stats, &entity, &flags, &clock, &now, ravens, &nr, missiles, &nm,
-		&hwcl_server_state.baselines
+		&baselines, &entities, &sequence, &incoming
 	};
 	byte packed[] = {43, 1, 0,0,0,0,0,64, 1, 0,0,0,0,0,128,
 		67, 1, 0,0,0,0,48, HW_SVC_STUFFTEXT};
@@ -1517,6 +1520,39 @@ static void hw_server_settings (void)
 	packet_begin (times, 4);
 	assert (!HWCL_TryNextCommand (4, &fields, &command));
 	assert (command == -1 && msg_badread && msg_readcount == 1 && clock.server_time_offset == -now);
+	/* Full updates seed from baselines. Delta sources carry only the low
+	 * byte, and even a stale but complete delta advances the player clock. */
+	byte full[] = {47, 1,0, 0,0, HW_SVC_STUFFTEXT};
+	byte delta[] = {48, 255, 1,32, 9, 0,0, HW_SVC_STUFFTEXT};
+	baselines[1].modelindex = 300;
+	entities[2].active = true;
+	clock.update_pending = false;
+	packet_begin (full, sizeof(full));
+	assert (!HWCL_TryNextCommand (sizeof(full), &fields, &command));
+	assert (command == HW_SVC_STUFFTEXT && msg_readcount == sizeof(full) && !msg_badread);
+	assert (sequence == 255 && entities[1].active && entities[1].modelindex == 300 && !entities[2].active);
+	assert (clock.update_pending && clock.update_time == now);
+	incoming = 256;
+	packet_begin (delta, sizeof(delta));
+	assert (!HWCL_TryNextCommand (sizeof(delta), &fields, &command));
+	assert (command == HW_SVC_STUFFTEXT && sequence == 256 && entities[1].frame == 9);
+	incoming++;
+	now++;
+	delta[4] = 10;
+	clock.update_pending = false;
+	packet_begin (delta, sizeof(delta));
+	assert (!HWCL_TryNextCommand (sizeof(delta), &fields, &command));
+	assert (command == HW_SVC_STUFFTEXT && sequence == 256 && entities[1].frame == 9);
+	assert (clock.update_pending && clock.update_time == now);
+	delta[1] = 0;
+	clock.update_pending = false;
+	packet_begin (delta, 4);
+	assert (!HWCL_TryNextCommand (4, &fields, &command));
+	assert (command == -1 && msg_badread && msg_readcount == 4 && sequence == 256 && !clock.update_pending);
+	packet_begin (delta, sizeof(delta));
+	assert (!HWCL_TryNextCommand (sizeof(delta), &fields, &command));
+	assert (command == HW_SVC_STUFFTEXT && sequence == 257 && entities[1].frame == 10);
+
 	byte drop[] = {HW_SVC_DISCONNECT, 32, 7};
 	packet_begin (drop, sizeof(drop));
 	assert (!HWCL_TryNextCommand (sizeof(drop), &fields, &command));

@@ -42,8 +42,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_PLAYERINFO 42
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
-#define HW_SVC_PACKETENTITIES 47
-#define HW_SVC_DELTAPACKETENTITIES 48
 #define HW_SVC_START_EFFECT 54
 #define HW_SVC_END_EFFECT 55
 #define HW_SVC_UPDATE_INV 58
@@ -302,13 +300,6 @@ static void HWCL_ParseServerData (void)
 			hwcl_protocol, hwcl_servercount, &hwcl_netchan.message));
 }
 
-static void HWCL_ParsePacketEntities (qboolean delta)
-{
-	HWCL_ReadPacketEntities (hwcl_server_state.entities, hwcl_server_state.baselines,
-			&hwcl_entity_sequence, hwcl_netchan.incoming_sequence, delta,
-			&hwcl_server_state.clock, cl.time);
-}
-
 /*
 =================
 HWCL_Changing / HWCL_Reconnect
@@ -521,6 +512,9 @@ typedef struct {
 	hwcl_packed_missile_t *missiles;
 	int *missile_count;
 	hwcl_entity_state_t (*baselines)[HWCL_MAX_ENTITIES];
+	hwcl_entity_state_t (*entities)[HWCL_MAX_ENTITIES];
+	int *entity_sequence;
+	const int *incoming_sequence;
 } hwcl_command_fields_t;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
@@ -531,7 +525,8 @@ static int HWCL_NextServerCommand (int size)
 		&hwcl_server_state.settings, hwcl_server_state.stats,
 		&hwcl_server_state.viewentity, &hwcl_view_drawflags, &hwcl_server_state.clock, &cl.time,
 		hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles,
-		&hwcl_server_state.baselines
+		&hwcl_server_state.baselines, &hwcl_server_state.entities,
+		&hwcl_entity_sequence, &hwcl_netchan.incoming_sequence
 	};
 	int command;
 
@@ -578,12 +573,6 @@ static void HWCL_ParseServerMessage (void)
 					&hwcl_local, &hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
 					realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST, hwcl_server_state.viewentity,
 					hw_predict_trace.integer, hwcl_netchan.outgoing_sequence));
-			break;
-		case HW_SVC_PACKETENTITIES:
-			HWCL_ParsePacketEntities (false);
-			break;
-		case HW_SVC_DELTAPACKETENTITIES:
-			HWCL_ParsePacketEntities (true);
 			break;
 		case HW_SVC_UPDATE_INV:
 			Host_Propagate (HWCL_ParseInventoryUpdate ());
