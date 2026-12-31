@@ -25,6 +25,11 @@ int Game_ManaHeight (int mana, int maximum);
 int Game_RingWidth (float health); /* -1 hides the icon; zero still draws it */
 float Game_HudSlide (float position, float target, float speed, double frametime);
 float Game_HealthChain (float position, float health, float maximum, double frametime, qboolean immediate);
+
+typedef struct { int selected, start; } inventory_cursor_t;
+/* Direction zero repairs the cursor after the inventory order is rebuilt. */
+inventory_cursor_t Game_InventoryCursor (int selected, int start, int count, int width, int direction);
+
 int Game_SetupClass (int id);
 int Game_NextClass (int id, int direction, int limit);
 

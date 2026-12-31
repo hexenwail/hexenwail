@@ -161,6 +161,35 @@ pub extern "C" fn Game_HudSlide(position: f32, target: f32, speed: f32, frametim
     if distance > 0.0 { next.min(target) } else { next.max(target) }
 }
 
+#[repr(C)]
+pub struct InventoryCursor {
+    selected: c_int,
+    start: c_int,
+}
+
+// Stock and paged inventories both present a circular list of occupied slots.
+#[no_mangle]
+pub extern "C" fn Game_InventoryCursor(
+    selected: c_int, start: c_int, count: c_int, width: c_int, direction: c_int,
+) -> InventoryCursor {
+    if count <= 1 {
+        return InventoryCursor { selected: count - 1, start: 0 };
+    }
+    if direction == 0 {
+        let selected = selected.clamp(0, count - 1);
+        let visible = (0..count).contains(&start) && (selected - start).rem_euclid(count) < width;
+        return InventoryCursor { selected, start: if visible { start } else { selected } };
+    }
+
+    // Even a short list rotates when the cursor crosses its visible edge.
+    let step = direction.signum();
+    let edge = if step < 0 { start } else { (start + width.min(count) - 1) % count };
+    InventoryCursor {
+        selected: (selected + step).rem_euclid(count),
+        start: if selected == edge { (start + step).rem_euclid(count) } else { start },
+    }
+}
+
 #[forbid(unsafe_code)]
 mod rules {
     use super::*;

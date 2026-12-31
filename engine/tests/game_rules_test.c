@@ -136,12 +136,48 @@ static void HealthChain (void)
 	CHECK (Game_HealthChain (97.55f, 75, 150, 0, true) == 97.55f);
 }
 
+static void InventoryCursor (void)
+{
+	const int counts[] = {1, 3, 6, 7, MAX_INVENTORY, 32, 33, MAX_ITEMS_EX};
+	inventory_cursor_t cursor = Game_InventoryCursor (3, 2, 0, 6, 0);
+	CHECK (cursor.selected == -1 && cursor.start == 0);
+	for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++)
+	{
+		int count = counts[i], visible = q_min (count, 6);
+		for (int start = 0; start < count; start++)
+		{
+			for (int offset = 0; offset < visible; offset++)
+			{
+				int selected = (start + offset) % count;
+				cursor = Game_InventoryCursor (selected, start, count, 6, -1);
+				CHECK (cursor.selected == (selected + count - 1) % count);
+				CHECK (cursor.start == (offset == 0 ? cursor.selected : start));
+				cursor = Game_InventoryCursor (selected, start, count, 6, 1);
+				CHECK (cursor.selected == (selected + 1) % count);
+				CHECK (cursor.start == (offset == visible - 1 ? (start + 1) % count : start));
+			}
+			for (int old = -1; old <= count; old++)
+			{
+				int selected = CLAMP (0, old, count - 1);
+				int offset = selected - start;
+				if (offset < 0) offset += count;
+				cursor = Game_InventoryCursor (old, start, count, 6, 0);
+				CHECK (cursor.selected == selected);
+				CHECK (cursor.start == (offset >= 6 ? selected : start));
+			}
+		}
+		cursor = Game_InventoryCursor (count, count, count, 6, 0);
+		CHECK (cursor.selected == count - 1 && cursor.start == count - 1);
+	}
+}
+
 int main (void)
 {
 	Armor ();
 	Gauges ();
 	HudSlide ();
 	HealthChain ();
+	InventoryCursor ();
 	gameflags = GAME_OLD_DEMO;
 	CHECK (Game_SetupClass (CLASS_CRUSADER) == CLASS_PALADIN);
 	CHECK (Game_NextClass (CLASS_PALADIN, 1, Game_ClassLimit (true)) == CLASS_ASSASSIN);
