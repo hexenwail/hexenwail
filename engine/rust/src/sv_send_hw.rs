@@ -250,10 +250,7 @@ fn facts() -> &'static TargetFacts {
     unsafe { &SvSendHw_TargetFacts }
 }
 
-#[inline(always)]
-fn at<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.wrapping_add(offset).cast()
-}
+use crate::ptr_at as at;
 
 #[inline(always)]
 fn client(i: usize) -> *mut u8 {

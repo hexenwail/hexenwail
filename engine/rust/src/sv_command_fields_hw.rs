@@ -15,10 +15,7 @@ use core::ffi::c_int;
 use super::facts;
 
 // Address calculation alone does not promise a valid field.
-#[inline(always)]
-pub(super) fn at<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.wrapping_add(offset).cast::<T>()
-}
+pub(super) use crate::ptr_at as at;
 
 /// # Safety
 /// `offset` names an initialized, aligned C int in the live object at `base`.
