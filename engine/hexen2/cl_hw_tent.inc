@@ -67,12 +67,3 @@ _Static_assert (HWTE_GUNSHOT == 2 && HWTE_TAREXPLOSION == 4 &&
 		HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13 && HWS_R_EXP3 == 3,
 		"cl_tent.rs impact kinds");
 
-/* A missing or unknown type leaves no reliable payload boundary. */
-static qboolean HWCL_ParseTempEntity (void)
-{
-	int status = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
-	if (status == -1)
-		return false;
-	Host_Propagate (status);
-	return true;
-}

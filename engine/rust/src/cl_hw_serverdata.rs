@@ -656,8 +656,12 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                         if status != 0 || !known { return status; }
                     }
                 }
-                // Server data and temp entities still require C state adapters.
-                command @ (11 | 23) => {
+                23 => match crate::cl_tent::hw_temp_entity(*fields.now) {
+                    0 => {}
+                    -1 => return 0, // Missing or unknown type: no payload boundary.
+                    status => return status,
+                },
+                command @ 11 => {
                     *next = command;
                     return 0;
                 }

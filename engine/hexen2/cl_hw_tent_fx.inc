@@ -281,7 +281,7 @@ _Static_assert (HWS_PURIFY1_FIRE == 25 && HWS_PURIFY1_HIT == 26 && HWM_FCIRCLE =
 /* Mod_PointInLeaf Sys_Errors on a NULL model, and cl.worldmodel is NULL
  * from svc_serverdata until the model list loads -- a window a temp entity
  * can arrive in.  Defence in depth, not the fix: today neither caller can
- * get here without a world (HWCL_ParseTempEntity drops every effect when
+ * get here without a world (the packet reader skips fixed effects when
  * there is none, and HWCL_UpdateTempEntities returns first).  This keeps a
  * future caller from reaching the Sys_Error.  No world reads as solid. */
 static int HWCL_TEntEmpty (vec3_t p)
@@ -454,19 +454,27 @@ _Static_assert (HWM_WHTSMK1 == 5 && HWM_ICEHIT == 48, "cl_tent.rs hit sprites");
 
 _Static_assert (HWM_FIREWAL1 == 69 && HWM_FIREWAL4 == 70 && HWM_FIREWAL5 == 71 &&
 		HWM_FLAMESTR == 72, "cl_tent.rs flame model slots");
-extern int HWCL_TryParseTempEntity (int world, double now, double dt, double unit,
-		int skin_count, int (*draw)(void), float (*normalize)(vec3_t),
-		void (*sincos_deg)(float, float *, float *),
-		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t), dlight_t *(*light)(int),
-		int (*empty)(vec3_t), void (*muzzle)(int, int, unsigned int, hwcl_explosion_t *), int dev);
+/* Immutable bindings; the packet reader samples the live fields per record. */
+typedef struct {
+	qmodel_t *const *world;
+	const double *dt;
+	const int *developer_level;
+	double unit;
+	int skin_count;
+	int (*draw)(void);
+	float (*normalize)(vec3_t);
+	void (*sincos_deg)(float, float *, float *);
+	void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t);
+	dlight_t *(*light)(int);
+	int (*empty)(vec3_t);
+	void (*muzzle)(int, int, unsigned int, hwcl_explosion_t *);
+} hwte_inputs_t;
 
-static int HWCL_ReadTempEntity (double now, int (*draw)(void),
-		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t))
-{
-	return HWCL_TryParseTempEntity (cl.worldmodel != NULL, now, host_frametime, 1.0 / RAND_MAX,
-			HWCL_MAX_MODEL_SKIN, draw, HWCL_NormalizeFast, q_sincosdeg,
-		vectors, CL_AllocDlight, HWCL_TEntEmpty, HWCL_TEntMuzzle, developer.integer);
-}
+const hwte_inputs_t hwcl_tent_inputs = {
+	&cl.worldmodel, &host_frametime, &developer.integer, 1.0 / RAND_MAX,
+	HWCL_MAX_MODEL_SKIN, rand, HWCL_NormalizeFast, q_sincosdeg, AngleVectors,
+	CL_AllocDlight, HWCL_TEntEmpty, HWCL_TEntMuzzle
+};
 
 /* ------------------------------------------------------------------ */
 /* per frame                                                           */

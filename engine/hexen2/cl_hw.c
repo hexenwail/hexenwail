@@ -32,7 +32,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
  * already included through quakedef.h. */
 #define HW_SVC_DISCONNECT 2
 #define HW_SVC_SERVERDATA 11
-#define HW_SVC_TEMP_ENTITY 23
 #define HW_SVC_DOWNLOAD 41
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
@@ -548,10 +547,6 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ApplyDownload (hwcl_download_packet);
-			break;
-		case HW_SVC_TEMP_ENTITY:
-			if (!HWCL_ParseTempEntity ())
-				return;
 			break;
 		case HW_SVC_SOUNDLIST:
 		case HW_SVC_MODELLIST:

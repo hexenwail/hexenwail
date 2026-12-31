@@ -869,7 +869,7 @@ static void hw_skipped_presentation (void)
 		switch (service) {
 		case 1: case 3: case 5: case 9: case 10: case 12: case 14: case 22: case 34: case 35:
 		case HW_SVC_DOWNLOAD:
-		case 54: case 55: case 62: case 63: case 64:
+		case 23: case 54: case 55: case 62: case 63: case 64:
 		case 37: case 38: case 40: case 42: case 43: case 45: case 46: case 47: case 48: case 49: case 50:
 		case 53: case 56: case 57: case 58: case 67: case 74:
 		case 6: case 8: case 16: case 18: case 19: case 20: case 26: case 29: case 31:
@@ -882,7 +882,7 @@ static void hw_skipped_presentation (void)
 		packet_begin (wire, n + 3);
 		int expected = handled ? HW_SVC_SERVERDATA : -1;
 		switch (service) {
-		case HW_SVC_DISCONNECT: case HW_SVC_SERVERDATA: case HW_SVC_TEMP_ENTITY:
+		case HW_SVC_DISCONNECT: case HW_SVC_SERVERDATA:
 			expected = service;
 		}
 		assert (HWCL_NextServerCommand (n + 3) == expected);
@@ -975,6 +975,23 @@ static void hw_skipped_presentation (void)
 	cancel_print = 1;
 	assert (HWCL_TryNextCommand (sizeof(unknown), &hwcl_command_fields, &next) == 3);
 	assert (next == -1 && MSG_ReadByte () == HW_SVC_SERVERDATA && !msg_badread);
+	cancel_print = 0;
+	/* Shared spike, counted HW gunshot, pre-world grenade and both beam layouts. */
+	byte tents[] = {23, 0, 0,0,0,0,0,0, 23, 2, 3, 0,0,0,0,0,0,
+		23, 33, 0,0,0,0,0,0, 23, 81, 1,0, 0,0,0,0,0,0,
+		23, 45, 1,0, 0, 1,0,0,0,0,0, 2,0,0,0,0,0, HW_SVC_SERVERDATA};
+	packet_begin (tents, sizeof(tents));
+	assert (HWCL_NextServerCommand (sizeof(tents)) == HW_SVC_SERVERDATA);
+	assert (!msg_badread && msg_readcount == sizeof(tents));
+	packet_begin (tents, sizeof(tents) - 2);
+	assert (HWCL_NextServerCommand (sizeof(tents) - 2) == -1 && msg_badread);
+	tents[1] = 255;
+	packet_begin (tents, sizeof(tents));
+	assert (HWCL_NextServerCommand (sizeof(tents)) == -1 && msg_readcount == 2 && !msg_badread);
+	packet_begin (tents, sizeof(tents));
+	cancel_print = 1;
+	assert (HWCL_TryNextCommand (sizeof(tents), &hwcl_command_fields, &next) == 3);
+	assert (next == -1 && msg_readcount == 2);
 	cancel_print = 0;
 	byte start[] = {54, 255, 5, 0, 0, 0, 0, 0, 0, HW_SVC_SERVERDATA};
 	for (int cut = 1; cut < 9; ++cut) {

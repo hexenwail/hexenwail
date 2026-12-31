@@ -3305,7 +3305,7 @@ macro_rules! report {
     }};
 }
 
-#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+#[cfg(feature = "cl_hw_serverdata")]
 pub(crate) fn unknown_tent(wire: i32) -> i32 {
     report!(Host_TryPacketDebug, c"HexenWorld temp entity %d is not a HexenWorld type\n", wire);
     -1 // Unknown payload width: stop without consuming the next byte.

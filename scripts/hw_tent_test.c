@@ -483,6 +483,27 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 
 #include "../engine/hexen2/cl_hw_tent.inc"
 
+extern int HWCL_TryParseTempEntity (double now, const hwte_inputs_t *inputs);
+
+static int HWCL_ReadTempEntity (double now, int (*draw)(void),
+		void (*vectors)(vec3_t, vec3_t, vec3_t, vec3_t))
+{
+	hwte_inputs_t inputs = hwcl_tent_inputs;
+	inputs.draw = draw;
+	inputs.vectors = vectors;
+	return HWCL_TryParseTempEntity (now, &inputs);
+}
+
+/* A missing or unknown type leaves no reliable payload boundary. */
+static qboolean HWCL_ParseTempEntity (void)
+{
+	int status = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
+	if (status == -1)
+		return false;
+	Host_Propagate (status);
+	return true;
+}
+
 extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];
 /* Replay alone can seed the lifetime counters across the signed boundary. */
 extern int hwcl_tent_allocs, hwcl_tent_streams;
