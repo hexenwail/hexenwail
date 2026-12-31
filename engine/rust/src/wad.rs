@@ -309,14 +309,8 @@ extern "C" {
     #[cfg(not(feature = "quakefs"))]
     fn FS_LoadMallocFile(path: *const c_char, path_id: *mut c_uint) -> *mut u8;
 
-    /// libc: the release for FS_LoadMallocFile's buffer.
-
-    /// engine/h2shared/common.h, FUNC_NORETURN: the fatal paths below never
-    /// return, which is why the state they leave behind is the state the
-    /// engine dies with rather than a state any caller can observe and repair.
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
-use crate::libc_ffi::free;
+use crate::libc_ffi::{free, Sys_Error};
 
 //============================================================================
 // loading

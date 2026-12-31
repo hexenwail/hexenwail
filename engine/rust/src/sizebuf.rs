@@ -40,8 +40,8 @@ extern "C" {
 #[cfg(feature = "sizebuf")]
 extern "C" {
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
+use crate::libc_ffi::Sys_Error;
 
 #[cfg(feature = "sizebuf")]
 #[forbid(unsafe_code)]
