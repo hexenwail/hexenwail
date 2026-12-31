@@ -328,11 +328,11 @@ mod reset {
         fn CL_Muzzle_Clear();
         fn SCR_SetPlaqueMessage(message: *const c_char);
         fn SB_InvReset();
-        #[cfg(not(feature = "engine_storage"))]
-        fn Host_ClearMemory();
-        #[cfg(not(feature = "cl_demo"))]
-        fn CL_DemoKeys_Clear();
     }
+    #[cfg(not(feature = "engine_storage"))]
+    use crate::libc_ffi::Host_ClearMemory;
+    #[cfg(not(feature = "cl_demo"))]
+    use crate::libc_ffi::CL_DemoKeys_Clear;
 
     crate::vm_export!(CL_ClearState, CL_TryClearState, clear_state());
     /// # Safety
