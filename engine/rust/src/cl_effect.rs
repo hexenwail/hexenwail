@@ -180,7 +180,7 @@ pub(crate) use live::required_model;
 mod live {
     use super::*;
     use crate::cl_storage::{cl, cl_numvisedicts, cl_visedicts, RenderEntity};
-    use crate::cl_tent::ChunkTrails;
+    use crate::cl_debris::{material, ChunkTrails};
     use crate::msg_io::{MSG_ReadAngle as angle, MSG_ReadByte as byte, MSG_ReadCoord as coord};
     use crate::vm_callback::VmResult;
     use core::{mem::zeroed, ptr};
@@ -1871,7 +1871,7 @@ mod live {
             ent.model = model;
             ent.skin = debris.skin;
             ent.drawflags = debris.flags;
-            if material == 18 {
+            if i32::from(material) == material::ICE {
                 ent.frame = random() % 2;
                 ent.absolute_light = 127;
             }
