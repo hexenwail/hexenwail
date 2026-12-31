@@ -2148,6 +2148,10 @@ static void hw_connect_packet (void)
 	static const byte pair[] = "\004setinfo \"topcolor\" \"2\"\0\004setinfo \"bottomcolor\" \"11\"";
 	assert (message->cursize == sizeof(pair) && !memcmp (data, pair, sizeof(pair)));
 	message->cursize = 0;
+	HWCL_SetColors (-1);
+	static const byte raw[] = "\004setinfo \"topcolor\" \"15\"\0\004setinfo \"bottomcolor\" \"15\"";
+	assert (message->cursize == sizeof(raw) && !memcmp (data, raw, sizeof(raw)));
+	message->cursize = 0;
 	HWCL_SetPlayerClass (-2147483647 - 1);
 	HWCL_SetPlayerClass (2147483647);
 	static const byte extremes[] = "\004setinfo \"playerclass\" \"-2147483648\"\0"

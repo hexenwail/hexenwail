@@ -609,6 +609,8 @@ pub mod sv_ccmds_hw;
           all(feature = "net_dispatch_h2", not(feature = "h2ded_target"))))]
 mod packet_error;
 
+#[cfg(any(feature = "cl_parse_h2", feature = "cl_hw_serverdata"))]
+mod cl_colors;
 #[cfg(feature = "cl_hw_serverdata")]
 pub mod cl_hw_serverdata;
 #[cfg(feature = "cl_hw_serverdata")]

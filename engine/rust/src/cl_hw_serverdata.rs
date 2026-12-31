@@ -8,6 +8,7 @@
 
 use core::ffi::{c_char, c_int};
 
+use crate::cl_colors::color_components;
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
@@ -596,10 +597,6 @@ pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
     // SAFETY: a connected channel returned its live queue, disjoint from text.
     unsafe { crate::msg_io::MSG_WriteStringCmd(message, text) };
     1
-}
-
-fn color_components(packed: c_int) -> (c_int, c_int) {
-    ((packed >> 4) & 15, packed & 15)
 }
 
 /// # Safety

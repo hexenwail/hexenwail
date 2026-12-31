@@ -10,6 +10,7 @@
 // Rust. Read live state again after each callback: signon, playback, cvars
 // and precaches can all change while an action runs.
 
+use crate::cl_colors::color_components;
 use core::ffi::{c_char, CStr};
 use core::ptr;
 use crate::msg_io::{read_precache_path, PrecacheEntry};
@@ -142,8 +143,7 @@ unsafe fn try_new_translation(slot: i32) -> i32 {
     if class == 0.0 { return 0; }
     // SAFETY: Only a live GL slot is submitted; no score borrow crosses dispatch.
     if gl != 0 { return unsafe { Host_TryPlayerSkin(slot) }; }
-    let top = (colors >> 4) & 15;
-    let bottom = colors & 15;
+    let (top, bottom) = color_components(colors);
     if top > 11 || bottom > 11 {
         let mut text = [0; 48];
         let line = numeric_report(&mut text, &[(b"Invalid Player Color: ", top), (b",", bottom)], b"\n", b"");
@@ -156,13 +156,13 @@ unsafe fn try_new_translation(slot: i32) -> i32 {
     // SAFETY: Software only: these maps are disjoint and live until the next callback.
     unsafe {
         translate_palette((&raw mut (*score).translations).cast(), *H2_ParseRenderer.colors,
-            *H2_ParseRenderer.translation, &*H2_ParseRenderer.offsets, (*score).player_class as i32, colors);
+            *H2_ParseRenderer.translation, &*H2_ParseRenderer.offsets, (*score).player_class as i32, (top, bottom));
     }
     0
 }
 
-// Ramp zero means no translation. HW receives untrusted integer userinfo;
-// H2 keeps the original nibbles for diagnostics before selecting ramps.
+// Check full HW userinfo integers before packing them. Masking first
+// could turn an invalid value into one of player.lmp's ten ramps.
 fn color_ramp(color: i32) -> i32 {
     if (1..=10).contains(&color) { color } else { 0 }
 }
@@ -437,10 +437,10 @@ mod palette {
 /// No renderer callback may run while these maps are borrowed.
 unsafe fn translate_palette(
     dest: *mut u8, source: *const u8, data: *const u8, offsets: &[i32; 5],
-    class: i32, colors: i32,
+    class: i32, (top, bottom): (i32, i32),
 ) {
-    let top = color_ramp((colors >> 4) & 15) as usize;
-    let bottom = color_ramp(colors & 15) as usize;
+    let top = color_ramp(top) as usize;
+    let bottom = color_ramp(bottom) as usize;
     // SAFETY: Both pointers span complete byte-aligned maps with exclusive output.
     let source = unsafe { &*source.cast::<palette::Map>() };
     let dest = unsafe { &mut *dest.cast::<palette::Map>() };
