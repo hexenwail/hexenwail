@@ -843,7 +843,7 @@ extern "C" {
 }
 use crate::c_rand as rand;
 
-const NET_MAXMESSAGE: usize = 32768;
+use crate::shared_consts::NET_MAXMESSAGE;
 pub(crate) use crate::shared_consts::HW_MAX_EDICTS as HW_MAX_ENTITIES;
 
 // MSG scalar readers already bound each field and preserve sticky badread.

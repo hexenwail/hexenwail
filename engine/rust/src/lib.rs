@@ -215,6 +215,7 @@ pub(crate) mod shared_consts {
     pub const PTR_ALIGN: usize = core::mem::align_of::<*mut core::ffi::c_void>();
     pub const MAX_QPATH: usize = 64;
     pub const HWNET_MAX_MSGLEN: usize = 7500;
+    pub const NET_MAXMESSAGE: usize = 32768;
     pub const CVAR_ARCHIVE: u32 = 1 << 0;
 }
 
