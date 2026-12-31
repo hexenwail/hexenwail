@@ -2918,11 +2918,11 @@ mod hw_models {
 }
 
 extern "C" {
-    fn Host_TryPrecacheSound(name: Text, out: *mut Sound) -> i32;
     fn Host_TrySound(ent: i32, channel: i32, sound: Sound, org: *mut f32,
                      volume: f32, attenuation: f32) -> i32;
 }
 
+use crate::libc_ffi::Host_TryPrecacheSound;
 /// # Safety
 /// The client mixer accepts a live or null sample and synchronously consumes
 /// the three position coordinates. No host exit may unwind through Rust.
