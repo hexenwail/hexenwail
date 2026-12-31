@@ -148,7 +148,8 @@
 /* PROTOCOL_HEXENWAIL_1 only.  Sending this to a client that negotiated 18-21
  * desynchronises the delta: it does not know to consume the alpha byte, so it
  * reads the next entity's bits out of the middle of this one's payload. */
-#define	U_ALPHA		(1<<20)
+#include "entity_alpha.h"
+
 /* jsHexen2 1.21.01 alone: byte remaining/255 seconds BEFORE U_SCALE.
  * Same bit as protocol 100's alpha AFTER U_SCALE; never inherited. */
 #define	U_LERPFINISH	(1<<20)
@@ -198,19 +199,9 @@
 #define DEFAULT_SOUND_PACKET_VOLUME		255
 #define DEFAULT_SOUND_PACKET_ATTENUATION	1.0
 
-#ifndef CLAMP
-#define CLAMP(minval,x,maxval) ((x) < (minval) ? (minval) : ((x) > (maxval) ? (maxval) : (x)))
-#endif
-
-//johnfitz -- PROTOCOL_FITZQUAKE -- alpha encoding
-#define ENTALPHA_DEFAULT	0	//entity's alpha is "default" (i.e. water obeys r_wateralpha) -- must be zero so zeroed out memory works
-#define ENTALPHA_ZERO		1	//entity is invisible (lowest possible alpha)
-#define ENTALPHA_ONE		255 //entity is fully opaque (highest possible alpha)
+/* Hexen II rendering and savegame conversions (johnfitz). */
 #define ENTALPHA_OPAQUE(a)	((byte)((a)-1) >= 254) //true if alpha is fully opaque or default
-#define ENTALPHA_ENCODE(a)	(((a)==0)?ENTALPHA_DEFAULT:Q_rint(CLAMP(1,(a)*254.0f+1,255))) //server convert to byte to send to client
-#define ENTALPHA_DECODE(a)	(((a)==ENTALPHA_DEFAULT)?1.0f:((float)(a)-1)/(254)) //client convert to float for rendering
 #define ENTALPHA_TOSAVE(a)	(((a)==ENTALPHA_DEFAULT)?0.0f:(((a)==ENTALPHA_ZERO)?-1.0f:((float)(a)-1)/(254))) //server convert to float for savegame
-//johnfitz
 
 // defaults for clientinfo messages
 #define	DEFAULT_VIEWHEIGHT	22

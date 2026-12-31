@@ -227,24 +227,8 @@
 #define	U_SOUND		(1<<17)
 #define	U_DRAWFLAGS	(1<<18)
 #define	U_ABSLIGHT	(1<<19)
-/* PROTOCOL_VERSION_HEXENWAIL_1 only.  Deliberately the same bit value as the
- * Hexen II arm's U_ALPHA so the two entity deltas stay readable side by side.
- * Bits 21-23 of the 3rd byte are still free, so nothing here needs a
- * U_MOREBITS3 yet. */
-#define	U_ALPHA		(1<<20)
-
-/* Alpha encoding, copied verbatim from engine/hexen2/protocol.h so both arms
- * of this engine put the same byte on the wire for the same "alpha" field.
- * A reader wanting the float back uses ENTALPHA_DECODE. */
-#ifndef CLAMP
-#define CLAMP(minval,x,maxval) ((x) < (minval) ? (minval) : ((x) > (maxval) ? (maxval) : (x)))
-#endif
-#define ENTALPHA_DEFAULT	0	//entity's alpha is "default" -- must be zero so zeroed out memory works
-#define ENTALPHA_ZERO		1	//entity is invisible (lowest possible alpha)
-#define ENTALPHA_ONE		255	//entity is fully opaque (highest possible alpha)
-#define ENTALPHA_ENCODE(a)	(((a)==0)?ENTALPHA_DEFAULT:Q_rint(CLAMP(1,(a)*254.0f+1,255)))	//server convert to byte to send to client
-#define ENTALPHA_DECODE(a)	(((a)==ENTALPHA_DEFAULT)?1.0f:((float)(a)-1)/(254))	//client convert to float for rendering
-
+/* PROTOCOL_VERSION_HEXENWAIL_1 only. Bits 21-23 remain free. */
+#include "entity_alpha.h"
 
 //==============================================
 
