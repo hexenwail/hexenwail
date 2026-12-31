@@ -680,6 +680,7 @@ void CL_ClearTEnts (void);
 
 /* Player skin and setup preview: two masks followed by ten 256-byte ramps. */
 void CL_PlayerTranslationIndices (byte *dest, const byte *rows, int colors);
+void CL_ScoreboardColors (const byte *rows, int colors, int *top, int *bottom);
 
 /* Demo rewind: module-private storage, in snapshot order. */
 typedef struct { void *data; size_t size; } demo_region_t;

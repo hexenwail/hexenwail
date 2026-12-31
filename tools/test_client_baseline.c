@@ -2100,13 +2100,17 @@ static void player_translation_indices (void)
 {
 	byte rows[12][256], indices[256];
 	for (int i = 0; i < 256; i++) {
-		rows[0][i] = (i & 1) ? 0 : 255;
-		rows[1][i] = (i & 2) ? 0 : 255;
+		rows[0][i] = (i & 1) ? 37 : 255;
+		rows[1][i] = (i & 2) && i < 250 ? 91 : 255;
 		for (int ramp = 1; ramp <= 10; ramp++)
 			rows[ramp + 1][i] = (byte)(i + ramp * 17);
 	}
 	for (int colors = 0; colors < 256; colors++) {
 		int top = colors >> 4, bottom = colors & 15;
+		int shirt = -1, pants = -1;
+		CL_ScoreboardColors (&rows[0][0], colors, &shirt, &pants);
+		assert (shirt == (top && top <= 10 ? rows[top + 1][255] : 37));
+		assert (pants == (bottom && bottom <= 10 ? rows[bottom + 1][247] : 91));
 		CL_PlayerTranslationIndices (indices, &rows[0][0], colors);
 		for (int i = 0; i < 256; i++) {
 			byte expected = i;
@@ -2117,6 +2121,13 @@ static void player_translation_indices (void)
 			assert (indices[i] == expected);
 		}
 	}
+	int shirt = 23, pants = 42;
+	memset (rows[0], 255, sizeof(rows[0]));
+	CL_ScoreboardColors (&rows[0][0], 0x1a, &shirt, &pants);
+	assert (shirt == 23 && pants == rows[11][247]);
+	memset (rows[1], 255, sizeof(rows[1]));
+	CL_ScoreboardColors (&rows[0][0], 0, &shirt, &pants);
+	assert (shirt == 23 && pants == rows[11][247]);
 }
 
 static void hw_connect_packet (void)

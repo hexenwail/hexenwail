@@ -413,6 +413,14 @@ mod palette {
     // Two masks followed by ten selectable rows in gfx/player.lmp.
     pub(super) type Class = [[u8; 256]; 12];
 
+    // The scoreboard's forward scan kept the last hit of each mask
+    // independently. Without a ramp it showed the mask byte itself.
+    pub(super) fn swatch(rows: &Class, mask: usize, color: i32) -> Option<u8> {
+        let i = rows[mask].iter().rposition(|&pixel| pixel != 255)?;
+        let ramp = super::color_ramp(color) as usize;
+        Some(rows[if ramp == 0 { mask } else { ramp + 1 }][i])
+    }
+
     pub(super) fn indices(rows: &Class, top: usize, bottom: usize) -> [u8; 256] {
         let mut indices = [0u8; 256];
         for (i, index) in indices.iter_mut().enumerate() {
@@ -447,6 +455,22 @@ pub unsafe extern "C" fn CL_PlayerTranslationIndices(dest: *mut u8, rows: *const
     let indices = palette::indices(rows, color_ramp(top) as usize, color_ramp(bottom) as usize);
     // SAFETY: initialize the full output without reading the caller's scratch.
     unsafe { dest.cast::<[u8; 256]>().write(indices) };
+}
+
+/// # Safety
+/// Supply the selected class's twelve initialized player.lmp rows and two
+/// disjoint writable scoreboard colors. Empty masks leave the prior color intact.
+#[no_mangle]
+pub unsafe extern "C" fn CL_ScoreboardColors(rows: *const u8, colors: i32, top: *mut i32, bottom: *mut i32) {
+    // SAFETY: the caller selected one complete class, disjoint from the outputs.
+    let rows = unsafe { &*rows.cast::<palette::Class>() };
+    let (shirt, pants) = color_components(colors);
+    for (mask, color, out) in [(0, shirt, top), (1, pants, bottom)] {
+        if let Some(pixel) = palette::swatch(rows, mask, color) {
+            // SAFETY: each output points to its own writable C int.
+            unsafe { out.write(i32::from(pixel)) };
+        }
+    }
 }
 
 /// # Safety
