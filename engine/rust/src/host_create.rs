@@ -9,7 +9,7 @@
 
 use crate::edict_h2::Edict;
 use crate::pr_records::{Function, Program};
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, PR_GetString};
 use crate::server_client_h2::{sv, sv_globals, svs, PRINT_NORMAL};
 use core::ffi::{c_char, CStr};
 use core::ptr;
@@ -31,7 +31,6 @@ extern "C" {
     static mut r_origin: [f32; 3];
     static mut vpn: [f32; 3];
     fn ED_FindFunctioni(name: *const c_char) -> *mut Function;
-    fn PR_GetString(offset: i32) -> *const c_char;
     fn Host_TryAllocEdict(out: *mut *mut Edict) -> i32;
     #[cfg(not(feature = "cmd"))]
     fn Cmd_Argc() -> i32;
