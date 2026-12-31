@@ -133,6 +133,12 @@ static void packet_dump (void)
 	sizebuf_t saved = net_message;
 	net_message.data = payload;
 	dump_output = output;
+	int saved_shownet = cl_shownet.integer;
+	cl_shownet.integer = 2;
+	assert (h2_packet (svc_nop, 0));
+	assert (!strcmp (output, "------------------\n  0:svc_nop\n  0:END OF MESSAGE\n"));
+	cl_shownet.integer = saved_shownet;
+	output[0] = 0;
 	assert (!h2_packet (svc_nop, sizeof(payload)));
 	assert (!strcmp (output,
 		"Illegible server message: 127 (0x7f) at offset 1\n"

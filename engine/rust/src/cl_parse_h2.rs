@@ -146,10 +146,9 @@ unsafe fn try_new_translation(slot: i32) -> i32 {
     let bottom = colors & 15;
     if top > 11 || bottom > 11 {
         let mut text = [0; 48];
-        // SAFETY: A bounded local output and two promoted integer arguments match %d.
-        unsafe { q_snprintf(text.as_mut_ptr(), text.len(), c"Invalid Player Color: %d,%d\n".as_ptr(), top, bottom); }
+        let line = numeric_report(&mut text, &[(b"Invalid Player Color: ", top), (b",", bottom)], b"\n", b"");
         // SAFETY: The formatted C string lives through this synchronous print.
-        let status = unsafe { Host_TryPacketPrint(text.as_ptr()) };
+        let status = unsafe { Host_TryPacketPrint(line.as_ptr().cast()) };
         if status != 0 { return status; }
     }
     // SAFETY: Re-resolve the allocation after printing.
@@ -1019,54 +1018,80 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
             // SAFETY: Each literal lives through the checked print.
             if unsafe { Host_TryPacketPrint($text.as_ptr()) } != 0 { return Err(()); }
         }};
-        ($format:expr, $($arg:expr),+) => {{
-            let mut text = core::mem::MaybeUninit::<[c_char; 128]>::uninit();
-            let out = text.as_mut_ptr().cast();
-            // SAFETY: The fixed format matches promoted arguments and the output capacity.
-            unsafe { q_snprintf(out, 128, $format.as_ptr(), $($arg),+); }
-            // SAFETY: The bounded C string is consumed synchronously.
-            if unsafe { Host_TryPacketPrint(out) } != 0 { return Err(()); }
+    }
+    // Each fragment is a separate checked console operation.
+    macro_rules! fragment {
+        ($bytes:expr) => {{
+            let bytes: &[u8] = $bytes;
+            // SAFETY: each fragment includes a trailing NUL and the host
+            // consumes it before the next scratch-buffer write.
+            if unsafe { Host_TryPacketPrint(bytes.as_ptr().cast()) } != 0 { return Err(()); }
         }};
     }
     // SAFETY: Read the current diagnostic level before dispatch.
     match (p.resume, unsafe { *F.shownet }) {
-        (PacketStart, 1) => emit!(c"Time: %2.2f Pck: %i ", p.clock, net_message.cursize),
+        (PacketStart, 1) => {
+            // Retain the host's floating-point rounding for the clock.
+            let mut text = [0; 128];
+            // SAFETY: snapshot the live packet size before checked printing.
+            unsafe {
+                q_snprintf(text.as_mut_ptr(), text.len(), c"Time: %2.2f Pck: %i ".as_ptr(),
+                    p.clock, net_message.cursize);
+                if Host_TryPacketPrint(text.as_ptr()) != 0 { return Err(()); }
+            }
+        }
         (PacketStart, 2) => emit!(c"------------------\n"),
-        (Show, 2) => {
-            let label = if p.cmd & 128 != 0 { c"fast update" }
+        (Show | End, 2) => {
+            let label = if matches!(p.resume, End) { c"END OF MESSAGE" }
+                else if p.cmd & 128 != 0 { c"fast update" }
                 else if let Some(name) = SERVICES.get(p.cmd as usize) { *name }
                 else { return Ok(()); };
-            emit!(c"%3i:%s\n", msg_readcount - 1, label.as_ptr());
+            // SAFETY: the packet thread owns the current read cursor.
+            let offset = unsafe { msg_readcount } - 1;
+            let mut text = [b' '; 128];
+            let start = crate::packet_error::prepend_decimal(&mut text[..11], offset);
+            text_report(&mut text[11..], b":", label, b"\n");
+            fragment!(&text[start.min(11 - 3)..]);
         }
-        (End, 1) => emit!(c"Ent: %i (%i bytes)", p.entities, p.bytes),
-        (End, 2) => emit!(c"%3i:END OF MESSAGE\n", msg_readcount - 1),
+        (End, 1) => {
+            let mut text = [0; 64];
+            fragment!(numeric_report(&mut text, &[(b"Ent: ", p.entities), (b" (", p.bytes)], b" bytes)", b""));
+        }
         (Print, _) => {
             // Do not pass unbounded server text through the formatting buffer.
             // SAFETY: The print action supplies the current terminated MSG string.
             if unsafe { Host_TryPacketPrint(p.s) } != 0 { return Err(()); }
         }
         (FullStatics, _) => emit!(c"Too many static entities\n"),
-        (WrongProtocol, _) => emit!(c"Server returned version %i, not %i, %i, %i or %i\n",
-            cl_protocol, RAVEN_112, 20i32, UH2, HEXENWAIL),
-        (BadClients, _) => emit!(c"Bad maxclients (%d) from server\n", *F.maxclients),
+        (WrongProtocol, _) => {
+            // SAFETY: the rejected protocol is still selected.
+            let version = unsafe { cl_protocol };
+            let mut text = [0; 128];
+            fragment!(numeric_report(&mut text, &[(b"Server returned version ", version),
+                (b", not ", RAVEN_112), (b", ", 20), (b", ", UH2), (b" or ", HEXENWAIL)], b"\n", b""));
+        }
+        (BadClients, _) => {
+            // SAFETY: the rejected count remains live until the print.
+            let count = unsafe { *F.maxclients };
+            let mut text = [0; 64];
+            fragment!(numeric_report(&mut text, &[(b"Bad maxclients (", count)], b") from server\n", b""));
+        }
         (Title, _) => {
             emit!(c"\n");
-            emit!(c"%c%s\n", 2i32, F.level);
+            let mut text = [0; 128];
+            // SAFETY: reacquire the level after the first checked print.
+            text_report(&mut text, b"\x02", unsafe { CStr::from_ptr(F.level) }, b"\n");
+            fragment!(&text);
         }
-        (TooMany, _) => emit!(c"Server sent too many %s\n", p.s),
+        (TooMany, _) => {
+            let mut text = [0; 128];
+            // SAFETY: the overflow action selects a terminated list label.
+            text_report(&mut text, b"Server sent too many ", unsafe { CStr::from_ptr(p.s) }, b"\n");
+            fragment!(&text);
+        }
         (NoWorld, _) => emit!(c"ERROR: World model name is empty! Cannot load map.\n"),
         (SkipDemo, _) => emit!(c"Warning: Demo has corrupt model list, skipping to next demo\n"),
         (Unknown, _) => {
-            // Each fragment is a separate checked console operation. The
-            // console can replace the packet or stop the dump at any one.
-            macro_rules! fragment {
-                ($bytes:expr) => {{
-                    let bytes: &[u8] = $bytes;
-                    // SAFETY: each fragment includes a trailing NUL and the
-                    // host consumes it before the next scratch-buffer write.
-                    if unsafe { Host_TryPacketPrint(bytes.as_ptr().cast()) } != 0 { return Err(()); }
-                }};
-            }
             let mut text = [0; 128];
             let [hi, lo] = hex_byte(p.cmd as u8);
             let mut offset = *b" (0x00) at offset ";
@@ -2836,8 +2861,10 @@ impl Packet {
                     // SAFETY: The fixed prefix of fifteen lies within that allocation.
                     let item = unsafe { &mut *(*F.items).add(i) };
                     item.id = i as i32 + 1;
-                    // SAFETY: The writable icon field and promoted index match the format.
-                    unsafe { q_snprintf(item.icon.as_mut_ptr(), item.icon.len(), c"gfx/arti%02d.lmp".as_ptr(), i as i32); }
+                    let mut icon = *b"gfx/arti00.lmp\0";
+                    icon[8] += (i / 10) as u8;
+                    icon[9] += (i % 10) as u8;
+                    item.icon[..icon.len()].copy_from_slice(&icon.map(|b| b as c_char));
                 }
                 // SAFETY: The item prefix and all model slots are now installed.
                 unsafe { self.extensions() }
