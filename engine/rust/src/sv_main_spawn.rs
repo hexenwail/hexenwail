@@ -178,9 +178,7 @@ use crate::libc_ffi::{CON_Printf, ED_ClearEdict, ED_LoadFromFile, EDICT_NUM, Mod
 #[cfg(feature = "world_link")]
 use crate::world_link::SV_ClearWorld;
 #[cfg(not(feature = "world_link"))]
-extern "C" {
-    fn SV_ClearWorld();
-}
+use crate::libc_ffi::SV_ClearWorld;
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::Hunk_AllocName;
 #[cfg(not(any(feature = "zone", feature = "cmd", feature = "quakefs")))]

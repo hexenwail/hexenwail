@@ -315,6 +315,10 @@ pub(crate) mod libc_ffi {
         pub fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
         pub fn Host_ShutdownServer(crash: c_int);
         pub fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
+        pub fn SDL_free(ptr: *mut c_void);
+        pub fn SDL_InitSubSystem(flags: u32) -> bool;
+        pub fn SV_ClearWorld();
+        pub fn SV_BeginRedirect(rd: c_int);
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
