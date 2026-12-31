@@ -239,9 +239,7 @@ use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
 #[cfg(feature = "info_str")]
 use crate::info_str::Info_SetValueForKey;
 #[cfg(not(feature = "info_str"))]
-extern "C" {
-    fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
-}
+use crate::libc_ffi::Info_SetValueForKey;
 #[cfg(feature = "sv_user_hw")]
 use crate::pmove::SV_SetMoveVars;
 #[cfg(not(feature = "sv_user_hw"))]

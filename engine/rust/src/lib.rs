@@ -248,6 +248,10 @@ pub(crate) mod libc_ffi {
         pub fn Cvar_SetValue(var_name: *const c_char, value: f32);
         pub fn Cvar_VariableValue(var_name: *const c_char) -> f32;
         pub fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
+        pub fn Info_Print(s: *const c_char);
+        pub fn Info_SetValueForKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
+        pub fn Info_SetValueForStarKey(s: *mut c_char, key: *const c_char, value: *const c_char, maxsize: usize);
+        pub fn Info_ValueForKey(s: *const c_char, key: *const c_char) -> *const c_char;
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
