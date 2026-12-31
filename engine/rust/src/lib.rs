@@ -223,6 +223,7 @@ pub(crate) mod shared_consts {
     pub const MAX_STATICS: i32 = 2048;
     pub const MAX_FILES_IN_PACK: usize = 2048;
     pub const MAX_MATCHES: core::ffi::c_int = 128;
+    pub const PAK_PATH_LENGTH: usize = 56;
     pub const CVAR_ARCHIVE: u32 = 1 << 0;
 }
 
