@@ -20,6 +20,7 @@ use crate::net_udp_socket::ioctl;
 #[cfg(feature = "net_win_h2")]
 use crate::net_win_h2 as wins;
 
+use crate::libc_ffi::{strcpy, strncpy};
 macro_rules! driver_fn {
     ($name:literal) => {{
         if cfg!(feature = "net_win_h2") {
@@ -67,8 +68,6 @@ extern "system" {
 
 use crate::libc_ffi::atoi;
 extern "C" {
-    fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char;
-    fn strncpy(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char;
     fn strrchr(s: *const c_char, c: c_int) -> *mut c_char;
     fn sscanf(s: *const c_char, fmt: *const c_char, ...) -> c_int;
 }

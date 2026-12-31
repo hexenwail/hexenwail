@@ -180,7 +180,7 @@ extern "C" {
     fn SV_GetLevelname() -> *const c_char;
     fn SV_ParseWorldspawnSky();
 }
-use crate::libc_ffi::{q_snprintf, q_strncasecmp};
+use crate::libc_ffi::{q_snprintf, q_strncasecmp, strncmp};
 #[cfg(feature = "world_link")]
 use crate::world_link::SV_ClearWorld;
 #[cfg(not(feature = "world_link"))]
@@ -234,7 +234,6 @@ extern "C" {
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
     fn COM_SkipPath(pathname: *const c_char) -> *const c_char;
-    fn strncmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
 }
 
 #[cfg(not(feature = "engine_storage"))]
