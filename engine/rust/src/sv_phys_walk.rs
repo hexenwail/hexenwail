@@ -83,11 +83,11 @@ extern "C" {
     fn World_GlobalTime() -> *mut f32;
 
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
 
     #[cfg(not(feature = "sv_phys_move"))]
     fn SV_Physics_Toss(ent: *mut u8);
 }
+use crate::libc_ffi::Sys_Error;
 
 // Only the adapter can construct a player. It names a slot, not a borrow of
 // its contents: a touch/think can change any field before the next access.

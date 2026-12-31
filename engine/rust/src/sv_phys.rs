@@ -391,6 +391,7 @@ extern "C" {
     fn PR_GetString(num: c_int) -> *const c_char;
 }
 
+#[cfg(not(feature = "world_trace_hw"))]
 use crate::libc_ffi::Sys_Error;
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
