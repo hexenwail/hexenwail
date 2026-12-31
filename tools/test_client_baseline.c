@@ -1617,6 +1617,11 @@ static const char *server_address (void)
 	return "127.0.0.1:26950";
 }
 
+static const char *full_server_address (void)
+{
+	return "123456789012345678901234567890123456789012345678901234567890123";
+}
+
 static int poll_handshake (hwcl_handshake_t *state, double now, int start)
 {
 	extern char retry_notice[112];
@@ -1681,6 +1686,17 @@ static void hw_handshake_deadlines (void)
 	assert (HWCL_TryHandshake (&state, 308, false, connect_info, send_connect, server_address) == 3);
 	cancel_loading_status = NULL;
 	assert (poll_handshake (&state, 309, false) == 0);
+
+	extern char retry_notice[112];
+	char expected[112];
+	assert (!HWCL_TryHandshake (&state, 320, true, connect_info, send_connect, full_server_address));
+	snprintf (expected, sizeof(expected), "Connecting to HexenWorld server %s...\n", full_server_address ());
+	assert (!strcmp (diagnostic, expected));
+	diagnostic[0] = 0;
+	assert (!HWCL_TryHandshake (&state, 326, false, connect_info, send_connect, full_server_address));
+	snprintf (expected, sizeof(expected), "Connecting to %s... (retry 1)", full_server_address ());
+	assert (!strcmp (retry_notice, expected));
+	diagnostic[0] = retry_notice[0] = 0;
 }
 
 static int channel_opens, remembered, cancel_open;
@@ -1958,8 +1974,8 @@ static void hw_stufftext (void)
 		{"cmd spawn", HWCL_IGNORE}, {"cmd prespawn\n", HWCL_IGNORE},
 		{"cmd say hello", HWCL_IGNORE}, {"", HWCL_IGNORE}
 	};
-	byte wire[64];
-	byte data[64];
+	byte wire[2048];
+	byte data[2048];
 	sizebuf_t queue = { .data = data, .maxsize = sizeof(data) };
 	hwcl_command_fields_t fields = hwcl_command_fields;
 	fields.reliable = &queue;
@@ -2013,6 +2029,19 @@ static void hw_stufftext (void)
 		assert (!queue.cursize && command == -1 && msg_readcount == size - 1);
 	}
 	cancel_loading_status = NULL;
+
+	/* At capacity MSG supplies its own NUL without consuming the next byte. */
+	hwcl_signon_action_t action;
+	memset (wire, 'x', sizeof(wire));
+	memcpy (wire, "CmD BeGiN ", 10);
+	wire[2045] = 0x80;
+	wire[2046] = '\n';
+	wire[2047] = HW_SVC_SERVERDATA;
+	packet_begin (wire, sizeof(wire));
+	assert (!HWCL_TrySignonCommand (&queue, &action) && action == HWCL_FORWARD);
+	assert (!msg_badread && MSG_ReadByte () == HW_SVC_SERVERDATA);
+	assert (queue.cursize == 2045 && data[0] == clc_stringcmd);
+	assert (!memcmp (data + 1, wire + 4, 2043) && data[2044] == 0);
 }
 
 static void hw_recent_servers (void)
@@ -2063,13 +2092,14 @@ static void hw_connect_packet (void)
 	long_value[0] = '\\';
 	long_value[1] = '"';
 	long_value[sizeof(long_value) - 1] = 0;
-	connect_values = (hwcl_connect_info_t){long_value, long_value, 0, 1, 0};
+	connect_values = (hwcl_connect_info_t){long_value, long_value, -2147483647 - 1, -2147483647 - 1, 0xff};
 	assert (poll_handshake (&state, 112, false) == 3);
 	connect_values = (hwcl_connect_info_t){"first", "", 0, 1, 0};
-	const char *name = strstr (packet, "\\name\\");
-	const char *spec = strstr (packet, "\\spectator\\");
-	assert (name && strspn (name + 6, "x") == 31);
-	assert (spec && strspn (spec + 11, "x") == 47);
+	static const char full[] = "\377\377\377\377connect -2147483648 \"\\name\\"
+		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\playerclass\\-2147483648"
+		"\\topcolor\\15\\bottomcolor\\15\\spectator\\"
+		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\*cap\\A\"\n";
+	assert (connect_length == sizeof(full) - 1 && !memcmp (packet, full, sizeof(full)));
 	byte data[160];
 	sizebuf_t *message = &hwcl_netchan.message;
 	SZ_Init (message, data, sizeof(data));
@@ -2092,6 +2122,12 @@ static void hw_connect_packet (void)
 	HWCL_SetColors (0x12b);
 	static const byte pair[] = "\004setinfo \"topcolor\" \"2\"\0\004setinfo \"bottomcolor\" \"11\"";
 	assert (message->cursize == sizeof(pair) && !memcmp (data, pair, sizeof(pair)));
+	message->cursize = 0;
+	HWCL_SetPlayerClass (-2147483647 - 1);
+	HWCL_SetPlayerClass (2147483647);
+	static const byte extremes[] = "\004setinfo \"playerclass\" \"-2147483648\"\0"
+		"\004setinfo \"playerclass\" \"2147483647\"";
+	assert (message->cursize == sizeof(extremes) && !memcmp (data, extremes, sizeof(extremes)));
 	hwcl_state = hwcl_disconnected;
 	memset (message, 0, sizeof(*message));
 }
@@ -2140,11 +2176,11 @@ static void hw_finish_signon (void)
 	memcpy (cl.mapname, map, sizeof(map));
 }
 
-static int cancel_level, cancel_signon_print, signon_resets;
+static int cancel_level, cancel_signon_print, signon_resets, reject_mount;
 int Host_TryHWMount (const char *dir, int *mounted)
 {
 	assert (dir && !strcmp (dir, "siege"));
-	*mounted = 1;
+	*mounted = !reject_mount;
 	return 0;
 }
 
@@ -2208,9 +2244,15 @@ static void hw_appearance (void)
 	SZ_Init (&queue, wire, sizeof(wire));
 	memset (data.levelname, 'x', sizeof(data.levelname) - 1);
 	cl.scores = &previous;
+	reject_mount = 1;
+	assert (signon_packet (&data, &view, &queue, 0) == 1);
+	assert (!strcmp (failure, "Invalid HexenWorld server game directory: siege"));
+	assert (view == -1 && !queue.cursize && !signon_resets);
+	reject_mount = 0;
 	assert (!signon_packet (&data, &view, &queue, 1) && !signon_resets);
 	cancel_level = 1;
 	assert (signon_packet (&data, &view, &queue, 0) == 3 && signon_resets == 1);
+	assert (!strcmp (diagnostic, "HexenWorld server set the gamedir to siege\n"));
 	assert (cl.scores == &previous && view == -1 && !queue.cursize);
 	cancel_level = 0;
 	cancel_scores = 1;
@@ -2226,7 +2268,10 @@ static void hw_appearance (void)
 	cancel_loading_status = NULL;
 	assert (!signon_packet (&data, &view, &queue, 0));
 	assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
-	assert (strstr (diagnostic, data.levelname) && strstr (diagnostic, " (player 31).\n"));
+	char announcement[sizeof(diagnostic)];
+	snprintf (announcement, sizeof(announcement),
+		"HexenWorld protocol 24, game siege, level %s (player 31).\n", data.levelname);
+	assert (!strcmp (diagnostic, announcement));
 	assert (view == 32 && cl.viewentity == view && cl.scores[31].playerclass == 4);
 	assert (cl.gametype == GAME_DEATHMATCH && cl.viewheight == 50 && cl.crouch == 50);
 	assert (!strcmp (cl.mod_name, "siege") && strlen (cl.levelname) == sizeof(cl.levelname) - 1);
