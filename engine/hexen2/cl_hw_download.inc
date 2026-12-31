@@ -71,32 +71,20 @@ void HWCL_CancelDownload (void)
 }
 
 extern int HWCL_TryPrecacheDownloads (const char names[][MAX_QPATH], int count,
-		hwcl_dltype_t type, hwcl_transfer_t *transfer, sizebuf_t *message, int *requested,
-		void (*cleanup)(void));
+		hwcl_dltype_t type, hwcl_transfer_t *transfer, sizebuf_t *message, const int *server,
+		void (*cleanup)(void), int (*load)(int models, const char **missing));
 
 extern int HWCL_TryFinishPrecache (sizebuf_t *message, int server, int models,
 		const char *missing_world);
 
 static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
 {
-	const char *missing = NULL;
-	int requested;
 	qboolean models = type == hwcl_dl_model;
 
 	Host_Propagate (HWCL_TryPrecacheDownloads (models ? hwcl_model_names : hwcl_sound_names,
 			models ? hwcl_model_count : hwcl_sound_count, type, &hwcl_transfer,
-			&hwcl_netchan.message, &requested, hwcl_download ? HWCL_RemovePartialDownload : NULL));
-	if (requested)
-		return;
-
-	if (!models)
-		HWCL_LoadSounds ();
-	else if (!HWCL_LoadModels ())
-		missing = hwcl_model_names[1];
-	Host_Propagate (HWCL_TryFinishPrecache (&hwcl_netchan.message, hwcl_servercount,
-			models, missing));
-	if (missing)
-		HWCL_Disconnect ();
+			&hwcl_netchan.message, &hwcl_servercount, hwcl_download ? HWCL_RemovePartialDownload : NULL,
+			HWCL_TryLoadPrecache));
 }
 
 extern int HWCL_TrySkinDownloads (const scoreboard_t *scores, const hwcl_player_presentation_t *players,

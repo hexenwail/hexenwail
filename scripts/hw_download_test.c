@@ -270,7 +270,7 @@ int Cmd_TryInvoke (void (*callback)(void))
 
 int Host_TryPacketPrint (const char *text)
 {
-	if (cancel_request == 1) return 3;
+	if (cancel_request == 1 || cancel_request == 10) return 3;
 	Con_Printf ("%s", text);
 	return 0;
 }
@@ -296,14 +296,6 @@ static void Host_Propagate (int status)
 }
 
 static void HWCL_Disconnect (void) { rec_disconnects++; }
-
-static qboolean HWCL_LoadModels (void)
-{
-	rec_loadmodels_calls++;
-	return stub_loadmodels_result;
-}
-
-static void HWCL_LoadSounds (void) { rec_loadsounds_calls++; }
 
 char fs_gamedir_nopath[MAX_QPATH] = "hw";
 const char *FS_GetBasedir (void) { return "/basedir"; }
@@ -394,6 +386,19 @@ static char	hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
 static int	hwcl_model_count;
 static int	hwcl_sound_count;
 static int	hwcl_servercount = 7;
+
+static int HWCL_TryLoadPrecache (int models, const char **missing)
+{
+	if (cancel_request == 9) return 3;
+	if (models)
+	{
+		rec_loadmodels_calls++;
+		if (!stub_loadmodels_result) *missing = hwcl_model_names[1];
+	}
+	else
+		rec_loadsounds_calls++;
+	return 0;
+}
 
 /* Minimal HW player-presentation surface used by the skin download phase. */
 #define HWCL_MAX_CLIENTS 32
@@ -1303,9 +1308,18 @@ static void test_missing_world (void)
 		"missing world report lost its search paths");
 
 	rec_reset ();
-	cancel_request = 1;
-	CHECK (HWCL_TryFinishPrecache (&hwcl_netchan.message, 7, true, hwcl_model_names[1]) == 3 &&
-		!hwcl_netchan.message.cursize && !rec_status_sets, "cancelled map warning advanced signon");
+	stub_fs_fileexists = 1;
+	stub_loadmodels_result = false;
+	cancel_request = 9;
+	CHECK (HWCL_TryPrecacheDownloads (hwcl_model_names, 2, hwcl_dl_model, &hwcl_transfer,
+			&hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
+			!rec_disconnects && !hwcl_netchan.message.cursize && !rec_status_sets,
+		"interrupted model load advanced signon");
+	cancel_request = 10;
+	CHECK (HWCL_TryPrecacheDownloads (hwcl_model_names, 2, hwcl_dl_model, &hwcl_transfer,
+			&hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
+			rec_loadmodels_calls == 1 && !rec_disconnects && !hwcl_netchan.message.cursize && !rec_status_sets,
+		"cancelled map warning advanced signon");
 	cancel_request = 0;
 	stub_loadmodels_result = false;
 	hwcl_model_names[1][0] = 0;
@@ -1333,8 +1347,6 @@ static void test_missing_world (void)
 
 static void test_walk_requests (void)
 {
-	int requested;
-
 	/* Inline brush models ("*3") and empty slots are never fetched. */
 	rec_reset ();
 	HWCL_CancelDownload ();
@@ -1419,7 +1431,7 @@ static void test_walk_requests (void)
 	cancel_request = 1;
 	file_probes = 0;
 	CHECK (HWCL_TryPrecacheDownloads (hwcl_sound_names, hwcl_sound_count, hwcl_dl_sound,
-			&hwcl_transfer, &hwcl_netchan.message, &requested, NULL) == 3 && !requested &&
+			&hwcl_transfer, &hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
 			!file_probes && hwcl_transfer.cursor == 2 && !command_count (NULL),
 		"cancelled sound refusal advanced to a later row");
 	cancel_request = 0;
@@ -1491,7 +1503,7 @@ static void test_walk_retirement (void)
 {
 	for (hwcl_dltype_t list = hwcl_dl_sound; list <= hwcl_dl_skin; ++list)
 	{
-		int requested, status;
+		int requested = 0, status;
 		rec_reset ();
 		begin_download ("maps/exhausted.bsp");
 		feed_block (1, 50, (const byte *)"x", 1);
@@ -1502,7 +1514,7 @@ static void test_walk_retirement (void)
 					&hwcl_netchan.message, &requested, HWCL_RemovePartialDownload);
 		else
 			status = HWCL_TryPrecacheDownloads (hwcl_sound_names, 1, list, &hwcl_transfer,
-					&hwcl_netchan.message, &requested, HWCL_RemovePartialDownload);
+					&hwcl_netchan.message, &hwcl_servercount, HWCL_RemovePartialDownload, HWCL_TryLoadPrecache);
 		CHECK (status == 3 && !requested && hwcl_download && hwcl_transfer.list == list &&
 			hwcl_transfer.cursor == 32 && exists (hwcl_transfer.tempname),
 			"interrupted walk cleanup lost the partial file or cursor for list %d", list);

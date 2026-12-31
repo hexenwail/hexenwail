@@ -156,16 +156,15 @@ static void HWCL_ResetPresentation (void)
 	hwcl_view_drawflags = 0;
 }
 
-/* Returns false when the world model (index 1) did not load. */
-static qboolean HWCL_LoadModels (void)
+static int HWCL_TryLoadPrecache (int models, const char **missing)
 {
-	Host_Propagate (HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count));
-	return cl.model_precache[1] != NULL;
-}
-
-static void HWCL_LoadSounds (void)
-{
-	Host_Propagate (HWCL_TryLoadSounds (hwcl_sound_names, hwcl_sound_count));
+	int status;
+	if (!models)
+		return HWCL_TryLoadSounds (hwcl_sound_names, hwcl_sound_count);
+	status = HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count);
+	if (!status && !cl.model_precache[1])
+		*missing = hwcl_model_names[1];
+	return status;
 }
 
 extern int HWCL_TryFinishSignon (sizebuf_t *message, int server);

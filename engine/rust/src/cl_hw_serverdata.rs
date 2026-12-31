@@ -247,20 +247,20 @@ pub(crate) unsafe fn next_precache(
 
 /// # Safety
 /// The finalized table holds `count` terminated rows throughout the walk.
-/// The client owns disjoint transfer, reliable queue and result storage.
+/// The transfer, queue and server count stay live across checked callbacks.
+/// The loader may return a terminated missing world row live through reporting.
 /// Supply the partial stream cleanup callback as for HWCL_TryCancelDownload.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
     names: *const [c_char; 64], count: c_int, list: DownloadList, file: *mut Transfer,
-    message: *mut crate::sizebuf::SizeBufC, requested: *mut c_int,
+    message: *mut crate::sizebuf::SizeBufC, server: *const c_int,
     cleanup: Option<unsafe extern "C" fn()>,
+    load: unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int,
 ) -> c_int {
     let mut sound = core::mem::MaybeUninit::<[u8; 70]>::uninit();
     // SAFETY: the cursor borrow ends before lookup or any host callback.
-    unsafe {
-        (*file).list = list;
-        *requested = 0;
-    }
+    unsafe { (*file).list = list };
+    let mut requested = 0;
     while let Some((_, name)) = unsafe { next_precache(names, count, &mut (*file).cursor) } {
         let path = if list == DownloadList::Model {
             // Inline brushes are loaded from the BSP, never downloaded.
@@ -278,11 +278,23 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
             dst.cast()
         };
         // SAFETY: both paths stay live through synchronous validation and submission.
-        let result = unsafe { HWCL_TryCheckDownload(path, file, message, requested) };
-        if result != 0 || unsafe { *requested } != 0 { return result; }
+        let result = unsafe { HWCL_TryCheckDownload(path, file, message, &mut requested) };
+        if result != 0 || requested != 0 { return result; }
     }
     // SAFETY: the walk is exhausted and no row or transfer borrow remains.
-    unsafe { HWCL_TryCancelDownload(file, message, cleanup) }
+    let result = unsafe { HWCL_TryCancelDownload(file, message, cleanup) };
+    if result != 0 { return result; }
+    let models = (list == DownloadList::Model) as c_int;
+    let mut missing = core::ptr::null();
+    // SAFETY: load returns a live table row on world failure. Sample the
+    // current server count after loading, not before the filesystem callbacks.
+    unsafe {
+        let result = load(models, &mut missing);
+        if result != 0 { return result; }
+        let result = HWCL_TryFinishPrecache(message, *server, models, missing);
+        if result != 0 || missing.is_null() { return result; }
+        Host_TryHWDisconnect()
+    }
 }
 
 /// # Safety
