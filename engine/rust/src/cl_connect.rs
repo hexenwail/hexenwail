@@ -10,6 +10,8 @@ use core::ffi::c_void;
 
 extern "C" {
     fn Host_TryNetConnect(name: *const c_char, socket: *mut *mut c_void) -> i32;
+    fn Host_TryConnected(name: *const c_char) -> i32;
+    fn Host_TryWaitingForServer() -> i32;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -18,6 +20,7 @@ extern "C" {
     static mut net_connect_no_response: i32;
     static mut realtime: f64;
     fn Host_TryHWConnect(name: *const c_char, connected: *mut i32) -> i32;
+    fn Host_TryPacketPrint(text: *const c_char) -> i32;
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
@@ -64,7 +67,7 @@ pub(super) unsafe fn fallback(force: bool) -> VmResult<bool> {
     let name = unsafe {
         let name = HOST;
         cl_auto_h2_pending = 0;
-        CON_Printf(PRINT_NORMAL, c"Hexen II accepted but sent no signon data; trying HexenWorld...\n".as_ptr());
+        status(Host_TryPacketPrint(c"Hexen II accepted but sent no signon data; trying HexenWorld...\n".as_ptr()))?;
         name
     };
     // SAFETY: only the independent local name survives either callback.
@@ -114,7 +117,7 @@ pub(super) unsafe fn establish(host: *const c_char) -> VmResult<()> {
             // SAFETY: the completed attempt published its failure reason.
             if auto && unsafe { net_connect_no_response != 0 } {
                 // SAFETY: both strings survive the second attempt.
-                unsafe { CON_Printf(PRINT_NORMAL, c"No Hexen II response; trying HexenWorld...\n".as_ptr()) };
+                status(unsafe { Host_TryPacketPrint(c"No Hexen II response; trying HexenWorld...\n".as_ptr()) })?;
                 return unsafe { world(host, c"Invalid multiplayer server address".as_ptr()) };
             }
             // SAFETY: restore the flag saved for this client attempt.
@@ -124,7 +127,7 @@ pub(super) unsafe fn establish(host: *const c_char) -> VmResult<()> {
         return unsafe { crate::vm_callback::host_error(c"CL_EstablishConnection: connect failed".as_ptr()) };
     }
     // SAFETY: host remains terminated for the synchronous print.
-    unsafe { CON_Printf(PRINT_DEVEL, c"CL_EstablishConnection: connected to %s\n".as_ptr(), host) };
+    status(unsafe { Host_TryConnected(host) })?;
     #[cfg(feature = "cl_hw_serverdata")]
     if auto {
         // SAFETY: HOST is a separate MAX_QPATH buffer. Publish the pending
@@ -144,8 +147,8 @@ pub(super) unsafe fn establish(host: *const c_char) -> VmResult<()> {
     };
     // SAFETY: query the just-installed socket before calling the UI.
     if unsafe { crate::net_dispatch_h2::NET_IsLocalConnection(socket.cast()) } == 0 {
-        // SAFETY: literal format with no substitutions.
-        unsafe { SCR_SetLoadingStatus(c"Waiting for server info".as_ptr()) };
+        // SAFETY: the checked UI action retains no socket or client borrow.
+        status(unsafe { Host_TryWaitingForServer() })?;
     }
     // SAFETY: the initialized outgoing message belongs to this client.
     unsafe { crate::msg_io::MSG_WriteByte(&raw mut cls.message, 1) }; // clc_nop

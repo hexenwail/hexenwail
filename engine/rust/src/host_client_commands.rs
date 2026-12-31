@@ -32,6 +32,7 @@ extern "C" {
     fn CL_LoadCSProgs();
     fn SCR_EndLoadingPlaque();
     fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
+    fn Host_TryConnecting(name: *const c_char) -> i32;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn q_strcasecmp(left: *const c_char, right: *const c_char) -> i32;
     fn q_snprintf(text: *mut c_char, size: usize, fmt: *const c_char, ...) -> i32;
@@ -375,7 +376,7 @@ unsafe fn connect() -> VmResult<()> {
     unsafe { invoke(SCR_BeginLoadingPlaque) }?;
     // SAFETY: the terminated name outlives the diagnostic and both attempts.
     if unsafe { q_strcasecmp(name.as_ptr(), c"local".as_ptr()) } != 0 {
-        unsafe { SCR_SetLoadingStatus(c"Connecting to %s...".as_ptr(), name.as_ptr()) };
+        status(unsafe { Host_TryConnecting(name.as_ptr()) })?;
     }
     unsafe { connection::establish(name.as_ptr()) }?;
     #[cfg(feature = "cl_hw_serverdata")]

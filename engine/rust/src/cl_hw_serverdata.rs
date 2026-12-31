@@ -22,6 +22,7 @@ extern "C" {
                            length: c_int, data: *mut c_char) -> c_int;
     fn Host_TryPacketPrint(text: *const c_char) -> c_int;
     fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
+    fn Host_TryWaitingForServer() -> c_int;
     fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
@@ -813,7 +814,7 @@ pub unsafe extern "C" fn HWCL_TryReply(
                 if result != 0 { return result; }
                 let result = Host_TryPacketPrint(c"HexenWorld connection accepted.\n".as_ptr());
                 if result != 0 { return result; }
-                let result = Host_TryLoadingStatus(c"Waiting for server info".as_ptr());
+                let result = Host_TryWaitingForServer();
                 if result != 0 { return result; }
                 return Cmd_TryInvoke(remember);
             }

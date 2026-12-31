@@ -144,7 +144,6 @@ unsafe extern "C" fn CL_AutoProtocolFallback(force: i32) -> i32 {
 use core::ffi::c_char;
 const MAX_QPATH: usize = 64;
 const PRINT_NORMAL: u32 = 0;
-const PRINT_DEVEL: u32 = 2;
 type VmResult<T> = Result<T, ()>;
 unsafe fn dedicated() -> bool { cls.state == 0 }
 fn status(code: i32) -> VmResult<()> { if code == 0 { Ok(()) } else { Err(()) } }
@@ -160,7 +159,6 @@ mod msg_io {
 extern "C" {
     fn CL_Disconnect();
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
-    fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
     #[link_name = "copy_name"] fn q_strlcpy(dst: *mut c_char, src: *const c_char, n: usize);
 }
 unsafe fn disconnect() -> VmResult<()> { invoke(CL_Disconnect) }
@@ -226,8 +224,23 @@ static void Host_Propagate(int failed) { if (failed) longjmp(abort_join,1); }
 static void CL_ReadFromServer(void) { Host_Propagate(frame()); }
 static void CL_EstablishConnection(const char *host) { Host_Propagate(join(host)); }
 void CON_Printf(unsigned flags, const char *fmt,...) { (void)flags; (void)fmt; }
-void SCR_SetLoadingStatus(const char *fmt,...) { (void)fmt; }	/* #571 */
-qboolean NET_IsLocalConnection(void *s) { (void)s; return false; }
+static int cancel_connected, cancel_wait, cancel_fallback, local_socket, waits;
+int Host_TryConnected(const char *name) {
+    assert(!strcmp(name,last_net));
+    return cancel_connected;
+}
+int Host_TryWaitingForServer(void) {
+    waits++;
+    assert(cls.state==ca_connected && !cls.message);
+    return cancel_wait;
+}
+int Host_TryPacketPrint(const char *text) {
+    assert(!cl_auto_h2_pending && !hw_calls);
+    assert(!strcmp(text, net_connect_no_response ? "No Hexen II response; trying HexenWorld...\n" :
+        "Hexen II accepted but sent no signon data; trying HexenWorld...\n"));
+    return cancel_fallback;
+}
+qboolean NET_IsLocalConnection(void *s) { (void)s; return local_socket; }
 void MSG_WriteByte(int *m,int b) { *m=b; }
 static void reset(void) {
     memset(&cls,0,sizeof(cls)); memset(&cl,0,sizeof(cl));
@@ -235,12 +248,25 @@ static void reset(void) {
     memset(reads,0,sizeof(reads)); readpos=parse_signon=0;
     net_calls=hw_calls=disconnects=0; realtime=100; cl_shownet.integer=0;
     net_result=0; hw_result=1; net_connect_no_response=0; m_return_onerror=1;
+    cancel_connected=cancel_wait=cancel_fallback=local_socket=waits=0;
     cl_auto_h2_pending=false;
 }
 '''
 
 JOIN_TESTS = r'''
 int main(void) {
+    reset(); net_result=cancel_connected=1;
+    assert(join("h2://host") && !waits && !cls.message && cls.state==ca_disconnected);
+    reset(); net_result=cancel_wait=1;
+    assert(join("host") && waits==1 && !cls.message && !hw_calls);
+    reset(); net_result=local_socket=cancel_wait=1;
+    assert(!join("local") && !waits && cls.message==1);
+    reset(); net_connect_no_response=cancel_fallback=1;
+    assert(join("silent") && !hw_calls && disconnects==1);
+    reset(); net_result=cancel_fallback=1; CL_EstablishConnection("provisional");
+    assert(CL_AutoProtocolFallback(true)==-1 && !hw_calls && disconnects==1);
+    assert(!cl_auto_h2_pending && !CL_AutoProtocolFallback(true));
+
     reset(); net_result=1; CL_EstablishConnection("host:26900");
     assert(net_calls==1 && hw_calls==0 && cls.state==ca_connected);
     assert(cl_auto_h2_pending && cls.message==1 && cls.demonum==-1 && cls.signon==0);
