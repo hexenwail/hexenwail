@@ -201,11 +201,14 @@ pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
 /// Common libc C ABI declarations shared across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod libc_ffi {
-    use core::ffi::{c_char, c_int};
+    use core::ffi::{c_char, c_int, c_void};
     extern "C" {
         pub fn atoi(s: *const c_char) -> c_int;
+        pub fn atof(s: *const c_char) -> f64;
         pub fn strlen(s: *const c_char) -> usize;
         pub fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+        pub fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void;
+        pub fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
         pub fn fclose(stream: *mut crate::CFile) -> c_int;
         pub fn fflush(stream: *mut crate::CFile) -> c_int;
     }

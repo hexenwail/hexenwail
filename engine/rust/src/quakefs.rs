@@ -42,7 +42,7 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 use crate::shared_consts::MAX_QPATH;
-use crate::libc_ffi::{atoi, fclose, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, memcpy, memset, strcmp, strlen};
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
@@ -796,8 +796,6 @@ extern "C" {
     fn ftell(f: *mut LibcFile) -> c_long;
     fn malloc(size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
-    fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void;
-    fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
 
     /// printsys.h: `Sys_Printf(fmt, ...)` is `CON_Printf(_PRINT_TERMONLY, ...)`.
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
