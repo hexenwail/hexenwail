@@ -503,11 +503,13 @@ jobs:
       - name: List and extract PAK members and diagnose incomplete archives
         run: python3 tools/test_pak_tools.py "$utils/bin/paklist" "$utils/bin/pakx"
 
-      - name: Compare HW and Siege release images with the independent C compiler
+      - name: Compare all six release images with the reference compilers
         run: |
           reference=$(python3 scripts/nix-ci.py build .#hcc-hw-reference --no-link --print-out-paths)
+          source=$(nix build .#gamecode-jshexen2.src --no-link --print-out-paths)
           python3 tools/compare_release_hcc.py "$gamecode/share/hexenwail" \
-            "$utils/bin/jshexen2-hcc" "$reference/bin/hcc-hw"
+            "$utils/bin/jshexen2-hcc" "$reference/bin/hcc-hw" \
+            --jshexen2 "$source" result-gamecode-jshexen2
 
       # hcc and dhcc must not end the globals block before the engine stops
       # reading it, or a small csprogs.dat that ends on a returned value or a
