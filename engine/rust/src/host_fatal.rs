@@ -29,10 +29,9 @@ mod fatal {
 #[no_mangle]
 pub unsafe extern "C" fn Host_DedicatedError(message: *const c_char) -> ! {
     extern "C" {
-        fn CON_Printf(flags: u32, fmt: *const c_char, ...);
         fn Host_ShutdownServer(crash: c_int);
     }
-    use crate::libc_ffi::Sys_Error;
+    use crate::libc_ffi::{CON_Printf, Sys_Error};
     if !fatal::enter() {
         // SAFETY: a literal with no arguments; bypass recursive teardown.
         unsafe { Sys_Error(c"Host_Error: recursive error!".as_ptr()) };

@@ -34,9 +34,8 @@ extern "C" {
     fn Host_TryPacketDebug(text: *const c_char) -> i32;
     fn Host_TryLoadingStatus(text: *const c_char) -> i32;
     fn Host_TryConnecting(name: *const c_char) -> i32;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
-use crate::libc_ffi::{q_snprintf, q_strcasecmp};
+use crate::libc_ffi::{CON_Printf, q_snprintf, q_strcasecmp};
 
 mod policy {
     #![forbid(unsafe_code)]

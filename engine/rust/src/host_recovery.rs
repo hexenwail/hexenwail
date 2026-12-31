@@ -8,7 +8,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use core::ffi::c_char;
-use crate::libc_ffi::Sys_Error;
+use crate::libc_ffi::{CON_Printf, Sys_Error};
 
 extern "C" {
     fn CL_AbortCSProgs();
@@ -16,7 +16,6 @@ extern "C" {
     fn FS_LookupBatchReset();
     #[cfg(not(feature = "engine_storage"))]
     fn CL_Disconnect();
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
 
 #[cfg(feature = "engine_storage")]
