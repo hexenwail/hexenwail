@@ -245,11 +245,11 @@ _Static_assert (MAX_QPATH == 64 && MAX_MODELS == 2048 && MAX_SOUNDS == 1024,
 
 static void HWCL_ParsePrecacheList (qboolean models)
 {
-	char reply[40];
 	int *count = models ? &hwcl_model_count : &hwcl_sound_count;
 	int completed = HWCL_ReadPrecacheList (models ? hwcl_model_names : hwcl_sound_names,
 			models ? MAX_MODELS : MAX_SOUNDS, hwcl_protocol >= HW_PROTOCOL_VERSION_EXT,
-			*count, models ? &hwcl_packed_models_dirty : NULL, hwcl_servercount, reply);
+			*count, models ? &hwcl_packed_models_dirty : NULL, hwcl_servercount,
+			&hwcl_netchan.message);
 
 	if (completed < 0)
 	{
@@ -258,11 +258,7 @@ static void HWCL_ParsePrecacheList (qboolean models)
 		return;
 	}
 	if (!completed)
-	{
-		if (*reply)
-			HWCL_StringCmd (reply);
 		return;
-	}
 
 	HWCL_CancelDownload ();
 	*count = completed;

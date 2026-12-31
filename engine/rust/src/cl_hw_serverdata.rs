@@ -523,10 +523,9 @@ pub enum SignonStep {
 }
 
 /// # Safety
-/// The caller supplies an exclusive 40-byte buffer and a local signon step,
-/// never a wire opcode. Even two signed 32-bit fields fit with the terminator.
-unsafe fn build_signon(
-    reply: *mut c_char, step: SignonStep, server: c_int, offset: c_int,
+/// The packet thread owns the reliable queue and supplies a local step.
+unsafe fn send_signon(
+    message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int, offset: c_int,
 ) {
     let format: &[u8] = match step {
         SignonStep::SoundList => b"soundlist %d %d\0",
@@ -534,8 +533,13 @@ unsafe fn build_signon(
         SignonStep::Prespawn => b"prespawn %d %d\0",
         SignonStep::Begin => b"begin %d\0",
     };
-    // SAFETY: the 40-byte output holds the selected format and two integers.
-    unsafe { q_snprintf(reply, 40, format.as_ptr().cast(), server, offset) };
+    let mut reply = [0; 40];
+    // SAFETY: even two signed 32-bit fields fit with the terminator. The
+    // stack buffer stays disjoint from the queue through both reservations.
+    unsafe {
+        q_snprintf(reply.as_mut_ptr(), reply.len(), format.as_ptr().cast(), server, offset);
+        crate::msg_io::MSG_WriteStringCmd(message, reply.as_ptr());
+    }
 }
 
 /// # Safety
@@ -545,12 +549,8 @@ unsafe fn build_signon(
 pub unsafe extern "C" fn HWCL_SendSignon(
     message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int,
 ) {
-    let mut reply = [0; 40];
-    // SAFETY: the local output is disjoint from the queue and terminated.
-    unsafe {
-        build_signon(reply.as_mut_ptr(), step, server, 0);
-        crate::msg_io::MSG_WriteStringCmd(message, reply.as_ptr());
-    }
+    // SAFETY: initial requests always start at offset zero.
+    unsafe { send_signon(message, step, server, 0) }
 }
 
 // Chunks can populate sparse rows before publishing the final count. Clear
@@ -571,15 +571,13 @@ pub extern "C" fn HWCL_ResetPrecache(
 /// Return the final high-water count, zero while incomplete, or -1 for a
 /// bad offset. Only a complete non-final chunk produces a signon reply.
 /// # Safety
-/// The packet thread owns limit writable MAX_QPATH rows, a separate 40-byte
-/// reply and, for models only, an exclusive cache invalidation flag.
+/// The packet thread owns limit writable MAX_QPATH rows, a separate live
+/// reliable queue and, for models only, an exclusive cache invalidation flag.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     names: *mut [c_char; 64], limit: c_int, chunked: c_int, count: c_int,
-    models_dirty: *mut c_int, server: c_int, reply: *mut c_char,
+    models_dirty: *mut c_int, server: c_int, message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
-    // SAFETY: the packet thread owns the cursor and the separate reply buffer.
-    unsafe { *reply = 0 };
     let read_offset = || if chunked != 0 { unsafe { MSG_ReadLong() } } else { 0 };
     let offset = read_offset();
     // Validate before converting the zero-based offset to a one-based slot.
@@ -598,7 +596,8 @@ pub unsafe extern "C" fn HWCL_ReadPrecacheList(
     if unsafe { msg_badread } != 0 { return 0; }
     if continuation != 0 {
         let step = if models_dirty.is_null() { SignonStep::SoundList } else { SignonStep::ModelList };
-        unsafe { build_signon(reply, step, server, continuation) };
+        // SAFETY: the trailer is complete and the outgoing queue is disjoint.
+        unsafe { send_signon(message, step, server, continuation) };
         return 0;
     }
     count.max(index)

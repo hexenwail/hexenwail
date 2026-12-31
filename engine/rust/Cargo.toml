@@ -90,7 +90,7 @@ sv_ucmd_hw = ["msg_io", "sizebuf"]
 # engine/rust/sv_ccmds_hw_target.c.
 sv_ccmds_hw = []
 pmove = ["pmovetst"]
-cl_hw_serverdata = ["pmove", "strlcpy"]
+cl_hw_serverdata = ["pmove", "strlcpy", "msg_io", "sizebuf"]
 cl_entities_hw = ["cl_parse_h2"]
 cl_parse_h2 = ["msg_io", "sizebuf"]
 cl_predict_hw = ["msg_io", "sizebuf"]

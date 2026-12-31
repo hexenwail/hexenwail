@@ -2217,7 +2217,6 @@ static void precache_lists (void)
 	byte full[] = {2, 0, 0, 0, 'z', 0, 0, 0, 0, 0, 0, svc_nop};
 	byte invalid[][4] = {{3, 0, 0, 0}, {255, 255, 255, 255}, {255, 255, 255, 127}};
 	byte longname[MAX_QPATH + 5];
-	char reply[40];
 	int dirty = 0;
 
 	static const byte expected[] = "\004soundlist 7 0\0\004modellist 7 0\0\004prespawn 7 0\0\004begin 7";
@@ -2230,48 +2229,54 @@ static void precache_lists (void)
 	HWCL_SendSignon (&queue, HWCL_BEGIN, 7);
 	assert (queue.cursize == sizeof(expected) && !memcmp (data, expected, sizeof(expected)));
 
+	queue.cursize = 0;
 	byte extreme[] = {0, 0, 0, 0, 0, 0, 0, 0, 128, svc_nop};
 	packet_begin (extreme, sizeof(extreme));
-	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, -2147483647 - 1, reply));
-	assert (!strcmp (reply, "modellist -2147483648 -2147483648") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, -2147483647 - 1, &queue));
+	static const byte limits[] = "\004modellist -2147483648 -2147483648";
+	assert (queue.cursize == sizeof(limits) && !memcmp (data, limits, sizeof(limits)));
+	assert (MSG_ReadByte () == svc_nop);
+	queue.cursize = 0;
 	dirty = 0;
 
 	packet_begin (legacy, sizeof(legacy));
-	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, reply) == 3);
-	assert (!*reply && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
+	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, &queue) == 3);
+	assert (!queue.cursize && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
 	packet_begin (chunk, sizeof(chunk));
-	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, NULL, 7, reply));
-	assert (!strcmp(reply, "soundlist 7 9") && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, NULL, 7, &queue));
+	assert (!strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
 	packet_begin (chunk, sizeof(chunk));
-	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 42, reply));
-	assert (dirty && !strcmp(reply, "modellist 42 9") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 42, &queue));
+	static const byte requests[] = "\004soundlist 7 9\0\004modellist 42 9";
+	assert (queue.cursize == sizeof(requests) && !memcmp (data, requests, sizeof(requests)));
+	assert (dirty && MSG_ReadByte () == svc_nop);
+	queue.cursize = 0;
 	dirty = 0;
 	packet_begin (full, sizeof(full));
-	assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, reply) == 3);
-	assert (dirty && !*reply && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, &queue) == 3);
+	assert (dirty && !queue.cursize && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
 	dirty = 0;
 	for (int i = 0; i < 3; i++)
 	{
 		packet_begin (invalid[i], 4);
-		assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, reply) == -1);
-		assert (!dirty && !*reply);
+		assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, &queue) == -1);
+		assert (!dirty && !queue.cursize);
 	}
 	for (int len = 4; len < 11; len++)
 	{
 		packet_begin (chunk, len);
 		dirty = 0;
-		reply[0] = 'x';
-		assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, reply));
-		assert (msg_badread && dirty && !*reply);
+		assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, &queue));
+		assert (msg_badread && dirty && !queue.cursize);
 	}
 	memset (longname, 'p', sizeof(longname));
 	longname[MAX_QPATH + 2] = longname[MAX_QPATH + 3] = 0;
 	longname[MAX_QPATH + 4] = svc_nop;
 	packet_begin (longname, sizeof(longname));
-	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, reply) == 2);
+	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, &queue) == 2);
 	assert (strlen(names[1]) == MAX_QPATH - 1 && MSG_ReadByte () == svc_nop);
 	packet_begin (longname, sizeof(longname));
-	assert (HWCL_ReadPrecacheList (names, 3, false, 3, NULL, 7, reply) == 3);
+	assert (HWCL_ReadPrecacheList (names, 3, false, 3, NULL, 7, &queue) == 3);
 	assert (!strcmp(names[0], "reserved") && !strcmp(names[3], "guard"));
 }
 
