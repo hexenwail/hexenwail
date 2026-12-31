@@ -83,7 +83,7 @@ mod pursuit;
 
 const DI_NODIR: f32 = -1.0;
 /// `YAW`, mathlib.h.
-const YAW: usize = 1;
+use crate::shared_consts::YAW;
 /// `M_PI`, as the C's double literal.
 const M_PI: f64 = core::f64::consts::PI;
 /// common/pr_comp.h.

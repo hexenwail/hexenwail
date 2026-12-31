@@ -54,8 +54,7 @@ extern "C" {
 }
 use crate::libc_ffi::V_StopPitchDrift;
 
-const PITCH: usize = 0;
-const YAW: usize = 1;
+use crate::shared_consts::{PITCH, YAW};
 const FLY: f32 = 5.;
 const NOCLIP: f32 = 8.;
 
