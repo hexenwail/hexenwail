@@ -1827,9 +1827,10 @@ static void Steal (hwcl_explosion_t *ex)
 	ex->endTime = cl.time + 5;
 	VectorCopy (steal_mark, ex->origin);
 }
+extern hwcl_explosion_t *HWCL_AllocExplosionSlot (qmodel_t *model, double now);
 static hwcl_explosion_t *Flyer (float x)
 {
-	hwcl_explosion_t *ex = HWCL_AllocExplosion (&tent_model);
+	hwcl_explosion_t *ex = HWCL_AllocExplosionSlot (&tent_model, cl.time);
 	ex->origin[0] = x;
 	ex->velocity[0] = 1000;
 	ex->startTime = cl.time;
@@ -2977,7 +2978,7 @@ RUNTIME_FUNCS = ("MZ_Free", "MZ_FarFlyer", "MZ_Find", "MZ_Alloc", "MZ_Name", "MZ
                  "CL_Muzzle_Apply", "MZ_HW_Reset", "CL_Muzzle_Clear", "CL_Muzzle_BeginFrame")
 # cl_hw_tent_fx.inc's pool and per-frame update, which the temp-entity slides
 # ride on, and cl_hw.c's HWCL_TEntLive.
-TENT_FUNCS = ("HWCL_AllocExplosion", "HWCL_TEntMuzzle", "HWCL_UpdateTempEntities")
+TENT_FUNCS = ("HWCL_TEntMuzzle", "HWCL_UpdateTempEntities")
 JUDGE_FUNCS = ("MZ_EffectVelocity", "MZ_Inheritor", "MZ_Attach", "MZ_PrintHW", "MZ_Judge_Shot")
 
 

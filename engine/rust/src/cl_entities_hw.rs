@@ -84,7 +84,7 @@ pub struct Entity {
     playerflags: c_int,
 }
 
-pub(crate) const ENTITIES: usize = 768;
+pub(crate) use crate::cl_parse_h2::HW_MAX_ENTITIES as ENTITIES;
 pub(crate) const PLAYERS: usize = 32;
 
 // One-based player numbers shadow the low packet slots, even when inactive.

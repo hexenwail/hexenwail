@@ -221,7 +221,7 @@ impl Stream {
 pub(crate) use draw::REWIND;
 
 #[cfg(feature = "engine_storage")]
-pub(crate) use draw::{beam, wire_stream};
+pub(crate) use draw::{beam, generated_stream, wire_stream};
 
 #[cfg(feature = "engine_storage")]
 mod draw {
@@ -249,36 +249,34 @@ mod draw {
     // Caller-built beams keep their own endpoint even with truelightning.
     // A freshly decoded owner may not have been relinked this packet yet.
     /// # Safety
-    /// Call on the client thread with a readable four-model table, two
-    /// endpoints and, if nonnull, a readable attachment position. Nonnull
-    /// models must remain live through rendering. No input aliases STREAMS.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_CreateStream(
+    /// Call on the client thread with live renderer models or null slots.
+    /// Models must remain live through rendering. No input aliases STREAMS.
+    pub(crate) unsafe fn generated_stream(
         kind: i32,
         entity: i32,
         flags: i32,
         tag: i32,
         duration: f32,
         skin: i32,
-        models: *const Models,
-        source: *const Vec3,
-        dest: *const Vec3,
-        attach: *const Vec3,
+        models: Models,
+        source: Vec3,
+        dest: Vec3,
+        attach: Option<&Vec3>,
     ) -> i32 {
         if !valid(entity) {
             return 0;
         }
-        // SAFETY: owner was range checked; caller inputs are readable.
+        // SAFETY: an attached beam without an explicit packet position uses
+        // the range-checked owner's current render origin.
         let origin = if flags & ATTACHED == 0 {
             [0.0; 3]
-        } else if attach.is_null() {
-            unsafe { cl_entities[entity as usize].origin }
+        } else if let Some(origin) = attach {
+            *origin
         } else {
-            unsafe { *attach }
+            unsafe { cl_entities[entity as usize].origin }
         };
-        // SAFETY: copy the inputs before taking the exclusive pool borrow;
-        // it ends before overflow reporting may call the console.
-        let (models, source, dest, now) = unsafe { (*models, *source, *dest, cl.time) };
+        // SAFETY: client-thread access ends before overflow reporting.
+        let now = unsafe { cl.time };
         let pool = unsafe { &mut *(&raw mut STREAMS) };
         let result = install_stream(
             pool, kind, entity, flags, tag, duration, skin, models, source, dest, origin, now, 1,
@@ -320,20 +318,19 @@ mod draw {
         } else {
             0
         };
-        // SAFETY: model comes from the active precache, and all arrays
-        // passed here are live through the synchronous installation.
+        // SAFETY: model comes from the active precache.
         unsafe {
-            CL_CreateStream(
+            generated_stream(
                 e.kind,
                 e.entity,
                 flags,
                 0,
                 0.2,
                 0,
-                &[model, ptr::null_mut(), ptr::null_mut(), ptr::null_mut()],
-                &e.pos,
-                &e.dest,
-                ptr::null(),
+                [model, ptr::null_mut(), ptr::null_mut(), ptr::null_mut()],
+                e.pos,
+                e.dest,
+                None,
             );
         }
     }
@@ -401,7 +398,6 @@ mod draw {
         fn rand() -> i32;
         fn sqrt(v: f64) -> f64;
         fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
-        fn R_SunStaffTrail(source: *mut Vec3, dest: *mut Vec3);
     }
 
     const CAPACITY: usize = 128;
@@ -553,10 +549,7 @@ mod draw {
         if matches!(s.kind, SUNSTAFF1 | SUNSTAFF2) {
             if s.last_trail as f64 + 0.2 < now {
                 s.last_trail = now as f32;
-                // The particle walk advances the actual source, not a copy.
-                // SAFETY: disjoint writable vectors are borrowed only for
-                // this synchronous, non-reentrant particle walk.
-                unsafe { R_SunStaffTrail(&mut s.source, &mut s.dest) };
+                crate::cl_tent::sunstaff_trail(&mut s.source, &s.dest);
             }
             for (index, scale) in [(2, 80), (3, 150)] {
                 // SAFETY: both staff cap models were checked at install;

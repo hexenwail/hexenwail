@@ -172,7 +172,7 @@ extern vec3_t player_mins, player_maxs, player_maxs_crouch;
 static void HWCL_PredictFrame (void);
 /* cl_hw_tent_fx.inc, included further down */
 static void HWCL_ClearTempEntities (void);
-static int HWCL_PrecacheTEntSounds (void);
+extern int HWCL_TryPrecacheTEntSounds (void);
 
 static void HWCL_ResetPrediction (int spectator)
 {
@@ -224,7 +224,7 @@ static qboolean HWCL_LoadModels (void)
 static void HWCL_LoadSounds (void)
 {
 	Host_Propagate (HWCL_TryLoadSounds (hwcl_sound_names, hwcl_sound_count));
-	Host_Propagate (HWCL_PrecacheTEntSounds ());
+	Host_Propagate (HWCL_TryPrecacheTEntSounds ());
 }
 
 static void HWCL_FinishSignon (void);
@@ -414,7 +414,7 @@ extern int HWCL_ProjectFlyers (entity_t *entities, byte *entries, int available,
 		byte *colors, const vec3_t spin, int drawflags);
 
 /* Temporary effects follow the predicted local player, not the last server sample. */
-static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
+int HWCL_EntityStateOrigin (int ent, vec3_t origin)
 {
 	return HWCL_FindOrigin (hwcl_server_state.players, hwcl_server_state.entities,
 			ent, hwcl_playernum, hwcl_result.valid ? hwcl_result.origin : NULL, origin);

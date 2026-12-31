@@ -166,9 +166,11 @@ void R_BlobExplosion (vec3_t o) { record ('b', o); }
 
 static int verbose;
 static int model_warnings;
-static void Con_DPrintf (const char *fmt, ...)
+#define Con_DPrintf(...) CON_Printf (2, __VA_ARGS__)
+void CON_Printf (unsigned flags, const char *fmt, ...)
 {
 	va_list ap;
+	(void)flags;
 	if (strstr (fmt, "temp entity model")) model_warnings++;
 	if (!verbose)
 		return;
@@ -244,6 +246,22 @@ static float VectorNormalizeFast (vec3_t v)
 static void q_sincosrad (float a, float *s, float *c) { *s = sinf (a); *c = cosf (a); }
 static void q_sincosdeg (float a, float *s, float *c) { q_sincosrad (a * (float)M_PI / 180, s, c); }
 
+/* Original C direction calculation, independent of the Rust launch paths. */
+static void HWCL_TEntDirection (float angle, float pitch, float speed,
+		vec3_t out)
+{
+	float	sinval, cosval;
+
+	q_sincosrad (angle, &sinval, &cosval);
+	out[0] = cosval;
+	out[1] = sinval;
+	q_sincosrad (pitch, &sinval, &cosval);
+	out[0] *= cosval;
+	out[1] *= cosval;
+	out[2] = sinval;
+	VectorScale (out, speed, out);
+}
+
 static int basis_calls;
 static vec3_t basis_right = {0, -1, 0};
 static vec3_t last_basis_angles;
@@ -255,6 +273,8 @@ static void AngleVectors (vec3_t angles, vec3_t f, vec3_t r, vec3_t u)
 }
 
 typedef struct { const char *name; int numframes; } qmodel_t;
+#include "../engine/hexen2/cl_parse_renderer.h"
+const cl_parse_renderer_t H2_ParseRenderer = { .numframes = offsetof(qmodel_t, numframes) };
 typedef struct { const char *name; } sfx_t;
 typedef struct { int contents; } mleaf_t;
 typedef struct {
@@ -371,13 +391,15 @@ static dlight_t *CL_AllocDlight (int key) { (void)key; return &test_dlight; }
 
 static int chunk_trail;
 static vec3_t trail_start, trail_end;
-static void R_RocketTrail (vec3_t a, vec3_t b, int t)
+static int advance_trail;
+void R_RocketTrail (vec3_t a, vec3_t b, int t)
 {
 	VectorCopy (b, trail_end);
 	chunk_trail = t;
 	VectorCopy (a, trail_start);
+	if (advance_trail) a[0] += 8;
 }
-static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
+void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e, int n)
 {
 	if (e == pt_explode && c == 145 && n == 14 &&
 		a[0] == -10 && a[1] == -10 && a[2] == -10 && b[0] == 10 && b[1] == 10 && b[2] == 10)
@@ -389,7 +411,7 @@ static void R_RunParticleEffect2 (vec3_t o, vec3_t a, vec3_t b, int c, ptype_t e
 		impact.color = c;
 	}
 }
-static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
+void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 {
 	if (e == pt_grav && (r == 3 || r == 50))
 	{
@@ -399,20 +421,21 @@ static void R_RunParticleEffect4 (vec3_t o, float r, int c, ptype_t e, int n)
 		impact.particles = n;
 	}
 }
-static void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
+void R_ColoredParticleExplosion (vec3_t o, int c, int r, int n)
 {
 	record (c == 14 && r == 10 && n == 10 ? 'c' : '!', o);
 }
 static int sun_trails;
 static vec3_t sun_start, sun_end;
-static void R_SunStaffTrail (vec3_t a, vec3_t b)
+void R_SunStaffTrail (vec3_t a, vec3_t b)
 {
 	VectorCopy (a, sun_start);
 	VectorCopy (b, sun_end);
+	if (advance_trail) a[2] -= 2;
 	++sun_trails;
 }
 
-/* cl_tent.c's CL_CreateStream: records every call, and flags any entity
+/* Record generated streams and flag any entity
  * number that would have indexed cl_entities out of range. */
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
 static vec3_t last_stream_source, last_stream_dest;
@@ -421,7 +444,7 @@ static float last_stream_duration;
 static vec3_t storm_source[5], storm_dest[5];
 static qmodel_t *stream_layers[4];
 static int storm_refuse = -1;
-static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
+static qboolean record_stream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
@@ -462,7 +485,7 @@ static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
  * hwcl_server_state there. */
 static qboolean entities_present = true;
 static int state_calls, state_bad_ent;
-static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
+int HWCL_EntityStateOrigin (int ent, vec3_t origin)
 {
 	state_calls++;
 	if (ent < 1 || ent >= HWCL_MAX_ENTITIES)
@@ -474,22 +497,6 @@ static qboolean HWCL_EntityStateOrigin (int ent, vec3_t origin)
 		return false;
 	VectorSet (origin, 10, 20, 30);
 	return true;
-}
-
-static int burst_stop, burst_count;
-static vec3_t burst_source[10], burst_dest[10];
-static int capture_bolt (int ent, int tag, const vec3_t source, const vec3_t dest, int *created)
-{
-	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10)
-	{
-		burst_count = -1;
-		return 0;
-	}
-	VectorCopy (source, burst_source[tag]);
-	VectorCopy (dest, burst_dest[tag]);
-	++burst_count;
-	*created = tag != burst_stop;
-	return 0;
 }
 
 /* Snapshot every entity as it is linked; test 18 proves none of them is
@@ -524,6 +531,13 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 }
 
 #include "../engine/hexen2/cl_hw_tent.inc"
+extern hwcl_explosion_t *HWCL_AllocExplosionSlot (qmodel_t *model, double now);
+hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model);
+
+extern int HWCL_TryEffectModel (int id, qmodel_t **out);
+extern int HWCL_TryPrecacheTEntSounds (void);
+extern int HWCL_TrySoundChan (int channel, int id, vec3_t pos);
+extern sfx_t *hwcl_tent_sfx[HWS_COUNT];
 
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
@@ -652,7 +666,7 @@ static void test_impacts (void)
 
 	/* HW tar has a scorch (unlike H2 tar), then a blob and a sound from
 	 * the HW cache. Its negative sound entity cycles, even for a miss. */
-	expect (!HWCL_PrecacheTEntSounds (), "HW sound bank loaded", 4);
+	expect (!HWCL_TryPrecacheTEntSounds (), "HW sound bank loaded", 4);
 	for (int bytes = 0; bytes < 6; ++bytes)
 	{
 		begin (HWTE_TAREXPLOSION);
@@ -694,7 +708,7 @@ static void test_impacts (void)
 		"mixer exit propagates after reserving the explicit channel", 4);
 	prev = impact.channel;
 	cancel_sound = 0;
-	Host_Propagate (HWCL_TryPlaySound (HWS_EXPLODE, origin));
+	Host_Propagate (HWCL_TrySoundChan (0, HWS_EXPLODE, origin));
 	expect (!host_status && !sound_channel && impact.channel == (prev == -20 ? -1 : prev - 1),
 		"playback resumes on the next entity after cancellation", 4);
 
@@ -767,8 +781,10 @@ static void test_puff_motion (void)
 	hwcl_explosion_t *parent = HWCL_NewExplosion (HWM_BSPARK);
 	VectorSet (parent->origin, 10, 20, 30);
 	puff_roll = 0;
-	int status = HWCL_TryTeleportPuff (parent, 2.4, .1, 5, HWCL_StopPuffs, HWCL_TryEffectModel,
-			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
+	parent->endTime = 5;
+	parent->frameFunc = HWCL_TelEffectUpdate;
+	int status = HWCL_TryTeleportPuff (parent, 2.4, .1,
+			draw_puff, 1.0 / RAND_MAX);
 	expect (!status && parent->startTime == 2.4 + .01 && hwcl_explosions[1].frameFunc == HWCL_TelPuffMove,
 			"puff schedules parent and installs orbit update", -1);
 	hwcl_explosion_t puff = hwcl_explosions[1];
@@ -790,19 +806,22 @@ static void test_puff_motion (void)
 	fill_pool ();
 	parent = hwcl_explosions;
 	VectorSet (parent->origin, 16, 28, 30);
-	status = HWCL_TryTeleportPuff (parent, 3, .1, 3, HWCL_StopPuffs, HWCL_TryEffectModel,
-			draw_puff, 1.0 / RAND_MAX, q_sincosrad, HWCL_TelPuffMove, HWCL_AllocChild, HWCL_EmitChild, HWCL_SchedulePuff);
+	parent->endTime = 3;
+	parent->frameFunc = HWCL_TelEffectUpdate;
+	status = HWCL_TryTeleportPuff (parent, 3, .1,
+			draw_puff, 1.0 / RAND_MAX);
 	puff = *parent;
-	expect (!status && puff.startTime == 3.01 && puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
+	expect (!status && puff.frameFunc == HWCL_TelPuffMove && puff.startTime == 3.01 &&
+			puff.origin[0] == 10 && !puff.velocity[0] && !puff.velocity[1] &&
 			puff.velocity[2] == 20, "replacing the emitter cancels the launch tangent", -1);
 	VectorCopy (puff.angles, puff.origin);
 	puff.velocity[2] = 39.5f;
 	puff_roll = 2;
-	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast, R_RocketTrail);
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (!puff.velocity[0] && !puff.velocity[1] && puff.velocity[2] == 40,
 			"centred puff keeps vertical speed at forty", -1);
 	puff_roll = 1;
-	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast, R_RocketTrail);
+	HWCL_StepPuff (&puff, draw_puff, .25, HWCL_NormalizeFast);
 	expect (puff.velocity[2] == 30, "puff resets only above forty", -1);
 	reset_world ();
 }
@@ -946,13 +965,31 @@ static void spiral_vectors (vec3_t angles, vec3_t forward, vec3_t right, vec3_t 
 }
 
 static hwcl_explosion_t flame_path[510];
-static int flame_count;
-static void capture_flame (qmodel_t *model, const void *motion)
+static int flame_count, capture_flames;
+static hwcl_explosion_t *pending_flame;
+
+/* Snapshot the last published streak before the next allocation can reuse it. */
+static void capture_pending_flame (void)
 {
-	expect (model == HWCL_TEntModel (HWM_FLAMESTR) && flame_count < 510,
+	hwcl_explosion_t *slot = pending_flame;
+	pending_flame = NULL;
+	if (!slot)
+		return;
+	expect (slot->model == HWCL_TEntModel (HWM_FLAMESTR) && flame_count < 510,
 			"power flame streak model", flame_count);
 	if (flame_count < 510)
-		memcpy (&flame_path[flame_count++], motion, offsetof(hwcl_explosion_t, model));
+		flame_path[flame_count++] = *slot;
+}
+
+hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model)
+{
+	hwcl_explosion_t *slot;
+	if (capture_flames)
+		capture_pending_flame ();
+	slot = HWCL_AllocExplosionSlot (model, cl.time);
+	if (capture_flames)
+		pending_flame = slot;
+	return slot;
 }
 
 static int sound_roll, sound_draws;
@@ -965,11 +1002,41 @@ static int grenade_draw (void) { return grenade_rolls[grenade_cursor++]; }
 
 static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 {
-	return HWCL_TryGrenadeFragment (ex, ex->data, 100, frames, rising, grenade_draw, RAND_MAX,
-			HWCL_SetGrenadeSchedule, HWCL_GrenadeOrigin, HWCL_TryEffectModelFrames,
-			HWCL_MultiGrenadePieceThink, HWCL_MultiGrenadePiece2Think,
-			HWCL_AllocChild, HWCL_EmitChild);
+	ex->model->numframes = frames;
+	return HWCL_TryGrenadeFragment (ex, 100, rising, grenade_draw, RAND_MAX);
 }
+
+static int capture_burst, burst_stop, burst_count;
+static vec3_t burst_source[10], burst_dest[10];
+static int capture_bolt (int type, int ent, int flags, int tag, float duration,
+		int skin, qmodel_t *const models[4], const vec3_t source,
+		const vec3_t dest, const vec3_t attachment)
+{
+	if (ent != 17 || tag != burst_count || tag < 0 || tag >= 10 ||
+			type != HWTE_STREAM_LIGHTNING || flags != tag || duration != .5f ||
+			skin || !models[0] || attachment)
+	{
+		burst_count = -1;
+		return 0;
+	}
+	VectorCopy (source, burst_source[tag]);
+	VectorCopy (dest, burst_dest[tag]);
+	++burst_count;
+	return tag != burst_stop;
+}
+
+enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM_CHAIN };
+int HWCL_ReplayBeam (int type, int ent, int flags, int tag, float duration,
+		int skin, qmodel_t *const models[4], const vec3_t source,
+		const vec3_t dest, const vec3_t attachment)
+{
+	if (capture_burst)
+		return capture_bolt (type, ent, flags, tag, duration, skin, models, source, dest, attachment);
+	return record_stream (type, ent, flags, tag, duration, skin, models, source, dest, attachment);
+}
+
+extern int HWCL_TryBeam (int profile, int ent, int tag, const vec3_t source, const vec3_t dest,
+		const vec3_t attach_origin, int *created, int (*draw)(void));
 
 static void test_effects (void)
 {
@@ -1000,8 +1067,7 @@ static void test_effects (void)
 		srand (42);
 		int created;
 		expect (!HWCL_TryBeam (beams[i].profile, 5, beams[i].tag, start, end,
-			(beams[i].flags & 16) ? start : NULL, &created, rand,
-			HWCL_TryEffectModel, HWCL_SubmitBeam) && created &&
+			(beams[i].flags & 16) ? start : NULL, &created, rand) && created &&
 			stream_layers[0] == HWCL_TEntModel (primary[type - HWTE_STREAM_SUNSTAFF1]),
 			"generated stream primary model", type);
 		expect (last_stream_type == type && last_stream_tag == beams[i].tag &&
@@ -1023,7 +1089,7 @@ static void test_effects (void)
 		cancel_model = 3;
 		int created;
 		int status = HWCL_TryBeam (power ? HWBEAM_POWER : HWBEAM_SUN, 5, 1,
-				vec3_origin, vec3_origin, NULL, &created, rand, HWCL_TryEffectModel, HWCL_SubmitBeam);
+				vec3_origin, vec3_origin, NULL, &created, rand);
 		cancel_model = 0;
 		expect (!created && !stream_calls && status == 3,
 				"cancelled layer never publishes a beam", power);
@@ -1058,7 +1124,7 @@ static void test_effects (void)
 	{
 		int type = r ? HWTE_HWRAVENDIE : HWTE_HWRAVENEXPLODE;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "raven sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "raven sound bank", type);
 		for (int bytes = 0; bytes < 6; ++bytes)
 		{
 			begin (type);
@@ -1101,7 +1167,7 @@ static void test_effects (void)
 		if (!dying && stage == 1) continue; /* no red layer */
 		int type = dying ? HWTE_HWRAVENDIE : HWTE_HWRAVENEXPLODE;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "raven cancellation bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "raven cancellation bank", type);
 		if (stage == 1) HWCL_TEntModel (HWM_WHTSMK1);
 		host_status = 0;
 		cancel_model = stage < 2 ? 3 : 0;
@@ -1129,15 +1195,19 @@ static void test_effects (void)
 	hwcl_explosions[57].startTime = 10;	/* the oldest */
 	hwcl_explosions[58].startTime = 10;
 	hwcl_explosion_gen[57] = ~0u;
+	hwcl_explosions[57].frameFunc = HWCL_ChunkThink;
+	hwcl_explosions[57].data = 42;
+	hwcl_explosions[57].drawn = true;
+	hwcl_explosions[57].trail = rt_fireball;
 	ex = HWCL_AllocExplosion (NULL);
 	expect (ex == &hwcl_explosions[57] && !hwcl_explosion_gen[57],
 			"oldest tie reuses the first slot and wraps its generation", -1);
-	expect (!ex->model && !ex->frameFunc && ex->startTime == 0,
-			"a reused slot comes back zeroed", -1);
+	expect (!ex->model && !ex->frameFunc && ex->startTime == 0 && ex->endTime == 0 &&
+			!ex->data && !ex->drawn && !ex->trail, "a reused slot comes back zeroed", -1);
 	ex->model = &worldmodel;
 	hwcl_explosions[90].model = NULL;
-	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[90],
-			"a free slot wins over the oldest", -1);
+	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[90] &&
+			hwcl_explosions[90].model == &worldmodel, "a free slot wins and receives the model", -1);
 	for (n = 0; n < HWCL_MAX_EXPLOSIONS; n++)
 		hwcl_explosions[n].startTime = cl.time + 5;	/* all in the future */
 	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[0],
@@ -1151,6 +1221,16 @@ static void test_effects (void)
 	}
 	expect (live_explosions () == HWCL_MAX_EXPLOSIONS,
 			"overflow reuses, never grows", -1);
+	{
+		unsigned int generation = hwcl_explosion_gen[0];
+		int total = hwcl_tent_allocs;
+		HWCL_ClearTempEntities ();
+		expect (!live_explosions () && hwcl_tent_allocs == total,
+				"map clear frees effects without resetting allocation totals", -1);
+		expect (HWCL_AllocExplosion (&worldmodel) == hwcl_explosions &&
+				hwcl_explosion_gen[0] == generation + 1 && hwcl_tent_allocs == total + 1,
+				"first post-clear allocation advances the prior slot generation", -1);
+	}
 
 	for (int ice = 0; ice <= 1; ++ice)
 	for (int bytes = 0; bytes < 7; ++bytes)
@@ -1207,7 +1287,7 @@ static void test_effects (void)
 	{
 		int type = ice ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "hit playback sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "hit playback sound bank", type);
 		cl.time = 23.625;
 		int frames = ice ? 9 : 3;
 		HWCL_TEntModel (ice ? HWM_ICEHIT : HWM_WHTSMK1)->numframes = frames;
@@ -1235,7 +1315,7 @@ static void test_effects (void)
 	{
 		int type = stage ? HWTE_ICEHIT : HWTE_HWBONEPOWER2;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "hit cancellation sound bank", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "hit cancellation sound bank", stage);
 		if (stage == 2)
 			HWCL_TEntModel (HWM_SHARD);
 		begin (type);
@@ -1272,7 +1352,7 @@ static void test_effects (void)
 		for (int cancel = 0; cancel <= 1; ++cancel)
 		{
 			reset_world ();
-			expect (!HWCL_PrecacheTEntSounds (), "point impact sounds", type);
+			expect (!HWCL_TryPrecacheTEntSounds (), "point impact sounds", type);
 			host_status = 0;
 			models_missing = !cancel;
 			cancel_model = cancel ? 3 : 0;
@@ -1297,7 +1377,7 @@ static void test_effects (void)
 	{
 		int type = point_types[i];
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "point playback bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "point playback bank", type);
 		begin (type);
 		put_coord3 (1, 2, 3);
 		host_status = 0;
@@ -1391,7 +1471,7 @@ static void test_effects (void)
 	}
 
 	reset_world ();
-	expect (!HWCL_PrecacheTEntSounds (), "bone power sound bank", -1);
+	expect (!HWCL_TryPrecacheTEntSounds (), "bone power sound bank", -1);
 	begin (HWTE_HWBONEPOWER);
 	put_byte (2);
 	put_coord3 (1, 2, 3);
@@ -1562,7 +1642,7 @@ static void test_effects (void)
 	for (int second = 0; second <= 1; ++second)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "cube sound bank", second);
+		expect (!HWCL_TryPrecacheTEntSounds (), "cube sound bank", second);
 		sun_trails = stream_calls = host_status = 0;
 		begin (HWTE_CUBEBEAM);
 		put_short (5);
@@ -1616,6 +1696,17 @@ static void test_effects (void)
 				!memcmp (sun_end, last_stream_source, sizeof(sun_end)) &&
 				last_stream_dest[2] == ((mask & 2) ? 60 : 40), "cube fallback heights", HWTE_CUBEBEAM);
 	}
+	reset_world ();
+	stream_calls = sun_trails = 0;
+	begin (HWTE_CUBEBEAM);
+	put_short (5);
+	put_short (5);
+	advance_trail = 1;
+	run_exact (HWTE_CUBEBEAM, "cube reversed particle walk");
+	advance_trail = 0;
+	expect (sun_trails == 1 && stream_calls == 1 && sun_start[2] == 60 && sun_end[2] == 30 &&
+			last_stream_source[2] == 30 && last_stream_dest[2] == 58,
+			"cube installs the renderer-advanced destination", HWTE_CUBEBEAM);
 	for (int missing = 0; missing < 2; ++missing)
 	{
 		vec3_t expected, origin = {10, -30, 25};
@@ -1815,7 +1906,7 @@ static void test_effects (void)
 	for (int stage = 0; stage < 3; ++stage)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "Purify sound bank", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "Purify sound bank", stage);
 		host_status = chunk_trail = mod_calls = 0;
 		cancel_sample = stage == 2 ? NULL : hwcl_tent_sfx[stage ? HWS_PURIFY1_HIT : HWS_PURIFY1_FIRE];
 		cancel_model = stage == 2 ? 3 : 0;
@@ -1967,7 +2058,7 @@ static void test_effects (void)
 		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
 		int status = HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
-				1.0, draw_puff, 1.0 / RAND_MAX, HWCL_TryEffectModelFrames, HWCL_EmitMotion);
+				1.0, draw_puff, 1.0 / RAND_MAX);
 		expect (!status && live_explosions () == 2, "line lifetime pair", high);
 		for (n = 0; n < 2; ++n)
 		{
@@ -2094,9 +2185,10 @@ static void test_effects (void)
 		int count = burst_stop == bolts ? bolts : burst_stop + 1;
 		burst_count = 0;
 		srand (42);
+		capture_burst = 1;
 		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
-				HWCL_TEntEntityOrigin, rand, HWCL_TryPlaySound, capture_bolt, HWCL_TEntDirection,
-				cl.time, HWCL_TryEffectModel, HWCL_EmitMotion);
+				rand, cl.time);
+		capture_burst = 0;
 		int next = rand ();
 		srand (42);
 		(void)rand (); /* sound variant */
@@ -2128,7 +2220,7 @@ static void test_effects (void)
 	{
 		int type = radial ? HWTE_LIGHTNINGEXPLODE : HWTE_LIGHTNING_HAMMER;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "lightning sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "lightning sound bank", type);
 		put_fixed (type, hwte_fixed_size[type], 5);
 		srand (42);
 		const char *sample = (rand () & 1) ? "crusader/lghtn1.wav" : "crusader/lghtn2.wav";
@@ -2181,7 +2273,7 @@ static void test_effects (void)
 		int type = variant == 0 ? HWTE_LIGHTNING_HAMMER :
 				variant == 1 ? HWTE_SWORD_EXPLOSION : HWTE_LIGHTNINGEXPLODE;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "burst cancellation sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "burst cancellation sound bank", type);
 		stream_calls = host_status = 0;
 		put_fixed (type, hwte_fixed_size[type], 5);
 		srand (42);
@@ -2274,7 +2366,7 @@ static void test_effects (void)
 	{
 		int type = blast_sounds[i].type;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "blast sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "blast sound bank", type);
 		models_missing = missing;
 		begin (type);
 		put_coord3 (1, 2, 3);
@@ -2309,7 +2401,7 @@ static void test_effects (void)
 	{
 		int type = stage == 0 ? HWTE_PURIFY2_EXPLODE : stage == 1 ? HWTE_METEORHIT : HWTE_ACIDBLOB;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "blast cancellation sound bank", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "blast cancellation sound bank", stage);
 		if (stage == 2)
 		{
 			HWCL_TEntModel (HWM_AXPLSN_1);
@@ -2522,7 +2614,7 @@ static void test_effects (void)
 	for (int stage = 0; stage < 3; ++stage)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "teleport cancellation sound bank", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "teleport cancellation sound bank", stage);
 		if (stage == 2)
 			HWCL_TEntModel (HWM_TELEPORT);
 		begin (HWTE_HWTELEPORT);
@@ -2550,7 +2642,7 @@ static void test_effects (void)
 	for (int missing = 1; missing <= 3; ++missing)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "teleport sound bank", missing);
+		expect (!HWCL_TryPrecacheTEntSounds (), "teleport sound bank", missing);
 		models_missing = true;
 		if (missing & 1) HWCL_TEntModel (HWM_TELEPORT);
 		if (missing & 2) HWCL_TEntModel (HWM_TELESMK2);
@@ -2679,7 +2771,7 @@ static void test_effects (void)
 	{
 		int type = death ? HWTE_PLAYER_DEATH : HWTE_FIREWALL_IMPACT;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "impact sound bank", type);
+		expect (!HWCL_TryPrecacheTEntSounds (), "impact sound bank", type);
 		begin (type);
 		put_coord3 (1, 2, 3);
 		if (death) put_bytes (4, 0);
@@ -2705,7 +2797,7 @@ static void test_effects (void)
 	for (int style = 0; style <= 3; ++style)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "death variants", style);
+		expect (!HWCL_TryPrecacheTEntSounds (), "death variants", style);
 		host_frametime = .1;
 		begin (HWTE_PLAYER_DEATH);
 		put_coord3 (1, 2, 3);
@@ -2804,6 +2896,39 @@ static void test_effects (void)
 	HWCL_UpdateTempEntities ();
 	expect (cl_numvisedicts == MAX_VISEDICTS, "visedicts capped, not overrun", -1);
 
+	/* A silent callback consumes its roll, not the next sound channel. */
+	reset_world ();
+	expect (!HWCL_TryPrecacheTEntSounds (), "grenade sound bank", -1);
+	extern int hwcl_multigrenade_channel;
+	hwcl_explosion_t grenade = { .origin = {10, 20, 30} };
+	for (int first = -1; first <= MAX_DYNAMIC_CHANNELS; ++first)
+	{
+		hwcl_multigrenade_channel = first;
+		int wanted = first < 0 || first == MAX_DYNAMIC_CHANNELS ? 0 : first;
+		sound_channel = -1;
+		sound_draws = 0;
+		for (sound_roll = 1; sound_roll < 8; ++sound_roll)
+		{
+			grenade.frameFunc = HWCL_MultiGrenadeExplodeSound;
+			expect (!HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) &&
+					sound_draws == sound_roll && !grenade.frameFunc &&
+					hwcl_multigrenade_channel == first && sound_channel == -1,
+					"silent grenade disarms without playback", sound_roll);
+		}
+		grenade.frameFunc = HWCL_MultiGrenadeExplodeSound;
+		cancel_sound = 3;
+		expect (HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) == 3 &&
+				sound_draws == 8 && grenade.frameFunc == HWCL_MultiGrenadeExplodeSound &&
+				sound_channel == wanted && hwcl_multigrenade_channel == wanted + 1,
+				"cancelled grenade consumes its sound channel", first);
+		cancel_sound = 0;
+		expect (!HWCL_TryGrenadeSound (&grenade, MAX_DYNAMIC_CHANNELS, draw_sound) &&
+				sound_draws == 9 && !grenade.frameFunc &&
+				sound_channel == (wanted + 1) % MAX_DYNAMIC_CHANNELS &&
+				impact.sample && !strcmp (impact.sample, "weapons/explode.wav"),
+				"grenade resumes on the next channel", first);
+	}
+
 	/* A cancelled first lookup consumes the count and model rolls only. */
 	reset_world ();
 	ex = HWCL_NewExplosion (HWM_SM_EXPLD);
@@ -2883,8 +3008,7 @@ static void test_effects (void)
 		ex->data = 250;
 		int count = r ? 8 : 6;
 		expect (!HWCL_TryGrenadePieces (ex, 10, r ? max_grenade_draw : zero_grenade_draw,
-				RAND_MAX, HWCL_TryEffectModelFrames, HWCL_MultiGrenadePieceThink,
-				HWCL_MultiGrenadePiece2Think, HWCL_AllocChild, HWCL_EmitChild) &&
+				RAND_MAX) &&
 				live_explosions () == count + 1, "full grenade burst size", r);
 		for (n = 1; n <= count; ++n)
 		{
@@ -2905,6 +3029,7 @@ static void test_effects (void)
 	grenade_cursor = 0;
 	expect (!run_fragment (ex, 14, 0) && grenade_cursor == 2 && live_explosions () == 1 &&
 			ex->data == 70 && !ex->velocity[0] && !ex->accel[2] &&
+			ex->frameFunc == HWCL_MultiGrenadeExplodeSound &&
 			ex->startTime == 100 + (1 - 1 / 180.0 + 0.1f - 0.3) * 1.25 &&
 			ex->endTime == ex->startTime + 14 * 0.1 - 0.4f, "terminal fragment schedule", -1);
 	ex->data = 250;
@@ -3140,7 +3265,7 @@ static void test_effects (void)
 	{
 		int draw, next;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "chunk sound bank", material);
+		expect (!HWCL_TryPrecacheTEntSounds (), "chunk sound bank", material);
 		test_leaf.contents = CONTENTS_SOLID;
 		ex = HWCL_NewExplosion (HWM_FLESH1);
 		ex->data = material == 0 ? THINGTYPE_FLESH : material == 1 ? THINGTYPE_ACID : THINGTYPE_GREENFLESH;
@@ -3186,8 +3311,7 @@ static void test_effects (void)
 		VectorSet (emitter.origin, 10, -20, 30);
 		emitter.data = 245.5f;
 		meteor_roll = roll - 6; /* first launch precedes the fractional roll */
-		int status = HWCL_TryMeteorWave (&emitter, 3.25, .0625, draw_meteor,
-				HWCL_TryEffectModel, HWCL_MeteorBlastThink, HWCL_AllocChild, HWCL_EmitChild);
+		int status = HWCL_TryMeteorWave (&emitter, 3.25, .0625, draw_meteor);
 		int count = 1 + (roll == 125);
 		expect (!status && live_explosions () == count && meteor_roll == roll + 1 + 6 * (count - 1),
 			"meteor threshold follows six draws and is inclusive", roll);
@@ -3243,6 +3367,19 @@ static void test_effects (void)
 		}
 		expect (!memcmp (meteor.origin, meteor_block && probes ? last : end, sizeof(end)),
 			"meteor keeps last free point only on collision", meteor_block);
+	}
+	/* A blocked first probe must roll back to the renderer-advanced start. */
+	{
+		reset_world ();
+		hwcl_explosion_t meteor = {0};
+		meteor.origin[0] = 48;
+		meteor.data = 160;
+		meteor_block = advance_trail = 1;
+		meteor_probes = 0;
+		int status = HWCL_StepMeteor (&meteor, .05, meteor_empty);
+		advance_trail = 0;
+		expect (!status && meteor_probes == 1 && meteor_points[0][0] == 12 && meteor.origin[0] == 8,
+			"meteor probes and rolls back from the advanced trail start", -1);
 	}
 	/* Compare the next random value after the entire wave, not just its count. */
 	static const struct { double dt; int whole, threshold; } waves[] = {
@@ -3405,11 +3542,10 @@ static void test_effects (void)
 	{
 		reset_world ();
 		ex = HWCL_NewExplosion (HWM_BLAST);
+		ex->trail = rt_purify;
 		sound_roll = rates[i].roll;
 		int loads = mod_calls;
-		int status = HWCL_TryTrailSprite (ex, rt_purify, 0, rates[i].dt,
-				ex->oldorg, ex->origin, R_RocketTrail, draw_sound,
-				HWCL_TryEffectModel, HWCL_AllocChild, HWCL_EmitChild);
+		int status = HWCL_TryTrailSprite (ex, 0, rates[i].dt, draw_sound);
 		expect (!status && live_explosions () == 1 + rates[i].spawn &&
 				mod_calls == loads + rates[i].spawn &&
 				(!rates[i].spawn || hwcl_explosions[1].model == HWCL_TEntModel (HWM_RING)),
@@ -3489,7 +3625,7 @@ static void test_effects (void)
 		for (int stage = 0; stage <= meteor; ++stage)
 		{
 			reset_world ();
-			expect (!HWCL_PrecacheTEntSounds (), "emitter cancellation sound bank", type);
+			expect (!HWCL_TryPrecacheTEntSounds (), "emitter cancellation sound bank", type);
 			begin (type);
 			put_coord3 (1, 2, 3);
 			put_short (-1);
@@ -3510,7 +3646,7 @@ static void test_effects (void)
 	{
 		reset_world ();
 		cl.time = 123.625;
-		expect (!HWCL_PrecacheTEntSounds (), "meteor emitter sound bank", missing);
+		expect (!HWCL_TryPrecacheTEntSounds (), "meteor emitter sound bank", missing);
 		models_missing = missing;
 		begin (HWTE_METEOR_CRUSH);
 		put_coord3 (-6, 9, 12);
@@ -3749,7 +3885,7 @@ static void test_effects (void)
 	for (int stage = 0; stage < 4; ++stage)
 	{
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "sun impact sounds", stage);
+		expect (!HWCL_TryPrecacheTEntSounds (), "sun impact sounds", stage);
 		entities_present = true;
 		if (stage == 1) HWCL_TEntModel (HWM_BLAST);
 		host_status = stream_calls = 0;
@@ -3815,7 +3951,7 @@ static void test_effects (void)
 	}
 
 	reset_world ();
-	expect (!HWCL_PrecacheTEntSounds (), "spell impact sound bank", -1);
+	expect (!HWCL_TryPrecacheTEntSounds (), "spell impact sound bank", -1);
 	models_missing = true;
 	entities_present = false;
 	begin (HWTE_SUNSTAFF_POWER);
@@ -3841,8 +3977,7 @@ static void test_effects (void)
 	expect (host_status == 3 && !impact.calls[0], "software skips fireball scorch", HWTE_FIREBALL);
 #endif
 
-	/* 14. Pin still frames without confusing negative indices with the
-	 * delayed/retired sentinels. Short models still run their animation. */
+	/* 14. Negative still indices must not skip a draw. Short models still animate. */
 	for (int frames = 0; frames <= 5; ++frames)
 	{
 		qmodel_t model = {"short", frames};
@@ -4110,6 +4245,7 @@ static void test_effects (void)
 		VectorSubtract (delta, center, delta);
 		VectorScale (delta, .125, delta);
 		flame_count = 0;
+		capture_flames = 1;
 		reset_world ();
 		begin (HWTE_POWERFLAME);
 		for (int axis = 0; axis < 3; ++axis) put_short (center[axis] * 8);
@@ -4121,10 +4257,12 @@ static void test_effects (void)
 		srand (42);
 		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
 				!HWCL_TryReadFlames (HWTE_POWERFLAME, HWCL_ReadTEntPoint, MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK,
-					HWCL_TEntDirection, spiral_vectors, CL_AllocDlight, rand, q_sincosrad,
-					1.25, HWCL_TryEffectModelFrames, HWCL_TEntEmpty, capture_flame) &&
+					spiral_vectors, CL_AllocDlight, rand,
+					1.25, HWCL_TEntEmpty) &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
+		capture_pending_flame ();
+		capture_flames = 0;
 		expect (test_dlight.die == (float)(1.25 + .001),
 				"spiral light follows the supplied launch clock", clock);
 		expect (flame_count == 510, "maximum flame path", clock);
@@ -4161,7 +4299,7 @@ static void test_effects (void)
 	{
 		int count = r == 2 ? 0 : r ? 4 : 12, next;
 		reset_world ();
-		expect (!HWCL_PrecacheTEntSounds (), "firewall impact sound bank", r);
+		expect (!HWCL_TryPrecacheTEntSounds (), "firewall impact sound bank", r);
 		host_status = 0;
 		cancel_sound = cancel ? 3 : 0;
 		models_missing = r == 2;
@@ -4240,7 +4378,6 @@ static void test_effects (void)
 		entities_present = false;
 		stream_calls = 0;
 		host_frametime = .125;
-		float clock = hwcl_ice_sound_time;
 		srand (314);
 		int next = rand ();
 		srand (314);
@@ -4248,8 +4385,17 @@ static void test_effects (void)
 		if (bytes == 2) put_short (5);
 		else put_bytes (bytes, 5);
 		expect (HWCL_ParseTempEntity () && msg_badread == (bytes < 2) &&
-				hwcl_ice_sound_time == clock && !impact.calls[0] && !stream_calls && rand () == next,
+				!impact.calls[0] && !stream_calls && rand () == next,
 				"short or unresolved storm leaves cadence and offsets untouched", bytes);
+		entities_present = true;
+		host_frametime = 0;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "first resolved storm after map clear");
+		expect (impact.channel < 0, "first storm is due", bytes);
+		host_frametime = .5;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "storm after rejected packet");
+		expect (!impact.calls[0], "rejected storm added no elapsed time", bytes);
 	}
 
 	for (int sound = 0; sound <= 1; ++sound)
@@ -4279,7 +4425,7 @@ static void test_effects (void)
 	 * streams take their offset from the origin just looked up, not from
 	 * cl_entities, which is not relinked until after the parse */
 	reset_world ();
-	expect (!HWCL_PrecacheTEntSounds (), "storm sound bank", HWTE_ICESTORM);
+	expect (!HWCL_TryPrecacheTEntSounds (), "storm sound bank", HWTE_ICESTORM);
 	stream_attached = stream_attach_ok = 0;
 	put_fixed (HWTE_ICESTORM, 2, 5);
 	run_exact (HWTE_ICESTORM, "ice storm");
@@ -4316,7 +4462,6 @@ static void test_effects (void)
 	{
 		reset_world ();
 		stream_calls = host_status = 0;
-		const float elapsed = (float)(.6f + host_frametime);
 		srand (314);
 		int first_draw = rand ();
 		srand (314);
@@ -4325,14 +4470,21 @@ static void test_effects (void)
 		run_exact (HWTE_ICESTORM, "cancel storm playback");
 		cancel_sound = 0;
 		expect (host_status == 3 && !stream_calls && rand () == first_draw &&
-				hwcl_ice_sound_time == elapsed,
+				impact.channel < 0,
 				"cancelled storm retains elapsed time and skips offsets", HWTE_ICESTORM);
 		host_frametime = 0;
 		put_fixed (HWTE_ICESTORM, 2, 5);
 		run_exact (HWTE_ICESTORM, "retry storm playback");
-		expect (impact.channel < 0 && sound_channel == 0 && stream_calls == 5 &&
-				hwcl_ice_sound_time == (float)(elapsed - .6),
+		expect (impact.channel < 0 && sound_channel == 0 && stream_calls == 5,
 				"retry consumes one interval before emitting beams", HWTE_ICESTORM);
+		host_frametime = .589;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "storm just before retry remainder matures");
+		expect (!impact.calls[0], "retry consumed the due interval", HWTE_ICESTORM);
+		host_frametime = .002;
+		put_fixed (HWTE_ICESTORM, 2, 5);
+		run_exact (HWTE_ICESTORM, "storm after retry remainder matures");
+		expect (impact.channel < 0, "retry retained the original frame time", HWTE_ICESTORM);
 	}
 
 	reset_world ();
@@ -4373,19 +4525,19 @@ static void test_effects (void)
 	reset_world ();
 	sfx_count = 0;
 	cancel_at = 3;
-	expect (HWCL_PrecacheTEntSounds () && sfx_count == 2,
+	expect (HWCL_TryPrecacheTEntSounds () && sfx_count == 2,
 			"cancelled ricochet stops before later sounds", -1);
 	HWCL_ClearTempEntities ();
 	sfx_count = 0;
 	cancel_at = HWS_TELEPORT4 + 1;
-	expect (HWCL_PrecacheTEntSounds () == 1 && sfx_count == HWS_TELEPORT4 &&
+	expect (HWCL_TryPrecacheTEntSounds () == 1 && sfx_count == HWS_TELEPORT4 &&
 			!strcmp (hwcl_tent_sfx[HWS_TELEPORT3]->name, "misc/teleprt3.wav") &&
 			!hwcl_tent_sfx[HWS_TELEPORT4] && !hwcl_tent_sfx[HWS_TELEPORT5],
 			"late cancellation stops the HW-only bank at the failed slot", -1);
 	sfx_count = 0;
 	cancel_at = 0;
 	missing_at = sfx_count + 2;
-	expect (!HWCL_PrecacheTEntSounds () && sfx_count == HWS_COUNT &&
+	expect (!HWCL_TryPrecacheTEntSounds () && sfx_count == HWS_COUNT &&
 			!strcmp (hwcl_tent_sfx[HWS_TELEPORT5]->name, "misc/teleprt5.wav") &&
 			!strcmp (hwcl_tent_sfx[HWS_RIC1]->name, "weapons/ric1.wav") &&
 			!hwcl_tent_sfx[HWS_RIC2] &&
@@ -4448,7 +4600,7 @@ static void test_effects (void)
 		r += hwcl_tent_sfx[n] != NULL;
 	expect (r == 0, "clear drops every sound handle", -1);
 	expect (run_frame (0.01) == 0, "nothing drawn after the clear", -1);
-	expect (!HWCL_PrecacheTEntSounds () && hwcl_tent_sfx[HWS_RIC2] &&
+	expect (!HWCL_TryPrecacheTEntSounds () && hwcl_tent_sfx[HWS_RIC2] &&
 			!strcmp (hwcl_tent_sfx[HWS_RIC2]->name, "weapons/ric2.wav"),
 			"next map retries a missing ricochet", -1);
 
@@ -4973,7 +5125,7 @@ static void check_debris (void)
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
 		int status = HWCL_TryReadChunks (HWTE_CHUNK, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
-				1.0 / RAND_MAX, draw_debris, HWCL_TryEffectModel, HWCL_EmitDebris);
+				1.0 / RAND_MAX, draw_debris);
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
 			piece->skin == cases[i].skin && piece->flags == cases[i].flags &&

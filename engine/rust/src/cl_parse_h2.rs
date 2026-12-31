@@ -674,6 +674,7 @@ extern "C" {
 }
 
 const NET_MAXMESSAGE: usize = 32768;
+pub(crate) const HW_MAX_ENTITIES: usize = 768;
 
 // MSG scalar readers already bound each field and preserve sticky badread.
 // This zero-sized capability grants only synchronous reads, never a borrow
@@ -1751,12 +1752,20 @@ unsafe fn apply_render_fields(
     }
 }
 
+/// # Safety
+/// The non-null model must be live in the installed renderer layout.
+#[cfg(any(feature = "cl_entities_hw", feature = "cl_hw_serverdata"))]
+pub(crate) unsafe fn model_frame_count(model: Model) -> i32 {
+    // SAFETY: the host exports the aligned numframes offset for this build.
+    unsafe { *model.add(H2_ParseRenderer.numframes).cast::<i32>() }
+}
+
 // A missing model or unknown frame count gives us no bound yet.
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn model_frame(model: Model, frame: i32) -> i32 {
     if model.is_null() { return frame; }
     // SAFETY: the selected model is live with the installed renderer layout.
-    let count = unsafe { *model.add(H2_ParseRenderer.numframes).cast::<i32>() };
+    let count = unsafe { model_frame_count(model) };
     if count > 0 && !(0..count).contains(&frame) { 0 } else { frame }
 }
 
