@@ -29,9 +29,9 @@ extern "C" {
     fn Host_Loadgame_f();
     fn Host_Savegame_f();
     fn Host_DeleteSave_f();
-    fn Sys_Quit() -> !;
 }
 
+use crate::libc_ffi::Sys_Quit;
 #[cfg(not(feature = "h2ded_target"))]
 use crate::cvar::{CvarC, CVAR_ARCHIVE};
 
