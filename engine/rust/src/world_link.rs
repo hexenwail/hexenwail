@@ -55,11 +55,7 @@ use crate::world_trace::CONTENTS_SOLID;
 /// `_PRINT_NORMAL`, engine/h2shared/printsys.h.
 use crate::print_flags::PRINT_NORMAL;
 
-extern "C" {
-    fn World_SvWorldModel() -> *mut u8;
-
-}
-use crate::libc_ffi::{CON_Printf, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime};
+use crate::libc_ffi::{CON_Printf, World_GlobalOther, World_GlobalSelf, World_GlobalTime, World_SvTime, World_SvWorldModel};
 
 pub(crate) use crate::vm_callback::{execute, VmResult};
 
