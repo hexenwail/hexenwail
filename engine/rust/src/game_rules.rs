@@ -136,6 +136,24 @@ pub extern "C" fn Game_RingWidth(health: f32) -> c_int {
     }
 }
 
+// Return the old position inside the dead band so the HUD can stop redrawing.
+#[no_mangle]
+pub extern "C" fn Game_HealthChain(
+    position: f32, health: f32, maximum: f32, frametime: f64, immediate: c_int,
+) -> f32 {
+    // Before the first health update there is no scale to animate against.
+    if !maximum.is_finite() || maximum <= 0.0 || !health.is_finite() { return position; }
+    let target = health.clamp(0.0, maximum) * 195.0 / maximum;
+    let distance = target - position;
+    if f64::from(distance.abs()) < 0.1 { return position; }
+    if immediate != 0 { return target; }
+
+    // Only the frame-time multiply was double precision in the C HUD.
+    let step = (f64::from(distance.abs() * 5.0) * frametime) as f32;
+    let next = position + step.max(0.5).copysign(distance);
+    if distance > 0.0 { next.min(target) } else { next.max(target) }
+}
+
 #[forbid(unsafe_code)]
 mod rules {
     use super::*;

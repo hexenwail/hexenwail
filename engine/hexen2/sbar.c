@@ -79,8 +79,6 @@ static void DrawActiveRings(void);
 static void DrawActiveArtifacts(void);
 static void DrawBarArtifactIcon(int x, int y, int artifact);
 
-static qboolean SetChainPosition(float health, float maxHealth, qboolean immediate);
-
 static void ShowInfoDown_f(void);
 static void ShowInfoUp_f(void);
 static void ShowDMDown_f(void);
@@ -208,7 +206,7 @@ static void Sbar_SetAlpha (float a)
 
 int Sbar_Draw(void)
 {
-	float	delta;
+	float	delta, previousChain;
 	char	tempStr[12];
 	int	mana, maxMana;
 	int	occupied;
@@ -306,7 +304,7 @@ int Sbar_Draw(void)
 
 	if (BarHeight < 0 && scr_viewsize.integer <= 120)
 	{
-		SetChainPosition(cl.v.health, cl.v.max_health, true);
+		ChainPosition = Game_HealthChain (ChainPosition, cl.v.health, cl.v.max_health, host_frametime, true);
 #ifdef GLQUAKE
 		if (scr_minialpha.value <= 0)
 		{
@@ -353,7 +351,9 @@ int Sbar_Draw(void)
 		Sbar_DrawNum(58, 14, -99, 3);
 	else
 		Sbar_DrawNum(58, 14, cl.v.health, 3);
-	if (SetChainPosition(cl.v.health, cl.v.max_health, false))
+	previousChain = ChainPosition;
+	ChainPosition = Game_HealthChain (previousChain, cl.v.health, cl.v.max_health, host_frametime, false);
+	if (ChainPosition != previousChain)
 		sb_updates = 0;
 	Sbar_DrawTransPic(41+((int)ChainPosition&7), 38, Draw_CachePic("gfx/hpchain.lmp"));
 	Sbar_DrawTransPic(41+(int)ChainPosition, 36, Draw_CachePic("gfx/hpgem.lmp"));
@@ -378,47 +378,6 @@ int Sbar_Draw(void)
 	Sbar_SetAlpha (1);
 #endif
 	return occupied;
-}
-
-//==========================================================================
-//
-// SetChainPosition
-//
-//==========================================================================
-
-static qboolean SetChainPosition(float health, float maxHealth, qboolean immediate)
-{
-	float delta;
-	float chainTargetPosition;
-
-	if (health < 0)
-		health = 0;
-	else if (health > maxHealth)
-		health = maxHealth;
-	chainTargetPosition = (health*195)/maxHealth;
-	if (fabs(ChainPosition-chainTargetPosition) < 0.1)
-		return false;
-	if (immediate)
-		ChainPosition = chainTargetPosition;
-	if (ChainPosition < chainTargetPosition)
-	{
-		delta = ((chainTargetPosition-ChainPosition)*5)*host_frametime;
-		if (delta < 0.5)
-			delta = 0.5;
-		ChainPosition += delta;
-		if (ChainPosition > chainTargetPosition)
-			ChainPosition = chainTargetPosition;
-	}
-	else if (ChainPosition > chainTargetPosition)
-	{
-		delta = ((ChainPosition-chainTargetPosition)*5)*host_frametime;
-		if (delta < 0.5)
-			delta = 0.5;
-		ChainPosition -= delta;
-		if (ChainPosition < chainTargetPosition)
-			ChainPosition = chainTargetPosition;
-	}
-	return true;
 }
 
 //==========================================================================

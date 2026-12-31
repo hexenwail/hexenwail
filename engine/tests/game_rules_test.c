@@ -75,10 +75,46 @@ static void Gauges (void)
 	}
 }
 
+static void HealthChain (void)
+{
+	const double frames[] = {0, 1.0 / 144, 1.0 / 72, 0.1, 0.35};
+	const float health[] = {99, 7.25f, 132, -5, 0.05f, 50, 50.01f};
+	for (size_t f = 0; f < sizeof(frames) / sizeof(frames[0]); f++)
+	{
+		float position = 0;
+		for (size_t h = 0; h < sizeof(health) / sizeof(health[0]); h++)
+		{
+			float target = CLAMP (0, health[h], 100) * 195 / 100;
+			for (int tick = 0; tick < 48; tick++)
+			{
+				float expected = position;
+				if (fabs (position - target) >= 0.1)
+				{
+					float delta = (fabsf (position - target) * 5) * frames[f];
+					if (delta < 0.5f) delta = 0.5f;
+					if (position < target)
+						expected = q_min (position + delta, target);
+					else
+						expected = q_max (position - delta, target);
+				}
+				position = Game_HealthChain (position, health[h], 100, frames[f], false);
+				CHECK (position == expected);
+			}
+		}
+	}
+	CHECK (Game_HealthChain (30, 0, 0, 0, true) == 30);
+	CHECK (Game_HealthChain (30, 5, -1, 0.1, false) == 30);
+	CHECK (Game_HealthChain (30, 5, NAN, 0, true) == 30);
+	CHECK (Game_HealthChain (30, NAN, 100, 0, true) == 30);
+	CHECK (Game_HealthChain (30, 75, 150, 0, true) == 97.5f);
+	CHECK (Game_HealthChain (97.55f, 75, 150, 0, true) == 97.55f);
+}
+
 int main (void)
 {
 	Armor ();
 	Gauges ();
+	HealthChain ();
 	gameflags = GAME_OLD_DEMO;
 	CHECK (Game_SetupClass (CLASS_CRUSADER) == CLASS_PALADIN);
 	CHECK (Game_NextClass (CLASS_PALADIN, 1, Game_ClassLimit (true)) == CLASS_ASSASSIN);
