@@ -783,9 +783,7 @@ const SEEK_END: c_int = 2;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
-extern "C" {
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcpy;
 
 extern "C" {
     // On Windows, Sys_fopen converts the UTF-8 path for the wide CRT (#647).

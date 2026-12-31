@@ -282,9 +282,7 @@ extern "C" {
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
-extern "C" {
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcpy;
 #[cfg(feature = "sv_main_hw")]
 use crate::sv_main_hw::{SV_CalcPing, SV_ExtractFromUserinfo, SV_FullClientUpdate};
 #[cfg(not(feature = "sv_main_hw"))]

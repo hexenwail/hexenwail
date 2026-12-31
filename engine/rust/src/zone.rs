@@ -82,9 +82,7 @@ extern "C" {
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
-extern "C" {
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcpy;
 
 extern "C" {
     /// engine/h2shared/common.h, FUNC_NORETURN.
