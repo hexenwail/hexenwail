@@ -255,7 +255,7 @@ mod prediction {
     use crate::world_trace::{CONTENTS_EMPTY, CONTENTS_SOLID, CONTENTS_WATER};
 
     use crate::movetypes::{MOVETYPE_FLY, MOVETYPE_NONE};
-    const CONTENTS_SLIME: c_int = -4;
+    use crate::world_consts::CONTENTS_SLIME;
     const BUTTON_JUMP: c_int = 2;
 
     #[cfg(feature = "cl_hw_serverdata")]

@@ -177,6 +177,9 @@ pub(crate) mod svc_ops {
 #[allow(dead_code)]
 pub(crate) mod world_consts {
     pub const CONTENTS_SOLID: i32 = -2;
+    pub const CONTENTS_EMPTY: i32 = -1;
+    pub const CONTENTS_WATER: i32 = -3;
+    pub const CONTENTS_SLIME: i32 = -4;
     pub const FL_ONGROUND: i32 = 512;
 }
 
