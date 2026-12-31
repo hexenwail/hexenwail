@@ -256,7 +256,7 @@ extern "C" {
 use crate::cvar::Cvar_RegisterVariable;
 #[cfg(not(feature = "cvar"))]
 extern "C" {
-    fn Cvar_RegisterVariable(variable: *mut c_void);
+    fn Cvar_RegisterVariable(variable: *mut crate::cvar::CvarC);
 }
 #[cfg(feature = "info_str")]
 use crate::info_str::{Info_Print, Info_SetValueForKey, Info_ValueForKey};
