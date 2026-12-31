@@ -117,6 +117,7 @@ derived_map() {
 	engine/rust/src/net_loop_h2.rs           engine/hexen2/net_loop.c
 	engine/rust/src/net_udp_h2.rs            engine/hexen2/net_udp.c
 	engine/rust/src/net_udp_h2.rs           engine/hexen2/net_wins.c
+	engine/rust/src/host_args.rs             engine/h2shared/host_state.h
 	engine/rust/src/net_udp_socket.rs        engine/hexen2/net_udp.c
 	engine/rust/src/net_udp_socket.rs        engine/hexenworld/shared/net_udp.c
 	engine/rust/src/net_udp_hw.rs        engine/hexenworld/shared/net_udp.c

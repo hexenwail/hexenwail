@@ -42,33 +42,6 @@ mod imp {
     use crate::net_udp_socket as sys;
     use crate::sizebuf::SizeBufC;
 
-    /// `quakeparms_t` from engine/hexen2/host.h, only as far as `argc` and
-    /// `argv`: `com_argc`/`com_argv` are macros over `host_parms->argc/argv`
-    /// (common.h:92-93), so `-ip`/`-bindip` are read through this.  The zone
-    /// port has the same struct for `-zone`; the fields are asserted here so
-    /// a copy cannot drift silently, which is the same trade the other ports
-    /// make when sharing the type would drag a whole module into a harness.
-    #[repr(C)]
-    pub struct QuakeParmsC {
-        pub basedir: *mut c_char,
-        pub userdir: *mut c_char,
-        pub argc: c_int,
-        pub argv: *mut *mut c_char,
-    }
-
-    const _: () = {
-        assert!(core::mem::offset_of!(QuakeParmsC, basedir) == 0);
-        assert!(core::mem::offset_of!(QuakeParmsC, argc) == 2 * core::mem::size_of::<*mut c_char>());
-        assert!(
-            core::mem::offset_of!(QuakeParmsC, argv)
-                == 2 * core::mem::size_of::<*mut c_char>() + 4
-                    + (core::mem::align_of::<*mut c_char>()
-                        - (2 * core::mem::size_of::<*mut c_char>() + 4)
-                            % core::mem::align_of::<*mut c_char>())
-                        % core::mem::align_of::<*mut c_char>()
-        );
-    };
-
     //========================================================================
     // the C ABI this module speaks
     //========================================================================
@@ -130,10 +103,7 @@ mod imp {
         fn atoi(s: *const c_char) -> c_int;
         fn sprintf(buf: *mut c_char, fmt: *const c_char, ...) -> c_int;
 
-        /// `com_argc`/`com_argv` are macros over `host_parms`
-        /// (common.h:92-93), not symbols.  The struct comes from the zone
-        /// port, which already asserts its layout.
-        static host_parms: *mut QuakeParmsC;
+        static host_parms: *mut crate::host_args::HostArgs;
     }
 
     /// `netadr_t` from hexenworld/shared/net.h.
