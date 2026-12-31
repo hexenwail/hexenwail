@@ -8,7 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export CARGO_TARGET_DIR="$work/target"
 mkdir -p "$work/src" "$work/render_vis/tests"
-cp src/{brush_types,render_vis}.rs "$work/src/"
+cp src/{brush_types,cl_visible,render_vis}.rs "$work/src/"
 if [[ ${1:-} == -- ]]; then
     shift
     cmd=("$@")
@@ -47,8 +47,8 @@ mutants=(
     'corner indexes|normal[axis] < 0.0~normal[axis] > 0.0'
     'rotated brush|d <= -(radius as f64)~d <= radius as f64'
     'splitter|if sides == 3 { return node; }~if sides == 3 { return ptr::null_mut(); }'
-    'entity dedup|seen != self.frame && used~used'
-    'entity capacity|used < self.capacity~used + 1 < self.capacity'
+    'entity dedup|seen != self.frame && self.capacity~self.capacity'
+    'entity capacity|self.visible, self.capacity as usize~self.visible, self.capacity as usize - 1'
     'bad entity|*bad = kind;~*bad = -1;'
     'sky surfaces|self.oldsky != 0~self.oldsky == 0'
     'far clip|beyond(bounds, eye, clip_sq)~false'

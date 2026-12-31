@@ -536,15 +536,17 @@ impl World {
                  entity.add(self.stamp).cast::<i32>(), (*link).next)
             };
             if !(0..=2).contains(&kind) { return Err(Error::Entity(kind)); }
-            // SAFETY: stamps and count belong to this frame's render thread.
-            let (seen, used) = unsafe { (*stamp, *self.count) };
-            if seen != self.frame && used < self.capacity {
-                // SAFETY: used is a nonnegative native list count below
-                // capacity. Only stamp entities that actually made the list.
+            // SAFETY: the render thread owns the stamp, initialized pointer
+            // array and disjoint count. An empty list may have no backing store.
+            let seen = unsafe { *stamp };
+            if seen != self.frame && self.capacity > 0 {
                 unsafe {
-                    *self.visible.add(used as usize) = entity;
-                    *self.count = used + 1;
-                    *stamp = self.frame;
+                    let list = core::slice::from_raw_parts_mut(self.visible, self.capacity as usize);
+                    crate::cl_visible::append(list, &mut *self.count, || {
+                        // A rejected entity must remain eligible in another leaf.
+                        *stamp = self.frame;
+                        entity
+                    });
                 }
             }
             link = next;

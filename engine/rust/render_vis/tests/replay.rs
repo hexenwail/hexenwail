@@ -4,6 +4,8 @@
 // this level so the tests can populate its private, offset-driven ABI records.
 #[path = "../../src/brush_types.rs"]
 pub mod brush_types;
+#[path = "../../src/cl_visible.rs"]
+mod cl_visible;
 include!("../../src/render_vis.rs");
 
 use std::{cell::Cell, mem::{offset_of, size_of, zeroed}};
@@ -612,6 +614,18 @@ fn opaque_leaf_keeps_entities_and_restores_marks_for_other_passes() {
         w.count = &raw mut count;
         w.capacity = 1;
         w.stamp = offset_of!(Entity, stamp);
+        // A full pass must not mark this entity seen. Retry the same leaf
+        // with room in the same frame, then check duplicate suppression.
+        w.frame = 1;
+        count = 1;
+        assert!(w.leaf(&raw mut leaf, false).is_ok());
+        assert_eq!((count, entity.stamp, visible), (1, 0, ptr::null_mut()));
+        count = 0;
+        assert!(w.leaf(&raw mut leaf, false).is_ok());
+        assert_eq!((count, entity.stamp, visible), (1, w.frame, fragment.entity));
+        count = 0;
+        assert!(w.leaf(&raw mut leaf, false).is_ok());
+        assert_eq!(count, 0);
         let mut gl: Gl = zeroed();
         let planes = zeroed();
         let mut bad = 0;
