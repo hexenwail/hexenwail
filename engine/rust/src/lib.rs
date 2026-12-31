@@ -310,6 +310,9 @@ pub(crate) mod libc_ffi {
         pub fn NET_CanSendMessage(sock: *mut u8) -> c_int;
         pub fn SCR_LoadingTick();
         pub fn Host_TryPrecacheSound(name: *const c_char, out: *mut *mut u8) -> c_int;
+        pub fn Host_ClearMemory();
+        pub fn Host_RecordError(message: *const c_char);
+        pub fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
@@ -591,7 +594,7 @@ pub mod vm_callback {
     pub unsafe fn host_error(message: *const c_char) -> VmResult<()> {
         #[cfg(feature = "vm_callbacks")]
         {
-            extern "C" { fn Host_RecordError(message: *const c_char); }
+            use crate::libc_ffi::Host_RecordError;
             // SAFETY: the host copies the message before returning.
             unsafe { Host_RecordError(message) };
             Err(Cancelled)
