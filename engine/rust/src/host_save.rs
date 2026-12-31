@@ -870,12 +870,12 @@ mod stream {
             fn CL_EstablishConnection(name: *const c_char);
             #[cfg(not(feature = "engine_storage"))]
             fn Host_Reconnect_f();
-            #[cfg(not(feature = "strlcpy"))]
-            fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
             fn Key_SetDest(dest: c_int);
             fn SB_SetSelectedArtifact(id: c_int);
         }
         use crate::libc_ffi::q_snprintf;
+        #[cfg(not(feature = "strlcpy"))]
+        use crate::libc_ffi::q_strlcpy;
         extern "C" {
             #[cfg(not(feature = "cmd"))]
             static mut cmd_source: c_int;
