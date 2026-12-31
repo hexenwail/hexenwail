@@ -1189,7 +1189,6 @@ extern "C" {
     fn SvMainHw_DefLosses() -> f32;
     fn SvMainHw_AttLosses() -> f32;
 
-    fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
     fn sprintf(str: *mut c_char, format: *const c_char, ...) -> c_int;
 
     // H2
@@ -1266,7 +1265,7 @@ extern "C" {
 use crate::CFile;
 
 pub use crate::NetAdrC;
-use crate::libc_ffi::{atoi, fclose, q_strcasecmp, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, q_snprintf, q_strcasecmp, strcmp, strlen};
 use crate::c_rand as rand;
 
 /// sv_main.c's `char newname[80]`.

@@ -310,13 +310,12 @@ extern "C" {
     fn Mod_ClearAll();
     fn Mod_ForName(name: *const c_char, crash: c_int) -> *mut u8;
     fn Mod_LeafPVS(leaf: *mut u8, model: *mut u8) -> *mut u8;
-    fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
     #[cfg(feature = "vm_callbacks")]
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
 }
-use crate::libc_ffi::{memset, strcmp};
+use crate::libc_ffi::{memset, q_snprintf, strcmp};
 
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
