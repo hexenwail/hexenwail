@@ -38,6 +38,7 @@ extern "C" {
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
+use crate::libc_ffi::SDL_GetError;
 
 #[cfg(feature = "cfgfile")]
 use crate::cfgfile::{CFG_CloseConfig, CFG_OpenConfig, CFG_ReadCvars};
@@ -52,7 +53,6 @@ extern "C" {
     fn SDL_InitSubSystem(flags: u32) -> bool;
     fn SDL_QuitSubSystem(flags: u32);
     fn SDL_WasInit(flags: u32) -> u32;
-    fn SDL_GetError() -> Text;
     fn SDL_free(ptr: *mut c_void);
     fn SDL_GetGamepads(count: *mut i32) -> *mut u32;
     fn SDL_GetGamepadNameForID(id: u32) -> Text;
