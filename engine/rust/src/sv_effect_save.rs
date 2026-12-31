@@ -402,7 +402,7 @@ mod codec {
         let Some(total) = input.count() else {
             return FileStatus::MissingCount.at(-1);
         };
-        if total < 0 || total > f.max_effects {
+        if !(0..=Table::CAPACITY).contains(&total) {
             return FileStatus::BadCount.at(-1);
         }
         for _ in 0..total {

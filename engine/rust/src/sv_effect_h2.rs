@@ -157,7 +157,6 @@ use crate::sizebuf::SizeBufC;
 struct TargetFacts {
     effects: *mut u8,
     effect_size: usize,
-    max_effects: c_int,
     max_lightstyles: c_int,
     kind: Field<c_int>,
     expire_time: Field<c_float>,

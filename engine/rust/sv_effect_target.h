@@ -11,6 +11,23 @@ _Static_assert (OFS_RETURN == 1 && OFS_PARM0 == 4 && OFS_PARM1 == 7 && OFS_PARM2
 		OFS_PARM3 == 13 && OFS_PARM4 == 16 && OFS_PARM5 == 19 && OFS_PARM6 == 22 &&
 		OFS_PARM7 == 25, "QuakeC parameter offsets");
 
+/* Shared by sv_effect_wire.rs and sv_effect_kinds.rs on both servers. */
+_Static_assert (MAX_EFFECTS == 256, "effect slots fit the byte index on the wire");
+_Static_assert (CE_RAIN == 1 && CE_FOUNTAIN == 2 && CE_QUAKE == 3 && CE_WHITE_SMOKE == 4 &&
+		CE_BLUESPARK == 5 && CE_YELLOWSPARK == 6 && CE_SM_CIRCLE_EXP == 7 &&
+		CE_BG_CIRCLE_EXP == 8 && CE_SM_WHITE_FLASH == 9 && CE_WHITE_FLASH == 10 &&
+		CE_YELLOWRED_FLASH == 11 && CE_BLUE_FLASH == 12 && CE_SM_BLUE_FLASH == 13 &&
+		CE_RED_FLASH == 14 && CE_SM_EXPLOSION == 15 && CE_LG_EXPLOSION == 16 &&
+		CE_FLOOR_EXPLOSION == 17 && CE_RIDER_DEATH == 18 && CE_BLUE_EXPLOSION == 19 &&
+		CE_GREEN_SMOKE == 20 && CE_GREY_SMOKE == 21 && CE_RED_SMOKE == 22 &&
+		CE_SLOW_WHITE_SMOKE == 23 && CE_REDSPARK == 24 && CE_GREENSPARK == 25 &&
+		CE_TELESMK1 == 26 && CE_TELESMK2 == 27 && CE_ICEHIT == 28 && CE_MEDUSA_HIT == 29 &&
+		CE_MEZZO_REFLECT == 30 && CE_FLOOR_EXPLOSION2 == 31 && CE_XBOW_EXPLOSION == 32 &&
+		CE_NEW_EXPLOSION == 33 && CE_MAGIC_MISSILE_EXPLOSION == 34 && CE_GHOST == 35 &&
+		CE_BONE_EXPLOSION == 36 && CE_REDCLOUD == 37 && CE_TELEPORTERPUFFS == 38 &&
+		CE_TELEPORTERBODY == 39 && CE_BONESHARD == 40 && CE_BONESHRAPNEL == 41,
+		"Hexen II effect numbers");
+
 typedef enum {
 	SV_EFFECT_OK,
 	SV_EFFECT_FULL,

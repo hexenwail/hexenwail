@@ -63,20 +63,6 @@ extern cvar_t sv_ce_scale;
 
 /* sv_effect_hw.rs matches on these numbers: the effect types are wire values
  * the client switches on, so a change here is a protocol change. */
-_Static_assert (CE_RAIN == 1 && CE_FOUNTAIN == 2 && CE_QUAKE == 3 && CE_WHITE_SMOKE == 4 &&
-		CE_BLUESPARK == 5 && CE_YELLOWSPARK == 6 && CE_SM_CIRCLE_EXP == 7 &&
-		CE_BG_CIRCLE_EXP == 8 && CE_SM_WHITE_FLASH == 9 && CE_WHITE_FLASH == 10 &&
-		CE_YELLOWRED_FLASH == 11 && CE_BLUE_FLASH == 12 && CE_SM_BLUE_FLASH == 13 &&
-		CE_RED_FLASH == 14 && CE_SM_EXPLOSION == 15 && CE_LG_EXPLOSION == 16 &&
-		CE_FLOOR_EXPLOSION == 17 && CE_RIDER_DEATH == 18 && CE_BLUE_EXPLOSION == 19 &&
-		CE_GREEN_SMOKE == 20 && CE_GREY_SMOKE == 21 && CE_RED_SMOKE == 22 &&
-		CE_SLOW_WHITE_SMOKE == 23 && CE_REDSPARK == 24 && CE_GREENSPARK == 25 &&
-		CE_TELESMK1 == 26 && CE_TELESMK2 == 27 && CE_ICEHIT == 28 && CE_MEDUSA_HIT == 29 &&
-		CE_MEZZO_REFLECT == 30 && CE_FLOOR_EXPLOSION2 == 31 && CE_XBOW_EXPLOSION == 32 &&
-		CE_NEW_EXPLOSION == 33 && CE_MAGIC_MISSILE_EXPLOSION == 34 && CE_GHOST == 35 &&
-		CE_BONE_EXPLOSION == 36 && CE_REDCLOUD == 37 && CE_TELEPORTERPUFFS == 38 &&
-		CE_TELEPORTERBODY == 39 && CE_BONESHARD == 40 && CE_BONESHRAPNEL == 41,
-		"Hexen II effect numbers");
 _Static_assert (CE_HWMISSILESTAR == 42 && CE_HWEIDOLONSTAR == 43 && CE_HWSHEEPINATOR == 44 &&
 		CE_TRIPMINE == 45 && CE_HWBONEBALL == 46 && CE_HWRAVENSTAFF == 47 &&
 		CE_TRIPMINESTILL == 48 && CE_SCARABCHAIN == 49 && CE_SM_EXPLOSION2 == 50 &&
@@ -88,7 +74,6 @@ _Static_assert (CE_RIPPLE == 56 && CE_BLDRN_EXPL == 57 && CE_ACID_MUZZFL == 58 &
 		CE_BOMB == 67 && CE_BRN_BOUNCE == 68 && CE_LSHOCK == 69 && CE_FLAMEWALL == 70 &&
 		CE_FLAMEWALL2 == 71 && CE_FLOOR_EXPLOSION3 == 72 && CE_ONFIRE == 73 &&
 		CE_FLAMESTREAM == 74, "mission pack effect numbers");
-_Static_assert (MAX_EFFECTS == 256, "effect slots fit the byte index on the wire");
 _Static_assert (sizeof (((struct EffectT *) 0)->type) == sizeof (int) &&
 		sizeof (((struct EffectT *) 0)->expire_time) == sizeof (float) &&
 		sizeof (((struct EffectT *) 0)->client_list) == sizeof (unsigned int),
@@ -121,7 +106,7 @@ const struct {
 	size_t		xbow_origin, xbow_angle, xbow_vel, xbow_activebolts, xbow_turnedbolts;
 	size_t		xbow_bolts, xbow_randseed;
 	size_t		bubble_offset, bubble_owner, bubble_count;
-	int		max_effects, start_effect, multieffect, pvs_r, all_r;
+	int		start_effect, multieffect, pvs_r, all_r;
 } SvEffectHw_TargetFacts = {
 	(byte *) sv.Effects, sizeof (struct EffectT), &sv.multicast, &sv.time, &sv.num_edicts,
 	&sv.edicts, &pr_globals, &sv_ce_scale.value,
@@ -142,5 +127,5 @@ const struct {
 	EF(ef.Xbow.origin), EF(ef.Xbow.angle), EF(ef.Xbow.vel), EF(ef.Xbow.activebolts),
 	EF(ef.Xbow.turnedbolts), EF(ef.Xbow.bolts), EF(ef.Xbow.randseed),
 	EF(ef.Bubble.offset), EF(ef.Bubble.owner), EF(ef.Bubble.count),
-	MAX_EFFECTS, svc_start_effect, svc_multieffect, MULTICAST_PVS_R, MULTICAST_ALL_R
+	svc_start_effect, svc_multieffect, MULTICAST_PVS_R, MULTICAST_ALL_R
 };

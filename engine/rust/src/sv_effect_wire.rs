@@ -66,6 +66,9 @@ impl Effect {
 pub(super) struct Table(*mut u8);
 
 impl Table {
+    // Both adapters check MAX_EFFECTS against the full byte index range.
+    pub(super) const CAPACITY: c_int = u8::MAX as c_int + 1;
+
     /// # Safety
     /// The server thread serializes access to the initialized, writable
     /// MAX_EFFECTS table for the lifetime of this handle and its slots.
@@ -75,8 +78,8 @@ impl Table {
 
     pub(super) fn clear(self) {
         let f = facts();
-        // SAFETY: the target exports sizeof(EffectT) and the exact array count.
-        unsafe { ptr::write_bytes(self.0, 0, f.max_effects as usize * f.effect_size) }
+        // SAFETY: the target exports the slot stride and checks the array bound.
+        unsafe { ptr::write_bytes(self.0, 0, Self::CAPACITY as usize * f.effect_size) }
     }
 
     /// # Safety
@@ -88,8 +91,7 @@ impl Table {
     }
 
     pub(super) fn get(self, idx: c_int) -> Option<Effect> {
-        let f = facts();
-        if idx < 0 || idx >= f.max_effects {
+        if !(0..Self::CAPACITY).contains(&idx) {
             return None;
         }
         // SAFETY: both bounds checked above, including for savegame indices.
@@ -98,7 +100,7 @@ impl Table {
 
     pub(super) fn iter(self) -> impl Iterator<Item = (c_int, Effect)> {
         // SAFETY: the range enumerates exactly the target table.
-        (0..facts().max_effects).map(move |idx| (idx, unsafe { self.slot(idx) }))
+        (0..Self::CAPACITY).map(move |idx| (idx, unsafe { self.slot(idx) }))
     }
 }
 

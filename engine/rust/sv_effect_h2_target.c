@@ -31,7 +31,7 @@ _Static_assert (sizeof (((struct EffectT *) 0)->ef.Chunk.type) == 1 &&
 typedef struct {
 	byte		*effects;
 	size_t		effect_size;
-	int		max_effects, max_lightstyles;
+	int		max_lightstyles;
 	size_t		e_type, e_expire_time;
 	size_t		rain_min_org, rain_max_org, rain_e_size, rain_dir, rain_next_time;
 	size_t		rain_wait, rain_color, rain_count, rain_flags;
@@ -60,7 +60,7 @@ typedef struct {
 extern cvar_t	sv_ce_scale, sv_ce_max_size;
 
 const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
-	(byte *) sv.Effects, sizeof (struct EffectT), MAX_EFFECTS, MAX_LIGHTSTYLES,
+	(byte *) sv.Effects, sizeof (struct EffectT), MAX_LIGHTSTYLES,
 	EF(type), EF(expire_time),
 	EF(ef.Rain.min_org), EF(ef.Rain.max_org), EF(ef.Rain.e_size), EF(ef.Rain.dir),
 	EF(ef.Rain.next_time), EF(ef.Rain.wait), EF(ef.Rain.color), EF(ef.Rain.count),

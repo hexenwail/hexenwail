@@ -211,7 +211,6 @@ struct TargetFacts {
     bubble_offset: Field<Vec3>,
     bubble_owner: Field<c_int>,
     bubble_count: Field<c_int>,
-    max_effects: c_int,
     start_effect: c_int,
     multieffect: c_int,
     pvs_r: c_int,
