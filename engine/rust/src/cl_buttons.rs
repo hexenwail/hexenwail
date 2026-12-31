@@ -25,8 +25,8 @@ extern "C" {
 }
 use core::ffi::c_char;
 
+use crate::libc_ffi::atoi;
 extern "C" {
-    fn atoi(text: *const c_char) -> i32;
     fn CON_Printf(flags: u32, format: *const c_char, ...);
     fn Key_GetDest() -> i32;
     fn V_StartPitchDrift();
