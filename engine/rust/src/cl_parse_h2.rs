@@ -3344,6 +3344,30 @@ unsafe fn inventory_changed(statusbar: bool, inventory: bool) -> i32 {
     0
 }
 
+// Build numeric reports backwards in the final buffer, including the NUL.
+#[forbid(unsafe_code)]
+fn numeric_report<'a>(text: &'a mut [u8; 160], fields: &[(&[u8], i32)], tail: &[u8]) -> &'a [u8] {
+    let mut start = text.len() - 1;
+    text[start] = 0;
+    start -= tail.len();
+    text[start..start + tail.len()].copy_from_slice(tail);
+    for &(label, number) in fields.iter().rev() {
+        let digits = crate::packet_error::prepend_decimal(&mut text[..start], number);
+        start = digits - label.len();
+        text[start..digits].copy_from_slice(label);
+    }
+    &text[start..]
+}
+
+macro_rules! numbers {
+    ($sink:ident, $(($label:expr, $value:expr)),+; $tail:expr) => {{
+        let mut text = [0; 160];
+        let line = numeric_report(&mut text, &[$(($label, $value)),+], $tail);
+        // SAFETY: the checked sink consumes this terminated stack slice synchronously.
+        checked!(unsafe { $sink(line.as_ptr().cast()) });
+    }};
+}
+
 // The longest field is the 127-byte mod name, plus its label.
 macro_rules! report {
     ($sink:ident, $format:expr, $($arg:expr),+) => {{
@@ -3358,25 +3382,26 @@ macro_rules! report {
 
 #[cfg(feature = "cl_hw_serverdata")]
 pub(crate) fn unknown_tent(wire: i32) -> i32 {
-    report!(Host_TryPacketDebug, c"HexenWorld temp entity %d is not a HexenWorld type\n", wire);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld temp entity ", wire); b" is not a HexenWorld type\n");
     -1 // Unknown payload width: stop without consuming the next byte.
 }
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 pub(crate) fn tent_size_warning(wire: i32, consumed: i32, size: i32) -> i32 {
-    report!(Host_TryPacketDebug, c"HexenWorld temp entity %d read %d bytes, expected %d\n", wire, consumed, size);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld temp entity ", wire), (b" read ", consumed),
+        (b" bytes, expected ", size); b"\n");
     0
 }
 
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
 pub(crate) fn tent_trace(wire: i32, allocs: i32, streams: i32) -> i32 {
-    report!(Host_TryPacketDebug, c"HW tent %d: alloc'd %d, streams %d\n", wire, allocs, streams);
+    numbers!(Host_TryPacketDebug, (b"HW tent ", wire), (b": alloc'd ", allocs), (b", streams ", streams); b"\n");
     0
 }
 
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn unknown_hw_service(command: i32) -> i32 {
-    report!(Host_TryPacketDebug, c"HexenWorld server message %d awaits state adapter.\n", command);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld server message ", command); b" awaits state adapter.\n");
     -1
 }
 
@@ -3483,9 +3508,10 @@ pub(crate) unsafe fn report_start_effect(wire: u8, known: bool) -> i32 {
     // SAFETY: mark this type before entering either checked print callback.
     if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
     if known {
-        report!(Host_TryPacketDebug, c"HexenWorld: start_effect type %d consumed but not drawn\n", wire as i32);
+        numbers!(Host_TryPacketDebug, (b"HexenWorld: start_effect type ", wire as i32); b" consumed but not drawn\n");
     } else {
-        report!(Host_TryPacketPrint, c"HexenWorld: no payload layout for start_effect type %d, dropping the rest of the packet\n", wire as i32);
+        numbers!(Host_TryPacketPrint, (b"HexenWorld: no payload layout for start_effect type ", wire as i32);
+            b", dropping the rest of the packet\n");
     }
     0
 }
@@ -3497,7 +3523,8 @@ pub(crate) unsafe fn report_unknown_volley(wire: u8) -> i32 {
     static mut REPORTED: [u32; 8] = [0; 8];
     // SAFETY: finish marking this type before calling the checked printer.
     if unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } {
-        report!(Host_TryPacketPrint, c"HexenWorld: multieffect type %d is not a HexenWorld type, dropping the rest of the packet\n", wire as i32);
+        numbers!(Host_TryPacketPrint, (b"HexenWorld: multieffect type ", wire as i32);
+            b" is not a HexenWorld type, dropping the rest of the packet\n");
     }
     0
 }
@@ -3509,7 +3536,7 @@ pub(crate) unsafe fn report_ignored_update(wire: u8) -> i32 {
     static mut REPORTED: [u32; 8] = [0; 8];
     // SAFETY: update and volley reports have independent histories.
     if !unsafe { first_effect_report(&mut *(&raw mut REPORTED), wire) } { return 0; }
-    report!(Host_TryPacketDebug, c"HexenWorld: update_effect type %d carries no payload, ignored\n", wire as i32);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld: update_effect type ", wire as i32); b" carries no payload, ignored\n");
     0
 }
 
@@ -3717,11 +3744,11 @@ unsafe fn hw_static() -> i32 {
     // SAFETY: Only this reader can have raised the sticky error.
     if unsafe { msg_badread } != 0 { return 0; }
     if !(0..MODELS).contains(&state.model) {
-        report!(Host_TryPacketPrint, c"HexenWorld static has bad model index %d\n", state.model);
+        numbers!(Host_TryPacketPrint, (b"HexenWorld static has bad model index ", state.model); b"\n");
         return 0;
     }
-    report!(Host_TryPacketDebug, c"HexenWorld static %d: model %d frame %d scale %d\n",
-            slot + 1, state.model, state.frame, state.scale);
+    numbers!(Host_TryPacketDebug, (b"HexenWorld static ", slot + 1), (b": model ", state.model),
+        (b" frame ", state.frame), (b" scale ", state.scale); b"\n");
     // SAFETY: The fixed pool survives the diagnostic. Activation rechecks the
     // model index in the live record before dispatching to the renderer.
     unsafe { activate_static(e, true) }
@@ -3746,7 +3773,7 @@ unsafe fn load_sound(name: *const c_char, index: i32, total: i32) -> i32 {
         // SAFETY: A checked host error consumes the literal synchronously.
         return unsafe { Host_PacketError(Disposition::Drop, c"Invalid sound precache index".as_ptr()) };
     }
-    report!(Host_TryLoadingStatus, c"Precaching sounds %d/%d", index, total);
+    numbers!(Host_TryLoadingStatus, (b"Precaching sounds ", index), (b"/", total); b"");
     invoke!(SCR_LoadingTick);
     // SAFETY: Resolve the bounded output after loading callbacks. The host
     // consumes the name and writes only this slot during the call.
@@ -3794,7 +3821,7 @@ unsafe fn load_world(map: *const c_char, name: *const c_char, out: *mut Model) -
 /// # Safety
 /// Run on the client thread with synchronous loading-status callbacks.
 unsafe fn model_status(index: i32, total: i32) -> i32 {
-    report!(Host_TryLoadingStatus, c"Precaching models %d/%d", index, total);
+    numbers!(Host_TryLoadingStatus, (b"Precaching models ", index), (b"/", total); b"");
     // SAFETY: The status call returned before the synchronous loading tick.
     unsafe { Cmd_TryInvoke(SCR_LoadingTick) }
 }
@@ -4135,8 +4162,10 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
                 unsafe { CL_RecalcView(); }
             }
             ModName => report!(Host_TryPacketDebug, c"Server gamedir: %s\n", F.mod_name),
-            BadSoundIndex => report!(Host_TryPacketDebug, c"CL_ParseStartSoundPacket: sound_num %i out of range\n", packet.sound.index),
-            BadStaticSound => report!(Host_TryPacketDebug, c"CL_ParseStaticSound: sound_num %i out of range\n", packet.sound.index),
+            BadSoundIndex => numbers!(Host_TryPacketDebug,
+                (b"CL_ParseStartSoundPacket: sound_num ", packet.sound.index); b" out of range\n"),
+            BadStaticSound => numbers!(Host_TryPacketDebug,
+                (b"CL_ParseStaticSound: sound_num ", packet.sound.index); b" out of range\n"),
             // SAFETY: The validated player entity maps to its zero-based GL slot.
             Skin => checked!(unsafe { Host_TryPlayerSkin(packet.num - 1) }),
             // SAFETY: Artifact IDs are bounded by the shared inventory decoder.
@@ -4144,14 +4173,16 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             BeginInfo => {
                 // SAFETY: The live server controls are read before each callback.
                 if unsafe { *F.active } == 0 { checked!(unsafe { Host_TryResetMapReport() }); }
-                report!(Host_TryPacketTrace, c"Server info: %d bytes, offset %d\n", net_message.cursize, msg_readcount);
+                // SAFETY: snapshot both live reader counters before the checked trace.
+                let (size, offset) = unsafe { (net_message.cursize, msg_readcount) };
+                numbers!(Host_TryPacketTrace, (b"Server info: ", size), (b" bytes, offset ", offset); b"\n");
                 // SAFETY: The host report may have changed playback.
                 if unsafe { *F.playback } != 0 { invoke!(SCR_BeginLoadingPlaque); }
                 invoke!(CL_ClearState);
             }
             WorldName => report!(Host_TryPacketMap, c"World model: %s\n", packet.s),
-            Report => report!(Host_TryPacketMap, c"Precache: %d/%d models, %d/%d sounds\n",
-                packet.models - 1, MODELS - 1, packet.sounds - 1, packet.x - 1),
+            Report => numbers!(Host_TryPacketMap, (b"Precache: ", packet.models - 1),
+                (b"/", MODELS - 1), (b" models, ", packet.sounds - 1), (b"/", packet.x - 1); b" sounds\n"),
             // SAFETY: H2 signon owns the class slots and the active model cache.
             PlayerModels => checked!(unsafe { refresh_player_models(false) }),
             FinishInfo => {

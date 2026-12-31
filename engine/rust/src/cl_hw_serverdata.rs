@@ -11,7 +11,7 @@ use core::ffi::{c_char, c_int};
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
-use crate::packet_error::{Disposition, Host_PacketError};
+use crate::packet_error::{prepend_decimal, Disposition, Host_PacketError};
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -600,25 +600,6 @@ pub unsafe extern "C" fn HWCL_ForwardCommand(text: *const c_char) -> c_int {
 
 fn color_components(packed: c_int) -> (c_int, c_int) {
     ((packed >> 4) & 15, packed & 15)
-}
-
-// Build from the terminator back so even INT_MIN needs no scratch copy.
-#[forbid(unsafe_code)]
-fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
-    let value = value.into();
-    let mut start = dst.len();
-    let mut n = value.unsigned_abs();
-    loop {
-        start -= 1;
-        dst[start] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 { break; }
-    }
-    if value < 0 {
-        start -= 1;
-        dst[start] = b'-';
-    }
-    start
 }
 
 /// # Safety
