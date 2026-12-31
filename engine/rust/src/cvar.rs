@@ -302,9 +302,7 @@ extern "C" {
 use crate::strlcpy::q_strlcpy;
 #[cfg(feature = "cvar")]
 #[cfg(not(feature = "strlcpy"))]
-extern "C" {
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcpy;
 #[cfg(feature = "cvar")]
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
 use crate::zone::{Z_Free, Z_Malloc, Z_Strdup};
@@ -330,7 +328,6 @@ extern "C" {
     /// `FILE *` is opaque here; the pointer is passed straight to fprintf.
     fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
 }
-
 //============================================================================
 // the ported state
 //============================================================================
