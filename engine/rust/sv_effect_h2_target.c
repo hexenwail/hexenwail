@@ -54,7 +54,6 @@ typedef struct {
 	qboolean	*js_protocol19;
 	float		**pr_globals;
 	float		*ce_scale, *ce_max_size;
-	int		ofs_return, ofs_parm[8];
 	int		msg_start_effect, raven_111, raven_112;
 } sv_effect_h2_facts_t;
 
@@ -84,8 +83,6 @@ const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
 	&sv_protocol, &svs.js_protocol19,
 	&pr_globals,
 	&sv_ce_scale.value, &sv_ce_max_size.value,
-	OFS_RETURN,
-	{ OFS_PARM0, OFS_PARM1, OFS_PARM2, OFS_PARM3, OFS_PARM4, OFS_PARM5, OFS_PARM6, OFS_PARM7 },
 	svc_start_effect, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112
 };
 

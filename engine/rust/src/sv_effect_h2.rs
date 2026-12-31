@@ -211,8 +211,6 @@ struct TargetFacts {
     globals: *mut *mut c_float,
     ce_scale: *mut c_float,
     ce_max_size: *mut c_float,
-    ofs_return: c_int,
-    ofs_parm: [c_int; 8],
     msg_start_effect: c_int,
     raven_111: c_int,
     raven_112: c_int,
@@ -453,15 +451,6 @@ mod logic {
             input.scan_frame(e)
         }
     }
-}
-
-#[inline(always)]
-fn parm_offset(n: usize) -> usize {
-    facts().ofs_parm[n] as usize
-}
-
-fn return_offset() -> usize {
-    facts().ofs_return as usize
 }
 
 fn protocol() -> c_int {

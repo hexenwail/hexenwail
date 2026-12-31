@@ -88,9 +88,6 @@ _Static_assert (CE_RIPPLE == 56 && CE_BLDRN_EXPL == 57 && CE_ACID_MUZZFL == 58 &
 		CE_BOMB == 67 && CE_BRN_BOUNCE == 68 && CE_LSHOCK == 69 && CE_FLAMEWALL == 70 &&
 		CE_FLAMEWALL2 == 71 && CE_FLOOR_EXPLOSION3 == 72 && CE_ONFIRE == 73 &&
 		CE_FLAMESTREAM == 74, "mission pack effect numbers");
-_Static_assert (OFS_RETURN == 1 && OFS_PARM0 == 4 && OFS_PARM1 == 7 && OFS_PARM2 == 10 &&
-		OFS_PARM3 == 13 && OFS_PARM4 == 16 && OFS_PARM5 == 19 && OFS_PARM6 == 22 &&
-		OFS_PARM7 == 25, "QuakeC parameter offsets");
 _Static_assert (MAX_EFFECTS == 256, "effect slots fit the byte index on the wire");
 _Static_assert (sizeof (((struct EffectT *) 0)->type) == sizeof (int) &&
 		sizeof (((struct EffectT *) 0)->expire_time) == sizeof (float) &&

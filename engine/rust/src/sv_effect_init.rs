@@ -6,12 +6,16 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// Each server supplies its own QuakeC parameter offsets and expiry arithmetic.
+// Both servers use the same QuakeC call layout but different expiry arithmetic.
 // It publishes the type and return value only after accepting the parameters.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::*;
+
+// Word offsets in pr_globals, checked by sv_effect_target.h for both targets.
+const OFS_RETURN: usize = 1;
+const OFS_PARM: [usize; 8] = [4, 7, 10, 13, 16, 19, 22, 25];
 
 /// Returned to sv_effect_target.h, never delivered from a Rust effect frame.
 #[must_use]
@@ -38,8 +42,8 @@ impl Params {
 
     #[inline(always)]
     fn parm(self, n: usize) -> *mut c_float {
-        let offset = parm_offset(n);
-        // SAFETY: the target's eight offsets index the VM guaranteed by new.
+        let offset = OFS_PARM[n];
+        // SAFETY: the selected three-word slot is initialized by new's contract.
         unsafe { (*self.0).add(offset) }
     }
 
@@ -60,9 +64,8 @@ impl Params {
     }
 
     pub(super) fn result(self, value: c_float) {
-        let offset = return_offset();
         // SAFETY: OFS_RETURN is writable in the current globals, reloaded here.
-        unsafe { *(*self.0).add(offset) = value }
+        unsafe { *(*self.0).add(OFS_RETURN) = value }
     }
 }
 

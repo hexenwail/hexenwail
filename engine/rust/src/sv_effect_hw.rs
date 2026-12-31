@@ -281,17 +281,6 @@ const CE_FLOOR_EXPLOSION3: c_int = 72;
 const CE_ONFIRE: c_int = 73;
 const CE_FLAMESTREAM: c_int = 74;
 
-// pr_comp.h; sv_effect_hw_target.c asserts them.
-const OFS_RETURN: usize = 1;
-const OFS_PARM0: usize = 4;
-const OFS_PARM1: usize = 7;
-const OFS_PARM2: usize = 10;
-const OFS_PARM3: usize = 13;
-const OFS_PARM4: usize = 16;
-const OFS_PARM5: usize = 19;
-const OFS_PARM6: usize = 22;
-const OFS_PARM7: usize = 25;
-
 macro_rules! smoke_qc {
     () => {
         common_smoke_qc!() | CE_RIPPLE
@@ -331,18 +320,6 @@ fn facts() -> &'static TargetFacts {
     // SAFETY: the matching target exports this immutable repr(C) table for
     // the process lifetime. Its pointers do not borrow any mutable storage.
     unsafe { &SvEffectHw_TargetFacts }
-}
-
-#[inline(always)]
-fn parm_offset(n: usize) -> usize {
-    const OFFSETS: [usize; 8] = [
-        OFS_PARM0, OFS_PARM1, OFS_PARM2, OFS_PARM3, OFS_PARM4, OFS_PARM5, OFS_PARM6, OFS_PARM7,
-    ];
-    OFFSETS[n]
-}
-
-fn return_offset() -> usize {
-    OFS_RETURN
 }
 
 #[path = "sv_effect_init.rs"]

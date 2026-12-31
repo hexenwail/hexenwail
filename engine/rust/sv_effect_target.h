@@ -7,6 +7,10 @@
 #ifndef SV_EFFECT_TARGET_H
 #define SV_EFFECT_TARGET_H
 
+_Static_assert (OFS_RETURN == 1 && OFS_PARM0 == 4 && OFS_PARM1 == 7 && OFS_PARM2 == 10 &&
+		OFS_PARM3 == 13 && OFS_PARM4 == 16 && OFS_PARM5 == 19 && OFS_PARM6 == 22 &&
+		OFS_PARM7 == 25, "QuakeC parameter offsets");
+
 typedef enum {
 	SV_EFFECT_OK,
 	SV_EFFECT_FULL,
