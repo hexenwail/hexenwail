@@ -37,9 +37,7 @@ extern "C" {
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
-extern "C" {
-    fn q_strlcpy(dst: *mut c_char, src: Text, len: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcpy;
 
 #[cfg(feature = "cfgfile")]
 use crate::cfgfile::{CFG_CloseConfig, CFG_OpenConfig, CFG_ReadCvars};
