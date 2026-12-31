@@ -11,8 +11,7 @@
 
 use core::ffi::c_int;
 
-// Only 1..=41 have the same numbers. The patterns below also use mission
-// pack names, which resolve to each server's own constants at the match.
+// Only 1..=41 have the same numbers on both servers.
 pub(super) const CE_RAIN: c_int = 1;
 pub(super) const CE_FOUNTAIN: c_int = 2;
 pub(super) const CE_QUAKE: c_int = 3;
@@ -54,6 +53,31 @@ pub(super) const CE_TELEPORTERPUFFS: c_int = 38;
 pub(super) const CE_TELEPORTERBODY: c_int = 39;
 pub(super) const CE_BONESHARD: c_int = 40;
 pub(super) const CE_BONESHRAPNEL: c_int = 41;
+
+// The mission pack reused names but not numbers. In particular, HW moved
+// FLAMESTREAM to the end and has no CHUNK, so there is no uniform offset.
+const fn mission_id(h2: c_int, hw: c_int) -> c_int {
+    if cfg!(feature = "sv_effect_hw") { hw } else { h2 }
+}
+
+pub(super) const CE_FLAMESTREAM: c_int = mission_id(42, 74);
+pub(super) const CE_BLDRN_EXPL: c_int = mission_id(45, 57);
+pub(super) const CE_ACID_MUZZFL: c_int = mission_id(46, 58);
+pub(super) const CE_ACID_HIT: c_int = mission_id(47, 59);
+pub(super) const CE_FIREWALL_SMALL: c_int = mission_id(48, 60);
+pub(super) const CE_FIREWALL_MEDIUM: c_int = mission_id(49, 61);
+pub(super) const CE_FIREWALL_LARGE: c_int = mission_id(50, 62);
+pub(super) const CE_LBALL_EXPL: c_int = mission_id(51, 63);
+pub(super) const CE_ACID_SPLAT: c_int = mission_id(52, 64);
+pub(super) const CE_ACID_EXPL: c_int = mission_id(53, 65);
+pub(super) const CE_FBOOM: c_int = mission_id(54, 66);
+pub(super) const CE_BOMB: c_int = mission_id(56, 67);
+pub(super) const CE_BRN_BOUNCE: c_int = mission_id(57, 68);
+pub(super) const CE_LSHOCK: c_int = mission_id(58, 69);
+pub(super) const CE_FLAMEWALL: c_int = mission_id(59, 70);
+pub(super) const CE_FLAMEWALL2: c_int = mission_id(60, 71);
+pub(super) const CE_FLOOR_EXPLOSION3: c_int = mission_id(61, 72);
+pub(super) const CE_ONFIRE: c_int = mission_id(62, 73);
 
 /// QC supplies the frame length. HW adds its ripple to this group.
 macro_rules! common_smoke_qc {

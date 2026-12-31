@@ -111,12 +111,13 @@ derived_map() {
 	engine/rust/src/server_client_h2.rs       engine/hexen2/server.h
 	engine/rust/src/server_client_h2.rs       engine/hexen2/protocol.h
 	engine/rust/src/server_client_h2.rs       engine/hexen2/quakeinc.h
-	engine/rust/src/server_client_h2.rs       engine/hexen2/progdefs.h
+	engine/rust/src/server_client_h2.rs       engine/h2shared/sv_globals.h
 	engine/rust/src/net_dispatch_h2.rs        engine/rust/net_dispatch_h2/tests/net_dispatch_original.c
 	engine/rust/src/net_lifecycle_h2.rs       engine/rust/net_lifecycle_h2/tests/original.c
 	engine/rust/src/net_loop_h2.rs           engine/hexen2/net_loop.c
 	engine/rust/src/net_udp_h2.rs            engine/hexen2/net_udp.c
 	engine/rust/src/net_udp_h2.rs           engine/hexen2/net_wins.c
+	engine/rust/src/host_args.rs             engine/h2shared/host_state.h
 	engine/rust/src/net_udp_socket.rs        engine/hexen2/net_udp.c
 	engine/rust/src/net_udp_socket.rs        engine/hexenworld/shared/net_udp.c
 	engine/rust/src/net_udp_hw.rs        engine/hexenworld/shared/net_udp.c
@@ -167,6 +168,7 @@ derived_map() {
 	engine/rust/src/cl_clock.rs             engine/hexen2/view.notice
 	engine/rust/src/cl_parse_h2.rs          engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_parse_h2.rs          engine/hexen2/sbar.c
+	engine/rust/src/game_rules.rs           engine/hexen2/sbar.c
 	engine/rust/src/cl_colors.rs            engine/rust/cl_parse_h2/tests/original.c
 	engine/rust/src/cl_colors.rs            engine/rust/pmove/tests/serverdata.c
 	engine/rust/src/cl_demo.rs              engine/rust/cl_demo/tests/cl_demo.c
@@ -451,7 +453,7 @@ derived_map() {
 	engine/rust/src/sv_main_hw.rs         engine/hexenworld/server/sv_main.c
 	engine/rust/src/sv_user_h2.rs         engine/rust/sv_user_h2/tests/original.c
 	engine/rust/src/player_h2.rs            engine/rust/sv_user_h2/tests/storage.h
-	engine/rust/src/edict_h2.rs             engine/hexen2/progdefs.h
+	engine/rust/src/edict_h2.rs             engine/h2shared/entvars.h
 	engine/rust/src/edict_h2.rs             engine/h2shared/progs.h
 	engine/rust/src/edict_h2.rs             engine/hexen2/protocol.h
 	engine/rust/src/sv_buttons.rs         engine/rust/sv_input_h2/tests/original.c
@@ -518,7 +520,6 @@ original_files() {
 	engine/rust/src/packet_error.rs
 	engine/rust/audio/src/stream.rs
 	engine/rust/audio/src/ffmpeg.rs
-	engine/rust/src/game_rules.rs
 	engine/rust/src/sv_quakestats.rs
 	engine/rust/src/host_string/tables.rs
 	engine/rust/src/sv_pursuit.rs

@@ -15,7 +15,8 @@ use crate::{
     cvar::CvarC,
     hashindex::HashIndexC,
     snd_mix::Cache,
-    zone::{CacheUserC, QuakeParmsC},
+    host_args::QuakeParmsC,
+    zone::CacheUserC,
 };
 use core::{
     ffi::{c_char, c_void, CStr},

@@ -6,12 +6,16 @@
 // Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 //
-// Each server supplies its own QuakeC parameter offsets and expiry arithmetic.
+// Both servers use the same QuakeC call layout but different expiry arithmetic.
 // It publishes the type and return value only after accepting the parameters.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use super::*;
+
+// Word offsets in pr_globals, checked by sv_effect_target.h for both targets.
+const OFS_RETURN: usize = 1;
+const OFS_PARM: [usize; 8] = [4, 7, 10, 13, 16, 19, 22, 25];
 
 /// Returned to sv_effect_target.h, never delivered from a Rust effect frame.
 #[must_use]
@@ -33,13 +37,13 @@ impl Params {
     /// On the server thread, the current VM provides all eight initialized
     /// three-word argument slots and a writable return slot throughout use.
     pub(super) unsafe fn new() -> Self {
-        Self(facts().globals)
+        Self(facts().runtime.globals)
     }
 
     #[inline(always)]
     fn parm(self, n: usize) -> *mut c_float {
-        let offset = parm_offset(n);
-        // SAFETY: the target's eight offsets index the VM guaranteed by new.
+        let offset = OFS_PARM[n];
+        // SAFETY: the selected three-word slot is initialized by new's contract.
         unsafe { (*self.0).add(offset) }
     }
 
@@ -59,20 +63,53 @@ impl Params {
         unsafe { *self.parm(n).cast::<Vec3>() }
     }
 
+    pub(super) fn effect_type(self) -> u8 {
+        cvt_c(self.float(0)) as u8
+    }
+
     pub(super) fn result(self, value: c_float) {
-        let offset = return_offset();
         // SAFETY: OFS_RETURN is writable in the current globals, reloaded here.
-        unsafe { *(*self.0).add(offset) = value }
+        unsafe { *(*self.0).add(OFS_RETURN) = value }
     }
 }
 
 fn now() -> c_double {
     // SAFETY: the target points at the server's static clock. Only the
     // serialized effect adapters use this module; no borrow escapes the read.
-    unsafe { *facts().time }
+    unsafe { *facts().runtime.time }
 }
 
 pub(super) use parse::*;
+
+/// # Safety
+/// The server thread supplies live QC arguments and return storage, a
+/// writable effect table and the target's send buffers and clients. HW
+/// bubble and chain owners must be valid program edict offsets.
+#[no_mangle]
+pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
+    // SAFETY: the caller supplies the current VM and serialized effects.
+    let (p, table) = unsafe { (Params::new(), Table::new()) };
+    let effect = p.effect_type();
+    #[cfg(feature = "sv_effect_hw")]
+    if effect as c_int == CE_FLOOR_EXPLOSION3 {
+        // #1156: HW has no payload. Drop before scanning for a free slot.
+        // SAFETY: serialized server-thread console access.
+        unsafe { warn_floor_explosion() };
+        p.result(-1.0);
+        return EffectStatus::Ok;
+    }
+
+    #[cfg(feature = "sv_effect_h2")]
+    let fill = logic::fill;
+    #[cfg(feature = "sv_effect_hw")]
+    // SAFETY: the caller guarantees valid owner offsets for these parameters.
+    let fill = |p, e, kind| unsafe { fill_variant(p, e, kind) };
+    match parse::start(table, p, effect, fill) {
+        // SAFETY: start selected a live slot; the caller supplies the buffers.
+        Ok((idx, e)) => unsafe { send_effect(sb, idx, e) },
+        Err(status) => status,
+    }
+}
 
 #[forbid(unsafe_code)]
 mod parse {
@@ -80,21 +117,33 @@ mod parse {
 
     /// HW multieffects write the index to the message before clearing the slot.
     pub(in super::super) fn free_slot(table: Table) -> Option<(c_int, Effect)> {
-        let f = facts();
+        let f = &facts().fields;
         table.iter().find(|&(_, e)| {
             let expire = e.get(f.expire_time);
             e.get(f.kind) == 0 || (expire != 0.0 && expire as c_double <= now())
         })
     }
 
-    pub(in super::super) fn start(table: Table) -> Option<(c_int, Effect)> {
-        let (idx, e) = free_slot(table)?;
+    pub(super) fn start(
+        table: Table,
+        p: Params,
+        effect: u8,
+        variant: impl FnOnce(Params, Effect, c_int) -> bool,
+    ) -> Result<(c_int, Effect), EffectStatus> {
+        let (idx, e) = free_slot(table).ok_or(EffectStatus::Full)?;
         e.clear();
-        Some((idx, e))
+        let kind = c_int::from(effect);
+        if !fill(p, e, kind, || variant(p, e, kind)) {
+            return Err(EffectStatus::BadParse);
+        }
+        // A rejected type must neither claim the slot nor change OFS_RETURN.
+        e.set(facts().fields.kind, kind);
+        p.result(idx as c_float);
+        Ok((idx, e))
     }
 
     pub(in super::super) fn expire_in(e: Effect, seconds: c_double) {
-        e.set(facts().expire_time, expiration(now(), seconds));
+        e.set(facts().fields.expire_time, expiration(now(), seconds));
     }
 
     pub(in super::super) fn motion(p: Params, e: Effect, origin: Field<Vec3>, velocity: Field<Vec3>) {
@@ -102,8 +151,8 @@ mod parse {
         e.set(velocity, p.vector(2));
     }
 
-    pub(in super::super) fn fill(p: Params, e: Effect, kind: c_int, variant: impl FnOnce() -> bool) -> bool {
-        let f = facts();
+    fn fill(p: Params, e: Effect, kind: c_int, variant: impl FnOnce() -> bool) -> bool {
+        let f = &facts().fields;
         match kind {
             CE_RAIN => {
                 e.set(f.rain_min_org, p.vector(1));
@@ -137,16 +186,6 @@ mod parse {
                 e.set(f.smoke_frame, p.float(3));
                 expire_in(e, 1.0);
             }
-            explosion!() | flash!() | CE_TELEPORTERPUFFS => {
-                let origin = match kind {
-                    explosion!() => f.smoke_origin,
-                    flash!() => f.flash_origin,
-                    _ => f.teleporter_origin,
-                };
-                e.set(origin, p.vector(1));
-                expire_in(e, 1.0);
-            }
-            CE_RIDER_DEATH => e.set(f.rd_origin, p.vector(1)),
             CE_TELEPORTERBODY => {
                 motion(p, e, f.teleporter_origin, f.teleporter_velocity);
                 e.set(f.teleporter_skinnum, p.float(3));
@@ -159,7 +198,15 @@ mod parse {
                 e.set(f.missile_avelocity, p.vector(2));
                 expire_in(e, 10.0);
             }
-            _ => return variant(),
+            _ => {
+                let Some(origin) = f.point_origin(kind) else {
+                    return variant();
+                };
+                e.set(origin, p.vector(1));
+                if kind != CE_RIDER_DEATH {
+                    expire_in(e, 1.0);
+                }
+            }
         }
         true
     }

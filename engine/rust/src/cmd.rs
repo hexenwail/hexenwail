@@ -29,7 +29,7 @@
 //    into zone.rs; cfg_enginedefaults registers into cvar.rs; and
 //    Cmd_CheckCommand walks the cvar list directly, which is why this module
 //    uses cvar.rs's CvarC rather than only cvar functions.  com_argc/com_argv
-//    are macros over host_parms, so QuakeParmsC comes from zone.rs.
+//    are macros over host_parms, so QuakeParmsC comes from host_args.rs.
 //
 // 4. The target differences are presence, not constants.  The client-only list
 //    surface and the four registrations at the end of Cmd_Init exist only when
@@ -64,7 +64,7 @@
 use crate::cvar::CvarC;
 use crate::sizebuf::SizeBufC;
 use crate::vm_callback::VmResult;
-use crate::zone::QuakeParmsC;
+use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_void, CStr};
 
 /// `MAX_ALIAS_NAME` from cmd.c.

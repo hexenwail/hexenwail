@@ -2128,6 +2128,50 @@ static void hw_recent_servers (void)
 	for (int i = 1; i < HW_MAX_SERVERS; i++) assert (!strcmp (list[i], full[i - 1]));
 }
 
+static void check_hud_number (int value)
+{
+	char expected[12];
+	byte cells[4] = {0, 0, 0, 0xff};
+	snprintf (expected, sizeof(expected), "%3i", value);
+	CL_HudNumber3 (cells, value);
+	assert (!memcmp (cells, expected, 3) && cells[3] == 0xff);
+	static const int widths[] = {2, 3, 6};
+	for (size_t i = 0; i < sizeof(widths)/sizeof(widths[0]); i++) {
+		char text[12];
+		snprintf (expected, sizeof(expected), "%0*d", widths[i], value);
+		CL_HudStat (text, value, widths[i]);
+		assert (!memcmp (text, expected, strlen(expected) + 1));
+	}
+
+	int length = snprintf (expected, sizeof(expected), "%i", value);
+	for (int width = 2; width <= 3; width++) {
+		int count = length < width ? length : width;
+		memset (cells, 0xff, sizeof(cells));
+		assert (CL_HudDigitFrames (cells, value, width) == count);
+		for (int i = 0; i < count; i++) {
+			char glyph = expected[length - count + i];
+			assert (cells[i] == (glyph == '-' ? 10 : glyph - '0'));
+		}
+		assert (cells[count] == 0xff);
+	}
+}
+
+static void hud_numbers (void)
+{
+	for (int value = INT16_MIN; value <= INT16_MAX; value++)
+		check_hud_number (value);
+	check_hud_number (INT_MIN);
+	check_hud_number (INT_MAX);
+
+	char text[12];
+	assert (CL_HudMana (text, -1, 100) == 0 && !strcmp (text, "000"));
+	assert (CL_HudMana (text, 7, 100) == 7 && !strcmp (text, "007"));
+	assert (CL_HudMana (text, 101, 100) == 100 && !strcmp (text, "100"));
+	assert (CL_HudMana (text, 1, 0) == 0 && !strcmp (text, "000"));
+	assert (CL_HudMana (text, -1, -2) == 0 && !strcmp (text, "000"));
+	assert (CL_HudMana (text, 0, -2) == -2 && !strcmp (text, "-02"));
+}
+
 static void scoreboard_ranking (void)
 {
 	static scoreboard_t scores[HWCL_MAX_CLIENTS];
@@ -3576,6 +3620,7 @@ int main (void)
 	damage_messages ();
 	reliable_commands ();
 	hw_handshake_deadlines ();
+	hud_numbers ();
 	scoreboard_ranking ();
 	player_translation_indices ();
 	hw_connect_packet ();

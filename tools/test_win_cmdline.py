@@ -51,7 +51,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = "engine/rust/sys_win/tests/original_cmdline.c"
 HELPER_H = "engine/h2shared/sys_cmdline.h"
 CMAKE = "engine/CMakeLists.txt"
-MAX_NUM_ARGVS = 50   # both quakedef.h files; pinned in static_check
+GAME_DEFS = "engine/h2shared/game_defs.h"
+MAX_NUM_ARGVS = 50   # pinned in static_check
 
 STUB_WINDOWS_H = r'''
 #ifndef STUB_WINDOWS_H
@@ -524,17 +525,15 @@ int main (void)
 
 def load():
     src = {}
-    for p in (HELPER, HELPER_H, CMAKE,
-              "engine/hexen2/quakedef.h", "engine/hexenworld/shared/quakedef.h"):
+    for p in (HELPER, HELPER_H, CMAKE, GAME_DEFS):
         src[p] = (ROOT / p).read_text()
     return src
 
 
 def static_check(src):
     f = []
-    for q in ("engine/hexen2/quakedef.h", "engine/hexenworld/shared/quakedef.h"):
-        if not re.search(r"#define\s+MAX_NUM_ARGVS\s+%d\b" % MAX_NUM_ARGVS, src[q]):
-            f.append("%s: MAX_NUM_ARGVS is not %d, update this test" % (q, MAX_NUM_ARGVS))
+    if not re.search(r"#define\s+MAX_NUM_ARGVS\s+%d\b" % MAX_NUM_ARGVS, src[GAME_DEFS]):
+        f.append("%s: MAX_NUM_ARGVS is not %d, update this test" % (GAME_DEFS, MAX_NUM_ARGVS))
 
     cm = re.sub(r"#[^\n]*", "", src[CMAKE])
     if not re.search(r"target_link_libraries\(\$\{EXECUTABLE_NAME\} PRIVATE\s+opengl32\s+ws2_32\s+winmm\s+shell32\s*\)", cm):

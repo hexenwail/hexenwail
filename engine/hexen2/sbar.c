@@ -25,7 +25,6 @@
 
 // MACROS ------------------------------------------------------------------
 
-#define	STAT_MINUS			10	/* num frame for '-' stats digit */
 
 #define BAR_TOP_HEIGHT			46.0
 #define BAR_BOTTOM_HEIGHT		98.0
@@ -37,17 +36,8 @@
 #define SBAR_Y(y)		((y) + (int)(SBAR_TOTAL_HEIGHT - BarHeight))
 #define INVENTORY_DISPLAY_TIME		4
 
-#define RING_FLIGHT			1
-#define RING_WATER			2
-#define RING_REGENERATION		4
-#define RING_TURNING			8
-
-/* Max number of inventory icons to display at once */
-#define	INV_MAX_ICON			6
-
 /* artifact counts are relative to the cnt_torch in entvars_t struct: */
 #define Inv_GetCount(artifact_num)	(int)(&cl.v.cnt_torch)[(artifact_num)]
-#define Inv_GetCountEx(artifact_num)	(int)(cl.ex_inventory[0].item_cnt)[(artifact_num)]
 
 // TYPES -------------------------------------------------------------------
 
@@ -59,12 +49,11 @@ void Sbar_DeathmatchOverlay(void);
 
 // PRIVATE FUNCTION PROTOTYPES ---------------------------------------------
 
-static void Sbar_PuzzlePieceOverlay(void);
+static void DrawPuzzlePieces (qboolean overlay);
 static void Sbar_SmallDeathmatchOverlay(void);
 
 static void Sbar_DrawPic(int x, int y, qpic_t *pic);
 static void Sbar_DrawTransPic(int x, int y, qpic_t *pic);
-static int Sbar_itoa(int num, char *buf);
 static void Sbar_DrawNum(int x, int y, int number, int digits);
 #if 0	/* all uses are commented out */
 static void Sbar_DrawCharacter(int x, int y, int num);
@@ -73,16 +62,11 @@ static void Sbar_DrawString(int x, int y, const char *str);
 #endif
 static void Sbar_DrawSmallString(int x, int y, const char *str);
 static void Sbar_DrawAbility (int y, const char *str);
-static void DrawBarArtifactNumber(int x, int y, int number);
 
 static void DrawFullScreenInfo(void);
 static void DrawLowerBar(void);
-static void DrawActiveRings(void);
-static void DrawActiveArtifacts(void);
-static int CalcAC(void);
+static void DrawActiveEffects (void);
 static void DrawBarArtifactIcon(int x, int y, int artifact);
-
-static qboolean SetChainPosition(float health, float maxHealth, qboolean immediate);
 
 static void ShowInfoDown_f(void);
 static void ShowInfoUp_f(void);
@@ -211,10 +195,16 @@ static void Sbar_SetAlpha (float a)
 
 int Sbar_Draw(void)
 {
-	float	delta;
-	char	tempStr[80];
+	float	previousChain;
+	char	tempStr[12];
 	int	mana, maxMana;
 	int	occupied;
+	hud_frame_t frame;
+#ifdef GLQUAKE
+	const int cached_pages = -1;
+#else
+	const int cached_pages = vid.numpages;
+#endif
 
 	if (intro_playing)		// the mission pack intro is active
 	{
@@ -238,8 +228,7 @@ int Sbar_Draw(void)
 
 	occupied = DrawArtifactInventory();
 
-	DrawActiveRings();
-	DrawActiveArtifacts();
+	DrawActiveEffects ();
 
 	trans_level = 0;
 
@@ -248,7 +237,7 @@ int Sbar_Draw(void)
 		if (cl.gametype == GAME_DEATHMATCH)
 			Sbar_DeathmatchOverlay();
 		else
-			Sbar_PuzzlePieceOverlay();
+			DrawPuzzlePieces (true);
 	}
 	else if (cl.gametype == GAME_DEATHMATCH && DMMode.integer)
 	{
@@ -259,24 +248,8 @@ int Sbar_Draw(void)
 	if (trans_level < 0 || trans_level > 2)
 		trans_level = 0;
 
-	if (BarHeight < BarTargetHeight)
-	{
-		delta = ((BarTargetHeight-BarHeight)*BarSpeed.value) * host_frametime;
-		if (delta < 0.5)
-			delta = 0.5;
-		BarHeight += delta;
-		if (BarHeight > BarTargetHeight)
-			BarHeight = BarTargetHeight;
-	}
-	else if (BarHeight > BarTargetHeight)
-	{
-		delta = ((BarHeight-BarTargetHeight)*BarSpeed.value) * host_frametime;
-		if (delta < 0.5)
-			delta = 0.5;
-		BarHeight -= delta;
-		if (BarHeight < BarTargetHeight)
-			BarHeight = BarTargetHeight;
-	}
+	if (BarHeight != BarTargetHeight)
+		BarHeight = Game_HudSlide (BarHeight, BarTargetHeight, BarSpeed.value, host_frametime);
 
 	/* The skulls extend above the bar, even while it slides. Count them
 	 * on cached software frames too: the art is still on screen. */
@@ -290,26 +263,16 @@ int Sbar_Draw(void)
 	Sbar_DrawTransPic(138, -8, Draw_CachePic("gfx/topbumpm.lmp"));
 	Sbar_DrawTransPic(269, -23, Draw_CachePic("gfx/topbumpr.lmp"));
 
-	if (BarHeight > BAR_TOP_HEIGHT || m_state != m_none || scr_viewsize.integer > 100)
-		sb_updates = 0;
-
-#ifndef GLQUAKE
-	if (sb_updates >= vid.numpages)
-	{
-		/* Software keeps the previously drawn bar. */
+	frame = Game_HudFrame (BarHeight, BAR_TOP_HEIGHT, scr_viewsize.integer,
+			       m_state != m_none, sb_updates, cached_pages);
+	sb_updates = frame.updates;
+	if (!frame.redraw)
 		return occupied;
-	}
-#endif
-
-//	if (BarHeight == BarTargetHeight)
-//		return;
 
 	scr_copyeverything = 1;
-	sb_updates++;
-
-	if (BarHeight < 0 && scr_viewsize.integer <= 120)
+	if (frame.mini)
 	{
-		SetChainPosition(cl.v.health, cl.v.max_health, true);
+		ChainPosition = Game_HealthChain (ChainPosition, cl.v.health, cl.v.max_health, host_frametime, true);
 #ifdef GLQUAKE
 		if (scr_minialpha.value <= 0)
 		{
@@ -334,30 +297,20 @@ int Sbar_Draw(void)
 
 	maxMana = (int)cl.v.max_mana;
 	// Blue mana
-	mana = (int)cl.v.bluemana;
-	if (mana < 0)
-		mana = 0;
-	else if (mana > maxMana)
-		mana = maxMana;
-	sprintf(tempStr, "%03d", mana);
+	mana = CL_HudMana (tempStr, (int)cl.v.bluemana, maxMana);
 	Sbar_DrawSmallString(201, 22, tempStr);
 	if (mana)
 	{
-		Sbar_DrawPic(190, 26-(int)((mana*18.0)/(float)maxMana+0.5), Draw_CachePic("gfx/bmana.lmp"));
+		Sbar_DrawPic (190, 26 - Game_ManaHeight (mana, maxMana), Draw_CachePic ("gfx/bmana.lmp"));
 		Sbar_DrawPic(190, 27, Draw_CachePic("gfx/bmanacov.lmp"));
 	}
 
 	// Green mana
-	mana = (int)cl.v.greenmana;
-	if (mana < 0)
-		mana = 0;
-	else if (mana > maxMana)
-		mana = maxMana;
-	sprintf(tempStr, "%03d", mana);
+	mana = CL_HudMana (tempStr, (int)cl.v.greenmana, maxMana);
 	Sbar_DrawSmallString(243, 22, tempStr);
 	if (mana)
 	{
-		Sbar_DrawPic(232, 26-(int)((mana*18.0)/(float)maxMana+0.5), Draw_CachePic("gfx/gmana.lmp"));
+		Sbar_DrawPic (232, 26 - Game_ManaHeight (mana, maxMana), Draw_CachePic ("gfx/gmana.lmp"));
 		Sbar_DrawPic(232, 27, Draw_CachePic("gfx/gmanacov.lmp"));
 	}
 
@@ -366,7 +319,9 @@ int Sbar_Draw(void)
 		Sbar_DrawNum(58, 14, -99, 3);
 	else
 		Sbar_DrawNum(58, 14, cl.v.health, 3);
-	if (SetChainPosition(cl.v.health, cl.v.max_health, false))
+	previousChain = ChainPosition;
+	ChainPosition = Game_HealthChain (previousChain, cl.v.health, cl.v.max_health, host_frametime, false);
+	if (ChainPosition != previousChain)
 		sb_updates = 0;
 	Sbar_DrawTransPic(41+((int)ChainPosition&7), 38, Draw_CachePic("gfx/hpchain.lmp"));
 	Sbar_DrawTransPic(41+(int)ChainPosition, 36, Draw_CachePic("gfx/hpgem.lmp"));
@@ -374,12 +329,11 @@ int Sbar_Draw(void)
 	Sbar_DrawPic(267, 36, Draw_CachePic("gfx/chnrcov.lmp"));
 
 	// AC
-	Sbar_DrawNum(105, 14, CalcAC(), 2);
+	Sbar_DrawNum (105, 14, Game_ArmorClass (Sbar_Class (), cl.v.armor_amulet, cl.v.armor_bracer,
+					       cl.v.armor_breastplate, cl.v.armor_helmet), 2);
 
-	if (BarHeight > BAR_TOP_HEIGHT)
-	{
-		DrawLowerBar();
-	}
+	if (frame.expanded)
+		DrawLowerBar ();
 
 	// Current inventory item
 	if (cl.inv_selected >= 0)
@@ -394,47 +348,6 @@ int Sbar_Draw(void)
 
 //==========================================================================
 //
-// SetChainPosition
-//
-//==========================================================================
-
-static qboolean SetChainPosition(float health, float maxHealth, qboolean immediate)
-{
-	float delta;
-	float chainTargetPosition;
-
-	if (health < 0)
-		health = 0;
-	else if (health > maxHealth)
-		health = maxHealth;
-	chainTargetPosition = (health*195)/maxHealth;
-	if (fabs(ChainPosition-chainTargetPosition) < 0.1)
-		return false;
-	if (immediate)
-		ChainPosition = chainTargetPosition;
-	if (ChainPosition < chainTargetPosition)
-	{
-		delta = ((chainTargetPosition-ChainPosition)*5)*host_frametime;
-		if (delta < 0.5)
-			delta = 0.5;
-		ChainPosition += delta;
-		if (ChainPosition > chainTargetPosition)
-			ChainPosition = chainTargetPosition;
-	}
-	else if (ChainPosition > chainTargetPosition)
-	{
-		delta = ((ChainPosition-chainTargetPosition)*5)*host_frametime;
-		if (delta < 0.5)
-			delta = 0.5;
-		ChainPosition -= delta;
-		if (ChainPosition < chainTargetPosition)
-			ChainPosition = chainTargetPosition;
-	}
-	return true;
-}
-
-//==========================================================================
-//
 // DrawFullScreenInfo
 //
 //==========================================================================
@@ -442,8 +355,8 @@ static qboolean SetChainPosition(float health, float maxHealth, qboolean immedia
 static void DrawFullScreenInfo(void)
 {
 	int		y;
-	int	mana, maxMana;
-	char	tempStr[80];
+	int	maxMana;
+	char	tempStr[12];
 
 	y = BarHeight-37;
 	Sbar_DrawPic(3, y, Draw_CachePic("gfx/bmmana.lmp"));
@@ -451,21 +364,11 @@ static void DrawFullScreenInfo(void)
 
 	maxMana = (int)cl.v.max_mana;
 	// Blue mana
-	mana = (int)cl.v.bluemana;
-	if (mana < 0)
-		mana = 0;
-	else if (mana > maxMana)
-		mana = maxMana;
-	sprintf(tempStr, "%03d", mana);
+	CL_HudMana (tempStr, (int)cl.v.bluemana, maxMana);
 	Sbar_DrawSmallString(10, y+6, tempStr);
 
 	// Green mana
-	mana = (int)cl.v.greenmana;
-	if (mana < 0)
-		mana = 0;
-	else if (mana > maxMana)
-		mana = maxMana;
-	sprintf(tempStr, "%03d", mana);
+	CL_HudMana (tempStr, (int)cl.v.greenmana, maxMana);
 	Sbar_DrawSmallString(10, y+18+6, tempStr);
 
 	// HP
@@ -478,6 +381,39 @@ static void DrawFullScreenInfo(void)
 	}
 }
 
+static void DrawRingGauge (int x, float health, const char *icon, const char *cover)
+{
+	int width = Game_RingWidth (health);
+	if (width < 0)
+		return;
+	Sbar_DrawTransPic (x, 119, Draw_CachePic (icon));
+	Sbar_DrawPic (x + 29 - width, 142, Draw_CachePic ("gfx/ringhlth.lmp"));
+	Sbar_DrawPic (x + 29, 142, Draw_CachePic (cover));
+}
+
+static void DrawClassStat (int x, int y, const char *label, int value, int width)
+{
+	char text[12];
+
+	Sbar_DrawSmallString (x, y, label);
+	CL_HudStat (text, value, width);
+	Sbar_DrawSmallString (x + 22, y, text);
+}
+
+static void DrawArmorPiece (int x, int label_x, const char *icon, float amount)
+{
+	char text[13];
+
+	/* Test before truncation: a fractional piece still shows its icon and +0. */
+	if (amount > 0)
+	{
+		Sbar_DrawPic (x, 115, Draw_CachePic (icon));
+		text[0] = '+';
+		CL_HudStat (text + 1, (int)amount, 1);
+		Sbar_DrawSmallString (label_x, 136, text);
+	}
+}
+
 //==========================================================================
 //
 // DrawLowerBar
@@ -486,190 +422,46 @@ static void DrawFullScreenInfo(void)
 
 static void DrawLowerBar(void)
 {
+	ability_lines_t abilities;
 	int	i;
-//	int	minutes, seconds, tens, units;
-	char	tempStr[80];
-	int	playerClass;
-	int	piece;
-	int	ringhealth;
-
-	playerClass = Sbar_Class ();
+	int	playerClass = Sbar_Class ();
 
 	// Backdrop
 	Sbar_DrawPic(0, 46, Draw_CachePic("gfx/btmbar1.lmp"));
 	Sbar_DrawPic(160, 46, Draw_CachePic("gfx/btmbar2.lmp"));
 
-	/*
-	// Game time
-	minutes = cl.time / 60;
-	seconds = cl.time - 60*minutes;
-	tens = seconds / 10;
-	units = seconds - 10*tens;
-	sprintf(tempStr, "Time :%3i:%i%i", minutes, tens, units);
-	Sbar_DrawSmallString(116, 114, tempStr);
-
-	// Map name
-	Sbar_DrawSmallString(10, 114, cl.levelname);
-	*/
-
 	// Stats
 	Sbar_DrawSmallString(11, 48, game_classes[playerClass-1].name);
-
-	Sbar_DrawSmallString(11, 58, "int");
-	sprintf(tempStr, "%02d", (int)cl.v.intelligence);
-	Sbar_DrawSmallString(33, 58, tempStr);
-
-	Sbar_DrawSmallString(11, 64, "wis");
-	sprintf(tempStr, "%02d", (int)cl.v.wisdom);
-	Sbar_DrawSmallString(33, 64, tempStr);
-
-	Sbar_DrawSmallString(11, 70, "dex");
-	sprintf(tempStr, "%02d", (int)cl.v.dexterity);
-	Sbar_DrawSmallString(33, 70, tempStr);
-
-	Sbar_DrawSmallString(58, 58, "str");
-	sprintf(tempStr, "%02d", (int)cl.v.strength);
-	Sbar_DrawSmallString(80, 58, tempStr);
-
-	Sbar_DrawSmallString(58, 64, "lvl");
-	sprintf(tempStr, "%02d", (int)cl.v.level);
-	Sbar_DrawSmallString(80, 64, tempStr);
-
-	Sbar_DrawSmallString(58, 70, "exp");
-	sprintf(tempStr, "%06d", (int)cl.v.experience);
-	Sbar_DrawSmallString(80, 70, tempStr);
+	DrawClassStat (11, 58, "int", (int)cl.v.intelligence, 2);
+	DrawClassStat (11, 64, "wis", (int)cl.v.wisdom, 2);
+	DrawClassStat (11, 70, "dex", (int)cl.v.dexterity, 2);
+	DrawClassStat (58, 58, "str", (int)cl.v.strength, 2);
+	DrawClassStat (58, 64, "lvl", (int)cl.v.level, 2);
+	DrawClassStat (58, 70, "exp", (int)cl.v.experience, 6);
 
 	// Abilities
 	Sbar_DrawSmallString(11, 79, "abilities");
-	i = ABILITIES_STR_INDEX + (playerClass - 1)*2;
-	if (i + 1 < host_string_count)
-	{
-		if (((int)cl.v.flags) & FL_SPECIAL_ABILITY1)
-		{
-			Sbar_DrawAbility (89, Host_GetString(i));
-		}
-		if (((int)cl.v.flags) & FL_SPECIAL_ABILITY2)
-		{
-			Sbar_DrawAbility (96, Host_GetString(i + 1));
-		}
-	}
+	abilities = Game_AbilityLines (ABILITIES_STR_INDEX, playerClass, (int)cl.v.flags, host_string_count);
+	for (i = 0; i < 2; i++)
+		if (abilities.index[i] >= 0)
+			Sbar_DrawAbility (89 + 7*i, Host_GetString (abilities.index[i]));
 
 	// Portrait
-	sprintf(tempStr, "gfx/cport%d.lmp", playerClass);
-	Sbar_DrawPic(134, 50, Draw_CachePic(tempStr));
+	Sbar_DrawPic (134, 50, Draw_CachePic (va ("gfx/cport%d.lmp", playerClass)));
 
 	// Armor
-	if (cl.v.armor_helmet > 0)
-	{
-		Sbar_DrawPic(164, 115, Draw_CachePic("gfx/armor1.lmp"));
-		sprintf(tempStr, "+%d", (int)cl.v.armor_helmet);
-		Sbar_DrawSmallString(168, 136, tempStr);
-	}
-	if (cl.v.armor_amulet > 0)
-	{
-		Sbar_DrawPic(205, 115, Draw_CachePic("gfx/armor2.lmp"));
-		sprintf(tempStr, "+%d", (int)cl.v.armor_amulet);
-		Sbar_DrawSmallString(208, 136, tempStr);
-	}
-	if (cl.v.armor_breastplate > 0)
-	{
-		Sbar_DrawPic(246, 115, Draw_CachePic("gfx/armor3.lmp"));
-		sprintf(tempStr, "+%d", (int)cl.v.armor_breastplate);
-		Sbar_DrawSmallString(249, 136, tempStr);
-	}
-	if (cl.v.armor_bracer > 0)
-	{
-		Sbar_DrawPic(285, 115, Draw_CachePic("gfx/armor4.lmp"));
-		sprintf(tempStr, "+%d", (int)cl.v.armor_bracer);
-		Sbar_DrawSmallString(288, 136, tempStr);
-	}
+	DrawArmorPiece (164, 168, "gfx/armor1.lmp", cl.v.armor_helmet);
+	DrawArmorPiece (205, 208, "gfx/armor2.lmp", cl.v.armor_amulet);
+	DrawArmorPiece (246, 249, "gfx/armor3.lmp", cl.v.armor_breastplate);
+	DrawArmorPiece (285, 288, "gfx/armor4.lmp", cl.v.armor_bracer);
 
 	// Rings
-	if (cl.v.ring_flight > 0)
-	{
-		Sbar_DrawTransPic(6, 119, Draw_CachePic("gfx/ring_f.lmp"));
+	DrawRingGauge (6, cl.v.ring_flight, "gfx/ring_f.lmp", "gfx/rhlthcvr.lmp");
+	DrawRingGauge (44, cl.v.ring_water, "gfx/ring_w.lmp", "gfx/rhlthcvr.lmp");
+	DrawRingGauge (81, cl.v.ring_turning, "gfx/ring_t.lmp", "gfx/rhlthcvr.lmp");
+	DrawRingGauge (119, cl.v.ring_regeneration, "gfx/ring_r.lmp", "gfx/rhlthcv2.lmp");
 
-		ringhealth = (int)cl.v.ring_flight;
-		if (ringhealth > 100)
-			ringhealth = 100;
-		Sbar_DrawPic(35 - (int)(26 * (ringhealth/(float)100)), 142, Draw_CachePic("gfx/ringhlth.lmp"));
-		Sbar_DrawPic(35, 142, Draw_CachePic("gfx/rhlthcvr.lmp"));
-	}
-
-	if (cl.v.ring_water > 0)
-	{
-		Sbar_DrawTransPic(44, 119, Draw_CachePic("gfx/ring_w.lmp"));
-		ringhealth = (int)cl.v.ring_water;
-		if (ringhealth > 100)
-			ringhealth = 100;
-		Sbar_DrawPic(73 - (int)(26 * (ringhealth/(float)100)), 142, Draw_CachePic("gfx/ringhlth.lmp"));
-		Sbar_DrawPic(73, 142, Draw_CachePic("gfx/rhlthcvr.lmp"));
-	}
-
-	if (cl.v.ring_turning > 0)
-	{
-		Sbar_DrawTransPic(81, 119, Draw_CachePic("gfx/ring_t.lmp"));
-		ringhealth = (int)cl.v.ring_turning;
-		if (ringhealth > 100)
-			ringhealth = 100;
-		Sbar_DrawPic(110 - (int)(26 * (ringhealth/(float)100)), 142, Draw_CachePic("gfx/ringhlth.lmp"));
-		Sbar_DrawPic(110, 142, Draw_CachePic("gfx/rhlthcvr.lmp"));
-	}
-
-	if (cl.v.ring_regeneration > 0)
-	{
-		Sbar_DrawTransPic(119, 119, Draw_CachePic("gfx/ring_r.lmp"));
-		ringhealth = (int)cl.v.ring_regeneration;
-		if (ringhealth > 100)
-			ringhealth = 100;
-		Sbar_DrawPic(148 -(int)(26 * (ringhealth/(float)100)), 142, Draw_CachePic("gfx/ringhlth.lmp"));
-		Sbar_DrawPic(148, 142, Draw_CachePic("gfx/rhlthcv2.lmp"));
-	}
-
-	// Puzzle pieces
-	piece = 0;
-	for (i = 0; i < 8; i++)
-	{
-		if (cl.puzzle_pieces[i][0] == 0)
-			continue;
-		Sbar_DrawPic(194+(piece%4)*31, piece < 4 ? 51 : 82, Draw_CachePic(va("gfx/puzzle/%s.lmp", cl.puzzle_pieces[i])));
-		piece++;
-	}
-}
-
-//==========================================================================
-//
-// CalcAC
-//
-//==========================================================================
-
-static int CalcAC(void)
-{
-	int	a;
-	const game_class_t *player = &game_classes[Sbar_Class () - 1];
-
-	a = 0;
-	if (cl.v.armor_amulet > 0)
-	{
-		a += player->amulet;
-		a += cl.v.armor_amulet/5;
-	}
-	if (cl.v.armor_bracer > 0)
-	{
-		a += player->bracer;
-		a += cl.v.armor_bracer/5;
-	}
-	if (cl.v.armor_breastplate > 0)
-	{
-		a += player->breastplate;
-		a += cl.v.armor_breastplate/5;
-	}
-	if (cl.v.armor_helmet > 0)
-	{
-		a += player->helmet;
-		a += cl.v.armor_helmet/5;
-	}
-	return a;
+	DrawPuzzlePieces (false);
 }
 
 //==========================================================================
@@ -685,72 +477,18 @@ void Sbar_Changed(void)
 
 //==========================================================================
 //
-// Sbar_itoa
-//
-//==========================================================================
-
-static int Sbar_itoa(int num, char *buf)
-{
-	char	*str;
-	int		pow10;
-	int		dig;
-
-	str = buf;
-	if (num < 0)
-	{
-		*str++ = '-';
-		num = -num;
-	}
-
-	for (pow10 = 10; num >= pow10; pow10 *= 10)
-		;
-
-	do
-	{
-		pow10 /= 10;
-		dig = num / pow10;
-		*str++ = '0' + dig;
-		num -= dig * pow10;
-	} while (pow10 != 1);
-
-	*str = 0;
-
-	return str-buf;
-}
-
-//==========================================================================
-//
 // Sbar_DrawNum
 //
 //==========================================================================
 
 static void Sbar_DrawNum(int x, int y, int number, int digits)
 {
-	char	str[12];
-	char	*ptr;
-	int		l, frame;
+	byte frames[3];
+	int count = CL_HudDigitFrames (frames, number, digits);
 
-	l = Sbar_itoa(number, str);
-	ptr = str;
-	if (l > digits)
-	{
-		ptr += (l-digits);
-	}
-	if (l < digits)
-	{
-		x += ((digits-l)*13)/2;
-	}
-
-	while (*ptr)
-	{
-		if (*ptr == '-')
-			frame = STAT_MINUS;
-		else
-			frame = *ptr -'0';
-		Sbar_DrawTransPic(x, y, sb_nums[frame]);
-		x += 13;
-		ptr++;
-	}
+	x += ((digits - count) * 13) / 2;
+	for (int i = 0; i < count; i++, x += 13)
+		Sbar_DrawTransPic (x, y, sb_nums[frames[i]]);
 }
 
 static void FindColor (int slot, int *color1, int *color2)
@@ -768,6 +506,44 @@ static void FindColor (int slot, int *color1, int *color2)
 			     cl.scores[slot].colors, color1, color2);
 }
 
+static void DrawFragRows (int mode)
+{
+	int order[MAX_SCOREBOARD_SLOTS];
+	int players = CL_SortFrags (order);
+	frag_layout_t layout = Game_FragLayout (mode, vid.width, vid.height, BAR_TOP_HEIGHT, players);
+	int x = layout.x, y = layout.y;
+	int digits = x + (layout.width - 24) / 2;
+	int top = 0, bottom = 0;
+	int i, j;
+
+	for (i = 0; i < layout.rows; i++, y += 10)
+	{
+		int slot = order[i];
+		scoreboard_t *score = &cl.scores[slot];
+		int highlight = mode && slot == cl.viewentity - 1 ? 256 : 0;
+		byte num[3];
+
+		FindColor (slot, &top, &bottom);
+		Draw_Fill (x, y, layout.width, 4, top);
+		Draw_Fill (x, y + 4, layout.width, 4, bottom);
+		CL_HudNumber3 (num, score->frags);
+
+		if (!mode && slot == sv_kingofhill)
+			Draw_Character (x - 12, y - 1, 130);
+		for (j = 0; j < 3; j++)
+			Draw_Character (digits + 8*j, y - 1, num[j] + highlight);
+
+		if (!mode)
+		{
+			if (slot == cl.viewentity - 1)
+				Draw_Character (x - 8, y - 1, 12);
+			Draw_String (x + 64, y, score->name);
+		}
+		else if (slot == sv_kingofhill)
+			Draw_Character (x + 30, y - 1, 130);
+	}
+}
+
 //==========================================================================
 //
 // Sbar_DeathmatchOverlay
@@ -777,12 +553,6 @@ static void FindColor (int slot, int *color1, int *color2)
 void Sbar_DeathmatchOverlay(void)
 {
 	qpic_t		*pic;
-	int		i, k, l;
-	int		fragsort[MAX_SCOREBOARD_SLOTS];
-	int		top, bottom;
-	int		x, y, f;
-	char		num[12];
-	scoreboard_t	*s;
 
 	scr_copyeverything = 1;
 
@@ -792,96 +562,45 @@ void Sbar_DeathmatchOverlay(void)
 	pic = Draw_CachePic ("gfx/menu/title8.lmp");
 	M_DrawTransPic ((320-pic->width)/2, 0, pic);
 
-	l = CL_SortFrags (fragsort);
+	DrawFragRows (0);
+}
 
-	x = 80 + ((vid.width - 320)>>1);
-	y = 62;
-	top = bottom = 0;
+static void DrawPuzzlePieces (qboolean overlay)
+{
+	int i, piece = 0;
 
-	for (i = 0; i < l; i++)
+	if (overlay)
 	{
-		if (y+10 >= vid.height)
-			break;
-
-		k = fragsort[i];
-		s = &cl.scores[k];
-		if (!s->name[0])
-			continue;
-
-		// draw background
-		FindColor (k, &top, &bottom);
-
-		Draw_Fill (x, y, 40, 4, top);
-		Draw_Fill (x, y+4, 40, 4, bottom);
-
-		// draw number
-		f = s->frags;
-		sprintf (num, "%3i", f);
-
-		if (k == sv_kingofhill)
-			Draw_Character (x-12 , y-1, 130);
-		Draw_Character (x+8 , y-1, num[0]);
-		Draw_Character (x+16 , y-1, num[1]);
-		Draw_Character (x+24 , y-1, num[2]);
-
-		if (k == cl.viewentity - 1)
-			Draw_Character (x - 8, y-1, 12);
-
-		// draw name
-		Draw_String (x+64, y, s->name);
-
-		y += 10;
+		scr_copyeverything = 1;
+		GL_SetCanvas (CANVAS_DEFAULT);
 	}
-}
 
-//==========================================================================
-//
-// Sbar_PuzzlePieceOverlay
-//
-//==========================================================================
-
-static void FindPuzzlePieceName(const char *which, char *name)
-{
-	const char *str = CL_FindPuzzleString (which);
-	if (!str) str = "Unknown";
-	q_strlcpy (name, str, 40);	/* 40 == array size in caller */
-}
-
-static void Sbar_PuzzlePieceOverlay(void)
-{
-	int		i, y, piece;
-	char		Name[40];
-
-	scr_copyeverything = 1;
-
-	/* Full-screen overlay using menu coords, not CANVAS_SBAR. */
-	GL_SetCanvas (CANVAS_DEFAULT);
-
-	piece = 0;
-	y = 40;
 	for (i = 0; i < 8; i++)
 	{
-		if (cl.puzzle_pieces[i][0] == 0)
+		const char *id = cl.puzzle_pieces[i];
+		char name[40];
+		int length = 0;
+		puzzle_layout_t layout;
+		qpic_t *pic;
+
+		if (!id[0])
 			continue;
-
-		if (piece == 4)
-			y = 40;
-
-		FindPuzzlePieceName(cl.puzzle_pieces[i], Name);
-
-		if (piece < 4)
+		if (overlay)
 		{
-			M_DrawPic(10, y, Draw_CachePic(va("gfx/puzzle/%s.lmp", cl.puzzle_pieces[i])));
-			M_PrintWhite (45, y, Name);
+			const char *label = CL_FindPuzzleString (id);
+			size_t bytes = q_strlcpy (name, label ? label : "Unknown", sizeof(name));
+			length = (int)q_min (bytes, sizeof(name) - 1);
+		}
+
+		layout = Game_PuzzleLayout (piece++, overlay, length);
+		pic = Draw_CachePic (va ("gfx/puzzle/%s.lmp", id));
+		if (overlay)
+		{
+			M_DrawPic (layout.x, layout.y, pic);
+			M_PrintWhite (layout.label_x, layout.label_y, name);
 		}
 		else
-		{
-			M_DrawPic(310-32, y, Draw_CachePic(va("gfx/puzzle/%s.lmp", cl.puzzle_pieces[i])));
-			M_PrintWhite (310-32-3-(strlen(Name)*8), 18+y, Name);
-		}
-
-		y += 32;
-		piece++;
+			Sbar_DrawPic (layout.x, layout.y, pic);
 	}
 }
 
@@ -893,13 +612,6 @@ static void Sbar_PuzzlePieceOverlay(void)
 
 static void Sbar_SmallDeathmatchOverlay(void)
 {
-	int		i, k, l;
-	int		fragsort[MAX_SCOREBOARD_SLOTS];
-	int		top, bottom;
-	int		x, y, f;
-	char		num[12];
-	scoreboard_t	*s;
-
 	if (!DMMode.integer)
 		return;
 	if (DMMode.integer > 2)
@@ -917,183 +629,50 @@ static void Sbar_SmallDeathmatchOverlay(void)
 	/* Frag list drawn in screen-relative coords. */
 	GL_SetCanvas (CANVAS_DEFAULT);
 
-	l = CL_SortFrags (fragsort);
-
-	if (DMMode.integer == 1)
-	{
-		if (l > 8)
-			l = 8;
-		y = 46;
-	}
-	//else if (DMMode.integer == 2)
-	else
-	{
-		if (l > 4)
-			l = 4;
-		y = vid.height - BAR_TOP_HEIGHT;
-	}
-
-	x = 10;
-	top = bottom = 0;
-
-	for (i = 0; i < l; i++)
-	{
-		k = fragsort[i];
-		s = &cl.scores[k];
-		if (!s->name[0])
-			continue;
-
-		// draw background
-		FindColor (k, &top, &bottom);
-
-		Draw_Fill (x, y, 28, 4, top);
-		Draw_Fill (x, y+4, 28, 4, bottom);
-
-		// draw number
-		f = s->frags;
-		sprintf (num, "%3i", f);
-
-		if (k != cl.viewentity - 1)
-		{
-			Draw_Character (x+2 , y-1, num[0]);
-			Draw_Character (x+10 , y-1, num[1]);
-			Draw_Character (x+18 , y-1, num[2]);
-			if (k == sv_kingofhill)
-				Draw_Character (x+30 , y-1, 130);
-		}
-		else
-		{
-			Draw_Character (x+2 , y-1, num[0] + 256);
-			Draw_Character (x+10 , y-1, num[1] + 256);
-			Draw_Character (x+18 , y-1, num[2] + 256);
-			if (k == sv_kingofhill)
-				Draw_Character ( x+30 , y-1, 130);
-		}
-
-		y += 10;
-	}
+	DrawFragRows (DMMode.integer);
 
 	trans_level = 0;
 }
 
 
-//==========================================================================
-//
-// DrawActiveRings
-//
-//==========================================================================
-static int art_col;
-static int ring_row;
-
-static void DrawActiveRings(void)
+static void DrawActiveEffects (void)
 {
-	int		flag;
-	int		frame;
-	char	tempStr[24];
+	static const char *const names[] = {"rngtrn", "rngwtr", "rngfly", "pwrbook", "durhst", "durshd"};
+	active_effects_t effects = Game_ActiveEffects ((int)cl.v.rings_active, (int)cl.v.artifact_active, cl.time);
+	char path[24];
+	int i;
 
-	if (scr_con_current == vid.height)
-		return;		// console is full screen
-
-	/* Right-edge HUD overlay drawn in screen-relative coords. */
 	GL_SetCanvas (CANVAS_DEFAULT);
-
-	ring_row = 1;
-
-	flag = (int)cl.v.rings_active;
-
-	if (flag & RING_TURNING)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/rngtrn%d.lmp", frame);
-		Draw_TransPic(vid.width - 50, ring_row, Draw_CachePic(tempStr));
-		ring_row += 33;
-	}
-
-	/*
-	if (flag & RING_REGENERATION)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/rngreg%d.lmp", frame);
-		Draw_TransPic(vid.width - 50, ring_row, Draw_CachePic(tempStr));
-		ring_row += 33;
-	}
-	*/
-
-	if (flag & RING_WATER)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/rngwtr%d.lmp", frame);
-		Draw_TransPic(vid.width - 50, ring_row, Draw_CachePic(tempStr));
-		ring_row += 33;
-	}
-
-	if (flag & RING_FLIGHT)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/rngfly%d.lmp", frame);
-		Draw_TransPic(vid.width - 50, ring_row, Draw_CachePic(tempStr));
-		ring_row += 33;
-	}
-}
-
-//==========================================================================
-//
-// DrawActiveArtifacts
-//
-//==========================================================================
-static void DrawActiveArtifacts(void)
-{
-	int		flag;
-	int		frame;
-	char	tempStr[24];
-
-	if (scr_con_current == vid.height)
+	if (!effects.frame)
 		return;
 
-	/* Right-edge HUD overlay drawn in screen-relative coords. */
-	GL_SetCanvas (CANVAS_DEFAULT);
-
-	art_col = 50;
-
-	if (ring_row != 1)
-		art_col += 50;
-
-	flag = (int)cl.v.artifact_active;
-	if (flag & ART_TOMEOFPOWER)
+	for (i = 0; i < (int)sizeof(effects.offset); i++)
 	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/pwrbook%d.lmp", frame);
-		Draw_TransPic(vid.width-art_col, 1, Draw_CachePic(tempStr));
-		art_col += 50;
+		int offset = effects.offset[i];
+		if (!offset)
+			continue;
+		q_snprintf (path, sizeof(path), "gfx/%s%d.lmp", names[i], effects.frame);
+		Draw_TransPic (vid.width - (i < 3 ? 50 : offset), i < 3 ? offset : 1, Draw_CachePic (path));
 	}
-
-	if (flag & ART_HASTE)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/durhst%d.lmp", frame);
-		Draw_TransPic(vid.width-art_col, 1, Draw_CachePic(tempStr));
-		art_col += 50;
-	}
-
-	if (flag & ART_INVINCIBILITY)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/durshd%d.lmp", frame);
-		Draw_TransPic(vid.width-art_col, 1, Draw_CachePic(tempStr));
-		art_col += 50;
-	}
-
 #ifdef WEBSOFT
-	/* Either overlay advances art_col. Clear the software view border
-	 * before the next frame, even if the last icon expires by then.
-	 * Only the screen update loop knows when every page is clean. */
-	if (art_col > 50)
-		scr_topupdate = 0;
+	/* Clear the border next frame even if the last icon expires by then. */
+	scr_topupdate = 0;
 #endif
 }
 
 //============================================================================
 
+
+/* The compact order and the item it names can be on different pages. */
+static int Inv_ExtendedItem (int position, int *count)
+{
+	int item = cl.ex_inventory[position / MAX_INVENTORY_EX].inv_order[position % MAX_INVENTORY_EX];
+	const ex_inventory_page_t *page = &cl.ex_inventory[item / MAX_INVENTORY_EX];
+	int slot = item % MAX_INVENTORY_EX;
+	if (count)
+		*count = page->item_cnt[slot];
+	return page->item_id[slot];
+}
 
 void Inv_Update(qboolean force)
 {
@@ -1102,7 +681,7 @@ void Inv_Update(qboolean force)
 		if (cl.inv_selected >= 0 && cl.inv_count > 0)
 		{
 			if (cl_protocol >= PROTOCOL_UH2_114)
-				cl.v.inventory = cl.ex_inventory->item_id[cl.ex_inventory->inv_order[cl.inv_selected]];
+				cl.v.inventory = Inv_ExtendedItem (cl.inv_selected, NULL);
 			else
 			{
 				cl.v.inventory = cl.inv_order[cl.inv_selected] + 1;
@@ -1182,7 +761,17 @@ void SB_SetSelectedArtifact (int artifact)
 
 static void DrawBarArtifactIcon(int x, int y, int position)
 {
-	int	j, i;
+	static const char *const digits[] = {
+		"gfx/artinum0.lmp", "gfx/artinum1.lmp", "gfx/artinum2.lmp", "gfx/artinum3.lmp",
+		"gfx/artinum4.lmp", "gfx/artinum5.lmp", "gfx/artinum6.lmp", "gfx/artinum7.lmp",
+		"gfx/artinum8.lmp", "gfx/artinum9.lmp"
+	};
+	const char *icon;
+	byte frames[3];
+	int i, count, length;
+
+	if (position < 0 || position >= cl.inv_count)
+		return;
 
 	if (cl_protocol < PROTOCOL_UH2_114)
 	{
@@ -1191,68 +780,26 @@ static void DrawBarArtifactIcon(int x, int y, int position)
 		int artifact = cl.inv_order[position];
 		if (artifact < 0 || artifact >= MAX_INVENTORY)
 			return;
-		Sbar_DrawTransPic(x, y, Draw_CachePic(va("gfx/arti%02d.lmp", artifact)));
-		DrawBarArtifactNumber(x + 20, y + 21, Inv_GetCount(artifact));
-		return;
+		icon = va ("gfx/arti%02d.lmp", artifact);
+		count = Inv_GetCount (artifact);
 	}
-
-	/* Extended inventory path (protocol 21) */
+	else
 	{
-	ex_inventory_page_t *page_seq, *page_from;
-
-	if (position < 0 || position >= MAX_ITEMS_EX)
-		return;
-
-	j = NearestMultiple(position, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-	page_seq = cl.ex_inventory;
-	if (j > 0)
-	{
-		for (i = 0; i < j; i++)
-		{
-			page_seq = page_seq->next;
-		}
-	}
-
-	j = NearestMultiple(page_seq->inv_order[position & 31], MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-	page_from = cl.ex_inventory;
-	if (j > 0)
-	{
-		for (i = 0; i < j; i++)
-		{
-			page_from = page_from->next;
-		}
-	}
-
-	for (i = 0; i < cl.num_ex_items; i++)
-	{
-		if (cl.ex_items[i].id == page_from->item_id[position & 31])
-		{
-			Sbar_DrawTransPic(x, y, Draw_CachePic(cl.ex_items[i].icon));
-			DrawBarArtifactNumber(x + 20, y + 21, page_from->item_cnt[position & 31]);
-			break;
-		}
-	}
-	}
-
-	/*
-	while (page_from != NULL)
-	{
-		for (i = 0; i < MAX_INVENTORY_EX; i++)
-		{
-			//shan page_from
-			j = (page_from->inv_order[position & 31]);
-			if (cl.ex_items[j].id == page_from->item_id[j])
-			{
-				Sbar_DrawTransPic(x, y, Draw_CachePic(cl.ex_items[position].icon));
-				DrawBarArtifactNumber(x + 20, y + 21, page_from->item_cnt[j]);
+		int id = Inv_ExtendedItem (position, &count);
+		for (i = 0; i < cl.num_ex_items; i++)
+			if (cl.ex_items[i].id == id)
 				break;
-			}
-
-		}
-
-		page_from = page_from->next;
+		if (i >= cl.num_ex_items)
+			return;
+		icon = cl.ex_items[i].icon;
 	}
-	*/
+
+	Sbar_DrawTransPic (x, y, Draw_CachePic (icon));
+	/* The count has no minus glyph. Right-align the last two digits. */
+	length = CL_HudDigitFrames (frames, q_max (count, 0), 2);
+	x += 20 - (length - 1) * 4;
+	for (i = 0; i < length; i++, x += 4)
+		Sbar_DrawTransPic (x, y + 21, Draw_CachePic (digits[frames[i]]));
 }
 
 //==========================================================================
@@ -1261,52 +808,43 @@ static void DrawBarArtifactIcon(int x, int y, int position)
 //
 //==========================================================================
 
+COMPILE_TIME_ASSERT (inventory_strip_slots, MAX_ITEMS_EX <= 256 && INV_MAX_ICON == 6);
+
 static int DrawArtifactInventory(void)
 {
-	int	i;
-	int	x, y;
+	inventory_strip_t strip;
+	int i, x;
+	float alpha = 1;
 
-	if (InventoryHideTime < cl.time)
-	{
-		Inv_Update(false);
-		return 0;
-	}
 	if (!inv_flg)
 		return 0;
-	if (!cl.inv_count)
+#ifdef GLQUAKE
+	alpha = scr_inventoryalpha.value;
+#endif
+	strip = Game_InventoryStrip (cl.inv_startpos, cl.inv_count, BarHeight, INV_ICON_LIFT,
+				     cl.time, InventoryHideTime, alpha);
+	if (strip.commit)
 	{
 		Inv_Update(false);
 		return 0;
 	}
+	if (!strip.visible)
+		return 0;
 
 #ifdef GLQUAKE
-	/* Even a hidden strip must still time out and commit the selection. */
-	if (scr_inventoryalpha.value <= 0)
-		return 0;
-	Sbar_SetAlpha (scr_inventoryalpha.value);
+	Sbar_SetAlpha (alpha);
 #endif
-	/* The mini HUD's three health digits reach x=77. Fit all six
-	 * slots between them and the selected artifact at x=288. */
-	x = BarHeight < 0 ? 84 : 64;
-	y = BarHeight < 0 ? BarHeight - 34 : -INV_ICON_LIFT;
-
-	// InvLeft_f and InvRight_f scrolls the inventory as needed - S.A.
-	for (i = 0; i < INV_MAX_ICON; i++, x += 33)
+	for (i = 0, x = strip.x; i < strip.visible; i++, x += 33)
 	{
-		if (i >= cl.inv_count)
-			break;
-
-		if ((cl.inv_startpos + i) % cl.inv_count == cl.inv_selected)
-		{ // Highlight icon
-			Sbar_DrawTransPic(x+9, y-INV_SELECTOR_LIFT, Draw_CachePic("gfx/artisel.lmp"));
-		}
-		DrawBarArtifactIcon(x, y, (cl.inv_startpos + i) % cl.inv_count);
+		if (strip.slots[i] == cl.inv_selected)
+			Sbar_DrawTransPic (x + 9, strip.y - INV_SELECTOR_LIFT, Draw_CachePic ("gfx/artisel.lmp"));
+		DrawBarArtifactIcon (x, strip.y, strip.slots[i]);
 	}
 
 #ifdef GLQUAKE
 	Sbar_SetAlpha (1);
 #endif
-	return UI_SBAR_CANVAS_HEIGHT - SBAR_Y(y - INV_SELECTOR_LIFT);
+	return UI_SBAR_CANVAS_HEIGHT - SBAR_Y(strip.y - INV_SELECTOR_LIFT);
 }
 
 //==========================================================================
@@ -1361,6 +899,11 @@ static void ShowInfoDown_f(void)
 	sb_updates = 0;
 }
 
+static float RestingBarHeight (void)
+{
+	return cl.intermission || scr_viewsize.integer > 110 ? -BAR_BUMP_HEIGHT : BAR_TOP_HEIGHT;
+}
+
 //==========================================================================
 //
 // ShowInfoUp_f
@@ -1374,37 +917,23 @@ static void ShowInfoUp_f(void)
 		sb_ShowInfo = false;
 		return;
 	}
-	if (cl.intermission || (scr_viewsize.integer > 110/* && !sbtrans.integer*/))
-		BarTargetHeight = 0.0-BAR_BUMP_HEIGHT;
-	else	BarTargetHeight = BAR_TOP_HEIGHT;
+	BarTargetHeight = RestingBarHeight ();
 	S_LocalSound("misc/barmovdn.wav");
 	sb_ShowInfo = false;
 	sb_updates = 0;
 }
 
-//==========================================================================
-//
-// InvLeft_f
-//
-//==========================================================================
-
-static void InvLeft_f(void)
+static void Inv_Move (int direction)
 {
 	if (!cl.inv_count || cl.intermission)
 		return;
 
 	if (inv_flg)
 	{
-		// scroll inventory icons if we're at the left-most already
-		if (cl.inv_selected == cl.inv_startpos)
-		{
-			cl.inv_startpos = (cl.inv_startpos - 1 + cl.inv_count) % cl.inv_count;
-			cl.inv_selected = cl.inv_startpos;
-		}
-		else
-		{
-			cl.inv_selected = (cl.inv_selected - 1 + cl.inv_count) % cl.inv_count;
-		}
+		inventory_cursor_t cursor = Game_InventoryCursor (cl.inv_selected, cl.inv_startpos,
+								 cl.inv_count, INV_MAX_ICON, direction);
+		cl.inv_selected = cursor.selected;
+		cl.inv_startpos = cursor.start;
 	}
 	else
 	{
@@ -1414,38 +943,14 @@ static void InvLeft_f(void)
 	InventoryHideTime = cl.time+INVENTORY_DISPLAY_TIME;
 }
 
-//==========================================================================
-//
-// InvRight_f
-//
-//==========================================================================
-
-static void InvRight_f(void)
+static void InvLeft_f (void)
 {
-	int		right_icon;
+	Inv_Move (-1);
+}
 
-	if (!cl.inv_count || cl.intermission)
-		return;
-
-	if (inv_flg)
-	{
-
-		if (cl.inv_count >= INV_MAX_ICON)
-			right_icon = (cl.inv_startpos + INV_MAX_ICON - 1) % cl.inv_count;
-		else
-			right_icon = (cl.inv_startpos + cl.inv_count - 1) % cl.inv_count;
-		// scroll inventory icons if we're at the right most already
-		if (cl.inv_selected == right_icon)
-			cl.inv_startpos = (cl.inv_startpos + 1) % cl.inv_count;
-
-		cl.inv_selected = (cl.inv_selected + 1) % cl.inv_count;
-	}
-	else
-	{
-		inv_flg = true;
-	}
-	S_LocalSound("misc/invmove.wav");
-	InventoryHideTime = cl.time+INVENTORY_DISPLAY_TIME;
+static void InvRight_f (void)
+{
+	Inv_Move (1);
 }
 
 //==========================================================================
@@ -1497,345 +1002,63 @@ static void ToggleDM_f(void)
 
 void SB_InvChanged(void)
 {
-	int		counter, position;
+	inventory_cursor_t cursor;
+	int		counter;
 	qboolean	ForceUpdate = false;
 
 	if (cl_protocol < PROTOCOL_UH2_114)
 	{
-		/* Standard inventory path (protocols 18-20):
-		 * read item counts directly from cl.v.cnt_* */
-		qboolean examined[MAX_INVENTORY];
-		int prev_artifact = -1;
-		memset (examined, 0, sizeof(examined));
+		unsigned int owned = 0;
+		inventory_order_t rebuilt;
+		COMPILE_TIME_ASSERT (stock_inventory_slots, MAX_INVENTORY == 15);
 
-		/* Remember the artifact id (not slot index) of the selected item
-		 * before compaction. After compaction shifts other artifacts left
-		 * into vacated slots, re-find this artifact and keep selection on
-		 * it — fixes "display loses track of item" on rapid InvUse when a
-		 * stack is depleted and the next artifact slides into its slot.
-		 * uhexen2-o0n2. */
-		if (cl.inv_selected >= 0 && cl.inv_selected < cl.inv_count)
-			prev_artifact = cl.inv_order[cl.inv_selected];
-		else
-		{
-			/* No live selection to preserve. That is the state right after a
-			 * level change, because CL_ClearState zeroed inv_count. Fall back
-			 * to the artifact carried over from the previous map so the
-			 * re-find below pins selection to it instead of leaving slot 0
-			 * (the torch) selected. If the player no longer has it, the
-			 * re-find simply misses and the clamp picks slot 0 as before. */
-			prev_artifact = sb_sticky_artifact;
-		}
+		for (counter = 0; counter < MAX_INVENTORY; counter++)
+			if (Inv_GetCount (counter) > 0)
+				owned |= 1u << counter;
 
+		/* A depleted stack can change the item without changing the slot. */
 		if (cl.inv_selected >= 0 && Inv_GetCount(cl.inv_order[cl.inv_selected]) == 0)
 			ForceUpdate = true;
 
-		for (counter = position = 0; counter < cl.inv_count; counter++)
+		rebuilt = Game_RebuildInventory (cl.inv_order, cl.inv_count, cl.inv_selected,
+						  sb_sticky_artifact, owned);
+		cl.inv_count = rebuilt.count;
+		if (cl.inv_selected != rebuilt.selected)
 		{
-			if (Inv_GetCount(cl.inv_order[counter]) > 0)
-			{
-				cl.inv_order[position] = cl.inv_order[counter];
-				examined[cl.inv_order[position]] = true;
-				position++;
-			}
-		}
-
-		for (counter = 0; counter < MAX_INVENTORY; counter++)
-		{
-			if (!examined[counter])
-			{
-				if (Inv_GetCount(counter) > 0)
-				{
-					cl.inv_order[position] = counter;
-					position++;
-				}
-			}
-		}
-
-		cl.inv_count = position;
-
-		/* Re-find the originally-selected artifact in the compacted order.
-		 * If it survived (count still > 0), pin selection to it so the HUD
-		 * keeps showing what the user was using. If it was the depleted
-		 * stack, fall through to the bounds clamp below — that picks a
-		 * neighbor slot rather than silently switching to whichever
-		 * artifact happened to shift into the vacated index. */
-		if (prev_artifact >= 0)
-		{
-			for (counter = 0; counter < cl.inv_count; counter++)
-			{
-				if (cl.inv_order[counter] == prev_artifact)
-				{
-					if (cl.inv_selected != counter)
-					{
-						cl.inv_selected = counter;
-						ForceUpdate = true;
-					}
-					break;
-				}
-			}
-		}
-
-		if (cl.inv_selected >= cl.inv_count)
-		{
-			cl.inv_selected = cl.inv_count - 1;
+			cl.inv_selected = rebuilt.selected;
 			ForceUpdate = true;
 		}
-		if (cl.inv_count && cl.inv_selected < 0)
-		{
-			cl.inv_selected = 0;
-			ForceUpdate = true;
-		}
-		if (ForceUpdate)
-			Inv_Update(true);
-		if (cl.inv_count <= 1)
-			cl.inv_startpos = 0;
-		else if (cl.inv_startpos >= cl.inv_count)
-			cl.inv_startpos = cl.inv_selected;
-		else
-		{
-			position = cl.inv_selected - cl.inv_startpos;
-			if (position < 0)
-				position += cl.inv_count;
-			if (position >= INV_MAX_ICON)
-				cl.inv_startpos = cl.inv_selected;
-		}
-		return;
 	}
-
-	/* Extended inventory path (protocol 21): use ex_inventory pages */
-	{
-	int		i, j;
-	int page_from_id, page_to_id, page_seq_id = 0;
-	ex_inventory_page_t *page_from, *page_to, *page_seq = cl.ex_inventory;
-	qboolean	examined[MAX_ITEMS_EX];
-
-	memset (examined, 0, sizeof(examined));
-
-
-	page_from = cl.ex_inventory;
-	page_from_id = NearestMultiple(cl.inv_selected, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-	if (page_from_id > 0)
-	{
-		for (i = 0; i < page_from_id; i++)
-		{
-			page_from = page_from->next;
-		}
-	}
-
-	page_to = cl.ex_inventory;
-	page_to_id = NearestMultiple(page_from->inv_order[cl.inv_selected & 31], MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-
-	if (page_to_id > 0)
-	{
-		for (i = 0; i < page_to_id; i++)
-		{
-			page_to = page_to->next;
-		}
-	}
-
-	if (cl.inv_selected >= 0 && (page_to->item_cnt[page_from->inv_order[cl.inv_selected & 31]] == 0))
-		ForceUpdate = true;
-
-
-	/*
-	while (page != NULL)
-	{
-		// removed items we no longer have from the order
-		for (counter = position = 0; counter < cl.inv_count; counter++)
-		{
-			if (page->item_cnt[page->inv_order[counter]] > 0)
-			{
-				page->inv_order[position] = page->inv_order[counter];
-				examined[page->inv_order[position]] = true;
-
-				position++;
-			}
-		}
-
-		page = page->next;
-	}
-	*/
-
-
-	// removed items we no longer have from the order
-	for (counter = position = 0; counter < cl.inv_count; counter++)
-	{
-
-		j = NearestMultiple(counter, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-		if (j != page_seq_id)
-		{
-			page_seq_id = j;
-			page_seq = cl.ex_inventory;
-			if (page_seq_id > 0)
-			{
-				for (i = 0; i < page_seq_id; i++)
-				{
-					page_seq = page_seq->next;
-				}
-			}
-		}
-
-		j = NearestMultiple(page_seq->inv_order[counter & 31], MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-		if (j != page_from_id)
-		{
-			page_from_id = j;
-			page_from = cl.ex_inventory;
-			if (page_from_id > 0)
-			{
-				for (i = 0; i < page_from_id; i++)
-				{
-					page_from = page_from->next;
-				}
-			}
-		}
-
-		j = NearestMultiple(position, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-		if (j != page_to_id)
-		{
-			page_to_id = j;
-			page_to = cl.ex_inventory;
-			if (page_to_id > 0)
-			{
-				for (i = 0; i < page_to_id; i++)
-				{
-					page_to = page_to->next;
-				}
-			}
-		}
-
-
-		if (page_seq->item_cnt[page_from->inv_order[counter & 31]] > 0)
-		{
-			page_to->inv_order[position & 31] = page_from->inv_order[counter];
-			examined[page_to->inv_order[position]] = true;
-
-			position++;
-		}
-
-	}
-
-	/*
-	// removed items we no longer have from the order
-	for (counter = position = 0; counter < cl.inv_count; counter++)
-	{
-		if (cl.ex_inventory->item_cnt[cl.ex_inventory->inv_order[counter]] > 0)
-		{
-			cl.ex_inventory->inv_order[position] = cl.ex_inventory->inv_order[counter];
-			examined[cl.ex_inventory->inv_order[position]] = true;
-
-			position++;
-		}
-	}
-	*/
-
-	/*
-	// add in the new items
-	for (counter = 0; counter < MAX_INVENTORY_EX; counter++)
-	{
-		if (!examined[counter])
-		{
-			if (cl.ex_inventory->item_cnt[counter] > 0)
-			{
-				cl.ex_inventory->inv_order[position] = counter;
-				position++;
-			}
-		}
-	}
-	*/
-
-
-	// add in the new items
-	page_from_id = 0;
-	page_to_id = 0;
-	page_seq_id = 0;
-	for (counter = 0; counter < cl.num_ex_items; counter++)
-	{
-		j = NearestMultiple(counter, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-		if (j != page_seq_id)
-		{
-			page_seq_id = j;
-			page_seq = cl.ex_inventory;
-			if (page_seq_id > 0)
-			{
-				for (i = 0; i < page_seq_id; i++)
-				{
-					page_seq = page_seq->next;
-				}
-			}
-		}
-
-		if (page_seq != NULL)
-		{
-			j = NearestMultiple(page_seq->inv_order[counter & 31], MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-			if (j != page_from_id)
-			{
-				page_from_id = j;
-				page_from = cl.ex_inventory;
-				if (page_from_id > 0)
-				{
-					for (i = 0; i < page_from_id; i++)
-					{
-						page_from = page_from->next;
-					}
-				}
-			}
-
-			j = NearestMultiple(position, MAX_INVENTORY_EX) / MAX_INVENTORY_EX;
-			if (j != page_to_id)
-			{
-				page_to_id = j;
-				page_to = cl.ex_inventory;
-				if (page_to_id > 0)
-				{
-					for (i = 0; i < page_to_id; i++)
-					{
-						page_to = page_to->next;
-					}
-				}
-			}
-
-
-			if (!examined[counter])
-			{
-				if (page_from->item_cnt[counter & 31] > 0)
-				{
-					page_to->inv_order[position & 31] = counter;
-					position++;
-				}
-			}
-		}
-	}
-
-	cl.inv_count = position;
-	if (cl.inv_selected >= cl.inv_count)
-	{
-		cl.inv_selected = cl.inv_count-1;
-		ForceUpdate = true;
-	}
-	if (cl.inv_count && cl.inv_selected < 0)
-	{
-		cl.inv_selected = 0;
-		ForceUpdate = true;
-	}
-	if (ForceUpdate)
-	{
-		Inv_Update(true);
-	}
-	/* make sure that startpos isn't borked */
-	if (cl.inv_count <= 1)
-		cl.inv_startpos = 0;
-	else if (cl.inv_startpos >= cl.inv_count)
-		cl.inv_startpos = cl.inv_selected;
 	else
 	{
-		position = cl.inv_selected - cl.inv_startpos;
-		if (position < 0)
-			position += cl.inv_count;
-		if (position >= INV_MAX_ICON/* || position < 0*/)
-			cl.inv_startpos = cl.inv_selected;
+		int *orders[MAX_INVENTORY_EX_PAGES];
+		unsigned int owned[MAX_INVENTORY_EX_PAGES] = {0};
+		COMPILE_TIME_ASSERT (extended_inventory_shape, MAX_INVENTORY_EX_PAGES == 8 && MAX_INVENTORY_EX == 32);
+
+		if (cl.inv_selected >= 0 && cl.inv_selected < cl.inv_count)
+		{
+			int count;
+			Inv_ExtendedItem (cl.inv_selected, &count);
+			ForceUpdate = count == 0;
+		}
+		for (counter = 0; counter < MAX_INVENTORY_EX_PAGES; counter++)
+			orders[counter] = cl.ex_inventory[counter].inv_order;
+		for (counter = 0; counter < cl.num_ex_items && counter < MAX_ITEMS_EX; counter++)
+		{
+			int page = counter / MAX_INVENTORY_EX, slot = counter % MAX_INVENTORY_EX;
+			if (cl.ex_inventory[page].item_cnt[slot] > 0)
+				owned[page] |= 1u << slot;
+		}
+		cl.inv_count = Game_RebuildInventoryPages (orders, cl.inv_count, owned);
 	}
-	} /* end extended inventory block */
+
+	cursor = Game_InventoryCursor (cl.inv_selected, cl.inv_startpos, cl.inv_count, INV_MAX_ICON, 0);
+	if (ForceUpdate || cl.inv_selected != cursor.selected)
+	{
+		cl.inv_selected = cursor.selected;
+		Inv_Update (true);
+	}
+	cl.inv_startpos = cursor.start;
 }
 
 //==========================================================================
@@ -1859,9 +1082,7 @@ void SB_InvReset(void)
 
 void SB_ViewSizeChanged(void)
 {
-	if (cl.intermission || (scr_viewsize.integer > 110/* && !sbtrans.integer*/))
-		BarHeight = BarTargetHeight = 0.0-BAR_BUMP_HEIGHT;
-	else	BarHeight = BarTargetHeight = BAR_TOP_HEIGHT;
+	BarHeight = BarTargetHeight = RestingBarHeight ();
 }
 
 // DRAWING FUNCTIONS *******************************************************
@@ -1924,38 +1145,19 @@ static void Sbar_DrawSmallString(int x, int y, const char *str)
 	Draw_SmallString (x, SBAR_Y(y), str);
 }
 
-/* The tiny font has no high-byte glyphs. Use the pack's regular charset for
- * these labels, keeping both fonts inside the 126 units before the portrait. */
 static void Sbar_DrawAbility (int y, const char *str)
 {
 	const byte *s = (const byte *)str;
+	ability_label_t label = Game_AbilityLabel (str);
 	int i;
 
 	GL_SetCanvas (CANVAS_SBAR);
-	for (i = 0; i < 20 && s[i] && s[i] < 128; i++)
-		;
-	if (i < 20 && s[i] >= 128)
+	for (i = 0; i < label.count; i++)
 	{
-		for (i = 0; i < 15 && s[i]; i++)
-			Draw_Character (8 + 8*i, SBAR_Y(y), s[i]);
-	}
-	else
-	{
-		for (i = 0; i < 20 && s[i]; i++)
-			Draw_SmallCharacter (8 + 6*i, SBAR_Y(y), s[i]);
+		int x = 8 + label.advance * i;
+		if (label.advance == 6)
+			Draw_SmallCharacter (x, SBAR_Y(y), s[i]);
+		else
+			Draw_Character (x, SBAR_Y(y), s[i]);
 	}
 }
-
-static void DrawBarArtifactNumber(int x, int y, int number)
-{
-	static char artiNumName[18] = "gfx/artinum0.lmp";
-
-	if (number >= 10)
-	{
-		artiNumName[11] = '0'+(number%100)/10;
-		Sbar_DrawTransPic(x -4, y, Draw_CachePic(artiNumName));
-	}
-	artiNumName[11] = '0'+number%10;
-	Sbar_DrawTransPic(x, y, Draw_CachePic(artiNumName));
-}
-

@@ -20,73 +20,51 @@ void SV_UpdateEffects (sizebuf_t *sb)
 	SvEffect_Finish (SvEffect_Update (sb));
 }
 
+_Static_assert (CE_FLAMESTREAM == 42 && CE_SNOW == 43 && CE_GRAVITYWELL == 44 &&
+		CE_BLDRN_EXPL == 45 && CE_ACID_MUZZFL == 46 && CE_ACID_HIT == 47 &&
+		CE_FIREWALL_SMALL == 48 && CE_FIREWALL_MEDIUM == 49 && CE_FIREWALL_LARGE == 50 &&
+		CE_LBALL_EXPL == 51 && CE_ACID_SPLAT == 52 && CE_ACID_EXPL == 53 && CE_FBOOM == 54 &&
+		CE_CHUNK == 55 && CE_BOMB == 56 && CE_BRN_BOUNCE == 57 && CE_LSHOCK == 58 &&
+		CE_FLAMEWALL == 59 && CE_FLAMEWALL2 == 60 && CE_FLOOR_EXPLOSION3 == 61 &&
+		CE_ONFIRE == 62, "mission pack effect numbers");
+
 _Static_assert (sizeof (qboolean) == sizeof (int), "qboolean is an int");
 _Static_assert (sizeof (((struct EffectT *) 0)->ef.Chunk.type) == 1 &&
 		sizeof (((struct EffectT *) 0)->ef.Chunk.numChunks) == 1,
 		"the chunk's type and count are bytes");
 
-#define EF(member)	offsetof (struct EffectT, member)
-
 /* sv_effect_h2.rs's TargetFacts, field for field. */
 typedef struct {
-	byte		*effects;
-	size_t		effect_size;
-	int		max_effects, max_lightstyles;
-	size_t		e_type, e_expire_time;
-	size_t		rain_min_org, rain_max_org, rain_e_size, rain_dir, rain_next_time;
-	size_t		rain_wait, rain_color, rain_count, rain_flags;
-	size_t		fountain_pos, fountain_angle, fountain_movedir, fountain_color, fountain_cnt;
-	size_t		quake_origin, quake_radius;
-	size_t		smoke_origin, smoke_velocity, smoke_framelength, smoke_frame;
-	size_t		flash_origin;
-	size_t		rd_origin, rd_color, rd_lifetime;
-	size_t		tele_origin, tele_velocity, tele_skinnum;
-	size_t		missile_origin, missile_velocity, missile_angle, missile_avelocity;
+	sv_effect_runtime_t runtime;
+	int		max_lightstyles;
+	sv_effect_fields_t fields;
+	size_t		rain_flags, rd_color, rd_lifetime;
 	size_t		chunk_origin, chunk_type, chunk_src_vel, chunk_num_chunks;
 	sizebuf_t	*reliable_datagram;
-	double		*time;
 	const char	**lightstyles;
 	int		*maxclients;
 	struct client_s	**clients;
 	size_t		client_size, client_active, client_datagram, client_edict;
-	size_t		edict_origin;
 	int		*protocol;
 	qboolean	*js_protocol19;
-	float		**pr_globals;
-	float		*ce_scale, *ce_max_size;
-	int		ofs_return, ofs_parm[8];
-	int		msg_start_effect, raven_111, raven_112;
+	float		*ce_max_size;
+	int		raven_111, raven_112;
 } sv_effect_h2_facts_t;
 
 extern cvar_t	sv_ce_scale, sv_ce_max_size;
 
 const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
-	(byte *) sv.Effects, sizeof (struct EffectT), MAX_EFFECTS, MAX_LIGHTSTYLES,
-	EF(type), EF(expire_time),
-	EF(ef.Rain.min_org), EF(ef.Rain.max_org), EF(ef.Rain.e_size), EF(ef.Rain.dir),
-	EF(ef.Rain.next_time), EF(ef.Rain.wait), EF(ef.Rain.color), EF(ef.Rain.count),
-	EF(ef.Rain.flags),
-	EF(ef.Fountain.pos), EF(ef.Fountain.angle), EF(ef.Fountain.movedir),
-	EF(ef.Fountain.color), EF(ef.Fountain.cnt),
-	EF(ef.Quake.origin), EF(ef.Quake.radius),
-	EF(ef.Smoke.origin), EF(ef.Smoke.velocity), EF(ef.Smoke.framelength), EF(ef.Smoke.frame),
-	EF(ef.Flash.origin),
-	EF(ef.RD.origin), EF(ef.RD.color), EF(ef.RD.lifetime),
-	EF(ef.Teleporter.origin), EF(ef.Teleporter.velocity), EF(ef.Teleporter.skinnum),
-	EF(ef.Missile.origin), EF(ef.Missile.velocity), EF(ef.Missile.angle),
-	EF(ef.Missile.avelocity),
+	SV_EFFECT_RUNTIME, MAX_LIGHTSTYLES,
+	SV_EFFECT_FIELDS,
+	EF(ef.Rain.flags), EF(ef.RD.color), EF(ef.RD.lifetime),
 	EF(ef.Chunk.origin), EF(ef.Chunk.type), EF(ef.Chunk.srcVel), EF(ef.Chunk.numChunks),
-	&sv.reliable_datagram, &sv.time, sv.lightstyles,
+	&sv.reliable_datagram, sv.lightstyles,
 	&svs.maxclients, &svs.clients,
 	sizeof (client_t), offsetof (client_t, active), offsetof (client_t, datagram),
 	offsetof (client_t, edict),
-	offsetof (edict_t, v.origin),
 	&sv_protocol, &svs.js_protocol19,
-	&pr_globals,
-	&sv_ce_scale.value, &sv_ce_max_size.value,
-	OFS_RETURN,
-	{ OFS_PARM0, OFS_PARM1, OFS_PARM2, OFS_PARM3, OFS_PARM4, OFS_PARM5, OFS_PARM6, OFS_PARM7 },
-	svc_start_effect, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112
+	&sv_ce_max_size.value,
+	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112
 };
 
 size_t SvEffectH2_TargetFactsSize (void)

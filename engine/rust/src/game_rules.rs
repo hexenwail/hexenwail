@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 // The mounted edition can change while the menu is open. Never cache it.
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -97,9 +99,346 @@ pub static game_classes: [Class; 5] = [
     },
 ];
 
+#[no_mangle]
+pub extern "C" fn Game_ArmorClass(
+    id: c_int, amulet: f32, bracer: f32, breastplate: f32, helmet: f32,
+) -> c_int {
+    let class = &game_classes[match id {
+        1..=5 => (id - 1) as usize,
+        _ => (PALADIN - 1) as usize,
+    }];
+    let mut total: c_int = 0;
+    for (base, amount) in class.armor.into_iter().zip([amulet, bracer, breastplate, helmet]) {
+        if amount > 0.0 {
+            // The HUD converts back to int after each piece, not after summing.
+            total = (total.saturating_add(base) as f32 + amount / 5.0) as c_int;
+        }
+    }
+    total
+}
+
+// The bar uses the already clamped mana count and rounds to the nearest pixel.
+#[no_mangle]
+pub extern "C" fn Game_ManaHeight(mana: c_int, maximum: c_int) -> c_int {
+    if maximum == 0 { return 0; }
+    (f64::from(mana) * 18.0 / f64::from(maximum as f32) + 0.5) as c_int
+}
+
+// Ring visibility precedes truncation to whole percent. Unlike mana, the
+// original gauge truncates the scaled width instead of rounding it.
+#[no_mangle]
+pub extern "C" fn Game_RingWidth(health: f32) -> c_int {
+    if health > 0.0 {
+        let percent = (health as c_int).min(100);
+        (26.0 * (percent as f32 / 100.0)) as c_int
+    } else {
+        -1
+    }
+}
+
+// Return the old position inside the dead band so the HUD can stop redrawing.
+#[no_mangle]
+pub extern "C" fn Game_HealthChain(
+    position: f32, health: f32, maximum: f32, frametime: f64, immediate: c_int,
+) -> f32 {
+    // Before the first health update there is no scale to animate against.
+    if !maximum.is_finite() || maximum <= 0.0 || !health.is_finite() { return position; }
+    let target = health.clamp(0.0, maximum) * 195.0 / maximum;
+    if f64::from((target - position).abs()) < 0.1 { return position; }
+    if immediate != 0 { return target; }
+    Game_HudSlide(position, target, 5.0, frametime)
+}
+
+// The bar must reach its exact height: the compact scoreboard tests equality.
+#[no_mangle]
+pub extern "C" fn Game_HudSlide(position: f32, target: f32, speed: f32, frametime: f64) -> f32 {
+    if position == target { return position; }
+    let distance = target - position;
+
+    // Only the frame-time multiply was double precision in the C HUD.
+    let step = (f64::from(distance.abs() * speed) * frametime) as f32;
+    let next = position + step.max(0.5).copysign(distance);
+    if distance > 0.0 { next.min(target) } else { next.max(target) }
+}
+
+#[repr(C)]
+pub struct AbilityLines {
+    index: [c_int; 2],
+}
+
+#[no_mangle]
+pub extern "C" fn Game_AbilityLines(
+    base: c_int, player_class: c_int, flags: c_int, strings: c_int,
+) -> AbilityLines {
+    let first = base + (player_class - 1) * 2;
+    let mut lines = AbilityLines { index: [-1; 2] };
+    // A partial strings.txt pair suppresses both lines, even the first.
+    if first + 1 < strings {
+        for (slot, index) in lines.index.iter_mut().enumerate() {
+            if flags & (1 << (22 + slot)) != 0 {
+                *index = first + slot as c_int;
+            }
+        }
+    }
+    lines
+}
+
+#[repr(C)]
+pub struct AbilityLabel {
+    count: c_int,
+    advance: c_int,
+}
+
+/// # Safety
+/// `text` is a live host string, readable through its NUL or the first 20 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn Game_AbilityLabel(text: *const c_char) -> AbilityLabel {
+    // Both fonts have 120 units before the portrait. A high byte anywhere
+    // in the tiny font's window switches the entire line to regular glyphs.
+    let mut count = 0;
+    let mut limit = 20;
+    while count < limit {
+        // SAFETY: the loop never passes the terminator or the 20-byte window.
+        let glyph = unsafe { *text.add(count) as u8 };
+        if glyph == 0 { break; }
+        if glyph >= 128 { limit = 15; }
+        count += 1;
+    }
+    AbilityLabel {
+        count: count.min(limit) as c_int,
+        advance: if limit == 15 { 8 } else { 6 },
+    }
+}
+
+#[repr(C)]
+pub struct HudFrame {
+    updates: c_int,
+    redraw: c_int,
+    mini: c_int,
+    expanded: c_int,
+}
+
+#[no_mangle]
+pub extern "C" fn Game_HudFrame(
+    height: f32, top: f32, viewsize: c_int, menu: c_int, updates: c_int, pages: c_int,
+) -> HudFrame {
+    let expanded = height > top;
+    // GL draws every frame and never needs to accumulate a page count.
+    let cached = if pages < 0 || expanded || menu != 0 || viewsize > 100 { 0 } else { updates };
+    let redraw = pages < 0 || cached < pages;
+    HudFrame {
+        updates: cached + c_int::from(redraw && pages >= 0),
+        redraw: redraw as c_int,
+        mini: (height < 0.0 && viewsize <= 120) as c_int,
+        expanded: expanded as c_int,
+    }
+}
+
+#[repr(C)]
+pub struct ActiveEffects {
+    frame: u8,
+    offset: [u8; 6],
+}
+
+#[no_mangle]
+pub extern "C" fn Game_ActiveEffects(rings: c_int, artifacts: c_int, time: f64) -> ActiveEffects {
+    let mut effects = ActiveEffects { frame: 0, offset: [0; 6] };
+    // Turning, water, flight. Regeneration has a gauge but no active icon.
+    let mut row = 1;
+    for (index, mask) in [8, 2, 1].into_iter().enumerate() {
+        if rings & mask != 0 {
+            effects.offset[index] = row;
+            row += 33;
+        }
+    }
+    // Tome, haste, invincibility. All visible rings share one column.
+    let mut column = if row == 1 { 50 } else { 100 };
+    for (index, mask) in [4, 1, 2].into_iter().enumerate() {
+        if artifacts & mask != 0 {
+            effects.offset[3 + index] = column;
+            column += 50;
+        }
+    }
+    if column > 50 {
+        effects.frame = 1 + (((time * 16.0) as c_int & 15) as u8);
+    }
+    effects
+}
+
+#[repr(C)]
+pub struct PuzzleLayout {
+    x: c_int,
+    y: c_int,
+    label_x: c_int,
+    label_y: c_int,
+}
+
+// The lower bar fills rows, the menu fills columns. Both pack occupied
+// slots without gaps. The menu font advances eight pixels per byte.
+#[no_mangle]
+pub extern "C" fn Game_PuzzleLayout(piece: c_int, overlay: c_int, label_bytes: c_int) -> PuzzleLayout {
+    let slot = piece % 4;
+    if overlay == 0 {
+        return PuzzleLayout { x: 194 + slot * 31, y: 51 + (piece / 4) * 31, label_x: 0, label_y: 0 };
+    }
+    let y = 40 + slot * 32;
+    if piece < 4 {
+        PuzzleLayout { x: 10, y, label_x: 45, label_y: y }
+    } else {
+        PuzzleLayout { x: 278, y, label_x: 275 - label_bytes * 8, label_y: y + 18 }
+    }
+}
+
+#[repr(C)]
+pub struct FragLayout {
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    rows: c_int,
+}
+
+#[no_mangle]
+pub extern "C" fn Game_FragLayout(
+    mode: c_int, width: c_int, height: c_int, bar_top: c_int, players: c_int,
+) -> FragLayout {
+    if mode == 0 {
+        // The original loop stops before a row whose bottom touches the edge.
+        let y = 62;
+        let capacity = (height - y - 1).max(0) / 10;
+        FragLayout { x: 80 + ((width - 320) >> 1), y, width: 40, rows: players.min(capacity) }
+    } else {
+        let (y, capacity) = if mode == 1 { (46, 8) } else { (height - bar_top, 4) };
+        FragLayout { x: 10, y, width: 28, rows: players.min(capacity) }
+    }
+}
+
+#[repr(C)]
+pub struct InventoryStrip {
+    x: c_int,
+    y: c_int,
+    visible: u8,
+    commit: u8,
+    slots: [u8; 6],
+}
+
+#[no_mangle]
+pub extern "C" fn Game_InventoryStrip(
+    start: c_int, count: c_int, bar: f32, lift: c_int, now: f64, deadline: f32, alpha: f32,
+) -> InventoryStrip {
+    // Expiry commits the open selection even when the strip is transparent.
+    let commit = count == 0 || f64::from(deadline) < now;
+    let mut strip = InventoryStrip { x: 0, y: 0, visible: 0, commit: commit as u8, slots: [0; 6] };
+    if commit || alpha <= 0.0 { return strip; }
+
+    // Leave room for the mini HUD's three health digits through x=77.
+    strip.x = if bar < 0.0 { 84 } else { 64 };
+    strip.y = if bar < 0.0 { (bar - 34.0) as c_int } else { -lift };
+    let visible = strip.slots.len().min(count as usize);
+    strip.visible = visible as u8;
+    let mut slot = start;
+    for icon in &mut strip.slots[..visible] {
+        *icon = slot as u8;
+        slot += 1;
+        if slot == count { slot = 0; }
+    }
+    strip
+}
+
+#[repr(C)]
+pub struct InventoryCursor {
+    selected: c_int,
+    start: c_int,
+}
+
+// Stock and paged inventories both present a circular list of occupied slots.
+#[no_mangle]
+pub extern "C" fn Game_InventoryCursor(
+    selected: c_int, start: c_int, count: c_int, width: c_int, direction: c_int,
+) -> InventoryCursor {
+    if count <= 1 {
+        return InventoryCursor { selected: count - 1, start: 0 };
+    }
+    if direction == 0 {
+        let selected = selected.clamp(0, count - 1);
+        let visible = (0..count).contains(&start) && (selected - start).rem_euclid(count) < width;
+        return InventoryCursor { selected, start: if visible { start } else { selected } };
+    }
+
+    // Even a short list rotates when the cursor crosses its visible edge.
+    let step = direction.signum();
+    let edge = if step < 0 { start } else { (start + width.min(count) - 1) % count };
+    InventoryCursor {
+        selected: (selected + step).rem_euclid(count),
+        start: if selected == edge { (start + step).rem_euclid(count) } else { start },
+    }
+}
+
+#[repr(C)]
+pub struct InventoryOrder {
+    count: c_int,
+    selected: c_int,
+}
+
+/// # Safety
+/// `order` is the client's exclusively writable, initialized 15-slot stock order.
+#[no_mangle]
+pub unsafe extern "C" fn Game_RebuildInventory(
+    order: *mut [c_int; 15], count: c_int, selected: c_int, sticky: c_int, owned: c_uint,
+) -> InventoryOrder {
+    // SAFETY: the host lends its fixed array for this call, with no callbacks.
+    let order = unsafe { &mut *order };
+    // Only classic inventory follows the selected artifact across compaction.
+    let previous = if (0..count).contains(&selected) { order[selected as usize] } else { sticky };
+    rules::rebuild([order], count, selected, previous, [owned])
+}
+
+/// # Safety
+/// `orders` references eight disjoint, exclusively writable 32-slot orders.
+/// `owned` supplies eight readable masks disjoint from the orders.
+#[no_mangle]
+pub unsafe extern "C" fn Game_RebuildInventoryPages(
+    orders: *const [*mut [c_int; 32]; 8], count: c_int, owned: *const [c_uint; 8],
+) -> c_int {
+    // SAFETY: the client lends all eight page arrays until this call returns.
+    let pages = unsafe { (*orders).map(|page| &mut *page) };
+    // SAFETY: the masks are initialized by the client before this call.
+    rules::rebuild(pages, count, -1, -1, unsafe { *owned }).count
+}
+
 #[forbid(unsafe_code)]
 mod rules {
     use super::*;
+
+    pub(super) fn rebuild<const N: usize, const P: usize>(
+        order: [&mut [c_int; N]; P], count: c_int, selected: c_int, previous: c_int,
+        mut owned: [c_uint; P],
+    ) -> InventoryOrder {
+        let mut result = InventoryOrder { count: 0, selected };
+        // Survivors keep pickup order; remaining bits are new items in ID order.
+        for source in 0..count as usize {
+            let id = order[source / N][source % N] as usize;
+            let mask = &mut owned[id / N];
+            let bit = 1 << (id % N);
+            if *mask & bit != 0 {
+                *mask &= !bit;
+                let dest = result.count as usize;
+                order[dest / N][dest % N] = id as c_int;
+                if id as c_int == previous { result.selected = result.count; }
+                result.count += 1;
+            }
+        }
+        for (page, mut mask) in owned.into_iter().enumerate() {
+            while mask != 0 {
+                let id = (page * N) as c_int + mask.trailing_zeros() as c_int;
+                mask &= mask - 1;
+                let dest = result.count as usize;
+                order[dest / N][dest % N] = id;
+                if id == previous { result.selected = result.count; }
+                result.count += 1;
+            }
+        }
+        result
+    }
 
     pub(super) fn has_portals(flags: c_uint) -> bool {
         flags & PORTALS != 0

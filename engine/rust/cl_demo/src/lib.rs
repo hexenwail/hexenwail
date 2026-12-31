@@ -63,6 +63,8 @@ pub mod quakestore;
 const CLIENT: bool = true;
 const HWSV: bool = false;
 const H2W_INTEGRATED: bool = true;
+#[path = "../../src/host_args.rs"]
+mod host_args;
 #[path = "../../src/zone.rs"]
 pub mod zone;
 #[path = "../../src/cvar.rs"]

@@ -94,6 +94,58 @@ pub(crate) struct Score {
 }
 
 /// # Safety
+/// `glyphs` must provide three writable bytes. Both HUDs display just the
+/// first three characters of a right-aligned %3i, even for wider scores.
+#[no_mangle]
+pub unsafe extern "C" fn CL_HudNumber3(glyphs: *mut u8, value: i32) {
+    let mut text = [b' '; 11];
+    let start = crate::packet_error::prepend_decimal(&mut text, value).min(text.len() - 3);
+    // SAFETY: three bytes remain in the local buffer, disjoint from the HUD.
+    unsafe { ptr::copy_nonoverlapping(text.as_ptr().add(start), glyphs, 3) };
+}
+
+/// # Safety
+/// Supply three writable frame bytes and a two- or three-cell field.
+/// Unlike the small score font, large digits clip from the left.
+#[no_mangle]
+pub unsafe extern "C" fn CL_HudDigitFrames(frames: *mut u8, value: i32, digits: i32) -> i32 {
+    let mut text = [0; 11];
+    let start = crate::packet_error::prepend_decimal(&mut text, value).max(text.len() - digits as usize);
+    let visible = &text[start..];
+    for (i, &glyph) in visible.iter().enumerate() {
+        let frame = if glyph == b'-' { 10 } else { glyph - b'0' };
+        // SAFETY: the visible suffix fits in the caller's three frame slots.
+        unsafe { frames.add(i).write(frame) };
+    }
+    visible.len() as i32
+}
+
+/// # Safety
+/// `text` supplies twelve writable bytes for a signed decimal and its NUL.
+#[no_mangle]
+pub unsafe extern "C" fn CL_HudStat(text: *mut c_char, value: i32, width: i32) {
+    // Minimum width includes the sign. Zeroes go after it, never before.
+    let mut field = [b'0'; 12];
+    field[11] = 0;
+    let digits = crate::packet_error::prepend_decimal(&mut field[..11], value.unsigned_abs());
+    let start = (digits - usize::from(value < 0)).min(11 - width.clamp(0, 11) as usize);
+    if value < 0 { field[start] = b'-'; }
+    // SAFETY: the suffix including NUL fits in the disjoint HUD field.
+    unsafe { ptr::copy_nonoverlapping(field.as_ptr().add(start).cast(), text, field.len() - start) };
+}
+
+/// # Safety
+/// `text` supplies the same twelve writable bytes as CL_HudStat.
+#[no_mangle]
+pub unsafe extern "C" fn CL_HudMana(text: *mut c_char, value: i32, maximum: i32) -> i32 {
+    // Both HUD layouts check negative mana before applying the upper limit.
+    let mana = if value < 0 { 0 } else { value.min(maximum) };
+    // SAFETY: the caller supplies the complete small-font field.
+    unsafe { CL_HudStat(text, mana, 3) };
+    mana
+}
+
+/// # Safety
 /// The client thread owns the scoreboard and supplies 32 writable, disjoint
 /// slot indices. Only the returned prefix is initialized.
 #[no_mangle]

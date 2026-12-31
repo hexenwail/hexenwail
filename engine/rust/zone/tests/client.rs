@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#[path = "../../src/host_args.rs"]
+mod host_args;
 #[path = "../../src/strlcpy.rs"]
 mod strlcpy;
 #[path = "host.rs"]

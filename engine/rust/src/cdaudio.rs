@@ -85,7 +85,7 @@ mod backend {
         cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv},
         cvar::CvarC,
         sys_files::Sys_open,
-        zone::QuakeParmsC,
+        host_args::QuakeParmsC,
     };
     use core::ffi::{c_ulong, c_void, CStr};
     extern "C" {

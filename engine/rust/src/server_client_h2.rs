@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Hexen II peers, commands and globals from server.h, protocol.h and progdefs.h.
+// Hexen II peers, commands and globals from server.h, protocol.h and sv_globals.h.
 // Copyright (C) 1996-1997 Id Software, Inc.
 // Copyright (C) 1997-1998 Raven Software Corp.
-// Copyright (C) 2005-2012 O.Sezer <sezero@users.sourceforge.net>
+// Copyright (C) 2005-2026 O.Sezer <sezero@users.sourceforge.net>
 // Copyright (C) 2026 Hexenwail contributors.
 
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -120,7 +120,7 @@ extern "C" {
     pub static mut sv: Server;
     pub static mut svs: ServerStatic;
 }
-// progdefs.h: live Hexen II VM pointers.
+// sv_globals.h: live Hexen II VM pointers.
 #[repr(C)]
 pub struct ServerGlobals {
     pub self_entity: *mut i32,

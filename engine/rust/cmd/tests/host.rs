@@ -17,5 +17,7 @@ pub mod sizebuf;
 pub mod strlcat;
 #[path = "../../src/strlcpy.rs"]
 pub mod strlcpy;
+#[path = "../../src/host_args.rs"]
+mod host_args;
 #[path = "../../src/zone.rs"]
 pub mod zone;
