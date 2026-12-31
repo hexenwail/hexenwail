@@ -685,6 +685,8 @@ int CL_SortFrags (int order[MAX_SCOREBOARD_SLOTS]);
 void CL_ScoreboardColors (const byte *rows, int colors, int *top, int *bottom);
 /* Three display cells, not a terminated string. */
 void CL_HudNumber3 (byte glyphs[3], int value);
+/* Large digits retain the rightmost frames; returns the number to draw. */
+int CL_HudDigitFrames (byte frames[3], int value, int digits);
 
 /* Demo rewind: module-private storage, in snapshot order. */
 typedef struct { void *data; size_t size; } demo_region_t;
