@@ -17,6 +17,7 @@ use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
 use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
+use crate::libc_ffi::{exit, q_snprintf, q_strlcpy};
 #[cfg(not(feature = "sys_unix_hw"))]
 use core::ffi::c_ulong;
 use core::mem::{size_of, MaybeUninit};
@@ -30,7 +31,6 @@ const DIRECTORY: c_int = 2;
 use crate::print_flags::PRINT_TERMONLY as TERM;
 
 extern "C" {
-    fn exit(status: c_int) -> !;
     fn getenv(key: Str) -> Buf;
     fn getcwd(dst: Buf, size: usize) -> Buf;
     fn strerror(error: c_int) -> Buf;
@@ -63,8 +63,6 @@ extern "C" {
     fn CON_Printf(flags: c_uint, fmt: Str, ...);
     fn Sys_Error(fmt: Str, ...) -> !;
     fn Sys_fopen(path: Str, mode: Str) -> Handle;
-    fn q_strlcpy(dst: Buf, src: Str, size: usize) -> usize;
-    fn q_snprintf(dst: Buf, size: usize, fmt: Str, ...) -> c_int;
     fn va(fmt: Str, ...) -> Buf;
 }
 

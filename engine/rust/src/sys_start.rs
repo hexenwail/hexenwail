@@ -55,8 +55,9 @@ extern "C" {
 extern "C" {
     static HW_SysRelease: Str;
     static mut sv_logfile: *mut c_void;
-    fn fprintf(stream: *mut c_void, fmt: Str, ...) -> c_int;
 }
+#[cfg(any(feature = "sys_unix_hw", feature = "hwsv_target"))]
+use crate::libc_ffi::fprintf;
 
 #[cfg(not(any(feature = "sys_unix_hw", feature = "hwsv_target")))]
 extern "C" {
