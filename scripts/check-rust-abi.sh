@@ -43,13 +43,19 @@ if [ "$mode" = wasm ]; then
 	target=(--target wasm32-unknown-emscripten)
 	export CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS=-Clink-dead-code=yes
 	lib="$work/target/wasm32-unknown-emscripten/release/libengine_rs.a"
-	extra_c=()
+	extra_link=()
 	CC=emcc
 	exe="$work/abi_layout.js"
 	run=(node "$exe")
 else
 	# The native probe links the HW transport, including its OS socket facts.
-	extra_c=("$crate/net_udp_socket_target.c")
+	# Layout accessors share archive objects with client code. Discard unused
+	# functions so probing NetChanC doesn't require the client's Host_PacketError.
+	case $(uname -s) in
+		Darwin) gc=-Wl,-dead_strip ;;
+		*) gc=-Wl,--gc-sections ;;
+	esac
+	extra_link=("$crate/net_udp_socket_target.c" "$gc")
 	tools=(cargo cc)
 	target=()
 	lib="$work/target/release/libengine_rs.a"
@@ -88,7 +94,7 @@ echo "== 2. compile abi_layout.c with the target's C compiler and link it =="
 	-I"$engine/hexenworld/server" -I"$engine/hexenworld/shared" \
 	-I"$engine/h2shared" -I"$root/common" -I"$crate" \
 	-DGLQUAKE -DH2W -DSERVERONLY \
-	-o "$exe" "$crate/tests/abi_layout.c" "${extra_c[@]}" \
+	-o "$exe" "$crate/tests/abi_layout.c" "${extra_link[@]}" \
 		"$crate/sys_unix_dir.c" "$engine/h2shared/miniz.c" "$lib" -lm
 
 echo
