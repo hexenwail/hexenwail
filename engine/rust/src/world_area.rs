@@ -57,7 +57,6 @@ pub(crate) unsafe fn edict_from_area(l: *mut LinkC) -> *mut u8 {
     l.cast::<u8>().wrapping_sub(unsafe { facts() }.edict_area)
 }
 
-#[cfg(feature = "world_link")]
 #[forbid(unsafe_code)]
 pub(crate) mod tree {
     use crate::mathlib::Vec3;
@@ -94,6 +93,7 @@ pub(crate) mod tree {
     }
 
     /// Link at the first plane crossed, or the leaf containing the box.
+    #[cfg(feature = "world_link")]
     pub(crate) fn crossing<N: Copy>(
         mut node: N, bounds: &Bounds, split: impl Fn(N) -> Option<Split<N>>,
     ) -> N {
@@ -111,6 +111,7 @@ pub(crate) mod tree {
 
     /// Visit the node before deciding which sides still intersect. Both
     /// server walks descend child 1 first, then tail-recurse on child 0.
+    #[cfg(feature = "world_link")]
     pub(crate) fn walk<N: Copy, E>(
         mut node: N, visit: &mut impl FnMut(N) -> Result<[Option<N>; 2], E>,
     ) -> Result<(), E> {
@@ -130,7 +131,6 @@ pub(crate) mod tree {
 /// # Safety
 /// `node` must be in the initialized server area tree. Its topology is
 /// fixed from SV_ClearWorld until the next map, even during trigger calls.
-#[cfg(feature = "world_link")]
 #[inline]
 pub(crate) unsafe fn split(node: *mut AreaNode) -> Option<tree::Split<*mut AreaNode>> {
     // SAFETY: the node is live; only internal nodes have a split and children.
@@ -146,7 +146,6 @@ pub(crate) unsafe fn split(node: *mut AreaNode) -> Option<tree::Split<*mut AreaN
 /// # Safety
 /// `ent` must address a server edict with initialized absolute bounds in
 /// the linked target layout. Read on the server thread between callbacks.
-#[cfg(feature = "world_link")]
 #[inline]
 pub(crate) unsafe fn abs_bounds(ent: *mut u8) -> tree::Bounds {
     use crate::world_hull::v;
