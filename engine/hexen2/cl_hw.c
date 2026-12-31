@@ -97,9 +97,8 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern int HWCL_TryInstallSignon (const hwcl_serverdata_t *data,
-		hwcl_player_presentation_t *players, int *server_view, int requested_class,
-		int protocol, int server, sizebuf_t *message);
+extern int HWCL_TryServerSignon (int *protocol, int *servercount, int (*mount_dir)(const char *),
+		hwcl_player_presentation_t *players, int *server_view, sizebuf_t *message, int *status);
 
 #include "cl_hw_predict.inc"
 
@@ -249,23 +248,9 @@ static int HWCL_TryMountServerDirectory (const char *dir)
 	return Host_TryText (HWCL_MountServerDirectory, dir);
 }
 
-static void HWCL_ParseServerData (void)
+/* Checked level reset. Sample the requested class after clearing the map. */
+int HWCL_ParseServerData (const hwcl_serverdata_t *data)
 {
-	hwcl_serverdata_t data;
-	int status;
-
-	/* A new level invalidates whatever list a download was walking. */
-	HWCL_CancelDownload ();
-	Host_Propagate (HWCL_TryReadServerData (&data, &hwcl_protocol, &hwcl_servercount,
-			HWCL_TryMountServerDirectory, &status));
-	if (status == 0)
-	{
-		HWCL_Disconnect ();
-		return;
-	}
-	if (msg_badread)
-		return;
-
 	CL_ClearState ();
 	Con_ResetReport (CON_REPORT_MAP);
 	Con_Diagf (MAP, "HexenWorld protocol: %d\n", hwcl_protocol);
@@ -282,11 +267,9 @@ static void HWCL_ParseServerData (void)
 	HWCL_ResetPrecache (hwcl_model_names, hwcl_sound_names, &hwcl_model_count,
 			&hwcl_sound_count, &hwcl_packed_models_dirty);
 	hwcl_players_seen = 0;
-	HWCL_ResetPrediction (data.spectator);
-	hwcl_playernum = data.player;
-	Host_Propagate (HWCL_TryInstallSignon (&data, hwcl_player_presentation,
-			&hwcl_server_state.viewentity, (int)cl_playerclass.value,
-			hwcl_protocol, hwcl_servercount, &hwcl_netchan.message));
+	HWCL_ResetPrediction (data->spectator);
+	hwcl_playernum = data->player;
+	return (int)cl_playerclass.value;
 }
 
 /*
@@ -552,7 +535,16 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_Disconnect ();
 			return;
 		case HW_SVC_SERVERDATA:
-			HWCL_ParseServerData ();
+		{
+			int status;
+			/* A new level invalidates the list a download was walking. */
+			HWCL_CancelDownload ();
+			Host_Propagate (HWCL_TryServerSignon (&hwcl_protocol, &hwcl_servercount,
+					HWCL_TryMountServerDirectory, hwcl_player_presentation,
+					&hwcl_server_state.viewentity, &hwcl_netchan.message, &status));
+			if (!status)
+				HWCL_Disconnect ();
+		}
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ApplyDownload (hwcl_download_packet);

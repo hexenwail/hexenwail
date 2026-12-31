@@ -3226,18 +3226,31 @@ unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32
 }
 
 /// # Safety
-/// Call during HW signon on the client thread with exclusive access to the
-/// cleared client, an initialized map hunk and active host error recovery.
-/// Supply a successfully decoded serverdata record with terminated names,
-/// a separate 32-player presentation table and writable server view index.
-/// The reliable queue must remain live through the checked announcements.
+/// Run on the client thread with the selected MSG cursor, a checked mount,
+/// and distinct writable protocol, count, view and status outputs. The player
+/// table and reliable queue must survive the level reset and announcements.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryInstallSignon"]
-unsafe extern "C" fn try_install_signon(
-    data: *const crate::cl_hw_serverdata::ServerData, players: *mut [Presentation; 32],
-    server_view: *mut i32, requested_class: i32,
-    protocol: i32, server: i32, message: *mut crate::sizebuf::SizeBufC,
+#[export_name = "HWCL_TryServerSignon"]
+unsafe extern "C" fn try_server_signon(
+    protocol_out: *mut i32, count_out: *mut i32, mount_dir: unsafe extern "C" fn(*const c_char) -> i32,
+    players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC, status: *mut i32,
 ) -> i32 {
+    use crate::cl_hw_serverdata::{ServerData, HWCL_TryReadServerData};
+    extern "C" {
+        fn Host_TryHWLevel(data: *const ServerData, requested_class: *mut i32) -> i32;
+    }
+    let mut record = core::mem::MaybeUninit::<ServerData>::uninit();
+    let data = record.as_mut_ptr();
+    let mut requested_class = 0;
+    // SAFETY: the selected reader owns this stack record. Only a complete
+    // player read initializes both slot fields. The checked reset consumes
+    // them synchronously, before we use any client hunk storage.
+    let (protocol, server) = unsafe {
+        checked!(HWCL_TryReadServerData(data, protocol_out, count_out, mount_dir, status));
+        if *status != 1 || msg_badread != 0 { return 0; }
+        checked!(Host_TryHWLevel(data, &mut requested_class));
+        (*protocol_out, *count_out)
+    };
     const CLIENTS: usize = 32;
     // SAFETY: only the terminated prefixes of the stack strings are initialized.
     // No presentation or scoreboard borrow spans the checked hunk allocation.

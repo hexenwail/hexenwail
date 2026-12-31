@@ -44,6 +44,8 @@ typedef struct {
  * zero for unsupported protocols; msg_badread rejects partial player data. */
 int HWCL_TryReadServerData (hwcl_serverdata_t *data, int *protocol, int *servercount,
 		int (*mount_dir)(const char *), int *status);
+int HWCL_ParseServerData (const hwcl_serverdata_t *data);
+int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class);
 void HWCL_ReadMoveVar (int service);
 typedef struct {
 	double started, sent;

@@ -112,6 +112,10 @@ int Host_TryHWConnect (const char *name, int *connected)
 {
 	HOST_CALLBACK (*connected = HWCL_Connect (name));
 }
+int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class)
+{
+	HOST_CALLBACK (*requested_class = HWCL_ParseServerData (data));
+}
 #endif
 int Host_TryAllocEdict (edict_t **out)
 {
