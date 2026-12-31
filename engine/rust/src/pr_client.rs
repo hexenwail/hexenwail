@@ -289,12 +289,11 @@ unsafe fn bind_image(
 pub unsafe extern "C" fn VM_TryLoadCSQC(
     disabled: f32, reserved: i32, edict: i32, vars: i32, slack: i32,
 ) -> i32 {
+    use crate::libc_ffi::{Host_TryPacketDebug, Host_TryPacketPrint};
     extern "C" {
         static mut fs_filesize: core::ffi::c_long;
         fn Host_TryCSQCFile(name: *const c_char, data: *mut *mut u8, found: *mut i32) -> i32;
         fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
-        fn Host_TryPacketPrint(text: *const c_char) -> i32;
-        fn Host_TryPacketDebug(text: *const c_char) -> i32;
         fn CRC_Block(data: *mut u8, len: i32) -> u16;
     }
     if disabled != 0.0 {
