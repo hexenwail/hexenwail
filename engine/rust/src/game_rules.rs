@@ -162,6 +162,37 @@ pub extern "C" fn Game_HudSlide(position: f32, target: f32, speed: f32, frametim
 }
 
 #[repr(C)]
+pub struct ActiveEffects {
+    frame: u8,
+    offset: [u8; 6],
+}
+
+#[no_mangle]
+pub extern "C" fn Game_ActiveEffects(rings: c_int, artifacts: c_int, time: f64) -> ActiveEffects {
+    let mut effects = ActiveEffects { frame: 0, offset: [0; 6] };
+    // Turning, water, flight. Regeneration has a gauge but no active icon.
+    let mut row = 1;
+    for (index, mask) in [8, 2, 1].into_iter().enumerate() {
+        if rings & mask != 0 {
+            effects.offset[index] = row;
+            row += 33;
+        }
+    }
+    // Tome, haste, invincibility. All visible rings share one column.
+    let mut column = if row == 1 { 50 } else { 100 };
+    for (index, mask) in [4, 1, 2].into_iter().enumerate() {
+        if artifacts & mask != 0 {
+            effects.offset[3 + index] = column;
+            column += 50;
+        }
+    }
+    if column > 50 {
+        effects.frame = 1 + (((time * 16.0) as c_int & 15) as u8);
+    }
+    effects
+}
+
+#[repr(C)]
 pub struct InventoryCursor {
     selected: c_int,
     start: c_int,

@@ -205,6 +205,34 @@ static void InventoryOrder (void)
 	CHECK (cursor.selected == 0);
 }
 
+static void ActiveEffects (void)
+{
+	for (int rings = 0; rings < 16; rings++)
+	for (int artifacts = 0; artifacts < 16; artifacts++)
+	{
+		active_effects_t effects = Game_ActiveEffects (rings, artifacts, 0.9375);
+		int y = 1, x = 50;
+		CHECK (effects.offset[0] == ((rings & 8) ? y : 0));
+		if (rings & 8) y += 33;
+		CHECK (effects.offset[1] == ((rings & 2) ? y : 0));
+		if (rings & 2) y += 33;
+		CHECK (effects.offset[2] == ((rings & 1) ? y : 0));
+		if (rings & (8 | 2 | 1)) x += 50;
+		CHECK (effects.offset[3] == ((artifacts & ART_TOMEOFPOWER) ? x : 0));
+		if (artifacts & ART_TOMEOFPOWER) x += 50;
+		CHECK (effects.offset[4] == ((artifacts & ART_HASTE) ? x : 0));
+		if (artifacts & ART_HASTE) x += 50;
+		CHECK (effects.offset[5] == ((artifacts & ART_INVINCIBILITY) ? x : 0));
+		if (artifacts & ART_INVINCIBILITY) x += 50;
+		CHECK (effects.frame == (x > 50 ? 16 : 0));
+	}
+	for (int tick = -33; tick <= 33; tick++)
+	{
+		double time = tick / 32.0;
+		CHECK (Game_ActiveEffects (1, 0, time).frame == 1 + ((int)(time * 16) & 15));
+	}
+}
+
 int main (void)
 {
 	Armor ();
@@ -213,6 +241,7 @@ int main (void)
 	HealthChain ();
 	InventoryCursor ();
 	InventoryOrder ();
+	ActiveEffects ();
 	gameflags = GAME_OLD_DEMO;
 	CHECK (Game_SetupClass (CLASS_CRUSADER) == CLASS_PALADIN);
 	CHECK (Game_NextClass (CLASS_PALADIN, 1, Game_ClassLimit (true)) == CLASS_ASSASSIN);

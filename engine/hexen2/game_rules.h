@@ -26,6 +26,10 @@ int Game_RingWidth (float health); /* -1 hides the icon; zero still draws it */
 float Game_HudSlide (float position, float target, float speed, double frametime);
 float Game_HealthChain (float position, float health, float maximum, double frametime, qboolean immediate);
 
+/* Zero hides an icon; rings store y, artifacts store distance from the right. */
+typedef struct { unsigned char frame, offset[6]; } active_effects_t;
+active_effects_t Game_ActiveEffects (int rings, int artifacts, double time);
+
 typedef struct { int selected, start; } inventory_cursor_t;
 /* Direction zero repairs the cursor after the inventory order is rebuilt. */
 inventory_cursor_t Game_InventoryCursor (int selected, int start, int count, int width, int direction);

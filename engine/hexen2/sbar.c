@@ -36,11 +36,6 @@
 #define SBAR_Y(y)		((y) + (int)(SBAR_TOTAL_HEIGHT - BarHeight))
 #define INVENTORY_DISPLAY_TIME		4
 
-#define RING_FLIGHT			1
-#define RING_WATER			2
-#define RING_REGENERATION		4
-#define RING_TURNING			8
-
 /* Max number of inventory icons to display at once */
 #define	INV_MAX_ICON			6
 
@@ -75,8 +70,7 @@ static void DrawBarArtifactNumber(int x, int y, int number);
 
 static void DrawFullScreenInfo(void);
 static void DrawLowerBar(void);
-static void DrawActiveRings(void);
-static void DrawActiveArtifacts(void);
+static void DrawActiveEffects (void);
 static void DrawBarArtifactIcon(int x, int y, int artifact);
 
 static void ShowInfoDown_f(void);
@@ -233,8 +227,7 @@ int Sbar_Draw(void)
 
 	occupied = DrawArtifactInventory();
 
-	DrawActiveRings();
-	DrawActiveArtifacts();
+	DrawActiveEffects ();
 
 	trans_level = 0;
 
@@ -777,118 +770,28 @@ static void Sbar_SmallDeathmatchOverlay(void)
 }
 
 
-//==========================================================================
-//
-// DrawActiveRings
-//
-//==========================================================================
-static int art_col;
-static int ring_row;
-
-static void DrawActiveRings(void)
+static void DrawActiveEffects (void)
 {
-	int		flag;
-	int		frame;
-	char	tempStr[24];
+	static const char *const names[] = {"rngtrn", "rngwtr", "rngfly", "pwrbook", "durhst", "durshd"};
+	active_effects_t effects = Game_ActiveEffects ((int)cl.v.rings_active, (int)cl.v.artifact_active, cl.time);
+	char path[24];
+	int i;
 
-	if (scr_con_current == vid.height)
-		return;		// console is full screen
-
-	/* Right-edge HUD overlay drawn in screen-relative coords. */
 	GL_SetCanvas (CANVAS_DEFAULT);
-
-	ring_row = 1;
-
-	flag = (int)cl.v.rings_active;
-
-	if (flag & RING_TURNING)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/rngtrn%d.lmp", frame);
-		Draw_TransPic(vid.width - 50, ring_row, Draw_CachePic(tempStr));
-		ring_row += 33;
-	}
-
-	/*
-	if (flag & RING_REGENERATION)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/rngreg%d.lmp", frame);
-		Draw_TransPic(vid.width - 50, ring_row, Draw_CachePic(tempStr));
-		ring_row += 33;
-	}
-	*/
-
-	if (flag & RING_WATER)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/rngwtr%d.lmp", frame);
-		Draw_TransPic(vid.width - 50, ring_row, Draw_CachePic(tempStr));
-		ring_row += 33;
-	}
-
-	if (flag & RING_FLIGHT)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/rngfly%d.lmp", frame);
-		Draw_TransPic(vid.width - 50, ring_row, Draw_CachePic(tempStr));
-		ring_row += 33;
-	}
-}
-
-//==========================================================================
-//
-// DrawActiveArtifacts
-//
-//==========================================================================
-static void DrawActiveArtifacts(void)
-{
-	int		flag;
-	int		frame;
-	char	tempStr[24];
-
-	if (scr_con_current == vid.height)
+	if (!effects.frame)
 		return;
 
-	/* Right-edge HUD overlay drawn in screen-relative coords. */
-	GL_SetCanvas (CANVAS_DEFAULT);
-
-	art_col = 50;
-
-	if (ring_row != 1)
-		art_col += 50;
-
-	flag = (int)cl.v.artifact_active;
-	if (flag & ART_TOMEOFPOWER)
+	for (i = 0; i < (int)sizeof(effects.offset); i++)
 	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/pwrbook%d.lmp", frame);
-		Draw_TransPic(vid.width-art_col, 1, Draw_CachePic(tempStr));
-		art_col += 50;
+		int offset = effects.offset[i];
+		if (!offset)
+			continue;
+		q_snprintf (path, sizeof(path), "gfx/%s%d.lmp", names[i], effects.frame);
+		Draw_TransPic (vid.width - (i < 3 ? 50 : offset), i < 3 ? offset : 1, Draw_CachePic (path));
 	}
-
-	if (flag & ART_HASTE)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/durhst%d.lmp", frame);
-		Draw_TransPic(vid.width-art_col, 1, Draw_CachePic(tempStr));
-		art_col += 50;
-	}
-
-	if (flag & ART_INVINCIBILITY)
-	{
-		frame = 1 + ((int)(cl.time * 16) & 15);
-		sprintf(tempStr, "gfx/durshd%d.lmp", frame);
-		Draw_TransPic(vid.width-art_col, 1, Draw_CachePic(tempStr));
-		art_col += 50;
-	}
-
 #ifdef WEBSOFT
-	/* Either overlay advances art_col. Clear the software view border
-	 * before the next frame, even if the last icon expires by then.
-	 * Only the screen update loop knows when every page is clean. */
-	if (art_col > 50)
-		scr_topupdate = 0;
+	/* Clear the border next frame even if the last icon expires by then. */
+	scr_topupdate = 0;
 #endif
 }
 
