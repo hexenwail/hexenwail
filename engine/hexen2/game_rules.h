@@ -21,6 +21,8 @@ const char *Game_StartMap (qboolean intro, const char *override_map,
 int Game_ClassLimit (qboolean allow_portals);
 qboolean Game_ClassAvailable (int id);
 int Game_ArmorClass (int id, float amulet, float bracer, float breastplate, float helmet);
+int Game_ManaHeight (int mana, int maximum);
+int Game_RingWidth (float health); /* -1 hides the icon; zero still draws it */
 int Game_SetupClass (int id);
 int Game_NextClass (int id, int direction, int limit);
 
