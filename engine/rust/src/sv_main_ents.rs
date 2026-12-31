@@ -118,7 +118,7 @@ const EF_MUZZLEFLASH: c_int = 2;
 const FL_CLIENT: c_int = 8;
 const FL_CLASS_DEPENDENT: c_int = 1 << 21;
 use crate::movetypes::{MOVETYPE_BOUNCE, MOVETYPE_BOUNCEMISSILE, MOVETYPE_FLYMISSILE, MOVETYPE_STEP};
-const CONTENTS_SOLID: c_int = -2;
+use crate::world_consts::CONTENTS_SOLID;
 use crate::server_client_h2::map::MAX_QPATH;
 const CLEAR_LIMIT: c_int = 2;
 const MAX_CLEAR_EDICTS_PER_MSG: c_int = 255;
