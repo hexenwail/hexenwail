@@ -877,10 +877,8 @@ void HWCL_Frame (void)
 		HWCL_ParseServerMessage ();
 	}
 
-	if (hwcl_state == hwcl_connected &&
-	    HWCL_ChannelFrame (&hwcl_netchan, cls.signon == SIGNONS))
-		Host_Error ("HexenWorld: too many commands queued for the server "
-				"(outgoing message overflow)");
+	if (hwcl_state == hwcl_connected)
+		Host_Propagate (HWCL_TryChannelFrame (&hwcl_netchan, cls.signon == SIGNONS));
 }
 
 void HWCL_Shutdown (void)

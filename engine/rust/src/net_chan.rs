@@ -606,8 +606,10 @@ pub(crate) mod imp {
     /// contract, with exclusive access between synchronous callbacks.
     #[cfg(all(feature = "sizebuf", not(any(feature = "hwsv_target", feature = "sys_unix_hw"))))]
     #[no_mangle]
-    pub unsafe extern "C" fn HWCL_ChannelFrame(chan: *mut NetChanC, signed_on: c_int) -> c_int {
-        // SAFETY: the channel is initialized and no borrow spans a send.
+    pub unsafe extern "C" fn HWCL_TryChannelFrame(chan: *mut NetChanC, signed_on: c_int) -> c_int {
+        use crate::packet_error::{Disposition, Host_PacketError};
+        // SAFETY: no channel borrow spans transmission or the checked host
+        // error. The host copies static text after the queue is ready for drop.
         unsafe {
             if protocol::keepalive_due(signed_on != 0, HWNetchan_CanPacket(chan) != 0) {
                 HWNetchan_Transmit(chan, 0, core::ptr::null_mut());
@@ -617,8 +619,9 @@ pub(crate) mod imp {
             }
             crate::sizebuf::SZ_Clear(&raw mut (*chan).message);
             (*chan).fatal_error = 0;
+            Host_PacketError(Disposition::Drop,
+                c"HexenWorld: too many commands queued for the server (outgoing message overflow)".as_ptr())
         }
-        1
     }
 
     /// Disconnect cannot wait for an ACK. Send three independently sequenced
