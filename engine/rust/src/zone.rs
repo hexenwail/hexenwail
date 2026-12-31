@@ -83,11 +83,9 @@ extern "C" {
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
-use crate::libc_ffi::{COM_CheckParm, Sys_Error};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, Sys_Error};
 extern "C" {
 
-    /// The real function behind the Con_Printf / Con_DPrintf macros.
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 
 
     /// `quakeparms_t *host_parms` -- see QuakeParmsC.  The port reads the
