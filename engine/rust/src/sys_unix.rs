@@ -521,9 +521,7 @@ mod server {
     /// Enter once on the server thread with published parameters and hunk.
     #[cfg(not(feature = "sys_unix_hw"))]
     pub unsafe fn run() -> ! {
-        extern "C" {
-            fn Host_Frame(dt: f32);
-        }
+        use crate::libc_ffi::Host_Frame;
         // SAFETY: host owns initialization and frame recovery. Callbacks
         // remain available for the lifetime of the server loop.
         unsafe { Host_Init(); }

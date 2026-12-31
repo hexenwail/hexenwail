@@ -323,6 +323,11 @@ pub(crate) mod libc_ffi {
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;
         pub fn Host_Init();
         pub fn SV_Init();
+        pub fn Host_WaitForSaveThread();
+        pub fn Host_Frame(dt: f32);
+        pub fn FS_GetPortalsPathID() -> u32;
+        pub fn Cvar_LockVar(var_name: *const c_char);
+        pub fn CL_DemoKeys_Clear();
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
