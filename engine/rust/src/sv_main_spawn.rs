@@ -145,11 +145,7 @@ accessor!(
 #[cfg(feature = "cvar")]
 use crate::cvar::{Cvar_Set, Cvar_SetValue};
 #[cfg(not(feature = "cvar"))]
-extern "C" {
-    fn Cvar_SetValue(var_name: *const c_char, value: c_float);
-}
-#[cfg(not(feature = "cvar"))]
-use crate::libc_ffi::Cvar_Set;
+use crate::libc_ffi::{Cvar_Set, Cvar_SetValue};
 #[cfg(feature = "quakefs")]
 use crate::quakefs::FS_FileExists;
 #[cfg(not(feature = "quakefs"))]
