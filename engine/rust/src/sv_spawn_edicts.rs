@@ -67,7 +67,7 @@ pub(super) unsafe fn init_world(
     model_name: *const c_char,
 ) {
     const SOLID_BSP: c_float = 4.0;
-    const MOVETYPE_PUSH: c_float = 7.0;
+    const MOVETYPE_PUSH: c_float = crate::movetypes::MOVETYPE_PUSH as c_float;
     // SAFETY: the world is allocated and must be live before registration.
     unsafe { *free = 0 };
     // SAFETY: the loader owns this string throughout the map.
