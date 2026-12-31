@@ -1586,6 +1586,11 @@ static const char *server_address (void)
 	return "127.0.0.1:26950";
 }
 
+static const char *full_server_address (void)
+{
+	return "123456789012345678901234567890123456789012345678901234567890123";
+}
+
 static int poll_handshake (hwcl_handshake_t *state, double now, int start)
 {
 	extern char retry_notice[112];
@@ -1650,6 +1655,17 @@ static void hw_handshake_deadlines (void)
 	assert (HWCL_TryHandshake (&state, 308, false, connect_info, send_connect, server_address) == 3);
 	cancel_loading_status = NULL;
 	assert (poll_handshake (&state, 309, false) == 0);
+
+	extern char retry_notice[112];
+	char expected[112];
+	assert (!HWCL_TryHandshake (&state, 320, true, connect_info, send_connect, full_server_address));
+	snprintf (expected, sizeof(expected), "Connecting to HexenWorld server %s...\n", full_server_address ());
+	assert (!strcmp (diagnostic, expected));
+	diagnostic[0] = 0;
+	assert (!HWCL_TryHandshake (&state, 326, false, connect_info, send_connect, full_server_address));
+	snprintf (expected, sizeof(expected), "Connecting to %s... (retry 1)", full_server_address ());
+	assert (!strcmp (retry_notice, expected));
+	diagnostic[0] = retry_notice[0] = 0;
 }
 
 static int channel_opens, remembered, cancel_open;

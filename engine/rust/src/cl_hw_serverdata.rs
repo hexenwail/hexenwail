@@ -652,38 +652,73 @@ const CONNECT_MAX: usize =
     b"\xff\xff\xff\xffconnect  \"\\name\\\\playerclass\\\\topcolor\\\\bottomcolor\\\\spectator\\\\*cap\\A\"\n".len()
     + 2 * 11 + 2 * 2 + 31 + 47;
 
+struct ConnectWriter<'a> {
+    buf: &'a mut [u8; CONNECT_MAX],
+    len: usize,
+}
+
+#[forbid(unsafe_code)]
+impl ConnectWriter<'_> {
+    fn put(&mut self, bytes: &[u8]) {
+        let end = self.len + bytes.len();
+        self.buf[self.len..end].copy_from_slice(bytes);
+        self.len = end;
+    }
+
+    fn number(&mut self, value: c_int) {
+        let mut digits = [0; 11];
+        let start = prepend_decimal(&mut digits, value);
+        self.put(&digits[start..]);
+    }
+
+    fn field(&mut self, value: &core::ffi::CStr, limit: usize) {
+        self.len += clean_value(&mut self.buf[self.len..self.len + limit], value);
+    }
+}
+
 #[forbid(unsafe_code)]
 fn build_connect(
     packet: &mut [u8; CONNECT_MAX], name: &core::ffi::CStr, spectator: &core::ffi::CStr,
     portals: c_int, class: c_int, colors: c_int,
 ) -> usize {
-    fn put(out: &mut [u8], bytes: &[u8]) -> usize {
-        out[..bytes.len()].copy_from_slice(bytes);
-        bytes.len()
-    }
-    fn number(out: &mut [u8], value: c_int) -> usize {
-        let mut digits = [0; 11];
-        let start = prepend_decimal(&mut digits, value);
-        put(out, &digits[start..])
-    }
-
+    let mut out = ConnectWriter { buf: packet, len: 0 };
     let (top, bottom) = color_components(colors);
-    let mut n = put(packet, b"\xff\xff\xff\xffconnect ");
-    n += number(&mut packet[n..], portals);
-    n += put(&mut packet[n..], b" \"\\name\\");
-    n += clean_value(&mut packet[n..n + 31], name);
-    n += put(&mut packet[n..], b"\\playerclass\\");
-    n += number(&mut packet[n..], class);
-    n += put(&mut packet[n..], b"\\topcolor\\");
-    n += number(&mut packet[n..], top);
-    n += put(&mut packet[n..], b"\\bottomcolor\\");
-    n += number(&mut packet[n..], bottom);
+    out.put(b"\xff\xff\xff\xffconnect ");
+    out.number(portals);
+    out.put(b" \"\\name\\");
+    out.field(name, 31);
+    out.put(b"\\playerclass\\");
+    out.number(class);
+    out.put(b"\\topcolor\\");
+    out.number(top);
+    out.put(b"\\bottomcolor\\");
+    out.number(bottom);
     // Check the raw cvar: a nonempty password may filter down to empty.
     if !matches!(spectator.to_bytes(), b"" | b"0") {
-        n += put(&mut packet[n..], b"\\spectator\\");
-        n += clean_value(&mut packet[n..n + 47], spectator);
+        out.put(b"\\spectator\\");
+        out.field(spectator, 47);
     }
-    n + put(&mut packet[n..], b"\\*cap\\A\"\n")
+    out.put(b"\\*cap\\A\"\n");
+    out.len
+}
+
+#[forbid(unsafe_code)]
+fn connect_notice(buf: &mut [u8; CONNECT_MAX], address: &core::ffi::CStr, loading: Option<c_int>) {
+    let mut out = ConnectWriter { buf, len: 0 };
+    out.put(b"Connecting to ");
+    if loading.is_none() { out.put(b"HexenWorld server "); }
+    out.put(address.to_bytes());
+    out.put(b"...");
+    match loading {
+        None => out.put(b"\n"),
+        Some(1) => {}
+        Some(attempt) => {
+            out.put(b" (retry ");
+            out.number(attempt - 1);
+            out.put(b")");
+        }
+    }
+    out.put(b"\0");
 }
 
 #[repr(C)]
@@ -734,7 +769,6 @@ pub unsafe extern "C" fn HWCL_TryHandshake(
         };
     }
     if attempt == 0 { return 0; }
-    let mut text = [0; 112];
     // SAFETY: consume each address before another host call can overwrite
     // it. Both formats fit even with a full address and signed retry count.
     unsafe {
@@ -746,18 +780,16 @@ pub unsafe extern "C" fn HWCL_TryHandshake(
             core::ffi::CStr::from_ptr(spectator), portals, class, colors);
         let result = Host_TrySendConnect(send_connect, length as c_int, packet.as_mut_ptr().cast());
         if result != 0 { return result; }
-        q_snprintf(text.as_mut_ptr(), text.len(),
-                   c"Connecting to HexenWorld server %s...\n".as_ptr(), address());
-        let result = Host_TryPacketPrint(text.as_ptr());
+        // The synchronous send is finished. Reuse its storage for each notice.
+        connect_notice(&mut packet, core::ffi::CStr::from_ptr(address()), None);
+        let result = Host_TryPacketPrint(packet.as_ptr().cast());
         if result != 0 { return result; }
+        connect_notice(&mut packet, core::ffi::CStr::from_ptr(address()), Some(attempt));
         if attempt == 1 {
-            q_snprintf(text.as_mut_ptr(), text.len(), c"Connecting to %s...".as_ptr(), address());
-            Host_TryLoadingStatus(text.as_ptr())
+            Host_TryLoadingStatus(packet.as_ptr().cast())
         } else {
             // A retry changes the text without restarting the loading clock.
-            q_snprintf(text.as_mut_ptr(), text.len(), c"Connecting to %s... (retry %d)".as_ptr(),
-                       address(), attempt - 1);
-            Host_TryLoadingRetry(text.as_ptr())
+            Host_TryLoadingRetry(packet.as_ptr().cast())
         }
     }
 }
