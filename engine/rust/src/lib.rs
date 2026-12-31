@@ -207,6 +207,7 @@ pub(crate) mod libc_ffi {
         pub fn atof(s: *const c_char) -> f64;
         pub fn strlen(s: *const c_char) -> usize;
         pub fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+        pub fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
         pub fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void;
         pub fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
         pub fn malloc(size: usize) -> *mut c_void;

@@ -92,7 +92,7 @@ pub(crate) const SRC_COMMAND: c_int = 1;
 /// the C's Con_Printf and Sys_Printf macros pass to CON_Printf.
 use crate::print_flags::{PRINT_NONOTIFY, PRINT_NORMAL, PRINT_SAFE, PRINT_TERMONLY};
 const PRINT_SAFE_NONOTIFY: u32 = PRINT_SAFE | PRINT_NONOTIFY;
-use crate::libc_ffi::{fclose, strcmp, strlen};
+use crate::libc_ffi::{fclose, q_strcasecmp, strcmp, strlen};
 
 use crate::fs_bases::MAKEPATH_USERDIR;
 
@@ -272,7 +272,6 @@ extern "C" {
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 
-    fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn q_strncasecmp(s1: *const c_char, s2: *const c_char, n: usize) -> c_int;
 
     fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char;

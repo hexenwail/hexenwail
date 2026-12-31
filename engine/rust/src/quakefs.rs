@@ -42,7 +42,7 @@ use crate::zone::CacheUserC;
 
 /// `MAX_QPATH` from engine/hexen2/quakedef.h.
 use crate::shared_consts::MAX_QPATH;
-use crate::libc_ffi::{atoi, fclose, fread, free, fseek, ftell, fwrite, malloc, memcpy, memset, strcmp, strlen};
+use crate::libc_ffi::{atoi, fclose, fread, free, fseek, ftell, fwrite, malloc, memcpy, memset, q_strcasecmp, strcmp, strlen};
 /// `MAX_OSPATH` from common/q_stdinc.h: PATH_MAX, so per platform (#1205).
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
@@ -797,7 +797,6 @@ extern "C" {
     /// common.h, FUNC_NORETURN: the fatal paths never return.
     fn Sys_Error(fmt: *const c_char, ...) -> !;
 
-    fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
     /// common.h:61 -- `q_strlcpy` plus a `Sys_Error` naming the caller and its
     /// line when the source does not fit.  The port passes the C file's own
     /// line numbers so the diagnostic text matches byte for byte.

@@ -150,9 +150,8 @@ extern "C" {
     static hostname: CvarC;
     fn COM_CheckParm(name: *const c_char) -> c_int;
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
-    fn q_strcasecmp(a: *const c_char, b: *const c_char) -> c_int;
 }
-use crate::libc_ffi::strcmp;
+use crate::libc_ffi::{q_strcasecmp, strcmp};
 
 // Land drivers may cast qsockaddr to sockaddr_in.
 type Addr = super::ReadAddr;

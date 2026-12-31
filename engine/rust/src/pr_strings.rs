@@ -15,10 +15,7 @@ use core::ffi::{c_char, c_void};
 use core::ptr::{self, null, null_mut};
 use core::slice;
 
-use crate::libc_ffi::strcmp;
-extern "C" {
-    fn q_strcasecmp(a: *const c_char, b: *const c_char) -> i32;
-}
+use crate::libc_ffi::{q_strcasecmp, strcmp};
 
 #[repr(C)]
 pub(crate) struct Strings {
