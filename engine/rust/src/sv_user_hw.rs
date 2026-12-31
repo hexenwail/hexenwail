@@ -22,7 +22,7 @@ use crate::pmove::{movevars, onground, pmove, realtime, waterlevel, watertype, P
 use crate::pmovetst::player_mins;
 use crate::sv_buttons::Buttons;
 use crate::vm_callback::{execute, VmResult};
-use crate::world_area::{areanodes, edict_from_area, AreaNode};
+use crate::world_area::{abs_bounds, areanodes, edict_from_area, split, tree::Bounds, AreaNode};
 use crate::world_hull::{facts, v};
 
 // Checked by sv_user_hw_target.c against MAX_EDICTS.
@@ -151,15 +151,6 @@ mod replay {
         angles[2] = model_roll(*angles, velocity, roll, speed);
     }
 
-    pub(super) fn overlaps(lo: &Vec3, hi: &Vec3, mins: &Vec3, maxs: &Vec3) -> bool {
-        // Unlike the split planes, touching box faces count as overlaps.
-        !(0..3).any(|i| lo[i] > maxs[i] || hi[i] < mins[i])
-    }
-
-    pub(super) fn sides(axis: usize, dist: f32, mins: &Vec3, maxs: &Vec3) -> (bool, bool) {
-        (maxs[axis] > dist, mins[axis] < dist)
-    }
-
     pub(super) fn pending(touched: &TouchSet, n: c_int, callback: c_int) -> Option<(usize, u8)> {
         let bit = 1 << (n % 8);
         let byte = n as usize / 8;
@@ -270,7 +261,7 @@ unsafe fn think(function: c_int, name: *const c_char) -> VmResult<()> {
 /// `node` belongs to the live, stable server area tree with circular lists
 /// of valid edicts and valid BSP model indices. The server thread owns
 /// pmove, and at least one physent slot remains on entry.
-unsafe fn add_links_to_pmove(node: *mut AreaNode, mins: &Vec3, maxs: &Vec3, player: c_int) {
+unsafe fn add_links_to_pmove(node: *mut AreaNode, bounds: &Bounds, player: c_int) {
     // SAFETY: the world layout describes these edicts. The node contains
     // the sentinel for this circular list, not itself an edict link.
     let f = unsafe { facts() };
@@ -291,12 +282,8 @@ unsafe fn add_links_to_pmove(node: *mut AreaNode, mins: &Vec3, maxs: &Vec3, play
         {
             continue;
         }
-        // SAFETY: these two edict vectors are stable until the overlap
-        // check returns. Do not borrow the edict while populating pmove.
-        let overlaps = unsafe {
-            replay::overlaps(&*v(ent, f.v_absmin).cast(), &*v(ent, f.v_absmax).cast(), mins, maxs)
-        };
-        if !overlaps {
+        // SAFETY: the linked edict has initialized absolute bounds.
+        if !unsafe { abs_bounds(ent) }.overlaps(bounds) {
             continue;
         }
 
@@ -327,19 +314,18 @@ unsafe fn add_links_to_pmove(node: *mut AreaNode, mins: &Vec3, maxs: &Vec3, play
         }
     }
 
-    // SAFETY: only internal nodes have an initialized split distance.
-    let axis = unsafe { (*node).axis };
-    if axis == -1 {
-        return;
+    // SAFETY: the tree stays initialized throughout physent collection.
+    let Some(plane) = (unsafe { split(node) }) else { return };
+    let [high, low] = plane.sides(bounds.min[plane.axis], bounds.max[plane.axis]);
+    if let Some(child) = high {
+        // SAFETY: the child is live and a slot remains.
+        unsafe { add_links_to_pmove(child, bounds, player) };
     }
-    let (high, low) = replay::sides(axis as usize, unsafe { (*node).dist }, mins, maxs);
-    if high {
-        // SAFETY: only internal nodes have selected children. A slot remains.
-        unsafe { add_links_to_pmove((*node).children[0], mins, maxs, player) };
-    }
-    // SAFETY: the high child may have consumed the last slot.
-    if low && unsafe { pmove.numphysent < MAX_PHYSENTS as c_int } {
-        unsafe { add_links_to_pmove((*node).children[1], mins, maxs, player) };
+    if let Some(child) = low {
+        // SAFETY: the high child may have consumed the last slot.
+        if unsafe { pmove.numphysent < MAX_PHYSENTS as c_int } {
+            unsafe { add_links_to_pmove(child, bounds, player) };
+        }
     }
 }
 
@@ -377,11 +363,13 @@ unsafe fn move_player(cmd: *const UsercmdC) {
         movevars.maxspeed = *host_client.add(f.maxspeed).cast::<f32>();
     }
 
-    let mins = origin.map(|x| x - 256.0);
-    let maxs = origin.map(|x| x + 256.0);
+    let bounds = Bounds {
+        min: origin.map(|x| x - 256.0),
+        max: origin.map(|x| x + 256.0),
+    };
     // SAFETY: only slot zero is occupied. Traverse the live tree and hand
     // the completed pmove buffer to physics without borrowing it.
-    unsafe { add_links_to_pmove(areanodes(), &mins, &maxs, prog(sv_player)) };
+    unsafe { add_links_to_pmove(areanodes(), &bounds, prog(sv_player)) };
     unsafe { PlayerMove() };
 
     // SAFETY: reacquire live client/player fields after movement. Copy

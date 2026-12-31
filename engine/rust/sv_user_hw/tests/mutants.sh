@@ -30,17 +30,18 @@ check() {
     fi
 }
 mutate() {
-    local src=src/sv_user_hw.rs
+    local src=src/${3:-sv_user_hw}.rs
     sed "$2" "$rust/$src" > "$work/rust/$src"
     if cmp -s "$rust/$src" "$work/rust/$src"; then echo "missed: $1" >&2; exit 2; fi
     check "$1"
+    cp "$rust/$src" "$work/rust/$src"
 }
 check baseline
 mutate recovery 's/drops() < 20/drops() <= 20/'
 mutate split 's/part.msec > 50/part.msec > 51/'
 mutate impulse 's/part.impulse = 0/part.impulse = 1/'
-mutate area 's/maxs\[axis\] > /maxs[axis] >= /'
-mutate overlap 's/lo\[i\] > maxs/lo[i] >= maxs/'
+mutate area 's/max > self\.dist/max >= self.dist/' world_area
+mutate overlap 's/] > other\.max/] >= other.max/g' world_area
 mutate waterjump 's/pmove.waterjumptime = \*host_client.*;/pmove.waterjumptime = 0.0;/'
 mutate touch 's/touched\[byte\] |= bit;/touched[byte] |= 0;/'
 mutate roll 's/= model_roll(/= -model_roll(/'
