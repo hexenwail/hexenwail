@@ -996,10 +996,6 @@ unsafe fn protocol_hint() -> &'static [u8] {
     else { b"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
 }
 
-extern "C" {
-    pub(crate) fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> i32;
-}
-
 #[forbid(unsafe_code)]
 fn hex_byte(byte: u8) -> [u8; 2] {
     const HEX: &[u8] = b"0123456789abcdef";
@@ -1031,14 +1027,12 @@ unsafe fn diagnostic(p: &Packet) -> Result<(), ()> {
     // SAFETY: Read the current diagnostic level before dispatch.
     match (p.resume, unsafe { *F.shownet }) {
         (PacketStart, 1) => {
-            // Retain the host's floating-point rounding for the clock.
+            use crate::packet_error::{trace_text, Fixed};
             let mut text = [0; 128];
             // SAFETY: snapshot the live packet size before checked printing.
-            unsafe {
-                q_snprintf(text.as_mut_ptr(), text.len(), c"Time: %2.2f Pck: %i ".as_ptr(),
-                    p.clock, net_message.cursize);
-                if Host_TryPacketPrint(text.as_ptr()) != 0 { return Err(()); }
-            }
+            let size = unsafe { net_message.cursize };
+            trace_text(&mut text, format_args!("Time: {:.2} Pck: {size} ", Fixed(p.clock)));
+            fragment!(&text);
         }
         (PacketStart, 2) => emit!(c"------------------\n"),
         (Show | End, 2) => {

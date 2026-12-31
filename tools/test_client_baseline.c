@@ -5,6 +5,8 @@
 #include "cl_hw.c"
 #undef net_message /* Undo the HW transport alias for MSG_BeginReading's default buffer. */
 #include <assert.h>
+#include <float.h>
+#include <math.h>
 #include <setjmp.h>
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
@@ -137,6 +139,21 @@ static void packet_dump (void)
 	cl_shownet.integer = 2;
 	assert (h2_packet (svc_nop, 0));
 	assert (!strcmp (output, "------------------\n  0:svc_nop\n  0:END OF MESSAGE\n"));
+	double saved_time = realtime;
+	cl_shownet.integer = 1;
+	realtime = 0;
+	assert (h2_packet (svc_nop, 0));
+	output[0] = 0;
+	realtime = 1.125;
+	assert (h2_packet (svc_nop, 0));
+	assert (!strncmp (output, "Time: 1.12 Pck: 1 ", strlen ("Time: 1.12 Pck: 1 ")));
+	output[0] = 0;
+	realtime = DBL_MAX;
+	assert (h2_packet (svc_nop, 0));
+	char clock_text[512];
+	snprintf (clock_text, sizeof(clock_text), "Time: %.2f Pck: 1 ", DBL_MAX);
+	assert (!memcmp (output, clock_text, 127) && !strncmp (output + 127, "Ent: ", 5));
+	realtime = saved_time;
 	cl_shownet.integer = saved_shownet;
 	output[0] = 0;
 	assert (!h2_packet (svc_nop, sizeof(payload)));
@@ -2802,6 +2819,21 @@ static void prediction_trace (void)
 	assert (!HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8));
 	assert (!strcmp (diagnostic, "hwpred 2.0000 single ran -1 part -1 ack 14 out 18 org 4.000 -5.000 6.000 "
 			"off -1.000 2.000 3.000 srv 0.000 0.000 0.000 solids -1\n"));
+	hwcl_pred_result_t extremes = result;
+	extremes.origin[0] = -0.0f;
+	extremes.origin[1] = 1.0625f;
+	extremes.origin[2] = FLT_MAX;
+	assert (!HWCL_TryPredictionTrace (&pred, &extremes, players, 1, DBL_MAX, 18, 8));
+	char expected[1024];
+	snprintf (expected, sizeof(expected), "hwpred %.4f single ran -1 part -1 ack 14 out 18 "
+		"org %.3f %.3f %.3f off -1.000 2.000 3.000 srv 0.000 0.000 0.000 solids -1\n",
+		DBL_MAX, -0.0, 1.0625, (double)FLT_MAX);
+	assert (!strcmp (diagnostic, expected));
+	extremes.origin[0] = NAN;
+	extremes.origin[1] = -NAN;
+	extremes.origin[2] = INFINITY;
+	assert (!HWCL_TryPredictionTrace (&pred, &extremes, players, 1, -0.0, 18, 8));
+	assert (strstr (diagnostic, "hwpred -0.0000 single ") && strstr (diagnostic, " org nan -nan inf off "));
 	/* A packet may acknowledge a different command than the last accepted
 	 * predictor sample. Stale error components must not leak into the log. */
 	pred.error[0] = -1.25f;

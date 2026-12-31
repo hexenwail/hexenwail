@@ -11,3 +11,5 @@ mod cl_clock;
 pub mod cl_entities_hw;
 #[path = "../../src/cl_parse_h2.rs"]
 mod cl_parse_h2;
+#[path = "../../src/packet_error.rs"]
+mod packet_error;
