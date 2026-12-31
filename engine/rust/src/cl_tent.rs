@@ -2818,9 +2818,7 @@ mod hw_models {
     use super::{ptr, Text, COLOR_STREAM, ICE_STREAM, LIGHTNING_STREAM, SUNSTAFF_MODELS};
     use crate::cl_debris::MODELS as DEBRIS;
     type Model = *mut u8;
-    extern "C" {
-        fn Host_TryLoadModel(name: Text, out: *mut Model) -> i32;
-    }
+    use crate::libc_ffi::Host_TryLoadModel;
     use crate::libc_ffi::CON_Printf;
 
     // HWM_GEN_EXPL through HWM_STCLRBM, in the effect reader's enum order.

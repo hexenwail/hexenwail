@@ -39,6 +39,8 @@ const LISTEN: i32 = (!cfg!(feature = "h2ded_target")) as i32;
 const FL_ARCHIVE_OVERRIDE: i32 = 1 << 20;
 
 use crate::libc_ffi::{CON_Printf, EDICT_NUM, fflush, PR_GetString, PR_SetEngineString, q_snprintf};
+#[cfg(not(feature = "sv_main_connect"))]
+use crate::libc_ffi::SV_ModelIndex;
 extern "C" {
     #[cfg(not(feature = "quakefs"))]
     fn FS_MakePath_BUF(
@@ -50,8 +52,6 @@ extern "C" {
     ) -> *mut c_char;
     #[cfg(not(feature = "cvar"))]
     fn Cvar_SetValue(name: *const c_char, value: f32);
-    #[cfg(not(feature = "sv_main_connect"))]
-    fn SV_ModelIndex(name: *const c_char) -> i32;
     #[cfg(not(feature = "sv_main_spawn"))]
     fn SV_SpawnServer(name: *const c_char, spot: *const c_char);
     #[cfg(not(feature = "world_link"))]

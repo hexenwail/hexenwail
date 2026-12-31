@@ -15,9 +15,8 @@ use crate::quakefs::{FS_OpenFileHandle, FS_fclose, FS_fread};
 use crate::server_client_h2::{sv, sv_globals};
 use core::{ffi::{c_char, CStr}, mem::MaybeUninit, ptr};
 
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, Host_TryLoadModel};
 extern "C" {
-    fn Host_TryLoadModel(name: *const c_char, model: *mut Model) -> i32;
     fn Host_TryAddEfrags(entity: *mut u8) -> i32;
     static cl_fixture_model_type: usize;
 }
