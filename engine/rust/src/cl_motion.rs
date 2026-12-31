@@ -125,9 +125,8 @@ extern "C" {
     static CL_Motion: Motion;
     static mut host_frametime: f64;
     static mut realtime: f64;
-    fn anglemod(angle: f32) -> f32;
 }
-use crate::libc_ffi::V_StopPitchDrift;
+use crate::libc_ffi::{anglemod, V_StopPitchDrift};
 use crate::libm_math::sqrt;
 
 /// # Safety

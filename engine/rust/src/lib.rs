@@ -141,6 +141,20 @@ pub(crate) mod libm_math {
         // SAFETY: libm's floorf accepts every f32, including NaNs and infinities.
         unsafe { floorf(x) }
     }
+
+    #[inline]
+    pub fn powf(x: f32, y: f32) -> f32 {
+        extern "C" { fn powf(x: f32, y: f32) -> f32; }
+        // SAFETY: libm's powf accepts every f32 pair, including NaNs and infinities.
+        unsafe { powf(x, y) }
+    }
+
+    #[inline]
+    pub fn truncf(x: f32) -> f32 {
+        extern "C" { fn truncf(x: f32) -> f32; }
+        // SAFETY: libm's truncf accepts every f32, including NaNs and infinities.
+        unsafe { truncf(x) }
+    }
 }
 
 // engine/h2shared/protocol.h: server-to-client opcodes shared across H2 and HW.
@@ -355,6 +369,7 @@ pub(crate) mod libc_ffi {
         pub fn SDL_QuitSubSystem(flags: u32);
         pub fn SDL_WasInit(flags: u32) -> u32;
         pub fn calloc(count: usize, size: usize) -> *mut c_void;
+        pub fn anglemod(a: f32) -> f32;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;

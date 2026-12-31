@@ -23,9 +23,7 @@ use crate::libc_ffi::strcmp;
 #[cfg(any(feature = "mathlib", feature = "world_trace"))]
 use crate::mathlib::anglemod;
 #[cfg(not(any(feature = "mathlib", feature = "world_trace")))]
-extern "C" {
-    fn anglemod(a: f32) -> f32;
-}
+use crate::libc_ffi::anglemod;
 
 extern "C" {
     fn VM_TryString(handle: i32) -> Text;
