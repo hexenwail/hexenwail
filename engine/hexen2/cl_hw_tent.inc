@@ -61,7 +61,7 @@ enum
 /* Nonnegative routes identify the H2 type already handled in Rust. */
 enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3,
        HWTE_ROUTE_UNKNOWN = -4, HWTE_ROUTE_SKIP = -5 };
-typedef struct { int wire, route, status, size, consumed; } hwte_result_t;
+typedef struct { int wire, route, status, size, consumed, allocs, streams; } hwte_result_t;
 
 _Static_assert (HWTE_SUNSTAFF_CHEAP == 45 && HWTE_CHAINLIGHTNING == 81,
 		"cl_tent.rs variable beams");
@@ -78,7 +78,6 @@ _Static_assert (HWTE_GUNSHOT == 2 && HWTE_TAREXPLOSION == 4 &&
 /* A missing or unknown type leaves no reliable payload boundary. */
 static qboolean HWCL_ParseTempEntity (void)
 {
-	const int allocs = hwcl_tent_allocs, streams = hwcl_tent_streams;
 	hwte_result_t result = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
 
 	if (result.route == HWTE_ROUTE_UNKNOWN)
@@ -99,7 +98,7 @@ static qboolean HWCL_ParseTempEntity (void)
 		}
 		if (developer.integer >= 2)
 			Con_DPrintf ("HW tent %d: alloc'd %d, streams %d\n", result.wire,
-					hwcl_tent_allocs - allocs, hwcl_tent_streams - streams);
+					result.allocs, result.streams);
 	}
 	return true;
 }

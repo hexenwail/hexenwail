@@ -1889,7 +1889,6 @@ static void TempEntities (void)
 	unsigned int		gen;
 	int			slot;
 
-	(void) hwcl_tent_streams;
 	cl.time = 10;
 
 	/* the gate */

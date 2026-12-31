@@ -152,6 +152,8 @@ struct TentResult {
     status: i32,
     size: i32,
     consumed: i32,
+    allocs: i32,
+    streams: i32,
 }
 
 /// # Safety
@@ -174,7 +176,9 @@ unsafe extern "C" fn try_parse_temp_entity<'a>(
     unsafe {
         let wire = byte();
         let TentPlan { route, size } = tent_route(wire, world);
-        let mut result = TentResult { wire, route, size, status: 0, consumed: 0 };
+        let mut result = TentResult {
+            wire, route, size, status: 0, consumed: 0, allocs: 0, streams: 0,
+        };
         if msg_badread != 0 {
             result.wire = -1;
             result.route = TentPlan::UNKNOWN;
@@ -186,10 +190,14 @@ unsafe extern "C" fn try_parse_temp_entity<'a>(
             TentPlan::TABLE | TentPlan::SKIP => {
                 if route == TentPlan::TABLE {
                     let start = msg_readcount;
+                    let (allocs, streams) = (TENT_ALLOCS, TENT_STREAMS);
                     result.status = try_read_fixed_effect(wire, now, dt, unit, skin_count,
                         draw, normalize, sincos, vectors, light, empty, muzzle);
                     if result.status != 0 { return result; }
                     result.consumed = msg_readcount - start;
+                    // Lifetime totals can wrap; the developer trace reports one packet.
+                    result.allocs = TENT_ALLOCS.wrapping_sub(allocs);
+                    result.streams = TENT_STREAMS.wrapping_sub(streams);
                 }
                 // Drain pre-world payloads and any unread fixed tail. Never
                 // consume a partial field after a failed scalar read.
@@ -2436,7 +2444,7 @@ static mut EXPLOSIONS: [ExplosionRecord; EXPLOSION_COUNT] = unsafe { core::mem::
 static mut EXPLOSION_GEN: [u32; EXPLOSION_COUNT] = [0; EXPLOSION_COUNT];
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "hwcl_tent_allocs"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_tent_allocs")]
 static mut TENT_ALLOCS: i32 = 0;
 
 /// # Safety
@@ -2530,7 +2538,7 @@ fn stream_layers(kind: i32) -> &'static [(i32, &'static core::ffi::CStr)] {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "hwcl_tent_streams"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_tent_streams")]
 static mut TENT_STREAMS: i32 = 0;
 
 // Standalone packet replay records submissions instead of linking a renderer.

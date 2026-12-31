@@ -132,9 +132,6 @@ _Static_assert (HWEX_ROTATE == 1 && HWEX_COLLIDE == 2 && HWEX_STILL_FRAME == 4,
 		"cl_tent.rs explosion motion flags");
 extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt, int (*empty)(vec3_t));
 
-/* Running totals, read by the developer trace and by hw_tent_test.c. */
-extern int hwcl_tent_allocs;
-extern int	hwcl_tent_streams;
 static int	hwcl_tent_linked;
 
 /* ------------------------------------------------------------------ */

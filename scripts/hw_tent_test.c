@@ -24,6 +24,7 @@
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
+#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdarg.h>
@@ -461,6 +462,9 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 }
 
 #include "../engine/hexen2/cl_hw_tent.inc"
+
+/* Replay alone can seed the lifetime counters across the signed boundary. */
+extern int hwcl_tent_allocs, hwcl_tent_streams;
 extern hwcl_explosion_t *HWCL_AllocExplosionSlot (qmodel_t *model, double now);
 hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model);
 
@@ -1993,8 +1997,12 @@ static void test_effects (void)
 		puff_roll = high ? RAND_MAX : 0;
 		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
-		int status = HWCL_ReadTempEntity (1.0, draw_puff, AngleVectors).status;
-		expect (!status && live_explosions () == 2, "line lifetime pair", high);
+		int saved = hwcl_tent_allocs;
+		hwcl_tent_allocs = INT_MAX;
+		hwte_result_t result = HWCL_ReadTempEntity (1.0, draw_puff, AngleVectors);
+		hwcl_tent_allocs = saved;
+		expect (!result.status && live_explosions () == 2, "line lifetime pair", high);
+		expect (result.allocs == 2 && !result.streams, "line trace across counter wrap", high);
 		for (n = 0; n < 2; ++n)
 		{
 			ex = &hwcl_explosions[n];
@@ -2120,7 +2128,10 @@ static void test_effects (void)
 		burst_count = 0;
 		srand (42);
 		capture_burst = 1;
-		int status = HWCL_ReadTempEntity (cl.time, rand, AngleVectors).status;
+		int saved = hwcl_tent_streams;
+		hwcl_tent_streams = INT_MAX;
+		hwte_result_t result = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
+		hwcl_tent_streams = saved;
 		capture_burst = 0;
 		int next = rand ();
 		srand (42);
@@ -2146,7 +2157,8 @@ static void test_effects (void)
 			expect (!memcmp (source, burst_source[n], sizeof(source)) &&
 				!memcmp (dest, burst_dest[n], sizeof(dest)), "burst endpoints", n);
 		}
-		expect (!status && burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
+		expect (!result.status && burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
+		expect (result.streams == burst_stop, "trace excludes refused streams across wrap", burst_stop);
 	}
 
 	for (int radial = 0; radial <= 1; ++radial)
