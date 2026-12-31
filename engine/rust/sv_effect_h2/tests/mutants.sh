@@ -31,7 +31,7 @@ restore() {
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
 	'CONTROL|a comment changes|s/read one char, see what it is/read a char, see what it is/'
-	'KILL|range test at a zero sv_ce_scale|s/unsafe \{ \*f\.ce_scale \} > 0\.0;/unsafe { *f.ce_scale } >= 0.0;/'
+	'KILL|range test at a zero sv_ce_scale|s/unsafe \{ \*f\.runtime\.ce_scale \} > 0\.0;/unsafe { *f.runtime.ce_scale } >= 0.0;/'
 	'WIRE|earthquake range 701|s/origin\(f\.quake_origin, 700\.0\)/origin(f.quake_origin, 701.0)/'
 	'WIRE|teleporter puffs range 300|s/CE_TELEPORTERPUFFS \| CE_TELEPORTERBODY =>/CE_TELEPORTERPUFFS => origin(f.teleporter_origin, 300.0),\n                CE_TELEPORTERBODY =>/'
 	'KILL|range not squared|s/test_distance \*= test_distance;//'

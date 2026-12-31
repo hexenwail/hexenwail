@@ -154,8 +154,7 @@ use crate::sizebuf::SizeBufC;
 /// sv_effect_h2_target.c's `sv_effect_h2_facts_t`, field for field.
 #[repr(C)]
 struct TargetFacts {
-    effects: *mut u8,
-    effect_size: usize,
+    runtime: wire::Runtime,
     max_lightstyles: c_int,
     fields: wire::Fields,
     rain_flags: Field<c_int>,
@@ -166,7 +165,6 @@ struct TargetFacts {
     chunk_src_vel: Field<Vec3>,
     chunk_num_chunks: Field<u8>,
     reliable_datagram: *mut SizeBufC,
-    time: *mut c_double,
     lightstyles: *mut *const c_char,
     maxclients: *mut c_int,
     clients: *mut *mut u8,
@@ -174,13 +172,9 @@ struct TargetFacts {
     client_active: usize,
     client_datagram: usize,
     client_edict: usize,
-    edict_origin: usize,
     protocol: *mut c_int,
     js_protocol19: *mut c_int,
-    globals: *mut *mut c_float,
-    ce_scale: *mut c_float,
     ce_max_size: *mut c_float,
-    msg_start_effect: c_int,
     raven_111: c_int,
     raven_112: c_int,
 }
@@ -286,7 +280,7 @@ mod logic {
 
     pub(super) fn encode(msg: Message, idx: c_int, e: Effect) -> EffectStatus {
         let f = facts();
-        msg.header(f.msg_start_effect, idx, e.get(f.fields.kind));
+        msg.header(idx, e.get(f.fields.kind));
         match e.get(f.fields.kind) {
             CE_SNOW => {
                 msg.coords(e.get(f.fields.rain_min_org));
@@ -402,7 +396,7 @@ fn js_protocol19() -> bool {
 unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus {
     let f = facts();
     // SAFETY: ce_scale is the server cvar's live float value.
-    let do_test = sb == f.reliable_datagram && unsafe { *f.ce_scale } > 0.0;
+    let do_test = sb == f.reliable_datagram && unsafe { *f.runtime.ce_scale } > 0.0;
     let range = match logic::range(e) {
         Ok(range) => range,
         Err(status) => return status,
@@ -412,7 +406,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         return logic::encode(unsafe { Message::new(sb) }, idx, e);
     };
     // SAFETY: read the active scale from the same live cvar.
-    test_distance *= unsafe { *f.ce_scale };
+    test_distance *= unsafe { *f.runtime.ce_scale };
     test_distance *= test_distance;
     // SAFETY: maxclients describes the array at *clients on this server.
     let count = unsafe { *f.maxclients };
@@ -429,7 +423,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         // a reference that would survive a message callback.
         let at = unsafe {
             let edict = *client.add(f.client_edict).cast::<*mut u8>();
-            *edict.add(f.edict_origin).cast::<Vec3>()
+            *edict.add(f.runtime.edict_origin).cast::<Vec3>()
         };
         if logic::outside(at, origin, test_distance) {
             continue;

@@ -74,23 +74,15 @@ _Static_assert (CE_RIPPLE == 56 && CE_BLDRN_EXPL == 57 && CE_ACID_MUZZFL == 58 &
 		CE_BOMB == 67 && CE_BRN_BOUNCE == 68 && CE_LSHOCK == 69 && CE_FLAMEWALL == 70 &&
 		CE_FLAMEWALL2 == 71 && CE_FLOOR_EXPLOSION3 == 72 && CE_ONFIRE == 73 &&
 		CE_FLAMESTREAM == 74, "mission pack effect numbers");
-_Static_assert (sizeof (((struct EffectT *) 0)->type) == sizeof (int) &&
-		sizeof (((struct EffectT *) 0)->expire_time) == sizeof (float) &&
-		sizeof (((struct EffectT *) 0)->client_list) == sizeof (unsigned int),
-		"effect slot header");
-_Static_assert (sizeof (vec3_t) == 3 * sizeof (float), "vectors");
+_Static_assert (sizeof (((struct EffectT *) 0)->client_list) == sizeof (unsigned int),
+		"effect recipient mask");
 
 /* sv_effect_hw.rs's TargetFacts, field for field. */
 const struct {
-	byte		*effects;
-	size_t		effect_size;
+	sv_effect_runtime_t runtime;
 	sizebuf_t	*multicast;
-	double		*time;
 	int		*num_edicts;
 	edict_t		**edicts;
-	float		**globals;
-	float		*ce_scale;
-	size_t		origin;
 	sv_effect_fields_t fields;
 	size_t		client_list;
 	size_t		chain_origin, chain_velocity, chain_owner, chain_state, chain_material, chain_tag;
@@ -98,11 +90,9 @@ const struct {
 	size_t		xbow_origin, xbow_angle, xbow_vel, xbow_activebolts, xbow_turnedbolts;
 	size_t		xbow_bolts, xbow_randseed;
 	size_t		bubble_offset, bubble_owner, bubble_count;
-	int		start_effect, multieffect, pvs_r, all_r;
+	int		multieffect, pvs_r, all_r;
 } SvEffectHw_TargetFacts = {
-	(byte *) sv.Effects, sizeof (struct EffectT), &sv.multicast, &sv.time, &sv.num_edicts,
-	&sv.edicts, &pr_globals, &sv_ce_scale.value,
-	offsetof (edict_t, v.origin),
+	SV_EFFECT_RUNTIME, &sv.multicast, &sv.num_edicts, &sv.edicts,
 	SV_EFFECT_FIELDS, EF(client_list),
 	EF(ef.Chain.origin), EF(ef.Chain.velocity), EF(ef.Chain.owner), EF(ef.Chain.state),
 	EF(ef.Chain.material), EF(ef.Chain.tag),
@@ -110,5 +100,5 @@ const struct {
 	EF(ef.Xbow.origin), EF(ef.Xbow.angle), EF(ef.Xbow.vel), EF(ef.Xbow.activebolts),
 	EF(ef.Xbow.turnedbolts), EF(ef.Xbow.bolts), EF(ef.Xbow.randseed),
 	EF(ef.Bubble.offset), EF(ef.Bubble.owner), EF(ef.Bubble.count),
-	svc_start_effect, svc_multieffect, MULTICAST_PVS_R, MULTICAST_ALL_R
+	svc_multieffect, MULTICAST_PVS_R, MULTICAST_ALL_R
 };

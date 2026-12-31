@@ -21,6 +21,18 @@ use crate::sizebuf::SizeBufC;
 
 pub(super) type Vec3 = [f32; 3];
 
+/// sv_effect_target.h's sv_effect_runtime_t, shared by both server adapters.
+#[repr(C)]
+pub(super) struct Runtime {
+    effects: *mut u8,
+    effect_size: usize,
+    pub(super) time: *const f64,
+    pub(super) globals: *const *mut f32,
+    pub(super) ce_scale: *const f32,
+    pub(super) edict_origin: usize,
+    start_effect: c_int,
+}
+
 /// Only the target's const offsetof table supplies fields. The marker retains
 /// the member type (including array extent) without changing the C size_t ABI.
 #[repr(transparent)]
@@ -93,7 +105,7 @@ impl Effect {
 
     pub(super) fn clear(self) {
         // SAFETY: slot() covers one complete EffectT, including the union.
-        unsafe { ptr::write_bytes(self.0, 0, facts().effect_size) }
+        unsafe { ptr::write_bytes(self.0, 0, facts().runtime.effect_size) }
     }
 }
 
@@ -108,19 +120,19 @@ impl Table {
     /// The server thread serializes access to the initialized, writable
     /// MAX_EFFECTS table for the lifetime of this handle and its slots.
     pub(super) unsafe fn new() -> Self {
-        Self(facts().effects)
+        Self(facts().runtime.effects)
     }
 
     pub(super) fn clear(self) {
-        let f = facts();
+        let stride = facts().runtime.effect_size;
         // SAFETY: the target exports the slot stride and checks the array bound.
-        unsafe { ptr::write_bytes(self.0, 0, Self::CAPACITY as usize * f.effect_size) }
+        unsafe { ptr::write_bytes(self.0, 0, Self::CAPACITY as usize * stride) }
     }
 
     /// # Safety
     /// idx is in 0..MAX_EFFECTS.
     pub(super) unsafe fn slot(self, idx: c_int) -> Effect {
-        let offset = idx as usize * facts().effect_size;
+        let offset = idx as usize * facts().runtime.effect_size;
         // SAFETY: the checked index and target stride select one whole slot.
         Effect(unsafe { self.0.add(offset) })
     }
@@ -197,8 +209,8 @@ mod encode {
     }
 
     impl Message {
-        pub(in super::super) fn header(self, opcode: c_int, idx: c_int, kind: c_int) {
-            self.byte(opcode);
+        pub(in super::super) fn header(self, idx: c_int, kind: c_int) {
+            self.byte(facts().runtime.start_effect);
             self.byte(idx);
             self.byte(kind);
         }

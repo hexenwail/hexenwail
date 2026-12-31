@@ -37,7 +37,7 @@ impl Params {
     /// On the server thread, the current VM provides all eight initialized
     /// three-word argument slots and a writable return slot throughout use.
     pub(super) unsafe fn new() -> Self {
-        Self(facts().globals)
+        Self(facts().runtime.globals)
     }
 
     #[inline(always)]
@@ -76,7 +76,7 @@ impl Params {
 fn now() -> c_double {
     // SAFETY: the target points at the server's static clock. Only the
     // serialized effect adapters use this module; no borrow escapes the read.
-    unsafe { *facts().time }
+    unsafe { *facts().runtime.time }
 }
 
 pub(super) use parse::*;

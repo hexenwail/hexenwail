@@ -26,7 +26,7 @@ mutants=(
 	'KILL|sv_ce_scale 0 counts as on|s/let mut do_test = scale > 0\.0;/let mut do_test = scale >= 0.0;/'
 	'KILL|crossbow tested from the fifth bolt|s/CE_HWSHEEPINATOR \| CE_HWXBOWSHOOT => test = e\.get\(f\.xbow_origin\.element\(5\)\)/CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => test = e.get(f.xbow_origin.element(4))/'
 	'KILL|bubble owner num_edicts allowed|s/owner < 0 \|\| owner >= num_edicts\(\)/owner < 0 || owner > num_edicts()/'
-	'KILL|bubble origin from inside the world edict (#1156)|s/\*EDICT_NUM\(owner\)\.add\(f\.origin\)\.cast::<Vec3>\(\)/(*f.edicts).wrapping_add(owner as usize).wrapping_add(f.origin).cast::<Vec3>().read_unaligned()/'
+	'KILL|bubble origin from inside the world edict (#1156)|s/\*EDICT_NUM\(owner\)\.add\(f\.runtime\.edict_origin\)\.cast::<Vec3>\(\)/(*f.edicts).wrapping_add(owner as usize).wrapping_add(f.runtime.edict_origin).cast::<Vec3>().read_unaligned()/'
 	'KILL|tripmine sent to all|s/CE_SCARABCHAIN \| CE_TRIPMINE => test = e\.get\(f\.chain_origin\),/CE_SCARABCHAIN => test = e.get(f.chain_origin),\n            CE_TRIPMINE => do_test = false,/'
 	'WIRE|rain wait as a coord|s/self\.float\(e\.get\(f\.rain_wait\)\);/self.coord(e.get(f.rain_wait));/'
 	'WIRE|fountain count as a short|s/self\.byte\(e\.get\(f\.fountain_cnt\)\);/self.short(e.get(f.fountain_cnt));/'

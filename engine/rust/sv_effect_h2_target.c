@@ -27,42 +27,36 @@ _Static_assert (sizeof (((struct EffectT *) 0)->ef.Chunk.type) == 1 &&
 
 /* sv_effect_h2.rs's TargetFacts, field for field. */
 typedef struct {
-	byte		*effects;
-	size_t		effect_size;
+	sv_effect_runtime_t runtime;
 	int		max_lightstyles;
 	sv_effect_fields_t fields;
 	size_t		rain_flags, rd_color, rd_lifetime;
 	size_t		chunk_origin, chunk_type, chunk_src_vel, chunk_num_chunks;
 	sizebuf_t	*reliable_datagram;
-	double		*time;
 	const char	**lightstyles;
 	int		*maxclients;
 	struct client_s	**clients;
 	size_t		client_size, client_active, client_datagram, client_edict;
-	size_t		edict_origin;
 	int		*protocol;
 	qboolean	*js_protocol19;
-	float		**pr_globals;
-	float		*ce_scale, *ce_max_size;
-	int		msg_start_effect, raven_111, raven_112;
+	float		*ce_max_size;
+	int		raven_111, raven_112;
 } sv_effect_h2_facts_t;
 
 extern cvar_t	sv_ce_scale, sv_ce_max_size;
 
 const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
-	(byte *) sv.Effects, sizeof (struct EffectT), MAX_LIGHTSTYLES,
+	SV_EFFECT_RUNTIME, MAX_LIGHTSTYLES,
 	SV_EFFECT_FIELDS,
 	EF(ef.Rain.flags), EF(ef.RD.color), EF(ef.RD.lifetime),
 	EF(ef.Chunk.origin), EF(ef.Chunk.type), EF(ef.Chunk.srcVel), EF(ef.Chunk.numChunks),
-	&sv.reliable_datagram, &sv.time, sv.lightstyles,
+	&sv.reliable_datagram, sv.lightstyles,
 	&svs.maxclients, &svs.clients,
 	sizeof (client_t), offsetof (client_t, active), offsetof (client_t, datagram),
 	offsetof (client_t, edict),
-	offsetof (edict_t, v.origin),
 	&sv_protocol, &svs.js_protocol19,
-	&pr_globals,
-	&sv_ce_scale.value, &sv_ce_max_size.value,
-	svc_start_effect, PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112
+	&sv_ce_max_size.value,
+	PROTOCOL_RAVEN_111, PROTOCOL_RAVEN_112
 };
 
 size_t SvEffectH2_TargetFactsSize (void)

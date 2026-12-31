@@ -7,6 +7,27 @@
 #ifndef SV_EFFECT_TARGET_H
 #define SV_EFFECT_TARGET_H
 
+/* wire::Runtime holds addresses, not snapshots of mutable server state. */
+typedef struct {
+	byte		*effects;
+	size_t		effect_size;
+	double		*time;
+	float		**globals;
+	float		*ce_scale;
+	size_t		edict_origin;
+	int		start_effect;
+} sv_effect_runtime_t;
+
+#define SV_EFFECT_RUNTIME { \
+	(byte *) sv.Effects, sizeof (struct EffectT), &sv.time, &pr_globals, \
+	&sv_ce_scale.value, offsetof (edict_t, v.origin), svc_start_effect \
+}
+
+_Static_assert (sizeof (((struct EffectT *) 0)->type) == sizeof (int) &&
+		sizeof (((struct EffectT *) 0)->expire_time) == sizeof (float),
+		"effect slot header");
+_Static_assert (sizeof (vec3_t) == 3 * sizeof (float), "vectors");
+
 /* Same fields, different EffectT layouts. Keep this order in wire::Fields. */
 typedef struct {
 	size_t	kind, expire_time;

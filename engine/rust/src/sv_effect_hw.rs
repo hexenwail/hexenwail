@@ -153,15 +153,10 @@ use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 /// sv_effect_hw_target.c's SvEffectHw_TargetFacts, field for field.
 #[repr(C)]
 struct TargetFacts {
-    effects: *mut u8,
-    effect_size: usize,
+    runtime: wire::Runtime,
     multicast: *mut SizeBufC,
-    time: *const c_double,
     num_edicts: *const c_int,
     edicts: *const *mut u8,
-    globals: *const *mut c_float,
-    ce_scale: *const c_float,
-    origin: usize,
     fields: wire::Fields,
     client_list: Field<c_uint>,
     chain_origin: Field<Vec3>,
@@ -181,7 +176,6 @@ struct TargetFacts {
     bubble_offset: Field<Vec3>,
     bubble_owner: Field<c_int>,
     bubble_count: Field<c_int>,
-    start_effect: c_int,
     multieffect: c_int,
     pvs_r: c_int,
     all_r: c_int,
@@ -362,7 +356,7 @@ mod logic {
     pub(super) fn encode(msg: Message, idx: c_int, e: Effect) -> EffectStatus {
         let f = facts();
         let kind = e.get(f.fields.kind);
-        msg.header(f.start_effect, idx, kind);
+        msg.header(idx, kind);
 
         match kind {
             missile!() => msg.motion(e, f.fields.missile_origin, f.fields.missile_velocity),
@@ -529,14 +523,14 @@ pub unsafe extern "C" fn SvEffect_Send(sb: *mut SizeBufC, idx: c_int) -> EffectS
 unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus {
     let f = facts();
     // SAFETY: the target points at the server cvar's live float value.
-    let scale = unsafe { *f.ce_scale };
+    let scale = unsafe { *f.runtime.ce_scale };
     let visibility = logic::visibility(e, scale,
         // SAFETY: the server maintains the count for its live edict table.
         || unsafe { *f.num_edicts },
         |owner| {
             // SAFETY: visibility checked this edict NUMBER against num_edicts.
             // Copy its origin at the target's aligned v.origin offset (#1156).
-            unsafe { *EDICT_NUM(owner).add(f.origin).cast::<Vec3>() }
+            unsafe { *EDICT_NUM(owner).add(f.runtime.edict_origin).cast::<Vec3>() }
         },
     );
     let (test, to) = match visibility {
