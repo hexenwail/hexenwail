@@ -22,6 +22,28 @@
 #ifndef H2_GAME_DEFS_H
 #define H2_GAME_DEFS_H
 
+#define	QUAKE_GAME		// as opposed to utilities
+#define Q_UNUSED(x)	(x = x)
+
+/* Keep the alignment in sync with d_ifacea.h. */
+#define CACHE_SIZE	32
+#define MINIMUM_MEMORY	0x550000
+#define MAX_NUM_ARGVS	50
+#define MAX_QPATH	64	// max length of a game pathname
+#define MAX_PRINTMSG	4096	// maximum allowed print message length
+
+// Euler angle indices
+#define PITCH		0
+#define YAW		1
+#define ROLL		2
+
+/* HexenC animation cadence, not the server physics tick rate. */
+#define HX_FRAME_TIME	0.05
+#define HX_FPS		20
+
+#define ON_EPSILON	0.1		// point on plane side epsilon
+#define DIST_EPSILON	(0.03125)	// 1/32 collision tolerance
+
 #define	MAX_STYLESTRING		64
 
 //
@@ -37,7 +59,7 @@
 
 #define	MAX_INVENTORY		15	/* Max inventory array size */
 /* the number of cnt_<artifact_name> members in the entvars_t struct:
-   from cnt_torch to cnt_invincibility: 15 total (see in progdefs.h). */
+   from cnt_torch to cnt_invincibility: 15 total (see entvars.h). */
 
 #define	SAVEGAME_VERSION	5
 #define	SAVEGAME_COMMENT_LENGTH	39	// 0-19: level name, 21-rest: save time

@@ -34,43 +34,10 @@
 #define	ENGINE_VERSION		0.29
 #define	ENGINE_NAME		"HexenWorld"
 
-#define	MAX_QPATH	64	// max length of a quake game pathname
-
-#define	QUAKE_GAME		// as opposed to utilities
-
-// !!! if this is changed, it must be changed in d_ifacea.h too !!!
-#define CACHE_SIZE	32	// used to align key data structures
-
-#define Q_UNUSED(x)	(x = x)	// for pesky compiler / lint warnings
-
-#define	MINIMUM_MEMORY	0x550000
-
-#define MAX_NUM_ARGVS	50
-
-// up / down
-#define	PITCH		0
-
-// left / right
-#define	YAW		1
-
-// fall over
-#define	ROLL		2
-
-//
-// Timing macros
-//
-#define HX_FRAME_TIME	0.05
-#define HX_FPS		20
-
-
-#define	ON_EPSILON	0.1		// point on plane side epsilon
-
-#define	DIST_EPSILON	(0.03125)	// 1/32 epsilon to keep floating point happy (moved from world.h)
+#include "game_defs.h"
 
 #define	MAX_MSGLEN	7500		// max length of a reliable message
 #define	MAX_DATAGRAM	1400		// max length of unreliable message
-
-#define MAX_PRINTMSG	4096		// maximum allowed print message length
 
 //
 // per-level limits
@@ -80,8 +47,6 @@
 
 #define	MAX_MODELS	512		/* Sent over the net as a word */
 #define	MAX_SOUNDS	256		/* Sent over the net as a byte */
-
-#include "game_defs.h"
 
 /* HexenWorld stat slots. */
 #define	STAT_HEALTH		0

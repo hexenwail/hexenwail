@@ -70,43 +70,11 @@
 #define	ENGINE_VERSION		1.29
 #define	ENGINE_NAME		"Hexenwail"
 
-#define	MAX_QPATH	64	// max length of a quake game pathname
+#include "game_defs.h"
 
-#define	QUAKE_GAME		// as opposed to utilities
-
-// !!! if this is changed, it must be changed in d_ifacea.h too !!!
-#define CACHE_SIZE	32	// used to align key data structures
-
-#define Q_UNUSED(x)	(x = x)	// for pesky compiler / lint warnings
-
-#define	MINIMUM_MEMORY	0x550000
 #define	MINIMUM_MEMORY_LEVELPAK	(MINIMUM_MEMORY + 0x100000)
 
-#define MAX_NUM_ARGVS	50
-
-// up / down
-#define	PITCH		0
-
-// left / right
-#define	YAW		1
-
-// fall over
-#define	ROLL		2
-
-//
-// Timing macros
-//
-#define HX_FRAME_TIME	0.05
-#define HX_FPS		20
-
-//#ifdef DEMOBUILD
-//#define	MAX_CLIENTS	8
-//#endif
 #define	MAX_CLIENTS	16
-
-#define	ON_EPSILON	0.1		// point on plane side epsilon
-
-#define	DIST_EPSILON	(0.03125)	// 1/32 epsilon to keep floating point happy (moved from world.h)
 
 #define	MAX_MSGLEN	32768		// max length of a reliable message
 #define	MAX_DATAGRAM	4096		// max length of unreliable message
@@ -120,8 +88,6 @@
 #define	MAX_DATAGRAM_OLD	1024	/* protocols 18-20: upstream uHexen2 MAX_DATAGRAM	*/
 #define	MAX_DATAGRAM_114	2048	/* protocol 21: Shanjaq's MAX_DATAGRAM_114		*/
 #define	MAX_MSGLEN_OLD		16384	/* protocols 18-20: upstream uHexen2 NET_MAXMESSAGE	*/
-
-#define MAX_PRINTMSG	4096		// maximum allowed print message length
 
 //
 // per-level limits
@@ -153,8 +119,6 @@
 					/* The array bound above is what the engine allocates.
 					   What a given session may actually _use_ depends on
 					   the negotiated protocol -- see SV_MaxSounds().	*/
-
-#include "game_defs.h"
 
 /* Hexen II stat slots and extended inventory. */
 #define	STAT_FRAGS		1
