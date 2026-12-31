@@ -1910,6 +1910,31 @@ static void hw_stufftext (void)
 	cancel_loading_status = NULL;
 }
 
+static void hw_recent_servers (void)
+{
+	char list[HW_MAX_SERVERS][HW_ADDRESS_MAX + 1];
+	char limit[HW_ADDRESS_MAX + 2];
+	const char *bad[] = {"", "  ", "hw://  ", "a;b", "a\"b", "a\tb", "a\177", "a\200"};
+	const char *old[] = {"host", " HW://Other:123 ", "bad;join", "HOST", "", "two", "Two", "third"};
+	const char *full[] = {"1", "2", "3", "4", "5", "6", "7", "8"};
+	memset (limit, 'x', sizeof(limit));
+	limit[HW_ADDRESS_MAX + 1] = 0;
+	assert (!HWCL_NormalizeAddress (list[0], limit));
+	limit[HW_ADDRESS_MAX] = 0;
+	assert (HWCL_NormalizeAddress (list[0], limit) && !strcmp (list[0], limit));
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+		assert (!HWCL_NormalizeAddress (list[0], bad[i]));
+		assert (!HWCL_RecentServers (list, bad[i], old));
+	}
+	assert (HWCL_NormalizeAddress (list[0], "  hW://Host:26950  ") && !strcmp (list[0], "Host:26950"));
+	assert (HWCL_RecentServers (list, " hw://Host ", old) == 5);
+	assert (!strcmp (list[0], "Host") && !strcmp (list[1], "Other:123"));
+	assert (!strcmp (list[2], "two") && !strcmp (list[3], "Two") && !strcmp (list[4], "third"));
+	assert (HWCL_RecentServers (list, "new", full) == HW_MAX_SERVERS);
+	assert (!strcmp (list[0], "new"));
+	for (int i = 1; i < HW_MAX_SERVERS; i++) assert (!strcmp (list[i], full[i - 1]));
+}
+
 static void hw_connect_packet (void)
 {
 	hwcl_handshake_t state = {0};
@@ -3041,6 +3066,7 @@ int main (void)
 	reliable_commands ();
 	hw_handshake_deadlines ();
 	hw_connect_packet ();
+	hw_recent_servers ();
 	hw_connectionless_replies ();
 	hw_stufftext ();
 	hw_server_settings ();

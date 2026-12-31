@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // HexenWorld serverdata from engine/hexen2/cl_hw.c (#1735).
+// Join addresses and recent servers from engine/hexen2/menu.c.
+// Copyright (C) 1996-1997  Id Software, Inc.
+// Copyright (C) 1997-1998  Raven Software Corp.
 // Copyright (C) 2026 Hexenwail contributors.
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -22,6 +25,61 @@ extern "C" {
     fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
     fn q_snprintf(out: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
+}
+
+const RECENT: usize = 8;
+type Address = [core::mem::MaybeUninit<u8>; 59];
+
+// Strip a typed scheme once. Never truncate a quoted connect argument:
+// a shortened address could name a different server.
+fn join_address(src: &core::ffi::CStr) -> Option<&[u8]> {
+    let mut s = src.to_bytes();
+    while let Some(rest) = s.strip_prefix(b" ") { s = rest; }
+    if s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case(b"hw://")) { s = &s[5..]; }
+    while let Some(rest) = s.strip_suffix(b" ") { s = rest; }
+    if s.is_empty() || s.len() >= core::mem::size_of::<Address>() ||
+        s.iter().any(|&b| !matches!(b, 32..=126) || matches!(b, b'"' | b';')) {
+        return None;
+    }
+    Some(s)
+}
+
+fn store_address(dst: &mut Address, address: &[u8]) {
+    for (slot, &byte) in dst.iter_mut().zip(address) { slot.write(byte); }
+    dst[address.len()].write(0);
+}
+
+/// # Safety
+/// Supply a terminated input separate from the writable 59-byte join buffer.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_NormalizeAddress(dst: &mut Address, src: *const c_char) -> c_int {
+    // SAFETY: the menu keeps its input alive throughout the copy.
+    let Some(address) = join_address(unsafe { core::ffi::CStr::from_ptr(src) }) else { return 0; };
+    store_address(dst, address);
+    1
+}
+
+/// Return the populated prefix length, or zero to leave history unchanged.
+/// # Safety
+/// All input strings are terminated, stable and separate from the output
+/// rows until the menu publishes the result to its archived cvars.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_RecentServers(
+    list: &mut [Address; RECENT], address: *const c_char, previous: &[*const c_char; RECENT],
+) -> c_int {
+    // SAFETY: no cvar writes occur until after this function returns.
+    let Some(first) = join_address(unsafe { core::ffi::CStr::from_ptr(address) }) else { return 0; };
+    store_address(&mut list[0], first);
+    let mut count = 1;
+    for &src in previous {
+        // SAFETY: each archived string remains live for this entire pass.
+        let Some(old) = join_address(unsafe { core::ffi::CStr::from_ptr(src) }) else { continue; };
+        if old.eq_ignore_ascii_case(first) { continue; }
+        store_address(&mut list[count], old);
+        count += 1;
+        if count == RECENT { break; }
+    }
+    count as c_int
 }
 
 // Windows strips trailing spaces and dots and recognizes devices even

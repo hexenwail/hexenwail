@@ -13272,7 +13272,7 @@ static void M_ServerList_Key (int k)
  * (cl_hw.c calls M_HW_RememberServer), never merely for being typed, so a
  * typo or a dead server cannot push a working entry off the list. */
 
-#define HW_MAX_SERVERS		8
+_Static_assert (HW_ADDRESS_MAX == 58 && HW_MAX_SERVERS == 8, "Rust HW server history layout");
 
 static cvar_t	hw_servers[HW_MAX_SERVERS] =
 {
@@ -13314,50 +13314,18 @@ static int M_HWServers_RowY (int row)
 	return HWSERVERS_LIST_Y + (row - HWSERVERS_FIRST) * 8;
 }
 
-/* Trim the address and drop a typed hw:// -- plain joins autodetect.  False
- * for an empty address, one too long for the connect command (which would cut
- * it short and connect somewhere else), or one with a character that would
- * break out of its quoted argument.  dst holds HW_ADDRESS_MAX + 1. */
-static qboolean M_HW_NormalizeAddress (char *dst, const char *src)
-{
-	const char	*p;
-	size_t	len;
-
-	while (*src == ' ')
-		src++;
-	if (!q_strncasecmp (src, "hw://", 5))
-		src += 5;
-	len = strlen (src);
-	while (len && src[len - 1] == ' ')
-		len--;
-	if (!len || len > HW_ADDRESS_MAX)
-		return false;
-	for (p = src; p < src + len; p++)
-	{
-		if (*p < 32 || *p > 126 || *p == '"' || *p == ';')
-			return false;
-	}
-	memcpy (dst, src, len);
-	dst[len] = 0;
-	return true;
-}
-
 void M_HW_RememberServer (const char *address)
 {
 	char	list[HW_MAX_SERVERS][HW_ADDRESS_MAX + 1];
-	int	i, n;
+	const char *previous[HW_MAX_SERVERS];
+	int i, n;
 
-	if (!M_HW_NormalizeAddress (list[0], address))
+	/* Snapshot the list before Cvar_Set invalidates its input strings. */
+	for (i = 0; i < HW_MAX_SERVERS; i++)
+		previous[i] = hw_servers[i].string;
+	n = HWCL_RecentServers (list, address, previous);
+	if (!n)
 		return;
-	/* Existing entries go through the same check, which also drops one
-	 * edited by hand into something the menu could not join. */
-	for (i = 0, n = 1; i < HW_MAX_SERVERS && n < HW_MAX_SERVERS; i++)
-	{
-		if (!M_HW_NormalizeAddress (list[n], hw_servers[i].string) ||
-		    !q_strcasecmp (list[n], list[0]))
-			continue;
-		n++;
-	}
 	for (i = 0; i < HW_MAX_SERVERS; i++)
 		Cvar_Set (hw_servers[i].name, (i < n) ? list[i] : "");
 }
@@ -13378,7 +13346,7 @@ static qboolean M_HW_Join (const char *address)
 {
 	char	addr[HW_ADDRESS_MAX + 1];
 
-	if (!M_HW_NormalizeAddress (addr, address))
+	if (!HWCL_NormalizeAddress (addr, address))
 		return false;
 	Key_SetDest (key_game);
 	m_state = m_none;

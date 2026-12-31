@@ -3,9 +3,12 @@
 #define HX2_CL_HW_H
 
 #if defined(H2W_INTEGRATED)
-/* Longest server address the menu accepts: Host_Connect_f copies its argument
- * into a MAX_QPATH (64) buffer, and the join prepends "hw://". */
+/* Reserve the hw:// prefix within the MAX_QPATH connect argument. */
 #define HW_ADDRESS_MAX	(MAX_QPATH - 1 - 5)
+#define HW_MAX_SERVERS 8
+qboolean HWCL_NormalizeAddress (char *dst, const char *src);
+int HWCL_RecentServers (char list[HW_MAX_SERVERS][HW_ADDRESS_MAX + 1],
+		const char *address, const char *const previous[HW_MAX_SERVERS]);
 
 /* menu.c: add an address the client reached to the HexenWorld server list. */
 void M_HW_RememberServer (const char *address);
