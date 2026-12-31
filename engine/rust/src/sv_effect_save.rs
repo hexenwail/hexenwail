@@ -151,7 +151,7 @@ impl Input {
 
     #[cfg(feature = "sv_effect_h2")]
     pub(super) fn scan_frame(&self, e: Effect) -> c_int {
-        let frame = e.ptr(facts().smoke_frame);
+        let frame = e.ptr(facts().fields.smoke_frame);
         // SAFETY: %f writes to the live slot's aligned float field.
         (unsafe { fscanf(self.fh, c" %f\n".as_ptr(), frame) } != 1) as c_int
     }
@@ -176,7 +176,7 @@ impl Input {
     }
 
     fn header(&self, e: Effect) -> c_int {
-        let f = facts();
+        let f = &facts().fields;
         // SAFETY: the slot provides distinct writable int and float fields
         // matching %d and %f. A short scan must leave partial writes in place.
         unsafe { fscanf(self.fh, c"%d %f: ".as_ptr(), e.ptr(f.kind), e.ptr(f.expire_time)) }
@@ -251,7 +251,7 @@ mod codec {
     impl Tail {
         /// The tail's float offsets, and how many there are.
         fn fields(self) -> ([Field<c_float>; 4], usize) {
-            let f = facts();
+            let f = &facts().fields;
             match self {
                 Tail::Body => {
                     let v = f.teleporter_velocity;
@@ -265,7 +265,7 @@ mod codec {
     /// The fields SV_SaveEffects writes and SV_LoadEffects reads for a type, in
     /// order; false for a type neither handles.
     fn saved_fields(kind: c_int, mut visit: impl FnMut(Saved)) -> bool {
-        let f = facts();
+        let f = &facts().fields;
         let visit = &mut visit;
         match kind {
             CE_RAIN => {
@@ -328,7 +328,7 @@ mod codec {
     }
 
     pub(in super::super) fn write(output: Output, table: Table, require_frame: bool) -> FileResult {
-        let f = facts();
+        let f = &facts().fields;
         let mut count: c_int = 0;
         for (_, e) in table.iter() {
             if e.get(f.kind) != 0 {
@@ -396,7 +396,7 @@ mod codec {
     }
 
     pub(in super::super) fn read(mut input: Input, table: Table) -> FileResult {
-        let f = facts();
+        let f = &facts().fields;
         // Clear any effects started by the freshly loaded map's spawn functions.
         table.clear();
         let Some(total) = input.count() else {

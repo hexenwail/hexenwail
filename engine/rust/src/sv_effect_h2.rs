@@ -158,39 +158,10 @@ struct TargetFacts {
     effects: *mut u8,
     effect_size: usize,
     max_lightstyles: c_int,
-    kind: Field<c_int>,
-    expire_time: Field<c_float>,
-    rain_min_org: Field<Vec3>,
-    rain_max_org: Field<Vec3>,
-    rain_e_size: Field<Vec3>,
-    rain_dir: Field<Vec3>,
-    rain_next_time: Field<c_float>,
-    rain_wait: Field<c_float>,
-    rain_color: Field<c_int>,
-    rain_count: Field<c_int>,
+    fields: wire::Fields,
     rain_flags: Field<c_int>,
-    fountain_pos: Field<Vec3>,
-    fountain_angle: Field<Vec3>,
-    fountain_movedir: Field<Vec3>,
-    fountain_color: Field<c_int>,
-    fountain_cnt: Field<c_int>,
-    quake_origin: Field<Vec3>,
-    quake_radius: Field<c_float>,
-    smoke_origin: Field<Vec3>,
-    smoke_velocity: Field<Vec3>,
-    smoke_framelength: Field<c_float>,
-    smoke_frame: Field<c_float>,
-    flash_origin: Field<Vec3>,
-    rd_origin: Field<Vec3>,
     rd_color: Field<c_int>,
     rd_lifetime: Field<c_float>,
-    teleporter_origin: Field<Vec3>,
-    teleporter_velocity: Field<Vec3>,
-    teleporter_skinnum: Field<c_float>,
-    missile_origin: Field<Vec3>,
-    missile_velocity: Field<Vec3>,
-    missile_angle: Field<Vec3>,
-    missile_avelocity: Field<Vec3>,
     chunk_origin: Field<Vec3>,
     chunk_type: Field<u8>,
     chunk_src_vel: Field<Vec3>,
@@ -311,13 +282,13 @@ mod logic {
     pub(super) fn range(e: Effect) -> Result<Option<(Vec3, c_float)>, EffectStatus> {
         let f = facts();
         let origin = |field, distance| Some((e.get(field), distance));
-        Ok(match e.get(f.kind) {
+        Ok(match e.get(f.fields.kind) {
             CE_RAIN | CE_SNOW | CE_FOUNTAIN | CE_RIDER_DEATH | CE_GRAVITYWELL => None,
-            CE_QUAKE => origin(f.quake_origin, 700.0),
-            smoke!() | explosion!() | flash!() => origin(f.smoke_origin, 250.0),
-            CE_TELEPORTERPUFFS => origin(f.teleporter_origin, 350.0),
-            CE_TELEPORTERBODY => origin(f.teleporter_origin, 350.0),
-            CE_BONESHARD | CE_BONESHRAPNEL => origin(f.missile_origin, 600.0),
+            CE_QUAKE => origin(f.fields.quake_origin, 700.0),
+            smoke!() | explosion!() | flash!() => origin(f.fields.smoke_origin, 250.0),
+            CE_TELEPORTERPUFFS => origin(f.fields.teleporter_origin, 350.0),
+            CE_TELEPORTERBODY => origin(f.fields.teleporter_origin, 350.0),
+            CE_BONESHARD | CE_BONESHRAPNEL => origin(f.fields.missile_origin, 600.0),
             CE_CHUNK => origin(f.chunk_origin, 600.0),
             _ => return Err(EffectStatus::BadSend),
         })
@@ -331,15 +302,15 @@ mod logic {
 
     pub(super) fn encode(msg: Message, idx: c_int, e: Effect) -> EffectStatus {
         let f = facts();
-        msg.header(f.msg_start_effect, idx, e.get(f.kind));
-        match e.get(f.kind) {
+        msg.header(f.msg_start_effect, idx, e.get(f.fields.kind));
+        match e.get(f.fields.kind) {
             CE_RAIN => msg.rain(e),
             CE_SNOW => {
-                msg.coords(e.get(f.rain_min_org));
-                msg.coords(e.get(f.rain_max_org));
+                msg.coords(e.get(f.fields.rain_min_org));
+                msg.coords(e.get(f.fields.rain_max_org));
                 msg.byte(e.get(f.rain_flags));
-                msg.coords(e.get(f.rain_dir));
-                msg.byte(e.get(f.rain_count));
+                msg.coords(e.get(f.fields.rain_dir));
+                msg.byte(e.get(f.fields.rain_count));
             }
             CE_FOUNTAIN => msg.fountain(e, |angle| {
                 if js_protocol19() {
@@ -352,19 +323,19 @@ mod logic {
             smoke!() => {
                 msg.smoke(e);
                 if protocol() > f.raven_111 {
-                    msg.float(e.get(f.smoke_frame));
+                    msg.float(e.get(f.fields.smoke_frame));
                 }
             }
-            explosion!() | flash!() => msg.coords(e.get(f.smoke_origin)),
-            CE_RIDER_DEATH => msg.coords(e.get(f.rd_origin)),
-            CE_TELEPORTERPUFFS => msg.coords(e.get(f.teleporter_origin)),
+            explosion!() | flash!() => msg.coords(e.get(f.fields.smoke_origin)),
+            CE_RIDER_DEATH => msg.coords(e.get(f.fields.rd_origin)),
+            CE_TELEPORTERPUFFS => msg.coords(e.get(f.fields.teleporter_origin)),
             CE_TELEPORTERBODY => {
-                msg.motion(e, f.teleporter_origin, f.teleporter_velocity);
-                msg.float(e.get(f.teleporter_skinnum));
+                msg.motion(e, f.fields.teleporter_origin, f.fields.teleporter_velocity);
+                msg.float(e.get(f.fields.teleporter_skinnum));
             }
             CE_BONESHARD | CE_BONESHRAPNEL => msg.spinning_missile(e),
             CE_GRAVITYWELL => {
-                msg.coords(e.get(f.rd_origin));
+                msg.coords(e.get(f.fields.rd_origin));
                 msg.short(e.get(f.rd_color));
                 msg.float(e.get(f.rd_lifetime));
             }
@@ -383,15 +354,15 @@ mod logic {
         let f = facts();
         match kind {
             CE_SNOW => {
-                e.set(f.rain_min_org, p.vector(1));
-                e.set(f.rain_max_org, p.vector(2));
+                e.set(f.fields.rain_min_org, p.vector(1));
+                e.set(f.fields.rain_max_org, p.vector(2));
                 e.set(f.rain_flags, cvt_c(p.float(3)));
-                e.set(f.rain_dir, p.vector(4));
-                e.set(f.rain_count, cvt_c(p.float(5)));
-                e.set(f.rain_next_time, 0.0);
+                e.set(f.fields.rain_dir, p.vector(4));
+                e.set(f.fields.rain_count, cvt_c(p.float(5)));
+                e.set(f.fields.rain_next_time, 0.0);
             }
             CE_GRAVITYWELL => {
-                e.set(f.rd_origin, p.vector(1));
+                e.set(f.fields.rd_origin, p.vector(1));
                 e.set(f.rd_color, cvt_c(p.float(2)));
                 e.set(f.rd_lifetime, p.float(3));
             }
@@ -411,14 +382,14 @@ mod logic {
         let f = facts();
         match kind {
             CE_SNOW => {
-                floats(visit, f.rain_min_org);
-                floats(visit, f.rain_max_org);
+                floats(visit, f.fields.rain_min_org);
+                floats(visit, f.fields.rain_max_org);
                 visit(Saved::Int(f.rain_flags));
-                floats(visit, f.rain_dir);
-                visit(Saved::Int(f.rain_count));
+                floats(visit, f.fields.rain_dir);
+                visit(Saved::Int(f.fields.rain_count));
             }
             CE_GRAVITYWELL => {
-                floats(visit, f.rd_origin);
+                floats(visit, f.fields.rd_origin);
                 visit(Saved::GravityColor(f.rd_color));
                 visit(Saved::FloatLine(f.rd_lifetime));
             }
@@ -438,7 +409,7 @@ mod logic {
     pub(super) fn load_smoke_frame(input: &mut save::Input, e: Effect) -> c_int {
         let mut c = input.get(); // read one char, see what it is
         if c == b'\n' as c_int || c == b'\r' as c_int {
-            e.set(facts().smoke_frame, 0.0);
+            e.set(facts().fields.smoke_frame, 0.0);
             while !input.eof() && (c == b'\n' as c_int || c == b'\r' as c_int) {
                 c = input.get();
             }
@@ -530,7 +501,7 @@ pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
     // SAFETY: serialized access to the server's live table per caller.
     let table = unsafe { Table::new() };
     for (idx, e) in table.iter() {
-        if e.get(facts().kind) != 0 {
+        if e.get(facts().fields.kind) != 0 {
             // SAFETY: the client and buffer contract above covers each send.
             let status = unsafe { send_effect(sb, idx, e) };
             if !matches!(status, EffectStatus::Ok) {
@@ -557,7 +528,7 @@ pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
         return EffectStatus::BadParse;
     }
     // #1158: a bad type claims no slot and sets no return value.
-    e.set(f.kind, effect as c_int);
+    e.set(f.fields.kind, effect as c_int);
     p.result(idx as c_float);
     // SAFETY: the same client and sizebuf obligations as SvEffect_Update.
     unsafe { send_effect(sb, idx, e) }

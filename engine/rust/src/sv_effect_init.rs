@@ -83,7 +83,7 @@ mod parse {
 
     /// HW multieffects write the index to the message before clearing the slot.
     pub(in super::super) fn free_slot(table: Table) -> Option<(c_int, Effect)> {
-        let f = facts();
+        let f = &facts().fields;
         table.iter().find(|&(_, e)| {
             let expire = e.get(f.expire_time);
             e.get(f.kind) == 0 || (expire != 0.0 && expire as c_double <= now())
@@ -97,7 +97,7 @@ mod parse {
     }
 
     pub(in super::super) fn expire_in(e: Effect, seconds: c_double) {
-        e.set(facts().expire_time, expiration(now(), seconds));
+        e.set(facts().fields.expire_time, expiration(now(), seconds));
     }
 
     pub(in super::super) fn motion(p: Params, e: Effect, origin: Field<Vec3>, velocity: Field<Vec3>) {
@@ -106,7 +106,7 @@ mod parse {
     }
 
     pub(in super::super) fn fill(p: Params, e: Effect, kind: c_int, variant: impl FnOnce() -> bool) -> bool {
-        let f = facts();
+        let f = &facts().fields;
         match kind {
             CE_RAIN => {
                 e.set(f.rain_min_org, p.vector(1));

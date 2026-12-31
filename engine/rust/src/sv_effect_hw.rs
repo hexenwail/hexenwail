@@ -163,43 +163,14 @@ struct TargetFacts {
     globals: *const *mut c_float,
     ce_scale: *const c_float,
     origin: usize,
-    kind: Field<c_int>,
-    expire_time: Field<c_float>,
+    fields: wire::Fields,
     client_list: Field<c_uint>,
-    rain_e_size: Field<Vec3>,
-    rain_dir: Field<Vec3>,
-    rain_min_org: Field<Vec3>,
-    rain_max_org: Field<Vec3>,
-    rain_next_time: Field<c_float>,
-    rain_wait: Field<c_float>,
-    rain_color: Field<c_int>,
-    rain_count: Field<c_int>,
-    fountain_pos: Field<Vec3>,
-    fountain_angle: Field<Vec3>,
-    fountain_movedir: Field<Vec3>,
-    fountain_color: Field<c_int>,
-    fountain_cnt: Field<c_int>,
-    quake_origin: Field<Vec3>,
-    quake_radius: Field<c_float>,
-    smoke_origin: Field<Vec3>,
-    smoke_velocity: Field<Vec3>,
-    smoke_framelength: Field<c_float>,
-    smoke_frame: Field<c_float>,
     chain_origin: Field<Vec3>,
     chain_velocity: Field<Vec3>,
     chain_owner: Field<c_int>,
     chain_state: Field<c_int>,
     chain_material: Field<c_int>,
     chain_tag: Field<c_int>,
-    flash_origin: Field<Vec3>,
-    rd_origin: Field<Vec3>,
-    teleporter_origin: Field<Vec3>,
-    teleporter_velocity: Field<Vec3>,
-    teleporter_skinnum: Field<c_float>,
-    missile_angle: Field<Vec3>,
-    missile_origin: Field<Vec3>,
-    missile_avelocity: Field<Vec3>,
-    missile_velocity: Field<Vec3>,
     missile_speed: Field<c_float>,
     xbow_origin: Field<[Vec3; 6]>,
     xbow_angle: Field<Vec3>,
@@ -361,13 +332,13 @@ mod logic {
         let f = facts();
         let mut do_test = scale > 0.0;
         let mut test = [0.0; 3];
-        match e.get(f.kind) {
+        match e.get(f.fields.kind) {
             CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => test = e.get(f.xbow_origin.element(5)),
             CE_SCARABCHAIN | CE_TRIPMINE => test = e.get(f.chain_origin),
             CE_TRIPMINESTILL | CE_RAIN | CE_FOUNTAIN | CE_RIDER_DEATH => do_test = false,
-            CE_QUAKE => test = e.get(f.quake_origin),
-            smoke!() | explosion!() | CE_FLOOR_EXPLOSION3 | flash!() => test = e.get(f.smoke_origin),
-            CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => test = e.get(f.teleporter_origin),
+            CE_QUAKE => test = e.get(f.fields.quake_origin),
+            smoke!() | explosion!() | CE_FLOOR_EXPLOSION3 | flash!() => test = e.get(f.fields.smoke_origin),
+            CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => test = e.get(f.fields.teleporter_origin),
             CE_DEATHBUBBLES => {
                 let owner = e.get(f.bubble_owner);
                 if owner < 0 || owner >= num_edicts() {
@@ -375,7 +346,7 @@ mod logic {
                 }
                 test = owner_origin(owner);
             }
-            CE_HWDRILLA | CE_BONESHRAPNEL | CE_HWBONEBALL | missile!() => test = e.get(f.missile_origin),
+            CE_HWDRILLA | CE_BONESHRAPNEL | CE_HWBONEBALL | missile!() => test = e.get(f.fields.missile_origin),
             _ => return Err(EffectStatus::BadSend),
         }
         Ok(Some((test, if do_test { f.pvs_r } else { f.all_r })))
@@ -396,7 +367,7 @@ mod logic {
 
     pub(super) fn encode(msg: Message, idx: c_int, e: Effect) -> EffectStatus {
         let f = facts();
-        let kind = e.get(f.kind);
+        let kind = e.get(f.fields.kind);
         msg.header(f.start_effect, idx, kind);
 
         match kind {
@@ -404,18 +375,18 @@ mod logic {
             CE_FOUNTAIN => msg.fountain(e, |angle| msg.angle(angle)),
             CE_QUAKE => msg.quake(e),
             smoke!() => msg.smoke(e),
-            explosion!() | flash!() => msg.coords(e.get(f.smoke_origin)),
-            CE_RIDER_DEATH => msg.coords(e.get(f.rd_origin)),
-            CE_TELEPORTERPUFFS => msg.coords(e.get(f.teleporter_origin)),
+            explosion!() | flash!() => msg.coords(e.get(f.fields.smoke_origin)),
+            CE_RIDER_DEATH => msg.coords(e.get(f.fields.rd_origin)),
+            CE_TELEPORTERPUFFS => msg.coords(e.get(f.fields.teleporter_origin)),
             CE_TELEPORTERBODY => {
-                msg.motion(e, f.teleporter_origin, f.teleporter_velocity);
-                msg.float(e.get(f.teleporter_skinnum));
+                msg.motion(e, f.fields.teleporter_origin, f.fields.teleporter_velocity);
+                msg.float(e.get(f.fields.teleporter_skinnum));
             }
             CE_BONESHRAPNEL | CE_HWBONEBALL => msg.spinning_missile(e),
-            missile!() => msg.motion(e, f.missile_origin, f.missile_velocity),
+            missile!() => msg.motion(e, f.fields.missile_origin, f.fields.missile_velocity),
             CE_HWDRILLA => {
-                msg.coords(e.get(f.missile_origin));
-                let angle = e.get(f.missile_angle);
+                msg.coords(e.get(f.fields.missile_origin));
+                let angle = e.get(f.fields.missile_angle);
                 msg.angle(angle[0]);
                 msg.angle(angle[1]);
                 msg.short(cvt_c(e.get(f.missile_speed)));
@@ -457,7 +428,7 @@ mod logic {
         let f = facts();
         match kind {
             missile!() => {
-                init::motion(p, e, f.missile_origin, f.missile_velocity);
+                init::motion(p, e, f.fields.missile_origin, f.fields.missile_velocity);
                 init::expire_in(e, 10.0);
             }
             CE_DEATHBUBBLES => {
@@ -467,8 +438,8 @@ mod logic {
                 init::expire_in(e, 30.0);
             }
             CE_HWDRILLA => {
-                e.set(f.missile_origin, p.vector(1));
-                e.set(f.missile_angle, p.vector(2));
+                e.set(f.fields.missile_origin, p.vector(1));
+                e.set(f.fields.missile_angle, p.vector(2));
                 e.set(f.missile_speed, p.float(3));
                 init::expire_in(e, 10.0);
             }
@@ -523,8 +494,8 @@ mod logic {
         let f = facts();
         match kind {
             missile!() => {
-                floats(visit, f.missile_origin);
-                floats(visit, f.missile_velocity);
+                floats(visit, f.fields.missile_origin);
+                floats(visit, f.fields.missile_velocity);
             }
             CE_DEATHBUBBLES => {
                 floats(visit, f.bubble_offset);
@@ -532,8 +503,8 @@ mod logic {
                 visit(Saved::Int(f.bubble_count));
             }
             CE_HWDRILLA => {
-                floats(visit, f.missile_origin);
-                floats(visit, f.missile_angle);
+                floats(visit, f.fields.missile_origin);
+                floats(visit, f.fields.missile_angle);
                 visit(Saved::Float(f.missile_speed));
             }
             CE_SCARABCHAIN => {
@@ -648,7 +619,7 @@ pub unsafe extern "C" fn SvEffect_Parse(sb: *mut SizeBufC) -> EffectStatus {
         return EffectStatus::BadParse;
     }
     // #1156: a bad type claims no slot and sets no return value.
-    e.set(f.kind, effect as c_int);
+    e.set(f.fields.kind, effect as c_int);
     p.result(idx as c_float);
     // SAFETY: start selected an in-range slot; the caller supplies the buffers.
     unsafe { SvEffect_Send(sb, idx) }
@@ -701,9 +672,9 @@ pub unsafe extern "C" fn SvEffect_ParseMulti(sb: *mut SizeBufC) -> EffectStatus 
         msg.byte(idx);
         // #1156: cleared, so nothing of the slot's last effect carries over.
         e.clear();
-        e.set(f.kind, CE_HWRAVENPOWER);
-        e.set(f.missile_origin, origin);
-        e.set(f.missile_velocity, velocity);
+        e.set(f.fields.kind, CE_HWRAVENPOWER);
+        e.set(f.fields.missile_origin, origin);
+        e.set(f.fields.missile_velocity, velocity);
         init::expire_in(e, 10.0);
         // SAFETY: count is one of the first three of ten server-owned IDs.
         unsafe { (*ptr::addr_of_mut!(MULTI_EFFECT_IDS))[count] = idx as c_float };

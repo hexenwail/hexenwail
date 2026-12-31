@@ -80,8 +80,6 @@ _Static_assert (sizeof (((struct EffectT *) 0)->type) == sizeof (int) &&
 		"effect slot header");
 _Static_assert (sizeof (vec3_t) == 3 * sizeof (float), "vectors");
 
-#define EF(member)	offsetof (struct EffectT, member)
-
 /* sv_effect_hw.rs's TargetFacts, field for field. */
 const struct {
 	byte		*effects;
@@ -93,16 +91,10 @@ const struct {
 	float		**globals;
 	float		*ce_scale;
 	size_t		origin;
-	size_t		type, expire_time, client_list;
-	size_t		rain_e_size, rain_dir, rain_min_org, rain_max_org, rain_next_time, rain_wait;
-	size_t		rain_color, rain_count;
-	size_t		fountain_pos, fountain_angle, fountain_movedir, fountain_color, fountain_cnt;
-	size_t		quake_origin, quake_radius;
-	size_t		smoke_origin, smoke_velocity, smoke_framelength, smoke_frame;
+	sv_effect_fields_t fields;
+	size_t		client_list;
 	size_t		chain_origin, chain_velocity, chain_owner, chain_state, chain_material, chain_tag;
-	size_t		flash_origin, rd_origin;
-	size_t		teleporter_origin, teleporter_velocity, teleporter_skinnum;
-	size_t		missile_angle, missile_origin, missile_avelocity, missile_velocity, missile_speed;
+	size_t		missile_speed;
 	size_t		xbow_origin, xbow_angle, xbow_vel, xbow_activebolts, xbow_turnedbolts;
 	size_t		xbow_bolts, xbow_randseed;
 	size_t		bubble_offset, bubble_owner, bubble_count;
@@ -111,18 +103,9 @@ const struct {
 	(byte *) sv.Effects, sizeof (struct EffectT), &sv.multicast, &sv.time, &sv.num_edicts,
 	&sv.edicts, &pr_globals, &sv_ce_scale.value,
 	offsetof (edict_t, v.origin),
-	EF(type), EF(expire_time), EF(client_list),
-	EF(ef.Rain.e_size), EF(ef.Rain.dir), EF(ef.Rain.min_org), EF(ef.Rain.max_org),
-	EF(ef.Rain.next_time), EF(ef.Rain.wait), EF(ef.Rain.color), EF(ef.Rain.count),
-	EF(ef.Fountain.pos), EF(ef.Fountain.angle), EF(ef.Fountain.movedir), EF(ef.Fountain.color),
-	EF(ef.Fountain.cnt),
-	EF(ef.Quake.origin), EF(ef.Quake.radius),
-	EF(ef.Smoke.origin), EF(ef.Smoke.velocity), EF(ef.Smoke.framelength), EF(ef.Smoke.frame),
+	SV_EFFECT_FIELDS, EF(client_list),
 	EF(ef.Chain.origin), EF(ef.Chain.velocity), EF(ef.Chain.owner), EF(ef.Chain.state),
 	EF(ef.Chain.material), EF(ef.Chain.tag),
-	EF(ef.Flash.origin), EF(ef.RD.origin),
-	EF(ef.Teleporter.origin), EF(ef.Teleporter.velocity), EF(ef.Teleporter.skinnum),
-	EF(ef.Missile.angle), EF(ef.Missile.origin), EF(ef.Missile.avelocity), EF(ef.Missile.velocity),
 	EF(ef.Missile.speed),
 	EF(ef.Xbow.origin), EF(ef.Xbow.angle), EF(ef.Xbow.vel), EF(ef.Xbow.activebolts),
 	EF(ef.Xbow.turnedbolts), EF(ef.Xbow.bolts), EF(ef.Xbow.randseed),

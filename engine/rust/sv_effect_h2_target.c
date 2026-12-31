@@ -25,23 +25,13 @@ _Static_assert (sizeof (((struct EffectT *) 0)->ef.Chunk.type) == 1 &&
 		sizeof (((struct EffectT *) 0)->ef.Chunk.numChunks) == 1,
 		"the chunk's type and count are bytes");
 
-#define EF(member)	offsetof (struct EffectT, member)
-
 /* sv_effect_h2.rs's TargetFacts, field for field. */
 typedef struct {
 	byte		*effects;
 	size_t		effect_size;
 	int		max_lightstyles;
-	size_t		e_type, e_expire_time;
-	size_t		rain_min_org, rain_max_org, rain_e_size, rain_dir, rain_next_time;
-	size_t		rain_wait, rain_color, rain_count, rain_flags;
-	size_t		fountain_pos, fountain_angle, fountain_movedir, fountain_color, fountain_cnt;
-	size_t		quake_origin, quake_radius;
-	size_t		smoke_origin, smoke_velocity, smoke_framelength, smoke_frame;
-	size_t		flash_origin;
-	size_t		rd_origin, rd_color, rd_lifetime;
-	size_t		tele_origin, tele_velocity, tele_skinnum;
-	size_t		missile_origin, missile_velocity, missile_angle, missile_avelocity;
+	sv_effect_fields_t fields;
+	size_t		rain_flags, rd_color, rd_lifetime;
 	size_t		chunk_origin, chunk_type, chunk_src_vel, chunk_num_chunks;
 	sizebuf_t	*reliable_datagram;
 	double		*time;
@@ -61,19 +51,8 @@ extern cvar_t	sv_ce_scale, sv_ce_max_size;
 
 const sv_effect_h2_facts_t SvEffectH2_TargetFacts = {
 	(byte *) sv.Effects, sizeof (struct EffectT), MAX_LIGHTSTYLES,
-	EF(type), EF(expire_time),
-	EF(ef.Rain.min_org), EF(ef.Rain.max_org), EF(ef.Rain.e_size), EF(ef.Rain.dir),
-	EF(ef.Rain.next_time), EF(ef.Rain.wait), EF(ef.Rain.color), EF(ef.Rain.count),
-	EF(ef.Rain.flags),
-	EF(ef.Fountain.pos), EF(ef.Fountain.angle), EF(ef.Fountain.movedir),
-	EF(ef.Fountain.color), EF(ef.Fountain.cnt),
-	EF(ef.Quake.origin), EF(ef.Quake.radius),
-	EF(ef.Smoke.origin), EF(ef.Smoke.velocity), EF(ef.Smoke.framelength), EF(ef.Smoke.frame),
-	EF(ef.Flash.origin),
-	EF(ef.RD.origin), EF(ef.RD.color), EF(ef.RD.lifetime),
-	EF(ef.Teleporter.origin), EF(ef.Teleporter.velocity), EF(ef.Teleporter.skinnum),
-	EF(ef.Missile.origin), EF(ef.Missile.velocity), EF(ef.Missile.angle),
-	EF(ef.Missile.avelocity),
+	SV_EFFECT_FIELDS,
+	EF(ef.Rain.flags), EF(ef.RD.color), EF(ef.RD.lifetime),
 	EF(ef.Chunk.origin), EF(ef.Chunk.type), EF(ef.Chunk.srcVel), EF(ef.Chunk.numChunks),
 	&sv.reliable_datagram, &sv.time, sv.lightstyles,
 	&svs.maxclients, &svs.clients,

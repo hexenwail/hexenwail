@@ -27,6 +27,41 @@ pub(super) type Vec3 = [f32; 3];
 #[derive(Clone, Copy)]
 pub(super) struct Field<T>(usize, PhantomData<T>);
 
+/// Offsets supplied by each target's sv_effect_fields_t, in declaration order.
+#[repr(C)]
+pub(super) struct Fields {
+    pub(super) kind: Field<c_int>,
+    pub(super) expire_time: Field<f32>,
+    pub(super) rain_min_org: Field<Vec3>,
+    pub(super) rain_max_org: Field<Vec3>,
+    pub(super) rain_e_size: Field<Vec3>,
+    pub(super) rain_dir: Field<Vec3>,
+    pub(super) rain_next_time: Field<f32>,
+    pub(super) rain_wait: Field<f32>,
+    pub(super) rain_color: Field<c_int>,
+    pub(super) rain_count: Field<c_int>,
+    pub(super) fountain_pos: Field<Vec3>,
+    pub(super) fountain_angle: Field<Vec3>,
+    pub(super) fountain_movedir: Field<Vec3>,
+    pub(super) fountain_color: Field<c_int>,
+    pub(super) fountain_cnt: Field<c_int>,
+    pub(super) quake_origin: Field<Vec3>,
+    pub(super) quake_radius: Field<f32>,
+    pub(super) smoke_origin: Field<Vec3>,
+    pub(super) smoke_velocity: Field<Vec3>,
+    pub(super) smoke_framelength: Field<f32>,
+    pub(super) smoke_frame: Field<f32>,
+    pub(super) flash_origin: Field<Vec3>,
+    pub(super) rd_origin: Field<Vec3>,
+    pub(super) teleporter_origin: Field<Vec3>,
+    pub(super) teleporter_velocity: Field<Vec3>,
+    pub(super) teleporter_skinnum: Field<f32>,
+    pub(super) missile_origin: Field<Vec3>,
+    pub(super) missile_velocity: Field<Vec3>,
+    pub(super) missile_angle: Field<Vec3>,
+    pub(super) missile_avelocity: Field<Vec3>,
+}
+
 impl<T, const N: usize> Field<[T; N]> {
     #[inline(always)]
     pub(super) fn element(self, i: usize) -> Field<T> {
@@ -165,7 +200,7 @@ mod encode {
         }
 
         pub(in super::super) fn rain(self, e: Effect) {
-            let f = facts();
+            let f = &facts().fields;
             self.coords(e.get(f.rain_min_org));
             self.coords(e.get(f.rain_max_org));
             self.coords(e.get(f.rain_e_size));
@@ -176,7 +211,7 @@ mod encode {
         }
 
         pub(in super::super) fn fountain(self, e: Effect, write_angle: impl Fn(f32)) {
-            let f = facts();
+            let f = &facts().fields;
             self.coords(e.get(f.fountain_pos));
             for angle in e.get(f.fountain_angle) {
                 write_angle(angle);
@@ -187,7 +222,7 @@ mod encode {
         }
 
         pub(in super::super) fn quake(self, e: Effect) {
-            let f = facts();
+            let f = &facts().fields;
             self.coords(e.get(f.quake_origin));
             self.float(e.get(f.quake_radius));
         }
@@ -199,13 +234,13 @@ mod encode {
         }
 
         pub(in super::super) fn smoke(self, e: Effect) {
-            let f = facts();
+            let f = &facts().fields;
             self.motion(e, f.smoke_origin, f.smoke_velocity);
             self.float(e.get(f.smoke_framelength));
         }
 
         pub(in super::super) fn spinning_missile(self, e: Effect) {
-            let f = facts();
+            let f = &facts().fields;
             self.motion(e, f.missile_origin, f.missile_velocity);
             self.floats(e.get(f.missile_angle));
             self.floats(e.get(f.missile_avelocity));
