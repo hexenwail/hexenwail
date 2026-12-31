@@ -146,6 +146,7 @@ mod platform {
         ctime: i64,
     }
 
+    use core::ffi::c_void;
     use crate::libc_ffi::{free, malloc};
     extern "C" {
         fn _errno() -> *mut c_int;
