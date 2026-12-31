@@ -188,13 +188,12 @@ mod client {
     #[no_mangle]
     static mut host_colormapsize: c_long = 0;
 
-    use crate::libc_ffi::{COM_CheckParm, q_snprintf};
+    use crate::libc_ffi::{COM_CheckParm, q_snprintf, Sys_Error};
     extern "C" {
         pub(super) fn Sys_DoubleTime() -> f64;
         pub(super) static mut scr_disabled_for_loading: i32;
         #[cfg(feature = "cl_hw_serverdata")]
         pub(super) fn HWCL_Shutdown();
-        fn Sys_Error(fmt: *const c_char, ...) -> !;
         fn R_InitTextures();
         fn V_Init();
         fn Key_Init();
