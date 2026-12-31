@@ -190,7 +190,7 @@ pub extern "C" fn CvarC_offsetof_default_string() -> usize {
 use crate::print_flags::PRINT_NORMAL;
 
 #[cfg(feature = "cvar")]
-use crate::libc_ffi::{strcmp, strlen};
+use crate::libc_ffi::{atof, memcpy, strcmp, strlen};
 /// `Z_MAINZONE` from engine/h2shared/zone.h, the zone the C stores cvar
 /// strings in.
 #[cfg(feature = "cvar")]
@@ -327,9 +327,7 @@ extern "C" {
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
 
-    fn atof(s: *const c_char) -> f64;
     fn strtod(s: *const c_char, endptr: *mut *mut c_char) -> f64;
-    fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
 
     /// `FILE *` is opaque here; the pointer is passed straight to fprintf.
     fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
