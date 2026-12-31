@@ -226,6 +226,9 @@ pub(crate) mod libc_ffi {
         pub fn PR_GetString(num: c_int) -> *const c_char;
         pub fn EDICT_NUM(n: c_int) -> *mut u8;
         pub fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
+        pub fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
+        pub fn PR_SetEngineString(s: *const c_char) -> c_int;
+        pub fn ED_ClearEdict(e: *mut u8);
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
