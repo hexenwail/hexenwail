@@ -391,14 +391,11 @@ extern "C" {
 
 use crate::libc_ffi::{CON_Printf, PR_GetString};
 #[cfg(not(feature = "world_trace_hw"))]
-use crate::libc_ffi::Sys_Error;
+use crate::libc_ffi::{GetEdictFieldValue, Sys_Error};
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {
     /// SV_FlyExtras' only use of it
     fn Phys_SvPlayer() -> *mut u8;
-    /// progs.h: `eval_t *GetEdictFieldValue (edict_t *ed, const char *field)`.
-    /// eval_t is a union whose `_float` is at offset 0.
-    fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
 }
 
 #[cfg(feature = "world_trace_hw")]
