@@ -493,20 +493,49 @@ fn signon_action(line: &[u8]) -> SignonAction {
 }
 
 /// # Safety
-/// The client thread owns the active reader and its string scratch space.
-/// `text` must point to a writable output slot disjoint from the reader.
-/// Consume any returned string before the next MSG_ReadString.
+/// The client thread owns the active reader, separate reliable queue and
+/// action output. The checked console and loading callbacks are installed.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadSignonCommand(text: *mut *const c_char) -> SignonAction {
-    // SAFETY: read one command and check the same cursor before another read.
-    let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
-    if failed != 0 {
-        unsafe { *text = core::ptr::null() };
-        return SignonAction::Ignore;
+pub unsafe extern "C" fn HWCL_TrySignonCommand(
+    message: *mut crate::sizebuf::SizeBufC, action: *mut SignonAction,
+) -> c_int {
+    extern "C" {
+        fn Host_TryPacketDebug(text: *const c_char) -> c_int;
+        fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
     }
-    // SAFETY: the output slot is disjoint from the terminated scratch string.
-    unsafe { *text = line };
-    signon_action(unsafe { core::ffi::CStr::from_ptr(line) }.to_bytes())
+    // SAFETY: sample the same reader before dispatching any host calls.
+    let (line, failed) = unsafe { (MSG_ReadString(), msg_badread) };
+    unsafe { *action = SignonAction::Ignore };
+    if failed != 0 { return 0; }
+
+    // Keep the exact command in the diagnostic buffer: a callback can reuse
+    // MSG scratch before we forward the original spelling and trailing LF.
+    const PREFIX: &[u8] = b"HexenWorld server command: ";
+    let mut text = core::mem::MaybeUninit::<[u8; PREFIX.len() + 2048]>::uninit();
+    let out = text.as_mut_ptr().cast::<u8>();
+    // SAFETY: MSG_ReadString returns at most 2047 bytes plus NUL. Copy both
+    // disjoint parts before lending the terminated buffer to the host.
+    let command = unsafe {
+        let input = core::ffi::CStr::from_ptr(line);
+        core::ptr::copy_nonoverlapping(PREFIX.as_ptr(), out, PREFIX.len());
+        core::ptr::copy_nonoverlapping(line.cast(), out.add(PREFIX.len()), input.to_bytes_with_nul().len());
+        signon_action(input.to_bytes())
+    };
+    // SAFETY: both checked callbacks consume stack or static text synchronously.
+    let status = unsafe { Host_TryPacketDebug(out.cast()) };
+    if status != 0 { return status; }
+    if matches!(command, SignonAction::Spawn) {
+        let status = unsafe { Host_TryLoadingStatus(c"Spawning".as_ptr()) };
+        if status != 0 { return status; }
+    }
+    if matches!(command, SignonAction::Spawn | SignonAction::Forward) {
+        // SAFETY: both cases have the four-byte cmd prefix. The queue is
+        // disjoint from the snapshot and the terminator is still live.
+        unsafe { crate::msg_io::MSG_WriteStringCmd(message, out.add(PREFIX.len() + 4).cast()) };
+    }
+    // SAFETY: publish only after all checked calls succeeded.
+    unsafe { *action = command };
+    0
 }
 
 /// # Safety

@@ -229,6 +229,22 @@ static int precache_lists (void)
 	return 0;
 }
 
+static const char *expected_line;
+static int logged, spawning;
+
+int Host_TryPacketDebug (const char *text)
+{
+	const char prefix[] = "HexenWorld server command: ";
+	logged++;
+	return strncmp (text, prefix, sizeof(prefix) - 1) || strcmp (text + sizeof(prefix) - 1, expected_line);
+}
+
+int Host_TryLoadingStatus (const char *text)
+{
+	spawning++;
+	return logged != 1 || strcmp (text, "Spawning");
+}
+
 static int signon_commands (void)
 {
 	static const struct {
@@ -249,18 +265,23 @@ static int signon_commands (void)
 		memcpy (wire, cases[i].line, n);
 		wire[n] = 1;
 		sizebuf_t buf = { .data = wire, .maxsize = sizeof(wire), .cursize = n + 1 };
-		const char *text = NULL;
+		byte data[64];
+		sizebuf_t queue = { .data = data, .maxsize = sizeof(data) };
+		hwcl_signon_action_t action;
+		expected_line = cases[i].line;
+		logged = spawning = 0;
 		MSG_BeginReadingFrom (&buf);
-		if (HWCL_ReadSignonCommand (&text) != cases[i].action || !text ||
-		    strcmp (text, cases[i].line) || msg_badread || msg_readcount != n ||
+		if (HWCL_TrySignonCommand (&queue, &action) || action != cases[i].action ||
+		    logged != 1 || spawning != (action == HWCL_SPAWN) || msg_badread || msg_readcount != n ||
 		    MSG_ReadByte () != 1)
 			return 1;
 		/* Even a complete prefix is not actionable without its NUL. */
 		for (int cut = 0; cut < n; ++cut) {
 			buf.cursize = cut;
-			text = cases[i].line;
+			logged = spawning = queue.cursize = 0;
 			MSG_BeginReadingFrom (&buf);
-			if (HWCL_ReadSignonCommand (&text) != HWCL_IGNORE || text ||
+			if (HWCL_TrySignonCommand (&queue, &action) || action != HWCL_IGNORE ||
+			    logged || spawning || queue.cursize ||
 			    !msg_badread || msg_readcount != cut)
 				return 1;
 		}

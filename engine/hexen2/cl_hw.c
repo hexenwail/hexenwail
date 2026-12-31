@@ -634,18 +634,10 @@ static void HWCL_ParseServerMessage (void)
 			break;
 		case HW_SVC_STUFFTEXT:
 			{
-				const char *line;
-				hwcl_signon_action_t action = HWCL_ReadSignonCommand (&line);
-				if (line)
-					Con_DPrintf ("HexenWorld server command: %s", line);
+				hwcl_signon_action_t action;
+				Host_Propagate (HWCL_TrySignonCommand (&hwcl_netchan.message, &action));
 				switch (action)
 				{
-				case HWCL_SPAWN:
-				case HWCL_FORWARD:
-					if (action == HWCL_SPAWN)
-						SCR_SetLoadingStatus ("Spawning");
-					HWCL_StringCmd (line + 4); /* strip "cmd " */
-					break;
 				case HWCL_SKINS:
 					HWCL_SkinNextDownload ();
 					break;
@@ -655,6 +647,8 @@ static void HWCL_ParseServerMessage (void)
 				case HWCL_RECONNECT:
 					HWCL_Reconnect ();
 					break;
+				case HWCL_SPAWN:
+				case HWCL_FORWARD:
 				case HWCL_IGNORE:
 					break;
 				}

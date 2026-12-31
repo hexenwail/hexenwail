@@ -1527,20 +1527,36 @@ static void hw_stufftext (void)
 		{"cmd say hello", HWCL_IGNORE}, {"", HWCL_IGNORE}
 	};
 	byte wire[64];
-	const char *text = NULL;
+	byte data[64];
+	sizebuf_t queue = { .data = data, .maxsize = sizeof(data) };
+	hwcl_signon_action_t action;
 	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
 		int n = strlen (cases[i].line) + 1;
 		memcpy (wire, cases[i].line, n);
 		wire[n] = 42;
 		packet_begin (wire, n + 1);
-		assert (HWCL_ReadSignonCommand (&text) == cases[i].action);
-		assert (text && !strcmp (text, cases[i].line));
+		queue.cursize = 0;
+		assert (!HWCL_TrySignonCommand (&queue, &action) && action == cases[i].action);
+		if (action == HWCL_FORWARD || action == HWCL_SPAWN) {
+			assert (queue.cursize == n - 3 && data[0] == clc_stringcmd);
+			assert (!memcmp (data + 1, wire + 4, n - 4));
+		} else assert (!queue.cursize);
 		assert (MSG_ReadByte () == 42 && !msg_badread);
 	}
 	memcpy (wire, "cmd begin", 9);
 	packet_begin (wire, 9);
-	assert (HWCL_ReadSignonCommand (&text) == HWCL_IGNORE);
-	assert (!text && msg_badread && msg_readcount == 9);
+	assert (!HWCL_TrySignonCommand (&queue, &action) && action == HWCL_IGNORE);
+	assert (!queue.cursize && msg_badread && msg_readcount == 9);
+	extern int cancel_spawning;
+	memcpy (wire, "cmd spawn 7", sizeof("cmd spawn 7"));
+	for (int stage = 0; stage < 2; stage++) {
+		packet_begin (wire, sizeof("cmd spawn 7"));
+		cancel_print = !stage;
+		cancel_spawning = stage;
+		assert (HWCL_TrySignonCommand (&queue, &action) == 3);
+		assert (!queue.cursize && action == HWCL_IGNORE);
+	}
+	cancel_spawning = 0;
 }
 
 static void hw_connect_packet (void)

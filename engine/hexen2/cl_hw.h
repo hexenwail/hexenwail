@@ -16,12 +16,12 @@ void M_HW_RememberServer (const char *address);
 extern cvar_t hw_spectator;
 
 void HWCL_Init (void);
-/* Match SignonAction in cl_hw_serverdata.rs. The text is borrowed until
- * the next MSG_ReadString, or NULL for a truncated record. */
+/* Match SignonAction in cl_hw_serverdata.rs. Forward and spawn already
+ * queued their commands; only the remaining local actions need dispatch. */
 typedef enum {
 	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS, HWCL_CHANGING, HWCL_RECONNECT
 } hwcl_signon_action_t;
-hwcl_signon_action_t HWCL_ReadSignonCommand (const char **text);
+int HWCL_TrySignonCommand (sizebuf_t *message, hwcl_signon_action_t *action);
 void HWCL_ResetPrecache (char models[MAX_MODELS][MAX_QPATH], char sounds[MAX_SOUNDS][MAX_QPATH],
 		int *model_count, int *sound_count, int *models_dirty);
 /* -1 invalid offset, 0 incomplete, otherwise the final high-water count.
