@@ -193,8 +193,8 @@ extern "C" {
     static mut clients_multicast: c_uint;
     fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
+use crate::libc_ffi::CON_Printf;
 
 /// printsys.h's _PRINT_DEVEL: Con_DPrintf.
 use crate::print_flags::PRINT_DEVEL;
