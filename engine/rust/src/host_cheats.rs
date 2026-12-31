@@ -43,10 +43,9 @@ mod rules {
     }
 }
 
-use crate::libc_ffi::atoi;
+use crate::libc_ffi::{atof, atoi};
 extern "C" {
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
-    fn atof(value: *const c_char) -> f64;
 }
 
 /// Even a listen server routes a typed player command through its connection.

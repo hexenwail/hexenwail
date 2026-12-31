@@ -24,7 +24,7 @@ const SIGNONS: c_int = 4;
 const CONNECTED: c_int = 2;
 const DISCONNECTED: c_int = 1;
 const SVC_NOP: u8 = crate::svc_ops::SVC_NOP as u8;
-use crate::libc_ffi::{atoi, fclose, fflush};
+use crate::libc_ffi::{atof, atoi, fclose, fflush};
 
 use crate::client_static::{cls, COMMAND_SIZE, DEMO_LABEL_SIZE, DEMO_STEM_SIZE};
 
@@ -780,7 +780,6 @@ extern "C" {
     fn COM_AddExtension(path: *mut c_char, ext: *const c_char, cap: usize);
     fn COM_StripExtension(path: *const c_char, dst: *mut c_char, cap: usize);
     fn COM_SkipPath(path: *const c_char) -> *const c_char;
-    fn atof(value: *const c_char) -> f64;
 }
 
 #[derive(Debug)]

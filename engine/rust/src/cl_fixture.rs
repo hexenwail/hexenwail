@@ -19,10 +19,9 @@ extern "C" {
     fn CON_Printf(flags: u32, format: *const c_char, ...);
     fn Host_TryLoadModel(name: *const c_char, model: *mut Model) -> i32;
     fn Host_TryAddEfrags(entity: *mut u8) -> i32;
-    fn atof(text: *const c_char) -> f64;
     static cl_fixture_model_type: usize;
 }
-use crate::libc_ffi::atoi;
+use crate::libc_ffi::{atof, atoi};
 
 mod policy {
     #![forbid(unsafe_code)]
