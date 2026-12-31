@@ -17,7 +17,7 @@ use crate::sizebuf::SizeBufC;
 use core::ffi::{c_char, c_int, CStr};
 use core::mem::{offset_of, size_of};
 
-use crate::libc_ffi::Sys_Error;
+use crate::libc_ffi::{CON_Printf, Sys_Error};
 #[cfg(feature = "net_dgrm_control")]
 #[path = "net_dgrm_control.rs"]
 pub(crate) mod control;
@@ -117,7 +117,6 @@ extern "C" {
     static mut net_message: SizeBufC;
     #[cfg(not(feature = "h2ded_target"))]
     static mut cl_protocol: c_int;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
 
 enum Send { First, Next, Resend }
