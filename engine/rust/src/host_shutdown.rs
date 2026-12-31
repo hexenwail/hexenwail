@@ -39,9 +39,7 @@ extern "C" {
 }
 
 const SVC_DISCONNECT: u8 = 2;
-const SVC_UPDATENAME: c_int = 13;
-const SVC_UPDATEFRAGS: c_int = 14;
-const SVC_UPDATECOLORS: c_int = 17;
+use crate::svc_ops::{SVC_UPDATECOLORS, SVC_UPDATEFRAGS, SVC_UPDATENAME};
 
 #[cfg(feature = "msg_io")]
 use crate::msg_io::{MSG_WriteByte, MSG_WriteShort, MSG_WriteString};

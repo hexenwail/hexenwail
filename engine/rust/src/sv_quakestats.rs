@@ -18,7 +18,7 @@ extern "C" {
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
 }
 
-const SVC_UPDATESTAT: c_int = 3;
+use crate::svc_ops::SVC_UPDATESTAT;
 const STAT_COUNT: usize = 9;
 
 // Signon always overwrites the entire row, even on a load or a reused slot.

@@ -18,8 +18,7 @@ const RD_PACKET: c_int = 2;
 const TERM_ONLY: c_uint = 1;
 const DEVEL: c_uint = 2;
 const PRINT_HIGH: c_int = 2;
-const SVC_PRINT: c_int = 8;
-const SVC_STUFFTEXT: c_int = 9;
+use crate::svc_ops::{SVC_PRINT, SVC_STUFFTEXT};
 const PACKET_HEADER: [u8; 5] = [0xff, 0xff, 0xff, 0xff, b'n']; // A2C_PRINT
 const CAPACITY: usize = 8000;
 

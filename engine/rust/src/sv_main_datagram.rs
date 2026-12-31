@@ -83,12 +83,9 @@ use crate::c_cast::cvt_c;
 use crate::sv_artifacts as inventory;
 
 const SVC_DAMAGE: c_int = 19;
-const SVC_SETANGLE: c_int = 10;
+use crate::svc_ops::{SVC_NOP, SVC_SETANGLE, SVC_TIME, SVC_UPDATEFRAGS};
 const SVC_CLIENTDATA: c_int = 15;
 const SVC_UPDATE_INV: c_int = 49;
-const SVC_TIME: c_int = 7;
-const SVC_NOP: c_int = 1;
-const SVC_UPDATEFRAGS: c_int = 14;
 
 const SU_VIEWHEIGHT: c_int = 1 << 0;
 const SU_IDEALPITCH: c_int = 1 << 1;
