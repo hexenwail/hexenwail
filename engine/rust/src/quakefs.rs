@@ -3972,12 +3972,11 @@ pub unsafe extern "C" fn FS_filelength(fh: *mut FSHandleC) -> c_long {
 use crate::cmd::{Cbuf_AddText, Cbuf_Clear, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, Cmd_StartupScript};
 #[cfg(not(feature = "cmd"))]
 extern "C" {
-    fn Cbuf_AddText(text: *const c_char);
     fn Cbuf_Clear();
     fn Cmd_StartupScript() -> *const c_char;
 }
 #[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+use crate::libc_ffi::{Cbuf_AddText, Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
 use crate::cvar::{Cvar_FindVar, Cvar_RegisterVariable, Cvar_SetQuick, Cvar_SetROM, Cvar_VariableString};
 #[cfg(not(feature = "cvar"))]

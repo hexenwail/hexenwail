@@ -1060,15 +1060,13 @@ use crate::cmd::{
 };
 #[cfg(not(feature = "cmd"))]
 extern "C" {
-    fn Cbuf_AddText(text: *const c_char);
     fn Cbuf_Init();
     fn Cbuf_InsertText(text: *const c_char);
     fn Cmd_Init();
     fn Cmd_StuffCmds_f();
-    fn Cmd_TokenizeString(text: *const c_char);
 }
 #[cfg(not(feature = "cmd"))]
-use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
+use crate::libc_ffi::{Cbuf_AddText, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, Cmd_TokenizeString};
 #[cfg(feature = "cvar")]
 use crate::cvar::{
     Cvar_LockVar, Cvar_RegisterVariable, Cvar_Set, Cvar_SetCallback, Cvar_SetValueQuick,
