@@ -16,7 +16,7 @@ use crate::cvar::CvarC;
 use core::ffi::{c_char, c_void, CStr};
 use core::ptr::{null, null_mut};
 
-type Handle = *mut c_void;
+use crate::Handle;
 use crate::Text;
 macro_rules! cvars {
     ($($name:ident),+ $(,)?) => { extern "C" { $(static mut $name: CvarC;)+ } };

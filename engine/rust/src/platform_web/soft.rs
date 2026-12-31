@@ -15,7 +15,7 @@ use super::{canvas, SDL_INIT_VIDEO};
 use core::ffi::{c_char, c_void, CStr};
 use core::ptr::{null, null_mut};
 
-type Handle = *mut c_void;
+use crate::Handle;
 use crate::Text;
 
 extern "C" {

@@ -23,7 +23,7 @@ use core::ptr::{self, null, null_mut};
 use core::sync::atomic::{AtomicI32, Ordering};
 
 use crate::Text;
-type Handle = *mut c_void;
+use crate::Handle;
 
 extern "C" {
     static mut shm: *mut Dma;

@@ -24,7 +24,7 @@ use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::{self, MaybeUninit};
 use core::ptr::{self, null, null_mut};
 
-type Handle = *mut c_void;
+use crate::Handle;
 type Str = *const c_char;
 type Buf = *mut c_char;
 const INVALID: Handle = usize::MAX as Handle;

@@ -24,7 +24,7 @@ use core::ptr::{null, null_mut};
 
 type Str = *const c_char;
 type Buf = *mut c_char;
-type Handle = *mut c_void;
+use crate::Handle;
 const FILE: c_int = 1;
 const DIRECTORY: c_int = 2;
 const TERM: c_uint = 1; // _PRINT_TERMONLY
