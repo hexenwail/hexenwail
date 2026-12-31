@@ -82,9 +82,9 @@ extern "C" {
     fn IN_AttachVirtual(kind: i32) -> u32;
     fn IN_ReadLED(s: Text, rgb: *mut i32) -> i32;
     fn Key_IsDown(key: i32) -> i32;
-    fn atoi(s: Text) -> i32;
     static mut joy_altmodifier_pressed: i32;
 }
+use crate::libc_ffi::atoi;
 
 pub(super) struct Pad {
     pub handle: Handle,
