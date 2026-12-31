@@ -235,9 +235,10 @@ static void packet_baselines (void)
 	hwcl_entity_state_t *state = &hwcl_server_state.baselines[767];
 	byte wire[1 + sizeof(raven)] = {22};
 	memcpy (wire + 1, raven, sizeof(raven));
+	wire[sizeof(wire) - 1] = HW_SVC_SERVERDATA;
 	packet_begin (wire, sizeof(wire));
 	state->weaponframe = 123;
-	assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_STUFFTEXT);
+	assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_SERVERDATA);
 	assert (!msg_badread && msg_readcount == sizeof(wire));
 	assert(state->active && !state->weaponframe && state->modelindex == 300);
 	assert(state->frame == 255 && state->colormap == 213 && state->skinnum == 19);
@@ -251,7 +252,7 @@ static void packet_baselines (void)
 		wire[2] = (unsigned)n >> 8;
 		packet_begin (wire, sizeof(wire));
 		state->active = false;
-		assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_STUFFTEXT);
+		assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_SERVERDATA);
 		assert (!msg_badread && msg_readcount == sizeof(wire));
 		assert(!state->active && !hwcl_server_state.baselines[0].active);
 	}
@@ -865,16 +866,16 @@ static void hw_skipped_presentation (void)
 		int handled = n != 0 || service == 27 || service == 28 || service == 33;
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
-		case 1: case 3: case 5: case 10: case 12: case 14: case 22: case 34: case 35:
+		case 1: case 3: case 5: case 9: case 10: case 12: case 14: case 22: case 34: case 35:
 		case 37: case 38: case 40: case 42: case 43: case 47: case 48: case 49: case 50:
 		case 53: case 56: case 57: case 58: case 67: case 74:
 			continue;
 		}
 		byte wire[12] = {service, 31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
-		wire[n + 1] = HW_SVC_STUFFTEXT;
+		wire[n + 1] = HW_SVC_SERVERDATA;
 		wire[n + 2] = 42;
 		packet_begin (wire, n + 3);
-		assert (HWCL_NextServerCommand (n + 3) == (handled ? HW_SVC_STUFFTEXT : service));
+		assert (HWCL_NextServerCommand (n + 3) == (handled ? HW_SVC_SERVERDATA : service));
 		if (!handled && service == 255) {
 			assert (HWCL_TryPresentation (service, hw_to_h2_particle_map) == -1);
 			assert (!strcmp (diagnostic, "HexenWorld server message 255 awaits state adapter.\n"));
@@ -884,7 +885,7 @@ static void hw_skipped_presentation (void)
 			assert (!msg_badread && msg_readcount == 1);
 		}
 		assert (!msg_badread && msg_readcount == (handled ? n + 2 : 1));
-		assert (MSG_ReadByte () == (handled ? 42 : HW_SVC_STUFFTEXT));
+		assert (MSG_ReadByte () == (handled ? 42 : HW_SVC_SERVERDATA));
 		for (int cut = 0; cut < n; cut++) {
 			packet_begin (wire, cut + 1);
 			assert (HWCL_NextServerCommand (cut + 1) == -1);
@@ -899,9 +900,9 @@ static void hw_skipped_presentation (void)
 	memset (names, 'x', sizeof(names));
 	names[0] = names[2] = 65;
 	names[1] = names[sizeof(names) - 2] = 0;
-	names[sizeof(names) - 1] = HW_SVC_STUFFTEXT;
+	names[sizeof(names) - 1] = HW_SVC_SERVERDATA;
 	packet_begin (names, sizeof(names));
-	assert (HWCL_NextServerCommand (sizeof(names)) == HW_SVC_STUFFTEXT);
+	assert (HWCL_NextServerCommand (sizeof(names)) == HW_SVC_SERVERDATA);
 	assert (!msg_badread && msg_readcount == sizeof(names));
 }
 
@@ -963,9 +964,9 @@ static void scoreboard_updates (void)
 	assert (!msg_badread && msg_readcount == sizeof(wire));
 	/* The absence of a scoreboard must not suppress HUD updates. */
 	byte mixed[] = {3, 1, 255, 14, 1, 3, 0, 37, 1, 0, 0, 0, 0,
-			38, 2, 0xfe, 0xff, 0xff, 0xff, HW_SVC_STUFFTEXT};
+			38, 2, 0xfe, 0xff, 0xff, 0xff, HW_SVC_SERVERDATA};
 	packet_begin (mixed, sizeof(mixed));
-	assert (HWCL_NextServerCommand (sizeof(mixed)) == HW_SVC_STUFFTEXT);
+	assert (HWCL_NextServerCommand (sizeof(mixed)) == HW_SVC_SERVERDATA);
 	assert (hwcl_server_state.stats[1] == 255 && hwcl_server_state.stats[2] == -2);
 	assert (!msg_badread && msg_readcount == sizeof(mixed));
 	cl.maxclients = 0;
@@ -1070,14 +1071,14 @@ static void hw_inventory (void)
 	put_short (buf, &n, 320);
 	buf[n++] = 88;
 	put_float (buf, &n, 1024.0f);
-	buf[n] = HW_SVC_STUFFTEXT;
+	buf[n] = HW_SVC_SERVERDATA;
 	cl.v.weapon = 42;
 	cl.ex_inventory->item_cnt[0] = 99;
 	packet_begin (buf, n + 1);
 	realtime = 42.5;
 	hwcl_teleport_until = 0;
 	hud_order = 0;
-	assert (HWCL_NextServerCommand (n + 1) == HW_SVC_STUFFTEXT);
+	assert (HWCL_NextServerCommand (n + 1) == HW_SVC_SERVERDATA);
 	assert (hud_order == 12 && hwcl_teleport_until == 44.5);
 	assert (!msg_badread && msg_readcount == n + 1);
 	assert (cl.v.health == -13 && cl.v.weapon == 42 && cl.v.bluemana == 17);
@@ -1110,9 +1111,9 @@ static void hw_inventory (void)
 	assert (hwcl_teleport_until == 0);
 	buf[1] = 1;
 	buf[2] = 1 << 6;
-	buf[3] = HW_SVC_STUFFTEXT;
+	buf[3] = HW_SVC_SERVERDATA;
 	packet_begin (buf, 4);
-	assert (HWCL_NextServerCommand (4) == HW_SVC_STUFFTEXT);
+	assert (HWCL_NextServerCommand (4) == HW_SVC_SERVERDATA);
 	assert (hwcl_teleport_until == 45.5 && msg_readcount == 4 && !msg_badread);
 	assert (hwcl_local.movetype == 5 && hwcl_local.hasted == 1.5f);
 	HWCL_PredPacket (&hwcl_teleport_until, true);
@@ -1154,11 +1155,11 @@ static void lightstyles (void)
 			lightstyle_t *style = &cl_lightstyle[i];
 			record[0] = i;
 			memcpy (record + 1, "2azz", 5);
-			record[6] = hw ? HW_SVC_STUFFTEXT : svc_nop;
+			record[6] = hw ? HW_SVC_SERVERDATA : svc_nop;
 			memset (style, 0, sizeof(*style));
 			if (hw) {
 				packet_begin (wire, 8);
-				assert (HWCL_NextServerCommand (8) == HW_SVC_STUFFTEXT);
+				assert (HWCL_NextServerCommand (8) == HW_SVC_SERVERDATA);
 				assert (!msg_badread && msg_readcount == 8);
 			} else {
 				packet_begin (record, 7);
@@ -1173,10 +1174,10 @@ static void lightstyles (void)
 		memset (record + 1, 'm', MAX_STYLESTRING - 1);
 		memset (record + MAX_STYLESTRING, 'z', 8);
 		record[MAX_STYLESTRING + 8] = 0;
-		record[MAX_STYLESTRING + 9] = hw ? HW_SVC_STUFFTEXT : svc_nop;
+		record[MAX_STYLESTRING + 9] = hw ? HW_SVC_SERVERDATA : svc_nop;
 		if (hw) {
 			packet_begin (wire, MAX_STYLESTRING + 11);
-			assert (HWCL_NextServerCommand (MAX_STYLESTRING + 11) == HW_SVC_STUFFTEXT);
+			assert (HWCL_NextServerCommand (MAX_STYLESTRING + 11) == HW_SVC_SERVERDATA);
 			assert (!msg_badread && msg_readcount == MAX_STYLESTRING + 11);
 		} else {
 			packet_begin (record, MAX_STYLESTRING + 10);
@@ -1203,14 +1204,14 @@ static void lightstyles (void)
 
 static void damage_messages (void)
 {
-	byte wire[] = {svc_damage, 128, 255, 64, 0, 128, 255, 192, 0, HW_SVC_STUFFTEXT};
+	byte wire[] = {svc_damage, 128, 255, 64, 0, 128, 255, 192, 0, HW_SVC_SERVERDATA};
 	for (int hw = 0; hw <= 1; ++hw) {
 		damage_calls = 0;
 		if (hw) {
 			packet_begin (wire, sizeof(wire));
 			int command = HWCL_NextServerCommand (sizeof(wire));
 			assert (!HWCL_TryPresentation (command, hw_to_h2_particle_map));
-			assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_STUFFTEXT && !msg_badread);
+			assert (HWCL_NextServerCommand (sizeof(wire)) == HW_SVC_SERVERDATA && !msg_badread);
 		} else {
 			packet_begin (wire + 1, 8);
 			assert (h2_packet (svc_damage, 8));
@@ -1222,18 +1223,18 @@ static void damage_messages (void)
 	cancel_damage = 1;
 	assert (HWCL_TryPresentation (svc_damage, hw_to_h2_particle_map) == 3);
 	cancel_damage = 0;
-	assert (MSG_ReadByte () == HW_SVC_STUFFTEXT && !msg_badread);
+	assert (MSG_ReadByte () == HW_SVC_SERVERDATA && !msg_badread);
 }
 
 static void hw_score_packets (void)
 {
 	static scoreboard_t scores[3];
 	byte buf[] = {14, 1, 0xfe, 0xff, 14, 2, 1, 0, 36, 1, 90, 0,
-		37, 255, 0, 0, 0, 0, 37, 1, 0, 0, 0x20, 0x40, HW_SVC_STUFFTEXT};
+		37, 255, 0, 0, 0, 0, 37, 1, 0, 0, 0x20, 0x40, HW_SVC_SERVERDATA};
 	packet_begin (buf, sizeof(buf));
 	cl.scores = scores;
 	cl.maxclients = 2;
-	assert (HWCL_NextServerCommand (sizeof(buf)) == HW_SVC_STUFFTEXT && !msg_badread);
+	assert (HWCL_NextServerCommand (sizeof(buf)) == HW_SVC_SERVERDATA && !msg_badread);
 	cl.scores = NULL;
 	cl.maxclients = 0;
 	assert (scores[1].frags == -2 && scores[1].entertime == 2.5f);
@@ -1242,10 +1243,10 @@ static void hw_score_packets (void)
 
 static void lightstyle_packet (void)
 {
-	byte buf[] = {12, 255, '2', 'a', 'z', 0, 12, 0, 0, HW_SVC_STUFFTEXT};
+	byte buf[] = {12, 255, '2', 'a', 'z', 0, 12, 0, 0, HW_SVC_SERVERDATA};
 	lightstyle_t *last = &cl_lightstyle[255];
 	packet_begin (buf, sizeof(buf));
-	assert (HWCL_NextServerCommand (sizeof(buf)) == HW_SVC_STUFFTEXT && !msg_badread);
+	assert (HWCL_NextServerCommand (sizeof(buf)) == HW_SVC_SERVERDATA && !msg_badread);
 	assert (last->length == 3 && !strcmp (last->map, "2az"));
 	assert (last->average == 'm' && last->peak == 'z');
 	assert (!cl_lightstyle[0].length && cl_lightstyle[0].average == 'l' &&
@@ -1300,7 +1301,7 @@ static void hw_hud (void)
 	byte records[] = {3, 31, 255, 38, 32, 1, 2, 3, 4, 44, 7,
 			  38, 0, 254, 255, 255, 255, 34};
 	byte kick[] = {35};
-	byte buf[] = {56, 0x81, 57, 4, 10, 32, 192, 224, 53, 0xd3, 5, 0xfe, 0xff, svc_stufftext, 42};
+	byte buf[] = {56, 0x81, 57, 4, 10, 32, 192, 224, 53, 0xd3, 5, 0xfe, 0xff, HW_SVC_SERVERDATA, 42};
 	packet_begin (records, sizeof(records));
 	cl.time = 10;
 	assert (HWCL_NextServerCommand (sizeof(records)) == -1);
@@ -1320,18 +1321,18 @@ static void hw_hud (void)
 	assert (msg_readcount == sizeof(kick) && !msg_badread && view_latches == latches);
 	assert (hwcl_server_state.viewentity == 1 && hwcl_view_drawflags == 0x104);
 	packet_begin (buf, sizeof(buf));
-	assert (HWCL_NextServerCommand (sizeof(buf)) == svc_stufftext);
+	assert (HWCL_NextServerCommand (sizeof(buf)) == HW_SVC_SERVERDATA);
 	assert (hwcl_view_drawflags == 0x181 && cl.viewent.drawflags == 0x20);
 	assert (cl.viewangles[0] == 45 && cl.viewangles[1] == -90 && cl.viewangles[2] == -45);
 	assert (!memcmp (latched_angles, cl.viewangles, sizeof(vec3_t)));
 	assert (cl.viewent.colorshade == 0xd3);
 	assert (hwcl_server_state.viewentity == -2 && cl.viewentity == 7 && view_latches == latches + 1);
 	assert (MSG_ReadByte () == 42 && !msg_badread);
-	byte small[] = {34, svc_stufftext, 42};
+	byte small[] = {34, HW_SVC_SERVERDATA, 42};
 	for (int i = 13; i <= 14; i++) {
 		cl.time = i;
 		packet_begin (small, sizeof(small));
-		assert (HWCL_NextServerCommand (sizeof(small)) == svc_stufftext);
+		assert (HWCL_NextServerCommand (sizeof(small)) == HW_SVC_SERVERDATA);
 		assert (MSG_ReadByte () == 42 && !msg_badread);
 	}
 	assert (cl.punchangle[PITCH] == -2 && cl.punchtime == 13);
@@ -1378,9 +1379,9 @@ static void userinfo (int slot, const char *info)
 	int n = 6 + strlen(info) + 1;
 	assert (n < sizeof(wire));
 	memcpy (wire + 6, info, n - 6);
-	wire[n] = HW_SVC_STUFFTEXT;
+	wire[n] = HW_SVC_SERVERDATA;
 	packet_begin (wire, n + 1);
-	assert (HWCL_NextServerCommand (n + 1) == HW_SVC_STUFFTEXT);
+	assert (HWCL_NextServerCommand (n + 1) == HW_SVC_SERVERDATA);
 	assert (!msg_badread && msg_readcount == n + 1);
 }
 
@@ -1508,7 +1509,7 @@ static void hw_server_settings (void)
 	fields.entity_sequence = &sequence;
 	fields.incoming_sequence = &incoming;
 	byte packed[] = {43, 1, 0,0,0,0,0,64, 1, 0,0,0,0,0,128,
-		67, 1, 0,0,0,0,48, HW_SVC_STUFFTEXT};
+		67, 1, 0,0,0,0,48, HW_SVC_SERVERDATA};
 	for (int cut = 1; cut < 22; cut++) {
 		if (cut == 15) continue; /* exactly between services */
 		nr = nm = 0;
@@ -1520,40 +1521,40 @@ static void hw_server_settings (void)
 	nr = nm = 0;
 	packet_begin (packed, sizeof(packed));
 	assert (!HWCL_TryNextCommand (sizeof(packed), &fields, &command));
-	assert (command == HW_SVC_STUFFTEXT && !msg_badread && msg_readcount == sizeof(packed));
+	assert (command == HW_SVC_SERVERDATA && !msg_badread && msg_readcount == sizeof(packed));
 	assert (nr == 2 && ravens[0].frame == 2 && ravens[1].model == HWCL_RAVEN2_MODEL);
 	assert (nm == 1 && missiles[0].type == 3);
-	byte times[] = {7, 0, 0, 128, 65, HW_SVC_NOP, 7, 0, 0, 64, 65, HW_SVC_STUFFTEXT};
+	byte times[] = {7, 0, 0, 128, 65, HW_SVC_NOP, 7, 0, 0, 64, 65, HW_SVC_SERVERDATA};
 	packet_begin (times, sizeof(times));
 	assert (!HWCL_TryNextCommand (sizeof(times), &fields, &command));
-	assert (command == HW_SVC_STUFFTEXT && msg_readcount == sizeof(times) && !msg_badread);
+	assert (command == HW_SVC_SERVERDATA && msg_readcount == sizeof(times) && !msg_badread);
 	assert (clock.server_time_offset == -0.5 && clock.update_pending && clock.update_time == 9.5);
 	packet_begin (times, 4);
 	assert (!HWCL_TryNextCommand (4, &fields, &command));
 	assert (command == -1 && msg_badread && msg_readcount == 1 && clock.server_time_offset == -now);
 	/* Full updates seed from baselines. Delta sources carry only the low
 	 * byte, and even a stale but complete delta advances the player clock. */
-	byte full[] = {47, 1,0, 0,0, HW_SVC_STUFFTEXT};
-	byte delta[] = {48, 255, 1,32, 9, 0,0, HW_SVC_STUFFTEXT};
+	byte full[] = {47, 1,0, 0,0, HW_SVC_SERVERDATA};
+	byte delta[] = {48, 255, 1,32, 9, 0,0, HW_SVC_SERVERDATA};
 	baselines[1].modelindex = 300;
 	entities[2].active = true;
 	clock.update_pending = false;
 	packet_begin (full, sizeof(full));
 	assert (!HWCL_TryNextCommand (sizeof(full), &fields, &command));
-	assert (command == HW_SVC_STUFFTEXT && msg_readcount == sizeof(full) && !msg_badread);
+	assert (command == HW_SVC_SERVERDATA && msg_readcount == sizeof(full) && !msg_badread);
 	assert (sequence == 255 && entities[1].active && entities[1].modelindex == 300 && !entities[2].active);
 	assert (clock.update_pending && clock.update_time == now);
 	incoming = 256;
 	packet_begin (delta, sizeof(delta));
 	assert (!HWCL_TryNextCommand (sizeof(delta), &fields, &command));
-	assert (command == HW_SVC_STUFFTEXT && sequence == 256 && entities[1].frame == 9);
+	assert (command == HW_SVC_SERVERDATA && sequence == 256 && entities[1].frame == 9);
 	incoming++;
 	now++;
 	delta[4] = 10;
 	clock.update_pending = false;
 	packet_begin (delta, sizeof(delta));
 	assert (!HWCL_TryNextCommand (sizeof(delta), &fields, &command));
-	assert (command == HW_SVC_STUFFTEXT && sequence == 256 && entities[1].frame == 9);
+	assert (command == HW_SVC_SERVERDATA && sequence == 256 && entities[1].frame == 9);
 	assert (clock.update_pending && clock.update_time == now);
 	delta[1] = 0;
 	clock.update_pending = false;
@@ -1562,7 +1563,7 @@ static void hw_server_settings (void)
 	assert (command == -1 && msg_badread && msg_readcount == 4 && sequence == 256 && !clock.update_pending);
 	packet_begin (delta, sizeof(delta));
 	assert (!HWCL_TryNextCommand (sizeof(delta), &fields, &command));
-	assert (command == HW_SVC_STUFFTEXT && sequence == 257 && entities[1].frame == 10);
+	assert (command == HW_SVC_SERVERDATA && sequence == 257 && entities[1].frame == 10);
 
 	byte drop[] = {HW_SVC_DISCONNECT, 32, 7};
 	packet_begin (drop, sizeof(drop));
@@ -1631,32 +1632,40 @@ static void hw_stufftext (void)
 	byte wire[64];
 	byte data[64];
 	sizebuf_t queue = { .data = data, .maxsize = sizeof(data) };
-	hwcl_signon_action_t action;
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	fields.reliable = &queue;
+	int command;
+	wire[0] = 9;
 	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
 		int n = strlen (cases[i].line) + 1;
-		memcpy (wire, cases[i].line, n);
-		wire[n] = 42;
-		packet_begin (wire, n + 1);
+		int action = cases[i].action;
+		int lifecycle = action == HWCL_SKINS || action == HWCL_CHANGING || action == HWCL_RECONNECT;
+		memcpy (wire + 1, cases[i].line, n);
+		wire[n + 1] = HW_SVC_SERVERDATA;
+		packet_begin (wire, n + 2);
 		queue.cursize = 0;
-		assert (!HWCL_TrySignonCommand (&queue, &action) && action == cases[i].action);
+		assert (!HWCL_TryNextCommand (n + 2, &fields, &command));
+		assert (command == (lifecycle ? action : HW_SVC_SERVERDATA));
 		if (action == HWCL_FORWARD || action == HWCL_SPAWN) {
 			assert (queue.cursize == n - 3 && data[0] == clc_stringcmd);
-			assert (!memcmp (data + 1, wire + 4, n - 4));
+			assert (!memcmp (data + 1, wire + 5, n - 4));
 		} else assert (!queue.cursize);
-		assert (MSG_ReadByte () == 42 && !msg_badread);
+		assert (!msg_badread && msg_readcount == n + 2 - lifecycle);
 	}
-	memcpy (wire, "cmd begin", 9);
-	packet_begin (wire, 9);
-	assert (!HWCL_TrySignonCommand (&queue, &action) && action == HWCL_IGNORE);
-	assert (!queue.cursize && msg_badread && msg_readcount == 9);
+	memcpy (wire + 1, "cmd begin", 9);
+	packet_begin (wire, 10);
+	assert (!HWCL_TryNextCommand (10, &fields, &command) && command == -1);
+	assert (!queue.cursize && msg_badread && msg_readcount == 10);
 	extern const char *cancel_loading_status;
-	memcpy (wire, "cmd spawn 7", sizeof("cmd spawn 7"));
+	int size = sizeof("cmd spawn 7") + 2;
+	memcpy (wire + 1, "cmd spawn 7", sizeof("cmd spawn 7"));
+	wire[size - 1] = HW_SVC_SERVERDATA;
 	for (int stage = 0; stage < 2; stage++) {
-		packet_begin (wire, sizeof("cmd spawn 7"));
+		packet_begin (wire, size);
 		cancel_print = !stage;
 		cancel_loading_status = stage ? "Spawning" : NULL;
-		assert (HWCL_TrySignonCommand (&queue, &action) == 3);
-		assert (!queue.cursize && action == HWCL_IGNORE);
+		assert (HWCL_TryNextCommand (size, &fields, &command) == 3);
+		assert (!queue.cursize && command == -1 && msg_readcount == size - 1);
 	}
 	cancel_loading_status = NULL;
 }
@@ -1890,9 +1899,9 @@ static void hw_appearance (void)
 	assert (!strcmp (scores[31].name, "one") && !strcmp (p->skin, "mage"));
 	assert (scores[31].colors == 0xa2 && scores[31].playerclass == 3);
 	p->translation_dirty = false;
-	byte packed[] = {74, 31, (3 << 5) | 31, HW_SVC_STUFFTEXT};
+	byte packed[] = {74, 31, (3 << 5) | 31, HW_SVC_SERVERDATA};
 	packet_begin (packed, sizeof(packed));
-	assert (HWCL_NextServerCommand (sizeof(packed)) == HW_SVC_STUFFTEXT);
+	assert (HWCL_NextServerCommand (sizeof(packed)) == HW_SVC_SERVERDATA);
 	assert (!msg_badread && msg_readcount == sizeof(packed) && !p->translation_dirty);
 	assert (hwcl_server_state.playerlevel[31] == 31);
 	packed[2] = 5 << 5;
@@ -1907,7 +1916,7 @@ static void hw_appearance (void)
 	/* Both color ramps are active; any index in the last grade can win. */
 	memset (colors + sizeof(colors) - 256, 81, 256);
 	packet_begin (packed, sizeof(packed));
-	assert (HWCL_NextServerCommand (sizeof(packed)) == HW_SVC_STUFFTEXT);
+	assert (HWCL_NextServerCommand (sizeof(packed)) == HW_SVC_SERVERDATA);
 	assert (!p->translation_dirty && cl_entities[32].colormap == scores[31].translations);
 	assert (cl_entities[32].colormap[sizeof(colors) - 1] == 81);
 	assert (msg_readcount == sizeof(packed) && !msg_badread);
@@ -1934,7 +1943,7 @@ static void hw_appearance (void)
 	for (int i = 0; i < 2; i++) {
 		userinfo (31, "name\\ignored");
 		packet_begin (packed, sizeof(packed));
-		assert (HWCL_NextServerCommand (sizeof(packed)) == HW_SVC_STUFFTEXT);
+		assert (HWCL_NextServerCommand (sizeof(packed)) == HW_SVC_SERVERDATA);
 		assert (!msg_badread && msg_readcount == sizeof(packed));
 		assert (hwcl_server_state.playerlevel[31] == 31 && !strcmp (scores[31].name, "x"));
 		cl.scores = NULL;
@@ -2292,7 +2301,7 @@ static void prediction_trace (void)
 	 * predictor sample. Stale error components must not leak into the log. */
 	pred.error[0] = -1.25f;
 	pred.error[2] = 3.5f;
-	byte record[] = {42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42, HW_SVC_STUFFTEXT};
+	byte record[] = {42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 42, HW_SVC_SERVERDATA};
 	hwcl_command_fields_t fields = hwcl_command_fields;
 	int local = 0, ack = 13, outgoing = 19, trace = 1, view = 0, command;
 	double now = 2.125, deadline = 0;
@@ -2310,7 +2319,7 @@ static void prediction_trace (void)
 	fields.outgoing = &outgoing;
 	pred.have_ack = true;
 	packet_begin (record, sizeof(record));
-	assert (!HWCL_TryNextCommand (sizeof(record), &fields, &command) && command == HW_SVC_STUFFTEXT);
+	assert (!HWCL_TryNextCommand (sizeof(record), &fields, &command) && command == HW_SVC_SERVERDATA);
 	assert (!strcmp (diagnostic, "hwpredack 2.1250 ack 13 out 19 err none\n"));
 	pred.count = pred.head = 1;
 	pred.ring[0].sequence = 15;
@@ -2319,7 +2328,7 @@ static void prediction_trace (void)
 	pred.ring[0].after.origin[2] = 3.5f;
 	packet_begin (record, sizeof(record));
 	ack = 15; outgoing = 20; now = 2.25;
-	assert (!HWCL_TryNextCommand (sizeof(record), &fields, &command) && command == HW_SVC_STUFFTEXT);
+	assert (!HWCL_TryNextCommand (sizeof(record), &fields, &command) && command == HW_SVC_SERVERDATA);
 	assert (!strcmp (diagnostic, "hwpredack 2.2500 ack 15 out 20 err -1.250 0.000 3.500\n"));
 	cancel_print = 1;
 	assert (HWCL_TryPredictionTrace (&pred, &result, players, 1, 2, 18, 8) == 3);
@@ -2334,7 +2343,7 @@ static void prediction_trace (void)
 	assert (pred.ack == 16 && cl_entities[7].baseline.origin[0] == 99);
 	packet_begin (record, sizeof(record));
 	ack = 17; outgoing = 22; now = 3; trace = 0;
-	assert (!HWCL_TryNextCommand (sizeof(record), &fields, &command) && command == HW_SVC_STUFFTEXT);
+	assert (!HWCL_TryNextCommand (sizeof(record), &fields, &command) && command == HW_SVC_SERVERDATA);
 	assert (pred.ack == 17 && cl_entities[7].baseline.origin[0] == 0);
 	cl_entities[7].baseline = saved;
 	cl.viewentity = old_view;

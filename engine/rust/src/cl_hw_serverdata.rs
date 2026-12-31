@@ -512,6 +512,7 @@ pub struct CommandFields {
     trace: *const c_int,
     outgoing: *const c_int,
     snap: f32,
+    reliable: *mut crate::sizebuf::SizeBufC,
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -545,6 +546,18 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 }
                 command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, &mut *fields.stats),
                 7 => crate::cl_clock::read_server_time(&mut *fields.clock, *fields.now),
+                9 => {
+                    let mut action = SignonAction::Ignore;
+                    let status = HWCL_TrySignonCommand(fields.reliable, &mut action);
+                    if status != 0 { return status; }
+                    match action {
+                        SignonAction::Ignore | SignonAction::Spawn | SignonAction::Forward => {}
+                        SignonAction::Skins | SignonAction::Changing | SignonAction::Reconnect => {
+                            *next = action as c_int;
+                            return 0;
+                        }
+                    }
+                }
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
                     if parse::hw_view(command, &mut *fields.entity, &mut *fields.flags) {
                         // Even a partial fixangle is latched before testing badread.
@@ -669,7 +682,9 @@ pub struct ServerData {
 
 #[repr(C)]
 pub enum SignonAction {
-    Ignore, Forward, Spawn, Skins, Changing, Reconnect,
+    Ignore, Forward, Spawn,
+    // Local lifecycle actions share the dispatch result with wire bytes.
+    Skins = 256, Changing, Reconnect,
 }
 
 #[forbid(unsafe_code)]

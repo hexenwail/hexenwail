@@ -32,7 +32,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
 #define HW_SVC_DISCONNECT 2
-#define HW_SVC_STUFFTEXT 9
 #define HW_SVC_SERVERDATA 11
 #define HW_SVC_TEMP_ENTITY 23
 #define HW_SVC_MUZZLEFLASH 39
@@ -509,6 +508,7 @@ typedef struct {
 	double *teleport_until;
 	const int *trace, *outgoing;
 	float snap;
+	sizebuf_t *reliable;
 } hwcl_command_fields_t;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
@@ -522,7 +522,8 @@ static const hwcl_command_fields_t hwcl_command_fields = {
 	hwcl_player_presentation, hwcl_server_state.playerlevel,
 	hwcl_server_state.players, &hwcl_playernum, &hwcl_local, &hwcl_pred,
 	&hwcl_netchan.incoming_acknowledged, &hwcl_result.oldbuttons, &realtime, &hwcl_teleport_until,
-	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST
+	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST,
+	&hwcl_netchan.message
 };
 
 static int HWCL_NextServerCommand (int size)
@@ -586,27 +587,14 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_MODELLIST:
 			HWCL_ParsePrecacheList (true);
 			break;
-		case HW_SVC_STUFFTEXT:
-			{
-				hwcl_signon_action_t action;
-				Host_Propagate (HWCL_TrySignonCommand (&hwcl_netchan.message, &action));
-				switch (action)
-				{
-				case HWCL_SKINS:
-					HWCL_SkinNextDownload ();
-					break;
-				case HWCL_CHANGING:
-					HWCL_Changing ();
-					break;
-				case HWCL_RECONNECT:
-					HWCL_Reconnect ();
-					break;
-				case HWCL_SPAWN:
-				case HWCL_FORWARD:
-				case HWCL_IGNORE:
-					break;
-				}
-			}
+		case HWCL_SKINS:
+			HWCL_SkinNextDownload ();
+			break;
+		case HWCL_CHANGING:
+			HWCL_Changing ();
+			break;
+		case HWCL_RECONNECT:
+			HWCL_Reconnect ();
 			break;
 		default:
 		{

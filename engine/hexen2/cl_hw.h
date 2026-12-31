@@ -16,10 +16,10 @@ void M_HW_RememberServer (const char *address);
 extern cvar_t hw_spectator;
 
 void HWCL_Init (void);
-/* Match SignonAction in cl_hw_serverdata.rs. Forward and spawn already
- * queued their commands; only the remaining local actions need dispatch. */
+/* Match SignonAction in cl_hw_serverdata.rs. Lifecycle actions yielded
+ * by the packet reader must not collide with any byte on the wire. */
 typedef enum {
-	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS, HWCL_CHANGING, HWCL_RECONNECT
+	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS = 256, HWCL_CHANGING, HWCL_RECONNECT
 } hwcl_signon_action_t;
 int HWCL_TrySignonCommand (sizebuf_t *message, hwcl_signon_action_t *action);
 void HWCL_ResetPrecache (char models[MAX_MODELS][MAX_QPATH], char sounds[MAX_SOUNDS][MAX_QPATH],
