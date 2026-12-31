@@ -16,6 +16,7 @@ use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_Pac
 
 #[path = "info_pair.rs"]
 mod info_pair;
+use crate::libc_ffi::{Host_TryLoadingStatus, Host_TryPacketPrint};
 
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
@@ -24,8 +25,6 @@ extern "C" {
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
     fn Host_TrySendConnect(send: unsafe extern "C" fn(c_int, *mut c_char),
                            length: c_int, data: *mut c_char) -> c_int;
-    fn Host_TryPacketPrint(text: *const c_char) -> c_int;
-    fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
     fn Host_TryWaitingForServer() -> c_int;
     fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
     fn Host_TryDownloadProgress(text: *const c_char, ended: *mut c_int) -> c_int;
