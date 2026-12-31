@@ -859,15 +859,14 @@ mod stream {
             #[cfg(not(feature = "engine_storage"))]
             fn Host_ClientIntermission() -> c_int;
             #[cfg(not(feature = "engine_storage"))]
-            fn CL_Disconnect();
-            #[cfg(not(feature = "engine_storage"))]
             fn CL_EstablishConnection(name: *const c_char);
             #[cfg(not(feature = "engine_storage"))]
             fn Host_Reconnect_f();
-            fn Key_SetDest(dest: c_int);
             fn SB_SetSelectedArtifact(id: c_int);
         }
-        use crate::libc_ffi::{CON_Printf, EDICT_NUM, q_snprintf};
+        #[cfg(not(feature = "engine_storage"))]
+        use crate::libc_ffi::CL_Disconnect;
+        use crate::libc_ffi::{CON_Printf, EDICT_NUM, Key_SetDest, q_snprintf};
         #[cfg(not(feature = "cmd"))]
         use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
         #[cfg(not(feature = "cvar"))]
