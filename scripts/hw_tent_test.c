@@ -435,7 +435,7 @@ void R_SunStaffTrail (vec3_t a, vec3_t b)
 	++sun_trails;
 }
 
-/* cl_tent.c's CL_CreateStream: records every call, and flags any entity
+/* Record generated streams and flag any entity
  * number that would have indexed cl_entities out of range. */
 static int stream_calls, stream_bad_ent, stream_attached, stream_attach_ok;
 static vec3_t last_stream_source, last_stream_dest;
@@ -444,7 +444,7 @@ static float last_stream_duration;
 static vec3_t storm_source[5], storm_dest[5];
 static qmodel_t *stream_layers[4];
 static int storm_refuse = -1;
-static qboolean CL_CreateStream (int type, int ent, int flags, int tag,
+static qboolean record_stream (int type, int ent, int flags, int tag,
 		float duration, int skin, qmodel_t *const models[4],
 		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
 {
@@ -1006,7 +1006,7 @@ static int run_fragment (hwcl_explosion_t *ex, int frames, int rising)
 	return HWCL_TryGrenadeFragment (ex, 100, rising, grenade_draw, RAND_MAX);
 }
 
-static int burst_stop, burst_count;
+static int capture_burst, burst_stop, burst_count;
 static vec3_t burst_source[10], burst_dest[10];
 static int capture_bolt (int type, int ent, int flags, int tag, float duration,
 		int skin, qmodel_t *const models[4], const vec3_t source,
@@ -1026,8 +1026,17 @@ static int capture_bolt (int type, int ent, int flags, int tag, float duration,
 }
 
 enum { HWBEAM_SUN, HWBEAM_POWER, HWBEAM_BURST, HWBEAM_CUBE, HWBEAM_STORM, HWBEAM_CHAIN };
+int HWCL_ReplayBeam (int type, int ent, int flags, int tag, float duration,
+		int skin, qmodel_t *const models[4], const vec3_t source,
+		const vec3_t dest, const vec3_t attachment)
+{
+	if (capture_burst)
+		return capture_bolt (type, ent, flags, tag, duration, skin, models, source, dest, attachment);
+	return record_stream (type, ent, flags, tag, duration, skin, models, source, dest, attachment);
+}
+
 extern int HWCL_TryBeam (int profile, int ent, int tag, const vec3_t source, const vec3_t dest,
-		const vec3_t attach_origin, int *created, int (*draw)(void), hwcl_submit_beam_fn submit);
+		const vec3_t attach_origin, int *created, int (*draw)(void));
 
 static void test_effects (void)
 {
@@ -1058,8 +1067,7 @@ static void test_effects (void)
 		srand (42);
 		int created;
 		expect (!HWCL_TryBeam (beams[i].profile, 5, beams[i].tag, start, end,
-			(beams[i].flags & 16) ? start : NULL, &created, rand,
-			HWCL_SubmitBeam) && created &&
+			(beams[i].flags & 16) ? start : NULL, &created, rand) && created &&
 			stream_layers[0] == HWCL_TEntModel (primary[type - HWTE_STREAM_SUNSTAFF1]),
 			"generated stream primary model", type);
 		expect (last_stream_type == type && last_stream_tag == beams[i].tag &&
@@ -1081,7 +1089,7 @@ static void test_effects (void)
 		cancel_model = 3;
 		int created;
 		int status = HWCL_TryBeam (power ? HWBEAM_POWER : HWBEAM_SUN, 5, 1,
-				vec3_origin, vec3_origin, NULL, &created, rand, HWCL_SubmitBeam);
+				vec3_origin, vec3_origin, NULL, &created, rand);
 		cancel_model = 0;
 		expect (!created && !stream_calls && status == 3,
 				"cancelled layer never publishes a beam", power);
@@ -2177,9 +2185,10 @@ static void test_effects (void)
 		int count = burst_stop == bolts ? bolts : burst_stop + 1;
 		burst_count = 0;
 		srand (42);
+		capture_burst = 1;
 		int status = HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords, HWCL_EffectReadOK,
-				rand, capture_bolt,
-				cl.time);
+				rand, cl.time);
+		capture_burst = 0;
 		int next = rand ();
 		srand (42);
 		(void)rand (); /* sound variant */

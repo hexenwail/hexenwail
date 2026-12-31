@@ -27,7 +27,7 @@
  *  - Its own stream list.  Streams are drawn by Hexen II's cl_stream.rs, which
  *    already renders every HW stream that arrives as a wire TE_STREAM_*;
  *    the effects that built streams directly (ice storm, hammer and chain
- *    lightning, sunstaff, cube beam) do so through CL_CreateStream.
+ *    lightning, sunstaff, cube beam) do so through the shared Rust stream pool.
  *
  *  - CL_NewTempEntity, which handed out entities in a visedict array of
  *    structs.  Hexen II's cl_visedicts is an array of pointers, so each
@@ -133,7 +133,7 @@ extern int HWCL_StepExplosion (hwcl_explosion_t *ex, double now, double dt, int 
 
 /* Running totals, read by the developer trace and by hw_tent_test.c. */
 extern int hwcl_tent_allocs;
-static int	hwcl_tent_streams;
+extern int	hwcl_tent_streams;
 static int	hwcl_tent_linked;
 
 /* ------------------------------------------------------------------ */
@@ -246,21 +246,7 @@ _Static_assert (HWM_STSUNSF1 == 57 && HWM_STSUNSF2 == 58 && HWM_STSUNSF3 == 59 &
 _Static_assert (HWTE_STREAM_SUNSTAFF1 == 26 && HWTE_STREAM_SUNSTAFF2 == 27 &&
 		HWTE_STREAM_LIGHTNING == 28 && HWTE_STREAM_COLORBEAM == 29 &&
 		HWTE_STREAM_ICECHUNKS == 30 && HWCL_STREAM_ATTACHED == 16, "cl_tent.rs beam profiles");
-typedef int (*hwcl_submit_beam_fn)(int, int, int, int, float, int, qmodel_t *const *,
-		const vec3_t, const vec3_t, const vec3_t);
-
-static int HWCL_SubmitBeam (int type, int ent, int flags, int tag, float duration,
-		int skin, qmodel_t *const models[4],
-		const vec3_t source, const vec3_t dest, const vec3_t attach_origin)
-{
-	if (!CL_CreateStream (type, ent, flags, tag, duration, skin, models, source, dest, attach_origin))
-		return false;
-	hwcl_tent_streams++;
-	return true;
-}
-
-extern int HWCL_TryReadStorm (int (*read_short)(void), double dt, int (*draw)(void),
-		hwcl_submit_beam_fn submit);
+extern int HWCL_TryReadStorm (int (*read_short)(void), double dt, int (*draw)(void));
 
 _Static_assert (HWEX_ROTATE == 1 && MLS_ABSLIGHT == 7 && DRF_TRANSLUCENT == 128 &&
 		SCALE_TYPE_XYONLY == 8, "cl_tent.rs flash styles");
@@ -274,7 +260,7 @@ _Static_assert (HWTE_XBOWHIT == 40 && THINGTYPE_FLESH == 4 && DECAL_IMPACT == 0 
 #endif
 _Static_assert (HWS_SUNSTAFF == 14 && HWS_SUNHIT == 15, "cl_tent.rs cube sounds");
 extern int HWCL_TryReadCubeBeam (int (*read_short)(void), int (*read_ok)(void),
-		int (*draw)(void), hwcl_submit_beam_fn submit);
+		int (*draw)(void));
 
 /* Keep the software renderer table and GL libm paths in mathlib.h. */
 void HWCL_SinCosRad (float angle, float *sine, float *cosine)
@@ -467,7 +453,7 @@ extern int HWCL_TryReadChunks (int type, int (*point)(vec3_t), int (*byte_read)(
 
 extern int HWCL_TryReadLightningBurst (int type, int (*read_short)(void), void (*point)(vec3_t),
 		int (*read_ok)(void), int (*draw)(void),
-		hwcl_submit_beam_fn submit, double now);
+		double now);
 
 _Static_assert (HWANIM_NONE == 0 && HWANIM_SWORD == 3 && HWANIM_ZAP == 4 &&
 		HWANIM_FIREBALL == 5 && HWANIM_SUNBALL == 6 && HWEX_ROTATE == 1 &&
@@ -488,8 +474,7 @@ extern int HWCL_TryStepMeteor (hwcl_explosion_t *ex, double dt,
 _Static_assert (HWS_FIREBALL == 19 && HWS_SUNSTAFF == 14, "cl_tent.rs spell sounds");
 extern int HWCL_TryReadSpellImpact (int type,
 		int (*read_short)(void), int (*point)(vec3_t),
-		double now, int (*draw)(void),
-		hwcl_submit_beam_fn submit);
+		double now, int (*draw)(void));
 
 _Static_assert (HWM_XPLOD29 == 61, "cl_tent.rs Purify flash");
 extern int HWCL_TryReadBlastImpact (int type, double now, double dt, int (*point)(vec3_t),
@@ -568,7 +553,7 @@ static void HWCL_TEntEffect (int type)
 		return;
 
 	case HWTE_ICESTORM:
-		Host_Propagate (HWCL_TryReadStorm (MSG_ReadShort, host_frametime, rand, HWCL_SubmitBeam));
+		Host_Propagate (HWCL_TryReadStorm (MSG_ReadShort, host_frametime, rand));
 		return;
 
 	case HWTE_HWMISSILEFLASH:
@@ -581,7 +566,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_LIGHTNINGEXPLODE:
 		Host_Propagate (HWCL_TryReadLightningBurst (type, MSG_ReadShort, HWCL_ReadCoords,
 				HWCL_EffectReadOK, rand,
-				HWCL_SubmitBeam, cl.time));
+				cl.time));
 		return;
 
 	case HWTE_HWTELEPORT:
@@ -604,7 +589,7 @@ static void HWCL_TEntEffect (int type)
 	case HWTE_FIREBALL:
 	case HWTE_SUNSTAFF_POWER:
 		Host_Propagate (HWCL_TryReadSpellImpact (type, MSG_ReadShort,
-				HWCL_ReadTEntPoint, cl.time, rand, HWCL_SubmitBeam));
+				HWCL_ReadTEntPoint, cl.time, rand));
 		return;
 
 	case HWTE_PLAYER_DEATH:
@@ -659,7 +644,7 @@ static void HWCL_TEntEffect (int type)
 
 	case HWTE_CUBEBEAM:
 		Host_Propagate (HWCL_TryReadCubeBeam (MSG_ReadShort, HWCL_EffectReadOK,
-				rand, HWCL_SubmitBeam));
+				rand));
 		return;
 
 	}
@@ -667,7 +652,7 @@ static void HWCL_TEntEffect (int type)
 
 extern int HWCL_TryReadBeam (int type, int entity_limit, int (*read_short)(void), int (*read_ok)(void),
 		int (*read_byte)(void), int (*read_point)(vec3_t),
-		int (*draw)(void), hwcl_submit_beam_fn submit,
+		int (*draw)(void),
 		double now);
 
 /* ------------------------------------------------------------------ */
