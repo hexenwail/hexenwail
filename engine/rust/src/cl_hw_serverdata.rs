@@ -630,8 +630,10 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     }
                 }
                 39 => crate::cl_entities_hw::HWCL_ParseMuzzleFlash(fields.players, fields.entities),
-                // Server data, temp entities and effect records still require C state adapters.
-                command @ (11 | 23 | 54 | 55 | 62 | 63 | 64) => {
+                55 => if parse::CL_EndHWEffect() == 0 { return 0; },
+                62 => if parse::CL_TurnHWEffect() == 0 { return 0; },
+                // Server data, temp entities and remaining effects require C state adapters.
+                command @ (11 | 23 | 54 | 63 | 64) => {
                     *next = command;
                     return 0;
                 }

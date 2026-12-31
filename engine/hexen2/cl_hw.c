@@ -37,8 +37,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_START_EFFECT 54
-#define HW_SVC_END_EFFECT 55
-#define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
 typedef enum
@@ -559,16 +557,8 @@ static void HWCL_ParseServerMessage (void)
 			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
 				return;
 			break;
-		case HW_SVC_END_EFFECT:
-			if (!CL_EndHWEffect ())
-				return;
-			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ApplyDownload (hwcl_download_packet);
-			break;
-		case HW_SVC_TURN_EFFECT:
-			if (!CL_TurnHWEffect ())
-				return;
 			break;
 		case HW_SVC_UPDATE_EFFECT:
 			HWCL_ReportIgnoredUpdate (CL_UpdateHWEffect ());

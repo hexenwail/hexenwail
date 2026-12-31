@@ -869,6 +869,7 @@ static void hw_skipped_presentation (void)
 		switch (service) {
 		case 1: case 3: case 5: case 9: case 10: case 12: case 14: case 22: case 34: case 35:
 		case HW_SVC_DOWNLOAD:
+		case 55: case 62:
 		case 37: case 38: case 40: case 42: case 43: case 45: case 46: case 47: case 48: case 49: case 50:
 		case 53: case 56: case 57: case 58: case 67: case 74:
 		case 6: case 8: case 16: case 18: case 19: case 20: case 26: case 29: case 31:
@@ -883,7 +884,7 @@ static void hw_skipped_presentation (void)
 		switch (service) {
 		case HW_SVC_DISCONNECT: case HW_SVC_SERVERDATA: case HW_SVC_TEMP_ENTITY:
 		case HW_SVC_START_EFFECT:
-		case HW_SVC_END_EFFECT: case HW_SVC_TURN_EFFECT: case HW_SVC_UPDATE_EFFECT:
+		case HW_SVC_UPDATE_EFFECT:
 		case HW_SVC_MULTIEFFECT:
 			expected = service;
 		}
@@ -907,6 +908,20 @@ static void hw_skipped_presentation (void)
 			int consumed = (service == 7 || service == 39 || service == 72) ? 0 : (service == 36 && cut == 2 ? 1 : cut);
 			assert (msg_badread && msg_readcount == consumed + 1);
 		}
+	}
+	/* End and turn stop silently on a short read, before another opcode. */
+	for (int turn = 0; turn <= 1; ++turn) {
+		byte effect[19] = {turn ? 62 : 55, 255};
+		int n = turn ? 18 : 2;
+		effect[n] = HW_SVC_SERVERDATA;
+		for (int cut = 1; cut < n; ++cut) {
+			packet_begin (effect, cut);
+			diagnostic[0] = 0;
+			assert (HWCL_NextServerCommand (cut) == -1 && msg_badread && !diagnostic[0]);
+		}
+		packet_begin (effect, n + 1);
+		assert (HWCL_NextServerCommand (n + 1) == HW_SVC_SERVERDATA);
+		assert (!msg_badread && msg_readcount == n + 1);
 	}
 	/* Two MIDI strings, one empty and one longer than MAX_QPATH. */
 	byte names[MAX_QPATH + 8];

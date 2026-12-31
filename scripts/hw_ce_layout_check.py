@@ -43,6 +43,7 @@ EFFECTS_H = os.path.join(ROOT, "engine", "hexenworld", "shared", "effects.h")
 SV_EFFECT = os.path.join(ROOT, "engine", "rust", "sv_effect_hw", "tests", "original.c")
 PR_CMDS = os.path.join(ROOT, "engine", "h2shared", "pr_cmds.c")
 CL_EFFECT = os.path.join(ROOT, "engine", "rust", "src", "cl_effect.rs")
+CL_PARSE = os.path.join(ROOT, "engine", "rust", "src", "cl_parse_h2.rs")
 
 WRITE_SIZES = {"Coord": 2, "Short": 2, "Byte": 1, "Char": 1,
                "Angle": 1, "Long": 4, "Float": 4}
@@ -269,12 +270,12 @@ def main():
     # less the svc byte, which the client consumes before dispatching
     m_size = m_straight - 1 + 3 * m_loop_once
 
-    def rust_payload(signature):
-        body = function_body(effects, signature)
+    def rust_payload(source, signature):
+        body = function_body(source, signature)
         sizes = {"byte": 1, "MSG_ReadFloat": 4, "coord": 2}
         return sum(sizes[k] for k in re.findall(r"\b(byte|MSG_ReadFloat|coord)\(\)", body))
 
-    r_multi = rust_payload("fn multi_effect(")
+    r_multi = rust_payload(effects, "fn multi_effect(")
     if m_size != r_multi:
         problems.append("multieffect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (m_size, r_multi))
@@ -283,7 +284,8 @@ def main():
     turn = function_body(pr, "static void PF_turneffect")
     t_size = sum(WRITE_SIZES[k] for k in WRITE_RE.findall(turn))
     t_size -= 1  # the svc byte itself is not payload
-    r_turn = rust_payload("fn CL_TurnHWEffect(")
+    parser = strip_comments(open(CL_PARSE, encoding="utf-8").read())
+    r_turn = rust_payload(parser, "fn CL_TurnHWEffect(")
     if t_size != r_turn:
         problems.append("turn_effect: writer puts %d bytes on the wire, "
                         "reader consumes %d" % (t_size, r_turn))

@@ -1066,6 +1066,57 @@ pub(crate) unsafe fn wire_angle(js19: bool) -> f32 {
 // H2 reports badread on the next packet step, after the renderer call.
 pub(crate) type ParticleMap = [u8; 29]; // HW_PARTICLE_TYPES, in wire order
 
+/// # Safety
+/// Own MSG and the live effect pool. Only HW rejects an already sticky error.
+unsafe fn read_effect_end(hw: bool) -> bool {
+    // SAFETY: both reads use the current client packet.
+    let (index, bad) = unsafe { (crate::msg_io::MSG_ReadByte(), crate::msg_io::msg_badread) };
+    if index < 0 || (hw && bad != 0) { return false; }
+    #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+    // SAFETY: the complete wire byte selects one of the 256 live effects.
+    unsafe { crate::cl_effect::end_effect(index, hw); }
+    true
+}
+
+/// # Safety
+/// Own the H2 packet and live effect pool on the client thread.
+#[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+#[no_mangle]
+pub unsafe extern "C" fn CL_EndEffect() {
+    // SAFETY: H2 releases the slot without raven particles.
+    unsafe { read_effect_end(false); }
+}
+
+/// # Safety
+/// Own the HW packet, live effect pool and raven particle renderer.
+#[cfg(feature = "cl_entities_hw")]
+#[no_mangle]
+pub unsafe extern "C" fn CL_EndHWEffect() -> i32 {
+    // SAFETY: the client owns the packet and effects through release.
+    unsafe { read_effect_end(true) as i32 }
+}
+
+/// # Safety
+/// Own the HW packet and initialized effect children on the client thread.
+#[cfg(feature = "cl_entities_hw")]
+#[no_mangle]
+pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
+    use crate::msg_io::{MSG_ReadByte as byte, MSG_ReadCoord as coord};
+    // SAFETY: consume every field before publishing a move, even on a short read.
+    let (_idx, _origin, _velocity) = unsafe {
+        let idx = byte();
+        crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
+        let origin = [coord(), coord(), coord()];
+        let velocity = [coord(), coord(), coord()];
+        if crate::msg_io::msg_badread != 0 { return 0; }
+        (idx, origin, velocity)
+    };
+    #[cfg(all(feature = "engine_storage", feature = "cl_entities"))]
+    // SAFETY: only a complete record can move the selected child.
+    unsafe { crate::cl_effect::turn_effect(_idx, _origin, _velocity); }
+    1
+}
+
 // Unknown records report the opcode without touching MSG. Return -1 to stop
 // the packet, or propagate the checked diagnostic's failure instead.
 /// # Safety

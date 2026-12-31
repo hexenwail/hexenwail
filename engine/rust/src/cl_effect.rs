@@ -174,7 +174,7 @@ fn release(used: &mut Slots, index: i32) {
 pub(crate) use live::REWIND;
 
 #[cfg(feature = "engine_storage")]
-pub(crate) use live::required_model;
+pub(crate) use live::{end_effect, required_model, turn_effect};
 
 #[cfg(feature = "engine_storage")]
 mod live {
@@ -371,23 +371,8 @@ mod live {
     }
 
     /// # Safety
-    /// Own the current packet and client effect state. Active effects must
-    /// retain the initialized payload and children selected by their kind.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
-        // SAFETY: MSG checks every field against the current packet.
-        let (idx, origin, velocity) = unsafe {
-            let idx = byte();
-            crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
-            let origin = [coord(), coord(), coord()];
-            let velocity = [coord(), coord(), coord()];
-            (idx, origin, velocity)
-        };
-        // Consume every field before publishing a move, even on a short read.
-        // SAFETY: the same client thread owns the sticky read status.
-        if unsafe { crate::msg_io::msg_badread } != 0 {
-            return 0;
-        }
+    /// Own the initialized effect pool and children selected by this wire slot.
+    pub(crate) unsafe fn turn_effect(idx: i32, origin: Vec3, velocity: Vec3) {
         // SAFETY: a complete byte indexes the 256-entry table.
         let e = unsafe { &mut cl.effects[idx as usize] };
         match e.kind {
@@ -412,7 +397,6 @@ mod live {
             }
             _ => (),
         }
-        1
     }
 
     fn redirect(ent: &mut RenderEntity, angles: &Vec3, origin: Vec3, vel: &mut Vec3) {
@@ -2119,14 +2103,9 @@ mod live {
     }
 
     /// # Safety
-    /// Own the packet and live effects on the client thread. HW raven
+    /// Supply a complete wire byte and own the live effect pool. HW raven
     /// children and the particle renderer must be valid until release.
-    unsafe fn end_effect(hw: bool) -> bool {
-        // SAFETY: use the active cursor's checked byte and sticky status.
-        let (index, bad) = unsafe { (byte(), crate::msg_io::msg_badread) };
-        if index < 0 || (hw && bad != 0) {
-            return false;
-        }
+    pub(crate) unsafe fn end_effect(index: i32, hw: bool) {
         // Both protocols address the 256-slot pool with one byte. Only
         // HW ravens spark at the current missile position before release.
         let index = index as usize;
@@ -2140,24 +2119,8 @@ mod live {
         }
         // SAFETY: no child borrow survives into release.
         unsafe { free(index) };
-        true
     }
 
-    /// # Safety
-    /// Own the HW packet, effect state and live particle renderer.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_EndHWEffect() -> i32 {
-        // SAFETY: the caller supplies the HW end-effect context.
-        unsafe { end_effect(true) as i32 }
-    }
-
-    /// # Safety
-    /// Own the H2 packet and effect state on the client thread.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_EndEffect() {
-        // SAFETY: H2 end-effect needs no particle renderer.
-        unsafe { end_effect(false) };
-    }
 
     /// # Safety
     /// Reset only while the client exclusively owns all effects and their
