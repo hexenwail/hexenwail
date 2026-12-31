@@ -32,10 +32,7 @@ extern "C" {
     pub(crate) static net_numdrivers: c_int;
 }
 
-use crate::libc_ffi::CON_Printf;
-extern "C" {
-    fn Sys_DoubleTime() -> f64;
-}
+use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
 
 #[forbid(unsafe_code)]
 pub(crate) fn is_loop(index: c_int) -> bool {

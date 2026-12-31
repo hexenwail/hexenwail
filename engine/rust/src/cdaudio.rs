@@ -101,8 +101,8 @@ mod backend {
             link_name = "__errno"
         )]
         fn errno_location() -> *mut i32;
-        fn Sys_DoubleTime() -> f64;
     }
+    use crate::libc_ffi::Sys_DoubleTime;
 
     #[derive(Clone, Copy)]
     struct Request(c_ulong, &'static CStr);

@@ -9,7 +9,7 @@
 
 use crate::c_cast::cvt_c;
 use crate::edict_h2::Edict;
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
 use crate::msg_io::{
     MSG_WriteByte, MSG_WriteFloat, MSG_WriteShort, MSG_WriteString,
 };
@@ -45,7 +45,6 @@ extern "C" {
 extern "C" {
     static mut progs: *const crate::pr_records::Program;
     fn PR_InitSpawnParms();
-    fn Sys_DoubleTime() -> f64;
     fn EDICT_NUM(index: i32) -> *mut u8;
     #[cfg(all(feature = "pr_exec_live", feature = "vm_callbacks"))]
     fn Host_TryUpdateEffects(msg: *mut SizeBufC) -> i32;
