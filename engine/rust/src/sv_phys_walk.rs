@@ -78,15 +78,12 @@ extern "C" {
     fn Phys_PlayerPreThink() -> c_int;
     fn Phys_PlayerPostThink() -> c_int;
 
-    fn World_SvTime() -> f64;
-    fn World_GlobalSelf() -> *mut c_int;
-    fn World_GlobalTime() -> *mut f32;
 
 
     #[cfg(not(feature = "sv_phys_move"))]
     fn SV_Physics_Toss(ent: *mut u8);
 }
-use crate::libc_ffi::{CON_Printf, Sys_Error};
+use crate::libc_ffi::{CON_Printf, Sys_Error, World_GlobalSelf, World_GlobalTime, World_SvTime};
 
 // Only the adapter can construct a player. It names a slot, not a borrow of
 // its contents: a touch/think can change any field before the next access.
