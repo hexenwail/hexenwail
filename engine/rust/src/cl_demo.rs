@@ -10,6 +10,7 @@
 // never borrow a client field, command token or key across those calls.
 
 use crate::cmd::{cmd_source, execute_string, Cbuf_InsertText, Cmd_Argc, Cmd_Argv, SRC_COMMAND};
+use crate::packet_error::{trace_text, Fixed};
 use crate::fs_bases::MAKEPATH_USERDIR;
 use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakePath_BUF, FS_OpenFileHandle, GAME_PORTALS};
 use crate::quakestore::{Path, PATH_MAX};
@@ -895,8 +896,12 @@ pub unsafe extern "C" fn Demo_Seek() -> Outcome {
         unsafe { CON_Printf(0, c"demoseek: not playing a demo\n".as_ptr()) };
         Ok(0)
     } else if unsafe { Cmd_Argc() } != 2 {
-        // SAFETY: the current time is a C double matching %.3f.
-        unsafe { CON_Printf(0, c"demo time %.3f\n".as_ptr(), *Demo_Fields.time) };
+        // SAFETY: snapshot the signed-on clock before console dispatch.
+        let now = Fixed(unsafe { *Demo_Fields.time });
+        let mut text = [0; 336]; // sign, 309 integral digits, fraction and label
+        trace_text(&mut text, format_args!("demo time {now:.3}\n"));
+        // SAFETY: the console consumes the terminated stack copy synchronously.
+        unsafe { CON_Printf(0, c"%s".as_ptr(), text.as_ptr().cast::<c_char>()) };
         Ok(0)
     } else {
         // SAFETY: argument one is a live C string. Only scalars survive
@@ -1249,8 +1254,11 @@ pub(crate) unsafe fn stop_playback() -> crate::vm_callback::VmResult<()> {
         let mut elapsed = (now - f64::from(start_time)) as f32;
         if elapsed == 0.0 { elapsed = 1.0; }
         let fps = frames as f32 / elapsed;
-        // SAFETY: one C int and two promoted doubles match the format.
-        unsafe { CON_Printf(0, c"%i frames %5.1f seconds %5.1f fps\n".as_ptr(), frames, elapsed as f64, fps as f64) };
+        let mut text = [0; 128]; // signed frame count and two fixed-point f32 values
+        trace_text(&mut text, format_args!("{frames} frames {:5.1} seconds {:5.1} fps\n",
+            Fixed(elapsed.into()), Fixed(fps.into())));
+        // SAFETY: no client borrows survive into the synchronous string print.
+        unsafe { CON_Printf(0, c"%s".as_ptr(), text.as_ptr().cast::<c_char>()) };
     }
     Ok(())
 }

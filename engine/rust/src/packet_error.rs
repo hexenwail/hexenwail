@@ -34,7 +34,8 @@ pub(crate) struct Fixed(pub f64);
 impl core::fmt::Display for Fixed {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         if self.0.is_nan() {
-            f.write_str(if self.0.is_sign_negative() { "-nan" } else { "nan" })
+            // Numeric precision must not truncate the token, but width still applies.
+            f.pad_integral(!self.0.is_sign_negative(), "", "nan")
         } else {
             core::fmt::Display::fmt(&self.0, f)
         }

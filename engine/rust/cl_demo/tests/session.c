@@ -9,6 +9,8 @@
 #include "oracle.h"
 #endif
 #include <assert.h>
+#include <float.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdint.h>
 #include <time.h>
@@ -510,7 +512,8 @@ static void clocks(void)
 		CL_AdvanceTime(); sample();
 	}
 	CL_StopPlayback(); sample();
-	for (int i = 0; i < 2; i++) {
+	static const double durations[] = {0, 0.375, 1.25, -0.25, FLT_MAX, NAN, -NAN};
+	for (size_t i = 0; i < sizeof(durations)/sizeof(*durations); i++) {
 		reset();
 		movie = data; length = sizeof(data);
 		CL_TimeDemo_f(); sample();
@@ -523,7 +526,7 @@ static void clocks(void)
 		host_framecount++;
 		assert(CL_GetMessage() == 1);
 		host_framecount++;
-		realtime = cls.td_starttime + (i ? 0.375 : 0.0);
+		realtime = cls.td_starttime + durations[i];
 		assert(!CL_GetMessage() && !cls.timedemo && !cls.signon); sample();
 	}
 }
@@ -541,7 +544,12 @@ static void seeking(void)
 	world(1); cl.time = 1;
 	cls.demopaused = true; cls.demospeed = 0;
 	CL_DemoKeyframe(); assert(!saves);
-	nargs = 1; seek(); nargs = 2;
+	nargs = 1;
+	cl.time = -0.0; seek();
+	cl.time = 1.0625; seek();
+	cl.time = -DBL_MAX; seek();
+	cl.time = 1; seek();
+	nargs = 2;
 	args[1] = "0"; seek(); assert(cl.time == 1 && !restores);
 	cls.demospeed = 1; CL_DemoKeyframe();
 	cls.demospeed = 0;
