@@ -85,7 +85,7 @@ pub struct Entity {
 }
 
 pub(crate) use crate::cl_parse_h2::HW_MAX_ENTITIES as ENTITIES;
-pub(crate) const PLAYERS: usize = 32;
+pub(crate) use crate::shared_consts::HW_MAX_CLIENTS as PLAYERS;
 
 // One-based player numbers shadow the low packet slots, even when inactive.
 pub(crate) fn packet_slot<'a>(

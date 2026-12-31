@@ -10,7 +10,7 @@
 use super::*;
 
 const HOST_CACHE_SIZE: usize = 8;
-const MAX_CLIENTS: c_int = 16;
+const MAX_CLIENTS: c_int = crate::shared_consts::H2_MAX_CLIENTS as c_int;
 
 mod exchange {
     #![forbid(unsafe_code)]
