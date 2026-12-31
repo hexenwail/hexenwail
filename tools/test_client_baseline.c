@@ -856,7 +856,7 @@ static void hw_skipped_presentation (void)
 	/* Wire widths from HexenWorld shared/protocol.h. Three recognized
 	 * notifications have no payload; unknown services must not be claimed. */
 	static const byte widths[256] = {
-		[30] = 9, [32] = 1, [36] = 3, [44] = 1, [65] = 5, /* four bytes plus NUL */
+		[7] = 4, [30] = 9, [32] = 1, [36] = 3, [44] = 1, [65] = 5,
 		[69] = 3, [72] = 4, [75] = 4, [76] = 2, [77] = 2, [78] = 2,
 		[79] = 2, [80] = 2, [81] = 2, [82] = 2, [83] = 1
 	};
@@ -887,9 +887,9 @@ static void hw_skipped_presentation (void)
 		for (int cut = 0; cut < n; cut++) {
 			packet_begin (wire, cut + 1);
 			assert (HWCL_NextServerCommand (cut + 1) == -1);
-			/* PIV is a single long. Ping ends with a short; other records
-			 * still read trailing bytes after an incomplete short. */
-			int consumed = service == 72 ? 0 : (service == 36 && cut == 2 ? 1 : cut);
+			/* Time and PIV are atomic four-byte reads. Ping ends with a short;
+			 * other records still read trailing bytes after an incomplete short. */
+			int consumed = (service == 7 || service == 72) ? 0 : (service == 36 && cut == 2 ? 1 : cut);
 			assert (msg_badread && msg_readcount == consumed + 1);
 		}
 	}
@@ -1484,17 +1484,27 @@ static void hw_server_settings (void)
 	byte name[84];
 	byte short_speed[] = {49, 32, 7, 1};
 	float speed = movevars.maxspeed, gravity = movevars.entgravity;
+	hwcl_clock_t clock = {true, 9.5, 0};
+	double now = 12.5;
+	byte times[] = {7, 0, 0, 128, 65, HW_SVC_NOP, 7, 0, 0, 64, 65, HW_SVC_STUFFTEXT};
+	packet_begin (times, sizeof(times));
+	assert (!HWCL_TryNextCommand (sizeof(times), &settings, stats, &entity, &flags, &clock, &now, &command));
+	assert (command == HW_SVC_STUFFTEXT && msg_readcount == sizeof(times) && !msg_badread);
+	assert (clock.server_time_offset == -0.5 && clock.update_pending && clock.update_time == 9.5);
+	packet_begin (times, 4);
+	assert (!HWCL_TryNextCommand (4, &settings, stats, &entity, &flags, &clock, &now, &command));
+	assert (command == -1 && msg_badread && msg_readcount == 1 && clock.server_time_offset == -now);
 	byte drop[] = {HW_SVC_DISCONNECT, 32, 7};
 	packet_begin (drop, sizeof(drop));
-	assert (!HWCL_TryNextCommand (sizeof(drop), &settings, stats, &entity, &flags, &command));
+	assert (!HWCL_TryNextCommand (sizeof(drop), &settings, stats, &entity, &flags, &clock, &now, &command));
 	assert (command == HW_SVC_DISCONNECT && msg_readcount == 1 && !settings.cdtrack);
 	assert (!strcmp (diagnostic, "HexenWorld server disconnected.\n"));
 	cancel_print = 1;
 	packet_begin (drop, sizeof(drop));
-	assert (HWCL_TryNextCommand (sizeof(drop), &settings, stats, &entity, &flags, &command) == 3);
+	assert (HWCL_TryNextCommand (sizeof(drop), &settings, stats, &entity, &flags, &clock, &now, &command) == 3);
 	assert (command == -1 && msg_readcount == 1 && !msg_badread);
 	packet_begin (short_speed, sizeof(short_speed));
-	assert (HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &command) == 3);
+	assert (HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &clock, &now, &command) == 3);
 	assert (command == -1 && msg_readcount == 1 && msg_badread);
 	cancel_print = 0;
 	movevars.maxspeed = speed;
@@ -1502,17 +1512,17 @@ static void hw_server_settings (void)
 	byte angles[] = {10, 64, 128, 0, 32, 7};
 	packet_begin (angles, sizeof(angles));
 	cancel_latch = 1;
-	assert (HWCL_TryNextCommand (sizeof(angles), &settings, stats, &entity, &flags, &command) == 3);
+	assert (HWCL_TryNextCommand (sizeof(angles), &settings, stats, &entity, &flags, &clock, &now, &command) == 3);
 	assert (command == -1 && msg_readcount == 4 && !msg_badread && !settings.cdtrack);
 	cancel_latch = 0;
-	assert (!HWCL_TryNextCommand (sizeof(angles), &settings, stats, &entity, &flags, &command));
+	assert (!HWCL_TryNextCommand (sizeof(angles), &settings, stats, &entity, &flags, &clock, &now, &command));
 	assert (command == -1 && settings.cdtrack == 7 && msg_readcount == sizeof(angles));
 	packet_begin (wire, sizeof(wire));
-	assert (!HWCL_TryNextCommand (sizeof(wire), &settings, stats, &entity, &flags, &command) && command == HW_SVC_STOPSOUND);
+	assert (!HWCL_TryNextCommand (sizeof(wire), &settings, stats, &entity, &flags, &clock, &now, &command) && command == HW_SVC_STOPSOUND);
 	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
 	assert (movevars.maxspeed == 320 && movevars.entgravity == gravity);
 	assert (MSG_ReadShort () == 42);
-	assert (!HWCL_TryNextCommand (sizeof(wire), &settings, stats, &entity, &flags, &command) && command == -1);
+	assert (!HWCL_TryNextCommand (sizeof(wire), &settings, stats, &entity, &flags, &clock, &now, &command) && command == -1);
 	assert (movevars.entgravity == 0.5f && movevars.maxspeed == 320);
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
@@ -1522,15 +1532,15 @@ static void hw_server_settings (void)
 	name[82] = 255; /* unknown command is not EOF */
 	name[83] = 42;
 	packet_begin (name, sizeof(name));
-	assert (!HWCL_TryNextCommand (sizeof(name), &settings, stats, &entity, &flags, &command) && command == 255);
+	assert (!HWCL_TryNextCommand (sizeof(name), &settings, stats, &entity, &flags, &clock, &now, &command) && command == 255);
 	assert (strlen (settings.midi_name) == MAX_QPATH - 1);
 	assert (!memcmp (settings.midi_name, name + 1, MAX_QPATH - 1));
 	assert (MSG_ReadByte () == 42 && !msg_badread);
 	packet_begin (short_speed, sizeof(short_speed));
-	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &command) && command == -1);
+	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &clock, &now, &command) && command == -1);
 	assert (msg_badread && msg_readcount == 1 && !movevars.maxspeed);
 	assert (!strcmp (diagnostic, "Malformed HexenWorld server message.\n"));
-	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &command) && command == -1);
+	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &clock, &now, &command) && command == -1);
 	assert (msg_readcount == 1 && settings.cdtrack == 255);
 	assert (movevars.entgravity == 0.5f);
 	movevars.maxspeed = speed;

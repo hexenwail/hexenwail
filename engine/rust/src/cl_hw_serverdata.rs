@@ -485,13 +485,14 @@ pub struct ServerSettings {
 /// fixangle callback returns its host status without reading the next opcode.
 ///
 /// # Safety
-/// The packet thread owns MSG, the snapshot and live prediction settings.
+/// The packet thread owns MSG, the snapshot, clock and live prediction settings.
 /// `packet_size` is the selected message's cursize.
 #[cfg(feature = "cl_parse_h2")]
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryNextCommand(
     packet_size: c_int, settings: *mut ServerSettings, stats: *mut [c_int; 32],
-    entity: *mut c_int, flags: *mut c_int, next: *mut c_int,
+    entity: *mut c_int, flags: *mut c_int, clock: *mut crate::cl_clock::Clock,
+    now: *const f64, next: *mut c_int,
 ) -> c_int {
     use crate::cl_parse_h2 as parse;
     // SAFETY: the packet thread owns the cursor and disjoint live fields.
@@ -509,6 +510,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     return 0;
                 }
                 command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, &mut *stats),
+                7 => crate::cl_clock::read_server_time(&mut *clock, *now),
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
                     if parse::hw_view(command, &mut *entity, &mut *flags) {
                         // Even a partial fixangle is latched before testing badread.

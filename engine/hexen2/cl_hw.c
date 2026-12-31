@@ -33,7 +33,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
 #define HW_SVC_DISCONNECT 2
-#define HW_SVC_TIME 7
 #define HW_SVC_STUFFTEXT 9
 #define HW_SVC_SERVERDATA 11
 #define HW_SVC_SPAWNBASELINE 22
@@ -90,7 +89,7 @@ typedef struct
 _Static_assert (sizeof(hwcl_settings_t) == 76, "Rust HW server settings layout");
 _Static_assert (MAX_CL_STATS == 32 && STAT_WEAPON == 2 && STAT_WEAPONFRAME == 5, "Rust HW stat layout");
 extern int HWCL_TryNextCommand (int packet_size, hwcl_settings_t *settings, int *stats,
-		int *entity, int *flags, int *command);
+		int *entity, int *flags, hwcl_clock_t *clock, const double *now, int *command);
 
 static struct
 {
@@ -522,7 +521,8 @@ static int HWCL_NextServerCommand (int size)
 	int command;
 
 	Host_Propagate (HWCL_TryNextCommand (size, &hwcl_server_state.settings,
-			hwcl_server_state.stats, &hwcl_server_state.viewentity, &hwcl_view_drawflags, &command));
+			hwcl_server_state.stats, &hwcl_server_state.viewentity, &hwcl_view_drawflags,
+			&hwcl_server_state.clock, &cl.time, &command));
 	return command;
 }
 
@@ -541,9 +541,6 @@ static void HWCL_ParseServerMessage (void)
 			return;
 		case HW_SVC_SERVERDATA:
 			HWCL_ParseServerData ();
-			break;
-		case HW_SVC_TIME:
-			HWCL_ReadServerTime (&hwcl_server_state.clock, cl.time);
 			break;
 		case HW_SVC_START_EFFECT:
 			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
