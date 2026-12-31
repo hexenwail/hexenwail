@@ -2135,6 +2135,13 @@ static void check_hud_number (int value)
 	snprintf (expected, sizeof(expected), "%3i", value);
 	CL_HudNumber3 (cells, value);
 	assert (!memcmp (cells, expected, 3) && cells[3] == 0xff);
+	static const int widths[] = {2, 3, 6};
+	for (size_t i = 0; i < sizeof(widths)/sizeof(widths[0]); i++) {
+		char text[12];
+		snprintf (expected, sizeof(expected), "%0*d", widths[i], value);
+		CL_HudStat (text, value, widths[i]);
+		assert (!memcmp (text, expected, strlen(expected) + 1));
+	}
 
 	int length = snprintf (expected, sizeof(expected), "%i", value);
 	for (int width = 2; width <= 3; width++) {
@@ -2155,6 +2162,14 @@ static void hud_numbers (void)
 		check_hud_number (value);
 	check_hud_number (INT_MIN);
 	check_hud_number (INT_MAX);
+
+	char text[12];
+	assert (CL_HudMana (text, -1, 100) == 0 && !strcmp (text, "000"));
+	assert (CL_HudMana (text, 7, 100) == 7 && !strcmp (text, "007"));
+	assert (CL_HudMana (text, 101, 100) == 100 && !strcmp (text, "100"));
+	assert (CL_HudMana (text, 1, 0) == 0 && !strcmp (text, "000"));
+	assert (CL_HudMana (text, -1, -2) == 0 && !strcmp (text, "000"));
+	assert (CL_HudMana (text, 0, -2) == -2 && !strcmp (text, "-02"));
 }
 
 static void scoreboard_ranking (void)
