@@ -65,7 +65,7 @@ pub extern "C" fn H2PollProcedure_procedure_offset() -> usize {
     core::mem::offset_of!(PollProcedure, procedure)
 }
 
-pub(crate) const NET_MAXMESSAGE: usize = 32768; // hexen2/net.h
+pub(crate) use crate::shared_consts::NET_MAXMESSAGE;
 pub(crate) const MAX_DATAGRAM: usize = 4096;
 pub(crate) const MAX_DATAGRAM_OLD: usize = 1024;
 pub(crate) const NET_NAMELEN: usize = 64;
