@@ -44,9 +44,7 @@ pub(crate) unsafe fn append(text: &mut [c_char], tail: *const c_char, quoted: bo
     #[cfg(feature = "strlcat")]
     use crate::strlcat::q_strlcat;
     #[cfg(not(feature = "strlcat"))]
-    extern "C" {
-        fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-    }
+    use crate::libc_ffi::q_strlcat;
     // SAFETY: the prefix buffer is exclusive and the caller supplies a
     // separate, live tail. Only inspect bytes that survived truncation.
     let attempted = unsafe { q_strlcat(text.as_mut_ptr(), tail, text.len()) };

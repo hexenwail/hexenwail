@@ -1046,9 +1046,7 @@ unsafe fn fserr_make_path_buf(
 #[cfg(feature = "strlcat")]
 use crate::strlcat::q_strlcat;
 #[cfg(not(feature = "strlcat"))]
-extern "C" {
-    fn q_strlcat(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcat;
 
 extern "C" {
     /// engine/hexen2/host.h -- set by Sys_Init before anything builds a path.
