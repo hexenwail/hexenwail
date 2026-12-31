@@ -118,13 +118,13 @@ const CL_Motion: Motion = unsafe {
         forced_at: &raw mut cl.forced_time,
     }
 };
+use crate::libc_ffi::CON_Printf;
 
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static CL_Motion: Motion;
     static mut host_frametime: f64;
     static mut realtime: f64;
-    fn CON_Printf(flags: u32, format: *const c_char, ...);
     fn anglemod(angle: f32) -> f32;
     fn sqrt(value: f64) -> f64;
     fn V_StopPitchDrift();

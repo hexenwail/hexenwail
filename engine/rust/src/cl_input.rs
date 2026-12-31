@@ -27,6 +27,7 @@ extern "C" {
     fn CL_BuildMove(cmd: *mut UserCommand);
 }
 
+use crate::libc_ffi::CON_Printf;
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static CL_MoveFields: Fields;
@@ -36,7 +37,6 @@ extern "C" {
     fn NET_SendMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
     #[cfg(not(feature = "engine_storage"))]
     fn CL_Disconnect();
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     #[cfg(feature = "cl_entities_hw")]
     fn HWCL_Active() -> i32;
     #[cfg(feature = "cl_entities_hw")]
