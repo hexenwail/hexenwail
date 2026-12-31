@@ -108,7 +108,7 @@ DRAIN = r'''
 use core::ffi::c_int;
 type DemoResult<T> = Result<T, ()>;
 const CONNECTED: i32 = 2;
-#[repr(C)] struct Client { state: i32, demoplayback: i32, demonum: i32, signon: i32, message: i32, netcon: *mut core::ffi::c_void }
+#[repr(C)] struct Client { state: i32, demoplayback: i32, demonum: i32, signon: i32, message: i32, netcon: *mut core::ffi::c_void, spawnparms: [c_char; 16] }
 #[repr(C)] struct Fields { last_received: *mut f32 }
 extern "C" {
     static mut cls: Client;
@@ -156,7 +156,24 @@ mod net_dispatch_h2 {
 mod msg_io {
     extern "C" { pub fn MSG_WriteByte(msg: *mut i32, value: i32); }
 }
+mod zone { extern "C" { pub fn Cache_Report(); } }
+mod sizebuf { extern "C" { pub fn SZ_Print(msg: *mut i32, text: *const super::c_char); } }
+#[repr(C)] struct SignonState { num_statics: i32 }
+#[repr(C)] struct Info { integer: i32, string: *const c_char }
+unsafe fn command(text: *const c_char) { record_command(text); }
+#[no_mangle]
+unsafe extern "C" fn reply() -> i32 { signon_reply().is_err() as i32 }
 extern "C" {
+    #[link_name = "signon_state"] static cl: SignonState;
+    static cl_name: Info;
+    static cl_playerclass: Info;
+    static cl_color: Info;
+    fn record_command(text: *const c_char);
+    fn SCR_EndLoadingPlaque();
+    fn CL_LoadCSProgs();
+    fn Host_TryPacketDebug(text: *const c_char) -> i32;
+    fn Host_TryLoadingStatus(text: *const c_char) -> i32;
+    #[link_name = "snprintf"] fn q_snprintf(dst: *mut c_char, n: usize, fmt: *const c_char, ...) -> i32;
     fn CL_Disconnect();
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     #[link_name = "copy_name"] fn q_strlcpy(dst: *mut c_char, src: *const c_char, n: usize);
@@ -171,8 +188,24 @@ unsafe extern "C" fn join(name: *const c_char) -> i32 { connection::establish(na
 
 JOIN_STUBS = r'''
 enum { ca_dedicated, ca_disconnected, ca_connected };
-struct { int state,demoplayback,demonum,signon,message; void *netcon; } cls;
+struct { int state,demoplayback,demonum,signon,message; void *netcon; char spawnparms[16]; } cls;
 static struct { float last_received_message; } cl;
+struct { int num_statics; } signon_state = {17};
+struct { int integer; const char *string; } cl_name={0,"mage"}, cl_playerclass={2,NULL}, cl_color={0x32,NULL};
+static char transcript[512];
+static int cancel_notice, notices;
+extern int reply(void);
+char *va(const char *fmt, ...) {
+    static char line[128]; va_list args;
+    va_start(args,fmt); vsnprintf(line,sizeof(line),fmt,args); va_end(args); return line;
+}
+void record_command(const char *text) { strcat(transcript,text); }
+void SZ_Print(int *msg, const char *text) { assert(msg==&cls.message); record_command(text); }
+void Cache_Report(void) { record_command("|cache"); }
+void SCR_EndLoadingPlaque(void) { record_command("|end"); }
+void CL_LoadCSProgs(void) { record_command("|programs"); }
+int Host_TryPacketDebug(const char *text) { record_command(text); return ++notices==cancel_notice; }
+int Host_TryLoadingStatus(const char *text) { record_command(text); return ++notices==cancel_notice; }
 const struct { float *last_received; } Demo_Fields = { &cl.last_received_message };
 extern int frame(void);
 struct { int integer; } cl_shownet, cl_muzzle_hw = {1};
@@ -254,7 +287,30 @@ static void reset(void) {
 '''
 
 JOIN_TESTS = r'''
+static void check_signon(void) {
+    const char *commands[] = {"", "prespawn printcmds", "name \"mage\"\nplayerclass 2\ncolor 3 2\nspawn args", "begin", ""};
+    const char *remote[] = {"", "Signon 1/4: receiving entities", "Signon 2/4: spawning", "Signon 3/4: entering game", ""};
+    const char *local[] = {"", "Spawning", "Spawning", "Entering game", ""};
+    for (int mode=0;mode<3;mode++) for (int step=1;step<=4;step++) {
+        int count = step==2 ? 3 : step==4 ? 1 : 2;
+        for (int cancel=0;cancel<=count;cancel++) {
+            reset(); cls.signon=step; cls.demoplayback=mode==2; local_socket=mode==1;
+            strcpy(cls.spawnparms,"args"); transcript[0]=0; notices=0; cancel_notice=cancel;
+            assert(reply()==(cancel!=0));
+            char expected[512]; snprintf(expected,sizeof(expected),"CL_SignonReply: %d\n",step);
+            if (cancel!=1 && step==2) strcat(expected,"Signon received: 17 static entities\n");
+            if (!cancel || (step!=4 && cancel==count)) {
+                strcat(expected,commands[step]); strcat(expected,mode ? local[step] : remote[step]);
+            }
+            if (!cancel && step==3) strcat(expected,"|cache");
+            if (!cancel && step==4) strcat(expected,"|end|programs");
+            assert(!strcmp(transcript,expected));
+        }
+    }
+}
+
 int main(void) {
+    check_signon();
     reset(); net_result=cancel_connected=1;
     assert(join("h2://host") && !waits && !cls.message && cls.state==ca_disconnected);
     reset(); net_result=cancel_wait=1;
@@ -347,6 +403,11 @@ def main():
         source = source.replace("@FRAME@", str(ROOT / "engine/rust/src/cl_receive.rs"))
         source += function("engine/rust/src/cl_demo.rs", 'unsafe extern "C" fn CL_MessageReceived(') + "\n"
         source += function("engine/rust/src/cl_demo.rs", "unsafe fn drain()")
+        commands = "engine/rust/src/host_client_commands.rs"
+        source += "\nmod policy { use core::ffi::CStr;\n"
+        source += function(commands, "pub(super) fn spawning(") + "\n"
+        source += function(commands, "pub(super) fn entering(") + "\n}\n"
+        source += function(commands, "unsafe fn signon_reply()")
         subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=obj", "-O",
                         "--cfg", 'feature="cl_entities_hw"', "--cfg", 'feature="cl_hw_serverdata"', "-Cpanic=abort", "-o", obj, "-"],
                        input=source, text=True, check=True)

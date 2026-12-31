@@ -31,7 +31,8 @@ extern "C" {
     fn SCR_BeginLoadingPlaque();
     fn CL_LoadCSProgs();
     fn SCR_EndLoadingPlaque();
-    fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
+    fn Host_TryPacketDebug(text: *const c_char) -> i32;
+    fn Host_TryLoadingStatus(text: *const c_char) -> i32;
     fn Host_TryConnecting(name: *const c_char) -> i32;
     fn CON_Printf(flags: u32, fmt: *const c_char, ...);
     fn q_strcasecmp(left: *const c_char, right: *const c_char) -> i32;
@@ -118,14 +119,19 @@ unsafe fn signon_reply() -> VmResult<()> {
     let local = unsafe {
         cls.demoplayback != 0 || crate::net_dispatch_h2::NET_IsLocalConnection(cls.netcon.cast()) != 0
     };
-    // SAFETY: the client thread owns signon. Read the stage after logging.
-    unsafe { CON_Printf(PRINT_DEVEL, c"CL_SignonReply: %i\n".as_ptr(), cls.signon) };
+    // SAFETY: both diagnostics fit with a signed 32-bit value. The checked
+    // sink consumes the stack string synchronously. Re-read the stage after it.
+    let mut line = [0; 64];
+    unsafe {
+        q_snprintf(line.as_mut_ptr(), line.len(), c"CL_SignonReply: %i\n".as_ptr(), cls.signon);
+        status(Host_TryPacketDebug(line.as_ptr()))?;
+    }
     match unsafe { cls.signon } {
         1 => {
             // SAFETY: both strings are static and the reliable stream is live.
             unsafe {
                 command(c"prespawn printcmds".as_ptr());
-                SCR_SetLoadingStatus(policy::spawning(local, true).as_ptr());
+                status(Host_TryLoadingStatus(policy::spawning(local, true).as_ptr()))?;
             }
         }
         2 => {
@@ -134,20 +140,21 @@ unsafe fn signon_reply() -> VmResult<()> {
             // The cvar and spawn strings are terminated and disjoint from
             // the message, whose trailing NUL SZ_Print replaces.
             unsafe {
-                CON_Printf(PRINT_DEVEL, c"Signon received: %d static entities\n".as_ptr(), cl.num_statics);
+                q_snprintf(line.as_mut_ptr(), line.len(), c"Signon received: %d static entities\n".as_ptr(), cl.num_statics);
+                status(Host_TryPacketDebug(line.as_ptr()))?;
                 command(va(c"name \"%s\"\n".as_ptr(), cl_name.string));
                 command(va(c"playerclass %i\n".as_ptr(), cl_playerclass.integer));
                 command(va(c"color %i %i\n".as_ptr(), cl_color.integer >> 4, cl_color.integer & 15));
                 command(c"spawn ".as_ptr());
                 crate::sizebuf::SZ_Print(&raw mut cls.message, (&raw const cls.spawnparms).cast());
-                SCR_SetLoadingStatus(policy::spawning(local, false).as_ptr());
+                status(Host_TryLoadingStatus(policy::spawning(local, false).as_ptr()))?;
             }
         }
         3 => {
             // SAFETY: static protocol and status strings, initialized cache.
             unsafe {
                 command(c"begin".as_ptr());
-                SCR_SetLoadingStatus(policy::entering(local).as_ptr());
+                status(Host_TryLoadingStatus(policy::entering(local).as_ptr()))?;
                 crate::zone::Cache_Report();
             }
         }
