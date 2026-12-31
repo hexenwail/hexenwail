@@ -1134,7 +1134,7 @@ pub unsafe fn os_roots() -> Roots {
         let mut roots = Roots::empty();
         #[cfg(unix)]
         {
-            extern "C" { fn getenv(name: *const c_char) -> *mut c_char; }
+            use crate::libc_ffi::getenv;
             // SAFETY: HOME is terminated; the environment is stable during the copy.
             let home = unsafe { getenv(c"HOME".as_ptr()) };
             // SAFETY: non-null getenv results are readable C strings.
