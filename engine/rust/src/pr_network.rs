@@ -18,8 +18,8 @@ use crate::sizebuf::{SizeBufC, SZ_Print};
 use core::ffi::{c_char, c_int};
 use core::ptr;
 
+use crate::libc_ffi::atof;
 extern "C" {
-    fn atof(s: *const c_char) -> f64;
     fn va(format: *const c_char, ...) -> *mut c_char;
 }
 

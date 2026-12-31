@@ -27,6 +27,7 @@ use core::{
 };
 
 use crate::Text;
+use crate::libc_ffi::atof;
 
 extern "C" {
     static host_parms: *mut QuakeParmsC;
@@ -58,7 +59,6 @@ extern "C" {
     fn Hash_Allocate(index: *mut HashIndexC, size: i32);
     fn Hash_Clear(index: *mut HashIndexC);
     fn Hash_Add(index: *mut HashIndexC, key: i32, slot: i32);
-    fn atof(value: Text) -> f64;
     fn S_DriversInit();
     fn S_GetDriverList(out: *mut *mut Driver);
     fn S_GetNullDriver(out: *mut *mut Driver);
