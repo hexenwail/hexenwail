@@ -474,7 +474,7 @@ pub unsafe extern "C" fn NET_CanSendMessage(sock: *mut QSocket) -> c_int {
 /// satisfy the individual send, readiness and receive contracts throughout.
 #[no_mangle]
 pub unsafe extern "C" fn NET_SendToAll(data: *mut SizeBufC, blocktime: f64) -> c_int {
-    const MAX_CLIENTS: usize = 16;
+    use crate::shared_consts::H2_MAX_CLIENTS as MAX_CLIENTS;
     let mut stages = [Stage::Done; MAX_CLIENTS];
     let mut count = 0;
     // SAFETY: begin_clients resets the cursor and returns the live slot count.

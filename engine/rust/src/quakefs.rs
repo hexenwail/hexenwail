@@ -6761,8 +6761,6 @@ mod startup {
 /// :101 and :119 -- both 0 in this tree, so both refusals are live.
 const ENABLE_OLD_RETAIL: c_int = 0;
 const ENABLE_OLD_DEMO: c_int = 0;
-/// `PROTOCOL_RAVEN_111` from engine/hexen2/protocol.h:29.
-const PROTOCOL_RAVEN_111: c_int = 18;
 
 /// `FS_TestDataOptIn` -- `-testdata`: run on synthetic, project-generated
 /// content (tools/mk-synth-testgame.py) so CI can exercise the renderer with
@@ -6869,7 +6867,7 @@ unsafe fn old_protocol_requested() -> bool {
     #[cfg(feature = "sv_main_init")]
     use crate::server_client_h2::{sv_protocol, PROTOCOL_RAVEN_111};
     #[cfg(not(feature = "sv_main_init"))]
-    const PROTOCOL_RAVEN_111: c_int = 18;
+    use crate::shared_consts::PROTOCOL_RAVEN_111;
     #[cfg(not(feature = "sv_main_init"))]
     extern "C" { static sv_protocol: c_int; }
     // SAFETY: HWSV short-circuits before accessing the Hexen II server global.
@@ -8217,6 +8215,6 @@ use crate::hashindex::{Hash_Add, Hash_Allocate, Hash_Free};
 use crate::zone::{Z_Free, Z_Malloc};
 
 /// `Z_MAINZONE` from engine/h2shared/zone.h.
-const Z_MAINZONE: c_int = 1 << 0;
+use crate::shared_consts::Z_MAINZONE;
 
 // ==== PORT CONTINUES ====

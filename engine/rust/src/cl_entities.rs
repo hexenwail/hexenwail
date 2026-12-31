@@ -25,7 +25,7 @@ use crate::server_client_h2::map::MAX_EDICTS;
 #[cfg(feature = "engine_storage")]
 use crate::cl_parse_h2::MAX_STATICS;
 #[cfg(not(feature = "engine_storage"))]
-const MAX_EDICTS: i32 = 32000;
+use crate::shared_consts::H2_MAX_EDICTS as MAX_EDICTS;
 #[cfg(not(feature = "engine_storage"))]
 const MAX_STATICS: i32 = 2048;
 
