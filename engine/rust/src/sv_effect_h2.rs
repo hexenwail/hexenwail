@@ -281,17 +281,11 @@ mod logic {
 
     pub(super) fn range(e: Effect) -> Result<Option<(Vec3, c_float)>, EffectStatus> {
         let f = facts();
-        let origin = |field, distance| Some((e.get(field), distance));
-        Ok(match e.get(f.fields.kind) {
-            CE_RAIN | CE_SNOW | CE_FOUNTAIN | CE_RIDER_DEATH | CE_GRAVITYWELL => None,
-            CE_QUAKE => origin(f.fields.quake_origin, 700.0),
-            smoke!() | explosion!() | flash!() => origin(f.fields.smoke_origin, 250.0),
-            CE_TELEPORTERPUFFS => origin(f.fields.teleporter_origin, 350.0),
-            CE_TELEPORTERBODY => origin(f.fields.teleporter_origin, 350.0),
-            CE_BONESHARD | CE_BONESHRAPNEL => origin(f.fields.missile_origin, 600.0),
-            CE_CHUNK => origin(f.chunk_origin, 600.0),
-            _ => return Err(EffectStatus::BadSend),
-        })
+        match e.get(f.fields.kind) {
+            CE_SNOW | CE_GRAVITYWELL => Ok(None),
+            CE_CHUNK => Ok(Some((e.get(f.chunk_origin), 600.0))),
+            kind => e.common_range(kind),
+        }
     }
 
     pub(super) fn outside(at: Vec3, origin: Vec3, test_distance: c_float) -> bool {

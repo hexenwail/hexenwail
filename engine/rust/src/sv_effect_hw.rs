@@ -335,10 +335,9 @@ mod logic {
         match e.get(f.fields.kind) {
             CE_HWSHEEPINATOR | CE_HWXBOWSHOOT => test = e.get(f.xbow_origin.element(5)),
             CE_SCARABCHAIN | CE_TRIPMINE => test = e.get(f.chain_origin),
-            CE_TRIPMINESTILL | CE_RAIN | CE_FOUNTAIN | CE_RIDER_DEATH => do_test = false,
-            CE_QUAKE => test = e.get(f.fields.quake_origin),
-            smoke!() | explosion!() | CE_FLOOR_EXPLOSION3 | flash!() => test = e.get(f.fields.smoke_origin),
-            CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => test = e.get(f.fields.teleporter_origin),
+            CE_TRIPMINESTILL => do_test = false,
+            // HW tests this origin even though the effect has no wire payload.
+            CE_FLOOR_EXPLOSION3 => test = e.get(f.fields.smoke_origin),
             CE_DEATHBUBBLES => {
                 let owner = e.get(f.bubble_owner);
                 if owner < 0 || owner >= num_edicts() {
@@ -346,8 +345,11 @@ mod logic {
                 }
                 test = owner_origin(owner);
             }
-            CE_HWDRILLA | CE_BONESHRAPNEL | CE_HWBONEBALL | missile!() => test = e.get(f.fields.missile_origin),
-            _ => return Err(EffectStatus::BadSend),
+            CE_HWDRILLA | CE_HWBONEBALL | missile!() => test = e.get(f.fields.missile_origin),
+            kind => match e.common_range(kind)? {
+                Some((origin, _)) => test = origin,
+                None => do_test = false,
+            },
         }
         Ok(Some((test, if do_test { f.pvs_r } else { f.all_r })))
     }

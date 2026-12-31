@@ -180,6 +180,22 @@ impl Message {
 mod encode {
     use super::super::*;
 
+    impl Effect {
+        /// None broadcasts. H2 scales the distance; HW uses only the origin for PVS.
+        pub(in super::super) fn common_range(self, kind: c_int) -> Result<Option<(Vec3, f32)>, EffectStatus> {
+            let f = &facts().fields;
+            let origin = |field, distance| Some((self.get(field), distance));
+            Ok(match kind {
+                CE_RAIN | CE_FOUNTAIN | CE_RIDER_DEATH => None,
+                CE_QUAKE => origin(f.quake_origin, 700.0),
+                smoke!() | explosion!() | flash!() => origin(f.smoke_origin, 250.0),
+                CE_TELEPORTERPUFFS | CE_TELEPORTERBODY => origin(f.teleporter_origin, 350.0),
+                CE_BONESHARD | CE_BONESHRAPNEL => origin(f.missile_origin, 600.0),
+                _ => return Err(EffectStatus::BadSend),
+            })
+        }
+    }
+
     impl Message {
         pub(in super::super) fn header(self, opcode: c_int, idx: c_int, kind: c_int) {
             self.byte(opcode);
