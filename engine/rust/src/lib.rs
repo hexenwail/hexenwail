@@ -244,6 +244,9 @@ pub(crate) mod libc_ffi {
         pub fn Cbuf_AddText(text: *const c_char);
         pub fn Cmd_Args() -> *const c_char;
         pub fn Cmd_TokenizeString(text: *const c_char);
+        pub fn Cvar_Set(var_name: *const c_char, value: *const c_char);
+        pub fn Cvar_VariableValue(var_name: *const c_char) -> f32;
+        pub fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;

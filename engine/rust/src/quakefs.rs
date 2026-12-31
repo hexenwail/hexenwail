@@ -3985,8 +3985,9 @@ extern "C" {
     fn Cvar_RegisterVariable(variable: *mut CvarC);
     fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
     fn Cvar_SetROM(var_name: *const c_char, value: *const c_char);
-    fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
 }
+#[cfg(not(feature = "cvar"))]
+use crate::libc_ffi::Cvar_VariableString;
 
 extern "C" {
     /// engine/h2shared/common.h:89, 112.

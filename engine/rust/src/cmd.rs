@@ -221,8 +221,9 @@ extern "C" {
     fn Cvar_FindVarAfter(prev_name: *const c_char, with_flags: u32) -> *mut CvarC;
     fn Cvar_Init();
     fn Cvar_RegisterVariable(variable: *mut CvarC);
-    fn Cvar_VariableString(var_name: *const c_char) -> *const c_char;
 }
+#[cfg(not(feature = "cvar"))]
+use crate::libc_ffi::Cvar_VariableString;
 #[cfg(feature = "quakefs")]
 use crate::quakefs::{FS_FileExists, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, FS_MakePath};
 #[cfg(not(feature = "quakefs"))]

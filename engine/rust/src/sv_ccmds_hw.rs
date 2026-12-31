@@ -230,8 +230,9 @@ use crate::libc_ffi::{Cmd_AddCommand, Cmd_Argc, Cmd_Args, Cmd_Argv};
 extern "C" {
     fn Cvar_FindVar(name: *const c_char) -> *mut crate::cvar::CvarC;
     fn Cvar_SetQuick(var: *mut crate::cvar::CvarC, value: *const c_char);
-    fn Cvar_VariableValue(name: *const c_char) -> c_float;
 }
+#[cfg(not(feature = "cvar"))]
+use crate::libc_ffi::Cvar_VariableValue;
 #[cfg(feature = "info_str")]
 use crate::info_str::{Info_Print, Info_SetValueForKey, Info_SetValueForStarKey, Info_ValueForKey};
 #[cfg(not(feature = "info_str"))]
