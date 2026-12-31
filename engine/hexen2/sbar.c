@@ -391,6 +391,29 @@ static void DrawRingGauge (int x, float health, const char *icon, const char *co
 	Sbar_DrawPic (x + 29, 142, Draw_CachePic (cover));
 }
 
+static void DrawClassStat (int x, int y, const char *label, int value, int width)
+{
+	char text[12];
+
+	Sbar_DrawSmallString (x, y, label);
+	CL_HudStat (text, value, width);
+	Sbar_DrawSmallString (x + 22, y, text);
+}
+
+static void DrawArmorPiece (int x, int label_x, const char *icon, float amount)
+{
+	char text[13];
+
+	/* Test before truncation: a fractional piece still shows its icon and +0. */
+	if (amount > 0)
+	{
+		Sbar_DrawPic (x, 115, Draw_CachePic (icon));
+		text[0] = '+';
+		CL_HudStat (text + 1, (int)amount, 1);
+		Sbar_DrawSmallString (label_x, 136, text);
+	}
+}
+
 //==========================================================================
 //
 // DrawLowerBar
@@ -401,54 +424,20 @@ static void DrawLowerBar(void)
 {
 	ability_lines_t abilities;
 	int	i;
-	char	tempStr[80];
-	int	playerClass;
-
-	playerClass = Sbar_Class ();
+	int	playerClass = Sbar_Class ();
 
 	// Backdrop
 	Sbar_DrawPic(0, 46, Draw_CachePic("gfx/btmbar1.lmp"));
 	Sbar_DrawPic(160, 46, Draw_CachePic("gfx/btmbar2.lmp"));
 
-	/*
-	// Game time
-	minutes = cl.time / 60;
-	seconds = cl.time - 60*minutes;
-	tens = seconds / 10;
-	units = seconds - 10*tens;
-	sprintf(tempStr, "Time :%3i:%i%i", minutes, tens, units);
-	Sbar_DrawSmallString(116, 114, tempStr);
-
-	// Map name
-	Sbar_DrawSmallString(10, 114, cl.levelname);
-	*/
-
 	// Stats
 	Sbar_DrawSmallString(11, 48, game_classes[playerClass-1].name);
-
-	Sbar_DrawSmallString(11, 58, "int");
-	CL_HudStat (tempStr, (int)cl.v.intelligence, 2);
-	Sbar_DrawSmallString(33, 58, tempStr);
-
-	Sbar_DrawSmallString(11, 64, "wis");
-	CL_HudStat (tempStr, (int)cl.v.wisdom, 2);
-	Sbar_DrawSmallString(33, 64, tempStr);
-
-	Sbar_DrawSmallString(11, 70, "dex");
-	CL_HudStat (tempStr, (int)cl.v.dexterity, 2);
-	Sbar_DrawSmallString(33, 70, tempStr);
-
-	Sbar_DrawSmallString(58, 58, "str");
-	CL_HudStat (tempStr, (int)cl.v.strength, 2);
-	Sbar_DrawSmallString(80, 58, tempStr);
-
-	Sbar_DrawSmallString(58, 64, "lvl");
-	CL_HudStat (tempStr, (int)cl.v.level, 2);
-	Sbar_DrawSmallString(80, 64, tempStr);
-
-	Sbar_DrawSmallString(58, 70, "exp");
-	CL_HudStat (tempStr, (int)cl.v.experience, 6);
-	Sbar_DrawSmallString(80, 70, tempStr);
+	DrawClassStat (11, 58, "int", (int)cl.v.intelligence, 2);
+	DrawClassStat (11, 64, "wis", (int)cl.v.wisdom, 2);
+	DrawClassStat (11, 70, "dex", (int)cl.v.dexterity, 2);
+	DrawClassStat (58, 58, "str", (int)cl.v.strength, 2);
+	DrawClassStat (58, 64, "lvl", (int)cl.v.level, 2);
+	DrawClassStat (58, 70, "exp", (int)cl.v.experience, 6);
 
 	// Abilities
 	Sbar_DrawSmallString(11, 79, "abilities");
@@ -458,34 +447,13 @@ static void DrawLowerBar(void)
 			Sbar_DrawAbility (89 + 7*i, Host_GetString (abilities.index[i]));
 
 	// Portrait
-	sprintf(tempStr, "gfx/cport%d.lmp", playerClass);
-	Sbar_DrawPic(134, 50, Draw_CachePic(tempStr));
+	Sbar_DrawPic (134, 50, Draw_CachePic (va ("gfx/cport%d.lmp", playerClass)));
 
 	// Armor
-	if (cl.v.armor_helmet > 0)
-	{
-		Sbar_DrawPic(164, 115, Draw_CachePic("gfx/armor1.lmp"));
-		sprintf(tempStr, "+%d", (int)cl.v.armor_helmet);
-		Sbar_DrawSmallString(168, 136, tempStr);
-	}
-	if (cl.v.armor_amulet > 0)
-	{
-		Sbar_DrawPic(205, 115, Draw_CachePic("gfx/armor2.lmp"));
-		sprintf(tempStr, "+%d", (int)cl.v.armor_amulet);
-		Sbar_DrawSmallString(208, 136, tempStr);
-	}
-	if (cl.v.armor_breastplate > 0)
-	{
-		Sbar_DrawPic(246, 115, Draw_CachePic("gfx/armor3.lmp"));
-		sprintf(tempStr, "+%d", (int)cl.v.armor_breastplate);
-		Sbar_DrawSmallString(249, 136, tempStr);
-	}
-	if (cl.v.armor_bracer > 0)
-	{
-		Sbar_DrawPic(285, 115, Draw_CachePic("gfx/armor4.lmp"));
-		sprintf(tempStr, "+%d", (int)cl.v.armor_bracer);
-		Sbar_DrawSmallString(288, 136, tempStr);
-	}
+	DrawArmorPiece (164, 168, "gfx/armor1.lmp", cl.v.armor_helmet);
+	DrawArmorPiece (205, 208, "gfx/armor2.lmp", cl.v.armor_amulet);
+	DrawArmorPiece (246, 249, "gfx/armor3.lmp", cl.v.armor_breastplate);
+	DrawArmorPiece (285, 288, "gfx/armor4.lmp", cl.v.armor_bracer);
 
 	// Rings
 	DrawRingGauge (6, cl.v.ring_flight, "gfx/ring_f.lmp", "gfx/rhlthcvr.lmp");
