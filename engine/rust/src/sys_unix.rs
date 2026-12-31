@@ -16,7 +16,7 @@ use crate::sys_start::devlog;
 use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
 use crate::host_args::QuakeParmsC;
-use core::ffi::{c_char, c_int, c_long, c_uint, c_void, CStr};
+use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
 #[cfg(not(feature = "sys_unix_hw"))]
 use core::ffi::c_ulong;
 use core::mem::{size_of, MaybeUninit};
