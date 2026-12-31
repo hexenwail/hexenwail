@@ -24,6 +24,7 @@
  * Exit status 0 on pass, 1 on any failed assertion.
  */
 
+#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdarg.h>
@@ -51,43 +52,7 @@ extern qboolean msg_badread;
 extern vec3_t		vec3_origin;
 
 extern int MSG_ReadByte (void);
-extern int MSG_ReadShort (void);
-extern int MSG_ReadLong (void);
-extern float MSG_ReadCoord (void);
 
-static void HWCL_ReadCoords (vec3_t c)
-{
-	int i;
-	for (i = 0; i < 3; i++)
-		c[i] = MSG_ReadCoord ();
-}
-
-/* CL_ParseTEntType consumes the Hexen II layouts (cl_tent.rs). */
-static int last_h2type = -1, h2_calls;
-static void CL_ParseTEntType (int type)
-{
-	int size;
-
-	last_h2type = type;
-	h2_calls++;
-	switch (type)
-	{
-	case 0: case 1: case 3: case 7: case 8: case 10: case 11:
-		size = 6; break;			/* pos */
-	case 5: case 6: case 9:
-		size = 2 + 12; break;			/* entity, start, end */
-	default:
-		if (type >= 24 && type <= 32)	/* ParseStream */
-		{
-			size = 2 + 1 + 1 + 12 + (type == 29 ? 1 : 0);
-			break;
-		}
-		printf ("  CL_ParseTEntType got non-Hexen II type %d\n", type);
-		size = 0;
-	}
-	while (size-- > 0)
-		MSG_ReadByte ();
-}
 
 /* A trace distinguishes a missing call from one left over from the last
  * packet and records the order in which the renderer and mixer see it. */
@@ -256,6 +221,7 @@ typedef struct
 	qmodel_t *model;
 	int frame, skinnum, drawflags, abslight, scale;
 	byte *colormap;
+	int lerp_marker;
 } entity_t;
 
 static struct { double time; qmodel_t *worldmodel; } cl;
@@ -497,6 +463,12 @@ static qboolean CL_Muzzle_HWTEntSlide (int slot, unsigned int gen, entity_t *ent
 }
 
 #include "../engine/hexen2/cl_hw_tent.inc"
+
+extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];
+/* Replay alone can seed the lifetime counters across the signed boundary. */
+extern int hwcl_tent_allocs, hwcl_tent_streams;
+extern unsigned int hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];
+extern qboolean HWCL_TEntLive (int slot, unsigned int gen);
 extern hwcl_explosion_t *HWCL_AllocExplosionSlot (qmodel_t *model, double now);
 hwcl_explosion_t *HWCL_AllocExplosion (qmodel_t *model);
 
@@ -504,6 +476,9 @@ extern int HWCL_TryEffectModel (int id, qmodel_t **out);
 extern int HWCL_TryPrecacheTEntSounds (void);
 extern int HWCL_TrySoundChan (int channel, int id, vec3_t pos);
 extern sfx_t *hwcl_tent_sfx[HWS_COUNT];
+
+typedef struct { int route, size; } hwte_plan_t;
+extern hwte_plan_t HWCL_TEntRoute (int type, int world_loaded);
 
 static int fixed_size (int type)
 {
@@ -607,7 +582,6 @@ static void test_impacts (void)
 		for (int mode = 0; mode < 3; mode++)
 		{
 			char expected[4] = "";
-			int before = h2_calls;
 			r_partscript_live = mode != 0;
 			script_found = mode == 2;
 			begin (type);
@@ -615,7 +589,6 @@ static void test_impacts (void)
 				put_byte (cases[i].count);
 			put_coord3 (1, 2, 3);
 			run_exact (type, cases[i].script);
-			expect (h2_calls == before, "HW impact uses its own layout", type);
 #ifdef GLQUAKE
 			strcpy (expected, cases[i].decal);
 #endif
@@ -1167,6 +1140,9 @@ static void test_effects (void)
 	hwcl_explosions[57].startTime = 10;	/* the oldest */
 	hwcl_explosions[58].startTime = 10;
 	hwcl_explosion_gen[57] = ~0u;
+	expect (!HWCL_TEntLive (-1, 0) && !HWCL_TEntLive (HWCL_MAX_EXPLOSIONS, 0),
+			"out-of-range muzzle slots are not live", -1);
+	expect (HWCL_TEntLive (57, ~0u), "old muzzle allocation is live", 57);
 	hwcl_explosions[57].frameFunc = HWCL_ChunkThink;
 	hwcl_explosions[57].data = 42;
 	hwcl_explosions[57].drawn = true;
@@ -1176,7 +1152,48 @@ static void test_effects (void)
 			"oldest tie reuses the first slot and wraps its generation", -1);
 	expect (!ex->model && !ex->frameFunc && ex->startTime == 0 && ex->endTime == 0 &&
 			!ex->data && !ex->drawn && !ex->trail, "a reused slot comes back zeroed", -1);
-	ex->model = &worldmodel;
+	expect (!HWCL_TEntLive (57, 0), "matching generation without model is retired", 57);
+	{
+		vec3_t saved = {10, 20, 30};
+		entity_t ent = {0};
+		entity_t *entries[1] = {NULL};
+		int count = 0;
+		const hwcl_explosion_list_t list = {entries, &count, 1, sizeof(ent)};
+		byte palette = 0;
+		ex->origin[0] = 42;
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, &ent, &list, 0, NULL) &&
+				ex->origin[0] == 10 && saved[0] == 42, "retired shot restores without drawing", 57);
+		ex->model = &worldmodel;
+		ex->startTime = cl.time + 1;
+		expect (!HWCL_FinishExplosion (57, 0, cl.time, saved, &ent, &list, 0, NULL) &&
+				ex->origin[0] == 42 && saved[0] == 10, "delayed shot restores without drawing", 57);
+		expect (!HWCL_FinishExplosion (57, ~0u, ex->startTime, saved, &ent, &list, 0, NULL) &&
+				ex->origin[0] == 42 && saved[0] == 10, "recycled slot rejects old draw and restore", 57);
+		expect (!count && !entries[0], "rejected frames leave the list untouched", 57);
+		count = 1;
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, &ent, &list, 0, NULL) == HWCL_DRAW_SKIP &&
+				ex->origin[0] == 10 && saved[0] == 42 && !ex->drawn && count == 1 && !entries[0],
+				"full list restores slide and defers first draw", 57);
+		ex->angles[1] = 90;
+		ex->flags = MLS_ABSLIGHT | DRF_TRANSLUCENT;
+		ex->abslight = 173;
+		ex->scale = 75;
+		ex->skin = 2;
+		count = 0;
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, saved, &ent, &list, 3, &palette) == HWCL_DRAW_FIRST &&
+				ent.origin[0] == 10 && ex->origin[0] == 42 && ent.angles[1] == 90 && ent.model == &worldmodel &&
+				ent.frame == 3 && ent.skinnum == 2 && ent.drawflags == ex->flags && ent.abslight == 173 &&
+				ent.scale == 75 && ent.colormap == &palette, "publish slid shot at start time", 57);
+		ex->flags = DRF_TRANSLUCENT;
+		ent.lerp_marker = 19;
+		expect (count == 1 && entries[0] == &ent, "publish one renderer pointer", 57);
+		count = 0;
+		expect (HWCL_FinishExplosion (57, 0, ex->startTime, NULL, &ent, &list, 4, NULL) == HWCL_DRAW_REPEAT &&
+				ent.origin[0] == 42 && ent.frame == 4 && !ent.abslight && !ent.colormap && ent.lerp_marker == 19,
+				"repeat draw refreshes lighting and preserves interpolation", 57);
+	}
+	expect (HWCL_TEntLive (57, 0) && !HWCL_TEntLive (57, ~0u),
+			"only the new muzzle allocation survives generation wrap", 57);
 	hwcl_explosions[90].model = NULL;
 	expect (HWCL_AllocExplosion (&worldmodel) == &hwcl_explosions[90] &&
 			hwcl_explosions[90].model == &worldmodel, "a free slot wins and receives the model", -1);
@@ -2025,13 +2042,15 @@ static void test_effects (void)
 		begin (HWTE_LINE_EXPLOSION);
 		put_coord3 (0, 0, 0);
 		put_coord3 (80, 0, 0);
-		(void)MSG_ReadByte ();
 		puff_roll = high ? RAND_MAX : 0;
 		const int models[] = {HWM_GEN_EXPL, HWM_BG_EXPLD, HWM_SM_EXPLD};
 		HWCL_TEntModel (models[puff_roll % 3])->numframes = 7;
-		int status = HWCL_TryReadExplosionLine (HWCL_ReadTEntPoint, HWCL_NormalizeFast,
-				1.0, draw_puff, 1.0 / RAND_MAX);
-		expect (!status && live_explosions () == 2, "line lifetime pair", high);
+		int saved = hwcl_tent_allocs;
+		hwcl_tent_allocs = INT_MAX;
+		hwte_result_t result = HWCL_ReadTempEntity (1.0, draw_puff, AngleVectors);
+		hwcl_tent_allocs = saved;
+		expect (!result.status && live_explosions () == 2, "line lifetime pair", high);
+		expect (result.allocs == 2 && !result.streams, "line trace across counter wrap", high);
 		for (n = 0; n < 2; ++n)
 		{
 			ex = &hwcl_explosions[n];
@@ -2147,7 +2166,6 @@ static void test_effects (void)
 		int type = bolts == 10 ? HWTE_LIGHTNINGEXPLODE : HWTE_LIGHTNING_HAMMER;
 		reset_world ();
 		begin (type);
-		(void)MSG_ReadByte (); /* dispatch already consumed the type */
 		put_short (17);
 		if (bolts == 10)
 			for (int axis = 0; axis < 3; ++axis)
@@ -2158,7 +2176,10 @@ static void test_effects (void)
 		burst_count = 0;
 		srand (42);
 		capture_burst = 1;
-		int status = HWCL_TryReadFixedBeam (type, cl.time, host_frametime, rand);
+		int saved = hwcl_tent_streams;
+		hwcl_tent_streams = INT_MAX;
+		hwte_result_t result = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
+		hwcl_tent_streams = saved;
 		capture_burst = 0;
 		int next = rand ();
 		srand (42);
@@ -2184,7 +2205,8 @@ static void test_effects (void)
 			expect (!memcmp (source, burst_source[n], sizeof(source)) &&
 				!memcmp (dest, burst_dest[n], sizeof(dest)), "burst endpoints", n);
 		}
-		expect (!status && burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
+		expect (!result.status && burst_count == count && rand () == next, "burst stops at refused tag", burst_stop);
+		expect (result.streams == burst_stop, "trace excludes refused streams across wrap", burst_stop);
 	}
 
 	for (int radial = 0; radial <= 1; ++radial)
@@ -2719,14 +2741,19 @@ static void test_effects (void)
 	run_exact (HWTE_PLAYER_DEATH, "gibs");
 	n = live_explosions ();
 	expect (n == 12, "fast frame: all 12 gibs", -1);
-	r = hwcl_tent_linked;
+	for (r = 0; r < n; ++r) hwcl_explosion_ents[r].lerp_marker = 99;
 	expect (run_frame (0.01) == n, "every gib is linked", -1);
-	expect (hwcl_tent_linked == r + n, "first draw counted once each", -1);
+	for (r = 0; r < n; ++r)
+	{
+		expect (!cl_visedicts[r]->lerp_marker, "first draw clears prior tenant's lerp state", r);
+		cl_visedicts[r]->lerp_marker = r + 1;
+	}
 	expect (cl_visedicts[0] && cl_visedicts[0]->model &&
 			cl_visedicts[0]->frame >= 0 && cl_visedicts[0]->frame < 5,
 			"linked entity has a model and a frame in range", -1);
-	expect (run_frame (0.01) == n && hwcl_tent_linked == r + n,
-			"second frame links again, counts nothing new", -1);
+	expect (run_frame (0.01) == n, "second frame links every gib", -1);
+	for (r = 0; r < n; ++r)
+		expect (cl_visedicts[r]->lerp_marker == r + 1, "repeat draw preserves lerp state", r);
 	expect (run_frame (5.0) == 0 && live_explosions () == 0,
 			"gibs gone after their 4 seconds", -1);
 
@@ -2866,6 +2893,11 @@ static void test_effects (void)
 	cl_numvisedicts = MAX_VISEDICTS - 10;
 	HWCL_UpdateTempEntities ();
 	expect (cl_numvisedicts == MAX_VISEDICTS, "visedicts capped, not overrun", -1);
+	expect (hwcl_explosions[9].drawn && !hwcl_explosions[10].drawn,
+			"only admitted slots count as drawn", -1);
+	expect (cl_visedicts[MAX_VISEDICTS - 10] == &hwcl_explosion_ents[0] &&
+			cl_visedicts[MAX_VISEDICTS - 1] == &hwcl_explosion_ents[9],
+			"explosions append in slot order after existing visible entities", -1);
 
 	/* A cancelled first lookup consumes the count and model rolls only. */
 	reset_world ();
@@ -4208,10 +4240,7 @@ static void test_effects (void)
 		put_short (times[clock]);
 		put_short ((unsigned)times[clock] >> 16);
 		srand (42);
-		expect (MSG_ReadByte () == HWTE_POWERFLAME &&
-				!HWCL_TryReadFlames (HWTE_POWERFLAME, HWCL_ReadTEntPoint, MSG_ReadByte, MSG_ReadLong, HWCL_EffectReadOK,
-					spiral_vectors, CL_AllocDlight, rand,
-					1.25, HWCL_TEntEmpty) &&
+		expect (!HWCL_ReadTempEntity (1.25, rand, spiral_vectors).status &&
 				!msg_badread && msg_readcount == buf_len,
 				"complete power flame spiral", HWTE_POWERFLAME);
 		capture_pending_flame ();
@@ -5083,11 +5112,9 @@ static void check_debris (void)
 		put_bytes (12, 0);
 		put_byte (cases[i].material);
 		put_byte (1);
-		(void)MSG_ReadByte ();
 		debris_draws = 0;
 		debris_percentile = cases[i].roll;
-		int status = HWCL_TryReadChunks (HWTE_CHUNK, HWCL_ReadTEntPoint, MSG_ReadByte, cl.time,
-				1.0 / RAND_MAX, draw_debris);
+		int status = HWCL_ReadTempEntity (cl.time, draw_debris, AngleVectors).status;
 		hwcl_explosion_t *piece = hwcl_explosions;
 		expect (!status && debris_draws == 14 && piece->model == HWCL_TEntModel (cases[i].model) &&
 			piece->skin == cases[i].skin && piece->flags == cases[i].flags &&
@@ -5382,15 +5409,18 @@ int main (void)
 	}
 	begin (HWTE_STREAM_LIGHTNING_SMALL);
 	put_bytes (16, 1);
-	last_h2type = -1;
+	/* The route matrix checks 62 -> 24. Exercise the H2 reader itself. */
 	run_exact (HWTE_STREAM_LIGHTNING_SMALL, "stream lightning small");
-	expect (last_h2type == 24, "HW 62 reaches Hexen II as its 24", 62);
 
 	begin (HWTE_BIGGRENADE);
 	put_bytes (6, 1);
-	n = h2_calls;
 	run_exact (HWTE_BIGGRENADE, "big grenade");
-	expect (h2_calls == n, "HW 33 is NOT Hexen II's TE_LIGHT_PULSE", 33);
+
+	/* A byte-count skip would consume the low byte of this incomplete Z. */
+	begin (HWTE_SPIKE);
+	put_bytes (5, 1);
+	expect (HWCL_ParseTempEntity () && msg_badread && msg_readcount == 5,
+			"shared H2 spike leaves partial coordinate unread", HWTE_SPIKE);
 
 	check_chunk_pool ();
 	test_impacts ();

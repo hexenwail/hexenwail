@@ -146,6 +146,20 @@ pub(crate) static mut cl_numvisedicts: i32 = 0;
 #[no_mangle]
 pub(crate) static mut cl_visedicts: [*mut RenderEntity; 16384] = [core::ptr::null_mut(); 16384];
 
+/// # Safety
+/// Own the visible list on the client thread. The builder must return a
+/// frame-stable renderer entity without reentering list submission.
+pub(crate) unsafe fn publish_temp_entity(
+    build: impl FnOnce() -> *mut RenderEntity,
+) -> Option<*mut RenderEntity> {
+    // SAFETY: the list and its count are disjoint from each source pool.
+    unsafe {
+        crate::cl_visible::append(
+            &mut *(&raw mut cl_visedicts), &mut *(&raw mut cl_numvisedicts), build,
+        )
+    }
+}
+
 // client_state_t is reset on signon; client_static_t survives it. Keep the
 // reference frames embedded so the parser and demo snapshots share storage.
 #[repr(C)]

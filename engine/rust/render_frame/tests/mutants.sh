@@ -12,6 +12,7 @@ cd "$work/render_frame"
 source_file=../src/render_frame.rs
 original=$here/../../src/render_frame.rs
 cp "$original" "$source_file"
+cp "$here/../../src/cl_visible.rs" ../src/
 
 replay() {
     cargo test --release --offline --no-run || return 2

@@ -398,17 +398,10 @@ static void HWCL_Reconnect (void)
 	HWCL_Handshake (true);
 }
 
-static void HWCL_ReadCoords (vec3_t coords)
-{
-	int i;
-
-	for (i = 0; i < 3; i++)
-		coords[i] = MSG_ReadCoord ();
-}
-
 #include "cl_hw_projectiles.inc"
 
-extern int HWCL_ProjectFlyers (entity_t *entities, byte *entries, int available,
+extern int HWCL_ProjectFlyers (entity_t *entities, entity_t **visible, int *count,
+		size_t capacity, void (*prepare)(int, entity_t *),
 		const hwcl_packed_raven_t *ravens, int raven_count, qmodel_t *const raven_models[2],
 		const hwcl_packed_missile_t *missiles, int missile_count, qmodel_t *const missile_models[2],
 		byte *colors, const vec3_t spin, int drawflags);
@@ -444,15 +437,25 @@ extern int HWCL_PreparePackedFrame (vec3_t spin, double dt, unsigned int serial,
 		const hwcl_packed_missile_t *missiles, int missile_count, qmodel_t *const missile_models[2],
 		const hwcl_packed_raven_t *ravens, int raven_count, qmodel_t *const raven_models[2]);
 
+static void HWCL_PrepareFlyer (int entry, entity_t *ent)
+{
+	CL_Muzzle_HWPoolSlide (entry, ent);
+	if (entry < hwcl_num_packed_missiles && rand() % 10 < 3)
+	{
+		/* Emit particles at the drawn position, including the muzzle slide. */
+		R_RunParticleEffect4 (ent->origin, 7,
+				148 + (rand() % 11), pt_grav, 10 + (rand() % 10));
+	}
+}
+
 void HWCL_LinkPackedProjectiles (void)
 {
 	static entity_t entities[HWCL_MAX_PACKED_RAVENS + HWCL_MAX_PACKED_MISSILES];
 	static vec3_t missilestar_angles;
 	qmodel_t *raven_models[2];
 	qmodel_t *missile_models[2];
-	byte entries[HWCL_MAX_PACKED_RAVENS + HWCL_MAX_PACKED_MISSILES];
 	mz_hwpooled_t pooled[HWCL_MAX_PACKED_MISSILES + HWCL_MAX_PACKED_RAVENS];
-	int i, n, entity_count;
+	int n;
 
 	HWCL_PackedModels (raven_models, missile_models);
 
@@ -462,26 +465,10 @@ void HWCL_LinkPackedProjectiles (void)
 	if (n >= 0)
 		CL_Muzzle_HWPool (pooled, n);
 
-	entity_count = HWCL_ProjectFlyers (entities, entries, MAX_VISEDICTS - cl_numvisedicts,
+	HWCL_ProjectFlyers (entities, cl_visedicts, &cl_numvisedicts, MAX_VISEDICTS, HWCL_PrepareFlyer,
 			hwcl_packed_ravens, hwcl_num_packed_ravens, raven_models,
 			hwcl_packed_missiles, hwcl_num_packed_missiles, missile_models,
 			vid.colormap, missilestar_angles, SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER);
-	for (i = 0; i < entity_count; i++)
-	{
-		entity_t *ent = &entities[i];
-		int entry = entries[i];
-
-		CL_Muzzle_HWPoolSlide (entry, ent);
-		if (entry < hwcl_num_packed_missiles && rand() % 10 < 3)
-		{
-			/* The legacy client passed the not-yet-filled temporary entity's
-			 * stale origin here.  Particles belong at the drawn projectile:
-			 * the decoded one, or where cl_muzzle_hw slides it. */
-			R_RunParticleEffect4 (ent->origin, 7,
-					148 + (rand() % 11), pt_grav, 10 + (rand() % 10));
-		}
-		cl_visedicts[cl_numvisedicts++] = ent;
-	}
 }
 
 static int HWCL_UpdateIdentity (int command)
@@ -804,13 +791,6 @@ int HWCL_OutgoingSequence (void)
 int HWCL_IncomingAcknowledged (void)
 {
 	return hwcl_netchan.incoming_acknowledged;
-}
-
-/* cl_muzzle_hw (#574): explosion slot still holds allocation gen. */
-qboolean HWCL_TEntLive (int slot, unsigned int gen)
-{
-	return slot >= 0 && slot < HWCL_MAX_EXPLOSIONS &&
-	       hwcl_explosion_gen[slot] == gen && hwcl_explosions[slot].model != NULL;
 }
 
 qboolean HWCL_ViewModelVisible (void)

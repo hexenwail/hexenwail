@@ -6627,9 +6627,8 @@ static void R_RestoreTint (const reflected_view_t *v)
 static void R_AddReflectedViewer (void)
 {
 	entity_t *ent = &cl_entities[cl.viewentity];
-	if (R_ReflectViewer (chase_active.integer, ent->model != NULL, ent->effects & EF_NODRAW,
-			     cl_numvisedicts, MAX_VISEDICTS))
-		cl_visedicts[cl_numvisedicts++] = ent;
+	R_ReflectViewer (chase_active.integer, ent->model != NULL, ent->effects & EF_NODRAW,
+			 ent, cl_visedicts, &cl_numvisedicts, MAX_VISEDICTS);
 }
 
 static void R_ReflectCamera (void)

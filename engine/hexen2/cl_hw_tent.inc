@@ -17,12 +17,8 @@
  * gamecode/hc/hw/.  scripts/hw_tent_test.c checks each layout against a byte
  * stream built the way those writers build it.
  *
- * Effects the maintained Hexen II code already draws, with the same number
- * and payload, go to CL_ParseTEntType.  A few cheap particle effects are
- * drawn here.  The rest -- HW's own explosions, chunks, gibs, flying
- * weapon effects and the streams tied to entity state -- are drawn by
- * cl_hw_tent_fx.inc, included below. HWCL_TEntRoute supplies the expected
- * byte count for each fixed effect; the parser checks it after dispatch.
+ * Rust dispatches matching layouts through the H2 decoder and checks HW
+ * fixed payload lengths. C propagates host exits after either path returns.
  */
 
 /* HexenWorld TE_* numbers (engine/hexenworld/shared/protocol.h), kept local
@@ -62,24 +58,10 @@ enum
 	HWTE_COUNT
 };
 
-/* Nonnegative routes are ready for CL_ParseTEntType. */
+/* Nonnegative routes identify the H2 type already handled in Rust. */
 enum { HWTE_ROUTE_TABLE = -1, HWTE_ROUTE_IMPACT = -2, HWTE_ROUTE_BEAM = -3,
        HWTE_ROUTE_UNKNOWN = -4, HWTE_ROUTE_SKIP = -5 };
-typedef struct { int route, size; } hwte_plan_t;
-extern hwte_plan_t HWCL_TEntRoute (int type, int world_loaded);
-
-static void HWCL_SkipBytes (int count)
-{
-	while (count-- > 0 && !msg_badread)
-		MSG_ReadByte ();
-}
-
-/* Keep the active protocol's coordinate reader and MSG cursor in C. */
-static int HWCL_ReadTEntPoint (vec3_t point)
-{
-	HWCL_ReadCoords (point);
-	return !msg_badread;
-}
+typedef struct { int wire, route, status, size, consumed, allocs, streams; } hwte_result_t;
 
 _Static_assert (HWTE_SUNSTAFF_CHEAP == 45 && HWTE_CHAINLIGHTNING == 81,
 		"cl_tent.rs variable beams");
@@ -92,67 +74,31 @@ static int hwte_size_mismatches;
 _Static_assert (HWTE_GUNSHOT == 2 && HWTE_TAREXPLOSION == 4 &&
 		HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13 && HWS_R_EXP3 == 3,
 		"cl_tent.rs impact kinds");
-extern int HWCL_TryReadImpact (int kind);
 
-/* Returns false only for a type byte no HexenWorld server sends, where the
- * payload size is unknowable and the caller must drop the rest of the
- * packet rather than misread it. */
+/* A missing or unknown type leaves no reliable payload boundary. */
 static qboolean HWCL_ParseTempEntity (void)
 {
-	int	type, count, start, allocs, streams;
-	hwte_plan_t plan;
+	hwte_result_t result = HWCL_ReadTempEntity (cl.time, rand, AngleVectors);
 
-	type = MSG_ReadByte ();
-	if (msg_badread)
+	if (result.route == HWTE_ROUTE_UNKNOWN)
+	{
+		if (result.wire >= 0)
+			Con_DPrintf ("HexenWorld temp entity %d is not a HexenWorld type\n", result.wire);
 		return false;
-
-	plan = HWCL_TEntRoute (type, cl.worldmodel != NULL);
-	if (plan.route >= 0)
-	{
-		CL_ParseTEntType (plan.route);
-		return true;
 	}
-
-	switch (plan.route)
+	else if (result.route != HWTE_ROUTE_SKIP)
+		Host_Propagate (result.status);
+	if (result.route == HWTE_ROUTE_TABLE && !result.status)
 	{
-	case HWTE_ROUTE_IMPACT:
-		Host_Propagate (HWCL_TryReadImpact (type));
-		return true;
-
-	case HWTE_ROUTE_BEAM:
-		Host_Propagate (HWCL_TryReadBeam (type, cl.worldmodel != NULL, rand, cl.time));
-		return true;
-
-	case HWTE_ROUTE_SKIP:
-		HWCL_SkipBytes (plan.size);
-		return true;
-
-	case HWTE_ROUTE_TABLE:
+		if (result.consumed != result.size && !msg_badread)
 		{
-			const int size = plan.size;
-			start = msg_readcount;
-			allocs = hwcl_tent_allocs;
-			streams = hwcl_tent_streams;
-			HWCL_TEntEffect (type);
-			count = msg_readcount - start;
-			if (count != size && !msg_badread)
-			{
-				hwte_size_mismatches++;
-				Con_DPrintf ("HexenWorld temp entity %d read %d bytes, "
-						"expected %d\n", type, count, size);
-			}
-			if (count < size)
-				HWCL_SkipBytes (size - count);
-			/* developer 2: this is one line per temp entity, which
-			 * is dozens a second under weapon fire */
-			if (developer.integer >= 2)
-				Con_DPrintf ("HW tent %d: alloc'd %d, streams %d\n",
-						type, hwcl_tent_allocs - allocs,
-						hwcl_tent_streams - streams);
-			return true;
+			hwte_size_mismatches++;
+			Con_DPrintf ("HexenWorld temp entity %d read %d bytes, expected %d\n",
+					result.wire, result.consumed, result.size);
 		}
-	default:
-		Con_DPrintf ("HexenWorld temp entity %d is not a HexenWorld type\n", type);
-		return false;
+		if (developer.integer >= 2)
+			Con_DPrintf ("HW tent %d: alloc'd %d, streams %d\n", result.wire,
+					result.allocs, result.streams);
 	}
+	return true;
 }

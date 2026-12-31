@@ -1810,54 +1810,52 @@ unsafe fn packed_pose(e: *mut u8, model: Model, colors: *mut u8, origin: Vec3) {
 }
 
 #[cfg(feature = "cl_entities_hw")]
-use crate::cl_packed_hw::{Missile, Raven, CAPACITY as PACKED};
+use crate::cl_packed_hw::{flyers, Flyer, Missile, Raven, CAPACITY as PACKED};
 
-// Draw ravens first, but keep the missile-first tracking indices even
-// across missing models. Only initialized slots are handed back to C.
 /// # Safety
 /// On the client thread, supply two initialized 32-slot pools with counts
 /// in 0..=32, raven model indices in 0..=1, two model pointers per pool and
-/// three spin floats. Keep these inputs immutable and separate from both
-/// exclusive outputs: 64 entry bytes and `min(available, raven_count +
-/// missile_count)` aligned renderer entities. `available` must be nonnegative.
-/// Only use the returned prefix; keep its models and colormap live through draw.
+/// three spin floats. The 64 renderer records, initialized visible list and
+/// count must be disjoint and exclusive. The synchronous slide/particle hook
+/// may update the supplied pose but must not reenter submission, change the
+/// inputs or unwind. Models, colors and published entities outlive the frame.
 #[cfg(feature = "cl_entities_hw")]
 #[export_name = "HWCL_ProjectFlyers"]
 unsafe extern "C" fn project_flyers(
-    entities: *mut u8, entries: &mut [core::mem::MaybeUninit<u8>; PACKED * 2], available: i32,
+    entities: *mut u8, visible: *mut *mut u8, count: &mut i32, capacity: usize,
+    prepare: extern "C" fn(i32, *mut u8),
     ravens: &[Raven; PACKED], raven_count: i32, raven_models: &[Model; 2],
     missiles: &[Missile; PACKED], missile_count: i32, missile_models: &[Model; 2],
     colors: *mut u8, spin: &Vec3, drawflags: i32,
 ) -> i32 {
+    // SAFETY: the caller provides the renderer's complete pointer array.
+    let list = unsafe { core::slice::from_raw_parts_mut(visible, capacity) };
     let mut n = 0;
-    for (i, raven) in ravens[..raven_count as usize].iter().enumerate() {
-        if n == available as usize { return n as i32; }
-        let model = raven.render_model(raven_models);
+    for (slot, flyer, model) in flyers(
+        &missiles[..missile_count as usize], missile_models,
+        &ravens[..raven_count as usize], raven_models,
+    ) {
         if model.is_null() { continue; }
-        // SAFETY: The available count bounds this unused temporary slot.
-        unsafe {
+        // SAFETY: the two bounded pools together fit the output array.
+        if crate::cl_visible::append(list, count, || unsafe {
             let e = entities.add(n * F.stride);
-            packed_pose(e, model, colors, raven.origin);
-            field!(e, frame, i32) = raven.frame;
-            field!(e, angles, Vec3) = raven.angles;
-        }
-        entries[n].write((missile_count as usize + i) as u8);
-        n += 1;
-    }
-    for (i, missile) in missiles[..missile_count as usize].iter().enumerate() {
-        if n == available as usize { break; }
-        let model = missile.render_model(missile_models);
-        if model.is_null() { continue; }
-        // SAFETY: The available count bounds this unused temporary slot.
-        unsafe {
-            let e = entities.add(n * F.stride);
-            packed_pose(e, model, colors, missile.origin);
-            let star = missile.is_star();
-            field!(e, scale, i32) = if star { 50 } else { 10 };
-            field!(e, drawflags, i32) = drawflags;
-            if star { field!(e, angles, Vec3) = *spin; }
-        }
-        entries[n].write(i as u8);
+            match flyer {
+                Flyer::Raven(r) => {
+                    packed_pose(e, model, colors, r.origin);
+                    field!(e, frame, i32) = r.frame;
+                    field!(e, angles, Vec3) = r.angles;
+                }
+                Flyer::Missile(m) => {
+                    packed_pose(e, model, colors, m.origin);
+                    let star = m.is_star();
+                    field!(e, scale, i32) = if star { 50 } else { 10 };
+                    field!(e, drawflags, i32) = drawflags;
+                    if star { field!(e, angles, Vec3) = *spin; }
+                }
+            }
+            prepare(slot as i32, e);
+            e
+        }).is_none() { break; }
         n += 1;
     }
     n as i32

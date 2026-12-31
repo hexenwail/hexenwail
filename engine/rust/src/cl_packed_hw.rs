@@ -58,21 +58,31 @@ pub(crate) struct Missile {
 
 type Model = *mut u8;
 
-impl Raven {
-    pub(crate) fn render_model(&self, models: &[Model; 2]) -> Model {
-        models[self.model as usize]
-    }
-}
-
 impl Missile {
     pub(crate) fn is_star(&self) -> bool {
         // Only type 1 is the ice-mace ball.
         self.kind != 1
     }
+}
 
-    pub(crate) fn render_model(&self, models: &[Model; 2]) -> Model {
-        models[self.is_star() as usize]
-    }
+pub(crate) enum Flyer<'a> {
+    Raven(&'a Raven),
+    Missile(&'a Missile),
+}
+
+// Visit in draw order, but assign missile-first tracker slots before any
+// missing models are skipped. Each slot in 0..missiles.len()+ravens.len()
+// occurs exactly once, including when either pool is empty.
+pub(crate) fn flyers<'a>(
+    missiles: &'a [Missile], missile_models: &'a [Model; 2],
+    ravens: &'a [Raven], raven_models: &'a [Model; 2],
+) -> impl Iterator<Item = (usize, Flyer<'a>, Model)> + 'a {
+    let offset = missiles.len();
+    ravens.iter().enumerate().map(move |(i, r)| {
+        (offset + i, Flyer::Raven(r), raven_models[r.model as usize])
+    }).chain(missiles.iter().enumerate().map(move |(i, m)| {
+        (i, Flyer::Missile(m), missile_models[m.is_star() as usize])
+    }))
 }
 
 #[repr(C)]
@@ -107,23 +117,17 @@ extern "C" fn prepare_frame(
     if *handed == serial { return -1; }
     *handed = serial;
 
-    // Tracking is missile-first, including missing models skipped at draw time.
-    let mut n = 0;
-    for missile in &missiles[..missile_count as usize] {
-        out[n].write(Pooled {
-            origin: missile.origin, nails: 0, kind: missile.kind,
-            model: missile.render_model(missile_models),
-        });
-        n += 1;
+    for (slot, flyer, model) in flyers(
+        &missiles[..missile_count as usize], missile_models,
+        &ravens[..raven_count as usize], raven_models,
+    ) {
+        let (origin, nails, kind) = match flyer {
+            Flyer::Missile(m) => (m.origin, 0, m.kind),
+            Flyer::Raven(r) => (r.origin, 1, r.model),
+        };
+        out[slot].write(Pooled { origin, nails, kind, model });
     }
-    for raven in &ravens[..raven_count as usize] {
-        out[n].write(Pooled {
-            origin: raven.origin, nails: 1, kind: raven.model,
-            model: raven.render_model(raven_models),
-        });
-        n += 1;
-    }
-    n as i32
+    missile_count + raven_count
 }
 
 mod wire {

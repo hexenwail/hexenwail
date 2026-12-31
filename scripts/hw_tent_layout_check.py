@@ -37,7 +37,7 @@ SIZES = {"Coord": 2, "Short": 2, "Entity": 2, "Byte": 1, "Char": 1,
 VARIABLE = {"TE_SUNSTAFF_CHEAP", "TE_CHAINLIGHTNING"}
 
 # Handed to the Hexen II renderer, which reads the same layout; checked here
-# against the layouts CL_ParseTEntType reads (cl_tent.rs).
+# against the shared decoder in cl_tent.rs.
 HEXEN2 = {"TE_SPIKE": 6, "TE_SUPERSPIKE": 6, "TE_EXPLOSION": 6,
           "TE_WIZSPIKE": 6, "TE_KNIGHTSPIKE": 6, "TE_LAVASPLASH": 6,
           "TE_TELEPORT": 6, "TE_LIGHTNING1": 14, "TE_LIGHTNING2": 14,

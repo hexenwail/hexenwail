@@ -94,29 +94,32 @@ struct TentPlan {
     size: i32,
 }
 
-// Only identical payloads can enter the H2 decoder. In particular HW gunshot
-// carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TEntRoute"]
-extern "C" fn tent_route(wire: i32, world_loaded: i32) -> TentPlan {
-    // Negative routes select HW readers in cl_hw_tent.inc.
+impl TentPlan {
     const TABLE: i32 = -1;
     const IMPACT: i32 = -2;
     const BEAM: i32 = -3;
     const UNKNOWN: i32 = -4;
     const SKIP: i32 = -5;
+}
+
+// Only identical payloads can enter the H2 decoder. In particular HW gunshot
+// carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
+#[cfg(feature = "cl_hw_serverdata")]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "HWCL_TEntRoute")]
+extern "C" fn tent_route(wire: i32, world_loaded: i32) -> TentPlan {
     let size = i32::from(HW_FIXED_SIZE.get(wire as usize).copied().unwrap_or(0));
     let route = match wire {
         SPIKE | SUPER | EXPLODE | WIZ | KNIGHT | LIGHTNING1 | LIGHTNING2 | LIGHTNING3
         | LAVA_SPLASH | TELEPORT_SPLASH | stream::CHAIN..=stream::FAMINE => wire,
         62 => stream::SMALL,
-        GUN | TAR | BLOOD | LIGHTNING_BLOOD => IMPACT,
-        45 | 81 => BEAM,
-        _ if size == 0 => UNKNOWN,
+        GUN | TAR | BLOOD | LIGHTNING_BLOOD => TentPlan::IMPACT,
+        45 | 81 => TentPlan::BEAM,
+        _ if size == 0 => TentPlan::UNKNOWN,
         // Between serverdata and model loading there is no world to trace.
         // Consume the fixed payload without spawning effects in the next map.
-        _ if world_loaded == 0 => SKIP,
-        _ => TABLE,
+        _ if world_loaded == 0 => TentPlan::SKIP,
+        _ => TentPlan::TABLE,
     };
     TentPlan { route, size }
 }
@@ -141,11 +144,124 @@ pub(crate) fn sunstaff_trail(source: &mut Vec3, dest: &Vec3) {
     unsafe { R_SunStaffTrail(source, dest) };
 }
 
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+#[repr(C)]
+struct TentResult {
+    wire: i32,
+    route: i32,
+    status: i32,
+    size: i32,
+    consumed: i32,
+    allocs: i32,
+    streams: i32,
+}
+
+/// # Safety
+/// Own the active MSG cursor and live client callbacks, including H2 effect
+/// storage for shared types. Host exits must wait until this frame returns.
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+#[export_name = "HWCL_TryParseTempEntity"]
+unsafe extern "C" fn try_parse_temp_entity<'a>(
+    world: i32, now: f64, dt: f64, unit: f64, skin_count: i32, draw: extern "C" fn() -> i32,
+    normalize: extern "C" fn(&mut Vec3) -> f32,
+    sincos: extern "C" fn(f32, &mut f32, &mut f32),
+    vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
+    light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
+    empty: extern "C" fn(&mut Vec3) -> i32,
+    muzzle: MuzzleShot,
+) -> TentResult {
+    use crate::msg_io::msg_readcount;
+    // SAFETY: one reader at a time owns the packet. No cursor borrow spans
+    // callbacks. A cancelled host call must not trigger further reads.
+    unsafe {
+        let wire = byte();
+        let TentPlan { route, size } = tent_route(wire, world);
+        let mut result = TentResult {
+            wire, route, size, status: 0, consumed: 0, allocs: 0, streams: 0,
+        };
+        if msg_badread != 0 {
+            result.wire = -1;
+            result.route = TentPlan::UNKNOWN;
+            return result;
+        }
+        match route {
+            TentPlan::IMPACT => result.status = try_read_impact(wire),
+            TentPlan::BEAM => result.status = try_read_beam(wire, world, draw, now),
+            TentPlan::TABLE | TentPlan::SKIP => {
+                if route == TentPlan::TABLE {
+                    let start = msg_readcount;
+                    let (allocs, streams) = (TENT_ALLOCS, TENT_STREAMS);
+                    result.status = try_read_fixed_effect(wire, now, dt, unit, skin_count,
+                        draw, normalize, sincos, vectors, light, empty, muzzle);
+                    if result.status != 0 { return result; }
+                    result.consumed = msg_readcount - start;
+                    // Lifetime totals can wrap; the developer trace reports one packet.
+                    result.allocs = TENT_ALLOCS.wrapping_sub(allocs);
+                    result.streams = TENT_STREAMS.wrapping_sub(streams);
+                }
+                // Drain pre-world payloads and any unread fixed tail. Never
+                // consume a partial field after a failed scalar read.
+                for _ in result.consumed..size {
+                    if msg_badread != 0 { break; }
+                    byte();
+                }
+            }
+            TentPlan::UNKNOWN => (), // No known payload boundary.
+            h2 => {
+                // Only identical layouts reach here, already mapped to H2 ids.
+                #[cfg(feature = "engine_storage")]
+                {
+                    result.status = i32::from(live::dispatch(h2).is_err());
+                }
+                // Replay owns the same MSG cursor but no live H2 renderer.
+                #[cfg(not(feature = "engine_storage"))]
+                {
+                    decode(h2, &mut Effect::default());
+                }
+            }
+        }
+        result
+    }
+}
+
+/// # Safety
+/// Dispatch a fixed-layout HW type with the client MSG cursor, world and
+/// renderer live. Host callbacks must return normally through this frame.
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+unsafe fn try_read_fixed_effect<'a>(
+    kind: i32, now: f64, dt: f64, unit: f64, skin_count: i32, draw: extern "C" fn() -> i32,
+    normalize: extern "C" fn(&mut Vec3) -> f32,
+    sincos: extern "C" fn(f32, &mut f32, &mut f32),
+    vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
+    light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
+    empty: extern "C" fn(&mut Vec3) -> i32,
+    muzzle: MuzzleShot,
+) -> i32 {
+    // SAFETY: exactly one decoder owns the cursor. Return its host status
+    // to C before propagating any cancellation.
+    unsafe {
+        match kind {
+            33 | 35..=40 | 42 | 47 | 51..=53 | 56 | 63 | 64 | 66 | 67 =>
+                try_read_fixed_hit(kind, now, dt, draw),
+            34 | 41 => try_read_chunks(kind, now, unit, draw),
+            43 | 46 | 50 | 54 | 55 | 77 | 78 => try_read_fixed_beam(kind, now, dt, draw),
+            44 => try_read_missile_flash(now, draw),
+            49 => try_read_teleport(now, skin_count, draw, sincos),
+            57 => try_read_gibs(now, dt, draw),
+            58 => try_read_purify_impact(now),
+            59 | 61 => try_read_emitter(kind, now),
+            60 => try_read_explosion_line(normalize, now, draw, unit),
+            65 | 68 => try_read_flames(kind, vectors, light, draw, now, empty),
+            69..=76 | 79 | 80 => try_read_shot(kind, now, light, vectors, muzzle),
+            _ => unreachable!(),
+        }
+    }
+}
+
 /// # Safety
 /// The client owns the selected MSG packet and cursor until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadFixedBeam"]
-unsafe extern "C" fn try_read_fixed_beam(
+unsafe fn try_read_fixed_beam(
     kind: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
     // SAFETY: all reads precede entity lookup, effects and host callbacks.
@@ -298,17 +414,21 @@ extern "C" {
 }
 
 // Compute once per packet, including for the two-model axe and ice shots.
-// Keep the float roundings before the degree conversion and duration scale.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_TryReadShot"]
-extern "C" fn try_read_shot<'a>(
-    kind: i32, now: f64, point: extern "C" fn(&mut Vec3),
-    byte: extern "C" fn() -> i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+type MuzzleShot = extern "C" fn(i32, i32, u32, *mut ExplosionRecord);
+
+// Keep the float roundings before the degree conversion and duration scale.
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+unsafe fn try_read_shot<'a>(
+    kind: i32, now: f64,
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     basis: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
-    muzzle: extern "C" fn(i32, *mut ExplosionRecord),
+    muzzle: MuzzleShot,
 ) -> i32 {
-    let Some(packet) = checked_directional_effect(kind, point, byte, short, read_ok) else { return 0; };
+    // SAFETY: decode the complete directional layout before host calls.
+    let Some(packet) = (unsafe { checked_directional_effect(kind) }) else { return 0; };
     // The flash belongs to the packet, even if the model load is cancelled.
     if kind == 75 {
         crate::cl_entities::projectile_light(alloc_light(0), &packet.origin, now, None);
@@ -320,8 +440,7 @@ extern "C" fn try_read_shot<'a>(
             drop.scale = packet.health;
             drop.effect_flags = 2; // HWEX_COLLIDE
             let rain = |motion: &ExplosionMotion| {
-                let slot = alloc_explosion(model).publish_shot(motion, Some(HWCL_UpdateShot), 0.0, 2); // rt_blood
-                muzzle(kind, slot);
+                alloc_explosion(model).publish_shot(motion, Some(HWCL_UpdateShot), 0.0, 2, kind, muzzle); // rt_blood
             };
             rain(&drop);
             if packet.health > 90 {
@@ -381,8 +500,7 @@ extern "C" fn try_read_shot<'a>(
             _ if trail != 0 => Some(HWCL_UpdateShot),
             _ => None,
         };
-        core = slot.publish_shot(&shot, think, data, trail);
-        muzzle(kind, core);
+        core = slot.publish_shot(&shot, think, data, trail, kind, muzzle);
     }
     0
 }
@@ -520,27 +638,12 @@ fn bone_velocity(ghost: bool, draw: extern "C" fn() -> i32) -> Vec3 {
 const BONE_SHARD: i32 = 8;
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadBoneHit"]
-extern "C" fn try_read_bone_hit(
-    kind: i32, point: extern "C" fn(&mut Vec3) -> i32,
-    byte: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-    now: f64,
+fn try_bone_hit(
+    kind: i32, mut pos: Vec3, direction: Vec3, count: i32, now: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    // Power leads with a ghost count. Ricochet ends with a particle count.
-    let power = kind == 35;
-    let mut pos = [0.0; 3];
-    let mut count = if power { byte() } else { 0 };
-    if count < 0 || point(&mut pos) == 0 { return 0; }
-    let mut direction = [0.0; 3];
-    if power {
-        if point(&mut direction) == 0 { return 0; }
-    } else {
-        count = byte();
-        if count < 0 { return 0; }
-    }
     mark_impact(&pos, kind, 0, 0);
     bone_particles(&pos, kind, count, draw());
-    if !power {
+    if kind == 67 {
         // The ricochet roll follows the particle palette draw.
         let id = effect_sound(kind, 0, || draw());
         return if id < 0 { 0 } else { hw_sound(0, id, &mut pos) };
@@ -650,18 +753,17 @@ fn try_impact_chunks(
     })
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_TryReadChunks"]
-extern "C" fn try_read_chunks(
-    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+unsafe fn try_read_chunks(
+    kind: i32,
     now: f64, unit: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    let mut pos = [0.0; 3];
-    let mut source = [0.0; 3];
-    if point(&mut pos) == 0 || point(&mut source) == 0 {
-        return 0;
-    }
-    let material = byte();
+    // SAFETY: both points and the material precede all debris callbacks.
+    let Some(pos) = (unsafe { checked_point() }) else { return 0; };
+    let Some(source) = (unsafe { checked_point() }) else { return 0; };
+    let material = unsafe { byte() };
     if material < 0 { return 0; }
     use crate::cl_debris::ChunkScale;
     let volume = kind == 41; // HWTE_CHUNK2
@@ -669,7 +771,8 @@ extern "C" fn try_read_chunks(
         let (count, scale) = chunk_volume(&source);
         (count, ChunkScale::Volume(scale))
     } else {
-        let count = byte();
+        // SAFETY: directed chunks append a count on the same cursor.
+        let count = unsafe { byte() };
         (count, ChunkScale::hw_directed(count))
     };
     if count <= 0 { return 0; }
@@ -947,11 +1050,18 @@ impl ExplosionSlot {
     #[cfg(feature = "cl_entities")]
     fn publish_shot(
         self, motion: &ExplosionMotion, update: Option<ExplosionUpdate>, data: f32, trail: i32,
+        kind: i32, muzzle: MuzzleShot,
     ) -> *mut ExplosionRecord {
         let slot = self.0;
         self.publish(motion, update, data);
-        // SAFETY: publication cannot allocate. Finish the shot before muzzle tracking.
-        unsafe { (*slot).trail = trail };
+        // SAFETY: both allocators return a slot in EXPLOSIONS. Publication
+        // cannot recycle it. Copy the generation before entering the host.
+        let (index, generation) = unsafe {
+            (*slot).trail = trail;
+            let index = slot.offset_from((&raw mut EXPLOSIONS).cast::<ExplosionRecord>()) as usize;
+            (index, EXPLOSION_GEN[index])
+        };
+        muzzle(kind, index as i32, generation, slot);
         slot
     }
 }
@@ -1194,15 +1304,16 @@ struct DirectionalEffect {
     health: i32,
 }
 
-// The host checks msg_badread after the complete layout. In particular,
+// Check msg_badread after the complete layout. In particular,
 // -1 is a valid signed distance or lightning speed, not a failure marker.
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-fn checked_directional_effect(
-    kind: i32, point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
-    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-) -> Option<DirectionalEffect> {
-    let mut origin = [0.0; 3];
-    point(&mut origin);
+unsafe fn checked_directional_effect(kind: i32) -> Option<DirectionalEffect> {
+    // SAFETY: no callbacks run while consuming the common prefix and suffix.
+    let origin = unsafe { message_point() };
+    let byte = || unsafe { crate::msg_io::MSG_ReadByte() };
+    let short = || unsafe { crate::msg_io::MSG_ReadShort() };
     let mut effect = DirectionalEffect {
         origin, yaw: byte(), pitch: byte(), force: 0, style: 0,
         distance: 0, speed: 0, length: 0, health: 0,
@@ -1219,17 +1330,15 @@ fn checked_directional_effect(
             if kind == 69 { effect.health = byte(); }
         }
     }
-    (read_ok() != 0).then_some(effect)
+    (unsafe { msg_badread } == 0).then_some(effect)
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadPurifyImpact"]
-extern "C" fn try_read_purify_impact(
-    point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
-    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    now: f64,
-) -> i32 {
-    let Some(mut packet) = checked_directional_effect(58, point, byte, short, read_ok) else { return 0; };
+unsafe fn try_read_purify_impact(now: f64) -> i32 {
+    // SAFETY: decode the complete directional layout before host calls.
+    let Some(mut packet) = (unsafe { checked_directional_effect(58) }) else { return 0; };
     let mut end = [0.0; 3];
     effect_endpoint(&packet.origin, packet.yaw, packet.pitch, packet.distance, &mut end);
     mark_impact(&end, 58, 0, 0);
@@ -1269,15 +1378,16 @@ fn try_lit_impact(
     })
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadExplosionLine"]
-extern "C" fn try_read_explosion_line(
-    point: extern "C" fn(&mut Vec3) -> i32, normalize: extern "C" fn(&mut Vec3) -> f32,
+unsafe fn try_read_explosion_line(
+    normalize: extern "C" fn(&mut Vec3) -> f32,
     now: f64, draw: extern "C" fn() -> i32, unit: f64,
 ) -> i32 {
-    let mut start = [0.0; 3];
-    let mut end = [0.0; 3];
-    if point(&mut start) == 0 || point(&mut end) == 0 { return 0; }
+    // SAFETY: finish both endpoints before normalization or model lookup.
+    let Some(start) = (unsafe { checked_point() }) else { return 0; };
+    let Some(end) = (unsafe { checked_point() }) else { return 0; };
     let midpoint: Vec3 = core::array::from_fn(|i| (start[i] + end[i]) * 0.5);
     let mut step = core::array::from_fn(|i| midpoint[i] - start[i]);
     // The engine uses separate fast reciprocal and length approximations.
@@ -1574,12 +1684,7 @@ fn puff_tick(now: f64, dt: f64, period: i32) -> bool {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadRavenSmoke"]
-extern "C" fn try_read_raven_smoke(
-    kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-) -> i32 {
-    let mut origin = [0.0; 3];
-    if point(&mut origin) == 0 { return 0; }
+fn try_raven_smoke(kind: i32, now: f64, mut origin: Vec3) -> i32 {
     let dying = kind == 38; // HWTE_HWRAVENDIE
     let white = match hw_models::lookup(5) {
         Ok(model) => model,
@@ -1613,20 +1718,17 @@ extern "C" fn try_read_raven_smoke(
     hw_sound(1, if dying { 8 } else { 9 }, &mut origin)
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadEmitter"]
-extern "C" fn try_read_emitter(
-    kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    distance: extern "C" fn() -> i32, duration: extern "C" fn() -> f32,
-    read_ok: extern "C" fn() -> i32,
-) -> i32 {
-    let mut pos = [0.0; 3];
-    if point(&mut pos) == 0 { return 0; }
+unsafe fn try_read_emitter(kind: i32, now: f64) -> i32 {
+    // SAFETY: the position and parameter are read from one live packet.
+    let Some(mut pos) = (unsafe { checked_point() }) else { return 0; };
     let meteor = kind == 61;
     // Negative distances and durations are valid, including the read
     // sentinel. Only the protocol reader can distinguish a short packet.
-    let parameter = if meteor { distance() as f32 } else { duration() };
-    if read_ok() == 0 { return 0; }
+    let parameter = unsafe { if meteor { crate::msg_io::MSG_ReadLong() as f32 } else { coord() } };
+    if unsafe { msg_badread != 0 } { return 0; }
     let status = with_model(if meteor { 65 } else { 63 }, |model| {
         let mut emitter = ExplosionMotion { origin: pos, ..Default::default() };
         if meteor {
@@ -1704,21 +1806,63 @@ fn mark_impact(_pos: &Vec3, _kind: i32, _variant: i32, _material: i32) {
     });
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-fn read_marked_impact(kind: i32, point: extern "C" fn(&mut Vec3) -> i32) -> Option<Vec3> {
-    let mut pos = [0.0; 3];
-    if point(&mut pos) == 0 { return None; }
-    // One mark per complete impact, independent of model availability or sprite budget.
-    mark_impact(&pos, kind, 0, 0);
-    Some(pos)
+unsafe fn try_read_fixed_hit(
+    kind: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
+) -> i32 {
+    // SAFETY: read only the selected packet. Finish the entire layout before
+    // any mark, random draw, model lookup or mixer callback.
+    let point = || unsafe { message_point() };
+    let field = || unsafe { byte() };
+    let failed = || unsafe { msg_badread != 0 };
+
+    // Bone power leads with a ghost count or hit variant. Ricochet and ice
+    // put their byte after the position. Zero and 255 are both valid.
+    let prefix = if matches!(kind, 35 | 36) { field() } else { 0 };
+    if prefix < 0 { return 0; }
+    let pos = point();
+    if failed() { return 0; }
+    match kind {
+        35 => {
+            let direction = point();
+            if failed() { return 0; }
+            try_bone_hit(kind, pos, direction, prefix, now, draw)
+        }
+        67 => {
+            let count = field();
+            if count < 0 { return 0; }
+            try_bone_hit(kind, pos, [0.0; 3], count, now, draw)
+        }
+        36 | 42 => {
+            let variant = if kind == 36 { prefix } else { field() };
+            if variant < 0 { return 0; }
+            try_hit_layers(kind, pos, variant, now, dt, draw)
+        }
+        40 => {
+            let direction = point();
+            if failed() { return 0; }
+            let (material, damage) = (field(), field());
+            if failed() { return 0; }
+            try_crossbow_hit(pos, direction, material, damage, now, draw)
+        }
+        38 | 39 => try_raven_smoke(kind, now, pos),
+        _ => {
+            // One mark per complete impact, even if its model is missing.
+            mark_impact(&pos, kind, 0, 0);
+            match kind {
+                33 | 47 | 51 => try_point_impact(kind, now, pos),
+                37 | 52 | 53 | 56 | 63 | 64 => try_blast_impact(kind, now, dt, pos, draw),
+                66 => try_flame_impact(now, dt, pos, draw),
+                _ => unreachable!(),
+            }
+        }
+    }
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryPointImpact"]
-extern "C" fn try_point_impact(
-    kind: i32, now: f64, point: extern "C" fn(&mut Vec3) -> i32,
-) -> i32 {
-    let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
+fn try_point_impact(kind: i32, now: f64, mut pos: Vec3) -> i32 {
     if kind == 33 {
         // Raven uses the grenade origin as both position and direction.
         let origin = &raw mut pos;
@@ -1761,31 +1905,10 @@ fn spinning_flash(ex: &mut ExplosionMotion, spin: f32) {
     ex.light = 128;
 }
 
-// Bone sends its hit byte first; ice sends it after the position.
-// Keep all 256 variants distinct from MSG_ReadByte's failure sentinel.
 #[cfg(feature = "cl_hw_serverdata")]
-fn read_hit_variant(
-    kind: i32, pos: &mut Vec3, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
+fn try_hit_layers(
+    kind: i32, mut pos: Vec3, variant: i32, now: f64, dt: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    match kind {
-        36 => {
-            let hit = byte();
-            if hit < 0 || point(pos) == 0 { -1 } else { hit }
-        }
-        42 if point(pos) != 0 => byte(),
-        _ => -1,
-    }
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadHitLayers"]
-extern "C" fn try_read_hit_layers(
-    kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    draw: extern "C" fn() -> i32,
-) -> i32 {
-    let mut pos = [0.0; 3];
-    let variant = read_hit_variant(kind, &mut pos, point, byte);
-    if variant < 0 { return 0; }
     mark_impact(&pos, kind, variant, 0);
     let id = match kind {
         36 => 5, // bone smoke
@@ -1816,17 +1939,9 @@ extern "C" fn try_read_hit_layers(
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadCrossbowHit"]
-extern "C" fn try_read_crossbow_hit(
-    point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    now: f64, draw: extern "C" fn() -> i32,
+fn try_crossbow_hit(
+    pos: Vec3, direction: Vec3, material: i32, damage: i32, now: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    let mut pos = [0.0; 3];
-    let mut direction = [0.0; 3];
-    if point(&mut pos) == 0 || point(&mut direction) == 0 { return 0; }
-    let material = byte();
-    let damage = byte();
-    if material < 0 || damage < 0 { return 0; }
     mark_impact(&pos, 40, damage, material);
     // HW impacts use libm, not the fast square-root estimate used by H2 beams.
     use crate::orientation::{angles, horizontal_root, whole};
@@ -1868,19 +1983,17 @@ fn init_flash(ex: &mut ExplosionMotion, pos: &Vec3, now: f64, animation: i32) {
     ex.end = now + 2.0;
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadMissileFlash"]
-extern "C" fn try_read_missile_flash(
-    now: f64, point: extern "C" fn(&mut Vec3) -> i32, coord: extern "C" fn() -> f32,
-    read_ok: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
-) -> i32 {
-    let mut pos = [0.0; 3];
-    if point(&mut pos) == 0 { return 0; }
+unsafe fn try_read_missile_flash(now: f64, draw: extern "C" fn() -> i32) -> i32 {
+    // SAFETY: finish the packet before consuming any random draws.
+    let Some(pos) = (unsafe { checked_point() }) else { return 0; };
     // Pitch and yaw use signed coordinates, not byte angles.
     let mut angles = [0.0; 3];
     for angle in &mut angles[..2] {
-        *angle = coord();
-        if read_ok() == 0 { return 0; }
+        *angle = unsafe { coord() };
+        if unsafe { msg_badread != 0 } { return 0; }
     }
     // Even a failed load consumes roll, but only a live flash draws spin and scale.
     angles[2] = (draw() % 360) as f32;
@@ -1894,18 +2007,18 @@ extern "C" fn try_read_missile_flash(
     })
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadTeleport"]
-extern "C" fn try_read_teleport(
-    now: f64, skin_count: i32, point: extern "C" fn(&mut Vec3) -> i32, short: extern "C" fn() -> i32,
-    read_ok: extern "C" fn() -> i32, draw: extern "C" fn() -> i32,
+unsafe fn try_read_teleport(
+    now: f64, skin_count: i32, draw: extern "C" fn() -> i32,
     sincos_deg: extern "C" fn(f32, &mut f32, &mut f32),
 ) -> i32 {
-    let mut pos = [0.0; 3];
-    if point(&mut pos) == 0 { return 0; }
-    let skin = short();
+    // SAFETY: both fields precede playback and model lookup.
+    let Some(mut pos) = (unsafe { checked_point() }) else { return 0; };
+    let skin = unsafe { short() };
     // A complete -1 skin falls back to skin zero; a short read emits nothing.
-    if read_ok() == 0 { return 0; }
+    if unsafe { msg_badread != 0 } { return 0; }
     let status = hw_sound(0, effect_sound(49, 0, || draw()), &mut pos);
     if status != 0 { return status; }
 
@@ -2056,12 +2169,9 @@ fn blast_budget(kind: i32, dt: f64) -> BlastBudget {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadBlastImpact"]
-extern "C" fn try_read_blast_impact(
-    kind: i32, now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    draw: extern "C" fn() -> i32,
+fn try_blast_impact(
+    kind: i32, now: f64, dt: f64, mut pos: Vec3, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    let Some(mut pos) = read_marked_impact(kind, point) else { return 0; };
     let budget = blast_budget(kind, dt);
     if kind == 56 {
         let status = try_lit_impact(61, &pos, now);
@@ -2081,14 +2191,46 @@ extern "C" fn try_read_blast_impact(
     hw_sound(0, budget.sound, &mut pos)
 }
 
-/// # Safety
-/// The client owns an occupied record with a live renderer model. The
-/// collision probe must not recycle the slot or invalidate the model.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_StepExplosion"]
-unsafe extern "C" fn step_explosion(
-    slot: &mut ExplosionRecord, now: f64, dt: f64,
-    empty: extern "C" fn(&mut Vec3) -> i32,
+#[repr(C)]
+struct ExplosionFrame {
+    record: *mut ExplosionRecord,
+    index: i32,
+    generation: u32,
+    frame: i32,
+}
+
+/// # Safety
+/// The client owns the live pool and models. The collision probe cannot
+/// recycle a slot. Resume at the next index after C finishes this frame.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_NextExplosion"]
+unsafe extern "C" fn next_explosion(
+    first: usize, now: f64, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
+) -> ExplosionFrame {
+    // Scan lazily: think may populate later slots or replace earlier ones.
+    for index in first..EXPLOSION_COUNT {
+        // SAFETY: both arrays have this length. No slot borrow survives
+        // the step or crosses the caller's think and renderer callbacks.
+        unsafe {
+            let record = &raw mut EXPLOSIONS[index];
+            if (*record).model.is_null() { continue; }
+            let frame = step_explosion(&mut *record, now, dt, empty);
+            if frame >= 0 {
+                return ExplosionFrame {
+                    record, index: index as i32, generation: EXPLOSION_GEN[index], frame,
+                };
+            }
+        }
+    }
+    ExplosionFrame { record: ptr::null_mut(), index: 0, generation: 0, frame: -1 }
+}
+
+/// # Safety
+/// The occupied slot's model must remain live through the collision probe.
+#[cfg(feature = "cl_hw_serverdata")]
+unsafe fn step_explosion(
+    slot: &mut ExplosionRecord, now: f64, dt: f64, empty: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
     const ROTATE: i32 = 1;
     const COLLIDE: i32 = 2;
@@ -2207,25 +2349,25 @@ fn flame_pair(
     })
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[export_name = "HWCL_TryReadFlames"]
-extern "C" fn try_read_flames<'a>(
-    kind: i32, point: extern "C" fn(&mut Vec3) -> i32, byte: extern "C" fn() -> i32,
-    long: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+unsafe fn try_read_flames<'a>(
+    kind: i32,
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     alloc_light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light, draw: extern "C" fn() -> i32,
     now: f64,
     empty: extern "C" fn(&mut Vec3) -> i32,
 ) -> i32 {
-    let mut origin = [0.0; 3];
-    if point(&mut origin) == 0 { return 0; }
-    let (yaw, pitch, count) = (byte(), byte(), byte());
+    // SAFETY: the complete flame layout precedes all renderer callbacks.
+    let Some(origin) = (unsafe { checked_point() }) else { return 0; };
+    let (yaw, pitch, count) = unsafe { (byte(), byte(), byte()) };
     if count < 0 { return 0; }
     let mut delta = [0.0; 3];
     let basis = if kind == 68 { // HWTE_POWERFLAME
-        let server_time = long();
+        let server_time = unsafe { crate::msg_io::MSG_ReadLong() };
         // All signed phases are valid, including the reader's -1 sentinel.
-        if read_ok() == 0 { return 0; }
+        if unsafe { msg_badread != 0 } { return 0; }
         let mut angles = [0.0; 3];
         flame_step(&origin, yaw, pitch, &mut delta, Some(&mut angles));
         let mut basis = FlameBasis { right: [0.0; 3], up: [0.0; 3], server_time };
@@ -2266,12 +2408,7 @@ fn impact_budget(dt: f64) -> i32 {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadFlameImpact"]
-extern "C" fn try_read_flame_impact(
-    now: f64, dt: f64, point: extern "C" fn(&mut Vec3) -> i32,
-    draw: extern "C" fn() -> i32,
-) -> i32 {
-    let Some(mut pos) = read_marked_impact(66, point) else { return 0; };
+fn try_flame_impact(now: f64, dt: f64, mut pos: Vec3, draw: extern "C" fn() -> i32) -> i32 {
     // A missing model skips all sprite draws, but not the impact sound.
     let status = with_framed_model(73, |model, frames| {
         let mut sprite = ExplosionMotion {
@@ -2337,17 +2474,121 @@ struct ExplosionRecord {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "hwcl_explosions"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_explosions")]
 // SAFETY: zero motion and bookkeeping, null model and absent update are a free slot.
 static mut EXPLOSIONS: [ExplosionRecord; EXPLOSION_COUNT] = unsafe { core::mem::zeroed() };
 
 // Generations and the developer trace total persist across map changes.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "hwcl_explosion_gen"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_explosion_gen")]
 static mut EXPLOSION_GEN: [u32; EXPLOSION_COUNT] = [0; EXPLOSION_COUNT];
 
+/// A muzzle slide belongs to one allocation, not to the slot's next occupant.
+///
+/// # Safety
+/// Call on the client thread while the slot and its generation are stable.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "hwcl_tent_allocs"]
+#[export_name = "HWCL_TEntLive"]
+unsafe extern "C" fn tent_live(slot: i32, generation: u32) -> i32 {
+    let index = slot as usize;
+    if index >= EXPLOSION_COUNT { return 0; }
+    // SAFETY: the checked index addresses both arrays. Read just this slot;
+    // no reference to the pool escapes or spans a callback.
+    unsafe {
+        i32::from(EXPLOSION_GEN[index] == generation && !EXPLOSIONS[index].model.is_null())
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct ExplosionList {
+    entries: *mut *mut ExplosionEntity,
+    count: *mut i32,
+    capacity: usize,
+    entity_bytes: usize,
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "engine_storage"))]
+use crate::cl_storage::RenderEntity as ExplosionEntity;
+
+// Common prefix of the two standalone C replay renderers. Their private
+// interpolation fields follow this prefix and survive repeat draws.
+#[cfg(all(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
+#[repr(C)]
+struct ExplosionEntity {
+    origin: Vec3,
+    angles: Vec3,
+    model: *mut u8,
+    frame: i32,
+    skin: i32,
+    drawflags: i32,
+    absolute_light: i32,
+    scale: i32,
+    colormap: *mut u8,
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(i32)]
+enum ExplosionDraw { Skip = 0, First = 1, Repeat = 2 }
+
+/// Finish a frame after the C think callback, which may have recycled its slot.
+///
+/// # Safety
+/// The client owns the pool exclusively. For a slid shot, pass its saved
+/// origin in a separate writable vector; receive the draw position in return.
+/// The list owns capacity initialized pointers and a disjoint count. The
+/// target is a separate writable renderer record of entity_bytes bytes.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_FinishExplosion"]
+unsafe extern "C" fn finish_explosion(
+    index: usize, generation: u32, now: f64, slide_origin: Option<&mut Vec3>,
+    entity: *mut ExplosionEntity, list: &ExplosionList, frame: i32, colormap: *mut u8,
+) -> ExplosionDraw {
+    // SAFETY: the client frame loop supplies a pool index. Reacquire the
+    // record only after checking ownership; no borrow spans the callback.
+    unsafe {
+        if EXPLOSION_GEN[index] != generation { return ExplosionDraw::Skip; }
+        let slot = &mut EXPLOSIONS[index];
+        // Even a delayed or retired shot must not retain its visual offset.
+        let motion = &mut slot.motion;
+        let drawn = motion.origin;
+        if let Some(origin) = slide_origin {
+            core::mem::swap(origin, &mut motion.origin);
+        }
+        // A full visible list defers the first draw, not the slide restore.
+        if motion.start > now || slot.model.is_null() {
+            return ExplosionDraw::Skip;
+        }
+        let entries = core::slice::from_raw_parts_mut(list.entries, list.capacity);
+        let first = slot.drawn == 0;
+        let published = crate::cl_visible::append(entries, &mut *list.count, || {
+            if first {
+                // Reset the previous tenant's interpolation state exactly once.
+                ptr::write_bytes(entity.cast::<u8>(), 0, list.entity_bytes);
+                slot.drawn = 1;
+            }
+            let ent = &mut *entity;
+            ent.origin = drawn;
+            ent.angles = motion.angles;
+            ent.model = slot.model;
+            ent.frame = frame;
+            ent.skin = motion.skin;
+            ent.drawflags = motion.flags;
+            ent.absolute_light = if motion.flags & 7 != 0 { motion.light } else { 0 }; // MLS_ABSLIGHT
+            ent.scale = motion.scale;
+            ent.colormap = colormap;
+            ptr::from_mut(ent)
+        });
+        match published {
+            None => ExplosionDraw::Skip,
+            Some(_) if first => ExplosionDraw::First,
+            Some(_) => ExplosionDraw::Repeat,
+        }
+    }
+}
+
+#[cfg(feature = "cl_hw_serverdata")]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_tent_allocs")]
 static mut TENT_ALLOCS: i32 = 0;
 
 /// # Safety
@@ -2441,7 +2682,7 @@ fn stream_layers(kind: i32) -> &'static [(i32, &'static core::ffi::CStr)] {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "hwcl_tent_streams"]
+#[cfg_attr(not(feature = "engine_storage"), export_name = "hwcl_tent_streams")]
 static mut TENT_STREAMS: i32 = 0;
 
 // Standalone packet replay records submissions instead of linking a renderer.
@@ -2514,14 +2755,14 @@ extern "C" fn replay_beam(
     result.err().unwrap_or(0)
 }
 
+/// # Safety
+/// The client owns the selected MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadGibs"]
-extern "C" fn try_read_gibs(
-    point: extern "C" fn(&mut Vec3), byte: extern "C" fn() -> i32,
-    short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
+unsafe fn try_read_gibs(
     now: f64, dt: f64, draw: extern "C" fn() -> i32,
 ) -> i32 {
-    let Some(mut packet) = checked_directional_effect(57, point, byte, short, read_ok) else { return 0; };
+    // SAFETY: decode the complete directional layout before host calls.
+    let Some(mut packet) = (unsafe { checked_directional_effect(57) }) else { return 0; };
     mark_impact(&packet.origin, 57, 0, FLESH);
     let mut piece = ExplosionMotion::default();
     for _ in 0..impact_budget(dt) {
@@ -2998,7 +3239,6 @@ mod live {
         fn rand() -> i32;
     }
     crate::vm_export!(CL_ParseTEnt, CL_TryParseTEnt, parse());
-    crate::vm_export!(CL_ParseTEntType, CL_TryParseTEntType, dispatch(wire: i32));
 
     /// # Safety
     /// As for `dispatch`, with the type byte still on the message cursor.
@@ -3012,7 +3252,7 @@ mod live {
     /// # Safety
     /// Own the active MSG cursor and client thread. Entity models, renderer,
     /// cached sounds and checked host callbacks must be live for this packet.
-    unsafe fn dispatch(wire: i32) -> VmResult<()> {
+    pub(super) unsafe fn dispatch(wire: i32) -> VmResult<()> {
         use Action::*;
         let mut e = Effect::default();
         // SAFETY: no callback can touch the packet until decode returns.
@@ -3120,6 +3360,15 @@ pub enum Action {
 }
 
 /// # Safety
+/// Same exclusive packet and reader contract as message_point.
+#[cfg(feature = "cl_hw_serverdata")]
+unsafe fn checked_point() -> Option<Vec3> {
+    // SAFETY: inspect the cursor immediately after all three coordinates.
+    let point = unsafe { message_point() };
+    (unsafe { msg_badread } == 0).then_some(point)
+}
+
+/// # Safety
 /// Own the active MSG reader and its packet until all three fields are read.
 unsafe fn message_point() -> Vec3 {
     // SAFETY: each coordinate checks the selected packet before advancing.
@@ -3131,8 +3380,7 @@ unsafe fn message_point() -> Vec3 {
 /// # Safety
 /// The client parser owns the active MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadBeam"]
-unsafe extern "C" fn try_read_beam(
+unsafe fn try_read_beam(
     kind: i32, has_world: i32, draw: extern "C" fn() -> i32, now: f64,
 ) -> i32 {
     // SAFETY: no host callbacks run until the endpoint list is complete.
@@ -3221,8 +3469,7 @@ fn read_impact(
 /// Own the MSG cursor and packet on the renderer thread with live particle
 /// and decal pools. The mixer must not retain the local position.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_TryReadImpact"]
-unsafe extern "C" fn try_read_impact(kind: i32) -> i32 {
+unsafe fn try_read_impact(kind: i32) -> i32 {
     let mut pos = [0.0; 3];
     // SAFETY: decode synchronously on the same cursor as the type byte.
     let count = read_impact(kind, &mut pos, Some(|| unsafe { byte() }), |out| unsafe {

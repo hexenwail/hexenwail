@@ -1536,12 +1536,12 @@ static float VectorNormalize (float *v)
 }
 typedef struct qmodel_s { char name[64]; int numframes; } qmodel_t;
 typedef struct {
-	vec3_t origin, angles, msg_origins[2];
+	vec3_t origin, angles;
 	qmodel_t *model;
 	int frame, skinnum, drawflags, abslight, scale;
 	unsigned char *colormap;
 	/* what cl_hw.c's HWCL_CopyEntity writes */
-	vec3_t msg_angles[2];
+	vec3_t msg_origins[2], msg_angles[2];
 	double msgtime;
 	qboolean forcelink;
 	int effects;
@@ -1840,6 +1840,11 @@ static hwcl_explosion_t *Flyer (float x)
 	return ex;
 }
 static int SlotOf (const hwcl_explosion_t *ex) { return (int)(ex - hwcl_explosions); }
+static void PublishFlyer (int type, hwcl_explosion_t *ex)
+{
+	int slot = SlotOf (ex);
+	HWCL_TEntMuzzle (type, slot, hwcl_explosion_gen[slot], ex);
+}
 static mzslide_t *TSlot (int slot)
 {
 	int i;
@@ -1876,7 +1881,7 @@ static void TReset (void)
 /* a temp entity of type te in ex, judged ours and sliding by the next frame */
 static mzslide_t *Slide (hwcl_explosion_t *ex, int te)
 {
-	HWCL_TEntMuzzle (te, ex);
+	PublishFlyer (te, ex);
 	CL_Muzzle_ApplyEffects ();
 	return TSlot (SlotOf (ex));
 }
@@ -1889,7 +1894,6 @@ static void TempEntities (void)
 	unsigned int		gen;
 	int			slot;
 
-	(void) hwcl_tent_streams;
 	cl.time = 10;
 
 	/* the gate */
@@ -1897,7 +1901,7 @@ static void TempEntities (void)
 	cl_muzzle_hw.integer = 0;
 	ex = Flyer (0);
 	slot = SlotOf (ex);
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	Check (mz_count == 0, "cl_muzzle_hw 0: a temp entity makes no slide");
 	TFrame (0.01);
 	Check (Near (hwcl_explosion_ents[slot].origin, 10, 0, 0) && Near (ex->origin, 10, 0, 0),
@@ -1907,25 +1911,25 @@ static void TempEntities (void)
 	TReset ();
 	ex = Flyer (0);
 	slot = SlotOf (ex);
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	m = TSlot (slot);
 	Check (m && m->state == MZ_PENDING && m->tentgen == hwcl_explosion_gen[slot] &&
 	       m->ent == &hwcl_explosion_ents[slot] && m->efftype == MZ_TE_AXE && !m->follower &&
 	       m->seen[0] == 0 && m->vel[0] == 1000 && m->effect < 0,
 	       "a temp-entity flyer: one pending slide on its explosion slot");
 	tail = Flyer (0);
-	HWCL_TEntMuzzle (70, tail);
+	PublishFlyer (70, tail);
 	mt = TSlot (SlotOf (tail));
 	Check (mt && mt->follower && mt->group == m->group, "the axe tail follows its blade");
 	other = Flyer (300);
-	HWCL_TEntMuzzle (70, other);
+	PublishFlyer (70, other);
 	other_tail = Flyer (305);
-	HWCL_TEntMuzzle (70, other_tail);
+	PublishFlyer (70, other_tail);
 	Check (TSlot (SlotOf (other)) && !TSlot (SlotOf (other))->follower &&
 	       TSlot (SlotOf (other))->group != m->group,
 	       "another player's blade in the same frame is a shot of its own");
 	ice = Flyer (0);
-	HWCL_TEntMuzzle (73, ice);
+	PublishFlyer (73, ice);
 	Check (TSlot (SlotOf (ice)) && !TSlot (SlotOf (ice))->follower, "another type is a shot of its own");
 
 	/* judged where the server put it, and slid by the update, not here */
@@ -1944,8 +1948,8 @@ static void TempEntities (void)
 	TReset ();
 	ex = Flyer (0);
 	tail = Flyer (0);
-	HWCL_TEntMuzzle (70, ex);
-	HWCL_TEntMuzzle (70, tail);
+	PublishFlyer (70, ex);
+	PublishFlyer (70, tail);
 	{
 		mzslide_t	swap = mz_slides[0];
 
@@ -1962,7 +1966,7 @@ static void TempEntities (void)
 	ex = Flyer (3);
 	slot = SlotOf (ex);
 	hwcl_explosion_ents[slot].origin[0] = 99;
-	HWCL_TEntMuzzle (72, ex);
+	PublishFlyer (72, ex);
 	CL_Muzzle_ApplyEffects ();
 	Check (Near (judged_at, 3, 0, 0), "a temp entity is judged where the server put it");
 
@@ -2015,7 +2019,7 @@ static void TempEntities (void)
 	gen = hwcl_explosion_gen[slot];
 	other = Flyer (0);
 	Check (other == ex, "the freed slot is reused");
-	HWCL_TEntMuzzle (73, other);
+	PublishFlyer (73, other);
 	Check (mz_count == 1 && TSlot (slot) && TSlot (slot)->tentgen == hwcl_explosion_gen[slot] &&
 	       TSlot (slot)->tentgen != gen && TSlot (slot)->state == MZ_PENDING &&
 	       TSlot (slot)->efftype == MZ_TE_ICESHOT,
@@ -2064,7 +2068,7 @@ static void TempEntities (void)
 	mz_hw_consumed = -1;
 	ex = Flyer (10);
 	slot = SlotOf (ex);
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	CL_Muzzle_ApplyEffects ();
 	m = TSlot (slot);
 	Check (m && m->state == MZ_SLIDING && !m->provisional && m->tip == stub_tip,
@@ -2078,7 +2082,7 @@ static void TempEntities (void)
 	slot = SlotOf (ex);
 	mz_attacktime = cl.time - 0.05;
 	mz_hw_consumed = -1;
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	CL_Muzzle_ApplyEffects ();
 	m = TSlot (slot);
 	m->provisional = true;
@@ -2097,7 +2101,7 @@ static void TempEntities (void)
 	ex = Flyer (0);
 	slot = SlotOf (ex);
 	judge_accept = 0;
-	HWCL_TEntMuzzle (70, ex);
+	PublishFlyer (70, ex);
 	CL_Muzzle_ApplyEffects ();
 	TFrame (0.01);
 	Check (mz_count == 0 && Near (hwcl_explosion_ents[slot].origin, 10, 0, 0), "rejected: drawn where it flies");
@@ -2977,7 +2981,7 @@ RUNTIME_FUNCS = ("MZ_Free", "MZ_FarFlyer", "MZ_Find", "MZ_Alloc", "MZ_Name", "MZ
                  "CL_Muzzle_NewHWEntity", "MZ_EntParent", "MZ_DropWithChildren", "CL_Muzzle_HWEntities",
                  "CL_Muzzle_Apply", "MZ_HW_Reset", "CL_Muzzle_Clear", "CL_Muzzle_BeginFrame")
 # cl_hw_tent_fx.inc's pool and per-frame update, which the temp-entity slides
-# ride on, and cl_hw.c's HWCL_TEntLive.
+# ride on. The Rust archive checks whether the allocation is still live.
 TENT_FUNCS = ("HWCL_TEntMuzzle", "HWCL_UpdateTempEntities")
 JUDGE_FUNCS = ("MZ_EffectVelocity", "MZ_Inheritor", "MZ_Attach", "MZ_PrintHW", "MZ_Judge_Shot")
 
@@ -2990,7 +2994,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
     m2 = re.search(r"^typedef struct\n\{\n\tmzstate_t\tstate;.*?^\} mzslide_t;\n", mz, re.S | re.M)
     if not m1 or not m2:
         raise ValueError("mzstate_t / mzslide_t not found in cl_muzzle.c")
-    t1 = re.search(r"^typedef struct hwcl_explosion_s hwcl_explosion_t;\n.*?^static int\thwcl_tent_linked;\n",
+    t1 = re.search(r"^typedef struct hwcl_explosion_s hwcl_explosion_t;\n.*?^extern int HWCL_FinishExplosion \([^;]+;\n",
                    fx, re.S | re.M)
     if not t1:
         raise ValueError("hwcl_explosion_t and its pool not found in cl_hw_tent_fx.inc")
@@ -3013,7 +3017,9 @@ def runtime_source(mz, fx, hw, mzh, proj):
     out += "".join(re.findall(r"^static\s+(?:int|double|mz_track_t|entity_t)\s+mz_pool\w*\b.*\n", mz, re.M))
     out += RUNTIME_STUBS
     out += ENT_STUBS + (ROOT / "engine/hexen2/cl_hw_entities.h").read_text() + ENT_STUBS_2
-    out += function_body(hw, "HWCL_TEntLive") + "\n"
+    out += "extern qboolean HWCL_TEntLive (int slot, unsigned int gen);\n"
+    out += "extern unsigned int hwcl_explosion_gen[HWCL_MAX_EXPLOSIONS];\n"
+    out += "extern hwcl_explosion_t hwcl_explosions[HWCL_MAX_EXPLOSIONS];\n"
     out += "static void MZ_Judge_Shot (mzslide_t *m, const vec3_t org);\n"
     for fn in RUNTIME_FUNCS:
         out += function_body(mz, fn) + "\n"
@@ -3026,7 +3032,7 @@ def runtime_source(mz, fx, hw, mzh, proj):
             body = body.replace("MZ_Judge_Shot (", "MZ_Judge_Shot_Real (", 1)
         out += body + "\n"
     out += re.search(r"^extern void HWCL_ResolvePackedModels \([^;]+;\n", hw, re.M).group(0)
-    for fn in ("HWCL_PackedModels", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity"):
+    for fn in ("HWCL_PackedModels", "HWCL_PrepareFlyer", "HWCL_LinkPackedProjectiles", "HWCL_CopyEntity"):
         out += function_body(hw, fn) + "\n"
     return out
 
@@ -3126,7 +3132,7 @@ def source_checks(s):
                 or "return hwcl_netchan.incoming_acknowledged;" not in function_body(hw, "HWCL_IncomingAcknowledged"):
             errs.append("cl_hw.c's netchan accessors must return the netchan's own sequence numbers")
         # slice 2: the temp entities
-        fx, te, mth = s["tentfx"], s["tent"], s["math"]
+        te, mth = s["tent"], s["math"]
         hwte = dict((k, int(v)) for k, v in re.findall(r"\bHWTE_(\w+) = (\d+)", te))
         mzte = dict((k, int(v)) for k, v in re.findall(r"#define MZ_TE_(\w+)\s+MZ_HW_TENT \((\d+)\)", mth))
         if set(mzte) != set(TE_SLID):
@@ -3135,16 +3141,12 @@ def source_checks(s):
         for k, v in mzte.items():
             if hwte.get(k) != v:
                 errs.append("MZ_TE_%s is %d but cl_hw_tent.inc's HWTE_%s is %r" % (k, v, k, hwte.get(k)))
-        tef = function_body(fx, "HWCL_TEntEffect")
-        for case in ("FIREWALL", "POWERFLAME", "CUBEBEAM", "LIGHTNINGEXPLODE"):
-            seg = re.search(r"\tcase HWTE_%s:.*?\n\t(?:case HWTE_|\})" % case, tef, re.S)
-            if seg and "HWCL_TEntMuzzle" in seg.group(0):
-                errs.append("TE_%s is a stream or burst, not a shot: no HWCL_TEntMuzzle" % case)
+        # hw_tent_test.c exercises muzzle isolation for every fixed type at runtime.
         if '#include "cl_muzzle.h"' not in hw:
             errs.append("cl_hw.c must include cl_muzzle.h for the temp-entity hooks")
         # slice 3: the pooled flyers
         link = function_body(hw, "HWCL_LinkPackedProjectiles")
-        if not 0 <= link.find("CL_Muzzle_HWPool (pooled, n);") < link.find("for (i = 0;"):
+        if not 0 <= link.find("CL_Muzzle_HWPool (pooled, n);") < link.find("HWCL_ProjectFlyers ("):
             errs.append("HWCL_LinkPackedProjectiles must hand the pool to cl_muzzle.c before drawing any of it")
         if "MZ_HW_Reset" in mz and "memset (mz_pool, 0, sizeof(mz_pool));" not in function_body(mz, "MZ_HW_Reset"):
             errs.append("MZ_HW_Reset must clear the pooled tracks")
@@ -3439,24 +3441,24 @@ MUTANTS = [
      "\tif (!cl_muzzle_hw.integer)\n\t\treturn;\n\tefftype = MZ_HW_TENT (type);\n",
      "\tefftype = MZ_HW_TENT (type);\n", 1),
     # slice 2, cl_hw.c and cl_hw_tent_fx.inc
-    ("HWCL_TEntLive ignores the allocation", "clhw",
-     "\t       hwcl_explosion_gen[slot] == gen && hwcl_explosions[slot].model != NULL;\n",
-     "\t       (hwcl_explosion_gen[slot] == gen || 1) && hwcl_explosions[slot].model != NULL;\n", 1),
+    ("muzzle slide checks the next allocation", "muzzle",
+     "\treturn HWCL_TEntLive (m->tent, m->tentgen);\n",
+     "\treturn HWCL_TEntLive (m->tent, m->tentgen + 1);\n", 1),
     ("skip the restore: the flyer flies on from where it was drawn", "tentfx",
-     "\t\t\tVectorCopy (real, ex->origin);\n", "", 1),
+     "slid ? slide_origin : NULL", "(slid && 0) ? slide_origin : NULL", 1),
     ("the restore writes into the slot's new tenant", "tentfx",
-     "\t\tif (slid && hwcl_explosion_gen[i] == gen)\n", "\t\tif (slid)\n", 1),
+     "HWCL_FinishExplosion (i, gen,", "HWCL_FinishExplosion (i, hwcl_explosion_gen[i],", 1),
     ("the entity drawn at the real origin", "tentfx",
-     "\t\tVectorCopy (slid ? drawn : ex->origin, ent->origin);\n", "\t\tVectorCopy ((slid && 0) ? drawn : ex->origin, ent->origin);\n", 1),
+     "\t\tHWCL_TENT_LINKED (ent);", "\t\tVectorCopy (ex->origin, ent->origin);\n\t\tHWCL_TENT_LINKED (ent);", 1),
     ("no slide in the temp-entity update", "tentfx",
      "\t\tslid = CL_Muzzle_HWTEntSlide (", "\t\tslid = 0 && CL_Muzzle_HWTEntSlide (", 1),
     ("the think trails from the real origin", "tentfx",
-     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, real);\n"
+     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, slide_origin);\n"
      "\t\tif (ex->frameFunc)\n\t\t\tex->frameFunc (ex);\n",
      "\t\tif (ex->frameFunc)\n\t\t\tex->frameFunc (ex);\n"
-     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, real);\n", 1),
+     "\t\tslid = CL_Muzzle_HWTEntSlide (i, gen, &hwcl_explosion_ents[i],\n\t\t\t\tex->origin, ex->oldorg, slide_origin);\n", 1),
     ("the hand-over passes the wrong allocation", "tentfx",
-     "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot],", "\tCL_Muzzle_NewHWTEnt (type, slot, hwcl_explosion_gen[slot] + 1,", 1),
+     "\tCL_Muzzle_NewHWTEnt (type, slot, gen,", "\tCL_Muzzle_NewHWTEnt (type, slot, gen + 1,", 1),
     # slice 3: the pooled flyers, cl_muzzle_math.h
     ("flip the type guess: type 1 the magic missile", "math",
      "\treturn MZ_HW_POOL (type & 15);\n", "\treturn MZ_HW_POOL (type == 1 ? 2 : type == 2 ? 1 : type & 15);\n", 1),
@@ -3558,7 +3560,7 @@ MUTANTS = [
     ("no slide for the packed missiles", "clhw",
      "CL_Muzzle_HWPoolSlide (entry, ent);", "if (entry >= hwcl_num_packed_missiles) CL_Muzzle_HWPoolSlide (entry, ent);", 1),
     ("particles at the decoded origin", "clhw",
-     "\t\t\tR_RunParticleEffect4 (ent->origin, 7,", "\t\t\tR_RunParticleEffect4 (hwcl_packed_missiles[entry].origin, 7,", 1),
+     "\t\tR_RunParticleEffect4 (ent->origin, 7,", "\t\tR_RunParticleEffect4 (hwcl_packed_missiles[entry].origin, 7,", 1),
     ("no new pool per message", "clhw",
      "&hwcl_num_packed_missiles, &hwcl_packed_serial);",
      "&hwcl_num_packed_missiles, &(unsigned int){0});", 1),

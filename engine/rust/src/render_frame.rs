@@ -123,9 +123,20 @@ pub extern "C" fn R_ProjectionFlip(mirror: c_int, horizontal: c_int, water: c_in
     }
 }
 
+/// # Safety
+/// The reflection pass exclusively owns the initialized pointer list and
+/// separate count. The viewer remains live through the reflected scene.
 #[no_mangle]
-pub extern "C" fn R_ReflectViewer(chase: c_int, model: c_int, nodraw: c_int, count: c_int, capacity: c_int) -> c_int {
-    (chase == 0 && model != 0 && nodraw == 0 && count < capacity) as c_int
+pub unsafe extern "C" fn R_ReflectViewer(
+    chase: c_int, model: c_int, nodraw: c_int, viewer: *mut u8,
+    visible: *mut *mut u8, count: &mut c_int, capacity: c_int,
+) {
+    // Chase already includes the viewer in the ordinary relink pass.
+    if chase == 0 && model != 0 && nodraw == 0 && capacity > 0 {
+        // SAFETY: the renderer supplies the complete list for this pass.
+        let list = unsafe { core::slice::from_raw_parts_mut(visible, capacity as usize) };
+        crate::cl_visible::append(list, count, || viewer);
+    }
 }
 
 /// # Safety

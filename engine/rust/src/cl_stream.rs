@@ -226,7 +226,7 @@ pub(crate) use draw::{beam, generated_stream, wire_stream};
 #[cfg(feature = "engine_storage")]
 mod draw {
     use super::*;
-    use crate::cl_storage::{cl, cl_entities, cl_numvisedicts, cl_visedicts, RenderEntity};
+    use crate::cl_storage::{cl, cl_entities, publish_temp_entity, RenderEntity};
 
     fn valid(entity: i32) -> bool {
         (entity as usize) < crate::server_client_h2::map::MAX_EDICTS as usize
@@ -423,31 +423,24 @@ mod draw {
         origin: Vec3,
         angles: Vec3,
     ) -> Option<*mut RenderEntity> {
-        // SAFETY: counters and disjoint arrays belong to this render pass.
-        // Check both bounds before touching either list. Avoid borrowing
-        // earlier stream entities whose pointers have already been published.
-        let (count, index) = unsafe { (cl_numvisedicts as usize, STREAM_ENTITY_COUNT as usize) };
-        let visible = unsafe { &mut *(&raw mut cl_visedicts) }.get_mut(count)?;
-        if index >= CAPACITY {
-            return None;
-        }
-        // SAFETY: index denotes the next unused slot, with valid zero state.
-        let e = unsafe { &mut STREAM_ENTITIES[index] };
-        unsafe { ptr::write_bytes(e, 0, 1) };
-        e.model = model;
-        e.colormap = colormap;
-        e.origin = origin;
-        e.angles = angles;
-        e.drawflags = ABSOLUTE;
-        e.absolute_light = 128;
-        let entity = ptr::from_mut(e);
-        *visible = entity;
-        // SAFETY: both indices were in range and no other writer ran.
+        // SAFETY: both pools and counters belong to this render pass. Only
+        // borrow the next unused stream entity, never a published slot.
         unsafe {
-            cl_numvisedicts += 1;
-            STREAM_ENTITY_COUNT += 1;
+            let index = STREAM_ENTITY_COUNT as usize;
+            if index >= CAPACITY { return None; }
+            publish_temp_entity(|| {
+                let e = &mut STREAM_ENTITIES[index];
+                ptr::write_bytes(e, 0, 1);
+                e.model = model;
+                e.colormap = colormap;
+                e.origin = origin;
+                e.angles = angles;
+                e.drawflags = ABSOLUTE;
+                e.absolute_light = 128;
+                STREAM_ENTITY_COUNT += 1;
+                ptr::from_mut(e)
+            })
         }
-        Some(entity)
     }
 
     /// # Safety
