@@ -565,26 +565,46 @@ fn color_components(packed: c_int) -> (c_int, c_int) {
     ((packed >> 4) & 15, packed & 15)
 }
 
+// Build from the terminator back so even INT_MIN needs no scratch copy.
+#[forbid(unsafe_code)]
+fn prepend_decimal(dst: &mut [u8], value: c_int) -> usize {
+    let mut start = dst.len();
+    let mut n = value.unsigned_abs();
+    loop {
+        start -= 1;
+        dst[start] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 { break; }
+    }
+    if value < 0 {
+        start -= 1;
+        dst[start] = b'-';
+    }
+    start
+}
+
 /// # Safety
-/// Run on the client thread with a fixed class or color key.
-unsafe fn set_info_number(key: &core::ffi::CStr, value: c_int) {
+/// Run on the client thread with a fixed class or color command prefix.
+unsafe fn set_info_number(prefix: &[u8], value: c_int) {
     // SAFETY: check the live channel before formatting each command.
     let message = unsafe { HWCL_ReliableMessage() };
     if message.is_null() { return; }
-    let mut line = [0; 40];
-    // SAFETY: the longest key and signed decimal each need at most 11 bytes.
-    unsafe {
-        q_snprintf(line.as_mut_ptr(), line.len(), c"setinfo \"%s\" \"%d\"".as_ptr(), key.as_ptr(), value);
-        crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr());
-    }
+    const END: usize = b"setinfo \"playerclass\" \"".len() + 11;
+    let mut line = [0u8; END + 2];
+    line[END] = b'"';
+    let digits = prepend_decimal(&mut line[..END], value);
+    let start = digits - prefix.len();
+    line[start..digits].copy_from_slice(prefix);
+    // SAFETY: the local command ends in a quote and NUL and survives both writes.
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line[start..].as_ptr().cast()) };
 }
 
 /// # Safety
 /// The client thread owns the current connection.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_SetPlayerClass(class: c_int) {
-    // SAFETY: the static key survives queue diagnostics.
-    unsafe { set_info_number(c"playerclass", class) };
+    // SAFETY: the client owns the current queue.
+    unsafe { set_info_number(b"setinfo \"playerclass\" \"", class) };
 }
 
 /// # Safety
@@ -594,8 +614,8 @@ pub unsafe extern "C" fn HWCL_SetColors(packed: c_int) {
     let (top, bottom) = color_components(packed);
     // SAFETY: reacquire the live queue for each ordered update.
     unsafe {
-        set_info_number(c"topcolor", top);
-        set_info_number(c"bottomcolor", bottom);
+        set_info_number(b"setinfo \"topcolor\" \"", top);
+        set_info_number(b"setinfo \"bottomcolor\" \"", bottom);
     }
 }
 
@@ -1165,19 +1185,24 @@ pub(crate) enum SignonStep {
 unsafe fn send_signon(
     message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int, offset: c_int,
 ) {
-    let format: &[u8] = match step {
-        SignonStep::SoundList => b"soundlist %d %d\0",
-        SignonStep::ModelList => b"modellist %d %d\0",
-        SignonStep::Prespawn => b"prespawn %d %d\0",
-        SignonStep::Begin => b"begin %d\0",
+    let prefix: &[u8] = match step {
+        SignonStep::SoundList => b"soundlist ",
+        SignonStep::ModelList => b"modellist ",
+        SignonStep::Prespawn => b"prespawn ",
+        SignonStep::Begin => b"begin ",
     };
-    let mut reply = [0; 40];
-    // SAFETY: even two signed 32-bit fields fit with the terminator. The
-    // stack buffer stays disjoint from the queue through both reservations.
-    unsafe {
-        q_snprintf(reply.as_mut_ptr(), reply.len(), format.as_ptr().cast(), server, offset);
-        crate::msg_io::MSG_WriteStringCmd(message, reply.as_ptr());
+    const END: usize = b"soundlist ".len() + 11 + 1 + 11;
+    let mut reply = [0u8; END + 1];
+    let mut end = END;
+    if !matches!(step, SignonStep::Begin) {
+        end = prepend_decimal(&mut reply[..end], offset) - 1;
+        reply[end] = b' ';
     }
+    let digits = prepend_decimal(&mut reply[..end], server);
+    let start = digits - prefix.len();
+    reply[start..digits].copy_from_slice(prefix);
+    // SAFETY: the final NUL is untouched and the stack command outlives submission.
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, reply[start..].as_ptr().cast()) };
 }
 
 // Only phase transitions update the plaque. List continuations use send_signon
