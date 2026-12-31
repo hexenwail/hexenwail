@@ -93,8 +93,8 @@ extern "C" {
     fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
     fn SCR_SetLoadingRetry(fmt: *const c_char, ...);
     fn SCR_LoadingTick();
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
 }
+use crate::libc_ffi::Sys_Error;
 
 static mut MY_DRIVER: c_int = 0;
 
