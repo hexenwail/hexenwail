@@ -201,7 +201,7 @@ int Host_TryDownloadProgress (const char *text, int *ended)
 #endif
 int Host_PacketError (int kind, const char *message)
 {
-	/* Disposition in cl_parse_h2.rs. Only fatal protocol errors exit here. */
+	/* packet_error::Disposition. Only fatal protocol errors exit here. */
 	if (kind == 2) Sys_Error ("%s", message);
 	Host_RecordFailure (kind == 3 ? HOST_END_GAME : HOST_ERROR, message);
 	return 1;

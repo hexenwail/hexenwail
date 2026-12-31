@@ -604,6 +604,17 @@ pub mod sv_ucmd_hw;
 // #1171: HexenWorld's operator console commands (hwsv only).
 #[cfg(feature = "sv_ccmds_hw")]
 pub mod sv_ccmds_hw;
+#[cfg(any(feature = "cl_parse_h2", feature = "cl_hw_serverdata"))]
+mod packet_error {
+    // Host_PacketError records recoverable exits until C regains control.
+    #[repr(i32)]
+    pub(crate) enum Disposition { Drop = 1, Fatal, EndGame }
+
+    extern "C" {
+        pub(crate) fn Host_PacketError(kind: Disposition, message: *const core::ffi::c_char) -> i32;
+    }
+}
+
 #[cfg(feature = "cl_hw_serverdata")]
 pub mod cl_hw_serverdata;
 #[cfg(feature = "cl_hw_serverdata")]

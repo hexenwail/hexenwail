@@ -609,18 +609,13 @@ static const char *HWCL_ServerAddress (void)
 
 static void HWCL_Handshake (qboolean start)
 {
-	int status;
-
 	if (start)
 	{
 		cls.state = ca_connected;
 		hwcl_state = hwcl_connecting;
 	}
-	status = HWCL_TryHandshake (&hwcl_handshake, realtime, start,
-			HWCL_ConnectInfo, HWCL_SendConnect, HWCL_ServerAddress);
-	if (status < 0)
-		Host_Error ("No HexenWorld response after 15 seconds; check server address, port and firewall");
-	Host_Propagate (status);
+	Host_Propagate (HWCL_TryHandshake (&hwcl_handshake, realtime, start,
+			HWCL_ConnectInfo, HWCL_SendConnect, HWCL_ServerAddress));
 }
 
 qboolean HWCL_Connect (const char *host)

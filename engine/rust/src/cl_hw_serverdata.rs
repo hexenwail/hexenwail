@@ -11,6 +11,7 @@ use core::ffi::{c_char, c_int};
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
+use crate::packet_error::{Disposition, Host_PacketError};
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -539,7 +540,7 @@ fn handshake_step(state: &mut Handshake, now: f64, start: c_int) -> c_int {
     state.attempts
 }
 
-/// Return -1 for timeout, otherwise the checked host status.
+/// Return the checked host status for expiry, send and loading notices.
 ///
 /// # Safety
 /// The client thread owns the handshake. The non-exiting info getter returns
@@ -555,7 +556,14 @@ pub unsafe extern "C" fn HWCL_TryHandshake(
 ) -> c_int {
     // SAFETY: release the handshake borrow before any checked host action.
     let attempt = unsafe { handshake_step(&mut *state, now, start) };
-    if attempt <= 0 { return attempt; }
+    if attempt < 0 {
+        // SAFETY: the host copies the static message before returning to Rust.
+        return unsafe {
+            Host_PacketError(Disposition::Drop,
+                c"No HexenWorld response after 15 seconds; check server address, port and firewall".as_ptr())
+        };
+    }
+    if attempt == 0 { return 0; }
     let mut text = [0; 112];
     // SAFETY: consume each address before another host call can overwrite
     // it. Both formats fit even with a full address and signed retry count.

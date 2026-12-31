@@ -58,7 +58,7 @@ typedef struct {
 	const char *name, *spectator;
 	int portals, playerclass, colors;
 } hwcl_connect_info_t;
-/* Negative: timed out. Otherwise a checked host status. */
+/* Checked host status, including handshake timeout. */
 int HWCL_TryHandshake (hwcl_handshake_t *state, double now, qboolean start,
 		hwcl_connect_info_t (*info)(void), void (*send_connect)(int, char *),
 		const char *(*address)(void));

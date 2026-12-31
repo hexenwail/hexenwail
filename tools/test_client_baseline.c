@@ -1580,15 +1580,20 @@ static int poll_handshake (hwcl_handshake_t *state, double now, int start)
 {
 	extern char retry_notice[112];
 	info_reads = sent_connect = 0;
-	diagnostic[0] = retry_notice[0] = 0;
+	failure[0] = diagnostic[0] = retry_notice[0] = 0;
 	int result = HWCL_TryHandshake (state, now, start, connect_info, send_connect, server_address);
 	assert (info_reads == sent_connect);
-	assert (result <= 0);
+	if (result) {
+		assert (result == 1 && !sent_connect && !diagnostic[0] && !retry_notice[0]);
+		assert (!strcmp (failure, "No HexenWorld response after 15 seconds; check server address, port and firewall"));
+		return -1;
+	}
+	assert (!failure[0]);
 	if (!sent_connect) {
 		assert (!diagnostic[0] && !retry_notice[0]);
-		return result;
+		return 0;
 	}
-	assert (!result && sent_connect == 1);
+	assert (sent_connect == 1);
 	assert (!strcmp (diagnostic, "Connecting to HexenWorld server 127.0.0.1:26950...\n"));
 	char expected[112] = {0};
 	if (!start) snprintf (expected, sizeof(expected), "Connecting to 127.0.0.1:26950... (retry %d)", state->attempts - 1);

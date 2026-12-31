@@ -658,11 +658,12 @@ unsafe fn render_model(index: i32, player: Option<&Presentation>) -> Model {
     }
 }
 
+use crate::packet_error::{Disposition, Host_PacketError};
+
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     #[link_name = "H2_ParseFields"] static F: Fields;
     static mut net_message: SizeBufC;
-    fn Host_PacketError(kind: Disposition, message: *const c_char) -> i32;
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     pub(crate) fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn Host_TryPacketDebug(text: *const c_char) -> i32;
@@ -3108,11 +3109,6 @@ unsafe fn advance(p: &mut Packet) -> Action {
     p.resume = unsafe { p.next() };
     p.resume
 }
-
-// Return a disposition to the checked boundary; no nonlocal exits run
-// across this frame, including on a malformed keepalive during precache.
-#[repr(i32)]
-enum Disposition { Drop = 1, Fatal, EndGame }
 
 /// # Safety
 /// Dispatch only a terminal error action on the client thread. The protocol,
