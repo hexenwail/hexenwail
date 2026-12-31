@@ -532,7 +532,7 @@ pub unsafe extern "C" fn TextEff_ChromeDrift(spin: f32, t: f64, out: *mut [f32; 
     unsafe { out.write(drift) };
 }
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 #[forbid(unsafe_code)]
 fn dot(a: Vec3, b: Vec3) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
