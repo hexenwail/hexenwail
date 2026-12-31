@@ -220,9 +220,7 @@ const PTR_ALIGN: usize = core::mem::align_of::<*mut c_void>();
 const LONG_SIZE: usize = core::mem::size_of::<c_long>();
 const LONG_ALIGN: usize = core::mem::align_of::<c_long>();
 
-const fn align_up(x: usize, align: usize) -> usize {
-    (x + align - 1) & !(align - 1)
-}
+use crate::align_up;
 
 // Pointer-width-derived, because the same archive is built for wasm32 where a
 // pointer and a long are four bytes; the ABI gate runs the same checks under

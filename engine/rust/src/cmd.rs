@@ -127,9 +127,7 @@ pub struct CmdAliasC {
 const PTR_SIZE: usize = core::mem::size_of::<*mut c_void>();
 const PTR_ALIGN: usize = core::mem::align_of::<*mut c_void>();
 
-const fn align_up(x: usize, align: usize) -> usize {
-    (x + align - 1) & !(align - 1)
-}
+use crate::align_up;
 
 // Derived from the pointer width rather than written down, because the same
 // archive is built for wasm32 where a pointer is four bytes; the ABI gate runs

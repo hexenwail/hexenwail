@@ -212,9 +212,7 @@ use crate::host_args::QuakeParmsC;
 const PTR_SIZE: usize = core::mem::size_of::<*mut c_void>();
 const PTR_ALIGN: usize = core::mem::align_of::<*mut c_void>();
 
-const fn align_up(x: usize, align: usize) -> usize {
-    (x + align - 1) & !(align - 1)
-}
+use crate::align_up;
 
 const _: () = {
     assert!(core::mem::offset_of!(MemBlockC, size) == 0);
