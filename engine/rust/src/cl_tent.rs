@@ -33,7 +33,6 @@ use crate::stream_kind as stream;
 // Payload bytes after the HW type. Shared H2 layouts and variable beams
 // bypass this table. Coordinates and shorts occupy two bytes, longs four.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "hwte_fixed_size"]
 static HW_FIXED_SIZE: [u8; 82] = {
     let mut sizes = [0; 82];
     sizes[2] = 1 + 6; // GUNSHOT: count, pos
@@ -88,25 +87,38 @@ static HW_FIXED_SIZE: [u8; 82] = {
     sizes
 };
 
+#[cfg(feature = "cl_hw_serverdata")]
+#[repr(C)]
+struct TentPlan {
+    route: i32,
+    size: i32,
+}
+
 // Only identical payloads can enter the H2 decoder. In particular HW gunshot
 // carries a count, tar uses the HW sound bank, and 33 is a grenade, not a pulse.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TEntRoute"]
-extern "C" fn tent_route(wire: i32) -> i32 {
+extern "C" fn tent_route(wire: i32, world_loaded: i32) -> TentPlan {
     // Negative routes select HW readers in cl_hw_tent.inc.
     const TABLE: i32 = -1;
     const IMPACT: i32 = -2;
     const BEAM: i32 = -3;
     const UNKNOWN: i32 = -4;
-    match wire {
+    const SKIP: i32 = -5;
+    let size = i32::from(HW_FIXED_SIZE.get(wire as usize).copied().unwrap_or(0));
+    let route = match wire {
         SPIKE | SUPER | EXPLODE | WIZ | KNIGHT | LIGHTNING1 | LIGHTNING2 | LIGHTNING3
         | LAVA_SPLASH | TELEPORT_SPLASH | stream::CHAIN..=stream::FAMINE => wire,
         62 => stream::SMALL,
         GUN | TAR | BLOOD | LIGHTNING_BLOOD => IMPACT,
         45 | 81 => BEAM,
-        _ if HW_FIXED_SIZE.get(wire as usize).copied().unwrap_or(0) != 0 => TABLE,
-        _ => UNKNOWN,
-    }
+        _ if size == 0 => UNKNOWN,
+        // Between serverdata and model loading there is no world to trace.
+        // Consume the fixed payload without spawning effects in the next map.
+        _ if world_loaded == 0 => SKIP,
+        _ => TABLE,
+    };
+    TentPlan { route, size }
 }
 
 const FLESH: i32 = 4;

@@ -539,6 +539,11 @@ extern int HWCL_TryPrecacheTEntSounds (void);
 extern int HWCL_TrySoundChan (int channel, int id, vec3_t pos);
 extern sfx_t *hwcl_tent_sfx[HWS_COUNT];
 
+static int fixed_size (int type)
+{
+	return HWCL_TEntRoute (type, true).size;
+}
+
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
 /* ------------------------------------------------------------------ */
@@ -1108,7 +1113,7 @@ static void test_effects (void)
 		entities_present = (r != 2);
 		for (i = 0; i < sizeof(spec) / sizeof(spec[0]); i++)
 		{
-			if (spec[i].type >= HWTE_COUNT || !hwte_fixed_size[spec[i].type])
+			if (spec[i].type >= HWTE_COUNT || !fixed_size (spec[i].type))
 				continue;
 			put_fixed (spec[i].type, spec[i].size, 5);
 			run_exact (spec[i].type, "effect reads its table size");
@@ -1611,7 +1616,7 @@ static void test_effects (void)
 			{
 				reset_world ();
 				state_bad_ent = stream_bad_ent = stream_calls = 0;
-				put_fixed (types[t], hwte_fixed_size[types[t]], bad_ents[b]);
+				put_fixed (types[t], fixed_size (types[t]), bad_ents[b]);
 				run_exact (types[t], "bad entity: payload consumed");
 				expect (state_bad_ent == 0, "no state lookup out of range", types[t]);
 				expect (stream_bad_ent == 0, "no stream keyed out of range", types[t]);
@@ -1624,7 +1629,7 @@ static void test_effects (void)
 			/* the positive control: a present entity makes streams */
 			reset_world ();
 			stream_calls = 0;
-			put_fixed (types[t], hwte_fixed_size[types[t]], 5);
+			put_fixed (types[t], fixed_size (types[t]), 5);
 			run_exact (types[t], "good entity");
 			expect (stream_calls > 0, "a present entity makes its streams", types[t]);
 		}
@@ -1874,7 +1879,7 @@ static void test_effects (void)
 	for (size_t j = 0; j < sizeof(directional) / sizeof(directional[0]); ++j)
 	{
 		int type = directional[j];
-		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
+		for (int bytes = 0; bytes < fixed_size (type); ++bytes)
 		{
 			reset_world ();
 			chunk_trail = -1;
@@ -2233,7 +2238,7 @@ static void test_effects (void)
 	{
 		int type = variant == 0 ? HWTE_LIGHTNING_HAMMER :
 				variant == 1 ? HWTE_SWORD_EXPLOSION : HWTE_LIGHTNINGEXPLODE;
-		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
+		for (int bytes = 0; bytes < fixed_size (type); ++bytes)
 		{
 			reset_world ();
 			state_calls = stream_calls = 0;
@@ -2275,7 +2280,7 @@ static void test_effects (void)
 		reset_world ();
 		expect (!HWCL_TryPrecacheTEntSounds (), "burst cancellation sound bank", type);
 		stream_calls = host_status = 0;
-		put_fixed (type, hwte_fixed_size[type], 5);
+		put_fixed (type, fixed_size (type), 5);
 		srand (42);
 		int draws = 1 + (model ? (variant == 2 ? 2 : 5) : 0);
 		for (n = 0; n < draws; ++n) (void)rand ();
@@ -2300,7 +2305,7 @@ static void test_effects (void)
 		stream_calls = 0;
 		entities_present = mode != 1;
 		models_missing = mode == 2;
-		put_fixed (type, hwte_fixed_size[type], 5);
+		put_fixed (type, fixed_size (type), 5);
 		srand (42);
 		run_exact (type, "lightning burst");
 		next = rand ();
@@ -2352,7 +2357,7 @@ static void test_effects (void)
 	for (i = 0; i < sizeof(blast_sounds) / sizeof(blast_sounds[0]); ++i)
 	{
 		int type = blast_sounds[i].type;
-		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
+		for (int bytes = 0; bytes < fixed_size (type); ++bytes)
 		{
 			reset_world ();
 			begin (type);
@@ -3614,7 +3619,7 @@ static void test_effects (void)
 	for (int meteor = 0; meteor <= 1; ++meteor)
 	{
 		int type = meteor ? HWTE_METEOR_CRUSH : HWTE_TELEPORT_LINGER;
-		for (int bytes = 0; bytes < hwte_fixed_size[type]; ++bytes)
+		for (int bytes = 0; bytes < fixed_size (type); ++bytes)
 		{
 			reset_world ();
 			begin (type);
@@ -3865,7 +3870,7 @@ static void test_effects (void)
 			put_coord3 (0, 0, 0);
 		}
 		else
-			put_fixed (type, hwte_fixed_size[type], 5);
+			put_fixed (type, fixed_size (type), 5);
 		srand (42);
 		if (zap && !missing) (void)rand ();
 		int next = rand ();
@@ -4345,10 +4350,19 @@ static void test_effects (void)
 	/* and every other fixed-size type */
 	for (i = 0; i < sizeof(spec) / sizeof(spec[0]); i++)
 	{
-		if (spec[i].type >= HWTE_COUNT || !hwte_fixed_size[spec[i].type])
+		if (spec[i].type >= HWTE_COUNT || !fixed_size (spec[i].type))
 			continue;
 		put_fixed (spec[i].type, spec[i].size, 5);
 		run_exact (spec[i].type, "no world: payload consumed");
+		if (HWCL_TEntRoute (spec[i].type, false).route != HWTE_ROUTE_SKIP)
+			continue;
+		for (int bytes = 0; bytes < spec[i].size; ++bytes)
+		{
+			begin (spec[i].type);
+			put_bytes (bytes, 0);
+			expect (HWCL_ParseTempEntity () && msg_badread && msg_readcount == buf_len,
+					"no world: short skip drains only available bytes", spec[i].type);
+		}
 	}
 	expect (null_leaf_calls == 0 && hwcl_tent_allocs == allocs,
 			"no_world_any_type: nothing traced or spawned", -1);
@@ -4969,7 +4983,7 @@ static void test_muzzle_hooks (void)
 		for (k = 0; k < sizeof(flyers) / sizeof(flyers[0]); k++)
 			if (flyers[k].type == type)
 				flyer = 1;
-		if (flyer || type >= HWTE_COUNT || !hwte_fixed_size[type])
+		if (flyer || type >= HWTE_COUNT || !fixed_size (type))
 			continue;
 		reset_world ();
 		muzzle_ncalls = 0;
@@ -5406,10 +5420,13 @@ int main (void)
 			expected = HWTE_ROUTE_BEAM;
 			break;
 		}
-		expect (HWCL_TEntRoute (wire) == expected, "HW payload route and H2 remap", wire);
-		if (wire < HWTE_COUNT)
-			expect (hwte_fixed_size[wire] == (expected >= 0 ? 0 : size),
-					"HW fixed payload size matches writer", wire);
+		hwte_plan_t live = HWCL_TEntRoute (wire, true);
+		hwte_plan_t loading = HWCL_TEntRoute (wire, false);
+		expect (live.route == expected, "HW payload route and H2 remap", wire);
+		expect (loading.route == (expected == HWTE_ROUTE_TABLE ? HWTE_ROUTE_SKIP : expected),
+				"no world: only table effects skip", wire);
+		expect (live.size == (expected >= 0 ? 0 : size) && loading.size == live.size,
+				"HW fixed payload size matches writer", wire);
 	}
 	begin (HWTE_STREAM_LIGHTNING_SMALL);
 	put_bytes (16, 1);

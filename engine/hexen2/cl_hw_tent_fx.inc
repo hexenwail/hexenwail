@@ -513,7 +513,7 @@ extern int HWCL_TryReadFlames (int type, int (*point)(vec3_t), int (*byte_read)(
 
 /* Everything with a fixed payload.  Reads exactly the fields the original
  * CL_ParseTEnt read, in its order, and draws only when the read was good.
- * The caller holds this to hwte_fixed_size[] byte for byte. */
+ * The caller checks the byte count against the Rust layout. */
 static void HWCL_TEntEffect (int type)
 {
 	switch (type)
