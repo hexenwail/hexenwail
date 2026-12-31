@@ -24,6 +24,7 @@ use core::ptr::{null, null_mut};
 
 use crate::{Buf, Text as Str};
 use crate::Handle;
+use crate::libc_ffi::{fclose, fflush};
 const FILE: c_int = 1;
 const DIRECTORY: c_int = 2;
 use crate::print_flags::PRINT_TERMONLY as TERM;
@@ -40,11 +41,8 @@ extern "C" {
     fn rename(from: Str, to: Str) -> c_int;
     fn read(fd: c_int, dst: Handle, count: usize) -> isize;
     fn fputs(s: Str, stream: Handle) -> c_int;
-    fn fclose(stream: Handle) -> c_int;
     fn fread(buf: Handle, size: usize, count: usize, stream: Handle) -> usize;
     fn fwrite(buf: *const c_void, size: usize, count: usize, stream: Handle) -> usize;
-    #[cfg(not(feature = "sys_unix_server"))]
-    fn fflush(stream: Handle) -> c_int;
 
     static HW_UnixExist: c_int;
     static HW_UnixIntr: c_int;

@@ -198,6 +198,19 @@ pub(crate) unsafe fn c_rand() -> core::ffi::c_int {
     unsafe { rand() }
 }
 
+/// Common libc C ABI declarations shared across H2 and HW modules.
+#[allow(dead_code)]
+pub(crate) mod libc_ffi {
+    use core::ffi::{c_char, c_int};
+    extern "C" {
+        pub fn atoi(s: *const c_char) -> c_int;
+        pub fn strlen(s: *const c_char) -> usize;
+        pub fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
+        pub fn fclose(stream: *mut crate::CFile) -> c_int;
+        pub fn fflush(stream: *mut crate::CFile) -> c_int;
+    }
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]

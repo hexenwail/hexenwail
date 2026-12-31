@@ -308,11 +308,8 @@ extern "C" {
     fn COM_CheckParm(parm: *const c_char) -> c_int;
     fn Sys_Quit() -> !;
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-    fn fclose(stream: *mut c_void) -> c_int;
-    fn fflush(stream: *mut c_void) -> c_int;
-    fn atoi(s: *const c_char) -> c_int;
-    fn strlen(s: *const c_char) -> usize;
 }
+use crate::libc_ffi::{atoi, fclose, fflush, strlen};
 
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
