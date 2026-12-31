@@ -118,9 +118,9 @@ pub(crate) unsafe fn desktop_43(text: Str) -> Option<bool> {
 #[cfg(feature = "platform_vulkan")]
 #[no_mangle]
 pub unsafe extern "C" fn hw_gl_probe(context: Handle, why: *mut c_char, size: usize) -> Str {
+    use crate::libc_ffi::q_snprintf;
     extern "C" {
         fn SDL_GetError() -> Str;
-        fn q_snprintf(dest: *mut c_char, size: usize, format: Str, ...) -> c_int;
     }
     const GL_VERSION: u32 = 0x1f02;
     const GL_RENDERER: u32 = 0x1f01;
