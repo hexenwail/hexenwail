@@ -2224,7 +2224,10 @@ static void hw_appearance (void)
 	cancel_loading_status = NULL;
 	assert (!signon_packet (&data, &view, &queue, 0));
 	assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
-	assert (strstr (diagnostic, data.levelname) && strstr (diagnostic, " (player 31).\n"));
+	char announcement[sizeof(diagnostic)];
+	snprintf (announcement, sizeof(announcement),
+		"HexenWorld protocol 24, game siege, level %s (player 31).\n", data.levelname);
+	assert (!strcmp (diagnostic, announcement));
 	assert (view == 32 && cl.viewentity == view && cl.scores[31].playerclass == 4);
 	assert (cl.gametype == GAME_DEATHMATCH && cl.viewheight == 50 && cl.crouch == 50);
 	assert (!strcmp (cl.mod_name, "siege") && strlen (cl.levelname) == sizeof(cl.levelname) - 1);

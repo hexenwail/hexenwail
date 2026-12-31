@@ -1190,6 +1190,25 @@ pub struct ServerData {
     pub(crate) spectator: c_int,
 }
 
+// The wire names can be longer than their client display copies.
+#[forbid(unsafe_code)]
+pub(crate) fn level_notice(
+    text: &mut [u8; 64 + 1024 + 128], protocol: c_int, game: &core::ffi::CStr,
+    level: &core::ffi::CStr, player: c_int, spectator: bool,
+) {
+    let mut out = ByteWriter { buf: text, len: 0 };
+    out.put(b"HexenWorld protocol ");
+    out.number(protocol);
+    out.put(b", game ");
+    out.put(game.to_bytes());
+    out.put(b", level ");
+    out.put(level.to_bytes());
+    out.put(b" (player ");
+    out.number(player);
+    if spectator { out.put(b", spectator"); }
+    out.put(b").\n\0");
+}
+
 #[repr(C)]
 pub enum SignonAction {
     Ignore, Forward, Spawn,
@@ -1518,14 +1537,18 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     }
     let mut line = [0; 112];
     let mut out = ByteWriter { buf: &mut line, len: 0 };
-    // SAFETY: the mount has returned and the directory is a live MAX_QPATH row.
-    let game = unsafe { &*dir };
+    // SAFETY: read_name initialized only the prefix through the first NUL.
+    let game = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
     if mounted == 0 {
-        out.path_line(b"Invalid HexenWorld server game directory: ", game, b"");
+        out.put(b"Invalid HexenWorld server game directory: ");
+        out.put(game);
+        out.put(b"\0");
         // SAFETY: report the terminated diagnostic without publishing the header.
         return unsafe { Host_PacketError(Disposition::Drop, line.as_ptr().cast()) };
     }
-    out.path_line(b"HexenWorld server set the gamedir to ", game, b"\n");
+    out.put(b"HexenWorld server set the gamedir to ");
+    out.put(game);
+    out.put(b"\n\0");
     // SAFETY: publish the accepted header before the checked print.
     unsafe {
         *status = 1;
