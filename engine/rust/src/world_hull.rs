@@ -145,9 +145,7 @@ extern "C" {
 }
 
 #[cfg(not(feature = "world_trace_hw"))]
-extern "C" {
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
-}
+use crate::libc_ffi::Sys_Error;
 
 #[cfg(feature = "world_trace_hw")]
 extern "C" {

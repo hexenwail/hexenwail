@@ -488,10 +488,7 @@ extern "C" {
 }
 
 #[cfg(not(feature = "world_trace_hw"))]
-extern "C" {
-    /// engine/h2shared/sys.h, FUNC_NORETURN.  What hexen2/world.c calls.
-    fn Sys_Error(fmt: *const c_char, ...) -> !;
-}
+use crate::libc_ffi::Sys_Error;
 
 #[cfg(feature = "world_trace_hw")]
 extern "C" {
