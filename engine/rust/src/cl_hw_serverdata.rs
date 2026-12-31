@@ -732,8 +732,9 @@ pub struct CommandFields {
     servercount: *mut c_int,
     models_dirty: *mut c_int,
     particle_map: *const crate::cl_parse_h2::ParticleMap,
-    transfer: *const Transfer,
+    transfer: *mut Transfer,
     download_limit: core::ffi::c_long,
+    cleanup: unsafe extern "C" fn(),
 }
 
 /// # Safety
@@ -743,7 +744,6 @@ pub struct CommandFields {
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &CommandFields) -> c_int {
     extern "C" {
-        fn Host_TryHWApplyDownload(block: DownloadPacket) -> c_int;
         fn Host_TryHWRestartHandshake() -> c_int;
         fn HWCL_Active() -> c_int;
     }
@@ -761,10 +761,11 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
                 ),
                 41 => {
                     // Consume the full payload even for unsolicited blocks.
-                    // The checked handler copies the descriptor before file I/O.
+                    // End the shared transfer borrow before committing the block.
                     let block = HWCL_DownloadBlock(&*fields.transfer, packet_size, fields.download_limit);
                     if matches!(block.kind, DownloadBlock::Ignore) { continue; }
-                    Host_TryHWApplyDownload(block)
+                    HWCL_TryCommitBlock(fields.transfer, block, fields.download_limit,
+                                        fields.reliable, Some(fields.cleanup))
                 }
                 action if action == SignonAction::Reconnect as c_int => {
                     // Recheck after the transition notice. A live channel keeps

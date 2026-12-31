@@ -132,9 +132,6 @@ void HWCL_RequestNextDownload (hwcl_dltype_t list)
 	}
 }
 
-extern int HWCL_TryCommitBlock (hwcl_transfer_t *transfer, hwcl_download_packet_t packet,
-		long limit, sizebuf_t *message, void (*cleanup)(void));
-
 extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, const char *temp,
 		const char *target, hwcl_player_presentation_t *players, sizebuf_t *message);
 
@@ -149,12 +146,6 @@ int HWCL_WriteBlock (int offset, int size)
 			return -1;
 	}
 	return size ? (int) fwrite (hw_net_message.data + offset, 1, size, hwcl_download) : 0;
-}
-
-void HWCL_ApplyDownload (hwcl_download_packet_t packet)
-{
-	Host_Propagate (HWCL_TryCommitBlock (&hwcl_transfer, packet,
-			HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, HWCL_RemovePartialDownload));
 }
 
 void HWCL_InstallDownload (void)

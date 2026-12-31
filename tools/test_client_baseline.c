@@ -1710,8 +1710,22 @@ static void hw_connectionless_replies (void)
 	assert (channel_opens == 3 && remembered == 1);
 }
 
-static hwcl_download_packet_t download;
-static int download_calls;
+static int download_calls, download_installs, download_size, download_offset;
+static char removed_partial[MAX_OSPATH];
+
+char *FS_MakePath_BUF (int base, int *error, char *buf, size_t size, const char *path)
+{
+	assert (base == FS_USERDIR);
+	*error = (size_t)q_snprintf (buf, size, "user/%s", path) >= size;
+	return buf;
+}
+
+int Sys_unlink (const char *path)
+{
+	assert (!hwcl_download);
+	q_strlcpy (removed_partial, path, sizeof(removed_partial));
+	return 0;
+}
 
 static void hw_server_settings (void)
 {
@@ -1846,17 +1860,29 @@ static void hw_server_settings (void)
 	transfer.list = hwcl_dl_model;
 	packet_begin (block, sizeof(block));
 	assert (!HWCL_TryServerMessage (sizeof(block), &fields) && download_calls == 1);
-	assert (download.kind == HWCL_BLOCK_COMPLETE && download.size == 2 && download.payload == 4);
-	assert (download.total == 11 && transfer.bytes == 9 && settings.chokecount == 17);
+	assert (download_installs == 1 && download_size == 2 && download_offset == 4);
+	assert (transfer.bytes == 11 && settings.chokecount == 17);
 	for (int cut = 1; cut < 6; ++cut) {
 		hwcl_state = hwcl_connected;
 		packet_begin (block, cut);
-		assert (!HWCL_TryServerMessage (cut, &fields) && download_calls == cut + 1);
-		assert (download.kind == (cut < 4 ? HWCL_BLOCK_SHORT_HEADER : HWCL_BLOCK_OVERRUN));
+		assert (!HWCL_TryServerMessage (cut, &fields) && download_calls == 1);
+		assert (download_installs == 1);
 		assert ((hwcl_state == hwcl_disconnected) == (cut >= 4));
 		if (cut < 4) assert (!strcmp (diagnostic, "Malformed HexenWorld server message.\n"));
-		assert (msg_readcount == (cut < 4 ? cut : 4) && transfer.bytes == 9);
+		assert (msg_readcount == (cut < 4 ? cut : 4) && transfer.bytes == 11);
 	}
+	byte refused[] = { HW_SVC_DOWNLOAD, 255, 255, 0, 44, 23 };
+	hwcl_state = hwcl_connected;
+	fields.transfer = &hwcl_transfer;
+	hwcl_transfer = transfer;
+	strcpy (hwcl_transfer.tempname, "maps/x.bsp.tmp");
+	hwcl_download = tmpfile ();
+	assert (hwcl_download);
+	packet_begin (refused, sizeof(refused));
+	assert (!HWCL_TryServerMessage (sizeof(refused), &fields));
+	assert (!strcmp (removed_partial, "user/maps/x.bsp.tmp") && !hwcl_transfer.name[0]);
+	assert (hwcl_transfer.list == hwcl_dl_model && settings.chokecount == 23);
+	memset (&hwcl_transfer, 0, sizeof(hwcl_transfer));
 	hwcl_state = saved;
 
 	name[0] = 65;
@@ -2822,6 +2848,7 @@ static void rejected_serverdata (void)
 	byte wire[64];
 	sizebuf_t queue;
 	int protocol = 24, server = 7, view = 1;
+	int before = signon_disconnects;
 	SZ_Init (&queue, wire, sizeof(wire));
 	fields.protocol = &protocol;
 	fields.servercount = &server;
@@ -2831,14 +2858,14 @@ static void rejected_serverdata (void)
 	interrupt_list = 1;
 	packet_begin (header, sizeof(header));
 	assert (HWCL_TryServerMessage (sizeof(header), &fields) == 3);
-	assert (msg_readcount == 1 && protocol == 24 && !signon_disconnects);
+	assert (msg_readcount == 1 && protocol == 24 && signon_disconnects == before);
 	interrupt_list = 0;
 	for (int stage = 0; stage < 3; stage++) {
 		cancel_print = stage == 0;
 		interrupt_disconnect = stage == 1;
 		packet_begin (header, sizeof(header));
 		int result = HWCL_TryServerMessage (sizeof(header), &fields);
-		assert (result == (stage < 2 ? 3 : 0) && signon_disconnects == stage);
+		assert (result == (stage < 2 ? 3 : 0) && signon_disconnects == before + stage);
 		assert (protocol == 99 && server == 7 && view == 1 && !queue.cursize);
 		assert (MSG_ReadByte () == svc_nop);
 	}
@@ -2865,12 +2892,27 @@ int Host_TryHWRequestNextDownload (hwcl_dltype_t list)
 	return interrupt_walk ? 3 : 0;
 }
 
-int Host_TryHWApplyDownload (hwcl_download_packet_t block)
+int Host_TryHWWriteBlock (int offset, int size, int *written)
 {
-	download = block;
+	download_size = size;
+	download_offset = offset;
 	download_calls++;
 	if (packet_action == 1) return 3;
-	if (packet_action == 2 || block.kind == HWCL_BLOCK_OVERRUN) hwcl_state = hwcl_disconnected;
+	*written = size;
+	return 0;
+}
+
+int Host_TryHWInstallDownload (void)
+{
+	download_installs++;
+	if (packet_action == 2) hwcl_state = hwcl_disconnected;
+	return 0;
+}
+
+int Host_TryDownloadProgress (const char *text, int *ended)
+{
+	assert (text[0] == '[');
+	if (ended) *ended = 0;
 	return 0;
 }
 
@@ -2912,18 +2954,28 @@ static void server_message_loop (void)
 	hwcl_settings_t settings = {0};
 	hwcl_state_t saved = hwcl_state;
 	int before = signon_disconnects;
+	byte data[32];
+	sizebuf_t queue;
+	fields.reliable = &queue;
 	fields.settings = &settings;
 	fields.transfer = &transfer;
 	for (int stage = 0; stage < 3; stage++) {
+		SZ_Init (&queue, data, sizeof(data));
+		transfer.bytes = 0;
+		packet[3] = stage == 2 ? 100 : 50;
 		hwcl_state = hwcl_connected;
 		settings.chokecount = 0;
 		packet_action = stage;
 		packet_begin (packet, sizeof(packet));
 		int result = HWCL_TryServerMessage (sizeof(packet), &fields);
 		assert (result == (stage == 1 ? 3 : 0));
+		assert (transfer.bytes == (stage == 1 ? 0 : 1));
+		assert (queue.cursize == (stage ? 0 : (int)sizeof("\004nextdl")));
+		if (!stage) assert (!memcmp (data, "\004nextdl", sizeof("\004nextdl")));
 		assert (settings.chokecount == (stage ? 0 : 17));
 		assert (msg_readcount == (stage ? 5 : 8) && signon_disconnects == before + 1);
 	}
+	packet_action = 0;
 	hwcl_state = saved;
 	MSG_BeginReading ();
 }

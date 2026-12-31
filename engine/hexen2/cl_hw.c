@@ -410,8 +410,9 @@ typedef struct {
 	int *protocol, *servercount;
 	int *models_dirty;
 	const byte *particle_map;
-	const hwcl_transfer_t *transfer;
+	hwcl_transfer_t *transfer;
 	long download_limit;
+	void (*cleanup)(void);
 } hwcl_command_fields_t;
 
 extern int HWCL_TryServerMessage (int packet_size, const hwcl_command_fields_t *fields);
@@ -428,7 +429,7 @@ static const hwcl_command_fields_t hwcl_command_fields = {
 	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST,
 	&hwcl_netchan.message, hwcl_lists, &hwcl_protocol, &hwcl_servercount,
 	&hwcl_packed_models_dirty, hw_to_h2_particle_map,
-	&hwcl_transfer, HWCL_DOWNLOAD_MAX_BYTES
+	&hwcl_transfer, HWCL_DOWNLOAD_MAX_BYTES, HWCL_RemovePartialDownload
 };
 
 static void HWCL_ParseServerMessage (void)

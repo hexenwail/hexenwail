@@ -484,6 +484,23 @@ static void begin_download (const char *name)
 	hwcl_model_count = 1;
 }
 
+typedef enum
+{
+	HWCL_BLOCK_IGNORE, HWCL_BLOCK_REFUSED, HWCL_BLOCK_OVERRUN, HWCL_BLOCK_EMPTY,
+	HWCL_BLOCK_LIMIT, HWCL_BLOCK_MORE, HWCL_BLOCK_COMPLETE,
+	HWCL_BLOCK_SHORT_HEADER, HWCL_BLOCK_OPEN_ERROR, HWCL_BLOCK_WRITE_ERROR
+} hwcl_block_t;
+
+typedef struct
+{
+	hwcl_block_t kind;
+	int size, percent, payload;
+	long total;
+} hwcl_download_packet_t;
+
+extern int HWCL_TryCommitBlock (hwcl_transfer_t *transfer, hwcl_download_packet_t packet,
+		long limit, sizebuf_t *message, void (*cleanup)(void));
+
 extern hwcl_download_packet_t HWCL_DownloadBlock (const hwcl_transfer_t *transfer,
 		int packet_size, long limit);
 
@@ -492,7 +509,8 @@ static void apply_block (void)
 	hwcl_download_packet_t packet = HWCL_DownloadBlock (&hwcl_transfer,
 		hw_net_message.cursize, HWCL_DOWNLOAD_MAX_BYTES);
 	if (packet.kind != HWCL_BLOCK_IGNORE)
-		HWCL_ApplyDownload (packet);
+		Host_Propagate (HWCL_TryCommitBlock (&hwcl_transfer, packet,
+				HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, HWCL_RemovePartialDownload));
 }
 
 /* Feed one svc_download body: size, percent, then payload bytes. */
