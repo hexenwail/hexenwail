@@ -690,7 +690,7 @@ unsafe fn render_model(index: i32, player: Option<&Presentation>) -> Model {
     }
 }
 
-use crate::packet_error::{Disposition, Host_PacketError};
+use crate::packet_error::{numeric_report, Disposition, Host_PacketError};
 
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
@@ -3403,23 +3403,6 @@ unsafe fn inventory_changed(statusbar: bool, inventory: bool) -> i32 {
     if statusbar { invoke!(Sbar_Changed); }
     if inventory { invoke!(SB_InvChanged); }
     0
-}
-
-// Build numeric reports backwards in the final buffer, including the NUL.
-#[forbid(unsafe_code)]
-fn numeric_report<'a>(text: &'a mut [u8], fields: &[(&[u8], i32)], tail: &[u8], hint: &[u8]) -> &'a [u8] {
-    let mut start = text.len() - 1;
-    text[start] = 0;
-    start -= hint.len();
-    text[start..start + hint.len()].copy_from_slice(hint);
-    start -= tail.len();
-    text[start..start + tail.len()].copy_from_slice(tail);
-    for &(label, number) in fields.iter().rev() {
-        let digits = crate::packet_error::prepend_decimal(&mut text[..start], number);
-        start = digits - label.len();
-        text[start..digits].copy_from_slice(label);
-    }
-    &text[start..]
 }
 
 macro_rules! numbers {

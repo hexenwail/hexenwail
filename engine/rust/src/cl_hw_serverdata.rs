@@ -11,7 +11,7 @@ use core::ffi::{c_char, c_int};
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
-use crate::packet_error::{prepend_decimal, Disposition, Host_PacketError};
+use crate::packet_error::{numeric_report, prepend_decimal, Disposition, Host_PacketError};
 
 #[path = "info_pair.rs"]
 mod info_pair;
@@ -603,19 +603,23 @@ fn color_components(packed: c_int) -> (c_int, c_int) {
 }
 
 /// # Safety
+/// The client owns the live reliable queue. Only fixed setinfo and signon
+/// labels may be used; quoted playerclass is the longest complete command.
+unsafe fn send_numbers(message: *mut crate::sizebuf::SizeBufC, fields: &[(&[u8], c_int)], tail: &[u8]) {
+    let mut text = [0; b"setinfo \"playerclass\" \"-2147483648\"\0".len()];
+    let line = numeric_report(&mut text, fields, tail, b"");
+    // SAFETY: the terminated stack suffix survives both writes.
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr().cast()) };
+}
+
+/// # Safety
 /// Run on the client thread with a fixed class or color command prefix.
 unsafe fn set_info_number(prefix: &[u8], value: c_int) {
     // SAFETY: check the live channel before formatting each command.
     let message = unsafe { HWCL_ReliableMessage() };
     if message.is_null() { return; }
-    const END: usize = b"setinfo \"playerclass\" \"".len() + 11;
-    let mut line = [0u8; END + 2];
-    line[END] = b'"';
-    let digits = prepend_decimal(&mut line[..END], value);
-    let start = digits - prefix.len();
-    line[start..digits].copy_from_slice(prefix);
-    // SAFETY: the local command ends in a quote and NUL and survives both writes.
-    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line[start..].as_ptr().cast()) };
+    // SAFETY: the live channel accepts one quoted class or color.
+    unsafe { send_numbers(message, &[(prefix, value)], b"\"") };
 }
 
 /// # Safety
@@ -1289,18 +1293,10 @@ unsafe fn send_signon(
         SignonStep::Prespawn => b"prespawn ",
         SignonStep::Begin => b"begin ",
     };
-    const END: usize = b"soundlist ".len() + 11 + 1 + 11;
-    let mut reply = [0u8; END + 1];
-    let mut end = END;
-    if !matches!(step, SignonStep::Begin) {
-        end = prepend_decimal(&mut reply[..end], offset) - 1;
-        reply[end] = b' ';
-    }
-    let digits = prepend_decimal(&mut reply[..end], server);
-    let start = digits - prefix.len();
-    reply[start..digits].copy_from_slice(prefix);
-    // SAFETY: the final NUL is untouched and the stack command outlives submission.
-    unsafe { crate::msg_io::MSG_WriteStringCmd(message, reply[start..].as_ptr().cast()) };
+    let fields: [(&[u8], c_int); 2] = [(prefix, server), (b" ", offset)];
+    let count = if matches!(step, SignonStep::Begin) { 1 } else { 2 };
+    // SAFETY: the packet thread owns the queue; only begin omits the offset.
+    unsafe { send_numbers(message, &fields[..count], b"") };
 }
 
 // Only phase transitions update the plaque. List continuations use send_signon

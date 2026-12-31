@@ -28,6 +28,26 @@ pub(crate) fn prepend_decimal(dst: &mut [u8], value: impl Into<i64>) -> usize {
     start
 }
 
+// Write reports and wire commands backwards in the final buffer. Reserve
+// each label plus 11 bytes per signed field, both suffixes and the NUL.
+#[forbid(unsafe_code)]
+pub(crate) fn numeric_report<'a>(
+    text: &'a mut [u8], fields: &[(&[u8], i32)], tail: &[u8], hint: &[u8],
+) -> &'a [u8] {
+    let mut start = text.len() - 1;
+    text[start] = 0;
+    start -= hint.len();
+    text[start..start + hint.len()].copy_from_slice(hint);
+    start -= tail.len();
+    text[start..start + tail.len()].copy_from_slice(tail);
+    for &(label, number) in fields.iter().rev() {
+        let digits = prepend_decimal(&mut text[..start], number);
+        start = digits - label.len();
+        text[start..digits].copy_from_slice(label);
+    }
+    &text[start..]
+}
+
 // C's %f spells NaNs in lowercase and preserves the sign bit.
 pub(crate) struct Fixed(pub f64);
 
