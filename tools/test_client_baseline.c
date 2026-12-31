@@ -2285,6 +2285,9 @@ static void player_view_baseline (void)
 static void precache_lists (void)
 {
 	char names[4][MAX_QPATH] = {"reserved", "", "", "guard"};
+	char models[4][MAX_QPATH] = {"reserved", "", "", "guard"};
+	int sounds_count = 1, models_count = 1, end;
+	const hwcl_precache_list_t lists[] = {{names, 3, &sounds_count}, {models, 3, &models_count}};
 	byte legacy[] = {'a', 0, 'b', 0, 'c', 0, 0, svc_nop};
 	byte chunk[] = {1, 0, 0, 0, 'x', 0, 0, 9, 0, 0, 0, svc_nop};
 	byte full[] = {2, 0, 0, 0, 'z', 0, 0, 0, 0, 0, 0, svc_nop};
@@ -2305,7 +2308,7 @@ static void precache_lists (void)
 	queue.cursize = 0;
 	byte extreme[] = {0, 0, 0, 0, 0, 0, 0, 0, 128, svc_nop};
 	packet_begin (extreme, sizeof(extreme));
-	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, -2147483647 - 1, &queue));
+	assert (!HWCL_TryPrecacheList (lists, true, 100, &dirty, -2147483647 - 1, &queue, &end) && !end);
 	static const byte limits[] = "\004modellist -2147483648 -2147483648";
 	assert (queue.cursize == sizeof(limits) && !memcmp (data, limits, sizeof(limits)));
 	assert (MSG_ReadByte () == svc_nop);
@@ -2313,43 +2316,52 @@ static void precache_lists (void)
 	dirty = 0;
 
 	packet_begin (legacy, sizeof(legacy));
-	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, &queue) == 3);
+	assert (!HWCL_TryPrecacheList (lists, false, 25, &dirty, 7, &queue, &end) && end == 3 && !dirty);
 	assert (!queue.cursize && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
 	packet_begin (chunk, sizeof(chunk));
-	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, NULL, 7, &queue));
+	assert (!HWCL_TryPrecacheList (lists, false, 26, &dirty, 7, &queue, &end) && !end && !dirty);
 	assert (!strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
 	packet_begin (chunk, sizeof(chunk));
-	assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 42, &queue));
+	assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 42, &queue, &end) && !end);
 	static const byte requests[] = "\004soundlist 7 9\0\004modellist 42 9";
 	assert (queue.cursize == sizeof(requests) && !memcmp (data, requests, sizeof(requests)));
 	assert (dirty && MSG_ReadByte () == svc_nop);
 	queue.cursize = 0;
 	dirty = 0;
 	packet_begin (full, sizeof(full));
-	assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, &queue) == 3);
-	assert (dirty && !queue.cursize && !strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 7, &queue, &end) && end == 3);
+	assert (dirty && !queue.cursize && !strcmp(models[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (!strcmp (models[3], "guard") && !models[1][0]);
 	dirty = 0;
 	for (int i = 0; i < 3; i++)
 	{
 		packet_begin (invalid[i], 4);
-		assert (HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, &queue) == -1);
+		assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 7, &queue, &end) && end == -1);
+		assert (!strcmp (diagnostic, "HexenWorld model list offset out of range.\n"));
 		assert (!dirty && !queue.cursize);
 	}
+	cancel_print = 1;
+	end = 0;
+	packet_begin (invalid[0], 4);
+	assert (HWCL_TryPrecacheList (lists, false, 26, &dirty, 7, &queue, &end) == 3);
+	assert (!end && !dirty && !queue.cursize && msg_readcount == 4);
+	cancel_print = 0;
 	for (int len = 4; len < 11; len++)
 	{
 		packet_begin (chunk, len);
 		dirty = 0;
-		assert (!HWCL_ReadPrecacheList (names, 3, true, 1, &dirty, 7, &queue));
+		assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 7, &queue, &end) && !end);
 		assert (msg_badread && dirty && !queue.cursize);
 	}
 	memset (longname, 'p', sizeof(longname));
 	longname[MAX_QPATH + 2] = longname[MAX_QPATH + 3] = 0;
 	longname[MAX_QPATH + 4] = svc_nop;
 	packet_begin (longname, sizeof(longname));
-	assert (HWCL_ReadPrecacheList (names, 3, false, 1, NULL, 7, &queue) == 2);
+	assert (!HWCL_TryPrecacheList (lists, false, 24, &dirty, 7, &queue, &end) && end == 2);
 	assert (strlen(names[1]) == MAX_QPATH - 1 && MSG_ReadByte () == svc_nop);
 	packet_begin (longname, sizeof(longname));
-	assert (HWCL_ReadPrecacheList (names, 3, false, 3, NULL, 7, &queue) == 3);
+	sounds_count = 3;
+	assert (!HWCL_TryPrecacheList (lists, false, 25, &dirty, 7, &queue, &end) && end == 3);
 	assert (!strcmp(names[0], "reserved") && !strcmp(names[3], "guard"));
 }
 

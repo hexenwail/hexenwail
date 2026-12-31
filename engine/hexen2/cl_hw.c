@@ -32,7 +32,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
-#define HW_PROTOCOL_VERSION_EXT 26
 #define HW_SVC_DISCONNECT 2
 #define HW_SVC_TIME 7
 #define HW_SVC_STUFFTEXT 9
@@ -234,15 +233,16 @@ _Static_assert (MAX_QPATH == 64 && MAX_MODELS == 2048 && MAX_SOUNDS == 1024,
 
 static void HWCL_ParsePrecacheList (qboolean models)
 {
-	int *count = models ? &hwcl_model_count : &hwcl_sound_count;
-	int completed = HWCL_ReadPrecacheList (models ? hwcl_model_names : hwcl_sound_names,
-			models ? MAX_MODELS : MAX_SOUNDS, hwcl_protocol >= HW_PROTOCOL_VERSION_EXT,
-			*count, models ? &hwcl_packed_models_dirty : NULL, hwcl_servercount,
-			&hwcl_netchan.message);
+	static const hwcl_precache_list_t lists[] = {
+		{hwcl_sound_names, MAX_SOUNDS, &hwcl_sound_count},
+		{hwcl_model_names, MAX_MODELS, &hwcl_model_count}
+	};
+	int completed;
+	Host_Propagate (HWCL_TryPrecacheList (lists, models, hwcl_protocol,
+			&hwcl_packed_models_dirty, hwcl_servercount, &hwcl_netchan.message, &completed));
 
 	if (completed < 0)
 	{
-		Con_Printf ("HexenWorld %s list offset out of range.\n", models ? "model" : "sound");
 		HWCL_Disconnect ();
 		return;
 	}
@@ -250,7 +250,7 @@ static void HWCL_ParsePrecacheList (qboolean models)
 		return;
 
 	HWCL_CancelDownload ();
-	*count = completed;
+	*lists[models].count = completed;
 	if (models)
 		HWCL_ModelNextDownload ();
 	else

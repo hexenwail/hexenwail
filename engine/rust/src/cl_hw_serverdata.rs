@@ -748,17 +748,50 @@ pub extern "C" fn HWCL_ResetPrecache(
     *models_dirty = 1;
 }
 
+#[repr(C)]
+pub struct PrecacheList {
+    names: *mut [c_char; 64],
+    limit: c_int,
+    count: *const c_int,
+}
+
+/// # Safety
+/// The client owns sound and model tables with the stated capacities and live
+/// counts. The dirty flag, result, reader and reliable queue are disjoint.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryPrecacheList(
+    lists: &[PrecacheList; 2], models: c_int, protocol: c_int, models_dirty: *mut c_int,
+    server: c_int, message: *mut crate::sizebuf::SizeBufC, completed: *mut c_int,
+) -> c_int {
+    let models = models != 0;
+    let list = &lists[models as usize];
+    let dirty = if models { models_dirty } else { core::ptr::null_mut() };
+    // SAFETY: the selected capacity and count belong to the same table.
+    let end = unsafe {
+        read_precache_list(list.names, list.limit, protocol >= 26, *list.count, dirty, server, message)
+    };
+    if end < 0 {
+        let text = if models { c"HexenWorld model list offset out of range.\n" }
+                   else { c"HexenWorld sound list offset out of range.\n" };
+        // SAFETY: the checked callback consumes static text synchronously.
+        let result = unsafe { Host_TryPacketPrint(text.as_ptr()) };
+        if result != 0 { return result; }
+    }
+    // SAFETY: the caller publishes the new high-water mark after cancellation.
+    unsafe { *completed = end };
+    0
+}
+
 /// Return the final high-water count, zero while incomplete, or -1 for a
 /// bad offset. Only a complete non-final chunk produces a signon reply.
 /// # Safety
 /// The packet thread owns limit writable MAX_QPATH rows, a separate live
 /// reliable queue and, for models only, an exclusive cache invalidation flag.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_ReadPrecacheList(
-    names: *mut [c_char; 64], limit: c_int, chunked: c_int, count: c_int,
+unsafe fn read_precache_list(
+    names: *mut [c_char; 64], limit: c_int, chunked: bool, count: c_int,
     models_dirty: *mut c_int, server: c_int, message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
-    let read_offset = || if chunked != 0 { unsafe { MSG_ReadLong() } } else { 0 };
+    let read_offset = || if chunked { unsafe { MSG_ReadLong() } } else { 0 };
     let offset = read_offset();
     // Validate before converting the zero-based offset to a one-based slot.
     if !(0..limit).contains(&offset) { return -1; }

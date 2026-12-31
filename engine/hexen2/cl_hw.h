@@ -24,10 +24,15 @@ typedef enum {
 int HWCL_TrySignonCommand (sizebuf_t *message, hwcl_signon_action_t *action);
 void HWCL_ResetPrecache (char models[MAX_MODELS][MAX_QPATH], char sounds[MAX_SOUNDS][MAX_QPATH],
 		int *model_count, int *sound_count, int *models_dirty);
-/* -1 invalid offset, 0 incomplete, otherwise the final high-water count.
- * Only a complete non-final chunk queues a continuation request. */
-int HWCL_ReadPrecacheList (char names[][MAX_QPATH], int limit, int chunked,
-		int count, int *models_dirty, int server, sizebuf_t *message);
+typedef struct {
+	char (*names)[MAX_QPATH];
+	int limit;
+	int *count;
+} hwcl_precache_list_t;
+/* Sound and model tables, in that order. Publish the returned count only
+ * after canceling the previous walk. Negative means disconnect. */
+int HWCL_TryPrecacheList (const hwcl_precache_list_t lists[2], int models, int protocol,
+		int *models_dirty, int server, sizebuf_t *message, int *completed);
 
 /* Stack storage shared with cl_hw_serverdata.rs. The mount must run
  * between the reads, outside Rust, since it may abort the current frame. */
