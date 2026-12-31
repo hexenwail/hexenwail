@@ -153,7 +153,7 @@ pub unsafe extern "C" fn HWCL_TryCancelDownload(
     // SAFETY: snapshot progress before cleanup and reset the walk only
     // after both checked operations return without interrupting the host.
     unsafe {
-        let result = download_progress(file, (*file).percent, c"canceled".as_ptr(), message);
+        let result = download_progress(file, (*file).percent, Progress::Canceled, message);
         if result != 0 { return result; }
         let result = discard_partial(file, cleanup);
         if result != 0 { return result; }
@@ -302,52 +302,73 @@ pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
     }
 }
 
+enum Progress { More, Canceled, Failed, Complete }
+
+#[forbid(unsafe_code)]
+fn progress_line(line: &mut [u8; 65], file: &Transfer, status: &Progress) -> usize {
+    let mut out = ByteWriter { buf: line, len: 0 };
+    let cells = (file.percent / 10).clamp(0, 10) as usize;
+    out.put(b"[");
+    out.put(&b"=========="[..cells]);
+    out.put(&b"          "[cells..]);
+    out.put(b"] ");
+    let mut digits = [0; 11];
+    let start = prepend_decimal(&mut digits, file.percent);
+    out.put(&b"   "[..3usize.saturating_sub(digits.len() - start)]);
+    out.put(&digits[start..]);
+    out.put(b"% ");
+    out.number(file.bytes);
+    out.put(b" B");
+    match status {
+        Progress::More => {}
+        Progress::Canceled => out.put(b" canceled"),
+        Progress::Failed => out.put(b" failed"),
+        Progress::Complete => out.put(b" complete"),
+    }
+    out.len
+}
+
 /// # Safety
-/// The client owns the transfer and reliable queue. A null status denotes a
-/// committed intermediate block; terminal status strings must be terminated.
+/// The client owns the transfer and reliable queue. Only a committed
+/// intermediate block may request another block.
 /// Checked progress and plaque callbacks consume their inputs synchronously.
 unsafe fn download_progress(
-    file: *mut Transfer, reported: c_int, status: *const c_char,
+    file: *mut Transfer, reported: c_int, status: Progress,
     message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
     // SAFETY: release the transfer borrow before any host callback.
     let file = unsafe { &mut *file };
     // Legacy hwsv arithmetic can wrap mid-file. Don't turn overflow into 100%.
     if reported <= 100 { file.percent = file.percent.max(reported); }
-    let (percent, bytes) = (file.percent, file.bytes);
-    let mut bar = *b"          \0";
-    for (i, cell) in bar[..10].iter_mut().enumerate() {
-        if percent < (i as c_int + 1) * 10 { break; }
-        *cell = b'=';
-    }
     let mut line = [0; 65]; // reserve a newline for one-block completion
-    if !status.is_null() {
+    let len = progress_line(&mut line, file, &status);
+    if !matches!(status, Progress::More) {
         let mut ended = 0;
-        // SAFETY: the terminal status and bar are terminated. The host writes
-        // only the local flag, reporting whether it replaced a transient line.
-        let len = unsafe {
-            q_snprintf(line.as_mut_ptr(), 64, c"[%s] %3d%% %ld B %s".as_ptr(),
-                       bar.as_ptr(), percent, bytes, status)
-        };
-        let result = unsafe { Host_TryDownloadProgress(line.as_ptr(), &mut ended) };
+        // SAFETY: the zero-filled suffix terminates the local line. The host
+        // reports whether it replaced a transient line through the local flag.
+        let result = unsafe { Host_TryDownloadProgress(line.as_ptr().cast(), &mut ended) };
         if result != 0 || ended != 0 || reported != 100 { return result; }
         // A one-block file never opened a transient line. Print it once.
-        line[len.clamp(0, 63) as usize] = b'\n' as c_char;
+        line[len] = b'\n';
         // SAFETY: the extra zero byte keeps the line terminated.
-        return unsafe { Host_TryPacketPrint(line.as_ptr()) };
+        return unsafe { Host_TryPacketPrint(line.as_ptr().cast()) };
     }
 
     // Keep numbers first so only the filename can be clipped by the plaque.
     let mut plaque = [0; 64];
+    let mut out = ByteWriter { buf: &mut plaque, len: 0 };
+    out.put(b"Downloading ");
+    out.number(file.percent);
+    out.put(b"% (");
+    out.number(file.bytes / 1024);
+    out.put(b" KB) ");
+    out.path(&file.name[..63 - out.len]);
     // SAFETY: both strings are bounded and independent of the transfer before
     // the first checked callback. Only successful updates request another block.
     unsafe {
-        q_snprintf(line.as_mut_ptr(), 64, c"[%s] %3d%% %ld B".as_ptr(), bar.as_ptr(), percent, bytes);
-        q_snprintf(plaque.as_mut_ptr(), plaque.len(), c"Downloading %d%% (%ld KB) %s".as_ptr(),
-                   percent, bytes / 1024, file.name.as_ptr());
-        let result = Host_TryDownloadProgress(line.as_ptr(), core::ptr::null_mut());
+        let result = Host_TryDownloadProgress(line.as_ptr().cast(), core::ptr::null_mut());
         if result != 0 { return result; }
-        let result = Host_TryLoadingStatus(plaque.as_ptr());
+        let result = Host_TryLoadingStatus(plaque.as_ptr().cast());
         if result != 0 { return result; }
         crate::msg_io::MSG_WriteStringCmd(message, c"nextdl".as_ptr());
     }
@@ -444,7 +465,7 @@ pub unsafe extern "C" fn HWCL_TryDownloadBlock(
                 return unsafe { Host_TryHWRequestNextDownload((*file).list) };
             }
             // SAFETY: no transfer borrow spans the checked progress update.
-            return unsafe { download_progress(file, packet.percent, core::ptr::null(), message) };
+            return unsafe { download_progress(file, packet.percent, Progress::More, message) };
         }
         failure => failure,
     };
@@ -468,7 +489,7 @@ pub unsafe extern "C" fn HWCL_TryDownloadBlock(
     }
     // SAFETY: terminal progress never queues nextdl. Only print after the
     // transient line has closed successfully; no transfer borrow survives.
-    let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
+    let result = unsafe { download_progress(file, percent, Progress::Failed, message) };
     if result != 0 { return result; }
     let text = match block {
         ShortHeader => return 0,
@@ -525,10 +546,10 @@ pub(crate) unsafe fn report_install(
         Install::Exists => out.path_line(b"", &transfer.name, b" already exists; discarding the download.\n"),
         Install::RenameError => out.path_line(b"Failed to rename ", &transfer.tempname, b".\n"),
         // SAFETY: completion consumes the live transfer and queue synchronously.
-        Install::Installed => return unsafe { download_progress(file, 100, c"complete".as_ptr(), message) },
+        Install::Installed => return unsafe { download_progress(file, 100, Progress::Complete, message) },
     }
     // SAFETY: no transfer borrow survives either checked call.
-    let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
+    let result = unsafe { download_progress(file, percent, Progress::Failed, message) };
     if result != 0 { return result; }
     unsafe { Host_TryPacketPrint(line.as_ptr().cast()) }
 }

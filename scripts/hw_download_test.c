@@ -1051,9 +1051,8 @@ static void test_progress_display (void)
 	rec_reset ();
 	begin_download ("maps/a_rather_long_custom_map_name_from_some_mod_pack.bsp");
 	feed_block (sizeof(payload), 40, payload, sizeof(payload));
-	CHECK (!strncmp (rec_status, "Downloading 40% (0 KB) maps/", 28),
-		"a long name pushed the progress off the plaque: '%s'", rec_status);
-	CHECK (strlen (rec_status) == sizeof(rec_status) - 1, "plaque clipped the filename early");
+	CHECK (!strcmp (rec_status, "Downloading 40% (0 KB) maps/a_rather_long_custom_map_name_from_"),
+		"unexpected clipped progress plaque: '%s'", rec_status);
 	for (int stage = 1; stage <= 4; stage += 3)
 	{
 		cancel_request = stage;
