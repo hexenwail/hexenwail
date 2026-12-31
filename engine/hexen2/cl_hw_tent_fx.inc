@@ -48,6 +48,7 @@
 #define HWEX_ROTATE		1
 #define HWEX_COLLIDE		2
 #define HWEX_STILL_FRAME	4
+#define HWEX_RISING		8
 
 /* cl_stream.rs's STREAM_ATTACHED, and the stream numbers, which the two games
  * share.  HWTE_STREAM_CHAIN / _FAMINE are in the TE_* enum already. */
@@ -324,6 +325,7 @@ void HWCL_MultiGrenadeThink (hwcl_explosion_t *ex)
 	Host_Propagate (HWCL_TryGrenadePieces (ex, cl.time, rand, RAND_MAX));
 }
 
+_Static_assert (HWEX_RISING == 8, "cl_tent.rs grenade family");
 _Static_assert (HWM_GEN_EXPL == 0 && HWM_BG_EXPLD == 2 && HWM_FL_EXPLD == 3,
 		"cl_tent.rs grenade child models");
 extern int HWCL_TryGrenadeFragment (hwcl_explosion_t *parent, double now,

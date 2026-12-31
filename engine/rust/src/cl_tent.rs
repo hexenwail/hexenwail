@@ -964,6 +964,10 @@ fn stop_grenade(parent: &mut ExplosionMotion) {
     parent.acceleration = [0.0; 3];
 }
 
+// Recursive pieces start at rest, so velocity cannot identify their family.
+#[cfg(feature = "cl_hw_serverdata")]
+const GRENADE_RISING: i32 = 8;
+
 // Plan one piece at a time: only successful allocations consume motion
 // draws, and the allocator can recycle the original parent between rolls.
 /// # Safety
@@ -1029,17 +1033,20 @@ fn launch_grenade_piece(
 // The caller supplies the original integer rand()/RAND_MAX draws. Raven
 // stored each jitter in a float before adding it to the double clock.
 #[cfg(feature = "cl_hw_serverdata")]
+type GrenadeSchedule = extern "C" fn(*mut u8, f64, f64, f32, &mut Vec3);
+
+#[cfg(feature = "cl_hw_serverdata")]
 fn schedule_grenade_piece(
     parent: &mut ExplosionMotion, power: &mut f32, now: f64, frames: i32,
     rising: i32, draw: extern "C" fn() -> i32, rand_max: i32,
 ) -> i32 {
     // Raven's integer division only yields one at RAND_MAX.
-    let delay_roll = (rising == 0 && draw() == rand_max) as i32;
+    let delay_roll = (!rising && draw() == rand_max) as i32;
     let duration_roll = (draw() == rand_max) as i32;
     if *power < 70.0 { *power = 70.0; }
     let strength = (*power - 69.0) as f64;
     let mut start;
-    let jitter = if rising != 0 {
+    let jitter = if rising {
         start = now + (1.0 - strength / 200.0) * 1.5 - 0.2;
         (duration_roll as f64 * 0.4 - 0.2) as f32
     } else {
@@ -1049,7 +1056,7 @@ fn schedule_grenade_piece(
         (duration_roll as f64 * 0.4 - 0.4) as f32
     };
     let mut end = start + frames as f64 * 0.1 + jitter as f64;
-    if rising == 0 && frames > 14 {
+    if !rising && frames > 14 {
         start -= 0.4;
         end -= 0.4;
     }
@@ -1071,14 +1078,14 @@ struct GrenadeChild {
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn plan_grenade_child(
-    origin: &Vec3, rising: i32, draw: extern "C" fn() -> i32, rand_max: i32,
+    origin: &Vec3, rising: bool, draw: extern "C" fn() -> i32, rand_max: i32,
 ) -> GrenadeChild {
     let mut origin = *origin;
-    let width = if rising != 0 { 30 } else { 100 };
+    let width = if rising { 30 } else { 100 };
     for axis in &mut origin[..2] { *axis += (draw() % width - width / 2) as f32; }
-    if rising == 0 { origin[2] += (draw() % 10 - 4) as f32; }
+    if !rising { origin[2] += (draw() % 10 - 4) as f32; }
     let boost = (draw() == rand_max) as i32;
-    let model = if rising != 0 {
+    let model = if rising {
         // Rising children share one draw for vertical offset and power loss.
         origin[2] += (boost * 7 + 30) as f32;
         if draw() & 1 != 0 { 0 } else { 2 }
@@ -1129,12 +1136,13 @@ unsafe extern "C" fn try_grenade_fragment(
 
 #[cfg(feature = "cl_hw_serverdata")]
 fn init_grenade_child(
-    ex: &mut ExplosionMotion, child: &GrenadeChild, now: f64, frames: i32, power: f32, rising: i32,
+    ex: &mut ExplosionMotion, child: &GrenadeChild, now: f64, frames: i32, power: f32, rising: bool,
 ) -> f32 {
     ex.origin = child.origin;
     ex.start = now + 0.01;
     ex.end = ex.start + frames as f64 * 0.1;
-    if rising != 0 {
+    if rising {
+        ex.effect_flags |= GRENADE_RISING;
         power - child.boost as f32 * 10.0 - 20.0
     } else {
         let boost = child.boost as f32 * 0.2;
