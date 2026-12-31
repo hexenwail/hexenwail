@@ -188,7 +188,7 @@ for target in hexenwail h2ded hwsv; do
                        CL_Muzzle_HWSent CL_Muzzle_FiringEye CL_Muzzle_PoolClock \
                        V_Init cshift_empty V_UpdateColorShifts V_SetContentsColor V_UpdatePalette V_CalcBlend \
                        V_InitGamma gammatable ramps v_blend v_gamma v_contrast r_watercolor \
-                       CL_MessageReceived \
+                       CL_MessageReceived HWCL_TryPacketArrival \
                        CL_InitPrintCommands CL_SendCmd CL_TrySignonReply Demo_Seek Demo_Poll Demo_StopPlayback CL_Record_f CL_PlayDemo_f CL_TimeDemo_f CL_Stop_f CL_DemoKeyframe CL_DemoKeys_Clear \
                        HWCL_TrySendSignon HWCL_TryAnnounceSkins \
                        HWCL_NormalizeAddress HWCL_RecentServers \

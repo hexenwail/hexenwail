@@ -142,6 +142,7 @@ qboolean HWCL_ChannelFrame (netchan_t *chan, qboolean signed_on);
 enum { HW_PACKET_REJECTED, HW_PACKET_UNRELIABLE, HW_PACKET_RELIABLE, HW_PACKET_CONNECTIONLESS };
 /* NULL channel while connecting: only replies from server are eligible. */
 int HWCL_ProcessPacket (netchan_t *chan, const netadr_t *server);
+int HWCL_TryPacketArrival (double *last, int good_count, int bytes);
 void HWCL_SendDrop (netchan_t *chan);
 #endif
 void Netchan_OutOfBand (const netadr_t *adr, int length, byte *data);

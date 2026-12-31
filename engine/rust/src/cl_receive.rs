@@ -27,6 +27,32 @@ extern "C" {
     fn HWCL_UpdateTempEntities();
 }
 
+/// Publish an accepted payload before parsing can clear the map state.
+///
+/// # Safety
+/// The client thread supplies its writable timeout clock, distinct from
+/// the HUD clock. Propagate cancellation before parsing the payload.
+#[cfg(feature = "cl_hw_serverdata")]
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryPacketArrival(last: *mut f64, good_count: i32, bytes: i32) -> i32 {
+    // SAFETY: sample once for both clocks, retaining full timeout precision.
+    unsafe {
+        let now = crate::host_frame::realtime;
+        *last = now;
+        crate::cl_demo::CL_MessageReceived(now);
+    }
+    if good_count != 1 { return 0; }
+
+    let mut line = [0; 80];
+    // SAFETY: one signed int matches %d. The checked sink consumes the
+    // terminated stack buffer synchronously without retaining its pointer.
+    unsafe {
+        q_snprintf(line.as_mut_ptr(), line.len(),
+            c"HexenWorld netchan established (%d payload bytes).\n".as_ptr(), bytes);
+        Host_TryPacketPrint(line.as_ptr())
+    }
+}
+
 /// # Safety
 /// Run once per frame on the host thread with initialized client, network,
 /// renderer and recovery state. No client borrows may survive callbacks.
