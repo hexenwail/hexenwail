@@ -92,7 +92,7 @@ static int hwte_size_mismatches;
 _Static_assert (HWTE_GUNSHOT == 2 && HWTE_TAREXPLOSION == 4 &&
 		HWTE_BLOOD == 12 && HWTE_LIGHTNINGBLOOD == 13 && HWS_R_EXP3 == 3,
 		"cl_tent.rs impact kinds");
-extern int HWCL_TryReadImpact (int kind, int (*read_byte)(void), int (*read_point)(vec3_t));
+extern int HWCL_TryReadImpact (int kind);
 
 /* Returns false only for a type byte no HexenWorld server sends, where the
  * payload size is unknowable and the caller must drop the rest of the
@@ -116,14 +116,11 @@ static qboolean HWCL_ParseTempEntity (void)
 	switch (plan.route)
 	{
 	case HWTE_ROUTE_IMPACT:
-		Host_Propagate (HWCL_TryReadImpact (type, MSG_ReadByte, HWCL_ReadTEntPoint));
+		Host_Propagate (HWCL_TryReadImpact (type));
 		return true;
 
 	case HWTE_ROUTE_BEAM:
-		Host_Propagate (HWCL_TryReadBeam (type, cl.worldmodel != NULL,
-				MSG_ReadShort, HWCL_EffectReadOK, MSG_ReadByte, HWCL_ReadTEntPoint,
-				rand,
-				cl.time));
+		Host_Propagate (HWCL_TryReadBeam (type, cl.worldmodel != NULL, rand, cl.time));
 		return true;
 
 	case HWTE_ROUTE_SKIP:

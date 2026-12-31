@@ -3110,23 +3110,31 @@ pub enum Action {
     Unknown,
 }
 
+/// # Safety
+/// Own the active MSG reader and its packet until all three fields are read.
+unsafe fn message_point() -> Vec3 {
+    // SAFETY: each coordinate checks the selected packet before advancing.
+    unsafe { [coord(), coord(), coord()] }
+}
+
 // Choose the endpoint format and its renderer together. Consume the full
 // list before publishing anything, including points past the display cap.
+/// # Safety
+/// The client parser owns the active MSG cursor and packet until decoding ends.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadBeam"]
-extern "C" fn try_read_beam(
-    kind: i32, has_world: i32, short: extern "C" fn() -> i32, read_ok: extern "C" fn() -> i32,
-    read_byte: extern "C" fn() -> i32, read_point: extern "C" fn(&mut Vec3) -> i32,
-    draw: extern "C" fn() -> i32,
-    now: f64,
+unsafe extern "C" fn try_read_beam(
+    kind: i32, has_world: i32, draw: extern "C" fn() -> i32, now: f64,
 ) -> i32 {
-    let entity = short();
+    // SAFETY: no host callbacks run until the endpoint list is complete.
+    let entity = unsafe { short() };
     // A complete -1 still has endpoints to drain; a short read does not.
-    if read_ok() == 0 { return 0; }
+    if unsafe { msg_badread != 0 } { return 0; }
     let mut points = [[0.0; 3]; 9];
     let (counted, limit, profile) = match kind {
         45 => {
-            let reflections = read_byte();
+            // SAFETY: same exclusive MSG cursor as the entity read.
+            let reflections = unsafe { byte() };
             if reflections < 0 { return 0; }
             (Some(reflections + 2), 4, Beam::Sun)
         }
@@ -3134,10 +3142,11 @@ extern "C" fn try_read_beam(
         _ => unreachable!(),
     };
     let mut kept = 0;
-    let mut point = [0.0; 3];
     for index in 0.. {
         if counted == Some(index) { break; }
-        if read_point(&mut point) == 0 { return 0; }
+        // SAFETY: the selected message remains live throughout the loop.
+        let point = unsafe { message_point() };
+        if unsafe { msg_badread != 0 } { return 0; }
         if counted.is_none() && point == [0.0; 3] { break; }
         if kept < limit {
             // Raven stored sunstaff points in whole units, unlike chains.
@@ -3180,7 +3189,7 @@ pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
         e,
         || unsafe { byte() },
         || unsafe { short() },
-        || unsafe { [coord(), coord(), coord()] },
+        || unsafe { message_point() },
         || unsafe { msg_badread != 0 },
     )
 }
@@ -3189,7 +3198,7 @@ pub(crate) unsafe fn decode(wire: i32, e: &mut Effect) -> Action {
 // call. Only HW gunshot and blood carry a count, and zero is valid.
 #[forbid(unsafe_code)]
 fn read_impact(
-    kind: i32, pos: &mut Vec3, hw_byte: Option<extern "C" fn() -> i32>,
+    kind: i32, pos: &mut Vec3, hw_byte: Option<fn() -> i32>,
     point: impl FnOnce(&mut Vec3) -> bool,
 ) -> Option<u8> {
     let count = match (kind, hw_byte) {
@@ -3200,15 +3209,18 @@ fn read_impact(
 }
 
 /// # Safety
-/// Call on the renderer thread with live particle and decal pools. The
-/// point reader and mixer must not retain the local position.
+/// Own the MSG cursor and packet on the renderer thread with live particle
+/// and decal pools. The mixer must not retain the local position.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryReadImpact"]
-unsafe extern "C" fn try_read_impact(
-    kind: i32, byte: extern "C" fn() -> i32, point: extern "C" fn(&mut Vec3) -> i32,
-) -> i32 {
+unsafe extern "C" fn try_read_impact(kind: i32) -> i32 {
     let mut pos = [0.0; 3];
-    let Some(count) = read_impact(kind, &mut pos, Some(byte), |out| point(out) != 0) else {
+    // SAFETY: decode synchronously on the same cursor as the type byte.
+    let count = read_impact(kind, &mut pos, Some(|| unsafe { byte() }), |out| unsafe {
+        *out = message_point();
+        msg_badread == 0
+    });
+    let Some(count) = count else {
         return 0;
     };
     // SAFETY: the client parser runs on the renderer thread. Both calls
