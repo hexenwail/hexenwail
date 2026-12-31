@@ -147,12 +147,10 @@ extern "C" {
     static mut host_string_count: c_int;
     static mut com_token: [c_char; 1024];
 
-    fn COM_Parse(data: *const c_char) -> *const c_char;
-    fn Host_GetString(idx: c_int) -> *const c_char;
 
 
 }
-use crate::libc_ffi::{abort, fgetc, fprintf, fscanf, PR_GetString};
+use crate::libc_ffi::{abort, COM_Parse, fgetc, fprintf, fscanf, Host_GetString, PR_GetString};
 
 /// `1 << i`, i in 0..32: slot 31 gives INT_MIN, as the compiled C does.
 #[forbid(unsafe_code)]
