@@ -246,7 +246,7 @@ use crate::strlcat::q_strlcat;
 use crate::libc_ffi::q_strlcat;
 use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark, Hunk_LowMark, Z_Free, Z_Malloc, Z_Strdup};
 
-use crate::libc_ffi::{fprintf, q_strncasecmp, strcpy, Sys_Error};
+use crate::libc_ffi::{CON_Printf, fprintf, q_strncasecmp, strcpy, Sys_Error};
 extern "C" {
     #[cfg(feature = "vm_callbacks")]
     fn Cmd_TryInvoke(command: unsafe extern "C" fn()) -> c_int;
@@ -268,7 +268,6 @@ extern "C" {
     /// The real function behind the `Con_Printf(fmt, ...)` macro.  Variadic,
     /// and Rust performs no C default argument promotions: integer arguments
     /// are passed already widened to c_int.
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 
 
     fn strstr(haystack: *const c_char, needle: *const c_char) -> *mut c_char;
