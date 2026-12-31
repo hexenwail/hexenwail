@@ -24,7 +24,7 @@ const SIGNONS: c_int = 4;
 const CONNECTED: c_int = 2;
 const DISCONNECTED: c_int = 1;
 const SVC_NOP: u8 = crate::svc_ops::SVC_NOP as u8;
-use crate::libc_ffi::{atof, atoi, fclose, fflush};
+use crate::libc_ffi::{atof, atoi, fclose, fflush, free};
 
 use crate::client_static::{cls, COMMAND_SIZE, DEMO_LABEL_SIZE, DEMO_STEM_SIZE};
 
@@ -351,7 +351,6 @@ struct Buffer {
 
 extern "C" {
     fn realloc(data: *mut c_void, size: usize) -> *mut c_void;
-    fn free(data: *mut c_void);
 }
 
 impl Buffer {

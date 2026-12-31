@@ -209,6 +209,8 @@ pub(crate) mod libc_ffi {
         pub fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
         pub fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void;
         pub fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
+        pub fn malloc(size: usize) -> *mut c_void;
+        pub fn free(ptr: *mut c_void);
         pub fn fclose(stream: *mut crate::CFile) -> c_int;
         pub fn fflush(stream: *mut crate::CFile) -> c_int;
     }

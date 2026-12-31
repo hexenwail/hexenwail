@@ -30,9 +30,8 @@ pub static mut isDedicated: c_int = cfg!(any(feature = "sys_unix_server", featur
 
 extern "C" {
     fn COM_CheckParm(name: *const c_char) -> c_int;
-    fn malloc(size: usize) -> *mut c_void;
 }
-use crate::libc_ffi::{atoi, fflush};
+use crate::libc_ffi::{atoi, fflush, malloc};
 
 use crate::Text as Str;
 use crate::print_flags::PRINT_TERMONLY as TERM;
