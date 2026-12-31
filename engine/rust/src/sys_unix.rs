@@ -17,7 +17,7 @@ use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
 use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
-use crate::libc_ffi::{COM_CheckParm, CON_Printf, exit, q_snprintf, q_strlcpy, Sys_Error, va};
+use crate::libc_ffi::{COM_CheckParm, CON_Printf, exit, q_snprintf, q_strlcpy, Sys_Error, Sys_fopen, va};
 #[cfg(not(feature = "sys_unix_hw"))]
 use core::ffi::c_ulong;
 use core::mem::{size_of, MaybeUninit};
@@ -59,7 +59,6 @@ extern "C" {
 
     static mut host_parms: *mut QuakeParmsC;
     fn COM_ValidateByteorder();
-    fn Sys_fopen(path: Str, mode: Str) -> Handle;
 }
 
 #[cfg(not(feature = "sys_unix_hw"))]
