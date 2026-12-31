@@ -535,16 +535,15 @@ pub(crate) unsafe fn report_install(
 
 // Limits count emitted bytes, not skipped separators or quotes.
 #[forbid(unsafe_code)]
-fn clean_value(dst: &mut [c_char], src: &core::ffi::CStr) -> usize {
+fn clean_value(dst: &mut [u8], src: &core::ffi::CStr) -> usize {
     let mut used = 0;
     for &b in src.to_bytes() {
-        if used == dst.len() - 1 { break; }
+        if used == dst.len() { break; }
         if b != b'\\' && b != b'"' {
-            dst[used] = b as c_char;
+            dst[used] = b;
             used += 1;
         }
     }
-    dst[used] = 0;
     used
 }
 
@@ -630,13 +629,13 @@ pub unsafe extern "C" fn HWCL_SetPlayerName(name: *const c_char) {
     const PREFIX: &[u8] = b"setinfo \"name\" \"";
     // Live updates allow 63 filtered bytes, unlike the 31-byte connect field.
     let mut line = [0; PREFIX.len() + 63 + 2];
-    for (dst, &byte) in line.iter_mut().zip(PREFIX) { *dst = byte as c_char; }
+    line[..PREFIX.len()].copy_from_slice(PREFIX);
     // SAFETY: the name remains terminated and stable through filtering.
     let name = unsafe { core::ffi::CStr::from_ptr(name) };
-    let used = clean_value(&mut line[PREFIX.len()..PREFIX.len() + 64], name);
-    line[PREFIX.len() + used] = b'"' as c_char;
+    let used = clean_value(&mut line[PREFIX.len()..PREFIX.len() + 63], name);
+    line[PREFIX.len() + used] = b'"';
     // SAFETY: the queue is live and the local command survives diagnostics.
-    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr()) };
+    unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr().cast()) };
 }
 
 #[repr(C)]
@@ -648,32 +647,43 @@ pub struct ConnectInfo {
     colors: c_int,
 }
 
-/// # Safety
-/// Both cvar strings must remain terminated and readable during formatting.
-unsafe fn build_connect(packet: &mut core::mem::MaybeUninit<[c_char; 512]>, info: ConnectInfo) -> c_int {
-    let ConnectInfo { name, spectator, portals, class, colors } = info;
+// Fixed wire bytes, two signed integers, two color nibbles and filtered text.
+const CONNECT_MAX: usize =
+    b"\xff\xff\xff\xffconnect  \"\\name\\\\playerclass\\\\topcolor\\\\bottomcolor\\\\spectator\\\\*cap\\A\"\n".len()
+    + 2 * 11 + 2 * 2 + 31 + 47;
+
+#[forbid(unsafe_code)]
+fn build_connect(
+    packet: &mut [u8; CONNECT_MAX], name: &core::ffi::CStr, spectator: &core::ffi::CStr,
+    portals: c_int, class: c_int, colors: c_int,
+) -> usize {
+    fn put(out: &mut [u8], bytes: &[u8]) -> usize {
+        out[..bytes.len()].copy_from_slice(bytes);
+        bytes.len()
+    }
+    fn number(out: &mut [u8], value: c_int) -> usize {
+        let mut digits = [0; 11];
+        let start = prepend_decimal(&mut digits, value);
+        put(out, &digits[start..])
+    }
+
     let (top, bottom) = color_components(colors);
-    let mut player = [0; 32];
-    let mut value = [0; 48];
-    // SAFETY: both cvars are terminated and stable through formatting.
-    let (name, spectator) = unsafe {
-        (core::ffi::CStr::from_ptr(name), core::ffi::CStr::from_ptr(spectator))
-    };
-    clean_value(&mut player, name);
+    let mut n = put(packet, b"\xff\xff\xff\xffconnect ");
+    n += number(&mut packet[n..], portals);
+    n += put(&mut packet[n..], b" \"\\name\\");
+    n += clean_value(&mut packet[n..n + 31], name);
+    n += put(&mut packet[n..], b"\\playerclass\\");
+    n += number(&mut packet[n..], class);
+    n += put(&mut packet[n..], b"\\topcolor\\");
+    n += number(&mut packet[n..], top);
+    n += put(&mut packet[n..], b"\\bottomcolor\\");
+    n += number(&mut packet[n..], bottom);
     // Check the raw cvar: a nonempty password may filter down to empty.
-    let prefix = if matches!(spectator.to_bytes(), b"" | b"0") {
-        c""
-    } else {
-        clean_value(&mut value, spectator);
-        c"\\spectator\\"
-    };
-    // Even with two signed decimal integers and both maximum-length
-    // strings the packet fits. The trailing NUL is not sent.
-    // SAFETY: the packet has 512 writable bytes and all arguments match the format.
-    unsafe { q_snprintf(packet.as_mut_ptr().cast(), 512,
-        c"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d%s%s\\*cap\\A\"\n".as_ptr(),
-        255, 255, 255, 255, portals, player.as_ptr(), class, top, bottom,
-        prefix.as_ptr(), value.as_ptr()) }
+    if !matches!(spectator.to_bytes(), b"" | b"0") {
+        n += put(&mut packet[n..], b"\\spectator\\");
+        n += clean_value(&mut packet[n..n + 47], spectator);
+    }
+    n + put(&mut packet[n..], b"\\*cap\\A\"\n")
 }
 
 #[repr(C)]
@@ -728,11 +738,13 @@ pub unsafe extern "C" fn HWCL_TryHandshake(
     // SAFETY: consume each address before another host call can overwrite
     // it. Both formats fit even with a full address and signed retry count.
     unsafe {
-        // Sample live cvars only for a due send. The checked transport sees
-        // the initialized datagram prefix, excluding the formatter's NUL.
-        let mut packet = core::mem::MaybeUninit::uninit();
-        let length = build_connect(&mut packet, info());
-        let result = Host_TrySendConnect(send_connect, length, packet.as_mut_ptr().cast());
+        // SAFETY: the due send samples terminated cvars. Both borrows end
+        // before the transport callback, which consumes only the wire bytes.
+        let ConnectInfo { name, spectator, portals, class, colors } = info();
+        let mut packet = [0; CONNECT_MAX];
+        let length = build_connect(&mut packet, core::ffi::CStr::from_ptr(name),
+            core::ffi::CStr::from_ptr(spectator), portals, class, colors);
+        let result = Host_TrySendConnect(send_connect, length as c_int, packet.as_mut_ptr().cast());
         if result != 0 { return result; }
         q_snprintf(text.as_mut_ptr(), text.len(),
                    c"Connecting to HexenWorld server %s...\n".as_ptr(), address());
