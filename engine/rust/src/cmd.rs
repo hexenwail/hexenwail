@@ -243,9 +243,7 @@ extern "C" {
 #[cfg(feature = "strlcat")]
 use crate::strlcat::q_strlcat;
 #[cfg(not(feature = "strlcat"))]
-extern "C" {
-    fn q_strlcat(dst: *mut c_char, src: *const c_char, siz: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcat;
 use crate::zone::{Hunk_AllocName, Hunk_FreeToLowMark, Hunk_LowMark, Z_Free, Z_Malloc, Z_Strdup};
 
 use crate::libc_ffi::q_strncasecmp;
