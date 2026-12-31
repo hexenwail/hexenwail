@@ -606,64 +606,14 @@ static void SbarQ_Fill (int x, int y, int w, int h, int c)
 	Draw_FillAlpha (x, y, w, h, rgb[0] / 255.0f, rgb[1] / 255.0f, rgb[2] / 255.0f, 1.0f);
 }
 
-static int Sbar_itoa (int num, char *buf)
-{
-	char	*str;
-	int	pow10;
-	int	dig;
-
-	str = buf;
-
-	if (num < 0)
-	{
-		*str++ = '-';
-		num = -num;
-	}
-
-	for (pow10 = 10 ; num >= pow10 ; pow10 *= 10)
-		;
-
-	do
-	{
-		pow10 /= 10;
-		dig = num/pow10;
-		*str++ = '0'+dig;
-		num -= dig*pow10;
-	} while (pow10 != 1);
-
-	*str = 0;
-
-	return str-buf;
-}
-
 static void Sbar_DrawNum (int x, int y, int num, int digits, int color)
 {
-	char	str[12];
-	char	*ptr;
-	int	l, frame;
+	byte frames[3];
+	int count = CL_HudDigitFrames (frames, q_max (-999, q_min (999, num)), digits);
 
-	/* -999: the minus sign plus three digits.  Quake capped only the top
-	 * (johnfitz), and Sbar_itoa cannot negate INT_MIN. */
-	num = q_max (-999, q_min (999, num));
-
-	l = Sbar_itoa (num, str);
-	ptr = str;
-	if (l > digits)
-		ptr += (l-digits);
-	if (l < digits)
-		x += (digits-l)*24;
-
-	while (*ptr)
-	{
-		if (*ptr == '-')
-			frame = STAT_MINUS;
-		else
-			frame = *ptr -'0';
-
-		Sbar_DrawPic (x, y, sb_nums[color][frame]);
-		x += 24;
-		ptr++;
-	}
+	x += (digits - count) * 24;
+	for (int i = 0; i < count; i++, x += 24)
+		Sbar_DrawPic (x, y, sb_nums[color][frames[i]]);
 }
 
 static void Sbar_DrawSmallNum (int x, int y, int num)

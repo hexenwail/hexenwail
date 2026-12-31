@@ -105,6 +105,22 @@ pub unsafe extern "C" fn CL_HudNumber3(glyphs: *mut u8, value: i32) {
 }
 
 /// # Safety
+/// Supply three writable frame bytes and a two- or three-cell field.
+/// Unlike the small score font, large digits clip from the left.
+#[no_mangle]
+pub unsafe extern "C" fn CL_HudDigitFrames(frames: *mut u8, value: i32, digits: i32) -> i32 {
+    let mut text = [0; 11];
+    let start = crate::packet_error::prepend_decimal(&mut text, value).max(text.len() - digits as usize);
+    let visible = &text[start..];
+    for (i, &glyph) in visible.iter().enumerate() {
+        let frame = if glyph == b'-' { 10 } else { glyph - b'0' };
+        // SAFETY: the visible suffix fits in the caller's three frame slots.
+        unsafe { frames.add(i).write(frame) };
+    }
+    visible.len() as i32
+}
+
+/// # Safety
 /// The client thread owns the scoreboard and supplies 32 writable, disjoint
 /// slot indices. Only the returned prefix is initialized.
 #[no_mangle]

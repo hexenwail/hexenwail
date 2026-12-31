@@ -2104,6 +2104,18 @@ static void check_hud_number (int value)
 	snprintf (expected, sizeof(expected), "%3i", value);
 	CL_HudNumber3 (cells, value);
 	assert (!memcmp (cells, expected, 3) && cells[3] == 0xff);
+
+	int length = snprintf (expected, sizeof(expected), "%i", value);
+	for (int width = 2; width <= 3; width++) {
+		int count = length < width ? length : width;
+		memset (cells, 0xff, sizeof(cells));
+		assert (CL_HudDigitFrames (cells, value, width) == count);
+		for (int i = 0; i < count; i++) {
+			char glyph = expected[length - count + i];
+			assert (cells[i] == (glyph == '-' ? 10 : glyph - '0'));
+		}
+		assert (cells[count] == 0xff);
+	}
 }
 
 static void hud_numbers (void)

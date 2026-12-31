@@ -25,7 +25,6 @@
 
 // MACROS ------------------------------------------------------------------
 
-#define	STAT_MINUS			10	/* num frame for '-' stats digit */
 
 #define BAR_TOP_HEIGHT			46.0
 #define BAR_BOTTOM_HEIGHT		98.0
@@ -64,7 +63,6 @@ static void Sbar_SmallDeathmatchOverlay(void);
 
 static void Sbar_DrawPic(int x, int y, qpic_t *pic);
 static void Sbar_DrawTransPic(int x, int y, qpic_t *pic);
-static int Sbar_itoa(int num, char *buf);
 static void Sbar_DrawNum(int x, int y, int number, int digits);
 #if 0	/* all uses are commented out */
 static void Sbar_DrawCharacter(int x, int y, int num);
@@ -685,72 +683,18 @@ void Sbar_Changed(void)
 
 //==========================================================================
 //
-// Sbar_itoa
-//
-//==========================================================================
-
-static int Sbar_itoa(int num, char *buf)
-{
-	char	*str;
-	int		pow10;
-	int		dig;
-
-	str = buf;
-	if (num < 0)
-	{
-		*str++ = '-';
-		num = -num;
-	}
-
-	for (pow10 = 10; num >= pow10; pow10 *= 10)
-		;
-
-	do
-	{
-		pow10 /= 10;
-		dig = num / pow10;
-		*str++ = '0' + dig;
-		num -= dig * pow10;
-	} while (pow10 != 1);
-
-	*str = 0;
-
-	return str-buf;
-}
-
-//==========================================================================
-//
 // Sbar_DrawNum
 //
 //==========================================================================
 
 static void Sbar_DrawNum(int x, int y, int number, int digits)
 {
-	char	str[12];
-	char	*ptr;
-	int		l, frame;
+	byte frames[3];
+	int count = CL_HudDigitFrames (frames, number, digits);
 
-	l = Sbar_itoa(number, str);
-	ptr = str;
-	if (l > digits)
-	{
-		ptr += (l-digits);
-	}
-	if (l < digits)
-	{
-		x += ((digits-l)*13)/2;
-	}
-
-	while (*ptr)
-	{
-		if (*ptr == '-')
-			frame = STAT_MINUS;
-		else
-			frame = *ptr -'0';
-		Sbar_DrawTransPic(x, y, sb_nums[frame]);
-		x += 13;
-		ptr++;
-	}
+	x += ((digits - count) * 13) / 2;
+	for (int i = 0; i < count; i++, x += 13)
+		Sbar_DrawTransPic (x, y, sb_nums[frames[i]]);
 }
 
 static void FindColor (int slot, int *color1, int *color2)
