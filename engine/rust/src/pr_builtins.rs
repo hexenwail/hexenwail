@@ -16,6 +16,7 @@ use crate::sizebuf::SizeBufC;
 use core::{ffi::{c_char, CStr}, ptr};
 
 use crate::Vec3;
+use crate::libc_ffi::sprintf;
 use crate::Text;
 use crate::libc_ffi::strcmp;
 
@@ -27,7 +28,6 @@ extern "C" {
 }
 
 extern "C" {
-    fn sprintf(out: *mut c_char, fmt: Text, ...) -> i32;
     fn VM_TryString(handle: i32) -> Text;
 }
 

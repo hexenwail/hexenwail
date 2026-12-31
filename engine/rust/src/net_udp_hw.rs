@@ -52,7 +52,7 @@ mod imp {
 
     /// `HWNET_MAX_MSGLEN` from hexenworld/shared/net.h.
     use crate::shared_consts::HWNET_MAX_MSGLEN;
-    use crate::libc_ffi::{atoi, strncpy};
+    use crate::libc_ffi::{atoi, sprintf, strncpy};
 
     /// `MAX_UDP_PACKET` -- one more than the message plus the header, and the
     /// size of both receive buffers.
@@ -99,7 +99,6 @@ mod imp {
         fn COM_CheckParm(parm: *const c_char) -> c_int;
 
         /// libc helpers the C calls directly.
-        fn sprintf(buf: *mut c_char, fmt: *const c_char, ...) -> c_int;
 
         static host_parms: *mut crate::host_args::QuakeParmsC;
     }

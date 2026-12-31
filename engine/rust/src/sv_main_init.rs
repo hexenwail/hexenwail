@@ -274,10 +274,10 @@ extern "C" {
     fn PR_GetString(num: c_int) -> *const c_char;
     fn EDICT_NUM(n: c_int) -> *mut u8;
 
-    fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
 
 }
 
+use crate::libc_ffi::fprintf;
 /// `Max_Edicts_f`: the max_edicts callback.  sv.edicts is sized at map load,
 /// so a change made with a map up waits for the next one, and says so.
 ///
