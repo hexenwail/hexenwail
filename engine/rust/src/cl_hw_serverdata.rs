@@ -355,7 +355,7 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
         else if size == 0 { Empty }
         else if total > limit - core::ffi::c_long::from(size) { Limit }
         else {
-            // C commits the proposed total only after a full fwrite.
+            // Commit the proposed total only after a full fwrite.
             total += core::ffi::c_long::from(size);
             // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
             if percent == 100 { Complete } else { More }
@@ -365,26 +365,41 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
 }
 
 #[repr(i32)]
-pub enum DownloadRecovery { Stop, Disconnect, Skip }
+pub enum DownloadAction { Stop, Disconnect, Skip, Install }
 
 /// # Safety
-/// The packet thread owns the transfer, reliable queue and disjoint recovery
-/// output. The transfer paths are terminated. Host callbacks consume text
-/// synchronously and return before the caller applies any recovery action.
+/// The packet thread supplies the decoded block and actual fwrite count,
+/// and owns the transfer, reliable queue and disjoint action output.
+/// Apply the action only after checked callbacks return successfully.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_TryDownloadFailure(
-    file: *mut Transfer, block: DownloadBlock, limit: core::ffi::c_long,
-    message: *mut crate::sizebuf::SizeBufC, recovery: &mut DownloadRecovery,
+pub unsafe extern "C" fn HWCL_TryCommitBlock(
+    file: *mut Transfer, packet: DownloadPacket, written: usize, limit: core::ffi::c_long,
+    message: *mut crate::sizebuf::SizeBufC, action: &mut DownloadAction,
 ) -> c_int {
     use DownloadBlock::*;
-    use DownloadRecovery::*;
+    use DownloadAction::*;
+    let block = match packet.kind {
+        More | Complete if written != packet.size as usize => WriteError,
+        More | Complete => {
+            // SAFETY: publish the committed total before progress callbacks.
+            unsafe { (*file).bytes = packet.total };
+            if matches!(packet.kind, Complete) {
+                *action = Install;
+                return 0;
+            }
+            *action = Stop;
+            // SAFETY: no transfer borrow spans the checked progress update.
+            return unsafe { HWCL_TryDownloadProgress(file, packet.percent, core::ptr::null(), message) };
+        }
+        failure => failure,
+    };
     let mut line = [0; 160];
     // SAFETY: snapshot the diagnostic before progress can call back into C.
     let percent = unsafe {
         let transfer = &*file;
         let name = transfer.name.as_ptr();
         let out = line.as_mut_ptr();
-        *recovery = match block {
+        *action = match block {
             ShortHeader => Stop, // MSG's sticky badread owns the packet error.
             Overrun => Disconnect,
             _ => Skip,

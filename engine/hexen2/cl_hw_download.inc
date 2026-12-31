@@ -53,13 +53,6 @@ extern int HWCL_TryDownloadProgress (hwcl_transfer_t *transfer, int reported,
 
 static void HWCL_RequestNextDownload (void);
 
-/* A NULL status requests the next block after both progress updates. */
-static void HWCL_PrintDownloadProgress (int percent, const char *status)
-{
-	Host_Propagate (HWCL_TryDownloadProgress (&hwcl_transfer, percent, status,
-			&hwcl_netchan.message));
-}
-
 _Static_assert(MAX_QPATH == 64, "Rust download path capacity");
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 {
@@ -85,7 +78,8 @@ static void HWCL_DiscardDownload (hwcl_retirement_t why)
 
 static void HWCL_CancelDownload (void)
 {
-	HWCL_PrintDownloadProgress (hwcl_transfer.percent, "canceled");
+	Host_Propagate (HWCL_TryDownloadProgress (&hwcl_transfer, hwcl_transfer.percent,
+			"canceled", &hwcl_netchan.message));
 	HWCL_DiscardDownload (HWCL_CANCEL);
 }
 
@@ -183,24 +177,9 @@ typedef struct
 	long total;
 } hwcl_download_packet_t;
 
-typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP } hwcl_recovery_t;
-extern int HWCL_TryDownloadFailure (hwcl_transfer_t *transfer, hwcl_block_t block,
-		long limit, sizebuf_t *message, hwcl_recovery_t *recovery);
-
-static void HWCL_FailDownload (hwcl_block_t block)
-{
-	hwcl_recovery_t recovery;
-
-	Host_Propagate (HWCL_TryDownloadFailure (&hwcl_transfer, block, HWCL_DOWNLOAD_MAX_BYTES,
-			&hwcl_netchan.message, &recovery));
-	if (recovery == HWCL_DISCONNECT)
-		HWCL_Disconnect ();
-	else if (recovery == HWCL_SKIP)
-	{
-		HWCL_DiscardDownload (HWCL_ABANDON);
-		HWCL_RequestNextDownload ();
-	}
-}
+typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP, HWCL_INSTALL } hwcl_download_action_t;
+extern int HWCL_TryCommitBlock (hwcl_transfer_t *transfer, hwcl_download_packet_t packet,
+		size_t written, long limit, sizebuf_t *message, hwcl_download_action_t *action);
 
 typedef enum { HWCL_INSTALLED, HWCL_PATH_ERROR, HWCL_EXISTS, HWCL_RENAME_ERROR } hwcl_install_t;
 extern int HWCL_TryFinishDownload (hwcl_transfer_t *transfer, hwcl_install_t outcome,
@@ -211,44 +190,37 @@ static void HWCL_ApplyDownload (hwcl_download_packet_t packet)
 	char path[MAX_OSPATH];
 	char final_path[MAX_OSPATH];
 	hwcl_install_t outcome;
-	hwcl_block_t block = packet.kind;
+	hwcl_download_action_t action = HWCL_STOP;
+	size_t written = 0;
 
 	/* Preserve open-before-limit ordering, including temporary file cleanup. */
-	if (block != HWCL_BLOCK_MORE && block != HWCL_BLOCK_COMPLETE && block != HWCL_BLOCK_LIMIT)
-	{
-		HWCL_FailDownload (block);
-		return;
-	}
-
-	if (!hwcl_download)
+	if (!hwcl_download && (packet.kind == HWCL_BLOCK_MORE ||
+			packet.kind == HWCL_BLOCK_COMPLETE || packet.kind == HWCL_BLOCK_LIMIT))
 	{
 		if (!HWCL_DownloadPath (path, sizeof(path), hwcl_transfer.tempname) ||
 				FS_CreatePath (path) != 0 ||
 				!(hwcl_download = fopen (path, "wb")))
-		{
-			HWCL_FailDownload (HWCL_BLOCK_OPEN_ERROR);
-			return;
-		}
+			packet.kind = HWCL_BLOCK_OPEN_ERROR;
 	}
 
-	if (block == HWCL_BLOCK_LIMIT)
-	{
-		HWCL_FailDownload (block);
-		return;
-	}
+	if (packet.kind == HWCL_BLOCK_MORE || packet.kind == HWCL_BLOCK_COMPLETE)
+		written = fwrite (hw_net_message.data + packet.payload, 1, packet.size, hwcl_download);
 
-	if (fwrite (hw_net_message.data + packet.payload, 1, packet.size, hwcl_download)
-			!= (size_t)packet.size)
+	Host_Propagate (HWCL_TryCommitBlock (&hwcl_transfer, packet, written,
+			HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, &action));
+	switch (action)
 	{
-		HWCL_FailDownload (HWCL_BLOCK_WRITE_ERROR);
+	case HWCL_STOP:
 		return;
-	}
-	hwcl_transfer.bytes = packet.total;
-
-	if (block == HWCL_BLOCK_MORE)
-	{
-		HWCL_PrintDownloadProgress (packet.percent, NULL);
+	case HWCL_DISCONNECT:
+		HWCL_Disconnect ();
 		return;
+	case HWCL_SKIP:
+		HWCL_DiscardDownload (HWCL_ABANDON);
+		HWCL_RequestNextDownload ();
+		return;
+	case HWCL_INSTALL:
+		break;
 	}
 
 	fclose (hwcl_download);
