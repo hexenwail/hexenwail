@@ -77,7 +77,7 @@ mutants=(
 	'SAVE|smoke tail is the frame length (#1173)|s/Tail::Smoke => \(\[f\.smoke_frame; 4\]/Tail::Smoke => ([f.smoke_framelength; 4]/'
 	'SAVE|smoke saved without its frame again (#1173)|s/visit\(Saved::End\(f\.smoke_framelength, Tail::Smoke\)\)/visit(Saved::FloatLine(f.smoke_framelength))/'
 	'INIT|bone spin from PARM4 again (#1201)|s/e\.set\(f\.missile_avelocity, p\.vector\(2\)\)/e.set(f.missile_avelocity, p.vector(4))/'
-	'SAVE|a repeated load index keeps the old slot (#1173)|s/e\.clear\(\);//'
+	'SAVE|a repeated load index keeps the old slot (#1173)|s/\be\.clear\(\);//'
 	'KILL|expire_time added in float|s/\(now \+ seconds\) as c_float/(now as c_float + seconds as c_float)/'
 	'INIT|CE_FLOOR_EXPLOSION3 fatal again (#1156)|s/if effect as c_int == CE_FLOOR_EXPLOSION3 \{/if effect as c_int == CE_FLOOR_EXPLOSION3 + 256 {/'
 	'INIT|dropped start keeps the stale return (#1156)|s/p\.result\(-1\.0\);//'

@@ -154,7 +154,7 @@ impl Output {
     }
 }
 
-pub(super) struct Input {
+struct Input {
     fh: *mut File,
     // A failed %u retains the preceding chunk byte, even across slots.
     #[cfg(feature = "sv_effect_h2")]
@@ -172,24 +172,24 @@ impl Input {
         }
     }
 
-    pub(super) fn get(&self) -> c_int {
+    fn get(&self) -> c_int {
         // SAFETY: new requires an open, readable FILE.
         unsafe { fgetc(self.fh) }
     }
 
-    pub(super) fn unget(&self, c: c_int) {
+    fn unget(&self, c: c_int) {
         // SAFETY: the stream remains open; ungetc also accepts EOF (fails).
         unsafe { ungetc(c, self.fh) };
     }
 
     #[cfg(feature = "sv_effect_h2")]
-    pub(super) fn eof(&self) -> bool {
+    fn eof(&self) -> bool {
         // SAFETY: the stream stays open across the lookahead.
         unsafe { feof(self.fh) != 0 }
     }
 
     #[cfg(feature = "sv_effect_h2")]
-    pub(super) fn scan_frame(&self, e: Effect) -> c_int {
+    fn scan_frame(&self, e: Effect) -> c_int {
         let frame = e.ptr(facts().fields.smoke_frame);
         // SAFETY: %f writes to the live slot's aligned float field.
         (unsafe { fscanf(self.fh, c" %f\n".as_ptr(), frame) } != 1) as c_int
@@ -416,8 +416,25 @@ mod codec {
 
     /// After a line's last float: the tail when the line goes on, or what the
     /// old "%f\n" skipped when it ends there. Returns the failed scans.
-    pub(in super::super) fn load_line_tail(input: &Input, e: Effect, tail: Tail) -> c_int {
+    fn load_line_tail(input: &Input, e: Effect, tail: Tail) -> c_int {
         let mut c = input.get();
+        // H2 smoke treats only an immediate line break as an omitted frame.
+        // Otherwise the first character was the separator, even at EOF.
+        #[cfg(feature = "sv_effect_h2")]
+        if matches!(tail, Tail::Smoke) {
+            if c != b'\n' as c_int && c != b'\r' as c_int {
+                return input.scan_frame(e);
+            }
+            e.set(facts().fields.smoke_frame, 0.0);
+            while !input.eof() && (c == b'\n' as c_int || c == b'\r' as c_int) {
+                c = input.get();
+            }
+            if !input.eof() {
+                input.unget(c);
+            }
+            return 0;
+        }
+
         while c == b' ' as c_int || c == b'\t' as c_int {
             c = input.get();
         }
@@ -459,10 +476,7 @@ mod codec {
             let known = saved_fields(e.get(f.kind), |field| {
                 err += input.field(e, field);
                 if let Saved::End(_, tail) = field {
-                    err += match tail {
-                        Tail::Body => load_line_tail(&input, e, tail),
-                        Tail::Smoke => load_smoke_frame(&mut input, e),
-                    };
+                    err += load_line_tail(&input, e, tail);
                 }
             });
             if !known {

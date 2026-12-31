@@ -656,7 +656,3 @@ pub unsafe extern "C" fn SV_GetMultiEffectId() -> c_float {
     };
     logic::next_id(ids, count)
 }
-
-fn load_smoke_frame(input: &mut save::Input, e: Effect) -> c_int {
-    save::load_line_tail(input, e, save::Tail::Smoke)
-}

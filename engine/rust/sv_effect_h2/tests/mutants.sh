@@ -30,7 +30,7 @@ restore() {
 # kind|name|perl -0 substitution
 # shellcheck disable=SC2016  # perl code, not shell
 mutants=(
-	'CONTROL|a comment changes|s/read one char, see what it is/read a char, see what it is/'
+	'CONTROL|a comment changes|s/only an immediate line break/only an immediate newline/'
 	'KILL|range test at a zero sv_ce_scale|s/unsafe \{ \*f\.runtime\.ce_scale \} > 0\.0;/unsafe { *f.runtime.ce_scale } >= 0.0;/'
 	'WIRE|earthquake range 701|s/origin\(f\.quake_origin, 700\.0\)/origin(f.quake_origin, 701.0)/'
 	'WIRE|teleporter puffs range 300|s/CE_TELEPORTERPUFFS \| CE_TELEPORTERBODY =>/CE_TELEPORTERPUFFS => origin(f.teleporter_origin, 300.0),\n                CE_TELEPORTERBODY =>/'
@@ -56,7 +56,7 @@ mutants=(
 	'SAVE|body line blanks not skipped (#1158)|s/    while c == b. . as c_int \|\| c == b.\\t. as c_int \{/    while false {/'
 	'SAVE|old body line end not skipped (#1158)|s/input\.skip_space\(\);//'
 	'SAVE|body skin scan unchecked (#1158)|s/err \+= input\.tail\(e, o, i \+ 1 == n\);/let failed = input.tail(e, o, i + 1 == n); if i != 3 { err += failed; }/'
-	'KILL|1.11 smoke load does not push back|s/input\.unget\(c\);//'
+	'SAVE|1.11 smoke load does not push back|s/if !input\.eof\(\) \{\s+input\.unget\(c\);\s+\}//'
 	'SAVE|effect count doubled|s/            count \+= 1;/            count += 2;/'
 	'KILL|jsHexen2 layout named at 63|s/if i == 64 \{/if i == 63 {/'
 	'REPLAY|truncated lightstyles leave the file open|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_MISSING_STYLE)/'
@@ -68,7 +68,7 @@ mutants=(
 	'WIRE|teleporter body skin not sent|s/self\.float\(e\.get\(f\.teleporter_skinnum\)\);//'
 	'INIT|bad starteffect type claims its slot (#1158)|s/if !fill\(/e.set(facts().fields.kind, kind);\n        if !fill(/'
 	'INIT|bad starteffect type sets the return (#1158)|s/if !fill\(/p.result(idx as c_float);\n        if !fill(/'
-	'SAVE|a repeated load index keeps the old slot (#1158)|s/e\.clear\(\);//'
+	'SAVE|a repeated load index keeps the old slot (#1158)|s/\be\.clear\(\);//'
 	'REPLAY|bad load index leaves the file open (#1158)|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_BAD_INDEX && result.status != SV_EFFECT_MISSING_INDEX)/'
 	'REPLAY|bad load type leaves the file open (#1158)|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_BAD_TYPE)/'
 	'REPLAY|malformed effect leaves the file open (#1158)|s/if \(!writing\)/if (!writing && result.status != SV_EFFECT_MALFORMED)/'
@@ -87,7 +87,7 @@ for i in "${!mutants[@]}"; do
 	restore
 	src=$host
 	if [ "$kind" = REPLAY ]; then src=$replay; fi
-	if [ "$kind" = SAVE ]; then src=$save; fi
+	if [ "$kind" = SAVE ] || [ "$kind" = CONTROL ]; then src=$save; fi
 	if [ "$kind" = INIT ]; then src=$init; fi
 	if [ "$kind" = WIRE ]; then src=$wire; fi
 	if [ "$kind" = CAST ]; then src=$casts; fi

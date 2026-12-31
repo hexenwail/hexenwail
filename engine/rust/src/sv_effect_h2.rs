@@ -251,7 +251,7 @@ mod save;
 pub(crate) use self::save::FileResult;
 pub use self::save::{SvEffect_Load, SvEffect_Save};
 use self::save::{floats, FileStatus, Saved};
-use self::logic::{expiration, load_smoke_frame, variant_fields};
+use self::logic::{expiration, variant_fields};
 
 const OTHER_SPINNING_MISSILE: c_int = CE_BONESHARD;
 
@@ -356,24 +356,6 @@ mod logic {
             _ => return false,
         }
         true
-    }
-
-    // Old smoke records look for a line break immediately after frame length.
-    // Otherwise consume one separator before scanning the frame.
-    pub(super) fn load_smoke_frame(input: &mut save::Input, e: Effect) -> c_int {
-        let mut c = input.get(); // read one char, see what it is
-        if c == b'\n' as c_int || c == b'\r' as c_int {
-            e.set(facts().fields.smoke_frame, 0.0);
-            while !input.eof() && (c == b'\n' as c_int || c == b'\r' as c_int) {
-                c = input.get();
-            }
-            if !input.eof() {
-                input.unget(c);
-            }
-            0
-        } else {
-            input.scan_frame(e)
-        }
     }
 }
 
