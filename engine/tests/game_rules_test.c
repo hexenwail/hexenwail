@@ -171,6 +171,40 @@ static void InventoryCursor (void)
 	}
 }
 
+static void InventoryOrder (void)
+{
+	/* Non-sorted survivors, new pickups, and loss of the selected stack. */
+	for (unsigned int owned = 0; owned < (1u << MAX_INVENTORY); owned++)
+	{
+		int order[MAX_INVENTORY] = {12, 4, 0, 9};
+		int expected[MAX_INVENTORY], count = 0, selected = 1;
+		qboolean seen[MAX_INVENTORY] = {false};
+		for (int i = 0; i < 4; i++)
+			if (owned & (1u << order[i]))
+			{
+				seen[order[i]] = true;
+				expected[count++] = order[i];
+			}
+		for (int i = 0; i < MAX_INVENTORY; i++)
+			if (!seen[i] && (owned & (1u << i)))
+				expected[count++] = i;
+		for (int i = 0; i < count; i++)
+			if (expected[i] == 4)
+				selected = i;
+		inventory_order_t result = Game_RebuildInventory (order, 4, 1, 9, owned);
+		CHECK (result.count == count && result.selected == selected);
+		CHECK (!memcmp (order, expected, count * sizeof(*order)));
+	}
+
+	int order[MAX_INVENTORY] = {0};
+	inventory_order_t result = Game_RebuildInventory (order, 0, -1, 7, 0x85);
+	CHECK (result.count == 3 && result.selected == 2 && order[2] == 7);
+	result = Game_RebuildInventory (order, 0, -1, 7, 5);
+	CHECK (result.count == 2 && result.selected == -1);
+	inventory_cursor_t cursor = Game_InventoryCursor (result.selected, 0, result.count, 6, 0);
+	CHECK (cursor.selected == 0);
+}
+
 int main (void)
 {
 	Armor ();
@@ -178,6 +212,7 @@ int main (void)
 	HudSlide ();
 	HealthChain ();
 	InventoryCursor ();
+	InventoryOrder ();
 	gameflags = GAME_OLD_DEMO;
 	CHECK (Game_SetupClass (CLASS_CRUSADER) == CLASS_PALADIN);
 	CHECK (Game_NextClass (CLASS_PALADIN, 1, Game_ClassLimit (true)) == CLASS_ASSASSIN);

@@ -190,9 +190,52 @@ pub extern "C" fn Game_InventoryCursor(
     }
 }
 
+#[repr(C)]
+pub struct InventoryOrder {
+    count: c_int,
+    selected: c_int,
+}
+
+/// # Safety
+/// `order` is the client's exclusively writable, initialized 15-slot stock order.
+#[no_mangle]
+pub unsafe extern "C" fn Game_RebuildInventory(
+    order: *mut [c_int; 15], count: c_int, selected: c_int, sticky: c_int, owned: c_uint,
+) -> InventoryOrder {
+    // SAFETY: the host lends its fixed array for this call, with no callbacks.
+    rules::rebuild(unsafe { &mut *order }, count, selected, sticky, owned)
+}
+
 #[forbid(unsafe_code)]
 mod rules {
     use super::*;
+
+    pub(super) fn rebuild(
+        order: &mut [c_int; 15], count: c_int, selected: c_int, sticky: c_int, mut owned: c_uint,
+    ) -> InventoryOrder {
+        // Preserve the artifact, not its slot. A map transition clears the
+        // live order, so only then fall back to the last committed choice.
+        let previous = if (0..count).contains(&selected) { order[selected as usize] } else { sticky };
+        let mut result = InventoryOrder { count: 0, selected };
+        // Survivors keep pickup order; remaining bits are new items in ID order.
+        for source in 0..count as usize {
+            let id = order[source];
+            if owned & (1 << id) != 0 {
+                owned &= !(1 << id);
+                order[result.count as usize] = id;
+                if id == previous { result.selected = result.count; }
+                result.count += 1;
+            }
+        }
+        while owned != 0 {
+            let id = owned.trailing_zeros() as c_int;
+            owned &= owned - 1;
+            order[result.count as usize] = id;
+            if id == previous { result.selected = result.count; }
+            result.count += 1;
+        }
+        result
+    }
 
     pub(super) fn has_portals(flags: c_uint) -> bool {
         flags & PORTALS != 0
