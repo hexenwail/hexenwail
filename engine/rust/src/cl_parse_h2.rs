@@ -656,9 +656,7 @@ extern "C" {
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
-extern "C" {
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcpy;
 
 // As in cl_inlude, project addresses and layout constants without giving
 // Fields a Sync implementation. These are not snapshots: only the engine

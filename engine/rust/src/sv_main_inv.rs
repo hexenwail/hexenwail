@@ -141,9 +141,7 @@ const KEY_SIZE: usize = 128;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
-extern "C" {
-    fn q_strlcpy(dst: *mut c_char, src: *const c_char, size: usize) -> usize;
-}
+use crate::libc_ffi::q_strlcpy;
 
 extern "C" {
     static mut host_string_count: c_int;
