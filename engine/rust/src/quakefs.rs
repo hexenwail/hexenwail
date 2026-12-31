@@ -3669,10 +3669,9 @@ fn set_errno(value: c_int) {
 
 extern "C" {
     fn clearerr(f: *mut LibcFile);
-    fn ferror(f: *mut LibcFile) -> c_int;
-    fn fgetc(f: *mut LibcFile) -> c_int;
     fn fgets(s: *mut c_char, size: c_int, f: *mut LibcFile) -> *mut c_char;
 }
+use crate::libc_ffi::{ferror, fgetc};
 
 mod handle_io {
     #![forbid(unsafe_code)]

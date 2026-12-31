@@ -20,13 +20,9 @@ type File = c_void;
 /// stdio's EOF; glibc, musl and the Windows CRT all define it as -1.
 const EOF: c_int = -1;
 
+pub(super) use crate::libc_ffi::{feof, fgetc, fprintf, fscanf};
 extern "C" {
-    fn fprintf(stream: *mut File, format: *const c_char, ...) -> c_int;
-    pub(super) fn fscanf(stream: *mut File, format: *const c_char, ...) -> c_int;
-    fn fgetc(stream: *mut File) -> c_int;
     fn ungetc(c: c_int, stream: *mut File) -> c_int;
-    #[cfg(feature = "sv_effect_h2")]
-    fn feof(stream: *mut File) -> c_int;
 }
 
 // sv_effect_target.h: failed loads leave the stream at the failed record.
