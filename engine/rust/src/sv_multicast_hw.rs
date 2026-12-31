@@ -18,7 +18,7 @@ use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Write};
 use crate::sv_event_wire as wire;
 use wire::SoundResult;
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 #[repr(C)]
 struct TargetFacts {

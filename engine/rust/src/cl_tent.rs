@@ -3139,7 +3139,7 @@ pub(crate) fn sound(
     }
 }
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 // HW teleport puffs start ten units from their centre. Derive the tangent
 // from the rounded world coordinates, not the original sine and cosine.

@@ -15,7 +15,7 @@
 use crate::brush_types::{Leaf, Node, Plane};
 use core::{array, ffi::c_void, ptr};
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 type Bounds = [f32; 6];
 const SOLID: i32 = -2;
 const SKY: i32 = -6;

@@ -15,7 +15,7 @@ use crate::msg_io::{MSG_WriteByte, MSG_WriteChar, MSG_WriteCoord, MSG_WriteShort
 use crate::sizebuf::SizeBufC;
 use core::{ffi::{c_char, CStr}, ptr};
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 type Text = *const c_char;
 
 #[cfg(any(feature = "mathlib", feature = "world_trace"))]

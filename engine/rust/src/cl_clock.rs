@@ -68,7 +68,7 @@ pub(crate) unsafe extern "C" fn read_server_time(clock: &mut Clock, now: f64) {
 #[cfg(feature = "cl_entities_hw")]
 mod hw {
     use super::{push_pose, Clock};
-    type Vec3 = [f32; 3];
+    use crate::Vec3;
 
     #[no_mangle]
     extern "C" fn HWCL_LatchFrame(

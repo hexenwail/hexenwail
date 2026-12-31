@@ -8,7 +8,7 @@
 
 #![forbid(unsafe_code)]
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 #[repr(C)]
 pub(crate) struct Effect {

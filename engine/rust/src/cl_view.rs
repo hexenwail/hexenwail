@@ -17,7 +17,7 @@ use crate::{
     texteff::Blood,
 };
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 // Bob and roll are archived Game Options sliders (#1268).
 #[no_mangle]

@@ -7,7 +7,7 @@
 use core::ffi::c_int;
 use crate::msg_io::UsercmdC;
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 pub(crate) const MAX_PHYSENTS: usize = 64;
 

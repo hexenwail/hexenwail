@@ -16,7 +16,7 @@ use core::{ffi::{c_char, CStr}, ptr};
 #[path = "cl_diagnostics.rs"]
 pub(crate) mod diagnostics;
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 type Glow = [f32; 10];
 
 // Match the engine pools and the standalone C replay (cl_entities.h).

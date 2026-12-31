@@ -79,7 +79,7 @@ enum Action {
 }
 use Action::*;
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 type Model = *mut u8;
 type Path = [c_char; 64];
 

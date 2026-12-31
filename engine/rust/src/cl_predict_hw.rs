@@ -9,7 +9,7 @@
 use core::ffi::{c_int, c_void};
 use core::mem::MaybeUninit;
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 const RING: usize = 128;
 const MAX_SOLIDS: usize = 256;
 use crate::movetypes::MOVETYPE_WALK;

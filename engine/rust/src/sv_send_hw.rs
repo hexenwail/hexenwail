@@ -51,7 +51,7 @@ use crate::sizebuf::{SizeBufC, SZ_Clear, SZ_Init};
 use crate::sv_clientdata;
 use crate::vm_callback::VmResult;
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 #[repr(C)]
 struct TargetFacts {

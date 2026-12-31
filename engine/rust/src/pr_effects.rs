@@ -117,7 +117,7 @@ pub unsafe extern "C" fn VM_EffectSlot(
     index as i32
 }
 
-type Vec3 = [f32; 3];
+use crate::Vec3;
 
 /// # Safety
 /// `msg` must be the host's writable multicast or reliable datagram.

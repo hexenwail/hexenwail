@@ -180,6 +180,9 @@ const _: () = {
     assert!(core::mem::size_of::<NetAdrC>() == 8);
 };
 
+/// Three-component single-precision vector (`vec3_t`) shared across H2 and HW.
+pub type Vec3 = [f32; 3];
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]
