@@ -261,9 +261,16 @@ static void SCR_SetLoadingStatus (const char *fmt, ...)
 
 static int cancel_request;
 
+int Cmd_TryInvoke (void (*callback)(void))
+{
+	if (cancel_request == 4) return 3;
+	callback ();
+	return 0;
+}
+
 int Host_TryPacketPrint (const char *text)
 {
-	if (cancel_request == 1) return 3;
+	if (cancel_request == 1 || cancel_request == 10) return 3;
 	Con_Printf ("%s", text);
 	return 0;
 }
@@ -290,17 +297,9 @@ static void Host_Propagate (int status)
 
 static void HWCL_Disconnect (void) { rec_disconnects++; }
 
-static qboolean HWCL_LoadModels (void)
-{
-	rec_loadmodels_calls++;
-	return stub_loadmodels_result;
-}
-
-static void HWCL_LoadSounds (void) { rec_loadsounds_calls++; }
-
-static char	fs_gamedir_nopath[MAX_QPATH] = "hw";
-static const char *FS_GetBasedir (void) { return "/basedir"; }
-static const char *FS_GetUserbase (void) { return "/userbase"; }
+char fs_gamedir_nopath[MAX_QPATH] = "hw";
+const char *FS_GetBasedir (void) { return "/basedir"; }
+const char *FS_GetUserbase (void) { return "/userbase"; }
 
 static char *FS_MakePath_BUF (int base, int *error, char *buf, size_t siz, const char *path)
 {
@@ -318,10 +317,14 @@ static char *FS_MakePath_BUF (int base, int *error, char *buf, size_t siz, const
 	return buf;
 }
 
-static qboolean FS_FileExists (const char *filename, unsigned int *path_id)
+static int file_probes;
+int Host_TryHWFileExists (const char *filename, int *found)
 {
-	(void) filename; (void) path_id;
-	return stub_fs_fileexists ? true : false;
+	(void) filename;
+	file_probes++;
+	if (cancel_request == 3) return 3;
+	*found = stub_fs_fileexists;
+	return 0;
 }
 
 /* Real mkdir -p, so a nested "maps/x.bsp" actually gets its directory. */
@@ -343,8 +346,8 @@ static int FS_CreatePath (char *path)
 	return 0;
 }
 
-static int Sys_unlink (const char *path) { return unlink (path); }
-static int Sys_rename (const char *oldp, const char *newp)
+int Sys_unlink (const char *path) { return unlink (path); }
+int Sys_rename (const char *oldp, const char *newp)
 {
 	int r = rename (oldp, newp);
 
@@ -355,13 +358,13 @@ static int Sys_rename (const char *oldp, const char *newp)
 
 /* A finished download restarts the loading plaque's lookup batch, so the
  * precache that follows finds the file (#1225).  Records when it ran. */
-static void FS_LookupBatchInvalidate (void)
+void FS_LookupBatchInvalidate (void)
 {
 	rec_invalidates++;
 	rec_invalidate_renames = rec_renames;
 }
 
-static int Sys_FileType (const char *path)
+int Sys_FileType (const char *path)
 {
 	struct stat st;
 
@@ -384,6 +387,19 @@ static int	hwcl_model_count;
 static int	hwcl_sound_count;
 static int	hwcl_servercount = 7;
 
+static int HWCL_TryLoadPrecache (int models, const char **missing)
+{
+	if (cancel_request == 9) return 3;
+	if (models)
+	{
+		rec_loadmodels_calls++;
+		if (!stub_loadmodels_result) *missing = hwcl_model_names[1];
+	}
+	else
+		rec_loadsounds_calls++;
+	return 0;
+}
+
 /* Minimal HW player-presentation surface used by the skin download phase. */
 #define HWCL_MAX_CLIENTS 32
 /* Match the engine records consumed by the Rust skin cursor. */
@@ -404,12 +420,38 @@ static scoreboard_t test_scores[HWCL_MAX_CLIENTS];
 static test_client_state_t cl = { test_scores };
 static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
-static void HWCL_FinishSignon (void)
-{
-	rec_signon_finishes++;
-}
+static int HWCL_TryFinishSignon (sizebuf_t *message, int server);
 
 #include "../engine/hexen2/cl_hw_download.inc"
+
+static int short_write;
+int Host_TryHWWriteBlock (int offset, int size, int *written)
+{
+	if (cancel_request == 5) return 3;
+	*written = HWCL_WriteBlock (offset, size - short_write);
+	return 0;
+}
+
+int Host_TryHWInstallDownload (void)
+{
+	if (cancel_request == 6) return 3;
+	HWCL_InstallDownload ();
+	return 0;
+}
+
+int Host_TryHWRequestNextDownload (hwcl_dltype_t list)
+{
+	if (cancel_request == 7) return 3;
+	HWCL_RequestNextDownload (list);
+	return 0;
+}
+
+int Host_TryHWDisconnect (void)
+{
+	if (cancel_request == 8) return 3;
+	HWCL_Disconnect ();
+	return 0;
+}
 
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
@@ -428,6 +470,16 @@ static int checks;
 		} \
 	} while (0)
 
+static int HWCL_TryFinishSignon (sizebuf_t *message, int server)
+{
+	CHECK (message == &hwcl_netchan.message && server == hwcl_servercount,
+		"skin completion lost the live signon destination");
+	CHECK (!hwcl_download && hwcl_transfer.list == hwcl_dl_none && !hwcl_transfer.cursor,
+		"signon ran before retiring the skin walk");
+	rec_signon_finishes++;
+	return cancel_request == 11 ? 3 : 0;
+}
+
 /* Put the client in "waiting for blocks of NAME" state without going through
  * the precache walk, which would need a whole server conversation. */
 static void begin_download (const char *name)
@@ -444,19 +496,17 @@ static void begin_download (const char *name)
 	hwcl_model_count = 1;
 }
 
-extern hwcl_download_packet_t HWCL_DownloadBlock (const hwcl_transfer_t *transfer,
-		int packet_size, long limit);
+extern int HWCL_TryDownloadBlock (hwcl_transfer_t *transfer, int packet_size,
+		long limit, sizebuf_t *message, void (*cleanup)(void));
 
-static void apply_block (void)
+static int apply_block (void)
 {
-	hwcl_download_packet_t packet = HWCL_DownloadBlock (&hwcl_transfer,
-		hw_net_message.cursize, HWCL_DOWNLOAD_MAX_BYTES);
-	if (packet.kind != HWCL_BLOCK_IGNORE)
-		HWCL_ApplyDownload (packet);
+	return HWCL_TryDownloadBlock (&hwcl_transfer, hw_net_message.cursize,
+			HWCL_DOWNLOAD_MAX_BYTES, &hwcl_netchan.message, HWCL_RemovePartialDownload);
 }
 
 /* Feed one svc_download body: size, percent, then payload bytes. */
-static void feed_block (int size, int percent, const byte *payload, int payload_len)
+static int try_feed_block (int size, int percent, const byte *payload, int payload_len)
 {
 	msg_buffer[0] = (byte)(size & 0xff);
 	msg_buffer[1] = (byte)((size >> 8) & 0xff);
@@ -465,11 +515,17 @@ static void feed_block (int size, int percent, const byte *payload, int payload_
 		memcpy (msg_buffer + 3, payload, payload_len);
 	hw_net_message.cursize = 3 + payload_len;
 	MSG_BeginReadingFrom (&hw_net_message);
-	apply_block ();
+	int result = apply_block ();
 	int length = (short)size;
 	int consumed = length > 0 && length <= payload_len ? length : 0;
 	CHECK (!msg_badread && msg_readcount == 3 + consumed,
 		"block length %d, payload %d left cursor %d", length, payload_len, msg_readcount);
+	return result;
+}
+
+static void feed_block (int size, int percent, const byte *payload, int payload_len)
+{
+	Host_Propagate (try_feed_block (size, percent, payload, payload_len));
 }
 
 static char *tmppath (const char *name)
@@ -497,6 +553,20 @@ static long filesize (const char *name)
 /* ================================================================== */
 /* 1. name safety                                                      */
 /* ================================================================== */
+
+extern int HWCL_TryCheckDownload (const char *name, hwcl_transfer_t *transfer,
+		sizebuf_t *message, int *requested);
+
+/* True when the file is present (or must not be fetched); false once a
+ * download has been requested, in which case the caller waits for it. */
+static qboolean HWCL_CheckOrDownloadFile (const char *filename)
+{
+	int requested;
+
+	Host_Propagate (HWCL_TryCheckDownload (filename, &hwcl_transfer,
+			&hwcl_netchan.message, &requested));
+	return !requested;
+}
 
 /* The length boundary, spelled out so both sides of it stay in step. */
 #define NAME_LONGEST_OK	"maps/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bsp"
@@ -566,13 +636,16 @@ static void test_name_safety (void)
 		NAME_LONGEST_OK,
 		NULL
 	};
-	int i;
+	int i, requested;
 
+	rec_reset ();
+	stub_fs_fileexists = 1;
+	file_probes = 0;
 	for (i = 0; reject[i]; i++)
-		CHECK (!HWCL_DownloadNameLength (reject[i]),
+		CHECK (HWCL_CheckOrDownloadFile (reject[i]) && !file_probes,
 			"accepted unsafe name \"%s\"", reject[i]);
 	for (i = 0; accept[i]; i++)
-		CHECK (HWCL_DownloadNameLength (accept[i]) == strlen (accept[i]),
+		CHECK (HWCL_CheckOrDownloadFile (accept[i]) && file_probes == i + 1,
 			"rejected legitimate name \"%s\"", accept[i]);
 
 	/* MAX_QPATH-1 is the last accepted length; one more is refused.  Asserted
@@ -599,12 +672,18 @@ static void test_name_safety (void)
 	CHECK (!command_count (NULL) && !hwcl_transfer.name[0] && !hwcl_transfer.tempname[0],
 		"cached file started a transfer");
 	stub_fs_fileexists = 0;
-	for (int stage = 1; stage <= 2; stage++)
+	cancel_request = 1;
+	CHECK (HWCL_TryCheckDownload (NAME_TOO_LONG, &hwcl_transfer, &hwcl_netchan.message,
+			&requested) == 3 && !requested && !hwcl_transfer.name[0] && !command_count (NULL),
+		"cancelled refusal started a transfer");
+	for (int stage = 1; stage <= 3; stage++)
 	{
 		rec_reset ();
 		cancel_request = stage;
-		CHECK (HWCL_TryRequestDownload (NAME_LONGEST_OK, strlen (NAME_LONGEST_OK),
-				&hwcl_transfer, &hwcl_netchan.message) == 3, "lost request cancellation");
+		CHECK (HWCL_TryCheckDownload (NAME_LONGEST_OK, &hwcl_transfer,
+				&hwcl_netchan.message, &requested) == 3 && !requested, "lost request cancellation");
+		CHECK (stage != 3 || (!hwcl_transfer.name[0] && !hwcl_transfer.tempname[0]),
+			"cancelled lookup claimed transfer state");
 		CHECK (!command_count (NULL) && !rec_status_sets, "canceled request escaped");
 		CHECK (!!console_said ("Downloading " NAME_LONGEST_OK "...\n") == (cancel_request == 2),
 			"out-of-order download announcement");
@@ -629,7 +708,7 @@ static void test_name_safety (void)
 static void test_download_errors (void)
 {
 	byte payload = 42;
-	hwcl_recovery_t recovery;
+	const byte final[] = {1, 2, 3, 4};
 
 	rec_reset ();
 	begin_download ("maps/open.bsp");
@@ -653,11 +732,55 @@ static void test_download_errors (void)
 	}
 
 	rec_reset ();
+	begin_download ("maps/partial.bsp");
+	hwcl_transfer.bytes = 8;
+	cancel_request = 5;
+	CHECK (try_feed_block (4, 100, final, sizeof(final)) == 3 &&
+			hwcl_transfer.bytes == 8 && !hwcl_download && !sent_cmd ("nextdl"),
+		"interrupted write advanced the transfer");
+	cancel_request = 0;
+	short_write = 1;
+	cancel_request = 7;
+	CHECK (try_feed_block (4, 100, final, sizeof(final)) == 3 &&
+			!hwcl_transfer.bytes && !hwcl_download && !exists ("maps/partial.bsp.tmp") &&
+			!hwcl_transfer.name[0] && hwcl_transfer.list == hwcl_dl_model && hwcl_transfer.cursor == 1 &&
+			!sent_cmd ("nextdl") && console_said ("Write error while downloading maps/partial.bsp."),
+		"interrupted resume after short write lost the next list position");
+	cancel_request = 0;
+	short_write = 0;
+	HWCL_CancelDownload ();
+
+	rec_reset ();
+	begin_download ("maps/paused.bsp");
+	cancel_request = 6;
+	CHECK (try_feed_block (4, 100, final, sizeof(final)) == 3 &&
+			hwcl_download && hwcl_transfer.bytes == 4 && !rec_loadmodels_calls &&
+			!exists ("maps/paused.bsp"), "interrupted installation advanced the model walk");
+	cancel_request = 0;
+	HWCL_CancelDownload ();
+
+	rec_reset ();
+	begin_download ("maps/overrun.bsp");
+	cancel_request = 8;
+	CHECK (try_feed_block (4, 100, final, 3) == 3 &&
+			console_said ("overruns its packet") && !rec_loadmodels_calls &&
+			hwcl_transfer.name[0], "interrupted disconnect skipped the current file");
+	cancel_request = 0;
+	HWCL_CancelDownload ();
+
+	rec_reset ();
 	begin_download ("maps/abort.bsp");
 	cancel_request = 1;
-	CHECK (HWCL_TryDownloadFailure (&hwcl_transfer, HWCL_BLOCK_REFUSED, HWCL_DOWNLOAD_MAX_BYTES,
-		&hwcl_netchan.message, &recovery) == 3 && !console_said ("Server cannot send"),
+	CHECK (try_feed_block (-1, 0, NULL, 0) == 3 && !console_said ("Server cannot send") &&
+		!strcmp (hwcl_transfer.name, "maps/abort.bsp"),
 		"failure continued after progress cancellation");
+	cancel_request = 0;
+	feed_block (1, 50, (const byte *)"x", 1);
+	cancel_request = 4;
+	CHECK (try_feed_block (-1, 0, NULL, 0) == 3 &&
+		console_said ("Server cannot send maps/abort.bsp.") && hwcl_download &&
+		hwcl_transfer.bytes == 1 && exists ("maps/abort.bsp.tmp"),
+		"interrupted skip lost the failure notice or partial file");
 	cancel_request = 0;
 	HWCL_CancelDownload ();
 }
@@ -782,7 +905,7 @@ static void test_unsolicited (void)
 	{
 		hw_net_message.cursize = cut;
 		MSG_BeginReadingFrom (&hw_net_message);
-		apply_block ();
+		Host_Propagate (apply_block ());
 		CHECK (msg_badread && msg_readcount == cut, "short header cursor at %d", cut);
 	}
 	CHECK (!exists ("maps/x.bsp.tmp"), "a truncated header opened a file");
@@ -800,6 +923,25 @@ static void test_size_cap (void)
 
 	CHECK (HWCL_DOWNLOAD_MAX_BYTES == 64L * 1024L * 1024L,
 		"the cap moved: %ld", HWCL_DOWNLOAD_MAX_BYTES);
+
+	rec_reset ();
+	begin_download ("maps/limit.bsp");
+	hwcl_transfer.bytes = HWCL_DOWNLOAD_MAX_BYTES;
+	stub_makepath_fail = 1;
+	feed_block (1, 50, payload, 1);
+	stub_makepath_fail = 0;
+	CHECK (console_said ("Unable to open maps/limit.bsp.tmp") && !console_said ("exceeds the"),
+		"limit check took precedence over opening the temporary file");
+
+	rec_reset ();
+	begin_download ("maps/limit.bsp");
+	hwcl_transfer.bytes = HWCL_DOWNLOAD_MAX_BYTES;
+	cancel_request = 4;
+	CHECK (try_feed_block (1, 50, payload, 1) == 3 &&
+			hwcl_download && ftell (hwcl_download) == 0,
+		"over-limit block must open the file without writing payload");
+	cancel_request = 0;
+	HWCL_CancelDownload ();
 
 	/* Exactly at the cap is still accepted. */
 	rec_reset ();
@@ -855,16 +997,19 @@ static void test_progress_display (void)
 
 	memset (payload, 'D', sizeof(payload));
 
-	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
+	for (int stage = 1; stage <= 2; stage++)
 	{
 		rec_reset ();
-		hwcl_transfer_t transfer = { .name = "maps/progress.bsp", .bytes = 16 };
-		CHECK (HWCL_TryDownloadProgress (&transfer, 25, NULL, &hwcl_netchan.message) == 3,
+		begin_download ("maps/progress.bsp");
+		cancel_request = stage;
+		CHECK (try_feed_block (sizeof(payload), 25, payload, sizeof(payload)) == 3 &&
+				hwcl_transfer.bytes == 16,
 			"lost progress cancellation at stage %d", cancel_request);
 		CHECK (!hwcl_netchan.message.cursize && !rec_status_sets &&
 			rec_progress_active == (cancel_request == 2), "nextdl escaped a canceled update");
+		cancel_request = 0;
+		HWCL_CancelDownload ();
 	}
-	cancel_request = 0;
 
 	/* Intermediate blocks rewrite one line.  The exact byte count changes
 	 * even when integer percentage rounding leaves percent unchanged. */
@@ -909,6 +1054,16 @@ static void test_progress_display (void)
 	CHECK (!strncmp (rec_status, "Downloading 40% (0 KB) maps/", 28),
 		"a long name pushed the progress off the plaque: '%s'", rec_status);
 	CHECK (strlen (rec_status) == sizeof(rec_status) - 1, "plaque clipped the filename early");
+	for (int stage = 1; stage <= 4; stage += 3)
+	{
+		cancel_request = stage;
+		CHECK (HWCL_TryCancelDownload (&hwcl_transfer, &hwcl_netchan.message,
+				HWCL_RemovePartialDownload) == 3 && hwcl_download &&
+				hwcl_transfer.bytes == (long)sizeof(payload) && hwcl_transfer.percent == 40 &&
+				hwcl_transfer.list == hwcl_dl_model && exists (hwcl_transfer.tempname),
+			"interrupted discard retired a live transfer at stage %d", stage);
+	}
+	cancel_request = 0;
 	HWCL_CancelDownload ();
 
 	rec_reset ();
@@ -1048,6 +1203,7 @@ static void test_rename_guard (void)
 	byte payload[8];
 	FILE *f;
 	char buf[64];
+	char temp[MAX_OSPATH], target[MAX_OSPATH];
 
 	memset (payload, 'N', sizeof(payload));
 
@@ -1100,12 +1256,23 @@ static void test_rename_guard (void)
 
 	rec_reset ();
 	begin_download ("maps/interrupted.bsp");
+	q_strlcpy (temp, tmppath (hwcl_transfer.tempname), sizeof(temp));
+	q_strlcpy (target, tmppath (hwcl_transfer.name), sizeof(target));
+	f = fopen (temp, "wb");
+	CHECK (f != NULL, "could not create interrupted temporary file");
+	if (f) fclose (f);
+	f = fopen (target, "wb");
+	CHECK (f != NULL, "could not create competing file");
+	if (f) fclose (f);
 	cancel_request = 1;
-	CHECK (HWCL_TryFinishDownload (&hwcl_transfer, HWCL_EXISTS, hwcl_player_presentation,
-		&hwcl_netchan.message) == 3 && !strcmp (hwcl_transfer.name, "maps/interrupted.bsp"),
-		"aborted completion retired the transfer");
+	CHECK (HWCL_TryFinishDownload (&hwcl_transfer, temp, target, hwcl_player_presentation,
+		&hwcl_netchan.message) == 3 && !strcmp (hwcl_transfer.name, "maps/interrupted.bsp") &&
+		exists ("maps/interrupted.bsp.tmp") && !rec_renames && !rec_invalidates,
+		"aborted completion retired the transfer or discarded its file");
 	cancel_request = 0;
 	HWCL_CancelDownload ();
+	unlink (temp);
+	unlink (target);
 
 	/* An over-long path is reported and must not leave the walk wedged. */
 	rec_reset ();
@@ -1136,7 +1303,7 @@ static void test_missing_world (void)
 	hwcl_model_count = 2;
 	stub_fs_fileexists = 1;		/* pretend it is on disk, so no request */
 	stub_loadmodels_result = false;	/* but it will not load */
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (console_said ("could not be found or downloaded"),
 		"a missing world was not reported");
 	CHECK (console_said ("maps/nosuch.bsp"), "the report did not name the map");
@@ -1144,6 +1311,29 @@ static void test_missing_world (void)
 	CHECK (rec_disconnects == 1, "a missing world did not disconnect (got %d)",
 		rec_disconnects);
 	CHECK (!sent_cmd ("prespawn"), "a missing world still asked to spawn");
+	CHECK (console_said ("(gamedir hw)") && console_said ("under /basedir (or /userbase)"),
+		"missing world report lost its search paths");
+
+	rec_reset ();
+	stub_fs_fileexists = 1;
+	stub_loadmodels_result = false;
+	cancel_request = 9;
+	CHECK (HWCL_TryPrecacheDownloads (hwcl_model_names, 2, hwcl_dl_model, &hwcl_transfer,
+			&hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
+			!rec_disconnects && !hwcl_netchan.message.cursize && !rec_status_sets,
+		"interrupted model load advanced signon");
+	cancel_request = 10;
+	CHECK (HWCL_TryPrecacheDownloads (hwcl_model_names, 2, hwcl_dl_model, &hwcl_transfer,
+			&hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
+			rec_loadmodels_calls == 1 && !rec_disconnects && !hwcl_netchan.message.cursize && !rec_status_sets,
+		"cancelled map warning advanced signon");
+	cancel_request = 0;
+	stub_loadmodels_result = false;
+	hwcl_model_names[1][0] = 0;
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
+	CHECK (console_said ("the map (none)") && rec_disconnects == 1 && !sent_cmd ("prespawn"),
+		"empty world slot did not stop signon");
+	q_strlcpy (hwcl_model_names[1], "maps/nosuch.bsp", MAX_QPATH);
 
 	/* A world that does load proceeds to prespawn instead. */
 	rec_reset ();
@@ -1151,7 +1341,7 @@ static void test_missing_world (void)
 	stub_fs_fileexists = 1;
 	stub_loadmodels_result = true;
 	hwcl_model_count = 2;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (rec_disconnects == 0, "a loadable world disconnected");
 	CHECK (sent_cmd ("prespawn 7 0"), "a loadable world did not ask to spawn");
 	CHECK (!strcmp (rec_status, "Receiving world state"),
@@ -1173,7 +1363,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[3], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 4;
 	stub_fs_fileexists = 0;		/* nothing on disk */
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download maps/world.bsp"),
 		"the walk did not request the first missing model");
 	CHECK (!strcmp (rec_status, "Downloading maps/world.bsp"),
@@ -1206,7 +1396,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[4], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 5;
 	stub_fs_fileexists = 0;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download models/thing.mdl"),
 		"the walk did not step over the inline brush models");
 	CHECK (!sent_cmd ("download *"), "the walk requested an inline brush model");
@@ -1226,12 +1416,12 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[2], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 3;
 	stub_fs_fileexists = 0;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download maps/world.bsp"), "the walk did not start at index 1");
 	rec_reset ();
 	hwcl_transfer.name[0] = 0;
 	hwcl_transfer.tempname[0] = 0;
-	HWCL_RequestNextDownload ();
+	HWCL_RequestNextDownload (hwcl_transfer.list);
 	CHECK (sent_cmd ("download models/thing.mdl"),
 		"the walk did not resume past the file it just handled");
 	CHECK (!sent_cmd ("download maps/world.bsp"), "the walk restarted from the top");
@@ -1245,8 +1435,16 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_sound_names[3], "misc/talk.wav", MAX_QPATH);
 	q_strlcpy (hwcl_sound_names[5], "misc/last.wav", MAX_QPATH);
 	hwcl_sound_count = 6;
+	cancel_request = 1;
+	file_probes = 0;
+	CHECK (HWCL_TryPrecacheDownloads (hwcl_sound_names, hwcl_sound_count, hwcl_dl_sound,
+			&hwcl_transfer, &hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
+			!file_probes && hwcl_transfer.cursor == 2 && !command_count (NULL),
+		"cancelled sound refusal advanced to a later row");
+	cancel_request = 0;
+	HWCL_CancelDownload ();
 	stub_fs_fileexists = 0;
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
 	CHECK (console_said ("Refusing to download unsafe path sound/"),
 		"an overlong prefixed sound was not rejected");
 	CHECK (sent_cmd ("download sound/misc/talk.wav"),
@@ -1265,7 +1463,7 @@ static void test_walk_requests (void)
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
 	q_strlcpy (hwcl_sound_names[1], "misc/talk.wav", MAX_QPATH);
 	hwcl_sound_count = 2;
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
 	CHECK (sent_cmd ("download sound/misc/talk.wav"), "a new sound list did not restart at one");
 
 	/* Resume across a gap and a path that only exceeds MAX_QPATH after
@@ -1274,40 +1472,81 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_sound_names[4], "misc/next.wav", MAX_QPATH);
 	hwcl_sound_count = 5;
 	rec_reset ();
-	HWCL_RequestNextDownload ();
+	HWCL_RequestNextDownload (hwcl_transfer.list);
 	CHECK (console_said ("Refusing to download unsafe path"), "long sound was not rejected");
 	CHECK (command_count (NULL) == 1 && sent_cmd ("download sound/misc/next.wav"),
 		"sound walk did not resume after the missing and oversized entries");
 	rec_reset ();
-	HWCL_RequestNextDownload ();
+	HWCL_RequestNextDownload (hwcl_transfer.list);
 	CHECK (rec_loadsounds_calls == 1 && sent_cmd ("modellist 7 0"),
 		"sound walk did not advance to models after the final request");
 
 	rec_reset ();
 	HWCL_CancelDownload ();
 	stub_fs_fileexists = 1;		/* all present */
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
 	CHECK (rec_loadsounds_calls == 1, "a complete sound list did not load");
 	CHECK (sent_cmd ("modellist 7 0"), "a complete sound list did not ask for models");
 }
 
 static void test_signon_phases (void)
 {
-	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
+	static const byte expected[] = "\004modellist 7 0\0\004prespawn 7 0";
+	rec_reset ();
+	HWCL_CancelDownload ();
+	stub_fs_fileexists = 1;
+	hwcl_sound_count = 1;
+	hwcl_model_count = 2;
+	q_strlcpy (hwcl_model_names[1], "maps/start.bsp", MAX_QPATH);
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
+	CHECK (rec_loadsounds_calls == 1 && rec_loadmodels_calls == 1 &&
+		hwcl_netchan.message.cursize == sizeof(expected) && !memcmp (reliable, expected, sizeof(expected)),
+		"completed walks did not queue modellist then prespawn intact");
+
+	for (int stage = 0; stage < 2; ++stage)
 	{
 		rec_reset ();
-		CHECK (HWCL_TrySendSignon (&hwcl_netchan.message, HWCL_PRESPAWN, 7) == 3 &&
-			!hwcl_netchan.message.cursize && !rec_status_sets, "aborted prespawn escaped");
-		CHECK (!!console_said ("requesting signon") == (cancel_request == 2),
+		stub_fs_fileexists = 1;
+		cancel_request = stage ? 2 : 10; /* plaque or console, not cleanup progress */
+		CHECK (HWCL_TryPrecacheDownloads (hwcl_model_names, hwcl_model_count, hwcl_dl_model,
+			&hwcl_transfer, &hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
+			rec_loadmodels_calls == 1 && !hwcl_netchan.message.cursize && !rec_status_sets,
+			"aborted prespawn escaped");
+		CHECK (!!console_said ("requesting signon") == stage,
 			"prespawn announcement order changed");
 	}
+	rec_reset ();
+	cancel_request = 2;
+	CHECK (HWCL_TryPrecacheDownloads (hwcl_sound_names, hwcl_sound_count, hwcl_dl_sound,
+		&hwcl_transfer, &hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryLoadPrecache) == 3 &&
+		rec_loadsounds_calls == 1 && !hwcl_netchan.message.cursize && !rec_status_sets,
+		"aborted model list request escaped");
 	cancel_request = 0;
-	rec_reset ();
-	CHECK (!HWCL_TryAnnounceSkins (0) && console_said ("Checking HexenWorld player skins..."),
-		"missing initial skin announcement");
-	rec_reset ();
-	CHECK (!HWCL_TryAnnounceSkins (1) && !console_said ("Checking HexenWorld player skins...") &&
-		!strcmp (rec_status, "Checking player skins"), "resumed skin walk announced twice or lost plaque");
+}
+
+static void test_walk_retirement (void)
+{
+	for (hwcl_dltype_t list = hwcl_dl_sound; list <= hwcl_dl_skin; ++list)
+	{
+		int status;
+		rec_reset ();
+		begin_download ("maps/exhausted.bsp");
+		feed_block (1, 50, (const byte *)"x", 1);
+		hwcl_transfer.cursor = 32;
+		cancel_request = 4;
+		if (list == hwcl_dl_skin)
+			status = HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation, &hwcl_transfer,
+					&hwcl_netchan.message, &hwcl_servercount, HWCL_RemovePartialDownload, HWCL_TryFinishSignon);
+		else
+			status = HWCL_TryPrecacheDownloads (hwcl_sound_names, 1, list, &hwcl_transfer,
+					&hwcl_netchan.message, &hwcl_servercount, HWCL_RemovePartialDownload, HWCL_TryLoadPrecache);
+		CHECK (status == 3 && !rec_signon_finishes && hwcl_download && hwcl_transfer.list == list &&
+			hwcl_transfer.cursor == 32 && exists (hwcl_transfer.tempname),
+			"interrupted walk cleanup lost the partial file or cursor for list %d", list);
+		cancel_request = 0;
+		HWCL_CancelDownload ();
+	}
 }
 
 static void test_skin_walk (void)
@@ -1316,11 +1555,32 @@ static void test_skin_walk (void)
 	HWCL_CancelDownload ();
 	memset (test_scores, 0, sizeof(test_scores));
 	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
+	cancel_request = 11;
+	CHECK (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation, &hwcl_transfer,
+			&hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryFinishSignon) == 3 &&
+			rec_signon_finishes == 1 && !command_count (NULL),
+		"exhausted skin walk lost signon interruption");
+	cancel_request = 0;
 	q_strlcpy (test_scores[2].name, "skin player", sizeof(test_scores[2].name));
 	q_strlcpy (hwcl_player_presentation[2].skin, "custom", MAX_QPATH);
-	stub_fs_fileexists = 0;
+	for (int stage = 1; stage <= 3; stage++)
+	{
+		rec_reset ();
+		HWCL_CancelDownload ();
+		cancel_request = stage;
+		CHECK (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation, &hwcl_transfer,
+				&hwcl_netchan.message, &hwcl_servercount, NULL, HWCL_TryFinishSignon) == 3 &&
+				!rec_signon_finishes && !command_count (NULL),
+			"cancelled skin walk queued a request");
+		CHECK (hwcl_transfer.cursor == (cancel_request == 3 ? 3 : 0),
+			"skin cancellation advanced past the interrupted phase");
+		cancel_request = 0;
+	}
+	rec_reset ();
+	HWCL_CancelDownload ();
 	HWCL_SkinNextDownload ();
-	CHECK (sent_cmd ("download skins/custom.pcx"),
+	CHECK (console_said ("Checking HexenWorld player skins..."), "missing initial skin announcement");
+	CHECK (!rec_signon_finishes && sent_cmd ("download skins/custom.pcx"),
 		"the skin walk did not request the userinfo skin");
 
 	rec_reset ();
@@ -1330,11 +1590,13 @@ static void test_skin_walk (void)
 	feed_block (-1, 0, NULL, 0);
 	CHECK (!hwcl_player_presentation[2].translation_dirty, "refusal invalidated skin translation");
 	CHECK (console_said ("Refusing to download unsafe path"), "overlong skin was truncated");
-	CHECK (command_count (NULL) == 1 && sent_cmd ("download skins/base.pcx"),
+	CHECK (!rec_signon_finishes && command_count (NULL) == 1 && sent_cmd ("download skins/base.pcx"),
 		"skin walk did not resume at the final player's default skin");
 	CHECK (hwcl_transfer.cursor == 32, "skin cursor lost the final player");
 	rec_reset ();
 	feed_block (1, 100, (const byte *)"s", 1);
+	CHECK (!console_said ("Checking HexenWorld player skins...") &&
+		!strcmp (rec_status, "Checking player skins"), "resumed skin walk announced twice or lost plaque");
 	CHECK (hwcl_player_presentation[31].translation_dirty && !hwcl_player_presentation[30].translation_dirty,
 		"skin completion did not invalidate exactly the final slot");
 	unlink (tmppath ("skins/base.pcx"));
@@ -1388,6 +1650,7 @@ int main (void)
 	test_walk_requests ();
 	test_signon_phases ();
 	test_skin_walk ();
+	test_walk_retirement ();
 
 	HWCL_CancelDownload ();
 	snprintf (cmd, sizeof(cmd), "rm -rf '%s'", testdir);

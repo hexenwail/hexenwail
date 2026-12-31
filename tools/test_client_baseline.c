@@ -7,6 +7,15 @@
 #include <assert.h>
 #include <setjmp.h>
 
+extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
+static int HWCL_NextServerCommand (int size)
+{
+	int command;
+
+	Host_Propagate (HWCL_TryNextCommand (size, &hwcl_command_fields, &command));
+	return command;
+}
+
 extern qmodel_t *player_models[MAX_PLAYER_CLASS];
 extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
 
@@ -1611,15 +1620,20 @@ static int poll_handshake (hwcl_handshake_t *state, double now, int start)
 {
 	extern char retry_notice[112];
 	info_reads = sent_connect = 0;
-	diagnostic[0] = retry_notice[0] = 0;
+	failure[0] = diagnostic[0] = retry_notice[0] = 0;
 	int result = HWCL_TryHandshake (state, now, start, connect_info, send_connect, server_address);
 	assert (info_reads == sent_connect);
-	assert (result <= 0);
+	if (result) {
+		assert (result == 1 && !sent_connect && !diagnostic[0] && !retry_notice[0]);
+		assert (!strcmp (failure, "No HexenWorld response after 15 seconds; check server address, port and firewall"));
+		return -1;
+	}
+	assert (!failure[0]);
 	if (!sent_connect) {
 		assert (!diagnostic[0] && !retry_notice[0]);
-		return result;
+		return 0;
 	}
-	assert (!result && sent_connect == 1);
+	assert (sent_connect == 1);
 	assert (!strcmp (diagnostic, "Connecting to HexenWorld server 127.0.0.1:26950...\n"));
 	char expected[112] = {0};
 	if (!start) snprintf (expected, sizeof(expected), "Connecting to 127.0.0.1:26950... (retry %d)", state->attempts - 1);
@@ -1725,6 +1739,23 @@ static void hw_connectionless_replies (void)
 		assert (msg_badread && msg_readcount == cut);
 	}
 	assert (channel_opens == 3 && remembered == 1);
+}
+
+static int download_calls, download_installs, download_size, download_offset;
+static char removed_partial[MAX_OSPATH];
+
+char *FS_MakePath_BUF (int base, int *error, char *buf, size_t size, const char *path)
+{
+	assert (base == FS_USERDIR);
+	*error = (size_t)q_snprintf (buf, size, "user/%s", path) >= size;
+	return buf;
+}
+
+int Sys_unlink (const char *path)
+{
+	assert (!hwcl_download);
+	q_strlcpy (removed_partial, path, sizeof(removed_partial));
+	return 0;
 }
 
 static void hw_server_settings (void)
@@ -1847,26 +1878,43 @@ static void hw_server_settings (void)
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
 	/* An unsolicited payload may look like a service. Only the byte after
-	 * the block can be dispatched. Active transfers yield before file I/O. */
-	byte block[] = {HW_SVC_DOWNLOAD, 2, 0, 100, HW_SVC_DISCONNECT, 255, HW_SVC_SERVERDATA};
+	 * the block can be dispatched. Only requested blocks reach file I/O. */
+	byte block[] = {HW_SVC_DOWNLOAD, 2, 0, 100, HW_SVC_DISCONNECT, 255, 44, 17};
 	hwcl_transfer_t transfer = {.name = "maps/x.bsp", .bytes = 9};
-	hwcl_download_packet_t download;
+	hwcl_state_t saved = hwcl_state;
+	hwcl_state = hwcl_connected;
 	fields.transfer = &transfer;
-	fields.download = &download;
 	packet_begin (block, sizeof(block));
-	assert (!HWCL_TryNextCommand (sizeof(block), &fields, &command));
-	assert (command == HW_SVC_SERVERDATA && !msg_badread && msg_readcount == sizeof(block));
+	assert (!HWCL_TryServerMessage (sizeof(block), &fields));
+	assert (!download_calls && settings.chokecount == 17 && !msg_badread && msg_readcount == sizeof(block));
+	settings.chokecount = 0;
 	transfer.list = hwcl_dl_model;
 	packet_begin (block, sizeof(block));
-	assert (!HWCL_TryNextCommand (sizeof(block), &fields, &command) && command == HW_SVC_DOWNLOAD);
-	assert (download.kind == HWCL_BLOCK_COMPLETE && download.size == 2 && download.payload == 4);
-	assert (download.total == 11 && transfer.bytes == 9 && MSG_ReadByte () == HW_SVC_SERVERDATA);
+	assert (!HWCL_TryServerMessage (sizeof(block), &fields) && download_calls == 1);
+	assert (download_installs == 1 && download_size == 2 && download_offset == 4);
+	assert (transfer.bytes == 11 && settings.chokecount == 17);
 	for (int cut = 1; cut < 6; ++cut) {
+		hwcl_state = hwcl_connected;
 		packet_begin (block, cut);
-		assert (!HWCL_TryNextCommand (cut, &fields, &command) && command == HW_SVC_DOWNLOAD);
-		assert (download.kind == (cut < 4 ? HWCL_BLOCK_SHORT_HEADER : HWCL_BLOCK_OVERRUN));
-		assert (msg_readcount == (cut < 4 ? cut : 4) && transfer.bytes == 9);
+		assert (!HWCL_TryServerMessage (cut, &fields) && download_calls == 1);
+		assert (download_installs == 1);
+		assert ((hwcl_state == hwcl_disconnected) == (cut >= 4));
+		if (cut < 4) assert (!strcmp (diagnostic, "Malformed HexenWorld server message.\n"));
+		assert (msg_readcount == (cut < 4 ? cut : 4) && transfer.bytes == 11);
 	}
+	byte refused[] = { HW_SVC_DOWNLOAD, 255, 255, 0, 44, 23 };
+	hwcl_state = hwcl_connected;
+	fields.transfer = &hwcl_transfer;
+	hwcl_transfer = transfer;
+	strcpy (hwcl_transfer.tempname, "maps/x.bsp.tmp");
+	hwcl_download = tmpfile ();
+	assert (hwcl_download);
+	packet_begin (refused, sizeof(refused));
+	assert (!HWCL_TryServerMessage (sizeof(refused), &fields));
+	assert (!strcmp (removed_partial, "user/maps/x.bsp.tmp") && !hwcl_transfer.name[0]);
+	assert (hwcl_transfer.list == hwcl_dl_model && settings.chokecount == 23);
+	memset (&hwcl_transfer, 0, sizeof(hwcl_transfer));
+	hwcl_state = saved;
 
 	name[0] = 65;
 	memset (name + 1, 'a', 80);
@@ -1887,6 +1935,15 @@ static void hw_server_settings (void)
 	assert (movevars.entgravity == 0.5f);
 	movevars.maxspeed = speed;
 	movevars.entgravity = gravity;
+}
+
+static int transition, cancel_transition;
+int Host_TryHWTransition (qboolean changing)
+{
+	assert (!transition);
+	transition = changing ? HWCL_CHANGING : HWCL_RECONNECT;
+	if (cancel_transition == 2) cancel_print = 1;
+	return cancel_transition == 1 ? 3 : 0;
 }
 
 static void hw_stufftext (void)
@@ -1910,7 +1967,8 @@ static void hw_stufftext (void)
 	for (size_t i = 0; i < sizeof(cases)/sizeof(cases[0]); ++i) {
 		int n = strlen (cases[i].line) + 1;
 		int action = cases[i].action;
-		int lifecycle = action == HWCL_SKINS || action == HWCL_CHANGING || action == HWCL_RECONNECT;
+		int lifecycle = action == HWCL_SKINS || action == HWCL_RECONNECT;
+		transition = 0;
 		memcpy (wire + 1, cases[i].line, n);
 		wire[n + 1] = HW_SVC_SERVERDATA;
 		packet_begin (wire, n + 2);
@@ -1922,6 +1980,21 @@ static void hw_stufftext (void)
 			assert (!memcmp (data + 1, wire + 5, n - 4));
 		} else assert (!queue.cursize);
 		assert (!msg_badread && msg_readcount == n + 2 - lifecycle);
+		if (action != HWCL_CHANGING && action != HWCL_RECONNECT) {
+			assert (!transition);
+			continue;
+		}
+		assert (transition == action);
+		assert (!strcmp (diagnostic, action == HWCL_CHANGING ? "\nChanging map...\n" : "reconnecting...\n"));
+		for (int stage = 1; stage <= 2; stage++) {
+			packet_begin (wire, n + 2);
+			transition = 0;
+			cancel_transition = stage;
+			assert (HWCL_TryNextCommand (n + 2, &fields, &command) == 3);
+			assert (transition == action && command == -1 && !queue.cursize);
+			assert (msg_readcount == n + 1 && MSG_ReadByte () == HW_SVC_SERVERDATA);
+			cancel_print = cancel_transition = 0;
+		}
 	}
 	memcpy (wire + 1, "cmd begin", 9);
 	packet_begin (wire, 10);
@@ -2062,9 +2135,10 @@ static void hw_finish_signon (void)
 }
 
 static int cancel_level, cancel_signon_print, signon_resets;
-static int mount_siege (const char *dir)
+int Host_TryHWMount (const char *dir, int *mounted)
 {
 	assert (dir && !strcmp (dir, "siege"));
+	*mounted = 1;
 	return 0;
 }
 
@@ -2079,21 +2153,36 @@ int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class)
 
 static int signon_packet (const hwcl_serverdata_t *data, int *view, sizebuf_t *queue, int truncate)
 {
-	static byte payload[16 + sizeof(data->levelname)];
+	static byte payload[12 + MAX_QPATH + sizeof(data->levelname)];
 	static sizebuf_t packet;
-	int protocol, server, status;
+	int protocol, server;
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	hwcl_settings_t settings = {0};
+	hwcl_state_t saved = hwcl_state;
+	fields.protocol = &protocol;
+	fields.servercount = &server;
+	fields.entity = view;
+	fields.reliable = queue;
+	fields.settings = &settings;
 	SZ_Init (&packet, payload, sizeof(payload));
+	MSG_WriteByte (&packet, HW_SVC_SERVERDATA);
 	MSG_WriteLong (&packet, 24);
 	MSG_WriteLong (&packet, 7);
 	MSG_WriteString (&packet, data->gamedir);
 	MSG_WriteByte (&packet, data->player | (data->spectator << 7));
 	MSG_WriteString (&packet, data->levelname);
 	packet.cursize -= truncate;
+	if (!truncate) {
+		MSG_WriteByte (&packet, 44); /* svc_chokecount after signon */
+		MSG_WriteByte (&packet, 17);
+	}
 	MSG_BeginReadingFrom (&packet);
-	int result = HWCL_TryServerSignon (&protocol, &server, mount_siege,
-			hwcl_player_presentation, view, queue, &status);
+	hwcl_state = hwcl_connected;
+	int result = HWCL_TryServerMessage (packet.cursize, &fields);
+	hwcl_state = saved;
+	assert (settings.chokecount == (result || truncate ? 0 : 17));
 	cancel_print = 0;
-	assert (protocol == 24 && server == 7 && status == 1);
+	assert (protocol == 24 && server == 7);
 	assert (!!msg_badread == truncate);
 	MSG_BeginReading ();
 	return result;
@@ -2764,6 +2853,164 @@ static void player_view_baseline (void)
 	cl.viewentity = old_view;
 }
 
+static int list_cancellations, interrupt_list;
+
+int Host_TryHWCancelDownload (void)
+{
+	list_cancellations++;
+	return interrupt_list ? 3 : 0;
+}
+
+static int signon_disconnects, interrupt_disconnect;
+
+int Host_TryHWDisconnect (void)
+{
+	signon_disconnects++;
+	if (!interrupt_disconnect)
+		hwcl_state = hwcl_disconnected;
+	return interrupt_disconnect ? 3 : 0;
+}
+
+static void rejected_serverdata (void)
+{
+	byte header[] = { HW_SVC_SERVERDATA, 99, 0, 0, 0, svc_nop };
+	hwcl_state_t saved = hwcl_state;
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	byte wire[64];
+	sizebuf_t queue;
+	int protocol = 24, server = 7, view = 1;
+	int before = signon_disconnects;
+	SZ_Init (&queue, wire, sizeof(wire));
+	fields.protocol = &protocol;
+	fields.servercount = &server;
+	fields.entity = &view;
+	fields.reliable = &queue;
+	hwcl_state = hwcl_connected;
+	interrupt_list = 1;
+	packet_begin (header, sizeof(header));
+	assert (HWCL_TryServerMessage (sizeof(header), &fields) == 3);
+	assert (msg_readcount == 1 && protocol == 24 && signon_disconnects == before);
+	interrupt_list = 0;
+	for (int stage = 0; stage < 3; stage++) {
+		cancel_print = stage == 0;
+		interrupt_disconnect = stage == 1;
+		packet_begin (header, sizeof(header));
+		int result = HWCL_TryServerMessage (sizeof(header), &fields);
+		assert (result == (stage < 2 ? 3 : 0) && signon_disconnects == before + stage);
+		assert (protocol == 99 && server == 7 && view == 1 && !queue.cursize);
+		assert (MSG_ReadByte () == svc_nop);
+	}
+	assert (!strcmp (diagnostic, "HexenWorld server returned unsupported protocol 99.\n"));
+	hwcl_state = saved;
+	MSG_BeginReading ();
+}
+
+static int packet_action;
+static int handshake_restarts;
+int Host_TryHWRestartHandshake (void)
+{
+	assert (hwcl_state == hwcl_disconnected);
+	handshake_restarts++;
+	hwcl_state = hwcl_connecting;
+	return 0;
+}
+
+static hwcl_dltype_t requested_list;
+static int interrupt_walk;
+int Host_TryHWRequestNextDownload (hwcl_dltype_t list)
+{
+	requested_list = list;
+	return interrupt_walk ? 3 : 0;
+}
+
+int Host_TryHWWriteBlock (int offset, int size, int *written)
+{
+	download_size = size;
+	download_offset = offset;
+	download_calls++;
+	if (packet_action == 1) return 3;
+	*written = size;
+	return 0;
+}
+
+int Host_TryHWInstallDownload (void)
+{
+	download_installs++;
+	if (packet_action == 2) hwcl_state = hwcl_disconnected;
+	return 0;
+}
+
+int Host_TryDownloadProgress (const char *text, int *ended)
+{
+	assert (text[0] == '[');
+	if (ended) *ended = 0;
+	return 0;
+}
+
+static void reconnect_message (void)
+{
+	byte packet[] = "\011reconnect\n\0\054\021";
+	byte data[32];
+	hwcl_state_t saved = hwcl_state;
+	sizebuf_t saved_queue = hwcl_netchan.message;
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	hwcl_settings_t settings = {0};
+	int before = signon_disconnects;
+	fields.settings = &settings;
+	SZ_Init (&hwcl_netchan.message, data, sizeof(data));
+	MSG_WriteStringCmd (&hwcl_netchan.message, "kill");
+	for (int stage = 0; stage < 3; stage++) {
+		hwcl_state = stage == 2 ? hwcl_connected : hwcl_connecting;
+		interrupt_disconnect = stage == 0;
+		transition = settings.chokecount = 0;
+		packet_begin (packet, sizeof(packet) - 1);
+		int result = HWCL_TryServerMessage (sizeof(packet) - 1, &fields);
+		assert (result == (stage ? 0 : 3) && transition == HWCL_RECONNECT);
+		assert (settings.chokecount == (stage ? 17 : 0));
+		assert (handshake_restarts == (stage != 0));
+		assert (signon_disconnects == before + (stage ? 2 : 1));
+		assert (hwcl_netchan.message.cursize == (stage == 2 ? 11 : 6));
+	}
+	assert (!memcmp (data, "\004kill\0\004new", 11));
+	hwcl_netchan.message = saved_queue;
+	hwcl_state = saved;
+	MSG_BeginReading ();
+}
+
+static void server_message_loop (void)
+{
+	byte packet[] = { HW_SVC_DOWNLOAD, 1, 0, 50, 42, 44, 17, HW_SVC_DISCONNECT, 44, 99 };
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	hwcl_transfer_t transfer = {.name = "maps/x.bsp", .list = hwcl_dl_model};
+	hwcl_settings_t settings = {0};
+	hwcl_state_t saved = hwcl_state;
+	int before = signon_disconnects;
+	byte data[32];
+	sizebuf_t queue;
+	fields.reliable = &queue;
+	fields.settings = &settings;
+	fields.transfer = &transfer;
+	for (int stage = 0; stage < 3; stage++) {
+		SZ_Init (&queue, data, sizeof(data));
+		transfer.bytes = 0;
+		packet[3] = stage == 2 ? 100 : 50;
+		hwcl_state = hwcl_connected;
+		settings.chokecount = 0;
+		packet_action = stage;
+		packet_begin (packet, sizeof(packet));
+		int result = HWCL_TryServerMessage (sizeof(packet), &fields);
+		assert (result == (stage == 1 ? 3 : 0));
+		assert (transfer.bytes == (stage == 1 ? 0 : 1));
+		assert (queue.cursize == (stage ? 0 : (int)sizeof("\004nextdl")));
+		if (!stage) assert (!memcmp (data, "\004nextdl", sizeof("\004nextdl")));
+		assert (settings.chokecount == (stage ? 0 : 17));
+		assert (msg_readcount == (stage ? 5 : 8) && signon_disconnects == before + 1);
+	}
+	packet_action = 0;
+	hwcl_state = saved;
+	MSG_BeginReading ();
+}
+
 static void precache_lists (void)
 {
 	char names[4][MAX_QPATH] = {"reserved", "", "", "guard"};
@@ -2777,17 +3024,9 @@ static void precache_lists (void)
 	byte longname[MAX_QPATH + 5];
 	int dirty = 0;
 
-	static const byte expected[] = "\004soundlist 7 0\0\004modellist 7 0\0\004prespawn 7 0\0\004begin 7";
-	byte data[sizeof(expected)];
+	byte data[64];	/* Holds both signed offsets below. */
 	sizebuf_t queue;
 	SZ_Init (&queue, data, sizeof(data));
-	assert (!HWCL_TrySendSignon (&queue, HWCL_SOUNDLIST, 7));
-	assert (!HWCL_TrySendSignon (&queue, HWCL_MODELLIST, 7));
-	assert (!HWCL_TrySendSignon (&queue, HWCL_PRESPAWN, 7));
-	assert (!HWCL_TrySendSignon (&queue, HWCL_BEGIN, 7));
-	assert (queue.cursize == sizeof(expected) && !memcmp (data, expected, sizeof(expected)));
-
-	queue.cursize = 0;
 	byte extreme[] = {0, 0, 0, 0, 0, 0, 0, 0, 128, svc_nop};
 	packet_begin (extreme, sizeof(extreme));
 	assert (!HWCL_TryPrecacheList (lists, true, 100, &dirty, -2147483647 - 1, &queue, &end) && !end);
@@ -2803,21 +3042,26 @@ static void precache_lists (void)
 	fields.protocol = &protocol;
 	fields.servercount = &server;
 	fields.models_dirty = &dirty;
-	fields.list_end = &end;
 	fields.reliable = &queue;
+	interrupt_list = 1;
 	packet_begin (legacy, sizeof(legacy));
-	assert (!HWCL_TryNextCommand (sizeof(legacy), &fields, &command));
-	assert (command == HW_SVC_SOUNDLIST && end == 3 && sounds_count == 1 && !dirty);
+	assert (HWCL_TryNextCommand (sizeof(legacy), &fields, &command) == 3);
+	assert (command == -1 && sounds_count == 1 && list_cancellations == 1 && MSG_ReadByte () == svc_nop);
+	interrupt_list = 0;
+	packet_begin (legacy, sizeof(legacy));
+	interrupt_walk = 1;
+	assert (HWCL_TryServerMessage (sizeof(legacy), &fields) == 3);
+	assert (requested_list == hwcl_dl_sound && sounds_count == 3 && list_cancellations == 2 && !dirty);
 	assert (!queue.cursize && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
 	protocol = 26;
 	packet_begin (chunk, sizeof(chunk));
 	assert (!HWCL_TryNextCommand (sizeof(chunk), &fields, &command));
-	assert (command == HW_SVC_SERVERDATA && !end && !dirty && !strcmp(names[2], "x"));
+	assert (command == HW_SVC_SERVERDATA && list_cancellations == 2 && !dirty && !strcmp(names[2], "x"));
 	server = 42;
 	chunk[0] = HW_SVC_MODELLIST;
 	packet_begin (chunk, sizeof(chunk));
 	assert (!HWCL_TryNextCommand (sizeof(chunk), &fields, &command));
-	assert (command == HW_SVC_SERVERDATA && !end && msg_readcount == sizeof(chunk));
+	assert (command == HW_SVC_SERVERDATA && models_count == 1 && msg_readcount == sizeof(chunk));
 	static const byte requests[] = "\004soundlist 7 9\0\004modellist 42 9";
 	assert (queue.cursize == sizeof(requests) && !memcmp (data, requests, sizeof(requests)));
 	assert (dirty && !msg_badread);
@@ -2825,33 +3069,38 @@ static void precache_lists (void)
 	queue.cursize = 0;
 	dirty = 0;
 	packet_begin (full, sizeof(full));
-	assert (!HWCL_TryNextCommand (sizeof(full), &fields, &command));
-	assert (command == HW_SVC_MODELLIST && end == 3 && models_count == 1);
+	assert (HWCL_TryServerMessage (sizeof(full), &fields) == 3);
+	assert (requested_list == hwcl_dl_model && models_count == 3 && list_cancellations == 3);
 	assert (dirty && !queue.cursize && !strcmp(models[2], "x") && MSG_ReadByte () == svc_nop);
 	assert (!strcmp (models[3], "guard") && !models[1][0]);
+	byte skins[] = "\011skins\n\0\001";
+	packet_begin (skins, sizeof(skins) - 1);
+	assert (HWCL_TryServerMessage (sizeof(skins) - 1, &fields) == 3);
+	assert (requested_list == hwcl_dl_skin && MSG_ReadByte () == svc_nop);
+	interrupt_walk = 0;
 	dirty = 0;
 	for (int i = 0; i < 3; i++)
 	{
 		packet_begin (invalid[i], sizeof(invalid[i]));
 		assert (!HWCL_TryNextCommand (sizeof(invalid[i]), &fields, &command));
-		assert (command == HW_SVC_MODELLIST && end == -1);
+		assert (command == HW_SVC_DISCONNECT && models_count == 3 && list_cancellations == 3);
 		assert (!strcmp (diagnostic, "HexenWorld model list offset out of range.\n"));
 		assert (!dirty && !queue.cursize);
 	}
 	cancel_print = 1;
-	end = 0;
 	invalid[0][0] = HW_SVC_SOUNDLIST;
 	packet_begin (invalid[0], sizeof(invalid[0]));
 	assert (HWCL_TryNextCommand (sizeof(invalid[0]), &fields, &command) == 3);
-	assert (command == -1 && !end && !dirty && !queue.cursize && msg_readcount == sizeof(invalid[0]));
+	assert (command == -1 && list_cancellations == 3 && !dirty && !queue.cursize && msg_readcount == sizeof(invalid[0]));
 	cancel_print = 0;
 	for (int len = 5; len < 12; len++)
 	{
 		packet_begin (chunk, len);
 		dirty = 0;
-		assert (!HWCL_TryNextCommand (len, &fields, &command) && command == -1 && !end);
+		assert (!HWCL_TryNextCommand (len, &fields, &command) && command == -1 && list_cancellations == 3);
 		assert (msg_badread && dirty && !queue.cursize);
 	}
+	sounds_count = 1;
 	memset (longname, 'p', sizeof(longname));
 	longname[MAX_QPATH + 2] = longname[MAX_QPATH + 3] = 0;
 	longname[MAX_QPATH + 4] = svc_nop;
@@ -3003,6 +3252,21 @@ static void packed_poses (void)
 	assert (ents[0].model == &model && ents[0].scale == 10 && !ents[0].angles[1] && !ents[0].angles[2]);
 }
 
+char fs_gamedir_nopath[MAX_QPATH] = "siege";
+const char *FS_GetBasedir (void) { return "/game"; }
+const char *FS_GetUserbase (void) { return "/user"; }
+
+static int string_loads, strings_available = 1, cancel_strings;
+int Host_TryHWStrings (int *loaded)
+{
+	extern int world_builds;
+	string_loads++;
+	assert (world_builds == string_loads + 1); /* first build cancelled */
+	if (cancel_strings) return 3;
+	*loaded = strings_available;
+	return 0;
+}
+
 static void hw_model_list (void)
 {
 	extern const char *cancel_precache;
@@ -3011,44 +3275,56 @@ static void hw_model_list (void)
 	static const char no_world[][MAX_QPATH] = {"", "missing", "*1"};
 	static const char brushes[][MAX_QPATH] = {"", "maps/start.bsp", "", "*1"};
 	static const char names[][MAX_QPATH] = {"", "maps/start.bsp", "", "player.mdl", "missing", "*2"};
-	int missing;
 
 	cl.model_precache[MAX_MODELS - 1] = &model;
 	cancel_precache = no_world[2];
-	assert (!HWCL_TryLoadModels (no_world, 3, &missing) && missing == 1);
+	assert (!HWCL_TryLoadModels (no_world, 3));
 	assert (!cl.model_precache[1] && !cl.model_precache[MAX_MODELS - 1]);
 	/* Inline models skip downloads, not loading. Cancel at the brush after the gap. */
-	assert (HWCL_TryLoadModels (brushes, 4, &missing) == 3 && !missing);
+	assert (HWCL_TryLoadModels (brushes, 4) == 3);
 	assert (cl.model_precache[1] && !cl.model_precache[2] && !cl.model_precache[3]);
 	cancel_precache = names[3];
-	assert (HWCL_TryLoadModels (names, 6, &missing) == 3);
+	assert (HWCL_TryLoadModels (names, 6) == 3);
 	assert (cl.model_precache[1] && !cl.model_precache[2] && !cl.model_precache[3]);
 	cancel_precache = NULL;
-	assert (!HWCL_TryLoadModels (names, 6, &missing) && missing == 4);
+	assert (HWCL_TryLoadModels (names, 6) == 1);
+	assert (!strcmp (failure, "HexenWorld missing model: missing\n"
+			"Install hw/pak4.pak and the server's siege mod assets under /game (or /user).\n"
+			"Siege additionally needs siege/maps/siege.bsp and its mod assets."));
 	assert (!strcmp (cl.model_precache[3]->name, "player.mdl") && !cl.model_precache[5]);
 	/* HW must replace local reservations even for classes unavailable in H2. */
 	for (int i = 0; i < MAX_PLAYER_CLASS; ++i)
 		player_models[i] = &model;
 	cancel_precache = "necro.mdl";
-	assert (HWCL_TryLoadModels (names, 4, &missing) == 3 && !missing);
+	assert (HWCL_TryLoadModels (names, 4) == 3);
 	assert (player_models[0] == cl.model_precache[3]);
 	assert (!strcmp (player_models[1]->name, "crusader.mdl"));
 	assert (player_models[2] == &model && player_models[4] == &model);
 	cancel_precache = NULL;
 	assert (!world_builds);
 	cancel_world = 1;
-	assert (HWCL_TryLoadModels (names, 4, &missing) == 3 && !missing);
-	assert (world_builds == 1);
+	assert (HWCL_TryLoadModels (names, 4) == 3);
+	assert (world_builds == 1 && !string_loads);
 	cancel_world = 0;
-	assert (!HWCL_TryLoadModels (names, 4, &missing) && !missing);
+	assert (!HWCL_TryLoadModels (names, 4) && cl.model_precache[1]);
 	assert (player_models[2] && player_models[2] != &model);
 	assert (!strcmp (player_models[3]->name, "assassin.mdl"));
 	assert (!player_models[4]);
 	assert (world_builds == 2);
-	assert (!HWCL_TryLoadModels (sparse, 3, &missing) && missing == 1);
-	assert (!HWCL_TryLoadModels (names, 1, &missing) && missing == 1);
-	assert (world_builds == 2);
+	assert (!HWCL_TryLoadModels (sparse, 3) && !cl.model_precache[1]);
+	assert (!HWCL_TryLoadModels (names, 1) && !cl.model_precache[1]);
+	assert (world_builds == 2 && string_loads == 1);
 	assert (!cl.model_precache[1] && !cl.model_precache[3]);
+	cancel_strings = 1;
+	assert (HWCL_TryLoadModels (names, 4) == 3);
+	cancel_strings = strings_available = 0;
+	assert (!HWCL_TryLoadModels (names, 4) && cl.model_precache[1]);
+	assert (!strcmp (diagnostic, "HexenWorld: no strings.txt for siege; game messages "
+			"(obituaries, pickups) will not be shown\n"));
+	cancel_print = 1;
+	assert (HWCL_TryLoadModels (names, 4) == 3 && string_loads == 4);
+	cancel_print = 0;
+	strings_available = 1;
 }
 
 static void hw_sound_list (void)
@@ -3104,6 +3380,9 @@ int main (void)
 	hw_stufftext ();
 	hw_server_settings ();
 	hw_appearance ();
+	rejected_serverdata ();
+	server_message_loop ();
+	reconnect_message ();
 	hw_finish_signon ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();

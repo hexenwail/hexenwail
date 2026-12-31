@@ -18,7 +18,7 @@
 _Static_assert (HW_PARTICLE_TYPES == 29, "Rust HW particle table layout");
 
 extern int HWCL_TryLoadSounds (const char names[][MAX_QPATH], int count);
-extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count, int *missing);
+extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count);
 
 _Static_assert(MAX_QPATH == 64 && sizeof(hwcl_serverdata_t) == 1096,
 		"cl_hw_serverdata.rs wire scratch layout");
@@ -97,9 +97,6 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern int HWCL_TryServerSignon (int *protocol, int *servercount, int (*mount_dir)(const char *),
-		hwcl_player_presentation_t *players, int *server_view, sizebuf_t *message, int *status);
-
 #include "cl_hw_predict.inc"
 
 extern void HWCL_PublishFrame (int local, const hwcl_pred_result_t *result);
@@ -159,47 +156,18 @@ static void HWCL_ResetPresentation (void)
 	hwcl_view_drawflags = 0;
 }
 
-/* HexenWorld's strings.txt for indexed prints (obituaries, pickups, "joined
- * the game") and plaques.  Host_LoadHWStrings picks the table, never data1's
- * or portals'.  Per map on the hunk, as the Hexen II path loads its own,
- * because CL_ClearState frees it.  GitHub #214. */
-static void HWCL_LoadStrings (void)
+static int HWCL_TryLoadPrecache (int models, const char **missing)
 {
-	if (!Host_LoadHWStrings ())
-		Con_Printf ("HexenWorld: no strings.txt for %s; game messages "
-				"(obituaries, pickups) will not be shown\n",
-				fs_gamedir_nopath);
-}
-
-/* Returns false when the world model (index 1) did not load. */
-static qboolean HWCL_LoadModels (void)
-{
-	int missing;
-
-	Host_Propagate (HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count, &missing));
-	if (missing == 1)
-		return false; /* The download caller reports a missing map. */
-	if (missing)
-		Host_Error ("HexenWorld missing model: %s\n"
-			"Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n"
-			"Siege additionally needs siege/maps/siege.bsp and its mod assets.",
-			hwcl_model_names[missing],
-			fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
-
-	HWCL_LoadStrings ();
-	return true;
-}
-
-static void HWCL_LoadSounds (void)
-{
-	Host_Propagate (HWCL_TryLoadSounds (hwcl_sound_names, hwcl_sound_count));
+	int status;
+	if (!models)
+		return HWCL_TryLoadSounds (hwcl_sound_names, hwcl_sound_count);
+	status = HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count);
+	if (!status && !cl.model_precache[1])
+		*missing = hwcl_model_names[1];
+	return status;
 }
 
 extern int HWCL_TryFinishSignon (sizebuf_t *message, int server);
-static void HWCL_FinishSignon (void)
-{
-	Host_Propagate (HWCL_TryFinishSignon (&hwcl_netchan.message, hwcl_servercount));
-}
 
 #include "cl_hw_download.inc"
 
@@ -210,42 +178,15 @@ static const hwcl_precache_list_t hwcl_lists[] = {
 	{hwcl_sound_names, MAX_SOUNDS, &hwcl_sound_count},
 	{hwcl_model_names, MAX_MODELS, &hwcl_model_count}
 };
-static int hwcl_list_end;
 
-static void HWCL_FinishPrecacheList (qboolean models, int completed)
-{
-	if (completed < 0)
-	{
-		HWCL_Disconnect ();
-		return;
-	}
-
-	HWCL_CancelDownload ();
-	*hwcl_lists[models].count = completed;
-	if (models)
-		HWCL_ModelNextDownload ();
-	else
-		HWCL_SoundNextDownload ();
-}
-
-extern int Host_TryText (void (*callback)(const char *), const char *text);
-
-static void HWCL_MountServerDirectory (const char *dir)
+qboolean HWCL_MountServerDirectory (const char *dir)
 {
 	hwcl_entity_sequence = -1;
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
-	if (!dir)
-		Host_Error ("Invalid HexenWorld server game directory");
 	/* Always validate the wire name and rebuild from the base search path,
 	 * even when a launch-time mod has the same name. */
-	if (!FS_HWGamedir (dir))
-		Host_Error ("Invalid HexenWorld server game directory: %s", dir);
-}
-
-static int HWCL_TryMountServerDirectory (const char *dir)
-{
-	return Host_TryText (HWCL_MountServerDirectory, dir);
+	return dir && FS_HWGamedir (dir);
 }
 
 /* Checked level reset. Sample the requested class after clearing the map. */
@@ -272,52 +213,27 @@ int HWCL_ParseServerData (const hwcl_serverdata_t *data)
 	return (int)cl_playerclass.value;
 }
 
-/*
-=================
-HWCL_Changing / HWCL_Reconnect
-
-SV_Map_f broadcasts "changing\n" then "reconnect\n" as server commands before
-and after it spawns the next level (sv_ccmds.c).  The original HexenWorld
-client executes these as console commands; the integrated client has no HW
-command namespace, so handle them here.  "reconnect" re-arms the signon dance
-by sending the same clc_stringcmd "new" the connect handshake used.
-=================
-*/
+/* The server sends "changing" before replacing the level and "reconnect"
+ * afterwards. Rust dispatch restarts the handshake only without a live queue. */
 static void HWCL_Handshake (qboolean start);
 
 static void HWCL_Changing (void)
 {
-	/* The original CL_Changing_f ignored "changing" while downloading so a
-	 * long transfer survived the map change.  Here the download belongs to
-	 * the old level's precache list: the svc_serverdata that follows
-	 * "reconnect" restarts the walk against the new list, re-requesting the
-	 * file only if the new level still needs it.  Cancelling also keeps a
-	 * half-written .tmp from outliving the level. */
-	HWCL_CancelDownload ();
-	S_StopAllSounds (true);
 	cl.intermission = 0;
 	cls.signon = 0;
 	cl.worldmodel = NULL;
 	HWCL_ResetPrediction (hwcl_local.spectator);
 	cls.state = ca_connected;	/* not active anymore, but not disconnected */
-	Con_Printf ("\nChanging map...\n");
 }
 
-static void HWCL_Reconnect (void)
+void HWCL_PrepareTransition (qboolean changing)
 {
+	/* The next serverdata restarts the precache walk. Retire the old
+	 * level's partial file even if reconnect arrives without changing. */
 	HWCL_CancelDownload ();
 	S_StopAllSounds (true);
-	Con_Printf ("reconnecting...\n");
-
-	if (hwcl_state == hwcl_connected)
-	{
-		HWCL_RequestSignon (&hwcl_netchan, NULL);
-		return;
-	}
-
-	/* No live connection: redo the whole handshake from the stored address. */
-	HWCL_Disconnect ();
-	HWCL_Handshake (true);
+	if (changing)
+		HWCL_Changing ();
 }
 
 #include "cl_hw_projectiles.inc"
@@ -486,17 +402,15 @@ typedef struct {
 	float snap;
 	sizebuf_t *reliable;
 	const hwcl_precache_list_t *lists;
-	const int *protocol, *servercount;
-	int *models_dirty, *list_end;
+	int *protocol, *servercount;
+	int *models_dirty;
 	const byte *particle_map;
-	const hwcl_transfer_t *transfer;
-	hwcl_download_packet_t *download;
+	hwcl_transfer_t *transfer;
 	long download_limit;
+	void (*cleanup)(void);
 } hwcl_command_fields_t;
 
-static hwcl_download_packet_t hwcl_download_packet;
-
-extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
+extern int HWCL_TryServerMessage (int packet_size, const hwcl_command_fields_t *fields);
 
 static const hwcl_command_fields_t hwcl_command_fields = {
 	&hwcl_server_state.settings, hwcl_server_state.stats,
@@ -509,65 +423,19 @@ static const hwcl_command_fields_t hwcl_command_fields = {
 	&hwcl_netchan.incoming_acknowledged, &hwcl_result.oldbuttons, &realtime, &hwcl_teleport_until,
 	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST,
 	&hwcl_netchan.message, hwcl_lists, &hwcl_protocol, &hwcl_servercount,
-	&hwcl_packed_models_dirty, &hwcl_list_end, hw_to_h2_particle_map,
-	&hwcl_transfer, &hwcl_download_packet, HWCL_DOWNLOAD_MAX_BYTES
+	&hwcl_packed_models_dirty, hw_to_h2_particle_map,
+	&hwcl_transfer, HWCL_DOWNLOAD_MAX_BYTES, HWCL_RemovePartialDownload
 };
-
-static int HWCL_NextServerCommand (int size)
-{
-	int command;
-
-	Host_Propagate (HWCL_TryNextCommand (size, &hwcl_command_fields, &command));
-	return command;
-}
 
 static void HWCL_ParseServerMessage (void)
 {
-	int command;
-
 	HWCL_BeginPackedMessage (&hwcl_num_packed_ravens, &hwcl_num_packed_missiles, &hwcl_packed_serial);
+	Host_Propagate (HWCL_TryServerMessage (hw_net_message.cursize, &hwcl_command_fields));
+}
 
-	while ((command = HWCL_NextServerCommand (hw_net_message.cursize)) >= 0)
-	{
-		switch (command)
-		{
-		case HW_SVC_DISCONNECT:
-			HWCL_Disconnect ();
-			return;
-		case HW_SVC_SERVERDATA:
-		{
-			int status;
-			/* A new level invalidates the list a download was walking. */
-			HWCL_CancelDownload ();
-			Host_Propagate (HWCL_TryServerSignon (&hwcl_protocol, &hwcl_servercount,
-					HWCL_TryMountServerDirectory, hwcl_player_presentation,
-					&hwcl_server_state.viewentity, &hwcl_netchan.message, &status));
-			if (!status)
-				HWCL_Disconnect ();
-		}
-			break;
-		case HW_SVC_DOWNLOAD:
-			HWCL_ApplyDownload (hwcl_download_packet);
-			break;
-		case HW_SVC_SOUNDLIST:
-		case HW_SVC_MODELLIST:
-			HWCL_FinishPrecacheList (command == HW_SVC_MODELLIST, hwcl_list_end);
-			break;
-		case HWCL_SKINS:
-			HWCL_SkinNextDownload ();
-			break;
-		case HWCL_CHANGING:
-			HWCL_Changing ();
-			break;
-		case HWCL_RECONNECT:
-			HWCL_Reconnect ();
-			break;
-		}
-		/* A handler may have dropped the connection (missing world, bad
-		 * download block); the rest of this packet belongs to it. */
-		if (hwcl_state == hwcl_disconnected)
-			return;
-	}
+void HWCL_RestartHandshake (void)
+{
+	HWCL_Handshake (true);
 }
 
 static void HWCL_InitNet (void)
@@ -609,18 +477,13 @@ static const char *HWCL_ServerAddress (void)
 
 static void HWCL_Handshake (qboolean start)
 {
-	int status;
-
 	if (start)
 	{
 		cls.state = ca_connected;
 		hwcl_state = hwcl_connecting;
 	}
-	status = HWCL_TryHandshake (&hwcl_handshake, realtime, start,
-			HWCL_ConnectInfo, HWCL_SendConnect, HWCL_ServerAddress);
-	if (status < 0)
-		Host_Error ("No HexenWorld response after 15 seconds; check server address, port and firewall");
-	Host_Propagate (status);
+	Host_Propagate (HWCL_TryHandshake (&hwcl_handshake, realtime, start,
+			HWCL_ConnectInfo, HWCL_SendConnect, HWCL_ServerAddress));
 }
 
 qboolean HWCL_Connect (const char *host)
@@ -874,9 +737,8 @@ void HWCL_Frame (void)
 
 	if (hwcl_state == hwcl_connecting)
 		HWCL_Handshake (false);
-	else if (hwcl_state == hwcl_connected &&
-	    NET_MessageTimedOut (realtime, hwcl_last_received))
-		Host_Error ("HexenWorld server connection timed out");
+	else if (hwcl_state == hwcl_connected)
+		Host_Propagate (HWCL_TryCheckTimeout (realtime, hwcl_last_received));
 
 	while (HWNET_GetPacket ())
 	{
@@ -896,10 +758,8 @@ void HWCL_Frame (void)
 		HWCL_ParseServerMessage ();
 	}
 
-	if (hwcl_state == hwcl_connected &&
-	    HWCL_ChannelFrame (&hwcl_netchan, cls.signon == SIGNONS))
-		Host_Error ("HexenWorld: too many commands queued for the server "
-				"(outgoing message overflow)");
+	if (hwcl_state == hwcl_connected)
+		Host_Propagate (HWCL_TryChannelFrame (&hwcl_netchan, cls.signon == SIGNONS));
 }
 
 void HWCL_Shutdown (void)

@@ -67,7 +67,9 @@ qboolean NET_IsLocalConnection (struct qsocket_s *sock);
 // server uses this to decide whether the negotiated protocol's wire sizes
 // apply -- see SV_MaxDatagram().
 
-qboolean NET_MessageTimedOut (double now, double last_message_time);
+#ifndef SERVERONLY
+int HWCL_TryCheckTimeout (double now, double last_received);
+#endif
 
 int	NET_GetMessage (struct qsocket_s *sock);
 // returns data in net_message sizebuf

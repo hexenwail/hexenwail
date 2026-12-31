@@ -6,6 +6,8 @@
 #![allow(dead_code, non_snake_case)]
 #[path = "../../src/net_chan.rs"]
 mod channel;
+#[path = "../../src/packet_error.rs"]
+mod packet_error;
 #[path = "../../src/cvar.rs"]
 mod cvar;
 #[path = "../../src/msg_io.rs"]
@@ -53,9 +55,18 @@ extern "C" {
 #[cfg(not(feature = "c-oracle"))]
 use channel::imp::NET_DROP as net_drop;
 thread_local! {
+    static DROPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SWEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static WIRE: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     static BURST: RefCell<Option<Vec<Vec<u8>>>> = const { RefCell::new(None) };
+}
+#[no_mangle]
+unsafe extern "C" fn Host_PacketError(kind: i32, text: *const c_char) -> i32 {
+    if kind != 1 || CStr::from_ptr(text) != c"HexenWorld: too many commands queued for the server (outgoing message overflow)" {
+        return 2;
+    }
+    DROPS.with(|n| n.set(n.get() + 1));
+    3
 }
 #[no_mangle]
 unsafe extern "C" fn Observe(flags: u32, text: *const c_char) {
@@ -219,7 +230,7 @@ unsafe fn scenario(name: &str) {
 
                 // Reconnect while the first command is still awaiting ACK.
                 enqueue(c, b"\x04kill\0");
-                HWCL_RequestSignon(c, std::ptr::null());
+                msg_io::queue_hw_signon(&raw mut c.message);
                 assert!(WIRE.with(|w| w.borrow().is_none()));
                 assert_eq!(c.outgoing_sequence, 1);
                 assert_eq!(c.reliable_length, 5);
@@ -229,7 +240,7 @@ unsafe fn scenario(name: &str) {
                 assert_eq!(c.good_count, 1);
                 assert_eq!(rx(c, b"\x01\0\0\0\0\0\0\x80"), 0);
                 assert_eq!(c.good_count, 1);
-                HWCL_RequestSignon(c, std::ptr::null());
+                msg_io::queue_hw_signon(&raw mut c.message);
                 assert_eq!(rx(c, b"\x02\0\0\0\x01\0\0\0"), 1);
                 assert_eq!(c.good_count, 2);
             }
@@ -341,11 +352,12 @@ unsafe fn scenario(name: &str) {
             state(c);
             #[cfg(not(feature = "c-oracle"))]
             {
-                use channel::imp::{HWCL_ChannelFrame, HWCL_SendDrop};
+                use channel::imp::{HWCL_SendDrop, HWCL_TryChannelFrame};
                 SWEEP.with(|s| s.set(true));
-                assert_eq!(HWCL_ChannelFrame(c, 1), 1);
+                assert_eq!(HWCL_TryChannelFrame(c, 1), 3);
                 assert_eq!((c.message.overflowed, c.message.cursize, c.fatal_error), (0, 0, 0));
-                assert_eq!(HWCL_ChannelFrame(c, 1), 0);
+                assert_eq!(HWCL_TryChannelFrame(c, 1), 0);
+                assert_eq!(DROPS.with(|n| n.get()), 1);
                 BURST.with(|b| b.replace(Some(Vec::new())));
                 HWCL_SendDrop(c);
                 let packets = BURST.with(|b| b.take().unwrap());
@@ -362,15 +374,15 @@ unsafe fn scenario(name: &str) {
             state(c);
             #[cfg(not(feature = "c-oracle"))]
             {
-                use channel::imp::HWCL_ChannelFrame;
+                use channel::imp::HWCL_TryChannelFrame;
                 SWEEP.with(|s| s.set(true));
                 enqueue(c, b"\x04new\0");
                 c.cleartime = realtime + 100.;
-                assert_eq!(HWCL_ChannelFrame(c, 0), 0);
+                assert_eq!(HWCL_TryChannelFrame(c, 0), 0);
                 c.cleartime = realtime;
-                assert_eq!(HWCL_ChannelFrame(c, 1), 0);
+                assert_eq!(HWCL_TryChannelFrame(c, 1), 0);
                 assert!(WIRE.with(|w| w.borrow().is_none()));
-                assert_eq!(HWCL_ChannelFrame(c, 0), 0);
+                assert_eq!(HWCL_TryChannelFrame(c, 0), 0);
                 assert_eq!(&wire()[8..], b"\x04new\0");
             }
         }

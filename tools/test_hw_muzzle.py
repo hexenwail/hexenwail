@@ -3006,7 +3006,9 @@ def runtime_source(mz, fx, hw, mzh, proj):
     out += proj + t2.group(0) + t3.group(0)
     # Run the real per-message setup, including in serial mutations.
     message = function_body(hw, "HWCL_ParseServerMessage")
-    setup = message.split("int command;", 1)[1].split("while ((command = HWCL_NextServerCommand", 1)[0]
+    setup, dispatch, _ = message.split("{\n", 1)[1].partition("Host_Propagate (HWCL_TryServerMessage")
+    if not dispatch:
+        raise ValueError("HW server message dispatch not found")
     out += "static void Msg (void)\n{\n" + setup + "}\n"
     out += "".join(re.findall(r"^extern int HWCL_(?:PreparePackedFrame|ProjectFlyers) \([^;]+;\n", hw, re.M))
     out += t1.group(0)

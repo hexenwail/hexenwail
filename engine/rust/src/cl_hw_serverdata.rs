@@ -11,12 +11,15 @@ use core::ffi::{c_char, c_int};
 use crate::msg_io::{
     msg_badread, msg_readcount, MSG_ReadByte, MSG_ReadLong, MSG_ReadShort, MSG_ReadString,
 };
+use crate::packet_error::{Disposition, Host_PacketError};
 
 #[path = "info_pair.rs"]
 mod info_pair;
 
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
+    fn Host_TryHWDisconnect() -> c_int;
+    fn Host_TryHWRequestNextDownload(list: DownloadList) -> c_int;
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
     fn Host_TrySendConnect(send: unsafe extern "C" fn(c_int, *mut c_char),
                            length: c_int, data: *mut c_char) -> c_int;
@@ -95,31 +98,17 @@ fn download_component(part: &[u8]) -> bool {
     }
 }
 
-/// Return the validated byte length, or zero for a rejected path.
-/// # Safety
-/// Supply a readable, terminated file name for this call.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_DownloadNameLength(name: *const c_char) -> usize {
-    // SAFETY: the caller supplies a terminated path for this call.
-    let path = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
+fn valid_download(path: &[u8]) -> bool {
     // Require a subdirectory: never write beside the gamedir's config or paks.
-    if path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
+    path.len() < 64 && !path.starts_with(b".") && path.contains(&b'/')
         && !path.windows(2).any(|pair| pair == b"..")
         && !path.iter().any(|&b| b < 32 || b == 127 || b"\\:<>\"|?*".contains(&b))
         && path.split(|&b| b == b'/').all(download_component)
-    {
-        path.len()
-    } else {
-        0
-    }
 }
 
 #[repr(i32)]
 #[derive(Clone, Copy, PartialEq)]
 pub enum DownloadList { None, Sound, Model, Skin }
-
-#[repr(i32)]
-pub enum Retirement { Abandon, Cancel, Finish }
 
 #[repr(C)]
 pub struct Transfer {
@@ -132,35 +121,80 @@ pub struct Transfer {
 }
 
 impl Transfer {
-    pub(crate) fn retire(&mut self, why: Retirement) -> Option<usize> {
+    pub(crate) fn clear_file(&mut self) {
         self.name[0] = 0;
         self.tempname[0] = 0;
         self.percent = 0;
         self.bytes = 0;
-        match why {
-            Retirement::Cancel => {
-                self.list = DownloadList::None;
-                self.cursor = 0;
-                None
-            }
-            Retirement::Finish if self.list == DownloadList::Skin && (1..=32).contains(&self.cursor) =>
-                Some(self.cursor as usize - 1),
-            Retirement::Finish | Retirement::Abandon => None,
-        }
     }
 }
 
 /// # Safety
-/// After a filesystem miss, name still holds the validated len bytes plus NUL.
-/// The client owns the disjoint transfer and reliable queue. The checked
-/// console and loading callbacks are installed and consume text synchronously.
+/// The callback, if present, closes the stream belonging to this transfer.
+unsafe fn discard_partial(file: *mut Transfer, cleanup: Option<unsafe extern "C" fn()>) -> c_int {
+    if let Some(remove) = cleanup {
+        // SAFETY: no transfer borrow spans the checked stream callback.
+        let result = unsafe { Cmd_TryInvoke(remove) };
+        if result != 0 { return result; }
+    }
+    // SAFETY: cleanup has returned and no longer needs the temporary path.
+    unsafe { (*file).clear_file() };
+    0
+}
+
+/// # Safety
+/// The client owns the transfer and queue. Supply the matching stream cleanup
+/// callback when a partial file is open. It consumes the live temporary name.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_TryRequestDownload(
-    name: *const c_char, len: usize, file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
+pub unsafe extern "C" fn HWCL_TryCancelDownload(
+    file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
+    cleanup: Option<unsafe extern "C" fn()>,
+) -> c_int {
+    // SAFETY: snapshot progress before cleanup and reset the walk only
+    // after both checked operations return without interrupting the host.
+    unsafe {
+        let result = download_progress(file, (*file).percent, c"canceled".as_ptr(), message);
+        if result != 0 { return result; }
+        let result = discard_partial(file, cleanup);
+        if result != 0 { return result; }
+        (*file).list = DownloadList::None;
+        (*file).cursor = 0;
+    }
+    0
+}
+
+/// # Safety
+/// The terminated precache or skin name stays live and unchanged through
+/// lookup. The client owns disjoint transfer, queue and result storage.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryCheckDownload(
+    name: *const c_char, file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC,
+    requested: *mut c_int,
 ) -> c_int {
     use core::ptr::copy_nonoverlapping as copy;
     const PREFIX: &[u8] = b"download ";
     const SUFFIX: &[u8] = b".tmp\0";
+    extern "C" {
+        fn Host_TryHWFileExists(name: *const c_char, found: *mut c_int) -> c_int;
+    }
+    // SAFETY: consume the row before host calls. Only a queued request
+    // suspends the walk; neither a refusal nor a cache hit owns a transfer.
+    let len = unsafe {
+        *requested = 0;
+        let path = core::ffi::CStr::from_ptr(name).to_bytes();
+        if !valid_download(path) {
+            // Longest candidate: skins/ + MAX_QPATH-1 + .pcx.
+            let mut line = [0; 128];
+            q_snprintf(line.as_mut_ptr(), line.len(),
+                       c"Refusing to download unsafe path %s\n".as_ptr(), name);
+            return Host_TryPacketPrint(line.as_ptr());
+        }
+        path.len()
+    };
+    let mut found = 0;
+    // SAFETY: the checked lookup retains neither the name nor the stack result.
+    let result = unsafe { Host_TryHWFileExists(name, &mut found) };
+    if result != 0 || found != 0 { return result; }
     let mut command = [0; PREFIX.len() + 64];
     let mut status = [0; 80]; // "Downloading " + 63 bytes + "...\n" + NUL
     // SAFETY: validation bounds len to 63; the disjoint buffers have room
@@ -185,7 +219,10 @@ pub unsafe extern "C" fn HWCL_TryRequestDownload(
     status[b"Downloading ".len() + len] = 0;
     let result = unsafe { Host_TryLoadingStatus(status.as_ptr()) };
     if result != 0 { return result; }
-    unsafe { crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr()) };
+    unsafe {
+        crate::msg_io::MSG_WriteStringCmd(message, command.as_ptr());
+        *requested = 1;
+    }
     0
 }
 
@@ -209,40 +246,67 @@ pub(crate) unsafe fn next_precache(
 }
 
 /// # Safety
-/// `names` contains `count` terminated MAX_QPATH rows. The cursor and
-/// sound path scratch are exclusive. C consumes the result before resuming.
+/// The finalized table holds `count` terminated rows throughout the walk.
+/// The transfer, queue and server count stay live across checked callbacks.
+/// The loader may return a terminated missing world row live through reporting.
+/// Supply the partial stream cleanup callback as for HWCL_TryCancelDownload.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_NextPrecacheFile(
-    names: *const [c_char; 64], count: c_int, list: DownloadList, file: &mut Transfer,
-    sound: &mut core::mem::MaybeUninit<[u8; 70]>,
-) -> *const c_char {
-    file.list = list;
-    // SAFETY: the transfer owns the cursor and the finalized name table.
-    while let Some((_, name)) = unsafe { next_precache(names, count, &mut file.cursor) } {
-        if list == DownloadList::Model {
+pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
+    names: *const [c_char; 64], count: c_int, list: DownloadList, file: *mut Transfer,
+    message: *mut crate::sizebuf::SizeBufC, server: *const c_int,
+    cleanup: Option<unsafe extern "C" fn()>,
+    load: unsafe extern "C" fn(c_int, *mut *const c_char) -> c_int,
+) -> c_int {
+    let mut sound = core::mem::MaybeUninit::<[u8; 70]>::uninit();
+    // SAFETY: the cursor borrow ends before lookup or any host callback.
+    unsafe { (*file).list = list };
+    let mut requested = 0;
+    while let Some((_, name)) = unsafe { next_precache(names, count, &mut (*file).cursor) } {
+        let path = if list == DownloadList::Model {
             // Inline brushes are loaded from the BSP, never downloaded.
             if unsafe { *name } == b'*' as c_char { continue; }
-            return name;
-        }
-        // Preserve the full prefixed name: the path policy must reject
-        // overlong requests rather than opening a truncated sibling.
-        let dst = sound.as_mut_ptr().cast::<u8>();
-        // SAFETY: The two disjoint writes fill the entire 70-byte scratch row.
-        unsafe {
-            core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
-            core::ptr::copy_nonoverlapping(name.cast(), dst.add(6), 64);
-        }
-        return dst.cast();
+            name
+        } else {
+            // Keep the full prefixed row so overlong names are rejected,
+            // never truncated to a different file.
+            let dst = sound.as_mut_ptr().cast::<u8>();
+            // SAFETY: disjoint writes fill all 70 bytes, including the row NUL.
+            unsafe {
+                core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
+                core::ptr::copy_nonoverlapping(name.cast(), dst.add(6), 64);
+            }
+            dst.cast()
+        };
+        // SAFETY: both paths stay live through synchronous validation and submission.
+        let result = unsafe { HWCL_TryCheckDownload(path, file, message, &mut requested) };
+        if result != 0 || requested != 0 { return result; }
     }
-    core::ptr::null()
+    // SAFETY: the walk is exhausted and no row or transfer borrow remains.
+    let result = unsafe { HWCL_TryCancelDownload(file, message, cleanup) };
+    if result != 0 { return result; }
+    let models = list == DownloadList::Model;
+    let mut missing = core::ptr::null();
+    // SAFETY: load returns a live table row on world failure. Sample the
+    // current server count after loading, not before the filesystem callbacks.
+    unsafe {
+        let result = load(models as c_int, &mut missing);
+        if result != 0 { return result; }
+        if missing.is_null() {
+            let step = if models { SignonStep::Prespawn } else { SignonStep::ModelList };
+            return try_send_signon(message, step, *server);
+        }
+        let name = if *missing == 0 { c"(none)".as_ptr() } else { missing };
+        let result = missing_asset::<true>(name);
+        if result != 0 { return result; }
+        Host_TryHWDisconnect()
+    }
 }
 
 /// # Safety
 /// The client owns the transfer and reliable queue. A null status denotes a
 /// committed intermediate block; terminal status strings must be terminated.
 /// Checked progress and plaque callbacks consume their inputs synchronously.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TryDownloadProgress(
+unsafe fn download_progress(
     file: *mut Transfer, reported: c_int, status: *const c_char,
     message: *mut crate::sizebuf::SizeBufC,
 ) -> c_int {
@@ -290,14 +354,12 @@ pub unsafe extern "C" fn HWCL_TryDownloadProgress(
     0
 }
 
-// Matches hwcl_block_t. Even ignored and over-limit payloads must be consumed.
-#[repr(i32)]
-pub enum DownloadBlock {
+// Even ignored and over-limit payloads must be consumed.
+enum DownloadBlock {
     Ignore, Refused, Overrun, Empty, Limit, More, Complete, ShortHeader, OpenError, WriteError,
 }
 
-#[repr(C)]
-pub struct DownloadPacket {
+struct DownloadPacket {
     kind: DownloadBlock,
     size: c_int,
     percent: c_int,
@@ -307,8 +369,7 @@ pub struct DownloadPacket {
 
 /// # Safety
 /// The packet thread owns MSG and supplies the selected buffer's cursize.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_DownloadBlock(
+unsafe fn read_download_block(
     file: &Transfer, packet_size: c_int, limit: core::ffi::c_long,
 ) -> DownloadPacket {
     use DownloadBlock::*;
@@ -333,7 +394,7 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
         else if size == 0 { Empty }
         else if total > limit - core::ffi::c_long::from(size) { Limit }
         else {
-            // C commits the proposed total only after a full fwrite.
+            // Commit the proposed total only after a full fwrite.
             total += core::ffi::c_long::from(size);
             // Legacy hwsv percentage arithmetic can overflow above 100 mid-file.
             if percent == 100 { Complete } else { More }
@@ -342,31 +403,57 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
     DownloadPacket { kind, size, percent, payload, total }
 }
 
-#[repr(i32)]
-pub enum DownloadRecovery { Stop, Disconnect, Skip }
-
 /// # Safety
-/// The packet thread owns the transfer, reliable queue and disjoint recovery
-/// output. The transfer paths are terminated. Host callbacks consume text
-/// synchronously and return before the caller applies any recovery action.
+/// The packet thread owns MSG, supplies its selected buffer's cursize and
+/// keeps it live through the checked write. The host uses this transfer and queue.
+/// Cleanup must remove the current partial file if open.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_TryDownloadFailure(
-    file: *mut Transfer, block: DownloadBlock, limit: core::ffi::c_long,
-    message: *mut crate::sizebuf::SizeBufC, recovery: &mut DownloadRecovery,
+pub unsafe extern "C" fn HWCL_TryDownloadBlock(
+    file: *mut Transfer, packet_size: c_int, limit: core::ffi::c_long,
+    message: *mut crate::sizebuf::SizeBufC,
+    cleanup: Option<unsafe extern "C" fn()>,
 ) -> c_int {
     use DownloadBlock::*;
-    use DownloadRecovery::*;
+    // SAFETY: end the shared transfer borrow before any checked file I/O.
+    let packet = unsafe { read_download_block(&*file, packet_size, limit) };
+    if matches!(packet.kind, Ignore) { return 0; }
+    extern "C" {
+        fn Host_TryHWWriteBlock(offset: c_int, size: c_int, written: *mut c_int) -> c_int;
+        fn Host_TryHWInstallDownload() -> c_int;
+    }
+    let mut written = 0;
+    if matches!(packet.kind, More | Complete | Limit) {
+        // Open before reporting the limit, but never write an over-limit byte.
+        let size = if matches!(packet.kind, Limit) { 0 } else { packet.size };
+        // SAFETY: decoding checked the payload range. The host writes the
+        // count synchronously and no transfer borrow spans filesystem calls.
+        let result = unsafe { Host_TryHWWriteBlock(packet.payload, size, &mut written) };
+        if result != 0 { return result; }
+    }
+    let block = match packet.kind {
+        _ if written < 0 => OpenError,
+        More | Complete if written != packet.size => WriteError,
+        More | Complete => {
+            // SAFETY: publish the committed total before progress callbacks.
+            unsafe { (*file).bytes = packet.total };
+            if matches!(packet.kind, Complete) {
+                // SAFETY: the full write left the matching stream open. Read
+                // the live list only after installation and reporting succeed.
+                let result = unsafe { Host_TryHWInstallDownload() };
+                if result != 0 { return result; }
+                return unsafe { Host_TryHWRequestNextDownload((*file).list) };
+            }
+            // SAFETY: no transfer borrow spans the checked progress update.
+            return unsafe { download_progress(file, packet.percent, core::ptr::null(), message) };
+        }
+        failure => failure,
+    };
     let mut line = [0; 160];
     // SAFETY: snapshot the diagnostic before progress can call back into C.
     let percent = unsafe {
         let transfer = &*file;
         let name = transfer.name.as_ptr();
         let out = line.as_mut_ptr();
-        *recovery = match block {
-            ShortHeader => Stop, // MSG's sticky badread owns the packet error.
-            Overrun => Disconnect,
-            _ => Skip,
-        };
         match block {
             Refused => q_snprintf(out, line.len(), c"Server cannot send %s.\n".as_ptr(), name),
             Empty => q_snprintf(out, line.len(), c"Server sent an empty %s; skipping it.\n".as_ptr(), name),
@@ -380,20 +467,47 @@ pub unsafe extern "C" fn HWCL_TryDownloadFailure(
     };
     // SAFETY: terminal progress never queues nextdl. Only print after the
     // transient line has closed successfully; no transfer borrow survives.
-    let result = unsafe { HWCL_TryDownloadProgress(file, percent, c"failed".as_ptr(), message) };
+    let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
     if result != 0 { return result; }
     let text = match block {
         ShortHeader => return 0,
         Overrun => c"HexenWorld download block overruns its packet.\n".as_ptr(),
         _ => line.as_ptr(),
     };
-    unsafe { Host_TryPacketPrint(text) }
+    // SAFETY: report before removing the partial file. A skipped entry
+    // retains its list and cursor; disconnect owns its own cancellation.
+    let result = unsafe { Host_TryPacketPrint(text) };
+    if result != 0 { return result; }
+    if matches!(block, Overrun) { return unsafe { Host_TryHWDisconnect() }; }
+    // SAFETY: cleanup releases the stream before the next walk can open one.
+    let result = unsafe { discard_partial(file, cleanup) };
+    if result != 0 { return result; }
+    unsafe { Host_TryHWRequestNextDownload((*file).list) }
 }
 
-// Matches hwcl_install_t. The filesystem owner invalidates the lookup batch
-// before reporting success and removes discarded temporary files afterwards.
-#[repr(i32)]
+#[derive(Clone, Copy)]
 pub(crate) enum Install { Installed, PathError, Exists, RenameError }
+
+/// # Safety
+/// A non-null target requires two terminated, resolved userdir paths and a
+/// closed temporary stream. Null indicates that path resolution failed.
+pub(crate) unsafe fn install_download(temp: *const c_char, target: *const c_char) -> Install {
+    extern "C" {
+        fn Sys_FileType(path: *const c_char) -> c_int;
+        fn Sys_rename(from: *const c_char, to: *const c_char) -> c_int;
+        fn FS_LookupBatchInvalidate();
+    }
+    if target.is_null() { return Install::PathError; }
+    // SAFETY: synchronous filesystem calls consume the resolved paths.
+    // Preserve a local file or directory that appeared during transfer.
+    unsafe {
+        if Sys_FileType(target) != 0 { return Install::Exists; }
+        if Sys_rename(temp, target) != 0 { return Install::RenameError; }
+        // The next precache lookup runs in the same loading batch.
+        FS_LookupBatchInvalidate();
+    }
+    Install::Installed
+}
 
 /// # Safety
 /// Same exclusive transfer, queue and synchronous callbacks as progress.
@@ -408,13 +522,13 @@ pub(crate) unsafe fn report_install(
             Install::PathError => (c"Download path for %s is too long.\n", transfer.name.as_ptr()),
             Install::Exists => (c"%s already exists; discarding the download.\n", transfer.name.as_ptr()),
             Install::RenameError => (c"Failed to rename %s.\n", transfer.tempname.as_ptr()),
-            Install::Installed => return HWCL_TryDownloadProgress(file, 100, c"complete".as_ptr(), message),
+            Install::Installed => return download_progress(file, 100, c"complete".as_ptr(), message),
         };
         q_snprintf(line.as_mut_ptr(), line.len(), format.as_ptr(), path);
         transfer.percent
     };
     // SAFETY: no transfer borrow survives either checked call.
-    let result = unsafe { HWCL_TryDownloadProgress(file, percent, c"failed".as_ptr(), message) };
+    let result = unsafe { download_progress(file, percent, c"failed".as_ptr(), message) };
     if result != 0 { return result; }
     unsafe { Host_TryPacketPrint(line.as_ptr()) }
 }
@@ -539,7 +653,7 @@ fn handshake_step(state: &mut Handshake, now: f64, start: c_int) -> c_int {
     state.attempts
 }
 
-/// Return -1 for timeout, otherwise the checked host status.
+/// Return the checked host status for expiry, send and loading notices.
 ///
 /// # Safety
 /// The client thread owns the handshake. The non-exiting info getter returns
@@ -555,7 +669,14 @@ pub unsafe extern "C" fn HWCL_TryHandshake(
 ) -> c_int {
     // SAFETY: release the handshake borrow before any checked host action.
     let attempt = unsafe { handshake_step(&mut *state, now, start) };
-    if attempt <= 0 { return attempt; }
+    if attempt < 0 {
+        // SAFETY: the host copies the static message before returning to Rust.
+        return unsafe {
+            Host_PacketError(Disposition::Drop,
+                c"No HexenWorld response after 15 seconds; check server address, port and firewall".as_ptr())
+        };
+    }
+    if attempt == 0 { return 0; }
     let mut text = [0; 112];
     // SAFETY: consume each address before another host call can overwrite
     // it. Both formats fit even with a full address and signed retry count.
@@ -624,14 +745,60 @@ pub struct CommandFields {
     snap: f32,
     reliable: *mut crate::sizebuf::SizeBufC,
     lists: *const [PrecacheList; 2],
-    protocol: *const c_int,
-    servercount: *const c_int,
+    protocol: *mut c_int,
+    servercount: *mut c_int,
     models_dirty: *mut c_int,
-    list_end: *mut c_int,
     particle_map: *const crate::cl_parse_h2::ParticleMap,
-    transfer: *const Transfer,
-    download: *mut DownloadPacket,
+    transfer: *mut Transfer,
     download_limit: core::ffi::c_long,
+    cleanup: unsafe extern "C" fn(),
+}
+
+/// # Safety
+/// Same live packet and address table as HWCL_TryNextCommand. The selected
+/// message remains current until a handler disconnects or aborts.
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_predict_hw"))]
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &CommandFields) -> c_int {
+    extern "C" {
+        fn Host_TryHWRestartHandshake() -> c_int;
+        fn HWCL_Active() -> c_int;
+    }
+    loop {
+        let mut command = -1;
+        // SAFETY: only the address table survives checked calls. A handler
+        // may replace level storage or drop the connection owning this packet.
+        unsafe {
+            let result = HWCL_TryNextCommand(packet_size, fields, &mut command);
+            if result != 0 || command < 0 { return result; }
+            let result = match command {
+                2 => return Host_TryHWDisconnect(),
+                11 => crate::cl_parse_h2::try_server_signon(
+                    fields.protocol, fields.servercount, fields.presentation, fields.entity, fields.reliable,
+                ),
+                41 => HWCL_TryDownloadBlock(fields.transfer, packet_size, fields.download_limit,
+                                            fields.reliable, Some(fields.cleanup)),
+                action if action == SignonAction::Reconnect as c_int => {
+                    // Recheck after the transition notice. A live channel keeps
+                    // queued commands and sends `new` on its next normal frame.
+                    let queue = HWCL_ReliableMessage();
+                    if !queue.is_null() {
+                        crate::msg_io::queue_hw_signon(queue);
+                        continue;
+                    }
+                    let result = Host_TryHWDisconnect();
+                    if result != 0 { return result; }
+                    Host_TryHWRestartHandshake()
+                }
+                45 => Host_TryHWRequestNextDownload(DownloadList::Model),
+                46 => Host_TryHWRequestNextDownload(DownloadList::Sound),
+                action if action == SignonAction::Skins as c_int =>
+                    Host_TryHWRequestNextDownload(DownloadList::Skin),
+                _ => unreachable!("unhandled HW packet action"),
+            };
+            if result != 0 || HWCL_Active() == 0 { return result; }
+        }
+    }
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -670,12 +837,23 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     let status = HWCL_TrySignonCommand(fields.reliable, &mut action);
                     if status != 0 { return status; }
                     match action {
-                        SignonAction::Ignore | SignonAction::Spawn | SignonAction::Forward => {}
-                        SignonAction::Skins | SignonAction::Changing | SignonAction::Reconnect => {
-                            *next = action as c_int;
-                            return 0;
+                        SignonAction::Ignore | SignonAction::Spawn | SignonAction::Forward => continue,
+                        SignonAction::Changing | SignonAction::Reconnect => {
+                            extern "C" { fn Host_TryHWTransition(changing: c_int) -> c_int; }
+                            // End old-level transfers and sounds before the notice.
+                            // Only a completed reconnect notice may restart signon.
+                            let changing = matches!(action, SignonAction::Changing);
+                            let status = Host_TryHWTransition(changing as c_int);
+                            if status != 0 { return status; }
+                            let notice = if changing { c"\nChanging map...\n" } else { c"reconnecting...\n" };
+                            let status = Host_TryPacketPrint(notice.as_ptr());
+                            if status != 0 { return status; }
+                            if changing { continue; }
                         }
+                        SignonAction::Skins => {}
                     }
+                    *next = action as c_int;
+                    return 0;
                 }
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
                     if parse::hw_view(command, &mut *fields.entity, &mut *fields.flags) {
@@ -702,14 +880,24 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),
                 command @ (45 | 46) => {
+                    extern "C" { fn Host_TryHWCancelDownload() -> c_int; }
+                    let models = command == 45;
+                    let mut end = 0;
                     let status = HWCL_TryPrecacheList(
-                        &*fields.lists, (command == 45) as c_int, *fields.protocol,
-                        fields.models_dirty, *fields.servercount, fields.reliable, fields.list_end,
+                        &*fields.lists, models as c_int, *fields.protocol,
+                        fields.models_dirty, *fields.servercount, fields.reliable, &mut end,
                     );
                     if status != 0 { return status; }
-                    // Continuations are already queued. C must cancel any active
-                    // download before publishing a new count, or disconnect on error.
-                    if *fields.list_end != 0 {
+                    if end < 0 {
+                        *next = 2; // Disconnect without a second announcement.
+                        return 0;
+                    }
+                    // Continuations are already queued. The old walk owns its
+                    // count until cancellation and partial-file cleanup succeed.
+                    if end > 0 {
+                        let status = Host_TryHWCancelDownload();
+                        if status != 0 { return status; }
+                        *(*fields.lists)[models as usize].count = end;
                         *next = command;
                         return 0;
                     }
@@ -730,15 +918,6 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
                 72 => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                command @ 41 => {
-                    let block = HWCL_DownloadBlock(&*fields.transfer, packet_size, fields.download_limit);
-                    if !matches!(block.kind, DownloadBlock::Ignore) {
-                        // C owns file I/O and commits the total only after a full write.
-                        *fields.download = block;
-                        *next = command;
-                        return 0;
-                    }
-                }
                 39 => crate::cl_entities_hw::HWCL_ParseMuzzleFlash(fields.players, fields.entities),
                 55 => if parse::CL_EndHWEffect() == 0 { return 0; },
                 62 => if parse::CL_TurnHWEffect() == 0 { return 0; },
@@ -771,7 +950,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     -1 => return 0, // Missing or unknown type: no payload boundary.
                     status => return status,
                 },
-                command @ 11 => {
+                command @ (11 | 41) => {
                     *next = command;
                     return 0;
                 }
@@ -950,8 +1129,7 @@ unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     unsafe { crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N }
 }
 
-#[repr(i32)]
-pub enum SignonStep {
+pub(crate) enum SignonStep {
     SoundList, ModelList, Prespawn, Begin,
 }
 
@@ -988,18 +1166,45 @@ unsafe fn announce_phase(text: Option<&core::ffi::CStr>, plaque: &core::ffi::CSt
 
 /// # Safety
 /// Called on the client thread with checked console and plaque callbacks.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TryAnnounceSkins(cursor: c_int) -> c_int {
+pub(crate) unsafe fn announce_skins(cursor: c_int) -> c_int {
     let text = (cursor == 0).then_some(c"Checking HexenWorld player skins...\n");
     // SAFETY: resuming the walk refreshes only the plaque.
     unsafe { announce_phase(text, c"Checking player skins") }
 }
 
 /// # Safety
+/// The asset name and installed filesystem roots must remain terminated and
+/// live on the precache thread. The checked sink copies the stack text.
+#[cold]
+pub(crate) unsafe fn missing_asset<const WORLD: bool>(name: *const c_char) -> c_int {
+    extern "C" {
+        static mut fs_gamedir_nopath: [c_char; 64];
+        fn FS_GetBasedir() -> *const c_char;
+        fn FS_GetUserbase() -> *const c_char;
+    }
+    let format = if WORLD {
+        c"\nHexenWorld: the map %s could not be found or downloaded (gamedir %s).  Disconnecting.\n\
+          Install hw/pak4.pak and the server's mod assets under %s (or %s).\n\n"
+    } else {
+        c"HexenWorld missing model: %s\n\
+          Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n\
+          Siege additionally needs siege/maps/siege.bsp and its mod assets."
+    };
+    // Two full filesystem paths plus two MAX_QPATH names and the labels.
+    let mut text = core::mem::MaybeUninit::<[c_char; 2 * 4096 + 320]>::uninit();
+    let out = text.as_mut_ptr().cast();
+    // SAFETY: both formats consume four live strings. No path is retained.
+    unsafe {
+        q_snprintf(out, core::mem::size_of_val(&text), format.as_ptr(), name,
+                   (&raw const fs_gamedir_nopath).cast::<c_char>(), FS_GetBasedir(), FS_GetUserbase());
+        if WORLD { Host_TryPacketPrint(out) } else { Host_PacketError(Disposition::Drop, out) }
+    }
+}
+
+/// # Safety
 /// The client thread owns the live netchan queue and supplies a local step.
 /// The command stays on the stack through both reliable buffer reservations.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TrySendSignon(
+pub(crate) unsafe fn try_send_signon(
     message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int,
 ) -> c_int {
     // SAFETY: checked calls consume static text before queue submission.
@@ -1039,7 +1244,7 @@ pub extern "C" fn HWCL_ResetPrecache(
 pub struct PrecacheList {
     names: *mut [c_char; 64],
     limit: c_int,
-    count: *const c_int,
+    count: *mut c_int,
 }
 
 /// # Safety
@@ -1116,9 +1321,11 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     data: *mut ServerData,
     protocol: *mut c_int,
     servercount: *mut c_int,
-    mount_dir: unsafe extern "C" fn(*const c_char) -> c_int,
     status: *mut c_int,
 ) -> c_int {
+    extern "C" {
+        fn Host_TryHWMount(dir: *const c_char, mounted: *mut c_int) -> c_int;
+    }
     // SAFETY: signon owns the cursor and the protocol output.
     let version = unsafe { MSG_ReadLong() };
     unsafe { *protocol = version };
@@ -1142,18 +1349,30 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     let dir = unsafe { &raw mut (*data).gamedir };
     // SAFETY: the directory field is writable and separate from MSG scratch.
     let valid = unsafe { read_name(dir) && msg_badread == 0 };
-    // SAFETY: the checked callback consumes the name before returning.
-    let result = unsafe { mount_dir(if valid { dir.cast() } else { core::ptr::null() }) };
+    let mut mounted = 0;
+    // SAFETY: the checked host consumes the name synchronously and writes
+    // only the disjoint result. A null name resets without mounting.
+    let name: *const c_char = if valid { dir.cast() } else { core::ptr::null() };
+    let result = unsafe { Host_TryHWMount(name, &mut mounted) };
     if result != 0 { return result; }
-    // SAFETY: the caller owns the separate header status output.
-    unsafe { *status = if valid { 1 } else { -1 }; }
-    if !valid { return 0; }
+    if !valid {
+        // SAFETY: the reset completed and the host copies this static message.
+        return unsafe {
+            Host_PacketError(Disposition::Drop, c"Invalid HexenWorld server game directory".as_ptr())
+        };
+    }
     let mut line = [0; 112];
-    // SAFETY: only the terminated gamedir prefix is initialized. Announce
-    // the successful mount before consuming the slot or changing movement.
+    // SAFETY: the terminated name (at most 63 bytes) fits both formats.
+    // Host calls copy the stack text before returning. Do not publish the
+    // header or consume the player slot after a filesystem rejection.
     unsafe {
-        q_snprintf(line.as_mut_ptr(), line.len(), c"HexenWorld server set the gamedir to %s\n".as_ptr(),
-                   (&raw const (*data).gamedir).cast::<c_char>());
+        if mounted == 0 {
+            q_snprintf(line.as_mut_ptr(), line.len(),
+                       c"Invalid HexenWorld server game directory: %s".as_ptr(), name);
+            return Host_PacketError(Disposition::Drop, line.as_ptr());
+        }
+        *status = 1;
+        q_snprintf(line.as_mut_ptr(), line.len(), c"HexenWorld server set the gamedir to %s\n".as_ptr(), name);
         let result = Host_TryPacketPrint(line.as_ptr());
         if result != 0 { return result; }
     }

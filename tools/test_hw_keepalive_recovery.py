@@ -29,7 +29,7 @@ arrives -- and checks:
     of the bug: commands run twice and commands never run;
 
 and pins the wiring: HWCL_Frame sends the empty packet only through
-HWCL_ChannelFrame, with cls.signon == SIGNONS, and CL_SendCmd sends no move
+HWCL_TryChannelFrame, with cls.signon == SIGNONS, and CL_SendCmd sends no move
 before signon, so exactly one of the two streams is on the wire at a time.
 
 Every run also applies a list of mutations to the sources in memory and
@@ -243,10 +243,10 @@ def source_checks(src):
         frame = function_body(clhw, "HWCL_Frame")
     except ValueError as e:
         return [str(e)]
-    if not re.search(r"if \(hwcl_state == hwcl_connected &&\s+HWCL_ChannelFrame "
-                     r"\(&hwcl_netchan, cls\.signon == SIGNONS\)\)", frame):
+    if not re.search(r"if \(hwcl_state == hwcl_connected\)\s+Host_Propagate \(HWCL_TryChannelFrame "
+                     r"\(&hwcl_netchan, cls\.signon == SIGNONS\)\);", frame):
         errs.append("HWCL_Frame must service only a connected channel with the final signon gate")
-    if "HWNetchan_Transmit" in frame or frame.count("HWCL_ChannelFrame") != 1:
+    if "HWNetchan_Transmit" in frame or frame.count("HWCL_TryChannelFrame") != 1:
         errs.append("HWCL_Frame must service the channel once without extra sends")
     if not re.search(r"if protocol::keepalive_due\(signed_on != 0, HWNetchan_CanPacket\(chan\) != 0\)"
                      r" \{\s+HWNetchan_Transmit\(chan, 0, core::ptr::null_mut\(\)\);", src[CHANNEL]):
@@ -313,8 +313,8 @@ MUTANTS = [
     ("channel bypasses keepalive_due",
      lambda s: sub(s, CHANNEL, "if protocol::keepalive_due(", "if true || protocol::keepalive_due(")),
     ("HWCL_Frame passes the wrong signon test",
-     lambda s: sub(s, CLHW, "HWCL_ChannelFrame (&hwcl_netchan, cls.signon == SIGNONS",
-                   "HWCL_ChannelFrame (&hwcl_netchan, cls.signon > 0")),
+     lambda s: sub(s, CLHW, "HWCL_TryChannelFrame (&hwcl_netchan, cls.signon == SIGNONS",
+                   "HWCL_TryChannelFrame (&hwcl_netchan, cls.signon > 0")),
     ("CL_SendCmd sends moves before signon",
      lambda s: sub(s, CLMAIN, "if unsafe { *f.signon } != 4 { return 0; }", "")),
     # the harness must see the server's recovery: without it a loss is never recovered

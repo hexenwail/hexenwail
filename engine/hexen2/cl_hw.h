@@ -25,6 +25,7 @@ typedef enum {
 	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS = 256, HWCL_CHANGING, HWCL_RECONNECT
 } hwcl_signon_action_t;
 int HWCL_TrySignonCommand (sizebuf_t *message, hwcl_signon_action_t *action);
+void HWCL_CancelDownload (void);
 void HWCL_ResetPrecache (char models[MAX_MODELS][MAX_QPATH], char sounds[MAX_SOUNDS][MAX_QPATH],
 		int *model_count, int *sound_count, int *models_dirty);
 typedef struct {
@@ -43,10 +44,13 @@ typedef struct {
 	char gamedir[MAX_QPATH], levelname[1024];
 	int player, spectator;
 } hwcl_serverdata_t;
-/* Mount receives NULL for an incomplete or overlong directory. Status is
- * zero for unsupported protocols; msg_badread rejects partial player data. */
-int HWCL_TryReadServerData (hwcl_serverdata_t *data, int *protocol, int *servercount,
-		int (*mount_dir)(const char *), int *status);
+/* NULL requests reset only, before a checked directory error. */
+qboolean HWCL_MountServerDirectory (const char *dir);
+int Host_TryHWMount (const char *dir, int *mounted);
+void HWCL_PrepareTransition (qboolean changing);
+int Host_TryHWTransition (qboolean changing);
+/* On success, status is zero for unsupported protocols; msg_badread rejects partial player data. */
+int HWCL_TryReadServerData (hwcl_serverdata_t *data, int *protocol, int *servercount, int *status);
 int HWCL_ParseServerData (const hwcl_serverdata_t *data);
 int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class);
 void HWCL_ReadMoveVar (int service);
@@ -58,7 +62,7 @@ typedef struct {
 	const char *name, *spectator;
 	int portals, playerclass, colors;
 } hwcl_connect_info_t;
-/* Negative: timed out. Otherwise a checked host status. */
+/* Checked host status, including handshake timeout. */
 int HWCL_TryHandshake (hwcl_handshake_t *state, double now, qboolean start,
 		hwcl_connect_info_t (*info)(void), void (*send_connect)(int, char *),
 		const char *(*address)(void));
@@ -82,6 +86,8 @@ void HWCL_UpdateTempEntities (void);
 float HWCL_LerpPoint (void);
 void HWCL_PredictUsercmd (const usercmd_t *cmd, int buttons, int impulse);
 qboolean HWCL_Active (void);
+#include "cl_hw_download.h"
+void HWCL_RestartHandshake (void);
 qboolean HWCL_ViewModelVisible (void);
 int HWCL_OutgoingSequence (void);
 int HWCL_IncomingAcknowledged (void);

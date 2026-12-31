@@ -112,9 +112,49 @@ int Host_TryHWConnect (const char *name, int *connected)
 {
 	HOST_CALLBACK (*connected = HWCL_Connect (name));
 }
+int Host_TryHWMount (const char *dir, int *mounted)
+{
+	HOST_CALLBACK (*mounted = HWCL_MountServerDirectory (dir));
+}
+int Host_TryHWTransition (qboolean changing)
+{
+	HOST_CALLBACK (HWCL_PrepareTransition (changing));
+}
 int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class)
 {
 	HOST_CALLBACK (*requested_class = HWCL_ParseServerData (data));
+}
+int Host_TryHWStrings (int *loaded)
+{
+	HOST_CALLBACK (*loaded = Host_LoadHWStrings ());
+}
+int Host_TryHWFileExists (const char *name, int *found)
+{
+	HOST_CALLBACK (*found = FS_FileExists (name, NULL));
+}
+int Host_TryHWCancelDownload (void)
+{
+	HOST_CALLBACK (HWCL_CancelDownload ());
+}
+int Host_TryHWDisconnect (void)
+{
+	HOST_CALLBACK (HWCL_Disconnect ());
+}
+int Host_TryHWWriteBlock (int offset, int size, int *written)
+{
+	HOST_CALLBACK (*written = HWCL_WriteBlock (offset, size));
+}
+int Host_TryHWInstallDownload (void)
+{
+	HOST_CALLBACK (HWCL_InstallDownload ());
+}
+int Host_TryHWRequestNextDownload (hwcl_dltype_t list)
+{
+	HOST_CALLBACK (HWCL_RequestNextDownload (list));
+}
+int Host_TryHWRestartHandshake (void)
+{
+	HOST_CALLBACK (HWCL_RestartHandshake ());
 }
 #endif
 int Host_TryAllocEdict (edict_t **out)
@@ -201,7 +241,7 @@ int Host_TryDownloadProgress (const char *text, int *ended)
 #endif
 int Host_PacketError (int kind, const char *message)
 {
-	/* Disposition in cl_parse_h2.rs. Only fatal protocol errors exit here. */
+	/* packet_error::Disposition. Only fatal protocol errors exit here. */
 	if (kind == 2) Sys_Error ("%s", message);
 	Host_RecordFailure (kind == 3 ? HOST_END_GAME : HOST_ERROR, message);
 	return 1;
