@@ -18,7 +18,7 @@
 _Static_assert (HW_PARTICLE_TYPES == 29, "Rust HW particle table layout");
 
 extern int HWCL_TryLoadSounds (const char names[][MAX_QPATH], int count);
-extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count, int *missing);
+extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count);
 
 _Static_assert(MAX_QPATH == 64 && sizeof(hwcl_serverdata_t) == 1096,
 		"cl_hw_serverdata.rs wire scratch layout");
@@ -174,17 +174,9 @@ static void HWCL_LoadStrings (void)
 /* Returns false when the world model (index 1) did not load. */
 static qboolean HWCL_LoadModels (void)
 {
-	int missing;
-
-	Host_Propagate (HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count, &missing));
-	if (missing == 1)
+	Host_Propagate (HWCL_TryLoadModels (hwcl_model_names, hwcl_model_count));
+	if (!cl.model_precache[1])
 		return false; /* The download caller reports a missing map. */
-	if (missing)
-		Host_Error ("HexenWorld missing model: %s\n"
-			"Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n"
-			"Siege additionally needs siege/maps/siege.bsp and its mod assets.",
-			hwcl_model_names[missing],
-			fs_gamedir_nopath, FS_GetBasedir (), FS_GetUserbase ());
 
 	HWCL_LoadStrings ();
 	return true;

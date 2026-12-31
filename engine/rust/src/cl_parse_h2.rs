@@ -3758,16 +3758,13 @@ unsafe fn model_status(index: i32, total: i32) -> i32 {
 }
 
 /// # Safety
-/// The client owns the MODELS slots and a separate missing-index output.
+/// The client owns the MODELS slots and has live filesystem roots.
 /// The finalized list has count <= MODELS stable, terminated MAX_QPATH rows.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryLoadModels"]
-unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, missing: *mut i32) -> i32 {
+unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32) -> i32 {
     // SAFETY: Clear stale map handles, including slots beyond the new list.
-    unsafe {
-        ptr::write_bytes(F.models, 0, MODELS as usize);
-        *missing = 0;
-    }
+    unsafe { ptr::write_bytes(F.models, 0, MODELS as usize) };
     let mut cursor = 1;
     // SAFETY: the finalized model rows remain live across renderer callbacks.
     while let Some((index, name)) = unsafe { next_precache(names, count, &mut cursor) } {
@@ -3784,9 +3781,26 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, miss
         }
         if model.is_null() {
             // Stop before a missing BSP's inline models obscure the map error.
-            // SAFETY: The caller reads this slot only after a normal return.
-            unsafe { *missing = index };
-            return 0;
+            if index == 1 { return 0; }
+            extern "C" {
+                static mut fs_gamedir_nopath: [c_char; 64];
+                fn FS_GetBasedir() -> *const c_char;
+                fn FS_GetUserbase() -> *const c_char;
+            }
+            // Match the checked host diagnostic capacity. The model row and
+            // filesystem strings stay live until the bounded format completes.
+            let mut text = core::mem::MaybeUninit::<[c_char; 1024]>::uninit();
+            let out = text.as_mut_ptr().cast();
+            // SAFETY: all four arguments are terminated strings. The host
+            // copies the formatted message before the stack buffer expires.
+            return unsafe {
+                q_snprintf(out, core::mem::size_of_val(&text),
+                    c"HexenWorld missing model: %s\n\
+                      Install hw/pak4.pak and the server's %s mod assets under %s (or %s).\n\
+                      Siege additionally needs siege/maps/siege.bsp and its mod assets.".as_ptr(),
+                    name, (&raw const fs_gamedir_nopath).cast::<c_char>(), FS_GetBasedir(), FS_GetUserbase());
+                Host_PacketError(Disposition::Drop, out)
+            };
         }
         // SAFETY: Resolve the bounded destination after loading succeeded.
         unsafe { *F.models.add(index as usize) = model };
@@ -3797,7 +3811,6 @@ unsafe extern "C" fn hw_load_models(names: *const [c_char; 64], count: i32, miss
     // the same map download failure as a BSP that could not be opened.
     // SAFETY: The fixed precache has a world slot even for an empty list.
     if unsafe { *F.models.add(1) }.is_null() {
-        unsafe { *missing = 1 };
         return 0;
     }
     // SAFETY: Only a loaded row one reaches here. Publish both world pointers

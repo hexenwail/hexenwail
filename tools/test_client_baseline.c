@@ -3003,6 +3003,10 @@ static void packed_poses (void)
 	assert (ents[0].model == &model && ents[0].scale == 10 && !ents[0].angles[1] && !ents[0].angles[2]);
 }
 
+char fs_gamedir_nopath[MAX_QPATH] = "siege";
+const char *FS_GetBasedir (void) { return "/game"; }
+const char *FS_GetUserbase (void) { return "/user"; }
+
 static void hw_model_list (void)
 {
 	extern const char *cancel_precache;
@@ -3011,42 +3015,44 @@ static void hw_model_list (void)
 	static const char no_world[][MAX_QPATH] = {"", "missing", "*1"};
 	static const char brushes[][MAX_QPATH] = {"", "maps/start.bsp", "", "*1"};
 	static const char names[][MAX_QPATH] = {"", "maps/start.bsp", "", "player.mdl", "missing", "*2"};
-	int missing;
 
 	cl.model_precache[MAX_MODELS - 1] = &model;
 	cancel_precache = no_world[2];
-	assert (!HWCL_TryLoadModels (no_world, 3, &missing) && missing == 1);
+	assert (!HWCL_TryLoadModels (no_world, 3));
 	assert (!cl.model_precache[1] && !cl.model_precache[MAX_MODELS - 1]);
 	/* Inline models skip downloads, not loading. Cancel at the brush after the gap. */
-	assert (HWCL_TryLoadModels (brushes, 4, &missing) == 3 && !missing);
+	assert (HWCL_TryLoadModels (brushes, 4) == 3);
 	assert (cl.model_precache[1] && !cl.model_precache[2] && !cl.model_precache[3]);
 	cancel_precache = names[3];
-	assert (HWCL_TryLoadModels (names, 6, &missing) == 3);
+	assert (HWCL_TryLoadModels (names, 6) == 3);
 	assert (cl.model_precache[1] && !cl.model_precache[2] && !cl.model_precache[3]);
 	cancel_precache = NULL;
-	assert (!HWCL_TryLoadModels (names, 6, &missing) && missing == 4);
+	assert (HWCL_TryLoadModels (names, 6) == 1);
+	assert (!strcmp (failure, "HexenWorld missing model: missing\n"
+			"Install hw/pak4.pak and the server's siege mod assets under /game (or /user).\n"
+			"Siege additionally needs siege/maps/siege.bsp and its mod assets."));
 	assert (!strcmp (cl.model_precache[3]->name, "player.mdl") && !cl.model_precache[5]);
 	/* HW must replace local reservations even for classes unavailable in H2. */
 	for (int i = 0; i < MAX_PLAYER_CLASS; ++i)
 		player_models[i] = &model;
 	cancel_precache = "necro.mdl";
-	assert (HWCL_TryLoadModels (names, 4, &missing) == 3 && !missing);
+	assert (HWCL_TryLoadModels (names, 4) == 3);
 	assert (player_models[0] == cl.model_precache[3]);
 	assert (!strcmp (player_models[1]->name, "crusader.mdl"));
 	assert (player_models[2] == &model && player_models[4] == &model);
 	cancel_precache = NULL;
 	assert (!world_builds);
 	cancel_world = 1;
-	assert (HWCL_TryLoadModels (names, 4, &missing) == 3 && !missing);
+	assert (HWCL_TryLoadModels (names, 4) == 3);
 	assert (world_builds == 1);
 	cancel_world = 0;
-	assert (!HWCL_TryLoadModels (names, 4, &missing) && !missing);
+	assert (!HWCL_TryLoadModels (names, 4) && cl.model_precache[1]);
 	assert (player_models[2] && player_models[2] != &model);
 	assert (!strcmp (player_models[3]->name, "assassin.mdl"));
 	assert (!player_models[4]);
 	assert (world_builds == 2);
-	assert (!HWCL_TryLoadModels (sparse, 3, &missing) && missing == 1);
-	assert (!HWCL_TryLoadModels (names, 1, &missing) && missing == 1);
+	assert (!HWCL_TryLoadModels (sparse, 3) && !cl.model_precache[1]);
+	assert (!HWCL_TryLoadModels (names, 1) && !cl.model_precache[1]);
 	assert (world_builds == 2);
 	assert (!cl.model_precache[1] && !cl.model_precache[3]);
 }
