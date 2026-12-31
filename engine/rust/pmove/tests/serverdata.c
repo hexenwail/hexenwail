@@ -75,6 +75,14 @@ static int mount_dir (const char *dir)
 	mount_cursor = dir ? msg_readcount : -1;
 	return cancel_mount;
 }
+
+int Host_PacketError (int kind, const char *message)
+{
+	if (kind != 1 || mount_cursor != -1 || cancel_mount ||
+	    strcmp (message, "Invalid HexenWorld server game directory"))
+		return 2;
+	return 1;
+}
 #endif
 
 /* Stop exactly where the original would disconnect, fail the mount, or
@@ -112,7 +120,12 @@ static int check (sizebuf_t *buf)
 	MSG_BeginReadingFrom (buf);
 	announcement[0] = 0;
 	mount_cursor = 0;
-	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &result)) return 1;
+	result = -2;
+	int error = HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &result);
+	if (error) {
+		if (error != 1 || result != -2 || mount_cursor != -1) return 1;
+		result = -1; /* original header outcome for the differential hash */
+	}
 	if (result == 1) header_bytes = mount_cursor;
 	else if (mount_cursor != result) return 1;
 	char expected[112] = {0};
@@ -222,6 +235,10 @@ static int cancelled_serverdata (void)
 	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &status) != 3 ||
 	    status != -1 || mount_cursor != 11 || msg_readcount != 11 || announcement[0] ||
 	    data.player != -1 || memcmp (&movevars, &before, sizeof(before))) return 1;
+	buf.cursize = 10; /* no directory terminator: reset cancellation wins */
+	MSG_BeginReadingFrom (&buf);
+	if (HWCL_TryReadServerData (&data, &protocol, &count, mount_dir, &status) != 3 ||
+	    status != -1 || mount_cursor != -1 || !msg_badread || announcement[0]) return 1;
 	cancel_mount = 0;
 	return 0;
 }

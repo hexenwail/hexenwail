@@ -235,11 +235,9 @@ static void HWCL_MountServerDirectory (const char *dir)
 	hwcl_entity_sequence = -1;
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
-	if (!dir)
-		Host_Error ("Invalid HexenWorld server game directory");
 	/* Always validate the wire name and rebuild from the base search path,
 	 * even when a launch-time mod has the same name. */
-	if (!FS_HWGamedir (dir))
+	if (dir && !FS_HWGamedir (dir))
 		Host_Error ("Invalid HexenWorld server game directory: %s", dir);
 }
 

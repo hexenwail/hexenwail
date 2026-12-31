@@ -1153,9 +1153,14 @@ pub unsafe extern "C" fn HWCL_TryReadServerData(
     // SAFETY: the checked callback consumes the name before returning.
     let result = unsafe { mount_dir(if valid { dir.cast() } else { core::ptr::null() }) };
     if result != 0 { return result; }
+    if !valid {
+        // SAFETY: the reset completed and the host copies this static message.
+        return unsafe {
+            Host_PacketError(Disposition::Drop, c"Invalid HexenWorld server game directory".as_ptr())
+        };
+    }
     // SAFETY: the caller owns the separate header status output.
-    unsafe { *status = if valid { 1 } else { -1 }; }
-    if !valid { return 0; }
+    unsafe { *status = 1; }
     let mut line = [0; 112];
     // SAFETY: only the terminated gamedir prefix is initialized. Announce
     // the successful mount before consuming the slot or changing movement.
