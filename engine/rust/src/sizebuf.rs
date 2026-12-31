@@ -25,6 +25,8 @@ use core::ffi::{c_uint, c_void};
 // silently preferred one.
 #[cfg(feature = "sizebuf")]
 use crate::print_flags::PRINT_TERMONLY;
+#[cfg(feature = "sizebuf")]
+use crate::libc_ffi::strlen;
 
 #[cfg(feature = "sizebuf")]
 #[cfg(any(feature = "zone", feature = "cmd", feature = "quakefs"))]
@@ -40,7 +42,6 @@ extern "C" {
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_Error(fmt: *const c_char, ...) -> !;
     fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
-    fn strlen(s: *const c_char) -> usize;
 }
 
 #[cfg(feature = "sizebuf")]
