@@ -9,7 +9,7 @@
 
 use crate::cmd::{Cmd_Argc, Cmd_Argv};
 use crate::edict_h2::Edict;
-use crate::libc_ffi::{CON_Printf, EDICT_NUM, PR_GetString};
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_TryLoadModel, PR_GetString};
 use crate::server_client_h2::{map::MAX_MODELS, sv, PRINT_NORMAL};
 use core::ffi::{c_char, CStr};
 use core::ptr;
@@ -18,7 +18,6 @@ use crate::libc_ffi::atoi;
 extern "C" {
     fn Host_ModelSlots() -> *mut *mut u8;
     fn Host_AliasFrames(model: *mut u8) -> i32;
-    fn Host_TryLoadModel(name: *const c_char, model: *mut *mut u8) -> i32;
     fn Host_TryFrameName(model: *mut u8, frame: i32, name: *mut *const c_char) -> i32;
 }
 
