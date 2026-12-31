@@ -221,20 +221,13 @@ static void HWCL_LoadSounds (void)
 	Host_Propagate (HWCL_TryLoadSounds (hwcl_sound_names, hwcl_sound_count));
 }
 
-static void HWCL_FinishSignon (void);
-#include "cl_hw_download.inc"
-
+extern int HWCL_TryFinishSignon (sizebuf_t *message, int server);
 static void HWCL_FinishSignon (void)
 {
-	HWCL_StartSignonStep (HWCL_BEGIN);
-	if (!cl.worldmodel)
-		Host_Error ("HexenWorld signon without a world map");
-	cls.signon = SIGNONS;
-	/* Hexen II ends the plaque at signon 4 (CL_SignonReply); this is
-	 * HexenWorld's equivalent moment. */
-	SCR_EndLoadingPlaque ();
-	Con_Printf ("HexenWorld signon complete: %s.\n", cl.mapname);
+	Host_Propagate (HWCL_TryFinishSignon (&hwcl_netchan.message, hwcl_servercount));
 }
+
+#include "cl_hw_download.inc"
 
 _Static_assert (MAX_QPATH == 64 && MAX_MODELS == 2048 && MAX_SOUNDS == 1024,
 		"Rust precache table layout");

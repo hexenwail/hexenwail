@@ -39,7 +39,8 @@ sizebuf_t net_message;
 static qmodel_t model;
 static byte colors[64 * 256];
 static entity_t *linked;
-static jmp_buf bad_model;
+extern jmp_buf parse_abort;
+extern char failure[512];
 static char diagnostic[1280];
 static int cancel_link;
 int con_ormask;
@@ -86,14 +87,6 @@ void CON_Printf (unsigned int flags, const char *fmt, ...)
 	va_end(ap);
 }
 
-void Host_Error (const char *fmt, ...)
-{
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(diagnostic, sizeof(diagnostic), fmt, ap);
-	va_end(ap);
-	longjmp(bad_model, 1);
-}
 
 /* H2 takes a complete message, not a bare payload. The normal end probe
  * sets msg_badread too: a short payload must instead raise Host_Error.
@@ -108,8 +101,9 @@ static int h2_packet(int command, int len)
 	net_message.data = packet;
 	net_message.maxsize = sizeof(packet);
 	net_message.cursize = len + 1;
-	int failed = setjmp(bad_model);
+	int failed = setjmp(parse_abort);
 	if (!failed) CL_ParseServerMessage();
+	else q_strlcpy(diagnostic, failure, sizeof(diagnostic));
 	net_message = old;
 	if (!failed) assert(msg_badread && msg_readcount == len + 1);
 	else if (msg_badread) assert(strstr(diagnostic, "Bad server message"));
@@ -1602,6 +1596,50 @@ static void hw_connect_packet (void)
 	memset (message, 0, sizeof(*message));
 }
 
+static int cancel_end_plaque, end_plaque_calls;
+
+void SCR_EndLoadingPlaque (void)
+{
+	assert (cls.signon == SIGNONS);
+	end_plaque_calls++;
+	if (cancel_end_plaque)
+		Host_EndGame ("plaque cancelled");
+}
+
+static void hw_finish_signon (void)
+{
+	static const byte expected[] = "\004begin 7";
+	byte wire[sizeof(expected)];
+	sizebuf_t queue;
+	qmodel_t *world = cl.worldmodel;
+	int signon = cls.signon;
+	char map[sizeof(cl.mapname)];
+	memcpy (map, cl.mapname, sizeof(map));
+	SZ_Init (&queue, wire, sizeof(wire));
+	cls.signon = 0;
+	cl.worldmodel = NULL;
+	assert (HWCL_TryFinishSignon (&queue, 7) == 1);
+	assert (!strcmp (failure, "HexenWorld signon without a world map"));
+	assert (!cls.signon && !end_plaque_calls);
+	assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
+
+	cl.worldmodel = &model;
+	strcpy (cl.mapname, "demo1");
+	for (int stage = 0; stage < 3; stage++) {
+		queue.cursize = cls.signon = 0;
+		diagnostic[0] = 0;
+		cancel_end_plaque = stage == 0;
+		cancel_print = stage == 1;
+		assert (HWCL_TryFinishSignon (&queue, 7) == (stage < 2 ? 3 : 0));
+		assert (end_plaque_calls == stage + 1 && cls.signon == SIGNONS);
+		assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
+		assert (!strcmp (diagnostic, stage < 2 ? "" : "HexenWorld signon complete: demo1.\n"));
+	}
+	cl.worldmodel = world;
+	cls.signon = signon;
+	memcpy (cl.mapname, map, sizeof(map));
+}
+
 static void hw_appearance (void)
 {
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
@@ -2554,6 +2592,7 @@ int main (void)
 	hw_stufftext ();
 	hw_server_settings ();
 	hw_appearance ();
+	hw_finish_signon ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();
 	world_fx ();

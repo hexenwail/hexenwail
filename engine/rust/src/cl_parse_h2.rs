@@ -3245,6 +3245,30 @@ macro_rules! report {
     }};
 }
 
+/// # Safety
+/// The client thread owns the reliable queue and the live client fields.
+/// The map name is terminated and checked host recovery is installed.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryFinishSignon"]
+unsafe extern "C" fn finish_signon(message: *mut crate::sizebuf::SizeBufC, server: i32) -> i32 {
+    use crate::cl_hw_serverdata::{HWCL_TrySendSignon, SignonStep};
+    extern "C" { fn SCR_EndLoadingPlaque(); }
+
+    // HW sends begin before checking the world. Like H2 signon 4, publish
+    // the final stage before dismissing the plaque, but do not load H2 CSQC.
+    // SAFETY: no client or queue borrow survives a checked callback.
+    unsafe {
+        checked!(HWCL_TrySendSignon(message, SignonStep::Begin, server));
+        if (*F.world).is_null() {
+            return Host_PacketError(Disposition::Drop, c"HexenWorld signon without a world map".as_ptr());
+        }
+        *F.signon = SIGNONS;
+    }
+    invoke!(SCR_EndLoadingPlaque);
+    report!(Host_TryPacketPrint, c"HexenWorld signon complete: %s.\n", F.map_name);
+    0
+}
+
 #[cfg(feature = "cl_entities_hw")]
 fn hw_baseline_fields(b: &mut Values, state: &crate::cl_entities_hw::Entity) {
     b.model = state.model as i16;

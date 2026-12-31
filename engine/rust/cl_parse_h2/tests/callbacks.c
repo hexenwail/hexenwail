@@ -192,7 +192,7 @@ char failure[512];
 #define ABORT(name, code) void name(const char *fmt, ...) { \
 	va_list ap; va_start(ap, fmt); vsnprintf(failure, sizeof(failure), fmt, ap); va_end(ap); \
 	EV("%s", failure); longjmp(action_abort, code); }
-#if !defined(TEST_WIRE) && !defined(TEST_BASELINE)
+#ifndef TEST_WIRE
 ABORT(Host_Error, 1)
 #endif
 #ifndef TEST_WIRE
