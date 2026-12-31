@@ -14,9 +14,9 @@ use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
 use crate::cvar::Cvar_SetQuick;
 #[cfg(not(feature = "cmd"))]
+use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
+#[cfg(not(feature = "cmd"))]
 extern "C" {
-    fn Cmd_Argv(index: i32) -> *const c_char;
-    fn Cmd_Argc() -> i32;
     fn Cmd_AddCommand(name: *const c_char, callback: Option<unsafe extern "C" fn()>);
 }
 #[cfg(not(feature = "cvar"))]
