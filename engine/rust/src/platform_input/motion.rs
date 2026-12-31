@@ -48,13 +48,13 @@ extern "C" {
     fn CL_MouseLookActive() -> i32;
     fn CL_ClampPitch();
     fn SCR_ZoomFovScale() -> f32;
-    fn V_StopPitchDrift();
     fn VID_IsMinimized() -> i32;
     fn SDL_GetGamepadAxis(pad: Handle, axis: i32) -> i16;
     fn SDL_GetGamepadSensorData(pad: Handle, sensor: i32, data: *mut f32, count: i32) -> bool;
     fn powf(x: f32, y: f32) -> f32;
     fn truncf(x: f32) -> f32;
 }
+use crate::libc_ffi::V_StopPitchDrift;
 
 const PITCH: usize = 0;
 const YAW: usize = 1;

@@ -5021,11 +5021,11 @@ unsafe fn reset_client() -> crate::vm_callback::VmResult<()> {
 /// for reinitialization. No references into old client state may be live.
 unsafe fn reload_client() -> crate::vm_callback::VmResult<()> {
     use crate::vm_callback::invoke;
+    use crate::libc_ffi::BGM_Stop;
     extern "C" {
         #[cfg(not(feature = "platform_web_soft"))]
         fn TexMgr_NewGame();
         fn Draw_ReInit();
-        fn BGM_Stop();
         fn M_BuildBindList();
         fn IN_GyroNewGame();
     }
