@@ -12,7 +12,7 @@ use core::ffi::{c_char, c_void};
 pub const MAX_MODELS: usize = 2048;
 pub const MAX_SOUNDS: usize = 1024;
 pub const MIN_EDICTS: i32 = 256;
-pub const MAX_QPATH: usize = 64;
+pub use crate::shared_consts::MAX_QPATH;
 pub const SKYBOX_SIZE: usize = 64;
 
 pub const MAX_EDICTS: i32 = 32000;

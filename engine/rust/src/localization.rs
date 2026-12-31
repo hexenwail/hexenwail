@@ -21,7 +21,7 @@ use core::ptr::{self, null, null_mut};
 type Text = *const c_char;
 type GetArg = unsafe extern "C" fn(c_int, *mut c_void) -> Text;
 use crate::print_flags::PRINT_DEVEL;
-const CVAR_ARCHIVE: c_uint = 1;
+use crate::shared_consts::CVAR_ARCHIVE;
 const FS_QUAKE_NONE: c_int = 0;
 
 extern "C" {
