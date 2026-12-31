@@ -27,7 +27,7 @@ use crate::cl_parse_h2::MAX_STATICS;
 #[cfg(not(feature = "engine_storage"))]
 use crate::shared_consts::H2_MAX_EDICTS as MAX_EDICTS;
 #[cfg(not(feature = "engine_storage"))]
-const MAX_STATICS: i32 = 2048;
+use crate::shared_consts::MAX_STATICS;
 
 // The two renderer layouts and pointer widths differ. These tables are
 // computed with offsetof by the compiler building the actual target. Each

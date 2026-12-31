@@ -14,7 +14,7 @@ const RING: usize = 128;
 const MAX_SOLIDS: usize = 256;
 use crate::movetypes::MOVETYPE_WALK;
 // Candidate input cannot exceed the HW packet table.
-const MAX_CANDIDATES: c_int = 768;
+const MAX_CANDIDATES: c_int = crate::shared_consts::HW_MAX_EDICTS as c_int;
 
 use crate::libm_math::exp;
 

@@ -79,7 +79,7 @@ const MAX_ARGS: usize = 80;
 const CFG_OSPATH: usize = 4096;
 
 /// `MAX_MATCHES` from cmd.h -- what ListCommands/ListCvars/ListAlias cap at.
-const MAX_MATCHES: c_int = 128;
+use crate::shared_consts::MAX_MATCHES;
 
 /// `sizeof(line)` in Cbuf_Execute, and `sizeof(cmd)` in Cmd_Alias_f.
 const LINE_LEN: usize = 1024;

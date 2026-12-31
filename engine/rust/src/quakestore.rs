@@ -129,7 +129,7 @@ const FS_ENT_FILE: c_int = 1 << 0;
 const FS_ENT_DIRECTORY: c_int = 1 << 1;
 
 /// `MAX_FILES_IN_PACK` and `PAK_PATH_LENGTH`, as fs_load_pack_file uses them.
-const MAX_FILES_IN_PACK: i64 = 2048;
+const MAX_FILES_IN_PACK: i64 = crate::shared_consts::MAX_FILES_IN_PACK as i64;
 const PAK_PATH_LENGTH: usize = 56;
 const PAK_ENTRY: usize = 64;
 
