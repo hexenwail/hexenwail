@@ -23,6 +23,9 @@ qboolean Game_ClassAvailable (int id);
 int Game_ArmorClass (int id, float amulet, float bracer, float breastplate, float helmet);
 int Game_ManaHeight (int mana, int maximum);
 int Game_RingWidth (float health); /* -1 hides the icon; zero still draws it */
+/* A negative page count disables software page caching. */
+typedef struct { int updates, redraw, mini, expanded; } hud_frame_t;
+hud_frame_t Game_HudFrame (float height, float top, int viewsize, int menu, int updates, int pages);
 float Game_HudSlide (float position, float target, float speed, double frametime);
 float Game_HealthChain (float position, float health, float maximum, double frametime, qboolean immediate);
 

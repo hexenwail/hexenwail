@@ -200,6 +200,12 @@ int Sbar_Draw(void)
 	char	tempStr[12];
 	int	mana, maxMana;
 	int	occupied;
+	hud_frame_t frame;
+#ifdef GLQUAKE
+	const int cached_pages = -1;
+#else
+	const int cached_pages = vid.numpages;
+#endif
 
 	if (intro_playing)		// the mission pack intro is active
 	{
@@ -258,21 +264,14 @@ int Sbar_Draw(void)
 	Sbar_DrawTransPic(138, -8, Draw_CachePic("gfx/topbumpm.lmp"));
 	Sbar_DrawTransPic(269, -23, Draw_CachePic("gfx/topbumpr.lmp"));
 
-	if (BarHeight > BAR_TOP_HEIGHT || m_state != m_none || scr_viewsize.integer > 100)
-		sb_updates = 0;
-
-#ifndef GLQUAKE
-	if (sb_updates >= vid.numpages)
-	{
-		/* Software keeps the previously drawn bar. */
+	frame = Game_HudFrame (BarHeight, BAR_TOP_HEIGHT, scr_viewsize.integer,
+			       m_state != m_none, sb_updates, cached_pages);
+	sb_updates = frame.updates;
+	if (!frame.redraw)
 		return occupied;
-	}
-#endif
 
 	scr_copyeverything = 1;
-	sb_updates++;
-
-	if (BarHeight < 0 && scr_viewsize.integer <= 120)
+	if (frame.mini)
 	{
 		ChainPosition = Game_HealthChain (ChainPosition, cl.v.health, cl.v.max_health, host_frametime, true);
 #ifdef GLQUAKE
@@ -334,10 +333,8 @@ int Sbar_Draw(void)
 	Sbar_DrawNum (105, 14, Game_ArmorClass (Sbar_Class (), cl.v.armor_amulet, cl.v.armor_bracer,
 					       cl.v.armor_breastplate, cl.v.armor_helmet), 2);
 
-	if (BarHeight > BAR_TOP_HEIGHT)
-	{
-		DrawLowerBar();
-	}
+	if (frame.expanded)
+		DrawLowerBar ();
 
 	// Current inventory item
 	if (cl.inv_selected >= 0)
@@ -930,6 +927,11 @@ static void ShowInfoDown_f(void)
 	sb_updates = 0;
 }
 
+static float RestingBarHeight (void)
+{
+	return cl.intermission || scr_viewsize.integer > 110 ? -BAR_BUMP_HEIGHT : BAR_TOP_HEIGHT;
+}
+
 //==========================================================================
 //
 // ShowInfoUp_f
@@ -943,9 +945,7 @@ static void ShowInfoUp_f(void)
 		sb_ShowInfo = false;
 		return;
 	}
-	if (cl.intermission || (scr_viewsize.integer > 110/* && !sbtrans.integer*/))
-		BarTargetHeight = 0.0-BAR_BUMP_HEIGHT;
-	else	BarTargetHeight = BAR_TOP_HEIGHT;
+	BarTargetHeight = RestingBarHeight ();
 	S_LocalSound("misc/barmovdn.wav");
 	sb_ShowInfo = false;
 	sb_updates = 0;
@@ -1110,9 +1110,7 @@ void SB_InvReset(void)
 
 void SB_ViewSizeChanged(void)
 {
-	if (cl.intermission || (scr_viewsize.integer > 110/* && !sbtrans.integer*/))
-		BarHeight = BarTargetHeight = 0.0-BAR_BUMP_HEIGHT;
-	else	BarHeight = BarTargetHeight = BAR_TOP_HEIGHT;
+	BarHeight = BarTargetHeight = RestingBarHeight ();
 }
 
 // DRAWING FUNCTIONS *******************************************************
