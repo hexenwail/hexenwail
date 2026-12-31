@@ -1589,9 +1589,15 @@ static void hw_connect_packet (void)
 static void hw_appearance (void)
 {
 	hwcl_player_presentation_t *p = &hwcl_player_presentation[0];
-	static scoreboard_t scores[HWCL_MAX_CLIENTS];
-	cl.scores = scores;
-	cl.maxclients = HWCL_MAX_CLIENTS;
+	extern int cancel_scores;
+	scoreboard_t previous;
+	cl.scores = &previous;
+	cancel_scores = 1;
+	assert (HWCL_TryAllocScores () == 3 && cl.scores == &previous);
+	cancel_scores = 0;
+	assert (!HWCL_TryAllocScores () && cl.maxclients == HWCL_MAX_CLIENTS);
+	scoreboard_t *scores = cl.scores;
+	assert (scores && scores != &previous && !scores[HWCL_MAX_CLIENTS - 1].frags);
 
 	/* A model can arrive after playerinfo but before userinfo. Defer the
 	 * palette copy until then and don't repeat it for an unchanged slot. */

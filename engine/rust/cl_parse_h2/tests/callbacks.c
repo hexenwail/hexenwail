@@ -211,9 +211,21 @@ byte globalcolormap[VID_GRADES * 256];
 double realtime;
 static scoreboard_t scoreboard[MAX_CLIENTS];
 static ex_item_t items[MAX_ITEMS_EX];
+#ifdef TEST_BASELINE
+int cancel_scores;
+#endif
 void *Hunk_AllocName(int n, const char *name)
 {
 	EV("%d %s", n, name);
+#ifdef TEST_BASELINE
+	if (!strcmp(name, "hw_scores")) {
+		static scoreboard_t hw_scores[32];
+		assert(n == sizeof(hw_scores));
+		if (cancel_scores) Host_EndGame("score allocation cancelled");
+		memset(hw_scores, 0, sizeof(hw_scores));
+		return hw_scores;
+	}
+#endif
 	void *p = !strcmp(name, "scores") ? (void *)scoreboard : (void *)items;
 	memset(p, 0, n);
 	return p;

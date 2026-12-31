@@ -120,6 +120,7 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
+extern int HWCL_TryAllocScores (void);
 extern void HWCL_ProjectPlayer (hwcl_player_presentation_t *player, scoreboard_t *score,
 		int fallback);
 extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
@@ -324,10 +325,7 @@ static void HWCL_ParseServerData (void)
 	hwcl_playernum = data.player;
 	q_strlcpy (cl.levelname, data.levelname, sizeof(cl.levelname));
 	q_strlcpy (cl.mod_name, data.gamedir, sizeof(cl.mod_name));
-	cl.maxclients = HWCL_MAX_CLIENTS;
-	cl.scores = (scoreboard_t *)Hunk_AllocName (
-			cl.maxclients * sizeof(*cl.scores), "hw_scores");
-	memset (cl.scores, 0, cl.maxclients * sizeof(*cl.scores));
+	Host_Propagate (HWCL_TryAllocScores ());
 	cl.gametype = GAME_DEATHMATCH;
 	cl.viewheight = cl.crouch = 50;
 	cl.viewentity = hwcl_playernum + 1;

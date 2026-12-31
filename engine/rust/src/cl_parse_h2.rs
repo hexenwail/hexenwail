@@ -3138,6 +3138,37 @@ macro_rules! checked {
         if status != 0 { return status; }
     }};
 }
+
+// Signon owns the destination slot. The bounded score and inventory tables
+// fit the host's signed byte count and require only hunk alignment.
+unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32 {
+    extern "C" {
+        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
+    }
+    let bytes = count * core::mem::size_of::<T>();
+    let mut allocation = ptr::null_mut();
+    // SAFETY: the checked host boundary catches allocation failures. No
+    // client borrow spans the call; the hunk clears the entire reservation.
+    checked!(unsafe { Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation) });
+    // SAFETY: only publish the cleared table after a successful allocation.
+    unsafe { *slot = allocation.cast() };
+    0
+}
+
+/// # Safety
+/// Call during HW signon on the client thread with exclusive access to the
+/// cleared client, an initialized map hunk and active host error recovery.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TryAllocScores"]
+unsafe extern "C" fn try_alloc_hw_scores() -> i32 {
+    const CLIENTS: usize = 32;
+    // SAFETY: HW serverdata owns the cleared client and the map hunk.
+    unsafe {
+        *F.maxclients = CLIENTS as i32;
+        allocate_table(F.scores, CLIENTS, c"hw_scores")
+    }
+}
+
 macro_rules! invoke {
     ($callback:ident) => {{
         // SAFETY: Only synchronous no-argument engine callbacks are passed.
@@ -3576,7 +3607,6 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
         fn S_TouchSound(text: *const c_char);
         fn CL_Muzzle_NewEntity(index: i32);
         fn CL_Muzzle_Removed(index: i32);
-        fn Host_TryPacketAlloc(bytes: i32, name: *const c_char, out: *mut *mut u8) -> i32;
         fn Host_LoadStrings();
         fn CL_LoadPuzzleStrings();
         fn CL_LoadInfoStrings();
@@ -3628,23 +3658,10 @@ pub unsafe extern "C" fn CL_TryParseServerMessage() -> i32 {
             Particles => checked!(unsafe { particles(packet.cmd, None) }),
             // SAFETY: The decoder selected this sound action and validated the sample.
             Sound | StaticSound | StopSound | UpdateSound => checked!(unsafe { packet.sound.play(action, false) }),
-            Scores | AllocateItems => {
-                let (bytes, name) = if action == Scores {
-                    // SAFETY: The decoder accepted 1..=16 clients before returning Scores.
-                    ((unsafe { *F.maxclients }) as usize * core::mem::size_of::<Score>(), c"scores")
-                } else {
-                    (core::mem::size_of::<[Item; 256]>(), c"ex_items_cl")
-                };
-                let mut allocation = ptr::null_mut();
-                // SAFETY: These fixed-size allocations fit i32. The host returns cleared,
-                // aligned storage through the exclusive local pointer.
-                checked!(unsafe { Host_TryPacketAlloc(bytes as i32, name.as_ptr(), &mut allocation) });
-                // SAFETY: Publish the allocation only after checked success to its matching slot.
-                unsafe {
-                    if action == Scores { *F.scores = allocation.cast(); }
-                    else { *F.items = allocation.cast(); }
-                }
-            }
+            // SAFETY: the decoder accepted 1..=16 clients and owns the map hunk.
+            Scores => checked!(unsafe { allocate_table(F.scores, *F.maxclients as usize, c"scores") }),
+            // SAFETY: extended inventory uses the fixed 256-item table.
+            AllocateItems => checked!(unsafe { allocate_table(F.items, 256, c"ex_items_cl") }),
             // SAFETY: The terminated world path and 40-byte map name are disjoint.
             FileBase => unsafe { set_map_name(packet.s) },
             // SAFETY: Status consumes two scalar counts on the loading thread.
