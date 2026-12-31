@@ -22,6 +22,7 @@ use crate::Text as Str;
 use crate::Handle;
 // SDL_FunctionPointer is only a carrier. Calls through resolved GL/Vulkan
 // addresses use the actual signature and APIENTRY / VKAPI_CALL, not SDLCALL.
+use crate::libc_ffi::CON_Printf;
 type Proc = Option<unsafe extern "C" fn()>;
 
 extern "C" {
@@ -31,7 +32,6 @@ extern "C" {
     fn SDL_GL_ExtensionSupported(name: Str) -> bool;
     fn FS_MakePath_BUF(base: c_int, error: *mut c_int, buf: *mut c_char, size: usize, path: Str) -> *mut c_char;
     fn Sys_FileType(path: Str) -> c_int;
-    fn CON_Printf(flags: u32, format: Str, ...);
     static mut glGetString_fp: Proc;
 }
 

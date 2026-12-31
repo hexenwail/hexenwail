@@ -199,8 +199,8 @@ extern "C" {
     fn PR_GetString(num: c_int) -> *const c_char;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);
-    fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
 }
+use crate::libc_ffi::CON_Printf;
 
 const MAX_CLIENTS: usize = 32;
 const MAX_CL_STATS: usize = 32;
