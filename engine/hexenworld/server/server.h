@@ -249,6 +249,8 @@ typedef struct
 
 //============================================================================
 
+#include "server_api.h"
+
 extern	cvar_t	sv_mintic, sv_maxtic;
 extern	cvar_t	sv_maxspeed;
 extern	cvar_t	sv_highchars;
@@ -256,11 +258,6 @@ extern	cvar_t	sv_highchars;
 extern	netadr_t	master_adr[MAX_MASTERS];	// address of the master server
 
 extern	cvar_t	spawn;
-extern	cvar_t	teamplay;
-extern	cvar_t	skill;
-extern	cvar_t	deathmatch;
-extern	cvar_t	coop;
-extern	cvar_t	randomclass;
 extern	cvar_t	maxclients;
 extern	cvar_t	damageScale;
 extern	cvar_t	meleeDamScale;
@@ -276,18 +273,7 @@ extern	cvar_t	autoItems;
 extern	cvar_t	dmMode;
 extern	cvar_t	easyFourth;
 extern	cvar_t	patternRunner;
-extern	cvar_t	fraglimit;
-extern	cvar_t	timelimit;
 extern	cvar_t	noexit;
-
-extern	int		sv_max_edicts;	// edict ceiling ED_Alloc honours (see sv_main.c)
-
-extern	server_static_t	svs;		// persistant server info
-extern	server_t	sv;		// local server
-
-extern	client_t	*host_client;
-
-extern	edict_t		*sv_player;
 
 extern	char		localmodels[MAX_MODELS][8];	// inline model names for precache
 
@@ -316,16 +302,7 @@ void SV_DropClient (client_t *drop);
 int SV_CalcPing (client_t *cl);
 void SV_FullClientUpdate (client_t *client, sizebuf_t *buf);
 
-int SV_ModelIndex (const char *name);
-
-qboolean SV_CheckBottom (edict_t *ent);
-qboolean SV_movestep (edict_t *ent, vec3_t move, qboolean relink, qboolean noenemy, qboolean set_trace);
-
 void SV_WriteClientdataToMessage (client_t *client, sizebuf_t *msg);
-
-void SV_MoveToGoal (void);
-
-void SV_SaveSpawnparms (void);
 
 void SV_Physics_Client (edict_t	*ent);
 
@@ -342,16 +319,12 @@ void Master_Packet (void);
 //
 // sv_init.c
 //
-void SV_SpawnServer (const char *server, const char *startspot);
 void SV_FlushSignon (void);
-
-const char *SV_GetLevelname (void);
 
 //
 // sv_phys.c
 //
 void SV_ProgStartFrame (void);
-void SV_Physics (void);
 void SV_CheckVelocity (edict_t *ent);
 void SV_AddGravity (edict_t *ent, float scale);
 qboolean SV_RunThink (edict_t *ent);
@@ -366,17 +339,8 @@ void SV_SetMoveVars (void);
 //
 extern unsigned int	clients_multicast;
 
-void SV_SendClientMessages (void);
-
 void SV_Multicast (vec3_t origin, int to);
 void SV_MulticastSpecific (unsigned int clients, qboolean reliable);
-void SV_StartSound (edict_t *entity, int channel, const char *sample, int volume, float attenuation);
-void SV_StopSound (edict_t *entity, int channel);
-void SV_UpdateSoundPos (edict_t *entity, int channel);
-void SV_StartParticle (vec3_t org, vec3_t dir, int color, int count);
-void SV_StartParticle2 (vec3_t org, vec3_t dmin, vec3_t dmax, int color, int effect, int count);
-void SV_StartParticle3 (vec3_t org, vec3_t box, int color, int effect, int count);
-void SV_StartParticle4 (vec3_t org, float radius, int color, int effect, int count);
 void SV_StartRainEffect (vec3_t org, vec3_t e_size, int x_dir, int y_dir, int color, int count);
 void SV_ClientPrintf (client_t *cl, int level, const char *fmt, ...) FUNC_PRINTF(3,4);
 void SV_BroadcastPrintf (int level, const char *fmt, ...) FUNC_PRINTF(2,3);
@@ -388,7 +352,6 @@ void SV_FindModelNumbers (void);
 // sv_user.c
 //
 void SV_ExecuteClientMessage (client_t *cl);
-void SV_UserInit (void);
 
 //
 // svonly.c
@@ -437,7 +400,6 @@ void SV_EmitPacketEntities (client_t *client, packet_entities_t *to, sizebuf_t *
 // declares SV_setseed, SV_seedrand, SV_ParseMultiEffect and
 // SV_GetMultiEffectId itself
 //
-void SV_ParseEffect (sizebuf_t *sb);
 void SV_SendEffect (sizebuf_t *sb, int idx);
 void SV_SaveEffects (FILE *FH);
 void SV_LoadEffects (FILE *FH);

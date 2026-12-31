@@ -273,31 +273,18 @@ typedef struct client_s
 
 //============================================================================
 
-extern	cvar_t	teamplay;
-extern	cvar_t	skill;
-extern	cvar_t	startmap;
-extern	cvar_t	deathmatch;
-extern	cvar_t	coop;
-extern	cvar_t	randomclass;
-extern	cvar_t	fraglimit;
-extern	cvar_t	timelimit;
+#include "server_api.h"
 
-extern	server_static_t	svs;		// persistant server info
-extern	int		sv_max_edicts;	// max_edicts, clamped and latched at map load
+extern	cvar_t	startmap;
+
 extern	qboolean	sv_datagram_dropped;	// this frame's broadcast datagram was abandoned
-extern	server_t	sv;		// local server
 
 extern	int		sv_protocol;	// protocol version to use
 extern	qboolean	sv_protocol_userset;
 
-extern	client_t	*host_client;
-
-extern	edict_t		*sv_player;
-
 //===========================================================
 
 void SV_Init (void);
-void SV_UserInit (void);
 
 /* How many sound indices the negotiated protocol can actually put on the
  * wire.  svc_sound sends the index as a byte plus the SND_OVERFLOW /
@@ -314,13 +301,6 @@ int SV_MaxSounds (void);
 int SV_MaxDatagram (void);
 int SV_MaxReliableMessage (void);
 
-void SV_StartParticle (vec3_t org, vec3_t dir, int color, int count);
-void SV_StartParticle2 (vec3_t org, vec3_t dmin, vec3_t dmax, int color, int effect, int count);
-void SV_StartParticle3 (vec3_t org, vec3_t box, int color, int effect, int count);
-void SV_StartParticle4 (vec3_t org, float radius, int color, int effect, int count);
-void SV_StartSound (edict_t *entity, int channel, const char *sample, int volume, float attenuation);
-void SV_StopSound (edict_t *entity, int channel);
-void SV_UpdateSoundPos (edict_t *entity, int channel);
 ex_inventory_page_t *SV_ClientInventoryPage (int clientnum);
 int INV_UpdateExItem(ex_inventory_page_t *startPage, int inv_id, int inv_cnt, qboolean inc);
 
@@ -328,7 +308,6 @@ void SV_DropClient (qboolean crash);
 
 void SV_Edicts (const char *Name);
 
-void SV_SendClientMessages (void);
 /* sv_quakestats.rs: Quake's HUD stats for a Quake player (#997) */
 void SV_SpawnQuakeStats (struct client_s *client);
 void SV_UpdateQuakeStats (void);
@@ -337,8 +316,6 @@ void SV_UpdateQuakeStats (void);
 void SV_ReserveSignonSpace (int length);
 void SV_SendSignonBuffer (struct client_s *client);
 void SV_ClearDatagram (void);
-
-int SV_ModelIndex (const char *name);
 
 void SV_SetIdealPitch (void);
 
@@ -350,28 +327,16 @@ void SV_AddClientToServer (struct qsocket_s	*ret);
 void SV_ClientPrintf (unsigned int unused, const char *fmt, ...) FUNC_PRINTF(2,3);
 void SV_BroadcastPrintf (const char *fmt, ...) FUNC_PRINTF(1,2);
 
-void SV_Physics (void);
-
-qboolean SV_CheckBottom (edict_t *ent);
-qboolean SV_movestep (edict_t *ent, vec3_t move, qboolean relink, qboolean noenemy,
-					  qboolean set_trace);
-
 void SV_WriteClientdataToMessage (client_t *client, edict_t *ent, sizebuf_t *msg);
 
-void SV_MoveToGoal (void);
 int SV_PursueGoal (edict_t *ent, edict_t *enemy, float dist, int visible,
 		   const float *destination);
 void SV_ClearPursuit (edict_t *ent);
 
 void SV_CheckForNewClients (void);
-void SV_SaveSpawnparms (void);
-void SV_SpawnServer (const char *server, const char *startspot);
 /* sv_main_inv.rs (E1); called by SV_SpawnServer (sv_main_spawn.rs, E2) -- #469 slice E */
 void SV_ParseWorldspawnSky (void);
 
-const char *SV_GetLevelname (void);
-
-void SV_ParseEffect (sizebuf_t *sb);
 void SV_UpdateEffects (sizebuf_t *sb);
 
 /* Inventory save/load functions */
