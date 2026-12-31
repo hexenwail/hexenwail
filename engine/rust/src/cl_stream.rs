@@ -351,9 +351,7 @@ mod draw {
     pub(crate) unsafe fn wire_stream(
         e: &crate::cl_tent::Effect,
     ) -> crate::vm_callback::VmResult<()> {
-        extern "C" {
-            fn Sys_Error(fmt: *const core::ffi::c_char, ...) -> !;
-        }
+        use crate::libc_ffi::Sys_Error;
         // Both endpoints have already been consumed, even on rejection.
         if !valid(e.entity) {
             // SAFETY: the format's single %d consumes the entity integer.
