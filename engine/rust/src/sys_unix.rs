@@ -27,7 +27,7 @@ type Buf = *mut c_char;
 use crate::Handle;
 const FILE: c_int = 1;
 const DIRECTORY: c_int = 2;
-const TERM: c_uint = 1; // _PRINT_TERMONLY
+use crate::print_flags::PRINT_TERMONLY as TERM;
 
 extern "C" {
     fn malloc(size: usize) -> Handle;
