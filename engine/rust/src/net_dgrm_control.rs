@@ -144,11 +144,10 @@ extern "C" {
     static messagesReceived: c_int;
     static unreliableMessagesSent: c_int;
     static unreliableMessagesReceived: c_int;
-    static safemode: c_int;
     static hostname: CvarC;
     fn SV_ClientPrintf(flags: u32, fmt: *const c_char, ...);
 }
-use crate::libc_ffi::COM_CheckParm;
+use crate::libc_ffi::{safemode, COM_CheckParm};
 use crate::libc_ffi::{q_strcasecmp, strcmp};
 
 // Land drivers may cast qsockaddr to sockaddr_in.

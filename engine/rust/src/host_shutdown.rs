@@ -9,7 +9,7 @@
 
 use crate::server_client_h2::{host_client, svs, PRINT_NORMAL};
 use crate::sizebuf::SizeBufC;
-use crate::libc_ffi::{CON_Printf, ED_ClearEdict, Sys_DoubleTime};
+use crate::libc_ffi::{isDedicated, CON_Printf, ED_ClearEdict, Sys_DoubleTime};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::libc_ffi::Host_WaitForSaveThread;
 #[cfg(not(feature = "engine_storage"))]
@@ -35,8 +35,6 @@ use crate::sizebuf::SZ_Clear;
 extern "C" {
     #[cfg(not(feature = "sizebuf"))]
     fn SZ_Clear(msg: *mut SizeBufC);
-    #[cfg(not(feature = "h2ded_target"))]
-    static mut isDedicated: c_int;
     static mut net_activeconnections: c_int;
 }
 
