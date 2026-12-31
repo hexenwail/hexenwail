@@ -315,9 +315,9 @@ extern "C" {
     fn ED_TryLoadFromFile(data: *const c_char) -> c_int;
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
-    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn memset(s: *mut c_void, c: c_int, n: usize) -> *mut c_void;
 }
+use crate::libc_ffi::strcmp;
 
 #[inline(always)]
 fn facts() -> &'static TargetFacts {

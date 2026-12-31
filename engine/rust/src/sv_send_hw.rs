@@ -193,9 +193,9 @@ crate::vm_import!(feature = "sv_main_hw", sv_main_hw::drop_client,
 crate::vm_import!(feature = "sv_spawn_hw", sv_spawn_hw::model_index,
     SV_ModelIndex, SV_TryModelIndex, (name: *const c_char) -> c_int);
 
+use crate::libc_ffi::strcmp;
 extern "C" {
     static SvSendHw_TargetFacts: TargetFacts;
-    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn PR_GetString(num: c_int) -> *const c_char;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut f32;
     fn SV_BroadcastPrintf(level: c_int, fmt: *const c_char, ...);

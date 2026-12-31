@@ -242,6 +242,7 @@ const NAME_SIZE: usize = 32;
 /// At least MAX_OSPATH, pinned by sv_ucmd_hw_target.c.
 const OSPATH_BUF: usize = 4096;
 use crate::print_flags::{PRINT_NORMAL, PRINT_TERMONLY};
+use crate::libc_ffi::{atoi, fclose, strcmp, strlen};
 
 #[cfg(feature = "cmd")]
 use crate::cmd::{Cmd_Argc, Cmd_Args, Cmd_Argv, Cmd_TokenizeString};
@@ -330,10 +331,6 @@ extern "C" {
     #[cfg(feature = "vm_callbacks")]
     fn SV_TrySendEffect(sb: *mut SizeBufC, idx: c_int) -> c_int;
     fn fread(ptr: *mut c_void, size: usize, nmemb: usize, stream: *mut c_void) -> usize;
-    fn fclose(stream: *mut c_void) -> c_int;
-    fn atoi(s: *const c_char) -> c_int;
-    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
-    fn strlen(s: *const c_char) -> usize;
     fn memset(s: *mut c_void, c: c_int, n: usize) -> *mut c_void;
     fn abort() -> !;
 }

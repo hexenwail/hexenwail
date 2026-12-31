@@ -1192,16 +1192,12 @@ extern "C" {
     fn q_strcasecmp(s1: *const c_char, s2: *const c_char) -> c_int;
     fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
     fn sprintf(str: *mut c_char, format: *const c_char, ...) -> c_int;
-    fn atoi(s: *const c_char) -> c_int;
-    fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
-    fn strlen(s: *const c_char) -> usize;
 
     // H2
     fn SvMainHw_NetFrom() -> *mut u8;
     fn CON_Printf(flags: c_uint, fmt: *const c_char, ...);
     fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut CFile;
     fn fprintf(stream: *mut CFile, format: *const c_char, ...) -> c_int;
-    fn fclose(stream: *mut c_void) -> c_int;
 
     // H3
     fn SvMainHw_NetMessage() -> *mut SizeBufC;
@@ -1271,6 +1267,7 @@ extern "C" {
 use crate::CFile;
 
 pub use crate::NetAdrC;
+use crate::libc_ffi::{atoi, fclose, strcmp, strlen};
 use crate::c_rand as rand;
 
 /// sv_main.c's `char newname[80]`.
