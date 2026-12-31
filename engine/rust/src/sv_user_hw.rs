@@ -176,7 +176,7 @@ fn target() -> &'static TargetFacts {
 unsafe fn prog(ent: *mut u8) -> c_int {
     // SAFETY: the accessor reads the current server's edict base.
     let base = unsafe { World_SvEdicts() };
-    (ent as isize).wrapping_sub(base as isize) as c_int
+    crate::edict_offset(base, ent)
 }
 
 /// # Safety

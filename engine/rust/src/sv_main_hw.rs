@@ -2448,7 +2448,7 @@ pub static mut SPECTATOR_PASSWORD: CvarC = CvarC::new(c"spectator_password", c""
 #[inline(always)]
 unsafe fn edict_to_prog(e: *mut u8) -> c_int {
     // SAFETY: The shim reads the current server edict base.
-    (e as isize).wrapping_sub(unsafe { SvMainHw_SvEdicts() } as isize) as c_int
+    crate::edict_offset(unsafe { SvMainHw_SvEdicts() }, e)
 }
 
 // SV_DropClient: called when the player is totally leaving the server,

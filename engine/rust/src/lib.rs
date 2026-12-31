@@ -149,6 +149,12 @@ pub(crate) fn ptr_at<T>(base: *mut u8, offset: usize) -> *mut T {
     base.wrapping_add(offset).cast::<T>()
 }
 
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) fn edict_offset(base: *mut u8, edict: *mut u8) -> core::ffi::c_int {
+    (edict as isize).wrapping_sub(base as isize) as core::ffi::c_int
+}
+
 // Shared engine limits and cvar flags across H2 and HW modules.
 #[allow(dead_code)]
 pub(crate) mod shared_consts {

@@ -236,7 +236,7 @@ pub(crate) unsafe fn flags(ent: *mut u8) -> c_int {
 pub(crate) unsafe fn edict_to_prog(e: *mut u8) -> c_int {
     // SAFETY: World_SvEdicts returns the current arena base.
     let base = unsafe { World_SvEdicts() };
-    (e as isize).wrapping_sub(base as isize) as c_int
+    crate::edict_offset(base, e)
 }
 
 /// # Safety
