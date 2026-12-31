@@ -67,9 +67,9 @@ use crate::world_move::SV_TestEntityPosition;
 
 /// The target's MAX_EDICTS (quakedef.h), which sizes the moved lists.
 #[cfg(not(feature = "world_trace_hw"))]
-const MAX_EDICTS: usize = 32000;
+const MAX_EDICTS: usize = crate::shared_consts::H2_MAX_EDICTS as usize;
 #[cfg(feature = "world_trace_hw")]
-const MAX_EDICTS: usize = 768;
+use crate::shared_consts::HW_MAX_EDICTS as MAX_EDICTS;
 
 /// `YAW`, mathlib.h.
 const YAW: usize = 1;

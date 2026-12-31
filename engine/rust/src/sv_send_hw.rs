@@ -200,7 +200,7 @@ extern "C" {
 }
 use crate::libc_ffi::{CON_Printf, GetEdictFieldValue, PR_GetString};
 
-const MAX_CLIENTS: usize = 32;
+use crate::shared_consts::HW_MAX_CLIENTS as MAX_CLIENTS;
 const MAX_CL_STATS: usize = 32;
 const MAX_DATAGRAM: c_int = 1400;
 const MODEL_NAMES: [&core::ffi::CStr; 8] = [
