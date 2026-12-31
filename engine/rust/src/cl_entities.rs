@@ -753,8 +753,8 @@ mod presentation {
         static mut r_lerpmove: CvarC;
         static mut chase_active: CvarC;
         static mut r_dlight_profiles: CvarC;
-        static host_frametime: f64;
     }
+    use crate::libc_ffi::host_frametime;
 
     /// # Safety
     /// Call on the client thread while the input clock and pools are live.

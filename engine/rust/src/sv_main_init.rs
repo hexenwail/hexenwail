@@ -102,7 +102,7 @@ pub unsafe extern "C" fn Host_GetConsoleCommands() {
     use crate::libc_ffi::Sys_ConsoleInput;
     #[cfg(not(feature = "h2ded_target"))]
     {
-        extern "C" { static mut isDedicated: c_int; }
+        use crate::libc_ffi::isDedicated;
         // SAFETY: The host owns this mode flag throughout the tick.
         if unsafe { isDedicated } == 0 {
             return;
