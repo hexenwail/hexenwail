@@ -3258,18 +3258,24 @@ unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32
 
 /// # Safety
 /// Run on the client thread with the selected MSG cursor, a checked mount,
-/// and distinct writable protocol, count, view and status outputs. The player
+/// and distinct writable protocol, count and view outputs. The player
 /// table and reliable queue must survive the level reset and announcements.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryServerSignon"]
 unsafe extern "C" fn try_server_signon(
     protocol_out: *mut i32, count_out: *mut i32,
-    players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC, status: *mut i32,
+    players: *mut [Presentation; 32], server_view: *mut i32, message: *mut SizeBufC,
 ) -> i32 {
     use crate::cl_hw_serverdata::{ServerData, HWCL_TryReadServerData};
     extern "C" {
+        fn Host_TryHWCancelDownload() -> i32;
+        fn Host_TryHWDisconnect() -> i32;
         fn Host_TryHWLevel(data: *const ServerData, requested_class: *mut i32) -> i32;
     }
+    // A new level invalidates the previous download walk, even if the
+    // header is rejected. No packet or client borrow spans cancellation.
+    checked!(unsafe { Host_TryHWCancelDownload() });
+    let mut accepted = 0;
     let mut record = core::mem::MaybeUninit::<ServerData>::uninit();
     let data = record.as_mut_ptr();
     let mut requested_class = 0;
@@ -3277,8 +3283,9 @@ unsafe extern "C" fn try_server_signon(
     // player read initializes both slot fields. The checked reset consumes
     // them synchronously, before we use any client hunk storage.
     let (protocol, server) = unsafe {
-        checked!(HWCL_TryReadServerData(data, protocol_out, count_out, status));
-        if *status != 1 || msg_badread != 0 { return 0; }
+        checked!(HWCL_TryReadServerData(data, protocol_out, count_out, &mut accepted));
+        if accepted == 0 { return Host_TryHWDisconnect(); }
+        if msg_badread != 0 { return 0; }
         checked!(Host_TryHWLevel(data, &mut requested_class));
         (*protocol_out, *count_out)
     };

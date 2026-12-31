@@ -98,7 +98,7 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
 extern int HWCL_TryServerSignon (int *protocol, int *servercount,
-		hwcl_player_presentation_t *players, int *server_view, sizebuf_t *message, int *status);
+		hwcl_player_presentation_t *players, int *server_view, sizebuf_t *message);
 
 #include "cl_hw_predict.inc"
 
@@ -481,16 +481,8 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_Disconnect ();
 			return;
 		case HW_SVC_SERVERDATA:
-		{
-			int status;
-			/* A new level invalidates the list a download was walking. */
-			HWCL_CancelDownload ();
 			Host_Propagate (HWCL_TryServerSignon (&hwcl_protocol, &hwcl_servercount,
-					hwcl_player_presentation,
-					&hwcl_server_state.viewentity, &hwcl_netchan.message, &status));
-			if (!status)
-				HWCL_Disconnect ();
-		}
+					hwcl_player_presentation, &hwcl_server_state.viewentity, &hwcl_netchan.message));
 			break;
 		case HW_SVC_DOWNLOAD:
 			HWCL_ApplyDownload (hwcl_download_packet);

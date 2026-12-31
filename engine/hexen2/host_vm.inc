@@ -136,6 +136,10 @@ int Host_TryHWCancelDownload (void)
 {
 	HOST_CALLBACK (HWCL_CancelDownload ());
 }
+int Host_TryHWDisconnect (void)
+{
+	HOST_CALLBACK (HWCL_Disconnect ());
+}
 #endif
 int Host_TryAllocEdict (edict_t **out)
 {

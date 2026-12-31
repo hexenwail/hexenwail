@@ -2081,7 +2081,7 @@ static int signon_packet (const hwcl_serverdata_t *data, int *view, sizebuf_t *q
 {
 	static byte payload[16 + sizeof(data->levelname)];
 	static sizebuf_t packet;
-	int protocol, server, status;
+	int protocol, server;
 	SZ_Init (&packet, payload, sizeof(payload));
 	MSG_WriteLong (&packet, 24);
 	MSG_WriteLong (&packet, 7);
@@ -2091,9 +2091,9 @@ static int signon_packet (const hwcl_serverdata_t *data, int *view, sizebuf_t *q
 	packet.cursize -= truncate;
 	MSG_BeginReadingFrom (&packet);
 	int result = HWCL_TryServerSignon (&protocol, &server,
-			hwcl_player_presentation, view, queue, &status);
+			hwcl_player_presentation, view, queue);
 	cancel_print = 0;
-	assert (protocol == 24 && server == 7 && status == 1);
+	assert (protocol == 24 && server == 7);
 	assert (!!msg_badread == truncate);
 	MSG_BeginReading ();
 	return result;
@@ -2772,6 +2772,39 @@ int Host_TryHWCancelDownload (void)
 	return interrupt_list ? 3 : 0;
 }
 
+static int signon_disconnects, interrupt_disconnect;
+
+int Host_TryHWDisconnect (void)
+{
+	signon_disconnects++;
+	return interrupt_disconnect ? 3 : 0;
+}
+
+static void rejected_serverdata (void)
+{
+	byte header[] = { 99, 0, 0, 0, svc_nop };
+	byte wire[64];
+	sizebuf_t queue;
+	int protocol = 24, server = 7, view = 1;
+	SZ_Init (&queue, wire, sizeof(wire));
+	interrupt_list = 1;
+	packet_begin (header, sizeof(header));
+	assert (HWCL_TryServerSignon (&protocol, &server, hwcl_player_presentation, &view, &queue) == 3);
+	assert (!msg_readcount && protocol == 24 && !signon_disconnects);
+	interrupt_list = 0;
+	for (int stage = 0; stage < 3; stage++) {
+		cancel_print = stage == 0;
+		interrupt_disconnect = stage == 1;
+		packet_begin (header, sizeof(header));
+		int result = HWCL_TryServerSignon (&protocol, &server, hwcl_player_presentation, &view, &queue);
+		assert (result == (stage < 2 ? 3 : 0) && signon_disconnects == stage);
+		assert (protocol == 99 && server == 7 && view == 1 && !queue.cursize);
+		assert (MSG_ReadByte () == svc_nop);
+	}
+	assert (!strcmp (diagnostic, "HexenWorld server returned unsupported protocol 99.\n"));
+	MSG_BeginReading ();
+}
+
 static void precache_lists (void)
 {
 	char names[4][MAX_QPATH] = {"reserved", "", "", "guard"};
@@ -3141,6 +3174,7 @@ int main (void)
 	hw_stufftext ();
 	hw_server_settings ();
 	hw_appearance ();
+	rejected_serverdata ();
 	hw_finish_signon ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();
