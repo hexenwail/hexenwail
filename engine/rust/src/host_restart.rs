@@ -17,9 +17,9 @@ use crate::cmd::{cmd_source, Cmd_Argc, Cmd_Argv};
 #[cfg(not(feature = "cmd"))]
 extern "C" {
     static cmd_source: i32;
-    fn Cmd_Argc() -> i32;
-    fn Cmd_Argv(index: i32) -> *const c_char;
 }
+#[cfg(not(feature = "cmd"))]
+use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
 use crate::libc_ffi::{CON_Printf, q_strcasecmp, va};
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]

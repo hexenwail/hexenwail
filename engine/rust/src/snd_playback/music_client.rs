@@ -18,7 +18,7 @@ use crate::{cvar::CvarC, quakefs::FSHandleC};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 use crate::Text;
-use crate::libc_ffi::{COM_CheckParm, CON_Printf, q_snprintf, q_strlcpy};
+use crate::libc_ffi::{Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, q_snprintf, q_strlcpy};
 use super::midi::*;
 
 // snd_codec.h. Only the type at the head of snd_codec_t is read here.
@@ -55,8 +55,6 @@ extern "C" {
     static mut developer: CvarC;
     fn Cvar_RegisterVariable(var: *mut CvarC);
     fn Cmd_AddCommand(name: Text, command: Option<unsafe extern "C" fn()>);
-    fn Cmd_Argc() -> i32;
-    fn Cmd_Argv(index: i32) -> Text;
     fn COM_FileGetExtension(name: Text) -> Text;
 
     fn hw_bgm_disconnected() -> i32;
