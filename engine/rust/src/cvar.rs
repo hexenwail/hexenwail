@@ -293,10 +293,10 @@ use crate::cmd::{Cmd_AddCommand, Cmd_Argc, Cmd_Argv, Cmd_Exists};
 #[cfg(not(feature = "cmd"))]
 extern "C" {
     fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
-    fn Cmd_Argc() -> c_int;
-    fn Cmd_Argv(arg: c_int) -> *const c_char;
     fn Cmd_Exists(cmd_name: *const c_char) -> c_int;
 }
+#[cfg(all(feature = "cvar", not(feature = "cmd")))]
+use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;

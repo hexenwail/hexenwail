@@ -1064,12 +1064,12 @@ extern "C" {
     fn Cbuf_Init();
     fn Cbuf_InsertText(text: *const c_char);
     fn Cmd_AddCommand(cmd_name: *const c_char, function: Option<unsafe extern "C" fn()>);
-    fn Cmd_Argc() -> c_int;
-    fn Cmd_Argv(arg: c_int) -> *const c_char;
     fn Cmd_Init();
     fn Cmd_StuffCmds_f();
     fn Cmd_TokenizeString(text: *const c_char);
 }
+#[cfg(not(feature = "cmd"))]
+use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
 use crate::cvar::{
     Cvar_LockVar, Cvar_RegisterVariable, Cvar_Set, Cvar_SetCallback, Cvar_SetValueQuick,
