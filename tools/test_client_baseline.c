@@ -1534,11 +1534,12 @@ static void reliable_commands (void)
 	hwcl_state = hwcl_disconnected;
 	assert (!HWCL_ForwardCommand ("kill"));
 	HWCL_SetInfo ("name", "offline");
-	HWCL_SetInfoNumber ("topcolor", 3);
+	HWCL_SetColors (0x32);
 	hwcl_state = hwcl_connecting;
 	assert (!HWCL_ForwardCommand ("kill"));
 	HWCL_SetInfo ("name", "pending");
-	HWCL_SetInfoNumber ("playerclass", 5);
+	HWCL_SetPlayerClass (5);
+	HWCL_SetColors (0x32);
 	assert (message->cursize == 5);
 	hwcl_state = hwcl_connected;
 	assert (HWCL_ForwardCommand ("say \"two  words\""));
@@ -2049,12 +2050,15 @@ static void hw_connect_packet (void)
 		"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"";
 	assert (message->cursize == sizeof(live) && !memcmp (data, live, sizeof(live)));
 	message->cursize = 0;
-	HWCL_SetInfoNumber ("playerclass", 5);
-	HWCL_SetInfoNumber ("topcolor", 13);
-	HWCL_SetInfoNumber ("bottomcolor", 0);
+	HWCL_SetPlayerClass (5);
+	HWCL_SetColors (0xd0);
 	static const byte numbers[] = "\004setinfo \"playerclass\" \"5\"\0"
 		"\004setinfo \"topcolor\" \"13\"\0\004setinfo \"bottomcolor\" \"0\"";
 	assert (message->cursize == sizeof(numbers) && !memcmp (data, numbers, sizeof(numbers)));
+	message->cursize = 0;
+	HWCL_SetColors (0x12b);
+	static const byte pair[] = "\004setinfo \"topcolor\" \"2\"\0\004setinfo \"bottomcolor\" \"11\"";
+	assert (message->cursize == sizeof(pair) && !memcmp (data, pair, sizeof(pair)));
 	hwcl_state = hwcl_disconnected;
 	memset (message, 0, sizeof(*message));
 }

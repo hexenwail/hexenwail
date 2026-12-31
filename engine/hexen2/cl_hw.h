@@ -70,7 +70,8 @@ int HWCL_TryHandshake (hwcl_handshake_t *state, double now, qboolean start,
 int HWCL_TryReply (qboolean connecting, void (*accept_channel)(void), void (*remember)(void));
 sizebuf_t *HWCL_ReliableMessage (void);
 void HWCL_SetInfo (const char *key, const char *value);
-void HWCL_SetInfoNumber (const char *key, int value);
+void HWCL_SetPlayerClass (int playerclass);
+void HWCL_SetColors (int packed);
 /* Send a console command line to the HexenWorld server.  False when not
  * connected (still handshaking, or no HexenWorld session at all). */
 qboolean HWCL_ForwardCommand (const char *text);

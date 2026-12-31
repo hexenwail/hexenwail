@@ -40,11 +40,11 @@ mod identity {
         !old.is_empty() && old != c"unconnected" && old.to_bytes() != new
     }
 
-    pub(super) fn colors(first: i32, second: Option<i32>) -> (i32, i32, i32) {
+    pub(super) fn colors(first: i32, second: Option<i32>) -> (i32, i32) {
         let component = |n: i32| (n & 15).min(13);
         let top = component(first);
         let bottom = second.map_or(top, component);
-        (top, bottom, top * 16 + bottom)
+        (bottom, top * 16 + bottom)
     }
 }
 
@@ -65,7 +65,7 @@ extern "C" {
 }
 
 #[cfg(feature = "cl_hw_serverdata")]
-use crate::cl_hw_serverdata::{HWCL_SetInfo, HWCL_SetInfoNumber};
+use crate::cl_hw_serverdata::{HWCL_SetColors, HWCL_SetInfo, HWCL_SetPlayerClass};
 
 #[cfg(feature = "cl_hw_serverdata")]
 extern "C" {
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn Host_Class_f() {
         #[cfg(feature = "cl_hw_serverdata")]
         // SAFETY: the active HW connection consumes this setting immediately.
         if unsafe { HWCL_Active() != 0 } {
-            unsafe { HWCL_SetInfoNumber(c"playerclass".as_ptr(), requested as i32) };
+            unsafe { HWCL_SetPlayerClass(requested as i32) };
             return;
         }
         // SAFETY: the command is still current on the client thread.
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn Host_Color_f() {
     // arguments. atoi consumes each immediately without re-entering.
     let first = unsafe { atoi(Cmd_Argv(1)) };
     let second = unsafe { (Cmd_Argc() != 2).then(|| atoi(Cmd_Argv(2))) };
-    let (_top, bottom, color) = identity::colors(first, second);
+    let (bottom, color) = identity::colors(first, second);
     #[cfg(not(feature = "h2ded_target"))]
     // SAFETY: a local command owns the registered color setting.
     if unsafe { cmd_source == SRC_COMMAND } {
@@ -285,10 +285,7 @@ pub unsafe extern "C" fn Host_Color_f() {
         #[cfg(feature = "cl_hw_serverdata")]
         // SAFETY: check the active connection after the cvar callback.
         if unsafe { HWCL_Active() != 0 } {
-            unsafe {
-                HWCL_SetInfoNumber(c"topcolor".as_ptr(), _top);
-                HWCL_SetInfoNumber(c"bottomcolor".as_ptr(), bottom);
-            }
+            unsafe { HWCL_SetColors(color) };
             return;
         }
         // SAFETY: forward while the client command is still current.
