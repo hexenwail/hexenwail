@@ -41,7 +41,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_UPDATEUSERINFO 40
 #define HW_SVC_DOWNLOAD 41
 #define HW_SVC_PLAYERINFO 42
-#define HW_SVC_NAILS 43
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
 #define HW_SVC_PACKETENTITIES 47
@@ -52,7 +51,6 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 #define HW_SVC_TURN_EFFECT 62
 #define HW_SVC_UPDATE_EFFECT 63
 #define HW_SVC_MULTIEFFECT 64
-#define HW_SVC_PACKMISSILE 67
 #define HW_SVC_UPDATEPCLASS 74
 typedef enum
 {
@@ -88,8 +86,6 @@ typedef struct
 
 _Static_assert (sizeof(hwcl_settings_t) == 76, "Rust HW server settings layout");
 _Static_assert (MAX_CL_STATS == 32 && STAT_WEAPON == 2 && STAT_WEAPONFRAME == 5, "Rust HW stat layout");
-extern int HWCL_TryNextCommand (int packet_size, hwcl_settings_t *settings, int *stats,
-		int *entity, int *flags, hwcl_clock_t *clock, const double *now, int *command);
 
 static struct
 {
@@ -516,13 +512,29 @@ static int HWCL_ParseInventoryUpdate (void)
 	return HWCL_TryInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
 }
 
+typedef struct {
+	hwcl_settings_t *settings;
+	int *stats, *entity, *flags;
+	hwcl_clock_t *clock;
+	const double *now;
+	hwcl_packed_raven_t *ravens;
+	int *raven_count;
+	hwcl_packed_missile_t *missiles;
+	int *missile_count;
+} hwcl_command_fields_t;
+
+extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
+
 static int HWCL_NextServerCommand (int size)
 {
+	static const hwcl_command_fields_t fields = {
+		&hwcl_server_state.settings, hwcl_server_state.stats,
+		&hwcl_server_state.viewentity, &hwcl_view_drawflags, &hwcl_server_state.clock, &cl.time,
+		hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles
+	};
 	int command;
 
-	Host_Propagate (HWCL_TryNextCommand (size, &hwcl_server_state.settings,
-			hwcl_server_state.stats, &hwcl_server_state.viewentity, &hwcl_view_drawflags,
-			&hwcl_server_state.clock, &cl.time, &command));
+	Host_Propagate (HWCL_TryNextCommand (size, &fields, &command));
 	return command;
 }
 
@@ -566,9 +578,6 @@ static void HWCL_ParseServerMessage (void)
 					realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST, hwcl_server_state.viewentity,
 					hw_predict_trace.integer, hwcl_netchan.outgoing_sequence));
 			break;
-		case HW_SVC_NAILS:
-			HWCL_ReadPackedRavens (hwcl_packed_ravens, &hwcl_num_packed_ravens);
-			break;
 		case HW_SVC_PACKETENTITIES:
 			HWCL_ParsePacketEntities (false);
 			break;
@@ -594,9 +603,6 @@ static void HWCL_ParseServerMessage (void)
 		case HW_SVC_TEMP_ENTITY:
 			if (!HWCL_ParseTempEntity ())
 				return;
-			break;
-		case HW_SVC_PACKMISSILE:
-			HWCL_ReadPackedMissiles (hwcl_packed_missiles, &hwcl_num_packed_missiles);
 			break;
 		case HW_SVC_SOUNDLIST:
 			HWCL_ParsePrecacheList (false);

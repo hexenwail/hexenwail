@@ -866,7 +866,7 @@ static void hw_skipped_presentation (void)
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
 		case 1: case 3: case 5: case 10: case 12: case 14: case 34: case 35:
-		case 37: case 38: case 49: case 50: case 53: case 56: case 57:
+		case 37: case 38: case 43: case 49: case 50: case 53: case 56: case 57: case 67:
 			continue;
 		}
 		byte wire[12] = {service, 31, 0xff, 0x80, 0x42, 0, 1, 2, 3, 4};
@@ -1486,25 +1486,47 @@ static void hw_server_settings (void)
 	float speed = movevars.maxspeed, gravity = movevars.entgravity;
 	hwcl_clock_t clock = {true, 9.5, 0};
 	double now = 12.5;
+	hwcl_packed_raven_t ravens[HWCL_MAX_PACKED_RAVENS] = {0};
+	hwcl_packed_missile_t missiles[HWCL_MAX_PACKED_MISSILES] = {0};
+	int nr = 0, nm = 0;
+	const hwcl_command_fields_t fields = {
+		&settings, stats, &entity, &flags, &clock, &now, ravens, &nr, missiles, &nm
+	};
+	byte packed[] = {43, 1, 0,0,0,0,0,64, 1, 0,0,0,0,0,128,
+		67, 1, 0,0,0,0,48, HW_SVC_STUFFTEXT};
+	for (int cut = 1; cut < 22; cut++) {
+		if (cut == 15) continue; /* exactly between services */
+		nr = nm = 0;
+		packet_begin (packed, cut);
+		assert (!HWCL_TryNextCommand (cut, &fields, &command));
+		assert (command == -1 && msg_badread && msg_readcount == cut);
+		assert (nr == (cut > 15 ? 2 : 0) && !nm);
+	}
+	nr = nm = 0;
+	packet_begin (packed, sizeof(packed));
+	assert (!HWCL_TryNextCommand (sizeof(packed), &fields, &command));
+	assert (command == HW_SVC_STUFFTEXT && !msg_badread && msg_readcount == sizeof(packed));
+	assert (nr == 2 && ravens[0].frame == 2 && ravens[1].model == HWCL_RAVEN2_MODEL);
+	assert (nm == 1 && missiles[0].type == 3);
 	byte times[] = {7, 0, 0, 128, 65, HW_SVC_NOP, 7, 0, 0, 64, 65, HW_SVC_STUFFTEXT};
 	packet_begin (times, sizeof(times));
-	assert (!HWCL_TryNextCommand (sizeof(times), &settings, stats, &entity, &flags, &clock, &now, &command));
+	assert (!HWCL_TryNextCommand (sizeof(times), &fields, &command));
 	assert (command == HW_SVC_STUFFTEXT && msg_readcount == sizeof(times) && !msg_badread);
 	assert (clock.server_time_offset == -0.5 && clock.update_pending && clock.update_time == 9.5);
 	packet_begin (times, 4);
-	assert (!HWCL_TryNextCommand (4, &settings, stats, &entity, &flags, &clock, &now, &command));
+	assert (!HWCL_TryNextCommand (4, &fields, &command));
 	assert (command == -1 && msg_badread && msg_readcount == 1 && clock.server_time_offset == -now);
 	byte drop[] = {HW_SVC_DISCONNECT, 32, 7};
 	packet_begin (drop, sizeof(drop));
-	assert (!HWCL_TryNextCommand (sizeof(drop), &settings, stats, &entity, &flags, &clock, &now, &command));
+	assert (!HWCL_TryNextCommand (sizeof(drop), &fields, &command));
 	assert (command == HW_SVC_DISCONNECT && msg_readcount == 1 && !settings.cdtrack);
 	assert (!strcmp (diagnostic, "HexenWorld server disconnected.\n"));
 	cancel_print = 1;
 	packet_begin (drop, sizeof(drop));
-	assert (HWCL_TryNextCommand (sizeof(drop), &settings, stats, &entity, &flags, &clock, &now, &command) == 3);
+	assert (HWCL_TryNextCommand (sizeof(drop), &fields, &command) == 3);
 	assert (command == -1 && msg_readcount == 1 && !msg_badread);
 	packet_begin (short_speed, sizeof(short_speed));
-	assert (HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &clock, &now, &command) == 3);
+	assert (HWCL_TryNextCommand (sizeof(short_speed), &fields, &command) == 3);
 	assert (command == -1 && msg_readcount == 1 && msg_badread);
 	cancel_print = 0;
 	movevars.maxspeed = speed;
@@ -1512,17 +1534,17 @@ static void hw_server_settings (void)
 	byte angles[] = {10, 64, 128, 0, 32, 7};
 	packet_begin (angles, sizeof(angles));
 	cancel_latch = 1;
-	assert (HWCL_TryNextCommand (sizeof(angles), &settings, stats, &entity, &flags, &clock, &now, &command) == 3);
+	assert (HWCL_TryNextCommand (sizeof(angles), &fields, &command) == 3);
 	assert (command == -1 && msg_readcount == 4 && !msg_badread && !settings.cdtrack);
 	cancel_latch = 0;
-	assert (!HWCL_TryNextCommand (sizeof(angles), &settings, stats, &entity, &flags, &clock, &now, &command));
+	assert (!HWCL_TryNextCommand (sizeof(angles), &fields, &command));
 	assert (command == -1 && settings.cdtrack == 7 && msg_readcount == sizeof(angles));
 	packet_begin (wire, sizeof(wire));
-	assert (!HWCL_TryNextCommand (sizeof(wire), &settings, stats, &entity, &flags, &clock, &now, &command) && command == HW_SVC_STOPSOUND);
+	assert (!HWCL_TryNextCommand (sizeof(wire), &fields, &command) && command == HW_SVC_STOPSOUND);
 	assert (settings.cdtrack == 255 && settings.chokecount == 128 && settings.piv == INT_MIN);
 	assert (movevars.maxspeed == 320 && movevars.entgravity == gravity);
 	assert (MSG_ReadShort () == 42);
-	assert (!HWCL_TryNextCommand (sizeof(wire), &settings, stats, &entity, &flags, &clock, &now, &command) && command == -1);
+	assert (!HWCL_TryNextCommand (sizeof(wire), &fields, &command) && command == -1);
 	assert (movevars.entgravity == 0.5f && movevars.maxspeed == 320);
 	assert (msg_readcount == sizeof(wire) && !msg_badread);
 
@@ -1532,15 +1554,15 @@ static void hw_server_settings (void)
 	name[82] = 255; /* unknown command is not EOF */
 	name[83] = 42;
 	packet_begin (name, sizeof(name));
-	assert (!HWCL_TryNextCommand (sizeof(name), &settings, stats, &entity, &flags, &clock, &now, &command) && command == 255);
+	assert (!HWCL_TryNextCommand (sizeof(name), &fields, &command) && command == 255);
 	assert (strlen (settings.midi_name) == MAX_QPATH - 1);
 	assert (!memcmp (settings.midi_name, name + 1, MAX_QPATH - 1));
 	assert (MSG_ReadByte () == 42 && !msg_badread);
 	packet_begin (short_speed, sizeof(short_speed));
-	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &clock, &now, &command) && command == -1);
+	assert (!HWCL_TryNextCommand (sizeof(short_speed), &fields, &command) && command == -1);
 	assert (msg_badread && msg_readcount == 1 && !movevars.maxspeed);
 	assert (!strcmp (diagnostic, "Malformed HexenWorld server message.\n"));
-	assert (!HWCL_TryNextCommand (sizeof(short_speed), &settings, stats, &entity, &flags, &clock, &now, &command) && command == -1);
+	assert (!HWCL_TryNextCommand (sizeof(short_speed), &fields, &command) && command == -1);
 	assert (msg_readcount == 1 && settings.cdtrack == 255);
 	assert (movevars.entgravity == 0.5f);
 	movevars.maxspeed = speed;

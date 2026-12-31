@@ -481,20 +481,37 @@ pub struct ServerSettings {
     midi_name: [c_char; 64],
 }
 
+// Immutable addresses, not a snapshot: earlier services can change the fields.
+#[cfg(feature = "cl_entities_hw")]
+#[repr(C)]
+pub struct CommandFields {
+    settings: *mut ServerSettings,
+    stats: *mut [c_int; 32],
+    entity: *mut c_int,
+    flags: *mut c_int,
+    clock: *mut crate::cl_clock::Clock,
+    now: *const f64,
+    ravens: *mut [crate::cl_packed_hw::Raven; crate::cl_packed_hw::CAPACITY],
+    raven_count: *mut c_int,
+    missiles: *mut [crate::cl_packed_hw::Missile; crate::cl_packed_hw::CAPACITY],
+    missile_count: *mut c_int,
+}
+
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
 /// fixangle callback returns its host status without reading the next opcode.
 ///
 /// # Safety
-/// The packet thread owns MSG, the snapshot, clock and live prediction settings.
-/// `packet_size` is the selected message's cursize.
-#[cfg(feature = "cl_parse_h2")]
+/// The packet thread owns MSG and all disjoint live fields, including the two
+/// initialized packed pools with counts in 0..=32. The address table stays
+/// valid across callbacks. `packet_size` is the selected message's cursize.
+#[cfg(feature = "cl_entities_hw")]
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryNextCommand(
-    packet_size: c_int, settings: *mut ServerSettings, stats: *mut [c_int; 32],
-    entity: *mut c_int, flags: *mut c_int, clock: *mut crate::cl_clock::Clock,
-    now: *const f64, next: *mut c_int,
+    packet_size: c_int, fields: &CommandFields, next: *mut c_int,
 ) -> c_int {
     use crate::cl_parse_h2 as parse;
+    use crate::cl_packed_hw::{HWCL_ReadPackedMissiles, HWCL_ReadPackedRavens};
+    let settings = fields.settings;
     // SAFETY: the packet thread owns the cursor and disjoint live fields.
     // Borrow only for each decoder, never across the latch callback.
     unsafe {
@@ -509,10 +526,10 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     *next = command;
                     return 0;
                 }
-                command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, &mut *stats),
-                7 => crate::cl_clock::read_server_time(&mut *clock, *now),
+                command @ (3 | 14 | 37 | 38) => parse::hw_hud(command, &mut *fields.stats),
+                7 => crate::cl_clock::read_server_time(&mut *fields.clock, *fields.now),
                 command @ (5 | 10 | 34 | 35 | 53 | 56 | 57) => {
-                    if parse::hw_view(command, &mut *entity, &mut *flags) {
+                    if parse::hw_view(command, &mut *fields.entity, &mut *fields.flags) {
                         // Even a partial fixangle is latched before testing badread.
                         let result = parse::latch_fixangle();
                         if result != 0 { return result; }
@@ -520,9 +537,11 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 }
                 12 => { parse::read_lightstyle(true); }
                 32 => (*settings).cdtrack = MSG_ReadByte(),
+                43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),
                 command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
                 65 => { read_name(&raw mut (*settings).midi_name); }
+                67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
                 72 => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
                 command => { *next = command; return 0; }
