@@ -28,9 +28,7 @@ pub static mut devlog: c_int = 0;
 #[no_mangle]
 pub static mut isDedicated: c_int = cfg!(any(feature = "sys_unix_server", feature = "h2ded_target")) as c_int;
 
-extern "C" {
-}
-use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, fflush, Host_Init, malloc};
+use crate::libc_ffi::{atoi, host_parms, COM_CheckParm, CON_Printf, fflush, Host_Init, malloc};
 
 use crate::Text as Str;
 use crate::print_flags::PRINT_TERMONLY as TERM;
@@ -44,7 +42,6 @@ extern "C" {
     static HW_SysPlatform: Str;
     static HW_SysEngine: f64;
     static HW_SysVersion: Str;
-    static mut host_parms: *mut QuakeParmsC;
     #[cfg_attr(all(test, feature = "sys_win"), link_name = "finish")]
     fn exit(status: c_int) -> !;
 }

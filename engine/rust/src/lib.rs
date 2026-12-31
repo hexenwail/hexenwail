@@ -419,8 +419,8 @@ pub(crate) mod libc_ffi {
         pub static mut randomclass: crate::cvar::CvarC;
         #[cfg(feature = "cvar")]
         pub static mut hostname: crate::cvar::CvarC;
-        #[cfg(feature = "sizebuf")]
         pub static mut net_message: crate::sizebuf::SizeBufC;
+        pub static mut host_parms: *mut crate::host_args::QuakeParmsC;
         pub fn SV_ClearWorld();
         pub fn SV_BeginRedirect(rd: c_int);
         pub fn SV_CalcPing(cl: *mut u8) -> c_int;

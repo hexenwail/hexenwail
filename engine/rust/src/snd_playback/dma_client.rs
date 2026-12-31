@@ -28,10 +28,9 @@ use core::{
 
 use crate::Text;
 use crate::libc_ffi::{atof, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, Cvar_LockVar, Cvar_Set, Cvar_SetValue, Hunk_AllocName, Sys_Error};
-use crate::libc_ffi::{host_frametime, safemode, vec3_origin};
+use crate::libc_ffi::{host_frametime, host_parms, safemode, vec3_origin};
 
 extern "C" {
-    static host_parms: *mut QuakeParmsC;
     fn hw_snd_viewentity() -> i32;
     fn Con_ShowReport(category: i32);
     fn Cvar_RegisterVariable(var: *mut CvarC);

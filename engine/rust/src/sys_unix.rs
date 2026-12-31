@@ -17,7 +17,7 @@ use crate::sys_start::isDedicated;
 use crate::sys_start::{self, Action};
 use crate::host_args::QuakeParmsC;
 use core::ffi::{c_char, c_int, c_long, c_uint, CStr};
-use crate::libc_ffi::{COM_CheckParm, COM_ValidateByteorder, CON_Printf, exit, Host_Init, q_snprintf, q_strlcpy, Sys_CheckSDL, Sys_Error, Sys_fopen, va};
+use crate::libc_ffi::{host_parms, COM_CheckParm, COM_ValidateByteorder, CON_Printf, exit, Host_Init, q_snprintf, q_strlcpy, Sys_CheckSDL, Sys_Error, Sys_fopen, va};
 #[cfg(not(feature = "quakefs"))]
 use crate::libc_ffi::{FS_GetGamedir, FS_GetUserdir};
 #[cfg(not(feature = "sv_main_hw"))]
@@ -62,7 +62,6 @@ extern "C" {
     pub(crate) static HW_UnixHome: Option<unsafe extern "C" fn() -> Str>;
     static HW_UnixDemo: c_int;
 
-    static mut host_parms: *mut QuakeParmsC;
 }
 
 #[cfg(not(feature = "sys_unix_hw"))]

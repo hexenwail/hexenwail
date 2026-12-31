@@ -235,7 +235,6 @@ extern "C" {
 }
 
 extern "C" {
-    static mut host_parms: *mut crate::host_args::QuakeParmsC;
     static mut sv_maxvelocity: CvarC;
     static mut sv_gravity: CvarC;
     static mut sv_friction: CvarC;
@@ -263,7 +262,7 @@ extern "C" {
 
 }
 
-use crate::libc_ffi::{COM_CheckParm, CON_Printf, EDICT_NUM, fprintf, PR_GetString, Sys_Error, Sys_fopen};
+use crate::libc_ffi::{host_parms, COM_CheckParm, CON_Printf, EDICT_NUM, fprintf, PR_GetString, Sys_Error, Sys_fopen};
 /// `Max_Edicts_f`: the max_edicts callback.  sv.edicts is sized at map load,
 /// so a change made with a map up waits for the next one, and says so.
 ///
