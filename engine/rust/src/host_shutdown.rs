@@ -10,6 +10,10 @@
 use crate::server_client_h2::{host_client, svs, PRINT_NORMAL};
 use crate::sizebuf::SizeBufC;
 use crate::libc_ffi::{CON_Printf, ED_ClearEdict, Sys_DoubleTime};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::libc_ffi::Host_WaitForSaveThread;
+#[cfg(not(feature = "engine_storage"))]
+use crate::libc_ffi::CL_Disconnect;
 use core::ffi::{c_char, c_int};
 
 #[cfg(feature = "net_dispatch_h2")]
@@ -210,10 +214,6 @@ pub(crate) unsafe fn shutdown_server(crash: c_int) -> crate::vm_callback::VmResu
     #[cfg(not(feature = "h2ded_target"))]
     {
         extern "C" {
-            #[cfg(not(target_arch = "wasm32"))]
-            fn Host_WaitForSaveThread();
-            #[cfg(not(feature = "engine_storage"))]
-            fn CL_Disconnect();
             static mut qm_fixture_calls: c_int;
         }
         #[cfg(not(target_arch = "wasm32"))]

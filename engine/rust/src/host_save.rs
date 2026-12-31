@@ -850,7 +850,6 @@ mod stream {
         #[cfg(all(not(feature = "engine_storage"), not(feature = "h2ded_target"), not(target_arch = "wasm32")))]
         extern "C" {
             fn Host_IsSaving() -> c_int;
-            fn Host_WaitForSaveThread();
         }
         #[cfg(all(feature = "strlcpy", not(feature = "h2ded_target")))]
         use crate::strlcpy::q_strlcpy;
@@ -866,7 +865,7 @@ mod stream {
         }
         #[cfg(not(feature = "engine_storage"))]
         use crate::libc_ffi::CL_Disconnect;
-        use crate::libc_ffi::{CON_Printf, EDICT_NUM, Key_SetDest, q_snprintf};
+        use crate::libc_ffi::{CON_Printf, EDICT_NUM, Host_WaitForSaveThread, Key_SetDest, q_snprintf};
         #[cfg(not(feature = "cmd"))]
         use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
         #[cfg(not(feature = "cvar"))]

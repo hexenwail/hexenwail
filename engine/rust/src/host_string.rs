@@ -18,14 +18,13 @@ const STRINGS: &CStr = c"strings.txt";
 extern "C" {
     static mut fs_gamedir_nopath: [c_char; 64];
     fn FS_GetGamedirPathID() -> c_uint;
-    fn FS_GetPortalsPathID() -> c_uint;
     fn FS_LoadHunkFile(name: *const c_char, path: *mut c_uint) -> *mut u8;
     fn FS_LoadHunkFileFromOSPath(name: *const c_char) -> *mut u8;
     fn PR_BundleDir() -> *const c_char;
     pub(super) fn FS_FileExists(name: *const c_char, path: *mut c_uint) -> c_int;
     pub(super) fn Hunk_AllocName(size: c_int, name: *const c_char) -> *mut c_void;
 }
-use crate::libc_ffi::{malloc, q_snprintf};
+use crate::libc_ffi::{FS_GetPortalsPathID, malloc, q_snprintf};
 pub(super) use crate::libc_ffi::CON_Printf;
 pub(super) use crate::libc_ffi::q_strcasecmp;
 
