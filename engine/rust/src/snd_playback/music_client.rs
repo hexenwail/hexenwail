@@ -18,7 +18,7 @@ use crate::{cvar::CvarC, quakefs::FSHandleC};
 use core::{ffi::c_void, mem::MaybeUninit, ptr};
 
 use crate::Text;
-use crate::libc_ffi::{q_snprintf, q_strlcpy};
+use crate::libc_ffi::{COM_CheckParm, q_snprintf, q_strlcpy};
 use super::midi::*;
 
 // snd_codec.h. Only the type at the head of snd_codec_t is read here.
@@ -57,7 +57,6 @@ extern "C" {
     fn Cmd_AddCommand(name: Text, command: Option<unsafe extern "C" fn()>);
     fn Cmd_Argc() -> i32;
     fn Cmd_Argv(index: i32) -> Text;
-    fn COM_CheckParm(name: Text) -> i32;
     fn COM_FileGetExtension(name: Text) -> Text;
     fn CON_Printf(flags: u32, format: Text, ...);
 
