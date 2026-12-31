@@ -9,7 +9,7 @@
 
 use crate::cvar::CvarC;
 use crate::server_client_h2::{svs, PRINT_NORMAL};
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
 use core::ffi::{c_char, c_int};
 
 #[no_mangle]
@@ -29,7 +29,6 @@ pub static mut host_framerate: CvarC = CvarC::new(c"host_framerate", c"0", 0);
 pub static mut host_timescale: CvarC = CvarC::new(c"host_timescale", c"0", 0);
 
 extern "C" {
-    fn Sys_DoubleTime() -> f64;
     // The graphical frame keeps its setjmp recovery point inside the C call.
     #[cfg(not(feature = "h2ded_target"))]
     fn Host_RunFrame(delta: f32);

@@ -9,7 +9,7 @@
 
 use crate::server_client_h2::{host_client, svs, PRINT_NORMAL};
 use crate::sizebuf::SizeBufC;
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
 use core::ffi::{c_char, c_int};
 
 #[cfg(feature = "net_dispatch_h2")]
@@ -31,7 +31,6 @@ use crate::sizebuf::SZ_Clear;
 extern "C" {
     #[cfg(not(feature = "sizebuf"))]
     fn SZ_Clear(msg: *mut SizeBufC);
-    fn Sys_DoubleTime() -> f64;
     #[cfg(not(feature = "h2ded_target"))]
     static mut isDedicated: c_int;
     static mut net_activeconnections: c_int;

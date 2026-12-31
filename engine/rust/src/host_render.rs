@@ -9,7 +9,7 @@
 
 use crate::client_static::cls;
 use crate::cvar::{CvarC, CVAR_ARCHIVE};
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, Sys_DoubleTime};
 use crate::host_frame::{drive, host_framerate, host_frametime, host_timescale, realtime};
 use crate::host_tick::{Host_FilterTime, Host_PhysInterval, Host_PlanTicks, Schedule};
 use crate::server_client_h2::{PRINT_NORMAL, PRINT_SAFE};
@@ -34,7 +34,6 @@ pub(crate) static mut sv_physfps: CvarC = CvarC::new(c"sv_physfps", c"72", 0);
 use crate::c_rand as rand;
 extern "C" {
     fn VID_MenuGetVSync() -> i32;
-    fn Sys_DoubleTime() -> f64;
     fn Host_TryEvents() -> i32;
     fn Host_TryInput(hold: f64) -> i32;
     fn Host_TryScreen() -> i32;
