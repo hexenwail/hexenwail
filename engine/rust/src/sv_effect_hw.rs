@@ -191,10 +191,8 @@ extern "C" {
 extern "C" {
     static SvEffectHw_TargetFacts: TargetFacts;
     static mut clients_multicast: c_uint;
-    fn NUM_FOR_EDICT(ent: *mut u8) -> c_int;
-    fn EDICT_NUM(n: c_int) -> *mut u8;
 }
-use crate::libc_ffi::CON_Printf;
+use crate::libc_ffi::{CON_Printf, EDICT_NUM, NUM_FOR_EDICT};
 
 /// printsys.h's _PRINT_DEVEL: Con_DPrintf.
 use crate::print_flags::PRINT_DEVEL;

@@ -867,13 +867,12 @@ mod stream {
             fn Key_SetDest(dest: c_int);
             fn SB_SetSelectedArtifact(id: c_int);
         }
-        use crate::libc_ffi::{CON_Printf, q_snprintf};
+        use crate::libc_ffi::{CON_Printf, EDICT_NUM, q_snprintf};
         #[cfg(not(feature = "strlcpy"))]
         use crate::libc_ffi::q_strlcpy;
         extern "C" {
             #[cfg(not(feature = "cmd"))]
             static mut cmd_source: c_int;
-            fn EDICT_NUM(index: c_int) -> *mut u8;
             #[cfg(not(feature = "cmd"))]
             fn Cmd_Argc() -> c_int;
             #[cfg(not(feature = "quakefs"))]
