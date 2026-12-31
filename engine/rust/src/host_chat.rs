@@ -172,9 +172,7 @@ pub unsafe extern "C" fn Host_Tell_f() {
 /// # Safety
 /// As for `named_client`, with a second argument for numeric selection.
 unsafe fn kick_target(by_number: bool) -> Option<*mut ServerClient> {
-    extern "C" {
-        fn atof(value: *const c_char) -> f64;
-    }
+    use crate::libc_ffi::atof;
     if !by_number {
         // SAFETY: unspawned active clients may also be kicked by name.
         return unsafe { named_client(false) };
