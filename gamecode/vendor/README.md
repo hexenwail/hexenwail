@@ -23,9 +23,8 @@ The policy now: track upstream, and keep our documented deltas on top.
   `gamecode/README`, reconcile the two so both intents hold, or decline
   with a written reason.
 - Port by meaning, not by blind patch. Our trees still differ from
-  upstream around the changed lines.  Since GitHub #796 both trees are
-  built with the jsHexen2-hcc upstream builds with, so a construct that
-  compiles there compiles here.
+  upstream around the changed lines. Both trees must compile to identical
+  bytes with Rust `hcc-js` and upstream `jsHexen2-hcc` (#796).
 
 ## Never into hw or siege
 
@@ -48,7 +47,7 @@ as `gamecode/README` records.
 ## Our gamecode does not build from it
 
 Our `progs.dat` files are compiled only from `gamecode/hc/{h2,portals,hw,siege}`
-(`h2` and `portals` with jsHexen2-hcc since GitHub #796, `hw` and `siege`
+(`h2` and `portals` with `hcc-js`, `hw` and `siege`
 with `hcc-hw`, the Rust port of the #706 code generator).
 The `gamecodeSrc` filter in `flake.nix` does not include this directory.
 
@@ -57,13 +56,12 @@ The `gamecodeSrc` filter in `flake.nix` does not include this directory.
 The pinned commit also ships unmodified, as the `jsHexen2` game-code setting
 (`sv_gamecode 3`, GitHub #731). `packages.gamecode-jshexen2` fetches the
 pinned commit by hash, so a flake fetched without submodules still builds. It
-compiles `portals/` the way upstream's README says, with upstream's compiler,
-jsHexen2-hcc (`packages.jshexen2-hcc`, built from source with no
-patches, and the compiler of our own `h2` and `portals` images too). The result installs as
+compiles `portals/` with Rust `hcc-js`. CI checks byte equality with
+unpatched `jsHexen2-hcc` (`packages.jshexen2-hcc`). The result installs as
 `share/hexenwail/variants/jshexen2/portals/progs.dat`. To identify the source
 and compiler used for an installed image, read
 `share/hexenwail/variants/jshexen2/SOURCE.txt`. It records the gamecode commit
-and the compiler version and revision. The build copies Windows-cased files
+and compiler binary hash alongside the upstream version and revision. The build copies Windows-cased files
 under the lowercase names `Progs.src` uses on Linux; no file content changes.
 
 There is one pointer, and it means both things: our trees are synced to here,

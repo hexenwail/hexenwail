@@ -426,6 +426,39 @@
               # namespace, so value 1's flat paths above are unchanged.
               cp -r ${jshexen2Pkg}/share/hexenwail/variants $out/share/hexenwail/
             '';
+          releaseHcc = program: description: pkgs.stdenv.mkDerivation {
+            name = "hexenwail-${program}";
+            src = pkgs.lib.fileset.toSource {
+              root = ./utils/rust;
+              fileset = pkgs.lib.fileset.unions [
+                ./utils/rust/Cargo.toml
+                ./utils/rust/Cargo.lock
+                (pkgs.lib.fileset.difference ./utils/rust/src ./utils/rust/src/bin)
+                ./utils/rust/src/bin/hcc
+                (./utils/rust/examples + "/${program}.rs")
+              ];
+            };
+            nativeBuildInputs = [ pkgs.cargo pkgs.rustc ];
+            dontConfigure = true;
+            buildPhase = ''
+              runHook preBuild
+              export CARGO_HOME="$TMPDIR/cargo"
+              cargo build --release --offline --locked --example ${program}
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 target/release/examples/${program} $out/bin/${program}
+              runHook postInstall
+            '';
+            meta = with pkgs.lib; {
+              inherit description;
+              homepage = "https://github.com/hexenwail/hexenwail";
+              license = licenses.gpl3Plus;
+              platforms = platforms.linux;
+              mainProgram = program;
+            };
+          };
         in {
           # Native client with Nix store rpaths.
           nixos = linuxClient pkgs linuxBuildAttrs;
@@ -627,10 +660,9 @@
               "-DBUILD_UTILS=ON"
             ];
 
-            # jshexen2-hcc is the recommended HexenC compiler: it builds the
-            # gamecode we ship (#796), so a mod built with it gets the same
-            # code generation.  Our hcc and dhcc still ship, frozen except
-            # for crash fixes, for what upstream lacks: version 7 progs,
+            # jshexen2-hcc is the recommended mod compiler and the reference
+            # for our single-player bytecode (#796). hcc and dhcc stay frozen
+            # except for crash fixes, for what upstream lacks: version 7 progs,
             # dhcc, -os, -dumpaliases, field-typed locals, #1 builtins.
             postInstall = ''
               install -Dm755 ${self.packages.${system}.jshexen2-hcc}/bin/jshexen2-hcc \
@@ -641,8 +673,8 @@
               description = "Hexen II map, model and server tools (qbsp, light, vis, jshexen2-hcc, hcc, ...)";
               longDescription = ''
                 The Hexen II mapping and modding toolchain: qbsp, light, vis and
-                jsh2colour for compiling maps, jshexen2-hcc (recommended; it
-                builds the bundled gamecode) and hcc/dhcc for HexenC bytecode,
+                jsh2colour for compiling maps, jshexen2-hcc (recommended)
+                and hcc/dhcc for HexenC bytecode,
                 genmodel for .mdl files, pak/qfiles for archives, plus the
                 HexenWorld master server and rcon clients.
               '';
@@ -720,39 +752,8 @@
           # #739 widens what a recursive call saves, and #741 pools
           # temporaries.  This one compiles hw-0.15 and siege-0.15 to code
           # tools/hw_freeze.py cannot tell from Raven's (0 records differ).
-          hcc-hw = pkgs.stdenv.mkDerivation {
-            name = "hexenwail-hcc-hw";
-            src = pkgs.lib.fileset.toSource {
-              root = ./utils/rust;
-              fileset = pkgs.lib.fileset.unions [
-                ./utils/rust/Cargo.toml
-                ./utils/rust/Cargo.lock
-                (pkgs.lib.fileset.difference ./utils/rust/src ./utils/rust/src/bin)
-                ./utils/rust/src/bin/hcc
-                ./utils/rust/examples/hcc-hw.rs
-              ];
-            };
-            nativeBuildInputs = [ pkgs.cargo pkgs.rustc ];
-            dontConfigure = true;
-            buildPhase = ''
-              runHook preBuild
-              export CARGO_HOME="$TMPDIR/cargo"
-              cargo build --release --offline --locked --example hcc-hw
-              runHook postBuild
-            '';
-            installPhase = ''
-              runHook preInstall
-              install -Dm755 target/release/examples/hcc-hw $out/bin/hcc-hw
-              runHook postInstall
-            '';
-            meta = with pkgs.lib; {
-              description = "Rust HexenC compiler for the frozen HexenWorld and Siege gamecode";
-              homepage = "https://github.com/hexenwail/hexenwail";
-              license = licenses.gpl3Plus;
-              platforms = platforms.linux;
-              mainProgram = "hcc-hw";
-            };
-          };
+          hcc-hw = releaseHcc "hcc-hw" "Rust HexenC compiler for the frozen HexenWorld and Siege gamecode";
+          hcc-js = releaseHcc "hcc-js" "Rust HexenC compiler for Hexenwail's four single-player release images";
 
           # Independent #706 C oracle for CI and historical audits only.
           # Never put this package in the release gamecode inputs.
@@ -794,7 +795,7 @@
           };
 
           # The HexenC gamecode, compiled to progs bytecode: h2 and portals
-          # with upstream jsHexen2-hcc (#796), hw and siege with hcc-hw.
+          # with hcc-js (checked against upstream #796), hw and siege with hcc-hw.
           #
           # This exists because gamecode fixes were rotting in place: nothing
           # in the build touched gamecode/, so a .hc edit that did not even
@@ -810,18 +811,18 @@
           # portals at once, and hw and siege must keep compiling to what
           # they are (frozen, #767) -- gating only h2 would let the others
           # break silently, which is the exact failure this output exists to
-          # stop.  They are seconds each and need only jshexen2-hcc and
-          # hcc-hw.
+          # stop. The release compilers and checks need no engine dependencies.
           gamecode = pkgs.stdenvNoCC.mkDerivation {
             name = "hexenwail-gamecode";
 
             src = gamecodeSrc;
 
             nativeBuildInputs = [
-              self.packages.${system}.jshexen2-hcc
+              self.packages.${system}.hcc-js
               self.packages.${system}.hcc-hw
               pkgs.python3
             ];
+            nativeCheckInputs = [ self.packages.${system}.jshexen2-hcc ];
 
             dontConfigure = true;
 
@@ -830,15 +831,9 @@
             # stdenv's unpack already gave us one (the store copy is
             # chmod u+w), hence no extra copy here.
             #
-            # h2 and portals are compiled by upstream jsHexen2-hcc, run from
-            # inside each tree (#796).  Not with -src: upstream puts that
-            # path into every function's file name in the string table, so
-            # the bytes would depend on where the tree sits.  Upstream has
-            # no -os, so each "" literal gets its own nonzero string offset,
-            # as Raven's HCC gave it; the 2026-12-13 gamecode/README entry
-            # lists what that changes.  Upstream never fails a build on a
-            # warning, so each run's warnings are collected here and the
-            # checkPhase compares them with an allowlist.
+            # Run inside each tree: source paths enter the string table.
+            # The Rust release profile reproduces #796 including nonzero
+            # offsets for "" literals. Upstream diagnostics stay independent.
             #
             # h2 alone omits -oi/-on: per gamecode/COMPILE those two make the
             # engine warn when loading pre-existing Hexen II saves.  The other
@@ -850,24 +845,9 @@
             buildPhase = ''
               runHook preBuild
 
-              warnings=$TMPDIR/hcc-warnings
-              : > "$warnings"
-              js() {
-                local image=$1; shift
-                local log
-                log=$TMPDIR/$(printf %s "$image" | tr / _).log
-                jshexen2-hcc -quiet "$@" > "$log" 2>&1 || {
-                  cat "$log" >&2
-                  exit 1
-                }
-                cat "$log"
-                # "imp.hc(1028) : warning : ..." -> "h2/progs.dat imp.hc : warning : ..."
-                grep ' : warning : ' "$log" \
-                  | sed -E "s|^([^(]+)\([0-9]+\)|$image \1|; s|previous case on line [0-9]+|previous case|" >> "$warnings" || true
-              }
-              (cd gamecode/hc/h2      && js h2/progs.dat)
-              (cd gamecode/hc/h2      && js h2/progs2.dat -name progs2.src)
-              (cd gamecode/hc/portals && js portals/progs.dat -oi -on)
+              (cd gamecode/hc/h2      && hcc-js -quiet)
+              (cd gamecode/hc/h2      && hcc-js -quiet -name progs2.src)
+              (cd gamecode/hc/portals && hcc-js -quiet -oi -on)
               hcc-hw -src gamecode/hc/hw    -os -oi -on
               hcc-hw -src gamecode/hc/siege -os -oi -on
 
@@ -917,6 +897,28 @@
                 --golden gamecode/fieldsets/portals.fields \
                 gamecode/hc/portals/progs.dat
 
+              # Never let the reference compiler write into the install tree.
+              reference=$TMPDIR/reference
+              mkdir "$reference"
+              cp -r gamecode/hc/{h2,portals} "$reference/"
+              : > "$TMPDIR/hcc-warnings"
+              check_js() {
+                local image=$1; shift
+                local log=$TMPDIR/reference.log
+                rm "$reference/$image"
+                (cd "$reference/''${image%/*}" && jshexen2-hcc -quiet "$@") > "$log" 2>&1 || {
+                  cat "$log" >&2
+                  exit 1
+                }
+                cat "$log"
+                cmp "gamecode/hc/$image" "$reference/$image"
+                sed -nE "/ : warning : /{s|^([^(]+)\([0-9]+\)|$image \1|; s|previous case on line [0-9]+|previous case|; p;}" \
+                  "$log" >> "$TMPDIR/hcc-warnings"
+              }
+              check_js h2/progs.dat
+              check_js h2/progs2.dat -name progs2.src
+              check_js portals/progs.dat -oi -on
+
               # Every warning upstream's compiler prints for h2 and portals,
               # by image, file, message and count. Drop both source line
               # numbers so an unrelated edit cannot move a warning out of
@@ -962,9 +964,7 @@
               EOF
 
               # Our engine loads version 6 and 7 progs, Raven's only version
-              # 6.  jshexen2-hcc writes only version 6 and refuses a tree
-              # past its 65536 globals, but hcc-hw, like our hcc, switches
-              # to version 7 by itself, and nothing else would notice.
+              # 6. Both Rust compilers can switch to version 7 automatically.
               # Upstream's shared temporaries keep portals at about 12600
               # globals.
               for p in gamecode/hc/h2/progs.dat gamecode/hc/h2/progs2.dat \
@@ -1090,7 +1090,7 @@
               longDescription = ''
                 The uHexen2 HexenC gamecode compiled to progs bytecode:
                 progs.dat and progs2.dat for Hexen II and progs.dat for the
-                Portal of Praevus mission pack with jsHexen2-hcc, and
+                Portal of Praevus mission pack with hcc-js, and
                 hwprogs.dat for HexenWorld and Siege with hcc-hw.
 
                 Player releases load the Hexen II and Portal of Praevus
@@ -1111,18 +1111,14 @@
           };
 
           # jsHexen2-hcc, the HexenC compiler jsHexen2-progs is written for
-          # (GitHub #731).  It compiles the jsHexen2 variant below and, since
-          # #796, our own h2 and portals trees in packages.gamecode, consumed
-          # as-is: one compiler for the single-player gamecode, with fixes
-          # reported upstream (#792) instead of ported into our fork.  hw and
-          # siege stay on hcc-hw.  utils ships it beside our frozen hcc.
+          # (GitHub #731). Unpatched mod compiler, warning oracle and bytecode
+          # reference for all four hcc-js images (#796).
           #
           # It was first brought in for the variant because upstream's
           # source at 9b682a6 did not build with our hcc then (no "\\"
           # escape, ".float fld" parameters made new fields; #740 fixed
           # both), and upstream's README names jsHexen2-hcc as the
-          # compiler, so building with it is what "unmodified" means for
-          # the variant.  A bump changes four pinned images (the three in
+          # compiler. A bump requires checking four pinned images (the three in
           # packages.gamecode and the variant's) and needs one audit
           # covering all of them, as #796's did.  1.0.3
           # fixed the three miscompiles we reported upstream (jsHexen2-hcc
@@ -1171,7 +1167,7 @@
             '';
 
             meta = with pkgs.lib; {
-              description = "jsHexen2's HexenC compiler (HCC), which builds the bundled Hexen II and Portal of Praevus gamecode and the jsHexen2 variant";
+              description = "jsHexen2's HexenC compiler (HCC), the reference for Hexenwail single-player bytecode";
               homepage = "https://github.com/KoMiKoZa/jsHexen2-hcc";
               license = licenses.gpl2Only;
               platforms = platforms.linux;
@@ -1205,7 +1201,8 @@
           # Progs.src uses.  No file content changes.
           gamecode-jshexen2 = let
             rev = "79d1ddb1d09d8487941782e6b785a566ce8b7a4e";
-            compiler = self.packages.${system}.jshexen2-hcc;
+            compiler = self.packages.${system}.hcc-js;
+            reference = self.packages.${system}.jshexen2-hcc;
             checkSrc = let root = toString ./.; in pkgs.lib.cleanSourceWith {
               name = "jshexen2-check-src";
               src = ./.;
@@ -1242,7 +1239,7 @@
                 fi
                 cp -- "$m" "$f"
               done
-              jshexen2-hcc -name Progs.src
+              hcc-js -name Progs.src
               cd ..
               runHook postBuild
             '';
@@ -1283,7 +1280,8 @@
               {
                 echo "jsHexen2-progs, built unmodified for Hexenwail (sv_gamecode 3)."
                 echo "Source:   https://github.com/KoMiKoZa/jsHexen2-progs commit ${rev}"
-                echo "Compiler: https://github.com/KoMiKoZa/jsHexen2-hcc v${compiler.version} (${compiler.src.rev})"
+                echo "Compiler: Hexenwail hcc-js (Rust), binary SHA256 $(sha256sum ${compiler}/bin/hcc-js | cut -d' ' -f1)"
+                echo "Image compatibility: https://github.com/KoMiKoZa/jsHexen2-hcc v${reference.version} (${reference.src.rev})"
                 echo "GPL v2 (LICENSE).  portals/progs.dat plays the original campaign"
                 echo "and Portal of Praevus, and needs Portal of Praevus data (pak3.pak)."
               } > $d/SOURCE.txt

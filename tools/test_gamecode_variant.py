@@ -5,7 +5,7 @@
 sv_gamecode picks where the gamecode comes from: the install (0), the bundle
 beside the engine (1, the default), the pak copy over a loose file (2), and
 now a vendored variant bundled under variants/<name>/ (3, jsHexen2-progs,
-built unmodified with upstream's compiler).  This compiles the real
+built unmodified with Rust hcc-js).  This compiles the real
 PR_GamecodeWanted, PR_GamecodeState, PR_GamecodeIsUpdated,
 PR_GamecodeAvailable, PR_GamecodeVariantAvailable, PR_BundledProgsPath,
 PR_NoteVariantFallback, PR_JsHexen2Version, PR_LoadBundledImage and the
