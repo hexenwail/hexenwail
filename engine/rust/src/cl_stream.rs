@@ -392,7 +392,6 @@ mod draw {
 
     use crate::c_rand as rand;
     extern "C" {
-        fn sqrt(v: f64) -> f64;
         fn AngleVectors(a: *const Vec3, f: *mut Vec3, r: *mut Vec3, u: *mut Vec3);
     }
 
@@ -464,7 +463,7 @@ mod draw {
         {
             let mut forward = [0.0; 3];
             // SAFETY: scalar libm call with no pointer arguments.
-            let length = unsafe { sqrt(squared(delta) as f64) } as f32;
+            let length = crate::libm_math::sqrt(squared(delta) as f64) as f32;
             let length = if length < 1.0 { 600.0 } else { length };
             // SAFETY: view angles are stable, forward is writable and the
             // two unused outputs are optional.

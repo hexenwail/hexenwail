@@ -704,9 +704,7 @@ mod live {
     /// # Safety
     /// Call with live particle and (on GL) decal pools on the client thread.
     unsafe fn projectile_impact(kind: i32, command: i32, origin: &Vec3) {
-        extern "C" {
-            fn rand() -> i32;
-        }
+            use crate::c_rand as rand;
         #[cfg(not(feature = "platform_web_soft"))]
         // SAFETY: GL owns the active decal pool for this impact.
         unsafe { decals::projectile(kind, command, origin) };
@@ -865,9 +863,7 @@ mod live {
     /// cursor, pool and renderer; checked loads may inspect but not recycle
     /// the effect or its reserved children.
     unsafe fn init_effect(index: i32, hw: i32, skin: f32, map: *mut u8) -> VmResult<bool> {
-        extern "C" {
-            fn rand() -> i32;
-        }
+            use crate::c_rand as rand;
         let index = index as usize;
         // SAFETY: the wire byte selects an initialized effect on this thread.
         let (kind, valid) = unsafe { (cl.effects[index].kind, crate::msg_io::msg_badread == 0) };
@@ -1421,9 +1417,7 @@ mod live {
             }
             r.stage <= 13
         } else {
-            extern "C" {
-                fn rand() -> i32;
-            }
+                use crate::c_rand as rand;
             // SAFETY: single-threaded RNG and a local particle origin.
             unsafe { GravityWellParticle(rand() % 8, &pos, r.color) };
             true
@@ -1502,9 +1496,7 @@ mod live {
         match e.kind {
             40 | 41 => m.time += dt,
             67 | 73 => {
-                extern "C" {
-                    fn rand() -> i32;
-                }
+                    use crate::c_rand as rand;
                 // The trail follows the muzzle slide, not the raw server path.
                 let mut end = ent.origin;
                 // SAFETY: the hook uses the child's identity and updates
@@ -1592,9 +1584,7 @@ mod live {
                 let ent = unsafe { &mut EFFECT_ENTITIES[slot] };
                 advance(&mut ent.origin, dt, x.vel[i]);
                 if kind == 65 {
-                    extern "C" {
-                        fn rand() -> i32;
-                    }
+                        use crate::c_rand as rand;
                     // The original used two rand() arguments. Shipped Clang
                     // targets evaluated color first and GCC evaluated count first.
                     // SAFETY: the client serializes these two RNG draws.
@@ -1673,9 +1663,7 @@ mod live {
     /// `e` is a bubble emitter. The world BSP, entity table and particle
     /// renderer must be live on this thread.
     unsafe fn bubbles(e: &mut Effect, dt: f32) -> bool {
-        extern "C" {
-            fn rand() -> i32;
-        }
+            use crate::c_rand as rand;
         // SAFETY: kind 74 selects the initialized bubble payload.
         let b = unsafe { &mut e.data.bubble };
         b.time += dt;
@@ -1764,9 +1752,7 @@ mod live {
     /// `index` is a freshly decoded chunk. The client owns the pool and
     /// colormap; checked model callbacks must preserve acquired children.
     unsafe fn start_chunks(index: usize, map: *mut u8) -> VmResult<bool> {
-        extern "C" {
-            fn rand() -> i32;
-        }
+            use crate::c_rand as rand;
         // SAFETY: the client serializes the libc draws; no random value
         // may be consumed until its corresponding allocation succeeds.
         let random = || unsafe { rand() };
