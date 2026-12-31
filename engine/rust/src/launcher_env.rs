@@ -9,7 +9,7 @@
 // sys_launcherenv.h's POSIX protocol. The C stack holds the saved variables
 // across SDL_OpenURL and error reporting. No reference to getenv storage can
 // survive a setenv, including the list of names, so preserve it first.
-use core::ffi::{c_char, c_void, CStr};
+use core::ffi::{c_char, CStr};
 use core::ptr::{copy_nonoverlapping, null_mut};
 
 const MAX: usize = 16;

@@ -122,9 +122,8 @@ extern "system" {
     fn Sleep(millis: u32);
 }
 
+use crate::libc_ffi::{free, malloc};
 extern "C" {
-    fn malloc(size: usize) -> Handle;
-    fn free(p: Handle);
     fn Sys_NativePath(path: Str, dst: Buf, cap: usize) -> Str;
     #[cfg(not(feature = "platform_web"))]
     fn Sys_DoubleTime() -> f64;
