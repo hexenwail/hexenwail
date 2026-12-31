@@ -43,7 +43,7 @@ FILES = [
     "engine/rust/src/world_hull.rs",
     "engine/rust/src/sv_input_h2.rs",
     "engine/rust/src/sv_buttons.rs",
-    "engine/hexen2/server.h",
+    "engine/h2shared/server_defs.h",
     "engine/rust/src/cl_buttons.rs",
     "engine/tests/qplayer_route_test.c",
 ]
