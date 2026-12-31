@@ -18,11 +18,7 @@ fn floorf(x: f32) -> f32 {
     unsafe { floorf(x) }
 }
 
-fn sqrtf(x: f32) -> f32 {
-    extern "C" { fn sqrtf(x: f32) -> f32; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { sqrtf(x) }
-}
+use crate::libm_math::sqrtf;
 
 use crate::libm_math::{cos, sin};
 
