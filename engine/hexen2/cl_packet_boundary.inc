@@ -47,6 +47,10 @@ int Host_TryLoadingStatus (const char *text)
 	HOST_CALLBACK (SCR_SetLoadingStatus ("%s", text));
 }
 #ifdef H2W_INTEGRATED
+int Host_TrySendConnect (void (*send_connect)(int, char *), int length, char *data)
+{
+	HOST_CALLBACK (send_connect (length, data));
+}
 int Host_TryLoadingRetry (const char *text)
 {
 	HOST_CALLBACK (SCR_SetLoadingRetry ("%s", text));

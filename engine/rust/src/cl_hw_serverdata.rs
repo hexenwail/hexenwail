@@ -15,6 +15,8 @@ mod info_pair;
 extern "C" {
     fn HWCL_ReliableMessage() -> *mut crate::sizebuf::SizeBufC;
     fn Cmd_TryInvoke(callback: unsafe extern "C" fn()) -> c_int;
+    fn Host_TrySendConnect(send: unsafe extern "C" fn(c_int, *mut c_char),
+                           length: c_int, data: *mut c_char) -> c_int;
     fn Host_TryPacketPrint(text: *const c_char) -> c_int;
     fn Host_TryLoadingStatus(text: *const c_char) -> c_int;
     fn Host_TryLoadingRetry(text: *const c_char) -> c_int;
@@ -418,14 +420,19 @@ pub unsafe extern "C" fn HWCL_SetInfo(key: *const c_char, value: *const c_char) 
     unsafe { crate::msg_io::MSG_WriteStringCmd(message, line.as_ptr()) };
 }
 
+#[repr(C)]
+pub struct ConnectInfo {
+    name: *const c_char,
+    spectator: *const c_char,
+    portals: c_int,
+    class: c_int,
+    colors: c_int,
+}
+
 /// # Safety
-/// The client supplies a writable 512-byte packet and two disjoint-from-output
-/// terminated cvar strings. No formatted field borrows the packet itself.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_BuildConnect(
-    packet: *mut c_char, portals: c_int, name: *const c_char, class: c_int,
-    colors: c_int, spectator: *const c_char,
-) -> c_int {
+/// Both cvar strings must remain terminated and readable during formatting.
+unsafe fn build_connect(packet: &mut core::mem::MaybeUninit<[c_char; 512]>, info: ConnectInfo) -> c_int {
+    let ConnectInfo { name, spectator, portals, class, colors } = info;
     let mut player = [0; 32];
     let mut value = [0; 48];
     // SAFETY: both cvars are terminated and stable through formatting.
@@ -443,7 +450,7 @@ pub unsafe extern "C" fn HWCL_BuildConnect(
     // Even with two signed decimal integers and both maximum-length
     // strings the packet fits. The trailing NUL is not sent.
     // SAFETY: the packet has 512 writable bytes and all arguments match the format.
-    unsafe { q_snprintf(packet, 512,
+    unsafe { q_snprintf(packet.as_mut_ptr().cast(), 512,
         c"%c%c%c%cconnect %d \"\\name\\%s\\playerclass\\%d\\topcolor\\%d\\bottomcolor\\%d%s%s\\*cap\\A\"\n".as_ptr(),
         255, 255, 255, 255, portals, player.as_ptr(), class, (colors >> 4) & 15, colors & 15,
         prefix.as_ptr(), value.as_ptr()) }
@@ -476,12 +483,15 @@ fn handshake_step(state: &mut Handshake, now: f64, start: c_int) -> c_int {
 /// Return -1 for timeout, otherwise the checked host status.
 ///
 /// # Safety
-/// The client thread owns the handshake. The send action is synchronous;
+/// The client thread owns the handshake. The non-exiting info getter returns
+/// terminated cvars live through formatting. Send consumes only the supplied
+/// prefix synchronously, without retaining the stack buffer. The server
 /// address must not exit and returns a terminated HW address (64-byte buffer)
 /// valid until the next conversion. No callback retains the formatted text.
 #[no_mangle]
 pub unsafe extern "C" fn HWCL_TryHandshake(
-    state: *mut Handshake, now: f64, start: c_int, send_connect: unsafe extern "C" fn(),
+    state: *mut Handshake, now: f64, start: c_int, info: unsafe extern "C" fn() -> ConnectInfo,
+    send_connect: unsafe extern "C" fn(c_int, *mut c_char),
     address: unsafe extern "C" fn() -> *const c_char,
 ) -> c_int {
     // SAFETY: release the handshake borrow before any checked host action.
@@ -491,7 +501,11 @@ pub unsafe extern "C" fn HWCL_TryHandshake(
     // SAFETY: consume each address before another host call can overwrite
     // it. Both formats fit even with a full address and signed retry count.
     unsafe {
-        let result = Cmd_TryInvoke(send_connect);
+        // Sample live cvars only for a due send. The checked transport sees
+        // the initialized datagram prefix, excluding the formatter's NUL.
+        let mut packet = core::mem::MaybeUninit::uninit();
+        let length = build_connect(&mut packet, info());
+        let result = Host_TrySendConnect(send_connect, length, packet.as_mut_ptr().cast());
         if result != 0 { return result; }
         q_snprintf(text.as_mut_ptr(), text.len(),
                    c"Connecting to HexenWorld server %s...\n".as_ptr(), address());
