@@ -840,13 +840,13 @@ extern "C" {
     static mut total_loading_size: i32;
     static mut loading_stage: i32;
     static H2_ParseRenderer: Renderer;
-    fn rand() -> i32;
     #[cfg(feature = "engine_storage")]
     static mut bgmtype: crate::cvar::CvarC;
     #[cfg_attr(not(feature = "engine_storage"), link_name = "Replay_PlayMapMusic")]
     fn BGM_PlayMapMusic(name: *const c_char, track: u8, looping: i32);
     fn CL_Muzzle_TakeRemoved(num: i32) -> i32;
 }
+use crate::c_rand as rand;
 
 const NET_MAXMESSAGE: usize = 32768;
 pub(crate) const HW_MAX_ENTITIES: usize = 768;
