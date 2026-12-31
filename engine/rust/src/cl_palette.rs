@@ -198,11 +198,7 @@ fn update_shifts(
     }
 }
 
-fn pow(base: f64, exponent: f64) -> f64 {
-    extern "C" { fn pow(base: f64, exponent: f64) -> f64; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { pow(base, exponent) }
-}
+use crate::libm_math::pow;
 
 /// # Safety
 /// The engine thread must own both tables exclusively.
