@@ -145,11 +145,12 @@ const SEEK_END: c_int = 2;
 use crate::sys_win::{Sys_FileType, Sys_FindClose, Sys_FindFirstFile, Sys_FindNextFile};
 #[cfg(not(feature = "sys_win"))]
 extern "C" {
-    fn Sys_FileType(path: *const c_char) -> c_int;
     fn Sys_FindClose(ctx: *mut FindC);
     fn Sys_FindFirstFile(ctx: *mut FindC, path: *const c_char, pattern: *const c_char) -> *const c_char;
     fn Sys_FindNextFile(ctx: *mut FindC) -> *const c_char;
 }
+#[cfg(not(feature = "sys_win"))]
+use crate::libc_ffi::Sys_FileType;
 
 use crate::libc_ffi::{fclose, fread, free, fseek, ftell, malloc};
 extern "C" {

@@ -733,11 +733,11 @@ mod presentation {
         static mut gl_missile_glows: CvarC;
         static mut gl_coloredlight: CvarC;
         #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
-        fn HWCL_Active() -> i32;
-        #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
         fn HWCL_LerpPoint() -> f32;
         fn CL_Muzzle_BeginFrame();
     }
+    #[cfg(any(feature = "cl_hw_serverdata", not(feature = "engine_storage")))]
+    use crate::libc_ffi::HWCL_Active;
     #[cfg(not(feature = "engine_storage"))]
     extern "C" {
         static cl_entity_layout: Entities;
