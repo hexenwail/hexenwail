@@ -29,11 +29,7 @@ fn sqrt(d: f64) -> f64 {
     // SAFETY: libm accepts every double by value.
     unsafe { sqrt(d) }
 }
-fn atan2(y: f64, x: f64) -> f64 {
-    extern "C" { fn atan2(y: f64, x: f64) -> f64; }
-    // SAFETY: both arguments are doubles passed by value.
-    unsafe { atan2(y, x) }
-}
+use crate::libm_math::atan2;
 fn cos(t: f64) -> f64 {
     extern "C" { fn cos(t: f64) -> f64; }
     // SAFETY: libm accepts every double by value.

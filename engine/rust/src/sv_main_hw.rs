@@ -1193,7 +1193,6 @@ extern "C" {
     fn q_snprintf(str: *mut c_char, size: usize, format: *const c_char, ...) -> c_int;
     fn sprintf(str: *mut c_char, format: *const c_char, ...) -> c_int;
     fn atoi(s: *const c_char) -> c_int;
-    fn ceil(x: f64) -> f64;
     fn strcmp(a: *const c_char, b: *const c_char) -> c_int;
     fn strlen(s: *const c_char) -> usize;
 
@@ -1622,8 +1621,8 @@ pub unsafe extern "C" fn SV_FullClientUpdate(client: *mut u8, buf: *mut SizeBufC
         // output remain live for the synchronous message writes.
         unsafe {
             MSG_WriteByte(buf, h.msg_updatesiegeinfo);
-            MSG_WriteByte(buf, cvt_c_f64(ceil(SvMainHw_Timelimit() as f64)));
-            MSG_WriteByte(buf, cvt_c_f64(ceil(SvMainHw_Fraglimit() as f64)));
+            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(SvMainHw_Timelimit() as f64)));
+            MSG_WriteByte(buf, cvt_c_f64(crate::libm_math::ceil(SvMainHw_Fraglimit() as f64)));
 
             MSG_WriteByte(buf, h.msg_updatesiegeteam);
             MSG_WriteByte(buf, i);

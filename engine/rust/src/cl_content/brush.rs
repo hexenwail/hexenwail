@@ -15,9 +15,6 @@ use core::{ptr, slice};
 use crate::brush_types::{Leaf, Node, Plane};
 use crate::bspx::FaceLight;
 
-extern "C" {
-    fn ceil(x: f64) -> f64;
-}
 
 fn short(p: &[u8], i: usize) -> i32 {
     i16::from_le_bytes([p[i], p[i + 1]]) as i32
@@ -323,10 +320,10 @@ impl Bounds {
     fn grid(&self, shift: i32, mins: &mut [i32; 2], extents: &mut [i32; 2]) -> bool {
         let unit = (1 << shift) as f64;
         for i in 0..2 {
-            // SAFETY: libm accepts any double. Round outwards before scaling.
-            let (lo, hi) = unsafe {
-                (crate::libm_math::floor(self.min[i] as f64 / unit) * unit, ceil(self.max[i] as f64 / unit) * unit)
-            };
+            let (lo, hi) = (
+                crate::libm_math::floor(self.min[i] as f64 / unit) * unit,
+                crate::libm_math::ceil(self.max[i] as f64 / unit) * unit,
+            );
             // A shift-zero grid still needs one more luxel than its extent.
             if lo < i32::MIN as f64 || hi > i32::MAX as f64 || hi - lo >= i32::MAX as f64 {
                 return false;

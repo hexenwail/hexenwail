@@ -14,12 +14,11 @@ use core::ffi::c_int;
 
 extern "C" {
     fn World_SvTime() -> f64;
-    fn atan2(y: f64, x: f64) -> f64;
 }
 
 fn heading(y: f32, x: f32) -> f64 {
     // SAFETY: Scalar libm call with the engine's double ABI.
-    unsafe { atan2(y as f64, x as f64) }
+    crate::libm_math::atan2(y as f64, x as f64)
 }
 
 // Short-lived hints, not part of an edict, a save or network state. Keep

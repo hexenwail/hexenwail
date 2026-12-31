@@ -26,7 +26,6 @@ extern "C" {
 }
 
 extern "C" {
-    fn ceil(x: f64) -> f64;
     fn strcmp(a: Text, b: Text) -> i32;
     fn sprintf(out: *mut c_char, fmt: Text, ...) -> i32;
     fn VM_TryString(handle: i32) -> Text;
@@ -66,7 +65,7 @@ pub unsafe extern "C" fn VM_Floor(f: f32) -> f32 {
 #[no_mangle]
 pub unsafe extern "C" fn VM_Ceil(f: f32) -> f32 {
     // SAFETY: libm ceil accepts every double, including exceptional values.
-    let value = unsafe { ceil(f.into()) };
+    let value = crate::libm_math::ceil(f.into());
     value as f32
 }
 
