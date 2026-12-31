@@ -210,7 +210,7 @@ static void Sbar_SetAlpha (float a)
 int Sbar_Draw(void)
 {
 	float	delta;
-	char	tempStr[80];
+	char	tempStr[12];
 	int	mana, maxMana;
 	int	occupied;
 
@@ -332,12 +332,7 @@ int Sbar_Draw(void)
 
 	maxMana = (int)cl.v.max_mana;
 	// Blue mana
-	mana = (int)cl.v.bluemana;
-	if (mana < 0)
-		mana = 0;
-	else if (mana > maxMana)
-		mana = maxMana;
-	sprintf(tempStr, "%03d", mana);
+	mana = CL_HudMana (tempStr, (int)cl.v.bluemana, maxMana);
 	Sbar_DrawSmallString(201, 22, tempStr);
 	if (mana)
 	{
@@ -346,12 +341,7 @@ int Sbar_Draw(void)
 	}
 
 	// Green mana
-	mana = (int)cl.v.greenmana;
-	if (mana < 0)
-		mana = 0;
-	else if (mana > maxMana)
-		mana = maxMana;
-	sprintf(tempStr, "%03d", mana);
+	mana = CL_HudMana (tempStr, (int)cl.v.greenmana, maxMana);
 	Sbar_DrawSmallString(243, 22, tempStr);
 	if (mana)
 	{
@@ -440,8 +430,8 @@ static qboolean SetChainPosition(float health, float maxHealth, qboolean immedia
 static void DrawFullScreenInfo(void)
 {
 	int		y;
-	int	mana, maxMana;
-	char	tempStr[80];
+	int	maxMana;
+	char	tempStr[12];
 
 	y = BarHeight-37;
 	Sbar_DrawPic(3, y, Draw_CachePic("gfx/bmmana.lmp"));
@@ -449,21 +439,11 @@ static void DrawFullScreenInfo(void)
 
 	maxMana = (int)cl.v.max_mana;
 	// Blue mana
-	mana = (int)cl.v.bluemana;
-	if (mana < 0)
-		mana = 0;
-	else if (mana > maxMana)
-		mana = maxMana;
-	sprintf(tempStr, "%03d", mana);
+	CL_HudMana (tempStr, (int)cl.v.bluemana, maxMana);
 	Sbar_DrawSmallString(10, y+6, tempStr);
 
 	// Green mana
-	mana = (int)cl.v.greenmana;
-	if (mana < 0)
-		mana = 0;
-	else if (mana > maxMana)
-		mana = maxMana;
-	sprintf(tempStr, "%03d", mana);
+	CL_HudMana (tempStr, (int)cl.v.greenmana, maxMana);
 	Sbar_DrawSmallString(10, y+18+6, tempStr);
 
 	// HP
@@ -514,27 +494,27 @@ static void DrawLowerBar(void)
 	Sbar_DrawSmallString(11, 48, game_classes[playerClass-1].name);
 
 	Sbar_DrawSmallString(11, 58, "int");
-	sprintf(tempStr, "%02d", (int)cl.v.intelligence);
+	CL_HudStat (tempStr, (int)cl.v.intelligence, 2);
 	Sbar_DrawSmallString(33, 58, tempStr);
 
 	Sbar_DrawSmallString(11, 64, "wis");
-	sprintf(tempStr, "%02d", (int)cl.v.wisdom);
+	CL_HudStat (tempStr, (int)cl.v.wisdom, 2);
 	Sbar_DrawSmallString(33, 64, tempStr);
 
 	Sbar_DrawSmallString(11, 70, "dex");
-	sprintf(tempStr, "%02d", (int)cl.v.dexterity);
+	CL_HudStat (tempStr, (int)cl.v.dexterity, 2);
 	Sbar_DrawSmallString(33, 70, tempStr);
 
 	Sbar_DrawSmallString(58, 58, "str");
-	sprintf(tempStr, "%02d", (int)cl.v.strength);
+	CL_HudStat (tempStr, (int)cl.v.strength, 2);
 	Sbar_DrawSmallString(80, 58, tempStr);
 
 	Sbar_DrawSmallString(58, 64, "lvl");
-	sprintf(tempStr, "%02d", (int)cl.v.level);
+	CL_HudStat (tempStr, (int)cl.v.level, 2);
 	Sbar_DrawSmallString(80, 64, tempStr);
 
 	Sbar_DrawSmallString(58, 70, "exp");
-	sprintf(tempStr, "%06d", (int)cl.v.experience);
+	CL_HudStat (tempStr, (int)cl.v.experience, 6);
 	Sbar_DrawSmallString(80, 70, tempStr);
 
 	// Abilities
