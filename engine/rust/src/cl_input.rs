@@ -28,16 +28,16 @@ extern "C" {
 }
 
 use crate::libc_ffi::{CON_Printf, NET_CanSendMessage};
+#[cfg(not(feature = "engine_storage"))]
+use crate::libc_ffi::CL_Disconnect;
+#[cfg(feature = "cl_entities_hw")]
+use crate::libc_ffi::HWCL_Active;
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     static CL_MoveFields: Fields;
     static cl_protocol: i32;
     fn NET_SendUnreliableMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
     fn NET_SendMessage(socket: *mut u8, data: *mut SizeBufC) -> i32;
-    #[cfg(not(feature = "engine_storage"))]
-    fn CL_Disconnect();
-    #[cfg(feature = "cl_entities_hw")]
-    fn HWCL_Active() -> i32;
     #[cfg(feature = "cl_entities_hw")]
     fn Host_TryHWMove(cmd: *const UserCommand, buttons: i32, edges: i32, impulse: i32) -> i32;
 }
