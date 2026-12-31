@@ -4983,9 +4983,8 @@ unsafe fn reset_client() -> crate::vm_callback::VmResult<()> {
     {
         extern "C" {
             fn Host_WriteConfiguration(name: *const c_char);
-            fn Host_ShutdownServer(crash: c_int);
         }
-        use crate::libc_ffi::Host_ClearMemory;
+        use crate::libc_ffi::{Host_ClearMemory, Host_ShutdownServer};
         // SAFETY: The standalone host supplies the same callbacks. Invoke
         // each fallible callback separately without borrowing host globals.
         unsafe {

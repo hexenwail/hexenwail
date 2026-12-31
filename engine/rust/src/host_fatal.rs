@@ -28,9 +28,7 @@ mod fatal {
 /// survives shutdown. The platform error handler must never return.
 #[no_mangle]
 pub unsafe extern "C" fn Host_DedicatedError(message: *const c_char) -> ! {
-    extern "C" {
-        fn Host_ShutdownServer(crash: c_int);
-    }
+    use crate::libc_ffi::Host_ShutdownServer;
     use crate::libc_ffi::{CON_Printf, Sys_Error};
     if !fatal::enter() {
         // SAFETY: a literal with no arguments; bypass recursive teardown.

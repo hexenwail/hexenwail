@@ -313,6 +313,7 @@ pub(crate) mod libc_ffi {
         pub fn Host_ClearMemory();
         pub fn Host_RecordError(message: *const c_char);
         pub fn SCR_SetLoadingStatus(fmt: *const c_char, ...);
+        pub fn Host_ShutdownServer(crash: c_int);
         pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
         pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn fscanf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;

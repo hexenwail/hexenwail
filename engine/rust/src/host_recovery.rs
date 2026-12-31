@@ -91,9 +91,7 @@ pub unsafe extern "C" fn Host_RecoverError(
         }
         #[cfg(not(feature = "engine_storage"))]
         {
-            extern "C" {
-                fn Host_ShutdownServer(crash: i32);
-            }
+            use crate::libc_ffi::Host_ShutdownServer;
             // SAFETY: the recorder's shutdown callback returns normally.
             unsafe { Host_ShutdownServer(0) };
         }
