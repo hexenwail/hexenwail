@@ -298,7 +298,6 @@ extern "C" {
     fn SvSpawnHw_TryBaselineEdict(n: c_int) -> *mut u8;
     #[cfg(feature = "vm_callbacks")]
     fn SvSpawnHw_TryWorld(name: *const c_char) -> *mut u8;
-    fn PR_GetString(num: c_int) -> *const c_char;
     fn Host_GetString(idx: c_int) -> *const c_char;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
     fn PR_LoadProgs();
@@ -312,7 +311,7 @@ extern "C" {
     #[cfg(not(feature = "vm_callbacks"))]
     fn ED_LoadFromFile(data: *const c_char);
 }
-use crate::libc_ffi::{CON_Printf, memset, q_snprintf, strcmp};
+use crate::libc_ffi::{CON_Printf, memset, PR_GetString, q_snprintf, strcmp};
 #[inline(always)]
 fn facts() -> &'static TargetFacts {
     // SAFETY: the linked C target provides an immutable, layout-matched

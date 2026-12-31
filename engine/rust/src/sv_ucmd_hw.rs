@@ -314,7 +314,6 @@ extern "C" {
     fn NUM_FOR_EDICT(e: *mut u8) -> c_int;
     fn EDICT_NUM(n: c_int) -> *mut u8;
     fn PR_SetEngineString(s: *const c_char) -> c_int;
-    fn PR_GetString(num: c_int) -> *const c_char;
     fn GetEdictFieldValue(ed: *mut u8, field: *const c_char) -> *mut c_float;
     fn SV_EndRedirect();
     #[cfg(not(feature = "world_link"))]
@@ -324,7 +323,7 @@ extern "C" {
     #[cfg(feature = "vm_callbacks")]
     fn SV_TrySendEffect(sb: *mut SizeBufC, idx: c_int) -> c_int;
 }
-use crate::libc_ffi::{abort, CON_Printf, va};
+use crate::libc_ffi::{abort, CON_Printf, PR_GetString, va};
 // Only this table is immutable. Its pointees are live C storage, not
 // references: callbacks may change host_client, sv_player and QC globals.
 #[inline(always)]
