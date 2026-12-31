@@ -19,9 +19,9 @@ pub(super) const GYRO: i32 = 2;
 use crate::cmd::{Cmd_Argc, Cmd_Argv};
 #[cfg(not(feature = "cmd"))]
 extern "C" {
-    fn Cmd_Argc() -> i32;
-    fn Cmd_Argv(i: i32) -> Text;
 }
+#[cfg(not(feature = "cmd"))]
+use crate::libc_ffi::{Cmd_Argc, Cmd_Argv};
 #[cfg(feature = "cvar")]
 use crate::cvar::Cvar_SetQuick;
 #[cfg(not(feature = "cvar"))]
