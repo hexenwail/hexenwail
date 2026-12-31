@@ -1191,6 +1191,8 @@ static void test_missing_world (void)
 
 static void test_walk_requests (void)
 {
+	int requested;
+
 	/* Inline brush models ("*3") and empty slots are never fetched. */
 	rec_reset ();
 	HWCL_CancelDownload ();
@@ -1272,6 +1274,14 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_sound_names[3], "misc/talk.wav", MAX_QPATH);
 	q_strlcpy (hwcl_sound_names[5], "misc/last.wav", MAX_QPATH);
 	hwcl_sound_count = 6;
+	cancel_request = 1;
+	file_probes = 0;
+	CHECK (HWCL_TryPrecacheDownloads (hwcl_sound_names, hwcl_sound_count, hwcl_dl_sound,
+			&hwcl_transfer, &hwcl_netchan.message, &requested) == 3 && !requested &&
+			!file_probes && hwcl_transfer.cursor == 2 && !command_count (NULL),
+		"cancelled sound refusal advanced to a later row");
+	cancel_request = 0;
+	HWCL_CancelDownload ();
 	stub_fs_fileexists = 0;
 	HWCL_SoundNextDownload ();
 	CHECK (console_said ("Refusing to download unsafe path sound/"),

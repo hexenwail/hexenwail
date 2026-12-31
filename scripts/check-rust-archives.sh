@@ -198,7 +198,7 @@ for target in hexenwail h2ded hwsv; do
                        HWCL_TryNextCommand HWCL_TrySignonCommand HWCL_ResetPrecache HWCL_TryPrecacheList HWCL_ReadMoveVar \
                        HWCL_TryStepChunk \
                        HWCL_RetireDownload \
-                       HWCL_TryCheckDownload HWCL_NextPrecacheFile HWCL_NextSkinFile HWCL_DownloadBlock HWCL_TryDownloadProgress \
+                       HWCL_TryCheckDownload HWCL_TryPrecacheDownloads HWCL_NextSkinFile HWCL_DownloadBlock HWCL_TryDownloadProgress \
                        HWCL_TryDownloadFailure HWCL_TryFinishDownload \
                        HWCL_TryServerSignon HWCL_TryFinishSignon HWCL_ParseMuzzleFlash \
                        HWCL_ClearTEntMapState HWCL_NextExplosion HWCL_FinishExplosion \

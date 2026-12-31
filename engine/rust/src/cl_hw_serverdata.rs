@@ -223,32 +223,40 @@ pub(crate) unsafe fn next_precache(
 }
 
 /// # Safety
-/// `names` contains `count` terminated MAX_QPATH rows. The cursor and
-/// sound path scratch are exclusive. C consumes the result before resuming.
+/// The finalized table holds `count` terminated rows throughout the walk.
+/// The client owns disjoint transfer, reliable queue and result storage.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_NextPrecacheFile(
-    names: *const [c_char; 64], count: c_int, list: DownloadList, file: &mut Transfer,
-    sound: &mut core::mem::MaybeUninit<[u8; 70]>,
-) -> *const c_char {
-    file.list = list;
-    // SAFETY: the transfer owns the cursor and the finalized name table.
-    while let Some((_, name)) = unsafe { next_precache(names, count, &mut file.cursor) } {
-        if list == DownloadList::Model {
+pub unsafe extern "C" fn HWCL_TryPrecacheDownloads(
+    names: *const [c_char; 64], count: c_int, list: DownloadList, file: *mut Transfer,
+    message: *mut crate::sizebuf::SizeBufC, requested: *mut c_int,
+) -> c_int {
+    let mut sound = core::mem::MaybeUninit::<[u8; 70]>::uninit();
+    // SAFETY: the cursor borrow ends before lookup or any host callback.
+    unsafe {
+        (*file).list = list;
+        *requested = 0;
+    }
+    while let Some((_, name)) = unsafe { next_precache(names, count, &mut (*file).cursor) } {
+        let path = if list == DownloadList::Model {
             // Inline brushes are loaded from the BSP, never downloaded.
             if unsafe { *name } == b'*' as c_char { continue; }
-            return name;
-        }
-        // Preserve the full prefixed name: the path policy must reject
-        // overlong requests rather than opening a truncated sibling.
-        let dst = sound.as_mut_ptr().cast::<u8>();
-        // SAFETY: The two disjoint writes fill the entire 70-byte scratch row.
-        unsafe {
-            core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
-            core::ptr::copy_nonoverlapping(name.cast(), dst.add(6), 64);
-        }
-        return dst.cast();
+            name
+        } else {
+            // Keep the full prefixed row so overlong names are rejected,
+            // never truncated to a different file.
+            let dst = sound.as_mut_ptr().cast::<u8>();
+            // SAFETY: disjoint writes fill all 70 bytes, including the row NUL.
+            unsafe {
+                core::ptr::copy_nonoverlapping(b"sound/".as_ptr(), dst, 6);
+                core::ptr::copy_nonoverlapping(name.cast(), dst.add(6), 64);
+            }
+            dst.cast()
+        };
+        // SAFETY: both paths stay live through synchronous validation and submission.
+        let result = unsafe { HWCL_TryCheckDownload(path, file, message, requested) };
+        if result != 0 || unsafe { *requested } != 0 { return result; }
     }
-    core::ptr::null()
+    0
 }
 
 /// # Safety

@@ -104,23 +104,18 @@ static qboolean HWCL_CheckOrDownloadFile (const char *filename)
 	return !requested;
 }
 
-extern const char *HWCL_NextPrecacheFile (const char names[][MAX_QPATH], int count,
-		hwcl_dltype_t type, hwcl_transfer_t *transfer, char *sound);
+extern int HWCL_TryPrecacheDownloads (const char names[][MAX_QPATH], int count,
+		hwcl_dltype_t type, hwcl_transfer_t *transfer, sizebuf_t *message, int *requested);
 
-/* Yield to the filesystem only after the cursor has advanced past the file. */
 static qboolean HWCL_StartNextPrecacheFile (hwcl_dltype_t type)
 {
-	char sound[MAX_QPATH + sizeof("sound/") - 1];
-	const char *name;
+	int requested;
 	qboolean models = type == hwcl_dl_model;
 
-	while ((name = HWCL_NextPrecacheFile (models ? hwcl_model_names : hwcl_sound_names,
-			models ? hwcl_model_count : hwcl_sound_count, type, &hwcl_transfer, sound)))
-	{
-		if (!HWCL_CheckOrDownloadFile (name))
-			return true;
-	}
-	return false;
+	Host_Propagate (HWCL_TryPrecacheDownloads (models ? hwcl_model_names : hwcl_sound_names,
+			models ? hwcl_model_count : hwcl_sound_count, type, &hwcl_transfer,
+			&hwcl_netchan.message, &requested));
+	return requested;
 }
 
 typedef enum {
