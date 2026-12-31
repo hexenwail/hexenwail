@@ -215,26 +215,22 @@ static void HWCL_FinishSignon (void)
 _Static_assert (MAX_QPATH == 64 && MAX_MODELS == 2048 && MAX_SOUNDS == 1024,
 		"Rust precache table layout");
 
-static void HWCL_ParsePrecacheList (qboolean models)
-{
-	static const hwcl_precache_list_t lists[] = {
-		{hwcl_sound_names, MAX_SOUNDS, &hwcl_sound_count},
-		{hwcl_model_names, MAX_MODELS, &hwcl_model_count}
-	};
-	int completed;
-	Host_Propagate (HWCL_TryPrecacheList (lists, models, hwcl_protocol,
-			&hwcl_packed_models_dirty, hwcl_servercount, &hwcl_netchan.message, &completed));
+static const hwcl_precache_list_t hwcl_lists[] = {
+	{hwcl_sound_names, MAX_SOUNDS, &hwcl_sound_count},
+	{hwcl_model_names, MAX_MODELS, &hwcl_model_count}
+};
+static int hwcl_list_end;
 
+static void HWCL_FinishPrecacheList (qboolean models, int completed)
+{
 	if (completed < 0)
 	{
 		HWCL_Disconnect ();
 		return;
 	}
-	if (!completed)
-		return;
 
 	HWCL_CancelDownload ();
-	*lists[models].count = completed;
+	*hwcl_lists[models].count = completed;
 	if (models)
 		HWCL_ModelNextDownload ();
 	else
@@ -509,6 +505,9 @@ typedef struct {
 	const int *trace, *outgoing;
 	float snap;
 	sizebuf_t *reliable;
+	const hwcl_precache_list_t *lists;
+	const int *protocol, *servercount;
+	int *models_dirty, *list_end;
 } hwcl_command_fields_t;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
@@ -523,7 +522,8 @@ static const hwcl_command_fields_t hwcl_command_fields = {
 	hwcl_server_state.players, &hwcl_playernum, &hwcl_local, &hwcl_pred,
 	&hwcl_netchan.incoming_acknowledged, &hwcl_result.oldbuttons, &realtime, &hwcl_teleport_until,
 	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST,
-	&hwcl_netchan.message
+	&hwcl_netchan.message, hwcl_lists, &hwcl_protocol, &hwcl_servercount,
+	&hwcl_packed_models_dirty, &hwcl_list_end
 };
 
 static int HWCL_NextServerCommand (int size)
@@ -582,10 +582,8 @@ static void HWCL_ParseServerMessage (void)
 				return;
 			break;
 		case HW_SVC_SOUNDLIST:
-			HWCL_ParsePrecacheList (false);
-			break;
 		case HW_SVC_MODELLIST:
-			HWCL_ParsePrecacheList (true);
+			HWCL_FinishPrecacheList (command == HW_SVC_MODELLIST, hwcl_list_end);
 			break;
 		case HWCL_SKINS:
 			HWCL_SkinNextDownload ();

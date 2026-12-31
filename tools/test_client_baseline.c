@@ -867,7 +867,7 @@ static void hw_skipped_presentation (void)
 		/* Other batched services have their own stateful packet tests. */
 		switch (service) {
 		case 1: case 3: case 5: case 9: case 10: case 12: case 14: case 22: case 34: case 35:
-		case 37: case 38: case 40: case 42: case 43: case 47: case 48: case 49: case 50:
+		case 37: case 38: case 40: case 42: case 43: case 45: case 46: case 47: case 48: case 49: case 50:
 		case 53: case 56: case 57: case 58: case 67: case 74:
 			continue;
 		}
@@ -2423,10 +2423,10 @@ static void precache_lists (void)
 	char models[4][MAX_QPATH] = {"reserved", "", "", "guard"};
 	int sounds_count = 1, models_count = 1, end;
 	const hwcl_precache_list_t lists[] = {{names, 3, &sounds_count}, {models, 3, &models_count}};
-	byte legacy[] = {'a', 0, 'b', 0, 'c', 0, 0, svc_nop};
-	byte chunk[] = {1, 0, 0, 0, 'x', 0, 0, 9, 0, 0, 0, svc_nop};
-	byte full[] = {2, 0, 0, 0, 'z', 0, 0, 0, 0, 0, 0, svc_nop};
-	byte invalid[][4] = {{3, 0, 0, 0}, {255, 255, 255, 255}, {255, 255, 255, 127}};
+	byte legacy[] = {HW_SVC_SOUNDLIST, 'a', 0, 'b', 0, 'c', 0, 0, svc_nop};
+	byte chunk[] = {HW_SVC_SOUNDLIST, 1, 0, 0, 0, 'x', 0, 0, 9, 0, 0, 0, HW_SVC_SERVERDATA};
+	byte full[] = {HW_SVC_MODELLIST, 2, 0, 0, 0, 'z', 0, 0, 0, 0, 0, 0, svc_nop};
+	byte invalid[][5] = {{45, 3, 0, 0, 0}, {45, 255, 255, 255, 255}, {45, 255, 255, 255, 127}};
 	byte longname[MAX_QPATH + 5];
 	int dirty = 0;
 
@@ -2450,42 +2450,59 @@ static void precache_lists (void)
 	queue.cursize = 0;
 	dirty = 0;
 
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	int protocol = 25, server = 7, command;
+	fields.lists = lists;
+	fields.protocol = &protocol;
+	fields.servercount = &server;
+	fields.models_dirty = &dirty;
+	fields.list_end = &end;
+	fields.reliable = &queue;
 	packet_begin (legacy, sizeof(legacy));
-	assert (!HWCL_TryPrecacheList (lists, false, 25, &dirty, 7, &queue, &end) && end == 3 && !dirty);
+	assert (!HWCL_TryNextCommand (sizeof(legacy), &fields, &command));
+	assert (command == HW_SVC_SOUNDLIST && end == 3 && sounds_count == 1 && !dirty);
 	assert (!queue.cursize && !strcmp(names[1], "a") && !strcmp(names[2], "b") && MSG_ReadByte () == svc_nop);
+	protocol = 26;
 	packet_begin (chunk, sizeof(chunk));
-	assert (!HWCL_TryPrecacheList (lists, false, 26, &dirty, 7, &queue, &end) && !end && !dirty);
-	assert (!strcmp(names[2], "x") && MSG_ReadByte () == svc_nop);
+	assert (!HWCL_TryNextCommand (sizeof(chunk), &fields, &command));
+	assert (command == HW_SVC_SERVERDATA && !end && !dirty && !strcmp(names[2], "x"));
+	server = 42;
+	chunk[0] = HW_SVC_MODELLIST;
 	packet_begin (chunk, sizeof(chunk));
-	assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 42, &queue, &end) && !end);
+	assert (!HWCL_TryNextCommand (sizeof(chunk), &fields, &command));
+	assert (command == HW_SVC_SERVERDATA && !end && msg_readcount == sizeof(chunk));
 	static const byte requests[] = "\004soundlist 7 9\0\004modellist 42 9";
 	assert (queue.cursize == sizeof(requests) && !memcmp (data, requests, sizeof(requests)));
-	assert (dirty && MSG_ReadByte () == svc_nop);
+	assert (dirty && !msg_badread);
+	server = 7;
 	queue.cursize = 0;
 	dirty = 0;
 	packet_begin (full, sizeof(full));
-	assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 7, &queue, &end) && end == 3);
+	assert (!HWCL_TryNextCommand (sizeof(full), &fields, &command));
+	assert (command == HW_SVC_MODELLIST && end == 3 && models_count == 1);
 	assert (dirty && !queue.cursize && !strcmp(models[2], "x") && MSG_ReadByte () == svc_nop);
 	assert (!strcmp (models[3], "guard") && !models[1][0]);
 	dirty = 0;
 	for (int i = 0; i < 3; i++)
 	{
-		packet_begin (invalid[i], 4);
-		assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 7, &queue, &end) && end == -1);
+		packet_begin (invalid[i], sizeof(invalid[i]));
+		assert (!HWCL_TryNextCommand (sizeof(invalid[i]), &fields, &command));
+		assert (command == HW_SVC_MODELLIST && end == -1);
 		assert (!strcmp (diagnostic, "HexenWorld model list offset out of range.\n"));
 		assert (!dirty && !queue.cursize);
 	}
 	cancel_print = 1;
 	end = 0;
-	packet_begin (invalid[0], 4);
-	assert (HWCL_TryPrecacheList (lists, false, 26, &dirty, 7, &queue, &end) == 3);
-	assert (!end && !dirty && !queue.cursize && msg_readcount == 4);
+	invalid[0][0] = HW_SVC_SOUNDLIST;
+	packet_begin (invalid[0], sizeof(invalid[0]));
+	assert (HWCL_TryNextCommand (sizeof(invalid[0]), &fields, &command) == 3);
+	assert (command == -1 && !end && !dirty && !queue.cursize && msg_readcount == sizeof(invalid[0]));
 	cancel_print = 0;
-	for (int len = 4; len < 11; len++)
+	for (int len = 5; len < 12; len++)
 	{
 		packet_begin (chunk, len);
 		dirty = 0;
-		assert (!HWCL_TryPrecacheList (lists, true, 26, &dirty, 7, &queue, &end) && !end);
+		assert (!HWCL_TryNextCommand (len, &fields, &command) && command == -1 && !end);
 		assert (msg_badread && dirty && !queue.cursize);
 	}
 	memset (longname, 'p', sizeof(longname));

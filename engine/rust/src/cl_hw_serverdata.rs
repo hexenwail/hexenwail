@@ -513,6 +513,11 @@ pub struct CommandFields {
     outgoing: *const c_int,
     snap: f32,
     reliable: *mut crate::sizebuf::SizeBufC,
+    lists: *const [PrecacheList; 2],
+    protocol: *const c_int,
+    servercount: *const c_int,
+    models_dirty: *mut c_int,
+    list_end: *mut c_int,
 }
 
 /// Publish the next unconsumed handler opcode or -1 on EOF/error. A failed
@@ -582,6 +587,19 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 }
                 43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
                 44 => (*settings).chokecount = MSG_ReadByte(),
+                command @ (45 | 46) => {
+                    let status = HWCL_TryPrecacheList(
+                        &*fields.lists, (command == 45) as c_int, *fields.protocol,
+                        fields.models_dirty, *fields.servercount, fields.reliable, fields.list_end,
+                    );
+                    if status != 0 { return status; }
+                    // Continuations are already queued. C must cancel any active
+                    // download before publishing a new count, or disconnect on error.
+                    if *fields.list_end != 0 {
+                        *next = command;
+                        return 0;
+                    }
+                }
                 command @ (47 | 48) => crate::cl_entities_hw::HWCL_ReadPacketEntities(
                     &mut *fields.entities, &*fields.baselines, &mut *fields.entity_sequence,
                     *fields.incoming_sequence, (command == 48) as c_int, &mut *fields.clock, *fields.now,
