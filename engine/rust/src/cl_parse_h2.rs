@@ -93,6 +93,33 @@ pub(crate) struct Score {
     player_class: f32,
 }
 
+/// # Safety
+/// The client thread owns the scoreboard and supplies 32 writable, disjoint
+/// slot indices. Only the returned prefix is initialized.
+#[no_mangle]
+pub unsafe extern "C" fn CL_SortFrags(order: *mut i32) -> i32 {
+    // SAFETY: no callback can replace the allocation during this scan.
+    let (scores, count) = unsafe { (*F.scores, *F.maxclients) };
+    if scores.is_null() || count <= 0 { return 0; }
+    // SAFETY: signon allocated one initialized score per live slot.
+    let scores = unsafe { core::slice::from_raw_parts(scores, count.min(32) as usize) };
+    let mut used = 0;
+    for (slot, score) in scores.iter().enumerate() {
+        if score.name[0] == 0 { continue; }
+        // SAFETY: only previous insertions are readable. Insert after tied
+        // players so they retain slot order, including at either int limit.
+        let ranked = unsafe { core::slice::from_raw_parts(order, used) };
+        let pos = ranked.partition_point(|&i| scores[i as usize].frags >= score.frags);
+        // SAFETY: used <= slot < 32. The suffix shift may overlap.
+        unsafe {
+            ptr::copy(order.add(pos), order.add(pos + 1), used - pos);
+            order.add(pos).write(slot as i32);
+        }
+        used += 1;
+    }
+    used as i32
+}
+
 // Only the engine thread changes the scoreboard allocation. Resolve the
 // slot again after a host callback rather than retaining a score borrow.
 /// # Safety
