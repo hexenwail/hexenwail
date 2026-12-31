@@ -3305,6 +3305,24 @@ macro_rules! report {
     }};
 }
 
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+pub(crate) fn unknown_tent(wire: i32) -> i32 {
+    report!(Host_TryPacketDebug, c"HexenWorld temp entity %d is not a HexenWorld type\n", wire);
+    -1 // Unknown payload width: stop without consuming the next byte.
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+pub(crate) fn tent_size_warning(wire: i32, consumed: i32, size: i32) -> i32 {
+    report!(Host_TryPacketDebug, c"HexenWorld temp entity %d read %d bytes, expected %d\n", wire, consumed, size);
+    0
+}
+
+#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
+pub(crate) fn tent_trace(wire: i32, allocs: i32, streams: i32) -> i32 {
+    report!(Host_TryPacketDebug, c"HW tent %d: alloc'd %d, streams %d\n", wire, allocs, streams);
+    0
+}
+
 #[cfg(feature = "cl_entities_hw")]
 unsafe fn unknown_hw_service(command: i32) -> i32 {
     report!(Host_TryPacketDebug, c"HexenWorld server message %d awaits state adapter.\n", command);

@@ -144,18 +144,6 @@ pub(crate) fn sunstaff_trail(source: &mut Vec3, dest: &Vec3) {
     unsafe { R_SunStaffTrail(source, dest) };
 }
 
-#[cfg(all(feature = "cl_hw_serverdata", feature = "cl_entities"))]
-#[repr(C)]
-struct TentResult {
-    wire: i32,
-    route: i32,
-    status: i32,
-    size: i32,
-    consumed: i32,
-    allocs: i32,
-    streams: i32,
-}
-
 /// # Safety
 /// Own the active MSG cursor and live client callbacks, including H2 effect
 /// storage for shared types. Host exits must wait until this frame returns.
@@ -168,59 +156,60 @@ unsafe extern "C" fn try_parse_temp_entity<'a>(
     vectors: extern "C" fn(&mut Vec3, &mut Vec3, &mut Vec3, &mut Vec3),
     light: extern "C" fn(i32) -> &'a mut crate::cl_entities::Light,
     empty: extern "C" fn(&mut Vec3) -> i32,
-    muzzle: MuzzleShot,
-) -> TentResult {
+    muzzle: MuzzleShot, developer: i32,
+) -> i32 {
     use crate::msg_io::msg_readcount;
     // SAFETY: one reader at a time owns the packet. No cursor borrow spans
     // callbacks. A cancelled host call must not trigger further reads.
     unsafe {
         let wire = byte();
         let TentPlan { route, size } = tent_route(wire, world);
-        let mut result = TentResult {
-            wire, route, size, status: 0, consumed: 0, allocs: 0, streams: 0,
-        };
-        if msg_badread != 0 {
-            result.wire = -1;
-            result.route = TentPlan::UNKNOWN;
-            return result;
-        }
+        if msg_badread != 0 { return -1; }
         match route {
-            TentPlan::IMPACT => result.status = try_read_impact(wire),
-            TentPlan::BEAM => result.status = try_read_beam(wire, world, draw, now),
+            TentPlan::IMPACT => try_read_impact(wire),
+            TentPlan::BEAM => try_read_beam(wire, world, draw, now),
             TentPlan::TABLE | TentPlan::SKIP => {
+                let start = msg_readcount;
+                let trace = route == TentPlan::TABLE && developer >= 2;
+                let before = trace.then(|| (TENT_ALLOCS, TENT_STREAMS));
                 if route == TentPlan::TABLE {
-                    let start = msg_readcount;
-                    let (allocs, streams) = (TENT_ALLOCS, TENT_STREAMS);
-                    result.status = try_read_fixed_effect(wire, now, dt, unit, skin_count,
+                    let status = try_read_fixed_effect(wire, now, dt, unit, skin_count,
                         draw, normalize, sincos, vectors, light, empty, muzzle);
-                    if result.status != 0 { return result; }
-                    result.consumed = msg_readcount - start;
-                    // Lifetime totals can wrap; the developer trace reports one packet.
-                    result.allocs = TENT_ALLOCS.wrapping_sub(allocs);
-                    result.streams = TENT_STREAMS.wrapping_sub(streams);
+                    if status != 0 { return status; }
                 }
+                let consumed = msg_readcount - start;
                 // Drain pre-world payloads and any unread fixed tail. Never
                 // consume a partial field after a failed scalar read.
-                for _ in result.consumed..size {
+                for _ in consumed..size {
                     if msg_badread != 0 { break; }
                     byte();
                 }
+                if route == TentPlan::TABLE && consumed != size && msg_badread == 0 {
+                    let status = crate::cl_parse_h2::tent_size_warning(wire, consumed, size);
+                    if status != 0 { return status; }
+                }
+                if let Some((allocs, streams)) = before {
+                    // Lifetime counters may wrap within a single record.
+                    return crate::cl_parse_h2::tent_trace(wire, TENT_ALLOCS.wrapping_sub(allocs),
+                        TENT_STREAMS.wrapping_sub(streams));
+                }
+                0
             }
-            TentPlan::UNKNOWN => (), // No known payload boundary.
+            TentPlan::UNKNOWN => crate::cl_parse_h2::unknown_tent(wire),
             h2 => {
                 // Only identical layouts reach here, already mapped to H2 ids.
                 #[cfg(feature = "engine_storage")]
                 {
-                    result.status = i32::from(live::dispatch(h2).is_err());
+                    i32::from(live::dispatch(h2).is_err())
                 }
                 // Replay owns the same MSG cursor but no live H2 renderer.
                 #[cfg(not(feature = "engine_storage"))]
                 {
                     decode(h2, &mut Effect::default());
+                    0
                 }
             }
         }
-        result
     }
 }
 
