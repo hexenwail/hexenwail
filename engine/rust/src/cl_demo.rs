@@ -16,7 +16,7 @@ use crate::quakefs::{FS_fclose, FS_fgetc, FS_fread, FS_fseek, FS_ftell, FS_MakeP
 use crate::quakestore::{Path, PATH_MAX};
 use crate::vm_callback::invoke;
 use crate::sizebuf::SizeBufC;
-use crate::libc_ffi::{CON_Printf, Sys_Error, Sys_fopen};
+use crate::libc_ffi::{CON_Printf, Key_GetDest, Sys_Error, Sys_fopen};
 use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 use core::mem::MaybeUninit;
 use core::{ptr, slice};
@@ -38,7 +38,6 @@ extern "C" {
     static mut realtime: f64;
     static mut net_message: SizeBufC;
     static mut host_frametime: f64;
-    fn Key_GetDest() -> c_int;
     fn Key_IsDown(key: c_int) -> c_int;
     fn NET_GetMessage(socket: *mut c_void) -> c_int;
     #[cfg(not(feature = "engine_storage"))]

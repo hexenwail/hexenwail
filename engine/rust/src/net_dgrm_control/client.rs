@@ -84,7 +84,6 @@ extern "C" {
     static mut hostCacheCount: c_int;
     static mut hostcache: [HostCache; HOST_CACHE_SIZE];
     static mut net_connect_no_response: c_int;
-    fn Key_SetDest(dest: c_int);
     static mut m_state: c_int;
     static mut m_return_state: c_int;
     static mut m_return_onerror: c_int;
@@ -94,7 +93,7 @@ extern "C" {
     fn SCR_SetLoadingRetry(fmt: *const c_char, ...);
     fn SCR_LoadingTick();
 }
-use crate::libc_ffi::Sys_Error;
+use crate::libc_ffi::{Key_SetDest, Sys_Error};
 
 static mut MY_DRIVER: c_int = 0;
 
