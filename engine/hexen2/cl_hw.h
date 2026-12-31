@@ -16,10 +16,10 @@ void M_HW_RememberServer (const char *address);
 extern cvar_t hw_spectator;
 
 void HWCL_Init (void);
-/* Match SignonAction in cl_hw_serverdata.rs. Forward and spawn already
- * queued their commands; only the remaining local actions need dispatch. */
+/* Match SignonAction in cl_hw_serverdata.rs. Lifecycle actions yielded
+ * by the packet reader must not collide with any byte on the wire. */
 typedef enum {
-	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS, HWCL_CHANGING, HWCL_RECONNECT
+	HWCL_IGNORE, HWCL_FORWARD, HWCL_SPAWN, HWCL_SKINS = 256, HWCL_CHANGING, HWCL_RECONNECT
 } hwcl_signon_action_t;
 int HWCL_TrySignonCommand (sizebuf_t *message, hwcl_signon_action_t *action);
 void HWCL_ResetPrecache (char models[MAX_MODELS][MAX_QPATH], char sounds[MAX_SOUNDS][MAX_QPATH],
@@ -40,10 +40,12 @@ typedef struct {
 	char gamedir[MAX_QPATH], levelname[1024];
 	int player, spectator;
 } hwcl_serverdata_t;
-/* Header status: 0 unsupported protocol, -1 invalid directory, 1 ready to mount.
- * After the player read, msg_badread rejects incomplete serverdata. */
-int HWCL_TryReadServerHeader (hwcl_serverdata_t *data, int *protocol, int *servercount, int *status);
-int HWCL_TryReadServerPlayer (hwcl_serverdata_t *data, int protocol);
+/* Mount receives NULL for an incomplete or overlong directory. Status is
+ * zero for unsupported protocols; msg_badread rejects partial player data. */
+int HWCL_TryReadServerData (hwcl_serverdata_t *data, int *protocol, int *servercount,
+		int (*mount_dir)(const char *), int *status);
+int HWCL_ParseServerData (const hwcl_serverdata_t *data);
+int Host_TryHWLevel (const hwcl_serverdata_t *data, int *requested_class);
 void HWCL_ReadMoveVar (int service);
 typedef struct {
 	double started, sent;

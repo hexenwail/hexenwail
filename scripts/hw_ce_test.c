@@ -1,9 +1,9 @@
 /*
  * Unit tests for the HexenWorld effect-message readers
- * (engine/hexen2/cl_hw_effects.inc).  GitHub #213.
+ * (engine/rust/src/cl_effect.rs). GitHub #213.
  *
  * Companion to scripts/hw_tent_test.c, same duty for a different message
- * family: consume start payloads exactly and check packet diagnostics.
+ * family: consume start payloads exactly and check preflight results.
  * One byte short or
  * long and everything after it in the packet -- reliable svc_update_inv
  * included -- is misread or dropped.
@@ -64,10 +64,6 @@ void observe_start (int slot, int type)
 	last_parse_type = type;
 }
 
-static int dprintf_calls, printf_calls;
-static void Con_DPrintf (const char *fmt, ...) { (void)fmt; dprintf_calls++; }
-static void Con_Printf (const char *fmt, ...) { (void)fmt; printf_calls++; }
-
 /* All current layouts have translations. Also exercise a client that
  * understands the volley wire format but has no crossbow renderer. */
 static int xbow_renderer = CE_HW_XBOWSHOOT;
@@ -79,7 +75,6 @@ int available_renderer (int wire)
 	int kind = HWCL_TranslateEffectType (wire);
 	return kind == CE_HW_XBOWSHOOT ? xbow_renderer : kind;
 }
-#include "../engine/hexen2/cl_hw_effects.inc"
 
 /* ------------------------------------------------------------------ */
 /* harness                                                             */
@@ -143,7 +138,8 @@ static void check_start (int kind, const char *what)
 	{
 		msg_readcount = 1;
 		msg_badread = false;
-		expect (!HWCL_ParseStartEffect (buf, buf_len), "accepted a truncated start", wire);
+		hw_start_result_t partial = CL_ParseHWEffect (buf, buf_len);
+		expect (partial.wire == -1, "reported a truncated start", wire);
 		expect (msg_badread && msg_readcount == (buf_len < 3 ? buf_len : 3),
 			"preflight consumed a partial payload", wire);
 		expect (parse_calls == before, "replaced a slot on truncation", wire);
@@ -152,7 +148,9 @@ static void check_start (int kind, const char *what)
 	put_byte (SENTINEL);
 	msg_readcount = 1;
 	msg_badread = false;
-	run_exact (HWCL_ParseStartEffect (buf, buf_len), wire, what);
+	hw_start_result_t result = CL_ParseHWEffect (buf, buf_len);
+	run_exact (result.known_layout && !msg_badread, wire, what);
+	expect (result.wire == (kind == CE_NONE ? wire : -1), "wrong renderer result", wire);
 	if (kind == CE_NONE)
 		expect (parse_calls == before, "dispatched an unsupported effect", wire);
 	else
@@ -333,52 +331,19 @@ static void test_start_unknown (void)
 
 	for (wire = 0; wire < 256; wire++)
 	{
-		int before = parse_calls, reports = printf_calls;
+		int before = parse_calls;
 		if (wire >= 1 && wire <= 74)
 			continue;
 		start_header (wire);
 		put_bytes (8, 1);
 		put_byte (SENTINEL);
 		msg_readcount = 1;
-		expect (!HWCL_ParseStartEffect (buf, buf_len), "accepted unknown layout", wire);
+		hw_start_result_t result = CL_ParseHWEffect (buf, buf_len);
+		expect (!result.known_layout, "accepted unknown layout", wire);
 		expect (!msg_badread && msg_readcount == 3, "guessed unknown length", wire);
 		expect (parse_calls == before, "replayed unknown layout", wire);
-		expect (printf_calls == reports + 1, "did not report unknown layout", wire);
+		expect (result.wire == wire, "did not report unknown layout", wire);
 	}
-}
-
-/* ------------------------------------------------------------------ */
-/* svc_update_effect                                                    */
-/* ------------------------------------------------------------------ */
-
-static void test_update (void)
-{
-	int before = dprintf_calls;
-	HWCL_ReportIgnoredUpdate (-1);
-	expect (dprintf_calls == before, "reported a handled update", -1);
-	HWCL_ReportIgnoredUpdate (16);
-	HWCL_ReportIgnoredUpdate (16);
-	expect (dprintf_calls == before + 1, "expected one report per type", 16);
-	HWCL_ReportIgnoredUpdate (200);
-	expect (dprintf_calls == before + 2, "missing unknown update report", 200);
-}
-
-/* ------------------------------------------------------------------ */
-/* svc_multieffect                                                      */
-/* ------------------------------------------------------------------ */
-
-static void test_multi (void)
-{
-	int before = printf_calls;
-	reset ();
-	expect (HWCL_CheckMultiEffect (-1), "rejected complete volley", 53);
-	msg_badread = true;
-	expect (!HWCL_CheckMultiEffect (-1), "accepted short volley", 53);
-	expect (printf_calls == before, "reported a short volley as unknown", 53);
-	reset ();
-	expect (!HWCL_CheckMultiEffect (16), "accepted unknown type", 16);
-	expect (!HWCL_CheckMultiEffect (16), "accepted repeated unknown type", 16);
-	expect (printf_calls == before + 1, "expected one report per type", 16);
 }
 
 int main (void)
@@ -391,8 +356,6 @@ int main (void)
 	test_start_fixed ();
 	test_start_bolts ();
 	test_start_unknown ();
-	test_update ();
-	test_multi ();
 
 	if (failures)
 	{

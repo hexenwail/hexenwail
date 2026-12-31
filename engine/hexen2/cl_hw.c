@@ -16,8 +16,6 @@
 
 /* The Rust dispatcher maps HW wire IDs to the shared H2 readers. */
 _Static_assert (HW_PARTICLE_TYPES == 29, "Rust HW particle table layout");
-extern int HWCL_TryPresentation (int service, const byte map[HW_PARTICLE_TYPES]);
-extern int HWCL_TryInventory (int *movetype, float *hasted, double now, double *teleport_until);
 
 extern int HWCL_TryLoadSounds (const char names[][MAX_QPATH], int count);
 extern int HWCL_TryLoadModels (const char names[][MAX_QPATH], int count, int *missing);
@@ -33,22 +31,10 @@ _Static_assert(offsetof(client_static_t, demoplayback) == 4 + 2048 + 4 + 8 * (10
 /* Keep this protocol namespace separate from Hexen II's protocol.h, which is
  * already included through quakedef.h. */
 #define HW_SVC_DISCONNECT 2
-#define HW_SVC_STUFFTEXT 9
 #define HW_SVC_SERVERDATA 11
-#define HW_SVC_TEMP_ENTITY 23
-#define HW_SVC_MUZZLEFLASH 39
-#define HW_SVC_UPDATEUSERINFO 40
 #define HW_SVC_DOWNLOAD 41
-#define HW_SVC_PLAYERINFO 42
 #define HW_SVC_MODELLIST 45
 #define HW_SVC_SOUNDLIST 46
-#define HW_SVC_START_EFFECT 54
-#define HW_SVC_END_EFFECT 55
-#define HW_SVC_UPDATE_INV 58
-#define HW_SVC_TURN_EFFECT 62
-#define HW_SVC_UPDATE_EFFECT 63
-#define HW_SVC_MULTIEFFECT 64
-#define HW_SVC_UPDATEPCLASS 74
 typedef enum
 {
 	hwcl_disconnected,
@@ -111,11 +97,8 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
-extern int HWCL_TryInstallSignon (const hwcl_serverdata_t *data,
-		hwcl_player_presentation_t *players, int *server_view, int requested_class,
-		int protocol, int server, sizebuf_t *message);
-extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
-		int *levels);
+extern int HWCL_TryServerSignon (int *protocol, int *servercount, int (*mount_dir)(const char *),
+		hwcl_player_presentation_t *players, int *server_view, sizebuf_t *message, int *status);
 
 #include "cl_hw_predict.inc"
 
@@ -143,7 +126,7 @@ static hwcl_move_history_t hwcl_cmd_history;
 static qboolean hwcl_pmove_ready;
 static hwcl_pred_result_t hwcl_result;
 static hwcl_pred_flags_t hwcl_local = {.movetype = MOVETYPE_WALK, .hasted = 1.0f};
-/* Until then PM_AirMove ignores the move keys; see HWCL_ParseInventoryUpdate. */
+/* PM_AirMove ignores movement until the inventory teleport deadline. */
 static double hwcl_teleport_until;
 static char hwcl_model_names[MAX_MODELS][MAX_QPATH];
 static char hwcl_sound_names[MAX_SOUNDS][MAX_QPATH];
@@ -223,60 +206,51 @@ static void HWCL_FinishSignon (void)
 _Static_assert (MAX_QPATH == 64 && MAX_MODELS == 2048 && MAX_SOUNDS == 1024,
 		"Rust precache table layout");
 
-static void HWCL_ParsePrecacheList (qboolean models)
-{
-	static const hwcl_precache_list_t lists[] = {
-		{hwcl_sound_names, MAX_SOUNDS, &hwcl_sound_count},
-		{hwcl_model_names, MAX_MODELS, &hwcl_model_count}
-	};
-	int completed;
-	Host_Propagate (HWCL_TryPrecacheList (lists, models, hwcl_protocol,
-			&hwcl_packed_models_dirty, hwcl_servercount, &hwcl_netchan.message, &completed));
+static const hwcl_precache_list_t hwcl_lists[] = {
+	{hwcl_sound_names, MAX_SOUNDS, &hwcl_sound_count},
+	{hwcl_model_names, MAX_MODELS, &hwcl_model_count}
+};
+static int hwcl_list_end;
 
+static void HWCL_FinishPrecacheList (qboolean models, int completed)
+{
 	if (completed < 0)
 	{
 		HWCL_Disconnect ();
 		return;
 	}
-	if (!completed)
-		return;
 
 	HWCL_CancelDownload ();
-	*lists[models].count = completed;
+	*hwcl_lists[models].count = completed;
 	if (models)
 		HWCL_ModelNextDownload ();
 	else
 		HWCL_SoundNextDownload ();
 }
 
-static void HWCL_ParseServerData (void)
-{
-	hwcl_serverdata_t data;
-	int status;
+extern int Host_TryText (void (*callback)(const char *), const char *text);
 
-	/* A new level invalidates whatever list a download was walking. */
-	HWCL_CancelDownload ();
-	Host_Propagate (HWCL_TryReadServerHeader (&data, &hwcl_protocol, &hwcl_servercount, &status));
-	if (status == 0)
-	{
-		HWCL_Disconnect ();
-		return;
-	}
+static void HWCL_MountServerDirectory (const char *dir)
+{
 	hwcl_entity_sequence = -1;
 	memset (&hwcl_server_state, 0, sizeof(hwcl_server_state));
 	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
-	if (status < 0)
+	if (!dir)
 		Host_Error ("Invalid HexenWorld server game directory");
-	/* Unconditional, and never FS_Gamedir: this name came off the wire, and
-	 * FS_HWGamedir is the one path that validates it before mounting.  It
-	 * also rebuilds from the base searchpath every time, so a "-game <mod>"
-	 * launch gets its mod unwound and remounted above hw. */
-	if (!FS_HWGamedir (data.gamedir))
-		Host_Error ("Invalid HexenWorld server game directory: %s", data.gamedir);
-	Host_Propagate (HWCL_TryReadServerPlayer (&data, hwcl_protocol));
-	if (msg_badread)
-		return;
+	/* Always validate the wire name and rebuild from the base search path,
+	 * even when a launch-time mod has the same name. */
+	if (!FS_HWGamedir (dir))
+		Host_Error ("Invalid HexenWorld server game directory: %s", dir);
+}
 
+static int HWCL_TryMountServerDirectory (const char *dir)
+{
+	return Host_TryText (HWCL_MountServerDirectory, dir);
+}
+
+/* Checked level reset. Sample the requested class after clearing the map. */
+int HWCL_ParseServerData (const hwcl_serverdata_t *data)
+{
 	CL_ClearState ();
 	Con_ResetReport (CON_REPORT_MAP);
 	Con_Diagf (MAP, "HexenWorld protocol: %d\n", hwcl_protocol);
@@ -293,11 +267,9 @@ static void HWCL_ParseServerData (void)
 	HWCL_ResetPrecache (hwcl_model_names, hwcl_sound_names, &hwcl_model_count,
 			&hwcl_sound_count, &hwcl_packed_models_dirty);
 	hwcl_players_seen = 0;
-	HWCL_ResetPrediction (data.spectator);
-	hwcl_playernum = data.player;
-	Host_Propagate (HWCL_TryInstallSignon (&data, hwcl_player_presentation,
-			&hwcl_server_state.viewentity, (int)cl_playerclass.value,
-			hwcl_protocol, hwcl_servercount, &hwcl_netchan.message));
+	HWCL_ResetPrediction (data->spectator);
+	hwcl_playernum = data->player;
+	return (int)cl_playerclass.value;
 }
 
 /*
@@ -421,15 +393,6 @@ void HWCL_LinkPackedProjectiles (void)
 			vid.colormap, missilestar_angles, SCALE_TYPE_UNIFORM | SCALE_ORIGIN_CENTER);
 }
 
-static int HWCL_UpdateIdentity (int command)
-{
-	return HWCL_TryIdentity (command, hwcl_player_presentation, hwcl_server_state.playerlevel);
-}
-
-/* CE_* wire numbers and the effect readers. */
-#include "cl_hw_effects.inc"
-
-
 extern int HWCL_TryProjectPacket (entity_t *ent, double msgtime,
 		hwcl_player_presentation_t *player, int slot, const hwcl_entity_state_t *state,
 		qboolean advance, qboolean *reset);
@@ -497,11 +460,6 @@ float HWCL_LerpPoint (void)
 	return HWCL_ClockLerpFrac (cl.time, cl.mtime, cl_nolerp.integer != 0);
 }
 
-static int HWCL_ParseInventoryUpdate (void)
-{
-	return HWCL_TryInventory (&hwcl_local.movetype, &hwcl_local.hasted, realtime, &hwcl_teleport_until);
-}
-
 typedef struct {
 	hwcl_settings_t *settings;
 	int *stats, *entity, *flags;
@@ -515,22 +473,51 @@ typedef struct {
 	hwcl_entity_state_t (*entities)[HWCL_MAX_ENTITIES];
 	int *entity_sequence;
 	const int *incoming_sequence;
+	hwcl_player_presentation_t *presentation;
+	int *levels;
+	hwcl_entity_state_t *players;
+	const int *local;
+	hwcl_pred_flags_t *movement;
+	hwcl_predict_t *predictor;
+	const int *ack, *oldbuttons;
+	const double *realtime;
+	double *teleport_until;
+	const int *trace, *outgoing;
+	float snap;
+	sizebuf_t *reliable;
+	const hwcl_precache_list_t *lists;
+	const int *protocol, *servercount;
+	int *models_dirty, *list_end;
+	const byte *particle_map;
+	const hwcl_transfer_t *transfer;
+	hwcl_download_packet_t *download;
+	long download_limit;
 } hwcl_command_fields_t;
+
+static hwcl_download_packet_t hwcl_download_packet;
 
 extern int HWCL_TryNextCommand (int packet_size, const hwcl_command_fields_t *fields, int *command);
 
+static const hwcl_command_fields_t hwcl_command_fields = {
+	&hwcl_server_state.settings, hwcl_server_state.stats,
+	&hwcl_server_state.viewentity, &hwcl_view_drawflags, &hwcl_server_state.clock, &cl.time,
+	hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles,
+	&hwcl_server_state.baselines, &hwcl_server_state.entities,
+	&hwcl_entity_sequence, &hwcl_netchan.incoming_sequence,
+	hwcl_player_presentation, hwcl_server_state.playerlevel,
+	hwcl_server_state.players, &hwcl_playernum, &hwcl_local, &hwcl_pred,
+	&hwcl_netchan.incoming_acknowledged, &hwcl_result.oldbuttons, &realtime, &hwcl_teleport_until,
+	&hw_predict_trace.integer, &hwcl_netchan.outgoing_sequence, HWCL_PRED_SNAP_DIST,
+	&hwcl_netchan.message, hwcl_lists, &hwcl_protocol, &hwcl_servercount,
+	&hwcl_packed_models_dirty, &hwcl_list_end, hw_to_h2_particle_map,
+	&hwcl_transfer, &hwcl_download_packet, HWCL_DOWNLOAD_MAX_BYTES
+};
+
 static int HWCL_NextServerCommand (int size)
 {
-	static const hwcl_command_fields_t fields = {
-		&hwcl_server_state.settings, hwcl_server_state.stats,
-		&hwcl_server_state.viewentity, &hwcl_view_drawflags, &hwcl_server_state.clock, &cl.time,
-		hwcl_packed_ravens, &hwcl_num_packed_ravens, hwcl_packed_missiles, &hwcl_num_packed_missiles,
-		&hwcl_server_state.baselines, &hwcl_server_state.entities,
-		&hwcl_entity_sequence, &hwcl_netchan.incoming_sequence
-	};
 	int command;
 
-	Host_Propagate (HWCL_TryNextCommand (size, &fields, &command));
+	Host_Propagate (HWCL_TryNextCommand (size, &hwcl_command_fields, &command));
 	return command;
 }
 
@@ -548,88 +535,33 @@ static void HWCL_ParseServerMessage (void)
 			HWCL_Disconnect ();
 			return;
 		case HW_SVC_SERVERDATA:
-			HWCL_ParseServerData ();
-			break;
-		case HW_SVC_START_EFFECT:
-			if (!HWCL_ParseStartEffect (hw_net_message.data, hw_net_message.cursize))
-				return;
-			break;
-		case HW_SVC_END_EFFECT:
-			if (!CL_EndHWEffect ())
-				return;
-			break;
-		case HW_SVC_MUZZLEFLASH:
-			HWCL_ParseMuzzleFlash (hwcl_server_state.players, hwcl_server_state.entities);
-			break;
-		case HW_SVC_UPDATEUSERINFO:
-		case HW_SVC_UPDATEPCLASS:
-			Host_Propagate (HWCL_UpdateIdentity (command));
+		{
+			int status;
+			/* A new level invalidates the list a download was walking. */
+			HWCL_CancelDownload ();
+			Host_Propagate (HWCL_TryServerSignon (&hwcl_protocol, &hwcl_servercount,
+					HWCL_TryMountServerDirectory, hwcl_player_presentation,
+					&hwcl_server_state.viewentity, &hwcl_netchan.message, &status));
+			if (!status)
+				HWCL_Disconnect ();
+		}
 			break;
 		case HW_SVC_DOWNLOAD:
-			HWCL_ParseDownload ();
-			break;
-		case HW_SVC_PLAYERINFO:
-			Host_Propagate (HWCL_TryPlayerInfo (hwcl_server_state.players, hwcl_playernum,
-					&hwcl_local, &hwcl_pred, hwcl_netchan.incoming_acknowledged, hwcl_result.oldbuttons,
-					realtime, hwcl_teleport_until, HWCL_PRED_SNAP_DIST, hwcl_server_state.viewentity,
-					hw_predict_trace.integer, hwcl_netchan.outgoing_sequence));
-			break;
-		case HW_SVC_UPDATE_INV:
-			Host_Propagate (HWCL_ParseInventoryUpdate ());
-			break;
-		case HW_SVC_TURN_EFFECT:
-			if (!CL_TurnHWEffect ())
-				return;
-			break;
-		case HW_SVC_UPDATE_EFFECT:
-			HWCL_ReportIgnoredUpdate (CL_UpdateHWEffect ());
-			if (msg_badread)
-				return;
-			break;
-		case HW_SVC_MULTIEFFECT:
-			if (!HWCL_CheckMultiEffect (CL_MultiHWEffect ()))
-				return;
-			break;
-		case HW_SVC_TEMP_ENTITY:
-			if (!HWCL_ParseTempEntity ())
-				return;
+			HWCL_ApplyDownload (hwcl_download_packet);
 			break;
 		case HW_SVC_SOUNDLIST:
-			HWCL_ParsePrecacheList (false);
-			break;
 		case HW_SVC_MODELLIST:
-			HWCL_ParsePrecacheList (true);
+			HWCL_FinishPrecacheList (command == HW_SVC_MODELLIST, hwcl_list_end);
 			break;
-		case HW_SVC_STUFFTEXT:
-			{
-				hwcl_signon_action_t action;
-				Host_Propagate (HWCL_TrySignonCommand (&hwcl_netchan.message, &action));
-				switch (action)
-				{
-				case HWCL_SKINS:
-					HWCL_SkinNextDownload ();
-					break;
-				case HWCL_CHANGING:
-					HWCL_Changing ();
-					break;
-				case HWCL_RECONNECT:
-					HWCL_Reconnect ();
-					break;
-				case HWCL_SPAWN:
-				case HWCL_FORWARD:
-				case HWCL_IGNORE:
-					break;
-				}
-			}
+		case HWCL_SKINS:
+			HWCL_SkinNextDownload ();
 			break;
-		default:
-		{
-			int status = HWCL_TryPresentation (command, hw_to_h2_particle_map);
-			if (status == -1)
-				return; /* Unknown payload size: stop at the opcode. */
-			Host_Propagate (status);
+		case HWCL_CHANGING:
+			HWCL_Changing ();
 			break;
-		}
+		case HWCL_RECONNECT:
+			HWCL_Reconnect ();
+			break;
 		}
 		/* A handler may have dropped the connection (missing world, bad
 		 * download block); the rest of this packet belongs to it. */

@@ -444,6 +444,17 @@ static void begin_download (const char *name)
 	hwcl_model_count = 1;
 }
 
+extern hwcl_download_packet_t HWCL_DownloadBlock (const hwcl_transfer_t *transfer,
+		int packet_size, long limit);
+
+static void apply_block (void)
+{
+	hwcl_download_packet_t packet = HWCL_DownloadBlock (&hwcl_transfer,
+		hw_net_message.cursize, HWCL_DOWNLOAD_MAX_BYTES);
+	if (packet.kind != HWCL_BLOCK_IGNORE)
+		HWCL_ApplyDownload (packet);
+}
+
 /* Feed one svc_download body: size, percent, then payload bytes. */
 static void feed_block (int size, int percent, const byte *payload, int payload_len)
 {
@@ -454,7 +465,7 @@ static void feed_block (int size, int percent, const byte *payload, int payload_
 		memcpy (msg_buffer + 3, payload, payload_len);
 	hw_net_message.cursize = 3 + payload_len;
 	MSG_BeginReadingFrom (&hw_net_message);
-	HWCL_ParseDownload ();
+	apply_block ();
 	int length = (short)size;
 	int consumed = length > 0 && length <= payload_len ? length : 0;
 	CHECK (!msg_badread && msg_readcount == 3 + consumed,
@@ -771,7 +782,7 @@ static void test_unsolicited (void)
 	{
 		hw_net_message.cursize = cut;
 		MSG_BeginReadingFrom (&hw_net_message);
-		HWCL_ParseDownload ();
+		apply_block ();
 		CHECK (msg_badread && msg_readcount == cut, "short header cursor at %d", cut);
 	}
 	CHECK (!exists ("maps/x.bsp.tmp"), "a truncated header opened a file");

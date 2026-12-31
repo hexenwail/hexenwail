@@ -72,13 +72,13 @@ unsafe fn hw_effect_end(
 
 #[repr(C)]
 pub struct HWStartResult {
-    wire: i32,
-    known_layout: i32,
+    pub(crate) wire: i32,
+    pub(crate) known_layout: i32,
 }
 
-#[cfg(feature = "engine_storage")]
+#[cfg(any(feature = "engine_storage", feature = "cl_hw_serverdata"))]
 use crate::msg_io::{msg_badread, msg_readcount, MSG_ReadByte};
-#[cfg(not(feature = "engine_storage"))]
+#[cfg(not(any(feature = "engine_storage", feature = "cl_hw_serverdata")))]
 extern "C" {
     static mut msg_badread: i32;
     static mut msg_readcount: i32;
@@ -88,30 +88,57 @@ extern "C" {
 /// # Safety
 /// Own the active MSG cursor. `packet` must be its readable `size`-byte
 /// buffer. Callbacks may consume fields but must not replace the packet.
-unsafe fn dispatch_start<E>(
-    packet: *const u8,
-    size: i32,
-    translate: impl FnOnce(i32) -> i32,
-    render: impl FnOnce(i32, i32) -> Result<(), E>,
-) -> Result<HWStartResult, E> {
+unsafe fn preflight_start(packet: *const u8, size: i32) -> Result<(i32, i32, i32), HWStartResult> {
     // SAFETY: MSG bounds both header bytes on the caller's active packet.
     let (slot, wire) = unsafe { (MSG_ReadByte(), MSG_ReadByte()) };
     let handled = HWStartResult { wire: -1, known_layout: 1 };
     // SAFETY: the same cursor owns the sticky read status.
     if unsafe { msg_badread } != 0 {
-        return Ok(handled);
+        return Err(handled);
     }
     // SAFETY: the cursor still refers to this packet. Preflight finishes
     // before any callback can read the payload or replace an effect.
     let end = unsafe { hw_effect_end(wire, packet, msg_readcount, size) };
     if end < 0 {
-        return Ok(HWStartResult { wire, known_layout: 0 });
+        return Err(HWStartResult { wire, known_layout: 0 });
     }
     if end == 0 {
         // SAFETY: report truncation on the exclusively owned cursor.
         unsafe { msg_badread = 1 };
-        return Ok(handled);
+        return Err(handled);
     }
+    Ok((slot, wire, end))
+}
+
+/// Protocol-only builds consume complete records without a renderer.
+///
+/// # Safety
+/// Own the MSG cursor and supply its active, readable `size`-byte packet
+/// until the preflighted end offset has been published.
+#[cfg(all(not(feature = "engine_storage"), feature = "cl_hw_serverdata"))]
+pub(crate) unsafe fn parse_hw_effect(packet: *const u8, size: i32) -> Result<HWStartResult, core::convert::Infallible> {
+    // SAFETY: the selected packet and its cursor remain live through preflight.
+    match unsafe { preflight_start(packet, size) } {
+        Ok((_, wire, end)) => {
+            // SAFETY: preflight bounded the payload within this packet.
+            unsafe { msg_readcount = end; }
+            Ok(HWStartResult { wire, known_layout: 1 })
+        }
+        Err(result) => Ok(result),
+    }
+}
+
+#[cfg(any(feature = "engine_storage", not(feature = "cl_hw_serverdata")))]
+unsafe fn dispatch_start<E>(
+    packet: *const u8, size: i32, translate: impl FnOnce(i32) -> i32,
+    render: impl FnOnce(i32, i32) -> Result<(), E>,
+) -> Result<HWStartResult, E> {
+    // SAFETY: render may consume fields but cannot replace the active packet.
+    let (slot, wire, end) = match unsafe { preflight_start(packet, size) } {
+        Ok(record) => record,
+        Err(result) => return Ok(result),
+    };
+    let handled = HWStartResult { wire: -1, known_layout: 1 };
     let kind = translate(wire);
     if kind != 0 {
         render(slot, kind)?;
@@ -127,7 +154,7 @@ unsafe fn dispatch_start<E>(
 /// # Safety
 /// Own the fixture's MSG cursor and renderer. `packet` must be the active
 /// `size`-byte buffer and remain live throughout both callbacks.
-#[cfg(all(not(feature = "engine_storage"), not(test)))]
+#[cfg(all(not(feature = "engine_storage"), not(feature = "cl_hw_serverdata"), not(test)))]
 #[no_mangle]
 pub unsafe extern "C" fn CL_ParseHWEffect(packet: *const u8, size: i32) -> HWStartResult {
     extern "C" {
@@ -174,7 +201,7 @@ fn release(used: &mut Slots, index: i32) {
 pub(crate) use live::REWIND;
 
 #[cfg(feature = "engine_storage")]
-pub(crate) use live::required_model;
+pub(crate) use live::{apply_update, end_effect, parse_hw_effect, raven_volley, required_model, turn_effect};
 
 #[cfg(feature = "engine_storage")]
 mod live {
@@ -326,30 +353,10 @@ mod live {
         fn CL_Muzzle_NewHWEffect(idx: i32);
     }
 
-    crate::vm_export!(CL_MultiHWEffect, CL_TryMultiHWEffect, multi_effect() -> i32);
     /// # Safety
-    /// Own the live client packet and effect pools. Host model loads must
-    /// report cancellation through the checked boundary.
-    unsafe fn multi_effect() -> VmResult<i32> {
-        // SV_ParseMultiEffect only writes raven power. Any other type has
-        // no known extent: return its ID without guessing at a payload.
-        // SAFETY: MSG bounds the type byte on the active packet.
-        let wire = unsafe { byte() };
-        if wire != 53 {
-            return Ok(wire);
-        }
-        // A short volley must not replace even the first live effect.
-        // SAFETY: the packet stays live for these nine checked reads;
-        // no effect is touched until the sticky error flag has been read.
-        let (origin, velocity, slots, bad) = unsafe {
-            let origin = [coord(), coord(), coord()];
-            let velocity = [coord(), coord(), coord()];
-            let slots = [byte(), byte(), byte()];
-            (origin, velocity, slots, crate::msg_io::msg_badread)
-        };
-        if bad != 0 {
-            return Ok(-1);
-        }
+    /// Own the live effect pools. Supply three complete wire bytes and
+    /// propagate checked model-load failures before reading another record.
+    pub(crate) unsafe fn raven_volley(origin: Vec3, velocity: Vec3, slots: [i32; 3]) -> VmResult<()> {
         // SAFETY: the current renderer owns a live palette.
         let map = unsafe { crate::cl_parse_h2::renderer_colormap() };
         for idx in slots {
@@ -367,27 +374,12 @@ mod live {
         }
         // SAFETY: the renderer consumes the local position synchronously.
         unsafe { R_ParticleExplosion(&origin) };
-        Ok(-1)
+        Ok(())
     }
 
     /// # Safety
-    /// Own the current packet and client effect state. Active effects must
-    /// retain the initialized payload and children selected by their kind.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_TurnHWEffect() -> i32 {
-        // SAFETY: MSG checks every field against the current packet.
-        let (idx, origin, velocity) = unsafe {
-            let idx = byte();
-            crate::msg_io::MSG_ReadFloat(); // obsolete interpolation timestamp
-            let origin = [coord(), coord(), coord()];
-            let velocity = [coord(), coord(), coord()];
-            (idx, origin, velocity)
-        };
-        // Consume every field before publishing a move, even on a short read.
-        // SAFETY: the same client thread owns the sticky read status.
-        if unsafe { crate::msg_io::msg_badread } != 0 {
-            return 0;
-        }
+    /// Own the initialized effect pool and children selected by this wire slot.
+    pub(crate) unsafe fn turn_effect(idx: i32, origin: Vec3, velocity: Vec3) {
         // SAFETY: a complete byte indexes the 256-entry table.
         let e = unsafe { &mut cl.effects[idx as usize] };
         match e.kind {
@@ -412,7 +404,6 @@ mod live {
             }
             _ => (),
         }
-        1
     }
 
     fn redirect(ent: &mut RenderEntity, angles: &Vec3, origin: Vec3, vel: &mut Vec3) {
@@ -427,61 +418,9 @@ mod live {
     }
 
     /// # Safety
-    /// Own the active MSG cursor and live effect and renderer pools on the
-    /// client thread. Consume the entire wire update before borrowing a slot.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_UpdateHWEffect() -> i32 {
-        // SAFETY: MSG bounds both header bytes on the active packet.
-        let read_byte = || unsafe { byte() };
-        let idx = read_byte();
-        let wire = read_byte();
-        // The wire type determines the tail even for a stale slot or an
-        // unavailable renderer. Do not borrow the pool until it is complete.
-        let mut command = 0;
-        let mut extra = 0;
-        let mut value = 0.0;
-        let mut angles = [0.0; 3];
-        let mut origin = [0.0; 3];
-        // SAFETY: the selected MSG readers bound each scalar and set the
-        // sticky error on truncation. No other reader runs during decoding.
-        let read_coord = || unsafe { coord() };
-        let read_origin = || [read_coord(), read_coord(), read_coord()];
-        match wire {
-            // SAFETY: the scarab payload is a single MSG short.
-            49 => extra = unsafe { crate::msg_io::MSG_ReadShort() },
-            44 | 52 | 54 => {
-                command = read_byte();
-                if wire == 54 && command == 0 {
-                    origin = read_origin();
-                    extra = read_byte();
-                } else if wire != 54 && command & 1 != 0 {
-                    value = read_coord();
-                } else {
-                    // SAFETY: pitch and yaw use the same bounded cursor.
-                    angles = unsafe { [-angle(), angle(), 0.0] };
-                    if wire == 54 || command & 128 != 0 {
-                        origin = read_origin();
-                    }
-                }
-            }
-            // PF_updateeffect sends just the header for all other types.
-            // Return the ID for the client's once-per-type diagnostic.
-            _ => return wire,
-        }
-        // SAFETY: no intervening packet or callback can reset the error.
-        if unsafe { crate::msg_io::msg_badread } != 0 {
-            return -1;
-        }
-        let kind = HWCL_TranslateEffectType(wire);
-        // SAFETY: both vectors are local and the live slot is checked below.
-        unsafe { apply_update(idx, kind, command, value, &angles, &origin, extra) };
-        -1
-    }
-
-    /// # Safety
     /// Own the live pools and keep both input vectors disjoint from them
     /// throughout the update, including during muzzle callbacks.
-    unsafe fn apply_update(
+    pub(crate) unsafe fn apply_update(
         idx: i32, kind: i32, command: i32, value: f32, angles: &Vec3, origin: &Vec3, extra: i32,
     ) {
         // SAFETY: the client exclusively owns the table. Validate the
@@ -881,7 +820,7 @@ mod live {
     /// Own the HW message cursor and client/renderer state as in `begin_effect`.
     /// `packet` must be the active `size`-byte MSG buffer, and model loads
     /// must not replace the packet while rendering.
-    unsafe fn parse_hw_effect(packet: *const u8, size: i32) -> VmResult<HWStartResult> {
+    pub(crate) unsafe fn parse_hw_effect(packet: *const u8, size: i32) -> VmResult<HWStartResult> {
         // SAFETY: dispatch only renders a valid slot and preflighted payload.
         let render = |slot, kind| unsafe { begin_effect(slot, kind, 1) };
         // SAFETY: the cursor belongs to this packet throughout dispatch.
@@ -2119,14 +2058,9 @@ mod live {
     }
 
     /// # Safety
-    /// Own the packet and live effects on the client thread. HW raven
+    /// Supply a complete wire byte and own the live effect pool. HW raven
     /// children and the particle renderer must be valid until release.
-    unsafe fn end_effect(hw: bool) -> bool {
-        // SAFETY: use the active cursor's checked byte and sticky status.
-        let (index, bad) = unsafe { (byte(), crate::msg_io::msg_badread) };
-        if index < 0 || (hw && bad != 0) {
-            return false;
-        }
+    pub(crate) unsafe fn end_effect(index: i32, hw: bool) {
         // Both protocols address the 256-slot pool with one byte. Only
         // HW ravens spark at the current missile position before release.
         let index = index as usize;
@@ -2140,24 +2074,8 @@ mod live {
         }
         // SAFETY: no child borrow survives into release.
         unsafe { free(index) };
-        true
     }
 
-    /// # Safety
-    /// Own the HW packet, effect state and live particle renderer.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_EndHWEffect() -> i32 {
-        // SAFETY: the caller supplies the HW end-effect context.
-        unsafe { end_effect(true) as i32 }
-    }
-
-    /// # Safety
-    /// Own the H2 packet and effect state on the client thread.
-    #[no_mangle]
-    pub unsafe extern "C" fn CL_EndEffect() {
-        // SAFETY: H2 end-effect needs no particle renderer.
-        unsafe { end_effect(false) };
-    }
 
     /// # Safety
     /// Reset only while the client exclusively owns all effects and their

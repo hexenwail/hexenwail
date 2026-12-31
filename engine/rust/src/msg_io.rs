@@ -601,6 +601,15 @@ mod scalar {
     }
 }
 
+/// # Safety
+/// The selected descriptor and its data must remain live for the entire
+/// preflight. Use only the current packet size and do not retain the pointer.
+#[cfg(all(feature = "cl_entities_hw", feature = "cl_hw_serverdata"))]
+pub(crate) unsafe fn packet_data() -> *const u8 {
+    // SAFETY: the packet thread owns the selected descriptor.
+    unsafe { (*MSG_READBUF).data }
+}
+
 mod scalar_readers {
     use super::{c_float, c_int, msg_badread, msg_readcount, scalar, MSG_READBUF};
 

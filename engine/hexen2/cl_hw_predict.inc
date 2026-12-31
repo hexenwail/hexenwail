@@ -55,7 +55,7 @@ typedef struct
 	int		movetype;
 	float		hasted;
 	/* The server's .teleport_time is still ahead, so PM_AirMove ignores
-	 * the move keys.  See cl_hw.c's HWCL_ParseInventoryUpdate. */
+	 * the move keys until the inventory deadline expires. */
 	qboolean	teleported;
 } hwcl_pred_flags_t;
 

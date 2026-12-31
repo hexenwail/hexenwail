@@ -74,7 +74,7 @@ endforeach()
 #   qbsp/entmap.c      -- present in the tree but absent from qbsp/Makefile's
 #                         object list; it is not part of qbsp and defines its
 #                         own main().
-#   progs_dump.c       -- a loose file at the top of utils/, referenced by no
-#                         Makefile and no build script.
+#   progs_dump         -- developer diagnostic, not an installed utility.
+#                         From utils/rust: cargo run --example progs_dump -- progs.dat
 
 message(STATUS "uhexen2 utils: ${standalone_tools}")
