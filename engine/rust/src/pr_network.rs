@@ -20,8 +20,6 @@ use core::ptr;
 
 extern "C" {
     fn atof(s: *const c_char) -> f64;
-    fn sin(x: f64) -> f64;
-    fn cos(x: f64) -> f64;
     fn va(format: *const c_char, ...) -> *mut c_char;
 }
 
@@ -227,7 +225,7 @@ pub unsafe extern "C" fn VM_Sqrt(x: f32) -> f32 {
 #[no_mangle]
 pub unsafe extern "C" fn VM_Sin(x: f32) -> f32 {
     // SAFETY: C libm accepts every double, including non-finite inputs.
-    (unsafe { sin(x as f64) }) as f32
+    crate::libm_math::sin(x as f64) as f32
 }
 
 /// # Safety
@@ -235,7 +233,7 @@ pub unsafe extern "C" fn VM_Sin(x: f32) -> f32 {
 #[no_mangle]
 pub unsafe extern "C" fn VM_Cos(x: f32) -> f32 {
     // SAFETY: C libm accepts every double, including non-finite inputs.
-    (unsafe { cos(x as f64) }) as f32
+    crate::libm_math::cos(x as f64) as f32
 }
 
 /// # Safety

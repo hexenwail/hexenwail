@@ -24,22 +24,7 @@ type Channels = [Channel; MAX_CHANNELS];
 type Vector = [f32; 3];
 
 // Keep the same double-precision libm calls as the C mixer.
-fn sqrt(d: f64) -> f64 {
-    extern "C" { fn sqrt(d: f64) -> f64; }
-    // SAFETY: libm accepts every double by value.
-    unsafe { sqrt(d) }
-}
-use crate::libm_math::atan2;
-fn cos(t: f64) -> f64 {
-    extern "C" { fn cos(t: f64) -> f64; }
-    // SAFETY: libm accepts every double by value.
-    unsafe { cos(t) }
-}
-fn sin(t: f64) -> f64 {
-    extern "C" { fn sin(t: f64) -> f64; }
-    // SAFETY: libm accepts every double by value.
-    unsafe { sin(t) }
-}
+use crate::libm_math::{atan2, cos, sin, sqrt};
 extern "C" {
     fn rand() -> i32;
     fn strtol(value: *const c_char, end: *mut *mut c_char, base: i32) -> core::ffi::c_long;

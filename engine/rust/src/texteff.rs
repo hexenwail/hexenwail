@@ -24,17 +24,7 @@ fn sqrtf(x: f32) -> f32 {
     unsafe { sqrtf(x) }
 }
 
-fn sin(x: f64) -> f64 {
-    extern "C" { fn sin(x: f64) -> f64; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { sin(x) }
-}
-
-fn cos(x: f64) -> f64 {
-    extern "C" { fn cos(x: f64) -> f64; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { cos(x) }
-}
+use crate::libm_math::{cos, sin};
 
 type Loader = unsafe extern "C" fn(*const c_char, *mut c_void) -> u32;
 

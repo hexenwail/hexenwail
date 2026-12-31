@@ -117,8 +117,6 @@ extern "C" {
 
     fn PF_changeyaw();
     fn rand() -> c_int;
-    fn cos(x: f64) -> f64;
-    fn sin(x: f64) -> f64;
 }
 
 /// `vec3_origin`: always zero, and only ever read through these calls.
@@ -399,7 +397,7 @@ mod server {
 
     pub(super) fn trig(angle: f64) -> (f64, f64) {
         // SAFETY: Scalar libm calls with the engine's double ABI.
-        unsafe { (cos(angle), sin(angle)) }
+        (crate::libm_math::cos(angle), crate::libm_math::sin(angle))
     }
 }
 

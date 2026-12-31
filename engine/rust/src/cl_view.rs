@@ -495,11 +495,7 @@ fn sine(angle: f32) -> f32 {
     };
     #[cfg(not(feature = "platform_web_soft"))]
     let wave = {
-        extern "C" {
-            fn sin(x: f64) -> f64;
-        }
-        // SAFETY: libm accepts every double, including non-finite angles.
-        unsafe { sin(f64::from(angle)) as f32 }
+        crate::libm_math::sin(f64::from(angle)) as f32
     };
     wave
 }

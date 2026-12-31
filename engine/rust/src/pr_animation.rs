@@ -13,19 +13,12 @@ use core::ffi::{c_char, CStr};
 
 type Vector = [f32; 3];
 
-extern "C" {
-    fn cos(angle: f64) -> f64;
-    fn sin(angle: f64) -> f64;
-}
 
 #[no_mangle]
 pub extern "C" fn VM_Degrees(angle: f32, sine: i32) -> f32 {
     // The C builtin rounds to float before calling the double-precision libm.
     let radians = (angle as f64 * core::f64::consts::PI * 2.0 / 360.0) as f32;
-    // SAFETY: Both libm functions accept every double and retain no state.
-    unsafe {
-        (if sine != 0 { sin(radians.into()) } else { cos(radians.into()) }) as f32
-    }
+    (if sine != 0 { crate::libm_math::sin(radians.into()) } else { crate::libm_math::cos(radians.into()) }) as f32
 }
 
 mod animation {

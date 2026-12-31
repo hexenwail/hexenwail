@@ -64,17 +64,7 @@ pub unsafe extern "C" fn RenderVis_TopNode(
     ptr::null_mut()
 }
 
-fn sin(x: f64) -> f64 {
-    extern "C" { fn sin(x: f64) -> f64; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { sin(x) }
-}
-
-fn cos(x: f64) -> f64 {
-    extern "C" { fn cos(x: f64) -> f64; }
-    // SAFETY: libm accepts all scalar inputs, including NaNs and infinities.
-    unsafe { cos(x) }
-}
+use crate::libm_math::{cos, sin};
 
 use crate::libm_math::sqrt;
 
