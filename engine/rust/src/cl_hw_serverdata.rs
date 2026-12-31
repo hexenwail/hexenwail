@@ -1028,8 +1028,7 @@ unsafe fn announce_phase(text: Option<&core::ffi::CStr>, plaque: &core::ffi::CSt
 
 /// # Safety
 /// Called on the client thread with checked console and plaque callbacks.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TryAnnounceSkins(cursor: c_int) -> c_int {
+pub(crate) unsafe fn announce_skins(cursor: c_int) -> c_int {
     let text = (cursor == 0).then_some(c"Checking HexenWorld player skins...\n");
     // SAFETY: resuming the walk refreshes only the plaque.
     unsafe { announce_phase(text, c"Checking player skins") }

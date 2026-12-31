@@ -502,6 +502,20 @@ static long filesize (const char *name)
 /* 1. name safety                                                      */
 /* ================================================================== */
 
+extern int HWCL_TryCheckDownload (const char *name, hwcl_transfer_t *transfer,
+		sizebuf_t *message, int *requested);
+
+/* True when the file is present (or must not be fetched); false once a
+ * download has been requested, in which case the caller waits for it. */
+static qboolean HWCL_CheckOrDownloadFile (const char *filename)
+{
+	int requested;
+
+	Host_Propagate (HWCL_TryCheckDownload (filename, &hwcl_transfer,
+			&hwcl_netchan.message, &requested));
+	return !requested;
+}
+
 /* The length boundary, spelled out so both sides of it stay in step. */
 #define NAME_LONGEST_OK	"maps/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bsp"
 #define NAME_TOO_LONG	"maps/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bsp"
@@ -1339,24 +1353,34 @@ static void test_signon_phases (void)
 			"prespawn announcement order changed");
 	}
 	cancel_request = 0;
-	rec_reset ();
-	CHECK (!HWCL_TryAnnounceSkins (0) && console_said ("Checking HexenWorld player skins..."),
-		"missing initial skin announcement");
-	rec_reset ();
-	CHECK (!HWCL_TryAnnounceSkins (1) && !console_said ("Checking HexenWorld player skins...") &&
-		!strcmp (rec_status, "Checking player skins"), "resumed skin walk announced twice or lost plaque");
 }
 
 static void test_skin_walk (void)
 {
+	int requested;
+
 	rec_reset ();
 	HWCL_CancelDownload ();
 	memset (test_scores, 0, sizeof(test_scores));
 	memset (hwcl_player_presentation, 0, sizeof(hwcl_player_presentation));
 	q_strlcpy (test_scores[2].name, "skin player", sizeof(test_scores[2].name));
 	q_strlcpy (hwcl_player_presentation[2].skin, "custom", MAX_QPATH);
-	stub_fs_fileexists = 0;
+	for (int stage = 1; stage <= 3; stage++)
+	{
+		rec_reset ();
+		HWCL_CancelDownload ();
+		cancel_request = stage;
+		CHECK (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation, &hwcl_transfer,
+				&hwcl_netchan.message, &requested) == 3 && !requested && !command_count (NULL),
+			"cancelled skin walk queued a request");
+		CHECK (hwcl_transfer.cursor == (cancel_request == 3 ? 3 : 0),
+			"skin cancellation advanced past the interrupted phase");
+		cancel_request = 0;
+	}
+	rec_reset ();
+	HWCL_CancelDownload ();
 	HWCL_SkinNextDownload ();
+	CHECK (console_said ("Checking HexenWorld player skins..."), "missing initial skin announcement");
 	CHECK (sent_cmd ("download skins/custom.pcx"),
 		"the skin walk did not request the userinfo skin");
 
@@ -1372,6 +1396,8 @@ static void test_skin_walk (void)
 	CHECK (hwcl_transfer.cursor == 32, "skin cursor lost the final player");
 	rec_reset ();
 	feed_block (1, 100, (const byte *)"s", 1);
+	CHECK (!console_said ("Checking HexenWorld player skins...") &&
+		!strcmp (rec_status, "Checking player skins"), "resumed skin walk announced twice or lost plaque");
 	CHECK (hwcl_player_presentation[31].translation_dirty && !hwcl_player_presentation[30].translation_dirty,
 		"skin completion did not invalidate exactly the final slot");
 	unlink (tmppath ("skins/base.pcx"));

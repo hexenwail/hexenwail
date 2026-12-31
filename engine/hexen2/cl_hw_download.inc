@@ -60,11 +60,7 @@ static void HWCL_PrintDownloadProgress (int percent, const char *status)
 			&hwcl_netchan.message));
 }
 
-/* The name comes off the wire and becomes a path under the userdir. */
-_Static_assert(MAX_QPATH == 64, "HWCL_TryCheckDownload path capacity");
-extern int HWCL_TryCheckDownload (const char *name, hwcl_transfer_t *transfer,
-		sizebuf_t *message, int *requested);
-
+_Static_assert(MAX_QPATH == 64, "Rust download path capacity");
 static qboolean HWCL_DownloadPath (char *buf, size_t size, const char *name)
 {
 	int err = 0;
@@ -93,17 +89,6 @@ static void HWCL_CancelDownload (void)
 	HWCL_DiscardDownload (HWCL_CANCEL);
 }
 
-/* True when the file is present (or must not be fetched); false once a
- * download has been requested, in which case the caller waits for it. */
-static qboolean HWCL_CheckOrDownloadFile (const char *filename)
-{
-	int requested;
-
-	Host_Propagate (HWCL_TryCheckDownload (filename, &hwcl_transfer,
-			&hwcl_netchan.message, &requested));
-	return !requested;
-}
-
 extern int HWCL_TryPrecacheDownloads (const char names[][MAX_QPATH], int count,
 		hwcl_dltype_t type, hwcl_transfer_t *transfer, sizebuf_t *message, int *requested);
 
@@ -124,7 +109,6 @@ typedef enum {
 
 extern int HWCL_TrySendSignon (sizebuf_t *message, hwcl_signon_step_t step, int server);
 extern int HWCL_TryFinishModels (sizebuf_t *message, int server, const char *missing_world);
-extern int HWCL_TryAnnounceSkins (int cursor);
 
 static void HWCL_SoundNextDownload (void)
 {
@@ -150,22 +134,17 @@ static void HWCL_ModelNextDownload (void)
 		HWCL_Disconnect ();
 }
 
-extern int HWCL_NextSkinFile (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
-		hwcl_transfer_t *transfer, char *path);
+extern int HWCL_TrySkinDownloads (const scoreboard_t *scores, const hwcl_player_presentation_t *players,
+		hwcl_transfer_t *transfer, sizebuf_t *message, int *requested);
 
-/* svc_stufftext "skins" follows the model list during signon.  Keep skin
- * fetches in the existing download walker: HWCL_CheckOrDownloadFile remains
- * the single path validator, size limiter, and atomic-rename implementation. */
 static void HWCL_SkinNextDownload (void)
 {
-	char path[MAX_QPATH + sizeof("skins/.pcx") - 1] = {0};
+	int requested;
 
-	Host_Propagate (HWCL_TryAnnounceSkins (hwcl_transfer.cursor));
-	while (HWCL_NextSkinFile (cl.scores, hwcl_player_presentation, &hwcl_transfer, path))
-	{
-		if (!HWCL_CheckOrDownloadFile (path))
-			return;
-	}
+	Host_Propagate (HWCL_TrySkinDownloads (cl.scores, hwcl_player_presentation,
+			&hwcl_transfer, &hwcl_netchan.message, &requested));
+	if (requested)
+		return;
 
 	HWCL_CancelDownload ();
 	HWCL_FinishSignon ();

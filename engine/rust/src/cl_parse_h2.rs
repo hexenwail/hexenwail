@@ -213,8 +213,7 @@ unsafe extern "C" fn finish_download(
 // Skin slots are zero-based. Return the complete path for the same length
 // and component checks as model and sound downloads, never a truncated name.
 #[cfg(feature = "cl_hw_serverdata")]
-#[export_name = "HWCL_NextSkinFile"]
-extern "C" fn next_skin_file(
+fn next_skin_file(
     scores: Option<&[Score; 32]>, players: &[Presentation; 32],
     file: &mut Transfer, path: &mut [u8; 74],
 ) -> i32 {
@@ -236,6 +235,32 @@ extern "C" fn next_skin_file(
         path[6..end].copy_from_slice(name);
         path[end..end + 5].copy_from_slice(b".pcx\0");
         return 1;
+    }
+    0
+}
+
+/// # Safety
+/// The client keeps the optional score table and presentation slots live
+/// throughout the walk, separate from the transfer, queue and result.
+#[cfg(feature = "cl_hw_serverdata")]
+#[export_name = "HWCL_TrySkinDownloads"]
+unsafe extern "C" fn skin_downloads(
+    scores: *const [Score; 32], players: *const [Presentation; 32],
+    file: *mut Transfer, message: *mut crate::sizebuf::SizeBufC, requested: *mut i32,
+) -> i32 {
+    use crate::cl_hw_serverdata::{announce_skins, HWCL_TryCheckDownload};
+    // SAFETY: snapshot the cursor before the checked announcement.
+    let result = unsafe {
+        *requested = 0;
+        announce_skins((*file).cursor)
+    };
+    if result != 0 { return result; }
+    let mut path = [0; 74];
+    // SAFETY: release all table and transfer borrows before each lookup.
+    while unsafe { next_skin_file(scores.as_ref(), &*players, &mut *file, &mut path) } != 0 {
+        // SAFETY: the terminated stack path stays live through submission.
+        let result = unsafe { HWCL_TryCheckDownload(path.as_ptr().cast(), file, message, requested) };
+        if result != 0 || unsafe { *requested } != 0 { return result; }
     }
     0
 }
