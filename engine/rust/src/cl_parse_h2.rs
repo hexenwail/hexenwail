@@ -650,9 +650,7 @@ pub(crate) struct Page {
 #[cfg(feature = "quakefs")]
 use crate::quakefs::FS_QuakeMode;
 #[cfg(not(feature = "quakefs"))]
-extern "C" {
-    fn FS_QuakeMode() -> i32;
-}
+use crate::libc_ffi::FS_QuakeMode;
 #[cfg(feature = "strlcpy")]
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
