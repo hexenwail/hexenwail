@@ -655,7 +655,7 @@ use crate::libc_ffi::FS_QuakeMode;
 use crate::strlcpy::q_strlcpy;
 #[cfg(not(feature = "strlcpy"))]
 use crate::libc_ffi::q_strlcpy;
-use crate::libc_ffi::{fs_gamedir_nopath, loading_stage, realtime, sv_kingofhill};
+use crate::libc_ffi::{fs_gamedir_nopath, loading_stage, net_message, realtime, sv_kingofhill};
 pub(crate) use crate::libc_ffi::Host_TryPacketPrint;
 use crate::libc_ffi::{CL_DemoKeys_Clear, Cmd_TryInvoke, COM_FileBase, Host_LoadStrings, Host_TryLoadingStatus, Host_TryLoadModel, Host_TryPacketDebug, Host_TryPrecacheSound, SCR_BeginLoadingPlaque, SCR_LoadingTick};
 
@@ -815,7 +815,6 @@ use crate::packet_error::{numeric_report, Disposition, Host_PacketError};
 extern "C" {
     #[cfg(not(feature = "engine_storage"))]
     #[link_name = "H2_ParseFields"] static F: Fields;
-    static mut net_message: SizeBufC;
     fn Host_TryPlayerSkin(slot: i32) -> i32;
     #[cfg(feature = "cl_hw_serverdata")]
     fn Host_TryHWStrings(loaded: *mut i32) -> i32;

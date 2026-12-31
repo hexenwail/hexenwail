@@ -113,11 +113,10 @@ unsafe fn report_addresses(expected: *const QSockAddr, received: *const QSockAdd
 
 extern "C" {
     static h2_dgram_debug: c_int;
-    static mut net_message: SizeBufC;
     #[cfg(not(feature = "h2ded_target"))]
     static mut cl_protocol: c_int;
 }
-use crate::libc_ffi::net_time;
+use crate::libc_ffi::{net_message, net_time};
 
 enum Send { First, Next, Resend }
 

@@ -60,12 +60,7 @@ extern "C" {
     fn SZ_Write(buf: *mut SizeBufC, data: *const core::ffi::c_void, length: c_int);
 }
 
-use crate::libc_ffi::{memset, strlen};
-extern "C" {
-
-    /// Shared receive buffer: net_state_h2 on Hexen II, net_udp_hw on hwsv.
-    static mut net_message: SizeBufC;
-}
+use crate::libc_ffi::{memset, net_message, strlen};
 
 //============================================================================
 // usercmd_t, HexenWorld flavour
