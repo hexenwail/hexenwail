@@ -28,8 +28,8 @@ extern "C" {
     static mut cl_lightstyle: [Style; 256];
     static mut d_lightstylevalue: [i32; 256];
     static r_dlightmark_layout: Layout;
-    fn CON_Printf(flags: u32, fmt: *const c_char, ...);
 }
+use crate::libc_ffi::CON_Printf;
 
 #[forbid(unsafe_code)]
 fn clock(time: f64, rate: usize, interpolate: bool) -> (u32, f32) {

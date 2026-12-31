@@ -26,7 +26,6 @@ use crate::libc_ffi::{fclose, fread, free, fseek, ftell, realloc};
 const FS_QUAKE_NONE: c_int = 0;
 
 extern "C" {
-    fn CON_Printf(flags: c_uint, fmt: Text, ...);
     fn Cvar_RegisterVariable(var: *mut CvarC);
     fn Cvar_SetCallback(var: *mut CvarC, callback: CvarCallback);
     fn FS_LoadMallocFile(name: Text, path_id: *mut c_uint) -> *mut u8;
@@ -34,7 +33,7 @@ extern "C" {
     fn FS_QuakeMode() -> c_int;
     fn FS_QuakePak() -> Text;
 }
-use crate::libc_ffi::va;
+use crate::libc_ffi::{CON_Printf, va};
 
 // The parser also runs standalone, where diagnostics are optional. Rust can
 // call variadic functions, not define them: call CON_Printf directly for
