@@ -229,10 +229,9 @@ use crate::quakefs::{FS_FileExists, FS_LoadHunkFile, FS_LoadHunkFileFromOSPath, 
 #[cfg(not(feature = "quakefs"))]
 extern "C" {
     fn FS_LoadHunkFileFromOSPath(ospath: *const c_char) -> *mut u8;
-    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
 }
 #[cfg(not(feature = "quakefs"))]
-use crate::libc_ffi::{FS_FileExists, FS_LoadHunkFile};
+use crate::libc_ffi::{FS_FileExists, FS_LoadHunkFile, FS_MakePath};
 #[cfg(feature = "sizebuf")]
 use crate::sizebuf::{SZ_Clear, SZ_Init, SZ_Write};
 #[cfg(not(feature = "sizebuf"))]

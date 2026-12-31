@@ -1133,8 +1133,9 @@ use crate::quakefs::{FS_Init, FS_MakePath};
 #[cfg(not(feature = "quakefs"))]
 extern "C" {
     fn FS_Init();
-    fn FS_MakePath(base: c_int, error: *mut c_int, path: *const c_char) -> *mut c_char;
 }
+#[cfg(not(feature = "quakefs"))]
+use crate::libc_ffi::FS_MakePath;
 use crate::strlcat::q_strlcat;
 use crate::strlcpy::q_strlcpy;
 #[cfg(feature = "sv_ccmds_hw")]
