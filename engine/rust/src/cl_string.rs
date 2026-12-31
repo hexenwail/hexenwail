@@ -18,8 +18,8 @@ use core::slice;
 use crate::libc_ffi::free;
 extern "C" {
     fn Cvar_SetQuick(var: *mut CvarC, value: *const c_char);
-    fn strtol(value: *const c_char, end: *mut *mut c_char, base: c_int) -> c_long;
 }
+use crate::libc_ffi::strtol;
 
 // Only the map's Host_LoadStrings latches the choice. Local progs may
 // already hold pointers into its table when the client loads the others.

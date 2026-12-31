@@ -86,8 +86,8 @@ extern "C" {
     fn World_GlobalOther() -> *mut c_int;
     fn World_GlobalTime() -> *mut f32;
 
-    fn abort() -> !;
 }
+use crate::libc_ffi::abort;
 
 #[cfg(not(feature = "world_trace_hw"))]
 extern "C" {

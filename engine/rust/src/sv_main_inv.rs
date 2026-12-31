@@ -152,9 +152,8 @@ extern "C" {
     fn PR_GetString(num: c_int) -> *const c_char;
 
 
-    fn abort() -> !;
 }
-use crate::libc_ffi::{fgetc, fprintf, fscanf};
+use crate::libc_ffi::{abort, fgetc, fprintf, fscanf};
 
 /// `1 << i`, i in 0..32: slot 31 gives INT_MIN, as the compiled C does.
 #[forbid(unsafe_code)]
