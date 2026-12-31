@@ -215,6 +215,8 @@ pub(crate) mod libc_ffi {
         pub fn strncpy(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char;
         pub fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> c_int;
         pub fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
+        pub fn sprintf(dst: *mut c_char, fmt: *const c_char, ...) -> c_int;
+        pub fn fprintf(stream: *mut crate::CFile, fmt: *const c_char, ...) -> c_int;
         pub fn memset(dst: *mut c_void, c: c_int, n: usize) -> *mut c_void;
         pub fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
         pub fn malloc(size: usize) -> *mut c_void;
