@@ -196,8 +196,8 @@ extern "C" {
     fn SV_GetLevelname() -> *const c_char;
 }
 
+use crate::libc_ffi::va;
 extern "C" {
-    fn va(format: *const c_char, ...) -> *mut c_char;
     static mut pr_crc: c_ushort;
     static mut net_activeconnections: c_int;
     static mut isDedicated: c_int;
