@@ -62,7 +62,6 @@ static void Sbar_DrawString(int x, int y, const char *str);
 #endif
 static void Sbar_DrawSmallString(int x, int y, const char *str);
 static void Sbar_DrawAbility (int y, const char *str);
-static void DrawBarArtifactNumber(int x, int y, int number);
 
 static void DrawFullScreenInfo(void);
 static void DrawLowerBar(void);
@@ -794,7 +793,17 @@ void SB_SetSelectedArtifact (int artifact)
 
 static void DrawBarArtifactIcon(int x, int y, int position)
 {
-	int i, id, count;
+	static const char *const digits[] = {
+		"gfx/artinum0.lmp", "gfx/artinum1.lmp", "gfx/artinum2.lmp", "gfx/artinum3.lmp",
+		"gfx/artinum4.lmp", "gfx/artinum5.lmp", "gfx/artinum6.lmp", "gfx/artinum7.lmp",
+		"gfx/artinum8.lmp", "gfx/artinum9.lmp"
+	};
+	const char *icon;
+	byte frames[3];
+	int i, count, length;
+
+	if (position < 0 || position >= cl.inv_count)
+		return;
 
 	if (cl_protocol < PROTOCOL_UH2_114)
 	{
@@ -803,23 +812,26 @@ static void DrawBarArtifactIcon(int x, int y, int position)
 		int artifact = cl.inv_order[position];
 		if (artifact < 0 || artifact >= MAX_INVENTORY)
 			return;
-		Sbar_DrawTransPic(x, y, Draw_CachePic(va("gfx/arti%02d.lmp", artifact)));
-		DrawBarArtifactNumber(x + 20, y + 21, Inv_GetCount(artifact));
-		return;
+		icon = va ("gfx/arti%02d.lmp", artifact);
+		count = Inv_GetCount (artifact);
+	}
+	else
+	{
+		int id = Inv_ExtendedItem (position, &count);
+		for (i = 0; i < cl.num_ex_items; i++)
+			if (cl.ex_items[i].id == id)
+				break;
+		if (i >= cl.num_ex_items)
+			return;
+		icon = cl.ex_items[i].icon;
 	}
 
-	if (position < 0 || position >= cl.inv_count)
-		return;
-	id = Inv_ExtendedItem (position, &count);
-	for (i = 0; i < cl.num_ex_items; i++)
-	{
-		if (cl.ex_items[i].id == id)
-		{
-			Sbar_DrawTransPic (x, y, Draw_CachePic (cl.ex_items[i].icon));
-			DrawBarArtifactNumber (x + 20, y + 21, count);
-			break;
-		}
-	}
+	Sbar_DrawTransPic (x, y, Draw_CachePic (icon));
+	/* The count has no minus glyph. Right-align the last two digits. */
+	length = CL_HudDigitFrames (frames, q_max (count, 0), 2);
+	x += 20 - (length - 1) * 4;
+	for (i = 0; i < length; i++, x += 4)
+		Sbar_DrawTransPic (x, y + 21, Draw_CachePic (digits[frames[i]]));
 }
 
 //==========================================================================
@@ -1181,17 +1193,3 @@ static void Sbar_DrawAbility (int y, const char *str)
 			Draw_Character (x, SBAR_Y(y), s[i]);
 	}
 }
-
-static void DrawBarArtifactNumber(int x, int y, int number)
-{
-	static char artiNumName[18] = "gfx/artinum0.lmp";
-
-	if (number >= 10)
-	{
-		artiNumName[11] = '0'+(number%100)/10;
-		Sbar_DrawTransPic(x -4, y, Draw_CachePic(artiNumName));
-	}
-	artiNumName[11] = '0'+number%10;
-	Sbar_DrawTransPic(x, y, Draw_CachePic(artiNumName));
-}
-
