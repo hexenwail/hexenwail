@@ -1724,7 +1724,7 @@ static void test_effects (void)
 		{
 			float yaw = (rand() % 628) / 100.0;
 			float pitch = (rand() % 628) / 100.0;
-			HWCL_TEntDirection (yaw, pitch, 75, expected);
+			reference_direction (yaw, pitch, 75, expected);
 			VectorAdd (expected, origin, expected);
 		}
 		int next = rand();
@@ -2205,7 +2205,7 @@ static void test_effects (void)
 			{
 				float yaw = (rand() % 628) / 100.0;
 				float pitch = (rand() % 628) / 100.0;
-				HWCL_TEntDirection (yaw, pitch, 75, dest);
+				reference_direction (yaw, pitch, 75, dest);
 				VectorAdd (dest, source, dest);
 			}
 			else
@@ -2876,7 +2876,7 @@ static void test_effects (void)
 			power *= force;
 			yaw = 255 * 6.28 / 256.0 + (rand () % 100) / 50.0 - 1.0;
 			tilt = 63 * 6.28 / 256.0 + (rand () % 100) / 100.0 - 0.5;
-			HWCL_TEntDirection (yaw, tilt, power, velocity);
+			reference_direction (yaw, tilt, power, velocity);
 			expect (!memcmp (org, ex->origin, sizeof(org)) && !memcmp (velocity, ex->velocity, sizeof(velocity)),
 						"debris origin and velocity match C", r);
 			for (int j = 0; j < 3; ++j)
@@ -4131,7 +4131,7 @@ static void test_effects (void)
 		vec3_t origin = {4095, -3900, 2550}, expected, actual = {0};
 		float yaw = 217 * 6.28 / 256.0, pitch = 43 * 6.28 / 256.0;
 		int distance = r == 0 ? -32768 : r == 1 ? 32767 : r == 2 ? 450 : 375;
-		HWCL_TEntDirection (yaw, pitch, distance, expected);
+		reference_direction (yaw, pitch, distance, expected);
 		VectorAdd (expected, origin, expected);
 		if (r < 2)
 		{
@@ -4260,7 +4260,7 @@ static void test_effects (void)
 	{
 		vec3_t center = {10.25f, -3.5f, 1};
 		vec3_t delta, right = {.3f, -.4f, .5f}, up = {.7f, .2f, -.3f};
-		HWCL_TEntDirection (217 * 6.28 / 256.0, 43 * 6.28 / 256.0, 375, delta);
+		reference_direction (217 * 6.28 / 256.0, 43 * 6.28 / 256.0, 375, delta);
 		VectorAdd (delta, center, delta);
 		VectorSubtract (delta, center, delta);
 		VectorScale (delta, .125, delta);
@@ -4835,7 +4835,7 @@ static void test_muzzle_hooks (void)
 		const vec3_t pos = {10, -20, 30};
 		float yaw = 17 * 6.28 / 256.0, pitch = 91 * 6.28 / 256.0;
 		vec3_t velocity, angles = {pitch * 360 / 6.28, yaw * 360 / 6.28, 0};
-		HWCL_TEntDirection (yaw, pitch, 800, velocity);
+		reference_direction (yaw, pitch, 800, velocity);
 		reset_world ();
 		cl.time = 12.125;
 		basis_calls = muzzle_ncalls = host_status = 0;
