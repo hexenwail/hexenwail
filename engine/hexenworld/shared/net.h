@@ -135,7 +135,7 @@ extern	int	net_drop;		// packets dropped before this one
 void Netchan_Init (void);
 qboolean Netchan_Transmit (netchan_t *chan, int length, byte *data);
 #ifdef H2W_INTEGRATED
-/* Pass the accepted peer for a fresh channel, NULL to reuse a live one. */
+/* Set up the accepted peer and immediately transmit the first signon request. */
 void HWCL_RequestSignon (netchan_t *chan, const netadr_t *peer);
 /* Checked host status. Clear any failed queue before reporting overflow. */
 int HWCL_TryChannelFrame (netchan_t *chan, qboolean signed_on);

@@ -393,6 +393,14 @@ pub unsafe extern "C" fn MSG_WriteStringCmd(sb: *mut SizeBufC, command: *const c
 }
 
 /// # Safety
+/// Supply the live HW reliable queue. Transmission belongs to the caller.
+#[cfg(not(any(feature = "sys_unix_server", feature = "h2ded_target", feature = "hwsv_target")))]
+pub(crate) unsafe fn queue_hw_signon(message: *mut SizeBufC) {
+    // SAFETY: the static command is disjoint from both queue reservations.
+    unsafe { MSG_WriteStringCmd(message, c"new".as_ptr()) };
+}
+
+/// # Safety
 /// Uphold `MSG_WriteShort`'s contract.
 #[no_mangle]
 pub unsafe extern "C" fn MSG_WriteCoord(sb: *mut SizeBufC, f: c_float) {

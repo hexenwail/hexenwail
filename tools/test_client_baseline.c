@@ -2848,14 +2848,51 @@ static void rejected_serverdata (void)
 }
 
 static int packet_action;
+static int handshake_restarts;
 int Host_TryHWServerCommand (int command, const hwcl_download_packet_t *block)
 {
+	if (command == HWCL_RECONNECT) {
+		assert (!block && hwcl_state == hwcl_disconnected);
+		handshake_restarts++;
+		hwcl_state = hwcl_connecting;
+		return 0;
+	}
 	assert (command == HW_SVC_DOWNLOAD && block);
 	download = *block;
 	download_calls++;
 	if (packet_action == 1) return 3;
 	if (packet_action == 2 || block->kind == HWCL_BLOCK_OVERRUN) hwcl_state = hwcl_disconnected;
 	return 0;
+}
+
+static void reconnect_message (void)
+{
+	byte packet[] = "\011reconnect\n\0\054\021";
+	byte data[32];
+	hwcl_state_t saved = hwcl_state;
+	sizebuf_t saved_queue = hwcl_netchan.message;
+	hwcl_command_fields_t fields = hwcl_command_fields;
+	hwcl_settings_t settings = {0};
+	int before = signon_disconnects;
+	fields.settings = &settings;
+	SZ_Init (&hwcl_netchan.message, data, sizeof(data));
+	MSG_WriteStringCmd (&hwcl_netchan.message, "kill");
+	for (int stage = 0; stage < 3; stage++) {
+		hwcl_state = stage == 2 ? hwcl_connected : hwcl_connecting;
+		interrupt_disconnect = stage == 0;
+		transition = settings.chokecount = 0;
+		packet_begin (packet, sizeof(packet) - 1);
+		int result = HWCL_TryServerMessage (sizeof(packet) - 1, &fields);
+		assert (result == (stage ? 0 : 3) && transition == HWCL_RECONNECT);
+		assert (settings.chokecount == (stage ? 17 : 0));
+		assert (handshake_restarts == (stage != 0));
+		assert (signon_disconnects == before + (stage ? 2 : 1));
+		assert (hwcl_netchan.message.cursize == (stage == 2 ? 11 : 6));
+	}
+	assert (!memcmp (data, "\004kill\0\004new", 11));
+	hwcl_netchan.message = saved_queue;
+	hwcl_state = saved;
+	MSG_BeginReading ();
 }
 
 static void server_message_loop (void)
@@ -3253,6 +3290,7 @@ int main (void)
 	hw_appearance ();
 	rejected_serverdata ();
 	server_message_loop ();
+	reconnect_message ();
 	hw_finish_signon ();
 	test_static_sound_units ();
 	test_hw_sound_channel ();

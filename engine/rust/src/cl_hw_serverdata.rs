@@ -743,6 +743,18 @@ pub unsafe extern "C" fn HWCL_TryServerMessage(packet_size: c_int, fields: &Comm
                     if matches!(block.kind, DownloadBlock::Ignore) { continue; }
                     Host_TryHWServerCommand(command, &block)
                 }
+                action if action == SignonAction::Reconnect as c_int => {
+                    // Recheck after the transition notice. A live channel keeps
+                    // queued commands and sends `new` on its next normal frame.
+                    let queue = HWCL_ReliableMessage();
+                    if !queue.is_null() {
+                        crate::msg_io::queue_hw_signon(queue);
+                        continue;
+                    }
+                    let result = Host_TryHWDisconnect();
+                    if result != 0 { return result; }
+                    Host_TryHWServerCommand(command, core::ptr::null())
+                }
                 _ => Host_TryHWServerCommand(command, core::ptr::null()),
             };
             if result != 0 || HWCL_Active() == 0 { return result; }

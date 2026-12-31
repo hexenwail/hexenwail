@@ -218,17 +218,8 @@ int HWCL_ParseServerData (const hwcl_serverdata_t *data)
 	return (int)cl_playerclass.value;
 }
 
-/*
-=================
-HWCL_Changing / HWCL_Reconnect
-
-SV_Map_f broadcasts "changing\n" then "reconnect\n" as server commands before
-and after it spawns the next level (sv_ccmds.c).  The original HexenWorld
-client executes these as console commands; the integrated client has no HW
-command namespace, so handle them here.  "reconnect" re-arms the signon dance
-by sending the same clc_stringcmd "new" the connect handshake used.
-=================
-*/
+/* The server sends "changing" before replacing the level and "reconnect"
+ * afterwards. Rust dispatch restarts the handshake only without a live queue. */
 static void HWCL_Handshake (qboolean start);
 
 static void HWCL_Changing (void)
@@ -248,19 +239,6 @@ void HWCL_PrepareTransition (qboolean changing)
 	S_StopAllSounds (true);
 	if (changing)
 		HWCL_Changing ();
-}
-
-static void HWCL_Reconnect (void)
-{
-	if (hwcl_state == hwcl_connected)
-	{
-		HWCL_RequestSignon (&hwcl_netchan, NULL);
-		return;
-	}
-
-	/* No live connection: redo the whole handshake from the stored address. */
-	HWCL_Disconnect ();
-	HWCL_Handshake (true);
 }
 
 #include "cl_hw_projectiles.inc"
@@ -474,7 +452,7 @@ void HWCL_ApplyServerCommand (int command, const hwcl_download_packet_t *block)
 		HWCL_SkinNextDownload ();
 		break;
 	case HWCL_RECONNECT:
-		HWCL_Reconnect ();
+		HWCL_Handshake (true);
 		break;
 	}
 }

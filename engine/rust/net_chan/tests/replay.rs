@@ -230,7 +230,7 @@ unsafe fn scenario(name: &str) {
 
                 // Reconnect while the first command is still awaiting ACK.
                 enqueue(c, b"\x04kill\0");
-                HWCL_RequestSignon(c, std::ptr::null());
+                msg_io::queue_hw_signon(&raw mut c.message);
                 assert!(WIRE.with(|w| w.borrow().is_none()));
                 assert_eq!(c.outgoing_sequence, 1);
                 assert_eq!(c.reliable_length, 5);
@@ -240,7 +240,7 @@ unsafe fn scenario(name: &str) {
                 assert_eq!(c.good_count, 1);
                 assert_eq!(rx(c, b"\x01\0\0\0\0\0\0\x80"), 0);
                 assert_eq!(c.good_count, 1);
-                HWCL_RequestSignon(c, std::ptr::null());
+                msg_io::queue_hw_signon(&raw mut c.message);
                 assert_eq!(rx(c, b"\x02\0\0\0\x01\0\0\0"), 1);
                 assert_eq!(c.good_count, 2);
             }
