@@ -47,7 +47,7 @@ use crate::libc_ffi::{atoi, fclose, fread, free, fseek, ftell, fwrite, malloc, m
 /// quakestore.rs holds the table.
 const MAX_OSPATH: usize = quakestore::PATH_MAX;
 /// `PAK_PATH_LENGTH` from common/pakfile.h -- a pak entry's name field.
-const PAK_PATH_LENGTH: usize = 56;
+use crate::shared_consts::PAK_PATH_LENGTH;
 /// `MAX_FILES_IN_PACK` from common/pakfile.h.
 const MAX_FILES_IN_PACK: c_int = crate::shared_consts::MAX_FILES_IN_PACK as c_int;
 /// `MAX_PK3_PER_DIR`, `MAX_FILES_IN_ZIP` and `MAX_ZIP_INFLATE` from quakefs.c.
