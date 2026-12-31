@@ -203,29 +203,10 @@ fn facts() -> &'static TargetFacts {
     unsafe { &SvEffectH2_TargetFacts }
 }
 
-// H2's mission pack IDs. The harness sends, saves and loads every type
-// 0..=255 through both sides, so a renumbered header fails it.
-const CE_FLAMESTREAM: c_int = 42;
+// H2-only effects; sv_effect_h2_target.c checks the wire numbers.
 const CE_SNOW: c_int = 43;
 const CE_GRAVITYWELL: c_int = 44;
-const CE_BLDRN_EXPL: c_int = 45;
-const CE_ACID_MUZZFL: c_int = 46;
-const CE_ACID_HIT: c_int = 47;
-const CE_FIREWALL_SMALL: c_int = 48;
-const CE_FIREWALL_MEDIUM: c_int = 49;
-const CE_FIREWALL_LARGE: c_int = 50;
-const CE_LBALL_EXPL: c_int = 51;
-const CE_ACID_SPLAT: c_int = 52;
-const CE_ACID_EXPL: c_int = 53;
-const CE_FBOOM: c_int = 54;
 const CE_CHUNK: c_int = 55;
-const CE_BOMB: c_int = 56;
-const CE_BRN_BOUNCE: c_int = 57;
-const CE_LSHOCK: c_int = 58;
-const CE_FLAMEWALL: c_int = 59;
-const CE_FLAMEWALL2: c_int = 60;
-const CE_FLOOR_EXPLOSION3: c_int = 61;
-const CE_ONFIRE: c_int = 62;
 
 /// Only H2 has a payload for the third floor explosion.
 macro_rules! explosion {

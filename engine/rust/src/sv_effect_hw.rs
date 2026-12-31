@@ -199,7 +199,7 @@ extern "C" {
 /// printsys.h's _PRINT_DEVEL: Con_DPrintf.
 const PRINT_DEVEL: c_uint = 2;
 
-// HexenWorld's own effects and mission pack IDs; sv_effect_hw_target.c asserts each one.
+// HW-only effects; sv_effect_hw_target.c checks the wire numbers.
 const CE_HWMISSILESTAR: c_int = 42;
 const CE_HWEIDOLONSTAR: c_int = 43;
 const CE_HWSHEEPINATOR: c_int = 44;
@@ -215,24 +215,6 @@ const CE_HWRAVENPOWER: c_int = 53;
 const CE_HWDRILLA: c_int = 54;
 const CE_DEATHBUBBLES: c_int = 55;
 const CE_RIPPLE: c_int = 56;
-const CE_BLDRN_EXPL: c_int = 57;
-const CE_ACID_MUZZFL: c_int = 58;
-const CE_ACID_HIT: c_int = 59;
-const CE_FIREWALL_SMALL: c_int = 60;
-const CE_FIREWALL_MEDIUM: c_int = 61;
-const CE_FIREWALL_LARGE: c_int = 62;
-const CE_LBALL_EXPL: c_int = 63;
-const CE_ACID_SPLAT: c_int = 64;
-const CE_ACID_EXPL: c_int = 65;
-const CE_FBOOM: c_int = 66;
-const CE_BOMB: c_int = 67;
-const CE_BRN_BOUNCE: c_int = 68;
-const CE_LSHOCK: c_int = 69;
-const CE_FLAMEWALL: c_int = 70;
-const CE_FLAMEWALL2: c_int = 71;
-const CE_FLOOR_EXPLOSION3: c_int = 72;
-const CE_ONFIRE: c_int = 73;
-const CE_FLAMESTREAM: c_int = 74;
 
 macro_rules! smoke_qc {
     () => {
