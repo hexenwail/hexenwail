@@ -72,10 +72,10 @@ const MAX_EDICTS: usize = crate::shared_consts::H2_MAX_EDICTS as usize;
 use crate::shared_consts::HW_MAX_EDICTS as MAX_EDICTS;
 
 /// `YAW`, mathlib.h.
-const YAW: usize = 1;
+use crate::shared_consts::YAW;
 /// quakedef.h's `#define DIST_EPSILON (0.03125)`, a double.
 #[cfg(not(feature = "world_trace_hw"))]
-const DIST_EPSILON: f64 = 0.03125;
+use crate::shared_consts::DIST_EPSILON;
 
 extern "C" {
     fn Phys_EdictSize() -> c_int;

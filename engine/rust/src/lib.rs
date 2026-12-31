@@ -216,6 +216,10 @@ pub(crate) mod shared_consts {
     pub const MAX_QPATH: usize = 64;
     pub const HWNET_MAX_MSGLEN: usize = 7500;
     pub const NET_MAXMESSAGE: usize = 32768;
+    pub const PITCH: usize = 0;
+    pub const YAW: usize = 1;
+    pub const ROLL: usize = 2;
+    pub const DIST_EPSILON: f64 = 0.03125;
     pub const CVAR_ARCHIVE: u32 = 1 << 0;
 }
 

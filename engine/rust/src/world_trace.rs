@@ -137,7 +137,7 @@ pub(crate) use crate::world_consts::CONTENTS_SOLID;
 pub(crate) use crate::world_consts::CONTENTS_WATER;
 
 /// `#define DIST_EPSILON (0.03125)` -- a double, in both quakedef.h files.
-pub(crate) const DIST_EPSILON: f64 = 0.03125;
+pub(crate) use crate::shared_consts::DIST_EPSILON;
 
 /// `_PRINT_DEVEL`, engine/h2shared/printsys.h: what the Con_DPrintf macro
 /// passes as CON_Printf's first argument.
