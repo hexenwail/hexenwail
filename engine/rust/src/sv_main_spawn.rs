@@ -239,8 +239,8 @@ fn facts() -> SvMainSpawnFacts {
             static mut current_loading_size: c_int;
             static mut loading_stage: c_int;
             fn D_ShowLoadingSize();
-            fn SCR_EndLoadingPlaque();
         }
+        use crate::libc_ffi::SCR_EndLoadingPlaque;
         static mut LOADING: Loading = Loading {
             center_time_off: &raw mut scr_centertime_off,
             total: &raw mut total_loading_size,
