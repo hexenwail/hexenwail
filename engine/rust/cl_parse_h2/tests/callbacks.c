@@ -364,14 +364,14 @@ sfx_t *S_PrecacheSound(const char *s)
 	return &sample;
 }
 #ifdef TEST_BASELINE
-int cancel_spawning;
+const char *cancel_loading_status;
 #endif
 void SCR_SetLoadingStatus(const char *fmt, ...)
 {
 	char text[256]; va_list ap;
 	va_start(ap, fmt); vsnprintf(text, sizeof(text), fmt, ap); va_end(ap);
 #ifdef TEST_BASELINE
-	if (cancel_spawning && !strcmp(text, "Spawning")) Host_EndGame("spawn cancelled");
+	if (cancel_loading_status && !strcmp(text, cancel_loading_status)) Host_EndGame("loading cancelled");
 #endif
 	EV("%s %d %d", text, total_loading_size, loading_stage);
 }

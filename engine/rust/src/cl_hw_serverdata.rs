@@ -589,7 +589,7 @@ pub struct ServerData {
     pub(crate) gamedir: [c_char; 64],
     pub(crate) levelname: [c_char; 1024],
     pub(crate) player: c_int,
-    spectator: c_int,
+    pub(crate) spectator: c_int,
 }
 
 #[repr(C)]

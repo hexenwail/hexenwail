@@ -3170,11 +3170,13 @@ unsafe fn allocate_table<T>(slot: *mut *mut T, count: usize, name: &CStr) -> i32
 /// cleared client, an initialized map hunk and active host error recovery.
 /// Supply a successfully decoded serverdata record with terminated names,
 /// a separate 32-player presentation table and writable server view index.
+/// The reliable queue must remain live through the checked announcements.
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryInstallSignon"]
 unsafe extern "C" fn try_install_signon(
     data: *const crate::cl_hw_serverdata::ServerData, players: *mut [Presentation; 32],
     server_view: *mut i32, requested_class: i32,
+    protocol: i32, server: i32, message: *mut crate::sizebuf::SizeBufC,
 ) -> i32 {
     const CLIENTS: usize = 32;
     // SAFETY: only the terminated prefixes of the stack strings are initialized.
@@ -3198,7 +3200,21 @@ unsafe extern "C" fn try_install_signon(
             project_player(player, &mut *(*F.scores).add(slot as usize), requested_class);
         }
     }
-    0
+    // Announce the full wire level name, not the shortened client display name.
+    // SAFETY: the terminated game and level prefixes fit with the fixed labels,
+    // numeric fields and spectator suffix. No client borrow spans a host call.
+    let mut text = core::mem::MaybeUninit::<[c_char; 64 + 1024 + 128]>::uninit();
+    let out = text.as_mut_ptr().cast::<c_char>();
+    unsafe {
+        let suffix = if (*data).spectator != 0 { c", spectator" } else { c"" };
+        q_snprintf(out, core::mem::size_of_val(&text),
+                   c"HexenWorld protocol %d, game %s, level %s (player %d%s).\n".as_ptr(),
+                   protocol, (&raw const (*data).gamedir).cast::<c_char>(),
+                   (&raw const (*data).levelname).cast::<c_char>(), (*data).player, suffix.as_ptr());
+        checked!(Host_TryPacketPrint(out));
+        use crate::cl_hw_serverdata::{HWCL_TrySendSignon, SignonStep};
+        HWCL_TrySendSignon(message, SignonStep::SoundList, server)
+    }
 }
 
 macro_rules! invoke {

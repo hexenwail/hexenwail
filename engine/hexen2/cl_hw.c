@@ -121,7 +121,8 @@ static hwcl_player_presentation_t hwcl_player_presentation[HWCL_MAX_CLIENTS];
 _Static_assert (HWCL_MAX_CLIENTS == 32 && MAX_QPATH == 64 && MAX_PLAYER_CLASS == 5 &&
 		sizeof(hwcl_player_presentation_t) == 80, "Rust HW presentation layout");
 extern int HWCL_TryInstallSignon (const hwcl_serverdata_t *data,
-		hwcl_player_presentation_t *players, int *server_view, int requested_class);
+		hwcl_player_presentation_t *players, int *server_view, int requested_class,
+		int protocol, int server, sizebuf_t *message);
 extern int HWCL_TryIdentity (int service, hwcl_player_presentation_t *players,
 		int *levels);
 
@@ -312,12 +313,8 @@ static void HWCL_ParseServerData (void)
 	HWCL_ResetPrediction (data.spectator);
 	hwcl_playernum = data.player;
 	Host_Propagate (HWCL_TryInstallSignon (&data, hwcl_player_presentation,
-			&hwcl_server_state.viewentity, (int)cl_playerclass.value));
-
-	Con_Printf ("HexenWorld protocol %d, game %s, level %s (player %d%s).\n",
-			hwcl_protocol, data.gamedir, data.levelname, data.player,
-			data.spectator ? ", spectator" : "");
-	HWCL_StartSignonStep (HWCL_SOUNDLIST);
+			&hwcl_server_state.viewentity, (int)cl_playerclass.value,
+			hwcl_protocol, hwcl_servercount, &hwcl_netchan.message));
 }
 
 static void HWCL_ParsePacketEntities (qboolean delta)

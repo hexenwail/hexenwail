@@ -40,7 +40,7 @@ static qmodel_t model;
 static byte colors[64 * 256];
 static entity_t *linked;
 static jmp_buf bad_model;
-static char diagnostic[256];
+static char diagnostic[1280];
 static int cancel_link;
 int con_ormask;
 static int print_mask, talk_count, cancel_print;
@@ -1547,16 +1547,16 @@ static void hw_stufftext (void)
 	packet_begin (wire, 9);
 	assert (!HWCL_TrySignonCommand (&queue, &action) && action == HWCL_IGNORE);
 	assert (!queue.cursize && msg_badread && msg_readcount == 9);
-	extern int cancel_spawning;
+	extern const char *cancel_loading_status;
 	memcpy (wire, "cmd spawn 7", sizeof("cmd spawn 7"));
 	for (int stage = 0; stage < 2; stage++) {
 		packet_begin (wire, sizeof("cmd spawn 7"));
 		cancel_print = !stage;
-		cancel_spawning = stage;
+		cancel_loading_status = stage ? "Spawning" : NULL;
 		assert (HWCL_TrySignonCommand (&queue, &action) == 3);
 		assert (!queue.cursize && action == HWCL_IGNORE);
 	}
-	cancel_spawning = 0;
+	cancel_loading_status = NULL;
 }
 
 static void hw_connect_packet (void)
@@ -1609,22 +1609,41 @@ static void hw_appearance (void)
 	scoreboard_t previous;
 	hwcl_serverdata_t data = {.gamedir = "siege", .player = 31};
 	int view = -1;
+	extern const char *cancel_loading_status;
+	static const byte expected[] = "\004soundlist 7 0";
+	byte wire[sizeof(expected)];
+	sizebuf_t queue;
+	SZ_Init (&queue, wire, sizeof(wire));
 	memset (data.levelname, 'x', sizeof(data.levelname) - 1);
 	cl.scores = &previous;
 	cancel_scores = 1;
-	assert (HWCL_TryInstallSignon (&data, p, &view, 4) == 3);
-	assert (cl.scores == &previous && view == -1);
+	assert (HWCL_TryInstallSignon (&data, p, &view, 4, 19, 7, &queue) == 3);
+	assert (cl.scores == &previous && view == -1 && !queue.cursize);
 	cancel_scores = 0;
-	assert (!HWCL_TryInstallSignon (&data, p, &view, 4));
+	for (int stage = 0; stage < 2; stage++) {
+		cancel_print = !stage;
+		cancel_loading_status = stage ? "Receiving sound list" : NULL;
+		assert (HWCL_TryInstallSignon (&data, p, &view, 4, 19, 7, &queue) == 3);
+		assert (view == 32 && !queue.cursize);
+	}
+	cancel_loading_status = NULL;
+	assert (!HWCL_TryInstallSignon (&data, p, &view, 4, 19, 7, &queue));
+	assert (queue.cursize == sizeof(expected) && !memcmp (wire, expected, sizeof(expected)));
+	assert (strstr (diagnostic, data.levelname) && strstr (diagnostic, " (player 31).\n"));
 	assert (view == 32 && cl.viewentity == view && cl.scores[31].playerclass == 4);
 	assert (cl.gametype == GAME_DEATHMATCH && cl.viewheight == 50 && cl.crouch == 50);
 	assert (!strcmp (cl.mod_name, "siege") && strlen (cl.levelname) == sizeof(cl.levelname) - 1);
 	data.player = 32;
-	assert (!HWCL_TryInstallSignon (&data, p, &view, 3));
+	queue.cursize = 0;
+	assert (!HWCL_TryInstallSignon (&data, p, &view, 3, 19, 7, &queue));
 	assert (view == 33 && cl.viewentity == view);
 	for (int i = 0; i < HWCL_MAX_CLIENTS; i++) assert (!cl.scores[i].playerclass);
 	data.player = 2;
-	assert (!HWCL_TryInstallSignon (&data, p, &view, 4) && cl.maxclients == HWCL_MAX_CLIENTS);
+	queue.cursize = 0;
+	data.spectator = 1;
+	strcpy (data.levelname, "Castle");
+	assert (!HWCL_TryInstallSignon (&data, p, &view, 4, 19, 7, &queue) && cl.maxclients == HWCL_MAX_CLIENTS);
+	assert (!strcmp (diagnostic, "HexenWorld protocol 19, game siege, level Castle (player 2, spectator).\n"));
 	scoreboard_t *scores = cl.scores;
 	assert (scores && scores != &previous && !scores[HWCL_MAX_CLIENTS - 1].frags);
 
