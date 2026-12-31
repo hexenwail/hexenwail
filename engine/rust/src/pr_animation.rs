@@ -11,7 +11,7 @@
 
 use core::ffi::{c_char, CStr};
 
-type Vector = [f32; 3];
+use crate::Vec3 as Vector;
 
 
 #[no_mangle]

@@ -56,7 +56,7 @@ pub(crate) struct Missile {
     pub(crate) kind: i32,
 }
 
-type Model = *mut u8;
+use crate::ModelPtr as Model;
 
 impl Missile {
     pub(crate) fn is_star(&self) -> bool {

@@ -80,7 +80,7 @@ enum Action {
 use Action::*;
 
 use crate::Vec3;
-type Model = *mut u8;
+use crate::ModelPtr as Model;
 type Path = [c_char; 64];
 
 #[repr(C)]

@@ -246,6 +246,7 @@ const _: () = {
 
 /// Three-component single-precision vector (`vec3_t`) shared across H2 and HW.
 pub type Vec3 = [f32; 3];
+pub(crate) type ModelPtr = *mut u8;
 
 /// C string pointer and opaque libc `FILE` aliases shared across H2 and HW.
 pub type Text = *const core::ffi::c_char;
