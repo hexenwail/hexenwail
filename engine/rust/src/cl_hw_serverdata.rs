@@ -230,7 +230,7 @@ pub unsafe extern "C" fn HWCL_TryDownloadProgress(
 // Matches hwcl_block_t. Even ignored and over-limit payloads must be consumed.
 #[repr(i32)]
 pub enum DownloadBlock {
-    Ignore, Refused, Overrun, Empty, Limit, More, Complete,
+    Ignore, Refused, Overrun, Empty, Limit, More, Complete, ShortHeader, OpenError, WriteError,
 }
 
 #[repr(C)]
@@ -258,7 +258,7 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
         (MSG_ReadShort(), MSG_ReadByte(), msg_readcount, msg_badread)
     };
     let kind = if failed != 0 {
-        Ignore
+        ShortHeader
     } else if size < 0 {
         if requested { Refused } else { Ignore }
     } else if size > packet_size - payload {
@@ -277,6 +277,54 @@ pub unsafe extern "C" fn HWCL_DownloadBlock(
         }
     };
     DownloadPacket { kind, size, percent, payload, total }
+}
+
+#[repr(i32)]
+pub enum DownloadRecovery { Stop, Disconnect, Skip }
+
+/// # Safety
+/// The packet thread owns the transfer, reliable queue and disjoint recovery
+/// output. The transfer paths are terminated. Host callbacks consume text
+/// synchronously and return before the caller applies any recovery action.
+#[no_mangle]
+pub unsafe extern "C" fn HWCL_TryDownloadFailure(
+    file: *mut Transfer, block: DownloadBlock, limit: core::ffi::c_long,
+    message: *mut crate::sizebuf::SizeBufC, recovery: &mut DownloadRecovery,
+) -> c_int {
+    use DownloadBlock::*;
+    use DownloadRecovery::*;
+    let mut line = [0; 160];
+    // SAFETY: snapshot the diagnostic before progress can call back into C.
+    let percent = unsafe {
+        let transfer = &*file;
+        let name = transfer.name.as_ptr();
+        let out = line.as_mut_ptr();
+        *recovery = match block {
+            ShortHeader => Stop, // MSG's sticky badread owns the packet error.
+            Overrun => Disconnect,
+            _ => Skip,
+        };
+        match block {
+            Refused => q_snprintf(out, line.len(), c"Server cannot send %s.\n".as_ptr(), name),
+            Empty => q_snprintf(out, line.len(), c"Server sent an empty %s; skipping it.\n".as_ptr(), name),
+            Limit => q_snprintf(out, line.len(), c"%s exceeds the %ld MB download limit; abandoned.\n".as_ptr(),
+                                name, limit / (1024 * 1024)),
+            OpenError => q_snprintf(out, line.len(), c"Unable to open %s for writing.\n".as_ptr(), transfer.tempname.as_ptr()),
+            WriteError => q_snprintf(out, line.len(), c"Write error while downloading %s.\n".as_ptr(), name),
+            _ => 0,
+        };
+        transfer.percent
+    };
+    // SAFETY: terminal progress never queues nextdl. Only print after the
+    // transient line has closed successfully; no transfer borrow survives.
+    let result = unsafe { HWCL_TryDownloadProgress(file, percent, c"failed".as_ptr(), message) };
+    if result != 0 { return result; }
+    let text = match block {
+        ShortHeader => return 0,
+        Overrun => c"HexenWorld download block overruns its packet.\n".as_ptr(),
+        _ => line.as_ptr(),
+    };
+    unsafe { Host_TryPacketPrint(text) }
 }
 
 // Limits count emitted bytes, not skipped separators or quotes.

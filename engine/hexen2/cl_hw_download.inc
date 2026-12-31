@@ -221,7 +221,8 @@ static void HWCL_RequestNextDownload (void)
 typedef enum
 {
 	HWCL_BLOCK_IGNORE, HWCL_BLOCK_REFUSED, HWCL_BLOCK_OVERRUN, HWCL_BLOCK_EMPTY,
-	HWCL_BLOCK_LIMIT, HWCL_BLOCK_MORE, HWCL_BLOCK_COMPLETE
+	HWCL_BLOCK_LIMIT, HWCL_BLOCK_MORE, HWCL_BLOCK_COMPLETE,
+	HWCL_BLOCK_SHORT_HEADER, HWCL_BLOCK_OPEN_ERROR, HWCL_BLOCK_WRITE_ERROR
 } hwcl_block_t;
 
 typedef struct
@@ -234,6 +235,25 @@ typedef struct
 extern hwcl_download_packet_t HWCL_DownloadBlock (const hwcl_transfer_t *transfer,
 		int packet_size, long limit);
 
+typedef enum { HWCL_STOP, HWCL_DISCONNECT, HWCL_SKIP } hwcl_recovery_t;
+extern int HWCL_TryDownloadFailure (hwcl_transfer_t *transfer, hwcl_block_t block,
+		long limit, sizebuf_t *message, hwcl_recovery_t *recovery);
+
+static void HWCL_FailDownload (hwcl_block_t block)
+{
+	hwcl_recovery_t recovery;
+
+	Host_Propagate (HWCL_TryDownloadFailure (&hwcl_transfer, block, HWCL_DOWNLOAD_MAX_BYTES,
+			&hwcl_netchan.message, &recovery));
+	if (recovery == HWCL_DISCONNECT)
+		HWCL_Disconnect ();
+	else if (recovery == HWCL_SKIP)
+	{
+		HWCL_DiscardDownload (HWCL_ABANDON);
+		HWCL_RequestNextDownload ();
+	}
+}
+
 static void HWCL_ParseDownload (void)
 {
 	char path[MAX_OSPATH];
@@ -242,38 +262,12 @@ static void HWCL_ParseDownload (void)
 			hw_net_message.cursize, HWCL_DOWNLOAD_MAX_BYTES);
 	hwcl_block_t block = packet.kind;
 
-	if (msg_badread)
-	{
-		HWCL_EndDownloadProgress ("failed");
-		return;
-	}
-
 	if (block == HWCL_BLOCK_IGNORE)
 		return;
-	if (block == HWCL_BLOCK_REFUSED)
+	/* Preserve open-before-limit ordering, including temporary file cleanup. */
+	if (block != HWCL_BLOCK_MORE && block != HWCL_BLOCK_COMPLETE && block != HWCL_BLOCK_LIMIT)
 	{
-		HWCL_EndDownloadProgress ("failed");
-		Con_Printf ("Server cannot send %s.\n", hwcl_transfer.name);
-		HWCL_DiscardDownload (HWCL_ABANDON);
-		HWCL_RequestNextDownload ();
-		return;
-	}
-
-	if (block == HWCL_BLOCK_OVERRUN)
-	{
-		HWCL_EndDownloadProgress ("failed");
-		Con_Printf ("HexenWorld download block overruns its packet.\n");
-		HWCL_Disconnect ();
-		return;
-	}
-
-	if (block == HWCL_BLOCK_EMPTY)
-	{
-		HWCL_EndDownloadProgress ("failed");
-		Con_Printf ("Server sent an empty %s; skipping it.\n",
-				hwcl_transfer.name);
-		HWCL_DiscardDownload (HWCL_ABANDON);
-		HWCL_RequestNextDownload ();
+		HWCL_FailDownload (block);
 		return;
 	}
 
@@ -283,32 +277,21 @@ static void HWCL_ParseDownload (void)
 				FS_CreatePath (path) != 0 ||
 				!(hwcl_download = fopen (path, "wb")))
 		{
-			HWCL_EndDownloadProgress ("failed");
-			Con_Printf ("Unable to open %s for writing.\n",
-					hwcl_transfer.tempname);
-			HWCL_DiscardDownload (HWCL_ABANDON);
-			HWCL_RequestNextDownload ();
+			HWCL_FailDownload (HWCL_BLOCK_OPEN_ERROR);
 			return;
 		}
 	}
 
 	if (block == HWCL_BLOCK_LIMIT)
 	{
-		HWCL_EndDownloadProgress ("failed");
-		Con_Printf ("%s exceeds the %ld MB download limit; abandoned.\n",
-				hwcl_transfer.name, HWCL_DOWNLOAD_MAX_BYTES / (1024L * 1024L));
-		HWCL_DiscardDownload (HWCL_ABANDON);
-		HWCL_RequestNextDownload ();
+		HWCL_FailDownload (block);
 		return;
 	}
 
 	if (fwrite (hw_net_message.data + packet.payload, 1, packet.size, hwcl_download)
 			!= (size_t)packet.size)
 	{
-		HWCL_EndDownloadProgress ("failed");
-		Con_Printf ("Write error while downloading %s.\n", hwcl_transfer.name);
-		HWCL_DiscardDownload (HWCL_ABANDON);
-		HWCL_RequestNextDownload ();
+		HWCL_FailDownload (HWCL_BLOCK_WRITE_ERROR);
 		return;
 	}
 	hwcl_transfer.bytes = packet.total;

@@ -615,6 +615,42 @@ static void test_name_safety (void)
 /* 2. size field: negative, zero, oversized, packet overrun            */
 /* ================================================================== */
 
+static void test_download_errors (void)
+{
+	byte payload = 42;
+	hwcl_recovery_t recovery;
+
+	rec_reset ();
+	begin_download ("maps/open.bsp");
+	stub_makepath_fail = 1;
+	feed_block (1, 50, &payload, 1);
+	stub_makepath_fail = 0;
+	CHECK (console_said ("Unable to open maps/open.bsp.tmp for writing.") &&
+		!hwcl_transfer.name[0] && rec_loadmodels_calls == 1, "open error did not resume walk");
+
+	rec_reset ();
+	begin_download ("maps/write.bsp");
+	hwcl_download = fopen ("/dev/null", "rb");
+	CHECK (hwcl_download != NULL, "cannot open write failure fixture");
+	if (hwcl_download)
+	{
+		setbuf (hwcl_download, NULL);
+		feed_block (1, 50, &payload, 1);
+		CHECK (console_said ("Write error while downloading maps/write.bsp.") &&
+			!hwcl_download && rec_loadmodels_calls == 1 && !sent_cmd ("nextdl"),
+			"write failure did not abandon the file");
+	}
+
+	rec_reset ();
+	begin_download ("maps/abort.bsp");
+	cancel_request = 1;
+	CHECK (HWCL_TryDownloadFailure (&hwcl_transfer, HWCL_BLOCK_REFUSED, HWCL_DOWNLOAD_MAX_BYTES,
+		&hwcl_netchan.message, &recovery) == 3 && !console_said ("Server cannot send"),
+		"failure continued after progress cancellation");
+	cancel_request = 0;
+	HWCL_CancelDownload ();
+}
+
 static void test_size_negative (void)
 {
 	rec_reset ();
@@ -1290,6 +1326,7 @@ int main (void)
 	q_strlcpy (testdir, tmpl, sizeof(testdir));
 
 	test_name_safety ();
+	test_download_errors ();
 	test_size_negative ();
 	test_size_zero ();
 	test_packet_overrun ();
