@@ -443,12 +443,7 @@ mod stream {
     use super::*;
     use core::{ptr, slice};
 
-    extern "C" {
-        fn fprintf(f: *mut c_void, fmt: *const c_char, ...) -> c_int;
-        fn fscanf(f: *mut c_void, fmt: *const c_char, ...) -> c_int;
-        fn fgetc(f: *mut c_void) -> c_int;
-        fn feof(f: *mut c_void) -> c_int;
-    }
+    use crate::libc_ffi::{feof, fgetc, fprintf, fscanf};
 
     // A non-owning view for one cursor transition only. No callbacks into
     // game code run during this step, and the view never escapes the adapter.
@@ -668,9 +663,8 @@ mod stream {
         fn Host_CopyFiles(src: *const c_char, pattern: *const c_char, dest: *const c_char) -> c_int;
         #[cfg(not(feature = "sys_files"))]
         pub(super) fn Sys_fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
-        pub(super) fn ferror(file: *mut c_void) -> c_int;
-        pub(super) fn fclose(file: *mut c_void) -> c_int;
     }
+    pub(super) use crate::libc_ffi::{fclose, ferror};
 
     #[cfg(not(test))]
     #[cfg(not(feature = "engine_storage"))]
