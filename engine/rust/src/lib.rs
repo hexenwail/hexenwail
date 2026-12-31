@@ -143,6 +143,12 @@ pub(crate) const fn align_up(x: usize, align: usize) -> usize {
     (x + align - 1) & !(align - 1)
 }
 
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) fn ptr_at<T>(base: *mut u8, offset: usize) -> *mut T {
+    base.wrapping_add(offset).cast::<T>()
+}
+
 // When both ports are present, pass VmResult directly. An isolated
 // differential harness instead supplies the legacy or checked C callee.
 #[macro_export]

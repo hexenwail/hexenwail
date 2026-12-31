@@ -326,10 +326,7 @@ fn facts() -> &'static TargetFacts {
     unsafe { &*ptr::addr_of!(SvSpawnHw_TargetFacts) }
 }
 
-#[inline(always)]
-fn at<T>(base: *mut u8, offset: usize) -> *mut T {
-    base.wrapping_add(offset).cast::<T>()
-}
+use crate::ptr_at as at;
 
 macro_rules! spawn_error {
     ($($args:expr),+) => {{
