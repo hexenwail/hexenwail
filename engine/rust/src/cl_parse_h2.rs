@@ -3720,7 +3720,7 @@ pub(crate) unsafe fn report_ignored_update(wire: u8) -> i32 {
 #[export_name = "HWCL_TryFinishSignon"]
 unsafe extern "C" fn finish_signon(message: *mut crate::sizebuf::SizeBufC, server: i32) -> i32 {
     use crate::cl_hw_serverdata::{try_send_signon, SignonStep};
-    extern "C" { fn SCR_EndLoadingPlaque(); }
+    use crate::libc_ffi::SCR_EndLoadingPlaque;
 
     // HW sends begin before checking the world. Like H2 signon 4, publish
     // the final stage before dismissing the plaque, but do not load H2 CSQC.

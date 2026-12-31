@@ -12,12 +12,12 @@ use crate::libc_ffi::{CON_Printf, Sys_Error};
 
 extern "C" {
     fn CL_AbortCSProgs();
-    fn SCR_EndLoadingPlaque();
     fn FS_LookupBatchReset();
-    #[cfg(not(feature = "engine_storage"))]
-    fn CL_Disconnect();
 }
 
+#[cfg(not(feature = "engine_storage"))]
+use crate::libc_ffi::CL_Disconnect;
+use crate::libc_ffi::SCR_EndLoadingPlaque;
 #[cfg(feature = "engine_storage")]
 use crate::vm_callback::invoke;
 #[cfg(feature = "engine_storage")]
