@@ -87,44 +87,28 @@ static void HWCL_CancelDownload (void)
 extern int HWCL_TryPrecacheDownloads (const char names[][MAX_QPATH], int count,
 		hwcl_dltype_t type, hwcl_transfer_t *transfer, sizebuf_t *message, int *requested);
 
-static qboolean HWCL_StartNextPrecacheFile (hwcl_dltype_t type)
+extern int HWCL_TryFinishPrecache (sizebuf_t *message, int server, int models,
+		const char *missing_world);
+
+static void HWCL_PrecacheNextDownload (hwcl_dltype_t type)
 {
+	const char *missing = NULL;
 	int requested;
 	qboolean models = type == hwcl_dl_model;
 
 	Host_Propagate (HWCL_TryPrecacheDownloads (models ? hwcl_model_names : hwcl_sound_names,
 			models ? hwcl_model_count : hwcl_sound_count, type, &hwcl_transfer,
 			&hwcl_netchan.message, &requested));
-	return requested;
-}
-
-typedef enum {
-	HWCL_SOUNDLIST, HWCL_MODELLIST, HWCL_PRESPAWN, HWCL_BEGIN
-} hwcl_signon_step_t;
-
-extern int HWCL_TrySendSignon (sizebuf_t *message, hwcl_signon_step_t step, int server);
-extern int HWCL_TryFinishModels (sizebuf_t *message, int server, const char *missing_world);
-
-static void HWCL_SoundNextDownload (void)
-{
-	if (HWCL_StartNextPrecacheFile (hwcl_dl_sound))
+	if (requested)
 		return;
 
 	HWCL_CancelDownload ();
-	HWCL_LoadSounds ();
-	Host_Propagate (HWCL_TrySendSignon (&hwcl_netchan.message, HWCL_MODELLIST, hwcl_servercount));
-}
-
-static void HWCL_ModelNextDownload (void)
-{
-	const char *missing;
-
-	if (HWCL_StartNextPrecacheFile (hwcl_dl_model))
-		return;
-
-	HWCL_CancelDownload ();
-	missing = HWCL_LoadModels () ? NULL : hwcl_model_names[1];
-	Host_Propagate (HWCL_TryFinishModels (&hwcl_netchan.message, hwcl_servercount, missing));
+	if (!models)
+		HWCL_LoadSounds ();
+	else if (!HWCL_LoadModels ())
+		missing = hwcl_model_names[1];
+	Host_Propagate (HWCL_TryFinishPrecache (&hwcl_netchan.message, hwcl_servercount,
+			models, missing));
 	if (missing)
 		HWCL_Disconnect ();
 }
@@ -150,10 +134,8 @@ static void HWCL_RequestNextDownload (void)
 	switch (hwcl_transfer.list)
 	{
 	case hwcl_dl_sound:
-		HWCL_SoundNextDownload ();
-		break;
 	case hwcl_dl_model:
-		HWCL_ModelNextDownload ();
+		HWCL_PrecacheNextDownload (hwcl_transfer.list);
 		break;
 	case hwcl_dl_skin:
 		HWCL_SkinNextDownload ();

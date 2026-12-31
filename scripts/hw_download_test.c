@@ -1206,7 +1206,7 @@ static void test_missing_world (void)
 	hwcl_model_count = 2;
 	stub_fs_fileexists = 1;		/* pretend it is on disk, so no request */
 	stub_loadmodels_result = false;	/* but it will not load */
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (console_said ("could not be found or downloaded"),
 		"a missing world was not reported");
 	CHECK (console_said ("maps/nosuch.bsp"), "the report did not name the map");
@@ -1219,12 +1219,12 @@ static void test_missing_world (void)
 
 	rec_reset ();
 	cancel_request = 1;
-	CHECK (HWCL_TryFinishModels (&hwcl_netchan.message, 7, hwcl_model_names[1]) == 3 &&
+	CHECK (HWCL_TryFinishPrecache (&hwcl_netchan.message, 7, true, hwcl_model_names[1]) == 3 &&
 		!hwcl_netchan.message.cursize && !rec_status_sets, "cancelled map warning advanced signon");
 	cancel_request = 0;
 	stub_loadmodels_result = false;
 	hwcl_model_names[1][0] = 0;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (console_said ("the map (none)") && rec_disconnects == 1 && !sent_cmd ("prespawn"),
 		"empty world slot did not stop signon");
 	q_strlcpy (hwcl_model_names[1], "maps/nosuch.bsp", MAX_QPATH);
@@ -1235,7 +1235,7 @@ static void test_missing_world (void)
 	stub_fs_fileexists = 1;
 	stub_loadmodels_result = true;
 	hwcl_model_count = 2;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (rec_disconnects == 0, "a loadable world disconnected");
 	CHECK (sent_cmd ("prespawn 7 0"), "a loadable world did not ask to spawn");
 	CHECK (!strcmp (rec_status, "Receiving world state"),
@@ -1259,7 +1259,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[3], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 4;
 	stub_fs_fileexists = 0;		/* nothing on disk */
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download maps/world.bsp"),
 		"the walk did not request the first missing model");
 	CHECK (!strcmp (rec_status, "Downloading maps/world.bsp"),
@@ -1292,7 +1292,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[4], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 5;
 	stub_fs_fileexists = 0;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download models/thing.mdl"),
 		"the walk did not step over the inline brush models");
 	CHECK (!sent_cmd ("download *"), "the walk requested an inline brush model");
@@ -1312,7 +1312,7 @@ static void test_walk_requests (void)
 	q_strlcpy (hwcl_model_names[2], "models/thing.mdl", MAX_QPATH);
 	hwcl_model_count = 3;
 	stub_fs_fileexists = 0;
-	HWCL_ModelNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_model);
 	CHECK (sent_cmd ("download maps/world.bsp"), "the walk did not start at index 1");
 	rec_reset ();
 	hwcl_transfer.name[0] = 0;
@@ -1340,7 +1340,7 @@ static void test_walk_requests (void)
 	cancel_request = 0;
 	HWCL_CancelDownload ();
 	stub_fs_fileexists = 0;
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
 	CHECK (console_said ("Refusing to download unsafe path sound/"),
 		"an overlong prefixed sound was not rejected");
 	CHECK (sent_cmd ("download sound/misc/talk.wav"),
@@ -1359,7 +1359,7 @@ static void test_walk_requests (void)
 	memset (hwcl_sound_names, 0, sizeof(hwcl_sound_names));
 	q_strlcpy (hwcl_sound_names[1], "misc/talk.wav", MAX_QPATH);
 	hwcl_sound_count = 2;
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
 	CHECK (sent_cmd ("download sound/misc/talk.wav"), "a new sound list did not restart at one");
 
 	/* Resume across a gap and a path that only exceeds MAX_QPATH after
@@ -1380,7 +1380,7 @@ static void test_walk_requests (void)
 	rec_reset ();
 	HWCL_CancelDownload ();
 	stub_fs_fileexists = 1;		/* all present */
-	HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (hwcl_dl_sound);
 	CHECK (rec_loadsounds_calls == 1, "a complete sound list did not load");
 	CHECK (sent_cmd ("modellist 7 0"), "a complete sound list did not ask for models");
 }
@@ -1390,11 +1390,15 @@ static void test_signon_phases (void)
 	for (cancel_request = 1; cancel_request <= 2; cancel_request++)
 	{
 		rec_reset ();
-		CHECK (HWCL_TryFinishModels (&hwcl_netchan.message, 7, NULL) == 3 &&
+		CHECK (HWCL_TryFinishPrecache (&hwcl_netchan.message, 7, true, NULL) == 3 &&
 			!hwcl_netchan.message.cursize && !rec_status_sets, "aborted prespawn escaped");
 		CHECK (!!console_said ("requesting signon") == (cancel_request == 2),
 			"prespawn announcement order changed");
 	}
+	rec_reset ();
+	cancel_request = 2;
+	CHECK (HWCL_TryFinishPrecache (&hwcl_netchan.message, 7, false, NULL) == 3 &&
+		!hwcl_netchan.message.cursize && !rec_status_sets, "aborted model list request escaped");
 	cancel_request = 0;
 }
 

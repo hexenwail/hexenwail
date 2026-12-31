@@ -198,10 +198,7 @@ static void HWCL_FinishPrecacheList (qboolean models, int completed)
 
 	HWCL_CancelDownload ();
 	*hwcl_lists[models].count = completed;
-	if (models)
-		HWCL_ModelNextDownload ();
-	else
-		HWCL_SoundNextDownload ();
+	HWCL_PrecacheNextDownload (models ? hwcl_dl_model : hwcl_dl_sound);
 }
 
 qboolean HWCL_MountServerDirectory (const char *dir)

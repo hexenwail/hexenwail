@@ -1042,8 +1042,7 @@ unsafe fn read_name<const N: usize>(dst: *mut [c_char; N]) -> bool {
     unsafe { crate::strlcpy::q_strlcpy(dst.cast(), MSG_ReadString(), N) < N }
 }
 
-#[repr(i32)]
-pub enum SignonStep {
+pub(crate) enum SignonStep {
     SoundList, ModelList, Prespawn, Begin,
 }
 
@@ -1116,16 +1115,17 @@ pub(crate) unsafe fn missing_asset<const WORLD: bool>(name: *const c_char) -> c_
 }
 
 /// # Safety
-/// Supply the live reliable queue and either null for a loaded world or a
-/// terminated map row. Disconnect only after a successful missing-map notice.
+/// The client owns the reliable queue. Supply a terminated map row only for
+/// a failed world load. Disconnect after the checked notice succeeds.
 #[no_mangle]
-pub unsafe extern "C" fn HWCL_TryFinishModels(
-    message: *mut crate::sizebuf::SizeBufC, server: c_int, missing_world: *const c_char,
+pub unsafe extern "C" fn HWCL_TryFinishPrecache(
+    message: *mut crate::sizebuf::SizeBufC, server: c_int, models: c_int, missing_world: *const c_char,
 ) -> c_int {
     // SAFETY: a non-null row remains readable until the diagnostic is copied.
     unsafe {
         if missing_world.is_null() {
-            return HWCL_TrySendSignon(message, SignonStep::Prespawn, server);
+            let step = if models != 0 { SignonStep::Prespawn } else { SignonStep::ModelList };
+            return try_send_signon(message, step, server);
         }
         let name = if *missing_world == 0 { c"(none)".as_ptr() } else { missing_world };
         missing_asset::<true>(name)
@@ -1135,8 +1135,7 @@ pub unsafe extern "C" fn HWCL_TryFinishModels(
 /// # Safety
 /// The client thread owns the live netchan queue and supplies a local step.
 /// The command stays on the stack through both reliable buffer reservations.
-#[no_mangle]
-pub unsafe extern "C" fn HWCL_TrySendSignon(
+pub(crate) unsafe fn try_send_signon(
     message: *mut crate::sizebuf::SizeBufC, step: SignonStep, server: c_int,
 ) -> c_int {
     // SAFETY: checked calls consume static text before queue submission.

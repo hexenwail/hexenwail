@@ -3316,8 +3316,8 @@ unsafe extern "C" fn try_server_signon(
                    protocol, (&raw const (*data).gamedir).cast::<c_char>(),
                    (&raw const (*data).levelname).cast::<c_char>(), (*data).player, suffix.as_ptr());
         checked!(Host_TryPacketPrint(out));
-        use crate::cl_hw_serverdata::{HWCL_TrySendSignon, SignonStep};
-        HWCL_TrySendSignon(message, SignonStep::SoundList, server)
+        use crate::cl_hw_serverdata::{try_send_signon, SignonStep};
+        try_send_signon(message, SignonStep::SoundList, server)
     }
 }
 
@@ -3512,14 +3512,14 @@ pub(crate) unsafe fn report_ignored_update(wire: u8) -> i32 {
 #[cfg(feature = "cl_hw_serverdata")]
 #[export_name = "HWCL_TryFinishSignon"]
 unsafe extern "C" fn finish_signon(message: *mut crate::sizebuf::SizeBufC, server: i32) -> i32 {
-    use crate::cl_hw_serverdata::{HWCL_TrySendSignon, SignonStep};
+    use crate::cl_hw_serverdata::{try_send_signon, SignonStep};
     extern "C" { fn SCR_EndLoadingPlaque(); }
 
     // HW sends begin before checking the world. Like H2 signon 4, publish
     // the final stage before dismissing the plaque, but do not load H2 CSQC.
     // SAFETY: no client or queue borrow survives a checked callback.
     unsafe {
-        checked!(HWCL_TrySendSignon(message, SignonStep::Begin, server));
+        checked!(try_send_signon(message, SignonStep::Begin, server));
         if (*F.world).is_null() {
             return Host_PacketError(Disposition::Drop, c"HexenWorld signon without a world map".as_ptr());
         }
