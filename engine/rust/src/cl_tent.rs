@@ -2820,8 +2820,8 @@ mod hw_models {
     type Model = *mut u8;
     extern "C" {
         fn Host_TryLoadModel(name: Text, out: *mut Model) -> i32;
-        fn CON_Printf(flags: u32, fmt: Text, ...);
     }
+    use crate::libc_ffi::CON_Printf;
 
     // HWM_GEN_EXPL through HWM_STCLRBM, in the effect reader's enum order.
     const BEFORE: [&core::ffi::CStr; 7] = [
@@ -3248,8 +3248,8 @@ mod live {
         cl_storage::cl_entities,
         vm_callback::{status, VmResult},
     };
+    use crate::libc_ffi::CON_Printf;
     extern "C" {
-        fn CON_Printf(flags: u32, fmt: Text, ...);
         fn R_ParticleExplosion(org: *const Vec3);
         fn R_LavaSplash(org: *mut Vec3);
         fn R_TeleportSplash(org: *mut Vec3);

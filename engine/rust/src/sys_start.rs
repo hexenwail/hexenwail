@@ -30,7 +30,7 @@ pub static mut isDedicated: c_int = cfg!(any(feature = "sys_unix_server", featur
 
 extern "C" {
 }
-use crate::libc_ffi::{atoi, COM_CheckParm, fflush, malloc};
+use crate::libc_ffi::{atoi, COM_CheckParm, CON_Printf, fflush, malloc};
 
 use crate::Text as Str;
 use crate::print_flags::PRINT_TERMONLY as TERM;
@@ -45,7 +45,6 @@ extern "C" {
     static HW_SysEngine: f64;
     static HW_SysVersion: Str;
     static mut host_parms: *mut QuakeParmsC;
-    fn CON_Printf(flags: u32, fmt: Str, ...);
     #[cfg_attr(all(test, feature = "sys_win"), link_name = "finish")]
     fn exit(status: c_int) -> !;
 }
