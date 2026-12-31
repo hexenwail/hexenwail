@@ -95,9 +95,7 @@ pub(crate) unsafe fn start_sound(
         ($format:expr, $value:expr) => {{
             #[cfg(feature = "vm_callbacks")]
             {
-                extern "C" {
-                    fn q_snprintf(dst: *mut c_char, len: usize, fmt: *const c_char, ...) -> c_int;
-                }
+                use crate::libc_ffi::q_snprintf;
                 let mut text = [0 as c_char; 128];
                 // SAFETY: each invocation pairs its literal with a promoted
                 // argument. The bounded output is copied by the host before return.

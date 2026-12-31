@@ -427,9 +427,7 @@ pub unsafe extern "C" fn SvEffect_Update(sb: *mut SizeBufC) -> EffectStatus {
 pub(crate) unsafe extern "C" fn effect_file_error(
     result: FileResult, writing: c_int, text: *mut [c_char; 128],
 ) -> *const c_char {
-    extern "C" {
-        fn q_snprintf(dst: *mut c_char, size: usize, fmt: *const c_char, ...) -> c_int;
-    }
+    use crate::libc_ffi::q_snprintf;
     let buf = text.cast::<c_char>();
     let i = result.index;
     use FileStatus::*;
