@@ -49,7 +49,7 @@ const MAX_OSPATH: usize = quakestore::PATH_MAX;
 /// `PAK_PATH_LENGTH` from common/pakfile.h -- a pak entry's name field.
 const PAK_PATH_LENGTH: usize = 56;
 /// `MAX_FILES_IN_PACK` from common/pakfile.h.
-const MAX_FILES_IN_PACK: c_int = 2048;
+const MAX_FILES_IN_PACK: c_int = crate::shared_consts::MAX_FILES_IN_PACK as c_int;
 /// `MAX_PK3_PER_DIR`, `MAX_FILES_IN_ZIP` and `MAX_ZIP_INFLATE` from quakefs.c.
 const MAX_PK3_PER_DIR: usize = 64;
 const MAX_FILES_IN_ZIP: c_int = 65536;
@@ -58,7 +58,7 @@ const MAX_ZIP_INFLATE: c_long = 64 * 1024 * 1024;
 const MAX_LISTNAMES: usize = 256;
 /// `MAX_MATCHES` from engine/h2shared/cmd.h:141 -- the cap the List* callers
 /// pass into their completion buffer, so fillMatches stops at the same place.
-const MAX_MATCHES: c_int = 128;
+use crate::shared_consts::MAX_MATCHES;
 /// `MAX_PAKDATA` and `MAX_CONTENTDATA` from quakefs.c.
 const MAX_PAKDATA: usize = 5;
 const MAX_CONTENTDATA: usize = 7;

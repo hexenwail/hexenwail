@@ -1848,7 +1848,7 @@ unsafe fn publish_palette(ent: *mut u8, player: *mut Presentation, score: *mut S
     status
 }
 
-pub(crate) const MAX_STATICS: i32 = 2048;
+pub(crate) use crate::shared_consts::MAX_STATICS;
 
 #[cfg(feature = "engine_storage")]
 #[path = "cl_fixture.rs"]
