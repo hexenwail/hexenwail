@@ -27,7 +27,7 @@ use core::{
 };
 
 use crate::Text;
-use crate::libc_ffi::{atof, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, Sys_Error};
+use crate::libc_ffi::{atof, Cmd_AddCommand, Cmd_Argc, Cmd_Argv, COM_CheckParm, CON_Printf, Cvar_Set, Sys_Error};
 
 extern "C" {
     static host_parms: *mut QuakeParmsC;
@@ -40,7 +40,6 @@ extern "C" {
     fn Cvar_SetCallback(var: *mut CvarC, callback: Option<unsafe extern "C" fn(*mut CvarC)>);
     fn Cvar_SetQuick(var: *mut CvarC, value: Text);
     fn Cvar_SetValueQuick(var: *mut CvarC, value: f32);
-    fn Cvar_Set(name: Text, value: Text);
     fn Cvar_SetValue(name: Text, value: f32);
     fn Cvar_FindVar(name: Text) -> *mut CvarC;
     fn Cvar_LockVar(name: Text);
