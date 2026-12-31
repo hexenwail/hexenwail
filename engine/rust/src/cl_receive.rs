@@ -11,6 +11,7 @@ use crate::cl_demo::{advance_time, drain, DemoResult};
 use crate::cl_init::cl_shownet;
 
 extern "C" {
+    fn Host_TryPacketPrint(text: *const c_char) -> i32;
     fn R_UpdateParticles();
     fn CL_UpdateEffects();
     fn CL_Muzzle_ApplyEffects();
@@ -24,16 +25,6 @@ extern "C" {
     fn HWCL_ApplyState();
     fn HWCL_LinkPackedProjectiles();
     fn HWCL_UpdateTempEntities();
-}
-
-#[cfg(feature = "cl_hw_serverdata")]
-mod routing {
-    #![forbid(unsafe_code)]
-
-    // A demo has no qsocket, but still needs the complete parse loop.
-    pub(super) fn drain_hexen(has_socket: bool, playback: i32) -> bool {
-        has_socket || playback != 0
-    }
 }
 
 /// # Safety
@@ -51,12 +42,12 @@ pub(crate) unsafe fn frame() -> DemoResult<()> {
         return Ok(());
     }
     #[cfg(feature = "cl_hw_serverdata")]
-    {
+    let world = {
         // SAFETY: no references into the client survive the checked frame.
         unsafe { invoke(HWCL_Frame)? };
-        // The frame may have closed the netchan. Never drain its packets
-        // through an H2 qsocket, even if the old connection is still set.
-        // SAFETY: inspect the post-frame connection on the host thread.
+        // Select the transport after polling: the callback may have closed
+        // the channel. Keep this decision through the whole presentation.
+        // SAFETY: inspect the current connection on the host thread.
         if unsafe { HWCL_Active() } != 0 {
             // SAFETY: the active channel, muzzle ring, cvar and clock all
             // belong to this frame. Read the ack before advancing time.
@@ -66,35 +57,32 @@ pub(crate) unsafe fn frame() -> DemoResult<()> {
             // SAFETY: no client references span the clock or state callbacks.
             unsafe { advance_time()? };
             unsafe { invoke(HWCL_ApplyState)? };
-            // SAFETY: the checked state update completed for this HW frame.
-            return Ok(unsafe { present(true)? });
+            true
+        } else {
+            // A demo has no qsocket but still needs the full H2 parse loop.
+            // SAFETY: re-read both fields after the checked channel poll.
+            if unsafe { cls.netcon.is_null() && cls.demoplayback == 0 } { return Ok(()); }
+            false
         }
-        // SAFETY: re-read this thread's client after the frame callback.
-        let (has_socket, playback) = unsafe { (!cls.netcon.is_null(), cls.demoplayback) };
-        if !routing::drain_hexen(has_socket, playback) { return Ok(()); }
-    }
-    // SAFETY: H2 has a live socket or demo; no borrows cross parsing.
-    let result = unsafe { drain()? };
-    #[cfg(feature = "cl_hw_serverdata")]
-    // SAFETY: the provisional connection belongs to this thread. Retry
-    // only after parsing has had the chance to observe signon.
-    if unsafe { connection::fallback(result == -1)? } { return Ok(()); }
-    if result == -1 {
-        // SAFETY: the checked host consumes a static diagnostic.
-        unsafe { crate::vm_callback::host_error(c"CL_ReadFromServer: lost server connection".as_ptr())? };
-    }
-    // SAFETY: host-thread cvar and literal format, no arguments.
-    if unsafe { cl_shownet.integer != 0 } {
-        unsafe { CON_Printf(PRINT_NORMAL, c"\n".as_ptr()) };
-    }
-    // SAFETY: H2 parsing completed without cancellation or fallback.
-    Ok(unsafe { present(false)? })
-}
+    };
+    #[cfg(not(feature = "cl_hw_serverdata"))]
+    let world = false;
 
-/// # Safety
-/// The host thread has a parsed frame for the selected protocol and may
-/// reenter the client at any checked presentation callback.
-unsafe fn present(world: bool) -> VmResult<()> {
+    if !world {
+        // SAFETY: no client borrows span parsing or provisional fallback.
+        let result = unsafe { drain()? };
+        #[cfg(feature = "cl_hw_serverdata")]
+        if unsafe { connection::fallback(result == -1)? } { return Ok(()); }
+        if result == -1 {
+            // SAFETY: the checked host consumes a static diagnostic.
+            unsafe { crate::vm_callback::host_error(c"CL_ReadFromServer: lost server connection".as_ptr())? };
+        }
+        // SAFETY: the checked sink consumes static text before relinking.
+        if unsafe { cl_shownet.integer != 0 } {
+            status(unsafe { Host_TryPacketPrint(c"\n".as_ptr()) })?;
+        }
+    }
+
     // SAFETY: relink owns the current client entities until it returns.
     status(unsafe { crate::cl_entities::relink_frame() })?;
     #[cfg(feature = "cl_hw_serverdata")]
