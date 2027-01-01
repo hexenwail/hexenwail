@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Proves the HW scoreboard/userinfo replay can fail (#469 slice H1).
-# Each requested sv_main_hw.rs, lib.rs or c_cast.rs mutant is compiled in a private
+# Each requested sv_main_hw.rs, ping.rs, lib.rs or c_cast.rs mutant is compiled in a private
 # engine crate. Only a MISMATCH is a kill; controls and equivalent edits
 # must survive. HARNESS_CASES chooses a prefix (default 50000, rounded up
 # to the next recorded boundary). Run in nix develop .#rust-harness.
@@ -35,7 +35,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# kind|name|perl substitution. CAST: selects c_cast.rs, SCORE: lib.rs. KILL must mismatch,
+# kind|name|perl substitution. CAST: c_cast.rs, SCORE: lib.rs, PING: ping.rs. KILL must mismatch,
 # EQUIVALENT (must survive; proof above) or CONTROL (must survive).
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
@@ -45,14 +45,14 @@ mutants=(
 	'CAST:KILL|cvt_c_f64 saturates|s~\Qif d.is_nan() || d >= 2147483648.0 || d <= -2147483649.0 {\E~if false {~'
 	'CAST:EQUIVALENT|cvt_c_f64 lower bound strict|s~\Qd <= -2147483649.0\E~d < -2147483648.0~'
 	# SV_CalcPing
-	'KILL|a zero ping counts|s/if t > 0.0 \{/if t >= 0.0 {/'
-	'KILL|NaN pings count|s/if t > 0.0 \{/if !(t <= 0.0) {/'
+	'PING:KILL|a zero ping counts|s/t > 0\.0/t >= 0.0/'
+	'PING:KILL|NaN pings count|s/t > 0\.0/!(t <= 0.0)/'
 	'KILL|one frame short|s/\Q0..h.update_backup\E/0..h.update_backup - 1/'
 	'KILL|frames at the wrong stride|s/\Qi as usize * h.frame_size\E/i as usize * (h.frame_size + 4)/'
-	'KILL|no ping is 999|s/return 9999;/return 999;/'
-	'KILL|mean in double|s/\Qping \/= count as f32;\E\n\Q        cvt_c(ping * 1000.0)\E/cvt_c((ping as f64 \/ count as f64 * 1000.0) as f32)/'
-	'KILL|seconds not milliseconds|s/cvt_c\(ping \* 1000.0\)/cvt_c(ping * 100.0)/'
-	'KILL|rounded not truncated|s/cvt_c\(ping \* 1000.0\)/cvt_c((ping * 1000.0 + 0.5))/'
+	'PING:KILL|no ping is 999|s/map_or\(9999,/map_or(999,/'
+	'PING:KILL|mean in double|s~\Qtotal / count as f32 * 1000.0\E~(total as f64 / count as f64 * 1000.0) as f32~'
+	'PING:KILL|seconds not milliseconds|s/\* 1000\.0/* 100.0/'
+	'PING:KILL|rounded not truncated|s/\* 1000\.0/* 1000.0 + 0.5/'
 	# SV_FullClientUpdate
 	'KILL|slot off by one|s/\/ h.client_size as isize\) as c_int;/\/ h.client_size as isize) as c_int + 1;/'
 	'KILL|dminfo byte dropped|s/    MSG_WriteByte\(buf, h.msg_updatedminfo\);\n//'

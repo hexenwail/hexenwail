@@ -43,11 +43,6 @@ mod rules {
         (seconds / 3600, seconds / 60 % 60, seconds % 60)
     }
 
-    pub(super) fn ping_ms(samples: &[f32]) -> i32 {
-        let mean = samples.iter().sum::<f32>() / samples.len() as f32;
-        (mean * 1000.0) as i32
-    }
-
     pub(super) fn toggle_pause(previous: i32) -> (i32, &'static CStr) {
         let paused = previous ^ 1;
         (paused, if paused != 0 { c"paused" } else { c"unpaused" })
@@ -212,7 +207,7 @@ pub unsafe extern "C" fn Host_Ping_f() {
         // SAFETY: the host owns the slot throughout dispatch.
         if unsafe { (*client).active } != 0 {
             // SAFETY: only borrow the initialized sample array for arithmetic.
-            let ping = rules::ping_ms(unsafe { &(*client).ping_times });
+            let ping = crate::ping::h2(unsafe { &(*client).ping_times });
             // SAFETY: the slot's terminated name is consumed synchronously.
             unsafe {
                 SV_ClientPrintf(0, c"%4i %s\n".as_ptr(), ping, (&raw const (*client).name).cast::<c_char>());
