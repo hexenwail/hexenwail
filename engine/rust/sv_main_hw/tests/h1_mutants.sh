@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Proves the HW scoreboard/userinfo replay can fail (#469 slice H1).
-# Each requested sv_main_hw.rs or c_cast.rs mutant is compiled in a private
+# Each requested sv_main_hw.rs, lib.rs or c_cast.rs mutant is compiled in a private
 # engine crate. Only a MISMATCH is a kill; controls and equivalent edits
 # must survive. HARNESS_CASES chooses a prefix (default 50000, rounded up
 # to the next recorded boundary). Run in nix develop .#rust-harness.
@@ -35,7 +35,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# kind|name|perl substitution. CAST: selects c_cast.rs. KILL must mismatch,
+# kind|name|perl substitution. CAST: selects c_cast.rs, SCORE: lib.rs. KILL must mismatch,
 # EQUIVALENT (must survive; proof above) or CONTROL (must survive).
 # shellcheck disable=SC2016  # perl code, not shell: nothing should expand
 mutants=(
@@ -62,7 +62,7 @@ mutants=(
 	'KILL|siege in every mode|s/\Qcrate::hw_score::siege(h.dm_siege, h.def_losses)\E/!(*h.def_losses).is_null()/'
 	'KILL|limit floored|s/\Qcrate::libm_math::ceil(game::timelimit.value as f64)\E/game::timelimit.value as f64/'
 	'KILL|limits swapped|s/\Qgame::timelimit.value\E(.*?)\Qgame::fraglimit.value\E/game::fraglimit.value${1}game::timelimit.value/s'
-	'KILL|siege team slot dropped|s/            MSG_WriteByte\(buf, h.msg_updatesiegeteam\);\n            MSG_WriteByte\(buf, i\);\n/            MSG_WriteByte(buf, h.msg_updatesiegeteam);\n/'
+	'KILL|siege team slot dropped|s/\Qcrate::hw_score::write_pair(buf, h.msg_updatesiegeteam, || i, || \E(.*)\);/MSG_WriteByte(buf, h.msg_updatesiegeteam); MSG_WriteByte(buf, $1);/'
 	'KILL|losses swapped|s/\Qh.def_losses, h.att_losses\E/h.att_losses, h.def_losses/'
 	'SCORE:KILL|losses saturate|s/\Qcvt_c(**def_losses)\E/**def_losses as i32/'
 	'KILL|server time dropped|s/            MSG_WriteByte\(buf, h.msg_time\);\n            MSG_WriteFloat\(buf, \*h\.sv_time as f32\);\n//'
