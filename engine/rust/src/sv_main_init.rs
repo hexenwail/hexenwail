@@ -466,8 +466,8 @@ pub unsafe extern "C" fn SV_Init() {
         Cvar_RegisterVariable(&raw mut settings::sv_update_missiles);
         Cvar_RegisterVariable(&raw mut settings::sv_update_misc);
         Cvar_RegisterVariable(&raw mut settings::sv_netsort);
-        Cvar_RegisterVariable(&raw mut settings::sv_ce_scale);
-        Cvar_RegisterVariable(&raw mut settings::sv_ce_max_size);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::sv_ce_scale);
+        Cvar_RegisterVariable(&raw mut crate::cvar::game::sv_ce_max_size);
     }
 
     // SAFETY: Input and the server verbs register on this same host thread;

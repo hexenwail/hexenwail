@@ -45,10 +45,6 @@ mod storage {
     // Compatibility query only; cheat commands still enforce their own gates.
     #[no_mangle]
     pub static mut sv_cheats: CvarC = CvarC::new(c"sv_cheats", c"0", 0);
-    #[no_mangle]
-    pub static mut sv_ce_scale: CvarC = CvarC::new(c"sv_ce_scale", c"0", CVAR_ARCHIVE);
-    #[no_mangle]
-    pub static mut sv_ce_max_size: CvarC = CvarC::new(c"sv_ce_max_size", c"0", CVAR_ARCHIVE);
 
     #[no_mangle]
     pub static mut sv_kingofhill: i32 = 0;
@@ -69,8 +65,6 @@ extern "C" {
     pub static mut sv_cheats: CvarC;
     pub static mut hexenwail_version: CvarC;
     pub static mut sv_sound_distance: CvarC;
-    pub static mut sv_ce_scale: CvarC;
-    pub static mut sv_ce_max_size: CvarC;
     pub static mut sv_update_player: CvarC;
     pub static mut sv_update_monsters: CvarC;
     pub static mut sv_update_missiles: CvarC;

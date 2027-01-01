@@ -13,14 +13,13 @@ typedef struct {
 	size_t		effect_size;
 	double		*time;
 	float		**globals;
-	float		*ce_scale;
 	size_t		edict_origin;
 	int		start_effect;
 } sv_effect_runtime_t;
 
 #define SV_EFFECT_RUNTIME { \
 	(byte *) sv.Effects, sizeof (struct EffectT), &sv.time, &pr_globals, \
-	&sv_ce_scale.value, offsetof (edict_t, v.origin), svc_start_effect \
+	offsetof (edict_t, v.origin), svc_start_effect \
 }
 
 _Static_assert (sizeof (((struct EffectT *) 0)->type) == sizeof (int) &&

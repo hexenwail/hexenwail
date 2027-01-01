@@ -274,7 +274,7 @@ for target in hexenwail h2ded hwsv; do
             for sym in sv svs localmodels current_skill sv_max_edicts sv_protocol sv_kingofhill sv_datagram_dropped info_mask info_mask2 \
                        sv_sound_distance sv_update_player sv_update_monsters sv_update_missiles \
                        sv_update_misc sv_netsort hexenwail_version max_edicts sv_maxdatagram \
-                       sv_cheats sv_ce_scale sv_ce_max_size; do
+                       sv_cheats; do
                 check_count "$file" "$sym" 1
             done
         fi
@@ -474,7 +474,7 @@ for target in hexenwail h2ded hwsv; do
     check_count "$binary" SV_Edicts "$h2"
     check_count "$archive" Host_CopyFiles 0
     for sym in host_parms host_initialized realtime host_frametime developer hostname \
-               fraglimit timelimit teamplay samelevel noexit skill coop deathmatch randomclass; do
+               fraglimit timelimit teamplay samelevel noexit skill coop deathmatch randomclass sv_ce_scale sv_ce_max_size; do
         check_count "$archive" "$sym" 1
         check_count "$binary" "$sym" 1
     done

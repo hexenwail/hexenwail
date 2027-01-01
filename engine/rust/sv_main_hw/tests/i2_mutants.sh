@@ -60,7 +60,7 @@ mutants=(
 	'KILL|sv_debugmovestep without its callback|s/\QCvar_SetCallback(g.sv_debugmovestep, Some(SV_DebugMoveStep_Changed))\E/Cvar_SetCallback(g.sv_debugmovestep, None)/'
 	'KILL|sv_debugmovestep given the serverinfo callback|s/\QCvar_SetCallback(g.sv_debugmovestep, Some(SV_DebugMoveStep_Changed))\E/Cvar_SetCallback(g.sv_debugmovestep, serverinfo)/'
 	'KILL|filterban not registered|s/\Q        g.filterban,\E\n//'
-	'KILL|sv_ce_max_size not registered|s/\Q        g.sv_ce_max_size,\E\n//'
+	'KILL|sv_ce_max_size not registered|s/\Q        &raw mut game::sv_ce_max_size,\E\n//'
 	# SV_InitLocal: the commands
 	'KILL|addip misspelt|s/\QCmd_AddCommand(c"addip".as_ptr()\E/Cmd_AddCommand(c"addIP".as_ptr()/'
 	'KILL|removeip and listip functions swapped|s/\Q(c"removeip".as_ptr(), Some(SV_RemoveIP_f))\E/(c"removeip".as_ptr(), Some(SV_ListIP_f))/; s/\Q(c"listip".as_ptr(), Some(SV_ListIP_f))\E/(c"listip".as_ptr(), Some(SV_RemoveIP_f))/'

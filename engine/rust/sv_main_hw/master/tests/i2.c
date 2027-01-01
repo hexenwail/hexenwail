@@ -82,7 +82,7 @@ size_t SvMainHwInitFacts_sizeof (void);
 size_t SvMainHwInitFacts_offsetof_engine_version (void);
 size_t SvMainHwInitFacts_offsetof_print_termonly (void);
 size_t SvMainHwInitFacts_offsetof_sys_nostdout (void);
-size_t SvMainHwInitFacts_offsetof_sv_ce_max_size (void);
+size_t SvMainHwInitFacts_offsetof_sv_namedistance (void);
 
 /* --- the engine's storage --------------------------------------------------- */
 
@@ -1167,13 +1167,12 @@ int main (int argc, char **argv)
 	 || g->sv_debugmovestep != &sv_debugmovestep || g->filterban != &filterban
 	 || g->sv_highchars != &sv_highchars
 	 || g->sv_phs != &sv_phs || g->sv_namedistance != &sv_namedistance
-	 || g->sv_ce_scale != &sv_ce_scale || g->sv_ce_max_size != &sv_ce_max_size
 #ifdef VM_CALLBACKS
 	 || SvMainHwInitFacts_sizeof () != sizeof (sv_main_hw_init_facts_t)
 	 || SvMainHwInitFacts_offsetof_engine_version () != offsetof (sv_main_hw_init_facts_t, engine_version)
 	 || SvMainHwInitFacts_offsetof_print_termonly () != offsetof (sv_main_hw_init_facts_t, print_termonly)
 	 || SvMainHwInitFacts_offsetof_sys_nostdout () != offsetof (sv_main_hw_init_facts_t, sys_nostdout)
-	 || SvMainHwInitFacts_offsetof_sv_ce_max_size () != offsetof (sv_main_hw_init_facts_t, sv_ce_max_size)
+	 || SvMainHwInitFacts_offsetof_sv_namedistance () != offsetof (sv_main_hw_init_facts_t, sv_namedistance)
 #endif
 	 || h->svs_info != offsetof (server_static_t, info) || h->svs_logsequence != offsetof (server_static_t, logsequence)
 	 || h->svs_logtime != offsetof (server_static_t, logtime) || h->svs_log != offsetof (server_static_t, log)

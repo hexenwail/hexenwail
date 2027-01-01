@@ -219,7 +219,7 @@ pub(crate) mod host {
 #[cfg(all(feature = "engine_storage", any(feature = "sv_main_init", feature = "sv_main_hw")))]
 pub(crate) mod game {
     use super::CvarC;
-    use crate::shared_consts::{CVAR_ADVERTISED as ADVERTISED, CVAR_SERVERINFO};
+    use crate::shared_consts::{CVAR_ADVERTISED as ADVERTISED, CVAR_ARCHIVE, CVAR_SERVERINFO};
 
     const HW: bool = cfg!(feature = "sv_main_hw");
     const MODE_FLAGS: u32 = if HW { CVAR_SERVERINFO } else { 0 };
@@ -242,6 +242,10 @@ pub(crate) mod game {
     pub static mut deathmatch: CvarC = CvarC::new(c"deathmatch", if HW { c"1" } else { c"0" }, MODE_FLAGS);
     #[no_mangle]
     pub static mut randomclass: CvarC = CvarC::new(c"randomclass", c"0", MODE_FLAGS);
+    #[no_mangle]
+    pub static mut sv_ce_scale: CvarC = CvarC::new(c"sv_ce_scale", if HW { c"1" } else { c"0" }, CVAR_ARCHIVE);
+    #[no_mangle]
+    pub static mut sv_ce_max_size: CvarC = CvarC::new(c"sv_ce_max_size", c"0", CVAR_ARCHIVE);
 }
 
 // Standalone replays register the host's independent per-case objects.
@@ -260,6 +264,8 @@ pub(crate) mod game {
         pub static mut coop: CvarC;
         pub static mut deathmatch: CvarC;
         pub static mut randomclass: CvarC;
+        pub static mut sv_ce_scale: CvarC;
+        pub static mut sv_ce_max_size: CvarC;
     }
 }
 

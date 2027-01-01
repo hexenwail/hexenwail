@@ -149,6 +149,7 @@ use self::init::{EffectStatus, Params};
 use self::kinds::*;
 use crate::c_cast::cvt_c;
 use self::wire::{Effect, Field, Message, Table, Vec3};
+use crate::cvar::game::{sv_ce_max_size, sv_ce_scale};
 use crate::sizebuf::SizeBufC;
 
 /// sv_effect_h2_target.c's `sv_effect_h2_facts_t`, field for field.
@@ -174,7 +175,6 @@ struct TargetFacts {
     client_edict: usize,
     protocol: *mut c_int,
     js_protocol19: *mut c_int,
-    ce_max_size: *mut c_float,
     raven_111: c_int,
     raven_112: c_int,
 }
@@ -344,8 +344,8 @@ fn js_protocol19() -> bool {
 /// datagrams. sb is a writable engine sizebuf, disjoint from the effect table.
 unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus {
     let f = facts();
-    // SAFETY: ce_scale is the server cvar's live float value.
-    let do_test = sb == f.reliable_datagram && unsafe { *f.runtime.ce_scale } > 0.0;
+    // SAFETY: the server thread owns the registered effect cvars.
+    let do_test = sb == f.reliable_datagram && unsafe { sv_ce_scale.value } > 0.0;
     let range = match logic::range(e) {
         Ok(range) => range,
         Err(status) => return status,
@@ -355,7 +355,7 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         return unsafe { Message::new(sb) }.encode(idx, e);
     };
     // SAFETY: read the active scale from the same live cvar.
-    test_distance *= unsafe { *f.runtime.ce_scale };
+    test_distance *= unsafe { sv_ce_scale.value };
     test_distance *= test_distance;
     // SAFETY: maxclients describes the array at *clients on this server.
     let count = unsafe { *f.maxclients };
@@ -377,10 +377,10 @@ unsafe fn send_effect(sb: *mut SizeBufC, idx: c_int, e: Effect) -> EffectStatus 
         if logic::outside(at, origin, test_distance) {
             continue;
         }
-        // SAFETY: datagram is the active client's embedded sizebuf; ce_max_size
-        // points to a server cvar, read anew for each recipient.
+        // SAFETY: datagram is the active client's embedded sizebuf. Read
+        // the server cvar anew for each recipient.
         let (sb, limit) = unsafe {
-            (client.add(f.client_datagram).cast::<SizeBufC>(), *f.ce_max_size)
+            (client.add(f.client_datagram).cast::<SizeBufC>(), sv_ce_max_size.value)
         };
         // SAFETY: the embedded datagram is initialized for an active client.
         if limit > 0.0 && unsafe { (*sb).cursize } as c_float > limit {

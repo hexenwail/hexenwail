@@ -76,9 +76,6 @@ cvar_t	easyFourth = {"easyfourth", "0", CVAR_SERVERINFO};
 cvar_t	patternRunner= {"patternrunner", "0", CVAR_SERVERINFO};
 cvar_t	spawn = {"spawn", "0", CVAR_SERVERINFO};
 
-cvar_t	sv_ce_scale = {"sv_ce_scale", "1", CVAR_ARCHIVE};
-cvar_t	sv_ce_max_size = {"sv_ce_max_size", "0", CVAR_ARCHIVE};
-
 FILE	*sv_logfile;
 FILE	*sv_fraglogfile;
 
