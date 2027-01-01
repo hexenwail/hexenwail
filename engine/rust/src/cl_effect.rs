@@ -396,7 +396,7 @@ mod live {
     }
 
     fn redirect(ent: &mut RenderEntity, angles: &Vec3, origin: Vec3, vel: &mut Vec3) {
-        let speed = crate::cl_stream::fast_sqrt(crate::cl_stream::squared(*vel));
+        let speed = crate::cl_stream::fast_sqrt(crate::vector::squared(*vel));
         ent.angles = *angles;
         let mut forward = [0.0; 3];
         // SAFETY: AngleVectors reads the supplied angles synchronously;
