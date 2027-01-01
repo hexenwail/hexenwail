@@ -57,7 +57,6 @@ pub unsafe extern "C" fn VM_WriteByte(
     value: f32,
     to_wire: Option<unsafe extern "C" fn(c_int) -> c_int>,
     is_quake: Option<unsafe extern "C" fn() -> c_int>,
-    temp_entity: c_int,
 ) {
     let mut byte = cvt_c(value);
     if let Some(translate) = to_wire {
@@ -73,7 +72,7 @@ pub unsafe extern "C" fn VM_WriteByte(
     // SAFETY: the caller supplied a writable sizebuf for this field.
     unsafe { MSG_WriteByte(buf, byte) };
     // SAFETY: the optional mode query is a synchronous C leaf.
-    if byte == temp_entity && is_quake.is_some_and(|active| unsafe { active() != 0 }) {
+    if byte == crate::svc_ops::SVC_TEMP_ENTITY && is_quake.is_some_and(|active| unsafe { active() != 0 }) {
         // SAFETY: sample the live cursor after the write (including rollover).
         unsafe {
             TENT_BUFFER = buf;
@@ -292,7 +291,7 @@ pub extern "C" fn VM_NetInt(x: f32) -> c_int {
 #[no_mangle]
 pub unsafe extern "C" fn VM_WritePlaque(buf: *mut SizeBufC, index: c_int) {
     // SAFETY: append the HW opcode, then the index as a separate field.
-    unsafe { MSG_WriteByte(buf, 51) }; // HW svc_plaque
+    unsafe { MSG_WriteByte(buf, crate::svc_ops::HW_SVC_PLAQUE) };
     // SAFETY: the buffer remains writable after the opcode.
     unsafe { MSG_WriteShort(buf, index) };
 }

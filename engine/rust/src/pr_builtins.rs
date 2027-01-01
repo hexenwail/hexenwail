@@ -580,14 +580,14 @@ pub unsafe extern "C" fn VM_PrintRecord(buf: *mut SizeBufC, style: i32, index: i
     if name.is_null() {
         // SAFETY: Write the indexed form field by field to the live sink.
         unsafe {
-            MSG_WriteByte(buf, 68); // svc_indexed_print
+            MSG_WriteByte(buf, crate::svc_ops::HW_SVC_INDEXED_PRINT);
             MSG_WriteByte(buf, style);
             MSG_WriteShort(buf, index);
         }
     } else {
         // SAFETY: The name form uses a one-byte player index, not a short.
         unsafe {
-            MSG_WriteByte(buf, 70); // svc_name_print
+            MSG_WriteByte(buf, crate::svc_ops::HW_SVC_NAME_PRINT);
             MSG_WriteByte(buf, style);
             MSG_WriteByte(buf, index - 1);
         }
@@ -605,7 +605,7 @@ pub unsafe extern "C" fn VM_BroadcastPrint(
     if state != spawned && !name.is_null() {
         // SAFETY: The literal name remains live across both header writes.
         unsafe {
-            MSG_WriteByte(buf, 8); // svc_print
+            MSG_WriteByte(buf, crate::svc_ops::SVC_PRINT);
             MSG_WriteByte(buf, style);
             MSG_WriteString(buf, name);
         }
@@ -634,7 +634,7 @@ pub unsafe extern "C" fn VM_WriteText(buf: *mut SizeBufC, opcode: i32, text: Tex
 pub unsafe extern "C" fn VM_WriteLightStyle(buf: *mut SizeBufC, style: i32, text: Text) {
     // SAFETY: These are separate char reservations in the same live sink.
     unsafe {
-        MSG_WriteChar(buf, 12); // svc_lightstyle
+        MSG_WriteChar(buf, crate::svc_ops::SVC_LIGHTSTYLE);
         MSG_WriteChar(buf, style);
     }
     // SAFETY: The string is independent of both reservations and any reset.
@@ -649,7 +649,7 @@ pub unsafe extern "C" fn VM_WriteAmbient(
     buf: *mut SizeBufC, position: *const Vec3, sound: i32, narrow: i32, volume: f32, attenuation: f32,
 ) {
     // SAFETY: The host keeps the sink live through all field reservations.
-    unsafe { MSG_WriteByte(buf, 29) }; // svc_spawnstaticsound
+    unsafe { MSG_WriteByte(buf, crate::svc_ops::SVC_SPAWNSTATICSOUND) };
     // SAFETY: Copy the complete position before writing coordinates.
     let position = unsafe { *position };
     for xyz in position {

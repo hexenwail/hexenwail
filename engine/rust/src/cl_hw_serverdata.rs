@@ -984,7 +984,8 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     *next = action as c_int;
                     return 0;
                 }
-                command @ (SVC_SETVIEW | SVC_SETANGLE | 34 | 35 | 53 | 56 | 57) => {
+                command @ (SVC_SETVIEW | SVC_SETANGLE | HW_SVC_SMALLKICK | HW_SVC_BIGKICK
+                    | HW_SVC_SET_VIEW_TINT | HW_SVC_SET_VIEW_FLAGS | HW_SVC_CLEAR_VIEW_FLAGS) => {
                     if parse::hw_view(command, &mut *fields.entity, &mut *fields.flags) {
                         // Even a partial fixangle is latched before testing badread.
                         let result = parse::latch_fixangle();
@@ -994,11 +995,11 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                 SVC_LIGHTSTYLE => { parse::read_lightstyle(true); }
                 SVC_SPAWNBASELINE => crate::cl_entities_hw::HWCL_ReadBaseline(&mut *fields.baselines),
                 SVC_CDTRACK => (*settings).cdtrack = MSG_ReadByte(),
-                command @ (40 | 74) => {
+                command @ (HW_SVC_UPDATEUSERINFO | HW_SVC_UPDATEPCLASS) => {
                     let result = parse::hw_identity(command, fields.presentation, fields.levels);
                     if result != 0 { return result; }
                 }
-                42 => {
+                HW_SVC_PLAYERINFO => {
                     let result = crate::cl_entities_hw::HWCL_TryPlayerInfo(
                         fields.players, *fields.local, fields.movement, fields.predictor,
                         *fields.ack, *fields.oldbuttons, *fields.realtime, *fields.teleport_until,
@@ -1006,8 +1007,8 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     );
                     if result != 0 { return result; }
                 }
-                43 => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
-                44 => (*settings).chokecount = MSG_ReadByte(),
+                HW_SVC_NAILS => HWCL_ReadPackedRavens(&mut *fields.ravens, &mut *fields.raven_count),
+                HW_SVC_CHOKECOUNT => (*settings).chokecount = MSG_ReadByte(),
                 command @ (HW_SVC_MODELLIST | HW_SVC_SOUNDLIST) => {
                     let models = command == HW_SVC_MODELLIST;
                     let mut end = 0;
@@ -1030,12 +1031,12 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                         return 0;
                     }
                 }
-                command @ (47 | 48) => crate::cl_entities_hw::HWCL_ReadPacketEntities(
+                command @ (HW_SVC_PACKETENTITIES | HW_SVC_DELTAPACKETENTITIES) => crate::cl_entities_hw::HWCL_ReadPacketEntities(
                     &mut *fields.entities, &*fields.baselines, &mut *fields.entity_sequence,
-                    *fields.incoming_sequence, (command == 48) as c_int, &mut *fields.clock, *fields.now,
+                    *fields.incoming_sequence, (command == HW_SVC_DELTAPACKETENTITIES) as c_int, &mut *fields.clock, *fields.now,
                 ),
-                command @ (49 | 50) => crate::pmove::HWCL_ReadMoveVar(command),
-                58 => {
+                command @ (HW_SVC_MAXSPEED | HW_SVC_ENTGRAVITY) => crate::pmove::HWCL_ReadMoveVar(command),
+                HW_SVC_UPDATE_INV => {
                     let result = parse::hw_inventory(
                         &raw mut (*fields.movement).movetype, &raw mut (*fields.movement).hasted,
                         fields.teleport_until,
@@ -1043,13 +1044,13 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                     if result != 0 { return result; }
                 }
                 HW_SVC_MIDI_NAME => { read_name(&raw mut (*settings).midi_name); }
-                67 => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
-                72 => (*settings).piv = MSG_ReadLong(),
+                HW_SVC_PACKMISSILE => HWCL_ReadPackedMissiles(&mut *fields.missiles, &mut *fields.missile_count),
+                HW_SVC_UPDATE_PIV => (*settings).piv = MSG_ReadLong(),
                 command if parse::hw_skip_presentation(command) => {}
-                39 => crate::cl_entities_hw::HWCL_ParseMuzzleFlash(fields.players, fields.entities),
-                55 => if parse::CL_EndHWEffect() == 0 { return 0; },
-                62 => if parse::CL_TurnHWEffect() == 0 { return 0; },
-                63 => {
+                HW_SVC_MUZZLEFLASH => crate::cl_entities_hw::HWCL_ParseMuzzleFlash(fields.players, fields.entities),
+                HW_SVC_END_EFFECT => if parse::CL_EndHWEffect() == 0 { return 0; },
+                HW_SVC_TURN_EFFECT => if parse::CL_TurnHWEffect() == 0 { return 0; },
+                HW_SVC_UPDATE_EFFECT => {
                     let wire = parse::CL_UpdateHWEffect();
                     if msg_badread != 0 { return 0; }
                     if wire >= 0 {
@@ -1057,13 +1058,13 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                         if status != 0 { return status; }
                     }
                 }
-                64 => {
+                HW_SVC_MULTIEFFECT => {
                     let mut unknown = -1;
                     let status = parse::CL_TryMultiHWEffect(&mut unknown);
                     if status != 0 || msg_badread != 0 { return status; }
                     if unknown >= 0 { return parse::report_effect(EffectReport::Volley, unknown as u8); }
                 }
-                54 => {
+                HW_SVC_START_EFFECT => {
                     let packet = crate::msg_io::packet_data();
                     let Ok(result) = crate::cl_effect::parse_hw_effect(packet, packet_size) else { return 1; };
                     if msg_badread != 0 { return 0; }
@@ -1073,7 +1074,7 @@ pub unsafe extern "C" fn HWCL_TryNextCommand(
                         if status != 0 || !known { return status; }
                     }
                 }
-                23 => match crate::cl_tent::hw_temp_entity(*fields.now) {
+                SVC_TEMP_ENTITY => match crate::cl_tent::hw_temp_entity(*fields.now) {
                     0 => {}
                     -1 => return 0, // Missing or unknown type: no payload boundary.
                     status => return status,
