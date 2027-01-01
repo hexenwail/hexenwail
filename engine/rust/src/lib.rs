@@ -624,6 +624,8 @@ pub mod debuglog;
 pub mod lightmap_policy;
 #[cfg(feature = "draw_charset")]
 pub mod draw_charset;
+#[cfg(any(feature = "sys_unix", all(not(windows), any(feature = "sys_files", feature = "quakefs"))))]
+mod fs_unix;
 #[cfg(feature = "sys_files")]
 pub mod sys_files;
 #[cfg(feature = "host_string")]

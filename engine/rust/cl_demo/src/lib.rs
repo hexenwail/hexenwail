@@ -33,6 +33,9 @@ pub mod strlcpy;
 pub mod strlcat;
 #[path = "../../src/fs_bases.rs"]
 pub mod fs_bases;
+#[cfg(not(windows))]
+#[path = "../../src/fs_unix.rs"]
+mod fs_unix;
 #[path = "../../src/lookup_batch.rs"]
 mod lookup_batch;
 #[path = "../../src/quakefs.rs"]

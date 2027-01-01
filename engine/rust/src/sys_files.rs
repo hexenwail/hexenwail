@@ -41,12 +41,7 @@ mod paths {
 #[cfg(not(windows))]
 mod platform {
     use super::*;
-
-    extern "C" {
-        // The system adapter reads the target libc's struct stat, including
-        // Emscripten's 64-bit time_t on a 32-bit target.
-        fn HW_UnixStat(path: Str, size: *mut i64, modified: *mut i64) -> c_int;
-    }
+    use crate::fs_unix::HW_UnixStat;
 
     /// # Safety
     /// Provide readable C strings and a valid stdio mode.
