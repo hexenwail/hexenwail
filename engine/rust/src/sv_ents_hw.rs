@@ -822,13 +822,7 @@ mod delta {
             bits |= U_SOUND;
         }
 
-        if bits & 0xff0000 != 0 {
-            bits |= U_MOREBITS2;
-        }
-        if bits & ENTITY_MASK != 0 {
-            bits |= U_MOREBITS;
-        }
-        bits
+        EXTENSIONS.mark(bits)
     }
 }
 
@@ -888,11 +882,8 @@ unsafe fn write_delta(
     unsafe {
         MSG_WriteShort(msg, i & 0xffff);
 
-        if bits & U_MOREBITS != 0 {
-            MSG_WriteByte(msg, bits & 255);
-        }
-        if bits & U_MOREBITS2 != 0 {
-            MSG_WriteByte(msg, (bits >> 16) & 0xff);
+        for value in EXTENSIONS.values(bits) {
+            MSG_WriteByte(msg, value & 0xff);
         }
         if bits & U_MODEL != 0 {
             if bits & U_MODEL16 != 0 {

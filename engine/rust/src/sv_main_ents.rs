@@ -200,13 +200,7 @@ mod update {
     /// for `bits`.  Kept in step with that write block.
     pub(super) fn entity_update_size(bits: c_int, js: bool) -> c_int {
         let angle_bytes = if js { 4 } else { 1 };
-        let mut len = 1; // bits | U_SIGNAL
-        if bits & U_MOREBITS != 0 {
-            len += 1;
-        }
-        if bits & U_MOREBITS2 != 0 {
-            len += 1;
-        }
+        let mut len = 1 + EXTENSIONS.values(bits).count() as c_int; // bits | U_SIGNAL and extensions
         len += if bits & U_LONGENTITY != 0 { 2 } else { 1 }; // entity number
 
         POSE_BITS.visit(bits, |field| len += match field {
@@ -397,13 +391,7 @@ mod update {
         if e >= 256 {
             bits |= U_LONGENTITY;
         }
-        if bits >= 256 {
-            bits |= U_MOREBITS;
-        }
-        if bits >= 65536 {
-            bits |= U_MOREBITS2;
-        }
-        bits
+        EXTENSIONS.mark(bits)
     }
 
     pub(super) fn cutoff(binbytes: &[c_int; NETSORT_BINS as usize], budget: c_int) -> c_int {
@@ -813,11 +801,8 @@ pub unsafe extern "C" fn SV_PrepareClientEntities(client: *mut ServerClient, cle
             unsafe {
                 MSG_WriteByte(msg, bits | U_SIGNAL);
 
-                if bits & U_MOREBITS != 0 {
-                    MSG_WriteByte(msg, bits >> 8);
-                }
-                if bits & U_MOREBITS2 != 0 {
-                    MSG_WriteByte(msg, bits >> 16);
+                for value in EXTENSIONS.values(bits) {
+                    MSG_WriteByte(msg, value);
                 }
 
                 if bits & U_LONGENTITY != 0 {
