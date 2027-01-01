@@ -423,6 +423,7 @@ mod steps {
 
     use super::{Actor, Point, VmResult, DI_NODIR, STEP_SIZE, c_int, cvt_c};
     use super::server::{random, trig, wrap};
+    use crate::vector::add;
     use crate::world_consts::{FL_FLY, FL_ONGROUND, FL_PARTIALGROUND, FL_SWIM};
 
     pub(super) enum Support {
@@ -467,7 +468,7 @@ mod steps {
         let mut first = true;
         loop {
             let origin = slot.origin();
-            let mut neworg = core::array::from_fn(|i| origin[i] + motion[i]);
+            let mut neworg = add(origin, motion);
             let enemy = if noenemy { None } else { actor.enemy() };
             if first {
                 if let Some(enemy) = enemy {
@@ -534,7 +535,7 @@ mod steps {
 
         // Push down from one step above the desired position.
         let oldorg = slot.origin();
-        let desired: Point = core::array::from_fn(|i| oldorg[i] + motion[i]);
+        let desired = add(oldorg, motion);
         let mut start = desired;
         start[2] += STEP_SIZE;
         let mut end = start;

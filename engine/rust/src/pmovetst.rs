@@ -141,9 +141,7 @@ mod collision {
             }
             // A tie belongs to the first physent, even at fraction zero.
             if trace.fraction < total.fraction {
-                for j in 0..3 {
-                    trace.endpos[j] += pe.origin[j];
-                }
+                trace.endpos = crate::vector::add(trace.endpos, pe.origin);
                 total = trace;
             }
         }

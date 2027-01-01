@@ -112,10 +112,8 @@ mod linking {
                 bounds.max[i] = origin[i] + radius;
             }
         } else {
-            for i in 0..3 {
-                bounds.min[i] = origin[i] + local.min[i];
-                bounds.max[i] = origin[i] + local.max[i];
-            }
+            bounds.min = crate::vector::add(origin, local.min);
+            bounds.max = crate::vector::add(origin, local.max);
         }
         if item {
             // Items can be picked up from shelves; don't expand vertically.

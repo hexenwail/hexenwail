@@ -165,12 +165,6 @@ mod algorithm {
         if side < 0.0 { -amount } else { amount }
     }
 
-    #[cfg(any(feature = "sv_user_h2", feature = "pmove", feature = "sv_phys", feature = "chase"))]
-    #[inline]
-    pub(crate) fn advance(start: Vec3, scale: f32, delta: Vec3) -> Vec3 {
-        core::array::from_fn(|i| start[i] + scale * delta[i])
-    }
-
     // The caller supplies both the speed deficit and the acceleration budget:
     // H2 promotes its frame time to double; HW uses a float command duration.
     #[cfg(any(feature = "sv_user_h2", feature = "pmove"))]
@@ -179,7 +173,7 @@ mod algorithm {
         if add <= 0.0 {
             return false;
         }
-        *v = advance(*v, if amount > add { add } else { amount }, dir);
+        *v = crate::vector::advance(*v, if amount > add { add } else { amount }, dir);
         true
     }
 
@@ -236,7 +230,7 @@ mod algorithm {
 
         #[inline]
         pub(crate) fn endpoint(&self, origin: Vec3, velocity: Vec3) -> Vec3 {
-            advance(origin, self.time_left, velocity)
+            crate::vector::advance(origin, self.time_left, velocity)
         }
 
         #[inline]
