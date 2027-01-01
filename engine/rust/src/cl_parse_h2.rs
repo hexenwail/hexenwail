@@ -1092,11 +1092,7 @@ unsafe fn protocol_hint() -> &'static [u8] {
     else { b"\nRaven protocol 19 requires byte angles. For jsHexen2 float angles, restart with -jsprotocol19." }
 }
 
-#[forbid(unsafe_code)]
-fn hex_byte(byte: u8) -> [u8; 2] {
-    const HEX: &[u8] = b"0123456789abcdef";
-    [HEX[(byte >> 4) as usize], HEX[(byte & 15) as usize]]
-}
+use crate::hex_byte;
 
 // Console output can refresh the screen during signon. Keep that exit
 // inside the checked host callback and preserve each print boundary.

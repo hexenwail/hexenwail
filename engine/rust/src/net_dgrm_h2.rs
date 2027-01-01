@@ -103,11 +103,9 @@ mod wire {
     use super::*;
 
     pub(super) fn hex(addr: &QSockAddr) -> [u8; 33] {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut text = [0; 33];
-        for (i, &byte) in addr.storage.iter().enumerate() {
-            text[i * 2] = HEX[(byte >> 4) as usize];
-            text[i * 2 + 1] = HEX[(byte & 15) as usize];
+        for (pair, &byte) in text.chunks_exact_mut(2).zip(&addr.storage) {
+            pair.copy_from_slice(&crate::hex_byte(byte));
         }
         text
     }
